@@ -3,7 +3,6 @@ import { publishFixtureDocuments } from './helpers/fixtures.js';
 import { describe, expect, it } from 'bun:test';
 import { randomUUID } from 'node:crypto';
 import worker from '@myco-server-worker/index.js';
-import { createBackup, backupArtifact } from '@myco-server-worker/core/backup.js';
 import { RawResourceReader } from '@myco-server-worker/core/raw-resources.js';
 import { issueMemberToken } from './helpers/member-token.js';
 import { MASKED_SERVER_VALUE, SERVER_VALUE } from '../helpers/secret-corpus.js';
@@ -155,13 +154,6 @@ describe('raw capture privacy regression gate', () => {
       expect(transcript).toEqual({ parsed_offset: transcript.size, size: transcript.size, parse_error: null });
       expect((await readFixtureRecords(e.serverEnv,projectId)).filter(row=>row.k==='prompt'&&row.text==='processed prompt').map(row=>({text:row.text}))).toEqual([{ text: 'processed prompt' }]);
 
-      const provenanceBefore = e.sqlite.query<Record<string, unknown>, []>(`SELECT * FROM raw_resources ORDER BY rowid`).all();
-      const backup = await createBackup(e.db, e.bucket, { producer: 'privacy regression', now: Date.now() });
-      const artifact = await backupArtifact(e.db, e.bucket, backup.id);
-      expect(artifact).not.toBeNull();
-      const rows = artifact!.text.trim().split('\n').map((line) => JSON.parse(line) as { t?: string; r?: Record<string, unknown> });
-      expect(rows.filter((row) => row.t === 'raw_resources').map((row) => row.r)).toEqual(provenanceBefore);
-      expect(rows.find((row) => row.t === 'events' && row.r?.event_id === rawEvent.event_id)?.r?.payload).toBe(rawEvent.payload);
       for (const held of bytesBefore) expect(e.bucket.objects.get(registeredObject(e.sqlite, projectId, held.key)!)!.bytes).toEqual(held.bytes);
     } finally { e.sqlite.close(); }
   });

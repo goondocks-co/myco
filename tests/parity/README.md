@@ -70,7 +70,7 @@ setting it depends on rather than inheriting another scenario's configuration.
 its routes (`upgrade-seed/`): sessions, a published transcript, an attachment,
 a tombstone, spores recalled into a prompt, plans, Deployment, Project and
 machine settings, a device-signed machine's harness report and uncaptured
-repository, a runner with its catalog and a claimed run, and a backup. Its rows
+repository, a runner with its catalog and a claimed run, and an export an earlier server made. Its rows
 are carried (`schema-carry.ts`) into a store built from the steps the newest
 `myco/v*` release tag shipped, and every later step upgrades it: Wrangler's own
 apply on Cloudflare, the self-hosted migrator (`migrateOnly`) natively, then

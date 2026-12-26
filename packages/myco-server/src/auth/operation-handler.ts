@@ -1,7 +1,6 @@
 import { dispatchForMember, memberAllowance, type MemberDispatch } from '../core/member-dispatch.js';
 import { projectCommands, type CommandInput, type CommandResult, type ProjectActor, type ProjectCommand } from '../core/project-commands.js';
 import { deploymentOperations, type DeploymentActor } from '../core/deployment-operations.js';
-import { backupAdministration } from '../core/backup-administration.js';
 import { recoveryAdministration } from '../core/recovery-administration.js';
 import { repositoryAdministration } from '../core/repository-administration.js';
 import { stoppedWorkLine } from '../core/agent-attention.js';
@@ -642,9 +641,8 @@ export const administerSecrets = administers<typeof dashboardPolicies.keys, type
 /** The same for the one list of who does Myco's work, its logins and their tests. */
 export const administerAgents = administers<typeof dashboardPolicies.keys, typeof agentsAdministration>(dashboardPolicies.keys, agentsAdministration);
 
-/** The same for its backups, its restores and its recovery producer. A restore keeps its own checks of whoever asked for it. */
-const backupOperations = { ...backupAdministration, ...recoveryAdministration };
-export const administerBackups = administers<typeof dashboardPolicies.backups, typeof backupOperations>(dashboardPolicies.backups, backupOperations);
+/** The same for its recovery producer. */
+export const administerBackups = administers<typeof dashboardPolicies.backups, typeof recoveryAdministration>(dashboardPolicies.backups, recoveryAdministration);
 
 /** The same for its GitHub App and the repositories that connects. */
 export const administerRepositories = administers<typeof dashboardPolicies.settings, typeof repositoryAdministration>(dashboardPolicies.settings, repositoryAdministration);

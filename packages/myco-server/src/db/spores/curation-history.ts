@@ -1,7 +1,6 @@
-import type { RelationalStore } from '../../core/adapters.js';
 import type { CurationAnswer } from '../../core/spore-curation-contract.js';
-import { commit, write, type Bound } from '../index.js';
-import { CURATION_HISTORY_BACKFILL, sporeStateSql, sporeKnowledgeSql } from './curation-history-sql.js';
+import { write, type Bound } from '../index.js';
+import { sporeStateSql, sporeKnowledgeSql } from './curation-history-sql.js';
 
 export type CurationUnitKind = 'answer' | 'merge' | 'legacy' | 'resolution';
 const insertUnit = write<[project: string, unit: string, kind: string, run: string | null, group: string | null, at: number, count: number]>({
@@ -60,7 +59,3 @@ export const curationMergeHistory = (options: {project:string;target:string;sour
 export const curationResolutionHistory = (options:{project:string;event:string;source:string;target:string;status:string;now:number}):Bound[] =>
   capture({...options,unit:options.event,kind:'resolution',run:null,group:null,outputs:[],retainedTarget:options.target,
     originals:[{id:options.source,role:'source',status:options.status,events:[options.event]}]});
-
-const bootstrap = CURATION_HISTORY_BACKFILL.map((sql,index) => write<[]>({ name: `curationHistory.bootstrap${index}`, sql }));
-/** Reconcile retained operation history after restoring an older artifact; recorded decisions stay authoritative. */
-export const initializeCurationHistory = (db: RelationalStore): Promise<unknown> => commit(db,...bootstrap.map(statement=>statement.bind()));

@@ -1,9 +1,6 @@
 import type { ProjectionName } from './projections/catchup.js';
-import type { SessionDeletionTable } from './table-declarations.js';
 
-export type OwnedRestorerName = 'agentState' | 'runBody' | 'attempt' | 'extractionAck' | 'transcriptSegment' | 'sessionArtifact' | 'transcript' | 'projectRemote' | 'membership';
 export type BeforeWriteName = 'tagsOfPlans' | 'promptsLeaveSpores' | 'eventRefPromptsLeaveSpores' | 'servedItemsOfReceipts' | 'eventOmissions' | 'eventRawResources';
-export type RoundTripCaseName = never;
 
 /** The two store shapes a Deployment runs on. */
 export type StoreShape = 'native' | 'hosted';
@@ -26,7 +23,7 @@ export type SessionRoute =
     kind: 'through';
     parent: string;
     join: Readonly<Record<string, string>>; // child column → parent column; the parent is session-owned
-    /** The child stores the parent's session_id, which also identifies it in portable artifacts. */
+    /** The child stores the parent's session_id itself. */
     storedSessionId?: true;
     /** Two ascending parent index columns for paging a child with the same key as its parent. */
     pageBy?: readonly [column: string, tie: string];
@@ -39,23 +36,14 @@ export type Scope =
   /** A run's evidence: `retire: 'child'` rows go when run retention retires the run; 'body' rows release through the body path. */
   | { kind: 'run'; retire: 'child' | 'body' | 'keep' };
 
-export function hasStoredSessionId(scope: Scope): boolean {
-  return scope.kind === 'session' && (scope.route.kind === 'column' || scope.route.storedSessionId === true);
-}
-
 /** An edge SQL does not enforce: a join, a JSON field or a namespace/record id naming another table's row. */
-interface LogicalJoin {
+interface LogicalParent {
+  parent: string;
   join: Readonly<Record<string, string>>;
   where?: Readonly<Record<string, string>>;
-  /** Drop this row from a portable snapshot or import when a matching parent belongs to a tombstoned session. */
+  /** This row counts as the session's own while a matching parent belongs to it. */
   tombstoneFilter?: true;
 }
-
-export type LogicalParent = LogicalJoin & (
-  /** The order in which export refuses missing capture parents. */
-  | { parent: 'sessions' | 'transcripts'; capture: number }
-  | { parent: string; capture?: never }
-);
 
 type BlobHolder = {
   /** First snapshot schema whose table must hold this reference. */
@@ -71,13 +59,13 @@ type BlobHolder = {
     onMissing?: 'report';
   }
   /** The bytes are held through a registered content proof. */
-  | { held: 'proof'; column: string; importRequires?: true }
+  | { held: 'proof'; column: string }
 );
 
 /** How a table names a Project blob, including lookups that do not keep bytes alive. */
 export type ObjectReference = { family: 'blob' } & (BlobHolder | { held: 'none'; column: string; reason: string });
 
-/** Where a derived table's rows come from. A rebuild disposition is judged against these inputs. */
+/** Where a derived table's rows come from. */
 export interface Derivation {
   inputs: readonly string[];
   by: { kind: 'trigger' } | { kind: 'catchup'; projection: ProjectionName } | { kind: 'writer'; name: string } | { kind: 'conversion' };
@@ -112,27 +100,6 @@ export interface RecoveryDisposition {
   transforms?: readonly RecoveryTransform[];
   checks?: readonly RecoveryCheck[];
 }
-
-// Export and additive import
-export interface ExportApply {
-  write: 'insert' | 'emptyOnly' | 'session' | 'document' | 'pack' | 'registered' | 'ownership' | 'runRetirement' | { owned: OwnedRestorerName };
-  foreignAuthority?: true;   // a foreign-lineage import inserts the row revoked
-  paced?: true;              // one row per batch
-  uncounted?: true;          // the import never inserts it; its count is decided without writing
-  runRetention?: true;       // left out with its run when the run's bodies are no longer registered
-}
-type ExportBase = { /** A document conversion clears this table before rebuilding the session. */ conversion?: 'clear' };
-export type ExportDisposition<CaseName extends string = RoundTripCaseName> = ExportBase & (
-  | { kind: 'carry'; apply: ExportApply }
-  /** Rebuilt at the destination from `derivation`; the named round-trip case proves the rebuild equal. */
-  | { kind: 'rebuild'; roundTrip: CaseName }
-  /** Rebuilt at the destination with no equality proof; `loss` is what the import outcome says, null when none is known. Allowance-listed. */
-  | { kind: 'approximate'; loss: string | null; evidence?: CaseName }
-  /** This store's own state: the destination's lifecycle writes it. */
-  | { kind: 'destination'; reason: string; loss?: string }
-  /** Primary data the export does not carry; the import outcome says so. */
-  | { kind: 'notCarried'; loss: string }
-);
 
 // Session deletion
 export interface SessionReference {
@@ -170,8 +137,8 @@ export type SessionDeletionAction =
   | { kind: 'unresolved'; today: 'keep' | 'indirect'; question: string };
 export type SessionDeletion = { kind: 'none' } | { kind: 'actions'; actions: readonly [SessionDeletionAction, ...SessionDeletionAction[]] };
 
-
-export type TableDeclaration = {
+export interface TableDeclaration {
+  table: string;
   /** The module that owns the table's writes, relative to `packages/myco-server/src/`. */
   owner: string;
   /** Primary key columns in key order; the gate holds them equal to `pragma_table_info`. */
@@ -186,10 +153,4 @@ export type TableDeclaration = {
   derivation?: Derivation;                    // required when nature is 'derived'
   recovery?: RecoveryDisposition;
   sessionDeletion: SessionDeletion;
-} & (
-  | { table: SessionDeletionTable; scope: Extract<Scope, { kind: 'session' }> & { route: { kind: 'column' } }; export: ExportDisposition }
-  | { table: string; export: ExportDisposition & { conversion?: never } }
-);
-
-/** A table a numbered step dropped, and what an artifact naming it gets. */
-export interface RetiredTableName { table: string; retiredAt: number; artifact: 'refuse' | 'skip' | 'report' }
+}

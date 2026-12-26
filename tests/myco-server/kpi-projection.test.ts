@@ -1,10 +1,8 @@
-import { memoryBlobStore } from './helpers/fixtures.js';
 import { describe, expect, it } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { commit } from '@myco-server-worker/db/index.js';
 import { KPI_MEASURES, kpiTriggers, reconcileKpi } from '@myco-server-worker/db/insights/kpi-reconcile.js';
-import { catchUpPhase, catchUpProjections, kpiPageStatements, projectionReadiness, resetProjectionCatchup, PROJECTION_PAGE_SIZE } from '@myco-server-worker/db/projections/catchup.js';
-import { kpiCatchupSeed } from '@myco-server-worker/db/insights/kpi-catchup.js';
+import { catchUpPhase, catchUpProjections, kpiPageStatements, projectionReadiness, PROJECTION_PAGE_SIZE } from '@myco-server-worker/db/projections/catchup.js';
 import { sqliteRelationalStore } from '@myco-server-worker/platform/bun/sqlite.js';
 import {
   readKpis,
@@ -12,12 +10,10 @@ import {
   type KpiWindow,
 } from '@myco-server-worker/db/insights/kpis.js';
 import { kpis_readKpis as sourceKpis } from './helpers/kpi-oracle.js';
-import { BACKUP_FORMAT, deploymentId, backupArtifact, createBackup } from '@myco-server-worker/core/backup.js';
-import { restoreArtifact } from './helpers/restore-artifact.js';
-import { SERVER_SCHEMA_VERSION } from '@myco-server-worker/constants.js';
 import { tombstoneSession } from './helpers/session-deletion.js';
 import { rig, NOW, DAY, PROJECT, OTHER } from './helpers/kpi-fixture.js';
 import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
+import { resetProjectionCatchup } from './helpers/projection-rebuild.js';
 
 type Fixture = ReturnType<typeof rig>;
 const TODAY = Math.floor(NOW / DAY);
@@ -203,34 +199,6 @@ describe('KPI projection critical flow', () => {
     } finally { r.sqlite.close(); }
   });
 
-  it('rebuilds generated KPI state and restores source history without stale derived counts', async () => {
-    const r = rig(), target = rig();
-    try {
-      expect((await readKpis(r.db, { window: null, now: NOW })).state).toBe('ready');
-      for (const trigger of kpiTriggers()) {
-        r.sqlite.exec(`DROP TRIGGER ${trigger.name}`);
-        r.sqlite.exec(trigger.sql);
-      }
-      r.session('generated'); r.prompt('p', 'generated');
-      const expected = await oracle(r, null);
-      expect(await measured(r, null)).toEqual(expected);
-      r.sqlite.exec("DELETE FROM projection_catchup WHERE projection='kpi'");
-      for (const sql of kpiCatchupSeed()) r.sqlite.exec(sql);
-      expect((await readKpis(r.db, { window: null, now: NOW })).state).toBe('building');
-      await catchUpProjections(r.db, { budget: { calls: 2000, wallMs: 10000 } });
-      expect(await measured(r, null)).toEqual(expected);
-      r.sqlite.exec('UPDATE kpi_daily SET prompts=999');
-      const blobs = memoryBlobStore();
-      const saved = await createBackup(r.db, blobs, { producer: 'test', now: NOW });
-      const artifact = (await backupArtifact(r.db, blobs, saved.id))!;
-      await restoreArtifact(target.db, { authorization: { kind: 'recovery' }, text: artifact.text, allowForeignLineage: true });
-      await catchUpProjections(target.db, { blobs, budget: { calls: 2000, wallMs: 10000 } });
-      expect(target.sqlite.query("SELECT session_id FROM sessions WHERE session_id='generated'").all()).toEqual([{ session_id: 'generated' }]);
-      expect(await measured(target, null)).toEqual(await oracle(target, null));
-      expect((await measured(target, null)).servedShare.sampleSize).toBe(0);
-    } finally { r.sqlite.close(); target.sqlite.close(); }
-  });
-
   it('preserves malformed skipped text on answer insert and update without counting it', async () => {
     const r = rig();
     try {
@@ -269,26 +237,6 @@ describe('KPI projection critical flow', () => {
       expect(await projectionReadiness(r.db, 'kpi')).toBe('ready');
       expect(await catchUpProjections(r.db)).toEqual({ changed: 0, more: false });
       expect(await measured(r, null)).toEqual(await oracle(r, null));
-    } finally { r.sqlite.close(); }
-  });
-
-  it('invalidates readiness through the restore path and converges again through the wake job', async () => {
-    const r = rig();
-    try {
-      r.session('a'); r.prompt('p1', 'a');
-      const before = snapshot(r);
-      const header = { format: BACKUP_FORMAT, deploymentId: await deploymentId(r.db), schemaVersion: SERVER_SCHEMA_VERSION, createdAt: NOW, producer: 'test', counts: {} };
-      await restoreArtifact(r.db, { authorization: { kind: 'recovery' }, text: JSON.stringify(header) + '\n' });
-      expect(await projectionReadiness(r.db, 'kpi')).toBe('building');
-      const { JOB_IMPLEMENTATIONS } = await import('@myco-server-worker/core/jobs-run.js');
-      const { sqliteEnv } = await import('./helpers/fixtures.js');
-      const runtime = sqliteEnv();
-      try {
-        let wakes = 0;
-        while ((await JOB_IMPLEMENTATIONS['projection-catch-up']!({ ...runtime.serverEnv, db: r.db }, NOW, 'sleep') as { more: boolean }).more) expect(++wakes).toBeLessThan(50);
-      } finally { runtime.sqlite.close(); }
-      expect(await projectionReadiness(r.db, 'kpi')).toBe('ready');
-      expect(snapshot(r)).toEqual(before);
     } finally { r.sqlite.close(); }
   });
 

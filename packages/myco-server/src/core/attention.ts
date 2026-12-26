@@ -54,7 +54,6 @@ import { RUN_CLOSE_RULES } from './run-postconditions.js';
 import { stoppedTranscripts } from '../ingest/parse.js';
 import { setAsideSessions } from '../db/documents/set-aside.js';
 import { searchBacklog } from '../db/search/blob-index.js';
-import { latestBackupAt } from '../db/backup/reads.js';
 import { lastWorkerContactAt, CONTACT_RECENT_MS } from './worker-contacts.js';
 import { readAgentAttention, type AgentTookOverItem, type AgentWorkStoppedItem } from './agent-attention.js';
 import { grantsExpiringBy } from '../auth/grants.js';
@@ -131,14 +130,10 @@ export interface AttentionAnswer {
 
 type Rule = { kind: AttentionKind; read: (env: ServerEnv, now: number, harnessFacts: () => Promise<HarnessAttentionFact[]>, metadata: () => Promise<StatusMetadata>, repositoryFacts: () => Promise<RepositoryNotice[]>, storage: Promise<StorageAnswer>) => Promise<AttentionItem[]> };
 
-/** The instant of the last backup, from the backup index and from the recovery producer's last complete attempt. */
-async function lastBackup(env: ServerEnv): Promise<number | null> {
-  const indexed = await latestBackupAt(env.db);
-  if (env.recovery === undefined) return indexed;
-  const recovery = env.recovery;
+/** When the recovery producer's last attempt began, where it is complete. */
+async function lastBackup(recovery: NonNullable<ServerEnv['recovery']>): Promise<number | null> {
   const status = await within(() => recovery.status(), PRODUCER_STATUS_MS, Date.now);
-  const produced = status.stage === 'complete' ? status.startedAt : null;
-  return indexed === null ? produced : produced === null ? indexed : Math.max(indexed, produced);
+  return status.stage === 'complete' ? status.startedAt : null;
 }
 
 const RULES: readonly Rule[] = [
@@ -189,7 +184,7 @@ const RULES: readonly Rule[] = [
       if (env.recovery === undefined) return [];
       const intervalHours = await scheduledIntervalHours(env);
       if (intervalHours === null) return [];
-      const lastBackupAt = await lastBackup(env);
+      const lastBackupAt = await lastBackup(env.recovery);
       const overdue = lastBackupAt === null || now - lastBackupAt > 2 * intervalHours * HOUR_MS;
       return overdue ? [{ kind: 'backup_overdue', tone: 'warn', lastBackupAt, intervalHours }] : [];
     },

@@ -226,7 +226,7 @@ it('D1 dashboard polls keep the same cost with twenty thousand and one hundred t
     '/api/sessions?limit=50', `/api/sessions?window=activity&limit=200&${today}`, `/api/spores?limit=200&${today}`, `/api/work?timeline=today&${today}`,
     '/auth/me',
     '/api/attention', '/api/work/now', '/api/status', '/api/settings', '/api/embedding/switch', '/api/kpis?window=30',
-    '/api/backups/restores/poll-restore', '/api/projects/poll/release-provenance', '/api/projects/poll/runs/poll-live',
+    '/api/projects/poll/release-provenance', '/api/projects/poll/runs/poll-live',
     `/api/sessions?limit=50&project=poll&state=open&window=activity&since=${now - 3_600_000}`,
     '/api/maintenance', '/api/machines/poll-machine/settings',
   ];

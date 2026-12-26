@@ -6,7 +6,7 @@ import { describe, expect, it } from 'bun:test';
 import { sqliteEnv } from './helpers/fixtures.js';
 import { LINKED_SUB, OWNER_ENV, ownerCookie } from './helpers/owner.js';
 import worker from '@myco-server-worker/index.js';
-import { catchUpProjections, resetProjectionCatchup } from '@myco-server-worker/db/projections/catchup.js';
+import { catchUpProjections } from '@myco-server-worker/db/projections/catchup.js';
 import { WORK_TIMELINE_PAGE } from '@myco-server-worker/db/runs/history.js';
 import { listQueuedAcrossProjects } from '@myco-server-worker/db/runs/queue.js';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
@@ -14,6 +14,7 @@ import { measuredStore } from './helpers/read-budget.js';
 import { schemaD1Root, schemaSqlite } from './helpers/schema-template.js';
 import { applySchemaSteps } from './helpers/migrate.js';
 import { NEXT_WORK_HISTORY } from '@myco-server-worker/db/schema-vNEXT-work-history.js';
+import { resetProjectionCatchup } from './helpers/projection-rebuild.js';
 
 const DAY = 86_400_000;
 const NOW = 1_700_000_000_000;

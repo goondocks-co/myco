@@ -11,11 +11,6 @@ function referenceHolds(ref: Omit<BlobReference, 'sinceSchema'>, project: string
 export const blobHeld = (project: string, key: string): string =>
   REGISTERED_BLOB_OBJECTS.blobHolders.map((ref) => referenceHolds(ref, project, key)).join(' OR ');
 
-/** SQL true when a retained event names the bundle in its Project. */
-export function bundleHeld(project: string, id: string): string {
-  return REGISTERED_BLOB_OBJECTS.bundleHolders.map(ref => referenceHolds(ref, project, id)).join(' OR ');
-}
-
 /**
  * Pairs one statement checks. A page travels as one JSON parameter read through `json_each`: the statement binds one
  * value and contains no compound select. The hosted store caps a compound select at five terms and bounds the

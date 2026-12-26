@@ -15,8 +15,6 @@ import { ingestEvent } from './helpers/capture.js';
 import { cardWriteStatement, NONE_CARD } from '@myco-server-worker/core/turn-cards.js';
 import { sessionProgressStatement } from '@myco-server-worker/db/learning/progress.js';
 import { commit } from '@myco-server-worker/db/index.js';
-import { createBackup, backupArtifact } from '@myco-server-worker/core/backup.js';
-import { restoreThroughJob, shareBlobs } from './helpers/restore-through-job.js';
 import { asOwner, OWNER_ENV, LINKED_SUB } from './helpers/owner.js';
 import { captureDocumentTranscript, withDocumentStores } from './helpers/document-stores.js';
 import { envelope, memoryBlobStore, recordingLimiter, uuid } from './helpers/fixtures.js';
@@ -182,8 +180,7 @@ test('long-session routes keep exact rollups across sealed pages, late outcomes 
   });
 }, 60_000);
 
-test('summary catch-up resumes on the publisher budget and preserves cards in backups', async () => {
-  const artifacts = new Map<string, { text: string; blobs: ReturnType<typeof memoryBlobStore>; rows: Record<string, unknown>[]; turn: string }>();
+test('summary catch-up resumes on the publisher budget', async () => {
   await withDocumentStores(async (db, target) => {
     const blobs = memoryBlobStore(), now = Date.now() - 3_600_000;
     const patch = '*** Begin Patch\n*** Update File: old.ts\n-old\n+' + 'x'.repeat(300_000) + '\n*** Add File: late.ts\n+new\n*** End Patch';
@@ -234,19 +231,6 @@ test('summary catch-up resumes on the publisher budget and preserves cards in ba
     expect(detail.tools.files,target).toEqual(['old.ts','late.ts']);
     expect(detail.tools.myco,target).toEqual([{tool:'myco_spores',op:'get',count:3,failed:2}]);
     expect(detail.tools.filesNamed,target).toBe(2);
-    const backup = await createBackup(db, blobs, { producer: 'test', now: Date.now() });
-    const artifact = (await backupArtifact(db, blobs, backup.id))!;
-    expect(artifact.text, target).toContain('"headline":"shipped"');
-    artifacts.set(target, { text: artifact.text, blobs, turn, rows: (await db.prepare('SELECT * FROM blobs').all<Record<string, unknown>>()).results });
-  });
-  await withDocumentStores(async (db, target) => {
-    const source = artifacts.get(target)!, blobs = memoryBlobStore();
-    await shareBlobs(db, blobs, source, 40_000);
-    await restoreThroughJob(db, { text: source.text, blobs, allowForeignLineage: true, authorization: { kind: 'recovery' } });
-    expect(await db.prepare(`SELECT files_edited,myco_calls FROM session_documents WHERE session_id='old'`).first(), target).toEqual({ files_edited: 2, myco_calls: 3 });
-    expect(await db.prepare(`SELECT headline FROM turn_cards WHERE turn_key=?`).bind(source.turn).first(), target).toEqual({ headline: 'shipped' });
-    const rollup = await db.prepare(`SELECT tool_rollup FROM session_prompts WHERE prompt_id=?`).bind(source.turn).first<{ tool_rollup: string }>();
-    expect(JSON.parse(rollup!.tool_rollup), target).toMatchObject({ filesEdited: 2, myco: [{ name: 'myco_spores:get', count: 3, failed: 2 }] });
   });
 }, 60_000);
 

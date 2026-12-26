@@ -9,7 +9,6 @@ export const PROJECTIONS_TABLES: readonly TableDeclaration[] = [
       { step: 'embeddingReset', effect: 'reset', modes: ['replacement', 'fork'], stores: ['native'], when: 'rebuildEmbeddings' },
       { step: 'embeddingReset', effect: 'reset', modes: ['replacement', 'fork'], stores: ['hosted'] },
     ] },
-    export: { kind: 'destination', reason: 'Projection catch-up tracks its own rebuild progress on the destination.' },
     sessionDeletion: { kind: 'none' },
   },
 ];

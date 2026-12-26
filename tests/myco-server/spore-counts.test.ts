@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { sqliteEnv } from './helpers/fixtures.js';
 import { configureSqliteLibrary } from '@myco-server-worker/platform/bun/sqlite-library.js';
-import { catchUpProjections, resetProjectionCatchup } from '@myco-server-worker/db/projections/catchup.js';
+import { catchUpProjections } from '@myco-server-worker/db/projections/catchup.js';
 import { activeSporesAtLeast, sporeTotal } from '@myco-server-worker/db/spores/counts.js';
 import { planStatusTotals } from '@myco-server-worker/db/plans/counts.js';
+import { resetProjectionCatchup } from './helpers/projection-rebuild.js';
 
 configureSqliteLibrary();
 const DAY = 86_400_000;

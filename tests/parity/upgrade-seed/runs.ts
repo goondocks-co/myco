@@ -3,10 +3,10 @@ import { expect } from 'bun:test';
 import { toBase64Url } from '@myco-server-worker/base64.js';
 import { WORKER_CAPABILITIES } from '@goondocks/myco-shared/repository';
 import { offeredHarness } from '../../myco-server/helpers/offered-harness.ts';
-import { ageRows, documentsPublished } from '../harness.ts';
+import { ageRows, documentsPublished, lit } from '../harness.ts';
 import { client, pick, setting, type RouteTarget, type SeedTarget } from './requests.ts';
 
-/** The runs, runner and backup a Deployment's owner started. */
+/** The runs and runner a Deployment's owner started, and an export its server holds. */
 export interface RunsSeed {
   queued: string;
   claimed: string;
@@ -23,7 +23,7 @@ const dispatch = async (target: SeedTarget): Promise<string> => {
 
 /**
  * A runner the owner approved through the device flow, which reports its model catalog and claims the turn cards an
- * ended session is due (an attempt), a run the owner withdrew from the queue, one left queued, and a backup the owner made.
+ * ended session is due (an attempt), a run the owner withdrew from the queue, one left queued, and an export an earlier server made.
  */
 export async function seedRuns(target: SeedTarget, stamp: number, ended: string): Promise<RunsSeed> {
   // The owner lets workers run scheduled work within a daily budget, on a harness each worker signs in itself.
@@ -70,12 +70,13 @@ export async function seedRuns(target: SeedTarget, stamp: number, ended: string)
   // A run the owner withdraws leaves the queue, which counts the hour it waited.
   expect((await owner(target, `/api/projects/${target.projectId}/runs/${await dispatch(target)}/cancel`, { method: 'POST' })).status).toBe(200);
   const queued = await dispatch(target);
-  const backup = await owner(target, '/api/backups', { method: 'POST', body: '{}' });
-  expect(backup.status).toBe(200);
-  return { queued, claimed, running, runner, backup: String(backup.body.backup.id) };
+  // An export an earlier server made: its row stays, and no route reads it.
+  const backup = crypto.randomUUID();
+  await target.sql(`INSERT INTO backups(id,key,created_at,size_bytes,counts_json,schema_version,producer) VALUES (${lit(backup)},${lit(`backups/${backup}.ndjson`)},${stamp},2,'{}',854,'upgrade-seed')`);
+  return { queued, claimed, running, runner, backup };
 }
 
-/** What the owner reads of the seeded runs, runner, catalog and backup. */
+/** What the owner reads of the seeded runs, runner and catalog. */
 export async function observeRuns(target: RouteTarget, seed: RunsSeed): Promise<Record<string, unknown>> {
   const project = `/api/projects/${target.projectId}`;
   const run = async (id: string) => {
@@ -83,7 +84,6 @@ export async function observeRuns(target: RouteTarget, seed: RunsSeed): Promise<
     return [answer.status, pick(answer.body.run, ['id', 'task', 'status', 'startedBy']), answer.body.attemptCount];
   };
   const runners = await owner(target, '/api/runners');
-  const backups = await owner(target, '/api/backups');
   return {
     queued: await run(seed.queued),
     claimed: await run(seed.claimed),
@@ -93,6 +93,5 @@ export async function observeRuns(target: RouteTarget, seed: RunsSeed): Promise<
       // The model catalog the runner reported.
       models: (row.models ?? []).map((catalog) => pick(catalog, ['harness', 'source', 'available', 'fetchedAt'])),
     }))],
-    backup: [backups.status, (backups.body.backups ?? []).filter((row: { id: string }) => row.id === seed.backup).map((row: unknown) => pick(row, ['id', 'present']))],
   };
 }

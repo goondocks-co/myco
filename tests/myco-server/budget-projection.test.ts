@@ -6,8 +6,6 @@ import { automaticFits, budgetHold } from '@myco-server-worker/db/runs/budget-po
 import { BUDGET_WINDOW_MS } from '@myco-server-worker/core/budget-policy.js';
 import { catchUpProjections, projectionReadiness } from '@myco-server-worker/db/projections/catchup.js';
 import { SPEND_DUE_READ_LIMIT, SPEND_EXPIRY_PAGE, expireSpend } from '@myco-server-worker/db/runs/admission.js';
-import { restoreAttemptStatement } from '@myco-server-worker/core/attempt-accounting.js';
-import { rows } from '@myco-server-worker/db/index.js';
 import { holdSentence } from '@goondocks/myco-shared/run-holds';
 
 type Fixture = Awaited<ReturnType<typeof budgetFixture>>;
@@ -103,7 +101,7 @@ describe('rolling spend accounting', () => {
     } finally { kept.sqlite.close(); rebuilt.sqlite.close(); }
   });
 
-  it('expires settled claims in bounded pages as new attempts arrive and keeps restored settlements exact', async () => {
+  it('expires settled claims in bounded pages as new attempts arrive and keeps later prices exact', async () => {
     const f = await budgetFixture();
     try {
       for (let i = 0; i < 3 * SPEND_EXPIRY_PAGE; i++) f.history(`aging${i}`, 0.01, 'automatic', f.now - BUDGET_WINDOW_MS + i);
@@ -113,15 +111,14 @@ describe('rolling spend accounting', () => {
       expect(due()).toBe(2 * SPEND_EXPIRY_PAGE + 1);
       expect((await spent(f, f.now + 3 * SPEND_EXPIRY_PAGE)).automatic).toBe(0.02);
 
-      // A restored settlement for an attempt still in the window moves the totals to its priced cost.
-      f.history('restored', null, 'automatic', f.now + 3 * SPEND_EXPIRY_PAGE, 0.10);
-      f.sqlite.run("UPDATE agent_run_attempts SET cost_usd=NULL,cost_source=NULL WHERE attempt_id='restored'");
+      // A price that arrives late for an attempt still in the window moves the totals to its priced cost.
+      f.history('late', null, 'automatic', f.now + 3 * SPEND_EXPIRY_PAGE, 0.10);
+      f.sqlite.run("UPDATE agent_run_attempts SET cost_usd=NULL,cost_source=NULL WHERE attempt_id='late'");
       expect((await spent(f, f.now + 3 * SPEND_EXPIRY_PAGE)).automatic).toBe(0.02 + 0.10);
-      const restoredRow = f.sqlite.query("SELECT * FROM agent_run_attempts WHERE attempt_id='restored'").get() as Record<string, unknown>;
-      await rows(f.db, restoreAttemptStatement({ ...restoredRow, cost_usd: 0.04, cost_source: 'actual' }));
+      f.sqlite.run("UPDATE agent_run_attempts SET cost_usd=0.04,cost_source='actual' WHERE attempt_id='late'");
       expect((await spent(f, f.now + 3 * SPEND_EXPIRY_PAGE)).automatic).toBe(0.06);
       // Deleting a run removes its attempts' contribution with it.
-      f.sqlite.run("DELETE FROM agent_runs WHERE id='restored'");
+      f.sqlite.run("DELETE FROM agent_runs WHERE id='late'");
       expect((await spent(f, f.now + 3 * SPEND_EXPIRY_PAGE)).automatic).toBe(0.02);
     } finally { f.sqlite.close(); }
   });

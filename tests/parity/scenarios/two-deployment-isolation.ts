@@ -14,7 +14,6 @@ import { lit, MACHINE_ID, MEMBER_ID, SESSION_SECRET, memberHeadersFor, type Pari
 import { browser, credentials, selectOwner } from '../clients/identity.ts';
 import { linkedMember, dispatch, takeRun, repository, runDetail } from '../clients/runs.ts';
 import { allowWorkerClaims, owner, putCapability, putSetting } from '../clients/requests.ts';
-import { settledRestore } from '../clients/restore.ts';
 import { transplantSecret } from '../historical-storage/sealed-secret.ts';
 import { revisionHeaders } from '../settings-revision.ts';
 
@@ -280,7 +279,6 @@ async function roleMatrix(target: ParityTarget, rawKey: string): Promise<void> {
     const deniedPoll = await request(target, 'POST', '/auth/device/poll', {}, JSON.stringify({ device_code: denied.device_code }));
     expect(await deniedPoll.json() as { error: string }).toEqual({ error: 'access_denied' });
     expect(await status(actor, 'GET', '/api/secrets')).toBe(admin ? 200 : 403);
-    expect(await status(actor, 'GET', '/api/backups')).toBe(admin ? 200 : 403);
     expect(await status(actor, 'PUT', '/api/secrets/anthropic', { value: `synthetic-matrix-${actor.role}-${target.deploymentId}` }))
       .toBe(admin ? 200 : 403);
     expect(await status(actor, 'DELETE', '/api/secrets/anthropic')).toBe(admin ? 200 : 403);
@@ -358,27 +356,6 @@ async function roleMatrix(target: ParityTarget, rawKey: string): Promise<void> {
   expect(await status(actors[2], 'POST', cancelPath(ownRun))).toBe(200);
   expect(await status(actors[1], 'POST', cancelPath(otherRun))).toBe(200);
   for (const id of [ownRun, otherRun]) expect((await runDetail(target, id)).run.status).toBe('failed');
-
-  expect(await status(actors[2], 'POST', '/api/backups')).toBe(403);
-  for (const actor of actors.slice(0, 2)) {
-    const backup = await request(target, 'POST', '/api/backups', actor.headers);
-    expect(backup.status).toBe(200);
-    const backupId = (await backup.json() as { backup: { id: string } }).backup.id;
-    const previewPath = `/api/backups/${backupId}/restore-preview`;
-    expect(await status(actors[2], 'POST', previewPath)).toBe(403);
-    for (const viewer of actors.slice(0, 2)) {
-      const preview = await request(target, 'POST', previewPath, viewer.headers);
-      expect(preview.status).toBe(200);
-      const body = await preview.json() as { restore: { allowed: boolean; reason: string | null }; header: { counts: Record<string, number> } };
-      expect(body.header.counts.members ?? 0).toBeGreaterThan(0);
-      expect(body.restore).toEqual(viewer.role === 'owner'
-        ? { allowed: true, reason: null }
-        : { allowed: false, reason: 'Only the owner can restore a backup that includes members or access authority.' });
-    }
-    expect(await status(actors[2], 'POST', `/api/backups/${backupId}/restore`)).toBe(403);
-    const restored = await settledRestore((path, asked) => browser(target, path, actor.headers, asked), `/api/backups/${backupId}/restore`, {});
-    expect(restored.status).toBe(actor.role === 'owner' ? 200 : 403);
-  }
 
   const ownerCredential = async () => (await credentials(target)).find(row => row.id === ownerTokenId)!;
   const memberStop = await request(target, 'POST', `/api/machines/${MACHINE_ID}/stop`, actors[2].headers);

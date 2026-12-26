@@ -16,13 +16,14 @@ import { issueEnrollmentAuthority } from '@myco-server-worker/auth/enrollment.js
 import { HARNESS_MEMBER_ID, MEMBER_TOKEN_TTL_MS } from '@myco-server-worker/constants.js';
 import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
 import { pruneRevokedCredentials } from '@myco-server-worker/db/credential-retention.js';
-import { catchUpProjections, resetProjectionCatchup } from '@myco-server-worker/db/projections/catchup.js';
+import { catchUpProjections } from '@myco-server-worker/db/projections/catchup.js';
 import { TOOL_REGISTRY } from '@myco-server-worker/mcp/registry.js';
 import { asCaller } from './helpers/capture.js';
 import { askedBy } from './helpers/owner.js';
 import { sqliteRelationalStore } from '@myco-server-worker/platform/bun/sqlite.js';
 import { measuredStore } from './helpers/read-budget.js';
 import { schemaD1Root, schemaSqlite } from './helpers/schema-template.js';
+import { resetProjectionCatchup } from './helpers/projection-rebuild.js';
 
 const NOW = 1_800_000_000_000;
 const stores = ['native', 'D1'] as const;

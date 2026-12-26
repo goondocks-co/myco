@@ -1,5 +1,5 @@
 /**
- * Backups and Upkeep, as an admin reads them under Settings › Advanced: backups made here and their refusals,
+ * Backups and Upkeep, as an admin reads them under Settings › Advanced: how this server is backed up,
  * automatic recovery in every state it can be in, housekeeping run on demand, and the store's routine checks.
  */
 import { dashboardMe } from '../helpers/dashboard-permissions';
@@ -9,7 +9,6 @@ import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import App from '../../packages/myco-server/ui/src/App';
 import { AppearanceProvider } from '../../packages/myco-server/ui/src/providers/appearance';
-import { EXPORT_TOO_LARGE_WORDS } from '@goondocks/myco-shared/backup-words';
 import { availableWords, backlogWords, cadenceWords, latestWords, outcomeWords, reportWords } from '../../packages/myco-server/ui/src/features/admin/health/words';
 
 const ME = { sub: '583231', login: 'octocat', member: { id: 'mem_1', label: 'chris', role: 'admin' as const } };
@@ -31,7 +30,6 @@ const base: Record<string, Route> = {
   '/api/projects': () => Response.json(PROJECTS),
   '/api/status': () => Response.json(STATUS),
   '/api/attention': () => Response.json({ items: [], unavailable: [] }),
-  '/api/backups': () => Response.json({ backups: [] }),
   '/api/maintenance': () => Response.json({ checks: [] }),
   '/api/credentials': () => Response.json({ rows: [], cursor: null }),
   '/api/machines': () => Response.json({ machines: [], cursor: null }),
@@ -68,67 +66,18 @@ describe('backups under Settings › Advanced', () => {
   it('explains the hosted hold on deleted stored data', async () => {
     server({ '/api/status': () => Response.json({ ...STATUS, target: 'cloudflare' }) });
     mount();
-    expect((await screen.findByTestId('stored-data-hold')).textContent).toContain('Deleted session data, attachments and exports are kept for 30 days before they are removed. Released full recovery copies are not kept.');
+    expect((await screen.findByTestId('stored-data-hold')).textContent).toContain('Deleted session data and attachments are kept for 30 days before they are removed. Released full recovery copies are not kept.');
   });
 
-  it('says what an export is for and how this server is backed up, and words a refused export by its code, never the server\'s sentence', async () => {
-    const message = 'the server’s own sentence';
-    let code = 'bad_request';
-    server({
-      '/api/backups': (init) => init?.method === 'POST'
-        ? Response.json({ error: code, message, reason: message }, { status: 400 })
-        : Response.json({ backups: [] }),
-    });
+  it('says how this server is backed up, with nothing to make or import here', async () => {
+    const { requested } = server({});
     mount();
-    expect((await screen.findByTestId('export-purpose')).textContent).toBe('An export carries records into another server. To back up this server, run myco server backup: back up and restore a server.');
+    expect((await screen.findByTestId('server-backup')).textContent).toBe('To back up this server, run myco server backup: back up and restore a server.');
     expect(screen.getByRole('link', { name: 'back up and restore a server' }).getAttribute('href'))
       .toBe('https://github.com/goondocks-co/myco/blob/main/docs/self-hosting.md#back-up-and-restore');
-    fireEvent.click(await screen.findByRole('button', { name: 'Create export' }));
-    expect(await screen.findByText('The server refused this')).toBeTruthy();
-    code = 'export_too_large';
-    fireEvent.click(screen.getByRole('button', { name: 'Create export' }));
-    expect(await screen.findByText(EXPORT_TOO_LARGE_WORDS)).toBeTruthy();
-    expect(EXPORT_TOO_LARGE_WORDS).toBe('An export of this size is not supported: an export holds at most 10,000 records and about 8 MiB. To back up this server, run myco server backup --to <directory> --target <local|cloudflare>.');
-    expect(screen.queryByText(message)).toBeNull();
-    expect(screen.getByText('No exports yet. The first one is a click away.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /^(Create export|Import)/ })).toBeNull();
     expect(screen.queryByTestId('stored-data-hold')).toBeNull();
-  });
-
-  it('lists a backup by when it was made, with its size, and downloads, pins and restores it from its menu', async () => {
-    const posts: Array<{ path: string; body: unknown }> = [];
-    let pinned = 0;
-    const row = () => ({ id: 'bk_7f3a9c0e21', key: 'backups/1.sqlite', created_at: Date.parse('2026-09-01T12:00:00Z'), size_bytes: 3 * 1024 * 1024, counts_json: '{}', schema_version: 57, producer: 'mem_1', pinned, verification: { state: 'verified', checkedAt: 0, detail: null } });
-    server({
-      '/api/backups': () => Response.json({ backups: [row()] }),
-      '/api/backups/bk_7f3a9c0e21/pin': (init) => { const body = JSON.parse(String(init!.body)); posts.push({ path: 'pin', body }); pinned = body.pinned ? 1 : 0; return Response.json({ pinned: body.pinned }); },
-    });
-    mount();
-    const list = await screen.findByRole('group', { name: 'Exports' });
-    expect(list.textContent).toContain('3.0 MB · schema version 57');
-    expect(list.textContent).not.toContain('bk_7f3a9c0e21');
-    expect(within(list).getByRole('link', { name: 'Download' }).getAttribute('href')).toBe('/api/backups/bk_7f3a9c0e21/artifact');
-    fireEvent.click(within(await openMenu(/^More for the export of /, list)).getByRole('menuitem', { name: 'Pin' }));
-    await waitFor(() => expect(posts).toEqual([{ path: 'pin', body: { pinned: true } }]));
-    expect(await within(list).findByText('Pinned')).toBeTruthy();
-  });
-
-  it('keeps a retention failure on the page until the work is finished, and says when a backup had no digest to check', async () => {
-    const at = Date.parse('2026-09-01T12:00:00Z');
-    server({ '/api/backups': () => Response.json({ backups: [{ id: 'bk_old', key: 'k', created_at: at, size_bytes: 2048, counts_json: '{}', schema_version: 1, producer: 'm', pinned: 0, verification: { state: 'unverified', checkedAt: at, detail: null } }],
-      cursor: null, retention: { at, outcome: { state: 'pruned', pruned: 16, deferred: 0, remaining: true }, lastFailure: { at, errorClass: 'db' } } }) });
-    mount();
-    expect(await screen.findByText(/Export retention failed on/)).toBeTruthy();
-    expect(screen.getByText(/size matched .*no digest to compare/)).toBeTruthy();
-  });
-
-  it('marks a backup whose file is missing, and offers no download or restore for it', async () => {
-    server({ '/api/backups': () => Response.json({ backups: [{ id: 'bk_old', key: 'k', created_at: 0, size_bytes: 2048, counts_json: '{}', schema_version: 50, producer: 'selfhosted', pinned: 0, verification: { state: 'failed', checkedAt: 0, detail: 'absent' } }] }) });
-    mount();
-    const list = await screen.findByRole('group', { name: 'Exports' });
-    expect(within(list).getByText('File missing')).toBeTruthy();
-    expect(within(list).queryByRole('link', { name: 'Download' })).toBeNull();
-    const restore = within(await openMenu(/^More for the export of /, list)).getByRole('menuitem', { name: 'Import…' });
-    expect(restore.getAttribute('data-disabled')).not.toBeNull();
+    expect(requested.filter((line) => line.includes('/api/backups'))).toEqual([]);
   });
 });
 

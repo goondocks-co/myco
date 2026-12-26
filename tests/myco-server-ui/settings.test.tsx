@@ -1097,7 +1097,7 @@ describe('Decision models', () => {
 
 describe('Advanced', () => {
   it('folds every group with one line on what it holds and whether it was changed', async () => {
-    server(base({ '/api/settings': () => Response.json(leaves({ 'backup.retention.keep_weekly': { value: 4, updatedBy: ADA, updatedAt: NOW } })) }));
+    server(base({ '/api/settings': () => Response.json(leaves({ 'backup.auto_interval_hours': { value: null, updatedBy: ADA, updatedAt: NOW } })) }));
     mount('/settings/advanced');
     await waitFor(() => {
       const states = Object.fromEntries([...document.querySelectorAll<HTMLElement>('[data-fold]')].map((fold) => [fold.dataset.fold, fold.querySelector('[data-fold-state]')?.textContent]));
@@ -1629,10 +1629,6 @@ it('shows retired task preferences as metadata outside the task-overrides editor
   expect(taskRow.querySelector('pre') === null).toBe(true);
   fireEvent.click(within(taskRow).getByRole('button', { name: 'Stored value' }));
   expect(taskRow.querySelector('pre')?.textContent).toContain('container-smoke');
-});
-it('describes weekly retention by the most recent weeks containing exports', () => {
-  const field = LEAF_FIELDS.find(({ leaf }) => leaf === 'backup.retention.keep_weekly')!;
-  expect(field.note).toContain('most recent weeks that contain exports');
 });
 
 

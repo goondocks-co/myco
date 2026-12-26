@@ -748,46 +748,6 @@
       "effectiveValue": 2
     },
     {
-      "leaf": "backup.retention.keep_daily",
-      "configured": false,
-      "value": null,
-      "updatedAt": null,
-      "updatedBy": null,
-      "retired": false,
-      "stored": null,
-      "effective": 14,
-      "appliesTo": [
-        "cloudflare",
-        "bun"
-      ],
-      "revision": "0",
-      "source": "default",
-      "state": "active",
-      "reason": null,
-      "storedApplies": null,
-      "effectiveValue": 14
-    },
-    {
-      "leaf": "backup.retention.keep_weekly",
-      "configured": false,
-      "value": null,
-      "updatedAt": null,
-      "updatedBy": null,
-      "retired": false,
-      "stored": null,
-      "effective": 8,
-      "appliesTo": [
-        "cloudflare",
-        "bun"
-      ],
-      "revision": "0",
-      "source": "default",
-      "state": "active",
-      "reason": null,
-      "storedApplies": null,
-      "effectiveValue": 8
-    },
-    {
       "leaf": "cortex.canopy.exclude.patterns",
       "configured": false,
       "value": null,

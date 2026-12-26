@@ -52,8 +52,6 @@ export interface CatchupPhase {
 export interface CatchupFamily {
   readonly projection: string;
   readonly phases: Readonly<Record<string, CatchupPhase>>;
-  /** Committed with every restart of catch-up, for derived state a replay does not overwrite. */
-  readonly reset?: () => readonly Bound[];
 }
 
 /** Every phase the family registers has finished. A phase row not yet seeded is not finished. */

@@ -6,27 +6,23 @@ import { join } from 'node:path';
 import { expect, it } from 'bun:test';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
-import { backupSnapshot, BackupApplyError } from '@myco-server-worker/core/backup.js';
-import { acceptUploadedRestore, advanceRestore, restoreFailure, restoreJobProgress } from '@myco-server-worker/core/restore-job.js';
 import { PROJECT_HEADER } from '@myco-server-worker/constants.js';
 import worker from '@myco-server-worker/index.js';
-import { restoreDocuments } from '@myco-server-worker/ingest/document-restore.js';
 import { commit, refusalCode, refusalDetail } from '@myco-server-worker/db/index.js';
 import { memberIdentityInsert } from '@myco-server-worker/db/identity/enrollment.js';
 import { changeMemberRole } from '@myco-server-worker/db/identity/ownership.js';
-import { finishPlacement, membershipChange, PLACED_SCHEMA, placeUnderOwnClaim, upgradeProjectMemberships } from '@myco-server-worker/db/identity/project-memberships.js';
+import { finishPlacement, membershipChange, placeUnderOwnClaim, upgradeProjectMemberships } from '@myco-server-worker/db/identity/project-memberships.js';
 import { claimGuard } from '@myco-server-worker/db/identity/placement-guard.js';
-import { placementSummary, unresolvedPage } from '@myco-server-worker/db/identity/placement-review.js';
+import { unresolvedPage } from '@myco-server-worker/db/identity/placement-review.js';
 import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
 import { prepareRecoveredDeployment } from '@myco-server-worker/platform/bun/recovered-deployment.js';
 import { withPrivateRecoveryCopy } from '@myco-server-worker/platform/bun/private-recovery-copy.js';
+import { NEXT_MEMBERSHIP_SWITCH } from '@myco-server-worker/db/schema-vNEXT-membership-switch.js';
 import { NEXT_PROJECT_MEMBERSHIP } from '@myco-server-worker/db/schema-vNEXT-project-membership.js';
 import { sqliteD1 } from './helpers/d1.js';
-import { envelope, memberPost, memoryBlobStore, sqliteEnv } from './helpers/fixtures.js';
+import { envelope, memberPost, sqliteEnv } from './helpers/fixtures.js';
 import { heldBefore, issueMemberToken } from './helpers/member-token.js';
-import { changingAtStatement, dying } from './helpers/store-faults.js';
-import { restoreThroughJob } from './helpers/restore-through-job.js';
-import { restoreArtifact } from './helpers/restore-artifact.js';
+import { dying } from './helpers/store-faults.js';
 import { schemaD1Root, schemaSqlite } from './helpers/schema-template.js';
 
 const through = NEXT_PROJECT_MEMBERSHIP - 1;
@@ -40,19 +36,18 @@ const actorId = 'mem_creator';
 const memberId = 'mem_person';
 const projectId = 'proj_first';
 const now = 1000;
-const snapshot = async (db: RelationalStore) => new TextDecoder().decode((await backupSnapshot(db, memoryBlobStore(), { now, producer: 'test' })).bytes);
 const read = async (store: RelationalStore) => ({
   members: (await store.prepare('SELECT id,membership_revision FROM members WHERE membership_revision>0 ORDER BY id').all()).results,
   history: (await store.prepare('SELECT * FROM project_membership_history ORDER BY member_id,revision').all()).results,
   current: (await store.prepare('SELECT * FROM project_memberships ORDER BY member_id,project_id').all()).results,
 });
 
-async function exercise(db: RelationalStore, target: RelationalStore) {
+async function exercise(db: RelationalStore) {
   await commit(db, memberIdentityInsert.bind(actorId, 'Creator', now, 'admin'), memberIdentityInsert.bind(memberId, 'Person', now, 'member'));
   await db.prepare("INSERT INTO enrollment_authorities(id,key_hash,created_at,expires_at,member_id) VALUES ('enroll','hash',?,?,?)").bind(now, now + 100, memberId).run();
   const tokenId = 'mt_before';
   await heldBefore(db, tokenId, memberId);
-  for (const store of [db, target]) await migrate(store);
+  await migrate(db);
   expect(await db.prepare('SELECT label,role,membership_revision FROM members WHERE id=?').bind(memberId).first())
     .toEqual({ label: 'Person', role: 'member', membership_revision: 0 });
   expect(await db.prepare('SELECT purpose,revoked_at FROM enrollment_authorities WHERE id=?').bind('enroll').first()).toEqual({ purpose: null, revoked_at: null });
@@ -65,7 +60,6 @@ async function exercise(db: RelationalStore, target: RelationalStore) {
   await change(create);
   const add = { via: 'add', actorId, memberId, projectId, revision: 0, now } as const;
   await change(add);
-  const earlier = (await snapshot(db)).replace(/"revoked_at":null(?=.*"purpose":null)/g, '"revoked_at":1');
   const remove = { ...add, via: 'remove', revision: 1, startRevision: 1 } as const;
   expect(await change({ ...remove, revision: 0 }).catch(error => refusalDetail(error, refusalCode('stale_revision')))).toBe('1');
   await change(remove);
@@ -87,19 +81,7 @@ async function exercise(db: RelationalStore, target: RelationalStore) {
   const expected = await read(db);
   expect(expected.history).toHaveLength(5);
   expect(expected.current).toHaveLength(3);
-  const restore = (text: string) => restoreArtifact(target, { text, authorization: { kind: 'recovery' }, allowForeignLineage: true, now });
-  const text = await snapshot(db);
-  await restoreArtifact(db, { text, authorization: { kind: 'recovery' }, now });
-  expect(await read(db)).toEqual(expected);
-  await expect(restore(text.replace('"start_revision":1', '"start_revision":42'))).rejects.toBeInstanceOf(BackupApplyError);
-  expect(await read(target)).toEqual({ members: [], history: [], current: [] });
-  expect((await restore(text)).tables).toMatchObject({ project_membership_history: { inserted: 5 }, project_memberships: { inserted: 3 } });
-  expect(await read(target)).toEqual(expected);
-  await restore(earlier);
   await change({ ...remove, projectId: 'proj_other', revision: 3, startRevision: 3 });
-  expect(await restore(await snapshot(db)).catch(restoreFailure)).toEqual({ code: 'membership_restore_ahead',
-    message: 'The backup contains membership changes beyond this server’s history. Restore into a new server, or restore a backup taken on this server after the rewind.' });
-  expect(await read(target)).toEqual(expected);
 
   const end = `INSERT INTO project_membership_history(member_id,revision,project_id,kind,via,actor_id,at,start_revision)
     VALUES (?1,6,?2,'end','remove',?3,?4,?5)`;
@@ -108,7 +90,7 @@ async function exercise(db: RelationalStore, target: RelationalStore) {
   await db.prepare(`${end}, (?1,5,?2,'start','add',?3,?4,5)`).bind(memberId, projectId, actorId, now, 5).run();
 }
 
-async function placement(db: RelationalStore, target: RelationalStore, copy?: () => () => RelationalStore) {
+async function placement(db: RelationalStore, copy?: () => () => RelationalStore) {
   const machine = 'mem_machine_a', run = HARNESS_MEMBER_ID;
   const sql = (text: string, ...values: (string | number)[]) => db.prepare(text).bind(...values).run();
   await commit(db, ...[actorId, memberId, machine, run, 'idle', 'revoked'].map(id =>
@@ -125,21 +107,6 @@ async function placement(db: RelationalStore, target: RelationalStore, copy?: ()
   await sql("INSERT INTO raw_credentials VALUES (?,NULL,'ambiguous')", person.tokenId);
   const sessions = 'INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at)';
   await sql(`${sessions} VALUES ('one','prior',NULL,?1,1,1),('three','last',NULL,?1,1,1)`, person.tokenId);
-  const text = await snapshot(db);
-  await migrate(target);
-  const prior = { actorId: machine, memberId: machine, projectId: 'one', now: 1 };
-  await commit(target, memberIdentityInsert.bind(machine, machine, now, 'member'),
-    ...membershipChange({ ...prior, via: 'create', revision: 0, name: 'One' }),
-    ...membershipChange({ ...prior, via: 'leave', revision: 1, startRevision: 1 }));
-  await target.prepare("INSERT INTO projects(project_id,name,created_at) VALUES ('none','None',1)").run();
-  await target.prepare("INSERT INTO project_remotes(remote,project_id,first_seen_at,bound_by) VALUES ('local','none',1,?)").bind(machine).run();
-  await restoreThroughJob(target, { text, allowForeignLineage: true, now });
-  expect(await target.prepare('SELECT people,projects,phase FROM project_membership_upgrade').first()).toEqual({ people: 2, projects: 2, phase: 'complete' });
-  const placed = await read(target);
-  expect(placed.history).toContainEqual(expect.objectContaining({ member_id: machine, project_id: 'one', kind: 'end' }));
-  expect(placed.current).toMatchObject([{ member_id: machine, project_id: 'three' }, { member_id: memberId, project_id: 'five' }]);
-  expect(await target.prepare('SELECT revoked_at,revoked_by FROM members WHERE id=?').bind(memberId).first())
-    .toEqual({ revoked_at: now, revoked_by: FOREIGN_LINEAGE_REVOKER });
 
   const tokenId = 'mt_root', modern = { tokenId: 'mt_modern' };
   for (const [id, member, on, before] of [[tokenId, memberId, 'm', null], ['mt_next', memberId, 'm', tokenId], ['mt_last', memberId, 'm', 'mt_next'], ['mt_run', run, null, null], [modern.tokenId, memberId, null, null]] as const) await heldBefore(db, id, member, on, before);
@@ -233,58 +200,34 @@ async function interrupted(unplaced: () => RelationalStore) {
   } }, held)).rejects.toMatchObject({ code: 'membership_page_changed', at: expect.stringContaining('sessions') });
 }
 
-it('places only recorded evidence, resumes under its claim and preserves foreign holds on SQLite', async () => {
-  const source = schemaSqlite({ through }), target = schemaSqlite({ through }), copies: Database[] = [];
+it('places only recorded evidence, resumes under its claim on SQLite', async () => {
+  const source = schemaSqlite({ through }), copies: Database[] = [];
   try {
-    await placement(sqliteD1(source), sqliteD1(target), () => {
+    await placement(sqliteD1(source), () => {
       const image = source.serialize();
       return () => { copies.at(-1)?.close(); copies.push(Database.deserialize(image)); return sqliteD1(copies.at(-1)!); };
     });
   }
-  finally { source.close(); target.close(); copies.at(-1)?.close(); }
+  finally { source.close(); copies.at(-1)?.close(); }
 }, 60_000);
 
-it('native SQLite upgrades existing identities and restores membership history without reviving an exit', async () => {
-  const source = schemaSqlite({ through }), target = schemaSqlite({ through });
-  try { await exercise(sqliteD1(source), sqliteD1(target)); }
-  finally { source.close(); target.close(); }
+it('native SQLite upgrades existing identities and keeps membership history without reviving an exit', async () => {
+  const source = schemaSqlite({ through });
+  try { await exercise(sqliteD1(source)); }
+  finally { source.close(); }
 }, 60_000);
 
-it('D1 upgrades existing identities and restores membership history without reviving an exit', async () => {
-  const ids = ['DB', 'TARGET', 'UPGRADE', 'FOREIGN'];
+it('D1 upgrades existing identities and keeps membership history without reviving an exit', async () => {
+  const ids = ['DB', 'UPGRADE'];
   const mf = new Miniflare(convertV4MiniflareOptions({ modules: true, script: 'export default {fetch(){return new Response(null)}}',
     compatibilityDate: '2026-08-01', d1Databases: ids, resourcePersistencePath: await schemaD1Root(ids, through) }));
   const store = async (name: string) => await mf.getD1Database(name) as unknown as RelationalStore;
   try {
-    await exercise(await store('DB'), await store('TARGET'));
-    await placement(await store('UPGRADE'), await store('FOREIGN'));
+    await exercise(await store('DB'));
+    await placement(await store('UPGRADE'));
   }
   finally { await mf.dispose(); }
 }, 60_000);
-
-it('resumes after publishing a member page and rejects divergent history before importing any parent', async () => {
-  const source = schemaSqlite(), target = schemaSqlite(), fork = schemaSqlite();
-  try {
-    const db = sqliteD1(source), destination = sqliteD1(target), divergent = sqliteD1(fork);
-    const people = Array.from({ length: 21 }, (_, n) => ({ memberId: `mem_${n}`, projectId, revision: 0 }));
-    const seed = async (store: RelationalStore, pairs: typeof people, at: number) => {
-      await commit(store, ...pairs.map(({ memberId }) => memberIdentityInsert.bind(memberId, memberId, now, 'admin')));
-      await store.prepare('INSERT INTO projects(project_id,name,created_at) VALUES (?,?,?)').bind(projectId, 'First', now).run();
-      for (const pair of pairs) await commit(store, ...membershipChange({ ...pair, via: 'add', actorId: pair.memberId, now: at }));
-    };
-    await seed(db, people, now);
-    await seed(divergent, people.slice(-1), now + 1);
-    const options = { text: await snapshot(db), allowForeignLineage: true, now };
-    await expect(restoreArtifact(divergent, { ...options, authorization: { kind: 'recovery' } })).rejects.toThrow('divergent membership history');
-    expect(await divergent.prepare('SELECT id FROM members WHERE id=?').bind(people[0]!.memberId).first()).toBeNull();
-    const restored = await restoreThroughJob(destination, { ...options, rowsPerPass: 10 });
-    expect(restored.tables.project_membership_history?.inserted).toBe(people.length);
-    expect(await read(destination)).toEqual(await read(db));
-  } finally { source.close(); target.close(); fork.close(); }
-}, 60_000);
-
-const LIVE_UNPURPOSED = `SELECT id FROM member_credentials WHERE revoked_at IS NULL AND purpose IS NULL AND member_id<>'${HARNESS_MEMBER_ID}'
-  UNION ALL SELECT id FROM enrollment_authorities WHERE revoked_at IS NULL AND used_at IS NULL AND purpose IS NULL`;
 
 it('ends every old sign-in and open code, past one page and while it runs, and none that says what it is for', async () => {
   const sqlite = schemaSqlite({ through }), db = sqliteD1(sqlite), many = 'WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<620)';
@@ -330,10 +273,19 @@ it('tells a person who may yet be placed to ask again, on every way in, and only
     const [capture, resolve, tool] = await ways();
     expect([capture, resolve]).toMatchObject([{ status: 503, retry: true }, { status: 503, retry: true }]);
     expect(tool.text).toContain('Myco is placing people in projects; ask again once that is done');
-    phase('complete');
-    const settled = await ways();
-    expect(settled.map(({ status }) => status)).toEqual([200, 200, 200]);
-    for (const { text } of settled) expect(text).not.toContain('ask again');
+    // An import an earlier server left unfinished while it placed the people it brought.
+    const leftImport = () => {
+      phase('running');
+      sqlite.run("UPDATE project_membership_upgrade SET restore_digest='left'");
+      sqlite.run(`INSERT INTO restore_jobs(id,backup_id,artifact_sha256,requested_by,adopt_lineage,cursor,rows_total,outcome,accepted_at,updated_at)
+        VALUES ('rs_left','bk_left','${'a'.repeat(64)}','mem_person',0,'{"phase":"rows"}',1,'{}',1,1)`);
+    };
+    for (const placed of [() => phase('complete'), leftImport]) {
+      placed();
+      const settled = await ways();
+      expect(settled.map(({ status }) => status)).toEqual([200, 200, 200]);
+      for (const { text } of settled) expect(text).not.toContain('ask again');
+    }
   } finally { sqlite.close(); }
 });
 
@@ -355,17 +307,17 @@ it('leaves another operation’s claim alone and says what to finish, and lists 
   } finally { sqlite.close(); }
 });
 
-it('has the people of a server created before the switch placed from the first schema whose backups say who is where', () => {
-  const sqlite = schemaSqlite({ through: PLACED_SCHEMA - 1 }), phase = () => sqlite.query('SELECT phase FROM project_membership_upgrade').values();
+it('has the people of a server created before the switch placed by the membership switch', () => {
+  const sqlite = schemaSqlite({ through: NEXT_MEMBERSHIP_SWITCH - 1 }), phase = () => sqlite.query('SELECT phase FROM project_membership_upgrade').values();
   try {
     sqlite.run("INSERT INTO members(id,label,created_at) VALUES ('mem_person','Person',1)");
     expect(phase()).toEqual([['fresh']]);
-    for (const sql of SCHEMA_STEPS.find(step => step.version === PLACED_SCHEMA)!.statements) sqlite.run(sql);
+    for (const sql of SCHEMA_STEPS.find(step => step.version === NEXT_MEMBERSHIP_SWITCH)!.statements) sqlite.run(sql);
     expect(phase()).toEqual([['pending']]);
   } finally { sqlite.close(); }
 });
 
-it('places the people of a recovered copy before it becomes a server, and imports nothing into a server not yet placed', async () => {
+it('places the people of a recovered copy before it becomes a server', async () => {
   const source = schemaSqlite({ through }), root = fs.mkdtempSync(join(tmpdir(), 'myco-recovered-'));
   try {
     const db = sqliteD1(source), file = join(root, 'source.sqlite');
@@ -373,7 +325,6 @@ it('places the people of a recovered copy before it becomes a server, and import
     await heldBefore(db, 'mt_before', memberId, 'm');
     source.run("INSERT INTO projects(project_id,name,created_at) VALUES ('one','One',1)");
     source.run("INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at) VALUES ('one','work','m','mt_before',1,1)");
-    const text = await snapshot(db);
     fs.writeFileSync(file, source.serialize());
     await withPrivateRecoveryCopy(file, async () => {}, async copy => {
       await prepareRecoveredDeployment(copy, { tenantMode: 'replacement', source: 'local', destination: 'cloudflare', credentials: 'discard' });
@@ -382,74 +333,5 @@ it('places the people of a recovered copy before it becomes a server, and import
       expect(placed.query('SELECT member_id,project_id FROM project_memberships').values()).toEqual([[memberId, 'one']]);
       expect(placed.query("SELECT 1 FROM schema_meta WHERE key='maintenance_claim'").values()).toEqual([]);
     });
-    await migrate(db);
-    using settled = schemaSqlite();
-    for (const [to, held, sent, says] of [[db, source, text, 'Run myco server update; a self-hosted server also does it when it starts. Then import the same export again.'],
-      [db, source, await snapshot(sqliteD1(settled)), 'This server has not placed its own people'], [sqliteD1(settled), settled, await snapshot(db), 'take a new export there, then import that one']] as const) {
-      const people = () => held.query("SELECT id FROM members WHERE id<>'mem_restore_owner' ORDER BY id").values(), before = people();
-      const refusal = await restoreThroughJob(to, { text: sent, allowForeignLineage: true, now }).catch((error: Error) => error.message);
-      expect(refusal).toContain(says);
-      expect([people(), held.query('SELECT 1 FROM restore_jobs').values()]).toEqual([before, []]);
-    }
   } finally { source.close(); fs.rmSync(root, { recursive: true, force: true }); }
-}, 60_000);
-
-/** A backup of work done before anybody was a member, taken at a schema that already counted marks and purposes. */
-it.each(['an empty server', 'a server in use'])('places the people of a backup from before membership in %s', async where => {
-  const source = schemaSqlite({ through: 902 }), e = sqliteEnv({ sqlite: schemaSqlite() }), { db, sqlite } = e, inUse = where === 'a server in use';
-  try {
-    const before = sqliteD1(source), machine = 'machine_p', root = 'a'.repeat(16), elsewhere = 'b'.repeat(16);
-    await commit(before, memberIdentityInsert.bind(memberId, 'Person', now, 'admin'));
-    await heldBefore(before, 'mt_before', memberId, machine);
-    source.run("INSERT INTO enrollment_authorities(id,key_hash,created_at,expires_at) VALUES ('code','hash',1,9999)");
-    source.run("INSERT INTO projects(project_id,name,created_at) VALUES ('one','One',1)");
-    source.run("INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at) VALUES ('one','work',?,'mt_before',1,1)", [machine]);
-    source.run("INSERT INTO agents(id,name,source,enabled,created_at) VALUES ('helper','Helper','built-in',1,1)");
-    source.run("INSERT INTO agent_runs(project_id,id,agent_id,task,status,queued_at,completed_at) VALUES ('one','run','helper','title-summary','completed',1,2)");
-    const text = await snapshot(before), { deploymentId } = JSON.parse(text.slice(0, text.indexOf('\n'))) as { deploymentId: string };
-    sqlite.run("UPDATE schema_meta SET value=? WHERE key='deployment_id'", [deploymentId]);
-    await commit(db, memberIdentityInsert.bind(actorId, 'Creator', now, 'admin'));
-    sqlite.run("UPDATE members SET github_id='42' WHERE id=?", [actorId]);
-    sqlite.run('UPDATE deployment_ownership SET member_id=? WHERE id=1', [actorId]);
-    if (inUse) {
-      await commit(db, memberIdentityInsert.bind(memberId, 'Person', now, 'admin'));
-      sqlite.run("INSERT INTO agents(id,name,source,enabled,created_at) VALUES ('helper','helper','imported',1,1)");
-      sqlite.run("INSERT INTO projects(project_id,name,created_at) VALUES ('other','Other',1)");
-      sqlite.run('INSERT INTO machine_claims(machine_id,member_id,claimed_at) VALUES (?,?,1)', [machine, memberId]);
-      sqlite.run(`UPDATE project_membership_upgrade SET phase='complete',completed_at=1,generation=1,unresolved=1,unresolved_by_source='{"sessions":1}'`);
-      sqlite.run(`INSERT INTO project_membership_upgrade_review(generation,source,source_key) VALUES (1,'sessions','["other","earlier"]')`);
-      sqlite.run("INSERT INTO machine_settings(machine_id,leaf,value,updated_at,updated_by) VALUES (?,'capture.connect_roots',?,1,?)", [machine, JSON.stringify({ [root]: 'one', [elsewhere]: 'other' }), actorId]);
-    }
-    const signedIn = inUse ? await issueMemberToken(db, { memberId, machineId: machine }, Date.now()) : null;
-    const capture = () => worker.fetch(memberPost(signedIn!.token, envelope({ eventId: crypto.randomUUID(), payload: { promptId: crypto.randomUUID(), text: 'hi', origin: 'user' } }), '/events', { [PROJECT_HEADER]: 'one' }), e.env);
-    const connected = () => JSON.parse((sqlite.query("SELECT value FROM machine_settings WHERE leaf='capture.connect_roots'").get() as { value: string }).value) as unknown;
-    const demote = () => changeMemberRole(db, actorId, memberId, 'member', '0', now);
-    if (inUse) expect(await (await capture()).json()).toMatchObject({ persisted: false, code: 'no_project' });
-
-    const env = { db, blobs: memoryBlobStore() }, documents = restoreDocuments(env);
-    const { id } = await acceptUploadedRestore(env, text, { allowForeignLineage: false, memberId: actorId, now, documents });
-    // Landing once the restore has begun and before its first row.
-    const begun = changingAtStatement(db, 'projection.reset', async () => {
-      if (!inUse) return;
-      expect((await capture()).status).toBe(503);
-      await expect(demote()).rejects.toMatchObject({ code: 'placement_unfinished' });
-      expect(connected()).toEqual({ [root]: 'one', [elsewhere]: 'other' });
-    });
-    for (let at = 0; at < 500 && (await restoreJobProgress(env, id))?.state === 'running'; at++) {
-      await advanceRestore({ ...env, db: begun.store }, now, 1, documents);
-      expect(sqlite.query(LIVE_UNPURPOSED).values(), `after pass ${at}`).toEqual([]);
-    }
-    expect(begun.landed()).toBe(true);
-    expect(await restoreJobProgress(env, id)).toMatchObject({ state: 'complete', phase: 'done' });
-    expect(await placementSummary(db)).toMatchObject({ phase: 'complete', people: 1, projects: 1, endedSignIns: 1, endedCodes: 1, unresolved: inUse ? 1 : 0 });
-    expect((await unresolvedPage(db, 'sessions', {}))!.rows.map(row => row.key)).toEqual(inUse ? [['other', 'earlier']] : []);
-    expect((await read(db)).current).toMatchObject([{ member_id: memberId, project_id: 'one', via: 'upgrade' }]);
-    expect(sqlite.query("SELECT revoked_at FROM member_credentials WHERE id='mt_before' UNION ALL SELECT revoked_at FROM enrollment_authorities WHERE id='code'").values()).toEqual([[now], [now]]);
-    expect(sqlite.query("SELECT source FROM agents WHERE id='helper'").get()).toEqual({ source: 'built-in' });
-    if (inUse) {
-      expect(await (await capture()).json()).toMatchObject({ persisted: true });
-      await demote();
-      expect(connected()).toEqual({ [root]: 'one' });
-    }
-  } finally { source.close(); sqlite.close(); }
 }, 60_000);

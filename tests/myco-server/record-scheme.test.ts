@@ -1,18 +1,14 @@
 import { describe, expect, it } from 'bun:test';
 import { Database } from 'bun:sqlite';
-import worker from '@myco-server-worker/index.js';
 import { CAPTURE_RULE_BUNDLES } from '@goondocks/myco-shared/capture-rules-data';
-import { BACKUP_FORMAT, deploymentId } from '@myco-server-worker/core/backup.js';
-import { restoreArtifact } from './helpers/restore-artifact.js';
 import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
-import { recordSchemeSql, restoreRecordSchemeDecisions } from '@myco-server-worker/ingest/record-scheme.js';
+import { recordSchemeSql } from '@myco-server-worker/ingest/record-scheme.js';
 import { issueMemberToken } from './helpers/member-token.js';
 import { ingestEvent } from './helpers/capture.js';
 import { sha256HexOf } from '@myco-server-worker/hash.js';
 import { registerBlob, sqliteD1 } from './helpers/d1.js';
 import { applySchemaSteps } from './helpers/migrate.js';
 import { envelope, sqliteEnv, uuid } from './helpers/fixtures.js';
-import { asOwnerPost, OWNER_ENV } from './helpers/owner.js';
 
 const LEGACY = 'legacy-session-v1';
 const SOURCE = 'source-record-v1';
@@ -25,21 +21,6 @@ const transcript = (id: string, pin?: unknown) => ({
 function insert(sqlite: Database, table: string, row: Record<string, unknown>) {
   const columns = Object.keys(row);
   sqlite.query(`INSERT INTO ${table} (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`).run(...Object.values(row) as never[]);
-}
-
-async function artifact(db: ReturnType<typeof sqliteD1>, transcripts: Record<string, unknown>[], extra: Array<{ t: string; r: Record<string, unknown> }> = []) {
-  const rows = [...extra, ...transcripts.map(r => ({ t: 'transcripts', r }))];
-  const counts: Record<string, number> = {};
-  for (const row of rows) counts[row.t] = (counts[row.t] ?? 0) + 1;
-  return [
-    { format: BACKUP_FORMAT, deploymentId: await deploymentId(db), schemaVersion: 92, createdAt: 1, producer: 'record pin test', counts },
-    ...rows,
-  ].map(value => JSON.stringify(value)).join('\n');
-}
-
-function snapshot(sqlite: Database) {
-  const tables = sqlite.query<{ name: string }, []>(`SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name`).all();
-  return tables.map(({ name }) => [name, sqlite.query(`SELECT * FROM "${name}"`).all().map(row => JSON.stringify(row)).sort()]);
 }
 
 describe('immutable record identity pin', () => {
@@ -113,68 +94,4 @@ describe('immutable record identity pin', () => {
       ]) expect(() => recordSchemeSql('?1', '?2', bad)).toThrow('record_identity_scheme_unsupported');
     } finally { sqlite.close(); }
   });
-});
-
-describe('whole-artifact record pin admission', () => {
-  it('preserves mixed explicit pins and assigns legacy to older artifacts missing the field', async () => {
-    const e = sqliteEnv();
-    try {
-      const text = await artifact(e.db, [transcript('old'), transcript('legacy', LEGACY), transcript('new', SOURCE)]);
-      await restoreArtifact(e.db, { text, authorization: { kind: 'recovery' } });
-      expect(e.sqlite.query('SELECT transcript_id, record_identity_scheme FROM transcripts ORDER BY transcript_id').all()).toEqual([
-        { transcript_id: 'legacy', record_identity_scheme: LEGACY }, { transcript_id: 'new', record_identity_scheme: SOURCE }, { transcript_id: 'old', record_identity_scheme: LEGACY },
-      ]);
-      const before = snapshot(e.sqlite).filter(([name])=>name!=='projection_catchup');
-      await restoreArtifact(e.db, { text, authorization: { kind: 'recovery' } });
-      expect(snapshot(e.sqlite).filter(([name])=>name!=='projection_catchup')).toEqual(before);
-      expect(e.sqlite.query("SELECT done,after_key,frontier FROM projection_catchup WHERE projection='publication_pins' AND phase='publicationPinGroups'").get()).toEqual({done:0,after_key:'[]',frontier:null});
-    } finally { e.sqlite.close(); }
-  });
-
-  for (const [label, rows, held, code] of [
-    ['destination disagreement', [transcript('same', SOURCE)], transcript('same', LEGACY), 'record_identity_scheme_conflict'],
-    ['missing old pin disagreement', [transcript('same')], transcript('same', SOURCE), 'record_identity_scheme_conflict'],
-    ['artifact duplicate disagreement', [transcript('same', SOURCE), transcript('same', LEGACY)], undefined, 'record_identity_scheme_conflict'],
-    ['unsupported explicit pin', [transcript('same', 'future-v1')], undefined, 'record_identity_scheme_unsupported'],
-    ['explicit null pin', [transcript('same', null)], undefined, 'record_identity_scheme_unsupported'],
-  ] as const) {
-    it(`refuses ${label} before any artifact row, raw reservation or progress write`, async () => {
-      const e = sqliteEnv();
-      try {
-        if (held) insert(e.sqlite, 'transcripts', held);
-        const text = await artifact(e.db, [...rows], [{ t: 'projects', r: { project_id: 'proj_other', name: 'must not land', created_at: 1 } }]);
-        e.sqlite.exec("UPDATE projection_catchup SET done=0 WHERE projection='publication_pins'");
-        const before = snapshot(e.sqlite);
-        await expect(restoreArtifact(e.db, { text, authorization: { kind: 'recovery' } })).rejects.toMatchObject({ code });
-        expect(snapshot(e.sqlite)).toEqual(before);
-      } finally { e.sqlite.close(); }
-    });
-  }
-
-  it('compares pins by Project and transcript, independently of session groups', async () => {
-    const e = sqliteEnv();
-    try {
-      insert(e.sqlite, 'transcripts', transcript('same', SOURCE));
-      await expect(restoreRecordSchemeDecisions(e.db, [{ ...transcript('same', LEGACY), project_id: 'proj_other' }])).resolves.toBeUndefined();
-    } finally { e.sqlite.close(); }
-  });
-
-  for (const [pin, code] of [[LEGACY, 'record_identity_scheme_conflict'], ['unknown-v1', 'record_identity_scheme_unsupported']] as const) {
-    it(`answers HTTP 409 for ${code} through both restore entry points`, async () => {
-      const e = sqliteEnv();
-      try {
-        insert(e.sqlite, 'transcripts', transcript('same', SOURCE));
-        const text = await artifact(e.db, [transcript('same', pin)]);
-        const bytes = new TextEncoder().encode(text);
-        const key = `backups/record-${code}.jsonl`;
-        await e.serverEnv.blobs.put(key, new Blob([bytes]).stream(), { httpMetadata: { contentType: 'application/jsonl' } });
-        insert(e.sqlite, 'backups', { id: code, key, created_at: 1, size_bytes: bytes.length, schema_version: 92, counts_json: '{}', producer: 'record pin test', pinned: 0 });
-        for (const [path, body] of [[`/api/backups/${code}/restore`, {}], ['/api/backups/restore-upload', { artifact: text }]] as const) {
-          const response = await worker.fetch(await asOwnerPost(e.db, path, body), { ...e.env, ...OWNER_ENV });
-          expect(response.status).toBe(409);
-          expect(await response.json()).toMatchObject({ error: code });
-        }
-      } finally { e.sqlite.close(); }
-    });
-  }
 });

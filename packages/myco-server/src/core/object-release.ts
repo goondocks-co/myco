@@ -1,7 +1,3 @@
-import { MemberWriteRefused } from '../auth/member-write-refusal.js';
-import { beginBackupPublication, publishBackup, abandonBackupPublication } from '../db/storage/backup-publication.js';
-import type { BackupIndexRow } from './backup.js';
-import { BLOB_RESERVATION_TTL_MS } from '../constants.js';
 /**
  * The one owner of stored-object deletion.
  *
@@ -11,7 +7,7 @@ import { BLOB_RESERVATION_TTL_MS } from '../constants.js';
  * store acknowledged that delete.
  *
  * Each physical key has one writer. An upload stores under its own generation
- * (`core/blob-objects.ts`), a backup under its own id, a restore under its own generation. A delete that lands late,
+ * (`core/blob-objects.ts`). A delete that lands late,
  * twice, or from a replaced instance can only remove bytes already released, never bytes a later write
  * stored under the same content.
  *
@@ -20,14 +16,12 @@ import { BLOB_RESERVATION_TTL_MS } from '../constants.js';
  * candidates stay recorded, and a decision after the hold judges them against the rows as they stand then. The journal also defers deletion of any directly owned object that the recovery catalogue protects.
  */
 import type { BlobStore, ObjectReleaseStore, RelationalStore, ServerEnv } from './adapters.js';
-import { BLOB_REFERENCES, referencedBlobValue, type BlobRef } from './blob-references.js';
+import type { BlobRef } from './blob-references.js';
 import { within } from './recovery-inventory.js';
-import { continueBackupRetention, decideBackupCandidates } from './backup-retention.js';
 import { drainAuthorities, dueObjectReleases, acknowledgeRelease, retryRelease, reconcileObjectIntents, releaseWorkDue,
-  resetObjectLifecycle, settleObjectIntent } from '../db/storage/object-lifecycle.js';
+  resetObjectLifecycle } from '../db/storage/object-lifecycle.js';
 import { resetOrphanAudit } from '../db/storage/blob-orphan-audit.js';
 import { reconcileStoredObjects } from '../db/storage/object-reconciliation.js';
-import { retentionBacklogged } from '../db/storage/backup-retention.js';
 import { RELEASE_PAGE, decideRecordedBlobs, releaseCandidatesDue, type ReleaseOutcome } from '../db/storage/release-queue.js';
 import { classify, emit } from '../telemetry.js';
 
@@ -38,33 +32,6 @@ const DRAIN_DELETE_MS = 15_000;
 const DRAIN_FAILURE_LIMIT = 2;
 
 const deleteStoredObject = (blobs: BlobStore, key: string, clock: () => number = Date.now) => within(() => blobs.delete(key), DRAIN_DELETE_MS, clock);
-
-/** A private backup key retains an intent until its PUT and index publication settle. */
-export async function publishBackupObject(db: RelationalStore, blobs: BlobStore, key: string, upload: () => Promise<{ size: number }>,
-  index: (size: number) => BackupIndexRow): Promise<BackupIndexRow> {
-  await beginBackupPublication(db,key,Date.now()+BLOB_RESERVATION_TTL_MS);
-  let settled = false;
-  try {
-    const stored = await upload();
-    settled = true;
-    const row = index(stored.size);
-    if (row.key !== key) throw new Error('backup publication key does not match its upload authority');
-    await publishBackup(db,row,Date.now());
-    await settleObjectIntent(db,key,Date.now(),true);
-    return row;
-  } catch (error) {
-    try {
-      // A terminal refusal leaves the publication or settlement intent for the clock-owned drain.
-      if (!(error instanceof MemberWriteRefused && settled)) {
-        await abandonBackupPublication(db,key,Date.now());
-        await settleObjectIntent(db,key,Date.now(),settled);
-      }
-    } catch (cleanupError) {
-      emit({ kind: 'backup_publication_cleanup_failed', key, error_class: classify(cleanupError) });
-    }
-    throw error;
-  }
-}
 
 /**
  * Decides the candidates `pairs` name, one transaction per page. A caller records them first, in the batch that removes
@@ -79,17 +46,6 @@ export async function releaseBlobs(db: RelationalStore, pairs: readonly BlobRef[
     outcome.deferred += page.deferred;
   }
   return outcome;
-}
-
-/** The blobs a row of `table` names through the reference catalogue, as the rows it carries state them. */
-export function referencedBlobsOf(table: string, row: Readonly<Record<string, unknown>>, presence: 'all' | 'required' | 'report' = 'all'): BlobRef[] {
-  const projectId = row.project_id;
-  if (typeof projectId !== 'string') return [];
-  return BLOB_REFERENCES.filter((ref) => ref.table === table
-    && (presence === 'all' || (ref.onMissing === 'report') === (presence === 'report'))
-    && typeof referencedBlobValue(ref,row) === 'string'
-    && (ref.kinds === undefined || ref.kinds.includes(row.kind as string)))
-    .map((ref) => ({ projectId, key: referencedBlobValue(ref,row) as string }));
 }
 
 interface DrainReport {
@@ -108,8 +64,7 @@ interface DrainReport {
  * 1. walk one page of the object store and consume a page of expired upload authorities, journaling what no owner holds;
  * 2. delete a page of journaled objects past the store's retention window and due now, removing each journal row only after the store acknowledged its delete;
  *    a failed delete moves only its own key to a later attempt, so the key behind it is reached;
- * 3. with no hold open, decide a page of recorded release candidates through the same statements a release runs,
- *    asking the retention owner which backups the policy in force lets go of, and continuing a retention pass that ran out of pages.
+ * 3. with no hold open, decide a page of recorded release candidates through the same statements a release runs.
  *
  * Its safety does not rest on running alone: a delete issued twice, late, or by a replaced instance names a key no
  * write will produce again, and a journal row is removed by its primary key.
@@ -151,8 +106,6 @@ export async function drainObjectReleases(
   const due = await releaseCandidatesDue(db,now,DRAIN_PAGE);
   if (due.held) return report;
   if (due.blobs.length > 0) report.decided += (await decideRecordedBlobs(db,due.blobs,now)).decided;
-  if (due.backups.length > 0) report.decided += await decideBackupCandidates(db,due.backups,now);
-  await continueBackupRetention(db,now);
   return report;
 }
 
@@ -162,15 +115,15 @@ export async function drainObjectReleases(
  */
 export async function objectReleaseBacklogged(env: ObjectReleaseStore, now: number, report: DrainReport): Promise<boolean> {
   if (report.unacknowledged > 0) return false;
-  const [due, work, retention] = await Promise.all([releaseCandidatesDue(env.db,now,1),releaseWorkDue(env,now),retentionBacklogged(env.db)]);
-  return work || (!due.held && (due.blobs.length > 0 || due.backups.length > 0 || retention));
+  const [due, work] = await Promise.all([releaseCandidatesDue(env.db,now,1),releaseWorkDue(env,now)]);
+  return work || (!due.held && due.blobs.length > 0);
 }
 
 /**
  * Clears what a restored database carries of its source's object lifecycle, on the prepared copy before it is
  * published: the source's holds, journal and upload authorities belong to the source's store, and a restored open hold
  * would defer every release at the destination. Blob release candidates are kept: each is judged again against the
- * rows before anything is released. Backup candidates are dropped: backup retention decides again at the destination.
+ * rows before anything is released. Release candidates of dashboard exports are dropped: nothing decides them.
  */
 export async function resetRecoveryLedger(db: RelationalStore): Promise<void> {
   await resetObjectLifecycle(db);

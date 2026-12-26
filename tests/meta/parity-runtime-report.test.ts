@@ -25,12 +25,12 @@ const failing = (message: string): ParityScenario => ({
 });
 
 it('names the runtime that exited, its status and its last output', async () => {
-  const dead = target(() => ({ alive: false, exitCode: 1, tail: 'POST /api/backups/restore-upload 400\nERROR' }));
+  const dead = target(() => ({ alive: false, exitCode: 1, tail: 'POST /api/projects 400\nERROR' }));
   const raised = await runScenario(dead, failing('Unable to connect')).then(() => null, (error: Error) => error);
   expect(raised?.message).toContain('the cloudflare runtime exited (code 1)');
   expect(raised?.message).toContain('a scenario that reaches a dead runtime');
   expect(raised?.message).toContain('Unable to connect');
-  expect(raised?.message).toContain('restore-upload 400');
+  expect(raised?.message).toContain('POST /api/projects 400');
   // The scenario's own failure is the report's cause.
   expect((raised?.cause as Error).message).toBe('Unable to connect');
 });

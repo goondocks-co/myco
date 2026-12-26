@@ -26,12 +26,9 @@ const selected = (version:number) => `SELECT r.project_id,r.session_id,r.from_ge
 
 function rebuildStatements(version:number):string[] {
   const candidates=active(version), held=selected(version);
-  const ready=`NOT EXISTS(SELECT 1 FROM (${candidates}) c JOIN session_documents d USING(project_id,session_id)
-    WHERE d.restore_hold IS NOT NULL)`;
   const vacant=GENERATION_TABLES.map(table=>`NOT EXISTS(SELECT 1 FROM (${held}) s JOIN ${table} c
     ON (c.project_id,c.session_id,c.generation)=(s.project_id,s.session_id,s.from_generation+1))`).join(' AND ');
   return [
-    `SELECT CASE WHEN ${ready} THEN 1 ELSE json_extract('[]','$[publication_rebuild_held]') END`,
     `INSERT INTO document_rebuild_receipts(project_id,session_id,version,from_generation)
       SELECT project_id,session_id,${version},generation FROM (${candidates}) WHERE true
       ON CONFLICT(project_id,session_id,version) DO UPDATE SET from_generation=excluded.from_generation,rebuilt=0

@@ -4,7 +4,6 @@ export const EVENTS_TABLES: readonly TableDeclaration[] = [
   {
     table: 'content_scan_checkpoints', owner: 'db/events', key: ['project_id', 'source_kind', 'resource_id'],
     nature: 'local', scope: { kind: 'session', route: { kind: 'column' } },
-    export: { kind: 'destination', reason: 'Scans of the destination event log keep their own checkpoints.' },
     sessionDeletion: { kind: 'actions', actions: [{ kind: 'phase', key: ['project_id', 'source_kind', 'resource_id'] }] },
   },
   {
@@ -17,7 +16,6 @@ export const EVENTS_TABLES: readonly TableDeclaration[] = [
       { column: 'blob', onMissing: 'report', sinceSchema: 117, family: 'blob', held: 'row', order: 1 },
       { column: 'output_blob', onMissing: 'report', sinceSchema: 117, family: 'blob', held: 'row', order: 2 },
     ],
-    export: { kind: 'carry', apply: { write: 'insert', paced: true } },
     sessionDeletion: { kind: 'actions', actions: [{ kind: 'phase', key: ['project_id', 'event_id'], before: 'eventRefPromptsLeaveSpores' }] },
   },
 ];

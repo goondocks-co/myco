@@ -1,22 +1,18 @@
 import { openPublication } from '@myco-server-worker/db/documents/open.js';
 import { expect, test } from 'bun:test';
-import { catchUpPhase, catchUpProjections, resetProjectionCatchup } from '@myco-server-worker/db/projections/catchup.js';
-import { sharesSessionScheme, restoreSchemeDecisions } from '@myco-server-worker/db/documents/pins.js';
-import { restoreRecordSchemeDecisions } from '@myco-server-worker/db/documents/restore-pins.js';
+import { catchUpPhase, catchUpProjections } from '@myco-server-worker/db/projections/catchup.js';
+import { sharesSessionScheme } from '@myco-server-worker/db/documents/pins.js';
 import { publishDocuments } from './helpers/capture.js';
 import { DocumentBatch } from '@myco-server-worker/ingest/document-batch.js';
-import { applyDocumentRestore } from '@myco-server-worker/ingest/document-restore.js';
-import { handleRestoreBackup, handleRestoreUpload } from '@myco-server-worker/api/backups.js';
-import { BACKUP_FORMAT, deploymentId } from '@myco-server-worker/core/backup.js';
 import { ingestEvent } from './helpers/capture.js';
 import { statusMetadata } from '@myco-server-worker/db/documents/failure-head.js';
 import { repairPublicationMetadata } from '@myco-server-worker/db/documents/metadata-catchup.js';
 import { readDirectory, readPageChunk } from '@myco-server-worker/content/document-reader.js';
 import { encodePageChunk } from '@myco-server-worker/content/document.js';
 import { withDocumentStores, captureDocumentTranscript } from './helpers/document-stores.js';
-import { askedBy } from './helpers/owner.js';
 import { memoryBlobStore, envelope, uuid } from './helpers/fixtures.js';
 import { limits, MIN, one, user, reply, tx } from './helpers/document-publication.js';
+import { resetProjectionCatchup } from './helpers/projection-rebuild.js';
 
 const id='tx_0123456789abcdef0123456789abcdef';
 const resetPins=async(db:Parameters<typeof catchUpPhase>[0])=>{
@@ -152,24 +148,6 @@ test('one session becomes publishable before later sessions finish metadata init
   });
 });
 
-test('restore bounds pin initialization and returns a named retryable result before applying source rows',async()=>{
-  await withDocumentStores(async(db,target)=>{
-    const blobs=memoryBlobStore(),at=Date.now()-60*MIN;
-    await captureDocumentTranscript(db,blobs,'restore',id,user('turn','retained'),at,0,'codex');
-    await db.prepare(`INSERT INTO transcripts(project_id,transcript_id,session_id,machine_id,agent,size,first_received_at,last_received_at,token_id)
-      SELECT 'project',value,'restore','machine','codex',0,1,1,'test' FROM json_each(?)`)
-      .bind(JSON.stringify(Array.from({length:201},(_,i)=>'pending-'+i.toString().padStart(3,'0')))).run();
-    await resetPins(db);
-    const before=(await db.prepare('SELECT * FROM transcripts ORDER BY transcript_id').all()).results;
-    const carried=before.filter(row=>row.transcript_id===id);
-    await expect(restoreRecordSchemeDecisions(db,carried)).rejects.toMatchObject({code:'publication_restore_building',retryable:true});
-    expect((await db.prepare('SELECT * FROM transcripts ORDER BY transcript_id').all()).results,target).toEqual(before);
-    expect(await one(db,"SELECT done,after_key FROM projection_catchup WHERE phase='publicationPinGroups'"),target)
-      .toEqual({done:0,after_key:'["project","pending-099"]'});
-    await expect(restoreSchemeDecisions(db,carried)).rejects.toMatchObject({code:'publication_restore_building',retryable:true});
-  });
-});
-
 test('a continuation locator whose chunk no longer holds the state reads as no continuation',async()=>{
   await withDocumentStores(async(db,target)=>{
     const blobs=memoryBlobStore(),at=Date.now()-60*MIN;
@@ -185,19 +163,6 @@ test('a continuation locator whose chunk no longer holds the state reads as no c
     await captureDocumentTranscript(db,blobs,'stale',id,user('later','new bytes'),at+30*MIN,user('turn','retained').length,'codex');
     for(let pass=0;pass<20;pass++)if(!(await publishDocuments(env,at+40*MIN,limits())).more)break;
     expect(await one(db,"SELECT prompts FROM session_documents WHERE session_id='stale'"),target).toEqual({prompts:2});
-  });
-});
-
-test('document restore reports ownership initialization as retryable and retains the existing document',async()=>{
-  await withDocumentStores(async(db,target)=>{
-    const blobs=memoryBlobStore(),at=Date.now()-60*MIN;
-    const env=await captureDocumentTranscript(db,blobs,'restore',id,user('turn','retained'),at,0,'codex');
-    await publishDocuments(env,at+20*MIN,limits());
-    const before=(await db.prepare('SELECT * FROM session_chunks ORDER BY chunk_no').all()).results;
-    await db.prepare('DELETE FROM document_metadata_ready').run();
-    await expect(applyDocumentRestore(env,{convert:[],merge:[{projectId:'project',sessionId:'restore',snapshot:{records:[],states:new Map(),owners:null,plans:new Set(),frontiers:[],chunks:[],sources:new Map(),spilled:new Set()}}]},at+30*MIN))
-      .rejects.toMatchObject({code:'publication_restore_building',retryable:true});
-    expect((await db.prepare('SELECT * FROM session_chunks ORDER BY chunk_no').all()).results,target).toEqual(before);
   });
 });
 
@@ -353,30 +318,6 @@ test('a transcript already read before pins build is judged by the scheme the pi
     await captureDocumentTranscript(db,blobs,'read',id,user('turn','retained'),at,0,'codex');
     await db.prepare("UPDATE transcripts SET parsed_offset=1 WHERE session_id='read'").run();
     expect(await sharesSessionScheme(db,'project','read','codex-turn-v1'),target).toBe(false);
-  });
-});
-
-test('both restore endpoints answer a named retryable conflict while pin initialization remains incomplete',async()=>{
-  await withDocumentStores(async(db,target)=>{
-    const blobs=memoryBlobStore(),at=Date.now()-60*MIN;
-    const env=await captureDocumentTranscript(db,blobs,'restore',id,user('turn','retained'),at,0,'codex');
-    await db.prepare("UPDATE members SET role='admin' WHERE id='member'").run();
-    await db.prepare(`INSERT INTO transcripts(project_id,transcript_id,session_id,machine_id,agent,size,first_received_at,last_received_at,token_id)
-      SELECT 'project',value,'restore','machine','codex',0,1,1,'test' FROM json_each(?)`)
-      .bind(JSON.stringify(Array.from({length:201},(_,i)=>'pending-'+i.toString().padStart(3,'0')))).run();
-    await resetPins(db);
-    const carried=await db.prepare('SELECT * FROM transcripts WHERE transcript_id=?').bind(id).first();
-    const text=JSON.stringify({format:BACKUP_FORMAT,deploymentId:await deploymentId(db),schemaVersion:92,createdAt:1,producer:'publication test',counts:{transcripts:1}})
-      +'\n'+JSON.stringify({t:'transcripts',r:carried});
-    const bytes=new TextEncoder().encode(text),key='backups/publication-building.jsonl';
-    await blobs.put(key,new Blob([bytes]).stream());
-    await db.prepare(`INSERT INTO backups(id,key,created_at,size_bytes,schema_version,counts_json,producer,pinned)
-      VALUES('building',?,1,?,92,'{"transcripts":1}','publication test',0)`).bind(key,bytes.length).run();
-    for(const handler of [handleRestoreBackup,handleRestoreUpload]){
-      const response=await askedBy(handler,env,{now:at,memberId:'member',params:{backupId:'building'},body:{artifact:text}});
-      expect(response.status,target).toBe(409);
-      expect(await response.json(),target).toMatchObject({complete:false,error:'publication_restore_building',retryable:true,message:expect.stringContaining('retry the same restore')});
-    }
   });
 });
 

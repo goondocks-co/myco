@@ -7,8 +7,7 @@ import { sqliteD1, unmasked } from './helpers/d1.js';
 import { measuredStore } from './helpers/read-budget.js';
 import { schemaD1Root, schemaSqlite } from './helpers/schema-template.js';
 import { FAMILY_CHAIN_DEPTH, FAMILY_PAGE_DEFAULT, sessionFamily, type SessionFamily } from '@myco-server-worker/read/family.js';
-import { inListChunks } from '@myco-server-worker/read/scope.js';
-import { clearDeletedParentsStatement } from '@myco-server-worker/db/sessions/tombstones.js';
+import { sessionFactsCleared } from '@myco-server-worker/db/sessions/tombstones.js';
 import { prepareBound } from '@myco-server-worker/db/kernel/statement.js';
 import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
 
@@ -148,20 +147,16 @@ it.each(['launch_parent_session_id', 'parent_session_id'] as const)('reads the s
   for (const target of [799, 9_799]) {
     const firstNew = deleted + 1;
     await children(firstNew, target, `${root}-deleted`);
-    const remainingIds = Array.from({ length: target - firstNew }, (_, i) =>
-      `${root}-deleted-${String(firstNew + 1 + i).padStart(5, '0')}`);
     await d1.batch([
       d1.prepare(`INSERT OR IGNORE INTO session_tombstones (project_id, session_id, reason, created_at, created_by) VALUES (?, ?, NULL, 1, 'owner')`).bind(projectId, `${root}-deleted-${String(firstNew).padStart(5, '0')}`),
-      prepareBound(asStore(d1), clearDeletedParentsStatement(projectId, [`${root}-deleted-${String(firstNew).padStart(5, '0')}`])),
-      ...(remainingIds.length === 0 ? [] : [
+      ...sessionFactsCleared(projectId, `${root}-deleted-${String(firstNew).padStart(5, '0')}`).map(statement => prepareBound(asStore(d1), statement)),
+      ...(target === firstNew ? [] : [
         d1.prepare(`WITH RECURSIVE n(i) AS (SELECT ${firstNew + 1} UNION ALL SELECT i+1 FROM n WHERE i<${target})
           INSERT OR IGNORE INTO session_tombstones (project_id, session_id, reason, created_at, created_by)
           SELECT ?, printf('${root}-deleted-%05d', i), NULL, 1, 'owner' FROM n`).bind(projectId),
-        d1.prepare(`UPDATE sessions SET title = NULL, summary = NULL, titled_at = NULL, titled_by = NULL
-          WHERE project_id = ? AND session_id GLOB ?
-            AND (title IS NOT NULL OR summary IS NOT NULL OR titled_at IS NOT NULL OR titled_by IS NOT NULL)`)
-          .bind(projectId, `${root}-deleted-*`),
-        ...inListChunks(remainingIds).map(chunk => prepareBound(asStore(d1), clearDeletedParentsStatement(projectId, chunk))),
+        // The rest end as one deletion leaves a session, in one statement.
+        d1.prepare(`UPDATE sessions SET parent_session_id = NULL, parent_reason = NULL, launch_parent_session_id = NULL
+          WHERE project_id = ? AND session_id GLOB ?`).bind(projectId, `${root}-deleted-*`),
       ]),
     ] as never);
     deleted = target;

@@ -67,7 +67,7 @@ describe('the dashboard for a member who is not an admin', () => {
   ];
 
   it('reads the route table: a request to an admin route is caught, and one to a read view is not', () => {
-    expect(adminRequests(['GET /api/secrets', 'POST /api/backups', 'GET /api/projects', 'GET /api/projects/live/sessions'])).toEqual(['GET /api/secrets', 'POST /api/backups']);
+    expect(adminRequests(['GET /api/secrets', 'POST /api/recovery/exports', 'GET /api/projects', 'GET /api/projects/live/sessions'])).toEqual(['GET /api/secrets', 'POST /api/recovery/exports']);
   });
 
   for (const page of PAGES) {

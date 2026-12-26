@@ -1,28 +1,15 @@
 import { prepareLearningSlice } from './helpers/extraction.js';
 import { completeLearning } from '@myco-server-worker/core/learning-sessions.js';
-import { memoryBlobStore } from './helpers/fixtures.js';
 import { describe, expect, it } from 'bun:test';
-import type { Database } from 'bun:sqlite';
 import { ingestEvent } from './helpers/capture.js';
 import { ensureAgent } from '@myco-server-worker/db/runs/state.js';
 import { recordDispatch } from '@myco-server-worker/db/runs/claim.js';
 import { pruneTerminalRuns } from '@myco-server-worker/db/runs/retention.js';
 import { recordServedPrompts } from '@myco-server-worker/db/runs/served.js';
 import { tombstoneSession } from './helpers/session-deletion.js';
-import { createBackup, backupArtifact } from '@myco-server-worker/core/backup.js';
-import { restoreArtifact } from './helpers/restore-artifact.js';
 import { serverEnvFromBindings } from '@myco-server-worker/platform/cloudflare/env.js';
 import { publishDocuments } from './helpers/capture.js';
 import { extractionSqlEnv as sqliteEnv, assertExtractionSql } from './helpers/extraction-sql.js';
-
-/** The destination registers every blob the source holds, as a restore requires: a backup carries no blob bytes. */
-function holdBlobs(from: Database, to: Database, source:ReturnType<typeof memoryBlobStore>, destination:ReturnType<typeof memoryBlobStore>): void {
-  for(const [key,value]of source.objects)destination.seed(key,value);
-  for (const row of from.query('SELECT * FROM blobs').all() as Record<string, unknown>[]) {
-    const columns = Object.keys(row);
-    to.query(`INSERT OR IGNORE INTO blobs (${columns.join(',')}) VALUES (${columns.map(() => '?').join(',')})`).run(...(Object.values(row) as never[]));
-  }
-}
 
 async function fixture() {
   const f = sqliteEnv();
@@ -85,10 +72,8 @@ describe('served extraction coverage', () => {
     } finally { f.sqlite.close(); }
   });
 
-  it('records the first ack once across runs, new capture, tombstones and additive restore', async () => {
+  it('records the first ack once across runs, and a tombstone removes it', async () => {
     const f = await fixture();
-    const restored = sqliteEnv();
-    const restoredEnv = serverEnvFromBindings(restored.env);
     try {
       const a = await f.capture('session', 1);
       const b = await f.capture('session', 2);
@@ -99,19 +84,9 @@ describe('served extraction coverage', () => {
       await r.complete([a]);
       await other.complete([a]);
       expect(() => f.sqlite.run('UPDATE extraction_acks SET acknowledged_at=2')).toThrow('extraction acknowledgements are immutable');
-      const c = await f.capture('session', 3);
-      f.sqlite.run("UPDATE agent_runs SET status='completed'");
-      const backup = await createBackup(f.db, f.env.blobs, { producer: 'test', now: f.now });
-      const { text } = (await backupArtifact(f.db, f.env.blobs, backup.id))!;
-      holdBlobs(f.sqlite, restored.sqlite,f.bucket,restored.bucket);
-      await restoreArtifact(restored.db, { text, blobs: restoredEnv.blobs, allowForeignLineage: true, authorization: { kind: 'recovery' } });
-      expect(restored.sqlite.query('SELECT COUNT(*) AS n FROM extraction_acks').get()).toEqual({ n: 2 });
-      await restoreArtifact(restored.db, { text, blobs: restoredEnv.blobs, allowForeignLineage: true, authorization: { kind: 'recovery' } });
       await tombstoneSession(f.env, f.scope, 'session', 'test', f.now);
-      holdBlobs(restored.sqlite, f.sqlite,restored.bucket,f.bucket);
-      await restoreArtifact(f.db, { text, blobs: f.env.blobs, authorization: { kind: 'recovery' } });
       expect(f.sqlite.query('SELECT * FROM extraction_acks').all()).toEqual([]);
-    } finally { restored.sqlite.close(); f.sqlite.close(); }
+    } finally { f.sqlite.close(); }
   });
 
   it('keeps acknowledgements after run deletion and terminal-run retention', async () => {
@@ -130,16 +105,6 @@ describe('served extraction coverage', () => {
       expect(f.sqlite.query('SELECT * FROM agent_runs').all()).toEqual([]);
       expect(f.sqlite.query('SELECT * FROM run_served_material').all()).toEqual([]);
       expect(f.sqlite.query('SELECT COUNT(*) AS n FROM extraction_acks').get()).toEqual({ n: 2 });
-      f.sqlite.run("UPDATE agent_runs SET status='completed'");
-      const backup = await createBackup(f.db, f.env.blobs, { producer: 'test', now: f.now });
-      const { text } = (await backupArtifact(f.db, f.env.blobs, backup.id))!;
-      const restored = sqliteEnv();
-      try {
-        holdBlobs(f.sqlite, restored.sqlite,f.bucket,restored.bucket);
-        await restoreArtifact(restored.db, { text, blobs:restored.bucket, authorization: { kind: 'recovery' }, allowForeignLineage: true });
-        expect(restored.sqlite.query('SELECT * FROM agent_runs').all()).toEqual([]);
-        expect(restored.sqlite.query('SELECT COUNT(*) AS n FROM extraction_acks').get()).toEqual({ n: 2 });
-      } finally { restored.sqlite.close(); }
     } finally { f.sqlite.close(); }
   });
 });

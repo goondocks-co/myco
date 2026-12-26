@@ -7,7 +7,7 @@ import type { CatchupFamily } from '../projections/family.js';
  * What a plan list shows of a plan's body, kept beside the plan so a list never reads the body: a preview of its opening
  * and the progress of its task list. Each plan holds one `plan_metadata` row, re-derived from the plan whenever a
  * trigger or a catch-up page names its key, so every writer of a plan (capture, transcript publication, a status
- * edit, a restore) keeps it in the statement that writes the plan. A key with no row yet is still being derived, which
+ * edit) keeps it in the statement that writes the plan. A key with no row yet is still being derived, which
  * a list reports as unknown progress, never as none.
  */
 const PLAN_METADATA_PROJECTION = 'plan_metadata';

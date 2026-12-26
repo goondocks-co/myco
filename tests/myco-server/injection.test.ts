@@ -20,19 +20,15 @@ import { type SporeInsert } from '@myco-server-worker/core/spores.js';
 import { insertSpore } from '@myco-server-worker/db/spores/records.js';
 
 import { OBSERVATION_TYPES } from '@goondocks/myco-shared/member-protocol';
-import type { PreparedStatement, RelationalStore } from '@myco-server-worker/core/adapters.js';
-import { inheritStoreContext } from '@myco-server-worker/core/adapters.js';
+import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
 import type { ProjectKey } from '@myco-server-worker/read/scope.js';
 import { semanticRecall } from './helpers/semantic-recall.js';
 import { receiptPlans } from '@myco-server-worker/db/context/served-plans.js';
 import { writePlanDecision } from '@myco-server-worker/db/plans/resolution.js';
 import { cosineSimilarity } from '@myco-server-worker/core/embedding/vectors.js';
-import { catchUpPhase, catchUpProjections } from '@myco-server-worker/db/projections/catchup.js';
-import { BACKUP_FORMAT, deploymentId } from '@myco-server-worker/core/backup.js';
-import { restoreArtifact } from './helpers/restore-artifact.js';
+import { catchUpPhase } from '@myco-server-worker/db/projections/catchup.js';
 import { turnOnGatedCapabilities } from './helpers/fixtures.js';
 import { handleCortexPromptPreview } from '@myco-server-worker/mcp/tools/cortex.js';
-import type { ServerEnv } from '@myco-server-worker/core/adapters.js';
 import { SPORE_MIN_CALIBRATION } from '@goondocks/myco-shared/relevance';
 /** The admission a write by this rig's machine carries; a session no machine holds yet is writable. */
 const admit = (projectId: string, sessionId: string) => sessionWriteAdmission({ projectId, machineId: 'machine_1' }, sessionId);
@@ -244,36 +240,6 @@ describe('what a session was served', () => {
     while (await catchUpPhase(db, 'servedItems') > 0) { /* pages until the receipts are walked */ }
     expect((await select(db, { leaves: one, promptId: 'p2', promptHash: 'h2' })).items.map((s) => s.id)).toEqual(['c']);
     expect((await select(db, { leaves: one, promptId: 'p3', promptHash: 'h3' })).skipped).toBe('empty');
-  });
-
-  it('serves nothing a restored receipt served, when a catch-up finishes between the restore\'s reset and its inserts', async () => {
-    const source = store();
-    const target = store();
-    try {
-      for (const { db } of [source, target]) for (const [id, at] of [['a', NOW - 1], ['b', NOW - 2], ['c', NOW - 3]] as const) await insertSpore(db, SCOPE, spore(id, { createdAt: at }));
-      source.sqlite.query(`INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at) VALUES(?,?,'machine_1','t',1,1)`).run(SCOPE.projectId, SESSION);
-      const two: InjectionLeaves = { enabled: true, maxPerPrompt: 2 };
-      expect((await select(source.db, { leaves: two, promptId: 'p1', promptHash: 'h1' })).items.map((s) => s.id)).toEqual(['a', 'b']);
-      const tables = ['projects', 'sessions', 'spore_injections'];
-      const body = tables.flatMap((t) => (source.sqlite.query(`SELECT * FROM ${t}`).all() as Record<string, unknown>[]).map((r) => ({ t, r })));
-      const header = { format: BACKUP_FORMAT, deploymentId: await deploymentId(target.db), schemaVersion: 97, createdAt: 2, producer: 'test',
-        counts: Object.fromEntries(tables.map((t) => [t, body.filter((b) => b.t === t).length])) };
-      // The scheduler's catch-up runs once, after the restore restarted it and before the restore's first insert lands.
-      let ran = false;
-      const racing = inheritStoreContext(target.db, {
-        prepare: (sql) => target.db.prepare(sql),
-        batch: async (statements: PreparedStatement[]) => {
-          if (!ran && (target.sqlite.query(`SELECT done FROM projection_catchup WHERE projection = 'session_served_items'`).get() as { done: number } | null)?.done === 0) {
-            ran = true;
-            for (let wake = 0, r = await catchUpProjections(target.db); r.more && wake < 200; r = await catchUpProjections(target.db), wake++) { /* drain */ }
-          }
-          return target.db.batch(statements);
-        },
-      });
-      await restoreArtifact(racing, { authorization: { kind: 'recovery' }, text: [header, ...body].map((r) => JSON.stringify(r)).join('\n') + '\n' });
-      expect(ran).toBe(true);
-      expect((await select(target.db, { leaves: two, promptId: 'p2', promptHash: 'h2' })).items.map((s) => s.id)).toEqual(['c']);
-    } finally { source.sqlite.close(); target.sqlite.close(); }
   });
 
   it('records what a receipt served as served in its own session and Project only', async () => {

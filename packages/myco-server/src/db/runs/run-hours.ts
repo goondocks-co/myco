@@ -62,7 +62,7 @@ export function runHourTriggers(): Trigger[] {
   ];
 }
 
-/** The terminal facts shared by live endings and restore catch-up; `interrupted` is the endings counted as interrupted. */
+/** The terminal facts shared by live endings and catch-up; `interrupted` is the endings counted as interrupted. */
 const eligibleFact = (r: string, interrupted = isInterruptedRunSql(r)) => `(${r}.${FINISHED_RUN_STATUSES} OR (${interrupted})) AND ${r}.completed_at IS NOT NULL`;
 const terminalFact = (r: string, interrupted = isInterruptedRunSql(r)) => {
   const result = `CASE WHEN ${interrupted} THEN 'interrupted' ELSE ${runResultSql(r)} END`;
@@ -85,12 +85,9 @@ const catchupFacts = write<[keys: string, keptFrom: number]>({ name: 'runHours.c
   FROM (${PAGE_KEYS}) k JOIN agent_runs r ON r.project_id=k.project_id AND r.id=k.id WHERE ${eligibleFact('r', everyInterrupted('r'))} AND r.completed_at>=?2`) });
 /** Each catch-up page moves the runs mark in its own commit, so a page following the counts reads them again. */
 const catchupMark = write<[keys: string]>({ name: 'runHours.catchupMark', sql: `${MARK_RUNS} AND EXISTS(SELECT 1 FROM json_each(?1))` });
-const clearHours = write<[]>({ name: 'runHours.clearHours', sql: 'DELETE FROM run_hour' });
-const clearFacts = write<[]>({ name: 'runHours.clearFacts', sql: 'DELETE FROM run_finished' });
 
 export const RUN_HOUR_CATCHUP = {
   projection: RUN_HOUR_PROJECTION,
-  reset: () => [clearHours.bind(), clearFacts.bind()],
   phases: {
     [RUN_HOUR_PHASE]: {
       source: { table: 'agent_runs', columns: ['project_id', 'id'], where: eligibleFact('agent_runs', everyInterrupted('agent_runs')), unique: true },

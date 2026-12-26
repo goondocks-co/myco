@@ -1,6 +1,4 @@
 import { describe, expect, it } from 'bun:test';
-import { BACKUP_FORMAT, deploymentId } from '@myco-server-worker/core/backup.js';
-import { restoreArtifact } from './helpers/restore-artifact.js';
 import { tombstoneSession } from './helpers/session-deletion.js';
 import { receiptPlans } from '@myco-server-worker/db/context/served-plans.js';
 import { sqliteEnv } from './helpers/fixtures.js';
@@ -38,15 +36,9 @@ describe('receipt plan snapshots', () => {
     } finally { fixture.sqlite.close(); }
   });
 
-  it('restores snapshots after their receipts, redacts source tombstones, and removes them with the receiving session', async () => {
-    const source = rig();
-    const target = sqliteEnv();
+  it('redacts snapshots once their source is deleted, and removes them with the receiving session', async () => {
+    const target = rig();
     try {
-      const tables = ['sessions', 'spore_injections', 'injection_served_items'] as const;
-      const header = { format: BACKUP_FORMAT, deploymentId: await deploymentId(target.db), schemaVersion: 97,
-        createdAt: 2, producer: 'test', counts: Object.fromEntries(tables.map(table => [table, source.sqlite.query(`SELECT * FROM ${table}`).all().length])) };
-      const artifact = [header, ...tables.flatMap(table => source.sqlite.query(`SELECT * FROM ${table}`).all().map(row => ({ t: table, r: row })))];
-      await restoreArtifact(target.db, { authorization: { kind: 'recovery' }, text: artifact.map(row => JSON.stringify(row)).join('\n') + '\n' });
       const before = (await receiptPlans(target.db, scope, request)).get('receipt')![0];
       expect(before).toMatchObject({ title: 'Served title', sessionId: 'source', contentHash: 'served-hash', unavailable: false });
       await tombstoneSession({ db: target.db }, scope, 'source', 'test', 3);
@@ -57,7 +49,7 @@ describe('receipt plan snapshots', () => {
       expect(target.sqlite.query('SELECT count(*) AS n FROM injection_served_items').get()).toEqual({ n: 2 });
       await tombstoneSession({ db: target.db }, scope, 'receiver', 'test', 4);
       expect(target.sqlite.query('SELECT * FROM injection_served_items').all()).toEqual([]);
-    } finally { source.sqlite.close(); target.sqlite.close(); }
+    } finally { target.sqlite.close(); }
   });
 
   it('redacts source snapshots in the tombstone batch and leaves another Project untouched', async () => {

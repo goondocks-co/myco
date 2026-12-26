@@ -28,7 +28,6 @@ type LiveOmission = Exclude<RecoveryOmission['reason'], 'legacy_unrecorded'>;
 const runningUpload = { key: 'upload_key', only: { column: 'state', value: 'running' } } as const;
 export const objectEligibilitySql = ({ key, only }: { key: string; only?: { column: string; value: string } }): string =>
   only === undefined ? '' : `${only.column}='${only.value}' AND ${key} IS NOT NULL`;
-export const RUNNING_RESTORE_UPLOAD = objectEligibilitySql(runningUpload);
 
 type DirectObject = {
   table: string; key: string; sinceSchema: number;

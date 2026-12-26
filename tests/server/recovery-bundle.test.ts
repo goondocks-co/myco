@@ -1,14 +1,10 @@
-import { describe, expect, it, spyOn } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Database } from 'bun:sqlite';
-import { backupSnapshot, createBackup } from '@myco-server-worker/core/backup.js';
-import { acceptUploadedRestore, advanceRestore, stopRestore } from '@myco-server-worker/core/restore-job.js';
-import { drainObjectReleases } from '@myco-server-worker/core/object-release.js';
 import { restoreUploadFailed } from '@myco-server-worker/db/recovery/restore-jobs.js';
-import { acquireRecoveryHold, releaseRecoveryHold } from '@myco-server-worker/db/recovery/holds.js';
 import { tombstoneSession } from '@myco-server-worker/core/tombstones.js';
 import { advanceSessionDeletions, deletionProgress } from '@myco-server-worker/db/sessions/deletion.js';
 import { SERVER_SCHEMA_VERSION } from '@myco-server-worker/constants.js';
@@ -19,10 +15,7 @@ import {
 import { sqliteEnv } from '../myco-server/helpers/fixtures.js';
 import { legacyBlob, migrateAndSeed } from '../myco-server/helpers/d1.js';
 import { schemaSqlite } from '../myco-server/helpers/schema-template.js';
-import { artifactOf, NOW, OWNER } from '../myco-server/helpers/restore-job.js';
-import { issueMemberToken } from '../myco-server/helpers/member-token.js';
-import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
-import { bootstrapOwnership } from '@myco-server-worker/db/identity/ownership.js';
+import { runningImport } from '../myco-server/helpers/stored-export.js';
 import { idleAt, seedLegacyPack, sessionPackFixture } from '../myco-server/helpers/session-pack.js';
 import { ObjectReadError } from '@myco/server/object-read.js';
 
@@ -98,36 +91,11 @@ describe('verified recovery artifacts', () => {
   it('carries the exact upload of a restore that has started applying rows', async () => {
     const f = fixture();
     try {
-      const text = await artifactOf(10);
-      await bootstrapOwnership(f.source.db, OWNER, OWNER, '0', NOW);
-      const job = await acceptUploadedRestore(f.source.serverEnv, text, { allowForeignLineage: true, memberId: OWNER, now: NOW });
-      expect(job.state).toBe('running');
-      const pass = await advanceRestore(f.source.serverEnv, NOW, 1);
-      expect(pass.more).toBe(true);
-      expect(pass.walked).toBeGreaterThan(0);
-      const key = [...f.source.bucket.objects.keys()][0]!;
-      const hold = 'fixture-recovery-hold';
-      expect(await acquireRecoveryHold(f.source.db, hold, NOW)).toBe(true);
-      await createRecoveryBundle(f.destination, {
-        ...f.adapter,
-        snapshot: async (file, workDir) => {
-          const captured = await f.adapter.snapshot(file, workDir);
-          expect(await stopRestore(f.source.serverEnv, job.id, NOW + 1)).toMatchObject({ stopped: { state: 'failed' } });
-          await drainObjectReleases(f.source.serverEnv, NOW + 2);
-          return captured;
-        },
-        blob: async (object, workDir) => {
-          if (object.key !== key) return f.adapter.blob(object, workDir);
-          const held = await f.source.bucket.get(key);
-          if (held === null) throw new Error('snapshot restore upload was released before it could be copied');
-          return held.body;
-        },
-      });
+      const { id, key, body } = await runningImport(f.source.sqlite, f.source.bucket);
+      f.bodies.set(key, body);
+      await createRecoveryBundle(f.destination, f.adapter);
       const file = path.join(f.destination, 'blobs', key);
-      expect(fs.readFileSync(file, 'utf8')).toBe(text);
-      expect(await releaseRecoveryHold(f.source.db, hold, NOW + 3, 'closed')).toBe(true);
-      await drainObjectReleases(f.source.serverEnv, NOW + 4);
-      expect(await f.source.bucket.head(key)).toBeNull();
+      expect(fs.readFileSync(file, 'utf8')).toBe(body);
       fs.unlinkSync(file);
       await expect(verifyRecoveryBundle(f.destination)).rejects.toThrow(key);
       const missing = (object: Parameters<RecoveryAdapter['blob']>[0], workDir: string) =>
@@ -138,6 +106,7 @@ describe('verified recovery artifacts', () => {
       };
       await expect(createRecoveryBundle(path.join(f.root, 'running-upload'), { ...f.adapter, snapshot, blob: missing }))
         .rejects.toThrow(key);
+      f.source.sqlite.run("UPDATE restore_jobs SET state='failed',completed_at=2 WHERE id=?", [id]);
       const accepted = await createRecoveryBundle(path.join(f.root, 'failed-upload'), {
         ...f.adapter, snapshot, blob: missing, restoreFailed: key => restoreUploadFailed(f.source.db, key),
       });
@@ -145,12 +114,11 @@ describe('verified recovery artifacts', () => {
     } finally { f.cleanup(); }
   }, 60_000);
 
-  it('reports a missing pack proof during recovery and omits the pack from portable backup', async () => {
+  it('reports a missing pack proof during recovery and keeps the recovery complete', async () => {
     const f = fixture();
-    const logged = spyOn(console, 'log').mockImplementation(() => {});
     try {
       const packs = await sessionPackFixture(f.source.db, 'proj_1');
-      const { env, key } = packs;
+      const { env } = packs;
       await seedLegacyPack(packs, { partCount: 2 });
       const pack = f.source.sqlite.query<{ pack_id: string; state: string }, []>('SELECT pack_id,state FROM session_packs').get()!;
       expect(pack.state).toBe('verified');
@@ -162,15 +130,7 @@ describe('verified recovery artifacts', () => {
         (await env.blobs.get(object.source))?.body ?? await f.adapter.blob(object, workDir) }, line => reports.push(line));
       expect(recovered.status).toBe('complete');
       expect(reports).toContainEqual(expect.stringContaining('has a part without its pack or registered proof'));
-
-      const artifact = await backupSnapshot(env.db, env.blobs, { producer: 'recovery-pack-test', now: idleAt + 3 });
-      expect(artifact.header.counts).toMatchObject({ sessions: 1, session_packs: 0, session_pack_parts: 0 });
-      expect(new TextDecoder().decode(artifact.bytes)).not.toContain('"source_kind":"session-pack"');
-      expect(logged.mock.calls.map(([line]) => JSON.parse(String(line)))).toContainEqual({
-        kind: 'session_pack_backup_skipped', project: key.project_id, session: key.session_id, pack: pack.pack_id, check: 'registered_proof',
-      });
-      expect(f.source.sqlite.query('SELECT stale,stale_reason FROM session_packs').get()).toEqual({ stale: 1, stale_reason: 'mismatch' });
-    } finally { logged.mockRestore(); f.cleanup(); }
+    } finally { f.cleanup(); }
   });
 
   it('accepts a recovery snapshot while a tombstoned pack still has proof rows awaiting deletion', async () => {
@@ -476,22 +436,6 @@ describe('verified recovery artifacts', () => {
       await expect(createRecoveryBundle(f.destination, f.adapter)).rejects.toThrow('recovery object coverage does not match its database');
       expect(fs.readFileSync(file, 'utf8')).toBe(substitute);
       expect(f.manifest()).toEqual(saved);
-    } finally { f.cleanup(); }
-  });
-
-  it('carries a backup the server wrote through recovery under the digest recorded at its creation', async () => {
-    const f = fixture();
-    try {
-      const written = await createBackup(f.source.db, f.source.bucket, { producer: 'mem_fixture', now: 2 });
-      const adapter: RecoveryAdapter = { ...f.adapter, blob: async (object, workDir) => {
-        if (object.key !== written.key) return f.adapter.blob(object, workDir);
-        return (await f.source.bucket.get(written.key))!.body;
-      } };
-      const result = await createRecoveryBundle(f.destination, adapter);
-      expect(result).toMatchObject({ status: 'complete', backupObjects: [{ key: written.key, bytes: written.size_bytes, sha256: written.sha256 }] });
-      expect(createHash('sha256').update(fs.readFileSync(path.join(f.destination, 'blobs', written.key))).digest('hex')).toBe(written.sha256!);
-      const copied = await copyRecoveryBundle(f.destination, path.join(f.root, 'copied'));
-      expect(copied).toMatchObject({ status: 'complete', backupObjects: [{ key: written.key, sha256: written.sha256 }] });
     } finally { f.cleanup(); }
   });
 

@@ -4,7 +4,7 @@ import { memberWriteOutcome } from '../../auth/member-write-refusal.js';
 import type { MemberRole } from '../../auth/roles.js';
 import type { RelationalStore } from '../../core/adapters.js';
 import { FOREIGN_LINEAGE_REVOKER } from '../../constants.js';
-import { assertion, commit, commitNamed, first, read, readSet, refused, refusalCode, write } from '../index.js';
+import { assertion, commitNamed, first, read, readSet, refused, refusalCode, write } from '../index.js';
 import { demotionEndings } from './binding-endings.js';
 import { nobodyBeingPlaced, PLACEMENT_UNFINISHED } from './placement-guard.js';
 import { deploymentOwnerSql, linkedHumanAdminSql, removableAdministratorSql } from './ownership-policy.js';
@@ -108,7 +108,7 @@ const roleChangeAudit = write<[previous: string, actor: string, now: number, mem
 
 /**
  * Role changes and their immutable receipts share one batch, with authorization and recovery checked at the write.
- * A member a restore from another Deployment held (`FOREIGN_LINEAGE_REVOKER`) is re-admitted by the role the owner
+ * A member an import from another Deployment held (`FOREIGN_LINEAGE_REVOKER`) is re-admitted by the role the owner
  * assigns it, the same role included; the receipt records that admission. Every other revoked member stays revoked.
  * While people are being placed nobody is made a plain member: what that ends is judged by memberships still being written.
  */
@@ -163,34 +163,4 @@ export async function bootstrapOwnership(db: RelationalStore, actor: string, can
     audit: bootstrapAudit.bind(actor, now, candidate),
   }));
   return ownershipPreview(db);
-}
-
-const RESTORABLE_OWNER = `EXISTS (SELECT 1 FROM deployment_ownership WHERE id=1 AND member_id IS NULL)
-  AND EXISTS (SELECT 1 FROM members WHERE id=?1 AND revoked_at IS NULL AND role='admin' AND github_id IS NOT NULL)`;
-const restoredOwnerAudit = write<[member: string, revision: number, actor: string, createdAt: number, previous: string | null, operation: string]>({
-  name: 'ownership.restoreAudit',
-  sql: `INSERT INTO deployment_ownership_audit(revision,member_id,actor_id,created_at,previous_member_id,operation)
-    SELECT ?2,?1,?3,?4,?5,?6 WHERE ${RESTORABLE_OWNER}`,
-});
-const restoredOwner = write<[member: string, revision: number]>({
-  name: 'ownership.restore',
-  sql: `UPDATE deployment_ownership SET member_id=?1,revision=?2,bootstrap_mode='selection' WHERE id=1 AND ${RESTORABLE_OWNER}`,
-});
-
-/** Recovery can fill an unselected owner; additive restore preserves an established destination owner. */
-export async function restoreOwnership(db: RelationalStore, row: { member_id: string; revision: number }, audit: { actor_id: string; created_at: number; previous_member_id?: string | null; operation?: string }): Promise<void> {
-  await commitNamed(db, {
-    audit: restoredOwnerAudit.bind(row.member_id, row.revision, audit.actor_id, audit.created_at, audit.previous_member_id ?? null, audit.operation ?? 'bootstrap'),
-    owner: restoredOwner.bind(row.member_id, row.revision),
-  });
-  const restored = await ownershipPreview(db);
-  if (restored.ownerMemberId === null) throw new Error('Restored owner is not a live linked administrator');
-}
-
-const restoredSetup = write<[completedAt: number]>({ name: 'ownership.restoreSetupCompleted',
-  sql: 'UPDATE deployment_ownership SET setup_completed_at=?1 WHERE id=1 AND setup_completed_at IS NULL' });
-
-/** A restored Deployment keeps the Get started completion its own backup carries; one already recorded here stands. */
-export async function restoreSetupCompletion(db: RelationalStore, completedAt: number): Promise<void> {
-  await commit(db, restoredSetup.bind(completedAt));
 }

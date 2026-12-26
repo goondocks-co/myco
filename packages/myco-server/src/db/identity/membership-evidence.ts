@@ -5,8 +5,6 @@ import { assertion, read, refusalCode } from '../index.js';
 
 /** The records that can say who worked in a Project. */
 export type EvidenceSource = Exclude<typeof membershipUpgradeSource.values[number], 'member_credentials' | 'enrollment_authorities'>;
-/** The evidence a backup carries: a machine's settings name folders of the server it reports to. */
-export type ArtifactEvidence = Exclude<EvidenceSource, 'machine_settings'>;
 type Row = Readonly<Record<string, unknown>>;
 export type Key = readonly string[];
 const source = membershipUpgradeSource.key;
@@ -16,21 +14,6 @@ const changed = refusalCode(membershipUpgradeRefusal.key.membership_page_changed
 // Narrow identity pages fit one JSON bind. A single settings map can itself name 256 Projects.
 const PAGE = 128;
 const SETTINGS_PAGE = 1;
-
-export interface RestoredEvidence {
-  schemaVersion: number;
-  artifactHash: string;
-  foreign: boolean;
-  /** The artifact's rows as `inKeyOrder` lists them, with their original attribution and the keys they have here. */
-  inserted: ReadonlyMap<string, readonly Row[]>;
-  /** Original parent and uploader rows, before foreign authority is held. Duplicate identities are inadmissible. */
-  members: ReadonlyMap<string, Row>;
-  projects: ReadonlyMap<string, Row>;
-  credentials: ReadonlyMap<string, Row>;
-  raw: ReadonlyMap<string, Row>;
-  /** The ids of the sign-ins and of the codes the artifact holds live and lands ended, each a JSON array. */
-  ended: readonly [credentials: string, codes: string];
-}
 
 const deleted = 'EXISTS (SELECT 1 FROM session_tombstones t WHERE (t.project_id,t.session_id)=(s.project_id,s.session_id))';
 const owner = "COALESCE(c.member_id,CASE WHEN r.provenance='recorded' THEN r.owner_member_id END)";
@@ -107,27 +90,16 @@ const sources = {
 
 export interface Candidate { memberId: string; projectId: string }
 export interface Placement extends Candidate { revision: number; hold: number | null }
-interface Standing extends Placement { ordinal: number; created: number; account: string | null; projectCreated: number; revoker: string | null; seen: number }
+interface Standing extends Placement { ordinal: number; revoker: string | null; seen: number }
 const standing = read<[pairs: string], Standing>({
   name: 'placement.standing',
-  sql: `SELECT j.key AS ordinal,m.id AS memberId,p.project_id AS projectId,m.membership_revision AS revision,m.created_at AS created,
-    m.github_id AS account,m.revoked_at AS hold,m.revoked_by AS revoker,p.created_at AS projectCreated,
+  sql: `SELECT j.key AS ordinal,m.id AS memberId,p.project_id AS projectId,m.membership_revision AS revision,
+    m.revoked_at AS hold,m.revoked_by AS revoker,
     (EXISTS (SELECT 1 FROM project_membership_history h WHERE h.member_id=m.id AND h.project_id=p.project_id)
       OR EXISTS (SELECT 1 FROM project_memberships c WHERE c.member_id=m.id AND c.project_id=p.project_id)) AS seen
     FROM json_each(?1) j LEFT JOIN members m ON m.id=json_extract(j.value,'$.memberId')
     LEFT JOIN projects p ON p.project_id=json_extract(j.value,'$.projectId')`,
 });
-
-function restoredOwner(fact: Fact, restore: RestoredEvidence) {
-  const token = fact.created_by_token_id ?? fact.token_id;
-  if (token === undefined) return true;
-  const credential = restore.credentials.get(token), raw = restore.raw.get(token);
-  if (raw && raw.token_id !== token) return false;
-  if (!credential) return raw?.provenance === 'recorded' && raw.owner_member_id === fact.member;
-  return credential.id === token && credential.member_id === fact.member
-    && (raw?.owner_member_id == null || raw.owner_member_id === fact.member)
-    && (fact.created_by_token_id === undefined || credential.machine_id == null || fact.machine_id == null || credential.machine_id === fact.machine_id);
-}
 
 function assignments(value: string | null) {
   if (value === null) return null;
@@ -136,28 +108,4 @@ function assignments(value: string | null) {
   return refusal ? null : Object.values(effective as Record<string, string>).filter(Boolean);
 }
 
-function keyOf(row: Row, keys: string[]): Key {
-  return keys.map(key => {
-    const value = row[key];
-    if (typeof value !== 'string') throw new Error('Invalid restored placement key');
-    return value;
-  });
-}
-
-/** Where a row's page ends, as text that orders the rows of one table. */
-const cursorOf = (table: EvidenceSource, row: Row): string => JSON.stringify(keyOf(row, sources[table].keys));
-/** Rows in the one order a placement walks them, so the next page is found by key whatever has left the list since. */
-export const inKeyOrder = (table: EvidenceSource, rows: readonly Row[]): Row[] => rows
-  .map(row => ({ row, cursor: cursorOf(table, row) })).sort((a, b) => (a.cursor < b.cursor ? -1 : a.cursor > b.cursor ? 1 : 0)).map(({ row }) => row);
-/** The first of `rows`, in key order, past `after`. */
-function following(table: EvidenceSource, rows: readonly Row[], after: string | null): number {
-  let low = 0;
-  for (let high = after === null ? 0 : rows.length; low < high;) {
-    const middle = (low + high) >>> 1;
-    if (cursorOf(table, rows[middle]!) <= after!) low = middle + 1;
-    else high = middle;
-  }
-  return low;
-}
-
-export const evidence = { following, sources, standing, keyOf, restoredOwner, assignments };
+export const evidence = { sources, standing, assignments };

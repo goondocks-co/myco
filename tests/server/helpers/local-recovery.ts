@@ -1,7 +1,7 @@
 import { storedConnection } from '../../myco-server/helpers/github-app.js';
 import { releaseProvenance } from '@myco-server-worker/core/release-provenance.js';
 import { issueMemberToken } from '../../myco-server/helpers/member-token.js';
-import { expect, it } from 'bun:test';
+import { expect } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -18,7 +18,7 @@ import { wrappingKeyFromText } from '../../../packages/myco-server/src/platform/
 import { reconcileEmbedding } from '../../../packages/myco-server/src/core/embedding/reconcile.js';
 import { prepareEmbeddingDue } from '../../../packages/myco-server/src/db/embeddings/work.js';
 import { catchUpProjections } from '../../../packages/myco-server/src/db/projections/catchup.js';
-import { createBackup, setBackupPinned } from '../../../packages/myco-server/src/core/backup.js';
+import { storedExport } from '../../myco-server/helpers/stored-export.js';
 import { cloudflareVectorStore } from '../../../packages/myco-server/src/platform/cloudflare/vectors.js';
 import { indexFixture } from '../../myco-server/helpers/vector-index.js';
 import { createHash } from 'node:crypto';
@@ -151,8 +151,7 @@ export async function fixture(target: 'local' | 'cloudflare' = 'cloudflare',
   }
   if(budgetSource) seedRecoveryBudget(source.sqlite,true,Date.now());
   if (sealedCalibration) await seedSealedCalibration(source, provider.modelKey);
-  const backup = await createBackup(source.db, source.bucket, { producer: 'fixture', now: 1000 });
-  await setBackupPinned(source.db, backup.id, true);
+  const backup = await storedExport(source.sqlite, source.bucket, 'bk_recovered', { pinned: true });
   await createRecoveryBundle(artifact, {
     source: { target, locator: 'fixture-source' },
     snapshot: async (file) => {

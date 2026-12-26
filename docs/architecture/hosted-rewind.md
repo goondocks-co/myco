@@ -25,7 +25,6 @@ Every journaled physical object waits until the later of `object_releases.create
 | Replaced document chunks; session or transcript deletion; raw/content archive retirement; retired run bodies | Reference removal records release candidates. `release-queue` journals the unreferenced physical generation; the hosted drain holds it for 30 days. |
 | Registered orphan sweep and store reconciliation | The same release journal and hosted hold. Store-walk quarantine is additional. |
 | Aged upload reservations, consumed uploads, unresolved PUT settlement and abandoned backup publication | `object-lifecycle` journals bytes; the same hosted hold applies, even to bytes never published. |
-| Backup retention | `backup-retention` journals the backup key before removing its catalogue row; the same hosted hold applies. |
 | Unowned blob generations and vector page objects found by the store walk | `object-reconciliation` journals them; the same hosted hold plus store-walk quarantine applies. |
 | A terminal member-write refusal after a private backup PUT | The publication or unresolved settlement intent remains owned until the clock journals its bytes; the same hosted 30-day hold applies. |
 | Aborted recovery-staging copies and staging retention in `RecoveryProducer` | Separate recovery-bucket objects owned by the producer's Durable Object, not by D1. D1 Time Travel cannot restore producer history; this hold does not retain retired recovery artifacts. Keep verified backups independently. |

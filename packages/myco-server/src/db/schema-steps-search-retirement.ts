@@ -21,9 +21,6 @@ const REVISION_TRIGGERS = [
   'search_revision_spore_spores_update', 'search_revision_turn_turn_cards_update',
 ];
 
-/** Every search structure unified search left unread, by name: the backup lists skip them in an older artifact. */
-export const RETIRED_SEARCH_TABLES: readonly string[] = [...RECORD_INDEXES, 'search_blob_chunks_fts', 'search_blob_chunks', 'search_blob_queue', ...VOCABULARY_TABLES, 'search_revisions'];
-
 /**
  * Unified search reads one index; these steps drop the structures it replaced. The triggers go first, so session, spore,
  * plan and card writes stop maintaining them at once, with the vocabularies over the indexes, the revision counters and

@@ -23,7 +23,6 @@ const ALLOWED: Readonly<Record<string, string>> = {
   'api/grants.ts:body must be a JSON object': 'Request grammar for API clients; the dashboard sends well-formed bodies and never shows it.',
   'api/transcript-reread.ts:the body must be a JSON object': 'Request grammar for API clients; the dashboard sends well-formed bodies and never shows it.',
   'api/machines.ts:body must be a JSON object': 'Request grammar for API clients; the dashboard sends well-formed bodies and never shows it.',
-  'api/backups.ts:body must be a JSON object': 'Request grammar for API clients; the dashboard sends well-formed bodies and never shows it.',
   'api/access.ts:body must be a JSON object': 'Request grammar for API clients; the dashboard sends well-formed bodies and never shows it.',
   'api/settings.ts:body must be a JSON object carrying a value': 'Request grammar for API clients; the dashboard sends well-formed bodies and never shows it.',
   'api/settings.ts:body must be an empty JSON object': 'Request grammar for API clients; the dashboard sends well-formed bodies and never shows it.',

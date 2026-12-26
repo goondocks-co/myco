@@ -33,9 +33,6 @@ export const DOCUMENT_IDENTITIES_SQL = `(SELECT project_id,session_id,record_id 
 /** What an archived event keeps in its row: the fields document identity, blob release and hook placement read once the body has left. */
 const ARCHIVED_EVENT_FIELDS = ['promptId','responseId','toolCallId','blob','outputBlob','parentPromptId','subagentId','phase'] as const;
 export const archivedEventPayloadSql = (alias = ''): string => `json_object(${ARCHIVED_EVENT_FIELDS.map(field=>`'${field}',${eventPayloadFieldSql(field,alias)}`).join(',')})`;
-export function archivedEventMetadata(payload: Record<string,unknown>): string {
-  return JSON.stringify(Object.fromEntries(ARCHIVED_EVENT_FIELDS.map(field=>[field,typeof payload[field]==='string'?payload[field]:null])));
-}
 export function isArchivedEventMetadata(value: unknown): boolean {
   if(typeof value!=='string')return false;
   let parsed: unknown;

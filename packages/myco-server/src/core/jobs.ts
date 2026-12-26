@@ -189,15 +189,10 @@ export const SERVER_JOBS: readonly ServerJob[] = [
     converges: 'a Deployment whose owner turned automatic integrity checking on at an interval has had its store checked by its own target\'s integrity and foreign key checks at least once per interval since the last run started, and the findings or the named failure of the latest run are recorded under its run id; a check this target does not support, one that is not configured, and one still running runs nothing',
   },
   {
-    name: 'backup-restore',
-    runsThrough: 'sleep',
-    converges: 'the one running restore walks its artifact from its committed cursor in bounded passes, each committing its writes and then the cursor, until the restore is complete or stops on a named refusal with what it restored so far',
-  },
-  {
     name: 'session-deletion',
     runsThrough: 'sleep',
     onWorkWake: true,
-    converges: 'every accepted session deletion removes every row of its deleted session in bounded pages, each page recording its release candidates in the commit that removes it, and stands paused while a recovery hold or a restore of that session is open',
+    converges: 'every accepted session deletion removes every row of its deleted session in bounded pages, each page recording its release candidates in the commit that removes it, and stands paused while a recovery hold is open',
   },
   {
     name: 'transcript-reread',
@@ -213,12 +208,12 @@ export const SERVER_JOBS: readonly ServerJob[] = [
   {
     name: SESSION_PACK_JOB,
     runsThrough: 'sleep',
-    converges: 'every existing session pack, including one restored from an older artifact, is retired in bounded pages, its parts go through the release queue, and its session returns to hot',
+    converges: 'every existing session pack is retired in bounded pages, its parts go through the release queue, and its session returns to hot',
   },
   {
     name: RETIRED_RECORDS_JOB,
     runsThrough: 'sleep',
-    converges: 'every transcript piece an earlier server archived, including one restored from an older artifact, is again its one transcript_segments row, no proof of a retired session view remains, and the objects only those records held go through the release queue',
+    converges: 'every transcript piece an earlier server archived is again its one transcript_segments row, no proof of a retired session view remains, and the objects only those records held go through the release queue',
   },
   // Release provenance
   {

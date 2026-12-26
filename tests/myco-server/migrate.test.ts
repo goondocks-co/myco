@@ -1,11 +1,11 @@
 import { RETIREMENT_SCHEMA_STEPS } from '@myco-server-worker/db/schema-v117.js';
-import { DROP_CONTENT_SCHEMA_STEPS, DROPPED_CONTENT_TABLES, DROP_RANGES_TABLE } from '@myco-server-worker/db/schema-v265.js';
+import { DROP_CONTENT_SCHEMA_STEPS, DROP_RANGES_TABLE } from '@myco-server-worker/db/schema-v265.js';
 import { beforeAll, describe, it, expect } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { migrationFileName, readSchemaVersion, renderMigrationFile, renderMigrationFiles } from '@myco-server-worker/db/migrate.js';
+import { migrationFileName, renderMigrationFile, renderMigrationFiles } from '@myco-server-worker/db/migrate.js';
 import { applySchemaSteps } from './helpers/migrate.js';
 import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
 import type { Retirement, SchemaStep } from '@myco-server-worker/db/schema-step.js';
@@ -29,6 +29,14 @@ const schemaVersionsFrom = (first: number) => SCHEMA_STEPS.filter((step) => step
 const PRE_RETIREMENT_STEPS = SCHEMA_STEPS.filter(step => step.version < 117);
 const preRetirementVersionsFrom = (first: number) => PRE_RETIREMENT_STEPS.filter(step => step.version >= first).map(step => step.version);
 const fresh = () => { const s = new Database(':memory:'); s.exec('PRAGMA foreign_keys = ON'); return s; };
+const DROPPED_CONTENT_TABLES = [
+  'prompt_batches', 'tool_calls', 'responses', 'transcript_parser_state_chunks', 'prompt_key_owners',
+  'view_visible', 'view_checkpoint_chunks', 'view_checkpoints', 'view_key_owners', 'view_prompts', 'view_responses', 'view_tool_calls',
+  'view_plans', 'view_content_proofs', 'view_findings', 'fact_classes', 'plan_promotions',
+  'view_prompts_fts', 'view_responses_fts', 'view_plans_fts', 'material_versions', 'view_publication_material', 'view_build_work',
+  'view_legacy_ack_feed', 'view_flip_calibrations', 'view_work_samples', 'learning_init_queue', 'cutover_progress',
+  'prompt_batches_fts', 'responses_fts', 'session_views', 'view_instances',
+];
 const DROPPED_CONTENT = new Set<string>(DROPPED_CONTENT_TABLES);
 const namesDroppedContent = (sql: string) => new RegExp(`\\b(${DROPPED_CONTENT_TABLES.join('|')})\\b`).test(sql);
 /** The shadow tables SQLite keeps for an FTS5 table and drops with it. */

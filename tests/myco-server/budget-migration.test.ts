@@ -1,22 +1,15 @@
-import { readAttemptSpendOracle as readSpendRows } from './helpers/attempt-spend-oracle.js';
 import {expect,it} from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { budgetFixture,PROFILE } from './helpers/budget-fixture.js';
 import { completeBudgetMigration,budgetActivation,budgetCompletionMessage,BUDGET_INDEX_ROW_LIMIT } from '@myco-server-worker/db/meta/budget-activation.js';
 import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
-import { V103_STATEMENTS } from '@myco-server-worker/db/schema-v103.js';
 import { sqliteRelationalStore } from '@myco-server-worker/platform/bun/sqlite.js';
-import { createBackup, backupArtifact, backupSnapshot } from '@myco-server-worker/core/backup.js';
-import { restoreArtifact } from './helpers/restore-artifact.js';
 
 import { refreshEstimates,estimateForClaim,estimateRefreshDue } from '@myco-server-worker/core/budget-estimates.js';
 import { ESTIMATE_PUBLISH_PAGE } from '@myco-server-worker/core/budget-estimates.js';
-import { memoryBlobStore } from './helpers/fixtures.js';
 import { schemaSqlite } from './helpers/schema-template.js';
 import { engineAssertions,runTick } from '@myco-server-worker/core/tick.js';
-import { estimateInvalidationStatements } from '@myco-server-worker/db/meta/budget-estimates.js';
-import { restoreAttemptStatement } from '@myco-server-worker/core/attempt-accounting.js';
-import { commit, rows } from '@myco-server-worker/db/index.js';
+import { rows } from '@myco-server-worker/db/index.js';
 import worker from '@myco-server-worker/index.js';
 import { asOwner,OWNER_ENV } from './helpers/owner.js';
 import { migrateOnly } from '@myco-server-worker/platform/bun/server-main.js';
@@ -72,44 +65,6 @@ for(const table of ['agent_runs','agent_run_attempts'] as const)it(`keeps prefli
   }finally{f.sqlite.close();}
 },30_000);
 
-it('restores every known attempt price and immutable profile through the portable artifact',async()=>{
-  const source=await budgetFixture(),target=await budgetFixture();
-  try {
-    source.history('failed',0.70);source.history('done',0.10);source.history('manual',0.20,'manual');
-    await refreshEstimates(source.db,source.now);
-    const samples=source.sqlite.query<{key:string;value:string},[]>("SELECT key,value FROM agent_state WHERE key LIKE 'server.budget.estimate.%'").all();
-    const before=await readSpendRows(source.db,source.now);
-    const saved=await createBackup(source.db,source.bucket,{producer:'budget-test',now:source.now});
-    const artifact=await backupArtifact(source.db,source.bucket,saved.id);
-    if(artifact===null)throw new Error('No backup artifact');
-    target.sqlite.run("INSERT OR REPLACE INTO schema_meta(key,value) VALUES('budget.estimate_watermark','333')");
-    expect(target.sqlite.query("SELECT value FROM schema_meta WHERE key='budget.estimate_watermark'").get()).toEqual({value:'333'});
-    target.sqlite.run("INSERT OR REPLACE INTO schema_meta(key,value) VALUES('budget.estimate_progress',?)",[JSON.stringify({time:0,row:0,cycle:'stale',revision:'stale'})]);
-    await restoreArtifact(target.db,{authorization:{kind:'recovery'},text:artifact.text,allowForeignLineage:true});
-    expect(target.sqlite.query("SELECT COUNT(*) AS n FROM schema_meta WHERE key='budget.estimate_progress'").get()).toEqual({n:0});
-    expect(await readSpendRows(target.db,source.now)).toEqual(before);
-    const restoredSamples=target.sqlite.query<{key:string;value:string},[]>("SELECT key,value FROM agent_state WHERE key LIKE 'server.budget.estimate.%'").all();
-    expect(restoredSamples.map(row=>row.key)).toEqual(samples.map(row=>row.key));
-    for(const [index,row] of restoredSamples.entries()) {
-      const {points:beforePoints,...beforeFacts}=JSON.parse(samples[index]!.value);
-      const {points:afterPoints,...afterFacts}=JSON.parse(row.value);
-      expect(afterFacts).toEqual(beforeFacts);
-      const prices=(points:{cost:number;ratio:number|null}[])=>points.map(({cost,ratio})=>({cost,ratio}));
-      expect(prices(afterPoints)).toEqual(prices(beforePoints));
-      expect(afterPoints.every((point:{seq:number})=>point.seq===0)).toBe(true);
-    }
-    expect(await estimateRefreshDue(target.db,source.now)).toBe(true);
-    expect(target.sqlite.query("SELECT value FROM schema_meta WHERE key='budget.estimate_watermark'").get()).toBeNull();
-    expect(artifact.text).not.toContain('\"settled_seq\"');
-    target.sqlite.run("UPDATE agent_run_attempts SET steps_total=9 WHERE attempt_id='failed'");
-    const epoch=target.sqlite.query("SELECT value FROM schema_meta WHERE key='budget.estimate_epoch'").get();
-    await restoreArtifact(target.db,{authorization:{kind:'recovery'},text:artifact.text,allowForeignLineage:true});
-    expect(await readSpendRows(target.db,source.now)).toEqual(before);
-    expect(target.sqlite.query("SELECT steps_total FROM agent_run_attempts WHERE attempt_id='failed'").get()).toEqual({steps_total:9});
-    expect(target.sqlite.query("SELECT value FROM schema_meta WHERE key='budget.estimate_epoch'").get()).toEqual(epoch);
-  }finally{source.sqlite.close();target.sqlite.close();}
-});
-
 it('refreshes each stage profile from its own sample and lifts preparation due',async()=>{
   const f=await budgetFixture();
   try {
@@ -132,7 +87,7 @@ it('wakes from deep sleep for an empty estimator refresh and then lifts its prep
     const projects=f.sqlite.query('SELECT project_id FROM projects ORDER BY project_id').all();
     await refreshEstimates(f.db,f.now);
     expect((await runTick(f.serverEnv,f.now)).state).toBe('deep_sleep');
-    await commit(f.db,...estimateInvalidationStatements({sql:'1',params:[]}));
+    f.sqlite.run("DELETE FROM schema_meta WHERE key IN ('budget.estimates_refreshed_at','budget.estimate_progress','budget.estimate_watermark')");
     const wake=await runTick(f.serverEnv,f.now+1);
     expect(wake).toMatchObject({state:'sleep',heldBy:'estimate:due'});
     expect(wake.jobs).toContainEqual(expect.objectContaining({name:'estimate-refresh',failed:null,more:false}));
@@ -140,55 +95,6 @@ it('wakes from deep sleep for an empty estimator refresh and then lifts its prep
     expect((await runTick(f.serverEnv,f.now+2)).state).toBe('deep_sleep');
     expect(f.sqlite.query('SELECT project_id FROM projects ORDER BY project_id').all()).toEqual(projects);
     expect(f.sqlite.query("SELECT COUNT(*) AS n FROM agent_state WHERE key LIKE 'server.budget.estimate.%'").get()).toEqual({n:0});
-  }finally{f.sqlite.close();}
-});
-
-it('restores a real schema102 artifact without synthesizing costs or origins at read time',async()=>{
-  const source=new Database(':memory:');
-  const target=await budgetFixture();
-  try {
-    for(const step of SCHEMA_STEPS.filter(step=>step.version<=102))for(const sql of step.statements)source.exec(sql);
-    source.exec("INSERT INTO projects(project_id,name,created_at) VALUES('legacy','Legacy',1)");
-    source.exec("INSERT INTO agents(id,name,source,enabled,created_at) VALUES('legacy','Legacy','built-in',1,1)");
-    source.exec("INSERT INTO members(id,label,created_at,role) VALUES('mem_legacy','Legacy',1,'member')");
-    source.query("INSERT INTO member_credentials(id,member_id,token_hash,issued_at,expires_at,lineage_root,lineage_started_at) VALUES('B','mem_legacy','fixture-legacy',1,?,'B',1)").run(target.now+60000);
-    source.query("INSERT INTO agent_runs(project_id,id,agent_id,task,status,started_at,completed_at,dispatched_by,cost_usd,dispatch_spec) VALUES('legacy','run','legacy','title-summary','completed',?,?, 'B',0.01,'{\"actor\":\"clock\"}')").run(target.now,target.now);
-    for(const id of ['A','B'])source.query("INSERT INTO agent_run_attempts(project_id,run_id,attempt_id,leased_by,claimed_at) VALUES('legacy','run',?,'fixture',?)").run(id,target.now);
-    source.query("INSERT INTO agent_runs(project_id,id,agent_id,task,status,queued_at,dispatch_spec) VALUES('legacy','queued','legacy','title-summary','queued',?,'{\"actor\":\"member\"}')").run(target.now);
-    const store=sqliteRelationalStore(source),bucket=memoryBlobStore();
-    const snapshot=await backupSnapshot(store,bucket,{producer:'schema102',now:target.now});
-    const artifact={text:new TextDecoder().decode(snapshot.bytes)};
-    expect(JSON.parse(artifact.text.split('\n')[0]!).schemaVersion).toBe(102);
-    expect(artifact.text).not.toContain('estimate_usd');
-    await restoreArtifact(target.db,{authorization:{kind:'recovery'},text:artifact.text,allowForeignLineage:true});
-    expect((await readSpendRows(target.db,target.now)).map(row=>[row.attemptId,row.value]).sort()).toEqual([['A',0.10],['B',0.01]]);
-    expect(target.sqlite.query("SELECT origin FROM agent_runs WHERE id='queued'").get()).toEqual({origin:'manual'});
-  }finally{source.close();target.sqlite.close();}
-});
-
-it('enriches unknown canonical attempt evidence and refuses conflicting prices or profiles atomically',async()=>{
-  const f=await budgetFixture();
-  try {
-    f.history('unknown',null);
-    f.sqlite.run("UPDATE agent_run_attempts SET steps_total=9 WHERE attempt_id='unknown'");
-    const row=f.sqlite.query<Record<string,unknown>,[]>("SELECT * FROM agent_run_attempts WHERE attempt_id='unknown'").get()!;
-    expect(()=>restoreAttemptStatement({...row,cost_source:'actual'})).toThrow('known attempt cost');
-    const settled={...row,cost_usd:0.70,cost_source:'actual',steps_total:0};
-    expect((await rows(f.db, restoreAttemptStatement(settled)))).toHaveLength(1);
-    expect((await rows(f.db, restoreAttemptStatement(settled)))).toHaveLength(0);
-    expect(f.sqlite.query("SELECT steps_total FROM agent_run_attempts WHERE attempt_id='unknown'").get()).toEqual({steps_total:9});
-    await expect(rows(f.db, restoreAttemptStatement({...settled,cost_usd:0.10}))).rejects.toThrow('settled attempt cost evidence conflicts');
-    await expect(rows(f.db, restoreAttemptStatement({...settled,profile_json:JSON.stringify({harness:'other',profile:PROFILE})}))).rejects.toThrow('claim evidence');
-    await expect(rows(f.db, restoreAttemptStatement({...settled,leased_by:'other-worker'}))).rejects.toThrow('owner that claimed');
-    f.sqlite.run("UPDATE agent_run_attempts SET machine_id='known-machine' WHERE attempt_id='unknown'");
-    await expect(rows(f.db, restoreAttemptStatement({...settled,machine_id:'other-machine'}))).rejects.toThrow('claim machine');
-    f.history('missing-source',0.4);
-    f.sqlite.run("DROP TRIGGER agent_attempt_cost_fixed");
-    f.sqlite.run("UPDATE agent_run_attempts SET cost_source=NULL WHERE attempt_id='missing-source'");
-    f.sqlite.run(V103_STATEMENTS.find(sql=>sql.includes('CREATE TRIGGER IF NOT EXISTS agent_attempt_cost_fixed'))!);
-    const missing=f.sqlite.query<Record<string,unknown>,[]>("SELECT * FROM agent_run_attempts WHERE attempt_id='missing-source'").get()!;
-    await rows(f.db, restoreAttemptStatement({...missing,cost_source:'actual'}));
-    expect(f.sqlite.query("SELECT cost_usd,cost_source FROM agent_run_attempts WHERE attempt_id='unknown'").get()).toEqual({cost_usd:0.70,cost_source:'actual'});
   }finally{f.sqlite.close();}
 });
 
@@ -209,39 +115,6 @@ it('publishes estimator groups in bounded CAS-owned pages under overlapping wake
     expect(f.sqlite.query("SELECT COUNT(*) AS n FROM agent_state WHERE key LIKE 'server.budget.estimate.%'").get()).toEqual({n:groups});
     for(let i=0;i<groups;i++)expect(await estimateForClaim(f.db,'proj_1','title-summary','codex',{...PROFILE,model:`fixture-${i}`})).toMatchObject({estimate:i+0.25});
   }finally{f.sqlite.close();}
-});
-
-it('fences an initial estimator reader across a portable restore landing at its first call, its publish or its last',async()=>{
-  const pair=async()=>{
-    const source=await budgetFixture(),target=await budgetFixture();
-    source.sqlite.run("UPDATE schema_meta SET value=? WHERE key='budget_enabled_at'",[String(source.now-1000)]);
-    source.history('restored-sample',2,'automatic',source.now-500);target.history('prior-sample',9);
-    const saved=await createBackup(source.db,source.bucket,{producer:'budget-race',now:source.now});
-    const artifact=await backupArtifact(source.db,source.bucket,saved.id);
-    if(artifact===null)throw new Error('No race artifact');
-    source.sqlite.close();
-    return {target,restore:()=>restoreArtifact(target.db,{authorization:{kind:'recovery'},text:artifact.text,allowForeignLineage:true})};
-  };
-  const counted=await pair();
-  let total=0,storing=0;
-  try {
-    storing=await storingCall(counted.target.db,async store=>{const counter=counting(store);await refreshEstimates(counter.store,counted.target.now);total=counter.calls();},
-      ()=>counted.target.sqlite.query("SELECT key,value FROM agent_state WHERE key LIKE 'server.budget.estimate.%' ORDER BY key").all());
-  }finally{counted.target.sqlite.close();}
-  expect(total).toBeGreaterThan(1);
-  const answers:unknown[]=[];
-  for(const at of representativePoints(total,storing)) {
-    const {target,restore}=await pair();
-    try {
-      const landing=changingAt(target.db,at,restore);
-      answers.push(await refreshEstimates(landing.store,target.now));
-      expect(landing.landed(),`call ${at}`).toBe(true);
-      for(let pass=0;(await refreshEstimates(target.db,target.now)).more;pass++)if(pass>20)throw new Error('estimator passes did not settle');
-      expect((await estimateForClaim(target.db,'proj_1','title-summary','codex',PROFILE)).estimate,`call ${at}`).toBeCloseTo(5.5);
-    }finally{target.sqlite.close();}
-  }
-  // A reader the restore overtook publishes nothing and leaves the cycle to the next wake.
-  expect(answers).toContainEqual({changed:0,more:true});
 });
 
 it('keeps empty cycles constant and incrementally folds new points after the activation floor',async()=>{
@@ -392,7 +265,6 @@ it('retains a monotonic settlement cursor across attempt retention and tied clai
     expect(await refreshEstimates(f.db,f.now+3_600_000)).toMatchObject({more:false});
     expect((await estimateForClaim(f.db,'proj_1','title-summary','codex',PROFILE)).estimate).toBeCloseTo(0.2);
     expect(()=>f.sqlite.exec("UPDATE agent_run_attempts SET settled_seq=999 WHERE attempt_id='second'")).toThrow('settlement order');
-    expect((await rows(f.db, restoreAttemptStatement({...second,settled_seq:999})))).toHaveLength(0);
     expect(f.sqlite.query("SELECT settled_seq FROM agent_run_attempts WHERE attempt_id='second'").get()).toEqual({settled_seq:second.settled_seq});
   }finally{f.sqlite.close();}
 });
@@ -421,39 +293,4 @@ it('counts a settlement landing at the first call, the publish or the last call 
       expect((await estimateForClaim(f.db,'proj_1','title-summary','codex',PROFILE)).estimate,`call ${at}`).toBeCloseTo(0.2);
     }finally{f.sqlite.close();}
   }
-});
-it('replaces restored points from pruned source attempts with sixty local settlements',async()=>{
-  const source=await budgetFixture(),target=await budgetFixture();
-  const cycle=async(db:typeof source.db,now:number)=>{
-    let passes=0;do{if(++passes>100)throw new Error('Restore estimator fixture exceeded its page bound');}while((await refreshEstimates(db,now)).more);
-  };
-  try {
-    for(let i=0;i<1000;i++)source.history(`source-filler-${i}`,0.1,'automatic',source.now+i,0.1,'canopy-map');
-    for(let i=0;i<50;i++)source.history(`source-pruned-${i}`,2,'automatic',source.now+2000+i);
-    await cycle(source.db,source.now+5000);
-    const cached=await estimateForClaim(source.db,'proj_1','title-summary','codex',PROFILE);
-    expect(cached.estimate).toBeCloseTo(2,6);
-    expect(JSON.parse(cached.observedEstimate!).points.every((point:{seq:number})=>point.seq>1000)).toBe(true);
-    source.sqlite.exec('DELETE FROM agent_run_attempts; DELETE FROM agent_runs');
-    source.sqlite.run("INSERT INTO agent_state(project_id,agent_id,key,value,updated_at) VALUES('proj_1','myco-agent','opaque-note','plain text',1)");
-    const saved=await createBackup(source.db,source.bucket,{producer:'pruned-estimate',now:source.now+6000});
-    const artifact=await backupArtifact(source.db,source.bucket,saved.id);
-    if(artifact===null)throw new Error('No pruned-estimate artifact');
-    await restoreArtifact(target.db,{authorization:{kind:'recovery'},text:artifact.text,allowForeignLineage:true});
-    await cycle(target.db,target.now+7000);
-    const restored=await estimateForClaim(target.db,'proj_1','title-summary','codex',PROFILE);
-    expect(restored.estimate).toBeCloseTo(2,6);
-    expect(target.sqlite.query("SELECT value FROM agent_state WHERE key='opaque-note'").get()).toEqual({value:'plain text'});
-    for(let i=0;i<60;i++)target.history(`local-fresh-${i}`,0.1,'automatic',target.now+8000+i);
-    await cycle(target.db,target.now+8000+3_600_000);
-    const local=await estimateForClaim(target.db,'proj_1','title-summary','codex',PROFILE);
-    expect(local.estimate).toBeCloseTo(0.1,6);
-    expect(JSON.parse(restored.observedEstimate!).points.map((point:{seq:number})=>point.seq)).toEqual(Array(50).fill(0));
-    const newest=target.sqlite.query<{seq:number},[]>('SELECT settled_seq AS seq FROM agent_run_attempts ORDER BY settled_seq DESC LIMIT 50').all().map(row=>row.seq);
-    expect(JSON.parse(local.observedEstimate!).points.map((point:{seq:number})=>point.seq)).toEqual(newest);
-    const watermark=target.sqlite.query("SELECT value FROM schema_meta WHERE key='budget.estimate_watermark'").get();
-    await restoreArtifact(target.db,{authorization:{kind:'recovery'},text:artifact.text,allowForeignLineage:true});
-    expect((await estimateForClaim(target.db,'proj_1','title-summary','codex',PROFILE)).observedEstimate).toBe(local.observedEstimate);
-    expect(target.sqlite.query("SELECT value FROM schema_meta WHERE key='budget.estimate_watermark'").get()).toEqual(watermark);
-  }finally{source.sqlite.close();target.sqlite.close();}
 });

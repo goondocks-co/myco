@@ -4,9 +4,6 @@ import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
 import { NEXT_SEARCH } from '@myco-server-worker/db/schema-vNEXT-search.js';
 import { catchUpProjections } from '@myco-server-worker/db/projections/catchup.js';
 import { pendingSearchBlobs } from '@myco-server-worker/db/search/blob-index.js';
-import { BackupObjectsMissingError, createBackup } from '@myco-server-worker/core/backup.js';
-import { restoreArtifact } from './helpers/restore-artifact.js';
-import { runTick, POWER_THRESHOLDS } from '@myco-server-worker/core/tick.js';
 import { searchFixture, searchWords, type SearchFixture } from './helpers/search-fixture.js';
 import { sqliteD1 } from './helpers/d1.js';
 import { applySchemaSteps } from './helpers/migrate.js';
@@ -105,32 +102,5 @@ describe('building the index for records it does not hold yet', () => {
       expect({ state: (await words('beryl')).coverage.state, beryl: (await every('beryl')).length, garnet: await every('garnet') })
         .toEqual({ state: 'ready', beryl: 118, garnet: ['b000', 'b119'] });
     } finally { sqlite.close(); }
-  });
-});
-
-describe('restoring a backup', () => {
-  it('carries no search index, finds restored records at once and indexes their stored bodies on the next wake', async () => {
-    const source = fixture();
-    await source.blob('restore-body', 'restoredneedle deepbody');
-    source.spilledPlan('restored', 'restore-body');
-    source.plan('restored-plan', 'restoredneedle inlinebody');
-    await source.index();
-    const backup = await createBackup(source.db, source.bucket, { producer: 'test', now: 2000 });
-    const artifact = new TextDecoder().decode(source.bucket.objects.get(backup.key)!.bytes);
-    expect(artifact).not.toContain('"t":"search_');
-    const bare = fixture();
-    await expect(restoreArtifact(bare.db, { authorization: { kind: 'recovery' }, text: artifact, allowForeignLineage: true })).rejects.toBeInstanceOf(BackupObjectsMissingError);
-    const target = fixture();
-    await target.blob('restore-body', 'restoredneedle deepbody');
-    const result = await restoreArtifact(target.db, { authorization: { kind: 'recovery' }, text: artifact, allowForeignLineage: true });
-    expect(result.tables.plans.inserted).toBe(2);
-    expect(await found(target, 'restoredneedle')).toEqual(['plan:restored-plan']);
-    expect(await pendingSearchBlobs(target.db)).not.toBe(0);
-    const tick = await runTick(target.serverEnv, POWER_THRESHOLDS.deepSleepMs + 100_000);
-    expect(tick.state).toBe('active');
-    for (let wake = 0; wake < 5 && (await pendingSearchBlobs(target.db)) !== 0; wake += 1) await runTick(target.serverEnv, POWER_THRESHOLDS.deepSleepMs + 200_000 + wake);
-    expect(await found(target, 'deepbody')).toEqual(['plan:restored']);
-    const repeated = await restoreArtifact(target.db, { authorization: { kind: 'recovery' }, text: artifact, allowForeignLineage: true });
-    expect(Object.values(repeated.tables).every((table) => table.inserted === 0)).toBe(true);
   });
 });

@@ -23,7 +23,7 @@ const DISPATCHING_MODULES = new Set(['pipeline.ts', 'mcp/server.ts', 'core/telem
 const RAW_READ_CAPABILITIES = new Set([
   'core/raw-resources.ts', 'ingest/parse.ts', 'core/stored-object.ts',
   'read/processed.ts', 'core/embedding/reconcile.ts', 'core/search-index.ts',
-  'core/registered-content.ts', 'core/content-budget.ts', 'core/relational-snapshot.ts', 'content/document-reader.ts',
+  'core/registered-content.ts', 'core/content-budget.ts', 'content/document-reader.ts',
 ]);
 
 const DATA = new Set(['authorization', 'pattern', 'textFields']);
@@ -205,7 +205,7 @@ describe('authorization registry and bypass boundary', () => {
     const one = (path: string): Record<string, unknown> & Pick<Route, 'authorization'> => ROUTES.find(route => route.path === path)!;
     const served = one('/api/github-app');
     const raw = async () => new Response();
-    for (const entry of [{ handler: raw }, { extra: raw }, { extra: { invoke: raw } }, { handler: { ...served.handler as object } }, { handler: one('/api/backups').handler }])
+    for (const entry of [{ handler: raw }, { extra: raw }, { extra: { invoke: raw } }, { handler: { ...served.handler as object } }, { handler: one('/api/recovery/exports').handler }])
       expect(() => dispatchArms({ ...served, ...entry })).toThrow('Raw registration');
     expect(() => dispatchArms({ authorization: served.authorization })).toThrow('Missing dispatch arm');
     expect(dispatchArms(served)).toEqual(['handler']);

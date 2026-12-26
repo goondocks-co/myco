@@ -6,15 +6,14 @@
  * report and never updated: the same report again answers the stored row, and the same artifact under a different
  * URL is refused rather than rewritten.
  *
- * Every writer of a row admits it through `admitArtifact` first: the report writer with the incoming URL, which it
- * serializes once, and the restorer with the stored URL, which must already be in that serialized form. A row the
+ * The report writer admits every row through `admitArtifact` first, which serializes the incoming URL once. A row the
  * admission refuses is never written.
  *
  * The insert itself requires the session to be held and not deleted, so a report racing the session's deletion either
  * lands before the deletion's batch, which then removes it, or writes nothing.
  */
 import type { RelationalStore } from './adapters.js';
-import { heldSessionCount, insertReportedArtifact, reportedArtifact, restoreArtifactStatement } from '../db/sessions/artifacts.js';
+import { insertReportedArtifact, reportedArtifact } from '../db/sessions/artifacts.js';
 import type { ProjectKey } from '../read/scope.js';
 
 export const ARTIFACT_KINDS = ['pr', 'issue', 'tag', 'release', 'deploy'] as const;
@@ -54,17 +53,14 @@ interface AdmittedArtifact {
 }
 
 /**
- * The artifact a writer may store, or the one refusal its fields earn. `report` serializes an incoming URL; `stored`
- * admits a URL only in the serialized form a report stores, so a stored value is never rewritten on its way back in.
+ * The artifact a report may store, its URL serialized, or the one refusal its fields earn.
  */
-function admitArtifact(
-  fields: { kind: unknown; artifactId: unknown; url: unknown }, source: 'report' | 'stored',
-): { ok: true; artifact: AdmittedArtifact } | { ok: false; reason: string } {
+function admitArtifact(fields: { kind: unknown; artifactId: unknown; url: unknown }): { ok: true; artifact: AdmittedArtifact } | { ok: false; reason: string } {
   if (!isArtifactKind(fields.kind)) return { ok: false, reason: ARTIFACT_KIND_REASON };
   const id = fields.artifactId;
   if (typeof id !== 'string' || id.trim().length === 0 || CONTROL_CHARACTERS.test(id) || bytes(id) > ARTIFACT_ID_MAX_BYTES) return { ok: false, reason: ARTIFACT_ID_REASON };
   const url = serializedUrl(fields.url);
-  if (url === null || (source === 'stored' && url !== fields.url)) return { ok: false, reason: ARTIFACT_URL_REASON };
+  if (url === null) return { ok: false, reason: ARTIFACT_URL_REASON };
   return { ok: true, artifact: { kind: fields.kind, artifactId: id, url } };
 }
 
@@ -95,7 +91,7 @@ type ReportOutcome =
 
 /** Record one reported artifact once it is admitted, or answer the one already reported under the same session, kind and id. */
 export async function reportSessionArtifact(db: RelationalStore, scope: ProjectKey, report: ArtifactReport): Promise<ReportOutcome> {
-  const admitted = admitArtifact(report, 'report');
+  const admitted = admitArtifact(report);
   if (!admitted.ok) return { outcome: 'refused', reason: admitted.reason };
   const { kind, artifactId, url } = admitted.artifact;
   const { projectId } = scope;
@@ -105,43 +101,4 @@ export async function reportSessionArtifact(db: RelationalStore, scope: ProjectK
   const existing = await reportedArtifact(db, projectId, report.sessionId, kind, artifactId);
   if (existing === null) return { outcome: 'no_session' };
   return { outcome: existing.url === url ? 'existing' : 'conflict', artifact: existing };
-}
-
-/** A restored artifact row this Deployment refuses: its fields fail admission, or it names a session nobody holds. */
-export class ArtifactRestoreRefused extends Error {
-  constructor(detail: string) {
-    super(detail);
-    this.name = 'ArtifactRestoreRefused';
-  }
-}
-
-const admitStored = (row: Record<string, unknown>): void => {
-  const admitted = admitArtifact({ kind: row.kind, artifactId: row.artifact_id, url: row.url }, 'stored');
-  if (!admitted.ok) throw new ArtifactRestoreRefused(`a reported artifact fails admission: ${admitted.reason}`);
-};
-
-/**
- * Admit every artifact row a restore carries before anything is written: each row's fields as stored, and its session,
- * which the artifact itself or this Deployment must hold in the same Project. Throws on the first refusal.
- */
-export async function admitRestoredArtifacts(db: RelationalStore, rows: readonly Record<string, unknown>[], sessions: readonly Record<string, unknown>[]): Promise<void> {
-  if (rows.length === 0) return;
-  const carried = new Set(sessions.map((row) => JSON.stringify([row.project_id, row.session_id])));
-  const unresolved = new Map<string, Set<string>>();
-  for (const row of rows) {
-    admitStored(row);
-    if (typeof row.project_id !== 'string' || typeof row.session_id !== 'string') throw new ArtifactRestoreRefused('a reported artifact names no project and session');
-    if (carried.has(JSON.stringify([row.project_id, row.session_id]))) continue;
-    unresolved.set(row.project_id, (unresolved.get(row.project_id) ?? new Set()).add(row.session_id));
-  }
-  for (const [projectId, ids] of unresolved) {
-    const held = await heldSessionCount(db, projectId, [...ids]);
-    if (held !== ids.size) throw new ArtifactRestoreRefused('a reported artifact names a session neither the artifact nor this Deployment holds');
-  }
-}
-
-/** Restore one admitted artifact, excluding a session the destination has deleted or does not hold. */
-export function restoreSessionArtifactStatement(row: Record<string, unknown>) {
-  admitStored(row);
-  return restoreArtifactStatement(row);
 }

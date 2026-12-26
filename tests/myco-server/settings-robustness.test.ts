@@ -9,7 +9,6 @@ import worker from '@myco-server-worker/index.js';
 import { settingsWriter } from '@myco-server-worker/core/settings.js';
 import { runRetentionDays } from '@myco-server-worker/core/jobs-run.js';
 import { scheduleLeaves } from '@myco-server-worker/core/schedule-rules.js';
-import { retentionDecision } from '@myco-server-worker/core/backup-retention.js';
 import { issueMemberToken } from './helpers/member-token.js';
 import { memberPost, sqliteEnv } from './helpers/fixtures.js';
 import { asOwner, OWNER_ENV } from './helpers/owner.js';
@@ -17,7 +16,6 @@ import { changingAtStatement, failingStatement } from './helpers/store-faults.js
 
 const WRAP = btoa('r'.repeat(32));
 const NOW = Date.now();
-const DAY = 86_400_000;
 const json = async (response: Response): Promise<Record<string, unknown>> => response.json() as Promise<Record<string, unknown>>;
 const store = (e: ReturnType<typeof sqliteEnv>, leaf: string, text: string) =>
   e.sqlite.run(`INSERT OR REPLACE INTO deployment_settings (leaf, value, updated_at, updated_by) VALUES (?, ?, 1, 'historic')`, [leaf, text]);
@@ -87,14 +85,14 @@ describe('a stored value the rule refuses', () => {
     }
   });
 
-  it('lets go of no manual export while either retention count is refused', async () => {
-    for (const [leaf, text] of [['backup.retention.keep_daily', '3.5'], ['backup.retention.keep_weekly', '-1'], ['backup.retention.keep_daily', '"all"']] as const) {
-      const e = sqliteEnv();
-      for (let i = 0; i < 20; i++) {
-        e.sqlite.run(`INSERT INTO backups (id, key, created_at, size_bytes, counts_json, schema_version, producer, pinned) VALUES (?, ?, ?, 1, '{}', 1, 'test', 0)`, [`b${i}`, `k${i}`, NOW - i * DAY]);
-      }
-      store(e, leaf, text);
-      expect({ leaf, text, victims: ((await retentionDecision(e.db)) as {victims:string[]}).victims.length }).toEqual({ leaf, text, victims: 0 });
-    }
+  it('is passed over for a setting this server no longer has, which takes no write either', async () => {
+    const e = sqliteEnv(), bindings = { ...e.env, ...OWNER_ENV };
+    const ask = async (path: string, init?: Parameters<typeof asOwner>[2]) => json(await worker.fetch(await asOwner(e.db, path, init), bindings));
+    const { leaves } = await ask('/api/settings');
+    store(e, 'backup.retention.keep_daily', '7');
+    store(e, 'backup.retention.keep_weekly', 'not json');
+    expect((await ask('/api/settings')).leaves).toEqual(leaves);
+    const write = (leaf: string) => settingsWriter(e.db, { target: 'cloudflare' }).setLeaf(leaf, 3, 'mem_machine_1', NOW);
+    expect(await write('backup.retention.keep_daily')).toEqual({ applied: false, refusal: { reason: 'not_deployment_tier', leaf: 'backup.retention.keep_daily' } });
   });
 });

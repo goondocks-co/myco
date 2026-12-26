@@ -52,13 +52,9 @@ export const lineageHeadsReady = read<[], { done: number }>({
   sql: `SELECT done FROM projection_catchup WHERE projection='${LINEAGE_HEAD_PROJECTION}' AND phase='${LINEAGE_HEAD_PHASE}'`,
 });
 
-/** A restore replaces the credentials wholesale, and the rebuild starts from no heads. */
-const clearLineageHeads = write<[]>({ name: 'lineageHeads.clear', sql: 'DELETE FROM credential_lineages' });
-
-/** Replaying every lineage rebuilds its head, so heads a copy brought with it cannot survive a restart. */
+/** Replaying every lineage rebuilds its head. */
 export const LINEAGE_HEAD_CATCHUP = {
   projection: LINEAGE_HEAD_PROJECTION,
-  reset: () => [clearLineageHeads.bind()],
   phases: { [LINEAGE_HEAD_PHASE]: { source: LINEAGE_HEAD_SOURCE, reconcile: LINEAGE_HEAD_RECONCILE } },
 } as const satisfies CatchupFamily;
 

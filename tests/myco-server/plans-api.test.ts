@@ -9,7 +9,8 @@ import { describe, expect, it } from 'bun:test';
 import { sqliteEnv } from './helpers/fixtures.js';
 import { asOwner, OWNER_ENV } from './helpers/owner.js';
 import worker from '@myco-server-worker/index.js';
-import { catchUpProjections, resetProjectionCatchup } from '@myco-server-worker/db/projections/catchup.js';
+import { catchUpProjections } from '@myco-server-worker/db/projections/catchup.js';
+import { resetProjectionCatchup } from './helpers/projection-rebuild.js';
 
 const NOW = 1_700_000_000_000;
 

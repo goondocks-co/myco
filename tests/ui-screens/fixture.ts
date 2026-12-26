@@ -15,15 +15,14 @@ import { emptyInjectionCounts } from '@myco-server-worker/core/injection.js';
  * succeeded yesterday, an index update that failed and then succeeded, a
  * skipped titling run, a learning run held off while learning was switched
  * off, and an earlier titling run with no record of what it
- * read), the sessions a run read, an access key about to expire, a backup
- * four weeks old, and a finished placement of people in projects nobody has
- * dismissed.
+ * read), the sessions a run read, an access key about to expire, and
+ * a finished placement of people in projects nobody has dismissed.
  *
  * Capture goes through the real `/events` ingest and spores through the real
  * `myco_spores` tool or the historical import route, so the pages read rows
  * written the way production writes them. Only what has no public write path
  * is seeded in SQL: members, machine claims and credentials before the server starts, and runs, what they wrote,
- * a worker contact and the backup after it.
+ * and a worker contact.
  */
 import { Database } from 'bun:sqlite';
 import { issueMemberToken } from '../myco-server/helpers/member-token.js';
@@ -33,7 +32,7 @@ import { revisionHeaders } from '../parity/settings-revision.ts';
 import { commit as commitWrites } from '@myco-server-worker/db/index.js';
 import { memberAccountBind } from '@myco-server-worker/db/identity/member-standing.js';
 import { sqliteRelationalStore } from '@myco-server-worker/platform/bun/sqlite.js';
-import { PROJECT_HEADER, PROTOCOL_HEADER, SERVER_PROTOCOL, SERVER_SCHEMA_VERSION } from '@myco-server-worker/constants.js';
+import { PROJECT_HEADER, PROTOCOL_HEADER, SERVER_PROTOCOL } from '@myco-server-worker/constants.js';
 import { uuidv5 } from '@myco-server-worker/hash.js';
 import { MAP_WRITE_TOOL, TITLE_WRITE_TOOL } from '@myco-server-worker/core/tool-catalogue.js';
 import { createProject } from '@myco-server-worker/db/storage/projects.js';
@@ -314,7 +313,7 @@ async function expectOk(res: Response, label: string): Promise<Record<string, un
   return body;
 }
 
-/** Capture, spores, plans and project names through the server's own routes, then runs and the backup in SQL. */
+/** Capture, spores, plans and project names through the server's own routes, then runs in SQL. */
 export async function seedThroughServer(ctx: SeedContext): Promise<SeededFixture> {
   const { url, now } = ctx;
   const ownerHeaders = { cookie: ctx.ownerCookie, origin: url, 'content-type': 'application/json' };
@@ -538,7 +537,6 @@ export async function seedThroughServer(ctx: SeedContext): Promise<SeededFixture
   await curationTool({op:'consolidate',observation_type:'wisdom',source_spore_ids:[{id:original.id,revision:0}],consolidated_content:'Combined guidance for the curation undo screen.',agent_line:'When reviewing combined guidance, check its original situations.'});
   const runs = seedRuns(ctx.databasePath, now, sporeIds, sessionIds);
   seedReleaseState(ctx.databasePath, sessionIds, now);
-  seedBackup(ctx.databasePath, now);
   seedUnappliedSettings(ctx.databasePath, now);
 
   return {
@@ -907,20 +905,6 @@ function seedRunners(databasePath: string, now: number): void {
     sqlite.close();
   }
 }
-
-/** A backup four weeks old, so health has an overdue backup to report. */
-function seedBackup(databasePath: string, now: number): void {
-  const sqlite = new Database(databasePath);
-  sqlite.exec('PRAGMA busy_timeout = 5000');
-  try {
-    const createdAt = now - 28 * DAY;
-    sqlite.query(`INSERT INTO backups (id, key, created_at, size_bytes, counts_json, schema_version, producer, pinned) VALUES (?, ?, ?, ?, ?, ?, 'selfhosted', 0)`)
-      .run('bk_fixture_old', `backups/${createdAt}.sqlite`, createdAt, 48_213_504, JSON.stringify({ sessions: SESSIONS.length, spores: SPORES.length }), SERVER_SCHEMA_VERSION);
-  } finally {
-    sqlite.close();
-  }
-}
-
 
 /** Wakes the server until every captured event is published into its session's document, as the clock's wakes would. */
 async function publishCapture(url: string, ownerHeaders: Record<string, string>, databasePath: string): Promise<void> {

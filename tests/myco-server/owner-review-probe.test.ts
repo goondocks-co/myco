@@ -2,7 +2,6 @@ import { expect, it } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import worker from '@myco-server-worker/index.js';
 import { bootstrapOwnership } from '@myco-server-worker/db/identity/ownership.js';
-import { BACKUP_FORMAT } from '@myco-server-worker/core/backup.js';
 import { sqliteEnv } from './helpers/fixtures.js';
 import { OWNER_ENV, ownerCookie } from './helpers/owner.js';
 import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
@@ -47,20 +46,6 @@ for (const actor of [{ sub: '583231', role: 'owner', status: 200 }, { sub: '9002
     });
   }
 }
-it('a non-owner admin may not grant admin authority through restore-upload', async () => {
-  const f = await rig();
-  try {
-    const now = Date.now();
-    const lineage = f.sqlite.query("SELECT value FROM schema_meta WHERE key='deployment_id'").get() as { value: string };
-    const artifact = [
-      { format: BACKUP_FORMAT, deploymentId: lineage.value, schemaVersion: 73, createdAt: now, producer: ADMIN, counts: { members: 1 } },
-      { t: 'members', r: { id: 'mem_review_admin', role: 'admin', github_id: '9004', created_at: now } },
-    ].map(row => JSON.stringify(row)).join('\n');
-    const response = await post(f, '9002', '/api/backups/restore-upload', { artifact });
-    const inserted = f.sqlite.query('SELECT id,role,github_id FROM members WHERE id=?').get('mem_review_admin');
-    expect({ status: response.status, inserted }).toEqual({ status: 403, inserted: null });
-  } finally { f.sqlite.close(); }
-});
 
 for (const [table, column] of [['member_role_audit', 'actor_id'], ['deployment_ownership_audit', 'previous_member_id']]) {
   it(`indexes the foreign-key child ${table}.${column}`, () => {

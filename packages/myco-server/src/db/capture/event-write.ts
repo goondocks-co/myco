@@ -13,18 +13,14 @@ const charge = write<[bytes: number, token: string]>({ name: 'capture.chargeByte
   'UPDATE member_credentials SET bytes_written = bytes_written + (?1 * changes()) WHERE id = ?2' });
 const uncharged = read<[], { uncharged: number }>({ name: 'capture.uncharged', sql: 'SELECT 1 AS uncharged' });
 
-const queueInsert = `INSERT INTO publish_queue(project_id,session_id,rank,created_at,event_id)
-  SELECT project_id,session_id,CASE kind WHEN 'prompt' THEN 0 ELSE 1 END,created_at,event_id
-  FROM events WHERE project_id=?1 AND event_id=?2 AND session_id IS NOT NULL`;
 const queueCapture = write<[project: BindValue, event: BindValue, nonce: string]>({ name: 'capture.queueEvent', sql:
-  `${queueInsert} AND ingest_nonce=?3 ON CONFLICT DO NOTHING` });
-/** The restore count reads changes(): a new event with a surviving queue entry counts once and keeps its retry state. */
-const queueRestore = write<[project: BindValue, event: BindValue]>({ name: 'restore.queueEvent', sql:
-  `${queueInsert} AND changes()=1 ON CONFLICT DO UPDATE SET event_id=excluded.event_id` });
+  `INSERT INTO publish_queue(project_id,session_id,rank,created_at,event_id)
+  SELECT project_id,session_id,CASE kind WHEN 'prompt' THEN 0 ELSE 1 END,created_at,event_id
+  FROM events WHERE project_id=?1 AND event_id=?2 AND session_id IS NOT NULL AND ingest_nonce=?3 ON CONFLICT DO NOTHING` });
 
-export function queueDocumentEvent(project: BindValue, event: BindValue, kind: unknown, adapter: unknown, nonce: string | null): Bound[] {
+export function queueDocumentEvent(project: BindValue, event: BindValue, kind: unknown, adapter: unknown, nonce: string): Bound[] {
   if (adapter === TRANSCRIPT_PARSE_ADAPTER || typeof kind !== 'string' || !DOCUMENT_EVENT_KINDS.includes(kind)) return [];
-  return [nonce === null ? queueRestore.bind(project, event) : queueCapture.bind(project, event, nonce)];
+  return [queueCapture.bind(project, event, nonce)];
 }
 
 type Receipt = [project: string, session: string, machine: string, token: string, first: number, last: number, agent: string | null, event: string, nonce: string, liveAt: number | null, liveStartAt: number | null, activityAt: number | null];

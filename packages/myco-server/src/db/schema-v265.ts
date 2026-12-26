@@ -1,4 +1,4 @@
-import { reaching, retiring, type SchemaStep, changing } from './schema-step.js';
+import { retiring, type SchemaStep, changing } from './schema-step.js';
 /**
  * The content tables retired at step 117 leave the store in bounded transactions. Their triggers go first, so a
  * delete writes nothing beyond the row it removes; each secondary index goes before the rows it covers; rows leave in
@@ -6,14 +6,6 @@ import { reaching, retiring, type SchemaStep, changing } from './schema-step.js'
  * tables drop last, children ahead of the parents they reference. A hosted transaction frees pages at a bounded rate
  * (gotcha-c7fd7e06), so each step frees a fraction of the largest table.
  */
-export const DROPPED_CONTENT_TABLES = [
-  'prompt_batches', 'tool_calls', 'responses', 'transcript_parser_state_chunks', 'prompt_key_owners',
-  'view_visible', 'view_checkpoint_chunks', 'view_checkpoints', 'view_key_owners', 'view_prompts', 'view_responses', 'view_tool_calls',
-  'view_plans', 'view_content_proofs', 'view_findings', 'fact_classes', 'plan_promotions',
-  'view_prompts_fts', 'view_responses_fts', 'view_plans_fts', 'material_versions', 'view_publication_material', 'view_build_work',
-  'view_legacy_ack_feed', 'view_flip_calibrations', 'view_work_samples', 'learning_init_queue', 'cutover_progress',
-  'prompt_batches_fts', 'responses_fts', 'session_views', 'view_instances',
-] as const;
 
 /** Every trigger standing on a dropped table at step 264. */
 const DROPPED_CONTENT_TRIGGERS: readonly string[] = [

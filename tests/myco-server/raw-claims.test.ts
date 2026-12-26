@@ -8,8 +8,6 @@ import { RawResourceReader } from '@myco-server-worker/core/raw-resources.js';
 import { issueMemberToken } from './helpers/member-token.js';
 import { sha256Hex } from '@myco-server-worker/hash.js';
 import { registerBlob } from './helpers/d1.js';
-import { backupArtifact, createBackup, BACKUP_FORMAT, deploymentId } from '@myco-server-worker/core/backup.js';
-import { restoreArtifact } from './helpers/restore-artifact.js';
 import { memberHeaders, sqliteEnv } from './helpers/fixtures.js';
 import { OWNER_ENV, ownerCookie } from './helpers/owner.js';
 
@@ -96,7 +94,7 @@ describe('explicit owner claim of missing raw uploader', () => {
     } finally { e.sqlite.close(); }
   });
 
-  it('previews exact counts/date ranges, changes only missing identities, keeps later raw unclaimed and receipts immutable through backup', async () => {
+  it('previews exact counts/date ranges, changes only missing identities, keeps later raw unclaimed and receipts immutable', async () => {
     const e = sqliteEnv();
     try {
       e.sqlite.run("UPDATE members SET github_id = 'owner-account' WHERE id = 'mem_machine_1'");
@@ -139,10 +137,6 @@ describe('explicit owner claim of missing raw uploader', () => {
       await expect(claimUnknownRaw(e.db, 'mem_machine_1', preview.revision, 61)).rejects.toThrow('revision_conflict');
       expect(() => e.sqlite.run('UPDATE raw_claims SET cutoff_revision = 999999')).toThrow('immutable');
       expect(() => e.sqlite.run("UPDATE deployment_ownership_audit SET member_id = 'mem_machine_2'")).toThrow('immutable');
-      const backup = await createBackup(e.db, e.bucket, { producer: 'claim gate', now: 70 });
-      const artifact = await backupArtifact(e.db, e.bucket, backup.id);
-      expect(artifact!.text).toContain('"t":"raw_claims"');
-      expect(artifact!.text).toContain('"t":"deployment_ownership"');
     } finally { e.sqlite.close(); }
   });
 
@@ -217,96 +211,6 @@ describe('explicit owner claim of missing raw uploader', () => {
       e.sqlite.run("UPDATE members SET revoked_at = 7 WHERE id = 'mem_machine_1'");
       await expect(claimUnknownRaw(e.db, 'mem_machine_1', preview.revision, 8)).rejects.toThrow('not_owner');
       expect(e.sqlite.query('SELECT COUNT(*) AS n FROM raw_claims').get()).toEqual({ n: 0 });
-    } finally { e.sqlite.close(); }
-  });
-
-  it('restores owner receipts and disjoint claim revision ranges without claiming destination or later raw', async () => {
-    const source = sqliteEnv(); const destination = sqliteEnv();
-    try {
-      await bootstrapOwnership(source.db, 'mem_machine_1', 'mem_machine_1', '0', 1);
-      source.sqlite.run('UPDATE raw_provenance_state SET revision = 10000 WHERE id = 1');
-      const event = (e: ReturnType<typeof sqliteEnv>, id: string, token: string) => {
-        e.sqlite.run("INSERT OR IGNORE INTO sessions (project_id,session_id,created_by_token_id,first_received_at,last_received_at) VALUES ('proj_1','history','source-missing',0,0)");
-        e.sqlite.run(`INSERT INTO events
-        (project_id,event_id,session_id,token_id,kind,channel,payload,envelope_hash,created_at,received_at)
-        VALUES ('proj_1',?,'history',?,'notification','cli', '"full raw bytes"' ,'digest',1,1)`, [id, token]);
-      };
-      event(source, 'source-claimed', 'source-missing');
-      const preview = await rawClaimPreview(source.db, 'mem_machine_1');
-      await claimUnknownRaw(source.db, 'mem_machine_1', preview.revision, 2);
-      const backup = await createBackup(source.db, source.bucket, { producer: 'restore claim gate', now: 3 });
-      const artifact = (await backupArtifact(source.db, source.bucket, backup.id))!;
-      event(destination, 'destination-unreviewed', 'destination-missing');
-      destination.sqlite.run(`UPDATE schema_meta SET value = ? WHERE key = 'deployment_id'`, [await deploymentId(source.db)]);
-      await restoreArtifact(destination.db, { authorization: { kind: 'recovery' }, text: artifact.text });
-      expect(await ownershipPreview(destination.db)).toMatchObject({ ownerMemberId: 'mem_machine_1', revision: '1' });
-      expect(destination.sqlite.query('SELECT member_id,actor_id FROM deployment_ownership_audit').all())
-        .toEqual([{ member_id: 'mem_machine_1', actor_id: 'mem_machine_1' }]);
-      expect(await reader(destination, 'mem_machine_1').event('source-claimed')).toBe( '"full raw bytes"' );
-      expect(await reader(destination, 'mem_machine_1').event('destination-unreviewed')).toBeNull();
-      event(destination, 'new-after-recovery', 'source-missing');
-      expect(await reader(destination, 'mem_machine_1').event('new-after-recovery')).toBeNull();
-      await complete(destination);
-      expect(await reader(destination, 'mem_machine_1').event('destination-unreviewed')).toBeNull();
-      await restoreArtifact(destination.db, { authorization: { kind: 'recovery' }, text: artifact.text });
-      expect(await reader(destination, 'mem_machine_1').event('new-after-recovery')).toBeNull();
-      expect(destination.sqlite.query('SELECT COUNT(*) AS n FROM raw_restore_revisions').get()).toEqual({ n: 1 });
-    } finally { source.sqlite.close(); destination.sqlite.close(); }
-  });
-
-  it('reconciles legacy retained transcripts above an existing claim cutoff and counts restored logical identities once', async () => {
-    const e = sqliteEnv();
-    try {
-      await bootstrapOwnership(e.db, 'mem_machine_1', 'mem_machine_1', '0', 1);
-      missing(e, 'old-claimed', 1);
-      await complete(e);
-      await claimUnknownRaw(e.db, 'mem_machine_1', (await rawClaimPreview(e.db, 'mem_machine_1')).revision, 2);
-      const transcript = { project_id: 'proj_1', transcript_id: 'legacy-retained', session_id: 'history', machine_id: 'missing-old-machine',
-        size: 10, segment_count: 2, first_received_at: 3, last_received_at: 3, token_id: 'missing-old-token' };
-      const header = { format: BACKUP_FORMAT, deploymentId: await deploymentId(e.db), schemaVersion: 70, createdAt: 3, producer: 'legacy', counts: { transcripts: 1 } };
-      await restoreArtifact(e.db, { authorization: { kind: 'recovery' }, text: [header, { t: 'transcripts', r: transcript }].map((r) => JSON.stringify(r)).join('\n') });
-      expect(e.sqlite.query('SELECT complete FROM raw_provenance_backfill').get()).toEqual({ complete: 0 });
-      await complete(e);
-      expect(await reader(e, 'mem_machine_1').allows({ kind: 'transcript', id: 'legacy-retained' }, 'read')).toBe(false);
-      const raw = e.sqlite.query<{ project_id: string; kind: string; resource_id: string; machine_id: string | null; token_id: string | null; provenance: string; revision: number }, []>("SELECT * FROM raw_resources WHERE resource_id = 'legacy-retained'").get()!;
-      e.sqlite.run(`INSERT INTO raw_resources (project_id,kind,resource_id,reference_id,owner_member_id,machine_id,token_id,provenance,revision)
-        VALUES (?,?,?,?,?,?,?,?,?)`, [raw.project_id, raw.kind, raw.resource_id, 'restore-proof', null, raw.machine_id, raw.token_id, raw.provenance, raw.revision]);
-      const preview = await rawClaimPreview(e.db, 'mem_machine_1');
-      expect(preview.projects[0]!.kinds).toEqual([{ kind: 'transcript', count: 1, oldestAt: 3, newestAt: 3 }]);
-      await claimUnknownRaw(e.db, 'mem_machine_1', preview.revision, 4);
-      expect(await reader(e, 'mem_machine_1').allows({ kind: 'transcript', id: 'legacy-retained' }, 'read')).toBe(true);
-    } finally { e.sqlite.close(); }
-  });
-
-  it('preserves another owner’s claimed logical transcript across additive restore snapshots', async () => {
-    const source = sqliteEnv(); const destination = sqliteEnv();
-    try {
-      source.sqlite.run("UPDATE members SET github_id = 'other-human' WHERE id = 'mem_machine_2'");
-      await bootstrapOwnership(source.db, 'mem_machine_2', 'mem_machine_2', '0', 1);
-      await bootstrapOwnership(destination.db, 'mem_machine_1', 'mem_machine_1', '0', 1);
-      source.sqlite.run("INSERT INTO sessions (project_id,session_id,created_by_token_id,first_received_at,last_received_at) VALUES ('proj_1','history','missing-token',0,0)");
-      source.sqlite.run(`INSERT INTO transcripts (project_id,transcript_id,session_id,machine_id,size,first_received_at,last_received_at,token_id)
-        VALUES ('proj_1','foreign-claimed','history','missing-machine',0,1,1,'missing-token')`);
-      await complete(source);
-      await claimUnknownRaw(source.db, 'mem_machine_2', (await rawClaimPreview(source.db, 'mem_machine_2')).revision, 2);
-      const backup = await createBackup(source.db, source.bucket, { producer: 'foreign claim', now: 3 });
-      await restoreArtifact(destination.db, { authorization: { kind: 'recovery' }, text: (await backupArtifact(source.db, source.bucket, backup.id))!.text, allowForeignLineage: true });
-      await complete(destination);
-      expect(await reader(destination, 'mem_machine_2').allows({ kind: 'transcript', id: 'foreign-claimed' }, 'read')).toBe(true);
-      expect((await rawClaimPreview(destination.db, 'mem_machine_1')).projects).toEqual([]);
-      expect((await claimUnknownRaw(destination.db, 'mem_machine_1', (await rawClaimPreview(destination.db, 'mem_machine_1')).revision, 4)).claimId).toBeNull();
-      expect(await reader(destination, 'mem_machine_1').allows({ kind: 'transcript', id: 'foreign-claimed' }, 'read')).toBe(false);
-    } finally { source.sqlite.close(); destination.sqlite.close(); }
-  });
-
-  it('rejects ownership restore without its matching immutable receipt before selecting an owner', async () => {
-    const e = sqliteEnv();
-    try {
-      const header = { format: BACKUP_FORMAT, deploymentId: await deploymentId(e.db), schemaVersion: 71, createdAt: 1, producer: 'test', counts: { deployment_ownership: 1 } };
-      const text = [header, { t: 'deployment_ownership', r: { id: 1, member_id: 'mem_machine_1', revision: 1 } }].map((r) => JSON.stringify(r)).join('\n');
-      await expect(restoreArtifact(e.db, { authorization: { kind: 'recovery' }, text })).rejects.toThrow('matching audit receipt');
-      expect(await ownershipPreview(e.db)).toMatchObject({ ownerMemberId: null, revision: '0' });
-      expect(e.sqlite.query('SELECT COUNT(*) AS n FROM deployment_ownership_audit').get()).toEqual({ n: 0 });
     } finally { e.sqlite.close(); }
   });
 

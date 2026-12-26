@@ -1,10 +1,7 @@
-import { placeUnderOwnClaim } from '@myco-server-worker/db/identity/project-memberships.js';
 import { Database } from 'bun:sqlite';
 import { describe, expect, it } from 'bun:test';
 import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
 import { sqliteRelationalStore } from '@myco-server-worker/platform/bun/sqlite.js';
-import { deploymentId, BACKUP_FORMAT } from '@myco-server-worker/core/backup.js';
-import { restoreArtifact } from './helpers/restore-artifact.js';
 import { memoryBlobStore } from './helpers/fixtures.js';
 import { RawResourceReader } from '@myco-server-worker/core/raw-resources.js';
 import { rawBackfill } from '@myco-server-worker/core/raw-backfill.js';
@@ -30,30 +27,6 @@ function historical() {
 }
 
 describe('raw ownership schema step 71', () => {
-  it('restores a legacy mixed transcript without prematurely granting raw ownership', async () => {
-    const sqlite = historical();
-    try {
-      for (const sql of SCHEMA_STEPS.find((step) => step.version === 71)!.statements) sqlite.exec(sql);
-      for (const step of SCHEMA_STEPS.filter((step) => step.version > 71)) for (const sql of step.statements) sqlite.exec(sql);
-      const db = sqliteRelationalStore(sqlite);
-      sqlite.run("INSERT INTO blobs (project_id,key,size,media_type,token_id,received_at,generation) VALUES ('p','restored-blob',12,'text/plain','ca',0,'00000000-0000-4000-8000-000000000001')");
-      const transcript = { project_id: 'p', transcript_id: 'restored', session_id: 'session', machine_id: 'ma', size: 24, segment_count: 2,
-        first_received_at: 0, last_received_at: 0, token_id: 'ca' };
-      const segments = ['ca', 'cb'].map((token_id, index) => ({ project_id: 'p', transcript_id: 'restored', base_offset: index * 12,
-        length: 12, blob_key: 'restored-blob', event_id: `restored-${index}`, created_at: 0, received_at: 0, token_id }));
-      const header = { format: BACKUP_FORMAT, deploymentId: await deploymentId(db), schemaVersion: 70, createdAt: 0, producer: 'test',
-        counts: { transcripts: 1, transcript_segments: 2 } };
-      // Artifact row order is independent of the restore capability's table order.
-      const text = [header, { t: 'transcripts', r: transcript }, ...segments.map((r) => ({ t: 'transcript_segments', r }))].map((row) => JSON.stringify(row)).join('\n');
-      await placeUnderOwnClaim(db, 0);
-      await restoreArtifact(db, { authorization: { kind: 'recovery' }, text });
-      expect(sqlite.query("SELECT owner_member_id FROM raw_resources WHERE kind = 'transcript' AND resource_id = 'restored'").get())
-        .toEqual({ owner_member_id: null });
-      expect(sqlite.query('SELECT COUNT(*) AS n FROM transcript_segments').get()).toEqual({ n: 2 });
-      const reader = new RawResourceReader({ db, blobs: memoryBlobStore() }, { projectId: 'p' }, { kind: 'member', memberId: 'a' });
-      expect((await reader.transcripts('session')).transcripts).toEqual([]);
-    } finally { sqlite.close(); }
-  });
 
   it('backfills only consistent historical evidence, preserves bytes and locks attribution against later identity changes', async () => {
     const sqlite = historical();

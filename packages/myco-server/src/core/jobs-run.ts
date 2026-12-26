@@ -54,7 +54,6 @@ import { retireRecords } from './retired-records.js';
 import { transcriptRetention } from '../ingest/retention.js';
 import { advanceSessionDeletions } from '../db/sessions/deletion.js';
 import { advanceRereads } from '../db/documents/reread.js';
-import { advanceRestore } from './restore-job.js';
 import { drainObjectReleases, objectReleaseBacklogged } from './object-release.js';
 import { archivePreparationsPending, reconcileArchivePreparations } from './archive-bundle.js';
 import { recoveryHoldRelease } from './recovery-hold.js';
@@ -321,10 +320,6 @@ export const JOB_IMPLEMENTATIONS: Readonly<Record<string, JobRun>> = {
   [EVENT_PAGE_REWRITE_JOB]: compactEventPages,
   [SESSION_PACK_JOB]: (env, now) => retireSessionPacks(env, now),
   [RETIRED_RECORDS_JOB]: retireRecords,
-  'backup-restore': async (env, now) => {
-    const pass = await advanceRestore(env, now);
-    return { changed: pass.walked, more: pass.more };
-  },
   'session-deletion': async (env, now) => {
     const result = await advanceSessionDeletions(env.db, now, undefined, env.platform?.classifyError, env.blobs);
     if (result.failed > 0 && !result.more) throw new JobFailure('session_deletion_failed');

@@ -6,11 +6,12 @@
  */
 import { describe, expect, it } from 'bun:test';
 import worker from '@myco-server-worker/index.js';
-import { catchUpPhase, catchUpProjections, resetProjectionCatchup } from '@myco-server-worker/db/projections/catchup.js';
+import { catchUpPhase, catchUpProjections } from '@myco-server-worker/db/projections/catchup.js';
 import { RUN_HOUR_RETENTION_MS } from '@myco-server-worker/db/runs/run-hours.js';
 import { runTick } from '@myco-server-worker/core/tick.js';
 import { sqliteEnv } from './helpers/fixtures.js';
 import { OWNER_ENV, ownerCookie } from './helpers/owner.js';
+import { resetProjectionCatchup } from './helpers/projection-rebuild.js';
 
 const HOUR = 3_600_000;
 const NOW = Math.floor(Date.now() / HOUR) * HOUR + HOUR / 2;

@@ -52,7 +52,8 @@ export async function seedDeployment(target: SeedTarget): Promise<SeededDeployme
     capture: { launched: `upgrade-launch-${stamp}`, pending: `upgrade-pending-${stamp}` } });
   const seeded = { telemetry: { id, key, beforeUpgrade: Date.now() }, link, sessions, knowledge, machines, runs, release };
   await seedSessionPack(target, sessions.sibling.sessionId, stamp);
-  await untilPublished(target, () => target.sql('SELECT projection FROM projection_catchup WHERE done=0 LIMIT 1'),
+  // Telemetry settles too, so what a recovery does to its totals shows.
+  await untilPublished(target, () => target.sql('SELECT projection FROM projection_catchup WHERE done=0 UNION ALL SELECT id FROM telemetry_totals WHERE work_due=0 LIMIT 1'),
     pending => pending.length === 0, 12);
   // This reply reaches the queue through capture and stays there until the next wake.
   await event(target, `upgrade-queued-${stamp}`, 'response', { responseId: crypto.randomUUID(), text: 'Still waiting for publication' });

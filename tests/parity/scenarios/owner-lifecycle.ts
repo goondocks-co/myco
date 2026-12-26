@@ -1,7 +1,6 @@
 import { expect } from 'bun:test';
 import { MACHINE_ID, MEMBER_ID, memberHeadersFor, type ParityScenario, type ParityTarget } from '../harness.ts';
 import { accountSession, browser, credentials, linkAccount, memberView, members, person, selectOwner, type Person } from '../clients/identity.ts';
-import { settledRestore } from '../clients/restore.ts';
 
 interface OwnershipPreview {
   ownerMemberId: string | null;
@@ -22,17 +21,6 @@ async function standing(target: ParityTarget, ids: string[]): Promise<Record<str
   const roles = (await members(target)).filter((row) => ids.includes(row.id)).sort((a, b) => a.id.localeCompare(b.id))
     .map(({ id, role, roleRevision, revokedAt }) => ({ id, role, roleRevision, revokedAt }));
   return { ownerMemberId, revision, roles };
-}
-
-/** A restore artifact carrying `rows`, headed as the Deployment's own backups are. */
-async function restoreArtifact(target: ParityTarget, rows: Array<{ t: string; r: Record<string, unknown> }>): Promise<string> {
-  const backup = await browser(target, '/api/backups', target.ownerHeaders(), {});
-  expect(backup.status).toBe(200);
-  const download = await fetch(`${target.url}/api/backups/${backup.body.backup.id}/artifact`, { headers: { ...target.ownerHeaders(), origin: target.url } });
-  expect(download.status).toBe(200);
-  const header = JSON.parse((await download.text()).split('\n')[0]!) as Record<string, unknown>;
-  const counts = Object.fromEntries([...new Set(rows.map((row) => row.t))].map((table) => [table, rows.filter((row) => row.t === table).length]));
-  return [{ ...header, producer: 'parity', counts }, ...rows].map((row) => JSON.stringify(row)).join('\n') + '\n';
 }
 
 /** Exercises ownership and role transitions through both dashboard sessions and member credentials. */
@@ -116,20 +104,6 @@ export const ownerLifecycle: ParityScenario = {
     expect((await browser(target, `/api/members/${winner.id}/revoke`, winner.session, {})).status).toBe(409);
     expect(await memberView(target, winner.id)).toMatchObject({ role: 'admin', revokedAt: null });
 
-    // A backup carries ownership and both audits; restoring it into the same Deployment changes no authority.
-    const backup = await browser(target, '/api/backups', winner.session, {});
-    expect(backup.status).toBe(200);
-    const backupId = (backup.body as { backup: { id: string } }).backup.id;
-    const artifact = await fetch(`${target.url}/api/backups/${backupId}/artifact`, { headers: { ...winner.session, origin: target.url } });
-    expect(artifact.status).toBe(200);
-    const records = (await artifact.text()).trim().split('\n').slice(1).map((line) => JSON.parse(line) as { t: string; r: Record<string, unknown> });
-    expect(records.filter((record) => record.t === 'deployment_ownership').map((record) => record.r.member_id)).toEqual([winner.id]);
-    expect(records.filter((record) => record.t === 'deployment_ownership_audit').map((record) => record.r.revision)).toEqual([1, 2]);
-    expect(records.filter((record) => record.t === 'member_role_audit' && record.r.member_id === member.id).map((record) => record.r.revision)).toEqual([1, 2]);
-    const beforeRestore = await standing(target, ids);
-    expect((await settledRestore((path, asked) => browser(target, path, winner.session, asked), `/api/backups/${backupId}/restore`, {})).status).toBe(200);
-    expect(await standing(target, ids)).toEqual(beforeRestore);
-
     const returned = await browser(target, '/members/ownership/transfer', winnerCredential, { member_id: MEMBER_ID, expected_revision: moved.revision });
     expect(returned.body).toMatchObject({ persisted: true, ownerMemberId: MEMBER_ID, revision: '3' });
 
@@ -142,41 +116,5 @@ export const ownerLifecycle: ParityScenario = {
     expect((await credentials(target)).find((row) => row.id === ownerToken.id)?.revokedAt).not.toBeNull();
     expect((await browser(target, '/auth/me', owner)).body.member.id).toBe(MEMBER_ID);
     expect((await browser(target, '/api/ownership', owner)).status).toBe(200);
-  },
-};
-
-/**
- * An authority restore waits for an owner. Once one is selected, a restore the store interrupts after its member rows keeps
- * both the owner and the imported administrator, who links without replacing the owner and then takes ownership.
- */
-export const interruptedRestoreOwner: ParityScenario = {
-  name: 'owner lifecycle: an interrupted restore keeps the selected owner and the imported administrator, who then links and takes ownership',
-  dedicated: { stopRace: true, timeoutMs: 240_000 },
-  async run(target) {
-    const restoredId = 'mem_owner_parity_restored';
-    const now = Date.now();
-    const artifact = await restoreArtifact(target, [
-      { t: 'members', r: { id: restoredId, label: 'restored admin', role: 'admin', role_revision: 0, created_at: now } },
-      { t: 'machine_claims', r: { machine_id: 'machine_owner_parity_restored', member_id: restoredId, claimed_at: now } },
-    ]);
-    const ownerless = await browser(target, '/api/backups/restore-upload', target.ownerHeaders(), { artifact });
-    expect({ status: ownerless.status, body: ownerless.body }).toEqual({ status: 409, body: { error: 'owner_pending' } });
-    expect(await memberView(target, restoredId)).toBeUndefined();
-    expect(await selectOwner(target)).toBe('1');
-    // The store fails the restore's machine-claim write, after the member rows it already committed.
-    expect((await browser(target, '/__parity/stop-race/arm', {}, { memberId: MEMBER_ID, write: 'INTO machine_claims', fail: true })).status).toBe(200);
-    const interrupted = await browser(target, '/api/backups/restore-upload', target.ownerHeaders(), { artifact });
-    // The store's failure stops this pass after the member rows committed; the job stays to be resumed by the tick.
-    expect({ status: interrupted.status, applied: interrupted.body.applied }).toEqual({ status: 202, applied: false });
-    expect((await browser(target, '/__parity/stop-race/status', {})).body).toEqual({ fired: true, armed: false });
-    expect(await memberView(target, restoredId)).toMatchObject({ role: 'admin', linked: false });
-    expect(await ownership(target, target.ownerHeaders())).toMatchObject({ ownerMemberId: MEMBER_ID, revision: '1' });
-
-    const restored = await linkAccount(target, restoredId, '720004', target.ownerHeaders(), 'restored');
-    const pending = await ownership(target, restored);
-    expect({ owner: pending.ownerMemberId, revision: pending.revision, proposal: pending.proposalMemberId }).toEqual({ owner: MEMBER_ID, revision: '1', proposal: null });
-    const transferred = await browser(target, '/api/ownership/transfer', target.ownerHeaders(), { member_id: restoredId, expected_revision: pending.revision });
-    expect({ status: transferred.status, owner: transferred.body.ownerMemberId }).toEqual({ status: 200, owner: restoredId });
-    expect((await browser(target, '/auth/me', await accountSession(target, '720004', 'restored'))).body.owner).toBe(true);
   },
 };

@@ -62,10 +62,8 @@ const storageUsageCursorHeld = assertion<[after: string, generation: number]>({ 
   `SELECT CASE WHEN EXISTS(SELECT 1 FROM projection_catchup WHERE ${buildRow()} AND after_key=?1 AND generation=?2 AND done=0) THEN 1 ELSE json_extract('[]','$[storage_usage_cursor_moved]') END` });
 
 export const clearStorageUsage = write<[]>({ name: 'storageUsage.clear', sql: 'DELETE FROM storage_usage' });
-/** A restarted build recounts every key, so counters a copy brought with it cannot survive the restart. */
 export const STORAGE_USAGE_CATCHUP = {
   projection: STORAGE_USAGE_PROJECTION,
-  reset: () => [clearStorageUsage.bind()],
   phases: { [STORAGE_USAGE_PHASE]: { source: STORAGE_USAGE_SOURCE, reconcile: STORAGE_USAGE_RECONCILE, guards: held => [storageUsageCursorHeld.bind(held.after_key, held.generation)] } },
 } as const satisfies CatchupFamily;
 /** Restarts the build over a copy whose counters may not describe its rows; the caller commits it with `clearStorageUsage`. */

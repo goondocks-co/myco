@@ -3,7 +3,6 @@
  * resumes after any interruption, stops for holds, and keeps what others still hold.
  */
 import { describe, expect, it, spyOn } from 'bun:test';
-import { createHash } from 'node:crypto';
 import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
 import { BLOB_RESERVATION_TTL_MS } from '@myco-server-worker/constants.js';
 import { drainObjectReleases } from '@myco-server-worker/core/object-release.js';
@@ -11,9 +10,7 @@ import { acquireRecoveryHold, releaseRecoveryHold } from '@myco-server-worker/db
 import { tombstoneSession } from '@myco-server-worker/core/tombstones.js';
 import { advanceSessionDeletions, deletionProgress } from '@myco-server-worker/db/sessions/deletion.js';
 import { DELETION_PAGE } from '@myco-server-worker/db/sessions/deletion-phases.js';
-import { backupSnapshot } from '@myco-server-worker/core/backup.js';
 import { JOB_IMPLEMENTATIONS } from '@myco-server-worker/core/jobs-run.js';
-import { archiveRawSources } from '@myco-server-worker/core/raw-archive.js';
 import { blobOnlyInDeletedSessions } from '@myco-server-worker/db/raw/resources.js';
 import { credentialEvents } from '@myco-server-worker/db/credentials/activity.js';
 import { machineActivity } from '@myco-server-worker/read/machines.js';
@@ -254,20 +251,6 @@ describe('the deletion job', () => {
     expect((await stateOf(e))!.pausedBy).toBeNull();
   });
 
-  it('pauses while a restore owns the session document and goes on once it clears', async () => {
-    const e = await rig();
-    e.sqlite.run(`INSERT INTO session_documents (project_id, session_id, state, generation, updated_at, restore_hold, due_at) VALUES ('proj_1', ?, 'live', 1, 0, 'restore', ?)
-      ON CONFLICT(project_id,session_id) DO UPDATE SET restore_hold='restore', due_at=excluded.due_at`, [S, NOW + 1000]);
-    await accept(e);
-    const before = count(e.sqlite, 'events');
-    expect((await advanceSessionDeletions(e.serverEnv.db, NOW)).changed).toBe(0);
-    expect(count(e.sqlite, 'events')).toBe(before);
-    expect((await stateOf(e))!.pausedBy).toBe('restore');
-    e.sqlite.run("UPDATE session_documents SET restore_hold=NULL,due_at=NULL WHERE session_id=?", [S]);
-    await drainSessionDeletions(e.serverEnv, NOW);
-    expect(job(e).state).toBe('complete');
-  });
-
   it('a hold opened mid-job stops the next page in its own commit', async () => {
     const e = await rig();
     await accept(e);
@@ -296,82 +279,6 @@ describe('the deletion job', () => {
     await drainSessionDeletions(e.serverEnv, NOW);
     expect(job(e).state).toBe('complete');
     expect(count(e.sqlite, 'attachments')).toBe(0);
-  });
-});
-
-describe('a Deployment backup while a deletion runs', () => {
-  const NOW_MS = Date.now();
-  const payload = (text: string) => JSON.stringify({ text, origin: 'user' });
-  const digest = (text: string) => createHash('sha256').update(text).digest('hex');
-  const sessionRow = (f: ReturnType<typeof sqliteEnv>, id: string) => f.sqlite.run(`INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at) VALUES('proj_1',?,'m','token',1,1)`, [id]);
-  const archived = (f: ReturnType<typeof sqliteEnv>, event: string, session: string, text: string) => f.sqlite.run(
-    `INSERT INTO events(project_id,event_id,session_id,token_id,kind,channel,payload,envelope_hash,created_at,received_at,payload_bytes,raw_revision) VALUES('proj_1',?,?,'token','prompt','import',?,?,1,1,?,1)`,
-    [event, session, payload(text), digest(event), Buffer.byteLength(payload(text))]);
-  const lines = async (f: ReturnType<typeof sqliteEnv>) => new TextDecoder().decode((await backupSnapshot(f.serverEnv.db, f.serverEnv.blobs, { producer: 'test', now: NOW_MS })).bytes)
-    .split('\n').filter(Boolean).slice(1).map(line => JSON.parse(line) as { t: string; r: Record<string, unknown> });
-
-  it('succeeds at every phase boundary, with real archived rows, and carries none of the deleted session\'s rows or text', async () => {
-    const f = sqliteEnv();
-    sessionRow(f, 'doomed');
-    sessionRow(f, 'kept');
-    archived(f, 'evt_doomed', 'doomed', 'doomedcanarytext');
-    archived(f, 'evt_kept', 'kept', 'keptcanarytext');
-    let moved = 0;
-    for (let pass = 0; pass < 8 && moved < 2; pass += 1) moved += (await archiveRawSources(f.serverEnv, NOW_MS,30)).changed;
-    expect(moved).toBe(2);
-    expect(f.sqlite.query('SELECT COUNT(*) AS n FROM archive_bundles').get()).toEqual({ n: 2 });
-    await tombstoneSession(f.serverEnv, SCOPE, 'doomed', 'owner', NOW_MS);
-    const phases = new Set<string>();
-    for (let step = 0; step < 400; step += 1) {
-      const job = f.sqlite.query('SELECT phase,state FROM session_deletion_jobs').get() as { phase: string; state: string };
-      phases.add(job.phase);
-      const artifact = await lines(f);
-      const doomed = artifact.filter(row => row.r.session_id === 'doomed').map(row => row.t);
-      expect({ phase: job.phase, tables: [...new Set(doomed)].sort() }).toEqual({ phase: job.phase, tables: ['session_tombstones', 'sessions'] });
-      expect(artifact.some(row => JSON.stringify(row.r).includes('doomedcanarytext'))).toBe(false);
-      expect(artifact.filter(row => row.t === 'archive_bundles' && row.r.session_id === 'kept')).toHaveLength(1);
-      expect(artifact.filter(row => row.t === 'events' && row.r.session_id === 'kept')).toHaveLength(1);
-      if (job.state === 'complete') break;
-      await advanceSessionDeletions(f.serverEnv.db, NOW_MS, 1);
-    }
-    expect(phases.has('complete')).toBe(true);
-    expect(phases.has('events')).toBe(true);
-    f.sqlite.close();
-  });
-
-  it('exports only live sessions’ processed resources and archive preparations', async () => {
-    const f = sqliteEnv();
-    try {
-      for (const id of ['doomed', 'kept']) {
-        sessionRow(f, id);
-        archived(f, `evt_${id}`, id, `${id} prompt`);
-      }
-      let moved = 0;
-      for (let pass = 0; pass < 8 && moved < 2; pass += 1) moved += (await archiveRawSources(f.serverEnv, NOW_MS, 30)).changed;
-      expect(moved).toBe(2);
-      f.sqlite.run(`INSERT INTO processed_resources (project_id,kind,resource_id,blob_key,source_token_id,event_id)
-        SELECT project_id,'prompt',session_id,archive_key,token_id,event_id FROM archive_bundles`);
-      f.sqlite.run(`INSERT INTO prepared_archive_bundles (preparation_id,project_id,archive_key,expires_at)
-        SELECT session_id,project_id,archive_key,? FROM archive_bundles`, [NOW_MS + 1000]);
-      const exportedIds = async () => (await lines(f)).flatMap(({ t, r }) =>
-        t === 'prepared_archive_bundles' ? [`preparation:${r.preparation_id}`] : t === 'processed_resources' ? [`resource:${r.resource_id}`] : []).sort();
-      expect(await exportedIds()).toEqual(['preparation:doomed', 'preparation:kept', 'resource:doomed', 'resource:kept']);
-      await tombstoneSession(f.serverEnv, SCOPE, 'doomed', 'owner', NOW_MS);
-      expect(await exportedIds()).toEqual(['preparation:kept', 'resource:kept']);
-    } finally { f.sqlite.close(); }
-  });
-
-  it('keeps a blob a live row still names when the deleted session named it too, and drops one only it named', async () => {
-    const e = await rig();
-    e.sqlite.run(`INSERT INTO sessions (project_id, session_id, machine_id, created_by_token_id, first_received_at, last_received_at) VALUES ('proj_1','neighbour','machine_1','t',0,0)`);
-    attach(e, 1, key(1));
-    attach(e, 2, key(2));
-    attach(e, 3, key(2), 'neighbour');
-    await accept(e);
-    const artifact = new TextDecoder().decode((await backupSnapshot(e.serverEnv.db, e.serverEnv.blobs, { producer: 'test', now: NOW })).bytes);
-    const blobs = artifact.split('\n').filter(Boolean).slice(1).map(line => JSON.parse(line) as { t: string; r: Record<string, unknown> }).filter(row => row.t === 'blobs').map(row => row.r.key);
-    expect(blobs).toContain(key(2));
-    expect(blobs).not.toContain(key(1));
   });
 });
 

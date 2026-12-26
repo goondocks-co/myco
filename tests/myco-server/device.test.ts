@@ -3,11 +3,8 @@ import { describe, expect, it, spyOn } from 'bun:test';
 import { createServer } from '@myco-server-worker/pipeline.js';
 import { FOREIGN_LINEAGE_REVOKER } from '@myco-server-worker/constants.js';
 import { DEVICE_TTL_MS } from '@myco-server-worker/auth/device.js';
-import { issueEnrollmentAuthority, listInvitations } from '@myco-server-worker/auth/enrollment.js';
-import { issueIdentityLinkAuthority, previewIdentityLinkAuthority } from '@myco-server-worker/auth/identity-link.js';
-import { backupArtifact, createBackup, deploymentId, previewRestore } from '@myco-server-worker/core/backup.js';
-import { NEXT_TOKEN_KINDS } from '@myco-server-worker/db/schema-vNEXT-token-kinds.js';
-import { restoreArtifact } from './helpers/restore-artifact.js';
+import { issueEnrollmentAuthority } from '@myco-server-worker/auth/enrollment.js';
+import { issueIdentityLinkAuthority } from '@myco-server-worker/auth/identity-link.js';
 import { ENROLLMENT_RETENTION_MS, reclaimFinishedAuthorities } from '@myco-server-worker/db/identity/authority-retention.js';
 import { sha256Hex } from '@myco-server-worker/hash.js';
 import { sqliteEnv } from './helpers/fixtures.js';
@@ -72,39 +69,6 @@ async function decisionAtEveryPoint(
     } finally { r.e.sqlite.close(); }
   }
 }
-
-describe('exchanges a backup adds to a recovered copy', () => {
-  for (const [written, schemaVersion, open] of [['before token kinds', NEXT_TOKEN_KINDS - 1, false], ['since token kinds', NEXT_TOKEN_KINDS, true]] as const) {
-    it(`written ${written}: pending ones ${open ? 'stay open' : 'end at the restore'}, and settled ones keep their record`, async () => {
-      const [source, copy] = [rig(), rig()];
-      try {
-        copy.e.sqlite.run("UPDATE schema_meta SET value = ? WHERE key = 'deployment_id'", [await deploymentId(source.e.db)]);
-        source.e.sqlite.run('INSERT INTO deployment_ownership_audit(revision,member_id,actor_id,created_at) VALUES (1,?,?,1)', [OWNER, OWNER]);
-        const invitation = await issueEnrollmentAuthority(source.e.db, NOW, { role: 'member', issuer: { kind: 'operator' } });
-        const link = await issueIdentityLinkAuthority(source.e.db, MEMBER, NOW, { issuedBy: OWNER });
-        const [approved, spent, denied] = [await source.start('approved_machine'), await source.start('spent_machine'), await source.start('denied_machine')];
-        for (const [started, decision] of [[approved, 'approve'], [spent, 'approve'], [denied, 'deny']] as const) await source.decide(started.user_code, decision);
-        expect((await source.poll(spent.device_code)).joined).toBe(true);
-        const settled = (r: Rig) => ["SELECT id,used_at,revoked_at FROM enrollment_authorities WHERE id IN (SELECT id FROM device_requests WHERE machine_id='spent_machine')",
-          "SELECT machine_id,decision,expires_at FROM device_requests WHERE machine_id<>'approved_machine' ORDER BY machine_id",
-          'SELECT * FROM device_decision_audit ORDER BY request_id'].map(sql => r.e.sqlite.query(sql).all());
-
-        source.e.sqlite.run("UPDATE schema_meta SET value = ? WHERE key = 'version'", [schemaVersion]);
-        const saved = await createBackup(source.e.db, source.e.bucket, { producer: 'before', now: NOW });
-        const { text } = (await backupArtifact(source.e.db, source.e.bucket, saved.id))!;
-        let planned: unknown;
-        await previewRestore(source.e.db, source.e.bucket, saved.id, { plan: async (rows) => { planned = rows.get('enrollment_authorities')!.find(row => row.id === invitation.id)!.revoked_at; return { summary: { convert: 0, merge: 0 }, decisions: [] }; } }, NOW);
-        expect(planned).toBe(open ? null : NOW);
-        await restoreArtifact(copy.e.db, { text, authorization: { kind: 'recovery' }, now: NOW });
-
-        expect((await listInvitations(copy.e.db, NOW)).rows.map(row => row.id)).toEqual(open ? expect.arrayContaining([invitation.id]) : []);
-        expect((await previewIdentityLinkAuthority(copy.e.db, link!.key, NOW)).ok).toBe(open);
-        expect((await copy.poll(approved.device_code)).joined).toBe(open ? true : undefined);
-        expect(settled(copy)).toEqual(settled(source));
-      } finally { source.e.sqlite.close(); copy.e.sqlite.close(); }
-    });
-  }
-});
 
 describe('device authorization', () => {
   it('refuses a key that expires while the request presenting it is still arriving', async () => {

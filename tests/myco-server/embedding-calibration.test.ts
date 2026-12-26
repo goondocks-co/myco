@@ -7,11 +7,12 @@ import { hasEmbeddingWork } from '@myco-server-worker/core/embedding/work.js';
 import { VECTOR_LOST_MS, VECTOR_REWRITE_LIMIT } from '@myco-server-worker/core/embedding/provider.js';
 import { calibrationPopulation, currentSporeVectorIds, missingSporeVectors } from '@myco-server-worker/db/embeddings/calibration.js';
 import { prepareEmbeddingDue, resetEmbeddingIndex } from '@myco-server-worker/db/embeddings/work.js';
-import { catchUpProjections, resetProjectionCatchup } from '@myco-server-worker/db/projections/catchup.js';
+import { catchUpProjections } from '@myco-server-worker/db/projections/catchup.js';
 import { withEmbeddingStore } from './helpers/embedding-work-store.js';
 import { measuredStore } from './helpers/read-budget.js';
 import { memoryBlobStore } from './helpers/fixtures.js';
 import { schemaD1Root } from './helpers/schema-template.js';
+import { resetProjectionCatchup } from './helpers/projection-rebuild.js';
 
 const NOW = 10 ** 12;
 const MODEL = 'm';

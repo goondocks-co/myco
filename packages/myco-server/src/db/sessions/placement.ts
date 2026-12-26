@@ -17,16 +17,12 @@ export const CONTEXT_PLACEMENT_STATUS_DAYS = 7;
 const pageKeys = jsonKeys(['project_id', 'session_id', 'id']);
 const pageStatements = (name: string, sql: readonly string[]) => sql.map((text, i) => write<[string]>({ name: `contextPlacement.${name}${i}`, sql: text }));
 
-const clearRows = write<[]>({ name: 'contextPlacement.clearRows', sql: 'DELETE FROM context_placements' });
-const clearDays = write<[]>({ name: 'contextPlacement.clearDays', sql: 'DELETE FROM context_placement_days' });
-
 export const CONTEXT_PLACEMENT_CATCHUP = {
   projection: CONTEXT_PLACEMENT_PROJECTION,
   phases: {
     [CONTEXT_PLACEMENT_RECEIPT_PHASE]: { source: { table: 'spore_injections', columns: ['project_id', 'session_id', 'id'], unique: true }, reconcile: pageStatements('receiptPage', reconcileReceiptPlacements(pageKeys)) },
     [CONTEXT_PLACEMENT_ANSWER_PHASE]: { source: { table: 'prompt_context_answers', columns: ['project_id', 'session_id', 'id'], unique: true }, reconcile: pageStatements('answerPage', reconcileAnswerPlacements(pageKeys)) },
   },
-  reset: (): Bound[] => [clearRows.bind(), clearDays.bind()],
 } as const satisfies CatchupFamily;
 
 const phases = read<[], { done: number }>({ name: 'contextPlacement.phases', sql: `SELECT done FROM projection_catchup WHERE projection='${CONTEXT_PLACEMENT_PROJECTION}'` });

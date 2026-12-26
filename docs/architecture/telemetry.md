@@ -97,8 +97,7 @@ An administrator-issued key can report misleading times about existing sessions;
 reports and change no session's family. Labels are visible to members
 who can see the session. Keys create no session, move no Project and attribute no work to a person.
 
-Portable backups omit telemetry keys, spans and derived state. A restore into a new Deployment requires new
-keys and sender configuration. A Project restore into the same Deployment leaves Deployment-local telemetry alone.
+A restore into a new Deployment requires new keys and sender configuration.
 
 The worked sender supplies the lead's standard `gen_ai.conversation.id`; it should supply worker ids whenever
 known. Requested models use `gen_ai.request.model`. Private attributes and span links are not matching rules.

@@ -2,12 +2,10 @@ import { expect, test } from 'bun:test';
 import { retireRecords } from '@myco-server-worker/core/retired-records.js';
 import { pageSegments } from '@myco-server-worker/read/transcript.js';
 import { publishDocuments } from '@myco-server-worker/ingest/publish.js';
-import { backupArtifact, createBackup } from '@myco-server-worker/core/backup.js';
 import { blobObjectKey } from '@myco-server-worker/core/blob-objects.js';
 import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
 import { archiveRawSources as earlierArchive } from '../fixtures/vault-evolution/pre-pause-archive.js';
 import { withDocumentStores, captureDocumentTranscript } from './helpers/document-stores.js';
-import { restoreThroughJob } from './helpers/restore-through-job.js';
 import { memoryBlobStore } from './helpers/fixtures.js';
 import { user } from './helpers/document-publication.js';
 
@@ -72,30 +70,4 @@ test('proofs of a retired view go with the objects only they held, and an object
   expect(await all(db, EVIDENCE), target).toEqual([]);
   expect((await all(db, 'SELECT key FROM blobs')).map(row => row.key), target).toEqual([used]);
   expect(await all(db, 'SELECT physical FROM object_releases'), target).toEqual([{ physical: blobObjectKey('project', 'f'.repeat(64), generation) }]);
-}));
-
-test('an export made while pieces were archived still imports after their receipts are gone', () => withDocumentStores(async (db, target) => {
-  const blobs = memoryBlobStore();
-  const { env, captured } = await archivedSession(db, blobs);
-  const backup = await createBackup(db, blobs, { producer: 'test', now: NOW });
-  const { text } = (await backupArtifact(db, blobs, backup.id))!;
-  await retireAll(env);
-  await db.prepare('DELETE FROM transcript_segments').run();
-  await restoreThroughJob(db, { text, blobs, authorization: { kind: 'recovery' } });
-  expect(await all(db, 'SELECT * FROM raw_archive_refs'), target).toEqual([]);
-  expect(await all(db, PIECES), target).toEqual(captured);
-  expect((await pageSegments(db, { projectId: 'project' }, TX)).rows, target).toHaveLength(1);
-}));
-
-test('an import an earlier server accepted finishes in the form its position counts, and its pieces then return', () => withDocumentStores(async (db, target) => {
-  const blobs = memoryBlobStore();
-  const { env, captured } = await archivedSession(db, blobs);
-  const refs = await all(db, 'SELECT source_id,archive_key FROM raw_archive_refs');
-  const { text } = (await backupArtifact(db, blobs, (await createBackup(db, blobs, { producer: 'test', now: NOW })).id))!;
-  await db.prepare('DELETE FROM raw_archive_refs').run();
-  await db.prepare("DELETE FROM registered_content_proofs WHERE source_kind='transcript' OR source_id LIKE 'transcript:%'").run();
-  await restoreThroughJob(db, { text, blobs, rowsPerPass: 5, accepted: () => db.prepare("UPDATE restore_jobs SET cursor=json_remove(cursor,'$.currentRecords')").run() });
-  expect(await all(db, 'SELECT source_id,archive_key FROM raw_archive_refs'), target).toEqual(refs);
-  await retireAll(env);
-  expect(await all(db, PIECES), target).toEqual(captured);
 }));

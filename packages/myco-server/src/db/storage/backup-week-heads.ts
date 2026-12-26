@@ -17,7 +17,6 @@ const reconcileHeads = write<[keys: string]>({ name: 'storage.reconcileBackupWee
 const clearEmptyWeeks = write<[keys: string]>({ name: 'storage.clearEmptyBackupWeeks', sql:
   `DELETE FROM backup_week_heads WHERE week IN (${PAGE_WEEKS.replace('SELECT DISTINCT', 'SELECT')})
     AND NOT EXISTS(SELECT 1 FROM backups WHERE ${inWeek('backup_week_heads.week')})` });
-const clearHeads = write<[]>({ name: 'storage.clearBackupWeekHeads', sql: 'DELETE FROM backup_week_heads' });
 
 /**
  * Week heads for backups published before the heads existed. A page reads the weeks its keys fall in and replaces those
@@ -26,7 +25,6 @@ const clearHeads = write<[]>({ name: 'storage.clearBackupWeekHeads', sql: 'DELET
  */
 export const BACKUP_WEEK_HEADS_CATCHUP = {
   projection: BACKUP_WEEK_HEADS_PROJECTION,
-  reset: () => [clearHeads.bind()],
   phases: { [BACKUP_WEEK_HEADS_PHASE]: {
     source: { table: 'backups', columns: ['created_at', 'id'], unique: true, startKey: [-1, ''] },
     reconcile: [reconcileHeads, clearEmptyWeeks],

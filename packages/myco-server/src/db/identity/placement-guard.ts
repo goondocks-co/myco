@@ -3,7 +3,6 @@ import type { RelationalStore } from '../../core/adapters.js';
 import { assertion, commit, first, read, refusalCode, refused, write, type Bound, type RefusalCode } from '../index.js';
 import { maintenanceClaimOf } from '../meta/maintenance-claim.js';
 import { MAINTENANCE_CLAIM_KEY, type MaintenanceClaim } from '../meta/write-fence.js';
-import { RESTORE_JOB_MOVED, RESTORE_RUNNING_SQL, restoreJobAt } from '../recovery/restore-jobs.js';
 
 const phase = membershipUpgradePhase.key;
 const CLAIM_LOST = refusalCode(membershipUpgradeRefusal.key.membership_claim_lost);
@@ -36,17 +35,9 @@ export function claimGuard(claim: MaintenanceClaim, options: { releases?: boolea
 
 export const claimLost = (error: unknown): boolean => refused(error, CLAIM_LOST);
 
-/** A restore's own row, at the revision its pass last left it. */
-export function restoreGuard(job: () => { id: string; revision: number }, at: number): PlacementGuard {
-  return { holder: ['restore', job().id], at, lost: RESTORE_JOB_MOVED, held: () => { const { id, revision } = job(); return restoreJobAt.bind(id, revision); } };
-}
-
-/**
- * A placement is under way: an update's until it completes, a restore's while a restore runs. A restore that ended part
- * way leaves its record behind, and that record holds nothing up.
- */
+/** An update's placement is under way. The record an import left part way names its artifact, and holds nothing up. */
 const PLACING = `EXISTS (SELECT 1 FROM project_membership_upgrade u WHERE u.id=1 AND u.phase='${phase.running}'
-  AND (u.restore_digest IS NULL OR ${RESTORE_RUNNING_SQL}))`;
+  AND u.restore_digest IS NULL)`;
 const placing = read<[], { placing: number }>({ name: 'placement.placing', sql: `SELECT ${PLACING} AS placing` });
 export const isPlacing = async (db: RelationalStore): Promise<boolean> => (await first(db, placing.bind()))?.placing === 1;
 
@@ -58,7 +49,7 @@ export const nobodyBeingPlaced = assertion<[]>({ name: 'placement.settled', refu
 export const UNPLACED_SQL = `SELECT EXISTS (SELECT 1 FROM project_membership_upgrade WHERE id=1
     AND (phase='${phase.pending}' OR (phase='${phase.running}' AND restore_digest IS NULL))) AS unplaced`;
 const unplaced = read<[], { unplaced: number }>({ name: 'placement.unplaced', sql: UNPLACED_SQL });
-/** Whether an update still has to place this store's people. A restore places its own while the server serves. */
+/** Whether an update still has to place this store's people. */
 export const needsPlacement = async (db: RelationalStore): Promise<boolean> => (await first(db, unplaced.bind()))?.unplaced === 1;
 
 const takeClaim = write<[claim: string]>({ name: 'placement.takeClaim',

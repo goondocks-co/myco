@@ -135,7 +135,7 @@ Open **Myco’s work › Runners** to see the machines explicitly registered to 
 
 **Download diagnostics** at the foot of Health writes one file describing the server, with no keys and no captured content, to attach to an issue.
 
-Backups (make, download, pin and restore them, and automatic backups) are in **Settings › Advanced › Backups**. Each hosted backup pauses database requests during its database export; the dashboard and tools cannot read or save data, and member capture waits for later delivery. Larger databases take longer. Housekeeping, search upkeep and the store checks, each with a way to run it now, are in **Settings › Advanced › Upkeep**. Figures such as how often agents call Myco per prompt, each with the sample behind it, are on **Is Myco helping?**, linked from Knowledge for administrators.
+Automatic backups are in **Settings › Advanced › Backups**; to back up a server yourself, run `myco server backup`. Each hosted backup pauses database requests during its database export; the dashboard and tools cannot read or save data, and member capture waits for later delivery. Larger databases take longer. Housekeeping, search upkeep and the store checks, each with a way to run it now, are in **Settings › Advanced › Upkeep**. Figures such as how often agents call Myco per prompt, each with the sample behind it, are on **Is Myco helping?**, linked from Knowledge for administrators.
 
 On a hosted Deployment, deleting a session removes it from Myco now, while its stored data is kept for at least 30 days before removal. The confirmation says so before deletion. Native session deletion keeps its existing storage lifetime. On either, backups and recovery copies made before keep the text until they age out.
 

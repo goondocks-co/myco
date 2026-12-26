@@ -16,13 +16,14 @@ import {
 import { admitBlobUpload } from '@myco-server-worker/db/storage/blob-admission.js';
 import { freeOrphanedBlobs } from '@myco-server-worker/ingest/retention.js';
 import { releaseHolders } from '@myco-server-worker/ingest/document-batch.js';
-import { catchUpProjections, catchUpPhase, resetProjectionCatchup, projectionReadiness } from '@myco-server-worker/db/projections/catchup.js';
+import { catchUpProjections, catchUpPhase, projectionReadiness } from '@myco-server-worker/db/projections/catchup.js';
 import { readDeploymentStorageUsage, STORAGE_USAGE_PAGE, STORAGE_USAGE_PHASE } from '@myco-server-worker/db/storage/usage.js';
 import { sqliteRelationalStore } from '@myco-server-worker/platform/bun/sqlite.js';
 import { latestOutcome, runMaintenance } from '@myco-server-worker/core/store-maintenance.js';
 import { sqliteEnv } from './helpers/fixtures.js';
 import { BLOB_RESERVATION_TTL_MS } from '@myco-server-worker/constants.js';
 import { schemaD1Root, schemaSqlite } from './helpers/schema-template.js';
+import { resetProjectionCatchup } from './helpers/projection-rebuild.js';
 
 const GENERATION = (n: number) => `00000000-0000-4000-8000-${n.toString(16).padStart(12, '0')}`;
 const NOW = 2_000_000_000_000;

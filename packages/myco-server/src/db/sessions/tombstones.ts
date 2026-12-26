@@ -43,12 +43,3 @@ export const sessionFactsCleared = (projectId: string, sessionId: string): Bound
   clearOwnFacts.bind(projectId, sessionId),
   clearDeletedParents.bind(projectId, JSON.stringify([sessionId])),
 ];
-
-/**
- * The one clear of deleted sessions' own parents, for every session among `sessionIds` that carries a tombstone. Each
- * writer of deleted-session state (deletion, and restore of `sessions` or `session_tombstones` rows) runs it in the batch
- * that writes that state, so a deleted session never stays in the parent indexes.
- */
-export function clearDeletedParentsStatement(projectId: string, sessionIds: readonly string[]): Bound<never, 'write'> {
-  return clearDeletedParents.bind(projectId, JSON.stringify(sessionIds));
-}
