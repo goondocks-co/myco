@@ -5,10 +5,13 @@ import { RUN_OVERRUN_MARGIN_MS } from '../../core/run-deadline.js';
 import { jsonKeys } from '../ddl.js';
 import { commitNamed, first, read, readSet, rows, write } from '../index.js';
 import type { CatchupFamily } from '../projections/family.js';
-import { notTombstonedSql, titleRunInFlightSql } from '../session-read-model.js';
+import { notTombstonedSql, titleRunInFlightSql, titleRunSql } from '../session-read-model.js';
 import { capturePendingSql, captureStoppedSql, captureUnsupportedSql } from './capture-progress.js';
 import { sessionMaterialReadySql } from './material.js';
 import { projectAcceptsWorkSql } from '../settings/admission.js';
+import { LIVE_RUN_STATUSES } from '../run-statuses.js';
+import { TITLING_TASK } from '../../core/task-catalogue.js';
+import { runStatus } from '@goondocks/myco-shared/vocabulary';
 
 /** How long a titling run may take. The task definition says the same (`title-summary.yaml`); this is the bound the claim's in-flight window is computed from. */
 export const TITLING_RUN_TIMEOUT_SECONDS = 300;
@@ -209,13 +212,14 @@ export async function freshTitleOwed(db: RelationalStore, freshAfter: number, im
 }
 
 /** Why an ended session carries no title yet, in the order a reader can act on it. */
-export type UntitledReason = 'capture_pending' | 'capture_unsupported' | 'capture_stopped' | 'no_material' | 'in_progress' | 'stopped' | 'imported' | 'waiting';
+export type UntitledReason = 'capture_pending' | 'capture_unsupported' | 'capture_stopped' | 'no_material' | 'in_progress' | 'queued' | 'stopped' | 'imported' | 'waiting';
 const untitled = read<[project: string, session: string], { reason: UntitledReason | null }>({ name: 'titleWork.untitledReason', sql: `SELECT CASE WHEN s.title IS NOT NULL OR s.ended_at IS NULL THEN NULL
     WHEN ${captureUnsupportedSql('s')} THEN 'capture_unsupported'
     WHEN ${captureStoppedSql('s')} THEN 'capture_stopped'
     WHEN ${capturePendingSql('s')} THEN 'capture_pending'
     WHEN NOT EXISTS (SELECT 1 FROM session_documents d WHERE d.project_id=s.project_id AND d.session_id=s.session_id AND d.state='live' AND d.user_prompts>0) THEN 'no_material'
-    WHEN ${titleRunInFlightSql('s')} THEN 'in_progress'
+    WHEN ${titleRunSql('s', LIVE_RUN_STATUSES)} THEN 'in_progress'
+    WHEN ${titleRunInFlightSql('s')} THEN 'queued'
     WHEN s.titling_attempts>=${TITLING_MAX_ATTEMPTS} THEN 'stopped'
     WHEN s.titling_requested_at IS NULL AND ${IMPORTED_SESSION} THEN 'imported'
     ELSE 'waiting' END AS reason FROM sessions s WHERE s.project_id=?1 AND s.session_id=?2` });
@@ -223,4 +227,13 @@ const untitled = read<[project: string, session: string], { reason: UntitledReas
 /** Why an ended session is untitled; null for a titled or open session, or one the Project does not hold. */
 export async function untitledReason(db: RelationalStore, projectId: string, sessionId: string): Promise<UntitledReason | null> {
   return (await first(db, untitled.bind(projectId, sessionId)))?.reason ?? null;
+}
+
+const titleHolder = read<[project: string, session: string], { heldBy: string | null }>({ name: 'titleWork.queuedHolder', sql: `SELECT r.held_by AS heldBy FROM agent_runs r
+    WHERE r.project_id=?1 AND r.task='${TITLING_TASK}' AND r.status='${runStatus.key.queued}'
+      AND json_extract(CASE WHEN json_valid(r.run_context) THEN r.run_context END,'$.session_id')=?2 ORDER BY r.queued_at DESC LIMIT 1` });
+
+/** What holds the session's queued title run, by its stored holder; null where none is stored. */
+export async function queuedTitleHolder(db: RelationalStore, projectId: string, sessionId: string): Promise<string | null> {
+  return (await first(db, titleHolder.bind(projectId, sessionId)))?.heldBy ?? null;
 }

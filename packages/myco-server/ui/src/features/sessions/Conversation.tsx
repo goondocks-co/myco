@@ -32,6 +32,8 @@ export interface ConversationProps {
   sessionId: string;
   agent?: string | null;
   learningAgedOut?: boolean;
+  /** What the turns with no summary wait for, where something holds them. */
+  summariesWait?: string | null;
   contexts?: Record<string, { subagents: number }>;
   /** How many prompts the session holds, of every origin. */
   turnsTotal: number;
@@ -48,7 +50,7 @@ export interface ConversationProps {
  * turn's body is read. `?turn=` names the open turn, and a link to one opens the
  * outline around it.
  */
-export function Conversation({ projectId, sessionId, agent = null, contexts, learningAgedOut = false, turnsTotal, typedTotal, author, now }: ConversationProps) {
+export function Conversation({ projectId, sessionId, agent = null, contexts, learningAgedOut = false, summariesWait = null, turnsTotal, typedTotal, author, now }: ConversationProps) {
   const [params, setParams] = useSearchParams();
   const compact = useMediaQuery(COMPACT_QUERY);
   const wanted = params.get('turn');
@@ -191,7 +193,7 @@ export function Conversation({ projectId, sessionId, agent = null, contexts, lea
       {showReader && (
         <div ref={readerRef} tabIndex={-1} className="min-w-0 scroll-mt-s3 outline-none">
           {openTurn !== undefined ? (
-            <TurnReader learningAgedOut={learningAgedOut}
+            <TurnReader learningAgedOut={learningAgedOut} summariesWait={summariesWait}
               key={openTurn.promptId}
               projectId={projectId}
               sessionId={sessionId}

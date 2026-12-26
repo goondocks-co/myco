@@ -4,7 +4,7 @@ import { emit } from '../../telemetry.js';
 import { CANCELLABLE_RUN_STATUSES, LIVE_RUN_STATUSES } from '../run-statuses.js';
 import type { LoginVersion } from '../agents/health.js';
 import { runStatus } from '@goondocks/myco-shared/vocabulary';
-import type { RunControlRefusalCode } from '@goondocks/myco-shared/run-control';
+import { RUN_CANCELLED, type RunControlRefusalCode } from '@goondocks/myco-shared/run-control';
 import { requestedProfile, type ExecutionProfile } from '@goondocks/myco-shared/execution-profile';
 import type { RelationalStore } from '../../core/adapters.js';
 import type { MaterialRead } from '../../core/material-pages.js';
@@ -175,8 +175,6 @@ export async function failStaleRun(db: RelationalStore, scope: ProjectKey, runId
   return result.results.length === 1;
 }
 
-/** The code and message on a run stopped by a signed-in member. */
-export const RUN_CANCELLED = 'run_cancelled';
 
 type Cancellation = [project: string, run: string, member: string, admin: number, now: number];
 const cancellable = `project_id = ?1 AND id = ?2 AND ${CANCELLABLE_RUN_STATUSES}

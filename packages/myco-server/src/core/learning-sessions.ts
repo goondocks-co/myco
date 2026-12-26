@@ -1,3 +1,4 @@
+import type { WorkHold } from '../read/work-holds.js';
 import { servedRecords } from '../db/runs/served.js';
 import { learningCompleted } from '../db/runs/attributed-writes.js';
 import type { Bound } from '../db/index.js';
@@ -190,7 +191,7 @@ const quietWords = (minutes: number): string => {
  * next session's time are instants the reader's own screen words. Sessions closed unlearned (`agedOutSessions`) are history, not waiting work:
  * Health says them once, as a number it formats.
  */
-export function learningStatusLine(status: LearningStatus, budget: { dailyUsd: number; automaticUsd: number | null; manualUsd: number | null } | null, waitingForSignIn = false, heldByBudget = false): string {
+export function learningStatusLine(status: LearningStatus, budget: { dailyUsd: number; automaticUsd: number | null; manualUsd: number | null } | null, hold: WorkHold | null = null): string {
   const n = (count: number, singular: string, plural = `${singular}s`) => `${status.state === 'building' ? `at least ${count}` : count} ${count === 1 && status.state !== 'building' ? singular : plural}`;
   const spent = budget?.automaticUsd == null ? null : budget.automaticUsd + (budget.manualUsd ?? 0);
   const ready = status.dueSessions > 0 || status.turnsAwaitingCards > 0 || status.state === 'building';
@@ -200,12 +201,11 @@ export function learningStatusLine(status: LearningStatus, budget: { dailyUsd: n
     ...(status.turnsAwaitingCards > 0 || status.state === 'building' ? [`${n(status.turnsAwaitingCards, 'turn')} waiting to be summarized, a whole session together, once it ends or has been quiet for ${quietWords(status.quietMinutes)}`] : []),
     ...(status.partialTurns > 0 ? [`${n(status.partialTurns, 'turn')} summarized from only part of the turn`] : []),
     ...(status.awaitingPublication > 0 ? [`${n(status.awaitingPublication, 'session')} waiting to become readable`] : []),
-    ...(ready && waitingForSignIn ? ['waiting for a runner that can sign in'] : []),
-    ...(ready && (heldByBudget || (spent !== null && budget !== null && spent >= budget.dailyUsd))
+    ...(ready && (hold?.by === 'budget' || (spent !== null && budget !== null && spent >= budget.dailyUsd))
       ? ['learning resumes when the rolling 24 hour budget has room as earlier spending leaves the window'] : []),
     ...(budget === null || spent === null ? [] : [`spent $${spent.toFixed(2)} of $${budget.dailyUsd.toFixed(2)} in the last 24 hours`]),
   ];
-  return `${parts.join('; ')}.`;
+  return `${parts.join('; ')}.${ready && hold !== null && hold.by !== 'budget' ? ` ${hold.words}` : ''}`;
 }
 
 

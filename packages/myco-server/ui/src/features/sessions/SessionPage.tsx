@@ -13,7 +13,7 @@ import { SEARCH_MIN_CHARS, useSearchPages } from '../../hooks/use-search';
 import { useMe } from '../../hooks/use-me';
 import { useMediaQuery } from '../../hooks/use-media-query';
 import { useIsAdmin } from '../../hooks/use-me';
-import { UNTITLED_REASON_TEXT, useSession, useSessionChildren, type SessionPlanRow, type SessionResponse, type SessionRow, type TurnFilter } from '../../hooks/use-sessions';
+import { untitledWords, useSession, useSessionChildren, type SessionPlanRow, type SessionResponse, type SessionRow, type TurnFilter } from '../../hooks/use-sessions';
 import { useNow } from '../../hooks/use-today';
 import { ApiError } from '../../lib/api';
 import { sessionHeading, UNTITLED_SESSION_LABEL } from '../../lib/session-text';
@@ -136,7 +136,7 @@ function Reading({ answer, projectId, projectName, now, actions }: { answer: Ses
   const setAside = setAsideSentence(answer.setAside);
   useFollowLive(projectId, session);
   const content: Record<Tab, ReactNode> = {
-    conversation: <Conversation learningAgedOut={answer.learningAgedOutAt != null} projectId={projectId} sessionId={session.sessionId} agent={session.agent} contexts={answer.turnContexts} turnsTotal={answer.turns} typedTotal={answer.personTurns} author={author} now={now} />,
+    conversation: <Conversation learningAgedOut={answer.learningAgedOutAt != null} summariesWait={answer.summariesWait ?? null} projectId={projectId} sessionId={session.sessionId} agent={session.agent} contexts={answer.turnContexts} turnsTotal={answer.turns} typedTotal={answer.personTurns} author={author} now={now} />,
     activity: <SessionActivity projectId={projectId} sessionId={session.sessionId} now={now} />,
     outcomes: <SessionOutcomes projectId={projectId} sessionId={session.sessionId} now={now} />,
     spores: <SessionSpores projectId={projectId} sessionId={session.sessionId} now={now} />,
@@ -180,7 +180,7 @@ function Reading({ answer, projectId, projectName, now, actions }: { answer: Ses
             </p>
             {/* Said once: not again under an untitled heading that already reads "Launched by …". */}
             {session.startedBy !== null && (session.title ?? '').trim() !== '' && <StartedByLine projectId={projectId} sessionId={session.sessionId} />}
-            <Summary session={session} untitled={answer.untitled ?? null} live={live} />
+            <Summary session={session} untitled={untitledWords(answer)} live={live} />
             {setAside !== null && <p className="t-small text-muted">{setAside}</p>}
             <div className="flex flex-wrap gap-s2" data-session-counts="">
               <CountButton value={answer.turns} onClick={() => openFilter('all')}>{answer.turns === 1 ? 'turn' : 'turns'}</CountButton>
@@ -220,10 +220,10 @@ function Sep() {
 
 
 /** The summary as the page's lead, or why there is none yet. */
-function Summary({ session, untitled, live }: { session: SessionRow; untitled: SessionResponse['untitled'] | null; live: boolean }) {
+function Summary({ session, untitled, live }: { session: SessionRow; untitled: string | null; live: boolean }) {
   const summary = session.summary?.trim() ?? '';
   if (summary !== '') return <p className="whitespace-pre-line t-body text-ink-2" data-summary="">{summary}</p>;
-  if (untitled != null) return <p className="t-small text-muted" data-summary-missing="">{UNTITLED_REASON_TEXT[untitled]}.</p>;
+  if (untitled !== null) return <p className="t-small text-muted" data-summary-missing="">{untitled}</p>;
   return (
     <p className="t-small text-muted" data-summary-missing="">
       {live || session.endedAt === null ? 'Myco writes a summary once the session ends.' : 'No summary yet.'}

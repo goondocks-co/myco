@@ -731,11 +731,12 @@ export function observeHeldCapture(mycoHome: string, serverUrl?: string): { held
   let places: ReturnType<typeof pendingLocations> = [];
   try { places = pendingLocations(mycoHome, false, undefined, unread); } catch (error) { unread(pendingRoot(mycoHome), error); }
   for (const { rootKey, serverUrl: owner, dir } of places) {
-    if (owner === undefined || (only !== undefined && owner !== only)) continue;
+    if (owner !== undefined && only !== undefined && owner !== only) continue;
     try {
       assertMemberPathContained(dir, mycoHome);
+      // Capture held with nothing beside it saying what it is for is refused here, and told as unreadable.
       const meta = pendingMetaWithCapture(dir, mycoHome);
-      if (meta === null) continue;
+      if (meta === null || owner === undefined) continue;
       const sessions = heldSessions(dir, mycoHome);
       if (sessions.length === 0) continue;
       const key = `${owner}\0${canonicalRootIdentity(meta.root)}`, end = discardAfter(meta);

@@ -62,7 +62,7 @@ import { EMBEDDING_REPORT_ACTION, EMBEDDING_TASK } from './embedding/task.js';
 import { titlingParamsOf } from './titling-params.js';
 import { parseRunAudit } from './run-audit.js';
 import { runHasAttempt } from '../db/runs/steps.js';
-import { RUN_CLOSE_AUDIT_ERROR } from './reader-codes.js';
+import { RUN_CLOSE_ARTIFACT_ERROR, RUN_CLOSE_AUDIT_ERROR, RUN_CLOSE_ERROR } from './reader-codes.js';
 
 /** The report a run records to say it found nothing to write. */
 export const RUN_SKIP_ACTION = 'skip';
@@ -177,11 +177,6 @@ export const RUN_CLOSE_RULES: Readonly<Record<string, RunCloseRule>> = {
 function closeRuleFor(task: string | null): RunCloseRule | undefined {
   return task === null ? undefined : RUN_CLOSE_RULES[task];
 }
-
-/** How a run that closed without the report its task owes is recorded. */
-export const RUN_CLOSE_ERROR = 'the run ended without its report';
-/** How a run that reported but left no row is recorded. */
-export const RUN_CLOSE_ARTIFACT_ERROR = 'the run ended without its artifact';
 
 /**
  * The report actions a task's run may close with, or null for a task held to

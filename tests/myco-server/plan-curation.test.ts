@@ -10,7 +10,7 @@ import { reportSessionArtifact } from '@myco-server-worker/core/session-artifact
 import { PLAN_CURATION_TASK } from '@myco-server-worker/core/task-catalogue.js';
 import { PLAN_CURATION_STALE_MS } from '@myco-server-worker/core/plan-curation.js';
 import { tombstoneSession } from '@myco-server-worker/core/tombstones.js';
-import { RUN_CLOSE_ARTIFACT_ERROR } from '@myco-server-worker/core/run-postconditions.js';
+import { RUN_CLOSE_ARTIFACT_ERROR } from '@myco-server-worker/core/reader-codes.js';
 import { getRun } from '@myco-server-worker/db/runs/lifecycle.js';
 import { PROJECT_HEADER } from '@myco-server-worker/constants.js';
 import { memberPost, sqliteEnv } from './helpers/fixtures.js';

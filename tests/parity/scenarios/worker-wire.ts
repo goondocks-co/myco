@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runWorker, type WorkerOutcome } from '@myco/runner/loop.js';
 import { stubProfileHarness, PROFILE_STUB_DETECTED, PROFILE_STUB_HARNESS } from '../../helpers/stub-profile-harness.ts';
-import { RUN_CLOSE_ERROR } from '@myco-server-worker/core/run-postconditions.js';
+import { RUN_CLOSE_ERROR } from '@myco-server-worker/core/reader-codes.js';
 import { type ParityScenario, type ParityTarget, waitFor } from '../harness.ts';
 import { registerRunner } from '../clients/identity.ts';
 import { owner } from '../clients/requests.ts';

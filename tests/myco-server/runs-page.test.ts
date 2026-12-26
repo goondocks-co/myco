@@ -120,7 +120,11 @@ describe('the Runs page', () => {
     expect(after.totals).toEqual({ ...counted, unchanged: counted.unchanged + 1, waitedMs: counted.waitedMs + 60_000 });
 
     f.run('nobody', NOW - 4 * HOUR, 'failed', null, { code: 'run_cancelled' });
-    expect((await f.get('/api/runs/finished?noRunner=1')).rows.map((row: Answer) => [row.runId, row.runner])).toEqual([['nobody', null]]);
+    expect((await f.get('/api/runs/finished?noRunner=1')).rows.map((row: Answer) => [row.runId, row.runner, row.result])).toEqual([['nobody', null, 'cancelled']]);
+    // A run a member cancelled is counted and found as cancelled, and is no failure.
+    const listed = async (outcome: string) => (await f.get(`/api/runs/finished?outcome=${outcome}`)).rows.map((row: Answer) => row.runId);
+    expect([await listed('cancelled'), await listed('failed')]).toEqual([['nobody'], ['before_2']]);
+    expect((await f.get('/api/runs/hours')).totals).toMatchObject({ cancelled: 1, failed: counted.failed });
 
     f.run('ancient', NOW - RUN_HOUR_RETENTION_MS - 2 * HOUR, 'completed', 'rn_mini');
     f.run('edge', NOW - RUN_HOUR_RETENTION_MS + HOUR / 4, 'completed', 'rn_mini');

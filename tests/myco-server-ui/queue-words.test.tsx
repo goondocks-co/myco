@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { queuedWords } from '../../packages/myco-server/ui/src/features/work/words';
+import { queuedWords, startedByChip, startedByWords } from '../../packages/myco-server/ui/src/features/work/words';
 import {
   HELD_BY_WORDS,
   CAPABILITY_HOLDS,
@@ -9,7 +9,7 @@ import {
   noModelForTier,
   profileUnsupported,
 } from '@goondocks/myco-shared/run-holds';
-import { STOPPED_FOR_UPDATE_WORDS } from '@goondocks/myco-shared/run-control';
+import { QUEUED_AGAIN_WORDS } from '@goondocks/myco-shared/run-control';
 import { HARNESS_NAMES, PROFILE_HARNESSES, REASONING_TIERS } from '@goondocks/myco-shared/execution-profile';
 import { MECHANISM_WORDS } from '../helpers/reader-vocabulary';
 
@@ -33,13 +33,24 @@ describe('a queued run in the reader\'s words', () => {
     expect(queuedWords({ waitReason: 'fleet', taskQueued: 2, waitingSince: NOW - 5 * 60_000 }, NOW)).toMatch(/^2 of this task waiting\. Waiting for a free machine: every machine that runs tasks is busy\. Waiting since (yesterday )?\d{2}:\d{2}\.$/);
   });
 
+  it('says what keeps the machines from it where nothing else holds it, and keeps another hold’s own sentence', () => {
+    const fleetWait = { reason: 'server_behind', observedAt: NOW } as const;
+    expect(queuedWords({ ...quiet, waitReason: 'worker', taskQueued: 1, fleetWait }, NOW)).toBe('Next in this task’s queue. The runner that could take this work is newer than this server. Run myco server update on the machine that manages the server.');
+    expect(queuedWords({ ...quiet, waitReason: 'budget', taskQueued: 1, fleetWait }, NOW)).toBe(`Next in this task’s queue. ${HELD_BY_WORDS.budget}`);
+  });
+
+  it('says a run Myco started by itself was started by Myco, never by a member', () => {
+    const unnamed = () => null;
+    expect([startedByWords('deployment', unnamed), startedByChip('deployment', unnamed), startedByWords('mem_gone', unnamed)]).toEqual(['By Myco', null, 'By a member']);
+  });
+
   it('says first that a server update stopped it', () => {
-    expect(queuedWords({ ...quiet, waitReason: 'worker', taskQueued: 1, stoppedNote: STOPPED_FOR_UPDATE_WORDS.server }, NOW)).toStartWith('Stopped for a server update. The work starts again by itself. Next in');
+    expect(queuedWords({ ...quiet, waitReason: 'worker', taskQueued: 1, stoppedNote: QUEUED_AGAIN_WORDS.server }, NOW)).toStartWith('Stopped for a server update. The work starts again by itself. Next in');
   });
 
   it('invents no count or age it wasn\'t given', () => {
     expect(queuedWords({ ...quiet, waitReason: 'queue_building', taskQueued: null }, NOW)).toBe('Waiting for the work queue to be ready.');
-    expect(queuedWords({ ...quiet, waitReason: null, taskQueued: null }, NOW)).toBe('A limit on runs is holding it.');
+    expect(queuedWords({ ...quiet, waitReason: null, taskQueued: null }, NOW)).toBe('Waiting for a machine to pick it up.');
   });
 
   it('words every holder the server can name, in the server\'s own words', () => {

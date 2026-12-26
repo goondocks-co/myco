@@ -13,7 +13,7 @@
 import { QUEUE_REASON_WORDS } from '@goondocks/myco-shared/runner-fleet';
 import { agoWords } from '@goondocks/myco-shared/time-words';
 import { CARD_TASK } from '@goondocks/myco-shared/turn-card';
-import { STORAGE_ADDRESS } from '../../../routes/nav';
+import { runPath, STORAGE_ADDRESS } from '../../../routes/nav';
 import { storageSentence, unknownWords } from '../settings/storage-words';
 import { budgetCountWords } from '../agents/WhenItWorks';
 import type { StatusResponse } from '../../../lib/api';
@@ -21,7 +21,7 @@ import type { AgentsList } from '@goondocks/myco-shared/agents-list';
 import type { JobArea } from '@goondocks/myco-shared/vocabulary';
 import type { WorkNowAnswer } from '../../now/wire';
 import type { AttentionAnswer, AttentionItem, AttentionKind } from '../../today/wire';
-import { attentionWords, MYCO_MEMBER_ID, setAsideMalformedWords, setAsideSessionPath } from '../../today/words';
+import { attentionWords, count, failingWhy, listed, MYCO_MEMBER_ID, setAsideMalformedWords, setAsideSessionPath } from '../../today/words';
 import { cleanSessionText, UNTITLED_SESSION_LABEL } from '../../../lib/session-text';
 import { SERVER_READS, serverItemWords, type ServerItem, type ServerReadName } from '../../today/server-items';
 import { kindOf } from '../../work/words';
@@ -45,6 +45,8 @@ export interface WellLine {
   rows?: ReadonlyArray<{ label: string; ready: boolean }>;
   /** For Somewhere to run: how many runners can do Myco's work now, of how many. */
   runners?: { working: number; total: number };
+  /** For Learning from them: why nothing is being learned by itself now, where that is so. */
+  resting?: 'held' | 'asked';
   /** Pages a fact on the line names, each a link beneath its words. */
   links?: ReadonlyArray<{ label: string; to: string }>;
 }
@@ -127,7 +129,8 @@ function attentionFacts(key: LineKey, { attention, server, now, projectName }: H
   const items = attention.data.items.filter((item) => lineOfItem(item) === key && !(backupFailed && item.kind === 'backup_overdue'));
   const unread = attention.data.unavailable.filter((kind) => KIND_LINE[kind] === key);
   return [
-    ...items.map((item: AttentionItem) => {
+    ...failingTaskFacts(items.filter((item) => item.kind === 'outcome_failed'), projectName),
+    ...items.filter((item) => item.kind !== 'outcome_failed').map((item: AttentionItem) => {
       const words = attentionWords(item, now, projectName);
       if (item.kind === 'unreadable_secrets') return fact('no', words.title, words.detail);
       if (item.kind === 'no_worker') return fact('no', 'Nothing running work', `${words.title}.`);
@@ -141,6 +144,23 @@ function attentionFacts(key: LineKey, { attention, server, now, projectName }: H
     ...(unread.length === 0 ? [] : [fact('unknown', 'Couldn’t check', 'Not every check on it could be read.')]),
     ...readFacts(attention, 'what needs you'),
   ];
+}
+
+/** How many projects a failing task's line names before it counts the rest. */
+const PROJECTS_NAMED = 3;
+
+/** One fact for each task that fails: how often, in which projects, why its latest run failed, and that run. */
+function failingTaskFacts(items: ReadonlyArray<Extract<AttentionItem, { kind: 'outcome_failed' }>>, projectName: HealthFacts['projectName']): Fact[] {
+  return [...new Set(items.map((item) => item.task))].map((task) => {
+    const failing = items.filter((item) => item.task === task);
+    const latest = failing.reduce((a, b) => (b.latestAt > a.latestAt ? b : a));
+    const failures = failing.reduce((sum, item) => sum + item.failures, 0);
+    const named = [...new Set(failing.map((item) => projectName(item.projectId) ?? 'a project you can’t see'))];
+    const where = named.length <= PROJECTS_NAMED ? named : [...named.slice(0, PROJECTS_NAMED - 1), `${named.length - PROJECTS_NAMED + 1} other projects`];
+    const { doing, run } = taskWords(task);
+    const words = `${count(failures, ...run)} failed in ${listed(where)}, and none has worked there since. The latest: ${failingWhy(latest)}`;
+    return { ...fact('attention', NEEDS_A_LOOK, words), links: [{ label: `Latest failed run of ${doing}`, to: runPath(latest.projectId, latest.runId) }] };
+  });
 }
 
 /** The sessions a set-aside item names, newest first, each by its title and opened at its transcript's facts. */
@@ -221,6 +241,7 @@ function learningNowFact(status: StatusResponse, { now, work }: HealthFacts): Fa
   if (stuck.length > 0) return fact('attention', 'Stuck', `${said} ${stuck.map((need) => `${need.what}.`).join(' ')}`);
   const running = work.data.running.filter((run) => processesSessions(run.task));
   if (running.length > 0) return fact('yes', 'Catching up', `${said} Running now: ${[...new Set(running.map((run) => taskWords(run.task).doing))].join(', ')}.`);
+  if (learning.held === true) return fact('yes', 'Waiting', said);
   const next = work.data.waiting.find((item) => item.key === 'learning')?.nextAt ?? null;
   return fact('yes', 'Catching up', `${said} ${next === null ? 'It starts on its schedule.' : next <= now ? 'The next session is due now.' : `The next session is due ${whenLabel(next, now)}.`}`);
 }
@@ -310,6 +331,12 @@ function storageFacts({ attention }: HealthFacts): Fact[] {
   }];
 }
 
+/** Why learning does nothing by itself now: it waits to be asked, or something holds what waits. */
+function restingOf({ learning }: StatusResponse, work: HealthFacts['work']): Pick<WellLine, 'resting'> {
+  if (learning?.automatic === false) return { resting: 'asked' };
+  return learning?.held === true && !work.data?.running.some((run) => processesSessions(run.task)) ? { resting: 'held' } : {};
+}
+
 /** The five lines, in the order the page says them. */
 export function wellLines(facts: HealthFacts): WellLine[] {
   const status = facts.status.data;
@@ -319,7 +346,7 @@ export function wellLines(facts: HealthFacts): WellLine[] {
   const database = databaseFacts(status);
   return [
     lineOf('sessions', [sessionsFact(status, facts), ...attentionFacts('sessions', facts), ...stale]),
-    lineOf('learning', [learningFact(status, facts), ...(facts.work.data !== undefined && facts.work.failed ? readFacts(facts.work, 'what Myco is doing') : []), ...attentionFacts('learning', facts), ...stale]),
+    lineOf('learning', [learningFact(status, facts), ...(facts.work.data !== undefined && facts.work.failed ? readFacts(facts.work, 'what Myco is doing') : []), ...attentionFacts('learning', facts), ...stale], restingOf(status, facts.work)),
     lineOf('runners', [...runners.facts, ...attentionFacts('runners', facts), ...stale], runners.counts === undefined ? {} : { runners: runners.counts }),
     lineOf('budget', [...budgetFacts(status), ...stale]),
     lineOf('database', [...database.facts, ...storageFacts(facts), ...attentionFacts('database', facts), ...serverFacts(facts), ...stale], database.rows === undefined ? {} : { rows: database.rows }),
@@ -341,8 +368,12 @@ export function verdictOf(lines: readonly WellLine[]): { verdict: Verdict; sente
   }
   if (no.length === 0 && unsure.length === 0) {
     const runners = lines.find((entry) => entry.key === 'runners')?.runners;
-    const working = runners === undefined ? 'no machine is set to run Myco’s work' : `${runners.working} of ${runners.total} ${runners.total === 1 ? 'runner' : 'runners'} can work`;
-    return { verdict: 'Yes', sentence: `Sessions are arriving, Myco is learning from them, and ${working}.` };
+    if (runners === undefined) return { verdict: 'Yes', sentence: 'Sessions are arriving. Myco isn’t learning from them, because no machine is set to run its work.' };
+    const working = `${runners.working} of ${runners.total} ${runners.total === 1 ? 'runner' : 'runners'} can work`;
+    const resting = lines.find((entry) => entry.key === 'learning')?.resting;
+    if (resting === undefined) return { verdict: 'Yes', sentence: `Sessions are arriving, Myco is learning from them, and ${working}.` };
+    return { verdict: 'Yes', sentence: `Sessions are arriving, and ${working}. ${resting === 'asked'
+      ? 'Myco learns from them only when someone asks, because it isn’t set to learn by itself.' : 'Learning from them is waiting; its line below says for what.'}` };
   }
   const named = (entries: readonly WellLine[]) => entries.map((entry) => (entry.answer === NEEDS_A_LOOK ? entry.label.toLowerCase() : `${entry.label.toLowerCase()} (${entry.answer.toLowerCase()})`)).join(', ');
   const sentence = [no.length > 0 ? `Not working: ${named(no)}.` : null, unsure.length > 0 ? `Needs a look: ${named(unsure)}.` : null].filter(Boolean).join(' ');

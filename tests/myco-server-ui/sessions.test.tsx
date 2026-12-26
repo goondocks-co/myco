@@ -779,6 +779,15 @@ describe('the session reading page', () => {
     server(base({ '/api/projects/x/sessions/s1': () => detail({ endedAt: NOW - HOUR }, { untitled: 'capture_unsupported' }) }));
     mount('/p/x/sessions/s1?about=1');
     expect(await screen.findByText(/^Untitled: Myco does not read this agent’s transcripts/)).toBeTruthy();
+    cleanup();
+    const hold = 'Waiting until the daily budget has room for this run.';
+    for (const [untitled, said] of [['queued', `Untitled: its title is in the queue. ${hold}`], ['waiting', `Untitled for now. ${hold}`]]) {
+      server(routes({ '/api/projects/x/sessions/s1': () => detail({ endedAt: NOW - HOUR }, { untitled, titleWait: hold, summariesWait: hold }) }));
+      mount('/p/x/sessions/s1');
+      expect(await screen.findByText(said!)).toBeTruthy();
+      expect(await screen.findByText(`Not summarized yet. ${hold}`)).toBeTruthy();
+      cleanup();
+    }
   });
 
   it('keeps an admin’s delete, end and new title in the ⋯ menu, each behind a confirmation, and shows a member none of them', async () => {

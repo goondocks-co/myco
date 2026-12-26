@@ -1,9 +1,10 @@
-import { isStoredKeyFailure } from '@goondocks/myco-shared/run-diagnostic';
+import { nextLearningTask, pulledWorkHold } from './work-holds.js';
 import { queuedWorkExists } from '../db/runs/queue.js';
 import { admissionReady } from '../db/runs/live.js';
 import { todayProjects, todayRunning, todayQueued, type ProjectCursor } from '../db/runs/now.js';
 import type { AdmittedProjects } from './scope.js';
-import { failureReasons, unresolvedFailures, NOW_WATCHED_TASKS } from '../db/runs/outcomes.js';
+import { failureReasons, unresolvedFailures } from '../db/runs/outcomes.js';
+import { WORK_TASKS } from '../db/runs/run-output.js';
 import { unclaimedDue } from '../db/runs/unclaimed.js';
 import { readPulledWaiting } from './pulled-waiting.js';
 import { currentPulledBudgetHold } from '../db/runs/pulled-budget-hold.js';
@@ -14,8 +15,8 @@ import { serverUpdateChanges } from '../db/server-updates/requests.js';
 import { SERVER_RELEASE } from '../core/server-release.js';
 /** Current work, waits and unresolved failures, with exact live totals and explicit page coverage. */
 import { MAP_TASK } from '@goondocks/myco-shared/canopy';
-import { heldRun, QUEUE_REASON_WORDS } from '@goondocks/myco-shared/runner-fleet';
-import { HELD_BY_WORDS, holdSentence, visibleRunHolder } from '@goondocks/myco-shared/run-holds';
+import { heldRun, QUEUE_REASON_WORDS, type QueueReason } from '@goondocks/myco-shared/runner-fleet';
+import { queuedRunSentence, visibleRunHolder } from '@goondocks/myco-shared/run-holds';
 import { stepWords } from '@goondocks/myco-shared/step-words';
 import { callWords } from '@goondocks/myco-shared/call-words';
 import type { StepKind } from '@goondocks/myco-shared/worker-steps';
@@ -90,7 +91,7 @@ interface NowWaiting {
   why: string;
   /** When it began to wait, where known. */
   since: number | null;
-  /** When it is next due, where a schedule says. */
+  /** When it is next due, where a schedule says and nothing holds it. */
   nextAt: number | null;
 }
 
@@ -181,7 +182,7 @@ async function readRunning(db: RelationalStore, admitted: AdmittedProjects) {
   return { rows, total: data.total, hasMore: data.hasMore };
 }
 
-/** Queued runs grouped by Project and task, each with its stored holder's sentence or the fleet's current wait. */
+/** Queued runs grouped by Project and task, each with why it waits: its stored holder's sentence, or what keeps the machines from it. */
 async function readQueued(env: ServerEnv, admitted: AdmittedProjects, fleet: readonly WorkerFleetRow[], now: number, includeSignIn: boolean): Promise<NowWaiting[]> {
   if (!(await admissionReady(env.db))) return (await queuedWorkExists(env.db, admitted)) ? [{ key: 'queued:building', projectId: oneProject(admitted),
     what: 'Queued work', count: null, why: QUEUE_REASON_WORDS.queue_building, since: null, nextAt: null }] : [];
@@ -196,10 +197,10 @@ async function readQueued(env: ServerEnv, admitted: AdmittedProjects, fleet: rea
     if (at !== null) group.since = group.since === null ? at : Math.min(group.since, at);
     groups.set(key, group);
   }
-  const waits = await fleetWaits(env, [...groups.values()].filter((g) => holdSentence(g.held) === null).map((g) => g.task), now, includeSignIn, fleet);
+  const waits = await fleetWaits(env, [...groups.values()].map((g) => g.task), now, includeSignIn, fleet);
   return [...groups.entries()].map(([key, group]) => ({
     key: `queued:${key}`, projectId: group.projectId, what: taskName(group.task), count: group.count,
-    why: holdSentence(group.held) ?? QUEUE_REASON_WORDS[waits.get(group.task)?.reason ?? 'unavailable'],
+    why: queuedRunSentence(group.held, waits.get(group.task)?.reason),
     since: group.since, nextAt: null,
   }));
 }
@@ -305,14 +306,11 @@ async function readHolds(env: ServerEnv, projectId: string | null, fleet: readon
   const learning = await readLearningStatus(env.db, now, projectId === null ? undefined : { projectId });
   const learningLive = [...live].some((key) => key.endsWith(`\u0000${EXTRACTION_TASK}`) || key.endsWith(`\u0000${CARD_TASK}`));
   if (!learningLive && (learning.dueSessions > 0 || learning.turnsAwaitingCards > 0)) {
-    // A session ready to learn from is due already, so it comes before the turns of one that is still active.
-    const task = learning.dueSessions > 0 ? EXTRACTION_TASK : CARD_TASK;
-    const waits = await fleetWaits(env, [task], now, true, fleet);
-    const reason = [...waits.values()][0]?.reason;
-    const line = learningStatusLine(learning, null, reason === 'not_signed_in' || reason === 'credential_unavailable' || isStoredKeyFailure(reason),
-      held.some((head) => head.task === task));
+    const task = nextLearningTask(learning);
+    const hold = await pulledWorkHold(env, task, { now, includeSignIn: true, fleet });
+    const line = learningStatusLine(learning, null, hold);
     waiting.push({ key: 'learning', projectId, what: taskName(task), count: task === CARD_TASK ? learning.turnsAwaitingCards : learning.dueSessions, why: line[0]!.toUpperCase() + line.slice(1), since: null,
-      nextAt: task === CARD_TASK ? learning.nextCardsAt : learning.asOf });
+      nextAt: hold !== null ? null : task === CARD_TASK ? learning.nextCardsAt : learning.asOf });
   }
   if (recovery !== null && (ADVANCING_STAGES as readonly string[]).includes(recovery.stage)) {
     waiting.push({ key: 'backup', projectId: null, what: 'Backup', count: null, since: recovery.startedAt, nextAt: null,
@@ -327,11 +325,16 @@ const MINUTE_MS = 60_000;
 /** A wait as a reader says it: minutes under two hours, else hours. */
 const waitedWords = (ms: number): string => ms < 120 * MINUTE_MS ? plural(Math.floor(ms / MINUTE_MS), 'minute') : plural(Math.floor(ms / (60 * MINUTE_MS)), 'hour');
 
+/** Why work no job was made for yet still waits: what keeps the machines from it, else where to look. */
+const pulledWhy = (reason: QueueReason | undefined): string => reason === undefined || ['ready', 'unavailable', 'no_runner'].includes(reason)
+  ? 'Open Runners to check that a machine is available and signed in to a coding agent.' : queuedRunSentence('worker', reason);
+
 async function readNeeds(env: ServerEnv, projects: readonly string[], failingGroups: readonly FailingGroup[], fleet: readonly WorkerFleetRow[], now: number, includeSignIn: boolean): Promise<NowNeed[]> {
   const lists = includeSignIn ? await readAgentLists(env.db, now) : null;
   const unclaimed = await unclaimedDue(env.db, projects, now - UNCLAIMED_WAIT_MS);
   const pulled = await readPulledWaiting(env, { projects, now, cutoff: now - UNCLAIMED_WAIT_MS });
-  const pairs = projects.flatMap((projectId) => NOW_WATCHED_TASKS.map((task) => ({ projectId, task })));
+  const waits = await fleetWaits(env, [...unclaimed, ...pulled].map((due) => due.task), now, includeSignIn, fleet);
+  const pairs = projects.flatMap((projectId) => WORK_TASKS.map((task) => ({ projectId, task })));
   const failing = (await unresolvedFailures(env.db, pairs)).filter(failure =>
     failure.at >= now - OUTCOME_LOOKBACK_MS &&
     !(failure.task === CURATION_TASK && failingGroups.some(group => group.projectId === failure.projectId)));
@@ -378,13 +381,13 @@ async function readNeeds(env: ServerEnv, projects: readonly string[], failingGro
     ...unclaimed.map((due): NowNeed => ({
       key: `unclaimed:${due.project_id}:${due.task}`, projectId: due.project_id,
       what: `${taskName(due.task)} has waited ${waitedWords(now - due.since)} with no machine taking it`,
-      why: `${due.runs === 1 ? 'One run is' : `${due.runs} runs are`} due. ${HELD_BY_WORDS.worker}`,
+      why: `${due.runs === 1 ? 'One run is' : `${due.runs} runs are`} due. ${queuedRunSentence('worker', waits.get(due.task)?.reason)}`,
       at: due.since, runId: due.run_id, retryAt: null,
     })),
     ...pulled.map((due): NowNeed => ({
       key: `pulled:${due.projectId}:${due.task}`, projectId: due.projectId,
       what: `${taskName(due.task)} has waited ${waitedWords(now - due.since)} with no machine taking it`,
-      why: 'Open Runners to check that a machine is available and signed in to a coding agent.',
+      why: pulledWhy(waits.get(due.task)?.reason),
       at: due.since, runId: null, retryAt: null,
     })),
   ];

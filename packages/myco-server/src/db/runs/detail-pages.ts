@@ -1,3 +1,5 @@
+import type { QueuedAgain } from '@goondocks/myco-shared/run-control';
+import { queuedAgainSql } from './queue-stay.js';
 import type { RelationalStore } from '../../core/adapters.js';
 import type { StepKind, StepOutcome } from '@goondocks/myco-shared/worker-steps';
 import { read, readSet } from '../index.js';
@@ -21,7 +23,7 @@ export type ToolCallEventRow = { id: number; tool: string | null; durationMs: nu
 export interface AttemptRecord {
   runner_payer: string | null; runner_fallback_reason: string | null; login_name: string | null; login_pays: string | null;
   attemptId: string; claimedAt: number; total: number | null; overflow: number | null; unrecognized: string | null;
-  ownerKind: 'member' | 'runner'; runnerId: string | null; runnerName: string | null; memberId: string | null; waitedFor: string | null; waitedSince: number | null;
+  ownerKind: 'member' | 'runner'; runnerId: string | null; runnerName: string | null; memberId: string | null; waitedFor: string | null; waitedSince: number | null; queuedAgain: QueuedAgain | null;
   runnerVersion: string | null; agentVersion: string | null; harness: string | null;
 }
 export interface CanopyMapRecord { revision: string; branch: string; commitId: string; generatedAt: number; sourceRunId: string; wroteMap: number }
@@ -40,7 +42,7 @@ const failedCalls = read<[project: string, run: string, limit: number], ToolCall
       WHERE project_id = ?1 AND run_id = ?2 AND ${FAILED_CALL_SQL}
       ORDER BY recorded_at DESC, id DESC LIMIT ?3` });
 
-const ATTEMPT_COLUMNS = `a.runner_payer,a.runner_fallback_reason,a.login_name,a.login_pays,a.attempt_id AS attemptId, a.claimed_at AS claimedAt, a.waited_for AS waitedFor, a.waited_since AS waitedSince, a.runner_version AS runnerVersion, a.agent_version AS agentVersion, ${attemptHarnessSql('a')} AS harness, a.steps_total AS total, a.steps_overflow AS overflow, a.unrecognized,
+const ATTEMPT_COLUMNS = `a.runner_payer,a.runner_fallback_reason,a.login_name,a.login_pays,a.attempt_id AS attemptId, a.claimed_at AS claimedAt, a.waited_for AS waitedFor, a.waited_since AS waitedSince, (SELECT ${queuedAgainSql('a.waited_since')} FROM agent_runs WHERE project_id=a.project_id AND id=a.run_id) AS queuedAgain, a.runner_version AS runnerVersion, a.agent_version AS agentVersion, ${attemptHarnessSql('a')} AS harness, a.steps_total AS total, a.steps_overflow AS overflow, a.unrecognized,
   a.owner_kind AS ownerKind, a.runner_id AS runnerId, (SELECT r.name FROM runners r WHERE r.id = a.runner_id) AS runnerName,
   CASE WHEN a.owner_kind = 'member' THEN (SELECT c.member_id FROM member_credentials c WHERE c.id = a.leased_by) END AS memberId`;
 const latestAttempts = read<[project: string, run: string, limit: number], AttemptRecord>({ name: 'runDetail.latestAttempts', sql:

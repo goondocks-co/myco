@@ -128,8 +128,8 @@ describe('Needs you', () => {
     const { items } = await read();
     // Nothing takes either again by itself: scheduling is off, and no learning session is eligible, so a person sees both.
     expect(items).toEqual([
-      { kind: 'outcome_failed', tone: 'bad', projectId: 'proj_1', outcome: 'learn', task: 'extract-curate', failures: 1, since: NOW - HOUR, latestAt: NOW - HOUR, runId: 'run_l2', retrying: false },
-      { kind: 'outcome_failed', tone: 'bad', projectId: 'proj_2', outcome: 'map', task: 'canopy-map', failures: 2, since: NOW - 3 * HOUR, latestAt: NOW - 2 * HOUR, runId: 'run_m2', retrying: false },
+      { kind: 'outcome_failed', tone: 'bad', projectId: 'proj_1', outcome: 'learn', task: 'extract-curate', failures: 1, since: NOW - HOUR, latestAt: NOW - HOUR, runId: 'run_l2', reason: 'The agent finished without saving its result.', retrying: false },
+      { kind: 'outcome_failed', tone: 'bad', projectId: 'proj_2', outcome: 'map', task: 'canopy-map', failures: 2, since: NOW - 3 * HOUR, latestAt: NOW - 2 * HOUR, runId: 'run_m2', reason: 'The agent finished without saving its result.', retrying: false },
     ]);
     sqlite.run(`UPDATE agent_runs SET subject = 'session:s1' WHERE id = 'run_l2'`);
     expect((await read()).items.find((i) => i.kind === 'outcome_failed' && i.runId === 'run_l2')).toMatchObject({ retrying: false });

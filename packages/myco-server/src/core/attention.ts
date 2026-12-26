@@ -7,7 +7,7 @@ import { scheduleLeaves, scheduledTasks } from './schedule-rules.js';
  * state or a bounded record of observed refusals:
  *
  * - the last backup is older than twice its interval, or there is none while automatic backups are configured;
- * - a learning or map outcome failed, no later run of that task completed in that Project, and the Project still has
+ * - a task's runs failed, no later run of that task completed in that Project, and the Project still has
  *   that work turned on;
  * - runs a worker claimed ended without the agent's account of its steps (`report_without_audit`), with how many
  *   runs ended in all, so the rate is read where it is said;
@@ -37,8 +37,8 @@ import { scheduleLeaves, scheduledTasks } from './schedule-rules.js';
  * the rest, and an empty list with nothing unavailable means nothing needs anyone.
  */
 import { interruptedEndings } from '../db/runs/interruptions.js';
-import { CARD_TASK } from '@goondocks/myco-shared/turn-card';
-import { CURATION_TASK } from './task-catalogue.js';
+import { failureReasons } from '../db/runs/outcomes.js';
+import { WORK_TASKS } from '../db/runs/run-output.js';
 import { repositoryFailureStreaks, type RepositoryFailureStreak } from '../db/runs/repository-failures.js';
 import { projectRepositoryNeeded, repositoriesNeeded } from '../read/repository-requirements.js';
 import type { ProjectKey } from '../read/scope.js';
@@ -61,7 +61,6 @@ import { grantsExpiringBy } from '../auth/grants.js';
 import { scheduledIntervalHours } from './recovery-schedule.js';
 import { within } from './recovery-inventory.js';
 import { RUNTIME_SERVED_TASKS } from './worker-selection.js';
-import { EXTRACTION_TASK } from './task-catalogue.js';
 import { provisionedHarnessAttention, type HarnessAttentionFact } from './harness-health.js';
 import { stuckRunBodies, type StuckRunBody } from '../db/runs/body-failures.js';
 import { failuresRetrying, repositoryFailuresRetrying } from './outcome-retry.js';
@@ -95,15 +94,12 @@ const PRODUCER_STATUS_MS = 5_000;
 /** The tasks whose runs owe an audit. */
 const AUDITED_TASKS: readonly string[] = Object.entries(RUN_CLOSE_RULES).filter(([, rule]) => rule.audited === true).map(([task]) => task);
 
-/** The outcome tasks whose failure needs someone: learning and the code map. */
-const WATCHED_OUTCOME_TASKS: readonly string[] = [EXTRACTION_TASK, CARD_TASK, CURATION_TASK, MAP_TASK];
-
 export type AttentionItem =
   | ({ kind: 'repository_preparation_failed'; tone: 'warn'; retrying: boolean } & RepositoryNotice)
   | { kind: 'repository_missing'; tone: 'warn'; projectId: string; codeMap?: boolean }
   | { kind: 'backup_overdue'; tone: 'warn'; lastBackupAt: number | null; intervalHours: number }
   | ({ kind: 'storage_filling'; tone: 'warn' | 'bad' } & StorageNotice)
-  | { kind: 'outcome_failed'; tone: 'bad'; projectId: string; outcome: OutcomeKind; task: string; failures: number; since: number; latestAt: number; runId: string; retrying: boolean; interruptionMachine?: string | null; interruptionCode?: string }
+  | { kind: 'outcome_failed'; tone: 'bad'; projectId: string; outcome: OutcomeKind; task: string; failures: number; since: number; latestAt: number; runId: string; reason: string; retrying: boolean; interruptionMachine?: string | null; interruptionCode?: string }
   | { kind: 'runs_without_audit'; tone: 'warn'; projectId: string; runs: number; closed: number; since: number; latestAt: number; runId: string }
   | { kind: 'search_index_behind'; tone: 'warn'; pendingBlobs: number; pendingSince: number | null; failedUpdates: number; failingSince: number | null; lastSuccessAt: number | null }
   | { kind: 'transcripts_stopped'; tone: 'warn'; projectId: string; transcripts: number; latestAt: number | null; reasons: Record<string, number>; latestDiagnostic?: import('../content/transcript-diagnostic.js').ParseDiagnostic }
@@ -207,17 +203,18 @@ const RULES: readonly Rule[] = [
     kind: 'outcome_failed',
     read: async (env, now, _harnessFacts, _metadata, repositoryFacts) => {
       const held = new Set((await repositoryFacts()).map(row => row.projectId));
-      const failures = (await failingOutcomes(env.db, WATCHED_OUTCOME_TASKS, now - OUTCOME_LOOKBACK_MS))
+      const failures = (await failingOutcomes(env.db, WORK_TASKS, now - OUTCOME_LOOKBACK_MS))
         .filter(f => !held.has(f.projectId) || f.task !== MAP_TASK);
       const keys = failures.map(f => ({ projectId: f.projectId, runId: f.latestRunId }));
       const interrupted = await interruptedEndings(env.db, keys);
+      const reasons = await failureReasons(env.db, keys, true);
       const retried = await failuresRetrying(env, failures.map(f => ({ projectId: f.projectId, task: f.task, runId: f.latestRunId })), now);
       return failures.map(f => {
         const ending = interrupted.find(end => end.runId === f.latestRunId && end.projectId === f.projectId);
         return {
           ...(ending === undefined ? {} : { interruptionMachine: ending.machine, interruptionCode: ending.code }),
           kind: 'outcome_failed', tone: 'bad', projectId: f.projectId, outcome: f.kind, task: f.task,
-          failures: f.failures, since: f.since, latestAt: f.latestAt, runId: f.latestRunId,
+          failures: f.failures, since: f.since, latestAt: f.latestAt, runId: f.latestRunId, reason: reasons.get(`${f.projectId}\0${f.latestRunId}`) ?? 'Myco didn’t record why.',
           retrying: retried.has(`${f.projectId}/${f.latestRunId}`),
         };
       });

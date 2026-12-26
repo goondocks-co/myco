@@ -37,7 +37,7 @@ export interface Verdict {
 }
 
 /** How a runner's run ended, as its head records it; `started` is a run with no outcome reported. */
-type RunOutcome = 'ran' | 'failed' | 'skipped' | 'started';
+type RunOutcome = 'ran' | 'failed' | 'cancelled' | 'skipped' | 'started';
 const ATTEMPT_OUTCOMES: Readonly<Record<RunStatus, RunOutcome>> = { pending: 'started', running: 'started', queued: 'started', completed: 'ran', failed: 'failed', skipped: 'skipped' };
 
 /** A runner busy with a run its reader may not see: that it works is all that may be told. */
@@ -66,6 +66,7 @@ export function lastRunWords(runner: Pick<RunnerFleetRecord, 'busy' | 'lastCompl
     case 'unknown': return `${task} · ${latest.run.status} · ${when}`;
     case 'ran': return `Last run: ${task} · ${when}`;
     case 'failed': return `Last run: ${task} · failed ${when}`;
+    case 'cancelled': return `Last run: ${task} · cancelled ${when}`;
     case 'skipped': return `Last run: ${task} · skipped ${when}`;
     case 'started': return `Last started: ${task} · ${when}, with no outcome reported`;
   }
@@ -73,6 +74,7 @@ export function lastRunWords(runner: Pick<RunnerFleetRecord, 'busy' | 'lastCompl
 
 function attemptOutcome(status: string): RunOutcome | 'unknown' {
   if (status === 'attempted') return 'started';
+  if (status === 'cancelled') return 'cancelled';
   return runStatus.has(status) ? ATTEMPT_OUTCOMES[status] : 'unknown';
 }
 

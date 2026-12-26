@@ -2,7 +2,7 @@ import { dispatchRefusal, runStatus, type RunStatus } from '@goondocks/myco-shar
 import { QUEUE_REASON_WORDS } from '@goondocks/myco-shared/runner-fleet';
 import { Fragment, useRef, useState } from 'react';
 import { Play } from 'lucide-react';
-import { holdSentence } from '@goondocks/myco-shared/run-holds';
+import { capabilityOffWords, queuedRunSentence } from '@goondocks/myco-shared/run-holds';
 import { redactSecrets } from '@goondocks/myco-shared/redact-secrets';
 import { ActionLink, ActionMenu, Button, Dialog, DialogContent, DialogFooter, ErrorState, LoadingState, Skeleton, Switch } from '../../design';
 import { useTaskDescriptions, useTaskStartPreview } from '../../hooks/use-tasks';
@@ -23,7 +23,7 @@ import { OnwardLink } from './OutcomeCard';
 import type { DispatchAnswer } from './wire';
 import { workBounds } from './window';
 import {
-  agentWords, allowanceWords, atWords, capabilityOffWords, dailyLimitWords, executionWords, isCapabilityOff, isDailyLimit, isFreshNeedsAdmin, ranOn, readinessWords, skipWords, spendWords, waitWords,
+  agentWords, allowanceWords, atWords, dailyLimitWords, executionWords, isCapabilityOff, isDailyLimit, isFreshNeedsAdmin, ranOn, readinessWords, skipWords, spendWords, waitWords,
 } from './words';
 
 const TASK_ORDER = Object.keys(TASK_WORDS);
@@ -290,7 +290,7 @@ function StartedRunLine({ started, runId, queued, className }: { started: Starte
   const startFailed = status === runStatus.key.failed && run?.errorCode === 'task_start_failed';
   const decoded = runStatus.decode(status);
   const state = startFailed ? 'start-failed' : typeof decoded === 'string' ? startedState[decoded] : 'unknown';
-  const held = holdSentence(run?.waitReason ?? run?.heldBy ?? 'worker') ?? holdSentence('worker')!;
+  const held = queuedRunSentence(run?.waitReason ?? run?.heldBy ?? 'worker', run?.fleetWait?.reason);
   const reason = startFailed ? (run?.errorReason ?? run?.error)?.trim() : undefined;
   const words = {
     'start-failed': `${noun} couldn’t start.${reason ? ` ${redactSecrets(reason)}` : ''}`,

@@ -189,7 +189,7 @@ describe('maintained Health and Today contracts', () => {
       f.run('queued', 'queued', NOW - 10);
       expect((await failQueuedRun(f.db, { projectId: 'proj_1' }, 'queued', NOW, 'Could not start the task.', 'task_start_failed')).applied).toBe(true);
       expect(await unresolvedFailures(f.db, [{ projectId: 'proj_1', task: 'extract-curate' }])).toMatchObject([{ runId: 'queued', failures: 2 }]);
-      expect((await readWorkNow(f.serverEnv, { kind: 'named', projectIds: ['proj_1'] }, { kind: 'named', projectIds: ['proj_1'] }, NOW, false)).needsYou).toMatchObject([{ runId: 'queued', why: 'Could not start the task.' }]);
+      expect((await readWorkNow(f.serverEnv, { kind: 'named', projectIds: ['proj_1'] }, { kind: 'named', projectIds: ['proj_1'] }, NOW, false)).needsYou).toMatchObject([{ runId: 'queued', why: 'The machine could not start the task.' }]);
       f.run('success', 'completed', NOW + 1);
       expect(await unresolvedFailures(f.db, [{ projectId: 'proj_1', task: 'extract-curate' }])).toEqual([]);
     } finally { f.sqlite.close(); }

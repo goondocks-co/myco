@@ -334,7 +334,7 @@ describe('evidence that is missing, pending or partial', () => {
     expect(within(cancelled.panel).getByRole('region', { name: 'What it did' }).textContent).toContain('cancelled before a machine took it');
     expect(cancelled.panel.textContent).not.toMatch(/step logs? w|kept no step log|does not mean/);
     for (const words of ['Cancelled before it began', 'It read no sessions: no machine took it.']) expect(cancelled.panel.textContent).toContain(words);
-    expect(cancelled.panel.querySelector('[data-run-failure]')!.textContent).not.toMatch(/again|Open the run|later run/);
+    expect([cancelled.panel.querySelector('[data-run-failure]'), cancelled.panel.querySelector('[data-run-cancelled]')!.textContent]).toEqual([null, 'A member cancelled this run.']);
   });
 
   it('renders a run from before step logs honestly, from Myco’s own record alone', async () => {

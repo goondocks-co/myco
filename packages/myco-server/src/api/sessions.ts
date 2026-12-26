@@ -21,7 +21,6 @@ import {
   children_listAttachments as listAttachments,
   children_listContextInjections as listContextInjections,
 } from '../read/catalog/children.js';
-import { untitledReason } from '../db/sessions/title-work.js';
 import { FAMILY_REFUSALS } from '../read/family.js';
 import {
   turns_parseOrigins as parseOrigins,
@@ -129,7 +128,7 @@ function sessionCollection<Input, Result>(
   });
 }
 
-export const handleSession = projectRead(dashboardPolicies.processed, sessionParam, ({ db, key: scope, memberId, now, setAside }) => async sessionId => {
+export const handleSession = projectRead(dashboardPolicies.processed, sessionParam, ({ db, key: scope, memberId, now, setAside, sessionWaits }) => async sessionId => {
   const read = await getSession(db, scope, sessionId, now, await sessionQuietBefore({ db }, now));
   if (read === null) return notFound();
   const [session] = nameOwnMachines([read], await ownMachineNames(db, memberId));
@@ -141,7 +140,7 @@ export const handleSession = projectRead(dashboardPolicies.processed, sessionPar
     turnContexts: await sessionTurnContexts(db, scope, sessionId),
     setAside: await setAside(sessionId),
     metrics: { tools: evidence.toolsByName, tokens: null, durationMs: await sessionDurationMs(db, scope, sessionId) },
-    session, lifecycle: await sessionLifecycleState(db, scope.projectId, sessionId), resume: resumeCommandFor(session.agent, session.sessionId, session.originPath), untitled: await untitledReason(db, scope.projectId, sessionId),
+    session, lifecycle: await sessionLifecycleState(db, scope.projectId, sessionId), resume: resumeCommandFor(session.agent, session.sessionId, session.originPath), ...await sessionWaits(sessionId),
     release: await getReleaseStatus(db, scope, 'session', sessionId), outcome: await sessionOutcome(db, scope, sessionId), projectId: scope.projectId,
   };
 }, result => Response.json(result, { headers: RAW_CACHE_HEADERS }));

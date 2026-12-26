@@ -974,9 +974,11 @@ describe('a repository that keeps missing', () => {
     const damaged = pendingDir('0'.repeat(32), mycoHome, SERVER_URL);
     fs.mkdirSync(damaged, { recursive: true, mode: 0o700 });
     fs.writeFileSync(path.join(damaged, 'pending.json'), '{', { mode: 0o600 });
+    const nameless = pendingDir('1'.repeat(32), mycoHome, SERVER_URL);
+    fs.mkdirSync(path.join(nameless, 'events'), { recursive: true, mode: 0o700 });
     expect(told()).toMatchObject({ status: 'warn', summary: expect.stringContaining(`in ${root}: Myco has not asked`) });
     const setup = renderSetupStatus(await observeSetupStatus(mycoHome, {})).join('\n');
-    expect([told().summary!, setup].map(words => [words.includes(damaged), words.includes(root)])).toEqual([[true, true], [true, true]]);
+    expect([told().summary!, setup].map(words => [damaged, nameless, root].map(place => words.includes(place)))).toEqual([[true, true, true], [true, true, true]]);
   });
 });
 

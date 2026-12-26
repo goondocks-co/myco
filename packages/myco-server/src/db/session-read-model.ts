@@ -20,10 +20,12 @@ export function unreadPromptSql(row: string, options: { beforeLedger?: boolean; 
     WHERE a.project_id = ${row}.project_id AND a.record_id = ${row}.prompt_id AND a.kind = 'record'${options.exceptAck === undefined ? '' : ` AND a.ack_id <> ${options.exceptAck}`}))`;
 }
 
-/** A `title-summary` run naming the session is queued or running. */
-export const titleRunInFlightSql = (session: string): string => `EXISTS (SELECT 1 FROM agent_runs r WHERE r.project_id = ${session}.project_id AND r.task = '${TITLING_TASK}'
-    AND r.${IN_FLIGHT_RUN_STATUSES}
+/** A `title-summary` run naming the session, in one of `statuses`. */
+export const titleRunSql = (session: string, statuses: string): string => `EXISTS (SELECT 1 FROM agent_runs r WHERE r.project_id = ${session}.project_id AND r.task = '${TITLING_TASK}'
+    AND r.${statuses}
     AND json_extract(CASE WHEN json_valid(r.run_context) THEN r.run_context END, '$.session_id') = ${session}.session_id)`;
+/** A `title-summary` run naming the session is queued or running. */
+export const titleRunInFlightSql = (session: string): string => titleRunSql(session, IN_FLIGHT_RUN_STATUSES);
 
 /** SQL naming a session that carries no tombstone. `alias` is the `sessions` alias in the query it joins. */
 export const notTombstonedSql = (alias: string): string =>

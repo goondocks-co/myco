@@ -337,13 +337,13 @@ describe('the facts the panel states', () => {
     const detail = runDetail(runRow({ id: 'run_again', task: 'title-summary', status: 'completed', queuedAt: queued, startedAt: second, completedAt: second + 30 * SECOND, result: 'produced' }), {
       run: { lastRenewedAt: second + 20 * SECOND },
       attempts: [{ ...attempt('att_one', first, runner('rn_c04d11e8', 'studio-m4')), waitedFor: 'worker', waitedSince: queued },
-        { ...attempt('att_two', second, runner('rn_c04d11e8', 'studio-m4')), waitedFor: 'worker', waitedSince: back }], attemptCount: 2,
+        { ...attempt('att_two', second, runner('rn_c04d11e8', 'studio-m4')), waitedFor: 'worker', waitedSince: back, queuedAgain: 'silence' }], attemptCount: 2,
       outcomeEvidence: { hasReport: true, hasAudit: null, artifactPresent: null, skipSupported: null, targetSessionId: null },
     });
     const panel = await open('run_again', detail);
     const rows = [...story(panel).querySelectorAll<HTMLElement>('[data-story-row]')].map((row) => row.dataset.storyRow);
     expect(rows.slice(0, 8)).toEqual(['queued', 'waited', 'claim-att_one', 'versions-att_one', 'requeued-att_two', 'waited-requeued-att_two', 'claim-att_two', 'versions-att_two']);
-    expect(line(panel, 'requeued-att_two').textContent).toContain('Back in the queue');
+    expect(line(panel, 'requeued-att_two').textContent).toContain('Back in the queue: studio-m4 stopped answering');
     expect(line(panel, 'waited-requeued-att_two').textContent).toContain('Waited 30 min to be taken');
   });
 

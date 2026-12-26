@@ -6,6 +6,8 @@
  * expression. A key is a value a WHERE clause can compare, and null where the context holds no such key; a context
  * the store did not write is not read as JSON at all, so a caller's own string cannot fail the query.
  */
+import { STARTED_BY_MYCO } from '@goondocks/myco-shared/run-control';
+
 /** The key under which a failed run's context holds its worker's words on why it failed, for the run's page (`ProfileRefusal.reason`). */
 export const FAILURE_REASON_KEY = 'failureReason';
 /** A repository preparation failure's closed reason and sanitized Git summary. */
@@ -25,7 +27,7 @@ export const DISPATCH_ACTOR_SQL = `CASE WHEN json_valid(dispatch_spec) THEN CASE
 export const runOriginSql = (alias = ''): string => {
   const prefix = alias ? `${alias}.` : '';
   const actor = DISPATCH_ACTOR_SQL.replace(/\bdispatch_spec\b/g, `${prefix}dispatch_spec`);
-  return `COALESCE(${prefix}origin,CASE WHEN ${actor} IN ('clock','backfill','deployment') THEN 'automatic' ELSE 'manual' END)`;
+  return `COALESCE(${prefix}origin,CASE WHEN ${actor} IN (${Object.keys(STARTED_BY_MYCO).map(name => `'${name}'`).join(',')}) THEN 'automatic' ELSE 'manual' END)`;
 };
 
 /** A harness ending retained independently of the task outcome. */

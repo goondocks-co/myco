@@ -5,7 +5,7 @@
  *   agent and task with the window before for a trend, all from the hourly counters.
  * - `GET /api/runs/finished?window=day|week`: the runs that finished in the window, newest first, 50 to a page by
  *   cursor, narrowed by `task`, `runner`, `agent`, `cause` (or `noTask`, `noRunner`, `noAgent`, `noCause` for runs that
- *   recorded none) and `outcome` (`worked`, `unchanged` or `failed`).
+ *   recorded none) and `outcome` (`worked`, `unchanged`, `failed`, `interrupted` or `cancelled`).
  *
  * A member reads both, as on Myco's work. A cause is the code the reader is shown: a stored key's failure reads, groups
  * and filters as its masked code for a member, and filtering by the code a member is never shown finds no runs.

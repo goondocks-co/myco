@@ -4,7 +4,7 @@
  */
 import { enterProjects } from './helpers/projects.js';
 import { describe, expect, it } from 'bun:test';
-import { HELD_BY_WORDS } from '@goondocks/myco-shared/run-holds';
+import { QUEUE_REASON_WORDS } from '@goondocks/myco-shared/runner-fleet';
 import { sqliteEnv } from './helpers/fixtures.js';
 import { OWNER_ENV, ownerCookie } from './helpers/owner.js';
 import { UNSIGNED_APP } from './helpers/github-app.js';
@@ -158,8 +158,8 @@ describe('Myco’s work now', () => {
     const answer = await h.read();
     const byWhat = new Map(answer.waiting.map((item) => [item.what, item]));
     expect(answer.needsYou.filter((item) => item.key.startsWith('unclaimed:'))).toEqual([{ key: 'unclaimed:proj_1:title-summary', projectId: 'proj_1',
-      what: 'Title and summarize sessions has waited 60 minutes with no machine taking it', why: `One run is due. ${HELD_BY_WORDS.worker}`, at: NOW - HOUR, runId: 'run_title', retryAt: null }]);
-    expect(byWhat.get('Learn from sessions')).toMatchObject({ projectId: 'proj_1', count: 1, why: HELD_BY_WORDS.budget, since: NOW - HOUR });
+      what: 'Title and summarize sessions has waited 60 minutes with no machine taking it', why: `One run is due. ${QUEUE_REASON_WORDS.no_runner}`, at: NOW - HOUR, runId: 'run_title', retryAt: null }]);
+    expect(byWhat.get('Learn from sessions')).toMatchObject({ projectId: 'proj_1', count: 1, why: 'Waiting until the daily budget has room for this run.', since: NOW - HOUR });
     expect(byWhat.get('Title and summarize sessions')?.why).toBe('No recently seen runner can currently take this work.');
     expect(byWhat.get('Curate overlapping spores')).toMatchObject({ why: 'Paused: 2 of 2 new curation groups started in the last 24 hours. The next starts as the earliest leaves that window; a group that failed retries meanwhile.', nextAt: NOW - 5 * HOUR + 24 * HOUR });
     expect(byWhat.get('Update the code map')).toMatchObject({ why: 'It refreshes every 6 hours, and only in a project that is in use. No session has arrived here for more than 14 days.', nextAt: null });
@@ -200,6 +200,13 @@ describe('Myco’s work now', () => {
 
     h.run('proj_1', 'learn_3', 'extract-curate', 'completed', NOW - MINUTE);
     expect((await h.read()).needsYou.map((item) => item.key)).toEqual(['sign-in:rn_mini']);
+
+    // Turn summaries count like any other work, with the stored reason in words; a run a member cancelled needs nobody.
+    h.run('proj_1', 'cards_1', 'turn-cards', 'failed', NOW - HOUR, { error: 'the run ended without its report: a call failed or was refused: Bash (refused)' });
+    h.run('proj_1', 'title_1', 'title-summary', 'failed', NOW - HOUR);
+    h.sqlite.run("UPDATE agent_runs SET error_code='run_cancelled' WHERE id='title_1'");
+    expect((await h.read()).needsYou.filter((item) => item.key.startsWith('failed:'))).toMatchObject([
+      { key: 'failed:proj_1:turn-cards', why: 'The agent stopped without reporting what it did. One of its calls was refused.' }]);
   });
 
   it('lists a failing curation group with its refusal and when Myco tries again, and drops it once decided', async () => {
@@ -286,6 +293,9 @@ describe('Myco’s work now', () => {
     h.sqlite.run("INSERT INTO deployment_settings(leaf,value,updated_at,updated_by) VALUES('agent.scheduled_tasks_enabled','true',1,'owner')");
     h.sqlite.run("INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at) VALUES('proj_1','waiting','m1','tok_1',?,?)", [NOW - 1000, NOW - 1000]);
     h.sqlite.run("INSERT INTO learning_sessions(project_id,session_id,init_state,source_activity_at,pending_cards) VALUES('proj_1','waiting','ready',?,1)", [NOW - 1000]);
+    // With no machine to take it, it names that and no time.
+    expect((await h.read()).waiting.find((item) => item.key === 'learning')).toMatchObject({ nextAt: null, why: expect.stringContaining(QUEUE_REASON_WORDS.no_runner) });
+    h.sqlite.run("INSERT INTO runner_contacts(runner_id,offers,capabilities,last_reason,last_seen_at,updated_at) VALUES('rn_mini',?1,?2,'no_work',?3,?3)", [JSON.stringify([offeredHarness('claude-code')]), JSON.stringify(WORKER_CAPABILITIES), NOW]);
     const project = (await h.read()).waiting.find((item) => item.key === 'learning');
     const deployment = (await h.read({ all: true })).waiting.find((item) => item.key === 'learning');
     expect(project).toMatchObject({ projectId: 'proj_1', what: 'Summarize session turns', count: 1, nextAt: null,

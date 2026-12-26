@@ -1,3 +1,4 @@
+import type { SkipReason } from '@goondocks/myco-shared/run-control';
 import { claimLogin } from './worker-login.js';
 import { credentialPurpose, runStatus, type FinishedRunStatus, type claimRefusal, type dispatchRefusal } from '@goondocks/myco-shared/vocabulary';
 import { DELETED_RUN_SKIP } from '../db/sessions/deletion-references.js';
@@ -7,6 +8,7 @@ import { otherUses } from './logins.js';
 import { sweepTests } from '../db/agents/tests.js';
 import { CARDS_PENDING_HOLD, testLapsed } from '@goondocks/myco-shared/run-holds';
 import { manualLearningNeedsCards } from '../db/learning/manual.js';
+import { nameHandStartSession } from '../db/learning/ready.js';
 import { queuedPriority, queuedAdmissible } from '../db/runs/pull-policy.js';
 import { ensureAgentWrite as ensureAgentStatement } from '../db/runs/claim.js';
 import { estimateForClaim, estimateKey } from './budget-estimates.js';
@@ -427,7 +429,7 @@ export async function endQueuedRun(
   scope: { projectId: string },
   run: { id: string },
   now: number,
-  outcome: { failed: string; errorCode: RunErrorCode; guard?:import('../db/runs/queue.js').QueueFailureGuard } | { skipped: string },
+  outcome: { failed: string; errorCode: RunErrorCode; guard?:import('../db/runs/queue.js').QueueFailureGuard } | { skipped: SkipReason },
 ): Promise<boolean> {
   // Retiring the right credential requires the write's own answer: a drain that
   // relaunched and re-queued this row between the caller's read and this write
@@ -898,14 +900,14 @@ export async function claimNextRun(
     }
     return heads.find(row=>limitHolders.get(row.task)===null&&!refusedHeads.has(headKey(row)))??null;
   };
-  const candidateRefusal = async (row: ClaimCandidate): Promise<string | null> => {
+  const candidateRefusal = async (row: ClaimCandidate): Promise<SkipReason | null> => {
     if (await queuedRunSessionDeleted(env.db, row.projectId, row.id)) return DELETED_RUN_SKIP;
     if (!(await projectWorkEnabled(env.db, row.projectId))) return 'unknown_project';
     if (row.task === CURATION_TASK && isCurationPreview(row.task, { dryRun: (await getRun(env.db, { projectId: row.projectId }, row.id))?.dryRun === 1 })) return null;
     const capability = capabilityOf(row.task);
     return capability !== null && !(await capabilityOn(env.db, row.projectId, capability)) ? CAPABILITY_OFF : null;
   };
-  const skipCandidate = async (row: ClaimCandidate, skip: string): Promise<void> => {
+  const skipCandidate = async (row: ClaimCandidate, skip: SkipReason): Promise<void> => {
     await endQueuedRun(env, { projectId: row.projectId }, row, worker.now, { skipped: skip });
   };
   let candidate = await next();
@@ -918,6 +920,10 @@ export async function claimNextRun(
       candidate = await next();
       chosen = null;
       continue;
+    }
+    if (candidate.task === EXTRACTION_TASK) {
+      const named = await nameHandStartSession(env.db, candidate.projectId, candidate.id, worker.now);
+      if (named !== null) candidate = { ...candidate, dispatchSpec: named };
     }
     if (candidate.task === EXTRACTION_TASK && await manualLearningNeedsCards(env.db, candidate.projectId, candidate.id)) {
       await recordQueueHolder(env.db, { projectId: candidate.projectId }, candidate.id, CARDS_PENDING_HOLD);
@@ -971,7 +977,7 @@ export async function claimNextRun(
   const scope = { projectId: candidate.projectId };
   // A run of a task whose capability the Project turned off after it queued is skipped where it waits, naming why:
   // held, it would stand at the head of the queue for good. The claim's own write checks it again.
-  const skipRefused = async (skip: string): Promise<ClaimOutcome> => {
+  const skipRefused = async (skip: SkipReason): Promise<ClaimOutcome> => {
     await skipCandidate(candidate, skip);
     return claimNextRun(env, worker);
   };

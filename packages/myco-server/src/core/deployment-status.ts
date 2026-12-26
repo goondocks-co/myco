@@ -1,6 +1,5 @@
 import { SERVER_RELEASE } from './server-release.js';
 import { unreadableSecrets } from './capture-mask.js';
-import { isStoredKeyFailure } from '@goondocks/myco-shared/run-diagnostic';
 import { readDocumentStatus } from '../db/documents/status.js';
 import { readBudgetStatus } from '../db/runs/budget.js';
 import { learningStatusLine, readLearningStatus } from './learning-sessions.js';
@@ -16,11 +15,9 @@ import { emit, readFailureTelemetry } from '../telemetry.js';
 import { documentPublicationStoppedFinding, documentPublishFailureFinding } from './attention-state.js';
 import { sessions_listProjects as listProjects } from '../read/catalog/sessions.js';
 import type { AdmittedProjects, MachineScope } from '../read/scope.js';
-import { readFleetProjection, fleetTaskReason, fleetSelectionContext } from '../db/runs/fleet.js';
-import { claimSettings } from './worker-selection.js';
-import { readDispatchLimits } from './limits.js';
-import { EXTRACTION_TASK } from './task-catalogue.js';
-import { CARD_TASK } from '@goondocks/myco-shared/turn-card';
+import { readFleetProjection } from '../db/runs/fleet.js';
+import { learnsByItself } from '../db/learning/state.js';
+import { nextLearningTask, pulledWorkHold } from '../read/work-holds.js';
 import { CONTACT_RECENT_MS } from './worker-contacts.js';
 import { captureRecency } from '../read/capture.js';
 import { provisionedHarnessHealth } from './harness-health.js';
@@ -92,14 +89,9 @@ export async function readDeploymentStatus(env: ServerEnv, { memberId, admin, ad
   const budget=await forAdmin('budget',()=>readBudgetStatus(env.db,now));
   const learning=await forAdmin('learning',async()=>{
     const status=await readLearningStatus(env.db,now);
-    let waitingForSignIn = false;
-    if (workerFacts !== undefined && (status.dueSessions > 0 || status.turnsAwaitingCards > 0)) {
-      const [settings, limits] = await Promise.all([claimSettings(env), readDispatchLimits(env)]);
-      const reason = await fleetTaskReason(env, status.turnsAwaitingCards > 0 ? CARD_TASK : EXTRACTION_TASK, workerFacts.fleet,
-        now, settings, limits, undefined, fleetSelectionContext(env, true));
-      waitingForSignIn = reason === 'not_signed_in' || reason === 'credential_unavailable' || isStoredKeyFailure(reason);
-    }
-    return {...status,line:learningStatusLine(status,budget??null,waitingForSignIn)};
+    const hold = workerFacts !== undefined && (status.dueSessions > 0 || status.turnsAwaitingCards > 0)
+      ? await pulledWorkHold(env, nextLearningTask(status), { now, includeSignIn: true, fleet: workerFacts.fleet }) : null;
+    return {...status,automatic:await learnsByItself(env.db),held:hold!==null,line:learningStatusLine(status,budget??null,hold)};
   });
   const documents=await forAdmin('documents',()=>readDocumentStatus(env.db));
   return {

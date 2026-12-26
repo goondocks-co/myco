@@ -208,6 +208,8 @@ export interface StatusResponse {
     dueSessions?: number; turnsAwaitingCards?: number; state?: 'ready' | 'building';
     /** Sessions closed without being learned: a record of the past, not work waiting. */
     agedOutSessions?: number;
+    /** Whether Myco learns by itself, and whether something holds what waits now; `line` says which. */
+    automatic?: boolean; held?: boolean;
   } | null;
   budget?: BudgetStatus;
   /** How far the move of existing sessions to the current view format has come. */

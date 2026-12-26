@@ -36,6 +36,7 @@ export interface WorkOutcome {
   produced: number;
   runs: Record<string, number>;
   alreadyCurrent?: number;
+  cancelled?: number;
   outcome: { spores: number; sessions: number; maps: number };
   failedWithOutput: number;
   failed: number;
@@ -49,7 +50,7 @@ export interface WorkOutcome {
 }
 
 /** How a listed run ended, by what it produced. */
-export type RunResult = 'produced' | 'unchanged' | 'failed' | 'failed_with_output';
+export type RunResult = 'produced' | 'unchanged' | 'failed' | 'failed_with_output' | 'cancelled';
 
 /** One run the timeline lists: one that produced something, or one that failed. */
 export interface WorkRun {
@@ -111,7 +112,7 @@ export type AttentionItem =
   | { kind: 'repository_missing'; tone: 'warn'; projectId: string; codeMap?: boolean }
   | { kind: 'backup_overdue'; tone: 'warn'; lastBackupAt: number | null; intervalHours: number }
   | ({ kind: 'storage_filling'; tone: 'warn' | 'bad' } & StorageNotice)
-  | { kind: 'outcome_failed'; tone: 'bad'; projectId: string; outcome: OutcomeKind; task: string; failures: number; since: number; latestAt: number; runId: string; retrying: boolean; interruptionMachine?: string | null; interruptionCode?: string }
+  | { kind: 'outcome_failed'; tone: 'bad'; projectId: string; outcome: OutcomeKind; task: string; failures: number; since: number; latestAt: number; runId: string; reason: string; retrying: boolean; interruptionMachine?: string | null; interruptionCode?: string }
   | { kind: 'runs_without_audit'; tone: 'warn'; projectId: string; runs: number; closed: number; since: number; latestAt: number; runId: string }
   | { kind: 'search_index_behind'; tone: 'warn'; pendingBlobs: number; pendingSince: number | null; failedUpdates: number; failingSince: number | null; lastSuccessAt: number | null }
   | { kind: 'transcripts_stopped'; tone: 'warn'; projectId: string; transcripts: number; latestAt: number | null; reasons: Record<string, number>; latestDiagnostic?: {

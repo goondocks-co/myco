@@ -134,11 +134,6 @@ export function runnerFallbackReasonWords(reason: RunnerFallbackReason): string 
   return reason === 'no_key' ? 'no usable key is stored' : reason === 'out_of_credit' ? 'the stored key ran out of API credit' : 'the stored key was rejected';
 }
 
-export function runnerFallbackWords(reason: RunnerFallbackReason, slot: SecretSlotName): string {
-  const key = reason === 'no_key' ? `No usable ${secretSlotLabel(slot)} key is stored` : storedKeyFailureTitle(reason, slot);
-  return `${key}. Work continues on the runner’s own sign-in and returns to the key when it works again.`;
-}
-
 export function runnerFallbackSince(since: number): string {
   return new Intl.DateTimeFormat('en', { dateStyle: 'medium' }).format(since);
 }

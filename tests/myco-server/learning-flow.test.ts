@@ -81,9 +81,9 @@ it('learns an exact failure through run MCP tools on both stores with a bounded 
           expect(response.status).toBe(200);
           return (await response.json() as { learning: { line: string } }).learning.line;
         };
-        expect(await healthLine()).toContain('waiting for a runner that can sign in');
+        expect(await healthLine()).toContain('Sign in to a coding agent on a runner to take this work.');
         await db.prepare("UPDATE runner_contacts SET offers=?,last_reason='no_work' WHERE runner_id='rn_learning'").bind(JSON.stringify([offer])).run();
-        expect(await healthLine()).not.toContain('waiting for a runner that can sign in');
+        expect(await healthLine()).not.toContain('Sign in to a coding agent on a runner to take this work.');
       } finally { closeSnapshot(); }
     });
   } finally { meter.close(); }

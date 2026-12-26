@@ -8,6 +8,7 @@ import { usePaged, type Page } from './use-paged';
 import type { SessionEvidence, ResumeCommand, SessionListPage, SessionListRow, SessionOutcome } from '../features/sessions/wire';
 import { live } from '../lib/live';
 import { queueChanged } from './use-live';
+import { quickJobsHoldText } from '../lib/quick-jobs-hold';
 
 export interface SessionRow {
   sessionId: string;
@@ -50,19 +51,28 @@ export interface SessionRow {
 export type SessionCounts = SessionEvidence['counts'];
 
 /** Why an ended session has no title yet; the server's reason, in its own vocabulary. */
-export type UntitledReason = 'capture_pending' | 'capture_unsupported' | 'capture_stopped' | 'no_material' | 'in_progress' | 'stopped' | 'imported' | 'waiting';
+export type UntitledReason = 'capture_pending' | 'capture_unsupported' | 'capture_stopped' | 'no_material' | 'in_progress' | 'queued' | 'stopped' | 'imported' | 'waiting';
 
 /** Each untitled reason in the reader's words. */
-export const UNTITLED_REASON_TEXT: Record<UntitledReason, string> = {
+const UNTITLED_REASON_TEXT: Record<UntitledReason, string> = {
   capture_pending: 'Untitled: the transcript is still being processed',
   capture_unsupported: 'Untitled: Myco does not read this agent’s transcripts',
   capture_stopped: 'Untitled: Myco stopped reading this session’s transcript',
   no_material: 'Untitled: nothing was typed in this session to title',
   in_progress: 'Untitled: a title is being written',
+  queued: 'Untitled: its title is in the queue',
   stopped: 'Untitled: Myco stopped trying to title it on its own. An admin can ask again from the session’s menu',
   imported: 'Untitled: imported sessions get a title once titling imported sessions is turned on',
-  waiting: 'Untitled: will be tried automatically soon',
+  waiting: 'Untitled: Myco will title it by itself',
 };
+
+/** Why an ended session is untitled, with what holds its title back where something does; what holds it is never beside a promise. */
+export function untitledWords({ untitled, titleWait, titleHold }: Pick<SessionResponse, 'untitled' | 'titleWait' | 'titleHold'>): string | null {
+  if (untitled == null) return null;
+  const wait = titleHold == null ? titleWait ?? null : quickJobsHoldText(titleHold);
+  if (wait === null) return `${UNTITLED_REASON_TEXT[untitled]}.`;
+  return `${untitled === 'waiting' ? 'Untitled for now' : UNTITLED_REASON_TEXT[untitled]}. ${wait}`;
+}
 
 export interface SessionResponse extends SessionEvidence {
   learningAgedOutAt?: number | null;
@@ -70,6 +80,11 @@ export interface SessionResponse extends SessionEvidence {
   setAside?: Record<string, number>;
   /** Why the ended session has no title; null when it has one or is still open. */
   untitled?: UntitledReason | null;
+  /** What its title waits for, where something holds it; `titleHold` where who answers titles is what can't. */
+  titleWait?: string | null;
+  titleHold?: QuickJobsHold | null;
+  /** What its turns with no summary wait for, where something holds them. */
+  summariesWait?: string | null;
   counts: SessionCounts;
   /** How many files the agent's editing tools changed. */
   metrics?: { tools: ToolUsage[]; tokens: number | null; durationMs?: number | null };

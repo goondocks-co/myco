@@ -4,6 +4,7 @@ import { trigger, type Trigger } from '../ddl.js';
 import { write } from '../index.js';
 import type { CatchupFamily } from '../projections/family.js';
 import { runNotRetiring } from '../runs/evidence-schema.js';
+import { cancelledRunSql } from '../runs/run-output.js';
 
 const MACHINE_HEAD_PROJECTION = 'machine_head';
 const RUNNER_HEAD_PROJECTION = 'runner_head';
@@ -68,11 +69,11 @@ const newestOf = (projects: string, seek: string): string => `(SELECT head FROM 
     WHERE head IS NOT NULL ORDER BY json_extract(head,'$.at') DESC,json_extract(head,'$.runId') DESC LIMIT 1)`;
 /**
  * The newest terminal run of `status` the runner actually drove in the Projects of `projects`, by one seek a Project: a
- * run in any other Project adds no work.
+ * run in any other Project adds no work. A run a member cancelled is not one that failed.
  */
 export const runnerTerminalHistory = (status: FinishedRunStatus, runner: string, projects: string): string => newestOf(projects,
   `SELECT ${runJson(`'${status}'`, 'n', 'n.completed_at')} FROM agent_runs n INDEXED BY idx_agent_runs_runner_finished
-    WHERE n.project_id=p.project_id AND n.leased_runner_id=${runner} AND n.status='${status}' AND ${heldTerminal('n', runner)} ORDER BY n.completed_at DESC,n.id DESC LIMIT 1`);
+    WHERE n.project_id=p.project_id AND n.leased_runner_id=${runner} AND n.status='${status}' AND NOT (${cancelledRunSql('n')}) AND ${heldTerminal('n', runner)} ORDER BY n.completed_at DESC,n.id DESC LIMIT 1`);
 /** The newest attempt the runner claimed in the Projects of `projects`, by the same seeks, leaving out a run being retired. */
 export const runnerAttemptHistory = (runner: string, projects: string): string => newestOf(projects,
   `SELECT ${attemptJson('n')} FROM agent_run_attempts n INDEXED BY idx_runner_attempt_project

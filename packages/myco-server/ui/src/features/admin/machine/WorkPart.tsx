@@ -7,6 +7,7 @@ import { fetchJson, postJson, type RunnerRow } from '../../../lib/api';
 import { live } from '../../../lib/live';
 import { runnerPath, RUNS_PATH } from '../../../routes/nav';
 import type { RunHoursAnswer } from '../../runs/RunsPage';
+import { countsOf, endedWords, finishedIn } from '../../runs/timeline';
 import { AdminSection, RowCard, SettingRow } from '../AdminFrame';
 import { RunnerList } from '../agents/RunnerList';
 import { refreshFleet } from '../runners/refresh-fleet';
@@ -118,8 +119,8 @@ function LastDay({ runner }: { runner: RunnerRow }) {
     ...live<RunHoursAnswer>({ follows: ['runs'] }),
   });
   const lane = hours.data?.lanes.find((entry) => entry.runnerId === runner.id);
-  const sum = (key: 'worked' | 'unchanged' | 'failed' | 'interrupted') => (lane?.hours ?? []).reduce((total, hour) => total + (hour[key] ?? 0), 0);
-  const total = sum('worked') + sum('unchanged') + sum('failed') + sum('interrupted');
+  const ended = countsOf(lane?.hours ?? []);
+  const total = finishedIn(ended);
   const finished = [runner.lastCompleted, runner.lastFailed].filter((run) => run !== null).sort((a, b) => b.at - a.at)[0];
   const window = hours.data?.window;
   const since = window === undefined ? null : `Since ${dateTimeWords(window.since)}`;
@@ -127,7 +128,7 @@ function LastDay({ runner }: { runner: RunnerRow }) {
   const counts = hours.isPending ? 'Counting its runs…'
     : hours.isError ? 'Its runs couldn’t be counted.'
     : total === 0 ? (counting ? `${since}, none counted yet; earlier runs are still being counted.` : `${since}, no runs finished on it.`)
-    : `${since}: ${total.toLocaleString()} ${total === 1 ? 'run' : 'runs'}, ${sum('worked')} worked, ${sum('unchanged')} changed nothing, ${sum('failed')} failed${sum('interrupted') > 0 ? `, ${sum('interrupted')} interrupted` : ''}.`;
+    : `${since}: ${total.toLocaleString()} ${total === 1 ? 'run' : 'runs'}, ${endedWords(ended)}.`;
   const last = finished === undefined ? '' : ` The last to finish: ${taskWords(finished.task).name}${finished.projectName === null ? '' : ` · ${finished.projectName}`}, ${agoWords(finished.at)}.`;
   return (
     <SettingRow
