@@ -167,12 +167,12 @@ describe('one server product, two deployment targets', () => {
 
   it('refuses an unknown kind by name identically on both', async () => {
     const out = await onBoth(async (t) => t.fetch(memberPost(await t.token(), envelope({ kind: 'made.up', payload: {} }))));
-    agreeing(out, { status: 200, body: { persisted: false, code: 'unknown_kind', reason: 'unknown kind made.up' } });
+    agreeing(out, { status: 200, body: { persisted: false, code: 'unknown_kind', final: false, reason: 'unknown kind made.up' } });
   });
 
   it('refuses an unknown payload field by name identically on both', async () => {
     const out = await onBoth(async (t) => t.fetch(memberPost(await t.token(), envelope({ eventId: uuid(9), extra: 1 }))));
-    agreeing(out, { status: 200, body: { persisted: false, code: 'unknown_field', reason: 'unknown field extra' } });
+    agreeing(out, { status: 200, body: { persisted: false, code: 'unknown_field', final: false, reason: 'unknown field extra' } });
   });
 
   it('stores a blob under its digest identically on both, and holds the bytes under the object its row registers', async () => {
@@ -192,7 +192,7 @@ describe('one server product, two deployment targets', () => {
     const bytes = utf8('these bytes');
     const wrongKey = await sha256HexOf(utf8('not these bytes'));
     const out = await onBoth(async (t) => t.fetch(blobPost(await t.token(), wrongKey, bytes)));
-    agreeing(out, { status: 200, body: { stored: false, code: 'digest_mismatch', reason: 'digest mismatch' } });
+    agreeing(out, { status: 200, body: { stored: false, code: 'digest_mismatch', final: true, reason: 'digest mismatch' } });
     for (const t of TARGETS) {
       expect({ target: t.name, held: await t.env.blobs.head(`proj_1/${wrongKey}`) }).toEqual({ target: t.name, held: null });
     }
@@ -207,7 +207,7 @@ describe('one server product, two deployment targets', () => {
       oversized.headers.set('content-length', String(MAX_BLOB_BYTES + 1));
       return t.fetch(oversized);
     });
-    agreeing(out, { status: 200, body: { stored: false, code: 'blob_cap', reason: expect.stringContaining(`the limit is ${MAX_BLOB_BYTES} bytes`) } });
+    agreeing(out, { status: 200, body: { stored: false, code: 'blob_cap', final: true, reason: expect.stringContaining(`the limit is ${MAX_BLOB_BYTES} bytes`) } });
   });
 
   it('refuses a member outside the protocol window identically on both', async () => {
@@ -227,19 +227,19 @@ describe('one server product, two deployment targets', () => {
       const token = (await issueMemberToken(t.env.db, { memberId: 'mem_anon', machineId: null }, Date.now())).token;
       return t.fetch(memberPost(token, envelope()));
     });
-    agreeing(out, { status: 200, body: { persisted: false, code: 'no_machine_identity', reason: 'token has no machine identity' } });
+    agreeing(out, { status: 200, body: { persisted: false, code: 'no_machine_identity', final: false, reason: 'token has no machine identity' } });
   });
 
   it('refuses an oversized body identically on both, without storing it', async () => {
     const out = await onBoth(async (t) =>
       t.fetch(memberPost(await t.token(), JSON.stringify({ ...envelope(), pad: 'x'.repeat(MAX_BODY_BYTES) }))));
-    agreeing(out, { status: 200, body: { persisted: false, code: 'body_cap', reason: expect.stringContaining(`the limit is ${MAX_BODY_BYTES} bytes`) } });
+    agreeing(out, { status: 200, body: { persisted: false, code: 'body_cap', final: true, reason: expect.stringContaining(`the limit is ${MAX_BODY_BYTES} bytes`) } });
   });
 
   it('answers an event for a Project neither target has as no Project, identically on both, and creates none', async () => {
     const out = await onBoth(async (t) => t.fetch(memberPost(await t.token(), envelope(), '/events', { [PROJECT_HEADER]: 'proj_unseen' })));
     for (const t of TARGETS) expect((await t.env.db.prepare("SELECT 1 FROM projects WHERE project_id='proj_unseen'").all()).results).toEqual([]);
-    agreeing(out, { status: 200, body: { persisted: false, code: 'no_project', reason: expect.any(String) } });
+    agreeing(out, { status: 200, body: { persisted: false, code: 'no_project', final: false, reason: expect.any(String) } });
   });
 
   it('answers an authenticated member on an unmatched path identically on both', async () => {
@@ -458,7 +458,7 @@ describe('archival refuses capture the same on both stores', () => {
   it('answers the named terminal refusal in the route shape on each target, and restores after unarchive', async () => {
     for (const t of TARGETS) await t.env.db.prepare(`UPDATE projects SET archived_at = 1, archived_by = 'mem_machine_1' WHERE project_id = 'proj_1'`).run();
     const refused = await onBoth(async (t) => t.fetch(memberPost(await t.token(), envelope({ eventId: uuid(71) }))));
-    agreeing(refused, { status: 200, body: { persisted: false, code: 'project_archived', reason: 'this project is archived on the server; unarchive it from the dashboard to resume capture' } });
+    agreeing(refused, { status: 200, body: { persisted: false, code: 'project_archived', final: false, reason: 'this project is archived on the server; unarchive it from the dashboard to resume capture' } });
     for (const t of TARGETS) await t.env.db.prepare(`UPDATE projects SET archived_at = NULL, archived_by = NULL WHERE project_id = 'proj_1'`).run();
     const restored = await onBoth(async (t) => t.fetch(memberPost(await t.token(), envelope({ eventId: uuid(72) }))));
     agreeing(restored, { status: 200, body: { persisted: true, projected: true } });

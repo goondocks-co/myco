@@ -24,7 +24,7 @@ import { resolveMycoHome } from '../paths/home.js';
 import { LifecycleLock, withFileLockSync } from '../utils/lifecycle-lock.js';
 import { canStartRequest, clippedRequestBudget, longestDeclaredHookTimeoutMs, type HookBudget } from './budget.js';
 import {
-  MEMBER_FILE_MODE, MEMBER_PROTOCOL, OFFLINE_BACKOFF_INITIAL_MS, OFFLINE_BACKOFF_MAX_MS, REFUSAL_RETRY_MAX_MS, REFUSAL_SUBJECT, refusalPermanent,
+  MEMBER_FILE_MODE, MEMBER_PROTOCOL, OFFLINE_BACKOFF_INITIAL_MS, OFFLINE_BACKOFF_MAX_MS, REFUSAL_RETRY_MAX_MS, REFUSAL_SUBJECT, refusalPermanent, SEND_FLOOR_BYTES, TRANSCRIPT_SLICE_BYTES,
   REFUSED_LOG_MAX_BYTES, UNCLASSIFIED_REFUSAL_HOLD_HOURS, UNCLASSIFIED_REFUSAL_HOLD_MS, type MemberCode,
 } from './constants.js';
 import { GIT_ENRICHMENT_CAP_MS, INLINE_GIT_STATUS_CAP_MS, endGitHead, observedGitChanges, pendingGitChanges } from './git-facts.js';
@@ -43,10 +43,14 @@ import { publishStagedBlob } from './staged-blobs.js';
 import { payloadDisposition, type PayloadRetry } from './payload-disposition.js';
 import { recordSessionLoss } from './capture-loss.js';
 
+type Refused = Extract<Outcome, { class: 'refused' }>;
+
 export const SPOOL_DIRNAME = 'spool';
 export const BLOBS_DIRNAME = 'blobs';
 export const OFFLINE_LATCH_FILE = 'offline.json';
 export const REFUSED_LOG_FILE = 'refused.jsonl';
+/** Holds how much one transcript send carries, while that is less than a whole slice. */
+const SEND_LIMIT_FILE = '.send-limit';
 const DRAIN_LEASE_SUFFIX = '.drain.lock';
 /** Suffix of the marker naming a session whose transcripts may hold bytes the Deployment has not acknowledged. */
 const TRANSCRIPT_BACKLOG_SUFFIX = '.transcript-backlog';
@@ -145,9 +149,10 @@ function endsMidLine(file: string): boolean {
 }
 
 /** `refused` and `unreadable` end a pass that holds a record of the session's own: a refusal of it for now, or staged bytes that could not be read. */
-export type DrainEnd = Outcome['class'] | 'budget' | 'protocol_mismatch' | 'retired' | 'drained' | 'unreadable';
+/** `oversize`: a record's bytes are too many to arrive within one request; the session's events wait and are sent again later. */
+export type DrainEnd = Outcome['class'] | 'oversize' | 'budget' | 'protocol_mismatch' | 'retired' | 'drained' | 'unreadable';
 /** Pass endings that hold a record of the session's own and say nothing about any other session. */
-export const HOLD_ENDS: readonly DrainEnd[] = ['refused', 'unreadable'];
+export const HOLD_ENDS: readonly DrainEnd[] = ['refused', 'unreadable', 'oversize'];
 
 export interface DrainResult {
   sessionId: string;
@@ -703,6 +708,28 @@ export class MemberSpool {
     try { fs.unlinkSync(this.latchPath()); } catch { /* not latched */ }
   }
 
+  /** The most bytes the next transcript send carries: a whole slice, less after one timed out. */
+  sendLimit(): number {
+    const read = readPrivateJson<{ bytes?: unknown }>(path.join(this.dir, SEND_LIMIT_FILE));
+    const bytes = read.ok ? read.value?.bytes : undefined;
+    return typeof bytes === 'number' && bytes >= SEND_FLOOR_BYTES && bytes < TRANSCRIPT_SLICE_BYTES ? bytes : TRANSCRIPT_SLICE_BYTES;
+  }
+
+  /** A send of `bytes` timed out: the next carries a quarter as much. False at the floor, where a smaller one would fare no better. */
+  shrinkSend(bytes: number): boolean {
+    if (bytes <= SEND_FLOOR_BYTES) return false;
+    writePrivateFileAtomic(path.join(this.dir, SEND_LIMIT_FILE), JSON.stringify({ bytes: Math.max(SEND_FLOOR_BYTES, Math.floor(bytes / 4)) }));
+    return true;
+  }
+
+  /** A send of `bytes` arrived after `tookMs` of the `allowedMs` it had: one that filled half of what a send may carry doubles it, where twice as much would arrive in time too. */
+  growSend(bytes: number, tookMs: number, allowedMs: number): void {
+    const limit = this.sendLimit();
+    if (limit === TRANSCRIPT_SLICE_BYTES || bytes * 2 < limit || tookMs * 3 > allowedMs) return;
+    if (limit * 2 >= TRANSCRIPT_SLICE_BYTES) fs.rmSync(path.join(this.dir, SEND_LIMIT_FILE), { force: true });
+    else writePrivateFileAtomic(path.join(this.dir, SEND_LIMIT_FILE), JSON.stringify({ bytes: limit * 2 }));
+  }
+
   // ---------------------------------------------------------------------------
   // Refusal log
   // ---------------------------------------------------------------------------
@@ -852,26 +879,28 @@ export class MemberSpool {
         delete s.eventRetry;
       }, now());
       /**
-       * Whether a refusal is final for `record`: its code is permanent; or no code names
+       * Whether a refusal is final for `record`: its code or the server says so; or neither names
        * the cause and the holds before it were an unbroken run of such
        * refusals, begun at least `UNCLASSIFIED_REFUSAL_HOLD_MS` ago, whose own
        * wait has reached `REFUSAL_RETRY_MAX_MS`.
        */
-      const verdictOn = (record: SpoolRecord, code: MemberCode, missing: boolean): 'final' | 'held-too-long' | 'held' => {
-        if (refusalPermanent(code) || (missing && code === 'blob_absent')) return 'final';
-        if (REFUSAL_SUBJECT[code] !== 'unclassified') return 'held';
+      const unclassified = ({ code, final }: Refused): boolean => REFUSAL_SUBJECT[code] === 'unclassified' && final === undefined;
+      const verdictOn = (refusal: Refused, missing: boolean): 'final' | 'held-too-long' | 'held' => {
+        if (refusalPermanent(refusal) || (missing && refusal.code === 'blob_absent')) return 'final';
+        if (!unclassified(refusal)) return 'held';
         const run = readSessionState(this.dir, sessionId).eventRetry?.unclassified;
         const heldTooLong = run !== undefined && run.backoffMs >= REFUSAL_RETRY_MAX_MS && now() - run.since >= UNCLASSIFIED_REFUSAL_HOLD_MS;
         return heldTooLong ? 'held-too-long' : 'held';
       };
       /** Keep the record at the high-water, and every record after it, for a later pass: the session's wait starts or lengthens. */
-      const hold = (unclassified: boolean) => deferAfterRefusal(this, sessionId, 'eventRetry', now(), { unclassified });
+      const hold = (causeless: boolean) => deferAfterRefusal(this, sessionId, 'eventRetry', now(), { unclassified: causeless });
       /** Log a refusal of `record` and apply it: true when the pass moves past the record, false when the record is held. */
-      const refuse = (record: SpoolRecord, code: MemberCode, reason: string, missing = false, serverCode?: string): boolean => {
-        const verdict = verdictOn(record, code, missing);
+      const refuse = (record: SpoolRecord, refusal: Refused, missing = false): boolean => {
+        const { code, serverCode, reason } = refusal;
+        const verdict = verdictOn(refusal, missing);
         if (verdict === 'held') {
           const alreadyHeld = readSessionState(this.dir, sessionId).eventRetry !== undefined;
-          const wait = hold(REFUSAL_SUBJECT[code] === 'unclassified');
+          const wait = hold(unclassified(refusal));
           if (!alreadyHeld) this.appendRefused({ eventId: record.eventId, sessionId, kind: record.kind, code, serverCode, reason, at: now(), held: { retryAt: wait.at } });
           stderr(`${record.kind} ${record.eventId} refused by the server (${code}): ${reason} — kept spooled with the session's later events, sent again later`);
           return false;
@@ -922,8 +951,13 @@ export class MemberSpool {
           } else if (blobOutcome.class === 'refused') {
             if (this.retireIfMissing(activeClient, blobOutcome, now(), record)) { result.endedBy = 'retired'; break; }
             // The record's bytes were refused: the refusal of the bytes is the record's.
-            if (refuse(record, blobOutcome.code, blobOutcome.reason, false, blobOutcome.serverCode)) continue;
+            if (refuse(record, blobOutcome)) continue;
             result.endedBy = 'refused';
+            break;
+          } else if (blobOutcome.class === 'retry' && blobOutcome.timedOut && record._blobSource.size > SEND_FLOOR_BYTES) {
+            hold(false);
+            stderr(`${record.kind} ${record.eventId}: ${record._blobSource.size} bytes did not arrive in time — kept spooled with the session's later events, sent again later`);
+            result.endedBy = 'oversize';
             break;
           } else if (blobOutcome.class !== 'acked') {
             result.endedBy = this.endPass(blobOutcome, now());
@@ -964,7 +998,7 @@ export class MemberSpool {
             continue;
           case 'refused':
             if (this.retireIfMissing(activeClient, outcome, now(), record)) { result.endedBy = 'retired'; break pass; }
-            if (refuse(record, outcome.code, outcome.reason, sourceMissing, outcome.serverCode)) continue;
+            if (refuse(record, outcome, sourceMissing)) continue;
             result.endedBy = 'refused';
             break pass;
           case 'reslice':

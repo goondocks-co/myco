@@ -64,8 +64,9 @@ export type Outcome =
   | { class: 'acked'; duplicate?: boolean; blobKey?: string; transcript?: { size: number; segmentCount: number }; body: Record<string, unknown> }
   | { class: 'reslice'; code: MemberCode; heldSize: number; lastOffset?: number; held?: HeldSegment[] }
   | { class: 'parked'; code: typeof PARKED_CODE; reason: string }
-  | { class: 'refused'; code: MemberCode; authenticatedMissing?: true; serverCode?: string; reason: string }
-  | { class: 'retry'; status?: number; detail: string; retryAfterMs?: number; anonymousLimited?: boolean; hold?: ServerHold }
+  /** `final` is what the server said of a refusal whose code this build does not know; `serverCode` is that code. */
+  | { class: 'refused'; code: MemberCode; authenticatedMissing?: true; serverCode?: string; final?: boolean; reason: string }
+  | { class: 'retry'; status?: number; detail: string; retryAfterMs?: number; anonymousLimited?: boolean; hold?: ServerHold; timedOut?: true }
   | { class: 'deferred'; detail: string }
   /** A capped share ran out before the answer did: the server is slow, not gone. Nothing latches on it. */
   | { class: 'slow'; phase: TimeoutPhase; elapsedMs: number; detail: string }
@@ -361,7 +362,7 @@ function classifyCommon(raw: RawAnswer): Outcome | null {
   if (raw.kind === 'timeout') {
     return raw.capped
       ? { class: 'slow', phase: raw.phase, elapsedMs: raw.elapsedMs, detail: timeoutWords(raw) }
-      : { class: 'retry', detail: timeoutWords(raw), hold };
+      : { class: 'retry', detail: timeoutWords(raw), hold, timedOut: true };
   }
   const { status } = raw;
   if (status === 200) return null;
@@ -405,7 +406,7 @@ function classifyShape(raw: Extract<RawAnswer, { kind: 'response' }>, shape: 'pe
     };
   }
   const code = memberCode(body.code);
-  if (code === null) return { class: 'refused', code: 'refused', serverCode: typeof body.code === 'string' ? body.code : undefined, reason: reasonOf(body) || 'unclassified refusal' };
+  if (code === null) return { class: 'refused', code: 'refused', serverCode: typeof body.code === 'string' ? body.code : undefined, ...(typeof body.final === 'boolean' ? { final: body.final } : {}), reason: reasonOf(body) || 'unclassified refusal' };
   if (RESLICE_CODES.includes(code)) {
     const transcript = body.transcript as { size?: unknown; lastOffset?: unknown; held?: unknown } | undefined;
     return {

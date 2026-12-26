@@ -207,11 +207,18 @@ const DRIVERS: Record<Classifier, (r: Rig) => Promise<Response>> = {
   },
 };
 
+/** What a refusal of a captured record or its bytes says of sending the same bytes again: never accepted, or perhaps later. */
+const FINAL: Partial<Record<Classifier, boolean>> = {
+  blob_cap: true, blob_length_mismatch: true, body_cap: true, digest_mismatch: true, event_id_conflict: true, id_grammar: true, identity_mismatch: true, invalid_field: true, media_type: true, parse: true, plan_cap: true, session_tombstoned: true, spore_erased: true, stale: true,
+  blob_absent: false, clock_skew: false, content_length: false, empty_body: false, field_retired: false, import_disabled: false, no_machine_identity: false, offset_gap: false, offset_overlap: false, project_archived: false, project_header: false, record_identity_scheme_unsupported: false, transcript_replaced: false, unknown_field: false, unknown_kind: false,
+};
+
 describe('refusal codes', () => {
   it('answers every classifier in CLASSIFIERS as the wire code of a refusal through the deployed entry, and no other code; telemetry names the same classifier', async () => {
     expect(Object.keys(DRIVERS).sort()).toEqual([...CLASSIFIERS].sort());
     expect(new Set(CLASSIFIERS).size).toBe(CLASSIFIERS.length);
     const observed: Record<string, unknown>[] = [];
+    const finals: Record<string, unknown> = {};
     for (const classifier of CLASSIFIERS) {
       const r = await rig();
       const lines: string[] = [];
@@ -234,7 +241,9 @@ describe('refusal codes', () => {
       observed.push({ classifier, status: res.status, code, refusing, reason: typeof reason === 'string' && reason.length > 0 });
       const last = JSON.parse(lines[lines.length - 1]) as Record<string, unknown>;
       if ('reason' in last) expect({ classifier, telemetry: last.reason }).toEqual({ classifier, telemetry: classifier });
+      if ('final' in body) finals[classifier] = body.final;
     }
+    expect(finals).toEqual(FINAL);
     const ANSWERED_ONLY = new Set<Classifier>(['no_run']);
     expect(observed).toEqual(CLASSIFIERS.map((classifier) => ({ classifier, status: ANSWERED_ONLY.has(classifier) ? 400 : 200, code: classifier, refusing: true, reason: true })));
   });

@@ -286,6 +286,30 @@ describe('an event refused for a passing reason', () => {
     expect(readSessionState(spool.dir, 'sess-archived-after').eventRetry!.unclassified).toBeUndefined();
   });
 
+  it('follows what the server says of a code this build does not know: a final refusal drops the record at once, a temporary one is held past the hold', async () => {
+    const t0 = Date.now();
+    setSystemTime(new Date(t0));
+    const rig = await memberRig();
+    const spool = new MemberSpool({ projectId: PROJECT, serverUrl: SERVER_URL }, { mycoHome });
+    const said: Record<string, object> = { 'sess-final': { final: true }, 'sess-passing': { final: false }, 'sess-silent': {} };
+    const drain = (sessionId: string) => spool.drainSession(sessionId, clientFor(rig, async (input, init) => {
+      const req = new Request(input, init);
+      const refusal = Response.json({ [new URL(req.url).pathname === '/events' ? 'persisted' : 'stored']: false, code: 'from_a_newer_server', ...said[sessionId], reason: 'new' }, { headers: { 'x-myco-protocol': '1' } });
+      return refusal;
+    }), unboundedBudget(), { now: () => Date.now() });
+    for (const sessionId of Object.keys(said)) for (const text of ['short', 'b'.repeat(300_000)]) spool.append(sessionId, prompt(ctxFor(spool, sessionId), text));
+
+    // The record and the bytes of the one after it are both refused for good.
+    expect(await drain('sess-final')).toMatchObject({ refused: 2, remaining: 0 });
+    expect(spool.readRefused().entries.map((entry) => entry.sessionId)).toEqual(['sess-final', 'sess-final']);
+    for (let at = t0; at <= t0 + UNCLASSIFIED_REFUSAL_HOLD_MS + 6 * HOUR_MS; at += 6 * HOUR_MS) {
+      setSystemTime(new Date(at));
+      expect(await drain('sess-passing')).toMatchObject({ endedBy: 'refused', refused: 0, remaining: 2 });
+      await drain('sess-silent');
+    }
+    expect(spool.depth('sess-silent')).toBeLessThan(2);
+  });
+
   it('starts the unclassified run over at every hold for staged bytes it could not read, so a record held by the two in turn is never dropped for its age', async () => {
     const t0 = Date.now();
     setSystemTime(new Date(t0));

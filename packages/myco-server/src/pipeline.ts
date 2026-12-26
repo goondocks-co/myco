@@ -1,5 +1,5 @@
 import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
-import { isProjectId, normalizeRemote, storeLimit } from '@goondocks/myco-shared/member-protocol';
+import { isProjectId, normalizeRemote, refusalFinal, storeLimit } from '@goondocks/myco-shared/member-protocol';
 import { machineUpdateReport } from './core/machine-settings.js';
 import { MACHINE_UPDATE_HEADER, type MachineUpdateReport } from '@goondocks/myco-shared/member-protocol';
 import { githubInstallationReader } from './core/github-app.js';
@@ -154,12 +154,12 @@ const unavailableFor = (route: MemberRoute, cause?: ErrorClass): Response => ref
  * terminal one, 503 with retry-after for a retryable one — the statuses an MCP
  * client surfaces to its caller as a request it can or cannot repeat. A store at its limit is named in `reasonCode`.
  */
-function refusalResponse(shape: Shape, code: string, reason: string, outcome: 'terminal' | 'retryable', cause?: ErrorClass): Response {
+function refusalResponse(shape: Shape, code: Classifier | typeof UNAVAILABLE, reason: string, outcome: 'terminal' | 'retryable', cause?: ErrorClass, said: { final?: boolean } = {}): Response {
   const retryable = outcome === 'retryable';
   if (shape === 'answered') {
     return Response.json({ jsonrpc: '2.0', id: null, error: { code: -32000, message: reason, data: { code } } }, retryable ? { status: 503, headers: RETRY_AFTER } : { status: 400 });
   }
-  return Response.json({ [shape]: false, code, reason, ...(storeLimit.has(cause) ? { reasonCode: cause } : {}) }, retryable ? { status: 503, headers: RETRY_AFTER } : undefined);
+  return Response.json({ [shape]: false, code, ...said, reason, ...(storeLimit.has(cause) ? { reasonCode: cause } : {}) }, retryable ? { status: 503, headers: RETRY_AFTER } : undefined);
 }
 const limited = () => Response.json({ error: 'rate limited' }, { status: 429, headers: RETRY_AFTER });
 /**
@@ -239,9 +239,11 @@ function workerLivenessAnswer(path: string): Response {
 }
 
 /** A terminal refusal of the caller's own request: 200, never retried, in the route's refusal shape, carrying the classifier as its `code` beside the `reason`; telemetry carries the classifier only. */
-function refuse(auth: MemberAuth, shape: Shape, reason: string, classifier: Classifier, named: Record<string, string> = {}): Response {
+function refuse(auth: MemberAuth, route: MemberRoute, reason: string, classifier: Classifier, named: Record<string, string> = {}): Response {
+  const shape = shapeOf(route);
   emit({ kind: shape === 'stored' ? 'blob_refused' : shape === 'answered' ? 'mcp_refused' : 'ingest_refused', memberId: auth.memberId, tokenId: auth.tokenId, reason: classifier, ...named });
-  return refusalResponse(shape, classifier, reason, 'terminal');
+  // A refusal of captured records also says whether it is final, for a member that does not know the code.
+  return refusalResponse(shape, classifier, reason, 'terminal', undefined, route.capture === false ? {} : { final: refusalFinal(classifier) });
 }
 
 /** A terminal refusal of a grant's own request, in the route's shape; telemetry carries the classifier only. */
@@ -632,16 +634,16 @@ export function createServer(deps: ServerDeps) {
     if (route.auth !== 'member') return unauthorized();
     // Run control resolves its dispatch principal before member Project resolution.
     if (route.legacyRunRoute === true) {
-      if (auth.memberId !== HARNESS_MEMBER_ID) return refuse(auth, shapeOf(route), RUN_SCOPE, 'run_scope');
-      if (route.bodyMode !== 'json') return refuse(auth, shapeOf(route), RUN_SCOPE, 'run_scope');
+      if (auth.memberId !== HARNESS_MEMBER_ID) return refuse(auth, route, RUN_SCOPE, 'run_scope');
+      if (route.bodyMode !== 'json') return refuse(auth, route, RUN_SCOPE, 'run_scope');
       return asRunControl(request, env, auth, route, now);
     }
     // A run credential reaches only a declared run surface and cannot refresh.
     if (auth.memberId === HARNESS_MEMBER_ID) {
       if (speaksProtocol(route)) return asRun(request, env, auth, route, now);
-      return refuse(auth, shapeOf(route), RUN_SCOPE, 'run_scope');
+      return refuse(auth, route, RUN_SCOPE, 'run_scope');
     }
-    if (deploymentScoped(route)) return refuse(auth, shapeOf(route), RETIRED_MEMBER_WORKER, 'not_admin');
+    if (deploymentScoped(route)) return refuse(auth, route, RETIRED_MEMBER_WORKER, 'not_admin');
     // A credential its issuer minted not to rotate is one an orchestrator hands to every
     // sandbox it starts through the environment. It is refused every route that mints an
     // authority able to outlive it, before its body is read or its role is, whether live or
@@ -649,8 +651,8 @@ export function createServer(deps: ServerDeps) {
     // and the GitHub link, whose dashboard session reaches invitations and new runtimes.
     // It lives out its TTL or a Stop, and is
     // renewed by minting another.
-    if (mintsAuthority(route) && !auth.rotates) return refuse(auth, shapeOf(route), asksToRotate(route) ? NON_ROTATING : NON_ROTATING_AUTHORITY, 'non_rotating');
-    if (auth.machineId === null) return refuse(auth, shapeOf(route), NO_MACHINE_IDENTITY, 'no_machine_identity');
+    if (mintsAuthority(route) && !auth.rotates) return refuse(auth, route, asksToRotate(route) ? NON_ROTATING : NON_ROTATING_AUTHORITY, 'non_rotating');
+    if (auth.machineId === null) return refuse(auth, route, NO_MACHINE_IDENTITY, 'no_machine_identity');
 
     if (credentialScoped(route)) return await asCredential(request, env, auth, auth.machineId, route, params, now);
 
@@ -658,13 +660,13 @@ export function createServer(deps: ServerDeps) {
     const header = request.headers.get(PROJECT_HEADER);
     if (header === null && speaksProtocol(route)) {
       const body = await readBoundedBody(request, MAX_BODY_BYTES);
-      if (!body.ok) return refuse(auth, shapeOf(route), body.reason, 'body_cap');
+      if (!body.ok) return refuse(auth, route, body.reason, 'body_cap');
       const decision = await authorizeHttp(env, route.authorization, principal, {}, now);
-      if (decision.kind === 'refused') return refuse(auth, shapeOf(route), NOT_ADMIN, 'not_admin');
+      if (decision.kind === 'refused') return refuse(auth, route, NOT_ADMIN, 'not_admin');
       return spoken(route, decision, env, body.text, now, request);
     }
     const projectId = speaksProtocol(route) && header && normalizeRemote(header) ? header : requestedProject(request);
-    if (projectId === null) return refuse(auth, shapeOf(route), NO_PROJECT, 'project_header');
+    if (projectId === null) return refuse(auth, route, NO_PROJECT, 'project_header');
 
     const admit = async (body?: string): Promise<Response | Authorized> => {
       const decision = await authorizeHttp(env, route.authorization, principal,
@@ -672,15 +674,15 @@ export function createServer(deps: ServerDeps) {
       if (decision.kind === 'refused') {
         switch (decision.code) {
           case 'placing': return unavailableFor(route);
-          case 'no_project': return refuse(auth, shapeOf(route), decision.message, 'no_project');
-          case 'spore_import': return refuse(auth, shapeOf(route), SPORE_IMPORT_NOT_ADMIN.reason, SPORE_IMPORT_NOT_ADMIN.classifier);
-          case 'project_archived': return refuse(auth, shapeOf(route), PROJECT_ARCHIVED, 'project_archived');
+          case 'no_project': return refuse(auth, route, decision.message, 'no_project');
+          case 'spore_import': return refuse(auth, route, SPORE_IMPORT_NOT_ADMIN.reason, SPORE_IMPORT_NOT_ADMIN.classifier);
+          case 'project_archived': return refuse(auth, route, PROJECT_ARCHIVED, 'project_archived');
           case 'bootstrap': case 'repository_held': case 'malformed': case 'no_selector': case 'write_target': case 'lookup_miss':
           case 'not_found': case 'ended': case 'unserved': case 'not_admin':
           case 'fresh_needs_admin': case 'not_owner': case 'owner_pending': case 'member_revoked':
           case 'not_claimant': case 'credential_edit': case 'no_run': case 'run_scope':
           case 'runner_removed':
-            return refuse(auth, shapeOf(route), NOT_ADMIN, 'not_admin');
+            return refuse(auth, route, NOT_ADMIN, 'not_admin');
         }
       }
       return decision;
@@ -688,9 +690,9 @@ export function createServer(deps: ServerDeps) {
 
     if (route.bodyMode === 'stream') {
       const declared = request.headers.get('content-length');
-      if (declared === null || !PROTOCOL_VALUE.test(declared)) return refuse(auth, shapeOf(route), 'content-length required', 'content_length');
+      if (declared === null || !PROTOCOL_VALUE.test(declared)) return refuse(auth, route, 'content-length required', 'content_length');
       const contentLength = Number(declared);
-      if (contentLength > route.maxBodyBytes) return refuse(auth, shapeOf(route), blobCapReason(contentLength, route.maxBodyBytes), 'blob_cap');
+      if (contentLength > route.maxBodyBytes) return refuse(auth, route, blobCapReason(contentLength, route.maxBodyBytes), 'blob_cap');
       try {
         const admission = await admit();
         if (admission instanceof Response) return admission;
@@ -704,10 +706,10 @@ export function createServer(deps: ServerDeps) {
 
     try {
       const body = await readBoundedBody(request, MAX_BODY_BYTES);
-      if (!body.ok) return refuse(auth, shapeOf(route), route.path === '/events' ? `${body.reason} ${EVENT_BODY_CAP_NEXT_CALL}` : body.reason, 'body_cap');
+      if (!body.ok) return refuse(auth, route, route.path === '/events' ? `${body.reason} ${EVENT_BODY_CAP_NEXT_CALL}` : body.reason, 'body_cap');
       const sentAt = request.headers.get(MEMBER_SENT_AT_HEADER);
       if (sentAt !== null && (!/^\d+$/.test(sentAt) || !Number.isSafeInteger(Number(sentAt)))) {
-        return refuse(auth, shapeOf(route), `${MEMBER_SENT_AT_HEADER} must be a non-negative safe integer in epoch milliseconds`, 'invalid_field');
+        return refuse(auth, route, `${MEMBER_SENT_AT_HEADER} must be a non-negative safe integer in epoch milliseconds`, 'invalid_field');
       }
       const admission = await admit(body.text);
       if (admission instanceof Response) return admission;
@@ -731,7 +733,7 @@ export function createServer(deps: ServerDeps) {
 
   /** Runs a registered operation over the credential a member presented. It receives the decision and the body, and no Project the request named. */
   async function operated(operation: SessionOperation, route: MemberRoute, decision: Authorized, request: Request, env: ServerEnv, auth: MemberAuth, decoded: DecodedBody, now: number, carried: CarriedInput = {}): Promise<Response> {
-    if (!isOperationHandler(operation, route.authorization)) return refuse(auth, shapeOf(route), NOT_ADMIN, 'not_admin');
+    if (!isOperationHandler(operation, route.authorization)) return refuse(auth, route, NOT_ADMIN, 'not_admin');
     return operation.invoke(decision, { env, now, origin: new URL(request.url).origin, params: {}, searchParams: new URLSearchParams(),
       body: decoded.form === 'object' ? decoded.fields : {}, form: decoded.form, ...carried,
       credential: { expiresAt: auth.expiresAt, lineageRoot: auth.lineageRoot, lineageStartedAt: auth.lineageStartedAt, runtime: auth.runtime, report: machineContractHeaders(request) } }, deps.now);
@@ -741,10 +743,10 @@ export function createServer(deps: ServerDeps) {
   async function asCredential(request: Request, env: ServerEnv, auth: MemberAuth, machineId: string, route: CredentialRoute, params: Record<string, string>, now: number): Promise<Response> {
     try {
       const body = await readBoundedBody(request, MAX_BODY_BYTES);
-      if (!body.ok) return refuse(auth, shapeOf(route), body.reason, 'body_cap');
+      if (!body.ok) return refuse(auth, route, body.reason, 'body_cap');
       if (route.authorization.action === 'bootstrap') {
         const malformed = emptyBodyRefusal(body.text);
-        if (malformed !== null) return refuse(auth, shapeOf(route), malformed.reason, malformed.classifier);
+        if (malformed !== null) return refuse(auth, route, malformed.reason, malformed.classifier);
       }
       const decoded = decodeBody(body.text);
       const fields = decoded.form === 'object' ? decoded.fields : {};
@@ -754,11 +756,11 @@ export function createServer(deps: ServerDeps) {
         const { code, message } = authorization;
         if (code === 'placing') return unavailableFor(route);
         if (code === 'lookup_miss') return Response.json({ persisted: true, project: null });
-        if (code === 'no_project' || code === 'repository_held') return refuse(auth, shapeOf(route), message, 'no_project');
+        if (code === 'no_project' || code === 'repository_held') return refuse(auth, route, message, 'no_project');
         if (code === 'not_found' && route.authorization.resolver === 'member') return Response.json({ persisted: false, code, reason: PROJECT_MEMBER_REFUSALS[code] });
-        if (code === 'bootstrap') return refuse(auth, shapeOf(route), LINK_REQUIRES_ADMIN, 'link_requires_admin');
+        if (code === 'bootstrap') return refuse(auth, route, LINK_REQUIRES_ADMIN, 'link_requires_admin');
         if (code === 'owner_pending' || code === 'not_owner') return Response.json({ persisted: false, code, reason: code });
-        return refuse(auth, shapeOf(route), NOT_ADMIN, 'not_admin');
+        return refuse(auth, route, NOT_ADMIN, 'not_admin');
       }
       const answered = await operated(route.credential, route, authorization, request, env, auth, decoded, now);
       return await memberMachineSettings(request, env, auth, authorization, answered, route);
@@ -859,15 +861,15 @@ export function createServer(deps: ServerDeps) {
    */
   async function asRun(request: Request, env: ServerEnv, auth: MemberAuth, route: ProtocolRoute, now: number): Promise<Response> {
     const projectId = requestedProject(request);
-    if (projectId === null) return refuse(auth, shapeOf(route), NO_PROJECT, 'no_project');
+    if (projectId === null) return refuse(auth, route, NO_PROJECT, 'no_project');
     const decision = await authorizeHttp(env, route.authorization, { kind: 'run', tokenId: auth.tokenId }, { projectId }, now);
     if (decision.kind === 'refused') return decision.code === 'no_project'
-      ? refuse(auth, shapeOf(route), decision.message, decision.code) : refuse(auth, shapeOf(route), NO_LIVE_RUN, 'no_run');
-    if (decision.scope.kind !== 'heldRun') return refuse(auth, shapeOf(route), RUN_SCOPE, 'run_scope');
+      ? refuse(auth, route, decision.message, decision.code) : refuse(auth, route, NO_LIVE_RUN, 'no_run');
+    if (decision.scope.kind !== 'heldRun') return refuse(auth, route, RUN_SCOPE, 'run_scope');
     const held = decision.scope.run;
     try {
       const body = await readBoundedBody(request, MAX_BODY_BYTES);
-      if (!body.ok) return refuse(auth, shapeOf(route), held.task === CARD_TASK ? `${body.reason}. ${CARD_WRITE_BOUND}` : body.reason, 'body_cap');
+      if (!body.ok) return refuse(auth, route, held.task === CARD_TASK ? `${body.reason}. ${CARD_WRITE_BOUND}` : body.reason, 'body_cap');
       return await spoken(route, decision, env, body.text, now, request);
     } catch (err) {
       return failed(env, auth, route, err);
@@ -881,7 +883,7 @@ export function createServer(deps: ServerDeps) {
    */
   async function asRunControl(request: Request, env: ServerEnv, auth: MemberAuth, route: RunControlRoute, now: number): Promise<Response> {
     const turnedAway = async (reason: string, code: Classifier & RunControlRefusalCode): Promise<Response> => {
-      const answer = refuse(auth, shapeOf(route), reason, code);
+      const answer = refuse(auth, route, reason, code);
       const refusalId = await recordRunControlRefusal(env.db, auth.tokenId, code);
       return refusalId === null ? answer : Response.json({ ...await answer.json() as object, refusalId });
     };

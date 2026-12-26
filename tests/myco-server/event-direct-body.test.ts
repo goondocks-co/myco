@@ -247,7 +247,7 @@ describe('direct object-store intake of an event payload', () => {
     const t = await member(e);
     const oversized = '0'.repeat(MAX_BODY_BYTES + 1);
     const event = await json(await worker.fetch(memberPost(t.token, oversized), e.env));
-    expect(event).toEqual({ persisted: false, code: 'body_cap', reason: `${bodyCapReason(MAX_BODY_BYTES + 1, MAX_BODY_BYTES)} ${EVENT_BODY_CAP_NEXT_CALL}` });
+    expect(event).toEqual({ persisted: false, code: 'body_cap', final: true, reason: `${bodyCapReason(MAX_BODY_BYTES + 1, MAX_BODY_BYTES)} ${EVENT_BODY_CAP_NEXT_CALL}` });
     const tool = await json(await worker.fetch(memberPost(t.token, oversized, '/mcp'), e.env));
     expect(JSON.stringify(tool)).toContain(bodyCapReason(MAX_BODY_BYTES + 1, MAX_BODY_BYTES));
     expect(JSON.stringify(tool)).not.toContain('/blobs');

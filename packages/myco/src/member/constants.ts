@@ -1,5 +1,5 @@
 import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
-import { joinRefusal } from '@goondocks/myco-shared/member-protocol';
+import { joinRefusal, refusalFinal, REFUSAL_SUBJECT as refusalSubject, type RefusalSubject } from '@goondocks/myco-shared/member-protocol';
 /**
  * Member-side constants: the protocol the member speaks, the classification
  * codes it acts on, its time budgets, and its spool retention. A leaf — the
@@ -57,48 +57,11 @@ export function isMemberCode(value: unknown): value is MemberCode {
   return typeof value === 'string' && (MEMBER_CODES as readonly string[]).includes(value);
 }
 
-/**
- * What a refusal judges, for every code the server can answer: the record
- * itself (its bytes, its shape, its ids, or a row the Deployment already holds
- * under them); the session it belongs to; what the Deployment holds or allows
- * at the moment; the credential presenting it; the member's clock; the
- * server's version; or nothing the code names. Closed over `MEMBER_CODES`: a
- * code the server adds is classified here before it compiles.
- */
-export type RefusalSubject = 'record' | 'session' | 'deployment' | 'credential' | 'clock' | 'server-version' | 'unclassified';
+/** What each code judges, over the table the server says a refusal's finality by: a code the server adds is classified there before this compiles. */
+export const REFUSAL_SUBJECT: Readonly<Record<MemberCode, RefusalSubject>> = refusalSubject;
 
-export const REFUSAL_SUBJECT: Readonly<Record<MemberCode, RefusalSubject>> = {
-  body_cap: 'record', blob_cap: 'record', plan_cap: 'record', digest_mismatch: 'record', media_type: 'record', blob_length_mismatch: 'record',
-  parse: 'record', id_grammar: 'record', invalid_field: 'record', event_id_conflict: 'record', projection_conflict: 'record', identity_mismatch: 'record',
-  stale: 'record', spore_erased: 'record', session_tombstoned: 'session',
-  project_header: 'deployment', no_project: 'deployment', project_archived: 'deployment', blob_absent: 'deployment', offset_gap: 'deployment', offset_overlap: 'deployment',
-  transcript_replaced: 'deployment', import_disabled: 'deployment', content_length: 'deployment', empty_body: 'deployment', unavailable: 'deployment',
-  link_requires_admin: 'deployment',
-  quota: 'credential', no_machine_identity: 'credential', refresh_too_early: 'credential', lineage_expired: 'credential', non_rotating: 'credential',
-  enrollment_unknown: 'credential', enrollment_used: 'credential', enrollment_expired: 'credential', enrollment_revoked: 'credential',
-  identity_claimed: 'credential', enrollment_no_project: 'credential', run_scope: 'credential', no_run: 'credential',
-  project_mismatch: 'credential', not_admin: 'credential',
-  clock_skew: 'clock',
-  record_identity_scheme_unsupported: 'server-version',
-  unknown_kind: 'server-version', unknown_field: 'server-version', route_retired: 'server-version', field_retired: 'server-version',
-  refused: 'unclassified',
-};
-
-/** Subjects a later answer cannot change: a refusal of the record or its session is repeated for the same bytes, whenever they are sent. */
-const FINAL_SUBJECTS: readonly RefusalSubject[] = ['record', 'session'];
-
-/**
- * What a refusal says about the bytes it refused. `permanent`: these bytes, or
- * this session, can never be accepted — sending them again only repeats the
- * refusal. `transient`: the refusal is about the Deployment, the credential,
- * the clock or the server's version, and the same bytes may be accepted later.
- */
-export const REFUSAL_PERMANENCE: Readonly<Record<MemberCode, 'permanent' | 'transient'>> = Object.fromEntries(
-  MEMBER_CODES.map((code) => [code, FINAL_SUBJECTS.includes(REFUSAL_SUBJECT[code]) ? 'permanent' : 'transient']),
-) as Record<MemberCode, 'permanent' | 'transient'>;
-
-/** Whether a refusal with `code` is final for the bytes it refused. */
-export const refusalPermanent = (code: MemberCode): boolean => REFUSAL_PERMANENCE[code] === 'permanent';
+/** Whether a refusal is final for the bytes it refused: by its code, or, for a code this build does not know, by what the server said of it. */
+export const refusalPermanent = ({ code, final }: { code: MemberCode; final?: boolean }): boolean => final ?? refusalFinal(code);
 
 /** Codes that re-slice a transcript from the server's held size instead of refusing. */
 export const RESLICE_CODES: readonly MemberCode[] = ['offset_gap', 'offset_overlap'];
@@ -112,6 +75,8 @@ export const MEMBER_ID_NAMESPACE = '6f0b1f8e-2c3a-4d5e-9a7b-8c1d2e3f4a5b';
 export const MEMBER_INLINE_TEXT_MAX_BYTES = 196_608;
 /** A transcript is shipped in segments of at most this many bytes. Under the server blob cap. */
 export const TRANSCRIPT_SLICE_BYTES = 8 * 1024 * 1024;
+/** A send of at most this many bytes that times out says the Deployment is out of reach; a larger one, that it was too much for the connection. */
+export const SEND_FLOOR_BYTES = 256 * 1024;
 /**
  * Bytes of a transcript the head digest covers (#1148).
  *

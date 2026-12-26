@@ -587,6 +587,42 @@ describe('the backlog walk', () => {
     expect(segmentsOf(rig, 'sess-skew')).toBe(1);
   });
 
+  it('sends less after a send times out and more again once they arrive, without calling the Deployment offline for one that is too large', async () => {
+    const rig = await memberRig();
+    const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s' }, { mycoHome });
+    const file = path.join(mycoHome, 'long.jsonl');
+    const line = `${JSON.stringify({ type: 'user', message: { role: 'user', content: 'w'.repeat(200_000) } })}\n`;
+    fs.writeFileSync(file, line.repeat(30));
+    spool.append('sess-a', promptEvent({ agent: 'claude-code', sessionId: 'sess-a', stage: spool.stagerFor('sess-a'), version: 't' }, { promptId: mintId(), text: 'x'.repeat(2_000_000) }));
+    spool.append('sess-b', promptEvent({ agent: 'claude-code', sessionId: 'sess-b', stage: spool.stagerFor('sess-b'), version: 't' }, { promptId: mintId(), text: 'small' }));
+    updateSessionState(spool.dir, 'sess-b', (s) => { s.agent = 'claude-code'; s.endedAt = 1; s.transcript = { path: file, transcriptId: `tx_${'a'.repeat(32)}`, inode: 1, nextOffset: 0, parsedSize: 0 }; });
+    let carries = 1_000_000;
+    const sent: number[] = [];
+    const client = new ServerClient({ serverUrl: 'https://s', token: rig.token, projectId: 'proj_1' }, async (input, init) => {
+      const request = new Request(input, init);
+      const size = Number(request.headers.get('content-length') ?? 0);
+      if (size > 0) sent.push(size);
+      if (size <= carries) return rig.fetch(request);
+      if (size > 5_000_000) carries = Infinity;
+      return new Promise((_r, reject) => { init?.signal?.addEventListener('abort', () => reject(new Error('aborted'))); });
+    });
+    const budget = { ...unboundedBudget(), connectTimeoutMs: 100, requestTimeoutMs: 1000 };
+    const walk = () => drainBacklog(spool, client, budget, { force: true, rescan: true, machineId: 'machine_1' });
+
+    // One prompt's bytes cannot be cut, so they wait; the transcript of the next session goes in pieces the connection carries.
+    expect((await walk()).sessions.map((s) => [s.sessionId, s.events?.endedBy, s.transcripts])).toEqual([['sess-a', 'oversize', undefined], ['sess-b', 'drained', { shipped: expect.any(Number), endedBy: 'done' }]]);
+    expect(readSessionState(spool.dir, 'sess-b').transcript?.nextOffset).toBe(fs.statSync(file).size);
+    expect(spool.readLatch()).toBeNull();
+    const [prompt, first, second, ...rest] = sent;
+    expect([prompt, first! > 5_000_000, second! < first! / 2, Math.max(...rest) > second!]).toEqual([2_000_000, true, true, true]);
+
+    // Nothing small arrives either: that is the Deployment out of reach.
+    carries = 0;
+    fs.appendFileSync(file, line);
+    await walk();
+    expect(spool.readLatch()).not.toBeNull();
+  });
+
   it('never uploads a transcript refused for good again, not even from its own session\'s turn end', async () => {
     const rig = await memberRig();
     registerTestMember({ mycoHome, token: rig.token, tokenId: rig.tokenId, projectId: PROJECT, expiresAt: rig.expiresAt, serverUrl: SERVER_URL });

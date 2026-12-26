@@ -40,10 +40,10 @@ describe('an archived project', () => {
     const before = { events: r.count('events'), blobs: r.count('blobs') };
 
     const event = await r.post({ eventId: uuid(11) });
-    expect(event).toEqual({ persisted: false, code: 'project_archived', reason: expect.stringContaining('archived') });
+    expect(event).toEqual({ persisted: false, code: 'project_archived', final: false, reason: expect.stringContaining('archived') });
     const bytes = utf8('archived bytes');
     const blob = await json(await r.fetch(blobPost(r.token, await sha256HexOf(bytes), bytes)));
-    expect(blob).toEqual({ stored: false, code: 'project_archived', reason: expect.stringContaining('archived') });
+    expect(blob).toEqual({ stored: false, code: 'project_archived', final: false, reason: expect.stringContaining('archived') });
     expect({ events: r.count('events'), blobs: r.count('blobs') }).toEqual(before);
   });
 

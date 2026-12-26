@@ -74,7 +74,7 @@ describe('a Project named by a request', () => {
         const res = await worker.fetch(post(r.tokens[MEMBER].token, project, 1), r.env);
         answers.push({ status: res.status, protocol: res.headers.get(PROTOCOL_HEADER), body: await json(res) });
       }
-      expect(answers).toEqual(Array(3).fill({ status: 200, protocol: String(SERVER_PROTOCOL), body: { persisted: false, code: 'no_project', reason: expect.any(String) } }));
+      expect(answers).toEqual(Array(3).fill({ status: 200, protocol: String(SERVER_PROTOCOL), body: { persisted: false, code: 'no_project', final: false, reason: expect.any(String) } }));
       expect(new Set(answers.map(({ body }) => body.reason)).size).toBe(1);
       expect([r.placed(), r.rows('SELECT event_id FROM events')]).toEqual([before, []]);
     }
