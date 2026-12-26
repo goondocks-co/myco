@@ -98,14 +98,14 @@ describe.skipIf(process.platform === 'win32')('a helper killed mid-request (G4b)
         registerTestMember({ mycoHome, token: rig.token, tokenId: rig.tokenId, projectId: PROJECT, expiresAt: rig.expiresAt, serverUrl });
         const spool = new MemberSpool({ projectId: PROJECT, serverUrl }, { mycoHome });
         const ctx = { agent: 'claude-code', sessionId: SESSION, stage: spool.stagerFor(SESSION), version: 't' };
-        spool.append(SESSION, sessionStartEvent(ctx, { branch: 'main', startedAt: Date.now(), originPath: '/work' }));
+        spool.captureAs({}).append(SESSION, sessionStartEvent(ctx, { branch: 'main', startedAt: Date.now(), originPath: '/work' }));
         // Prompts, every third one too long to travel inline, so it uploads its bytes first.
         const ids: string[] = [];
         for (let i = 0; i < 12; i++) {
           const text = i % 3 === 2 ? `${i} ${'x'.repeat(MEMBER_INLINE_TEXT_MAX_BYTES + 10)}` : `prompt ${i}`;
           const event = promptEvent(ctx, { promptId: mintId(), text });
           ids.push(event.envelope.eventId);
-          spool.append(SESSION, event);
+          spool.captureAs({}).append(SESSION, event);
         }
         // A transcript behind, not yet shipped.
         const tx = path.join(scratch('myco-killed-tx-'), `${SESSION}.jsonl`);

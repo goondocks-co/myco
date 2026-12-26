@@ -137,10 +137,6 @@ export class EventBuffer {
     if (deleted && !this.opts.keepLockCompanion) removeBufferLockCompanion(this.bufferDir, this.sessionId);
     return deleted;
   }
-
-  getFilePath(): string {
-    return this.filePath;
-  }
 }
 
 /**

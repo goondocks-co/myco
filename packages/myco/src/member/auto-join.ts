@@ -40,7 +40,7 @@ import { PENDING_MAX_RECORDS, type HeldEnd } from './pending.js';
 import { machineAutoJoinLeaves, type AutoJoinLeaves } from './machine-settings.js';
 import type { ServerHold } from './server-hold.js';
 import { isProjectId } from './constants.js';
-import { waitsForAnother } from './session-owner.js';
+import { waitsForAnother, type Login } from './session-owner.js';
 import { acquireRegistryLock, deploymentKeyFor, deploymentUrl, listDeploymentMembershipsResult, readDeploymentMembership, readRegistryEntryResult, withRegistryLock, type RegistryEntry } from './registry.js';
 
 
@@ -536,7 +536,7 @@ export function readAutoJoinState(rootKey: string, mycoHome: string, serverUrl?:
 
 /** Whether a repository's last attempt was made as a member other than the one signed in, who is then due one of their own. */
 export const askedAsAnother = (state: AutoJoinState, mycoHome: string): boolean =>
-  state.outcome !== 'joined' && state.memberId !== undefined && waitsForAnother(state.memberId, readDeploymentMembership(state.serverUrl, mycoHome) ?? {});
+  state.outcome !== 'joined' && state.memberId !== undefined && waitsForAnother(state.memberId, readDeploymentMembership(state.serverUrl, mycoHome));
 
 export function writeAutoJoinState(state: Omit<AutoJoinState, 'version'>, mycoHome: string): void {
   const file = statePath(state.rootKey, mycoHome, state.serverUrl);
@@ -862,8 +862,11 @@ export function connectionNotice(state: Pick<AutoJoinState, 'outcome' | 'reason'
   }
 }
 
-/** The sessions that met a repository on one Deployment while it had no connection, by a hash of their id, and how many are not yet reported. */
-interface SeenSessions { seen: string[]; unreported: number }
+/**
+ * The sessions that met a repository on one Deployment while it had no connection, by a hash of their id, and how many
+ * are not yet reported: those of each member who said who they are, and `unreported` of the rest.
+ */
+interface SeenSessions { seen: string[]; unreported: number; members?: Record<string, number> }
 /** The most sessions a repository remembers having met. */
 const SEEN_SESSIONS_MAX = 500;
 const seenPath = (rootKey: string, mycoHome: string, serverUrl?: string): string => serverUrl === undefined
@@ -885,27 +888,33 @@ export function sessionMetUnconnected(rootKey: string, sessionId: string, mycoHo
 }
 
 /** Count a session that met the repository, once. A lost write costs a count, never the hook. */
-export function recordSessionSeen(rootKey: string, sessionId: string, mycoHome: string, serverUrl?: string): void {
+export function recordSessionSeen(rootKey: string, sessionId: string, mycoHome: string, serverUrl: string | undefined, { memberId }: Login): void {
   try {
     const seen = readSeen(rootKey, mycoHome, serverUrl);
     const id = seenSessionId(sessionId);
     if (seen.seen.includes(id)) return;
     const file = seenPath(rootKey, mycoHome, serverUrl);
     ensureMemberDir(path.dirname(file), mycoHome);
-    writePrivateFileAtomic(file, `${JSON.stringify({ seen: [...seen.seen, id].slice(-SEEN_SESSIONS_MAX), unreported: seen.unreported + 1 })}\n`);
+    writePrivateFileAtomic(file, `${JSON.stringify({ ...seen, seen: [...seen.seen, id].slice(-SEEN_SESSIONS_MAX),
+      ...(memberId === undefined ? { unreported: seen.unreported + 1 } : { members: { ...seen.members, [memberId]: (seen.members?.[memberId] ?? 0) + 1 } }) })}\n`);
   } catch {
     // Counted at the next session.
   }
 }
 
-/** How many sessions met the repository after its last report. */
-export const unreportedSessions = (rootKey: string, mycoHome: string, serverUrl?: string): number => readSeen(rootKey, mycoHome, serverUrl).unreported;
-
-/** Note that `count` sessions were reported. */
-export function markSessionsReported(rootKey: string, count: number, mycoHome: string, serverUrl?: string): void {
+/** How many sessions `login` may speak of met the repository after its last report. */
+export function unreportedSessions(rootKey: string, mycoHome: string, serverUrl: string | undefined, { memberId }: Login): number {
   const seen = readSeen(rootKey, mycoHome, serverUrl);
-  if (count <= 0 || seen.unreported === 0) return;
-  writePrivateFileAtomic(seenPath(rootKey, mycoHome, serverUrl), `${JSON.stringify({ ...seen, unreported: Math.max(0, seen.unreported - count) })}\n`);
+  return seen.unreported + (memberId === undefined ? 0 : seen.members?.[memberId] ?? 0);
+}
+
+/** Note that `count` of the sessions `login` may speak of were reported. */
+export function markSessionsReported(rootKey: string, count: number, mycoHome: string, serverUrl: string | undefined, { memberId }: Login): void {
+  const seen = readSeen(rootKey, mycoHome, serverUrl);
+  const own = memberId === undefined ? 0 : seen.members?.[memberId] ?? 0;
+  if (count <= 0 || seen.unreported + own === 0) return;
+  writePrivateFileAtomic(seenPath(rootKey, mycoHome, serverUrl), `${JSON.stringify({ ...seen, unreported: Math.max(0, seen.unreported - Math.max(0, count - own)),
+    ...(memberId === undefined ? {} : { members: { ...seen.members, [memberId]: Math.max(0, own - count) } }) })}\n`);
 }
 
 interface LeftRepository { root: string; serverUrl?: string; projectId?: string }

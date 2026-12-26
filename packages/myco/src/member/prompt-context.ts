@@ -18,6 +18,7 @@ import { watchingFeatures } from './prefetch.js';
 import { promptContextLogPrefix } from './context-diagnostics.js';
 import { refusalPermanent } from './constants.js';
 import { HOOK_CONFIG } from '../hooks/hook-config.generated.js';
+import { waitsForAnother } from './session-owner.js';
 
 /** Maximum inline wait when a tool hook can deliver the answer later in the turn. */
 export const PROMPT_CONTEXT_TOOL_CAP_MS = 800;
@@ -47,7 +48,7 @@ const promptContextCapMs = (held: Pick<PromptRecall['asks'][string], 'late'>): n
   held.late ? PROMPT_CONTEXT_TOOL_CAP_MS : PROMPT_CONTEXT_INLINE_CAP_MS;
 
 function log(run: Pick<HookRun, 'spool' | 'credential' | 'sessionId'>, id: string, held: PromptRecall['asks'][string], delivery: string): void {
-  process.stderr.write(`${promptContextLogPrefix(run.credential.serverUrl, run.spool.projectId)}session ${terminalText(run.sessionId)} ask ${id} prompt ${terminalText(held.request.promptId ?? held.request.scopeReason ?? 'unnamed')} wait_ms=${held.waitedMs ?? 0} cap_ms=${promptContextCapMs(held)} delivery=${delivery}\n`);
+  process.stderr.write(`${promptContextLogPrefix(run.credential.serverUrl, run.spool.projectId, run.credential)}session ${terminalText(run.sessionId)} ask ${id} prompt ${terminalText(held.request.promptId ?? held.request.scopeReason ?? 'unnamed')} wait_ms=${held.waitedMs ?? 0} cap_ms=${promptContextCapMs(held)} delivery=${delivery}\n`);
 }
 
 /** The helper publishes only into the ask that made the request, even after a newer prompt replaces it. */
@@ -94,7 +95,7 @@ export async function promptContext(run: HookRun, id: string, response: HookResp
     if (held !== undefined) {
       const client = new ServerClient(run.credential, watchingFeatures(run.fetch ?? globalThis.fetch, {
         serverUrl: run.credential.serverUrl, spoolDir: run.spool.dir, mycoHome: run.mycoHome, now: run.now,
-      }), { mycoHome: run.mycoHome, credentialSource: 'env' });
+      }), { mycoHome: run.mycoHome, credentialSource: run.credential.source });
       const answer = await requestPromptContext({ ...run, client, capMs }, held.request);
       completePromptRecall(run.spool, run.sessionId, id, answer, run.now());
     }
@@ -228,6 +229,8 @@ export function hookPromptIdentity(run: PromptRenderRun, kind: 'tool' | 'subagen
 
 /** A tool hook reads only this session's current held answer and never waits for it. */
 export function toolPromptContext(run: PromptRenderRun, state: SessionState, response: HookResponse = {}): HookClaim {
+  // An answer another member's prompt was given is theirs, whoever goes on with the session.
+  if (waitsForAnother(state.memberId, run.credential)) return { events: [], response };
   const recall = state.promptRecall;
   const held = recall?.asks[recall.current];
   if (recall === undefined || held === undefined || !held.late || held.stage !== 'ready') return { events: [], response };
@@ -244,6 +247,8 @@ export async function fetchPromptRecalls(opts: {
     const recall = readSessionState(opts.spool.dir, sessionId).promptRecall;
     for (const [id, held] of Object.entries(recall?.asks ?? {})) {
       if (!canStartRequest(opts.budget, opts.now())) return true;
+      // Someone else signed in since the pass began: what this session asked waits with it.
+      if (!opts.spool.carries(opts.client, [sessionId])) break;
       if (held.stage === 'pending') {
         const answer = await requestPromptContext({ ...opts, sessionId }, held.request);
         completePromptRecall(opts.spool, sessionId, id, answer, opts.now());
@@ -252,10 +257,10 @@ export async function fetchPromptRecalls(opts: {
       if (live?.stage === 'discarded') {
         const receiptId = live.answer?.receiptId;
         if (receiptId !== undefined) {
-          const outcome = await opts.client.postPersisted('/context/discard', { sessionId, receiptId }, subRequestBudget(opts.budget, opts.capMs, opts.now()));
+          const outcome = await opts.client.postPersisted('/context/discard', { sessionId, receiptId }, subRequestBudget(opts.budget, opts.capMs, opts.now()), { spool: opts.spool, ids: [sessionId] });
           if (outcome.class !== 'acked' && outcome.class !== 'route_missing' && !(outcome.class === 'refused' && refusalPermanent(outcome))) continue;
         }
-        process.stderr.write(`${promptContextLogPrefix(opts.client.serverUrl, opts.spool.projectId)}session ${terminalText(sessionId)} ask ${id} wait_ms=${live.waitedMs ?? 0} cap_ms=${promptContextCapMs(live)} delivery=discarded\n`);
+        process.stderr.write(`${promptContextLogPrefix(opts.client.serverUrl, opts.spool.projectId, opts.client.login)}session ${terminalText(sessionId)} ask ${id} wait_ms=${live.waitedMs ?? 0} cap_ms=${promptContextCapMs(live)} delivery=discarded\n`);
         updateSessionState(opts.spool, sessionId, state => { if (state.promptRecall?.asks[id]?.stage === 'discarded') delete state.promptRecall.asks[id]; }, opts.now());
       } else if (live?.stage === 'delivered' && live.deliveryEventId === undefined) {
         updateSessionState(opts.spool, sessionId, state => { if (state.promptRecall?.asks[id]?.stage === 'delivered') delete state.promptRecall.asks[id]; }, opts.now());

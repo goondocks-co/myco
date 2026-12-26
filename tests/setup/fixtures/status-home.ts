@@ -21,7 +21,7 @@ export function statusHome(scratch: string, urls: readonly string[] = [STATUS_UR
     const spool = new MemberSpool(entry, { mycoHome: home });
     if (index === 0 || (urls.length > 1 && index === 6)) {
       const sessionId = 'status-backlog';
-      spool.append(sessionId, promptEvent({ agent: 'claude-code', sessionId, stage: spool.stagerFor(sessionId), version: '2.0.0-test' }, { promptId: mintId(), text: 'synthetic prompt' }));
+      spool.captureAs({}).append(sessionId, promptEvent({ agent: 'claude-code', sessionId, stage: spool.stagerFor(sessionId), version: '2.0.0-test' }, { promptId: mintId(), text: 'synthetic prompt' }));
       fs.writeFileSync(path.join(spool.dir, 'offline.json'), JSON.stringify({ since: STATUS_NOW, nextProbeAt: STATUS_NOW + 60_000, backoffMs: 60_000 }), { mode: 0o600 });
     }
     if (index === 1 || index === 2) spool.appendRefused({ eventId: mintId(), sessionId: 'status-refusals', kind: 'prompt', code: 'clock_skew', reason: 'Synthetic refusal', at: index === 1 ? STATUS_NOW : STATUS_NOW - 8 * 86400_000 });

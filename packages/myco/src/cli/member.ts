@@ -1156,7 +1156,7 @@ export async function runLeave(args: readonly string[], deps: MemberCliDeps = {}
     let kept = 0;
     // What another person captured here is theirs to discard.
     const removeOwn = (remove: () => boolean): boolean => {
-      kept = sessions().filter((id) => spool.waitsForAnother(id)).length;
+      kept = sessions().filter(spool.waiting()).length;
       if (kept === 0) return remove();
       for (const id of sessions()) spool.discardSession(id, (memberId) => !waitsForAnother(memberId, spool.login));
       return true;
@@ -1286,7 +1286,8 @@ export async function runLeave(args: readonly string[], deps: MemberCliDeps = {}
   }
   if (!purge) {
     const spool = new MemberSpool(entry, { mycoHome, initialize: !absent, login });
-    const depth = spool.sessionIds().filter((id) => !spool.waitsForAnother(id)).length;
+    const waits = spool.waiting();
+    const depth = spool.sessionIds().filter((id) => !waits(id)).length;
     const signedIn = readDeploymentMembershipResult(entry.serverUrl, mycoHome).status === 'present';
     if (absent) {
       const drain = commandLine(['myco', 'member', 'drain', '--server', entry.serverUrl, '--project', entry.projectId]);
@@ -1366,7 +1367,7 @@ export async function runDrain(args: readonly string[], deps: MemberCliDeps = {}
       if (backlog.endedBy === 'retired') out(`${entry.projectId}: capture kept on this machine. Run myco member join to reconnect this Project.`);
       else {
         const spool = new MemberSpool(entry, { mycoHome });
-        for (const line of backlogLines(entry.projectId, backlog, spool.sessionIds().some((id) => spool.waitsForAnother(id)))) out(line);
+        for (const line of backlogLines(entry.projectId, backlog, spool.sessionIds().some(spool.waiting()))) out(line);
       }
       if (deps.signInCapture !== undefined && backlog.endedBy !== 'done' && backlog.endedBy !== 'retired') out('Some capture is still waiting; myco member drain retries it.');
       // Retention follows the drain so acknowledged archive copies can be removed.

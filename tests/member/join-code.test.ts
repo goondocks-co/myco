@@ -15,7 +15,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { issueEnrollmentAuthority } from '@myco-server-worker/auth/enrollment.js';
 import { ENV_JOIN_CODE } from '@myco/member/constants.js';
-import { clearJoinRefusals, ensureJoinedFromCode, exchangeJoinCode, joinRefusalsDir, parseJoinCode, JOIN_CODE_REFUSALS } from '@myco/member/join-code.js';
+import { clearJoinRefusals, ensureJoinedFromCode, exchangeJoinCode, joinRefusalsDir, parseJoinCode, recordJoinAnswer, JOIN_CODE_REFUSALS } from '@myco/member/join-code.js';
 import { readDeploymentMembership, readRegistryEntry } from '@myco/member/registry.js';
 import { tempMycoHome, unjoinedRig } from './helpers/server.js';
 import { registerTestMember } from './helpers/hooks.js';
@@ -61,6 +61,16 @@ describe('spending a join code', () => {
     if (!result.ok) return;
     expect({ role: result.answer.role, projectId: result.answer.projectId }).toEqual({ role: 'admin', projectId: 'proj_1' });
     expect(r.rows('member_credentials')).toBe(1);
+  });
+
+  it('records a sign-in whose answer says no member as one that names nobody', async () => {
+    const mycoHome = tempMycoHome();
+    const answered = await exchangeJoinCode({ serverUrl: 'https://s', key: KEY }, { machineId: 'machine_sandbox', forProject: false,
+      fetch: (async () => Response.json({ joined: true, token: MYCO_TOKENS.member.format('t'.repeat(43)), tokenId: 'token-id', expiresAt: 1, role: 'member', projectId: null })) as unknown as typeof fetch });
+    if (!answered.ok) throw new Error(answered.reason);
+    recordJoinAnswer({ serverUrl: 'https://s' }, answered.answer, { mycoHome, machineId: 'machine_sandbox' });
+    expect(readDeploymentMembership('https://s', mycoHome)).toMatchObject({ tokenId: 'token-id' });
+    expect(readDeploymentMembership('https://s', mycoHome)!.memberId).toBeUndefined();
   });
 
   it('reports the Deployment\'s own refusal rather than a failure to reach it', async () => {

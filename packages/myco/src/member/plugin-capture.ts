@@ -5,13 +5,15 @@ import { HOOK_CONFIG } from '../hooks/hook-config.generated.js';
 import { createPluginCaptureStore } from './plugin-capture-store.js';
 import { routingKey, type MemberRoutingIdentity } from './routing.js';
 import { readSessionState } from './session-state.js';
+import { answeredMember } from './session-owner.js';
 import type { MemberSpool } from './spool.js';
 import { assertMemberPathContained, memberRoot } from './store.js';
 import { transcriptPointerFor } from './transcript.js';
 import { memberTranscriptScopeForPath, prepareMemberTranscriptScope } from './transcript-routing.js';
 
 const FORMAT = 1;
-interface CaptureScope { directory: string; agent: string; sessionId: string }
+/** `memberId` is who was signed in as the record was kept: null where nobody was said, absent from a plugin that does not say. */
+interface CaptureScope { directory: string; agent: string; sessionId: string; memberId?: string | null }
 
 /** Recover retained plugin records through the same capability used by their producers. */
 export function recoverPluginCapture(spool: MemberSpool, now: () => number, source?: { path: string; route: MemberRoutingIdentity; pendingRootKey: string }): { more: boolean } {
@@ -36,7 +38,9 @@ export function recoverPluginCapture(spool: MemberSpool, now: () => number, sour
     const inbox = path.join(claims, entry.name);
     try {
       assertMemberPathContained(inbox, spool.mycoHome);
-      const files = fs.readdirSync(inbox).filter(file => file.endsWith('.jsonl')).sort();
+      // The oldest record says whose the session is: whoever captured it first.
+      const files = fs.readdirSync(inbox).filter(file => file.endsWith('.jsonl')).map(file => ({ file, at: fs.statSync(path.join(inbox, file)).mtimeMs }))
+        .sort((a, b) => a.at - b.at || a.file.localeCompare(b.file)).map(({ file }) => file);
       if (files.length === 0) continue;
       let scope: CaptureScope | undefined;
       for (const file of files) {
@@ -61,14 +65,15 @@ export function recoverPluginCapture(spool: MemberSpool, now: () => number, sour
       if (spool.routing !== null && key === routingKey(spool.routing)) prepareMemberTranscriptScope(spool.routing, spool.mycoHome);
       const file = transcript(scope.directory, scope.agent, scope.sessionId);
       assertMemberPathContained(file, spool.mycoHome);
-      store ??= createPluginCaptureStore({ note, home: () => spool.mycoHome, routing: () => key, transcript, format: FORMAT });
+      store ??= createPluginCaptureStore({ note, home: () => spool.mycoHome, routing: () => key, transcript, format: FORMAT, member: () => null });
       if (!store.recoverInbox(scope.directory, scope.agent, scope.sessionId)) { more = true; continue; }
       const state = readSessionState(spool.dir, scope.sessionId);
       const pointer = transcriptPointerFor(file, getMachineId(), state.transcript, scope.agent);
       if (pointer === null) throw new Error('Recovered plugin transcript is unavailable');
       const size = fs.statSync(file).size;
       if (state.transcript?.transcriptId === pointer.transcriptId && pointer.nextOffset >= size) continue;
-      spool.appendAndRecord(scope.sessionId, [], next => {
+      const capturedBy = scope.memberId === undefined ? undefined : { memberId: answeredMember(scope.memberId) };
+      spool.recoverSession(scope.sessionId, capturedBy, next => {
         next.agent = scope!.agent;
         next.transcript = pointer;
         next.hookAt = now();

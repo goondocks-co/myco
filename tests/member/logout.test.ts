@@ -543,7 +543,7 @@ describe('Deployment-scoped logout', () => {
     for (const serverUrl of [A, B]) {
       const folder = path.join(home, 'Repos', serverUrl === A ? 'held-personal' : 'held-work');
       fs.mkdirSync(folder, { recursive: true });
-      const held = pendingSpool({ root: folder, rootKey: rootKeyFor(folder, mycoHome), serverUrl }, { mycoHome, now: 1 })!;
+      const held = pendingSpool({ root: folder, rootKey: rootKeyFor(folder, mycoHome), serverUrl }, { login: {}, mycoHome, now: 1 })!;
       fs.writeFileSync(path.join(held.dir, 'session.jsonl'), 'retained capture\n');
     }
     const before = tree(path.join(mycoHome, 'member', 'pending'));

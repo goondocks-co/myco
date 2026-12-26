@@ -116,7 +116,7 @@ export function autoJoinHold(opts: {
   const hold = (notice: string | null): AutoJoinHold => {
     const repo = { root: opts.root, rootKey, serverUrl };
     return {
-      repo, spool: pendingSpool(repo, { mycoHome: opts.mycoHome, now: opts.now }),
+      repo, spool: pendingSpool(repo, { mycoHome: opts.mycoHome, now: opts.now, login: { memberId: membership.memberId } }),
       credential: { serverUrl, token: membership.token, tokenId: membership.tokenId, memberId: membership.memberId, projectId: '', source: 'registry', root: opts.root },
       notice,
     };
@@ -139,7 +139,7 @@ export function autoJoinHold(opts: {
   // A new session lets the helper learn about a dashboard connection before the retry is due: at its start, or at the
   // first hook of an agent that announces none.
   const checkConnection = (opts.hookName === 'session-start' || !runsHook(opts.agent, 'session-start')) && !sessionMetUnconnected(rootKey, opts.sessionId, opts.mycoHome, serverUrl) && canConnectOnDashboard(state);
-  recordSessionSeen(rootKey, opts.sessionId, opts.mycoHome, serverUrl);
+  recordSessionSeen(rootKey, opts.sessionId, opts.mycoHome, serverUrl, membership);
   if (standing === 'due' || (standing === 'waiting' && checkConnection)) {
     opts.later(() => requestJoin(opts.root, rootKey, serverUrl, opts.mycoHome, opts.now));
     opts.later(join);

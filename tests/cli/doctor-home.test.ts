@@ -223,7 +223,7 @@ describe('home doctor', () => {
     const { roots: [root, alias], spool } = connectedCapture();
     writeRegistryEntry({ ...readRegistryEntry(root, home)!, root: alias }, { mycoHome: home });
     for (const sessionId of ['both', 'transcript-only']) transcript(spool, sessionId, now - 120_000);
-    spool.append('both', promptEvent({ stage: unexpectedBlob, agent: 'claude-code', sessionId: 'both', now: () => now - 180_000 }, { promptId: mintId(), text: 'waiting event' }));
+    spool.captureAs({}).append('both', promptEvent({ stage: unexpectedBlob, agent: 'claude-code', sessionId: 'both', now: () => now - 180_000 }, { promptId: mintId(), text: 'waiting event' }));
     const result = await output();
     expect(result.ok).toBe(true);
     expect((await output(['--all'])).text).toContain('2 sessions waiting (1 with events, 2 with transcripts); oldest activity 3 minutes ago');
@@ -234,7 +234,7 @@ describe('home doctor', () => {
   it('keeps growing transcripts and sessions idle between turns out of attention', async () => {
     const { root, spool } = connectedCapture();
     recordDefaultDeployment(personal, { mycoHome: home });
-    spool.append('live', promptEvent({ stage: unexpectedBlob, agent: 'claude-code', sessionId: 'live', now: () => now - 1000 }, { promptId: mintId(), text: 'capture in progress' }));
+    spool.captureAs({}).append('live', promptEvent({ stage: unexpectedBlob, agent: 'claude-code', sessionId: 'live', now: () => now - 1000 }, { promptId: mintId(), text: 'capture in progress' }));
     for (const [sessionId, minutes] of [['live', 1], ['idle', 57]] as const) transcript(spool, sessionId, now - minutes * 60_000);
     const compact = await output();
     expect(compact.text).toContain('nothing needs attention');
@@ -249,7 +249,7 @@ describe('home doctor', () => {
 
   it('says what a full Deployment keeps waiting here, why, and that none of it is lost, in doctor and setup', async () => {
     const { root, spool } = connectedCapture();
-    spool.append('held', promptEvent({ stage: unexpectedBlob, agent: 'claude-code', sessionId: 'held', now: () => now - 3_600_000 }, { promptId: mintId(), text: 'waiting event' }));
+    spool.captureAs({}).append('held', promptEvent({ stage: unexpectedBlob, agent: 'claude-code', sessionId: 'held', now: () => now - 3_600_000 }, { promptId: mintId(), text: 'waiting event' }));
     spool.markOffline(now, 60_000, 'store_size');
     const problem = (await output()).lines.find(line => line.startsWith('  WARN Capture waiting:'))!;
     for (const text of [problem, (await setupOutput()).text]) {
@@ -313,6 +313,9 @@ describe('home doctor', () => {
       { kind: 'payload', key: 'recent', at: now }, { kind: 'plan', key: 'old', at: now - 10 * 86400_000 },
       { kind: 'record', key: 'damage', at: now },
     ]);
+    new CaptureLossLedger(spool.dir, () => now, 'mem_another').record([{ kind: 'payload', key: 'of-another', at: now }]);
+    updateSessionState(spool.dir, 'of-another', (state) => { state.memberId = 'mem_another'; });
+    spool.appendRefused({ eventId: 'of-another', sessionId: 'of-another', kind: 'prompt', code: 'parse', reason: 'bad', at: now });
     const result = await output();
     expect(result.ok).toBe(true);
     expect(result.text).not.toContain('some capture could not be checked');
@@ -675,7 +678,7 @@ describe('home doctor', () => {
       `  Repository: WARN ${gone}: the folder is not there now. If you deleted or moved it, run \`myco member leave --root '${gone}'\` to end its connection. Sessions already delivered stay in the Project.`,
     ]);
     expect(affectedRows(rows, kept)).toEqual(keptRows);
-    spool.append('waiting', promptEvent({ stage: unexpectedBlob, agent: 'claude-code', sessionId: 'waiting', now: () => now }, { promptId: mintId(), text: 'Queued' }));
+    spool.captureAs({}).append('waiting', promptEvent({ stage: unexpectedBlob, agent: 'claude-code', sessionId: 'waiting', now: () => now }, { promptId: mintId(), text: 'Queued' }));
     // Transcript bytes inside their send interval are up to date.
     updateSessionState(spool.dir, 'waiting', state => { Object.assign(state, { transcriptsSentAt: now, transcript: { path: import.meta.path, transcriptId: 'tx', inode: 0, nextOffset: 1, parsedSize: 0 } }); });
     expect(affectedRows((await output(['--all'])).lines, gone)[1]).toContain('1 Project session(s) waiting to deliver (1 with events, 0 with transcripts)');

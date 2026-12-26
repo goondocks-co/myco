@@ -90,7 +90,7 @@ describe('a repository\'s pending lock', () => {
     const event = { envelope: { eventId: '00000000-0000-4000-8000-000000000001', sessionId: 's', kind: 'session.start', createdAt: 1, channel: 'cli', producer: { adapter: 'claude-code', version: '1' }, payload: {} } } as never;
     const appendHolder = await holdPendingLock(mycoHome, rootKey, 1_500);
     const appendStarted = Date.now();
-    expect(appendPending(repo, 's', [event], undefined, { mycoHome, now: Date.now() })).toBe('pending');
+    expect(appendPending(repo, 's', [event], undefined, { login: {}, mycoHome, now: Date.now() })).toBe('pending');
     expect(Date.now() - appendStarted).toBeGreaterThanOrEqual(1_000);
     await appendHolder.exited;
 

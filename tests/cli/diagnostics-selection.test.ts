@@ -173,7 +173,7 @@ describe('member status over a spool it could not read', () => {
     const root = project('alpha', 'proj_alpha');
     const spool = new MemberSpool({ projectId: 'proj_alpha', serverUrl: SERVER }, { mycoHome });
     const ctx: EnvelopeContext = { agent: 'claude-code', sessionId: 'sess-a', stage: spool.stagerFor('sess-a'), version: '2.0.0-test' };
-    spool.append('sess-a', promptEvent(ctx, { promptId: mintId(), text: 'a turn' }));
+    spool.captureAs({}).append('sess-a', promptEvent(ctx, { promptId: mintId(), text: 'a turn' }));
     const lock = path.join(spool.dir, '.sess-a.lock');
     fs.rmSync(lock, { force: true });
     fs.mkdirSync(lock);

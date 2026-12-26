@@ -508,13 +508,11 @@ describe('member seam boundary (transitive)', () => {
     expect(() => resolveSpecifier(from, '@goondocks/myco-server/db/index.js')).toThrow('not an entry');
   });
 
-  it('sends nothing of a session without asking whose it is (`MemberSpool.maySend`, `sendable`)', () => {
-    const senders = [...listTs(path.join(SRC_ROOT, 'member')), ...listTs(path.join(SRC_ROOT, 'cli')), ...listTs(path.join(SRC_ROOT, 'hooks'))]
-      .filter((file) => path.basename(file) !== 'transport.ts')
-      .map((file) => ({ file: path.relative(SRC_ROOT, file), code: codeOf(fs.readFileSync(file, 'utf8'), file) }))
-      .filter(({ code }) => /\.(postEvent|postBlob|importPlan)\(|["']\/context\//.test(code));
-    expect(senders.length).toBeGreaterThan(4);
-    expect(senders.filter(({ code }) => !/\.(maySend|sendable|waitsForAnother)\(/.test(code)).map(({ file }) => file)).toEqual([]);
+  it('says a request names no session only where one asks after a Project, not after captured work', () => {
+    const unnamed = [...listTs(path.join(SRC_ROOT, 'member')), ...listTs(path.join(SRC_ROOT, 'cli')), ...listTs(path.join(SRC_ROOT, 'hooks'))]
+      .flatMap((file) => [...codeOf(fs.readFileSync(file, 'utf8'), file).matchAll(/sessions: "none"|, "none"\)|\? "none" : \{/g)].map(() => path.relative(SRC_ROOT, file)));
+    // The refresh of a credential, the preview of a Project's own context, and the three that name one only where they hold it.
+    expect(unnamed.sort()).toEqual(['member/legacy-confirmation.ts', 'member/legacy-import.ts', 'member/legacy-import.ts', 'member/prefetch.ts', 'member/transport.ts'].map((file) => path.normalize(file)));
   });
 
   it('scans literals in code, not in comments — regex- and string-aware, dead code included', () => {

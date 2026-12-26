@@ -7,6 +7,11 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { describe, expect, it } from 'bun:test';
 import { snippetModule } from '../support/plugin-snippet.js';
+import { sessionStartEvent } from '@myco/member/envelope.js';
+import { recoverPluginCapture } from '@myco/member/plugin-capture.js';
+import { writeDeploymentMembership } from '@myco/member/registry.js';
+import { routingKey } from '@myco/member/routing.js';
+import { MemberSpool } from '@myco/member/spool.js';
 import { issueMemberToken } from '../myco-server/helpers/member-token.js';
 import { sha256HexOf } from '@myco-server-worker/hash.js';
 import { publishDocuments } from '@myco-server-worker/ingest/publish.js';
@@ -68,6 +73,27 @@ async function parse(text: string, agent: string, options: { endedAt?: number; s
 }
 
 describe('plugin capture recovery', () => {
+  it('names the member a record was kept under, whoever is signed in as it is recovered, and leaves a record that says none to the next hook', () => {
+    const route = { serverUrl: 'https://plugin.example', projectId: 'proj_1' };
+    const r = rig('opencode');
+    const mycoHome = r.env.MYCO_HOME;
+    const signIn = (memberId: string) => writeDeploymentMembership({ serverUrl: route.serverUrl, token: `token-${memberId}`, memberId, machineId: 'machine_plugin', joinedAt: 1, updatedAt: 1 }, { mycoHome });
+    const plugin = snippetModule(r.env, [], [], undefined, routingKey(route), () => NOW, fs, () => 0);
+    signIn('mem_first');
+    expect(plugin.retainPendingCapture('/repo', 'opencode', 'of-first', { type: 'prompt', text: 'mine' })).toBe('committed');
+    plugin.retainPendingCapture('/repo', 'opencode', 'older', { type: 'prompt', text: 'mine' });
+    const inbox = path.join(mycoHome, 'member', 'claims', routingKey(route), 'opencode-older.lock.pending');
+    for (const name of fs.readdirSync(inbox)) fs.writeFileSync(path.join(inbox, name), fs.readFileSync(path.join(inbox, name), 'utf8').replace(',"memberId":"mem_first"', ''));
+    signIn('mem_second');
+    const spool = new MemberSpool(route, { mycoHome });
+    recoverPluginCapture(spool, () => NOW);
+    expect(spool.waitsForAnother('of-first')).toBe(true);
+    expect(fs.readFileSync(plugin.transcriptPathFor('/repo', 'opencode', 'of-first'), 'utf8')).not.toContain('mem_first');
+    expect(spool.waitsForAnother('older')).toBe(false);
+    spool.captureAs({ memberId: 'mem_first' }).append('older', sessionStartEvent({ agent: 'opencode', sessionId: 'older', stage: spool.stagerFor('older'), now: () => NOW }, { startedAt: NOW, originPath: '/repo' }));
+    expect(spool.waitsForAnother('older')).toBe(true);
+  });
+
   it('retries exact-token cleanup after a temporary gate removal failure', () => {
     const r = rig('opencode');
     let failCleanup = false;

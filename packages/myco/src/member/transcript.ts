@@ -619,7 +619,7 @@ export async function shipTranscriptSegments(
     if (spool.retired(client)) return { shipped, endedBy: 'retired' };
     const share = clippedRequestBudget(budget, now());
     const sentAt = performance.now();
-    const blob = await client.postBlob(bytes, source.sha256, source.mediaType, share, 'transcript');
+    const blob = await client.postBlob(bytes, source.sha256, source.mediaType, share, { spool, ids: [sessionId] }, 'transcript');
     if (blob.class !== 'acked') {
       // One policy for what an outcome does: the spool's `endPass` owns the
       // latch and the diagnostics, here as much as on the event path — and,
@@ -642,7 +642,7 @@ export async function shipTranscriptSegments(
     spool.growSend(bytes.byteLength, performance.now() - sentAt, share.requestTimeoutMs);
     if (blob.blobKey) event.envelope.payload.blob = blob.blobKey;
     if (spool.retired(client)) return { shipped, endedBy: 'retired' };
-    const outcome = await client.postEvent(event.envelope, clippedRequestBudget(budget, now()));
+    const outcome = await client.postEvent(event.envelope, clippedRequestBudget(budget, now()), spool);
     switch (outcome.class) {
       case 'acked': {
         spool.clearLatch();

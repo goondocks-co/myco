@@ -202,11 +202,11 @@ describe('myco login', () => {
     registerTestMember({ mycoHome: home, root, serverUrl: 'https://s', projectId: 'proj_1', token: 'expired', tokenId: 'mt_old', expiresAt: 1 });
     const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s' }, { mycoHome: home });
     const event = (stage: MemberSpool, sessionId: string) => promptEvent({ agent: 'claude-code', sessionId, stage: stage.stagerFor(sessionId), version: 't' }, { promptId: mintId(), text: 'waits' });
-    spool.append('sess-sent', event(spool, 'sess-sent'));
+    spool.captureAs({}).append('sess-sent', event(spool, 'sess-sent'));
     const folder = path.join(root, 'unjoined');
     const repo = { root: folder, rootKey: rootKeyFor(folder, home), serverUrl: 'https://s' };
     const at = Date.now() - 1000;
-    appendPending(repo, 'sess-held', [event(pendingSpool(repo, { mycoHome: home, now: at })!, 'sess-held')], undefined, { mycoHome: home, now: at });
+    appendPending(repo, 'sess-held', [event(pendingSpool(repo, { login: {}, mycoHome: home, now: at })!, 'sess-held')], undefined, { login: {}, mycoHome: home, now: at });
     recordJoinEvidence([repo.rootKey], 'https://s', 'unasked', { mycoHome: home, now: at });
     const started: string[][] = [];
     const issued = await issueEnrollmentAuthority(rig.env.db, Date.now(), { issuer: { kind: 'operator' }, role: 'admin' });
@@ -232,7 +232,7 @@ describe('myco login', () => {
     const held = readDeploymentMembership('https://s', home)!;
     for (const [folder, projectId] of [[root, 'proj_1'], [other, 'proj_2']] as const) registerTestMember({ mycoHome: home, root: folder, serverUrl: 'https://s', projectId, token: held.token, tokenId: held.tokenId });
     const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s' }, { mycoHome: home });
-    spool.append('sess-kept', promptEvent({ agent: 'claude-code', sessionId: 'sess-kept', stage: spool.stagerFor('sess-kept'), version: 't' }, { promptId: mintId(), text: 'kept' }));
+    spool.captureAs({}).append('sess-kept', promptEvent({ agent: 'claude-code', sessionId: 'sess-kept', stage: spool.stagerFor('sess-kept'), version: 't' }, { promptId: mintId(), text: 'kept' }));
 
     const waits = `Once an administrator adds you, what is kept is sent the next time an agent works in ${root}.`;
     out.length = 0;

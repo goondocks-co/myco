@@ -5,6 +5,7 @@ import path from 'node:path';
 import { MemberSpool as DeliverySpool, REFUSED_LOG_FILE, STATE_FILE_SUFFIX, type RefusedEntry } from './spool.js';
 import { CaptureLossLedger as DeliveryLossLedger, CAPTURE_LOSS_DAY_MS, CAPTURE_LOSS_DAYS } from './capture-loss.js';
 import { assertMemberPathContained, pathIsAbsent, reportSkippedPrivateFile } from './store.js';
+import { waitsForAnother } from './session-owner.js';
 import { bufferLockPath, readSessionStateResult, sessionStatePath, type SessionStateRead } from './session-state.js';
 
 export function observeRetirement(route: MemberRoutingIdentity, home: string): 'active' | 'retired' | 'unavailable' {
@@ -40,7 +41,8 @@ function isRefusedEntry(value: unknown): value is RefusedEntry {
 
 /** Read-only observations share the delivery spool's path and lock admission. */
 export class MemberSpool extends DeliverySpool {
-  readSpool() { return observeSpool(this, { createReadLocks: this.createReadLocks }); }
+  /** What is held here, without the sessions `skip` names: by default those that wait for another member. */
+  readSpool(skip: (sessionId: string) => boolean = this.waiting()) { return observeSpool(this, skip, { createReadLocks: this.createReadLocks }); }
 
   /** Strict identity evidence includes fully delivered sessions and refuses incomplete reads. */
   readSessionRoutes(): Array<{ sessionId: string; agent: string }> {
@@ -104,7 +106,8 @@ export class MemberSpool extends DeliverySpool {
    * read. Any other read failure is `readable: false`, so a log behind a
    * permission or an I/O error never reads as an empty one. Per line, a line that is not JSON or
    * not a JSON object is counted rather than carried: one such line costs that
-   * line, and the count says the log is damaged.
+   * line, and the count says the log is damaged. A refusal of what another
+   * member captured is theirs, and is left out.
    */
   readRefused(): { entries: RefusedEntry[]; unreadableLines: number; readable: boolean } {
     const file = path.join(this.dir, REFUSED_LOG_FILE);
@@ -124,6 +127,8 @@ export class MemberSpool extends DeliverySpool {
     }
     const entries: RefusedEntry[] = [];
     let unreadableLines = 0;
+    const { login } = this;
+    const waits = this.waiting();
     for (const line of raw.split('\n')) {
       if (line.length === 0) continue;
       let parsed: unknown;
@@ -137,6 +142,7 @@ export class MemberSpool extends DeliverySpool {
         unreadableLines += 1;
         continue;
       }
+      if (parsed.memberId === undefined ? parsed.sessionId !== '' && waits(parsed.sessionId) : waitsForAnother(parsed.memberId, login)) continue;
       entries.push(parsed);
     }
     return { entries, unreadableLines, readable: true };

@@ -15,6 +15,8 @@ export interface PluginCaptureOptions {
   routing: (directory: string, refresh?: boolean) => string | null;
   transcript: (directory: string, agent: string, sessionId: string, routingKey?: string | null) => string | null;
   format: number;
+  /** The member signed in where `routingKey` sends capture, asked as a record is retained; null where none is said, undefined where it could not be read. */
+  member: (directory: string, routingKey: string) => string | null | undefined;
   released?: (claimPath: string) => void;
   retained?: (directory: string, agent: string, sessionId: string) => void;
   captured?: (claimPath: string, record: Record<string, unknown>) => void;
@@ -306,7 +308,7 @@ export function createPluginCaptureStore(options: PluginCaptureOptions) {
   function retainPendingCapture(directory: string, agent: string, sessionId: string, record: Record<string, unknown>): CaptureStatus {
     const routingKey = routingKeyFor(directory, false);
     const claimPath = claimPathFor(directory, agent, sessionId, routingKey);
-    if (claimPath === null) return "refused";
+    if (claimPath === null || routingKey === null) return "refused";
     try {
       const holder = claimHolder(claimPath);
       if (holder !== null && holder.instance !== MYCO_INSTANCE_ID && writerStatus(holder) === "live") return "refused";
@@ -316,7 +318,7 @@ export function createPluginCaptureStore(options: PluginCaptureOptions) {
       const file = join(pendingDir, `${MYCO_INSTANCE_ID}-${String(ordinal).padStart(16, "0")}.jsonl`);
       let committed = false;
       try {
-        appendRaw(directory, file, { ...record, _captureSnapshot: IMMUTABLE_CAPTURE, _captureScope: { directory, agent, sessionId }, captureId: typeof record.captureId === "string" ? record.captureId
+        appendRaw(directory, file, { ...record, _captureSnapshot: IMMUTABLE_CAPTURE, _captureScope: { directory, agent, sessionId, memberId: options.member(directory, routingKey) }, captureId: typeof record.captureId === "string" ? record.captureId
           : record.type === "prompt" && typeof record.submissionId === "string" ? `submission-${record.submissionId}` : `${MYCO_INSTANCE_ID}-${ordinal}` }, () => { committed = true; }, "wx");
       } catch (error) {
         if (!committed) throw error;
@@ -385,6 +387,8 @@ export function createPluginCaptureStore(options: PluginCaptureOptions) {
           }
           if (lines.length === 1 && row._captureSnapshot === IMMUTABLE_CAPTURE) immutable = true;
           if (captured.has(row.captureId as string)) continue;
+          // Whose record it is says who sends the session; the transcript itself names no member.
+          if (typeof row._captureScope === "object" && row._captureScope !== null) delete (row._captureScope as { memberId?: unknown }).memberId;
           if (typeof row.submissionId === "string" && submissions.has(row.submissionId)) row.promptId = submissions.get(row.submissionId);
           appendRaw(directory, transcript, row, () => {
             captured.add(row.captureId as string);

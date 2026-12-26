@@ -16,7 +16,7 @@ it('retains an internal .jsonl segment in session IDs and reads its pending reco
   const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s' }, { mycoHome: home });
   const sessionId = 'a.jsonl.b';
   const event = promptEvent({ agent: 'claude-code', sessionId, stage: spool.stagerFor(sessionId), version: 'test' }, { promptId: 'prompt_1', text: 'example' });
-  spool.append(sessionId, event);
+  spool.captureAs({}).append(sessionId, event);
   expect(listBufferSessionIds(spool.dir)).toEqual([sessionId]);
   expect(spool.readSpool()).toEqual({ readable: true, sessions: [{ sessionId, unacknowledged: 1 }] });
 });

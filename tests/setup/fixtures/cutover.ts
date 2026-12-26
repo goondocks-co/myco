@@ -23,7 +23,7 @@ export function cutoverAfterFirstProject(root: string, boundary: 'projects' | 'd
   const skips = new Set([skippedProject.id]);
   const skipped = new MemberSpool({ serverUrl: destinations[0], projectId: skippedProject.id }, { mycoHome });
   const skippedSessionId = 'setup-skipped-session';
-  skipped.append(skippedSessionId, { envelope: {
+  skipped.captureAs({}).append(skippedSessionId, { envelope: {
     eventId: '00000000-0000-7000-8000-000000000001', sessionId: skippedSessionId,
     kind: 'prompt', createdAt: 1, channel: 'cli', producer: { adapter: 'claude-code', version: '2.0.0-test' },
     payload: { promptId: '00000000-0000-7000-8000-000000000002', text: 'Retain skipped capture', origin: 'user' },

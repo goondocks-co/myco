@@ -24,7 +24,7 @@ describe('staged capture durability', () => {
     fs.truncateSync(first.blobSource!.path, 1);
     const next = promptEvent(ctx, { promptId: mintId(), text: LARGE });
     expect(fs.readFileSync(next.blobSource!.path, 'utf8')).toBe(LARGE);
-    spool.append('torn', next);
+    spool.captureAs({}).append('torn', next);
     const rig = await memberRig();
     const client = new ServerClient({ serverUrl: 'https://s', token: rig.token, projectId: 'proj_1' }, rig.fetch);
     expect(await spool.drainSession('torn', client, unboundedBudget())).toMatchObject({ acked: 1, refused: 0, remaining: 0 });
@@ -57,7 +57,7 @@ describe('staged capture durability', () => {
   it('holds corrupt local bytes before a terminal server digest refusal can consume the receipt', async () => {
     const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s' }, { mycoHome: tempMycoHome() });
     const event = promptEvent(context(spool, 'corrupt'), { promptId: mintId(), text: LARGE });
-    spool.append('corrupt', event);
+    spool.captureAs({}).append('corrupt', event);
     fs.truncateSync(event.blobSource!.path, 1);
     const rig = await memberRig();
     const client = new ServerClient({ serverUrl: 'https://s', token: rig.token, projectId: 'proj_1' }, rig.fetch);
@@ -182,7 +182,7 @@ describe('staged capture durability', () => {
   it('an interrupted pending move can replay the same envelopes without duplicating the target journal', () => {
     const mycoHome = tempMycoHome();
     const repo = { root: path.join(mycoHome, 'repo'), rootKey: 'c'.repeat(32), serverUrl: 'https://s' };
-    const opts = { mycoHome, now: Date.now() };
+    const opts = { login: {}, mycoHome, now: Date.now() };
     const source = pendingSpool(repo, opts)!;
     const event = promptEvent(context(source, 'replay'), { promptId: mintId(), text: LARGE });
     appendPending(repo, 'replay', [event], (state) => { state.prompts.receipt = 'id'; }, opts);
@@ -206,7 +206,7 @@ describe('staged capture durability', () => {
     it(`pending migration transfers the source and receipts across ${code}, then delivers when readable`, async () => {
       const mycoHome = tempMycoHome();
       const repo = { root: path.join(mycoHome, 'repo'), rootKey: 'a'.repeat(32), serverUrl: 'https://s' };
-      const opts = { mycoHome, now: Date.now() };
+      const opts = { login: {}, mycoHome, now: Date.now() };
       const source = pendingSpool(repo, opts)!;
       const event = promptEvent(context(source, 'pending'), { promptId: mintId(), text: LARGE });
       appendPending(repo, 'pending', [event], (state) => { state.prompts.receipt = 'prompt-id'; }, opts);
@@ -234,7 +234,7 @@ describe('staged capture durability', () => {
   it('moves missing pending bytes with their journal and receipt for live disposition', () => {
     const mycoHome = tempMycoHome();
     const repo = { root: path.join(mycoHome, 'repo'), rootKey: 'b'.repeat(32), serverUrl: 'https://s' };
-    const opts = { mycoHome, now: Date.now() };
+    const opts = { login: {}, mycoHome, now: Date.now() };
     const source = pendingSpool(repo, opts)!;
     const event = promptEvent(context(source, 'missing'), { promptId: mintId(), text: LARGE });
     appendPending(repo, 'missing', [event], (state) => { state.prompts.receipt = 'id'; }, opts);
@@ -250,7 +250,7 @@ describe('staged capture durability', () => {
     const mycoHome = tempMycoHome();
     const repo = { root: path.join(mycoHome, 'repo'), rootKey: 'd'.repeat(32), serverUrl: 'https://s' };
     fs.mkdirSync(repo.root);
-    const opts = { mycoHome, now: Date.now() };
+    const opts = { login: {}, mycoHome, now: Date.now() };
     const source = pendingSpool(repo, opts)!;
     const old = promptEvent(context(source, 'ordered'), { promptId: mintId(), text: LARGE });
     const fresh = promptEvent(context(source, 'ordered'), { promptId: mintId(), text: 'new capture' });

@@ -265,7 +265,7 @@ describe('a Codex prompt, whose harness key names a turn', () => {
     await runHook('session-start', { ...common, hook_event_name: 'SessionStart' }, hook);
     // The turn's opener ran while the repository was still joining: its claim sits in the held capture's state.
     const held = { root: '/checkout/joining', rootKey: 'b'.repeat(32), serverUrl: 'https://member-test.invalid' };
-    expect(appendPending(held, sessionId, [], (state) => { state.turn = { id: 't1', promptId: opener(sessionId, 't1') }; }, { mycoHome, now: Date.now() })).toBe('pending');
+    expect(appendPending(held, sessionId, [], (state) => { state.turn = { id: 't1', promptId: opener(sessionId, 't1') }; }, { login: {}, mycoHome, now: Date.now() })).toBe('pending');
     const project = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://member-test.invalid' }, { mycoHome });
     flushPending(held.rootKey, project, { mycoHome, now: Date.now() });
     expect(readSessionState(project.dir, sessionId).turn).toEqual({ id: 't1', promptId: opener(sessionId, 't1') });
@@ -283,7 +283,7 @@ describe('a Codex prompt, whose harness key names a turn', () => {
     const project = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://member-test.invalid' }, { mycoHome });
     updateSessionState(project.dir, sessionId, (state) => { state.promptId = 'legacy-prompt'; delete state.turn; });
     const held = { root: '/checkout/joining', rootKey: 'c'.repeat(32), serverUrl: 'https://member-test.invalid' };
-    expect(appendPending(held, sessionId, [], (state) => { state.turn = { id: 't1', promptId: opener(sessionId, 't1') }; }, { mycoHome, now: Date.now() })).toBe('pending');
+    expect(appendPending(held, sessionId, [], (state) => { state.turn = { id: 't1', promptId: opener(sessionId, 't1') }; }, { login: {}, mycoHome, now: Date.now() })).toBe('pending');
     flushPending(held.rootKey, project, { mycoHome, now: Date.now() });
     expect(readSessionState(project.dir, sessionId)).toMatchObject({ promptId: 'legacy-prompt', turn: { id: 't1', promptId: opener(sessionId, 't1') } });
     await runHook('user-prompt-submit', { ...common, hook_event_name: 'UserPromptSubmit', turn_id: 't1', prompt: 'steer it' }, hook);

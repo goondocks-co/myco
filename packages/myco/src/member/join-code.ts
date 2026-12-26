@@ -39,6 +39,7 @@ import { warmProjectContext } from './prefetch.js';
 import { acquireRegistryLock, deploymentUrl, readDeploymentMembership, readRegistryEntry, writeDeploymentMembership, REGISTRY_VERSION } from './registry.js';
 import { ensureMemberDir, memberRoot, readPrivateJson, writePrivateFileAtomic } from './store.js';
 import { clippedRequestBudget, remainingMs, type HookBudget } from './budget.js';
+import { answeredMember } from './session-owner.js';
 import { memberSignedIn } from './waiting-clocks.js';
 
 /**
@@ -60,7 +61,8 @@ export interface JoinCode {
 
 /** What the Deployment answers a spent code with. */
 export interface JoinAnswer extends JoinedMemberIdentity {
-  memberId: string;
+  /** Absent where the Deployment did not say whom it signed in. */
+  memberId?: string;
   token: string;
   tokenId: string;
   expiresAt: number;
@@ -181,7 +183,7 @@ export async function exchangeJoinCode(
   return {
     ok: true,
     answer: {
-      memberId: String(answer.memberId), token: String(answer.token), tokenId: String(answer.tokenId),
+      memberId: answeredMember(answer.memberId), token: String(answer.token), tokenId: String(answer.tokenId),
       expiresAt: Number(answer.expiresAt), role: String(answer.role),
       projectId: typeof answer.projectId === 'string' ? answer.projectId : null,
       ...(typeof answer.memberLabel === 'string' || answer.memberLabel === null ? { memberLabel: answer.memberLabel } : {}),
@@ -200,7 +202,7 @@ export function recordJoinAnswer(
     serverUrl: code.serverUrl, token: answer.token, tokenId: answer.tokenId, memberId: answer.memberId,
     expiresAt: answer.expiresAt, machineId, joinedAt: now, updatedAt: now,
   };
-  memberSignedIn(code.serverUrl, answer.memberId, opts.mycoHome ?? resolveMycoHome());
+  if (answer.memberId !== undefined) memberSignedIn(code.serverUrl, answer.memberId, opts.mycoHome ?? resolveMycoHome());
   if (answer.projectId === null || opts.root === undefined) {
     writeDeploymentMembership(membership, { mycoHome: opts.mycoHome, locked: opts.locked });
     return;

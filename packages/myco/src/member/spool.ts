@@ -114,6 +114,8 @@ export interface RefusedEntry {
   at: number;
   /** Set when the record stays spooled for a later pass rather than being dropped, with when a backlog walk may send it again. Logged once per held record. */
   held?: { retryAt: number };
+  /** The member the session named when it was refused, kept past the session's own state. */
+  memberId?: string;
 }
 
 /** The lines a spool's bytes hold; a torn line reads as null. */
@@ -212,6 +214,23 @@ export function toWire(record: SpoolRecord): MemberEnvelope {
 /** What a report says of a path it could not hold to the member root: the check refuses a link out, a component it could not read, and one that is not a directory alike. */
 const UNAVAILABLE_PATH = 'path unavailable';
 
+/** A session start without the sessions it follows that `held` says are another member's. */
+function withoutOthersSessions(payload: MemberEnvelope['payload'], held: (sessionId: string) => boolean): MemberEnvelope['payload'] {
+  const others = (value: unknown): boolean => typeof value === 'string' && held(value);
+  const kept = { ...payload };
+  if (others(kept.parentSessionId)) { delete kept.parentSessionId; delete kept.parentReason; }
+  if (others(kept.launchParentSessionId)) delete kept.launchParentSessionId;
+  return kept;
+}
+
+/** What appends one login's own capture: a session it begins names that login's member. */
+export interface SessionCapture {
+  /** Write-ahead: append one record before anything is sent. */
+  append(sessionId: string, out: OutboundEvent): void;
+  /** Events and the receipts that say they were captured, landing together. */
+  appendAndRecord(sessionId: string, events: SessionEvents, record?: (state: SessionState) => void, now?: number, deduplicate?: boolean): void;
+}
+
 const stderr = (line: string): void => { process.stderr.write(`[myco] member: ${line}\n`); };
 
 export class MemberSpool {
@@ -223,7 +242,6 @@ export class MemberSpool {
   readonly mycoHome: string;
   protected readonly createReadLocks: boolean;
   private readonly stagingTransactions = new Set<string>();
-  private readonly capturing: boolean;
   private readonly signIn: { login: Login } | { server?: string };
 
   /**
@@ -233,12 +251,10 @@ export class MemberSpool {
    * methods write and create their required directories.
    *
    * `login` is who its caller is signed in as, where the registry's login is not the one in use (a sandbox's
-   * environment). `signInAt` is the server this capture is for, where no route says it. `capturing` is for whoever
-   * captures what it appends (a hook, an import): a session it starts names that login's member. A caller that only
-   * moves or delivers capture names nobody.
+   * environment, a hook's own credential). `signInAt` is the server this capture is for, where no route says it.
+   * Nothing is captured through the spool itself: `captureAs` answers what appends, for the login it is given.
    */
-  constructor(route: MemberRoutingIdentity | null, opts: { mycoHome?: string; initialize?: boolean; dir?: string; createReadLocks?: boolean; login?: Login; signInAt?: string; capturing?: boolean } = {}) {
-    this.capturing = opts.capturing === true;
+  constructor(route: MemberRoutingIdentity | null, opts: { mycoHome?: string; initialize?: boolean; dir?: string; createReadLocks?: boolean; login?: Login; signInAt?: string } = {}) {
     this.createReadLocks = opts.createReadLocks !== false;
     this.mycoHome = opts.mycoHome ?? resolveMycoHome();
     // `dir` holds capture for a repository that has no project yet (`pending.ts`): a directory inside the member root.
@@ -269,11 +285,20 @@ export class MemberSpool {
     return read.ok ? read.state.memberId : undefined;
   }
 
-  /** Whether a session stays here until another member signs in. */
+  /** Whether a session stays here until another member signs in. A walk over many asks `waiting` once instead. */
   waitsForAnother(sessionId: string): boolean {
-    const memberId = this.ownerOf(sessionId);
-    return memberId !== undefined && waitsForAnother(memberId, this.login);
+    return this.waiting()(sessionId);
   }
+
+  /** Whether each session a walk comes to stays here until another member signs in, the login being read once for them all. */
+  waiting(): (sessionId: string) => boolean {
+    let login: { is: Login | null } | undefined;
+    return (sessionId) => {
+      const memberId = this.ownerOf(sessionId);
+      return memberId !== undefined && waitsForAnother(memberId, (login ??= { is: this.login }).is);
+    };
+  }
+
 
   /**
    * Remove everything kept of a session, delivered or not, while `over` holds of the member it names, asked under its
@@ -290,14 +315,6 @@ export class MemberSpool {
       fs.rmSync(this.blobsDirFor(sessionId), { recursive: true, force: true });
       return true;
     } finally { lease.lock.release(); }
-  }
-
-  /** The sessions of `ids`, by default every undelivered one here, that name a member, each with that member. */
-  namedSessions(ids: readonly string[] = [...this.sessionIds(), ...this.transcriptBacklogIds()]): Map<string, string> {
-    return new Map(ids.flatMap((id) => {
-      const memberId = this.ownerOf(id);
-      return memberId === undefined ? [] : [[id, memberId] as const];
-    }));
   }
 
   /** The blob staging dir of one session: staged bytes belong to the session that staged them. */
@@ -367,9 +384,23 @@ export class MemberSpool {
     return new EventBuffer(this.dir, sessionId, { keepLockCompanion: true, mycoHome: this.mycoHome });
   }
 
-  /** Write-ahead: append one record before anything is sent. */
-  append(sessionId: string, out: OutboundEvent): void {
-    this.appendAndRecord(sessionId, [out]);
+  /** What captures into this spool, for whoever `login` says: the only way to append a session's own capture. */
+  captureAs(login: Login): SessionCapture {
+    return {
+      append: (sessionId, out) => this.appendEvents(sessionId, [out], undefined, Date.now(), { begunBy: login }),
+      appendAndRecord: (sessionId, events, record, now = Date.now(), deduplicate = false) =>
+        this.appendEvents(sessionId, events, record, now, { begunBy: login, deduplicate }),
+    };
+  }
+
+  /** Append to, or record with, a session already captured here. It names whom it named, and one not begun is not begun by this. */
+  continueSession(sessionId: string, events: SessionEvents, record?: (state: SessionState) => void, now: number = Date.now()): void {
+    this.appendEvents(sessionId, events, record, now, {});
+  }
+
+  /** Record what was captured apart from the spool, as whoever it says captured it; `undefined` where it does not say, which leaves the name to the session's own capture. */
+  recoverSession(sessionId: string, capturedBy: Login | undefined, record: (state: SessionState) => void, now: number): void {
+    this.appendEvents(sessionId, [], record, now, { begunBy: capturedBy });
   }
 
   /** Reconcile a journal under its append lock; reset the checkpoint before replacing its rows. */
@@ -461,9 +492,9 @@ export class MemberSpool {
 
   /**
    * Replay older recovered records before current capture; a concurrent drain retains its journal generation. The member
-   * they name is written with them, so they are never here without it.
+   * they name is written with them, so they are never here without it; where they name none, the session names whom it did.
    */
-  prependRecovered(sessionId: string, events: readonly OutboundEvent[], now: number = Date.now(), memberId?: string): boolean {
+  prependRecovered(sessionId: string, events: readonly OutboundEvent[], { memberId }: Login, now: number = Date.now()): boolean {
     ensurePrivateFile(this.leasePath(sessionId));
     const lease = LifecycleLock.acquire(this.leasePath(sessionId), { command: 'myco member recover' });
     if (!lease.acquired) return false;
@@ -497,7 +528,7 @@ export class MemberSpool {
    * and the event exists nowhere. Appending first and recording in the same
    * locked section makes the durable copy the thing that cannot be missing.
    */
-  appendAndRecord(sessionId: string, events: SessionEvents, record?: (state: SessionState) => void, now: number = Date.now(), deduplicate = false): void {
+  private appendEvents(sessionId: string, events: SessionEvents, record: ((state: SessionState) => void) | undefined, now: number, { begunBy, deduplicate = false }: { begunBy?: Login; deduplicate?: boolean }): void {
     const stamp = new Date(now).toISOString();
     const lines = (out: readonly OutboundEvent[]): object[] => out.map((event) => ({
       ...event.envelope,
@@ -508,7 +539,7 @@ export class MemberSpool {
       timestamp: stamp,
     }));
     this.appendLines(sessionId, typeof events === 'function' ? (state) => lines(events(state)) : lines(events),
-      record, now, deduplicate ? (existing, moving) => {
+      record, now, begunBy, deduplicate ? (existing, moving) => {
       const ids = new Set(existing.flatMap((line) => typeof line === 'object' && line !== null && 'eventId' in line ? [line.eventId] : []));
       return moving.filter((line) => {
         const id = (line as SpoolRecord).eventId;
@@ -531,10 +562,11 @@ export class MemberSpool {
   /**
    * One hook's lines into the session's journal and its receipts, under one hold of the session's
    * lock and in ONE write: a hook that is killed, or meets a full disk, part-way leaves at most a cut final line,
-   * which `endsMidLine` closes before the next append so it never costs the line after it.
+   * which `endsMidLine` closes before the next append so it never costs the line after it. Where `begunBy` begins the
+   * session, its name is on disk before that line is: capture is never here with its member unsaid.
    */
   private appendLines(
-    sessionId: string, derive: readonly object[] | ((state: SessionState) => readonly object[]), record: ((state: SessionState) => void) | undefined, now: number,
+    sessionId: string, derive: readonly object[] | ((state: SessionState) => readonly object[]), record: ((state: SessionState) => void) | undefined, now: number, begunBy: Login | undefined,
     fresh?: (existing: readonly unknown[], lines: readonly object[]) => readonly object[],
   ): void {
     if (typeof derive !== 'function' && derive.length === 0 && !record) return;
@@ -543,10 +575,16 @@ export class MemberSpool {
     ensurePrivateFile(lock);
     this.withStagingTransaction(sessionId, () => {
       const state = readSessionStateUnlocked(this.dir, sessionId);
-      const begins = state.startedAt === undefined && isEmptyFile(file);
+      let begun: SessionState | undefined;
+      if (begunBy !== undefined && state.startedAt === undefined) {
+        if (isEmptyFile(file)) state.memberId ??= begunBy.memberId;
+        state.startedAt = now;
+        begun = structuredClone(state);
+      }
       // Lines a hook derives from the session's state are derived under the lock that writes them and that state.
       const lines = typeof derive === 'function' ? derive(state) : derive;
       // A receipt with nothing to append leaves no spool file behind: an empty file would read as a session with records to drain.
+      if (lines.length > 0 && begun !== undefined) writeSessionStateUnlocked(this, sessionId, begun, now);
       if (lines.length > 0) ensurePrivateFile(file);
       // What the file already holds is read under the lock this append holds, so no other append slips between.
       const appending = fresh === undefined || lines.length === 0 ? lines : fresh(parseSpoolLines(fs.readFileSync(file, 'utf8')), lines);
@@ -555,8 +593,6 @@ export class MemberSpool {
         const body = appending.map((line) => mask(JSON.stringify(line)) + '\n').join('');
         fs.appendFileSync(file, (endsMidLine(file) ? '\n' : '') + body, { mode: MEMBER_FILE_MODE });
       }
-      if (begins && this.capturing) state.memberId ??= this.login?.memberId;
-      if (state.startedAt === undefined) state.startedAt = now;
       record?.(state);
       writeSessionStateUnlocked(this, sessionId, state, now);
       // Write-ahead, with the pointer that names the bytes: a hook killed
@@ -639,7 +675,8 @@ export class MemberSpool {
 
   /** Whether anything here is undelivered that the login in use may send: records in a journal, or transcripts behind. */
   holdsWork(): boolean {
-    return [...this.sessionIds(), ...this.transcriptBacklogIds()].some((id) => !this.waitsForAnother(id));
+    const waits = this.waiting();
+    return [...this.sessionIds(), ...this.transcriptBacklogIds()].some((id) => !waits(id));
   }
 
   /**
@@ -747,7 +784,7 @@ export class MemberSpool {
     const l = read.value as unknown;
     const shaped = l !== null && typeof l === 'object' && !Array.isArray(l)
       && ['since', 'nextProbeAt', 'backoffMs'].every((field) => typeof (l as Record<string, unknown>)[field] === 'number');
-    if (shaped && (l as OfflineLatch).memberId !== undefined && waitsForAnother((l as OfflineLatch).memberId, this.login ?? {})) return { readable: true, latch: null };
+    if (shaped && (l as OfflineLatch).memberId !== undefined && waitsForAnother((l as OfflineLatch).memberId, this.login)) return { readable: true, latch: null };
     return shaped ? { readable: true, latch: l as OfflineLatch } : { readable: false, reason: 'invalid', detail: 'not an offline latch' };
   }
 
@@ -813,13 +850,15 @@ export class MemberSpool {
   }
 
   /** Append one refusal; the log is truncated when it would grow past its cap. Never a payload. */
-  appendRefused(entry: RefusedEntry): void {
+  appendRefused(entry: Omit<RefusedEntry, 'memberId'>): void {
     const file = this.refusedPath();
     ensurePrivateFile(file);
+    const memberId = entry.sessionId === '' ? undefined : this.ownerOf(entry.sessionId);
     const line = memberMask(this.mycoHome)(JSON.stringify({
       eventId: entry.eventId, sessionId: entry.sessionId, kind: entry.kind, code: entry.code, reason: entry.reason, at: entry.at,
       ...(entry.serverCode === undefined ? {} : { serverCode: entry.serverCode }),
       ...(entry.held === undefined ? {} : { held: { retryAt: entry.held.retryAt } }),
+      ...(memberId === undefined ? {} : { memberId }),
     })) + '\n';
     let size = 0;
     try { size = fs.statSync(file).size; } catch { /* created above */ }
@@ -847,28 +886,42 @@ export class MemberSpool {
       onRetired: () => this.appendRefused({ eventId: record?.eventId ?? '', sessionId: record?.sessionId ?? '', kind: record?.kind ?? 'import.plan', code: answer.code, reason: answer.reason, at }) });
   }
 
-  /** Check the persisted spool identity and the client, and answer the member the client signs in as. */
-  private loginOf(client: ServerClient): Login {
+  /** Check the client of a request against the persisted spool identity; it throws where the client is another destination's. */
+  assertProjectClient(client: ServerClient): void {
     this.assertDestination();
     if (this.routing === null || client.projectId === undefined || !sameRoutingIdentity(this.routing, { serverUrl: client.serverUrl, projectId: client.projectId })) {
       throw new Error('Member capture client does not match its buffered destination');
     }
-    return assertClientTokenPair(client, this.mycoHome);
-  }
-
-  /** Check the client of a request that carries no session; it throws where the client is another destination's. */
-  assertProjectClient(client: ServerClient): void {
-    this.loginOf(client);
+    assertClientTokenPair(client, this.mycoHome);
   }
 
   /**
-   * The sessions of `ids` that `client` may send anything of: the one check every request that carries a session
-   * passes, whatever makes it. The client must be this spool's destination's, which throws where it is not, and the
+   * The sessions of `ids` that `client` may send anything of, asked before work on them begins; each request asks again
+   * as it is sent (`ServerClient`). The client must be this spool's destination's, which throws where it is not, and the
    * session must not name another member. A session left out stays where it is.
    */
   sendable(client: ServerClient, ids: readonly string[]): string[] {
-    const login = this.loginOf(client);
-    return ids.filter((id) => !waitsForAnother(this.ownerOf(id), login));
+    this.assertProjectClient(client);
+    const sender = this.senderOf(client);
+    return sender === undefined ? [] : ids.filter((id) => !waitsForAnother(this.ownerOf(id), sender));
+  }
+
+  /** Whether a request `client` is about to make may name all of `ids`. */
+  carries(client: ServerClient, ids: readonly string[]): boolean {
+    const sender = this.senderOf(client);
+    return sender !== undefined && !ids.some((id) => waitsForAnother(this.ownerOf(id), sender));
+  }
+
+  /**
+   * Who `client`'s own credential is: the member signed in while it is theirs, by its token or, once that was renewed,
+   * by the member it was made for. With nobody signed in it is nobody known, so only a session that names nobody goes.
+   * Undefined once another member is signed in in its place.
+   */
+  private senderOf(client: ServerClient): Login | undefined {
+    if (client.credentialSource === 'env') return client.login;
+    const signedIn = readDeploymentMembership(client.serverUrl, this.mycoHome);
+    if (signedIn === null) return {};
+    return client.tokenMatches(signedIn.token) || signedIn.memberId === client.login.memberId ? { memberId: signedIn.memberId } : undefined;
   }
 
   maySend(client: ServerClient, sessionId: string): boolean {
@@ -891,7 +944,7 @@ export class MemberSpool {
     if (read.status === 'retry') { record._payloadRetry = read.retry; return 'unreadable'; }
     delete record._payloadRetry;
     if (read.status === 'missing') return 'missing';
-    const outcome = await client.postBlob(read.bytes, source.sha256, source.mediaType, clippedRequestBudget(budget, now()));
+    const outcome = await client.postBlob(read.bytes, source.sha256, source.mediaType, clippedRequestBudget(budget, now()), { spool: this, ids: [record.sessionId] });
     if (outcome.class === 'acked') uploaded.set(source.sha256, outcome.blobKey ?? source.sha256);
     return outcome;
   }
@@ -1069,6 +1122,8 @@ export class MemberSpool {
           const { launchParentSessionId: _launchParentSessionId, ...payload } = wire.payload;
           wire.payload = payload;
         }
+        // A session another member captured is not named to the Deployment as this one's parent.
+        if (wire.kind === 'session.start') wire.payload = withoutOthersSessions(wire.payload, (id) => !this.carries(activeClient, [id]));
         if ((wire.kind === 'tool.use' || wire.kind === 'tool.failure')
           && !featureAdvertised({ serverUrl: activeClient.serverUrl, projectId: this.projectId }, this.mycoHome, TOOL_RESULT_REASON_FEATURE)) {
           const { resultReason: _resultReason, ...payload } = wire.payload;
@@ -1079,7 +1134,7 @@ export class MemberSpool {
           const { mycoResult: _mycoResult, ...payload } = wire.payload;
           wire.payload = payload;
         }
-        const outcome = await activeClient.postEvent(wire, clippedRequestBudget(budget, now()));
+        const outcome = await activeClient.postEvent(wire, clippedRequestBudget(budget, now()), this);
         result.sent += 1;
         switch (outcome.class) {
           case 'acked':

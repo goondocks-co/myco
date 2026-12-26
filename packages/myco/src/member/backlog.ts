@@ -114,9 +114,10 @@ function newestSession(spool: MemberSpool, ids: readonly string[]): string | nul
 /** Mark undelivered transcripts and retain sessions whose loss accounting needs another pass. */
 function markBehindTranscripts(spool: MemberSpool, now: number): Set<string> {
   const pending = new Set<string>();
+  const waits = spool.waiting();
   for (const sessionId of spool.stateSessionIds()) {
     const pointers = pointersOf(readSessionState(spool.dir, sessionId));
-    if (spool.hasTranscriptBacklog(sessionId) && !spool.waitsForAnother(sessionId)) for (const pointer of pointers) {
+    if (spool.hasTranscriptBacklog(sessionId) && !waits(sessionId)) for (const pointer of pointers) {
       if (pointer.refused !== undefined || pointer.unavailableAt !== undefined) continue;
       try { fs.accessSync(pointer.path, fs.constants.R_OK); }
       catch (error) {
@@ -230,10 +231,11 @@ export function handOver(entry: Pick<RegistryEntry, 'projectId' | 'serverUrl'>, 
 
 /** When a pass must next look at transcripts no hook speaks for; undefined when none the login in use may send is due one. */
 export function transcriptLook(spool: MemberSpool, now: number): number | undefined {
+  const waits = spool.waiting();
   return earliest(...spool.stateSessionIds().map((sessionId) => {
     const read = spool.peekSessionState(sessionId);
     const at = read.ok ? nextTranscriptLook(read.state, now) : undefined;
-    return at === undefined || spool.waitsForAnother(sessionId) ? undefined : at;
+    return at === undefined || waits(sessionId) ? undefined : at;
   }));
 }
 

@@ -76,10 +76,10 @@ describe('spool retention', () => {
     const bytes = new Uint8Array([137, 80, 78, 71, 1, 2, 3]);
     const source = ctx.stage(bytes, 'image/png');
     const archivedEvent = attachmentEvent(ctx, { blobSource: source, attachmentId: mintId() });
-    spool.append(sessionId, archivedEvent);
+    spool.captureAs({}).append(sessionId, archivedEvent);
     const { archiveDir, archived, archivedBlobDir } = archiveJournalAndBlobs(spool, sessionId);
     const freshEvent = promptEvent(ctx, { promptId: mintId(), text: 'captured after quarantine' });
-    spool.append(sessionId, freshEvent);
+    spool.captureAs({}).append(sessionId, freshEvent);
 
     let offline = true;
     const heldClient = new ServerClient({ serverUrl: 'https://s', token: rig.token, projectId: 'proj_1' }, (input, init) => {
@@ -113,7 +113,7 @@ describe('spool retention', () => {
     const pending = new MemberSpool(null, { mycoHome, dir: pendingDir });
     const bytes = new Uint8Array([137, 80, 78, 71, 4, 5, 6]);
     const source = pending.stagerFor(sessionId)(bytes, 'image/png');
-    spool.append(sessionId, attachmentEvent(ctxFor(spool, sessionId), { blobSource: source, attachmentId: mintId() }));
+    spool.captureAs({}).append(sessionId, attachmentEvent(ctxFor(spool, sessionId), { blobSource: source, attachmentId: mintId() }));
     const archived = archiveJournal(spool, sessionId);
 
     const report = await drainBacklog(spool, client, unboundedBudget(), { force: true, machineId: 'machine_1' });
@@ -129,10 +129,10 @@ describe('spool retention', () => {
     const { rig, spool, client } = await connectedSpool();
     const sessionId = 'sess-budgeted-archive';
     const archivedEvent = promptEvent(ctxFor(spool, sessionId), { promptId: mintId(), text: 'older' });
-    spool.append(sessionId, archivedEvent);
+    spool.captureAs({}).append(sessionId, archivedEvent);
     const archived = archiveJournal(spool, sessionId);
     const liveEvent = promptEvent(ctxFor(spool, sessionId), { promptId: mintId(), text: 'newer' });
-    spool.append(sessionId, liveEvent);
+    spool.captureAs({}).append(sessionId, liveEvent);
     const before = fs.readFileSync(archived);
     const time = Date.now();
     const report = await drainBacklog(spool, client, deadlineBudget(time - 1), { machineId: 'machine_1', now: () => time });
@@ -147,7 +147,7 @@ describe('spool retention', () => {
     const archiveDir = path.join(spool.dir, BUFFER_QUARANTINE_DIRNAME);
     fs.mkdirSync(archiveDir);
     fs.writeFileSync(path.join(archiveDir, 'a-damaged.jsonl'), '{not-json}\n');
-    spool.append('z-healthy', promptEvent(ctxFor(spool, 'z-healthy'), { promptId: mintId(), text: 'recovered' }));
+    spool.captureAs({}).append('z-healthy', promptEvent(ctxFor(spool, 'z-healthy'), { promptId: mintId(), text: 'recovered' }));
     fs.renameSync(path.join(spool.dir, 'z-healthy.jsonl'), path.join(archiveDir, 'z-healthy.1.jsonl'));
 
     const report = await drainBacklog(spool, client, unboundedBudget(), { force: true, machineId: 'machine_1' });
@@ -164,8 +164,8 @@ describe('spool retention', () => {
     const { rig, spool, client } = await connectedSpool();
     const sessionId = 'sess-partial-archive';
     const ctx = ctxFor(spool, sessionId);
-    spool.append(sessionId, promptEvent(ctx, { promptId: mintId(), text: 'before damage' }));
-    spool.append(sessionId, promptEvent(ctx, { promptId: mintId(), text: 'after damage' }));
+    spool.captureAs({}).append(sessionId, promptEvent(ctx, { promptId: mintId(), text: 'before damage' }));
+    spool.captureAs({}).append(sessionId, promptEvent(ctx, { promptId: mintId(), text: 'after damage' }));
     const archiveDir = path.join(spool.dir, BUFFER_QUARANTINE_DIRNAME);
     fs.mkdirSync(archiveDir);
     const archived = path.join(archiveDir, `${sessionId}.jsonl`);
@@ -198,10 +198,10 @@ describe('spool retention', () => {
     const sessionId = 'sess-archived-missing';
     const ctx = ctxFor(spool, sessionId);
     const source = ctx.stage(new Uint8Array([1, 2, 3, 4]), 'application/octet-stream');
-    spool.append(sessionId, attachmentEvent(ctx, { blobSource: source, attachmentId: mintId() }));
+    spool.captureAs({}).append(sessionId, attachmentEvent(ctx, { blobSource: source, attachmentId: mintId() }));
     const { archived, archivedBlobDir } = archiveJournalAndBlobs(spool, sessionId);
     fs.unlinkSync(path.join(archivedBlobDir, source.sha256));
-    spool.append(sessionId, promptEvent(ctx, { promptId: mintId(), text: 'later capture' }));
+    spool.captureAs({}).append(sessionId, promptEvent(ctx, { promptId: mintId(), text: 'later capture' }));
 
     let time = Date.now();
     const now = () => time;
@@ -223,10 +223,10 @@ describe('spool retention', () => {
       const sessionId = `sess-archived-${code}`;
       const ctx = ctxFor(spool, sessionId);
       const source = ctx.stage(new Uint8Array([7, 8, 9]), 'application/octet-stream');
-      spool.append(sessionId, attachmentEvent(ctx, { blobSource: source, attachmentId: mintId() }));
+      spool.captureAs({}).append(sessionId, attachmentEvent(ctx, { blobSource: source, attachmentId: mintId() }));
       const { archived, archivedBlobDir } = archiveJournalAndBlobs(spool, sessionId);
       const archivedBlob = path.join(archivedBlobDir, source.sha256);
-      spool.append(sessionId, promptEvent(ctx, { promptId: mintId(), text: 'later capture' }));
+      spool.captureAs({}).append(sessionId, promptEvent(ctx, { promptId: mintId(), text: 'later capture' }));
       const realRead = fs.readFileSync.bind(fs);
       const failing = spyOn(fs, 'readFileSync').mockImplementation(((file: fs.PathOrFileDescriptor, ...args: unknown[]) => {
         if (String(file) === archivedBlob) throw Object.assign(new Error(code), { code });
@@ -262,13 +262,13 @@ describe('spool retention', () => {
       let fetch = rig.fetch;
       if (fault === 'unreadable') {
         const source = spool.stagerFor(sessionId)(new Uint8Array([137, 80, 78, 71, 9]), 'image/png');
-        spool.appendAndRecord(sessionId, [attachmentEvent(ctx, { blobSource: source, attachmentId: mintId() })], undefined, t0);
+        spool.captureAs({}).appendAndRecord(sessionId, [attachmentEvent(ctx, { blobSource: source, attachmentId: mintId() })], undefined, t0);
         const saved = path.join(mycoHome, 'held-payload');
         fs.renameSync(source.path, saved);
         fs.mkdirSync(source.path);
         repair = () => { fs.rmdirSync(source.path); fs.renameSync(saved, source.path); };
       } else {
-        spool.appendAndRecord(sessionId, [promptEvent(ctx, { promptId: mintId(), text: 'old' })], undefined, t0);
+        spool.captureAs({}).appendAndRecord(sessionId, [promptEvent(ctx, { promptId: mintId(), text: 'old' })], undefined, t0);
         if (fault === 'protocol') {
           fs.writeFileSync(journal, fs.readFileSync(journal, 'utf-8').replace(`"_memberProtocol":${MEMBER_PROTOCOL}`, '"_memberProtocol":999'));
           repair = () => fs.writeFileSync(journal, fs.readFileSync(journal, 'utf-8').replace('"_memberProtocol":999', `"_memberProtocol":${MEMBER_PROTOCOL}`));
@@ -289,7 +289,7 @@ describe('spool retention', () => {
       expect(held.remaining).toBe(1);
       expect(['protocol_mismatch', 'unreadable', 'refused']).toContain(held.endedBy);
       expect(sessionTried(held)).toBe(true);
-      spool.appendAndRecord(sessionId, [promptEvent(ctx, { promptId: mintId(), text: 'fresh' })], undefined, t0 + OLD_HOLD_WINDOW + DAY);
+      spool.captureAs({}).appendAndRecord(sessionId, [promptEvent(ctx, { promptId: mintId(), text: 'fresh' })], undefined, t0 + OLD_HOLD_WINDOW + DAY);
       applySpoolRetention(spool, t0 + OLD_HOLD_WINDOW + DAY);
       expect(spool.depth(sessionId)).toBe(2);
       applySpoolRetention(spool, t0 + OLD_HOLD_WINDOW + OLD_PRUNE_WINDOW + DAY);
@@ -307,7 +307,7 @@ describe('spool retention', () => {
 
   it('keeps an unacknowledged journal active beyond both age windows', () => {
     const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s' }, { mycoHome });
-    spool.append('sess-old', promptEvent(ctxFor(spool, 'sess-old'), { promptId: mintId(), text: 'old' }));
+    spool.captureAs({}).append('sess-old', promptEvent(ctxFor(spool, 'sess-old'), { promptId: mintId(), text: 'old' }));
     const file = path.join(spool.dir, 'sess-old.jsonl');
     const t0 = Date.now();
     // An active journal remains available as it ages.
@@ -324,7 +324,7 @@ describe('spool retention', () => {
   it('keeps the high-water while an old journal receives new events', () => {
     const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s' }, { mycoHome });
     const ctx = ctxFor(spool, 'sess-q');
-    for (const text of ['one', 'two', 'three']) spool.append('sess-q', promptEvent(ctx, { promptId: mintId(), text }));
+    for (const text of ['one', 'two', 'three']) spool.captureAs({}).append('sess-q', promptEvent(ctx, { promptId: mintId(), text }));
     // The event lane is part-way through the journal, and the transcript still behind.
     updateSessionState(spool.dir, 'sess-q', (state) => { state.highWater = 2; });
     spool.markTranscriptBacklog('sess-q');
@@ -333,7 +333,7 @@ describe('spool retention', () => {
     expect(readSessionState(spool.dir, 'sess-q')).toMatchObject({ highWater: 2 });
 
     // The same journal retains its earlier records.
-    spool.append('sess-q', promptEvent(ctx, { promptId: mintId(), text: 'after' }));
+    spool.captureAs({}).append('sess-q', promptEvent(ctx, { promptId: mintId(), text: 'after' }));
     expect(spool.depth('sess-q')).toBe(2);
   });
 
@@ -341,7 +341,7 @@ describe('spool retention', () => {
     const rig = await memberRig();
     const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s' }, { mycoHome });
     const ctx = ctxFor(spool, 'sess-live');
-    for (let i = 0; i < 3; i++) spool.append('sess-live', promptEvent(ctx, { promptId: mintId(), text: `p${i}` }));
+    for (let i = 0; i < 3; i++) spool.captureAs({}).append('sess-live', promptEvent(ctx, { promptId: mintId(), text: `p${i}` }));
     let calls = 0;
     const client = new ServerClient({ serverUrl: 'https://s', token: rig.token, projectId: 'proj_1' }, async (input, init) => {
       calls += 1;
@@ -364,7 +364,7 @@ describe('spool retention', () => {
     const t0 = Date.now();
     const file = path.join(fs.mkdtempSync(path.join(mycoHome, 'tx-')), 'sess-tx.jsonl');
     fs.writeFileSync(file, `${JSON.stringify({ type: 'user', message: { role: 'user', content: 'x' } })}\n`);
-    spool.appendAndRecord('sess-tx', [promptEvent(ctxFor(spool, 'sess-tx'), { promptId: mintId(), text: 'tx' })], (state) => {
+    spool.captureAs({}).appendAndRecord('sess-tx', [promptEvent(ctxFor(spool, 'sess-tx'), { promptId: mintId(), text: 'tx' })], (state) => {
       state.transcript = { path: file, transcriptId: 'tx-kept', inode: Number(fs.statSync(file).ino), nextOffset: 0, parsedSize: 0 };
     }, t0);
     await spool.drainSession('sess-tx', client, unboundedBudget(), { now: () => t0, force: true });
@@ -386,7 +386,7 @@ describe('spool retention', () => {
     const t0 = Date.now();
     const file = path.join(fs.mkdtempSync(path.join(mycoHome, 'tx-')), 'sess-unmarked.jsonl');
     fs.writeFileSync(file, 'x\n');
-    spool.appendAndRecord('sess-unmarked', [promptEvent(ctxFor(spool, 'sess-unmarked'), { promptId: mintId(), text: 'u' })], (state) => {
+    spool.captureAs({}).appendAndRecord('sess-unmarked', [promptEvent(ctxFor(spool, 'sess-unmarked'), { promptId: mintId(), text: 'u' })], (state) => {
       state.transcript = { path: file, transcriptId: 'tx-unmarked', inode: Number(fs.statSync(file).ino), nextOffset: 0, parsedSize: 0 };
     }, t0);
     await spool.drainSession('sess-unmarked', client, unboundedBudget(), { now: () => t0, force: true });
@@ -400,7 +400,7 @@ describe('spool retention', () => {
     const t0 = Date.now();
     const file = path.join(fs.mkdtempSync(path.join(mycoHome, 'tx-')), 'sess-stuck.jsonl');
     fs.writeFileSync(file, 'x\n');
-    spool.appendAndRecord('sess-stuck', [promptEvent(ctxFor(spool, 'sess-stuck'), { promptId: mintId(), text: 'stuck' })], (state) => {
+    spool.captureAs({}).appendAndRecord('sess-stuck', [promptEvent(ctxFor(spool, 'sess-stuck'), { promptId: mintId(), text: 'stuck' })], (state) => {
       state.transcript = { path: file, transcriptId: 'tx-stuck', inode: Number(fs.statSync(file).ino), nextOffset: 0, parsedSize: 0 };
     }, t0);
     applySpoolRetention(spool, t0 + OLD_HOLD_WINDOW + DAY);
@@ -413,12 +413,12 @@ describe('spool retention', () => {
   it('prunes the state of a session delivered long ago only after a drain that delivered everything, and never one still holding records', async () => {
     const { spool, client } = await connectedSpool();
     const t0 = Date.now();
-    spool.append('sess-done', promptEvent(ctxFor(spool, 'sess-done'), { promptId: mintId(), text: 'done' }));
+    spool.captureAs({}).append('sess-done', promptEvent(ctxFor(spool, 'sess-done'), { promptId: mintId(), text: 'done' }));
     await spool.drainSession('sess-done', client, unboundedBudget(), { now: () => t0, force: true });
     expect(spool.sessionIds()).toEqual([]);
     expect(spool.stateSessionIds()).toEqual(['sess-done']);
     // A session still holding undelivered records keeps its state whatever its age.
-    spool.appendAndRecord('sess-held', [promptEvent(ctxFor(spool, 'sess-held'), { promptId: mintId(), text: 'held' })], undefined, t0);
+    spool.captureAs({}).appendAndRecord('sess-held', [promptEvent(ctxFor(spool, 'sess-held'), { promptId: mintId(), text: 'held' })], undefined, t0);
     // Inside the window: kept. Past it without a delivering drain: kept. Past it after one: pruned.
     const late = t0 + MEMBER_SESSION_STATE_RETENTION_MS + DAY;
     expect(applySpoolRetention(spool, t0 + DAY, { delivered: true }).prunedStates).toBe(0);
@@ -428,7 +428,7 @@ describe('spool retention', () => {
     expect(fs.existsSync(sessionStatePath(spool.dir, 'sess-done'))).toBe(false);
     expect(fs.existsSync(sessionStatePath(spool.dir, 'sess-held'))).toBe(true);
     // A delivered session that was written to inside the window is a live one.
-    spool.append('sess-live', promptEvent(ctxFor(spool, 'sess-live'), { promptId: mintId(), text: 'live' }));
+    spool.captureAs({}).append('sess-live', promptEvent(ctxFor(spool, 'sess-live'), { promptId: mintId(), text: 'live' }));
     await spool.drainSession('sess-live', client, unboundedBudget(), { now: () => late, force: true });
     updateSessionState(spool.dir, 'sess-live', () => {}, late);
     expect(pruneDeliveredSessionState(spool, late + DAY)).toBe(0);
@@ -438,10 +438,10 @@ describe('spool retention', () => {
   it('keeps a session that is still appending after a long outage', () => {
     const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s' }, { mycoHome });
     const t0 = Date.now();
-    spool.appendAndRecord('sess-offline', [promptEvent(ctxFor(spool, 'sess-offline'), { promptId: mintId(), text: 'first' })], undefined, t0);
+    spool.captureAs({}).appendAndRecord('sess-offline', [promptEvent(ctxFor(spool, 'sess-offline'), { promptId: mintId(), text: 'first' })], undefined, t0);
     // A recent append leaves both the old and new records available.
     const late = t0 + OLD_HOLD_WINDOW + 10 * DAY;
-    spool.appendAndRecord('sess-offline', [promptEvent(ctxFor(spool, 'sess-offline'), { promptId: mintId(), text: 'later' })], undefined, late);
+    spool.captureAs({}).appendAndRecord('sess-offline', [promptEvent(ctxFor(spool, 'sess-offline'), { promptId: mintId(), text: 'later' })], undefined, late);
     expect(fs.statSync(path.join(spool.dir, 'sess-offline.jsonl')).mtimeMs).toBeGreaterThan(t0);
     expect(readSessionState(spool.dir, 'sess-offline').startedAt).toBe(t0);
     applySpoolRetention(spool, late);
@@ -452,7 +452,7 @@ describe('spool retention', () => {
     const rig = await memberRig();
     const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s' }, { mycoHome });
     const t0 = Date.now();
-    spool.appendAndRecord('sess-ack', [promptEvent(ctxFor(spool, 'sess-ack'), { promptId: mintId(), text: 'p' })], undefined, t0);
+    spool.captureAs({}).appendAndRecord('sess-ack', [promptEvent(ctxFor(spool, 'sess-ack'), { promptId: mintId(), text: 'p' })], undefined, t0);
     expect(readSessionState(spool.dir, 'sess-ack').lastAckAt).toBeUndefined();
     const acked = t0 + OLD_HOLD_WINDOW - DAY;
     await spool.drainSession('sess-ack', new ServerClient({ serverUrl: 'https://s', token: rig.token, projectId: 'proj_1' }, rig.fetch), unboundedBudget(), { now: () => acked, force: true });
@@ -462,7 +462,7 @@ describe('spool retention', () => {
   it('releases staged blob bytes once no live hook could still name them, and sweeps what a stopped drain left', async () => {
     const { rig, spool, client } = await connectedSpool();
     const source = spool.stagerFor('sess-blob')(new Uint8Array([137, 80, 78, 71]), 'image/png');
-    spool.append('sess-blob', attachmentEvent(ctxFor(spool, 'sess-blob'), { blobSource: source, attachmentId: mintId() }));
+    spool.captureAs({}).append('sess-blob', attachmentEvent(ctxFor(spool, 'sess-blob'), { blobSource: source, attachmentId: mintId() }));
 
     // Freshly staged: the drain acknowledges the record but leaves the bytes,
     // because a hook still running could append another record naming them.
@@ -490,7 +490,7 @@ describe('spool retention', () => {
     expect(fs.existsSync(source.path)).toBe(true);
 
     // A commits, and the record it committed can still be delivered.
-    spool.append('sess-A', attachmentEvent(ctxFor(spool, 'sess-A'), { blobSource: source, attachmentId: mintId() }));
+    spool.captureAs({}).append('sess-A', attachmentEvent(ctxFor(spool, 'sess-A'), { blobSource: source, attachmentId: mintId() }));
     const result = await spool.drainSession('sess-A', new ServerClient({ serverUrl: 'https://s', token: rig.token, projectId: 'proj_1' }, rig.fetch), unboundedBudget(), { force: true });
     expect({ acked: result.acked, refused: result.refused }).toEqual({ acked: 1, refused: 0 });
     expect(rig.rows('attachments')).toBe(1);
@@ -532,7 +532,7 @@ describe('spool retention', () => {
     const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s' }, { mycoHome });
     const t0 = Date.now();
     const source = spool.stagerFor('sess-q')(new Uint8Array([137, 80, 78, 71, 9]), 'image/png');
-    spool.appendAndRecord('sess-q', [attachmentEvent(ctxFor(spool, 'sess-q'), { blobSource: source, attachmentId: mintId() })], undefined, t0);
+    spool.captureAs({}).appendAndRecord('sess-q', [attachmentEvent(ctxFor(spool, 'sess-q'), { blobSource: source, attachmentId: mintId() })], undefined, t0);
 
     const late = t0 + OLD_HOLD_WINDOW + OLD_PRUNE_WINDOW + DAY;
     applySpoolRetention(spool, late);
@@ -548,7 +548,7 @@ describe('spool retention', () => {
     const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s' }, { mycoHome });
     const sessionId = 'sess-unreadable-journal';
     const source = spool.stagerFor(sessionId)(new Uint8Array([1, 2, 3, 4]), 'application/octet-stream');
-    spool.append(sessionId, attachmentEvent(ctxFor(spool, sessionId), { blobSource: source, attachmentId: mintId() }));
+    spool.captureAs({}).append(sessionId, attachmentEvent(ctxFor(spool, sessionId), { blobSource: source, attachmentId: mintId() }));
     const old = (Date.now() - longestDeclaredHookTimeoutMs() - DAY) / 1000;
     fs.utimesSync(source.path, old, old);
     const journal = path.join(spool.dir, `${sessionId}.jsonl`);
@@ -565,7 +565,7 @@ describe('spool retention', () => {
     const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s' }, { mycoHome });
     const sessionId = 'sess-torn-journal';
     const orphan = spool.stagerFor(sessionId)(new Uint8Array([5, 6, 7, 8]), 'application/octet-stream');
-    spool.append(sessionId, promptEvent(ctxFor(spool, sessionId), { promptId: mintId(), text: 'complete' }));
+    spool.captureAs({}).append(sessionId, promptEvent(ctxFor(spool, sessionId), { promptId: mintId(), text: 'complete' }));
     const journal = path.join(spool.dir, `${sessionId}.jsonl`);
     fs.appendFileSync(journal, '{"_blobSource":');
     const old = (Date.now() - longestDeclaredHookTimeoutMs() - DAY) / 1000;
@@ -582,7 +582,7 @@ describe('spool retention', () => {
     const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s' }, { mycoHome });
     const sessionId = 'sess-racing-stage';
     const source = spool.stagerFor(sessionId)(new Uint8Array([9, 8, 7, 6]), 'application/octet-stream');
-    spool.append(sessionId, promptEvent(ctxFor(spool, sessionId), { promptId: mintId(), text: 'live' }));
+    spool.captureAs({}).append(sessionId, promptEvent(ctxFor(spool, sessionId), { promptId: mintId(), text: 'live' }));
     const old = (Date.now() - longestDeclaredHookTimeoutMs() - DAY) / 1000;
     fs.utimesSync(source.path, old, old);
     const marker = path.join(mycoHome, 'stager-finished');

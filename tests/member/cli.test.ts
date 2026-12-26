@@ -39,7 +39,7 @@ describe('myco member drain / status', () => {
   it('drain delivers every spooled event for the current project, ignoring the latch; status reports the redacted entry and an empty spool afterwards', async () => {
     registerTestMember({ mycoHome, token: rig.token, tokenId: rig.tokenId, projectId: 'proj_1', expiresAt: rig.expiresAt });
     const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://member-test.invalid' }, { mycoHome });
-    for (let i = 0; i < 4; i++) spool.append('sess-cli', promptEvent(ctxFor(spool, 'sess-cli'), { promptId: mintId(), text: `p${i}` }));
+    for (let i = 0; i < 4; i++) spool.captureAs({}).append('sess-cli', promptEvent(ctxFor(spool, 'sess-cli'), { promptId: mintId(), text: `p${i}` }));
     spool.markOffline(Date.now());
     const out: string[] = [];
     const err: string[] = [];
@@ -76,7 +76,7 @@ describe('myco member drain / status', () => {
       return out.join('\n');
     };
 
-    spool.append('sess-acked', promptEvent(ctxFor(spool, 'sess-acked'), { promptId: mintId(), text: 'delivered' }));
+    spool.captureAs({}).append('sess-acked', promptEvent(ctxFor(spool, 'sess-acked'), { promptId: mintId(), text: 'delivered' }));
     expect(await status()).toContain('last delivery: none acknowledged yet');
 
     await runMemberCli(['drain'], { mycoHome, fetch: rig.fetch, stdout: () => {}, stderr: (l) => err.push(l) });
@@ -116,7 +116,7 @@ describe('myco member drain / status', () => {
     // A record too long to travel inline, of a kind the Deployment does not take: its bytes upload, the record is refused.
     const event = promptEvent(ctxFor(spool, 'sess-blob'), { promptId: mintId(), text: 'x'.repeat(MEMBER_INLINE_TEXT_MAX_BYTES + 10) });
     (event.envelope as { kind: string }).kind = 'future.kind';
-    spool.append('sess-blob', event);
+    spool.captureAs({}).append('sess-blob', event);
     await runMemberCli(['drain'], { mycoHome, fetch: rig.fetch, stdout: () => {}, stderr: () => {} });
     expect(rig.rows('blobs')).toBe(1);
     expect(rig.rows('events')).toBe(0);
@@ -135,7 +135,7 @@ describe('myco member drain / status', () => {
     const other = await rig.otherMachine();
     registerTestMember({ mycoHome, token: other.token, tokenId: other.tokenId, projectId: 'proj_1', root: path.join(mycoHome, 'elsewhere') });
     const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://member-test.invalid' }, { mycoHome });
-    spool.append('sess-all', promptEvent(ctxFor(spool, 'sess-all'), { promptId: mintId(), text: 'x' }));
+    spool.captureAs({}).append('sess-all', promptEvent(ctxFor(spool, 'sess-all'), { promptId: mintId(), text: 'x' }));
     await runMemberCli(['drain', '--all'], { mycoHome, fetch: rig.fetch, stdout: (l) => out.push(l), stderr: (l) => err.push(l) });
     expect(out.join('\n')).toContain('proj_1 sess-all: sent 1, acked 1');
     expect(rig.rows('events')).toBe(1);

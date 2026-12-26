@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'bun:test';
+import { describe, expect, it, spyOn } from 'bun:test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { recordDefaultDeployment } from '@myco/member/default-deployment.js';
@@ -11,13 +11,17 @@ import { refreshMembership } from '@myco/member/refresh.js';
 import { deploymentPath, REGISTRY_VERSION, writeDeploymentMembership, writeRegistryEntry, type RegistryEntry } from '@myco/member/registry.js';
 import { updateSessionState } from '@myco/member/session-state.js';
 import { MemberSpool } from '@myco/member/spool.js';
+import { captureQueue } from '@myco/member/capture-health.js';
+import { MemberSpool as ObservedSpool } from '@myco/member/capture-observations.js';
+import { projectDiagnostics } from '@myco/member/diagnostics.js';
+import { backfillTranscriptPrompts } from '@myco/member/transcript-prompts.js';
 import { selectedDeploymentMembership } from '@myco/member/token-pairing.js';
 import { ServerClient } from '@myco/member/transport.js';
 import { tempMycoHome } from './helpers/server.js';
 import { withAsk } from '@myco/member/context-cache.js';
 import { requestPromptContext } from '@myco/member/prompt-request.js';
 import { shipSessionTranscripts } from '@myco/member/transcript.js';
-import { memberSignedIn } from '@myco/member/waiting-clocks.js';
+import { memberSignedIn, readWaits } from '@myco/member/waiting-clocks.js';
 import { reviewWaitingMembers, waitingMemberLines } from '@myco/member/waiting-members.js';
 import { PENDING_UNASKED_TTL_MS } from '@myco/member/pending.js';
 
@@ -34,9 +38,9 @@ const signIn = (mycoHome: string, memberId: string | undefined, token: string, s
 
 /** Capture a session, with a file of its own, as whoever is signed in. */
 const captured = (mycoHome: string, sessionId: string, serverUrl = A): MemberSpool => {
-  const spool = new MemberSpool({ serverUrl, projectId: PROJECT }, { mycoHome, capturing: true });
+  const spool = new MemberSpool({ serverUrl, projectId: PROJECT }, { mycoHome });
   const stage = spool.stagerFor(sessionId);
-  spool.append(sessionId, { ...sessionStartEvent({ agent: 'claude-code', sessionId, stage, now: () => 1 }, { startedAt: 1, originPath: '/checkout' }), blobSource: stage(Buffer.from(`file of ${sessionId}`), 'text/plain') });
+  spool.captureAs({ memberId: spool.login?.memberId }).append(sessionId, { ...sessionStartEvent({ agent: 'claude-code', sessionId, stage, now: () => 1 }, { startedAt: 1, originPath: '/checkout' }), blobSource: stage(Buffer.from(`file of ${sessionId}`), 'text/plain') });
   return spool;
 };
 
@@ -54,6 +58,12 @@ const drainAs = (mycoHome: string, token: string, sent: string[], opts: { answer
   return drainBacklog(new MemberSpool({ serverUrl, projectId: PROJECT }, { mycoHome }),
     new ServerClient({ serverUrl, projectId: PROJECT, token }, recording(sent, opts.answer), opts.env ? { credentialSource: 'env' } : {}),
     unboundedBudget(), { now: () => opts.now ?? 10, machineId: 'machine_pairing' });
+};
+
+/** The looks a machine in use takes at the clocks between two moments, one a week, and the one at the last. */
+const waited = (mycoHome: string, from: number, to: number): void => {
+  for (let at = from + 7 * DAY; at < to; at += 7 * DAY) reviewWaitingMembers(mycoHome, at);
+  reviewWaitingMembers(mycoHome, to);
 };
 
 describe('capture of more than one member', () => {
@@ -82,7 +92,7 @@ describe('capture of more than one member', () => {
     expect(spool.sessionIds()).toEqual([]);
   });
 
-  it('is asked of the server it is for, and a login that says no member sends it as before', async () => {
+  it('is asked of the server it is for, and waits for a login that says whose it is', async () => {
     const mycoHome = tempMycoHome();
     signIn(mycoHome, 'mem_first', 'first-1');
     signIn(mycoHome, 'mem_first', 'first-at-b', B);
@@ -93,8 +103,86 @@ describe('capture of more than one member', () => {
     await drainAs(mycoHome, 'second-1', sent);
     expect(sent).toEqual([]);
     await drainAs(mycoHome, 'first-at-b', sent, { serverUrl: B });
+    expect(sent.splice(0)).toEqual(['first-at-b file', 'first-at-b event at-b']);
+    // A token given by hand, or by the environment, sends what names nobody and leaves the rest, and the person is told why.
+    signIn(mycoHome, undefined, 'by-hand');
+    captured(mycoHome, 'of-nobody');
+    await drainAs(mycoHome, 'by-hand', sent);
+    captured(mycoHome, 'of-ci');
     await drainAs(mycoHome, 'sandbox', sent, { env: true });
-    expect(sent).toEqual(['first-at-b file', 'first-at-b event at-b', 'sandbox file', 'sandbox event at-a']);
+    expect(sent).toEqual(['by-hand file', 'by-hand event of-nobody', 'sandbox file', 'sandbox event of-ci']);
+    expect(waitingMemberLines(mycoHome, 0)).toEqual([
+      `1 session waits on this machine for the person who captured it: the sign-in in use for ${A} does not say whose it is. If that is you, run \`myco login ${A}\`. Nothing is lost until 1970-04-01.`]);
+  });
+
+  it('is named before its first line is on disk, so a hook killed there leaves it its own', async () => {
+    const mycoHome = tempMycoHome();
+    signIn(mycoHome, 'mem_first', 'first-1');
+    const append = fs.appendFileSync;
+    const killed = spyOn(fs, 'appendFileSync').mockImplementation(((file: string, ...rest: [string]) => {
+      append(file, ...rest);
+      if (String(file).endsWith('of-first.jsonl')) throw new Error('killed');
+    }) as typeof fs.appendFileSync);
+    try { expect(() => captured(mycoHome, 'of-first')).toThrow('killed'); } finally { killed.mockRestore(); }
+    const sent: string[] = [];
+    signIn(mycoHome, 'mem_second', 'second-1');
+    await drainAs(mycoHome, 'second-1', sent);
+    expect(sent).toEqual([]);
+    signIn(mycoHome, 'mem_first', 'first-1');
+    captured(mycoHome, 'of-first');
+    await drainAs(mycoHome, 'first-1', sent);
+    expect(sent.filter((line) => line.includes('event'))).toEqual(['first-1 event of-first', 'first-1 event of-first']);
+  });
+
+  it('is asked nothing more about once someone else signs in part-way, and its transcript is not read for them', async () => {
+    const mycoHome = tempMycoHome();
+    signIn(mycoHome, 'mem_first', 'first-1');
+    const spool = captured(mycoHome, 'one');
+    captured(mycoHome, 'two');
+    const claude = path.join(mycoHome, 'claude.jsonl');
+    fs.writeFileSync(claude, `${JSON.stringify({ type: 'user', message: { role: 'user', content: 'private words' } })}\n`);
+    for (const id of ['one', 'two']) updateSessionState(spool.dir, id, (state) => {
+      Object.assign(state, { agent: 'claude-code', contextAsks: withAsk(undefined, { kind: 'start', at: 1 }), promptBackfill: { transcriptPath: claude, at: 1 } });
+    });
+    const sent: string[] = [];
+    const client = new ServerClient({ serverUrl: A, projectId: PROJECT, token: 'first-1' }, recording(sent, () => {
+      signIn(mycoHome, 'mem_second', 'second-1');
+      return Response.json({ persisted: true, context: '' });
+    }));
+    await prefetchContext({ spool, client, serverUrl: A, mycoHome, budget: unboundedBudget(), now: () => 20 });
+    expect(sent).toEqual(['first-1 /context/session']);
+    expect(backfillTranscriptPrompts(spool, () => 20)).toBe(0);
+    signIn(mycoHome, 'mem_first', 'first-1');
+    expect(backfillTranscriptPrompts(spool, () => 20)).toBe(2);
+  });
+
+  it('is left out of every report to someone else', () => {
+    const mycoHome = tempMycoHome();
+    signIn(mycoHome, 'mem_first', 'first-1');
+    const spool = captured(mycoHome, 'of-first');
+    updateSessionState(spool.dir, 'of-first', (state) => { state.lastDeliveryAt = 5; state.pendingLosses = [{ key: 'lost', kind: 'plan', at: 5 }]; });
+    spool.appendRefused({ eventId: 'e', sessionId: 'of-first', kind: 'prompt', code: 'parse', reason: 'their words', at: 5 });
+    const told = () => {
+      const facts = projectDiagnostics({ version: REGISTRY_VERSION, root: '/checkout', projectId: PROJECT, serverUrl: A, token: 'any', machineId: 'machine_pairing', joinedAt: 1, updatedAt: 1 }, mycoHome, 10);
+      return [facts.refusals.entries.length, facts.spool.lastDeliveryAt, facts.captureLoss, captureQueue(new ObservedSpool({ serverUrl: A, projectId: PROJECT }, { mycoHome })).lastDeliveryAt];
+    };
+    expect(told()).toEqual([1, 5, { readable: true, payloads: 0, plans: 1, records: 0 }, 5]);
+    signIn(mycoHome, 'mem_second', 'second-1');
+    expect(told()).toEqual([0, null, { readable: true, payloads: 0, plans: 0, records: 0 }, undefined]);
+  });
+
+  it('costs one look at who is signed in, however much of it waits', () => {
+    const mycoHome = tempMycoHome();
+    signIn(mycoHome, 'mem_first', 'first-1');
+    for (let i = 0; i < 20; i++) captured(mycoHome, `waiting-${i}`);
+    const spool = new MemberSpool({ serverUrl: A, projectId: PROJECT }, { mycoHome });
+    signIn(mycoHome, 'mem_second', 'second-1');
+    const read = spyOn(fs, 'readFileSync');
+    try {
+      const looks = (work: () => unknown): number => { read.mockClear(); work(); return read.mock.calls.filter(([file]) => file === deploymentPath(A, mycoHome)).length; };
+      expect(looks(() => expect(spool.holdsWork()).toBe(false))).toBe(1);
+      expect(looks(() => captureQueue(new ObservedSpool({ serverUrl: A, projectId: PROJECT }, { mycoHome })))).toBeLessThan(4);
+    } finally { read.mockRestore(); }
   });
 
   it('does not wait behind another member\'s retry clock', async () => {
@@ -124,10 +212,10 @@ describe('capture of more than one member', () => {
     expect(waitingMemberLines(mycoHome, start + DAY)).toEqual([
       `1 session waits on this machine for another person who uses this computer to sign in to ${A}. Myco sends it then. Nothing is lost until 2027-04-01.`]);
     signIn(mycoHome, 'mem_third', 'third-1');
-    reviewWaitingMembers(mycoHome, start + 30 * DAY);
+    waited(mycoHome, start, start + 30 * DAY);
     expect(waitingMemberLines(mycoHome, start + 30 * DAY)).toEqual([
       `2 sessions wait on this machine for other people who use this computer to sign in to ${A}. Myco sends them then. Nothing is lost until 2027-04-01.`]);
-    reviewWaitingMembers(mycoHome, start + PENDING_UNASKED_TTL_MS - 1);
+    waited(mycoHome, start + 30 * DAY, start + PENDING_UNASKED_TTL_MS - 1);
     expect(spool.sessionIds().sort()).toEqual(['of-first', 'of-nobody', 'of-second']);
     reviewWaitingMembers(mycoHome, start + PENDING_UNASKED_TTL_MS);
     expect(spool.sessionIds().sort()).toEqual(['of-nobody', 'of-second']);
@@ -137,6 +225,22 @@ describe('capture of more than one member', () => {
     signIn(mycoHome, 'mem_third', 'third-1');
     reviewWaitingMembers(mycoHome, start + 200 * DAY);
     expect(spool.sessionIds().sort()).toEqual(['of-nobody', 'of-second']);
+  });
+
+  it.each([400, -400])('is not ended early, nor kept for ever, by a clock that was %i days off for a while', (off) => {
+    const mycoHome = tempMycoHome();
+    signIn(mycoHome, 'mem_first', 'first-1');
+    const spool = captured(mycoHome, 'of-first');
+    signIn(mycoHome, 'mem_second', 'second-1');
+    const start = Date.UTC(2027, 0, 1);
+    if (off > 0) reviewWaitingMembers(mycoHome, start);
+    reviewWaitingMembers(mycoHome, start + off * DAY);
+    reviewWaitingMembers(mycoHome, start + DAY);
+    waited(mycoHome, start + DAY, start + 80 * DAY);
+    expect(spool.sessionIds()).toEqual(['of-first']);
+    waited(mycoHome, start + 80 * DAY, start + 92 * DAY);
+    expect(spool.sessionIds()).toEqual([]);
+    expect(readWaits(A, mycoHome)).toEqual({});
   });
 });
 
@@ -156,7 +260,7 @@ describe('member destination token pairing', () => {
     expect(() => spool.assertProjectClient(new ServerClient({ serverUrl: A, projectId: PROJECT, token: 'token-a-rotated' })))
       .not.toThrow();
     const sessionId = 'session-pairing';
-    spool.append(sessionId, sessionStartEvent({ agent: 'claude-code', sessionId, stage: spool.stagerFor(sessionId), now: () => 1 }, { startedAt: 1, originPath: '/checkout' }));
+    spool.captureAs({}).append(sessionId, sessionStartEvent({ agent: 'claude-code', sessionId, stage: spool.stagerFor(sessionId), now: () => 1 }, { startedAt: 1, originPath: '/checkout' }));
     let fetches = 0;
     const fetch = async (): Promise<Response> => {
       fetches += 1;

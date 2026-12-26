@@ -23,7 +23,7 @@ import { terminalText } from '@myco/utils/terminal-text.js';
 import { refusalPermanent } from './constants.js';
 import { readSessionState, updateSessionState } from './session-state.js';
 import { MemberSpool } from './spool.js';
-import { classifyEventAnswer, ServerClient, type FetchLike } from './transport.js';
+import { classifyEventAnswer, ServerClient, type FetchLike, type NamedSessions } from './transport.js';
 import { deadlineBudget } from './budget.js';
 
 /** The longest one context request may take: the helper is off the hook's path, but a pass still has its deadline. */
@@ -78,7 +78,7 @@ export async function prefetchContext(opts: {
   try {
     if (await fetchPromptRecalls({ ...opts, capMs: CONTEXT_CAP_MS })) report.stoppedBy = 'budget';
   } catch (error) {
-    process.stderr.write(`${promptContextLogPrefix(opts.serverUrl, spool.projectId)}prompt recall failed: ${terminalText(error instanceof Error ? error.message : String(error))}\n`);
+    process.stderr.write(`${promptContextLogPrefix(opts.serverUrl, spool.projectId, client.login)}prompt recall failed: ${terminalText(error instanceof Error ? error.message : String(error))}\n`);
   }
   for (const { sessionId, asks } of sessionsWithAsks(spool, client)) {
     for (const ask of asks) {
@@ -86,7 +86,7 @@ export async function prefetchContext(opts: {
       if (!canStartRequest(opts.budget, now())) { report.stoppedBy = 'budget'; return report; }
       const request = requestFor(sessionId, ask);
       report.asked += 1;
-      const answer = await sessionContextRequest(opts, request);
+      const answer = await sessionContextRequest(opts, request, { spool, ids: [sessionId] });
       if (answer.class === 'refused' && refusalPermanent(answer)) {
         const who = `(${ask.kind})`;
         process.stderr.write(`[myco] helper: session ${terminalText(sessionId)} ${who} refused: ${terminalText(answer.code)}\n`);
@@ -120,11 +120,11 @@ export async function prefetchContext(opts: {
 }
 
 /** One session-context request, with machine settings processed even when the context is empty. */
-async function sessionContextRequest(opts: { client: ServerClient; mycoHome: string; budget: HookBudget; now: () => number }, body: Record<string, unknown>) {
+async function sessionContextRequest(opts: { client: ServerClient; mycoHome: string; budget: HookBudget; now: () => number }, body: Record<string, unknown>, sessions: NamedSessions) {
   const machine = machineSettingsExchange(opts.client.serverUrl, opts.mycoHome);
   const answer = classifyEventAnswer(await opts.client.request('POST', SESSION_PATH, {
     body: JSON.stringify(body), headers: { 'content-type': 'application/json', ...machine.headers },
-    budget: subRequestBudget(opts.budget, CONTEXT_CAP_MS, opts.now()),
+    budget: subRequestBudget(opts.budget, CONTEXT_CAP_MS, opts.now()), sessions,
   }));
   if (answer.class === 'acked') {
     try { machine.receive({ machine: answer.body.machine, at: opts.now() }); }
@@ -186,7 +186,7 @@ export async function warmProjectContext(
     if (readProjectContext(spoolDir).blocks[kind] !== undefined) continue;
     if (!canStartRequest(budget, now())) break;
     let answer: ReturnType<typeof classifyEventAnswer>;
-    try { answer = await sessionContextRequest({ client, mycoHome: opts.mycoHome, now, budget }, { kind, preview: true }); }
+    try { answer = await sessionContextRequest({ client, mycoHome: opts.mycoHome, now, budget }, { kind, preview: true }, 'none'); }
     catch { break; }
     if (answer.class !== 'acked') break;
     const context = typeof answer.body.context === 'string' ? answer.body.context : '';

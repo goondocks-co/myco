@@ -18,7 +18,7 @@ import { mintId, planEvent, promptEvent, sessionStartEvent, type EnvelopeContext
 import { readSessionState } from '@myco/member/session-state.js';
 import { MemberSpool } from '@myco/member/capture-observations.js';
 import { type FetchLike } from '@myco/member/transport.js';
-import { ServerClient } from './helpers/env-client.js';
+import { ServerClient, UNNAMED } from './helpers/env-client.js';
 import { memberRig, tempMycoHome, type MemberRig } from './helpers/server.js';
 import { registerTestMember, runHook } from './helpers/hooks.js';
 
@@ -78,7 +78,7 @@ describe('an event refused for a passing reason', () => {
     const before = ctxFor(spool, 'sess-skew', () => t0);
     const after = ctxFor(spool, 'sess-skew', () => ahead);
     const events = [sessionStartEvent(before, { startedAt: t0 }), prompt(before, 'before suspend'), prompt(after, 'after resume 1'), prompt(after, 'after resume 2'), prompt(after, 'after resume 3')];
-    for (const e of events) spool.append('sess-skew', e);
+    for (const e of events) spool.captureAs({}).append('sess-skew', e);
     const ids = idsOf(events);
     const spy = answering(rig);
 
@@ -112,10 +112,10 @@ describe('an event refused for a passing reason', () => {
     const heldEvents = [sessionStartEvent(held, { startedAt: Date.now() }), prompt(held, 'a1'), prompt(held, 'a2')];
     // A kind this Deployment's version does not know yet: an older server.
     heldEvents[1].envelope.kind = 'future.kind' as never;
-    for (const e of heldEvents) spool.append('sess-a-held', e);
+    for (const e of heldEvents) spool.captureAs({}).append('sess-a-held', e);
     const other = ctxFor(spool, 'sess-b');
     const otherEvents = [sessionStartEvent(other, { startedAt: Date.now() }), prompt(other, 'b1')];
-    for (const e of otherEvents) spool.append('sess-b', e);
+    for (const e of otherEvents) spool.captureAs({}).append('sess-b', e);
     const spy = answering(rig);
     const t = Date.now();
 
@@ -135,7 +135,7 @@ describe('an event refused for a passing reason', () => {
     const spool = new MemberSpool({ projectId: PROJECT, serverUrl: SERVER_URL }, { mycoHome });
     const ctx = ctxFor(spool, 'sess-wait');
     const events = [sessionStartEvent(ctx, { startedAt: Date.now() }), prompt(ctx, 'w1')];
-    for (const e of events) spool.append('sess-wait', e);
+    for (const e of events) spool.captureAs({}).append('sess-wait', e);
     let refusals = 2;
     const spy = answering(rig, () => (refusals-- > 0 ? 'project_archived' : null));
     let t = Date.now();
@@ -171,7 +171,7 @@ describe('an event refused for a passing reason', () => {
     const spool = new MemberSpool({ projectId: PROJECT, serverUrl: SERVER_URL }, { mycoHome });
     const ctx = ctxFor(spool, 'sess-bad');
     const events = [prompt(ctx, 'never accepted'), sessionStartEvent(ctx, { startedAt: t0 })];
-    for (const e of events) spool.append('sess-bad', e);
+    for (const e of events) spool.captureAs({}).append('sess-bad', e);
     const [bad, good] = idsOf(events);
     const spy = answering(rig, (e) => (e.eventId === bad ? 'refused' : null));
     const drain = () => spool.drainSession('sess-bad', clientFor(rig, spy.fetch), unboundedBudget(), { now: () => Date.now() });
@@ -199,7 +199,7 @@ describe('an event refused for a passing reason', () => {
     const rig = await memberRig();
     const spool = new MemberSpool({ projectId: PROJECT, serverUrl: SERVER_URL }, { mycoHome });
     const ctx = ctxFor(spool, 'sess-away');
-    spool.append('sess-away', prompt(ctx, 'refused before the machine went away'));
+    spool.captureAs({}).append('sess-away', prompt(ctx, 'refused before the machine went away'));
     const spy = answering(rig, () => 'refused');
     const drain = () => spool.drainSession('sess-away', clientFor(rig, spy.fetch), unboundedBudget(), { now: () => Date.now() });
 
@@ -227,7 +227,7 @@ describe('an event refused for a passing reason', () => {
     const rig = await memberRig();
     const spool = new MemberSpool({ projectId: PROJECT, serverUrl: SERVER_URL }, { mycoHome });
     const ctx = ctxFor(spool, 'sess-archived-weekend');
-    spool.append('sess-archived-weekend', prompt(ctx, 'captured while archived'));
+    spool.captureAs({}).append('sess-archived-weekend', prompt(ctx, 'captured while archived'));
     let code: MemberCode = 'project_archived';
     const spy = answering(rig, () => code);
     const drain = () => spool.drainSession('sess-archived-weekend', clientFor(rig, spy.fetch), unboundedBudget(), { now: () => Date.now() });
@@ -254,7 +254,7 @@ describe('an event refused for a passing reason', () => {
     const rig = await memberRig();
     const spool = new MemberSpool({ projectId: PROJECT, serverUrl: SERVER_URL }, { mycoHome });
     const ctx = ctxFor(spool, 'sess-broken-run');
-    spool.append('sess-broken-run', prompt(ctx, 'unknown, then archived, then unknown'));
+    spool.captureAs({}).append('sess-broken-run', prompt(ctx, 'unknown, then archived, then unknown'));
     const archivedAt = t0 + 36 * HOUR_MS;
     const spy = answering(rig, () => (Date.now() === archivedAt ? 'project_archived' : 'refused'));
     const drain = () => spool.drainSession('sess-broken-run', clientFor(rig, spy.fetch), unboundedBudget(), { now: () => Date.now() });
@@ -274,7 +274,7 @@ describe('an event refused for a passing reason', () => {
     const rig = await memberRig();
     const spool = new MemberSpool({ projectId: PROJECT, serverUrl: SERVER_URL }, { mycoHome });
     const ctx = ctxFor(spool, 'sess-archived-after');
-    spool.append('sess-archived-after', prompt(ctx, 'unknown for three days, then archived'));
+    spool.captureAs({}).append('sess-archived-after', prompt(ctx, 'unknown for three days, then archived'));
     const archivedAt = t0 + UNCLASSIFIED_REFUSAL_HOLD_MS;
     const spy = answering(rig, () => (Date.now() >= archivedAt ? 'project_archived' : 'refused'));
     const drain = () => spool.drainSession('sess-archived-after', clientFor(rig, spy.fetch), unboundedBudget(), { now: () => Date.now() });
@@ -301,7 +301,7 @@ describe('an event refused for a passing reason', () => {
       const [body, answered] = said[sessionId]!;
       return Response.json({ [new URL(req.url).pathname === '/events' ? 'persisted' : 'stored']: false, code: 'from_a_newer_server', reason: 'new', ...body }, answered);
     }), unboundedBudget(), { now: () => Date.now() });
-    for (const sessionId of Object.keys(said)) for (const text of ['short', 'b'.repeat(300_000)]) spool.append(sessionId, prompt(ctxFor(spool, sessionId), text));
+    for (const sessionId of Object.keys(said)) for (const text of ['short', 'b'.repeat(300_000)]) spool.captureAs({}).append(sessionId, prompt(ctxFor(spool, sessionId), text));
 
     // The record and the bytes of the one after it are both refused for good.
     expect(await drain('sess-final')).toMatchObject({ refused: 2, remaining: 0 });
@@ -322,7 +322,7 @@ describe('an event refused for a passing reason', () => {
     const spool = new MemberSpool({ projectId: PROJECT, serverUrl: SERVER_URL }, { mycoHome });
     const ctx = ctxFor(spool, 'sess-alternating');
     const big = prompt(ctx, 'a'.repeat(300_000));
-    spool.append('sess-alternating', big);
+    spool.captureAs({}).append('sess-alternating', big);
     const staged = big.blobSource!.path;
     const spy = answering(rig, () => 'refused');
     const drain = () => spool.drainSession('sess-alternating', clientFor(rig, spy.fetch), unboundedBudget(), { now: () => Date.now() });
@@ -349,7 +349,7 @@ describe('an event refused for a passing reason', () => {
     const rig = await memberRig();
     const spool = new MemberSpool({ projectId: PROJECT, serverUrl: SERVER_URL }, { mycoHome });
     const ctx = ctxFor(spool, 'sess-archived-then-away');
-    spool.append('sess-archived-then-away', prompt(ctx, 'archived, then unknown, then the machine went away'));
+    spool.captureAs({}).append('sess-archived-then-away', prompt(ctx, 'archived, then unknown, then the machine went away'));
     let code: MemberCode = 'project_archived';
     const spy = answering(rig, () => code);
     const drain = () => spool.drainSession('sess-archived-then-away', clientFor(rig, spy.fetch), unboundedBudget(), { now: () => Date.now() });
@@ -379,7 +379,7 @@ describe('an event refused for a passing reason', () => {
     const rig = await memberRig();
     const spool = new MemberSpool({ projectId: PROJECT, serverUrl: SERVER_URL }, { mycoHome });
     const ctx = ctxFor(spool, 'sess-archived');
-    spool.append('sess-archived', prompt(ctx, 'archived project'));
+    spool.captureAs({}).append('sess-archived', prompt(ctx, 'archived project'));
     const spy = answering(rig, () => 'project_archived');
     for (let at = t0; at <= t0 + 2 * UNCLASSIFIED_REFUSAL_HOLD_MS; at += 6 * HOUR_MS) {
       setSystemTime(new Date(at));
@@ -391,8 +391,8 @@ describe('an event refused for a passing reason', () => {
     const rig = await memberRig();
     const spool = new MemberSpool({ projectId: PROJECT, serverUrl: SERVER_URL }, { mycoHome });
     const ctx = ctxFor(spool, 'large-plan');
-    spool.append(ctx.sessionId, planEvent(ctx, { planKey: mintId(), content: 'é'.repeat(MAX_PLAN_TEXT_BYTES / 2 + 1) }));
-    spool.append(ctx.sessionId, prompt(ctx, 'after'));
+    spool.captureAs({}).append(ctx.sessionId, planEvent(ctx, { planKey: mintId(), content: 'é'.repeat(MAX_PLAN_TEXT_BYTES / 2 + 1) }));
+    spool.captureAs({}).append(ctx.sessionId, prompt(ctx, 'after'));
     const offered: string[] = [];
     const client = clientFor(rig, (input, init) => {
       const request = new Request(input, init);
@@ -411,7 +411,7 @@ describe('an event refused for a passing reason', () => {
     const gone = prompt(ctx, 'g'.repeat(300_000));
     const capped = prompt(ctx, 'c'.repeat(300_001));
     const after = prompt(ctx, 'after');
-    for (const e of [gone, capped, after]) spool.append('sess-bytes', e);
+    for (const e of [gone, capped, after]) spool.captureAs({}).append('sess-bytes', e);
     fs.unlinkSync(gone.blobSource!.path);
     const blobCap: FetchLike = async (input, init) => {
       const req = new Request(input, init);
@@ -436,7 +436,7 @@ describe('an event refused for a passing reason', () => {
     const ctx = ctxFor(spool, 'sess-locked');
     const big = prompt(ctx, 'l'.repeat(300_000));
     const after = prompt(ctx, 'after');
-    for (const e of [big, after]) spool.append('sess-locked', e);
+    for (const e of [big, after]) spool.captureAs({}).append('sess-locked', e);
     const staged = big.blobSource!.path;
     fs.chmodSync(staged, 0o000);
     const spy = answering(rig);
@@ -457,7 +457,7 @@ describe('an event refused for a passing reason', () => {
     const spool = new MemberSpool({ projectId: PROJECT, serverUrl: SERVER_URL }, { mycoHome });
     const ctx = ctxFor(spool, 'sess-blob');
     const big = prompt(ctx, 'b'.repeat(300_000));
-    spool.append('sess-blob', big);
+    spool.captureAs({}).append('sess-blob', big);
     let refusals = 1;
     const spy = answering(rig, () => (refusals-- > 0 ? 'blob_absent' : null));
     expect(await spool.drainSession('sess-blob', clientFor(rig, spy.fetch), unboundedBudget())).toMatchObject({ refused: 0, remaining: 1, endedBy: 'refused' });
@@ -473,7 +473,7 @@ describe('an event refused for a passing reason', () => {
     const bad = prompt(ctx, 'bad origin');
     (bad.envelope.payload as Record<string, unknown>).origin = 'not-an-origin';
     const after = prompt(ctx, 'after');
-    for (const e of [bad, after]) spool.append('sess-field', e);
+    for (const e of [bad, after]) spool.captureAs({}).append('sess-field', e);
 
     expect(await spool.drainSession('sess-field', clientFor(rig, rig.fetch), unboundedBudget())).toMatchObject({ refused: 1, acked: 1, remaining: 0, endedBy: 'drained' });
     expect(spool.readRefused().entries.map((e) => [e.eventId, e.code, e.held])).toEqual([[bad.envelope.eventId, 'invalid_field', undefined]]);
@@ -485,10 +485,10 @@ describe('an event refused for a passing reason', () => {
     const other = await rig.otherMachine();
     const spool = new MemberSpool({ projectId: PROJECT, serverUrl: SERVER_URL }, { mycoHome });
     const theirs = sessionStartEvent(ctxFor(spool, 'sess-theirs'), { startedAt: Date.now() });
-    const answer = await new ServerClient({ serverUrl: SERVER_URL, token: other.token, projectId: PROJECT }, rig.fetch).postEvent(theirs.envelope, unboundedBudget());
+    const answer = await new ServerClient({ serverUrl: SERVER_URL, token: other.token, projectId: PROJECT }, rig.fetch).postEvent(theirs.envelope, unboundedBudget(), UNNAMED);
     expect(answer.class).toBe('acked');
     const ctx = ctxFor(spool, 'sess-theirs');
-    for (const e of [prompt(ctx, 'mine 1'), prompt(ctx, 'mine 2')]) spool.append('sess-theirs', e);
+    for (const e of [prompt(ctx, 'mine 1'), prompt(ctx, 'mine 2')]) spool.captureAs({}).append('sess-theirs', e);
 
     expect(await spool.drainSession('sess-theirs', clientFor(rig, rig.fetch), unboundedBudget())).toMatchObject({ refused: 2, remaining: 0, endedBy: 'drained' });
     expect(spool.readRefused().entries.map((e) => [e.code, e.held])).toEqual([['identity_mismatch', undefined], ['identity_mismatch', undefined]]);
@@ -499,9 +499,9 @@ describe('an event refused for a passing reason', () => {
     const rig = await memberRig();
     registerTestMember({ mycoHome, token: rig.token, tokenId: rig.tokenId, projectId: PROJECT, expiresAt: rig.expiresAt, serverUrl: SERVER_URL });
     const spool = new MemberSpool({ projectId: PROJECT, serverUrl: SERVER_URL }, { mycoHome });
-    spool.append('sess-own', prompt(ctxFor(spool, 'sess-own'), 'held'));
+    spool.captureAs({}).append('sess-own', prompt(ctxFor(spool, 'sess-own'), 'held'));
     const otherEvents = [sessionStartEvent(ctxFor(spool, 'sess-other'), { startedAt: Date.now() })];
-    for (const e of otherEvents) spool.append('sess-other', e);
+    for (const e of otherEvents) spool.captureAs({}).append('sess-other', e);
     const spy = answering(rig, (e) => (e.sessionId === 'sess-own' ? 'unknown_kind' : null));
 
     await runHook('stop', { session_id: 'sess-own', hook_event_name: 'Stop', last_assistant_message: 'done' }, { helpers: 'run', fetch: spy.fetch });

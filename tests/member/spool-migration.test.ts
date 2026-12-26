@@ -63,7 +63,7 @@ function legacy(): MemberSpool {
 
 function appendPrompt(spool: MemberSpool, sessionId: string, text: string): string {
   const event = promptEvent({ agent: 'claude-code', sessionId, stage: spool.stagerFor(sessionId), version: 'test' }, { promptId: mintId(), text });
-  spool.append(sessionId, event);
+  spool.captureAs({}).append(sessionId, event);
   return event.envelope.eventId;
 }
 
@@ -403,7 +403,7 @@ describe('legacy member spool migration', () => {
     const source = legacy();
     const event = promptEvent({ agent: 'claude-code', sessionId: 'large', stage: source.stagerFor('large') }, { promptId: mintId(), text: 'retained' });
     const rows = Array.from({ length: 6000 }, () => ({ ...event, envelope: { ...event.envelope, eventId: mintId() } }));
-    source.appendAndRecord('large', rows);
+    source.captureAs({}).appendAndRecord('large', rows);
     expect(migrateLegacySpool(routeA, mycoHome)).toMatchObject({ status: 'migrated', copied: 6000 });
     const target = new MemberSpool(routeA, { mycoHome });
     const marker = path.join(target.dir, LEGACY_MIGRATION_FILE);
@@ -437,7 +437,7 @@ describe('legacy member spool migration', () => {
     writeRegistryEntry({ ...binding(routeA.serverUrl, fs.realpathSync(root)), token: rig.token, expiresAt: rig.expiresAt }, { mycoHome });
     const source = legacy();
     const event = promptEvent({ agent: 'claude-code', sessionId: 'retained', stage: source.stagerFor('retained') }, { promptId: mintId(), text: 'retained' });
-    source.appendAndRecord('retained', Array.from({ length: 6000 }, () => ({ ...event, envelope: { ...event.envelope, eventId: mintId() } })));
+    source.captureAs({}).appendAndRecord('retained', Array.from({ length: 6000 }, () => ({ ...event, envelope: { ...event.envelope, eventId: mintId() } })));
     updateSessionState(source.dir, 'retained', (state) => { state.highWater = 6000; });
     expect(migrateLegacySpool(routeA, mycoHome)).toMatchObject({ status: 'migrated', copied: 0 });
     appendPrompt(source, 'retained', 'old writer after validation');
@@ -577,7 +577,7 @@ describe('legacy member spool migration', () => {
     const source = legacy();
     const ctx = { agent: 'claude-code', sessionId: 'retired-blob', stage: source.stagerFor('retired-blob') };
     const event = promptEvent(ctx, { promptId: mintId(), text: 'retained payload '.repeat(25_000) });
-    source.append('retired-blob', event);
+    source.captureAs({}).append('retired-blob', event);
     const file = event.blobSource!.path;
     const read = fs.readFileSync.bind(fs);
     const guard = spyOn(fs, 'readFileSync').mockImplementation(((at: fs.PathOrFileDescriptor, options?: unknown) => {
@@ -648,7 +648,7 @@ describe('legacy member spool migration', () => {
     writeRegistryEntry({ ...binding(routeA.serverUrl), token: rig.token, expiresAt: rig.expiresAt }, { mycoHome });
     const source = legacy();
     const event = promptEvent({ agent: 'claude-code', sessionId: 'owned-read', stage: source.stagerFor('owned-read') }, { promptId: mintId(), text: 'owned payload '.repeat(25_000) });
-    source.append('owned-read', event);
+    source.captureAs({}).append('owned-read', event);
     expect(migrateLegacySpool(routeA, mycoHome).status).toBe('migrated');
     const target = new MemberSpool(routeA, { mycoHome });
     const file = path.join(target.dir, 'owned-read.jsonl');
@@ -679,7 +679,7 @@ describe('legacy member spool migration', () => {
     const source = legacy();
     const ctx = { agent: 'claude-code', sessionId: 'payload', stage: source.stagerFor('payload') };
     const large = promptEvent(ctx, { promptId: mintId(), text: 'large payload '.repeat(25_000) });
-    source.appendAndRecord('payload', [sessionStartEvent(ctx, {}), large, promptEvent(ctx, { promptId: mintId(), text: 'healthy tail' })]);
+    source.captureAs({}).appendAndRecord('payload', [sessionStartEvent(ctx, {}), large, promptEvent(ctx, { promptId: mintId(), text: 'healthy tail' })]);
     const file = large.blobSource!.path;
     const original = fs.readFileSync(file);
     if (failure === 'missing') fs.unlinkSync(file);

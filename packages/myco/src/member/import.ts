@@ -54,7 +54,7 @@ import { legacySessionsToLeaveOut } from './legacy-ledger.js';
 import { readSessionState } from './session-state.js';
 import { shipTranscriptSegments, transcriptHeadHash, transcriptPointerFor } from './transcript.js';
 import { watchingFeatures } from './prefetch.js';
-import { ServerClient, type FetchLike } from './transport.js';
+import { importPlan, ServerClient, type FetchLike } from './transport.js';
 
 /** Candidates one plan request carries. The newest this many by modification time are offered; the Deployment applies its own bounds to them. */
 export const IMPORT_PLAN_MAX_CANDIDATES = 1000;
@@ -434,10 +434,12 @@ export async function runImport(opts: ImportOptions, deps: ImportDeps): Promise<
     // Counted for THIS Project. A machine-wide figure here reads as this
     // Project's history and is wrong by however much the other Projects hold.
     for (const candidate of forProject) tally(candidate.agent).found += 1;
-    const spool = new MemberSpool(entry, { mycoHome, capturing: true });
+    const spool = new MemberSpool(entry, { mycoHome, login: entry });
+    const client = new ServerClient(entry, watchingFeatures(fetchImpl, { serverUrl: entry.serverUrl, spoolDir: spool.dir, mycoHome, now }), { mycoHome });
     // A session another member captured is theirs to send, and is not offered as this one's.
+    const sendable = new Set(spool.sendable(client, forProject.map((candidate) => candidate.sessionId)));
     const mine = forProject.filter((candidate) => {
-      if (!spool.waitsForAnother(candidate.sessionId)) return true;
+      if (sendable.has(candidate.sessionId)) return true;
       const { skipped } = tally(candidate.agent);
       skipped[ANOTHER_MEMBER] = (skipped[ANOTHER_MEMBER] ?? 0) + 1;
       return false;
@@ -454,19 +456,18 @@ export async function runImport(opts: ImportOptions, deps: ImportDeps): Promise<
     let processed = 0;
     tick = importProgress(now, deps.progress, () => `${projectId}: ${processed}/${offered.length} sessions started, ${[...tallies.values()].reduce((n, a) => n + a.imported, 0)} imported`);
     tick();
-    const client = new ServerClient(entry, watchingFeatures(fetchImpl, { serverUrl: entry.serverUrl, spoolDir: spool.dir, mycoHome, now }), { mycoHome });
     if (spool.retired(client)) {
       report.projects.push({ projectId, root: entry.root, agents: [], endedBy: 'retired', continued: true });
       continue;
     }
-    const answer = await client.importPlan({
+    const answer = await importPlan(client, {
       windowDays: opts.windowDays,
       maxPerAgent: opts.maxPerAgent,
       candidates: offered.map((c) => ({
         sessionId: c.sessionId, transcriptId: c.transcriptId, agent: c.agent,
         sizeBytes: c.sizeBytes, modifiedAt: c.modifiedAt, headHash: c.headHash,
       })),
-    }, unboundedBudget());
+    }, unboundedBudget(), spool);
 
     if (answer.class !== 'acked') {
       const cause = observed.lastCause() ?? (answer.class === 'refused' ? importCause(answer.serverCode ?? answer.code, answer.reason) : importCause(answer.class));
@@ -566,7 +567,7 @@ export async function shipSession(
   ];
   // Committed with the pointer so a killed import leaves no receipt for an
   // event it never appended.
-  spool.appendAndRecord(sessionId, facts, (state) => {
+  spool.captureAs(client.login).appendAndRecord(sessionId, facts, (state) => {
     state.agent ??= candidate.agent;
     state.transcript = { ...pointer, nextOffset: fromOffset };
   }, now());

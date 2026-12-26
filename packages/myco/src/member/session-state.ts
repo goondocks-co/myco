@@ -357,7 +357,7 @@ const locationOf = (store: SessionStore) => typeof store === 'string' ? { dir: s
 export function writeSessionStateUnlocked(store: SessionStore, sessionId: string, state: SessionState, now: number = Date.now()): void {
   const { dir: spoolDir, mycoHome } = locationOf(store);
   if (state.pendingLosses !== undefined) {
-    if (new CaptureLossLedger(spoolDir, () => now).record(state.pendingLosses)) delete state.pendingLosses;
+    if (new CaptureLossLedger(spoolDir, () => now, state.memberId).record(state.pendingLosses)) delete state.pendingLosses;
   }
   const previous = readSessionStateResultUnlocked(spoolDir, sessionId);
   const prior = previous.ok ? previous.state.transcript : undefined;

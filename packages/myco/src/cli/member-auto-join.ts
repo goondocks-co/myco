@@ -227,7 +227,7 @@ async function joinRepository(root: string, membership: DeploymentMembership, de
   // What this machine holds of the repository's capture now, and the sessions that met it after its last report: the
   // machine is the authority on both, and says them every time.
   const held: HeldState = readHeldEnd(repo.rootKey, mycoHome, membership.serverUrl)?.held ?? 'held';
-  const sessions = unreportedSessions(repo.rootKey, mycoHome, membership.serverUrl);
+  const sessions = unreportedSessions(repo.rootKey, mycoHome, membership.serverUrl, membership);
   // The remote leaves as its canonical name, credentials and port already gone, in a form every Deployment reads.
   const named = { rootKey: repo.rootKey, label: repo.label, ...(repo.remote === null ? {} : { remote: `https://${repo.remote}` }), held, sessions,
     ...(asked ? { folders: enclosingFolders(repo.root, leaves.autoJoinRoots, mycoHome) } : { asked: false }) };
@@ -271,7 +271,7 @@ async function joinRepository(root: string, membership: DeploymentMembership, de
     const due = previous?.reportedAt === undefined || previous.asked === false || now() - previous.reportedAt >= UNCAPTURED_REPORT_INTERVAL_MS
       || sessions > 0 || previous.reportedHeld !== held || previous.hold !== undefined;
     const reported = due ? await client.post(REPORT_UNCAPTURED_PATH, { ...named, reason: MACHINE_UNCAPTURED_REASONS[0] }) : null;
-    if (reported?.ok === true) markSessionsReported(repo.rootKey, sessions, mycoHome, membership.serverUrl);
+    if (reported?.ok === true) markSessionsReported(repo.rootKey, sessions, mycoHome, membership.serverUrl, membership);
     const hold = reported?.ok === false ? reported.error.hold : undefined;
     recordMiss({
       outcome: 'outside_folders', reason: 'outside_folders', hold,
@@ -287,7 +287,7 @@ async function joinRepository(root: string, membership: DeploymentMembership, de
     // the person hears it here and the Deployment records nothing. Anything else is a Deployment not reached. All are
     // tried again later, and what is held stays held.
     const elsewhere = answer.error.code === REPOSITORY_HELD_CODE;
-    if (reason !== undefined) markSessionsReported(repo.rootKey, sessions, mycoHome, membership.serverUrl);
+    if (reason !== undefined) markSessionsReported(repo.rootKey, sessions, mycoHome, membership.serverUrl, membership);
     recordMiss(reason !== undefined
       ? { outcome: 'missed', reason, detail: answer.error.message, ...(asked ? { reportedAt: now(), reportedHeld: held } : { quietAt: now() }) }
       : { outcome: elsewhere ? 'missed' : 'unreachable', detail: answer.error.message, hold: answer.error.hold, ...(elsewhere ? { heldElsewhere: true as const } : {}) }, reason !== undefined || elsewhere);
@@ -330,7 +330,7 @@ async function joinRepository(root: string, membership: DeploymentMembership, de
   clearMissingMembership(root, mycoHome);
   const sameDeployment = deploymentUrl(serverUrl) === deploymentUrl(membership.serverUrl);
   const originReportPending = origin !== null && previous !== null && sameDeployment ? true : undefined;
-  markSessionsReported(repo.rootKey, sessions, mycoHome, membership.serverUrl);
+  markSessionsReported(repo.rootKey, sessions, mycoHome, membership.serverUrl, membership);
   writeAutoJoinState({ root: repo.root, rootKey: repo.rootKey, label: repo.label, serverUrl, attemptAt: now(), outcome: 'joined', projectId, placement, connectTo, originReportPending }, mycoHome);
 
   const { moved, toolsPending } = await deliverAutoJoin(entry, deps);

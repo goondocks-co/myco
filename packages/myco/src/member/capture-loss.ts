@@ -1,10 +1,15 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import path from 'node:path';
 import { withFileLockSync } from '../utils/lifecycle-lock.js';
 import { ensurePrivateFile, pathIsAbsent, readPrivateJson, writePrivateFileAtomic } from './store.js';
+import type { Login } from './session-owner.js';
 import type { SessionState } from './session-state.js';
 
 export const CAPTURE_LOSS_FILE = 'capture-losses.json';
+/** The counts of one member's losses; those of capture that names nobody are in `CAPTURE_LOSS_FILE`. */
+const MEMBER_LOSS_FILE = /^capture-losses\.[0-9a-f]{16}\.json$/;
+const lossFileOf = (memberId: string | undefined): string => memberId === undefined ? CAPTURE_LOSS_FILE : `capture-losses.${lossKey(memberId).slice(0, 16)}.json`;
 export const MAX_RECENT_CAPTURE_LOSSES = 500;
 export type CaptureLossKind = 'payload' | 'plan' | 'record' | 'transcript';
 export const CAPTURE_LOSS_DAY_MS = 24 * 60 * 60 * 1000;
@@ -48,12 +53,14 @@ export function attemptCaptureLossRecording(scope: string, record: () => boolean
   }
 }
 
-/** Bounded project accounting, independent of session-state retirement and refusal-log rotation. */
+/** Bounded project accounting, independent of session-state retirement and refusal-log rotation: one member's losses, or those of capture that names nobody. */
 export class CaptureLossLedger {
-  constructor(private readonly dir: string, private readonly now: () => number = Date.now) {}
+  constructor(private readonly dir: string, private readonly now: () => number = Date.now, memberId?: string, private readonly name: string = lossFileOf(memberId)) {}
+
+  get file(): string { return path.join(this.dir, this.name); }
 
   read(): Losses {
-    const file = path.join(this.dir, CAPTURE_LOSS_FILE);
+    const file = this.file;
     const read = readPrivateJson<Losses>(file);
     if (!read.ok && read.reason === 'missing' && pathIsAbsent(file)) return { version: 1, ...emptyTotals(), recent: [] };
     if (!read.ok) throw new Error(`Capture loss counts could not be read (${read.reason})`);
@@ -112,13 +119,19 @@ export class CaptureLossLedger {
       counts.days = counts.days.filter(entry => entry.day > today - RETAIN_LOSS_DAYS && entry.day <= today);
       counts.recent = counts.recent.slice(-MAX_RECENT_CAPTURE_LOSSES);
       if (counts.imports) counts.imports = counts.imports.slice(-MAX_RECENT_CAPTURE_LOSSES);
-      writePrivateFileAtomic(path.join(this.dir, CAPTURE_LOSS_FILE), JSON.stringify(counts));
+      writePrivateFileAtomic(this.file, JSON.stringify(counts));
     }, { wait: false });
   }
 
-  /** Import a held ledger before its repository's migration removes it. */
-  transferFrom(sourceDir: string, stableIdentity: string): void {
-    const source = new CaptureLossLedger(sourceDir).read();
+  /** Import a held directory's ledgers, each member's into their own, before its repository's migration removes them. */
+  static transfer(sourceDir: string, targetDir: string, stableIdentity: string): void {
+    const names = pathIsAbsent(sourceDir) ? [] : fs.readdirSync(sourceDir).filter((name) => MEMBER_LOSS_FILE.test(name));
+    for (const name of [CAPTURE_LOSS_FILE, ...names]) {
+      new CaptureLossLedger(targetDir, Date.now, undefined, name).take(new CaptureLossLedger(sourceDir, Date.now, undefined, name).read(), stableIdentity);
+    }
+  }
+
+  private take(source: Losses, stableIdentity: string): void {
     if (CAPTURE_LOSS_FIELDS.every((field) => source[field] === 0)) return;
     const key = lossKey(stableIdentity);
     this.mutate((counts) => {
@@ -148,10 +161,14 @@ export function recordSessionLoss(state: SessionState, key: string, kind: Captur
   (state.pendingLosses ??= []).push({ key, kind, at });
 }
 
-export function readCaptureLoss(dir: string): { readable: true; payloads: number; plans: number; records: number } | { readable: false } {
+/** The members whose losses `login` is told of: their own, and those of capture that names nobody. */
+export const lossesToldTo = (login: Login | null): Array<string | undefined> => login?.memberId === undefined ? [undefined] : [undefined, login.memberId];
+
+export function readCaptureLoss(dir: string, login: Login | null = null): { readable: true; payloads: number; plans: number; records: number } | { readable: false } {
   try {
-    const { payloads, plans, records } = new CaptureLossLedger(dir).read();
-    return { readable: true, payloads, plans, records };
+    const told = emptyTotals();
+    for (const memberId of lossesToldTo(login)) addTotals(told, new CaptureLossLedger(dir, Date.now, memberId).read());
+    return { readable: true, payloads: told.payloads, plans: told.plans, records: told.records };
   } catch {
     process.stderr.write('[myco] member: capture loss counts could not be read\n');
     return { readable: false };

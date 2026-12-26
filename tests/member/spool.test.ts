@@ -76,7 +76,7 @@ describe('member spool', () => {
       response.headers.set(FEATURES_HEADER, features.join(','));
       return response;
     };
-    spool.append('sess-optional', event(ctxFor(spool, 'sess-optional')));
+    spool.captureAs({}).append('sess-optional', event(ctxFor(spool, 'sess-optional')));
     expect(await spool.drainSession('sess-optional', clientFor(rig, fetch), unboundedBudget())).toMatchObject({ acked: 1, refused: 0, remaining: 0, endedBy: 'drained' });
     expect(payloads.map((payload) => payload[field])).toEqual([advertised ? sent : undefined]);
     expect(rig.env.sqlite.query(read).get()).toEqual({ v: advertised ? kept : otherwise });
@@ -92,7 +92,7 @@ describe('member spool', () => {
       promptId: mintId(), text: ['z'.repeat(300_000), CAPTURE_SAMPLE, other].join('\n'),
       threadLabel: ' '.repeat(BOUNDS.threadLabel - 10) + GITHUB_PAT,
     });
-    spool.append('sess-wire', big);
+    spool.captureAs({}).append('sess-wire', big);
     const records = spool.readRecords('sess-wire') as SpoolRecord[];
     expect(records).toHaveLength(1);
     const staged = fs.readFileSync(big.blobSource!.path, 'utf8');
@@ -127,7 +127,7 @@ describe('member spool', () => {
     const bare = MYCO_TOKENS.member.digestInput(rig.token);
     const id = 'sess-older', text = ' '.repeat(300_000) + bare;
     const event = promptEvent(ctxFor(spool, id), { promptId: mintId(), text, threadLabel: bare });
-    spool.append(id, event);
+    spool.captureAs({}).append(id, event);
     expect(event.blobSource!.sha256).toBe(blobKeyOf(Buffer.from(text)));
     expect(spool.readRecords(id)[0]?.payload.threadLabel).toBe(bare);
     expect((await spool.drainSession(id, clientFor(rig, wire.fetch), unboundedBudget())).acked).toBe(1);
@@ -144,7 +144,7 @@ describe('member spool', () => {
     const ctx = ctxFor(spool, 'sess-hw');
     const [a, b, c] = prompts(ctx, 3);
     b.envelope.eventId = 'not an id'; // a refusal of the record itself, in the middle
-    for (const e of [a, b, c]) spool.append('sess-hw', e);
+    for (const e of [a, b, c]) spool.captureAs({}).append('sess-hw', e);
     const r = await spool.drainSession('sess-hw', clientFor(rig), unboundedBudget());
     expect(r).toMatchObject({ sent: 3, acked: 2, refused: 1, remaining: 0 });
     expect(rig.rows('events')).toBe(2);
@@ -160,7 +160,7 @@ describe('member spool', () => {
     const rig = await memberRig();
     const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s' }, { mycoHome });
     const ctx = ctxFor(spool, 'sess-retry');
-    for (const e of prompts(ctx, 5)) spool.append('sess-retry', e);
+    for (const e of prompts(ctx, 5)) spool.captureAs({}).append('sess-retry', e);
     let calls = 0;
     const flaky: FetchLike = async (input, init) => {
       calls += 1;
@@ -206,7 +206,7 @@ describe('member spool', () => {
     const older = olderServerAtQuota(rig.fetch);
     const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s' }, { mycoHome });
     const ctx = ctxFor(spool, 'sess-parked');
-    for (const e of prompts(ctx, 3)) spool.append('sess-parked', e);
+    for (const e of prompts(ctx, 3)) spool.captureAs({}).append('sess-parked', e);
     const r = await spool.drainSession('sess-parked', clientFor(rig, older.fetch), unboundedBudget());
     expect(r).toMatchObject({ sent: 1, acked: 0, refused: 0, remaining: 3, endedBy: 'parked' });
     expect(stderrLines.join('')).toContain('the Deployment refused capture for its write quota — capture stays spooled');
@@ -219,7 +219,7 @@ describe('member spool', () => {
     const older = olderServerAtQuota(rig.fetch);
     const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s' }, { mycoHome });
     const ctx = ctxFor(spool, 'sess-parked-drains');
-    for (const e of prompts(ctx, 3)) spool.append('sess-parked-drains', e);
+    for (const e of prompts(ctx, 3)) spool.captureAs({}).append('sess-parked-drains', e);
     expect(await spool.drainSession('sess-parked-drains', clientFor(rig, older.fetch), unboundedBudget())).toMatchObject({ remaining: 3, endedBy: 'parked' });
     expect(rig.rows('events')).toBe(0);
 
@@ -235,7 +235,7 @@ describe('member spool', () => {
     const rig = await memberRig();
     const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s' }, { mycoHome });
     const ctx = ctxFor(spool, 'sess-401');
-    for (const e of prompts(ctx, 2)) spool.append('sess-401', e);
+    for (const e of prompts(ctx, 2)) spool.captureAs({}).append('sess-401', e);
     const r = await spool.drainSession('sess-401', clientFor(rig, rig.fetch, 'x'.repeat(43)), unboundedBudget());
     expect(r).toMatchObject({ endedBy: 'unauthorized', remaining: 2 });
     expect(stderrLines.join('')).toContain('member token refused — events stay spooled');
@@ -247,7 +247,7 @@ describe('member spool', () => {
     });
     expect(retried).toMatchObject({ acked: 2, remaining: 0 });
     // 429-after-401 in one pass: the unknown token is answered 401, then the source bucket refuses.
-    for (const e of prompts(ctx, 1)) spool.append('sess-401', e);
+    for (const e of prompts(ctx, 1)) spool.captureAs({}).append('sess-401', e);
     let n = 0;
     const limitedAfter401: FetchLike = async (input, init) => {
       n += 1;
@@ -268,14 +268,14 @@ describe('member spool', () => {
     const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s' }, { mycoHome });
     const ctx = ctxFor(spool, 'sess-proto');
     const [e] = prompts(ctx, 1);
-    spool.append('sess-proto', e);
+    spool.captureAs({}).append('sess-proto', e);
     const file = path.join(spool.dir, 'sess-proto.jsonl');
     fs.writeFileSync(file, fs.readFileSync(file, 'utf-8').replace(`"_memberProtocol":${MEMBER_PROTOCOL}`, '"_memberProtocol":77'), { mode: 0o600 });
     const r = await spool.drainSession('sess-proto', clientFor(rig), unboundedBudget());
     expect(r).toMatchObject({ sent: 0, remaining: 1, endedBy: 'protocol_mismatch' });
     expect(stderrLines.join('')).toContain(`produced by member protocol 77; this build speaks ${MEMBER_PROTOCOL}`);
     const old = new ServerClient({ serverUrl: 'https://s', token: rig.token, projectId: 'proj_1' }, rig.fetch, { protocol: 999 });
-    spool.append('sess-proto2', e);
+    spool.captureAs({}).append('sess-proto2', e);
     const r2 = await spool.drainSession('sess-proto2', old, unboundedBudget());
     expect(r2.endedBy).toBe('protocol');
     expect(stderrLines.join('')).toContain('server_protocol=1, min_compat_member_protocol=1');
@@ -285,7 +285,7 @@ describe('member spool', () => {
     const rig = await memberRig();
     const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s' }, { mycoHome });
     const ctx = ctxFor(spool, 'sess-lease');
-    for (const e of prompts(ctx, 6)) spool.append('sess-lease', e);
+    for (const e of prompts(ctx, 6)) spool.captureAs({}).append('sess-lease', e);
     const posts = new Map<string, number>();
     const slow: FetchLike = async (input, init) => {
       const req = new Request(input, init);
@@ -443,7 +443,7 @@ describe('member spool', () => {
     const rig = await memberRig();
     const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s/v9' }, { mycoHome });
     for (const sessionId of ['sess-a', 'sess-b', 'sess-c']) {
-      spool.append(sessionId, promptEvent(ctxFor(spool, sessionId), { promptId: mintId(), text: 'x' }));
+      spool.captureAs({}).append(sessionId, promptEvent(ctxFor(spool, sessionId), { promptId: mintId(), text: 'x' }));
     }
     const seen: string[] = [];
     const client = new ServerClient({ serverUrl: 'https://s/v9', token: rig.token, projectId: 'proj_1' }, async (input, init) => {
@@ -463,7 +463,7 @@ describe('member spool', () => {
     const rig = await memberRig();
     const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s' }, { mycoHome });
     const ctx = ctxFor(spool, 'sess-budget');
-    for (const e of prompts(ctx, 4)) spool.append('sess-budget', e);
+    for (const e of prompts(ctx, 4)) spool.captureAs({}).append('sess-budget', e);
     const start = 1_000_000;
     let t = start;
     const ticking: FetchLike = async (input, init) => { t += 1_500; return rig.fetch(input, init); };

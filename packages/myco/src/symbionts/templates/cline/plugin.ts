@@ -242,6 +242,19 @@ function routingKeyFor(directory: string, refresh = true): string | null {
   return null;
 }
 
+/** The member signed in at the Deployment a routing key names, read as a record is kept; null where the credential is the environment's or none is said, undefined where it could not be read. */
+function signedInMember(directory: string, routingKey: string): string | null | undefined {
+  if (MYCO_CREDENTIAL_SOURCE !== "registry") return null;
+  try {
+    const held = JSON.parse(nodeFs.readFileSync(join(resolveMycoHome(directory), "member", "deployments", `${routingKey.split("/")[0]}.json`), "utf8")) as { memberId?: unknown };
+    return typeof held.memberId === "string" && held.memberId.length > 0 ? held.memberId : null;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    noteOnce(`member-${directory}`, `${directory}: who is signed in could not be read — the next hook of this session says it`);
+    return undefined;
+  }
+}
+
 function transcriptPathFor(directory: string, agent: string, sessionId: string, routingKey = routingKeyFor(directory)): string | null {
   return routingKey === null ? null : join(resolveMycoHome(directory), "member", "transcripts", routingKey, agent, `${sessionId}.jsonl`);
 }
@@ -797,6 +810,8 @@ interface PluginCaptureOptions {
   routing: (directory: string, refresh?: boolean) => string | null;
   transcript: (directory: string, agent: string, sessionId: string, routingKey?: string | null) => string | null;
   format: number;
+  /** The member signed in where `routingKey` sends capture, asked as a record is retained; null where none is said, undefined where it could not be read. */
+  member: (directory: string, routingKey: string) => string | null | undefined;
   released?: (claimPath: string) => void;
   retained?: (directory: string, agent: string, sessionId: string) => void;
   captured?: (claimPath: string, record: Record<string, unknown>) => void;
@@ -1088,7 +1103,7 @@ function createPluginCaptureStore(options: PluginCaptureOptions) {
   function retainPendingCapture(directory: string, agent: string, sessionId: string, record: Record<string, unknown>): CaptureStatus {
     const routingKey = routingKeyFor(directory, false);
     const claimPath = claimPathFor(directory, agent, sessionId, routingKey);
-    if (claimPath === null) return "refused";
+    if (claimPath === null || routingKey === null) return "refused";
     try {
       const holder = claimHolder(claimPath);
       if (holder !== null && holder.instance !== MYCO_INSTANCE_ID && writerStatus(holder) === "live") return "refused";
@@ -1098,7 +1113,7 @@ function createPluginCaptureStore(options: PluginCaptureOptions) {
       const file = join(pendingDir, `${MYCO_INSTANCE_ID}-${String(ordinal).padStart(16, "0")}.jsonl`);
       let committed = false;
       try {
-        appendRaw(directory, file, { ...record, _captureSnapshot: IMMUTABLE_CAPTURE, _captureScope: { directory, agent, sessionId }, captureId: typeof record.captureId === "string" ? record.captureId
+        appendRaw(directory, file, { ...record, _captureSnapshot: IMMUTABLE_CAPTURE, _captureScope: { directory, agent, sessionId, memberId: options.member(directory, routingKey) }, captureId: typeof record.captureId === "string" ? record.captureId
           : record.type === "prompt" && typeof record.submissionId === "string" ? `submission-${record.submissionId}` : `${MYCO_INSTANCE_ID}-${ordinal}` }, () => { committed = true; }, "wx");
       } catch (error) {
         if (!committed) throw error;
@@ -1167,6 +1182,8 @@ function createPluginCaptureStore(options: PluginCaptureOptions) {
           }
           if (lines.length === 1 && row._captureSnapshot === IMMUTABLE_CAPTURE) immutable = true;
           if (captured.has(row.captureId as string)) continue;
+          // Whose record it is says who sends the session; the transcript itself names no member.
+          if (typeof row._captureScope === "object" && row._captureScope !== null) delete (row._captureScope as { memberId?: unknown }).memberId;
           if (typeof row.submissionId === "string" && submissions.has(row.submissionId)) row.promptId = submissions.get(row.submissionId);
           appendRaw(directory, transcript, row, () => {
             captured.add(row.captureId as string);
@@ -1240,7 +1257,7 @@ function createPluginCaptureStore(options: PluginCaptureOptions) {
 const captureStore = createPluginCaptureStore({
   fileSystem: nodeFs,
   retained: wakePendingCapture,
-  note: noteOnce, home: resolveMycoHome, routing: routingKeyFor, transcript: transcriptPathFor, format: MYCO_TRANSCRIPT_FORMAT,
+  note: noteOnce, home: resolveMycoHome, routing: routingKeyFor, transcript: transcriptPathFor, format: MYCO_TRANSCRIPT_FORMAT, member: signedInMember,
   released: (claimPath) => { transcriptSessions.delete(claimPath); },
   captured: (claimPath, record) => {
     if (typeof record.submissionId === "string") transcriptSessions.get(claimPath)?.submissions?.set(record.submissionId, typeof record.promptId === "string" ? { promptId: record.promptId } : {});

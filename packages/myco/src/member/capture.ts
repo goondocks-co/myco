@@ -272,7 +272,9 @@ export async function runMemberHook(
       let credential = resolved;
       const pending = hold;
       // A credential from the environment says no member, whoever else is signed in on this machine.
-      const spool = pending?.spool ?? new MemberSpool(credential, { mycoHome, login: { memberId: credential.memberId }, capturing: true });
+      const login = { memberId: credential.memberId };
+      const spool = pending?.spool ?? new MemberSpool(credential, { mycoHome, login });
+      const capture = spool.captureAs(login);
       if (pending === null && credential.root !== undefined) {
         try { restoreHeldReceiptsForHook(credential.root, sessionId, spool, { mycoHome, now: now() }); }
         catch (err) { process.stderr.write(`[myco] member: held receipts unavailable (${(err as Error).message}) — new capture continues\n`); }
@@ -346,11 +348,10 @@ export async function runMemberHook(
       let capturedInProject = false;
       const append = (events: SessionEvents, receipt?: (state: SessionState) => void, afterAppend?: (destination: MemberSpool) => void): void => {
         if (pending !== null) {
-          const destination = appendPending(pending.repo, sessionId, events, receipt, { mycoHome, now: now(), afterAppend });
+          const destination = appendPending(pending.repo, sessionId, events, receipt, { mycoHome, now: now(), login, afterAppend });
           if (destination === 'project') capturedInProject = true;
-          if (destination === 'full') pendingFull(pending.repo.root);
         } else {
-          spool.appendAndRecord(sessionId, events, receipt, now());
+          capture.appendAndRecord(sessionId, events, receipt, now());
           afterAppend?.(spool);
         }
       };

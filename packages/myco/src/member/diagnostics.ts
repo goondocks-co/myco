@@ -305,12 +305,14 @@ export function projectDiagnostics(entry: RegistryEntry, mycoHome: string, now: 
   // session's records were written to.
   // State is read under the records' own lock, so a layout that blocks it is
   // reported here rather than read as a session never acknowledged.
-  const acked = new Map(spool.stateSessionIds().map((sessionId) => [sessionId, spool.readAck(sessionId)] as const));
+  // What another member captured here is theirs to be told of.
+  const waits = spool.waiting();
+  const acked = new Map(spool.stateSessionIds().filter((sessionId) => !waits(sessionId)).map((sessionId) => [sessionId, spool.readAck(sessionId)] as const));
   const status = observeRetirement(entry, mycoHome);
-  const spooled = status === 'active' ? spool.readSpool() : { readable: status === 'retired', sessions: [] };
+  const spooled = status === 'active' ? spool.readSpool(waits) : { readable: status === 'retired', sessions: [] };
   // A session the listing named but whose state was never written is readable with nothing acknowledged.
   const ackOf = (sessionId: string) => acked.get(sessionId) ?? { readable: true as const, lastDeliveryAt: null };
-  const sessions = spooled.sessions.filter(({ sessionId }) => !spool.waitsForAnother(sessionId)).map(({ sessionId, unacknowledged }) => {
+  const sessions = spooled.sessions.map(({ sessionId, unacknowledged }) => {
     const read = ackOf(sessionId);
     const at = read.readable ? read.lastDeliveryAt : null;
     return { sessionId, unacknowledged, stateReadable: read.readable, lastDeliveryAt: at !== null && at > 0 ? at : null };
@@ -329,7 +331,7 @@ export function projectDiagnostics(entry: RegistryEntry, mycoHome: string, now: 
   const latch = latchUsable ? latchRead.latch : null;
   return {
     membership: membershipOf(entry, now),
-    captureLoss: readCaptureLoss(spool.dir),
+    captureLoss: readCaptureLoss(spool.dir, spool.login),
     spool: {
       readable: spooled.readable,
       stateReadable,

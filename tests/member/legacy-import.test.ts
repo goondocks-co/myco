@@ -33,7 +33,9 @@ import {
 import { legacyVaultFiles } from '@myco/member/home-role.js';
 import { collectCandidates, importUntilSettled, paced, IMPORT_WAIT_CAP_MS, SERVER_FAULT_RETRIES } from '@myco/member/import.js';
 import { legacySessionsToLeaveOut } from '@myco/member/legacy-ledger.js';
-import { deploymentPath, writeDeploymentMembership, writeRegistryEntry, REGISTRY_VERSION } from '@myco/member/registry.js';
+import { MemberSpool } from '@myco/member/spool.js';
+import { sessionStartEvent } from '@myco/member/envelope.js';
+import { deploymentPath, readDeploymentMembership, writeDeploymentMembership, writeRegistryEntry, REGISTRY_VERSION } from '@myco/member/registry.js';
 import { BUNDLED_MANIFESTS } from '@myco/symbionts/manifests.generated.js';
 import { enumerateTranscripts, sessionIdFromStoredId, sessionIdFromTranscriptPath } from '@myco/symbionts/transcript-discovery.js';
 import { rootSlug } from '@myco/symbionts/transcript-attribution.js';
@@ -170,6 +172,24 @@ describe('importing a 1.4 vault', () => {
     const report = await f.run({ fetch: signedOut });
     expect(report.projects[0]).toMatchObject({ endedBy: 'membership-unavailable', stoppedBy: expect.stringContaining('myco login') });
     expect(f.rig.rows('spores')).toBe(0);
+  });
+
+  it('asks and sends nothing of a session another person captured on this machine, though they imported it already', async () => {
+    const as = (memberId: string) => writeDeploymentMembership({ ...readDeploymentMembership(SERVER, f.mycoHome)!, memberId }, { mycoHome: f.mycoHome });
+    const spool = new MemberSpool({ serverUrl: SERVER, projectId: PROJECT }, { mycoHome: f.mycoHome });
+    as('mem_first');
+    new LegacyLedger(f.mycoHome, SERVER, PROJECT).append({ k: 'reconciled', version: LEGACY_RECONCILIATION_VERSION }, { k: 'session', session: SESSION_PRUNED });
+    for (const sessionId of [SESSION_ON_DISK, SESSION_PRUNED]) spool.captureAs({ memberId: 'mem_first' }).append(sessionId, sessionStartEvent({ agent: 'claude-code', sessionId, stage: spool.stagerFor(sessionId) }, { startedAt: 1, originPath: f.root }));
+    as('mem_second');
+    const sent: string[] = [];
+    const report = await f.run({ fetch: async (input, init) => { const request = new Request(input, init); sent.push(await request.clone().text()); return f.rig.fetch(request); } });
+    expect(sent.length).toBeGreaterThan(3);
+    expect(sent.filter((body) => body.includes(SESSION_ON_DISK) || body.includes(SESSION_PRUNED))).toEqual([]);
+    expect(report.projects[0]).toMatchObject({ anotherMember: 2 });
+    expect(legacyReportLines(report, false).join('\n')).toContain('2 sessions were captured by another person who uses this computer and left for them to send');
+    expect(legacyImportComplete(report)).toBe(false);
+    as('mem_first');
+    expect((await f.run()).projects[0]).toMatchObject({ anotherMember: 0 });
   });
 
   it('waits out a rate limit and finishes', async () => {
@@ -524,7 +544,7 @@ describe('pacing an import', () => {
 });
 
 import { IMPORT_FAULTS, faultAt, importSnapshot } from './helpers/import-differential.js';
-import { LegacyLedger } from '@myco/member/legacy-ledger.js';
+import { LEGACY_RECONCILIATION_VERSION, LegacyLedger } from '@myco/member/legacy-ledger.js';
 
 /** Linked vault and live-capture sessions, optionally including a transcript-only spore source. */
 function narrowDifferentialVault(f: Fixture, sessionOnly = false): void {

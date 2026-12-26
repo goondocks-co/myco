@@ -34,7 +34,7 @@ function readRetry(spool: MemberSpool): Retry | undefined {
     || !Number.isFinite(read.value.at) || !Number.isFinite(read.value.backoff) || read.value.backoff < 0)) {
     throw new Error('Prompt recall backoff is malformed');
   }
-  return read.ok && !waitsForAnother(read.value.memberId, spool.login ?? {}) ? read.value : undefined;
+  return read.ok && !waitsForAnother(read.value.memberId, spool.login) ? read.value : undefined;
 }
 
 /** A prior failure suppresses another prompt wait while recall is backing off. */
@@ -75,12 +75,12 @@ export async function requestPromptContext(run: PromptRequestRun, ask: Extract<C
           identity: ask.identity, at: ask.at, text, agent: ask.agent,
           rendered: Object.values(readSessionState(spool.dir, run.sessionId).promptRecall?.asks ?? {}).flatMap(held =>
             held.stage === 'delivered' && held.answer?.receiptId !== undefined ? [held.answer.receiptId] : []) }), headers: { 'content-type': 'application/json' },
-        budget,
+        budget, sessions: { spool, ids: [run.sessionId] },
       }));
     if (outcome?.class !== 'acked') return undefined;
     const body = outcome.body;
     const skipped = Array.isArray(body.skipped) ? body.skipped.map(String).map(terminalText).join(', ') : '';
-    process.stderr.write(`${promptContextLogPrefix(serverUrl, spool.projectId)}answered ${typeof body.context === 'string' && body.context.length > 0 ? 'with context' : 'empty'}; skipped: ${skipped || 'none'}\n`);
+    process.stderr.write(`${promptContextLogPrefix(serverUrl, spool.projectId, client.login)}answered ${typeof body.context === 'string' && body.context.length > 0 ? 'with context' : 'empty'}; skipped: ${skipped || 'none'}\n`);
     return { context: typeof body.context === 'string' ? body.context : '', receiptId: rowId(body.receiptId), answerId: rowId(body.answerId),
       ...(isDeliveredSessionRecord(body.sessionRecord) ? { sessionRecord: body.sessionRecord } : {}) };
   } finally {
@@ -90,6 +90,6 @@ export async function requestPromptContext(run: PromptRequestRun, ask: Extract<C
       const backoff = failed ? Math.min(Math.max(OFFLINE_BACKOFF_INITIAL_MS, prior.backoff * 2), OFFLINE_BACKOFF_MAX_MS) : 0;
       writePrivateFileAtomic(file, JSON.stringify({ id, at: now() + backoff, backoff, memberId }));
     });
-    process.stderr.write(`${promptContextLogPrefix(serverUrl, spool.projectId)}request_ms=${Date.now() - started} result=${outcome?.class ?? 'failed'}\n`);
+    process.stderr.write(`${promptContextLogPrefix(serverUrl, spool.projectId, client.login)}request_ms=${Date.now() - started} result=${outcome?.class ?? 'failed'}\n`);
   }
 }

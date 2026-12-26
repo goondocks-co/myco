@@ -60,14 +60,15 @@ function buildHelperPass(
       prefetch(),
       drain(current, { mycoHome, fetch: fetchImpl, now, budget, force, migrateLegacy: deps.migrateLegacy, inlineGit: deps.migrateLegacy === false, rescan: false, newestFirst: true, credentialSource: deps.entry === undefined ? 'registry' : 'env' }),
     ]);
-    if (contextResult.status === 'rejected') process.stderr.write(`${promptContextLogPrefix(route.serverUrl, route.projectId)}context prefetch failed: ${terminalText(contextResult.reason instanceof Error ? contextResult.reason.message : String(contextResult.reason))}\n`);
+    if (contextResult.status === 'rejected') process.stderr.write(`${promptContextLogPrefix(route.serverUrl, route.projectId, { memberId: current.memberId })}context prefetch failed: ${terminalText(contextResult.reason instanceof Error ? contextResult.reason.message : String(contextResult.reason))}\n`);
     if (backlogResult.status === 'rejected') throw backlogResult.reason;
     const backlog = backlogResult.value;
     const prefetched = contextResult.status === 'fulfilled' ? contextResult.value : null;
     // Everything delivered but what waits for its next send: the state of sessions delivered long ago may go.
     const waiting = new Set(backlog.sessions.flatMap((s) => (s.transcripts === 'waiting' ? [s.sessionId] : [])));
-    const delivered = backlog.endedBy === 'done' && spool.sessionIds().every((id) => spool.waitsForAnother(id))
-      && spool.transcriptBacklogIds().every((id) => waiting.has(id) || spool.waitsForAnother(id));
+    const waits = spool.waiting();
+    const delivered = backlog.endedBy === 'done' && spool.sessionIds().every(waits)
+      && spool.transcriptBacklogIds().every((id) => waiting.has(id) || waits(id));
     applySpoolRetention(spool, now(), { delivered });
     const shipped = backlog.sessions.reduce((n, s) => n + (s.events?.acked ?? 0) + (typeof s.transcripts === 'object' ? s.transcripts.shipped : 0), 0);
     const context = prefetched === null || prefetched.asked === 0 ? '' : `; context ${prefetched.answered} of ${prefetched.asked} served`;

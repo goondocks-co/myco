@@ -481,7 +481,7 @@ describe('observation and consent contracts', () => {
     writeRegistryEntry(entry, { mycoHome: home });
     const spool = new MemberSpool(entry, { mycoHome: home });
     const sessionId = 'setup-capture';
-    spool.append(sessionId, promptEvent({ agent: 'claude-code', sessionId, stage: spool.stagerFor(sessionId), version: '2.0.0-test' }, { promptId: mintId(), text: 'fixture prompt' }));
+    spool.captureAs({}).append(sessionId, promptEvent({ agent: 'claude-code', sessionId, stage: spool.stagerFor(sessionId), version: '2.0.0-test' }, { promptId: mintId(), text: 'fixture prompt' }));
     updateSessionState(spool.dir, sessionId, state => { state.lastDeliveryAt = 1000; });
     fs.writeFileSync(path.join(spool.dir, 'offline.json'), JSON.stringify({ since: 1000, nextProbeAt: 3000, backoffMs: 2000 }), { mode: 0o600 });
     spool.appendRefused({ eventId: mintId(), sessionId, kind: 'prompt', code: 'clock_skew', reason: 'Fixture clock refusal', at: 1000 });
@@ -538,7 +538,7 @@ describe('observation and consent contracts', () => {
     writeRegistryEntry(entry, { mycoHome: home });
     const spool = new MemberSpool(entry, { mycoHome: home });
     const sessionId = 'torn-journal';
-    spool.append(sessionId, promptEvent({ agent: 'claude-code', sessionId, stage: spool.stagerFor(sessionId), version: '2.0.0-test' }, { promptId: mintId(), text: 'fixture prompt' }));
+    spool.captureAs({}).append(sessionId, promptEvent({ agent: 'claude-code', sessionId, stage: spool.stagerFor(sessionId), version: '2.0.0-test' }, { promptId: mintId(), text: 'fixture prompt' }));
     fs.appendFileSync(path.join(spool.dir, `${sessionId}.jsonl`), '{"torn');
     fs.unlinkSync(bufferLockPath(spool.dir, sessionId));
     const before = snapshot(root);

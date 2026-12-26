@@ -60,10 +60,10 @@ describe('the journal, format 2', () => {
     const rig = await memberRig();
     const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s' }, { mycoHome });
     const ctx = ctxFor(spool, 'sess-torn');
-    spool.append('sess-torn', prompt(ctx, 'before the crash'));
+    spool.captureAs({}).append('sess-torn', prompt(ctx, 'before the crash'));
     // What a writer killed mid-line, or stopped by a full disk, leaves behind.
     fs.appendFileSync(journal(spool, 'sess-torn'), '{"eventId":"0192a0c0-0000-7000-8000-000000000000","kind":"prom');
-    spool.append('sess-torn', prompt(ctx, 'after the crash'));
+    spool.captureAs({}).append('sess-torn', prompt(ctx, 'after the crash'));
 
     const lines = spool.readRecords('sess-torn');
     expect(lines.map((l) => (l === null ? null : (l as SpoolRecord).kind))).toEqual(['prompt', null, 'prompt']);
@@ -85,7 +85,7 @@ describe('the journal, format 2', () => {
       `const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s' }, { mycoHome: process.env.MYCO_HOME });`,
       `const ctx = { agent: 'claude-code', sessionId: ${JSON.stringify(sessionId)}, stage: spool.stagerFor(${JSON.stringify(sessionId)}), version: 't' };`,
       `const text = 'x'.repeat(48_000);`,
-      `for (;;) { spool.append(${JSON.stringify(sessionId)}, promptEvent(ctx, { promptId: mintId(), text })); process.stdout.write('+'); }`,
+      `for (;;) { spool.captureAs({}).append(${JSON.stringify(sessionId)}, promptEvent(ctx, { promptId: mintId(), text })); process.stdout.write('+'); }`,
     ].join('\n'));
     let completed = 0;
     const KILLS = 30;
@@ -102,7 +102,7 @@ describe('the journal, format 2', () => {
       await new Promise((r) => child.on('exit', r));
       completed += done;
     }
-    spool.append(sessionId, prompt(ctxFor(spool, sessionId), 'the sentinel'));
+    spool.captureAs({}).append(sessionId, prompt(ctxFor(spool, sessionId), 'the sentinel'));
     const lines = spool.readRecords(sessionId);
     const parsed = lines.filter((l) => l !== null);
     const torn = lines.length - parsed.length;
@@ -119,10 +119,10 @@ describe('the two lanes (G4f)', () => {
   /** A session with its start, a record the Deployment does not know (held, `unknown_kind`), and a transcript behind. */
   function heldSession(spool: MemberSpool, sessionId: string, start: OutboundEvent | null): string {
     const ctx = ctxFor(spool, sessionId);
-    if (start) spool.append(sessionId, start);
+    if (start) spool.captureAs({}).append(sessionId, start);
     const future = prompt(ctx);
     (future.envelope as { kind: string }).kind = 'future.kind';
-    spool.append(sessionId, future);
+    spool.captureAs({}).append(sessionId, future);
     const file = transcriptFile(sessionId, 3);
     updateSessionState(spool.dir, sessionId, (s) => {
       s.transcript = transcriptPointerFor(file, 'machine_1')!;
@@ -148,7 +148,7 @@ describe('the two lanes (G4f)', () => {
     const rig = await memberRig();
     const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s' }, { mycoHome });
     const ctx = ctxFor(spool, 'sess-ordered');
-    spool.append('sess-ordered', sessionStartEvent(ctx, { branch: 'main', startedAt: Date.now(), originPath: '/work' }));
+    spool.captureAs({}).append('sess-ordered', sessionStartEvent(ctx, { branch: 'main', startedAt: Date.now(), originPath: '/work' }));
     const file = transcriptFile('sess-ordered', 2);
     updateSessionState(spool.dir, 'sess-ordered', (s) => { s.transcript = transcriptPointerFor(file, 'machine_1')!; s.agent = 'claude-code'; });
 
@@ -183,10 +183,10 @@ describe('the two lanes past a held record (G4f)', () => {
     const rig = await memberRig();
     const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s' }, { mycoHome });
     const ctx = ctxFor(spool, 'sess-compact');
-    spool.append('sess-compact', startOf(ctx));
-    spool.append('sess-compact', held(ctx));
+    spool.captureAs({}).append('sess-compact', startOf(ctx));
+    spool.captureAs({}).append('sess-compact', held(ctx));
     // The compaction's start: the same session again, behind the held record.
-    spool.append('sess-compact', startOf(ctx));
+    spool.captureAs({}).append('sess-compact', startOf(ctx));
     behind(spool, 'sess-compact');
     const walk = await drainBacklog(spool, clientFor(rig), unboundedBudget(), { force: true, machineId: 'machine_1' });
     expect(walk.sessions.find((s) => s.sessionId === 'sess-compact')!.events).toMatchObject({ acked: 1, endedBy: 'refused', remaining: 2 });
@@ -201,11 +201,11 @@ describe('the two lanes past a held record (G4f)', () => {
     const rig = await memberRig();
     const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s' }, { mycoHome });
     const ctx = ctxFor(spool, 'sess-resumed');
-    spool.append('sess-resumed', startOf(ctx));
+    spool.captureAs({}).append('sess-resumed', startOf(ctx));
     await spool.drainSession('sess-resumed', clientFor(rig), unboundedBudget());
     expect(fs.existsSync(journal(spool, 'sess-resumed'))).toBe(false);
-    spool.append('sess-resumed', held(ctx));
-    spool.append('sess-resumed', startOf(ctx));
+    spool.captureAs({}).append('sess-resumed', held(ctx));
+    spool.captureAs({}).append('sess-resumed', startOf(ctx));
     behind(spool, 'sess-resumed');
     expect(await shipSessionTranscripts(ctx, spool, clientFor(rig), unboundedBudget(), { machineId: 'machine_1' })).toEqual({ shipped: 1, endedBy: 'done' });
   });
@@ -214,8 +214,8 @@ describe('the two lanes past a held record (G4f)', () => {
     const rig = await memberRig();
     const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s' }, { mycoHome });
     const ctx = ctxFor(spool, 'sess-first');
-    spool.append('sess-first', held(ctx));
-    spool.append('sess-first', startOf(ctx));
+    spool.captureAs({}).append('sess-first', held(ctx));
+    spool.captureAs({}).append('sess-first', startOf(ctx));
     behind(spool, 'sess-first');
     await drainBacklog(spool, clientFor(rig), unboundedBudget(), { force: true, machineId: 'machine_1' });
     expect(segments(rig, 'sess-first')).toBe(0);
@@ -226,8 +226,8 @@ describe('the two lanes past a held record (G4f)', () => {
     const rig = await memberRig();
     const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s' }, { mycoHome });
     const ctx = ctxFor(spool, 'sess-wait');
-    spool.append('sess-wait', startOf(ctx));
-    spool.append('sess-wait', held(ctx));
+    spool.captureAs({}).append('sess-wait', startOf(ctx));
+    spool.captureAs({}).append('sess-wait', held(ctx));
     const file = behind(spool, 'sess-wait');
     const first = await drainBacklog(spool, clientFor(rig), unboundedBudget(), { force: true, machineId: 'machine_1' });
     expect(first.sessions[0].events).toMatchObject({ acked: 1, endedBy: 'refused' });
@@ -271,14 +271,14 @@ describe('a session\'s lock file', () => {
   it('outlives its delivered journal, and is retired only with its state, under the lock, when no journal remains', async () => {
     const rig = await memberRig();
     const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s' }, { mycoHome });
-    spool.append('sess-lock', prompt(ctxFor(spool, 'sess-lock')));
+    spool.captureAs({}).append('sess-lock', prompt(ctxFor(spool, 'sess-lock')));
     const before = fs.statSync(bufferLockPath(spool.dir, 'sess-lock')).ino;
     await spool.drainSession('sess-lock', clientFor(rig), unboundedBudget());
     expect(fs.existsSync(journal(spool, 'sess-lock'))).toBe(false);
     // The state is still locked on this file, so the drain leaves it: the same file, never one made again.
     expect(fs.statSync(bufferLockPath(spool.dir, 'sess-lock')).ino).toBe(before);
 
-    spool.append('sess-lock', prompt(ctxFor(spool, 'sess-lock'), 'a new turn'));
+    spool.captureAs({}).append('sess-lock', prompt(ctxFor(spool, 'sess-lock'), 'a new turn'));
     expect(retireSessionFiles(spool.dir, 'sess-lock', () => true)).toBe(false);
     expect(fs.existsSync(sessionStatePath(spool.dir, 'sess-lock'))).toBe(true);
 

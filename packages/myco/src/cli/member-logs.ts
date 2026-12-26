@@ -88,13 +88,15 @@ export async function run(args: readonly string[], source: CredentialSource, dep
   }
 
   const helperLog = helperLogPath(mycoHome);
+  const spool = new MemberSpool(entry, { mycoHome, initialize: false });
+  const { login } = spool;
   out(`=== prompt context (${entry.projectId}): ${helperLog} ===`);
-  const helperLines = tail(helperLog, lines, (line) => isPromptContextLogLine(line, entry.serverUrl, entry.projectId));
+  const helperLines = tail(helperLog, lines, (line) => isPromptContextLogLine(line, entry.serverUrl, entry.projectId, login));
   if (helperLines === null) out('  (no log yet)');
   else if (helperLines.length === 0) out('  (empty)');
   else for (const line of helperLines) out(terminalText(line, LOCAL_LOG_LINE_LIMIT));
 
-  const refusals = new MemberSpool(entry, { mycoHome, initialize: false }).readRefused();
+  const refusals = spool.readRefused();
   out(`=== refused events (${entry.projectId}) ===`);
   if (!refusals.readable) out('  the refusal log could not be read');
   else if (refusals.entries.length === 0) out('  (none)');

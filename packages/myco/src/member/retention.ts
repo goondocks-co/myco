@@ -217,7 +217,7 @@ function recoverArchivedQuarantineUnlocked(spool: MemberSpool, now: number, canR
         if (originalBytes.status === 'ready') return { envelope, blobSource: spool.stagerFor(sessionId)(originalBytes.bytes, original.mediaType) };
         return { envelope, blobSource: archiveBytes.status === 'missing' ? original : candidate };
       });
-      if (events.length > 0 && !spool.prependRecovered(sessionId, events, now)) continue;
+      if (events.length > 0 && !spool.prependRecovered(sessionId, events, {}, now)) continue;
       const counted = recordArchiveLoss(spool, file, damaged, now);
       writePrivateFileAtomic(markerFile, JSON.stringify({ sessionId, replayedAt: now, eventIds, lostRecords: damaged.length, counted } satisfies ArchiveReplay));
       recovered += 1;

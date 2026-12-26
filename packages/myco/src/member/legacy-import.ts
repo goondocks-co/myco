@@ -67,7 +67,7 @@ import { deploymentUrl, listDeploymentMemberships, membershipForUse, type Deploy
 import { spoolDirFor, type RefusedEntry } from './spool.js';
 import { MemberSpool } from './capture-observations.js';
 import { watchingFeatures } from './prefetch.js';
-import { ServerClient, type FetchLike, type Outcome } from './transport.js';
+import { importPlan, ServerClient, type FetchLike, type Outcome } from './transport.js';
 import { REFUSAL_SUBJECT } from './constants.js';
 import { LEGACY_IMPORT_ADAPTER } from '@goondocks/myco-shared/member-protocol';
 import type { PromptOrigin } from '@goondocks/myco-shared/capture-rules';
@@ -481,7 +481,7 @@ export interface LegacyProjectReport {
   /** Sessions whose transcript is still being written: nothing is sent or decided for them, and a later run brings them. */
   stillWriting: string[];
   /** Sessions here that name another member: theirs to send. */
-  anotherMember: string[];
+  anotherMember: number;
   /** What a run that stopped early never reached. */
   notAttempted?: { sessions: number; spores: number; lineage: number };
   /** Sessions another machine captured, by machine: that machine imports them. */
@@ -514,7 +514,7 @@ export interface LegacyImportReport {
 /** Completion requires every offered row to have a durable disposition. */
 export const legacyProjectImportComplete = (project: LegacyProjectReport): boolean =>
   project.endedBy === undefined && project.refusals.length === 0 && project.failures.length === 0
-  && project.deletedButHeld.length === 0 && project.stillWriting.length === 0 && project.anotherMember.length === 0
+  && project.deletedButHeld.length === 0 && project.stillWriting.length === 0 && project.anotherMember === 0
   && Object.values(project.notAttempted ?? {}).every((count) => count === 0);
 
 export interface LegacyImportOptions {
@@ -567,7 +567,7 @@ const emptyProjectReport = (project: LegacyProject, root: string | null): Legacy
   root,
   vault: projectCounts(project),
   sessions: { distinct: 0, deleted: 0, alreadyHeld: 0, transcriptsShipped: 0, transcriptsHeld: 0, fromVault: 0, resumed: 0 },
-  unaliased: [], unmatchedDeletes: [], deletedButHeld: [], stillWriting: [], anotherMember: [], otherMachines: {},
+  unaliased: [], unmatchedDeletes: [], deletedButHeld: [], stillWriting: [], anotherMember: 0, otherMachines: {},
   prompts: 0, responses: 0, plans: { sent: 0, empty: 0, unsent: 0 }, spores: { saved: 0, duplicate: 0, refused: 0 },
   lineage: { recorded: 0, duplicate: 0, refused: 0, malformed: 0 }, refusals: [], failures: [], malformed: [],
 });
@@ -690,7 +690,7 @@ export async function runLegacyImport(opts: LegacyImportOptions, deps: LegacyImp
   const clientFor = (projectId: string): ServerClient => {
     const record = membershipForUse(serverUrl, mycoHome);
     if (record === null) throw new ImportStopped(importCause(MEMBERSHIP_UNAVAILABLE), MEMBERSHIP_UNAVAILABLE);
-    return new ServerClient({ serverUrl: record.serverUrl, token: record.token, projectId }, watchingFeatures(fetchImpl, { serverUrl, spoolDir: spoolDirFor({ serverUrl, projectId }, mycoHome), mycoHome, now }), { mycoHome });
+    return new ServerClient({ serverUrl: record.serverUrl, token: record.token, memberId: record.memberId, projectId }, watchingFeatures(fetchImpl, { serverUrl, spoolDir: spoolDirFor({ serverUrl, projectId }, mycoHome), mycoHome, now }), { mycoHome });
   };
 
   /** Session phases already appended this run, so a retried drain never appends them twice. */
@@ -784,14 +784,16 @@ export async function runLegacyImport(opts: LegacyImportOptions, deps: LegacyImp
     const done = ledger.readState();
     const repairing = !done.reconciled && (done.sessions.size > 0 || done.spores.size > 0);
     if (!done.reconciled && !repairing) ledger.append({ k: 'reconciled', version: LEGACY_RECONCILIATION_VERSION });
-    const spool = new MemberSpool({ projectId, serverUrl }, { mycoHome, capturing: true });
+    const spool = new MemberSpool({ projectId, serverUrl }, { mycoHome });
+    // What another member captured here is theirs to bring: nothing of it, its id included, is asked about or sent.
+    const mine = new Set(spool.sendable(clientFor(projectId), [...g.groups.map((group) => group.sessionId), ...[...g.deletedSessions.values()].flat(), ...g.idOf.values()]));
 
     // What a person deleted stays out of later transcript imports on this machine as well.
     const newlyDeleted = [...g.deleted].filter((id) => done.sources.get(id) !== 'deleted');
     ledger.append(...newlyDeleted.map((session) => ({ k: 'source' as const, session, from: 'deleted' as const })));
 
     const deletedIds = [...new Set([...g.deletedSessions.values()].flat())];
-    const probe = await settle(() => probeSessions(projectId, [...g.groups.filter((s) => repairing || !done.sessions.has(s.sessionId)).map((s) => s.sessionId), ...deletedIds]));
+    const probe = await settle(() => probeSessions(projectId, spool, [...g.groups.filter((s) => repairing || !done.sessions.has(s.sessionId)).map((s) => s.sessionId), ...deletedIds].filter((id) => mine.has(id))));
     if (probe.endedBy === 'failed') { r.failures.push(failed(r, 'what the Deployment holds of these sessions', probe)); return 'failed'; }
     if (probe.endedBy !== undefined) return probe.endedBy;
     const held = (probe as { probe: Probe }).probe;
@@ -807,16 +809,19 @@ export async function runLegacyImport(opts: LegacyImportOptions, deps: LegacyImp
     const plansBy = groupBy(project.plans.filter((p) => p.sessionId !== null), (p) => g.idOf.get(p.sessionId as string) ?? (p.sessionId as string));
     /** Sessions whose prompts came from the vault: their prompt ids exist on the Deployment. */
     const vaultContent = new Set([...done.sources].filter(([, from]) => from === 'vault').map(([id]) => id));
-    const present = new Set<string>(done.sessions);
+    const present = new Set<string>([...done.sessions].filter((id) => mine.has(id)));
+    const others = new Set<string>();
+    const leave = (sessionId: string): void => { r.anotherMember = others.add(sessionId).size; };
 
     for (const group of g.groups) {
       tick();
       r.notAttempted!.sessions -= 1;
       if (!repairing && done.sessions.has(group.sessionId)) { r.sessions.resumed += 1; continue; }
+      if (!mine.has(group.sessionId)) { leave(group.sessionId); continue; }
       if (held.tombstoned.has(group.sessionId)) { r.sessions.deleted += 1; continue; }
       const ended = await settle(() => importSession(group));
       if (ended.endedBy === 'failed') { r.failures.push(failed(r, `session ${group.sessionId}`, ended)); continue; }
-      if (ended.endedBy === ANOTHER_MEMBER) { r.anotherMember.push(group.sessionId); continue; }
+      if (ended.endedBy === ANOTHER_MEMBER) { leave(group.sessionId); continue; }
       if (ended.endedBy === STILL_WRITING) { r.stillWriting.push(group.sessionId); continue; }
       if (ended.endedBy === 'deleted' || ended.endedBy === REFUSED) continue;
       if (ended.endedBy !== undefined) return ended.endedBy;
@@ -830,6 +835,8 @@ export async function runLegacyImport(opts: LegacyImportOptions, deps: LegacyImp
       r.notAttempted!.spores -= 1;
       if (!repairing && done.spores.has(spore.id)) { r.spores.duplicate += 1; continue; }
       const sessionId = spore.sessionId === null ? null : g.idOf.get(spore.sessionId) ?? null;
+      // What was learned in a session of another member arrives with it.
+      if (sessionId !== null && (others.has(sessionId) || !mine.has(sessionId))) { leave(sessionId); continue; }
       if (sessionId !== null && !present.has(sessionId) && !g.deleted.has(sessionId)) {
         r.failures.push(`spore ${spore.id}: its session has not finished importing; run the import again`);
         continue;
@@ -840,7 +847,7 @@ export async function runLegacyImport(opts: LegacyImportOptions, deps: LegacyImp
         content: spore.content, context: spore.context, sessionId: onDeployment,
         importance: spore.importance ?? undefined, filePath: spore.filePath, tags: spore.tags, contentHash: spore.contentHash,
         properties: spore.properties, createdAt: spore.createdAt ?? undefined,
-      }, unboundedBudget())));
+      }, unboundedBudget(), onDeployment === null ? 'none' : { spool, ids: [onDeployment] })));
       if (outcome.endedBy === 'failed') { r.failures.push(failed(r, `spore ${spore.id}`, outcome)); continue; }
       if (outcome.endedBy !== undefined) return outcome.endedBy;
       const answer = outcome as Classified;
@@ -860,11 +867,13 @@ export async function runLegacyImport(opts: LegacyImportOptions, deps: LegacyImp
       const status = finalStatus.get(event.sporeId);
       if (status === undefined) { refusedRecord(r, 'missing_reference'); r.lineage.refused += 1; r.refusals.push(`history ${event.id}: its spore ${event.sporeId} is not in the vault`); continue; }
       const sessionId = event.sessionId === null ? null : g.idOf.get(event.sessionId) ?? null;
+      const about = sessionId !== null && present.has(sessionId) ? sessionId : null;
+      if (sessionId !== null && (others.has(sessionId) || !mine.has(sessionId))) { leave(sessionId); continue; }
       const outcome = await settle(async () => classified(await clientFor(projectId).postPersisted(SPORES_RESOLVE_PATH, {
         eventId: event.id, agentId: event.agentId, sporeId: event.sporeId, action: event.action, status, expectStatus: status,
-        newSporeId: event.newSporeId, reason: event.reason, sessionId: sessionId !== null && present.has(sessionId) ? sessionId : null,
+        newSporeId: event.newSporeId, reason: event.reason, sessionId: about,
         channel: 'import', createdAt: event.createdAt ?? undefined,
-      }, unboundedBudget())));
+      }, unboundedBudget(), about === null ? 'none' : { spool, ids: [about] })));
       if (outcome.endedBy === 'failed') { r.failures.push(failed(r, `history ${event.id}`, outcome)); continue; }
       if (outcome.endedBy !== undefined) return outcome.endedBy;
       const answer = outcome as Classified;
@@ -899,7 +908,7 @@ export async function runLegacyImport(opts: LegacyImportOptions, deps: LegacyImp
         : locateTranscript(group.agent, group.sessionId, s.transcriptPath, { route: { serverUrl, projectId }, mycoHome });
       const agent = located?.agent ?? group.agent;
       const candidate = located === null ? null : transcriptCandidate(agent, group.sessionId, located.file, root ?? '', deps.machineId, now());
-      const planned = candidate === null || candidate === 'active' ? null : await planTranscript(candidate, client);
+      const planned = candidate === null || candidate === 'active' ? null : await planTranscript(candidate, client, spool);
       if (planned !== null && 'endedBy' in planned) return planned;
       const plan = planned as PlanDecision | null;
 
@@ -943,7 +952,7 @@ export async function runLegacyImport(opts: LegacyImportOptions, deps: LegacyImp
         parentSessionId: s.parentSessionId === null ? undefined : g.idOf.get(s.parentSessionId),
         parentReason: s.parentReason ?? undefined,
       }), 'session.start', group.sessionId)];
-      appendOnce(spool, group.sessionId, 'facts', facts);
+      appendOnce(spool, client, group.sessionId, 'facts', facts);
       const drainedFacts = await drain(spool, group.sessionId, client);
       if (drainedFacts !== undefined) return refusedOr(drainedFacts, group.sessionId);
 
@@ -994,7 +1003,7 @@ export async function runLegacyImport(opts: LegacyImportOptions, deps: LegacyImp
       if (group.title !== null) {
         events.push(withId(sessionTitleEvent(ctx(s.endedAt), { title: group.title, summary: group.summary ?? undefined }), 'session.title', group.sessionId));
       }
-      appendOnce(spool, group.sessionId, 'rows', events);
+      appendOnce(spool, client, group.sessionId, 'rows', events);
       const drainedRows = await drain(spool, group.sessionId, client);
       if (drainedRows !== undefined) return refusedOr(drainedRows, group.sessionId);
 
@@ -1012,11 +1021,11 @@ export async function runLegacyImport(opts: LegacyImportOptions, deps: LegacyImp
   }
 
   /** Plan one transcript: where to ship it from, or why it is not shipped. */
-  async function planTranscript(candidate: Candidate, client: ServerClient): Promise<PlanDecision | StepEnd> {
-    const answer = await client.importPlan({
+  async function planTranscript(candidate: Candidate, client: ServerClient, spool: MemberSpool): Promise<PlanDecision | StepEnd> {
+    const answer = await importPlan(client, {
       windowDays: LEGACY_WINDOW_DAYS, maxPerAgent: LEGACY_MAX_PER_AGENT,
       candidates: [{ sessionId: candidate.sessionId, transcriptId: candidate.transcriptId, agent: candidate.agent, sizeBytes: candidate.sizeBytes, modifiedAt: candidate.modifiedAt, headHash: candidate.headHash }],
-    }, unboundedBudget());
+    }, unboundedBudget(), spool);
     if (answer.class !== 'acked') return { endedBy: answer.class };
     const decision = (Array.isArray(answer.body.candidates) ? answer.body.candidates : [])[0] as Record<string, unknown> | undefined;
     if (decision === undefined) return { decision: 'unoffered' };
@@ -1027,12 +1036,12 @@ export async function runLegacyImport(opts: LegacyImportOptions, deps: LegacyImp
   }
 
   /** What the Deployment holds of these sessions, asked in runs under the route's ceiling. */
-  async function probeSessions(projectId: string, sessionIds: readonly string[]): Promise<{ probe: Probe; endedBy?: string }> {
+  async function probeSessions(projectId: string, spool: MemberSpool, sessionIds: readonly string[]): Promise<{ probe: Probe; endedBy?: string }> {
     const probe: Probe = { held: new Set(), withTranscript: new Set(), tombstoned: new Set(), vaultSourced: new Set(), legacyOwned: new Set() };
     const client = clientFor(projectId);
     for (let i = 0; i < Math.max(sessionIds.length, 1); i += PROBE_CHUNK) {
       const run = sessionIds.slice(i, i + PROBE_CHUNK);
-      const answer = await client.importPlan({ candidates: [], sessions: run.length === 0 ? undefined : run, includeLegacyOwnership: true }, unboundedBudget());
+      const answer = await importPlan(client, { candidates: [], sessions: run.length === 0 ? undefined : run, includeLegacyOwnership: true }, unboundedBudget(), spool);
       if (answer.class !== 'acked') return { probe, endedBy: answer.class };
       if (run.length === 0) break;
       const sessions = answer.body.sessions as { held?: unknown; withTranscript?: unknown; tombstoned?: unknown; vaultSourced?: unknown; legacyOwned?: unknown } | undefined;
@@ -1046,11 +1055,11 @@ export async function runLegacyImport(opts: LegacyImportOptions, deps: LegacyImp
   }
 
   /** Append a session's events once per run, however many passes its drain takes. */
-  function appendOnce(spool: MemberSpool, sessionId: string, phase: string, events: readonly OutboundEvent[]): void {
+  function appendOnce(spool: MemberSpool, client: ServerClient, sessionId: string, phase: string, events: readonly OutboundEvent[]): void {
     const key = `${spool.projectId}\0${sessionId}\0${phase}`;
     if (appended.has(key)) return;
     appended.add(key);
-    if (events.length > 0) spool.appendAndRecord(sessionId, events);
+    if (events.length > 0) spool.captureAs(client.login).appendAndRecord(sessionId, events);
   }
 
   /**

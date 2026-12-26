@@ -223,6 +223,20 @@ describe('importing a machine of one project', () => {
     } finally { r.restore(); }
   });
 
+  it('asks after no session once someone else has signed in, and says so', async () => {
+    const r = await rig([path.join(os.tmpdir(), 'myco-import-switched')]);
+    const as = (memberId: string, token = r.env.token) => writeDeploymentMembership({ ...readDeploymentMembership('https://member-test.invalid', r.mycoHome)!, token, memberId }, { mycoHome: r.mycoHome });
+    try {
+      as('mem_first');
+      const asked: string[] = [];
+      const report = await runImport({ serverUrl: 'https://member-test.invalid' }, { mycoHome: r.mycoHome, machineId: TEST_MACHINE_ID, now: () => Date.now(),
+        fetch: async (input) => { asked.push(new Request(input).url); return Response.json({ persisted: true, candidates: [] }); },
+        progress: () => as('mem_second', 'second-token') });
+      expect(asked).toEqual([]);
+      expect(report.projects[0]!.stoppedBy).toStartWith('someone else signed in to that Deployment while this ran');
+    } finally { r.restore(); }
+  });
+
   it('is a no-op when run again, ships only a delta, and never re-derives a moved file', async () => {
     const cwd = path.join(os.tmpdir(), 'myco-import-alpha');
     const r = await rig([cwd]);

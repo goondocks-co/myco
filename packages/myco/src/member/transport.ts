@@ -18,6 +18,8 @@ import type { RequestBudget } from './budget.js';
 import type { MemberEnvelope } from './envelope.js';
 import { MEMBER_SENT_AT_HEADER, type HeldSegment } from '@goondocks/myco-shared/member-protocol';
 import { serverHoldOf, type ServerHold } from './server-hold.js';
+import type { Login } from './session-owner.js';
+import type { MemberSpool } from './spool.js';
 import type { MemberTokenSource } from './token-pairing.js';
 import { retryAfterMs } from '@myco/utils/retry-after.js';
 
@@ -165,7 +167,7 @@ export async function rawAnswerOf(res: Response, signal?: AbortSignal): Promise<
 export async function refreshCredential(record: DeploymentRecord & { projectId?: string }, fetchImpl: FetchLike, budget: RequestBudget, protocol: number = MEMBER_PROTOCOL, mycoHome?: string): Promise<RefreshOutcome> {
   const client = new ServerClient(record, fetchImpl, { protocol, mycoHome });
   const raw = await client.request('POST', REFRESH_PATH, {
-    body: '{}', headers: { 'content-type': JSON_CONTENT_TYPE }, budget, scope: record.projectId === undefined ? 'deployment' : 'project',
+    body: '{}', headers: { 'content-type': JSON_CONTENT_TYPE }, budget, ...(record.projectId === undefined ? { scope: 'deployment' as const } : { sessions: 'none' as const }),
   });
   return classifyRefreshAnswer(raw);
 }
@@ -180,17 +182,24 @@ export async function withinRequestDeadline<T>(budget: RequestBudget, work: (dea
   finally { clearTimeout(timer); }
 }
 
-interface RequestOptions {
-  headers?: Record<string, string>;
-  budget: RequestBudget;
-  scope?: 'project' | 'deployment';
-}
+/**
+ * The sessions a Project request names, in its body or by the bytes it carries, and the spool that knows who captured
+ * them; `none` where it names no session.
+ */
+export type NamedSessions = 'none' | { spool: MemberSpool; ids: readonly string[] };
+
+/** A Project request always says which sessions it names: they are checked against its credential as it is sent. */
+type RequestOptions = { headers?: Record<string, string>; budget: RequestBudget }
+  & ({ scope: 'deployment' } | { scope?: 'project'; sessions: NamedSessions });
+
+/** What a plan is asked of: the transcripts offered, and the sessions asked after. */
+export interface ImportPlanRequest { candidates: ReadonlyArray<{ sessionId: string } & Record<string, unknown>>; sessions?: readonly string[]; [field: string]: unknown }
 
 export class ServerClient {
   private readonly base: string;
   private readonly protocol: number;
 
-  constructor(private readonly record: DeploymentRecord & { projectId?: string; root?: string; tokenId?: string; joinedAt?: number }, private readonly fetchImpl: FetchLike = globalThis.fetch, private readonly opts: { protocol?: number; credentialSource?: MemberTokenSource; mycoHome?: string } = {}) {
+  constructor(private readonly record: DeploymentRecord & { projectId?: string; root?: string; tokenId?: string; joinedAt?: number; memberId?: string }, private readonly fetchImpl: FetchLike = globalThis.fetch, private readonly opts: { protocol?: number; credentialSource?: MemberTokenSource; mycoHome?: string } = {}) {
     this.record = { ...record };
     this.base = record.serverUrl.replace(/\/+$/, '');
     this.protocol = opts.protocol ?? MEMBER_PROTOCOL;
@@ -206,6 +215,11 @@ export class ServerClient {
 
   get credentialSource(): MemberTokenSource {
     return this.opts.credentialSource ?? 'registry';
+  }
+
+  /** Who this client's own credential says it is. */
+  get login(): Login {
+    return this.credentialSource === 'env' ? {} : { memberId: this.record.memberId };
   }
 
   get captureIdentity() {
@@ -239,6 +253,9 @@ export class ServerClient {
 
   /** Authenticated fetch bounded across upload, response headers and response body by the request deadline. A `deployment` request names no Project. */
   private async send(method: string, path: string, init: RequestOptions & { body?: BodyInit }): Promise<RawAnswer> {
+    if (init.scope !== 'deployment' && init.sessions !== 'none' && !init.sessions.spool.carries(this, init.sessions.ids)) {
+      return { kind: 'deferred', detail: 'a session waits for the member who captured it' };
+    }
     const started = Date.now();
     const headers = { ...this.headersFor(init.scope ?? 'project'), ...init.headers, [MEMBER_SENT_AT_HEADER]: String(started) };
     const progress: { phase: TimeoutPhase; head?: Response } = { phase: 'headers' };
@@ -281,14 +298,9 @@ export class ServerClient {
     });
   }
 
-  async postEvent(envelope: MemberEnvelope, budget: RequestBudget): Promise<Outcome> {
-    const raw = await this.request('POST', EVENTS_PATH, { body: JSON.stringify(envelope), headers: { 'content-type': JSON_CONTENT_TYPE }, budget });
+  async postEvent(envelope: MemberEnvelope, budget: RequestBudget, spool: MemberSpool): Promise<Outcome> {
+    const raw = await this.request('POST', EVENTS_PATH, { body: JSON.stringify(envelope), headers: { 'content-type': JSON_CONTENT_TYPE }, budget, sessions: { spool, ids: [envelope.sessionId] } });
     return classifyEventAnswer(raw);
-  }
-
-  async linkGithub(budget: RequestBudget): Promise<LinkOutcome> {
-    const raw = await this.request('POST', LINK_GITHUB_PATH, { body: '{}', headers: { 'content-type': JSON_CONTENT_TYPE }, budget, scope: 'deployment' });
-    return classifyLinkAnswer(raw);
   }
 
   /** What `postBlob` sends of some bytes, under the credentials held now. */
@@ -297,30 +309,25 @@ export class ServerClient {
     return (bytes) => maskedBytes(bytes, mediaType, mask, format);
   }
 
-  async postBlob(bytes: Uint8Array, sha256: string, mediaType: string, budget: RequestBudget, format: CaptureFormat = 'field'): Promise<Outcome> {
+  async postBlob(bytes: Uint8Array, sha256: string, mediaType: string, budget: RequestBudget, sessions: NamedSessions, format: CaptureFormat = 'field'): Promise<Outcome> {
     const masked = this.outgoing(mediaType, format)(bytes);
     const key = masked === bytes ? sha256 : blobKeyOf(masked);
-    const result = await this.sendBlob(masked, key, mediaType, budget);
+    const result = await this.sendBlob(masked, key, mediaType, budget, sessions);
     return result.class === 'acked' && key !== sha256 ? { ...result, blobKey: key } : result;
   }
 
-  private async sendBlob(bytes: Uint8Array, sha256: string, mediaType: string, budget: RequestBudget): Promise<Outcome> {
+  private async sendBlob(bytes: Uint8Array, sha256: string, mediaType: string, budget: RequestBudget, sessions: NamedSessions): Promise<Outcome> {
     const raw = await this.send('POST', `${BLOBS_PATH}/${sha256}`, {
       body: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer,
       headers: { 'content-type': mediaType, 'content-length': String(bytes.byteLength) },
-      budget,
+      budget, sessions,
     });
     return classifyBlobAnswer(raw);
   }
 
-  /** Ask what to ship for an import. The answer is advice — every rule it applies the write path applies again — so it is classified like any other answer and a refusal ends the pass. */
-  async importPlan(request: unknown, budget: RequestBudget): Promise<Outcome> {
-    return this.postPersisted(IMPORT_PLAN_PATH, request, budget);
-  }
-
   /** POST a JSON body to a Project route that answers `persisted`, classified like an event answer. */
-  async postPersisted(routePath: string, request: unknown, budget: RequestBudget): Promise<Outcome> {
-    const raw = await this.request('POST', routePath, { body: JSON.stringify(request), headers: { 'content-type': JSON_CONTENT_TYPE }, budget });
+  async postPersisted(routePath: string, request: unknown, budget: RequestBudget, sessions: NamedSessions): Promise<Outcome> {
+    const raw = await this.request('POST', routePath, { body: JSON.stringify(request), headers: { 'content-type': JSON_CONTENT_TYPE }, budget, sessions });
     return classifyEventAnswer(raw);
   }
 
@@ -430,6 +437,15 @@ export function classifyEventAnswer(raw: RawAnswer): Outcome {
 
 export function classifyBlobAnswer(raw: RawAnswer): Outcome {
   return classifyCommon(raw) ?? classifyShape(raw as Extract<RawAnswer, { kind: 'response' }>, 'stored');
+}
+
+/** Ask what to ship for an import. The answer is advice — every rule it applies the write path applies again — so it is classified like any other answer and a refusal ends the pass. */
+export function importPlan(client: ServerClient, request: ImportPlanRequest, budget: RequestBudget, spool: MemberSpool): Promise<Outcome> {
+  return client.postPersisted(IMPORT_PLAN_PATH, request, budget, { spool, ids: [...request.candidates.map((candidate) => candidate.sessionId), ...request.sessions ?? []] });
+}
+
+export async function linkGithub(client: ServerClient, budget: RequestBudget): Promise<LinkOutcome> {
+  return classifyLinkAnswer(await client.request('POST', LINK_GITHUB_PATH, { body: '{}', headers: { 'content-type': JSON_CONTENT_TYPE }, budget, scope: 'deployment' }));
 }
 
 /** `POST /members/link-github`: a one-time key the member opens in a browser to connect a GitHub account. */

@@ -37,7 +37,7 @@ export function snippetModule(
     'nodeFs', 'pinFs', 'pinOs', 'pinPath', 'pinHash', 'pinNonce',
     'readFileSync', 'appendFileSync', 'mkdirSync', 'statSync', 'lstatSync', 'accessSync', 'openSync', 'closeSync',
     'writeSync', 'unlinkSync', 'fstatSync', 'readSync', 'renameSync', 'rmdirSync', 'readdirSync', 'fsConstants', 'join', 'dirname', 'resolve', 'homedir', 'startSync', 'process', 'Date', 'performance',
-    `${js}; return { transcriptPathFor, appendTranscriptLine, holdsSessionClaim, releaseSessionClaim, runMycoHook, withClaimGate, initializeTranscriptSession, CLAIM_STALE_MS, CLAIM_RECHECK_MS ${plugin ? `, ${plugin === "cline" ? "MycoClinePlugin" : "MycoPlugin"}` : ""} };`,
+    `${js}; return { transcriptPathFor, appendTranscriptLine, holdsSessionClaim, releaseSessionClaim, runMycoHook, withClaimGate, initializeTranscriptSession, retainPendingCapture, CLAIM_STALE_MS, CLAIM_RECHECK_MS ${plugin ? `, ${plugin === "cline" ? "MycoClinePlugin" : "MycoPlugin"}` : ""} };`,
   )(
     fileSystem, fileSystem, { homedir: () => env.HOME }, path, createHash, randomUUID,
     fileSystem.readFileSync, fileSystem.appendFileSync, fileSystem.mkdirSync, fileSystem.statSync, fileSystem.lstatSync, fileSystem.accessSync, fileSystem.openSync, fileSystem.closeSync,
@@ -61,6 +61,7 @@ export function snippetModule(
     holdsSessionClaim: (d: string, a: string, s: string) => boolean;
     releaseSessionClaim: (d: string, a: string, s: string) => void;
     runMycoHook: (d: string, a: string, s: string, v: string, p: Record<string, unknown>) => unknown;
+    retainPendingCapture: (d: string, a: string, s: string, r: Record<string, unknown>) => "committed" | "refused" | "failed";
     withClaimGate: <T>(path: string, denied: T, operation: () => T) => T;
     initializeTranscriptSession: (d: string, a: string, s: string) => { status: "committed" | "refused" | "failed" };
     MycoPlugin: (input: { directory: string; client: unknown }) => Promise<Record<string, (input: unknown, output?: unknown) => Promise<unknown>>>;

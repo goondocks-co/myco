@@ -5,6 +5,7 @@ import { ensurePrivateFile } from './store.js';
 import { bufferLockPath, pointersOf, readSessionStateResultUnlocked, writeSessionStateUnlocked } from './session-state.js';
 import type { MemberSpool as ObservedSpool } from './capture-observations.js';
 import type { MemberSpool } from './spool.js';
+import { waitsForAnother } from './session-owner.js';
 import { transcriptsDue } from './transcript-due.js';
 
 interface WaitingCapture { events: boolean; transcripts: boolean; eventAt?: number; transcriptAt?: number; endedAt?: number }
@@ -15,16 +16,18 @@ interface WaitingCapture { events: boolean; transcripts: boolean; eventAt?: numb
  * waits for another member to sign in is not counted: `waitingMemberLines` tells of it.
  */
 export function captureQueue(spool: ObservedSpool, now?: number) {
-  const listing = spool.readSpool();
+  const waits = spool.waiting();
+  const listing = spool.readSpool(waits);
   let readable = listing.readable;
   const events = new Set<string>();
   const transcripts = new Set<string>();
   const dates: number[] = [];
   const waiting = new Map<string, WaitingCapture>();
   let lastDeliveryAt = 0;
+  const { login } = spool;
   for (const session of listing.sessions) {
     if (session.unacknowledged === null) { readable = false; continue; }
-    if (session.unacknowledged === 0 || spool.waitsForAnother(session.sessionId)) continue;
+    if (session.unacknowledged === 0) continue;
     events.add(session.sessionId);
     const state = spool.peekSessionState(session.sessionId);
     const records = spool.readRecordsOrNull(session.sessionId);
@@ -39,8 +42,8 @@ export function captureQueue(spool: ObservedSpool, now?: number) {
   for (const sessionId of spool.stateSessionIds()) {
     const read = spool.peekSessionState(sessionId);
     if (!read.ok) { readable = false; continue; }
+    if (waitsForAnother(read.state.memberId, login)) continue;
     lastDeliveryAt = Math.max(lastDeliveryAt, read.state.lastDeliveryAt ?? read.state.lastAckAt ?? 0);
-    if (spool.waitsForAnother(sessionId)) continue;
     const upToDate = now !== undefined && transcriptsDue(read.state, now) === 'held';
     for (const pointer of pointersOf(read.state)) {
       if (pointer.refused !== undefined) continue;
@@ -75,7 +78,7 @@ export function recordTranscriptUnavailable(spool: MemberSpool, loss: { sessionI
       const pointer = pointersOf(read.state).find(pointer => pointer.transcriptId === loss.transcriptId);
       if (pointer === undefined || pointer.unavailableAt !== undefined) return;
       if ((loss.error as NodeJS.ErrnoException)?.code === 'ENOENT' && pointer.parsedSize <= pointer.nextOffset) return;
-      if (!new CaptureLossLedger(spool.dir, () => loss.at).record([{ key: loss.transcriptId, kind: 'transcript', at: loss.at }])) return false;
+      if (!new CaptureLossLedger(spool.dir, () => loss.at, read.state.memberId).record([{ key: loss.transcriptId, kind: 'transcript', at: loss.at }])) return false;
       pointer.unavailableAt = loss.at;
       writeSessionStateUnlocked(spool, loss.sessionId, read.state, loss.at);
     }, { wait: false });

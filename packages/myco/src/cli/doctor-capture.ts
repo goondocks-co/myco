@@ -5,7 +5,7 @@ import path from 'node:path';
 import { TITLING_IDLE_CLOSE_MINUTES_DEFAULT } from '@goondocks/myco-server/contract';
 import { TAIL_IDLE_MS } from '@myco/member/backlog.js';
 import { HELPER_DEADLINE_MS, HELPER_LINGER_MS } from '@myco/member/helper.js';
-import { CAPTURE_LOSS_FILE } from '@myco/member/capture-loss.js';
+import { lossesToldTo } from '@myco/member/capture-loss.js';
 import { REFUSED_LOG_FILE } from '@myco/member/spool.js';
 import { deploymentUrl, readRegistryEntryResult } from '@myco/member/registry.js';
 import { CaptureLossLedger } from '@myco/member/capture-observations.js';
@@ -21,7 +21,7 @@ import { askedAbout, askedAsAnother, attemptDueAt, connectionNotice, listAutoJoi
 import { machineAutoJoinLeaves } from '@myco/member/machine-settings.js';
 import { observeHeldCapture, PENDING_MAX_RECORDS } from '@myco/member/pending.js';
 import { heldCaptureWords, serverHold, type ServerHold } from '@myco/member/server-hold.js';
-import { waitingMemberLines } from '@myco/member/waiting-members.js';
+import { namedSessions, waitingMemberLines } from '@myco/member/waiting-members.js';
 import { observationInstant } from './home-observations.js';
 import type { DoctorCheck } from './doctor-member.js';
 
@@ -42,7 +42,7 @@ export function retiredCaptureChecks(home: string): DoctorCheck[] {
       if (!anyRetirement(route, home)) continue;
       const spool = new MemberSpool(route, { mycoHome: home, initialize: false, createReadLocks: false });
       const queue = captureQueue(spool);
-      if (queue.readable && queue.sessions === 0 && [...spool.namedSessions().keys()].some(id => spool.waitsForAnother(id))) continue;
+      if (queue.readable && queue.sessions === 0 && [...namedSessions(spool).keys()].some(spool.waiting())) continue;
       const sessions = queue.readable ? queue.sessions : 'unknown';
       const purge = commandLine(['myco', 'member', 'leave', '--purge', '--server', route.serverUrl, '--project', route.projectId]);
       rows.push({ name: 'Retired Project', status: 'info', fixable: false,
@@ -158,8 +158,8 @@ export function captureHealthChecks(home: string, entries: readonly RegistryEntr
           ? '`myco member drain` from an affected repository'
           : `\`myco member drain --server ${destination.serverUrl} --project ${destination.projectId}\``);
       }
-      try {
-        const loss = new CaptureLossLedger(spool.dir).recent(now);
+      for (const ledger of lossesToldTo(spool.login).map(memberId => new CaptureLossLedger(spool.dir, () => now, memberId))) try {
+        const loss = ledger.recent(now);
         for (const field of CAPTURE_LOSS_FIELDS) {
           totals[field] += loss[field];
           undated += loss.undated[field];
@@ -169,7 +169,7 @@ export function captureHealthChecks(home: string, entries: readonly RegistryEntr
       } catch (error) {
         lossesReadable = false;
         lossLocations.push(location(destination));
-        lossErrors.push(`${path.join(spool.dir, CAPTURE_LOSS_FILE)} (${error instanceof Error ? error.message : String(error)})`);
+        lossErrors.push(`${ledger.file} (${error instanceof Error ? error.message : String(error)})`);
       }
       const refused = spool.readRefused();
       lossesReadable &&= refused.readable && refused.unreadableLines === 0;
