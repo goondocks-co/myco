@@ -169,6 +169,9 @@ export async function operateServer(options: OperatorOptions, mode: Opportunity)
   if (job) await launch(options, job);
 }
 
+/** The release the server this machine keeps up to date runs now. */
+export const servingHere = (options: OperatorOptions) => operatorAction(options, async operator => (await (await operator.connect()).live()).servingRelease);
+
 async function bindReplacement(options: OperatorOptions, target: OperatorTarget) {
   const home = options.mycoHome;
   const later = `To bind later, run myco login ${target.origin} and myco server update --target local at a terminal.`;

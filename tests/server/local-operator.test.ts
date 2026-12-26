@@ -6,7 +6,9 @@ import { run as runner } from '@myco/cli/runner.js';
 import { writeInstallMarker } from '@myco/install/managed-binary.js';
 import { runnerProgramVersion } from '@myco/runner/program.js';
 import { newRunnerBearer, publishRunnerRecord, withRunnerLock } from '@myco/runner/runner-registry.js';
-import { runnerRelease, shellBinary, withoutRunnerContact } from '../helpers/runner-update.js';
+import { runnerUpdater } from '@myco/cli/runner-update.js';
+import { settingsWriter } from '@myco-server-worker/core/settings.js';
+import { healthyLocal, runnerRelease, shellBinary, withoutRunnerContact } from '../helpers/runner-update.js';
 import { acceptServerUpdateSql, bindOperatorSql, operatorSnapshotSql, personRequest, renderOperatorSql, reportServerUpdateSql,
   REQUEST_SCHEMA, SERVER_UPDATE_PROTOCOL, type Observation } from '@goondocks/myco-shared/server-update';
 import { resolveMachineIdPath } from '@myco/paths/home.js';
@@ -37,7 +39,7 @@ import { startLocalService } from '@myco/server/local-lifecycle.js';
 import { localProgram, managedLocalService, ownsService } from '@myco/server/local-program.js';
 import { defaultSpec, installedServiceProgram, installService, uninstallService, pauseForServerUpdate, serviceOutput, stopService } from '@myco/server/service.js';
 import { readWindowsAction } from '@myco/runtime/windows-task.js';
-import { operateServer } from '@myco/upgrade/server-operator.js';
+import { operateServer, servingHere } from '@myco/upgrade/server-operator.js';
 import { assetName, resolveTargetTriple } from '@myco/upgrade/release-assets.js';
 import { DEFAULT_BINARY_UPDATE_DEPS } from '@myco/upgrade/apply-binary.js';
 import { getPluginVersion, setPluginVersion } from '@myco/version.js';
@@ -606,5 +608,102 @@ it.skipIf(process.platform === 'win32').each(['pending', 'missing', 'different a
         expect(results()).toMatchObject([{ attempt, result: 'updated' }]);
       }
     }
+  } finally { setPluginVersion(original); }
+}, 60_000);
+
+/** One machine that is a member, a runner and the operator of the server it runs, all on an alpha, with a beta published. */
+async function oneMachine() {
+  const f = fixture(), alpha = '2.0.0-alpha.9', beta = '2.0.0-beta.1';
+  const { home, spec: { binaryPath } } = f;
+  setPluginVersion(alpha);
+  shellBinary(binaryPath, alpha);
+  writeInstallMarker(home, { channel: 'alpha', source: 'curl', bin: binaryPath });
+  const service = { platform: 'win32' as const, runner: f.platform.runner };
+  const local = { ...f.deps, service, fetchImpl: Object.assign(async () => Response.json({ ok: true, release: localProgram(home)!.release }), { preconnect() {} }) };
+  writeDeploymentMembership({ serverUrl: origin, machineId: 'operator', memberId: 'admin', token: 'A'.repeat(43), joinedAt: 1, updatedAt: 1 }, { mycoHome: home });
+  await withRunnerLock(origin, lock => publishRunnerRecord(lock, { version: 1, serverUrl: origin, deploymentId: 'local', runnerId: 'runner', name: 'runner', token: newRunnerBearer() }), home);
+  await startLocalService(f.spec, origin, local, 'install');
+  const { update: release } = runnerRelease(home, beta);
+  const deps = { mycoHome: home, home: f.root, binaryPath, update: release };
+  const follow = runnerUpdater(origin, deps, () => {}, true);
+  follow.onContact({ release: alpha, target: 'local' });
+  let looks = 0;
+  const assets = published(beta);
+  const options = { mycoHome: home, local, settings: async () => ({}), ...assets, releases: async () => { looks++; return assets.releases(); } };
+  await operateServer({ ...options, ask: async q => q.startsWith('Should') ? 'y' : 'n', setAutomatic: async () => {} }, 'setup');
+  const sqlite = new Database(f.paths.databasePath);
+  const admin = () => ({ env: serverEnvFromBunConfig({ sqlite, blobDir: f.paths.blobDir, canUpdateServer: () => true }), memberId: 'admin', now: Date.now() });
+  /** The new program's own process takes the service over, and this one sees it again after. */
+  const operate = async (mode: 'manual' | 'hint') => {
+    f.platform.dispose(); f.platform.running.clear(); f.platform.loaded.clear();
+    fs.writeFileSync(path.join(home, 'service-state'), 'live');
+    await startLocalService(f.spec, origin, local, 'install');
+    try {
+      await operateServer({ ...options, binary: { ...assets.binary, download: async (url, dest) => {
+        f.platform.dispose(); f.platform.running.clear(); f.platform.loaded.clear();
+        await assets.binary.download(url, dest);
+      } } }, mode);
+    } finally { await startLocalService(f.spec, origin, local, 'install'); }
+    return servingHere(options);
+  };
+  const runs = async () => ({ server: await servingHere(options), program: runnerProgramVersion(binaryPath) });
+  return { f, home, binaryPath, alpha, beta, release, deps, follow, options, assets, sqlite, admin, operate, runs, looks: () => looks };
+}
+
+it.skipIf(process.platform === 'win32')('myco update leads one machine that is member, runner and operator from an alpha to a beta, its server first', async () => {
+  const original = getPluginVersion(), said: string[] = [], asked: string[] = [];
+  const prints = [spyOn(console, 'log'), spyOn(console, 'error')].map(print => print.mockImplementation((line: unknown) => { said.push(String(line)); }));
+  try {
+    const m = await oneMachine();
+    using sqlite = m.sqlite;
+    await settingsWriter(m.admin().env.db).setLeaf('server.update.channel', 'beta', 'admin', Date.now());
+    let updates = 0;
+    const update = async (args: string[], answer?: string, updateServer = async () => { updates++; return m.operate('manual'); }) => {
+      said.length = 0;
+      await updateMachine(args, { home: m.home, currentVersion: m.alpha, fetchReleases: m.assets.releases, runnerServiceInstalled: () => true, isMemberHome: () => false, updateServer,
+        ...(answer === undefined ? {} : { ask: async (question: string) => { asked.push(question); return answer; } }),
+        runRunner: (args, deps) => runner(args, { ...deps, ...m.deps }) });
+      const code = process.exitCode;
+      process.exitCode = 0;
+      return { code, text: said.join('\n') };
+    };
+    const first = `Update the server first: run myco server update --target local on this machine. ${origin} runs ${m.alpha}, so this machine can't take Myco ${m.beta} yet.`;
+    expect((await update(['--check'], 'y')).text).toContain(first);
+    expect(await update([])).toMatchObject({ code: 1, text: expect.stringContaining(first) });
+    expect(await update([], 'n')).toEqual({ code: 0, text: 'Nothing was changed. When you are ready, run myco server update --target local, then myco update.' });
+    expect(await update([], '', async () => { throw new Error('offline'); })).toEqual({ code: 1,
+      text: 'The server update did not finish: offline\nThis machine stays as it is. Next: myco server update --target local, then myco update.' });
+    expect([updates, asked.length, await m.runs()]).toEqual([0, 2, { server: m.alpha, program: m.alpha }]);
+    const went = await update([], '');
+    expect(asked.at(-1)).toContain(`that server goes first: it runs ${m.alpha}. Update the server now, then this machine? [Y/n]`);
+    expect(went.text).toContain(`${origin} runs ${m.beta}. Now this machine.`);
+    expect(went.text).not.toContain('myco server update');
+    await healthyLocal(m);
+    expect([updates, await m.runs(), readRunnerUpdateState(m.home).lastResults?.[origin]?.result]).toEqual([1, { server: m.beta, program: m.beta }, 'updated']);
+  } finally { for (const print of prints) print.mockRestore(); setPluginVersion(original); process.exitCode = 0; }
+}, 60_000);
+
+it.skipIf(process.platform === 'win32')('Health leads the same machine there: one look for many asks, then Update now, and the runner follows', async () => {
+  const original = getPluginVersion();
+  try {
+    const m = await oneMachine();
+    using sqlite = m.sqlite;
+    // The daily look is not due.
+    bindingFile.write(m.home, { ...bindingFile.read(m.home)!, checked: Date.now() });
+    const page = () => serverUpdates.serverUpdate(m.admin());
+    await settingsWriter(m.admin().env.db).setLeaf('server.update.channel', 'beta', 'admin', Date.now());
+    const { lookAskedAt } = await page();
+    expect(lookAskedAt).toBeNumber();
+    for (let ask = 0; ask < 3; ask++) await serverUpdates.requestLook(m.admin());
+    await expect(operateServer({ ...m.options, releases: async () => { throw new Error('offline'); } }, 'hint')).rejects.toThrow('offline');
+    expect((await page()).lookAskedAt).toBe(lookAskedAt);
+    for (let contact = 0; contact < 2; contact++) await operateServer(m.options, 'hint');
+    expect([m.looks(), await page()]).toMatchObject([1, { lookAskedAt: null, newestRelease: m.beta, lastLook: { channel: 'beta', release: m.beta }, lastRequest: null }]);
+    await serverUpdates.requestUpdate(m.admin(), { release: m.beta, channel: 'beta' });
+    expect(await m.operate('hint')).toBe(m.beta);
+    m.follow.onContact({ release: m.beta, target: 'local' });
+    expect(await m.follow.idle()).toBe('restart');
+    await healthyLocal(m);
+    expect(await m.runs()).toEqual({ server: m.beta, program: m.beta });
   } finally { setPluginVersion(original); }
 }, 60_000);

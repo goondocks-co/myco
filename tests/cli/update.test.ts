@@ -147,8 +147,8 @@ it('a check and the update give one answer, in one set of words, where a server 
     return output.join('\n');
   };
   for (const flags of [[], [to]]) {
-    const words = /update failed \((.+)\)\.$/m.exec(await said(...flags))![1]!;
-    expect(words).toContain(`Myco ${to} is newer than ${serverUrl}, which runs ${from}.`);
+    const words = `Update the server first: run myco server update --target local on the machine that updates it. ${serverUrl} runs ${from}, so this machine can't take Myco ${to} yet. Then run myco update again.`;
+    expect(await said(...flags)).toStartWith(words);
     expect(readUpdateNotice(home, from)).toBeNull();
     const checked = await said('--check', ...flags);
     expect(checked).toContain(words);

@@ -34,7 +34,8 @@ type RetainedPrevious = { path: string; reason: string };
 
 export type BinaryUpdateOutcome = (
   | { kind: 'skipped'; reason: string }
-  | { kind: 'failed'; reason: string }
+  /** `held`: a server goes first, and the reason says so in full. */
+  | { kind: 'failed'; reason: string; held?: true }
   | { kind: 'already-current'; version: string; reason: string }
   | { kind: 'adopted'; version: string; previousVersion?: string }
   | { kind: 'rolled-back'; version: string; reason: string }
@@ -84,8 +85,8 @@ export function updateBounds(home: string, aheadOfServer: boolean | undefined, n
 }
 
 /** What a person who runs `myco update`, or its check, is told of a release a server holds back. */
-export function heldUpdateWords({ version, by }: HeldRelease, { targetVersion, channel }: Pick<BinaryUpdateOptions, 'targetVersion' | 'channel'>): string {
-  return heldReleaseWords(version, by, `myco update${targetVersion == null ? '' : ` ${targetVersion}`}${channel === undefined ? '' : ` --channel ${channel}`} --ahead-of-server`);
+export function heldUpdateWords(home: string, { version, by }: HeldRelease): string {
+  return `${heldReleaseWords(home, version, by)} Then run myco update again.`;
 }
 
 /** The release to install, the one named or else the newest that may be; a named one a server holds back is not looked for. */
@@ -221,7 +222,7 @@ async function performBinaryUpdate(
     const { refs, held }: ReleaseRefs = options.source ? { refs: { targetVersion: runningVersion, assetUrl: '', sha256sumsUrl: '', assetName: '' } }
       : await resolveUpdateRelease(target, channel, { ...deps, fetchReleases: deps.fetchReleases ?? (() => fetchMycoReleases(budget.fetch)), currentVersion: current }, updateBounds(home, options.aheadOfServer, (deps.now ?? Date.now)()));
     if (!options.source && !options.aheadOfServer && target === null) recordUpdateCheck(home, channel, current, refs?.targetVersion ?? current);
-    if (held !== undefined) return { kind: caller === 'manual' ? 'failed' : 'skipped', reason: heldUpdateWords(held, options) };
+    if (held !== undefined) return caller === 'manual' ? { kind: 'failed', reason: heldUpdateWords(home, held), held: true } : { kind: 'skipped', reason: heldUpdateWords(home, held) };
     if (refs === null) return target !== null
       ? { kind: 'failed', reason: `no release found for version ${target}` }
       : { kind: 'already-current', version: current, reason: 'no newer eligible release' };

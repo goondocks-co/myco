@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import { z } from 'zod';
+import { withoutServerTelemetry } from './operator-telemetry.js';
 import { withOperatorLock } from '../runtime/operator-lock.js';
 import { finishKick, kickTarget } from '../upgrade/operator-kick.js';
 import path from 'node:path';
@@ -10,7 +11,7 @@ import { peekDeploymentRecord } from '../server/cloudflare.js';
 import type { RunOptions } from '../server/runner.js';
 import { outsideRunnerUpdate } from '../runner/update.js';
 import { createCloudflareDeployment, type LifecycleOptions } from '../server/cloudflare-lifecycle.js';
-import { operateServer, deploySource } from '../upgrade/server-operator.js';
+import { operateServer, deploySource, servingHere } from '../upgrade/server-operator.js';
 import { OperatorMaintenance, OperatorSignedOut, rollbackServer, runServerProgram } from '../upgrade/server-program.js';
 import { carriedNative } from '../server/local-run.js';
 import type { LocalPrepareDeps } from '../server/local-lifecycle.js';
@@ -76,6 +77,23 @@ export function manualUpdate(options: LifecycleOptions | { local: LocalPrepareDe
   return operateServer({ ...optionsFor(resolveMycoHome(), options), ask: process.stdin.isTTY ? askOnTerminal : undefined }, 'manual');
 }
 
+/** What a server command needs on the machine that holds the server's binding, whichever kind of server it is. */
+function ownOptions(home: string, kind: Target) {
+  if (kind === 'local') return optionsFor(home, { local: { native: carriedNative(), log: console.log }, report: console.log });
+  const record = peekDeploymentRecord(home);
+  if (!record) throw new Error('Missing Cloudflare deployment record.');
+  return optionsFor(home, { accountId: record.accountId, report: console.log });
+}
+
+/** The update a person agreed to from `myco update`, and the release the server runs after it. */
+export function updateServerHere(home: string, kind: Target): Promise<string> {
+  return withoutServerTelemetry(async () => {
+    const options = { ...ownOptions(home, kind), ask: askOnTerminal };
+    await operateServer(options, 'manual');
+    return servingHere(options);
+  });
+}
+
 export async function setupOperator(home: string, ask: Ask | undefined, deps: SetupDeps, kind: Target) {
   if (kind === 'local') {
     const local = { ...deps.local, native: deps.local?.native ?? carriedNative(), fetchImpl: (deps.fetch as typeof fetch | undefined) ?? deps.local?.fetchImpl };
@@ -94,17 +112,11 @@ export async function operatorCommand(args: string[]) {
   const kind = args[0] === 'local' ? 'local' : 'cloudflare';
   const [action, home, attempt] = kind === 'local' ? args.slice(1) : args;
   if (!home || !path.isAbsolute(home)) throw new Error('Missing operator home.');
-  const options = () => {
-    if (kind === 'local') return optionsFor(home, { local: { native: carriedNative(), log: console.log }, report: console.log });
-    const record = peekDeploymentRecord(home);
-    if (!record) throw new Error('Missing Cloudflare deployment record.');
-    return optionsFor(home, { accountId: record.accountId, report: console.log });
-  };
   switch (action) {
     case 'replace':
       if (kind !== 'local' || !attempt) throw new Error('Missing local handoff. Run myco server update --target local.');
       return operateServer({ ...optionsFor(home, { local: { native: carriedNative(), log: console.log }, report: console.log }), replacement: attempt }, 'manual');
-    case 'apply': return runServerProgram(options(), attempt ?? '');
+    case 'apply': return runServerProgram(ownOptions(home, kind), attempt ?? '');
     case 'daily': case 'contact': case 'hint': case 'recover': {
       // Only a run that starts by itself needs the remembered folders: what a person starts keeps that person's own PATH.
       if (kind === 'cloudflare') operatorState(kind).restorePath(home);
@@ -121,7 +133,7 @@ export async function operatorCommand(args: string[]) {
       }
       let failed = true;
       try {
-        await operateServer({ ...options(), terminal: undefined, report: line => withOperatorLock(home, kind, () => operatorState(kind).operatorLog(home, line)) }, action);
+        await operateServer({ ...ownOptions(home, kind), terminal: undefined, report: line => withOperatorLock(home, kind, () => operatorState(kind).operatorLog(home, line)) }, action);
         failed = false;
       }
       finally { finishKick(home, kind, failed); }

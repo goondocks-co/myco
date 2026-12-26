@@ -6,6 +6,7 @@ import path from 'node:path';
 import { existsSync } from 'node:fs';
 import semver from 'semver';
 import { automaticUpdatesEnabled, readInstallMarker } from '@myco/install/marker-reader.js';
+import { mayLead, serverFirst, type ServerFirstDeps } from './server-first.js';
 import { validateSourceIntent } from '@myco/install/adoption.js';
 import { recordInstalledUpdate, setAutomaticUpdates } from '@myco/member/automatic-update-state.js';
 import { parseStrictFlags } from './args.js';
@@ -32,6 +33,10 @@ Update this machine's Myco on the release channel it follows, then refresh
 member agent setup. On a runner, the update waits for the running job to finish,
 and names it. Channel updates never downgrade.
 Without an installed runner, an explicit version can step back.
+
+A server goes before the machines that work for it. On the machine that also
+keeps the server up to date, this asks whether to update the server first and
+then updates this machine. Elsewhere it names the command for that machine.
 
 A skipped release update says why; agent setup still refreshes. A refused
 source install exits before refresh. A failed replacement restores the previous
@@ -63,7 +68,7 @@ Options:
 
 export { effectiveUpdateChannel } from '../upgrade/check-cache.js';
 
-export interface UpgradeDeps extends BinaryUpdateDeps {
+export interface UpgradeDeps extends BinaryUpdateDeps, ServerFirstDeps {
   /** Inject the update-check function (for positive --check tests). */
   checkFn?: typeof resolveMycoPackageCheck;
   /** Whether the home is a member's (`member/home-role.ts`). */
@@ -261,6 +266,15 @@ export async function run(args: string[], deps: UpgradeDeps = {}): Promise<void>
     }
   }
 
+  const aheadOfServer = parsed.has('--ahead-of-server');
+  const bounds = () => updateBounds(home, aheadOfServer, (deps.now ?? Date.now)());
+  const leads = !isCheck && !source && !parsed.has('--skip-binary') && mayLead(home, bounds().map(({ url }) => url), deps);
+  const step = leads ? await serverFirst(home, async () => {
+    // A look that fails here is made again, and reported, by the update itself.
+    try { return (await resolveUpdateRelease(targetVersionArg, channel, { ...deps, currentVersion }, bounds())).held; } catch { return undefined; }
+  }, deps) : 'none';
+  if (step === 'stay') return;
+
   const runners = liveInstalledRunners(home, deps);
   const replacingSource = !source && readInstallMarker(home)?.source === 'checkout';
   if (runners.length > 0) {
@@ -269,8 +283,8 @@ export async function run(args: string[], deps: UpgradeDeps = {}): Promise<void>
     if (parsed.has('--skip-binary')) console.log('Myco: binary update skipped (--skip-binary requested).');
     for (const record of parsed.has('--skip-binary') ? [] : runners) {
       const selection = [...(channelArg ? ['--channel', channelArg] : []), ...(targetVersionArg ? ['--target-version', targetVersionArg] : []),
-        ...(parsed.has('--ahead-of-server') ? ['--ahead-of-server'] : [])];
-      const ok = await runner(['update', '--server', record.serverUrl, ...(isCheck ? ['--check'] : []), ...(parsed.has('--now') ? ['--now'] : []), ...selection], { mycoHome: home, nowCommand: 'myco update --now',
+        ...(aheadOfServer ? ['--ahead-of-server'] : [])];
+      const ok = await runner(['update', '--server', record.serverUrl, ...(isCheck ? ['--check'] : []), ...(parsed.has('--now') ? ['--now'] : []), ...selection], { mycoHome: home, nowCommand: 'myco update --now', ...(step === 'updated' ? { settle: true } : {}),
         ...(source ? { sourceArtifact: { binaryPath: deps.sourceBinary ?? process.execPath, version: currentVersion, ...source } } : {}), stdout: line => {
         if (line.startsWith('Myco: ')) summaries.add(line.slice('Myco: '.length));
         else console.log(line);
@@ -284,25 +298,25 @@ export async function run(args: string[], deps: UpgradeDeps = {}): Promise<void>
       console.log(memberHome()
         ? 'Agents refreshed: not yet (runner update pending). Agents this home set up refresh by themselves the next time one runs the new version. Next: myco runner status'
         : 'Agents refreshed: no (this home is not a member machine). Next: myco runner status');
-      if (!parsed.has('--skip-binary')) await reportDeploymentUpdate(home, !!state.transaction);
+      if (!parsed.has('--skip-binary') && step !== 'updated') await reportDeploymentUpdate(home, !!state.transaction);
     } else await refresh();
     return;
   }
 
   // --check reports release availability and changes no binary or agent configuration.
   if (isCheck) {
-    await runCheck(channel, deps, targetVersionArg, parsed.has('--ahead-of-server'));
+    await runCheck(channel, deps, targetVersionArg, aheadOfServer);
     return;
   }
 
   const outcome = await updateBinary('manual', { skipBinary: parsed.has('--skip-binary'), targetVersion: targetVersionArg, channel, source,
-    ...(parsed.has('--ahead-of-server') ? { aheadOfServer: true } : {}) }, { ...deps, home, currentVersion });
+    ...(aheadOfServer ? { aheadOfServer: true } : {}) }, { ...deps, home, currentVersion });
   if (outcome.kind === 'skipped') {
     console.log(`Myco: binary update skipped (${outcome.reason}).`);
     if (source) { process.exitCode = 1; return; }
   }
   else if (outcome.kind === 'failed') {
-    console.error(`Myco: update failed (${outcome.reason}).`);
+    console.error(outcome.held ? outcome.reason : `Myco: update failed (${outcome.reason}).`);
     process.exitCode = 1;
   } else if (outcome.kind === 'rolled-back') {
     console.error(`Myco: update rolled back to ${outcome.version} (${outcome.reason}).`);
@@ -311,7 +325,7 @@ export async function run(args: string[], deps: UpgradeDeps = {}): Promise<void>
     if (replacingSource) console.log('Replacing this source build with the selected channel release.');
     const change = outcome.previousVersion === undefined ? `Installed ${outcome.version}` : `from ${outcome.previousVersion} to ${outcome.version}`;
     console.log(`Myco: ${change}${source ? ' (source build)' : ` on channel ${channel}`}.`);
-    await reportDeploymentUpdate(home);
+    if (step !== 'updated') await reportDeploymentUpdate(home);
   } else if (replacingSource) {
     console.log(`Myco: kept source build ${outcome.version}; no eligible release on the '${channel}' channel (${outcome.reason}).`);
     console.log('Choose a release channel with `myco update --channel alpha`, `--channel beta` or `--channel stable`.');
@@ -346,7 +360,7 @@ async function runCheck(channel: ReleaseChannel, deps: UpgradeDeps, target: stri
     const { refs, held } = await resolveUpdateRelease(target, channel, deps, bounds);
     if (held !== undefined) {
       console.log(`Myco: from ${currentVersion} to ${currentVersion} on channel ${channel} (check only).`);
-      console.log(heldUpdateWords(held, { targetVersion: target, channel }));
+      console.log(heldUpdateWords(home, held));
       console.log('Agents refreshed: no (check only).');
       return;
     }
@@ -381,7 +395,7 @@ async function runCheck(channel: ReleaseChannel, deps: UpgradeDeps, target: stri
   console.log(`Myco: from ${currentVersion} to ${checkResult.latest_version ?? currentVersion} on channel ${channel} (check only).`);
   console.log('Agents refreshed: no (check only).');
   if (checkResult.held !== undefined) {
-    console.log(heldUpdateWords(checkResult.held, { channel }));
+    console.log(heldUpdateWords(home, checkResult.held));
   } else if (checkResult.update_available) {
     console.log(`Update available: ${currentVersion} → ${checkResult.latest_version}`);
     console.log(`Run \`myco update${flags}\` to apply.`);

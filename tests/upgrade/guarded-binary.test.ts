@@ -885,11 +885,11 @@ it('keeps a machine that is also a runner at the release its server runs until t
   expect(await updateBinary('manual', {}, deps)).toMatchObject({ kind: 'already-current', version: from });
   built = assetName('linux-x64');
   expect(await updateBinary('manual', { targetVersion: '2.0.0-alpha.1' }, deps)).toEqual({ kind: 'failed', reason: 'no release found for version 2.0.0-alpha.1' });
-  expect(await updateBinary('automatic', {}, deps)).toMatchObject({ kind: 'skipped', reason: expect.stringContaining(`newer than ${url}`) });
+  expect(await updateBinary('automatic', {}, deps)).toMatchObject({ kind: 'skipped', reason: expect.stringContaining(`${url} runs ${from}`) });
   for (const targetVersion of [null, to]) {
-    expect(await updateBinary('manual', { targetVersion }, deps)).toMatchObject({ kind: 'failed', reason: expect.stringContaining('needs a newer data format') });
+    expect(await updateBinary('manual', { targetVersion }, deps)).toMatchObject({ kind: 'failed', reason: expect.stringContaining('Update the server first') });
   }
-  expect(await updateBinary('manual', { channel: 'alpha' }, deps)).toMatchObject({ kind: 'failed', reason: expect.stringContaining('myco update --channel alpha --ahead-of-server') });
+  expect(await updateBinary('manual', { channel: 'alpha' }, deps)).toMatchObject({ kind: 'failed', reason: expect.stringContaining('myco server update') });
   expect(stages).toBe(0);
   expect(await updateBinary('manual', { aheadOfServer: true }, deps)).toMatchObject({ kind: 'adopted', version: to });
   expect(readUpdateNotice(home, from)).toBeNull();

@@ -88,7 +88,7 @@ describe('an update asked for on the page while a job runs', () => {
   const failed = (f: ReturnType<typeof fixture>) => withRunnerUpdateState(f.home, state => { state.attempts = { [to]: { id: 'one', failures: 1, nextRetryAt: f.time.now + 60_000 } }; });
   for (const { why, version = from, request = asked, before = () => {}, prune, answer } of [
     { why: 'no release is newer', version: to, before: (f: ReturnType<typeof fixture>) => fs.writeFileSync(f.binaryPath, `#!/bin/sh\necho ${to}\n`), answer: { result: 'no_update' } },
-    { why: 'its server can\'t serve the newer one yet', before: (f: ReturnType<typeof fixture>) => f.controller.onContact({ release: from, target: 'local' }), answer: { result: 'refused', reason: expect.stringContaining('until that server is updated') } },
+    { why: 'its server can\'t serve the newer one yet', before: (f: ReturnType<typeof fixture>) => f.controller.onContact({ release: from, target: 'local' }), answer: { result: 'refused', reason: expect.stringContaining('Update the server first') } },
     { why: 'the newer one waits for its next try', request: waits, before: failed, answer: { result: 'refused', reason: expect.stringMatching(/^the last try to install 2\.0\.0-alpha\.3 failed; Myco tries it again after \w+ \d+, \d\d:\d\d UTC$/) } },
     { why: 'the last update is not cleaned up', prune: () => { throw new Error('in use'); }, before: (f: ReturnType<typeof fixture>) => withRunnerUpdateState(f.home, state => { state.cleanup = { failedVersion: to, currentVersion: from, platform: process.platform }; }), answer: { result: 'refused', reason: expect.stringMatching(/^the last update is not cleaned up yet; Myco tries that again after .* UTC \(.*in use/) } },
   ]) it(`lets the job go on where ${why}, and answers the request once it has ended`, async () => {
@@ -120,7 +120,7 @@ describe('a runner and the release its server runs', () => {
     await turn(f, f.controller, { release: from, target: 'local', updateRequest: { id: 'asked', requestedAt: 1 } });
     expect(f.controller.statusPayload().lastResult).toMatchObject({ requestId: 'asked', result: 'refused', toVersion: to });
     const { reason } = f.controller.statusPayload().lastResult!;
-    for (const said of ['needs a newer data format', 'myco server update --target local', '--ahead-of-server']) expect(reason).toContain(said);
+    expect(reason).toMatch(/^Update the server first: run myco server update --target local on the machine that updates it\./);
     expect(readRunnerUpdateState(f.home).transaction).toBeUndefined();
     expect(await turn(f, f.controller, { release: to })).toBe('restart');
     expect(readRunnerUpdateState(f.home).transaction?.toVersion).toBe(to);
