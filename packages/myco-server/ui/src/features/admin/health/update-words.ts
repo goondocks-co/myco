@@ -34,6 +34,14 @@ export function releaseWords(state: Pick<ServerUpdateState, 'channel' | 'newestR
   return `${channel}${state.newestRelease === null ? 'No newer release has been seen.' : 'Up to date.'}`;
 }
 
+/** What Update now means for the jobs that are running; null while none is, or where the server does not say. */
+export function runningJobsWords({ runningJobs = 0, target }: Pick<ServerUpdateState, 'runningJobs' | 'target'>): string | null {
+  if (runningJobs === 0) return null;
+  const one = runningJobs === 1, running = one ? '1 job is running.' : `${runningJobs.toLocaleString()} jobs are running.`;
+  if (target === 'local') return `${running} ${one ? 'It carries' : 'They carry'} on once the server is back.`;
+  return `${running} An update that has to stop ${one ? 'it does so at once, and it starts again by itself' : 'them does so at once, and they start again by themselves'} afterwards.`;
+}
+
 const REASONS: Readonly<Record<UpdateReason, string>> = {
   manual_update: 'This server can’t update itself.',
   invalid_release: 'That isn’t a published Myco release.',

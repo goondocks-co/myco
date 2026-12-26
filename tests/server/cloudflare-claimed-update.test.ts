@@ -70,7 +70,7 @@ function rig() {
       try {
         if (sql.startsWith('DELETE FROM schema_meta') && sql.includes('maintenance_claim')) during.release?.();
         // D1 returns one result envelope per statement in a query request.
-        const statements = sql.startsWith('SELECT CASE WHEN') ? sql.split(';\n') : [sql];
+        const statements = /^(?:SELECT CASE WHEN|INSERT INTO schema_meta)/.test(sql) ? sql.split(';\n') : [sql];
         const rows = db.transaction(() => statements.map(statement => ({ success: true, results: db.query(statement).all() })))();
         if (sql.startsWith('INSERT INTO schema_meta (key,value)') && sql.includes('json_object')) {
           log.push(rows[0]!.results.length ? 'claim taken' : 'claim blocked');
@@ -169,12 +169,40 @@ function rig() {
     close() { db.close(); } };
 }
 
+/** A job from the queue that the runner of `token` holds and keeps renewing. */
+function holdJob(f: ReturnType<typeof rig>, token = newRunnerBearer()) {
+  const expiresAt = Date.now() + CALLBACK_AGE_MS;
+  f.db.run("INSERT OR IGNORE INTO projects(project_id,name,created_at) VALUES('proj_1','fixture',0)");
+  f.db.run("INSERT INTO agents(id,name,source,enabled,created_at) VALUES('fixture','fixture','built-in',1,0)");
+  f.db.run("INSERT INTO runners(id,name,created_at) VALUES('rn_fixture','fixture',0)");
+  f.db.run(`INSERT INTO runner_credentials(id,runner_id,token_hash,epoch,issued_at,expires_at,lineage_root)
+    VALUES('rc_fixture','rn_fixture',?,1,0,?,'rc_fixture')`, [createHash('sha256').update(token).digest('hex'), expiresAt]);
+  f.db.run(`INSERT INTO agent_runs(project_id,id,agent_id,task,status,queued_at,leased_runner_id,leased_runner_credential_id,lease_expires_at)
+    VALUES('proj_1','runner-work','fixture','title-summary','running',1,'rn_fixture','rc_fixture',?)`, [expiresAt]);
+  return () => f.db.query("SELECT status,leased_runner_id AS runner FROM agent_runs WHERE id='runner-work'").get();
+}
+const RETURNED = { status: 'queued', runner: null }, WORKING = { status: 'running', runner: 'rn_fixture' };
+
+for (const automatic of [false, true]) it(`${automatic ? 'gives running jobs three minutes when it starts by itself, then stops them' : 'stops running jobs at once for a person'}, and leaves them queued when it then fails`, async () => {
+  const f = rig();
+  try {
+    const job = holdJob(f);
+    f.during.wait = () => { if (f.clock < 180_000) expect({ job: job(), claim: f.claim() }).toEqual({ job: WORKING, claim: undefined }); };
+    // The stop's own answer is lost, and the migration after it is refused.
+    f.faults.claimReply = !automatic;
+    f.faults.migrationFailed = true;
+    await expect(updateCloudflareDeployment({ ...f.options, automatic })).rejects.toThrow('migration');
+    expect({ waited: f.clock, job: job() }).toEqual({ waited: automatic ? 180_000 : 0, job: RETURNED });
+    expect(f.lines).toContain('1 running job was stopped for this update. It starts again by itself after the update.');
+    expect(f.lines.some(line => line.startsWith('Waiting for 1 running job'))).toBe(automatic);
+  } finally { f.close(); }
+});
+
 it('waits for a live lease, retains acknowledged capture at the bookmark, and fences requests until the new Worker serves', async () => {
   const f = rig();
   try {
     f.db.run("INSERT INTO projects(project_id,name,created_at) VALUES('proj_1','fixture',0)");
     f.db.run("INSERT INTO members(id,label,created_at) VALUES('mem_machine_1','fixture',0)");
-    f.db.run("INSERT INTO agents(id,name,source,enabled,created_at) VALUES('fixture','fixture','built-in',1,0)");
     const env = sqliteEnv({ sqlite: f.db }).serverEnv;
     const server = createServer({ now: Date.now, sourceOf: () => '127.0.0.1', fetchImpl: () => { throw new Error('network forbidden'); } });
     const stamp = (schema: number) => f.db.run("UPDATE schema_meta SET value=? WHERE key='version'", [String(schema)]);
@@ -186,12 +214,7 @@ it('waits for a live lease, retains acknowledged capture at the bookmark, and fe
     expect((await capture(1)).status).toBe(200);
     stamp(START);
     const runnerToken = newRunnerBearer();
-    const expiresAt = Date.now() + CALLBACK_AGE_MS;
-    f.db.run("INSERT INTO runners(id,name,created_at) VALUES('rn_fixture','fixture',0)");
-    f.db.run(`INSERT INTO runner_credentials(id,runner_id,token_hash,epoch,issued_at,expires_at,lineage_root)
-      VALUES('rc_fixture','rn_fixture',?,1,0,?,'rc_fixture')`, [createHash('sha256').update(runnerToken).digest('hex'), expiresAt]);
-    f.db.run(`INSERT INTO agent_runs(project_id,id,agent_id,task,status,queued_at,leased_runner_id,leased_runner_credential_id,lease_expires_at)
-      VALUES('proj_1','runner-work','fixture','title-summary','running',1,'rn_fixture','rc_fixture',?)`, [expiresAt]);
+    holdJob(f, runnerToken);
     f.during.wait = () => {
       expect(f.claim()).toBeUndefined();
       f.db.run("UPDATE agent_runs SET lease_expires_at=1 WHERE id='runner-work'");
@@ -205,7 +228,7 @@ it('waits for a live lease, retains acknowledged capture at the bookmark, and fe
       }), env);
       expect(runner.status).toBe(503);
     };
-    await expect(updateCloudflareDeployment(f.options)).resolves.toMatchObject({ versionId: CANDIDATE });
+    await expect(updateCloudflareDeployment({ ...f.options, automatic: true })).resolves.toMatchObject({ versionId: CANDIDATE });
     const point = f.atPoint();
     try { expect(f.eventRows(point)).toContain(uuid(1)); } finally { point.close(); }
     expect(f.eventRows()).not.toContain(uuid(2));
@@ -241,14 +264,14 @@ it('keeps the uploaded candidate and holds no claim when an undeclared fence can
 it('reports the active backup export and resumes the same candidate once its closed hold lapses', async () => {
   const f = rig();
   try {
-    const hold = uuid(44);
+    const hold = uuid(44), job = holdJob(f);
     const reservedAt = Date.now() - CLOSED_OPERATOR_EXPORT_BOUND_MS - CALLBACK_AGE_MS;
     f.db.run(recoveryHoldSql.acquire(hold, reservedAt, 'operator'));
     f.db.query(exportStartSql.reserve).all(operatorExportStart(hold, uuid(45)), hold);
     f.db.run("UPDATE schema_meta SET value = json_set(value, '$.reserved_at', ?) WHERE key = ?", [reservedAt, RECOVERY_EXPORT_START_KEY]);
 
     await expect(updateCloudflareDeployment(f.options)).rejects.toThrow(`an operator backup since ${new Date(reservedAt).toISOString()}`);
-    expect(f.claim()).toBeUndefined();
+    expect({ claim: f.claim(), job: job() }).toEqual({ claim: undefined, job: WORKING });
     expect(f.log).not.toContain('bookmark requested');
 
     f.db.run(recoveryHoldSql.releaseOperator(hold, Date.now(), 'abandoned'));

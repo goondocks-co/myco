@@ -4,6 +4,8 @@ import { catchUpProjections } from '@myco-server-worker/db/projections/catchup.j
 import { runStaleSweep } from '@myco-server-worker/core/jobs-run.js';
 import { commitRunUpdate } from '@myco-server-worker/core/release.js';
 import { storedCardFields } from '@goondocks/myco-shared/turn-card';
+import { commit } from '@myco-server-worker/db/index.js';
+import { releaseRunsLapsedInUpdate } from '@myco-server-worker/db/runs/update-stop.js';
 import { expect, it } from 'bun:test';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
 import { issueMemberToken } from './helpers/member-token.js';
@@ -280,7 +282,7 @@ it('finishes and retires an assigned pending turn that its material cannot serve
   });
 });
 
-for (const kind of ['cards', 'learning'] as const) it(`bounds consecutive ${kind} interruptions and records each attempt on Runs`, async () => {
+for (const kind of ['cards', 'learning'] as const) it(`bounds consecutive ${kind} interruptions, not counting a stop for a server update, and records each attempt on Runs`, async () => {
   await withDocumentStores(async db => {
     const prepared = kind === 'cards' ? await cardRun(db, plainTurns(1)) : await learningRun(db, plainTurns(1), 'high');
     const { env, principal } = prepared;
@@ -302,8 +304,23 @@ for (const kind of ['cards', 'learning'] as const) it(`bounds consecutive ${kind
       if (!fresh.claimed) throw new Error('retry after ordinary failure not claimed');
       claim = fresh.run;
     }
+    /** What a server update does to a run its machine holds. */
+    const interrupt = async (id: string, now: number) => {
+      await db.prepare('UPDATE agent_runs SET lease_expires_at=? WHERE id=?').bind(now, id).run();
+      await commit(db, ...releaseRunsLapsedInUpdate(now));
+    };
     const ids: string[] = [];
+    let updated = '';
     for (let attempt = 1; attempt <= 3; attempt++) {
+      if (attempt === 2) {
+        updated = claim.id;
+        await interrupt(claim.id, at);
+        expect(await endLeasedRun(env, { principal, now: at }, { projectId: 'project', runId: claim.id, attemptId: claim.attemptId, status: 'completed' })).toMatchObject({ ended: false });
+        const again = await poll(at);
+        if (!again.claimed) throw new Error('work stopped for an update not claimed at once');
+        expect(again.run.task).toBe(claim.task);
+        claim = again.run;
+      }
       ids.push(claim.id);
       await db.prepare('UPDATE agent_runs SET lease_expires_at=? WHERE id=?').bind(at, claim.id).run();
       expect(await expireLeases(env, at + 1)).toBe(1);
@@ -319,13 +336,18 @@ for (const kind of ['cards', 'learning'] as const) it(`bounds consecutive ${kind
     expect((await readAttention(env, at)).items.filter(item => item.kind === 'outcome_failed')).toMatchObject([{ runId: claim.id }]);
 
     const finished = await readFinishedRuns(db, { kind: 'named', projectIds: ['project'] }, { since: NOW, until: at, filters: { outcome: 'interrupted' }, limit: 20 });
-    expect(finished.rows.map(row => row.runId).sort()).toEqual([...(priorInterruption === null ? [] : [priorInterruption]), ...ids.slice(0, 2)].sort());
+    expect(finished.rows.map(row => row.runId).sort()).toEqual([...(priorInterruption === null ? [] : [priorInterruption]), updated, ...ids.slice(0, 2)].sort());
     expect(finished.rows.every(row => row.interruptionMachine === 'Build Mac')).toBe(true);
     const stopped = await readFinishedRuns(db, { kind: 'named', projectIds: ['project'] }, { since: NOW, until: at, filters: { outcome: 'failed', cause: 'run_interrupted_repeated' }, limit: 20 });
     expect(stopped.rows.map(row => row.runId)).toEqual([ids.at(-1)!]);
     expect(await dispatchTask(env, 'extract-curate', 'project', { serverUrl: 'https://myco.test', actor: 'mem_worker', params: { session_id: 'long' } }, at)).toMatchObject({ dispatched: true });
+    const started = await poll(at + 1);
+    if (!started.claimed) throw new Error('manual recovery not claimed');
+    // Learning started by hand waits in the queue and returns to it; cards are taken up by a new run.
+    await interrupt(started.run.id, at + 1);
     const manual = await poll(at + 1);
-    if (!manual.claimed) throw new Error('manual recovery not claimed');
+    if (!manual.claimed) throw new Error('manual recovery not claimed after an update');
+    expect({ task: manual.run.task, same: manual.run.id === started.run.id }).toEqual({ task: started.run.task, same: kind === 'learning' });
     let active = manual.run;
     const call = async (name: string, input: Record<string, unknown>) => {
       const response = await worker.fetch(new Request('https://myco.test/mcp', { method: 'POST', headers: memberHeaders(active.runToken, { [PROJECT_HEADER]: 'project' }),

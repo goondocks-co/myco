@@ -109,6 +109,7 @@ export async function settleAttempt(operator: Operator, options: OperatorOptions
   const evidence = operator.evidence ?? [];
   const open = operator.open;
   if (job) requireTarget(job, operator.target);
+  if (job && mode === 'manual' && !job.byHand) attemptFile.write(home, job = { ...job, byHand: true });
   if (binding && !sameTarget(binding, operator.target)) {
     if (job || open || evidence.length || (mode !== 'setup' && mode !== 'manual')) requireTarget(binding, operator.target);
     binding = null;
@@ -204,7 +205,8 @@ export async function settleAttempt(operator: Operator, options: OperatorOptions
     job = null;
   }
   const held = { ...binding, attempt, id: row.id, release: row.release, channel: row.channel, protocol: row.protocol,
-    servingVersion: current.servingVersion, servingRelease: current.servingRelease, cpuLimit: receipt?.cpuLimit ?? job?.cpuLimit };
+    servingVersion: current.servingVersion, servingRelease: current.servingRelease, cpuLimit: receipt?.cpuLimit ?? job?.cpuLimit,
+    byHand: mode === 'manual' || job?.byHand };
   const eligibility = updateEligibility(held.release, held.servingRelease, held.channel);
   if (eligibility !== 'equal' && eligibility !== 'newer') throw new Error('Ineligible update release.');
   const equal = eligibility === 'equal' && !held.cpuLimit && !receipt?.candidate;
@@ -266,7 +268,7 @@ export async function settleAttempt(operator: Operator, options: OperatorOptions
     if (!equal && mode !== 'apply' && !rollback) {
       return { stop: true, job: await resumeProgram(options, held, job) ?? await stage(options, { ...job, ...held }) };
     }
-    const candidate = await db.activate({ held, receipt, job, equal, rollback });
+    const candidate = await db.activate({ held, automatic: !held.byHand && row.requestedBy === null, receipt, job, equal, rollback });
     if (rollback) return await abandon();
     if (equal) return await finish({ result: 'no_update' });
     if (!candidate) throw new Error('The requested release is not serving.');

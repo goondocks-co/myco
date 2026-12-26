@@ -90,7 +90,7 @@ Commands (--target local runs the Deployment from this binary; --target cloudfla
   update --target cloudflare [--cpu-limit] Resume an interrupted update or install the requested release.
                                           With no request, check the server's release channel.
                                           Older servers first install support for update requests.
-                                          A schema update waits for live runner leases and holds writes.
+                                          A schema update stops the running jobs and holds writes. The jobs start again by themselves.
                                           --cpu-limit retries the CPU allowance even on the serving release.
   rollback --target cloudflare [--version <id>] [--message <text>]
                                           Return the Worker to an earlier version. Defaults to the
@@ -301,7 +301,7 @@ async function runCommand(args: string[], deps: ServerCliDeps): Promise<void> {
     // missing value tells an operator to supply one, which is the wrong move
     // when the flag beside it does not apply here at all.
     if (flags.has('dir')) fail('--dir is not a flag for this target: the Worker, its dashboard and its migrations all travel in this binary, so a deploy reads no checkout.');
-    if (flags.has('no-drain')) fail('--no-drain is not a flag for this target. A Worker-only update waits for nothing. A schema update waits for live runner leases.');
+    if (flags.has('no-drain')) fail('--no-drain is not a flag for this target. A Worker-only update waits for nothing. A schema update stops the running jobs, and they start again by themselves after it.');
     // A plan reads the record where it lies; every other verb reads it through the layout move.
     const record = flags.has('dry-run') ? peekDeploymentRecord() : readDeploymentRecord();
     const accountId = flags.get('account-id') ?? record?.accountId;

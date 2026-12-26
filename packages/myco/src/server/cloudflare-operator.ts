@@ -16,7 +16,7 @@ const text = z.string().min(1).nullable();
 const snapshot = z.tuple([z.object({
   machineId: text, memberId: text, fingerprint: text, generation: text, servingVersion: text, servingRelease: text,
   configuredChannel: channel, newestRelease: text, revision: z.number().int(), automatic: z.number().int(),
-  id: text, attempt: text, predecessor: text, protocol: z.number().int().nullable(),
+  id: text, attempt: text, predecessor: text, requestedBy: text, protocol: z.number().int().nullable(),
   state: z.enum(['pending', 'accepted']).nullable(), release: text, channel,
 })]);
 

@@ -117,7 +117,7 @@ export function hostedOperator(options: HostedOptions): Operator {
             return {};
           }
         },
-        async activate({ held, receipt, equal, rollback }) {
+        async activate({ held, automatic, receipt, equal, rollback }) {
           const { attempt } = held;
           let candidate = receipt?.candidate;
           const complete = receipt?.stage === 'completed';
@@ -138,7 +138,7 @@ export function hostedOperator(options: HostedOptions): Operator {
           if (!complete) {
             const serving = await db.traffic();
             if (!expectedTraffic(receipt ?? { predecessor: held.servingVersion }, serving)) throw new Error('Unexpected serving version. Check myco server status.');
-            const result = await updateCloudflareDeployment({ ...db.database, cpuLimit: held.cpuLimit, admission: { attempt, release: held.release } });
+            const result = await updateCloudflareDeployment({ ...db.database, automatic, cpuLimit: held.cpuLimit, admission: { attempt, release: held.release } });
             for (const line of cloudflareUpdateLines(result.summary)) options.report?.(line);
             candidate = result.versionId ?? undefined;
           }

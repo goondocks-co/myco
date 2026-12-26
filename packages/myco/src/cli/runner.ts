@@ -141,6 +141,9 @@ async function runVerb(args: readonly string[], deps: RunnerRunDeps): Promise<bo
   if (stopping !== null) for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => { stopping.abort(); });
 
   const instanceLockDir = deps.lockDir ?? workerLockDir(deps.home);
+  const hearServerUpdate = (body: Record<string, unknown>) => {
+    if (body.serverUpdatePending === true) kickOperator(mycoHome, 'hint', serverUrl, deps.spawnOperator);
+  };
   const outcome = await runWorker({
     serverUrl,
     clock: deps.now,
@@ -163,9 +166,10 @@ async function runVerb(args: readonly string[], deps: RunnerRunDeps): Promise<bo
       } else contactBusyLogged = false;
       updater.onContact(body);
       updater.acknowledgeHealthy();
-      if (body.serverUpdatePending === true) kickOperator(mycoHome, 'hint', serverUrl);
+      hearServerUpdate(body);
     },
-    onLeaseRenewed: async at => {
+    onLeaseRenewed: async (at, body) => {
+      hearServerUpdate(body);
       if (!await recordRunnerContact(serverUrl, { runnerId: record.runnerId, deploymentId: record.deploymentId! }, at, mycoHome)) {
         log('runner record busy; lease contact timestamp was not saved');
       }

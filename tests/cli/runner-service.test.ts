@@ -62,6 +62,12 @@ const deps = (os_: 'darwin' | 'linux' | 'win32' = 'darwin') => ({
   lockDir: path.join(root, 'locks'), harnessDirs: () => ['/fixture/harness/bin'], detect: () => [{ id: 'codex', installed: true, authenticated: true }],
   fetch: contact(), now: () => 1000, stdout: (line: string) => output.push(line), stderr: (line: string) => errors.push(line),
 });
+/** This machine keeps the server up to date, and last looked for a release at `checked`. */
+const bindOperator = (checked?: number): void => {
+  fs.mkdirSync(path.dirname(bindingFile.file(mycoHome)), { recursive: true });
+  bindingFile.write(mycoHome, { target: 'cloudflare', origin: SERVER, account: 'account', database: 'db', databaseName: 'db',
+    worker: 'fixture', fingerprint: 'proof', generation: 'one', machineId: 'machine', memberId: 'owner', automaticPickup: true, checked });
+};
 /** An installed runner service whose program is `script`. */
 const installRunner = (scoped: ReturnType<typeof deps>, script: string): void => {
   fs.mkdirSync(path.dirname(scoped.binaryPath), { recursive: true });
@@ -79,10 +85,12 @@ describe('explicit runner service opt-in', () => {
     expect(authorizations).toEqual([]);
   });
 
-  it('records lease contact during a run that spans the stalled threshold', async () => {
+  it('records lease contact during a run that spans the stalled threshold, and starts a server update it hears of there', async () => {
     await enroll();
     const before = { ...process.env };
     const release = path.join(root, 'release-run');
+    bindOperator(Date.now());
+    const kicks: string[] = [];
     let now = Date.now(), renewals = 0;
     const scoped = { ...deps('linux'), now: () => now, version: '0.0.0-dev+fixture.b1', ownDeploymentUrls: async () => [] };
     try {
@@ -97,11 +105,13 @@ describe('explicit runner service opt-in', () => {
         if (route === '/worker/lease') {
           now += 4_000;
           if (++renewals === 40) fs.writeFileSync(release, '');
-          return Response.json({ persisted: true, held: true, leaseMs: 90_000 });
+          return Response.json({ persisted: true, held: true, leaseMs: 90_000, ...(renewals < 20 ? {} : { serverUpdatePending: true }) });
         }
         return Response.json({ persisted: true, ended: true });
       }) as typeof fetch;
-      expect(await run(['run', '--once', '--harness', 'claude-code'], { ...scoped, fetch: fetch_ })).toBe(true);
+      expect(await run(['run', '--once', '--harness', 'claude-code'], { ...scoped, fetch: fetch_,
+        spawnOperator: (_command, args) => { kicks.push(args.at(-3)!); return { started: true, pid: process.pid }; } })).toBe(true);
+      expect(kicks).toEqual(['hint']);
       expect(renewals).toBeGreaterThanOrEqual(40);
       expect(now - readRunnerRecord(SERVER, mycoHome)!.lastContactAt!).toBeLessThan(10_000);
     } finally {
@@ -815,9 +825,7 @@ describe('explicit runner service opt-in', () => {
     installRunner(scoped, '#!/bin/sh\necho 2.0.0\n');
     writeInstallMarker(mycoHome, { channel: 'stable', source: 'curl', bin: scoped.binaryPath });
     withRunnerUpdateState(mycoHome, state => { state.nextCheckAt = 50_000; });
-    fs.mkdirSync(path.dirname(bindingFile.file(mycoHome)), { recursive: true });
-    bindingFile.write(mycoHome, { target: 'cloudflare', origin: SERVER, account: 'account', database: 'db', databaseName: 'db',
-      worker: 'fixture', fingerprint: 'proof', generation: 'one', machineId: 'machine', memberId: 'owner', automaticPickup: true });
+    bindOperator();
     const kicks: string[] = [];
     for (const at of [1000, 2000]) {
       await run(['run', '--server', SERVER], { ...scoped, version: '2.0.0', now: () => at, signal: AbortSignal.timeout(2000),

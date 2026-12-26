@@ -9,6 +9,7 @@ import {
   noModelForTier,
   profileUnsupported,
 } from '@goondocks/myco-shared/run-holds';
+import { STOPPED_FOR_UPDATE_WORDS } from '@goondocks/myco-shared/run-control';
 import { HARNESS_NAMES, PROFILE_HARNESSES, REASONING_TIERS } from '@goondocks/myco-shared/execution-profile';
 import { MECHANISM_WORDS } from '../helpers/reader-vocabulary';
 
@@ -30,6 +31,10 @@ describe('a queued run in the reader\'s words', () => {
     expect(queuedWords({ ...quiet, waitReason: 'concurrent_runs', taskQueued: 1 }, NOW)).toBe('Next in this task’s queue. Waiting for a free slot: this server is already running as many tasks at once as it allows.');
     expect(queuedWords({ ...quiet, waitReason: 'task_runs_per_hour', taskQueued: 3 }, NOW)).toBe('3 of this task waiting. Waiting until this task’s hourly limit allows another run.');
     expect(queuedWords({ waitReason: 'fleet', taskQueued: 2, waitingSince: NOW - 5 * 60_000 }, NOW)).toMatch(/^2 of this task waiting\. Waiting for a free machine: every machine that runs tasks is busy\. Waiting since (yesterday )?\d{2}:\d{2}\.$/);
+  });
+
+  it('says first that a server update stopped it', () => {
+    expect(queuedWords({ ...quiet, waitReason: 'worker', taskQueued: 1, stoppedNote: STOPPED_FOR_UPDATE_WORDS }, NOW)).toStartWith('Stopped for a server update. The work starts again by itself. Next in');
   });
 
   it('invents no count or age it wasn\'t given', () => {

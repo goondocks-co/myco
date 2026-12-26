@@ -1,10 +1,12 @@
 import { z } from 'zod';
+import { runningJobs, stoppedJobsWords } from '@goondocks/myco-shared/server-update';
 import {
   MAINTENANCE_STATE_SQL, PLACEMENT_OPERATION, UNPLACED_SQL, claimBlockersSql, claimLost, exportReservedBy, maintenanceClaimOf, releaseClaimSql, settleLapsedExportsSql, takeClaimSql,
+  takeClaimStoppingJobsSql,
 } from '@goondocks/myco-server/hosted';
 import {
   CloudflareAuthenticationError, cloudflareDatabaseHasTables, D1_STATEMENT_TIMEOUT_MS,
-  queryCloudflareDatabase, readCloudflareDatabase, runCloudflareCommand, wranglerJson,
+  queryCloudflareDatabase, queryCloudflareDatabaseBatch, readCloudflareDatabase, runCloudflareCommand, wranglerJson,
   type CloudflareOptions, type DeploymentRecord,
 } from './cloudflare.js';
 import { CommandFailed } from './runner.js';
@@ -13,7 +15,11 @@ import { cloudflareClaimExit, closedCloudflareUpdate, expectedTraffic, CLOUDFLAR
   MANUAL_CLAIM_RECOVERY, openCloudflareUpdate, type CloudflareUpdateReceipt } from './cloudflare-update-receipt.js';
 
 export const CLOUDFLARE_STATUS_COMMAND = 'myco server status --target cloudflare';
-export const CLAIM_WAIT_MS = 180_000;
+/** How long an automatic update lets the jobs that are running finish before it stops them. */
+const JOBS_FINISH_MS = 180_000;
+/** How long taking the claim may go on once nothing is left to wait for. */
+const CLAIM_TAKE_MS = 60_000;
+export const CLAIM_WAIT_MS = JOBS_FINISH_MS + CLAIM_TAKE_MS;
 const CLAIM_POLL_MS = 3_000;
 const CLAIM_CONFIRM_MIN_MS = 5_000;
 const EXPORT_HOLDER = { operator: 'an operator backup', producer: 'the Deployment’s backup producer', unknown: 'an unknown owner' };
@@ -35,7 +41,7 @@ const claimBlocker = z.object({
 export interface MaintenanceState {
   schema: number;
   deploymentId: string | null;
-  claim: { owner: string; operation: string; since: string } | null;
+  claim: { owner: string; operation: string; since: string; stopped?: number } | null;
 }
 
 export class CloudflareMaintenanceRefused extends Error {}
@@ -66,7 +72,7 @@ export async function readCloudflareMaintenance(options: MaintenanceDatabase, ti
   if (row.claim === null) return { ...state, claim: null };
   const claim = maintenanceClaimOf(row.claim);
   if (claim === null) throw new Error('D1 has an unreadable maintenance claim');
-  return { ...state, claim: { owner: claim.owner, operation: claim.operation, since: new Date(claim.claimed_at).toISOString() } };
+  return { ...state, claim: { owner: claim.owner, operation: claim.operation, since: new Date(claim.claimed_at).toISOString(), stopped: claim.stopped } };
 }
 
 /** Whether a database at this build's schema holds people an update has still to place in projects. */
@@ -153,13 +159,22 @@ export function requireCloudflareUpdateDatabase(state: MaintenanceState, record:
   }
 }
 
+/**
+ * Takes the update's claim from whatever runs. An update a person asked for stops the running jobs at once. An
+ * automatic one gives them `JOBS_FINISH_MS` to finish and then stops them. A schema from before jobs could be stopped is
+ * waited out by both.
+ */
 export async function takeCloudflareClaim(options: MaintenanceDatabase, receipt: CloudflareUpdateReceipt, wait: {
-  now?: () => number; sleep?: (ms: number) => Promise<void>; report?: (line: string) => void; notTaken?: () => void;
+  automatic?: boolean; now?: () => number; sleep?: (ms: number) => Promise<void>; report?: (line: string) => void; notTaken?: () => void;
 }): Promise<void> {
-  const insert = takeClaimSql({ owner: receipt.owner, fromSchema: receipt.start, deploymentId: receipt.deploymentId });
+  const request = { owner: receipt.owner, fromSchema: receipt.start, deploymentId: receipt.deploymentId };
+  const waiting = [takeClaimSql(request)];
+  const stopping = takeClaimStoppingJobsSql(request);
   const now = wait.now ?? Date.now;
   const sleep = wait.sleep ?? ((ms: number) => Bun.sleep(ms));
-  const deadline = now() + CLAIM_WAIT_MS;
+  const finishBy = now() + JOBS_FINISH_MS;
+  const deadline = stopping === null ? finishBy : finishBy + CLAIM_TAKE_MS;
+  const stopsNow = () => stopping !== null && (!wait.automatic || now() >= finishBy);
   const timeout = () => Math.max(1, Math.min(D1_STATEMENT_TIMEOUT_MS, deadline - now()));
   const settleLapsed = settleLapsedExportsSql(receipt.start);
   if (settleLapsed !== null) {
@@ -178,7 +193,9 @@ export async function takeCloudflareClaim(options: MaintenanceDatabase, receipt:
       let empty = false;
       verifiedEmpty = false;
       try {
-        empty = z.array(z.unknown()).parse(await queryCloudflareDatabase({ ...options, sql: insert, timeoutMs: timeout() })).length === 0;
+        const statements = stopsNow() ? stopping! : waiting;
+        const [taken] = await queryCloudflareDatabaseBatch({ ...options, sql: statements.join(';\n'), timeoutMs: timeout() }, statements.length);
+        empty = taken!.length === 0;
       } catch (cause) {
         failure = cloudflareGuardedError(cause, receipt.owner);
       }
@@ -191,7 +208,10 @@ export async function takeCloudflareClaim(options: MaintenanceDatabase, receipt:
         }
         throw new Error(`D1 changed to schema ${state.schema} or a different Deployment before taking the claim. Run ${CLOUDFLARE_STATUS_COMMAND}.`);
       }
-      if (state.claim?.owner === receipt.owner) return;
+      if (state.claim?.owner === receipt.owner) {
+        if (state.claim.stopped) wait.report?.(stoppedJobsWords(state.claim.stopped));
+        return;
+      }
       if (state.claim !== null) refuseCloudflareClaim(state, 'update');
       verifiedEmpty = empty;
       if (failure !== undefined) throw new Error(`The claim request failed and D1 currently shows no claim. ${failure.message}. Run ${CLOUDFLARE_UPDATE_COMMAND}.`);
@@ -212,10 +232,12 @@ export async function takeCloudflareClaim(options: MaintenanceDatabase, receipt:
         retriedClear = true;
         continue;
       }
-      if (lastCount > 0) wait.report?.(`Waiting for ${lastCount} live runner leases to finish before taking the update claim.`);
-      await sleep(Math.min(CLAIM_POLL_MS, Math.max(0, deadline - now())));
+      if (lastCount > 0 && !stopsNow()) wait.report?.(`Waiting for ${runningJobs(lastCount)} to finish before the update.${
+        stopping === null ? '' : ' Any job still running after three minutes is stopped, and starts again by itself after the update.'}`);
+      await sleep(Math.min(CLAIM_POLL_MS, Math.max(0, (stopsNow() ? deadline : finishBy) - now())));
     }
-    throw new Error(`The claim was not taken. D1 last reported ${lastCount} live runner leases. The uploaded candidate ${receipt.candidate} is inactive. Run ${CLOUDFLARE_UPDATE_COMMAND}.`);
+    throw new Error(`The update did not start. ${lastCount === 0 ? 'The server did not hold its writes for it'
+      : `The server’s release cannot stop jobs for an update, and ${runningJobs(lastCount)} did not finish within three minutes`}. The uploaded version ${receipt.candidate} is not in use. Run ${CLOUDFLARE_UPDATE_COMMAND}.`);
   } finally {
     if (verifiedEmpty) wait.notTaken?.();
   }

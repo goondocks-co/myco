@@ -4,7 +4,7 @@ export { budgetCompletionMessage, budgetMigration } from '../db/meta/budget-acti
 export { HOSTED_STAMP_SQL, HOSTED_TABLES_SQL } from '../db/meta/deployment.js';
 export {
   MAINTENANCE_STATE_SQL, claimBlockersSql, claimLost, claimedSql, exportReservedBy, maintenanceClaimOf, releaseClaimSql, settleLapsedExportsSql,
-  takeClaimSql,
+  takeClaimSql, takeClaimStoppingJobsSql,
 } from '../db/meta/maintenance-claim.js';
 export {
   MIGRATION_LEDGER_SQL, MIGRATION_LEDGER_TABLE, fillMigrationLedgerSql, isMigrationFile, migrationFileAfter, renderMigrationFiles,

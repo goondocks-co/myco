@@ -11,8 +11,10 @@ import {
 import { placedStartup } from '@myco/server/local-run.js';
 import { placeUnderOwnClaim } from '@myco-server-worker/db/identity/project-memberships.js';
 import { assertPeoplePlaced } from '@myco-server-worker/platform/bun/database.js';
-import { bootstrapDatabase } from '@myco-server-worker/platform/bun/server-main.js';
+import { bootstrapDatabase, migrateAndPlace } from '@myco-server-worker/platform/bun/server-main.js';
 import { sqliteRelationalStore } from '@myco-server-worker/platform/bun/sqlite.js';
+import { SERVER_SCHEMA_VERSION } from '@myco-server-worker/constants.js';
+import { schemaSqlite } from '../myco-server/helpers/schema-template.js';
 import { heldBefore } from '../myco-server/helpers/member-token.js';
 import { dying } from '../myco-server/helpers/store-faults.js';
 
@@ -199,6 +201,27 @@ it('refuses to create a database beside stored objects it would not know, and sa
     expect(fs.existsSync(paths.databasePath)).toBe(false);
     expect(fs.existsSync(paths.recordFile)).toBe(false);
   } finally { fs.rmSync(home, { recursive: true, force: true }); }
+});
+
+it('gives back the jobs that lapsed while a self-hosted update changed the schema, and leaves the rest to their machines', async () => {
+  for (const behind of [2, 0]) {
+    const { home, paths } = volumeHome();
+    try {
+      const older = schemaSqlite({ through: SERVER_SCHEMA_VERSION - behind, foreignKeys: false });
+      older.run("INSERT INTO projects(project_id,name,created_at) VALUES('proj_1','fixture',0)");
+      older.run("INSERT INTO agents(id,name,source,enabled,created_at) VALUES('fixture','fixture','built-in',1,0)");
+      // One is still held, one lapsed while the service was stopped, and one had lapsed long before.
+      for (const [id, ago] of [['held', -60_000], ['stopped', 60_000], ['lapsed', 3_600_000]] as const) {
+        older.run("INSERT INTO agent_runs(project_id,id,agent_id,task,status,queued_at,leased_by,lease_expires_at) VALUES('proj_1',?,'fixture','title-summary','running',1,'worker',?)", [id, Date.now() - ago]);
+      }
+      fs.writeFileSync(paths.databasePath, older.serialize());
+      older.close();
+      await migrateAndPlace(paths.databasePath);
+      const volume = new Database(paths.databasePath);
+      try { expect(volume.query('SELECT id,status FROM agent_runs ORDER BY id DESC').values()).toEqual([['stopped', behind ? 'queued' : 'running'], ['lapsed', 'running'], ['held', 'running']]); }
+      finally { volume.close(); }
+    } finally { fs.rmSync(home, { recursive: true, force: true }); }
+  }
 });
 
 it('starts on a volume at this schema only once its people are placed, and goes on with a placement that was stopped', async () => {

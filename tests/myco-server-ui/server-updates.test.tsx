@@ -10,7 +10,7 @@ import { SERVER_UPDATING } from '@goondocks/myco-shared/live-marks';
 import { SERVER_UPDATE_RESULTS, SERVER_UPDATE_STATES, SERVER_UPDATE_STEPS, serverUpdateContract, targetedStep, UPDATE_OVERDUE_MS, type ServerUpdateState, type UpdateConflict, type UpdateReason } from '@goondocks/myco-shared/server-update';
 import App from '../../packages/myco-server/ui/src/App';
 import { releaseAge, reportedReleases } from '../../packages/myco-server/ui/src/features/admin/machines';
-import { cancelWords, requestWords, updateRefusal } from '../../packages/myco-server/ui/src/features/admin/health/update-words';
+import { cancelWords, requestWords, runningJobsWords, updateRefusal } from '../../packages/myco-server/ui/src/features/admin/health/update-words';
 import { serverItemWords, serverUpdateItems } from '../../packages/myco-server/ui/src/features/today/server-items';
 import { useAccessActions, useInvitations } from '../../packages/myco-server/ui/src/hooks/use-access';
 import { receiveServerUpdate } from '../../packages/myco-server/ui/src/hooks/use-server-update';
@@ -93,6 +93,12 @@ describe('an update in words', () => {
     expect(cancelWords('2.0.0-alpha.45', { ...newest, manualUpdate: 'By hand.' })).toEndWith('By hand.');
   });
 
+  it('says what an update does with the jobs that are running, by where the server runs', () => {
+    expect([0, 1].map((runningJobs) => runningJobsWords({ target: 'cloudflare', runningJobs }))).toEqual([null, '1 job is running. An update that has to stop it does so at once, and it starts again by itself afterwards.']);
+    expect(runningJobsWords({ target: 'local', runningJobs: 2 })).toBe('2 jobs are running. They carry on once the server is back.');
+    expect(runningJobsWords(receive(serverUpdate(NOW)))).toBeNull();
+  });
+
   it('needs an administrator when the last request failed or waits for recovery', () => {
     const needs = (over: Record<string, unknown>, release = '2.0.0-alpha.44') => serverUpdateItems(receive(serverUpdate(NOW, { release, lastRequest: { ...updateRequest(NOW), ...over } as never })), NOW).length;
     expect([needs({ state: 'accepted', result: 'recovery_needed' }), needs({ state: 'settled', result: 'failed' })]).toEqual([1, 1]);
@@ -157,7 +163,7 @@ const part = () => screen.findByRole('group', { name: 'Server updates' });
 
 describe('Server updates on Health', () => {
   it('asks for the newer release, then takes the waiting request back after saying what cancelling means', async () => {
-    let state = serverUpdate(NOW, { newestRelease: '2.0.0-alpha.45', automatic: true });
+    let state = serverUpdate(NOW, { newestRelease: '2.0.0-alpha.45', automatic: true, runningJobs: 3 });
     const posts: unknown[] = [];
     health(() => state, (path, body) => {
       posts.push([path, body]);
@@ -166,6 +172,7 @@ describe('Server updates on Health', () => {
     });
     const updates = await part();
     expect(updates.textContent).toContain('2.0.0-alpha.45 is available.');
+    expect(updates.textContent).toContain('3 jobs are running. An update that has to stop them does so at once, and they start again by themselves afterwards.');
     fireEvent.click(within(updates).getByRole('button', { name: 'Update now' }));
     await within(updates).findByText(/^Waiting for the machine that keeps this server up to date, last seen 3 h ago\./);
     expect(within(updates).queryByRole('button', { name: 'Update now' })).toBeNull();

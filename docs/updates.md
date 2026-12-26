@@ -79,6 +79,19 @@ myco server status --target cloudflare
 
 Take a verified full backup before a local storage-format change. Cloudflare saves a D1 Time Travel bookmark before advancing an existing database's schema; a Worker rollback alone leaves that database unchanged. Follow [Update and recover an update](recovery.md#update-and-recover-an-update) for bookmarks, rollback and full recovery. After updating, check dashboard sign-in, new capture and runner contact.
 
+### What an update does with running jobs
+
+An update never waits for the work queue to empty. When it changes how the server's data is stored, it stops the jobs that are running and pauses writes in one step:
+
+- **Someone asked for it**, with **Update now** or `myco server update --target cloudflare`: running jobs stop at once.
+- **It started by itself**: running jobs get three minutes to finish. Any still running are then stopped.
+
+Stopped jobs start again by themselves after the update, even when the update fails. They don't count as interrupted, and **Myco's work** says a server update stopped them. A job you cancelled doesn't come back. Other updates stop no jobs. **Health › Server updates** shows how many jobs are running before you choose **Update now**.
+
+A server on a release before 2.0.0-alpha.30 can't put its jobs back in the queue, so updating from one still waits up to four minutes for them to finish.
+
+On a self-hosted server, an update restarts the service, and running jobs carry on once it answers again. If the stored data changes and the restart takes so long that a machine loses its job, that job goes back in the queue the same way.
+
 After an update that adds a tool, start a new Codex session. A connected Codex session keeps the tool list it read when it started, and a call for a tool that list does not name is refused by Codex before Myco sees it. Connections made before this release still need one reconnect.
 
 ### The update that places people in projects

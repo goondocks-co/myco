@@ -24,6 +24,7 @@ export type CloudflarePlacement = (update: { database: MaintenanceDatabase; reco
 interface ClaimedUpdateOptions extends MaintenanceDatabase {
   fetchImpl?: typeof fetch;
   claimRetry?: WorkerRetry;
+  automatic?: boolean;
   workerRetry?: WorkerRetry;
   overloadRetry?: OverloadRetry;
   report?: (line: string) => void;
@@ -125,7 +126,7 @@ export async function continueClaimedCloudflareUpdate(options: ClaimedUpdateOpti
         checkpoint({ stage: 'claim-sent', preClaimProbe: true });
       }
       if (receipt.stage !== 'claim-sent') checkpoint({ stage: 'claim-sent' });
-      await takeCloudflareClaim(bound, receipt, { ...options.claimRetry, report: options.report,
+      await takeCloudflareClaim(bound, receipt, { ...options.claimRetry, automatic: options.automatic, report: options.report,
         notTaken: () => { checkpoint({ stage: 'uploaded', preClaimProbe: undefined }); },
       });
     }
