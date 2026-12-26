@@ -98,6 +98,8 @@ export function codexRunner(plan: { version?: string; answer?: string; refused?:
     at, env, lines, claims, setPlan, asRunner, serve, now: () => now,
     starts: (): Start[] => existsSync(at('starts.jsonl')) ? readFileSync(at('starts.jsonl'), 'utf8').split('\n').slice(0, -1).map((line) => JSON.parse(line) as Start) : [],
     ends: (): Body[] => sent.filter(({ path }) => path === '/worker/end').map(({ body }) => body),
+    /** How often this runner gave its job back. */
+    handedBack: (): number => sent.filter(({ path }) => path === '/worker/hand-back').length,
     steps: (): Body[] => sent.filter(({ path }) => path === '/worker/steps').flatMap(({ body }) => body.steps as Body[]),
     reports: (testId: string): Body[] => sent.filter(({ path }) => path === `/worker/agent-tests/${testId}`).map(({ body }) => body),
     /** Put a sign-in of the runner's own in place, as an earlier sign-in would have. */

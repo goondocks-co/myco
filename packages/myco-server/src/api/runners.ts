@@ -66,7 +66,15 @@ const found = <Result>(present: (result: Result) => unknown) => (result: Result 
 const approved = (result: { runnerId: string } | { refused: 'invalid_user_code' | 'approval_refused' | 'runner_name_taken' }) =>
   'refused' in result ? deviceError(result.refused, result.refused === 'invalid_user_code' ? 404 : 409) : deviceAnswer({ approved: true, ...result });
 
-export const handleRunnerDeviceApprove = runnerAdministration('approve', namedDevice, approved);
+/** The decision on a runner's code. `decline_name` asks its terminal for another name; what can't be read as yes or no decides nothing. */
+const runnerDecision = (body: DecodedBody) => {
+  if (body.form !== 'object') return namedDevice(body);
+  const { decline_name: declinesName = false, ...fields } = body.fields, named = namedDevice({ ...body, fields });
+  if (named instanceof Response) return named;
+  return typeof declinesName === 'boolean' ? { ...named, declinesName } : deviceError('invalid_request');
+};
+
+export const handleRunnerDeviceApprove = runnerAdministration('approve', runnerDecision, approved);
 export const handleRecredentialRunner = runnerAdministration('recredential', namedDevice, approved);
 export const handlePauseRunner = runnerAdministration('pause', nothing, found(outcome => outcome));
 export const handleResumeRunner = runnerAdministration('resume', nothing, found(outcome => outcome));

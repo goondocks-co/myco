@@ -29,7 +29,7 @@ import { basename, dirname, join } from 'node:path';
 import { MAX_WORKER_RUN_SECONDS } from '@goondocks/myco-shared/harness-health';
 import { atomicWriteFileSync } from '../utils/atomic-write.js';
 import { LifecycleLock } from '../utils/lifecycle-lock.js';
-import { bootIdentity, processBirth } from '../utils/process-birth.js';
+import { bootIdentity, ofThisBoot, processBirth } from '../utils/process-birth.js';
 import { sleep } from '../utils/sleep.js';
 import { endGroup, groupAlive, standing, stillOurs, witnessingStarts, type StartedAgent, type StartWitness } from './process-group.js';
 
@@ -93,8 +93,7 @@ class TurnRecord implements StartWitness {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
     }
     if (!isTurnState(found)) this.setAside('the record of the agents started on it is damaged');
-    // No process outlives the boot it was started in. Where a boot has no name, an uptime that went back tells of another.
-    else if (found.boot === this.state.boot && (found.boot !== '' || found.at <= os.uptime())) this.state = found;
+    else if (ofThisBoot(found)) this.state = found;
   }
 
   starting(): ReturnType<StartWitness['starting']> {

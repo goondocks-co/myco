@@ -5,7 +5,7 @@ import { runStaleSweep } from '@myco-server-worker/core/jobs-run.js';
 import { commitRunUpdate } from '@myco-server-worker/core/release.js';
 import { storedCardFields } from '@goondocks/myco-shared/turn-card';
 import { commit } from '@myco-server-worker/db/index.js';
-import { releaseRunsLapsedInUpdate } from '@myco-server-worker/db/runs/update-stop.js';
+import { releaseRunsLapsedInUpdate, releaseRunsOfRunner } from '@myco-server-worker/db/runs/update-stop.js';
 import { expect, it } from 'bun:test';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
 import { issueMemberToken } from './helpers/member-token.js';
@@ -282,7 +282,7 @@ it('finishes and retires an assigned pending turn that its material cannot serve
   });
 });
 
-for (const kind of ['cards', 'learning'] as const) it(`bounds consecutive ${kind} interruptions, not counting a stop for a server update, and records each attempt on Runs`, async () => {
+for (const kind of ['cards', 'learning'] as const) it(`bounds consecutive ${kind} interruptions, not counting a stop for an update of the server or of its machine, and records each attempt on Runs`, async () => {
   await withDocumentStores(async db => {
     const prepared = kind === 'cards' ? await cardRun(db, plainTurns(1)) : await learningRun(db, plainTurns(1), 'high');
     const { env, principal } = prepared;
@@ -310,11 +310,12 @@ for (const kind of ['cards', 'learning'] as const) it(`bounds consecutive ${kind
       await commit(db, ...releaseRunsLapsedInUpdate(now));
     };
     const ids: string[] = [];
-    let updated = '';
+    const updated: string[] = [];
     for (let attempt = 1; attempt <= 3; attempt++) {
-      if (attempt === 2) {
-        updated = claim.id;
-        await interrupt(claim.id, at);
+      if (attempt > 1) {
+        updated.push(claim.id);
+        if (attempt === 2) await interrupt(claim.id, at);
+        else expect(await releaseRunsOfRunner(db, principal.runnerId, at)).toBe(1);
         expect(await endLeasedRun(env, { principal, now: at }, { projectId: 'project', runId: claim.id, attemptId: claim.attemptId, status: 'completed' })).toMatchObject({ ended: false });
         const again = await poll(at);
         if (!again.claimed) throw new Error('work stopped for an update not claimed at once');
@@ -336,7 +337,7 @@ for (const kind of ['cards', 'learning'] as const) it(`bounds consecutive ${kind
     expect((await readAttention(env, at)).items.filter(item => item.kind === 'outcome_failed')).toMatchObject([{ runId: claim.id }]);
 
     const finished = await readFinishedRuns(db, { kind: 'named', projectIds: ['project'] }, { since: NOW, until: at, filters: { outcome: 'interrupted' }, limit: 20 });
-    expect(finished.rows.map(row => row.runId).sort()).toEqual([...(priorInterruption === null ? [] : [priorInterruption]), updated, ...ids.slice(0, 2)].sort());
+    expect(finished.rows.map(row => row.runId).sort()).toEqual([...(priorInterruption === null ? [] : [priorInterruption]), ...updated, ...ids.slice(0, 2)].sort());
     expect(finished.rows.every(row => row.interruptionMachine === 'Build Mac')).toBe(true);
     const stopped = await readFinishedRuns(db, { kind: 'named', projectIds: ['project'] }, { since: NOW, until: at, filters: { outcome: 'failed', cause: 'run_interrupted_repeated' }, limit: 20 });
     expect(stopped.rows.map(row => row.runId)).toEqual([ids.at(-1)!]);

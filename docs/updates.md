@@ -49,7 +49,7 @@ Re-running the installer without `--channel` installs from the channel recorded 
 
 ## Update runners
 
-Installed runners check for releases and update themselves within their recorded channel, **as soon as the running job has finished** and before they take another. In **Runners**, an owner or administrator can open a connected runner's machine and choose **Update … now** when it reports an available update, or **Check … for an update now** to have it look for one. That stops a running job at once; it starts again by itself after the update. The page shows its version, channel and last update result.
+Installed runners check for releases and update themselves within their recorded channel, **as soon as the running job has finished** and before they take another. In **Runners**, an owner or administrator can open a connected runner's machine and choose **Update … now** when it reports an available update, or **Check … for an update now** to have it look for one. If there is a release the runner can take, a running job is stopped at once and starts again by itself after the update. If there is none, the job goes on and the page says why once it has ended. The page shows its version, channel and last update result.
 
 A runner takes work only from a server at least as new as itself. So by itself it updates no further than the release its server runs, and follows soon after the server is updated. A machine that runs for several servers follows the oldest one, until its runner has not reached that server for a week. A server that names no release, such as a source build, holds nothing back; a runner that finds it can take no work from such a server goes back to its previous release after five minutes.
 

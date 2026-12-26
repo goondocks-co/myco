@@ -1,11 +1,12 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import { createHash, randomUUID } from 'node:crypto';
 import { basename, dirname, join, resolve } from 'node:path';
 import { RETIRED_RUN_CREDENTIAL_FILES } from '@myco/paths/retired-run-credentials.js';
 import { getMachineId } from '@myco/machine-id.js';
 import { HARNESS_FACTS } from './harnesses.generated.js';
 import { runHomeName } from './drivers/run-home.js';
-import { processBirth } from '../utils/process-birth.js';
+import { bootIdentity, ofThisBoot, processBirth } from '../utils/process-birth.js';
 
 export const RUN_DIRECTORY_MANIFEST = '.myco-run.json';
 const MANIFEST_VERSION = 2;
@@ -42,6 +43,8 @@ type RunDirectoryManifest = RecordedIdentity & {
   allocatedAt?: number;
   /** The birth of the process that led each of `processGroups`, by its place there; null where it could not be told. */
   births?: (string | null)[];
+  /** The boot of the machine these numbers and births belong to, and its uptime in seconds at the allocation. */
+  started?: { boot: string; at: number };
 };
 
 /** An id a run directory can be named after. */
@@ -217,7 +220,7 @@ export function allocateRunDirectory(root: string, identity: RunDirectoryIdentit
     writeManifest(path, {
       ...recorded, version: MANIFEST_VERSION, directory: basename(path),
       machineId: getMachineId(), platform: process.platform, pid: process.pid, nonce: PROCESS_NONCE, pendingStarts: [], processGroups: [],
-      allocatedAt: Date.now(), births: [],
+      allocatedAt: Date.now(), births: [], started: { boot: bootIdentity(), at: os.uptime() },
     });
   } catch (error) {
     fs.rmSync(path, { recursive: true, force: true });
@@ -310,12 +313,12 @@ export function beginRunProcess(path: string): { started: (pid: number) => void;
   return { started: (pid) => finish(pid), cancelled: () => finish() };
 }
 
-/** What this machine's allocations under `root` record. */
+/** What this machine's allocations under `root` record. One made before the machine last started names processes that are all gone, and is left out. */
 function recordedRuns(root: string): RunDirectoryManifest[] {
   if (!directoryAt(root)) return [];
   return fs.readdirSync(root).flatMap((entry) => {
     const manifest = directoryAt(join(root, entry)) ? manifestAt(join(root, entry)) : null;
-    return manifest !== null && manifest.machineId === getMachineId() ? [manifest] : [];
+    return manifest !== null && manifest.machineId === getMachineId() && (manifest.started === undefined || ofThisBoot(manifest.started)) ? [manifest] : [];
   });
 }
 
@@ -325,9 +328,9 @@ export function runningJob(root: string, pid: number): { task: string | null; si
   return jobs.sort((left, right) => (left.since ?? 0) - (right.since ?? 0))[0];
 }
 
-/** Every agent a runner recorded under `root`, the birth it had, and the runner process that recorded it. */
+/** Every agent a runner recorded under `root`, the birth it had, and the runner process that recorded it. A birth counts only within a boot that is known. */
 export const recordedAgents = (root: string): { pid: number; born: string | null; runner: number }[] => recordedRuns(root).flatMap((run) =>
-  run.processGroups.map((pid, at) => ({ pid, born: run.births?.[at] ?? null, runner: run.pid })));
+  run.processGroups.map((pid, at) => ({ pid, born: (run.started && run.births?.[at]) ?? null, runner: run.pid })));
 
 /** Reclaim only valid local allocations whose worker and all recorded harness groups are proven absent. */
 export function recoverAbandonedRunDirectories(root: string, onRefusal: (path: string, error: unknown) => void = (path, error) => {

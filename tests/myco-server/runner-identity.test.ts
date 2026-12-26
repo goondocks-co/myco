@@ -196,12 +196,12 @@ describe('runner registration through the device flow', () => {
     } finally { r.e.sqlite.close(); }
   });
 
-  it('gives a name to one of two registrations asked for at once, and tells the other only once an administrator approved it', async () => {
+  it('gives a name to one of two registrations asked for at once, tells the other only once an administrator approved it, and registers none whose name was declined', async () => {
     const r = rig();
     try {
-      const decide = (request: Json, decision = 'approve-runner') => r.asSession(`/api/device/${decision}`, { user_code: request.user_code });
+      const decide = (request: Json, decision = 'approve-runner', more = {}) => r.asSession(`/api/device/${decision}`, { user_code: request.user_code, ...more });
       const preview = (request: Json) => r.json(r.asSession('/api/device/preview', { user_code: request.user_code }));
-      const asked = [await r.start(), await r.start()], third = await r.start(), denied = await r.start();
+      const asked = [await r.start(), await r.start()], third = await r.start(), denied = await r.start(), declined = await r.start();
       expect(await preview(third)).not.toHaveProperty('nameTaken');
       const answers = await Promise.all(asked.map(async (request) => { const answer = await decide(request); return { request, status: answer.status, body: await r.json(answer) }; }));
       const won = answers.find(({ status }) => status === 200)!, lost = answers.find(({ status }) => status !== 200)!;
@@ -215,6 +215,10 @@ describe('runner registration through the device flow', () => {
       expect(r.row('SELECT COUNT(*) AS n FROM runner_credentials')).toEqual({ n: 1 });
       // A removed runner's name is free, and its own request is answered as before.
       await r.asSession(`/api/runners/${won.body.runnerId}/remove`, {});
+      expect((await decide(declined, undefined, { decline_name: 'yes' })).status).toBe(400);
+      const answer = await decide(declined, undefined, { decline_name: true });
+      expect([answer.status, await r.json(answer), await r.poll(declined.device_code)]).toEqual([409, { error: 'runner_name_taken' }, { error: 'access_denied', reason: 'runner_name_taken' }]);
+      expect(r.row("SELECT COUNT(*) AS n FROM runners WHERE state <> 'removed'")).toEqual({ n: 0 });
       expect((await decide(third)).status).toBe(200);
       expect(await r.json(r.post('/auth/runner/poll', { device_code: won.request.device_code }))).not.toHaveProperty('reason');
     } finally { r.e.sqlite.close(); }

@@ -21,11 +21,9 @@ const newRegistration = assertion<[request: string, now: number, approver: strin
 const replacementRegistration = assertion<[request: string, now: number, approver: string, runner: string, revision: number]>({ name: 'runners.registerReplacement', refusal: registrationRefused,
   when: `${PENDING_REQUEST} AND ${liveRunnerAdmin('?3')} AND EXISTS (SELECT 1 FROM runners r JOIN device_requests d ON d.id = ?1 AND d.runner_name = r.name
     WHERE r.id = ?4 AND r.revision = ?5 AND r.state <> 'removed' AND d.replacing_runner_id = r.id)` });
-/** Another runner holds the name a request asks for, by the rule a rename is held to. */
-const requestedNameHeld = (request: string): string => `EXISTS (SELECT 1 FROM runners WHERE ${holdsRunnerNameSql(`(SELECT runner_name FROM device_requests WHERE id = ${request})`)})`;
-const requestedNameFree = assertion<[request: string]>({ name: 'runners.requestedNameFree', refusal: runnerNameTaken, when: `NOT ${requestedNameHeld('?1')}` });
-const requestedNameTaken = assertion<[request: string, now: number, approver: string]>({ name: 'runners.requestedNameTaken', refusal: registrationRefused,
-  when: `${PENDING_REQUEST} AND ${liveRunnerAdmin('?3')} AND EXISTS (SELECT 1 FROM device_requests WHERE id = ?1 AND replacing_runner_id IS NULL) AND ${requestedNameHeld('?1')}` });
+/** No other runner holds the name a request asks for, by the rule a rename is held to. */
+const requestedNameFree = assertion<[request: string]>({ name: 'runners.requestedNameFree', refusal: runnerNameTaken,
+  when: `NOT EXISTS (SELECT 1 FROM runners WHERE ${holdsRunnerNameSql('(SELECT runner_name FROM device_requests WHERE id = ?1)')})` });
 
 const insertRunner = write<[runner: string, now: number, approver: string, request: string]>({ name: 'runners.insert', sql:
   `INSERT INTO runners (id, name, state, credential_epoch, revision, labels, created_at, created_by_member, registration_id, machine_id)
@@ -89,12 +87,13 @@ export async function commitRegistration(db: RelationalStore, r: Registration): 
 }
 
 /**
- * Close a request that was approved while another runner holds its name. The approval is recorded and registers nothing,
- * which is how its terminal learns why. Answers false where the request, the approver or the holder of the name changed.
+ * Close a new runner's request whose name an administrator found taken, or declined because it was. The decision is
+ * recorded and registers nothing, whoever holds the name by now, which is how its terminal learns why. Answers false
+ * where the request or the approver no longer admits a decision.
  */
 export async function closeNameTaken(db: RelationalStore, { request, approver, source, now }: Pick<Registration, 'request' | 'approver' | 'source' | 'now'>): Promise<boolean> {
   try {
-    await commit(db, requestedNameTaken.bind(request, now, approver), approveRequest.bind(approver, now, request), auditDecision.bind(source, request));
+    await commit(db, newRegistration.bind(request, now, approver), approveRequest.bind(approver, now, request), auditDecision.bind(source, request));
     return true;
   } catch (error) {
     if (refused(error, registrationRefused) || uniqueRefused(error)) return false;

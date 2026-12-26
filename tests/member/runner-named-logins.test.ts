@@ -6,12 +6,13 @@ import { dirname, join, resolve } from 'node:path';
 import { AGENT_TEST_CAPABILITY, NAMED_LOGIN_CAPABILITY, RUNNER_SIGN_IN_CAPABILITY } from '@goondocks/myco-shared/agents-list';
 import { MAX_WORKER_RUN_SECONDS } from '@goondocks/myco-shared/harness-health';
 import { diagnosticLogPath } from '@myco/runner/diagnostic-log.js';
-import { groupAlive, spawnOwnedGroup } from '@myco/runner/process-group.js';
+import { endLeftAgents, groupAlive, spawnOwnedGroup } from '@myco/runner/process-group.js';
 import * as births from '@myco/utils/process-birth.js';
 import { codexDriver } from '@myco/runner/drivers/codex.js';
 import { driverFor } from '@myco/runner/drivers/registry.js';
 import { launchEnvironment } from '@myco/runner/drivers/stream.js';
 import { listHarnessModels } from '@myco/runner/models.js';
+import { allocateRunDirectory, beginRunProcess, RUN_DIRECTORY_MANIFEST } from '@myco/runner/run-directory.js';
 import { runnerLogins } from '@myco/runner/runner-logins.js';
 import { signInTurns } from '@myco/runner/sign-in-turns.js';
 import { sleep } from '@myco/utils/sleep.js';
@@ -192,6 +193,28 @@ await listHarnessModels('codex', ${JSON.stringify(runner.at('runner', 'runs'))},
     const { record, turn } = await recorded([]), boot = spyOn(births, 'bootIdentity').mockReturnValue(now);
     writeFileSync(record, JSON.stringify({ boot: before, at: os.uptime() + uptime, starting: false, agents: [{ pid, born: processBirth(pid) }] }));
     try { expect(await turn()).toBeFunction(); } finally { boot.mockRestore(); }
+    expect(groupAlive(pid)).toBe(true);
+  }), 30_000);
+
+  it('gives a job back that waits for its turn when its machine is to update, and starts nothing', async () => {
+    const { runner, turn } = await recorded([]), starts = runner.starts().length;
+    let waiting = false;
+    const done = await turn();
+    await done!(() => runner.serve([{ ...job(MACHINE), heartbeatMs: 20 }], { log: (line) => { waiting ||= line.includes('waits for its turn'); }, onLeaseRenewed: async () => waiting ? 'stop' : undefined }));
+    expect({ handedBack: runner.handedBack(), started: runner.starts().length - starts, ended: runner.ends().length }).toEqual({ handedBack: 1, started: 0, ended: 1 });
+  }, 30_000);
+
+  for (const [what, fields, named] of [
+    ['has the number of an agent it started', { births: ['before'] }, false],
+    ['matches what it recorded before the machine started again', { started: { boot: 'before', at: 0 } }, false],
+    ['matches a record that names no boot', { started: undefined }, true],
+    ['has the number of an agent whose birth was not read', { births: [null] }, true],
+  ] as const) it(`signals nothing, once a runner is stopped, that only ${what}${named ? ', and names it' : ''}`, () => beside(STAYS, async (pid) => {
+    const root = codexRunner().at('runner', 'runs'), gone = 2 ** 22 + 1;
+    const run = allocateRunDirectory(root, { purpose: 'attempt', runId: 'run_1', projectId: 'proj_1', serverUrl: 'https://fixture.invalid' }), record = join(run, RUN_DIRECTORY_MANIFEST);
+    beginRunProcess(run)!.started(pid);
+    writeFileSync(record, JSON.stringify({ ...JSON.parse(readFileSync(record, 'utf8')) as object, pid: gone, ...fields }));
+    expect(await hurried(() => endLeftAgents(root, gone))).toEqual(named ? [pid] : []);
     expect(groupAlive(pid)).toBe(true);
   }), 30_000);
 

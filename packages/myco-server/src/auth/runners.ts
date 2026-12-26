@@ -144,8 +144,13 @@ export async function registerRunner(db: RelationalStore, approverId: string, re
     ...asked, runner: runnerId, credential: credentialId, epoch, expiresAt: now + RUNNER_TOKEN_TTL_MS,
     replacing: replacing === null ? null : { revision: replacing.revision, invalidations: [...runnerContactInvalidations(runnerId), runnerCatalogInvalidation(runnerId), ...runnerUpdateInvalidations(runnerId)] },
   });
-  if (outcome === 'taken') return await closeNameTaken(db, asked) ? { refused: 'runner_name_taken' } : null;
+  if (outcome === 'taken') return declineRunnerName(db, asked);
   return outcome === 'registered' ? { runnerId } : null;
+}
+
+/** An administrator's answer that a new runner needs another name: the request is closed and nothing is registered, whoever holds the name by now. */
+export async function declineRunnerName(db: RelationalStore, asked: Parameters<typeof closeNameTaken>[1]): Promise<{ refused: 'runner_name_taken' } | null> {
+  return await closeNameTaken(db, asked) ? { refused: 'runner_name_taken' } : null;
 }
 
 /** Whether a runner may take new work now: enabled, neither paused nor removed. */

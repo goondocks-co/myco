@@ -11,7 +11,7 @@ import { holdWorkerInstance, workerHolder, workerLockDir } from '../runner/insta
 import { isLiveRunner, readRunnerRecord, runnerRunRoot } from '../runner/runner-registry.js';
 import { workerServiceSpec, installedRunnerTarget, workerServiceStatus } from '../runner/service.js';
 import { runnerProgramVersion } from '../runner/program.js';
-import { createRunnerUpdateController, readRunnerUpdateState, runnerUpdateStatePath, type RunnerLocalArtifactInput, type RunnerUpdateController, type RunnerUpdateDeps, type RunnerUpdateSelection } from '../runner/update.js';
+import { createRunnerUpdateController, readRunnerUpdateState, runnerUpdateStatePath, type RunnerLocalArtifactInput, type RunnerUpdateAvailability, type RunnerUpdateController, type RunnerUpdateDeps, type RunnerUpdateSelection, type RunnerUpdateTransaction } from '../runner/update.js';
 import { runRunnerUpdateHelper, type RunnerUpdateHelperDeps } from '../runner/update-helper.js';
 import { startService, stopService } from '../server/service.js';
 import { presenceOf } from '../utils/process-presence.js';
@@ -49,7 +49,8 @@ export function runnerUpdater(serverUrl: string, deps: RunnerUpdateCliDeps, log:
   const target = foreground ? caller : installed;
   if (foreground) log('foreground runner uses another program; service updates require the installed runner');
   let currentVersion = deps.version ?? getPluginVersion();
-  if (!running && (deps.sourceArtifact !== undefined || (deps.version === undefined && path.resolve(target.binaryPath) !== path.resolve(process.execPath)))) {
+  // The installed program itself is asked, also where this process was started from it: another runner's update may have replaced it since.
+  if (!running && (deps.sourceArtifact !== undefined || deps.version === undefined)) {
     if (!fs.existsSync(target.binaryPath)) { currentVersion = 'unknown'; log('installed runner program is unavailable'); }
     else try { currentVersion = (deps.programVersion ?? runnerProgramVersion)(target.binaryPath); }
     catch (error) { currentVersion = 'unknown'; log(error instanceof Error ? error.message : String(error)); }
@@ -70,7 +71,7 @@ export function activeRunnerSupports(home: string, serverUrl: string, lockDir: s
     && capability.pid === holder.pid && capability.lockStartedAt === holder.startedAt;
 }
 
-/** Whether the only newer release is one this machine's server cannot serve yet, which is said before anything is stopped or queued. */
+/** Whether the only newer release is one this machine's server cannot serve yet, which is said before anything is queued. */
 async function saidHeld(update: RunnerUpdateController, deps: RunnerUpdateCliDeps, selection: RunnerUpdateSelection): Promise<boolean> {
   if (deps.sourceArtifact) return false;
   let held: string | undefined;
@@ -103,6 +104,28 @@ async function handBack(serverUrl: string, home: string, deps: RunnerUpdateCliDe
   (deps.stdout ?? console.log)('The server did not take the job back at once. It starts the job again by itself in a few minutes.');
 }
 
+/** The runner service as stopped for an immediate update. */
+interface StoppedRunner {
+  /** Whether it was at work on a job. */
+  hadJob: boolean;
+  runner: number | null;
+  /** Whether it has been started again since. */
+  serving: boolean;
+  /** The release it still ran, where the newest one is on disk already and starting it again is the whole update. */
+  replaced?: string;
+}
+
+/** Say why an immediate update installs nothing, with the runner left at work. Answers whether that is what was asked for: the newest release is installed, or being checked. */
+function saidNothingToInstall(serverUrl: string, home: string, update: RunnerUpdateController, deps: RunnerUpdateCliDeps, selection: RunnerUpdateSelection, found: Extract<RunnerUpdateAvailability, { version: null }>): boolean {
+  const out = deps.stdout ?? console.log;
+  const { currentVersion } = update.statusPayload();
+  const trial = found.why === 'busy' ? readRunnerUpdateState(home).transaction : undefined;
+  if (trial?.toVersion === currentVersion) { sayInstalled(serverUrl, home, update, selection, out, trial); return true; }
+  if (found.why === 'current' && !leavesSource(home, deps)) { sayInstalled(serverUrl, home, update, selection, out); return true; }
+  out(`${found.why === 'held' ? '' : 'Nothing to install: '}${found.words}${found.words.endsWith('.') ? '' : '.'} The runner was not stopped.`);
+  return found.why === 'current' || trial !== undefined;
+}
+
 /** Check immediately, or queue the same idle operation the running supervisor executes. */
 export async function updateRunner(serverUrl: string, checkOnly: boolean, deps: RunnerUpdateCliDeps, selection: RunnerUpdateSelection = {}, immediate = false): Promise<boolean> {
   if (!immediate) return updateRunnerIdle(serverUrl, checkOnly, deps, selection);
@@ -111,18 +134,34 @@ export async function updateRunner(serverUrl: string, checkOnly: boolean, deps: 
   if (!isLiveRunner(readRunnerRecord(serverUrl, home))) throw new Error(`this machine is not registered with ${serverUrl}`);
   const out = deps.stdout ?? console.log;
   const update = runnerUpdater(serverUrl, deps, out);
-  if (await saidHeld(update, deps, selection)) return false;
-  if (await saidInstalled(serverUrl, home, update, deps, selection, 'Checking whether a newer release exists.')) return true;
   const target = installedRunnerTarget(executorServiceTarget(serverUrl, { ...deps, mycoHome: home }, 'runner'));
   const spec = workerServiceSpec(target, []);
   const options = { platform: target.platform, runner: deps.runner };
   if (!workerServiceStatus(target, options).installed) throw new Error('runner service is not installed; run myco runner install first');
+  const lockDir = deps.lockDir ?? workerLockDir(deps.home);
+  const holder = workerHolder(lockDir, serverUrl);
+  out('Checking whether a newer release exists.');
+  const found = await update.available(selection, deps.sourceArtifact);
+  const { currentVersion } = update.statusPayload();
+  // A runner reports the program it runs before it records what it can do. Another runner's update may have replaced that program on disk.
+  const reported = readRunnerUpdateState(home).reports?.[serverUrl]?.currentVersion;
+  const replaced = found.version === null && found.why === 'current' && reported !== undefined && reported !== currentVersion
+    && activeRunnerSupports(home, serverUrl, lockDir, holder?.pid, 'localArtifacts') ? reported : undefined;
+  if (found.version === null && replaced === undefined) return saidNothingToInstall(serverUrl, home, update, deps, selection, found);
   if ((target.platform ?? process.platform) === 'win32') {
     const ready = readyExecutable(target.binaryPath, 'win32');
     if (!ready.runs) throw new Error('Immediate update refused before stopping the runner. ' + ready.detail +
       ' Run myco runner update --server ' + serverUrl + ' from the installed runner release.');
   }
-  const restart = (): void => {
+  const stopped: StoppedRunner = { hadJob: false, runner: holder?.pid ?? null, serving: false, ...(replaced === undefined ? {} : { replaced }) };
+  /** Leave the service running, by whoever is to start it. */
+  const resume = (): void => {
+    const pending = readRunnerUpdateState(home);
+    if ((target.platform ?? process.platform) === 'win32' && pending.guardian && pending.transaction?.ownerPid === process.pid) {
+      out('The update helper starts the runner service after this command exits.');
+      return;
+    }
+    if (stopped.serving) return;
     out('Starting runner service.');
     const started = startService(spec, options);
     if (started.unread) out(`Whether the runner service is running could not be read. Check with myco runner status --server ${serverUrl}`);
@@ -131,30 +170,24 @@ export async function updateRunner(serverUrl: string, checkOnly: boolean, deps: 
   const signals = { SIGINT: 130, SIGTERM: 143, SIGHUP: 129 } as const;
   const handlers = Object.entries(signals).map(([signal, code]) => {
     const handler = (): void => {
-      try { restart(); }
+      try { resume(); }
       catch (error) { (deps.stderr ?? console.error)(`runner service restart failed: ${error instanceof Error ? error.message : String(error)}`); }
       process.exit(code);
     };
     process.once(signal, handler);
     return { signal, handler };
   });
-  const lockDir = deps.lockDir ?? workerLockDir(deps.home);
-  const holder = workerHolder(lockDir, serverUrl);
   const job = holder === null ? undefined : runningJob(runnerRunRoot(serverUrl, home), holder.pid);
   if (job !== undefined) out(`Stopping the running job: ${jobWords(job, (deps.now ?? Date.now)())}. It starts again by itself after the update.`);
+  stopped.hadJob = job !== undefined;
   out('Stopping runner service for immediate update.');
   try {
     stopService(spec, options);
     if (workerServiceStatus(target, options).running) throw new Error('runner service did not stop; no update applied');
     out('Applying runner update under the instance lock.');
-    return await updateRunnerIdle(serverUrl, false, { ...deps, binaryPath: target.binaryPath }, selection, { stopped: job !== undefined, runner: holder?.pid ?? null });
+    return await updateRunnerIdle(serverUrl, false, { ...deps, binaryPath: target.binaryPath }, selection, stopped);
   } finally {
-    try {
-      const pending = readRunnerUpdateState(home);
-      if ((target.platform ?? process.platform) === 'win32' && pending.guardian && pending.transaction?.ownerPid === process.pid) {
-        out('The update helper starts the runner service after this command exits.');
-      } else restart();
-    } finally { for (const { signal, handler } of handlers) process.off(signal, handler); }
+    try { resume(); } finally { for (const { signal, handler } of handlers) process.off(signal, handler); }
   }
 }
 
@@ -179,17 +212,21 @@ async function newestInstalled(serverUrl: string, home: string, update: RunnerUp
 
 const leavesSource = (home: string, deps: RunnerUpdateCliDeps): boolean => deps.sourceArtifact === undefined && readInstallMarker(home)?.source === 'checkout';
 
-/** Whether the newest release is installed already, which is said, so that nothing is stopped or queued. */
+/** Whether the newest release is installed already, which is said, so that nothing is queued. */
 async function saidInstalled(serverUrl: string, home: string, update: RunnerUpdateController, deps: RunnerUpdateCliDeps, selection: RunnerUpdateSelection, checking: string): Promise<boolean> {
   const out = deps.stdout ?? console.log;
   if (deps.sourceArtifact || leavesSource(home, deps)) return false;
   const newest = await newestInstalled(serverUrl, home, update, selection, () => out(checking));
   if (newest === null) return false;
+  sayInstalled(serverUrl, home, update, selection, out, newest === 'trial' ? readRunnerUpdateState(home).transaction : undefined);
+  return true;
+}
+
+/** That the newest release is installed, or on `trial` and may yet be rolled back. */
+function sayInstalled(serverUrl: string, home: string, update: RunnerUpdateController, selection: RunnerUpdateSelection, out: (line: string) => void, trial?: RunnerUpdateTransaction): void {
   const { currentVersion } = update.statusPayload();
-  const trial = newest === 'trial' ? readRunnerUpdateState(home).transaction : undefined;
   updateSummary(home, update, selection, out)(trial ? 'installed; still being checked' : 'already current', undefined, currentVersion);
   if (trial) out(`Myco ${currentVersion} is installed and still being checked. If the check fails, this runner goes back to ${trial.fromVersion}. Nothing was queued. Next: myco runner status --server ${serverUrl}`);
-  return true;
 }
 
 const updateSummary = (home: string, update: RunnerUpdateController, selection: RunnerUpdateSelection, out: (line: string) => void) =>
@@ -202,8 +239,8 @@ const updateSummary = (home: string, update: RunnerUpdateController, selection: 
     out(`Myco: from ${status.currentVersion} to ${target} on channel ${channel} (${suffix}).`);
   };
 
-/** `immediate` is set once the service has been stopped for the update, with whether a job was running then and the runner process that was. */
-async function updateRunnerIdle(serverUrl: string, checkOnly: boolean, deps: RunnerUpdateCliDeps, selection: RunnerUpdateSelection, immediate?: { stopped: boolean; runner: number | null }): Promise<boolean> {
+/** `immediate` is set once the service has been stopped for the update. */
+async function updateRunnerIdle(serverUrl: string, checkOnly: boolean, deps: RunnerUpdateCliDeps, selection: RunnerUpdateSelection, immediate?: StoppedRunner): Promise<boolean> {
   const out = deps.stdout ?? console.log;
   const home = deps.mycoHome ?? resolveMycoHome();
   const record = readRunnerRecord(serverUrl, home);
@@ -259,8 +296,13 @@ async function updateRunnerIdle(serverUrl: string, checkOnly: boolean, deps: Run
   try {
     if (immediate) {
       const left = await endLeftAgents(runnerRunRoot(serverUrl, home), immediate.runner);
-      if (left.length > 0) throw new Error(`the stopped job left process ${left.join(', ')} running; end it and try again; no update applied`);
-      await handBack(serverUrl, home, deps, immediate.stopped);
+      if (left.length > 0) throw new Error(`what the stopped job started is still running (${(deps.platform ?? process.platform) === 'win32' ? 'process' : 'process group'} ${left.join(', ')}); end it and try again; no update applied`);
+      await handBack(serverUrl, home, deps, immediate.hadJob);
+      if (immediate.replaced !== undefined) {
+        const { currentVersion, channel } = update.statusPayload();
+        out(`Myco: from ${immediate.replaced} to ${currentVersion} on channel ${selection.channel ?? channel} (installed already; this runner starts again on it).`);
+        return true;
+      }
     }
     // Windows requires the process holding the executable to exit before its replacement.
     const applyHere = immediate !== undefined && (deps.platform ?? process.platform) !== 'win32';
@@ -274,11 +316,13 @@ async function updateRunnerIdle(serverUrl: string, checkOnly: boolean, deps: Run
         now: deps.updateHelper?.now ?? deps.now,
         // This command owns the handoff it applies, so its own id is never waited for; `cannot_tell` of any other passes to the helper as it is.
         presence: pid => pid === process.pid ? 'absent' : (deps.updateHelper?.presence ?? presenceOf)(pid),
-        stop: spec => stopService(spec, options),
+        stop: spec => { immediate.serving = false; stopService(spec, options); },
         start: spec => {
           instance.release();
           out('Starting runner service with the updated program.');
-          return deps.updateHelper?.start?.(spec, target.platform ?? process.platform) ?? startService(spec, options);
+          const started = deps.updateHelper?.start?.(spec, target.platform ?? process.platform) ?? startService(spec, options);
+          immediate.serving = started.running;
+          return started;
         },
       });
       result = 'continue';

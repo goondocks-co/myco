@@ -4,6 +4,7 @@
  */
 import nodeFs from 'node:fs';
 import { createRequire } from 'node:module';
+import os from 'node:os';
 import { spawnSync } from '@goondocks/myco-shared/child-process';
 
 const PROBE_TIMEOUT_MS = 5_000;
@@ -101,3 +102,6 @@ let boot: string | undefined;
 export function bootIdentity(): string {
   return boot ??= process.platform === 'linux' ? linuxBoot() : process.platform === 'darwin' ? darwinBoot() : '';
 }
+
+/** Whether a record made in the boot `boot`, `at` seconds into it, is of this one. No process outlives its boot. Where a boot has no name, an uptime that went back tells of another. */
+export const ofThisBoot = ({ boot, at }: { boot: string; at: number }): boolean => boot === bootIdentity() && (boot !== '' || at <= os.uptime());

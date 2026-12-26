@@ -73,6 +73,35 @@ async function turn(f: ReturnType<typeof fixture>, controller: RunnerUpdateContr
   return outcome;
 }
 
+describe('an update asked for on the page while a job runs', () => {
+  const asked = { id: 'asked', requestedAt: 1, clearBlock: true }, waits = { id: 'asked', requestedAt: 1 };
+  const failed = (f: ReturnType<typeof fixture>) => withRunnerUpdateState(f.home, state => { state.attempts = { [to]: { id: 'one', failures: 1, nextRetryAt: f.time.now + 60_000 } }; });
+  for (const { why, version = from, request = asked, before = () => {}, prune, answer } of [
+    { why: 'no release is newer', version: to, before: (f: ReturnType<typeof fixture>) => fs.writeFileSync(f.binaryPath, `#!/bin/sh\necho ${to}\n`), answer: { result: 'no_update' } },
+    { why: 'its server can\'t serve the newer one yet', before: (f: ReturnType<typeof fixture>) => f.controller.onContact({ release: from, target: 'local' }), answer: { result: 'refused', reason: expect.stringContaining('until that server is updated') } },
+    { why: 'the newer one waits for its next try', request: waits, before: failed, answer: { result: 'refused', reason: expect.stringMatching(/^the last try to install 2\.0\.0-alpha\.3 failed; Myco tries it again after \w+ \d+, \d\d:\d\d UTC$/) } },
+    { why: 'the last update is not cleaned up', prune: () => { throw new Error('in use'); }, before: (f: ReturnType<typeof fixture>) => withRunnerUpdateState(f.home, state => { state.cleanup = { failedVersion: to, currentVersion: from, platform: process.platform }; }), answer: { result: 'refused', reason: expect.stringMatching(/^the last update is not cleaned up yet; Myco tries that again after .* UTC \(.*in use/) } },
+  ]) it(`lets the job go on where ${why}, and answers the request once it has ended`, async () => {
+    const f = fixture(`asked-${why}`, { prune }), controller = f.as(version);
+    before(f);
+    expect(await controller.asked(request)).toBe(false);
+    f.time.now += 1000;
+    expect(await controller.idle()).toBe('continue');
+    expect(controller.contactPayload().lastResult).toMatchObject({ requestId: 'asked', ...answer });
+    expect(readRunnerUpdateState(f.home).requests?.[serverUrl]).toBeUndefined();
+  });
+
+  it('stops the job once for each request, and looks again later where the releases could not be read', async () => {
+    let offline = true;
+    const f = fixture('asked-offline', { fetch: (async () => { if (offline) throw new Error('offline'); return Response.json([{ tag_name: `myco/v${to}`, prerelease: true,
+      assets: ['myco-darwin-arm64', 'SHA256SUMS'].map(name => ({ name, browser_download_url: `https://fixture.invalid/${name}` })) }]); }) as unknown as typeof fetch });
+    expect(await f.controller.asked(asked)).toBe(false);
+    offline = false;
+    const later = async (request: object, ms = 5 * 60_000) => { f.time.now += ms; return f.controller.asked(request); };
+    expect([await later(asked, 1000), await later(asked), await later(asked), await later({ ...asked, id: 'again', requestedAt: 2 })]).toEqual([false, true, false, true]);
+  });
+});
+
 describe('a runner and the release its server runs', () => {
   it('goes no further than its server by itself, says so when asked, and follows once the server is updated', async () => {
     const f = fixture('server-behind');

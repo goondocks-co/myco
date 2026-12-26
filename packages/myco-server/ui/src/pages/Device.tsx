@@ -42,11 +42,13 @@ export function Device() {
   useEffect(() => {
     if (member && initialPreviewCode.current) void check(initialPreviewCode.current);
   }, [check, member]);
-  const decide = async (decision: 'approve' | 'deny') => {
+  /** `decline_name` registers nothing, whatever became of the runner that had the name since the code was checked. */
+  const decide = async (decision: 'approve' | 'deny' | 'decline_name') => {
     if (preview === null || preview.code !== code) return;
     setPending(true); setError(null);
     try {
-      await postJson(`/api/device/${decision === 'approve' && preview.subject === 'runner' ? 'approve-runner' : decision}`, { user_code: preview.code });
+      await postJson(`/api/device/${decision !== 'deny' && preview.subject === 'runner' ? 'approve-runner' : decision}`,
+        { user_code: preview.code, ...(decision === 'decline_name' ? { decline_name: true } : {}) });
       setFinished(decision === 'approve' ? 'approved' : 'denied');
       pendingDeviceCode(null);
     } catch (e) {
@@ -59,7 +61,7 @@ export function Device() {
   return <main className="flex min-h-screen items-center justify-center bg-bg p-gutter">
     <Card className="flex w-full max-w-measure flex-col gap-s4 p-s5">
       <h1 className="t-display text-ink">{preview?.subject === 'runner' ? `${preview.replacingRunnerId ? 'Replace registration for' : 'Register a runner named'} ${preview.runnerName ?? ''}` : 'Sign in a machine'}</h1>
-      {finished ? <p role="status" className="t-body text-ink">{finished === 'name_taken' ? `Nothing was registered: another runner is named ${preview?.runnerName}. Return to your terminal, which says how to go on.` : finished === 'approved'
+      {finished ? <p role="status" className="t-body text-ink">{finished === 'name_taken' ? `Nothing was registered, because another runner had the name ${preview?.runnerName}. Return to your terminal, which says how to go on.` : finished === 'approved'
         ? (preview?.subject === 'runner' ? (preview.replacingRunnerId ? 'Replacement approved. Return to your terminal to finish registering this runner.' : 'Registered. Return to your terminal to finish registering the runner.') : 'Approved. Return to your terminal to finish signing in.')
         : (preview?.subject === 'runner' ? 'Denied. This runner will not be registered.' : 'Denied. This machine will not be signed in.')}</p>
         : me.error instanceof SignedOutError ? <>
@@ -94,7 +96,7 @@ export function Device() {
                   {decidesRunners ? <>
                   <p className="t-body text-muted">Register only if you started this request and the code matches your terminal. A registered runner receives the prompts and repository input of the work it takes until it is removed.</p>
                   <div className="flex gap-s3">
-                    <Button variant="primary" pending={pending} onClick={() => void decide('approve')}>{preview.nameTaken ? 'Ask for another name' : preview.replacingRunnerId ? 'Replace this runner' : 'Register this runner'}</Button>
+                    <Button variant="primary" pending={pending} onClick={() => void decide(preview.nameTaken ? 'decline_name' : 'approve')}>{preview.nameTaken ? 'Ask for another name' : preview.replacingRunnerId ? 'Replace this runner' : 'Register this runner'}</Button>
                     <Button pending={pending} onClick={() => void decide('deny')}>Deny</Button>
                   </div>
                   </> : <p role="alert" className="t-body text-muted">Only the owner or an administrator can register a runner. Ask one to approve this code.</p>}

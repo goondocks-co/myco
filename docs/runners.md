@@ -70,7 +70,7 @@ Check **Myco’s work** to see completed runs and why further work is waiting. S
 
 Installed runner services check for eligible releases every six to ten hours. A runner that finds one finishes the job it has, updates, and only then takes another, so a full queue never holds an update back.
 
-To update at once, open the runner's machine from **Runners** and choose **Update … now** when an update is available, or **Check … for an update now** when none is known yet. A runner with a job hears this within about half a minute. If there is a newer release it can take, it stops the job, updates and starts again. The page names the job before you choose. A stopped job goes back to its place in the queue, starts again by itself on any runner, and doesn't count as interrupted; **Myco's work** says that a machine's update stopped it. A runner on a release from before this finishes its job first, and the page says so.
+To update at once, open the runner's machine from **Runners** and choose **Update … now** when an update is available, or **Check … for an update now** when none is known yet. A runner with a job hears this within about half a minute. If there is a newer release it can take, it stops the job, updates and starts again. If not, the job goes on, and the page says why once it has ended. The page names the job before you choose. A stopped job goes back to its place in the queue, and starts again by itself on any runner. The stop doesn't count toward the three interruptions after which Myco gives up on a job. **Myco's work** says that a machine's update stopped it. A runner on a release from before this finishes its job first, and the page says so.
 
 The page reports checks, availability, health verification and the last result.
 
@@ -84,7 +84,7 @@ myco runner update --server <address>
 myco runner update --now --server <address>
 ```
 
-Without `--now`, the update waits for the running job, and the command names that job and says since when it runs. With `--now`, the job is stopped, and it and everything it started have ended before the binary is replaced. When the newest release is already installed, nothing is stopped. If the server can't take the job back at that moment, the update goes on and the job starts again a few minutes later.
+Without `--now`, the update waits for the running job, and the command names that job and says since when it runs. With `--now`, the job is stopped, and it and everything it started have ended before the binary is replaced. Nothing is stopped unless there is a release to install: when the newest one is installed already, the releases can't be read or the version you name is older, the command says so and the job goes on. When several runners on a machine share one Myco, the first update installs the release and `--now` starts the others again on it. If the server can't take the job back at that moment, the update goes on and the job starts again a few minutes later.
 
 The updater verifies the release before replacement and checks authenticated contact after restart. A failed handoff restores the previous binary. A failed release can be blocked temporarily; the page shows the reason and expiry. **Clear block and update** or `myco runner update --server <address>` requests a retry. A foreground runner using another executable refuses service updates.
 
