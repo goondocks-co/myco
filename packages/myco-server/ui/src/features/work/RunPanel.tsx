@@ -1,7 +1,7 @@
 import { cancellableRun, finishedRun, inFlightRun, runStatus, type RunStatus } from '@goondocks/myco-shared/vocabulary';
 import { runnerFallbackReasonWords } from '@goondocks/myco-shared/runner-fleet';
 import { runPaymentWords } from '@goondocks/myco-shared/agent-work';
-import { interruptionWords, storedRunFailureWords } from '@goondocks/myco-shared/run-control';
+import { interruptionWords, RUN_CANCELLED, storedRunFailureWords } from '@goondocks/myco-shared/run-control';
 import { diagnosticReaderCode, LATE_HARNESS_ERROR_NOTE } from '@goondocks/myco-shared/run-diagnostic';
 import { ActionLink, Button, ConfirmDialog, CopyButton, Disclosure, ErrorState, FactRow, FactsPanel, ItemLink, LoadingState, SlideOver, TypeChip } from '../../design';
 import { useState } from 'react';
@@ -95,8 +95,8 @@ function RunBody({ answer, projectId, now, runRead }: { answer: RunDetailAnswer;
   const name = useStarterNames();
   const admin = useIsAdmin();
   const interrupted = interruptionWords(run.errorCode, ranOn(run.worker, name)?.machine ?? null, run.status);
-  const failed = run.status === runStatus.key.failed;
-  const cancelled = run.errorCode === 'run_cancelled';
+  const cancelled = run.errorCode === RUN_CANCELLED;
+  const failed = run.status === runStatus.key.failed && !cancelled;
   const finished = finishedRun(run.status);
   const inFlight = inFlightRun(run.status);
   const at = run.completedAt ?? run.startedAt ?? run.queuedAt;
@@ -137,6 +137,7 @@ function RunBody({ answer, projectId, now, runRead }: { answer: RunDetailAnswer;
         <ModelSummary run={run} />
         {run.status === runStatus.key.queued && <p className="t-small text-ink-2" data-queued="">{queuedWords(run, now)}</p>}
         {fleetWait !== null && <p className="t-small text-muted" data-fleet-wait={run.fleetWait?.reason}>{fleetWait}</p>}
+        {cancelled && <p className="t-small text-ink-2" data-run-cancelled="">{runErrorWords(run.errorCode)}</p>}
         {interrupted !== null && <p className="t-small text-ink-2" data-run-interruption="">{interrupted}</p>}
         {run.status === runStatus.key.skipped && interrupted === null && <p className="t-small text-ink-2">{isCarriedMap(kind, run)
           ? 'The code map was already current. Nothing ran, and nothing was spent.'
@@ -178,7 +179,7 @@ function RunBody({ answer, projectId, now, runRead }: { answer: RunDetailAnswer;
           {repositoryFailure ? <p>{admin
             ? <ActionLink to={projectRepositoryPath(projectId, true)}>Check repository settings</ActionLink>
             : 'Ask an admin to check the repository in Project settings.'}</p>
-            : !run.fallbackQueued && (kept || !cancelled) && <p>{kept ? 'What it saved is kept.' : kind === null ? 'Open the technical details below to see where it stopped.' : failureNextStep(kind, false, true)}</p>}
+            : !run.fallbackQueued && <p>{kept ? 'What it saved is kept.' : kind === null ? 'Open the technical details below to see where it stopped.' : failureNextStep(kind, false, true)}</p>}
         </div>
       )}
 
@@ -268,7 +269,7 @@ const headlines: Record<RunStatus, (answer: RunDetailAnswer) => string> = {
   queued: openingHeadline,
   skipped: ({ run }) => {
     if (interruptionWords(run.errorCode, null, run.status) !== null) return 'Interrupted';
-    return run.errorCode === 'run_cancelled' ? 'Cancelled' : 'Held off';
+    return run.errorCode === RUN_CANCELLED ? 'Cancelled' : 'Held off';
   },
   failed: resultHeadline,
   completed: resultHeadline,
@@ -282,10 +283,13 @@ function headlineOf(answer: RunDetailAnswer): string {
   return headlines[status](answer);
 }
 
+/** The headline of a run that ended without what its task owes. */
+const ENDED_SHORT: Readonly<Record<string, string>> = { ended_without_report: 'Ended without its report', ended_without_result: 'Ended without its result' };
+
 function resultHeadline({ run, read, produced }: RunDetailAnswer): string {
-  if (run.errorCode === 'run_cancelled') return 'Cancelled';
+  if (run.errorCode === RUN_CANCELLED) return 'Cancelled';
   if (run.result === 'failed_with_output') return 'Failed with output kept';
-  if (run.result === 'failed') return 'This run failed';
+  if (run.result === 'failed') return ENDED_SHORT[run.errorCode ?? ''] ?? 'This run failed';
   if (run.result === 'unchanged') return 'Checked and changed nothing';
   const kind = kindOf(run.task);
   if ((kind === 'learn' || kind === 'seed') && produced.spores.total > 0) return `Learned ${count(produced.spores.total, 'spore')}${read.total > 0 && kind === 'learn' ? ` from ${count(read.total, 'session')}` : ''}`;
@@ -340,6 +344,7 @@ function Produced({ answer, projectId }: { answer: RunDetailAnswer; projectId: s
     const words = recordedOutputWords(answer);
     return <p className="t-small text-ink-2" data-run-output="">{words ?? 'Its output is recorded and not listed here.'}{run.result === 'failed_with_output' ? ' It is kept.' : ''}</p>;
   }
+  if (run.result === 'cancelled') return <p className="t-small text-ink-2" data-run-output="">Nothing is listed here. Anything it had written before it was cancelled is kept.</p>;
   if (run.result === 'failed' && kind === null) return <p className="t-small text-muted">No output recorded.</p>;
   return <p className="t-small text-muted">{run.result === 'unchanged' ? 'Checked and changed nothing' : 'Nothing'}{run.status === runStatus.key.failed ? '; it stopped before writing anything' : ''}.</p>;
 }

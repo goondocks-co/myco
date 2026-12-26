@@ -53,6 +53,7 @@ import { sessionFamily, type FamilyRequest } from '../read/family.js';
 import { sessions_listProjects as listProjects } from '../read/catalog/sessions.js';
 import { readTaskDescriptions } from '../read/task-descriptions.js';
 import { readTaskStartPreview } from '../read/task-start.js';
+import { readSessionWaits } from '../read/work-holds.js';
 import { readWorkNow } from '../read/work-now.js';
 import type { ProjectKey } from '../read/scope.js';
 import type { ProjectCursor } from '../db/runs/now.js';
@@ -441,6 +442,7 @@ function readBindings(db: RelationalStore, decision: Authorized, transport: Sess
     blob: () => RawResourceReader.admittedBlob(content, decision),
     transcripts: (sessionId: string, options: TranscriptOptions) => RawResourceReader.transcriptPage(content, decision, sessionId, options),
     setAside: (sessionId: string) => RawResourceReader.sessionCounts(content, decision, sessionId),
+    sessionWaits: (sessionId: string) => readSessionWaits({ ...env, db }, { projectId: key.projectId, sessionId, now, includeSignIn: admin }),
     repository: async () => ({
       repository: await repositories.describe(key.projectId), disconnected: await repositories.disconnected(key.projectId), appConfigured: githubAppConfigured(env),
     }),

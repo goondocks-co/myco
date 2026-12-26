@@ -27,7 +27,7 @@ import { sessionHasInstruction } from '../read/document-catalog.js';
 import { deploymentLastTaskEntryAt, deploymentTaskCeilingWindow, deploymentTaskEntriesSince, deploymentTaskRunTally } from '../db/runs/claim.js';
 import { TITLING_BACKFILL_SCHEDULE, type ScheduleState } from './jobs.js';
 import type { PowerState } from './power.js';
-import { scheduleFor, scheduleLeaves } from './schedule-rules.js';
+import { scheduleFor, scheduleLeaves, titlesImported } from './schedule-rules.js';
 import {
   claimOwnerTitling,
   claimRefreshTitling,
@@ -276,7 +276,7 @@ export async function titlingBackfillPolicy(env: ServerEnv): Promise<TitlingBack
     intervalSeconds: direct === null ? schedule.intervalSeconds : 0,
     runIn: schedule.runIn,
     overlap: direct === null ? schedule.overlap : 'queue',
-    enabled: leaves.enabled && backfillEnabled,
+    enabled: titlesImported(leaves),
   };
 }
 

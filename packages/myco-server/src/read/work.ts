@@ -5,7 +5,7 @@ import { parseRepositoryFailure } from '@goondocks/myco-shared/run-text';
 import { type RepositoryFailure } from '@goondocks/myco-shared/repository';
 import { heldPartition } from '../core/embedding/policy.js';
 import { requestedProfile, type ExecutionProfile } from '@goondocks/myco-shared/execution-profile';
-import { isRoutineWorkTask, type RunResult, type WorkTask } from '../db/runs/run-output.js';
+import { isRoutineWorkTask, readResult, type RunResult, type StoredRunResult, type WorkTask } from '../db/runs/run-output.js';
 import { recordedRunPayer, runAccounting } from './accounting.js';
 import type { RecordedIdentity, CostProvenance } from '@goondocks/myco-shared/worker-usage';
 /**
@@ -23,7 +23,7 @@ import type { RecordedIdentity, CostProvenance } from '@goondocks/myco-shared/wo
  * drown every other run, so the read answers when the index last succeeded, how many of its runs failed in the window,
  * and how many have failed after that success. A failure a later success followed is a retry, not a failure.
  */
-import { runErrorCode, visibleRunErrorCode, type RunErrorCode } from '../core/reader-codes.js';
+import { runErrorCode, runErrorReason, visibleRunErrorCode, type RunErrorCode } from '../core/reader-codes.js';
 import { auditRows, awaitingRow, currentMaps, failingRows, holdRows, supportedUtcWindow, upkeepRows, workHistoryReady, workSummary, workTimeline, WORK_TIMELINE_PAGE, DAY_MS, type TimelineCursor, type UtcWindow } from '../db/runs/history.js';
 import type { RelationalStore } from '../core/adapters.js';
 import { MAP_TASK } from '@goondocks/myco-shared/canopy';
@@ -63,9 +63,11 @@ export interface WorkOutcome {
   routine?: true;
   /** Runs with recorded output, including failures that kept their output. */
   produced: number;
-  /** Runs by status, with map carry decisions counted separately. */
+  /** Runs by status, with map carry decisions and cancelled runs counted separately. */
   runs: Record<string, number>;
   alreadyCurrent?: number;
+  /** Runs a member cancelled; none of them is a failure. */
+  cancelled?: number;
   /** What the runs left: spores written, sessions those spores came from or that a title landed on, and maps written. */
   outcome: { spores: number; sessions: number; maps: number };
   /** Failed runs that still produced something; their output is counted above and the failure is a note. */
@@ -208,12 +210,16 @@ async function summaryOf(db: RelationalStore, admitted: AdmittedProjects, window
     const runs = num(row.runs);
     const produced = num(row.produced);
     const carried = num(row.carried_runs);
-    outcome.runs[status] = runs - carried;
+    const cancelledEmpty = num(row.cancelled_runs);
+    const cancelledWithOutput = num(row.cancelled_with_output);
+    const cancelled = cancelledEmpty + cancelledWithOutput;
+    outcome.runs[status] = runs - carried - cancelled;
     if (carried > 0) outcome.alreadyCurrent = carried;
+    if (cancelled > 0) outcome.cancelled = cancelled;
     outcome.outcome.spores += num(row.spores);
     outcome.produced += produced;
     if (outcome.kind === 'map') outcome.outcome.maps += produced;
-    if (status === runStatus.key.failed) { outcome.failedWithOutput += produced; outcome.failed += runs - produced; }
+    if (status === runStatus.key.failed) { outcome.failedWithOutput += produced - cancelledWithOutput; outcome.failed += runs - produced - cancelledEmpty; }
     outcome.tokens += num(row.tokens);
     outcome.costUsd += num(row.cost);
     outcome.runsWithoutCost += num(row.no_cost);
@@ -248,10 +254,14 @@ function workRunOf(row: Record<string, unknown>, includeSignIn: boolean): WorkRu
   const task = String(row.task);
   const kind = kindOf(task);
   const produced = num(row.produced) === 1;
-  const failed = String(row.status) === runStatus.key.failed;
+  const endedFailed = String(row.status) === runStatus.key.failed;
+  const stored: StoredRunResult = endedFailed ? (produced ? 'failed_with_output' : 'failed') : (produced ? 'produced' : 'unchanged');
+  const result = readResult(stored, row.error_code == null ? null : String(row.error_code));
+  const failed = endedFailed && result !== 'cancelled';
   const titled = row.titled_session == null ? null : String(row.titled_session);
   const error = typeof row.error === 'string' && row.error.trim() !== '' ? row.error : null;
   const code = visibleRunErrorCode(runErrorCode(error, typeof row.error_code === 'string' ? row.error_code : null), includeSignIn);
+  const reason = runErrorReason(error, row.error_reason == null ? null : String(row.error_reason));
   const repositoryFailure = parseRepositoryFailure({ code: row.repository_failure_code, summary: row.repository_failure_summary });
   return {
     ...runAccounting(row.usage_data, row.cost_provenance),
@@ -267,7 +277,7 @@ function workRunOf(row: Record<string, unknown>, includeSignIn: boolean): WorkRu
     task,
     kind,
     status: String(row.status),
-    result: (failed ? (produced ? 'failed_with_output' : 'failed') : (produced ? 'produced' : 'unchanged')) as RunResult,
+    result,
     at: orNull(row.at),
     outcome: {
       spores: num(row.spores),
@@ -275,7 +285,7 @@ function workRunOf(row: Record<string, unknown>, includeSignIn: boolean): WorkRu
       maps: kind === 'map' && produced ? 1 : 0,
     },
     sessionId: kind === 'title' ? titled : null,
-    failure: !failed ? null : { ...(includeSignIn && row.fallback_run_id != null ? { fallbackQueued: true } : {}), ...(repositoryFailure === null ? {} : { repositoryFailure }), code: code ?? 'run_failed', cause: error ?? 'the run failed without saying why', ...(row.error_reason == null ? {} : { reason: String(row.error_reason) }), error, source: 'error' },
+    failure: !failed ? null : { ...(includeSignIn && row.fallback_run_id != null ? { fallbackQueued: true } : {}), ...(repositoryFailure === null ? {} : { repositoryFailure }), code: code ?? 'run_failed', cause: error ?? 'the run failed without saying why', ...(reason === null ? {} : { reason }), error, source: 'error' },
     tokens: orNull(row.tokens_used),
     costUsd: orNull(row.cost_usd),
   };

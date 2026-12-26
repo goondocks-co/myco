@@ -1,4 +1,10 @@
-import { holdSentence } from '@goondocks/myco-shared/run-holds';
+import { HELD_BY_WORDS, holdSentence } from '@goondocks/myco-shared/run-holds';
+import { QUEUE_REASON_WORDS } from '@goondocks/myco-shared/runner-fleet';
+import { pulledStages } from '@myco-server-worker/core/pulled-stages.js';
+import { recordQueueHolder } from '@myco-server-worker/db/runs/queue.js';
+import { recordPulledBudgetHold } from '@myco-server-worker/db/runs/pulled-budget-hold.js';
+import { readSessionWaits } from '@myco-server-worker/read/work-holds.js';
+import { readWorkNow } from '@myco-server-worker/read/work-now.js';
 import { getRunDetail } from '@myco-server-worker/read/runs.js';
 import { runStaleSweep, QUEUE_MAX_AGE_MS } from '@myco-server-worker/core/jobs-run.js';
 import { LEARNING_WINDOW_MS } from '@myco-server-worker/db/runs/learning-policy.js';
@@ -14,6 +20,9 @@ import { readLearningStatus } from '@myco-server-worker/core/learning-sessions.j
 import { withDocumentStores } from './helpers/document-stores.js';
 import { changingAtStatement } from './helpers/store-faults.js';
 import { uuid } from './helpers/fixtures.js';
+import { offeredHarness } from './helpers/offered-harness.js';
+import { reportRunnerContact } from './helpers/worker-principal.js';
+import { WORKER_CAPABILITIES } from '@goondocks/myco-shared/repository';
 import { endLeasedRun } from '@myco-server-worker/core/harness.js';
 import { CARD_REPORT_ACTION, EXTRACTION_REPORT_ACTION } from '@myco-server-worker/core/run-postconditions.js';
 import { RUN_AUDIT } from '../helpers/run-audit.ts';
@@ -300,6 +309,59 @@ it('cards pending turns before learning an aged-out session named by a hand star
     expect(await harness.call(claim.run.runToken, 'myco_run_learning', { op: 'complete', handoff: '' })).toMatchObject({ completed: true, covered: 1 });
     expect((await readLearningStatus(db, at + 7)).agedOutSessions).toBe(0);
     expect(await db.prepare("SELECT covered FROM turn_cards WHERE session_id='named-aged'").first()).toEqual({ covered: 1 });
+  });
+});
+
+it('learns from the newest unlearned session when a hand start names none, summarizing its turns first while automatic work is off', async () => {
+  await withDocumentStores(async db => {
+    const harness = await cardWorker(db);
+    await capture(db, 'older', [{ id: uuid(1230), text: 'Keep the older decision', at: NOW - 7 * HOUR }]);
+    await capture(db, 'newer', [{ id: uuid(1231), text: 'Keep the newer decision', at: NOW - 5 * HOUR }]);
+    await publish(db, NOW + HOUR, harness.bindings.BUCKET);
+    await settingsWriter(db).setLeaf('agent.scheduled_tasks_enabled', false, 'owner', NOW + HOUR);
+    for (const [index, session] of ['newer', 'older'].entries()) {
+      const at = NOW + HOUR + 10 * (index + 1);
+      expect(await dispatchTask(harness.env, 'extract-curate', 'project', { serverUrl: 'https://myco.test', actor: 'mem_worker' }, at)).toMatchObject({ dispatched: true });
+      const card = await harness.poll(at + 1);
+      if (!card.claimed) throw new Error('the hand start did not summarize its session');
+      const material = await harness.call(card.run.runToken, 'myco_run_cards', { op: 'material' });
+      expect([card.run.task, material.session_id]).toEqual(['turn-cards', session]);
+      await harness.call(card.run.runToken, 'myco_run_cards', { op: 'write', revision: material.revision, cards: [{ turns: [uuid(1231 - index)], signal: 'high', card: EMPTY_CARD }] });
+      await harness.call(card.run.runToken, 'myco_run', { op: 'report', action: CARD_REPORT_ACTION, summary: 'carded', audit: RUN_AUDIT });
+      await end(harness, card.run, at + 2, 'completed');
+      const learning = await harness.poll(at + 3);
+      if (!learning.claimed) throw new Error('the hand start was not run after its summaries');
+      expect([learning.run.task, (await harness.call(learning.run.runToken, 'myco_run_learning', { op: 'material' })).session_id]).toEqual(['extract-curate', session]);
+      await harness.call(learning.run.runToken, 'myco_run_learning', { op: 'complete', handoff: '' });
+      await harness.call(learning.run.runToken, 'myco_run', { op: 'report', action: EXTRACTION_REPORT_ACTION, summary: 'learned', audit: RUN_AUDIT });
+      await end(harness, learning.run, at + 4, 'completed');
+    }
+  });
+});
+
+it('says what holds back a session’s summaries, and names no time for them while something does', async () => {
+  await withDocumentStores(async db => {
+    const harness = await cardWorker(db);
+    await capture(db, 'held', [{ id: uuid(1240), text: 'Keep this decision', at: NOW - 5 * HOUR }]);
+    await publish(db, NOW + HOUR, harness.bindings.BUCKET);
+    const everywhere = { kind: 'unrestricted' } as const;
+    const said = async (at: number) => {
+      const { summariesWait } = await readSessionWaits(harness.env, { projectId: 'project', sessionId: 'held', now: at, includeSignIn: true });
+      const row = (await readWorkNow(harness.env, everywhere, everywhere, at, true)).waiting.find(item => item.key === 'learning');
+      return { summariesWait, timed: row?.nextAt != null };
+    };
+    const at = NOW + HOUR;
+    expect(await said(at)).toEqual({ summariesWait: QUEUE_REASON_WORDS.no_runner, timed: false });
+    await reportRunnerContact(db, { credentialId: harness.principal.credentialId, machineId: 'm1', offers: [offeredHarness('claude-code')], capabilities: WORKER_CAPABILITIES, reason: 'no_work', now: at });
+    expect(await said(at)).toEqual({ summariesWait: null, timed: true });
+    await db.prepare(`INSERT INTO agent_runs(project_id,id,agent_id,task,status,origin,queued_at) VALUES('project','title','myco-agent','title-summary','queued','automatic',?)`).bind(at).run();
+    await recordQueueHolder(db, { projectId: 'project' }, 'title', 'budget', { usd: 1, at });
+    expect(await said(at)).toEqual({ summariesWait: HELD_BY_WORDS.budget, timed: false });
+    await db.prepare("DELETE FROM agent_runs WHERE id='title'").run();
+    await recordPulledBudgetHold(db, { level: pulledStages().find(stage => stage.task === 'turn-cards')!.level, task: 'turn-cards', requiredUsd: 1, at });
+    expect(await said(at)).toEqual({ summariesWait: HELD_BY_WORDS.budget, timed: false });
+    await settingsWriter(db).setLeaf('agent.scheduled_tasks_enabled', false, 'owner', at);
+    expect(await said(at)).toEqual({ summariesWait: expect.stringContaining('isn’t set to learn by itself'), timed: false });
   });
 });
 

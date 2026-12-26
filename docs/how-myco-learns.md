@@ -68,6 +68,8 @@ Under **Myco’s work**, **Run a task** offers:
 - **Learn from the code**
 - **Curate stale plans**
 
+**Learn from sessions** takes the newest session of the last 7 days that has something left to learn from, once it has been quiet for a while. If its turns have no summaries yet, Myco writes them first, even while **Work without being asked** is off.
+
 Any member can start these tasks without enabling the schedule. The project switch, repository requirements and runner still apply. By default a member who is not an administrator can start each task four times in a rolling day, across all projects. Administrators have no member daily limit. The dashboard says when that limit is reached.
 
 ## What agents get back

@@ -9,7 +9,8 @@ import { read, readSet, type BindValue } from '../index.js';
 import { admittedPageSql, admittedStatement, bindAdmitted, seekBefore } from '../auth/admitted-page.js';
 import { slottedRead } from '../slotted-read.js';
 import { runNotRetiring } from './evidence-schema.js';
-import type { RunResult as OutputResult } from './run-output.js';
+import { RUN_CANCELLED } from '@goondocks/myco-shared/run-control';
+import { readResult, type RunResult as OutputResult, type StoredRunResult } from './run-output.js';
 import { FACT_FILTERS, RUN_HOUR_PROJECTION, type FactFilter } from './run-hours.js';
 import { contactHourReads } from '../runners/contact-hours.js';
 import { waitHourReads } from './wait-hours.js';
@@ -17,7 +18,7 @@ import { waitHourReads } from './wait-hours.js';
 export type RunResult = OutputResult | 'interrupted';
 
 /** One hour's count for one Project-less combination of task, runner, agent, result and error code. */
-export interface RunHourRow { hour: number; task: string; runner_id: string; harness: string; result: RunResult; error_code: string; runs: number; wait_ms: number }
+export interface RunHourRow { hour: number; task: string; runner_id: string; harness: string; result: StoredRunResult | 'interrupted'; error_code: string; runs: number; wait_ms: number }
 
 const HOUR_KEY = 'h.hour,h.task,h.runner_id,h.harness,h.result,h.error_code';
 /** The admitted Projects' own hours in the window, summed by every dimension and listed in that order. */
@@ -43,8 +44,8 @@ export async function runHourWindow(db: RelationalStore, admitted: AdmittedProje
   };
 }
 
-/** How a finished run reads on the Runs page: it changed something, changed nothing, or failed. */
-export const RUN_OUTCOMES = ['worked', 'unchanged', 'failed', 'interrupted'] as const;
+/** How a finished run reads on the Runs page: it changed something, changed nothing, failed, was interrupted, or was cancelled by a member. */
+export const RUN_OUTCOMES = ['worked', 'unchanged', 'failed', 'interrupted', 'cancelled'] as const;
 export type RunOutcome = typeof RUN_OUTCOMES[number];
 /**
  * What narrows the page of finished runs: an absent filter keeps every run; '' keeps the runs that recorded none
@@ -79,6 +80,7 @@ const present = (lead: FactFilter, keyed: boolean) => FILTER_FIELDS.filter(([, c
 const endedSql = (lead: FactFilter | null, keyed: boolean) => {
   const conditions = ['f.project_id=v.project_id', 'f.at>={since}',
     ...FILTER_FIELDS.map(([field, column]) => column === lead ? `f.${column}={${field}}` : `({${field}} IS NULL OR f.${column}={${field}})`),
+    `({cancelled} IS NULL OR (f.error_code='${RUN_CANCELLED}')={cancelled})`,
     'EXISTS(SELECT 1 FROM agent_runs r WHERE r.project_id=f.project_id AND r.id=f.run_id)', runNotRetiring('f.project_id', 'f.run_id')];
   const initial = ['f.at<{until}'];
   if (keyed) initial.push(seekBefore('f.at', '{at}', '{afterProject}'),
@@ -115,18 +117,21 @@ const newestEndFirst = (a: EndedRunRow, b: EndedRunRow) =>
  * Up to `limit` runs of the admitted Projects that finished in the window, newest end first, after `cursor` where one
  * is given, and where the next page starts: after the last row listed when another match follows, else null. Each
  * Project seeks by the first filter given, else by its own ends, and the other filters narrow inside that seek. Each
- * error code is its own seek, and their pages merge in the list's order.
+ * error code is its own seek, and their pages merge in the list's order. A cancelled run is counted as failed under its own
+ * code, so the outcomes 'failed' and 'cancelled' split on that code.
  */
-export async function endedRuns(db: RelationalStore, admitted: AdmittedProjects, { since, until, filters, limit, cursor }: EndedRunPage): Promise<{ rows: EndedRunRow[]; next: EndedRunCursor | null }> {
+export async function endedRuns(db: RelationalStore, admitted: AdmittedProjects, { since, until, filters: asked, limit, cursor }: EndedRunPage): Promise<{ rows: EndedRunRow[]; next: EndedRunCursor | null }> {
+  const cancelled = asked.outcome === 'cancelled' ? 1 : asked.outcome === 'failed' ? 0 : null;
+  const filters: EndedRunFilters = cancelled === 1 ? { ...asked, outcome: 'failed', errorCodes: asked.errorCodes ?? [RUN_CANCELLED] } : asked;
   if (filters.errorCodes?.length === 0) return { rows: [], next: null };
   const first = FILTER_FIELDS.find(([field]) => filters[field] !== undefined);
   const page = endedPages.get(first?.[1] ?? null)![Number(cursor !== undefined)]!;
-  const values: Record<string, BindValue> = { since, until, take: limit + 1,
+  const values: Record<string, BindValue> = { since, until, take: limit + 1, cancelled,
     ...Object.fromEntries(FILTER_FIELDS.map(([field]) => [field, field === 'errorCodes' ? null : filters[field] ?? null])),
     at: cursor?.completedAt ?? null, afterProject: cursor?.projectId ?? null, afterId: cursor?.runId ?? null };
   const pages = await readSet(db, ...(filters.errorCodes ?? [null]).map((errorCodes) => bindAdmitted(page, admitted, { ...values, errorCodes })));
   const found = pages.length === 1 ? pages[0]! : pages.flat().sort(newestEndFirst);
-  const rows = found.slice(0, limit);
+  const rows = found.slice(0, limit).map((row) => ({ ...row, result: readResult(row.result, row.error_code) }));
   const last = rows.at(-1);
   return { rows, next: found.length > limit && last !== undefined ? { completedAt: Number(last.completed_at), projectId: last.project_id, runId: last.id } : null };
 }

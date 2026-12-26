@@ -238,10 +238,10 @@ describe('model-specific execution accounting', () => {
       const wire = await fixtureRun(harnessById('codex')!, 'success', async (body) => Response.json(await r.end({ ...body, attemptId: r.claimed.run.attemptId })));
       expect(wire).toHaveProperty('identity.primary', { model: 'gpt-5.4-mini', provider: 'openai' });
       const stored = r.e.sqlite.query('SELECT model,provider,usage_data,cost_usd,error_code FROM agent_runs WHERE id=?').get('run_usage') as { model: string; provider: string; usage_data: string; cost_usd: number; error_code: string };
-      expect(stored).toMatchObject({ model: 'gpt-5.4-mini', provider: 'openai', cost_usd: 0.000138, error_code: 'run_failed' });
+      expect(stored).toMatchObject({ model: 'gpt-5.4-mini', provider: 'openai', cost_usd: 0.000138, error_code: 'ended_without_report' });
       expect(JSON.parse(stored.usage_data)).toHaveProperty('identity.primary.model', 'gpt-5.4-mini');
-      expect((await r.detail())?.run).toMatchObject({ identity: { primary: { model: 'gpt-5.4-mini' } }, errorCode: 'run_failed', costProvenance: 'model_pricing' });
-      expect((await readWork(r.e.db, { kind: 'named', projectIds: ['proj_1'] }, NOW - 1, NOW + 1)).timeline[0]).toMatchObject({ model: 'gpt-5.4-mini', failure: { code: 'run_failed' }, identity: { primary: { model: 'gpt-5.4-mini' } }, costProvenance: 'model_pricing' });
+      expect((await r.detail())?.run).toMatchObject({ identity: { primary: { model: 'gpt-5.4-mini' } }, errorCode: 'ended_without_report', costProvenance: 'model_pricing' });
+      expect((await readWork(r.e.db, { kind: 'named', projectIds: ['proj_1'] }, NOW - 1, NOW + 1)).timeline[0]).toMatchObject({ model: 'gpt-5.4-mini', failure: { code: 'ended_without_report' }, identity: { primary: { model: 'gpt-5.4-mini' } }, costProvenance: 'model_pricing' });
     } finally { r.e.sqlite.close(); }
   });
   for (const [label, model, reported, expected] of [

@@ -1,3 +1,4 @@
+import type { SkipReason } from '@goondocks/myco-shared/run-control';
 import { buildStoredCurationPreview, discoverCurationPreview } from './curation-preview.js';
 import { CURATION_STAGE, buildCurationInput, curationPrompt } from './spore-curation.js';
 /**
@@ -69,7 +70,7 @@ interface TaskInputBuilder {
   /** The instruction, or null when what the run carries is not enough to write one. */
   build(env: ServerEnv, projectId: string, now: number, options: TaskInputOptions): Promise<TaskInput | null>;
   /** The skip reason when there is no material to build a prompt from. */
-  emptySkip?: string;
+  emptySkip?: SkipReason;
   /**
    * The hash on the artifact this task last wrote, or null where it has written
    * none. A builder that offers none is never deduped. No retained task offers

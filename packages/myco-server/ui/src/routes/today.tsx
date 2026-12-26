@@ -303,8 +303,8 @@ function WorkItem({ entry, isToday, scoped, projectName, work }: { entry: WorkEn
       {noted !== undefined && (
         <FailureNote
           tone={failed.length > 0 ? 'bad' : 'quiet'}
-          cause={failureWords(noted.failure)}
-          next={failureNextStep(entry.kind, failed.length === 0)}
+          cause={failureWords(noted.failure, noted.harness)}
+          next={noted.failure?.fallbackQueued ? null : failureNextStep(entry.kind, failed.length === 0)}
           {...(failed.length > 0 ? { action: { to: runAt(noted.id), label: 'Open the run' } } : {})}
         />
       )}

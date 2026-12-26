@@ -1,17 +1,13 @@
 import { runStatus } from '@goondocks/myco-shared/vocabulary';
 import type { RelationalStore } from '../../core/adapters.js';
-import { RUN_FAILURE_WORDS, storedRunFailureWords } from '@goondocks/myco-shared/run-control';
-import { MAP_TASK } from '@goondocks/myco-shared/canopy';
-import { EXTRACTION_TASK, CURATION_TASK, SEEDING_TASK } from '../../core/task-catalogue.js';
-import { producedSql } from './run-output.js';
+import { interruptionWords, runFailureWords, storedRunFailureWords } from '@goondocks/myco-shared/run-control';
+import { cancelledRunSql, producedSql } from './run-output.js';
 import { contextValue, FAILURE_REASON_KEY } from '../run-context.js';
 import { FAILED_CALL_INDEX, FAILED_CALL_SQL } from '../schema-v701.js';
 import { read, readSet } from '../index.js';
-import { visibleRunErrorCode } from '../../core/reader-codes.js';
-import { STORED_KEY_READER_CODES } from '@goondocks/myco-shared/run-diagnostic';
+import { runErrorCode, runErrorReason, visibleRunErrorCode } from '../../core/reader-codes.js';
 
 const FAILURE_STREAK_SHOWN = 5;
-export const NOW_WATCHED_TASKS: readonly string[] = [EXTRACTION_TASK, MAP_TASK, CURATION_TASK, SEEDING_TASK];
 interface OutcomePair { projectId: string; task: string }
 
 /** When the task's latest completed run started; a failure before it is recovered. */
@@ -22,14 +18,17 @@ const admissionAfter = (run: string, threshold: string) => `${run}.started_at IS
 export const failureHandedOn = (run: string): string =>
   `CASE WHEN json_valid(${run}.run_context) THEN json_extract(${run}.run_context,'$.fallbackRunId') END IS NOT NULL`;
 
+/** Whether a run stored as failed is a failure to a reader: not one a member cancelled, nor one handed to a fallback run. */
+export const countsAsFailure = (run: string, handedOn = failureHandedOn(run)): string => `NOT (${handedOn}) AND NOT (${cancelledRunSql(run)})`;
+
 /** Failed starts and failed queued admissions both remain unresolved until a later run starts and completes. */
-export const unresolvedFailure = (run: string, threshold: string, handedOn = failureHandedOn(run)) => `(${run}.dry_run=0 AND NOT (${handedOn}) AND (${startedAfter(run, threshold)} OR (${admissionAfter(run, threshold)})))`;
+export const unresolvedFailure = (run: string, threshold: string, handedOn = failureHandedOn(run)) => `(${run}.dry_run=0 AND ${countsAsFailure(run, handedOn)} AND (${startedAfter(run, threshold)} OR (${admissionAfter(run, threshold)})))`;
 export function unresolvedFailureRows(projectId: string, task: string): string {
   const threshold = failureThreshold(projectId, task);
   const branch = (range: string, order: string) => `SELECT r.id,COALESCE(r.completed_at,r.started_at) AS at,
     COALESCE(r.started_at,r.completed_at) AS failed_at FROM agent_runs r INDEXED BY idx_agent_runs_task
     WHERE r.project_id=${projectId} AND r.task=${task} AND r.status='${runStatus.key.failed}' AND r.dry_run=0 AND ${range}
-    AND NOT (${failureHandedOn('r')}) AND NOT ${producedSql('r')} ORDER BY ${order} DESC LIMIT ${FAILURE_STREAK_SHOWN + 1}`;
+    AND ${countsAsFailure('r')} AND NOT ${producedSql('r')} ORDER BY ${order} DESC LIMIT ${FAILURE_STREAK_SHOWN + 1}`;
   return `SELECT * FROM (${branch(startedAfter('r', threshold), 'r.started_at')})
     UNION ALL SELECT * FROM (${branch(admissionAfter('r', threshold), 'r.completed_at')})`;
 }
@@ -55,10 +54,9 @@ const reasons = read<[string], { projectId: string; runId: string; harness: stri
 export async function failureReasons(db: RelationalStore, runs: ReadonlyArray<{ projectId: string; runId: string }>, includeSignIn: boolean): Promise<Map<string, string>> {
   const [rows] = await readSet(db, reasons.bind(JSON.stringify(runs)));
   return new Map(rows.map(row => {
-    const code = visibleRunErrorCode(row.error_code, includeSignIn);
-    const words = code === null ? 'Myco didn’t record why.' : RUN_FAILURE_WORDS[code] ?? RUN_FAILURE_WORDS.run_failed!;
-    const credentialFailure = row.error_code === STORED_KEY_READER_CODES.out_of_credit || row.error_code === STORED_KEY_READER_CODES.invalid_key;
-    const detail = credentialFailure ? storedRunFailureWords(code, row.harness, row.fallbackRunId != null) ?? words : [row.refusal, row.reason, row.error].find(value => value?.trim()) ?? words;
-    return [`${row.projectId}\0${row.runId}`, detail];
+    const code = visibleRunErrorCode(runErrorCode(row.error, row.error_code), includeSignIn);
+    const words = storedRunFailureWords(code, row.harness, row.fallbackRunId != null)
+      ?? (row.refusal?.trim() ? row.refusal : code === null ? 'Myco didn’t record why.' : interruptionWords(code) !== null && row.error !== null ? `${row.error}.` : runFailureWords(code, runErrorReason(row.error, row.reason)));
+    return [`${row.projectId}\0${row.runId}`, words];
   }));
 }

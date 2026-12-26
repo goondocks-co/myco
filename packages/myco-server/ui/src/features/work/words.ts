@@ -1,6 +1,6 @@
 import { liveRun, runProgress, runStatus } from '@goondocks/myco-shared/vocabulary';
 import { GITHUB_ACCESS_FAILURES } from '@goondocks/myco-shared/repository';
-import { RUN_FAILURE_WORDS, interruptionWords, storedRunFailureWords } from '@goondocks/myco-shared/run-control';
+import { interruptionWords, runFailureWords, SKIP_REASON_WORDS, STARTED_BY_MYCO, storedRunFailureWords, type SkipReason } from '@goondocks/myco-shared/run-control';
 /**
  * Myco's work in words: every sentence the page and the run panel show, built
  * from the numbers the server answers. A run reads as what it came to, a
@@ -8,8 +8,7 @@ import { RUN_FAILURE_WORDS, interruptionWords, storedRunFailureWords } from '@go
  * schedule". Nothing here names a mechanism or shows an id.
  */
 import { JOB_SIZES } from '@goondocks/myco-shared/execution-profile';
-import { holdSentence } from '@goondocks/myco-shared/run-holds';
-import { QUEUE_REASON_WORDS } from '@goondocks/myco-shared/runner-fleet';
+import { queuedRunSentence } from '@goondocks/myco-shared/run-holds';
 import { WORKER_DIAGNOSTIC_LOG } from '@goondocks/myco-shared/worker-log';
 import { redactSecrets } from '@goondocks/myco-shared/redact-secrets';
 import type { RepositoryFailure } from '@goondocks/myco-shared/repository';
@@ -70,6 +69,8 @@ export interface OutcomeCounts {
   /** Full-window run statuses when available. */
   runs?: Record<string, number>;
   alreadyCurrent?: number;
+  /** Runs a member cancelled. */
+  cancelled?: number;
 }
 
 export function outcomeHeadline(kind: OutcomeKind, c: OutcomeCounts): string {
@@ -85,6 +86,7 @@ export function outcomeHeadline(kind: OutcomeKind, c: OutcomeCounts): string {
   if (c.failed > 0 && c.failed === c.finished) return `Couldn’t ${taskVerb(words)}`;
   if (completed > 0) return NOTHING_NEW[kind];
   if (skipped > 0) return `${taskDoing(words)} was held off`;
+  if ((c.cancelled ?? 0) > 0) return `${taskDoing(words)} was cancelled`;
   return kind === 'map' && (c.alreadyCurrent ?? 0) > 0 ? 'The code map was already current' : `${taskDoing(words)} hasn’t run yet`;
 }
 
@@ -174,6 +176,7 @@ export function runLineWords(kind: OutcomeKind | null, run: Pick<RunFields, 'sta
   if (opening !== null) return opening;
   if (isCarriedMap(kind, run)) return 'The code map was already current';
   if (run.status === runStatus.key.skipped) return `Held off: ${skipWords(run.skipReasonCode ?? run.skipReason)}`;
+  if (run.result === 'cancelled') return 'Cancelled';
   if (run.result === 'failed_with_output') return 'Failed with output kept';
   if (run.result === 'failed') return 'Failed';
   if (run.result === 'unchanged') return 'Checked and changed nothing';
@@ -203,51 +206,26 @@ export function runLineWords(kind: OutcomeKind | null, run: Pick<RunFields, 'sta
 
 /** Why a run was held off, as the rest of "Held off: …". */
 export function skipWords(reason: string | null): string {
-  if (reason === null || reason.trim() === '') return 'Myco didn’t need to run it';
-  const known = SKIP_WORDS[reason];
-  if (known !== undefined) return known;
+  if (reason === null) return SKIP_REASON_WORDS.run_not_needed;
   // A reason the page has no words for reads plainly; the server's own sentence is never shown.
-  return 'Myco didn’t need to run it';
+  return Object.hasOwn(SKIP_REASON_WORDS, reason) ? SKIP_REASON_WORDS[reason as SkipReason] : SKIP_REASON_WORDS.run_not_needed;
 }
 
-const SKIP_WORDS: Readonly<Record<string, string>> = {
-  run_not_needed: 'Myco didn’t need to run it',
-  machine_did_not_start: 'no machine started it within a day',
-  max_runs_per_day: 'today’s run limit was reached',
-  reserved_runs_per_day: 'the rest of today’s runs are kept for when they’re needed',
-  input_unchanged: 'nothing new since the last run',
-  capability_off: 'it was switched off for this project',
-  already_running: 'one was already running',
-  no_stale_plans: 'there are no stale plans to review',
-};
+const startedByMyco = (startedBy: string): startedBy is keyof typeof STARTED_BY_MYCO => Object.hasOwn(STARTED_BY_MYCO, startedBy);
 
 /** Who started a run, as its panel says it; null where the run names no one. `name` turns a member id into a name. */
 export function startedByWords(startedBy: string | null, name: (id: string) => string | null): string | null {
   if (startedBy === null) return null;
-  if (startedBy === 'clock') return 'On its schedule';
-  if (startedBy === 'backfill') return 'To title imported sessions';
+  if (startedByMyco(startedBy)) return STARTED_BY_MYCO[startedBy];
   const who = name(startedBy);
   return who === null ? 'By a member' : `By ${who}`;
 }
 
 /** The same, as a chip beside a run in a list: "by Ada", or nothing for a run Myco started itself. */
 export function startedByChip(startedBy: string | null, name: (id: string) => string | null): string | null {
-  if (startedBy === null || startedBy === 'clock' || startedBy === 'backfill') return null;
+  if (startedBy === null || startedByMyco(startedBy)) return null;
   const who = name(startedBy);
   return who === null ? 'by a member' : `by ${who}`;
-}
-
-/** A capability as the reader knows it. */
-export const CAPABILITY_NAMES: Readonly<Record<string, string>> = {
-  vault_evolution: 'Learning',
-  spore_curation: 'Curating overlapping spores',
-  canopy: 'The code map',
-  cortex: 'Context for sessions',
-};
-
-/** "Learning is switched off for this project." */
-export function capabilityOffWords(capability: string): string {
-  return `${CAPABILITY_NAMES[capability] ?? 'This task'} is switched off for this project.`;
 }
 
 /** What a member reads when they may start no more runs of a task. The runs counted span every project, so when one frees up is not told. */
@@ -317,17 +295,19 @@ export function spendWords(spend: { tokens: Range; costUsd: Range; durationMs: R
 }
 
 /** A queued run's wait, as its line and its panel both say it: how long the task's queue is, what holds it in the holder's own sentence, and for how long. */
-export function queuedWords(run: Pick<RunFields, 'waitReason' | 'waitingSince' | 'taskQueued' | 'stoppedNote'>, now: number): string {
+export function queuedWords(run: Pick<RunFields, 'waitReason' | 'waitingSince' | 'taskQueued' | 'stoppedNote' | 'fleetWait'>, now: number): string {
   const queue = run.taskQueued === null ? null : run.taskQueued <= 1 ? 'Next in this task’s queue.' : `${run.taskQueued.toLocaleString()} of this task waiting.`;
-  const held = holdSentence(run.waitReason) ?? 'A limit on runs is holding it.';
+  const held = queuedRunSentence(run.waitReason, run.fleetWait?.reason);
   const age = run.waitingSince === null ? null : `Waiting ${sinceWords(run.waitingSince, now)}.`;
   return [run.stoppedNote ?? null, queue, held, age].filter((part): part is string => part !== null).join(' ');
 }
 
-/** What the machines report about a queued run, when that adds to the run's own hold. */
+/** What keeps the machines from a queued run, where another hold is what `queuedWords` says; null where it says this already. */
 export function fleetWaitWords(run: Pick<RunFields, 'fleetWait' | 'waitReason'>): string | null {
   const reason = run.fleetWait?.reason;
-  return reason === undefined || reason === 'ready' || reason === run.waitReason ? null : QUEUE_REASON_WORDS[reason];
+  if (reason === undefined || reason === 'ready' || reason === run.waitReason) return null;
+  const words = queuedRunSentence('worker', reason);
+  return words === queuedRunSentence(run.waitReason, reason) ? null : words;
 }
 
 /**
@@ -361,7 +341,6 @@ export function ranOn(worker: RunWorker | null, name: (id: string) => string | n
  * reader-facing reason; repository preparation failures use their structured code. The run's own record stays in
  * technical details.
  */
-const REPOSITORY_PREPARATION_WORDS = 'Myco couldn’t prepare the repository. Check its connection and branch, then try again.';
 
 /** A session ending after the task's work is complete. */
 export function lateSessionWords(code: string): string {
@@ -396,11 +375,8 @@ export function runErrorWords(code: string | null | undefined, reason: string | 
   const interrupted = interruptionWords(code, machine, status);
   if (interrupted !== null) return interrupted;
 
-  if (code === 'model_not_applied' && reason !== null) return `The agent couldn’t use the chosen model: ${reason}.`;
-  if (code === 'repository_unprepared') return repositoryFailure === null
-    ? REPOSITORY_PREPARATION_WORDS
-    : REPOSITORY_FAILURE_WORDS[repositoryFailure.code] ?? REPOSITORY_PREPARATION_WORDS;
-  return RUN_FAILURE_WORDS[code ?? ''] ?? RUN_FAILURE_WORDS.run_failed!;
+  if (code === 'repository_unprepared') return (repositoryFailure === null ? undefined : REPOSITORY_FAILURE_WORDS[repositoryFailure.code]) ?? runFailureWords(code);
+  return runFailureWords(code, reason);
 }
 
 /** The failures a machine's agent explained in its own words, which the machine keeps in its worker log. */
@@ -465,7 +441,7 @@ export function executionWords(execution: { harness: string; tier: string; model
 /** Why a run started now would wait, from what the server says would hold it and how many machines have checked in lately. */
 export function waitWords(heldBy: string, workers: number): string {
   if (workers === 0) return 'No machine that runs Myco’s tasks has checked in lately, so it would wait until one does.';
-  return holdSentence(heldBy) ?? 'Waiting for a machine to pick it up.';
+  return queuedRunSentence(heldBy, null);
 }
 
 /** How often a member may start a task, while they still may. */

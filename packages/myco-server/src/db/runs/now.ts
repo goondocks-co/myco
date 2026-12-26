@@ -2,7 +2,8 @@ import { IN_FLIGHT_RUN_STATUSES } from '../run-statuses.js';
 import { runStatus } from '@goondocks/myco-shared/vocabulary';
 import { taskHoldSql } from './queue.js';
 import type { RelationalStore } from '../../core/adapters.js';
-import { NOW_WATCHED_TASKS, unresolvedFailureRows } from './outcomes.js';
+import { unresolvedFailureRows } from './outcomes.js';
+import { WORK_TASKS } from './run-output.js';
 import { RUN_TOOL_EVENT } from './evidence.js';
 import { readSet } from '../index.js';
 import type { AdmittedProjects, ProjectKey } from '../../read/scope.js';
@@ -20,7 +21,7 @@ type Row = Record<string, unknown>;
  */
 const projects = admittedStatement<{ project_id: string; priority: number; activity: number }>('runs.todayProjects', `SELECT * FROM (SELECT p.project_id,CASE WHEN EXISTS(SELECT 1 FROM agent_runs r INDEXED BY idx_agent_runs_project_live
       WHERE r.project_id=p.project_id AND r.${IN_FLIGHT_RUN_STATUSES})
-    OR EXISTS(SELECT 1 FROM json_each('${JSON.stringify(NOW_WATCHED_TASKS)}') t
+    OR EXISTS(SELECT 1 FROM json_each('${JSON.stringify(WORK_TASKS)}') t
       WHERE EXISTS(SELECT 1 FROM (${unresolvedFailureRows('p.project_id', 't.value')}))) THEN 1 ELSE 0 END AS priority,
     COALESCE((${latestListedSessionReceipt('p.project_id')}),p.created_at) AS activity
     FROM v CROSS JOIN projects p ON p.project_id=v.project_id)

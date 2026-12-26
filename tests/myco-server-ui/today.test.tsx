@@ -110,7 +110,7 @@ const WORK: WorkAnswer = {
 const ATTENTION: AttentionAnswer = {
   items: [
     { kind: 'backup_overdue', tone: 'warn', lastBackupAt: NOW - 28 * 24 * HOUR, intervalHours: 24 },
-    { kind: 'outcome_failed', tone: 'bad', projectId: P_MYCO, outcome: 'map', task: 'canopy-map', failures: 3, since: NOW - 8 * HOUR, latestAt: NOW - 8 * HOUR, runId: 'run_c19f7a0e55' },
+    { kind: 'outcome_failed', tone: 'bad', projectId: P_MYCO, outcome: 'map', task: 'canopy-map', failures: 3, since: NOW - 8 * HOUR, latestAt: NOW - 8 * HOUR, runId: 'run_c19f7a0e55', reason: 'The agent reported an error and stopped.', retrying: false },
     { kind: 'access_key_expiring', tone: 'warn', grantId: 'eg_1', projectId: P_GONE, label: null, expiresAt: NOW + 3 * 24 * HOUR },
   ],
   unavailable: [],

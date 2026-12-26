@@ -101,11 +101,11 @@ export function NestedLines({ lines, total, label }: { lines: readonly NestedLin
 }
 
 /** A failure written beside its outcome: the cause, what to do, and where to look. */
-export function FailureNote({ tone, cause, next, action }: { tone: 'bad' | 'quiet'; cause: string; next: string; action?: { to: string; label: string } }) {
+export function FailureNote({ tone, cause, next, action }: { tone: 'bad' | 'quiet'; cause: string; next: string | null; action?: { to: string; label: string } }) {
   return (
     <div className={cn('mt-s2 flex max-w-measure flex-col gap-s1 rounded-control border px-s3 py-s2 t-small', tone === 'bad' ? 'border-line bg-bad-bg text-ink-2' : 'border-line bg-surface-2 text-ink-2')}>
       <p><span className={cn('font-medium', tone === 'bad' ? 'text-bad' : 'text-ink')}>{tone === 'bad' ? 'Why: ' : 'Stopped early: '}</span>{cause}</p>
-      <p>{next}</p>
+      {next !== null && <p>{next}</p>}
       {action !== undefined && (
         <ActionLink to={action.to}>{action.label} →</ActionLink>
       )}

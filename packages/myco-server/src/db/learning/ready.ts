@@ -1,9 +1,10 @@
 import { subjectCanRetry } from '../runs/interruptions.js';
 import { cardLearningAdmittedSql } from './admission.js';
-import { MANUAL_LEARNING_REQUEST, manualCardSessionsSql } from './manual.js';
+import { MANUAL_LEARNING_REQUEST, MANUAL_LEARNING_SESSION, manualCardRequestSql, manualCardSessionsSql } from './manual.js';
 import type { RelationalStore } from '../../core/adapters.js';
-import { commitNamed, read, readSet, write } from '../index.js';
+import { commitNamed, first, read, readSet, write } from '../index.js';
 import { IN_FLIGHT_RUN_STATUSES } from '../run-statuses.js';
+import { runStatus } from '@goondocks/myco-shared/vocabulary';
 import { learningEnabledSql } from '../../db/settings/admission.js';
 import { EXTRACTION_TASK } from '../../core/task-catalogue.js';
 import { CARD_TASK } from '@goondocks/myco-shared/turn-card';
@@ -82,14 +83,17 @@ const READINESS: Readonly<Record<LearningStage, Record<Readiness, (now: string) 
   },
 };
 
+/** The session holds a turn a model may summarize; one whose cards are not counted yet is taken to. */
+const holdsModelTurn = (turn: string): string => `(l.counted=1 OR EXISTS(SELECT 1 FROM turn_cards c INDEXED BY idx_turn_cards_model_due
+    WHERE c.project_id=l.project_id AND c.session_id=l.session_id AND c.state='pending' AND c.due_at IS NOT NULL AND ${turn}))`;
+
 /** Automatic sessions and named manual requests admit model-due turns for card runs. */
 export function learningEligible(kind: LearningStage, now: string, readiness: Readiness = 'now'): string {
   const at = READINESS[kind][readiness](now);
   const when = readiness === 'now' ? now : `MAX(${now},COALESCE(l.${kind === 'cards' ? 'card' : 'learning'}_deadline,${now}))`;
   const ready = kind === 'cards' ? cardLearningAdmittedSql(when, { automatic: at.automatic, manual: at.manual })
     : `${at.automatic} AND ${learningEnabledSql()} AND ${learningWindowSql(when)}`;
-  return `${ready}${kind === 'learning' ? ` AND ${subjectCanRetry('l.project_id', `'${EXTRACTION_TASK}'`, "'session:'||l.session_id")}` : ''}${kind === 'cards' ? ` AND (l.counted=1 OR EXISTS(SELECT 1 FROM turn_cards c INDEXED BY idx_turn_cards_model_due
-    WHERE c.project_id=l.project_id AND c.session_id=l.session_id AND c.state='pending' AND c.due_at IS NOT NULL AND ${at.turn}))` : ''}`;
+  return `${ready}${kind === 'learning' ? ` AND ${subjectCanRetry('l.project_id', `'${EXTRACTION_TASK}'`, "'session:'||l.session_id")}` : ''}${kind === 'cards' ? ` AND ${holdsModelTurn(at.turn)}` : ''}`;
 }
 
 /**
@@ -128,15 +132,39 @@ export async function stageHead(db: RelationalStore, stage: LearningStage, proje
   return rows[0] ?? null;
 }
 
-const handStartHead = read<[project: string, now: number], { sessionId: string }>({
-  name: 'learningReady.handStart',
-  sql: `SELECT session_id AS sessionId FROM learning_sessions INDEXED BY idx_learning_source_eligible
-    WHERE project_id=?1 AND eligible_at IS NOT NULL AND learning_ready_at<=?2 AND ${learningWindowSql('?2')}
-    ORDER BY source_activity_at DESC,session_id LIMIT 1`,
-});
+/** A session no run is learning from and no other request names. */
+const HAND_START_FREE = `${learningNotInFlight('learning')} AND NOT ${manualCardRequestSql({ project: 'l.project_id', session: 'l.session_id' })}`;
+/**
+ * The session a hand start that names none learns from: the Project's newest quiet one inside the window with anything
+ * unlearned, whether its turns are summarized or are ready to be.
+ */
+const HAND_START_HEAD = `SELECT sessionId FROM (
+    SELECT * FROM (SELECT l.session_id AS sessionId,l.source_activity_at AS at FROM learning_sessions l INDEXED BY idx_learning_source_eligible
+      WHERE l.project_id=?1 AND l.eligible_at IS NOT NULL AND l.learning_ready_at<=?2 AND ${learningWindowSql('?2')} AND ${HAND_START_FREE}
+      ORDER BY l.source_activity_at DESC,l.session_id LIMIT 1)
+    UNION ALL SELECT * FROM (SELECT l.session_id AS sessionId,l.source_activity_at AS at FROM learning_sessions l INDEXED BY idx_learning_card_ready
+      WHERE l.project_id=?1 AND l.card_stage='cards' AND l.init_state='ready' AND l.skipped_by_owner=0 AND ${learningWindowSql('?2')}
+        AND ${holdsModelTurn('c.due_at<=?2')} AND ${HAND_START_FREE}
+      ORDER BY l.source_activity_at DESC,l.session_id LIMIT 1))
+  ORDER BY at DESC,sessionId LIMIT 1`;
+const handStartHead = read<[project: string, now: number], { sessionId: string }>({ name: 'learningReady.handStart', sql: HAND_START_HEAD });
 
-/** An unnamed hand start reads the Project's newest due session inside the window. */
+/** An unnamed hand start reads the Project's newest session it can learn from. */
 export async function learningHeadSession(db: RelationalStore, project: string, now: number): Promise<string | null> {
-  const [rows] = await readSet(db, handStartHead.bind(project, now));
-  return rows[0]?.sessionId ?? null;
+  return (await first(db, handStartHead.bind(project, now)))?.sessionId ?? null;
+}
+
+const nameHandStart = write<[project: string, now: number, run: string], { dispatchSpec: string }>({ name: 'learningReady.nameHandStart',
+  sql: `UPDATE agent_runs SET dispatch_spec=json_set(dispatch_spec,'$.params',json_set(COALESCE(json_extract(dispatch_spec,'$.params'),'{}'),'$.session_id',(${HAND_START_HEAD})))
+    WHERE project_id=?1 AND id=?3 AND task='${EXTRACTION_TASK}' AND origin='manual' AND status='${runStatus.key.queued}' AND json_valid(dispatch_spec)
+      AND ${MANUAL_LEARNING_SESSION.replaceAll('r.', '')} IS NULL AND EXISTS(${HAND_START_HEAD}) RETURNING dispatch_spec AS dispatchSpec` });
+
+/**
+ * Names the session a queued hand start learns from, where its request named none, so its turns are summarized first
+ * like any named request's. The run's dispatch after it, or null where it already names one or the Project has none.
+ */
+export async function nameHandStartSession(db: RelationalStore, project: string, run: string, now: number): Promise<string | null> {
+  await advanceLearningDeadlines(db, now);
+  const { named } = await commitNamed(db, { named: nameHandStart.bind(project, now, run) });
+  return named.results[0]?.dispatchSpec ?? null;
 }

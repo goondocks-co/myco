@@ -15,6 +15,7 @@ export interface KindSummary extends OutcomeCounts {
   /** Runs by status, with map carry decisions counted separately. */
   runs: Record<string, number>;
   alreadyCurrent: number;
+  cancelled: number;
   /** Failed runs that kept what they produced; their output is counted above. */
   failedWithOutput: number;
   handedOn: number;
@@ -70,7 +71,7 @@ export function summarize(answer: WorkAnswer): KindSummary[] {
     let entry = byKind.get(outcome.kind);
     if (entry === undefined) {
       entry = {
-        kind: outcome.kind, routine: outcome.routine, projects: [], runs: {}, alreadyCurrent: 0, spores: 0, sessions: 0, maps: 0, produced: 0, failed: 0, finished: 0,
+        kind: outcome.kind, routine: outcome.routine, projects: [], runs: {}, alreadyCurrent: 0, cancelled: 0, spores: 0, sessions: 0, maps: 0, produced: 0, failed: 0, finished: 0,
         failedWithOutput: 0, handedOn: 0, latestAt: null, tokens: 0, costUsd: 0, runsWithoutCost: 0,
         spend: { tokens: null, costUsd: null, durationMs: null }, currentMaps: [], listed: [], failures: [], failureGroups: [], kept: [],
       };
@@ -79,6 +80,7 @@ export function summarize(answer: WorkAnswer): KindSummary[] {
     entry.projects.push(outcome.projectId);
     entry.produced += outcome.produced;
     entry.alreadyCurrent += outcome.alreadyCurrent ?? 0;
+    entry.cancelled += outcome.cancelled ?? 0;
     for (const [status, n] of Object.entries(outcome.runs)) entry.runs[status] = (entry.runs[status] ?? 0) + n;
     entry.spores += outcome.outcome.spores;
     entry.sessions += outcome.outcome.sessions;
@@ -126,7 +128,7 @@ export function summarize(answer: WorkAnswer): KindSummary[] {
 export interface CostSummary {
   costUsd: number;
   tokens: number;
-  /** Runs that started and finished. */
+  /** Runs that started and finished, a cancelled one among them. */
   runs: number;
   runsWithoutCost: number;
 }
@@ -135,7 +137,7 @@ export function costOf(kinds: readonly KindSummary[]): CostSummary {
   return kinds.reduce<CostSummary>((total, kind) => ({
     costUsd: total.costUsd + kind.costUsd,
     tokens: total.tokens + kind.tokens,
-    runs: total.runs + kind.finished,
+    runs: total.runs + kind.finished + kind.cancelled,
     runsWithoutCost: total.runsWithoutCost + kind.runsWithoutCost,
   }), { costUsd: 0, tokens: 0, runs: 0, runsWithoutCost: 0 });
 }

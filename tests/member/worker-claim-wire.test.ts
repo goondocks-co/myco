@@ -32,7 +32,7 @@ import { setAgents } from '../myco-server/helpers/agents-list.js';
 import { asOwnerPost, OWNER_ENV } from '../myco-server/helpers/owner.js';
 import { createServer } from '@myco-server-worker/pipeline.js';
 import { runnerCredential } from '../myco-server/helpers/worker-principal.js';
-import { RUN_CLOSE_ERROR } from '@myco-server-worker/core/run-postconditions.js';
+import { RUN_CLOSE_ERROR } from '@myco-server-worker/core/reader-codes.js';
 import { settingsWriter } from '@myco-server-worker/core/settings.js';
 import { turnOnGatedCapabilities } from '../myco-server/helpers/fixtures.ts';
 import { stubAcpHarness, STUB_DETECTED, STUB_HARNESS } from '../helpers/stub-acp-harness.ts';

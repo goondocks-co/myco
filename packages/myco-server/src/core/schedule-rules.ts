@@ -8,8 +8,8 @@
  */
 import type { RelationalStore, ServerEnv } from './adapters.js';
 import { DEPLOYMENT_LEAF_SPECS, isScheduleCount, settingTexts, storedSettings } from './settings.js';
-import { TASK_SCHEDULE, type ScheduleState, type TaskSchedule } from './jobs.js';
-import { EXTRACTION_TASK } from './task-catalogue.js';
+import { TASK_SCHEDULE, TITLING_BACKFILL_SCHEDULE, type ScheduleState, type TaskSchedule } from './jobs.js';
+import { EXTRACTION_TASK, TITLING_TASK } from './task-catalogue.js';
 import { MAP_TASK } from '@goondocks/myco-shared/canopy';
 import { capturedSinceMap } from './canopy.js';
 import { hasStalePlans } from './plan-curation.js';
@@ -87,6 +87,10 @@ export async function memberRunsPerDay(env: Pick<ServerEnv, 'db'>, task: string)
   const given = override !== null && typeof override === 'object' && !Array.isArray(override) ? override as Record<string, unknown> : {};
   return isScheduleCount(given.memberRunsPerDay) ? given.memberRunsPerDay : MEMBER_RUNS_PER_DAY_DEFAULT;
 }
+
+/** Whether wholly imported sessions are titled: the backfill's own switch, behind the Deployment's scheduling switch. */
+export const titlesImported = (leaves: ScheduleLeaves): boolean =>
+  leaves.enabled && scheduleFor(TITLING_TASK, TITLING_BACKFILL_SCHEDULE, leaves.overrides).enabled !== false;
 
 /** The schedule a task runs on for this Deployment: the declared block under the owner's override. */
 export function scheduleFor(task: string, declared: TaskSchedule, overrides: Record<string, unknown>): TaskSchedule {

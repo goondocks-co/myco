@@ -131,7 +131,7 @@ describe('Myco\'s work', () => {
     }]);
     expect(body.timeline.map((r: any) => [r.id, r.result, r.outcome.spores, r.failure])).toEqual([
       ['run_l3', 'failed', 0, { cause: 'the runtime went away', code: 'machine_unresponsive', error: 'the runtime went away', source: 'error' }],
-      ['run_l2', 'failed_with_output', 1, { cause: 'the run ended without its artifact', code: 'run_failed', error: 'the run ended without its artifact', source: 'error' }],
+      ['run_l2', 'failed_with_output', 1, { cause: 'the run ended without its artifact', code: 'ended_without_result', error: 'the run ended without its artifact', source: 'error' }],
       ['run_l1', 'produced', 2, null],
     ]);
     expect(body.hasMore).toBe(false);

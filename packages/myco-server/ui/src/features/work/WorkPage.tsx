@@ -339,7 +339,7 @@ function metaOf(summary: KindSummary, across: boolean, now: number): string {
   const latest = summary.latestAt === null ? '' : ` · the latest ${atWords(summary.latestAt, now)}`;
   const skipped = summary.runs.skipped ?? 0;
   const current = summary.alreadyCurrent > 0 ? ` · already current ${times(summary.alreadyCurrent)}` : '';
-  const held = skipped > 0 ? ` · held off ${times(skipped)}` : '';
+  const held = `${skipped > 0 ? ` · held off ${times(skipped)}` : ''}${summary.cancelled > 0 ? ` · cancelled ${times(summary.cancelled)}` : ''}`;
   if (summary.kind === 'map' && !across && summary.currentMaps.length === 1) {
     const map = summary.currentMaps[0]!;
     return `Now at ${map.branch} @ ${map.commit.slice(0, 7)}, ${atWords(map.generatedAt, now)}${held}${current}`;
@@ -351,6 +351,7 @@ function metaOf(summary: KindSummary, across: boolean, now: number): string {
     const queued = summary.runs.queued ?? 0;
     if (queued > 0) return `${count(queued, 'run')} waiting${where}${latest}${held}`;
     if (skipped > 0) return `Held off ${times(skipped)}${where}${latest}${current}`;
+    if (summary.cancelled > 0) return `Cancelled ${times(summary.cancelled)}${where}${latest}${current}`;
     if (summary.alreadyCurrent > 0) return `Already current ${times(summary.alreadyCurrent)}${where}${latest}`;
   }
   return `${count(summary.finished, runNoun(summary.kind), runNoun(summary.kind, 2))}${where}${latest}${held}${current}`;

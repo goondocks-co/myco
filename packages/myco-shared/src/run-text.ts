@@ -229,6 +229,33 @@ function failedCallsParse(text: string): boolean {
   });
 }
 
+const NOTED_CALLS = /(?:^|: )(a call|\d{1,9} calls) (?:failed or was refused|failed or were refused): (.+)$/;
+/** What a failed-calls note says in a reader's words: how many calls came back without an answer, and how. */
+function notedCallWords(note: RegExpExecArray): string {
+  const count = note[1] === 'a call' ? 1 : Number(note[1]!.split(' ')[0]);
+  const outcomes = new Set([...note[2]!.matchAll(/\S+ \((refused|timed out|failed|exit code -?\d{1,7})\)/g)].map(([, outcome]) => outcome!.startsWith('exit code') ? 'failed' : outcome!));
+  const [only] = outcomes;
+  const were = count === 1 ? 'was' : 'were';
+  const ended = outcomes.size !== 1 || /, and \d{1,9} more/.test(note[2]!) ? `failed or ${were} refused` : only === 'refused' ? `${were} refused` : only!;
+  return count === 1 ? `One of its calls ${ended}.` : `${count.toLocaleString('en-US')} of its calls ${ended}.`;
+}
+
+const STOP_WORDS: Readonly<Partial<Record<RunStopReason, string>>> = {
+  max_tokens: 'The agent reached the most it may write in one answer.',
+  max_turn_requests: 'The agent reached the most steps it may take in one run.',
+  cancelled: 'The agent’s session was stopped before it finished.',
+};
+
+/** What a stored run error says beyond its code, in a reader's words: the limit the agent reached, a session with no ending, or the calls that failed; null where it says no more. */
+export function runErrorReasonWords(error: string | null): string | null {
+  if (error === null) return null;
+  if (error === NO_ENDING) return 'The agent’s session closed without saying how it ended.';
+  const stop = parseRunError(error)?.stop ?? null;
+  if (stop !== null) return STOP_WORDS[stop] ?? null;
+  const note = NOTED_CALLS.exec(error);
+  return note === null || !failedCallsParse(error.slice(error.indexOf(`${note[1]!} `))) ? null : notedCallWords(note);
+}
+
 /** A run error as one of the sentences this module writes, with its code; null for any other text. */
 export function parseRunError(text: string): ParsedRunError {
   const stopped = /^the harness stopped: ([a-z_]+)(?: \((.+)\))?$/.exec(text);

@@ -19,7 +19,7 @@ import { HARNESS_MEMBER_ID, WORKER_LEASE_MS } from '@myco-server-worker/constant
 import { commit } from '@myco-server-worker/db/index.js';
 import { releaseRunsLapsedInUpdate } from '@myco-server-worker/db/runs/update-stop.js';
 import { serverUpdates } from '@myco-server-worker/core/server-updates.js';
-import { getRunDetail, listRuns } from '@myco-server-worker/read/runs.js';
+import { getRunDetail, listRuns, runAttempts } from '@myco-server-worker/read/runs.js';
 import worker_ from '@myco-server-worker/entry/cloudflare.js';
 
 const NOW = 4_000_000_000_000;
@@ -130,9 +130,11 @@ describe('a renewal or an end is for the attempt it names', () => {
     expect(await r.route(mac, '/worker/end', { ...named, status: 'completed' })).toMatchObject({ ended: false });
     expect(Object.keys(await read())).not.toContain('stoppedNote');
     expect(r.e.sqlite.query('SELECT interruptions FROM run_subject_interruptions').all()).toEqual([{ interruptions: 2 }]);
-    // A lapse after it says nothing of the update, which is over.
+    // A lapse after it says the runner stopped answering, and nothing of the update, which is over.
     await expireLeases(r.e.serverEnv, now + 1 + WORKER_LEASE_MS);
-    expect(Object.keys(await read())).not.toContain('stoppedNote');
+    expect(await read()).toMatchObject({ status: 'queued', stoppedNote: 'The runner stopped answering. The work starts again by itself.' });
+    expect((await r.claim(mac, now + 2 + WORKER_LEASE_MS)).claimed).toBe(true);
+    expect((await runAttempts(r.e.db, SCOPE, 'run_1')).rows.map((attempt) => attempt.queuedAgain)).toEqual([undefined, update, 'silence']);
   });
 
   it('renews the attempt a worker names and no earlier one, and refuses a renewal without an attempt', async () => {

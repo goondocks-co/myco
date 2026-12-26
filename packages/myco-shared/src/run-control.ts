@@ -1,18 +1,30 @@
 import { runStatus } from './vocabulary.js';
-import { runnerFallbackWords, storedKeyFailureWords } from './runner-fleet.js';
+import { storedKeyFailureTitle, storedKeyFailureWords } from './runner-fleet.js';
 import { HARNESS_CREDENTIALS } from './harness-providers.js';
 import { STORED_KEY_READER_CODES } from './run-diagnostic.js';
 import { memberHeaders } from './member-protocol.js';
 
+/** What a failure says beyond its code: a run whose login failed names that login, and one whose work was handed on says so; null for any other. */
 export function storedRunFailureWords(code: string | null | undefined, agent?: string | null, fallbackQueued = false): string | null {
   const failure = code === STORED_KEY_READER_CODES.out_of_credit ? 'out_of_credit'
     : code === STORED_KEY_READER_CODES.invalid_key ? 'invalid_key' : null;
   const slot = agent == null ? undefined : HARNESS_CREDENTIALS[agent]?.slot ?? undefined;
-  if (failure === null) return null;
-  return fallbackQueued && slot !== undefined
-    ? `${runnerFallbackWords(failure, slot)} This work was queued again.`
-    : storedKeyFailureWords(failure, slot, true);
+  if (!fallbackQueued) return failure === null ? null : storedKeyFailureWords(failure, slot, true);
+  return `${failure === null ? runFailureWords(code) : `${storedKeyFailureTitle(failure, slot)}.`} ${HANDED_ON_WORDS}`;
 }
+
+/** What became of the work of a run whose login or model failed and whose work went to the next entry on the list. */
+export const HANDED_ON_WORDS = 'Myco has already started this work again with the next agent or login on the list, so there’s nothing to start.';
+
+/** Who Myco itself starts runs as, each in words: its schedule, a task it was given, and work it takes up as it comes due. */
+export const STARTED_BY_MYCO = {
+  clock: 'On its schedule',
+  backfill: 'To title imported sessions',
+  deployment: 'By Myco',
+} as const;
+
+/** The code of a run a member cancelled. Such a run is stored as failed and reads everywhere as cancelled, never as a failure. */
+export const RUN_CANCELLED = 'run_cancelled';
 
 /** Consecutive interrupted attempts admitted before automatic work stops. */
 export const MAX_CONSECUTIVE_INTERRUPTION_ATTEMPTS = 3;
@@ -96,6 +108,8 @@ export const RUN_FAILURE_WORDS: Readonly<Record<string, string>> = {
   machine_unresponsive: 'Its time limit passed, so Myco ended it. Whether its machine stopped is not known.',
   task_start_failed: 'The machine could not start the task.',
   model_not_applied: 'The agent couldn’t use the chosen model.',
+  ended_without_report: 'The agent stopped without reporting what it did.',
+  ended_without_result: 'The agent finished without saving its result.',
   report_without_audit: 'The agent didn’t account for the steps it took, so its work couldn’t be checked.',
   [STORED_KEY_READER_CODES.out_of_credit]: storedKeyFailureWords('out_of_credit', undefined, true),
   [STORED_KEY_READER_CODES.invalid_key]: storedKeyFailureWords('invalid_key', undefined, true),
@@ -113,17 +127,28 @@ export const RUN_FAILURE_WORDS: Readonly<Record<string, string>> = {
   agent_permission_refused: 'The agent was refused a tool the task needs.',
   agent_tools_unlisted: 'The machine couldn’t list the task’s tools for the agent.',
   agent_tools_unused: 'The agent didn’t use Myco’s tools.',
-  run_cancelled: 'A member cancelled this run.',
+  [RUN_CANCELLED]: 'A member cancelled this run.',
   run_failed: 'The task stopped before it could finish.',
+  repository_unprepared: 'Myco couldn’t prepare the repository. Check its connection and branch, then try again.',
   completion_redirect: 'The model service redirected the request. Myco refuses provider redirects. '
     + 'Check the API base URL in Settings, then try again.',
 };
 
-/** What a run an update stopped says, both where it waits to start again and where its work is taken up by a new run. */
-export const STOPPED_FOR_UPDATE_WORDS = {
+/** Why a run failed, by its code, with what its record says beyond the code. */
+export function runFailureWords(code: string | null | undefined, reason: string | null = null): string {
+  if (code === 'model_not_applied' && reason !== null) return `The agent couldn’t use the chosen model: ${reason}.`;
+  const words = RUN_FAILURE_WORDS[code ?? ''] ?? RUN_FAILURE_WORDS.run_failed!;
+  return reason === null ? words : `${words} ${reason}`;
+}
+
+/** Why a run is back in the queue, both where it waits to start again and, for an update, where its work is taken up by a new run. */
+export const QUEUED_AGAIN_WORDS = {
   server: 'Stopped for a server update. The work starts again by itself.',
   machine: 'Stopped to update the machine it ran on. The work starts again by itself.',
+  silence: 'The runner stopped answering. The work starts again by itself.',
 } as const;
+
+export type QueuedAgain = keyof typeof QUEUED_AGAIN_WORDS;
 
 /** Reader words for recorded interruptions, with machine identity only where the caller may name it. */
 export function interruptionWords(code: string | null | undefined, machine: string | null = null, status = 'failed'): string | null {
@@ -132,11 +157,35 @@ export function interruptionWords(code: string | null | undefined, machine: stri
     case 'run_interrupted': return `The work was interrupted${where}. ${status === runStatus.key.skipped ? 'Myco will try again.' : 'Start it again when you are ready.'}`;
     case 'execution_abandoned': return 'The title was interrupted before a result was recorded. Myco will try again.';
     case 'run_interrupted_repeated': return `The work was interrupted three times${machine === null ? ' on a machine whose name is unavailable' : `, most recently on ${machine}`}. Automatic attempts have stopped.`;
-    case 'run_stopped_for_update': return STOPPED_FOR_UPDATE_WORDS.server;
-    case 'run_stopped_for_machine_update': return STOPPED_FOR_UPDATE_WORDS.machine;
+    case 'run_stopped_for_update': return QUEUED_AGAIN_WORDS.server;
+    case 'run_stopped_for_machine_update': return QUEUED_AGAIN_WORDS.machine;
     case 'title_interrupted_repeated': return 'Myco stopped after three attempts at this title.';
     case undefined:
     case null:
     default: return null;
   }
 }
+
+/** Why a run was held off, by the reason stored with it, as the rest of "Held off: …". */
+export const SKIP_REASON_WORDS = {
+  run_not_needed: 'Myco didn’t need to run it',
+  machine_did_not_start: 'no machine started it within a day',
+  max_runs_per_day: 'today’s run limit was reached',
+  reserved_runs_per_day: 'the rest of today’s runs are kept for when they’re needed',
+  input_unchanged: 'nothing new since the last run',
+  capability_off: 'it was switched off for this project',
+  already_running: 'one was already running',
+  no_stale_plans: 'there are no stale plans to review',
+  nothing_due: 'nothing from the last 7 days is ready to learn from. An open session is ready once it has been quiet for a while',
+  no_qualifying_group: 'no spores overlap enough to curate',
+  session_tombstoned: 'the session it was for was deleted',
+  unknown_project: 'the project is archived or no longer on this server',
+  repository_missing: 'the project has no repository. An admin can connect one in Project settings',
+  repository_unavailable: 'this server can’t read the project’s repository yet. Its operator runs myco server github-app',
+  harness_unavailable: 'this server can’t start tasks itself',
+  unknown_task: 'this server doesn’t have that task',
+  no_instruction: 'this server has no instructions for that task',
+  not_landed: 'no machine can run that task yet',
+  no_provider: 'search by meaning has no provider. An admin can choose one in Settings',
+} as const;
+export type SkipReason = keyof typeof SKIP_REASON_WORDS;

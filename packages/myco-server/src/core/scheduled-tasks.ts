@@ -34,6 +34,7 @@ import { admissionForTask, runTimeoutForTask } from './task-catalogue.js';
 import { sessions_listProjects as listProjects } from '../read/catalog/sessions.js';
 import { classify, emit } from '../telemetry.js';
 import { schedulerState } from './scheduler-state.js';
+import type { SkipReason } from '@goondocks/myco-shared/run-control';
 import { CLOCK_ACTOR, decideTask as decide, LATER_WAKE_SKIPS, readScheduleFacts, type ScheduleFacts, type ScheduleSkip } from './schedule-decision.js';
 export { CLOCK_ACTOR, readScheduleFacts };
 
@@ -95,7 +96,7 @@ const ceilingSkipId = (projectId: string, task: string, filledAt: number | null)
  * is declared here where none exists. An owner's own registration of it keeps
  * every field: this declares, it never edits.
  */
-async function recordClockSkip(env: ServerEnv, projectId: string, task: string, reason: string, id: string, now: number): Promise<void> {
+async function recordClockSkip(env: ServerEnv, projectId: string, task: string, reason: SkipReason, id: string, now: number): Promise<void> {
   await ensureAgent(env.db, { id: HARNESS_AGENT_ID, name: HARNESS_AGENT_ID, provider: null, model: null, enabled: true }, now);
   await recordSkipped(env.db, { projectId }, { id, agentId: HARNESS_AGENT_ID, task, reason, at: now });
 }

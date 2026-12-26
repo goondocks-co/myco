@@ -67,8 +67,9 @@ export interface TimelineInput {
   now: number;
 }
 
-/** Whether the run's canonical result records published output. */
-export function hasRunOutput(run: Pick<WorkRun, 'result'>): boolean {
+/** Whether the run left output: its canonical result records it, or it was cancelled after it had written some. */
+export function hasRunOutput(run: Pick<WorkRun, 'result' | 'outcome'>): boolean {
+  if (run.result === 'cancelled') return run.outcome.spores + run.outcome.sessions + run.outcome.maps > 0;
   return run.result === 'produced' || run.result === 'failed_with_output';
 }
 
@@ -122,13 +123,13 @@ export function buildTimeline({ sessions, runs, spores, window, now }: TimelineI
     return b.at - a.at || a.key.localeCompare(b.key);
   });
 
-  // Runs of the same kind, Project and failure state fold into the newest of them.
+  // Runs of the same kind, Project and ending (failed, cancelled or neither) fold into the newest of them.
   const merged: TimelineEntry[] = [];
-  const failed = (e: WorkEntry) => e.runs[0]!.result === 'failed';
+  const ending = (e: WorkEntry) => { const { result } = e.runs[0]!; return result === 'failed' || result === 'cancelled' ? result : null; };
   for (const entry of ordered) {
     if (entry.type === 'work' && (entry.kind === 'title' || entry.kind === 'card')) {
       const group = merged.find((m): m is WorkEntry => m.type === 'work' && m.kind === entry.kind && m.projectId === entry.projectId
-        && failed(m) === failed(entry) && m.runs[m.runs.length - 1]!.at! - entry.at <= WORK_FOLD_MS);
+        && ending(m) === ending(entry) && m.runs[m.runs.length - 1]!.at! - entry.at <= WORK_FOLD_MS);
       if (group !== undefined) {
         group.runs.push(...entry.runs);
         continue;

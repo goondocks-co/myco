@@ -5,6 +5,7 @@ import type { AdmittedProjects } from '../../read/scope.js';
 import { admittedStatement, bindAdmitted } from '../auth/admitted-page.js';
 import { readSet } from '../index.js';
 import { runParentLive } from '../runs/run-parent.js';
+import { cancelledRunSql } from '../runs/run-output.js';
 import { heldTerminal, RUNNER_HEADS_READY_SQL, runnerAttemptHistory, runnerTerminalHistory } from './heads.js';
 
 export interface RunnerFleetRow {
@@ -65,18 +66,23 @@ const SEEN = ', seen AS MATERIALIZED (SELECT project_id FROM v)';
 const admits = (project: string): string =>
   `CASE {vEvery} WHEN 1 THEN EXISTS (SELECT 1 FROM v WHERE v.project_id = ${project}) ELSE EXISTS (SELECT 1 FROM seen WHERE seen.project_id = ${project}) END`;
 const PROJECT_OF_HEAD = "json_extract(k.head, '$.projectId')";
+/** The status a runner's latest run is told with where a member cancelled it. */
+const CANCELLED_STATUS = 'cancelled';
+const headCancelled = (column: string): string => `EXISTS (SELECT 1 FROM agent_runs c WHERE c.project_id = json_extract(h.${column}, '$.projectId')
+      AND c.id = json_extract(h.${column}, '$.runId') AND ${cancelledRunSql('c')})`;
 /**
  * A head value naming its Project, or null where that Project is not admitted. A head is the newest across the server,
  * so one in an admitted Project is also the newest of those; `seek` finds the newest admitted run of a runner whose
  * head lies outside them, one seek a Project. Before the heads are complete, an unseeded runner's value comes from
  * those seeks for every reader. An attempt the runner started (`ended`) carries the status and end time of its run
- * once the runner's own attempt ended it. The inner limit keeps SQLite from finding the head again for each use.
+ * once the runner's own attempt ended it, or that a member cancelled it. A run a member cancelled is never the newest
+ * that failed (`failure`): the newest other one is found instead. The inner limit keeps SQLite from finding the head again for each use.
  */
-const headValue = (seek: boolean, column: string, history: string, ended = false): string => `(SELECT json_set(${ended
-  ? "CASE WHEN x.id IS NULL THEN k.head ELSE json_set(k.head, '$.status', x.status, '$.endedAt', x.completed_at) END" : 'k.head'},
+const headValue = (seek: boolean, column: string, history: string, { ended = false, failure = false } = {}): string => `(SELECT json_set(${ended
+  ? `CASE WHEN x.id IS NULL THEN k.head ELSE json_set(k.head, '$.status', CASE WHEN ${cancelledRunSql('x')} THEN '${CANCELLED_STATUS}' ELSE x.status END, '$.endedAt', x.completed_at) END` : 'k.head'},
       '$.projectName', (SELECT name FROM projects WHERE project_id = ${PROJECT_OF_HEAD}))
     FROM (SELECT CASE WHEN h.seeded = 1 OR ${RUNNER_HEADS_READY_SQL}
-      THEN CASE WHEN h.${column} IS NULL OR ${admits(`json_extract(h.${column}, '$.projectId')`)} THEN h.${column} ${seek ? `ELSE ${history} ` : ''}END
+      THEN CASE WHEN h.${column} IS NULL OR (${admits(`json_extract(h.${column}, '$.projectId')`)}${failure ? ` AND NOT ${headCancelled(column)}` : ''}) THEN h.${column} ${seek ? `ELSE ${history} ` : ''}END
       ELSE ${history} END AS head LIMIT 1) k ${ended ? `LEFT JOIN agent_runs x
       ON x.project_id = ${PROJECT_OF_HEAD} AND x.id = json_extract(k.head, '$.runId') AND x.status IN (${TERMINAL_SQL})
       AND x.completed_at IS NOT NULL AND ${heldTerminal('x', 'r.id')}` : ''}
@@ -92,9 +98,9 @@ const runnerColumns = (lastRuns: boolean) => `r.id, r.name, r.state, r.revision,
     b.task, b.started_at, b.lease_expires_at,
     u.channel, u.latest_version, u.last_check_at, u.last_result,
     q.id AS update_request_id, q.requested_at,
-    ${headValue(lastRuns, 'last_attempted', runnerAttemptHistory('r.id', 'seen'), true)},
+    ${headValue(lastRuns, 'last_attempted', runnerAttemptHistory('r.id', 'seen'), { ended: true })},
     ${lastRuns ? headValue(true, 'last_completed', runnerTerminalHistory('completed', 'r.id', 'seen')) : 'NULL AS last_completed'},
-    ${lastRuns ? headValue(true, 'last_failed', runnerTerminalHistory('failed', 'r.id', 'seen')) : 'NULL AS last_failed'},
+    ${lastRuns ? headValue(true, 'last_failed', runnerTerminalHistory('failed', 'r.id', 'seen'), { failure: true }) : 'NULL AS last_failed'},
     (SELECT json_group_array(json_object('harness', mc.harness, 'source', mc.source, 'available', mc.available,
       'fetchedAt', mc.fetched_at, 'receivedAt', mc.received_at)) FROM runner_model_catalogs mc WHERE mc.runner_id = r.id) AS models,
     EXISTS (SELECT 1 FROM runner_credentials c WHERE c.runner_id = r.id AND c.epoch = r.credential_epoch

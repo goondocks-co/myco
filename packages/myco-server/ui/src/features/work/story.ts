@@ -1,4 +1,5 @@
 import { finishedRun, inFlightRun, liveRun, runProgress, runStatus, type RunStatus } from '@goondocks/myco-shared/vocabulary';
+import { RUN_CANCELLED, type QueuedAgain } from '@goondocks/myco-shared/run-control';
 import { EFFORT_UNAPPLIED, profileModelVerdict } from '@goondocks/myco-shared/execution-profile';
 import { holdSentence } from '@goondocks/myco-shared/run-holds';
 import { callStepWords, callWords } from './call-words';
@@ -117,6 +118,14 @@ function versionRow(attempt: RunAttempt): StoryRow {
   });
 }
 
+/** Why a run went back to the queue, as the rest of "Back in the queue"; `runner` is the one that had it. */
+const QUEUED_AGAIN: Readonly<Record<QueuedAgain, (runner: string) => string>> = {
+  server: () => ': stopped for a server update',
+  machine: (runner) => `: stopped to update ${runner}`,
+  silence: (runner) => `: ${runner} stopped answering`,
+};
+const executorName = ({ executor }: RunAttempt): string => (executor.kind === 'runner' ? executor.name : null) ?? 'the machine it ran on';
+
 function claimRows(attempts: readonly RunAttempt[], attemptCount: number | null, memberName: (id: string) => string | null): StoryRow[] {
   const total = attemptCount ?? attempts.length;
   return attempts.flatMap((attempt, index) => {
@@ -124,7 +133,7 @@ function claimRows(attempts: readonly RunAttempt[], attemptCount: number | null,
     const position = total > 1 ? ` (attempt ${ordinal.toLocaleString()} of ${total.toLocaleString()})` : '';
     // The first attempt's wait begins at "Queued"; a later attempt's began when the run went back to the queue.
     const requeued = ordinal > 1 && typeof attempt.waitedSince === 'number'
-      ? [row({ key: `requeued-${attempt.attemptId}`, at: attempt.waitedSince, words: 'Back in the queue', source: 'saw', note: waitedNote(attempt.waitedFor) })]
+      ? [row({ key: `requeued-${attempt.attemptId}`, at: attempt.waitedSince, words: `Back in the queue${attempt.queuedAgain === undefined ? '' : QUEUED_AGAIN[attempt.queuedAgain](index === 0 ? 'the machine it ran on' : executorName(attempts[index - 1]!))}`, source: 'saw', note: waitedNote(attempt.waitedFor) })]
       : [];
     if (attempt.executor.kind === 'runner') {
       const name = attempt.executor.name ?? 'a runner';
@@ -194,6 +203,7 @@ export function runStory({ answer, calls, callsComplete, steps, startedBy, cause
   const timed: StoryRow[] = [];
   if (run.queuedAt !== null) timed.push(row({ key: 'queued', at: run.queuedAt, words: startedBy === null ? 'Queued' : `Queued, ${startedBy}`, source: 'saw' }));
   const claims = claimRows(answer.attempts, answer.attemptCount, memberName);
+  if (run.status === runStatus.key.queued && claims.length > 0 && run.waitingSince !== null) claims.push(row({ key: 'requeued-now', at: run.waitingSince, words: 'Back in the queue', source: 'saw', note: run.stoppedNote ?? null }));
   if (claims.length > 0) timed.push(...claims);
   else if (run.startedAt !== null) timed.push(row({ key: 'started', at: run.startedAt, words: 'Started', source: 'saw' }));
   timed.push(...groupCalls(calls));
@@ -284,7 +294,7 @@ const endings: Record<RunStatus, EndWords> = {
 function endRow(answer: RunDetailAnswer, at: number, inferred: boolean, cause: string): StoryRow {
   const status = runStatus.decode(answer.run.status);
   if (typeof status !== 'string') return row({ key: 'end', at, words: status.text, source: 'saw' });
-  if (answer.run.errorCode === 'run_cancelled') return row({ key: 'end', at, words: 'Cancelled', source: 'saw', tone: 'bad' });
+  if (answer.run.errorCode === RUN_CANCELLED) return row({ key: 'end', at, words: 'Cancelled', source: 'saw' });
   return row({ key: 'end', at, ...endings[status](answer, inferred, cause) });
 }
 
@@ -334,7 +344,7 @@ export interface AskedRow {
   tone: Tone;
 }
 
-const DID_NOT_DO_THE_WORK = new Set(['agent_tools_unused', 'report_without_audit']);
+const DID_NOT_DO_THE_WORK = new Set(['agent_tools_unused', 'ended_without_report', 'ended_without_result', 'report_without_audit']);
 
 function shortOfRule(evidence: RunCloseEvidence | null): boolean {
   return evidence !== null && (!evidence.hasReport || evidence.artifactPresent === false || evidence.skipSupported === false || evidence.hasAudit === false);
@@ -345,7 +355,7 @@ export function verdictOf({ run, outcomeEvidence, attemptCount }: RunDetailAnswe
   if (!runStatus.has(run.status)) return { words: run.status, source: 'saw', tone: null };
   if (inFlightRun(run.status)) return { words: 'Not known until it ends', source: 'none', tone: null };
   if (run.status === runStatus.key.skipped) return { words: 'Nothing ran, so nothing was asked of it', source: 'saw', tone: null };
-  if (run.errorCode === 'run_cancelled') return { words: run.startedAt === null && attemptCount === 0 ? 'Cancelled before it began' : 'Cancelled before it finished', source: 'saw', tone: 'bad' };
+  if (run.errorCode === RUN_CANCELLED) return { words: run.startedAt === null && attemptCount === 0 ? 'Cancelled before it began' : 'Cancelled before it finished', source: 'saw', tone: null };
   if (run.status === runStatus.key.completed) {
     if (outcomeEvidence?.skipSupported === true) return { words: 'Changed nothing, and Myco agrees', source: 'inferred', tone: 'good' };
     if (outcomeEvidence?.artifactPresent === true) {
@@ -483,5 +493,6 @@ const tryWords: Record<RunStatus, string> = {
 export function tryResultWords(run: Pick<Try, 'status' | 'result'>): string {
   const status = runStatus.decode(run.status);
   if (typeof status !== 'string') return status.text;
+  if (run.result === 'cancelled') return 'cancelled';
   return status === runStatus.key.completed && run.result === 'unchanged' ? 'changed nothing' : tryWords[status];
 }

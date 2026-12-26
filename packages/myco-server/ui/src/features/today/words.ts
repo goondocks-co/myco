@@ -8,7 +8,7 @@ import { interruptionWords } from '@goondocks/myco-shared/run-control';
  * signs in as reads "Myco".
  */
 import { runErrorWords } from '../work/words';
-import { kindWords, runNoun } from '../work/words';
+import { kindWords, runNoun, times } from '../work/words';
 import { jobArea, type JobArea } from '@goondocks/myco-shared/vocabulary';
 import { taskDoing, taskVerb, taskWords } from '@goondocks/myco-shared/task-words';
 import { harnessToolsElsewhere } from '@goondocks/myco-shared/setup-guidance';
@@ -117,7 +117,8 @@ export function workHeadline(kind: OutcomeKind, runs: readonly WorkRun[]): strin
   const produced = runs.filter(hasRunOutput);
   if (produced.length === 0) {
     const failed = runs.filter((run) => run.result === 'failed');
-    return failed.length > 0 ? failedHeadline(kind, failed.length) : 'Myco checked and changed nothing';
+    if (failed.length > 0) return failedHeadline(kind, failed.length);
+    return runs.some((run) => run.result === 'cancelled') ? `${taskDoing(kindWords(kind))} was cancelled${runs.length > 1 ? ` ${times(runs.length)}` : ''}` : 'Myco checked and changed nothing';
   }
   const spores = produced.reduce((sum, run) => sum + run.outcome.spores, 0);
   const sessions = produced.reduce((sum, run) => sum + run.outcome.sessions, 0);
@@ -150,6 +151,12 @@ export function failureNextStep(kind: OutcomeKind, keptOutput: boolean, opened =
     case 'title': return 'The session keeps its first prompt as its name until a later run titles it.';
     case 'map': case 'card': case 'spore-curation': case 'plan-curation': return `${where}.`;
   }
+}
+
+/** Why a failing task's latest run failed, with the machine it was interrupted on where that is what ended it. */
+export function failingWhy(item: Extract<AttentionItem, { kind: 'outcome_failed' }>): string {
+  const interrupted = item.interruptionMachine === undefined ? null : interruptionWords(item.interruptionCode ?? 'run_interrupted_repeated', item.interruptionMachine);
+  return interrupted ?? causeSentence(item.reason);
 }
 
 /** The cause of a failure as the rest of a sentence after "Why:", ending in a full stop. */
@@ -280,7 +287,7 @@ export function attentionWords(item: AttentionItem, now: number, projectName: (p
     case 'outcome_failed':
       return {
         title: item.failures === 1 ? `${taskDoing(kindWords(item.outcome))} failed` : `${count(item.failures, runNoun(item.outcome), runNoun(item.outcome, 2))} failed`,
-        detail: item.interruptionMachine !== undefined ? `${inProject(item.projectId)} ${interruptionWords(item.interruptionCode ?? 'run_interrupted_repeated', item.interruptionMachine)}` : `${inProject(item.projectId)} Nothing has succeeded since the first failure ${when(item.since, now)}.`,
+        detail: item.interruptionMachine !== undefined ? `${inProject(item.projectId)} ${failingWhy(item)}` : `${inProject(item.projectId)} ${failingWhy(item)} Nothing has succeeded since the first failure ${when(item.since, now)}.`,
         action: { label: 'See the last attempt', to: runPath(item.projectId, item.runId) },
         decline: { turnOffTask: { projectId: item.projectId, task: item.task, projectName: projectName(item.projectId) ?? 'this project' } },
       };

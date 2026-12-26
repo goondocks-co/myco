@@ -1,9 +1,11 @@
+import type { QueuedAgain } from '@goondocks/myco-shared/run-control';
 import type { RunPayer } from '@goondocks/myco-shared/runner-fleet';
 import type { HarnessStop, StoredKeyFailure } from '@goondocks/myco-shared/run-diagnostic';
 import type { ExecutionProfile } from '@goondocks/myco-shared/execution-profile';
 import type { RecordedIdentity, CostProvenance } from '@goondocks/myco-shared/worker-usage';
 import type { StepKind, StepOutcome, UnrecognizedCount } from '@goondocks/myco-shared/worker-steps';
 import type { RepositoryFailure } from '@goondocks/myco-shared/repository';
+import type { RunResult } from '../today/wire';
 
 export type RunCallPage = RunDetailAnswer['toolCallCoverage'] & { rows: RunDetailAnswer['toolCalls'] };
 
@@ -45,7 +47,7 @@ export interface RunFields {
   dryRun?: boolean;
   fleetWait?: { reason: import('@goondocks/myco-shared/runner-fleet').QueueReason; observedAt: number };
   requested: ExecutionProfile | null;
-  result: 'produced' | 'unchanged' | 'failed' | 'failed_with_output' | null;
+  result: RunResult | null;
   identity: RecordedIdentity;
   costProvenance: CostProvenance | null;
   provider: string | null;
@@ -161,6 +163,8 @@ export interface RunAttempt {
   waitedFor: string | null;
   /** When the stay in the queue this attempt ended began; null when the run was never queued or it was not recorded. */
   waitedSince: number | null;
+  /** Why the run had gone back to the queue before this attempt; absent for a first attempt and where it was not recorded. */
+  queuedAgain?: QueuedAgain;
   /** The runner's own version at the claim, as it last reported it; null where it reported none or no runner took it. */
   runnerVersion: string | null;
   /** The coding agent's version the claim reported for the harness it ran; null where it reported none. */

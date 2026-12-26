@@ -300,13 +300,14 @@ describe('the imported-session backfill', () => {
       await titleSession(r.env, { projectId: 'proj_1', sessionId: id, now: NOW, origin: ORIGIN });
     }
     r.sqlite.run(`UPDATE sessions SET titling_attempts = 3 WHERE session_id = 'stopped-in-flight'`);
+    r.sqlite.run(`UPDATE agent_runs SET status = 'running' WHERE json_extract(run_context, '$.session_id') = 'flight'`);
     r.session('titled', { title: 'Named', imported: false });
     r.session('open', { imported: false });
     r.sqlite.run(`UPDATE sessions SET ended_at = NULL WHERE session_id = 'open'`);
     const expected: Record<string, string | null> = {
       unsupported: 'capture_unsupported', failed: 'capture_stopped', 'at-end': 'no_material',
       capture: 'capture_pending', silent: 'no_material', imported: 'imported', waiting: 'waiting', 'requested-import': 'waiting',
-      flight: 'in_progress', 'stopped-in-flight': 'in_progress', stopped: 'stopped', titled: null, open: null, absent: null,
+      flight: 'in_progress', 'stopped-in-flight': 'queued', stopped: 'stopped', titled: null, open: null, absent: null,
     };
     const answered: Record<string, string | null> = {};
     for (const id of Object.keys(expected)) answered[id] = await reason(id);

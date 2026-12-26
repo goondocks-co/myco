@@ -21,7 +21,7 @@ import { capturedSinceMap, mapInputHash, readMapSettings } from '@myco-server-wo
 import { MAP_RULES } from '@myco-server-worker/core/canopy-input.js';
 import { claimNextRun, dispatchTask, endLeasedRun, prepareDispatch } from '@myco-server-worker/core/harness.js';
 import { connectRepository, githubFixture, SOURCE_URL, UNSIGNED_APP, withApp } from './helpers/github-app.js';
-import { RUN_CLOSE_ARTIFACT_ERROR } from '@myco-server-worker/core/run-postconditions.js';
+import { RUN_CLOSE_ARTIFACT_ERROR } from '@myco-server-worker/core/reader-codes.js';
 import { mapSourcePinOfRun } from '@myco-server-worker/db/runs/preparation.js';
 import { getRun } from '@myco-server-worker/db/runs/lifecycle.js';
 import { OUTCOME_TASKS, taskTools } from '@myco-server-worker/core/task-catalogue.js';

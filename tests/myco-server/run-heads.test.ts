@@ -176,7 +176,7 @@ it('keeps manual waiting reasons and active power separate from an automatic bud
     expect(before.waiting).toContainEqual(expect.objectContaining({count:1,why:expect.stringContaining('daily budget')}));
     expect(before.waiting).toContainEqual(expect.objectContaining({count:2,why:expect.stringContaining('runner')}));
     const {endQueuedRun}=await import('@myco-server-worker/core/harness.js');
-    await endQueuedRun(f.serverEnv,{projectId:'proj_1'},{id:'automatic'},f.now,{skipped:'test'});
+    await endQueuedRun(f.serverEnv,{projectId:'proj_1'},{id:'automatic'},f.now,{skipped:'nothing_due'});
     const after=await readWorkNow(f.serverEnv,{kind:'named',projectIds:['proj_1']},{kind:'named',projectIds:['proj_1']},f.now,false);
     expect(after.waiting.some(row=>/budget/i.test(row.why))).toBe(false);
     expect(after.waiting).toContainEqual(expect.objectContaining({count:2,why:expect.stringContaining('runner')}));

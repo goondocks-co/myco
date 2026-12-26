@@ -202,7 +202,7 @@ function CodeLines({ lines }: { lines: readonly string[] }) {
 }
 
 /** What the turn's card says happened: laid out by part, or as written when it reads as no card. */
-function WhatHappened({ card, learningAgedOut, partial }: { partial?: boolean; card: string | null | undefined; learningAgedOut: boolean }) {
+function WhatHappened({ card, learningAgedOut, summariesWait, partial }: { partial?: boolean; card: string | null | undefined; learningAgedOut: boolean; summariesWait: string | null }) {
   const parsed = card == null ? null : parseCard(card);
   if (isMechanical(parsed?.done ?? card)) return partial ? <p>Summary written from part of the turn.</p> : null;
   let body: ReactNode;
@@ -226,7 +226,7 @@ function WhatHappened({ card, learningAgedOut, partial }: { partial?: boolean; c
   } else if (card != null && card !== '') {
     body = <p className="whitespace-pre-wrap break-words t-small text-ink-2">{card}</p>;
   } else {
-    body = <p className="t-small text-muted">{learningAgedOut ? 'Not summarized because this session was not learned.' : 'Waiting for Myco to summarize this turn.'}</p>;
+    body = <p className="t-small text-muted">{learningAgedOut ? 'Not summarized because this session was not learned.' : summariesWait === null ? 'Waiting for Myco to summarize this turn.' : `Not summarized yet. ${summariesWait}`}</p>;
   }
   return (
     <section aria-label="What happened" className="flex flex-col gap-s2" data-testid="what-happened">
@@ -335,6 +335,8 @@ export interface TurnReaderProps {
   sessionId: string;
   turn: TurnRow;
   learningAgedOut?: boolean;
+  /** What a turn with no summary waits for, where something holds it. */
+  summariesWait?: string | null;
   agent?: string | null;
   author: string;
   contexts?: Record<string, { subagents: number }>;
@@ -351,7 +353,7 @@ export interface TurnReaderProps {
  * The one open turn: its prompt, what happened, the reply, then its tool use. This
  * is the only turn whose body is read; a steering prompt's body comes inside its parent's.
  */
-export function TurnReader({ projectId, sessionId, turn, agent = null, author, contexts, learningAgedOut = false, now, back, steps, link }: TurnReaderProps) {
+export function TurnReader({ projectId, sessionId, turn, agent = null, author, contexts, learningAgedOut = false, summariesWait = null, now, back, steps, link }: TurnReaderProps) {
   const detail = useTurnDetail(projectId, sessionId, turn.promptId, true);
   const body = detail.data;
   const elapsed = body?.metrics?.durationMs ?? null;
@@ -380,7 +382,7 @@ export function TurnReader({ projectId, sessionId, turn, agent = null, author, c
           <TurnPages projectId={projectId} sessionId={sessionId} promptId={turn.promptId} collection="attachments" initial={read.attachments} cursor={read.cursors?.attachments} rowKey={(row) => row.attachmentId} label="attachments">
             {(rows) => <Attachments projectId={projectId} attachments={rows} />}
           </TurnPages>
-          {(!isMechanical(turn.headline) || read.cardPartial) && <WhatHappened learningAgedOut={learningAgedOut} partial={read.cardPartial} card={read.card} />}
+          {(!isMechanical(turn.headline) || read.cardPartial) && <WhatHappened learningAgedOut={learningAgedOut} summariesWait={summariesWait} partial={read.cardPartial} card={read.card} />}
           <TurnContent projectId={projectId} sessionId={sessionId} promptId={turn.promptId} agent={agent} contexts={contexts} body={read} total={turn.toolCallCount} failed={turn.failedTools} rollup={turn.toolRollup ?? null} held={{ replies: turn.responseCount, children: turn.childCount, plans: turn.planCount }} />
         </>}
       </ReadState>

@@ -5,6 +5,8 @@ import { credentialEnvFor } from '@goondocks/myco-shared/harness-providers';
 import { deploymentSecretStore } from '@myco-server-worker/core/secrets.js';
 import { readTaskStartPreview } from '@myco-server-worker/read/task-start.js';
 import { readFleetProjection } from '@myco-server-worker/db/runs/fleet.js';
+import { readWorkNow } from '@myco-server-worker/read/work-now.js';
+import { QUEUE_REASON_WORDS } from '@goondocks/myco-shared/runner-fleet';
 import { readSetupProgress } from '@myco-server-worker/db/identity/setup.js';
 /**
  * Runners: a Deployment-owned execution identity, registered through the device flow, that claims and drives the
@@ -327,6 +329,7 @@ describe('a runner-only machine', () => {
       expect(fleet.runners[0]).toMatchObject({ display: 'Not ready', readiness: { code: 'incompatible',
         reason: 'Newer than its server, so it takes no work. Run myco server update --target cloudflare on the machine that manages it.' } });
       expect((await readFleetProjection(r.env, { kind: 'unrestricted' }, r.now())).queue.reasons).toEqual([{ reason: 'server_behind', count: 1 }]);
+      expect((await readWorkNow(r.env, { kind: 'unrestricted' }, { kind: 'unrestricted' }, r.now(), true)).waiting).toContainEqual(expect.objectContaining({ why: QUEUE_REASON_WORDS.server_behind }));
       expect(r.row('SELECT status, error FROM agent_runs')).toEqual({ status: 'queued', error: null });
       expect(r.row('SELECT COUNT(*) AS n FROM agent_run_attempts')).toEqual({ n: 0 });
     } finally { r.e.sqlite.close(); }

@@ -17,7 +17,7 @@
 import type { LoginKind } from './agents-list.js';
 import { isLoginFailure, isStoredKeyFailure, type LoginFailure, type StoredKeyFailure } from './run-diagnostic.js';
 import { RETIRED_RUNNER_HOLD_PREFIX, RETIRED_RUNNER_HOLD_WORDS, type RetiredRunnerHold } from './retired-runner-harnesses.js';
-import { agentHasStoredKey, storedKeyFailureWords } from './runner-fleet.js';
+import { agentHasStoredKey, QUEUE_REASON_WORDS, storedKeyFailureWords, type QueueReason } from './runner-fleet.js';
 import { RUNNER_HARNESSES } from './runner-harnesses.generated.js';
 import { HARNESS_CREDENTIALS } from './harness-providers.js';
 import { harnessName, JOB_SIZES, PROFILE_HARNESSES } from './execution-profile.js';
@@ -272,3 +272,24 @@ export function holdSentence(holder: string | null, place?: HoldPlace): string |
   }
   return holder !== null && Object.hasOwn(HELD_BY_WORDS, holder) ? HELD_BY_WORDS[holder as HeldBy] : null;
 }
+
+/**
+ * Why a queued run waits, in one sentence. Its own hold says it, except where that hold is only that no machine has
+ * taken it: then the fleet's reason says what keeps the machines from it, where there is one.
+ */
+export function queuedRunSentence(heldBy: string | null, fleet: QueueReason | null | undefined): string {
+  const held = heldBy === 'worker' ? null : holdSentence(heldBy);
+  if (held !== null) return held;
+  if (fleet === 'capacity') return HELD_BY_WORDS.fleet;
+  return fleet == null || fleet === 'ready' || fleet === 'unavailable' ? HELD_BY_WORDS.worker : QUEUE_REASON_WORDS[fleet];
+}
+
+/** A capability as the reader knows it. */
+const CAPABILITY_NAMES: Readonly<Record<string, string>> = {
+  vault_evolution: 'Learning',
+  spore_curation: 'Curating overlapping spores',
+  canopy: 'The code map',
+  cortex: 'Context for sessions',
+};
+/** "Learning is switched off for this project." */
+export const capabilityOffWords = (capability: string): string => `${CAPABILITY_NAMES[capability] ?? 'This task'} is switched off for this project.`;

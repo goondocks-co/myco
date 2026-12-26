@@ -18,7 +18,7 @@ import { write } from '../index.js';
 import { PROJECT_ID_GRAMMAR } from '../project-id.js';
 import { jsonKeys, trigger, type Trigger } from '../ddl.js';
 import type { CatchupFamily } from '../projections/family.js';
-import { runResultSql } from './run-output.js';
+import { storedResultSql } from './run-output.js';
 
 export const RUN_HOUR_PROJECTION = 'run_hour';
 const RUN_HOUR_PHASE = 'runHours';
@@ -44,7 +44,7 @@ export type FactFilter = typeof FACT_FILTERS[number];
 const BUCKET = ['hour', 'project_id', 'task', 'runner_id', 'harness', 'result', 'error_code'] as const;
 const FACT = ['project_id', 'run_id', 'at', 'hour', 'task', 'runner_id', 'harness', 'result', 'outcome', 'error_code', 'wait_ms'] as const;
 /** A run's fact, its columns in `FACT` order, over the run row `r`. */
-const factOf = (r: string, result = runResultSql(r), outcome = outcomeOf(result)) => {
+const factOf = (r: string, result = storedResultSql(r), outcome = outcomeOf(result)) => {
   return [`${r}.project_id`, `${r}.id`, `${r}.completed_at`, hourOf(`${r}.completed_at`), `COALESCE(${r}.task,'')`, runRunnerSql(r),
     `COALESCE(${r}.harness,'')`, result, outcome, `COALESCE(${r}.error_code,'')`, waited(r)];
 };
@@ -65,8 +65,8 @@ export function runHourTriggers(): Trigger[] {
 /** The terminal facts shared by live endings and catch-up; `interrupted` is the endings counted as interrupted. */
 const eligibleFact = (r: string, interrupted = isInterruptedRunSql(r)) => `(${r}.${FINISHED_RUN_STATUSES} OR (${interrupted})) AND ${r}.completed_at IS NOT NULL`;
 const terminalFact = (r: string, interrupted = isInterruptedRunSql(r)) => {
-  const result = `CASE WHEN ${interrupted} THEN 'interrupted' ELSE ${runResultSql(r)} END`;
-  return factOf(r, result, `CASE WHEN ${interrupted} THEN 'interrupted' ELSE ${outcomeOf(runResultSql(r))} END`);
+  const result = `CASE WHEN ${interrupted} THEN 'interrupted' ELSE ${storedResultSql(r)} END`;
+  return factOf(r, result, `CASE WHEN ${interrupted} THEN 'interrupted' ELSE ${outcomeOf(storedResultSql(r))} END`);
 };
 export function interruptedRunHourTriggers(): Trigger[] {
   return [

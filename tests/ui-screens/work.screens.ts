@@ -69,15 +69,15 @@ async function expectFixtureWeek(page: Page, role: 'admin' | 'member'): Promise<
   const map = card(page, 'map');
   const failure = map.locator('[data-failure="open"]');
   await expect(failure).toContainText('1 code map update failed this week');
-  await expect(failure).toContainText('The task stopped before it could finish.');
+  await expect(failure).toContainText('The agent finished without saving its result.');
   await expect(failure).not.toContainText('repo.sha256');
   // Lin's own machine is named to Lin; to Ada it reads as Lin's, never by its name.
-  if (role === 'member') await expect(failure).toContainText('On Lin’s build box: The task stopped before it could finish.');
-  else await expect(failure).toContainText('On Lin’s machine: The task stopped before it could finish.');
+  if (role === 'member') await expect(failure).toContainText('On Lin’s build box: The agent finished without saving its result.');
+  else await expect(failure).toContainText('On Lin’s machine: The agent finished without saving its result.');
   await expect(failure).toContainText('Open the run to see where it stopped.');
   await failure.getByRole('button', { name: 'Details' }).click();
   await expect(failure).toContainText('the run ended without its artifact');
-  await expect(failure).toContainText('The task stopped before it could finish.');
+  await expect(failure).toContainText('The agent finished without saving its result.');
   await failure.getByRole('button', { name: 'Details' }).click();
   await expect(failure.getByRole('link', { name: 'Open the latest attempt →' })).toBeVisible();
   await expect(map.getByRole('list', { name: 'Latest code map updates' })).toContainText(role === 'admin' ? 'by you' : 'by Ada');
@@ -102,7 +102,7 @@ test.describe('Myco’s work', () => {
       await watch.navigate(async () => {
         await card(page, 'map').getByRole('link', { name: 'Open the latest attempt →' }).click();
         await expect(page).toHaveURL(/\/work\/runs\//);
-        await expect(panel.locator('[data-run-failure]')).toContainText('The task stopped before it could finish.');
+        await expect(panel.locator('[data-run-failure]')).toContainText('The agent finished without saving its result.');
       });
       await expect(panel).not.toContainText('the run ended without its artifact');
       await expect(panel.locator('[data-run-report]')).toContainText('repo.sha256');

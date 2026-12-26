@@ -1,4 +1,5 @@
 import { runStatus } from '@goondocks/myco-shared/vocabulary';
+import { RUN_CANCELLED } from '@goondocks/myco-shared/run-control';
 import { MAP_TASK } from '@goondocks/myco-shared/canopy';
 import { CARD_TASK } from '@goondocks/myco-shared/turn-card';
 import { CURATION_TASK, EXTRACTION_TASK, PLAN_CURATION_TASK, RETAINED_TASKS, SEEDING_TASK, TITLING_TASK, type RetainedTask } from '../../core/task-catalogue.js';
@@ -7,8 +8,15 @@ import { EMBEDDING_REPORT_ACTION, EMBEDDING_TASK } from '../../core/embedding/ta
 import { RUN_WRITE_EVENT } from './evidence.js';
 import { PLAN_CURATION_TOOL } from '../../core/plan-curation.js';
 
-/** A terminal run's outcome, determined by the output it recorded. */
-export type RunResult = 'produced' | 'unchanged' | 'failed' | 'failed_with_output';
+/** A terminal run's outcome as it is counted: determined by its status and the output it recorded. */
+export type StoredRunResult = 'produced' | 'unchanged' | 'failed' | 'failed_with_output';
+/** A terminal run's outcome as it is read: a run a member cancelled is no failure, whatever it saved first. */
+export type RunResult = StoredRunResult | 'cancelled';
+
+/** Whether a member cancelled the run `a`. */
+export const cancelledRunSql = (a: string): string => `COALESCE(${a}.error_code,'')='${RUN_CANCELLED}'`;
+/** A counted outcome as it is read, by the run's error code. */
+export const readResult = <Result extends string>(stored: Result, errorCode: string | null): Result | 'cancelled' => errorCode === RUN_CANCELLED ? 'cancelled' : stored;
 
 /**
  * Where a task's run records that it changed something: spores it authored, a landed write through one tool (with a
@@ -71,8 +79,11 @@ export const producedSql = (a: string, tasks: readonly string[] = RETAINED_TASKS
   WHEN '${task}' THEN ${outputSql(a, output)}`).join('')}
   ELSE 0 END END)`;
 
-/** The same recorded-output judgment serves detail, project lists and the work window. */
-export const runResultSql = (a: string): string => `(CASE
+/** The recorded-output judgment the hourly counters store. */
+export const storedResultSql = (a: string): string => `(CASE
   WHEN ${a}.status = '${runStatus.key.failed}' THEN CASE WHEN ${producedSql(a)} THEN 'failed_with_output' ELSE 'failed' END
   WHEN ${a}.status = '${runStatus.key.completed}' THEN CASE WHEN ${producedSql(a)} THEN 'produced' ELSE 'unchanged' END
   ELSE NULL END)`;
+
+/** The same judgment as it is read: it serves detail and the run lists. */
+export const runResultSql = (a: string): string => `(CASE WHEN ${a}.status='${runStatus.key.failed}' AND ${cancelledRunSql(a)} THEN 'cancelled' ELSE ${storedResultSql(a)} END)`;

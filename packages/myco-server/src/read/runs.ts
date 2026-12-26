@@ -2,7 +2,7 @@ import { runStatus, terminalRun } from '@goondocks/myco-shared/vocabulary';
 import { isStoredKeyFailure, type StoredKeyFailure } from '@goondocks/myco-shared/run-diagnostic';
 import { visibleRunHolder } from '@goondocks/myco-shared/run-holds';
 import { isRetiredRunnerHold, QUEUE_REASON_WORDS } from '@goondocks/myco-shared/runner-fleet';
-import { STOPPED_FOR_UPDATE_WORDS } from '@goondocks/myco-shared/run-control';
+import { QUEUED_AGAIN_WORDS, type QueuedAgain } from '@goondocks/myco-shared/run-control';
 import { claimSettings, pinnedRetiredHold } from '../core/worker-selection.js';
 import { parseRepositoryFailure, parseHarnessStop, LATE_HARNESS_ERROR_NOTE, type HarnessStop } from '@goondocks/myco-shared/run-text';
 import { type RepositoryFailure } from '@goondocks/myco-shared/repository';
@@ -22,7 +22,7 @@ import { HARNESS_MEMBER_ID } from '../constants.js';
 import { runOutcomeCounts, type RunOutcomeCounts } from '../db/runs/reads.js';
 import { attemptsReceived, runEvidenceHead } from '../db/runs/evidence.js';
 import { readRunCloseEvidence, type RunCloseEvidence } from '../core/run-postconditions.js';
-import { runErrorCode, visibleRunErrorCode, skipReasonCode } from '../core/reader-codes.js';
+import { runErrorCode, runErrorReason, visibleRunErrorCode, skipReasonCode } from '../core/reader-codes.js';
 import { requestedProfile, type ExecutionProfile } from '@goondocks/myco-shared/execution-profile';
 import { servedPromptCount } from '../db/runs/served-prompts.js';
 import { type RunResult } from '../db/runs/run-output.js';
@@ -187,6 +187,8 @@ export interface RunAttemptRow {
   waitedFor: string | null;
   /** When the stay in the queue this attempt ended began; null when the run was never queued or it was not recorded. */
   waitedSince: number | null;
+  /** Why the run had gone back to the queue before this attempt: an update, or a runner that stopped answering; absent for a first attempt and where it was not recorded. */
+  queuedAgain?: QueuedAgain;
   /** The runner's own version at the claim, as it last reported it; null where it reported none or no runner took it. */
   runnerVersion: string | null;
   /** The coding agent's version the claim reported for the harness it ran; null where it reported none. */
@@ -307,7 +309,7 @@ function toListRow(row: Record<string, unknown>, ownNames: ReadonlyMap<string, s
     queuedAt: num(row.queued_at),
     heldBy: visibleRunHolder(text(row.held_by), includeSignIn),
     ...(isRetiredRunnerHold(waitReason) ? { waitReasonNote: QUEUE_REASON_WORDS[waitReason] } : {}),
-    ...(row.stopped_for_update == null ? {} : { stoppedNote: STOPPED_FOR_UPDATE_WORDS[row.stopped_for_update as keyof typeof STOPPED_FOR_UPDATE_WORDS] }),
+    ...(row.queued_again == null ? {} : { stoppedNote: QUEUED_AGAIN_WORDS[row.queued_again as QueuedAgain] }),
     waitReason,
     waitingSince: num(row.waiting_since),
     taskQueued: num(row.task_queued),
@@ -339,7 +341,7 @@ function toDetailRow(row: Record<string, unknown>, ownNames: ReadonlyMap<string,
     resumeAttempts: (row.resume_attempts as number | null) ?? 0,
     errorCode: visibleRunErrorCode(runErrorCode(text(row.error), text(row.error_code)), includeSignIn),
     lastRenewedAt: num(row.last_renewed_at),
-    errorReason: text(row.error_reason),
+    errorReason: runErrorReason(text(row.error), text(row.error_reason)),
     ...(repositoryFailure === null ? {} : { repositoryFailure }),
     error: text(row.error),
     dispatchedBy: text(row.dispatched_by),
@@ -524,6 +526,7 @@ const attemptOf = (received: ReadonlyMap<string, number> | null, includeSignIn =
   steps: row.total === null || received === null ? null : { total: Number(row.total), received: received.get(row.attemptId) ?? 0, overflow: Number(row.overflow ?? 0), unrecognized: unrecognizedOf(row.unrecognized) },
   waitedFor: visibleRunHolder(row.waitedFor, includeSignIn),
   waitedSince: row.waitedSince === null ? null : Number(row.waitedSince),
+  ...(row.queuedAgain === null ? {} : { queuedAgain: row.queuedAgain }),
   runnerVersion: row.runnerVersion,
   agentVersion: row.agentVersion,
   harness: row.harness,

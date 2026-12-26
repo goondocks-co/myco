@@ -12,12 +12,13 @@ import type { RelationalStore } from '../core/adapters.js';
 import type { AdmittedProjects } from './scope.js';
 import { endedRuns, runHourWindow, type EndedRunCursor, type EndedRunFilters, type EndedRunPage, type RunHourRow, type RunOutcome, type RunResult } from '../db/runs/hour-reads.js';
 import { HOUR_MS } from '../db/runs/run-hours.js';
+import { readResult } from '../db/runs/run-output.js';
 
 /** The spans the page reads: a day by the hour, or a week by the day. */
 export const RUN_WINDOWS = { day: { hours: 24, sliceHours: 1 }, week: { hours: 7 * 24, sliceHours: 24 } } as const;
 export type RunWindow = keyof typeof RUN_WINDOWS;
 
-const OUTCOME: Readonly<Record<RunResult, RunOutcome>> = { produced: 'worked', unchanged: 'unchanged', failed: 'failed', failed_with_output: 'failed', interrupted: 'interrupted' };
+const OUTCOME: Readonly<Record<RunResult, RunOutcome>> = { produced: 'worked', unchanged: 'unchanged', failed: 'failed', failed_with_output: 'failed', interrupted: 'interrupted', cancelled: 'cancelled' };
 
 /** The dimensions failures are grouped by. */
 export const FAILURE_DIMENSIONS = ['cause', 'runner', 'agent', 'task'] as const;
@@ -26,7 +27,7 @@ const KEY_OF: Readonly<Record<FailureDimension, (row: RunHourRow, includeSignIn:
   cause: (row, includeSignIn) => visibleRunErrorCode(row.error_code, includeSignIn) ?? '', runner: (row) => row.runner_id, agent: (row) => row.harness, task: (row) => row.task,
 };
 
-interface Counts { worked: number; unchanged: number; failed: number; interrupted?: number }
+interface Counts { worked: number; unchanged: number; failed: number; interrupted?: number; cancelled?: number }
 const empty = (): Counts => ({ worked: 0, unchanged: 0, failed: 0 });
 /** '' in a counter row means the run recorded none; the page reads that as null. */
 const named = (value: string): string | null => (value === '' ? null : value);
@@ -70,7 +71,7 @@ export async function readRunHours(db: RelationalStore, admitted: AdmittedProjec
   const lanes = new Map<string, Map<number, Counts>>();
   const groups = Object.fromEntries(FAILURE_DIMENSIONS.map((d) => [d, new Map<string, { runs: number; prior: number; slices: number[]; latestHour: number | null }>()])) as Record<FailureDimension, Map<string, { runs: number; prior: number; slices: number[]; latestHour: number | null }>>;
   for (const row of rows) {
-    const outcome = OUTCOME[row.result];
+    const outcome = OUTCOME[readResult(row.result, row.error_code)];
     const current = row.hour >= since;
     if (current) {
       totals[outcome] = (totals[outcome] ?? 0) + row.runs;

@@ -1,16 +1,32 @@
 import { shortTime } from '../work/words';
-import type { RunHoursAnswer } from './RunsPage';
+import type { Counts, RunHoursAnswer } from './RunsPage';
 
 export type RunsWindow = 'day' | 'week';
-interface Slice { at: number; worked: number; unchanged: number; failed: number; interrupted: number }
+interface Slice { at: number; worked: number; unchanged: number; failed: number; interrupted: number; cancelled: number }
 type Lane = RunHoursAnswer['lanes'][number];
 
 const HOUR_MS = 3_600_000;
 
+/** Every run that finished among these counts, however it ended. */
+export const finishedIn = (counts: Counts): number => counts.worked + counts.unchanged + counts.failed + (counts.interrupted ?? 0) + (counts.cancelled ?? 0);
+
+/** These counts by how the runs ended: "4 worked, 2 changed nothing, 1 failed", then any interrupted or cancelled. */
+export function endedWords(counts: Counts): string {
+  const said = (n: number, words: string) => `${n.toLocaleString()} ${words}`;
+  return [said(counts.worked, 'worked'), said(counts.unchanged, 'changed nothing'), said(counts.failed, 'failed'),
+    ...(counts.interrupted ? [said(counts.interrupted, 'interrupted')] : []), ...(counts.cancelled ? [said(counts.cancelled, 'cancelled')] : [])].join(', ');
+}
+
+/** The counts of several hours together. */
+export const countsOf = (hours: readonly Counts[]): Counts => hours.reduce<Counts>((sum, hour) => ({
+  worked: sum.worked + hour.worked, unchanged: sum.unchanged + hour.unchanged, failed: sum.failed + hour.failed,
+  interrupted: (sum.interrupted ?? 0) + (hour.interrupted ?? 0), cancelled: (sum.cancelled ?? 0) + (hour.cancelled ?? 0),
+}), { worked: 0, unchanged: 0, failed: 0 });
+
 /** A lane's counts in each slice of the window, oldest first, a slice with nothing finished included. */
 export function slicesOf(answer: Pick<RunHoursAnswer, 'window'>, lane: Lane): Slice[] {
   const { since, until, sliceMs } = answer.window;
-  const slices = Array.from({ length: Math.round((until - since) / sliceMs) }, (_, i): Slice => ({ at: since + i * sliceMs, worked: 0, unchanged: 0, failed: 0, interrupted: 0 }));
+  const slices = Array.from({ length: Math.round((until - since) / sliceMs) }, (_, i): Slice => ({ at: since + i * sliceMs, worked: 0, unchanged: 0, failed: 0, interrupted: 0, cancelled: 0 }));
   for (const hour of lane.hours) {
     const slice = slices[Math.floor((hour.hour - since) / sliceMs)];
     if (slice === undefined) continue;
@@ -18,6 +34,7 @@ export function slicesOf(answer: Pick<RunHoursAnswer, 'window'>, lane: Lane): Sl
     slice.unchanged += hour.unchanged;
     slice.failed += hour.failed;
     slice.interrupted += hour.interrupted ?? 0;
+    slice.cancelled += hour.cancelled ?? 0;
   }
   return slices;
 }
@@ -51,7 +68,7 @@ export interface QuietSpell { from: number; to: number; words: string }
 export function gapsOf(answer: Pick<RunHoursAnswer, 'window' | 'lanes'>, now: number): QuietSpell[] {
   const { since } = answer.window;
   const end = Math.floor(now / HOUR_MS) * HOUR_MS;
-  const busy = new Set(answer.lanes.flatMap((lane) => lane.hours.filter((h) => h.worked + h.unchanged + h.failed + (h.interrupted ?? 0) > 0).map((h) => h.hour)));
+  const busy = new Set(answer.lanes.flatMap((lane) => lane.hours.filter((h) => finishedIn(h) > 0).map((h) => h.hour)));
   const spells: Array<{ from: number; to: number }> = [];
   let from: number | null = null;
   for (let hour = since; hour <= end; hour += HOUR_MS) {

@@ -175,6 +175,15 @@ describe('Health', () => {
     expect(well.textContent).not.toContain('MYCO_BLOBS');
   });
 
+  it('never says Myco is learning while something keeps it from learning', () => {
+    const said = (over: Record<string, unknown>, work = WORK) => verdictOf(linesOf(over as Partial<StatusResponse>, { work: { data: work, ...READ } })).sentence;
+    expect(said({ workers: { ...STATUS.workers, fleet: [] } })).toBe('Sessions are arriving. Myco isn’t learning from them, because no machine is set to run its work.');
+    expect(said({ learning: { ...STATUS.learning, automatic: false } })).toContain('Myco learns from them only when someone asks');
+    const held = { learning: { ...STATUS.learning, automatic: true, held: true } };
+    expect(said(held, { ...WORK, running: [] })).toContain('Learning from them is waiting; its line below says for what.');
+    expect(said(held)).toContain('Myco is learning from them');
+  });
+
   it('notes a plan nobody chose without asking for attention, and leads to where it is chosen', async () => {
     const { asked } = server(routes({ '/api/attention': () => Response.json({ items: [], unavailable: [], storage: hostedStorage(NOW) }) }));
     mount();
@@ -208,7 +217,7 @@ describe('Health', () => {
       ['the store checks not answered yet', {}, { checking: ['store checks'] }, { database: 'pending' }],
       ['no runner set up, and nothing said to wait for one', { workers: { ...STATUS.workers, fleet: [] } } as unknown as Partial<StatusResponse>, {}, {}],
       ['which agent runners can use read before a refresh that failed', {}, { agents: { data: agents(), failed: true, pending: false } }, { runners: 'unknown' }],
-      ['a learning failure Myco is retrying', {}, attention({ kind: 'outcome_failed', tone: 'bad', projectId: MYCO, outcome: 'learn', task: 'extract-curate', failures: 3, since: NOW, latestAt: NOW, runId: 'r', retrying: true }), { learning: 'attention' }],
+      ['a learning failure Myco is retrying', {}, attention({ kind: 'outcome_failed', tone: 'bad', projectId: MYCO, outcome: 'learn', task: 'extract-curate', failures: 3, since: NOW, latestAt: NOW, runId: 'r', reason: 'The agent reported an error and stopped.', retrying: true }), { learning: 'attention' }],
       ['no runner online', { workers: { ...STATUS.workers, fleet: [runner('studio', 'Offline')] } } as unknown as Partial<StatusResponse>, {}, { runners: 'no' }],
       ['an online runner with no agent it can use', {}, { agents: { data: agents('stopped'), ...READ } }, { runners: 'no' }],
       ['work waiting on a rejected key', { workers: { ...STATUS.workers, queue: { ...STATUS.workers.queue, reasons: [{ reason: 'invalid_key', count: 2 }] } } } as unknown as Partial<StatusResponse>, {}, { runners: 'attention' }],
@@ -244,7 +253,7 @@ describe('Health', () => {
     const finding = { runId: 'c1', trigger: 'schedule', state: 'findings', startedAt: NOW, finishedAt: NOW, errorClass: null, findings: ['A stored record is missing.'], findingCodes: ['store_problem'], findingsOmitted: 0, measurements: [] };
     server(routes({
       '/api/maintenance': () => Response.json({ checks: [{ check: 'integrity', support: { supported: true, label: 'Checks stored records' }, cadence: { state: 'off' }, dueAt: null, running: false, latest: finding }] }),
-      '/api/attention': () => Response.json({ items: [{ kind: 'outcome_failed', tone: 'bad', projectId: ATLAS, outcome: 'learn', task: 'extract-curate', failures: 3, since: NOW - HOUR, latestAt: NOW, runId: 'run_c19f7a0e55', retrying: true }], unavailable: [] }),
+      '/api/attention': () => Response.json({ items: [{ kind: 'outcome_failed', tone: 'bad', projectId: ATLAS, outcome: 'learn', task: 'extract-curate', failures: 3, since: NOW - HOUR, latestAt: NOW, runId: 'run_c19f7a0e55', reason: 'The agent reported an error and stopped.', retrying: true }], unavailable: [] }),
       '/api/status': () => Response.json({ ...STATUS, capture: [{ ...STATUS.capture[0]!, lastEventAt: NOW - 2 * 86_400_000 }] }),
     }));
     mount();
@@ -255,7 +264,7 @@ describe('Health', () => {
     expect(line('database').textContent).toContain('Answering, at the version this server expects (57).');
     expect(line('database').textContent).toContain('Integrity check found a problem.');
     expect(line('learning').textContent).toContain('Last learning completed 2 min ago.');
-    expect(line('learning').textContent).toContain('3 learning runs failed.');
+    expect(line('learning').textContent).toContain('3 learning runs failed in Atlas web, and none has worked there since. The latest: The agent reported an error and stopped.');
     expect(line('sessions').textContent).toContain('Quiet since then. Last capture received 2 days ago');
     expect(within(screen.getByRole('region', { name: 'What needs you' })).queryByText('3 learning runs failed')).toBeNull();
   });
@@ -333,7 +342,7 @@ describe('Health', () => {
     server(routes({
       '/api/attention': () => Response.json({ items: [
         { kind: 'repository_missing', tone: 'warn', projectId: MYCO, codeMap: true },
-        { kind: 'outcome_failed', tone: 'bad', projectId: MYCO, outcome: 'learn', task: 'curate-spores', failures: 2, since: NOW - HOUR, latestAt: NOW, runId: 'run_c19f7a0e55', retrying: false },
+        { kind: 'outcome_failed', tone: 'bad', projectId: MYCO, outcome: 'learn', task: 'curate-spores', failures: 2, since: NOW - HOUR, latestAt: NOW, runId: 'run_c19f7a0e55', reason: 'The agent reported an error and stopped.', retrying: false },
       ], unavailable: [] }),
       '/api/tasks': () => Response.json({ tasks: [{ task: 'extract-curate', capability: 'vault_evolution' }, { task: 'curate-spores', capability: 'spore_curation' }] }),
       [`/api/projects/${MYCO}/capabilities`]: () => Response.json({ capabilities: { canopy: true, vault_evolution: true, spore_curation: true, cortex: true }, settings: { 'curation.daily_cluster_limit': 3 }, revisions: {}, capabilityRevisions: {} }),

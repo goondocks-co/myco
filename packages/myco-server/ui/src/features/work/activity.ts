@@ -15,6 +15,7 @@
  */
 import { commandShape, pathShape } from '@goondocks/myco-shared/command-shape';
 import { ELIDED, mycoToolOf, stepWords } from '@goondocks/myco-shared/step-words';
+import { RUN_CANCELLED } from '@goondocks/myco-shared/run-control';
 import { runStatus } from '@goondocks/myco-shared/vocabulary';
 import { callRefusalCause, callWords, isCheckedAnswer } from './call-words';
 import { count, listed } from '../today/words';
@@ -230,7 +231,7 @@ const EMPTY = { total: 0, received: 0, loaded: 0, overflow: 0, unrecognized: 0 }
 /** Why a run lists no attempt: it still waits for a machine, it was cancelled before one took it, or none was recorded. */
 export function noAttemptReason(run: Pick<RunDetailAnswer['run'], 'status' | 'startedAt' | 'errorCode'>): 'untaken' | 'cancelled' | 'none' {
   if (run.startedAt !== null) return 'none';
-  if (run.errorCode === 'run_cancelled') return 'cancelled';
+  if (run.errorCode === RUN_CANCELLED) return 'cancelled';
   return run.status === runStatus.key.queued || run.status === runStatus.key.pending ? 'untaken' : 'none';
 }
 
