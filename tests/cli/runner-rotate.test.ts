@@ -88,6 +88,10 @@ describe('runner credential rotation', () => {
       const { token, tokenId, pending } = readRunnerRecord(SERVER, home)!;
       return { tokenId, pending, taken: token === candidate };
     };
+    const said: string[] = [];
+    await seed({ pending: lapsed });
+    expect(await run(['rotate'], { fetch: deployment(false, 'authorization_pending'), mycoHome: home, now: () => NOW, stdout: line => said.push(line), stderr: () => {} })).toBe(true);
+    expect(said).toEqual(['Nothing changed: a replacement registration is pending.']);
     // One whose code was never recorded was shown to nobody.
     for (const said of ['expired_token', 'access_denied', 'invalid_grant', undefined]) expect(await renew(false, said)).toEqual({ tokenId: 'rc_1', pending: undefined, taken: false });
     expect(await renew(true, 'expired_token')).toEqual({ tokenId: 'rc_9', pending: undefined, taken: true });

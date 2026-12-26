@@ -240,7 +240,7 @@ async function rotateVerb(args: readonly string[], deps: RunnerRunDeps): Promise
       out(`The Deployment rotates this runner's credential from ${instant(report.record?.refreshAfter)}; nothing changed.`);
       return true;
     case 'not-due':
-      out('Another process rotated this runner\'s credential first; nothing more to do.');
+      out(report.detail === undefined ? 'Another process rotated this runner\'s credential first; nothing more to do.' : `Nothing changed: ${report.detail}.`);
       return true;
     case 'no-entry':
       return fail(`this machine is not registered with ${serverUrl}`);
