@@ -87,7 +87,7 @@ export async function prefetchContext(opts: {
       const request = requestFor(sessionId, ask);
       report.asked += 1;
       const answer = await sessionContextRequest(opts, request);
-      if (answer.class === 'refused' && refusalPermanent(answer.code)) {
+      if (answer.class === 'refused' && refusalPermanent(answer)) {
         const who = `(${ask.kind})`;
         process.stderr.write(`[myco] helper: session ${terminalText(sessionId)} ${who} refused: ${terminalText(answer.code)}\n`);
         settleAsk(spool, sessionId, ask, now());

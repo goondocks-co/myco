@@ -1,4 +1,5 @@
 import { planTextRefusal, type HeldSegment } from '@goondocks/myco-shared/member-protocol';
+import { refusalFinal } from '@goondocks/myco-shared/refusal-subject';
 import { captureMask, type CaptureEnv } from '../core/capture-mask.js';
 import { ContentTextInvalid } from '../core/registered-content.js';
 import { blobRegistered, classifyBlob, contentRegistration } from '../db/storage/content-lifecycle.js';
@@ -49,7 +50,7 @@ interface TranscriptExtra {
 export type IngestResult =
   | ({ persisted: true; duplicate?: boolean; projected?: true } & TranscriptExtra)
   | ({ persisted: true; projected: false; code: Classifier; reason: string } & TranscriptExtra)
-  | ({ persisted: false; code: Classifier; reason: string } & TranscriptExtra);
+  | ({ persisted: false; code: Classifier; final: boolean; reason: string } & TranscriptExtra);
 
 /**
  * Who is writing.
@@ -76,13 +77,13 @@ export interface IngestContext {
   /** The member acting through a server-origin write, where a projection records who acted; absent for a member's own capture and for derived events. */ actor?: string;
 }
 
-/** A terminal refusal of the caller's own request: 200 `{persisted:false, code, reason}` plus one `ingest_refused` event carrying the refusal's classifier only. */
+/** A terminal refusal of the caller's own request: 200 `{persisted:false, code, final, reason}` plus one `ingest_refused` event carrying the refusal's classifier only. */
 export function refused(
   ctx: Pick<IngestContext, 'projectId' | 'tokenId'>,
   { reason, classifier }: Refusal,
 ): IngestResult {
   emit({ kind: 'ingest_refused', projectId: ctx.projectId, tokenId: ctx.tokenId, reason: classifier });
-  return { persisted: false, code: classifier, reason };
+  return { persisted: false, code: classifier, final: refusalFinal(classifier), reason };
 }
 
 /** Digest of the whole envelope: session, kind, caller time, channel, producer, and the serialized payload. */
@@ -394,7 +395,7 @@ async function planPreparedWrite(env: CaptureEnv, ctx: IngestContext, body: unkn
         return { persisted: true, duplicate: true, ...extra };
       }
       emit({ kind: 'ingest_conflict', projectId: ctx.projectId, tokenId: ctx.tokenId });
-      return { persisted: false, code: 'event_id_conflict', reason: 'event id conflict', ...extra };
+      return { persisted: false, code: 'event_id_conflict', final: refusalFinal('event_id_conflict'), reason: 'event id conflict', ...extra };
     }
     // A body verified and then lost to the release owner or expiry can land on a retry, which this answer asks for.
     if (eventBody !== undefined && answer.body[0]?.results[0]?.held !== 1) throw new Error('event_body_authority_lost');

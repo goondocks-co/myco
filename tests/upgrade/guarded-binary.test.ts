@@ -9,6 +9,9 @@ import * as binaryPrimitives from '@myco/upgrade/apply-binary.js';
 import { placeExecutable } from '@myco/install/place-binary.js';
 import { writeAutomaticUpdatePreference, writeInstallMarker, versionDir } from '@myco/install/managed-binary.js';
 import { LifecycleLock } from '@myco/utils/lifecycle-lock.js';
+import { assetName } from '@myco/upgrade/release-assets.js';
+import { withRunnerUpdateState } from '@myco/runner/update.js';
+import { newRunnerBearer, publishRunnerRecord, withRunnerLock, RUNNER_RECORD_VERSION } from '@myco/runner/runner-registry.js';
 import { REPAIR_LOCK } from '@myco/member/keep-current-lock.js';
 import { bindSandboxChildHome, sandboxChildEnv } from '../../scripts/test-environment.ts';
 
@@ -868,14 +871,39 @@ for (const phase of ['waiting', 'placing', 'adopted', 'probation', 'rollback', '
   expect(fs.readFileSync(journal, 'utf8')).toBe(original);
 });
 
-it('refuses a quarantined runner journal while its publication ownership is unknown', async () => {
+it('keeps a machine that is also a runner at the release its server runs until the person goes ahead', async () => {
+  const url = 'https://server.invalid';
+  let built = assetName('linux-arm64');
+  deps = { ...deps, resolveRefs: undefined, targetTriple: () => 'linux-x64', fetchReleases: async () => [{ tag_name: `myco/v${to}`, prerelease: true,
+    assets: [built, 'SHA256SUMS'].map(name => ({ name, browser_download_url: `https://fixture.invalid/${name}` })) }] };
+  // The second server was recorded by a release whose names this one cannot place: it holds nothing back.
+  const unread = 'https://unread.invalid';
+  withRunnerUpdateState(home, state => { state.servers = { [url]: { release: from, schema: 1 }, [unread]: { release: '3.0.0-preview.1', schema: 1, tooNew: '3.0.0-preview.2' } }; });
+  for (const serverUrl of [url, unread]) await withRunnerLock(serverUrl, lock => publishRunnerRecord(lock, { version: RUNNER_RECORD_VERSION, serverUrl, runnerId: 'one', name: 'mini', token: newRunnerBearer() }), home);
+  // Nothing newer is there for this platform, or a person named the version it has: no other release is spoken of.
+  expect(await updateBinary('manual', {}, deps)).toMatchObject({ kind: 'already-current', version: from });
+  built = assetName('linux-x64');
+  expect(await updateBinary('manual', { targetVersion: '2.0.0-alpha.1' }, deps)).toEqual({ kind: 'failed', reason: 'no release found for version 2.0.0-alpha.1' });
+  expect(await updateBinary('automatic', {}, deps)).toMatchObject({ kind: 'skipped', reason: expect.stringContaining(`newer than ${url}`) });
+  for (const targetVersion of [null, to]) {
+    expect(await updateBinary('manual', { targetVersion }, deps)).toMatchObject({ kind: 'failed', reason: expect.stringContaining('would take no work until that server is updated') });
+  }
+  expect(stages).toBe(0);
+  expect(await updateBinary('manual', { aheadOfServer: true }, deps)).toMatchObject({ kind: 'adopted', version: to });
+});
+
+it('waits for a guardian whose damaged record names no update, then says so once and updates', async () => {
   const journal = path.join(home, 'runner', 'update.json');
   fs.mkdirSync(path.dirname(journal), { recursive: true });
-  fs.writeFileSync(journal, JSON.stringify({ version: 1, nextCheckAt: 0, lastCheckAt: null, latestVersion: null, failures: 0,
-    metadataFailure: { at: 1, reason: 'runner update metadata is unreadable' } }));
-  expect(await updateBinary('manual', {}, deps)).toMatchObject({ kind: 'failed', reason: 'runner update metadata is unreadable' });
-  expect(stages).toBe(0);
+  fs.writeFileSync(journal, '{damaged');
+  const guardian = LifecycleLock.acquire(path.join(home, 'runner', '.update-helper.lock'), { command: 'guardian' });
+  if (!guardian.acquired) throw new Error('fixture guardian lock');
+  try { expect(await updateBinary('manual', {}, deps)).toMatchObject({ kind: 'failed', reason: 'a runner binary handoff is pending' }); }
+  finally { guardian.lock.release(); }
   expect(fs.readFileSync(live, 'utf8')).toBe(from);
+  expect(await updateBinary('manual', {}, deps)).toMatchObject({ kind: 'adopted', warnings: [expect.stringContaining('record was damaged')] });
+  expect(fs.readFileSync(live, 'utf8')).toBe(to);
+  expect((await updateBinary('manual', {}, deps)).warnings).toBeUndefined();
 });
 
 it('repairs a checkout installation whose live binary is missing', async () => {

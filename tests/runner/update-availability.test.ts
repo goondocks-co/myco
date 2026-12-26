@@ -5,13 +5,17 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { createRunnerUpdateController, readRunnerUpdateState, withRunnerUpdateState, RUNNER_DOWNLOAD_TIMEOUT_MS, type RunnerUpdateDeps } from '@myco/runner/update.js';
+import { createRunnerUpdateController, readRunnerUpdateState, runnerCurrentReleaseProbe, withRunnerUpdateState, RUNNER_DOWNLOAD_TIMEOUT_MS, RUNNER_UPDATE_PROBATION_MS, type RunnerUpdateController, type RunnerUpdateDeps } from '@myco/runner/update.js';
+import { SERVED_RELEASE_KEPT_MS } from '@myco/runner/served-release.js';
+import { runRunnerUpdateHelper } from '@myco/runner/update-helper.js';
+import { newRunnerBearer, publishRunnerRecord, withRunnerLock, RUNNER_RECORD_VERSION } from '@myco/runner/runner-registry.js';
+import { SERVER_SCHEMA_VERSION } from '@goondocks/myco-server/contract';
 import { createBinaryUpdateDeps, stageBinary } from '@myco/upgrade/apply-binary.js';
 import { writeInstallMarker, versionBinaryPath, versionsDir } from '@myco/install/managed-binary.js';
 import { renderUnit, servicePaths, type ServiceSpec } from '@myco/server/service.js';
 import { runWorker } from '@myco/runner/loop.js';
 import { RUNNER_REQUEST_TIMEOUT_MS } from '@myco/runner/request.js';
-import { FEATURES_HEADER } from '@goondocks/myco-shared/member-protocol';
+import { FEATURES_HEADER, MEMBER_PROTOCOL } from '@goondocks/myco-shared/member-protocol';
 import { EXECUTION_PROFILE_FEATURE } from '@goondocks/myco-shared/execution-profile';
 import { sandboxChildEnv } from '../../scripts/test-environment.ts';
 
@@ -27,7 +31,7 @@ function fixture(name: string, overrides: RunnerUpdateDeps = {}) {
     unit: { label: 'fixture', unitName: 'fixture', description: 'fixture', args: ['runner', 'run'], logName: 'fixture', restartDelaySeconds: 1 } };
   const time = { now: 1000 }, logs: string[] = [], headers: Headers[] = [];
   const asset = 'myco-darwin-arm64';
-  const controller = createRunnerUpdateController({ home, binaryPath, serverUrl, currentVersion: from, serviceSpec: spec,
+  const as = (currentVersion: string, url = serverUrl) => createRunnerUpdateController({ home, binaryPath, serverUrl: url, currentVersion, serviceSpec: spec,
     log: line => logs.push(line), deps: { now: () => time.now, random: () => 0, serviceInstalled: () => true,
       targetTriple: () => 'darwin-arm64',
       fetch: (async (_url, init) => { const h = new Headers(init?.headers); headers.push(h);
@@ -39,7 +43,7 @@ function fixture(name: string, overrides: RunnerUpdateDeps = {}) {
       probe: () => ({ runs: true }), installGuardian: () => ({ unitFile: 'fixture', loaded: true, running: true, changed: true }), removeGuardian: () => {},
       ...overrides,
     } });
-  return { home, binaryPath, controller, time, logs, headers };
+  return { home, binaryPath, as, controller: as(from), time, logs, headers };
 }
 
 async function claimsWork(f: ReturnType<typeof fixture>) {
@@ -55,6 +59,97 @@ async function claimsWork(f: ReturnType<typeof fixture>) {
   });
   expect(claims).toBe(1);
 }
+
+/** One turn of the runner's own loop against a server that answers `served`: its contact, then its idle step. */
+async function turn(f: ReturnType<typeof fixture>, controller: RunnerUpdateController, served: Record<string, unknown>) {
+  const stopping = new AbortController();
+  let outcome: string | undefined;
+  const { refused, serverBehind } = await runWorker({ serverUrl, token: 'fixture', lockDir: null, runRoot: path.join(f.home, 'runs'), only: [], signal: stopping.signal,
+    pollIdleMs: 1, log: () => {}, contactBody: () => ({ update: controller.contactPayload() }),
+    onContact: async (body, takesWork) => { controller.onContact(body, takesWork); controller.acknowledgeHealthy(takesWork); },
+    onIdle: async () => { outcome = await controller.idle(); stopping.abort(); },
+    fetchImpl: (async () => Response.json({ persisted: true, schemaVersion: SERVER_SCHEMA_VERSION, updateRequest: null, runner: { deploymentId: 'dep-one' }, ...served }, { status: 'error' in served ? 409 : 200 })) as unknown as typeof fetch });
+  if (refused !== null) controller.recordHealthRefusal(refused, serverBehind);
+  return outcome;
+}
+
+describe('a runner and the release its server runs', () => {
+  it('goes no further than its server by itself, says so when asked, and follows once the server is updated', async () => {
+    const f = fixture('server-behind');
+    expect(await turn(f, f.controller, { release: from })).toBe('continue');
+    expect(f.controller.statusPayload()).toMatchObject({ lastCheckAt: f.time.now, latestVersion: null });
+    await turn(f, f.controller, { release: from, target: 'local', updateRequest: { id: 'asked', requestedAt: 1 } });
+    expect(f.controller.statusPayload().lastResult).toMatchObject({ requestId: 'asked', result: 'refused', toVersion: to });
+    const { reason } = f.controller.statusPayload().lastResult!;
+    for (const said of ['would take no work until that server is updated', 'myco server update --target local', '--ahead-of-server']) expect(reason).toContain(said);
+    expect(readRunnerUpdateState(f.home).transaction).toBeUndefined();
+    expect(await turn(f, f.controller, { release: to })).toBe('restart');
+    expect(readRunnerUpdateState(f.home).transaction?.toVersion).toBe(to);
+  });
+
+  for (const [label, release] of [['is ahead of it', '2.0.0-alpha.9'], ['names no release', undefined], ['is a source build', 'source']]) {
+    it(`takes the newest release where its server ${label}`, async () => {
+      const f = fixture(`server ${label}`);
+      expect(await turn(f, f.controller, { release })).toBe('restart');
+      expect(readRunnerUpdateState(f.home).transaction?.toVersion).toBe(to);
+    });
+  }
+
+  it('follows the oldest of the servers it is registered with', async () => {
+    const f = fixture('two-servers');
+    const url = 'https://second.invalid', second = f.as(from, url);
+    await withRunnerLock(url, lock => publishRunnerRecord(lock, { version: RUNNER_RECORD_VERSION, serverUrl: url, runnerId: 'second', name: 'mini', token: newRunnerBearer() }), f.home);
+    f.time.now = 0;
+    second.onContact({ release: from });
+    expect(await turn(f, f.controller, { release: to })).toBe('continue');
+    expect(readRunnerUpdateState(f.home).transaction).toBeUndefined();
+    second.onContact({ release: to });
+    expect(await turn(f, f.controller, { release: to })).toBe('restart');
+  });
+
+  it('is not held for good by a server its runner no longer reaches', async () => {
+    const f = fixture('gone-server'), url = 'https://gone.invalid';
+    await withRunnerLock(url, lock => publishRunnerRecord(lock, { version: RUNNER_RECORD_VERSION, serverUrl: url, runnerId: 'gone', name: 'mini', token: newRunnerBearer(), lastContactAt: f.time.now }), f.home);
+    f.as(from, url).onContact({ release: from });
+    expect(await turn(f, f.controller, { release: to })).toBe('continue');
+    f.time.now += SERVED_RELEASE_KEPT_MS;
+    expect(await turn(f, f.controller, { release: to })).toBe('restart');
+  });
+
+  it('is bounded by nothing where its server\'s release is recorded under a name it cannot read', async () => {
+    const f = fixture('unread-name');
+    withRunnerUpdateState(f.home, state => { state.servers = { [serverUrl]: { release: '3.0.0-preview.1', schema: 1, tooNew: '3.0.0-preview.2' } }; });
+    expect(f.controller.follows()).toBeUndefined();
+    expect(await f.controller.held({})).toBeUndefined();
+    expect(await f.controller.idle()).toBe('restart');
+    expect(readRunnerUpdateState(f.home).metadataFailure).toBeUndefined();
+  });
+
+  for (const [insisted, spoken] of [[false, true], [false, false], [true, true]]) it(`${insisted ? 'keeps a release a person chose' : 'goes back from a release it took by itself'} when the server ${spoken ? 'gives it no work' : 'does not speak its protocol'}`, async () => {
+    const f = fixture(`without-work-${insisted}-${spoken}`);
+    const older = spoken ? { schemaVersion: SERVER_SCHEMA_VERSION - 1 } : { error: 'protocol_version_unsupported', server_protocol: MEMBER_PROTOCOL - 1 };
+    if (insisted) { f.controller.onContact({ release: from }); f.controller.queueManual({ aheadOfServer: true }); }
+    expect(await turn(f, f.controller, insisted ? { release: from } : {})).toBe('restart');
+    const updated = f.as(to), started = f.time.now;
+    let running = false;
+    await runRunnerUpdateHelper(path.join(f.home, 'runner', 'update.json'), { now: () => f.time.now, presence: () => running ? 'present' : 'absent',
+      stop: () => { running = false; }, stopped: () => !running, probe: runnerCurrentReleaseProbe, removeGuardian: () => {},
+      start: () => { running = true; return { unitFile: 'fixture', loaded: true, running, changed: true }; },
+      wait: async () => { f.time.now += 60_000; await turn(f, updated, older); } });
+    if (spoken) expect(f.time.now - started).toBeGreaterThanOrEqual(RUNNER_UPDATE_PROBATION_MS);
+    expect(updated.statusPayload().lastResult).toMatchObject({ result: insisted ? 'updated' : 'rolled_back', toVersion: to, reason: expect.stringContaining('it takes no work. Run myco server update') });
+    expect(fs.readFileSync(f.binaryPath, 'utf8')).toContain(insisted ? to : from);
+    if (insisted) return;
+    // The same server answers the older release: it is not tried again there until the server changes.
+    const later = async (body: Record<string, unknown>) => { f.time.now += 24 * 60 * 60_000; f.controller.onContact(body); return f.controller.idle(); };
+    const same = spoken ? older : { schemaVersion: SERVER_SCHEMA_VERSION - 1 };
+    for (let contacts = 0; contacts < 2; contacts++) {
+      expect(await later(same)).toBe('continue');
+      expect(readRunnerUpdateState(f.home).transaction).toBeUndefined();
+    }
+    expect(await later(spoken ? { schemaVersion: SERVER_SCHEMA_VERSION } : { ...same, release: to })).toBe('restart');
+  });
+});
 
 describe('runner update execution availability', () => {
   for (const stoppedAt of ['transfer', 'staged'] as const) it(`retries a stop during ${stoppedAt} immediately without reporting a refusal`, async () => {

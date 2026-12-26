@@ -29,6 +29,8 @@ import { RUNNER_TOKEN_REFRESH_WINDOW_MS } from '@myco-server-worker/auth/runners
 import { claimNextRun, expireLeases } from '@myco-server-worker/core/harness.js';
 import { workerLiveness } from '@myco-server-worker/db/runs/status.js';
 import { commit } from '@myco-server-worker/db/index.js';
+import { runnerOperations } from '@myco-server-worker/core/runner-operations.js';
+import { servedAs } from '@myco-server-worker/core/server-updates.js';
 import { runnerContactWrite, runnerObservation, readWorkerFleet, pruneWorkerContacts, WORKER_CONTACT_RETENTION_MS } from '@myco-server-worker/core/worker-contacts.js';
 import { TASK_TIERS } from '@myco-server-worker/core/task-catalogue.js';
 import { titleSession } from '@myco-server-worker/core/titling.js';
@@ -182,6 +184,11 @@ describe('runner registration through the device flow', () => {
       // A client that lost the poll's answer recovers its registration with the candidate it already holds.
       const contact = await r.json(r.asRunner(started.candidate, '/runners/contact', { machineId: 'mini-1', os: 'darwin', version: '2.0.0' }));
       expect(contact).toMatchObject({ persisted: true, schemaVersion: SERVER_SCHEMA_VERSION, runner: { id: runnerId, name: 'homelab-mini', state: 'enabled' }, credential: { id: r.row('SELECT id FROM runner_credentials')!.id } });
+      // It says what the server is: how it is updated, and the release it runs. A source build names none.
+      expect([contact.target, 'release' in contact]).toEqual(['cloudflare', false]);
+      const { id: credentialId, expires_at: expiresAt } = r.row('SELECT id, expires_at FROM runner_credentials')!;
+      expect(await runnerOperations.contact({ db: r.env.db, runnerId, credentialId, expiresAt, deploymentId: polled.deploymentId, serving: servedAs(r.env, '2.0.0-alpha.9'), now: r.now() },
+        { machineId: null, os: null, version: null, readiness: null, update: undefined })).toMatchObject({ serving: { target: 'cloudflare', release: '2.0.0-alpha.9' } });
 
       // The request is spent: a second approval registers nothing.
       expect((await r.asSession('/api/device/approve-runner', { user_code: started.user_code })).status).toBe(409);
@@ -271,7 +278,7 @@ describe('a runner-only machine', () => {
       const held = await runWorker({
         serverUrl: 'https://s', token, lockDir: null, runRoot: removeWhenTestsEnd(mkdtempSync(join(tmpdir(), 'myco-runner-skew-'))),
         pollIdleMs: 1, only: ['claude-code'], log: line => { lines.push(line); },
-        signal: AbortSignal.any([stopping.signal, AbortSignal.timeout(2_000)]),
+        signal: AbortSignal.any([stopping.signal, AbortSignal.timeout(2_000)]), contactBody: () => ({ os: 'linux' }),
         fetchImpl: (async (input, init) => {
           const route = new URL(String(input)).pathname;
           const answer = await r.asRunner(token, route, JSON.parse(String(init?.body)));
@@ -286,7 +293,12 @@ describe('a runner-only machine', () => {
       expect(held).toEqual({ driven: 0, refused: null });
       expect(contacts).toBe(3);
       expect(claims).toBe(0);
-      expect(lines).toEqual([`The Deployment serves schema ${olderSchema} and this runner requires schema ${SERVER_SCHEMA_VERSION}. Run myco server update on the machine that manages it.`]);
+      expect(lines).toEqual([`The Deployment serves schema ${olderSchema} and this runner requires schema ${SERVER_SCHEMA_VERSION}. Run myco server update --target cloudflare on the machine that manages it.`]);
+      // The people looking at it are told the same: on its row, and as the reason the work waits.
+      const fleet = await r.json(r.asSession('/api/runners', null, OWNER_SUB, 'GET'));
+      expect(fleet.runners[0]).toMatchObject({ display: 'Not ready', readiness: { code: 'incompatible',
+        reason: 'Newer than its server, so it takes no work. Run myco server update --target cloudflare on the machine that manages it.' } });
+      expect((await readFleetProjection(r.env, { kind: 'unrestricted' }, r.now())).queue.reasons).toEqual([{ reason: 'server_behind', count: 1 }]);
       expect(r.row('SELECT status, error FROM agent_runs')).toEqual({ status: 'queued', error: null });
       expect(r.row('SELECT COUNT(*) AS n FROM agent_run_attempts')).toEqual({ n: 0 });
     } finally { r.e.sqlite.close(); }

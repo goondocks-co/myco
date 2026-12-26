@@ -327,7 +327,7 @@ describe('POST /mcp', () => {
     const t2Member = (sqlite.query(`SELECT member_id FROM member_credentials WHERE id = ?`).get(t2.tokenId) as any).member_id;
     const foreign = await worker.fetch(new Request('https://s/events', { method: 'POST', headers: memberHeaders(t2.token), body: JSON.stringify(envelope({ sessionId: 'sess_a' })) }), env);
     expect({ updated: { ok: updated.ok, status: updated.status, session: updated.session_id }, row, foreign: await jsonBody(foreign) })
-      .toEqual({ updated: { ok: true, status: 'abandoned', session: 'sess_a' }, row: { machine_id: 'machine_1', session_id: 'sess_a', token_id: t1.tokenId, updated_by: t2Member, status: 'abandoned' }, foreign: { persisted: false, code: 'identity_mismatch', reason: 'machine identity mismatch' } });
+      .toEqual({ updated: { ok: true, status: 'abandoned', session: 'sess_a' }, row: { machine_id: 'machine_1', session_id: 'sess_a', token_id: t1.tokenId, updated_by: t2Member, status: 'abandoned' }, foreign: { persisted: false, code: 'identity_mismatch', final: true, reason: 'machine identity mismatch' } });
   });
 
   it('projects a same-millisecond status update as the newer write, whatever the event-id tiebreak says', async () => {

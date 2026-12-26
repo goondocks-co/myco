@@ -869,41 +869,51 @@ it('uses the pending transaction to exclude binary updates during helper health'
   expect(resolutions).toBe(1);
 });
 
-it('refuses local admission without quarantining an unreadable pending runner journal', () => {
-  const f = localFixture('strict-local-admission');
-  const file = path.join(f.home, 'runner', 'update.json');
+it('sets a damaged record aside, says why once and updates from a new one', async () => {
+  const logs: string[] = [];
+  const f = fixture('damaged-record');
+  const controller = createRunnerUpdateController({ home: f.home, serverUrl: 'https://deployment.invalid', binaryPath: f.binaryPath,
+    currentVersion: from, serviceSpec: serviceSpec(f.binaryPath, f.home), log: line => logs.push(line), deps: { ...f.update, now: () => 1000 } });
+  const file = runnerUpdateStatePath(f.home);
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  const raw = JSON.stringify({ version: 1, nextCheckAt: 0, lastCheckAt: null, latestVersion: null, failures: 0,
-    transaction: { id: 'unknown-in-flight-authority' } });
-  fs.writeFileSync(file, raw);
-  expect(() => f.queue()).toThrow('Invalid runner update record');
-  expect(fs.readFileSync(file, 'utf8')).toBe(raw);
-  expect(fs.existsSync(path.join(f.home, 'runner', 'candidates'))).toBe(false);
+  fs.writeFileSync(file, '{unreadable');
+  controller.startup();
+  expect(controller.contactPayload().lastResult).toMatchObject({ result: 'failed', reason: expect.stringContaining('record was damaged') });
+  controller.queueManual();
+  expect(await controller.idle()).toBe('restart');
+  expect(logs.filter(line => line.includes('record was damaged'))).toHaveLength(1);
+  await healthyLocal(f);
+  expect(fs.readFileSync(f.binaryPath, 'utf8')).toContain(to);
+  expect(controller.contactPayload().lastResult).toMatchObject({ result: 'updated', toVersion: to });
+  expect(fs.readdirSync(path.dirname(file)).filter(name => name.startsWith('update.json.quarantine-'))).toHaveLength(1);
 });
 
-it('keeps quarantined ownership metadata from admitting another runner publication', async () => {
-  const f = localFixture('quarantined-admission');
-  const file = path.join(f.home, 'runner', 'update.json');
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, '{unreadable pending handoff');
-  f.controller.contactPayload();
-  f.controller.queueManual();
-  const before = fs.readFileSync(f.binaryPath);
-  expect(await f.controller.idle()).toBe('continue');
-  expect(readRunnerUpdateState(f.home).transaction).toBeUndefined();
-  expect(readRunnerUpdateState(f.home).metadataFailure).toBeDefined();
-  expect(fs.readFileSync(f.binaryPath)).toEqual(before);
-  expect(() => f.queue()).toThrow('metadata requires recovery');
+it('keeps an update under way that a damaged record still names', async () => {
+  const f = fixture('damaged-elsewhere');
+  const controller = f.updater();
+  controller.queueManual();
+  expect(await controller.idle()).toBe('restart');
+  const file = runnerUpdateStatePath(f.home);
+  const state = JSON.parse(fs.readFileSync(file, 'utf8'));
+  fs.writeFileSync(file, JSON.stringify({ ...state, attempts: 'damaged' }));
+  await expect(outsideRunnerUpdate(f.home, async () => 'started')).rejects.toThrow('Wait for the runner update');
+  expect(readRunnerUpdateState(f.home)).toMatchObject({ transaction: state.transaction, guardian: state.guardian });
+  await healthyLocal(f);
+  expect(readRunnerUpdateState(f.home).lastResults?.['https://deployment.invalid']).toMatchObject({ result: 'updated', toVersion: to });
 });
 
-it('refuses publication when quarantine exists but its recovery record is missing', () => {
-  const f = localFixture('missing-quarantine-recovery-record');
-  const file = path.join(f.home, 'runner', 'update.json');
+it('reads words a newer release wrote without calling its record damaged', () => {
+  const f = fixture('newer-words');
+  const file = runnerUpdateStatePath(f.home);
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file + '.quarantine-fixture', '{unknown pending handoff');
-  expect(() => f.queue()).toThrow('metadata recovery is incomplete');
-  expect(fs.existsSync(file)).toBe(false);
-  expect(fs.existsSync(path.join(f.home, 'runner', 'candidates'))).toBe(false);
+  const newer = JSON.stringify({ version: 2, nextCheckAt: 5000, lastCheckAt: 1, latestVersion: to, failures: 0, releaseChannel: 'nightly', later: { any: 'thing' },
+    requests: { 'https://deployment.invalid': { id: 'request', requestedAt: 1, channel: 'nightly' } },
+    lastResults: { 'https://deployment.invalid': { fromVersion: from, toVersion: to, result: 'postponed', at: 1 } } });
+  fs.writeFileSync(file, newer);
+  expect(f.updater().statusPayload()).toMatchObject({ latestVersion: to, currentVersion: from });
+  expect(f.updater().statusPayload().lastResult).toBeUndefined();
+  f.updater().startup();
+  expect(fs.readFileSync(file, 'utf8')).toBe(newer);
 });
 
 for (const phase of ['placing', 'rollback'] as const) {
@@ -1056,7 +1066,7 @@ it('sweeps only unreferenced UUID candidate directories', () => {
 
 for (const owner of ['retired', 'cleanup', 'request'] as const) {
   for (const location of ['home', 'bin', 'wrong-name', 'wrong-slot'] as const) {
-    it(`refuses a ${owner} candidate at ${location} before removing anything`, () => {
+    it(`removes nothing at ${location} that a damaged record names as its ${owner} candidate`, () => {
       const f = localFixture('candidate-confinement-' + owner + '-' + location);
       f.queue();
       const file = path.join(f.home, 'runner', 'update.json');
@@ -1073,17 +1083,11 @@ for (const owner of ['retired', 'cleanup', 'request'] as const) {
       if (owner === 'retired') { delete state.requests; state.retiredCandidates = [invalid]; }
       if (owner === 'cleanup') { delete state.requests; state.cleanup = { currentVersion: from, platform: process.platform, localCandidate: invalid }; }
       if (owner === 'request') state.requests['https://deployment.invalid'].localCandidate = invalid;
-      const raw = JSON.stringify(state);
-      fs.writeFileSync(file, raw);
-      const removals = spyOn(fs, 'rmSync');
-      try {
-        expect(() => cleanupRunnerUpdateGuardian(f.home, process.platform)).toThrow('Invalid runner update record');
-        expect(removals).not.toHaveBeenCalled();
-      } finally { removals.mockRestore(); }
-      expect(fs.readFileSync(file, 'utf8')).toBe(raw);
+      fs.writeFileSync(file, JSON.stringify(state));
+      cleanupRunnerUpdateGuardian(f.home, process.platform);
+      expect(readRunnerUpdateState(f.home).metadataFailure).toBeDefined();
       expect(fs.readFileSync(sentinel, 'utf8')).toBe('retain bin');
       expect(fs.readFileSync(path.join(f.home, 'keep'), 'utf8')).toBe('retain home');
-      expect(fs.existsSync(candidate.binaryPath)).toBe(true);
     });
   }
 }

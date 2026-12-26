@@ -77,6 +77,7 @@
       "@goondocks/myco-shared/myco-activity": ["../myco-shared/src/myco-activity.ts"],
       "@goondocks/myco-shared/session-family": ["../myco-shared/src/session-family.ts"],
       "@goondocks/myco-shared/member-protocol": ["../myco-shared/src/member-protocol.ts"],
+      "@goondocks/myco-shared/refusal-subject": ["../myco-shared/src/refusal-subject.ts"],
       "@goondocks/myco-shared/vocabulary": ["../myco-shared/src/vocabulary.ts"],
       "@goondocks/myco-shared/run-control": ["../myco-shared/src/run-control.ts"],
       "@goondocks/myco-shared/d1-export": ["../myco-shared/src/d1-export.ts"],

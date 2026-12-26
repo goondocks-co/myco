@@ -247,7 +247,7 @@ export async function fetchPromptRecalls(opts: {
         const receiptId = live.answer?.receiptId;
         if (receiptId !== undefined) {
           const outcome = await opts.client.postPersisted('/context/discard', { sessionId, receiptId }, subRequestBudget(opts.budget, opts.capMs, opts.now()));
-          if (outcome.class !== 'acked' && outcome.class !== 'route_missing' && !(outcome.class === 'refused' && refusalPermanent(outcome.code))) continue;
+          if (outcome.class !== 'acked' && outcome.class !== 'route_missing' && !(outcome.class === 'refused' && refusalPermanent(outcome))) continue;
         }
         process.stderr.write(`${promptContextLogPrefix(opts.client.serverUrl, opts.spool.projectId)}session ${terminalText(sessionId)} ask ${id} wait_ms=${live.waitedMs ?? 0} cap_ms=${promptContextCapMs(live)} delivery=discarded\n`);
         updateSessionState(opts.spool, sessionId, state => { if (state.promptRecall?.asks[id]?.stage === 'discarded') delete state.promptRecall.asks[id]; }, opts.now());

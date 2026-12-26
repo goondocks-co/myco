@@ -6,6 +6,7 @@ import { seedMachineSettings } from '../member/machine-settings.js';
 import { readDefaultDeployment, recordDefaultDeployment } from '../member/default-deployment.js';
 import { MACHINE_IDENTITY_NOTE, rejoinHint } from '@goondocks/myco-shared/member-protocol';
 import { getMachineId } from '../machine-id.js';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { hostname, platform } from 'node:os';
 import { memberHomeFor, pinnedHomeLine } from '../member/home-for-folder.js';
@@ -16,6 +17,8 @@ import { drainEntryBacklog, handOver } from '../member/backlog.js';
 import { JOIN_BUCKET } from '../member/auto-join.js';
 import { kickHelper } from '../member/helper.js';
 import { heldJoinsWait } from '../member/pending.js';
+import { foldersAwaitingProject, listLeftRepositories } from '../member/auto-join.js';
+import { keptCaptureNext } from '../member/project-gone.js';
 import type { DetachedSpawn } from '../runtime/spawn-detached.js';
 import { deploymentUrl, listRegistryEntries } from '../member/registry.js';
 import { detectedProvisionLines, provisionDetectedAgents, recordNoAgents, MemberRepairBusyError } from './member.js';
@@ -143,6 +146,17 @@ function parseArgs(args: readonly string[]): LoginArgs {
   return parsed;
 }
 
+/** The folders this sign-in leaves disconnected from the Deployment, and what connects each again: its Project taking the person in, or a join by hand. */
+function disconnectedLines(serverUrl: string, mycoHome: string): string[] {
+  const server = deploymentUrl(serverUrl);
+  const lines = foldersAwaitingProject(mycoHome).filter(folder => deploymentUrl(folder.serverUrl) === server)
+    .map(folder => `${folder.root} is disconnected: you were not in its Project. ${keptCaptureNext(folder, mycoHome)}`);
+  const byHand = listLeftRepositories(mycoHome).flatMap(mark => 'error' in mark || mark.projectGone || !mark.explicitJoinOnly || mark.root === undefined
+    || mark.serverUrl === undefined || deploymentUrl(mark.serverUrl) !== server || !existsSync(mark.root) ? [] : [mark.root]);
+  if (byHand.length > 0) lines.push(`${byHand.join(', ')}: disconnected until you run \`myco member join\` there, which also sends what was kept.`);
+  return lines;
+}
+
 /**
  * Sign in through a device approval or invite link, and report whether it worked.
  *
@@ -228,6 +242,7 @@ export async function run(args: readonly string[], deps: LoginDeps = {}): Promis
   const now = deps.now ?? Date.now;
   if (heldJoinsWait({ mycoHome, now: now() })) kickHelper({ projectId: JOIN_BUCKET, mycoHome, spawn: deps.spawn, now });
   if (deps.setupCapture) return true;
+  for (const line of disconnectedLines(code.serverUrl, mycoHome)) err(`  ${line}`);
   const entries = listRegistryEntries(mycoHome).filter((entry) => deploymentUrl(entry.serverUrl) === deploymentUrl(code.serverUrl));
   if (entries.length === 0) return true;
   await withSignInCapture({ fetch: deps.fetch, now, stdout: out }, async capture => {
@@ -243,7 +258,7 @@ export async function run(args: readonly string[], deps: LoginDeps = {}): Promis
         handOver(entry, { mycoHome, now, spawn: deps.spawn });
         const delivered = backlog.sessions.filter((s) => (s.events?.acked ?? 0) > 0 || (typeof s.transcripts === 'object' && s.transcripts.shipped > 0)).length;
         if (delivered > 0) out(`  Delivered ${delivered} session(s) captured in ${entry.root} while this machine could not reach the deployment.`);
-        if (backlog.endedBy === 'retired') err(`  You are not in the Project ${entry.root} was connected to, so Myco stopped capturing there and keeps what it holds. Once an administrator adds you, it is sent by itself.`);
+        if (backlog.endedBy === 'retired') err(`  You are not in the Project ${entry.root} was connected to, so Myco stopped capturing there and keeps what it holds. ${keptCaptureNext(entry, mycoHome)}`);
         else if (backlog.endedBy !== 'done') err(`  Some capture in ${entry.root} is still waiting (${backlog.endedBy}); \`myco member drain\` retries it.`);
       } catch (error) {
         err(`  Could not deliver waiting capture in ${entry.root} (${(error as Error).message}); \`myco member drain\` retries it.`);

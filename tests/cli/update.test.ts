@@ -17,6 +17,7 @@ import { readUpdateNotice } from '@myco/upgrade/check-cache.js';
 import { resolveMycoPackageCheck } from '@myco/upgrade/checker.js';
 import { assetName, resolveTargetTriple } from '@myco/upgrade/release-assets.js';
 import { globalFetchDouble } from '../helpers/global-fetch.js';
+import { withRunnerUpdateState } from '@myco/runner/update.js';
 import { bindSandboxChildHome } from '../../scripts/test-environment.ts';
 import { DEFAULT_LOCAL_RECORD, peekLocalPaths, writeLocalRecord } from '@myco/server/local.js';
 import { writeDeploymentRecord } from '@myco/server/cloudflare.js';
@@ -68,6 +69,8 @@ const installedBinary = (version: string) => {
 const refs = (version: string) => ({ targetVersion: version, assetName: 'myco-darwin-arm64', assetUrl: 'fixture', sha256sumsUrl: 'sums' });
 it('upgrade is exactly the update operation', () => { expect(alias).toBe(run); });
 it('adopts before refreshing agents and tells a Deployment operator how to update it', async () => {
+  // What a runner once learned of its server holds nothing back on a machine that is not one.
+  withRunnerUpdateState(home, state => { state.servers = { 'https://former.invalid': { release: '2.0.0-alpha.1', schema: 1 } }; });
   installedBinary('2.0.0-alpha.2');
   writeLocalRecord(DEFAULT_LOCAL_RECORD, peekLocalPaths(home));
   writeDeploymentRecord({ accountId: 'fixture', workerName: 'worker', databaseName: 'db', bucketName: 'objects', versionId: 'v1', deployedAt: '2026-01-01' }, home);

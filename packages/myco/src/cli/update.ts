@@ -49,6 +49,8 @@ Options:
   --claim                      Take responsibility for this machine's agent setup
   --target-version <version>   Update to this exact version (flag form)
   --channel <alpha|beta|stable>      Update on this channel, this run only
+  --ahead-of-server            On a runner: update past the release its server runs.
+                               It then takes no work until the server is updated
   --automatic <off|on>         Turn automatic member updates off or on; no update run
   --source-checkout <path>     Adopt this running source build from an absolute checkout
   --source-commit <commit>     Record its full 40-hex commit (requires --source-checkout)
@@ -135,6 +137,7 @@ export async function run(args: string[], deps: UpgradeDeps = {}): Promise<void>
 
   const parsed = parseStrictFlags('myco update', flagOnlyArgs, [
     { name: '--now' },
+    { name: '--ahead-of-server' },
     { name: '--check' },
     { name: '--skip-binary' },
     { name: '--claim' },
@@ -256,7 +259,8 @@ export async function run(args: string[], deps: UpgradeDeps = {}): Promise<void>
     const runner = deps.runRunner ?? (await import('./runner.js')).run;
     if (parsed.has('--skip-binary')) console.log('Myco: binary update skipped (--skip-binary requested).');
     for (const record of parsed.has('--skip-binary') ? [] : runners) {
-      const selection = [...(channelArg ? ['--channel', channelArg] : []), ...(targetVersionArg ? ['--target-version', targetVersionArg] : [])];
+      const selection = [...(channelArg ? ['--channel', channelArg] : []), ...(targetVersionArg ? ['--target-version', targetVersionArg] : []),
+        ...(parsed.has('--ahead-of-server') ? ['--ahead-of-server'] : [])];
       const ok = await runner(['update', '--server', record.serverUrl, ...(isCheck ? ['--check'] : []), ...selection], { mycoHome: home,
         ...(source ? { sourceArtifact: { binaryPath: deps.sourceBinary ?? process.execPath, version: currentVersion, ...source } } : {}), stdout: line => {
         if (line.startsWith('Myco: ')) summaries.add(line.slice('Myco: '.length));
@@ -285,7 +289,8 @@ export async function run(args: string[], deps: UpgradeDeps = {}): Promise<void>
   // A channel override applies only to this invocation.
   if (channelArg) console.log(`Updating on the '${channelArg}' channel for this run; it is not saved.`);
 
-  const outcome = await updateBinary('manual', { skipBinary: parsed.has('--skip-binary'), targetVersion: targetVersionArg, channel, source }, { ...deps, home, currentVersion });
+  const outcome = await updateBinary('manual', { skipBinary: parsed.has('--skip-binary'), targetVersion: targetVersionArg, channel, source,
+    ...(parsed.has('--ahead-of-server') ? { aheadOfServer: true } : {}) }, { ...deps, home, currentVersion });
   if (outcome.kind === 'skipped') {
     console.log(`Myco: binary update skipped (${outcome.reason}).`);
     if (source) { process.exitCode = 1; return; }

@@ -6,6 +6,7 @@ import { repositoryAdministration } from '../core/repository-administration.js';
 import { stoppedWorkLine } from '../core/agent-attention.js';
 import { agentsAdministration } from '../core/agents-administration.js';
 import { serverAdministration, type MaintenanceAdministrator } from '../core/server-administration.js';
+import { servedAs } from '../core/server-updates.js';
 import { secretOperations, settingReset, settingsOperations } from '../core/settings-operations.js';
 import { credentialSummaries, deploymentSummaries, type CredentialViewer, type SummaryViewer } from '../core/deployment-summaries.js';
 import { githubAppConfigured } from '../core/github-app.js';
@@ -213,9 +214,9 @@ const ofRunner: { readonly [N in RunnerOperationName]: (caller: RunnerCaller, in
 /** What a runner does for itself. Who it is comes from the decision, and its handler is given what it sent and no credential. */
 export function runnerOperation<const N extends RunnerOperationName>(name: N, decode: (body: DecodedBody, params: Readonly<Record<string, string>>) => AskOf<typeof runnerOperations, N> | Response,
   present: (result: ResultOf<typeof runnerOperations, N>, input: AskOf<typeof runnerOperations, N>) => Response): RunnerOperation {
-  return new AdmittedOperation(issuer, runnerPolicies[name], async (decision, { body, now, params = {} }, clock) => {
+  return new AdmittedOperation(issuer, runnerPolicies[name], async (decision, { env, body, now, params = {} }, clock) => {
     const input = decode(body, params);
-    return input instanceof Response ? input : present(await ofRunner[name]({ ...runnerCaller(decision), db: admittedStore(decision, clock), now }, input), input);
+    return input instanceof Response ? input : present(await ofRunner[name]({ ...runnerCaller(decision), serving: servedAs(env), db: admittedStore(decision, clock), now }, input), input);
   }, name);
 }
 

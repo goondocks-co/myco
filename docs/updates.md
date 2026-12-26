@@ -51,6 +51,10 @@ Re-running the installer without `--channel` installs from the channel recorded 
 
 Installed runners check for releases and update themselves **between runs**, within their recorded channel. In **Runners**, an owner or administrator can open a connected runner's machine and choose **Update … now** when it reports an available update, or **Check … for an update now** to have it look for one. A busy runner finishes its run first. The page shows its version, channel and last update result.
 
+A runner takes work only from a server at least as new as itself. So by itself it updates no further than the release its server runs, and follows soon after the server is updated. A machine that runs for several servers follows the oldest one, until its runner has not reached that server for a week. A server that names no release, such as a source build, holds nothing back; a runner that finds it can take no work from such a server goes back to its previous release after five minutes.
+
+When you ask for an update the server can't serve yet, Myco says so, names the command that updates the server, and changes nothing. To go ahead anyway, add `--ahead-of-server` to `myco runner update` or `myco update`. The runner then takes no work until the server is updated; its status, **Runners** and any waiting job say so.
+
 An installed runner on the same machine keeps updating between runs even when automatic member updates are off.
 
 On the runner machine, `myco update` also queues the service's update between runs. For checks and recovery details, see [Runner updates](runners.md#updates-between-runs). On a machine that both captures and runs tasks, an update handoff can leave agent refresh pending; finish with an interactive `myco update` or `myco member provision --refresh` after the handoff.
@@ -61,7 +65,7 @@ An update from schema 101 or earlier to schema 104 or later refuses `thin_learni
 
 If an update from schema 102 or 103 refuses `thin_learning_not_drained`, let in-flight learning runs finish or lapse under the current version, then retry. These preflight refusals leave the database at its original schema version. `thin_learning_pause_required` means the learning pause marker is missing or invalid; restore the valid Deployment state before retrying.
 
-On the machine that manages it, update the binary, then run the command for its target:
+On the machine that manages it, update the binary, then run the command for its target. If that machine is also a runner, `myco update` stays at the server's release: go straight to `myco server update`, which fetches the newer release itself, and the runner follows. A self-hosted server on a machine that isn't signed in to it takes the release installed there, so run `myco update --ahead-of-server` first.
 
 ```bash
 myco update

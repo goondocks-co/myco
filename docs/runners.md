@@ -68,6 +68,8 @@ Check **Myco’s work** to see completed runs and why further work is waiting. S
 
 Installed runner services check for eligible releases every six to ten hours and update between runs. On **Runners**, open the runner's machine and choose **Update … now** when an update is available, or **Check … for an update now** when none is known yet; a busy runner finishes its run first. The page reports checks, availability, health verification and the last result.
 
+A runner by itself goes no further than the release its server runs, and follows once the server is updated. `myco runner status` names that release. [Update runners](updates.md#update-runners) says how to go ahead of the server and what happens then.
+
 On the runner machine:
 
 ```bash

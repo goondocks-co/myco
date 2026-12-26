@@ -121,7 +121,7 @@ describe('ServerClient classification', () => {
     const hanging: FetchLike = (_input, init) => new Promise((_resolve, reject) => { init?.signal?.addEventListener('abort', () => reject(new Error('aborted'))); });
     const started = Date.now();
     expect(await new ServerClient({ serverUrl: 'https://s', token: rig.token, projectId: 'proj_1' }, hanging).postEvent(env, { connectTimeoutMs: 20, requestTimeoutMs: 100 }))
-      .toEqual({ class: 'retry', detail: expect.stringMatching(/^timed out waiting for the answer to start after \d+ ms$/), hold: 'unreachable' });
+      .toEqual({ class: 'retry', detail: expect.stringMatching(/^timed out waiting for the answer to start after \d+ ms$/), hold: 'unreachable', timedOut: true });
     expect(Date.now() - started).toBeLessThan(2_000);
   });
 
@@ -256,7 +256,7 @@ describe('an answer cut short by the request deadline', () => {
   it('is a request that timed out, never a 200 in the wrong shape', async () => {
     const client = new ServerClient({ serverUrl: 'https://s', token: 'x'.repeat(43), projectId: 'proj_1' }, cutShort);
     const env = promptEvent(ctx('s_cut'), { promptId: mintId(), text: 'hi' }).envelope;
-    expect(await client.postEvent(env, { connectTimeoutMs: 50, requestTimeoutMs: 50 })).toEqual({ class: 'retry', detail: expect.stringMatching(/^timed out waiting for the answer to finish after \d+ ms$/), hold: 'unreachable' });
+    expect(await client.postEvent(env, { connectTimeoutMs: 50, requestTimeoutMs: 50 })).toEqual({ class: 'retry', detail: expect.stringMatching(/^timed out waiting for the answer to finish after \d+ ms$/), hold: 'unreachable', timedOut: true });
   });
 
   /** A body that ends when the request is aborted, after `sent` of it, under `headers`. */
@@ -282,7 +282,7 @@ describe('an answer cut short by the request deadline', () => {
       const client = new ServerClient({ serverUrl: 'https://s', token: 'x'.repeat(43), projectId: 'proj_1' }, cutAfter(sent, headers));
       const env = promptEvent(ctx(`s_chunked_${what.replace(/[^a-z]/g, '_')}`), { promptId: mintId(), text: 'hi' }).envelope;
       expect({ what, outcome: await client.postEvent(env, { connectTimeoutMs: 50, requestTimeoutMs: 50 }) })
-        .toEqual({ what, outcome: { class: 'retry', detail: expect.stringMatching(/^timed out waiting for the answer to finish after \d+ ms$/), hold: 'unreachable' } });
+        .toEqual({ what, outcome: { class: 'retry', detail: expect.stringMatching(/^timed out waiting for the answer to finish after \d+ ms$/), hold: 'unreachable', timedOut: true } });
     }
   });
 
@@ -293,7 +293,7 @@ describe('an answer cut short by the request deadline', () => {
     const client = new ServerClient({ serverUrl: 'https://s', token: 'x'.repeat(43), projectId: 'proj_1' },
       cutAfter(decoded, { 'content-encoding': 'gzip', 'content-length': String(new TextEncoder().encode(decoded).byteLength) }));
     const env = promptEvent(ctx('s_gzip_length'), { promptId: mintId(), text: 'hi' }).envelope;
-    expect(await client.postEvent(env, { connectTimeoutMs: 50, requestTimeoutMs: 50 })).toEqual({ class: 'retry', detail: expect.stringMatching(/^timed out waiting for the answer to finish after \d+ ms$/), hold: 'unreachable' });
+    expect(await client.postEvent(env, { connectTimeoutMs: 50, requestTimeoutMs: 50 })).toEqual({ class: 'retry', detail: expect.stringMatching(/^timed out waiting for the answer to finish after \d+ ms$/), hold: 'unreachable', timedOut: true });
   });
 
   it('keeps a whole answer that landed as the deadline fired', async () => {

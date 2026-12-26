@@ -29,8 +29,8 @@ export const handleRunnerContact = runnerOperation('contact', objectBody((body) 
     state: (['ready', 'settling', 'user_active', 'incompatible', 'unknown'] as const).includes(body.availability as RunnerAvailability) ? body.availability as RunnerAvailability : 'unknown',
     reason: reported(body.readinessReason, 'text') ?? 'Readiness reason unavailable.',
   },
-})), ({ schemaVersion, receipt, ...registration }) =>
-  ok({ persisted: true, schemaVersion, ...receipt, ...registration, heartbeatMs: WORKER_HEARTBEAT_MS, pollIdleMs: WORKER_POLL_IDLE_MS }));
+})), ({ schemaVersion, receipt, serving, ...registration }) =>
+  ok({ persisted: true, schemaVersion, ...serving, ...receipt, ...registration, heartbeatMs: WORKER_HEARTBEAT_MS, pollIdleMs: WORKER_POLL_IDLE_MS }));
 
 /** `POST /runners/rotate`: the successor a runner staged, bound to the credential it presents. */
 export const handleRunnerRotate = runnerOperation('rotate', objectBody(({ candidate }) => ({ candidate })), (rotation) => {

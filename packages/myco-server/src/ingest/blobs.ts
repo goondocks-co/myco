@@ -1,3 +1,4 @@
+import { refusalFinal } from '@goondocks/myco-shared/refusal-subject';
 import { inspectUpload } from '../core/registered-content.js';
 import { admitBlobUpload, reconcileBlobUpload } from '../db/storage/blob-admission.js';
 import { beginUploadIntent, type UploadSettlement } from '../db/storage/object-lifecycle.js';
@@ -18,7 +19,7 @@ const MEDIA_TYPE = new RegExp(String.raw`^(${TOKEN})/(${TOKEN})((?:\s*;\s*${TOKE
 /** Stored — `mediaType` is the blob row's, the first uploader's, so a duplicate upload with another type sees the stored one — or refused with its stable `code`: a refusal without a `code` cannot be built. */
 export type BlobResult =
   | { stored: true; duplicate: boolean; key: string; size: number; mediaType: string }
-  | { stored: false; code: Classifier; reason: string };
+  | { stored: false; code: Classifier; final: boolean; reason: string };
 
 const TEXT_PLAIN = 'text/plain';
 const TEXT_PLAIN_UTF8 = 'text/plain; charset=utf-8';
@@ -48,7 +49,7 @@ export type UploadEnv = Pick<ServerEnv, 'db' | 'blobs'> & Partial<Pick<ServerEnv
 /** A terminal refusal. An unread request body needs no handling: the platform rejects a body that never completes before the Worker is invoked, and absorbs one that did. */
 function refuse({ projectId, tokenId }: Uploader, reason: string, classifier: Classifier): BlobResult {
   emit({ kind: 'blob_refused', projectId, tokenId, reason: classifier });
-  return { stored: false, code: classifier, reason };
+  return { stored: false, code: classifier, final: refusalFinal(classifier), reason };
 }
 
 /**

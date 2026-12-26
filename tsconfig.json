@@ -94,6 +94,7 @@
       "@goondocks/myco-shared/myco-activity": ["./packages/myco-shared/src/myco-activity.ts"],
       "@goondocks/myco-shared/session-family": ["./packages/myco-shared/src/session-family.ts"],
       "@goondocks/myco-shared/member-protocol": ["./packages/myco-shared/src/member-protocol.ts"],
+      "@goondocks/myco-shared/refusal-subject": ["./packages/myco-shared/src/refusal-subject.ts"],
       "@goondocks/myco-shared/vocabulary": ["./packages/myco-shared/src/vocabulary.ts"],
       "@goondocks/myco-shared/run-control": ["./packages/myco-shared/src/run-control.ts"],
       "@goondocks/myco-shared/d1-export": ["./packages/myco-shared/src/d1-export.ts"],

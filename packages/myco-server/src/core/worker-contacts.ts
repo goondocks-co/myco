@@ -197,9 +197,10 @@ function storedUpdateMetadata(raw: unknown): { metadata: UpdateMetadata; unavail
 function runnerReadiness(row: { availability: string | null; readiness_reason: string | null; observed_at: number | null; updated_at: number | null }, offers: ReportedHarness[] | null, credentialed: boolean,
   updateState: UpdateMetadata['updateState'], now: number): RunnerFleetRecord['readiness'] {
   if (!credentialed) return { state: 'unknown', code: 'registration', reason: 'No current authority to take new work. Approve replacement registration on this machine.', observedAt: now };
+  const explicit = row.availability as RunnerAvailability | null;
+  if (explicit === 'incompatible') return { state: explicit, code: explicit, reason: String(row.readiness_reason), observedAt: row.observed_at };
   if (updateState?.phase === 'updating' || updateState?.phase === 'probation')
     return { state: 'unknown', code: 'updating', reason: 'An update is holding new work until machine health is confirmed.', observedAt: updateState.since };
-  const explicit = row.availability as RunnerAvailability | null;
   if (explicit !== null && explicit !== 'ready')
     return { state: explicit, code: explicit, reason: String(row.readiness_reason), observedAt: row.observed_at };
   if (offers === null) return { state: 'unknown', code: 'unknown', reason: 'Agent sign-in and execution profiles are unavailable.',

@@ -29,7 +29,7 @@ import { firstHeading, sha256Text } from './text.js';
 import { SymbiontRegistry } from '../symbionts/registry.js';
 import type { TranscriptTurn } from '../symbionts/adapter.js';
 import { canStartRequest, clippedRequestBudget, type HookBudget } from './budget.js';
-import { refusalPermanent, TRANSCRIPT_HEAD_HASH_BYTES, TRANSCRIPT_SLICE_BYTES, type MemberCode } from './constants.js';
+import { refusalPermanent, SEND_FLOOR_BYTES, TRANSCRIPT_HEAD_HASH_BYTES, TRANSCRIPT_SLICE_BYTES, type MemberCode } from './constants.js';
 import {
   attachmentEvent, blobKeyOf, deriveId, planEvent, planKeyForTag, promptEvent, transcriptSegmentEvent, TEXT_MEDIA_TYPE,
   type EnvelopeContext, type OutboundEvent, type TranscriptRole,
@@ -374,9 +374,10 @@ export interface ShipResult {
    * `rejected`: refused for good, and recorded on the pointer. `refused`: refused for now; the same bytes are sent
    * again later. `ordered`: nothing sent, the session's start is still waiting in its journal, and a transcript never
    * reaches the Deployment ahead of the session it belongs to. `held`: the bytes left are a last line still being
-   * written, or the last line of a file its agent rewrites; they ship once it ends.
+   * written, or the last line of a file its agent rewrites; they ship once it ends. `oversize`: one record too large to
+   * arrive within a request; it is sent again later.
    */
-  endedBy: 'retired' | 'done' | 'budget' | 'retry' | 'slow' | 'deferred' | 'parked' | 'refused' | 'rejected' | 'unauthorized' | 'route_missing' | 'protocol' | 'absent' | 'ordered' | 'held';
+  endedBy: 'retired' | 'done' | 'budget' | 'retry' | 'slow' | 'deferred' | 'parked' | 'refused' | 'rejected' | 'unauthorized' | 'route_missing' | 'protocol' | 'absent' | 'ordered' | 'held' | 'oversize';
 }
 
 const readSlice = (file: string, offset: number, length: number): Buffer => {
@@ -433,10 +434,16 @@ const lineCount = (bytes: Buffer): number => {
   return lines;
 };
 
-/** A slice ends at a record's end. Only an overlong line can cross a slice boundary. */
-function transcriptSlice(read: (offset: number, length: number) => Buffer, offset: number, size: number, releaseTail: boolean): Buffer {
-  const limit = Math.min(TRANSCRIPT_SLICE_BYTES, size - offset);
-  const bytes = read(offset, limit);
+/** A slice ends at a record's end, and holds one whole record where the first is longer than `most`. Only a line longer than any slice can cross a slice boundary. */
+function transcriptSlice(read: (offset: number, length: number) => Buffer, offset: number, size: number, releaseTail: boolean, most: number): Buffer {
+  let bytes = read(offset, Math.min(most, size - offset));
+  if (most < TRANSCRIPT_SLICE_BYTES && bytes.length === most) {
+    const whole = bytes.lastIndexOf(LF) + 1;
+    if (whole > 0) return bytes.subarray(0, whole);
+    bytes = read(offset, Math.min(TRANSCRIPT_SLICE_BYTES, size - offset));
+    const first = bytes.indexOf(LF) + 1;
+    if (first > 0) return bytes.subarray(0, first);
+  }
   if (bytes.at(-1) === LF) return bytes;
   const end = bytes.lastIndexOf(LF) + 1;
   if (offset + bytes.length === size && (releaseTail || completeTail(bytes.subarray(end)))) return bytes;
@@ -576,8 +583,8 @@ export async function shipTranscriptSegments(
         }
         const end = proof !== undefined ? proof.to : settledLength(pointer, version!, now() - version!.mtimeMs >= TAIL_IDLE_MS);
         if (end <= offset) return { shipped, endedBy: 'held' };
-        slice = proof !== undefined ? file.subarray(offset, end) : transcriptSlice((at, length) => file.subarray(at, at + length), offset, end, true);
-      } else slice = transcriptSlice((at, length) => readSlice(pointer!.path, at, length), offset, size, releaseTail);
+        slice = proof !== undefined ? file.subarray(offset, end) : transcriptSlice((at, length) => file.subarray(at, at + length), offset, end, true, spool.sendLimit());
+      } else slice = transcriptSlice((at, length) => readSlice(pointer!.path, at, length), offset, size, releaseTail, spool.sendLimit());
     }
     catch (error) {
       recordTranscriptUnavailable(spool, { sessionId, transcriptId: pointer.transcriptId, at: now(), error });
@@ -610,7 +617,9 @@ export async function shipTranscriptSegments(
     };
 
     if (spool.retired(client)) return { shipped, endedBy: 'retired' };
-    const blob = await client.postBlob(bytes, source.sha256, source.mediaType, clippedRequestBudget(budget, now()), 'transcript');
+    const share = clippedRequestBudget(budget, now());
+    const sentAt = performance.now();
+    const blob = await client.postBlob(bytes, source.sha256, source.mediaType, share, 'transcript');
     if (blob.class !== 'acked') {
       // One policy for what an outcome does: the spool's `endPass` owns the
       // latch and the diagnostics, here as much as on the event path — and,
@@ -618,11 +627,19 @@ export async function shipTranscriptSegments(
       if (blob.class === 'refused') {
         if (spool.retireIfMissing(client, blob, now(), event.envelope)) return { shipped, endedBy: 'retired' };
         spool.endPass(blob, now());
-        return { shipped, endedBy: logRefusal(blob.code, blob.reason, refusalPermanent(blob.code), blob.serverCode) };
+        return { shipped, endedBy: logRefusal(blob.code, blob.reason, refusalPermanent(blob), blob.serverCode) };
+      }
+      // Too much for the connection, which says nothing of the Deployment: the next send is smaller. A segment sent again as
+      // proof keeps its range, and one record is not cut.
+      if ((blob.class === 'slow' || (blob.class === 'retry' && blob.timedOut)) && proof === undefined && bytes.byteLength > SEND_FLOOR_BYTES) {
+        const smaller = spool.shrinkSend(bytes.byteLength);
+        if (slice.indexOf(LF) === -1 || slice.indexOf(LF) === slice.byteLength - 1) return { shipped, endedBy: 'oversize' };
+        if (smaller) continue;
       }
       if (blob.class !== 'reslice') spool.endPass(blob, now());
       return { shipped, endedBy: blob.class === 'reslice' ? 'refused' : blob.class };
     }
+    spool.growSend(bytes.byteLength, performance.now() - sentAt, share.requestTimeoutMs);
     if (blob.blobKey) event.envelope.payload.blob = blob.blobKey;
     if (spool.retired(client)) return { shipped, endedBy: 'retired' };
     const outcome = await client.postEvent(event.envelope, clippedRequestBudget(budget, now()));
@@ -674,7 +691,7 @@ export async function shipTranscriptSegments(
           continue;
         }
         // A second disagreement under a fresh identity is final; so is any code final for these bytes.
-        const permanent = refusalPermanent(outcome.code) || (outcome.code === REPLACED_CODE && reminted && !rewritten);
+        const permanent = refusalPermanent(outcome) || (outcome.code === REPLACED_CODE && reminted && !rewritten);
         spool.endPass(outcome, now());
         return { shipped, endedBy: logRefusal(outcome.code, outcome.reason, permanent, outcome.serverCode) };
       }
@@ -731,7 +748,7 @@ export async function shipSessionTranscripts(
     const result = await shipTranscriptSegments(ctx, spool, client, budget, { ...opts, slot });
     shipped += result.shipped;
     lossPending ||= result.lossPending === true;
-    if (result.endedBy === 'refused') { refusedForNow = true; continue; }
+    if (result.endedBy === 'refused' || result.endedBy === 'oversize') { refusedForNow = true; continue; }
     if (result.endedBy === 'held') { held = true; continue; }
     if (result.endedBy !== 'done' && result.endedBy !== 'absent' && result.endedBy !== 'rejected') {
       spool.markTranscriptBacklog(ctx.sessionId);

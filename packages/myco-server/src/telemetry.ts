@@ -1,4 +1,5 @@
 import { joinRefusal } from '@goondocks/myco-shared/member-protocol';
+import { REFUSAL_SUBJECT } from '@goondocks/myco-shared/refusal-subject';
 import type { BlobFailureClassifier, BlobStoreFailure, ErrorClass, ErrorClassifier } from './core/adapters.js';
 
 export type { BlobStoreFailure, ErrorClass };
@@ -140,7 +141,7 @@ export const CLASSIFIERS = [
   'field_retired',
   // a change to a spore an administrator erased
   'spore_erased',
-] as const;
+] as const satisfies readonly (keyof typeof REFUSAL_SUBJECT)[];
 export type Classifier = (typeof CLASSIFIERS)[number];
 
 /** The `code` and `reason` of a server-side failure: answered 503 with retry-after and retried, never a refusal. */

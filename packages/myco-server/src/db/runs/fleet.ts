@@ -73,8 +73,10 @@ async function fleetReasonFromLoad(env: ServerEnv, task: string, fleet: readonly
     const code = row.runnerDetails?.readiness.code;
     const blocked: QueueReason | null = row.runner?.state === 'paused' ? 'paused'
       : code === 'settling' ? 'settling' : code === 'updating' ? 'updating'
+      : code === 'incompatible' ? 'server_behind'
       : code === 'registration' ? 'registration' : row.offers !== null && !row.offers.some(offer => offer.authenticated) ? 'not_signed_in' : null;
-    if (blocked !== null && (await potential(row) || (blocked === 'not_signed_in' && row.offers?.length === 0 && row.capabilities !== null
+    // A runner ahead of its server is never let claim, so what it offers may be unknown.
+    if (blocked !== null && (await potential(row) || (blocked === 'server_behind' && row.offers === null) || (blocked === 'not_signed_in' && row.offers?.length === 0 && row.capabilities !== null
       && capabilitiesRequiredBy(task).every(capability => row.capabilities!.includes(capability))))) {
       reason = blocked;
       break;

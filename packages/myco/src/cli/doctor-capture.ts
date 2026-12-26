@@ -15,6 +15,7 @@ import { captureQueue } from '@myco/member/capture-health.js';
 import { MemberSpool } from '@myco/member/capture-observations.js';
 import { listSpoolDestinationsResult, anyRetirement, routingKey } from '@myco/member/routing.js';
 import type { RegistryEntry } from '@myco/member/registry.js';
+import { keptCaptureNext } from '@myco/member/project-gone.js';
 import { attemptDueAt, listAutoJoinStates } from '@myco/member/auto-join.js';
 import { heldCaptureSessionsForRoot } from '@myco/member/pending.js';
 import { heldCaptureWords, serverHold, type ServerHold } from '@myco/member/server-hold.js';
@@ -41,7 +42,7 @@ export function retiredCaptureChecks(home: string): DoctorCheck[] {
       const sessions = queue.readable ? queue.sessions : 'unknown';
       const purge = commandLine(['myco', 'member', 'leave', '--purge', '--server', route.serverUrl, '--project', route.projectId]);
       rows.push({ name: 'Retired Project', status: 'info', fixable: false,
-        detail: `${route.serverUrl} / ${route.projectId}: ${sessions} session(s), ${keptBytes(spool.dir)} bytes kept. You are not in this Project: once an administrator adds you, what is kept is sent by itself. To discard it instead, run ${purge}.` });
+        detail: `${route.serverUrl} / ${route.projectId}: ${sessions} session(s), ${keptBytes(spool.dir)} bytes kept. You are not in this Project. ${keptCaptureNext(route, home)} To discard it instead, run ${purge}.` });
     } catch (error) {
       rows.push({ name: 'Retired Project', status: 'warn', fixable: false, detail: String(error) });
     }

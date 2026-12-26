@@ -12,7 +12,7 @@ import { SERVER_SCHEMA_VERSION } from '@goondocks/myco-server/contract';
 import { migrationFileAfter } from '@goondocks/myco-server/hosted';
 import { runnerRelease, shellBinary, withoutRunnerContact } from '../helpers/runner-update.js';
 import { runnerProgramVersion } from '@myco/runner/program.js';
-import { createRunnerUpdateController, outsideRunnerUpdate } from '@myco/runner/update.js';
+import { createRunnerUpdateController, outsideRunnerUpdate, withRunnerUpdateState } from '@myco/runner/update.js';
 import { workerServiceSpec } from '@myco/runner/service.js';
 import { writeInstallMarker } from '@myco/install/managed-binary.js';
 import { run as loginMember } from '@myco/cli/login.js';
@@ -306,6 +306,8 @@ echo '${JSON.stringify(identity)}'
     expect(db.query("SELECT result,reason FROM server_update_requests WHERE id='future'").get())
       .toEqual({ result: 'refused', reason: 'unsupported_protocol' });
     request('held', '2.1.0');
+    // A runner on this machine keeps to the server's release; the server's own update is what moves both.
+    withRunnerUpdateState(home, state => { state.servers = { [origin]: { release, schema: 1 } }; });
     db.run("INSERT INTO schema_meta(key,value) VALUES('maintenance_claim','{}')");
     await expect(operateServer(offline, 'hint')).rejects.toThrow('offline');
     expect(db.query("SELECT state FROM server_update_requests WHERE id='held'").get()).toEqual({ state: 'pending' });
@@ -328,7 +330,7 @@ echo '${JSON.stringify(identity)}'
     const runner = createRunnerUpdateController({ home, binaryPath, serverUrl: origin, currentVersion: '2.1.0', log: () => {},
       serviceSpec: workerServiceSpec({ home, binaryPath, mycoHome: home, serverUrl: origin }, []),
       deps: runnerRelease(home, '2.1.1').update });
-    runner.queueManual();
+    runner.queueManual({ aheadOfServer: true });
     expect(await outsideRunnerUpdate(home, () => runner.idle())).toBe('continue');
     expect(await runner.idle()).toBe('restart');
     await withoutRunnerContact(home, async () => {

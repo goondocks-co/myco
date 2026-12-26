@@ -4,6 +4,7 @@ import type { RunnerAvailability } from '@goondocks/myco-shared/runner-fleet';
 import { readRunner, rotateRunnerCredential, runnerAcceptsWork, runnerWindowOpensAt } from '../auth/runners.js';
 import { RunnerWriteRefused } from '../auth/write-authority-store.js';
 import { SERVER_SCHEMA_VERSION } from '../constants.js';
+import type { ServedAs } from './server-updates.js';
 import { commit } from '../db/index.js';
 import { schemaVersion } from '../read/meta.js';
 import { emit } from '../telemetry.js';
@@ -28,6 +29,7 @@ export interface RunnerCaller {
   credentialId: string;
   expiresAt: number;
   deploymentId: string;
+  serving: ServedAs;
   now: number;
 }
 
@@ -47,7 +49,7 @@ export const runnerOperations = {
    * The report is recorded, and the answer is the runner's registration as this Deployment holds it after that write, so
    * a client that lost its registration reply recovers its record here.
    */
-  async contact({ db, runnerId, credentialId, expiresAt, deploymentId, now }: RunnerCaller, { machineId, os, version, readiness, update: sent }: RunnerReport) {
+  async contact({ db, runnerId, credentialId, expiresAt, deploymentId, serving, now }: RunnerCaller, { machineId, os, version, readiness, update: sent }: RunnerReport) {
     const update = sent === undefined ? null : parseRunnerUpdateReport(sent, ({ field, disposition }) =>
       emit({ kind: 'runner_update_metadata', reason: 'invalid_field', runnerId, field, disposition }));
     await commit(db, runnerContactWrite(db, { runnerId, machineId, os, version, now }),
@@ -62,6 +64,7 @@ export const runnerOperations = {
       // Migrations may advance the store before the new Worker starts serving it.
       schemaVersion: storedSchema === null ? null : Math.min(storedSchema, SERVER_SCHEMA_VERSION),
       receipt,
+      serving,
       runner: { id: runner.id, name: runner.name, state: runner.state, deploymentId },
       credential: { id: credentialId, expiresAt, refreshAfter: runnerWindowOpensAt(expiresAt) },
       ...await updateHint(db, { runnerId }, now),

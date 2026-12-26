@@ -266,6 +266,22 @@ describe('explicit runner service opt-in', () => {
     })).toBe(false);
     expect(fs.readFileSync(scoped.binaryPath, 'utf8')).toBe(candidate);
     expect(platform.running.size).toBe(1);
+
+    // Newer than its server: refused with the service left running.
+    withRunnerUpdateState(mycoHome, state => { state.servers = { [SERVER]: { release: '2.0.0-alpha.2', schema: 1, target: 'local' } }; });
+    output.length = 0;
+    expect(await run(['update', '--now', '--server', SERVER], { ...scoped, version: '2.0.0-alpha.2', update: { ...update, fetch: newer },
+      runner: (command, args) => { expect(args.some(arg => ['stop', 'disable', 'restart'].includes(arg))).toBe(false); return runner(command, args); } })).toBe(false);
+    expect(output.join('\n')).toContain('--ahead-of-server');
+    expect(output.join('\n')).not.toContain('Stopping runner service');
+    expect(platform.running.size).toBe(1);
+  });
+
+  it('says in its status that it is newer than its server', async () => {
+    await enroll();
+    const fetch = (async () => Response.json({ ...await (await contact()('https://fixture.invalid/runners/contact')).json() as object, schemaVersion: SERVER_SCHEMA_VERSION - 1, target: 'cloudflare' })) as unknown as typeof globalThis.fetch;
+    expect(await run(['status', '--server', SERVER], { ...deps('linux'), fetch })).toBe(false);
+    expect(errors.join('\n')).toContain('Newer than its server, so it takes no work. Run myco server update --target cloudflare on the machine that manages it.');
   });
 
   it('claims with an equal Deployment schema after publishing local-artifact support for its custom lock', async () => {
@@ -367,6 +383,20 @@ describe('explicit runner service opt-in', () => {
         // A request that already waits is replaced, never left to install what the person has since turned down.
         answer = newer; await update('--channel', 'alpha'); expect(queued()).toMatchObject({ channel: 'alpha' });
         answer = () => Response.json([]); await update(); expect(queued()?.manual).toBe(true); expect(queued()?.channel).toBeUndefined();
+        // Newer than its server: said, with the step and the way on, and left alone until the person says so.
+        withRunnerUpdateState(mycoHome, state => { state.servers = { [SERVER]: { release: version, schema: 1, target: 'local' } }; });
+        answer = newer;
+        for (const args of [['--channel', 'alpha'], ['--target-version', '2.0.0-alpha.3']]) {
+          output.length = 0;
+          withRunnerUpdateState(mycoHome, state => { delete state.requests; });
+          await update(...args);
+          expect(queued()).toBeUndefined();
+          expect(output.join('\n')).toContain('A runner on it would take no work until that server is updated. Run myco server update --target local on the machine that manages the server.');
+          expect(process.exitCode).toBe(1);
+          process.exitCode = 0;
+        }
+        await update('--channel', 'alpha', '--ahead-of-server'); expect(queued()?.aheadOfServer).toBe(true);
+        withRunnerUpdateState(mycoHome, state => { delete state.servers; });
         for (const [reply, args, spoil] of [
           [() => Response.json([]), [], () => trial('2.0.0-alpha.1', 'waiting')],
           [unanswered, [], () => {}],

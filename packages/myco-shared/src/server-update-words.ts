@@ -26,6 +26,9 @@ export const SERVER_TARGETS = ['local', 'cloudflare'] as const satisfies readonl
 export const serverTarget = (said: unknown): OperatorTarget | null => SERVER_TARGETS.find((target) => target === said) ?? null;
 /** A server command as it is typed on the operator machine, bare only where the target is not known. */
 export const serverCommand = (verb: 'update' | 'status', target: OperatorTarget | null): string => `myco server ${verb}${target === null ? '' : ` --target ${target}`}`;
+/** What a runner newer than its server says of itself: in its own log and status, and on its contact, which carries 128 characters. */
+export const runnerAheadWords = (target: OperatorTarget | null): string =>
+  `Newer than its server, so it takes no work. Run ${serverCommand('update', target)} on the machine that manages it.`;
 /** A stored next step as the server answers it, its command naming the target: a machine that keeps two servers refuses the bare one. */
 export const targetedStep = (step: string, target: OperatorTarget | null): string =>
   step.replace(serverCommand('update', null), serverCommand('update', target));

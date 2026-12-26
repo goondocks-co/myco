@@ -582,7 +582,7 @@ describe('blob route', () => {
     e.bucket.put = async (objectKey, value, options) => { await put(objectKey, value, options); return { size: MAX_BLOB_BYTES + 1 }; };
     const res = await worker.fetch(blobPost(t.token, key, bytes), e.env);
     expect(res.status).toBe(200);
-    expect(await json(res)).toEqual({ stored: false, code: 'blob_cap', reason: expect.stringContaining('the limit is') });
+    expect(await json(res)).toEqual({ stored: false, code: 'blob_cap', final: true, reason: expect.stringContaining('the limit is') });
     expect(count(e.sqlite, 'blobs')).toBe(0);
     expect(reservations(e)).toBe(0);
     expect(bytesWritten(e.sqlite, t.tokenId)).toBe(0);
@@ -610,15 +610,15 @@ describe('blob route', () => {
     const wrongKey = await keyOf(utf8('not these bytes'));
     const res = await worker.fetch(blobPost(t.token, wrongKey, bytes), e.env);
     expect(res.status).toBe(200);
-    expect(await json(res)).toEqual({ stored: false, code: 'digest_mismatch', reason: 'digest mismatch' });
+    expect(await json(res)).toEqual({ stored: false, code: 'digest_mismatch', final: true, reason: 'digest mismatch' });
     expect(e.bucket.objects.size).toBe(0);
     expect(count(e.sqlite, 'blobs')).toBe(0);
     expect(bytesWritten(e.sqlite, t.tokenId)).toBe(0);
     e.bucket.failNextPut = 'put: The SHA-256 checksum you specified did not match what we received. (10037)';
     const key = await keyOf(bytes);
-    expect(await json(await worker.fetch(blobPost(t.token, key, bytes), e.env))).toEqual({ stored: false, code: 'digest_mismatch', reason: 'digest mismatch' });
+    expect(await json(await worker.fetch(blobPost(t.token, key, bytes), e.env))).toEqual({ stored: false, code: 'digest_mismatch', final: true, reason: 'digest mismatch' });
     e.bucket.failNextPut = 'R2 put failed (10037)';
-    expect(await json(await worker.fetch(blobPost(t.token, key, bytes), e.env))).toEqual({ stored: false, code: 'digest_mismatch', reason: 'digest mismatch' });
+    expect(await json(await worker.fetch(blobPost(t.token, key, bytes), e.env))).toEqual({ stored: false, code: 'digest_mismatch', final: true, reason: 'digest mismatch' });
     expect(bytesWritten(e.sqlite, t.tokenId)).toBe(0);
     // The R2 error code is Cloudflare's to recognise, not the shared classifier's:
     // shared code matches the digest TEXT, the adapter matches the CODE.
@@ -648,7 +648,7 @@ describe('blob route', () => {
     const e = sqliteEnv();
     const t = await issueMemberToken(e.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, Date.now());
     const empty = new Uint8Array(0);
-    expect(await json(await worker.fetch(blobPost(t.token, await keyOf(empty), empty), e.env))).toEqual({ stored: false, code: 'empty_body', reason: 'empty body' });
+    expect(await json(await worker.fetch(blobPost(t.token, await keyOf(empty), empty), e.env))).toEqual({ stored: false, code: 'empty_body', final: false, reason: 'empty body' });
     expect(bytesWritten(e.sqlite, t.tokenId)).toBe(0);
     expect(e.bucket.puts).toEqual([]);
   });
@@ -657,13 +657,13 @@ describe('blob route', () => {
     const e = sqliteEnv();
     const t = await issueMemberToken(e.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, Date.now());
     const key = await keyOf(bytes);
-    expect(await json(await worker.fetch(blobPost(t.token, key, bytes, 'nonsense'), e.env))).toEqual({ stored: false, code: 'media_type', reason: 'invalid content-type' });
+    expect(await json(await worker.fetch(blobPost(t.token, key, bytes, 'nonsense'), e.env))).toEqual({ stored: false, code: 'media_type', final: true, reason: 'invalid content-type' });
     expect(bytesWritten(e.sqlite, t.tokenId)).toBe(0);
     const noType = new Request(`https://s/blobs/${key}`, { method: 'POST', headers: memberHeaders(t.token, { 'content-length': String(bytes.byteLength) }), body: bytes });
     noType.headers.delete('content-type');
-    expect(await json(await worker.fetch(noType, e.env))).toEqual({ stored: false, code: 'media_type', reason: 'invalid content-type' });
+    expect(await json(await worker.fetch(noType, e.env))).toEqual({ stored: false, code: 'media_type', final: true, reason: 'invalid content-type' });
     const big = new Request(`https://s/blobs/${key}`, { method: 'POST', headers: memberHeaders(t.token, { 'content-type': 'text/plain', 'content-length': String(MAX_BLOB_BYTES + 1) }), body: bytes });
-    expect(await json(await worker.fetch(big, e.env))).toEqual({ stored: false, code: 'blob_cap', reason: expect.stringContaining('the limit is') });
+    expect(await json(await worker.fetch(big, e.env))).toEqual({ stored: false, code: 'blob_cap', final: true, reason: expect.stringContaining('the limit is') });
     expect(e.bucket.puts).toEqual([]);
   });
 

@@ -215,7 +215,7 @@ describe('gates', () => {
     expect(await jsonBody((await worker.fetch(post(t2.token, 'proj_2', {}), e)))).toEqual({ persisted: true, projected: true });
     for (const spoof of [{ projectId: 'proj_1' }, { tokenId: t1.tokenId }, { machineId: 'machine_1' }]) {
       const res = await worker.fetch(post(t2.token, 'proj_2', { ...spoof, eventId: uuid(99) }), e);
-      expect(await jsonBody(res)).toEqual({ persisted: false, code: 'unknown_field', reason: `unknown field ${Object.keys(spoof)[0]}` });
+      expect(await jsonBody(res)).toEqual({ persisted: false, code: 'unknown_field', final: false, reason: `unknown field ${Object.keys(spoof)[0]}` });
     }
     const sessions = sqlite.query(`SELECT project_id, machine_id, created_by_token_id FROM sessions ORDER BY project_id`).all();
     expect(sessions).toEqual([
@@ -232,9 +232,9 @@ describe('gates', () => {
     const t3 = await issueMemberToken(db, { memberId: 'mem_machine_3', machineId: 'machine_3' }, Date.now());
     expect(await jsonBody((await worker.fetch(memberPost(t1.token, envelope()), e)))).toEqual({ persisted: true, projected: true });
     const before = sqlite.query(`SELECT * FROM sessions`).all();
-    expect(await jsonBody((await worker.fetch(memberPost(t3.token, envelope({ createdAt: 0, payload: { promptId: uuid(2), text: 'squat', origin: 'user' } })), e)))).toEqual({ persisted: false, code: 'identity_mismatch', reason: 'machine identity mismatch' });
-    expect(await jsonBody((await worker.fetch(memberPost(t3.token, envelope({ sessionId: 'sess_new', payload: { promptId: uuid(2), text: 'squat', origin: 'user' } })), e)))).toEqual({ persisted: false, code: 'identity_mismatch', reason: 'machine identity mismatch' });
-    expect(await jsonBody((await worker.fetch(memberPost(t3.token, envelope()), e)))).toEqual({ persisted: false, code: 'identity_mismatch', reason: 'machine identity mismatch' });
+    expect(await jsonBody((await worker.fetch(memberPost(t3.token, envelope({ createdAt: 0, payload: { promptId: uuid(2), text: 'squat', origin: 'user' } })), e)))).toEqual({ persisted: false, code: 'identity_mismatch', final: true, reason: 'machine identity mismatch' });
+    expect(await jsonBody((await worker.fetch(memberPost(t3.token, envelope({ sessionId: 'sess_new', payload: { promptId: uuid(2), text: 'squat', origin: 'user' } })), e)))).toEqual({ persisted: false, code: 'identity_mismatch', final: true, reason: 'machine identity mismatch' });
+    expect(await jsonBody((await worker.fetch(memberPost(t3.token, envelope()), e)))).toEqual({ persisted: false, code: 'identity_mismatch', final: true, reason: 'machine identity mismatch' });
     expect(sqlite.query(`SELECT * FROM sessions`).all()).toEqual(before);
     expect((sqlite.query(`SELECT COUNT(*) c FROM sessions`).get() as any).c).toBe(1);
   });
@@ -351,7 +351,7 @@ describe('gates', () => {
     const charged = (sqlite.query(`SELECT bytes_written b FROM member_credentials WHERE id = ?`).get(t1.tokenId) as any).b;
     expect(charged).toBe(new TextEncoder().encode(body).byteLength);
     expect(await jsonBody((await worker.fetch(memberPost(t1.token, body), e)))).toEqual({ persisted: true, duplicate: true });
-    expect(await jsonBody((await worker.fetch(memberPost(t3.token, body), e)))).toEqual({ persisted: false, code: 'identity_mismatch', reason: 'machine identity mismatch' });
+    expect(await jsonBody((await worker.fetch(memberPost(t3.token, body), e)))).toEqual({ persisted: false, code: 'identity_mismatch', final: true, reason: 'machine identity mismatch' });
     expect((sqlite.query(`SELECT bytes_written b FROM member_credentials WHERE id = ?`).get(t1.tokenId) as any).b).toBe(charged);
     expect((sqlite.query(`SELECT bytes_written b FROM member_credentials WHERE id = ?`).get(t3.tokenId) as any).b).toBe(0);
     expect((sqlite.query(`SELECT COUNT(*) c FROM events`).get() as any).c).toBe(1);
@@ -363,7 +363,7 @@ describe('gates', () => {
     expect(await jsonBody((await worker.fetch(memberPost(t1.token, envelope()), e)))).toEqual({ persisted: true, projected: true });
     const res = await worker.fetch(memberPost(t1.token, envelope({ payload: { promptId: uuid(2), text: 'other', origin: 'user' } })), e);
     expect(res.status).toBe(200);
-    expect(await jsonBody(res)).toEqual({ persisted: false, code: 'event_id_conflict', reason: 'event id conflict' });
+    expect(await jsonBody(res)).toEqual({ persisted: false, code: 'event_id_conflict', final: true, reason: 'event id conflict' });
     expect((sqlite.query(`SELECT payload FROM events`).get() as any).payload).toBe(JSON.stringify(fixture().payload));
   });
 
