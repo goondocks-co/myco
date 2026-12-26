@@ -71,12 +71,19 @@ for (const mode of ['member', 'runner', 'both']) it(`compiled myco update --chec
 }, 60_000);
 it('a busy compiled runner queues the update without staging, restarting or replacing its program', () => {
   const cwd = path.join(root, 'busy'); fs.mkdirSync(cwd);
-  const env = sandboxChildEnv(cwd, { MYCO_FIXTURE_RELEASES: releases, MYCO_FIXTURE_PACKAGE_ROOT: path.resolve('packages/myco') });
+  const [offered] = JSON.parse(fs.readFileSync(releases, 'utf8')) as Array<{ tag_name: string }>;
+  const withBeta = path.join(cwd, 'releases.json');
+  fs.writeFileSync(withBeta, JSON.stringify([offered, { ...offered, tag_name: 'myco/v2.0.0-beta.1' }]));
+  const env = sandboxChildEnv(cwd, { MYCO_FIXTURE_RELEASES: withBeta, MYCO_FIXTURE_PACKAGE_ROOT: path.resolve('packages/myco') });
   const invoke = (...args: string[]) => spawnSync(old, args, { cwd, env, encoding: 'utf8', timeout: 30_000 });
   expect(invoke('prepare', 'runner').status).toBe(0);
   const installed = path.join(env.MYCO_HOME!, 'bin', 'myco');
   const before = hash(installed);
-  const ran = spawnSync(installed, ['update', '--channel', 'beta', '--target-version', '2.0.0-beta.1'], { cwd, env: { ...env, MYCO_FIXTURE_BUSY: '1' }, encoding: 'utf8', timeout: 30_000 });
+  const update = (version: string) => spawnSync(installed, ['update', '--channel', 'beta', '--target-version', version], { cwd, env: { ...env, MYCO_FIXTURE_BUSY: '1' }, encoding: 'utf8', timeout: 30_000 });
+  const missing = update('2.0.0-beta.2');
+  expect(missing.stdout).toContain('Nothing to install: there is no release 2.0.0-beta.2 for this machine on the beta channel.');
+  expect(missing.status).toBe(1);
+  const ran = update('2.0.0-beta.1');
   expect({ status: ran.status, stderr: ran.stderr }).toEqual({ status: 0, stderr: '' });
   expect(ran.stdout).toContain(`from ${from} to 2.0.0-beta.1 on channel beta (queued;`);
   expect(ran.stdout).toContain('Update queued. The runner checks between jobs. Next: myco runner status');
