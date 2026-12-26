@@ -49,7 +49,7 @@ Re-running the installer without `--channel` installs from the channel recorded 
 
 ## Update runners
 
-Installed runners check for releases and update themselves **between runs**, within their recorded channel. In **Runners**, an owner or administrator can open a connected runner's machine and choose **Update … now** when it reports an available update, or **Check … for an update now** to have it look for one. A busy runner finishes its run first. The page shows its version, channel and last update result.
+Installed runners check for releases and update themselves within their recorded channel, **as soon as the running job has finished** and before they take another. In **Runners**, an owner or administrator can open a connected runner's machine and choose **Update … now** when it reports an available update, or **Check … for an update now** to have it look for one. That stops a running job at once; it starts again by itself after the update. The page shows its version, channel and last update result.
 
 A runner takes work only from a server at least as new as itself. So by itself it updates no further than the release its server runs, and follows soon after the server is updated. A machine that runs for several servers follows the oldest one, until its runner has not reached that server for a week. A server that names no release, such as a source build, holds nothing back; a runner that finds it can take no work from such a server goes back to its previous release after five minutes.
 
@@ -57,7 +57,7 @@ When you ask for an update the server can't serve yet, Myco says so, names the c
 
 An installed runner on the same machine keeps updating between runs even when automatic member updates are off.
 
-On the runner machine, `myco update` also queues the service's update between runs. For checks and recovery details, see [Runner updates](runners.md#updates-between-runs). On a machine that both captures and runs tasks, an update handoff can leave agent refresh pending; finish with an interactive `myco update` or `myco member provision --refresh` after the handoff.
+On the runner machine, `myco update` updates the runner too. If a job is running, it says which one and since when, and the update starts when that job is done. `myco update --now` stops the job and updates at once; the job starts again by itself. For checks and recovery details, see [Update a runner](runners.md#update-a-runner). On a machine that both captures and runs tasks, an update handoff can leave agent refresh pending; finish with an interactive `myco update` or `myco member provision --refresh` after the handoff.
 
 ## Update a Deployment
 

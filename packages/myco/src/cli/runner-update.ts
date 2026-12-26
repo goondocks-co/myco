@@ -8,14 +8,19 @@ import path from 'node:path';
 import semver from 'semver';
 import { resolveMycoHome } from '../paths/home.js';
 import { holdWorkerInstance, workerHolder, workerLockDir } from '../runner/instance.js';
-import { isLiveRunner, readRunnerRecord } from '../runner/runner-registry.js';
+import { isLiveRunner, readRunnerRecord, runnerRunRoot } from '../runner/runner-registry.js';
 import { workerServiceSpec, installedRunnerTarget, workerServiceStatus } from '../runner/service.js';
 import { runnerProgramVersion } from '../runner/program.js';
 import { createRunnerUpdateController, readRunnerUpdateState, runnerUpdateStatePath, type RunnerLocalArtifactInput, type RunnerUpdateController, type RunnerUpdateDeps, type RunnerUpdateSelection } from '../runner/update.js';
 import { runRunnerUpdateHelper, type RunnerUpdateHelperDeps } from '../runner/update-helper.js';
 import { startService, stopService } from '../server/service.js';
 import { presenceOf } from '../utils/process-presence.js';
-import { RUNNER_REQUEST_TIMEOUT_MS } from '../runner/request.js';
+import { RUNNER_REQUEST_TIMEOUT_MS, runnerRequestSignal } from '../runner/request.js';
+import { runningJob } from '../runner/run-directory.js';
+import { endLeftAgents } from '../runner/process-group.js';
+import { postRunnerRoute, RUNNER_HAND_BACK_PATH } from '../runner/runner-routes.js';
+import { taskWords } from '@goondocks/myco-shared/task-words';
+import { agoWords, clockWords } from '@goondocks/myco-shared/time-words';
 import { executorServiceTarget, executionDeploymentUrls } from './worker-service.js';
 import type { RunnerServiceDeps } from './runner-service.js';
 
@@ -25,6 +30,8 @@ export interface RunnerUpdateCliDeps extends RunnerServiceDeps {
   version?: string;
   programVersion?: (file: string) => string;
   sourceArtifact?: RunnerLocalArtifactInput;
+  /** The command that updates without waiting for the running job, as the person would type it; defaults to this runner's own. */
+  nowCommand?: string;
 }
 
 export function runnerUpdater(serverUrl: string, deps: RunnerUpdateCliDeps, log: (line: string) => void, running = false): RunnerUpdateController {
@@ -73,18 +80,43 @@ async function saidHeld(update: RunnerUpdateController, deps: RunnerUpdateCliDep
   return held !== undefined;
 }
 
+/** How long the wait between two asks of a server that does not answer is, and between two looks at the instance lock. */
+const HAND_BACK_RETRY_MS = 1_000;
+const LOCK_POLL_MS = 100;
+
+/** The job a runner process works on, in the middle of a sentence: "titling and summarizing sessions, since 14:05 (3 min ago)". */
+function jobWords({ task, since }: NonNullable<ReturnType<typeof runningJob>>, now: number): string {
+  return `${taskWords(task).doing}${since === null ? '' : `, since ${clockWords(since)} (${agoWords(since, now)})`}`;
+}
+
+/** Give the server back the job this runner was stopped in. A server that takes none back starts it again once its lease ends, and the update goes on either way. */
+async function handBack(serverUrl: string, home: string, deps: RunnerUpdateCliDeps, wasRunning: boolean): Promise<void> {
+  const signal = runnerRequestSignal();
+  for (;;) {
+    const token = readRunnerRecord(serverUrl, home)?.token;
+    const answer = token === undefined ? undefined : await postRunnerRoute(serverUrl, token, RUNNER_HAND_BACK_PATH, {}, deps.fetch, signal, home);
+    if (answer?.class === 'acked' && typeof answer.body.handedBack === 'number') return;
+    if (!wasRunning) return;
+    if (answer?.class !== 'retry' || signal.aborted) break;
+    await new Promise(resolve => setTimeout(resolve, HAND_BACK_RETRY_MS));
+  }
+  (deps.stdout ?? console.log)('The server did not take the job back at once. It starts the job again by itself in a few minutes.');
+}
+
 /** Check immediately, or queue the same idle operation the running supervisor executes. */
 export async function updateRunner(serverUrl: string, checkOnly: boolean, deps: RunnerUpdateCliDeps, selection: RunnerUpdateSelection = {}, immediate = false): Promise<boolean> {
   if (!immediate) return updateRunnerIdle(serverUrl, checkOnly, deps, selection);
   if (checkOnly) throw new Error('--now and --check cannot be combined');
   const home = deps.mycoHome ?? resolveMycoHome();
   if (!isLiveRunner(readRunnerRecord(serverUrl, home))) throw new Error(`this machine is not registered with ${serverUrl}`);
-  if (await saidHeld(runnerUpdater(serverUrl, deps, deps.stdout ?? console.log), deps, selection)) return false;
+  const out = deps.stdout ?? console.log;
+  const update = runnerUpdater(serverUrl, deps, out);
+  if (await saidHeld(update, deps, selection)) return false;
+  if (await saidInstalled(serverUrl, home, update, deps, selection, 'Checking whether a newer release exists.')) return true;
   const target = installedRunnerTarget(executorServiceTarget(serverUrl, { ...deps, mycoHome: home }, 'runner'));
   const spec = workerServiceSpec(target, []);
   const options = { platform: target.platform, runner: deps.runner };
   if (!workerServiceStatus(target, options).installed) throw new Error('runner service is not installed; run myco runner install first');
-  const out = deps.stdout ?? console.log;
   if ((target.platform ?? process.platform) === 'win32') {
     const ready = readyExecutable(target.binaryPath, 'win32');
     if (!ready.runs) throw new Error('Immediate update refused before stopping the runner. ' + ready.detail +
@@ -106,12 +138,16 @@ export async function updateRunner(serverUrl: string, checkOnly: boolean, deps: 
     process.once(signal, handler);
     return { signal, handler };
   });
+  const lockDir = deps.lockDir ?? workerLockDir(deps.home);
+  const holder = workerHolder(lockDir, serverUrl);
+  const job = holder === null ? undefined : runningJob(runnerRunRoot(serverUrl, home), holder.pid);
+  if (job !== undefined) out(`Stopping the running job: ${jobWords(job, (deps.now ?? Date.now)())}. It starts again by itself after the update.`);
   out('Stopping runner service for immediate update.');
   try {
     stopService(spec, options);
     if (workerServiceStatus(target, options).running) throw new Error('runner service did not stop; no update applied');
     out('Applying runner update under the instance lock.');
-    return await updateRunnerIdle(serverUrl, false, { ...deps, binaryPath: target.binaryPath }, selection, true);
+    return await updateRunnerIdle(serverUrl, false, { ...deps, binaryPath: target.binaryPath }, selection, { stopped: job !== undefined, runner: holder?.pid ?? null });
   } finally {
     try {
       const pending = readRunnerUpdateState(home);
@@ -127,7 +163,7 @@ export async function updateRunner(serverUrl: string, checkOnly: boolean, deps: 
  * that release is still being checked and may be rolled back. Anything unsure is neither and is queued: a check or record that cannot be read, a record still to be repaired, a program whose version is
  * unknown, a request already waiting, which only a new one replaces, and another version being installed.
  */
-async function newestInstalled(serverUrl: string, home: string, update: RunnerUpdateController, selection: RunnerUpdateSelection, out: (line: string) => void): Promise<'current' | 'trial' | null> {
+async function newestInstalled(serverUrl: string, home: string, update: RunnerUpdateController, selection: RunnerUpdateSelection, checking: () => void): Promise<'current' | 'trial' | null> {
   try {
     const { currentVersion } = update.statusPayload();
     const state = readRunnerUpdateState(home);
@@ -135,20 +171,29 @@ async function newestInstalled(serverUrl: string, home: string, update: RunnerUp
     if (state.transaction !== undefined && state.transaction.toVersion !== currentVersion) return null;
     const installed = (): 'current' | 'trial' => readRunnerUpdateState(home).transaction === undefined ? 'current' : 'trial';
     if (selection.targetVersion !== undefined) return selection.targetVersion === currentVersion ? installed() : null;
-    out('Runner is busy; checking whether a newer release exists.');
+    checking();
     const found = await update.check(selection);
     return found.channel !== null && (found.latestVersion === null || found.latestVersion === currentVersion) ? installed() : null;
   } catch { return null; }
 }
 
-async function updateRunnerIdle(serverUrl: string, checkOnly: boolean, deps: RunnerUpdateCliDeps, selection: RunnerUpdateSelection, immediate = false): Promise<boolean> {
+const leavesSource = (home: string, deps: RunnerUpdateCliDeps): boolean => deps.sourceArtifact === undefined && readInstallMarker(home)?.source === 'checkout';
+
+/** Whether the newest release is installed already, which is said, so that nothing is stopped or queued. */
+async function saidInstalled(serverUrl: string, home: string, update: RunnerUpdateController, deps: RunnerUpdateCliDeps, selection: RunnerUpdateSelection, checking: string): Promise<boolean> {
   const out = deps.stdout ?? console.log;
-  const home = deps.mycoHome ?? resolveMycoHome();
-  const record = readRunnerRecord(serverUrl, home);
-  if (!isLiveRunner(record)) throw new Error(`this machine is not registered with ${serverUrl}; run \`myco runner register ${serverUrl}\` first`);
-  const update = runnerUpdater(serverUrl, deps, out);
-  const leavingSource = deps.sourceArtifact === undefined && readInstallMarker(home)?.source === 'checkout';
-  const summary = (suffix: string, checked?: ReturnType<RunnerUpdateController['statusPayload']>, queued?: string): void => {
+  if (deps.sourceArtifact || leavesSource(home, deps)) return false;
+  const newest = await newestInstalled(serverUrl, home, update, selection, () => out(checking));
+  if (newest === null) return false;
+  const { currentVersion } = update.statusPayload();
+  const trial = newest === 'trial' ? readRunnerUpdateState(home).transaction : undefined;
+  updateSummary(home, update, selection, out)(trial ? 'installed; still being checked' : 'already current', undefined, currentVersion);
+  if (trial) out(`Myco ${currentVersion} is installed and still being checked. If the check fails, this runner goes back to ${trial.fromVersion}. Nothing was queued. Next: myco runner status --server ${serverUrl}`);
+  return true;
+}
+
+const updateSummary = (home: string, update: RunnerUpdateController, selection: RunnerUpdateSelection, out: (line: string) => void) =>
+  (suffix: string, checked?: ReturnType<RunnerUpdateController['statusPayload']>, queued?: string): void => {
     const status = checked ?? update.statusPayload();
     const transaction = readRunnerUpdateState(home).transaction;
     const target = queued ?? (checked ? checked.latestVersion ?? checked.currentVersion
@@ -156,6 +201,16 @@ async function updateRunnerIdle(serverUrl: string, checkOnly: boolean, deps: Run
     const channel = checked?.channel ?? selection.channel ?? transaction?.installMarker?.channel ?? status.channel ?? 'unavailable';
     out(`Myco: from ${status.currentVersion} to ${target} on channel ${channel} (${suffix}).`);
   };
+
+/** `immediate` is set once the service has been stopped for the update, with whether a job was running then and the runner process that was. */
+async function updateRunnerIdle(serverUrl: string, checkOnly: boolean, deps: RunnerUpdateCliDeps, selection: RunnerUpdateSelection, immediate?: { stopped: boolean; runner: number | null }): Promise<boolean> {
+  const out = deps.stdout ?? console.log;
+  const home = deps.mycoHome ?? resolveMycoHome();
+  const record = readRunnerRecord(serverUrl, home);
+  if (!isLiveRunner(record)) throw new Error(`this machine is not registered with ${serverUrl}; run \`myco runner register ${serverUrl}\` first`);
+  const update = runnerUpdater(serverUrl, deps, out);
+  const leavingSource = leavesSource(home, deps);
+  const summary = updateSummary(home, update, selection, out);
   if (checkOnly) {
     const status = await update.check(selection);
     const recordedChannel = update.statusPayload().channel;
@@ -172,9 +227,8 @@ async function updateRunnerIdle(serverUrl: string, checkOnly: boolean, deps: Run
   const aliases = await executionDeploymentUrls(serverUrl, deps);
   let instance = holdWorkerInstance(lockDir, aliases, record.deploymentId);
   const deadline = performance.now() + RUNNER_REQUEST_TIMEOUT_MS;
-  const lockPollMs = 100;
   while (immediate && !instance.held && performance.now() < deadline) {
-    await new Promise(resolve => setTimeout(resolve, lockPollMs));
+    await new Promise(resolve => setTimeout(resolve, LOCK_POLL_MS));
     instance = holdWorkerInstance(lockDir, aliases, record.deploymentId);
   }
   if (immediate && !instance.held) throw new Error('runner did not release its instance lock; no update applied');
@@ -190,26 +244,26 @@ async function updateRunnerIdle(serverUrl: string, checkOnly: boolean, deps: Run
       }
     }
     if (await saidHeld(update, deps, selection)) return false;
-    const newest = deps.sourceArtifact || leavingSource ? null : await newestInstalled(serverUrl, home, update, selection, out);
-    if (newest !== null) {
-      const { currentVersion } = update.statusPayload();
-      const trial = newest === 'trial' ? readRunnerUpdateState(home).transaction : undefined;
-      summary(trial ? 'installed; still being checked' : 'already current', undefined, currentVersion);
-      if (trial) out(`Myco ${currentVersion} is installed and still being checked. If the check fails, this runner goes back to ${trial.fromVersion}. Nothing was queued. Next: myco runner status --server ${serverUrl}`);
-      return true;
-    }
+    if (await saidInstalled(serverUrl, home, update, deps, selection, 'Runner is busy; checking whether a newer release exists.')) return true;
     queue();
     if (leavingSource) out('Source build replacement with the selected channel release is queued; the binary stays unchanged until the runner is idle.');
     // Nothing has checked for a release yet, so only a version the request itself names is known.
     const request = readRunnerUpdateState(home).requests?.[serverUrl];
     summary('queued; binary unchanged until the runner is idle', undefined, request?.localCandidate?.version ?? request?.targetVersion ?? 'the newest release');
-    out(`Runner is busy; the update is queued for between runs. Next: myco runner status --server ${serverUrl}`);
+    const job = instance.holder === null ? undefined : runningJob(runnerRunRoot(serverUrl, home), instance.holder.pid);
+    if (job !== undefined) out(`The runner updates when its running job has finished: ${jobWords(job, (deps.now ?? Date.now)())}. To stop that job and update at once, run ${deps.nowCommand ?? `myco runner update --now --server ${serverUrl}`}. The job then starts again by itself.`);
+    out(`${job === undefined ? 'Runner is busy; the update is queued for between runs. ' : ''}Next: myco runner status --server ${serverUrl}`);
     return true;
   }
   let result: Awaited<ReturnType<RunnerUpdateController['idle']>>;
   try {
+    if (immediate) {
+      const left = await endLeftAgents(runnerRunRoot(serverUrl, home), immediate.runner);
+      if (left.length > 0) throw new Error(`the stopped job left process ${left.join(', ')} running; end it and try again; no update applied`);
+      await handBack(serverUrl, home, deps, immediate.stopped);
+    }
     // Windows requires the process holding the executable to exit before its replacement.
-    const applyHere = immediate && (deps.platform ?? process.platform) !== 'win32';
+    const applyHere = immediate !== undefined && (deps.platform ?? process.platform) !== 'win32';
     queue(); result = await update.idle(applyHere ? 'caller' : undefined);
     if (applyHere && result === 'restart') {
       const target = installedRunnerTarget(executorServiceTarget(serverUrl, deps, 'runner'));

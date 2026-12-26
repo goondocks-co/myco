@@ -3,7 +3,7 @@
  * is known by its number and its birth together, within one boot of the machine.
  */
 import nodeFs from 'node:fs';
-import { dlopen, FFIType, ptr } from 'bun:ffi';
+import { createRequire } from 'node:module';
 import { spawnSync } from '@goondocks/myco-shared/child-process';
 
 const PROBE_TIMEOUT_MS = 5_000;
@@ -31,12 +31,14 @@ export function processStartedAt(pid: number): number | null {
   return probe.status === 0 && Number.isFinite(value) ? value : null;
 }
 
-/** The two answers macOS gives about a process and a boot, read from the kernel without starting a program. */
+/** The two answers macOS gives about a process and a boot, read from the kernel without starting a program. Loaded when first asked: the agents' drivers import this module, and also run where there is no Bun. */
 function loadDarwin() {
-  return dlopen('libSystem.dylib', {
+  const { dlopen, FFIType, ptr } = createRequire(import.meta.url)('bun:ffi') as typeof import('bun:ffi');
+  const { symbols } = dlopen('libSystem.dylib', {
     sysctl: { args: [FFIType.ptr, FFIType.u32, FFIType.ptr, FFIType.ptr, FFIType.u64, FFIType.u64], returns: FFIType.i32 },
     sysctlbyname: { args: [FFIType.ptr, FFIType.ptr, FFIType.ptr, FFIType.u64, FFIType.u64], returns: FFIType.i32 },
-  }).symbols;
+  });
+  return { ...symbols, ptr };
 }
 let darwin: ReturnType<typeof loadDarwin> | undefined;
 /** The kernel's answer to `ask`, or null where it can't be asked. */
@@ -48,14 +50,14 @@ const fromDarwin = (ask: (kernel: ReturnType<typeof loadDarwin>) => number): num
 function darwinBirth(pid: number): string | null {
   const name = new Int32Array([...KERN_PROC_PID, pid]), entry = new Uint8Array(KINFO_PROC_BYTES), length = new BigUint64Array([BigInt(KINFO_PROC_BYTES)]);
   // No process is an empty entry.
-  if (fromDarwin((kernel) => kernel.sysctl(ptr(name), name.length, ptr(entry), ptr(length), 0n, 0n)) !== 0 || length[0] === 0n) return null;
+  if (fromDarwin(({ sysctl, ptr }) => sysctl(ptr(name), name.length, ptr(entry), ptr(length), 0n, 0n)) !== 0 || length[0] === 0n) return null;
   const view = new DataView(entry.buffer);
   return `${view.getBigInt64(0, true)}.${view.getInt32(KINFO_MICROSECONDS_AT, true)}`;
 }
 
 function darwinBoot(): string {
   const name = Buffer.from('kern.bootsessionuuid\0'), value = Buffer.alloc(BOOT_ID_BYTES), length = new BigUint64Array([BigInt(BOOT_ID_BYTES)]);
-  return fromDarwin((kernel) => kernel.sysctlbyname(ptr(name), ptr(value), ptr(length), 0n, 0n)) !== 0 ? '' : value.toString('utf8', 0, value.indexOf(0));
+  return fromDarwin(({ sysctlbyname, ptr }) => sysctlbyname(ptr(name), ptr(value), ptr(length), 0n, 0n)) !== 0 ? '' : value.toString('utf8', 0, value.indexOf(0));
 }
 
 /** The codes Linux answers for a process that is not there, or that is another user's and may not be looked at: this user's own always may. */

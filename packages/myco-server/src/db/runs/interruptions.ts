@@ -6,9 +6,11 @@ import { PROJECT_ID_GRAMMAR } from '../project-id.js';
 
 export const SUBJECT_INTERRUPTED = 'run_interrupted';
 export const SUBJECT_INTERRUPTED_REPEATED = 'run_interrupted_repeated';
-/** A server update stopped the attempt. Its work starts again by itself and spends no interruption. */
-export const STOPPED_FOR_UPDATE = 'run_stopped_for_update';
-export const INTERRUPTION_CODES = [SUBJECT_INTERRUPTED, SUBJECT_INTERRUPTED_REPEATED, 'execution_abandoned', 'title_interrupted_repeated', STOPPED_FOR_UPDATE] as const;
+/** An update of the server, or of the machine at work, stopped the attempt. Its work starts again by itself and spends no interruption. */
+export const STOPPED_FOR_UPDATE = { server: 'run_stopped_for_update', machine: 'run_stopped_for_machine_update' } as const;
+export type StoppingUpdate = keyof typeof STOPPED_FOR_UPDATE;
+const stoppedCodes = Object.values(STOPPED_FOR_UPDATE);
+export const INTERRUPTION_CODES = [SUBJECT_INTERRUPTED, SUBJECT_INTERRUPTED_REPEATED, 'execution_abandoned', 'title_interrupted_repeated', ...stoppedCodes] as const;
 const codes = INTERRUPTION_CODES.map(code => `'${code}'`).join(',');
 
 /** Consecutive interruptions belong to the canonical Project, task and subject. */
@@ -44,7 +46,7 @@ export function subjectInterruptionTriggers(extra = '1'): Trigger[] {
 }
 
 export const isInterruptedRunSql = (row: string): string => `${row}.status='${runStatus.key.skipped}' AND ${row}.error_code IN ('run_interrupted','execution_abandoned')`;
-export const isStoppedForUpdateSql = (row: string): string => `${row}.status='${runStatus.key.skipped}' AND ${row}.error_code='${STOPPED_FOR_UPDATE}'`;
+export const isStoppedForUpdateSql = (row: string): string => `${row}.status='${runStatus.key.skipped}' AND ${row}.error_code IN (${stoppedCodes.map(code => `'${code}'`).join(',')})`;
 
 import type { RelationalStore } from '../../core/adapters.js';
 import { read, rows } from '../index.js';

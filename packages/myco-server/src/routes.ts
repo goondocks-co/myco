@@ -89,7 +89,7 @@ import { handleHarnessDispatch } from './api/harness.js';
 import { handleEvents } from './api/events.js';
 import { handleImportPlan } from './api/import.js';
 import { handleMcp } from './mcp/http.js';
-import { handleWorkerClaim, handleWorkerEnd, handleWorkerLease, handleWorkerModels, handleWorkerRepository, handleWorkerSteps, handleWorkerTest } from './api/worker.js';
+import { handleWorkerClaim, handleWorkerEnd, handleWorkerHandBack, handleWorkerLease, handleWorkerModels, handleWorkerRepository, handleWorkerSteps, handleWorkerTest } from './api/worker.js';
 
 /**
  * Who a dashboard session route admits, as the route table states it. The route's authorization decides each request, and a
@@ -209,6 +209,7 @@ const ROUTE_DECLARATIONS = [
   { authorization: handleWorkerTest.declaration, method: 'POST', path: '/worker/agent-tests/{testId}', pattern: /^\/worker\/agent-tests\/(?<testId>[A-Za-z0-9._-]{1,64})$/, auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, scope: 'deployment', deployment: handleWorkerTest },
   { authorization: handleWorkerLease.declaration, method: 'POST', path: '/worker/lease', auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, scope: 'deployment', deployment: handleWorkerLease },
   { authorization: handleWorkerEnd.declaration, method: 'POST', path: '/worker/end', auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, scope: 'deployment', deployment: handleWorkerEnd },
+  { authorization: handleWorkerHandBack.declaration, method: 'POST', path: '/worker/hand-back', auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, scope: 'deployment', deployment: handleWorkerHandBack },
   { authorization: handleWorkerSteps.declaration, method: 'POST', path: '/worker/steps', auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, scope: 'deployment', deployment: handleWorkerSteps },
   { authorization: handleWorkerRepository.declaration, method: 'POST', path: '/worker/repository', maxBodyBytes: MAX_REPOSITORY_REQUEST_BYTES, auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, scope: 'deployment', deployment: handleWorkerRepository },
   { authorization: handleWorkerModels.declaration, method: 'POST', path: '/worker/models', auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, scope: 'deployment', deployment: handleWorkerModels },

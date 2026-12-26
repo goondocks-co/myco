@@ -358,7 +358,7 @@ describe('what a runner credential reaches', () => {
       }
       expect(reached.map((entry) => entry.replace(/^GET /, 'POST ')).sort()).toEqual([
         'POST /runners/contact:200', 'POST /runners/rotate:200',
-        'POST /worker/agent-tests/{testId}:200', 'POST /worker/claim:200', 'POST /worker/end:200', 'POST /worker/lease:200', 'POST /worker/models:200', 'POST /worker/repository:200', 'POST /worker/steps:200',
+        'POST /worker/agent-tests/{testId}:200', 'POST /worker/claim:200', 'POST /worker/end:200', 'POST /worker/hand-back:200', 'POST /worker/lease:200', 'POST /worker/models:200', 'POST /worker/repository:200', 'POST /worker/steps:200',
       ]);
       for (const path of ['/runners/contact', '/runners/rotate']) {
         expect((await r.post(path, {}, { authorization: `Bearer ${member.token}`, ...PROTOCOL })).status).toBe(401);

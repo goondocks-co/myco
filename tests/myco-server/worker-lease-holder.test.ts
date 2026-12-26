@@ -87,7 +87,7 @@ describe('the lease on a run', () => {
 });
 
 describe('a renewal or an end is for the attempt it names', () => {
-  it('tells a machine at work of a waiting update, and gives the job it stops back to the queue, unblamed and never twice at once', async () => {
+  for (const update of ['server', 'machine'] as const) it(`tells a machine at work of a waiting update of the ${update}, and gives the job it stops back to the queue, unblamed and never twice at once`, async () => {
     const r = await rig(), now = Date.now();
     const mac = await r.worker('mem_mac', 'sirkirby_mac');
     const first = await r.claim(mac, now);
@@ -95,21 +95,30 @@ describe('a renewal or an end is for the attempt it names', () => {
     const named = { ...RUN, attemptId: first.run.attemptId };
     const running = async () => (await serverUpdates.serverUpdate({ env: r.e.serverEnv, memberId: 'mem_mac', now })).runningJobs;
     expect({ lease: await r.route(mac, '/worker/lease', named), jobs: await running() }).toEqual({ lease: { persisted: true, held: true, expiresAt: expect.any(Number), leaseMs: WORKER_LEASE_MS }, jobs: 1 });
-    r.e.sqlite.run(`INSERT INTO server_operator(id,machine_id,member_id,bound_at,generation,fingerprint,serving_version,serving_release)
+    r.e.sqlite.run("INSERT INTO run_subject_interruptions(project_id,task,subject,interruptions) VALUES('proj_1','title-summary','session',2)");
+    if (update === 'machine') {
+      r.e.sqlite.run("INSERT INTO runner_update_requests(runner_id,id,requested_at) VALUES(?,'asked',?)", [runnerWorker(mac, 'm1').runnerId, now]);
+      expect(await r.route(mac, '/worker/lease', named)).toMatchObject({ held: true, updateRequest: { id: 'asked', requestedAt: now } });
+      const vm = await r.worker('mem_vm', 'local_vm');
+      expect(await r.route(vm, '/worker/hand-back', {})).toEqual({ persisted: true, handedBack: 0 });
+      expect([await r.route(mac, '/worker/hand-back', {}), await r.route(mac, '/worker/hand-back', {})]).toEqual([{ persisted: true, handedBack: 1 }, { persisted: true, handedBack: 0 }]);
+    } else {
+      r.e.sqlite.run(`INSERT INTO server_operator(id,machine_id,member_id,bound_at,generation,fingerprint,serving_version,serving_release)
       SELECT 1,machine_id,'mem_mac',?,'g','f','v','2.0.0' FROM runners WHERE id=?`, [now, runnerWorker(mac, 'm1').runnerId]);
-    r.e.sqlite.run("INSERT INTO server_update_requests(id,protocol,release,channel,requested_at,requested_by,policy_revision,state) VALUES('up',1,'2.0.1','stable',?,'mem_mac',0,'pending')", [now]);
-    expect(await r.route(mac, '/worker/lease', named)).toMatchObject({ held: true, serverUpdatePending: true });
-    // A hint that cannot be read leaves the renewal as it is, and is recorded.
-    const lines = spyOn(console, 'log').mockImplementation(() => {});
-    const asked = { db: failingStatement(r.e.serverEnv.db, 'serverUpdates.runnerContactMatch').store, worker: runnerWorker(mac, 'm1'), lease: { ...named, standing: 'held' as const }, now, clock: () => now };
-    expect(await leaseOperations.renew(asked)).toEqual({ held: true, expiresAt: expect.any(Number), leaseMs: expect.any(Number) });
-    expect(lines.mock.calls.map(([line]) => JSON.parse(String(line)))).toEqual([{ kind: 'update_hint_failed', runnerId: asked.worker.runnerId, error_class: 'unknown', error_reason: 'Error:unknown' }]);
-    lines.mockRestore();
+      r.e.sqlite.run("INSERT INTO server_update_requests(id,protocol,release,channel,requested_at,requested_by,policy_revision,state) VALUES('up',1,'2.0.1','stable',?,'mem_mac',0,'pending')", [now]);
+      expect(await r.route(mac, '/worker/lease', named)).toMatchObject({ held: true, serverUpdatePending: true });
+      // A hint that cannot be read leaves the renewal as it is, and is recorded.
+      const lines = spyOn(console, 'log').mockImplementation(() => {});
+      const asked = { db: failingStatement(r.e.serverEnv.db, 'serverUpdates.runnerContactMatch').store, worker: runnerWorker(mac, 'm1'), lease: { ...named, standing: 'held' as const }, now, clock: () => now };
+      expect(await leaseOperations.renew(asked)).toEqual({ held: true, expiresAt: expect.any(Number), leaseMs: expect.any(Number) });
+      expect(lines.mock.calls.map(([line]) => JSON.parse(String(line)))).toEqual([{ kind: 'update_hint_failed', runnerId: asked.worker.runnerId, error_class: 'unknown', error_reason: 'Error:unknown' }]);
+      lines.mockRestore();
 
-    r.e.sqlite.run('UPDATE agent_runs SET lease_expires_at=?', [now]);
-    await commit(r.e.db, ...releaseRunsLapsedInUpdate(now));
+      r.e.sqlite.run('UPDATE agent_runs SET lease_expires_at=?', [now]);
+      await commit(r.e.db, ...releaseRunsLapsedInUpdate(now));
+    }
     const read = async () => (await listRuns(r.e.db, SCOPE, now, 'mem_viewer')).rows[0]!;
-    const note = 'Stopped for a server update. The work starts again by itself.';
+    const note = update === 'server' ? 'Stopped for a server update. The work starts again by itself.' : 'Stopped to update the machine it ran on. The work starts again by itself.';
     expect({ run: await read(), jobs: await running() }).toMatchObject({ run: { status: 'queued', failed: false, worker: null, stoppedNote: note }, jobs: 0 });
     expect(await r.route(mac, '/worker/lease', named)).toMatchObject({ held: false });
     expect(await r.route(mac, '/worker/end', { ...named, status: 'completed' })).toMatchObject({ ended: false });
@@ -118,6 +127,7 @@ describe('a renewal or an end is for the attempt it names', () => {
     expect(again.run).toMatchObject({ id: 'run_1' });
     expect(await r.route(mac, '/worker/end', { ...named, status: 'completed' })).toMatchObject({ ended: false });
     expect(Object.keys(await read())).not.toContain('stoppedNote');
+    expect(r.e.sqlite.query('SELECT interruptions FROM run_subject_interruptions').all()).toEqual([{ interruptions: 2 }]);
     // A lapse after it says nothing of the update, which is over.
     await expireLeases(r.e.serverEnv, now + 1 + WORKER_LEASE_MS);
     expect(Object.keys(await read())).not.toContain('stoppedNote');

@@ -64,9 +64,13 @@ A large first import is learned gradually. When initial eligible history exceeds
 
 Check **Myco’s work** to see completed runs and why further work is waiting. Sessions can already be visible while learning is still catching up. Small histories and projects that have already processed prompts do not need the ramp.
 
-## Updates between runs
+## Update a runner
 
-Installed runner services check for eligible releases every six to ten hours and update between runs. On **Runners**, open the runner's machine and choose **Update … now** when an update is available, or **Check … for an update now** when none is known yet; a busy runner finishes its run first. The page reports checks, availability, health verification and the last result.
+Installed runner services check for eligible releases every six to ten hours. A runner that finds one finishes the job it has, updates, and only then takes another, so a full queue never holds an update back.
+
+To update at once, open the runner's machine from **Runners** and choose **Update … now** when an update is available, or **Check … for an update now** when none is known yet. A runner with a job hears this within about half a minute. If there is a newer release it can take, it stops the job, updates and starts again. The page names the job before you choose. A stopped job goes back to its place in the queue, starts again by itself on any runner, and doesn't count as interrupted; **Myco's work** says that a machine's update stopped it. A runner on a release from before this finishes its job first, and the page says so.
+
+The page reports checks, availability, health verification and the last result.
 
 A runner by itself goes no further than the release its server runs, and follows once the server is updated. `myco runner status` names that release. [Update runners](updates.md#update-runners) says how to go ahead of the server and what happens then.
 
@@ -75,7 +79,10 @@ On the runner machine:
 ```bash
 myco runner update --check --server <address>
 myco runner update --server <address>
+myco runner update --now --server <address>
 ```
+
+Without `--now`, the update waits for the running job, and the command names that job and says since when it runs. With `--now`, the job is stopped, and it and everything it started have ended before the binary is replaced. When the newest release is already installed, nothing is stopped. If the server can't take the job back at that moment, the update goes on and the job starts again a few minutes later.
 
 The updater verifies the release before replacement and checks authenticated contact after restart. A failed handoff restores the previous binary. A failed release can be blocked temporarily; the page shows the reason and expiry. **Clear block and update** or `myco runner update --server <address>` requests a retry. A foreground runner using another executable refuses service updates.
 

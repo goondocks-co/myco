@@ -97,6 +97,9 @@ export function runnerDir(serverUrl: string, mycoHome: string = resolveMycoHome(
   return path.join(runnerRoot(mycoHome), `${DEPLOYMENT_DIR_PREFIX}${deploymentKeyFor(serverUrl)}`);
 }
 
+/** Where that runner keeps the directories of the jobs it runs. */
+export const runnerRunRoot = (serverUrl: string, mycoHome?: string): string => path.join(runnerDir(serverUrl, mycoHome), 'runs');
+
 export function runnerRecordPath(serverUrl: string, mycoHome: string = resolveMycoHome()): string {
   return path.join(runnerDir(serverUrl, mycoHome), RECORD_FILENAME);
 }

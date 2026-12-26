@@ -148,7 +148,7 @@ describe('Deployment authorization policy', () => {
       ['POST', '/runners/contact', 'runner', 'read', 'runner', ['runner'], ['runner']],
       ['POST', '/runners/rotate', 'runner', 'edit', 'runner', ['runner'], ['runner']],
       ['POST', '/worker/claim', 'queue', 'claim', 'deployment', ['runner'], ['runner']],
-      ...(['/worker/lease', '/worker/end', '/worker/steps', '/worker/models', '/worker/repository'] as const)
+      ...(['/worker/lease', '/worker/end', '/worker/hand-back', '/worker/steps', '/worker/models', '/worker/repository'] as const)
         .map((path) => ['POST', path, 'queue', 'lease', 'deployment', ['runner'], ['runner']] as const satisfies readonly [string, string, ResourceKind, Action, AuthorizationDeclaration['resolver'], AuthorizationDeclaration['subjects'], readonly string[]]),
     ];
     for (const [method, path, kind, action, resolver, subjects, admitted] of rows) {

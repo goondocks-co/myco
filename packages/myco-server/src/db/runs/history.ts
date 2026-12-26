@@ -1,6 +1,6 @@
 import { FINISHED_SQL, IN_FLIGHT_RUN_STATUSES, LIVE_RUN_STATUSES } from '../run-statuses.js';
 import { runStatus } from '@goondocks/myco-shared/vocabulary';
-import { isStoppedForUpdateSql, subjectCompletionAt } from './interruptions.js';
+import { STOPPED_FOR_UPDATE, subjectCompletionAt } from './interruptions.js';
 /**
  * Run history reads: Work summaries over supported UTC windows from the maintained rollups, keyset run timelines, the
  * run list and one run's row, and the failure and hold reads attention takes.
@@ -18,7 +18,7 @@ import { EMBEDDING_TASK } from '../../core/embedding/task.js';
 import { producedSql, ROUTINE_WORK_TASKS, runResultSql, WORK_TASKS } from './run-output.js';
 import { costProvenanceValue } from '../run-accounting.js';
 import { requestedProfileValue } from '../run-profile.js';
-import { contextValue, DISPATCH_ACTOR_SQL, ENDED_NOTE_KEY, FAILURE_REASON_KEY, HARNESS_STOP_KEY, REPOSITORY_FAILURE_CODE_KEY, REPOSITORY_FAILURE_SUMMARY_KEY, STOPPED_FOR_UPDATE_KEY } from '../run-context.js';
+import { contextValue, DISPATCH_ACTOR_SQL, ENDED_NOTE_KEY, FAILURE_REASON_KEY, HARNESS_STOP_KEY, REPOSITORY_FAILURE_CODE_KEY, REPOSITORY_FAILURE_SUMMARY_KEY, STOPPED_FOR_UPDATE_KEYS } from '../run-context.js';
 import { read, readSet, type BindValue } from '../index.js';
 import { RUN_ADMISSION_READY_SQL } from './live.js';
 import { WORK_HISTORY_READY_SQL, WORK_WINDOW_SPANS } from './history-schema.js';
@@ -248,8 +248,8 @@ const COLUMNS = `id, agent_id, task, subject, status, provider, model, usage_dat
   (SELECT m.label FROM member_credentials c CROSS JOIN members m ON m.id = c.member_id WHERE c.id = agent_runs.leased_by) AS leased_member_label,
   ${DISPATCH_ACTOR_SQL} AS started_by, ${contextValue('session_id')} AS target_session_id,
   CASE WHEN status = '${runStatus.key.skipped}' THEN ${contextValue('reason')} END AS skip_reason,
-  CASE WHEN status = '${runStatus.key.queued}' THEN ${contextValue(STOPPED_FOR_UPDATE_KEY)} IS NOT NULL AND ${contextValue(STOPPED_FOR_UPDATE_KEY)} = queue_entered_at
-    ELSE ${isStoppedForUpdateSql('agent_runs')} END AS stopped_for_update`;
+  CASE status WHEN '${runStatus.key.queued}' THEN CASE queue_entered_at ${Object.entries(STOPPED_FOR_UPDATE_KEYS).map(([update, key]) => `WHEN ${contextValue(key)} THEN '${update}'`).join(' ')} END
+    WHEN '${runStatus.key.skipped}' THEN CASE error_code ${Object.entries(STOPPED_FOR_UPDATE).map(([update, code]) => `WHEN '${code}' THEN '${update}'`).join(' ')} END END AS stopped_for_update`;
 const DETAIL_COLUMNS = `${COLUMNS},
   ${contextValue('repository.branch')} AS source_branch, ${contextValue('repository.commit')} AS source_commit,
   instruction, session_ref, actual_cost_usd, estimated_cost_usd, reasoning_level,

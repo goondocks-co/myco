@@ -1,6 +1,7 @@
 /**
- * A server update takes the server from the jobs running on it. It stops them in the write that takes the update's hold,
- * so no job starts or renews in between, and none waits for the next lapse sweep to be counted as interrupted.
+ * An update takes the server from the jobs running on it, or a machine from the job it runs. A server's stops them in the
+ * write that takes the update's hold, so no job starts or renews in between; a machine gives its own back once it has
+ * ended it. Neither waits for the next lapse sweep to be counted as interrupted.
  *
  * A job that came from the queue returns to it. One a stage pulled has no place in the queue: its run ends as stopped,
  * and what its claim reserved is given back, so the stage takes the same work again at once. Either way the attempt no
@@ -8,10 +9,11 @@
  */
 import { runStatus } from '@goondocks/myco-shared/vocabulary';
 import { HARNESS_MEMBER_ID } from '../../constants.js';
-import { write } from '../index.js';
+import type { RelationalStore } from '../../core/adapters.js';
+import { commit, write } from '../index.js';
 import { heldRunSql } from '../run-statuses.js';
-import { LEARNING_RETRY_KEY, STOPPED_FOR_UPDATE_KEY } from '../run-context.js';
-import { STOPPED_FOR_UPDATE } from './interruptions.js';
+import { LEARNING_RETRY_KEY, STOPPED_FOR_UPDATE_KEYS } from '../run-context.js';
+import { STOPPED_FOR_UPDATE, type StoppingUpdate } from './interruptions.js';
 import { ATTEMPT_CONTEXT_PATHS } from './login-retry.js';
 import { RUN_CONTEXT_OBJECT_SQL } from './queue.js';
 import { interruptedFactsSql } from './run-hours.js';
@@ -21,25 +23,29 @@ export const JOB_STOP_SCHEMA = 841;
 
 const context = "CASE WHEN json_valid(r.run_context) THEN r.run_context ELSE '{}' END";
 const reserved = (field: string) => `json_extract(${context},'$.${LEARNING_RETRY_KEY}.${field}')`;
+/** The update as a stopped run's own record names it. */
+const STOPPED_BY = { server: 'a server update', machine: 'an update of the machine it ran on' } as const satisfies Record<StoppingUpdate, string>;
 const session = `json_extract(${context},'$.session_id')`;
 
 /**
  * The statements of a stop, in order. `held` names the runs to stop, as `r`, and `now` the stop's instant: SQL that every
  * send of one stop reads alike. `when` is what must hold for the whole stop, and is asked of the released runs too.
+ * `update` is what was updated, which the stopped runs record.
  *
  * Any of them may be the last a store kept, and the whole stop is then sent again. So each changes nothing a second time,
  * and what would hurt a run its machine still holds comes after the one statement that releases them all. Those that
  * follow it act on the runs this stop released, by the instant it left on them.
  */
-export function stopRunsSql({ now, held: runs, when = '1' }: { now: string; held: string; when?: string }): readonly string[] {
+export function stopRunsSql({ now, held: runs, when = '1', update = 'server' }: { now: string; held: string; when?: string; update?: StoppingUpdate }): readonly string[] {
+  const key = STOPPED_FOR_UPDATE_KEYS[update], code = STOPPED_FOR_UPDATE[update];
   const held = `${runs} AND ${when}`;
   const reservation = (table: string, task: string) => `${held} AND r.task='${task}' AND ${reserved('attemptId')}=r.dispatched_by
       AND ${table}.project_id=r.project_id AND ${table}.session_id=${session}`;
   const requeued = (queued: string, ended: string) => `CASE WHEN r.queued_at IS NOT NULL THEN ${queued} ELSE ${ended} END`;
-  const returned = `r.status='${runStatus.key.queued}' AND r.queue_entered_at=${now} AND json_extract(${context},'$.${STOPPED_FOR_UPDATE_KEY}')=${now}`;
+  const returned = `r.status='${runStatus.key.queued}' AND r.queue_entered_at=${now} AND json_extract(${context},'$.${key}')=${now}`;
   // An ended run is found by its credential, which the last statement ends. The `+` keeps the search off the many skipped runs.
   const ended = `r.dispatched_by IN (SELECT id FROM member_credentials WHERE member_id='${HARNESS_MEMBER_ID}' AND revoked_at IS NULL)
-      AND +r.status='${runStatus.key.skipped}' AND r.completed_at=${now} AND r.error_code='${STOPPED_FOR_UPDATE}'`;
+      AND +r.status='${runStatus.key.skipped}' AND r.completed_at=${now} AND r.error_code='${code}'`;
   const released = `((${returned}) OR (${ended})) AND ${when}`;
   return [
     `UPDATE learning_sessions SET card_failures=${reserved('cardFailures')},card_retry_at=${reserved('cardRetryAt')} FROM agent_runs r
@@ -51,9 +57,9 @@ export function stopRunsSql({ now, held: runs, when = '1' }: { now: string; held
       WHERE ${reservation('learning_sessions', 'extract-curate')} AND learning_sessions.revision=${reserved('revision')}
         AND learning_sessions.failures=${reserved('failures')}+1 AND learning_sessions.eligible_at IS NOT NULL`,
     `UPDATE agent_runs AS r SET status=${requeued(`'${runStatus.key.queued}'`, `'${runStatus.key.skipped}'`)},
-        completed_at=${requeued('r.completed_at', now)},error_code=${requeued('r.error_code', `'${STOPPED_FOR_UPDATE}'`)},
-        error=${requeued('r.error', "'The work was stopped for a server update. Myco will start it again.'")},
-        run_context=${requeued(`json_set(json_remove(${RUN_CONTEXT_OBJECT_SQL},${ATTEMPT_CONTEXT_PATHS}),'$.${STOPPED_FOR_UPDATE_KEY}',${now})`, 'r.run_context')},
+        completed_at=${requeued('r.completed_at', now)},error_code=${requeued('r.error_code', `'${code}'`)},
+        error=${requeued('r.error', `'The work was stopped for ${STOPPED_BY[update]}. Myco will start it again.'`)},
+        run_context=${requeued(`json_set(json_remove(${RUN_CONTEXT_OBJECT_SQL},${ATTEMPT_CONTEXT_PATHS}),'$.${key}',${now})`, 'r.run_context')},
         dispatched_by=${requeued('NULL', 'r.dispatched_by')},started_at=${requeued('NULL', 'r.started_at')},
         held_by=${requeued("'worker'", 'NULL')},queue_entered_at=${requeued(now, 'r.queue_entered_at')},
         leased_by=${requeued('NULL', 'r.leased_by')},leased_runner_id=${requeued('NULL', 'r.leased_runner_id')},
@@ -80,3 +86,11 @@ const stops = stopRunsSql({ now: '?1', held: `${heldRunSql(`(?1-${SERVICE_STOPPE
  * releases them answers rows: the runs given back.
  */
 export const releaseRunsLapsedInUpdate = (now: number) => stops.map(stop => stop.bind(now));
+
+const handedBack = stopRunsSql({ now: '?1', held: heldRunSql('?1', 'r.leased_runner_id=?2'), when: "EXISTS(SELECT 1 FROM runners WHERE id=?2 AND state<>'removed')", update: 'machine' })
+  .map((sql, at) => write<[now: number, runner: string], { id: string }>({ name: `runs.handedBack${at}`, sql }));
+/** Gives back the run a runner holds, for the update of its machine: how many it held. A run that has ended is not one it holds. */
+export async function releaseRunsOfRunner(db: RelationalStore, runnerId: string, now: number): Promise<number> {
+  const results = await commit(db, ...handedBack.map(stop => stop.bind(now, runnerId)));
+  return results.reduce((released, { results: runs }) => released + runs.length, 0);
+}

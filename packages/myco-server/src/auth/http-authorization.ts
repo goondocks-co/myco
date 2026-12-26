@@ -31,6 +31,7 @@ export const protocolPolicy = httpPolicy({ kind: 'none' }, 'protocol', 'protocol
 export const runnerPolicies = {
   contact: httpPolicy({ kind: 'self' }, 'runner', 'read', 'runner', ['runner']),
   rotate: httpPolicy({ kind: 'self' }, 'runner', 'edit', 'runner', ['runner']),
+  handBack: httpPolicy({ kind: 'self' }, 'queue', 'lease', 'deployment', ['runner']),
   recordModels: httpPolicy({ kind: 'self' }, 'queue', 'lease', 'deployment', ['runner']),
   reportTest: httpPolicy({ kind: 'self' }, 'queue', 'lease', 'deployment', ['runner']),
   claim: httpPolicy({ kind: 'runnerClaim' }, 'queue', 'claim', 'deployment', ['runner']),

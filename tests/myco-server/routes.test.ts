@@ -39,7 +39,7 @@ describe('route table', () => {
     '/import/legacy-history', // source completion evidence; stores nothing
     '/spores/save', '/spores/list', '/spores/get', '/spores/resolve',  // the member's own spore surface
     '/context/prompt', '/context/session', '/context/discard',          // context reads and selection release
-    '/worker/claim', '/worker/lease', '/worker/end', '/worker/steps', '/worker/repository', '/worker/models', '/worker/agent-tests/{testId}',  // the Deployment's own work, scoped to no Project
+    '/worker/claim', '/worker/lease', '/worker/end', '/worker/hand-back', '/worker/steps', '/worker/repository', '/worker/models', '/worker/agent-tests/{testId}',  // the Deployment's own work, scoped to no Project
   ]);
   const notCapture = (r: { path: string; legacyRunRoute?: true }): boolean =>
     r.legacyRunRoute === true || NON_RUN_EXEMPT.has(r.path);

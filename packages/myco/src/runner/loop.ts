@@ -3,7 +3,7 @@ import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 import { memberMask } from '../member/capture-mask.js';
 import { claimRefusal, runStatus, type FinishedRunStatus } from '@goondocks/myco-shared/vocabulary';
 import { abortable } from '@myco/utils/abortable.js';
-import { RUNNER_CONTACT_PATH } from './runner-routes.js';
+import { RUNNER_CONTACT_PATH, RUNNER_HAND_BACK_PATH } from './runner-routes.js';
 import { runnerRequest, RUNNER_REQUEST_TIMEOUT_MS, type LateResult } from './request.js';
 import { HARNESS_STOP_FEATURE } from '@goondocks/myco-shared/run-protocol';
 import { resolveMycoHome } from '@myco/paths/home.js';
@@ -166,8 +166,11 @@ export interface WorkerOptions {
   contactBody?: () => Record<string, unknown>;
   /** Runs under the instance lock between attempts while contact continues; claims wait for completion. */
   onIdle?: (signal: AbortSignal) => Promise<'restart' | 'hold' | void>;
-  /** Successful lease contact keeps the local service observation current, and carries what the Deployment says to a machine at work. */
-  onLeaseRenewed?: (at: number, body: Record<string, unknown>) => Promise<void>;
+  /**
+   * Successful lease contact keeps the local service observation current, and carries what the Deployment says to a
+   * machine at work. `stop` ends the job at once and gives it back, so that `onIdle` runs next.
+   */
+  onLeaseRenewed?: (at: number, body: Record<string, unknown>) => Promise<'stop' | void>;
   /** The run is admitted under this executor's lease. */
   onClaim?: () => void;
   /** A driven attempt's terminal outcome was accepted by the Deployment. */
@@ -445,6 +448,8 @@ interface AttemptLease {
   readonly deadline: number;
   readonly lost: boolean;
   signal: AbortSignal;
+  /** Aborts where the job is to be stopped and given back. The lease is still held and renewed until the job has ended. */
+  readonly yielding: AbortSignal;
   lose(line: string): void;
   release(): void;
 }
@@ -454,6 +459,7 @@ function holdAttemptLease(options: WorkerOptions, run: ClaimedRun, heartbeatMs: 
   const clock = options.clock ?? Date.now;
   const stopping = new AbortController();
   const renewals = new AbortController();
+  const yielding = new AbortController();
   let deadline = initialDeadline;
   let lost = false;
   let runnerRemoved = false;
@@ -507,7 +513,7 @@ function holdAttemptLease(options: WorkerOptions, run: ClaimedRun, heartbeatMs: 
         acceptedSequence = sequence;
         deadline = renewed;
         scheduleExpiry();
-        void options.onLeaseRenewed?.(clock(), answer.body).catch((error: unknown) => options.log(`could not record lease contact: ${error instanceof Error ? error.message : String(error)}`));
+        void options.onLeaseRenewed?.(clock(), answer.body).then((asked) => { if (asked === 'stop') yielding.abort(); }).catch((error: unknown) => options.log(`could not record lease contact: ${error instanceof Error ? error.message : String(error)}`));
         return;
       }
       losing(answer.kind === 'refused'
@@ -528,7 +534,7 @@ function holdAttemptLease(options: WorkerOptions, run: ClaimedRun, heartbeatMs: 
   wake.driving(true);
   return {
     get runnerRemoved() { return runnerRemoved; },
-    get deadline() { return deadline; }, get lost() { return lost; }, signal: stopping.signal, lose: losing,
+    get deadline() { return deadline; }, get lost() { return lost; }, signal: stopping.signal, yielding: yielding.signal, lose: losing,
     release() {
       released = true;
       clearTimeout(expiryTimer);
@@ -556,7 +562,7 @@ function loginMissingForRun(code: RunDiagnosticCode | null, run: ClaimedRun): bo
  */
 async function drive(
   options: WorkerOptions, run: ClaimedRun, login: RunLogin | undefined, lease: AttemptLease, wake: WakeWatch, features: { steps: boolean; repositoryFailure?: 1 | 2 }, recheckLogin?: () => Promise<boolean>,
-): Promise<{ status: FinishedRunStatus; error: string | null; usage?: WorkerUsage | null; identity: ExecutionIdentity; refusal?: ProfileRefusal; repositoryFailure?: RepositoryFailure; harnessStop?: HarnessStop } | { status: 'lost'; error: null } | { status: 'settled'; error: null }> {
+): Promise<{ status: FinishedRunStatus; error: string | null; usage?: WorkerUsage | null; identity: ExecutionIdentity; refusal?: ProfileRefusal; repositoryFailure?: RepositoryFailure; harnessStop?: HarnessStop } | { status: 'lost'; error: null } | { status: 'settled'; error: null } | { status: 'stopped'; error: null }> {
   const clock = options.clock ?? Date.now;
   // A claim answered after its own lease ran out — its answer held up by a
   // machine that slept, or a network that stalled — is another worker's run
@@ -586,10 +592,11 @@ async function drive(
   if (run.instruction === null || run.instruction.trim() === '') return failedBeforeStart('no_instruction', `the Deployment supplied no instruction for this ${run.task} run`, run.task);
   const lapsed = lapsedBeforeStart();
   if (lapsed !== null) return lapsed;
+  if (lease.yielding.aborted) return { status: 'stopped', error: null };
 
   let { scratchDir, mcpConfigPath } = writeRunDir(options.runRoot, run.id, {
     serverUrl: options.serverUrl, projectId: run.projectId, runToken: run.runToken,
-  }, run.instructions, run.attemptId);
+  }, run.instructions, run.attemptId, run.task);
 
   const scratchDirs = [scratchDir];
   let previousUsage: WorkerUsage | null = null;
@@ -627,6 +634,15 @@ async function drive(
     budgetReached();
   }, preparationAllowance + run.timeoutSeconds * 1000 + RUN_OVERRUN_GRACE_MS);
   const events: RunEvent[] = [];
+  // A turn that ended before the job was asked to stop is reported as it ended.
+  let stopped = false;
+  const onYield = (): void => {
+    const last = events.at(-1);
+    if (last?.kind === 'ended' && last.stop === 'end_turn') return;
+    stopped = true;
+    onAbort();
+  };
+  lease.yielding.addEventListener('abort', onYield, { once: true });
   const accounting = new ExecutionAccounting(named?.accounting.primarySources);
   // A Deployment that stores step logs is sent this attempt's; the log is kept from the harness's own events.
   const stepLog = features.steps && run.attemptId !== undefined ? new StepLog(named, clock, runDiagnosticSecrets(options, run)) : null;
@@ -701,7 +717,7 @@ async function drive(
             checkout = undefined;
             ({ scratchDir, mcpConfigPath } = writeRunDir(options.runRoot, run.id, {
               serverUrl: options.serverUrl, projectId: run.projectId, runToken: run.runToken,
-            }, run.instructions, run.attemptId));
+            }, run.instructions, run.attemptId, run.task));
             scratchDirs.push(scratchDir);
             await prepare();
             previousUsage = sumAttemptUsage(previousUsage, accounting.totals);
@@ -740,6 +756,7 @@ async function drive(
     clearTimeout(budget);
     clearTimeout(cancellationTimer);
     options.signal.removeEventListener('abort', onAbort);
+    lease.yielding.removeEventListener('abort', onYield);
     stopping.abort();
     const deadline = Math.min(cleanupDeadline, clock() + RUN_CLEANUP_TIMEOUT_MS);
     let expired = false;
@@ -799,6 +816,7 @@ async function drive(
   // overrun instead would have this worker account for a run it does not own.
   if (alreadyCurrent) return { status: 'settled', error: null };
   if (lost || lease.lost) return { status: 'lost', error: null };
+  if (stopped) return { status: 'stopped', error: null };
   // A harness driven to its end with the lease held: the machine stayed up for
   // a whole run, and the settle returns to its base. A run that ended before
   // its harness started says nothing about whether the machine stays up.
@@ -1244,6 +1262,7 @@ async function claimUntilStopped(options: WorkerOptions, wake: WakeWatch, admitI
       options.log(`claimed ${run.id} (${run.task}) on ${run.harness}, budget ${run.timeoutSeconds}s`);
       // The cadence and the lease are the Deployment's, carried on the claim it answered.
       requestMs = waitOf(claim.heartbeatMs, DEFAULT_HEARTBEAT_MS);
+      let givesBack = false;
       const lease = holdAttemptLease(options, run, requestMs, leaseDeadline(claimSentAt, claim.leaseMs), wake);
       try {
         let outcome: Awaited<ReturnType<typeof drive>>;
@@ -1267,12 +1286,13 @@ async function claimUntilStopped(options: WorkerOptions, wake: WakeWatch, admitI
           else detection.invalidate();
         } else if (outcome.status === runStatus.key.completed) loginAccepted(run.harness, run.login);
         if (lease.runnerRemoved) return { driven, refused: RUNNER_REMOVED_CODE };
+        givesBack = outcome.status === 'stopped' && !lease.lost;
         // Only the current lease owner reports the attempt's outcome.
         if (outcome.status === 'settled') {
           options.log(`run ${run.id}: the code map was already current`);
           options.onClaimCompleted?.();
         }
-        if (outcome.status !== 'lost' && outcome.status !== 'settled' && !lease.lost) {
+        if (outcome.status !== 'lost' && outcome.status !== 'settled' && outcome.status !== 'stopped' && !lease.lost) {
           const { cacheCreation5mTokens: _five, cacheCreation1hTokens: _hour, ...legacyUsage } = outcome.usage ?? {};
           const accounting: WorkerExecutionAccounting | { attemptId?: string; usage?: WorkerUsage | null } = run.attemptId === undefined ? {} : answer.accounting ? {
             attemptId: run.attemptId, usage: outcome.usage ?? null, accountingVersion: WORKER_ACCOUNTING_VERSION, identity: answer.profileOutcome ? outcome.identity : withoutProfileOutcome(outcome.identity),
@@ -1300,6 +1320,7 @@ async function claimUntilStopped(options: WorkerOptions, wake: WakeWatch, admitI
           }
         }
       } finally { lease.release(); }
+      if (givesBack) await handBack(run);
       driven += 1;
       if (await deliverStepLogs(options, answer.steps, requestMs)) return { driven, refused: RUNNER_REMOVED_CODE };
       if (options.once === true) return { driven, refused: null };
@@ -1335,7 +1356,7 @@ async function claimUntilStopped(options: WorkerOptions, wake: WakeWatch, admitI
     let onTurn: OnTurn | null;
     try {
       onTurn = resolved.turnOn === null ? offTurn
-        : await takeTurn(resolved.turnOn, lease.signal, () => options.log(`run ${run.id} waits for its turn on the ${run.harness} sign-in`));
+        : await takeTurn(resolved.turnOn, AbortSignal.any([lease.signal, lease.yielding]), () => options.log(`run ${run.id} waits for its turn on the ${run.harness} sign-in`));
     } catch (error) {
       if (!(error instanceof LoginInUseError)) throw error;
       const problem = workerStartError('login_in_use');
@@ -1343,8 +1364,22 @@ async function claimUntilStopped(options: WorkerOptions, wake: WakeWatch, admitI
       keepDiagnosticWords(options, run, problem, error.message, [], true);
       return { status: 'failed', error: problem, identity: { status: 'unknown', reason: 'harness_not_started' } };
     }
-    if (onTurn === null) return { status: 'lost', error: null };
+    if (onTurn === null) return lease.signal.aborted ? { status: 'lost', error: null } : { status: 'stopped', error: null };
     return onTurn(() => drive(attempt, run, resolved.login, lease, wake, features, recheckLogin));
+  }
+
+  /** Give back a job that has ended because this machine updates. The update waits no longer than one cadence for the answer. */
+  async function handBack(run: ClaimedRun): Promise<void> {
+    const signal = within(options.signal, requestMs);
+    let answer: WorkerAnswer;
+    for (;;) {
+      answer = await noticing(requestMs, () => post({ ...options, signal }, RUNNER_HAND_BACK_PATH, {}));
+      if (answer.kind !== 'unreachable' || signal.aborted) break;
+      await pause(retryWaitOf(answer, Math.max(options.pollIdleMs, 1)), signal);
+    }
+    options.log(answer.kind === 'answered' && typeof answer.body.handedBack === 'number'
+      ? `stopped ${run.id} (${run.task}) so this machine can update; it starts again by itself`
+      : `stopped ${run.id} (${run.task}) so this machine can update; the server did not take it back at once and starts it again after its lease ends`);
   }
 
   /** Run one claimed test and report it. True where the server's answer is that it has removed this runner. */

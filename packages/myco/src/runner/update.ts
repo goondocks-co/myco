@@ -33,6 +33,8 @@ const UPDATE_CLEANUP_LOCK = '.update-cleanup.lock';
 export const UPDATE_HELPER_LOCK = '.update-helper.lock';
 const CHECK_MIN_MS = 6 * 60 * 60 * 1000;
 const CHECK_JITTER_MS = 4 * 60 * 60 * 1000;
+/** How long a job goes on before an update asked for meanwhile is looked for again, where the releases could not be read. */
+const ASKED_RETRY_MS = 5 * 60 * 1000;
 const FAILURE_BACKOFF_MS = 60 * 60 * 1000;
 const MAX_FAILURE_BACKOFF_MS = 24 * 60 * 60 * 1000;
 const MAX_RELEASE_PAGES = 3;
@@ -587,6 +589,8 @@ export interface RunnerUpdateController {
   hasLiveDownload(): boolean;
   /** `takesWork` is whether the server that sent it gives this release work. */
   onContact(body: Record<string, unknown>, takesWork?: boolean): void;
+  /** Takes an update asked for on the machine's page while a job runs, and answers whether that job is to stop for it: once for each request, and only where there is a newer release to install. */
+  asked(request: unknown): Promise<boolean>;
   /** Called after this version starts; health is acknowledged only by authenticated contact. */
   startup(): void;
   acknowledgeHealthy(takesWork?: boolean): void;
@@ -760,7 +764,9 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
         }
       });
     }
-    const raw = body.updateRequest;
+    recordRequest(body.updateRequest);
+  };
+  const recordRequest = (raw: unknown): void => {
     if (raw === undefined) return;
     if (raw === null) { changeState(state => { if (state.requests?.[serverUrl]?.manual !== true) endRequest(state, serverUrl); }); return; }
     if (typeof raw !== 'object' || typeof (raw as RunnerUpdateRequest).id !== 'string' || !Number.isFinite((raw as RunnerUpdateRequest).requestedAt)) throw new Error('Deployment sent an invalid runner update request');
@@ -779,6 +785,38 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
         state.nextCheckAt = 0;
       }
     });
+  };
+  /** Why this program cannot be updated as asked, whatever has been released. */
+  const cannotUpdate = (request: QueuedRunnerUpdate | undefined): string | undefined => {
+    if (request?.manual !== true && (readInstallMarker(home, true)?.source === 'checkout' || isDevelopmentVersion(currentVersion))) return 'automatic updates skipped: this is a source build';
+    if (channelFor(request) === null) return 'runner has no installed 2.x release channel';
+    return (deps.serviceInstalled ?? ((spec, targetPlatform) => fs.existsSync(servicePaths(spec, targetPlatform).unitFile)))(options.serviceSpec, platform) ? undefined : 'runner service is not installed';
+  };
+  const channelFor = (request: QueuedRunnerUpdate | undefined): ReleaseChannel | null => request?.channel ?? channel(request?.manual === true);
+  const isNewer = (refs: AssetRefs): boolean => !!semver.valid(currentVersion) && !!semver.valid(refs.targetVersion) && semver.major(refs.targetVersion) >= 2 && semver.gt(refs.targetVersion, currentVersion);
+  const considered = { id: '', done: false, nextAt: 0 };
+  const asked = async (raw: unknown): Promise<boolean> => {
+    if (raw === undefined || raw === null) return false;
+    recordRequest(raw);
+    const { id } = raw as RunnerUpdateRequest;
+    const state = read(), request = state.requests?.[serverUrl];
+    if (request === undefined || state.lastResults?.[serverUrl]?.requestId === id || state.transaction || runnerHandoffUnread(home, state)) return false;
+    if (considered.id !== id) Object.assign(considered, { id, done: false, nextAt: 0 });
+    if (considered.done || now() < considered.nextAt) return false;
+    considered.nextAt = now() + ASKED_RETRY_MS;
+    if (cannotUpdate(request) !== undefined) { considered.done = true; return false; }
+    let newer = request.localCandidate !== undefined;
+    if (!newer) {
+      try {
+        const { refs } = await releases(channelFor(request)!, currentVersion, undefined, deps, request.aheadOfServer ? [] : boundsOf(state), request.targetVersion);
+        newer = refs !== null && isNewer(refs);
+      } catch (error) {
+        log(`could not check for the update asked for on the machine's page: ${sanitizeRunnerUpdateReason(String(error))}; the running job goes on`);
+        return false;
+      }
+    }
+    considered.done = true;
+    return newer;
   };
   const startup = (): void => {
     read();
@@ -1081,21 +1119,14 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
       }
       const request = state.requests?.[serverUrl];
       if (now() < state.nextCheckAt) return 'continue';
-      const recordedChannel = channel();
       const localCandidate = request?.localCandidate;
-      if (request?.manual !== true && (readInstallMarker(home, true)?.source === 'checkout' || isDevelopmentVersion(currentVersion))) {
-        changeState(next => { schedule(next, now() + jitter(), request); if (request) report(next, 'refused', currentVersion,
-          'automatic updates skipped: this is a source build', request); });
+      const releaseChannel = channelFor(request);
+      const unable = cannotUpdate(request);
+      if (releaseChannel === null || unable !== undefined) {
+        changeState(next => { schedule(next, now() + jitter(), request); if (request) report(next, 'refused', currentVersion, unable, request); });
         return 'continue';
       }
-      const releaseChannel = request?.channel ?? channel(request?.manual === true);
-      const recordsAutomaticCandidate = request?.targetVersion === undefined && releaseChannel === recordedChannel;
-      const installed = releaseChannel !== null && (deps.serviceInstalled ?? ((spec, targetPlatform) => fs.existsSync(servicePaths(spec, targetPlatform).unitFile)))(options.serviceSpec, platform);
-      if (releaseChannel === null || !installed) {
-        changeState(next => { schedule(next, now() + jitter(), request); if (request) report(next, 'refused', currentVersion,
-          releaseChannel === null ? 'runner has no installed 2.x release channel' : 'runner service is not installed', request); });
-        return 'continue';
-      }
+      const recordsAutomaticCandidate = request?.targetVersion === undefined && releaseChannel === channel();
       const active = readState(home);
       if (active.transaction || active.guardian || active.cleanup || active.requests?.[serverUrl]?.id !== request?.id) return 'continue';
       const current = runnerCurrentReleaseProbe(binaryPath, currentVersion, platform);
@@ -1147,7 +1178,7 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
         return 'continue';
       }
       if (!localCandidate && refs === null) return 'continue';
-      if (!localCandidate && (!semver.valid(currentVersion) || !semver.valid(refs!.targetVersion) || semver.major(refs!.targetVersion) < 2 || !semver.gt(refs!.targetVersion, currentVersion))) {
+      if (!localCandidate && !isNewer(refs!)) {
         if (request) changeState(next => { if (next.requests?.[serverUrl]?.id === request.id) report(next, 'no_update', refs!.targetVersion, undefined, request); });
         return 'continue';
       }
@@ -1219,7 +1250,7 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
     contactPayload: guard(contactPayload, () => payload(freshState())),
     statusPayload: () => payload(inspectState(home).state),
     hasLiveDownload: () => liveDownload(inspectState(home).state) !== undefined,
-    onContact: guard(onContact, () => undefined), startup: guard(startup, () => undefined),
+    onContact: guard(onContact, () => undefined), asked: guard(asked, async () => false), startup: guard(startup, () => undefined),
     acknowledgeHealthy: guard(acknowledgeHealthy, () => undefined), recordClaim: guard(recordClaim, () => undefined),
     recordHealthRefusal: guard(recordHealthRefusal, () => undefined), recordRuntimeCapability: guard(recordRuntimeCapability, () => undefined), queueManual, queueLocal,
     check, held, follows, idle: guard(idle, async () => 'continue' as const),

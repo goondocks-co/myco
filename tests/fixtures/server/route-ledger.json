@@ -47,6 +47,7 @@
   "member POST /worker/agent-tests/{testId}",
   "member POST /worker/claim",
   "member POST /worker/end",
+  "member POST /worker/hand-back",
   "member POST /worker/lease",
   "member POST /worker/models",
   "member POST /worker/repository",

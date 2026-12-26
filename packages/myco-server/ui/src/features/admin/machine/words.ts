@@ -8,6 +8,7 @@ import { heldRun, type FleetRun, type RunnerFleetRecord } from '@goondocks/myco-
 import { agoWords, dayWords, isInstant } from '@goondocks/myco-shared/time-words';
 import type { HealthTone } from '../../../design';
 import type { Machine } from '../machines';
+import { STOPS_FOR_UPDATE_CAPABILITY } from '@goondocks/myco-shared/repository';
 import { taskDoing, taskWords } from '@goondocks/myco-shared/task-words';
 
 /** How long after a machine last captured anything it reads as capturing. */
@@ -41,6 +42,17 @@ const ATTEMPT_OUTCOMES: Readonly<Record<RunStatus, RunOutcome>> = { pending: 'st
 
 /** A runner busy with a run its reader may not see: that it works is all that may be told. */
 const WORKING = 'Working';
+
+/** Whether the runner stops its job for an update asked for here; one that does not report it finishes the job first. */
+export const stopsJobs = (runner: Pick<RunnerFleetRecord, 'capabilities'>): boolean => runner.capabilities?.includes(STOPS_FOR_UPDATE_CAPABILITY) === true;
+
+/** What asking for an update means for the job the runner has; null while it has none. */
+export function updateJobWords(runner: Pick<RunnerFleetRecord, 'busy' | 'capabilities'>): string | null {
+  if (runner.busy === null) return null;
+  const held = heldRun(runner.busy);
+  const job = held === null ? 'A job is running' : `A job is running: ${taskWords(held.task).doing}${held.projectName ? ` for ${held.projectName}` : ''}`;
+  return `${job}. ${stopsJobs(runner) ? 'An update stops it at once, and it starts again by itself afterwards.' : 'An update waits for it to finish.'}`;
+}
 
 /** A runner's latest run whatever its outcome, in one phrase, or what it is running now. */
 export function lastRunWords(runner: Pick<RunnerFleetRecord, 'busy' | 'lastCompleted' | 'lastFailed' | 'lastAttempted'>, now: number): string {

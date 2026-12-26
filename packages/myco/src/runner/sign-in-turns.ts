@@ -29,10 +29,9 @@ import { basename, dirname, join } from 'node:path';
 import { MAX_WORKER_RUN_SECONDS } from '@goondocks/myco-shared/harness-health';
 import { atomicWriteFileSync } from '../utils/atomic-write.js';
 import { LifecycleLock } from '../utils/lifecycle-lock.js';
-import { bootIdentity, groupExited, processBirth } from '../utils/process-birth.js';
-import { presenceOf } from '../utils/process-presence.js';
+import { bootIdentity, processBirth } from '../utils/process-birth.js';
 import { sleep } from '../utils/sleep.js';
-import { endGroup, groupAlive, witnessingStarts, type StartWitness } from './process-group.js';
+import { endGroup, groupAlive, standing, stillOurs, witnessingStarts, type StartedAgent, type StartWitness } from './process-group.js';
 
 /** The folder of these turns inside the machine's worker locks, apart from the locks that name a serving worker. */
 export const SIGN_IN_TURNS_DIRNAME = 'sign-ins';
@@ -59,8 +58,6 @@ function physical(loginFile: string): string {
 /** An agent an earlier runner started may still be using the login. */
 export class LoginInUseError extends Error {}
 
-/** An agent started on a turn: the number of the process leading its group, and that process's birth where it could be read. */
-interface StartedAgent { pid: number; born: string | null }
 interface TurnState {
   boot: string;
   /** The machine's uptime in seconds at the latest start. */
@@ -82,18 +79,6 @@ function isTurnState(value: unknown): value is TurnState {
     return Number.isSafeInteger(pid) && pid! >= LOWEST_AGENT_PID && (born === null || typeof born === 'string');
   });
 }
-
-/** Whether a recorded agent is gone, is proven to be the process its number names, or can't be told from another. */
-function standing({ pid, born }: StartedAgent): 'gone' | 'proven' | 'unproven' {
-  if (groupExited(pid)) return 'gone';
-  const now = presenceOf(pid) === 'absent' ? null : processBirth(pid);
-  // A group keeps its number from being given out again, so another process under it says the whole group is gone.
-  if (now !== null && born !== null) return now === born ? 'proven' : 'gone';
-  return presenceOf(pid) === 'absent' && !groupAlive(pid) ? 'gone' : 'unproven';
-}
-
-/** Whether the group of an agent that was proven is still its own: its leader is that process, or has gone and left members that keep the number, which Windows, having no groups, never does. */
-const stillOurs = (agent: StartedAgent): boolean => standing(agent) === 'proven' || (process.platform !== 'win32' && presenceOf(agent.pid) === 'absent' && groupAlive(agent.pid));
 
 /** The agents started on one turn, kept on disk by whoever holds it. */
 class TurnRecord implements StartWitness {
