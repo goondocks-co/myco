@@ -321,7 +321,8 @@ async function updateRunnerIdle(serverUrl: string, checkOnly: boolean, deps: Run
           instance.release();
           out('Starting runner service with the updated program.');
           const started = deps.updateHelper?.start?.(spec, target.platform ?? process.platform) ?? startService(spec, options);
-          immediate.serving = started.running;
+          // A start the platform took counts, also where it then said nothing about it: a second one would restart the runner.
+          immediate.serving = started.running || started.unread === true;
           return started;
         },
       });

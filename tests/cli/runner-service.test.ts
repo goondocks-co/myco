@@ -386,6 +386,8 @@ describe('explicit runner service opt-in', () => {
       updateHelper: { probe: () => ({ runs: true }) },
     });
     expect({ updated, output, errors }).toMatchObject({ updated: true });
+    // The update started the service itself, so nothing starts it a second time.
+    expect(output.filter(line => line.startsWith('Starting runner service'))).toEqual(['Starting runner service with the updated program.']);
     expect(fs.readFileSync(scoped.binaryPath, 'utf8')).toBe(candidate);
     expect(readRunnerUpdateState(mycoHome).lastResults?.[SERVER]?.result).toBe('updated');
     expect(platform.running.size).toBe(1);
