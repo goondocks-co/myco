@@ -1,5 +1,6 @@
 import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
-import { joinRefusal, refusalFinal, REFUSAL_SUBJECT as refusalSubject, type RefusalSubject } from '@goondocks/myco-shared/member-protocol';
+import { joinRefusal } from '@goondocks/myco-shared/member-protocol';
+import { refusalFinal, REFUSAL_SUBJECT as refusalSubject, type RefusalSubject } from '@goondocks/myco-shared/refusal-subject';
 /**
  * Member-side constants: the protocol the member speaks, the classification
  * codes it acts on, its time budgets, and its spool retention. A leaf — the

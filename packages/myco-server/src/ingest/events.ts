@@ -1,4 +1,5 @@
-import { planTextRefusal, refusalFinal, type HeldSegment } from '@goondocks/myco-shared/member-protocol';
+import { planTextRefusal, type HeldSegment } from '@goondocks/myco-shared/member-protocol';
+import { refusalFinal } from '@goondocks/myco-shared/refusal-subject';
 import { captureMask, type CaptureEnv } from '../core/capture-mask.js';
 import { ContentTextInvalid } from '../core/registered-content.js';
 import { blobRegistered, classifyBlob, contentRegistration } from '../db/storage/content-lifecycle.js';

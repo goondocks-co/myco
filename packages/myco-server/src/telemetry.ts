@@ -1,4 +1,5 @@
-import { joinRefusal, REFUSAL_SUBJECT } from '@goondocks/myco-shared/member-protocol';
+import { joinRefusal } from '@goondocks/myco-shared/member-protocol';
+import { REFUSAL_SUBJECT } from '@goondocks/myco-shared/refusal-subject';
 import type { BlobFailureClassifier, BlobStoreFailure, ErrorClass, ErrorClassifier } from './core/adapters.js';
 
 export type { BlobStoreFailure, ErrorClass };

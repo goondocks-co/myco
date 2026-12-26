@@ -14,6 +14,13 @@ import { settingsRevisions, settingsSnapshot, settingTexts } from './settings.js
 export const operatorTarget = ({ platform }: Pick<ServerEnv, 'platform'>): OperatorTarget | null =>
   platform === undefined ? null : platform.name === 'bun' ? 'local' : 'cloudflare';
 
+/** What a runner is told of this server: the release it follows when it updates itself, and which command updates the server. A source build has no release to follow. */
+export interface ServedAs { release?: string; target?: OperatorTarget }
+export function servedAs(env: Pick<ServerEnv, 'platform'>): ServedAs {
+  const target = operatorTarget(env);
+  return { ...(SERVER_RELEASE === 'source' ? {} : { release: SERVER_RELEASE }), ...(target === null ? {} : { target }) };
+}
+
 export async function serverUpdatePolicy(db: RelationalStore) {
   const values = await settingTexts(db, [SERVER_AUTOMATIC, SERVER_CHANNEL]);
   const configured = RELEASE_CHANNELS.find(name => values.get(SERVER_CHANNEL) === JSON.stringify(name));

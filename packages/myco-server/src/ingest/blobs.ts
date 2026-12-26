@@ -1,4 +1,4 @@
-import { refusalFinal } from '@goondocks/myco-shared/member-protocol';
+import { refusalFinal } from '@goondocks/myco-shared/refusal-subject';
 import { inspectUpload } from '../core/registered-content.js';
 import { admitBlobUpload, reconcileBlobUpload } from '../db/storage/blob-admission.js';
 import { beginUploadIntent, type UploadSettlement } from '../db/storage/object-lifecycle.js';

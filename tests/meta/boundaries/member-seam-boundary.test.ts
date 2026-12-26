@@ -63,6 +63,7 @@ const ALLOWLIST: readonly string[] = [
   'packages/myco-shared/src/child-process.ts',
   'packages/myco-shared/src/dot-path.ts',
   'packages/myco-shared/src/member-protocol.ts',
+  'packages/myco-shared/src/refusal-subject.ts',
   'packages/myco-shared/src/myco-activity.ts',
   'packages/myco-shared/src/search-types.ts',
   // The identity vocabulary and pure registry shared by the member and Deployment.

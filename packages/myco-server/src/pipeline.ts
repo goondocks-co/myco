@@ -1,5 +1,6 @@
 import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
-import { isProjectId, normalizeRemote, refusalFinal, storeLimit } from '@goondocks/myco-shared/member-protocol';
+import { isProjectId, normalizeRemote, storeLimit } from '@goondocks/myco-shared/member-protocol';
+import { refusalFinal } from '@goondocks/myco-shared/refusal-subject';
 import { machineUpdateReport } from './core/machine-settings.js';
 import { MACHINE_UPDATE_HEADER, type MachineUpdateReport } from '@goondocks/myco-shared/member-protocol';
 import { githubInstallationReader } from './core/github-app.js';
