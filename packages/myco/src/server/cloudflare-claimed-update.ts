@@ -5,7 +5,7 @@ import type { CloudflareOptions, DeploymentRecord } from './cloudflare.js';
 import { admitCloudflareUpgrade, applyCloudflareSchema, cloudflareRestoreCommand } from './cloudflare-schema.js';
 import {
   claimStampDisagrees, CloudflareMaintenanceRefused, CLOUDFLARE_STATUS_COMMAND, peopleUnplaced, readCloudflareMaintenance, refuseCloudflareClaim,
-  releaseCloudflareClaim, requireCloudflareUpdateDatabase, takeCloudflareClaim,
+  releaseCloudflareClaim, requireCloudflareUpdateDatabase, settleStoppedJobs, takeCloudflareClaim,
   type MaintenanceDatabase, type MaintenanceState,
 } from './cloudflare-maintenance.js';
 import {
@@ -119,6 +119,7 @@ export async function continueClaimedCloudflareUpdate(options: ClaimedUpdateOpti
   options.reportCandidate(candidate);
   if (receipt.codeOnly && receipt.stage === 'uploaded') checkpoint({ stage: 'placed' });
   if (receipt.stage === 'uploaded' || receipt.stage === 'claim-sent') {
+    const claimWait = { ...options.claimRetry, report: options.report, notTaken: () => { checkpoint({ stage: 'uploaded', preClaimProbe: undefined }); } };
     if (state.claim === null) {
       if (receipt.predecessorFenced !== true) {
         const reading = await cloudflareFenceReading(record.url, options.fetchImpl);
@@ -126,10 +127,8 @@ export async function continueClaimedCloudflareUpdate(options: ClaimedUpdateOpti
         checkpoint({ stage: 'claim-sent', preClaimProbe: true });
       }
       if (receipt.stage !== 'claim-sent') checkpoint({ stage: 'claim-sent' });
-      await takeCloudflareClaim(bound, receipt, { ...options.claimRetry, automatic: options.automatic, report: options.report,
-        notTaken: () => { checkpoint({ stage: 'uploaded', preClaimProbe: undefined }); },
-      });
-    }
+      await takeCloudflareClaim(bound, receipt, { ...claimWait, automatic: options.automatic });
+    } else await settleStoppedJobs(bound, receipt, state.claim, claimWait);
     checkpoint({ stage: 'claim-held' });
   }
   if (receipt.stage === 'claim-held') {

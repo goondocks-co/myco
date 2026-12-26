@@ -195,7 +195,7 @@ export function migrateOnly(databasePath: string, native?: NativeSqlite, recover
 /** Gives back the jobs whose machines could not renew them while the service was stopped for its update. */
 async function releaseLapsedJobs(databasePath: string, native?: NativeSqlite): Promise<void> {
   const results = await withNativeStore(databasePath, { mode: 'write', native }, db => commit(db, ...releaseRunsLapsedInUpdate(Date.now())));
-  const stopped = results.at(-1)!.results.length;
+  const stopped = results.flatMap(({ results: rows }) => rows).length;
   if (stopped > 0) console.warn(stoppedJobsWords(stopped));
 }
 

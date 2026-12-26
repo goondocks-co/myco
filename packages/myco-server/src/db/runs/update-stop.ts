@@ -23,12 +23,24 @@ const context = "CASE WHEN json_valid(r.run_context) THEN r.run_context ELSE '{}
 const reserved = (field: string) => `json_extract(${context},'$.${LEARNING_RETRY_KEY}.${field}')`;
 const session = `json_extract(${context},'$.session_id')`;
 
-/** The statements of a stop, in order: every one reads the runs still held, and the last releases them. `now` and `after` are SQL. */
-export function stopRunsSql({ now, after, when }: { now: string; after: string; when: string }): readonly string[] {
-  const held = `${heldRunSql(after)} AND ${when}`;
+/**
+ * The statements of a stop, in order. `held` names the runs to stop, as `r`, and `now` the stop's instant: SQL that every
+ * send of one stop reads alike. `when` is what must hold for the whole stop, and is asked of the released runs too.
+ *
+ * Any of them may be the last a store kept, and the whole stop is then sent again. So each changes nothing a second time,
+ * and what would hurt a run its machine still holds comes after the one statement that releases them all. Those that
+ * follow it act on the runs this stop released, by the instant it left on them.
+ */
+export function stopRunsSql({ now, held: runs, when = '1' }: { now: string; held: string; when?: string }): readonly string[] {
+  const held = `${runs} AND ${when}`;
   const reservation = (table: string, task: string) => `${held} AND r.task='${task}' AND ${reserved('attemptId')}=r.dispatched_by
       AND ${table}.project_id=r.project_id AND ${table}.session_id=${session}`;
   const requeued = (queued: string, ended: string) => `CASE WHEN r.queued_at IS NOT NULL THEN ${queued} ELSE ${ended} END`;
+  const returned = `r.status='${runStatus.key.queued}' AND r.queue_entered_at=${now} AND json_extract(${context},'$.${STOPPED_FOR_UPDATE_KEY}')=${now}`;
+  // An ended run is found by its credential, which the last statement ends. The `+` keeps the search off the many skipped runs.
+  const ended = `r.dispatched_by IN (SELECT id FROM member_credentials WHERE member_id='${HARNESS_MEMBER_ID}' AND revoked_at IS NULL)
+      AND +r.status='${runStatus.key.skipped}' AND r.completed_at=${now} AND r.error_code='${STOPPED_FOR_UPDATE}'`;
+  const released = `((${returned}) OR (${ended})) AND ${when}`;
   return [
     `UPDATE learning_sessions SET card_failures=${reserved('cardFailures')},card_retry_at=${reserved('cardRetryAt')} FROM agent_runs r
       WHERE ${reservation('learning_sessions', 'turn-cards')} AND learning_sessions.card_failures=${reserved('cardFailures')}+1`,
@@ -38,14 +50,6 @@ export function stopRunsSql({ now, after, when }: { now: string; after: string; 
     `UPDATE learning_sessions SET failures=${reserved('failures')},eligible_at=${reserved('eligibleAt')} FROM agent_runs r
       WHERE ${reservation('learning_sessions', 'extract-curate')} AND learning_sessions.revision=${reserved('revision')}
         AND learning_sessions.failures=${reserved('failures')}+1 AND learning_sessions.eligible_at IS NOT NULL`,
-    `UPDATE spore_curation_work SET due_at=MIN(spore_curation_work.due_at,${now}),failures=spore_curation_work.failures-1,
-        first_started_at=CASE WHEN spore_curation_work.failures=1 THEN NULL ELSE spore_curation_work.first_started_at END FROM agent_runs r
-      WHERE ${held} AND r.task='curate-spores' AND spore_curation_work.project_id=r.project_id AND spore_curation_work.run_id=r.id
-        AND spore_curation_work.decision IS NULL AND spore_curation_work.failures>0`,
-    interruptedFactsSql(`SELECT r.project_id,r.id,r.task,r.dispatched_by,r.leased_runner_id,r.harness,r.queued_at,r.started_at,
-      ${now} AS completed_at,'${STOPPED_FOR_UPDATE}' AS error_code FROM agent_runs r WHERE ${held} AND r.queued_at IS NULL`),
-    `UPDATE member_credentials SET revoked_at=${now},revoked_by='${HARNESS_MEMBER_ID}' WHERE member_id='${HARNESS_MEMBER_ID}' AND revoked_at IS NULL
-      AND id IN (SELECT r.dispatched_by FROM agent_runs r WHERE ${held})`,
     `UPDATE agent_runs AS r SET status=${requeued(`'${runStatus.key.queued}'`, `'${runStatus.key.skipped}'`)},
         completed_at=${requeued('r.completed_at', now)},error_code=${requeued('r.error_code', `'${STOPPED_FOR_UPDATE}'`)},
         error=${requeued('r.error', "'The work was stopped for a server update. Myco will start it again.'")},
@@ -55,16 +59,24 @@ export function stopRunsSql({ now, after, when }: { now: string; after: string; 
         leased_by=${requeued('NULL', 'r.leased_by')},leased_runner_id=${requeued('NULL', 'r.leased_runner_id')},
         leased_runner_credential_id=${requeued('NULL', 'r.leased_runner_credential_id')},lease_expires_at=NULL
       WHERE ${held} RETURNING id`,
+    `UPDATE spore_curation_work SET due_at=${now},failures=spore_curation_work.failures-1,
+        first_started_at=CASE WHEN spore_curation_work.failures=1 THEN NULL ELSE spore_curation_work.first_started_at END FROM agent_runs r
+      WHERE ${released} AND +r.task='curate-spores' AND spore_curation_work.project_id=r.project_id AND spore_curation_work.run_id=r.id
+        AND spore_curation_work.decision IS NULL AND spore_curation_work.failures>0 AND spore_curation_work.due_at<>${now}`,
+    `DELETE FROM spore_curation_answers WHERE answer IS NULL AND (project_id,run_id) IN (SELECT r.project_id,r.id FROM agent_runs r WHERE ${returned} AND ${when})`,
+    interruptedFactsSql(`SELECT r.* FROM agent_runs r WHERE ${ended} AND ${when}`),
+    `UPDATE member_credentials SET revoked_at=${now},revoked_by='${HARNESS_MEMBER_ID}' WHERE member_id='${HARNESS_MEMBER_ID}' AND revoked_at IS NULL
+      AND id IN (SELECT a.attempt_id FROM agent_runs r CROSS JOIN agent_run_attempts a ON a.project_id=r.project_id AND a.run_id=r.id WHERE ${released})`,
   ];
 }
 
 /** How long a volume's service may have been stopped for its update. */
 const SERVICE_STOPPED_MS = 10 * 60_000;
-const stops = stopRunsSql({ now: '?1', after: `(?1-${SERVICE_STOPPED_MS})`, when: 'r.lease_expires_at<=?1' })
+const stops = stopRunsSql({ now: '?1', held: `${heldRunSql(`(?1-${SERVICE_STOPPED_MS})`)} AND r.lease_expires_at<=?1` })
   .map((sql, at) => write<[now: number], { id: string }>({ name: `runs.stoppedByUpdate${at}`, sql }));
 /**
  * Gives back the runs whose lease ended while an update kept a volume's service stopped: no machine could renew them. One
- * whose lease still lives is left to its machine, which renews it once the service answers. The last statement answers
- * the runs given back.
+ * whose lease still lives is left to its machine, which renews it once the service answers. Only the statement that
+ * releases them answers rows: the runs given back.
  */
 export const releaseRunsLapsedInUpdate = (now: number) => stops.map(stop => stop.bind(now));

@@ -69,14 +69,19 @@ RETURNING key,value`;
 /** Takes the claim for an update leaving schema `fromSchema`, answering its row, or no row while something blocks it. */
 export const takeClaimSql = (request: ClaimRequest): string => insertClaim(request, false);
 
+const TAKEN_AT = `json_extract(${CLAIM}, '$.claimed_at')`;
+/** The stop of the jobs runners held when `owner` took the claim. It may be sent again under the claim, and does nothing without it. */
+export const stopJobsUnderClaimSql = (owner: string): readonly string[] => stopRunsSql({ now: TAKEN_AT, held: heldRunSql(TAKEN_AT), when: ownedBy(owner) });
+/** How many of those jobs runners still hold, as `held`. */
+export const JOBS_HELD_UNDER_CLAIM_SQL = `SELECT COUNT(*) AS held FROM agent_runs r WHERE ${heldRunSql(TAKEN_AT)}`;
+
 /**
  * Takes the claim and stops the jobs runners hold, as one request: its first statement answers the claim's row, and the
  * rest act only under a claim it took. Null at a schema that does not record what a stopped job is given back.
  */
 export function takeClaimStoppingJobsSql(request: ClaimRequest): readonly string[] | null {
   if (request.fromSchema < JOB_STOP_SCHEMA) return null;
-  const taken = `json_extract(${CLAIM}, '$.claimed_at')`;
-  return [insertClaim(request, true), ...stopRunsSql({ now: taken, after: taken, when: ownedBy(request.owner) })];
+  return [insertClaim(request, true), ...stopJobsUnderClaimSql(request.owner)];
 }
 
 /** What keeps a claim from being taken: live leases, and the export reservation with who reserved it and when. */

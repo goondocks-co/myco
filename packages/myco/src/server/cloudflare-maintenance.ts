@@ -1,8 +1,8 @@
 import { z } from 'zod';
 import { runningJobs, stoppedJobsWords } from '@goondocks/myco-shared/server-update';
 import {
-  MAINTENANCE_STATE_SQL, PLACEMENT_OPERATION, UNPLACED_SQL, claimBlockersSql, claimLost, exportReservedBy, maintenanceClaimOf, releaseClaimSql, settleLapsedExportsSql, takeClaimSql,
-  takeClaimStoppingJobsSql,
+  JOBS_HELD_UNDER_CLAIM_SQL, MAINTENANCE_STATE_SQL, PLACEMENT_OPERATION, UNPLACED_SQL, claimBlockersSql, claimLost, exportReservedBy, maintenanceClaimOf, releaseClaimSql, settleLapsedExportsSql, takeClaimSql,
+  stopJobsUnderClaimSql, takeClaimStoppingJobsSql,
 } from '@goondocks/myco-server/hosted';
 import {
   CloudflareAuthenticationError, cloudflareDatabaseHasTables, D1_STATEMENT_TIMEOUT_MS,
@@ -31,6 +31,7 @@ const maintenanceRow = z.object({
   deploymentId: z.string().min(1).nullish(),
 });
 const unplacedRow = z.tuple([z.object({ unplaced: z.number() })]);
+const heldJobs = z.tuple([z.object({ held: z.number().int().nonnegative() })]);
 const claimBlocker = z.object({
   leases: z.number().int().nonnegative(),
   reservation: z.string().nullable(),
@@ -159,14 +160,46 @@ export function requireCloudflareUpdateDatabase(state: MaintenanceState, record:
   }
 }
 
+interface ClaimWait {
+  now?: () => number; sleep?: (ms: number) => Promise<void>; report?: (line: string) => void;
+  /** This update holds no claim and may be started again. */
+  notTaken?: () => void;
+}
+
+/**
+ * Confirms that the jobs `claim` was to stop are stopped. The provider does not say that a request which failed part way
+ * left nothing behind, so the jobs are read, whatever the stop answered. While one is still held, or the stop was not
+ * `answered` in full, it is sent again until `deadline`. Where the jobs cannot be stopped the claim is released and the
+ * update ends.
+ */
+export async function settleStoppedJobs(options: MaintenanceDatabase, receipt: CloudflareUpdateReceipt,
+  claim: NonNullable<MaintenanceState['claim']>, wait: ClaimWait, { answered = false, deadline = (wait.now ?? Date.now)() + CLAIM_TAKE_MS } = {}): Promise<void> {
+  if (!claim.stopped) return;
+  const now = wait.now ?? Date.now;
+  const sleep = wait.sleep ?? ((ms: number) => Bun.sleep(ms));
+  const stop = stopJobsUnderClaimSql(receipt.owner);
+  let complete = answered;
+  let held: number;
+  for (let sent = 0; ; sent++) {
+    [{ held }] = heldJobs.parse(await readCloudflareDatabase({ ...options, sql: JOBS_HELD_UNDER_CLAIM_SQL, timeoutMs: D1_STATEMENT_TIMEOUT_MS }).catch(cause => {
+      throw new Error(`The update could not read whether the running jobs were stopped, so the server still holds writes for it. Run ${CLOUDFLARE_UPDATE_COMMAND} to continue.`, { cause });
+    }));
+    if ((held === 0 && complete) || (sent > 0 && now() >= deadline)) break;
+    if (sent > 0) await sleep(CLAIM_POLL_MS);
+    complete = await queryCloudflareDatabaseBatch({ ...options, sql: stop.join(';\n'), timeoutMs: D1_STATEMENT_TIMEOUT_MS }, stop.length).then(() => true, () => false);
+  }
+  if (held === 0) { wait.report?.(stoppedJobsWords(claim.stopped)); return; }
+  await releaseCloudflareClaim(options, receipt, { schema: receipt.start, next: CLOUDFLARE_UPDATE_COMMAND });
+  wait.notTaken?.();
+  throw new Error(`The update did not start. It could not stop ${runningJobs(held)}, so the server takes writes again and the work goes on. Run ${CLOUDFLARE_UPDATE_COMMAND} to try again.`);
+}
+
 /**
  * Takes the update's claim from whatever runs. An update a person asked for stops the running jobs at once. An
  * automatic one gives them `JOBS_FINISH_MS` to finish and then stops them. A schema from before jobs could be stopped is
  * waited out by both.
  */
-export async function takeCloudflareClaim(options: MaintenanceDatabase, receipt: CloudflareUpdateReceipt, wait: {
-  automatic?: boolean; now?: () => number; sleep?: (ms: number) => Promise<void>; report?: (line: string) => void; notTaken?: () => void;
-}): Promise<void> {
+export async function takeCloudflareClaim(options: MaintenanceDatabase, receipt: CloudflareUpdateReceipt, wait: ClaimWait & { automatic?: boolean }): Promise<void> {
   const request = { owner: receipt.owner, fromSchema: receipt.start, deploymentId: receipt.deploymentId };
   const waiting = [takeClaimSql(request)];
   const stopping = takeClaimStoppingJobsSql(request);
@@ -209,8 +242,7 @@ export async function takeCloudflareClaim(options: MaintenanceDatabase, receipt:
         throw new Error(`D1 changed to schema ${state.schema} or a different Deployment before taking the claim. Run ${CLOUDFLARE_STATUS_COMMAND}.`);
       }
       if (state.claim?.owner === receipt.owner) {
-        if (state.claim.stopped) wait.report?.(stoppedJobsWords(state.claim.stopped));
-        return;
+        return await settleStoppedJobs(options, receipt, state.claim, wait, { answered: failure === undefined, deadline });
       }
       if (state.claim !== null) refuseCloudflareClaim(state, 'update');
       verifiedEmpty = empty;

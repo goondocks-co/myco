@@ -46,7 +46,9 @@ function rig() {
   const lines: string[] = [];
   const faults = { claimReply: false, bookmarkReply: false, partialApply: false, activationReply: false, triggersReply: false, lostOwner: false,
     oldWorker: false, noWorker: false, undeclared: false, migrationFailed: false, beforeProbe: undefined as Response | undefined,
-    afterProbes: [] as Response[], unanswered: 0 };
+    afterProbes: [] as Response[], unanswered: 0,
+    /** The statement of a request that stops jobs which fails, counted from the claim; those before it stay. */
+    stopFails: undefined as { at: number; always?: boolean } | undefined };
   let probes = 0;
   const during = { point: undefined as (() => void) | undefined, wait: undefined as (() => void) | undefined,
     serving: undefined as (() => Promise<void>) | undefined, activate: undefined as (() => void) | undefined,
@@ -70,7 +72,14 @@ function rig() {
       try {
         if (sql.startsWith('DELETE FROM schema_meta') && sql.includes('maintenance_claim')) during.release?.();
         // D1 returns one result envelope per statement in a query request.
-        const statements = /^(?:SELECT CASE WHEN|INSERT INTO schema_meta)/.test(sql) ? sql.split(';\n') : [sql];
+        const statements = /^(?:SELECT CASE WHEN|INSERT INTO schema_meta|UPDATE learning_sessions)/.test(sql) ? sql.split(';\n') : [sql];
+        if (faults.stopFails !== undefined && statements.length > 1 && !sql.startsWith('SELECT')) {
+          const { at, always } = faults.stopFails;
+          if (!always) faults.stopFails = undefined;
+          const kept = statements.slice(0, sql.startsWith('INSERT') ? at : at - 1);
+          for (const statement of kept) db.query(statement).all();
+          return failed(`statement ${kept.length + 1} failed`);
+        }
         const rows = db.transaction(() => statements.map(statement => ({ success: true, results: db.query(statement).all() })))();
         if (sql.startsWith('INSERT INTO schema_meta (key,value)') && sql.includes('json_object')) {
           log.push(rows[0]!.results.length ? 'claim taken' : 'claim blocked');
@@ -181,6 +190,31 @@ function holdJob(f: ReturnType<typeof rig>, token = newRunnerBearer()) {
     VALUES('proj_1','runner-work','fixture','title-summary','running',1,'rn_fixture','rc_fixture',?)`, [expiresAt]);
   return () => f.db.query("SELECT status,leased_runner_id AS runner FROM agent_runs WHERE id='runner-work'").get();
 }
+/** Jobs the stages pulled, which hold what their claims reserved, beside one from the queue. */
+function holdPulledJobs(f: ReturnType<typeof rig>) {
+  const job = holdJob(f);
+  const reserved = (attemptId: string, rest: object) => JSON.stringify({ session_id: 'work', learningRetry: { attemptId, failures: 2, eligibleAt: 20, cardFailures: 1, cardRetryAt: 10, revision: 0, turns: [], ...rest } });
+  f.db.run("INSERT INTO members(id,label,created_at) VALUES('mem_harness','harness',0)");
+  f.db.run(`INSERT INTO learning_sessions(project_id,session_id,init_state,failures,eligible_at,card_failures,card_retry_at) VALUES('proj_1','work','ready',3,900,2,900)`);
+  f.db.run("INSERT INTO turn_cards(project_id,session_id,turn_key,created_at,due_at,state) VALUES('proj_1','work','turn',0,900,'pending')");
+  f.db.run("INSERT INTO spore_curation_work(project_id,cluster_key,members,due_at,failures,first_started_at,run_id) VALUES('proj_1','group','[]',?,2,5,'curate-spores')", [Date.now() * 2]);
+  const { changes, revision } = f.db.query("SELECT c.changes,l.revision FROM turn_cards c JOIN learning_sessions l USING(project_id,session_id)").get() as { changes: number; revision: number };
+  for (const task of ['turn-cards', 'extract-curate', 'curate-spores']) {
+    const attempt = `attempt-${task}`;
+    f.db.run("INSERT INTO member_credentials(id,member_id,machine_id,token_hash,issued_at,expires_at,purpose,lineage_root,lineage_started_at) VALUES(?1,'mem_harness','harness',?1,0,?2,'run',?1,0)", [attempt, Date.now() * 2]);
+    f.db.run(`INSERT INTO agent_runs(project_id,id,agent_id,task,status,started_at,dispatched_by,run_context,leased_runner_id,leased_runner_credential_id,lease_expires_at)
+      SELECT project_id,?1,agent_id,?1,status,1,?2,?3,leased_runner_id,leased_runner_credential_id,lease_expires_at FROM agent_runs WHERE id='runner-work'`,
+    [task, attempt, reserved(attempt, { revision, turns: [{ turnKey: 'turn', changes, dueAt: 7 }] })]);
+    f.db.run("INSERT INTO agent_run_attempts(project_id,run_id,attempt_id,leased_by,claimed_at) VALUES('proj_1',?,?,'rc_fixture',1)", [task, attempt]);
+  }
+  const all = (sql: string) => f.db.query(sql).values();
+  return () => ({
+    job: job(), pulled: all("SELECT DISTINCT status FROM agent_runs WHERE started_at=1").flat(),
+    learning: all('SELECT failures,eligible_at,card_failures,card_retry_at FROM learning_sessions').flat(), card: all('SELECT due_at FROM turn_cards').flat(),
+    curation: all('SELECT failures,first_started_at FROM spore_curation_work').flat(),
+    working: all('SELECT COUNT(*) FROM member_credentials WHERE revoked_at IS NULL').flat(), history: all('SELECT COUNT(*) FROM run_finished').flat(),
+  });
+}
 const RETURNED = { status: 'queued', runner: null }, WORKING = { status: 'running', runner: 'rn_fixture' };
 
 for (const automatic of [false, true]) it(`${automatic ? 'gives running jobs three minutes when it starts by itself, then stops them' : 'stops running jobs at once for a person'}, and leaves them queued when it then fails`, async () => {
@@ -195,6 +229,34 @@ for (const automatic of [false, true]) it(`${automatic ? 'gives running jobs thr
     expect({ waited: f.clock, job: job() }).toEqual({ waited: automatic ? 180_000 : 0, job: RETURNED });
     expect(f.lines).toContain('1 running job was stopped for this update. It starts again by itself after the update.');
     expect(f.lines.some(line => line.startsWith('Waiting for 1 running job'))).toBe(automatic);
+  } finally { f.close(); }
+});
+
+it('gives every job back once when the stop fails part way, whichever statement fails, and goes on', async () => {
+  for (let at = 1; at <= 8; at++) {
+    const f = rig();
+    try {
+      const jobs = holdPulledJobs(f);
+      f.faults.stopFails = { at };
+      await updateCloudflareDeployment(f.options);
+      expect({ at, schema: f.schema(), claim: f.claim(), ...jobs() }).toEqual({ at, schema: TARGET, claim: undefined, job: RETURNED, pulled: ['skipped'],
+        learning: [2, 20, 1, 10], card: [7], curation: [1, 5], working: [0], history: [3] });
+      expect(f.lines).toContain('4 running jobs were stopped for this update. They start again by themselves after the update.');
+    } finally { f.close(); }
+  }
+});
+
+it('releases its hold and leaves the jobs running when it cannot stop them, and stops them when it is run again', async () => {
+  const f = rig();
+  try {
+    const jobs = holdPulledJobs(f);
+    f.faults.stopFails = { at: 4, always: true };
+    await expect(updateCloudflareDeployment(f.options)).rejects.toThrow('It could not stop 4 running jobs, so the server takes writes again and the work goes on.');
+    expect({ claim: f.claim(), schema: f.schema(), ...jobs() }).toMatchObject({ claim: undefined, schema: START, job: WORKING, pulled: ['running'], curation: [2, 5], working: [3], history: [0] });
+    expect(f.lines.join()).not.toContain('stopped for this update');
+    f.faults.stopFails = undefined;
+    await updateCloudflareDeployment(f.options);
+    expect({ schema: f.schema(), ...jobs() }).toMatchObject({ schema: TARGET, job: RETURNED, pulled: ['skipped'], learning: [2, 20, 1, 10], curation: [1, 5] });
   } finally { f.close(); }
 });
 
