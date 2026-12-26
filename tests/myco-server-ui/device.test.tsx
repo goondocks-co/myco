@@ -169,6 +169,21 @@ describe('device approval page', () => {
     expect(decisions).toEqual([{ user_code: 'GHJK-6789' }]);
   });
 
+  it('tells a member an administrator approves a runner’s code, offering no decision the server refuses, and says whose a claimed machine is', async () => {
+    let preview: object = { ...PREVIEW, subject: 'runner', runnerName: 'homelab-mini', scope: 'runner' };
+    globalThis.fetch = (async input => String(input) === '/auth/me' ? Response.json(ME) : String(input) === '/api/device/preview' ? Response.json(preview)
+      : Response.json({ error: 'identity_claimed' }, { status: 409 })) as typeof fetch;
+    mount('/device?code=BCDF-2345');
+    expect(await screen.findByText('Only the owner or an administrator can register a runner. Ask one to approve this code.')).toBeTruthy();
+    expect(screen.getAllByRole('button').map(button => button.textContent)).toEqual(['Check machine']);
+    cleanup();
+    preview = PREVIEW;
+    mount('/device?code=BCDF-2345');
+    fireEvent.click(await screen.findByRole('button', { name: 'Approve this machine' }));
+    expect(await screen.findByText(/^This machine belongs to another member of this server/)).toBeTruthy();
+    expect(screen.queryByText(/^Approved/)).toBeNull();
+  });
+
   it('surfaces expiry and never approves when the preview fails', async () => {
     const calls: string[] = [];
     globalThis.fetch = (async input => {

@@ -136,6 +136,17 @@ describe('Needs you', () => {
     sqlite.run(`UPDATE agent_runs SET subject = NULL WHERE id = 'run_l2'`);
     run('proj_1', 'run_l3', 'extract-curate', 'completed', NOW - 30 * MINUTE);
     expect((await read()).items.flatMap((i) => (i.kind === 'outcome_failed' ? [i.projectId] : []))).toEqual(['proj_2']);
+    // A failure of work the Project no longer has turned on asks for nothing, whichever feature it is.
+    run('proj_1', 'run_l4', 'extract-curate', 'failed', NOW - 20 * MINUTE);
+    const turn = (project: string, capability: string, on: number) => sqlite.run(`INSERT OR REPLACE INTO project_capabilities (project_id, capability, enabled, updated_at, updated_by) VALUES (?, ?, ?, ?, 'mem_1')`, [project, capability, on, NOW]);
+    const failing = async () => (await read()).items.flatMap((i) => (i.kind === 'outcome_failed' ? [i.projectId] : []));
+    expect(await failing()).toEqual(['proj_1', 'proj_2']);
+    turn('proj_2', 'canopy', 0);
+    expect(await failing()).toEqual(['proj_1']);
+    turn('proj_1', 'vault_evolution', 0);
+    expect(await failing()).toEqual([]);
+    turn('proj_2', 'canopy', 1);
+    expect(await failing()).toEqual(['proj_2']);
     // A failure older than the lookback is no longer news.
     expect((await kinds(NOW + 8 * DAY)).filter((kind) => kind === 'outcome_failed')).toEqual([]);
   });

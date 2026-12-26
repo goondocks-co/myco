@@ -555,6 +555,9 @@ it('slows repeated repository failures for only their Project and clears the not
     f.setting('agent.scheduled_tasks_enabled', false);
     expect(await notices()).toMatchObject([{retryAt:null}]);
     f.setting('agent.scheduled_tasks_enabled', true);
+    f.capability('proj_1', 'canopy', false);
+    expect(await notices()).toEqual([]);
+    f.capability('proj_1', 'canopy', true);
     ended('knowledge-only', 'completed', NOW - 2000);
     f.sqlite.run("UPDATE agent_runs SET task='extract-curate' WHERE id='knowledge-only'");
     expect(await notices()).toMatchObject([{projectId:'proj_1',failure:{code:'access_refused'}}]);

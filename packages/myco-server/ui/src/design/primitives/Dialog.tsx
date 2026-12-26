@@ -1,4 +1,4 @@
-import { createContext, forwardRef, useContext, useRef, useState, type RefObject, type ComponentPropsWithoutRef, type ElementRef, type HTMLAttributes, type ReactNode } from 'react';
+import { createContext, forwardRef, useCallback, useContext, useLayoutEffect, useRef, useState, type RefObject, type ComponentPropsWithoutRef, type ElementRef, type HTMLAttributes, type ReactNode } from 'react';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { X } from 'lucide-react';
 import { cn } from '../../lib/cn';
@@ -7,8 +7,8 @@ import { claimEscape, useLayer } from '../lib/layers';
 import { Button } from './Button';
 
 const ReturnFocus = createContext<RefObject<HTMLElement | null> | null>(null);
-/** How the dialog around a content closes itself, for Escape. */
-const CloseDialog = createContext<(() => void) | null>(null);
+/** The dialog around a content: how it closes, whether a request holds it open, and how a part of it holds it. */
+const DialogHold = createContext<{ close: () => void; busy: boolean; hold: () => () => void } | null>(null);
 
 function openerTarget(): HTMLElement | null {
   const active = document.activeElement;
@@ -18,7 +18,10 @@ function openerTarget(): HTMLElement | null {
   return trigger ?? active;
 }
 
-/** The opener is captured before dialog children mount or receive autofocus. */
+/**
+ * The opener is captured before dialog children mount or receive autofocus. While a footer in it is `busy`, no way out
+ * closes it: Escape, the backdrop, the close control and Cancel all wait for the answer.
+ */
 export function Dialog({ open, defaultOpen, onOpenChange, ...props }: ComponentPropsWithoutRef<typeof DialogPrimitive.Root>) {
   const [localOpen, setLocalOpen] = useState(defaultOpen ?? false);
   const shown = open ?? localOpen;
@@ -26,13 +29,20 @@ export function Dialog({ open, defaultOpen, onOpenChange, ...props }: ComponentP
   const opener = useRef<HTMLElement | null>(null);
   if (shown && !previous.current) opener.current = openerTarget();
   previous.current = shown;
+  const [holds, setHolds] = useState(0);
+  const busy = holds > 0;
+  const hold = useCallback(() => {
+    setHolds((held) => held + 1);
+    return () => setHolds((held) => held - 1);
+  }, []);
   const change = (next: boolean) => {
+    if (!next && busy) return;
     setLocalOpen(next);
     onOpenChange?.(next);
   };
-  return <ReturnFocus.Provider value={opener}><CloseDialog.Provider value={() => change(false)}>
+  return <ReturnFocus.Provider value={opener}><DialogHold.Provider value={{ close: () => change(false), busy, hold }}>
     <DialogPrimitive.Root {...props} open={shown} onOpenChange={change} />
-  </CloseDialog.Provider></ReturnFocus.Provider>;
+  </DialogHold.Provider></ReturnFocus.Provider>;
 }
 export const DialogTrigger = DialogPrimitive.Trigger;
 export const DialogClose = DialogPrimitive.Close;
@@ -50,7 +60,8 @@ export interface DialogContentProps extends Omit<ComponentPropsWithoutRef<typeof
 export const DialogContent = forwardRef<ElementRef<typeof DialogPrimitive.Content>, DialogContentProps>(
   ({ className, title, description, hideClose = false, children, onOpenAutoFocus, onCloseAutoFocus, onEscapeKeyDown, ...props }, ref) => {
     const opener = useContext(ReturnFocus);
-    const layer = useLayer<HTMLDivElement>(useContext(CloseDialog));
+    const dialog = useContext(DialogHold);
+    const layer = useLayer<HTMLDivElement>(dialog?.close ?? null);
     return (
     <DialogPrimitive.Portal>
       <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-scrim" />
@@ -88,14 +99,15 @@ export const DialogContent = forwardRef<ElementRef<typeof DialogPrimitive.Conten
         }}
       >
         <div className="flex flex-col gap-s1 pr-s8">
-          <DialogPrimitive.Title className="t-h2 text-ink">{title}</DialogPrimitive.Title>
-          {description != null && <DialogPrimitive.Description className="t-small text-muted">{description}</DialogPrimitive.Description>}
+          <DialogPrimitive.Title className="t-h2 text-ink break-words">{title}</DialogPrimitive.Title>
+          {description != null && <DialogPrimitive.Description className="t-small text-muted break-words">{description}</DialogPrimitive.Description>}
         </div>
         {children}
         {!hideClose && (
           <DialogPrimitive.Close
             aria-label="Close"
-            className={cn('absolute right-s4 top-s4 inline-flex size-control-sm items-center justify-center rounded-control text-muted hover:bg-surface-2 hover:text-ink', focusRing)}
+            disabled={dialog?.busy}
+            className={cn('absolute right-s4 top-s4 inline-flex size-control-sm items-center justify-center rounded-control text-muted hover:bg-surface-2 hover:text-ink disabled:pointer-events-none disabled:opacity-50', focusRing)}
           >
             <X aria-hidden className="size-s4" />
           </DialogPrimitive.Close>
@@ -107,9 +119,22 @@ export const DialogContent = forwardRef<ElementRef<typeof DialogPrimitive.Conten
 );
 DialogContent.displayName = 'DialogContent';
 
+export interface DialogFooterProps extends HTMLAttributes<HTMLDivElement> {
+  /** Holds the dialog open while the request it made is in flight, so an answer shown only once always has a place to show. */
+  busy?: boolean;
+}
+
 /** The dialog's actions, right-aligned; the confirming action goes last. */
-export function DialogFooter({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
+export function DialogFooter({ className, busy = false, ...props }: DialogFooterProps) {
+  const hold = useContext(DialogHold)?.hold;
+  useLayoutEffect(() => (busy ? hold?.() : undefined), [busy, hold]);
   return <div className={cn('flex flex-col-reverse gap-s2 pt-s2 sm:flex-row sm:justify-end', className)} {...props} />;
+}
+
+/** The way out of a dialog without acting, first in its footer. It closes the dialog as Escape does, and waits while the dialog is busy. */
+export function DialogCancel({ children = 'Cancel' }: { children?: ReactNode }) {
+  const dialog = useContext(DialogHold);
+  return <Button variant="ghost" disabled={dialog?.busy} onClick={dialog?.close}>{children}</Button>;
 }
 
 export interface ConfirmDialogProps {
@@ -137,12 +162,12 @@ export function ConfirmDialog({
   open, onOpenChange, title, description, confirmLabel, cancelLabel = 'Cancel', tone = 'danger', onConfirm, pending = false, confirmDisabled = false, error = null, children,
 }: ConfirmDialogProps) {
   return (
-    <Dialog open={open} onOpenChange={(next) => { if (!pending) onOpenChange(next); }}>
+    <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent title={title} description={description} hideClose>
         {children}
         {error != null && error !== '' && <p role="alert" className="t-small text-bad">{error}</p>}
-        <DialogFooter>
-          <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={pending}>{cancelLabel}</Button>
+        <DialogFooter busy={pending}>
+          <DialogCancel>{cancelLabel}</DialogCancel>
           <Button variant={tone} onClick={onConfirm} pending={pending} disabled={confirmDisabled}>{confirmLabel}</Button>
         </DialogFooter>
       </DialogContent>

@@ -128,7 +128,7 @@ function Folders({ claim, viewerId }: { claim: Machine; viewerId: string | null 
   const label = !own ? 'Its folders' : settings.isPending ? 'Reading its folders…' : settings.isError ? 'Its folders couldn’t be read'
     : listed === null ? 'Its folders aren’t reported' : listed.length === 0 ? 'No folder captured by itself' : `Repositories under ${listed.join(', ')}`;
   const note = !own ? 'The folders it captures, and the repositories that wait outside them, are for its member to see and change.'
-    : listed === null ? 'Which folders it captures by itself is unknown until the server answers.'
+    : listed === null ? (settings.isSuccess ? 'This machine hasn’t reported its folders yet. Change folders shows what its next session uses.' : 'Which folders it captures by itself is unknown until the server answers.')
     : listed.length === 0 ? 'Every repository on it waits here until it’s connected.'
     : `A repository in ${listed.length === 1 ? 'that folder' : 'those folders'} gets a project by itself.`;
   const waitingWords = !own ? '' : waiting.query.isError ? ' What waits on it couldn’t all be read.'

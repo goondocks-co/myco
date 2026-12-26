@@ -121,10 +121,11 @@ const named = (runner: RunnerFacts & { name?: string }, several: boolean, now: n
 /**
  * The verdict a machine's page leads with, from its sign-ins (`claim`), every runner registration bound to it. Working while one of them holds a run, Capturing while its agents sent something in the last day,
  * Online while one waits for work, Quiet since its last activity when paused or not ready or only signed in, Offline
- * when none was seen lately or its sign-in lapsed, and Removed when nothing on it may send or take work.
+ * when none was seen lately or its sign-in lapsed, and Removed when nothing on it may send or take work. That last is said
+ * only when both were read: while its sign-ins or its runners are not `read`, one of them may still be at work.
  */
 export function machineVerdict(claim: ClaimFacts | null, runners: readonly (RunnerFacts & { name?: string })[], now: number = Date.now(),
-  nameOf: (id: string | null) => string | null = () => null): Verdict {
+  nameOf: (id: string | null) => string | null = () => null, read = true): Verdict {
   const live = runners.filter(isLive);
   const several = live.length > 1;
   const signedIn = claim !== null && claim.standing === 'allowed';
@@ -147,6 +148,7 @@ export function machineVerdict(claim: ClaimFacts | null, runners: readonly (Runn
   if (signedIn) {
     return { label: since, tone: 'faint', line: claim.lastCaptureAt === null ? 'Nothing captured from it lately.' : `Last captured ${agoWords(claim.lastCaptureAt, now)}.` };
   }
+  if (!read || (claim === null && runners.length === 0)) return { label: 'Unknown', tone: 'faint', line: 'What it is doing couldn’t all be read.' };
   if (claim?.standing === 'expired') return { label: 'Offline', tone: 'faint', line: 'Its sign-in expired, so it sends nothing now.' };
   if (claim?.standing === 'replayed') return { label: 'Removed', tone: 'faint', line: 'Stopped: its sign-in was used from two places.' };
   if (claim?.standing === 'stopped') {

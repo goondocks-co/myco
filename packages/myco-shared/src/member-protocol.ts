@@ -397,7 +397,7 @@ export const MEMBER_KEEPS_MACHINES = 'Their machines stay theirs: none of them c
 
 /** The same act as an administrator reads it, for a machine they stopped or whose credential ended. */
 export const REJOIN_FOR_ADMIN = `To write again, the machine needs an invitation for its member `
-  + `(${INVITE_CONTROLS.button} → ${INVITE_CONTROLS.field}: its member), redeemed with \`myco login <link>\`; `
+  + `(${INVITE_CONTROLS.button} → ${INVITE_CONTROLS.field}: its member), redeemed with myco login <link>; `
   + 'an invitation for a new member is refused on that machine.';
 
 /**

@@ -15,6 +15,7 @@ import { peopleOf, useMemberNames } from '../members';
 import { InviteDialog, type InviteTarget } from '../people/InviteDialog';
 import { Invitations, PeopleList, PeopleNames, personName } from '../people/PeoplePage';
 import { isPlaced, usePlacement } from '../people/placement';
+import { mayAddMachineFor } from '../people/may-add-machine';
 
 /** Where People and machines' sign-in list sits, where an older link to Sign-in and access lands. */
 export const SIGN_IN_ANCHOR = 'sign-in';
@@ -77,7 +78,7 @@ function behindWords(reported: readonly string[], serving: string | undefined): 
 /** One machine: what it captures, whether it also runs Myco's work, its verdict, and Manage, which opens its page. */
 function MachineRow({ machine, runners, runnersKnown, owner, serving }: { machine: Machine; runners: readonly RunnerRow[]; runnersKnown: boolean; owner: string | null; serving: string | undefined }) {
   const nameOf = useMemberNames();
-  const verdict = machineVerdict(machine, runners, Date.now(), nameOf);
+  const verdict = machineVerdict(machine, runners, Date.now(), nameOf, runnersKnown);
   const live = runners.filter((runner) => runner.state !== 'removed');
   const line = [
     owner,
@@ -95,9 +96,10 @@ function MachineRow({ machine, runners, runnersKnown, owner, serving }: { machin
 
 /**
  * "Machines": every machine an admin may see, or a member's own, page by page, each leading to its page; the former
- * ones folded below; to an admin, the runners that are machines of their own once every machine is read; and adding one.
+ * ones folded below; to an admin, the runners that are machines of their own once every machine is read; and adding one,
+ * where `onAdd` says there is someone to add it for and `addsOwn` whether that can be the viewer.
  */
-function Machines({ onAdd }: { onAdd: () => void }) {
+function Machines({ onAdd, addsOwn }: { onAdd: (() => void) | null; addsOwn: boolean }) {
   const me = useMe();
   const viewerId = me.data?.member?.id ?? null;
   const isAdmin = permissionOf(me.data, 'people').allowed;
@@ -152,7 +154,7 @@ function Machines({ onAdd }: { onAdd: () => void }) {
           </div>
         )}
         {isAdmin
-          ? <AddRow words="A machine you add signs in from a one-time link and starts capturing what its agents do."><Button onClick={onAdd}>{INVITE_CONTROLS.button}</Button></AddRow>
+          ? <AddRow words={`A machine you add signs in from a one-time link and starts capturing what its agents do.${addsOwn ? '' : ` For a machine of your own, run myco login ${window.location.origin} on it and approve its code.`}`}>{onAdd !== null && <Button onClick={onAdd}>{INVITE_CONTROLS.button}</Button>}</AddRow>
           : <AddRow words={`To add a machine, an admin creates a one-time link here with ${INVITE_CONTROLS.button}; you run myco login with it on the new machine.`} />}
       </RowCard>
     </AdminSection>
@@ -167,12 +169,13 @@ export function PeopleAndMachines() {
   const me = useMe();
   const viewerId = me.data?.member?.id ?? null;
   const isAdmin = permissionOf(me.data, 'people').allowed;
+  const isOwner = permissionOf(me.data, 'roles').allowed;
   const members = useManagedMembers();
   const invitations = useInvitations({ enabled: isAdmin });
   const nameOf = useMemberNames();
   const [invite, setInvite] = useState<InviteTarget | null>(null);
   const all = peopleOf(members.data?.members ?? []);
-  const choices = all.filter((member) => member.revokedAt === null)
+  const choices = all.filter((member) => member.revokedAt === null && mayAddMachineFor(member, isOwner))
     .map((member) => ({ id: member.id, name: personName(member, viewerId) }))
     .sort((a, b) => Number(b.id === viewerId) - Number(a.id === viewerId));
   return (
@@ -183,7 +186,7 @@ export function PeopleAndMachines() {
           <Invitations invitations={invitations} viewerId={viewerId} nameOf={nameOf} people={all} />
         </AdminSection>
       )}
-      <Machines onAdd={() => setInvite({ kind: 'machine', memberId: viewerId ?? undefined })} />
+      <Machines onAdd={choices.length === 0 ? null : () => setInvite({ kind: 'machine' })} addsOwn={isOwner} />
       {isAdmin && (
         <p className="t-small text-muted" data-owner-actions="">
           Handing on ownership, and taking ownership of raw data with no known uploader, are under <Link to={OWNER_ACTIONS}>Advanced › Owner actions</Link>.

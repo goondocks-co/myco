@@ -1160,6 +1160,7 @@ describe('Connections', () => {
 
   it('shows what a telemetry key reported and how a launcher uses it, shows a new key’s header once, and removes one only once confirmed', async () => {
     let revoked = false;
+    const rotated = Promise.withResolvers<Response>();
     const key = { id: 'tk_build', ttlDays: 90, rotatedTo: null, expiresAt: Date.now() + 86400000, label: 'Build launcher', lastUsedAt: NOW, revokedAt: null, usedSpans: 100, spanQuota: 100, dailySpans: 3, clockSkewMs: 120_000, quotaReached: true, cleanupDone: false, undelivered: null as string | null, accepted: 113, rejected: 0 };
     const { sent } = server(base({
       '/api/telemetry/keys': (init) => (init?.method === 'POST'
@@ -1170,7 +1171,7 @@ describe('Connections', () => {
           { ...key, label: 'Old sender', id: 'tk_expired', expiresAt: 1 },
           { ...key, label: 'Left sender', id: 'tk_left', undelivered: 'creator_left' }, { ...key, label: 'Idle sender', id: 'tk_idle', undelivered: 'no_project' },
         ] })),
-      '/api/telemetry/keys/tk_build/rotate': () => Response.json({ expiresAt: key.expiresAt, headers: 'Authorization=Bearer%20replacement-key', endpoint: 'https://myco.example' }),
+      '/api/telemetry/keys/tk_build/rotate': () => rotated.promise,
       '/api/telemetry/keys/tk_build/revoke': () => { revoked = true; return Response.json({ revoked: true }); },
     }));
     mount('/settings/connections');
@@ -1199,6 +1200,9 @@ describe('Connections', () => {
     fireEvent.click(within(connection('Build launcher')).getByRole('button', { name: 'Rotate' }));
     expect((await screen.findByRole('dialog')).textContent).toContain('Existing reports keep their normal retention');
     fireEvent.click(await screen.findByRole('button', { name: 'Rotate key' }));
+    await waitFor(() => expect(sent).toHaveLength(2));
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    rotated.resolve(Response.json({ expiresAt: key.expiresAt, headers: 'Authorization=Bearer%20replacement-key', endpoint: 'https://myco.example' }));
     await waitFor(() => expect(screen.getByRole('dialog').textContent).toContain('Bearer%20replacement-key'));
     fireEvent.click(screen.getByRole('button', { name: 'Done' }));
     await waitFor(() => expect(document.body.textContent).not.toContain('replacement-key'));

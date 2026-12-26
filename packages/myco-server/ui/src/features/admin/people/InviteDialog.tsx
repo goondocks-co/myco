@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { INVITE_CONTROLS } from '@goondocks/myco-shared/member-protocol';
-import { Button, CommandBlock, Dialog, DialogContent, DialogFooter, Select } from '../../../design';
+import { Button, CommandBlock, Dialog, DialogCancel, DialogContent, DialogFooter, Select } from '../../../design';
 import { refusalText, useAccessActions } from '../../../hooks/use-access';
 import { dateTimeWords } from '@goondocks/myco-shared/time-words';
 import { DEFAULT_VALIDITY, joinLink, loginCommand, VALIDITY_OPTIONS } from './words';
@@ -106,8 +106,8 @@ function InviteBody({ target, people, onClose }: { target: InviteTarget; people:
           <Select label="How long the link works" value={validity} onValueChange={setValidity} options={VALIDITY_OPTIONS} />
         </div>
         {error !== null && <p role="alert" className="t-small text-bad">{error}</p>}
-        <DialogFooter>
-          <Button variant="ghost" onClick={onClose}>Cancel</Button>
+        <DialogFooter busy={mint.isPending}>
+          <DialogCancel />
           <Button type="submit" variant="primary" pending={mint.isPending} disabled={forMember && memberId === ''}>{words.create}</Button>
         </DialogFooter>
       </form>

@@ -26,7 +26,7 @@ export interface PageHeaderProps {
 export function PageHeader({ title, lede, actions, scope, tabs }: PageHeaderProps) {
   const about = (
     <>
-      {lede != null && <p className="max-w-measure t-body text-muted">{lede}</p>}
+      {lede != null && <p className="max-w-measure t-body text-muted break-words">{lede}</p>}
       {scope === 'server' && <ServerScope />}
     </>
   );
@@ -35,7 +35,7 @@ export function PageHeader({ title, lede, actions, scope, tabs }: PageHeaderProp
     <header className="flex flex-col gap-s4 sm:flex-row sm:items-end sm:justify-between">
       <div className="flex min-w-0 flex-col gap-s2">
         <div className="flex flex-wrap items-center gap-x-s3 gap-y-s2">
-          <h1 className="t-display text-ink">{title}</h1>
+          <h1 className="min-w-0 t-display text-ink break-words">{title}</h1>
           {scope === 'project' && <PageScope />}
         </div>
         {about}
@@ -210,7 +210,7 @@ export function AdminOnly({ title, children }: { title: string; children: ReactN
   if (useIsAdmin()) return <>{children}</>;
   return (
     <div className="flex w-full flex-col gap-s6" data-admin-page="admin-only">
-      <h1 className="t-display text-ink">{title}</h1>
+      <h1 className="min-w-0 t-display text-ink break-words">{title}</h1>
       <Card className="flex flex-col gap-s2" data-testid="admin-only">
         <p className="t-body text-ink-2">{ADMIN_ONLY_WORDS}</p>
       </Card>

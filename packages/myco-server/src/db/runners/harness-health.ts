@@ -1,6 +1,7 @@
 import { assertion, commitNamed, read, readSet, refusalCode, refused, write, type Bound } from '../index.js';
 import type { RelationalStore } from '../../core/adapters.js';
 import type { MachineScope } from '../../read/scope.js';
+import { machineNameSql } from '../identity/machine-claim.js';
 import { machineInContactSql } from './machine-contact.js';
 
 interface HarnessCaptureRow { machine_id: string; agent: string; at: number }
@@ -138,8 +139,8 @@ const trustConfirmationCaptureRead = read<[since: number], HarnessCaptureRow>({ 
     WHERE r.state='trust_required' AND h.last_trust_start_at>?1` });
 
 interface ClaimedMachineName { machine_id: string; label: string | null; member_id: string }
-const claimedMachineNamesRead = read<[], ClaimedMachineName>({ name: 'runners.claimedMachineNames', sql: `SELECT machine_id, label, member_id FROM machine_claims` });
-const ownMachineNamesRead = read<[member: string], ClaimedMachineName>({ name: 'runners.ownClaimedMachineNames', sql: `SELECT machine_id, label, member_id FROM machine_claims WHERE member_id=?1` });
+const claimedMachineNamesRead = read<[], ClaimedMachineName>({ name: 'runners.claimedMachineNames', sql: `SELECT mc.machine_id, ${machineNameSql('mc')} AS label, mc.member_id FROM machine_claims mc` });
+const ownMachineNamesRead = read<[member: string], ClaimedMachineName>({ name: 'runners.ownClaimedMachineNames', sql: `SELECT mc.machine_id, ${machineNameSql('mc')} AS label, mc.member_id FROM machine_claims mc WHERE mc.member_id=?1` });
 
 /** Harnesses reported by machines in contact at `now`, each pair's latest live capture, machine capture since `since`, and names, in one snapshot. */
 export async function harnessAttentionRows(db: RelationalStore, since: number, now: number) {

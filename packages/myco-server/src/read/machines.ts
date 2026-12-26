@@ -87,7 +87,7 @@ async function summarize(db: RelationalStore, nowMs: number, visible: readonly C
         : cred.newest_revoked_by === 'lineage-replay' ? 'replayed' : 'stopped';
     const captured = capture.get(machineId) ?? [];
     return {
-      machineId, name: row.label ?? cred?.live_label ?? null,
+      machineId, name: row.name,
       live: liveCredentialCount > 0,
       member: { id: row.member_id, label: row.member_label, revoked: row.member_revoked_at != null },
       release: row.release,

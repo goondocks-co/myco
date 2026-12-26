@@ -1,13 +1,21 @@
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Button, ConfirmDialog, errorWords, Input, MoreMenu } from '../../../design';
-import { postJson, type RunnerRow } from '../../../lib/api';
+import { ApiError, postJson, type RunnerRow } from '../../../lib/api';
+import { deviceRefusalWords } from '../../../lib/device-refusal';
 import { SettingRow } from '../AdminFrame';
 import { refreshFleet } from '../runners/refresh-fleet';
 
 const RUNNER_NAME = /^[A-Za-z0-9._-]{1,64}$/;
 
 interface DevicePreview { subject: 'member' | 'runner'; runnerName?: string; replacingRunnerId?: string | null; machineName: string; os: string; ip: string; approverIp: string }
+
+/** Why a rename or a replacement was refused. */
+function changeRefusal(error: unknown, control: 'rename' | 'recredential' | null): string {
+  if (control === 'recredential') return `Nothing changed. ${deviceRefusalWords(error)}`;
+  if (error instanceof ApiError && error.code === 'runner_name_taken') return 'Nothing changed: another runner has this name. Choose another name, or remove that runner first.';
+  return `Nothing changed: ${errorWords(error).title.toLowerCase()}.`;
+}
 
 /** One runner registration's ⋯ menu, for an admin: renaming it and approving a replacement registration on its id. */
 export function RunnerMenu({ runner }: { runner: RunnerRow }) {
@@ -46,16 +54,16 @@ function RunnerControl({ runner, control, onClose }: { runner: RunnerRow; contro
       confirmLabel={control === 'rename' ? 'Save name' : 'Approve replacement'}
       tone={control === 'rename' ? 'primary' : 'danger'}
       pending={change.isPending}
-      error={change.error ? `Nothing changed: ${errorWords(change.error).title.toLowerCase()}.` : null}
+      error={change.error ? changeRefusal(change.error, control) : null}
       confirmDisabled={control === 'rename' ? !RUNNER_NAME.test(name) : !ready}
       onConfirm={() => change.mutate()}
     >
       <label className="flex flex-col gap-s2 t-small text-ink-2">{control === 'rename' ? 'Runner name' : 'Device code'}
-        <Input autoFocus value={control === 'rename' ? name : code} onChange={(event) => { if (control === 'rename') setName(event.target.value); else setCode(event.target.value.toUpperCase()); setPreview(null); inspect.reset(); }} />
+        <Input autoFocus disabled={change.isPending} value={control === 'rename' ? name : code} onChange={(event) => { if (control === 'rename') setName(event.target.value); else setCode(event.target.value.toUpperCase()); setPreview(null); inspect.reset(); change.reset(); }} />
       </label>
       {control === 'recredential' && <div className="mt-s3 flex flex-col gap-s2 t-small text-ink-2">
         <Button size="sm" variant="secondary" disabled={!code.trim() || inspect.isPending} onClick={() => inspect.mutate(code)}>{inspect.isPending ? 'Checking…' : 'Check machine'}</Button>
-        {inspect.isError && <p role="alert" className="text-bad">{`That code couldn’t be checked: ${errorWords(inspect.error).title.toLowerCase()}.`}</p>}
+        {inspect.isError && <p role="alert" className="text-bad">{deviceRefusalWords(inspect.error)}</p>}
         {preview?.code === code && <>
           <p>Request: {preview.subject === 'runner' ? `Runner named ${preview.runnerName ?? 'unnamed'}` : 'Member sign-in'}</p>
           <p>Machine: {preview.machineName}</p><p>Operating system: {preview.os}</p><p>Request source: {preview.ip}</p><p>Your IP address: {preview.approverIp}</p>

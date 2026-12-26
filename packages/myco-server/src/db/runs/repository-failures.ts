@@ -3,6 +3,7 @@ import { REQUIRED_REPOSITORY_TASKS, type RepositoryFailure } from '@goondocks/my
 import { parseRepositoryFailure, parseRunError } from '@goondocks/myco-shared/run-text';
 import type { RelationalStore } from '../../core/adapters.js';
 import { read, readSet } from '../index.js';
+import { rowTaskAcceptedSql } from './task-acceptance.js';
 import { SCHEDULE_ACTOR_SQL, SCHEDULE_ENTRY_SQL } from '../schedule-entry.js';
 
 const STREAK_LIMIT = 8;
@@ -27,7 +28,7 @@ const evidenceSql = (from: string, scoped: string): string => `SELECT p.project_
     (SELECT json_group_array(json_object('id',id,'status',status,'error',error,'code',code,'summary',summary,'task',t.value,'at',at)) FROM (
       SELECT id,status,error,CASE WHEN json_valid(run_context) THEN json_extract(run_context,'$.repositoryFailureCode') END AS code,
         CASE WHEN json_valid(run_context) THEN json_extract(run_context,'$.repositoryFailureSummary') END AS summary,COALESCE(queued_at,started_at) AS at FROM agent_runs INDEXED BY idx_agent_runs_schedule_entry
-      WHERE project_id=p.project_id AND task=t.value AND ${SCHEDULE_ENTRY_SQL} AND ${SCHEDULE_ACTOR_SQL}='clock'
+      WHERE project_id=p.project_id AND task=t.value AND ${SCHEDULE_ENTRY_SQL} AND ${SCHEDULE_ACTOR_SQL}='clock' AND ${rowTaskAcceptedSql('p.project_id', 't.value')}
       ORDER BY COALESCE(queued_at,started_at) DESC LIMIT ${STREAK_LIMIT}
     )) AS attempts,
     (SELECT started_at FROM agent_runs INDEXED BY idx_agent_runs_task WHERE project_id=p.project_id AND task=t.value
@@ -37,7 +38,7 @@ const evidence = read<[tasks: string], Evidence>({ name: 'runs.repositoryFailure
 const namedEvidence = read<[tasks: string, projects: string], Evidence>({ name: 'runs.repositoryFailureStreaksNamed',
   sql: evidenceSql('json_each(?2) named CROSS JOIN projects p', ' AND p.project_id=named.value') });
 
-/** Bounded scheduled evidence yields one Project hold; any later successful source run clears it. */
+/** Bounded scheduled evidence of the tasks a Project accepts now yields one Project hold; any later successful source run clears it. */
 export async function repositoryFailureStreaks(db: RelationalStore, projectId?: string): Promise<RepositoryFailureStreak[]> {
   const request = repositoryFailureRead(projectId);
   const [rows] = await readSet(db, request.statement);

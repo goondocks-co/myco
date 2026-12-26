@@ -6,13 +6,12 @@
  */
 import type { RelationalStore } from '../../core/adapters.js';
 import type { HeldBy } from '@goondocks/myco-shared/run-holds';
-import { RETAINED_TASKS } from '../../core/task-catalogue.js';
-import { taskAcceptedSql } from './task-acceptance.js';
+import { rowTaskAcceptedSql } from './task-acceptance.js';
 import { read, readSet } from '../index.js';
 
 /** The hold that means a run waits for a machine to take it, and nothing else. */
 const WAITING_FOR_A_TAKER: HeldBy = 'worker';
-const ACCEPTED = `CASE t.task ${RETAINED_TASKS.map((task) => `WHEN '${task}' THEN ${taskAcceptedSql('t.project_id', task)}`).join(' ')} ELSE 0 END`;
+const ACCEPTED = rowTaskAcceptedSql('t.project_id', 't.task');
 
 export interface UnclaimedDue { project_id: string; task: string; runs: number; since: number; run_id: string }
 const unclaimed = read<[projects: string, queuedBefore: number, hold: string], UnclaimedDue>({ name: 'runs.unclaimedDue', sql: `SELECT project_id,task,runs,since,run_id FROM (

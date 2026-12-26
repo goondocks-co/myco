@@ -102,15 +102,17 @@ const machinesGroup = () => screen.findByRole('group', { name: 'Machines' });
 
 describe('People and machines', () => {
   it('shows an administrator who is not the owner the recorded Owner without the owner’s controls, and a member the names alone', async () => {
-    const owned = { members: MEMBERS.members.map((row) => ({ ...row, role: 'admin', effectiveRole: row.id === ADA ? 'owner' : 'admin' })) };
+    const owned = { members: MEMBERS.members.map((row) => ({ ...row, role: 'admin', linked: false, effectiveRole: row.id === ADA ? 'owner' : 'admin' })) };
     deployment(me(LIN, 'Lin', 'admin'), [], { '/api/members': () => Response.json(owned) });
     mount(PEOPLE);
     const people = await screen.findByRole('list', { name: 'Members' });
     const ada = within(people).getAllByRole('listitem').find((item) => item.textContent?.includes('Ada'))!;
     expect(ada.textContent).toContain('Owner');
-    expect(within(ada).getAllByRole('button').map((button) => button.textContent)).toEqual(['Manage']);
-    fireEvent.keyDown(within(ada).getByRole('button', { name: 'Manage' }), { key: 'Enter' });
-    expect((await screen.findAllByRole('menuitem')).map((item) => item.textContent)).toEqual(['Projects', 'Add a machine for them']);
+    expect(within(ada).getAllByRole('button').map((button) => button.textContent)).toEqual(['Projects']);
+    // Nobody here is a member, the only person another admin may add a machine for: their own is approved by its code.
+    const machines = await machinesGroup();
+    expect(within(machines).queryByRole('button', { name: INVITE_CONTROLS.button })).toBeNull();
+    expect(machines.textContent).toContain(`run myco login ${window.location.origin} on it and approve its code`);
     cleanup();
 
     const asked = deployment(me(LIN, 'Lin', 'member'), [], { '/api/members': () => Response.json({ members: [{ id: ADA, label: 'Ada' }, { id: LIN, label: 'Lin' }], cursor: null }) });
@@ -156,6 +158,7 @@ describe('People and machines', () => {
       '/api/machines/ada_5a2d54af/activity': () => Response.json({ rows: [
         { eventId: 'ev_1', projectId: PROJECT, sessionId: SESSION, kind: 'prompt', createdAt: NOW_MS - 5 * 60_000, receivedAt: NOW_MS },
         { eventId: 'ev_2', projectId: 'proj_ffffffffffffffffffffffffffffffff', sessionId: SESSION, kind: 'mystery', createdAt: NOW_MS - 2 * 3_600_000, receivedAt: NOW_MS },
+        { eventId: 'ev_3', projectId: PROJECT, sessionId: SESSION, kind: 'session.start', createdAt: NOW_MS - 3 * 3_600_000, receivedAt: NOW_MS },
       ], cursor: null }),
       '/api/status': () => Response.json({ schema: { expected: 1, found: 1, matches: true }, target: 'bun', capabilities: [], projects: [], harnesses: [
         { id: 'claude-code', state: 'ready' }, { id: 'codex', state: 'trust_required', action: 'Approve its hooks.' }, { id: 'opencode', state: 'binary_missing', action: 'Install it again.' },
@@ -168,7 +171,7 @@ describe('People and machines', () => {
     const dialog = await screen.findByRole('dialog', { name: 'What Ada’s MacBook wrote' });
     const rows = await within(dialog).findByRole('list', { name: 'What it wrote' });
     expect(within(rows).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
-      'PromptMyco · 5 min agoOpen session', 'Something elseA project · 2 h agoOpen session',
+      'PromptMyco · 5 min agoOpen session', 'Something elseA project · 2 h agoOpen session', 'Session startedMyco · 3 h agoOpen session',
     ]);
     expect(within(rows).getAllByRole('link', { name: 'Open session' })[0]!.getAttribute('href')).toBe(`/p/${PROJECT}/sessions/${SESSION}`);
     expect(dialog.textContent).toContain('2.0 MB in all');
@@ -275,8 +278,8 @@ describe('your machines', () => {
     expect(rawIdsIn(document.body)).toEqual([]);
   });
 
-  it('lists every machine to an admin with whose it is, and adds another for themselves, picked first', async () => {
-    deployment(me(ADA, 'Ada', 'admin'), MINE);
+  it('lists every machine to an admin with whose it is, and adds another for the owner themselves, picked first, or from another admin for members alone', async () => {
+    deployment({ ...me(ADA, 'Ada', 'admin'), owner: true }, MINE);
     mount(PEOPLE);
     const machines = await machinesGroup();
     await waitFor(() => expect(machines.textContent).toContain('Ada’s MacBook'));
@@ -284,6 +287,12 @@ describe('your machines', () => {
     fireEvent.click(screen.getByRole('button', { name: INVITE_CONTROLS.button }));
     const dialog = await screen.findByRole('dialog', { name: INVITE_CONTROLS.button });
     expect(within(dialog).getByRole('combobox', { name: new RegExp(`^${INVITE_CONTROLS.field}(?::|$)`) }).textContent).toContain('Ada');
+    cleanup();
+    deployment(me(ADA, 'Ada', 'admin'), MINE);
+    mount(PEOPLE);
+    fireEvent.click(await screen.findByRole('button', { name: INVITE_CONTROLS.button }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('combobox', { name: new RegExp(`^${INVITE_CONTROLS.field}(?::|$)`) }));
+    expect((await screen.findAllByRole('option')).map((option) => option.textContent)).toEqual(['A teammate']);
   });
 
   it('says a machine that reported an older release than the server’s is behind it, in the list and on its page, and never one that reported none', async () => {

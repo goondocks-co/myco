@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { MemoryRouter, useLocation } from 'react-router-dom';
 
 import {
-  ConfirmDialog, dayLabel, errorWords, FilterBar, HealthDot, IconButton, Input, SearchableSelect, searchableSelectRank, Select, SEARCHABLE_AFTER,
+  ConfirmDialog, dayLabel, Dialog, DialogCancel, DialogContent, DialogFooter, errorWords, FilterBar, HealthDot, IconButton, Input, SearchableSelect, searchableSelectRank, Select, SEARCHABLE_AFTER,
   ShowMore, Switch, TabLinks, useFilterParams,
 } from '../../packages/myco-server/ui/src/design';
 import { ApiError } from '../../packages/myco-server/ui/src/lib/api';
@@ -139,6 +139,27 @@ describe('ConfirmDialog', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Delete session' }));
     expect(confirmed).toEqual([1]);
     expect(screen.getByRole('alert').textContent).toBe('The server had a problem');
+  });
+
+  it('stays open by every way out while a part of a dialog is busy, and closes by each once the request has failed', async () => {
+    const page = (busy: boolean, closed: () => void) => <Dialog open onOpenChange={closed}><DialogContent title="Make a key"><DialogFooter busy={busy}><DialogCancel /></DialogFooter></DialogContent></Dialog>;
+    const waysOut = [
+      () => fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' }),
+      () => fireEvent.click(screen.getByRole('button', { name: 'Close' })),
+      () => fireEvent.click(screen.getByRole('button', { name: 'Cancel' })),
+      () => { const backdrop = document.querySelector('.bg-scrim')!; fireEvent.pointerDown(backdrop); fireEvent.click(backdrop); },
+    ];
+    for (const leave of waysOut) {
+      let closes = 0;
+      const { rerender } = render(page(true, () => { closes++; }));
+      await act(() => Bun.sleep(1));
+      leave();
+      expect(closes).toBe(0);
+      rerender(page(false, () => { closes++; }));
+      leave();
+      expect(closes).toBe(1);
+      cleanup();
+    }
   });
 });
 

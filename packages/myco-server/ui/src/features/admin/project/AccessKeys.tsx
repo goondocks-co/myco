@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import {
-  Button, Card, CommandBlock, ConfirmDialog, CopyButton, Dialog, DialogContent, DialogFooter, Disclosure, ErrorState, focusRing, Input, LoadingState, MoreMenu,
+  Button, Card, CommandBlock, ConfirmDialog, CopyButton, Dialog, DialogCancel, DialogContent, DialogFooter, Disclosure, ErrorState, focusRing, Input, LoadingState, MoreMenu,
 } from '../../../design';
 import { cn } from '../../../lib/cn';
 import { PROJECT_SETTINGS_ANCHORS } from '../../../routes/nav';
@@ -10,8 +10,8 @@ import { useMemberNames } from '../members';
 import type { GrantRow } from '../wire';
 import { keyLive, keyName, keyRefusal, keyWords, useGrantActions, useGrants } from './access-keys';
 
-/** A key name the server accepts: 1 to 80 plain printable characters. */
-const NAME_PATTERN = '[\\x20-\\x7E]{1,80}';
+/** The characters the server accepts in a key's name; the field holds no more than its 80. */
+const PLAIN_NAME = /^[\x20-\x7E]*$/;
 
 /** A key the server answered, shown this once with its copy control, and where the agent reaches this server. */
 export function KeyOnce({ keyValue }: { keyValue: string }) {
@@ -131,6 +131,7 @@ export function AccessKeys({ projectId }: { projectId: string }) {
                 e.preventDefault();
                 setAddError(null);
                 const name = label.trim();
+                if (!PLAIN_NAME.test(name)) return setAddError('Write the name in plain letters, numbers and punctuation, without accents or symbols such as emoji.');
                 actions.mint.mutate({ label: name === '' ? null : name, days: Number(days) }, {
                   onSuccess: (r) => setRevealed({ title: 'Access key ready', key: r.key }),
                   onError: (err) => setAddError(keyRefusal(err)),
@@ -142,15 +143,13 @@ export function AccessKeys({ projectId }: { projectId: string }) {
                 id="access-key-name"
                 value={label}
                 maxLength={80}
-                pattern={NAME_PATTERN}
-                title="Up to 80 plain characters"
                 placeholder="review bot"
                 onChange={(e) => setLabel(e.target.value)}
               />
               <KeyLifetime id="access-key-days" days={days} onChange={setDays} />
               {addError !== null && <p role="alert" className="t-small text-bad">{addError}</p>}
-              <DialogFooter>
-                <Button variant="ghost" onClick={closeAdd}>Cancel</Button>
+              <DialogFooter busy={actions.mint.isPending}>
+                <DialogCancel />
                 <Button type="submit" variant="primary" pending={actions.mint.isPending}>Create key</Button>
               </DialogFooter>
             </form>

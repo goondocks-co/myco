@@ -13,7 +13,7 @@ export { SearchableSelect, searchableSelectRank, type SearchableSelectProps, typ
 export { Switch, type SwitchProps } from './primitives/Switch';
 export { Choice, ChoiceGroup, type ChoiceProps } from './primitives/Choice';
 export { Tabs, TabsList, TabsTrigger, TabsContent, TabLinks, type TabsTriggerProps, type TabLinkItem } from './primitives/Tabs';
-export { Dialog, DialogTrigger, DialogClose, DialogContent, DialogFooter, ConfirmDialog, type DialogContentProps, type ConfirmDialogProps } from './primitives/Dialog';
+export { Dialog, DialogTrigger, DialogClose, DialogContent, DialogFooter, DialogCancel, ConfirmDialog, type DialogContentProps, type DialogFooterProps, type ConfirmDialogProps } from './primitives/Dialog';
 export { MoreMenu, MenuItem, ActionMenu, type MoreMenuItem, type MoreMenuProps, type ActionMenuItem, type ActionMenuProps } from './primitives/MoreMenu';
 export { Disclosure, type DisclosureProps } from './primitives/Disclosure';
 export { Link, ActionLink, ItemLink, ExternalLink, type LinkProps, type ItemLinkProps, type ExternalLinkProps } from './primitives/Link';

@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { MACHINE_UPDATE_LEAVES, RELEASE_CHANNELS, type MachineUpdateLeaf } from '@goondocks/myco-shared/member-protocol';
 import { Select } from '../../../design';
+import { refusalText } from '../../../hooks/use-access';
 import { fetchJson, putJson } from '../../../lib/api';
 import { live } from '../../../lib/live';
 
@@ -51,6 +52,6 @@ export function MachineUpdates({ machineId, name }: { machineId: string; name: s
         {stored.application === 'pending' && <p className="t-small text-muted">Waiting for this machine: {title.toLowerCase()} → {words(leaf, stored.nextEffective)}. It checks and reports settings during agent activity. An idle or offline machine waits until activity resumes.</p>}
       </div>;
     })}
-    {save.error && <p role="alert" className="t-small text-bad">Update setting was not saved: {save.error.message}</p>}
+    {save.error && <p role="alert" className="t-small text-bad">{refusalText(save.error)}</p>}
   </section>;
 }

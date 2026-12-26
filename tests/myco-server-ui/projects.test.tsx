@@ -167,5 +167,7 @@ describe('a project\'s menu', () => {
     mount('/projects');
     await screen.findByRole('list', { name: 'Projects' });
     expect(screen.queryByRole('button', { name: 'Actions for Live' })).toBeNull();
+    // They are shown the projects they are in, which are not every one the server holds.
+    expect(screen.getByText('The projects you are in, most recently active first.')).toBeTruthy();
   });
 });

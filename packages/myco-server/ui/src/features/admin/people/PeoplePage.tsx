@@ -5,7 +5,7 @@
 import { useState, type ReactNode } from 'react';
 import { INVITE_CONTROLS, MEMBER_KEEPS_MACHINES } from '@goondocks/myco-shared/member-protocol';
 import {
-  ActionMenu, Avatar, Button, Card, CommandBlock, ConfirmDialog, Dialog, DialogContent, DialogFooter, Disclosure, EmptyState, ErrorState, Input, LoadingState, MoreMenu,
+  ActionMenu, Avatar, Button, Card, CommandBlock, ConfirmDialog, Dialog, DialogCancel, DialogContent, DialogFooter, Disclosure, EmptyState, ErrorState, Input, LoadingState, MoreMenu,
   ShowMore, type ActionMenuItem,
 } from '../../../design';
 import { NO_SIGN_IN_STOPPED, refusalText, useAccessActions, type useInvitations } from '../../../hooks/use-access';
@@ -16,6 +16,7 @@ import { memberName } from '../members';
 import type { CredentialRow, InvitationRow, MemberRow, PersonRow } from '../wire';
 import { AddToProjectDialog, type AddTarget } from './AddToProjectDialog';
 import { PersonProjectsDialog, ProjectsLine } from './PersonProjects';
+import { mayAddMachineFor } from './may-add-machine';
 import { projectsCount, usePlaced } from './placement';
 import { invitationExpiry, machinesCount } from './words';
 import { agoWords, dateTimeWords } from '@goondocks/myco-shared/time-words';
@@ -117,8 +118,8 @@ export function PeopleList({ live, held, removed, viewerId, isOwner, ownerMember
                 placed={placed}
                 actions={[
                   ...(placed ? [{ label: 'Projects', onSelect: () => setViewing(member) }] : []),
-                  ...(!member.linked ? [{ label: 'Connect GitHub', onSelect: () => setLinking(member) }] : []),
-                  ...(member.id !== viewerId ? [{ label: `${INVITE_CONTROLS.button} for them`, onSelect: () => onAddMachine(member.id) }] : []),
+                  ...(!member.linked && (isOwner || member.id !== ownerMemberId) ? [{ label: 'Connect GitHub', onSelect: () => setLinking(member) }] : []),
+                  ...(member.id !== viewerId && mayAddMachineFor(member, isOwner) ? [{ label: `${INVITE_CONTROLS.button} for them`, onSelect: () => onAddMachine(member.id) }] : []),
                   ...(isOwner && member.id !== viewerId ? [{ label: member.role === 'admin' ? 'Make member' : 'Make admin', onSelect: () => { setRoleError(null); setRoleStale(false); setRoleConfirmed(false); actions.changeRole.reset(); setRoleReview(member); } }] : []),
                   ...(member.id !== ownerMemberId && !(isOwner && member.id === viewerId) && (member.role === 'member' || isOwner) ? [{ label: 'Remove', onSelect: () => { setRemoveError(null); actions.revokeMember.reset(); setRemoving(member); } }] : []),
                 ]}
@@ -283,8 +284,8 @@ function ConnectGithubDialog({ member, name, onClose }: { member: MemberRow | nu
           {issued === null ? (
             <>
               {error !== null && <p role="alert" className="t-small text-bad">{error}</p>}
-              <DialogFooter>
-                <Button variant="ghost" onClick={close}>Cancel</Button>
+              <DialogFooter busy={link.isPending}>
+                <DialogCancel />
                 <Button
                   variant="primary"
                   pending={link.isPending}

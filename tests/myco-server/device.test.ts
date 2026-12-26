@@ -285,8 +285,15 @@ describe('device authorization', () => {
       r.e.sqlite.run(`UPDATE members SET revoked_at = NULL WHERE id = '${MEMBER}'`);
       const claimed = await r.start('device_foreign');
       r.e.sqlite.run(`INSERT INTO machine_claims (machine_id,member_id,claimed_at) VALUES ('device_foreign','${OWNER}',${NOW})`);
-      await r.decide(claimed.user_code);
-      expect(await r.poll(claimed.device_code)).toEqual({ error: 'identity_claimed' });
+      // The approval itself refuses the machine, by the rule its join is held to, and leaves the request for its own member.
+      const refused = await r.decide(claimed.user_code);
+      expect([refused.status, await json(refused)]).toEqual([409, { error: 'identity_claimed' }]);
+      expect(r.e.sqlite.query("SELECT decision, (SELECT COUNT(*) FROM member_credentials WHERE machine_id='device_foreign') AS credentials FROM device_requests WHERE machine_id='device_foreign'").get()).toEqual({ decision: null, credentials: 0 });
+      // A claim that lands between an approval and its redemption is refused at the redemption.
+      const raced = await r.start('device_raced');
+      expect((await r.decide(raced.user_code)).status).toBe(200);
+      r.e.sqlite.run(`INSERT INTO machine_claims (machine_id,member_id,claimed_at) VALUES ('device_raced','${OWNER}',${NOW})`);
+      expect(await r.poll(raced.device_code)).toEqual({ error: 'identity_claimed' });
     } finally { r.e.sqlite.close(); }
   });
 

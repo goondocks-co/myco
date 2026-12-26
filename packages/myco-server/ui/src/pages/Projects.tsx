@@ -53,7 +53,7 @@ export function Projects() {
     <AdminPage
       name="projects"
       title="Projects"
-      lede="Every project this server holds memory for, most recently active first."
+      lede={`${admin ? 'Every project this server holds memory for' : 'The projects you are in'}, most recently active first.`}
       actions={archived.length > 0 ? (
         <Button size="sm" aria-pressed={showArchived} onClick={() => setShowArchived((v) => !v)}>
           {showArchived ? 'Hide archived' : `Archived (${archived.length})`}

@@ -18,7 +18,7 @@ const RUNNER: RunnerRow = { id: 'rn_mini', name: 'homelab-mini', machineId: null
   lastResult: { fromVersion: '2.0.0-alpha.1', toVersion: '2.0.0-alpha.2', result: 'updated', at: NOW }, blockedVersion: null, updateState: null, updateRequest: null, busy: null };
 
 function mount(role: 'admin' | 'member', initial: RunnerRow = RUNNER,
-  options: { rows?: RunnerRow[]; fail?: boolean; route?: string; queue?: FleetQueue; previewName?: string; previewRunnerId?: string; runs?: (cursor: string | null) => unknown } = {}) {
+  options: { rows?: RunnerRow[]; fail?: boolean; route?: string; queue?: FleetQueue; previewName?: string; previewRunnerId?: string; refused?: string; runs?: (cursor: string | null) => unknown } = {}) {
   let runner = initial;
   const writes: string[] = [];
   globalThis.fetch = (async (input, init) => {
@@ -36,6 +36,7 @@ function mount(role: 'admin' | 'member', initial: RunnerRow = RUNNER,
     if (path === '/api/runs/hours') return Response.json({ counted: true, window: { name: 'day', since: NOW - 23 * 3_600_000, until: NOW, sliceMs: 3_600_000 }, lanes: [{ runnerId: 'rn_mini', name: 'homelab-mini', hours: [{ hour: NOW, worked: 3, unchanged: 2, failed: 1 }], checkins: [] }] });
     if (path === '/api/runners/removed') return Response.json({ runners: [], cursor: null });
     if (path === '/api/runners') return options.fail ? Response.json({ error: 'unavailable' }, { status: 503 }) : Response.json({ observedAt: NOW, runners: options.rows ?? [runner], queue: options.queue ?? { observedAt: NOW, count: 0, oldestAt: null, reasons: [], nativeNeedsRunner: false } });
+    if (options.refused !== undefined && init?.method === 'POST') return Response.json({ error: options.refused }, { status: 409 });
     if (path === '/api/device/preview') return Response.json({ subject: 'runner', runnerName: options.previewName ?? 'homelab-mini', replacingRunnerId: options.previewRunnerId ?? 'rn_mini', machineName: 'Mini in the office', os: 'macOS', ip: '192.0.2.1', approverIp: '192.0.2.2', ageSeconds: 12, scope: 'runner', expiresAt: NOW + 60000 });
     if (path === '/api/runners/rn_mini/update') {
       writes.push(`${init?.method} ${path}`);
@@ -171,6 +172,24 @@ describe('a runner’s machine page', () => {
     await screen.findByText(/This request does not match homelab-mini/);
     expect((screen.getByRole('button', { name: 'Approve replacement' }) as HTMLButtonElement).disabled).toBe(true);
     expect(writes).toEqual([]);
+  });
+
+  it('says an unknown code is wrong or expired and where a new one comes from, and that another runner has a taken name', async () => {
+    mount('admin', RUNNER, { route: MACHINE, refused: 'invalid_user_code' });
+    const choose = async (item: string) => {
+      fireEvent.keyDown(await screen.findByRole('button', { name: 'More for homelab-mini' }), { key: 'Enter' });
+      fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: item }));
+    };
+    await choose('Replace its registration');
+    fireEvent.change(screen.getByLabelText('Device code'), { target: { value: 'WRNG-CODE' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Check machine' }));
+    expect((await screen.findByRole('alert')).textContent).toMatch(/^This code has expired, was already used, or does not match\..*myco runner register/);
+    cleanup();
+    mount('admin', RUNNER, { route: MACHINE, refused: 'runner_name_taken' });
+    await choose('Rename');
+    fireEvent.change(screen.getByLabelText('Runner name'), { target: { value: 'mini-two' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save name' }));
+    expect((await screen.findByRole('alert')).textContent).toContain('another runner has this name');
   });
 
   it('lists each runner registration on one machine with its own controls and links, whichever checked in last', async () => {

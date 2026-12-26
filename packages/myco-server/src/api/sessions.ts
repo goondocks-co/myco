@@ -127,7 +127,7 @@ export const handleProjectSessions = projectRead(dashboardPolicies.processed, (q
   return filters instanceof Response ? filters : { ...page, ...filters };
 }, ({ db, key, now, memberId }) => async options => {
   const listed = await listSessionSummaries(db, key, { ...options, quietBefore: await sessionQuietBefore({ db }, now) }, now);
-  return { ...listed, rows: nameOwnMachines(listed.rows, await ownMachineNames(db, memberId, now)) };
+  return { ...listed, rows: nameOwnMachines(listed.rows, await ownMachineNames(db, memberId)) };
 });
 
 function sessionParam({ params }: Pick<ProjectQuery, 'params'>) {
@@ -152,7 +152,7 @@ function sessionCollection<Input, Result>(
 export const handleSession = projectRead(dashboardPolicies.processed, sessionParam, ({ db, key: scope, memberId, now, setAside }) => async sessionId => {
   const read = await getSession(db, scope, sessionId, now, await sessionQuietBefore({ db }, now));
   if (read === null) return notFound();
-  const [session] = nameOwnMachines([read], await ownMachineNames(db, memberId, now));
+  const [session] = nameOwnMachines([read], await ownMachineNames(db, memberId));
   const counters = await documentCounters(db, scope, sessionId);
   const evidence = sessionEvidence(session.agent, counters);
   return {

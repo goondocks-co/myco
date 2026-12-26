@@ -531,12 +531,16 @@ describe('access keys', () => {
   });
 
   it('adds a key and shows it once: closing forgets it, and reopening offers the form again', async () => {
-    const { sent } = server(base({ [`POST ${api}/grants`]: () => Response.json({ key: `mycoext_${'x'.repeat(43)}`, id: 'eg_new' }, { status: 201 }) }));
+    const made = Promise.withResolvers<Response>();
+    const { sent } = server(base({ [`POST ${api}/grants`]: () => made.promise }));
     mount(`/p/${P}/settings`);
     fireEvent.click(await screen.findByRole('button', { name: 'Add access key' }));
     const dialog = await screen.findByRole('dialog');
     fireEvent.change(within(dialog).getByLabelText('Name'), { target: { value: '  docs bot ' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Create key' }));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    made.resolve(Response.json({ key: `mycoext_${'x'.repeat(43)}`, id: 'eg_new' }, { status: 201 }));
     expect((await screen.findByTestId('key-once')).textContent).toBe(`mycoext_${'x'.repeat(43)}`);
     expect(screen.getByRole('dialog').textContent).toContain('/mcp');
     expect(screen.getByRole('dialog').textContent).toContain('Authorization: Bearer <key>');
@@ -551,16 +555,22 @@ describe('access keys', () => {
   });
 
   it('says why a key was not made, in the dialog', async () => {
-    server(base({ [`POST ${api}/grants`]: () => Response.json({ error: 'bad_request', reason: 'label must be printable' }, { status: 400 }) }));
+    const { sent } = server(base({ [`POST ${api}/grants`]: () => Response.json({ error: 'bad_request', reason: 'label must be printable' }, { status: 400 }) }));
     mount(`/p/${P}/settings`);
     fireEvent.click(await screen.findByRole('button', { name: 'Add access key' }));
+    fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'Zoë’s bot' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create key' }));
+    expect((await screen.findByRole('alert')).textContent).toContain('without accents');
+    expect(sent).toEqual([]);
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: '' } });
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Create key' }));
     expect((await within(screen.getByRole('dialog')).findByRole('alert')).textContent).toBe('The server could not make that change to the key.');
     expect(screen.queryByTestId('key-once')).toBeNull();
   });
 
   it('rotates from the key\'s menu behind a confirm, then shows the new key once', async () => {
-    const { sent } = server(base({ [`POST ${api}/grants/eg_live1/rotate`]: () => Response.json({ key: `mycoext_${'y'.repeat(43)}`, id: 'eg_live2' }, { status: 201 }) }));
+    const made = Promise.withResolvers<Response>();
+    const { sent } = server(base({ [`POST ${api}/grants/eg_live1/rotate`]: () => made.promise }));
     mount(`/p/${P}/settings`);
     fireEvent.click(within(await openMenu('More for review bot')).getByRole('menuitem', { name: 'Replace with a new key' }));
     const confirm = await screen.findByRole('dialog');
@@ -571,6 +581,9 @@ describe('access keys', () => {
     expect((within(confirm).getByRole('button', { name: 'Make a new key' }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.change(days, { target: { value: '180' } });
     fireEvent.click(within(confirm).getByRole('button', { name: 'Make a new key' }));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    fireEvent.keyDown(confirm, { key: 'Escape' });
+    made.resolve(Response.json({ key: `mycoext_${'y'.repeat(43)}`, id: 'eg_live2' }, { status: 201 }));
     expect((await screen.findByTestId('key-once')).textContent).toBe(`mycoext_${'y'.repeat(43)}`);
     expect(screen.getByRole('dialog').textContent).toContain('New access key');
     expect(sent).toEqual([{ method: 'POST', path: `${api}/grants/eg_live1/rotate`, body: { expires_in_days: 180 } }]);

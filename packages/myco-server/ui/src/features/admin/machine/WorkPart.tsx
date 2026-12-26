@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { agoWords, dateTimeWords } from '@goondocks/myco-shared/time-words';
 import { ActionLink, CommandBlock, ErrorState, StatusChip, Switch, type Tone } from '../../../design';
+import { refusalText } from '../../../hooks/use-access';
 import { useIsAdmin } from '../../../hooks/use-me';
 import { fetchJson, postJson, type RunnerRow } from '../../../lib/api';
 import { live } from '../../../lib/live';
@@ -91,7 +92,7 @@ function RunnerCard({ runner, captureContinues }: { runner: RunnerRow; captureCo
           label={`${runner.name} runs Myco’s work`}
           htmlFor={switchId}
           note={`It takes learning, titles and code maps when it’s online. Turning this off keeps it registered but gives it no new work${runner.busy !== null && !on ? '; the run it holds can finish' : ''}.`}
-          status={toggle.isError ? `Not changed: ${toggle.error.message}` : admin ? undefined : 'An admin can turn this on or off.'}
+          status={toggle.isError ? refusalText(toggle.error) : admin ? undefined : 'An admin can turn this on or off.'}
           refused={toggle.isError}
           control={<Switch id={switchId} aria-label={`${runner.name} runs Myco’s work`} checked={on} disabled={!admin || toggle.isPending} onCheckedChange={(checked) => toggle.mutate(checked)} />}
         />

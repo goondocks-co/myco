@@ -136,6 +136,9 @@ describe('Get started checklist', () => {
     expect(await screen.findByText('No projects yet.')).toBeTruthy();
     await Bun.sleep(45);
     expect([screen.queryByRole('button', { name: 'Show Get started' }), asked.filter(path => path === '/api/setup').length]).toEqual([null, 1]);
+    cleanup();
+    mount('member', () => Response.json({ scope: 'member', complete: true, completedAt: 1 }), true);
+    expect(await screen.findByText('You are not in a project yet. An admin adds you to one.')).toBeTruthy();
   });
 
   it('keeps the checklist usable when the storage getter throws', async () => {
