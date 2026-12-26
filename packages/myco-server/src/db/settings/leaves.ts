@@ -1,4 +1,4 @@
-import { retireAutomatic } from '../server-updates/requests.js';
+import { askChannelLook, retireAutomatic } from '../server-updates/requests.js';
 import { CURATION_DAILY_LIMIT_SETTING } from '@goondocks/myco-shared/settings-contract';
 import type { RelationalStore } from '../../core/adapters.js';
 import type { AdmittedSettingsChange } from '../../core/settings.js';
@@ -108,6 +108,7 @@ export async function persistSettings(db: RelationalStore, change: AdmittedSetti
     else if (change.project !== undefined) statements.push(projectPut.bind(change.project, part.leaf, JSON.stringify(part.value), change.now, change.actor));
     else {
       // Compare the configured channel before the same batch replaces or removes it.
+      if (part.leaf === SERVER_CHANNEL) statements.push(askChannelLook(change.now, part.value));
       if (part.leaf === SERVER_CHANNEL || (part.leaf === SERVER_AUTOMATIC && part.value !== true))
         statements.push(retireAutomatic(change.now, change.actor, part.leaf === SERVER_CHANNEL ? { channel: part.value } : 'disable'));
       if (part.value === undefined) statements.push(remove.bind(part.leaf), reset.bind(part.leaf, change.now, change.actor));

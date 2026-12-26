@@ -22,8 +22,9 @@ describe('a detached start', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-detached-'));
     const out = path.join(dir, 'out.json');
     const script = path.join(dir, 'child.ts');
-    fs.writeFileSync(script, `require('node:fs').writeFileSync(${JSON.stringify(out)}, JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd(),
-      console: process.platform === 'win32' ? JSON.parse(require(${JSON.stringify(START)}).spawnSync(process.execPath, ['-e', ${JSON.stringify(CONSOLE)}], { encoding: 'utf8' }).stdout) : null }));\n`);
+    // Renamed into place, so that the file is never there half written.
+    fs.writeFileSync(script, `const fs = require('node:fs'); fs.writeFileSync(${JSON.stringify(`${out}.part`)}, JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd(),
+      console: process.platform === 'win32' ? JSON.parse(require(${JSON.stringify(START)}).spawnSync(process.execPath, ['-e', ${JSON.stringify(CONSOLE)}], { encoding: 'utf8' }).stdout) : null })); fs.renameSync(${JSON.stringify(`${out}.part`)}, ${JSON.stringify(out)});\n`);
     const args = [script, 'plain', 'with space', 'with "quote"', 'trailing\\', ''];
     const started = Date.now();
     const answer = spawnDetached(process.execPath, args, { cwd: dir });

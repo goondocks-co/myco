@@ -1,5 +1,6 @@
 import {
-  personRequest, personRequestSql, type Observation, type ServerUpdateHint, type ServerUpdateState, type UpdateTarget,
+  askChannelLookSql, askLookSql, lastLookSql, personRequest, personRequestSql, waitingLookSql,
+  type Observation, type ServerUpdateHint, type ServerUpdateState, type UpdateTarget,
 } from '@goondocks/myco-shared/server-update';
 import type { RelationalStore } from '../../core/adapters.js';
 import { first, read, readSet, write } from '../index.js';
@@ -22,6 +23,12 @@ export const retireAutomatic = (now: number, actor: string, change: 'disable' | 
   change === 'disable' ? cancelAutomatic.bind(now, actor, 1, null)
     : cancelAutomatic.bind(now, actor, 0, typeof change.channel === 'string' ? change.channel : null);
 
+const ask = write<[now: number], { askedAt: number }>({ name: 'serverUpdates.askLook', sql: askLookSql });
+/** Asks the operator's machine to look for a new release: one ask however often it is made. Undefined where no machine is bound. */
+export const askLook = (db: RelationalStore, now: number) => first(db, ask.bind(now));
+const askChannel = write<[now: number, channel: string | null]>({ name: 'serverUpdates.askChannelLook', sql: askChannelLookSql });
+export const askChannelLook = (now: number, channel: unknown) => askChannel.bind(now, typeof channel === 'string' ? channel : null);
+
 const observation = read<[], Observation>({
   name: 'serverUpdates.observation', sql: `SELECT o.generation,o.fingerprint,o.serving_version servingVersion,o.serving_release servingRelease,
     o.newest_release newestRelease,p.channel configuredChannel FROM server_operator o CROSS JOIN server_update_policy p`,
@@ -35,9 +42,11 @@ export const cancelServerUpdate = (db: RelationalStore, actor: string, now: numb
 /** The Myco release a machine's member last reported, off its claim under `alias`. */
 export const memberRelease = (alias: string): string => `json_extract(${alias}.settings_cached_values,'$."$updates".release')`;
 
-const operator = read<[], NonNullable<ServerUpdateState['operator']> & { newestRelease: string | null }>({
+type LastLook = NonNullable<ServerUpdateState['lastLook']>;
+const operator = read<[], NonNullable<ServerUpdateState['operator']> & { newestRelease: string | null; look: string | null; lookAskedAt: number | null }>({
   name: 'serverUpdates.operator', sql: `SELECT o.machine_id machineId,o.member_id memberId,o.bound_at boundAt,
     o.last_seen_at lastSeenAt,o.newest_release newestRelease,
+    ${lastLookSql('o.generation')} look,${waitingLookSql} lookAskedAt,
     ${memberRelease('c')} memberRelease
     FROM server_operator o LEFT JOIN machine_claims c ON c.machine_id=o.machine_id AND c.member_id=o.member_id`,
 });
@@ -51,15 +60,17 @@ const jobsHeld = read<[now: number], { jobs: number }>({ name: 'serverUpdates.ru
 export async function readServerUpdates(db: RelationalStore, now: number) {
   const [[bound], [latest], [running]] = await readSet(db, operator.bind(), last.bind(), jobsHeld.bind(now));
   const answer = { lastRequest: latest ?? null, runningJobs: running!.jobs };
-  if (!bound) return { newestRelease: null, operator: null, ...answer };
-  const { newestRelease, ...binding } = bound;
-  return { newestRelease, operator: binding, ...answer };
+  if (!bound) return { newestRelease: null, operator: null, lastLook: null, lookAskedAt: null, ...answer };
+  const { newestRelease, look, lookAskedAt, ...binding } = bound;
+  const { at, channel, release } = look === null ? {} as Partial<LastLook> : JSON.parse(look) as LastLook;
+  return { newestRelease, operator: binding, lastLook: at === undefined ? null : { at, channel: channel!, release: release ?? null }, lookAskedAt, ...answer };
 }
 
 /** The operator's last contact counts by this step, so a page showing it is read again now and then, not at every contact. */
 const CONTACT_STEP_MS = 10 * 60_000;
 const changes = read<[], Record<string, string | number | null>>({
-  name: 'serverUpdates.changes', sql: `SELECT o.generation,o.last_seen_at/${CONTACT_STEP_MS} AS contact,o.serving_release,o.newest_release,p.automatic,p.revision,p.channel,r.id,r.state,r.result,r.reason,r.reported_at
+  name: 'serverUpdates.changes', sql: `SELECT o.generation,o.last_seen_at/${CONTACT_STEP_MS} AS contact,o.serving_release,o.newest_release,p.automatic,p.revision,p.channel,r.id,r.state,r.result,r.reason,r.reported_at,
+    ${lastLookSql('o.generation')} AS look,${waitingLookSql} AS look_asked
     FROM server_update_policy p LEFT JOIN server_operator o ON o.id=1
     LEFT JOIN server_update_requests r ON r.rowid=(SELECT MAX(rowid) FROM server_update_requests)`,
 });
@@ -70,9 +81,9 @@ const contact = (name: string, predicate: string) => ({
   matches: read<[string, string | null], { generation: string }>({
     name: `serverUpdates.${name}Match`, sql: `SELECT generation FROM server_operator WHERE ${predicate}`,
   }),
-  touch: write<[string, string | null, number, string], { pending: number }>({
+  touch: write<[string, string | null, number, string], { open: string | null; asked: number }>({
     name: `serverUpdates.${name}`, sql: `UPDATE server_operator SET last_seen_at=max(coalesce(last_seen_at,0),?3)
-      WHERE ${predicate} AND generation=?4 RETURNING EXISTS(SELECT 1 FROM server_update_requests WHERE state='pending') pending`,
+      WHERE ${predicate} AND generation=?4 RETURNING (SELECT state FROM server_update_requests WHERE state='pending' OR state='accepted') open,${waitingLookSql} IS NOT NULL asked`,
   }),
 });
 const member = contact('memberContact', 'machine_id=?1 AND member_id=?2');
@@ -83,7 +94,10 @@ export async function updateHint(db: RelationalStore, who: { machineId: string; 
   const [route, id, owner] = 'runnerId' in who ? [runner, who.runnerId, null] as const : [member, who.machineId, who.memberId] as const;
   const match = await first(db, route.matches.bind(id, owner));
   if (!match) return {};
-  return (await first(db, route.touch.bind(id, owner, now, match.generation)))?.pending === 1 ? { serverUpdatePending: true } : {};
+  const told = await first(db, route.touch.bind(id, owner, now, match.generation));
+  if (told?.open === 'pending') return { serverUpdatePending: true };
+  // A look waits for an open update to end: what it installs decides what is newer.
+  return told?.open === null && told.asked === 1 ? { serverLookAsked: true } : {};
 }
 
 const setup = read<[machine: string, member: string, fingerprint: string], { id: number }>({

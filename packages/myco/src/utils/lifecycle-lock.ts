@@ -373,6 +373,8 @@ export interface LockHolder {
   authToken?: string;
   /** Windows: the holder runs inside a Job Object that ends it with the process that started it. */
   contained?: boolean;
+  /** The Myco home the holder works for, where one lock serves several. */
+  home?: string;
 }
 
 export interface LockHandle {
@@ -581,6 +583,7 @@ function readHolderMetadata(fd: number): LockHolder | null {
       port: typeof parsed.port === 'number' ? parsed.port : undefined,
       authToken: typeof parsed.authToken === 'string' ? parsed.authToken : undefined,
       ...(parsed.contained === true ? { contained: true } : {}),
+      ...(typeof parsed.home === 'string' ? { home: parsed.home } : {}),
     };
   } catch {
     return null;
@@ -615,5 +618,6 @@ export function readLockHolder(lockPath: string): LockHolder | null {
     port: typeof parsed.port === 'number' ? parsed.port : undefined,
     authToken: typeof parsed.authToken === 'string' ? parsed.authToken : undefined,
     ...(parsed.contained === true ? { contained: true } : {}),
+    ...(typeof parsed.home === 'string' ? { home: parsed.home } : {}),
   };
 }

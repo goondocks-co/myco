@@ -14,6 +14,8 @@ export type Mode = Opportunity | 'source' | 'rollback' | 'apply';
 type CommonOptions = ReleaseOptions & {
   ask?: Ask;
   terminal?: RunOptions['output'];
+  /** The hold on the server a person said yes for: no other server is updated or read in its place. */
+  confirmed?: Binding;
   settings: (origin: string, body?: Record<string, unknown>) => Promise<Record<string, unknown>>;
   setAutomatic?: (origin: string, body: { proof: string; revision: number; automatic?: false }) => Promise<void>;
 };

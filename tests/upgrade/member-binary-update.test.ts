@@ -62,10 +62,14 @@ int main(int argc, char **argv) {
     for (const target of ['2.2.0-alpha.1', '2.2.0-rc.1']) {
       await run([target, '--channel', 'beta'], {
         home: root, currentVersion: '2.1.0-beta.1', targetTriple: () => 'darwin-arm64',
-        fetchReleases: async () => [{ tag_name: `myco/v${target}`, prerelease: target.includes('-'), assets: [] }],
+        fetchReleases: async () => [{ tag_name: `myco/v${target}`, prerelease: target.includes('-'),
+          assets: ['myco-darwin-arm64', 'SHA256SUMS'].map(name => ({ name, browser_download_url: `https://fixture.invalid/${name}` })) }],
         stageBinary: async () => { staged = true; throw new Error('Ineligible update reached staging'); },
       });
     }
     expect(staged).toBe(false);
+    // The second is of no channel Myco releases on: the command failed, and that status is not this test run's.
+    expect(process.exitCode).toBe(1);
+    process.exitCode = 0;
   });
 });

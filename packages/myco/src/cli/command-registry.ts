@@ -137,9 +137,9 @@ export const COMMANDS: Record<string, CommandRegistration> = {
   },
   config: {
     group: "This machine",
-    usage: "get [<leaf>]",
-    description: "Show Deployment Settings (written in the dashboard)",
-    help: "Usage: myco config get [<dot.path.key>]\n\nJoined projects read Deployment Settings; use the dashboard to change them.\n",
+    usage: "get [<leaf>] | set update.channel <channel>",
+    description: "Show settings, or change this machine's release channel for good",
+    help: async () => `${(await import('./member-config.js')).USAGE}\n`,
     run: async args => { if (!await (await import('./member-dispatch.js')).runMemberVerb('config', args)) process.exitCode = 1; },
   },
   settings: {
@@ -152,7 +152,7 @@ export const COMMANDS: Record<string, CommandRegistration> = {
   update: {
     group: "This machine",
     usage: "",
-    description: "Update Myco within its recorded channel; refresh member agents",
+    description: "Update Myco on this machine's release channel; refresh member agents",
     help: async () => (await import('./update.js')).UPDATE_HELP,
     run: async args => (await import('./update.js')).run(args),
   },

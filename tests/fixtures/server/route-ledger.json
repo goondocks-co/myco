@@ -179,6 +179,7 @@
   "session:admin POST /api/runners/{runnerId}/update",
   "session:admin POST /api/server/update",
   "session:admin POST /api/server/update/cancel",
+  "session:admin POST /api/server/update/look",
   "session:admin POST /api/settings/agent.tasks/repair",
   "session:admin POST /api/telemetry/keys",
   "session:admin POST /api/telemetry/keys/{keyId}/revoke",

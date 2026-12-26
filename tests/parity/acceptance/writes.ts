@@ -223,6 +223,7 @@ const GIVEN: Record<string, Writing> = {
     await bindOperator(asked);
     return { id: (await browser(asked.target, '/api/server/update', asked.target.ownerHeaders(), update)).body.id };
   }, ask: (_, { id }) => ({ body: { id } }) },
+  'POST /api/server/update/look': { needs: asked => bindOperator(asked), ask: () => ({ body: {} }) },
   'POST /api/decisions/compare': { ask: () => ({ body: { provider: 'jev' } }) },
   'PUT /api/decisions/{decisionId}/answer': {
     needs: async ({ target, project, now }) => {

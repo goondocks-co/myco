@@ -120,7 +120,8 @@ export async function settleAttempt(operator: Operator, options: OperatorOptions
   if (!hasEvidence && !open && mode === 'contact') {
     if (!binding?.automaticPickup) return { stop: true };
     try {
-      if ((await options.settings(binding.origin)).serverUpdatePending !== true) return { stop: true };
+      const { serverUpdatePending, serverLookAsked } = await options.settings(binding.origin);
+      if (serverUpdatePending !== true && serverLookAsked !== true) return { stop: true };
     } catch (error) {
       if (!(error instanceof OperatorMaintenance)) throw error;
     }

@@ -15,7 +15,7 @@ import { useMemberNames } from '../members';
 import type { LeafField } from '../settings/catalogue';
 import { LeafControl } from '../settings/LeafControl';
 import {
-  automaticNote, cancelWords, CHANNEL_NOTE, newerRelease, OPERATOR, releaseName, releaseWords, requestWords, runningJobsWords, updateRefusal,
+  automaticNote, canAskToLook, cancelWords, CHANNEL_NOTE, newerRelease, OPERATOR, releaseName, releaseWords, requestWords, runningJobsWords, updateRefusal, upToDate, waitingLookWords,
 } from './update-words';
 import type { ServerUpdateState } from './wire';
 
@@ -42,7 +42,7 @@ function Updates({ state, now }: { state: ServerUpdateState; now: number }) {
   const called = machine ?? (claim.data != null ? 'a machine with no name' : 'one machine');
   return (
     <RowCard label="Server updates">
-      <Release state={state} />
+      <Release state={state} machine={machine} now={now} />
       <Operator operator={state.operator} command={serverCommand('update', serverTarget(state.target))} called={called} unread={claim.isError && claim.data === undefined ? () => void claim.refetch() : null} manual={state.manualUpdate !== undefined} now={now} />
       <LastRequest state={state} machine={machine} now={now} />
       <OlderMachines release={state.release} />
@@ -51,9 +51,10 @@ function Updates({ state, now }: { state: ServerUpdateState; now: number }) {
   );
 }
 
-/** The release in use, the newest seen, and Update now while one is newer and nothing is open. */
-function Release({ state }: { state: ServerUpdateState }) {
-  const { request } = useServerUpdateActions();
+/** The release in use, what the last look found, a look that waits, Look now, and Update now while one is newer and nothing is open. */
+function Release({ state, machine, now }: { state: ServerUpdateState; machine: string | null; now: number }) {
+  const { request, look } = useServerUpdateActions();
+  const waiting = waitingLookWords(state, { machine, now });
   const newer = newerRelease(state);
   const { channel, manualUpdate } = state;
   const target = newer !== null && !updateOpen(state) && manualUpdate === undefined && state.operator !== null && typeof channel === 'string' ? { release: newer, channel } : null;
@@ -62,14 +63,18 @@ function Release({ state }: { state: ServerUpdateState }) {
     <ListRow
       data="release"
       name={`This server runs ${releaseName(state.release)}`}
-      line={<>
-        <p>{releaseWords(state)}</p>
+      line={<div className="flex flex-col gap-s2">
+        <p>{releaseWords(state, { machine, now })}</p>
+        {waiting !== null && <p data-look="waiting">{waiting.detail}</p>}
+        {waiting !== null && waiting.command !== null && <CommandBlock command={waiting.command} caption={`To look now, run this on ${machine ?? OPERATOR}. It installs what it finds:`} />}
         {manualUpdate !== undefined && <p>{manualUpdate}</p>}
         {jobs !== null && <p data-running-jobs="">{jobs}</p>}
         {request.error !== null && <p role="alert" className="text-bad">{updateRefusal(request.error, state)}</p>}
-      </>}
+        {look.error !== null && <p role="alert" className="text-bad">{updateRefusal(look.error, state)}</p>}
+      </div>}
     >
-      {state.newestRelease !== null && <StatusChip tone={newer === null ? 'ok' : 'warn'}>{newer === null ? 'Up to date' : 'Update available'}</StatusChip>}
+      {newer !== null ? <StatusChip tone="warn">Update available</StatusChip> : upToDate(state, now) ? <StatusChip tone="ok">Up to date</StatusChip> : null}
+      {canAskToLook(state) && !updateOpen(state) && <Button size="sm" pending={look.isPending} onClick={() => look.mutate()}>Look for a new release</Button>}
       {target !== null && <Button size="sm" variant="primary" pending={request.isPending} onClick={() => request.mutate(target)}>Update now</Button>}
     </ListRow>
   );

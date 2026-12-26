@@ -119,7 +119,7 @@ To inspect effective settings from a connected repository:
 myco config get
 ```
 
-It shows machine and member settings, and the server's settings when an administrator runs it. The configuration CLI is read-only in member mode; use the dashboard to change settings. Personal settings such as a log level may be shown without being consumed by the 2.0 runtime.
+It shows machine and member settings, and the server's settings when an administrator runs it. On a machine with no sign-in, such as one that only runs jobs, it shows the machine's release channel and whether it updates automatically. `myco config set update.channel <stable|beta|alpha>` changes [the release channel this machine follows](updates.md#choose-a-release-channel); use the dashboard to change any other setting. Personal settings such as a log level may be shown without being consumed by the 2.0 runtime.
 
 ## Sandboxes and CI
 

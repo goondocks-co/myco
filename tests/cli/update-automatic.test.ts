@@ -11,6 +11,8 @@ import { checkAutomaticUpdate } from '@myco/cli/doctor-member.js';
 import { LifecycleLock } from '@myco/utils/lifecycle-lock.js';
 import { bindSandboxChildHome } from '../../scripts/test-environment.ts';
 
+/** The files of a release for the machine these tests name, whichever machine runs them. */
+const releaseFiles = ['myco-darwin-arm64', 'SHA256SUMS'].map(name => ({ name, browser_download_url: `https://fixture.invalid/${name}` }));
 const originalVersion = getPluginVersion();
 let root: string;
 let home: string;
@@ -185,7 +187,7 @@ function prepareTarget(target: string, member = true): UpgradeDeps {
   return {
     home, cwd: root, currentVersion: '2.0.0-alpha.1', mycoBinary: binary, isMemberHome: () => member, refreshMember: async () => {},
     targetTriple: () => 'darwin-arm64', runnerRecords: () => [],
-    fetchReleases: async () => [{ tag_name: `myco/v${target}`, prerelease: true, assets: [] }],
+    fetchReleases: async () => [{ tag_name: `myco/v${target}`, prerelease: true, assets: releaseFiles }],
     stageBinary: async () => ({ version: target, versionDir: stage }),
     placeBinary: (source, dest) => { fs.copyFileSync(source, dest); },
     probeVersion: file => fs.readFileSync(file, 'utf8'),
@@ -215,7 +217,7 @@ for (const [target, eligible] of [['2.0.0', true], ['2.0.0-beta.1', false]] as c
   const before = fs.readFileSync(markerFile());
   await run(['--check', target, '--channel', 'stable'], {
     ...deps(), currentVersion: '2.1.0', targetTriple: () => 'darwin-arm64',
-    fetchReleases: async () => [{ tag_name: `myco/v${target}`, prerelease: target.includes('-'), assets: [] }],
+    fetchReleases: async () => [{ tag_name: `myco/v${target}`, prerelease: target.includes('-'), assets: releaseFiles }],
   });
   expect(output.join('\n')).toContain(`from 2.1.0 to ${eligible ? target : '2.1.0'} on channel stable (check only`);
   expect(output.join('\n').includes(`Run \`myco update --target-version ${target} --channel stable\` to apply.`)).toBe(eligible);
@@ -228,7 +230,7 @@ for (const [target, eligible] of [['2.0.0', true], ['2.0.0-beta.1', false]] as c
 for (const [target, reason] of [['2.1.0', 'is already installed'], ['1.4.9', 'is not a Myco 2.x release']] as const) it(`names the explicit target refusal: ${reason}`, async () => {
   const updateDeps: UpgradeDeps = {
     ...deps(), currentVersion: '2.1.0', targetTriple: () => 'darwin-arm64',
-    fetchReleases: async () => [{ tag_name: `myco/v${target}`, prerelease: false, assets: [] }],
+    fetchReleases: async () => [{ tag_name: `myco/v${target}`, prerelease: false, assets: releaseFiles }],
   };
   for (const flags of [[target], ['--check', target]]) {
     await run(flags, updateDeps);
@@ -240,7 +242,7 @@ it('does not print a step-back hint when an older requested version fails to ado
   await run(['2.0.0-alpha.2'], {
     home, cwd: root, currentVersion: '2.0.0-alpha.3', isMemberHome: () => false,
     targetTriple: () => 'darwin-arm64',
-    fetchReleases: async () => [{ tag_name: 'myco/v2.0.0-alpha.2', prerelease: true, assets: [] }],
+    fetchReleases: async () => [{ tag_name: 'myco/v2.0.0-alpha.2', prerelease: true, assets: releaseFiles }],
     stageBinary: async () => ({ error: 'fixture could not be verified' }),
   });
   expect(process.exitCode).toBe(1);

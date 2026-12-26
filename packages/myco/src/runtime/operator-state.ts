@@ -42,6 +42,16 @@ export function requireTarget(held: OperatorTarget, current: OperatorTarget) {
   }
 }
 
+const holds = (held: Binding) => [held.fingerprint, held.generation, held.memberId, held.machineId];
+/** Whether two readings name the same hold on the same server; how it is kept, and when it last looked, may differ. */
+export const sameBinding = (held: Binding, current: Binding | null): boolean =>
+  current !== null && sameTarget(held, current) && JSON.stringify(holds(held)) === JSON.stringify(holds(current));
+
+/** What a person said yes for is no longer what this machine updates. */
+export class ConfirmedServerChanged extends Error {
+  constructor(rest = 'Nothing was updated.') { super(`the server this machine updates was changed or set up again after you were asked. ${rest}`); }
+}
+
 export class UnreadableJournal extends Error {}
 function localFile<T>(name: string, schema: z.ZodType<T>, directory: (home: string) => string) {
   const file = (home: string) => path.join(directory(home), name);

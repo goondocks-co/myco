@@ -3,8 +3,9 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { binarySha256 } from './place-binary.js';
 import { canonicalHomePath, defaultMycoHome } from '@myco/paths/home.js';
-import { LifecycleLock, type LockHandle } from '@myco/utils/lifecycle-lock.js';
+import { LifecycleLock, readLockHolder, type LockHandle } from '@myco/utils/lifecycle-lock.js';
 import { REPAIR_LOCK } from '@myco/member/keep-current-lock.js';
+import { presenceOf } from '@myco/utils/process-presence.js';
 import { syncDirectoryForDurability } from '@myco/utils/sync-directory.js';
 import semver from 'semver';
 import { effectiveUpdateChannel } from '@myco/upgrade/check-cache.js';
@@ -22,18 +23,27 @@ export const RETIRED_BINARY_PREFIX = '.myco-retired-';
 
 export type InstallationLease = { acquired: false } | { acquired: true; release(): void };
 
+const leaseFiles = (home: string): string[] => [...new Set([defaultMycoHome(), home].map(canonicalHomePath))].map(lockHome => path.join(lockHome, 'member', REPAIR_LOCK));
+
+/** What the process that holds the installation lease for `home` said it does, read without taking the lease; undefined where none that still runs does, or the holder works for another home. */
+export function installationWork(home: string): string | undefined {
+  const own = canonicalHomePath(home);
+  return leaseFiles(home).map(readLockHolder).find(holder => holder?.home === own && presenceOf(holder.pid) !== 'absent')?.command;
+}
+
 /** Serialize every binary publisher with member repair in both selected and default homes. */
 export function acquireInstallationLease(home: string, options: { wait?: boolean; timeoutMs?: number | (() => number); command?: string } = {}): InstallationLease {
   const leases: LockHandle[] = [];
   const release = () => { for (const lease of leases.splice(0).reverse()) lease.release(); };
   try {
-    for (const lockHome of [...new Set([defaultMycoHome(), home].map(canonicalHomePath))]) {
-      const held = LifecycleLock.acquire(path.join(lockHome, 'member', REPAIR_LOCK), {
+    for (const file of leaseFiles(home)) {
+      const held = LifecycleLock.acquire(file, {
         wait: options.wait, timeoutMs: typeof options.timeoutMs === 'function' ? options.timeoutMs() : options.timeoutMs,
         command: options.command ?? 'myco binary adoption',
       });
       if (!held.acquired) { release(); return { acquired: false }; }
       leases.push(held.lock);
+      held.lock.update({ home: canonicalHomePath(home) });
     }
     return { acquired: true, release };
   } catch (error) { release(); throw error; }

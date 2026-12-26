@@ -100,6 +100,11 @@ function accessServer(credentials: { member?: unknown[]; run?: unknown[] }, rout
   });
 }
 
+/** A runner on Ada’s machine. */
+const miniRunner = (over: Record<string, unknown> = {}) => ({ id: 'rn_mini', name: 'mini', machineId: 'ada_5a2d54af', state: 'enabled', display: 'Online', connected: true, busy: null, revision: 1, createdAt: NOW_MS, createdBy: ADA, removedAt: null,
+  lastSeenAt: NOW_MS, offersObservedAt: NOW_MS, offers: [], os: null, arch: null, version: null, channel: null, latestVersion: null, lastCheckAt: null, lastResult: null, blockedVersion: null, updateState: null, updateRequest: null,
+  readiness: { state: 'ready', reason: '', observedAt: NOW_MS }, capabilities: [], labels: [], preference: null, models: [], lastReason: null, lastAttempted: null, lastCompleted: null, lastFailed: null, ...over });
+
 const PEOPLE = '/settings/people';
 const ADA_MACHINE = '/settings/people/machines/ada_5a2d54af';
 
@@ -541,11 +546,8 @@ describe('machines', () => {
 
 describe('a machine that captures and runs Myco’s work', () => {
   it('lets a non-owner admin stop its capture and remove its runner as two actions, each saying what carries on', async () => {
-    const runner = { id: 'rn_mini', name: 'mini', machineId: 'ada_5a2d54af', state: 'enabled', display: 'Online', connected: true, busy: null, revision: 1, createdAt: NOW_MS, createdBy: ADA, removedAt: null,
-      lastSeenAt: NOW_MS, offersObservedAt: NOW_MS, offers: [], os: null, arch: null, version: null, channel: null, latestVersion: null, lastCheckAt: null, lastResult: null, blockedVersion: null, updateState: null, updateRequest: null,
-      readiness: { state: 'ready', reason: '', observedAt: NOW_MS }, capabilities: [], labels: [], preference: null, models: [], lastReason: null, lastAttempted: null, lastCompleted: null, lastFailed: null };
     const { posts } = accessServer({ member: [credential()] }, {
-      '/api/runners': () => Response.json({ observedAt: NOW_MS, runners: [runner], queue: { observedAt: NOW_MS, count: 0, oldestAt: null, reasons: [], nativeNeedsRunner: false }, cursor: null }),
+      '/api/runners': () => Response.json({ observedAt: NOW_MS, runners: [miniRunner()], queue: { observedAt: NOW_MS, count: 0, oldestAt: null, reasons: [], nativeNeedsRunner: false }, cursor: null }),
       '/api/machines/ada_5a2d54af/stop': () => Response.json({ revoked: 1, revokedBy: ADA }),
       '/api/runners/rn_mini/remove': () => Response.json({ changed: true }),
     });
@@ -656,6 +658,7 @@ it('shows reported update preferences separately from waiting changes and confir
   let waiting = false;
   let reported = false;
   accessServer({ member: [credential()] }, {
+    '/api/runners': () => Response.json({ observedAt: NOW_MS, runners: [miniRunner({ channel: reported ? 'beta' : 'alpha' })], queue: { observedAt: NOW_MS, count: 0, oldestAt: null, reasons: [], nativeNeedsRunner: false }, cursor: null }),
     '/api/machines/ada_5a2d54af/settings': () => Response.json({ leaves: [
       { leaf: 'update.channel', effective: reported ? 'beta' : 'alpha', nextEffective: waiting ? 'beta' : 'alpha', application: waiting && !reported ? 'pending' : 'applied' },
       { leaf: 'update.automatic', effective: null, nextEffective: null, application: 'unreported' },
@@ -677,7 +680,10 @@ it('shows reported update preferences separately from waiting changes and confir
   cleanup();
   mount(ADA_MACHINE);
   updates = await screen.findByRole('region', { name: 'Updates for Ada’s MacBook' });
-  expect(await within(updates).findByText('Release channel: beta · last reported by this machine')).toBeTruthy();
+  expect(await within(updates).findByText('Release channel · last reported by this machine')).toBeTruthy();
+  const current = updates.parentElement!.closest('section')!;
+  await within(current).findByText(/when no job is running/);
+  expect(current.textContent!.match(/beta/g), 'the channel in use is named once, though the runner follows it too').toHaveLength(1);
   expect(within(updates).queryByText(/Waiting for this machine/)).toBeNull();
 });
 

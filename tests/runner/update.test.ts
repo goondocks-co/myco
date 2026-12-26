@@ -8,6 +8,8 @@ import { spawnSync } from 'node:child_process';
 import { outsideRunnerUpdate, createRunnerUpdateController, runnerUpdateStatePath, cleanupRunnerUpdateGuardian, readRunnerUpdateState, strictRunnerReleaseProbe, withRunnerUpdateState, type RunnerUpdateDeps } from '../../packages/myco/src/runner/update.js';
 import { HELPER_INSTALLATION_WAIT_MS, runRunnerUpdateHelper } from '../../packages/myco/src/runner/update-helper.js';
 import { writeInstallMarker, versionBinaryPath } from '../../packages/myco/src/install/managed-binary.js';
+import { setUpdatePreferences } from '../../packages/myco/src/member/automatic-update-state.js';
+import { AUTOMATIC_UPDATE_PREFERENCE_FILE } from '../../packages/myco/scripts/install-marker.mjs';
 import { atomicWriteFileSync } from '../../packages/myco/src/utils/atomic-write.js';
 import { LifecycleLock } from '../../packages/myco/src/utils/lifecycle-lock.js';
 import { placeExecutable } from '../../packages/myco/src/install/place-binary.js';
@@ -163,16 +165,22 @@ describe('runner release handoff', () => {
     expect(readRunnerUpdateState(f.home).lastResults?.['https://deployment.invalid']).toMatchObject({ requestId: 'older-request', result: 'no_update' });
   });
 
-  it('uses the installed channel when other channels have newer releases', async () => {
+  it('follows the channel saved for this machine, at once and before the installed one, which counts where none can be read', async () => {
     const f = fixture('channel');
     writeInstallMarker(f.home, { channel: 'stable', source: 'curl', bin: f.binaryPath });
-    const mixed = ['2.0.1', '2.1.0-alpha.1', '2.1.0-beta.1', '1.4.99'].map(version => ({ ...releases[0], tag_name: `myco/v${version}`, prerelease: version.includes('-') }));
-    const controller = createRunnerUpdateController({ home: f.home, serverUrl: 'https://deployment.invalid', binaryPath: f.binaryPath,
-      currentVersion: '2.0.0', serviceSpec: serviceSpec(f.binaryPath, f.home), log: () => {}, deps: {
-        now: () => 1000, fetch: (async () => Response.json(mixed)) as unknown as typeof fetch,
-        targetTriple: () => `${process.platform === 'darwin' ? 'darwin' : 'linux'}-${process.arch}` as ReturnType<typeof import('../../packages/myco/src/upgrade/release-assets.js').resolveTargetTriple>,
-      } });
-    expect(await controller.check()).toMatchObject({ channel: 'stable', latestVersion: '2.0.1' });
+    shellBinary(f.binaryPath, '2.0.0');
+    const mixed = ['2.0.1', '2.1.0-alpha.1', '2.1.0-beta.1', '1.4.99'].map(release);
+    const stage = async () => ({ error: 'fixture stops here' });
+    const updater = (version = '2.0.0') => f.updater({ fetch: (async () => Response.json(mixed)) as unknown as typeof fetch, stage }, version);
+    const automatic = async () => { const runner = updater(); await runner.idle(); const { channel, latestVersion } = runner.contactPayload(); return [channel, latestVersion]; };
+    expect(await updater().check()).toMatchObject({ channel: 'stable', latestVersion: '2.0.1' });
+    expect(await automatic()).toEqual(['stable', '2.0.1']);
+    setUpdatePreferences(f.home, { channel: 'beta' });
+    expect(await updater().check()).toMatchObject({ channel: 'beta', latestVersion: '2.1.0-beta.1' });
+    expect(await automatic()).toEqual(['beta', '2.1.0-beta.1']);
+    expect(updater('1.4.99').contactPayload().channel).toBeNull();
+    fs.writeFileSync(path.join(f.home, AUTOMATIC_UPDATE_PREFERENCE_FILE), '{"channel":"nightly"}');
+    expect(await automatic()).toEqual(['stable', '2.0.1']);
   });
 
   it('clears a withdrawn dashboard request on contact while retaining a local manual request', () => {

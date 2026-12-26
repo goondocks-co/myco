@@ -10,7 +10,7 @@ import { SERVER_UPDATING } from '@goondocks/myco-shared/live-marks';
 import { SERVER_UPDATE_RESULTS, SERVER_UPDATE_STATES, SERVER_UPDATE_STEPS, serverUpdateContract, targetedStep, UPDATE_OVERDUE_MS, type ServerUpdateState, type UpdateConflict, type UpdateReason } from '@goondocks/myco-shared/server-update';
 import App from '../../packages/myco-server/ui/src/App';
 import { releaseAge, reportedReleases } from '../../packages/myco-server/ui/src/features/admin/machines';
-import { cancelWords, requestWords, runningJobsWords, updateRefusal } from '../../packages/myco-server/ui/src/features/admin/health/update-words';
+import { cancelWords, releaseWords, requestWords, runningJobsWords, updateRefusal, upToDate, waitingLookWords } from '../../packages/myco-server/ui/src/features/admin/health/update-words';
 import { serverItemWords, serverUpdateItems } from '../../packages/myco-server/ui/src/features/today/server-items';
 import { useAccessActions, useInvitations } from '../../packages/myco-server/ui/src/hooks/use-access';
 import { receiveServerUpdate } from '../../packages/myco-server/ui/src/hooks/use-server-update';
@@ -91,6 +91,36 @@ describe('an update in words', () => {
     expect(cancelWords('2.0.0-alpha.45', { ...newest, automatic: true })).toContain('This means not now');
     expect(cancelWords('2.0.0-alpha.45', HERE)).not.toMatch(/again/);
     expect(cancelWords('2.0.0-alpha.45', { ...newest, manualUpdate: 'By hand.' })).toEndWith('By hand.');
+  });
+
+  it('dates every word on what is newest, and calls the server up to date only by a recent look on its channel', () => {
+    const said = (over: Partial<ServerUpdateState>) => { const state = receive(serverUpdate(NOW, over)); return [releaseWords(state, names), upToDate(state, NOW)]; };
+    const look = { at: NOW - 180_000, channel: 'alpha', release: null } as const, follows = 'It follows the alpha channel. ';
+    expect([
+      said({}), said({ newestRelease: null, lastLook: look }), said({ newestRelease: null, lastLook: { ...look, release: '2.0.0-alpha.45' } }),
+      said({ newestRelease: '2.0.0-alpha.45', lastLook: { ...look, release: '2.0.0-alpha.45' } }),
+    ]).toEqual([
+      [`${follows}Studio looked 3 h ago and found nothing newer.`, true], [`${follows}Studio looked 3 min ago and found nothing newer.`, true],
+      [`${follows}Studio looked 3 min ago and found 2.0.0-alpha.45.`, false],
+      [`${follows}2.0.0-alpha.45 is available. Studio looked 3 min ago and found 2.0.0-alpha.45.`, false],
+    ]);
+    for (const lastLook of [null, undefined]) expect(said({ lastLook })).toEqual([`${follows}When Studio last looked for a newer release isn’t known.`, false]);
+    expect(said({ channel: 'beta', newestRelease: null })).toEqual(['It follows the beta channel. Studio last looked 3 h ago, on the alpha channel. What is out on this one isn’t known yet.', false]);
+    expect(said({ operator: null, newestRelease: null, lastLook: null })).toEqual([`${follows}No machine looks for newer releases.`, false]);
+    expect(said({ lastLook: { ...look, at: NOW - 3 * 86_400_000 } })[1], 'a look of days ago').toBe(false);
+  });
+
+  it('says for which machine a look waits, and gives the command wherever that machine may not get to it', () => {
+    const operator = { ...HERE.operator!, lastSeenAt: NOW - 60_000 };
+    const waits = (over: Partial<ServerUpdateState>, asked = NOW - 60_000) => waitingLookWords(receive(serverUpdate(NOW, { operator, lookAskedAt: asked, ...over })), names);
+    const command = 'myco server update --target cloudflare', start = 'A look for a new release was asked for 1 min ago and waits for Studio.';
+    expect(waitingLookWords(HERE, names)).toBeNull();
+    expect(waits({})).toEqual({ detail: `${start} It looks at its next contact.`, command: null });
+    expect(waits({ operator: { ...operator, lastSeenAt: NOW - 3_600_000 } })).toEqual({ detail: `${start} That machine is not in contact now. It looks when it next is.`, command });
+    expect(waits({ operator: { ...operator, memberRelease: '2.0.0-alpha.43' } })).toEqual({ detail: `${start} It runs Myco 2.0.0-alpha.43, older than this server, so it may not look by itself.`, command });
+    expect(waits({ operator: { ...operator, memberRelease: null }, target: 'local' })).toMatchObject({ detail: expect.stringContaining('It has not said which Myco it runs'), command: 'myco server update --target local' });
+    expect(waits({}, NOW - UPDATE_OVERDUE_MS - 1)).toMatchObject({ detail: expect.stringContaining('is in contact but has not looked'), command });
+    expect(waits({ lastRequest: updateRequest(NOW) })).toEqual({ detail: `${start} It comes after the update that is open.`, command: null });
   });
 
   it('says what an update does with the jobs that are running, by where the server runs', () => {
@@ -184,11 +214,26 @@ describe('Server updates on Health', () => {
     expect(posts).toEqual([['/api/server/update', { release: '2.0.0-alpha.45', channel: 'alpha' }], ['/api/server/update/cancel', { id: 'up_1' }]]);
   });
 
+  it('asks the server’s machine to look, says the look waits, and shows what it found with Update now', async () => {
+    let state = serverUpdate(NOW);
+    const { client, asked } = health(() => state, () => { state = { ...state, lookAskedAt: NOW }; return Response.json({ askedAt: NOW }); });
+    const updates = await part();
+    fireEvent.click(within(updates).getByRole('button', { name: 'Look for a new release' }));
+    await within(updates).findByText(/^A look for a new release was asked for just now and waits for the machine that keeps this server up to date\./);
+    expect(asked).toContain('POST /api/server/update/look');
+    expect(updates.textContent).toContain('myco server update --target cloudflare');
+    expect(within(updates).queryByRole('button', { name: 'Look for a new release' })).toBeNull();
+    state = { ...state, newestRelease: '2.0.0-alpha.45', lookAskedAt: null, lastLook: { at: NOW, channel: 'alpha', release: '2.0.0-alpha.45' } };
+    await client.refetchQueries({ queryKey: ['server-update'] });
+    await within(updates).findByText(/looked just now and found 2\.0\.0-alpha\.45\.$/);
+    for (const name of ['Update now', 'Look for a new release']) expect(within(updates).getByRole('button', { name })).toBeTruthy();
+  });
+
   it('offers no Update now to a server that cannot update itself, and shows the server’s own sentence', async () => {
     health(() => serverUpdate(NOW, { newestRelease: '2.0.0-alpha.45', manualUpdate: SERVER_UPDATE_STEPS.manual_update }), () => new Response(null, { status: 404 }));
     const updates = await part();
     expect(updates.textContent).toContain(SERVER_UPDATE_STEPS.manual_update);
-    expect(within(updates).queryByRole('button', { name: 'Update now' })).toBeNull();
+    for (const name of ['Update now', 'Look for a new release']) expect(within(updates).queryByRole('button', { name })).toBeNull();
     // Its machine could not be read, which is not the same as having no name.
     await within(updates).findByText(/Its name couldn’t be read\./);
     expect(updates.textContent).toContain('Kept up to date by one machine');

@@ -39,7 +39,8 @@ export function MachineUpdates({ machineId, name }: { machineId: string; name: s
       const title = leaf === 'update.automatic' ? 'Automatic updates' : 'Release channel';
       const value = stored.application === 'pending' ? stored.nextEffective : stored.effective;
       return <div key={leaf} className="flex flex-col gap-s1">
-        <p className="t-small text-muted">{title}: {words(leaf, stored.effective)}{stored.effective == null ? '' : ' · last reported by this machine'}</p>
+        {/* While a change waits, the choice below shows what was asked for, so what still holds is said here. */}
+        <p className="t-small text-muted">{title}{stored.application === 'applied' ? '' : `: ${words(leaf, stored.effective)}`}{stored.effective == null ? '' : ' · last reported by this machine'}</p>
         <Select
           label={`${title} for ${name}`}
           placeholder="Not reported"
