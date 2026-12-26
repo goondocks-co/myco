@@ -257,8 +257,8 @@ async function expectHealth(page: Page): Promise<void> {
 
 async function expectBackups(page: Page): Promise<void> {
   await expect(page.getByRole('heading', { name: 'Back up this server' })).toBeVisible();
-  await expect(page.getByText('myco server backup')).toBeVisible();
-  await expect(page.getByText(/export/i)).toHaveCount(0);
+  await expect(page.getByTestId('server-backup')).toContainText('run myco server backup');
+  await expect(page.getByRole('button', { name: /^(Create export|Import)/ })).toHaveCount(0);
   await expect(page.locator('[data-health-recovery]')).toBeVisible();
   await expect(page.getByText('Back up every', { exact: true })).toBeVisible();
 }
