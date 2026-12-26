@@ -183,7 +183,7 @@ export function parseArgs(args: readonly string[]): Parsed {
 }
 
 export interface CutoverDeps {
-  /** Whether a person reads the output; by default, whether standard output is a terminal. */
+  /** Whether a person reads the output; by default, whether it is a terminal no agent's session is known to have opened. */
   terminal?: boolean;
   signal?: AbortSignal;
   fetch?: FetchLike;

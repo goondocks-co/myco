@@ -353,9 +353,11 @@ describe('legacy journey (e)', () => {
     lines = [];
     expect(await run(['--status'], fixture.deps)).toBe(0);
     expect(lines.filter(line => line.includes('An earlier move also put'))).toEqual([expected]);
-    const doctor = await homeReport(home, { ...fixture.deps.cutoverDeps, cwd: root, fetch: fixture.deps.fetch, worker: { runner: () => { throw new Error('No service calls'); } } });
-    expect(doctor.filter(check => check.detail.includes('An earlier move also put')).map(check => check.detail)).toEqual([expected]);
-    expect(doctor.filter(check => check.detail.includes('An earlier move also put')).map(check => ({ status: check.status, fixable: check.fixable }))).toEqual([{ status: 'info', fixable: false }]);
+    // Doctor names the server to a person alone: what it writes anywhere else can reach the server in use now.
+    for (const [terminal, detail] of [[true, expected], [false, 'An earlier move also put history on another server. Run `myco doctor` in your own terminal to see where.']] as const) {
+      const doctor = await homeReport(home, { ...fixture.deps.cutoverDeps, terminal, cwd: root, fetch: fixture.deps.fetch, worker: { runner: () => { throw new Error('No service calls'); } } });
+      expect(doctor.filter(check => check.detail.includes('An earlier move also put')).map(({ status, fixable, detail }) => ({ status, fixable, detail }))).toEqual([{ status: 'info', fixable: false, detail }]);
+    }
     expect(fs.readFileSync(ledger.file)).toEqual(before);
   });
 

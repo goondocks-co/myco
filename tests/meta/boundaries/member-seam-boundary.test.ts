@@ -511,8 +511,8 @@ describe('member seam boundary (transitive)', () => {
   it('says a request names no session only where one asks after a Project, not after captured work', () => {
     const unnamed = [...listTs(path.join(SRC_ROOT, 'member')), ...listTs(path.join(SRC_ROOT, 'cli')), ...listTs(path.join(SRC_ROOT, 'hooks'))]
       .flatMap((file) => [...codeOf(fs.readFileSync(file, 'utf8'), file).matchAll(/sessions: "none"|, "none"\)|\? "none" : \{/g)].map(() => path.relative(SRC_ROOT, file)));
-    // The refresh of a credential, the preview of a Project's own context, and the three that name one only where they hold it.
-    expect(unnamed.sort()).toEqual(['member/legacy-confirmation.ts', 'member/legacy-import.ts', 'member/legacy-import.ts', 'member/prefetch.ts', 'member/transport.ts'].map((file) => path.normalize(file)));
+    // The count of the member's own sessions, the refresh of a credential, the preview of a Project's own context, and the three that name one only where they hold it.
+    expect(unnamed.sort()).toEqual(['cli/left-behind.ts', 'member/legacy-confirmation.ts', 'member/legacy-import.ts', 'member/legacy-import.ts', 'member/prefetch.ts', 'member/transport.ts'].map((file) => path.normalize(file)));
   });
 
   it('scans literals in code, not in comments — regex- and string-aware, dead code included', () => {

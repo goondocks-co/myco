@@ -41,7 +41,7 @@ import { autoJoinIdentityIssues, listLeftRepositories, pendingImportHolds } from
 import { pathIsAbsent } from '../member/store.js';
 import { listRunnerRecords, isLiveRunner } from '../runner/runner-registry.js';
 import { legacyMigrationState } from '../member/legacy-migration.js';
-import { leftBehindLines } from './left-behind.js';
+import { leftBehindLines, personReads } from './left-behind.js';
 import { observeLegacyStrayHistory } from '../member/legacy-strays.js';
 import { legacyVaultFiles } from '../member/home-role.js';
 import { peekDeploymentRecord, resolveWrangler, wranglerToolLine } from '@myco/server/cloudflare.js';
@@ -55,7 +55,7 @@ export interface MemberDoctorDeps extends MemberVerbDeps {
   worker?: WorkerServiceDeps;
   /** The directory the symbiont templates are read from. */
   packageRoot?: string;
-  /** Whether a person reads the output; by default, whether standard output is a terminal. */
+  /** Whether a person reads the output; by default, whether it is a terminal no agent's session is known to have opened. */
   terminal?: boolean;
 }
 
@@ -305,6 +305,8 @@ export async function projectReport(source: CredentialSource, deps: MemberDoctor
   return checks;
 }
 
+/** What an output no person is known to read is told of earlier copies: that there are some, and no server or project. */
+const EARLIER_COPY_UNNAMED = 'An earlier move also put history on another server. Run `myco doctor` in your own terminal to see where.';
 const HOME_HEALTH_TIMEOUT_MS = 1500;
 export { RECENT_REFUSAL_MS } from '@myco/cli/home-observations.js';
 const STALE_CREDENTIAL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -437,7 +439,10 @@ export async function homeReport(home: string, deps: MemberDoctorDeps = {}): Pro
   const migration = legacyMigrationState(home);
   const earlier = await leftBehindLines(home, deps);
   checks.push(...earlier.map(({ line }) => row(EARLIER_SERVER, 'info', line)));
-  try { checks.push(...observeLegacyStrayHistory(home, { told: earlier }).map(line => row('Migration', 'info', line))); }
+  try {
+    const copies = observeLegacyStrayHistory(home, { told: earlier });
+    checks.push(...(copies.length === 0 || personReads(deps) ? copies : [EARLIER_COPY_UNNAMED]).map(line => row('Migration', 'info', line)));
+  }
   catch (error) { checks.push(row('Migration', 'warn', `Earlier moves could not be checked: ${error instanceof Error ? error.message : String(error)}`)); }
   if (migration.state === 'unavailable') {
     checks.push(row('Myco 1.4', 'fail', `migration state unavailable: ${migration.detail}. Inspect ${migration.file}, then run \`myco cutover --dry-run\`.`));

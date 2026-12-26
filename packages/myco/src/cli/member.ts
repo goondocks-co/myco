@@ -117,7 +117,7 @@ export interface MemberCliDeps {
   helperEndMs?: number;
   /** What `join` and `leave` install and remove the worker service through; defaults to this machine's platform. */
   worker?: WorkerServiceDeps;
-  /** Whether a person reads the output; by default, whether standard output is a terminal. */
+  /** Whether a person reads the output; by default, whether it is a terminal no agent's session is known to have opened. */
   terminal?: boolean;
 }
 
@@ -1473,11 +1473,13 @@ export function runStatus(args: readonly string[], deps: MemberCliDeps = {}): bo
   return true;
 }
 
-/** The status, then what this machine's repositories left on servers they sent to before, which those servers are asked. */
+/** The status, then what the repository, or with `--all` every one on this machine, left on servers it sent to before, which those servers are asked. */
 export async function runStatusCommand(args: readonly string[], deps: MemberCliDeps = {}): Promise<void> {
   if (!runStatus(args, deps)) return;
   const out = deps.stdout ?? ((l) => process.stdout.write(`${l}\n`));
-  for (const { line } of await leftBehindLines(homeFor(deps), deps)) out(`earlier:    ${line}`);
+  const root = args.includes('--all') ? undefined : projectRootOrNull(deps.cwd);
+  if (root === null) return;
+  for (const { line } of await leftBehindLines(homeFor(deps), deps, root)) out(`earlier:    ${line}`);
 }
 
 /** Read each recorded presentation folder against the same canonical project binding. */

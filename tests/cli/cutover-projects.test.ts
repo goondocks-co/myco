@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { homeReport } from '@myco/cli/member-doctor.js';
+import { homeReport,run as runDoctor } from '@myco/cli/member-doctor.js';
 import { recordDefaultDeployment } from '@myco/member/default-deployment.js';
 import { legacyProjectImportComplete,runLegacyImport } from '@myco/member/legacy-import.js';
 import { LegacyLedger } from '@myco/member/legacy-ledger.js';
@@ -219,6 +219,15 @@ describe('cutover project destinations and receipts', () => {
     const doctor = async (terminal: boolean) => (await homeReport(m.mycoHome, { mycoHome: m.mycoHome, cwd: m.home, fetch: fetchBoth, terminal }))
       .filter(check => ['Earlier server', 'Migration'].includes(check.name) && /sent to https|earlier move also put/.test(check.detail)).map(check => check.name);
     expect([await doctor(true), await doctor(false)]).toEqual([['Earlier server'], ['Migration']]);
+    const all = async (terminal: boolean): Promise<string> => {
+      const lines: string[] = [];
+      const add = (line: string) => { lines.push(line); };
+      await runDoctor(['--all'], 'registry', { mycoHome: m.mycoHome, cwd: m.home, fetch: fetchBoth, terminal, stdout: add, stderr: add });
+      return lines.filter(line => /Earlier server|earlier move/.test(line)).join('\n');
+    };
+    expect(await all(true)).toContain('work.example');
+    expect(await all(false)).toContain('An earlier move also put history on another server. Run `myco doctor` in your own terminal to see where.');
+    expect(await all(false)).not.toContain('work.example');
     const dismissed = await run(['--dismiss-earlier-copies']);
     expect(dismissed.out).toEqual([`Dismissed what ${homelab} left on the server it sent to before.`]);
     expect([await doctor(true), await doctor(false)]).toEqual([[], []]);
