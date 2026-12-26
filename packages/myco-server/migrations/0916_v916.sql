@@ -2,4 +2,9 @@
 
 ALTER TABLE members ADD COLUMN readmitted_at INTEGER;
 
+UPDATE members SET role_revision=role_revision+1 WHERE revoked_at IS NOT NULL;
+
+UPDATE identity_link_authorities SET (revoked_at,revoked_by)=(SELECT m.revoked_at,m.revoked_by FROM members m WHERE m.id=issued_by)
+      WHERE used_at IS NULL AND revoked_at IS NULL AND issued_by IN (SELECT id FROM members WHERE revoked_at IS NOT NULL);
+
 INSERT OR REPLACE INTO schema_meta (key, value) VALUES ('version', '916');

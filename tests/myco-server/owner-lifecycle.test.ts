@@ -12,6 +12,7 @@ import { issueMemberToken } from './helpers/member-token.js';
 import { envelope, memberPost, sqliteEnv } from './helpers/fixtures.js';
 import { OWNER_ENV, ownerCookie } from './helpers/owner.js';
 import { schemaSqlite } from './helpers/schema-image.js';
+import { READMISSION_STEP } from '@myco-server-worker/db/schema-steps-readmission.js';
 import { applySchemaSteps } from './helpers/migrate.js';
 import { changingAtStatement } from './helpers/store-faults.js';
 
@@ -178,6 +179,20 @@ describe('owner lifecycle mutation gates', () => {
       await changeMemberRole(f.db, OWNER, ADMIN, 'member', '2', Date.now() + 1_000);
       expect([await signedInAgain(), await keyWorks('new')], 'a role change signs nobody out and ends no key').toEqual([200, true]);
     } finally { f.sqlite.close(); }
+  });
+
+  it('ends at the upgrade what a removal by an earlier release left open', async () => {
+    const sqlite = schemaSqlite({ through: READMISSION_STEP.version - 1 });
+    try {
+      for (const [id, revoked] of [['gone', NOW], ['here', null]] as const) {
+        sqlite.run("INSERT INTO members(id,created_at,role,revoked_at,revoked_by) VALUES (?,1,'admin',?,?)", [id, revoked, revoked && 'here']);
+        sqlite.run('INSERT INTO identity_link_authorities(id,key_hash,member_id,created_at,expires_at,issued_by) VALUES (?1,?1,?2,1,?3,?2)', [`by-${id}`, id, NOW + 1]);
+      }
+      await applySchemaSteps(sqliteRelationalStore(sqlite), [READMISSION_STEP]);
+      expect(sqlite.query('SELECT id,role_revision FROM members ORDER BY id').all()).toEqual([{ id: 'gone', role_revision: 1 }, { id: 'here', role_revision: 0 }]);
+      expect(sqlite.query('SELECT id,revoked_at,revoked_by FROM identity_link_authorities ORDER BY id').all()).toEqual([
+        { id: 'by-gone', revoked_at: NOW, revoked_by: 'here' }, { id: 'by-here', revoked_at: null, revoked_by: null }]);
+    } finally { sqlite.close(); }
   });
 
   it('refuses non-owner admins and members on both transports before any mutation', async () => {
