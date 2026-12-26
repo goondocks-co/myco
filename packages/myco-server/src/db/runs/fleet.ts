@@ -3,30 +3,31 @@ import type { AdmittedProjects } from '../../read/scope.js';
 import { offersAgentInstalled, runnerOwnSignInReady, type FleetQueue, type QueueReason } from '@goondocks/myco-shared/runner-fleet';
 import { agentSignedOut, credentialHoldReason, credentialHoldSlot, holdAgent } from '@goondocks/myco-shared/run-holds';
 import type { ServerEnv } from '../../core/adapters.js';
-import { availableRunners, readWorkerFleet, rowReport, type Judged, type WorkerFleetRow } from '../../core/worker-contacts.js';
-import { availableLogin, claimSettings, pinnedRetiredHold, previewSelection } from '../../core/worker-selection.js';
+import { availableRunners, readWorkerFleet, rowReport, type WorkerFleetRow } from '../../core/worker-contacts.js';
+import { availableLogin, CLAIM_SETTING_LEAVES, pinnedRetiredHold, previewSelection } from '../../core/worker-selection.js';
 import { sealedLoginUsable } from '../../core/secrets.js';
-import { readAgentLists } from '../agents/lists.js';
 import { emit, classify } from '../../telemetry.js';
 import { previewDispatchLoad, previewDispatchLoads, type PreviewRunKey } from './preview.js';
 import { read, readSet } from '../index.js';
 import { once } from '../../core/once.js';
 import { queuedWorkExists } from './queue.js';
 import { admissionReady } from './live.js';
-import { heldBy, readDispatchLimits, type DispatchLimits, type DispatchLoad } from '../../core/limits.js';
+import { dispatchLimits, heldBy, LIMIT_LEAVES, type DispatchLimits, type DispatchLoad } from '../../core/limits.js';
 import { applyAgentStandings, automaticWork, memberRunner } from '../../core/agent-standing.js';
 import { titlesNeedAgent } from '../../core/completion/quick-jobs-route.js';
-import { runnerModelLists } from '../../core/model-catalogs.js';
+import { settingTexts } from '../../core/settings.js';
+import { readJudged } from '../../core/fleet-execution.js';
 
 /**
- * What one request judges the fleet by, read once: the lists, each runner's models and whether each login can be used.
+ * What one request judges the fleet by, each read once and only when asked for: the lists, each runner's models, the
+ * settings, the limits and whether each login can be used.
  * `includeSignIn` says whether its reader may be told of logins; it never changes the answer itself.
  */
 export function fleetSelectionContext(env: ServerEnv, includeSignIn = false, now = Date.now()) {
   // Only an administrator's read opens a sealed value; any other goes by its record.
   const login = availableLogin(includeSignIn ? sealedLoginUsable(env.db, env.wrappingKey) : undefined);
-  let judged: Promise<Judged> | undefined;
-  return { includeSignIn, login, judged: () => judged ??= Promise.all([readAgentLists(env.db, now), runnerModelLists(env.db, now)]).then(([lists, models]) => ({ lists, models, now })) };
+  const settings = once(() => settingTexts(env.db, [...CLAIM_SETTING_LEAVES, ...Object.values(LIMIT_LEAVES)]));
+  return { includeSignIn, login, judged: once(() => readJudged(env, now)), settings, limits: async () => dispatchLimits(env, await settings()) };
 }
 export type FleetSelection = ReturnType<typeof fleetSelectionContext>;
 
@@ -97,9 +98,8 @@ export type FleetWaiter = (tasks: readonly (string | null)[]) => Promise<Map<str
  * settings and the limits once, and judges each task once, however often it asks. A fleet already read for this answer
  * is passed as `fleet`. A read that fails answers every task asked for `unavailable`, never a guess.
  */
-export function fleetWaiter(env: ServerEnv, now: number, includeSignIn: boolean, fleet?: readonly WorkerFleetRow[]): FleetWaiter {
-  const selection = fleetSelectionContext(env, includeSignIn, now);
-  const facts = once(() => Promise.all([fleet ?? fleetAvailability(env, { kind: 'unrestricted' }, now), claimSettings(env), readDispatchLimits(env)]));
+export function fleetWaiter(env: ServerEnv, now: number, selection: FleetSelection, fleet?: readonly WorkerFleetRow[]): FleetWaiter {
+  const facts = once(() => Promise.all([fleet ?? fleetAvailability(env, { kind: 'unrestricted' }, now), selection.settings(), selection.limits()]));
   const judged = new Map<string | null, QueueReason>([[null, 'unavailable']]);
   return async tasks => {
     const asked = [...new Set(tasks)];
@@ -118,7 +118,7 @@ export function fleetWaiter(env: ServerEnv, now: number, includeSignIn: boolean,
 }
 
 /** The current wait for each task named, for an answer that asks once. */
-export const fleetWaits = (env: ServerEnv, tasks: readonly (string | null)[], now: number, includeSignIn: boolean) => fleetWaiter(env, now, includeSignIn)(tasks);
+export const fleetWaits = (env: ServerEnv, tasks: readonly (string | null)[], now: number, includeSignIn: boolean) => fleetWaiter(env, now, fleetSelectionContext(env, includeSignIn, now))(tasks);
 
 const queuedHeads = read<[], { projectId: string; task: string; count: number; oldest: number | null; id: string }>({
   name: 'runs.fleetQueueHeads', sql: `SELECT project_id AS projectId,task,queued_count AS count,oldest_queued_at AS oldest,oldest_run_id AS id FROM task_runtime WHERE queued_count>0`,
@@ -132,7 +132,7 @@ async function queueProjection(env: ServerEnv, fleet: readonly WorkerFleetRow[],
       nativeNeedsRunner: queued && env.platform?.name === 'bun' && !fleet.some(row => row.runner?.state === 'enabled') };
   }
   const [[groups], settings, limits] = await Promise.all([
-    readSet(env.db, queuedHeads.bind()), claimSettings(env), readDispatchLimits(env),
+    readSet(env.db, queuedHeads.bind()), selection.settings(), selection.limits(),
   ]);
   const reasons = new Map<string, FleetQueue['reasons'][number]>();
   let oldestAt: number | null = null;
@@ -151,7 +151,7 @@ async function queueProjection(env: ServerEnv, fleet: readonly WorkerFleetRow[],
 
 /** Each runner's standing for each kind of agent work, from the evaluator the claim uses, with the readiness it decides. Who pays is set only where the selection may tell it. */
 export async function applyFleetStanding(env: ServerEnv, fleet: readonly WorkerFleetRow[], now: number, selection = fleetSelectionContext(env, false, now)): Promise<void> {
-  const [settings, judged, titles] = await Promise.all([claimSettings(env), selection.judged(), titlesNeedAgent(env.db, env.platform.name)]);
+  const [settings, judged, titles] = await Promise.all([selection.settings(), selection.judged(), titlesNeedAgent(env.db, env.platform.name)]);
   await applyAgentStandings(fleet, automaticWork(titles), settings, selection.login, judged, selection.includeSignIn);
 }
 

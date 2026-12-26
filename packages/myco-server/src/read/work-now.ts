@@ -30,7 +30,6 @@ import {
   applyFleetStanding,
   fleetSelectionContext,
 } from '../db/runs/fleet.js';
-import { readAgentLists } from '../db/agents/lists.js';
 import { loginNeeds } from './login-needs.js';
 import { learningStatusLine, readLearningStatus } from '../core/learning-sessions.js';
 import { BUDGET_WINDOW_MS } from '../core/budget-policy.js';
@@ -325,10 +324,11 @@ const waitedWords = (ms: number): string => ms < 120 * MINUTE_MS ? count(Math.fl
 const pulledWhy = (reason: QueueReason | undefined): string => reason === undefined || ['ready', 'unavailable', 'no_runner'].includes(reason)
   ? 'Open Runners to check that a machine is available and signed in to a coding agent.' : queuedRunSentence('worker', reason);
 
-async function readNeeds(env: ServerEnv, projects: readonly string[], failingGroups: readonly FailingGroup[], fleet: readonly WorkerFleetRow[], { now, includeSignIn, waits: waitsOf }: HoldReader): Promise<NowNeed[]> {
-  const lists = includeSignIn ? await readAgentLists(env.db, now) : null;
+async function readNeeds(env: ServerEnv, projects: readonly string[], failingGroups: readonly FailingGroup[], fleet: readonly WorkerFleetRow[], reader: HoldReader): Promise<NowNeed[]> {
+  const { now, includeSignIn, selection, waits: waitsOf } = reader;
+  const lists = includeSignIn ? (await selection.judged()).lists : null;
   const unclaimed = await unclaimedDue(env.db, projects, now - UNCLAIMED_WAIT_MS);
-  const pulled = await readPulledWaiting(env, { projects, now, cutoff: now - UNCLAIMED_WAIT_MS });
+  const pulled = await readPulledWaiting(env, { projects, now, cutoff: now - UNCLAIMED_WAIT_MS }, reader);
   const waits = await waitsOf([...unclaimed, ...pulled].map((due) => due.task));
   const pairs = projects.flatMap((projectId) => WORK_TASKS.map((task) => ({ projectId, task })));
   const failing = (await unresolvedFailures(env.db, pairs, now - OUTCOME_LOOKBACK_MS)).filter(failure =>
@@ -402,10 +402,11 @@ export async function readWorkNow(env: ServerEnv, admitted: AdmittedProjects, re
   };
   const producer = admin ? env.recovery : undefined;
   const unread = `unread:${now}`;
+  const selection = fleetSelectionContext(env, admin, now);
   const [fleet, marks, runningPage, recovery, updates] = await Promise.all([
     settle('waiting', async () => {
       const rows = await fleetAvailability(env, readable, now);
-      if (admin) await applyFleetStanding(env, rows, now, fleetSelectionContext(env, true, now));
+      if (admin) await applyFleetStanding(env, rows, now, selection);
       return rows;
     }, [] as WorkerFleetRow[]),
     todayMarks(env.db, readable).catch((): ChangeMarks => ({ runs: unread, sessions: unread, knowledge: unread, ...(admin ? { attention: unread } : {}) })),
@@ -414,7 +415,7 @@ export async function readWorkNow(env: ServerEnv, admitted: AdmittedProjects, re
     admin ? serverUpdateChanges(env.db).catch(() => unread) : null,
   ]);
   const running = runningPage.rows;
-  const reader = holdReader(env, { now, includeSignIn: admin, fleet });
+  const reader = holdReader(env, { now, includeSignIn: admin, fleet, selection });
   const queued = await settle('waiting', () => readQueued(env, admitted, reader), [] as NowWaiting[]);
   const live = new Set([...running.map((r) => `${r.projectId}\u0000${r.task}`), ...queued.map((q) => q.key.slice('queued:'.length).split('\u0000').slice(0, 2).join('\u0000'))]);
   const projects = await settle('needsYou', () => todayProjects(env.db, admitted, now - OUTCOME_LOOKBACK_MS, cursor), { read: [] as string[], total: 0, hasMore: false, cursor: null });

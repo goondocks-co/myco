@@ -47,8 +47,11 @@ const positiveInt = (value: string | undefined): number | null => {
 };
 
 /** The limits as set: the owner's three from their leaves, the fleet from what the operator deployed. */
-export async function readDispatchLimits(env: { db: RelationalStore; fleet?: number }): Promise<DispatchLimits> {
-  const byLeaf = await settingTexts(env.db, Object.values(LIMIT_LEAVES));
+export const readDispatchLimits = async (env: { db: RelationalStore; fleet?: number }): Promise<DispatchLimits> =>
+  dispatchLimits(env, await settingTexts(env.db, Object.values(LIMIT_LEAVES)));
+
+/** The same from settings already read, which hold every one of `LIMIT_LEAVES`. */
+export function dispatchLimits(env: { fleet?: number }, byLeaf: ReadonlyMap<string, string>): DispatchLimits {
   return {
     concurrent_runs: positiveInt(byLeaf.get(LIMIT_LEAVES.concurrent_runs)),
     task_concurrent_runs: positiveInt(byLeaf.get(LIMIT_LEAVES.task_concurrent_runs)),

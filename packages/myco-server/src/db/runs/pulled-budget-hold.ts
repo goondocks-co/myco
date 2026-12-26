@@ -1,7 +1,7 @@
 import { runStatus } from '@goondocks/myco-shared/vocabulary';
 import type { RelationalStore } from '../../core/adapters.js';
 import { SERVER_STATE_PREFIX } from '../../constants.js';
-import { commit, read, write } from '../index.js';
+import { commit, read, readSet, write } from '../index.js';
 
 const KEY_PREFIX = `${SERVER_STATE_PREFIX}pulled-budget:`;
 /** A claim's budget refusal stays current for a minute; a refused poll renews it once it is half that old, or at once when what it holds changed. */
@@ -33,8 +33,11 @@ export async function recordPulledBudgetHold(db: RelationalStore, hold: PulledBu
   await commit(db, record.bind(key(hold.level), hold.level, hold.task, hold.requiredUsd, hold.at));
 }
 
-/** The highest-priority current refusal across every stage level: at most one row. */
-export const currentPulledBudgetHold = (now: number) => current.bind(now - PULLED_BUDGET_HOLD_MS, now);
+/** The highest-priority current refusal across every stage level. */
+export async function currentPulledBudgetHold(db: RelationalStore, now: number): Promise<PulledBudgetHold | null> {
+  const [[hold]] = await readSet(db, current.bind(now - PULLED_BUDGET_HOLD_MS, now));
+  return hold ?? null;
+}
 
 /** The successful attempt clears observed holds at its level and below inside its claim transaction. */
 export function clearPulledBudgetHolds(input: { levels: readonly number[]; level: number; now: number; projectId: string; runId: string; attemptId: string }) {

@@ -1,5 +1,6 @@
 import type { ServerEnv } from './adapters.js';
 import { readAgentLists } from '../db/agents/lists.js';
+import type { FleetSelection } from '../db/runs/fleet.js';
 import { runnerModelLists } from './model-catalogs.js';
 import { sealedLoginUsable } from './secrets.js';
 import { recentWorkerReports, type Judged } from './worker-contacts.js';
@@ -11,9 +12,9 @@ export const readJudged = async (env: Pick<ServerEnv, 'db'>, now: number): Promi
   return { lists, models, now };
 };
 
-/** What the runners heard from lately would run tasks under, by one reading of the lists, the settings and the logins. */
-export async function fleetExecutions(env: ServerEnv, now: number) {
-  const [judged, settings] = await Promise.all([readJudged(env, now), claimSettings(env)]);
+/** What the runners heard from lately would run tasks under, by one reading of the lists, the settings and the logins; `selection` is passed where this answer already judges by it. */
+export async function fleetExecutions(env: ServerEnv, now: number, selection?: Pick<FleetSelection, 'judged' | 'settings'>) {
+  const [judged, settings] = await Promise.all([selection?.judged() ?? readJudged(env, now), selection?.settings() ?? claimSettings(env)]);
   const reports: FleetReport[] = await recentWorkerReports(env.db, judged);
   const login = availableLogin(sealedLoginUsable(env.db, env.wrappingKey));
   return (task: string) => fleetSelection(task, reports, settings, login);

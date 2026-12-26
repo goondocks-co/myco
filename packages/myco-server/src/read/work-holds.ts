@@ -12,9 +12,9 @@ import { pulledStages } from '../core/pulled-stages.js';
 import { EXTRACTION_TASK, TITLING_TASK } from '../core/task-catalogue.js';
 import { scheduleLeaves, titlesImported } from '../core/schedule-rules.js';
 import { learnsByItself, unsummarizedTurns } from '../db/learning/state.js';
-import { fleetWaiter, type FleetWaiter } from '../db/runs/fleet.js';
+import { fleetSelectionContext, fleetWaiter, type FleetSelection, type FleetWaiter } from '../db/runs/fleet.js';
 import type { BudgetHolds } from '../db/runs/budget.js';
-import { readBudgetHolds } from '../db/runs/queue.js';
+import { budgetFacts, readBudgetHolds, type BudgetFacts } from '../db/runs/queue.js';
 import { queuedTitleHolder, untitledReason, type UntitledReason } from '../db/sessions/title-work.js';
 
 /**
@@ -33,11 +33,14 @@ const ASKED_ONLY = 'Myco isn’t set to learn by itself. Start Learn from sessio
 const TITLES_HELD = 'Myco can’t write titles right now. An admin can see why in Settings.';
 
 /** What one answer reads its holds by: the machines and the budget are each read once, and only where work waits. */
-export interface HoldReader { now: number; includeSignIn: boolean; waits: FleetWaiter; budget: () => Promise<BudgetHolds> }
+export interface HoldReader { now: number; includeSignIn: boolean; selection: FleetSelection; waits: FleetWaiter; facts: BudgetFacts; budget: () => Promise<BudgetHolds> }
 
-/** `fleet` is passed where this answer has read it. */
-export const holdReader = (env: ServerEnv, { now, includeSignIn, fleet }: { now: number; includeSignIn: boolean; fleet?: readonly WorkerFleetRow[] }): HoldReader =>
-  ({ now, includeSignIn, waits: fleetWaiter(env, now, includeSignIn, fleet), budget: once(() => readBudgetHolds(env.db, now)) });
+/** `fleet` and `selection` are passed where this answer has them. */
+export const holdReader = (env: ServerEnv, { now, includeSignIn, fleet, selection = fleetSelectionContext(env, includeSignIn, now) }:
+  { now: number; includeSignIn: boolean; fleet?: readonly WorkerFleetRow[]; selection?: FleetSelection }): HoldReader => {
+  const facts = budgetFacts(env.db, now);
+  return { now, includeSignIn, selection, facts, waits: fleetWaiter(env, now, selection, fleet), budget: once(() => readBudgetHolds(env.db, now, facts)) };
+};
 
 /** What keeps the machines from `task` now, or null where one can take it or it can't be told. */
 async function machinesHold(task: string, { waits }: HoldReader): Promise<string | null> {
