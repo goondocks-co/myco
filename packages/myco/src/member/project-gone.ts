@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import { clearLeft, clearPendingImport, dropJoinRequest, markLeft, rootKeyFor, rootKeysFor } from './auto-join.js';
+import { clearLeft, clearPendingImport, foldersAwaitingProject, dropJoinRequest, markLeft, rootKeyFor, rootKeysFor } from './auto-join.js';
 import { forgetConnectRoot } from './machine-settings.js';
 import { deploymentUrl, disconnectRootBindings, listRegistryEntriesResult, readRegistryEntryResult, withRegistryLock, writeRegistryEntry, type RegistryEntry } from './registry.js';
 import { memberRoutingIdentity, retirement, retirementPath, sameRoutingIdentity, type MemberRoutingIdentity } from './routing.js';
@@ -56,6 +56,13 @@ export function resumeRetirement(route: MemberRoutingIdentity, home: string, env
   const held = retirement(route, home, environmentId);
   if (!held) return false;
   return held.tokenId?.startsWith('env:') || retireProject(route, { at: held.at, tokenId: held.tokenId, mycoHome: home });
+}
+
+/** What sends the capture kept for a Project this person is not in, once they are added: work in a folder waiting for that Project, else a join by hand. */
+export function keptCaptureNext(route: MemberRoutingIdentity, home: string): string {
+  const waits = foldersAwaitingProject(home).find(folder => sameRoutingIdentity(folder, route) && fs.existsSync(folder.root));
+  return waits !== undefined ? `Once an administrator adds you, what is kept is sent the next time an agent works in ${waits.root}.`
+    : 'Once an administrator adds you, run `myco member join` in its folder to connect it again and send what is kept.';
 }
 
 /** Publish the granted binding and lift its local opt-outs in the same registry transaction. */

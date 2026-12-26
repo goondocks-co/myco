@@ -13,10 +13,10 @@ import { MEMBER_TOKEN_REFRESH_WINDOW_MS } from '../member/constants.js';
 import type { RefreshStatus } from '../member/refresh.js';
 import type { FetchLike, Outcome } from '../member/transport.js';
 import {
-  newRunnerBearer, publishRunnerRecord, readRunnerRecord, stagePending, withRunnerLock,
+  clearPending, newRunnerBearer, publishRunnerRecord, readRunnerRecord, registrationLapsed, stagePending, withRunnerLock,
   type RunnerLock, type RunnerRecord,
 } from './runner-registry.js';
-import { postRunnerRoute, RUNNER_ROTATE_PATH } from './runner-routes.js';
+import { committedWith, postRunnerRoute, RUNNER_ROTATE_PATH } from './runner-routes.js';
 
 /** How long a non-forced renewal stays quiet after the Deployment could not be reached. */
 export const RETRY_BACKOFF_MS = 30_000;
@@ -117,8 +117,21 @@ export async function rotateRunnerCredential(serverUrl: string, options: Rotatio
     const held = readRunnerRecord(serverUrl, lock.mycoHome);
     if (held === null || held.token === undefined) return { status: 'no-entry', record: held };
     if (held.token !== before.token || (options.force !== true && !rotationDue(held, now()))) return { status: 'not-due', record: held };
-    // A replacement registration holds the record's pending slot; the acknowledged credential rotates once it settles.
-    if (held.pending?.kind === 'register') return { status: 'not-due', record: held, detail: 'a replacement registration is pending' };
+    // A replacement that can still be approved holds the record's pending slot; the acknowledged credential rotates once it settles.
+    if (held.pending?.kind === 'register') {
+      if (!registrationLapsed(held.pending, now())) return { status: 'not-due', record: held, detail: 'a replacement registration is pending' };
+      // It may have been approved with nobody left to hear it, which ended the acknowledged credential and made the candidate the runner's.
+      const settled = await committedWith(serverUrl, held.pending.candidate, {}, options.fetch, lock.mycoHome);
+      if (settled.kind === 'unknown') return { status: 'retry', record: held, detail: `could not tell whether the replacement registration completed (${settled.detail})` };
+      if (settled.kind === 'committed') {
+        const { runner, credential } = settled.contact;
+        const replaced: RunnerRecord = { ...withoutPending(held), token: held.pending.candidate, deploymentId: runner.deploymentId, runnerId: runner.id, name: runner.name,
+          tokenId: credential.id, tokenExpiresAt: credential.expiresAt, refreshAfter: credential.refreshAfter };
+        publishRunnerRecord(lock, replaced);
+        return { status: 'refreshed', record: replaced };
+      }
+      clearPending(lock);
+    }
     const staged = held.pending?.kind === 'rotate' ? held : stagePending(lock, {
       kind: 'rotate', candidate: newRunnerBearer(), startedAt: now(),
       ...(held.tokenId === undefined ? {} : { predecessorTokenId: held.tokenId }),

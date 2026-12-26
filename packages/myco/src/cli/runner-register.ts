@@ -7,7 +7,7 @@ import {
   clearPending, isLiveRunner, newRunnerBearer, publishRunnerRecord, readRunnerRecord, RUNNER_RECORD_VERSION, stagePending, withRunnerLock,
   type PendingRegister, type RunnerLock, type RunnerRecord,
 } from '../runner/runner-registry.js';
-import { contactRunner, parseContact, type RunnerContact } from '../runner/runner-routes.js';
+import { committedWith, type RunnerContact } from '../runner/runner-routes.js';
 import { resolveMycoHome } from '../paths/home.js';
 import { runDeviceFlow, type DeviceFlowSpec, type DeviceGrant } from './device-flow.js';
 import { parseFlags } from './flags.js';
@@ -54,31 +54,6 @@ function resumableGrant(pending: PendingRegister, now: number): DeviceGrant | nu
   return { deviceCode: pending.deviceCode, userCode: pending.userCode, expiresAt: pending.deviceExpiresAt, intervalSeconds: pending.pollIntervalSeconds };
 }
 
-type Committed =
-  | { kind: 'committed'; contact: RunnerContact }
-  | { kind: 'not-committed' }
-  | { kind: 'unknown'; detail: string };
-
-/** Whether the Deployment holds this candidate as a runner's credential: a contact it answers means the registration committed; a refusal of the bearer means it did not. */
-async function committedWith(serverUrl: string, candidate: string, metadata: { machineId: string; os: string }, fetchImpl: typeof fetch | undefined, mycoHome: string): Promise<Committed> {
-  const outcome = await contactRunner(serverUrl, candidate, { ...metadata, version: getPluginVersion() }, fetchImpl, mycoHome);
-  switch (outcome.class) {
-    case 'acked': {
-      const contact = parseContact(outcome.body);
-      return contact === null ? { kind: 'unknown', detail: 'the Deployment answered the contact in a shape this runner does not read' } : { kind: 'committed', contact };
-    }
-    case 'unauthorized': return { kind: 'not-committed' };
-    case 'retry': return { kind: 'unknown', detail: outcome.detail };
-    case 'slow': return { kind: 'unknown', detail: outcome.detail };
-    case 'route_missing': return { kind: 'unknown', detail: 'the Deployment serves no runner routes at this address' };
-    case 'protocol': return { kind: 'unknown', detail: `the Deployment speaks member protocol ${outcome.serverProtocol ?? '?'}` };
-    case 'deferred':
-    case 'parked':
-    case 'refused':
-    case 'reslice': return { kind: 'unknown', detail: `the Deployment refused the contact (${outcome.class})` };
-  }
-}
-
 export const REGISTER_USAGE = 'usage: myco runner register <host> [--name <name>] [--replace]';
 
 /** Register this machine as a runner of the Deployment at `<host>`, and report whether it is registered. */
@@ -107,7 +82,7 @@ export async function registerRunner(args: readonly string[], deps: RunnerCliDep
   if (isLiveRunner(existing) && !replace) return fail(`this machine is already registered with ${serverUrl} as ${existing.name}; start it with \`myco runner run --server ${serverUrl}\`, or register it afresh with --replace`);
 
   const machine = { machineId: deps.machineId ?? getMachineId(), machineName: (deps.hostname ?? osHostname)(), os: (deps.os ?? platform)() };
-  const metadata = { machineId: machine.machineId, os: machine.os };
+  const metadata = { machineId: machine.machineId, os: machine.os, version: getPluginVersion() };
 
   const commit = (lock: RunnerLock, candidate: string, registered: RegisteredRunner, contact?: RunnerContact): boolean => {
     const record: RunnerRecord = {

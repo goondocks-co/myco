@@ -56,3 +56,28 @@ export function parseContact(body: Record<string, unknown>): RunnerContact | nul
 export function contactRunner(serverUrl: string, token: string, metadata: RunnerMetadata, fetchImpl?: FetchLike, mycoHome?: string): Promise<Outcome> {
   return postRunnerRoute(serverUrl, token, RUNNER_CONTACT_PATH, metadata, fetchImpl, undefined, mycoHome);
 }
+
+export type Committed =
+  | { kind: 'committed'; contact: RunnerContact }
+  | { kind: 'not-committed' }
+  | { kind: 'unknown'; detail: string };
+
+/** Whether the Deployment holds this candidate as a runner's credential: a contact it answers means the registration committed; a refusal of the bearer means it did not. */
+export async function committedWith(serverUrl: string, candidate: string, metadata: RunnerMetadata, fetchImpl: FetchLike | undefined, mycoHome: string): Promise<Committed> {
+  const outcome = await contactRunner(serverUrl, candidate, metadata, fetchImpl, mycoHome);
+  switch (outcome.class) {
+    case 'acked': {
+      const contact = parseContact(outcome.body);
+      return contact === null ? { kind: 'unknown', detail: 'the Deployment answered the contact in a shape this runner does not read' } : { kind: 'committed', contact };
+    }
+    case 'unauthorized': return { kind: 'not-committed' };
+    case 'retry': return { kind: 'unknown', detail: outcome.detail };
+    case 'slow': return { kind: 'unknown', detail: outcome.detail };
+    case 'route_missing': return { kind: 'unknown', detail: 'the Deployment serves no runner routes at this address' };
+    case 'protocol': return { kind: 'unknown', detail: `the Deployment speaks member protocol ${outcome.serverProtocol ?? '?'}` };
+    case 'deferred':
+    case 'parked':
+    case 'refused':
+    case 'reslice': return { kind: 'unknown', detail: `the Deployment refused the contact (${outcome.class})` };
+  }
+}

@@ -58,6 +58,26 @@ describe('runner credential rotation', () => {
     expect(readRunnerRecord(SERVER, home)).toMatchObject({ token: FIRST, pending: staged });
   });
 
+  it('renews past a replacement registration nobody can approve any more, and takes up one that was approved with nobody left to hear it', async () => {
+    const candidate = `mycorun_${'r'.repeat(43)}`;
+    const lapsed = { kind: 'register' as const, candidate, name: 'next', replace: true, startedAt: NOW - DAY_MS, deviceExpiresAt: NOW - 1 };
+    const deployment = (approved: boolean) => (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = new Request(input, init);
+      if (new URL(request.url).pathname === '/runners/rotate') return rotated(1);
+      expect(request.headers.get('authorization')).toBe(`Bearer ${candidate}`);
+      return approved ? Response.json({ persisted: true, runner: { id: 'run_1', name: 'next', deploymentId: 'dep_1' }, credential: { id: 'rc_9', expiresAt: NOW + 7 * DAY_MS, refreshAfter: NOW + 5 * DAY_MS } })
+        : Response.json({ error: 'unauthorized' }, { status: 401 });
+    }) as typeof fetch;
+    const renew = async (approved: boolean) => {
+      await seed({ pending: lapsed });
+      expect(await run(['rotate'], { fetch: deployment(approved), mycoHome: home, now: () => NOW, stdout: () => {}, stderr: () => {} })).toBe(true);
+      const { token, tokenId, pending } = readRunnerRecord(SERVER, home)!;
+      return { tokenId, pending, taken: token === candidate };
+    };
+    expect(await renew(false)).toEqual({ tokenId: 'rc_1', pending: undefined, taken: false });
+    expect(await renew(true)).toEqual({ tokenId: 'rc_9', pending: undefined, taken: true });
+  });
+
   it('writes the candidate to the record before sending it, presents the current token, and swaps on success', async () => {
     await seed();
     let pendingAtSend: RunnerRecord['pending'];

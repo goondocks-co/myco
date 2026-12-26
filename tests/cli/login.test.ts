@@ -16,6 +16,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { issueEnrollmentAuthority } from '@myco-server-worker/auth/enrollment.js';
 import { run } from '@myco/cli/login.js';
+import { run as logout } from '@myco/cli/logout.js';
 import { readDefaultDeployment } from '@myco/member/default-deployment.js';
 import { rootKeyFor } from '@myco/member/auto-join.js';
 import { mintId, promptEvent } from '@myco/member/envelope.js';
@@ -214,6 +215,30 @@ describe('myco login', () => {
         ? Response.json({ code: 'unavailable' }, { status: 503, headers: { 'x-myco-protocol': '1' } }) : rig.fetch(input, init)) as typeof fetch,
     })).toBe(true);
     expect(started).toEqual([['--join'], ['--project', 'proj_1', '--server', 'https://s']]);
+  });
+
+  it('says what sends the capture kept for a Project the person is not in: being added, or a join by hand once signed out', async () => {
+    const rig = unjoinedRig();
+    const signIn = async (memberId?: string) => {
+      const { key } = await issueEnrollmentAuthority(rig.env.db, Date.now(), { issuer: { kind: 'operator' }, role: 'member', memberId });
+      err.length = 0;
+      expect(await run([`https://s/join#${key}`], { ...deps(rig), agents: () => [] })).toBe(true);
+      return err.join('\n');
+    };
+    const other = path.join(root, 'other');
+    execFileSync('git', ['init', '-q', other]);
+    await signIn();
+    const held = readDeploymentMembership('https://s', home)!;
+    for (const [folder, projectId] of [[root, 'proj_1'], [other, 'proj_2']] as const) registerTestMember({ mycoHome: home, root: folder, serverUrl: 'https://s', projectId, token: held.token, tokenId: held.tokenId });
+    const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s' }, { mycoHome: home });
+    spool.append('sess-kept', promptEvent({ agent: 'claude-code', sessionId: 'sess-kept', stage: spool.stagerFor('sess-kept'), version: 't' }, { promptId: mintId(), text: 'kept' }));
+
+    const waits = `Once an administrator adds you, what is kept is sent the next time an agent works in ${root}.`;
+    expect(await signIn(held.memberId)).toContain(waits);
+    expect(await logout(['https://s', '--local-only'], { mycoHome: home, stdout: () => {}, stderr: () => {} })).toBe(true);
+    const after = await signIn(held.memberId);
+    expect(after).toContain(waits);
+    expect(after).toContain(`${other}: disconnected until you run \`myco member join\` there, which also sends what was kept.`);
   });
 
   it('reports a spent link as spent, and writes nothing', async () => {
