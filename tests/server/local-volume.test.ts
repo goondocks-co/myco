@@ -83,7 +83,7 @@ it('releases failed operations and holds an asynchronous publication until it fi
     await expect(new LocalVolume(paths).exclusive(async () => { throw new Error('copy failed'); })).rejects.toThrow('copy failed');
     const volume = new LocalVolume(paths);
     const abandoned = () => {
-      const dir = fs.mkdtempSync(path.join(path.dirname(paths.root), '.local-restore-'));
+      const dir = path.join(home, 'server', '.local-restore-Ab1234');
       fs.mkdirSync(resolveLocalPaths(dir).blobDir, { recursive: true });
       return dir;
     };
