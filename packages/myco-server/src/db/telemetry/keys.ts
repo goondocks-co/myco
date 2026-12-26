@@ -53,11 +53,13 @@ const issue = write<
     SELECT ?1,?2,?3,?4,?5,?7,?8 WHERE ${liveTelemetryCount('?5')}<?6 RETURNING id`,
 });
 /** A successor keeps its key's creator, whose Projects decide where its reports land, whoever rotates it. */
+/** None where the key's creator was brought back since the rotation began: re-admission ended the key it replaces. */
 const successor = write<[id: string, hash: string, now: number, prior: string], { expires_at: number; ttl_days: number }>({
   name: 'telemetryKeys.successor',
   sql: `INSERT INTO telemetry_keys(id,key_hash,label,created_by,created_at,ttl_days,expires_at)
     SELECT ?1,?2,label,created_by,?3,ttl_days,?3+ttl_days*${KEY_DAY_MS} FROM telemetry_keys
-    WHERE id=?4 AND ${liveTelemetryKey('?3')} RETURNING expires_at,ttl_days`,
+    WHERE id=?4 AND ${liveTelemetryKey('?3')}
+      AND NOT EXISTS(SELECT 1 FROM members m WHERE m.id=created_by AND m.readmitted_at>=?3) RETURNING expires_at,ttl_days`,
 });
 const supersede = write<[prior: string, id: string, now: number]>({
   name: 'telemetryKeys.supersede',

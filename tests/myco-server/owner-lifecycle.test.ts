@@ -6,7 +6,7 @@ import { sqliteRelationalStore } from '@myco-server-worker/platform/bun/sqlite.j
 import { changeMemberRole, ownershipPreview, transferOwnership, bootstrapOwnership } from '@myco-server-worker/db/identity/ownership.js';
 import { issueIdentityLinkAuthority, spendIdentityLinkAuthority, memberOfSession } from '@myco-server-worker/auth/identity-link.js';
 import { revokeMember } from '@myco-server-worker/auth/members-admin.js';
-import { insertTelemetryKey, telemetryKeyForHash, telemetryKeys } from '@myco-server-worker/db/telemetry/keys.js';
+import { insertTelemetryKey, rotateTelemetryKey, telemetryKeyForHash, telemetryKeys } from '@myco-server-worker/db/telemetry/keys.js';
 import { revokeCredentialAsMember, revokeMachineCredentialsAsMember } from '@myco-server-worker/auth/tokens.js';
 import { issueMemberToken } from './helpers/member-token.js';
 import { envelope, memberPost, sqliteEnv } from './helpers/fixtures.js';
@@ -175,6 +175,9 @@ describe('owner lifecycle mutation gates', () => {
       const joined = await worker.fetch(new Request('https://s/members/join', { method: 'POST', headers: { 'content-type': 'application/json', 'cf-connecting-ip': '1.2.3.4' },
         body: JSON.stringify({ key: invited.key, machineId: 'machine_9' }) }), env as never);
       expect(await joined.json()).toMatchObject({ joined: false });
+      // A rotation that began before the re-admission makes no key that outlives it.
+      f.sqlite.run("UPDATE telemetry_keys SET expires_at=? WHERE id='tk_left'", [at]);
+      expect(await rotateTelemetryKey(f.db, { prior: 'tk_left', id: 'tk_next', hash: 'next', now: at - 1 })).toBeNull();
       await sendsWith(ADMIN, 'new');
       await changeMemberRole(f.db, OWNER, ADMIN, 'member', '2', Date.now() + 1_000);
       expect([await signedInAgain(), await keyWorks('new')], 'a role change signs nobody out and ends no key').toEqual([200, true]);

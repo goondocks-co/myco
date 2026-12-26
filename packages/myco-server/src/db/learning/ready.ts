@@ -62,7 +62,7 @@ export async function learningDeadlinesPending(db: RelationalStore, now: number)
 const taskOf = (kind: 'cards' | 'learning') => kind === 'cards' ? CARD_TASK : EXTRACTION_TASK;
 const subjectPrefix = (kind: 'cards' | 'learning') => kind === 'cards' ? 'cards:' : 'session:';
 export const learningNotInFlight = (kind: 'cards' | 'learning') => `NOT EXISTS(SELECT 1 FROM agent_runs r INDEXED BY idx_agent_runs_learning_subject_live
-  WHERE r.task='${taskOf(kind)}' AND r.${IN_FLIGHT_RUN_STATUSES} AND r.subject='${subjectPrefix(kind)}'||l.session_id)`;
+  WHERE r.task='${taskOf(kind)}' AND r.${IN_FLIGHT_RUN_STATUSES} AND r.subject='${subjectPrefix(kind)}'||l.session_id AND r.project_id=l.project_id)`;
 const readyIndex = (kind: 'cards' | 'learning') => kind === 'cards' ? 'idx_learning_card_ready' : 'idx_learning_stage_ready';
 const stageColumn = (kind: 'cards' | 'learning') => kind === 'cards' ? 'card_stage' : 'learning_stage';
 

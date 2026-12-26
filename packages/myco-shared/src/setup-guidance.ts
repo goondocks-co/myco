@@ -85,7 +85,7 @@ export const LINK_REFUSALS: Readonly<Record<string, string>> = {
   identity_taken: 'This GitHub account is already connected to another member. Sign out and open this link with the GitHub account meant for it.',
   account_removed: ACCESS_ENDED,
   member_linked: 'That member already has a GitHub account connected. Ask the server operator to recover access to that account.',
-  member_revoked: 'The person this link was made for has no access to this server. Ask the server’s owner to re-admit them; their GitHub account then signs in without a new link.',
+  member_revoked: 'The person this link was made for has no access to this server. Ask the server’s owner to re-admit them. A GitHub account they connected before then signs in by itself; without one they need a new link.',
   link_requires_admin: ACCOUNT_UNLINKED,
 };
 export const noOwnerSignIn = (url: string): string => `${url} has no owner yet, so nobody can approve this machine. Whoever created it finishes with ${OWNER_SETUP_COMMAND} on the machine that created it, then run myco setup --join ${url}.`;
