@@ -496,6 +496,13 @@ export const MACHINE_UNCAPTURED_REASONS = ['outside_folders', 'no_remote'] as co
 export const RESOLVE_PROJECT_PATH = '/members/projects/resolve';
 /** What a person is told of a repository whose address belongs to a Project they may not see, whatever state it is in. */
 export const REPOSITORY_HELD = 'That repository is already connected to a Project you are not in. Ask an administrator to add you.';
+/** The code of that refusal. */
+export const REPOSITORY_HELD_CODE = 'repository_held';
+/**
+ * That refusal as a machine is answered. Its own code stands in `reasonCode`: a machine of 2.0.0-alpha.52 or earlier
+ * reads `code` and compares the sentence, so both stay as they are.
+ */
+export const REPOSITORY_HELD_ANSWER = { persisted: false, code: 'no_project', reasonCode: REPOSITORY_HELD_CODE, reason: REPOSITORY_HELD } as const;
 /** Where a member looks up an existing Project by the normalized repository remote. */
 export const PROJECT_BY_REMOTE_PATH = '/members/projects/by-remote';
 /** Where the operator machine's setup turns automatic server updates on, as an administrator. */
@@ -506,7 +513,7 @@ export const AUTO_JOIN_ROOTS_LEAF = 'capture.auto_join_roots';
 /** The field of a create call that carries a Myco 1.4 Project's own id, which only an administrator's sign-in may send. */
 export const LEGACY_PROJECT_ID_FIELD = 'legacyProjectId';
 /** Every reason a server names when it creates no Project. Any other answer leaves open whether it did. */
-export const PROJECT_CREATION_REFUSALS = ['invalid_field', 'auto_create_off', 'refused', 'used', 'archived', 'no_project', 'not_admin'] as const;
+export const PROJECT_CREATION_REFUSALS = ['invalid_field', 'auto_create_off', 'refused', 'used', 'archived', 'no_project', REPOSITORY_HELD_CODE, 'not_admin'] as const;
 /** Where a machine reports a repository it will not join on its own: `{ rootKey, label, remote?, reason }`. */
 export const REPORT_UNCAPTURED_PATH = '/members/uncaptured';
 /**

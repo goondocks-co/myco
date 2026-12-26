@@ -117,6 +117,8 @@ export interface ScheduleReport {
   dispatched: number;
   /** Per-day ceilings met, each recorded as a skipped run. */
   skipped: number;
+  /** Projects whose scheduling stopped on an error while the others went on; absent when none did. */
+  failed?: number;
 }
 
 /**
@@ -196,6 +198,7 @@ export async function runScheduledTasks(env: ServerEnv, state: PowerState, now: 
         }
       }
     } catch (error) {
+      report.failed = (report.failed ?? 0) + 1;
       emit({ kind: 'schedule_project_failed', projectId: project.projectId, error: classify(error, env.platform?.classifyError) });
     }
   }

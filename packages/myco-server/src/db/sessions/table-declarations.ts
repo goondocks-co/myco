@@ -107,7 +107,7 @@ export const SESSIONS_TABLES: readonly TableDeclaration[] = [
   {
     table: 'session_title_work', owner: 'db/sessions', key: ['project_id', 'session_id', 'mode'],
     nature: 'derived', scope: { kind: 'session', route: { kind: 'column' } },
-    derivation: { inputs: ['sessions', 'session_documents', 'turn_cards', 'project_settings'], by: { kind: 'catchup', projection: 'session_title_work' } },
+    derivation: { inputs: ['sessions', 'session_documents', 'turn_cards', 'project_settings', 'projects'], by: { kind: 'catchup', projection: 'session_title_work' } },
     sessionDeletion: { kind: 'actions', actions: [{ kind: 'phase', key: ['project_id', 'session_id', 'mode'] }] },
   },
   {

@@ -29,9 +29,12 @@ export const STORAGE_KIND_LABELS: Readonly<Record<StorageKind, string>> = {
   other: 'Other',
 };
 
+/** When an estimate that did not finish is tried again. */
+export const STORAGE_ESTIMATE_RETRY_WORDS = 'The server tries it again within minutes while it is awake.';
+
 export const STORAGE_UNKNOWN_WORDS: Readonly<Record<StorageUnknown, string>> = {
-  not_recorded_yet: 'This is worked out once a day, and the first time has not run yet.',
-  sample_unfinished: 'The last estimate did not finish.',
+  not_recorded_yet: 'This is worked out once a day, and the first has not finished yet.',
+  sample_unfinished: `The last estimate did not finish. ${STORAGE_ESTIMATE_RETRY_WORDS}`,
   size_not_reported: 'The database did not report its size. Refresh to ask it again.',
   plan_not_stated: 'Cloudflare does not tell this server which plan it is on. Choose the plan to set the limit.',
   disk_not_readable: 'This server could not read how much room its disk has. Check the disk it is on, then refresh.',

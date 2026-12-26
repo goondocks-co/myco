@@ -11,6 +11,7 @@ import { UNSIGNED_APP } from './helpers/github-app.js';
 import { offeredHarness } from './helpers/offered-harness.js';
 import worker from '@myco-server-worker/index.js';
 import { machineBlockFor } from '@myco-server-worker/core/machine-settings.js';
+import { readLearningStatus } from '@myco-server-worker/core/learning-sessions.js';
 import { readWorkNow } from '@myco-server-worker/read/work-now.js';
 import { WORKER_CAPABILITIES } from '@goondocks/myco-shared/repository';
 import { completeBudgetMigration } from '@myco-server-worker/db/meta/budget-activation.js';
@@ -281,17 +282,39 @@ describe('Myco’s work now', () => {
 
   it('shows a project’s due learning in its own scope, by the same status line as every project', async () => {
     const h = harness();
+    h.sqlite.run("INSERT INTO deployment_settings(leaf,value,updated_at,updated_by) VALUES('agent.scheduled_tasks_enabled','true',1,'owner')");
     h.sqlite.run("INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at) VALUES('proj_1','waiting','m1','tok_1',?,?)", [NOW - 1000, NOW - 1000]);
     h.sqlite.run("INSERT INTO learning_sessions(project_id,session_id,init_state,source_activity_at,pending_cards) VALUES('proj_1','waiting','ready',?,1)", [NOW - 1000]);
     const project = (await h.read()).waiting.find((item) => item.key === 'learning');
     const deployment = (await h.read({ all: true })).waiting.find((item) => item.key === 'learning');
-    expect(project).toMatchObject({ projectId: 'proj_1', what: 'Summarize session turns', count: 1, why: '1 turn waiting to be summarized.' });
-    expect(deployment?.why).toContain('1 turn waiting to be summarized');
+    expect(project).toMatchObject({ projectId: 'proj_1', what: 'Summarize session turns', count: 1, nextAt: null,
+      why: '1 turn waiting to be summarized, a whole session together, once it ends or has been quiet for 2 hours.' });
+    expect(deployment?.why).toBe(project!.why);
+    // The session's own quiet time is when it is due, until its turns are ready.
+    h.sqlite.run('UPDATE learning_sessions SET quiet_at=?,next_model_due_at=1', [NOW + HOUR]);
+    expect((await h.read({ all: true })).waiting.find((item) => item.key === 'learning')?.nextAt).toBe(NOW + HOUR);
+    h.sqlite.run('UPDATE learning_sessions SET quiet_at=1');
+    expect((await h.read()).waiting.find((item) => item.key === 'learning')?.nextAt).toBe(NOW);
+    // Nothing takes the turns of a Project that does not learn, so none is said to wait.
+    h.sqlite.run("INSERT INTO project_capabilities(project_id,capability,enabled,updated_at,updated_by) VALUES('proj_1','vault_evolution',0,?,'mem_1')", [NOW]);
+    expect((await h.read({ all: true })).waiting.find((item) => item.key === 'learning')).toBeUndefined();
+    h.sqlite.run('DELETE FROM project_capabilities');
+    // Nor does anything wait while the server itself does not learn, except what a person asks for by hand.
+    for (const [leaf, off, on] of [['agent.scheduled_tasks_enabled', 'false', 'true'], ['agent.tasks', '{"extract-curate":{"enabled":false}}', '{}']]) {
+      const set = (value: string) => h.sqlite.run('INSERT OR REPLACE INTO deployment_settings(leaf,value,updated_at,updated_by) VALUES(?,?,?,?)', [leaf!, value, NOW, 'mem_1']);
+      const learning = async () => (await h.read({ all: true })).waiting.find((item) => item.key === 'learning');
+      set(off!);
+      expect(await learning()).toBeUndefined();
+      h.sqlite.run(`INSERT INTO agent_runs(project_id,id,agent_id,task,status,origin,queued_at,dispatch_spec) VALUES('proj_1','by_hand','agent_1','extract-curate','queued','manual',?,'{"params":{"session_id":"waiting"}}')`, [NOW]);
+      expect(await readLearningStatus(h.fixture.db, NOW)).toMatchObject({ turnsAwaitingCards: 1, nextCardsAt: NOW });
+      h.sqlite.run("DELETE FROM agent_runs WHERE id='by_hand'");
+      set(on!);
+    }
     h.sqlite.run("INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at) VALUES('proj_1','due','m1','tok_1',?,?)", [NOW - 1000, NOW - 1000]);
     h.sqlite.run("INSERT INTO learning_sessions(project_id,session_id,init_state,source_activity_at) VALUES('proj_1','due','ready',?)", [NOW - HOUR]);
     h.sqlite.run("INSERT INTO turn_cards(project_id,session_id,turn_key,state,input_hash,card,signal,created_at,carded_at) VALUES('proj_1','due','turn','carded','input','{}','high',?1,?1)", [NOW - HOUR]);
     h.sqlite.run("UPDATE learning_sessions SET eligible_at=?1,learning_promoted_at=MAX(quiet_at,?1) WHERE session_id='due'", [NOW - HOUR]);
-    expect((await h.read()).waiting.find((item) => item.key === 'learning')).toMatchObject({ what: 'Summarize session turns', count: 1, why: expect.stringContaining('1 session ready to learn') });
+    expect((await h.read()).waiting.find((item) => item.key === 'learning')).toMatchObject({ what: 'Summarize session turns', count: 1, why: expect.stringContaining('1 session ready to learn'), nextAt: NOW });
     for (const table of ['turn_cards', 'learning_sessions']) h.sqlite.run(`DELETE FROM ${table} WHERE session_id='due'`);
     expect((await h.read({ projectId: 'proj_2' })).waiting.find((item) => item.key === 'learning')).toBeUndefined();
     h.sqlite.run("INSERT INTO turn_cards(project_id,session_id,turn_key,state,covered,partial_reason,created_at) VALUES('proj_1','waiting','partial','carded',1,'source_cap',?)", [NOW]);
@@ -338,6 +361,7 @@ describe('Myco’s work now', () => {
 
   it('names the server’s own holds and notices to an administrator alone, for every Project and for one', async () => {
     const h = harness();
+    h.sqlite.run("INSERT INTO deployment_settings(leaf,value,updated_at,updated_by) VALUES('agent.scheduled_tasks_enabled','true',1,'owner')");
     await completeBudgetMigration(h.fixture.db, NOW);
     h.run('proj_1', 'run_held', 'title-summary', 'queued', NOW - HOUR, { heldBy: 'budget' });
     h.sqlite.run("INSERT INTO runner_contacts(runner_id,offers,capabilities,last_reason,last_seen_at,updated_at) VALUES('rn_mini',?1,?2,'no_harness',?3,?3)",

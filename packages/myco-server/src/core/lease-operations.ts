@@ -4,6 +4,7 @@ import type { RelationalStore, ServerEnv } from './adapters.js';
 import { captureMask, maskFields } from './capture-mask.js';
 import { endLeasedRun, renewLease } from './harness.js';
 import { updateHint } from '../db/server-updates/requests.js';
+import { emit, failureTelemetry } from '../telemetry.js';
 import { LEASE_UNHELD, type NamedLease, type WorkerPrincipal } from './worker-lease.js';
 import { prepareWorkerRepository } from './worker-repository.js';
 
@@ -25,12 +26,16 @@ type RunEnd = Omit<Parameters<typeof endLeasedRun>[2], 'projectId' | 'runId' | '
 export const leaseOperations = {
   /**
    * Every way a run is not held reads the same to a renewal: the runner stops driving it. A held one also hears of a
-   * waiting server update, so a machine at work starts it. A hint that couldn't be read comes with the next renewal.
+   * waiting server update, so a machine at work starts it. A hint that couldn't be read is recorded and comes with the next renewal.
    */
   async renew({ db, worker, lease, now, clock }: LeaseCaller & { db: RelationalStore }) {
     const renewed = lease.standing === 'held' ? await renewLease({ db }, { principal: worker, now, clock }, lease) : null;
     if (!renewed?.held) return { held: false, reason: LEASE_UNHELD.stale };
-    return { held: true, expiresAt: renewed.expiresAt, leaseMs: renewed.expiresAt - now, ...await updateHint(db, { runnerId: worker.runnerId }, now).catch(() => ({})) };
+    const hint = await updateHint(db, { runnerId: worker.runnerId }, now).catch((error: unknown) => {
+      emit({ kind: 'update_hint_failed', runnerId: worker.runnerId, ...failureTelemetry(error) });
+      return {};
+    });
+    return { held: true, expiresAt: renewed.expiresAt, leaseMs: renewed.expiresAt - now, ...hint };
   },
   /** End the run the lease holds. A second end, or one for a run that passed on, changes nothing. */
   async end({ db, worker, lease, now, clock }: LeaseCaller & { db: RelationalStore }, report: RunEnd): ReturnType<typeof endLeasedRun> {

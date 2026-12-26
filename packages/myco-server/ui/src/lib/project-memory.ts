@@ -5,11 +5,15 @@ const EVERY_PROJECT = '';
 
 /**
  * The project whose lists this viewer chose to see, or null for every project, which is also what no choice reads as.
- * A tab keeps its own choice; a new one starts from the latest.
+ * A tab keeps its own choice; a new one starts from the latest and keeps that as its own from this first read.
  */
 export function readChosenProject(): string | null {
   try {
-    return (window.sessionStorage.getItem(CHOSEN_PROJECT_KEY) ?? window.localStorage.getItem(CHOSEN_PROJECT_KEY)) || null;
+    const own = window.sessionStorage.getItem(CHOSEN_PROJECT_KEY);
+    if (own !== null) return own || null;
+    const latest = window.localStorage.getItem(CHOSEN_PROJECT_KEY) ?? EVERY_PROJECT;
+    window.sessionStorage.setItem(CHOSEN_PROJECT_KEY, latest);
+    return latest || null;
   } catch {
     return null;
   }

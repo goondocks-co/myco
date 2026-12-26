@@ -184,7 +184,7 @@ function prepareRegistryDir(mycoHome: string): void {
  * from one that never joined, and that is the reading which stops anyone looking
  * for an upgrade.
  *
- * An entry from a NEWER build is a different case and is refused by name: this
+ * An entry from a NEWER build is a different case and is refused as malformed, and left as it is: this
  * build cannot know what a later format means, and guessing at it is how a
  * downgrade quietly rewrites what the newer one wrote.
  */

@@ -212,7 +212,7 @@ function Table({ count: rows, groups, pending, error, onRetry, scoped, projectNa
   // A live row started before today, and a row that started before the Active period, say since when.
   const started = (row: SessionListRow) => startedWords(sessionAt(row), isLiveRow(row) ? startOfDay(now) : periodStart ?? -Infinity, now);
   const columns: DataTableColumn<SessionListRow>[] = [
-    { key: 'session', header: 'Session', cell: (row) => <SessionHeadline row={row} now={now} /> },
+    { key: 'session', header: 'Session', cell: (row) => <SessionHeadline row={row} /> },
     ...(scoped ? [] : [{ key: 'project', header: 'Project', width: 'lg' as const, cell: project }]),
     { key: 'agent', header: 'Agent', width: 'md', cell: (row) => agentName(row.agent) },
     { key: 'size', header: 'Size', width: 'md', align: 'end', cell: (row) => count(row.promptCount, 'prompt') },
@@ -225,22 +225,30 @@ function Table({ count: rows, groups, pending, error, onRetry, scoped, projectNa
       groups={groups}
       rowKey={rowKey}
       rowHref={(row) => projectPath(row.projectId, `/sessions/${encodeURIComponent(row.sessionId)}`)}
-      detail={(row) => cleanSessionText(row.summary, row.agent)}
+      detail={(row) => sessionDetail(row, now)}
       phoneMeta={(row) => [scoped ? null : project(row), agentName(row.agent), count(row.promptCount, 'prompt'), started(row)].filter(Boolean).join(' · ')}
       rowData={(row) => ({ 'data-live': isLiveRow(row) ? '' : undefined })}
     />
   );
 }
 
-/** A session's headline: its state mark (`sessionState`), then its title, or its fallback label marked Untitled. */
-function SessionHeadline({ row, now }: { row: SessionListRow; now: number }) {
+/** A session's headline: its title, or its fallback label. Its marks sit on the line below, so they take no room from it. */
+function SessionHeadline({ row }: { row: SessionListRow }) {
   const heading = sessionHeading(row);
+  if (heading.titled) return heading.title;
+  return heading.firstPrompt ?? <span className="font-normal text-muted">{UNTITLED_SESSION_LABEL}</span>;
+}
+
+/** The line under a session's headline: its state mark (`sessionState`), Untitled where its first prompt heads it, then its summary; null when it has none of them. */
+function sessionDetail(row: SessionListRow, now: number): ReactNode {
+  const heading = sessionHeading(row), state = sessionState(row, now), summary = cleanSessionText(row.summary, row.agent);
+  const untitled = !heading.titled && heading.firstPrompt !== null;
+  if (state.kind === 'ended' && !untitled) return summary;
   return (
     <>
-      <SessionStateMark state={sessionState(row, now)} now={now} className="mr-s2 align-text-bottom" />
-      {heading.titled ? heading.title : heading.firstPrompt === null
-        ? <span className="font-normal text-muted">{UNTITLED_SESSION_LABEL}</span>
-        : <><StatusChip className="mr-s2 align-text-bottom">Untitled</StatusChip>{heading.firstPrompt}</>}
+      <SessionStateMark state={state} now={now} className="mr-s2 align-middle" />
+      {untitled && <StatusChip className="mr-s2 align-middle">Untitled</StatusChip>}
+      {summary}
     </>
   );
 }

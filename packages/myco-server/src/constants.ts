@@ -1,6 +1,6 @@
 import { HARNESS_STOP_FEATURE } from '@goondocks/myco-shared/run-protocol';
-import { NEXT_CAPTURE_FOLDERS } from './db/schema-vNEXT-capture-folders.js';
-export const SERVER_SCHEMA_VERSION = NEXT_CAPTURE_FOLDERS;
+import { NEXT_BACKGROUND_WORK } from './db/schema-vNEXT-background-work.js';
+export const SERVER_SCHEMA_VERSION = NEXT_BACKGROUND_WORK;
 export const SERVER_AUTOMATIC = 'server.update.automatic';
 export const SERVER_CHANNEL = 'server.update.channel';
 /** How long a member token lives before it must be refreshed. */

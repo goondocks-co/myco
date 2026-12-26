@@ -197,6 +197,7 @@ describe('Health', () => {
       ['the last receipt two days old', { capture: [{ ...STATUS.capture[0]!, lastEventAt: NOW - 2 * 86_400_000 }] } as Partial<StatusResponse>, {}, { sessions: 'unknown' }],
       ['a transcript that stopped being read', {}, attention({ kind: 'transcripts_stopped', tone: 'warn', projectId: MYCO, transcripts: 1, latestAt: NOW, reasons: {} }), { sessions: 'attention' }],
       ['a full database', {}, attention({ kind: 'storage_filling', tone: 'bad', sizeBytes: 500_000_000, limitBytes: 500_000_000, reachesAt: null }), { database: 'no' }],
+      ['a job that reads conversations and keeps failing', {}, attention({ kind: 'job_failing', tone: 'warn', affects: 'conversations', jobs: ['transcript-parse'], reason: 'Error:unknown', failures: 9, since: NOW, latestAt: NOW }), { sessions: 'attention' }],
       ['learning counts still building', { learning: { ...STATUS.learning, state: 'building' } } as Partial<StatusResponse>, {}, { learning: 'unknown' }],
       ['a backlog waiting for its schedule, nothing running', {}, work({ running: [], waiting: [{ key: 'b', what: 'Learning', why: 'It starts when the server next checks.' }] }), {}],
       ['due learning no machine has taken', {}, work({ running: [], needsYou: [{ key: `unclaimed:${MYCO}:extract-curate`, what: 'Learning has waited 3 h with no machine taking it', why: 'x' }] }), { learning: 'attention' }],
@@ -365,6 +366,13 @@ describe('Health', () => {
     expect(within(needsYou).getByText('Integrity check found a problem')).toBeTruthy();
     expect(within(needsYou).getByRole('button', { name: 'Retry' })).toBeTruthy();
     expect(document.querySelector('[data-well-line="database"]')!.textContent).toContain('Couldn’t check store checks just now.');
+  });
+
+  it('says that something newer than the page needs attention in one line, and still answers the rest', async () => {
+    server(routes({ '/api/attention': () => Response.json({ items: [{ kind: 'moon_phase_wrong', tone: 'warn', retrying: true }], unavailable: ['moon_phase_wrong'], storage: ROOMY_STORAGE }) }));
+    mount('/status/health');
+    expect(await screen.findByText('Myco needs attention. Refresh this page to see what it is.')).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/undefined|moon/);
   });
 
   it('words a transcript that stopped being read with its next step, and no raw id', async () => {

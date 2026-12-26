@@ -149,8 +149,8 @@ it('releases a hold only on an authoritative answer: kept while its attempt adva
   const serverEnv = (recovery: unknown) => ({ ...env.serverEnv, recovery }) as never;
 
   expect(await recoveryHoldRelease(serverEnv(held.port), 2_000)).toBe(0);
-  expect(await recoveryHoldRelease(serverEnv({ ...held.port, settleHold: async () => { throw new Error('unreachable'); } }), 3_000)).toBe(0);
-  expect(await recoveryHoldRelease(serverEnv(undefined), 4_000)).toBe(0);
+  expect(await recoveryHoldRelease(serverEnv({ ...held.port, settleHold: async () => { throw new Error('unreachable'); } }), 3_000)).toMatchObject({ changed: 0, failure: { code: 'recovery_hold_unverified' } });
+  expect(await recoveryHoldRelease(serverEnv(undefined), 4_000)).toMatchObject({ changed: 0, failure: { code: 'recovery_hold_unverified' } });
   expect(holds(env)).toEqual([{ token, released_at: null, release_reason: null }]);
 
   held.carried.set(token, { id: 1, stage: 'complete' });

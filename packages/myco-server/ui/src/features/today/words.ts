@@ -9,6 +9,7 @@ import { interruptionWords } from '@goondocks/myco-shared/run-control';
  */
 import { runErrorWords } from '../work/words';
 import { kindWords, runNoun } from '../work/words';
+import { jobArea, type JobArea } from '@goondocks/myco-shared/vocabulary';
 import { taskDoing, taskVerb, taskWords } from '@goondocks/myco-shared/task-words';
 import { harnessToolsElsewhere } from '@goondocks/myco-shared/setup-guidance';
 import { HELD_CAPTURE_TTL_DAYS } from '@goondocks/myco-shared/member-protocol';
@@ -237,6 +238,11 @@ export type Decline = { label: string; to: string } | { label: string; turnOff: 
 /** A project's switches for what Myco does there. */
 const capabilitiesOf = (projectId: string): string => `${projectPath(projectId, PROJECT_SETTINGS_SUFFIX)}#${PROJECT_SETTINGS_ANCHORS.capabilities}`;
 
+/** Whether a server newer than this page sent the item: its kind, or what a failing job affects, is not one the page has words for. */
+export const unknownItem = (item: AttentionItem): boolean => !Object.hasOwn(ATTENTION_CHECKS, item.kind) || (item.kind === 'job_failing' && !jobArea.has(item.affects));
+
+const UNKNOWN_ITEM_WORDS: NeedsYouWords = { title: 'Myco needs attention. Refresh this page to see what it is.', detail: '', action: null };
+
 type TookOver = Extract<AttentionItem, { kind: 'agent_took_over' }>;
 
 /** One item in words. `loginWords` says what a login that took over is, where the reader knows. */
@@ -245,6 +251,7 @@ export function attentionWords(item: AttentionItem, now: number, projectName: (p
     const name = projectName(projectId);
     return name === null ? 'In a project you can’t see here.' : `In ${name}.`;
   };
+  if (unknownItem(item)) return UNKNOWN_ITEM_WORDS;
   switch (item.kind) {
     case 'repository_preparation_failed':
       return {
@@ -283,6 +290,14 @@ export function attentionWords(item: AttentionItem, now: number, projectName: (p
         detail: `${inProject(item.projectId)} Their work couldn’t be checked, so they count as failed. The first was ${when(item.since, now)}.`,
         action: { label: 'See the latest one', to: runPath(item.projectId, item.runId) },
       };
+    case 'job_failing': {
+      const { title, meaning, action } = JOB_AREA_WORDS[item.affects];
+      return {
+        title,
+        detail: `${meaning} The server has tried ${item.failures} times since ${clockOrDay(item.since, now)} and keeps trying. If this stays, report it with: ${item.jobs.join(', ')} (${item.reason}).`,
+        action,
+      };
+    }
     case 'search_index_behind': {
       const since = item.pendingSince ?? item.failingSince;
       return {
@@ -481,12 +496,29 @@ export function placementDetail({ people, unresolved, endedSignIns, endedCodes }
   ].join(' ');
 }
 
-/** What each attention check reads, for the line naming the checks that could not be read. */
+/** What a person notices while the server's own jobs for one thing keep failing, what still holds, and where to look. */
+const JOB_AREA_WORDS: Readonly<Record<JobArea, { title: string; meaning: string; action: NeedsYouWords['action'] }>> = {
+  conversations: { title: 'New conversations may be missing from their sessions', meaning: 'What agents send is saved, and appears once this works.', action: null },
+  titles: { title: 'New sessions may stay untitled', meaning: 'They get their titles once this works.', action: null },
+  learning: { title: 'Myco may not be learning from new sessions', meaning: 'The sessions are kept, and are learned from once this works.', action: null },
+  search: { title: 'Search may miss recent work', meaning: 'Earlier work is still found.', action: { label: 'See search upkeep', to: UPKEEP_ADDRESS } },
+  work: { title: 'Myco’s own work may not start on time', meaning: 'What is waiting keeps its place.', action: null },
+  figures: { title: 'Some figures may be out of date', meaning: 'Counts, costs and estimates can lag; the sessions themselves are not affected.', action: null },
+  cleanup: { title: 'Old records are not being cleared', meaning: 'Nothing is lost, and the database keeps space it could give back.', action: { label: 'See what holds the space', to: STORAGE_ADDRESS } },
+  deletion: { title: 'Deleted sessions are not fully removed yet', meaning: 'They are gone from every list, and some of their records remain until this works.', action: null },
+  access: { title: 'Expired access is not being cleared', meaning: 'An expired key or invitation is still refused; its record stays until this works.', action: null },
+  backups: { title: 'Automatic backup work is failing', meaning: 'Check that a recent backup exists.', action: { label: 'See backups', to: BACKUPS_ADDRESS } },
+  checks: { title: 'Automatic database checks are not running', meaning: 'The database is still in use, unchecked.', action: { label: 'See upkeep', to: UPKEEP_ADDRESS } },
+  releases: { title: 'Release states may be out of date', meaning: 'Sessions keep the state they had.', action: null },
+};
+
+/** What each attention check reads, for the line naming the checks that could not be read. It names every kind this page knows. */
 export const ATTENTION_CHECKS: Readonly<Record<AttentionKind, string>> = {
   repository_missing: 'project repositories',
   repository_preparation_failed: 'repository preparation',
   backup_overdue: 'backups',
   storage_filling: 'how full the database is',
+  job_failing: 'the server’s own jobs',
   outcome_failed: 'Myco’s work',
   runs_without_audit: 'agents’ accounts of their work',
   search_index_behind: 'search',

@@ -96,6 +96,18 @@ function scheduledFixture() {
   return f;
 }
 
+it('one Project that cannot be scheduled is on record as a failure while the others are scheduled', async () => {
+  const f = fixture({ bound: false });
+  for (const project of ['proj_1', 'proj_2']) { f.capability(project, 'canopy', true); f.receipt(project, NOW); }
+  f.sqlite.run("CREATE TRIGGER boom BEFORE INSERT ON agent_runs WHEN NEW.project_id='proj_1' BEGIN SELECT RAISE(ABORT,'boom'); END");
+  const held = () => f.sqlite.query('SELECT job,reason FROM job_failures').all();
+  expect((await runTick(f.env, NOW, { serverUrl: ORIGIN, wake: 'clock' })).scheduled).toEqual({ dispatched: 1, skipped: 0, failed: 1 });
+  expect(held()).toEqual([{ job: 'scheduled-tasks', reason: 'schedule_project_failed' }]);
+  f.sqlite.run('DROP TRIGGER boom');
+  await runTick(f.env, NOW + 60_000, { serverUrl: ORIGIN, wake: 'clock' });
+  expect(held()).toEqual([]);
+});
+
 describe('automatic maps while the Deployment stays busy', () => {
   for (const activity of ['idle', 'capture', 'dashboard'] as const) {
     it(`schedules a due map with a runner polling every two seconds and ${activity} activity`, async () => {
@@ -558,6 +570,9 @@ it('slows repeated repository failures for only their Project and clears the not
     f.capability('proj_1', 'canopy', false);
     expect(await notices()).toEqual([]);
     f.capability('proj_1', 'canopy', true);
+    f.setting('agent.tasks', {'canopy-map':{schedule:{enabled:false}}});
+    expect(await notices()).toMatchObject([{retryAt:null}]);
+    f.setting('agent.tasks', {});
     ended('knowledge-only', 'completed', NOW - 2000);
     f.sqlite.run("UPDATE agent_runs SET task='extract-curate' WHERE id='knowledge-only'");
     expect(await notices()).toMatchObject([{projectId:'proj_1',failure:{code:'access_refused'}}]);

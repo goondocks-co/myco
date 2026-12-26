@@ -7,7 +7,7 @@ import { eventContent } from '@myco-server-worker/core/event-content.js';
 import { stampRequest } from '@myco-server-worker/core/activity.js';
 import { CONTENT_WALL_MS } from '@myco-server-worker/core/content-budget.js';
 import { setStorageCleanupPaused } from '@myco-server-worker/core/storage-cleanup.js';
-import { recordStorageDay } from '@myco-server-worker/core/storage-report.js';
+import { recordStorageDay } from '@myco-server-worker/core/storage-day.js';
 import { BACKLOG_CHAINED_WAKE_MS, POWER_THRESHOLDS, runTick, tickPacer, WAKE_INTERVALS } from '@myco-server-worker/core/tick.js';
 import { WAKE_FLOOR_MS } from '@myco-server-worker/platform/bun/wake-loop.js';
 import { serverEnvFromBindings } from '@myco-server-worker/platform/cloudflare/env.js';
@@ -237,8 +237,8 @@ describe('hot event archive due work', () => {
         const env = { ...serverEnvFromBindings({ MYCO_DB: measured.db, BUCKET: memoryBlobStore(), SOURCE_LIMIT: recordingLimiter(), TOKEN_LIMIT: recordingLimiter() }), afterResponse: () => {} };
         await setStorageCleanupPaused(measured.db, true, NOW);
         await stampRequest(measured.db, NOW - POWER_THRESHOLDS.idleMs);
-        // The day's first wake also samples at random row ids; this reads a wake after it.
-        await recordStorageDay(env, NOW);
+        // The day's first wakes also sample at random row ids; this reads a wake after them.
+        while ((await recordStorageDay(env, NOW)).more);
         measured.reset();
         expect(await transcriptRetention(env, NOW)).toEqual({ changed: 0, more: false });
         const pass = measured.reads();

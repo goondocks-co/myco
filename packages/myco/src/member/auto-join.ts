@@ -177,6 +177,8 @@ export interface AutoJoinState {
   reason?: UncapturedReason;
   /** The Deployment's words for why, where it gave them. */
   detail?: string;
+  /** The repository's address belongs to a Project its person is not in. */
+  heldElsewhere?: true;
   projectId?: string;
   serverUrl: string;
   attemptAt: number;
@@ -819,7 +821,7 @@ const CONNECT_HINT = 'or run `myco member join` in it';
  * Deployment and is tried again. What is held of it is said too: held for the TTL, or held no more, past the cap or with age.
  */
 export function notCapturedNotice(
-  state: Pick<AutoJoinState, 'outcome' | 'reason' | 'detail' | 'serverUrl'>, { autoJoinRoots, asked }: { autoJoinRoots: readonly string[]; asked: boolean }, end: Pick<HeldEnd, 'held'> | null,
+  state: Pick<AutoJoinState, 'outcome' | 'reason' | 'heldElsewhere' | 'serverUrl'>, { autoJoinRoots, asked }: { autoJoinRoots: readonly string[]; asked: boolean }, end: Pick<HeldEnd, 'held'> | null,
 ): string | null {
   if (!asked) return null;
   const where = `"Needs you" on ${state.serverUrl}`;
@@ -832,7 +834,7 @@ export function notCapturedNotice(
     return `Myco is not capturing this repository yet: ${autoJoinRoots.length === 0 ? 'this machine captures no repository by itself' : `it is outside the folders this machine captures (${autoJoinRoots.join(', ')})`}. Connect it from ${where}, ${CONNECT_HINT}. ${held}`;
   }
   if (state.outcome !== 'missed') return null;
-  if (state.reason === undefined && state.detail === REPOSITORY_HELD) return `Myco is not capturing this repository yet. ${REPOSITORY_HELD} ${held}`;
+  if (state.heldElsewhere === true) return `Myco is not capturing this repository yet. ${REPOSITORY_HELD} ${held}`;
   switch (state.reason) {
     case 'no_remote': return `Myco is not capturing this repository yet: it has no git remote, so Myco cannot tell which project it belongs to. Connect it from ${where}, ${CONNECT_HINT}. ${held}`;
     case 'auto_create_off': return `Myco is not capturing this repository yet: ${state.serverUrl} creates projects only on its dashboard. An admin can connect it from "Needs you", ${CONNECT_HINT} with --project <name>. ${held}`;

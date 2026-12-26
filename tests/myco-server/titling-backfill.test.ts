@@ -26,8 +26,9 @@ import { runTick } from '@myco-server-worker/core/tick.js';
 import worker from '@myco-server-worker/index.js';
 import { OWNER_ENV, ownerCookie, settingsRevisionHeaders } from './helpers/owner.js';
 import { overwriteTitle, writeTitle } from '@myco-server-worker/db/session-titles.js';
-import { takeTitleCandidates as listTitleCandidates, untitledReason, type TitleWindow } from '@myco-server-worker/db/sessions/title-work.js';
+import { takeTitleCandidates as listTitleCandidates, TITLE_WORK_RECHECK_MS, untitledReason, type TitleWindow } from '@myco-server-worker/db/sessions/title-work.js';
 import { insertFixtureEvents, count, withHarness, publishFixture } from './helpers/fixtures.js';
+import { failingStatement } from './helpers/store-faults.js';
 import { runningEnv as sqliteEnv } from './helpers/running-env.js';
 
 const NOW = 4_000_000_000_000;
@@ -621,27 +622,18 @@ describe('why a wake of the titling convergence dispatched nothing', () => {
     expect((await request('PUT', '/api/settings/agent.tasks', { value: ['title-summary'] })).status).toBe(400);
   });
 
-  it('names a wake whose every candidate was refused before a run started, with the outcomes, once', async () => {
+  it('names a wake whose every candidate failed before a run started, and leaves those asleep while the sessions behind them are titled', async () => {
     const r = rig();
     r.setting('agent.tasks', { [TITLING_TASK]: { schedule: { intervalSeconds: 0 } } });
-    r.session('orphan', { project: 'proj_gone', imported: false });
+    for (let i = 0; i < TITLING_BACKFILL_BATCH; i += 1) r.session(`failing-${i}`, { imported: false, endedAt: NOW - 100 - i });
+    r.session('behind', { imported: false, endedAt: NOW - 1000 });
+    const env = { ...r.env, db: failingStatement(r.env.db, 'sessionTitle.claimAutomatic', { times: TITLING_BACKFILL_BATCH }).store };
     const events = waits();
-    expect(await backfillTitles(r.env, NOW, 'idle')).toBe(0);
-    expect(await backfillTitles(r.env, NOW + 1, 'idle')).toBe(0);
-    expect(events).toEqual([{ kind: 'titling_backfill_waiting', wait: 'skipped', until: null, outcomes: { error: 1 } }]);
-    // Nothing to title reports nothing, and a wait after it is reported again.
-    r.sqlite.run(`UPDATE sessions SET title = 'Named' WHERE session_id = 'orphan'`);
-    expect(await backfillTitles(r.env, NOW + 2, 'idle')).toBe(0);
-    r.sqlite.run(`UPDATE sessions SET title = NULL WHERE session_id = 'orphan'`);
-    expect(await backfillTitles(r.env, NOW + 3, 'idle')).toBe(0);
-    expect(events.length).toBe(2);
-    expect(await titlingBackfillProgress(r.env, NOW + 4)).toMatchObject({ owed: 1, waiting: null });
-    // A wake that dispatches forgets the wait: the same refusal after it is reported again.
-    r.session('good', { imported: false, endedAt: NOW - 500 });
-    expect(await backfillTitles(r.env, NOW + 5, 'idle')).toBe(1);
-    expect(await backfillTitles(r.env, NOW + 6, 'idle')).toBe(0);
-    expect(events.length).toBe(3);
-    expect(events[2]).toEqual(events[0]);
+    await expect(backfillTitles(env, NOW, 'idle')).rejects.toThrow('title_not_started');
+    expect(events).toEqual([{ kind: 'titling_backfill_waiting', wait: 'skipped', until: null, outcomes: { error: TITLING_BACKFILL_BATCH } }]);
+    expect(await backfillTitles(env, NOW + 1, 'idle')).toBe(1);
+    expect(r.runs().map((run) => run.sessionId)).toEqual(['behind']);
+    expect(await backfillTitles(env, NOW + TITLE_WORK_RECHECK_MS, 'idle')).toBe(TITLING_BACKFILL_BATCH);
   });
 
   it('reads the ceiling\'s window as the entry whose leaving frees a place, a lowered ceiling included, and reports no wait while nothing waits', async () => {

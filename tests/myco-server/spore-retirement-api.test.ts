@@ -56,6 +56,18 @@ describe('retiring and restoring a spore from the dashboard', () => {
     expect((await h.read()).spore.status).toBe('active');
   });
 
+  it('opens, retires, restores and erases a spore whose id is written percent-encoded in its address', async () => {
+    const h = await harness(), id = 'cobalt note/#1 é', at = `/api/projects/proj_1/spores/${encodeURIComponent(id)}`;
+    h.sqlite.run("UPDATE spores SET id=? WHERE id='sp1'", [id]);
+    expect((await h.get(at)).body.spore.id).toBe(id);
+    expect((await h.get(`${at}/curation`)).status).toBe(200);
+    for (const [revision, change, status] of [[0, 'retire', 'obsolete'], [1, 'restore', 'active']] as const) {
+      expect((await h.post(`${at}/${change}`, { reason: 'It no longer holds', revision })).body.spore).toMatchObject({ id, status });
+    }
+    expect((await h.post(`${at}/erase`, { revision: 2 })).status).toBe(200);
+    for (const broken of ['%E0%A4%A', encodeURIComponent('x'.repeat(193))]) expect((await h.get(`/api/projects/proj_1/spores/${broken}`)).status).toBe(404);
+  });
+
   it('retires with who, when and why, then restores the spore to search and the current list', async () => {
     const h = await harness();
     expect(await h.found()).toEqual(['sp1', 'sp2']);

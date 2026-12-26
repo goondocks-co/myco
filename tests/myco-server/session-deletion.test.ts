@@ -376,6 +376,7 @@ describe('a job that cannot step', () => {
     e.sqlite.run(`CREATE TRIGGER boom BEFORE DELETE ON attachments WHEN OLD.session_id='${S}' BEGIN SELECT RAISE(ABORT,'boom'); END`);
     const log = spyOn(console, 'log');
     try {
+      expect(await JOB_IMPLEMENTATIONS['session-deletion']!(e.serverEnv, NOW + 1, 'active')).toMatchObject({ more: true, failure: { code: 'session_deletion_failed' } });
       await drainSessionDeletions(e.serverEnv, NOW + 1);
       expect(log.mock.calls.some(call => String(call[0]).includes('session_deletion_step_failed'))).toBe(true);
     } finally { log.mockRestore(); }
@@ -383,7 +384,7 @@ describe('a job that cannot step', () => {
     expect(state('younger').state).toBe('complete');
     expect(state(S)).toMatchObject({ state: 'running' });
     expect((await deletionProgress(e.serverEnv.db, 'proj_1', S, NOW + 1))!.failure?.errorClass).toEqual(expect.any(String));
-    await expect(JOB_IMPLEMENTATIONS['session-deletion']!(e.serverEnv, NOW + 2, 'active')).rejects.toThrow('session_deletion_failed');
+    expect(await JOB_IMPLEMENTATIONS['session-deletion']!(e.serverEnv, NOW + 2, 'active')).toMatchObject({ more: false, failure: { code: 'session_deletion_failed' } });
     e.sqlite.run('DROP TRIGGER boom');
     await drainSessionDeletions(e.serverEnv, NOW + 2);
     expect(state(S)).toEqual({ state: 'complete', failure: null });

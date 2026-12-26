@@ -120,6 +120,26 @@ describe('a session\'s title work', () => {
     expect(ready((await takeTitleCandidates(r.serverEnv.db, window(NOW + TITLE_WORK_RECHECK_MS), 10)).freshClaims)).toEqual(['a']);
   });
 
+  it('leaves an archived Project\'s sessions out of every pass and count, and takes them again once it is brought back', async () => {
+    const r = rig();
+    r.session('ready', { imported: false });
+    r.session('asked', { imported: false, requested: NOW - 1000, endedAt: NOW - 40_000 });
+    r.session('refresh', { imported: false, title: 'Standing', titledAt: NOW - DAY, prompts: 2, endedAt: NOW - 60_000 });
+    r.sqlite.run(`UPDATE session_documents SET title_tracking = 1, open_turn_key = 'turn_2' WHERE session_id = 'refresh'`);
+    const taken = async (at: number) => {
+      const { freshClaims, freshRefreshes, backlogClaims } = await takeTitleCandidates(r.serverEnv.db, window(at), 10);
+      return [...ready([...freshClaims, ...freshRefreshes, ...backlogClaims]), ...ready(await takeTitleRequests(r.serverEnv.db, window(at), 10))];
+    };
+    const before = await taken(NOW);
+    expect(before.toSorted()).toEqual(['asked', 'ready', 'refresh']);
+    r.sqlite.run(`UPDATE projects SET archived_at = ? WHERE project_id = 'proj_1'`, [NOW]);
+    r.session('while-archived', { imported: false });
+    for (const at of [NOW, NOW + DAY]) expect(await taken(at)).toEqual([]);
+    expect(await titleWorkOwed(r.serverEnv.db)).toEqual({ building: false, live: 0, imported: 0 });
+    r.sqlite.run(`UPDATE projects SET archived_at = NULL WHERE project_id = 'proj_1'`);
+    expect((await taken(NOW + 1)).sort()).toEqual([...before, 'while-archived'].sort());
+  });
+
   it('waits longer each time it finds a session\'s capture still unsettled, and is ready as soon as a look finds it settled', async () => {
     const r = rig();
     r.session('a', { imported: false });

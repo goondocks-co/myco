@@ -10,7 +10,7 @@ import type { AgentsList } from '@goondocks/myco-shared/agents-list';
 import { takenOverLogin } from '../admin/agents/words';
 import { CAPABILITY_WORDS } from '../admin/project/Capabilities';
 import { retrying, type AttentionAnswer, type AttentionItem, type UncapturedGroup, type UncapturedList, type UncapturedRemoteless, type UncapturedRootItem } from './wire';
-import { ATTENTION_CHECKS, attentionWords, listed, repositoryWords, type Decline, type NeedsYouWords } from './words';
+import { ATTENTION_CHECKS, attentionWords, listed, unknownItem, repositoryWords, type Decline, type NeedsYouWords } from './words';
 
 const TONE_LABEL = { warn: 'Needs attention', bad: 'Failing' } as const;
 
@@ -22,7 +22,7 @@ export function NeedsYouItem({ tone, words }: { tone: AttentionItem['tone']; wor
       <span className="flex h-lh shrink-0 items-center t-body"><HealthDot tone={tone} label={TONE_LABEL[tone]} /></span>
       <div className="flex min-w-0 flex-col gap-s1">
         <p className="t-body font-medium text-ink">{words.title}</p>
-        <p className="t-small text-muted">{words.detail}</p>
+        {words.detail !== '' && <p className="t-small text-muted">{words.detail}</p>}
         {words.retryTask !== undefined && <>
           <Button size="sm" onClick={() => setRetrying(true)}>Try now</Button>
           <RunTaskConfirm projectId={words.retryTask.projectId} task={retrying ? words.retryTask.task : null} admin now={Date.now()} onOpenChange={setRetrying}
@@ -135,16 +135,16 @@ export function needsYouCount(answer: AttentionAnswer | undefined, repositories:
   return items.attention.length + items.server.length + ((repositories?.length ?? 0) > 0 ? 1 : 0);
 }
 
-/** The attention items a person must act on: those Myco still tries again by itself are Myco's work, stuck or failing. */
-export const needsPerson = (answer: AttentionAnswer | undefined): AttentionItem[] => (answer?.items ?? []).filter((item) => !retrying(item));
+/** The attention items a person must act on: those Myco still tries again by itself are Myco's work, stuck or failing. One this page does not know is always shown. */
+export const needsPerson = (answer: AttentionAnswer | undefined): AttentionItem[] => (answer?.items ?? []).filter((item) => !retrying(item) || unknownItem(item));
 
 function rowsOf({ admin, answer, repositories, server, agents, now, projectName }: NeedsYouProps): Row[] {
   const items = needsItems(needsPerson(answer), server.items);
   const seen = new Map<string, number>();
   const attention = items.attention.map((item): Row => {
     const words = attentionWords(item, now, projectName, (moved) => takenOverLogin(agents, moved));
-    // An item keeps its row, and what was done on it, when another leaves the list: its kind, project and task name it.
-    const named = `${item.kind}:${'projectId' in item ? item.projectId : ''}:${'task' in item ? item.task : ''}`;
+    // An item keeps its row, and what was done on it, when another leaves the list: its kind, project and task, or what it affects, name it.
+    const named = `${item.kind}:${'projectId' in item ? item.projectId : ''}:${'task' in item ? item.task : ''}${'affects' in item ? item.affects : ''}`;
     const nth = seen.get(named) ?? 0;
     seen.set(named, nth + 1);
     const key = `${named}:${nth}`;
@@ -173,7 +173,7 @@ function waitingRows(waiting: UncapturedList, rest: RestOfWaiting, now: number, 
 
 /** What could not be read, and what is still being read, in quiet lines, so a short list is never taken for all clear. */
 function Unchecked({ props }: { props: NeedsYouProps }) {
-  const names = [...new Set([...(props.answer?.unavailable ?? []).map((kind) => ATTENTION_CHECKS[kind]), ...props.server.unchecked])];
+  const names = [...new Set([...(props.answer?.unavailable ?? []).map((kind) => ATTENTION_CHECKS[kind] ?? 'something newer than this page'), ...props.server.unchecked])];
   if (props.repositories.error) names.push('repositories');
   const checking = [...(props.admin && props.pending ? ['the server’s own checks'] : []), ...(props.admin ? props.server.checking : []), ...(props.repositories.pending ? ['repositories'] : [])];
   return <>

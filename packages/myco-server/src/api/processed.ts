@@ -20,10 +20,8 @@ const PROCESSED_SECURITY = {
  * `owner` and `page`.
  */
 export const handleProcessedBody = projectRead(dashboardPolicies.processed, ({ params, searchParams }) => {
-  const { kind } = params;
+  const { kind, id } = params;
   if (!isProcessedBodyKind(kind)) return notFound();
-  let id: string;
-  try { id = decodeURIComponent(params.id); } catch { return notFound(); }
   if (!isDocumentBodyKind(kind)) return { kind, id } as const;
   const sessionId = searchParams.get('session'), owner = searchParams.get('owner');
   const generation = Number(searchParams.get('generation')), page = Number(searchParams.get('page'));

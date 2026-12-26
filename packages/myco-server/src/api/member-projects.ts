@@ -18,7 +18,7 @@ import {
   isProjectId,
   LEGACY_PROJECT_ID_FIELD,
   MAX_REMOTE_CHARS,
-  normalizeRemote, type PROJECT_CREATION_REFUSALS, REPOSITORY_HELD, REPOSITORY_LABEL_MAX, repositoryLabelRefusal,
+  normalizeRemote, type PROJECT_CREATION_REFUSALS, REPOSITORY_HELD_ANSWER, REPOSITORY_LABEL_MAX, repositoryLabelRefusal,
 } from '@goondocks/myco-shared/member-protocol';
 import { PROJECT_NAME_MAX } from '../db/storage/projects.js';
 import type { RepositoryState } from '../core/repository-placement.js';
@@ -97,14 +97,15 @@ function repositoryOf(body: Readonly<Record<string, unknown>>): { rootKey: strin
 /** What `POST /members/projects/resolve` answers. */
 type RepositoryAnswer =
   | { persisted: true; projectId: string; name: string; created: boolean }
-  | { persisted: false; code: UncapturedReason | 'invalid_field' | 'no_project'; reason: string };
+  | { persisted: false; code: UncapturedReason | 'invalid_field'; reason: string }
+  | typeof REPOSITORY_HELD_ANSWER;
 
 const invalid = (reason: string): Response => ok({ persisted: false, code: 'invalid_field', reason } satisfies RepositoryAnswer);
 /** A remote as a request may carry it; a checkout whose remote names no host is an ordinary one, and is read as having none. */
 const remoteRefusal = (remote: unknown): string | null =>
   remote === undefined || (typeof remote === 'string' && remote.length <= MAX_REMOTE_CHARS) ? null : `remote must be at most ${MAX_REMOTE_CHARS} characters`;
 /** The address belongs to a Project this person is not in. */
-const heldElsewhere = (): Response => ok({ persisted: false, code: 'no_project', reason: REPOSITORY_HELD } satisfies RepositoryAnswer);
+export const heldElsewhere = (): Response => ok(REPOSITORY_HELD_ANSWER satisfies RepositoryAnswer);
 /** What a machine is told when its stored connections kept an edit from landing. */
 const unwritten = ({ refused, detail }: { refused: string; detail?: string }): Response =>
   Response.json({ persisted: false, code: refused, reason: detail ?? 'the connections changed; retry the edit' }, { status: refused === 'conflict' ? 409 : 400 });

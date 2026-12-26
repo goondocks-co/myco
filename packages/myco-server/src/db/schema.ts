@@ -44,6 +44,7 @@ import { SESSION_PACK_STEPS } from './schema-steps-session-packs.js';
 import { RELEASE_WORK_GENERATION_STEPS } from './schema-steps-release-work-generation.js';
 import { RUNNER_PAYER_STEPS } from './schema-steps-runner-payer.js';
 import { AGENTS_LIST_STEP } from './schema-steps-agents-list.js';
+import { BACKGROUND_WORK_STEP } from './schema-steps-background-work.js';
 import { DECISION_USES_STEP } from './schema-steps-decision-uses.js';
 import { CAPTURE_FOLDERS_STEP } from './schema-steps-capture-folders.js';
 import { RUNNER_MACHINE_STEPS } from './schema-steps-runner-machine.js';
@@ -2540,6 +2541,7 @@ export const SCHEMA_STEPS: readonly SchemaStep[] = [
   stamp(AGENTS_LIST_STEP),
   stamp(DECISION_USES_STEP),
   stamp(CAPTURE_FOLDERS_STEP),
+  stamp(BACKGROUND_WORK_STEP),
 ];
 
 /** Every statement of every step, in application order. */

@@ -4,7 +4,6 @@
  * and its creator's membership together.
  */
 import { describe, expect, it } from 'bun:test';
-import { REPOSITORY_HELD } from '@goondocks/myco-shared/member-protocol';
 import { PROJECT_LIMIT_REACHED } from '@goondocks/myco-shared/vocabulary';
 import { commit } from '@myco-server-worker/db/index.js';
 import { membershipChange } from '@myco-server-worker/db/identity/project-memberships.js';
@@ -56,7 +55,9 @@ const rig = async () => {
 };
 type Rig = Awaited<ReturnType<typeof rig>>;
 const ROOT = 'a'.repeat(16), REMOTE = 'https://github.com/acme/engine.git', ADDRESS = 'github.com/acme/engine';
-const held = { persisted: false, code: 'no_project', reason: REPOSITORY_HELD };
+// A machine of 2.0.0-alpha.52 compares this code and this whole sentence; a later one reads `reasonCode`.
+const REPOSITORY_HELD = 'That repository is already connected to a Project you are not in. Ask an administrator to add you.';
+const held = { persisted: false, code: 'no_project', reasonCode: 'repository_held', reason: REPOSITORY_HELD };
 
 /** The member's machine is told to join this repository whatever its remote names. */
 const told = (r: Rig, machine: string) => r.sqlite.run("INSERT INTO machine_settings(machine_id,leaf,value,updated_at,updated_by) VALUES(?,'capture.connect_roots',?,1,'mem_machine_1')", [machine, JSON.stringify({ [ROOT]: '' })]);
@@ -197,8 +198,8 @@ describe('a Project moved here from Myco 1.4', () => {
 describe('a repository’s address', () => {
   it('held by a Project the caller is not in is answered alike whether that Project is active or archived, on connect, resolve and join', async () => {
     const asked: Record<string, [(r: Rig) => Promise<Response>, number, Record<string, unknown>]> = {
-      connect: [r => r.browse(MEMBER, `/api/uncaptured/machine_2/${ROOT}/connect`, {}), 409, { error: 'no_project', reason: REPOSITORY_HELD }],
-      'connect to a Project they are in': [r => r.browse(MEMBER, `/api/uncaptured/machine_2/${ROOT}/connect`, { projectId: 'proj_1' }), 409, { error: 'no_project', reason: REPOSITORY_HELD }],
+      connect: [r => r.browse(MEMBER, `/api/uncaptured/machine_2/${ROOT}/connect`, {}), 409, { error: 'repository_held', reason: REPOSITORY_HELD }],
+      'connect to a Project they are in': [r => r.browse(MEMBER, `/api/uncaptured/machine_2/${ROOT}/connect`, { projectId: 'proj_1' }), 409, { error: 'repository_held', reason: REPOSITORY_HELD }],
       resolve: [r => r.send(MEMBER, '/members/projects/resolve', { rootKey: ROOT, label: 'engine', remote: REMOTE }), 200, held],
       'join by name': [r => r.send(MEMBER, '/members/projects/resolve', { rootKey: ROOT, label: 'engine', remote: REMOTE, projectId: 'proj_1' }), 200, held],
       'join with a new Project': [r => r.send(MEMBER, '/members/projects', { name: 'engine', remote: REMOTE }), 200, held],

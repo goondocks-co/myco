@@ -25,6 +25,7 @@ export function seedRecoveryEdges(copy: Database, project: string, seed: SeededD
   copy.run("INSERT INTO entry_proofs(runner_id,login_id,agent,model,effort,version,agent_version,worked,at) VALUES (?,'lg_recovery','agent','','','1','1',1,?)", [runner, now]);
   copy.run(`INSERT INTO agent_tests(id,runner_id,agent,login_id,version,model,sign_in,state,created_at,created_by,ends_at)
     VALUES ('recovery-test',?,'agent','lg_recovery','1','',0,'waiting',?,'owner',?)`, [runner, now, expires]);
+  copy.run("INSERT INTO job_failures(job,failures,first_failed_at,last_failed_at,reason) VALUES ('storage-day',2,?,?,'database_error')", [now, now]);
   copy.run("INSERT INTO store_size_days(day,measured_at,size_bytes) VALUES ('2026-01-01',?,1)", [now]);
   copy.run("INSERT INTO backup_publications(key,expires_at) VALUES ('backups/recovery-pending.json',?)", [expires]);
   copy.run('UPDATE deployment_ownership SET setup_completed_at=? WHERE id=1', [now]);

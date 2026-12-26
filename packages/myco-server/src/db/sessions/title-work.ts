@@ -8,6 +8,7 @@ import type { CatchupFamily } from '../projections/family.js';
 import { notTombstonedSql, titleRunInFlightSql } from '../session-read-model.js';
 import { capturePendingSql, captureStoppedSql, captureUnsupportedSql } from './capture-progress.js';
 import { sessionMaterialReadySql } from './material.js';
+import { projectAcceptsWorkSql } from '../settings/admission.js';
 
 /** How long a titling run may take. The task definition says the same (`title-summary.yaml`); this is the bound the claim's in-flight window is computed from. */
 export const TITLING_RUN_TIMEOUT_SECONDS = 300;
@@ -19,7 +20,8 @@ export const OWNER_TITLING_WINDOW_MS = TITLING_RUN_TIMEOUT_SECONDS * 1000 + RUN_
  * has fallen behind), kept by triggers on the session's own columns and its live document. A row sleeps on a deadline or
  * a condition; a promotion reads the rows now due and decides, in one statement, whether each is ready or sleeps again.
  * A pass then takes ready rows in the order they are titled, so what it reads does not grow with the sessions held.
- * Everything a promotion decides is read fresh: a trigger records only that a row should be looked at.
+ * Everything a promotion decides is read fresh: a trigger records only that a row should be looked at. A row waiting for
+ * its first material, or whose Project is archived, sleeps with no deadline until a trigger wakes it.
  */
 const TITLE_WORK_PROJECTION = 'session_title_work';
 const TITLE_WORK_PHASE = 'titleWork';
@@ -46,7 +48,8 @@ const WORK_GONE = `(s.session_id IS NULL OR NOT ${notTombstonedSql('s')} OR CASE
     ELSE NOT (${titleBehindSql('s', 'd')}) END)`;
 
 /** What a row is waiting for, in the order that decides it: gone, then each condition a session must meet before it is ready. */
-const reason = (now: string, idleBefore: string) => `CASE WHEN ${WORK_GONE} THEN 'gone' WHEN k.mode='claim' THEN CASE
+const reason = (now: string, idleBefore: string) => `CASE WHEN ${WORK_GONE} THEN 'gone'
+  WHEN NOT ${projectAcceptsWorkSql('k.project_id')} THEN 'archived' WHEN k.mode='claim' THEN CASE
     WHEN s.ended_at IS NULL AND s.last_received_at>${idleBefore} THEN 'quiet'
     WHEN ${REQUEST_PENDING} AND s.last_received_at>${now}-${SESSION_END_SETTLE_MS} THEN 'settling'
     WHEN NOT ${MATERIAL_HELD} THEN 'material'
@@ -78,8 +81,8 @@ const dropSql = (keys: string) => `DELETE FROM session_title_work WHERE (project
  */
 const upsertSql = (keys: string, now: string, idleBefore: string) => `INSERT INTO session_title_work(project_id,session_id,mode,ready,waits,due_at,rank_at,cohort,checks)
   SELECT project_id,session_id,mode,why='ready',
-    CASE why WHEN 'quiet' THEN 'quiet' WHEN 'material' THEN 'material' ELSE 'timer' END,
-    CASE why WHEN 'quiet' THEN last_received_at WHEN 'material' THEN 0 WHEN 'settling' THEN last_received_at+${SESSION_END_SETTLE_MS}
+    CASE WHEN why='quiet' THEN 'quiet' WHEN why IN ('material','archived') THEN 'material' ELSE 'timer' END,
+    CASE why WHEN 'quiet' THEN last_received_at WHEN 'material' THEN 0 WHEN 'archived' THEN 0 WHEN 'settling' THEN last_received_at+${SESSION_END_SETTLE_MS}
       WHEN 'retry' THEN titled_at+CASE mode WHEN 'refresh' THEN ${TITLING_REFRESH_RETRY_MS} ELSE ${OWNER_TITLING_WINDOW_MS} END+1
       WHEN 'ready' THEN 0 ELSE ${recheckAfter(now, 'checks')} END,
     rank_at,cohort,CASE WHEN why IN ('pending','inflight','caught_up') THEN checks+1 ELSE 0 END

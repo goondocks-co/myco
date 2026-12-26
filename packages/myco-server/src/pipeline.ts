@@ -19,6 +19,7 @@ import { authorizeHttp, sessionRefusal } from './auth/http-authorization.js';
 import { deny, type Principal } from './auth/operation-input.js';
 import { emptyBodyRefusal, LINK_REQUIRES_ADMIN } from './auth/members.js';
 import { PROJECT_MEMBER_REFUSALS } from '@goondocks/myco-shared/vocabulary';
+import { heldElsewhere } from './api/member-projects.js';
 import { decodeBody, parseJsonObject, type DecodedBody } from './api/scope.js';
 import { RAW_CACHE_HEADERS } from './core/raw-resources.js';
 import { receiveTelemetry } from './core/telemetry-receiver.js';
@@ -239,10 +240,15 @@ function workerLivenessAnswer(path: string): Response {
   return Response.json({ persisted: true, [path === '/worker/end' ? 'ended' : 'held']: false, reason: LEASE_UNHELD.stale });
 }
 
+/** Records a terminal refusal of a member's own request. */
+function refused(auth: MemberAuth, shape: Shape, classifier: Classifier, named: Record<string, string> = {}): void {
+  emit({ kind: shape === 'stored' ? 'blob_refused' : shape === 'answered' ? 'mcp_refused' : 'ingest_refused', memberId: auth.memberId, tokenId: auth.tokenId, reason: classifier, ...named });
+}
+
 /** A terminal refusal of the caller's own request: 200, never retried, in the route's refusal shape, carrying the classifier as its `code` beside the `reason`; telemetry carries the classifier only. */
 function refuse(auth: MemberAuth, route: MemberRoute, reason: string, classifier: Classifier, named: Record<string, string> = {}): Response {
   const shape = shapeOf(route);
-  emit({ kind: shape === 'stored' ? 'blob_refused' : shape === 'answered' ? 'mcp_refused' : 'ingest_refused', memberId: auth.memberId, tokenId: auth.tokenId, reason: classifier, ...named });
+  refused(auth, shape, classifier, named);
   // A refusal of captured records also says whether it is final, for a member that does not know the code.
   return refusalResponse(shape, classifier, reason, 'terminal', undefined, route.capture === false ? {} : { final: refusalFinal(classifier) });
 }
@@ -415,6 +421,7 @@ export function createServer(deps: ServerDeps) {
           if (member === null) return anonymous();
           if (matched.route.authorization === undefined) return forbiddenToMember();
         }
+        if (!matched.named) return sessionRefusal(deny('not_found'));
         const bodyBound = (matched.route as { maxBodyBytes?: number }).maxBodyBytes ?? MAX_BODY_BYTES;
         const bounded = await boundedRequest(request, bodyBound);
         if (bounded === null) return refuseOversized(bodyBound);
@@ -757,7 +764,11 @@ export function createServer(deps: ServerDeps) {
         const { code, message } = authorization;
         if (code === 'placing') return unavailableFor(route);
         if (code === 'lookup_miss') return Response.json({ persisted: true, project: null });
-        if (code === 'no_project' || code === 'repository_held') return refuse(auth, route, message, 'no_project');
+        if (code === 'repository_held') {
+          refused(auth, shapeOf(route), 'no_project');
+          return heldElsewhere();
+        }
+        if (code === 'no_project') return refuse(auth, route, message, code);
         if (code === 'not_found' && route.authorization.resolver === 'member') return Response.json({ persisted: false, code, reason: PROJECT_MEMBER_REFUSALS[code] });
         if (code === 'bootstrap') return refuse(auth, route, LINK_REQUIRES_ADMIN, 'link_requires_admin');
         if (code === 'owner_pending' || code === 'not_owner') return Response.json({ persisted: false, code, reason: code });

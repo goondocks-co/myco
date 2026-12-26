@@ -26,6 +26,7 @@ import { scheduleLeaves, scheduledTasks } from './schedule-rules.js';
  * - quick jobs are held: the chosen bundled provider is not one Myco offers, or its key cannot answer;
  * - a decision model provider is held, whether or not Myco asks it again by itself, and for a removed key only within
  *   the outcome window;
+ * - a background job of this server has failed `JOB_FAILURES_NOTICED` times in a row over at least `JOB_FAILING_MS`;
  * - the server placed people in projects, whatever it found, and no administrator has said that is reviewed.
  *
  * A failure Myco tries again by itself says so in `retrying`, decided from recorded state by the admission the work
@@ -68,8 +69,10 @@ import type { StorageAnswer, StorageNotice, StorageSummary } from '@goondocks/my
 import { readStorage, storageNotice, storageSummary } from './storage-report.js';
 import { quickJobsHold } from './completion/configured-provider.js';
 import type { QuickJobsHold } from '@goondocks/myco-shared/settings-contract';
-import { keyDecisionHold, membershipUpgradePhase, type DecisionHold, type DecisionProvider } from '@goondocks/myco-shared/vocabulary';
+import { jobArea, keyDecisionHold, membershipUpgradePhase, type DecisionHold, type DecisionProvider, type JobArea } from '@goondocks/myco-shared/vocabulary';
 import { heldDecisionProviders } from './decision/decisions.js';
+import { jobFailures } from '../db/maintenance/job-failures.js';
+import { jobAreaOf } from './jobs.js';
 
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
@@ -83,6 +86,9 @@ export const SET_ASIDE_LOOKBACK_MS = 7 * DAY_MS;
 export const CAPABILITY_HOLD_MS = 30 * MINUTE_MS;
 /** How far ahead an access key's expiry is announced. */
 export const ACCESS_KEY_NOTICE_MS = 7 * DAY_MS;
+/** A job's failures in a row, and the time they span, before it needs someone: one bad minute clears itself. */
+export const JOB_FAILURES_NOTICED = 3;
+export const JOB_FAILING_MS = 30 * MINUTE_MS;
 /** How long the recovery producer is given to say what its last attempt did. */
 const PRODUCER_STATUS_MS = 5_000;
 
@@ -111,6 +117,7 @@ export type AttentionItem =
   | { kind: 'people_placed'; tone: 'warn'; generation: number; people: number; projects: number; unresolved: number; endedSignIns: number; endedCodes: number }
   | { kind: 'people_in_no_project'; tone: 'warn'; people: number }
   | { kind: 'run_body_stuck'; tone: 'warn'; bodies: StuckRunBody[]; hasMore: boolean }
+  | { kind: 'job_failing'; tone: 'warn'; affects: JobArea; jobs: string[]; reason: string; failures: number; since: number; latestAt: number }
   | { kind: 'schema_mismatch'; tone: 'bad'; expected: number; found: number | null }
   | NonNullable<Awaited<ReturnType<typeof unreadableSecrets>>>
   | { kind: 'quick_jobs_held'; tone: 'warn'; hold: QuickJobsHold }
@@ -317,6 +324,19 @@ const RULES: readonly Rule[] = [
       return page.bodies.length === 0 ? [] : [{ kind: 'run_body_stuck', tone: 'warn', ...page }];
     },
   },
+  {
+    // One item for each thing a person notices, whatever number of jobs behind it fail.
+    kind: 'job_failing',
+    read: async (env) => {
+      const failing = (await jobFailures(env.db)).filter((row) => row.failures >= JOB_FAILURES_NOTICED && row.latestAt - row.since >= JOB_FAILING_MS);
+      return jobArea.values.flatMap((affects): AttentionItem[] => {
+        const rows = failing.filter(({ job }) => jobAreaOf(job) === affects).sort((a, b) => b.latestAt - a.latestAt || b.failures - a.failures);
+        const [latest] = rows;
+        return latest === undefined ? [] : [{ kind: 'job_failing', tone: 'warn', affects, jobs: rows.map(({ job }) => job), reason: latest.reason,
+          failures: Math.max(...rows.map(({ failures }) => failures)), since: Math.min(...rows.map(({ since }) => since)), latestAt: latest.latestAt }];
+      });
+    },
+  },
 ];
 
 /** Every rule, each read on its own so one that fails is named and the rest still answer. */
@@ -350,7 +370,7 @@ export async function readProjectAttention(env: ServerEnv, scope: ProjectKey, no
   };
 }
 
-/** A repository's failure streak with when its work is next due; null while the schedule is off, when nothing starts it. */
+/** A repository's failure streak with when its work is next due; null while no schedule that is on starts it. */
 type RepositoryNotice = Omit<RepositoryFailureStreak, 'retryAt'> & { retryAt: number | null };
 
 /** Repository notices follow the configured normal interval unless their reason requires back-off. */
@@ -358,10 +378,10 @@ async function readRepositoryAttention(env: ServerEnv, projectId?: string): Prom
   const failures = await repositoryFailureStreaks(env.db, projectId);
   if (failures.length === 0) return [];
   const leaves = await scheduleLeaves(env);
-  if (!leaves.enabled) return failures.map(failure => ({ ...failure, retryAt: null }));
-  const tasks = scheduledTasks(leaves.overrides);
+  const tasks = leaves.enabled ? scheduledTasks(leaves.overrides) : [];
   return failures.map(failure => {
     const schedule = tasks.find(row => row.task === failure.task)?.schedule;
-    return failure.backoff || schedule === undefined ? failure : { ...failure, retryAt: failure.latestAt + schedule.intervalSeconds * 1000 };
+    if (schedule === undefined) return { ...failure, retryAt: null };
+    return failure.backoff ? failure : { ...failure, retryAt: failure.latestAt + schedule.intervalSeconds * 1000 };
   });
 }

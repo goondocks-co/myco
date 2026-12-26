@@ -521,7 +521,7 @@ const RELOAD_SCRIPT = [
   'say() { echo "$(date +%Y-%m-%dT%H:%M:%S) myco reload of $label: $*"; }',
   'pid_listed() { launchctl list "$label" 2>/dev/null | sed -n \'s/.*"PID" = \\([0-9]*\\);.*/\\1/p\'; }',
   'sleep 1',
-  'trap \'say "stopped after unload; run myco worker install"; exit 1\' TERM HUP INT',
+  'trap \'say "stopped after unload; it runs again at the next login, or once $unit is loaded by hand"; exit 1\' TERM HUP INT',
   'say "unloading"',
   'launchctl unload "$unit"',
   'held=0',
@@ -540,7 +540,7 @@ const RELOAD_SCRIPT = [
   '  say "not loaded yet; trying again in $pause s"',
   '  sleep "$pause"; waited=$((waited + pause)); pause=$((pause * 2)); if [ "$pause" -gt 8 ]; then pause=8; fi',
   'done',
-  'say "could not be loaded again; it runs again after myco worker install or the next login"',
+  'say "could not be loaded again; it runs again at the next login, or once $unit is loaded by hand"',
   'exit 1',
 ].join('\n');
 

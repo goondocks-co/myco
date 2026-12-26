@@ -22,7 +22,9 @@ import { commitAttributedWrite } from '../db/runs/attribution.js';
 import { LEARNING_TOOL } from './tool-catalogue.js';
 import { ackRecordStatement, assignableCards, assignedCardRows, completionProgressStatement, coverCardsStatement } from '../db/learning/progress.js';
 import { advanceLearningDeadlines, learningDeadlinesPending } from '../db/learning/ready.js';
-import { latestLearningCompletion, learningCountsReady, readLearningRollup } from '../db/learning/counts.js';
+import { latestLearningCompletion, learningCountsReady, readLearningRollup, readNextCards } from '../db/learning/counts.js';
+import { readQuietPolicy } from '../db/learning/quiet-policy.js';
+import { TITLING_IDLE_CLOSE_MINUTES_DEFAULT } from '../constants.js';
 
 /** Due cards one slice reads at most. */
 const LEARNING_SLICE_CARDS = 200;
@@ -134,6 +136,10 @@ interface LearningStatus {
   dueCards: number;
   signalCards: number;
   turnsAwaitingCards: number;
+  /** When the next session's turns are due to be summarized, at `asOf` or before while one is due now; null while none has a time. */
+  nextCardsAt: number | null;
+  /** How long a session with no end is quiet before its turns are summarized. */
+  quietMinutes: number;
   partialTurns: number;
   agedOutSessions: number;
   awaitingPublication: number;
@@ -150,11 +156,13 @@ interface LearningStatus {
  */
 export async function readLearningStatus(db: RelationalStore, now = Date.now(), scope?: { projectId: string }): Promise<LearningStatus> {
   await advanceLearningDeadlines(db, now);
-  const [pending, rollup, counted, last] = await Promise.all([
+  const [pending, rollup, counted, last, nextCardsAt, policy] = await Promise.all([
     learningDeadlinesPending(db, now),
     readLearningRollup(db, scope),
     learningCountsReady(db),
     scope === undefined ? latestLearningCompletion(db) : Promise.resolve(undefined),
+    readNextCards(db, now, scope),
+    readQuietPolicy(db),
   ]);
   return {
     state: pending || !counted ? 'building' : 'ready', asOf: now,
@@ -162,6 +170,8 @@ export async function readLearningStatus(db: RelationalStore, now = Date.now(), 
     dueCards: rollup.due_cards,
     signalCards: rollup.signal_cards,
     turnsAwaitingCards: rollup.pending_cards,
+    nextCardsAt: rollup.pending_cards > 0 ? nextCardsAt : null,
+    quietMinutes: policy?.effectiveMinutes ?? policy?.pendingMinutes ?? TITLING_IDLE_CLOSE_MINUTES_DEFAULT,
     partialTurns: rollup.partial_turns,
     agedOutSessions: rollup.aged_out_sessions,
     awaitingPublication: rollup.awaiting_publication,
@@ -170,9 +180,14 @@ export async function readLearningStatus(db: RelationalStore, now = Date.now(), 
   };
 }
 
+const quietWords = (minutes: number): string => {
+  const [count, unit] = minutes % 60 === 0 ? [minutes / 60, 'hour'] : [minutes, 'minute'];
+  return `${count} ${unit}${count === 1 ? '' : 's'}`;
+};
+
 /**
- * The status line: what is due, what waits and why, and spend against the day's budget. The last completion is an
- * instant the reader's own screen words. Sessions closed unlearned (`agedOutSessions`) are history, not waiting work:
+ * The status line: what is due, what waits and why, and spend against the day's budget. The last completion and the
+ * next session's time are instants the reader's own screen words. Sessions closed unlearned (`agedOutSessions`) are history, not waiting work:
  * Health says them once, as a number it formats.
  */
 export function learningStatusLine(status: LearningStatus, budget: { dailyUsd: number; automaticUsd: number | null; manualUsd: number | null } | null, waitingForSignIn = false, heldByBudget = false): string {
@@ -182,7 +197,7 @@ export function learningStatusLine(status: LearningStatus, budget: { dailyUsd: n
   const parts = [
     ...(ready ? [] : ['Nothing is waiting to be learned']),
     ...(status.dueSessions > 0 || status.state === 'building' ? [`${n(status.dueSessions, 'session')} ready to learn (${n(status.dueCards, 'summary', 'summaries')} to learn from)`] : []),
-    ...(status.turnsAwaitingCards > 0 || status.state === 'building' ? [`${n(status.turnsAwaitingCards, 'turn')} waiting to be summarized`] : []),
+    ...(status.turnsAwaitingCards > 0 || status.state === 'building' ? [`${n(status.turnsAwaitingCards, 'turn')} waiting to be summarized, a whole session together, once it ends or has been quiet for ${quietWords(status.quietMinutes)}`] : []),
     ...(status.partialTurns > 0 ? [`${n(status.partialTurns, 'turn')} summarized from only part of the turn`] : []),
     ...(status.awaitingPublication > 0 ? [`${n(status.awaitingPublication, 'session')} waiting to become readable`] : []),
     ...(ready && waitingForSignIn ? ['waiting for a runner that can sign in'] : []),

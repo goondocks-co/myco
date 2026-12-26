@@ -37,7 +37,7 @@ const NOT_OFFERED_WORDS = 'The stored provider is not one Myco offers. Choose wh
 const ANSWERERS: Readonly<Record<Exclude<QuickJobsAnswerer, 'provider'>, { label: string; help: string }>> = {
   included: {
     label: 'Cloudflare (included)',
-    help: 'Cloudflare’s built-in model answers. Included with your Cloudflare account; no key or runner needed.',
+    help: 'Cloudflare’s built-in model answers. No extra key or runner is needed. Your Cloudflare plan includes some use each day; past that, a paid plan is billed and a free plan stops answering until the next day.',
   },
   address: {
     label: 'My own model address',
@@ -112,9 +112,9 @@ export function QuickJobs({ group, rows, fact }: { group: LeafGroup; rows: Reado
   /** The model the answerer shown answers with, where it is the one answering and Myco lists its models. */
   const answering: (QuickJobsIncluded & { label: string; billedTo: string }) | undefined =
     shown !== current ? undefined
-      : fact.answeredBy === 'included' && fact.included !== undefined ? { ...fact.included, label: 'Cloudflare', billedTo: 'your Cloudflare account' }
+      : fact.answeredBy === 'included' && fact.included !== undefined ? { ...fact.included, label: 'Cloudflare', billedTo: '' }
         : fact.answeredBy === 'provider' && fact.provider !== undefined && shownProvider !== undefined
-          ? { ...fact.provider, label: shownProvider.label, billedTo: `your ${shownProvider.label} API key` } : undefined;
+          ? { ...fact.provider, label: shownProvider.label, billedTo: `, billed to your ${shownProvider.label} API key` } : undefined;
   const secretOf = (name: string) => secrets.data?.secrets.find((secret) => secret.name === name);
   const key = secretOf(ADDRESS_KEY);
   const stored = (leaf: string): unknown => (rows.get(leaf)?.configured === true ? rows.get(leaf)!.value : undefined);
@@ -213,7 +213,7 @@ export function QuickJobs({ group, rows, fact }: { group: LeafGroup; rows: Reado
             setting="quick-jobs-model"
             label={`${answering.label} model`}
             htmlFor="quick-jobs-model"
-            note={`Titles and summaries use this ${answering.label} model, billed to ${answering.billedTo}${priceOf(answering) ?? ''}.`}
+            note={`Titles and summaries use this ${answering.label} model${answering.billedTo}${priceOf(answering) ?? ''}.`}
             control={(
               <Select
                 id="quick-jobs-model"

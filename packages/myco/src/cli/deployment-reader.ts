@@ -13,6 +13,7 @@
  * (`member/refresh.ts`) before the first request when its window is open, and
  * once more after a 401 on a credential no other process has replaced since.
  */
+import { REPOSITORY_HELD, REPOSITORY_HELD_CODE } from '@goondocks/myco-shared/member-protocol';
 import { callTool, withMcpClient, type ToolCallError, type ToolCallOutcome } from '../mcp/client-call.js';
 import { declaredCredentialSource, deploymentTransport, upstreamOf } from '../mcp/deployment-upstream.js';
 import { unboundedBudget, type RequestBudget } from '../member/budget.js';
@@ -202,6 +203,12 @@ async function requestRoute(client: ServerClient, budget: RequestBudget, method:
   return answer.ok || hold === undefined ? answer : { ok: false, error: { ...answer.error, hold } };
 }
 
+/** The code a refusal goes by. A server of 2.0.0-alpha.52 or earlier says that a repository is another Project's in its sentence alone. */
+function refusalCode({ code, error, reason, reasonCode }: Record<string, unknown>): string {
+  if (reasonCode === REPOSITORY_HELD_CODE || (code === 'no_project' && reason === REPOSITORY_HELD)) return REPOSITORY_HELD_CODE;
+  return typeof code === 'string' ? code : typeof error === 'string' ? error : 'unavailable';
+}
+
 function routeAnswer(raw: RawAnswer, budget: RequestBudget, path: string, options?: PostOptions): DeploymentOutcome<Record<string, unknown>> {
   if (raw.kind === 'timeout') return { ok: false, error: { code: 'timeout', message: `no answer within ${budget.requestTimeoutMs} ms` } };
   if (raw.kind === 'transport') return { ok: false, error: { code: 'unreachable', message: raw.detail } };
@@ -212,7 +219,7 @@ function routeAnswer(raw: RawAnswer, budget: RequestBudget, path: string, option
   if (answer === null) return { ok: false, error: { code: 'unavailable', message: `The Deployment answered HTTP ${raw.status} with no JSON body.` } };
   const unchanged = options?.acceptUnchanged === true && answer.persisted === false && Object.keys(answer).length === 1;
   if (raw.status < 200 || raw.status >= 300 || typeof answer.code === 'string' || (answer.persisted === false && !unchanged)) {
-    return { ok: false, error: { ...(answer.refusal !== undefined && { result: answer.refusal }), code: typeof answer.code === 'string' ? answer.code : typeof answer.error === 'string' ? answer.error : 'unavailable', message: typeof answer.reason === 'string' ? answer.reason : `HTTP ${raw.status}` } };
+    return { ok: false, error: { ...(answer.refusal !== undefined && { result: answer.refusal }), code: refusalCode(answer), message: typeof answer.reason === 'string' ? answer.reason : `HTTP ${raw.status}` } };
   }
   return { ok: true, value: answer };
 }

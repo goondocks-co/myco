@@ -94,7 +94,10 @@ export const RUNS_TABLES: readonly TableDeclaration[] = [
   {
     table: 'change_marks', owner: 'db/runs', key: ['kind'],
     nature: 'local', scope: { kind: 'deployment' },
-    recovery: { transforms: [{ step: 'forkTenant', effect: 'reconcile', modes: ['fork'] }] },
+    recovery: { transforms: [
+      { step: 'carriedState', effect: 'reconcile', modes: ['replacement', 'fork'] },
+      { step: 'forkTenant', effect: 'reconcile', modes: ['fork'] },
+    ] },
     sessionDeletion: { kind: 'none' },
   },
   {

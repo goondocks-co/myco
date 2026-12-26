@@ -11,6 +11,7 @@ import {
 } from '../../../hooks/use-settings';
 import { SETTINGS_SECTIONS } from '../../../routes/nav';
 import { ConnectionRow } from './ConnectionRow';
+import { useProjectConnections } from './project-repositories';
 
 const STATE: Record<StepState, { label: string; tone: Tone }> = {
   done: { label: 'Done', tone: 'ok' },
@@ -195,6 +196,7 @@ function StepBody({ step }: { step: SetupStep }) {
 function Unapproved({ setup }: { setup: GitHubAppSetup }) {
   const accounts = useGitHubAccountActions();
   const passes = useRemotePasses();
+  const { unconnected } = useProjectConnections();
   const waiting = setup.installations !== null && 'list' in setup.installations
     ? setup.installations.list.filter((installation) => !installation.approved && !installation.suspended) : [];
   const approved = accounts.approve.data;
@@ -209,14 +211,24 @@ function Unapproved({ setup }: { setup: GitHubAppSetup }) {
     {passes.error !== null && <p role="alert" className="t-small text-bad">{settingsRefusalText(passes.error)}</p>}
     {approved !== undefined && <p role="status" className="t-small" data-connected="">
       {`Approved ${approved.account.login}. ${approved.notConnected !== undefined ? `No project was connected: ${approved.notConnected}`
-        : approved.next !== null && !passes.done ? ASKING_GITHUB : connectedWords([...approved.connected, ...passes.connected])}`}
+        : approved.next !== null && !passes.done ? ASKING_GITHUB : connectedWords([...approved.connected, ...passes.connected], unconnected) ?? ''}`}
     </p>}
   </div>;
 }
 
-const connectedWords = (connected: RemoteConnection[]): string => connected.length === 0
-  ? 'No project was connected. Of the projects an admin has joined, none has a git remote that matches a repository the GitHub App can read. Each project’s Settings → Repository says why.'
-  : `Connected ${connected.map((entry) => `${entry.project} to ${entry.fullName}${renamedFrom(entry)}`).join(', ')}.`;
+/** How many projects with no repository are named before the rest are counted. */
+const UNCONNECTED_NAMED = 3;
+
+/** What a look for matching repositories came to: what it connected, else the projects it found none for, else nothing to say. */
+function connectedWords(connected: RemoteConnection[], unconnected: readonly string[]): string | null {
+  if (connected.length === 0 && unconnected.length === 0) return null;
+  if (connected.length === 0) {
+    const more = unconnected.length - UNCONNECTED_NAMED;
+    const named = listWords(more > 0 ? [...unconnected.slice(0, UNCONNECTED_NAMED), `${more} more`] : unconnected);
+    return `Myco found no repository to connect for ${named}. Each project’s Settings → Repository says why.`;
+  }
+  return `Connected ${connected.map((entry) => `${entry.project} to ${entry.fullName}${renamedFrom(entry)}`).join(', ')}.`;
+}
 
 /** The name a Project's remote spells, when GitHub now names the repository otherwise: it was renamed. */
 const renamedFrom = (entry: RemoteConnection): string =>
@@ -245,6 +257,7 @@ function useRemotePasses() {
  */
 export function ConnectByRemote() {
   const { run, connected, done, error } = useRemotePasses();
+  const { unconnected } = useProjectConnections();
   const location = useLocation();
   const navigate = useNavigate();
   const started = useRef(false);
@@ -257,10 +270,11 @@ export function ConnectByRemote() {
     search.delete(RETURNED_INSTALLATION_PARAM);
     void navigate({ search: search.size === 0 ? '' : `?${search}`, hash: location.hash }, { replace: true });
   }, [run, navigate, location.search, location.hash]);
+  const outcome = done ? connectedWords(connected, unconnected) : null;
   return <div className="flex flex-col gap-s2" data-connect-by-remote="">
     <p className="t-small text-muted">{INSTALL_WORDS.connects}</p>
     {error !== null && <p role="alert" className="t-small text-bad">{settingsRefusalText(error)}</p>}
     {error === null && !done && <p role="status" className="t-small text-muted">{ASKING_GITHUB}</p>}
-    {done && <p role="status" className="t-small" data-connected="">{connectedWords(connected)}</p>}
+    {outcome !== null && <p role="status" className="t-small" data-connected="">{outcome}</p>}
   </div>;
 }

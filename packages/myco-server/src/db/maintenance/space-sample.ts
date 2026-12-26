@@ -1,5 +1,5 @@
 /**
- * What holds the store's space, estimated from a fixed number of rows a table.
+ * What holds the store's space, estimated from a fixed number of rows a table, some tables at a time.
  *
  * A table is read at `SAMPLE_ROWS` row ids spread evenly over the ids it spans, and what is found there stands for the
  * whole span: ids with no row count as no bytes, so gaps left by deletion do not inflate it. A table spanning no more
@@ -13,19 +13,18 @@
 import { storageKind, type StorageKind } from '@goondocks/myco-shared/vocabulary';
 import type { RelationalStore } from '../../core/adapters.js';
 import { composedStatements } from '../composed-statements.js';
-import { read, readSet, type BindValue } from '../index.js';
+import { first, read, readSet, type BindValue } from '../index.js';
 import { quoteIdentifier } from '../recovery/schema-catalogue.js';
 import { TABLE_DECLARATIONS } from '../table-declarations.js';
 
 /** The most rows one table is read at. */
 export const SAMPLE_ROWS = 500;
+/** The most tables one call samples: two span columns a table stay well within the stores' 100-column ceiling. */
+export const TABLES_PER_STEP = 8;
 /** Each compound SELECT stays within the stores' term ceiling. */
 const TABLES_PER_SAMPLE = 4;
-/** Two columns a table, within the stores' 100-column ceiling. */
-const TABLES_PER_SPAN = 45;
 /** Added columns nest one expression level each; a group keeps the depth within the stores' ceiling of 100. */
 const TERMS_PER_GROUP = 20;
-const BATCH = 8;
 /** Record and cell headers of one row or one index entry. */
 const ENTRY_BYTES = 8;
 const INTEGER_BYTES = 4;
@@ -47,8 +46,12 @@ const kindOf = ({ owner, table }: { owner: string; table: string }): StorageKind
   OWNER_KINDS.find(([prefix]) => `${owner}#${table}`.startsWith(prefix))?.[1] ?? storageKind.key.other;
 const TABLE_KINDS: ReadonlyMap<string, StorageKind> = new Map(TABLE_DECLARATIONS
   .filter(({ storage }) => storage?.kind !== 'fts5').map((declared) => [declared.table, kindOf(declared)]));
+const TABLES: readonly string[] = [...TABLE_KINDS.keys()].sort();
+export const kindOfTable = (table: string): StorageKind => TABLE_KINDS.get(table) ?? storageKind.key.other;
+/** The next tables to sample after `after`, in name order; none once every table has been. */
+export const tablesAfter = (after: string, count: number): string[] => TABLES.filter(name => name > after).slice(0, count);
 /** A word index keeps its content in shadow tables, which the sample leaves out. */
-const INDEXED_KINDS: readonly StorageKind[] = TABLE_DECLARATIONS.filter(({ storage }) => storage?.kind === 'fts5').map(kindOf);
+export const INDEXED_KINDS: readonly StorageKind[] = TABLE_DECLARATIONS.filter(({ storage }) => storage?.kind === 'fts5').map(kindOf);
 
 const columnsOf = read<[tables: string], { tbl: string; col: string; keyed: number }>({ name: 'maintenance.sampledColumns',
   sql: `SELECT m.name AS tbl, c.name AS col, t.wr AS keyed FROM sqlite_schema m
@@ -68,11 +71,11 @@ interface SampleRow { at: number; project: string | null; found: number; bytes: 
 interface SampledTable { name: string; keyed: boolean; project: boolean; bytes: string }
 
 /** Estimated bytes of one kind of record in one Project; `projectId` is null for records that belong to none. */
-interface SpaceShare { kind: StorageKind; projectId: string | null; bytes: number }
+export interface SpaceShare { kind: StorageKind; projectId: string | null; bytes: number }
 export interface SpaceSample {
   shares: SpaceShare[];
   /** The kinds with a table the sample leaves out, so their bytes are the least they hold. */
-  partial: ReadonlySet<StorageKind>;
+  partial: StorageKind[];
 }
 
 function grouped<K, T>(items: readonly T[], keyOf: (item: T) => K): Map<K, T[]> {
@@ -89,8 +92,8 @@ const chunks = <T,>(items: readonly T[], size: number): T[][] =>
   Array.from({ length: Math.ceil(items.length / size) }, (_, i) => items.slice(i * size, (i + 1) * size));
 
 /** Each table's shape and the bytes one of its rows takes, as SQL over the row `r`. */
-async function sampledTables(db: RelationalStore): Promise<SampledTable[]> {
-  const names = JSON.stringify([...TABLE_KINDS.keys()]);
+async function sampledTables(db: RelationalStore, tables: readonly string[]): Promise<SampledTable[]> {
+  const names = JSON.stringify(tables);
   const [columns, indexed] = await readSet(db, columnsOf.bind(names), indexesOf.bind(names));
   const held = new Map(indexed.map(row => [`${row.tbl}.${row.col}`, row.held]));
   const entries = new Map<string, number>();
@@ -108,17 +111,14 @@ async function sampledTables(db: RelationalStore): Promise<SampledTable[]> {
 
 /** The lowest and highest row id each table holds, or null for an empty one. */
 async function rowIdSpans(db: RelationalStore, tables: readonly SampledTable[]): Promise<Map<string, { low: number; high: number } | null>> {
-  const groups = chunks(tables, TABLES_PER_SPAN);
-  const answers = await readSet(db, ...groups.map(group => {
-    const text = `SELECT ${group.map(({ name }, i) => `(SELECT min(rowid) FROM ${quoteIdentifier(name)}) AS low${i}, (SELECT max(rowid) FROM ${quoteIdentifier(name)}) AS high${i}`).join(', ')}`;
-    return spans(text, name => read<BindValue[], Record<string, number | null>>({ name, sql: text })).bind();
-  }));
-  return new Map(groups.flatMap((group, g) => group.map(({ name }, i) => {
-    const row = answers[g]![0]!;
+  if (tables.length === 0) return new Map();
+  const text = `SELECT ${tables.map(({ name }, i) => `(SELECT min(rowid) FROM ${quoteIdentifier(name)}) AS low${i}, (SELECT max(rowid) FROM ${quoteIdentifier(name)}) AS high${i}`).join(', ')}`;
+  const row = (await first(db, spans(text, name => read<BindValue[], Record<string, number | null>>({ name, sql: text })).bind()))!;
+  return new Map(tables.map(({ name }, i) => {
     const low = row[`low${i}`] ?? null;
     const high = row[`high${i}`] ?? null;
     return [name, low === null || high === null ? null : { low, high }] as const;
-  })));
+  }));
 }
 
 /** Row ids spread evenly over the span, one drawn at random from each equal part; every id of a span no longer than that. */
@@ -137,40 +137,34 @@ const sampleTerm = ({ name, keyed, project, bytes }: SampledTable, at: number, i
   `SELECT ${at} AS at, project, COUNT(*) AS found, SUM(bytes) AS bytes FROM (SELECT ${project ? 'r.project_id' : 'NULL'} AS project, ${bytes} AS bytes FROM ${keyed
     ? `${quoteIdentifier(name)} r` : `json_each(?${id}) d CROSS JOIN ${quoteIdentifier(name)} r ON r.rowid = d.value`} LIMIT ${SAMPLE_ROWS + 1}) GROUP BY project`;
 
-/** Estimated bytes by kind of record and Project. */
-export async function sampleSpace(db: RelationalStore, random: () => number = Math.random): Promise<SpaceSample> {
-  const tables = await sampledTables(db);
+/** Estimated bytes the named tables hold, by kind of record and Project. At most `TABLES_PER_STEP` tables a call. */
+export async function sampleTables(db: RelationalStore, names: readonly string[], random: () => number = Math.random): Promise<SpaceSample> {
+  const tables = await sampledTables(db, names);
   const held = await rowIdSpans(db, tables.filter(({ keyed }) => !keyed));
   const groups = chunks(tables, TABLES_PER_SAMPLE);
-  const shares = new Map<string, SpaceShare>();
-  const partial = new Set<StorageKind>(INDEXED_KINDS);
-  for (const batch of chunks(groups, BATCH)) {
-    const drawn = batch.map(group => group.map(({ name, keyed }) => {
-      const span = held.get(name) ?? null;
-      const ids = keyed || span === null ? [] : drawnIds(span, random);
-      return { ids: keyed ? null : JSON.stringify(ids), scale: keyed || span === null ? 1 : (span.high - span.low + 1) / ids.length };
-    }));
-    const answers = await readSet(db, ...batch.map((group, g) => {
-      const binds: string[] = [];
-      const text = group.map((table, at) => {
-        const { ids } = drawn[g]![at]!;
-        return sampleTerm(table, at, ids === null ? 0 : binds.push(ids));
-      }).join(' UNION ALL ');
-      return samples(text, name => read<BindValue[], SampleRow>({ name, sql: text })).bind(...binds);
-    }));
-    answers.forEach((answer, g) => {
-      for (const [at, found] of grouped(answer, row => row.at)) {
-        const table = batch[g]![at]!;
-        const kind = TABLE_KINDS.get(table.name)!;
-        if (table.keyed && found.reduce((sum, row) => sum + row.found, 0) > SAMPLE_ROWS) { partial.add(kind); continue; }
-        for (const { project, bytes } of found) {
-          // An empty Project id marks a record of the whole server.
-          const key = `${kind} ${project ?? ''}`;
-          const share = shares.get(key) ?? { kind, projectId: project || null, bytes: 0 };
-          shares.set(key, { ...share, bytes: share.bytes + Math.round(bytes * drawn[g]![at]!.scale) });
-        }
-      }
-    });
-  }
-  return { shares: [...shares.values()], partial };
+  const drawn = groups.map(group => group.map(({ name, keyed }) => {
+    const span = held.get(name) ?? null;
+    const ids = keyed || span === null ? [] : drawnIds(span, random);
+    return { ids: keyed ? null : JSON.stringify(ids), scale: keyed || span === null ? 1 : (span.high - span.low + 1) / ids.length };
+  }));
+  const answers = await readSet(db, ...groups.map((group, g) => {
+    const binds: string[] = [];
+    const text = group.map((table, at) => {
+      const { ids } = drawn[g]![at]!;
+      return sampleTerm(table, at, ids === null ? 0 : binds.push(ids));
+    }).join(' UNION ALL ');
+    return samples(text, name => read<BindValue[], SampleRow>({ name, sql: text })).bind(...binds);
+  }));
+  const shares: SpaceShare[] = [];
+  const partial: StorageKind[] = [];
+  answers.forEach((answer, g) => {
+    for (const [at, found] of grouped(answer, row => row.at)) {
+      const table = groups[g]![at]!;
+      const kind = kindOfTable(table.name);
+      if (table.keyed && found.reduce((sum, row) => sum + row.found, 0) > SAMPLE_ROWS) { partial.push(kind); continue; }
+      // An empty Project id marks a record of the whole server.
+      for (const { project, bytes } of found) shares.push({ kind, projectId: project || null, bytes: Math.round(bytes * drawn[g]![at]!.scale) });
+    }
+  });
+  return { shares, partial };
 }

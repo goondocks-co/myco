@@ -24,7 +24,7 @@ export { MemberRepairBusyError } from './member-repair.js';
  * attempts found no membership at all; `mcp-headers` prints the member
  * headers a remote MCP entry asks for.
  */
-import { IDENTITY_LINK_TTL_MS, INVITE_CONTROLS, RESOLVE_PROJECT_PATH, REPOSITORY_HELD } from '@goondocks/myco-shared/member-protocol';
+import { IDENTITY_LINK_TTL_MS, INVITE_CONTROLS, RESOLVE_PROJECT_PATH, REPOSITORY_HELD_CODE } from '@goondocks/myco-shared/member-protocol';
 import { seedMachineSettings } from '../member/machine-settings.js';
 import { autoJoinIdentityIssues, listAutoJoinStates, pendingImportHolds, repositoryAt, rootKeysFor, foldersAwaitingProject, markLeft } from '../member/auto-join.js';
 import { forgetAbsentRepository, optOut, reportRepositoryLeft, settleConnection } from './member-auto-join.js';
@@ -260,7 +260,7 @@ async function placeFolder(post: (route: string, body: Record<string, unknown>) 
   // A server from before joining by id answers with the project it found or made for the remote.
   if (placed.ok) return placed.value.projectId === projectId ? null : 'This server cannot join a folder to a Project by its id yet, so nothing was joined. Update the server, then join again.';
   const { code, message } = placed.error;
-  return code !== 'no_project' ? message : message === REPOSITORY_HELD ? message : 'This Project is unavailable to this credential. Capture stays on this machine.';
+  return code !== 'no_project' ? message : 'This Project is unavailable to this credential. Capture stays on this machine.';
 }
 
 /**
@@ -381,7 +381,7 @@ async function connectFolder(
   let project: Pick<DeploymentProject, 'projectId' | 'name'> | undefined;
   const create = async (name: string): Promise<DeploymentProject | null> => {
     const made = await createDeploymentProject(client, { name, remote });
-    if (!made.ok) { fail(made.error.code === 'no_project' ? made.error.message : `${deploymentUrl(serverUrl)} did not create the project (${made.error.code}): ${made.error.message}`); return null; }
+    if (!made.ok) { fail(made.error.code === REPOSITORY_HELD_CODE ? made.error.message : `${deploymentUrl(serverUrl)} did not create the project (${made.error.code}): ${made.error.message}`); return null; }
     const { projectId, name: named, created } = made.value;
     if (!created) { fail(`this repository already belongs to project ${named} (${projectId}) on ${deploymentUrl(serverUrl)}, so no new one was created; connect to it with \`myco member join\``); return null; }
     return { projectId, name: named, sessionCount: 0 };

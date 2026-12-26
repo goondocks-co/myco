@@ -804,9 +804,10 @@ describe('Today', () => {
     };
     expect(await refusal()).toBe('You can’t start a new project here. Choose an existing project for it.');
     for (const [next, words] of [
+      [() => Response.json({ error: 'moved_away', reason: 'This repository moved to another server.' }, { status: 409 }), 'This repository moved to another server.'],
       [() => Response.json({ error: 'remote_bound', reason: 'x' }, { status: 409 }), 'Another project already holds its remote. Choose “Let Myco choose” to connect it there.'],
       [() => Response.json({ error: 'archived', reason: 'x' }, { status: 409 }), 'The project it belongs to is archived. An admin can restore it from Projects.'],
-      [() => Response.json({ error: 'no_project', reason: 'x' }, { status: 409 }), 'That repository is already connected to a Project you are not in. Ask an administrator to add you.'],
+      [() => Response.json({ error: 'repository_held', reason: 'x' }, { status: 409 }), 'That repository is already connected to a Project you are not in. Ask an administrator to add you.'],
       [() => Response.json({ error: 'internal' }, { status: 500 }), 'Myco couldn’t connect it just now. Try again.'],
     ] as const) {
       answer = next;
@@ -1009,6 +1010,16 @@ describe('Today', () => {
 });
 
 describe('Today\'s words', () => {
+  it('says in one plain line that something newer than the page needs attention, and draws the rest', async () => {
+    const newer = [{ kind: 'moon_phase_wrong', tone: 'warn', retrying: true }, { kind: 'job_failing', tone: 'warn', affects: 'tides', failures: 3, since: NOW - HOUR, jobs: ['tide'], reason: 'x' }];
+    const items = [...newer, { kind: 'backup_overdue', tone: 'warn', lastBackupAt: null, intervalHours: 24 }] as AttentionItem[];
+    server(day({ attention: { items, unavailable: ['moon_phase_wrong' as AttentionItem['kind']], storage: null } }));
+    mount('/');
+    expect(await screen.findAllByText('Myco needs attention. Refresh this page to see what it is.')).toHaveLength(2);
+    expect(screen.getByText('No backup has completed yet')).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/undefined|moon|tide/);
+  });
+
   it('names a broken or silent provisioned harness with one plain next action', () => {
     const repair: AttentionItem = { kind: 'harness_needs_repair', tone: 'bad', machineId: 'machine_q3Vb8xRk2LmT7wYz', machineName: 'Ada laptop', harness: 'codex', state: 'trust_required', action: 'Approve Codex in system settings.', since: NOW - HOUR };
     expect(attentionWords(repair, NOW, () => null)).toEqual({ title: 'Codex needs approval on Ada laptop', detail: 'Approve Codex in system settings.', action: null });

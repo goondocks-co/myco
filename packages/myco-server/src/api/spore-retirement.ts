@@ -50,11 +50,13 @@ export const handleRetireSpore = projectCommand('retireSpore', ({ params, fields
   const revision = pageRevision(fields.revision);
   if (revision instanceof Response) return revision;
   const reason = typeof fields.reason === 'string' ? fields.reason.trim() : '';
-  return reason === '' ? badRequest(REASON_REQUIRED) : { sporeId: params.sporeId, reason, revision };
+  if (reason === '') return badRequest(REASON_REQUIRED);
+  return { sporeId: params.sporeId, reason, revision };
 }, answer('retire'));
 
 /** `POST …/spores/{sporeId}/restore` with `{ revision }`: return a spore retired with nothing in its place to the current spores. */
 export const handleRestoreSpore = projectCommand('restoreSpore', ({ params, fields }) => {
   const revision = pageRevision(fields.revision);
-  return revision instanceof Response ? revision : { sporeId: params.sporeId, revision };
+  if (revision instanceof Response) return revision;
+  return { sporeId: params.sporeId, revision };
 }, answer('restore'));

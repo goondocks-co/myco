@@ -1,8 +1,8 @@
 /**
  * How full the database is: the one read behind Settings › Storage, Health and the `storage` operation of
- * `myco_cortex`, and the daily job that records what that read cannot work out while a page loads.
+ * `myco_cortex`.
  *
- * The job records the day's size and what held the space, sampled. The read measures the size now and reads the rest
+ * `storage-day.ts` records each day's size and what held the space, sampled. The read measures the size now and reads the rest
  * back, so every surface shows the same figures and says when they were worked out. The limit's date is worked out from
  * the size and limit just measured; the recorded days give only the rate. A figure this server has no source
  * for is unknown with its reason. Nothing here deletes, moves or refuses anything.
@@ -12,13 +12,13 @@ import {
   STORAGE_GROWTH_DAYS, STORAGE_GROWTH_MIN_DAYS, STORAGE_NOTICE_DAYS, STORAGE_PLAN_LIMITS, STORAGE_PROJECTS_NAMED,
 } from '@goondocks/myco-shared/storage-terms';
 import { storageKind, storagePlan, storageUnknown, type StorageKind, type StoragePlan, type StorageUnknown } from '@goondocks/myco-shared/vocabulary';
-import { recordSizeDay, recordSizeDaySpace, sizeDayRecorded, sizeDaysBetween, type SizeDay } from '../db/maintenance/size-days.js';
-import { SAMPLE_ROWS, sampleSpace, type SpaceSample } from '../db/maintenance/space-sample.js';
+import { sizeDaysBetween, type SizeDay } from '../db/maintenance/size-days.js';
 import { projectNames } from '../db/storage/project-names.js';
 import { MAX_BODY_BYTES } from '../ingest/body.js';
 import type { ServerEnv } from './adapters.js';
 import { storedSettings } from './settings.js';
-import type { MeasurementName, StoreMeasurement } from './store-maintenance.js';
+import { dayOf, largestFirst, measuredValue, samplingStopped, type RecordedSpace } from './storage-day.js';
+import type { MeasurementName } from './store-maintenance.js';
 
 /** The hosted plan, as an administrator states it. */
 export const STORAGE_PLAN_SETTING = 'storage.plan';
@@ -30,54 +30,7 @@ const FORESEEABLE_MS = 3_653 * DAY_MS;
 
 const known = (value: number): StorageFigure => ({ state: 'known', value });
 const unknown = (reason: StorageUnknown): { state: 'unknown'; reason: StorageUnknown } => ({ state: 'unknown', reason });
-const dayOf = (at: number): string => new Date(at).toISOString().slice(0, 10);
-
-export const measuredValue = (measurements: readonly StoreMeasurement[], name: MeasurementName): number | null => {
-  const found = measurements.find((measurement) => measurement.name === name);
-  return found?.state === 'measured' ? found.value : null;
-};
-
-/** What the sample found, as the day's row holds it: every byte count, with the shares and names worked out when it is read. */
-interface RecordedSpace {
-  measuredAt: number;
-  sampleRows: number;
-  kinds: { kind: string; bytes: number; partial: boolean }[];
-  projects: { projectId: string; bytes: number }[];
-  otherProjects: { count: number; bytes: number };
-  withoutProject: number;
-}
-
 const total = (rows: readonly { bytes: number }[]): number => rows.reduce((sum, { bytes }) => sum + bytes, 0);
-const largestFirst = <T extends { bytes: number }>(rows: T[]): T[] => rows.sort((a, b) => b.bytes - a.bytes);
-
-function recordedSpace({ shares, partial }: SpaceSample, measuredAt: number): RecordedSpace {
-  const byProject = new Map<string, number>();
-  for (const { projectId, bytes } of shares) if (projectId !== null) byProject.set(projectId, (byProject.get(projectId) ?? 0) + bytes);
-  const projects = largestFirst([...byProject].map(([projectId, bytes]) => ({ projectId, bytes })));
-  const others = projects.slice(STORAGE_PROJECTS_NAMED);
-  return {
-    measuredAt, sampleRows: SAMPLE_ROWS,
-    kinds: storageKind.values.map((kind) => ({ kind, bytes: total(shares.filter((share) => share.kind === kind)), partial: partial.has(kind) })),
-    projects: projects.slice(0, STORAGE_PROJECTS_NAMED),
-    otherProjects: { count: others.length, bytes: total(others) },
-    withoutProject: total(shares.filter((share) => share.projectId === null)),
-  };
-}
-
-/**
- * Records today's size once, then what held the space. Answers 1 for the wake that did it. A sample that fails leaves
- * the size on its day, which the read tells apart from a day with no record; the next day samples again.
- */
-export async function recordStorageDay(env: ServerEnv, now: number): Promise<number> {
-  const port = env.storeMaintenance;
-  const day = dayOf(now);
-  if (port === undefined || await sizeDayRecorded(env.db, day)) return 0;
-  const size = measuredValue(await port.measure(), 'size');
-  // A store that reports no size has nothing to record; the read says so on every surface.
-  if (size === null || !(await recordSizeDay(env.db, day, now, size))) return 0;
-  await recordSizeDaySpace(env.db, day, JSON.stringify(recordedSpace(await sampleSpace(env.db), now)));
-  return 1;
-}
 
 const fellFrom = (earlier: number, later: number): boolean => later < earlier * (1 - FRESH_START_FALL);
 
@@ -116,10 +69,9 @@ function reachesLimitOf(size: StorageFigure, limit: StorageFigure, bytesPerDay: 
 async function spaceOf(env: ServerEnv, days: readonly SizeDay[], now: number): Promise<StorageAnswer['space']> {
   const newest = days.at(-1);
   if (newest === undefined) return unknown('not_recorded_yet');
-  // Every wake of a recorded day leaves it alone, so the next sample is the next day's.
-  const retry = newest.space === null ? { retryAt: Math.max(now, Date.parse(newest.day) + DAY_MS) } : {};
+  const stopped = samplingStopped(newest, now);
   const sampled = days.filter((day) => day.space !== null).at(-1);
-  if (sampled === undefined) return { ...unknown('sample_unfinished'), ...retry };
+  if (sampled === undefined) return unknown(stopped ? 'sample_unfinished' : 'not_recorded_yet');
   // This module is the only writer of the column.
   const held = JSON.parse(sampled.space!) as RecordedSpace;
   const sizeBytes = sampled.size_bytes;
@@ -141,7 +93,7 @@ async function spaceOf(env: ServerEnv, days: readonly SizeDay[], now: number): P
     otherProjects: { count: held.otherProjects.count, ...part(held.otherProjects.bytes) },
     withoutProject: part(held.withoutProject),
     uncounted: reliable ? part(sizeBytes - countedBytes) : null,
-    ...retry,
+    ...(stopped ? { newerUnfinished: true as const } : {}),
   };
 }
 

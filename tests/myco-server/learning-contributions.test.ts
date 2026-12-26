@@ -70,6 +70,7 @@ it('counts a session row that arrives after its cards, as a restore delivers the
 
 it('catches existing sessions up in keyed pages and reports building meanwhile, never a false zero', async () => {
   await withDocumentStores(async db => {
+    await db.prepare("INSERT OR REPLACE INTO deployment_settings(leaf,value,updated_at,updated_by) VALUES('agent.scheduled_tasks_enabled','true',1,'owner')").run();
     const sessions = Array.from({ length: 60 }, (_, i) => `old-${String(i).padStart(2, '0')}`);
     for (const session of sessions) {
       await sessionRow(db, session);
@@ -255,10 +256,18 @@ it('reads one session\'s card settle, one runnable selection and one status at t
   await withDocumentStores(async (db, target) => {
     if (target !== 'D1') return;
     await db.prepare("INSERT OR REPLACE INTO deployment_settings(leaf,value,updated_at,updated_by) VALUES('agent.scheduled_tasks_enabled','true',1,'owner')").run();
+    await db.prepare("INSERT INTO learning_sessions(project_id,session_id,init_state,source_activity_at) VALUES('other','quiet','ready',?)").bind(NOW).run();
+    await db.prepare("INSERT INTO turn_cards(project_id,session_id,turn_key,state,due_at,created_at,source_activity_at) VALUES('other','quiet','k','pending',?1,1,?1)").bind(NOW).run();
+    await db.prepare("UPDATE learning_sessions SET quiet_at=? WHERE project_id='other'").bind(NOW + 2 * HOUR).run();
     const measured: Record<string, number>[] = [];
     let added = 0;
     for (const scale of [100, 1000]) {
-      for (let session = added; session < scale; session += 1) await seedSession(db, `s${session}`);
+      for (let session = added; session < scale; session += 1) {
+        await seedSession(db, `s${session}`);
+        // A session from years back that the window closes while its retry is still ahead.
+        await sessionRow(db, `old${session}`, 1);
+        await addCard(db, `old${session}`, { key: 'k', due: NOW + HOUR });
+      }
       added = scale;
       await seedSession(db, `run${scale}`);
       await advanceLearningDeadlines(db, NOW + 1, { page: LEARNING_ADVANCE_PAGE, age: true });
@@ -266,6 +275,7 @@ it('reads one session\'s card settle, one runnable selection and one status at t
       measured.push(await costs(db, `run${scale}`));
     }
     expect(measured[1]).toEqual(measured[0]);
+    expect((await readLearningStatus(db, NOW + 2, { projectId: 'other' })).nextCardsAt).toBe(NOW + 2 * HOUR);
   });
 }, 120_000);
 
@@ -300,5 +310,6 @@ async function costs(db: RelationalStore, session: string): Promise<Record<strin
   const select = await rowsRead(db, counted => selectPulled(counted, LEARNING_STAGES.slice(0, 2), LEARNING_STAGES.slice(0, 2), {} as never, NOW + 1));
   const settle = await rowsRead(db, counted => commit(counted, sessionProgressStatement('project', session, NOW + 2)));
   const status = await rowsRead(db, counted => readLearningStatus(counted, NOW + 2));
-  return { select, settle, status };
+  const other = await rowsRead(db, counted => readLearningStatus(counted, NOW + 2, { projectId: 'other' }));
+  return { select, settle, status, other };
 }

@@ -64,23 +64,6 @@ export const CHILD_SEGMENTS = Object.keys(CHILDREN);
 /** The longest reason a deletion records; the note is an operator's own words, not a structured field. */
 const MAX_TOMBSTONE_REASON_CHARS = 512;
 
-/**
- * The session id a path segment names. Ingest admits any non-empty string within
- * `MAX_ID_CHARS` (`ingest/envelope.ts:95-98`), so an id reaches storage carrying spaces,
- * `+`, `~`, `#` or non-ASCII, and a route grammar narrower than that lists such a session
- * and then never opens it. The segment arrives percent-encoded; a malformed escape names
- * no session.
- */
-function sessionIdParam(raw: string): string | null {
-  let decoded: string;
-  try {
-    decoded = decodeURIComponent(raw);
-  } catch {
-    return null;
-  }
-  return decoded.length > 0 && decoded.length <= 128 ? decoded : null;
-}
-
 /** The caller's paging arguments, or a refusal. A malformed cursor is refused rather than ignored: silently serving page one to a client that asked for page nine loses rows without saying so. */
 export function paging(url: Pick<URL, 'searchParams'>, cursors: { decode: (cursor: string) => unknown; refusal: string } = { decode: decodeCursor, refusal: 'malformed cursor' }): { limit?: number; cursor?: string } | Response {
   const rawLimit = url.searchParams.get('limit');
@@ -130,9 +113,7 @@ export const handleProjectSessions = projectRead(dashboardPolicies.processed, (q
   return { ...listed, rows: nameOwnMachines(listed.rows, await ownMachineNames(db, memberId)) };
 });
 
-function sessionParam({ params }: Pick<ProjectQuery, 'params'>) {
-  return sessionIdParam(params.sessionId) ?? notFound();
-}
+const sessionParam = ({ params }: Pick<ProjectQuery, 'params'>): string => params.sessionId;
 
 /** Session containment precedes paging errors on collections that check the parent separately. */
 function sessionCollection<Input, Result>(
@@ -141,7 +122,6 @@ function sessionCollection<Input, Result>(
 ) {
   return projectRead(dashboardPolicies.processed, (query, projectId) => {
     const sessionId = sessionParam(query);
-    if (sessionId instanceof Response) return sessionId;
     return { sessionId, options: decode(query, projectId, sessionId) };
   }, bindings => async ({ sessionId, options }) => {
     if (!(await sessionInScope(bindings.db, bindings.key, sessionId))) return notFound();
@@ -203,7 +183,6 @@ export const handleSessionArtifacts = sessionCollection(query => paging(query),
 
 export const handleSessionFamily = projectRead(dashboardPolicies.processed, query => {
   const sessionId = sessionParam(query);
-  if (sessionId instanceof Response) return sessionId;
   const page = paging(query, { decode: cursor => cursor, refusal: FAMILY_REFUSALS.invalid_cursor });
   return page instanceof Response ? page : { sessionId, ...page, of: query.searchParams.get('of') ?? undefined };
 }, ({ db, family, now }) => async ({ sessionId, ...options }) =>
@@ -242,7 +221,6 @@ function turnPage(rows: unknown) {
 
 export const handleSessionTurn = projectRead(dashboardPolicies.processed, query => {
   const sessionId = sessionParam(query);
-  if (sessionId instanceof Response) return sessionId;
   const promptId = query.params.promptId;
   const collection = query.searchParams.get('collection');
   if (collection === null) return { sessionId, promptId, collection };
@@ -262,7 +240,6 @@ export const handleSessionTurn = projectRead(dashboardPolicies.processed, query 
 
 export const handleSessionTurnToolCalls = projectRead(dashboardPolicies.processed, query => {
   const sessionId = sessionParam(query);
-  if (sessionId instanceof Response) return sessionId;
   const page = paging(query);
   return page instanceof Response ? page : { sessionId, promptId: query.params.promptId, cursor: page.cursor };
 }, ({ content, key }) => ({ sessionId, promptId, cursor }) => documentPromptTools(content, key, sessionId, promptId, cursor), turnPage);
@@ -275,8 +252,7 @@ export const handleEndSession = projectCommand('endSession', sessionParam, outco
 
 /** Sets a plan's status as a shared editorial edit; 404 unless the plan sits in the session, 400 for a status outside the writable set. Answers the row as it stands afterwards. */
 export const handleSetPlanStatus = projectCommand('planStatus', ({ params, form, fields: { status } }) => {
-  const sessionId = sessionIdParam(params.sessionId);
-  if (sessionId === null) return notFound();
+  const { sessionId } = params;
   const edit = typeof status === 'string' && WRITABLE_PLAN_STATUSES.has(status) ? { status }
     : { refusal: form === 'json' ? PLAN_STATUS_MESSAGE : 'status is required' };
   return { sessionId, planKey: params.planKey, edit };
@@ -306,7 +282,6 @@ export const handleProjectActivity = projectRead(dashboardPolicies.processed, ({
  */
 export const handleTranscript = projectRead(dashboardPolicies.transcripts, query => {
   const sessionId = sessionParam(query);
-  if (sessionId instanceof Response) return sessionId;
   const { searchParams } = query;
   return {
     sessionId,
@@ -335,8 +310,7 @@ export const handleTranscript = projectRead(dashboardPolicies.transcripts, query
  * arrived. Repeating the call changes nothing and answers the job as it stands.
  */
 export const handleTombstoneSession = projectCommand('deleteSession', ({ params, fields }) => {
-  const sessionId = sessionIdParam(params.sessionId);
-  if (sessionId === null) return notFound();
+  const { sessionId } = params;
   const reason = typeof fields.reason === 'string' ? fields.reason.trim().slice(0, MAX_TOMBSTONE_REASON_CHARS) : '';
   return reason === '' ? { sessionId } : { sessionId, reason };
 }, deletion => deletion === null ? notFound() : Response.json({ persisted: true, deletion }, { status: 202 }));

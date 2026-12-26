@@ -94,7 +94,7 @@ describe('typed processed fields', () => {
     expect(e.bucket.gets).toEqual([]);
     expect(await (await e.get('plan')).text()).toBe(BODY);
 
-    for (let pass = 0; pass < 5 && await reconcileSearchIndex(e.db, e.bucket, Date.now()) > 0; pass += 1);
+    for (let pass = 0; pass < 5 && (await reconcileSearchIndex(e.db, e.bucket, Date.now())).changed > 0; pass += 1);
     for (const query of ['processed', 'processed fidelity']) {
       const found = await searchDeployment(e.serverEnv, { projectId: 'proj_1' }, { query, type: 'plan', mode: 'fts' }, 'member:test');
       expect(found.hits.map((row) => row.id)).toEqual([ID]);

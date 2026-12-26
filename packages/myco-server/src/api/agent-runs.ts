@@ -23,23 +23,6 @@ export type DashboardRunDetail = Omit<RunDetail, 'run'> & { run: RunDetail['run'
 
 /** The longest run id or filter value admitted, matching the identifier bound the run routes apply. */
 const MAX_ID_CHARS = 192;
-
-/**
- * The run id a path segment names. The harness mints UUIDs, and the claim route
- * admits any non-empty id within the identifier bound, so the segment is decoded
- * and bounded rather than matched against a narrower grammar that would list a
- * run and then never open it.
- */
-function runIdParam(raw: string): string | null {
-  let decoded: string;
-  try {
-    decoded = decodeURIComponent(raw);
-  } catch {
-    return null;
-  }
-  return decoded.length > 0 && decoded.length <= MAX_ID_CHARS ? decoded : null;
-}
-
 /** The longest subject a claim writes: a session's learning or card subject, its prefix and the longest session id. */
 const MAX_SUBJECT_CHARS = 'session:'.length + MAX_SESSION_ID_CHARS;
 
@@ -96,8 +79,7 @@ export const handleProjectRuns = projectRead(dashboardPolicies.runs, query => {
 
 /** One run with its phases and reports, the sessions it read and the spores it wrote. A run under another project answers 404, the same as one that never existed. */
 export const handleProjectRun = projectRead(dashboardPolicies.runs, query => {
-  const runId = runIdParam(query.params.runId ?? '');
-  if (runId === null) return notFound();
+  const { runId } = query.params;
   const searchParams = new URLSearchParams();
   const callsLimit = query.searchParams.get('callsLimit');
   const callsCursor = query.searchParams.get('callsCursor');
@@ -126,8 +108,7 @@ export const handleProjectRun = projectRead(dashboardPolicies.runs, query => {
 
 /** One page of admitted calls, without the run's instructions, reports or current artifacts. */
 export const handleProjectRunCalls = projectRead(dashboardPolicies.runs, query => {
-  const runId = runIdParam(query.params.runId ?? '');
-  if (runId === null) return notFound();
+  const { runId } = query.params;
   const calls = paging(query);
   if (calls instanceof Response) return calls;
   return { runId, calls };
@@ -136,8 +117,7 @@ export const handleProjectRunCalls = projectRead(dashboardPolicies.runs, query =
 
 /** One page of the step log one attempt's worker observed — the latest attempt unless `attempt` names another — in step order. */
 export const handleProjectRunSteps = projectRead(dashboardPolicies.runs, query => {
-  const runId = runIdParam(query.params.runId ?? '');
-  if (runId === null) return notFound();
+  const { runId } = query.params;
   const steps = paging(query);
   if (steps instanceof Response) return steps;
   const attempt = filterParam(query, 'attempt');

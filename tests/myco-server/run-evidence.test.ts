@@ -326,7 +326,7 @@ describe('a body that cannot move', () => {
     poisoned(env, LONG_INSTRUCTION);
     const logged = spyOn(console, 'log');
     try {
-      expect(await moveRunBodies(env, NOW, 1)).toEqual({ changed: 0, more: true });
+      expect(await moveRunBodies(env, NOW, 1)).toEqual({ changed: 0, more: true, failed: 1 });
       const failure = logged.mock.calls.map(([line]) => JSON.parse(String(line)) as Record<string, unknown>).find((event) => event.kind === 'run_body_move_failed');
       expect(failure).toMatchObject({ projectId: 'proj_1', runId: 'run_1', bodyKind: 'instruction', item: 0, failures: 1, error: 'unknown' });
     } finally { logged.mockRestore(); }

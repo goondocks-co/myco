@@ -1,8 +1,10 @@
 import type { RelationalStore } from '../../core/adapters.js';
-import { read, readSet, write } from '../index.js';
+import { first, read, readSet, write } from '../index.js';
 import { jsonKeys } from '../ddl.js';
 import type { CatchupFamily } from '../projections/family.js';
 import { readyLearningProject } from './project-ready.js';
+import { capabilityOnSql, learningEnabledSql } from '../settings/admission.js';
+import { manualCardSessionsSql } from './manual.js';
 
 const PAGE_KEYS = jsonKeys(['project_id', 'session_id']);
 const COUNT_PAGE = 25;
@@ -39,9 +41,44 @@ export interface LearningRollup {
   partial_turns: number; pending_cards: number; due_cards: number; signal_cards: number; ready_sessions: number;
   aged_out_sessions: number; awaiting_publication: number;
 }
-const ROLLUP = 'COALESCE(SUM(partial_turns),0) AS partial_turns,COALESCE(SUM(pending_cards),0) AS pending_cards,COALESCE(SUM(due_cards),0) AS due_cards,COALESCE(SUM(signal_cards),0) AS signal_cards,COALESCE(SUM(ready_sessions),0) AS ready_sessions,COALESCE(SUM(aged_out_sessions),0) AS aged_out_sessions,COALESCE(SUM(awaiting_publication),0) AS awaiting_publication';
-const deploymentRollup = read<[], LearningRollup>({ name: 'learningCounts.deployment', sql: `SELECT ${ROLLUP} FROM learning_project_counts` });
-const projectRollup = read<[project: string], LearningRollup>({ name: 'learningCounts.project', sql: `SELECT ${ROLLUP} FROM learning_project_counts WHERE project_id=?1` });
+/** Whether learning takes the Project's work by itself: the server learns, and the Project is not archived and learns. */
+const takes = (project: string) => `(${learningEnabledSql()} AND ${capabilityOnSql(project, "'vault_evolution'")})`;
+/**
+ * The sessions a person asked to learn from whose turns nothing takes by itself: the server or the window has closed on
+ * them. Their turns are summarized all the same.
+ */
+const byHand = (project?: string) => `SELECT l.pending_cards,l.card_deadline FROM learning_sessions l
+  WHERE l.rowid IN (SELECT l.rowid FROM ${manualCardSessionsSql(project)}) AND l.pending_cards>0 AND ${capabilityOnSql('l.project_id', "'vault_evolution'")}
+    AND NOT (l.aged_out_at IS NULL AND ${learningEnabledSql()})`;
+/** What waits is counted only where it will be taken; the rest is a record, whatever its Project does now. */
+const ROLLUP = [
+  ...['pending_cards', 'due_cards', 'ready_sessions', 'awaiting_publication'].map(column => `COALESCE(SUM(CASE WHEN takes THEN ${column} END),0) AS ${column}`),
+  ...['partial_turns', 'signal_cards', 'aged_out_sessions'].map(column => `COALESCE(SUM(${column}),0) AS ${column}`),
+].join(',');
+const rollupSql = (scope: { project?: string; where: string }) => `SELECT ${ROLLUP},(SELECT COALESCE(SUM(pending_cards),0) FROM (${byHand(scope.project)})) AS by_hand
+  FROM (SELECT c.*,${takes('c.project_id')} AS takes FROM learning_project_counts c${scope.where})`;
+type Rollup = LearningRollup & { by_hand: number };
+const deploymentRollup = read<[], Rollup>({ name: 'learningCounts.deployment', sql: rollupSql({ where: '' }) });
+const projectRollup = read<[project: string], Rollup>({ name: 'learningCounts.project', sql: rollupSql({ project: '?1', where: ' WHERE c.project_id=?1' }) });
+/**
+ * When the next session's turns are summarized: `?1` while one is ready now, else the nearest deadline ahead.
+ *
+ * The deadline index holds a session only while its deadline is ahead of the last pass: a pass promotes every deadline
+ * that has come, whatever its Project does, and a session closed by the learning window leaves too. So it holds the
+ * sessions inside their quiet or retry time, however many years of history the server keeps, and one Project's read
+ * passes at most those of the others.
+ */
+const nextCardsSql = (scope: { project?: string; ready: string; ahead: string }) => `SELECT CASE
+    WHEN EXISTS(SELECT 1 FROM learning_ready_projects r WHERE r.stage='cards'${scope.ready} AND r.ready>0 AND ${takes('r.project_id')}) THEN ?1
+    ELSE (SELECT MIN(at) FROM (SELECT (SELECT l.card_deadline FROM learning_sessions l INDEXED BY idx_learning_card_deadline
+        WHERE l.aged_out_at IS NULL AND l.card_deadline IS NOT NULL AND l.card_promoted_at IS NOT l.card_deadline${scope.ahead}
+          AND ${takes('l.project_id')} ORDER BY l.card_deadline LIMIT 1) AS at
+      UNION ALL SELECT MAX(card_deadline,?1) FROM (${byHand(scope.project)}))) END AS at`;
+const deploymentNextCards = read<[now: number], { at: number | null }>({ name: 'learningCounts.nextCards', sql: nextCardsSql({ ready: '', ahead: '' }) });
+const projectNextCards = read<[now: number, project: string], { at: number | null }>({ name: 'learningCounts.projectNextCards',
+  sql: nextCardsSql({ project: '?2', ready: ' AND r.project_id=?2', ahead: ' AND l.project_id=?2' }) });
+export const readNextCards = async (db: RelationalStore, now: number, scope: { projectId: string } | undefined): Promise<number | null> =>
+  (await first(db, scope === undefined ? deploymentNextCards.bind(now) : projectNextCards.bind(now, scope.projectId)))?.at ?? null;
 const readyProjects = read<[], { n: number }>({ name: 'learningCounts.readyProjects', sql: 'SELECT COUNT(*) AS n FROM (SELECT DISTINCT project_id FROM learning_ready_projects WHERE ready>0)' });
 
 /** One read of the maintained rollup, Deployment-wide or for one Project, and how many Projects have ready work. */
@@ -49,7 +86,8 @@ export async function readLearningRollup(db: RelationalStore, scope: { projectId
   const [rollup, ready] = scope === undefined
     ? await readSet(db, deploymentRollup.bind(), readyProjects.bind())
     : await readSet(db, projectRollup.bind(scope.projectId), readyLearningProject(scope.projectId));
-  return { ...rollup[0]!, readyProjects: ready[0]?.n ?? 0 };
+  const { by_hand: byHandCards, ...counted } = rollup[0]!;
+  return { ...counted, pending_cards: counted.pending_cards + byHandCards, readyProjects: ready[0]?.n ?? 0 };
 }
 
 const completed = read<[], { at: number; reason: string; sessionId: string }>({
