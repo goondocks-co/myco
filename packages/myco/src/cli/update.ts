@@ -376,7 +376,8 @@ async function runCheck(channel: ReleaseChannel, deps: UpgradeDeps, target: stri
     process.exit(1);
   }
 
-  recordUpdateCheck(home, channel, currentVersion, checkResult.latest_version);
+  // What is recorded is advised to everyone here as a plain `myco update`, which goes ahead of no server.
+  if (!aheadOfServer) recordUpdateCheck(home, channel, currentVersion, checkResult.latest_version);
   console.log(`Myco: from ${currentVersion} to ${checkResult.latest_version ?? currentVersion} on channel ${channel} (check only).`);
   console.log('Agents refreshed: no (check only).');
   if (checkResult.held !== undefined) {

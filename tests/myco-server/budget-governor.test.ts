@@ -13,7 +13,7 @@ import { claimNextRun } from '@myco-server-worker/core/harness.js';
 import { offeredHarness } from './helpers/offered-harness.js';
 import { runnerCredential, runnerWorker } from './helpers/worker-principal.js';
 import { refreshEstimates,estimateForClaim,estimateKey } from '@myco-server-worker/core/budget-estimates.js';
-import { budgetStatusLine, budgetSummaryLine } from '@goondocks/myco-shared/budget-status';
+import { budgetNeeded, budgetStatusLine, budgetSummaryLine } from '@goondocks/myco-shared/budget-status';
 import { claimSettings } from '@myco-server-worker/core/worker-selection.js';
 import { capabilitiesRequiredBy, WORKER_CAPABILITIES } from '@goondocks/myco-shared/repository';
 import { capture, GOTCHAS, ready, NOW as CAPTURE_NOW } from './helpers/learning-stages.js';
@@ -396,6 +396,17 @@ it('keeps a held head exclusion scoped to its Project',async()=>{
     expect(await claimNextRun(f.serverEnv,{principal:f.principal,harnesses:[offeredHarness('claude-code')],now:f.now+2}))
       .toMatchObject({claimed:true,run:{id:'same-id',projectId:'proj_2'}});
   }finally{f.sqlite.close();}
+});
+
+it('names the least budget, to the cent, that admission lets a run have', async () => {
+  const f = await budgetFixture();
+  try {
+    for (const usd of [2.300000001, 25, 2.3, 1.1 + 2.2, 2.29, 4.35, 9.95]) {
+      const told = Number(budgetNeeded(usd).slice(1));
+      const admits = async (budget: number) => { await f.setting(budget); return automaticFits(f.db, usd, f.now); };
+      expect([usd, await admits(told), await admits((Math.round(told * 100) - 1) / 100)]).toEqual([usd, true, false]);
+    }
+  } finally { f.sqlite.close(); }
 });
 
 it('returns no admitted head for an unaffordable forecast while affordable and manual work remain visible',async()=>{

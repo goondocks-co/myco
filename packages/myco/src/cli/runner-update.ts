@@ -71,16 +71,12 @@ export function activeRunnerSupports(home: string, serverUrl: string, lockDir: s
     && capability.pid === holder.pid && capability.lockStartedAt === holder.startedAt;
 }
 
-/** What is said where the only newer release is one this machine's server cannot serve yet. */
-async function heldWords(update: RunnerUpdateController, deps: RunnerUpdateCliDeps, selection: RunnerUpdateSelection): Promise<string | undefined> {
-  if (deps.sourceArtifact) return undefined;
-  // A check that fails here is made again, and reported, by the update itself.
-  try { return await update.held(selection); } catch { return undefined; }
-}
-
-/** Whether that is so, said before anything is queued. */
+/** Whether the only newer release is one this machine's server cannot serve yet, which is said before anything is queued. */
 async function saidHeld(update: RunnerUpdateController, deps: RunnerUpdateCliDeps, selection: RunnerUpdateSelection): Promise<boolean> {
-  const held = await heldWords(update, deps, selection);
+  if (deps.sourceArtifact) return false;
+  let held: string | undefined;
+  // A check that fails here is made again, and reported, by the update itself.
+  try { held = await update.held(selection); } catch { return false; }
   if (held !== undefined) (deps.stdout ?? console.log)(held);
   return held !== undefined;
 }
@@ -255,11 +251,11 @@ async function updateRunnerIdle(serverUrl: string, checkOnly: boolean, deps: Run
   if (checkOnly) {
     const status = await update.check(selection);
     const recordedChannel = update.statusPayload().channel;
-    if (recordedChannel !== null && selection.targetVersion === undefined
+    if (recordedChannel !== null && selection.targetVersion === undefined && !selection.aheadOfServer
       && (selection.channel === undefined || selection.channel === recordedChannel)) {
       recordUpdateCheck(home, recordedChannel, status.currentVersion, status.latestVersion);
     }
-    const held = await heldWords(update, deps, selection);
+    const held = deps.sourceArtifact ? undefined : status.held;
     if (held === undefined) out(`${status.currentVersion} (${status.channel ?? 'channel unavailable'}): ${status.latestVersion === null || status.latestVersion === status.currentVersion ? 'no newer release' : `update available: ${status.latestVersion}`}`);
     summary('check only', status);
     if (held !== undefined) out(held);

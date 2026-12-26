@@ -528,7 +528,10 @@ describe('explicit runner service opt-in', () => {
           expect(process.exitCode).toBe(1);
           process.exitCode = 0;
         }
-        output.length = 0; await update('--check', '--channel', 'alpha');
+        // One read of the releases answers a check: what it found is said though GitHub answers nothing after it.
+        output.length = 0; answer = () => { answer = unanswered; return NEWER(); };
+        await update('--check', '--channel', 'alpha');
+        answer = NEWER;
         expect(output.join('\n')).toContain(`Myco 2.0.0-alpha.3 is newer than ${SERVER}, which runs ${version}.`);
         expect(output.join('\n')).not.toContain('no newer release');
         await update('--channel', 'alpha', '--ahead-of-server'); expect(queued()?.aheadOfServer).toBe(true);

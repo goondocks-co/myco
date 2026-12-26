@@ -26,14 +26,18 @@ export const countsAsFailure = (run: string, handedOn = failureHandedOn(run)): s
 export const unresolvedFailure = (run: string, threshold: string, handedOn = failureHandedOn(run)) => `(${run}.dry_run=0 AND ${countsAsFailure(run, handedOn)} AND (${startedAfter(run, threshold)} OR (${admissionAfter(run, threshold)})))`;
 /**
  * A task's failures since the instant `since` with no completed run after them, while its Project accepts the task:
- * turning a feature off leaves its earlier failures with nothing to act on. That is asked of the failures found.
+ * turning a feature off leaves its earlier failures with nothing to act on. That is asked once, where there is a
+ * failure to ask it of, and decides the key the failures are sought by: a task turned off seeks none.
  */
 export function unresolvedFailureRows(projectId: string, task: string, since: string): string {
   const threshold = failureThreshold(projectId, task);
-  const branch = (range: string, order: string) => `SELECT r.id,COALESCE(r.completed_at,r.started_at) AS at,
-    COALESCE(r.started_at,r.completed_at) AS failed_at FROM agent_runs r INDEXED BY idx_agent_runs_task
-    WHERE r.project_id=${projectId} AND r.task=${task} AND r.status='${runStatus.key.failed}' AND r.dry_run=0 AND ${range}
-    AND ${rowTaskAcceptedSql('r.project_id', 'r.task')} AND ${countsAsFailure('r')} AND NOT ${producedSql('r')} ORDER BY ${order} DESC LIMIT ${FAILURE_STREAK_SHOWN + 1}`;
+  const branch = (range: string, order: string) => {
+    const failed = (key: string) => `FROM agent_runs r INDEXED BY idx_agent_runs_task
+    WHERE r.project_id=${projectId} AND r.task=${key} AND r.status='${runStatus.key.failed}' AND r.dry_run=0 AND ${range}`;
+    return `SELECT r.id,COALESCE(r.completed_at,r.started_at) AS at,COALESCE(r.started_at,r.completed_at) AS failed_at
+    ${failed(`CASE WHEN EXISTS(SELECT 1 ${failed(task)}) THEN CASE WHEN ${rowTaskAcceptedSql(projectId, task)} THEN ${task} END END`)}
+    AND ${countsAsFailure('r')} AND NOT ${producedSql('r')} ORDER BY ${order} DESC LIMIT ${FAILURE_STREAK_SHOWN + 1}`;
+  };
   return `SELECT * FROM (${branch(`${startedAfter('r', threshold)} AND r.started_at>=${since}`, 'r.started_at')})
     UNION ALL SELECT * FROM (${branch(`${admissionAfter('r', threshold)} AND COALESCE(r.queued_at,r.completed_at)>=${since}`, 'r.completed_at')})`;
 }

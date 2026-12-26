@@ -8,8 +8,11 @@ export interface BudgetHeld { task: string; reason: 'budget' | 'budget_too_small
 export const budgetHeldReason = (requiredUsd: number | null, dailyUsd: number): BudgetHeld['reason'] =>
   requiredUsd !== null && requiredUsd > dailyUsd ? 'budget_too_small' : 'budget';
 
-/** The smallest daily budget, to the cent, that admits a run needing `usd`: never a cent less than it needs. */
-export const budgetNeeded = (usd: number): string => `$${(Math.ceil(Number((usd * 100).toFixed(6))) / 100).toFixed(2)}`;
+/** The smallest daily budget, to the cent, that admits a run needing `usd`, by the comparison `budgetHeldReason` makes. */
+export function budgetNeeded(usd: number): string {
+  const nearest = Math.round(usd * 100);
+  return `$${((budgetHeldReason(usd, nearest / 100) === 'budget_too_small' ? nearest + 1 : nearest) / 100).toFixed(2)}`;
+}
 
 export interface BudgetStatus {
   active: boolean; reason: string | null; dailyUsd: number;

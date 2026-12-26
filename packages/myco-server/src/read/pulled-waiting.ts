@@ -1,20 +1,18 @@
 import type { ServerEnv } from '../core/adapters.js';
-import { pulledStages, switchedOnStages, type PulledWait, type PulledWaitScope } from '../core/pulled-stages.js';
+import { pulledStages, switchedOnStages, type PulledStage, type PulledWait, type PulledWaitScope } from '../core/pulled-stages.js';
 import { pullBudgetAdmission, pullCapacityAvailable } from '../core/pulled-admission.js';
-import { readDispatchLimits } from '../core/limits.js';
 import { fleetExecutions } from '../core/fleet-execution.js';
 import { estimateKey } from '../core/budget-estimates.js';
-import type { HoldReader } from './work-holds.js';
-import { budgetFacts } from '../db/runs/queue.js';
+import { holdReader, refusalReaches, type HoldReader } from './work-holds.js';
 
-/** Pulled work on this bounded Project page that is admitted now and has waited since its actual deadline. `reader` is passed where this answer reads its holds by one. */
-export async function readPulledWaiting(env: ServerEnv, scope: PulledWaitScope, reader?: Pick<HoldReader, 'selection' | 'facts'>): Promise<(PulledWait & { task: string })[]> {
+/** Pulled work on this bounded Project page that is admitted now and has waited since its actual deadline. `reader` is passed where this answer has one. */
+export async function readPulledWaiting(env: ServerEnv, scope: PulledWaitScope, reader: HoldReader = holdReader(env, { now: scope.now, includeSignIn: false })): Promise<(PulledWait & { task: string })[]> {
   if (scope.projects.length === 0) return [];
-  const facts = reader?.facts ?? budgetFacts(env.db, scope.now);
-  const [switchedOn, hold] = await Promise.all([switchedOnStages(env.db, pulledStages()), facts.refused()]);
-  const stages = switchedOn.filter(stage => hold === null || stage.level < hold.level);
+  const { facts, selection } = reader;
+  const stages: PulledStage[] = [];
+  for (const stage of await switchedOnStages(env.db, pulledStages())) if (!(await refusalReaches(stage.task, reader))) stages.push(stage);
   if (stages.length === 0) return [];
-  const [limits, executionOf] = await Promise.all([reader?.selection.limits() ?? readDispatchLimits(env), fleetExecutions(env, scope.now, reader?.selection)]);
+  const [limits, executionOf] = await Promise.all([selection.limits(), fleetExecutions(env, scope.now, selection)]);
   const executions = new Map<string, Awaited<ReturnType<typeof executionOf>>['selected']>();
   const capacity = new Map<string, boolean>();
   const admitted = new Map<string, boolean>();

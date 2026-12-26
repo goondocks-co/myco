@@ -220,7 +220,7 @@ async function performBinaryUpdate(
     const target = options.targetVersion ?? null;
     const { refs, held }: ReleaseRefs = options.source ? { refs: { targetVersion: runningVersion, assetUrl: '', sha256sumsUrl: '', assetName: '' } }
       : await resolveUpdateRelease(target, channel, { ...deps, fetchReleases: deps.fetchReleases ?? (() => fetchMycoReleases(budget.fetch)), currentVersion: current }, updateBounds(home, options.aheadOfServer, (deps.now ?? Date.now)()));
-    if (!options.source && target === null) recordUpdateCheck(home, channel, current, refs?.targetVersion ?? current);
+    if (!options.source && !options.aheadOfServer && target === null) recordUpdateCheck(home, channel, current, refs?.targetVersion ?? current);
     if (held !== undefined) return { kind: caller === 'manual' ? 'failed' : 'skipped', reason: heldUpdateWords(held, options) };
     if (refs === null) return target !== null
       ? { kind: 'failed', reason: `no release found for version ${target}` }

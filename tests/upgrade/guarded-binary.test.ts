@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it, spyOn } from 'bun:test';
+import { readUpdateNotice } from '@myco/upgrade/check-cache.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -891,6 +892,7 @@ it('keeps a machine that is also a runner at the release its server runs until t
   expect(await updateBinary('manual', { channel: 'alpha' }, deps)).toMatchObject({ kind: 'failed', reason: expect.stringContaining('myco update --channel alpha --ahead-of-server') });
   expect(stages).toBe(0);
   expect(await updateBinary('manual', { aheadOfServer: true }, deps)).toMatchObject({ kind: 'adopted', version: to });
+  expect(readUpdateNotice(home, from)).toBeNull();
 });
 
 it('waits for a guardian whose damaged record names no update, then says so once and updates', async () => {

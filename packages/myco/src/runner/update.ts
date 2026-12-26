@@ -592,6 +592,8 @@ export function cleanupRunnerUpdateGuardian(home: string, platform: NodeJS.Platf
  */
 export type RunnerUpdateAvailability = { version: string } | { version: null; why: 'current' | 'none' | 'held' | 'waiting' | 'unable' | 'busy' | 'unread'; words: string };
 
+type CheckedRelease = RunnerUpdateContact & { held?: string };
+
 export interface RunnerUpdateController {
   contactPayload(): RunnerUpdateContact;
   statusPayload(): RunnerUpdateContact;
@@ -611,8 +613,9 @@ export interface RunnerUpdateController {
   recordRuntimeCapability(holder: { pid: number; startedAt: number }): void;
   queueManual(selection?: RunnerUpdateSelection): void;
   queueLocal(input: RunnerLocalArtifactInput, aheadOfServer?: true): void;
-  check(selection?: RunnerUpdateSelection): Promise<RunnerUpdateContact>;
-  /** What a person is told where the only newer release is one a server of this machine's cannot serve yet. */
+  /** The newest release this runner may install, and, as `held`, what a person is told where the only newer one is a release a server of this machine's cannot serve yet. */
+  check(selection?: RunnerUpdateSelection): Promise<CheckedRelease>;
+  /** The same words alone; nothing is read where no server of this machine's could hold a release back. */
   held(selection?: RunnerUpdateSelection): Promise<string | undefined>;
   /** The release this machine follows, and the server that decides it. */
   follows(): { release: string; url: string } | undefined;
@@ -963,18 +966,16 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
     } finally { held.lock.release(); }
     } finally { installation.release(); }
   };
-  const check = async (selection: RunnerUpdateSelection = {}): Promise<RunnerUpdateContact> => {
+  const check = async (selection: RunnerUpdateSelection = {}): Promise<CheckedRelease> => {
     const releaseChannel = selection.channel ?? channel(true);
     if (releaseChannel === null) return payload(inspectState(home).state);
     const checked = await releases(releaseChannel, currentVersion, undefined, deps, selection.aheadOfServer ? [] : boundsOf(inspectState(home).state), selection.targetVersion);
-    return { ...payload(inspectState(home).state), channel: releaseChannel, latestVersion: checked.refs?.targetVersion ?? null, lastCheckAt: now() };
+    return { ...payload(inspectState(home).state), channel: releaseChannel, latestVersion: checked.refs?.targetVersion ?? null, lastCheckAt: now(),
+      ...(checked.held === undefined ? {} : { held: heldWords(checked.held, selection) }) };
   };
   const held = async (selection: RunnerUpdateSelection = {}): Promise<string | undefined> => {
-    const bounds = boundsOf(inspectState(home).state);
-    const releaseChannel = selection.channel ?? channel(true);
-    if (selection.aheadOfServer || bounds.length === 0 || releaseChannel === null) return undefined;
-    const { held } = await releases(releaseChannel, currentVersion, undefined, deps, bounds, selection.targetVersion);
-    return held === undefined ? undefined : heldWords(held, selection);
+    if (selection.aheadOfServer || boundsOf(inspectState(home).state).length === 0) return undefined;
+    return (await check(selection)).held;
   };
   const follows = (): { release: string; url: string } | undefined => {
     const oldest = boundsOf(inspectState(home).state).flatMap(({ release, url }) => release === null ? [] : [{ release, url }]).sort((left, right) => semver.compare(left.release, right.release))[0];

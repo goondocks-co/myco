@@ -156,6 +156,7 @@ it('a check and the update give one answer, in one set of words, where a server 
     expect(readUpdateNotice(home, from)).toBeNull();
   }
   expect(await said('--check', '--ahead-of-server')).toContain('Run `myco update --ahead-of-server` to apply.');
+  expect(readUpdateNotice(home, from), 'what only a person going ahead may install is advised to no one').toBeNull();
 });
 it('never stages an older channel-selected target', async () => {
   let staged = false;

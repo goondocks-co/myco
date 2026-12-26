@@ -90,18 +90,30 @@ async function fleetReasonFromLoad(env: ServerEnv, task: string, fleet: readonly
   return { reason };
 }
 
+type FleetExecution = Awaited<ReturnType<typeof previewFleet>>['executions'][number];
+
 /** The current wait of each task it is asked for. */
 export type FleetWaiter = (tasks: readonly (string | null)[]) => Promise<Map<string | null, { reason: QueueReason; observedAt: number }>>;
 
 /**
- * The current wait for each task, by the same rule the queue and the claim decide by. One answer reads the fleet, the
- * settings and the limits once, and judges each task once, however often it asks. A fleet already read for this answer
- * is passed as `fleet`. A read that fails answers every task asked for `unavailable`, never a guess.
+ * The current wait for each task, and what each runner's claim would run one under, busy runners included, by the same
+ * rule the queue and the claim decide by. One answer reads the fleet, the settings and the limits once, and judges each task
+ * once, however often it asks. A fleet already read for this answer is passed as `fleet`. A read that fails answers
+ * every task asked for `unavailable` and names no runner, never a guess.
  */
-export function fleetWaiter(env: ServerEnv, now: number, selection: FleetSelection, fleet?: readonly WorkerFleetRow[]): FleetWaiter {
+export function fleetReader(env: ServerEnv, now: number, selection: FleetSelection, fleet?: readonly WorkerFleetRow[]): { waits: FleetWaiter; takers: (task: string) => Promise<ReadonlyMap<string, FleetExecution>> } {
   const facts = once(() => Promise.all([fleet ?? fleetAvailability(env, { kind: 'unrestricted' }, now), selection.settings(), selection.limits()]));
   const judged = new Map<string | null, QueueReason>([[null, 'unavailable']]);
-  return async tasks => {
+  const takers = async (task: string): Promise<ReadonlyMap<string, FleetExecution>> => {
+    try {
+      const [rows, settings] = await facts();
+      return new Map((await previewFleet(env, task, rows, settings, true, selection)).executions.flatMap(execution => execution.credentialIds.map(id => [id, execution] as const)));
+    } catch (error) {
+      emit({ kind: 'fleet_read_failed', errorClass: classify(error) });
+      return new Map();
+    }
+  };
+  const waits: FleetWaiter = async tasks => {
     const asked = [...new Set(tasks)];
     try {
       for (const task of asked) {
@@ -115,10 +127,11 @@ export function fleetWaiter(env: ServerEnv, now: number, selection: FleetSelecti
       return new Map(asked.map(task => [task, { reason: 'unavailable', observedAt: now }]));
     }
   };
+  return { waits, takers };
 }
 
 /** The current wait for each task named, for an answer that asks once. */
-export const fleetWaits = (env: ServerEnv, tasks: readonly (string | null)[], now: number, includeSignIn: boolean) => fleetWaiter(env, now, fleetSelectionContext(env, includeSignIn, now))(tasks);
+export const fleetWaits = (env: ServerEnv, tasks: readonly (string | null)[], now: number, includeSignIn: boolean) => fleetReader(env, now, fleetSelectionContext(env, includeSignIn, now)).waits(tasks);
 
 const queuedHeads = read<[], { projectId: string; task: string; count: number; oldest: number | null; id: string }>({
   name: 'runs.fleetQueueHeads', sql: `SELECT project_id AS projectId,task,queued_count AS count,oldest_queued_at AS oldest,oldest_run_id AS id FROM task_runtime WHERE queued_count>0`,

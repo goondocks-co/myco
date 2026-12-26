@@ -122,7 +122,8 @@ function mount(path = '/status/health', client = new QueryClient({ defaultOption
 const BACKUPS = '/settings/advanced#backups';
 const UPKEEP = '/settings/advanced#upkeep';
 
-const WORK = { running: [{ runId: 'r', projectId: MYCO, task: 'extract-curate' }], waiting: [], needsYou: [], unavailable: [] } as unknown as NonNullable<HealthFacts['work']['data']>;
+const WORK = { running: [{ runId: 'r', projectId: MYCO, task: 'extract-curate' }], waiting: [], needsYou: [], unavailable: [], projects: { read: 2, total: 2, hasMore: false } } as unknown as NonNullable<HealthFacts['work']['data']>;
+const PAGED = { projects: { read: 25, total: 40, hasMore: true } };
 /** The list as it stands on both runners. */
 const agents = (situation: 'working' | 'stopped' = 'working') => agentsServer(situation, { now: NOW, runners: [{ id: 'homelab-mini', name: 'homelab-mini' }, { id: 'studio', name: 'studio' }] }).list();
 /** A read that answered and has not failed since. */
@@ -200,7 +201,7 @@ describe('Health', () => {
     expect(stateOf(linesOf())).toEqual({ sessions: 'yes', learning: 'yes', runners: 'yes', budget: 'yes', database: 'yes' });
     const attention = (...items: unknown[]): Partial<HealthFacts> => ({ attention: { data: { items, unavailable: [], storage: ROOMY_STORAGE } as never, ...READ } });
     const finding = { runId: 'c', trigger: 'schedule', state: 'findings', startedAt: NOW, finishedAt: NOW, errorClass: null, findings: ['x'], findingsOmitted: 0, measurements: [] } as const;
-    const work = (data: unknown): Partial<HealthFacts> => ({ work: { data: { waiting: [], needsYou: [], unavailable: [], ...(data as object) } as never, ...READ } });
+    const work = (data: unknown): Partial<HealthFacts> => ({ work: { data: { ...WORK, ...(data as object) } as never, ...READ } });
     const cases: Array<[string, Partial<StatusResponse>, Partial<HealthFacts>, Record<string, LineState>]> = [
       ['nothing from a person lately', { capture: [STATUS.capture[1]!] } as Partial<StatusResponse>, {}, { sessions: 'unknown' }],
       ['the last receipt two days old', { capture: [{ ...STATUS.capture[0]!, lastEventAt: NOW - 2 * 86_400_000 }] } as Partial<StatusResponse>, {}, { sessions: 'unknown' }],
@@ -212,6 +213,9 @@ describe('Health', () => {
       ['a backlog waiting for its schedule, nothing running', {}, work({ running: [], waiting: [{ key: 'b', what: 'Learning', why: 'It starts when the server next checks.' }] }), {}],
       ['due learning no machine has taken', {}, work({ running: [], needsYou: [{ key: `unclaimed:${MYCO}:extract-curate`, what: 'Learning has waited 3 h with no machine taking it', why: 'x' }] }), { learning: 'attention' }],
       ['due learning no machine has taken, before a run was made for it', {}, work({ running: [], needsYou: [{ key: `pulled:${MYCO}:turn-cards`, what: 'Summarize session turns has waited 3 h with no machine taking it', why: 'x' }] }), { learning: 'attention' }],
+      ['learning ready somewhere, with Projects this page could not check', { learning: { ...STATUS.learning, readyProjects: 3 } } as Partial<StatusResponse>, work(PAGED), { learning: 'unknown' }],
+      ['work queued long, with Projects this page could not check', { learning: { ...STATUS.learning, readyProjects: 0 }, workers: { ...STATUS.workers, queue: { ...STATUS.workers.queue, oldestAt: NOW - 40 * 60_000 } } } as unknown as Partial<StatusResponse>, work(PAGED), { learning: 'unknown' }],
+      ['nothing ready or queued long in the Projects this page could not check', { learning: { ...STATUS.learning, readyProjects: 0 } } as Partial<StatusResponse>, work(PAGED), {}],
       ['what Myco is doing only partly read', {}, work({ running: [], unavailable: ['waiting'] }), { learning: 'unknown' }],
       ['what Myco is doing not answered yet', {}, { work: { data: undefined, failed: false, pending: true } }, { learning: 'pending' }],
       ['what needs you not answered yet', {}, { attention: { data: undefined, failed: false, pending: true } }, { sessions: 'pending', learning: 'pending', runners: 'pending', database: 'pending' }],

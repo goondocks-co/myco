@@ -300,6 +300,14 @@ describe('Myco’s work now', () => {
       why: 'Paused: the rolling 24-hour budget has no room for the next automatic run. It resumes as earlier spending leaves the window.' });
     h.sqlite.run(`UPDATE agent_runs SET run_context = json_object('budgetEstimateUsd', 500) WHERE id = 'run_held'`);
     expect((await h.read()).waiting.find((item) => item.key === 'budget')?.why).toMatch(/^The next learning run needs a daily budget of at least \$500\.00, and the budget is \$[0-9.]+\. An admin can raise it under Settings → Agents\.$/);
+    // The queued run says the same; a member is told that it waits and who can see why, and no amount.
+    const { waiting } = await h.read();
+    const own = (items: typeof waiting) => items.find(item => item.key.startsWith('queued:'))?.why;
+    expect(own(waiting)).toBe(waiting.find(item => item.key === 'budget')!.why);
+    const everywhere = { kind: 'unrestricted' } as const;
+    const member = await readWorkNow(h.fixture.serverEnv as never, everywhere, everywhere, NOW, false);
+    expect(own(member.waiting)).toBe('Waiting on the work budget. An admin can see why under Settings → Agents.');
+    expect(JSON.stringify(member)).not.toContain('$');
   });
 
   it('shows a project’s due learning in its own scope, by the same status line as every project', async () => {

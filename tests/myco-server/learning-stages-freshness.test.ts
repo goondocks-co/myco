@@ -23,7 +23,7 @@ import { withDocumentStores } from './helpers/document-stores.js';
 import { changingAtStatement } from './helpers/store-faults.js';
 import { uuid } from './helpers/fixtures.js';
 import { offeredHarness } from './helpers/offered-harness.js';
-import { reportRunnerContact } from './helpers/worker-principal.js';
+import { reportRunnerContact, runnerCredential } from './helpers/worker-principal.js';
 import { WORKER_CAPABILITIES } from '@goondocks/myco-shared/repository';
 import { endLeasedRun } from '@myco-server-worker/core/harness.js';
 import { CARD_REPORT_ACTION, EXTRACTION_REPORT_ACTION } from '@myco-server-worker/core/run-postconditions.js';
@@ -378,8 +378,21 @@ it('says what holds back a session’s summaries, and names no time for them whi
     expect(Object.fromEntries(waiting.map(item => [item.key, item.why]))).toMatchObject({ budget: tooSmall, learning: expect.stringMatching(/^1 turn waiting [^;]*\. The next turn summary run needs/),
       'curation:project': `A group of overlapping spores is due. ${tooSmall}` });
     const { budget, learning } = await readDeploymentStatus(harness.env, { memberId: 'mem_1', admin: true, admitted: everywhere, now: at });
-    expect(learning).toMatchObject({ held: true, line: expect.stringMatching(/quiet for 2 hours; spent \$25\.00 of \$20\.00 in the last 24 hours\. The next turn summary run needs/) });
+    expect(learning).toMatchObject({ held: true, readyProjects: 1, line: expect.stringMatching(/quiet for 2 hours; spent \$25\.00 of \$20\.00 in the last 24 hours\. The next turn summary run needs/) });
     expect(budgetSummaryLine(budget!)).toContain('Turn-cards needs a budget of at least $900.01 to run.');
+    // A member is told on both pages that it waits, with no amount and no other task's run.
+    const generic = 'Waiting on the work budget. An admin can see why under Settings → Agents.';
+    const member = await readWorkNow(harness.env, everywhere, everywhere, at, false);
+    expect(member.waiting.find(item => item.key === 'curation:project')?.why).toBe(`A group of overlapping spores is due. ${generic}`);
+    expect(JSON.stringify(member)).not.toMatch(/\$|turn summary/);
+    expect((await readSessionWaits(harness.env, { projectId: 'project', sessionId: 'held', now: at, includeSignIn: false })).summariesWait).toBe(generic);
+    // Summaries go to another agent's machine alone: their refusal holds them, and not the curation this one can take.
+    const other = await runnerCredential(db, 'm2', at);
+    await reportRunnerContact(db, { credentialId: other.tokenId, machineId: 'm2', offers: [offeredHarness('codex')], capabilities: WORKER_CAPABILITIES, reason: 'no_work', now: at });
+    await settingsWriter(db).setLeaf('agent.tasks.turn-cards.harness', 'codex', 'owner', at);
+    expect((await said(at)).summariesWait).toBe(tooSmall);
+    expect((await readWorkNow(harness.env, everywhere, everywhere, at, true)).waiting.find(item => item.key === 'curation:project')?.why)
+      .toBe('A group of overlapping spores is due; it starts when the server next checks, inside the daily budget.');
     await settingsWriter(db).setLeaf('agent.scheduled_tasks_enabled', false, 'owner', at);
     expect(await said(at)).toEqual({ summariesWait: expect.stringContaining('isn’t set to learn by itself'), timed: false });
   });

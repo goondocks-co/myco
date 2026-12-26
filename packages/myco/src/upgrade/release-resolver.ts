@@ -17,6 +17,7 @@
  * `release-assets` stays pure; the single `fetch` lives here.
  */
 
+import semver from 'semver';
 import { isV2Version } from '../../scripts/release-policy.mjs';
 
 import {
@@ -96,7 +97,7 @@ export async function resolveMycoBinaryUpdateRefs(
   const { release, ...held } = chooseRelease(releases, { channel, currentVersion, triple, bounds });
   if (!release) {
     const candidate = pickRelease(releases, channel, { asset: assetName(triple), minimumMajor: isV2 ? 2 : 1, maximumMajor: isV2 ? undefined : 1 });
-    if (candidate && isV2) console.warn(`Newest eligible ${channel} release ${candidate.tag_name.slice(6)} is older than installed ${currentVersion}; staying put.`);
+    if (candidate && isV2 && semver.lt(candidate.tag_name.slice(6), currentVersion)) console.warn(`Newest eligible ${channel} release ${candidate.tag_name.slice(6)} is older than installed ${currentVersion}; staying put.`);
     return { refs: null, ...held };
   }
   return { refs: resolveAssetRefs(release, triple), ...held };

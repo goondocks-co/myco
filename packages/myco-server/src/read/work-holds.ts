@@ -2,18 +2,18 @@ import { capabilityOffWords, HELD_BY_WORDS, queuedRunSentence, visibleRunHolder 
 import type { QueueReason } from '@goondocks/myco-shared/runner-fleet';
 import type { QuickJobsHold } from '@goondocks/myco-shared/settings-contract';
 import { CARD_TASK } from '@goondocks/myco-shared/turn-card';
-import { budgetNeeded } from '@goondocks/myco-shared/budget-status';
+import { budgetNeeded, type BudgetHeld } from '@goondocks/myco-shared/budget-status';
 import { taskWords } from '@goondocks/myco-shared/task-words';
 import { once } from '../core/once.js';
 import type { ServerEnv } from '../core/adapters.js';
 import type { WorkerFleetRow } from '../core/worker-contacts.js';
 import { isHeld } from '../core/completion/provider.js';
 import { pulledStages } from '../core/pulled-stages.js';
+import { estimateKey } from '../core/budget-estimates.js';
 import { EXTRACTION_TASK, TITLING_TASK } from '../core/task-catalogue.js';
 import { scheduleLeaves, titlesImported } from '../core/schedule-rules.js';
 import { learnsByItself, unsummarizedTurns } from '../db/learning/state.js';
-import { fleetSelectionContext, fleetWaiter, type FleetSelection, type FleetWaiter } from '../db/runs/fleet.js';
-import type { BudgetHolds } from '../db/runs/budget.js';
+import { fleetReader, fleetSelectionContext, type FleetSelection } from '../db/runs/fleet.js';
 import { budgetFacts, readBudgetHolds, type BudgetFacts } from '../db/runs/queue.js';
 import { queuedTitleHolder, untitledReason, type UntitledReason } from '../db/sessions/title-work.js';
 
@@ -30,16 +30,18 @@ export const nextLearningTask = ({ dueSessions }: { dueSessions: number }): stri
 const NO_HOLD: ReadonlySet<QueueReason> = new Set(['ready', 'unavailable', 'capacity', 'settling']);
 const ASKED_ONLY = 'Myco isn’t set to learn by itself. Start Learn from sessions under Myco’s work, or an admin can turn it on under Settings → Agents.';
 
+/** What anyone but an administrator is told of a budget too small: no amount, and no other work's part in it. */
+const BUDGET_HELD = 'Waiting on the work budget. An admin can see why under Settings → Agents.';
 const TITLES_HELD = 'Myco can’t write titles right now. An admin can see why in Settings.';
 
 /** What one answer reads its holds by: the machines and the budget are each read once, and only where work waits. */
-export interface HoldReader { now: number; includeSignIn: boolean; selection: FleetSelection; waits: FleetWaiter; facts: BudgetFacts; budget: () => Promise<BudgetHolds> }
+export interface HoldReader extends ReturnType<typeof fleetReader> { now: number; includeSignIn: boolean; selection: FleetSelection; facts: BudgetFacts; budget: () => ReturnType<typeof readBudgetHolds> }
 
 /** `fleet` and `selection` are passed where this answer has them. */
 export const holdReader = (env: ServerEnv, { now, includeSignIn, fleet, selection = fleetSelectionContext(env, includeSignIn, now) }:
   { now: number; includeSignIn: boolean; fleet?: readonly WorkerFleetRow[]; selection?: FleetSelection }): HoldReader => {
   const facts = budgetFacts(env.db, now);
-  return { now, includeSignIn, selection, facts, waits: fleetWaiter(env, now, selection, fleet), budget: once(() => readBudgetHolds(env.db, now, facts)) };
+  return { now, includeSignIn, selection, facts, ...fleetReader(env, now, selection, fleet), budget: once(() => readBudgetHolds(env.db, now, facts)) };
 };
 
 /** What keeps the machines from `task` now, or null where one can take it or it can't be told. */
@@ -48,24 +50,48 @@ async function machinesHold(task: string, { waits }: HoldReader): Promise<string
   return reason === undefined || NO_HOLD.has(reason) ? null : queuedRunSentence('worker', reason);
 }
 
-/**
- * What the budget holds of `task`'s work, or of any work where no task is named. Work refused at one stage holds every
- * stage after it, so the run that needs more than the budget may be another task's: the words name it.
- */
-export function budgetHold({ dailyUsd, heldHeads, refused }: BudgetHolds, task?: string): WorkHold | null {
-  const level = pulledStages().find(stage => stage.task === task)?.level;
-  const reached = refused !== null && (task === undefined || (level !== undefined && level >= refused.level));
-  const held = [...(reached ? [refused] : []), ...(heldHeads ?? []).filter(head => task === undefined || head.task === task)];
+/** What the budget holds of the work in `held`, as this reader may be told it; the words name the run that needs more than the budget. */
+async function budgetHold(held: readonly BudgetHeld[], { includeSignIn, budget }: HoldReader): Promise<WorkHold | null> {
   if (held.length === 0) return null;
   const tooSmall = held.find(work => work.reason === 'budget_too_small');
-  return tooSmall === undefined ? { by: 'budget', words: HELD_BY_WORDS.budget }
-    : { by: 'budget_too_small', words: `The next ${taskWords(tooSmall.task).run[0]} needs a daily budget of at least ${budgetNeeded(tooSmall.requiredUsd!)}, and the budget is $${dailyUsd.toFixed(2)}. An admin can raise it under Settings → Agents.` };
+  if (tooSmall === undefined) return { by: 'budget', words: HELD_BY_WORDS.budget };
+  return { by: 'budget_too_small', words: !includeSignIn ? BUDGET_HELD
+    : `The next ${taskWords(tooSmall.task).run[0]} needs a daily budget of at least ${budgetNeeded(tooSmall.requiredUsd!)}, and the budget is $${(await budget()).dailyUsd.toFixed(2)}. An admin can raise it under Settings → Agents.` };
+}
+
+/** What the budget holds of any work at all. */
+export async function anyBudgetHold(reader: HoldReader): Promise<WorkHold | null> {
+  const { refused, heldHeads } = await reader.budget();
+  return budgetHold([...(refused === null ? [] : [refused]), ...(heldHeads ?? [])], reader);
+}
+
+/** What the budget holds of one Project's next queued run of `task`. */
+export async function queuedBudgetHold(projectId: string, task: string | null, reader: HoldReader): Promise<WorkHold | null> {
+  return budgetHold(((await reader.budget()).heldHeads ?? []).filter(head => head.projectId === projectId && head.task === task), reader);
+}
+
+/**
+ * Whether the work the budget last refused keeps `task` waiting too. A claim is offered the earliest stage its machine
+ * can run and takes nothing where that does not fit, so an earlier stage's refusal reaches `task` only where every
+ * machine that could take `task` is offered that stage first, and at the one price that was refused.
+ */
+export async function refusalReaches(task: string, { facts, waits, takers }: HoldReader): Promise<boolean> {
+  const refused = await facts.refused();
+  const level = pulledStages().find(stage => stage.task === task)?.level;
+  if (refused === null || level === undefined || level < refused.level) return false;
+  if (refused.task === task) return true;
+  if ((await waits([refused.task])).get(refused.task)?.reason === 'dispatch_ceiling') return false;
+  const [able, offered] = await Promise.all([takers(task), takers(refused.task)]);
+  const prices = new Set([...offered.values()].map(({ harness, profile }) => estimateKey(refused.task, harness, profile)));
+  return able.size > 0 && prices.size === 1 && [...able.keys()].every(runner => offered.has(runner));
 }
 
 /** What holds back a pulled stage's work now, or null where a machine may take it on its next check. */
 export async function pulledWorkHold(task: string, reader: HoldReader): Promise<WorkHold | null> {
   const machines = await machinesHold(task, reader);
-  return machines !== null ? { by: 'machines', words: machines } : budgetHold(await reader.budget(), task);
+  if (machines !== null) return { by: 'machines', words: machines };
+  const { refused, heldHeads } = await reader.budget();
+  return budgetHold([...(refused !== null && await refusalReaches(task, reader) ? [refused] : []), ...(heldHeads ?? []).filter(head => head.task === task)], reader);
 }
 
 /** Why a session has no title and why its turns have no summaries, each with what holds that work back. */

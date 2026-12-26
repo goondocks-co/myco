@@ -210,6 +210,15 @@ function sessionsFact(status: StatusResponse, { now, projectName }: HealthFacts)
 /** The keys Myco's work gives due work no machine has taken, queued or not: `<kind>:<project>:<task>`. */
 const UNTAKEN_KEYS = ['unclaimed:', 'pulled:'];
 
+/** How long work waits for a machine before Myco's work names it as untaken. */
+const UNTAKEN_MS = 30 * 60_000;
+/** Whether work may be untaken in a Project `useWorkNow` did not read: the server's own counts have learning ready in some Project, or a queued run that old. */
+function mayBeUntakenElsewhere({ learning, workers }: StatusResponse, now: number): boolean {
+  const queue = workers?.queue;
+  const queuedLong = queue === undefined || queue.count === null || (queue.oldestAt !== null && now - queue.oldestAt >= UNTAKEN_MS);
+  return learning?.readyProjects !== 0 || queuedLong;
+}
+
 /** Whether a run now is processing sessions: learning, turn summaries or titles. */
 const processesSessions = (task: string): boolean => {
   const kind = kindOf(task);
@@ -242,6 +251,8 @@ function learningNowFact(status: StatusResponse, { now, work }: HealthFacts): Fa
   if (work.data.unavailable.length > 0) return fact('unknown', 'Unknown', `${said} Not all of what Myco is doing could be read, so whether learning is moving is not known.`);
   const stuck = work.data.needsYou.filter((need) => UNTAKEN_KEYS.some((kind) => need.key.startsWith(kind)) && processesSessions(need.key.slice(need.key.lastIndexOf(':') + 1)));
   if (stuck.length > 0) return fact('attention', 'Stuck', `${said} ${stuck.map((need) => `${need.what}.`).join(' ')}`);
+  const { read, total, hasMore } = work.data.projects;
+  if (hasMore && mayBeUntakenElsewhere(status, now)) return fact('unknown', 'Unknown', `${said} Only ${read} of ${total} projects could be checked, so whether learning is stuck in another is not known.`);
   const running = work.data.running.filter((run) => processesSessions(run.task));
   if (running.length > 0) return fact('yes', 'Catching up', `${said} Running now: ${[...new Set(running.map((run) => taskWords(run.task).doing))].join(', ')}.`);
   if (learning.held === true) return fact('yes', 'Waiting', said);

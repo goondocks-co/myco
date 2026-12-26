@@ -1,4 +1,4 @@
-import { budgetHold, holdReader, nextLearningTask, pulledWorkHold, type HoldReader } from './work-holds.js';
+import { anyBudgetHold, holdReader, nextLearningTask, pulledWorkHold, queuedBudgetHold, type HoldReader } from './work-holds.js';
 import { count } from '@goondocks/myco-shared/count-words';
 import { queuedWorkExists } from '../db/runs/queue.js';
 import { admissionReady } from '../db/runs/live.js';
@@ -15,7 +15,7 @@ import { SERVER_RELEASE } from '../core/server-release.js';
 /** Current work, waits and unresolved failures, with exact live totals and explicit page coverage. */
 import { MAP_TASK } from '@goondocks/myco-shared/canopy';
 import { heldRun, QUEUE_REASON_WORDS, type QueueReason } from '@goondocks/myco-shared/runner-fleet';
-import { queuedRunSentence, visibleRunHolder } from '@goondocks/myco-shared/run-holds';
+import { queuedRunSentence, visibleRunHolder, type HeldBy } from '@goondocks/myco-shared/run-holds';
 import { stepWords } from '@goondocks/myco-shared/step-words';
 import { callWords } from '@goondocks/myco-shared/call-words';
 import type { StepKind } from '@goondocks/myco-shared/worker-steps';
@@ -178,8 +178,10 @@ async function readRunning(db: RelationalStore, admitted: AdmittedProjects) {
   return { rows, total: data.total, hasMore: data.hasMore };
 }
 
+const BUDGET_HOLD: HeldBy = 'budget';
 /** Queued runs grouped by Project and task, each with why it waits: its stored holder's sentence, or what keeps the machines from it. */
-async function readQueued(env: ServerEnv, admitted: AdmittedProjects, { waits: waitsOf, includeSignIn }: HoldReader): Promise<NowWaiting[]> {
+async function readQueued(env: ServerEnv, admitted: AdmittedProjects, reader: HoldReader): Promise<NowWaiting[]> {
+  const { waits: waitsOf, includeSignIn } = reader;
   if (!(await admissionReady(env.db))) return (await queuedWorkExists(env.db, admitted)) ? [{ key: 'queued:building', projectId: oneProject(admitted),
     what: 'Queued work', count: null, why: QUEUE_REASON_WORDS.queue_building, since: null, nextAt: null }] : [];
   const results = await todayQueued(env.db, admitted);
@@ -194,11 +196,11 @@ async function readQueued(env: ServerEnv, admitted: AdmittedProjects, { waits: w
     groups.set(key, group);
   }
   const waits = await waitsOf([...groups.values()].map((g) => g.task));
-  return [...groups.entries()].map(([key, group]) => ({
+  return Promise.all([...groups.entries()].map(async ([key, group]) => ({
     key: `queued:${key}`, projectId: group.projectId, what: taskName(group.task), count: group.count,
-    why: queuedRunSentence(group.held, waits.get(group.task)?.reason),
+    why: (group.held === BUDGET_HOLD ? (await queuedBudgetHold(group.projectId, group.task, reader))?.words : undefined) ?? queuedRunSentence(group.held, waits.get(group.task)?.reason),
     since: group.since, nextAt: null,
-  }));
+  })));
 }
 
 /** Why the scheduler leaves a code map unstarted, by its own skip; `own` keeps a standing reason to the Project's page. A skip not named here lists nothing. */
@@ -292,7 +294,7 @@ async function readHolds(env: ServerEnv, projectId: string | null, live: Readonl
   recovery: RecoveryProducerStatus | null): Promise<NowWaiting[]> {
   const waiting: NowWaiting[] = [];
   const budget = await reader.budget();
-  const held = budgetHold(budget);
+  const held = await anyBudgetHold(reader);
   if (held !== null) {
     waiting.push({ key: 'budget', projectId: null, what: 'Automatic work', count: null, since: budget.refused?.quotedAt ?? null, nextAt: null,
       why: held.by === 'budget_too_small' ? held.words
