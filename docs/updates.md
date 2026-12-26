@@ -35,7 +35,15 @@ A development build or a runtime pin selecting another binary reports **binary u
 
 Agent setup runs after the binary step, including a skipped update or rollback. When another Myco home manages this machine's agent configuration, its global hooks, MCP entries and skill links are preserved. To explicitly transfer responsibility to this home, run `myco update --claim`. `--check` never takes responsibility or refreshes agents.
 
-The installer records a release channel. **Stable** selects stable releases; **beta** includes beta and stable; **alpha** includes alpha, beta and stable. Channel updates choose the newest eligible version and keep your current build when the available one is older. An explicit `myco update <version>` can step back to an older eligible version. To stay there, run `myco update --automatic off`; otherwise automatic updates will move this machine forward again. A fresh installer chooses an available 2.x stable release, then beta, then alpha when no later release phase exists.
+### Choose a release channel
+
+A machine follows one release channel: `myco update`, automatic updates and an installed runner all use it. To change it for good, open **Settings › People and machines**, choose **Manage** on your machine, and pick a **Release channel** under **Its updates**. The machine takes the change when it next checks its settings, during a coding session. Or run this on the machine, which changes it at once:
+
+```bash
+myco config set update.channel beta
+```
+
+**Stable** selects stable releases; **beta** includes beta and stable; **alpha** includes alpha, beta and stable. Channel updates choose the newest eligible version and keep your current build when the available one is older. An explicit `myco update <version>` can step back to an older eligible version. To stay there, run `myco update --automatic off`; otherwise automatic updates will move this machine forward again.
 
 To use another channel for one update:
 
@@ -43,13 +51,13 @@ To use another channel for one update:
 myco update --channel beta
 ```
 
-This does not change the recorded channel. An explicit channel on a repeat install changes both the install record and the machine's channel preference, so the updater follows that choice and an older waiting dashboard request cannot override it.
+The machine goes on following the channel it had, and the command says how to keep the other one.
 
-Re-running the installer without `--channel` installs from the channel recorded at install; the updater then follows the chosen channel and never downgrades.
+The installer picks the channel only until you choose one: a fresh install takes an available 2.x stable release, then beta, then alpha when no later release phase exists. Running it again with `--channel` is a choice too: it replaces the machine's channel, and an older change waiting on the dashboard cannot override it. Running it again without `--channel` installs from the channel recorded at install; updates then follow the chosen channel and never downgrade.
 
 ## Update runners
 
-Installed runners check for releases and update themselves within their recorded channel, **as soon as the running job has finished** and before they take another. In **Runners**, an owner or administrator can open a connected runner's machine and choose **Update … now** when it reports an available update, or **Check … for an update now** to have it look for one. If there is a release the runner can take, a running job is stopped at once and starts again by itself after the update. If there is none, the job goes on and the page says why once it has ended. The page shows its version, channel and last update result.
+Installed runners check for releases and update themselves on [the machine's release channel](#choose-a-release-channel), **as soon as the running job has finished** and before they take another. In **Runners**, an owner or administrator can open a connected runner's machine and choose **Update … now** when it reports an available update, or **Check … for an update now** to have it look for one. If there is a release the runner can take, a running job is stopped at once and starts again by itself after the update. If there is none, the job goes on and the page says why once it has ended. The page shows its version, channel and last update result.
 
 A runner can work with an older release if the server supports its protocol and stored data format. By itself a runner updates no further than the release its server runs, and follows soon after the server is updated. A machine that runs for several servers follows the oldest one, until its runner has not reached that server for a week. A server that names no release, such as a source build, holds nothing back; a runner that finds it can take no work from such a server goes back to its previous release after five minutes.
 

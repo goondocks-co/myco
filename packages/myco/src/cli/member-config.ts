@@ -41,7 +41,13 @@ export const isMemberLeaf = (leaf: string): boolean =>
 /** What a member reads in place of the Deployment's settings. */
 const DEPLOYMENT_SETTINGS_ADMIN = 'This server’s settings are for its administrators.';
 
-const USAGE = 'Usage: myco config get [<leaf>]\n       myco config set update.channel <stable|beta|alpha>\nOther machine and Deployment settings are edited on the dashboard.';
+export const USAGE = `Usage: myco config get [<leaf>]
+       myco config set update.channel <${RELEASE_CHANNELS.join('|')}>
+
+Show settings, or choose which releases this machine follows. The channel stays
+chosen: \`myco update\`, automatic updates and an installed runner all follow it.
+It can be chosen on the machine's page in the dashboard too. Other machine and
+Deployment settings are changed there.`;
 
 export interface SettingsLeaf {
   leaf: string;
@@ -89,7 +95,7 @@ export async function run(args: readonly string[], source: CredentialSource, dep
     if (leaf === 'update.channel') {
       if (!RELEASE_CHANNELS.includes(rest[0] as typeof RELEASE_CHANNELS[number])) { err(`myco config: update.channel was not saved; use ${RELEASE_CHANNELS.join(', ')}. Next call: myco config set update.channel stable`); return false; }
       setUpdatePreferences(homeOf(deps), { channel: rest[0] });
-      out(`Release channel is ${rest[0]}.`);
+      out(`Release channel is ${rest[0]}. Every update on this machine follows it from now on.`);
       return true;
     }
     if (leaf === CONNECT_ROOTS_LEAF) {

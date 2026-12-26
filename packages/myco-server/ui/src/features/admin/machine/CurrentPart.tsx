@@ -21,14 +21,15 @@ export function CurrentPart({ claim, runners, viewerId }: { claim: Machine | nul
   const running = countedRunners(runners);
   const release = claimRelease(claim);
   const serving = useStatus().data?.release;
+  const own = signedIn && claim.memberId === viewerId;
   if (!signedIn && running.length === 0) return null;
   return (
     <AdminSection id="current" title="How does it stay current?">
       <RowCard label="How does it stay current?">
-        {running.map((runner) => <RunnerRelease key={runner.id} runner={runner} serving={serving} />)}
+        {running.map((runner) => <RunnerRelease key={runner.id} runner={runner} serving={serving} channelBelow={own} />)}
         {signedIn && <SettingRow setting="machine-release" label={release === null ? 'Its release is unknown' : `Its Myco is on ${release}`}
           note={release === null ? 'It has not reported the release it runs.' : behindNote(release, serving) ?? undefined} control={<span />} />}
-        {signedIn && (claim.memberId === viewerId
+        {signedIn && (own
           ? <SettingRow stacked setting="machine-updates" label="Its updates" note="What it last reported, and a change for it to pick up." control={<MachineUpdates machineId={claim.machineId!} name={claim.name} />} />
           : <SettingRow setting="machine-updates" label="Its updates" note="Whether it updates itself, and from which releases, is for its member to change." control={<span />} />)}
       </RowCard>
@@ -40,8 +41,8 @@ export function CurrentPart({ claim, runners, viewerId }: { claim: Machine | nul
 const behindNote = (release: string, serving: string | undefined): string | null =>
   (typeof releaseAge([release], serving) === 'object' ? `Older than this server, which runs ${serving}. Run myco update on it.` : null);
 
-/** The release its runner reported, whether a newer one is out, and a way to update it now or have it look for one. */
-function RunnerRelease({ runner, serving }: { runner: RunnerRow; serving: string | undefined }) {
+/** The release its runner reported, whether a newer one is out, and a way to update it now or have it look for one. The channel is the machine's, named here only where its own update settings are not shown below. */
+function RunnerRelease({ runner, serving, channelBelow }: { runner: RunnerRow; serving: string | undefined; channelBelow: boolean }) {
   const admin = useIsAdmin();
   const client = useQueryClient();
   const update = useMutation({ mutationFn: () => postJson(`/api/runners/${encodeURIComponent(runner.id)}/update`, {}), onSuccess: () => refreshFleet(client) });
@@ -53,7 +54,7 @@ function RunnerRelease({ runner, serving }: { runner: RunnerRow; serving: string
   const asks = newer ? `update ${runner.name}` : `check ${runner.name} for an update`;
   const lines = [
     runner.version === null ? null : behindNote(runner.version, serving),
-    runner.channel === null ? 'It reported no release channel, so it can’t be updated from here.' : `It follows the ${runner.channel} releases and by itself updates when no job is running.`,
+    runner.channel === null ? 'It reported no release channel, so it can’t be updated from here.' : `${channelBelow ? 'It updates by itself' : `It follows the ${runner.channel} releases and updates by itself`} when no job is running.`,
     newer ? `A newer release, ${runner.latestVersion}, is out.` : runner.updateMetadataUnavailable ? 'Whether a newer release is out is unknown.' : null,
     admin && reachable && runner.updateRequest === null ? updateJobWords(runner) : null,
     runner.lastCheckAt === null ? null : `It last checked for an update ${agoWords(runner.lastCheckAt)}.`,

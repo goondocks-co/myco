@@ -677,7 +677,8 @@ it('shows reported update preferences separately from waiting changes and confir
   cleanup();
   mount(ADA_MACHINE);
   updates = await screen.findByRole('region', { name: 'Updates for Ada’s MacBook' });
-  expect(await within(updates).findByText('Release channel: beta · last reported by this machine')).toBeTruthy();
+  expect(await within(updates).findByText('Release channel · last reported by this machine')).toBeTruthy();
+  expect(updates.closest('section')!.textContent!.match(/beta/g), 'the channel in use is named once').toHaveLength(1);
   expect(within(updates).queryByText(/Waiting for this machine/)).toBeNull();
 });
 

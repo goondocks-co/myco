@@ -28,7 +28,7 @@ import { readProvisionRecord } from '@myco/member/provision-record.js';
 
 export const UPDATE_HELP = `Usage: myco update [options] [<version>]
 
-Update this machine's Myco within its recorded release channel, then refresh
+Update this machine's Myco on the release channel it follows, then refresh
 member agent setup. On a runner, the update waits for the running job to finish,
 and names it. Channel updates never downgrade.
 Without an installed runner, an explicit version can step back.
@@ -50,7 +50,9 @@ Options:
   --skip-binary                Keep this binary; still refresh agent setup
   --claim                      Take responsibility for this machine's agent setup
   --target-version <version>   Update to this exact version (flag form)
-  --channel <alpha|beta|stable>      Update on this channel, this run only
+  --channel <alpha|beta|stable>      Update on this channel, this run only.
+                               To change it for good, use the machine's page in the
+                               dashboard or: myco config set update.channel <channel>
   --ahead-of-server            On a runner: update past the release its server runs.
                                Work pauses if the runner needs a newer data format
   --automatic <off|on>         Turn automatic member updates off or on; no update run
@@ -211,8 +213,9 @@ export async function run(args: string[], deps: UpgradeDeps = {}): Promise<void>
   }
   const home = deps.home ?? resolveMycoHome();
 
-  // The install marker owns the default release channel.
-  const channel: ReleaseChannel = (channelArg as ReleaseChannel | undefined) ?? effectiveUpdateChannel(home);
+  const followed = effectiveUpdateChannel(home);
+  const channel: ReleaseChannel = (channelArg as ReleaseChannel | undefined) ?? followed;
+  if (channel !== followed) console.log(`This run uses the ${channel} channel. The machine still follows ${followed}. To keep ${channel}, run \`myco config set update.channel ${channel}\`.`);
   const memberHome = () => (deps.isMemberHome ?? isMemberHome)(home);
 
   if (isCheck) adviseEnvironmentUpgrade();
@@ -291,9 +294,6 @@ export async function run(args: string[], deps: UpgradeDeps = {}): Promise<void>
     await runCheck(channel, deps, targetVersionArg, parsed.has('--ahead-of-server'));
     return;
   }
-
-  // A channel override applies only to this invocation.
-  if (channelArg) console.log(`Updating on the '${channelArg}' channel for this run; it is not saved.`);
 
   const outcome = await updateBinary('manual', { skipBinary: parsed.has('--skip-binary'), targetVersion: targetVersionArg, channel, source,
     ...(parsed.has('--ahead-of-server') ? { aheadOfServer: true } : {}) }, { ...deps, home, currentVersion });

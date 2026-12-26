@@ -24,7 +24,7 @@ import { LifecycleLock } from '../utils/lifecycle-lock.js';
 import { atomicWriteFileSync } from '../utils/atomic-write.js';
 import { presenceOf } from '../utils/process-presence.js';
 import type { ProcessPresence } from '@goondocks/myco-shared/vocabulary';
-import { recordUpdateCheck } from '../upgrade/check-cache.js';
+import { effectiveUpdateChannel, recordUpdateCheck } from '../upgrade/check-cache.js';
 import { dateTimeWords } from '@goondocks/myco-shared/time-words';
 import { RUNNER_UPDATE_RESULTS, sanitizeRunnerUpdateReason, type RunnerUpdateResult as UpdateReceipt, type RunnerUpdateReport } from '@goondocks/myco-shared/runner-update';
 
@@ -635,12 +635,13 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
   let fault: RunnerUpdateReceipt | undefined;
   let authenticatedTransactionId: string | undefined;
   let reportedMetadataAt: number | undefined;
+  /** The channel this machine follows, as every other update here does; null where the runner has no published release to follow. */
   const channel = (explicit = false): ReleaseChannel | null => {
     try {
       const marker = readInstallMarker(home, true);
       if (marker === null || !RELEASE_CHANNELS.includes(marker.channel) || !semver.valid(currentVersion)
         || (!explicit && (marker.source === 'checkout' || semver.major(currentVersion) < 2))) return null;
-      return marker.channel;
+      return effectiveUpdateChannel(home);
     } catch (error) { log('runner update channel unavailable: ' + sanitizeRunnerUpdateReason(String(error))); return null; }
   };
   const read = (): RunnerUpdateState => {
@@ -1159,7 +1160,11 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
       }
       const request = state.requests?.[serverUrl];
       carrying = request?.id;
-      if (!request && now() < state.nextCheckAt) return 'continue';
+      const following = channel();
+      // Another channel has other releases: what the last check found says nothing of them, and they are looked for now.
+      const moved = following !== null && state.releaseChannel !== undefined && state.releaseChannel !== following;
+      if (moved) changeState(next => { next.releaseChannel = following; next.latestVersion = null; next.nextCheckAt = 0; delete next.etag; delete next.candidate; });
+      if (!request && !moved && now() < state.nextCheckAt) return 'continue';
       const localCandidate = request?.localCandidate;
       const releaseChannel = channelFor(request);
       const unable = cannotUpdate(request);

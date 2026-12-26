@@ -17,11 +17,15 @@ it('lists the one update command with its channel and names its alias once in ea
   for (const legacy of [false, true]) {
     if (legacy) fs.mkdirSync(path.join(root, '.myco', 'groves'), { recursive: true });
     const list = help();
-    expect(list).toMatch(/update \(alias: upgrade\)\s+Update Myco within its recorded channel/);
+    expect(list).toMatch(/update \(alias: upgrade\)\s+Update Myco on this machine's release channel/);
     expect(list).not.toContain('Update vault files');
     expect(list.match(/alias: upgrade/g)).toHaveLength(1);
   }
+  expect(help()).toMatch(/config .*set update\.channel <channel>\s+Show settings, or change this machine's release channel for good/);
+  expect(help('config')).toContain('myco config set update.channel <stable|beta|alpha>');
   const update = help('update');
+  expect(update).toContain('To change it for good');
+  expect(update).toContain('myco config set update.channel <channel>');
   expect(update).toBe(help('upgrade'));
   expect(update).toContain('Usage: myco update');
   expect(update).toContain('Without an installed runner, an explicit version can step back.');

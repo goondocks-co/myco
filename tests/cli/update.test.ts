@@ -167,6 +167,7 @@ it('never stages an older channel-selected target', async () => {
   });
   expect(staged).toBe(false);
   expect(output.join('\n')).toContain('staying put');
+  expect(output.join('\n'), 'the channel it follows already needs no word').not.toContain('This run uses');
 });
 it('a runner home delegates all selection flags to the idle-only runner path and never adopts directly', async () => {
   const collected: string[][] = [];
@@ -237,6 +238,7 @@ it('resolves an unmarked home channel from that home and preserves it in overrid
     fetchReleases: async () => [{ tag_name: 'myco/v2.0.0-beta.1', prerelease: true, assets: [] }],
   });
   expect(output.join('\n')).toContain('myco update --target-version 2.0.0-beta.1 --channel beta');
+  expect(output[0]).toBe('This run uses the beta channel. The machine still follows alpha. To keep beta, run `myco config set update.channel beta`.');
 });
 
 it('skip-binary on a runner host still blocks agent refresh while an update is pending', async () => {
