@@ -59,7 +59,7 @@ function RunnerControl({ runner, control, onClose }: { runner: RunnerRow; contro
       onConfirm={() => change.mutate()}
     >
       <label className="flex flex-col gap-s2 t-small text-ink-2">{control === 'rename' ? 'Runner name' : 'Device code'}
-        <Input autoFocus value={control === 'rename' ? name : code} onChange={(event) => { if (control === 'rename') setName(event.target.value); else setCode(event.target.value.toUpperCase()); setPreview(null); inspect.reset(); change.reset(); }} />
+        <Input autoFocus disabled={change.isPending} value={control === 'rename' ? name : code} onChange={(event) => { if (control === 'rename') setName(event.target.value); else setCode(event.target.value.toUpperCase()); setPreview(null); inspect.reset(); change.reset(); }} />
       </label>
       {control === 'recredential' && <div className="mt-s3 flex flex-col gap-s2 t-small text-ink-2">
         <Button size="sm" variant="secondary" disabled={!code.trim() || inspect.isPending} onClick={() => inspect.mutate(code)}>{inspect.isPending ? 'Checking…' : 'Check machine'}</Button>

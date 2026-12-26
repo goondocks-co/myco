@@ -51,9 +51,8 @@ describe('the fields a run carries beyond its status', () => {
     h.sqlite.run(`INSERT INTO machine_claims (machine_id, member_id, claimed_at) VALUES ('machine_a', 'mem_worker', 0), ('machine_b', 'mem_worker', 0), ('machine_own', 'mem_machine_1', 0)`);
     h.credential('mt_lease', 'machine_a', 'old-name', NOW - 3 * DAY);
     h.credential('mt_newer', 'machine_a', 'laptop', NOW - DAY);
-    h.credential('mt_revoked', 'machine_own', 'revoked-name', NOW, { revoked: true, member: 'mem_machine_1' });
-    h.credential('mt_expired', 'machine_own', 'expired-name', NOW, { expired: true, member: 'mem_machine_1' });
-    h.credential('mt_own', 'machine_own', 'studio', NOW - DAY, { member: 'mem_machine_1' });
+    h.credential('mt_before', 'machine_own', 'first-name', NOW - DAY, { expired: true, member: 'mem_machine_1' });
+    h.credential('mt_own', 'machine_own', 'studio', NOW, { revoked: true, member: 'mem_machine_1' });
     h.credential('mt_bare', 'machine_b', null, NOW);
     h.run('proj_1', 'run_other', { leasedBy: 'mt_lease' });
     h.run('proj_1', 'run_own', { leasedBy: 'mt_own' });
@@ -65,7 +64,7 @@ describe('the fields a run carries beyond its status', () => {
     const rows = await h.listed();
     // Another member's machine: that member, and no name.
     expect(rows.run_other.worker).toEqual({ credentialId: 'mt_lease', machineId: 'machine_a', machineName: null, member: { id: 'mem_worker', label: 'worker' }, runner: null });
-    // The viewer's own machine, named by its newest live credential while its claim holds no name.
+    // The viewer's own machine, named by its newest sign-in, ended or not, while its claim holds no name.
     expect(rows.run_own.worker).toEqual({ credentialId: 'mt_own', machineId: 'machine_own', machineName: 'studio', member: { id: 'mem_machine_1', label: 'machine_1' }, runner: null });
     expect(rows.run_unnamed.worker).toMatchObject({ machineName: null, member: { id: 'mem_worker', label: 'worker' } });
     // A run Myco's own runtime ran names Myco.
