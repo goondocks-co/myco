@@ -15,7 +15,8 @@ import { operateServer, deploySource, servingHere } from '../upgrade/server-oper
 import { OperatorMaintenance, OperatorSignedOut, rollbackServer, runServerProgram } from '../upgrade/server-program.js';
 import { carriedNative } from '../server/local-run.js';
 import type { LocalPrepareDeps } from '../server/local-lifecycle.js';
-import { operatorState, type Target, UnreadableJournal } from '../runtime/operator-state.js';
+import type { NativeOptions } from '../upgrade/operator-target.js';
+import { operatorState, type Binding, type Target, UnreadableJournal } from '../runtime/operator-state.js';
 import type { SetupDeps } from '../setup/steps.js';
 import { askOnTerminal, type Ask } from '../setup/prompt.js';
 import { SERVER_UPDATE_CONSENT_PATH } from '@goondocks/myco-shared/member-protocol';
@@ -77,18 +78,21 @@ export function manualUpdate(options: LifecycleOptions | { local: LocalPrepareDe
   return operateServer({ ...optionsFor(resolveMycoHome(), options), ask: process.stdin.isTTY ? askOnTerminal : undefined }, 'manual');
 }
 
+/** Where a self-hosted server's releases, program files, service and answers come from; the real ones by default. */
+type OwnServerDeps = Partial<Pick<NativeOptions, 'local' | 'releases' | 'binary'>> & Pick<LifecycleOptions, 'fetchImpl'>;
+
 /** What a server command needs on the machine that holds the server's binding, whichever kind of server it is. */
-function ownOptions(home: string, kind: Target) {
-  if (kind === 'local') return optionsFor(home, { local: { native: carriedNative(), log: console.log }, report: console.log });
+function ownOptions(home: string, kind: Target, deps: OwnServerDeps = {}) {
+  if (kind === 'local') return optionsFor(home, { local: { native: carriedNative(), log: console.log }, report: console.log, ...deps });
   const record = peekDeploymentRecord(home);
   if (!record) throw new Error('Missing Cloudflare deployment record.');
   return optionsFor(home, { accountId: record.accountId, report: console.log });
 }
 
-/** The update a person agreed to from `myco update`, and the release the server runs after it. */
-export function updateServerHere(home: string, kind: Target): Promise<string> {
+/** The update a person agreed to from `myco update` for the server `confirmed` names, and the release that server runs after it. */
+export function updateServerHere(home: string, confirmed: Binding, deps: OwnServerDeps = {}): Promise<string> {
   return withoutServerTelemetry(async () => {
-    const options = { ...ownOptions(home, kind), ask: askOnTerminal };
+    const options = { ...ownOptions(home, confirmed.target, deps), ask: askOnTerminal, confirmed };
     await operateServer(options, 'manual');
     return servingHere(options);
   });

@@ -115,6 +115,15 @@ describe('a joined member with no 1.4 vault', () => {
     expect(legacyArtifacts()).toEqual([]);
   });
 
+  it('config reads what this machine knows of itself with no sign-in, and says the server\'s settings need one', async () => {
+    const unasked: FetchLike = async () => { throw new Error('a machine with no sign-in asked a server'); };
+    expect(await verb('config', ['set', 'update.channel', 'beta'], unasked)).toMatchObject({ answered: true });
+    expect(await verb('config', ['get', 'update.channel'], unasked)).toEqual({ answered: true, stdout: 'beta', stderr: '' });
+    expect(await verb('config', ['get', 'update.automatic'], unasked)).toEqual({ answered: true, stdout: 'true', stderr: '' });
+    expect(await verb('config', ['get'], unasked)).toEqual({ answered: true, stderr: '', stdout: '=== Machine Settings (this machine) ===\n  update.channel = "beta"\n  update.automatic = true\n\nThe server’s settings, and the folders this machine captures, need a sign-in. Run `myco login <address-or-invite-link>`.' });
+    expect((await verb('config', ['get', 'agent.limits.concurrent_runs'], unasked)).stderr).toContain('run `myco login <link>`');
+  });
+
   it('config get reads the Deployment\'s settings over the member credential, and lists the Member leaves as not honoured', async () => {
     const rig = await memberRig();
     join(rig);

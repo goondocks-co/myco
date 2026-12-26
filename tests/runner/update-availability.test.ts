@@ -11,6 +11,7 @@ import { runRunnerUpdateHelper } from '@myco/runner/update-helper.js';
 import { newRunnerBearer, publishRunnerRecord, withRunnerLock, RUNNER_RECORD_VERSION } from '@myco/runner/runner-registry.js';
 import { SERVER_SCHEMA_VERSION } from '@goondocks/myco-server/contract';
 import { createBinaryUpdateDeps, stageBinary } from '@myco/upgrade/apply-binary.js';
+import { setUpdatePreferences } from '@myco/member/automatic-update-state.js';
 import { writeInstallMarker, versionBinaryPath, versionsDir } from '@myco/install/managed-binary.js';
 import { renderUnit, servicePaths, type ServiceSpec } from '@myco/server/service.js';
 import { runWorker } from '@myco/runner/loop.js';
@@ -31,19 +32,20 @@ function fixture(name: string, overrides: RunnerUpdateDeps = {}) {
     unit: { label: 'fixture', unitName: 'fixture', description: 'fixture', args: ['runner', 'run'], logName: 'fixture', restartDelaySeconds: 1 } };
   const time = { now: 1000 }, logs: string[] = [], headers: Headers[] = [];
   const asset = 'myco-darwin-arm64';
-  const as = (currentVersion: string, url = serverUrl) => createRunnerUpdateController({ home, binaryPath, serverUrl: url, currentVersion, serviceSpec: spec,
+  const stage = async () => { const file = versionBinaryPath(home, process.platform, to); fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, `#!/bin/sh\ncase "$1" in --version) printf '%s\\n' '${to}' ;; *) exit 23 ;; esac\n`, { mode: 0o755 });
+    return { versionDir: path.dirname(file), version: to }; };
+  const as = (currentVersion: string, url = serverUrl, more: RunnerUpdateDeps = {}) => createRunnerUpdateController({ home, binaryPath, serverUrl: url, currentVersion, serviceSpec: spec,
     log: line => logs.push(line), deps: { now: () => time.now, random: () => 0, serviceInstalled: () => true,
       targetTriple: () => 'darwin-arm64',
       fetch: (async (_url, init) => { const h = new Headers(init?.headers); headers.push(h);
         return h.has('if-none-match') ? new Response(null, { status: 304 }) : Response.json([{ tag_name: `myco/v${to}`, prerelease: true,
           assets: [{ name: asset, browser_download_url: 'https://fixture.invalid/binary' }, { name: 'SHA256SUMS', browser_download_url: 'https://fixture.invalid/sums' }] }], { headers: { etag: 'fixture-etag' } }); }) as typeof fetch,
-      stage: async () => { const file = versionBinaryPath(home, process.platform, to); fs.mkdirSync(path.dirname(file), { recursive: true });
-        fs.writeFileSync(file, `#!/bin/sh\ncase "$1" in --version) printf '%s\\n' '${to}' ;; *) exit 23 ;; esac\n`, { mode: 0o755 });
-        return { versionDir: path.dirname(file), version: to }; },
+      stage,
       probe: () => ({ runs: true }), installGuardian: () => ({ unitFile: 'fixture', loaded: true, running: true, changed: true }), removeGuardian: () => {},
-      ...overrides,
+      ...overrides, ...more,
     } });
-  return { home, binaryPath, as, controller: as(from), time, logs, headers };
+  return { home, binaryPath, stage, as, controller: as(from), time, logs, headers };
 }
 
 async function claimsWork(f: ReturnType<typeof fixture>) {
@@ -87,7 +89,10 @@ describe('an update asked for on the page while a job runs', () => {
   const asked = { id: 'asked', requestedAt: 1, clearBlock: true }, waits = { id: 'asked', requestedAt: 1 };
   const failed = (f: ReturnType<typeof fixture>) => withRunnerUpdateState(f.home, state => { state.attempts = { [to]: { id: 'one', failures: 1, nextRetryAt: f.time.now + 60_000 } }; });
   for (const { why, version = from, request = asked, before = () => {}, prune, answer } of [
+    { why: 'the version it names is not out, whatever its server runs', before: (f: ReturnType<typeof fixture>) => f.controller.onContact({ release: from, target: 'local' }), request: { ...asked, targetVersion: '9.9.9' }, answer: { result: 'refused', reason: 'there is no release 9.9.9 for this machine on the alpha channel' } },
     { why: 'no release is newer', version: to, before: (f: ReturnType<typeof fixture>) => fs.writeFileSync(f.binaryPath, `#!/bin/sh\necho ${to}\n`), answer: { result: 'no_update' } },
+    { why: 'the version it names is not out', request: { ...asked, targetVersion: '2.0.0-alpha.9' }, answer: { result: 'refused', toVersion: '2.0.0-alpha.9', reason: 'there is no release 2.0.0-alpha.9 for this machine on the alpha channel' } },
+    { why: 'the version it names is older', request: { ...asked, targetVersion: '2.0.0-alpha.1' }, answer: { result: 'refused', toVersion: '2.0.0-alpha.1', reason: `2.0.0-alpha.1 is older than ${from}, which is installed` } },
     { why: 'its server can\'t serve the newer one yet', before: (f: ReturnType<typeof fixture>) => f.controller.onContact({ release: from, target: 'local' }), answer: { result: 'refused', reason: expect.stringContaining('Update the server first') } },
     { why: 'the newer one waits for its next try', request: waits, before: failed, answer: { result: 'refused', reason: expect.stringMatching(/^the last try to install 2\.0\.0-alpha\.3 failed; Myco tries it again after \w+ \d+, \d\d:\d\d UTC$/) } },
     { why: 'the last update is not cleaned up', prune: () => { throw new Error('in use'); }, before: (f: ReturnType<typeof fixture>) => withRunnerUpdateState(f.home, state => { state.cleanup = { failedVersion: to, currentVersion: from, platform: process.platform }; }), answer: { result: 'refused', reason: expect.stringMatching(/^the last update is not cleaned up yet; Myco tries that again after .* UTC \(.*in use/) } },
@@ -159,7 +164,7 @@ describe('a runner and the release its server runs', () => {
     const f = fixture('unread-name');
     withRunnerUpdateState(f.home, state => { state.servers = { [serverUrl]: { release: '3.0.0-preview.1', schema: 1, tooNew: '3.0.0-preview.2' } }; });
     expect(f.controller.follows()).toBeUndefined();
-    expect(await f.controller.held({})).toBeUndefined();
+    expect(await f.controller.declined({})).toBeUndefined();
     expect(await f.controller.idle()).toBe('restart');
     expect(readRunnerUpdateState(f.home).metadataFailure).toBeUndefined();
   });
@@ -454,6 +459,24 @@ describe('runner update execution availability', () => {
     await f.controller.idle();
     expect(f.headers[1]?.has('if-none-match')).toBe(false);
     expect(f.controller.contactPayload().latestVersion).toBeNull();
+  });
+
+  for (const { asks, request, installs, named = false } of [
+    { asks: 'nobody', request: undefined, installs: null }, { asks: 'a person', request: {}, installs: null },
+    { asks: 'a person, for this run\'s channel', request: { channel: 'alpha' as const }, installs: to, named: true },
+  ]) it(`installs what the channel saved during the download offers where ${asks} asked for an update`, async () => {
+    const f = fixture(`changed-${asks}`), staged = { count: 0 };
+    const controller = f.as(from, serverUrl, { stage: async () => {
+      staged.count++;
+      setUpdatePreferences(f.home, { channel: 'stable' });
+      return f.stage();
+    } });
+    if (request) controller.queueManual(request);
+    expect(await controller.idle()).toBe(installs === null ? 'continue' : 'restart');
+    const state = readRunnerUpdateState(f.home);
+    expect({ staged: staged.count, handed: state.transaction?.toVersion ?? null, kept: fs.existsSync(versionBinaryPath(f.home, process.platform, to)), waiting: state.requests?.[serverUrl], result: state.lastResults?.[serverUrl]?.result })
+      .toEqual({ staged: 1, handed: installs, kept: named, waiting: undefined, result: asks === 'a person' ? 'no_update' : undefined });
+    if (!named) expect(controller.contactPayload()).toMatchObject({ channel: 'stable', latestVersion: null });
   });
 
   for (const operation of ['idle-success', 'idle-failure', 'check', 'stage-refusal'] as const) it(`preserves a manual request arriving during ${operation}`, async () => {

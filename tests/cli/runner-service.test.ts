@@ -267,38 +267,52 @@ describe('explicit runner service opt-in', () => {
 
   const alphaTwo = '2.0.0-alpha.2', alphaThree = '2.0.0-alpha.3', standing = `To see how it stands, run myco runner status --server ${SERVER}`;
   const updating = `This machine is already updating itself to Myco ${alphaThree}. Waiting for it to finish.`;
-  for (const { meets, args = ['--now'], holder = 'myco runner update installation', phase, ends, waits, settle, answers, says } of [
-    { meets: 'its own update to the new release, and says it updated', ends: 'updated', answers: true, says: [updating, `Myco: from ${alphaTwo} to ${alphaThree} on channel alpha (updated).`] },
-    { meets: 'its own update on trial, and says why that went back', phase: 'probation', ends: 'rolled_back', answers: false,
+  const late = `It takes longer than this command waits, and goes on by itself. ${standing}`, taking = 'The runner on this machine takes the new release now.';
+  const updated = `Myco: from ${alphaTwo} to ${alphaThree} (updated).`;
+  for (const { meets, args = ['--now'], holder = 'myco runner update installation', elsewhere, phase, placed, ends, by, waits, settle, answers = false, says } of [
+    { meets: 'its own update to the new release, and says it updated', ends: 'updated', placed: true, answers: true, says: [updating, updated] },
+    { meets: 'its own update whose program is not the one on disk after it', ends: 'updated', says: [updating, `Myco ${alphaThree} was installed, but this machine has ${alphaTwo} now. Next: myco runner status --server ${SERVER}`] },
+    { meets: 'its own update on trial, and says why that went back', phase: 'probation', ends: 'rolled_back',
       says: [`Myco ${alphaThree} is installed, and Myco is checking that the runner works with it. Waiting for it to finish.`,
         `The update to Myco ${alphaThree} did not go through: the runner stopped. This machine runs Myco ${alphaTwo}. Next: myco runner status --server ${SERVER}`] },
-    { meets: 'its own update that takes longer, and names the command to look with', waits: 1, answers: true,
-      says: [updating, `It takes longer than this command waits, and goes on by itself. ${standing}`] },
-    { meets: 'its own trial that takes longer, and says what a failed check does', phase: 'probation', waits: 1, answers: true,
-      says: [`If that check fails, this runner goes back to Myco ${alphaTwo}. It takes longer than this command waits, and goes on by itself. ${standing}`] },
-    { meets: 'something it cannot name, and waits for nothing', holder: 'fixture setup', answers: false,
+    { meets: 'its own update that takes longer, and names the command to look with', waits: 1, says: [updating, late] },
+    { meets: 'its own trial that takes longer, and says what a failed check does', phase: 'probation', placed: true, waits: 1, answers: true,
+      says: [`Myco ${alphaThree} is installed and still being checked. If the check fails, this runner goes back to Myco ${alphaTwo}. ${standing}`] },
+    { meets: 'its own trial of another version than the one asked for', args: ['--now', '--target-version', '2.0.0-alpha.4'], phase: 'probation', placed: true, waits: 1,
+      says: [`Myco ${alphaThree} is installed and still being checked. If the check fails, this runner goes back to Myco ${alphaTwo}. ${standing}`] },
+    { meets: 'something it cannot name, and waits for nothing', holder: 'fixture setup',
       says: ['Nothing to install: another Myco setup or update is running on this machine. The runner was not stopped.'] },
-    { meets: 'the runner taking a release its server got in the same run, and says it updated', args: [], holder: '', settle: true, ends: 'updated', answers: true,
-      says: ['The runner on this machine takes the new release now.', `Myco: from ${alphaTwo} to ${alphaThree} on channel alpha (updated).`] },
-  ] as { meets: string; args?: string[]; holder?: string; phase?: string; ends?: 'updated' | 'rolled_back'; waits?: number; settle?: true; answers: boolean; says: string[] }[]) it(`update meets ${meets}`, async () => {
+    { meets: 'the update of another Myco home, which is not its own', elsewhere: true, waits: 1,
+      says: ['Nothing to install: another Myco setup or update is running on this machine. The runner was not stopped.'] },
+    { meets: 'the runner taking a release its server got in the same run, and says it updated', args: [], holder: '', settle: true, ends: 'updated', placed: true, answers: true, says: [taking, updated] },
+    { meets: 'the result of another runner while its own request waits', args: [], holder: '', settle: true, ends: 'updated', by: 'https://other.invalid', placed: true, waits: 1500, says: [taking, late] },
+    { meets: 'a runner that found nothing for the version asked for', args: ['--target-version', alphaThree], holder: '', settle: true, ends: 'no_update',
+      says: [taking, `Myco ${alphaThree} was not installed. This machine runs Myco ${alphaTwo}. Next: myco runner status --server ${SERVER}`] },
+  ] as { meets: string; args?: string[]; holder?: string; elsewhere?: true; phase?: string; placed?: true; ends?: 'updated' | 'rolled_back' | 'no_update'; by?: string; waits?: number; settle?: true; answers?: boolean; says: string[] }[]) it(`update meets ${meets}`, async () => {
     await enroll();
     const scoped = deps('linux');
+    const program = (version: string) => fs.writeFileSync(scoped.binaryPath, `#!/bin/sh\necho ${version}\n`);
     installRunner(scoped, `#!/bin/sh\necho ${alphaTwo}\n`);
+    if (phase && placed) program(alphaThree);
     writeInstallMarker(mycoHome, { channel: 'alpha', source: 'curl', bin: scoped.binaryPath });
     const running = LifecycleLock.acquire(workerLockPath(scoped.lockDir, SERVER), { command: 'fixture runner' });
-    const lease = holder === '' || phase ? undefined : acquireInstallationLease(mycoHome, { command: holder });
-    const download = LifecycleLock.acquire(path.join(mycoHome, 'runner', '.update-operation.lock'), { command: 'fixture download' });
+    const lease = holder === '' || phase ? undefined : acquireInstallationLease(elsewhere ? path.join(root, 'elsewhere') : mycoHome, { command: holder });
+    const download = elsewhere ? undefined : LifecycleLock.acquire(path.join(mycoHome, 'runner', '.update-operation.lock'), { command: 'fixture download' });
     withRunnerUpdateState(mycoHome, state => {
-      if (phase) state.transaction = { id: 'tx', serverUrl: SERVER, fromVersion: alphaTwo, toVersion: alphaThree, home: mycoHome, binaryPath: scoped.binaryPath, serviceSpec: { binaryPath: scoped.binaryPath },
+      state.attempts = { [alphaThree]: { id: 'try', failures: 0, nextRetryAt: 0 } };
+      if (phase) state.transaction = { id: 'tx', attemptId: 'try', serverUrl: SERVER, fromVersion: alphaTwo, toVersion: alphaThree, home: mycoHome, binaryPath: scoped.binaryPath, serviceSpec: { binaryPath: scoped.binaryPath },
         installMarker: { channel: 'alpha', source: 'curl', bin: scoped.binaryPath }, ownerPid: 1, startedAt: 1, phase } as never;
-      else state.download = { id: 'one', pid: process.pid, since: 1, release: alphaThree };
+      else if (!elsewhere) state.download = { id: 'one', pid: process.pid, since: 1, release: alphaThree };
     });
     const settled = setTimeout(() => {
       if (ends === undefined) return;
-      if (ends === 'updated') fs.writeFileSync(scoped.binaryPath, `#!/bin/sh\necho ${alphaThree}\n`);
+      if (placed) program(alphaThree);
       withRunnerUpdateState(mycoHome, state => {
-        delete state.transaction; delete state.download; delete state.requests;
-        state.lastResults = { [SERVER]: { fromVersion: alphaTwo, toVersion: alphaThree, result: ends, at: 2, ...(ends === 'updated' ? {} : { reason: 'the runner stopped' }) } };
+        const requestId = by === undefined ? state.requests?.[SERVER]?.id : 'theirs';
+        if (by === undefined) delete state.requests;
+        delete state.transaction; delete state.download;
+        state.lastResults = { [by ?? SERVER]: { fromVersion: alphaTwo, toVersion: ends === 'no_update' ? alphaTwo : alphaThree, result: ends, at: 2, attemptId: by === undefined ? 'try' : 'other',
+          ...(requestId === undefined ? {} : { requestId }), ...(ends === 'rolled_back' ? { reason: 'the runner stopped' } : {}) } };
       });
       if (lease?.acquired) lease.release();
     }, 700);
@@ -308,7 +322,20 @@ describe('explicit runner service opt-in', () => {
         update: { fetch: globalFetchDouble(async () => NEWER()) } })).toBe(answers);
       expect([...output, ...errors].filter(line => line !== 'Checking whether a newer release exists.').slice(-says.length)).toEqual(says);
       expect(platform.commands.filter(line => /stop|disable|restart/.test(line))).toEqual([]);
-    } finally { clearTimeout(settled); if (lease?.acquired) lease.release(); for (const lock of [running, download]) if (lock.acquired) lock.lock.release(); }
+    } finally { clearTimeout(settled); if (lease?.acquired) lease.release(); for (const lock of [running, download]) if (lock?.acquired) lock.lock.release(); }
+  });
+
+  it('says an update was put off, and ends as not done, where only an earlier one has a result', async () => {
+    await enroll();
+    const scoped = deps('linux');
+    installRunner(scoped, `#!/bin/sh\necho ${alphaTwo}\n`);
+    writeInstallMarker(mycoHome, { channel: 'alpha', source: 'curl', bin: scoped.binaryPath });
+    withRunnerUpdateState(mycoHome, state => {
+      state.lastResults = { [SERVER]: { fromVersion: '2.0.0-alpha.1', toVersion: alphaTwo, result: 'updated', at: 1, requestId: 'earlier' } };
+      Object.assign(state, { cleanup: { failedVersion: alphaThree, currentVersion: alphaTwo, platform: 'linux' }, nextCleanupAt: 60_000 });
+    });
+    expect(await run(['update', '--server', SERVER], { ...scoped, ownDeploymentUrls: async () => [SERVER], update: { fetch: globalFetchDouble(async () => NEWER()) } })).toBe(false);
+    expect(output.slice(-2)).toEqual([`Myco: from ${alphaTwo} to ${alphaTwo} on channel alpha (runner update result).`, 'Update check deferred; check runner status for the next check.']);
   });
 
   it('starts the second of two runners again on the release the first installed for both', async () => {
@@ -566,12 +593,13 @@ describe('explicit runner service opt-in', () => {
         // Newer than its server: said, with the step and the way on, and left alone until the person says so.
         withRunnerUpdateState(mycoHome, state => { state.servers = { [SERVER]: { release: version, schema: 1, target: 'local' } }; });
         answer = NEWER;
-        for (const args of [['--channel', 'alpha'], ['--target-version', '2.0.0-alpha.3']]) {
+        for (const args of [['--channel', 'alpha'], ['--channel', 'alpha', '--target-version', '2.0.0-alpha.3'], ['--target-version', '2.0.0-alpha.3'], ['--target-version', '2.0.0-alpha.1']]) {
           output.length = 0;
           withRunnerUpdateState(mycoHome, state => { delete state.requests; });
           await update(...args);
           expect(queued()).toBeUndefined();
-          expect(output.join('\n')).toContain('Update the server first: run myco server update --target local on the machine that updates it.');
+          expect(output.join('\n')).toContain(args[0] === '--channel' ? 'Update the server first: run myco server update --target local on the machine that updates it.'
+            : args[1] === '2.0.0-alpha.1' ? 'Nothing to install: 2.0.0-alpha.1 is older than 2.0.0-alpha.2, which is installed.' : 'Nothing to install: there is no release 2.0.0-alpha.3 for this machine on the stable channel.');
           expect(process.exitCode).toBe(1);
           process.exitCode = 0;
         }
@@ -586,7 +614,7 @@ describe('explicit runner service opt-in', () => {
         for (const [reply, args, spoil] of [
           [() => Response.json([]), [], () => trial('2.0.0-alpha.1', 'waiting')],
           [unanswered, [], () => {}],
-          [NEWER, ['--target-version', '2.0.0-alpha.3'], () => fs.writeFileSync(runnerUpdateStatePath(mycoHome), '{')],
+          [NEWER, ['--channel', 'alpha', '--target-version', '2.0.0-alpha.3'], () => fs.writeFileSync(runnerUpdateStatePath(mycoHome), '{')],
           [() => Response.json([]), [], () => expect(readRunnerUpdateState(mycoHome).metadataFailure).toBeDefined()],
           [NEWER, ['--channel', 'alpha'], () => fs.writeFileSync(scoped.binaryPath, '#!/bin/sh\nexit 1\n')],
         ] as const) {

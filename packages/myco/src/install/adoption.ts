@@ -25,9 +25,10 @@ export type InstallationLease = { acquired: false } | { acquired: true; release(
 
 const leaseFiles = (home: string): string[] => [...new Set([defaultMycoHome(), home].map(canonicalHomePath))].map(lockHome => path.join(lockHome, 'member', REPAIR_LOCK));
 
-/** What the process that holds the installation lease said it does, read without taking the lease; undefined where nothing that still runs holds it. */
+/** What the process that holds the installation lease for `home` said it does, read without taking the lease; undefined where none that still runs does, or the holder works for another home. */
 export function installationWork(home: string): string | undefined {
-  return leaseFiles(home).map(readLockHolder).find(holder => holder !== null && presenceOf(holder.pid) !== 'absent')?.command;
+  const own = canonicalHomePath(home);
+  return leaseFiles(home).map(readLockHolder).find(holder => holder?.home === own && presenceOf(holder.pid) !== 'absent')?.command;
 }
 
 /** Serialize every binary publisher with member repair in both selected and default homes. */
@@ -42,6 +43,7 @@ export function acquireInstallationLease(home: string, options: { wait?: boolean
       });
       if (!held.acquired) { release(); return { acquired: false }; }
       leases.push(held.lock);
+      held.lock.update({ home: canonicalHomePath(home) });
     }
     return { acquired: true, release };
   } catch (error) { release(); throw error; }

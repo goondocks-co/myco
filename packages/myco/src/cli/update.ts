@@ -309,7 +309,7 @@ export async function run(args: string[], deps: UpgradeDeps = {}): Promise<void>
     return;
   }
 
-  const outcome = await updateBinary('manual', { skipBinary: parsed.has('--skip-binary'), targetVersion: targetVersionArg, channel, source,
+  const outcome = await updateBinary('manual', { skipBinary: parsed.has('--skip-binary'), targetVersion: targetVersionArg, ...(channelArg ? { channel } : {}), source,
     ...(aheadOfServer ? { aheadOfServer: true } : {}) }, { ...deps, home, currentVersion });
   if (outcome.kind === 'skipped') {
     console.log(`Myco: binary update skipped (${outcome.reason}).`);

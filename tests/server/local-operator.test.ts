@@ -7,6 +7,10 @@ import { writeInstallMarker } from '@myco/install/managed-binary.js';
 import { runnerProgramVersion } from '@myco/runner/program.js';
 import { newRunnerBearer, publishRunnerRecord, withRunnerLock } from '@myco/runner/runner-registry.js';
 import { runnerUpdater } from '@myco/cli/runner-update.js';
+import { updateServerHere } from '@myco/cli/server-operator.js';
+import { updateHint } from '@myco-server-worker/db/server-updates/requests.js';
+import { FEATURES_HEADER } from '@goondocks/myco-shared/member-protocol';
+import { EXECUTION_PROFILE_FEATURE } from '@goondocks/myco-shared/execution-profile';
 import { settingsWriter } from '@myco-server-worker/core/settings.js';
 import { healthyLocal, runnerRelease, shellBinary, withoutRunnerContact } from '../helpers/runner-update.js';
 import { acceptServerUpdateSql, bindOperatorSql, operatorSnapshotSql, personRequest, renderOperatorSql, reportServerUpdateSql,
@@ -14,7 +18,7 @@ import { acceptServerUpdateSql, bindOperatorSql, operatorSnapshotSql, personRequ
 import { resolveMachineIdPath } from '@myco/paths/home.js';
 import { placedStartup } from '@myco/server/local-run.js';
 import { localDatabase, localTarget } from '@myco/server/local-operator.js';
-import { createLocalDeployment, DEFAULT_LOCAL_RECORD } from '@myco/server/local.js';
+import { createLocalDeployment, DEFAULT_LOCAL_RECORD, localDeploymentId } from '@myco/server/local.js';
 import { operatorFor } from '@myco/upgrade/operator-target.js';
 import { runServerProgram, settleAttempt } from '@myco/upgrade/server-program.js';
 import os from 'node:os';
@@ -37,7 +41,7 @@ import { serverUpdates } from '@myco-server-worker/core/server-updates.js';
 import { writeDeploymentMembership } from '@myco/member/registry.js';
 import { startLocalService } from '@myco/server/local-lifecycle.js';
 import { localProgram, managedLocalService, ownsService } from '@myco/server/local-program.js';
-import { defaultSpec, installedServiceProgram, installService, uninstallService, pauseForServerUpdate, serviceOutput, stopService } from '@myco/server/service.js';
+import { defaultSpec, installedServiceProgram, servicePaths, installService, uninstallService, pauseForServerUpdate, serviceOutput, stopService } from '@myco/server/service.js';
 import { readWindowsAction } from '@myco/runtime/windows-task.js';
 import { operateServer, servingHere } from '@myco/upgrade/server-operator.js';
 import { assetName, resolveTargetTriple } from '@myco/upgrade/release-assets.js';
@@ -621,7 +625,7 @@ async function oneMachine() {
   const service = { platform: 'win32' as const, runner: f.platform.runner };
   const local = { ...f.deps, service, fetchImpl: Object.assign(async () => Response.json({ ok: true, release: localProgram(home)!.release }), { preconnect() {} }) };
   writeDeploymentMembership({ serverUrl: origin, machineId: 'operator', memberId: 'admin', token: 'A'.repeat(43), joinedAt: 1, updatedAt: 1 }, { mycoHome: home });
-  await withRunnerLock(origin, lock => publishRunnerRecord(lock, { version: 1, serverUrl: origin, deploymentId: 'local', runnerId: 'runner', name: 'runner', token: newRunnerBearer() }), home);
+  await withRunnerLock(origin, lock => publishRunnerRecord(lock, { version: 1, serverUrl: origin, deploymentId: localDeploymentId(f.paths)!, runnerId: 'rn_one', name: 'runner', token: newRunnerBearer() }), home);
   await startLocalService(f.spec, origin, local, 'install');
   const { update: release } = runnerRelease(home, beta);
   const deps = { mycoHome: home, home: f.root, binaryPath, update: release };
@@ -630,24 +634,39 @@ async function oneMachine() {
   let looks = 0;
   const assets = published(beta);
   const options = { mycoHome: home, local, settings: async () => ({}), ...assets, releases: async () => { looks++; return assets.releases(); } };
-  await operateServer({ ...options, ask: async q => q.startsWith('Should') ? 'y' : 'n', setAutomatic: async () => {} }, 'setup');
+  const setup = () => operateServer({ ...options, ask: async q => q.startsWith('Should') ? 'y' : 'n', setAutomatic: async () => {} }, 'setup');
+  await setup();
   const sqlite = new Database(f.paths.databasePath);
   const admin = () => ({ env: serverEnvFromBunConfig({ sqlite, blobDir: f.paths.blobDir, canUpdateServer: () => true }), memberId: 'admin', now: Date.now() });
   /** The new program's own process takes the service over, and this one sees it again after. */
-  const operate = async (mode: 'manual' | 'hint') => {
+  const detached = async <T>(run: (binary: typeof assets.binary) => Promise<T>): Promise<T> => {
     f.platform.dispose(); f.platform.running.clear(); f.platform.loaded.clear();
     fs.writeFileSync(path.join(home, 'service-state'), 'live');
     await startLocalService(f.spec, origin, local, 'install');
     try {
-      await operateServer({ ...options, binary: { ...assets.binary, download: async (url, dest) => {
+      return await run({ ...assets.binary, download: async (url, dest) => {
         f.platform.dispose(); f.platform.running.clear(); f.platform.loaded.clear();
         await assets.binary.download(url, dest);
-      } } }, mode);
+      } });
     } finally { await startLocalService(f.spec, origin, local, 'install'); }
+  };
+  const operate = async (mode: 'manual' | 'hint') => {
+    await detached(binary => operateServer({ ...options, binary }, mode));
     return servingHere(options);
   };
+  /** The command's own server update: only the releases, the service and the server's answers are this test's. */
+  const updateServer = (at: string, confirmed: Parameters<typeof updateServerHere>[1]) => detached(binary => updateServerHere(at, confirmed, {
+    // What the new program started is seen from here as soon as it runs.
+    local: { ...local, get service() {
+      if (f.platform.running.size === 0 && fs.readFileSync(path.join(home, 'service-state'), 'utf8') === 'new') {
+        const task = f.spec.unit.unitName;
+        f.platform.runner('schtasks', ['/Create', '/TN', task, '/XML', servicePaths(f.spec, 'win32').unitFile]);
+        f.platform.runner('schtasks', ['/Run', '/TN', task]);
+      }
+      return service;
+    } }, releases: assets.releases, binary, fetchImpl: Object.assign(async () => Response.json({ persisted: true }), { preconnect() {} }) }));
   const runs = async () => ({ server: await servingHere(options), program: runnerProgramVersion(binaryPath) });
-  return { f, home, binaryPath, alpha, beta, release, deps, follow, options, assets, sqlite, admin, operate, runs, looks: () => looks };
+  return { f, home, binaryPath, alpha, beta, release, deps, follow, options, assets, sqlite, admin, setup, operate, updateServer, runs, looks: () => looks };
 }
 
 it.skipIf(process.platform === 'win32')('myco update leads one machine that is member, runner and operator from an alpha to a beta, its server first', async () => {
@@ -657,11 +676,10 @@ it.skipIf(process.platform === 'win32')('myco update leads one machine that is m
     const m = await oneMachine();
     using sqlite = m.sqlite;
     await settingsWriter(m.admin().env.db).setLeaf('server.update.channel', 'beta', 'admin', Date.now());
-    let updates = 0;
-    const update = async (args: string[], answer?: string, updateServer = async () => { updates++; return m.operate('manual'); }) => {
+    const update = async (args: string[], answer?: string | (() => Promise<string>), updateServer: typeof m.updateServer = m.updateServer) => {
       said.length = 0;
       await updateMachine(args, { home: m.home, currentVersion: m.alpha, fetchReleases: m.assets.releases, runnerServiceInstalled: () => true, isMemberHome: () => false, updateServer,
-        ...(answer === undefined ? {} : { ask: async (question: string) => { asked.push(question); return answer; } }),
+        ...(answer === undefined ? {} : { ask: async (question: string) => { asked.push(question); return typeof answer === 'string' ? answer : answer(); } }),
         runRunner: (args, deps) => runner(args, { ...deps, ...m.deps }) });
       const code = process.exitCode;
       process.exitCode = 0;
@@ -673,13 +691,21 @@ it.skipIf(process.platform === 'win32')('myco update leads one machine that is m
     expect(await update([], 'n')).toEqual({ code: 0, text: 'Nothing was changed. When you are ready, run myco server update --target local, then myco update.' });
     expect(await update([], '', async () => { throw new Error('offline'); })).toEqual({ code: 1,
       text: 'The server update did not finish: offline\nThis machine stays as it is. Next: myco server update --target local, then myco update.' });
-    expect([updates, asked.length, await m.runs()]).toEqual([0, 2, { server: m.alpha, program: m.alpha }]);
+    for (const args of [['9.9.9'], [m.beta, '--channel', 'stable']]) expect((await update(args, 'y')).text, 'no server goes first for a release that is not one to install').toContain(
+      `there is no release ${args[0]} for this machine on the ${args[2] ?? 'alpha'} channel`);
+    // While the question stands, this home becomes the operator of another server at the same address.
+    const own = sqlite.query("SELECT value FROM schema_meta WHERE key='deployment_id'").get() as { value: string };
+    const become = async (id: string) => { sqlite.run("UPDATE schema_meta SET value=? WHERE key='deployment_id'", [id]); fs.rmSync(bindingFile.file(m.home)); await m.setup(); return 'y'; };
+    expect(await update([], () => become('another'))).toEqual({ code: 1, text: 'The server update did not finish: the server this machine updates was changed or set up again after you were asked. Nothing was updated.\nThis machine stays as it is. Next: myco update.' });
+    expect(readRunnerUpdateState(m.home).servers?.[origin]?.release, 'nothing is recorded against the server the question named').toBe(m.alpha);
+    await become(own.value);
+    expect([asked.length, await m.runs()]).toEqual([3, { server: m.alpha, program: m.alpha }]);
     const went = await update([], '');
     expect(asked.at(-1)).toContain(`that server goes first: it runs ${m.alpha}. Update the server now, then this machine? [Y/n]`);
-    expect(went.text).toContain(`${origin} runs ${m.beta}. Now this machine.`);
+    expect(went.text).toContain(`${origin} runs ${m.beta}.\nNow this machine.`);
     expect(went.text).not.toContain('myco server update');
     await healthyLocal(m);
-    expect([updates, await m.runs(), readRunnerUpdateState(m.home).lastResults?.[origin]?.result]).toEqual([1, { server: m.beta, program: m.beta }, 'updated']);
+    expect([asked.length, await m.runs(), readRunnerUpdateState(m.home).lastResults?.[origin]?.result]).toEqual([4, { server: m.beta, program: m.beta }, 'updated']);
   } finally { for (const print of prints) print.mockRestore(); setPluginVersion(original); process.exitCode = 0; }
 }, 60_000);
 
@@ -697,8 +723,30 @@ it.skipIf(process.platform === 'win32')('Health leads the same machine there: on
     for (let ask = 0; ask < 3; ask++) await serverUpdates.requestLook(m.admin());
     await expect(operateServer({ ...m.options, releases: async () => { throw new Error('offline'); } }, 'hint')).rejects.toThrow('offline');
     expect((await page()).lookAskedAt).toBe(lookAskedAt);
-    for (let contact = 0; contact < 2; contact++) await operateServer(m.options, 'hint');
+    // The machine's runner hears of the look when it next contacts its server, and starts it.
+    sqlite.run("INSERT INTO runners(id,name,machine_id,created_at) VALUES('rn_one','runner','operator',1)");
+    const started: string[][] = [];
+    let leave = new AbortController();
+    const fetch = (async (input: RequestInfo | URL) => {
+      if (String(input).endsWith('/worker/claim')) { leave.abort(); return Response.json({ persisted: true, claimed: false }); }
+      return Response.json({ persisted: true, runner: { id: 'rn_one', deploymentId: localDeploymentId(m.f.paths), name: 'runner' }, release: m.alpha, target: 'local',
+        ...(String(input).endsWith('/runners/contact') ? await updateHint(m.admin().env.db, { runnerId: 'rn_one' }, Date.now()) : {}) }, { headers: { [FEATURES_HEADER]: EXECUTION_PROFILE_FEATURE } });
+    }) as unknown as typeof globalThis.fetch;
+    for (let contact = 0; contact < 2; contact++) {
+      started.length = 0;
+      leave = new AbortController();
+      await runner(['run', '--server', origin], { ...m.deps, fetch, signal: leave.signal, platform: 'linux', lockDir: path.join(m.home, 'locks'), detect: () => [{ id: 'codex', installed: true, authenticated: true }],
+        ownDeploymentUrls: async () => [origin], stdout: () => {}, spawnOperator: (_command, args) => { started.push([...args]); return { started: true, pid: process.pid }; } });
+      expect(started.map(args => args.at(-3))).toEqual(contact === 0 ? ['hint'] : []);
+      for (const args of started) await operateServer(m.options, args.at(-3) as 'hint');
+    }
     expect([m.looks(), await page()]).toMatchObject([1, { lookAskedAt: null, newestRelease: m.beta, lastLook: { channel: 'beta', release: m.beta }, lastRequest: null }]);
+    // A look that fails keeps what was known. One that is answered with no release takes the withdrawn one back.
+    for (const [releases, newest, found] of [[async () => { throw new Error('offline'); }, m.beta, m.beta], [async () => [], null, null], [m.assets.releases, m.beta, m.beta]] as const) {
+      await serverUpdates.requestLook(m.admin());
+      await operateServer({ ...m.options, releases }, 'hint').catch(error => expect(error.message).toBe('offline'));
+      expect(await page()).toMatchObject({ newestRelease: newest, lastLook: { release: found } });
+    }
     await serverUpdates.requestUpdate(m.admin(), { release: m.beta, channel: 'beta' });
     expect(await m.operate('hint')).toBe(m.beta);
     m.follow.onContact({ release: m.beta, target: 'local' });

@@ -76,22 +76,23 @@ export function holdingServer(version: string, bounds: readonly ServedBound[]): 
 }
 
 /**
- * Which kind of server `url` is where this machine keeps it up to date: it holds the binding that server gave its
- * operator. A server record or an address alone never says so.
+ * This machine's hold on the server at `url` where it keeps it up to date: the binding that server gave its operator. A
+ * server record or an address alone never says so, and a self-hosted address may since serve another Deployment.
  */
-export function keptHere(home: string, url: string): OperatorTarget | undefined {
+export function keptHere(home: string, url: string): Binding | undefined {
   const deployment = readRunnerRecord(url, home)?.deploymentId;
-  return (['cloudflare', 'local'] as const).find(kind => {
+  return (['cloudflare', 'local'] as const).flatMap(kind => {
     let binding: Binding | null;
     // A binding that cannot be read proves nothing. Every server command that needs it says what is wrong with it.
-    try { binding = operatorState(kind).bindingFile.read(home); } catch { return false; }
-    return binding !== null && (binding.origin === new URL(url).origin || (binding.target === 'local' && binding.deployment === deployment));
-  });
+    try { binding = operatorState(kind).bindingFile.read(home); } catch { return []; }
+    if (binding === null) return [];
+    return (binding.target === 'local' && deployment !== undefined ? binding.deployment === deployment : binding.origin === new URL(url).origin) ? [binding] : [];
+  })[0];
 }
 
 /** What a person is told of a release a server holds back: what to do first, then why. */
 export function heldReleaseWords(home: string, version: string, held: ServedBound): string {
   const here = keptHere(home, held.url);
-  return `Update the server first: run ${serverCommand('update', here ?? held.target ?? null)} on ${here === undefined ? 'the machine that updates it' : 'this machine'}. `
+  return `Update the server first: run ${serverCommand('update', here?.target ?? held.target ?? null)} on ${here === undefined ? 'the machine that updates it' : 'this machine'}. `
     + `${held.url} ${held.release === null ? `is too old for Myco ${version}` : `runs ${held.release}, so this machine can't take Myco ${version} yet`}.`;
 }

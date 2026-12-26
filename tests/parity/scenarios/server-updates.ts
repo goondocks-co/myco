@@ -110,7 +110,7 @@ export const refusal: ParityScenario = {
 };
 
 export const policy: ParityScenario = {
-  name: 'server updates: discovery advances and automatic retries need a new policy or a person', dedicated,
+  name: 'server updates: the last answered look says what is newest and automatic retries need a new policy or a person', dedicated,
   async run(target) {
     const { observed, read, execute, request } = await setup(target);
     const current = { ...observed, newestRelease: ask.release };
@@ -121,7 +121,16 @@ export const policy: ParityScenario = {
     expect(await execute(automaticRequestSql(equal, 'equal', Date.now()))).toEqual([]);
     await execute(observeReleaseSql(equal, ask.release, Date.now()));
     expect(await execute(observeReleaseSql(equal, '2.0.0-alpha.11', Date.now()))).toEqual([]);
-    expect(await execute(observeReleaseSql(current, '2.0.0-alpha.10', Date.now()))).toEqual([]);
+    // A release that is out no longer is offered to no one, whether an older one or none is left.
+    for (const left of [binding.servingRelease, null]) {
+      await execute(observeReleaseSql(current, left, Date.now()));
+      expect((await read()).newestRelease).toBe(left);
+      expect(await automatic('withdrawn')).toEqual([]);
+      await execute(observeReleaseSql({ ...current, newestRelease: left }, ask.release, Date.now()));
+    }
+    await execute(observeReleaseSql(current, '2.0.0-alpha.1', Date.now()));
+    expect((await read()).newestRelease, 'what is older than the server runs is no news').toBeNull();
+    await execute(observeReleaseSql(observed, ask.release, Date.now()));
     await automatic('first');
     await putSetting(target, channelLeaf, 'alpha');
     const waiting = await read();

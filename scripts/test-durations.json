@@ -1030,7 +1030,7 @@
   "parity": {
     "server updates: only one verified attempt can accept and settle outside maintenance": 25000,
     "server updates: the bound operator can decline stale requests and refuse during maintenance": 25000,
-    "server updates: discovery advances and automatic retries need a new policy or a person": 25000,
+    "server updates: the last answered look says what is newest and automatic retries need a new policy or a person": 25000,
     "server updates: only the bound machine gets a hint and rebind cancels pending work": 25000,
     "server updates: a look is one ask however often it is made, reaches only the server’s own machine, and holds back no update": 25000,
     "session activity: request clocks distinguish live work from late capture while older members retain receipt-time liveness": 1000,

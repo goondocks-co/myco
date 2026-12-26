@@ -17,7 +17,8 @@ import { readUpdateNotice } from '@myco/upgrade/check-cache.js';
 import { resolveMycoPackageCheck } from '@myco/upgrade/checker.js';
 import { assetName, resolveTargetTriple } from '@myco/upgrade/release-assets.js';
 import { globalFetchDouble } from '../helpers/global-fetch.js';
-import { withRunnerUpdateState } from '@myco/runner/update.js';
+import { readRunnerUpdateState, withRunnerUpdateState } from '@myco/runner/update.js';
+import { operatorState } from '@myco/runtime/operator-state.js';
 import { newRunnerBearer, publishRunnerRecord, withRunnerLock, RUNNER_RECORD_VERSION } from '@myco/runner/runner-registry.js';
 import { bindSandboxChildHome } from '../../scripts/test-environment.ts';
 import { DEFAULT_LOCAL_RECORD, peekLocalPaths, writeLocalRecord } from '@myco/server/local.js';
@@ -157,6 +158,38 @@ it('a check and the update give one answer, in one set of words, where a server 
   }
   expect(await said('--check', '--ahead-of-server')).toContain('Run `myco update --ahead-of-server` to apply.');
   expect(readUpdateNotice(home, from), 'what only a person going ahead may install is advised to no one').toBeNull();
+});
+it('says which server moved and which still waits where the second of two is declined or fails', async () => {
+  const [from, to, cloud, local] = ['2.0.0-alpha.2', '2.0.0-alpha.3', 'https://cloud.invalid', 'http://127.0.0.1:8787'];
+  installedBinary(from);
+  const held = { fingerprint: 'proof', generation: 'one', machineId: 'machine', memberId: 'owner', automaticPickup: true };
+  fs.mkdirSync(path.join(home, 'server'), { recursive: true });
+  for (const [kind, origin, at] of [['cloudflare', cloud, { account: 'a', database: 'd', databaseName: 'd', worker: 'w' }], ['local', local, { volume: '/fixture', deployment: 'local-one' }]] as const) {
+    const { bindingFile } = operatorState(kind);
+    fs.mkdirSync(path.dirname(bindingFile.file(home)), { recursive: true });
+    bindingFile.write(home, { target: kind, origin, ...at, ...held } as Parameters<typeof bindingFile.write>[1]);
+    await withRunnerLock(origin, lock => publishRunnerRecord(lock, { version: RUNNER_RECORD_VERSION, serverUrl: origin, deploymentId: `${kind}-one`, runnerId: 'one', name: 'mini', token: newRunnerBearer() }), home);
+  }
+  const forbidden = async () => { throw new Error('a held release reached the install'); };
+  const next = 'myco server update --target local, then myco update', standing = `${cloud} runs ${to} now. `;
+  for (const [answer, text, code] of [
+    ['n', `${standing}${local} was not updated, and this machine stays as it is. When you are ready, run ${next}.`, 0],
+    ['y', `The server update did not finish: offline\n${standing}This machine stays as it is. Next: ${next}.`, 1],
+  ] as const) {
+    withRunnerUpdateState(home, state => { state.servers = { [cloud]: { release: '2.0.0-alpha.1', schema: 1 }, [local]: { release: from, schema: 1 } }; });
+    output.length = 0;
+    const asked: string[] = [];
+    await run([], { home, currentVersion: from, isMemberHome: () => false, runnerServiceInstalled: () => false, stageBinary: forbidden, placeBinary: forbidden, probeVersion: file => fs.readFileSync(file, 'utf8'),
+      fetchReleases: async () => [{ tag_name: `myco/v${to}`, prerelease: true, assets: [assetName(resolveTargetTriple()), 'SHA256SUMS'].map(name => ({ name, browser_download_url: `https://fixture.invalid/${name}` })) }],
+      ask: async question => { asked.push(question); return asked.length === 1 ? 'y' : answer; },
+      updateServer: async (_home, { target }) => { if (target === 'local') throw new Error('offline'); return to; } });
+    expect(asked).toEqual([expect.stringContaining(cloud), expect.stringContaining(local)]);
+    expect(output.join('\n')).toEndWith(text);
+    expect(output.join('\n')).not.toContain('Nothing was changed');
+    expect(Object.values(readRunnerUpdateState(home).servers!).map(({ release }) => release)).toEqual([to, from]);
+    expect(process.exitCode).toBe(code);
+    process.exitCode = 0;
+  }
 });
 it('never stages an older channel-selected target', async () => {
   let staged = false;

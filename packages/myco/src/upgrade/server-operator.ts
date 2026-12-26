@@ -18,7 +18,7 @@ import { discoveryDue, SERVER_PROGRAM_TIMEOUT_MS } from './operator-kick.js';
 import { acceptedUpdate, matchesBinding, observation, operatorAction, preflight, settleAttempt } from './server-program.js';
 import { operatorFor, stateFor, type Database, type Launch, type Operator, type OperatorOptions, type HostedOptions, type Opportunity } from './operator-target.js';
 import { localProgram } from '../server/local-program.js';
-import { localHandoff, requireTarget, type Binding, type OperatorTarget } from '../runtime/operator-state.js';
+import { ConfirmedServerChanged, localHandoff, requireTarget, sameBinding, sameTarget, type Binding, type OperatorTarget } from '../runtime/operator-state.js';
 import { observedIdentity } from '../server/cloudflare-operator.js';
 
 const consent = (ask: Ask) => confirm(ask, 'Should this machine keep the server up to date?', 'an interactive terminal');
@@ -82,7 +82,7 @@ async function prepare(operator: Operator, db: Database, binding: Binding, optio
   if (!row.id && (mode === 'manual' || (mode === 'daily' && due) || row.lookAskedAt !== null)) {
     releases ??= await (options.releases ?? fetchMycoReleases)();
     const latest = resolve(releases, channel);
-    if (latest) await db.write(observeReleaseSql(row, latest.targetVersion, Date.now()));
+    await db.write(observeReleaseSql(row, latest?.targetVersion ?? null, Date.now()));
     await db.write(recordLookSql(row, latest?.targetVersion ?? null, Date.now()));
     if (!latest) {
       if (mode === 'manual') throw new Error('No published release for this platform and server channel.');
@@ -162,6 +162,7 @@ async function start(operator: Operator, options: OperatorOptions, mode: Opportu
 
 export async function operateServer(options: OperatorOptions, mode: Opportunity) {
   const job = await operatorAction(options, async operator => {
+    if (options.confirmed && (!sameTarget(options.confirmed, operator.target) || !sameBinding(options.confirmed, stateFor(options).bindingFile.read(options.mycoHome)))) throw new ConfirmedServerChanged();
     const next = await start(operator, options, mode);
     if (!next) operator.prune();
     return next;
@@ -170,7 +171,10 @@ export async function operateServer(options: OperatorOptions, mode: Opportunity)
 }
 
 /** The release the server this machine keeps up to date runs now. */
-export const servingHere = (options: OperatorOptions) => operatorAction(options, async operator => (await (await operator.connect()).live()).servingRelease);
+export const servingHere = (options: OperatorOptions) => operatorAction(options, async operator => {
+  if (options.confirmed && !sameTarget(options.confirmed, operator.target)) throw new ConfirmedServerChanged('Which release it runs now was not recorded.');
+  return (await (await operator.connect()).live()).servingRelease;
+});
 
 async function bindReplacement(options: OperatorOptions, target: OperatorTarget) {
   const home = options.mycoHome;

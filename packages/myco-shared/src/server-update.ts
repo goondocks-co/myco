@@ -1,7 +1,7 @@
 import * as z from 'zod/mini';
 import { type Decoded, unknownValue, wordSchema } from './contract.js';
 import { RELEASE_CHANNELS } from './member-protocol.js';
-import { compareReleaseKeys, compareReleaseVersions, releaseKey, RELEASE_POLICY } from './release-policy.mjs';
+import { compareReleaseKeys, releaseKey, RELEASE_POLICY } from './release-policy.mjs';
 import { SERVER_UPDATE_RESULTS, SERVER_UPDATE_STATES, SERVER_UPDATE_STEP_WORDS, SERVER_UPDATE_STEPS, SERVER_TARGETS, servingRelease, type UpdateReason } from './server-update-words.js';
 export * from './server-update-words.js';
 
@@ -160,14 +160,11 @@ export function personRequest(held: Observation, target: UpdateTarget, id: strin
   } satisfies OperatorSql;
 }
 
-export function observeReleaseSql(held: Observation, release: string, now: number): OperatorSql | null {
-  const channel = serverChannel(held.servingRelease, held.configuredChannel);
-  const eligibility = updateEligibility(release, held.servingRelease, channel);
-  if (eligibility !== 'newer' && eligibility !== 'equal') return null;
-  if (held.newestRelease && updateEligibility(held.newestRelease, held.servingRelease, channel) === 'newer'
-    && compareReleaseVersions(release, held.newestRelease) < 0) return null;
+/** What a look that was answered found takes the place of what was known: a release that is no longer out is offered to no one. */
+export function observeReleaseSql(held: Observation, release: string | null, now: number): OperatorSql {
+  const eligibility = release === null ? null : updateEligibility(release, held.servingRelease, serverChannel(held.servingRelease, held.configuredChannel));
   return {
-    sql: operatorStatements.observe, values: [...observed(held), release, now],
+    sql: operatorStatements.observe, values: [...observed(held), eligibility === 'newer' || eligibility === 'equal' ? release : null, now],
   };
 }
 

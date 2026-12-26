@@ -45,7 +45,7 @@ function lookedWords(state: ServerUpdateState, { machine, now }: Pick<RequestNam
   if (look == null) return `When ${machine ?? OPERATOR} last looked for a newer release isn’t known.`;
   if (!onChannel(state)) return `${who} last looked ${agoWords(look.at, now)}, on the ${String(look.channel)} channel. What is out on this one isn’t known yet.`;
   const found = look.release !== null && olderThanServing(state.release, look.release) === true ? look.release : null;
-  return `${who} looked ${agoWords(look.at, now)} and found ${found ?? newerRelease(state) ?? 'nothing newer'}.`;
+  return `${who} looked ${agoWords(look.at, now)} and found ${found ?? 'nothing newer'}.`;
 }
 
 /** The channel the server follows, the newest release seen on it, and the look that says so. */

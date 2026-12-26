@@ -89,16 +89,16 @@ export function heldUpdateWords(home: string, { version, by }: HeldRelease): str
   return `${heldReleaseWords(home, version, by)} Then run myco update again.`;
 }
 
-/** The release to install, the one named or else the newest that may be; a named one a server holds back is not looked for. */
+/** The release to install, the one named or else the newest that may be. A server holds back only a release that is out and that this machine could take. */
 export async function resolveUpdateRelease(target: string | null, channel: ReleaseChannel, deps: BinaryUpdateDeps, bounds: readonly ServedBound[]): Promise<ReleaseRefs> {
   const currentVersion = deps.currentVersion ?? getPluginVersion();
-  const named = target === null ? undefined : heldRelease(target, currentVersion, bounds);
-  if (named !== undefined) return { refs: null, held: named };
   const fetchReleases = deps.fetchReleases ?? (() => fetchMycoReleases(updateBudget(deps).fetch));
   if (target !== null) {
     const releases = await fetchReleases();
     const release = releases.find(release => release.tag_name === `myco/v${target}`);
-    return { refs: release === undefined ? null : resolveAssetRefs(release, (deps.targetTriple ?? resolveTargetTriple)()) };
+    const refs = release === undefined ? null : resolveAssetRefs(release, (deps.targetTriple ?? resolveTargetTriple)());
+    const held = refs !== null && admitsUpdate(target, currentVersion, channel, true) ? heldRelease(target, currentVersion, bounds) : undefined;
+    return held === undefined ? { refs } : { refs: null, held };
   }
   if (deps.resolveRefs !== undefined) return { refs: await deps.resolveRefs(channel) };
   return resolveMycoBinaryUpdateRefs(channel, { fetchReleases, targetTriple: deps.targetTriple ?? resolveTargetTriple }, currentVersion, bounds);
@@ -217,7 +217,7 @@ async function performBinaryUpdate(
     const current = fs.existsSync(binary) ? await probe(binary) : runningVersion;
     if (caller === 'automatic' && (isDevelopmentVersion(current) || readInstallMarker(home, true)?.source === 'checkout')) return { kind: 'skipped', reason: SOURCE_BUILD_REASON };
     if (!semver.valid(current)) throw new Error(`installed binary reported an invalid version: ${current}`);
-    const channel = options.channel ?? effectiveUpdateChannel(home);
+    const followed = effectiveUpdateChannel(home), channel = options.channel ?? followed;
     const target = options.targetVersion ?? null;
     const { refs, held }: ReleaseRefs = options.source ? { refs: { targetVersion: runningVersion, assetUrl: '', sha256sumsUrl: '', assetName: '' } }
       : await resolveUpdateRelease(target, channel, { ...deps, fetchReleases: deps.fetchReleases ?? (() => fetchMycoReleases(budget.fetch)), currentVersion: current }, updateBounds(home, options.aheadOfServer, (deps.now ?? Date.now)()));
@@ -256,6 +256,9 @@ async function performBinaryUpdate(
         return { kind: 'failed', reason: `prepare ${options.source ? 'source build' : 'downloaded version'}: ${detail(error)}` };
       }
       budget.remaining();
+      const follows = effectiveUpdateChannel(home);
+      if (options.channel === undefined && !options.source && follows !== followed) return { kind: caller === 'manual' ? 'failed' : 'skipped',
+        reason: `the release channel changed to ${follows} during the download, so ${refs.targetVersion} from ${followed} was not installed. Next: myco update` };
       const publication = beginBinaryPublication(home, binary, previous);
       const hadLive = fs.existsSync(binary);
       const retired = hadLive ? keepPrevious(binary, previous, staging, platform, fileOps) : undefined;

@@ -1,7 +1,7 @@
 /** Runner update commands share the supervisor's release and binary handoff capability. */
 import { readyExecutable } from '../install/place-binary.js';
 import { readInstallMarker } from '@myco/install/marker-reader.js';
-import { recordUpdateCheck } from '../upgrade/check-cache.js';
+import { effectiveUpdateChannel, recordUpdateCheck } from '../upgrade/check-cache.js';
 import { getPluginVersion } from '../version.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -75,14 +75,14 @@ export function activeRunnerSupports(home: string, serverUrl: string, lockDir: s
     && capability.pid === holder.pid && capability.lockStartedAt === holder.startedAt;
 }
 
-/** Whether the only newer release is one this machine's server cannot serve yet, which is said before anything is queued. */
-async function saidHeld(update: RunnerUpdateController, deps: RunnerUpdateCliDeps, selection: RunnerUpdateSelection): Promise<boolean> {
+/** Whether nothing is queued because this machine's server cannot serve the release yet, or the version named is not one to install here; which is said. */
+async function saidDeclined(update: RunnerUpdateController, deps: RunnerUpdateCliDeps, selection: RunnerUpdateSelection): Promise<boolean> {
   if (deps.sourceArtifact) return false;
-  let held: string | undefined;
+  let words: string | undefined;
   // A check that fails here is made again, and reported, by the update itself.
-  try { held = await update.held(selection); } catch { return false; }
-  if (held !== undefined) (deps.stdout ?? console.log)(held);
-  return held !== undefined;
+  try { words = await update.declined(selection); } catch { return false; }
+  if (words !== undefined) (deps.stdout ?? console.log)(words);
+  return words !== undefined;
 }
 
 /** How long the wait between two asks of a server that does not answer is, and between two looks at the instance lock. */
@@ -123,7 +123,8 @@ const OWN_UPDATE_WAIT_MS = 90_000;
 const OWN_UPDATE_POLL_MS = 500;
 const pause = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
 
-const stillGoesOn = (serverUrl: string): string => `It takes longer than this command waits, and goes on by itself. To see how it stands, run myco runner status --server ${serverUrl}`;
+const standingWords = (serverUrl: string): string => `To see how it stands, run myco runner status --server ${serverUrl}`;
+const stillGoesOn = (serverUrl: string): string => `It takes longer than this command waits, and goes on by itself. ${standingWords(serverUrl)}`;
 
 function ownUpdateWords({ stage, release }: OwnUpdate): string | undefined {
   switch (stage) {
@@ -136,44 +137,67 @@ function ownUpdateWords({ stage, release }: OwnUpdate): string | undefined {
   }
 }
 
+/** The release the program on disk names now, whoever put it there. */
+const installedVersion = (serverUrl: string, deps: RunnerUpdateCliDeps): string => runnerUpdater(serverUrl, deps, () => {}).statusPayload().currentVersion;
+
 /**
- * Wait for an update this machine makes by itself, or for one that `queued` says is still to start, and say each step
- * as it is reached and how it ended. Answers whether that update `updated` or `failed`; `over` where it ended with
- * nothing installed, so there is something left to decide; and `late` where it still goes on.
+ * Wait for an update this machine makes by itself, or for the one `request` asks for, and say each step as it is
+ * reached and how it ended. Only the result of an update seen here, or of that request, counts as its end. `updated`:
+ * its release is on disk. `trial`: so it is, and time ran out while it is still checked. `failed`: it did not go
+ * through. `over`: it ended with nothing installed, so there is something left to decide. `late`: time ran out before
+ * its release was in place.
  */
-async function followOwnUpdate(serverUrl: string, home: string, update: RunnerUpdateController, deps: RunnerUpdateCliDeps, until: number, queued?: (state: RunnerUpdateState) => boolean): Promise<'updated' | 'failed' | 'over' | 'late'> {
+async function followOwnUpdate(serverUrl: string, home: string, update: RunnerUpdateController, deps: RunnerUpdateCliDeps, until: number, request?: string): Promise<'updated' | 'trial' | 'failed' | 'over' | 'late'> {
   const out = deps.stdout ?? console.log;
-  const next = `myco runner status --server ${serverUrl}`;
-  const receipts = (state: RunnerUpdateState): Map<string, RunnerUpdateReceipt> => new Map(Object.values(state.lastResults ?? {}).map(receipt => [JSON.stringify(receipt), receipt]));
-  const before = receipts(readRunnerUpdateState(home));
+  const next = `Next: myco runner status --server ${serverUrl}`;
+  const receipts = (state: RunnerUpdateState): RunnerUpdateReceipt[] => Object.values(state.lastResults ?? {});
+  const before = new Set(receipts(readRunnerUpdateState(home)).map(receipt => JSON.stringify(receipt)));
+  const attempts = new Set<string | undefined>();
   let said: string | undefined;
   for (;;) {
+    // Read before the results, so that an update that ends between the two is still found among them.
+    const own = update.underWay();
+    if (own?.attempt !== undefined) attempts.add(own.attempt);
     const state = readRunnerUpdateState(home);
-    const ended = [...receipts(state)].find(([key, { result, fromVersion, toVersion }]) => !before.has(key) && result !== 'no_update'
-      // A look that found nothing it could read is made again by a command that looks for itself.
-      && (queued !== undefined || fromVersion !== toVersion))?.[1];
+    const ended = receipts(state).find(receipt => !before.has(JSON.stringify(receipt))
+      && (request !== undefined ? receipt.requestId === request : receipt.attemptId !== undefined && attempts.has(receipt.attemptId)));
+    if (ended?.result === 'no_update') return 'over';
     if (ended?.result === 'updated') {
-      out(`Myco: from ${ended.fromVersion} to ${ended.toVersion} on channel ${update.statusPayload().channel ?? 'unavailable'} (updated).`);
-      return 'updated';
+      const installed = installedVersion(serverUrl, deps);
+      if (installed === ended.toVersion) { out(`Myco: from ${ended.fromVersion} to ${ended.toVersion} (updated).`); return 'updated'; }
+      out(`Myco ${ended.toVersion} was installed, but this machine has ${installed} now. ${next}`);
+      return 'failed';
     }
     if (ended !== undefined) {
       const reason = ended.reason?.replace(/\.$/, '');
-      out(`The update${ended.toVersion === ended.fromVersion ? '' : ` to Myco ${ended.toVersion}`} did not go through${reason === undefined ? '' : `: ${reason}`}. This machine runs Myco ${ended.fromVersion}. Next: ${next}`);
+      out(`The update${ended.toVersion === ended.fromVersion ? '' : ` to Myco ${ended.toVersion}`} did not go through${reason === undefined ? '' : `: ${reason}`}. This machine runs Myco ${ended.fromVersion}. ${next}`);
       return 'failed';
     }
-    const own = update.underWay();
-    if ((own === undefined || own.stage === 'cleaning') && queued?.(state) !== true) return 'over';
+    const waits = request === undefined ? own !== undefined && own.stage !== 'cleaning' : state.requests?.[serverUrl]?.id === request || state.transaction?.requestId === request;
+    if (!waits) {
+      if (request === undefined) return 'over';
+      out(`Another update was asked for in place of this one. ${next}`);
+      return 'failed';
+    }
     const words = own === undefined ? undefined : ownUpdateWords(own);
     if (words !== undefined && words !== said) out(said === undefined ? `${words} Waiting for it to finish.` : words);
     said = words ?? said;
     if (performance.now() >= until) {
-      const trial = own?.stage === 'checking' ? state.transaction : undefined;
-      out(`${trial === undefined ? '' : `If that check fails, this runner goes back to Myco ${trial.fromVersion}. `}${stillGoesOn(serverUrl)}`);
+      const trial = own?.stage === 'checking' && (request === undefined || state.transaction?.requestId === request) ? state.transaction : undefined;
+      if (trial !== undefined && installedVersion(serverUrl, deps) === trial.toVersion) {
+        out(`Myco ${trial.toVersion} is installed and still being checked. If the check fails, this runner goes back to Myco ${trial.fromVersion}. ${standingWords(serverUrl)}`);
+        return 'trial';
+      }
+      out(stillGoesOn(serverUrl));
       return 'late';
     }
     await pause(OWN_UPDATE_POLL_MS);
   }
 }
+
+/** Whether the installed release is what was asked for: the one named, or whatever the machine's own channel and server admit. */
+const answers = (home: string, selection: RunnerUpdateSelection, installed: string): boolean => selection.targetVersion !== undefined ? selection.targetVersion === installed
+  : !selection.aheadOfServer && (selection.channel === undefined || selection.channel === effectiveUpdateChannel(home));
 
 /** Say why an immediate update installs nothing, with the runner left at work. Answers whether that is what was asked for: the newest release is installed. */
 function saidNothingToInstall(serverUrl: string, home: string, update: RunnerUpdateController, deps: RunnerUpdateCliDeps, selection: RunnerUpdateSelection, found: Extract<RunnerUpdateAvailability, { version: null }>): boolean {
@@ -204,9 +228,10 @@ export async function updateRunner(serverUrl: string, checkOnly: boolean, deps: 
     if (update.underWay() === undefined) { if (++unnamed > 1) break; }
     else {
       const ended = await followOwnUpdate(serverUrl, home, update, deps, until);
-      if (ended === 'late' || ended === 'failed') return ended === 'late';
-      if (ended === 'updated') followed = true;
-      if (performance.now() >= until) { if (!followed) out(stillGoesOn(serverUrl)); return true; }
+      if (ended === 'late' || ended === 'failed') return false;
+      if (ended === 'trial') return answers(home, selection, installedVersion(serverUrl, deps));
+      if (ended === 'updated') followed = answers(home, selection, installedVersion(serverUrl, deps));
+      if (performance.now() >= until) { if (!followed) out(stillGoesOn(serverUrl)); return followed; }
     }
     await pause(OWN_UPDATE_POLL_MS);
     // That update may have replaced the program, and with it the version to go on from.
@@ -358,30 +383,37 @@ async function updateRunnerIdle(serverUrl: string, checkOnly: boolean, deps: Run
     const until = performance.now() + (deps.ownUpdateWaitMs ?? OWN_UPDATE_WAIT_MS);
     if (deps.settle && update.underWay() !== undefined) {
       const ended = await followOwnUpdate(serverUrl, home, update, deps, until);
-      if (ended === 'late' || ended === 'failed') return ended === 'late';
+      if (ended === 'late' || ended === 'failed') return false;
+      if (ended === 'trial') return answers(home, selection, installedVersion(serverUrl, deps));
       update = runnerUpdater(serverUrl, deps, out);
       summary = updateSummary(home, update, selection, out);
       if (ended === 'updated' && await newestInstalled(serverUrl, home, update, selection, () => {}) !== null) return true;
     }
-    if (await saidHeld(update, deps, selection)) return false;
+    if (await saidDeclined(update, deps, selection)) return false;
     if (await saidInstalled(serverUrl, home, update, deps, selection, 'Checking whether a newer release exists.')) return true;
     queue();
     if (leavingSource) out('Source build replacement with the selected channel release is queued; the binary stays unchanged until the runner is idle.');
     // Nothing has checked for a release yet, so only a version the request itself names is known.
     const request = readRunnerUpdateState(home).requests?.[serverUrl];
     const job = instance.holder === null ? undefined : runningJob(runnerRunRoot(serverUrl, home), instance.holder.pid);
-    if (deps.settle && job === undefined) {
+    if (deps.settle && job === undefined && request !== undefined) {
       out('The runner on this machine takes the new release now.');
-      const ended = await followOwnUpdate(serverUrl, home, update, deps, until, state => state.requests?.[serverUrl] !== undefined);
-      if (ended === 'over') sayInstalled(serverUrl, home, runnerUpdater(serverUrl, deps, out), selection, out);
-      return ended !== 'failed';
+      const ended = await followOwnUpdate(serverUrl, home, update, deps, until, request.id);
+      if (ended !== 'over') return ended === 'updated' || ended === 'trial';
+      const now = installedVersion(serverUrl, deps);
+      if (selection.targetVersion !== undefined && selection.targetVersion !== now) {
+        out(`Myco ${selection.targetVersion} was not installed. This machine runs Myco ${now}. Next: myco runner status --server ${serverUrl}`);
+        return false;
+      }
+      sayInstalled(serverUrl, home, runnerUpdater(serverUrl, deps, out), selection, out);
+      return true;
     }
     summary('queued; binary unchanged until the runner is idle', undefined, request?.localCandidate?.version ?? request?.targetVersion ?? 'the newest release');
     if (job !== undefined) out(`The runner updates when its running job has finished: ${jobWords(job, (deps.now ?? Date.now)())}. To stop that job and update at once, run ${deps.nowCommand ?? `myco runner update --now --server ${serverUrl}`}. The job then starts again by itself.`);
     out(`${job === undefined ? 'Update queued. The runner checks between jobs. ' : ''}Next: myco runner status --server ${serverUrl}`);
     return true;
   }
-  let result: Awaited<ReturnType<RunnerUpdateController['idle']>>;
+  let result: Awaited<ReturnType<RunnerUpdateController['idle']>>, request: string | undefined;
   try {
     if (immediate) {
       const left = await endLeftAgents(runnerRunRoot(serverUrl, home), immediate.runner);
@@ -395,7 +427,9 @@ async function updateRunnerIdle(serverUrl: string, checkOnly: boolean, deps: Run
     }
     // Windows requires the process holding the executable to exit before its replacement.
     const applyHere = immediate !== undefined && (deps.platform ?? process.platform) !== 'win32';
-    queue(); result = await update.idle(applyHere ? 'caller' : undefined);
+    queue();
+    request = readRunnerUpdateState(home).requests?.[serverUrl]?.id;
+    result = await update.idle(applyHere ? 'caller' : undefined);
     if (applyHere && result === 'restart') {
       const target = installedRunnerTarget(executorServiceTarget(serverUrl, deps, 'runner'));
       const options = { platform: target.platform, runner: deps.runner };
@@ -425,9 +459,10 @@ async function updateRunnerIdle(serverUrl: string, checkOnly: boolean, deps: Run
     return true;
   }
   if (result === 'hold') { summary('awaiting restart or health verification'); out('A runner update is already awaiting restart or health verification.'); return true; }
-  summary('runner update result');
   const status = update.statusPayload();
-  const receipt = status.lastResult;
+  // An earlier update's result says nothing of this one.
+  const receipt = status.lastResult?.requestId === request ? status.lastResult : undefined;
+  summary('runner update result', undefined, receipt === undefined ? status.currentVersion : undefined);
   out(receipt === undefined ? 'Update check deferred; check runner status for the next check.' : `${receipt.result}: ${receipt.fromVersion} → ${receipt.toVersion}${receipt.reason === undefined ? '' : ` (${receipt.reason})`}`);
   return receipt?.result === 'no_update' || receipt?.result === 'updated';
 }
