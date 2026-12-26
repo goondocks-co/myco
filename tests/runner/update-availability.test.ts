@@ -422,6 +422,12 @@ describe('runner update execution availability', () => {
     expect(f.controller.contactPayload().lastResult).toMatchObject({ result: 'failed', reason: expect.stringContaining('stage IO error') });
     withRunnerUpdateState(f.home, state => { state.lastResults![serverUrl] = { fromVersion: from, toVersion: to, result: 'updated', at: f.time.now + 1 }; });
     expect(f.controller.contactPayload().lastResult?.result).toBe('updated');
+    // One asked for is answered with the failure: kept, it would be tried again at every turn.
+    f.controller.queueManual();
+    const { id } = readRunnerUpdateState(f.home).requests![serverUrl]!;
+    expect(await f.controller.idle()).toBe('continue');
+    expect(f.controller.contactPayload().lastResult).toMatchObject({ result: 'failed', requestId: id });
+    expect(readRunnerUpdateState(f.home).requests?.[serverUrl]).toBeUndefined();
   });
 
   for (const clear of ['expiry', 'manual', 'dashboard'] as const) it(`retries an expiring block through ${clear}`, async () => {

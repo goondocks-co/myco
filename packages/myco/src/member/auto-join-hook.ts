@@ -36,6 +36,11 @@ export function hookTakesNotice(hookName: string, agent: string): boolean {
   return hookName === 'session-start' && HOOK_CONFIG[agent]?.capabilities.sessionStartInjection === true;
 }
 
+const runsHook = (agent: string, hook: string): boolean => Object.values(HOOK_CONFIG[agent]?.hookEvents ?? {}).some(event => event.hook === hook);
+
+/** Whether the agent runs a hook at each prompt and reads its answer. */
+const promptTakesNotice = (agent: string): boolean => HOOK_CONFIG[agent]?.capabilities.promptSubmitInjection === true && runsHook(agent, 'user-prompt-submit');
+
 export function projectGoneNotice(root: string, sessionId: string, home: string, now: number, canNotify: boolean): string | null {
   const marks = listLeftRepositories(home).filter(item => 'projectId' in item);
   if (!marks.length) return null;
@@ -130,9 +135,10 @@ export function autoJoinHold(opts: {
   if (standing === 'left') return LEFT_ALONE;
   // Repositories met before auto-join existed are swept once, by the helper's join bucket.
   if (!sweepDone(opts.mycoHome)) opts.later(join);
+  // A new session lets the helper learn about a dashboard connection before the retry is due: at its start, or at the
+  // first hook of an agent that announces none.
+  const checkConnection = (opts.hookName === 'session-start' || !runsHook(opts.agent, 'session-start')) && !sessionMetUnconnected(rootKey, opts.sessionId, opts.mycoHome, serverUrl) && canConnectOnDashboard(state);
   recordSessionSeen(rootKey, opts.sessionId, opts.mycoHome, serverUrl);
-  // A new session lets the helper learn about a dashboard connection before the retry is due.
-  const checkConnection = opts.hookName === 'session-start' && canConnectOnDashboard(state);
   if (standing === 'due' || (standing === 'waiting' && checkConnection)) {
     opts.later(() => requestJoin(opts.root, rootKey, serverUrl, opts.mycoHome, opts.now));
     opts.later(join);
@@ -140,7 +146,8 @@ export function autoJoinHold(opts: {
   // Every repository that has not joined holds what its hooks capture, for the TTL or to the cap: connecting it, from
   // "Needs you" or with `myco member join`, delivers it.
   const capture = hold(null);
-  const text = state === null || checkConnection ? null : notCapturedNotice({ ...state, serverUrl }, { autoJoinRoots: leaves.autoJoinRoots, asked }, readHeldEnd(rootKey, opts.mycoHome, serverUrl));
+  // Where a prompt's answer reaches the agent, the notice waits for it: by then the check has been made.
+  const text = state === null || (checkConnection && opts.hookName === 'session-start' && promptTakesNotice(opts.agent)) ? null : notCapturedNotice({ ...state, serverUrl }, { autoJoinRoots: leaves.autoJoinRoots, asked }, readHeldEnd(rootKey, opts.mycoHome, serverUrl));
   const notice = text !== null && hookTakesNotice(opts.hookName, opts.agent) && noticeOnce(opts.sessionId, opts.mycoHome, opts.now, serverUrl) ? text : null;
   return { ...capture, notice };
 }

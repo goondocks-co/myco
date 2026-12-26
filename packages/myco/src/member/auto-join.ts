@@ -612,7 +612,7 @@ export const attemptDueAt = (state: Pick<AutoJoinState, 'attemptAt' | 'nextAttem
 
 /** A reported repository can have a new connection on the dashboard during the retry delay. */
 export function canConnectOnDashboard(state: AutoJoinState | null): boolean {
-  return state?.reportedAt !== undefined && state.asked !== false && !state.hold && !state.heldElsewhere && state.outcome !== 'joined';
+  return state?.reportedAt !== undefined && state.asked !== false && !state.heldElsewhere && state.outcome !== 'joined';
 }
 
 /** Whether a repository is due an attempt: never tried, or tried and not joined at least `AUTO_JOIN_RETRY_MS` ago. */

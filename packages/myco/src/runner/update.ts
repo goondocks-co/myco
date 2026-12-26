@@ -650,11 +650,13 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
     }
     return state;
   };
-  const fail = (error: unknown): void => {
+  /** The request this controller is carrying out: one whose work throws is answered with the failure, not tried again at every turn. */
+  let carrying: string | undefined;
+  const fail = (error: unknown, requestId?: string): void => {
     const reason = sanitizeRunnerUpdateReason('runner update failed: ' + String(error));
-    fault = { fromVersion: currentVersion, toVersion: currentVersion, result: 'failed', reason, at: now() };
+    fault = { fromVersion: currentVersion, toVersion: currentVersion, result: 'failed', reason, at: now(), ...(requestId === undefined ? {} : { requestId }) };
     log(reason);
-    try { changeState(state => { (state.lastResults ??= {})[serverUrl] = fault!; state.nextCheckAt = now() + FAILURE_BACKOFF_MS; }); fault = undefined; }
+    try { changeState(state => { (state.lastResults ??= {})[serverUrl] = fault!; if (requestId !== undefined) endRequest(state, serverUrl, requestId); state.nextCheckAt = now() + FAILURE_BACKOFF_MS; }); fault = undefined; }
     catch (writeError) { log('runner update failure could not be persisted: ' + sanitizeRunnerUpdateReason(String(writeError))); }
   };
   const guard = <A extends unknown[], R>(operation: (...args: A) => R, fallback: () => R): ((...args: A) => R) =>
@@ -1159,6 +1161,7 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
         changeState(next => { next.taskRefresh = next.taskRefresh?.filter(url => url !== serverUrl); });
       }
       const request = state.requests?.[serverUrl];
+      carrying = request?.id;
       if (!request && now() < state.nextCheckAt) return 'continue';
       const localCandidate = request?.localCandidate;
       const releaseChannel = channelFor(request);
@@ -1290,7 +1293,11 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
     onContact: guard(onContact, () => undefined), available, asked: guard(asked, async () => false), startup: guard(startup, () => undefined),
     acknowledgeHealthy: guard(acknowledgeHealthy, () => undefined), recordClaim: guard(recordClaim, () => undefined),
     recordHealthRefusal: guard(recordHealthRefusal, () => undefined), recordRuntimeCapability: guard(recordRuntimeCapability, () => undefined), queueManual, queueLocal,
-    check, held, follows, idle: guard(idle, async () => 'continue' as const),
+    check, held, follows, 
+    idle: async (handoff, signal) => {
+      carrying = undefined;
+      try { return await idle(handoff, signal); } catch (error) { fail(error, carrying); return 'continue'; }
+    },
   };
 }
 
