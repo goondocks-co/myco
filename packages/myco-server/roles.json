@@ -172,6 +172,7 @@
         "core/worker-lease.ts",
         "db/project-id.ts",
         "db/schema-vNEXT-agents-list.ts",
+        "db/schema-vNEXT-capture-folders.ts",
         "db/schema-vNEXT-decision-uses.ts",
         "db/schema-vNEXT-attention.ts",
         "db/schema-vNEXT-curation-answer.ts",

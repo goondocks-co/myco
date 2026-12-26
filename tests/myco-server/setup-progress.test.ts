@@ -20,7 +20,7 @@ function rig(at = NOW, onSql?: (sql: string, sqlite: Database) => void) {
   const read = (memberId?: string, admitted: AdmittedProjects = { kind: 'unrestricted' }) => readSetupProgress(f.serverEnv,
     memberId ? { all: false, memberId } : { all: true }, admitted, at);
   const claim = (machine = 'machine_1', member = 'mem_machine_1') => {
-    sql('INSERT INTO machine_claims(machine_id,member_id,claimed_at) VALUES (?,?,?)', machine, member, at - DAY);
+    sql('INSERT INTO machine_claims(machine_id,member_id,claimed_at,folders_asked) VALUES (?,?,?,1)', machine, member, at - DAY);
     seedCredential(f.sqlite, { id: `mt_${machine}`, machineId: machine, memberId: member, expiresAt: at + DAY });
   };
   const capture = (machine = 'machine_1', project = 'proj_1', live: number | null = at) => {

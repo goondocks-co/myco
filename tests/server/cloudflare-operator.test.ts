@@ -424,7 +424,10 @@ function waysOut() {
       const made = budgetD1Database(kept + '-making');
       made.run("UPDATE schema_meta SET value=? WHERE key='version'", [String(schema)]);
       for (let at = schema, step; (step = migrationFileAfter(at)) !== undefined; at += 1) {
-        for (const [, table, column] of fs.readFileSync(path.join(import.meta.dir, '../../packages/myco-server/migrations', step), 'utf8').matchAll(/ALTER TABLE (\w+) ADD COLUMN (\w+)/g)) made.run(`ALTER TABLE ${table} DROP COLUMN ${column}`);
+        for (const [, table, column] of fs.readFileSync(path.join(import.meta.dir, '../../packages/myco-server/migrations', step), 'utf8').matchAll(/ALTER TABLE (\w+) ADD COLUMN (\w+)/g)) {
+          for (const { name } of made.query<{ name: string }, [string]>("SELECT name FROM sqlite_master WHERE type='trigger' AND instr(sql,?)>0").all(`NEW.${column}`)) made.run(`DROP TRIGGER ${name}`);
+          made.run(`ALTER TABLE ${table} DROP COLUMN ${column}`);
+        }
       }
       made.query('VACUUM INTO ?').run(kept);
       made.close();
