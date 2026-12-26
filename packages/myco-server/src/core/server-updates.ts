@@ -16,9 +16,9 @@ export const operatorTarget = ({ platform }: Pick<ServerEnv, 'platform'>): Opera
 
 /** What a runner is told of this server: the release it follows when it updates itself, and which command updates the server. A source build has no release to follow. */
 export interface ServedAs { release?: string; target?: OperatorTarget }
-export function servedAs(env: Pick<ServerEnv, 'platform'>): ServedAs {
+export function servedAs(env: Pick<ServerEnv, 'platform'>, release = SERVER_RELEASE): ServedAs {
   const target = operatorTarget(env);
-  return { ...(SERVER_RELEASE === 'source' ? {} : { release: SERVER_RELEASE }), ...(target === null ? {} : { target }) };
+  return { ...(release === 'source' ? {} : { release }), ...(target === null ? {} : { target }) };
 }
 
 export async function serverUpdatePolicy(db: RelationalStore) {

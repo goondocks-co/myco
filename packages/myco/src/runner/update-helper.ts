@@ -160,8 +160,8 @@ export async function runRunnerUpdateHelper(file: string, deps: RunnerUpdateHelp
       throw new AdoptionRefusal('runner update handoff deadline elapsed');
     }
   };
+  /** For use outside a change: inside one the record is read as that change holds it, since reading a damaged file repairs it under the lock the change has. */
   const active = (phase: RunnerUpdateTransaction['phase']): void => assertPhase(observe(), phase);
-  const rollbackActive = (): void => active('rollback');
   const restore = async (reason: string, result: 'rolled_back' | 'failed'): Promise<void> => {
     if (!await holdInstallation(true)) return;
     if (tx.taskOnly) throw new Error('A Windows task change cannot replace a runner binary');
@@ -170,8 +170,9 @@ export async function runRunnerUpdateHelper(file: string, deps: RunnerUpdateHelp
     const ready = currentProbe(previous, tx.fromVersion, tx.platform);
     if (!ready.runs) throw new Error(`previous binary cannot run: ${ready.detail}`);
     change(next => {
-      assertPhase(next.transaction, 'rollback');
-      placeRelease(previous, tx.fromVersion, currentProbe, rollbackActive);
+      const rollingBack = (): void => assertPhase(next.transaction, 'rollback');
+      rollingBack();
+      placeRelease(previous, tx.fromVersion, currentProbe, rollingBack);
     });
     restoreInstallMarker(tx.home, tx.installMarker);
     const restored = await restart('restore');
@@ -240,8 +241,9 @@ export async function runRunnerUpdateHelper(file: string, deps: RunnerUpdateHelp
       });
       try {
         change(next => {
-          assertPhase(next.transaction, 'placing');
-          placeRelease(target, tx.toVersion, probe, () => active('placing'));
+          const placing = (): void => assertPhase(next.transaction, 'placing');
+          placing();
+          placeRelease(target, tx.toVersion, probe, placing);
           next.transaction!.phase = 'adopted';
           adopted = true;
           publishAdoptedMarker(tx.home, tx.binaryPath, tx.toVersion, tx.localCandidate

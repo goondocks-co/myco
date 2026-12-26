@@ -29,7 +29,7 @@ import { firstHeading, sha256Text } from './text.js';
 import { SymbiontRegistry } from '../symbionts/registry.js';
 import type { TranscriptTurn } from '../symbionts/adapter.js';
 import { canStartRequest, clippedRequestBudget, type HookBudget } from './budget.js';
-import { refusalPermanent, TRANSCRIPT_HEAD_HASH_BYTES, TRANSCRIPT_SLICE_BYTES, type MemberCode } from './constants.js';
+import { refusalPermanent, SEND_FLOOR_BYTES, TRANSCRIPT_HEAD_HASH_BYTES, TRANSCRIPT_SLICE_BYTES, type MemberCode } from './constants.js';
 import {
   attachmentEvent, blobKeyOf, deriveId, planEvent, planKeyForTag, promptEvent, transcriptSegmentEvent, TEXT_MEDIA_TYPE,
   type EnvelopeContext, type OutboundEvent, type TranscriptRole,
@@ -631,9 +631,10 @@ export async function shipTranscriptSegments(
       }
       // Too much for the connection, which says nothing of the Deployment: the next send is smaller. A segment sent again as
       // proof keeps its range, and one record is not cut.
-      if ((blob.class === 'slow' || (blob.class === 'retry' && blob.timedOut)) && proof === undefined && spool.shrinkSend(bytes.byteLength)) {
-        if (slice.indexOf(LF) !== -1 && slice.indexOf(LF) < slice.byteLength - 1) continue;
-        return { shipped, endedBy: 'oversize' };
+      if ((blob.class === 'slow' || (blob.class === 'retry' && blob.timedOut)) && proof === undefined && bytes.byteLength > SEND_FLOOR_BYTES) {
+        const smaller = spool.shrinkSend(bytes.byteLength);
+        if (slice.indexOf(LF) === -1 || slice.indexOf(LF) === slice.byteLength - 1) return { shipped, endedBy: 'oversize' };
+        if (smaller) continue;
       }
       if (blob.class !== 'reslice') spool.endPass(blob, now());
       return { shipped, endedBy: blob.class === 'reslice' ? 'refused' : blob.class };

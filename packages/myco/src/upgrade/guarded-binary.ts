@@ -18,7 +18,7 @@ import { readRunnerUpdateState, runnerHandoffUnread, takeRunnerRecordDamage } fr
 import { getPluginVersion } from '@myco/version.js';
 import { pruneVersions, stageBinary, createBinaryUpdateDeps, type StageBinaryDeps } from './apply-binary.js';
 import { resolveMycoBinaryUpdateRefs, fetchMycoReleases } from './release-resolver.js';
-import { pickRelease, resolveAssetRefs, resolveTargetTriple, type AssetRefs, type GitHubRelease, type TargetTriple } from './release-assets.js';
+import { assetName, pickRelease, resolveAssetRefs, resolveTargetTriple, type AssetRefs, type GitHubRelease, type TargetTriple } from './release-assets.js';
 import { recordUpdateCheck, effectiveUpdateChannel } from './check-cache.js';
 import { hasAdoptFailed, markAdoptFailed, clearAdoptFailed } from './adopt-failed.js';
 import { updateBudget, type UpdateDeadline } from '@myco/upgrade/update-budget.js';
@@ -206,13 +206,13 @@ async function performBinaryUpdate(
     const channel = options.channel ?? effectiveUpdateChannel(home);
     const target = options.targetVersion ?? null;
     const bounds = options.source || options.aheadOfServer ? [] : servedBounds(home, runnerState.servers, (deps.now ?? Date.now)());
-    let held = target === null || holdingServer(target, bounds) === undefined ? undefined : target;
     const heldBack = (version: string): BinaryUpdateOutcome => ({ kind: caller === 'manual' ? 'failed' : 'skipped',
       reason: heldReleaseWords(version, holdingServer(version, bounds)!, `myco update${target === null ? '' : ` ${target}`} --ahead-of-server`) });
-    if (held !== undefined) return heldBack(held);
-    const fetchReleases = bounds.length === 0 ? deps.fetchReleases : async () => {
+    if (target !== null && holdingServer(target, bounds) !== undefined) return heldBack(target);
+    let held: string | undefined;
+    const fetchReleases = bounds.length === 0 || target !== null ? deps.fetchReleases : async () => {
       const offered = await (deps.fetchReleases ?? (() => fetchMycoReleases(budget.fetch)))();
-      const newest = pickRelease(offered, channel, { currentVersion: current, minimumMajor: 2 })?.tag_name.slice('myco/v'.length);
+      const newest = pickRelease(offered, channel, { asset: assetName((deps.targetTriple ?? resolveTargetTriple)()), currentVersion: current, minimumMajor: 2 })?.tag_name.slice('myco/v'.length);
       if (newest !== undefined && newest !== current && holdingServer(newest, bounds) !== undefined) held = newest;
       return offered.filter(release => holdingServer(release.tag_name.slice('myco/v'.length), bounds) === undefined);
     };

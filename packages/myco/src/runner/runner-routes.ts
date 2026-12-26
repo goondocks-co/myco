@@ -3,11 +3,14 @@
  * credential rotation. Both present the runner's own bearer on the Deployment-scoped headers a worker sends, name
  * no Project, and are classified by the member classifier.
  */
+import { deviceRefusal } from '@goondocks/myco-shared/member-protocol';
 import { runnerRequest, RUNNER_REQUEST_TIMEOUT_MS } from './request.js';
-import { classifyEventAnswer, ServerClient, type FetchLike, type Outcome } from '../member/transport.js';
+import { memberServerDialUrl } from '../member/server-url.js';
+import { classifyEventAnswer, credentialFetch, ServerClient, type FetchLike, type Outcome } from '../member/transport.js';
 import type { RunnerUpdateContact } from './update.js';
 
 export const RUNNER_CONTACT_PATH = '/runners/contact';
+export const RUNNER_POLL_PATH = '/auth/runner/poll';
 export { RUNNER_ROTATE_PATH } from '../member/transport.js';
 const JSON_CONTENT_TYPE = 'application/json';
 
@@ -80,4 +83,28 @@ export async function committedWith(serverUrl: string, candidate: string, metada
     case 'refused':
     case 'reslice': return { kind: 'unknown', detail: `the Deployment refused the contact (${outcome.class})` };
   }
+}
+
+/** What the Deployment says of a registration's device grant: still open to approval, settled one way or the other, or not told. */
+export type RegistrationGrant = { kind: 'open' } | { kind: 'settled' } | { kind: 'unknown'; detail: string };
+
+/**
+ * Ask after the device grant a registration was started under. Asking mints nothing and settles nothing. A grant that
+ * is over may have been approved before it lapsed: `committedWith` tells the two apart.
+ */
+export async function registrationGrant(serverUrl: string, deviceCode: string, fetchImpl: FetchLike = globalThis.fetch, signal?: AbortSignal): Promise<RegistrationGrant> {
+  let answer: Record<string, unknown> | null;
+  try {
+    answer = await runnerRequest(async bounded => {
+      const response = await credentialFetch(fetchImpl, memberServerDialUrl(`${serverUrl}${RUNNER_POLL_PATH}`), {
+        method: 'POST', headers: { 'content-type': JSON_CONTENT_TYPE }, body: JSON.stringify({ device_code: deviceCode }), signal: bounded,
+      });
+      return await response.json() as Record<string, unknown> | null;
+    }, signal);
+  } catch (error) { return { kind: 'unknown', detail: error instanceof Error ? error.message : String(error) }; }
+  const { key } = deviceRefusal;
+  const said = answer?.error;
+  if (answer?.registered === true || said === key.expired_token || said === key.access_denied || said === key.invalid_grant) return { kind: 'settled' };
+  if (said === key.authorization_pending || said === key.slow_down) return { kind: 'open' };
+  return { kind: 'unknown', detail: 'the Deployment answered in a shape this runner does not read' };
 }

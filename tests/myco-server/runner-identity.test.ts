@@ -29,6 +29,8 @@ import { RUNNER_TOKEN_REFRESH_WINDOW_MS } from '@myco-server-worker/auth/runners
 import { claimNextRun, expireLeases } from '@myco-server-worker/core/harness.js';
 import { workerLiveness } from '@myco-server-worker/db/runs/status.js';
 import { commit } from '@myco-server-worker/db/index.js';
+import { runnerOperations } from '@myco-server-worker/core/runner-operations.js';
+import { servedAs } from '@myco-server-worker/core/server-updates.js';
 import { runnerContactWrite, runnerObservation, readWorkerFleet, pruneWorkerContacts, WORKER_CONTACT_RETENTION_MS } from '@myco-server-worker/core/worker-contacts.js';
 import { TASK_TIERS } from '@myco-server-worker/core/task-catalogue.js';
 import { titleSession } from '@myco-server-worker/core/titling.js';
@@ -182,6 +184,11 @@ describe('runner registration through the device flow', () => {
       // A client that lost the poll's answer recovers its registration with the candidate it already holds.
       const contact = await r.json(r.asRunner(started.candidate, '/runners/contact', { machineId: 'mini-1', os: 'darwin', version: '2.0.0' }));
       expect(contact).toMatchObject({ persisted: true, schemaVersion: SERVER_SCHEMA_VERSION, runner: { id: runnerId, name: 'homelab-mini', state: 'enabled' }, credential: { id: r.row('SELECT id FROM runner_credentials')!.id } });
+      // It says what the server is: how it is updated, and the release it runs. A source build names none.
+      expect([contact.target, 'release' in contact]).toEqual(['cloudflare', false]);
+      const { id: credentialId, expires_at: expiresAt } = r.row('SELECT id, expires_at FROM runner_credentials')!;
+      expect(await runnerOperations.contact({ db: r.env.db, runnerId, credentialId, expiresAt, deploymentId: polled.deploymentId, serving: servedAs(r.env, '2.0.0-alpha.9'), now: r.now() },
+        { machineId: null, os: null, version: null, readiness: null, update: undefined })).toMatchObject({ serving: { target: 'cloudflare', release: '2.0.0-alpha.9' } });
 
       // The request is spent: a second approval registers nothing.
       expect((await r.asSession('/api/device/approve-runner', { user_code: started.user_code })).status).toBe(409);
@@ -262,7 +269,6 @@ describe('a runner-only machine', () => {
     const r = rig();
     try {
       const { token } = await r.register('mini');
-      await r.claim(token);
       await r.queueTitling();
       const stopping = new AbortController();
       const lines: string[] = [];

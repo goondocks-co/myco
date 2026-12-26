@@ -406,7 +406,9 @@ function classifyShape(raw: Extract<RawAnswer, { kind: 'response' }>, shape: 'pe
     };
   }
   const code = memberCode(body.code);
-  if (code === null) return { class: 'refused', code: 'refused', serverCode: typeof body.code === 'string' ? body.code : undefined, ...(typeof body.final === 'boolean' ? { final: body.final } : {}), reason: reasonOf(body) || 'unclassified refusal' };
+  // Only the Deployment's own refusal says whether a record is refused for good; a proxy's answer has the shape of any JSON.
+  const refusedByServer = raw.protocolHeader && body[shape] === false;
+  if (code === null) return { class: 'refused', code: 'refused', serverCode: typeof body.code === 'string' ? body.code : undefined, ...(refusedByServer && typeof body.final === 'boolean' ? { final: body.final } : {}), reason: reasonOf(body) || 'unclassified refusal' };
   if (RESLICE_CODES.includes(code)) {
     const transcript = body.transcript as { size?: unknown; lastOffset?: unknown; held?: unknown } | undefined;
     return {
@@ -416,7 +418,7 @@ function classifyShape(raw: Extract<RawAnswer, { kind: 'response' }>, shape: 'pe
     };
   }
   if (code === PARKED_CODE) return { class: 'parked', code, reason: reasonOf(body) };
-  if (code === 'no_project' && raw.protocolHeader && body[shape] === false) return { class: 'refused', code, authenticatedMissing: true, reason: reasonOf(body) };
+  if (code === 'no_project' && refusedByServer) return { class: 'refused', code, authenticatedMissing: true, reason: reasonOf(body) };
   return { class: 'refused', code, reason: reasonOf(body) };
 }
 

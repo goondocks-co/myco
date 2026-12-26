@@ -7,7 +7,7 @@ import {
   clearPending, isLiveRunner, newRunnerBearer, publishRunnerRecord, readRunnerRecord, RUNNER_RECORD_VERSION, stagePending, withRunnerLock,
   type PendingRegister, type RunnerLock, type RunnerRecord,
 } from '../runner/runner-registry.js';
-import { committedWith, type RunnerContact } from '../runner/runner-routes.js';
+import { committedWith, RUNNER_POLL_PATH, type RunnerContact } from '../runner/runner-routes.js';
 import { resolveMycoHome } from '../paths/home.js';
 import { runDeviceFlow, type DeviceFlowSpec, type DeviceGrant } from './device-flow.js';
 import { parseFlags } from './flags.js';
@@ -28,7 +28,7 @@ const runnerRegistration = (serverUrl: string, name: string, replace: boolean): 
   noun: 'registration',
   secret: 'registration',
   startPath: '/auth/runner/start',
-  pollPath: '/auth/runner/poll',
+  pollPath: RUNNER_POLL_PATH,
   announce: (userCode) => [
     `Open ${serverUrl}/device?code=${encodeURIComponent(userCode)} on a machine signed in to the dashboard.`,
     `Code: ${userCode}`,

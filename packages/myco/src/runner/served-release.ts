@@ -16,19 +16,27 @@ export interface ServedRelease {
 export type ServedReleases = Record<string, ServedRelease>;
 export type ServedBound = ServedRelease & { url: string };
 
+/** Whether this build can place `version` among releases. Another release may have recorded a name it cannot, which bounds nothing. */
+const readable = (version: string | null | undefined): version is string => version != null && releaseKey(version) !== null;
+
 /** A contact answer's own account of the server, with what was learned of it kept for as long as it has not changed. */
 export function servedRelease(body: Record<string, unknown>, before: ServedRelease | undefined, version: string, takesWork: boolean): ServedRelease {
-  const release = typeof body.release === 'string' && releaseKey(body.release) !== null && servingRelease(body.release) !== 'source' ? body.release : null;
+  const release = typeof body.release === 'string' && readable(body.release) && servingRelease(body.release) !== 'source' ? body.release : null;
   const schema = typeof body.schemaVersion === 'number' ? body.schemaVersion : null;
   const target = serverTarget(body.target);
-  const known = before?.release === release && before.schema === schema ? before.tooNew : undefined;
+  // An entry that names neither was learned from a refusal, which says nothing else of the server: it has moved only where it now names that release or a later one.
+  const unnamed = before?.release === null && before.schema === null;
+  const caughtUp = release !== null && readable(before?.tooNew) && compareReleaseVersions(release, before!.tooNew!) >= 0;
+  const unchanged = unnamed ? !caughtUp : before?.release === release && before.schema === schema;
+  const known = unchanged ? before!.tooNew : undefined;
   return { release, schema, ...(target === null ? {} : { target }), ...tooNewFor(known, version, takesWork) };
 }
 
 /** A release that takes work here proves itself and every older one; one that does not rules out itself and every newer one. */
-export function tooNewFor(known: string | undefined, version: string, takesWork: boolean): { tooNew?: string } {
+export function tooNewFor(recorded: string | undefined, version: string, takesWork: boolean): { tooNew?: string } {
+  const known = readable(recorded) ? recorded : undefined;
   const older = (left: string, right: string): boolean => compareReleaseVersions(left, right) < 0;
-  if (releaseKey(version) !== null) {
+  if (readable(version)) {
     if (!takesWork) return { tooNew: known === undefined || older(version, known) ? version : known };
     if (known !== undefined && !older(version, known)) return {};
   }
@@ -43,7 +51,10 @@ export const SERVED_RELEASE_KEPT_MS = 7 * 24 * 60 * 60 * 1000;
  * registration cannot be read, any of them may be its server, so each counts.
  */
 export function servedBounds(home: string, servers: ServedReleases | undefined, now: number, own?: string): ServedBound[] {
-  const bounds = Object.entries(servers ?? {}).flatMap(([url, served]) => served.release === null && served.tooNew === undefined ? [] : [{ url, ...served }]);
+  const bounds = Object.entries(servers ?? {}).flatMap(([url, { release: named, tooNew, ...served }]): ServedBound[] => {
+    const release = readable(named) ? named : null;
+    return release === null && !readable(tooNew) ? [] : [{ url, ...served, release, ...(readable(tooNew) ? { tooNew } : {}) }];
+  });
   if (bounds.length === 0) return bounds;
   const { records, errors } = listRunnerRecordsResult(home);
   return bounds.filter(({ url }) => {
@@ -53,7 +64,7 @@ export function servedBounds(home: string, servers: ServedReleases | undefined, 
   });
 }
 
-const admits = (bound: ServedBound, version: string): boolean => releaseKey(version) === null
+const admits = (bound: ServedBound, version: string): boolean => !readable(version)
   || ((bound.release === null || compareReleaseVersions(version, bound.release) <= 0)
     && (bound.tooNew === undefined || compareReleaseVersions(version, bound.tooNew) < 0));
 

@@ -57,12 +57,6 @@ export interface PendingRotate {
 
 export type RunnerPending = PendingRegister | PendingRotate;
 
-/** How long a registration whose device grant was never recorded counts as open: as long as the Deployment keeps one open. */
-const UNRECORDED_GRANT_MS = 10 * 60 * 1000;
-
-/** Whether a registration can no longer be approved. */
-export const registrationLapsed = (pending: PendingRegister, now: number): boolean => now >= (pending.deviceExpiresAt ?? pending.startedAt + UNRECORDED_GRANT_MS);
-
 export interface RunnerRecord {
   version: number;
   serverUrl: string;

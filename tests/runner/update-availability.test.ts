@@ -15,7 +15,7 @@ import { writeInstallMarker, versionBinaryPath, versionsDir } from '@myco/instal
 import { renderUnit, servicePaths, type ServiceSpec } from '@myco/server/service.js';
 import { runWorker } from '@myco/runner/loop.js';
 import { RUNNER_REQUEST_TIMEOUT_MS } from '@myco/runner/request.js';
-import { FEATURES_HEADER } from '@goondocks/myco-shared/member-protocol';
+import { FEATURES_HEADER, MEMBER_PROTOCOL } from '@goondocks/myco-shared/member-protocol';
 import { EXECUTION_PROFILE_FEATURE } from '@goondocks/myco-shared/execution-profile';
 import { sandboxChildEnv } from '../../scripts/test-environment.ts';
 
@@ -64,11 +64,12 @@ async function claimsWork(f: ReturnType<typeof fixture>) {
 async function turn(f: ReturnType<typeof fixture>, controller: RunnerUpdateController, served: Record<string, unknown>) {
   const stopping = new AbortController();
   let outcome: string | undefined;
-  await runWorker({ serverUrl, token: 'fixture', lockDir: null, runRoot: path.join(f.home, 'runs'), only: [], signal: stopping.signal,
+  const { refused, serverBehind } = await runWorker({ serverUrl, token: 'fixture', lockDir: null, runRoot: path.join(f.home, 'runs'), only: [], signal: stopping.signal,
     pollIdleMs: 1, log: () => {}, contactBody: () => ({ update: controller.contactPayload() }),
     onContact: async (body, takesWork) => { controller.onContact(body, takesWork); controller.acknowledgeHealthy(takesWork); },
     onIdle: async () => { outcome = await controller.idle(); stopping.abort(); },
-    fetchImpl: (async () => Response.json({ persisted: true, schemaVersion: SERVER_SCHEMA_VERSION, updateRequest: null, runner: { deploymentId: 'dep-one' }, ...served })) as unknown as typeof fetch });
+    fetchImpl: (async () => Response.json({ persisted: true, schemaVersion: SERVER_SCHEMA_VERSION, updateRequest: null, runner: { deploymentId: 'dep-one' }, ...served }, { status: 'error' in served ? 409 : 200 })) as unknown as typeof fetch });
+  if (refused !== null) controller.recordHealthRefusal(refused, serverBehind);
   return outcome;
 }
 
@@ -115,9 +116,18 @@ describe('a runner and the release its server runs', () => {
     expect(await turn(f, f.controller, { release: to })).toBe('restart');
   });
 
-  for (const insisted of [false, true]) it(`${insisted ? 'keeps a release a person chose' : 'goes back from a release it took by itself'} when the server gives it no work`, async () => {
-    const f = fixture(`without-work-${insisted}`);
-    const older = { schemaVersion: SERVER_SCHEMA_VERSION - 1 };
+  it('is bounded by nothing where its server\'s release is recorded under a name it cannot read', async () => {
+    const f = fixture('unread-name');
+    withRunnerUpdateState(f.home, state => { state.servers = { [serverUrl]: { release: '3.0.0-preview.1', schema: 1, tooNew: '3.0.0-preview.2' } }; });
+    expect(f.controller.follows()).toBeUndefined();
+    expect(await f.controller.held({})).toBeUndefined();
+    expect(await f.controller.idle()).toBe('restart');
+    expect(readRunnerUpdateState(f.home).metadataFailure).toBeUndefined();
+  });
+
+  for (const [insisted, spoken] of [[false, true], [false, false], [true, true]]) it(`${insisted ? 'keeps a release a person chose' : 'goes back from a release it took by itself'} when the server ${spoken ? 'gives it no work' : 'does not speak its protocol'}`, async () => {
+    const f = fixture(`without-work-${insisted}-${spoken}`);
+    const older = spoken ? { schemaVersion: SERVER_SCHEMA_VERSION - 1 } : { error: 'protocol_version_unsupported', server_protocol: MEMBER_PROTOCOL - 1 };
     if (insisted) { f.controller.onContact({ release: from }); f.controller.queueManual({ aheadOfServer: true }); }
     expect(await turn(f, f.controller, insisted ? { release: from } : {})).toBe('restart');
     const updated = f.as(to), started = f.time.now;
@@ -126,15 +136,18 @@ describe('a runner and the release its server runs', () => {
       stop: () => { running = false; }, stopped: () => !running, probe: runnerCurrentReleaseProbe, removeGuardian: () => {},
       start: () => { running = true; return { unitFile: 'fixture', loaded: true, running, changed: true }; },
       wait: async () => { f.time.now += 60_000; await turn(f, updated, older); } });
-    expect(f.time.now - started).toBeGreaterThanOrEqual(RUNNER_UPDATE_PROBATION_MS);
+    if (spoken) expect(f.time.now - started).toBeGreaterThanOrEqual(RUNNER_UPDATE_PROBATION_MS);
     expect(updated.statusPayload().lastResult).toMatchObject({ result: insisted ? 'updated' : 'rolled_back', toVersion: to, reason: expect.stringContaining('it takes no work. Run myco server update') });
     expect(fs.readFileSync(f.binaryPath, 'utf8')).toContain(insisted ? to : from);
     if (insisted) return;
     // The same server answers the older release: it is not tried again there until the server changes.
     const later = async (body: Record<string, unknown>) => { f.time.now += 24 * 60 * 60_000; f.controller.onContact(body); return f.controller.idle(); };
-    expect(await later(older)).toBe('continue');
-    expect(readRunnerUpdateState(f.home).transaction).toBeUndefined();
-    expect(await later({ schemaVersion: SERVER_SCHEMA_VERSION })).toBe('restart');
+    const same = spoken ? older : { schemaVersion: SERVER_SCHEMA_VERSION - 1 };
+    for (let contacts = 0; contacts < 2; contacts++) {
+      expect(await later(same)).toBe('continue');
+      expect(readRunnerUpdateState(f.home).transaction).toBeUndefined();
+    }
+    expect(await later(spoken ? { schemaVersion: SERVER_SCHEMA_VERSION } : { ...same, release: to })).toBe('restart');
   });
 });
 

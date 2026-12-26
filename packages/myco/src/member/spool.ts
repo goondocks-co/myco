@@ -715,10 +715,11 @@ export class MemberSpool {
     return typeof bytes === 'number' && bytes >= SEND_FLOOR_BYTES && bytes < TRANSCRIPT_SLICE_BYTES ? bytes : TRANSCRIPT_SLICE_BYTES;
   }
 
-  /** A send of `bytes` timed out: the next carries a quarter as much. False at the floor, where a smaller one would fare no better. */
+  /** A send of `bytes` timed out: the next carries a quarter as much, and never more than it would have. False where that leaves the limit as it was. */
   shrinkSend(bytes: number): boolean {
-    if (bytes <= SEND_FLOOR_BYTES) return false;
-    writePrivateFileAtomic(path.join(this.dir, SEND_LIMIT_FILE), JSON.stringify({ bytes: Math.max(SEND_FLOOR_BYTES, Math.floor(bytes / 4)) }));
+    const smaller = Math.max(SEND_FLOOR_BYTES, Math.floor(bytes / 4));
+    if (bytes <= SEND_FLOOR_BYTES || smaller >= this.sendLimit()) return false;
+    writePrivateFileAtomic(path.join(this.dir, SEND_LIMIT_FILE), JSON.stringify({ bytes: smaller }));
     return true;
   }
 

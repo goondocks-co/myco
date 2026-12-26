@@ -873,11 +873,17 @@ for (const phase of ['waiting', 'placing', 'adopted', 'probation', 'rollback', '
 
 it('keeps a machine that is also a runner at the release its server runs until the person goes ahead', async () => {
   const url = 'https://server.invalid';
-  const asset = assetName('linux-x64');
+  let built = assetName('linux-arm64');
   deps = { ...deps, resolveRefs: undefined, targetTriple: () => 'linux-x64', fetchReleases: async () => [{ tag_name: `myco/v${to}`, prerelease: true,
-    assets: [asset, 'SHA256SUMS'].map(name => ({ name, browser_download_url: `https://fixture.invalid/${name}` })) }] };
-  withRunnerUpdateState(home, state => { state.servers = { [url]: { release: from, schema: 1 } }; });
-  await withRunnerLock(url, lock => publishRunnerRecord(lock, { version: RUNNER_RECORD_VERSION, serverUrl: url, runnerId: 'one', name: 'mini', token: newRunnerBearer() }), home);
+    assets: [built, 'SHA256SUMS'].map(name => ({ name, browser_download_url: `https://fixture.invalid/${name}` })) }] };
+  // The second server was recorded by a release whose names this one cannot place: it holds nothing back.
+  const unread = 'https://unread.invalid';
+  withRunnerUpdateState(home, state => { state.servers = { [url]: { release: from, schema: 1 }, [unread]: { release: '3.0.0-preview.1', schema: 1, tooNew: '3.0.0-preview.2' } }; });
+  for (const serverUrl of [url, unread]) await withRunnerLock(serverUrl, lock => publishRunnerRecord(lock, { version: RUNNER_RECORD_VERSION, serverUrl, runnerId: 'one', name: 'mini', token: newRunnerBearer() }), home);
+  // Nothing newer is there for this platform, or a person named the version it has: no other release is spoken of.
+  expect(await updateBinary('manual', {}, deps)).toMatchObject({ kind: 'already-current', version: from });
+  built = assetName('linux-x64');
+  expect(await updateBinary('manual', { targetVersion: '2.0.0-alpha.1' }, deps)).toEqual({ kind: 'failed', reason: 'no release found for version 2.0.0-alpha.1' });
   expect(await updateBinary('automatic', {}, deps)).toMatchObject({ kind: 'skipped', reason: expect.stringContaining(`newer than ${url}`) });
   for (const targetVersion of [null, to]) {
     expect(await updateBinary('manual', { targetVersion }, deps)).toMatchObject({ kind: 'failed', reason: expect.stringContaining('would take no work until that server is updated') });

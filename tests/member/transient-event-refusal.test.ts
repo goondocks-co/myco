@@ -286,22 +286,27 @@ describe('an event refused for a passing reason', () => {
     expect(readSessionState(spool.dir, 'sess-archived-after').eventRetry!.unclassified).toBeUndefined();
   });
 
-  it('follows what the server says of a code this build does not know: a final refusal drops the record at once, a temporary one is held past the hold', async () => {
+  it('follows what the server says of a code this build does not know: a final refusal drops the record at once, a temporary one is held past the hold, and an answer that is not the server\'s decides neither', async () => {
     const t0 = Date.now();
     setSystemTime(new Date(t0));
     const rig = await memberRig();
     const spool = new MemberSpool({ projectId: PROJECT, serverUrl: SERVER_URL }, { mycoHome });
-    const said: Record<string, object> = { 'sess-final': { final: true }, 'sess-passing': { final: false }, 'sess-silent': {} };
+    const own = { headers: { 'x-myco-protocol': '1' } };
+    const said: Record<string, [body: object, init?: ResponseInit]> = {
+      'sess-final': [{ final: true }, own], 'sess-passing': [{ final: false }, own], 'sess-silent': [{}, own],
+      'sess-proxy': [{ status: 'blocked', final: true }], 'sess-unshaped': [{ persisted: undefined, stored: undefined, final: true }, own],
+    };
     const drain = (sessionId: string) => spool.drainSession(sessionId, clientFor(rig, async (input, init) => {
       const req = new Request(input, init);
-      const refusal = Response.json({ [new URL(req.url).pathname === '/events' ? 'persisted' : 'stored']: false, code: 'from_a_newer_server', ...said[sessionId], reason: 'new' }, { headers: { 'x-myco-protocol': '1' } });
-      return refusal;
+      const [body, answered] = said[sessionId]!;
+      return Response.json({ [new URL(req.url).pathname === '/events' ? 'persisted' : 'stored']: false, code: 'from_a_newer_server', reason: 'new', ...body }, answered);
     }), unboundedBudget(), { now: () => Date.now() });
     for (const sessionId of Object.keys(said)) for (const text of ['short', 'b'.repeat(300_000)]) spool.append(sessionId, prompt(ctxFor(spool, sessionId), text));
 
     // The record and the bytes of the one after it are both refused for good.
     expect(await drain('sess-final')).toMatchObject({ refused: 2, remaining: 0 });
     expect(spool.readRefused().entries.map((entry) => entry.sessionId)).toEqual(['sess-final', 'sess-final']);
+    for (const sessionId of ['sess-proxy', 'sess-unshaped']) expect(await drain(sessionId)).toMatchObject({ endedBy: 'refused', refused: 0, remaining: 2 });
     for (let at = t0; at <= t0 + UNCLASSIFIED_REFUSAL_HOLD_MS + 6 * HOUR_MS; at += 6 * HOUR_MS) {
       setSystemTime(new Date(at));
       expect(await drain('sess-passing')).toMatchObject({ endedBy: 'refused', refused: 0, remaining: 2 });

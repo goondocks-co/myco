@@ -13,10 +13,10 @@ import { MEMBER_TOKEN_REFRESH_WINDOW_MS } from '../member/constants.js';
 import type { RefreshStatus } from '../member/refresh.js';
 import type { FetchLike, Outcome } from '../member/transport.js';
 import {
-  clearPending, newRunnerBearer, publishRunnerRecord, readRunnerRecord, registrationLapsed, stagePending, withRunnerLock,
+  clearPending, newRunnerBearer, publishRunnerRecord, readRunnerRecord, stagePending, withRunnerLock,
   type RunnerLock, type RunnerRecord,
 } from './runner-registry.js';
-import { committedWith, postRunnerRoute, RUNNER_ROTATE_PATH } from './runner-routes.js';
+import { committedWith, postRunnerRoute, registrationGrant, RUNNER_ROTATE_PATH } from './runner-routes.js';
 
 /** How long a non-forced renewal stays quiet after the Deployment could not be reached. */
 export const RETRY_BACKOFF_MS = 30_000;
@@ -119,7 +119,12 @@ export async function rotateRunnerCredential(serverUrl: string, options: Rotatio
     if (held.token !== before.token || (options.force !== true && !rotationDue(held, now()))) return { status: 'not-due', record: held };
     // A replacement that can still be approved holds the record's pending slot; the acknowledged credential rotates once it settles.
     if (held.pending?.kind === 'register') {
-      if (!registrationLapsed(held.pending, now())) return { status: 'not-due', record: held, detail: 'a replacement registration is pending' };
+      // The Deployment's clock decides whether it still can. A code that was never recorded was never shown, so nobody can approve it.
+      if (held.pending.deviceCode !== undefined) {
+        const grant = await registrationGrant(serverUrl, held.pending.deviceCode, options.fetch, options.signal);
+        if (grant.kind === 'open') return { status: 'not-due', record: held, detail: 'a replacement registration is pending' };
+        if (grant.kind === 'unknown') return { status: 'retry', record: held, detail: `could not tell whether the replacement registration is still open (${grant.detail})` };
+      }
       // It may have been approved with nobody left to hear it, which ended the acknowledged credential and made the candidate the runner's.
       const settled = await committedWith(serverUrl, held.pending.candidate, {}, options.fetch, lock.mycoHome);
       if (settled.kind === 'unknown') return { status: 'retry', record: held, detail: `could not tell whether the replacement registration completed (${settled.detail})` };
@@ -146,7 +151,8 @@ export async function rotateRunnerCredential(serverUrl: string, options: Rotatio
 /**
  * The renewal a claim loop calls before each request (`force` false) and after a
  * refusal (`force` true). A non-forced renewal that could not reach the
- * Deployment stays quiet for `RETRY_BACKOFF_MS`. `notify` is told of every
+ * Deployment, or that a replacement registration still holds back, stays quiet for `RETRY_BACKOFF_MS`: asking after
+ * a registration more often than its poll interval would slow the approval down for whoever waits on it. `notify` is told of every
  * outcome that needs words.
  */
 export function runnerRenewer(serverUrl: string, options: RotationOptions & { notify?: (line: string) => void } = {}): (force: boolean, signal?: AbortSignal) => Promise<RunnerRefreshStatus> {
@@ -155,7 +161,7 @@ export function runnerRenewer(serverUrl: string, options: RotationOptions & { no
   return async (force, signal) => {
     if (!force && now() < quietUntil) return 'not-due';
     const report = await rotateRunnerCredential(serverUrl, { ...options, force, signal });
-    if (report.status === 'retry') quietUntil = now() + RETRY_BACKOFF_MS;
+    if (report.status === 'retry' || report.record?.pending?.kind === 'register') quietUntil = now() + RETRY_BACKOFF_MS;
     if (report.detail !== undefined && report.status !== 'too-early') options.notify?.(`credential rotation ${report.status}: ${report.detail}`);
     return report.status;
   };

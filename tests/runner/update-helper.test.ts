@@ -261,17 +261,26 @@ describe('runner update helper', () => {
     expect(readRunnerUpdateState(f.home).blockedVersions?.[to]).toBeDefined();
   });
 
-  for (const damagedAt of ['stop', 'start'] as const) it(`keeps its update when the record is damaged at the service ${damagedAt}`, async () => {
+  for (const damagedAt of ['stop', 'start', 'placing', 'rollback'] as const) it(`keeps its update when the record is damaged at the ${damagedAt}`, async () => {
     const f = fixture(`damaged-at-${damagedAt}`);
-    const step = f.deps[damagedAt]!;
     let damaged = false;
-    f.deps[damagedAt] = ((...args: Parameters<typeof step>) => {
-      const outcome = (step as (...args: unknown[]) => unknown)(...args);
-      if (!damaged) { damaged = true; fs.writeFileSync(runnerUpdateStatePath(f.home), '{'); }
-      return outcome;
-    }) as never;
+    const damage = () => { if (!damaged) { damaged = true; fs.writeFileSync(runnerUpdateStatePath(f.home), '{'); } };
+    if (damagedAt === 'placing' || damagedAt === 'rollback') {
+      f.deps.place = (source, dest, options) => placeExecutable(source, dest, { ...options, ready: file => {
+        if (readRunnerUpdateState(f.home).transaction?.phase === damagedAt) damage();
+        return options!.ready!(file);
+      } });
+    } else {
+      const step = f.deps[damagedAt]!;
+      f.deps[damagedAt] = ((...args: Parameters<typeof step>) => {
+        const outcome = (step as (...args: unknown[]) => unknown)(...args);
+        damage();
+        return outcome;
+      }) as never;
+    }
     await runRunnerUpdateHelper(runnerUpdateStatePath(f.home), f.deps);
     // Nothing reports this fixture healthy, so an update still followed to its end is rolled back, with the service running again.
+    expect([damaged, f.deps.stopped!(f.tx.serviceSpec, 'linux')]).toEqual([true, false]);
     expect([f.stops, f.starts]).toEqual([2, 2]);
     expect(fs.readFileSync(f.binaryPath, 'utf8')).toContain(from);
     expect(readRunnerUpdateState(f.home).lastResults?.[serverUrl]).toMatchObject({ result: 'failed', toVersion: to });

@@ -31,8 +31,9 @@ import { refreshDue, refreshMembership } from '@myco/member/refresh.js';
 import { readRegistryEntry, writeDeploymentMembership } from '@myco/member/registry.js';
 import { emptySessionState, readSessionState, updateSessionState } from '@myco/member/session-state.js';
 import { MemberSpool } from '@myco/member/capture-observations.js';
-import { transcriptPointerFor } from '@myco/member/transcript.js';
+import { shipTranscriptSegments, transcriptPointerFor } from '@myco/member/transcript.js';
 import { ServerClient } from './helpers/env-client.js';
+import { SEND_FLOOR_BYTES } from '@myco/member/constants.js';
 import { mintId, promptEvent } from '@myco/member/envelope.js';
 import { memberRig, tempMycoHome, type MemberRig } from './helpers/server.js';
 import { recordingFetch, registerTestMember, runHook } from './helpers/hooks.js';
@@ -473,6 +474,22 @@ describe('the backlog walk', () => {
     expect(spool.readRefused().entries.map((e) => e.code)).toEqual(['media_type']);
   });
 
+  it('gives up on a transcript over a code it does not know only where the Deployment itself calls the refusal final', async () => {
+    const rig = await memberRig();
+    const spool = new MemberSpool({ projectId: PROJECT, serverUrl: SERVER_URL }, { mycoHome });
+    const own = { headers: { 'x-myco-protocol': '1' } }, unknown = { stored: false, code: 'from_a_newer_server', reason: 'new' };
+    const givenUp = async (sessionId: string, body: object, init?: ResponseInit) => {
+      stranded(spool, sessionId);
+      const client = new ServerClient({ serverUrl: SERVER_URL, token: rig.token, projectId: PROJECT }, async () => Response.json(body, init));
+      await drainBacklog(spool, client, unboundedBudget(), { force: true, machineId: 'machine_1', rescan: true });
+      return readSessionState(spool.dir, sessionId).transcript?.refused !== undefined;
+    };
+    expect(await givenUp('sess-passing', { ...unknown, final: false }, own)).toBe(false);
+    expect(await givenUp('sess-silent', unknown, own)).toBe(false);
+    expect(await givenUp('sess-proxy', { status: 'blocked', final: true })).toBe(false);
+    expect(await givenUp('sess-final', { ...unknown, final: true }, own)).toBe(true);
+  });
+
   it('keeps and reports a session no single symbiont can be named for, and does not search for one again on every turn end', async () => {
     const rig = await memberRig();
     const spool = new MemberSpool({ projectId: PROJECT, serverUrl: SERVER_URL }, { mycoHome });
@@ -616,11 +633,25 @@ describe('the backlog walk', () => {
     const [prompt, first, second, ...rest] = sent;
     expect([prompt, first! > 5_000_000, second! < first! / 2, Math.max(...rest) > second!]).toEqual([2_000_000, true, true, true]);
 
-    // Nothing small arrives either: that is the Deployment out of reach.
+    // Nothing small arrives either: each send is smaller down to the floor, and that is the Deployment out of reach.
     carries = 0;
-    fs.appendFileSync(file, line);
+    sent.length = 0;
+    fs.appendFileSync(file, line.repeat(10));
     await walk();
     expect(spool.readLatch()).not.toBeNull();
+    const steps = sent.filter((size) => size !== 2_000_000);
+    expect(steps.length).toBeGreaterThan(2);
+    expect(steps.every((size, i) => i === 0 || size < steps[i - 1]!)).toBe(true);
+    expect(spool.sendLimit()).toBe(SEND_FLOOR_BYTES);
+
+    // One record cannot be cut: it waits by itself, and says nothing of what else the connection carries.
+    fs.writeFileSync(file, `${JSON.stringify({ type: 'user', message: { role: 'user', content: 'w'.repeat(3_000_000) } })}\n`);
+    updateSessionState(spool.dir, 'sess-b', (s) => { s.transcript = { path: file, transcriptId: `tx_${'b'.repeat(32)}`, inode: 1, nextOffset: 0, parsedSize: 0 }; });
+    const ctx = { agent: 'claude-code', sessionId: 'sess-b', stage: spool.stagerFor('sess-b'), version: 't' };
+    spool.clearLatch();
+    expect(await shipTranscriptSegments(ctx, spool, client, budget)).toEqual({ shipped: 0, endedBy: 'oversize' });
+    expect(spool.readLatch()).toBeNull();
+    expect(spool.sendLimit()).toBe(SEND_FLOOR_BYTES);
   });
 
   it('never uploads a transcript refused for good again, not even from its own session\'s turn end', async () => {

@@ -333,7 +333,7 @@ function validState(value: unknown, home: string): value is RunnerUpdateState {
     && optional(state.reportFloors, floors => record(floors) && Object.values(floors).every(isReportOrder))
     && optional(state.releaseBounds, text)
     && optional(state.servers, servers => entriesMatch(servers, entry => (entry.release === null || text(entry.release)) && (entry.schema === null || finite(entry.schema))
-      && optional(entry.target, text) && optional(entry.tooNew, version => text(version) && releaseKey(version) !== null)))
+      && optional(entry.target, text) && optional(entry.tooNew, text)))
     && optional(state.etag, text) && optional(state.releaseChannel, text)
     && optional(state.retiredCandidates, retired => Array.isArray(retired) && retired.every(candidate => validLocalCandidate(candidate, home, candidate?.platform)))
     && optional(state.taskRefresh, urls => Array.isArray(urls) && urls.every(text))
@@ -820,7 +820,11 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
       // A server past this release's protocol names no release to it, so the last one it named no longer bounds the update that catches up.
       if (serverBehind) (state.servers ??= {})[serverUrl] = { ...(state.servers[serverUrl] ?? { release: null, schema: null }), ...tooNewFor(state.servers[serverUrl]?.tooNew, currentVersion, false) };
       else if (reason === 'protocol_version_unsupported') delete state.servers?.[serverUrl];
-      if (ownsTransaction(tx)) tx.healthRefusal = sanitizeRunnerUpdateReason(reason);
+      if (ownsTransaction(tx)) {
+        tx.healthRefusal = sanitizeRunnerUpdateReason(reason);
+        // It is the server that is behind: the release is not at fault, and is taken again once that server has moved.
+        if (serverBehind) tx.withoutWork ??= { since: now(), reason: runnerAheadWords(state.servers?.[serverUrl]?.target ?? null) };
+      }
       if (reason === 'protocol_version_unsupported' && !tx) {
         const at = now();
         if (state.lastProtocolAttemptAt === undefined || at < state.lastProtocolAttemptAt || at - state.lastProtocolAttemptAt >= FAILURE_BACKOFF_MS) {

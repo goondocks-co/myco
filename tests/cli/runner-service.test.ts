@@ -266,6 +266,15 @@ describe('explicit runner service opt-in', () => {
     })).toBe(false);
     expect(fs.readFileSync(scoped.binaryPath, 'utf8')).toBe(candidate);
     expect(platform.running.size).toBe(1);
+
+    // Newer than its server: refused with the service left running.
+    withRunnerUpdateState(mycoHome, state => { state.servers = { [SERVER]: { release: '2.0.0-alpha.2', schema: 1, target: 'local' } }; });
+    output.length = 0;
+    expect(await run(['update', '--now', '--server', SERVER], { ...scoped, version: '2.0.0-alpha.2', update: { ...update, fetch: newer },
+      runner: (command, args) => { expect(args.some(arg => ['stop', 'disable', 'restart'].includes(arg))).toBe(false); return runner(command, args); } })).toBe(false);
+    expect(output.join('\n')).toContain('--ahead-of-server');
+    expect(output.join('\n')).not.toContain('Stopping runner service');
+    expect(platform.running.size).toBe(1);
   });
 
   it('says in its status that it is newer than its server', async () => {
