@@ -6,7 +6,7 @@ import { acquireInstallationLease, recoverInterruptedBinaryPublication, assertSo
 import { versionBinaryPath } from '../install/managed-binary.js';
 import { pruneVersions } from '../upgrade/apply-binary.js';
 import { ServiceUnread, startService, serviceReportedStopped, statusOfService, stopService, type ServiceOutcome, type ServiceSpec, type WindowsTaskBackup, type WindowsTaskRestart, type ServiceRunner } from '../server/service.js';
-import { probeRunnerLocalCandidate, assertRunnerLocalCandidate, finishRunnerUpdate, runnerUpdateHealthReady, cleanupRunnerUpdateGuardian, readRunnerUpdateStateStrict as readRunnerUpdateState, runnerCurrentReleaseProbe, runnerUpdateStatePath, strictRunnerReleaseProbe, withRunnerUpdateState, type RunnerUpdateTransaction } from './update.js';
+import { probeRunnerLocalCandidate, assertRunnerLocalCandidate, finishRunnerUpdate, runnerUpdateHealthReady, cleanupRunnerUpdateGuardian, readRunnerUpdateState, runnerCurrentReleaseProbe, runnerUpdateStatePath, strictRunnerReleaseProbe, withRunnerUpdateState, UPDATE_HELPER_LOCK, type RunnerUpdateState, type RunnerUpdateTransaction } from './update.js';
 import { LifecycleLock } from '../utils/lifecycle-lock.js';
 import { presenceOf } from '../utils/process-presence.js';
 import type { ProcessPresence } from '@goondocks/myco-shared/vocabulary';
@@ -69,9 +69,28 @@ export async function runRunnerUpdateHelper(file: string, deps: RunnerUpdateHelp
   if (path.resolve(file) !== path.resolve(runnerUpdateStatePath(home))) throw new Error('Invalid runner update handoff path');
   const state = readRunnerUpdateState(home);
   const tx = state.transaction;
+  /** This helper's update as the record last held it. A record damaged since names no update, and gets this one back. */
+  let known = structuredClone(tx);
+  const change = <T>(step: (next: RunnerUpdateState) => T): T => withRunnerUpdateState(home, next => {
+    if (known !== undefined && next.transaction === undefined && next.metadataFailure?.lost) {
+      next.transaction = structuredClone(known);
+      next.guardian ??= state.guardian;
+      delete next.metadataFailure.lost;
+    }
+    const result = step(next);
+    if (known !== undefined && next.transaction?.id === known.id) known = structuredClone(next.transaction);
+    return result;
+  });
+  const observe = (): RunnerUpdateTransaction | undefined => {
+    const seen = readRunnerUpdateState(home);
+    if (seen.transaction === undefined && seen.metadataFailure?.lost && known !== undefined) return change(next => next.transaction);
+    if (known !== undefined && seen.transaction?.id === known.id) known = structuredClone(seen.transaction);
+    return seen.transaction;
+  };
+  const finish: typeof finishRunnerUpdate = (...result) => { observe(); return finishRunnerUpdate(...result); };
   if (tx !== undefined && (tx.home !== home || !path.isAbsolute(tx.binaryPath)
     || tx.serviceSpec.binaryPath !== tx.binaryPath || (deps.presence === undefined && tx.ownerPid === process.pid))) throw new Error('Invalid runner update handoff');
-  const held = LifecycleLock.acquire(path.join(home, 'runner', '.update-helper.lock'), { command: 'myco runner update helper' });
+  const held = LifecycleLock.acquire(path.join(home, 'runner', UPDATE_HELPER_LOCK), { command: 'myco runner update helper' });
   if (!held.acquired) return;
   try {
   let installation: { release(): void } | undefined;
@@ -83,19 +102,19 @@ export async function runRunnerUpdateHelper(file: string, deps: RunnerUpdateHelp
       const heldInstallation = acquireInstallationLease(home, { command: 'myco runner update helper installation' });
       if (heldInstallation.acquired) { installation = heldInstallation; return true; }
       if (elapsed >= HELPER_INSTALLATION_WAIT_MS && !warned) {
-        const phase = readRunnerUpdateState(home).transaction?.phase;
+        const phase = observe()?.phase;
         (deps.log ?? console.warn)(keepRetrying
           ? `Runner ${phase === 'rollback' || phase === 'placing' ? 'rollback' : 'recovery'} is waiting for another Myco setup or update to finish. This helper will keep retrying until installation access is available.`
           : 'Runner replacement has not started because another Myco setup or update is busy. The installed binary is unchanged; retry the update after it finishes.');
         if (!keepRetrying) return false;
         warned = true;
       }
-      if (readRunnerUpdateState(home).transaction?.id !== tx?.id) throw new HandoffCanceled('runner update handoff was canceled');
+      if (observe()?.id !== tx?.id) throw new HandoffCanceled('runner update handoff was canceled');
       await wait(POLL_MS);
     }
   };
   try {
-  const current = readRunnerUpdateState(home).transaction;
+  const current = observe();
   if (current?.id !== tx?.id) throw new Error('Runner update handoff changed');
   const cleanup = (): void => {
     if ((tx?.platform ?? process.platform) === 'win32') return;
@@ -116,7 +135,7 @@ export async function runRunnerUpdateHelper(file: string, deps: RunnerUpdateHelp
         const resumed = await restart('restore');
         if (!resumed.running) throw new Error(resumed.detail ?? 'original runner service did not restart');
       }
-      finishRunnerUpdate(tx, 'refused', 'Another Myco setup or update is busy; the installed binary was kept. Retry this update after it finishes.', now());
+      finish(tx, 'refused', 'Another Myco setup or update is busy; the installed binary was kept. Retry this update after it finishes.', now());
       cleanup();
       return;
     }
@@ -141,7 +160,7 @@ export async function runRunnerUpdateHelper(file: string, deps: RunnerUpdateHelp
       throw new AdoptionRefusal('runner update handoff deadline elapsed');
     }
   };
-  const active = (phase: RunnerUpdateTransaction['phase']): void => assertPhase(readRunnerUpdateState(tx.home).transaction, phase);
+  const active = (phase: RunnerUpdateTransaction['phase']): void => assertPhase(observe(), phase);
   const rollbackActive = (): void => active('rollback');
   const restore = async (reason: string, result: 'rolled_back' | 'failed'): Promise<void> => {
     if (!await holdInstallation(true)) return;
@@ -150,19 +169,19 @@ export async function runRunnerUpdateHelper(file: string, deps: RunnerUpdateHelp
     if (!await stopped(tx.serviceSpec, tx.platform)) throw new Error('runner service did not stop for rollback');
     const ready = currentProbe(previous, tx.fromVersion, tx.platform);
     if (!ready.runs) throw new Error(`previous binary cannot run: ${ready.detail}`);
-    withRunnerUpdateState(tx.home, next => {
+    change(next => {
       assertPhase(next.transaction, 'rollback');
       placeRelease(previous, tx.fromVersion, currentProbe, rollbackActive);
     });
     restoreInstallMarker(tx.home, tx.installMarker);
     const restored = await restart('restore');
     if (!restored.running) throw new Error(restored.detail ?? 'restored runner service did not start');
-    finishRunnerUpdate(tx, result, reason, now());
+    finish(tx, result, reason, now());
     releaseInstallation();
     cleanup();
   };
   if (current.phase === 'placing') {
-    withRunnerUpdateState(tx.home, next => {
+    change(next => {
       if (next.transaction?.id !== tx.id) throw new Error('Runner update handoff changed');
       next.transaction.phase = 'rollback';
       next.transaction.failureReason = 'runner binary publication was interrupted';
@@ -201,7 +220,7 @@ export async function runRunnerUpdateHelper(file: string, deps: RunnerUpdateHelp
       if (!ready.runs) throw new AdoptionRefusal(ready.detail);
       active('waiting');
       await stop(tx.serviceSpec, tx.platform, backup => {
-        withRunnerUpdateState(tx.home, next => {
+        change(next => {
           assertPhase(next.transaction, 'waiting');
           next.transaction!.previousTask ??= backup;
           tx.previousTask = next.transaction!.previousTask;
@@ -212,15 +231,15 @@ export async function runRunnerUpdateHelper(file: string, deps: RunnerUpdateHelp
       if (tx.taskOnly) {
         const outcome = await restart('upgrade');
         if (!outcome.running && (!outcome.unread || await stopped(tx.serviceSpec, tx.platform))) throw new Error(outcome.detail ?? 'runner task did not restart');
-        finishRunnerUpdate(tx, 'updated', undefined, now());
+        finish(tx, 'updated', undefined, now());
         return;
       }
-      withRunnerUpdateState(tx.home, next => {
+      change(next => {
         assertPhase(next.transaction, 'waiting');
         next.transaction!.phase = 'placing';
       });
       try {
-        withRunnerUpdateState(tx.home, next => {
+        change(next => {
           assertPhase(next.transaction, 'placing');
           placeRelease(target, tx.toVersion, probe, () => active('placing'));
           next.transaction!.phase = 'adopted';
@@ -237,19 +256,19 @@ export async function runRunnerUpdateHelper(file: string, deps: RunnerUpdateHelp
       releaseInstallation();
       if (tx.installMarker.source === 'checkout' && !tx.localCandidate) console.log('Replacing this source build with the selected channel release.');
       active('adopted');
-      withRunnerUpdateState(tx.home, (next) => { if (next.transaction?.id === tx.id) next.transaction.startAttempts = (next.transaction.startAttempts ?? 0) + 1; });
+      change((next) => { if (next.transaction?.id === tx.id) next.transaction.startAttempts = (next.transaction.startAttempts ?? 0) + 1; });
       const startedService = await restart('upgrade');
       if (!startedService.running && !startedService.unread) throw new HealthRollback(startedService.detail ?? 'runner service did not start');
     } else if (current.phase === 'adopted' && await ((current.startAttempts ?? 0) > 0 ? ended : stopped)(tx.serviceSpec, tx.platform)) {
       if ((current.startAttempts ?? 0) > 0) throw new HealthRollback('updated runner stopped before authenticated contact');
       active('adopted');
-      withRunnerUpdateState(tx.home, (next) => { if (next.transaction?.id === tx.id) next.transaction.startAttempts = 1; });
+      change((next) => { if (next.transaction?.id === tx.id) next.transaction.startAttempts = 1; });
       const restarted = await restart('upgrade');
       if (!restarted.running && !restarted.unread) throw new HealthRollback(restarted.detail ?? 'updated runner service did not restart');
     }
     const healthStart = now();
     for (;;) {
-      const observed = readRunnerUpdateState(tx.home).transaction;
+      const observed = observe();
       if (observed?.id !== tx.id) throw new Error('runner update handoff changed during health watch');
       if (observed.healthRefusal) throw new HealthRollback(`updated runner contact was refused: ${observed.healthRefusal}`);
       if (observed.startedPid !== undefined && presence(observed.startedPid) === 'absent') throw new HealthRollback('updated runner exited during health probation');
@@ -259,7 +278,7 @@ export async function runRunnerUpdateHelper(file: string, deps: RunnerUpdateHelp
         console.log(isMemberHome(tx.home)
           ? 'Agents refreshed: not yet. Agents this home set up refresh by themselves the next time one runs this version.'
           : 'Agents refreshed: no (this home is not a member machine).');
-        finishRunnerUpdate(tx, 'updated', undefined, now());
+        finish(tx, 'updated', undefined, now());
         finished = true;
         cleanup();
         return;
@@ -270,7 +289,7 @@ export async function runRunnerUpdateHelper(file: string, deps: RunnerUpdateHelp
     }
   } catch (error) {
     if (finished) throw error;
-    if (error instanceof HandoffCanceled || readRunnerUpdateState(tx.home).transaction?.id !== tx.id) {
+    if (error instanceof HandoffCanceled || observe()?.id !== tx.id) {
       if (!adopted && await stopped(tx.serviceSpec, tx.platform)) await restart('restore');
       return;
     }
@@ -280,14 +299,14 @@ export async function runRunnerUpdateHelper(file: string, deps: RunnerUpdateHelp
         const resumed = await restart('restore');
         if (!resumed.running) throw new Error(resumed.detail ?? 'original runner service did not restart');
       }
-      finishRunnerUpdate(tx, error instanceof AdoptionRefusal ? 'refused' : 'failed', reason, now());
+      finish(tx, error instanceof AdoptionRefusal ? 'refused' : 'failed', reason, now());
       finished = true;
       releaseInstallation();
       cleanup();
       return;
     }
     const result = error instanceof HealthRollback ? 'rolled_back' : 'failed';
-    withRunnerUpdateState(tx.home, (next) => {
+    change((next) => {
       if (next.transaction?.id !== tx.id) throw new Error('runner update handoff changed before rollback');
       next.transaction.phase = 'rollback';
       next.transaction.failureReason = reason;

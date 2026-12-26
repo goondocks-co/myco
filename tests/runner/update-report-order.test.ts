@@ -90,22 +90,21 @@ it('refuses a corrupt counter visibly without delaying updates and resyncs a fre
 });
 
 
-it('leaves corrupt journals untouched on status reads and publishes a complete recovery record on the recovery path', async () => {
+it('says why a damaged record will be replaced without touching it on a status read', async () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-update-readonly-'));
   try {
     const file = path.join(home, 'runner', 'update.json');
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, '{unreadable pending handoff');
     const controller = createRunnerUpdateController(optionsFor(home));
-    expect(() => controller.statusPayload()).toThrow();
-    await expect(controller.check()).rejects.toThrow();
+    expect(controller.statusPayload().lastResult?.reason).toContain('record was damaged');
     expect(fs.readdirSync(path.dirname(file))).toEqual(['update.json']);
     expect(fs.readFileSync(file, 'utf8')).toBe('{unreadable pending handoff');
     const recovered = readRunnerUpdateState(home);
-    expect(recovered.metadataFailure?.reason).toContain('metadata is unreadable');
+    expect(recovered.metadataFailure?.reason).toContain('record was damaged');
     expect(fs.existsSync(file)).toBe(true);
     expect(readRunnerUpdateState(home)).toEqual(recovered);
-    expect(controller.statusPayload().lastResult?.reason).toContain('metadata is unreadable');
+    expect(controller.statusPayload().lastResult?.reason).toContain('record was damaged');
     expect(fs.readdirSync(path.dirname(file)).filter(name => name.startsWith('update.json.quarantine-'))).toHaveLength(1);
   } finally { fs.rmSync(home, { recursive: true, force: true }); }
 });

@@ -13,7 +13,7 @@ import { placeExecutable, readyExecutable, ExecutableVerificationError } from '@
 import { assertSourceAdoptionAllowed, validateSourceIntent, publishAdoptedMarker, restoreInstallMarker, beginBinaryPublication, finishBinaryPublication, acquireInstallationLease, recoverInterruptedBinaryPublication, RETIRED_BINARY_PREFIX } from '@myco/install/adoption.js';
 import { syncDirectoryForDurability } from '@myco/utils/sync-directory.js';
 import type { atomicWriteFileSync } from '@myco/utils/atomic-write.js';
-import { readRunnerUpdateStateStrict } from '@myco/runner/update.js';
+import { readRunnerUpdateState, runnerHandoffUnread, takeRunnerRecordDamage } from '@myco/runner/update.js';
 import { getPluginVersion } from '@myco/version.js';
 import { pruneVersions, stageBinary, createBinaryUpdateDeps, type StageBinaryDeps } from './apply-binary.js';
 import { resolveMycoBinaryUpdateRefs, fetchMycoReleases } from './release-resolver.js';
@@ -177,13 +177,12 @@ async function performBinaryUpdate(
     lease = acquireInstallationLease(home, { wait: true,
       timeoutMs: () => Math.min(BINARY_UPDATE_WAIT_MS, budget.remaining()), command: 'myco update binary' });
     if (!lease.acquired) return { kind: caller === 'manual' ? 'failed' : 'skipped', reason: 'an update is running' };
-    const runnerState = readRunnerUpdateStateStrict(home);
-    if (runnerState.metadataFailure !== undefined) return {
-      kind: caller === 'manual' ? 'failed' : 'skipped', reason: runnerState.metadataFailure.reason,
-    };
-    if (runnerState.transaction !== undefined) return {
+    const runnerState = readRunnerUpdateState(home);
+    if (runnerState.transaction !== undefined || runnerHandoffUnread(home, runnerState)) return {
       kind: caller === 'manual' ? 'failed' : 'skipped', reason: 'a runner binary handoff is pending',
     };
+    const damage = caller === 'manual' ? takeRunnerRecordDamage(home) : undefined;
+    if (damage !== undefined) report.warnings.push(damage);
     const binary = binaryUpdatePath(home, deps);
     const fileOps = deps.fs ?? fs;
     const previous = path.join(path.dirname(binary), platform === 'win32' ? 'myco.prev.exe' : 'myco.prev');

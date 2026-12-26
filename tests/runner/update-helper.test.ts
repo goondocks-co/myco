@@ -261,6 +261,22 @@ describe('runner update helper', () => {
     expect(readRunnerUpdateState(f.home).blockedVersions?.[to]).toBeDefined();
   });
 
+  for (const damagedAt of ['stop', 'start'] as const) it(`keeps its update when the record is damaged at the service ${damagedAt}`, async () => {
+    const f = fixture(`damaged-at-${damagedAt}`);
+    const step = f.deps[damagedAt]!;
+    let damaged = false;
+    f.deps[damagedAt] = ((...args: Parameters<typeof step>) => {
+      const outcome = (step as (...args: unknown[]) => unknown)(...args);
+      if (!damaged) { damaged = true; fs.writeFileSync(runnerUpdateStatePath(f.home), '{'); }
+      return outcome;
+    }) as never;
+    await runRunnerUpdateHelper(runnerUpdateStatePath(f.home), f.deps);
+    // Nothing reports this fixture healthy, so an update still followed to its end is rolled back, with the service running again.
+    expect([f.stops, f.starts]).toEqual([2, 2]);
+    expect(fs.readFileSync(f.binaryPath, 'utf8')).toContain(from);
+    expect(readRunnerUpdateState(f.home).lastResults?.[serverUrl]).toMatchObject({ result: 'failed', toVersion: to });
+  });
+
   it('commits after authenticated contact and a completed claim', async () => {
     const f = fixture('claim-complete');
     f.deps.start = () => {

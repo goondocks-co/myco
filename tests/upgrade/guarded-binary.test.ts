@@ -868,14 +868,18 @@ for (const phase of ['waiting', 'placing', 'adopted', 'probation', 'rollback', '
   expect(fs.readFileSync(journal, 'utf8')).toBe(original);
 });
 
-it('refuses a quarantined runner journal while its publication ownership is unknown', async () => {
+it('waits for a guardian whose damaged record names no update, then says so once and updates', async () => {
   const journal = path.join(home, 'runner', 'update.json');
   fs.mkdirSync(path.dirname(journal), { recursive: true });
-  fs.writeFileSync(journal, JSON.stringify({ version: 1, nextCheckAt: 0, lastCheckAt: null, latestVersion: null, failures: 0,
-    metadataFailure: { at: 1, reason: 'runner update metadata is unreadable' } }));
-  expect(await updateBinary('manual', {}, deps)).toMatchObject({ kind: 'failed', reason: 'runner update metadata is unreadable' });
-  expect(stages).toBe(0);
+  fs.writeFileSync(journal, '{damaged');
+  const guardian = LifecycleLock.acquire(path.join(home, 'runner', '.update-helper.lock'), { command: 'guardian' });
+  if (!guardian.acquired) throw new Error('fixture guardian lock');
+  try { expect(await updateBinary('manual', {}, deps)).toMatchObject({ kind: 'failed', reason: 'a runner binary handoff is pending' }); }
+  finally { guardian.lock.release(); }
   expect(fs.readFileSync(live, 'utf8')).toBe(from);
+  expect(await updateBinary('manual', {}, deps)).toMatchObject({ kind: 'adopted', warnings: [expect.stringContaining('record was damaged')] });
+  expect(fs.readFileSync(live, 'utf8')).toBe(to);
+  expect((await updateBinary('manual', {}, deps)).warnings).toBeUndefined();
 });
 
 it('repairs a checkout installation whose live binary is missing', async () => {

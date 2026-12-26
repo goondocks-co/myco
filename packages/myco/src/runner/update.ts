@@ -22,12 +22,13 @@ import { atomicWriteFileSync } from '../utils/atomic-write.js';
 import { presenceOf } from '../utils/process-presence.js';
 import type { ProcessPresence } from '@goondocks/myco-shared/vocabulary';
 import { recordUpdateCheck } from '../upgrade/check-cache.js';
-import { sanitizeRunnerUpdateReason, type RunnerUpdateResult as UpdateReceipt, type RunnerUpdateReport } from '@goondocks/myco-shared/runner-update';
+import { RUNNER_UPDATE_RESULTS, sanitizeRunnerUpdateReason, type RunnerUpdateResult as UpdateReceipt, type RunnerUpdateReport } from '@goondocks/myco-shared/runner-update';
 
-import { UPDATE_FILE, updateJournal as statePath, guardianId, guardianLog } from '../runtime/service-arguments.js';
+import { updateJournal as statePath, guardianId, guardianLog } from '../runtime/service-arguments.js';
 const UPDATE_LOCK = '.update.lock';
 const UPDATE_OPERATION_LOCK = '.update-operation.lock';
 const UPDATE_CLEANUP_LOCK = '.update-cleanup.lock';
+export const UPDATE_HELPER_LOCK = '.update-helper.lock';
 const CHECK_MIN_MS = 6 * 60 * 60 * 1000;
 const CHECK_JITTER_MS = 4 * 60 * 60 * 1000;
 const FAILURE_BACKOFF_MS = 60 * 60 * 1000;
@@ -85,7 +86,8 @@ interface RunnerUpdateState {
   download?: { id: string; pid: number; since: number };
   reports?: Record<string, RunnerUpdateContact>;
   reportFloors?: Record<string, number>;
-  version: 1;
+  /** A newer release may write a higher one: a record is judged by what it holds. */
+  version: number;
   nextCheckAt: number;
   lastProtocolAttemptAt?: number;
   lastCheckAt: number | null;
@@ -99,7 +101,8 @@ interface RunnerUpdateState {
   blockedVersions?: Record<string, { until: number; reason: string }>;
   attempts?: Record<string, { id: string; failures: number; nextRetryAt: number }>;
   candidate?: { channel: ReleaseChannel; refs: AssetRefs };
-  metadataFailure?: { at: number; reason: string };
+  /** Why the record before this one was set aside, until it has been said. `lost` when that record named no update under way that could still be read. */
+  metadataFailure?: { at: number; reason: string; lost?: true };
   cleanupFailures?: number;
   nextCleanupAt?: number;
   cleanupReason?: string;
@@ -224,8 +227,7 @@ function sweepLocalCandidates(home: string): void {
   const held = LifecycleLock.acquire(path.join(home, 'runner', UPDATE_OPERATION_LOCK), { command: 'myco runner candidate cleanup' });
   if (!held.acquired) return;
   try {
-    const state = decodeState(home);
-    if (state.metadataFailure) throw new Error('runner update metadata requires recovery before candidate cleanup');
+    const state = readState(home);
     const referenced = new Set([
       ...Object.values(state.requests ?? {}).flatMap(request => request.localCandidate ? [request.localCandidate.slot] : []),
       ...(state.transaction?.localCandidate ? [state.transaction.localCandidate.slot] : []),
@@ -252,110 +254,143 @@ export function assertRunnerLocalCandidate(candidate: RunnerLocalCandidate, file
   }
 }
 /** The operation lock excludes binary recovery and handoff until the server finishes.
- * A runner transaction extends that exclusion through the detached helper. A record that was damaged and set aside
- * leaves no runner update to wait for, so it does not hold the server. */
+ * A runner transaction extends that exclusion through the detached helper. A damaged record is set aside here as
+ * anywhere, and holds the server only for an update under way that it still names. */
 export async function outsideRunnerUpdate<T>(home: string, operation: () => Promise<T>): Promise<T> {
   const directory = path.join(home, 'runner');
   fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
   const held = LifecycleLock.acquire(path.join(directory, UPDATE_OPERATION_LOCK), { command: 'myco server update' });
   if (!held.acquired) throw new Error('A runner update is in progress. Wait for its health check.');
   try {
-    const state = decodeState(home);
-    if (state.transaction) throw new Error('Wait for the runner update to settle before updating the server.');
+    const state = readState(home);
+    if (state.transaction || runnerHandoffUnread(home, state)) throw new Error('Wait for the runner update to settle before updating the server.');
     return await operation();
   } finally { held.lock.release(); }
 }
 
-function decodeState(home: string): RunnerUpdateState {
+const text = (value: unknown): value is string => typeof value === 'string';
+/**
+ * The parts of a record that name an update under way, each judged by itself so that damage elsewhere loses none of
+ * them. A phase, channel or result this build does not know is a newer release's word and stands.
+ */
+function validTransaction(value: unknown, home: string): value is RunnerUpdateTransaction {
+  if (!record(value)) return false;
+  const tx = value as unknown as RunnerUpdateTransaction;
+  return text(tx.id) && text(tx.serverUrl) && text(tx.fromVersion) && text(tx.toVersion)
+    && text(tx.binaryPath) && path.isAbsolute(tx.binaryPath) && text(tx.home) && path.resolve(tx.home) === path.resolve(home)
+    && text(tx.phase) && Number.isSafeInteger(tx.ownerPid) && tx.ownerPid > 0 && finite(tx.startedAt) && tx.serviceSpec?.binaryPath === tx.binaryPath
+    && (tx.previousTask === undefined || (text(tx.previousTask?.xml) && (tx.previousTask.fileBase64 === undefined || text(tx.previousTask.fileBase64))))
+    && (tx.taskOnly === undefined ? validInstallMarker(tx.installMarker)
+      : tx.taskOnly === true && tx.platform === 'win32' && tx.fromVersion === tx.toVersion && tx.phase === 'waiting' && tx.localCandidate === undefined)
+    && (tx.localCandidate === undefined || (validLocalCandidate(tx.localCandidate, home, tx.platform) && tx.localCandidate.version === tx.toVersion));
+}
+function validCleanup(value: unknown, home: string): value is NonNullable<RunnerUpdateState['cleanup']> {
+  if (!record(value)) return false;
+  const cleanup = value as unknown as NonNullable<RunnerUpdateState['cleanup']>;
+  return (cleanup.taskOnly === undefined || (cleanup.taskOnly === true && cleanup.platform === 'win32' && !cleanup.failedVersion && !cleanup.localCandidate))
+    && (cleanup.failedVersion === undefined || semver.valid(cleanup.failedVersion) !== null) && semver.valid(cleanup.currentVersion) !== null
+    && cleanup.failedVersion !== cleanup.currentVersion && text(cleanup.platform)
+    && (cleanup.localAppData === undefined || text(cleanup.localAppData))
+    && (cleanup.previousVersion === undefined || semver.valid(cleanup.previousVersion) !== null)
+    && (cleanup.localCandidate === undefined || validLocalCandidate(cleanup.localCandidate, home, cleanup.platform));
+}
+function validGuardian(value: unknown, home: string, platform: NodeJS.Platform): value is ServiceSpec {
+  if (!record(value)) return false;
+  const guardian = value as unknown as ServiceSpec;
+  const label = runnerUpdateGuardianLabel(home);
+  const args = guardian.unit?.args;
+  return guardian.unit?.label === label && guardian.unit.unitName === `myco-runner-update-${label.slice(-16)}`
+    && args?.length === 3 && args[0] === 'runner' && args[1] === '__apply-update' && args[2] === statePath(home)
+    && guardian.binaryPath === runnerUpdateGuardianBinary(home, platform);
+}
+const guardianPlatform = (state: Partial<RunnerUpdateState>): NodeJS.Platform => state.transaction?.platform ?? state.cleanup?.platform ?? process.platform;
+const optional = (value: unknown, valid: (value: unknown) => boolean): boolean => value === undefined || valid(value);
+
+function validState(value: unknown, home: string): value is RunnerUpdateState {
+  if (!record(value)) return false;
+  const state = value as unknown as RunnerUpdateState;
+  return Number.isSafeInteger(state.version) && state.version >= 1 && finite(state.nextCheckAt) && finite(state.failures)
+    && optional(state.lastProtocolAttemptAt, finite)
+    && (state.lastCheckAt === null || finite(state.lastCheckAt))
+    && (state.latestVersion === null || text(state.latestVersion))
+    && optional(state.download, download => record(download) && text(download.id) && Number.isSafeInteger(download.pid) && (download.pid as number) > 0 && finite(download.since))
+    && optional(state.reports, reports => entriesMatch(reports, entry => isReportOrder(entry.observedOrder)))
+    && optional(state.reportFloors, floors => record(floors) && Object.values(floors).every(isReportOrder))
+    && optional(state.etag, text) && optional(state.releaseChannel, text)
+    && optional(state.retiredCandidates, retired => Array.isArray(retired) && retired.every(candidate => validLocalCandidate(candidate, home, candidate?.platform)))
+    && optional(state.taskRefresh, urls => Array.isArray(urls) && urls.every(text))
+    && optional(state.runtimeCapabilities, capabilities => entriesMatch(capabilities, entry =>
+      Number.isSafeInteger(entry.pid) && (entry.pid as number) > 0 && finite(entry.lockStartedAt) && entry.lockStartedAt > 0
+      && entry.localArtifacts === true && (entry.taskRefresh === undefined || entry.taskRefresh === true)))
+    && optional(state.attempts, attempts => entriesMatch(attempts, entry => text(entry.id) && finite(entry.failures) && finite(entry.nextRetryAt)))
+    && optional(state.blockedVersions, blocked => entriesMatch(blocked, entry => finite(entry.until) && text(entry.reason)))
+    && optional(state.cleanupFailures, finite) && optional(state.nextCleanupAt, finite) && optional(state.cleanupReason, text)
+    && optional(state.metadataFailure, failure => record(failure) && finite(failure.at) && text(failure.reason))
+    && optional(state.candidate, candidate => record(candidate) && text(candidate.channel) && record(candidate.refs) && text(candidate.refs.targetVersion)
+      && text(candidate.refs.assetUrl) && text(candidate.refs.sha256sumsUrl) && text(candidate.refs.assetName))
+    && optional(state.requests, requests => entriesMatch(requests, entry => {
+      const request = entry as unknown as QueuedRunnerUpdate;
+      return text(request.id) && finite(request.requestedAt) && optional(request.channel, text)
+        && (request.targetVersion === undefined || semver.valid(request.targetVersion) !== null)
+        && (request.localCandidate === undefined || (request.manual === true && validLocalCandidate(request.localCandidate, home, request.localCandidate.platform)));
+    }))
+    && optional(state.lastResults, results => entriesMatch(results, entry => text(entry.fromVersion) && text(entry.toVersion) && finite(entry.at)
+      && text(entry.result) && optional(entry.reason, text)))
+    && optional(state.transaction, tx => validTransaction(tx, home))
+    && optional(state.cleanup, cleanup => validCleanup(cleanup, home))
+    && optional(state.guardian, guardian => validGuardian(guardian, home, guardianPlatform(state)));
+}
+
+/**
+ * The record as it stands, changing nothing. A damaged one answers a fresh record that keeps what it still names of an
+ * update under way, and says why. A file the system will not read is not damage: that fails, and nothing is set aside.
+ */
+function inspectState(home: string): { state: RunnerUpdateState; damaged: boolean } {
   const file = statePath(home);
-  if (!fs.existsSync(file)) {
-    const directory = path.dirname(file);
-    if (fs.existsSync(directory) && fs.readdirSync(directory).some(name => name.startsWith(`${UPDATE_FILE}.quarantine-`))) {
-      throw new Error(`Runner update metadata recovery is incomplete at ${file}`);
-    }
-    return freshState();
-  }
-  const state = JSON.parse(fs.readFileSync(file, 'utf8')) as RunnerUpdateState;
-  const tx = state?.transaction;
-  const guardian = state?.guardian;
-  const cleanup = state?.cleanup;
-  const expectedLabel = runnerUpdateGuardianLabel(home);
-  const expectedUnit = `myco-runner-update-${expectedLabel.slice(-16)}`;
-  if (state?.version !== 1 || !Number.isFinite(state.nextCheckAt) || !Number.isFinite(state.failures)
-    || (state.lastProtocolAttemptAt !== undefined && !finite(state.lastProtocolAttemptAt))
-    || !(state.lastCheckAt === null || Number.isFinite(state.lastCheckAt))
-    || !(state.latestVersion === null || typeof state.latestVersion === 'string')
-    || (state.download !== undefined && (!record(state.download) || typeof state.download.id !== 'string'
-      || !Number.isSafeInteger(state.download.pid) || state.download.pid < 1 || !finite(state.download.since)))
-    || (state.reports !== undefined && !entriesMatch(state.reports, entry => isReportOrder(entry.observedOrder)))
-    || (state.reportFloors !== undefined && (!record(state.reportFloors) || !Object.values(state.reportFloors).every(isReportOrder)))
-    || (state.etag !== undefined && typeof state.etag !== 'string')
-    || (state.releaseChannel !== undefined && !RELEASE_CHANNELS.includes(state.releaseChannel))
-    || (state.retiredCandidates !== undefined && (!Array.isArray(state.retiredCandidates)
-      || state.retiredCandidates.some(candidate => !validLocalCandidate(candidate, home, candidate?.platform))))
-    || (state.taskRefresh !== undefined && (!Array.isArray(state.taskRefresh) || state.taskRefresh.some(url => typeof url !== 'string')))
-    || (state.runtimeCapabilities !== undefined && !entriesMatch(state.runtimeCapabilities, entry =>
-      Number.isSafeInteger(entry.pid) && typeof entry.pid === 'number' && entry.pid > 0
-      && finite(entry.lockStartedAt) && entry.lockStartedAt > 0 && entry.localArtifacts === true
-      && (entry.taskRefresh === undefined || entry.taskRefresh === true)))
-    || (state.attempts !== undefined && !entriesMatch(state.attempts, entry => typeof entry.id === 'string' && finite(entry.failures) && finite(entry.nextRetryAt)))
-    || (state.blockedVersions !== undefined && !entriesMatch(state.blockedVersions, entry => finite(entry.until) && typeof entry.reason === 'string'))
-    || (state.cleanupFailures !== undefined && !finite(state.cleanupFailures))
-    || (state.nextCleanupAt !== undefined && !finite(state.nextCleanupAt))
-    || (state.cleanupReason !== undefined && typeof state.cleanupReason !== 'string')
-    || (state.metadataFailure !== undefined && (!record(state.metadataFailure) || !finite(state.metadataFailure.at) || typeof state.metadataFailure.reason !== 'string'))
-    || (state.candidate !== undefined && (!record(state.candidate) || !RELEASE_CHANNELS.includes(state.candidate.channel)
-      || !record(state.candidate.refs) || typeof state.candidate.refs.targetVersion !== 'string'
-      || typeof state.candidate.refs.assetUrl !== 'string' || typeof state.candidate.refs.sha256sumsUrl !== 'string'
-      || typeof state.candidate.refs.assetName !== 'string'))
-    || (tx !== undefined && (typeof tx.id !== 'string' || typeof tx.serverUrl !== 'string' ||
-      typeof tx.fromVersion !== 'string' || typeof tx.toVersion !== 'string' ||
-      typeof tx.binaryPath !== 'string' || !path.isAbsolute(tx.binaryPath) ||
-      typeof tx.home !== 'string' || path.resolve(tx.home) !== path.resolve(home) ||
-      !['waiting', 'placing', 'adopted', 'healthy', 'probation', 'rollback'].includes(tx.phase) || !Number.isSafeInteger(tx.ownerPid) || tx.ownerPid < 1 ||
-      !Number.isFinite(tx.startedAt) || tx.serviceSpec?.binaryPath !== tx.binaryPath ||
-      (tx.previousTask !== undefined && (typeof tx.previousTask?.xml !== 'string'
-        || (tx.previousTask.fileBase64 !== undefined && typeof tx.previousTask.fileBase64 !== 'string'))) ||
-      (tx.taskOnly === undefined ? !validInstallMarker(tx.installMarker)
-        : tx.taskOnly !== true || tx.platform !== 'win32' || tx.fromVersion !== tx.toVersion || tx.phase !== 'waiting' || tx.localCandidate !== undefined)
-      || (tx.localCandidate !== undefined && (!validLocalCandidate(tx.localCandidate, home, tx.platform) || tx.localCandidate.version !== tx.toVersion)))) ||
-    (cleanup !== undefined && ((cleanup.taskOnly !== undefined && (cleanup.taskOnly !== true || cleanup.platform !== 'win32' || cleanup.failedVersion || cleanup.localCandidate))
-      || (cleanup.failedVersion !== undefined && !semver.valid(cleanup.failedVersion)) || !semver.valid(cleanup.currentVersion)
-      || cleanup.failedVersion === cleanup.currentVersion || typeof cleanup.platform !== 'string'
-      || (cleanup.localAppData !== undefined && typeof cleanup.localAppData !== 'string')
-      || (cleanup.previousVersion !== undefined && !semver.valid(cleanup.previousVersion))
-      || (cleanup.localCandidate !== undefined && !validLocalCandidate(cleanup.localCandidate, home, cleanup.platform)))) ||
-    (guardian !== undefined && (guardian.unit?.label !== expectedLabel || guardian.unit?.unitName !== expectedUnit ||
-      guardian.unit?.args?.[0] !== 'runner' || guardian.unit?.args?.[1] !== '__apply-update' ||
-      guardian.unit?.args?.[2] !== file || guardian.unit.args.length !== 3 ||
-      guardian.binaryPath !== runnerUpdateGuardianBinary(home, tx?.platform ?? cleanup?.platform ?? process.platform)))
-    || (state.requests !== undefined && (typeof state.requests !== 'object' || state.requests === null || Object.values(state.requests).some(request =>
-      typeof request?.id !== 'string' || !Number.isFinite(request.requestedAt)
-      || (request.channel !== undefined && !RELEASE_CHANNELS.includes(request.channel))
-      || (request.targetVersion !== undefined && !semver.valid(request.targetVersion))
-      || (request.localCandidate !== undefined && (request.manual !== true || !validLocalCandidate(request.localCandidate, home, request.localCandidate.platform))))))
-    || (state.lastResults !== undefined && (typeof state.lastResults !== 'object' || state.lastResults === null || Object.values(state.lastResults).some(result =>
-      typeof result?.fromVersion !== 'string' || typeof result.toVersion !== 'string' || !Number.isFinite(result.at)
-      || !['updated', 'no_update', 'refused', 'rolled_back', 'failed'].includes(result.result)
-      || (result.reason !== undefined && typeof result.reason !== 'string'))))) {
-    throw new Error(`Invalid runner update record at ${file}`);
-  }
-  return state;
-}
-function recoverState(home: string): { state: RunnerUpdateState; recovered: boolean } {
-  try { return { state: decodeState(home), recovered: false }; }
+  let raw: string;
+  try { raw = fs.readFileSync(file, 'utf8'); }
   catch (error) {
-    const reason = sanitizeRunnerUpdateReason(`runner update metadata is unreadable: ${String(error)}`);
-    const file = statePath(home);
-    try { fs.renameSync(file, `${file}.quarantine-${Date.now()}-${crypto.randomUUID()}`); }
-    catch (quarantineError) { console.warn(`runner update metadata quarantine failed: ${sanitizeRunnerUpdateReason(String(quarantineError))}`); }
-    console.warn(reason);
-    return { state: { ...freshState(), nextCheckAt: Date.now() + FAILURE_BACKOFF_MS, metadataFailure: { at: Date.now(), reason } }, recovered: true };
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { state: freshState(), damaged: false };
+    throw error;
   }
+  let parsed: unknown;
+  let detail = `Invalid runner update record at ${file}`;
+  try { parsed = JSON.parse(raw); } catch (error) { detail += `: ${String(error)}`; }
+  if (validState(parsed, home)) return { state: parsed, damaged: false };
+  const kept: Partial<RunnerUpdateState> = {};
+  if (record(parsed)) {
+    if (validTransaction(parsed.transaction, home)) kept.transaction = parsed.transaction;
+    if (validCleanup(parsed.cleanup, home)) kept.cleanup = parsed.cleanup;
+    if (validGuardian(parsed.guardian, home, guardianPlatform(kept))) kept.guardian = parsed.guardian;
+  }
+  const at = Date.now();
+  const reason = sanitizeRunnerUpdateReason(`The update record was damaged, so a new one was started and the old one kept beside it.${
+    kept.transaction ? ' The update under way goes on.' : ''} ${detail}`);
+  return { damaged: true, state: { ...freshState(), nextCheckAt: at + FAILURE_BACKOFF_MS, ...kept,
+    metadataFailure: { at, reason, ...(kept.transaction ? {} : { lost: true }) } } };
 }
+/** The record, with a damaged one set aside and its replacement written first. */
 function readState(home: string): RunnerUpdateState {
-  try { return decodeState(home); }
-  catch { return withState(home, state => state); }
+  const { state, damaged } = inspectState(home);
+  return damaged ? withState(home, recovered => recovered) : state;
+}
+/** The damaged record is copied, never moved: until the new one replaces it in one step, a reader finds one of the two. */
+function setAside(home: string): void {
+  const file = statePath(home);
+  try { fs.copyFileSync(file, `${file}.quarantine-${Date.now()}-${crypto.randomUUID()}`); }
+  catch (error) { console.warn(`The damaged runner update record could not be kept: ${sanitizeRunnerUpdateReason(String(error))}`); }
+}
+/** Whether a guardian is at work on an update the damaged record could not name: it puts that update back itself. */
+export function runnerHandoffUnread(home: string, state: RunnerUpdateState): boolean {
+  if (state.metadataFailure?.lost !== true) return false;
+  const observed = LifecycleLock.acquire(path.join(home, 'runner', UPDATE_HELPER_LOCK), { mode: 'shared' });
+  if (observed.acquired) observed.lock.release();
+  return !observed.acquired;
+}
+/** Take the reason a damaged record was set aside, to say it once. */
+export function takeRunnerRecordDamage(home: string): string | undefined {
+  if (readState(home).metadataFailure === undefined) return undefined;
+  return withState(home, state => { const reason = state.metadataFailure?.reason; delete state.metadataFailure; return reason; });
 }
 function writeState(home: string, state: RunnerUpdateState, publisher = atomicWriteFileSync): void {
   const file = statePath(home);
@@ -366,7 +401,6 @@ function writeState(home: string, state: RunnerUpdateState, publisher = atomicWr
 }
 export function queueRunnerTaskRefresh(home: string, serverUrl: string): void {
   withState(home, state => {
-    if (state.metadataFailure) throw new Error(state.metadataFailure.reason);
     if (!state.taskRefresh?.includes(serverUrl)) (state.taskRefresh ??= []).push(serverUrl);
   });
 }
@@ -382,10 +416,11 @@ function withState<T>(home: string, change: (state: RunnerUpdateState) => T, pub
   }
   if (!held.acquired) throw new Error('another runner update holds the machine binary');
   try {
-    const { state, recovered } = recoverState(home);
+    const { state, damaged } = inspectState(home);
+    if (damaged) setAside(home);
     const before = JSON.stringify(state);
     const result = change(state);
-    if (recovered || JSON.stringify(state) !== before) writeState(home, state, publisher);
+    if (damaged || JSON.stringify(state) !== before) writeState(home, state, publisher);
     return result;
   } finally { held.lock.release(); }
 }
@@ -482,15 +517,14 @@ export function cleanupRunnerUpdateGuardian(home: string, platform: NodeJS.Platf
   const held = LifecycleLock.acquire(path.join(home, 'runner', UPDATE_CLEANUP_LOCK), { command: 'myco runner update cleanup' });
   if (!held.acquired) return 'deferred';
   try {
-  let state = decodeState(home);
-  if (state.metadataFailure) return 'deferred';
+  let state = readState(home);
   if (state.transaction !== undefined) return 'deferred';
   const hasGuardianWork = state.guardian !== undefined || state.cleanup !== undefined;
   if (state.guardian !== undefined) {
     if (state.guardian.unit.label !== runnerUpdateGuardianLabel(home)) throw new Error('runner update guardian belongs to another home');
     (deps.removeGuardian ?? ((spec, targetPlatform) => { uninstallService(spec, { platform: targetPlatform }); }))(state.guardian, platform);
     withState(home, next => { if (next.transaction === undefined) delete next.guardian; });
-    state = decodeState(home);
+    state = readState(home);
   }
   for (const retired of state.retiredCandidates ?? []) {
     withState(home, next => {
@@ -513,7 +547,7 @@ export function cleanupRunnerUpdateGuardian(home: string, platform: NodeJS.Platf
       if (path.dirname(failedDir) !== root || path.basename(failedDir) !== cleanup.failedVersion) throw new Error('invalid runner update cleanup slot');
       fs.rmSync(failedDir, { recursive: true, force: true });
     }
-    if (cleanup.localCandidate) removeLocalCandidate(home, decodeState(home), cleanup.localCandidate, 'cleanup');
+    if (cleanup.localCandidate) removeLocalCandidate(home, readState(home), cleanup.localCandidate, 'cleanup');
     (deps.prune ?? pruneVersions)(home, cleanup.platform, 2, cleanup.currentVersion, cleanup.previousVersion, cleanup.localAppData);
     const retained = fs.existsSync(root) ? fs.readdirSync(root).filter(version =>
       semver.valid(version) !== null && fs.statSync(path.join(root, version)).isDirectory()) : [];
@@ -602,7 +636,8 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
   const payload = (state: RunnerUpdateState): RunnerUpdateContact => {
     const blocked = state.latestVersion === null ? undefined : state.blockedVersions?.[state.latestVersion];
     if (fault && (state.lastResults?.[serverUrl]?.at ?? -1) >= fault.at) fault = undefined;
-    const result = fault ?? state.lastResults?.[serverUrl] ?? (state.metadataFailure ? {
+    const held = state.lastResults?.[serverUrl];
+    const result = fault ?? (held !== undefined && RUNNER_UPDATE_RESULTS.includes(held.result) ? held : undefined) ?? (state.metadataFailure ? {
       fromVersion: currentVersion, toVersion: currentVersion, result: 'failed' as const, reason: state.metadataFailure.reason, at: state.metadataFailure.at,
     } : undefined);
     const tx = state.transaction;
@@ -644,7 +679,7 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
     const candidateRoot = path.join(home, 'runner', 'candidates');
     const hasSlots = fs.existsSync(candidateRoot) && fs.readdirSync(candidateRoot).length > 0;
     if (state.guardian === undefined && state.cleanup === undefined && !state.retiredCandidates?.length && !hasSlots) return true;
-    if (state.transaction !== undefined || now() < (state.nextCleanupAt ?? 0)) return false;
+    if (state.transaction !== undefined || runnerHandoffUnread(home, state) || now() < (state.nextCleanupAt ?? 0)) return false;
     try {
       return cleanupRunnerUpdateGuardian(home, platform, { removeGuardian: deps.removeGuardian, prune: deps.prune }) === 'complete';
     } catch (error) {
@@ -774,9 +809,8 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
     const held = LifecycleLock.acquire(path.join(home, 'runner', UPDATE_OPERATION_LOCK), { command: 'myco runner local update' });
     if (!held.acquired) throw new Error('Another runner update is in progress. Try again when it finishes.');
     try {
-      const state = decodeState(home);
-      if (state.metadataFailure) throw new Error('runner update metadata requires recovery before binary adoption');
-      if (state.transaction || state.guardian || state.cleanup) throw new Error('runner update already in progress');
+      const state = read();
+      if (state.transaction || runnerHandoffUnread(home, state) || state.guardian || state.cleanup) throw new Error('runner update already in progress');
       recoverInterruptedBinaryPublication(home, binaryPath, platform);
       assertSourceAdoptionAllowed(home, binaryPath);
       if (input.version === currentVersion) throw new Error('This build is already installed. Build Myco again before installing another source build.');
@@ -791,7 +825,7 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
         ready: file => probeRunnerLocalCandidate(candidate, file, () => probe(file, input.version, platform)),
       });
       changeState(next => {
-        if (next.transaction || next.guardian || next.cleanup || next.metadataFailure) throw new Error('runner update already in progress');
+        if (next.transaction || next.guardian || next.cleanup) throw new Error('runner update already in progress');
         if (next.requests?.[serverUrl]?.id !== state.requests?.[serverUrl]?.id) {
           throw new Error('Another update was requested while preparing this build. Retry if you still want to install it.');
         }
@@ -805,9 +839,9 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
   };
   const check = async (selection: RunnerUpdateSelection = {}): Promise<RunnerUpdateContact> => {
     const releaseChannel = selection.channel ?? channel(true);
-    if (releaseChannel === null) return payload(decodeState(home));
+    if (releaseChannel === null) return payload(inspectState(home).state);
     const checked = await releases(releaseChannel, currentVersion, undefined, deps, selection.targetVersion);
-    return { ...payload(decodeState(home)), channel: releaseChannel, latestVersion: checked.refs?.targetVersion ?? null, lastCheckAt: now() };
+    return { ...payload(inspectState(home).state), channel: releaseChannel, latestVersion: checked.refs?.targetVersion ?? null, lastCheckAt: now() };
   };
   const abandon = (tx: RunnerUpdateTransaction, reason: string, retainedVersion = tx.fromVersion): boolean => {
     if (tx.phase !== 'waiting') return false;
@@ -815,7 +849,7 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
     if (!installation.acquired) return false;
     let abandoned = false;
     try {
-      const observed = decodeState(home).transaction;
+      const observed = readState(home).transaction;
       if (observed?.id !== tx.id || observed.phase !== 'waiting') return false;
       if (!runnerCurrentReleaseProbe(binaryPath, retainedVersion, platform).runs) return false;
       abandoned = changeState(state => {
@@ -863,8 +897,8 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
     } catch (error) { log('runner update watcher recovery failed: ' + sanitizeRunnerUpdateReason(String(error))); }
   };
   const idle = async (handoff?: 'caller', signal?: AbortSignal): Promise<'continue' | 'restart' | 'hold'> => {
-    const state = decodeState(home);
-    if (state.metadataFailure) return 'continue';
+    const state = read();
+    if (runnerHandoffUnread(home, state)) return 'continue';
     if (state.transaction) {
       const tx = state.transaction;
       if (tx.binaryPath !== binaryPath) return 'continue';
@@ -911,7 +945,7 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
             return true;
           });
           if (rollingBack) {
-            const rollback = decodeState(home).transaction;
+            const rollback = readState(home).transaction;
             if (rollback?.id === tx.id) recoverGuardian(rollback);
             return 'hold';
           }
@@ -927,7 +961,7 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
     const launch = async (tx: RunnerUpdateTransaction): Promise<'continue' | 'restart'> => {
       const guardian = runnerUpdateGuardianSpec(tx);
       changeState(next => { if (next.transaction || next.guardian || next.cleanup) throw new Error('runner update already in progress');
-        next.transaction = tx; if (handoff !== 'caller') next.guardian = guardian;
+        next.transaction = tx; delete next.metadataFailure; if (handoff !== 'caller') next.guardian = guardian;
         if (tx.taskOnly) next.taskRefresh = next.taskRefresh?.filter(url => url !== serverUrl);
         if (tx.requestId && next.requests?.[serverUrl]?.id === tx.requestId) delete next.requests[serverUrl];
       });
@@ -953,8 +987,8 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
     const held = LifecycleLock.acquire(path.join(home, 'runner', UPDATE_OPERATION_LOCK), { command: 'myco runner update operation' });
     if (!held.acquired) return 'continue';
     try {
-      const admitted = decodeState(home);
-      if (admitted.transaction || admitted.metadataFailure) return 'continue';
+      const admitted = readState(home);
+      if (admitted.transaction || runnerHandoffUnread(home, admitted)) return 'continue';
       recoverInterruptedBinaryPublication(home, binaryPath, platform);
       if (platform === 'win32' && options.runningService && admitted.taskRefresh?.includes(serverUrl)) {
         let refresh = false;
@@ -997,8 +1031,8 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
           releaseChannel === null ? 'runner has no installed 2.x release channel' : 'runner service is not installed', request); });
         return 'continue';
       }
-      const active = decodeState(home);
-      if (active.metadataFailure || active.transaction || active.guardian || active.cleanup || active.requests?.[serverUrl]?.id !== request?.id) return 'continue';
+      const active = readState(home);
+      if (active.transaction || active.guardian || active.cleanup || active.requests?.[serverUrl]?.id !== request?.id) return 'continue';
       const current = runnerCurrentReleaseProbe(binaryPath, currentVersion, platform);
       if (!current.runs) {
         changeState(next => {
@@ -1025,6 +1059,7 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
         const found = await releases(releaseChannel, currentVersion, etag, deps, request?.targetVersion);
         refs = found.unchanged ? cached : found.refs;
         changeState(next => {
+          delete next.metadataFailure;
           next.lastCheckAt = now(); schedule(next, now() + jitter(), request); next.failures = 0;
           if (recordsAutomaticCandidate) next.releaseChannel = releaseChannel;
           if (recordsAutomaticCandidate && !found.unchanged) {
@@ -1112,8 +1147,8 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
   };
   return {
     contactPayload: guard(contactPayload, () => payload(freshState())),
-    statusPayload: () => payload(decodeState(home)),
-    hasLiveDownload: () => liveDownload(decodeState(home)) !== undefined,
+    statusPayload: () => payload(inspectState(home).state),
+    hasLiveDownload: () => liveDownload(inspectState(home).state) !== undefined,
     onContact: guard(onContact, () => undefined), startup: guard(startup, () => undefined),
     acknowledgeHealthy: guard(acknowledgeHealthy, () => undefined), recordClaim: guard(recordClaim, () => undefined),
     recordHealthRefusal: guard(recordHealthRefusal, () => undefined), recordRuntimeCapability: guard(recordRuntimeCapability, () => undefined), queueManual, queueLocal,
@@ -1121,5 +1156,5 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
   };
 }
 
-export { decodeState as readRunnerUpdateStateStrict, readState as readRunnerUpdateState, statePath as runnerUpdateStatePath, withState as withRunnerUpdateState };
+export { readState as readRunnerUpdateState, statePath as runnerUpdateStatePath, withState as withRunnerUpdateState };
 export type { RunnerUpdateState, RunnerUpdateTransaction };
