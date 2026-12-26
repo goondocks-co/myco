@@ -133,7 +133,8 @@ describe('myco login', () => {
     expect(readDefaultDeployment(home)?.serverUrl).toBe('https://s');
     expect(await run([await link('t')], deps(rig))).toBe(true);
     expect(readDefaultDeployment(home)?.serverUrl).toBe('https://s');
-    expect(out.join('\n')).toContain('New repositories keep joining https://s; `myco login --default https://t` makes https://t the one they join.');
+    expect(out.join('\n')).toContain('New repositories keep joining https://s, by the folders set there; `myco login --default https://t` makes https://t the one they join, by its own folders.');
+    expect(out.slice(out.findIndex(line => line.startsWith('Signed in to https://t'))).join('\n')).not.toContain('This machine captures');
     expect(await run([await link('u'), '--default'], deps(rig))).toBe(true);
     expect(readDefaultDeployment(home)?.serverUrl).toBe('https://u');
   });

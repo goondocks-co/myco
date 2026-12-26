@@ -652,7 +652,11 @@ describe('myco member auto-join', () => {
     expect((await join(['--root', root]))[0]).toMatchObject({ result: 'missed', reason: 'repository_held' });
     const told = await runHook('user-prompt-submit', { session_id: 'sess-k', hook_event_name: 'UserPromptSubmit', prompt: 'hi', cwd: root }, { helpers: 'run', fetch: rig.fetch, helperSpawn: spawn });
     expect(told.stdout).toContain(REPOSITORY_HELD);
-    expect(readAutoJoinState(rootKeyFor(root, mycoHome), mycoHome, SERVER_URL)!.nextAttemptAt).toBeGreaterThan(Date.now());
+    const { heldElsewhere: _, ...before } = readAutoJoinState(rootKeyFor(root, mycoHome), mycoHome, SERVER_URL)!;
+    expect(before.nextAttemptAt).toBeGreaterThan(Date.now());
+    // An earlier release wrote only the sentence.
+    writeAutoJoinState({ ...before, detail: REPOSITORY_HELD }, mycoHome);
+    expect(readAutoJoinState(before.rootKey, mycoHome, SERVER_URL)!.heldElsewhere).toBe(true);
     expect([held[0]! > 0, listPending({ mycoHome, now: Date.now() })[0]!.records >= held[0]!, uncaptured()]).toEqual([true, true, []]);
     await enterProjects(rig.env.db, `mem_${TEST_MACHINE_ID}`, 'proj_1');
     expect((await join(['--root', root]))[0]).toMatchObject({ result: 'joined', projectId: 'proj_1' });

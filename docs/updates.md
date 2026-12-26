@@ -90,7 +90,7 @@ An update never waits for the work queue to empty. When it changes how the serve
 - **Someone asked for it**, with **Update now** or `myco server update --target cloudflare`: running jobs stop at once.
 - **It started by itself**: running jobs get three minutes to finish. Any still running are then stopped.
 
-Stopped jobs start again by themselves after the update, even when the update fails. They don't count as interrupted, and **Myco's work** says a server update stopped them. A job you cancelled doesn't come back. Other updates stop no jobs. If the jobs can't be stopped, the update doesn't start and they carry on. **Health › Server updates** shows how many jobs are running before you choose **Update now**.
+Stopped jobs start again by themselves after the update, even when the update fails. The stop doesn't count toward the three interruptions after which Myco gives up on a job, and **Myco's work** says a server update stopped them. A job you cancelled doesn't come back. Other updates stop no jobs. If the jobs can't be stopped, the update doesn't start and they carry on. **Health › Server updates** shows how many jobs are running before you choose **Update now**.
 
 A server on a release before 2.0.0-alpha.30 can't put its jobs back in the queue, so updating from one still waits up to four minutes for them to finish.
 

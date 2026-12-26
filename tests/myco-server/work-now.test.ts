@@ -13,6 +13,7 @@ import worker from '@myco-server-worker/index.js';
 import { machineBlockFor } from '@myco-server-worker/core/machine-settings.js';
 import { readLearningStatus } from '@myco-server-worker/core/learning-sessions.js';
 import { readWorkNow } from '@myco-server-worker/read/work-now.js';
+import { taskWords } from '@goondocks/myco-shared/task-words';
 import { WORKER_CAPABILITIES } from '@goondocks/myco-shared/repository';
 import { completeBudgetMigration } from '@myco-server-worker/db/meta/budget-activation.js';
 import { LAST_REQUEST_KEY } from '@myco-server-worker/core/activity.js';
@@ -314,7 +315,7 @@ describe('Myco’s work now', () => {
     h.sqlite.run("INSERT INTO learning_sessions(project_id,session_id,init_state,source_activity_at) VALUES('proj_1','due','ready',?)", [NOW - HOUR]);
     h.sqlite.run("INSERT INTO turn_cards(project_id,session_id,turn_key,state,input_hash,card,signal,created_at,carded_at) VALUES('proj_1','due','turn','carded','input','{}','high',?1,?1)", [NOW - HOUR]);
     h.sqlite.run("UPDATE learning_sessions SET eligible_at=?1,learning_promoted_at=MAX(quiet_at,?1) WHERE session_id='due'", [NOW - HOUR]);
-    expect((await h.read()).waiting.find((item) => item.key === 'learning')).toMatchObject({ what: 'Summarize session turns', count: 1, why: expect.stringContaining('1 session ready to learn'), nextAt: NOW });
+    expect((await h.read()).waiting.find((item) => item.key === 'learning')).toMatchObject({ what: taskWords('extract-curate').name, count: 1, why: expect.stringContaining('1 session ready to learn'), nextAt: NOW });
     for (const table of ['turn_cards', 'learning_sessions']) h.sqlite.run(`DELETE FROM ${table} WHERE session_id='due'`);
     expect((await h.read({ projectId: 'proj_2' })).waiting.find((item) => item.key === 'learning')).toBeUndefined();
     h.sqlite.run("INSERT INTO turn_cards(project_id,session_id,turn_key,state,covered,partial_reason,created_at) VALUES('proj_1','waiting','partial','carded',1,'source_cap',?)", [NOW]);

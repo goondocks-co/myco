@@ -305,14 +305,14 @@ async function readHolds(env: ServerEnv, projectId: string | null, fleet: readon
   const learning = await readLearningStatus(env.db, now, projectId === null ? undefined : { projectId });
   const learningLive = [...live].some((key) => key.endsWith(`\u0000${EXTRACTION_TASK}`) || key.endsWith(`\u0000${CARD_TASK}`));
   if (!learningLive && (learning.dueSessions > 0 || learning.turnsAwaitingCards > 0)) {
-    const task = learning.turnsAwaitingCards > 0 ? CARD_TASK : EXTRACTION_TASK;
+    // A session ready to learn from is due already, so it comes before the turns of one that is still active.
+    const task = learning.dueSessions > 0 ? EXTRACTION_TASK : CARD_TASK;
     const waits = await fleetWaits(env, [task], now, true, fleet);
     const reason = [...waits.values()][0]?.reason;
     const line = learningStatusLine(learning, null, reason === 'not_signed_in' || reason === 'credential_unavailable' || isStoredKeyFailure(reason),
       held.some((head) => head.task === task));
     waiting.push({ key: 'learning', projectId, what: taskName(task), count: task === CARD_TASK ? learning.turnsAwaitingCards : learning.dueSessions, why: line[0]!.toUpperCase() + line.slice(1), since: null,
-      // A session ready to learn from is due already, so it comes before any deadline ahead.
-      nextAt: learning.dueSessions > 0 ? learning.asOf : learning.nextCardsAt });
+      nextAt: task === CARD_TASK ? learning.nextCardsAt : learning.asOf });
   }
   if (recovery !== null && (ADVANCING_STAGES as readonly string[]).includes(recovery.stage)) {
     waiting.push({ key: 'backup', projectId: null, what: 'Backup', count: null, since: recovery.startedAt, nextAt: null,
