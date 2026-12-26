@@ -277,4 +277,3 @@ export function groupedFindings(findings: readonly string[]): Array<{ text: stri
   for (const text of findings) counts.set(text, (counts.get(text) ?? 0) + 1);
   return [...counts].map(([text, count]) => ({ text, count }));
 }
-

@@ -107,7 +107,7 @@ export async function seedSessions(target: SeedTarget, stamp: number): Promise<S
   return { captured, sibling, transcript, tombstoned, word, rereadJobId };
 }
 
-/** A verified pack an earlier server made. No route makes one, so its rows are written beside the seeded session's. */
+/** A verified, empty format 1 pack of the session's first generation, bound to the session by its Project and session id and by its manifest digest. */
 export async function seedSessionPack(target: SeedTarget, sessionId: string, now: number): Promise<void> {
   const packId = `legacy-${sessionId}`;
   const digest = await sha256Hex(JSON.stringify([1, target.projectId, sessionId, 1, 1, packId, 0, 0, []]));

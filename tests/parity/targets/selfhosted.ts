@@ -20,6 +20,7 @@ import { GITHUB_SUB, MACHINE_ID, MEMBER_ID, PROJECT_ID, SESSION_SECRET, grantHea
 import { stopRaceFixture } from '../owner-review/stop-race.ts';
 import {statementRecorder,observeStatementSpans,withStatementSpan,type StatementFrame} from '../../helpers/statement-recorder.js';
 import { upgradeNativeStore } from '../schema-carry.ts';
+import { diskBlobStore } from '@myco-server-worker/platform/bun/blobs.js';
 import { seedDeployment } from '../upgrade-seed/index.ts';
 
 /** The shipped self-hosted server, in-process: real entry, real migrations, a temp volume. */
@@ -45,6 +46,8 @@ export async function bootSelfhosted(options: { stopRace?: boolean; embeddingFix
   const wrapKey = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))));
   // The recording launch: the run row takes the recorder's mark and nothing starts, so the queue is proven without a runtime.
   const sql = volumeSql(databasePath);
+  const objects = diskBlobStore(path.join(root, 'blobs'));
+  const objectText = async (key: string) => { const held = await objects.get(key); return held === null ? null : new Response(held.body).text(); };
   const serverOptions: BunServerOptions = {
     harnessLaunch: async (spec) => { await sql(`UPDATE agent_runs SET harness = 'record' WHERE id = ${lit(spec.runId)}`); },
     databasePath,
@@ -79,6 +82,7 @@ export async function bootSelfhosted(options: { stopRace?: boolean; embeddingFix
         const embedding = await fetch(`${url}/api/embedding`, { method: 'PUT', headers: { cookie, origin: url, 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
         if (embedding.status !== 200) throw new Error(`the native seed could not configure embeddings: ${embedding.status} ${await embedding.text()}`);
         await seedDeployment({ url, projectId: PROJECT_ID, deploymentId, sql, ownerHeaders: () => ({ cookie }), memberHeaders: (extra = {}) => memberHeadersFor(token, PROJECT_ID, extra),
+          storeObject: async (key, text) => { await objects.put(key, new Response(text).body!); }, objectText,
           primeEmbedding: (projectId) => primeObservedEmbedding(seeding.env, projectId), checkRelease: () => checkObservedRelease(seeding.env) });
         await seeding.env.settle();
       } finally { await seeding.stop(); }
@@ -118,6 +122,7 @@ export async function bootSelfhosted(options: { stopRace?: boolean; embeddingFix
     memberHeaders: (extra = {}) => memberHeadersFor(token, PROJECT_ID, extra),
     grantHeaders: (key) => grantHeadersFor(key),
     sql,
+    objectText,
     clockWake: async (at=Date.now()) => { await withStatementSpan('native.clockWake','clock',()=>runTick(started.env, at, { wake: 'clock' })); },
     primeEmbedding:async(projectId)=>{await withStatementSpan('native.embedding-fixture','direct',()=>primeObservedEmbedding(started.env,projectId));},
     readTrace:async()=>{

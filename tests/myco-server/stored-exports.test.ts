@@ -3,6 +3,8 @@
  * them, and offers no way to make more.
  */
 import { describe, expect, it, test } from 'bun:test';
+import fs from 'node:fs';
+import path from 'node:path';
 import { Database } from 'bun:sqlite';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import worker from '@myco-server-worker/index.js';
@@ -10,6 +12,7 @@ import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
 import { D1_REWIND_RETENTION_MS } from '@myco-server-worker/constants.js';
 import { JOB_IMPLEMENTATIONS } from '@myco-server-worker/core/jobs-run.js';
 import { drainObjectReleases, objectReleaseBacklogged } from '@myco-server-worker/core/object-release.js';
+import { acquireRecoveryHold, releaseRecoveryHold } from '@myco-server-worker/db/recovery/holds.js';
 import { catchUpProjections } from '@myco-server-worker/db/projections/catchup.js';
 import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
 import { NEXT_S8B } from '@myco-server-worker/db/schema-vNEXT-s8b.js';
@@ -42,6 +45,47 @@ it('keeps every stored export and a running import through each job, whatever it
     expect(await objectReleaseBacklogged(e.serverEnv, NOW + D1_REWIND_RETENTION_MS, report)).toBe(false);
     expect(rows()).toEqual(before);
     expect([...kept.map(row => row.key), upload.key].filter(key => !e.bucket.objects.has(key))).toEqual([]);
+  } finally { e.sqlite.close(); }
+});
+
+it('gives back the bytes of an export whose publication never finished, after the hosted hold and through a failed delete', async () => {
+  const e = sqliteEnv();
+  try {
+    const key = 'backups/unfinished.jsonl', due = NOW + D1_REWIND_RETENTION_MS;
+    await e.bucket.put(key, new Response('unfinished').body!);
+    e.sqlite.run('INSERT INTO backup_publications(key,expires_at) VALUES(?,?)', [key, NOW]);
+    const hosted = { ...e.serverEnv, releaseRetention: 'd1-time-travel' as const };
+    await drainObjectReleases(hosted, NOW - 1, () => NOW);
+    expect(e.sqlite.query('SELECT key FROM backup_publications').all()).toEqual([{ key }]);
+    await drainObjectReleases(hosted, NOW, () => NOW);
+    expect(e.sqlite.query('SELECT key FROM backup_publications').all()).toEqual([]);
+    await drainObjectReleases(hosted, due - 1, () => due);
+    const remove = e.bucket.delete.bind(e.bucket);
+    e.bucket.delete = async () => { throw new Error('bucket unavailable'); };
+    expect((await drainObjectReleases(hosted, due, () => due)).unacknowledged).toBe(1);
+    expect(await e.bucket.head(key)).not.toBeNull();
+    e.bucket.delete = remove;
+    await drainObjectReleases(hosted, due + 60 * 60 * 1000, () => due);
+    expect(await e.bucket.head(key)).toBeNull();
+  } finally { e.sqlite.close(); }
+});
+
+it('lets a person remove one stored export by the guide, never while a full backup is open', async () => {
+  const e = sqliteEnv();
+  try {
+    const guide = fs.readFileSync(path.join(import.meta.dir, '../../docs/recovery.md'), 'utf8');
+    const [, statements] = guide.match(/--command "(INSERT OR IGNORE INTO object_releases[^"]+)"/)!;
+    const removed = await storedExport(e.sqlite, e.bucket, 'bk_secret', { pinned: true }), kept = await storedExport(e.sqlite, e.bucket, 'bk_kept');
+    const remove = () => e.sqlite.exec(statements!.replaceAll("'ID'", "'bk_secret'"));
+    const rows = () => e.sqlite.query('SELECT id FROM backups ORDER BY id').all();
+    await acquireRecoveryHold(e.db, 'open-backup', NOW);
+    remove();
+    expect([rows(), e.sqlite.query('SELECT physical FROM object_releases').all()]).toEqual([[{ id: 'bk_kept' }, { id: 'bk_secret' }], []]);
+    await releaseRecoveryHold(e.db, 'open-backup', NOW, 'closed');
+    remove();
+    expect(rows()).toEqual([{ id: 'bk_kept' }]);
+    await drainObjectReleases(e.serverEnv, Date.now() + D1_REWIND_RETENTION_MS + DAY);
+    expect([e.bucket.objects.has(removed.key), e.bucket.objects.has(kept.key)]).toEqual([false, true]);
   } finally { e.sqlite.close(); }
 });
 

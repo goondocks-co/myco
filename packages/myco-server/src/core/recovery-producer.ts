@@ -249,7 +249,7 @@ export interface ProducerPorts {
    * may still land, and a later copy of the same key replaces it.
    */
   copyObject(prefix: string, object: { key: string; source: string }, expected: Pick<InventoryObject, 'bytes' | 'sha256'>, signal: AbortSignal): Promise<CopyAnswer>;
-  restoreFailed?(objectKey: string): Promise<boolean>;
+  importUnfinished?(objectKey: string): Promise<boolean>;
   /** Write the staging manifest and the captured schema. */
   writeStagingFile(prefix: string, name: string, body: string, signal?: AbortSignal): Promise<void>;
   /** Read back a staging file this attempt published, or null where the staging holds none. */
@@ -896,7 +896,7 @@ async function copyStage(
         async (signal) => {
           const answer = await ports.copyObject(state.prefix, { key: object.key, source: object.source }, object, signal);
           const absence = answer.status === 'missing' && !signal.aborted
-            ? await classifyRecoveryAbsence(object.key, ports.restoreFailed) : null;
+            ? await classifyRecoveryAbsence(object.key, ports.importUnfinished) : null;
           return { answer, absence };
         },
         Math.min(limits.objectMs, left(now)), ports.now,

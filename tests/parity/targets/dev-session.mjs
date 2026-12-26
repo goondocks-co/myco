@@ -76,6 +76,12 @@ async function command(message) {
         return params.length > 0 ? prepared.bind(...params) : prepared;
       }));
       process.send({ id, results });
+    } else if (op === 'object') {
+      const mf = workers.get(tag)?.raw.runtimes.find(runtime => runtime.mf !== undefined)?.mf;
+      if (!mf) throw new Error(`No live object store for ${tag}`);
+      const bucket = await mf.getR2Bucket('BUCKET');
+      if (message.text !== undefined) await bucket.put(message.key, message.text);
+      process.send({ id, text: await (await bucket.get(message.key))?.text() ?? null });
     } else if (op === 'stop') {
       await workers.get(tag)?.dispose();
       workers.delete(tag);

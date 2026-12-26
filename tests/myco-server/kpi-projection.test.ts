@@ -11,6 +11,8 @@ import {
 } from '@myco-server-worker/db/insights/kpis.js';
 import { kpis_readKpis as sourceKpis } from './helpers/kpi-oracle.js';
 import { tombstoneSession } from './helpers/session-deletion.js';
+import { sqliteEnv } from './helpers/fixtures.js';
+import { JOB_IMPLEMENTATIONS } from '@myco-server-worker/core/jobs-run.js';
 import { rig, NOW, DAY, PROJECT, OTHER } from './helpers/kpi-fixture.js';
 import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
 import { resetProjectionCatchup } from './helpers/projection-rebuild.js';
@@ -137,6 +139,7 @@ describe('KPI projection critical flow', () => {
       clearProjection(r); await resetProjectionCatchup(r.db);
       expect(await catchUpPhase(r.db, 'sessions')).toBe(PROJECTION_PAGE_SIZE);
       expect(await projectionReadiness(r.db, 'kpi')).toBe('building');
+      expect((await readKpis(r.db, { window: null, now: NOW })).state).toBe('building');
 
       r.prompt('p2', 'a');
       transcript(r, 'a', 'older-primary', 'cursor', 'cursor-v1', NOW - DAY, true);
@@ -194,7 +197,12 @@ describe('KPI projection critical flow', () => {
       await commit(r.db, ...kpiPageStatements('documents', `[${last.after_key}]`));
       expect(r.sqlite.query<{ n: number }, []>('SELECT total_changes() AS n').get()!.n).toBe(writes);
       expect(snapshot(r)).toEqual(settled);
-      clearProjection(r); await resetProjectionCatchup(r.db); await drain(r);
+      clearProjection(r); await resetProjectionCatchup(r.db);
+      const clock = sqliteEnv();
+      try {
+        for (let wakes = 0; await projectionReadiness(r.db, 'kpi') === 'building' && wakes < 20; wakes++) await JOB_IMPLEMENTATIONS['projection-catch-up']!({ ...clock.serverEnv, db: r.db }, NOW, 'sleep');
+      } finally { clock.sqlite.close(); }
+      expect(await projectionReadiness(r.db, 'kpi')).toBe('ready');
       expect(snapshot(r)).toEqual(settled);
     } finally { r.sqlite.close(); }
   });

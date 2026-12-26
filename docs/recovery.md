@@ -47,6 +47,21 @@ When the restore succeeds, Myco removes its staged copy. Any file supplied with 
 
 With `--new-signin`, only the original wrapping key is required when keeping stored credentials; combine `--new-signin --new-credentials` to omit `--secrets-from` entirely. Both paths work with `--fork` as well as replacement. For example: `myco server restore --target cloudflare --from <backup-directory> --new-credentials --new-signin --account-id <account-id> --source-retired --yes`. Then configure GitHub sign-in afterward with `myco server github-app --target local --url <address>` or `myco server github-app --target cloudflare --url <address>`. Hosted create re-runs preserve an existing Secrets Store key. Create and status report whether this machine holds the key file; they cannot verify it against Secrets Store. Keep that file for a restore that retains stored credentials. If it is absent and no independent copy exists, restore asks for stored credentials again with `--new-credentials`. Restore keeps its source and refuses an existing destination. For local recovery, start the restored server with `myco server install --target local`. Verify dashboard sign-in, projects, history, search and new capture before relying on the replacement.
 
+### Remove an export made with an earlier version
+
+Earlier versions could make a small export from the dashboard. Those files stay in the server's storage and every full backup copies them. To remove one, tell the database first; the server then deletes the file. Do not delete the file yourself: while the database still names it, every full backup fails because it is missing.
+
+On a hosted Deployment, use its D1 database name for `DATABASE`. List the exports, then substitute the `id` of the one to remove for `ID` in both places:
+
+```bash
+wrangler d1 execute DATABASE --remote --command "SELECT id,key,datetime(created_at/1000,'unixepoch') AS made,pinned FROM backups ORDER BY created_at"
+wrangler d1 execute DATABASE --remote --command "INSERT OR IGNORE INTO object_releases(physical,kind,created_at) SELECT key,'backup',unixepoch()*1000 FROM backups WHERE id='ID' AND NOT EXISTS (SELECT 1 FROM recovery_holds WHERE released_at IS NULL); DELETE FROM backups WHERE id='ID' AND EXISTS (SELECT 1 FROM object_releases WHERE physical=backups.key) RETURNING key"
+```
+
+On a self-hosted server, stop the service, open `sqlite3 myco.sqlite` in the **Directory** from `myco server status --target local`, run the same statements with `BEGIN IMMEDIATE;` before the removal and `COMMIT;` after it, exit SQLite and start the service.
+
+The removal answers with the key it removed. If it answers with nothing, a full backup is under way: let it finish and run it again. The server deletes the file on its next housekeeping pass; a hosted one keeps it for 30 days first, like every deleted stored file. Full backups made earlier still hold the export.
+
 ## Update and recover an update
 
 Run `myco server update --target local` as the user who runs the local service. Setup installs a separate, versioned program for the service. The first hand-run update of an existing service puts that copy in place. The command selects the newest eligible release on the server’s channel even when the service is down. Updating the machine with `myco update` leaves the service on its selected version.

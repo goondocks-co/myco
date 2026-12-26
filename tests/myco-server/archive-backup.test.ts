@@ -34,7 +34,7 @@ async function archiveEvent(env: ServerEnv): Promise<void> {
   throw new Error('retention did not archive the fixture event');
 }
 
-it.each(['native', 'D1', 'legacy', 'invalid metadata'] as const)('validates full recovery from %s snapshots', async (store) => {
+it.each(['native', 'D1', 'legacy', 'invalid metadata', 'another source'] as const)('validates full recovery from %s snapshots', async (store) => {
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(),'archive-recovery-'));
   const destination = path.join(scratch,'artifact');
   const bucket = memoryBlobStore();
@@ -51,6 +51,7 @@ it.each(['native', 'D1', 'legacy', 'invalid metadata'] as const)('validates full
             await archiveEvent({...source.serverEnv, blobs:bucket});
             if (store === 'legacy' || store === 'invalid metadata') source.sqlite.query('UPDATE events SET payload=? WHERE event_id=?')
               .run(store === 'legacy' ? '{}' : original,eventId);
+            if (store === 'another source') source.sqlite.query('UPDATE events SET event_id=? WHERE event_id=?').run('evt_other_source',eventId);
             source.sqlite.query('VACUUM INTO ?').run(file);
           } finally { source.sqlite.close(); }
         }
@@ -60,6 +61,9 @@ it.each(['native', 'D1', 'legacy', 'invalid metadata'] as const)('validates full
     });
     if (store === 'invalid metadata') {
       await expect(capture).rejects.toThrow('invalid archived event metadata');
+    } else if (store === 'another source') {
+      await expect(capture).rejects.toThrow();
+      await expect(verifyRecoveryBundle(destination)).rejects.toThrow();
     } else {
       expect((await capture).status).toBe('complete');
       bucket.objects.clear();

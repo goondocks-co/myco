@@ -8,10 +8,10 @@ import { revisionHeaders } from '../settings-revision.ts';
 export type RouteTarget = Pick<ParityTarget, 'url' | 'projectId' | 'deploymentId' | 'sql' | 'ownerHeaders' | 'memberHeaders'>;
 
 /**
- * What seeding a target takes besides: a way to embed what its members saved, and to run the release check its owner
+ * What seeding a target takes besides: its object store, a way to embed what its members saved, and to run the release check its owner
  * requested against a modelled GitHub.
  */
-export type SeedTarget = RouteTarget & { primeEmbedding(projectId: string): Promise<void>; checkRelease(): Promise<void> };
+export type SeedTarget = RouteTarget & Required<Pick<ParityTarget, 'objectText'>> & { storeObject(key: string, text: string): Promise<void>; primeEmbedding(projectId: string): Promise<void>; checkRelease(): Promise<void> };
 
 /** An answer's status and body. */
 export interface Answer { status: number; body: any }

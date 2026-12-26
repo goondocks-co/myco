@@ -114,6 +114,8 @@ describe('owner lifecycle mutation gates', () => {
       await expect(changeMemberRole(f.db, OWNER, MEMBER, 'member', '0', NOW)).rejects.toThrow('revision_conflict');
       expect(await changeMemberRole(f.db, OWNER, MEMBER, 'member', '1', NOW + 1)).toEqual({ memberId: MEMBER, role: 'member', roleRevision: '2' });
       await expect(changeMemberRole(f.db, OWNER, OWNER, 'member', '0', NOW)).rejects.toThrow('active_owner');
+      f.sqlite.run('UPDATE members SET revoked_at=? WHERE id=?', [NOW, ADMIN]);
+      await expect(changeMemberRole(f.db, OWNER, ADMIN, 'admin', '0', NOW)).rejects.toThrow('invalid_member');
       expect(f.sqlite.query('SELECT member_id,revision,previous_role,role,actor_id FROM member_role_audit ORDER BY revision').all()).toEqual([
         { member_id: MEMBER, revision: 1, previous_role: 'member', role: 'admin', actor_id: OWNER },
         { member_id: MEMBER, revision: 2, previous_role: 'admin', role: 'member', actor_id: OWNER },

@@ -132,6 +132,10 @@ it('keeps empty cycles constant and incrementally folds new points after the act
     expect(await cycle(f.now+7_200_000)).toBe(Math.ceil(1000/ESTIMATE_PUBLISH_PAGE));
     expect(await cycle(f.now+10_800_000)).toBe(1);
     expect((await estimateForClaim(f.db,'proj_1','title-summary','codex',PROFILE)).estimate).toBeCloseTo(0.2);
+    // The newest fifty settlements are the sample: sixty at another price replace every older one.
+    for(let i=0;i<60;i++)f.history(`newest-${i}`,0.1,'automatic',f.now+10_900_000+i);
+    await cycle(f.now+14_400_000);
+    expect((await estimateForClaim(f.db,'proj_1','title-summary','codex',PROFILE)).estimate).toBeCloseTo(0.1,6);
   }finally{f.sqlite.close();}
 },90_000);
 

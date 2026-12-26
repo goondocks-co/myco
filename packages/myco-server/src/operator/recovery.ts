@@ -12,7 +12,7 @@ export { assertStoredCredentialsOpen } from '../core/secrets.js';
 export { prunableStagings, type RetainedStaging } from '../core/staging-retention.js';
 export { checkHostedImportOptions } from '../db/recovery/hosted-import.js';
 export { acquireRecoveryHold, openRecoveryHold, readRecoveryHold, releaseOperatorHold } from '../db/recovery/holds.js';
-export { restoreUploadFailed } from '../db/recovery/restore-jobs.js';
+export { importUploadUnfinished } from '../db/recovery/restore-jobs.js';
 export { SCHEMA_QUERY, exportedTables, recoverableVirtualTables } from '../db/recovery/schema-catalogue.js';
 export { type RecoveryCredential } from '../db/settings/recovery-credentials.js';
 export { endStatements, feedStatements, isSelectStatement, newStatementScan } from '../db/sql-statements.js';

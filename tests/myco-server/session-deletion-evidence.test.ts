@@ -38,12 +38,14 @@ test('erases session evidence and unlinks retained history', async () => {
       VALUES('proj_1','title-run','run_write','myco_run_sessions',?,2)`, [JSON.stringify({ session_id: S })]);
     e.sqlite.run(`INSERT INTO knowledge_release_state(project_id,id,identity_key,namespace,record_id,source_session_id,state,confidence,evidence_json,checked_at,created_at)
       VALUES('proj_1','release','release','spores','record',?,'released','high',?,1,1)`, [S, JSON.stringify({ source: 'session_start:commit:0' })]);
+    e.sqlite.run(`INSERT INTO run_served_material(project_id,served_id,run_id,session_id,record_id,served_at) VALUES('proj_1','served','title-run',?,'record',1)`, [S]);
     e.sqlite.run(`INSERT INTO raw_resources(project_id,kind,resource_id,reference_id) VALUES('proj_1','event',?,'')`, [eventId]);
     await requestReread(e.db, { projectId: SCOPE.projectId, sessionId: S }, 'owner', NOW);
     const shared = await requestReread(e.db, { agent: 'claude-code' }, 'owner', NOW);
     const countEvidence = () => ({
       git: count(e.sqlite, 'knowledge_git_provenance'),
       raw: count(e.sqlite, 'raw_resources'),
+      served: count(e.sqlite, 'run_served_material'),
       parent: e.sqlite.query(`SELECT parent_session_id,parent_reason,launch_parent_session_id FROM sessions WHERE session_id='child'`).get(),
       run: e.sqlite.query(`SELECT session_ref,run_context,dispatch_spec FROM agent_runs WHERE id='title-run'`).get(),
       release: e.sqlite.query(`SELECT source_session_id,evidence_json FROM knowledge_release_state WHERE id='release'`).get(),
@@ -51,7 +53,7 @@ test('erases session evidence and unlinks retained history', async () => {
       memberships: [count(e.sqlite, 'run_output_membership'), count(e.sqlite, 'work_window_sessions')],
     });
     const expected = {
-      git: 0, raw: 0,
+      git: 0, raw: 0, served: 0,
       // A surviving child keeps its own start fact; the family read never names the deleted session.
       parent: { parent_session_id: S, parent_reason: 'resume', launch_parent_session_id: S },
       run: { session_ref: null, run_context: '{"execution":"direct"}', dispatch_spec: '{"params":{"mode":"owner"},"sessionDeleted":true}' },

@@ -3,7 +3,8 @@ import { expect } from 'bun:test';
 import { toBase64Url } from '@myco-server-worker/base64.js';
 import { WORKER_CAPABILITIES } from '@goondocks/myco-shared/repository';
 import { offeredHarness } from '../../myco-server/helpers/offered-harness.ts';
-import { ageRows, documentsPublished, lit } from '../harness.ts';
+import { sha256Hex } from '@myco-server-worker/hash.js';
+import { ageRows, documentsPublished, lit, type ParityTarget } from '../harness.ts';
 import { client, pick, setting, type RouteTarget, type SeedTarget } from './requests.ts';
 
 /** The runs and runner a Deployment's owner started, and an export its server holds. */
@@ -70,10 +71,19 @@ export async function seedRuns(target: SeedTarget, stamp: number, ended: string)
   // A run the owner withdraws leaves the queue, which counts the hour it waited.
   expect((await owner(target, `/api/projects/${target.projectId}/runs/${await dispatch(target)}/cancel`, { method: 'POST' })).status).toBe(200);
   const queued = await dispatch(target);
-  // An export an earlier server made: its row stays, and no route reads it.
-  const backup = crypto.randomUUID();
-  await target.sql(`INSERT INTO backups(id,key,created_at,size_bytes,counts_json,schema_version,producer) VALUES (${lit(backup)},${lit(`backups/${backup}.ndjson`)},${stamp},2,'{}',854,'upgrade-seed')`);
+  // A pinned export of an earlier server: its object, and the row naming its key, size and digest.
+  const backup = `bk_${crypto.randomUUID()}`, key = `backups/${backup}.jsonl`;
+  const body = `${JSON.stringify({ format: 'myco-backup/1', deploymentId: target.deploymentId, schemaVersion: 854, createdAt: stamp, producer: 'upgrade-seed', counts: {} })}\n`;
+  await target.storeObject(key, body);
+  await target.sql(`INSERT INTO backups(id,key,created_at,size_bytes,counts_json,schema_version,producer,pinned,sha256)
+    VALUES (${lit(backup)},${lit(key)},${stamp},${body.length},'{}',854,'upgrade-seed',1,${lit(await sha256Hex(body))})`);
   return { queued, claimed, running, runner, backup };
+}
+
+/** A stored export as the server holds it: its row and its object's text. */
+export async function observeExport(target: Pick<ParityTarget, 'sql' | 'objectText'>, id: string): Promise<unknown> {
+  const [row] = await target.sql(`SELECT key,created_at,size_bytes,schema_version,pinned,sha256 FROM backups WHERE id=${lit(id)}`);
+  return { row, text: row === undefined ? null : await target.objectText!(String(row.key)) };
 }
 
 /** What the owner reads of the seeded runs, runner and catalog. */

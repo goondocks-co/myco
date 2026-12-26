@@ -2,10 +2,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 
-interface Reply { id: string; url?: string; headers?: Record<string, string>; error?: string; results?: Array<{ results: Record<string, unknown>[] }>;records?:unknown[] }
+interface Reply { id: string; url?: string; headers?: Record<string, string>; error?: string; results?: Array<{ results: Record<string, unknown>[] }>;records?:unknown[]; text?: string | null }
 const COMMAND_TIMEOUT_MS = 120_000;
 
-interface Command { op: 'start' | 'sql' | 'stop' | 'close'|'read-trace'|'alarm'|'embedding'|'release'; tag?: string; sql?: string; params?: readonly unknown[]; config?: string; persist?: string; vars?: Record<string, string>;clockName?:string;at?:number;projectId?:string }
+interface Command { op: 'start' | 'sql' | 'stop' | 'close'|'read-trace'|'alarm'|'embedding'|'release'|'object'; key?: string; text?: string; tag?: string; sql?: string; params?: readonly unknown[]; config?: string; persist?: string; vars?: Record<string, string>;clockName?:string;at?:number;projectId?:string }
 
 /** One Wrangler dev controller per shard; HTTP goes directly to its local workerd listener. */
 export function devSession(serverDir: string) {

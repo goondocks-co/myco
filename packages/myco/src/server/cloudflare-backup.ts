@@ -1,5 +1,5 @@
 import {
-  FAILED_RESTORE_UPLOAD_SQL, recoveryHoldOf, recoveryHoldSql, CLOSED_OPERATOR_EXPORT_BOUND_MS, exportStartSql, operatorExportHold,
+  UNFINISHED_IMPORT_UPLOAD_SQL, recoveryHoldOf, recoveryHoldSql, CLOSED_OPERATOR_EXPORT_BOUND_MS, exportStartSql, operatorExportHold,
   operatorExportStart, releaseClosedOperatorExportSql,
 } from '@goondocks/myco-server/hosted';
 import type { CommandRunner } from './runner.js';
@@ -282,10 +282,10 @@ export async function backupCloudflareDeployment(
         throw error;
       }
     },
-    restoreFailed: async (key) => {
+    importUnfinished: async (key) => {
       const { results } = await queryD1Answer({ accountId: record.accountId, databaseId, login: operator, fetch: options.fetch, report: options.report,
-        ...options.d1Export }, FAILED_RESTORE_UPLOAD_SQL, [key]);
-      return z.array(z.object({ failed: z.literal(1) })).parse(results).length > 0;
+        ...options.d1Export }, UNFINISHED_IMPORT_UPLOAD_SQL, [key]);
+      return z.array(z.object({ unfinished: z.literal(1) })).parse(results).length > 0;
     },
   }, options.report, options.retry);
 }

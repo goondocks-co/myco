@@ -4,7 +4,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Database } from 'bun:sqlite';
-import { restoreUploadFailed } from '@myco-server-worker/db/recovery/restore-jobs.js';
+import { drainObjectReleases } from '@myco-server-worker/core/object-release.js';
+import { acquireRecoveryHold, releaseRecoveryHold } from '@myco-server-worker/db/recovery/holds.js';
+import { importUploadUnfinished } from '@myco-server-worker/db/recovery/restore-jobs.js';
 import { tombstoneSession } from '@myco-server-worker/core/tombstones.js';
 import { advanceSessionDeletions, deletionProgress } from '@myco-server-worker/db/sessions/deletion.js';
 import { SERVER_SCHEMA_VERSION } from '@myco-server-worker/constants.js';
@@ -19,6 +21,7 @@ import { runningImport } from '../myco-server/helpers/stored-export.js';
 import { idleAt, seedLegacyPack, sessionPackFixture } from '../myco-server/helpers/session-pack.js';
 import { ObjectReadError } from '@myco/server/object-read.js';
 
+const NOW = 1_800_000_000_000;
 const LEGACY_BODIES = ['first content', 'second content'] as const;
 
 function legacyBodies(): Map<string, string> {
@@ -88,14 +91,27 @@ const sameLengthSubstitute = (body: string): string => body.replace('lineage', '
 
 describe('verified recovery artifacts', () => {
   // Two whole bundle copies and a verification: about 10 s on a laptop and 24 s on a CI runner, so it declares its own limit.
-  it('carries the exact upload of a restore that has started applying rows', async () => {
+  it('carries the upload of an import an update cut short, held through a release, and completes without it only while the import never finished', async () => {
     const f = fixture();
     try {
       const { id, key, body } = await runningImport(f.source.sqlite, f.source.bucket);
-      f.bodies.set(key, body);
-      await createRecoveryBundle(f.destination, f.adapter);
+      const hold = 'fixture-recovery-hold';
+      expect(await acquireRecoveryHold(f.source.db, hold, NOW)).toBe(true);
+      await createRecoveryBundle(f.destination, {
+        ...f.adapter,
+        snapshot: async (file, workDir) => {
+          const captured = await f.adapter.snapshot(file, workDir);
+          f.source.sqlite.run("INSERT INTO object_releases(physical,kind,created_at) VALUES(?,'upload',1)", [key]);
+          await drainObjectReleases(f.source.serverEnv, NOW + 2);
+          return captured;
+        },
+        blob: async (object, workDir) => object.key === key ? (await f.source.bucket.get(key))?.body ?? null : f.adapter.blob(object, workDir),
+      });
       const file = path.join(f.destination, 'blobs', key);
       expect(fs.readFileSync(file, 'utf8')).toBe(body);
+      expect(await releaseRecoveryHold(f.source.db, hold, NOW + 3, 'closed')).toBe(true);
+      await drainObjectReleases(f.source.serverEnv, NOW + 4);
+      expect(await f.source.bucket.head(key)).toBeNull();
       fs.unlinkSync(file);
       await expect(verifyRecoveryBundle(f.destination)).rejects.toThrow(key);
       const missing = (object: Parameters<RecoveryAdapter['blob']>[0], workDir: string) =>
@@ -104,13 +120,15 @@ describe('verified recovery artifacts', () => {
         fs.copyFileSync(path.join(f.destination, 'myco.sqlite'), file);
         return Promise.resolve({ configuration: {}, credentialsRequired: [] });
       };
-      await expect(createRecoveryBundle(path.join(f.root, 'running-upload'), { ...f.adapter, snapshot, blob: missing }))
-        .rejects.toThrow(key);
-      f.source.sqlite.run("UPDATE restore_jobs SET state='failed',completed_at=2 WHERE id=?", [id]);
-      const accepted = await createRecoveryBundle(path.join(f.root, 'failed-upload'), {
-        ...f.adapter, snapshot, blob: missing, restoreFailed: key => restoreUploadFailed(f.source.db, key),
+      const without = (name: string) => createRecoveryBundle(path.join(f.root, name), {
+        ...f.adapter, snapshot, blob: missing, importUnfinished: key => importUploadUnfinished(f.source.db, key),
       });
-      expect(accepted).toMatchObject({ status: 'complete', uncopiedObjects: [{ key, reason: 'restore_ended' }] });
+      const omitted = { status: 'complete', uncopiedObjects: [{ key, reason: 'restore_ended' }] };
+      expect(await without('cut-short')).toMatchObject(omitted);
+      f.source.sqlite.run("UPDATE restore_jobs SET state='failed',completed_at=2 WHERE id=?", [id]);
+      expect(await without('failed')).toMatchObject(omitted);
+      f.source.sqlite.run("UPDATE restore_jobs SET state='complete' WHERE id=?", [id]);
+      await expect(without('finished')).rejects.toThrow(key);
     } finally { f.cleanup(); }
   }, 60_000);
 

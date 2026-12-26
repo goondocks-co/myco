@@ -237,6 +237,8 @@ export async function bootCloudflare(options: CloudflareBootOptions = {}): Promi
       // The Deployment's users write at the latest schema; their rows are carried to the last release's schema, which
       // every later file upgrades through Wrangler's own apply, with Wrangler's ledger naming every released file.
       await seedDeployment({ url, projectId: PROJECT_ID, deploymentId, sql: workerdSql, ownerHeaders, memberHeaders,
+        storeObject: async (key, text) => { await runtime.command({ op: 'object', tag, key, text }); },
+        objectText: async (key) => (await runtime.command({ op: 'object', tag, key })).text ?? null,
         primeEmbedding: async (projectId) => { await runtime.command({ op: 'embedding', tag, clockName: CLOCK_NAME, projectId }); },
         checkRelease: async () => { await runtime.command({ op: 'release', tag, clockName: CLOCK_NAME }); } });
       await runtime.command({ op: 'stop', tag });
@@ -281,6 +283,7 @@ export async function bootCloudflare(options: CloudflareBootOptions = {}): Promi
         if (!res.ok) throw new Error(`the scheduled wake answered ${res.status}`);
         await res.body?.cancel();
       },
+      objectText: async (key) => (await runtime.command({ op: 'object', tag, key })).text ?? null,
       clockAlarm:async(at)=>{await runtime.command({op:'alarm',tag,clockName:CLOCK_NAME,at});},
       primeEmbedding:async(projectId)=>{await runtime.command({op:'embedding',tag,clockName:CLOCK_NAME,projectId});},
       readTrace:async()=>{
