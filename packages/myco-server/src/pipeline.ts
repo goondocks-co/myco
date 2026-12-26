@@ -12,9 +12,10 @@ import { AUTH_SETUP_CODES, MEMBER_SENT_AT_HEADER, RUNNER_REMOVED_CODE } from '@g
 import { SIGN_IN_UNCONFIGURED } from '@goondocks/myco-shared/setup-guidance';
 import { SERVER_UPDATING } from '@goondocks/myco-shared/live-marks';
 import { isOperationHandler, type CarriedInput, type ProtocolOperation, type RunControlOperation, type SessionOperation } from './auth/operation-handler.js';
-import { admittedProjects, exchangeAdmission, type Authorized } from './auth/authorization.js';
+import { admittedProjects, exchangeAdmission, holderOf, type Authorized } from './auth/authorization.js';
 import { ProjectWriteRefused, ResourceWriteRefused, MemberWriteRefused, type DecisionRefusal } from './auth/member-write-store.js';
 import { credentialWriteStore, RunnerWriteRefused } from './auth/write-authority-store.js';
+import { recordHeldPerson } from './db/identity/held-people.js';
 import { authorizeHttp, sessionRefusal } from './auth/http-authorization.js';
 import { deny, type Principal } from './auth/operation-input.js';
 import { emptyBodyRefusal, LINK_REQUIRES_ADMIN } from './auth/members.js';
@@ -748,6 +749,15 @@ export function createServer(deps: ServerDeps) {
       credential: { expiresAt: auth.expiresAt, lineageRoot: auth.lineageRoot, lineageStartedAt: auth.lineageStartedAt, runtime: auth.runtime, report: machineContractHeaders(request) } }, deps.now);
   }
 
+  /** Records whom a held repository refused, for an administrator, once the refusal is answered. A failure is reported and changes nothing. */
+  function noteHeldPerson(env: ServerEnv, memberId: string, projectId: string | undefined, now: number): void {
+    if (projectId === undefined) return;
+    env.afterResponse(async () => {
+      try { await recordHeldPerson(env.db, memberId, projectId, now); }
+      catch (error) { emit({ kind: 'held_person_unrecorded', memberId, error_class: classify(error, errorClassifierOf(env)) }); }
+    });
+  }
+
   /** A request answered on the presented credential alone. No header it carries names a Project; only the path of a route that declares one does. */
   async function asCredential(request: Request, env: ServerEnv, auth: MemberAuth, machineId: string, route: CredentialRoute, params: Record<string, string>, now: number): Promise<Response> {
     try {
@@ -767,6 +777,7 @@ export function createServer(deps: ServerDeps) {
         if (code === 'lookup_miss') return Response.json({ persisted: true, project: null });
         if (code === 'repository_held') {
           refused(auth, shapeOf(route), code);
+          noteHeldPerson(env, auth.memberId, holderOf(authorization), now);
           return heldElsewhere();
         }
         if (code === 'no_project') return refuse(auth, route, message, code);

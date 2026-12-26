@@ -11,7 +11,7 @@ import { accountSession, assignRole, browser, client, joinMember, memberView, pe
 import { mcp, owner, putSetting, resetSetting, runTool } from '../clients/requests.ts';
 import { askTitle, cancelRun, dispatch, repository } from '../clients/runs.ts';
 import { PARITY_OPERATOR } from '../github-fixture.ts';
-import { documentsPublished, MEMBER_ID, memberHeadersFor, type ParityTarget } from '../harness.ts';
+import { documentsPublished, MEMBER_ID, memberHeadersFor, waitFor, type ParityTarget } from '../harness.ts';
 import { revisionHeaders } from '../settings-revision.ts';
 import type { Case } from './cases.ts';
 import type { Answer } from './compare.ts';
@@ -110,6 +110,13 @@ const joined = async ({ target }: Asked): Promise<Needed> => ({ memberId: (await
 let accounts = 830_000_000;
 const linked = async ({ target }: Asked): Promise<Needed> => { const sub = String(accounts += 1); return { memberId: (await person(target, sub)).id, sub }; };
 const grant = async (asked: Asked): Promise<Needed> => ({ grantId: (await posted(asked.target, `${project(asked)}/grants`, { label: 'walk spare' }, 201)).id });
+/** A person whose machine named the Project's repository and was refused, once an administrator is asked about them. */
+async function heldPerson({ target, held }: Asked): Promise<Needed> {
+  const { id: memberId, token } = await joinMember(target);
+  expect((await client(target, '/members/projects/resolve', { rootKey: rootKey(), label: 'held', remote: `https://${held.remote.includes('/') ? held.remote : `github.com/parity/${held.remote}`}` }, token)).body).toMatchObject({ code: 'repository_held' });
+  await waitFor(() => owner(target, '/api/attention'), ({ body }) => body.items.some((item: { memberId?: string }) => item.memberId === memberId));
+  return { memberId };
+}
 /** A repository the sender's own machine reported. */
 async function reported({ target, persona }: Asked): Promise<Needed> {
   const { machineId, token } = await persona.spare!();
@@ -180,6 +187,7 @@ const GIVEN: Record<string, Writing> = {
   ...alike(['POST /api/projects/{projectId}/sessions/{sessionId}/tombstone', 'POST /api/projects/{projectId}/sessions/{sessionId}/end'], { needs: prompted }),
   ...alike(['POST /api/members/{memberId}/revoke', 'POST /api/members/{memberId}/link-github'], { needs: joined }),
   ...alike(['PUT /members/projects/{projectId}/members/{memberId}', 'PUT /api/projects/{projectId}/members/{memberId}'], { needs: linked }),
+  'POST /api/projects/{projectId}/members/{memberId}/held-work/dismiss': { needs: heldPerson },
   ...alike(['POST /api/projects/{projectId}/grants/{grantId}/rotate', 'POST /api/projects/{projectId}/grants/{grantId}/revoke'], { needs: grant }),
   ...alike(['POST /api/uncaptured/{machineId}/{rootKey}/dismiss', 'POST /api/uncaptured/{machineId}/{rootKey}/restore'], { needs: reported }),
   ...alike(['POST /api/credentials/{id}/revoke', 'POST /api/machines/{machineId}/stop'], { needs: spared }),

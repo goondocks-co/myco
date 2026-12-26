@@ -133,6 +133,7 @@ export type AttentionItem =
   | { kind: 'member_naming_failed'; tone: 'warn'; members: Array<{ memberId: string; errorClass: string; failures: number; lastFailedAt: number }>; hasMore: boolean }
   | { kind: 'people_placed'; tone: 'warn'; generation: number; people: number; projects: number; unresolved: number; endedSignIns: number; endedCodes: number }
   | { kind: 'people_in_no_project'; tone: 'warn'; people: number }
+  | { kind: 'person_held'; tone: 'warn'; memberId: string; memberLabel: string | null; projectId: string; projectName: string; since: number; latestAt: number }
   | { kind: 'job_failing'; tone: 'warn'; affects: JobArea; jobs: string[]; reason: string; failures: number; since: number; latestAt: number }
   | { kind: 'stored_files_failing'; tone: 'bad'; /** What this server runs on. */ target: DeploymentTarget; reason: string; since: number; latestAt: number }
   | { kind: 'schema_mismatch'; tone: 'bad'; expected: number; found: number | null }

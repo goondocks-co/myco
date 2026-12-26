@@ -88,6 +88,7 @@ import { type ProjectCapability, observedSettingsGuard } from './settings.js';
 import { projectWorkEnabled } from '../db/settings/admission.js';
 import { HARNESS_MEMBER_ID, WORKER_LEASE_MS, MAX_RUN_ERROR_CHARS, RUN_ID_PREFIX } from '../constants.js';
 import { pruneUncaptured } from '../db/sessions/uncaptured-reports.js';
+import { pruneHeldPeople } from '../db/identity/held-people.js';
 import { runnerContactWrite, pruneWorkerContacts, recentWorkerCapabilities, recentWorkerReports, WORKER_CONTACT_RETENTION_MS } from './worker-contacts.js';
 import { catalogResolution, pruneModelCatalogs, runnerModelLists, type CatalogOwner } from './model-catalogs.js';
 import { LEASE_UNHELD, type WorkerPrincipal } from './worker-lease.js';
@@ -1219,6 +1220,8 @@ export async function expireLeases(env: ServerEnv, now: number): Promise<number>
   await pruneModelCatalogs(env.db, now, DRAIN_BATCH);
   // And forgets a repository no machine has reported for a month, bounded the same way.
   await pruneUncaptured(env.db, now, DRAIN_BATCH);
+  // And people whose held work no machine was refused for lately, bounded the same way.
+  await pruneHeldPeople(env.db, now, DRAIN_BATCH);
   // And logins nobody saved, entries removed longer ago than an undo reaches, tests nobody answered, and values held for jobs that have ended.
   await commit(env.db, ...sweepTests(now, { unanswered: testLapsed('', false), notReached: testLapsed('', true) }), ...sweepList(now, [...(await otherUses(env.db)).keys()]), releaseHeldSecrets());
   return settled;

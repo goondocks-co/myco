@@ -234,6 +234,8 @@ export interface NeedsYouWords {
   title: string;
   detail: string;
   action: { label: string; to: string } | null;
+  /** The person to add to a project, or whose held work to dismiss, here. */
+  held?: { memberId: string; projectId: string };
   /** The way to say no to it, where the product has one: a place to change what raises it, or a capability to turn off for a project. */
   decline?: Decline;
 }
@@ -401,6 +403,12 @@ export function attentionWords(item: AttentionItem, now: number, projectName: (p
       return { title: placedWords(item), detail: placementDetail(item), action: { label: 'Review', to: PLACEMENT_PATH }, decline: { dismiss: item.generation } };
     case 'people_in_no_project':
       return { title: `${count(item.people, 'person is', 'people are')} in no project`, detail: 'A member sees only the projects they are in, so they see none yet. Add them to the projects they work on.', action: { label: 'Add to a project', to: PLACEMENT_PATH } };
+    case 'person_held':
+      return {
+        title: `${memberLabel({ id: item.memberId, label: item.memberLabel }) ?? 'A teammate'} isn’t in ${item.projectName}, so their work there is held`,
+        detail: `Held ${sinceWords(item.since, now)}. Their machine keeps it for ${HELD_CAPTURE_TTL_DAYS} days, and anything older is lost. Add them and what it kept arrives.`,
+        action: null, held: { memberId: item.memberId, projectId: item.projectId },
+      };
     case 'unreadable_secrets':
       return {
         title: item.paused,
@@ -552,6 +560,7 @@ export const ATTENTION_CHECKS: Readonly<Record<AttentionKind, string>> = {
   run_body_stuck: 'saved run text',
   people_placed: 'who is in which project',
   people_in_no_project: 'people in no project',
+  person_held: 'work held for people outside a project',
   schema_mismatch: 'the database',
   unreadable_secrets: 'stored keys',
   quick_jobs_held: 'quick jobs',

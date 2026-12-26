@@ -27,6 +27,8 @@ const added = ({ answer, refuse }: Envelope) => (result: { membership: object } 
 export const handleAddProjectMember = administration('addProjectMember', unstated(dashboard), added(dashboard));
 export const handleCredentialAddProjectMember = credentialAdministration('addProjectMember', unstated(wire), added(wire));
 
+export const handleDismissHeldPerson = administration('dismissHeldPerson', unstated(dashboard));
+
 const MALFORMED = 'malformed cursor';
 interface Asked { searchParams: URLSearchParams }
 /** A page of the size asked for, after the position its cursor names. A cursor that names none is refused. */

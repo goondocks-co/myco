@@ -93,7 +93,12 @@ export function useAccessActions() {
     }),
     addToProject: useMutation({
       mutationFn: ({ memberId, projectId }: { memberId: string; projectId: string }) => putJson<unknown>(`/api/projects/${encodeURIComponent(projectId)}/members/${encodeURIComponent(memberId)}`, {}),
-      ...thenRead(() => refresh('members', 'memberships', 'projects')),
+      ...thenRead(() => refresh('members', 'memberships', 'projects', 'attention')),
+    }),
+    dismissHeld: useMutation({
+      mutationFn: ({ memberId, projectId }: { memberId: string; projectId: string }) =>
+        postJson<{ dismissed: boolean }>(`/api/projects/${encodeURIComponent(projectId)}/members/${encodeURIComponent(memberId)}/held-work/dismiss`, {}),
+      ...thenRead(() => refresh('attention')),
     }),
     dismissPlacement: useMutation({ mutationFn: (generation: number) => postJson<PlacementAnswer>('/api/placement/dismiss', { generation }), ...thenRead(() => refresh('placement', 'attention')) }),
     // A minted key lives only in the page's own state: the mutation keeps no copy once it has answered.

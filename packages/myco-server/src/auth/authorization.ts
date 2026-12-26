@@ -191,6 +191,10 @@ function resourceOf(declaration: AuthorizationDeclaration, subject: Authorizatio
 const destination = ({ projectId, archivedAt, startRevision }: ProjectEvidence): Destination =>
   Object.freeze({ projectId, archivedAt, startRevision });
 
+/** Which Project holds the repository a refusal is about. Kept beside the refusal, never in it, so no answer can carry it. */
+const holders = new WeakMap<Denial, string>();
+export const holderOf = (refusal: Denial): string | undefined => holders.get(refusal);
+
 function scopeFor(declaration: AuthorizationDeclaration, subject: AuthorizationSubject, selectors: Selectors,
   snapshot: AuthorizationSnapshot, held?: HeldEvidence, placement: Placement | null = null): Scope | Denial {
   const { source } = declaration;
@@ -213,7 +217,9 @@ function scopeFor(declaration: AuthorizationDeclaration, subject: AuthorizationS
     if (subject.boundProjectId) {
       if (!project && placement !== null && (placement.remote !== null || placement.told !== null)) return deny('no_project');
     } else if (remoteHolder !== null && (named === null || projectId !== undefined) && !projects.some(row => row.projectId === remoteHolder)) {
-      return deny('repository_held', REPOSITORY_HELD);
+      const refusal = deny('repository_held', REPOSITORY_HELD);
+      holders.set(refusal, remoteHolder);
+      return refusal;
     }
     return { kind: 'place', intent: source.intent, destination: project && destination(project) };
   }

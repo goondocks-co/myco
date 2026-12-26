@@ -4,6 +4,7 @@ import { ownershipOperations } from '../core/ownership-operations.js';
 import { peoplePage, type PersonRow } from '../db/identity/access-pages.js';
 import { membershipPage } from '../db/identity/membership-pages.js';
 import { dismissPlacement, placementSummary, unresolvedPage, type PlacementSource } from '../db/identity/placement-review.js';
+import { dismissHeldPerson } from '../db/identity/held-people.js';
 import { sandboxRefusal } from '../db/identity/enrollment.js';
 import { changeMembership, membershipRefusedAs } from '../db/identity/project-memberships.js';
 import { emit } from '../telemetry.js';
@@ -79,6 +80,12 @@ export const administrationOperations = {
     const written = membership.startRevision === revision + 1 && membership.addedBy === memberId && membership.addedAt === now;
     if (written) emit({ kind: 'project_member_added', memberId: person.id, projectId, actor: memberId });
     return { membership };
+  },
+  /** Dismisses the held work of one person in one Project, whether or not any is recorded. */
+  async dismissHeldPerson({ env, memberId, now, target, projectId }: Administrator) {
+    if (projectId === null) throw new Error('Expected an admission to one Project');
+    await dismissHeldPerson(env.db, target().id, projectId, memberId, now);
+    return { dismissed: true };
   },
   memberships: ({ env }: Administrator, { memberId, ...ask }: { memberId?: string } & Parameters<typeof membershipPage>[2]) => membershipPage(env.db, { memberId }, ask),
   projectMembers({ env, projectId }: Administrator, ask: Parameters<typeof membershipPage>[2]) {

@@ -6,6 +6,7 @@
 import { describe, expect, it } from 'bun:test';
 import { PROJECT_LIMIT_REACHED } from '@goondocks/myco-shared/vocabulary';
 import { commit } from '@myco-server-worker/db/index.js';
+import { pruneHeldPeople } from '@myco-server-worker/db/identity/held-people.js';
 import { membershipChange } from '@myco-server-worker/db/identity/project-memberships.js';
 import worker from '@myco-server-worker/index.js';
 import { issueMemberToken } from './helpers/member-token.js';
@@ -213,6 +214,64 @@ describe('a repository’s address', () => {
       expect({ route, archived, status: answer.status, body: await json(answer) }).toEqual({ route, archived, status, body });
       expect(r.placed()).toEqual(before);
     }
+  });
+
+  it('refused to a person needs an administrator until the person is added or it is dismissed, and changes nothing the person is told', async () => {
+    const r = await rig(), day = 86_400_000;
+    r.sqlite.run("INSERT INTO project_remotes(remote,project_id,first_seen_at) VALUES(?,'proj_2',1)", [ADDRESS]);
+    const refuse = async (env: object = r.env) => {
+      const answer = await worker.fetch(memberPost(r.tokens[MEMBER].token, { rootKey: ROOT, label: 'engine', remote: REMOTE }, '/members/projects/resolve', { [PROJECT_HEADER]: '' }), env as typeof r.env, r.deferred as never);
+      await Promise.all(r.deferred.pending.splice(0));
+      return { status: answer.status, headers: [...answer.headers].filter(([name]) => name !== 'date'), body: await answer.text() };
+    };
+    const kept = () => r.rows('SELECT * FROM project_held_people'), aged = (ms: number) => r.sqlite.run('UPDATE project_held_people SET first_refused_at=first_refused_at-?1,last_refused_at=last_refused_at-?1', [ms]);
+    const call = async (person: typeof ADMIN | typeof MEMBER, path: string, method: string) => {
+      const answer = await worker.fetch(new Request(`https://s${path}`, { method, body: method === 'GET' ? undefined : '{}', headers: { cookie: await ownerCookie(r.db, Date.now(), person === ADMIN ? LINKED_SUB : MEMBER_SUB), origin: 'https://s', 'content-type': 'application/json', 'cf-connecting-ip': '1.2.3.4' } }), r.env);
+      return { status: answer.status, body: await json(answer) };
+    };
+    const needs = async () => ((await call(ADMIN, '/api/attention', 'GET')).body.items as { kind: string }[]).filter(item => item.kind === 'person_held');
+    const PLACE = `/api/projects/proj_2/members/${MEMBER}`, DISMISS = `${PLACE}/held-work/dismiss`;
+
+    // A server that cannot write the record answers as one that did, and so does each later refusal.
+    r.sqlite.run("CREATE TRIGGER unwritable BEFORE INSERT ON project_held_people BEGIN SELECT RAISE(ABORT,'unwritable'); END");
+    const answered = await refuse();
+    expect([JSON.parse(answered.body), kept()]).toEqual([held, []]);
+    r.sqlite.run('DROP TRIGGER unwritable');
+    expect(await refuse()).toEqual(answered);
+    const [first] = kept();
+    expect(await needs()).toEqual([{ kind: 'person_held', tone: 'warn', memberId: MEMBER, memberLabel: expect.anything(), projectId: 'proj_2', projectName: expect.any(String), since: first!.first_refused_at, latestAt: first!.last_refused_at }] as never);
+    expect(await refuse()).toEqual(answered);
+    expect(kept()).toEqual([first!]);
+    aged(2 * 3_600_000);
+    expect(await refuse()).toEqual(answered);
+    expect(kept()).toMatchObject([{ first_refused_at: Number(first!.first_refused_at) - 2 * 3_600_000, last_refused_at: expect.any(Number) }]);
+    expect(Number(kept()[0]!.last_refused_at)).toBeGreaterThanOrEqual(Number(first!.last_refused_at));
+
+    // A member neither reads it nor dismisses it, and nothing they may read moves with it.
+    expect([(await call(MEMBER, '/api/attention', 'GET')).status, (await call(MEMBER, DISMISS, 'POST')).status, (await needs()).length]).toEqual([403, 403, 1]);
+
+    // Dismissed, it stays away while the refusals go on, and comes back only after a week without one.
+    expect(await call(ADMIN, DISMISS, 'POST')).toEqual({ status: 200, body: { dismissed: true } });
+    aged(6 * day);
+    expect([await refuse(), await needs()]).toEqual([answered, []]);
+    expect(kept()).toMatchObject([{ dismissed_by: ADMIN }]);
+    aged(7 * day);
+    expect([await refuse(), (await needs()).length]).toEqual([answered, 1]);
+    aged(7 * day);
+    expect(await needs()).toEqual([]);
+    await pruneHeldPeople(r.db, Date.now(), 10);
+    expect(kept()).toEqual([]);
+
+    // Archived, a Project needs nobody added; back again, it does until the person is in it or gone.
+    for (const [archived, items] of [[1, 0], [null, 1]] as const) {
+      r.sqlite.run("UPDATE projects SET archived_at=? WHERE project_id='proj_2'", [archived]);
+      expect([await refuse(), kept().length, (await needs()).length]).toEqual([answered, items, items]);
+    }
+    expect((await call(ADMIN, PLACE, 'PUT')).status).toBe(200);
+    expect([kept(), await needs()]).toEqual([[], []]);
+    expect(JSON.parse((await refuse()).body)).toMatchObject({ persisted: true, projectId: 'proj_2' });
+    r.sqlite.run('INSERT INTO project_held_people(member_id,project_id,first_refused_at,last_refused_at) VALUES(?,?,?,?)', [MEMBER, 'proj_1', Date.now(), Date.now()]);
+    expect([(await needs()).length, (await call(ADMIN, `/api/members/${MEMBER}/revoke`, 'POST')).status, kept()]).toEqual([1, 200, []]);
   });
 
   it('is placed by no credential bound to another Project, which is told nothing of who holds it', async () => {

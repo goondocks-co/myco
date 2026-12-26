@@ -32,6 +32,10 @@ const uncaptured = write<[member: string, now: number, actor: string]>({
   name: 'memberRevocation.uncaptured',
   sql: `DELETE FROM uncaptured_roots WHERE member_id=?1 AND ${CARRIES_REVOCATION}`,
 });
+const heldWork = write<[member: string, now: number, actor: string]>({
+  name: 'memberRevocation.heldWork',
+  sql: `DELETE FROM project_held_people WHERE member_id=?1 AND ${CARRIES_REVOCATION}`,
+});
 const loginLabel = write<[member: string, now: number, actor: string, prefix: string]>({
   name: 'memberRevocation.loginLabel',
   sql: `DELETE FROM schema_meta WHERE key=(SELECT ?4||github_id FROM members WHERE id=?1) AND ${CARRIES_REVOCATION}`,
@@ -39,7 +43,7 @@ const loginLabel = write<[member: string, now: number, actor: string, prefix: st
 
 /** The statements of one member revocation for the caller's `commitNamed`: the member row first, everything else keyed to that revocation. */
 export function memberRevocationWrites(memberId: string, actor: string, now: number): {
-  member: Bound<{ id: string }>; credentials: Bound; invitations: Bound; linkKeys: Bound; telemetryKeys: Bound[]; uncaptured: Bound; loginLabel: Bound;
+  member: Bound<{ id: string }>; credentials: Bound; invitations: Bound; linkKeys: Bound; telemetryKeys: Bound[]; uncaptured: Bound; heldWork: Bound; loginLabel: Bound;
 } {
   const facts = [memberId, now, actor] as const;
   return {
@@ -49,6 +53,7 @@ export function memberRevocationWrites(memberId: string, actor: string, now: num
     linkKeys: linkKeys.bind(...facts),
     telemetryKeys: endLiveTelemetryKeys(now, memberId),
     uncaptured: uncaptured.bind(...facts),
+    heldWork: heldWork.bind(...facts),
     loginLabel: loginLabel.bind(...facts, GITHUB_LOGIN_KEY_PREFIX),
   };
 }
