@@ -52,15 +52,19 @@ const deploymentRollup = read<[], LearningRollup>({ name: 'learningCounts.deploy
 const projectRollup = read<[project: string], LearningRollup>({ name: 'learningCounts.project', sql: `SELECT ${ROLLUP} FROM (${COUNTED} WHERE c.project_id=?1)` });
 /**
  * When the next session's turns are summarized: `?1` while one is ready now, else the nearest deadline ahead. The index
- * holds only sessions still waiting for theirs, nearest last.
+ * holds only sessions whose deadline no pass has promoted yet, the nearest last, so its walk is over sessions active
+ * within one quiet spell, not over history.
  */
-const nextCards = read<[now: number, project: string | null], { at: number | null }>({ name: 'learningCounts.nextCards',
-  sql: `SELECT CASE WHEN EXISTS(SELECT 1 FROM learning_ready_projects r WHERE r.stage='cards' AND r.ready>0 AND (?2 IS NULL OR r.project_id=?2) AND ${takes('r.project_id')}) THEN ?1
+const nextCardsSql = (scope: { ready: string; ahead: string }) => `SELECT CASE
+    WHEN EXISTS(SELECT 1 FROM learning_ready_projects r WHERE r.stage='cards'${scope.ready} AND r.ready>0 AND ${takes('r.project_id')}) THEN ?1
     ELSE (SELECT l.card_deadline FROM learning_sessions l INDEXED BY idx_learning_card_deadline
-      WHERE l.aged_out_at IS NULL AND l.card_deadline IS NOT NULL AND l.card_promoted_at IS NOT l.card_deadline
-        AND (?2 IS NULL OR l.project_id=?2) AND ${takes('l.project_id')} ORDER BY l.card_deadline LIMIT 1) END AS at` });
+      WHERE l.aged_out_at IS NULL AND l.card_deadline IS NOT NULL AND l.card_promoted_at IS NOT l.card_deadline${scope.ahead}
+        AND ${takes('l.project_id')} ORDER BY l.card_deadline LIMIT 1) END AS at`;
+const deploymentNextCards = read<[now: number], { at: number | null }>({ name: 'learningCounts.nextCards', sql: nextCardsSql({ ready: '', ahead: '' }) });
+const projectNextCards = read<[now: number, project: string], { at: number | null }>({ name: 'learningCounts.projectNextCards',
+  sql: nextCardsSql({ ready: ' AND r.project_id=?2', ahead: ' AND l.project_id=?2' }) });
 export const readNextCards = async (db: RelationalStore, now: number, scope: { projectId: string } | undefined): Promise<number | null> =>
-  (await first(db, nextCards.bind(now, scope?.projectId ?? null)))?.at ?? null;
+  (await first(db, scope === undefined ? deploymentNextCards.bind(now) : projectNextCards.bind(now, scope.projectId)))?.at ?? null;
 const readyProjects = read<[], { n: number }>({ name: 'learningCounts.readyProjects', sql: 'SELECT COUNT(*) AS n FROM (SELECT DISTINCT project_id FROM learning_ready_projects WHERE ready>0)' });
 
 /** One read of the maintained rollup, Deployment-wide or for one Project, and how many Projects have ready work. */

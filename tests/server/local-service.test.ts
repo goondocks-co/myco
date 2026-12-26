@@ -252,7 +252,7 @@ describe('a unit loaded again from a process of its own', () => {
     expect(result.status).toBe(false);
     // Pauses of 1, 2, 4, 8, 8, 8 s reach the 30 s window on the seventh load.
     expect(loads(result.calls)).toBe(7);
-    expect(result.log).toMatch(/could not be loaded again; it runs again at the next login, or after: launchctl load -w \S+\.plist\n$/);
+    expect(result.log).toMatch(/could not be loaded again; it runs again at the next login, or once \S+\.plist is loaded by hand\n$/);
   });
 
   it('says so when it is stopped after the unload', () => {
@@ -276,7 +276,7 @@ describe('a unit loaded again from a process of its own', () => {
       },
     });
     expect(status).toBe(1);
-    expect(log).toMatch(/: unloading\n.*: stopped after unload; load it with: launchctl load -w \S+\.plist\n$/);
+    expect(log).toMatch(/: unloading\n.*: stopped after unload; it runs again at the next login, or once \S+\.plist is loaded by hand\n$/);
   });
 
   it('starts the helper in a session of its own, so the unload of the unit it serves does not stop it', async () => {
