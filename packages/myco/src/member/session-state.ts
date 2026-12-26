@@ -134,6 +134,11 @@ export interface SessionState {
    * pass. A pass marks only the end it read before it sent, so an end that lands meanwhile keeps its own send.
    */
   transcriptEnd?: { id: string; at: number; sent?: true };
+  /**
+   * The member who captured this session, written with its first capture and never changed by what comes after. Only
+   * their login sends it (`MemberSpool.maySend`). Absent where the capturing login did not say its member.
+   */
+  memberId?: string;
   /** When this session first appended to the spool; the clock retention measures from until an acknowledgement arrives. */
   startedAt?: number;
   /**
@@ -448,14 +453,17 @@ export function clearRefusalRetry(store: SessionStore, sessionId: string, field:
  * and takes the lock again on a fresh file. It never shares the lock with one that opened the path after the unlink.
  * On Windows a lock file another process holds open cannot be deleted, so the unlink is attempted after the release
  * and fails, harmlessly, while anyone still has it open.
+ *
+ * `undelivered` removes a journal that still holds records as well: for capture whose time is over.
  */
-export function retireSessionFiles(spoolDir: string, sessionId: string, stillRetired: (state: SessionState) => boolean): boolean {
+export function retireSessionFiles(spoolDir: string, sessionId: string, stillRetired: (state: SessionState) => boolean, opts: { undelivered?: boolean } = {}): boolean {
   const lock = bufferLockPath(spoolDir, sessionId);
   const journal = path.join(spoolDir, `${sessionId}.jsonl`);
   if (!fs.existsSync(lock)) return false;
   const retired = withFileLockSync(lock, () => {
-    if (fs.existsSync(journal)) return false;
+    if (opts.undelivered !== true && fs.existsSync(journal)) return false;
     if (!stillRetired(readSessionStateUnlocked(spoolDir, sessionId))) return false;
+    fs.rmSync(journal, { force: true });
     try { fs.unlinkSync(sessionStatePath(spoolDir, sessionId)); } catch { /* absent */ }
     removeSessionContext(spoolDir, sessionId);
     if (process.platform !== 'win32') {

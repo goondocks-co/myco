@@ -33,7 +33,7 @@ import { ServerClient } from './helpers/env-client.js';
 import { mintId, promptEvent, sessionStartEvent } from '@myco/member/envelope.js';
 import { observeSetupStatus } from '@myco/setup/observe.js';
 import { renderSetupStatus } from '@myco/cli/setup-status.js';
-import { captureHealthChecks } from '@myco/cli/doctor-capture.js';
+import { captureHealthChecks, waitingMemberChecks } from '@myco/cli/doctor-capture.js';
 import { joinPass, runAutoJoin, settleConnection } from '@myco/cli/member-auto-join.js';
 import { logoutDeployment } from '@myco/member/logout.js';
 import { helperPass } from '@myco/cli/member-helper.js';
@@ -1403,6 +1403,45 @@ describe('the pending spool', () => {
     const lines: string[] = [];
     await runMemberCli(['status', '--all'], { mycoHome, stdout: (l) => lines.push(l), stderr: () => {} });
     expect(lines.filter((l) => l.startsWith('held no more:')).map((l) => l.split(' — ')[0])).toEqual(expect.arrayContaining([`held no more: ${full} (${SERVER_URL})`, `held no more: ${old} (${SERVER_URL})`]));
+  });
+
+  it('delivers what a person captured as them alone, whoever signs in between, by a hook, the join and a drain', async () => {
+    const root = repository(path.join(base, 'Repos'), 'widget', 'https://github.com/acme/widget.git');
+    const other = await rig.otherMachine();
+    const as = new Map([[rig.token, 'first'], [other.token, 'second']]);
+    const sent: string[] = [];
+    const fetch = async (input: string | URL | Request, init?: RequestInit) => {
+      const request = new Request(input, init);
+      if (new URL(request.url).pathname === '/events') {
+        sent.push(`${as.get(request.headers.get('authorization')!.slice('Bearer '.length))} sent ${(await request.clone().json() as { sessionId: string }).sessionId}`);
+      }
+      return rig.fetch(request);
+    };
+    const signIn = (token: string, tokenId: string, memberId: string) =>
+      writeDeploymentMembership({ serverUrl: SERVER_URL, token, tokenId, memberId, machineId: TEST_MACHINE_ID, joinedAt: Date.now(), updatedAt: Date.now() }, { mycoHome });
+    const hook = (session: string) => runHook('session-start', { session_id: session, hook_event_name: 'SessionStart', transcript_path: transcript(root, session), cwd: root }, { helpers: 'run', fetch, helperSpawn: spawn });
+    const member = async (verb: string[]) => {
+      const lines: string[] = [];
+      await runMemberCli(verb, { mycoHome, cwd: root, fetch, spawn, stdout: (l) => lines.push(l), stderr: () => {} });
+      return lines;
+    };
+    await hook('of-first');
+    signIn(other.token, other.tokenId, 'mem_machine_2');
+    expect((await runAutoJoin(['--root', root], { mycoHome, fetch, spawn, stdout: () => {}, stderr: () => {} }))[0]).toMatchObject({ result: 'joined' });
+    await hook('of-second');
+    const waits = `1 session waits on this machine for another person who uses this computer to sign in to ${SERVER_URL}. Myco sends it then.`;
+    expect((await member(['drain', '--all'])).some((line) => line.startsWith(waits))).toBe(true);
+    const status = await member(['status', '--all']);
+    expect(status.some((line) => line.startsWith(`waiting:    ${waits} Nothing is lost until `))).toBe(true);
+    expect(status.join('\n')).not.toMatch(/of-first|mem_/);
+    const checks = [...captureHealthChecks(mycoHome, [readRegistryEntry(root, mycoHome)!], Date.now(), new Set()), ...waitingMemberChecks(mycoHome, Date.now())];
+    expect(checks.find((check) => check.name === 'Capture waiting')?.status).toBe('ok');
+    expect(checks.at(-1)).toMatchObject({ status: 'info', detail: expect.stringContaining(waits) });
+    expect(new Set(sent)).toEqual(new Set(['second sent of-second']));
+    signIn(rig.token, rig.tokenId, `mem_${TEST_MACHINE_ID}`);
+    await member(['drain', '--all']);
+    expect(new Set(sent.filter((line) => line.endsWith('of-first')))).toEqual(new Set(['first sent of-first']));
+    expect(waitingMemberChecks(mycoHome, Date.now())).toEqual([]);
   });
 
   it('is shown by `myco member status`, with when it is discarded', async () => {

@@ -31,13 +31,15 @@ import { GIT_ENRICHMENT_CAP_MS, INLINE_GIT_STATUS_CAP_MS, endGitHead, observedGi
 import { BOUNDS, type BlobSource, type BlobStager, type MemberEnvelope, type OutboundEvent } from './envelope.js';
 import { rejoinHint } from './delivery-notice.js';
 import {
-  bufferLockPath, deferAfterRefusal, readSessionState, readSessionStateResult, readSessionStateResultUnlocked, readSessionStateUnlocked, recordMigrationSettledUnlocked, retryWaiting, sessionStatePath, updateSessionState,
+  bufferLockPath, deferAfterRefusal, readSessionState, readSessionStateResult, readSessionStateResultUnlocked, readSessionStateUnlocked, recordMigrationSettledUnlocked, retireSessionFiles, retryWaiting, sessionStatePath, updateSessionState,
   writeSessionStateUnlocked, type SessionState, type SessionStateRead,
 } from './session-state.js';
 import { assertMemberPathContained, ensureMemberDir, ensurePrivateFile, memberRoot, pathIsAbsent, readPrivateJson, reportSkippedPrivateFile, writePrivateFileAtomic } from './store.js';
 import { memberRoutingIdentity, pinSpoolDestination, ROUTING_FILE, routedSpoolDir, sameRoutingIdentity, type MemberRoutingIdentity } from './routing.js';
+import { readDeploymentMembership } from './registry.js';
 import type { ServerHold } from './server-hold.js';
 import type { ClientRecord, Outcome, ServerClient } from './transport.js';
+import { waitsForAnother, type Login } from './session-owner.js';
 import { assertClientTokenPair } from './token-pairing.js';
 import { publishStagedBlob } from './staged-blobs.js';
 import { payloadDisposition, type PayloadRetry } from './payload-disposition.js';
@@ -95,6 +97,8 @@ export interface OfflineLatch {
   backoffMs: number;
   /** What the last probe met, where the Deployment took nothing whatever it was sent. */
   hold?: ServerHold;
+  /** The member whose request set it: it says nothing to another's. */
+  memberId?: string;
 }
 
 /** When the latch lets the Deployment be asked again: at once under a clock set back past the instant its wait was measured from. */
@@ -148,6 +152,10 @@ function endsMidLine(file: string): boolean {
   }
 }
 
+const isEmptyFile = (file: string): boolean => {
+  try { return fs.statSync(file).size === 0; } catch { return pathIsAbsent(file); }
+};
+
 /** `refused` and `unreadable` end a pass that holds a record of the session's own: a refusal of it for now, or staged bytes that could not be read. */
 /** `oversize`: a record's bytes are too many to arrive within one request; the session's events wait and are sent again later. */
 export type DrainEnd = Outcome['class'] | 'oversize' | 'budget' | 'protocol_mismatch' | 'retired' | 'drained' | 'unreadable';
@@ -156,8 +164,11 @@ export const HOLD_ENDS: readonly DrainEnd[] = ['refused', 'unreadable', 'oversiz
 
 export interface DrainResult {
   sessionId: string;
-  /** `deferred`: the session's events wait out a transient refusal, and the caller asked that the wait be honoured. */
-  skipped?: 'lease' | 'latched' | 'never-drains' | 'deferred';
+  /**
+   * `deferred`: the session's events wait out a transient refusal, and the caller asked that the wait be honoured.
+   * `another-member`: the session names a member other than the one signed in.
+   */
+  skipped?: 'lease' | 'latched' | 'never-drains' | 'deferred' | 'another-member';
   sent: number;
   acked: number;
   refused: number;
@@ -212,14 +223,22 @@ export class MemberSpool {
   readonly mycoHome: string;
   protected readonly createReadLocks: boolean;
   private readonly stagingTransactions = new Set<string>();
+  private readonly capturing: boolean;
+  private readonly signIn: { login: Login } | { server?: string };
 
   /**
    * `initialize` false skips creating the spool's directories, so a caller that
    * only reads can be built against a layout that is broken — a file where the
    * directory belongs — and report it. It is not a read-only spool: the writing
    * methods write and create their required directories.
+   *
+   * `login` is who its caller is signed in as, where the registry's login is not the one in use (a sandbox's
+   * environment). `signInAt` is the server this capture is for, where no route says it. `capturing` is for whoever
+   * captures what it appends (a hook, an import): a session it starts names that login's member. A caller that only
+   * moves or delivers capture names nobody.
    */
-  constructor(route: MemberRoutingIdentity | null, opts: { mycoHome?: string; initialize?: boolean; dir?: string; createReadLocks?: boolean } = {}) {
+  constructor(route: MemberRoutingIdentity | null, opts: { mycoHome?: string; initialize?: boolean; dir?: string; createReadLocks?: boolean; login?: Login; signInAt?: string; capturing?: boolean } = {}) {
+    this.capturing = opts.capturing === true;
     this.createReadLocks = opts.createReadLocks !== false;
     this.mycoHome = opts.mycoHome ?? resolveMycoHome();
     // `dir` holds capture for a repository that has no project yet (`pending.ts`): a directory inside the member root.
@@ -228,12 +247,57 @@ export class MemberSpool {
     this.projectId = this.routing?.projectId ?? '';
     if (this.routing === null && opts.dir === undefined) throw new Error('An unbound spool requires an explicit pending directory');
     if (this.routing !== null && opts.dir !== undefined && path.resolve(opts.dir) !== spoolDirFor(this.routing, this.mycoHome)) throw new Error('A routed spool requires its own destination directory');
+    this.signIn = opts.login === undefined ? { server: this.routing?.serverUrl ?? opts.signInAt } : { login: opts.login };
     this.dir = opts.dir ?? spoolDirFor(this.routing!, this.mycoHome);
     this.blobsDir = path.join(this.dir, BLOBS_DIRNAME);
     if (opts.initialize === false) return;
     ensureMemberDir(this.dir, this.mycoHome);
     if (this.routing !== null) pinSpoolDestination(this.dir, this.routing);
     ensureMemberDir(this.blobsDir, this.mycoHome);
+  }
+
+  /** Who is signed in now where this spool's capture is sent; null where nobody is. */
+  get login(): Login | null {
+    if ('login' in this.signIn) return this.signIn.login;
+    return this.signIn.server === undefined ? {} : readDeploymentMembership(this.signIn.server, this.mycoHome);
+  }
+
+  /** The member a session names. A state that cannot be read names nobody, as one without the name does. */
+  ownerOf(sessionId: string): string | undefined {
+    if (!this.reachable(sessionStatePath(this.dir, sessionId))) return undefined;
+    const read = readSessionStateResultUnlocked(this.dir, sessionId);
+    return read.ok ? read.state.memberId : undefined;
+  }
+
+  /** Whether a session stays here until another member signs in. */
+  waitsForAnother(sessionId: string): boolean {
+    const memberId = this.ownerOf(sessionId);
+    return memberId !== undefined && waitsForAnother(memberId, this.login);
+  }
+
+  /**
+   * Remove everything kept of a session, delivered or not, while `over` holds of the member it names, asked under its
+   * lock. False where it does not hold, or another process is delivering the session.
+   */
+  discardSession(sessionId: string, over: (memberId: string | undefined) => boolean): boolean {
+    ensurePrivateFile(this.leasePath(sessionId));
+    const lease = LifecycleLock.acquire(this.leasePath(sessionId), { command: 'myco member discard' });
+    if (!lease.acquired) return false;
+    try {
+      ensurePrivateFile(bufferLockPath(this.dir, sessionId));
+      if (!retireSessionFiles(this.dir, sessionId, (state) => over(state.memberId), { undelivered: true })) return false;
+      this.clearTranscriptBacklog(sessionId);
+      fs.rmSync(this.blobsDirFor(sessionId), { recursive: true, force: true });
+      return true;
+    } finally { lease.lock.release(); }
+  }
+
+  /** The sessions of `ids`, by default every undelivered one here, that name a member, each with that member. */
+  namedSessions(ids: readonly string[] = [...this.sessionIds(), ...this.transcriptBacklogIds()]): Map<string, string> {
+    return new Map(ids.flatMap((id) => {
+      const memberId = this.ownerOf(id);
+      return memberId === undefined ? [] : [[id, memberId] as const];
+    }));
   }
 
   /** The blob staging dir of one session: staged bytes belong to the session that staged them. */
@@ -395,13 +459,17 @@ export class MemberSpool {
     });
   }
 
-  /** Replay older recovered records before current capture; a concurrent drain retains its journal generation. */
-  prependRecovered(sessionId: string, events: readonly OutboundEvent[], now: number = Date.now()): boolean {
+  /**
+   * Replay older recovered records before current capture; a concurrent drain retains its journal generation. The member
+   * they name is written with them, so they are never here without it.
+   */
+  prependRecovered(sessionId: string, events: readonly OutboundEvent[], now: number = Date.now(), memberId?: string): boolean {
     ensurePrivateFile(this.leasePath(sessionId));
     const lease = LifecycleLock.acquire(this.leasePath(sessionId), { command: 'myco member recover' });
     if (!lease.acquired) return false;
     try {
       this.reconcileJournal(sessionId, (lines, state) => {
+        if (memberId !== undefined) state.memberId = memberId;
         const live = lines.slice(state.highWater);
         const ids = new Set(parseSpoolLines(live.join('\n')).flatMap((record) => record === null ? [] : [record.eventId]));
         const mask = memberMask(this.mycoHome);
@@ -475,6 +543,7 @@ export class MemberSpool {
     ensurePrivateFile(lock);
     this.withStagingTransaction(sessionId, () => {
       const state = readSessionStateUnlocked(this.dir, sessionId);
+      const begins = state.startedAt === undefined && isEmptyFile(file);
       // Lines a hook derives from the session's state are derived under the lock that writes them and that state.
       const lines = typeof derive === 'function' ? derive(state) : derive;
       // A receipt with nothing to append leaves no spool file behind: an empty file would read as a session with records to drain.
@@ -486,6 +555,7 @@ export class MemberSpool {
         const body = appending.map((line) => mask(JSON.stringify(line)) + '\n').join('');
         fs.appendFileSync(file, (endsMidLine(file) ? '\n' : '') + body, { mode: MEMBER_FILE_MODE });
       }
+      if (begins && this.capturing) state.memberId ??= this.login?.memberId;
       if (state.startedAt === undefined) state.startedAt = now;
       record?.(state);
       writeSessionStateUnlocked(this, sessionId, state, now);
@@ -567,9 +637,9 @@ export class MemberSpool {
     return listBufferSessionIds(this.dir).filter((id) => id !== path.basename(REFUSED_LOG_FILE, '.jsonl'));
   }
 
-  /** Whether anything here is undelivered: records in a journal, or transcripts behind. */
+  /** Whether anything here is undelivered that the login in use may send: records in a journal, or transcripts behind. */
   holdsWork(): boolean {
-    return this.sessionIds().length > 0 || this.transcriptBacklogIds().length > 0;
+    return [...this.sessionIds(), ...this.transcriptBacklogIds()].some((id) => !this.waitsForAnother(id));
   }
 
   /**
@@ -663,7 +733,7 @@ export class MemberSpool {
   /**
    * The latch, or the fact that its file could not be used.
    *
-   * A latch that is not there is no latch: readable, with none held. A mode
+   * A latch that is not there, or that another member's request set, is no latch: readable, with none held. A mode
    * refusal, an unparsable file or one that is not a latch is unreadable. The
    * one parse and shape check; `readLatch` derives from it.
    */
@@ -677,6 +747,7 @@ export class MemberSpool {
     const l = read.value as unknown;
     const shaped = l !== null && typeof l === 'object' && !Array.isArray(l)
       && ['since', 'nextProbeAt', 'backoffMs'].every((field) => typeof (l as Record<string, unknown>)[field] === 'number');
+    if (shaped && (l as OfflineLatch).memberId !== undefined && waitsForAnother((l as OfflineLatch).memberId, this.login ?? {})) return { readable: true, latch: null };
     return shaped ? { readable: true, latch: l as OfflineLatch } : { readable: false, reason: 'invalid', detail: 'not an offline latch' };
   }
 
@@ -698,8 +769,10 @@ export class MemberSpool {
   /** Set or extend the latch: 30 s, doubling to 10 min; a server `retry-after` stretches the probe at least that far. */
   markOffline(now: number, retryAfterMs?: number, hold?: ServerHold): OfflineLatch {
     const existing = this.readLatch();
+    const memberId = this.login?.memberId;
     const backoffMs = existing === null ? OFFLINE_BACKOFF_INITIAL_MS : Math.min(existing.backoffMs * 2, OFFLINE_BACKOFF_MAX_MS);
-    const latch: OfflineLatch = { since: existing?.since ?? now, at: now, nextProbeAt: now + Math.max(backoffMs, retryAfterMs ?? 0), backoffMs, ...(hold === undefined ? {} : { hold }) };
+    const latch: OfflineLatch = { since: existing?.since ?? now, at: now, nextProbeAt: now + Math.max(backoffMs, retryAfterMs ?? 0), backoffMs, ...(hold === undefined ? {} : { hold }),
+      ...(memberId === undefined ? {} : { memberId }) };
     writePrivateFileAtomic(this.latchPath(), JSON.stringify(latch));
     return latch;
   }
@@ -774,13 +847,32 @@ export class MemberSpool {
       onRetired: () => this.appendRefused({ eventId: record?.eventId ?? '', sessionId: record?.sessionId ?? '', kind: record?.kind ?? 'import.plan', code: answer.code, reason: answer.reason, at }) });
   }
 
-  /** Check the persisted spool identity and the client before any delivery. */
-  assertClientDestination(client: ServerClient): void {
+  /** Check the persisted spool identity and the client, and answer the member the client signs in as. */
+  private loginOf(client: ServerClient): Login {
     this.assertDestination();
     if (this.routing === null || client.projectId === undefined || !sameRoutingIdentity(this.routing, { serverUrl: client.serverUrl, projectId: client.projectId })) {
       throw new Error('Member capture client does not match its buffered destination');
     }
-    assertClientTokenPair(client, this.mycoHome);
+    return assertClientTokenPair(client, this.mycoHome);
+  }
+
+  /** Check the client of a request that carries no session; it throws where the client is another destination's. */
+  assertProjectClient(client: ServerClient): void {
+    this.loginOf(client);
+  }
+
+  /**
+   * The sessions of `ids` that `client` may send anything of: the one check every request that carries a session
+   * passes, whatever makes it. The client must be this spool's destination's, which throws where it is not, and the
+   * session must not name another member. A session left out stays where it is.
+   */
+  sendable(client: ServerClient, ids: readonly string[]): string[] {
+    const login = this.loginOf(client);
+    return ids.filter((id) => !waitsForAnother(this.ownerOf(id), login));
+  }
+
+  maySend(client: ServerClient, sessionId: string): boolean {
+    return this.sendable(client, [sessionId]).length > 0;
   }
 
   /** Upload verified or repaired bytes; unavailable records receive their own bounded retry disposition. */
@@ -812,9 +904,9 @@ export class MemberSpool {
    * lengthens.
    */
   async drainSession(sessionId: string, client: ServerClient, budget: HookBudget, opts: DrainOptions = {}): Promise<DrainResult> {
-    this.assertClientDestination(client);
     const now = opts.now ?? Date.now;
     const result: DrainResult = { sessionId, sent: 0, acked: 0, refused: 0, remaining: 0, endedBy: 'drained' };
+    if (!this.maySend(client, sessionId)) return { ...result, skipped: 'another-member', remaining: this.depth(sessionId) };
     if (this.retired(client)) return { ...result, endedBy: 'retired', remaining: this.depth(sessionId) };
     if (!budget.drains) return { ...result, skipped: 'never-drains', remaining: this.depth(sessionId) };
     if (!this.shouldDial(now(), opts.force)) return { ...result, skipped: 'latched', remaining: this.depth(sessionId) };
@@ -1020,8 +1112,7 @@ export class MemberSpool {
               const fresh = await opts.onUnauthorized();
               if (fresh !== null) {
                 activeClient = opts.clientFor(fresh);
-                this.assertClientDestination(activeClient);
-                continue;
+                if (this.maySend(activeClient, sessionId)) continue;
               }
             }
             result.endedBy = this.endPass(outcome, now());

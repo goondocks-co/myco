@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  acquireRegistryLock, removeRegistryEntry, deploymentKeyFor, listRegistryEntriesResult, projectsDir, readRegistryEntry, readRegistryEntryResult,
+  acquireRegistryLock, removeRegistryEntry, deploymentKeyFor, listRegistryEntriesResult, projectsDir, readDeploymentMembership, readRegistryEntry, readRegistryEntryResult,
   registryEntryPath, registryKeyFor, REGISTRY_VERSION, writeDeploymentMembership, writeRegistryEntry, type RegistryEntry,
 } from '@myco/member/registry.js';
 import { canonicalRootIdentity } from '@myco/utils/git-files.js';
@@ -1000,6 +1000,19 @@ it('--purge keeps capture not yet sent while another connected folder sends to t
   expect(live.sessionIds()).toEqual(['waiting']);
   await leave(other);
   expect(fs.existsSync(live.dir)).toBe(false);
+});
+
+it('--purge discards what the person signed in captured and keeps what another person did', async () => {
+  const lines: string[] = [];
+  writeRegistryEntry(entry(root), { mycoHome });
+  const live = new MemberSpool({ projectId: 'proj_personal', serverUrl: 'https://personal.invalid' }, { mycoHome, capturing: true });
+  for (const memberId of ['mem_first', 'mem_second']) {
+    writeDeploymentMembership({ ...readDeploymentMembership('https://personal.invalid', mycoHome)!, memberId }, { mycoHome });
+    live.append(memberId, promptEvent({ agent: 'claude-code', sessionId: memberId, stage: live.stagerFor(memberId), now: () => 1 }, { promptId: `prompt-${memberId}`, text: 'queued' }));
+  }
+  await runLeave(['--root', root, '--purge'], { cwd: base, mycoHome, stdout: (line) => lines.push(line), stderr: () => {}, fetch: async () => new Response('{}', { status: 503 }) });
+  expect(live.sessionIds()).toEqual(['mem_first']);
+  expect(lines).toContain('your capture was discarded; 1 session captured under another sign-in was kept');
 });
 
 it('leaving preserves unrelated damaged held metadata and capture', async () => {

@@ -78,7 +78,7 @@ export interface BacklogReport {
 /** Event pass endings that belong to the session alone. Any other answer — unreachable, the credential refused, an older server's quota, the protocol window, the budget — would be the next session's too, so the walk ends there: a mis-deployed server costs one request, not one per session. */
 const EVENTS_CONTINUE: readonly DrainEnd[] = ['drained', 'acked', 'reslice', 'protocol_mismatch', ...HOLD_ENDS];
 /** Transcript pass endings that belong to the session alone. */
-const TRANSCRIPTS_CONTINUE: readonly ShipResult['endedBy'][] = ['done', 'absent', 'refused', 'rejected', 'ordered', 'held'];
+const TRANSCRIPTS_CONTINUE: readonly ShipResult['endedBy'][] = ['done', 'absent', 'refused', 'rejected', 'ordered', 'held', 'another-member'];
 
 export { TAIL_IDLE_MS } from './transcript-due.js';
 
@@ -116,7 +116,7 @@ function markBehindTranscripts(spool: MemberSpool, now: number): Set<string> {
   const pending = new Set<string>();
   for (const sessionId of spool.stateSessionIds()) {
     const pointers = pointersOf(readSessionState(spool.dir, sessionId));
-    if (spool.hasTranscriptBacklog(sessionId)) for (const pointer of pointers) {
+    if (spool.hasTranscriptBacklog(sessionId) && !spool.waitsForAnother(sessionId)) for (const pointer of pointers) {
       if (pointer.refused !== undefined || pointer.unavailableAt !== undefined) continue;
       try { fs.accessSync(pointer.path, fs.constants.R_OK); }
       catch (error) {
@@ -182,9 +182,11 @@ export interface HookAppended {
 /**
  * Whether what one hook appended has reached the Deployment: none of its records is still waiting in the session's
  * journal. What a hook that must deliver before it exits waits for: nothing
- * else the session holds (a subagent's transcript still growing, a transcript waiting out a refusal) is its to wait on.
+ * else the session holds (a subagent's transcript still growing, a transcript waiting out a refusal) is its to wait on,
+ * and nothing at all of a session that waits for another member to sign in.
  */
 export function hookDelivered(spool: MemberSpool, sessionId: string, appended: HookAppended, now: number = Date.now()): boolean {
+  if (spool.waitsForAnother(sessionId)) return true;
   if (appended.transcriptTo !== undefined && !transcriptReached(spool, sessionId, appended.transcriptTo, now)) return false;
   if (appended.eventIds.length === 0) return true;
   const waiting = new Set(spool.readRecords(sessionId).slice(readSessionState(spool.dir, sessionId).highWater).flatMap((r) => (r === null ? [] : [r.eventId])));
@@ -226,17 +228,18 @@ export function handOver(entry: Pick<RegistryEntry, 'projectId' | 'serverUrl'>, 
   kickHelper({ projectId: entry.projectId, serverUrl: entry.serverUrl, ...kick });
 }
 
-/** When a pass must next look at transcripts no hook speaks for; undefined when none is due one. */
+/** When a pass must next look at transcripts no hook speaks for; undefined when none the login in use may send is due one. */
 export function transcriptLook(spool: MemberSpool, now: number): number | undefined {
   return earliest(...spool.stateSessionIds().map((sessionId) => {
     const read = spool.peekSessionState(sessionId);
-    return read.ok ? nextTranscriptLook(read.state, now) : undefined;
+    const at = read.ok ? nextTranscriptLook(read.state, now) : undefined;
+    return at === undefined || spool.waitsForAnother(sessionId) ? undefined : at;
   }));
 }
 
 /** Deliver the backlog inside `budget`, session by session, until it is delivered, the budget is spent, or an answer says the next session would fare no better. A session's own failure never ends the walk. */
 export async function drainBacklog(spool: MemberSpool, client: ServerClient, budget: HookBudget, opts: BacklogOptions): Promise<BacklogReport> {
-  spool.assertClientDestination(client);
+  spool.assertProjectClient(client);
   const now = opts.now ?? Date.now;
   const report: BacklogReport = { sessions: [], endedBy: 'done' };
   if (spool.retired(client)) return { ...report, endedBy: 'retired' };
@@ -245,7 +248,8 @@ export async function drainBacklog(spool: MemberSpool, client: ServerClient, bud
   // A transcript grows without a hook of its session: every walk reads each session's pointers against its files.
   const pendingLosses = markBehindTranscripts(spool, now());
   const spooled = new Set(spool.sessionIds());
-  const ids = walkOrder(spool, [...new Set([...spooled, ...spool.transcriptBacklogIds()])].filter((id) => id !== opts.exclude), opts.newestFirst === true);
+  // A session that waits for another member to sign in is no part of this walk, so it neither ends nor delays it.
+  const ids = walkOrder(spool, spool.sendable(client, [...new Set([...spooled, ...spool.transcriptBacklogIds()])]).filter((id) => id !== opts.exclude), opts.newestFirst === true);
   let skipped = false;
   for (const sessionId of ids) {
     if (!canStartRequest(budget, now())) { report.endedBy = 'budget'; break; }
@@ -347,7 +351,7 @@ export async function drainEntryBacklogWith(
   if ((migration?.contextSkipped ?? 0) > 0) process.stderr.write(`[myco] member: legacy capture for ${current.projectId} moved without ${migration!.contextSkipped} context item(s) — the next prompt asks again\n`);
   for (const reason of migration?.sidecarHolds ?? []) process.stderr.write(`[myco] member: legacy optional state for ${current.projectId} held locally: ${reason}\n`);
   for (const file of migration?.ignoredSidecars ?? []) process.stderr.write(`[myco] member: legacy temporary artifact for ${current.projectId} ignored: ${file}\n`);
-  const spool = new MemberSpool(current, { mycoHome: opts.mycoHome });
+  const spool = new MemberSpool(current, { mycoHome: opts.mycoHome, ...(registryCredential ? {} : { login: current }) });
   const report = await drainBacklog(spool, new ServerClient(current, fetchImpl, { mycoHome: opts.mycoHome, credentialSource: opts.credentialSource }), budget, {
     force: opts.force ?? true, now, machineId: opts.machineId ?? getMachineId(), rescan: opts.rescan ?? true, newestFirst: opts.newestFirst, inlineGit: opts.inlineGit,
     // A 401 on a live send: another process may have rotated this root's token, so the registry is re-read and the

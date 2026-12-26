@@ -140,6 +140,7 @@ const SKIP_WORDS: Readonly<Record<string, string>> = {
   tombstoned: 'deleted from this Deployment',
   vault_sourced: 'already brought from Myco 1.4',
   replaced: 'the file changed since it was written',
+  'another-member': 'captured by another person who uses this computer',
   cut: 'the file changed while it was being sent, so its end may be missing',
   window: 'older than this Deployment reaches back',
   cap: 'past the per-agent limit',
@@ -273,6 +274,7 @@ export function legacyReportLines(report: LegacyImportReport, dryRun: boolean, o
     lines.push(`  sessions: ${s.distinct} distinct, ${s.deleted} deleted; ${count(s.transcriptsShipped, 'transcript')} sent, ${s.transcriptsHeld} already here, ${s.fromVault} from the vault; ${s.alreadyHeld} were already here and kept what was captured; ${s.resumed} finished by an earlier run`);
     if (p.sessions.deleted > 0) lines.push(`  ${count(p.sessions.deleted, 'session')} deleted in 1.4 ${p.sessions.deleted === 1 ? 'was' : 'were'} left out, from the vault and from your agents' transcripts`);
     if (p.deletedButHeld.length > 0) lines.push(`  ${count(p.deletedButHeld.length, 'session')} deleted in 1.4 ${p.deletedButHeld.length === 1 ? 'is' : 'are'} already on the Deployment; delete from the dashboard: ${p.deletedButHeld.join(', ')}`);
+    if (p.anotherMember.length > 0) lines.push(`  ${count(p.anotherMember.length, 'session was', 'sessions were')} captured by another person who uses this computer and left for them to send`);
     if (p.stillWriting.length > 0) lines.push(`  ${count(p.stillWriting.length, 'session is', 'sessions are')} still being written; run the import again later to finish: ${p.stillWriting.join(', ')}`);
     if (p.unmatchedDeletes.length > 0) lines.push(`  ${count(p.unmatchedDeletes.length, 'session')} deleted in 1.4 could not be matched to a transcript; delete from the dashboard what reappears: ${p.unmatchedDeletes.join(', ')}`);
     for (const [machine, n] of Object.entries(p.otherMachines)) lines.push(`  ${count(n, 'session was', 'sessions were')} captured on ${machine}, not this machine; run \`myco import --legacy <this vault>\` on ${machine} for the rest`);

@@ -1,6 +1,6 @@
 import { count } from '@goondocks/myco-shared/count-words';
 import { LEGACY_TRANSCRIPTS_NOT_IMPORTED } from './legacy-capture.js';
-import { captureHealthChecks, retiredCaptureChecks } from './doctor-capture.js';
+import { captureHealthChecks, retiredCaptureChecks, waitingMemberChecks } from './doctor-capture.js';
 import { doctorOutput } from './doctor-output.js';
 import { doctorDeploymentRequest, doctorDeploymentFailure, doctorDeploymentHealth } from '@myco/cli/doctor-deployment.js';
 import { managedMemberHarnesses, memberProvisionTarget, memberHarnessStatus } from '@myco/cli/member.js';
@@ -413,7 +413,7 @@ export async function homeReport(home: string, deps: MemberDoctorDeps = {}): Pro
         `${entry.root}: ${refusals.readable ? `${refusals.total} refused events; newest ${iso(refusals.latest)}; ${refusals.recent} in the last 7 days; ${refusals.unreadableLines} unreadable log lines` : 'refusal log unreadable'}. Run myco logs from that repository.`));
     }
   }
-  checks.push(...retiredCaptureChecks(home), ...captureHealthChecks(home, projects.entries, now, reachable, { unavailableRoots }));
+  checks.push(...retiredCaptureChecks(home), ...captureHealthChecks(home, projects.entries, now, reachable, { unavailableRoots }), ...waitingMemberChecks(home, now));
   checks.push(checkInstallation(home), checkAutomaticUpdate(home));
   checks.push(...leftRepositoryChecks(home), ...refusedHookChecks(home, now));
   if (listing.memberships.length > 0) checks.push(...setupChecks(home));

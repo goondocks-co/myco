@@ -59,6 +59,7 @@ import {
 import {
   importEnd, observedFetch, paced, pause, retryVerdict, retryWaitMs, shipSession, transcriptCandidate, IMPORT_MAX_PASSES, IMPORT_WAIT_CAP_MS, SERVER_FAULT_RETRIES,
   type Candidate,
+  ANOTHER_MEMBER,
 } from './import.js';
 import { LEGACY_RECONCILIATION_VERSION, LegacyLedger, type ContentSource } from './legacy-ledger.js';
 import { normalizePlanPath } from './plan-files.js';
@@ -479,6 +480,8 @@ export interface LegacyProjectReport {
   deletedButHeld: string[];
   /** Sessions whose transcript is still being written: nothing is sent or decided for them, and a later run brings them. */
   stillWriting: string[];
+  /** Sessions here that name another member: theirs to send. */
+  anotherMember: string[];
   /** What a run that stopped early never reached. */
   notAttempted?: { sessions: number; spores: number; lineage: number };
   /** Sessions another machine captured, by machine: that machine imports them. */
@@ -511,7 +514,7 @@ export interface LegacyImportReport {
 /** Completion requires every offered row to have a durable disposition. */
 export const legacyProjectImportComplete = (project: LegacyProjectReport): boolean =>
   project.endedBy === undefined && project.refusals.length === 0 && project.failures.length === 0
-  && project.deletedButHeld.length === 0 && project.stillWriting.length === 0
+  && project.deletedButHeld.length === 0 && project.stillWriting.length === 0 && project.anotherMember.length === 0
   && Object.values(project.notAttempted ?? {}).every((count) => count === 0);
 
 export interface LegacyImportOptions {
@@ -564,7 +567,7 @@ const emptyProjectReport = (project: LegacyProject, root: string | null): Legacy
   root,
   vault: projectCounts(project),
   sessions: { distinct: 0, deleted: 0, alreadyHeld: 0, transcriptsShipped: 0, transcriptsHeld: 0, fromVault: 0, resumed: 0 },
-  unaliased: [], unmatchedDeletes: [], deletedButHeld: [], stillWriting: [], otherMachines: {},
+  unaliased: [], unmatchedDeletes: [], deletedButHeld: [], stillWriting: [], anotherMember: [], otherMachines: {},
   prompts: 0, responses: 0, plans: { sent: 0, empty: 0, unsent: 0 }, spores: { saved: 0, duplicate: 0, refused: 0 },
   lineage: { recorded: 0, duplicate: 0, refused: 0, malformed: 0 }, refusals: [], failures: [], malformed: [],
 });
@@ -781,7 +784,7 @@ export async function runLegacyImport(opts: LegacyImportOptions, deps: LegacyImp
     const done = ledger.readState();
     const repairing = !done.reconciled && (done.sessions.size > 0 || done.spores.size > 0);
     if (!done.reconciled && !repairing) ledger.append({ k: 'reconciled', version: LEGACY_RECONCILIATION_VERSION });
-    const spool = new MemberSpool({ projectId, serverUrl }, { mycoHome });
+    const spool = new MemberSpool({ projectId, serverUrl }, { mycoHome, capturing: true });
 
     // What a person deleted stays out of later transcript imports on this machine as well.
     const newlyDeleted = [...g.deleted].filter((id) => done.sources.get(id) !== 'deleted');
@@ -813,6 +816,7 @@ export async function runLegacyImport(opts: LegacyImportOptions, deps: LegacyImp
       if (held.tombstoned.has(group.sessionId)) { r.sessions.deleted += 1; continue; }
       const ended = await settle(() => importSession(group));
       if (ended.endedBy === 'failed') { r.failures.push(failed(r, `session ${group.sessionId}`, ended)); continue; }
+      if (ended.endedBy === ANOTHER_MEMBER) { r.anotherMember.push(group.sessionId); continue; }
       if (ended.endedBy === STILL_WRITING) { r.stillWriting.push(group.sessionId); continue; }
       if (ended.endedBy === 'deleted' || ended.endedBy === REFUSED) continue;
       if (ended.endedBy !== undefined) return ended.endedBy;
@@ -890,6 +894,7 @@ export async function runLegacyImport(opts: LegacyImportOptions, deps: LegacyImp
     async function importSession(group: SessionGroup): Promise<StepEnd> {
       const s = group.winner;
       const client = clientFor(projectId);
+      if (!spool.maySend(client, group.sessionId)) return { endedBy: ANOTHER_MEMBER };
       const located = opts.includeTranscripts === false ? null
         : locateTranscript(group.agent, group.sessionId, s.transcriptPath, { route: { serverUrl, projectId }, mycoHome });
       const agent = located?.agent ?? group.agent;

@@ -17,10 +17,11 @@ import { MemberSpool } from '@myco/member/capture-observations.js';
 import { listSpoolDestinationsResult, anyRetirement, routingKey } from '@myco/member/routing.js';
 import type { RegistryEntry } from '@myco/member/registry.js';
 import { keptCaptureNext } from '@myco/member/project-gone.js';
-import { askedAbout, attemptDueAt, connectionNotice, listAutoJoinStates } from '@myco/member/auto-join.js';
+import { askedAbout, askedAsAnother, attemptDueAt, connectionNotice, listAutoJoinStates } from '@myco/member/auto-join.js';
 import { machineAutoJoinLeaves } from '@myco/member/machine-settings.js';
 import { observeHeldCapture, PENDING_MAX_RECORDS } from '@myco/member/pending.js';
 import { heldCaptureWords, serverHold, type ServerHold } from '@myco/member/server-hold.js';
+import { waitingMemberLines } from '@myco/member/waiting-members.js';
 import { observationInstant } from './home-observations.js';
 import type { DoctorCheck } from './doctor-member.js';
 
@@ -41,6 +42,7 @@ export function retiredCaptureChecks(home: string): DoctorCheck[] {
       if (!anyRetirement(route, home)) continue;
       const spool = new MemberSpool(route, { mycoHome: home, initialize: false, createReadLocks: false });
       const queue = captureQueue(spool);
+      if (queue.readable && queue.sessions === 0 && [...spool.namedSessions().keys()].some(id => spool.waitsForAnother(id))) continue;
       const sessions = queue.readable ? queue.sessions : 'unknown';
       const purge = commandLine(['myco', 'member', 'leave', '--purge', '--server', route.serverUrl, '--project', route.projectId]);
       rows.push({ name: 'Retired Project', status: 'info', fixable: false,
@@ -50,6 +52,11 @@ export function retiredCaptureChecks(home: string): DoctorCheck[] {
     }
   }
   return rows;
+}
+
+/** Capture that waits for someone else to sign in: nothing the reader has to act on, so it is told and never warned of. */
+export function waitingMemberChecks(home: string, now: number): DoctorCheck[] {
+  return waitingMemberLines(home, now).map(detail => ({ name: 'Capture of another person', status: 'info', fixable: false, detail }));
 }
 
 const DOCTOR_TRANSCRIPT_IDLE_MS = TITLING_IDLE_CLOSE_MINUTES_DEFAULT * 60_000;
@@ -77,7 +84,7 @@ class HeldCapture {
 /** What this machine holds for repositories with no Project yet, one line each, and what of it could not be read. No drain reaches it. */
 export function joiningCapture(home: string, now: number, url?: string): { rows: Array<{ root: string; detail: string }>; unreadable: Array<{ dir: string; reason: string }> } {
   const { held, unreadable } = observeHeldCapture(home, url);
-  const states = held.length === 0 ? [] : listAutoJoinStates(home);
+  const states = held.length === 0 ? [] : listAutoJoinStates(home).filter(state => !askedAsAnother(state, home));
   const rows = held.flatMap(({ root, serverUrl, rootKeys, sessions, discardAfter, full }) => {
     const state = states.find(one => deploymentUrl(one.serverUrl) === serverUrl && rootKeys.includes(one.rootKey));
     const leaves = machineAutoJoinLeaves(serverUrl, home);

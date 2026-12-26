@@ -236,12 +236,13 @@ export const TOKEN_SCOPED_FIELDS = ['tokenId', 'expiresAt', 'refreshAfter', 'ref
  * project's write knows when the machine joined the Deployment. A `fresh`
  * carrying a different token replaces the credential, so none of the held
  * token's own fields survive it: a new token starts with no expiry, no refresh
- * window and no terminal refusal but the ones `fresh` itself records.
+ * window and no terminal refusal but the ones `fresh` itself records. Nor does
+ * the member: only `fresh` can say whose token it is.
  */
 function mergeMembership(held: DeploymentMembership | null, fresh: DeploymentMembership): DeploymentMembership {
   if (held === null) return fresh;
   const base: Partial<DeploymentMembership> = { ...held };
-  if (held.token !== fresh.token) for (const field of TOKEN_SCOPED_FIELDS) delete base[field];
+  if (held.token !== fresh.token) for (const field of [...TOKEN_SCOPED_FIELDS, 'memberId'] as const) delete base[field];
   return {
     ...base,
     ...Object.fromEntries(Object.entries(fresh).filter(([, v]) => v !== undefined)),

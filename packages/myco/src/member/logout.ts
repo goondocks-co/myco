@@ -12,6 +12,7 @@ import {
   deploymentKeyFor, deploymentUrl, listDeploymentMembershipsResult, logoutBindings, membershipTokenDigest,
   readDeploymentMembershipResult, removeDeploymentForLogout, withRegistryLock, type ProjectBinding,
 } from './registry.js';
+import { reviewWaitingMembers } from './waiting-members.js';
 import { readDefaultDeployment, reconcileDefaultDeployment } from './default-deployment.js';
 import { assertMemberPathContained, ensureMemberDir, ensurePrivateFile, memberRoot, pathIsAbsent, readPrivateJson, writePrivateFileAtomic } from './store.js';
 
@@ -213,6 +214,7 @@ export async function logoutDeployment(input: string, opts: { mode: 'revoke' | '
         const surviving = memberships(mycoHome);
         reconcileDefaultDeployment(serverUrl, surviving.length === 1 ? surviving[0].serverUrl : null, mycoHome);
       }, mycoHome);
+      reviewWaitingMembers(mycoHome, (deps.now ?? Date.now)());
       await advance('config');
     }
     let unreconciledAgents: LogoutReport['unreconciledAgents'] = [];

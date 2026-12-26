@@ -434,19 +434,26 @@ export async function runImport(opts: ImportOptions, deps: ImportDeps): Promise<
     // Counted for THIS Project. A machine-wide figure here reads as this
     // Project's history and is wrong by however much the other Projects hold.
     for (const candidate of forProject) tally(candidate.agent).found += 1;
+    const spool = new MemberSpool(entry, { mycoHome, capturing: true });
+    // A session another member captured is theirs to send, and is not offered as this one's.
+    const mine = forProject.filter((candidate) => {
+      if (!spool.waitsForAnother(candidate.sessionId)) return true;
+      const { skipped } = tally(candidate.agent);
+      skipped[ANOTHER_MEMBER] = (skipped[ANOTHER_MEMBER] ?? 0) + 1;
+      return false;
+    });
 
     // Newest first already, so the offer is the newest that fit and the trim
     // is the oldest. Reported per agent: a bound that silently drops the tail
     // is the same defect as an import that silently drops a Project.
     const limit = opts.offerLimit ?? IMPORT_PLAN_MAX_CANDIDATES;
-    const offered = forProject.slice(0, limit);
-    for (const candidate of forProject.slice(limit)) tally(candidate.agent).trimmed += 1;
+    const offered = mine.slice(0, limit);
+    for (const candidate of mine.slice(limit)) tally(candidate.agent).trimmed += 1;
 
     const causes: Record<string, number> = {};
     let processed = 0;
     tick = importProgress(now, deps.progress, () => `${projectId}: ${processed}/${offered.length} sessions started, ${[...tallies.values()].reduce((n, a) => n + a.imported, 0)} imported`);
     tick();
-    const spool = new MemberSpool(entry, { mycoHome });
     const client = new ServerClient(entry, watchingFeatures(fetchImpl, { serverUrl: entry.serverUrl, spoolDir: spool.dir, mycoHome, now }), { mycoHome });
     if (spool.retired(client)) {
       report.projects.push({ projectId, root: entry.root, agents: [], endedBy: 'retired', continued: true });
@@ -498,7 +505,7 @@ export async function runImport(opts: ImportOptions, deps: ImportDeps): Promise<
       // not a refusal either, so the pass carries on to the next candidate.
       // Myco writes and prunes some of these stores, so this is ordinary.
       if (shipped === 'absent') { held.vanished += 1; continue; }
-      if (shipped === 'replaced' || shipped === 'cut') { held.skipped[shipped] = (held.skipped[shipped] ?? 0) + 1; continue; }
+      if (shipped === 'replaced' || shipped === 'cut' || shipped === ANOTHER_MEMBER) { held.skipped[shipped] = (held.skipped[shipped] ?? 0) + 1; continue; }
       // A refusal that ends one session ends the pass: the same policy the
       // drain applies, and for the same reason — a Deployment that refuses one
       // write refuses the next for the same cause.
@@ -518,19 +525,22 @@ export async function runImport(opts: ImportOptions, deps: ImportDeps): Promise<
   return report;
 }
 
+/** How an import passes over a session that names a member other than the one signed in. */
+export const ANOTHER_MEMBER = 'another-member';
+
 /**
  * One session: its facts, its bytes from the byte the Deployment named, and the
  * end that closes it. `facts: false` ships the bytes alone, for a caller that
  * sends the session's facts from a record of its own. `replaced`, with none of
  * its bytes sent, when the file no longer reaches past the byte the Deployment
- * named; `cut` when it lost its end after part of it was sent.
+ * named; `cut` when it lost its end after part of it was sent; `another-member` when its sender is not who captured it.
  */
 export async function shipSession(
   candidate: Candidate, fromOffset: number, client: ServerClient, spool: MemberSpool, machineId: string, now: () => number,
   opts: { facts?: boolean; repositoryNames?: Map<string, string>; onRefusal?: (code: string, reason?: string) => void; budget?: HookBudget } = {},
 ): Promise<string> {
-  spool.assertClientDestination(client);
   const { sessionId, filePath } = candidate;
+  if (!spool.maySend(client, sessionId)) return ANOTHER_MEMBER;
   assertMemberTranscriptDestination(filePath, spool.routing!, spool.mycoHome);
   // Imported events are dated when the work happened, not when it was fetched:
   // the file's modification time is the only instant a member can know without

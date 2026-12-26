@@ -9,10 +9,11 @@ import {
   noticeOnce, queueImport, readAutoJoinState, recordSessionSeen, requestJoin, unreportedSessions, writeAutoJoinState,
 } from '@myco/member/auto-join.js';
 import { flushHeldCapture } from '@myco/member/held.js';
-import { appendPending, assignLegacyPending, expirePending, flushPending, listHeldEnds, listPending, pendingDir, pendingSpool, recordJoinEvidence, PENDING_TTL_MS } from '@myco/member/pending.js';
-import { REGISTRY_VERSION, writeRegistryEntry } from '@myco/member/registry.js';
+import { appendPending, assignLegacyPending, expirePending, flushPending, listHeldEnds, listHeldJoins, listPending, pendingDir, pendingSpool, recordJoinEvidence, PENDING_TTL_MS, PENDING_UNASKED_TTL_MS } from '@myco/member/pending.js';
+import { REGISTRY_VERSION, writeDeploymentMembership, writeRegistryEntry } from '@myco/member/registry.js';
 import { readSessionState } from '@myco/member/session-state.js';
 import { MemberSpool } from '@myco/member/spool.js';
+import { reviewWaitingMembers, waitingMemberLines } from '@myco/member/waiting-members.js';
 
 const FIRST = 'https://first.example';
 const SECOND = 'https://second.example';
@@ -53,6 +54,51 @@ describe('pending capture destination', () => {
     expect(readSessionState(into.dir, 'first').promptId).toBe('prompt');
     expect(into.readRecords('second')).toHaveLength(0);
     expect(listPending({ mycoHome, now: 5 }).map((entry) => entry.serverUrl)).toEqual([SECOND]);
+  });
+
+  it('names the member who captured it through a join, is asked for by whoever is signed in, and ends by its own member\'s answers', () => {
+    const mycoHome = home();
+    const held = { ...repo, serverUrl: FIRST };
+    const signIn = (memberId: string): void => writeDeploymentMembership({ serverUrl: FIRST, token: `token-${memberId}`, tokenId: `id-${memberId}`, memberId, machineId: 'test-machine', joinedAt: 1, updatedAt: 1 }, { mycoHome });
+    const answered = (now: number): void => recordJoinEvidence([repo.rootKey], FIRST, 'answered', { mycoHome, now });
+    signIn('mem_first');
+    appendPending(held, 'of-first', [event('of-first')], undefined, { mycoHome, now: 1 });
+    signIn('mem_second');
+    // The folder is asked about for the first person's capture alone, and the second person is told of none of theirs.
+    expect(listHeldJoins({ mycoHome, now: 2 }).map(({ root }) => root)).toEqual([repo.root]);
+    expect(listPending({ mycoHome, now: 2 })).toEqual([]);
+    expect(waitingMemberLines(mycoHome, 2)[0]).toStartWith('1 session waits on this machine for another person who uses this computer');
+    appendPending(held, 'of-second', [event('of-second')], undefined, { mycoHome, now: 2 });
+    answered(2);
+    // The second person's capture ends by the answer they were given, the first person's does not.
+    expect(listPending({ mycoHome, now: 2 + PENDING_TTL_MS })).toEqual([]);
+    const spool = new MemberSpool(null, { mycoHome, dir: pendingDir(repo.rootKey, mycoHome, FIRST), initialize: false });
+    expect(spool.sessionIds()).toEqual(['of-first']);
+    signIn('mem_first');
+    expect(listPending({ mycoHome, now: 2 + PENDING_TTL_MS })).toMatchObject([{ sessions: 1, discardAfter: null }]);
+    // It joins its project while the second person is signed in, and still names the first.
+    signIn('mem_second');
+    const into = new MemberSpool({ serverUrl: FIRST, projectId: 'project' }, { mycoHome });
+    expect(flushPending(repo.rootKey, into, { mycoHome, now: 3 + PENDING_TTL_MS })).toBe(1);
+    expect(into.waitsForAnother('of-first')).toBe(true);
+    signIn('mem_first');
+    expect(into.waitsForAnother('of-first')).toBe(false);
+  });
+
+  it('is removed ninety days after its member was last signed in, and the rest stays', () => {
+    const mycoHome = home();
+    const held = { ...repo, serverUrl: FIRST };
+    const signIn = (memberId: string): void => writeDeploymentMembership({ serverUrl: FIRST, token: `token-${memberId}`, memberId, machineId: 'test-machine', joinedAt: 1, updatedAt: 1 }, { mycoHome });
+    for (const memberId of ['mem_first', 'mem_second']) {
+      signIn(memberId);
+      appendPending(held, memberId, [event(memberId)], undefined, { mycoHome, now: 1 });
+    }
+    reviewWaitingMembers(mycoHome, 10);
+    const spool = new MemberSpool(null, { mycoHome, dir: pendingDir(repo.rootKey, mycoHome, FIRST), initialize: false });
+    reviewWaitingMembers(mycoHome, 9 + PENDING_UNASKED_TTL_MS);
+    expect(spool.sessionIds().sort()).toEqual(['mem_first', 'mem_second']);
+    reviewWaitingMembers(mycoHome, 10 + PENDING_UNASKED_TTL_MS);
+    expect(spool.sessionIds()).toEqual(['mem_second']);
   });
 
   it('keeps a hook on its original Deployment when the repository binding changes while it runs', () => {

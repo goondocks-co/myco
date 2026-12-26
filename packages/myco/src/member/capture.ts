@@ -271,7 +271,8 @@ export async function runMemberHook(
     await withCaptureMask(mycoHome, maskFor(resolved.token), env, async () => {
       let credential = resolved;
       const pending = hold;
-      const spool = pending?.spool ?? new MemberSpool(credential, { mycoHome });
+      // A credential from the environment says no member, whoever else is signed in on this machine.
+      const spool = pending?.spool ?? new MemberSpool(credential, { mycoHome, login: { memberId: credential.memberId }, capturing: true });
       if (pending === null && credential.root !== undefined) {
         try { restoreHeldReceiptsForHook(credential.root, sessionId, spool, { mycoHome, now: now() }); }
         catch (err) { process.stderr.write(`[myco] member: held receipts unavailable (${(err as Error).message}) — new capture continues\n`); }

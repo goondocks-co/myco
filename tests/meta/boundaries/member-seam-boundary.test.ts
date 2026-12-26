@@ -508,6 +508,15 @@ describe('member seam boundary (transitive)', () => {
     expect(() => resolveSpecifier(from, '@goondocks/myco-server/db/index.js')).toThrow('not an entry');
   });
 
+  it('sends nothing of a session without asking whose it is (`MemberSpool.maySend`, `sendable`)', () => {
+    const senders = [...listTs(path.join(SRC_ROOT, 'member')), ...listTs(path.join(SRC_ROOT, 'cli')), ...listTs(path.join(SRC_ROOT, 'hooks'))]
+      .filter((file) => path.basename(file) !== 'transport.ts')
+      .map((file) => ({ file: path.relative(SRC_ROOT, file), code: codeOf(fs.readFileSync(file, 'utf8'), file) }))
+      .filter(({ code }) => /\.(postEvent|postBlob|importPlan)\(|["']\/context\//.test(code));
+    expect(senders.length).toBeGreaterThan(4);
+    expect(senders.filter(({ code }) => !/\.(maySend|sendable|waitsForAnother)\(/.test(code)).map(({ file }) => file)).toEqual([]);
+  });
+
   it('scans literals in code, not in comments — regex- and string-aware, dead code included', () => {
     expect(codeOf("// daemon.json\nconst a = 1; /* 127.0.0.1 */\nexport const b = 'x';")).not.toContain('daemon.json');
     expect(codeOf("export const url = 'http://127.0.0.1';")).toContain('127.0.0.1');

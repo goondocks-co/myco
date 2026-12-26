@@ -40,7 +40,8 @@ import { PENDING_MAX_RECORDS, type HeldEnd } from './pending.js';
 import { machineAutoJoinLeaves, type AutoJoinLeaves } from './machine-settings.js';
 import type { ServerHold } from './server-hold.js';
 import { isProjectId } from './constants.js';
-import { acquireRegistryLock, deploymentKeyFor, deploymentUrl, listDeploymentMembershipsResult, readRegistryEntryResult, withRegistryLock, type RegistryEntry } from './registry.js';
+import { waitsForAnother } from './session-owner.js';
+import { acquireRegistryLock, deploymentKeyFor, deploymentUrl, listDeploymentMembershipsResult, readDeploymentMembership, readRegistryEntryResult, withRegistryLock, type RegistryEntry } from './registry.js';
 
 
 export const AUTO_JOIN_DIRNAME = 'auto-join';
@@ -182,6 +183,8 @@ export interface AutoJoinState {
   projectId?: string;
   serverUrl: string;
   attemptAt: number;
+  /** The member the attempt was made as: its answer and its wait are theirs alone. */
+  memberId?: string;
   /** When the next attempt is due, after a miss: backed off while the same miss repeats under the same settings. */
   nextAttemptAt?: number;
   /** Why the Deployment could not answer the last attempt, where it took nothing for now. */
@@ -528,8 +531,12 @@ export function readAutoJoinState(rootKey: string, mycoHome: string, serverUrl?:
     const scoped = serverUrl === undefined ? null : readStateFile(statePath(key, mycoHome, serverUrl));
     const state = scoped ?? readStateFile(statePath(key, mycoHome));
     return state !== null && state.rootKey === key && (serverUrl === undefined || deploymentUrl(state.serverUrl) === deploymentUrl(serverUrl)) ? [state] : [];
-  }).sort((a, b) => b.attemptAt - a.attemptAt)[0] ?? null;
+  }).sort((a, b) => b.attemptAt - a.attemptAt).map(state => askedAsAnother(state, mycoHome) ? { ...state, nextAttemptAt: state.attemptAt, repeats: 0, hold: undefined } : state)[0] ?? null;
 }
+
+/** Whether a repository's last attempt was made as a member other than the one signed in, who is then due one of their own. */
+export const askedAsAnother = (state: AutoJoinState, mycoHome: string): boolean =>
+  state.outcome !== 'joined' && state.memberId !== undefined && waitsForAnother(state.memberId, readDeploymentMembership(state.serverUrl, mycoHome) ?? {});
 
 export function writeAutoJoinState(state: Omit<AutoJoinState, 'version'>, mycoHome: string): void {
   const file = statePath(state.rootKey, mycoHome, state.serverUrl);
@@ -957,15 +964,19 @@ export function foldersAwaitingProject(mycoHome: string): FolderAwaitingProject[
 
 const awaitingAskedPath = (mycoHome: string): string => path.join(autoJoinDir(mycoHome), 'awaiting-asked.json');
 
-/** Whether a folder awaits its Project and the Deployment was last asked at least {@link AUTO_JOIN_RETRY_MS} ago. */
+/** Who is signed in where folders await their Project: the answer for one member says nothing of another. */
+const awaitingLogins = (mycoHome: string): string => JSON.stringify([...new Set(foldersAwaitingProject(mycoHome).map(folder => folder.serverUrl))].sort()
+  .map(serverUrl => [serverUrl, readDeploymentMembership(serverUrl, mycoHome)?.memberId ?? null]));
+
+/** Whether a folder awaits its Project and the Deployment was last asked, as whoever is signed in now, at least {@link AUTO_JOIN_RETRY_MS} ago. */
 export function awaitingProjectDue(mycoHome: string, now: number): boolean {
   if (foldersAwaitingProject(mycoHome).length === 0) return false;
-  const asked = readPrivateJson<{ at: number }>(awaitingAskedPath(mycoHome));
-  return !asked.ok || !Number.isFinite(asked.value?.at) || now < asked.value.at || now - asked.value.at >= AUTO_JOIN_RETRY_MS;
+  const asked = readPrivateJson<{ at: number; as?: string }>(awaitingAskedPath(mycoHome));
+  return !asked.ok || asked.value?.as !== awaitingLogins(mycoHome) || !Number.isFinite(asked.value?.at) || now < asked.value.at || now - asked.value.at >= AUTO_JOIN_RETRY_MS;
 }
 
 export function markAwaitingAsked(mycoHome: string, now: number): void {
-  writePrivateFileAtomic(awaitingAskedPath(mycoHome), `${JSON.stringify({ at: now })}\n`);
+  writePrivateFileAtomic(awaitingAskedPath(mycoHome), `${JSON.stringify({ at: now, as: awaitingLogins(mycoHome) })}\n`);
 }
 
 /** Logout opt-outs require an explicit local join; settings directives carry no proof of a new connection choice. */

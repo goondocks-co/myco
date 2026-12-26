@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { recordDefaultDeployment } from '@myco/member/default-deployment.js';
-import { drainEntryBacklog } from '@myco/member/backlog.js';
+import { drainBacklog, drainEntryBacklog } from '@myco/member/backlog.js';
 import { unboundedBudget } from '@myco/member/budget.js';
 import { sessionStartEvent } from '@myco/member/envelope.js';
 import { seedMachineSettings } from '@myco/member/machine-settings.js';
@@ -15,6 +15,11 @@ import { selectedDeploymentMembership } from '@myco/member/token-pairing.js';
 import { ServerClient } from '@myco/member/transport.js';
 import { tempMycoHome } from './helpers/server.js';
 import { withAsk } from '@myco/member/context-cache.js';
+import { requestPromptContext } from '@myco/member/prompt-request.js';
+import { shipSessionTranscripts } from '@myco/member/transcript.js';
+import { memberSignedIn } from '@myco/member/waiting-clocks.js';
+import { reviewWaitingMembers, waitingMemberLines } from '@myco/member/waiting-members.js';
+import { PENDING_UNASKED_TTL_MS } from '@myco/member/pending.js';
 
 const A = 'https://a.example';
 const B = 'https://b.example';
@@ -23,20 +28,132 @@ const membership = (mycoHome: string, serverUrl: string, token: string): void =>
   writeDeploymentMembership({ serverUrl, token, machineId: 'machine_pairing', joinedAt: 1, updatedAt: 1 }, { mycoHome });
 };
 
+/** Sign in at a server as a member, with a token of that sign-in's own. */
+const signIn = (mycoHome: string, memberId: string | undefined, token: string, serverUrl = A): void =>
+  writeDeploymentMembership({ serverUrl, token, memberId, machineId: 'machine_pairing', joinedAt: 1, updatedAt: 1 }, { mycoHome });
+
+/** Capture a session, with a file of its own, as whoever is signed in. */
+const captured = (mycoHome: string, sessionId: string, serverUrl = A): MemberSpool => {
+  const spool = new MemberSpool({ serverUrl, projectId: PROJECT }, { mycoHome, capturing: true });
+  const stage = spool.stagerFor(sessionId);
+  spool.append(sessionId, { ...sessionStartEvent({ agent: 'claude-code', sessionId, stage, now: () => 1 }, { startedAt: 1, originPath: '/checkout' }), blobSource: stage(Buffer.from(`file of ${sessionId}`), 'text/plain') });
+  return spool;
+};
+
+/** A server that records each session's request with the token's name, answering as `answer` says. */
+const recording = (sent: string[], answer: () => Response = () => Response.json({ persisted: true, stored: true })) => async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+  const request = new Request(input, init);
+  const as = request.headers.get('authorization')!.replace('Bearer ', '');
+  const { pathname } = new URL(request.url);
+  sent.push(pathname === '/events' ? `${as} event ${(await request.json() as { sessionId: string }).sessionId}` : `${as} ${pathname.startsWith('/blobs/') ? 'file' : pathname}`);
+  return answer();
+};
+const DAY = 86_400_000;
+const drainAs = (mycoHome: string, token: string, sent: string[], opts: { answer?: () => Response; now?: number; env?: boolean; serverUrl?: string } = {}) => {
+  const serverUrl = opts.serverUrl ?? A;
+  return drainBacklog(new MemberSpool({ serverUrl, projectId: PROJECT }, { mycoHome }),
+    new ServerClient({ serverUrl, projectId: PROJECT, token }, recording(sent, opts.answer), opts.env ? { credentialSource: 'env' } : {}),
+    unboundedBudget(), { now: () => opts.now ?? 10, machineId: 'machine_pairing' });
+};
+
+describe('capture of more than one member', () => {
+  it('is sent as the member who captured it, however they sign in again, and as nobody else', async () => {
+    const mycoHome = tempMycoHome();
+    signIn(mycoHome, 'mem_first', 'first-1');
+    const spool = captured(mycoHome, 'of-first');
+    signIn(mycoHome, undefined, 'unnamed');
+    captured(mycoHome, 'of-nobody');
+    signIn(mycoHome, 'mem_second', 'second-1');
+    captured(mycoHome, 'of-second');
+    const sent: string[] = [];
+    await drainAs(mycoHome, 'second-1', sent);
+    expect(sent.sort()).toEqual(['second-1 event of-nobody', 'second-1 event of-second', 'second-1 file', 'second-1 file']);
+    // A hook of the second person goes on in the first person's session: it is still the first person's.
+    captured(mycoHome, 'of-first');
+    const client = new ServerClient({ serverUrl: A, projectId: PROJECT, token: 'second-1' }, recording(sent));
+    const ctx = { agent: 'claude-code', sessionId: 'of-first', stage: spool.stagerFor('of-first') };
+    expect(await spool.drainSession('of-first', client, unboundedBudget())).toMatchObject({ skipped: 'another-member', sent: 0, remaining: 2 });
+    expect(await shipSessionTranscripts(ctx, spool, client, unboundedBudget(), { machineId: 'm' })).toEqual({ shipped: 0, endedBy: 'another-member' });
+    expect(await requestPromptContext({ spool, client, mycoHome, sessionId: 'of-first', budget: unboundedBudget(), capMs: 1000, now: () => 20 }, { kind: 'prompt', text: 'private', at: 1 })).toBeUndefined();
+    expect(sent).toHaveLength(4);
+    signIn(mycoHome, 'mem_first', 'first-2');
+    await drainAs(mycoHome, 'first-2', sent);
+    expect(sent.slice(4).filter((line) => line.includes('event'))).toEqual(['first-2 event of-first', 'first-2 event of-first']);
+    expect(spool.sessionIds()).toEqual([]);
+  });
+
+  it('is asked of the server it is for, and a login that says no member sends it as before', async () => {
+    const mycoHome = tempMycoHome();
+    signIn(mycoHome, 'mem_first', 'first-1');
+    signIn(mycoHome, 'mem_first', 'first-at-b', B);
+    captured(mycoHome, 'at-a');
+    captured(mycoHome, 'at-b', B);
+    signIn(mycoHome, 'mem_second', 'second-1');
+    const sent: string[] = [];
+    await drainAs(mycoHome, 'second-1', sent);
+    expect(sent).toEqual([]);
+    await drainAs(mycoHome, 'first-at-b', sent, { serverUrl: B });
+    await drainAs(mycoHome, 'sandbox', sent, { env: true });
+    expect(sent).toEqual(['first-at-b file', 'first-at-b event at-b', 'sandbox file', 'sandbox event at-a']);
+  });
+
+  it('does not wait behind another member\'s retry clock', async () => {
+    const mycoHome = tempMycoHome();
+    signIn(mycoHome, 'mem_first', 'first-1');
+    captured(mycoHome, 'of-first');
+    const sent: string[] = [];
+    await drainAs(mycoHome, 'first-1', sent, { answer: () => new Response('{}', { status: 503, headers: { 'retry-after': '600', 'x-myco-protocol': '1' } }) });
+    expect(sent).toEqual(['first-1 file']);
+    signIn(mycoHome, 'mem_second', 'second-1');
+    captured(mycoHome, 'of-second');
+    expect(new MemberSpool({ serverUrl: A, projectId: PROJECT }, { mycoHome }).readLatch()).toBeNull();
+    expect(await drainAs(mycoHome, 'second-1', sent)).toMatchObject({ endedBy: 'done' });
+    expect(sent.slice(1)).toEqual(['second-1 file', 'second-1 event of-second']);
+  });
+
+  it('is told without a name, ends ninety days after its own member was last signed in, and takes nobody else\'s with it', () => {
+    const mycoHome = tempMycoHome();
+    signIn(mycoHome, undefined, 'unnamed');
+    captured(mycoHome, 'of-nobody');
+    signIn(mycoHome, 'mem_first', 'first-1');
+    const spool = captured(mycoHome, 'of-first');
+    signIn(mycoHome, 'mem_second', 'second-1');
+    captured(mycoHome, 'of-second');
+    const start = Date.UTC(2027, 0, 1);
+    reviewWaitingMembers(mycoHome, start);
+    expect(waitingMemberLines(mycoHome, start + DAY)).toEqual([
+      `1 session waits on this machine for another person who uses this computer to sign in to ${A}. Myco sends it then. Nothing is lost until 2027-04-01.`]);
+    signIn(mycoHome, 'mem_third', 'third-1');
+    reviewWaitingMembers(mycoHome, start + 30 * DAY);
+    expect(waitingMemberLines(mycoHome, start + 30 * DAY)).toEqual([
+      `2 sessions wait on this machine for other people who use this computer to sign in to ${A}. Myco sends them then. Nothing is lost until 2027-04-01.`]);
+    reviewWaitingMembers(mycoHome, start + PENDING_UNASKED_TTL_MS - 1);
+    expect(spool.sessionIds().sort()).toEqual(['of-first', 'of-nobody', 'of-second']);
+    reviewWaitingMembers(mycoHome, start + PENDING_UNASKED_TTL_MS);
+    expect(spool.sessionIds().sort()).toEqual(['of-nobody', 'of-second']);
+    // Signing in again gives a member's capture its whole time once more.
+    signIn(mycoHome, 'mem_second', 'second-2');
+    memberSignedIn(A, 'mem_second', mycoHome);
+    signIn(mycoHome, 'mem_third', 'third-1');
+    reviewWaitingMembers(mycoHome, start + 200 * DAY);
+    expect(spool.sessionIds().sort()).toEqual(['of-nobody', 'of-second']);
+  });
+});
+
 describe('member destination token pairing', () => {
   it('rejects a same-URL and Project client holding another Deployment token before outbound', async () => {
     const mycoHome = tempMycoHome();
     membership(mycoHome, A, 'token-a');
     membership(mycoHome, B, 'token-b');
     const spool = new MemberSpool({ serverUrl: A, projectId: PROJECT }, { mycoHome });
-    expect(() => spool.assertClientDestination(new ServerClient({ serverUrl: A, projectId: PROJECT, token: 'token-b' })))
+    expect(() => spool.assertProjectClient(new ServerClient({ serverUrl: A, projectId: PROJECT, token: 'token-b' })))
       .toThrow('belongs to another Deployment');
-    expect(() => spool.assertClientDestination(new ServerClient({ serverUrl: `${A}/`, projectId: PROJECT, token: 'token-a' })))
+    expect(() => spool.assertProjectClient(new ServerClient({ serverUrl: `${A}/`, projectId: PROJECT, token: 'token-a' })))
       .not.toThrow();
     membership(mycoHome, A, 'token-a-rotated');
-    expect(() => spool.assertClientDestination(new ServerClient({ serverUrl: A, projectId: PROJECT, token: 'token-a' })))
+    expect(() => spool.assertProjectClient(new ServerClient({ serverUrl: A, projectId: PROJECT, token: 'token-a' })))
       .toThrow('does not belong to its destination membership');
-    expect(() => spool.assertClientDestination(new ServerClient({ serverUrl: A, projectId: PROJECT, token: 'token-a-rotated' })))
+    expect(() => spool.assertProjectClient(new ServerClient({ serverUrl: A, projectId: PROJECT, token: 'token-a-rotated' })))
       .not.toThrow();
     const sessionId = 'session-pairing';
     spool.append(sessionId, sessionStartEvent({ agent: 'claude-code', sessionId, stage: spool.stagerFor(sessionId), now: () => 1 }, { startedAt: 1, originPath: '/checkout' }));
@@ -59,20 +176,20 @@ describe('member destination token pairing', () => {
     membership(mycoHome, B, 'token-b');
     const spool = new MemberSpool({ serverUrl: A, projectId: PROJECT }, { mycoHome });
     const env = (token: string) => new ServerClient({ serverUrl: A, projectId: PROJECT, token }, undefined, { credentialSource: 'env' });
-    expect(() => spool.assertClientDestination(env('independent-a'))).not.toThrow();
-    expect(() => spool.assertClientDestination(env('token-b'))).toThrow('belongs to another Deployment');
+    expect(() => spool.assertProjectClient(env('independent-a'))).not.toThrow();
+    expect(() => spool.assertProjectClient(env('token-b'))).toThrow('belongs to another Deployment');
     fs.writeFileSync(deploymentPath(B, mycoHome), '{invalid', { mode: 0o600 });
-    expect(() => spool.assertClientDestination(env('independent-a'))).toThrow('memberships are unavailable');
+    expect(() => spool.assertProjectClient(env('independent-a'))).toThrow('memberships are unavailable');
   });
 
   it('fails closed on a missing or unreadable destination membership', () => {
     const mycoHome = tempMycoHome();
     const spool = new MemberSpool({ serverUrl: A, projectId: PROJECT }, { mycoHome });
     const client = new ServerClient({ serverUrl: A, projectId: PROJECT, token: 'token-a' });
-    expect(() => spool.assertClientDestination(client)).toThrow('does not belong to its destination membership');
+    expect(() => spool.assertProjectClient(client)).toThrow('does not belong to its destination membership');
     membership(mycoHome, A, 'token-a');
     fs.writeFileSync(deploymentPath(A, mycoHome), '{invalid', { mode: 0o600 });
-    expect(() => spool.assertClientDestination(client)).toThrow('destination membership is unavailable');
+    expect(() => spool.assertProjectClient(client)).toThrow('destination membership is unavailable');
   });
 
   it('selects only an explicit or recorded default membership', () => {

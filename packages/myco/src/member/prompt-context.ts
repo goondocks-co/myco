@@ -63,6 +63,7 @@ export function completePromptRecall(spool: HookRun['spool'], sessionId: string,
 
 /** Wait for an atomic state publication using filesystem notifications, with no polling. */
 async function waitForAnswer(run: HookRun, id: string, capMs: number): Promise<void> {
+  if (run.spool.waitsForAnother(run.sessionId)) return;
   const ready = () => readSessionState(run.spool.dir, run.sessionId).promptRecall?.asks[id]?.stage !== 'pending';
   if (ready() || !run.spool.shouldDial(run.now()) || promptRequestsBackedOff(run.spool, run.now())) return;
   let wake: (() => void) | undefined;
@@ -106,6 +107,12 @@ export async function promptContext(run: HookRun, id: string, response: HookResp
       return { events: [] };
     }
     held.waitedMs = waitedMs;
+    if (run.spool.waitsForAnother(run.sessionId)) {
+      // Nothing asks for this session until another member signs in, and the prompt is over by then.
+      delete state.promptRecall!.asks[id];
+      log(run, id, held, 'discarded');
+      return { events: [], response };
+    }
     if (held.stage === 'pending' && held.late && run.credentialSource === 'registry') {
       log(run, id, held, 'pending');
       return { events: [], response: { ...response, recallPending: true } };
@@ -233,8 +240,7 @@ export function toolPromptContext(run: PromptRenderRun, state: SessionState, res
 export async function fetchPromptRecalls(opts: {
   spool: HookRun['spool']; client: ServerClient; mycoHome: string; budget: HookBudget; now: () => number; capMs: number; force?: boolean;
 }): Promise<boolean> {
-  opts.spool.assertClientDestination(opts.client);
-  for (const sessionId of opts.spool.stateSessionIds()) {
+  for (const sessionId of opts.spool.sendable(opts.client, opts.spool.stateSessionIds())) {
     const recall = readSessionState(opts.spool.dir, sessionId).promptRecall;
     for (const [id, held] of Object.entries(recall?.asks ?? {})) {
       if (!canStartRequest(opts.budget, opts.now())) return true;

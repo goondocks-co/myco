@@ -243,7 +243,7 @@ async function joinRepository(root: string, membership: DeploymentMembership, de
       && !settingsMoved(previous, { placement, connectTo, asked });
     const repeats = same ? (previous!.repeats ?? 1) + 1 : 1;
     writeAutoJoinState({
-      root: repo.root, rootKey: repo.rootKey, label: repo.label, serverUrl: membership.serverUrl, attemptAt: now(),
+      root: repo.root, rootKey: repo.rootKey, label: repo.label, serverUrl: membership.serverUrl, attemptAt: now(), memberId: membership.memberId,
       nextAttemptAt: nextAttemptAfter(now(), repeats), repeats, placement, connectTo, quietOrigin: candidate !== null && placement !== 'connected' ? true : undefined,
       reportedAt: previous?.reportedAt, reportedHeld: previous?.reportedHeld,
       // Asked about or not, and, where not, since when the Deployment knows.

@@ -88,6 +88,8 @@ myco member drain
 
 Use `myco member drain --all` for every connected repository on the machine. For a retained destination that no repository currently connects to, use the exact `myco member drain --server <address> --project <id>` command Doctor names. If events are refused, read `myco logs` and resolve the named refusal. Repeating a terminal refusal unchanged will not fix it.
 
+When several people use one computer account, each person's capture is sent only while they are signed in. `myco member status` and `myco doctor` say how many sessions wait for another person, on which server, and until what date they are kept. There is nothing you need to do. Myco sends them after that person signs in with `myco login <address>`.
+
 Recorded payload, plan and damaged-record losses describe history: provisioning or draining cannot recover those missing bytes. Their dated counts clear from Doctor after seven UTC days. Inspect `myco logs` from a connected repository, or use `myco doctor --all` to locate the retained destination's local logs. An unavailable transcript can resume delivery when its file becomes readable. Loss accounting failures are reported locally and do not stop delivery.
 
 For a bug report, `myco member export` emits delivery and connection diagnostics without tokens or captured content. Review the output before sharing it.

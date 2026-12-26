@@ -11,7 +11,8 @@ interface WaitingCapture { events: boolean; transcripts: boolean; eventAt?: numb
 
 /**
  * Undelivered sessions, counted once even when both delivery lanes have work. With `now`, a session whose transcripts
- * only wait for their next send is up to date and not counted; without it, every unsent byte counts.
+ * only wait for their next send is up to date and not counted; without it, every unsent byte counts. A session that
+ * waits for another member to sign in is not counted: `waitingMemberLines` tells of it.
  */
 export function captureQueue(spool: ObservedSpool, now?: number) {
   const listing = spool.readSpool();
@@ -23,7 +24,7 @@ export function captureQueue(spool: ObservedSpool, now?: number) {
   let lastDeliveryAt = 0;
   for (const session of listing.sessions) {
     if (session.unacknowledged === null) { readable = false; continue; }
-    if (session.unacknowledged === 0) continue;
+    if (session.unacknowledged === 0 || spool.waitsForAnother(session.sessionId)) continue;
     events.add(session.sessionId);
     const state = spool.peekSessionState(session.sessionId);
     const records = spool.readRecordsOrNull(session.sessionId);
@@ -39,6 +40,7 @@ export function captureQueue(spool: ObservedSpool, now?: number) {
     const read = spool.peekSessionState(sessionId);
     if (!read.ok) { readable = false; continue; }
     lastDeliveryAt = Math.max(lastDeliveryAt, read.state.lastDeliveryAt ?? read.state.lastAckAt ?? 0);
+    if (spool.waitsForAnother(sessionId)) continue;
     const upToDate = now !== undefined && transcriptsDue(read.state, now) === 'held';
     for (const pointer of pointersOf(read.state)) {
       if (pointer.refused !== undefined) continue;

@@ -1,4 +1,5 @@
 import { defaultMembership, readDefaultDeployment } from './default-deployment.js';
+import type { Login } from './session-owner.js';
 import {
   REGISTRY_VERSION, deploymentUrl, listDeploymentMembershipsResult, listRegistryEntriesResult, readDeploymentMembershipResult, type DeploymentMembership,
 } from './registry.js';
@@ -28,7 +29,7 @@ export interface TokenPairableClient {
   tokenMatches(token: string): boolean;
 }
 
-function assertPair(serverUrl: string, mycoHome: string, source: MemberTokenSource, matchesToken: (token: string) => boolean): void {
+function assertPair(serverUrl: string, mycoHome: string, source: MemberTokenSource, matchesToken: (token: string) => boolean): Login {
   const destination = deploymentUrl(serverUrl);
   const exact = readDeploymentMembershipResult(destination, mycoHome);
   if (exact.status === 'unavailable') throw new Error('Member destination membership is unavailable');
@@ -41,7 +42,9 @@ function assertPair(serverUrl: string, mycoHome: string, source: MemberTokenSour
     if (exact.status !== 'present' || !matchesToken(exact.membership.token)) {
       throw new Error('Member credential does not belong to its destination membership');
     }
+    return { memberId: exact.membership.memberId };
   }
+  return {};
 }
 
 /** Verify the token used for a destination against this home's membership records before delivery. */
@@ -51,9 +54,9 @@ export function assertDeploymentTokenPair(
   assertPair(record.serverUrl, mycoHome, source, (token) => token === record.token);
 }
 
-/** Verify a client's token without exposing it to the spool or a diagnostic. */
-export function assertClientTokenPair(client: TokenPairableClient, mycoHome: string): void {
-  assertPair(client.serverUrl, mycoHome, client.credentialSource, (token) => client.tokenMatches(token));
+/** Verify a client's token without exposing it to the spool or a diagnostic, and answer the member it signs in as. */
+export function assertClientTokenPair(client: TokenPairableClient, mycoHome: string): Login {
+  return assertPair(client.serverUrl, mycoHome, client.credentialSource, (token) => client.tokenMatches(token));
 }
 
 /** Choose an explicitly named Deployment or the recorded default. */

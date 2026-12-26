@@ -375,9 +375,9 @@ export interface ShipResult {
    * again later. `ordered`: nothing sent, the session's start is still waiting in its journal, and a transcript never
    * reaches the Deployment ahead of the session it belongs to. `held`: the bytes left are a last line still being
    * written, or the last line of a file its agent rewrites; they ship once it ends. `oversize`: one record too large to
-   * arrive within a request; it is sent again later.
+   * arrive within a request; it is sent again later. `another-member`: the session names a member who is not signed in.
    */
-  endedBy: 'retired' | 'done' | 'budget' | 'retry' | 'slow' | 'deferred' | 'parked' | 'refused' | 'rejected' | 'unauthorized' | 'route_missing' | 'protocol' | 'absent' | 'ordered' | 'held' | 'oversize';
+  endedBy: 'retired' | 'done' | 'budget' | 'retry' | 'slow' | 'deferred' | 'parked' | 'refused' | 'rejected' | 'unauthorized' | 'route_missing' | 'protocol' | 'absent' | 'ordered' | 'held' | 'oversize' | 'another-member';
 }
 
 const readSlice = (file: string, offset: number, length: number): Buffer => {
@@ -478,7 +478,7 @@ export async function shipTranscriptSegments(
     now?: () => number; until?: number; headHash?: string; slot?: TranscriptSlot; machineId?: string;
   } = {},
 ): Promise<ShipResult> {
-  spool.assertClientDestination(client);
+  if (!spool.maySend(client, ctx.sessionId)) return { shipped: 0, endedBy: 'another-member' };
   const now = opts.now ?? Date.now;
   const slot = opts.slot ?? PRIMARY_SLOT;
   const rewritten = rewritesTranscript(ctx.agent);
@@ -730,7 +730,7 @@ export async function shipSessionTranscripts(
   ctx: EnvelopeContext, spool: MemberSpool, client: ServerClient, budget: HookBudget,
   opts: { now?: () => number; until?: number; machineId: string; only?: 'new' },
 ): Promise<ShipResult> {
-  spool.assertClientDestination(client);
+  if (!spool.maySend(client, ctx.sessionId)) return { shipped: 0, endedBy: 'another-member' };
   const now = opts.now ?? Date.now;
   // The one order the transcript lane keeps with the event lane: the session's start first.
   if (spool.sessionStartPending(ctx.sessionId)) {

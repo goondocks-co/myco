@@ -310,7 +310,7 @@ export function projectDiagnostics(entry: RegistryEntry, mycoHome: string, now: 
   const spooled = status === 'active' ? spool.readSpool() : { readable: status === 'retired', sessions: [] };
   // A session the listing named but whose state was never written is readable with nothing acknowledged.
   const ackOf = (sessionId: string) => acked.get(sessionId) ?? { readable: true as const, lastDeliveryAt: null };
-  const sessions = spooled.sessions.map(({ sessionId, unacknowledged }) => {
+  const sessions = spooled.sessions.filter(({ sessionId }) => !spool.waitsForAnother(sessionId)).map(({ sessionId, unacknowledged }) => {
     const read = ackOf(sessionId);
     const at = read.readable ? read.lastDeliveryAt : null;
     return { sessionId, unacknowledged, stateReadable: read.readable, lastDeliveryAt: at !== null && at > 0 ? at : null };

@@ -17,6 +17,7 @@ import type { CredentialRecord } from './credential.js';
 import { defaultMembership } from './default-deployment.js';
 import { pendingSpool, readHeldEnd } from './pending.js';
 import { withRegistryLock, deploymentUrl, readRegistryEntryResult } from './registry.js';
+import { waitsForAnother } from './session-owner.js';
 import { MemberSpool } from './spool.js';
 
 /** What a hook holds in a repository with no connection: the pending spool and the credential it is built under, and what to tell the person. */
@@ -116,7 +117,7 @@ export function autoJoinHold(opts: {
     const repo = { root: opts.root, rootKey, serverUrl };
     return {
       repo, spool: pendingSpool(repo, { mycoHome: opts.mycoHome, now: opts.now }),
-      credential: { serverUrl, token: membership.token, tokenId: membership.tokenId, projectId: '', source: 'registry', root: opts.root },
+      credential: { serverUrl, token: membership.token, tokenId: membership.tokenId, memberId: membership.memberId, projectId: '', source: 'registry', root: opts.root },
       notice,
     };
   };
@@ -147,7 +148,8 @@ export function autoJoinHold(opts: {
   // "Needs you" or with `myco member join`, delivers it.
   const capture = hold(null);
   // Where a prompt's answer reaches the agent, the notice waits for it: by then the check has been made.
-  const text = state === null || (checkConnection && opts.hookName === 'session-start' && promptTakesNotice(opts.agent)) ? null : notCapturedNotice({ ...state, serverUrl }, { autoJoinRoots: leaves.autoJoinRoots, asked }, readHeldEnd(rootKey, opts.mycoHome, serverUrl));
+  // What another member was told of the repository is not this one's to hear.
+  const text = state === null || waitsForAnother(state.memberId, membership) || (checkConnection && opts.hookName === 'session-start' && promptTakesNotice(opts.agent)) ? null : notCapturedNotice({ ...state, serverUrl }, { autoJoinRoots: leaves.autoJoinRoots, asked }, readHeldEnd(rootKey, opts.mycoHome, serverUrl));
   const notice = text !== null && hookTakesNotice(opts.hookName, opts.agent) && noticeOnce(opts.sessionId, opts.mycoHome, opts.now, serverUrl) ? text : null;
   return { ...capture, notice };
 }

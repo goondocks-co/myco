@@ -37,7 +37,7 @@ export function readSourceStateForMove(spoolDir: string, sessionId: string, lock
 
 const emptySource = (): SourceSessionState => Object.assign(emptySessionState(0), { [sourceState]: { contextDiscarded: 0 } });
 
-type ScalarRule = 'meta' | 'target' | 'targetElseSource' | 'union' | 'max' | 'min' | 'or';
+type ScalarRule = 'meta' | 'target' | 'targetElseSource' | 'sourceElseTarget' | 'union' | 'max' | 'min' | 'or';
 type CompositeRule = 'context' | 'lifecycle' | 'pointers' | 'sends' | 'turnClaim';
 export type SessionFieldRule = ScalarRule | CompositeRule;
 
@@ -52,6 +52,8 @@ export const SESSION_FIELD_RULES = {
   contextAsks: 'context', renderedAsk: 'context',
   hookAt: 'lifecycle', endedAt: 'lifecycle',
   promptId: 'targetElseSource', agent: 'targetElseSource', promptBackfill: 'targetElseSource',
+  // The source is the older capture: whoever it names captured the session first.
+  memberId: 'sourceElseTarget',
   startSettled: 'or', sessionStartRecorded: 'or', startedAt: 'min', planTagCount: 'max', compactionOrdinal: 'max',
   // Report instants: shown, never used to order anything.
   lastAckAt: 'max', lastAccountedAt: 'max', lastDeliveryAt: 'max',
@@ -82,6 +84,7 @@ const SCALAR_RULES: { [R in ScalarRule]: (target: unknown, source: unknown) => u
   meta: (target) => target,
   target: (target) => target,
   targetElseSource: (target, source) => target ?? source,
+  sourceElseTarget: (target, source) => source ?? target,
   // Entries the target holds win; the source's first, so trimming drops the oldest.
   union: (target, source) => Array.isArray(target)
     ? [...new Set([...(source as unknown[]), ...target])]

@@ -50,10 +50,10 @@ function requestFor(sessionId: string, ask: Exclude<ContextAsk, { kind: 'prompt'
   };
 }
 
-/** Every session holding an ask, the kicking sessions' oldest asks first. */
-function sessionsWithAsks(spool: MemberSpool): Array<{ sessionId: string; asks: ContextAsk[] }> {
+/** Every session holding an ask that `client` may send, the kicking sessions' oldest asks first. */
+function sessionsWithAsks(spool: MemberSpool, client: ServerClient): Array<{ sessionId: string; asks: ContextAsk[] }> {
   const held: Array<{ sessionId: string; asks: ContextAsk[]; oldest: number }> = [];
-  for (const sessionId of spool.stateSessionIds()) {
+  for (const sessionId of spool.sendable(client, spool.stateSessionIds())) {
     const asks = readSessionState(spool.dir, sessionId).contextAsks ?? [];
     if (asks.length > 0) held.push({ sessionId, asks, oldest: Math.min(...asks.map((a) => a.at)) });
   }
@@ -73,14 +73,14 @@ export async function prefetchContext(opts: {
   spool: MemberSpool; client: ServerClient; serverUrl: string; mycoHome: string; budget: HookBudget; now: () => number; force?: boolean;
 }): Promise<PrefetchReport> {
   const { spool, client, now } = opts;
-  spool.assertClientDestination(client);
+  spool.assertProjectClient(client);
   const report: PrefetchReport = { asked: 0, answered: 0 };
   try {
     if (await fetchPromptRecalls({ ...opts, capMs: CONTEXT_CAP_MS })) report.stoppedBy = 'budget';
   } catch (error) {
     process.stderr.write(`${promptContextLogPrefix(opts.serverUrl, spool.projectId)}prompt recall failed: ${terminalText(error instanceof Error ? error.message : String(error))}\n`);
   }
-  for (const { sessionId, asks } of sessionsWithAsks(spool)) {
+  for (const { sessionId, asks } of sessionsWithAsks(spool, client)) {
     for (const ask of asks) {
       if (ask.kind === 'prompt') { settleAsk(spool, sessionId, ask, now()); continue; }
       if (!canStartRequest(opts.budget, now())) { report.stoppedBy = 'budget'; return report; }
@@ -180,7 +180,7 @@ export async function warmProjectContext(
   const budget = opts.budget ?? deadlineBudget(now() + WARMED.length * CONTEXT_CAP_MS);
   const fetchImpl = watchingFeatures(opts.fetch ?? globalThis.fetch, { serverUrl: membership.serverUrl, spoolDir, mycoHome: opts.mycoHome, now });
   const client = new ServerClient(membership, fetchImpl, { mycoHome: opts.mycoHome });
-  spool.assertClientDestination(client);
+  spool.assertProjectClient(client);
   let cached = 0;
   for (const kind of WARMED) {
     if (readProjectContext(spoolDir).blocks[kind] !== undefined) continue;

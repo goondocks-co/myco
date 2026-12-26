@@ -39,6 +39,7 @@ import { warmProjectContext } from './prefetch.js';
 import { acquireRegistryLock, deploymentUrl, readDeploymentMembership, readRegistryEntry, writeDeploymentMembership, REGISTRY_VERSION } from './registry.js';
 import { ensureMemberDir, memberRoot, readPrivateJson, writePrivateFileAtomic } from './store.js';
 import { clippedRequestBudget, remainingMs, type HookBudget } from './budget.js';
+import { memberSignedIn } from './waiting-clocks.js';
 
 /**
  * The longest a hook waits for the one holding the registry lock, when nothing
@@ -199,6 +200,7 @@ export function recordJoinAnswer(
     serverUrl: code.serverUrl, token: answer.token, tokenId: answer.tokenId, memberId: answer.memberId,
     expiresAt: answer.expiresAt, machineId, joinedAt: now, updatedAt: now,
   };
+  memberSignedIn(code.serverUrl, answer.memberId, opts.mycoHome ?? resolveMycoHome());
   if (answer.projectId === null || opts.root === undefined) {
     writeDeploymentMembership(membership, { mycoHome: opts.mycoHome, locked: opts.locked });
     return;

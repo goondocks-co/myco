@@ -1,6 +1,9 @@
 import { connectProject } from '../member/project-gone.js';
 import { observeRetirement } from '../member/capture-observations.js';
 import { retiredCaptureChecks } from './doctor-capture.js';
+import { count } from '@goondocks/myco-shared/count-words';
+import { waitsForAnother, type Login } from '../member/session-owner.js';
+import { reviewWaitingMembers, waitingMemberLines } from '../member/waiting-members.js';
 import { PROMPT_FILE_READER_VERB } from '../member/prompt-file-policy.js';
 import { importSignInHistory, withSignInCapture, type SignInHistory } from './signin-capture.js';
 import { scanLegacyRegistrations } from '@myco/member/legacy-registration-files.js';
@@ -26,7 +29,7 @@ export { MemberRepairBusyError } from './member-repair.js';
  */
 import { IDENTITY_LINK_TTL_MS, INVITE_CONTROLS, RESOLVE_PROJECT_PATH, REPOSITORY_HELD_CODE } from '@goondocks/myco-shared/member-protocol';
 import { seedMachineSettings } from '../member/machine-settings.js';
-import { autoJoinIdentityIssues, listAutoJoinStates, pendingImportHolds, repositoryAt, rootKeysFor, foldersAwaitingProject, markLeft } from '../member/auto-join.js';
+import { askedAsAnother, autoJoinIdentityIssues, listAutoJoinStates, pendingImportHolds, repositoryAt, rootKeysFor, foldersAwaitingProject, markLeft } from '../member/auto-join.js';
 import { forgetAbsentRepository, optOut, reportRepositoryLeft, settleConnection } from './member-auto-join.js';
 import { repositoryFolder } from './home-observations.js';
 import { commandLine } from '@goondocks/myco-shared/shell-command';
@@ -1147,13 +1150,25 @@ export async function runLeave(args: readonly string[], deps: MemberCliDeps = {}
   }
   const purgeCommand = (route: MemberRoutingIdentity): string => commandLine(['myco', 'member', 'leave', '--purge', '--server', route.serverUrl, '--project', route.projectId]);
   /** Discards the capture held for a Project while `unconnected` finds no folder that sends through it, unless a helper is still delivering it. */
-  const discard = (route: MemberRoutingIdentity, home: string, unconnected: () => boolean): boolean => {
-    const removed = removeHelperFolder({ ...route, mycoHome: home, timeoutMs: deps.helperEndMs }, (remove) => withRegistryLock(() => unconnected() && remove(), home));
+  const discard = (route: MemberRoutingIdentity, home: string, unconnected: () => boolean, login?: Login): boolean => {
+    const spool = new MemberSpool(route, { mycoHome: home, initialize: false, login });
+    const sessions = () => [...new Set([...spool.sessionIds(), ...spool.stateSessionIds()])];
+    let kept = 0;
+    // What another person captured here is theirs to discard.
+    const removeOwn = (remove: () => boolean): boolean => {
+      kept = sessions().filter((id) => spool.waitsForAnother(id)).length;
+      if (kept === 0) return remove();
+      for (const id of sessions()) spool.discardSession(id, (memberId) => !waitsForAnother(memberId, spool.login));
+      return true;
+    };
+    const removed = removeHelperFolder({ ...route, mycoHome: home, timeoutMs: deps.helperEndMs }, (remove) => withRegistryLock(() => unconnected() && removeOwn(remove), home));
     if (removed === 'busy') {
       return fail(`spool kept: Myco is still sending this Project's capture. Run \`${purgeCommand(route)}\` in a few minutes to discard it.`);
     }
     if (!removed) return false;
-    out('spool discarded');
+    out(kept === 0 ? 'spool discarded'
+      : spool.login === null ? `spool kept: nobody is signed in to ${deploymentUrl(route.serverUrl)}, and ${count(kept, 'session')} can be discarded only by the person who captured ${kept === 1 ? 'it' : 'them'}. Run \`myco login ${deploymentUrl(route.serverUrl)}\`, then \`${purgeCommand(route)}\`.`
+        : `your capture was discarded; ${count(kept, 'session')} captured under another sign-in ${kept === 1 ? 'was' : 'were'} kept`);
     if (clearJoinRefusals(home)) out('recorded join refusals cleared: a join code is presented again');
     return true;
   };
@@ -1190,8 +1205,11 @@ export async function runLeave(args: readonly string[], deps: MemberCliDeps = {}
   const reportError = (serverUrl: string, error: unknown): void => {
     err(`myco member leave: could not tell ${deploymentUrl(serverUrl)} to forget the connection (${error instanceof Error ? error.message : String(error)}).`);
   };
+  // Leaving the last folder of a server signs this machine out of it, so who leaves is read before.
+  let login: Login | undefined;
   const select = () => {
     const selected = readRegistryEntryResult(root, mycoHome);
+    if (selected.status === 'present') login = readDeploymentMembership(selected.entry.serverUrl, mycoHome) ?? undefined;
     if (selected.status === 'missing') return fail(`no membership recorded for ${root}`);
     if (selected.status === 'unavailable' && purge) return fail('choose the repository connection with myco member join before purging its capture');
     return selected;
@@ -1267,16 +1285,18 @@ export async function runLeave(args: readonly string[], deps: MemberCliDeps = {}
     return true;
   }
   if (!purge) {
-    const depth = new MemberSpool(entry, { mycoHome, initialize: !absent }).sessionIds().length;
+    const spool = new MemberSpool(entry, { mycoHome, initialize: !absent, login });
+    const depth = spool.sessionIds().filter((id) => !spool.waitsForAnother(id)).length;
+    const signedIn = readDeploymentMembershipResult(entry.serverUrl, mycoHome).status === 'present';
     if (absent) {
       const drain = commandLine(['myco', 'member', 'drain', '--server', entry.serverUrl, '--project', entry.projectId]);
-      const signIn = readDeploymentMembershipResult(entry.serverUrl, mycoHome).status === 'present' ? '' : `Sign in with \`myco login ${deploymentUrl(entry.serverUrl)}\` first. `;
+      const signIn = signedIn ? '' : `Sign in with \`myco login ${deploymentUrl(entry.serverUrl)}\` first. `;
       out(`spool kept: ${depth} session file(s).${depth === 0 ? '' : ` ${signIn}Send them with \`${drain}\`.`}`);
-    } else out(`spool kept: ${depth} session file(s). Join this Project again to send them (\`myco member drain\`) or run \`${purgeCommand(entry)}\` to discard them`);
+    } else out(`spool kept: ${depth} session file(s). Join this Project again to send them (\`myco member drain\`) or ${signedIn ? 'run' : `sign in with \`myco login ${deploymentUrl(entry.serverUrl)}\` and run`} \`${purgeCommand(entry)}\` to discard them`);
     return true;
   }
   const route = entry;
-  return readable(route) && (!unshared(route) || discard(route, mycoHome, () => readable(route) && unshared(route)));
+  return readable(route) && (!unshared(route) || discard(route, mycoHome, () => readable(route) && unshared(route), login));
 }
 
 function readStdin(deps: MemberCliDeps): string {
@@ -1344,13 +1364,18 @@ export async function runDrain(args: readonly string[], deps: MemberCliDeps = {}
       const backlog = await drainEntryBacklog(entry, { mycoHome, fetch, now, budget });
       handOver(entry, { mycoHome, now, spawn: deps.spawn });
       if (backlog.endedBy === 'retired') out(`${entry.projectId}: capture kept on this machine. Run myco member join to reconnect this Project.`);
-      else for (const line of backlogLines(entry.projectId, backlog)) out(line);
+      else {
+        const spool = new MemberSpool(entry, { mycoHome });
+        for (const line of backlogLines(entry.projectId, backlog, spool.sessionIds().some((id) => spool.waitsForAnother(id)))) out(line);
+      }
       if (deps.signInCapture !== undefined && backlog.endedBy !== 'done' && backlog.endedBy !== 'retired') out('Some capture is still waiting; myco member drain retries it.');
       // Retention follows the drain so acknowledged archive copies can be removed.
       const retention = applySpoolRetention(new MemberSpool(entry, { mycoHome }), now());
       if (retention.releasedBlobs > 0) out(`${entry.projectId}: released ${retention.releasedBlobs} staged file(s)`);
       results.push(...backlog.sessions.flatMap((s) => (s.events ? [s.events] : [])));
     }
+    reviewWaitingMembers(mycoHome, now());
+    for (const server of new Set(entries.map((entry) => deploymentUrl(entry.serverUrl)))) for (const line of waitingMemberLines(mycoHome, now(), server)) out(line);
     return results;
   };
   if (signIn === undefined || (entries.length === 0 && !signIn.history)) return drain(deps.fetch);
@@ -1363,9 +1388,9 @@ export async function runDrain(args: readonly string[], deps: MemberCliDeps = {}
   });
 }
 
-/** One line per session a backlog walk reached, and one for a walk that reached none. */
-export function backlogLines(projectId: string, backlog: BacklogReport): string[] {
-  if (backlog.sessions.length === 0) return [`${projectId}: spool empty`];
+/** One line per session a backlog walk reached, and one for a walk that reached none; `others` where some wait for another member to sign in. */
+export function backlogLines(projectId: string, backlog: BacklogReport, others = false): string[] {
+  if (backlog.sessions.length === 0) return [others ? `${projectId}: nothing of yours to send` : `${projectId}: spool empty`];
   return backlog.sessions.map(({ sessionId, events: r, transcripts: t }) => {
     const parts: string[] = [];
     if (r) parts.push(`sent ${r.sent}, acked ${r.acked}, refused ${r.refused}, remaining ${r.remaining}${r.skipped ? ` (skipped: ${r.skipped})` : ''}${r.endedBy !== 'drained' ? ` — ended by ${r.endedBy}` : ''}`);
@@ -1391,6 +1416,7 @@ export function runStatus(args: readonly string[], deps: MemberCliDeps = {}): vo
     return;
   }
   const selection = registrySelection(args, deps);
+  reviewWaitingMembers(mycoHome, now());
   for (const check of retiredCaptureChecks(mycoHome)) out(formatCheck(check));
   out(formatCheck(checkInstallation(mycoHome)));
   out(formatCheck(checkAutomaticUpdate(mycoHome)));
@@ -1422,6 +1448,7 @@ export function runStatus(args: readonly string[], deps: MemberCliDeps = {}): vo
     out(`latch:      ${!facts.latchReadable ? 'unknown — latch could not be read' : latch ? `offline since ${when(latch.since)}, next probe ${when(latch.nextProbeAt)} (backoff ${latch.backoffMs} ms)${latch.hold === undefined ? '' : `; ${heldCaptureWords({ serverUrl: entry.serverUrl, hold: latch.hold, nextAt: latch.nextProbeAt }, now())}`}` : 'online'}`);
     out(`worker:     ${workerServiceWords(describeWorkerService(entry.serverUrl, { ...deps.worker, mycoHome })).line}`);
   }
+  for (const line of waitingMemberLines(mycoHome, now())) out(`waiting:    ${line}`);
   for (const conflict of selection.conflicts ?? []) out(registryConflictWords(conflict));
   for (const held of selection.heldDestinations) out(`buffered destination: ${held.key} — ${held.reason}; capture held locally`);
   if (selection.all) {
@@ -1490,7 +1517,7 @@ function reportAutoJoin(out: (line: string) => void, selection: { root: string |
   if (held !== null) out(`folders:    ${captureFoldersWords(held.serverUrl, mycoHome)}`);
   const mine = (root: string): boolean => selection.all || (selection.root !== null && canonicalRootIdentity(root) === canonicalRootIdentity(selection.root));
   for (const held of pendingImportHolds(mycoHome).filter(held => mine(held.root))) out(held.message);
-  for (const state of listAutoJoinStates(mycoHome).filter((s) => s.outcome !== 'joined' && mine(s.root))) {
+  for (const state of listAutoJoinStates(mycoHome).filter((s) => s.outcome !== 'joined' && mine(s.root) && !askedAsAnother(s, mycoHome))) {
     const why = state.outcome === 'outside_folders'
       ? `outside the folders this machine captures${state.detail ? ` — ${state.detail}` : ''}`
       : state.outcome === 'unreachable' ? state.hold === undefined ? `the Deployment could not be reached (${state.detail ?? 'no answer'}); tried again at the next hook` : `${holdWords(state.serverUrl, state.hold)}; tried again by itself`
