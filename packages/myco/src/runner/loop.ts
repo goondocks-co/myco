@@ -13,6 +13,7 @@ import { memberServerDialUrl } from '@myco/member/server-url.js';
 import { runnerCheckIn } from '@goondocks/myco-shared/setup-guidance';
 import { featureAdvertised, FEATURES_HEADER } from '@goondocks/myco-shared/member-protocol';
 import { SERVER_SCHEMA_VERSION } from '@goondocks/myco-server/contract';
+import { runnerAheadWords, serverCommand, serverTarget } from '@goondocks/myco-shared/server-update';
 import { EFFORT_UNAPPLIED, EXECUTION_PROFILE_FEATURE, MODEL_CATALOG_FEATURE, PROFILE_OUTCOME_FEATURE, PROFILE_UNAPPLIED, parseProfileRefusal, profileSupported, type ExecutionProfile, type ProfileRefusal } from '@goondocks/myco-shared/execution-profile';
 import type { RunDiagnosticCode } from '@goondocks/myco-shared/run-diagnostic';
 import { repositoryFailureForVersion, runErrorDiagnostic, parseHarnessStop, type HarnessStop, parseRepositoryFailure, budgetError, classifyDiagnostic, HARNESS_NO_ENDING_ERROR, harnessStoppedError, workerFailedError, workerStartError, type WorkerFailureCode, type WorkerStartCode } from '@goondocks/myco-shared/run-text';
@@ -157,7 +158,8 @@ export interface WorkerOptions {
   /** The enrolled Deployment; a different authenticated contact refuses execution. */
   deploymentId?: string;
   beforeContact?: () => void;
-  onContact?: (body: Record<string, unknown>) => Promise<void>;
+  /** `takesWork` is whether the server serves the schema this runner needs before it may claim. */
+  onContact?: (body: Record<string, unknown>, takesWork: boolean) => Promise<void>;
   /** The offer sent on a claim whose reply the Deployment acknowledged. */
   onOfferAcknowledged?: (offer: { offered: string[]; withheld: string[] }, observedAt: number) => Promise<void>;
   /** Metadata published with the runner's next authenticated contact. */
@@ -188,7 +190,8 @@ type Requester = Pick<WorkerOptions, 'reportHome' | 'serverUrl' | 'token' | 'ren
  */
 export type WorkerAnswer =
   | { kind: 'answered'; body: Record<string, unknown>; accounting: boolean; executionProfile: boolean; profileOutcome: boolean; modelCatalog: boolean; steps: boolean; repositoryFailure?: 1 | 2; harnessStop?: boolean }
-  | { kind: 'refused'; code: string; detail: string }
+  /** `serverBehind` when the refusal is of a protocol newer than the Deployment's own. */
+  | { kind: 'refused'; code: string; detail: string; serverBehind?: true }
   | { kind: 'unreachable'; detail: string; retryAfterMs?: number };
 
 /** The credential to present now: the one given, or the one the membership holds at this moment. */
@@ -338,6 +341,7 @@ async function postAs(options: Requester, token: string, path: string, body: unk
       return {
         kind: 'refused',
         code: 'protocol_version_unsupported',
+        ...(outcome.serverProtocol != null && outcome.serverProtocol < MEMBER_PROTOCOL ? { serverBehind: true as const } : {}),
         detail: `this worker speaks member protocol ${MEMBER_PROTOCOL}; the Deployment speaks ${outcome.serverProtocol ?? '?'}`
           + ` and accepts nothing below ${outcome.minCompatMemberProtocol ?? '?'}`,
       };
@@ -919,6 +923,8 @@ export interface WorkerOutcome {
   driven: number;
   /** The code the Deployment answered, or null when the worker was stopped or drove its one run. A worker refused here cannot claim anything. */
   refused: string | null;
+  /** Set when that refusal is of a runner newer than the Deployment. */
+  serverBehind?: true;
   /** Set when the program on disk changed under this worker, which stopped so the new one can start. */
   replaced?: true;
 }
@@ -942,7 +948,7 @@ export async function runWorker(options: WorkerOptions): Promise<WorkerOutcome> 
   try {
     const recovery = recoverAbandonedRunDirectories(options.runRoot, (path, error) => options.log(`recovery held ${path}: ${error instanceof Error ? error.message : String(error)}`));
     if (recovery.recovered > 0) options.log(`reclaimed ${recovery.recovered} abandoned run directories`);
-    return await claimUntilStopped(options, watchWake(options.clock, options.wakeSettle), async (body) => {
+    return await claimUntilStopped(options, watchWake(options.clock, options.wakeSettle), async (body, takesWork) => {
       const runner = body.runner as { deploymentId?: unknown } | undefined;
       const identity = runner?.deploymentId ?? body.deploymentId;
       if (typeof identity !== 'string' || identity === '') return options.deploymentId === undefined;
@@ -952,7 +958,7 @@ export async function runWorker(options: WorkerOptions): Promise<WorkerOutcome> 
         if (identityLock.instance === null) return false;
         heldIdentity = identity;
       }
-      await options.onContact?.(body);
+      await options.onContact?.(body, takesWork);
       return true;
     });
   } finally {
@@ -992,12 +998,23 @@ function retryRunDirectoryDiscards(options: WorkerOptions): void {
   catch (error) { options.log(`could not discard waiting run directories: ${error instanceof Error ? error.message : String(error)}`); }
 }
 
-async function claimUntilStopped(options: WorkerOptions, wake: WakeWatch, admitIdentity: (body: Record<string, unknown>) => Promise<boolean>): Promise<WorkerOutcome> {
+/** The schema an answer says is served, and whether it is one this runner may claim from. */
+export function servedSchema(answer: { body: Record<string, unknown>; executionProfile: boolean }): { served: number | null; claims: boolean } {
+  const { schema, schemaVersion } = answer.body;
+  const found = schemaVersion ?? (schema !== null && typeof schema === 'object' && 'found' in schema ? schema.found : undefined);
+  const served = typeof found === 'number' && Number.isSafeInteger(found) && found >= 0 ? found : null;
+  return { served, claims: served === null ? answer.executionProfile : served >= SERVER_SCHEMA_VERSION };
+}
+
+async function claimUntilStopped(options: WorkerOptions, wake: WakeWatch, admitIdentity: (body: Record<string, unknown>, takesWork: boolean) => Promise<boolean>): Promise<WorkerOutcome> {
   let offerSignature: string | null = null;
   let driven = 0;
   let unreachable = false;
   let attached = false;
-  let needsServerUpdate = false;
+  /** The words of a runner whose server is too old to give it work, or null while it may claim. */
+  let ahead: string | null = null;
+  const refusedContact = ({ code, serverBehind }: Extract<WorkerAnswer, { kind: 'refused' }>): WorkerOutcome =>
+    ({ driven, refused: code, ...(serverBehind ? { serverBehind } : {}) });
   /** The reason the last claim answered nothing, so a change in it is said once and a repeat is not. */
   let waiting: string | null = null;
   /** The cadence the Deployment last answered, which also bounds each request a worker makes of it. */
@@ -1089,8 +1106,8 @@ async function claimUntilStopped(options: WorkerOptions, wake: WakeWatch, admitI
           const contact = await noticing(requestMs, () => post({ ...options, signal: within(options.signal, requestMs) }, RUNNER_CONTACT_PATH, {
             ...contactBody(), arch: process.arch, availability: 'settling', readinessReason: 'Waiting to settle after waking.',
           }));
-          if (contact.kind === 'refused') return { driven, refused: contact.code };
-          if (contact.kind === 'answered' && !await admitIdentity(contact.body)) return { driven, refused: options.signal.aborted ? null : 'unauthorized' };
+          if (contact.kind === 'refused') return refusedContact(contact);
+          if (contact.kind === 'answered' && !await admitIdentity(contact.body, servedSchema(contact).claims)) return { driven, refused: options.signal.aborted ? null : 'unauthorized' };
         }
         await pause(Math.min(settleMs - awake, Math.max(options.pollIdleMs, 1)));
         continue;
@@ -1101,34 +1118,37 @@ async function claimUntilStopped(options: WorkerOptions, wake: WakeWatch, admitI
       let paused = false;
       let claimCompatible = false;
       {
-        const compatibility = await noticing(requestMs, () => post({ ...options, signal: within(options.signal, requestMs) }, RUNNER_CONTACT_PATH, options.contactBody === undefined ? {} : { ...options.contactBody(), arch: process.arch, availability: 'ready', readinessReason: 'Awake and checking for work.' }));
+        const compatibility = await noticing(requestMs, () => post({ ...options, signal: within(options.signal, requestMs) }, RUNNER_CONTACT_PATH, options.contactBody === undefined ? {} : { ...options.contactBody(), arch: process.arch,
+          ...(ahead === null ? { availability: 'ready', readinessReason: 'Awake and checking for work.' } : { availability: 'incompatible', readinessReason: ahead }) }));
         if (compatibility.kind === 'refused') {
           if (compatibility !== RUNNER_REMOVAL) options.log(`the Deployment refused the compatibility check: ${compatibility.code}${compatibility.detail === '' ? '' : ` — ${compatibility.detail}`}`);
-          return { driven, refused: compatibility.code };
+          return refusedContact(compatibility);
         }
         if (compatibility.kind === 'unreachable') {
           if (!unreachable && !options.signal.aborted) { unreachable = true; options.log(`cannot reach ${options.serverUrl}: ${compatibility.detail}; still polling`); }
           await pause(retryWaitOf(compatibility, options.pollIdleMs));
           continue;
         }
-        if (!await admitIdentity(compatibility.body)) {
+        const { served, claims } = servedSchema(compatibility);
+        claimCompatible = claims;
+        if (!await admitIdentity(compatibility.body, claims)) {
           if (options.signal.aborted) return { driven, refused: null };
           options.log('the contact names another Deployment or carries no enrolled Deployment identity; no work is claimed');
           return { driven, refused: 'unauthorized' };
         }
         const runner = compatibility.body.runner;
         paused = runner !== null && typeof runner === 'object' && 'state' in runner && runner.state === 'paused';
-        const { schema, schemaVersion } = compatibility.body;
-        const found = schemaVersion ?? (schema !== null && typeof schema === 'object' && 'found' in schema ? schema.found : undefined);
-        const servedSchema = typeof found === 'number' && Number.isSafeInteger(found) && found >= 0 ? found : null;
-        claimCompatible = servedSchema === null ? compatibility.executionProfile : servedSchema >= SERVER_SCHEMA_VERSION;
-        if (!claimCompatible && !needsServerUpdate) {
-          const serving = servedSchema === null ? 'The Deployment reports no schema version' : `The Deployment serves schema ${servedSchema}`;
-          options.log(`${serving} and this runner requires schema ${SERVER_SCHEMA_VERSION}. Run myco server update on the machine that manages it.`);
+        const standing = claims ? null : runnerAheadWords(serverTarget(compatibility.body.target));
+        if (standing !== null && ahead === null) {
+          const serving = served === null ? 'The Deployment reports no schema version' : `The Deployment serves schema ${served}`;
+          options.log(`${serving} and this runner requires schema ${SERVER_SCHEMA_VERSION}. Run ${serverCommand('update', serverTarget(compatibility.body.target))} on the machine that manages it.`);
         }
-        needsServerUpdate = !claimCompatible;
+        const changed = (standing === null) !== (ahead === null);
+        ahead = standing;
         advertisesCatalog = compatibility.modelCatalog;
         if (await deliverStepLogs(options, compatibility.steps, requestMs)) return { driven, refused: RUNNER_REMOVED_CODE };
+        // What this contact said of the runner came before the answer that changed it, so it is said again at once.
+        if (changed && options.contactBody !== undefined) continue;
         if (!wake.settled()) continue;
       }
       if (options.signal.aborted) break;

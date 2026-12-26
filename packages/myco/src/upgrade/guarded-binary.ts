@@ -13,11 +13,12 @@ import { placeExecutable, readyExecutable, ExecutableVerificationError } from '@
 import { assertSourceAdoptionAllowed, validateSourceIntent, publishAdoptedMarker, restoreInstallMarker, beginBinaryPublication, finishBinaryPublication, acquireInstallationLease, recoverInterruptedBinaryPublication, RETIRED_BINARY_PREFIX } from '@myco/install/adoption.js';
 import { syncDirectoryForDurability } from '@myco/utils/sync-directory.js';
 import type { atomicWriteFileSync } from '@myco/utils/atomic-write.js';
+import { heldReleaseWords, holdingServer, servedBounds } from '@myco/runner/served-release.js';
 import { readRunnerUpdateState, runnerHandoffUnread, takeRunnerRecordDamage } from '@myco/runner/update.js';
 import { getPluginVersion } from '@myco/version.js';
 import { pruneVersions, stageBinary, createBinaryUpdateDeps, type StageBinaryDeps } from './apply-binary.js';
 import { resolveMycoBinaryUpdateRefs, fetchMycoReleases } from './release-resolver.js';
-import { resolveAssetRefs, resolveTargetTriple, type AssetRefs, type GitHubRelease, type TargetTriple } from './release-assets.js';
+import { pickRelease, resolveAssetRefs, resolveTargetTriple, type AssetRefs, type GitHubRelease, type TargetTriple } from './release-assets.js';
 import { recordUpdateCheck, effectiveUpdateChannel } from './check-cache.js';
 import { hasAdoptFailed, markAdoptFailed, clearAdoptFailed } from './adopt-failed.js';
 import { updateBudget, type UpdateDeadline } from '@myco/upgrade/update-budget.js';
@@ -147,7 +148,10 @@ function sweepLeftovers(binary: string, fileOps: BinaryFileOps, report: UpdateRe
   }
 }
 
-export type BinaryUpdateOptions = { skipBinary?: boolean; targetVersion?: string | null; channel?: ReleaseChannel; source?: { checkout: string; commit: string } };
+export type BinaryUpdateOptions = { skipBinary?: boolean; targetVersion?: string | null; channel?: ReleaseChannel;
+  /** On a machine that is also a runner: the person goes ahead of a server that cannot serve the release yet. */
+  aheadOfServer?: true;
+  source?: { checkout: string; commit: string } };
 type UpdateReport = { warnings: string[]; retainedPrevious: RetainedPrevious[] };
 
 function recordFailedVerification(home: string, platform: NodeJS.Platform, version: string, localAppData: string | undefined, report: UpdateReport, writeFile?: typeof atomicWriteFileSync): void {
@@ -201,8 +205,20 @@ async function performBinaryUpdate(
     if (!semver.valid(current)) throw new Error(`installed binary reported an invalid version: ${current}`);
     const channel = options.channel ?? effectiveUpdateChannel(home);
     const target = options.targetVersion ?? null;
+    const bounds = options.source || options.aheadOfServer ? [] : servedBounds(home, runnerState.servers, (deps.now ?? Date.now)());
+    let held = target === null || holdingServer(target, bounds) === undefined ? undefined : target;
+    const heldBack = (version: string): BinaryUpdateOutcome => ({ kind: caller === 'manual' ? 'failed' : 'skipped',
+      reason: heldReleaseWords(version, holdingServer(version, bounds)!, `myco update${target === null ? '' : ` ${target}`} --ahead-of-server`) });
+    if (held !== undefined) return heldBack(held);
+    const fetchReleases = bounds.length === 0 ? deps.fetchReleases : async () => {
+      const offered = await (deps.fetchReleases ?? (() => fetchMycoReleases(budget.fetch)))();
+      const newest = pickRelease(offered, channel, { currentVersion: current, minimumMajor: 2 })?.tag_name.slice('myco/v'.length);
+      if (newest !== undefined && newest !== current && holdingServer(newest, bounds) !== undefined) held = newest;
+      return offered.filter(release => holdingServer(release.tag_name.slice('myco/v'.length), bounds) === undefined);
+    };
     const refs = options.source ? { targetVersion: runningVersion, assetUrl: '', sha256sumsUrl: '', assetName: '' }
-      : await resolveAssetRefsForTarget(target, channel, { ...deps, currentVersion: current });
+      : await resolveAssetRefsForTarget(target, channel, { ...deps, ...(fetchReleases === undefined ? {} : { fetchReleases }), currentVersion: current });
+    if (held !== undefined && (refs === null || refs.targetVersion === current)) return heldBack(held);
     if (!options.source && target === null) recordUpdateCheck(home, channel, current, refs?.targetVersion ?? current);
     if (refs === null) return target !== null
       ? { kind: 'failed', reason: `no release found for version ${target}` }

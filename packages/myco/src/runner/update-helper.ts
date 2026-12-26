@@ -270,7 +270,7 @@ export async function runRunnerUpdateHelper(file: string, deps: RunnerUpdateHelp
     for (;;) {
       const observed = observe();
       if (observed?.id !== tx.id) throw new Error('runner update handoff changed during health watch');
-      if (observed.healthRefusal) throw new HealthRollback(`updated runner contact was refused: ${observed.healthRefusal}`);
+      if (observed.healthRefusal) throw new HealthRollback(observed.withoutWork?.reason ?? `updated runner contact was refused: ${observed.healthRefusal}`);
       if (observed.startedPid !== undefined && presence(observed.startedPid) === 'absent') throw new HealthRollback('updated runner exited during health probation');
       if (ended(tx.serviceSpec, tx.platform)) throw new HealthRollback('updated runner service stopped during health probation');
       if (runnerUpdateHealthReady(observed, now())) {

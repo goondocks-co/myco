@@ -9,6 +9,9 @@ import * as binaryPrimitives from '@myco/upgrade/apply-binary.js';
 import { placeExecutable } from '@myco/install/place-binary.js';
 import { writeAutomaticUpdatePreference, writeInstallMarker, versionDir } from '@myco/install/managed-binary.js';
 import { LifecycleLock } from '@myco/utils/lifecycle-lock.js';
+import { assetName } from '@myco/upgrade/release-assets.js';
+import { withRunnerUpdateState } from '@myco/runner/update.js';
+import { newRunnerBearer, publishRunnerRecord, withRunnerLock, RUNNER_RECORD_VERSION } from '@myco/runner/runner-registry.js';
 import { REPAIR_LOCK } from '@myco/member/keep-current-lock.js';
 import { bindSandboxChildHome, sandboxChildEnv } from '../../scripts/test-environment.ts';
 
@@ -866,6 +869,21 @@ for (const phase of ['waiting', 'placing', 'adopted', 'probation', 'rollback', '
   expect(fs.readFileSync(live, 'utf8')).toBe(from);
   expect(fs.readFileSync(path.join(home, 'install.json'))).toEqual(marker);
   expect(fs.readFileSync(journal, 'utf8')).toBe(original);
+});
+
+it('keeps a machine that is also a runner at the release its server runs until the person goes ahead', async () => {
+  const url = 'https://server.invalid';
+  const asset = assetName('linux-x64');
+  deps = { ...deps, resolveRefs: undefined, targetTriple: () => 'linux-x64', fetchReleases: async () => [{ tag_name: `myco/v${to}`, prerelease: true,
+    assets: [asset, 'SHA256SUMS'].map(name => ({ name, browser_download_url: `https://fixture.invalid/${name}` })) }] };
+  withRunnerUpdateState(home, state => { state.servers = { [url]: { release: from, schema: 1 } }; });
+  await withRunnerLock(url, lock => publishRunnerRecord(lock, { version: RUNNER_RECORD_VERSION, serverUrl: url, runnerId: 'one', name: 'mini', token: newRunnerBearer() }), home);
+  expect(await updateBinary('automatic', {}, deps)).toMatchObject({ kind: 'skipped', reason: expect.stringContaining(`newer than ${url}`) });
+  for (const targetVersion of [null, to]) {
+    expect(await updateBinary('manual', { targetVersion }, deps)).toMatchObject({ kind: 'failed', reason: expect.stringContaining('would take no work until that server is updated') });
+  }
+  expect(stages).toBe(0);
+  expect(await updateBinary('manual', { aheadOfServer: true }, deps)).toMatchObject({ kind: 'adopted', version: to });
 });
 
 it('waits for a guardian whose damaged record names no update, then says so once and updates', async () => {

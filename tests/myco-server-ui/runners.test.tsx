@@ -71,7 +71,7 @@ describe('Runners page', () => {
     const writes = mount('admin', RUNNER, { rows });
     await screen.findByText('Busy machine');
     expect(card('Busy machine').textContent).toContain('Titling and summarizing sessions for Myco');
-    expect(card('Hold machine').textContent).toContain('Its agent needs an update');
+    expect(card('Hold machine').textContent).toContain('Newer than this server; it takes no work until the server is updated');
     expect(card('Paused machine').textContent).toContain('Paused; it takes no new work');
     expect(card('Stale machine').textContent).toContain('last seen 30 min ago');
     expect(card('Skipped machine').textContent).toContain('Last run: Update the code map · skipped 2 h ago');

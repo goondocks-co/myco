@@ -1,0 +1,72 @@
+/** How far this machine's program may move ahead of the servers its runners work for. */
+import { serverCommand, serverTarget, servingRelease } from '@goondocks/myco-shared/server-update';
+import type { OperatorTarget } from '@goondocks/myco-shared/github-app-setup';
+import { compareReleaseVersions, releaseKey } from '../../scripts/release-policy.mjs';
+import { isLiveRunner, listRunnerRecordsResult } from './runner-registry.js';
+
+/** What a server last said of itself on a runner's contact. */
+export interface ServedRelease {
+  /** Null for a source build and for a server that names no release. */
+  release: string | null;
+  schema: number | null;
+  target?: OperatorTarget;
+  /** The oldest release of this program that found this server, as it stands, too old to give it work. */
+  tooNew?: string;
+}
+export type ServedReleases = Record<string, ServedRelease>;
+export type ServedBound = ServedRelease & { url: string };
+
+/** A contact answer's own account of the server, with what was learned of it kept for as long as it has not changed. */
+export function servedRelease(body: Record<string, unknown>, before: ServedRelease | undefined, version: string, takesWork: boolean): ServedRelease {
+  const release = typeof body.release === 'string' && releaseKey(body.release) !== null && servingRelease(body.release) !== 'source' ? body.release : null;
+  const schema = typeof body.schemaVersion === 'number' ? body.schemaVersion : null;
+  const target = serverTarget(body.target);
+  const known = before?.release === release && before.schema === schema ? before.tooNew : undefined;
+  return { release, schema, ...(target === null ? {} : { target }), ...tooNewFor(known, version, takesWork) };
+}
+
+/** A release that takes work here proves itself and every older one; one that does not rules out itself and every newer one. */
+export function tooNewFor(known: string | undefined, version: string, takesWork: boolean): { tooNew?: string } {
+  const older = (left: string, right: string): boolean => compareReleaseVersions(left, right) < 0;
+  if (releaseKey(version) !== null) {
+    if (!takesWork) return { tooNew: known === undefined || older(version, known) ? version : known };
+    if (known !== undefined && !older(version, known)) return {};
+  }
+  return known === undefined ? {} : { tooNew: known };
+}
+
+/** A server its runner has not reached for this long may be gone or long updated, and holds nothing back. */
+export const SERVED_RELEASE_KEPT_MS = 7 * 24 * 60 * 60 * 1000;
+
+/**
+ * The servers whose release bounds this machine: every one it is registered with and still reaches, and `own`. While a
+ * registration cannot be read, any of them may be its server, so each counts.
+ */
+export function servedBounds(home: string, servers: ServedReleases | undefined, now: number, own?: string): ServedBound[] {
+  const bounds = Object.entries(servers ?? {}).flatMap(([url, served]) => served.release === null && served.tooNew === undefined ? [] : [{ url, ...served }]);
+  if (bounds.length === 0) return bounds;
+  const { records, errors } = listRunnerRecordsResult(home);
+  return bounds.filter(({ url }) => {
+    const record = records.find(record => record.serverUrl === url);
+    if (record === undefined) return url === own || errors.length > 0;
+    return isLiveRunner(record) && record.removed !== true && now - (record.lastContactAt ?? now) < SERVED_RELEASE_KEPT_MS;
+  });
+}
+
+const admits = (bound: ServedBound, version: string): boolean => releaseKey(version) === null
+  || ((bound.release === null || compareReleaseVersions(version, bound.release) <= 0)
+    && (bound.tooNew === undefined || compareReleaseVersions(version, bound.tooNew) < 0));
+
+/** The server that holds `version` back, the oldest where several do. */
+export function holdingServer(version: string, bounds: readonly ServedBound[]): ServedBound | undefined {
+  return bounds.filter(bound => !admits(bound, version)).sort((left, right) =>
+    left.release === null || right.release === null ? Number(left.release !== null) - Number(right.release !== null) : compareReleaseVersions(left.release, right.release))[0];
+}
+
+/** What a person is told of a release its runner's server cannot serve yet, with the step that lets it through and the way to go ahead without it. */
+export function heldReleaseWords(version: string, held: ServedBound, goAhead: string): string {
+  return `Myco ${version} is newer than ${held.url}${held.release === null ? '' : `, which runs ${held.release}`}. A runner on it would take no work until that server is updated. `
+    + `Run ${serverCommand('update', held.target ?? null)} on the machine that manages the server. To go ahead before that, run ${goAhead}.`
+    // Without a sign-in to it, a self-hosted server's machine has no release to fetch for it but its own program.
+    + (held.target === 'local' ? ' If that machine is not signed in to the server, go ahead there first: the server takes its release.' : '');
+}

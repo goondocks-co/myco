@@ -92,6 +92,7 @@ export function harnessSignInFailureWords(offer: { unavailableReason?: OfferUnav
 }
 
 export type RunnerDisplay = 'Busy' | 'Online' | 'Offline' | 'Never contacted' | 'Paused' | 'Removed' | 'Not ready';
+/** `incompatible` is a runner newer than this server, which takes no work until the server is updated. */
 export type RunnerAvailability = 'ready' | 'settling' | 'user_active' | 'incompatible' | 'unknown';
 export interface FleetRun {
   runId: string; projectId: string; projectName: string | null; task: string | null;
@@ -154,7 +155,7 @@ export function storedKeyFailureWords(failure: RunnerFallbackReason, slot?: Secr
   return `${storedKeyFailureTitle(failure, slot)}. ${outcome} ${remedy}${runEnded ? ' Start a new run when ready.' : ''}`;
 }
 
-export type QueueReason = RetiredRunnerHold | StoredKeyFailure | 'capacity' | 'no_runner' | 'model_profile' | 'agent_unavailable' | 'credential_unavailable' | 'settling' | 'dispatch_ceiling' | 'not_signed_in' | 'updating' | 'paused' | 'registration' | 'ready' | 'unavailable' | 'admission_building' | 'queue_building';
+export type QueueReason = RetiredRunnerHold | StoredKeyFailure | 'capacity' | 'no_runner' | 'model_profile' | 'agent_unavailable' | 'credential_unavailable' | 'settling' | 'dispatch_ceiling' | 'not_signed_in' | 'updating' | 'server_behind' | 'paused' | 'registration' | 'ready' | 'unavailable' | 'admission_building' | 'queue_building';
 export interface FleetQueue {
   state?: 'building';
   observedAt: number; count: number | null; oldestAt: number | null;
@@ -186,6 +187,7 @@ export const QUEUE_REASON_WORDS: Readonly<Record<QueueReason, string>> = {
   dispatch_ceiling: 'The work limit is holding this work; the next server check will decide again.',
   not_signed_in: 'Sign in to a coding agent on a runner to take this work.',
   updating: 'Waiting for a machine to finish updating.',
+  server_behind: 'The runner that could take this work is newer than this server. Run myco server update on the machine that manages the server.',
   paused: 'Resume a paused machine to take this work.',
   registration: 'Approve replacement registration so a machine can take this work.',
   ready: 'A machine can take this work on its next check.',

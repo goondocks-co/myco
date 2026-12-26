@@ -262,6 +262,7 @@ describe('a runner-only machine', () => {
     const r = rig();
     try {
       const { token } = await r.register('mini');
+      await r.claim(token);
       await r.queueTitling();
       const stopping = new AbortController();
       const lines: string[] = [];
@@ -271,7 +272,7 @@ describe('a runner-only machine', () => {
       const held = await runWorker({
         serverUrl: 'https://s', token, lockDir: null, runRoot: removeWhenTestsEnd(mkdtempSync(join(tmpdir(), 'myco-runner-skew-'))),
         pollIdleMs: 1, only: ['claude-code'], log: line => { lines.push(line); },
-        signal: AbortSignal.any([stopping.signal, AbortSignal.timeout(2_000)]),
+        signal: AbortSignal.any([stopping.signal, AbortSignal.timeout(2_000)]), contactBody: () => ({ os: 'linux' }),
         fetchImpl: (async (input, init) => {
           const route = new URL(String(input)).pathname;
           const answer = await r.asRunner(token, route, JSON.parse(String(init?.body)));
@@ -286,7 +287,12 @@ describe('a runner-only machine', () => {
       expect(held).toEqual({ driven: 0, refused: null });
       expect(contacts).toBe(3);
       expect(claims).toBe(0);
-      expect(lines).toEqual([`The Deployment serves schema ${olderSchema} and this runner requires schema ${SERVER_SCHEMA_VERSION}. Run myco server update on the machine that manages it.`]);
+      expect(lines).toEqual([`The Deployment serves schema ${olderSchema} and this runner requires schema ${SERVER_SCHEMA_VERSION}. Run myco server update --target cloudflare on the machine that manages it.`]);
+      // The people looking at it are told the same: on its row, and as the reason the work waits.
+      const fleet = await r.json(r.asSession('/api/runners', null, OWNER_SUB, 'GET'));
+      expect(fleet.runners[0]).toMatchObject({ display: 'Not ready', readiness: { code: 'incompatible',
+        reason: 'Newer than its server, so it takes no work. Run myco server update --target cloudflare on the machine that manages it.' } });
+      expect((await readFleetProjection(r.env, { kind: 'unrestricted' }, r.now())).queue.reasons).toEqual([{ reason: 'server_behind', count: 1 }]);
       expect(r.row('SELECT status, error FROM agent_runs')).toEqual({ status: 'queued', error: null });
       expect(r.row('SELECT COUNT(*) AS n FROM agent_run_attempts')).toEqual({ n: 0 });
     } finally { r.e.sqlite.close(); }

@@ -63,12 +63,23 @@ export function activeRunnerSupports(home: string, serverUrl: string, lockDir: s
     && capability.pid === holder.pid && capability.lockStartedAt === holder.startedAt;
 }
 
+/** Whether the only newer release is one this machine's server cannot serve yet, which is said before anything is stopped or queued. */
+async function saidHeld(update: RunnerUpdateController, deps: RunnerUpdateCliDeps, selection: RunnerUpdateSelection): Promise<boolean> {
+  if (deps.sourceArtifact) return false;
+  let held: string | undefined;
+  // A check that fails here is made again, and reported, by the update itself.
+  try { held = await update.held(selection); } catch { return false; }
+  if (held !== undefined) (deps.stdout ?? console.log)(held);
+  return held !== undefined;
+}
+
 /** Check immediately, or queue the same idle operation the running supervisor executes. */
 export async function updateRunner(serverUrl: string, checkOnly: boolean, deps: RunnerUpdateCliDeps, selection: RunnerUpdateSelection = {}, immediate = false): Promise<boolean> {
   if (!immediate) return updateRunnerIdle(serverUrl, checkOnly, deps, selection);
   if (checkOnly) throw new Error('--now and --check cannot be combined');
   const home = deps.mycoHome ?? resolveMycoHome();
   if (!isLiveRunner(readRunnerRecord(serverUrl, home))) throw new Error(`this machine is not registered with ${serverUrl}`);
+  if (await saidHeld(runnerUpdater(serverUrl, deps, deps.stdout ?? console.log), deps, selection)) return false;
   const target = installedRunnerTarget(executorServiceTarget(serverUrl, { ...deps, mycoHome: home }, 'runner'));
   const spec = workerServiceSpec(target, []);
   const options = { platform: target.platform, runner: deps.runner };
@@ -154,6 +165,7 @@ async function updateRunnerIdle(serverUrl: string, checkOnly: boolean, deps: Run
     }
     out(`${status.currentVersion} (${status.channel ?? 'channel unavailable'}): ${status.latestVersion === null || status.latestVersion === status.currentVersion ? 'no newer release' : `update available: ${status.latestVersion}`}`);
     summary('check only', status);
+    await saidHeld(update, deps, selection);
     return status.channel !== null;
   }
   const lockDir = deps.lockDir ?? workerLockDir(deps.home);
@@ -167,7 +179,7 @@ async function updateRunnerIdle(serverUrl: string, checkOnly: boolean, deps: Run
   }
   if (immediate && !instance.held) throw new Error('runner did not release its instance lock; no update applied');
   const queue = (): void => {
-    if (deps.sourceArtifact) update.queueLocal(deps.sourceArtifact);
+    if (deps.sourceArtifact) update.queueLocal(deps.sourceArtifact, selection.aheadOfServer);
     else update.queueManual(selection);
   };
   if (!instance.held) {
@@ -177,6 +189,7 @@ async function updateRunnerIdle(serverUrl: string, checkOnly: boolean, deps: Run
         return false;
       }
     }
+    if (await saidHeld(update, deps, selection)) return false;
     const newest = deps.sourceArtifact || leavingSource ? null : await newestInstalled(serverUrl, home, update, selection, out);
     if (newest !== null) {
       const { currentVersion } = update.statusPayload();

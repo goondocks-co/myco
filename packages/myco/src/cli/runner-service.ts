@@ -11,6 +11,8 @@ import { holdWorkerInstance, unclassifiedWorkerHolders, workerHolder, workerLock
 import { RUNNER_REMOVED_CODE } from '@goondocks/myco-shared/member-protocol';
 import type { Outcome } from '../member/transport.js';
 import { rotateRunnerCredential } from '../runner/runner-rotation.js';
+import { servedSchema } from '../runner/loop.js';
+import { runnerAheadWords, serverTarget } from '@goondocks/myco-shared/server-update';
 import { contactRunner, parseContact, type RunnerMetadata } from '../runner/runner-routes.js';
 import { listWorkerUnits, harnessDirectories, installWorkerService, uninstallWorkerService, workerServiceSpec, workerServiceStatus, type WorkerServiceTarget } from '../runner/service.js';
 import { credentialFile, harnessById } from '@myco/runner/harnesses.js';
@@ -261,6 +263,8 @@ export async function runRunnerService(verb: 'install' | 'status' | 'doctor' | '
       }
       out(`  version: ${updateStatus.currentVersion}; channel: ${updateStatus.channel ?? 'unavailable'}`);
       out(`  last update check: ${updateStatus.lastCheckAt === null ? 'never' : new Date(updateStatus.lastCheckAt).toISOString()}`);
+      const follows = update.follows();
+      if (follows !== undefined) out(`  updates by itself up to: ${follows.release}, which ${follows.url} runs`);
       const lastUpdate = updateStatus.lastResult;
       out(`  last update result: ${lastUpdate === undefined ? 'none' : `${lastUpdate.result}: ${lastUpdate.fromVersion} → ${lastUpdate.toVersion}${lastUpdate.reason === undefined ? '' : ` (${lastUpdate.reason})`}`}`);
       const state = workerServiceStatus(target, options);
@@ -283,6 +287,10 @@ export async function runRunnerService(verb: 'install' | 'status' | 'doctor' | '
         if (contact === null) { ok = fail('unreadable contact response'); continue; }
         const runner = answer.body.runner as { state?: unknown } | undefined;
         out(`  Deployment state: ${String(runner?.state ?? 'unknown')}`);
+        // An answer that names no schema decides nothing here: the running service judges it by what else the server offers.
+        if (!servedSchema({ body: answer.body, executionProfile: true }).claims) {
+          ok = fail(runnerAheadWords(serverTarget(answer.body.target)));
+        }
       } else {
         out(`  contact refused or unavailable: ${answer.class}${'code' in answer ? ` (${answer.code})` : ''}${'detail' in answer ? `: ${answer.detail}` : ''}; no member credential is used`);
         ok = false;

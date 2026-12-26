@@ -93,7 +93,7 @@ export function runnerDoing(runner: RunnerFacts & Pick<RunnerFleetRecord, 'state
       case 'updating': return 'Finishing an update';
       case 'registration': return 'Waiting for registration approval';
       case 'user_active': return 'Waiting until the machine is idle';
-      case 'incompatible': return 'Its agent needs an update';
+      case 'incompatible': return 'Newer than this server; it takes no work until the server is updated';
       case 'not_signed_in': return 'No signed-in agent';
       case 'agent_unavailable': return 'No agent chosen can run here';
       case 'credential_unavailable': case 'out_of_credit': case 'invalid_key': case 'ready': case 'unknown': break;

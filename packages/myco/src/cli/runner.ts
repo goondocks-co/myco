@@ -9,6 +9,7 @@ import { kickOperator } from '../upgrade/operator-kick.js';
  */
 import path from 'node:path';
 import semver from 'semver';
+import { runnerAheadWords } from '@goondocks/myco-shared/server-update';
 import { RELEASE_CHANNELS, type ReleaseChannel } from '../constants/update.js';
 import { resolveMycoHome } from '../paths/home.js';
 import { keepMachineAwake } from '../runner/keep-awake.js';
@@ -42,7 +43,7 @@ Usage:
                                   Claim and drive the Deployment's runs in this terminal.
   myco runner rotate [--server <url>]
                                   Rotate this runner's credential now.
-  myco runner update [--check | --now] [--server <url>] [--channel <alpha|beta|stable>] [--target-version <version>]
+  myco runner update [--check | --now] [--server <url>] [--channel <alpha|beta|stable>] [--target-version <version>] [--ahead-of-server]
                                   Update between runs; --now stops the service and updates immediately.
   myco runner status [--server <url>]
                                   Show registration, service, contact and harnesses.
@@ -58,6 +59,10 @@ dashboard, check the code and the runner's name, and approve. This terminal
 waits for approval; no browser is opened here, so it works over SSH. A bare
 host defaults to HTTPS. --replace requests new access for an existing runner.
 After dashboard removal, run uninstall before registering again.
+
+By itself a runner updates no further than the release its server runs, and
+follows once the server is updated. --ahead-of-server goes further: the runner
+then takes no work until its server is updated.
 
 A runner holds its own credential, separate from any member's. An administrator
 chooses its agents and the login each one uses on the dashboard, under
@@ -157,15 +162,15 @@ async function runVerb(args: readonly string[], deps: RunnerRunDeps): Promise<bo
     stillCurrent: sameProgram(deps.binaryPath ?? process.execPath, undefined, undefined, log),
     contactBody: () => ({ version: deps.version ?? getPluginVersion(), os: process.platform, update: updater.contactPayload() }),
     beforeContact: () => kickOperator(mycoHome, 'daily', undefined, deps.spawnOperator),
-    onContact: async (body) => {
+    onContact: async (body, takesWork) => {
       const runner = body.runner as { id: string; deploymentId: string };
       if (runner.id !== record.runnerId) throw new Error('authenticated contact names a different runner');
       if (!await recordRunnerContact(serverUrl, { runnerId: runner.id, deploymentId: runner.deploymentId }, (deps.now ?? Date.now)(), mycoHome)) {
         if (!contactBusyLogged) log('runner record busy; contact timestamp was not saved');
         contactBusyLogged = true;
       } else contactBusyLogged = false;
-      updater.onContact(body);
-      updater.acknowledgeHealthy();
+      updater.onContact(body, takesWork);
+      updater.acknowledgeHealthy(takesWork);
       hearServerUpdate(body);
     },
     onLeaseRenewed: async (at, body) => {
@@ -203,7 +208,7 @@ async function runVerb(args: readonly string[], deps: RunnerRunDeps): Promise<bo
   log(`drove ${outcome.driven} run${outcome.driven === 1 ? '' : 's'}`);
   if (outcome.replaced === true) return false;
   if (outcome.refused === null) return true;
-  updater.recordHealthRefusal(outcome.refused);
+  updater.recordHealthRefusal(outcome.refused, outcome.serverBehind);
   if (outcome.refused === 'protocol_version_unsupported' && await updater.idle(undefined, stopSignal) === 'restart') return false;
   if (outcome.refused === RUNNER_REMOVED_CODE) {
     log(runnerRemovalWords(serverUrl));
@@ -213,7 +218,7 @@ async function runVerb(args: readonly string[], deps: RunnerRunDeps): Promise<bo
   if (outcome.refused === 'unauthorized' || outcome.refused === 'no_runner') {
     return fail(`${serverUrl} does not accept this runner's credential; register it afresh with \`myco runner register ${serverUrl} --replace\``);
   }
-  return fail(`${serverUrl} refused this runner (${outcome.refused})`);
+  return fail(outcome.serverBehind ? `${serverUrl}: ${runnerAheadWords(null)}` : `${serverUrl} refused this runner (${outcome.refused})`);
 }
 
 async function rotateVerb(args: readonly string[], deps: RunnerRunDeps): Promise<boolean> {
@@ -280,6 +285,7 @@ export async function run(args: readonly string[], deps: RunnerRunDeps = {}): Pr
       if (flags.has('now') && flags.has('check')) { err('myco runner update: --now and --check cannot be combined'); return false; }
       try { return await updateRunner(target.serverUrl, flags.get('check') === 'true', { ...deps, mycoHome }, {
         ...(channel === undefined ? {} : { channel: channel as ReleaseChannel }), ...(targetVersion === undefined ? {} : { targetVersion }),
+        ...(flags.has('ahead-of-server') ? { aheadOfServer: true } : {}),
       }, flags.get('now') === 'true'); }
       catch (error) { err(`myco runner update: ${error instanceof Error ? error.message : String(error)}`); return false; }
     }

@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from '@goondocks/myco-shared/child-process';
 import semver from 'semver';
-import { isDevelopmentVersion } from '../../scripts/release-policy.mjs';
+import { isDevelopmentVersion, releaseKey } from '../../scripts/release-policy.mjs';
 import { RELEASE_CHANNELS, type ReleaseChannel } from '../constants/update.js';
 import { readInstallMarker, versionBinaryPath, versionsDir, type InstallMarker } from '../install/managed-binary.js';
 import { acquireInstallationLease, recoverInterruptedBinaryPublication, assertSourceAdoptionAllowed, validateSourceIntent } from '../install/adoption.js';
@@ -17,6 +17,8 @@ import { placeExecutable, readyExecutable, type ProgramProbe } from '../install/
 import { stageBinary, pruneVersions, createBinaryUpdateDeps, type StageBinaryDeps } from '../upgrade/apply-binary.js';
 import { assetName, githubHeaders, mycoReleasesApiUrl, pickRelease, resolveAssetRefs, resolveTargetTriple, type AssetRefs, type GitHubRelease } from '../upgrade/release-assets.js';
 import { installService, legacyRunnerTask, type ServiceRunner, servicePathEnv, servicePaths, uninstallService, type ServiceOutcome, type ServiceSpec, type WindowsTaskBackup } from '../server/service.js';
+import { heldReleaseWords, holdingServer, servedBounds, servedRelease, tooNewFor, type ServedBound, type ServedReleases } from './served-release.js';
+import { runnerAheadWords } from '@goondocks/myco-shared/server-update';
 import { LifecycleLock } from '../utils/lifecycle-lock.js';
 import { atomicWriteFileSync } from '../utils/atomic-write.js';
 import { presenceOf } from '../utils/process-presence.js';
@@ -48,7 +50,12 @@ const CANDIDATE_SLOT = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
 export type RunnerUpdateResult = UpdateReceipt['result'];
 export type RunnerUpdateReceipt = UpdateReceipt;
 export type RunnerUpdateContact = RunnerUpdateReport;
-export interface RunnerUpdateSelection { channel?: ReleaseChannel; targetVersion?: string }
+export interface RunnerUpdateSelection {
+  channel?: ReleaseChannel;
+  targetVersion?: string;
+  /** The person was told that the runner takes no work until its server is updated, and goes ahead. */
+  aheadOfServer?: true;
+}
 export interface RunnerLocalArtifactInput { binaryPath: string; version: string; checkout: string; commit: string }
 export interface RunnerLocalCandidate extends RunnerLocalArtifactInput { kind: 'local'; sha256: string; slot: string; platform: NodeJS.Platform }
 export interface RunnerUpdateRequest extends RunnerUpdateSelection { id: string; requestedAt: number; clearBlock?: boolean }
@@ -78,6 +85,9 @@ type RunnerUpdateTransaction = ({ taskOnly: true; installMarker?: never } | { ta
   completedClaimAt?: number;
   startAttempts?: number;
   healthRefusal?: string;
+  aheadOfServer?: true;
+  /** Why the server's answer leaves this release without work, and since when. */
+  withoutWork?: { since: number; reason: string };
   phase: 'waiting' | 'placing' | 'adopted' | 'healthy' | 'probation' | 'rollback';
   failureReason?: string;
   rollbackResult?: 'rolled_back' | 'failed';
@@ -94,6 +104,9 @@ interface RunnerUpdateState {
   latestVersion: string | null;
   etag?: string;
   releaseChannel?: ReleaseChannel;
+  /** The bounds the cached release was chosen under. */
+  releaseBounds?: string;
+  servers?: ServedReleases;
   retiredCandidates?: RunnerLocalCandidate[];
   runtimeCapabilities?: Record<string, { pid: number; lockStartedAt: number; localArtifacts: true; taskRefresh?: true }>;
   failures: number;
@@ -116,8 +129,9 @@ interface RunnerUpdateState {
 }
 
 function hasAuthenticatedContact(tx: RunnerUpdateTransaction): boolean {
-  return finite(tx.contactAt) && finite(tx.startedPid) && Number.isSafeInteger(tx.startedPid) && tx.startedPid > 0;
+  return finite(tx.contactAt ?? tx.withoutWork?.since) && finite(tx.startedPid) && Number.isSafeInteger(tx.startedPid) && tx.startedPid > 0;
 }
+/** A runner whose server gives it no work has contact but is not healthy, unless a person chose to run ahead of it. */
 export function runnerUpdateHealthReady(tx: RunnerUpdateTransaction, at: number): boolean {
   return tx.healthRefusal === undefined && (tx.phase === 'healthy' || (tx.phase === 'probation' && finite(tx.contactAt)
     && ((finite(tx.completedClaimAt) && tx.completedClaimAt >= tx.contactAt)
@@ -131,6 +145,7 @@ function finishTaskRefresh(state: RunnerUpdateState, tx: RunnerUpdateTransaction
 export function finishRunnerUpdate(tx: RunnerUpdateTransaction, result: RunnerUpdateReceipt['result'], reason: string | undefined, at: number): boolean {
   return withState(tx.home, state => {
     if (state.transaction?.id !== tx.id) return false;
+    reason ??= state.transaction.withoutWork?.reason;
     if (result === 'updated' && !tx.taskOnly && !runnerUpdateHealthReady(state.transaction, at)) {
       throw new Error('runner update health changed before completion');
     }
@@ -142,7 +157,7 @@ export function finishRunnerUpdate(tx: RunnerUpdateTransaction, result: RunnerUp
       finishTaskRefresh(state, tx);
       return true;
     }
-    if (result === 'rolled_back') blockRunnerUpdateVersion(state, tx.toVersion, reason ?? 'updated runner failed health', at);
+    if (result === 'rolled_back' && state.transaction.withoutWork === undefined) blockRunnerUpdateVersion(state, tx.toVersion, reason ?? 'updated runner failed health', at);
     state.cleanup = {
       currentVersion: result === 'updated' ? tx.toVersion : tx.fromVersion,
       ...(result === 'updated' ? { previousVersion: tx.fromVersion } : { failedVersion: tx.toVersion }),
@@ -316,6 +331,9 @@ function validState(value: unknown, home: string): value is RunnerUpdateState {
     && optional(state.download, download => record(download) && text(download.id) && Number.isSafeInteger(download.pid) && (download.pid as number) > 0 && finite(download.since))
     && optional(state.reports, reports => entriesMatch(reports, entry => isReportOrder(entry.observedOrder)))
     && optional(state.reportFloors, floors => record(floors) && Object.values(floors).every(isReportOrder))
+    && optional(state.releaseBounds, text)
+    && optional(state.servers, servers => entriesMatch(servers, entry => (entry.release === null || text(entry.release)) && (entry.schema === null || finite(entry.schema))
+      && optional(entry.target, text) && optional(entry.tooNew, version => text(version) && releaseKey(version) !== null)))
     && optional(state.etag, text) && optional(state.releaseChannel, text)
     && optional(state.retiredCandidates, retired => Array.isArray(retired) && retired.every(candidate => validLocalCandidate(candidate, home, candidate?.platform)))
     && optional(state.taskRefresh, urls => Array.isArray(urls) && urls.every(text))
@@ -451,7 +469,7 @@ export function blockRunnerUpdateVersion(state: RunnerUpdateState, version: stri
   state.blockedVersions = Object.fromEntries(Object.entries(state.blockedVersions).filter(([, value]) => value.until > now).slice(-MAX_VERSION_ATTEMPTS));
 }
 
-async function releases(channel: ReleaseChannel, currentVersion: string, etag: string | undefined, deps: RunnerUpdateDeps, targetVersion?: string): Promise<{ refs: AssetRefs | null; etag?: string; unchanged: boolean }> {
+async function releases(channel: ReleaseChannel, currentVersion: string, etag: string | undefined, deps: RunnerUpdateDeps, bounds: readonly ServedBound[], targetVersion?: string): Promise<{ refs: AssetRefs | null; held?: { version: string; by: ServedBound }; etag?: string; unchanged: boolean }> {
   const fetchFn = deps.fetch ?? fetch;
   const triple = (deps.targetTriple ?? resolveTargetTriple)();
   const all: GitHubRelease[] = [];
@@ -473,8 +491,13 @@ async function releases(channel: ReleaseChannel, currentVersion: string, etag: s
     all.push(...batch as GitHubRelease[]);
     if (batch.length < 100) {
       const eligible = targetVersion === undefined ? all : all.filter(release => release.tag_name === `myco/v${targetVersion}`);
-      const release = pickRelease(eligible, channel, { asset: assetName(triple), currentVersion, minimumMajor: 2 });
-      return { refs: release === null ? null : resolveAssetRefs(release, triple), etag: firstEtag, unchanged: false };
+      const versionOf = (release: GitHubRelease): string => release.tag_name.slice('myco/v'.length);
+      const pick = (offered: GitHubRelease[]) => pickRelease(offered, channel, { asset: assetName(triple), currentVersion, minimumMajor: 2 });
+      const release = pick(eligible.filter(offered => holdingServer(versionOf(offered), bounds) === undefined));
+      const newest = pick(eligible);
+      const by = newest === null || versionOf(newest) === currentVersion ? undefined : holdingServer(versionOf(newest), bounds);
+      return { refs: release === null ? null : resolveAssetRefs(release, triple), etag: firstEtag, unchanged: false,
+        ...(by === undefined ? {} : { held: { version: versionOf(newest!), by } }) };
     }
   }
   throw new Error(`GitHub release discovery exceeded ${MAX_RELEASE_PAGES} pages`);
@@ -562,16 +585,22 @@ export interface RunnerUpdateController {
   contactPayload(): RunnerUpdateContact;
   statusPayload(): RunnerUpdateContact;
   hasLiveDownload(): boolean;
-  onContact(body: Record<string, unknown>): void;
+  /** `takesWork` is whether the server that sent it gives this release work. */
+  onContact(body: Record<string, unknown>, takesWork?: boolean): void;
   /** Called after this version starts; health is acknowledged only by authenticated contact. */
   startup(): void;
-  acknowledgeHealthy(): void;
+  acknowledgeHealthy(takesWork?: boolean): void;
   recordClaim(completed?: boolean): void;
-  recordHealthRefusal(reason: string): void;
+  /** `serverBehind` is whether the server refused this release for being newer than itself. */
+  recordHealthRefusal(reason: string, serverBehind?: boolean): void;
   recordRuntimeCapability(holder: { pid: number; startedAt: number }): void;
   queueManual(selection?: RunnerUpdateSelection): void;
-  queueLocal(input: RunnerLocalArtifactInput): void;
+  queueLocal(input: RunnerLocalArtifactInput, aheadOfServer?: true): void;
   check(selection?: RunnerUpdateSelection): Promise<RunnerUpdateContact>;
+  /** What a person is told where the only newer release is one a server of this machine's cannot serve yet. */
+  held(selection?: RunnerUpdateSelection): Promise<string | undefined>;
+  /** The release this machine follows, and the server that decides it. */
+  follows(): { release: string; url: string } | undefined;
   /** Called only between runs; the from-version program holds claims for its bounded handoff. */
   idle(handoff?: 'caller', signal?: AbortSignal): Promise<'continue' | 'restart' | 'hold'>;
 }
@@ -710,7 +739,19 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
     const pending = state.requests?.[serverUrl];
     state.nextCheckAt = pending && pending.id !== request?.id ? 0 : at;
   };
-  const onContact = (body: Record<string, unknown>): void => {
+  const boundsOf = (state: RunnerUpdateState): ServedBound[] => servedBounds(home, state.servers, now(), serverUrl);
+  const heldWords = (held: { version: string; by: ServedBound }, { channel: named, targetVersion }: RunnerUpdateSelection): string => heldReleaseWords(held.version, held.by,
+    `myco runner update --server ${serverUrl}${named === undefined ? '' : ` --channel ${named}`}${targetVersion === undefined ? '' : ` --target-version ${targetVersion}`} --ahead-of-server`);
+  /** A server that moved to a release newer than this one is followed at the next idle point, not at the next scheduled check. */
+  const noteServer = (state: RunnerUpdateState, body: Record<string, unknown>, takesWork: boolean): void => {
+    const before = state.servers?.[serverUrl];
+    const served = servedRelease(body, before, currentVersion, takesWork);
+    if (served.release === null && served.tooNew === undefined) { delete state.servers?.[serverUrl]; return; }
+    (state.servers ??= {})[serverUrl] = served;
+    if (served.release !== null && served.release !== before?.release && releaseKey(currentVersion) !== null && semver.gt(served.release, currentVersion)) state.nextCheckAt = 0;
+  };
+  const onContact = (body: Record<string, unknown>, takesWork = true): void => {
+    changeState(state => noteServer(state, body, takesWork));
     if (body.updateRecorded === false && isReportOrder(body.observedOrder)) {
       const floor = body.observedOrder;
       changeState(state => {
@@ -751,11 +792,15 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
     });
     cleanupGuardian();
   };
-  const acknowledgeHealthy = (): void => {
+  const acknowledgeHealthy = (takesWork = true): void => {
     authenticatedTransactionId = changeState(state => {
       const tx = state.transaction;
       if (ownsTransaction(tx) && ['adopted', 'probation', 'healthy'].includes(tx.phase)) {
-        tx.phase = 'probation'; tx.startedPid = process.pid; tx.contactAt ??= now();
+        tx.phase = 'probation'; tx.startedPid = process.pid;
+        if (takesWork) delete tx.withoutWork;
+        else tx.withoutWork ??= { since: now(), reason: runnerAheadWords(state.servers?.[serverUrl]?.target ?? null) };
+        if (takesWork || tx.aheadOfServer) tx.contactAt ??= now();
+        else if (now() - tx.withoutWork!.since >= RUNNER_UPDATE_PROBATION_MS) tx.healthRefusal = tx.withoutWork!.reason;
         return tx.id;
       }
       return undefined;
@@ -770,8 +815,11 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
       }
     });
   };
-  const recordHealthRefusal = (reason: string): void => {
+  const recordHealthRefusal = (reason: string, serverBehind = false): void => {
     changeState(state => { const tx = state.transaction;
+      // A server past this release's protocol names no release to it, so the last one it named no longer bounds the update that catches up.
+      if (serverBehind) (state.servers ??= {})[serverUrl] = { ...(state.servers[serverUrl] ?? { release: null, schema: null }), ...tooNewFor(state.servers[serverUrl]?.tooNew, currentVersion, false) };
+      else if (reason === 'protocol_version_unsupported') delete state.servers?.[serverUrl];
       if (ownsTransaction(tx)) tx.healthRefusal = sanitizeRunnerUpdateReason(reason);
       if (reason === 'protocol_version_unsupported' && !tx) {
         const at = now();
@@ -801,7 +849,7 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
       state.nextCheckAt = 0;
     });
   };
-  const queueLocal = (input: RunnerLocalArtifactInput): void => {
+  const queueLocal = (input: RunnerLocalArtifactInput, aheadOfServer?: true): void => {
     validateSourceIntent(input.checkout, input.commit, input.version);
     const installation = acquireInstallationLease(home, { command: 'myco runner local update' });
     if (!installation.acquired) throw new Error('Myco is already updating on this machine. Try again when it finishes.');
@@ -831,7 +879,7 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
         }
         endRequest(next, serverUrl);
         (next.requests ??= {})[serverUrl] = { id: crypto.randomUUID(), requestedAt: now(), manual: true,
-          clearBlock: true, targetVersion: candidate.version, localCandidate: candidate };
+          clearBlock: true, targetVersion: candidate.version, localCandidate: candidate, ...(aheadOfServer ? { aheadOfServer } : {}) };
         next.nextCheckAt = 0;
       });
     } finally { held.lock.release(); }
@@ -840,8 +888,21 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
   const check = async (selection: RunnerUpdateSelection = {}): Promise<RunnerUpdateContact> => {
     const releaseChannel = selection.channel ?? channel(true);
     if (releaseChannel === null) return payload(inspectState(home).state);
-    const checked = await releases(releaseChannel, currentVersion, undefined, deps, selection.targetVersion);
+    const checked = await releases(releaseChannel, currentVersion, undefined, deps, selection.aheadOfServer ? [] : boundsOf(inspectState(home).state), selection.targetVersion);
     return { ...payload(inspectState(home).state), channel: releaseChannel, latestVersion: checked.refs?.targetVersion ?? null, lastCheckAt: now() };
+  };
+  const held = async (selection: RunnerUpdateSelection = {}): Promise<string | undefined> => {
+    const bounds = boundsOf(inspectState(home).state);
+    const releaseChannel = selection.channel ?? channel(true);
+    if (selection.aheadOfServer || bounds.length === 0 || releaseChannel === null) return undefined;
+    const by = selection.targetVersion === undefined ? undefined : holdingServer(selection.targetVersion, bounds);
+    if (by !== undefined) return heldWords({ version: selection.targetVersion!, by }, selection);
+    const found = await releases(releaseChannel, currentVersion, undefined, deps, bounds, selection.targetVersion);
+    return found.held === undefined || (found.refs !== null && found.refs.targetVersion !== currentVersion) ? undefined : heldWords(found.held, selection);
+  };
+  const follows = (): { release: string; url: string } | undefined => {
+    const oldest = boundsOf(inspectState(home).state).flatMap(({ release, url }) => release === null ? [] : [{ release, url }]).sort((left, right) => semver.compare(left.release, right.release))[0];
+    return oldest;
   };
   const abandon = (tx: RunnerUpdateTransaction, reason: string, retainedVersion = tx.fromVersion): boolean => {
     if (tx.phase !== 'waiting') return false;
@@ -938,7 +999,7 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
             const invalidHealthyPair = healthy && !pairMatches && runnerUpdateHealthReady(observed, now());
             if (observed.healthRefusal === undefined && !stillExpired && !invalidHealthyPair) return false;
             observed.phase = 'rollback';
-            observed.failureReason = observed.healthRefusal !== undefined
+            observed.failureReason = observed.withoutWork !== undefined ? observed.withoutWork.reason : observed.healthRefusal !== undefined
               ? 'updated runner contact was refused: ' + observed.healthRefusal
               : 'runner update could not confirm authenticated health after guardian recovery';
             observed.rollbackResult = 'rolled_back';
@@ -1055,18 +1116,23 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
       let refs: AssetRefs | null = null;
       if (!localCandidate) try {
         const cached = state.candidate?.channel === releaseChannel ? state.candidate.refs : null;
-        const etag = recordsAutomaticCandidate && state.releaseChannel === releaseChannel && !request?.clearBlock ? state.etag : undefined;
-        const found = await releases(releaseChannel, currentVersion, etag, deps, request?.targetVersion);
+        const bounds = request?.aheadOfServer ? [] : boundsOf(state);
+        const releaseBounds = JSON.stringify(bounds.map(({ url, release, tooNew }) => [url, release, tooNew ?? null]));
+        // An unchanged answer names no release, so a person who asks where a server holds one back is given a full one.
+        const etag = recordsAutomaticCandidate && !(request && bounds.length > 0) && state.releaseChannel === releaseChannel && state.releaseBounds === releaseBounds && !request?.clearBlock ? state.etag : undefined;
+        const found = await releases(releaseChannel, currentVersion, etag, deps, bounds, request?.targetVersion);
         refs = found.unchanged ? cached : found.refs;
+        const held = found.held !== undefined && (refs === null || refs.targetVersion === currentVersion) ? found.held : undefined;
         changeState(next => {
           delete next.metadataFailure;
           next.lastCheckAt = now(); schedule(next, now() + jitter(), request); next.failures = 0;
-          if (recordsAutomaticCandidate) next.releaseChannel = releaseChannel;
+          if (recordsAutomaticCandidate) { next.releaseChannel = releaseChannel; next.releaseBounds = releaseBounds; }
           if (recordsAutomaticCandidate && !found.unchanged) {
             next.latestVersion = refs?.targetVersion ?? null; next.etag = found.etag;
             if (refs) next.candidate = { channel: releaseChannel, refs }; else delete next.candidate;
           }
-          if (refs === null && request) report(next, 'no_update', currentVersion, undefined, request);
+          if (held !== undefined && request) report(next, 'refused', held.version, heldWords(held, request), request);
+          else if (refs === null && request) report(next, 'no_update', currentVersion, undefined, request);
         });
         if (recordsAutomaticCandidate) {
           try { recordUpdateCheck(home, releaseChannel, currentVersion, refs?.targetVersion ?? currentVersion); }
@@ -1078,7 +1144,7 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
       }
       if (!localCandidate && refs === null) return 'continue';
       if (!localCandidate && (!semver.valid(currentVersion) || !semver.valid(refs!.targetVersion) || semver.major(refs!.targetVersion) < 2 || !semver.gt(refs!.targetVersion, currentVersion))) {
-        if (request) changeState(next => report(next, 'no_update', refs!.targetVersion, undefined, request));
+        if (request) changeState(next => { if (next.requests?.[serverUrl]?.id === request.id) report(next, 'no_update', refs!.targetVersion, undefined, request); });
         return 'continue';
       }
       const version = localCandidate?.version ?? refs!.targetVersion;
@@ -1138,7 +1204,7 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
       const tx: RunnerUpdateTransaction = {
         id: crypto.randomUUID(), attemptId: attempt.id, serverUrl, fromVersion: currentVersion, toVersion: version,
         binaryPath, home, platform, ...(options.localAppData ? { localAppData: options.localAppData } : {}),
-        serviceSpec: options.serviceSpec, ...(localCandidate ? { localCandidate } : {}), installMarker: readInstallMarker(home, true)!, ownerPid: process.pid, startedAt: now(),
+        serviceSpec: options.serviceSpec, ...(localCandidate ? { localCandidate } : {}), ...(request?.aheadOfServer ? { aheadOfServer: true } : {}), installMarker: readInstallMarker(home, true)!, ownerPid: process.pid, startedAt: now(),
         deadlineAt: now() + TX_DEADLINE_MS, recoveryAttempts: 0, ...(request ? { requestId: request.id } : {}), phase: 'waiting',
       };
       return await launch(tx);
@@ -1152,7 +1218,7 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
     onContact: guard(onContact, () => undefined), startup: guard(startup, () => undefined),
     acknowledgeHealthy: guard(acknowledgeHealthy, () => undefined), recordClaim: guard(recordClaim, () => undefined),
     recordHealthRefusal: guard(recordHealthRefusal, () => undefined), recordRuntimeCapability: guard(recordRuntimeCapability, () => undefined), queueManual, queueLocal,
-    check, idle: guard(idle, async () => 'continue' as const),
+    check, held, follows, idle: guard(idle, async () => 'continue' as const),
   };
 }
 
