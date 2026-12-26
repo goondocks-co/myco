@@ -1,4 +1,5 @@
 import { operatorState } from '@myco/runtime/operator-state.js';
+import { setUpdatePreferences } from '@myco/member/automatic-update-state.js';
 import { globalFetchDouble } from '../helpers/global-fetch.js';
 import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
@@ -269,7 +270,7 @@ describe('explicit runner service opt-in', () => {
   const updating = `This machine is already updating itself to Myco ${alphaThree}. Waiting for it to finish.`;
   const late = `It takes longer than this command waits, and goes on by itself. ${standing}`, taking = 'The runner on this machine takes the new release now.';
   const updated = `Myco: from ${alphaTwo} to ${alphaThree} (updated).`;
-  for (const { meets, args = ['--now'], holder = 'myco runner update installation', elsewhere, phase, placed, ends, by, waits, settle, answers = false, says } of [
+  for (const { meets, args = ['--now'], holder = 'myco runner update installation', elsewhere, phase, placed, ends, by, waits, settle, atOnce, saves, answers = false, says } of [
     { meets: 'its own update to the new release, and says it updated', ends: 'updated', placed: true, answers: true, says: [updating, updated] },
     { meets: 'its own update whose program is not the one on disk after it', ends: 'updated', says: [updating, `Myco ${alphaThree} was installed, but this machine has ${alphaTwo} now. Next: myco runner status --server ${SERVER}`] },
     { meets: 'its own update on trial, and says why that went back', phase: 'probation', ends: 'rolled_back',
@@ -280,15 +281,18 @@ describe('explicit runner service opt-in', () => {
       says: [`Myco ${alphaThree} is installed and still being checked. If the check fails, this runner goes back to Myco ${alphaTwo}. ${standing}`] },
     { meets: 'its own trial of another version than the one asked for', args: ['--now', '--target-version', '2.0.0-alpha.4'], phase: 'probation', placed: true, waits: 1,
       says: [`Myco ${alphaThree} is installed and still being checked. If the check fails, this runner goes back to Myco ${alphaTwo}. ${standing}`] },
+    { meets: 'its own trial from a channel the machine has left', args: ['--now', '--channel', 'stable'], saves: 'stable', phase: 'probation', placed: true, waits: 1,
+      says: [`Myco ${alphaThree} is installed and still being checked. If the check fails, this runner goes back to Myco ${alphaTwo}. ${standing}`] },
     { meets: 'something it cannot name, and waits for nothing', holder: 'fixture setup',
       says: ['Nothing to install: another Myco setup or update is running on this machine. The runner was not stopped.'] },
     { meets: 'the update of another Myco home, which is not its own', elsewhere: true, waits: 1,
       says: ['Nothing to install: another Myco setup or update is running on this machine. The runner was not stopped.'] },
     { meets: 'the runner taking a release its server got in the same run, and says it updated', args: [], holder: '', settle: true, ends: 'updated', placed: true, answers: true, says: [taking, updated] },
+    { meets: 'a runner that took the release before the wait for it began', args: [], holder: '', settle: true, atOnce: true, ends: 'updated', placed: true, answers: true, says: [taking, updated] },
     { meets: 'the result of another runner while its own request waits', args: [], holder: '', settle: true, ends: 'updated', by: 'https://other.invalid', placed: true, waits: 1500, says: [taking, late] },
     { meets: 'a runner that found nothing for the version asked for', args: ['--target-version', alphaThree], holder: '', settle: true, ends: 'no_update',
       says: [taking, `Myco ${alphaThree} was not installed. This machine runs Myco ${alphaTwo}. Next: myco runner status --server ${SERVER}`] },
-  ] as { meets: string; args?: string[]; holder?: string; elsewhere?: true; phase?: string; placed?: true; ends?: 'updated' | 'rolled_back' | 'no_update'; by?: string; waits?: number; settle?: true; answers?: boolean; says: string[] }[]) it(`update meets ${meets}`, async () => {
+  ] as { meets: string; args?: string[]; holder?: string; elsewhere?: true; phase?: string; placed?: true; ends?: 'updated' | 'rolled_back' | 'no_update'; by?: string; waits?: number; settle?: true; atOnce?: true; saves?: 'stable'; answers?: boolean; says: string[] }[]) it(`update meets ${meets}`, async () => {
     await enroll();
     const scoped = deps('linux');
     const program = (version: string) => fs.writeFileSync(scoped.binaryPath, `#!/bin/sh\necho ${version}\n`);
@@ -304,7 +308,8 @@ describe('explicit runner service opt-in', () => {
         installMarker: { channel: 'alpha', source: 'curl', bin: scoped.binaryPath }, ownerPid: 1, startedAt: 1, phase } as never;
       else if (!elsewhere) state.download = { id: 'one', pid: process.pid, since: 1, release: alphaThree };
     });
-    const settled = setTimeout(() => {
+    if (saves) setUpdatePreferences(mycoHome, { channel: saves });
+    const end = () => {
       if (ends === undefined) return;
       if (placed) program(alphaThree);
       withRunnerUpdateState(mycoHome, state => {
@@ -315,10 +320,12 @@ describe('explicit runner service opt-in', () => {
           ...(requestId === undefined ? {} : { requestId }), ...(ends === 'rolled_back' ? { reason: 'the runner stopped' } : {}) } };
       });
       if (lease?.acquired) lease.release();
-    }, 700);
+    };
+    const settled = atOnce ? undefined : setTimeout(end, 700);
     platform.commands.length = 0;
     try {
       expect(await run(['update', '--server', SERVER, ...args], { ...scoped, ownDeploymentUrls: async () => [SERVER], ...(waits === undefined ? {} : { ownUpdateWaitMs: waits }), ...(settle ? { settle } : {}),
+        ...(atOnce ? { stdout: (line: string) => { output.push(line); if (line === taking) end(); } } : {}),
         update: { fetch: globalFetchDouble(async () => NEWER()) } })).toBe(answers);
       expect([...output, ...errors].filter(line => line !== 'Checking whether a newer release exists.').slice(-says.length)).toEqual(says);
       expect(platform.commands.filter(line => /stop|disable|restart/.test(line))).toEqual([]);

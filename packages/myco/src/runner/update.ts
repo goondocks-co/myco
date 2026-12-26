@@ -628,8 +628,9 @@ export interface RunnerUpdateController {
   /** `serverBehind` is whether the server refused this release for being newer than itself. */
   recordHealthRefusal(reason: string, serverBehind?: boolean): void;
   recordRuntimeCapability(holder: { pid: number; startedAt: number }): void;
-  queueManual(selection?: RunnerUpdateSelection): void;
-  queueLocal(input: RunnerLocalArtifactInput, aheadOfServer?: true): void;
+  /** Both answer the id the result of what was queued will name. */
+  queueManual(selection?: RunnerUpdateSelection): string;
+  queueLocal(input: RunnerLocalArtifactInput, aheadOfServer?: true): string;
   /** The newest release this runner may install, and, as `held`, what a person is told where the only newer one is a release a server of this machine's cannot serve yet. */
   check(selection?: RunnerUpdateSelection): Promise<CheckedRelease>;
   /** The same words alone; nothing is read where no server of this machine's could hold a release back. */
@@ -966,13 +967,15 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
         ...(taskRefresh ? { taskRefresh: true } : {}) };
     });
   };
-  const queueManual = (selection: RunnerUpdateSelection = {}): void => {
+  const queueManual = (selection: RunnerUpdateSelection = {}): string => {
+    const id = crypto.randomUUID();
     changeState(state => {
       endRequest(state, serverUrl);
-      (state.requests ??= {})[serverUrl] = { id: crypto.randomUUID(), requestedAt: now(), manual: true, clearBlock: true, ...selection };
+      (state.requests ??= {})[serverUrl] = { id, requestedAt: now(), manual: true, clearBlock: true, ...selection };
     });
+    return id;
   };
-  const queueLocal = (input: RunnerLocalArtifactInput, aheadOfServer?: true): void => {
+  const queueLocal = (input: RunnerLocalArtifactInput, aheadOfServer?: true): string => {
     validateSourceIntent(input.checkout, input.commit, input.version);
     const installation = acquireInstallationLease(home, { command: 'myco runner local update' });
     if (!installation.acquired) throw new Error('Myco is already updating on this machine. Try again when it finishes.');
@@ -1001,9 +1004,10 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
           throw new Error('Another update was requested while preparing this build. Retry if you still want to install it.');
         }
         endRequest(next, serverUrl);
-        (next.requests ??= {})[serverUrl] = { id: crypto.randomUUID(), requestedAt: now(), manual: true,
+        (next.requests ??= {})[serverUrl] = { id: candidate.slot, requestedAt: now(), manual: true,
           clearBlock: true, targetVersion: candidate.version, localCandidate: candidate, ...(aheadOfServer ? { aheadOfServer } : {}) };
       });
+      return candidate.slot;
     } finally { held.lock.release(); }
     } finally { installation.release(); }
   };
@@ -1351,10 +1355,11 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
     idle: async (handoff, signal) => {
       carrying = undefined;
       try {
-        for (;;) {
-          const outcome = await idle(handoff, signal);
-          if (outcome !== 'again') return outcome;
-        }
+        const outcome = await idle(handoff, signal);
+        if (outcome !== 'again') return outcome;
+        // Once more, and no further: a channel that keeps changing must not keep a stopped runner from its work. What is left is taken up at the next look.
+        const second = await idle(handoff, signal);
+        return second === 'again' ? 'continue' : second;
       } catch (error) { fail(error, carrying); return 'continue'; }
     },
   };

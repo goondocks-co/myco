@@ -18,7 +18,7 @@ import { readRunnerUpdateState, runnerHandoffUnread, takeRunnerRecordDamage } fr
 import { getPluginVersion } from '@myco/version.js';
 import { pruneVersions, stageBinary, createBinaryUpdateDeps, type StageBinaryDeps } from './apply-binary.js';
 import { resolveMycoBinaryUpdateRefs, fetchMycoReleases } from './release-resolver.js';
-import { resolveAssetRefs, resolveTargetTriple, type AssetRefs, type GitHubRelease, type TargetTriple } from './release-assets.js';
+import { assetName, pickRelease, resolveAssetRefs, resolveTargetTriple, type AssetRefs, type GitHubRelease, type TargetTriple } from './release-assets.js';
 import { heldRelease, type HeldRelease, type ReleaseRefs } from './release-choice.js';
 import { recordUpdateCheck, effectiveUpdateChannel } from './check-cache.js';
 import { hasAdoptFailed, markAdoptFailed, clearAdoptFailed } from './adopt-failed.js';
@@ -94,9 +94,10 @@ export async function resolveUpdateRelease(target: string | null, channel: Relea
   const currentVersion = deps.currentVersion ?? getPluginVersion();
   const fetchReleases = deps.fetchReleases ?? (() => fetchMycoReleases(updateBudget(deps).fetch));
   if (target !== null) {
-    const releases = await fetchReleases();
-    const release = releases.find(release => release.tag_name === `myco/v${target}`);
-    const refs = release === undefined ? null : resolveAssetRefs(release, (deps.targetTriple ?? resolveTargetTriple)());
+    const triple = (deps.targetTriple ?? resolveTargetTriple)();
+    // Whether the version is out for this machine at all. That it is on another channel is said apart, by `explicitUpdateRefusal`.
+    const release = pickRelease((await fetchReleases()).filter(each => each.tag_name === `myco/v${target}`), 'alpha', { asset: assetName(triple) });
+    const refs = release === null ? null : resolveAssetRefs(release, triple);
     const held = refs !== null && admitsUpdate(target, currentVersion, channel, true) ? heldRelease(target, currentVersion, bounds) : undefined;
     return held === undefined ? { refs } : { refs: null, held };
   }

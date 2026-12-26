@@ -903,6 +903,11 @@ it('keeps a machine that is also a runner at the release its server runs until t
   }
   // A release that is not out, or not on its channel, is held by no server.
   expect(await updateBinary('manual', { targetVersion: '9.9.9' }, deps)).toEqual({ kind: 'failed', reason: 'no release found for version 9.9.9' });
+  const complete = [built, 'SHA256SUMS'].map(name => ({ name, browser_download_url: `https://fixture.invalid/${name}` }));
+  for (const [version, unfinished] of [[to, { prerelease: true, assets: [] }], [to, { prerelease: true, draft: true, assets: complete }], ['2.0.0', { prerelease: true, assets: complete }]] as const) {
+    expect(await updateBinary('manual', { targetVersion: version, channel: 'alpha' }, { ...deps, fetchReleases: async () => [{ tag_name: `myco/v${version}`, ...unfinished, assets: [...unfinished.assets] }] }))
+      .toEqual({ kind: 'failed', reason: `no release found for version ${version}` });
+  }
   expect(await updateBinary('manual', { targetVersion: to, channel: 'stable' }, deps)).toEqual({ kind: 'already-current', version: from, reason: `version ${to} is outside 'stable'; staying put` });
   expect(await updateBinary('manual', { channel: 'alpha' }, deps)).toMatchObject({ kind: 'failed', reason: expect.stringContaining('myco server update') });
   expect(stages).toBe(0);

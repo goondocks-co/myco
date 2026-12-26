@@ -2,6 +2,7 @@
 import { readyExecutable } from '../install/place-binary.js';
 import { readInstallMarker } from '@myco/install/marker-reader.js';
 import { effectiveUpdateChannel, recordUpdateCheck } from '../upgrade/check-cache.js';
+import { channelAdmits } from '../upgrade/release-choice.js';
 import { getPluginVersion } from '../version.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -159,8 +160,9 @@ async function followOwnUpdate(serverUrl: string, home: string, update: RunnerUp
     const own = update.underWay();
     if (own?.attempt !== undefined) attempts.add(own.attempt);
     const state = readRunnerUpdateState(home);
-    const ended = receipts(state).find(receipt => !before.has(JSON.stringify(receipt))
-      && (request !== undefined ? receipt.requestId === request : receipt.attemptId !== undefined && attempts.has(receipt.attemptId)));
+    // The result of a request is its own whenever it came, also before this wait began.
+    const ended = receipts(state).find(receipt => request !== undefined ? receipt.requestId === request
+      : !before.has(JSON.stringify(receipt)) && receipt.attemptId !== undefined && attempts.has(receipt.attemptId));
     if (ended?.result === 'no_update') return 'over';
     if (ended?.result === 'updated') {
       const installed = installedVersion(serverUrl, deps);
@@ -195,9 +197,15 @@ async function followOwnUpdate(serverUrl: string, home: string, update: RunnerUp
   }
 }
 
-/** Whether the installed release is what was asked for: the one named, or whatever the machine's own channel and server admit. */
-const answers = (home: string, selection: RunnerUpdateSelection, installed: string): boolean => selection.targetVersion !== undefined ? selection.targetVersion === installed
-  : !selection.aheadOfServer && (selection.channel === undefined || selection.channel === effectiveUpdateChannel(home));
+/**
+ * Whether the installed release is what was asked for: the one named, or what the machine's own update chose for the
+ * channel it follows. That channel may have changed since, so it has to admit the release too.
+ */
+function answers(home: string, selection: RunnerUpdateSelection, installed: string): boolean {
+  if (selection.targetVersion !== undefined) return selection.targetVersion === installed;
+  const follows = effectiveUpdateChannel(home);
+  return !selection.aheadOfServer && (selection.channel ?? follows) === follows && channelAdmits(installed, follows);
+}
 
 /** Say why an immediate update installs nothing, with the runner left at work. Answers whether that is what was asked for: the newest release is installed. */
 function saidNothingToInstall(serverUrl: string, home: string, update: RunnerUpdateController, deps: RunnerUpdateCliDeps, selection: RunnerUpdateSelection, found: Extract<RunnerUpdateAvailability, { version: null }>): boolean {
@@ -369,10 +377,7 @@ async function updateRunnerIdle(serverUrl: string, checkOnly: boolean, deps: Run
     instance = holdWorkerInstance(lockDir, aliases, record.deploymentId);
   }
   if (immediate && !instance.held) throw new Error('runner did not release its instance lock; no update applied');
-  const queue = (): void => {
-    if (deps.sourceArtifact) update.queueLocal(deps.sourceArtifact, selection.aheadOfServer);
-    else update.queueManual(selection);
-  };
+  const queue = (): string => deps.sourceArtifact ? update.queueLocal(deps.sourceArtifact, selection.aheadOfServer) : update.queueManual(selection);
   if (!instance.held) {
     if (deps.sourceArtifact) {
       if (!activeRunnerSupports(home, serverUrl, lockDir, instance.holder?.pid, 'localArtifacts')) {
@@ -391,14 +396,14 @@ async function updateRunnerIdle(serverUrl: string, checkOnly: boolean, deps: Run
     }
     if (await saidDeclined(update, deps, selection)) return false;
     if (await saidInstalled(serverUrl, home, update, deps, selection, 'Checking whether a newer release exists.')) return true;
-    queue();
+    const queued = queue();
     if (leavingSource) out('Source build replacement with the selected channel release is queued; the binary stays unchanged until the runner is idle.');
     // Nothing has checked for a release yet, so only a version the request itself names is known.
     const request = readRunnerUpdateState(home).requests?.[serverUrl];
     const job = instance.holder === null ? undefined : runningJob(runnerRunRoot(serverUrl, home), instance.holder.pid);
-    if (deps.settle && job === undefined && request !== undefined) {
+    if (deps.settle && job === undefined) {
       out('The runner on this machine takes the new release now.');
-      const ended = await followOwnUpdate(serverUrl, home, update, deps, until, request.id);
+      const ended = await followOwnUpdate(serverUrl, home, update, deps, until, queued);
       if (ended !== 'over') return ended === 'updated' || ended === 'trial';
       const now = installedVersion(serverUrl, deps);
       if (selection.targetVersion !== undefined && selection.targetVersion !== now) {
@@ -413,7 +418,7 @@ async function updateRunnerIdle(serverUrl: string, checkOnly: boolean, deps: Run
     out(`${job === undefined ? 'Update queued. The runner checks between jobs. ' : ''}Next: myco runner status --server ${serverUrl}`);
     return true;
   }
-  let result: Awaited<ReturnType<RunnerUpdateController['idle']>>, request: string | undefined;
+  let result: Awaited<ReturnType<RunnerUpdateController['idle']>>, request: string;
   try {
     if (immediate) {
       const left = await endLeftAgents(runnerRunRoot(serverUrl, home), immediate.runner);
@@ -427,8 +432,7 @@ async function updateRunnerIdle(serverUrl: string, checkOnly: boolean, deps: Run
     }
     // Windows requires the process holding the executable to exit before its replacement.
     const applyHere = immediate !== undefined && (deps.platform ?? process.platform) !== 'win32';
-    queue();
-    request = readRunnerUpdateState(home).requests?.[serverUrl]?.id;
+    request = queue();
     result = await update.idle(applyHere ? 'caller' : undefined);
     if (applyHere && result === 'restart') {
       const target = installedRunnerTarget(executorServiceTarget(serverUrl, deps, 'runner'));

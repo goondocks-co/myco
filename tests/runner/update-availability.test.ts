@@ -479,6 +479,17 @@ describe('runner update execution availability', () => {
     if (!named) expect(controller.contactPayload()).toMatchObject({ channel: 'stable', latestVersion: null });
   });
 
+  it('chooses once more where the channel changed during the download, and leaves the rest for the next look', async () => {
+    let staged = 0;
+    const f = fixture('changing', { fetch: (async () => Response.json([{ tag_name: 'myco/v2.0.0', prerelease: false,
+      assets: [{ name: 'myco-darwin-arm64', browser_download_url: 'https://fixture.invalid/binary' }, { name: 'SHA256SUMS', browser_download_url: 'https://fixture.invalid/sums' }] }])) as unknown as typeof fetch,
+      stage: async () => { if (++staged > 5) throw new Error('downloads without end'); setUpdatePreferences(f.home, { channel: staged % 2 === 1 ? 'stable' : 'alpha' }); return f.stage(); } });
+    const asked = f.controller.queueManual();
+    expect(await f.controller.idle()).toBe('continue');
+    const state = readRunnerUpdateState(f.home);
+    expect({ staged, handed: state.transaction, waits: state.requests?.[serverUrl]?.id, next: state.nextCheckAt }).toEqual({ staged: 2, handed: undefined, waits: asked, next: 0 });
+  });
+
   for (const operation of ['idle-success', 'idle-failure', 'check', 'stage-refusal'] as const) it(`preserves a manual request arriving during ${operation}`, async () => {
     let arrived: () => void = () => {};
     let stages = 0, queued = false;
