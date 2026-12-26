@@ -332,6 +332,25 @@ describe('explicit runner service opt-in', () => {
     } finally { clearTimeout(settled); if (lease?.acquired) lease.release(); for (const lock of [running, download]) if (lock?.acquired) lock.lock.release(); }
   });
 
+  it('never waits on Windows for an update that has to replace the program the command runs from', async () => {
+    await enroll();
+    const scoped = { ...deps('win32'), ownDeploymentUrls: async () => [SERVER], update: { fetch: globalFetchDouble(async () => NEWER()) } };
+    installRunner(scoped, `#!/bin/sh\n[ "$1" = service-run ] && echo service-run || echo ${alphaTwo}\n`);
+    writeInstallMarker(mycoHome, { channel: 'alpha', source: 'curl', bin: scoped.binaryPath });
+    const running = LifecycleLock.acquire(workerLockPath(scoped.lockDir, SERVER), { command: 'fixture runner' });
+    try {
+      expect(await run(['update', '--server', SERVER], { ...scoped, settle: true })).toBe(true);
+      expect(output.at(-1)).toStartWith('Update queued. The runner checks between jobs.');
+      expect(readRunnerUpdateState(mycoHome).requests?.[SERVER]).toBeDefined();
+      withRunnerUpdateState(mycoHome, state => { state.attempts = { [alphaThree]: { id: 'try', failures: 0, nextRetryAt: 0 } }; state.download = { id: 'one', pid: process.pid, since: 1, release: alphaThree }; });
+      const download = LifecycleLock.acquire(path.join(mycoHome, 'runner', '.update-operation.lock'), { command: 'fixture download' });
+      const lease = acquireInstallationLease(mycoHome, { command: 'myco runner update installation' });
+      try { expect(await run(['update', '--now', '--server', SERVER], scoped)).toBe(false); }
+      finally { if (lease.acquired) lease.release(); if (download.acquired) download.lock.release(); }
+      expect([errors, output.at(-1)]).toEqual([[], `This machine is already updating itself to Myco ${alphaThree}. Windows can replace Myco only once this command has ended, so it doesn't wait for it. ${standing}`]);
+    } finally { if (running.acquired) running.lock.release(); }
+  });
+
   it('says an update was put off, and ends as not done, where only an earlier one has a result', async () => {
     await enroll();
     const scoped = deps('linux');

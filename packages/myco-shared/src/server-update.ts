@@ -169,10 +169,10 @@ export function observeReleaseSql(held: Observation, release: string | null, now
 }
 
 /** What a look found on the server's channel, null where it holds no release. It answers the look that was asked for, unless the channel moved meanwhile. */
-export function recordLookSql(held: Observation, release: string | null, now: number): OperatorSql {
+export function recordLookSql(held: Observation & { lookAskedAt: number | null }, release: string | null, now: number): OperatorSql {
   return {
     sql: operatorStatements.look,
-    values: [...identity(held), held.configuredChannel, now, serverChannel(held.servingRelease, held.configuredChannel), release],
+    values: [...identity(held), held.configuredChannel, now, serverChannel(held.servingRelease, held.configuredChannel), release, held.lookAskedAt],
   };
 }
 
@@ -273,8 +273,10 @@ export const operatorStatements = {
       ON CONFLICT(id) DO NOTHING RETURNING id,generation`,
   observe: `UPDATE server_operator SET newest_release=?7,last_seen_at=max(coalesce(last_seen_at,0),?8)
       WHERE ${discovery} RETURNING id`,
+  // It answers the ask that waited when the releases were read, never one made since.
   look: `INSERT INTO schema_meta(key,value)
-      SELECT '${LOOK}',json_object('generation',?4,'at',?6,'channel',?7,'release',?8,'asked',${askedLook}) FROM server_operator
+      SELECT '${LOOK}',json_object('generation',?4,'at',?6,'channel',?7,'release',?8,
+        'asked',CASE WHEN ${waitingLookSql} IS ?9 THEN ${askedLook} ELSE ${answeredLook} END) FROM server_operator
       WHERE ${operator} AND ${policy} ON CONFLICT(key) DO UPDATE SET value=excluded.value RETURNING key id`,
   automatic: `${insert}
       SELECT ?7,${SERVER_UPDATE_PROTOCOL},?6,?8,?9,NULL,${revision},'pending' FROM server_operator

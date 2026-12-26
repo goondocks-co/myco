@@ -31,7 +31,7 @@ export interface RunnerUpdateCliDeps extends RunnerServiceDeps {
   version?: string;
   programVersion?: (file: string) => string;
   sourceArtifact?: RunnerLocalArtifactInput;
-  /** Whether to wait, for a short time, until the runner has taken the update: its server was updated in the same run. */
+  /** Whether to wait, for a short time, until the runner has taken the update: its server was updated in the same run. Not on Windows, where the wait would hold the program. */
   settle?: boolean;
   /** How long an update this machine makes by itself is waited for; defaults to `OWN_UPDATE_WAIT_MS`. */
   ownUpdateWaitMs?: number;
@@ -125,6 +125,8 @@ const OWN_UPDATE_POLL_MS = 500;
 const pause = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
 
 const standingWords = (serverUrl: string): string => `To see how it stands, run myco runner status --server ${serverUrl}`;
+/** Windows does not replace a program that runs, and this command may be that program: there it never waits for a replacement. */
+const holdsProgram = (deps: RunnerUpdateCliDeps): boolean => (deps.platform ?? process.platform) === 'win32';
 const stillGoesOn = (serverUrl: string): string => `It takes longer than this command waits, and goes on by itself. ${standingWords(serverUrl)}`;
 
 function ownUpdateWords({ stage, release }: OwnUpdate): string | undefined {
@@ -182,6 +184,10 @@ async function followOwnUpdate(serverUrl: string, home: string, update: RunnerUp
       return 'failed';
     }
     const words = own === undefined ? undefined : ownUpdateWords(own);
+    if (words !== undefined && holdsProgram(deps)) {
+      out(`${words} Windows can replace Myco only once this command has ended, so it doesn't wait for it. ${standingWords(serverUrl)}`);
+      return 'late';
+    }
     if (words !== undefined && words !== said) out(said === undefined ? `${words} Waiting for it to finish.` : words);
     said = words ?? said;
     if (performance.now() >= until) {
@@ -385,8 +391,8 @@ async function updateRunnerIdle(serverUrl: string, checkOnly: boolean, deps: Run
         return false;
       }
     }
-    const until = performance.now() + (deps.ownUpdateWaitMs ?? OWN_UPDATE_WAIT_MS);
-    if (deps.settle && update.underWay() !== undefined) {
+    const until = performance.now() + (deps.ownUpdateWaitMs ?? OWN_UPDATE_WAIT_MS), settle = deps.settle === true && !holdsProgram(deps);
+    if (settle && update.underWay() !== undefined) {
       const ended = await followOwnUpdate(serverUrl, home, update, deps, until);
       if (ended === 'late' || ended === 'failed') return false;
       if (ended === 'trial') return answers(home, selection, installedVersion(serverUrl, deps));
@@ -401,7 +407,7 @@ async function updateRunnerIdle(serverUrl: string, checkOnly: boolean, deps: Run
     // Nothing has checked for a release yet, so only a version the request itself names is known.
     const request = readRunnerUpdateState(home).requests?.[serverUrl];
     const job = instance.holder === null ? undefined : runningJob(runnerRunRoot(serverUrl, home), instance.holder.pid);
-    if (deps.settle && job === undefined) {
+    if (settle && job === undefined) {
       out('The runner on this machine takes the new release now.');
       const ended = await followOwnUpdate(serverUrl, home, update, deps, until, queued);
       if (ended !== 'over') return ended === 'updated' || ended === 'trial';
