@@ -12,7 +12,6 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 import App from '../../packages/myco-server/ui/src/App';
 import { AppearanceProvider } from '../../packages/myco-server/ui/src/providers/appearance';
-import { forgetProject } from '../../packages/myco-server/ui/src/lib/project-memory';
 import { planPagePath } from '../../packages/myco-server/ui/src/hooks/use-knowledge';
 import { progressParts, progressWords } from '../../packages/myco-server/ui/src/features/knowledge/words';
 import { rawIdsIn } from '../helpers/raw-ids';
@@ -50,7 +49,7 @@ const EMPTY = () => board([]);
 const originalFetch = globalThis.fetch;
 (window.Element.prototype as unknown as { scrollIntoView?: () => void }).scrollIntoView ??= () => undefined;
 beforeEach(() => { setSystemTime(new Date(NOW)); });
-afterEach(() => { cleanup(); globalThis.fetch = originalFetch; setSystemTime(); forgetProject(); });
+afterEach(() => { cleanup(); globalThis.fetch = originalFetch; setSystemTime(); window.localStorage.clear(); window.sessionStorage.clear(); });
 
 type Routes = Record<string, (init?: RequestInit) => Response | Promise<Response>>;
 interface Sent { method: string; path: string; body: unknown }

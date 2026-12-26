@@ -147,7 +147,7 @@ export function failureNextStep(kind: OutcomeKind, keptOutput: boolean, opened =
     case 'learn': return `Its sessions can still be learned from in a later run. ${where}.`;
     case 'seed': return `Nothing was saved. ${where}${opened ? '. After that, run it again' : ', then run it again'}.`;
     case 'title': return 'The session keeps its first prompt as its name until a later run titles it.';
-    default: return `${where}.`;
+    case 'map': case 'card': case 'spore-curation': case 'plan-curation': return `${where}.`;
   }
 }
 
