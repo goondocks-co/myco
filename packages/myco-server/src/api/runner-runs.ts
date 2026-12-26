@@ -14,13 +14,14 @@ import { requestedProfile } from '@goondocks/myco-shared/execution-profile';
 export const RUNNER_RUNS_PAGE = 50;
 const RUNNER_ID = /^[A-Za-z0-9._-]{1,64}$/;
 
-/** How one claim by this runner came out: the run's own end where this was its latest claim, else handed on. */
-type RunnerRunOutcome = 'running' | 'worked' | 'changed_nothing' | 'failed' | 'cancelled' | 'handed_on' | 'other';
+/** How one claim by this runner came out: how its run stands where this was the latest claim, else handed on. */
+type RunnerRunOutcome = 'waiting' | 'running' | 'worked' | 'changed_nothing' | 'failed' | 'interrupted' | 'cancelled' | 'handed_on' | 'other';
 
 function outcomeOf(row: RunnerAttemptRow): RunnerRunOutcome {
   if (Number(row.latest) !== 1) return 'handed_on';
   if (liveRun(row.status)) return 'running';
-  if (row.result === 'cancelled') return 'cancelled';
+  if (row.status === runStatus.key.queued) return 'waiting';
+  if (row.result === 'cancelled' || row.result === 'interrupted') return row.result;
   if (row.status === runStatus.key.failed) return 'failed';
   if (row.status === runStatus.key.completed) return row.result === 'unchanged' ? 'changed_nothing' : 'worked';
   return 'other';

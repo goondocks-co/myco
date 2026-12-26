@@ -1,4 +1,4 @@
-import { runStatus } from '@goondocks/myco-shared/vocabulary';
+import { runProgress, runStatus } from '@goondocks/myco-shared/vocabulary';
 /**
  * The Sessions pages' words: the filters' options, the table's cells, and what
  * came of a session, in the reader's vocabulary. A run reads as what it did
@@ -142,21 +142,37 @@ function kindOf(task: string | null): TaskKind {
   return task === null ? 'other' : TASK_KINDS[task] ?? 'other';
 }
 
+/** How a run that did not finish its work ended, or how far it is; null for one that finished. */
+export function runStanding(run: Pick<SessionRun, 'status' | 'result'>): { words: string; tone: 'bad' | 'warn' | 'neutral' } | null {
+  const progress = runProgress(run.status);
+  if (progress !== null) return { words: progress, tone: 'warn' };
+  switch (run.result) {
+    case 'failed':
+    case 'failed_with_output': return { words: 'Failed', tone: 'bad' };
+    case 'interrupted': return { words: 'Interrupted', tone: 'warn' };
+    case 'cancelled': return { words: 'Cancelled', tone: 'neutral' };
+    case 'produced':
+    case 'unchanged': return null;
+    case null: return { words: 'Held off', tone: 'neutral' };
+  }
+}
+
 /** What a run did with this session, in one line: the outcome it came to, or what it was for when it came to none. */
 export function runHeadline(run: SessionRun): string {
   if (!runStatus.has(run.status)) return run.status;
   if (run.status === runStatus.key.pending) return 'Myco is starting work on it';
   const kind = kindOf(run.task);
-  const failed = run.status === runStatus.key.failed;
+  const failed = run.result === 'failed' || run.result === 'failed_with_output';
+  const finished = run.result === 'produced' || run.result === 'unchanged';
   if (run.spores > 0) return `Myco learned ${count(run.spores, 'spore')} from it`;
   if (kind === 'title') {
     if (run.titled) return 'Myco titled it';
     if (failed) return 'Myco couldn’t title it';
     return 'Myco was asked to title it';
   }
-  if (kind === 'learn' || kind === 'seed') return failed ? 'Myco couldn’t learn from it' : 'Myco learned nothing new from it';
+  if (kind === 'learn' || kind === 'seed') return failed ? 'Myco couldn’t learn from it' : finished ? 'Myco learned nothing new from it' : 'Myco was asked to learn from it';
   if (kind === 'map') return 'Myco read it while updating the code map';
-  return failed ? 'A task of Myco’s failed on it' : 'A task of Myco’s worked on it';
+  return failed ? 'A task of Myco’s failed on it' : finished ? 'A task of Myco’s worked on it' : 'Myco was asked to work on it';
 }
 
 /**

@@ -17,17 +17,19 @@ import { agentVersionWords, modelDrift, runnerVersionWords, type DriftFacts } fr
 import { agoWords } from '@goondocks/myco-shared/time-words';
 
 /** How one claim by this runner came out, as `GET /api/runners/{id}/runs` answers it. */
-type RunnerRunOutcome = 'running' | 'worked' | 'changed_nothing' | 'failed' | 'cancelled' | 'handed_on' | 'other';
+type RunnerRunOutcome = 'waiting' | 'running' | 'worked' | 'changed_nothing' | 'failed' | 'interrupted' | 'cancelled' | 'handed_on' | 'other';
 interface RunnerRun extends DriftFacts { payment?: RunPayer | null; attemptId: string; claimedAt: number; projectId: string; projectName: string | null; runId: string; task: string | null; completedAt: number | null; outcome: RunnerRunOutcome }
 interface RunnerRunsPage extends Page<RunnerRun> {
   runner: { id: string; name: string; state: string; lastSeenAt: number | null; version: string | null; retiredHarnessNotices?: string[] };
 }
 
 const OUTCOME_WORDS: Readonly<Record<RunnerRunOutcome, { words: string; tone: HealthTone }>> = {
+  waiting: { words: 'Waiting to start again', tone: 'faint' },
   running: { words: 'Running now', tone: 'ok' },
   worked: { words: 'Worked', tone: 'ok' },
   changed_nothing: { words: 'Worked; changed nothing', tone: 'ok' },
   failed: { words: 'Failed', tone: 'bad' },
+  interrupted: { words: 'Interrupted', tone: 'warn' },
   cancelled: { words: 'Cancelled', tone: 'faint' },
   handed_on: { words: 'Stopped here; another try took it on', tone: 'warn' },
   other: { words: 'Ended', tone: 'faint' },

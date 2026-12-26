@@ -1,7 +1,7 @@
 import { runStatus } from '@goondocks/myco-shared/vocabulary';
 import type { RelationalStore } from '../../core/adapters.js';
 import { SERVER_STATE_PREFIX } from '../../constants.js';
-import { commit, read, readSet, write } from '../index.js';
+import { commit, read, write } from '../index.js';
 
 const KEY_PREFIX = `${SERVER_STATE_PREFIX}pulled-budget:`;
 /** A claim's budget refusal stays current for a minute; a refused poll renews it once it is half that old, or at once when what it holds changed. */
@@ -16,10 +16,10 @@ const record = write<[key: string, level: number, task: string, required: number
       AND (json_extract(schema_meta.value,'$.at')<=?5-${PULLED_BUDGET_HOLD_MS / 2} OR json_extract(schema_meta.value,'$.task') IS NOT ?3
         OR json_extract(schema_meta.value,'$.requiredUsd') IS NOT ?4)`,
 });
-const current = read<[keys: string, floor: number, now: number], PulledBudgetHold>({
+const current = read<[floor: number, now: number], PulledBudgetHold>({
   name: 'pull.currentBudgetHold', sql: `SELECT json_extract(value,'$.level') AS level,json_extract(value,'$.task') AS task,
       json_extract(value,'$.requiredUsd') AS requiredUsd,json_extract(value,'$.at') AS at
-    FROM schema_meta WHERE key IN (SELECT value FROM json_each(?1)) AND json_extract(value,'$.at') BETWEEN ?2 AND ?3
+    FROM schema_meta WHERE key>='${KEY_PREFIX}' AND key<'${KEY_PREFIX}~' AND json_extract(value,'$.at') BETWEEN ?1 AND ?2
     ORDER BY level,at DESC LIMIT 1`,
 });
 const clear = write<[keys: string, level: number, now: number, project: string, run: string, attempt: string]>({
@@ -33,11 +33,8 @@ export async function recordPulledBudgetHold(db: RelationalStore, hold: PulledBu
   await commit(db, record.bind(key(hold.level), hold.level, hold.task, hold.requiredUsd, hold.at));
 }
 
-/** The highest-priority current refusal across the registered stage levels. */
-export async function currentPulledBudgetHold(db: RelationalStore, input: { levels: readonly number[]; now: number }): Promise<PulledBudgetHold | null> {
-  const [rows] = await readSet(db, current.bind(keys(input.levels), input.now - PULLED_BUDGET_HOLD_MS, input.now));
-  return rows[0] ?? null;
-}
+/** The highest-priority current refusal across every stage level: at most one row. */
+export const currentPulledBudgetHold = (now: number) => current.bind(now - PULLED_BUDGET_HOLD_MS, now);
 
 /** The successful attempt clears observed holds at its level and below inside its claim transaction. */
 export function clearPulledBudgetHolds(input: { levels: readonly number[]; level: number; now: number; projectId: string; runId: string; attemptId: string }) {

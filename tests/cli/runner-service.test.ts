@@ -528,6 +528,9 @@ describe('explicit runner service opt-in', () => {
           expect(process.exitCode).toBe(1);
           process.exitCode = 0;
         }
+        output.length = 0; await update('--check', '--channel', 'alpha');
+        expect(output.join('\n')).toContain(`Myco 2.0.0-alpha.3 is newer than ${SERVER}, which runs ${version}.`);
+        expect(output.join('\n')).not.toContain('no newer release');
         await update('--channel', 'alpha', '--ahead-of-server'); expect(queued()?.aheadOfServer).toBe(true);
         withRunnerUpdateState(mycoHome, state => { delete state.servers; });
         for (const [reply, args, spoil] of [

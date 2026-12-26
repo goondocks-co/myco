@@ -103,7 +103,7 @@ const abandoned = write<[project: string, run: string, context: string | null, s
   name: 'directTitle.abandon', sql: `UPDATE agent_runs SET status=CASE WHEN ${deletedTarget} THEN '${runStatus.key.skipped}' WHEN origin='manual' OR ${titleAttempts} IS NULL THEN '${runStatus.key.failed}' WHEN ${titleAttempts}>=${TITLING_MAX_ATTEMPTS} THEN '${runStatus.key.failed}' ELSE '${runStatus.key.skipped}' END,completed_at=?5,
     error_code=CASE WHEN ${deletedTarget} THEN NULL WHEN ${titleAttempts} IS NULL THEN 'run_failed' WHEN origin='manual' THEN 'run_interrupted' WHEN ${titleAttempts}>=${TITLING_MAX_ATTEMPTS} THEN 'title_interrupted_repeated' ELSE '${INTERRUPTED_CODE}' END,
     error=CASE WHEN ${deletedTarget} THEN NULL WHEN ${titleAttempts} IS NULL THEN 'The direct title claim is incomplete' WHEN origin='manual' THEN 'The work was interrupted; start it again when you are ready' WHEN ${titleAttempts}>=${TITLING_MAX_ATTEMPTS} THEN 'Myco stopped after three attempts at this title'
-      ELSE 'The direct model call ended without recording a result; the work stays due' END
+      ELSE 'The direct model call ended without recording a result' END
     WHERE ${abandonmentOwner} RETURNING id`,
 });
 

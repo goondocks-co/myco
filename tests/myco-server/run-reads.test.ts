@@ -202,8 +202,8 @@ describe('what a member reads off a session and a run', () => {
     expect(detail.status).toBe(200);
     expect(detail.body.outcome).toEqual({
       runs: [
-        { runId: 'run_x', task: SWEEP, status: 'running', startedAt: NOW - 1_000, completedAt: null, readAt: expect.any(Number), target: false, titled: false, spores: 1 },
-        { runId: 'run_t', task: TITLING, status: 'running', startedAt: NOW - 2_000, completedAt: null, readAt: expect.any(Number), target: true, titled: true, spores: 0 },
+        { runId: 'run_x', task: SWEEP, status: 'running', result: null, startedAt: NOW - 1_000, completedAt: null, readAt: expect.any(Number), target: false, titled: false, spores: 1 },
+        { runId: 'run_t', task: TITLING, status: 'running', result: null, startedAt: NOW - 2_000, completedAt: null, readAt: expect.any(Number), target: true, titled: true, spores: 0 },
       ],
       spores: {
         total: 2,
@@ -229,7 +229,7 @@ describe('what a member reads off a session and a run', () => {
   });
 
   it('answers a run with no recorded read by the sessions of the spores it wrote, and says so', async () => {
-    const { dispatch, spore, get } = await setup();
+    const { dispatch, spore, get, sqlite } = await setup();
     await dispatch('run_old', SWEEP, { sessionId: null });
     spore('sp_1', 'sess_2', 'run_old');
     spore('sp_2', 'sess_2', 'run_old', 'proj_1', NOW + 1);
@@ -238,6 +238,11 @@ describe('what a member reads off a session and a run', () => {
     // The session lists the run by what it wrote from it, with no read time.
     const outcome = (await get('/api/projects/proj_1/sessions/sess_2')).body.outcome;
     expect(outcome.runs).toEqual([expect.objectContaining({ runId: 'run_old', readAt: null, spores: 2 })]);
+    // Each ending as Runs says it, and none for a run back in the queue.
+    for (const [status, code, result] of [['completed', null, 'produced'], ['failed', 'run_failed', 'failed_with_output'], ['failed', 'run_cancelled', 'cancelled'], ['skipped', 'run_interrupted', 'interrupted'], ['skipped', 'run_stopped_for_update', 'interrupted'], ['queued', null, null]] as const) {
+      sqlite.run("UPDATE agent_runs SET status=?,error_code=? WHERE id='run_old'", [status, code]);
+      expect((await get('/api/projects/proj_1/sessions/sess_2')).body.outcome.runs).toMatchObject([{ runId: 'run_old', result }]);
+    }
     expect((await get('/api/projects/proj_1/runs/absent')).status).toBe(404);
     expect((await get('/api/projects/proj_1/sessions/absent')).status).toBe(404);
   });

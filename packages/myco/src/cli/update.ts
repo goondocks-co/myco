@@ -9,7 +9,7 @@ import { automaticUpdatesEnabled, readInstallMarker } from '@myco/install/marker
 import { validateSourceIntent } from '@myco/install/adoption.js';
 import { recordInstalledUpdate, setAutomaticUpdates } from '@myco/member/automatic-update-state.js';
 import { parseStrictFlags } from './args.js';
-import { updateBinary, binaryUpdatePath, admitsUpdate, explicitUpdateRefusal, resolveAssetRefsForTarget, type BinaryUpdateDeps } from '../upgrade/guarded-binary.js';
+import { updateBinary, binaryUpdatePath, admitsUpdate, explicitUpdateRefusal, heldUpdateWords, resolveUpdateRelease, updateBounds, type BinaryUpdateDeps } from '../upgrade/guarded-binary.js';
 import { claimSubsystem, readClaim, SYMBIONT_CONFIG_SUBSYSTEM } from '../member/subsystem-claim.js';
 import { resolveMycoPackageCheck } from '../upgrade/checker.js';
 import { updateBudget } from '../upgrade/update-budget.js';
@@ -288,7 +288,7 @@ export async function run(args: string[], deps: UpgradeDeps = {}): Promise<void>
 
   // --check reports release availability and changes no binary or agent configuration.
   if (isCheck) {
-    await runCheck(channel, deps, targetVersionArg);
+    await runCheck(channel, deps, targetVersionArg, parsed.has('--ahead-of-server'));
     return;
   }
 
@@ -335,18 +335,26 @@ export async function run(args: string[], deps: UpgradeDeps = {}): Promise<void>
 // --check path
 // ---------------------------------------------------------------------------
 
-async function runCheck(channel: ReleaseChannel, deps: UpgradeDeps, target: string | null): Promise<void> {
+async function runCheck(channel: ReleaseChannel, deps: UpgradeDeps, target: string | null, aheadOfServer: boolean): Promise<void> {
   const currentVersion = deps.currentVersion ?? getPluginVersion();
-  const channelFlag = channel === effectiveUpdateChannel(deps.home ?? resolveMycoHome()) ? '' : ` --channel ${channel}`;
+  const home = deps.home ?? resolveMycoHome();
+  const flags = `${channel === effectiveUpdateChannel(home) ? '' : ` --channel ${channel}`}${aheadOfServer ? ' --ahead-of-server' : ''}`;
+  const bounds = updateBounds(home, aheadOfServer, (deps.now ?? Date.now)());
   console.log(`Checking for updates on the '${channel}' channel…`);
 
   if (target !== null) {
-    const refs = await resolveAssetRefsForTarget(target, channel, deps);
+    const { refs, held } = await resolveUpdateRelease(target, channel, deps, bounds);
+    if (held !== undefined) {
+      console.log(`Myco: from ${currentVersion} to ${currentVersion} on channel ${channel} (check only).`);
+      console.log(heldUpdateWords(held, { targetVersion: target, channel }));
+      console.log('Agents refreshed: no (check only).');
+      return;
+    }
     if (refs === null) throw new Error(`myco update --check: no release found for version ${target}`);
     const eligible = admitsUpdate(refs.targetVersion, currentVersion, channel, true);
     console.log(`Myco: from ${currentVersion} to ${eligible ? refs.targetVersion : currentVersion} on channel ${channel} (check only${eligible ? '' : `; ${explicitUpdateRefusal(refs.targetVersion, currentVersion, channel)}`}).`);
     console.log('Agents refreshed: no (check only).');
-    if (eligible) console.log(`Run \`myco update --target-version ${target}${channelFlag}\` to apply.`);
+    if (eligible) console.log(`Run \`myco update --target-version ${target}${flags}\` to apply.`);
     return;
   }
 
@@ -359,6 +367,7 @@ async function runCheck(channel: ReleaseChannel, deps: UpgradeDeps, target: stri
       // The running binary supplies the installed version.
       currentVersion,
       updateBudget(deps).fetch,
+      bounds,
     );
   } catch (err) {
     console.error(
@@ -367,12 +376,14 @@ async function runCheck(channel: ReleaseChannel, deps: UpgradeDeps, target: stri
     process.exit(1);
   }
 
-  recordUpdateCheck(deps.home ?? resolveMycoHome(), channel, currentVersion, checkResult.latest_version);
+  recordUpdateCheck(home, channel, currentVersion, checkResult.latest_version);
   console.log(`Myco: from ${currentVersion} to ${checkResult.latest_version ?? currentVersion} on channel ${channel} (check only).`);
   console.log('Agents refreshed: no (check only).');
-  if (checkResult.update_available) {
+  if (checkResult.held !== undefined) {
+    console.log(heldUpdateWords(checkResult.held, { channel }));
+  } else if (checkResult.update_available) {
     console.log(`Update available: ${currentVersion} → ${checkResult.latest_version}`);
-    console.log(`Run \`myco update${channelFlag}\` to apply.`);
+    console.log(`Run \`myco update${flags}\` to apply.`);
   } else if (checkResult.staying_put) {
     console.log(`The newest eligible '${channel}' release is older than installed ${currentVersion}; staying put.`);
   } else {

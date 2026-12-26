@@ -5,6 +5,7 @@ import { cancelledRunSql, producedSql } from './run-output.js';
 import { contextValue, FAILURE_REASON_KEY } from '../run-context.js';
 import { FAILED_CALL_INDEX, FAILED_CALL_SQL } from '../schema-v701.js';
 import { read, readSet } from '../index.js';
+import { rowTaskAcceptedSql } from './task-acceptance.js';
 import { runErrorCode, runErrorReason, visibleRunErrorCode } from '../../core/reader-codes.js';
 
 const FAILURE_STREAK_SHOWN = 5;
@@ -23,21 +24,25 @@ export const countsAsFailure = (run: string, handedOn = failureHandedOn(run)): s
 
 /** Failed starts and failed queued admissions both remain unresolved until a later run starts and completes. */
 export const unresolvedFailure = (run: string, threshold: string, handedOn = failureHandedOn(run)) => `(${run}.dry_run=0 AND ${countsAsFailure(run, handedOn)} AND (${startedAfter(run, threshold)} OR (${admissionAfter(run, threshold)})))`;
-export function unresolvedFailureRows(projectId: string, task: string): string {
+/**
+ * A task's failures since the instant `since` with no completed run after them, while its Project accepts the task:
+ * turning a feature off leaves its earlier failures with nothing to act on. That is asked of the failures found.
+ */
+export function unresolvedFailureRows(projectId: string, task: string, since: string): string {
   const threshold = failureThreshold(projectId, task);
   const branch = (range: string, order: string) => `SELECT r.id,COALESCE(r.completed_at,r.started_at) AS at,
     COALESCE(r.started_at,r.completed_at) AS failed_at FROM agent_runs r INDEXED BY idx_agent_runs_task
     WHERE r.project_id=${projectId} AND r.task=${task} AND r.status='${runStatus.key.failed}' AND r.dry_run=0 AND ${range}
-    AND ${countsAsFailure('r')} AND NOT ${producedSql('r')} ORDER BY ${order} DESC LIMIT ${FAILURE_STREAK_SHOWN + 1}`;
-  return `SELECT * FROM (${branch(startedAfter('r', threshold), 'r.started_at')})
-    UNION ALL SELECT * FROM (${branch(admissionAfter('r', threshold), 'r.completed_at')})`;
+    AND ${rowTaskAcceptedSql('r.project_id', 'r.task')} AND ${countsAsFailure('r')} AND NOT ${producedSql('r')} ORDER BY ${order} DESC LIMIT ${FAILURE_STREAK_SHOWN + 1}`;
+  return `SELECT * FROM (${branch(`${startedAfter('r', threshold)} AND r.started_at>=${since}`, 'r.started_at')})
+    UNION ALL SELECT * FROM (${branch(`${admissionAfter('r', threshold)} AND COALESCE(r.queued_at,r.completed_at)>=${since}`, 'r.completed_at')})`;
 }
-const unresolved = read<[string, string], { id: string; at: number }>({
-  name: 'runs.unresolvedFailures', sql: `SELECT id,at FROM (${unresolvedFailureRows('?1', '?2')})
+const unresolved = read<[project: string, task: string, since: number], { id: string; at: number }>({
+  name: 'runs.unresolvedFailures', sql: `SELECT id,at FROM (${unresolvedFailureRows('?1', '?2', '?3')})
     ORDER BY failed_at DESC,id LIMIT ${FAILURE_STREAK_SHOWN + 1}`,
 });
-export async function unresolvedFailures(db: RelationalStore, pairs: readonly OutcomePair[]) {
-  const answers = await readSet(db, ...pairs.map(pair => unresolved.bind(pair.projectId, pair.task)));
+export async function unresolvedFailures(db: RelationalStore, pairs: readonly OutcomePair[], since: number) {
+  const answers = await readSet(db, ...pairs.map(pair => unresolved.bind(pair.projectId, pair.task, since)));
   return pairs.flatMap((pair, i) => {
     const rows = answers[i]!;
     const latest = rows[0];

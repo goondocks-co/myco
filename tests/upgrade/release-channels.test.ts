@@ -79,7 +79,7 @@ describe('one channel policy for install and update', () => {
         const shuffled = releases.map(r => ({ draft: r.draft, assets: r.assets, prerelease: r.prerelease, tag_name: r.tag_name }));
         expect(selectChannelRelease(shuffled, channel, { asset })?.tag_name).toBe(`myco/v${expected}`);
         expect(shellPick(shuffled, channel)).toBe(`myco/v${expected}`);
-        const refs = await resolveMycoBinaryUpdateRefs(channel, { fetchReleases: async () => shuffled, targetTriple: () => triple }, '2.0.0-alpha.1');
+        const { refs } = await resolveMycoBinaryUpdateRefs(channel, { fetchReleases: async () => shuffled, targetTriple: () => triple }, '2.0.0-alpha.1');
         expect(refs?.targetVersion).toBe(expected);
         const check = await resolveMycoPackageCheck('2.0.0-alpha.1', channel, '2.0.0-alpha.1', async () => Response.json(shuffled));
         expect(check.latest_version).toBe(expected);
@@ -123,13 +123,13 @@ describe('one channel policy for install and update', () => {
     const remaining = mixed.filter(r => r.tag_name !== `myco/v${current}`);
     expect(selectChannelRelease(remaining, 'alpha', { asset, currentVersion: current })).toBeNull();
     expect(shellPick(remaining, 'alpha', current)).toBe('stay-put');
-    expect(await resolveMycoBinaryUpdateRefs('alpha', { fetchReleases: async () => remaining, targetTriple: () => triple }, current)).toBeNull();
+    expect(await resolveMycoBinaryUpdateRefs('alpha', { fetchReleases: async () => remaining, targetTriple: () => triple }, current)).toEqual({ refs: null });
     const check = await resolveMycoPackageCheck(current, 'alpha', current, async () => Response.json(remaining));
     expect(check).toMatchObject({ latest_version: current, update_available: false, revert_available: false, staying_put: true });
   });
   it('a 1.4 updater cannot select a 2.x build', async () => {
     const releases = [release('1.4.8'), ...mixed];
-    expect((await resolveMycoBinaryUpdateRefs('alpha', { fetchReleases: async () => releases, targetTriple: () => triple }, '1.4.8'))?.targetVersion).toBe('1.4.8');
+    expect((await resolveMycoBinaryUpdateRefs('alpha', { fetchReleases: async () => releases, targetTriple: () => triple }, '1.4.8')).refs?.targetVersion).toBe('1.4.8');
     const check = await resolveMycoPackageCheck('1.4.8', 'beta', '1.4.8', async () => Response.json(releases));
     expect(check.update_available).toBe(false);
     expect(check.latest_version).toBe('1.4.8');
@@ -139,8 +139,8 @@ describe('one channel policy for install and update', () => {
       const deps = { fetchReleases: async () => [release('1.4.8'), release('2.0.0-beta.1')], targetTriple: () => triple };
       expect(shellPick(await deps.fetchReleases(), 'beta', current)).toBe('myco/v2.0.0-beta.1');
       expect(shellPick(await deps.fetchReleases(), 'stable', current)).toBe('');
-      expect((await resolveMycoBinaryUpdateRefs('beta', deps, current))?.targetVersion).toBe('2.0.0-beta.1');
-      expect(await resolveMycoBinaryUpdateRefs('stable', deps, current)).toBeNull();
+      expect((await resolveMycoBinaryUpdateRefs('beta', deps, current)).refs?.targetVersion).toBe('2.0.0-beta.1');
+      expect(await resolveMycoBinaryUpdateRefs('stable', deps, current)).toEqual({ refs: null });
       const check = await resolveMycoPackageCheck(current, 'stable', current, async () => Response.json(await deps.fetchReleases()));
       expect(check).toMatchObject({ latest_version: current, update_available: false, revert_available: false });
     }

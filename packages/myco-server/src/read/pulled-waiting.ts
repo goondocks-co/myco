@@ -4,6 +4,7 @@ import { pullBudgetAdmission, pullCapacityAvailable } from '../core/pulled-admis
 import { readDispatchLimits } from '../core/limits.js';
 import { fleetExecutions } from '../core/fleet-execution.js';
 import { estimateKey } from '../core/budget-estimates.js';
+import { readSet } from '../db/index.js';
 import { currentPulledBudgetHold } from '../db/runs/pulled-budget-hold.js';
 
 /** Pulled work on this bounded Project page that is admitted now and has waited since its actual deadline. */
@@ -11,14 +12,14 @@ export async function readPulledWaiting(env: ServerEnv, scope: PulledWaitScope):
   if (scope.projects.length === 0) return [];
   const stages = await switchedOnStages(env.db, pulledStages());
   if (stages.length === 0) return [];
-  const [limits, executionOf, hold] = await Promise.all([readDispatchLimits(env), fleetExecutions(env, scope.now),
-    currentPulledBudgetHold(env.db, { levels: pulledStages().map(stage => stage.level), now: scope.now })]);
+  const [limits, executionOf, [[hold]]] = await Promise.all([readDispatchLimits(env), fleetExecutions(env, scope.now),
+    readSet(env.db, currentPulledBudgetHold(scope.now))]);
   const executions = new Map<string, Awaited<ReturnType<typeof executionOf>>['selected']>();
   const capacity = new Map<string, boolean>();
   const admitted = new Map<string, boolean>();
   const waiting = new Map<string, PulledWait & { task: string }>();
   for (const unpriced of [...stages].sort((a, b) => a.level - b.level)) {
-    if (hold !== null && unpriced.level >= hold.level) continue;
+    if (hold !== undefined && unpriced.level >= hold.level) continue;
     if (!executions.has(unpriced.task)) executions.set(unpriced.task, (await executionOf(unpriced.task)).selected);
     const execution = executions.get(unpriced.task)!;
     const stage = execution === null ? unpriced : unpriced.withEstimate?.(estimateKey(unpriced.task, execution.harness, execution.profile)) ?? unpriced;

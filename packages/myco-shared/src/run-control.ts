@@ -141,24 +141,27 @@ export function runFailureWords(code: string | null | undefined, reason: string 
   return reason === null ? words : `${words} ${reason}`;
 }
 
-/** Why a run is back in the queue, both where it waits to start again and, for an update, where its work is taken up by a new run. */
-export const QUEUED_AGAIN_WORDS = {
-  server: 'Stopped for a server update. The work starts again by itself.',
-  machine: 'Stopped to update the machine it ran on. The work starts again by itself.',
-  silence: 'The runner stopped answering. The work starts again by itself.',
+const STOPPED_WORDS = {
+  server: 'Stopped for a server update.',
+  machine: 'Stopped to update the machine it ran on.',
+  silence: 'The runner stopped answering.',
 } as const;
 
-export type QueuedAgain = keyof typeof QUEUED_AGAIN_WORDS;
+export type QueuedAgain = keyof typeof STOPPED_WORDS;
 
-/** Reader words for recorded interruptions, with machine identity only where the caller may name it. */
+/** Why an attempt of a run stopped, and that its work starts again where the run itself waits in the queue. An ended run can't say whether another took its work up. */
+export const stoppedWords = (why: QueuedAgain, status: string): string =>
+  status === runStatus.key.queued ? `${STOPPED_WORDS[why]} The work starts again by itself.` : STOPPED_WORDS[why];
+
+/** Reader words for recorded interruptions, with machine identity only where the caller may name it. They promise no later try: the run's record can't tell whether one is still to come. */
 export function interruptionWords(code: string | null | undefined, machine: string | null = null, status = 'failed'): string | null {
   const where = machine === null ? '' : ` on ${machine}`;
   switch (code) {
-    case 'run_interrupted': return `The work was interrupted${where}. ${status === runStatus.key.skipped ? 'Myco will try again.' : 'Start it again when you are ready.'}`;
-    case 'execution_abandoned': return 'The title was interrupted before a result was recorded. Myco will try again.';
+    case 'run_interrupted': return `The work was interrupted${where}.${status === runStatus.key.skipped ? '' : ' Start it again when you are ready.'}`;
+    case 'execution_abandoned': return 'The title was interrupted before a result was recorded.';
     case 'run_interrupted_repeated': return `The work was interrupted three times${machine === null ? ' on a machine whose name is unavailable' : `, most recently on ${machine}`}. Automatic attempts have stopped.`;
-    case 'run_stopped_for_update': return QUEUED_AGAIN_WORDS.server;
-    case 'run_stopped_for_machine_update': return QUEUED_AGAIN_WORDS.machine;
+    case 'run_stopped_for_update': return STOPPED_WORDS.server;
+    case 'run_stopped_for_machine_update': return STOPPED_WORDS.machine;
     case 'title_interrupted_repeated': return 'Myco stopped after three attempts at this title.';
     case undefined:
     case null:

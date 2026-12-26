@@ -1,8 +1,7 @@
-import { runProgress, runStatus } from '@goondocks/myco-shared/vocabulary';
 import { ActionLink, Card, ItemLink, StatusChip } from '../../design';
 import { whenWithTime } from '../today/words';
 import type { SessionOutcome, SessionRun } from './wire';
-import { count, readWords, runHeadline } from './words';
+import { count, readWords, runHeadline, runStanding } from './words';
 
 export interface WhatCameOfItProps {
   projectId: string;
@@ -47,15 +46,13 @@ export function WhatCameOfIt({ projectId, outcome, open, now, sporesHref }: What
   );
 }
 function RunLine({ run, project, now, readOnce }: { run: SessionRun; project: string; now: number; readOnce: boolean }) {
-  const progress = runProgress(run.status);
+  const standing = runStanding(run);
   const at = run.completedAt ?? run.startedAt;
-  const failed = run.status === runStatus.key.failed;
   return (
     <li className="flex flex-col gap-s1" data-outcome-run={run.readAt === null ? 'unrecorded' : 'read'}>
       <span className="flex min-w-0 flex-wrap items-baseline gap-x-s2 t-small font-medium">
         <ItemLink to={`${project}/work/runs/${encodeURIComponent(run.runId)}`} className="text-ink-2 hover:text-ink">{runHeadline(run)}</ItemLink>
-        {failed && <StatusChip tone="bad">Failed</StatusChip>}
-        {progress !== null && <StatusChip tone="warn">{progress}</StatusChip>}
+        {standing !== null && <StatusChip tone={standing.tone}>{standing.words}</StatusChip>}
       </span>
       <span className="t-meta text-muted">
         {[run.readAt === null && readOnce ? null : readWords(run, (readAt) => whenWithTime(readAt, now)),

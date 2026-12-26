@@ -15,6 +15,7 @@ import { agoWords } from '@goondocks/myco-shared/time-words';
 import { CARD_TASK } from '@goondocks/myco-shared/turn-card';
 import { runPath, STORAGE_ADDRESS } from '../../../routes/nav';
 import { storageSentence, unknownWords } from '../settings/storage-words';
+import { budgetHeld, budgetNeeded } from '@goondocks/myco-shared/budget-status';
 import { budgetCountWords } from '../agents/WhenItWorks';
 import type { StatusResponse } from '../../../lib/api';
 import type { AgentsList } from '@goondocks/myco-shared/agents-list';
@@ -206,8 +207,8 @@ function sessionsFact(status: StatusResponse, { now, projectName }: HealthFacts)
   return now - newest.lastEventAt <= CAPTURE_RECENT_MS ? fact('yes', 'Yes', receipt) : fact('unknown', 'Quiet', `Quiet since then. ${receipt}`);
 }
 
-/** The key Myco's work gives due work no machine has taken: `unclaimed:<project>:<task>`. */
-const UNCLAIMED_KEY = 'unclaimed:';
+/** The keys Myco's work gives due work no machine has taken, queued or not: `<kind>:<project>:<task>`. */
+const UNTAKEN_KEYS = ['unclaimed:', 'pulled:'];
 
 /** Whether a run now is processing sessions: learning, turn summaries or titles. */
 const processesSessions = (task: string): boolean => {
@@ -239,7 +240,7 @@ function learningNowFact(status: StatusResponse, { now, work }: HealthFacts): Fa
     ? fact('unknown', 'Unknown', `${said} Whether learning is moving couldn’t be read.`)
     : fact('pending', 'Checking', `${said} Still checking whether learning is moving.`);
   if (work.data.unavailable.length > 0) return fact('unknown', 'Unknown', `${said} Not all of what Myco is doing could be read, so whether learning is moving is not known.`);
-  const stuck = work.data.needsYou.filter((need) => need.key.startsWith(UNCLAIMED_KEY) && processesSessions(need.key.slice(need.key.lastIndexOf(':') + 1)));
+  const stuck = work.data.needsYou.filter((need) => UNTAKEN_KEYS.some((kind) => need.key.startsWith(kind)) && processesSessions(need.key.slice(need.key.lastIndexOf(':') + 1)));
   if (stuck.length > 0) return fact('attention', 'Stuck', `${said} ${stuck.map((need) => `${need.what}.`).join(' ')}`);
   const running = work.data.running.filter((run) => processesSessions(run.task));
   if (running.length > 0) return fact('yes', 'Catching up', `${said} Running now: ${[...new Set(running.map((run) => taskWords(run.task).doing))].join(', ')}.`);
@@ -283,10 +284,13 @@ function budgetFacts(status: StatusResponse): Fact[] {
   if (budget.state === 'building' || budget.automaticUsd === null) return [fact('unknown', 'Measuring', words)];
   const spent = budget.automaticUsd + (budget.manualUsd ?? 0);
   const limit = `The budget is $${budget.dailyUsd.toFixed(2)} for any 24 hours`;
-  const facts = [spent >= budget.dailyUsd ? fact('attention', 'Reached', `${words} ${limit}; Myco waits until it has room again.`) : fact('yes', 'Yes', `${words} ${limit}.`)];
-  for (const head of budget.heldHeads ?? []) {
+  const held = budgetHeld(budget);
+  // Room coming back starts nothing that needs more than the whole budget.
+  const waits = held.some((work) => work.reason === 'budget_too_small') ? '' : '; Myco waits until it has room again';
+  const facts = [spent >= budget.dailyUsd ? fact('attention', 'Reached', `${words} ${limit}${waits}.`) : fact('yes', 'Yes', `${words} ${limit}.`)];
+  for (const head of held) {
     facts.push(fact('attention', 'Holding work', head.reason === 'budget_too_small'
-      ? `Held: ${taskWords(head.task).doing} needs a budget of at least ${head.requiredUsd === null ? 'more than this' : `$${head.requiredUsd.toFixed(2)}`} to start.`
+      ? `Held: ${taskWords(head.task).doing} needs a budget of at least ${budgetNeeded(head.requiredUsd!)} to start.`
       : `Held: ${taskWords(head.task).doing} waits for room in the budget.`));
   }
   return facts;

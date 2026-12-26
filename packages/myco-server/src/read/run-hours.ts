@@ -10,15 +10,15 @@ import { interruptedEndings } from '../db/runs/interruptions.js';
  */
 import type { RelationalStore } from '../core/adapters.js';
 import type { AdmittedProjects } from './scope.js';
-import { endedRuns, runHourWindow, type EndedRunCursor, type EndedRunFilters, type EndedRunPage, type RunHourRow, type RunOutcome, type RunResult } from '../db/runs/hour-reads.js';
+import { endedRuns, runHourWindow, type EndedRunCursor, type EndedRunFilters, type EndedRunPage, type RunHourRow, type RunOutcome } from '../db/runs/hour-reads.js';
 import { HOUR_MS } from '../db/runs/run-hours.js';
-import { readResult } from '../db/runs/run-output.js';
+import { readResult, type RunEnding } from '../db/runs/run-output.js';
 
 /** The spans the page reads: a day by the hour, or a week by the day. */
 export const RUN_WINDOWS = { day: { hours: 24, sliceHours: 1 }, week: { hours: 7 * 24, sliceHours: 24 } } as const;
 export type RunWindow = keyof typeof RUN_WINDOWS;
 
-const OUTCOME: Readonly<Record<RunResult, RunOutcome>> = { produced: 'worked', unchanged: 'unchanged', failed: 'failed', failed_with_output: 'failed', interrupted: 'interrupted', cancelled: 'cancelled' };
+const OUTCOME: Readonly<Record<RunEnding, RunOutcome>> = { produced: 'worked', unchanged: 'unchanged', failed: 'failed', failed_with_output: 'failed', interrupted: 'interrupted', cancelled: 'cancelled' };
 
 /** The dimensions failures are grouped by. */
 export const FAILURE_DIMENSIONS = ['cause', 'runner', 'agent', 'task'] as const;
@@ -127,7 +127,7 @@ export interface FinishedRun {
   payment?: NonNullable<ReturnType<typeof recordedRunPayer>>;
   fallbackQueued?: boolean;
   dryRun: boolean;
-  projectId: string; projectName: string | null; runId: string; task: string | null; result: RunResult; errorCode: string | null;
+  projectId: string; projectName: string | null; runId: string; task: string | null; result: RunEnding; errorCode: string | null;
   harness: string | null; model: string | null; runner: { id: string; name: string | null } | null;
   queuedAt: number | null; startedAt: number | null; completedAt: number; interruptionMachine?: string | null;
 }

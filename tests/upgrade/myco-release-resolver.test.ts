@@ -35,7 +35,7 @@ function deps(releases: GitHubRelease[]): MycoReleaseResolverDeps {
 
 describe('resolveMycoBinaryUpdateRefs (legacy channels)', () => {
   it('stable: resolves the highest non-prerelease release', async () => {
-    const refs = await resolveMycoBinaryUpdateRefs(
+    const { refs } = await resolveMycoBinaryUpdateRefs(
       'stable',
       deps([release('myco/v1.4.0', false), release('myco/v1.5.0-beta.1', true)]),
       '1.0.0',
@@ -49,7 +49,7 @@ describe('resolveMycoBinaryUpdateRefs (legacy channels)', () => {
   });
 
   it('beta: resolves the highest prerelease when it beats stable', async () => {
-    const refs = await resolveMycoBinaryUpdateRefs(
+    const { refs } = await resolveMycoBinaryUpdateRefs(
       'beta',
       deps([release('myco/v1.4.0', false), release('myco/v1.5.0-beta.1', true)]),
       '1.0.0',
@@ -59,12 +59,12 @@ describe('resolveMycoBinaryUpdateRefs (legacy channels)', () => {
   });
 
   it('returns null when no release matches the channel', async () => {
-    const refs = await resolveMycoBinaryUpdateRefs('stable', deps([release('myco/v1.0.0-beta.1', true)]), '1.0.0');
+    const { refs } = await resolveMycoBinaryUpdateRefs('stable', deps([release('myco/v1.0.0-beta.1', true)]), '1.0.0');
     expect(refs).toBeNull();
   });
 
   it('ignores sibling-package tags', async () => {
-    const refs = await resolveMycoBinaryUpdateRefs(
+    const { refs } = await resolveMycoBinaryUpdateRefs(
       'stable',
       deps([release('myco-team/v9.9.9', false), release('myco/v1.2.0', false)]),
       '1.0.0',

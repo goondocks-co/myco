@@ -43,12 +43,15 @@ describe('a runner’s recent runs', () => {
       f.run('proj_2', 'broke', 'failed', ['rn_mini'], NOW - 20 * MINUTE);
       f.run('proj_1', 'handed', 'completed', ['rn_mini', 'rn_other'], NOW - 10 * MINUTE);
       f.run('proj_1', 'live', 'running', ['rn_mini'], NOW - MINUTE);
+      f.run('proj_1', 'waits', 'queued', ['rn_mini'], NOW - 2 * MINUTE);
+      f.run('proj_1', 'cut', 'skipped', ['rn_mini'], NOW - 3 * MINUTE);
+      f.sqlite.run("UPDATE agent_runs SET error_code='run_interrupted' WHERE id='cut'");
       f.run('proj_1', 'elsewhere', 'completed', ['rn_other'], NOW - 5 * MINUTE);
       const { status, body } = await f.get('/api/runners/rn_mini/runs');
       expect(status).toBe(200);
       expect(body.runner).toMatchObject({ name: 'homelab-mini', lastSeenAt: NOW - 8_000, version: '2.0.0-alpha.24' });
       expect(body.rows.map((row: Answer) => [row.runId, row.projectName, row.outcome])).toEqual([
-        ['live', expect.any(String), 'running'], ['handed', expect.any(String), 'handed_on'], ['broke', 'Second', 'failed'], ['mapped', expect.any(String), 'changed_nothing'],
+        ['live', expect.any(String), 'running'], ['waits', expect.any(String), 'waiting'], ['cut', expect.any(String), 'interrupted'], ['handed', expect.any(String), 'handed_on'], ['broke', 'Second', 'failed'], ['mapped', expect.any(String), 'changed_nothing'],
       ]);
       expect(body.cursor).toBeNull();
       expect((await f.get('/api/runners/rn_other/runs')).body.rows.map((row: Answer) => [row.runId, row.outcome])).toEqual([['elsewhere', 'changed_nothing'], ['handed', 'changed_nothing']]);

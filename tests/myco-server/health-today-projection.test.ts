@@ -188,10 +188,10 @@ describe('maintained Health and Today contracts', () => {
       f.run('older', 'failed', NOW - 20);
       f.run('queued', 'queued', NOW - 10);
       expect((await failQueuedRun(f.db, { projectId: 'proj_1' }, 'queued', NOW, 'Could not start the task.', 'task_start_failed')).applied).toBe(true);
-      expect(await unresolvedFailures(f.db, [{ projectId: 'proj_1', task: 'extract-curate' }])).toMatchObject([{ runId: 'queued', failures: 2 }]);
+      expect(await unresolvedFailures(f.db, [{ projectId: 'proj_1', task: 'extract-curate' }], 0)).toMatchObject([{ runId: 'queued', failures: 2 }]);
       expect((await readWorkNow(f.serverEnv, { kind: 'named', projectIds: ['proj_1'] }, { kind: 'named', projectIds: ['proj_1'] }, NOW, false)).needsYou).toMatchObject([{ runId: 'queued', why: 'The machine could not start the task.' }]);
       f.run('success', 'completed', NOW + 1);
-      expect(await unresolvedFailures(f.db, [{ projectId: 'proj_1', task: 'extract-curate' }])).toEqual([]);
+      expect(await unresolvedFailures(f.db, [{ projectId: 'proj_1', task: 'extract-curate' }], 0)).toEqual([]);
     } finally { f.sqlite.close(); }
   });
 
@@ -240,9 +240,9 @@ describe('maintained Health and Today contracts', () => {
       for (let i = 0; i < 30; i++) f.sqlite.run('INSERT INTO projects(project_id,name,created_at) VALUES(?,?,?)', [`p${i}`, `p${i}`, NOW]);
       f.run('failure', 'failed', NOW);
       f.sqlite.run("INSERT INTO agent_runs(project_id,id,agent_id,task,status,queued_at) VALUES('p0','q','a','retired-task','queued',1)");
-      const first = await todayProjects(f.db, { kind: 'unrestricted' });
+      const first = await todayProjects(f.db, { kind: 'unrestricted' }, 0);
       expect(first.read.slice(0, 2).sort()).toEqual(['p0', 'proj_1']);
-      const next = await todayProjects(f.db, { kind: 'unrestricted' }, first.cursor);
+      const next = await todayProjects(f.db, { kind: 'unrestricted' }, 0, first.cursor);
       expect(new Set([...first.read, ...next.read]).size).toBe(first.total);
     } finally { f.sqlite.close(); }
   });

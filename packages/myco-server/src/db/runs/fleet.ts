@@ -10,6 +10,7 @@ import { readAgentLists } from '../agents/lists.js';
 import { emit, classify } from '../../telemetry.js';
 import { previewDispatchLoad, previewDispatchLoads, type PreviewRunKey } from './preview.js';
 import { read, readSet } from '../index.js';
+import { once } from '../../core/once.js';
 import { queuedWorkExists } from './queue.js';
 import { admissionReady } from './live.js';
 import { heldBy, readDispatchLimits, type DispatchLimits, type DispatchLoad } from '../../core/limits.js';
@@ -88,25 +89,36 @@ async function fleetReasonFromLoad(env: ServerEnv, task: string, fleet: readonly
   return { reason };
 }
 
+/** The current wait of each task it is asked for. */
+export type FleetWaiter = (tasks: readonly (string | null)[]) => Promise<Map<string | null, { reason: QueueReason; observedAt: number }>>;
+
 /**
- * The current wait for each queued task, by the same rule the queue and the claim decide by: one fleet read serves
- * every task named. A fleet already read for this answer is passed as `fleet`. A read that fails answers every task
- * `unavailable`, never a guess.
+ * The current wait for each task, by the same rule the queue and the claim decide by. One answer reads the fleet, the
+ * settings and the limits once, and judges each task once, however often it asks. A fleet already read for this answer
+ * is passed as `fleet`. A read that fails answers every task asked for `unavailable`, never a guess.
  */
-export async function fleetWaits(env: ServerEnv, tasks: readonly (string | null)[], now: number, includeSignIn: boolean,
-  fleet?: readonly WorkerFleetRow[]): Promise<Map<string | null, { reason: QueueReason; observedAt: number }>> {
-  const waits = new Map<string | null, { reason: QueueReason; observedAt: number }>();
-  if (tasks.length === 0) return waits;
-  try {
-    const selection = fleetSelectionContext(env, includeSignIn, now);
-    const [rows, settings, limits] = await Promise.all([fleet ?? fleetAvailability(env, { kind: 'unrestricted' }, now), claimSettings(env), readDispatchLimits(env)]);
-    for (const task of new Set(tasks)) waits.set(task, { reason: task === null ? 'unavailable' : await fleetTaskReason(env, task, rows, now, settings, limits, undefined, selection), observedAt: now });
-  } catch (error) {
-    emit({ kind: 'fleet_read_failed', errorClass: classify(error) });
-    for (const task of new Set(tasks)) waits.set(task, { reason: 'unavailable', observedAt: now });
-  }
-  return waits;
+export function fleetWaiter(env: ServerEnv, now: number, includeSignIn: boolean, fleet?: readonly WorkerFleetRow[]): FleetWaiter {
+  const selection = fleetSelectionContext(env, includeSignIn, now);
+  const facts = once(() => Promise.all([fleet ?? fleetAvailability(env, { kind: 'unrestricted' }, now), claimSettings(env), readDispatchLimits(env)]));
+  const judged = new Map<string | null, QueueReason>([[null, 'unavailable']]);
+  return async tasks => {
+    const asked = [...new Set(tasks)];
+    try {
+      for (const task of asked) {
+        if (task === null || judged.has(task)) continue;
+        const [rows, settings, limits] = await facts();
+        judged.set(task, await fleetTaskReason(env, task, rows, now, settings, limits, undefined, selection));
+      }
+      return new Map(asked.map(task => [task, { reason: judged.get(task)!, observedAt: now }]));
+    } catch (error) {
+      emit({ kind: 'fleet_read_failed', errorClass: classify(error) });
+      return new Map(asked.map(task => [task, { reason: 'unavailable', observedAt: now }]));
+    }
+  };
 }
+
+/** The current wait for each task named, for an answer that asks once. */
+export const fleetWaits = (env: ServerEnv, tasks: readonly (string | null)[], now: number, includeSignIn: boolean) => fleetWaiter(env, now, includeSignIn)(tasks);
 
 const queuedHeads = read<[], { projectId: string; task: string; count: number; oldest: number | null; id: string }>({
   name: 'runs.fleetQueueHeads', sql: `SELECT project_id AS projectId,task,queued_count AS count,oldest_queued_at AS oldest,oldest_run_id AS id FROM task_runtime WHERE queued_count>0`,

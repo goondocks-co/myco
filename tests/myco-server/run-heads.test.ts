@@ -2,7 +2,7 @@ import { claimedEntry } from './helpers/agents-list.js';
 import { expect, it } from 'bun:test';
 import { budgetFixture } from './helpers/budget-fixture.js';
 import { dispatchLoad, admissionReady, liveTriggers } from '@myco-server-worker/db/runs/live.js';
-import { nextClaimable, queueHeads, queuedWaits, readTaskBudgetHolds, recordTaskHolder, recordQueueHolder } from '@myco-server-worker/db/runs/queue.js';
+import { nextClaimable, queueHeads, queuedWaits, readBudgetHolds, recordTaskHolder, recordQueueHolder } from '@myco-server-worker/db/runs/queue.js';
 import { todayQueued } from '@myco-server-worker/db/runs/now.js';
 import { catchUpProjections } from '@myco-server-worker/db/projections/catchup.js';
 import { V719_STATEMENTS } from '@myco-server-worker/db/schema-v719.js';
@@ -84,7 +84,7 @@ it('selects queue heads against the supplied budget fence and sanitizes an inval
     expect(await nextClaimable(f.db, [], budget, f.now)).toMatchObject({ id: 'automatic' });
     await recordQueueHolder(f.db, { projectId: 'proj_1' }, 'automatic', 'budget', { usd: 0.5, at: f.now });
     f.sqlite.run(`UPDATE agent_runs SET run_context='{"budgetEstimateUsd":"invalid","budgetQuotedAt":1.5}' WHERE id='automatic'`);
-    expect((await readTaskBudgetHolds(f.db)).heldHeads).toMatchObject([{ requiredUsd: null, quotedAt: null }]);
+    expect((await readBudgetHolds(f.db, f.now)).heldHeads).toMatchObject([{ requiredUsd: null, quotedAt: null }]);
     f.queue('manual', 'manual');
     expect(await nextClaimable(f.db, [], { ...budget, active: false }, f.now)).toMatchObject({ id: 'manual' });
   } finally { f.sqlite.close(); }

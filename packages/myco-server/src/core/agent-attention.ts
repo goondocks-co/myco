@@ -18,6 +18,7 @@ import { applyFleetStanding, fleetSelectionContext } from '../db/runs/fleet.js';
 import { queuedTaskWaits } from '../db/runs/unclaimed.js';
 import { todayProjects } from '../db/runs/now.js';
 import { readPulledWaiting } from '../read/pulled-waiting.js';
+import { OUTCOME_LOOKBACK_MS } from './attention-state.js';
 import { signInSource } from './agent-list.js';
 import { runnerMoves } from './agent-moves.js';
 import { automaticWork, countedRunner } from './agent-standing.js';
@@ -43,7 +44,7 @@ export interface AgentTookOverItem {
 async function waitingWork(env: ServerEnv, now: number, cutoff: number): Promise<Map<string, { runs: number; since: number }>> {
   const waits = new Map<string, { runs: number; since: number }>();
   for (const wait of await queuedTaskWaits(env.db, automaticWork(true), cutoff)) waits.set(wait.task, { runs: wait.runs, since: wait.since });
-  const projects = (await todayProjects(env.db, { kind: 'unrestricted' })).read;
+  const projects = (await todayProjects(env.db, { kind: 'unrestricted' }, now - OUTCOME_LOOKBACK_MS)).read;
   for (const pulled of await readPulledWaiting(env, { projects, now, cutoff })) {
     if (!AGENT_WORK_TASKS.includes(pulled.task)) continue;
     const known = waits.get(pulled.task);

@@ -3,7 +3,7 @@
  * facts: its name, state and last check-in.
  */
 import type { RelationalStore } from '../../core/adapters.js';
-import { runResultSql } from '../runs/run-output.js';
+import { runEndingSql, type RunEnding } from '../runs/run-output.js';
 import { first, read, readSet } from '../index.js';
 import type { AdmittedProjects } from '../../read/scope.js';
 import { admittedPageSql, bindAdmitted } from '../auth/admitted-page.js';
@@ -26,7 +26,7 @@ export interface RunnerAttemptRow {
   status: string;
   completed_at: number | null;
   error_code: string | null;
-  result: string | null;
+  result: RunEnding | null;
   /** 1 where this attempt is the run's latest claim, so the run's status is this attempt's; 0 where a later claim took it on. */
   latest: number;
   /** The versions the attempt ran with: the runner's, as it last reported it at the claim, and the coding agent's the claim reported. */
@@ -39,7 +39,7 @@ export interface RunnerAttemptRow {
 }
 
 const columns = `a.entry_id,a.runner_payer,a.runner_fallback_reason,a.login_name,a.login_pays,a.attempt_id,a.claimed_at,a.project_id,(SELECT p.name FROM projects p WHERE p.project_id=a.project_id) AS project_name,
-  a.run_id,r.task,r.status,r.completed_at,r.error_code,${runResultSql('r')} AS result,
+  a.run_id,r.task,r.status,r.completed_at,r.error_code,${runEndingSql('r')} AS result,
   a.runner_version,a.agent_version,${attemptHarnessSql('a')} AS harness,${requestedProfileValue('r.')} AS requested_profile,r.usage_data,
   NOT EXISTS(SELECT 1 FROM agent_run_attempts l WHERE l.project_id=a.project_id AND l.run_id=a.run_id
     AND (l.claimed_at>a.claimed_at OR (l.claimed_at=a.claimed_at AND l.attempt_id>a.attempt_id))) AS latest`;

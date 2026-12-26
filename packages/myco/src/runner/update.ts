@@ -15,9 +15,10 @@ import { acquireInstallationLease, recoverInterruptedBinaryPublication, assertSo
 import { validInstallMarker } from '../install/marker-reader.js';
 import { placeExecutable, readyExecutable, type ProgramProbe } from '../install/place-binary.js';
 import { stageBinary, pruneVersions, createBinaryUpdateDeps, type StageBinaryDeps } from '../upgrade/apply-binary.js';
-import { assetName, githubHeaders, mycoReleasesApiUrl, pickRelease, resolveAssetRefs, resolveTargetTriple, type AssetRefs, type GitHubRelease } from '../upgrade/release-assets.js';
+import { assetName, githubHeaders, mycoReleasesApiUrl, resolveAssetRefs, resolveTargetTriple, type AssetRefs, type GitHubRelease } from '../upgrade/release-assets.js';
 import { installService, legacyRunnerTask, type ServiceRunner, servicePathEnv, servicePaths, uninstallService, type ServiceOutcome, type ServiceSpec, type WindowsTaskBackup } from '../server/service.js';
-import { heldReleaseWords, holdingServer, servedBounds, servedRelease, tooNewFor, type ServedBound, type ServedReleases } from './served-release.js';
+import { chooseRelease, heldRelease, type HeldRelease, type ReleaseRefs } from '../upgrade/release-choice.js';
+import { heldReleaseWords, servedBounds, servedRelease, tooNewFor, type ServedBound, type ServedReleases } from './served-release.js';
 import { runnerAheadWords } from '@goondocks/myco-shared/server-update';
 import { LifecycleLock } from '../utils/lifecycle-lock.js';
 import { atomicWriteFileSync } from '../utils/atomic-write.js';
@@ -474,7 +475,9 @@ export function blockRunnerUpdateVersion(state: RunnerUpdateState, version: stri
   state.blockedVersions = Object.fromEntries(Object.entries(state.blockedVersions).filter(([, value]) => value.until > now).slice(-MAX_VERSION_ATTEMPTS));
 }
 
-async function releases(channel: ReleaseChannel, currentVersion: string, etag: string | undefined, deps: RunnerUpdateDeps, bounds: readonly ServedBound[], targetVersion?: string): Promise<{ refs: AssetRefs | null; held?: { version: string; by: ServedBound }; etag?: string; unchanged: boolean }> {
+async function releases(channel: ReleaseChannel, currentVersion: string, etag: string | undefined, deps: RunnerUpdateDeps, bounds: readonly ServedBound[], targetVersion?: string): Promise<ReleaseRefs & { etag?: string; unchanged: boolean }> {
+  const named = targetVersion === undefined ? undefined : heldRelease(targetVersion, currentVersion, bounds);
+  if (named !== undefined) return { refs: null, held: named, unchanged: false };
   const fetchFn = deps.fetch ?? fetch;
   const triple = (deps.targetTriple ?? resolveTargetTriple)();
   const all: GitHubRelease[] = [];
@@ -496,13 +499,8 @@ async function releases(channel: ReleaseChannel, currentVersion: string, etag: s
     all.push(...batch as GitHubRelease[]);
     if (batch.length < 100) {
       const eligible = targetVersion === undefined ? all : all.filter(release => release.tag_name === `myco/v${targetVersion}`);
-      const versionOf = (release: GitHubRelease): string => release.tag_name.slice('myco/v'.length);
-      const pick = (offered: GitHubRelease[]) => pickRelease(offered, channel, { asset: assetName(triple), currentVersion, minimumMajor: 2 });
-      const release = pick(eligible.filter(offered => holdingServer(versionOf(offered), bounds) === undefined));
-      const newest = pick(eligible);
-      const by = newest === null || versionOf(newest) === currentVersion ? undefined : holdingServer(versionOf(newest), bounds);
-      return { refs: release === null ? null : resolveAssetRefs(release, triple), etag: firstEtag, unchanged: false,
-        ...(by === undefined ? {} : { held: { version: versionOf(newest!), by } }) };
+      const { release, ...held } = chooseRelease(eligible, { channel, currentVersion, triple, bounds });
+      return { refs: release === null ? null : resolveAssetRefs(release, triple), etag: firstEtag, unchanged: false, ...held };
     }
   }
   throw new Error(`GitHub release discovery exceeded ${MAX_RELEASE_PAGES} pages`);
@@ -755,7 +753,7 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
   const ownsTransaction = (tx: RunnerUpdateTransaction | undefined): tx is RunnerUpdateTransaction =>
     tx !== undefined && !tx.taskOnly && tx.serverUrl === serverUrl && tx.toVersion === currentVersion && tx.binaryPath === binaryPath;
   const boundsOf = (state: RunnerUpdateState): ServedBound[] => servedBounds(home, state.servers, now(), serverUrl);
-  const heldWords = (held: { version: string; by: ServedBound }, { channel: named, targetVersion }: RunnerUpdateSelection): string => heldReleaseWords(held.version, held.by,
+  const heldWords = (held: HeldRelease, { channel: named, targetVersion }: RunnerUpdateSelection): string => heldReleaseWords(held.version, held.by,
     `myco runner update --server ${serverUrl}${named === undefined ? '' : ` --channel ${named}`}${targetVersion === undefined ? '' : ` --target-version ${targetVersion}`} --ahead-of-server`);
   /** A server that moved to a release newer than this one is followed at the next idle point, not at the next scheduled check. */
   const noteServer = (state: RunnerUpdateState, body: Record<string, unknown>, takesWork: boolean): void => {
@@ -828,7 +826,7 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
       try { found = await releases(channelFor(request)!, currentVersion, undefined, deps, request.aheadOfServer ? [] : boundsOf(state), targetVersion); }
       catch (error) { return no('unread', `the releases could not be read (${sanitizeRunnerUpdateReason(String(error))})`); }
       const { refs, held } = found;
-      if (held !== undefined && (refs === null || refs.targetVersion === currentVersion)) return no('held', heldWords(held, request));
+      if (held !== undefined) return no('held', heldWords(held, request));
       if (refs === null && targetVersion !== undefined && targetVersion !== currentVersion) return no('none', `there is no release ${targetVersion} for this machine on the ${channelFor(request)} channel`);
       if (refs === null || !isNewer(refs)) return no('current', `${currentVersion} is the newest release`);
       version = refs.targetVersion;
@@ -975,10 +973,8 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
     const bounds = boundsOf(inspectState(home).state);
     const releaseChannel = selection.channel ?? channel(true);
     if (selection.aheadOfServer || bounds.length === 0 || releaseChannel === null) return undefined;
-    const by = selection.targetVersion === undefined ? undefined : holdingServer(selection.targetVersion, bounds);
-    if (by !== undefined) return heldWords({ version: selection.targetVersion!, by }, selection);
-    const found = await releases(releaseChannel, currentVersion, undefined, deps, bounds, selection.targetVersion);
-    return found.held === undefined || (found.refs !== null && found.refs.targetVersion !== currentVersion) ? undefined : heldWords(found.held, selection);
+    const { held } = await releases(releaseChannel, currentVersion, undefined, deps, bounds, selection.targetVersion);
+    return held === undefined ? undefined : heldWords(held, selection);
   };
   const follows = (): { release: string; url: string } | undefined => {
     const oldest = boundsOf(inspectState(home).state).flatMap(({ release, url }) => release === null ? [] : [{ release, url }]).sort((left, right) => semver.compare(left.release, right.release))[0];
@@ -1201,7 +1197,7 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
         const etag = recordsAutomaticCandidate && !(request && bounds.length > 0) && state.releaseChannel === releaseChannel && state.releaseBounds === releaseBounds && !request?.clearBlock ? state.etag : undefined;
         const found = await releases(releaseChannel, currentVersion, etag, deps, bounds, request?.targetVersion);
         refs = found.unchanged ? cached : found.refs;
-        const held = found.held !== undefined && (refs === null || refs.targetVersion === currentVersion) ? found.held : undefined;
+        const { held } = found;
         changeState(next => {
           delete next.metadataFailure;
           next.lastCheckAt = now(); next.nextCheckAt = now() + jitter(); next.failures = 0;

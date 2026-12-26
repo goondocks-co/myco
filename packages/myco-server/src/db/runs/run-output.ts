@@ -6,12 +6,15 @@ import { CURATION_TASK, EXTRACTION_TASK, PLAN_CURATION_TASK, RETAINED_TASKS, SEE
 import { CARD_TOOL, MAP_WRITE_TOOL, TITLE_WRITE_TOOL } from '../../core/tool-catalogue.js';
 import { EMBEDDING_REPORT_ACTION, EMBEDDING_TASK } from '../../core/embedding/task.js';
 import { RUN_WRITE_EVENT } from './evidence.js';
+import { isInterruptedRunSql, isStoppedForUpdateSql } from './interruptions.js';
 import { PLAN_CURATION_TOOL } from '../../core/plan-curation.js';
 
 /** A terminal run's outcome as it is counted: determined by its status and the output it recorded. */
 export type StoredRunResult = 'produced' | 'unchanged' | 'failed' | 'failed_with_output';
 /** A terminal run's outcome as it is read: a run a member cancelled is no failure, whatever it saved first. */
 export type RunResult = StoredRunResult | 'cancelled';
+/** What a run came to, for every page that says it: its outcome, or that it was interrupted before it had one. */
+export type RunEnding = RunResult | 'interrupted';
 
 /** Whether a member cancelled the run `a`. */
 export const cancelledRunSql = (a: string): string => `COALESCE(${a}.error_code,'')='${RUN_CANCELLED}'`;
@@ -87,3 +90,6 @@ export const storedResultSql = (a: string): string => `(CASE
 
 /** The same judgment as it is read: it serves detail and the run lists. */
 export const runResultSql = (a: string): string => `(CASE WHEN ${a}.status='${runStatus.key.failed}' AND ${cancelledRunSql(a)} THEN 'cancelled' ELSE ${storedResultSql(a)} END)`;
+
+/** What the run `a` came to; NULL while it waits or runs, and for one Myco held off. */
+export const runEndingSql = (a: string): string => `(CASE WHEN (${isInterruptedRunSql(a)}) OR (${isStoppedForUpdateSql(a)}) THEN 'interrupted' ELSE ${runResultSql(a)} END)`;

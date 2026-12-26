@@ -9,7 +9,7 @@ import {
   noModelForTier,
   profileUnsupported,
 } from '@goondocks/myco-shared/run-holds';
-import { QUEUED_AGAIN_WORDS } from '@goondocks/myco-shared/run-control';
+import { interruptionWords, stoppedWords } from '@goondocks/myco-shared/run-control';
 import { HARNESS_NAMES, PROFILE_HARNESSES, REASONING_TIERS } from '@goondocks/myco-shared/execution-profile';
 import { MECHANISM_WORDS } from '../helpers/reader-vocabulary';
 
@@ -45,7 +45,11 @@ describe('a queued run in the reader\'s words', () => {
   });
 
   it('says first that a server update stopped it', () => {
-    expect(queuedWords({ ...quiet, waitReason: 'worker', taskQueued: 1, stoppedNote: QUEUED_AGAIN_WORDS.server }, NOW)).toStartWith('Stopped for a server update. The work starts again by itself. Next in');
+    expect(queuedWords({ ...quiet, waitReason: 'worker', taskQueued: 1, stoppedNote: stoppedWords('server', 'queued') }, NOW)).toStartWith('Stopped for a server update. The work starts again by itself. Next in');
+    // An ended run's record can't tell whether another took its work up, so it promises nothing.
+    expect(stoppedWords('server', 'skipped')).toBe('Stopped for a server update.');
+    expect(['run_interrupted', 'execution_abandoned', 'run_stopped_for_update', 'run_stopped_for_machine_update'].map((code) => interruptionWords(code, null, 'skipped'))).toEqual([
+      'The work was interrupted.', 'The title was interrupted before a result was recorded.', 'Stopped for a server update.', 'Stopped to update the machine it ran on.']);
   });
 
   it('invents no count or age it wasn\'t given', () => {

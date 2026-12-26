@@ -20,6 +20,7 @@
 import type { RelationalStore } from '../../core/adapters.js';
 import { read, readSet, type Bound } from '../index.js';
 import { RUN_WRITE_EVENT } from './evidence.js';
+import { runEndingSql, type RunEnding } from './run-output.js';
 import { runNotRetiring } from './evidence-schema.js';
 import { TITLE_WRITE_TOOL } from '../../core/tool-catalogue.js';
 import { notTombstonedSql } from '../session-read-model.js';
@@ -50,6 +51,8 @@ export interface SessionRun {
   runId: string;
   task: string | null;
   status: string;
+  /** What the run came to, as Runs says it; null while it waits or runs, and for one Myco held off. */
+  result: RunEnding | null;
   startedAt: number | null;
   completedAt: number | null;
   /** When the run first read the session through its run tools; null for a run known only by its dispatch or what it wrote from it. */
@@ -99,7 +102,7 @@ const SPORE_COLUMNS = `sp.id, sp.observation_type AS observationType, sp.status,
  * The runs that read a session, wrote from it, or were dispatched on it: one row per run, its first read if it has
  * one, newest run first.
  */
-const SESSION_RUNS_SQL = `SELECT r.id AS runId, r.task, r.status, r.started_at AS startedAt, r.completed_at AS completedAt, x.readAt,
+const SESSION_RUNS_SQL = `SELECT r.id AS runId, r.task, r.status, ${runEndingSql('r')} AS result, r.started_at AS startedAt, r.completed_at AS completedAt, x.readAt,
     COALESCE(${contextValue('session_id')} = ?1, 0) AS target,
     EXISTS (SELECT 1 FROM agent_run_events e WHERE e.project_id = r.project_id AND e.run_id = r.id AND e.event_type = '${RUN_WRITE_EVENT}' AND e.tool_name = ?2) AS wroteTitle,
     (SELECT COUNT(*) FROM spores s2 WHERE s2.project_id = r.project_id AND s2.author = r.id AND s2.session_id = ?1) AS spores
@@ -185,6 +188,7 @@ export async function sessionOutcome(db: RelationalStore, scope: ProjectKey, ses
       runId: row.runId,
       task: row.task ?? null,
       status: row.status,
+      result: row.result ?? null,
       startedAt: row.startedAt ?? null,
       completedAt: row.completedAt ?? null,
       readAt: row.readAt ?? null,

@@ -116,7 +116,7 @@ function summaries(admitted: AdmittedProjects, label: string) {
     ['spores by day', db => sporeTotalAndFacets(db, admitted, admitted, { fromDay: 1 })],
     ['plan totals', db => planStatusTotals(db, admitted)],
     ['work of a week', db => readWork(db, admitted, T - 7 * DAY, T + 1, undefined, T)],
-    ['Projects on Today', db => todayProjects(db, admitted)],
+    ['Projects on Today', db => todayProjects(db, admitted, 0)],
     ['running total', db => todayRunning(db, admitted)],
     ['queue heads', db => todayQueued(db, admitted)],
     ['a week of hours and waits', db => readRunHours(db, admitted, 'week', T)],

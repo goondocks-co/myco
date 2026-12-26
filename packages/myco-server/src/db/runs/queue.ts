@@ -18,6 +18,8 @@ import type { RunErrorCode } from '../../core/reader-codes.js';
 import type { BindValue } from '../index.js';
 import { budgetClaimPredicate, type ClaimBudget } from './budget-policy.js';
 import { taskBudgetHeads } from './budget-heads.js';
+import { currentPulledBudgetHold } from './pulled-budget-hold.js';
+import { budgetHeldReason } from '@goondocks/myco-shared/budget-status';
 
 /** Readiness is read from the projection and never stored on a run. */
 export function storedQueueHold(holder: string): string | null {
@@ -120,14 +122,17 @@ export async function recordQueueHolder(db: RelationalStore, scope: ProjectKey, 
 }
 
 const budgetLeaf = read<[], { budget: number }>({ name: 'runs.taskBudgetLimit', sql: `SELECT ${effectiveBudgetSql()} AS budget` });
-export async function readTaskBudgetHolds(db: RelationalStore): Promise<BudgetHolds> {
+/** What the budget holds now, queued or refused before a run was made for it: every answer about it comes from this read. */
+export async function readBudgetHolds(db: RelationalStore, now: number): Promise<BudgetHolds> {
   const activation = await budgetActivation(db);
-  const [limits, heads] = await readSet(db, budgetLeaf.bind(), taskBudgetHeads());
+  const [limits, heads, [refusal]] = await readSet(db, budgetLeaf.bind(), taskBudgetHeads(), currentPulledBudgetHold(now));
   const dailyUsd = limits[0]!.budget;
-  return { ...activation, dailyUsd, heldHeads: activation.active ? heads.map(head => {
+  const refused = refusal === undefined ? null
+    : { task: refusal.task, level: refusal.level, requiredUsd: refusal.requiredUsd, quotedAt: refusal.at, reason: budgetHeldReason(refusal.requiredUsd, dailyUsd) };
+  return { ...activation, dailyUsd, refused, heldHeads: activation.active ? heads.map(head => {
     const requiredUsd = typeof head.requiredUsd === 'number' && Number.isFinite(head.requiredUsd) && head.requiredUsd >= 0 ? head.requiredUsd : null;
     const quotedAt = typeof head.quotedAt === 'number' && Number.isSafeInteger(head.quotedAt) ? head.quotedAt : null;
-    return { ...head, requiredUsd, quotedAt, reason: requiredUsd !== null && requiredUsd > dailyUsd ? 'budget_too_small' : 'budget' };
+    return { ...head, requiredUsd, quotedAt, reason: budgetHeldReason(requiredUsd, dailyUsd) };
   }) : null };
 }
 
