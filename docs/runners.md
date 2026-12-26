@@ -26,6 +26,8 @@ myco runner register <address> --name <runner-name>
 
 Use the full `http://127.0.0.1:8787` address for a local Deployment. A bare hostname uses HTTPS. Registration prints a device approval link and code and waits; it works over SSH without a browser on the runner. Open the link in a browser signed in to the dashboard as an owner or administrator. Check the code, runner name and machine, then approve.
 
+Each runner has a name of its own. If another runner has the name, the approval page says so and offers **Ask for another name** instead of registering. The terminal then names the two ways on: `--replace` when it is the same machine registering again, or `--name <another>`. `myco setup` asks for another name and carries on. A removed runner's name is free again. On a machine that is still registered, `myco runner register <address> --replace` keeps its name, so it needs no `--name`.
+
 Start the enrolled runner's per-user service:
 
 ```bash

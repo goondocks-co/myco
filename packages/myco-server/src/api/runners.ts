@@ -63,7 +63,7 @@ function parseRemovedCursor(raw: string): { removedAt: number; id: string } | nu
 const nothing = () => undefined;
 const found = <Result>(present: (result: Result) => unknown) => (result: Result | null) => result === null ? notFound() : ok(present(result));
 
-const approved = (result: { runnerId: string } | { refused: 'invalid_user_code' | 'approval_refused' }) =>
+const approved = (result: { runnerId: string } | { refused: 'invalid_user_code' | 'approval_refused' | 'runner_name_taken' }) =>
   'refused' in result ? deviceError(result.refused, result.refused === 'invalid_user_code' ? 404 : 409) : deviceAnswer({ approved: true, ...result });
 
 export const handleRunnerDeviceApprove = runnerAdministration('approve', namedDevice, approved);

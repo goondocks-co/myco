@@ -3,7 +3,7 @@ import { runnerContactInvalidations } from '../db/runners/contacts.js';
 import { runnerCatalogInvalidation } from '../db/runners/catalogs.js';
 import { runnerUpdateInvalidations } from '../db/runners/updates.js';
 import { boundRunnerCandidate, commitRunnerLineageReplay, commitRunnerRotation, commitSuccessorActivation, replayedRunnerCredential, RUNNER_LINEAGE_IDLE_MS, runnerAuthRow, type RunnerExpiry } from '../db/runners/credentials.js';
-import { commitRegistration, commitRunnerControl, commitRunnerRename, readRunnerRecord, registeredRunner, runnerAcceptsNewWork, runnerEpoch, type ControlTransition, type RunnerRecord } from '../db/runners/registration.js';
+import { closeNameTaken, commitRegistration, nameWasTaken, commitRunnerControl, commitRunnerRename, readRunnerRecord, registeredRunner, runnerAcceptsNewWork, runnerEpoch, type ControlTransition, type RunnerRecord } from '../db/runners/registration.js';
 /**
  * Runners: the Deployment's own execution identities, and the one module that issues, rotates, revokes and
  * controls them.
@@ -131,23 +131,28 @@ export const revokeRunnerLineage = (db: RelationalStore, replay: { runnerId: str
 /**
  * The dashboard approval of a runner request: the runner, its first credential bound to the client's candidate, its
  * audit, the decision and its receipt commit together or not at all, while the request is pending and the approver is
- * a live owner or administrator at the write.
+ * a live owner or administrator at the write. A name another runner holds is refused, and the request is closed.
  */
-export async function registerRunner(db: RelationalStore, approverId: string, requestId: string, sourceHash: string, now: number, replacingId?: string): Promise<{ runnerId: string } | null> {
+export async function registerRunner(db: RelationalStore, approverId: string, requestId: string, sourceHash: string, now: number, replacingId?: string): Promise<{ runnerId: string } | { refused: 'runner_name_taken' } | null> {
   const runnerId = replacingId ?? newId(RUNNER_ID_PREFIX);
   const replacing = replacingId === undefined ? null : await readRunner(db, replacingId);
   if (replacingId !== undefined && (replacing === null || replacing.state === 'removed')) return null;
   const epoch = replacing === null ? 1 : await runnerEpoch(db, runnerId) + 1;
   const credentialId = newId(RUNNER_CREDENTIAL_ID_PREFIX);
-  const committed = await commitRegistration(db, {
-    approver: approverId, request: requestId, source: sourceHash, now, runner: runnerId, credential: credentialId, epoch, expiresAt: now + RUNNER_TOKEN_TTL_MS,
+  const asked = { approver: approverId, request: requestId, source: sourceHash, now };
+  const outcome = await commitRegistration(db, {
+    ...asked, runner: runnerId, credential: credentialId, epoch, expiresAt: now + RUNNER_TOKEN_TTL_MS,
     replacing: replacing === null ? null : { revision: replacing.revision, invalidations: [...runnerContactInvalidations(runnerId), runnerCatalogInvalidation(runnerId), ...runnerUpdateInvalidations(runnerId)] },
   });
-  return committed ? { runnerId } : null;
+  if (outcome === 'taken') return await closeNameTaken(db, asked) ? { refused: 'runner_name_taken' } : null;
+  return outcome === 'registered' ? { runnerId } : null;
 }
 
 /** Whether a runner may take new work now: enabled, neither paused nor removed. */
 export const runnerAcceptsWork = (db: RelationalStore, runnerId: string): Promise<boolean> => runnerAcceptsNewWork(db, runnerId);
+
+/** Whether an approved request registered nothing because another runner holds its name. */
+export const registrationNameTaken = (db: RelationalStore, requestId: string): Promise<boolean> => nameWasTaken(db, requestId);
 
 /** The registered runner a decided request created, for the client polling it. */
 export const runnerOfRegistration = (db: RelationalStore, requestId: string): Promise<{ id: string; name: string } | null> => registeredRunner(db, requestId);

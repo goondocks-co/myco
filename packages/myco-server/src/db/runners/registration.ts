@@ -21,6 +21,11 @@ const newRegistration = assertion<[request: string, now: number, approver: strin
 const replacementRegistration = assertion<[request: string, now: number, approver: string, runner: string, revision: number]>({ name: 'runners.registerReplacement', refusal: registrationRefused,
   when: `${PENDING_REQUEST} AND ${liveRunnerAdmin('?3')} AND EXISTS (SELECT 1 FROM runners r JOIN device_requests d ON d.id = ?1 AND d.runner_name = r.name
     WHERE r.id = ?4 AND r.revision = ?5 AND r.state <> 'removed' AND d.replacing_runner_id = r.id)` });
+/** Another runner holds the name a request asks for, by the rule a rename is held to. */
+const requestedNameHeld = (request: string): string => `EXISTS (SELECT 1 FROM runners WHERE ${holdsRunnerNameSql(`(SELECT runner_name FROM device_requests WHERE id = ${request})`)})`;
+const requestedNameFree = assertion<[request: string]>({ name: 'runners.requestedNameFree', refusal: runnerNameTaken, when: `NOT ${requestedNameHeld('?1')}` });
+const requestedNameTaken = assertion<[request: string, now: number, approver: string]>({ name: 'runners.requestedNameTaken', refusal: registrationRefused,
+  when: `${PENDING_REQUEST} AND ${liveRunnerAdmin('?3')} AND EXISTS (SELECT 1 FROM device_requests WHERE id = ?1 AND replacing_runner_id IS NULL) AND ${requestedNameHeld('?1')}` });
 
 const insertRunner = write<[runner: string, now: number, approver: string, request: string]>({ name: 'runners.insert', sql:
   `INSERT INTO runners (id, name, state, credential_epoch, revision, labels, created_at, created_by_member, registration_id, machine_id)
@@ -58,11 +63,15 @@ export interface Registration {
   replacing: { revision: number; invalidations: readonly Bound[] } | null;
 }
 
-/** The runner, its first credential, its audit, the decision and its receipt commit together. Answers false when the request or approver no longer admits it. */
-export async function commitRegistration(db: RelationalStore, r: Registration): Promise<boolean> {
+/**
+ * The runner, its first credential, its audit, the decision and its receipt commit together. It names what refused it:
+ * another runner that holds the name, or a request or approver that no longer admits it. A new runner's name is
+ * settled in the same commit, so of two that ask for one name only the first registers.
+ */
+export async function commitRegistration(db: RelationalStore, r: Registration): Promise<'registered' | 'taken' | 'refused'> {
   try {
     await commit(db,
-      r.replacing === null ? newRegistration.bind(r.request, r.now, r.approver) : replacementRegistration.bind(r.request, r.now, r.approver, r.runner, r.replacing.revision),
+      ...(r.replacing === null ? [newRegistration.bind(r.request, r.now, r.approver), requestedNameFree.bind(r.request)] : [replacementRegistration.bind(r.request, r.now, r.approver, r.runner, r.replacing.revision)]),
       ...(r.replacing === null ? [insertRunner.bind(r.runner, r.now, r.approver, r.request)] : [
         recredentialRunner.bind(r.epoch, r.request, r.runner), revokeOldCredentials.bind(r.now, r.runner), ...r.replacing.invalidations,
       ]),
@@ -71,12 +80,33 @@ export async function commitRegistration(db: RelationalStore, r: Registration): 
       approveRequest.bind(r.approver, r.now, r.request),
       auditDecision.bind(r.source, r.request),
     );
+    return 'registered';
+  } catch (error) {
+    if (refused(error, runnerNameTaken)) return 'taken';
+    if (refused(error, registrationRefused) || uniqueRefused(error)) return 'refused';
+    throw error;
+  }
+}
+
+/**
+ * Close a request that was approved while another runner holds its name. The approval is recorded and registers nothing,
+ * which is how its terminal learns why. Answers false where the request, the approver or the holder of the name changed.
+ */
+export async function closeNameTaken(db: RelationalStore, { request, approver, source, now }: Pick<Registration, 'request' | 'approver' | 'source' | 'now'>): Promise<boolean> {
+  try {
+    await commit(db, requestedNameTaken.bind(request, now, approver), approveRequest.bind(approver, now, request), auditDecision.bind(source, request));
     return true;
   } catch (error) {
     if (refused(error, registrationRefused) || uniqueRefused(error)) return false;
     throw error;
   }
 }
+
+/** Whether a request was approved and registered nothing: no credential was ever bound to its candidate. */
+const approvedUnregistered = read<[request: string], { one: number }>({ name: 'runners.approvedUnregistered', sql:
+  `SELECT 1 AS one FROM device_requests d WHERE d.id = ?1 AND d.subject = 'runner' AND d.decision = 'approved'
+    AND NOT EXISTS (SELECT 1 FROM runner_credentials c WHERE c.token_hash = d.candidate_hash)` });
+export const nameWasTaken = async (db: RelationalStore, requestId: string): Promise<boolean> => await first(db, approvedUnregistered.bind(requestId)) !== null;
 
 export interface RunnerRecord {
   id: string;

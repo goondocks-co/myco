@@ -58,7 +58,8 @@ Usage:
 register prints a link and a code. Open the link on a machine signed in to the
 dashboard, check the code and the runner's name, and approve. This terminal
 waits for approval; no browser is opened here, so it works over SSH. A bare
-host defaults to HTTPS. --replace requests new access for an existing runner.
+host defaults to HTTPS. A name another runner has is refused. --replace requests
+new access for an existing runner; on its own machine it needs no --name.
 After dashboard removal, run uninstall before registering again.
 
 By itself a runner updates no further than the release its server runs, and
@@ -163,9 +164,9 @@ async function runVerb(args: readonly string[], deps: RunnerRunDeps): Promise<bo
     contactBody: () => ({ version: deps.version ?? getPluginVersion(), os: process.platform, update: updater.contactPayload() }),
     beforeContact: () => kickOperator(mycoHome, 'daily', undefined, deps.spawnOperator),
     onContact: async (body, takesWork) => {
-      const runner = body.runner as { id: string; deploymentId: string };
+      const runner = body.runner as { id: string; deploymentId: string; name?: string };
       if (runner.id !== record.runnerId) throw new Error('authenticated contact names a different runner');
-      if (!await recordRunnerContact(serverUrl, { runnerId: runner.id, deploymentId: runner.deploymentId }, (deps.now ?? Date.now)(), mycoHome)) {
+      if (!await recordRunnerContact(serverUrl, { runnerId: runner.id, deploymentId: runner.deploymentId, name: runner.name }, (deps.now ?? Date.now)(), mycoHome)) {
         if (!contactBusyLogged) log('runner record busy; contact timestamp was not saved');
         contactBusyLogged = true;
       } else contactBusyLogged = false;

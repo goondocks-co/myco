@@ -323,20 +323,21 @@ function contactRecordChange(record: RunnerRecord, at: number, offer?: Omit<NonN
   };
 }
 
-/** Keep a bounded contact and changed acknowledged offer for the runner and Deployment this record names. */
-export async function recordRunnerContact(serverUrl: string, identity: { runnerId: string; deploymentId: string }, at: number, mycoHome?: string, offer?: Omit<NonNullable<RunnerRecord['lastOffer']>, 'observedAt'>): Promise<boolean> {
+/** Keep the name the Deployment has for it, a bounded contact and changed acknowledged offer for the runner and Deployment this record names. */
+export async function recordRunnerContact(serverUrl: string, identity: { runnerId: string; deploymentId: string; name?: string }, at: number, mycoHome?: string, offer?: Omit<NonNullable<RunnerRecord['lastOffer']>, 'observedAt'>): Promise<boolean> {
   const current = readRunnerRecord(serverUrl, mycoHome);
   if (!isLiveRunner(current) || current.runnerId !== identity.runnerId || current.deploymentId !== identity.deploymentId) {
     throw new RunnerRecordError(runnerRecordPath(serverUrl, mycoHome), 'contact names another runner or Deployment');
   }
-  if (contactRecordChange(current, at, offer) === null) return true;
+  const named = (record: RunnerRecord): RunnerRecord => identity.name === undefined || identity.name === record.name ? record : { ...record, name: identity.name };
+  if (contactRecordChange(current, at, offer) === null && named(current) === current) return true;
   const result = await withRunnerLock(serverUrl, (lock) => {
     const record = readRunnerRecord(serverUrl, lock.mycoHome);
     if (!isLiveRunner(record) || record.runnerId !== identity.runnerId || record.deploymentId !== identity.deploymentId) {
       throw new RunnerRecordError(runnerRecordPath(serverUrl, lock.mycoHome), 'contact names another runner or Deployment');
     }
-    const next = contactRecordChange(record, at, offer);
-    if (next !== null) publishRunnerRecord(lock, next);
+    const next = named(contactRecordChange(record, at, offer) ?? record);
+    if (next !== record) publishRunnerRecord(lock, next);
   }, mycoHome);
   return result.held;
 }

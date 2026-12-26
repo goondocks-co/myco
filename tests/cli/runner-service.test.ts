@@ -147,7 +147,7 @@ describe('explicit runner service opt-in', () => {
       if (ends) fs.writeFileSync(release, '');
       const fetch_ = (async (input: RequestInfo | URL) => {
         const route = new URL(String(input)).pathname;
-        if (route === '/runners/contact') return Response.json({ persisted: true, runner: { id: 'runner-one', deploymentId: 'dep-one', name: 'mini' } },
+        if (route === '/runners/contact') return Response.json({ persisted: true, runner: { id: 'runner-one', deploymentId: 'dep-one', name: 'renamed' } },
           { headers: { [FEATURES_HEADER]: EXECUTION_PROFILE_FEATURE } });
         if (route === '/worker/claim') return Response.json({ persisted: true, claimed: true, heartbeatMs: 20, leaseMs: 90_000,
           run: { id: 'held-run', projectId: 'proj_1', task: 'title-summary', harness: 'claude-code', profile: STUB_PROFILE,
@@ -167,6 +167,8 @@ describe('explicit runner service opt-in', () => {
       expect(output.join('\n').includes('so this machine can update; it starts again by itself')).toBe(name.endsWith('gives it back'));
       expect(output.join('\n').includes('starts it again after its lease ends')).toBe(name.endsWith('take it back'));
       expect(readRunnerUpdateState(mycoHome).requests?.[SERVER]?.id).toBe('asked');
+      // The name given on the dashboard is the one a later `register --replace` asks for.
+      expect(readRunnerRecord(SERVER, mycoHome)?.name).toBe('renamed');
     } finally {
       fs.writeFileSync(release, '');
       for (const key of Object.keys(process.env)) if (!(key in before)) delete process.env[key];

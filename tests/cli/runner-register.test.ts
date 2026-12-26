@@ -12,6 +12,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { run } from '@myco/cli/runner.js';
+import { registerRunner } from '@myco/cli/runner-register.js';
 import { readRunnerRecord, runnerDir, runnerRecordPath, stagePending, withRunnerLock, publishRunnerRecord, RUNNER_RECORD_VERSION } from '@myco/runner/runner-registry.js';
 
 const SERVER = 'https://myco.example.com';
@@ -110,6 +111,18 @@ describe('myco runner register', () => {
     expect(record.pending).toBeUndefined();
     expect(fs.statSync(runnerRecordPath(SERVER, home)).mode & 0o777).toBe(0o600);
     expect(fs.statSync(runnerDir(SERVER, home)).mode & 0o777).toBe(0o700);
+  });
+
+  it('says that another runner has the name and the two ways on, and goes on under the next name where one is asked for', async () => {
+    const fetchImpl = serverRoutes((call) => {
+      if (call.path === '/auth/runner/start') return Response.json(START);
+      return callsTo('/auth/runner/start').at(-1)!.body.name === NAME ? Response.json({ error: 'access_denied', reason: 'runner_name_taken' }, { status: 400 }) : registered('');
+    });
+    expect(await run(['register', SERVER, '--name', NAME], deps(fetchImpl))).toBe(false);
+    expect(err).toEqual([`myco runner register: another runner is named ${NAME}: if it is this same machine registering again, run \`myco runner register ${SERVER} --name ${NAME} --replace\`, otherwise choose another name with \`myco runner register ${SERVER} --name <another>\``]);
+    expect(readRunnerRecord(SERVER, home)?.pending).toBeUndefined();
+    expect(await registerRunner([SERVER, '--name', NAME], { ...deps(fetchImpl), anotherName: async (taken) => `${taken}-b` })).toBe(true);
+    expect(callsTo('/auth/runner/start').map(call => call.body.name)).toEqual([NAME, NAME, `${NAME}-b`]);
   });
 
   it('writes the candidate to pending storage before /auth/runner/start is called', async () => {

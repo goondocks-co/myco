@@ -601,7 +601,7 @@ export const LINEAGE_REPLAYED_CODE = 'lineage_replayed';
 export const RUNNER_REMOVED_CODE = 'runner_removed';
 
 export const deviceRefusal = vocabulary(
-  AUTH_SETUP_CODES.noOwner, 'not_admin', 'runner_not_found', 'runner_name_ambiguous', 'slow_down', 'invalid_request',
+  AUTH_SETUP_CODES.noOwner, 'not_admin', 'runner_not_found', 'runner_name_ambiguous', 'runner_name_taken', 'slow_down', 'invalid_request',
   'invalid_grant', 'identity_claimed', 'expired_token', 'access_denied', 'authorization_pending', 'invalid_user_code',
   'request_finished', 'approval_refused',
 );

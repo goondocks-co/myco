@@ -19,7 +19,7 @@ import { joinMember, type JoinRequest } from './join.js';
 import { memberWriteOutcome } from './member-write-refusal.js';
 import type { Administrator } from './administration.js';
 import { deploymentIdentity } from './authorization.js';
-import { runnerOfRegistration } from './runners.js';
+import { registrationNameTaken, runnerOfRegistration } from './runners.js';
 
 export const DEVICE_TTL_MS = 10 * 60 * 1000;
 const DEVICE_POLL_SECONDS = 5;
@@ -33,13 +33,13 @@ const MAX_METADATA_LENGTH = 128;
 
 type DeviceRow = DeviceRequestRow;
 
-export const deviceError = (error: DeviceRefusal, status = 400, interval?: number): Response =>
-  Response.json({ error, ...(interval === undefined ? {} : { interval }) }, { status });
+export const deviceError = (error: DeviceRefusal, status = 400, interval?: number, reason?: DeviceRefusal): Response =>
+  Response.json({ error, ...(reason === undefined ? {} : { reason }), ...(interval === undefined ? {} : { interval }) }, { status });
 
-/** Why a request cannot be started, shown, decided or redeemed, in the code its page or its machine knows, and how long to wait where waiting helps. */
-interface DeviceRefused { refused: DeviceRefusal; status?: number; interval?: number }
+/** Why a request cannot be started, shown, decided or redeemed, in the code its page or its machine knows, and how long to wait where waiting helps. `reason` says more to a machine that knows it. */
+interface DeviceRefused { refused: DeviceRefusal; reason?: DeviceRefusal; status?: number; interval?: number }
 export const deviceAnswer = (result: object | DeviceRefused): Response =>
-  'refused' in result ? deviceError(result.refused, result.status, result.interval) : Response.json(result);
+  'refused' in result ? deviceError(result.refused, result.status, result.interval, result.reason) : Response.json(result);
 
 /** A machine asking to become a member's, before anyone has answered for it. */
 export interface EnrollingMachine {
@@ -121,8 +121,9 @@ async function pollDevice({ db, now }: EnrollingMachine, { deviceCode }: { devic
 
 /**
  * A runner registration's poll. The approval already committed the runner and bound its candidate, so an approved
- * request answers the runner it created, as often as it is asked, and mints nothing. A member request is never
- * answered here.
+ * request answers the runner it created, as often as it is asked, and mints nothing. That another runner holds the name
+ * is said only once an administrator has approved the request: whoever asks has proven nothing before that. A member
+ * request is never answered here.
  */
 async function pollRunner({ db, now }: EnrollingMachine, { deviceCode }: { deviceCode: string }) {
   if (!MYCO_TOKENS.registration.pattern.test(deviceCode)) return { refused: 'invalid_grant' } satisfies DeviceRefused;
@@ -132,7 +133,7 @@ async function pollRunner({ db, now }: EnrollingMachine, { deviceCode }: { devic
   const paced = await pacePoll(db, row, hash, now);
   if (paced !== null) return paced;
   const runner = await runnerOfRegistration(db, row.id);
-  if (runner === null) return { refused: 'invalid_grant' } satisfies DeviceRefused;
+  if (runner === null) return (await registrationNameTaken(db, row.id) ? { refused: 'access_denied', reason: 'runner_name_taken' } : { refused: 'invalid_grant' }) satisfies DeviceRefused;
   return { registered: true, runnerId: runner.id, name: runner.name, deploymentId: await deploymentIdentity(db) };
 }
 
@@ -175,7 +176,8 @@ export async function previewDevice({ env, memberId, role, now, visitor }: Admin
   if (row.decision !== null) return { refused: 'request_finished', status: 409 } satisfies DeviceRefused;
   const shared = { machineName: row.machine_name, os: row.os, ip: row.source_ip, approverIp: visitor().source,
     ageSeconds: Math.max(0, Math.floor((now - row.created_at) / 1000)), expiresAt: row.expires_at };
-  if (row.subject === 'runner') return { ...shared, subject: 'runner', runnerName: row.runner_name, replacingRunnerId: row.replacing_runner_id, scope: 'runner' };
+  if (row.subject === 'runner') return { ...shared, subject: 'runner', runnerName: row.runner_name, replacingRunnerId: row.replacing_runner_id, scope: 'runner',
+    ...(row.replacing_runner_id === null && (await runnersNamed(env.db, row.runner_name!)).length > 0 ? { nameTaken: true } : {}) };
   return { ...shared, subject: 'member', alreadyYours: await machineClaimant(env.db, row.machine_id) === memberId, scope: 'membership' };
 }
 

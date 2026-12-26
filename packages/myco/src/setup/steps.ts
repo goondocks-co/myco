@@ -7,7 +7,7 @@ import { run as login, type LoginDeps } from '@myco/cli/login.js';
 import type { SignInHistory } from '@myco/cli/signin-capture.js';
 import { runJoin, runDrain, provisionDetectedAgents, detectedProvisionLines, recordNoAgents, type MemberCliDeps } from '@myco/cli/member.js';
 import { registerRunner } from '@myco/cli/runner-register.js';
-import { defaultRunnerName, runnerRemovalWords, runnerServerUrl } from '@myco/cli/runner-deps.js';
+import { defaultRunnerName, RUNNER_NAME_PATTERN, RUNNER_NAME_RULE, runnerRemovalWords, runnerServerUrl } from '@myco/cli/runner-deps.js';
 import { legacyWorkerInventory, preflightRunnerService, runnerServiceContact, runRunnerService, type RunnerServiceDeps } from '@myco/cli/runner-service.js';
 import { executorServiceTarget } from '@myco/cli/worker-service.js';
 import { harnessDirectories, workerServiceStatus, workerServiceUnit, workerServiceSpec } from '@myco/runner/service.js';
@@ -633,7 +633,15 @@ const STEPS: readonly SetupStep[] = [
       const answers = chosen(ctx);
       const name = answers.runnerName ?? defaultRunnerName(hostname());
       await consent(ctx, 'runner', { url: answers.url, name }, 'Run Myco’s work here and register this runner?');
-      if (!await (ctx.deps.register ?? registerRunner)([answers.url, '--name', name], runnerDeps(ctx))) throw new Error('Runner enrollment did not finish; run myco setup again to resume.');
+      const anotherName = async (): Promise<string | null> => {
+        const next = await ctx.ask('Another name for this runner (press Enter to stop here): ');
+        if (next === null || next.trim() === '') return null;
+        if (!RUNNER_NAME_PATTERN.test(next.trim())) { ctx.out(RUNNER_NAME_RULE); return anotherName(); }
+        ctx.file.answers.runnerName = next.trim();
+        saveSetupFile(ctx.home, ctx.file);
+        return next.trim();
+      };
+      if (!await (ctx.deps.register ?? registerRunner)([answers.url, '--name', name], { ...runnerDeps(ctx), anotherName })) throw new Error('Runner enrollment did not finish; run myco setup again to resume.');
     },
   },
   {
