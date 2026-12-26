@@ -1496,7 +1496,7 @@ describe('When it works, how much, and where', () => {
       '/api/runners': (_init, url) => Response.json(url!.searchParams.get('cursor') === null
         ? { observedAt: NOW, queue: QUEUE, totals: { active: 2 }, cursor: 'page_2',
           runners: [runner({ id: 'rn_mini', name: 'homelab-mini', capabilities: CURRENT_CAPABILITIES, lastCompleted: run('canopy-map', 13 * 3_600_000) })] }
-        : { observedAt: NOW, queue: QUEUE, cursor: null, runners: [runner({ id: 'rn_win', name: 'win-box', display: 'Not ready',
+        : { observedAt: NOW, queue: QUEUE, cursor: null, runners: [runner({ id: 'rn_win', name: 'win-box', display: 'Not ready', readiness: { state: 'incompatible', code: 'incompatible', reason: '', observedAt: NOW },
           lastFailed: run('extract-curate', 2 * 3_600_000), lastAttempted: run('extract-curate', 2 * 3_600_000), connected: false, capabilities: [] })] }),
     }));
     mount('/settings');
@@ -1517,7 +1517,7 @@ describe('When it works, how much, and where', () => {
     await waitFor(() => expect(sent).toHaveLength(3));
     expect(sent[2]).toMatchObject({ method: 'PUT', path: '/api/settings/agent.scheduled_tasks_enabled', body: { value: false } });
     const mini = await waitFor(() => found('[data-runner-row="rn_mini"]'));
-    await waitFor(() => expect(mini.textContent).toContain('Working now with Claude Code.'));
+    await waitFor(() => expect(mini.textContent).toContain('Ready. Claude Code takes the next job.'));
     expect(mini.textContent).toContain('Uses the list above');
     expect(mini.textContent).toContain('Last run: Update the code map · 13 h ago');
     expect(within(mini).getByRole('link', { name: 'Manage homelab-mini' }).getAttribute('href')).toBe('/settings/people/runners/rn_mini');
@@ -1525,7 +1525,7 @@ describe('When it works, how much, and where', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Show more/ }));
     const win = await waitFor(() => found('[data-runner-row="rn_win"]'));
     expect(win.textContent).toContain('Last run: Learn from sessions · failed 2 h ago');
-    expect(win.textContent).toContain('Not in contact now.');
+    expect(win.textContent).toContain('Not ready. Newer than this server; it takes no work until the server is updated.');
     expect(win.textContent).toContain('Needs an update');
     fireEvent.click(screen.getByRole('button', { name: 'Add a runner' }));
     expect(found('[data-add-runner]').textContent).toContain(`myco runner register ${window.location.origin}`);

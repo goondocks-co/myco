@@ -6,6 +6,7 @@
  * shows sign-in progress and only the session request has left the browser; then exactly
  * one of the sign-in page, the not-a-member page, or the application.
  */
+import { ACCESS_ENDED } from '@goondocks/myco-shared/setup-guidance';
 import { dashboardMe } from '../helpers/dashboard-permissions';
 import { afterEach, describe, expect, it } from 'bun:test';
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
@@ -189,10 +190,10 @@ describe('the auth gate', () => {
   });
 
   it('tells a linked account its membership is inactive without offering a new-member link path', async () => {
-    server({ '/auth/me': () => Response.json(dashboardMe({ ...ME, member: null, membership: { state: 'inactive' as const, reason: 'Your membership in this Deployment is inactive. Ask an administrator to restore your access.' } })) });
+    server({ '/auth/me': () => Response.json(dashboardMe({ ...ME, member: null, membership: { state: 'inactive' as const, reason: ACCESS_ENDED } })) });
     mount('/projects');
-    expect(await screen.findByRole('heading', { name: 'Your membership is inactive' })).toBeTruthy();
-    expect(screen.getByText('Your membership in this Deployment is inactive. Ask an administrator to restore your access.')).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'You no longer have access' })).toBeTruthy();
+    expect(screen.getByText(ACCESS_ENDED)).toBeTruthy();
     expect(screen.queryByText(/connect your GitHub account/i)).toBeNull();
   });
 

@@ -50,12 +50,12 @@ export interface OfferedHarness {
   version?: string;
 }
 
-/** A coding agent version a worker may report: a version token, never free text. Anything else is kept as not reported. */
-const AGENT_VERSION_SHAPE = /^[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}$/;
+/** A version a runner may report of itself or a coding agent: a version token, a source build's included, never free text. Anything else is kept as not reported. */
+const VERSION_SHAPE = /^[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}$/;
 
-/** The reported agent version where it has the version shape; undefined otherwise. */
-export const agentVersionOf = (value: unknown): string | undefined =>
-  typeof value === 'string' && AGENT_VERSION_SHAPE.test(value) ? value : undefined;
+/** The reported version where it has the version shape; undefined otherwise. */
+export const reportedVersion = (value: unknown): string | undefined =>
+  typeof value === 'string' && VERSION_SHAPE.test(value) ? value : undefined;
 
 /** The version the claiming worker reported for the harness its run is held on; null where it reported none. */
 export const reportedAgentVersion = (offers: readonly OfferedHarness[], harness: string): string | null =>

@@ -466,7 +466,7 @@ describe('Today', () => {
       { machineId: 'e', machineName: null, member: { id: 'mem_Qz81', label: 'mem_Qz81' } },
       { machineId: 'f', machineName: null, member: null },
     ]);
-    expect([...names.values()]).toEqual(['Lin’s machine', 'Ada’s studio Mac', 'Another of Lin’s machines', 'Myco’s machine', 'A machine with no name (1)', 'A machine with no name (2)']);
+    expect([...names.values()]).toEqual(['Lin’s machine', 'Ada’s studio Mac', 'Another of Lin’s machines', 'Myco’s machine', 'A teammate’s machine', 'A machine with no name']);
     expect([...machineNames([{ machineId: 'a', machineName: null, member: null }, { machineId: 'b', machineName: 'Box', member: null }]).values()]).toEqual(['A machine with no name', 'Box']);
   });
 

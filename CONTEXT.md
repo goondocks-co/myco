@@ -73,7 +73,7 @@ An individually attributable credential issued when a member joins a Deployment.
 _Avoid_: Using runtime or machine identity as the member's human identity
 
 **Membership Authority (2.0)**:
-Live members share capture and intelligence in the Projects they are in; admins see every Project and additionally manage settings (including provider credentials), enrollment, external-agent grants and ordinary administration, and the owner alone transfers ownership, grants or revokes admin roles, and administers another admin's membership. Own-runtime enrollment, machine and credential controls, and raw capture follow their resource-specific ownership rules; server infrastructure lifecycle remains an operator concern.
+Live members share capture and intelligence in the Projects they are in; admins see every Project and additionally manage settings (including provider credentials), enrollment, external-agent grants and ordinary administration, and the owner alone transfers ownership, grants or revokes admin roles, administers another admin's membership, and re-admits a person who was removed or is held after a restore. Re-admitting gives back their place, Projects and GitHub account; nothing they had before works again: every credential, invitation, link and telemetry key that ended stays ended, and a browser signed in before the re-admission signs in again. Own-runtime enrollment, machine and credential controls, and raw capture follow their resource-specific ownership rules; server infrastructure lifecycle remains an operator concern.
 _Avoid_: Treating a joined member as an administrator or deriving authority from runtime location
 
 **Project Membership (2.0)**:

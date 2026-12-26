@@ -1,3 +1,4 @@
+import { count } from '@goondocks/myco-shared/count-words';
 import { useState } from 'react';
 import { RELEASE_CHANNELS } from '@goondocks/myco-shared/member-protocol';
 import { serverCommand, serverTarget } from '@goondocks/myco-shared/server-update-words';
@@ -127,7 +128,6 @@ function LastRequest({ state, machine, now }: { state: ServerUpdateState; machin
   </>;
 }
 
-const plural = (count: number, one: string, many: string): string => `${count.toLocaleString()} ${count === 1 ? one : many}`;
 
 /** How many machines reported a release older than the server's, and how many have reported none to compare. */
 function OlderMachines({ release }: { release: string }) {
@@ -135,10 +135,10 @@ function OlderMachines({ release }: { release: string }) {
   if (ages.error !== null) return <ListRow data="older-machines" name="Couldn’t check the machines" line="Which release each machine runs couldn’t be read."><Button size="sm" variant="ghost" onClick={ages.retry}>Retry</Button></ListRow>;
   if (ages.counts === null) return <ListRow data="older-machines" name="Machines" line="Checking which release each one runs." />;
   const { older, unknown } = ages.counts;
-  const unread = unknown === 0 ? '' : ` The release of ${plural(unknown, 'machine is', 'machines is')} unknown.`;
+  const unread = unknown === 0 ? '' : ` The release of ${count(unknown, 'machine is', 'machines is')} unknown.`;
   return (
     <ListRow data="older-machines"
-      name={older === 0 ? 'No machine reports an older release' : `${plural(older, 'machine runs', 'machines run')} an older release than this server`}
+      name={older === 0 ? 'No machine reports an older release' : `${count(older, 'machine runs', 'machines run')} an older release than this server`}
       line={release === 'source' ? 'A development build has no release to compare machines with.' : `${older === 0 ? '' : 'Update each with myco update on that machine.'}${unread}`.trim()}>
       <ActionLink to={MACHINES_ADDRESS}>See the machines</ActionLink>
     </ListRow>

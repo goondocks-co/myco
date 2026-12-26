@@ -286,7 +286,7 @@ describe('home doctor', () => {
     expect(all.text).toContain('last 30 days');
     expect(all.text).toContain(`most recent ${new Date(now).toISOString()}`);
     for (const root of folders) expect(all.text).toContain(root);
-    expect(all.text).toContain('1 unrecognized folder records omitted');
+    expect(all.text).toContain('1 unrecognized folder record omitted');
   });
 
   it('names an unreadable capture loss file in the default report', async () => {

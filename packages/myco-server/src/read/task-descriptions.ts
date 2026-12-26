@@ -1,4 +1,5 @@
 /** Read-only descriptions assembled from the definitions that govern task execution. */
+import { count } from '@goondocks/myco-shared/count-words';
 import { permissionWords } from '@goondocks/myco-shared/call-words';
 import { harnessName, isReasoningTier, OFFERABLE_PROFILE_HARNESSES, PROFILE_HARNESSES, type ReasoningTier } from '@goondocks/myco-shared/execution-profile';
 import { holdSentence } from '@goondocks/myco-shared/run-holds';
@@ -78,8 +79,6 @@ function taskTemplate(task: string, patterns: readonly string[]): TaskTemplate {
   return { promptTemplate: null, standingRules: null, templateVariants: [] };
 }
 
-/** A count and its unit in reader words. */
-const unitWords = (count: number, unit: string): string => `${count} ${unit}${count === 1 ? '' : 's'}`;
 const STATE_WORDS: Readonly<Record<PowerState, string>> = { active: 'in use', idle: 'idle', sleep: 'asleep', deep_sleep: 'deeply asleep' };
 
 const eitherOf = (words: readonly string[]): string => words.length < 3 ? words.join(' or ') : `${words.slice(0, -1).join(', ')} or ${words.at(-1)}`;
@@ -87,13 +86,13 @@ const eitherOf = (words: readonly string[]): string => words.length < 3 ? words.
 /** A schedule's effective gates in reader words. */
 export function scheduleWords(schedule: TaskSchedule, enabled: boolean): string[] {
   const minutes = schedule.intervalSeconds / 60;
-  const period = minutes >= 60 && minutes % 60 === 0 ? unitWords(minutes / 60, 'hour') : unitWords(minutes, 'minute');
+  const period = minutes >= 60 && minutes % 60 === 0 ? count(minutes / 60, 'hour') : count(minutes, 'minute');
   const words = [`At least ${period} between runs. Its schedule is ${enabled && schedule.enabled !== false ? 'on' : 'off'} in Settings.`, `Runs while Myco is ${eitherOf(schedule.runIn.map((state) => STATE_WORDS[state]))}.`];
-  if (schedule.maxRunsPerDay !== undefined) words.push(`At most ${schedule.maxRunsPerDay} runs in a day.`);
+  if (schedule.maxRunsPerDay !== undefined) words.push(`At most ${count(schedule.maxRunsPerDay, 'run')} in a day.`);
   if (schedule.preCondition !== undefined) words.push(PRE_CONDITIONS[schedule.preCondition]?.description ?? 'The chosen condition is unavailable. Correct it in Settings.');
   if (schedule.accelerator !== undefined && Object.hasOwn(ACCELERATORS, schedule.accelerator.name)) {
     const thresholds = schedule.accelerator.thresholds;
-    words.push(`With more than ${thresholds.steady} pending items, the wait shortens to ${unitWords(effectiveIntervalSeconds(schedule.intervalSeconds, thresholds.steady + 1, thresholds), 'second')}; with more than ${thresholds.accelerated}, to ${unitWords(effectiveIntervalSeconds(schedule.intervalSeconds, thresholds.accelerated + 1, thresholds), 'second')}.`);
+    words.push(`With more than ${thresholds.steady} pending items, the wait shortens to ${count(effectiveIntervalSeconds(schedule.intervalSeconds, thresholds.steady + 1, thresholds), 'second')}; with more than ${thresholds.accelerated}, to ${count(effectiveIntervalSeconds(schedule.intervalSeconds, thresholds.accelerated + 1, thresholds), 'second')}.`);
   }
   if (schedule.reservedRunsPerDay !== undefined) {
     words.push(`${schedule.reservedRunsPerDay.count} daily runs are reserved. ${PRE_CONDITIONS[schedule.reservedRunsPerDay.preCondition]?.description ?? 'The chosen condition is unavailable. Correct it in Settings.'}`);
@@ -168,8 +167,8 @@ export async function readTaskDescriptions(env: ServerEnv, admitted: AdmittedPro
     const schedule = declared == null ? null : scheduleFor(task, declared, leaves.overrides);
     const triggers = schedule === null ? [] : [
       ...scheduleWords(schedule, leaves.enabled),
-      ...(runtimeServed ? [] : [`Only for projects with session material in the last ${leaves.activeWindowDays} days.`,
-        ...(schedule.runWhenCold === true ? [] : [`Waits if the project has been quiet for more than ${leaves.coldThresholdDays} days.`])]),
+      ...(runtimeServed ? [] : [`Only for projects with session material in the last ${count(leaves.activeWindowDays, 'day')}.`,
+        ...(schedule.runWhenCold === true ? [] : [`Waits if the project has been quiet for more than ${count(leaves.coldThresholdDays, 'day')}.`])]),
     ];
     if (task === TITLING_TASK) triggers.push('After a session ends and its material is ready.', 'When a person asks for a fresh session title.', ...scheduleWords(scheduleFor(task, TITLING_BACKFILL_SCHEDULE, leaves.overrides), leaves.enabled).map((line) => `Untitled past sessions: ${line}`));
     else if (task === CURATION_TASK) triggers.push('After learning, when several spores say much the same thing, in projects where curation is on and up to their daily limit.');
@@ -179,7 +178,7 @@ export async function readTaskDescriptions(env: ServerEnv, admitted: AdmittedPro
       const job = SERVER_JOBS.find((job) => job.name === task);
       if (job === undefined) throw new Error(`No upkeep job for ${task}`);
       const states = Object.keys(POWER_STATE_DEPTH).filter((state) => jobDispatchesAt(task, state as PowerState)).reverse().map((state) => STATE_WORDS[state as PowerState]);
-      triggers.push(`When the search index has pending work and Myco is ${eitherOf(states)}. At least ${unitWords(EMBEDDING_RETRY_MS / 1000, 'second')} between runs.`);
+      triggers.push(`When the search index has pending work and Myco is ${eitherOf(states)}. At least ${count(EMBEDDING_RETRY_MS / 1000, 'second')} between runs.`);
     } else triggers.push('When a person requests this task.');
     const allowlist = runAllowlist(TASK_TOOLS[task], { dryRun: false });
     const tools = runtimeServed ? [] : [...new Set([...allowlist].flatMap(([tool, ops]) => [...ops].map((op) => permissionWords(tool, op))))];

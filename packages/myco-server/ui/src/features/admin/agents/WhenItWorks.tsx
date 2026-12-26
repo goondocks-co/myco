@@ -90,7 +90,7 @@ export function WhenItWorks({ rows }: { rows: ReadonlyMap<string, LeafRow> }) {
           label="Work without being asked"
           htmlFor={known(schedule) ? 'work-on-its-own' : undefined}
           note={!known(schedule) ? 'Whether Myco works without being asked is unavailable until the server answers.'
-            : on ? 'Myco learns from sessions as they finish.' : 'Off. The list above is only used for work you start by hand.'}
+            : on ? 'Myco learns from sessions as they finish.' : 'Off, except that finished sessions still get a title and summary, and projects with Curate overlapping spores on keep curating. Both can cost money and count against the budget. Everything else waits until you start it.'}
           status={statusOf(SCHEDULE_LEAF, schedule)}
           refused={error?.leaf === SCHEDULE_LEAF}
           control={known(schedule)

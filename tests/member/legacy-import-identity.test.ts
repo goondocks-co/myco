@@ -113,6 +113,6 @@ describe('legacy import harness identity', () => {
       fetch: f.rig.fetch, mycoHome: fresh, machineId: TEST_MACHINE_ID, sleep: async () => {}, stdout: (l) => out.push(l), stderr: () => {},
     });
     expect(f.rig.env.sqlite.query(`SELECT 1 FROM transcripts WHERE session_id = ?`).all(SESSION_DELETED)).toEqual([]);
-    expect(out.join('\n')).toContain(`1 sessions deleted in 1.4 could not be matched to a transcript; delete them from the dashboard if they reappear: ${UNMATCHED_DELETE}`);
+    expect(out.join('\n')).toContain(`1 session deleted in 1.4 could not be matched to a transcript; delete from the dashboard what reappears: ${UNMATCHED_DELETE}`);
   });
 });

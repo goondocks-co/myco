@@ -1,5 +1,6 @@
 import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 import type { identityLinkRefusal } from '@goondocks/myco-shared/vocabulary';
+import { ACCESS_ENDED } from '@goondocks/myco-shared/setup-guidance';
 import { IDENTITY_LINK_TTL_MS } from '@goondocks/myco-shared/member-protocol';
 /**
  * Identity link authorities — the proof that binds a GitHub account to a member.
@@ -29,6 +30,7 @@ import { toBase64Url } from '../base64.js';
 import type { RelationalStore } from '../core/adapters.js';
 import { sha256Hex } from '../hash.js';
 import { emit } from '../telemetry.js';
+import type { OwnerSession } from './owner/cookie.js';
 import { asMemberRole, type MemberRole } from './roles.js';
 
 /** Bytes of entropy in a link key. 32 = 256 bits. */
@@ -94,13 +96,16 @@ export async function identityLinkWrites(
  *
  * `denied` covers unknown, spent, expired and revoked alike: the holder learns
  * only that this key binds nothing. `identity_taken`: the signed-in account is
- * already another member's. `member_linked`: the member the key names already
+ * already another member's. `account_removed`: that member is the account's own
+ * and has no access until the owner re-admits them. `member_linked`: the member the key names already
  * has an account — what the victim of a stolen key sees. `member_revoked`: the
  * member the key names is gone. `link_requires_admin`: the key's issuer may no
  * longer link — a member's own key once the Deployment has a linked admin, or an
  * admin's key once that admin no longer is one.
  */
 export type IdentityLinkRefusal = typeof identityLinkRefusal.values[number];
+/** A refusal as a redemption's receipt records it. */
+export type StoredLinkRefusal = Exclude<IdentityLinkRefusal, 'account_removed'>;
 
 export type IdentityLinkResult =
   | { ok: true; member: DashboardMember }
@@ -138,14 +143,18 @@ export async function previewIdentityLinkAuthority(db: RelationalStore, presente
 export async function accountMembership(db: RelationalStore, githubId: string) {
   const row = await accountMemberRow(db, githubId);
   const state = row === null ? await hasLinkedAdmin(db) ? 'unlinked' as const : 'unclaimed' as const : row.revoked_at === null ? 'active' as const : 'inactive' as const;
-  return { state, reason: state === 'inactive' ? 'Your access to this server is inactive. Ask an administrator to restore your access.' : null };
+  return { state, reason: state === 'inactive' ? ACCESS_ENDED : null };
 }
 
-/** The unrevoked member this GitHub account is linked to, or null. Read on every dashboard request. */
-export async function memberByGithubId(db: RelationalStore, githubId: string): Promise<DashboardMember | null> {
-  if (!GITHUB_ACCOUNT_ID.test(githubId)) return null;
-  const row = await dashboardMemberRow(db, githubId);
+/**
+ * The unrevoked member a session's GitHub account is linked to, or null. A session made before that member was last
+ * re-admitted is `'ended'`: it is from an access that was taken away. Read on every dashboard request.
+ */
+export async function memberOfSession(db: RelationalStore, { sub, iat }: Pick<OwnerSession, 'sub' | 'iat'>): Promise<DashboardMember | 'ended' | null> {
+  if (!GITHUB_ACCOUNT_ID.test(sub)) return null;
+  const row = await dashboardMemberRow(db, sub);
   if (row === null) return null;
+  if (row.readmitted_at !== null && iat < row.readmitted_at) return 'ended';
   const role = asMemberRole(row.role);
   // A role outside the grammar admits nobody: an unreadable role must not decide admission by accident.
   return role === null ? null : { id: row.id, label: row.label, role };

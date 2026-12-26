@@ -5,10 +5,10 @@
  * A daily limit and an interval hold runner work only; a model answering
  * directly is held by its rate alone.
  */
+import { count } from '@goondocks/myco-shared/count-words';
 import { formatUntil } from '../../../lib/format';
 import type { TitlingBackfillProgress } from './wire';
 
-const plural = (n: number, one: string, many = `${one}s`): string => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 
 const STATE_WORDS: Readonly<Record<string, string>> = { active: 'in use', idle: 'idle', sleep: 'asleep' };
 
@@ -50,11 +50,11 @@ export function progressWords(p: TitlingBackfillProgress, now: number = Date.now
   const owed = p.owed === null ? building
     : p.owed === 0
       ? 'No session that ended here is waiting for a title.'
-      : `${plural(p.owed, 'session that ended here is', 'sessions that ended here are')} waiting for a title; they are titled on their own${p.runsPerDay === null ? '' : ' within the daily limit'}.`;
+      : `${count(p.owed, 'session that ended here is', 'sessions that ended here are')} waiting for a title; they are titled on their own${p.runsPerDay === null ? '' : ' within the daily limit'}.`;
   const left = p.remaining === null ? (p.owed === null ? '' : building)
     : p.remaining === 0
       ? 'No imported session is waiting for a title.'
-      : `${plural(p.remaining, 'imported session is', 'imported sessions are')} waiting for a title.`;
+      : `${count(p.remaining, 'imported session is', 'imported sessions are')} waiting for a title.`;
   const imported = !p.backfillEnabled ? `${left} Titling imported sessions is off.`
     : !p.scheduledTasksEnabled ? `${left} Titling them is on, but runs only while “Work without being asked” is on.`
     : left;

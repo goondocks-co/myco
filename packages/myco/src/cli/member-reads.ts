@@ -1,3 +1,4 @@
+import { count } from '@goondocks/myco-shared/count-words';
 import { runStatus, type RunStatus } from '@goondocks/myco-shared/vocabulary';
 /**
  * The retained read verbs for a joined project — `search`, `vectors`,
@@ -161,7 +162,7 @@ function familyLines(family: SessionFamily): string[] {
   if (family.continues !== null) lines.push(`  Continues:    ${named(family.continues)}`);
   if (family.chain.length > 1 || family.chainEnd === 'loop' || family.chainEnd === 'depth') {
     const end = family.chainEnd === 'loop' ? '; they name each other, each shown once' : family.chainEnd === 'depth' ? '; more lead to these' : '';
-    lines.push(`  Above it:     ${family.chain.length} sessions${end}`);
+    lines.push(`  Above it:     ${count(family.chain.length, 'session')}${end}`);
   }
   for (const child of family.children) lines.push(`  ${child.relation === 'started_by' ? 'Started:     ' : 'Continued by:'} ${child.session.label} (${child.session.sessionId})`);
   if (family.cursor !== null) lines.push('  …and more sessions after it');

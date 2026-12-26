@@ -40,7 +40,7 @@ export function AgentsPage({ rows }: { rows: ReadonlyMap<string, LeafRow> }) {
         );
       })}
       <WhenItWorks rows={rows} />
-      <WhereItRuns list={list} works={works} />
+      <WhereItRuns list={list} />
       {task !== null && list !== undefined && <AgentDialog task={task} list={list} works={works} changes={changes} onClose={() => setTask(null)} />}
       {changes.shown}
     </>

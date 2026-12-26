@@ -31,7 +31,7 @@ export function RunnerList({ runner }: { runner: RunnerRow }) {
     <div className="flex flex-col gap-s4 px-s4 py-s4" data-runner-agents={mine.ownList ? 'own' : 'server'}>
       <div className="flex min-w-0 max-w-measure flex-col gap-s1">
         <h3 className="t-body font-medium text-ink">{mine.ownList ? 'It has a list of its own' : 'It uses the server’s list'}</h3>
-        <p className="t-small text-ink-2">{runnerNowWords(list, mine, runner, works)}{waits === null ? '' : ` ${waits}`}</p>
+        <p className="t-small text-ink-2">{runnerNowWords(list, mine, runner)}{waits === null ? '' : ` ${waits}`}</p>
       </div>
       <RunnerStandings list={list} runner={mine} works={works} />
       {changes.error !== null && <p role="alert" className="t-small text-bad">{changes.error}</p>}

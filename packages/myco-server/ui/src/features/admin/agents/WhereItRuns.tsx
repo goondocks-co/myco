@@ -5,22 +5,32 @@ import { useRunnerPages } from '../../../hooks/use-fleet';
 import type { RunnerRow } from '../../../lib/api';
 import { runnerMachinePath } from '../../../routes/nav';
 import { AdminSection, RowCard } from '../AdminFrame';
-import { lastRunWords } from '../machine/words';
+import { lastRunWords, runnerDoing, type RunnerFacts } from '../machine/words';
+import { harnessLabel } from '../../../lib/harness';
 import { doerOn, entriesOf, entryName, needsUpdate, waitingWords } from './words';
 
-/** What a runner does with its list now: the entry at work, that it is ready, or why it waits. */
-export function runnerNowWords(list: AgentsList, runner: RunnerOnList, record: Pick<RunnerRow, 'state' | 'display'> | undefined, works: boolean): string {
+/** What a runner does with its list now, by the state every page gives it: at work, ready and with which entry, or why it takes nothing. */
+export function runnerNowWords(list: AgentsList, runner: RunnerOnList, record: (RunnerFacts & Pick<RunnerRow, 'agentWork'>) | undefined): string {
   const entries = entriesOf(list, runner.ownList ? runner.id : null);
   const doing = entries.find((entry) => entry.id === doerOn(runner));
-  if (record?.state === 'paused') return 'Paused. It takes no new work.';
+  // An empty list of its own is why the server finds no agent for it, so that is said and not the server's "Not ready".
+  const ownEmpty = runner.ownList && entries.length === 0;
+  if (record !== undefined && !['Online', 'Busy', 'Offline', ...(ownEmpty ? ['Not ready'] : [])].includes(record.display)) {
+    const why = runnerDoing(record);
+    return `${record.display === 'Not ready' && !why.startsWith('Not ready') ? 'Not ready. ' : ''}${why}.`;
+  }
   if (!runner.connected) return 'Not in contact now.';
-  if (entries.length === 0) return runner.ownList ? 'No agent work here: its own list is empty.' : 'Ready.';
+  if (record !== undefined && record.busy !== null) {
+    const running = record.agentWork?.find((standing) => standing.running !== undefined)?.running;
+    return running === undefined ? 'Working now.' : `Working now with ${harnessLabel(running)}.`;
+  }
+  if (entries.length === 0) return ownEmpty ? 'No agent work here: its own list is empty.' : 'Ready.';
   if (doing === undefined) return 'Waiting: no agent can run.';
-  return works ? `Working now with ${entryName(list, doing, entries)}.` : 'Ready.';
+  return `Ready. ${entryName(list, doing, entries)} takes the next job.`;
 }
 
 /** "Where it runs": one row per runner, what it does now, whose list it uses and whether it needs an update; and how to add one. */
-export function WhereItRuns({ list, works }: { list: AgentsList | undefined; works: boolean }) {
+export function WhereItRuns({ list }: { list: AgentsList | undefined }) {
   const { query, runners: all, total } = useRunnerPages();
   const [adding, setAdding] = useState(false);
   const now = Date.now();
@@ -41,7 +51,7 @@ export function WhereItRuns({ list, works }: { list: AgentsList | undefined; wor
                   <h3 className="t-body font-medium text-ink break-words">{runner.name}</h3>
                   {needsUpdate(runner) && <StatusChip tone="warn">Needs an update</StatusChip>}
                 </div>
-                {onList !== undefined && list !== undefined && <span className="t-small text-ink-2" data-runner-now="">{runnerNowWords(list, onList, runner, works)}</span>}
+                {onList !== undefined && list !== undefined && <span className="t-small text-ink-2" data-runner-now="">{runnerNowWords(list, onList, runner)}</span>}
                 {waits !== null && <span className="t-small text-warn">{waits}</span>}
                 {needsUpdate(runner) && <span className="t-small text-warn">Its Myco is too old to test a login. Run <code className="t-mono">myco runner update</code> on it.</span>}
                 <span className="t-small text-muted">{lastRunWords(runner, now)}</span>

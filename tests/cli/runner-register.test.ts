@@ -94,7 +94,7 @@ describe('myco runner register', () => {
     expect(await run(['register', 'myco.example.com', '--name', NAME], deps(fetchImpl))).toBe(true);
 
     const start = callsTo('/auth/runner/start')[0]!.body;
-    expect(start).toMatchObject({ name: NAME, machineId: 'machine_box', machineName: 'box.local', os: 'linux' });
+    expect(start).toMatchObject({ name: NAME, machineId: 'machine_box', machineName: 'box', os: 'linux' });
     expect(start.candidate).toMatch(BEARER);
     expect(callsTo('/auth/runner/poll')[0]!.body).toEqual({ device_code: DEVICE });
 

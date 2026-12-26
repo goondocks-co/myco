@@ -206,6 +206,7 @@ describe('Health', () => {
       ['the last receipt two days old', { capture: [{ ...STATUS.capture[0]!, lastEventAt: NOW - 2 * 86_400_000 }] } as Partial<StatusResponse>, {}, { sessions: 'unknown' }],
       ['a transcript that stopped being read', {}, attention({ kind: 'transcripts_stopped', tone: 'warn', projectId: MYCO, transcripts: 1, latestAt: NOW, reasons: {} }), { sessions: 'attention' }],
       ['a full database', {}, attention({ kind: 'storage_filling', tone: 'bad', sizeBytes: 500_000_000, limitBytes: 500_000_000, reachesAt: null }), { database: 'no' }],
+      ['files that cannot be stored', {}, attention({ kind: 'stored_files_failing', tone: 'bad', target: 'bun', reason: 'ENOSPC', since: NOW - 60_000, latestAt: NOW }), { sessions: 'no', database: 'attention' }],
       ['a job that reads conversations and keeps failing', {}, attention({ kind: 'job_failing', tone: 'warn', affects: 'conversations', jobs: ['transcript-parse'], reason: 'Error:unknown', failures: 9, since: NOW, latestAt: NOW }), { sessions: 'attention' }],
       ['learning counts still building', { learning: { ...STATUS.learning, state: 'building' } } as Partial<StatusResponse>, {}, { learning: 'unknown' }],
       ['a backlog waiting for its schedule, nothing running', {}, work({ running: [], waiting: [{ key: 'b', what: 'Learning', why: 'It starts when the server next checks.' }] }), {}],

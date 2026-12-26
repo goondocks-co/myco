@@ -33,7 +33,7 @@ export const revokeMemberRefusal = vocabulary(
   'absent', 'already_revoked', 'last_member', 'last_admin', 'active_owner',
   'not_owner', 'system_member', 'revision_conflict',
 );
-export const identityLinkRefusal = vocabulary('denied', 'identity_taken', 'member_linked', 'member_revoked', 'link_requires_admin');
+export const identityLinkRefusal = vocabulary('denied', 'identity_taken', 'account_removed', 'member_linked', 'member_revoked', 'link_requires_admin');
 export const grantRefusal = vocabulary('revoked', 'expired');
 export const dispatchRefusal = vocabulary(
   'harness_unavailable', 'unknown_task', 'unknown_project', 'repository_missing', 'repository_unavailable',

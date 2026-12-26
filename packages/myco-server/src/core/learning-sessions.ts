@@ -1,4 +1,5 @@
 import type { WorkHold } from '../read/work-holds.js';
+import { count } from '@goondocks/myco-shared/count-words';
 import { servedRecords } from '../db/runs/served.js';
 import { learningCompleted } from '../db/runs/attributed-writes.js';
 import type { Bound } from '../db/index.js';
@@ -181,10 +182,7 @@ export async function readLearningStatus(db: RelationalStore, now = Date.now(), 
   };
 }
 
-const quietWords = (minutes: number): string => {
-  const [count, unit] = minutes % 60 === 0 ? [minutes / 60, 'hour'] : [minutes, 'minute'];
-  return `${count} ${unit}${count === 1 ? '' : 's'}`;
-};
+const quietWords = (minutes: number): string => minutes % 60 === 0 ? count(minutes / 60, 'hour') : count(minutes, 'minute');
 
 /**
  * The status line: what is due, what waits and why, and spend against the day's budget. The last completion and the

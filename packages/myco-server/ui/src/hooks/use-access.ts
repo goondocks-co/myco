@@ -34,7 +34,7 @@ type AccessRefusal = typeof revokeMemberRefusal.values[number] | typeof identity
 
 const REFUSALS: Record<AccessRefusal, string | null> = {
   absent: null, active_owner: null, not_owner: null, system_member: null,
-  denied: null, identity_taken: null, link_requires_admin: null,
+  denied: null, identity_taken: null, account_removed: null, link_requires_admin: null,
   [revokeMemberRefusal.key.last_member]: 'This is the last member with a connected account; the server would be left with nobody who can sign in.',
   [revokeMemberRefusal.key.last_admin]: 'This is the only admin who can sign in; add or link another admin first.',
   [revokeMemberRefusal.key.already_revoked]: 'Already removed.',

@@ -577,7 +577,7 @@ describe('Deployment-scoped logout', () => {
     const beforeB = tree(path.join(mycoHome, 'member', 'pending'));
     const out: string[] = [];
     expect(await logoutCli([A], { ...deps, stdout: (s) => out.push(s) })).toBe(true);
-    expect(out.join('\n')).toContain("1 repositories won't be captured until you connect them again");
+    expect(out.join('\n')).toContain("1 repository won't be captured until you connect them again");
     expect(out.join('\n')).toContain(homelab);
     expect(bytes(machineSettingsPath(B, mycoHome))).toEqual(beforeSettings);
     if (workCache === 'unreadable') cacheMachineSettings(B, { leaves: { 'capture.auto_join_roots': [path.join(home, 'Repos')], 'capture.connect_roots': { [rootKeyFor(homelab, mycoHome)]: '' } } }, mycoHome);

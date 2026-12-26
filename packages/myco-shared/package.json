@@ -242,6 +242,10 @@
       "import": "./dist/backup-words.js",
       "types": "./dist/backup-words.d.ts"
     },
+    "./count-words": {
+      "import": "./dist/count-words.js",
+      "types": "./dist/count-words.d.ts"
+    },
     "./time-words": {
       "import": "./dist/time-words.js",
       "types": "./dist/time-words.d.ts"

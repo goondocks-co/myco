@@ -1,3 +1,4 @@
+import { count } from '@goondocks/myco-shared/count-words';
 import { SPORE_IMPORT_GUIDANCE } from '@goondocks/myco-shared/setup-guidance';
 import { IMPORT_STOP_WORDS } from '@myco/member/import-feedback.js';
 /**
@@ -259,34 +260,34 @@ export const transcriptImportComplete = (report: ImportReport): boolean =>
 export function legacyReportLines(report: LegacyImportReport, dryRun: boolean, options: { policySummary?: boolean } = {}): string[] {
   const lines: string[] = [];
   for (const p of report.projects) {
-    lines.push(`${p.projectId} (${p.root ?? 'no project root recorded'}) from 1.4: ${p.vault.sessions} sessions, ${p.vault.prompts} prompts, ${p.vault.plans} plans, ${p.vault.spores} spores, ${p.vault.lineage} spore history events`);
+    lines.push(`${p.projectId} (${p.root ?? 'no project root recorded'}) from 1.4: ${count(p.vault.sessions, 'session')}, ${count(p.vault.prompts, 'prompt')}, ${count(p.vault.plans, 'plan')}, ${count(p.vault.spores, 'spore')}, ${count(p.vault.lineage, 'spore history event')}`);
     if (dryRun) {
-      lines.push(`  would bring ${p.sessions.distinct} sessions (${p.sessions.deleted} deleted in 1.4 left out, unless the Deployment already holds them)`);
-      if (p.unmatchedDeletes.length > 0) lines.push(`  ${p.unmatchedDeletes.length} sessions deleted in 1.4 could not be matched to a transcript: ${p.unmatchedDeletes.join(', ')}`);
-      for (const [machine, n] of Object.entries(p.otherMachines)) lines.push(`  would leave ${n} sessions captured on ${machine} to that machine`);
+      lines.push(`  would bring ${count(p.sessions.distinct, 'session')} (${p.sessions.deleted} deleted in 1.4 left out, unless the Deployment already holds them)`);
+      if (p.unmatchedDeletes.length > 0) lines.push(`  ${count(p.unmatchedDeletes.length, 'session')} deleted in 1.4 could not be matched to a transcript: ${p.unmatchedDeletes.join(', ')}`);
+      for (const [machine, n] of Object.entries(p.otherMachines)) lines.push(`  would leave ${count(n, 'session')} captured on ${machine} to that machine`);
       for (const stored of p.unaliased) lines.push(`  kept stored id: ${stored}`);
-      if (p.lineage.malformed > 0) lines.push(`  would skip ${p.lineage.malformed} spore history events in a shape no Deployment takes`);
+      if (p.lineage.malformed > 0) lines.push(`  would skip ${count(p.lineage.malformed, 'spore history event')} in a shape no Deployment takes`);
       continue;
     }
     const s = p.sessions;
-    lines.push(`  sessions: ${s.distinct} distinct, ${s.deleted} deleted; ${s.transcriptsShipped} transcripts sent, ${s.transcriptsHeld} already here, ${s.fromVault} from the vault; ${s.alreadyHeld} were already here and kept what was captured; ${s.resumed} finished by an earlier run`);
-    if (p.sessions.deleted > 0) lines.push(`  ${p.sessions.deleted} sessions deleted in 1.4 were left out, from the vault and from your agents' transcripts`);
-    if (p.deletedButHeld.length > 0) lines.push(`  ${p.deletedButHeld.length} sessions deleted in 1.4 are already on the Deployment; delete them from the dashboard: ${p.deletedButHeld.join(', ')}`);
-    if (p.stillWriting.length > 0) lines.push(`  ${p.stillWriting.length} sessions are still being written; run the import again later to bring them: ${p.stillWriting.join(', ')}`);
-    if (p.unmatchedDeletes.length > 0) lines.push(`  ${p.unmatchedDeletes.length} sessions deleted in 1.4 could not be matched to a transcript; delete them from the dashboard if they reappear: ${p.unmatchedDeletes.join(', ')}`);
-    for (const [machine, n] of Object.entries(p.otherMachines)) lines.push(`  ${n} sessions were captured on ${machine}, not this machine; run \`myco import --legacy <this vault>\` on ${machine} to bring them`);
-    lines.push(`  sent ${p.prompts} prompts, ${p.responses} responses, ${p.plans.sent} plans (${p.plans.empty} empty, ${p.plans.unsent} of deleted or unknown sessions)`);
+    lines.push(`  sessions: ${s.distinct} distinct, ${s.deleted} deleted; ${count(s.transcriptsShipped, 'transcript')} sent, ${s.transcriptsHeld} already here, ${s.fromVault} from the vault; ${s.alreadyHeld} were already here and kept what was captured; ${s.resumed} finished by an earlier run`);
+    if (p.sessions.deleted > 0) lines.push(`  ${count(p.sessions.deleted, 'session')} deleted in 1.4 ${p.sessions.deleted === 1 ? 'was' : 'were'} left out, from the vault and from your agents' transcripts`);
+    if (p.deletedButHeld.length > 0) lines.push(`  ${count(p.deletedButHeld.length, 'session')} deleted in 1.4 ${p.deletedButHeld.length === 1 ? 'is' : 'are'} already on the Deployment; delete from the dashboard: ${p.deletedButHeld.join(', ')}`);
+    if (p.stillWriting.length > 0) lines.push(`  ${count(p.stillWriting.length, 'session is', 'sessions are')} still being written; run the import again later to finish: ${p.stillWriting.join(', ')}`);
+    if (p.unmatchedDeletes.length > 0) lines.push(`  ${count(p.unmatchedDeletes.length, 'session')} deleted in 1.4 could not be matched to a transcript; delete from the dashboard what reappears: ${p.unmatchedDeletes.join(', ')}`);
+    for (const [machine, n] of Object.entries(p.otherMachines)) lines.push(`  ${count(n, 'session was', 'sessions were')} captured on ${machine}, not this machine; run \`myco import --legacy <this vault>\` on ${machine} for the rest`);
+    lines.push(`  sent ${count(p.prompts, 'prompt')}, ${count(p.responses, 'response')}, ${count(p.plans.sent, 'plan')} (${p.plans.empty} empty, ${p.plans.unsent} of deleted or unknown sessions)`);
     lines.push(`  spores: ${p.spores.saved} saved, ${p.spores.duplicate} already here${p.spores.refused > 0 ? `, ${p.spores.refused} refused` : ''}; history: ${p.lineage.recorded} recorded, ${p.lineage.duplicate} already here${p.lineage.refused > 0 ? `, ${p.lineage.refused} refused` : ''}`);
     if ((p.spores.kept ?? 0) > 0) lines.push(`  spores: ${p.spores.kept} kept with existing source links`);
     for (const stored of p.unaliased) lines.push(`  kept stored id: ${stored}`);
     const groups = Object.entries(p.causes ?? {});
     lines.push(...causeLines(p.causes, 'record or upload', 'records or uploads', p.endedBy === undefined ? false : p.stoppedBy ?? true));
     if (p.endedBy !== undefined && groups.length === 0) lines.push(`  ${stoppedByLine(p.stoppedBy ?? STOPPED_WORDS[p.endedBy] ?? STOPPED_WORDS.failed!)}`);
-    if (p.malformed.length > 0) lines.push(`  ${p.malformed.length} spore history records skipped: their stored shape is not accepted; keep the original vault for recovery`);
+    if (p.malformed.length > 0) lines.push(`  ${count(p.malformed.length, 'spore history record')} skipped: the stored shape is not accepted; keep the original vault for recovery`);
     for (const malformed of p.malformed) lines.push(`  skipped ${malformed}`);
     for (const refusal of p.refusals) lines.push(`  refused ${refusal}`);
     for (const failure of p.failures) lines.push(`  failed ${failure}; run the import again to retry it`);
-    if (p.notAttempted !== undefined) lines.push(`  not attempted: ${p.notAttempted.sessions} sessions, ${p.notAttempted.spores} spores, ${p.notAttempted.lineage} spore history events; run the import again to bring them`);
+    if (p.notAttempted !== undefined) lines.push(`  not attempted: ${count(p.notAttempted.sessions, 'session')}, ${count(p.notAttempted.spores, 'spore')}, ${count(p.notAttempted.lineage, 'spore history event')}; run the import again to bring them`);
   }
   if (!dryRun && options.policySummary !== false) {
     const summary = legacyPolicySummary(report.projects);

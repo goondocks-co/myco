@@ -92,7 +92,7 @@ describe('a runner’s machine page', () => {
     expect(await screen.findByText(/A job is running: titling and summarizing sessions for Myco\. An update stops it at once, and it starts again by itself afterwards\./)).toBeTruthy();
     expect((await verdictOf('Working')).textContent).toContain('Titling and summarizing sessions for Myco');
     expect(screen.getByText(/It reported macOS, arm64, version 2.0.0-alpha.2/)).toBeTruthy();
-    expect((await screen.findByText('It uses the server’s list')).closest('[data-runner-agents]')!.textContent).toContain('Ready.');
+    expect((await screen.findByText('It uses the server’s list')).closest('[data-runner-agents]')!.textContent).toContain('Working now.');
     expect(await screen.findByText(/^Since .+: 6 runs, 3 worked, 2 changed nothing, 1 failed\./)).toBeTruthy();
     expect(screen.getByRole('link', { name: 'See its runs' }).getAttribute('href')).toBe('/work/history?runner=rn_mini');
     expect(screen.getByText(/A newer release, 2.0.0-alpha.3, is out\./)).toBeTruthy();
@@ -209,6 +209,13 @@ describe('a runner’s machine page', () => {
     fireEvent.click(within(first).getByRole('button', { name: 'Remove homelab-mini…' }));
     fireEvent.click(within(await screen.findByRole('dialog', { name: 'Remove homelab-mini as a runner?' })).getByRole('button', { name: 'Remove homelab-mini' }));
     await waitFor(() => expect(writes).toEqual(['POST /api/runners/rn_mini/remove']));
+  });
+
+  it('tells a machine removed as a runner to clear its old registration before it registers again', async () => {
+    mount('admin', RUNNER, { route: '/settings/people/machines/mac_1', rows: [{ ...RUNNER, machineId: 'mac_1', state: 'removed', display: 'Removed', removedAt: NOW }] });
+    await screen.findByText(/run these on it, in this order/);
+    expect([...document.querySelectorAll('code')].map(({ textContent }) => textContent).filter((words) => words?.startsWith('myco runner'))).toEqual(
+      ['uninstall --server ', 'register ', 'install --server '].map((command) => `myco runner ${command}${window.location.origin}`));
   });
 
   it('leads an old runner anchor to that runner’s card on its machine', async () => {

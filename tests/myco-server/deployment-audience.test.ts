@@ -25,7 +25,7 @@ describe('dashboard Deployment audience', () => {
       expect((await get(a.env)).status).toBe(401);
       const me = await worker.fetch(new Request('https://s/auth/me', { headers: { cookie, 'cf-connecting-ip': '1.2.3.4' } }), { ...a.env, ...OWNER_ENV });
       expect(me.status).toBe(200);
-      expect(await me.json()).toMatchObject({ member: null, membership: { state: 'inactive', reason: expect.stringContaining('inactive') }, permissions: { settings: { allowed: false } } });
+      expect(await me.json()).toMatchObject({ member: null, membership: { state: 'inactive', reason: expect.stringContaining('ended') }, permissions: { settings: { allowed: false } } });
     } finally { a.sqlite.close(); b.sqlite.close(); }
   });
 

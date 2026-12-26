@@ -9,7 +9,7 @@ import { describe, expect, it } from 'bun:test';
 import type { Database } from 'bun:sqlite';
 import {
   IDENTITY_LINK_KEY_PATTERN, IDENTITY_LINK_TTL_MS,
-  issueIdentityLinkAuthority, memberByGithubId, previewIdentityLinkAuthority, spendIdentityLinkAuthority,
+  issueIdentityLinkAuthority, memberOfSession, previewIdentityLinkAuthority, spendIdentityLinkAuthority,
   type IssuedIdentityLinkAuthority,
 } from '@myco-server-worker/auth/identity-link.js';
 import type { PreparedStatement, RelationalStore } from '@myco-server-worker/core/adapters.js';
@@ -52,7 +52,7 @@ describe('identity link authority', () => {
     expect(await spendIdentityLinkAuthority(r.db, issued.key, '9001', NOW)).toEqual({ ok: true, member: { id: 'mem_machine_2', label: 'machine_2', role: 'admin' } });
     expect(r.sqlite.query(`SELECT github_id FROM members WHERE id = 'mem_machine_2'`).get()).toEqual({ github_id: '9001' });
     expect(r.sqlite.query(`SELECT used_by FROM identity_link_authorities WHERE id = ?`).get(issued.id)).toEqual({ used_by: '9001' });
-    expect(await memberByGithubId(r.db, '9001')).toEqual({ id: 'mem_machine_2', label: 'machine_2', role: 'admin' });
+    expect(await memberOfSession(r.db, { sub: '9001', iat: NOW })).toEqual({ id: 'mem_machine_2', label: 'machine_2', role: 'admin' });
   });
 
   it('spends once: a second presentation, an unknown key, and an expired key are all denied alike, changing nothing', async () => {
@@ -91,15 +91,15 @@ describe('identity link authority', () => {
     const issued = await issue(r.db, 'mem_machine_2', NOW);
     r.sqlite.query(`UPDATE members SET revoked_at = ? WHERE id = 'mem_machine_2'`).run(NOW);
     expect(await spendIdentityLinkAuthority(r.db, issued.key, '9001', NOW)).toEqual({ ok: false, reason: 'member_revoked' });
-    expect(await memberByGithubId(r.db, '583231')).toEqual({ id: 'mem_machine_1', label: 'machine_1', role: 'admin' });
+    expect(await memberOfSession(r.db, { sub: '583231', iat: NOW })).toEqual({ id: 'mem_machine_1', label: 'machine_1', role: 'admin' });
     r.sqlite.query(`UPDATE members SET revoked_at = ? WHERE id = 'mem_machine_1'`).run(NOW);
-    expect(await memberByGithubId(r.db, '583231')).toBeNull();
+    expect(await memberOfSession(r.db, { sub: '583231', iat: NOW })).toBeNull();
   });
 
   it('finds no member for an account that is not an account id, and never for an unlinked one', async () => {
     const r = rig();
-    expect(await memberByGithubId(r.db, 'octocat')).toBeNull();
-    expect(await memberByGithubId(r.db, '1')).toBeNull();
+    expect(await memberOfSession(r.db, { sub: 'octocat', iat: NOW })).toBeNull();
+    expect(await memberOfSession(r.db, { sub: '1', iat: NOW })).toBeNull();
   });
 
   it('reclaims finished authorities older than the retention, and never a live one', async () => {
@@ -144,7 +144,7 @@ describe('bootstrap, then admin (#1448)', () => {
     }
     expect(keyRows(r.sqlite)).toBe(0);
     expect(linked(r.sqlite)).toEqual([{ id: ADMIN, github_id: '583231' }]);
-    expect(await memberByGithubId(r.db, '583231')).toEqual({ id: ADMIN, label: 'machine_1', role: 'admin' });
+    expect(await memberOfSession(r.db, { sub: '583231', iat: NOW })).toEqual({ id: ADMIN, label: 'machine_1', role: 'admin' });
   });
 
   it('mints no key for a plain member\'s own credential, even on a fresh Deployment: only an admin\'s first sign-in ends bootstrap', async () => {

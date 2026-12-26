@@ -10,8 +10,8 @@ import { badRequest, ok } from './scope.js';
  */
 export const handleMe = accountOperation('me', () => undefined, ok);
 
-const STATUS: Record<IdentityLinkRefusal, number> = { denied: 400, identity_taken: 409, member_linked: 409, member_revoked: 403, link_requires_admin: 403 };
-const CODE: Record<IdentityLinkRefusal, string> = { denied: 'link_denied', identity_taken: 'identity_taken', member_linked: 'member_linked', member_revoked: 'member_revoked', link_requires_admin: 'link_requires_admin' };
+const STATUS: Record<IdentityLinkRefusal, number> = { denied: 400, identity_taken: 409, account_removed: 403, member_linked: 409, member_revoked: 403, link_requires_admin: 403 };
+const CODE: Record<IdentityLinkRefusal, string> = { denied: 'link_denied', identity_taken: 'identity_taken', account_removed: 'account_removed', member_linked: 'member_linked', member_revoked: 'member_revoked', link_requires_admin: 'link_requires_admin' };
 
 /**
  * `POST /auth/link {key[, confirm]}`: without `confirm`, the member a live key

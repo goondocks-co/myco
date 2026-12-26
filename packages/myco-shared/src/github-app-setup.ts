@@ -29,7 +29,7 @@ async function shortHash(text: string): Promise<string> {
 function wholeWords(label: string, available: number): string {
   if (label.length <= available) return label;
   const boundary = label.slice(0, available + 1).match(/^(.+)[. _-]/u);
-  return boundary?.[1]?.replace(/[. _-]+$/u, '') || 'server';
+  return boundary?.[1]?.replace(/[. _-]+$/u, '') || label.slice(0, available);
 }
 
 /**

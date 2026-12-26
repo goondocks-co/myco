@@ -3,6 +3,7 @@ import { deploymentSummary, runnerAdministration, runnerOperation } from '../aut
 import { deviceAnswer, deviceError } from '../auth/device.js';
 import { RUNNER_NAME_PATTERN } from '../auth/runners.js';
 import { WORKER_HEARTBEAT_MS, WORKER_POLL_IDLE_MS } from '../constants.js';
+import { reportedVersion } from '../core/worker-selection.js';
 import { parseFleetPage } from '../core/fleet-page.js';
 import { namedDevice } from './device.js';
 import { notFound, objectBody, ok, type DecodedBody } from './scope.js';
@@ -23,7 +24,7 @@ function reported(value: unknown, shape: 'id' | 'text'): string | null {
 
 /** `POST /runners/contact`: what a runner reports about its machine, answered with its registration, its credential's term and the cadence it keeps. */
 export const handleRunnerContact = runnerOperation('contact', objectBody((body) => ({
-  machineId: reported(body.machineId, 'id'), os: reported(body.os, 'text'), version: reported(body.version, 'id'), update: body.update,
+  machineId: reported(body.machineId, 'id'), os: reported(body.os, 'text'), version: reportedVersion(body.version) ?? null, update: body.update,
   readiness: body.availability === undefined && body.arch === undefined ? null : {
     arch: reported(body.arch, 'text'),
     state: (['ready', 'settling', 'user_active', 'incompatible', 'unknown'] as const).includes(body.availability as RunnerAvailability) ? body.availability as RunnerAvailability : 'unknown',

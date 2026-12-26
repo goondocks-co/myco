@@ -67,11 +67,12 @@ import { failuresRetrying, repositoryFailuresRetrying } from './outcome-retry.js
 import type { StorageAnswer, StorageNotice, StorageSummary } from '@goondocks/myco-shared/storage-contract';
 import { readStorage, storageNotice, storageSummary } from './storage-report.js';
 import { quickJobsHold } from './completion/configured-provider.js';
-import type { QuickJobsHold } from '@goondocks/myco-shared/settings-contract';
+import type { DeploymentTarget, QuickJobsHold } from '@goondocks/myco-shared/settings-contract';
 import { jobArea, keyDecisionHold, membershipUpgradePhase, type DecisionHold, type DecisionProvider, type JobArea } from '@goondocks/myco-shared/vocabulary';
 import { heldDecisionProviders } from './decision/decisions.js';
-import { jobFailures } from '../db/maintenance/job-failures.js';
+import { jobFailures, type JobFailureRow } from '../db/maintenance/job-failures.js';
 import { jobAreaOf } from './jobs.js';
+import { STORED_FILES, STORED_FILES_NOTICED } from './stored-files.js';
 
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
@@ -114,6 +115,7 @@ export type AttentionItem =
   | { kind: 'people_in_no_project'; tone: 'warn'; people: number }
   | { kind: 'run_body_stuck'; tone: 'warn'; bodies: StuckRunBody[]; hasMore: boolean }
   | { kind: 'job_failing'; tone: 'warn'; affects: JobArea; jobs: string[]; reason: string; failures: number; since: number; latestAt: number }
+  | { kind: 'stored_files_failing'; tone: 'bad'; target: DeploymentTarget; reason: string; since: number; latestAt: number }
   | { kind: 'schema_mismatch'; tone: 'bad'; expected: number; found: number | null }
   | NonNullable<Awaited<ReturnType<typeof unreadableSecrets>>>
   | { kind: 'quick_jobs_held'; tone: 'warn'; hold: QuickJobsHold }
@@ -131,7 +133,7 @@ export interface AttentionAnswer {
   storage: StorageSummary | null;
 }
 
-type Rule = { kind: AttentionKind; read: (env: ServerEnv, now: number, harnessFacts: () => Promise<HarnessAttentionFact[]>, metadata: () => Promise<StatusMetadata>, repositoryFacts: () => Promise<RepositoryNotice[]>, storage: Promise<StorageAnswer>) => Promise<AttentionItem[]> };
+type Rule = { kind: AttentionKind; read: (env: ServerEnv, now: number, harnessFacts: () => Promise<HarnessAttentionFact[]>, metadata: () => Promise<StatusMetadata>, repositoryFacts: () => Promise<RepositoryNotice[]>, storage: Promise<StorageAnswer>, failures: () => Promise<JobFailureRow[]>) => Promise<AttentionItem[]> };
 
 /** When the recovery producer's last attempt began, where it is complete. */
 async function lastBackup(recovery: NonNullable<ServerEnv['recovery']>): Promise<number | null> {
@@ -324,8 +326,8 @@ const RULES: readonly Rule[] = [
   {
     // One item for each thing a person notices, whatever number of jobs behind it fail.
     kind: 'job_failing',
-    read: async (env) => {
-      const failing = (await jobFailures(env.db)).filter((row) => row.failures >= JOB_FAILURES_NOTICED && row.latestAt - row.since >= JOB_FAILING_MS);
+    read: async (_env, _now, _harnessFacts, _metadata, _repositoryFacts, _storage, failures) => {
+      const failing = (await failures()).filter((row) => row.failures >= JOB_FAILURES_NOTICED && row.latestAt - row.since >= JOB_FAILING_MS);
       return jobArea.values.flatMap((affects): AttentionItem[] => {
         const rows = failing.filter(({ job }) => jobAreaOf(job) === affects).sort((a, b) => b.latestAt - a.latestAt || b.failures - a.failures);
         const [latest] = rows;
@@ -333,6 +335,11 @@ const RULES: readonly Rule[] = [
           failures: Math.max(...rows.map(({ failures }) => failures)), since: Math.min(...rows.map(({ since }) => since)), latestAt: latest.latestAt }];
       });
     },
+  },
+  {
+    kind: 'stored_files_failing',
+    read: async (env, _now, _harnessFacts, _metadata, _repositoryFacts, _storage, failures) => (await failures()).filter((row) => row.job === STORED_FILES && row.failures >= STORED_FILES_NOTICED)
+      .map(({ reason, since, latestAt }) => ({ kind: 'stored_files_failing', tone: 'bad', target: env.platform.name, reason, since, latestAt })),
   },
 ];
 
@@ -345,7 +352,9 @@ export async function readAttention(env: ServerEnv, now: number): Promise<Attent
   let pendingRepositoryFacts: Promise<RepositoryNotice[]> | undefined;
   const repositoryFacts = () => pendingRepositoryFacts ??= readRepositoryAttention(env);
   const storage = readStorage(env, now);
-  const settled = await Promise.allSettled(RULES.map((rule) => rule.read(env, now, harnessFacts, metadata, repositoryFacts, storage)));
+  let pendingFailures: Promise<JobFailureRow[]> | undefined;
+  const failures = () => pendingFailures ??= jobFailures(env.db);
+  const settled = await Promise.allSettled(RULES.map((rule) => rule.read(env, now, harnessFacts, metadata, repositoryFacts, storage, failures)));
   const items: AttentionItem[] = [];
   const unavailable: AttentionKind[] = [];
   settled.forEach((outcome, i) => {

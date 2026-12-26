@@ -9,17 +9,20 @@ import { harnessName } from '@goondocks/myco-shared/execution-profile';
 import { isStoredKeyFailure } from '@goondocks/myco-shared/run-diagnostic';
 import { signInHold } from '@goondocks/myco-shared/run-holds';
 import { runnerDisplay, type RunnerFleetRecord } from '@goondocks/myco-shared/runner-fleet';
-import { EXTRACTION_TASK } from './task-catalogue.js';
+import { EXTRACTION_TASK, TITLING_TASK } from './task-catalogue.js';
 import { machineReady, rowReport, type Judged, type WorkerFleetRow } from './worker-contacts.js';
 import { evaluateExecution, reportFacts, type Evaluation, type LoginStep } from './worker-selection.js';
 
 /** One kind of work on one runner, as the evaluator answers it. */
 export type JudgedWork = Evaluation<true> & { task: string };
 
-/** Each kind of agent work on one runner, judged as a claim from it would be. */
-export function judgeRunner(row: WorkerFleetRow, settings: ReadonlyMap<string, string>, login: LoginStep<true>, judged: Judged): Promise<JudgedWork[]> {
+/** Every kind of automatic work an agent does here: titles too, where no model of the server's answers them. */
+export const automaticWork = (titlesNeedAgent: boolean): readonly string[] => titlesNeedAgent ? [...AGENT_WORK_TASKS, TITLING_TASK] : AGENT_WORK_TASKS;
+
+/** Each of these kinds of work on one runner, judged as a claim from it would be. */
+export function judgeRunner(row: WorkerFleetRow, tasks: readonly string[], settings: ReadonlyMap<string, string>, login: LoginStep<true>, judged: Judged): Promise<JudgedWork[]> {
   const report = rowReport(row, judged);
-  return Promise.all(AGENT_WORK_TASKS.map(async task => ({ task, ...await evaluateExecution(task, report.offers, settings, report.list, login, reportFacts(report)) })));
+  return Promise.all(tasks.map(async task => ({ task, ...await evaluateExecution(task, report.offers, settings, report.list, login, reportFacts(report)) })));
 }
 
 /** Where a runner's reasons are worded for. */
@@ -60,12 +63,12 @@ function readyWords(standing: AgentWorkStanding | undefined): string {
  * Set each enabled runner's standing, and its readiness where the machine is ready: not ready when no kind of agent work
  * can run there, else ready with the agent that would take learning.
  */
-export async function applyAgentStandings(fleet: readonly WorkerFleetRow[], settings: ReadonlyMap<string, string>, login: LoginStep<true>,
+export async function applyAgentStandings(fleet: readonly WorkerFleetRow[], tasks: readonly string[], settings: ReadonlyMap<string, string>, login: LoginStep<true>,
   judged: Judged, includeSignIn: boolean): Promise<void> {
   await Promise.all(fleet.map(async (row) => {
     const details = row.runnerDetails;
     if (details === undefined || details.state === 'removed' || details.offers === null) return;
-    row.work = await judgeRunner(row, settings, login, judged);
+    row.work = await judgeRunner(row, tasks, settings, login, judged);
     const standings = runnerStandings(row, row.work, includeSignIn);
     details.agentWork = standings;
     if (!machineReady(details.readiness)) return;

@@ -28,7 +28,7 @@ export interface MemberRow extends PersonRow {
   createdAt: number;
   revokedAt: number | null;
   revokedBy: string | null;
-  /** Brought in held by a restore from another server: listed, unable to sign in, until the owner re-admits them by assigning a role. */
+  /** Brought in held by a restore from another server: listed apart from those removed here, unable to sign in until the owner re-admits them. */
   awaitingAdmission?: boolean;
   /** How many of this member's own runtimes authenticate now; null while the server is still counting. */
   liveCredentials: number | null;

@@ -99,6 +99,7 @@ export function PeopleList({ live, held, removed, viewerId, isOwner, ownerMember
   const [roleStale, setRoleStale] = useState(false);
   const [readmitting, setReadmitting] = useState<MemberRow | null>(null);
   const [readmitError, setReadmitError] = useState<string | null>(null);
+  const readmit = (member: MemberRow) => { setReadmitError(null); actions.changeRole.reset(); setReadmitting(member); };
   const placed = usePlaced();
   const [viewing, setViewing] = useState<MemberRow | null>(null);
   const [adding, setAdding] = useState<AddTarget | null>(null);
@@ -139,7 +140,7 @@ export function PeopleList({ live, held, removed, viewerId, isOwner, ownerMember
                   <span className="t-body text-ink-2">{nameOfPerson(member)}</span>
                   <span className="t-small text-muted">From another server’s export. They can’t sign in until the owner re-admits them.</span>
                 </div>
-                {isOwner && <Button onClick={() => { setReadmitError(null); actions.changeRole.reset(); setReadmitting(member); }}>Re-admit</Button>}
+                {isOwner && <Button onClick={() => readmit(member)}>Re-admit</Button>}
               </li>
             ))}
           </ul>
@@ -154,10 +155,11 @@ export function PeopleList({ live, held, removed, viewerId, isOwner, ownerMember
                 return (
                   <li key={member.id} className="flex items-center gap-s3 px-s4 py-s3">
                     <Avatar name={nameOfPerson(member)} />
-                    <div className="flex min-w-0 flex-col">
+                    <div className="flex min-w-0 flex-1 flex-col">
                       <span className="t-body text-ink-2">{nameOfPerson(member)}</span>
-                      <span className="t-small text-muted">Removed {agoWords(member.revokedAt!, Date.now())}{by === null ? '' : ` by ${by}`}</span>
+                      <span className="t-small text-muted">Removed {agoWords(member.revokedAt!, Date.now())}{by === null ? '' : ` by ${by}`}{isOwner ? '' : '. The owner can re-admit them.'}</span>
                     </div>
+                    {isOwner && <Button onClick={() => readmit(member)}>Re-admit</Button>}
                   </li>
                 );
               })}
@@ -171,8 +173,8 @@ export function PeopleList({ live, held, removed, viewerId, isOwner, ownerMember
         onOpenChange={(open) => { if (!open) setRemoving(null); }}
         title={self ? 'Remove yourself?' : `Remove ${removingName}?`}
         description={self
-          ? 'This is you. Your machines stop writing, your invitations are withdrawn, and you can no longer sign in. Your history stays.'
-          : `Their machines stop writing at once, their open invitations are withdrawn, and they can no longer sign in. Their history stays. ${MEMBER_KEEPS_MACHINES}`}
+          ? 'This is you. Your machines stop writing, your invitations are withdrawn, the telemetry keys you made stop working, and you can no longer sign in. Your history stays.'
+          : `Their machines stop writing at once, their open invitations are withdrawn,${removing?.role === 'admin' ? ' the telemetry keys they made stop working,' : ''} and they can no longer sign in. Their history stays. ${MEMBER_KEEPS_MACHINES}`}
         confirmLabel={self ? 'Remove myself' : 'Remove from this server'}
         pending={actions.revokeMember.isPending}
         error={removeError}
@@ -222,7 +224,7 @@ export function PeopleList({ live, held, removed, viewerId, isOwner, ownerMember
         open={readmitting !== null}
         onOpenChange={(open) => { if (!open) setReadmitting(null); }}
         title={`Re-admit ${readmitting === null ? '' : nameOfPerson(readmitting)}?`}
-        description={`They can sign in with their GitHub account again, as ${readmitting?.role === 'admin' ? 'an admin' : 'a member'}. Their machines need adding again.`}
+        description={`${readmitting?.linked === false ? 'They come back' : 'They can sign in with their GitHub account again,'} as ${readmitting?.role === 'admin' ? 'an admin' : 'a member'}. Each of their machines needs a new sign-in.`}
         confirmLabel="Re-admit"
         tone="primary"
         pending={actions.changeRole.isPending}

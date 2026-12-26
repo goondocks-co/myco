@@ -77,6 +77,7 @@ import { observeLegacyMigration } from '@myco/member/legacy-confirmation.js';
 export { observeLegacyMigration, legacyConfirmationObserver } from '@myco/member/legacy-confirmation.js';
 import { legacyProjectNames, legacyRealpath, legacyVaultStamp } from '@myco/member/legacy-sources.js';
 import { LifecycleLock } from '@myco/utils/lifecycle-lock.js';
+import { count } from '@goondocks/myco-shared/count-words';
 import { commandLine } from '@goondocks/myco-shared/shell-command';
 import { legacyStrayHistoryLines, dismissLegacyEarlierCopies } from '@myco/member/legacy-strays.js';
 import { planLegacyProjects, repositoryPresent, type LegacyDestination } from '@myco/member/legacy-placement.js';
@@ -563,7 +564,7 @@ function prepareCutover(cutover: CutoverPlan, deps: CutoverDeps) {
   }
   out('   nothing another installation holds is in the way');
   if (elsewhere.length > 0) {
-    out(`   warning: the 1.4 vaults record ${elsewhere.reduce((n, [, c]) => n + c, 0)} sessions under ${elsewhere.map(([m]) => m).join(', ')}, not this machine's id (${machineId}); those sessions are left for that machine to import`);
+    out(`   warning: the 1.4 vaults record ${count(elsewhere.reduce((n, [, c]) => n + c, 0), 'session')} under ${elsewhere.map(([m]) => m).join(', ')}, not this machine's id (${machineId}); those sessions are left for that machine to import`);
   }
 
   // The plan: every change, decided now, in the order it is made.

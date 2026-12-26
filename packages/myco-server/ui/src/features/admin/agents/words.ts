@@ -1,6 +1,5 @@
 /** Who does Myco's work, in words: each login and who pays, how each entry stands on the runners, and what a test found. */
 import { AGENT_TEST_CAPABILITY, type AgentEntry, type AgentsList, type AgentTest, type EntryStanding, type Login, type LoginKind, type LoginPays, type ListNotice, type RunnerOnList } from '@goondocks/myco-shared/agents-list';
-import { AGENT_WORK_TASKS } from '@goondocks/myco-shared/agent-work';
 import { HARNESS_CREDENTIALS, credentialKind } from '@goondocks/myco-shared/harness-providers';
 import type { LoginFailure } from '@goondocks/myco-shared/run-diagnostic';
 import { loginHoldFailure } from '@goondocks/myco-shared/run-holds';
@@ -250,6 +249,6 @@ export function testProblem(test: AgentTest, waitedOut: boolean): { title: strin
   };
 }
 
-/** Every kind of work no entry takes on a runner, as its row says it; null where none waits. */
+/** Every kind of work no entry takes on a runner, as its row says it; null where none waits, or where no entry takes any and the row says so itself. */
 export const waitingWords = (runner: RunnerOnList): string | null =>
-  runner.waiting.length === 0 || AGENT_WORK_TASKS.every((task) => runner.waiting.includes(task)) ? null : `${waitWords(runner.waiting)}: nothing on the list can do it there.`;
+  runner.waiting.length === 0 || runner.standings.every(({ takes }) => takes.length === 0) ? null : `${waitWords(runner.waiting)}: nothing on the list can do it there.`;

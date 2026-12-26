@@ -1,6 +1,6 @@
 import { HARNESS_STOP_FEATURE } from '@goondocks/myco-shared/run-protocol';
-import { NEXT_BACKGROUND_WORK } from './db/schema-vNEXT-background-work.js';
-export const SERVER_SCHEMA_VERSION = NEXT_BACKGROUND_WORK;
+import { NEXT_READMISSION } from './db/schema-vNEXT-readmission.js';
+export const SERVER_SCHEMA_VERSION = NEXT_READMISSION;
 export const SERVER_AUTOMATIC = 'server.update.automatic';
 export const SERVER_CHANNEL = 'server.update.channel';
 /** How long a member token lives before it must be refreshed. */
@@ -24,8 +24,8 @@ export const HARNESS_MEMBER_ID = 'mem_harness';
 export const RUN_ID_PREFIX = 'run_';
 
 /**
- * The `revoked_by` of every authority row an import from another Deployment inserted. On a member it is a hold the
- * owner can lift by assigning the member a role; on a bearer credential, key or grant it is final.
+ * The `revoked_by` of every authority row an import from another Deployment inserted. On a member it is a hold, listed
+ * apart from a removal; on a bearer credential, key or grant it is final.
  */
 export const FOREIGN_LINEAGE_REVOKER = 'foreign-lineage-restore';
 
