@@ -210,12 +210,13 @@ export async function run(args: readonly string[], deps: LoginDeps = {}): Promis
   const isDefault = recordDefaultDeployment(code.serverUrl, { mycoHome, now: deps.now?.() ?? Date.now(), replace: parsed.makeDefault });
   const pinned = chosen === null ? null : pinnedHomeLine(chosen, folder);
   if (pinned !== null) out(pinned);
-  out(`Signed in to ${code.serverUrl} as ${answer.memberLabel ?? answer.memberId} (${answer.owner === true ? 'owner' : answer.role}).`);
+  out(`Signed in to ${code.serverUrl}${answer.memberLabel ? ` as ${answer.memberLabel}` : ''} (${answer.owner === true ? 'owner' : answer.role}).`);
   out(`Signed in to the wrong Myco? \`myco logout ${code.serverUrl}\` removes this machine from it.`);
   // The settings the Deployment holds for this machine are cached before the first session reads them.
   if (deps.setupCapture) await seedMachineSettings({ serverUrl: code.serverUrl, token: answer.token }, { mycoHome, fetch: deps.fetch });
   else await settleCaptureFolders(code.serverUrl, { mycoHome, fetch: deps.fetch, now: deps.now, ask: deps.ask ?? askOnTerminal, folders: parsed.folders, stdout: out });
-  if (!deps.setupCapture?.connectsProject) out('  No project yet. Connect a repository with `myco member join` inside it.');
+  const entries = listRegistryEntries(mycoHome).filter((entry) => deploymentUrl(entry.serverUrl) === deploymentUrl(code.serverUrl));
+  if (entries.length === 0 && !deps.setupCapture?.connectsProject) out('  No project yet. Connect a repository with `myco member join` inside it.');
   const held = readDefaultDeployment(mycoHome);
   // A repository met for the first time follows the folders of the Deployment new ones join, and of no other.
   if (!isDefault && held !== null) out(`  New repositories keep joining ${held.serverUrl}, by the folders set there; \`myco login --default ${deploymentUrl(code.serverUrl)}\` makes ${deploymentUrl(code.serverUrl)} the one they join, by its own folders.`);
@@ -244,7 +245,6 @@ export async function run(args: readonly string[], deps: LoginDeps = {}): Promis
   if (heldJoinsWait({ mycoHome, now: now() })) kickHelper({ projectId: JOIN_BUCKET, mycoHome, spawn: deps.spawn, now });
   if (deps.setupCapture) return true;
   for (const line of disconnectedLines(code.serverUrl, mycoHome)) err(`  ${line}`);
-  const entries = listRegistryEntries(mycoHome).filter((entry) => deploymentUrl(entry.serverUrl) === deploymentUrl(code.serverUrl));
   if (entries.length === 0) return true;
   await withSignInCapture({ fetch: deps.fetch, now, stdout: out }, async capture => {
     const { fetch: fetchImpl, budget, signal } = capture;

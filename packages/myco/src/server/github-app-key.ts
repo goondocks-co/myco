@@ -31,10 +31,12 @@ export async function proveAppKey(clientId: string, privateKey: string, fetchImp
  * and what to choose there. GitHub returns the browser to the server, so a server that is not answering is started
  * first; an organization's installation is made by one of its owners.
  */
-export function installStep(log: (line: string) => void, app: { slug: string; owner: GitHubAppOwner | null }, serverAnswers = true): void {
+export function installStep(log: (line: string) => void, app: { slug: string; owner: GitHubAppOwner | null }, timing: 'ready' | 'planned' | 'stopped'): void {
   const pages = githubAppPages(app.slug, app.owner);
   const where = app.owner === null ? '' : ` on ${ownerWords(app.owner)}`;
-  log(serverAnswers ? `Next: install the App${where}: ${pages.install}` : `Next: start the server (myco server install --target local), then open this link to install the App${where}: ${pages.install}`);
+  const when = timing === 'ready' ? 'Next: ' : timing === 'planned' ? 'Once the server is running, '
+    : 'Next: start the server (myco server install --target local), then open this link to ';
+  log(`${when}install the App${where}: ${pages.install}`);
   log(`  ${INSTALL_WORDS.reads}`);
   log(`  ${INSTALL_WORDS.choose}`);
   if (app.owner?.type === 'Organization') log(`  ${SETUP_WORDS.organizationInstall(app.owner.login)}`);

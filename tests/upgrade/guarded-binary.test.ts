@@ -886,7 +886,7 @@ it('keeps a machine that is also a runner at the release its server runs until t
   expect(await updateBinary('manual', { targetVersion: '2.0.0-alpha.1' }, deps)).toEqual({ kind: 'failed', reason: 'no release found for version 2.0.0-alpha.1' });
   expect(await updateBinary('automatic', {}, deps)).toMatchObject({ kind: 'skipped', reason: expect.stringContaining(`newer than ${url}`) });
   for (const targetVersion of [null, to]) {
-    expect(await updateBinary('manual', { targetVersion }, deps)).toMatchObject({ kind: 'failed', reason: expect.stringContaining('would take no work until that server is updated') });
+    expect(await updateBinary('manual', { targetVersion }, deps)).toMatchObject({ kind: 'failed', reason: expect.stringContaining('needs a newer data format') });
   }
   expect(await updateBinary('manual', { channel: 'alpha' }, deps)).toMatchObject({ kind: 'failed', reason: expect.stringContaining('myco update --channel alpha --ahead-of-server') });
   expect(stages).toBe(0);

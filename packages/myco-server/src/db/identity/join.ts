@@ -1,7 +1,8 @@
 import { matchesEnrollment } from './enrollment.js';
 import { MEMBER_ROLES_SQL } from '../../auth/roles.js';
 import { enrollmentAuthorityPredicate } from '../auth/write-predicates.js';
-import { GITHUB_LOGIN_KEY_PREFIX } from './member-naming.js';
+import { FIRST_MEMBER_KEY, FIRST_OWNER_MEMBER_LABEL } from '../../core/ownership.js';
+import { GITHUB_LOGIN_KEY_PREFIX, namesNobodySql } from './member-naming.js';
 import { memberLive } from '../liveness.js';
 import { assertion, read, refusalCode, write, type Bound } from '../index.js';
 import { notDueForReclaim } from './authority-retention.js';
@@ -37,9 +38,10 @@ const joinSpend = write<[now: number, runtime: string, keyHash: string], { id: s
   name: 'enrollment.joinSpend',
   sql: 'UPDATE enrollment_authorities SET used_at=?1,used_by_runtime=?2 WHERE key_hash=?3 AND used_at IS NULL AND revoked_at IS NULL RETURNING id',
 });
-const joinIdentity = read<[loginKeyPrefix: string, tokenId: string], { role: unknown; memberLabel: string | null; owner: number }>({
+const joinIdentity = read<[loginKeyPrefix: string, tokenId: string, placeholder: string, receiptKey: string], { role: unknown; memberLabel: string | null; owner: number }>({
   name: 'enrollment.joinIdentity',
-  sql: `SELECT m.role AS role,(SELECT value FROM schema_meta WHERE key=?1||m.github_id) AS memberLabel,${deploymentOwnerSql('m.id')} AS owner
+  sql: `SELECT m.role AS role,CASE WHEN ${namesNobodySql('m', '?3', '?4')}
+      THEN (SELECT value FROM schema_meta WHERE key=?1||m.github_id) ELSE m.label END AS memberLabel,${deploymentOwnerSql('m.id')} AS owner
     FROM member_credentials c JOIN members m ON m.id=c.member_id WHERE c.id=?2`,
 });
 
@@ -56,4 +58,4 @@ export function joinWrites(facts: JoinFacts): { admitted: Bound; member: readonl
   };
 }
 
-export const joinIdentityRead = (tokenId: string): Bound<{ role: unknown; memberLabel: string | null; owner: number }, 'read'> => joinIdentity.bind(GITHUB_LOGIN_KEY_PREFIX, tokenId);
+export const joinIdentityRead = (tokenId: string): Bound<{ role: unknown; memberLabel: string | null; owner: number }, 'read'> => joinIdentity.bind(GITHUB_LOGIN_KEY_PREFIX, tokenId, FIRST_OWNER_MEMBER_LABEL, FIRST_MEMBER_KEY);

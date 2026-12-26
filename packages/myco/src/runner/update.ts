@@ -57,7 +57,7 @@ export type RunnerUpdateContact = RunnerUpdateReport;
 export interface RunnerUpdateSelection {
   channel?: ReleaseChannel;
   targetVersion?: string;
-  /** The person was told that the runner takes no work until its server is updated, and goes ahead. */
+  /** The person chose to update beyond the server release. */
   aheadOfServer?: true;
 }
 export interface RunnerLocalArtifactInput { binaryPath: string; version: string; checkout: string; commit: string }
@@ -102,6 +102,7 @@ interface RunnerUpdateState {
   reportFloors?: Record<string, number>;
   /** A newer release may write a higher one: a record is judged by what it holds. */
   version: number;
+  /** Machine-wide automatic checks only. Each runner takes its own request at the next idle point. */
   nextCheckAt: number;
   lastProtocolAttemptAt?: number;
   lastCheckAt: number | null;
@@ -751,10 +752,6 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
   };
   const ownsTransaction = (tx: RunnerUpdateTransaction | undefined): tx is RunnerUpdateTransaction =>
     tx !== undefined && !tx.taskOnly && tx.serverUrl === serverUrl && tx.toVersion === currentVersion && tx.binaryPath === binaryPath;
-  const schedule = (state: RunnerUpdateState, at: number, request?: RunnerUpdateRequest): void => {
-    const pending = state.requests?.[serverUrl];
-    state.nextCheckAt = pending && pending.id !== request?.id ? 0 : at;
-  };
   const boundsOf = (state: RunnerUpdateState): ServedBound[] => servedBounds(home, state.servers, now(), serverUrl);
   const heldWords = (held: { version: string; by: ServedBound }, { channel: named, targetVersion }: RunnerUpdateSelection): string => heldReleaseWords(held.version, held.by,
     `myco runner update --server ${serverUrl}${named === undefined ? '' : ` --channel ${named}`}${targetVersion === undefined ? '' : ` --target-version ${targetVersion}`} --ahead-of-server`);
@@ -794,7 +791,6 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
       if (queued?.manual !== true && (queued === undefined || queued.requestedAt <= request.requestedAt)) {
         endRequest(state, serverUrl);
         (state.requests ??= {})[serverUrl] = request;
-        state.nextCheckAt = 0;
       }
     });
   };
@@ -930,7 +926,6 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
     changeState(state => {
       endRequest(state, serverUrl);
       (state.requests ??= {})[serverUrl] = { id: crypto.randomUUID(), requestedAt: now(), manual: true, clearBlock: true, ...selection };
-      state.nextCheckAt = 0;
     });
   };
   const queueLocal = (input: RunnerLocalArtifactInput, aheadOfServer?: true): void => {
@@ -964,7 +959,6 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
         endRequest(next, serverUrl);
         (next.requests ??= {})[serverUrl] = { id: crypto.randomUUID(), requestedAt: now(), manual: true,
           clearBlock: true, targetVersion: candidate.version, localCandidate: candidate, ...(aheadOfServer ? { aheadOfServer } : {}) };
-        next.nextCheckAt = 0;
       });
     } finally { held.lock.release(); }
     } finally { installation.release(); }
@@ -1165,12 +1159,12 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
         changeState(next => { next.taskRefresh = next.taskRefresh?.filter(url => url !== serverUrl); });
       }
       const request = state.requests?.[serverUrl];
-      if (now() < state.nextCheckAt) return 'continue';
+      if (!request && now() < state.nextCheckAt) return 'continue';
       const localCandidate = request?.localCandidate;
       const releaseChannel = channelFor(request);
       const unable = cannotUpdate(request);
       if (releaseChannel === null || unable !== undefined) {
-        changeState(next => { schedule(next, now() + jitter(), request); if (request) report(next, 'refused', currentVersion, unable, request); });
+        changeState(next => { next.nextCheckAt = now() + jitter(); if (request) report(next, 'refused', currentVersion, unable, request); });
         return 'continue';
       }
       const recordsAutomaticCandidate = request?.targetVersion === undefined && releaseChannel === channel();
@@ -1180,7 +1174,7 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
       if (!current.runs) {
         changeState(next => {
           report(next, 'refused', localCandidate?.version ?? currentVersion, 'installed runner changed before handoff: ' + current.detail, request);
-          schedule(next, now() + jitter(), request);
+          next.nextCheckAt = now() + jitter();
         });
         return 'continue';
       }
@@ -1188,7 +1182,7 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
         const retired = changeState(next => {
           if (next.requests?.[serverUrl]?.id !== request?.id) return false;
           report(next, 'no_update', currentVersion, undefined, request);
-          schedule(next, now() + jitter(), request);
+          next.nextCheckAt = now() + jitter();
           return true;
         });
         if (retired) cleanupGuardian(true);
@@ -1207,7 +1201,7 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
         const held = found.held !== undefined && (refs === null || refs.targetVersion === currentVersion) ? found.held : undefined;
         changeState(next => {
           delete next.metadataFailure;
-          next.lastCheckAt = now(); schedule(next, now() + jitter(), request); next.failures = 0;
+          next.lastCheckAt = now(); next.nextCheckAt = now() + jitter(); next.failures = 0;
           if (recordsAutomaticCandidate) { next.releaseChannel = releaseChannel; next.releaseBounds = releaseBounds; }
           if (recordsAutomaticCandidate && !found.unchanged) {
             next.latestVersion = refs?.targetVersion ?? null; next.etag = found.etag;
@@ -1221,7 +1215,7 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
           catch (error) { log(`runner update notice cache could not be saved: ${sanitizeRunnerUpdateReason(String(error))}`); }
         }
       } catch (error) {
-        changeState(next => { next.failures++; schedule(next, now() + backoff(next.failures), request); report(next, 'failed', currentVersion, String(error), request); });
+        changeState(next => { next.failures++; next.nextCheckAt = now() + backoff(next.failures); report(next, 'failed', currentVersion, String(error), request); });
         return 'continue';
       }
       if (!localCandidate && refs === null) return 'continue';
@@ -1232,7 +1226,7 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
       const version = localCandidate?.version ?? refs!.targetVersion;
       const hold = heldBack(read(), version);
       if (hold !== undefined) {
-        changeState(next => { schedule(next, Math.min(hold.until, now() + jitter()), request); if (request) report(next, 'refused', version, hold.reason, request); });
+        changeState(next => { next.nextCheckAt = Math.min(hold.until, now() + jitter()); if (request) report(next, 'refused', version, hold.reason, request); });
         return 'continue';
       }
       let attempt = read().attempts?.[version];
@@ -1243,7 +1237,7 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
       const refuse = (reason: string): void => changeState(next => {
         const retry = (next.attempts ??= {})[version] ?? attempt!;
         retry.failures++; retry.nextRetryAt = now() + backoff(retry.failures); next.attempts[version] = retry;
-        schedule(next, retry.nextRetryAt, request); report(next, 'refused', version, reason, request, retry.id);
+        next.nextCheckAt = retry.nextRetryAt; report(next, 'refused', version, reason, request, retry.id);
       });
       const probe = deps.probe ?? strictRunnerReleaseProbe;
       if (localCandidate) {
@@ -1267,7 +1261,7 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
       const staged = localCandidate ? { stagedPath: localCandidate.binaryPath } : await stageRelease();
       if (signal?.aborted) {
         if (!localCandidate) fs.rmSync(path.dirname(versionBinaryPath(home, platform, version, options.localAppData)), { recursive: true, force: true });
-        changeState(next => { schedule(next, now(), request); });
+        changeState(next => { next.nextCheckAt = now(); });
         return 'continue';
       }
       if ('error' in staged) { refuse(staged.error); return 'continue'; }

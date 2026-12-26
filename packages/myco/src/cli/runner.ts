@@ -64,7 +64,7 @@ After dashboard removal, run uninstall before registering again.
 
 By itself a runner updates no further than the release its server runs, and
 follows once the server is updated. --ahead-of-server goes further: the runner
-then takes no work until its server is updated.
+cannot take work if it needs a newer data format than the server uses.
 
 A runner holds its own credential, separate from any member's. An administrator
 chooses its agents and the login each one uses on the dashboard, under

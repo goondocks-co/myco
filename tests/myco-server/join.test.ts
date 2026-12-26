@@ -82,10 +82,11 @@ describe('member join', () => {
   it('adds a runtime to an existing member when the key names one, so one person on two machines is one identity', async () => {
     const r = await rig();
     const first = await json(await r.join({ key: (await r.key()).key, machineId: 'machine_1' }));
+    r.e.sqlite.run("UPDATE members SET label='Robin' WHERE id=?", [first.memberId as string]);
     const second = await json(await r.join({ key: (await r.key({ memberId: first.memberId as string })).key, machineId: 'machine_2' }));
 
     expect([first.joined, second.joined]).toEqual([true, true]);
-    expect(second.memberId).toBe(first.memberId);
+    expect(second).toMatchObject({ memberId: first.memberId, memberLabel: 'Robin' });
     expect(second.tokenId).not.toBe(first.tokenId);
     // Two credentials, two machines, one member — and each credential keeps its own machine.
     expect(r.e.sqlite.query(`SELECT member_id, machine_id FROM member_credentials ORDER BY machine_id`).all()).toEqual([

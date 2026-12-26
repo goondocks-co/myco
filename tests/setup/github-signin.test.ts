@@ -399,7 +399,9 @@ describe('durable registration recovery', () => {
     const target: SignInTarget = { kind: 'local', paths };
     const github = fakeGitHub();
     const options = { url, target, fetchImpl: github.registrationFetch, timeoutMs: 1000 };
-    expect((await registerThroughBrowser(options)).verified).toMatchObject({ pendingStart: true });
+    const lines: string[] = [];
+    expect((await registerThroughBrowser({ ...options, startPlanned: true, log: line => lines.push(line) })).verified).toMatchObject({ pendingStart: true });
+    expect(lines.join('\n')).toContain('Once the server is running, install the App');
     expect(fs.existsSync(signInPendingPath(target))).toBe(false);
     expect(readLocalSecrets(paths).GITHUB_CLIENT_ID).toBe(SETUP_APP.clientId);
     expect((await registerThroughBrowser(options)).verified).toMatchObject({ pendingStart: true });
@@ -518,6 +520,7 @@ describe('GitHub App names', () => {
     const host = 'myco-server.example-account.workers.dev';
     const hash = createHash('sha256').update(host).digest('hex').slice(0, 4);
     expect(await defaultAppName(`https://${host}`)).toBe(`Myco (myco-server-${hash})`);
+    expect(await defaultAppName('http://localhost:8787', 'engineering-workstation')).toMatch(/^Myco \(engineering-[a-f0-9]{4}:8787\)$/);
     const a = await defaultAppName('https://same-name.very-long-account-a.workers.dev');
     const b = await defaultAppName('https://same-name.very-long-account-b.workers.dev');
     expect(a).not.toBe(b);

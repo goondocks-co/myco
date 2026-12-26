@@ -281,7 +281,7 @@ async function updateRunnerIdle(serverUrl: string, checkOnly: boolean, deps: Run
       }
     }
     if (await saidHeld(update, deps, selection)) return false;
-    if (await saidInstalled(serverUrl, home, update, deps, selection, 'Runner is busy; checking whether a newer release exists.')) return true;
+    if (await saidInstalled(serverUrl, home, update, deps, selection, 'Checking whether a newer release exists.')) return true;
     queue();
     if (leavingSource) out('Source build replacement with the selected channel release is queued; the binary stays unchanged until the runner is idle.');
     // Nothing has checked for a release yet, so only a version the request itself names is known.
@@ -289,7 +289,7 @@ async function updateRunnerIdle(serverUrl: string, checkOnly: boolean, deps: Run
     summary('queued; binary unchanged until the runner is idle', undefined, request?.localCandidate?.version ?? request?.targetVersion ?? 'the newest release');
     const job = instance.holder === null ? undefined : runningJob(runnerRunRoot(serverUrl, home), instance.holder.pid);
     if (job !== undefined) out(`The runner updates when its running job has finished: ${jobWords(job, (deps.now ?? Date.now)())}. To stop that job and update at once, run ${deps.nowCommand ?? `myco runner update --now --server ${serverUrl}`}. The job then starts again by itself.`);
-    out(`${job === undefined ? 'Runner is busy; the update is queued for between runs. ' : ''}Next: myco runner status --server ${serverUrl}`);
+    out(`${job === undefined ? 'Update queued. The runner checks between jobs. ' : ''}Next: myco runner status --server ${serverUrl}`);
     return true;
   }
   let result: Awaited<ReturnType<RunnerUpdateController['idle']>>;

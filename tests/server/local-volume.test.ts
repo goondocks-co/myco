@@ -81,9 +81,24 @@ it('releases failed operations and holds an asynchronous publication until it fi
   try {
     await expect(new LocalVolume(paths).serve(serving(paths, async () => { throw new Error('start failed'); }))).rejects.toThrow('start failed');
     await expect(new LocalVolume(paths).exclusive(async () => { throw new Error('copy failed'); })).rejects.toThrow('copy failed');
-    const copying = new LocalVolume(paths).exclusive(() => held);
+    const volume = new LocalVolume(paths);
+    const abandoned = () => {
+      const dir = fs.mkdtempSync(path.join(path.dirname(paths.root), '.local-restore-'));
+      fs.mkdirSync(resolveLocalPaths(dir).blobDir, { recursive: true });
+      return dir;
+    };
+    const stale = abandoned();
+    let live = '';
+    const copying = volume.restore(dir => { live = dir; return held; });
+    expect(fs.existsSync(stale)).toBe(false);
+    await expect(volume.serve(serving(paths))).rejects.toThrow('volume is in use');
+    expect(() => volume.restore(async () => {})).toThrow('volume is in use');
+    expect(fs.existsSync(live)).toBe(true);
     expect(() => writeLocalRecord(DEFAULT_LOCAL_RECORD, paths)).toThrow('volume is in use');
     release(); await copying;
+    const leftover = abandoned();
+    await (await volume.serve(serving(paths))).stop();
+    expect(fs.existsSync(leftover)).toBe(false);
     writeLocalRecord(DEFAULT_LOCAL_RECORD, paths);
     expect(readLocalRecord(paths)).toEqual(DEFAULT_LOCAL_RECORD);
   } finally { release(); fs.rmSync(home, { recursive: true, force: true }); }

@@ -524,7 +524,7 @@ describe('explicit runner service opt-in', () => {
           withRunnerUpdateState(mycoHome, state => { delete state.requests; });
           await update(...args);
           expect(queued()).toBeUndefined();
-          expect(output.join('\n')).toContain('A runner on it would take no work until that server is updated. Run myco server update --target local on the machine that manages the server.');
+          expect(output.join('\n')).toContain('If the runner needs a newer data format, it cannot take work until that server is updated. Run myco server update --target local on the machine that manages the server.');
           expect(process.exitCode).toBe(1);
           process.exitCode = 0;
         }
@@ -1068,12 +1068,14 @@ describe('explicit runner service opt-in', () => {
 it('status shows the service offer and one service contact time while reporting the Deployment state without CLI detection', async () => {
   await enroll();
   await recordRunnerContact(SERVER, { runnerId: 'runner-one', deploymentId: 'dep-one' }, 500, mycoHome, { offered: ['claude-code', 'codex'], withheld: [] });
+  withRunnerUpdateState(mycoHome, state => { state.requests = { [SERVER]: { id: 'waiting', requestedAt: 500, manual: true } }; });
   for (const state of ['enabled', 'paused'] as const) {
     output.length = 0;
     const different = { ...deps(), detect: () => { throw new Error('status must not detect in the CLI environment'); }, fetch: contact(false, state) };
     expect(await run(['status'], different)).toBe(true);
     const text = output.join('\n');
     expect(text).toContain(`Deployment state: ${state}`);
+    expect(text).toContain('update requested at 1970-01-01T00:00:00.500Z');
     expect(text).toContain('harnesses offered: claude-code, codex');
     expect(text).toContain('observed: 1970-01-01T00:00:00.500Z');
     expect(text.match(/last contact:/g)).toHaveLength(1);

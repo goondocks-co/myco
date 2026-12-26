@@ -5,6 +5,7 @@ import { LifecycleLock, type LockHandle } from '@myco/utils/lifecycle-lock.js';
 import type { VolumeMetaKey } from '@goondocks/myco-server/native';
 import type { LocalDeploymentPaths } from './local.js';
 
+const RESTORE_PREFIX = '.local-restore-';
 const BACKUP_ADMISSION_LOCK = '.backup.lock';
 const VOLUME_BUSY = `The local Deployment volume is in use. If the server is running, stop it. ${LOCAL_SERVER_STOP} If another operation is using it, wait for it to finish. Then run this command again.`;
 
@@ -78,6 +79,28 @@ export class LocalVolume {
     return held.lock;
   }
 
+  /** The volume lease excludes every live restore, including one still preparing credentials. */
+  private clearRestores(): void {
+    const parent = path.dirname(this.paths.root);
+    for (const entry of fs.readdirSync(parent, { withFileTypes: true })) {
+      if (!entry.isDirectory() || !entry.name.startsWith(RESTORE_PREFIX) || !/^[A-Za-z0-9]{6}$/.test(entry.name.slice(RESTORE_PREFIX.length))) continue;
+      const dir = path.join(parent, entry.name);
+      if (fs.readdirSync(dir).every(name => name === 'server')) fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  restore<T>(publish: (stagingHome: string) => Promise<T>): Promise<T> {
+    return this.exclusive(async () => {
+      this.clearRestores();
+      if (fs.existsSync(this.paths.root)) throw new Error('recovery requires a fresh local Deployment directory; existing data was not changed');
+      const staging = fs.mkdtempSync(path.join(path.dirname(this.paths.root), RESTORE_PREFIX));
+      try {
+        fs.chmodSync(staging, 0o700);
+        return await publish(staging);
+      } finally { fs.rmSync(staging, { recursive: true, force: true }); }
+    });
+  }
+
   /** One mutation of the volume itself, with nothing else holding it. */
   exclusive<T>(write: () => Promise<T>): Promise<T>;
   exclusive<T>(write: () => T): T;
@@ -130,6 +153,7 @@ export class LocalVolume {
     try {
       for (let attempt = 1; ; attempt += 1) {
         volume = this.lease('shared');
+        this.clearRestores();
         if (!await startup.pending()) break;
         const before = startup.identity();
         volume.release();

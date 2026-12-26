@@ -16,8 +16,9 @@ import { MemberSpool } from '@myco/member/capture-observations.js';
 import { listSpoolDestinationsResult, anyRetirement, routingKey } from '@myco/member/routing.js';
 import type { RegistryEntry } from '@myco/member/registry.js';
 import { keptCaptureNext } from '@myco/member/project-gone.js';
-import { attemptDueAt, listAutoJoinStates } from '@myco/member/auto-join.js';
-import { heldCaptureSessionsForRoot } from '@myco/member/pending.js';
+import { attemptDueAt, connectionNotice, listAutoJoinStates } from '@myco/member/auto-join.js';
+import { machineAutoJoinLeaves } from '@myco/member/machine-settings.js';
+import { heldCaptureForRoot } from '@myco/member/pending.js';
 import { heldCaptureWords, serverHold, type ServerHold } from '@myco/member/server-hold.js';
 import { observationInstant } from './home-observations.js';
 import type { DoctorCheck } from './doctor-member.js';
@@ -54,14 +55,14 @@ const DOCTOR_TRANSCRIPT_IDLE_MS = TITLING_IDLE_CLOSE_MINUTES_DEFAULT * 60_000;
 const UNCONNECTED_FOLDER_PREVIEW_LIMIT = 3;
 const DELIVERY_GRACE_MS = HELPER_DEADLINE_MS + HELPER_LINGER_MS;
 
-type HeldPlace = { serverUrl: string; hold: ServerHold; nextAt: number; joining?: boolean };
+type HeldPlace = { serverUrl: string; hold: ServerHold; nextAt: number };
 
 /** The sessions each Deployment's hold keeps on this machine, one line for a Deployment and its reason. */
 class HeldCapture {
   readonly #byReason = new Map<string, HeldPlace & { sessions: number; locations: string[] }>();
 
   add(held: HeldPlace, sessions: number, location: string): void {
-    const key = `${deploymentUrl(held.serverUrl)} ${held.hold} ${held.joining === true}`;
+    const key = `${deploymentUrl(held.serverUrl)} ${held.hold}`;
     const same = this.#byReason.get(key);
     this.#byReason.set(key, { ...held, nextAt: Math.min(held.nextAt, same?.nextAt ?? Infinity), sessions: sessions + (same?.sessions ?? 0), locations: [...(same?.locations ?? []), location] });
   }
@@ -70,6 +71,27 @@ class HeldCapture {
     return [...this.#byReason.values()].map(held =>
       `${held.sessions} ${held.sessions === 1 ? 'session waits' : 'sessions wait'} on this machine in ${held.locations.join(', ')}: ${heldCaptureWords(held, now)}`);
   }
+}
+
+/** Capture waiting for a Project has no delivery route to drain. */
+export function joiningCapture(home: string, now: number, url?: string): Array<{ root: string; detail: string }> {
+  const rows: Array<{ root: string; detail: string }> = [];
+  for (const state of listAutoJoinStates(home)) {
+    const { root, serverUrl, hold } = state;
+    if (state.outcome === 'joined' || (url !== undefined && deploymentUrl(serverUrl) !== url)) continue;
+    const { sessions, discardAfter } = heldCaptureForRoot(root, home, serverUrl);
+    if (!sessions) continue;
+    const retention = discardAfter === null ? 'Capture stays here until the server answers.'
+      : now >= discardAfter ? `Retention ended at ${new Date(discardAfter).toISOString()}. Myco can discard this capture now.`
+      : `Held until ${new Date(discardAfter).toISOString()} unless connected sooner.`;
+    const reason = serverHold.has(hold)
+      ? heldCaptureWords({ serverUrl, hold, nextAt: attemptDueAt(state, now), joining: true }, now)
+      : state.asked === false && !state.heldElsewhere ? `This repository is excluded from reminders on ${serverUrl}. Run \`myco member join\` here to connect it. ${retention}`
+      : connectionNotice(state, machineAutoJoinLeaves(serverUrl, home).autoJoinRoots, retention)
+        ?? `Myco could not reach ${serverUrl}. Check your connection and run \`myco member join\` here. ${retention}`;
+    rows.push({ root, detail: `${sessions} ${sessions === 1 ? 'session waits' : 'sessions wait'} on this machine in ${root}: ${reason}` });
+  }
+  return rows;
 }
 
 /** Machine capture spans retained destinations as well as connected repositories. */
@@ -153,20 +175,15 @@ export function captureHealthChecks(home: string, entries: readonly RegistryEntr
       lossErrors.push(errorText);
     }
   }
+  const held = holds.words(now);
   if (options.destinations === undefined) {
     try {
-      for (const state of listAutoJoinStates(home)) {
-        if (!serverHold.has(state.hold)) continue;
-        const nextAt = attemptDueAt(state, now);
-        const count = heldCaptureSessionsForRoot(state.root, home, state.serverUrl);
-        if (count > 0) holds.add({ serverUrl: state.serverUrl, hold: state.hold, nextAt, joining: true }, count, state.root);
-      }
+      for (const row of joiningCapture(home, now)) held.push(row.detail);
     } catch (error) {
       readable = false;
       errors.push(`capture held for repositories still joining (${error instanceof Error ? error.message : String(error)})`);
     }
   }
-  const held = holds.words(now);
   const age = Number.isFinite(oldest) ? `${Math.max(0, Math.floor((now - oldest) / 60_000))} minutes ago` : 'unknown';
   const waiting = sessions === 0 && readable ? held.length === 0 ? 'nothing waiting to deliver' : null
     : `${readable ? '' : 'at least '}${sessions} ${sessions === 1 ? 'session' : 'sessions'} waiting (${eventSessions} with events, ${transcriptSessions} with transcripts); oldest activity ${age}${readable ? '' : '; some capture could not be checked'}`;

@@ -52,7 +52,7 @@ Options:
   --target-version <version>   Update to this exact version (flag form)
   --channel <alpha|beta|stable>      Update on this channel, this run only
   --ahead-of-server            On a runner: update past the release its server runs.
-                               It then takes no work until the server is updated
+                               Work pauses if the runner needs a newer data format
   --automatic <off|on>         Turn automatic member updates off or on; no update run
   --source-checkout <path>     Adopt this running source build from an absolute checkout
   --source-commit <commit>     Record its full 40-hex commit (requires --source-checkout)

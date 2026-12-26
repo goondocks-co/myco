@@ -9,7 +9,7 @@ import { pathIsAbsent, writePrivateFileAtomic } from './store.js';
  */
 import { HOOK_CONFIG } from '../hooks/hook-config.generated.js';
 import {
-  rootKeysFor, listLeftRepositories, joinStanding, JOIN_BUCKET, noticeOnce, notCapturedNotice, recordSessionSeen, requestJoin, rootKeyFor, silentRepository, sweepDone, readAutoJoinState, sessionMetUnconnected, pendingImportsDue, readOptOutStatus, awaitingProjectDue,
+  rootKeysFor, listLeftRepositories, canConnectOnDashboard, joinStanding, JOIN_BUCKET, noticeOnce, notCapturedNotice, recordSessionSeen, requestJoin, rootKeyFor, silentRepository, sweepDone, readAutoJoinState, sessionMetUnconnected, pendingImportsDue, readOptOutStatus, awaitingProjectDue,
 } from './auto-join.js';
 import { kickHelper } from './helper.js';
 import type { DetachedSpawn } from '../runtime/spawn-detached.js';
@@ -131,14 +131,16 @@ export function autoJoinHold(opts: {
   // Repositories met before auto-join existed are swept once, by the helper's join bucket.
   if (!sweepDone(opts.mycoHome)) opts.later(join);
   recordSessionSeen(rootKey, opts.sessionId, opts.mycoHome, serverUrl);
-  if (standing === 'due') {
+  // A new session lets the helper learn about a dashboard connection before the retry is due.
+  const checkConnection = opts.hookName === 'session-start' && canConnectOnDashboard(state);
+  if (standing === 'due' || (standing === 'waiting' && checkConnection)) {
     opts.later(() => requestJoin(opts.root, rootKey, serverUrl, opts.mycoHome, opts.now));
     opts.later(join);
   }
   // Every repository that has not joined holds what its hooks capture, for the TTL or to the cap: connecting it, from
   // "Needs you" or with `myco member join`, delivers it.
   const capture = hold(null);
-  const text = state === null ? null : notCapturedNotice({ ...state, serverUrl }, { autoJoinRoots: leaves.autoJoinRoots, asked }, readHeldEnd(rootKey, opts.mycoHome, serverUrl));
+  const text = state === null || checkConnection ? null : notCapturedNotice({ ...state, serverUrl }, { autoJoinRoots: leaves.autoJoinRoots, asked }, readHeldEnd(rootKey, opts.mycoHome, serverUrl));
   const notice = text !== null && hookTakesNotice(opts.hookName, opts.agent) && noticeOnce(opts.sessionId, opts.mycoHome, opts.now, serverUrl) ? text : null;
   return { ...capture, notice };
 }

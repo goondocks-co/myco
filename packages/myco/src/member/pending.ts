@@ -685,7 +685,13 @@ function pendingMetaWithCapture(dir: string, mycoHome: string): PendingMeta | nu
 
 /** Held capture is observed without expiring it or creating locks. */
 export function heldCaptureSessionsForRoot(root: string, mycoHome: string, serverUrl?: string): number {
+  return heldCaptureForRoot(root, mycoHome, serverUrl).sessions;
+}
+
+/** Observe held journals without expiring them. The first deadline covers the oldest capture across aliases. */
+export function heldCaptureForRoot(root: string, mycoHome: string, serverUrl?: string): Pick<PendingSummary, 'sessions' | 'discardAfter'> {
   const sessions = new Set<string>();
+  let deadline = Infinity;
   for (const { rootKey, dir } of pendingLocations(mycoHome, false, root)) {
     let meta: PendingMeta | null = null;
     try {
@@ -694,12 +700,14 @@ export function heldCaptureSessionsForRoot(root: string, mycoHome: string, serve
       if (meta === null || !pendingNamesRoot(root, rootKey, meta, dir, mycoHome)) continue;
       if (serverUrl !== undefined && meta.serverUrl !== normalizedServerUrl(serverUrl)) continue;
       const spool = new MemberSpool(null, { mycoHome, dir, initialize: false, createReadLocks: false });
-      for (const session of [...spool.sessionIds(), ...spool.stateSessionIds()]) sessions.add(session);
+      const ids = [...spool.sessionIds(), ...spool.stateSessionIds()];
+      if (ids.length) deadline = Math.min(deadline, discardAfter(meta) ?? Infinity);
+      for (const session of ids) sessions.add(session);
     } catch (error) {
       reportPendingRootFailure(root, rootKey, meta, dir, mycoHome, error);
     }
   }
-  return sessions.size;
+  return { sessions: sessions.size, discardAfter: Number.isFinite(deadline) ? deadline : null };
 }
 
 function pendingNamesRoot(root: string, rootKey: string, meta: Pick<PendingMeta, 'root'>, dir: string, mycoHome: string,

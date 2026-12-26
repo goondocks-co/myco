@@ -26,7 +26,7 @@ import path from 'node:path';
 import { getMachineId } from '../machine-id.js';
 import { resolveMycoHome } from '../paths/home.js';
 import {
-  clearJoinRequest, clearPendingImport, dropJoinRequest, attemptDueAt, JOIN_BUCKET, isLeft, leftForConnection, joinStanding, listJoinRequests, listPendingImports, pendingImportWork, markSweepDone, placeRepository, askedAbout, enclosingFolders, settingsMoved, queueImport,
+  clearJoinRequest, clearPendingImport, dropJoinRequest, attemptDueAt, JOIN_BUCKET, isLeft, leftForConnection, canConnectOnDashboard, joinStanding, listJoinRequests, listPendingImports, pendingImportWork, markSweepDone, placeRepository, askedAbout, enclosingFolders, settingsMoved, queueImport,
   readAutoJoinState, repositoryAt, requestJoin, sweepDone, takeRepositoryLock,
   autoJoinLeavesFor, awaitingProjectDue, foldersAwaitingProject, markAwaitingAsked, clearLeft, forgetAutoJoinState, forgetUncapturedReport, markLeft, markSessionsReported, needsReportMaintenance, nextAttemptAfter, reportMaintenance, rootKeyFor, rootKeyMatches, rootKeysFor, silentRepository, uncapturedWithdrawal, withRepositoryRecords, type JoinRequest, UNCAPTURED_REPORT_INTERVAL_MS, unreportedSessions, writeAutoJoinState, type AutoJoinState, type FolderAwaitingProject, type Repository,
 } from '../member/auto-join.js';
@@ -180,7 +180,13 @@ export async function settleConnection(entry: RegistryEntry, opts: { mycoHome: s
 }
 
 /** What an attempt runs with: `importNow` brings the past sessions in the attempt (by hand); the helper queues them. */
-type AttemptRun = MemberCliDeps & { mycoHome: string; now: () => number; importNow: boolean; idle?: true };
+type AttemptRun = MemberCliDeps & { mycoHome: string; now: () => number; importNow: boolean; idle?: true; refreshed?: Set<string> };
+
+/** A helper pass reads one settings snapshot per Deployment, including connections made during backoff. */
+async function refreshJoinSettings(membership: DeploymentMembership, run: AttemptRun): Promise<void> {
+  if (run.refreshed?.has(membership.serverUrl)) return;
+  if (await seedMachineSettings(membership, { mycoHome: run.mycoHome, fetch: run.fetch })) run.refreshed?.add(membership.serverUrl);
+}
 
 /** Join one repository, or record why it did not. The caller holds the repository's lock. */
 async function joinRepository(root: string, membership: DeploymentMembership, deps: AttemptRun): Promise<AutoJoinResult> {
@@ -205,7 +211,7 @@ async function joinRepository(root: string, membership: DeploymentMembership, de
   const repo: Repository = repositoryAt(root, mycoHome);
   const previous = readAutoJoinState(repo.rootKey, mycoHome, membership.serverUrl);
 
-  await seedMachineSettings({ serverUrl: membership.serverUrl, token: membership.token }, { mycoHome, fetch: deps.fetch });
+  await refreshJoinSettings(membership, deps);
   const leaves = autoJoinLeavesFor(repo.rootKey, membership.serverUrl, mycoHome);
   const connectTo = Object.prototype.hasOwnProperty.call(leaves.connectRoots, repo.rootKey) ? leaves.connectRoots[repo.rootKey]! : null;
   const candidate = connectTo === null ? localOrigin ?? connectedOrigin(repo.root, mycoHome) : null;
@@ -584,7 +590,12 @@ async function tryWaiting(join: WaitingJoin, run: AttemptRun, err: (line: string
   const connected = readRegistryEntryResult(join.root, mycoHome);
   // Capture left behind in a connected repository is its project's to move, on that project's Deployment.
   if (join.request === undefined && connected.status === 'present') return deploymentUrl(connected.entry.serverUrl) === deploymentUrl(join.serverUrl) ? 'left' : 'unasked';
-  const { standing, state } = joinStanding(join.root, join.rootKey, login.serverUrl, mycoHome, now());
+  const current = () => joinStanding(join.root, join.rootKey, login.serverUrl, mycoHome, now());
+  let { standing, state } = current();
+  if (join.request && standing === 'waiting' && canConnectOnDashboard(state)) {
+    await refreshJoinSettings(login, run);
+    ({ standing, state } = current());
+  }
   if (standing === 'busy') return 'busy';
   if (standing === 'left' || (standing !== 'due' && connected.status !== 'present')) {
     // One the Deployment could not answer stands until it does.
@@ -614,7 +625,7 @@ export function joinPass(mycoHome: string, deps: { fetch?: FetchLike; now?: () =
   const err = (line: string) => process.stderr.write(`[myco] helper: ${line}\n`);
   return (deadline) => withRepositoryRecords(mycoHome, async () => {
     const membership = defaultMembership(mycoHome);
-    const run: AttemptRun = { fetch: deps.fetch, mycoHome, now, importNow: false, spawn: deps.spawn };
+    const run: AttemptRun = { fetch: deps.fetch, mycoHome, now, importNow: false, spawn: deps.spawn, refreshed: new Set() };
     const untried = new Set<string>(), busy = new Map<string, number>();
     for (const join of waitingJoins(mycoHome, now())) {
       if (now() >= deadline) return { more: true };
