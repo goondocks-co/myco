@@ -1,7 +1,8 @@
 /** Runner update commands share the supervisor's release and binary handoff capability. */
 import { readyExecutable } from '../install/place-binary.js';
 import { readInstallMarker } from '@myco/install/marker-reader.js';
-import { recordUpdateCheck } from '../upgrade/check-cache.js';
+import { effectiveUpdateChannel, recordUpdateCheck } from '../upgrade/check-cache.js';
+import { channelAdmits } from '../upgrade/release-choice.js';
 import { getPluginVersion } from '../version.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -11,7 +12,7 @@ import { holdWorkerInstance, workerHolder, workerLockDir } from '../runner/insta
 import { isLiveRunner, readRunnerRecord, runnerRunRoot } from '../runner/runner-registry.js';
 import { workerServiceSpec, installedRunnerTarget, workerServiceStatus } from '../runner/service.js';
 import { runnerProgramVersion } from '../runner/program.js';
-import { createRunnerUpdateController, readRunnerUpdateState, runnerUpdateStatePath, type RunnerLocalArtifactInput, type RunnerUpdateAvailability, type RunnerUpdateController, type RunnerUpdateDeps, type RunnerUpdateSelection, type RunnerUpdateTransaction } from '../runner/update.js';
+import { createRunnerUpdateController, readRunnerUpdateState, runnerUpdateStatePath, type OwnUpdate, type RunnerLocalArtifactInput, type RunnerUpdateAvailability, type RunnerUpdateController, type RunnerUpdateDeps, type RunnerUpdateReceipt, type RunnerUpdateSelection, type RunnerUpdateState, type RunnerUpdateTransaction } from '../runner/update.js';
 import { runRunnerUpdateHelper, type RunnerUpdateHelperDeps } from '../runner/update-helper.js';
 import { startService, stopService } from '../server/service.js';
 import { presenceOf } from '../utils/process-presence.js';
@@ -30,6 +31,10 @@ export interface RunnerUpdateCliDeps extends RunnerServiceDeps {
   version?: string;
   programVersion?: (file: string) => string;
   sourceArtifact?: RunnerLocalArtifactInput;
+  /** Whether to wait, for a short time, until the runner has taken the update: its server was updated in the same run. */
+  settle?: boolean;
+  /** How long an update this machine makes by itself is waited for; defaults to `OWN_UPDATE_WAIT_MS`. */
+  ownUpdateWaitMs?: number;
   /** The command that updates without waiting for the running job, as the person would type it; defaults to this runner's own. */
   nowCommand?: string;
 }
@@ -71,14 +76,14 @@ export function activeRunnerSupports(home: string, serverUrl: string, lockDir: s
     && capability.pid === holder.pid && capability.lockStartedAt === holder.startedAt;
 }
 
-/** Whether the only newer release is one this machine's server cannot serve yet, which is said before anything is queued. */
-async function saidHeld(update: RunnerUpdateController, deps: RunnerUpdateCliDeps, selection: RunnerUpdateSelection): Promise<boolean> {
+/** Whether nothing is queued because this machine's server cannot serve the release yet, or the version named is not one to install here; which is said. */
+async function saidDeclined(update: RunnerUpdateController, deps: RunnerUpdateCliDeps, selection: RunnerUpdateSelection): Promise<boolean> {
   if (deps.sourceArtifact) return false;
-  let held: string | undefined;
+  let words: string | undefined;
   // A check that fails here is made again, and reported, by the update itself.
-  try { held = await update.held(selection); } catch { return false; }
-  if (held !== undefined) (deps.stdout ?? console.log)(held);
-  return held !== undefined;
+  try { words = await update.declined(selection); } catch { return false; }
+  if (words !== undefined) (deps.stdout ?? console.log)(words);
+  return words !== undefined;
 }
 
 /** How long the wait between two asks of a server that does not answer is, and between two looks at the instance lock. */
@@ -114,15 +119,100 @@ interface StoppedRunner {
   replaced?: string;
 }
 
-/** Say why an immediate update installs nothing, with the runner left at work. Answers whether that is what was asked for: the newest release is installed, or being checked. */
+/** How long a command waits for an update this machine makes by itself, and how long is between two looks at it. */
+const OWN_UPDATE_WAIT_MS = 90_000;
+const OWN_UPDATE_POLL_MS = 500;
+const pause = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
+
+const standingWords = (serverUrl: string): string => `To see how it stands, run myco runner status --server ${serverUrl}`;
+const stillGoesOn = (serverUrl: string): string => `It takes longer than this command waits, and goes on by itself. ${standingWords(serverUrl)}`;
+
+function ownUpdateWords({ stage, release }: OwnUpdate): string | undefined {
+  switch (stage) {
+    case 'looking': return 'This machine is already looking for a newer release by itself.';
+    case 'installing': return `This machine is already updating itself${release === undefined ? '' : ` to Myco ${release}`}.`;
+    case 'checking': return `Myco ${release} is installed, and Myco is checking that the runner works with it.`;
+    case 'returning': return `The new release did not hold, and this machine is going back to Myco ${release}.`;
+    case 'other': return 'Another update of Myco is already running on this machine.';
+    case 'cleaning': return undefined;
+  }
+}
+
+/** The release the program on disk names now, whoever put it there. */
+const installedVersion = (serverUrl: string, deps: RunnerUpdateCliDeps): string => runnerUpdater(serverUrl, deps, () => {}).statusPayload().currentVersion;
+
+/**
+ * Wait for an update this machine makes by itself, or for the one `request` asks for, and say each step as it is
+ * reached and how it ended. Only the result of an update seen here, or of that request, counts as its end. `updated`:
+ * its release is on disk. `trial`: so it is, and time ran out while it is still checked. `failed`: it did not go
+ * through. `over`: it ended with nothing installed, so there is something left to decide. `late`: time ran out before
+ * its release was in place.
+ */
+async function followOwnUpdate(serverUrl: string, home: string, update: RunnerUpdateController, deps: RunnerUpdateCliDeps, until: number, request?: string): Promise<'updated' | 'trial' | 'failed' | 'over' | 'late'> {
+  const out = deps.stdout ?? console.log;
+  const next = `Next: myco runner status --server ${serverUrl}`;
+  const receipts = (state: RunnerUpdateState): RunnerUpdateReceipt[] => Object.values(state.lastResults ?? {});
+  const before = new Set(receipts(readRunnerUpdateState(home)).map(receipt => JSON.stringify(receipt)));
+  const attempts = new Set<string | undefined>();
+  let said: string | undefined;
+  for (;;) {
+    // Read before the results, so that an update that ends between the two is still found among them.
+    const own = update.underWay();
+    if (own?.attempt !== undefined) attempts.add(own.attempt);
+    const state = readRunnerUpdateState(home);
+    // The result of a request is its own whenever it came, also before this wait began.
+    const ended = receipts(state).find(receipt => request !== undefined ? receipt.requestId === request
+      : !before.has(JSON.stringify(receipt)) && receipt.attemptId !== undefined && attempts.has(receipt.attemptId));
+    if (ended?.result === 'no_update') return 'over';
+    if (ended?.result === 'updated') {
+      const installed = installedVersion(serverUrl, deps);
+      if (installed === ended.toVersion) { out(`Myco: from ${ended.fromVersion} to ${ended.toVersion} (updated).`); return 'updated'; }
+      out(`Myco ${ended.toVersion} was installed, but this machine has ${installed} now. ${next}`);
+      return 'failed';
+    }
+    if (ended !== undefined) {
+      const reason = ended.reason?.replace(/\.$/, '');
+      out(`The update${ended.toVersion === ended.fromVersion ? '' : ` to Myco ${ended.toVersion}`} did not go through${reason === undefined ? '' : `: ${reason}`}. This machine runs Myco ${ended.fromVersion}. ${next}`);
+      return 'failed';
+    }
+    const waits = request === undefined ? own !== undefined && own.stage !== 'cleaning' : state.requests?.[serverUrl]?.id === request || state.transaction?.requestId === request;
+    if (!waits) {
+      if (request === undefined) return 'over';
+      out(`Another update was asked for in place of this one. ${next}`);
+      return 'failed';
+    }
+    const words = own === undefined ? undefined : ownUpdateWords(own);
+    if (words !== undefined && words !== said) out(said === undefined ? `${words} Waiting for it to finish.` : words);
+    said = words ?? said;
+    if (performance.now() >= until) {
+      const trial = own?.stage === 'checking' && (request === undefined || state.transaction?.requestId === request) ? state.transaction : undefined;
+      if (trial !== undefined && installedVersion(serverUrl, deps) === trial.toVersion) {
+        out(`Myco ${trial.toVersion} is installed and still being checked. If the check fails, this runner goes back to Myco ${trial.fromVersion}. ${standingWords(serverUrl)}`);
+        return 'trial';
+      }
+      out(stillGoesOn(serverUrl));
+      return 'late';
+    }
+    await pause(OWN_UPDATE_POLL_MS);
+  }
+}
+
+/**
+ * Whether the installed release is what was asked for: the one named, or what the machine's own update chose for the
+ * channel it follows. That channel may have changed since, so it has to admit the release too.
+ */
+function answers(home: string, selection: RunnerUpdateSelection, installed: string): boolean {
+  if (selection.targetVersion !== undefined) return selection.targetVersion === installed;
+  const follows = effectiveUpdateChannel(home);
+  return !selection.aheadOfServer && (selection.channel ?? follows) === follows && channelAdmits(installed, follows);
+}
+
+/** Say why an immediate update installs nothing, with the runner left at work. Answers whether that is what was asked for: the newest release is installed. */
 function saidNothingToInstall(serverUrl: string, home: string, update: RunnerUpdateController, deps: RunnerUpdateCliDeps, selection: RunnerUpdateSelection, found: Extract<RunnerUpdateAvailability, { version: null }>): boolean {
   const out = deps.stdout ?? console.log;
-  const { currentVersion } = update.statusPayload();
-  const trial = found.why === 'busy' ? readRunnerUpdateState(home).transaction : undefined;
-  if (trial?.toVersion === currentVersion) { sayInstalled(serverUrl, home, update, selection, out, trial); return true; }
   if (found.why === 'current' && !leavesSource(home, deps)) { sayInstalled(serverUrl, home, update, selection, out); return true; }
   out(`${found.why === 'held' ? '' : 'Nothing to install: '}${found.words}${found.words.endsWith('.') ? '' : '.'} The runner was not stopped.`);
-  return found.why === 'current' || trial !== undefined;
+  return found.why === 'current';
 }
 
 /** Check immediately, or queue the same idle operation the running supervisor executes. */
@@ -132,14 +222,30 @@ export async function updateRunner(serverUrl: string, checkOnly: boolean, deps: 
   const home = deps.mycoHome ?? resolveMycoHome();
   if (!isLiveRunner(readRunnerRecord(serverUrl, home))) throw new Error(`this machine is not registered with ${serverUrl}`);
   const out = deps.stdout ?? console.log;
-  const update = runnerUpdater(serverUrl, deps, out);
+  let update = runnerUpdater(serverUrl, deps, out);
   const target = installedRunnerTarget(executorServiceTarget(serverUrl, { ...deps, mycoHome: home }, 'runner'));
   const spec = workerServiceSpec(target, []);
   const options = { platform: target.platform, runner: deps.runner };
   if (!workerServiceStatus(target, options).installed) throw new Error('runner service is not installed; run myco runner install first');
   const lockDir = deps.lockDir ?? workerLockDir(deps.home);
   out('Checking whether a newer release exists.');
-  const found = await update.available(selection, deps.sourceArtifact);
+  let found = await update.available(selection, deps.sourceArtifact), followed = false;
+  const until = performance.now() + (deps.ownUpdateWaitMs ?? OWN_UPDATE_WAIT_MS);
+  for (let unnamed = 0; found.version === null && found.why === 'busy';) {
+    // A hold that ended between the two reads names nothing, so what is still not named is asked once more.
+    if (update.underWay() === undefined) { if (++unnamed > 1) break; }
+    else {
+      const ended = await followOwnUpdate(serverUrl, home, update, deps, until);
+      if (ended === 'late' || ended === 'failed') return false;
+      if (ended === 'trial') return answers(home, selection, installedVersion(serverUrl, deps));
+      if (ended === 'updated') followed = answers(home, selection, installedVersion(serverUrl, deps));
+      if (performance.now() >= until) { if (!followed) out(stillGoesOn(serverUrl)); return followed; }
+    }
+    await pause(OWN_UPDATE_POLL_MS);
+    // That update may have replaced the program, and with it the version to go on from.
+    update = runnerUpdater(serverUrl, deps, out);
+    found = await update.available(selection, deps.sourceArtifact);
+  }
   // Read once the wait for the releases is over: the runner may have been started again meanwhile.
   const holder = workerHolder(lockDir, serverUrl);
   const { currentVersion } = update.statusPayload();
@@ -147,6 +253,7 @@ export async function updateRunner(serverUrl: string, checkOnly: boolean, deps: 
   const reported = readRunnerUpdateState(home).reports?.[serverUrl]?.currentVersion;
   const replaced = found.version === null && found.why === 'current' && reported !== undefined && reported !== currentVersion
     && activeRunnerSupports(home, serverUrl, lockDir, holder?.pid, 'localArtifacts') ? reported : undefined;
+  if (followed && found.version === null && replaced === undefined && (found.why === 'current' || found.why === 'busy')) return true;
   if (found.version === null && replaced === undefined) return saidNothingToInstall(serverUrl, home, update, deps, selection, found);
   if ((target.platform ?? process.platform) === 'win32') {
     const ready = readyExecutable(target.binaryPath, 'win32');
@@ -245,9 +352,9 @@ async function updateRunnerIdle(serverUrl: string, checkOnly: boolean, deps: Run
   const home = deps.mycoHome ?? resolveMycoHome();
   const record = readRunnerRecord(serverUrl, home);
   if (!isLiveRunner(record)) throw new Error(`this machine is not registered with ${serverUrl}; run \`myco runner register ${serverUrl}\` first`);
-  const update = runnerUpdater(serverUrl, deps, out);
+  let update = runnerUpdater(serverUrl, deps, out);
   const leavingSource = leavesSource(home, deps);
-  const summary = updateSummary(home, update, selection, out);
+  let summary = updateSummary(home, update, selection, out);
   if (checkOnly) {
     const status = await update.check(selection);
     const recordedChannel = update.statusPayload().channel;
@@ -270,10 +377,7 @@ async function updateRunnerIdle(serverUrl: string, checkOnly: boolean, deps: Run
     instance = holdWorkerInstance(lockDir, aliases, record.deploymentId);
   }
   if (immediate && !instance.held) throw new Error('runner did not release its instance lock; no update applied');
-  const queue = (): void => {
-    if (deps.sourceArtifact) update.queueLocal(deps.sourceArtifact, selection.aheadOfServer);
-    else update.queueManual(selection);
-  };
+  const queue = (): string => deps.sourceArtifact ? update.queueLocal(deps.sourceArtifact, selection.aheadOfServer) : update.queueManual(selection);
   if (!instance.held) {
     if (deps.sourceArtifact) {
       if (!activeRunnerSupports(home, serverUrl, lockDir, instance.holder?.pid, 'localArtifacts')) {
@@ -281,19 +385,40 @@ async function updateRunnerIdle(serverUrl: string, checkOnly: boolean, deps: Run
         return false;
       }
     }
-    if (await saidHeld(update, deps, selection)) return false;
+    const until = performance.now() + (deps.ownUpdateWaitMs ?? OWN_UPDATE_WAIT_MS);
+    if (deps.settle && update.underWay() !== undefined) {
+      const ended = await followOwnUpdate(serverUrl, home, update, deps, until);
+      if (ended === 'late' || ended === 'failed') return false;
+      if (ended === 'trial') return answers(home, selection, installedVersion(serverUrl, deps));
+      update = runnerUpdater(serverUrl, deps, out);
+      summary = updateSummary(home, update, selection, out);
+      if (ended === 'updated' && await newestInstalled(serverUrl, home, update, selection, () => {}) !== null) return true;
+    }
+    if (await saidDeclined(update, deps, selection)) return false;
     if (await saidInstalled(serverUrl, home, update, deps, selection, 'Checking whether a newer release exists.')) return true;
-    queue();
+    const queued = queue();
     if (leavingSource) out('Source build replacement with the selected channel release is queued; the binary stays unchanged until the runner is idle.');
     // Nothing has checked for a release yet, so only a version the request itself names is known.
     const request = readRunnerUpdateState(home).requests?.[serverUrl];
-    summary('queued; binary unchanged until the runner is idle', undefined, request?.localCandidate?.version ?? request?.targetVersion ?? 'the newest release');
     const job = instance.holder === null ? undefined : runningJob(runnerRunRoot(serverUrl, home), instance.holder.pid);
+    if (deps.settle && job === undefined) {
+      out('The runner on this machine takes the new release now.');
+      const ended = await followOwnUpdate(serverUrl, home, update, deps, until, queued);
+      if (ended !== 'over') return ended === 'updated' || ended === 'trial';
+      const now = installedVersion(serverUrl, deps);
+      if (selection.targetVersion !== undefined && selection.targetVersion !== now) {
+        out(`Myco ${selection.targetVersion} was not installed. This machine runs Myco ${now}. Next: myco runner status --server ${serverUrl}`);
+        return false;
+      }
+      sayInstalled(serverUrl, home, runnerUpdater(serverUrl, deps, out), selection, out);
+      return true;
+    }
+    summary('queued; binary unchanged until the runner is idle', undefined, request?.localCandidate?.version ?? request?.targetVersion ?? 'the newest release');
     if (job !== undefined) out(`The runner updates when its running job has finished: ${jobWords(job, (deps.now ?? Date.now)())}. To stop that job and update at once, run ${deps.nowCommand ?? `myco runner update --now --server ${serverUrl}`}. The job then starts again by itself.`);
     out(`${job === undefined ? 'Update queued. The runner checks between jobs. ' : ''}Next: myco runner status --server ${serverUrl}`);
     return true;
   }
-  let result: Awaited<ReturnType<RunnerUpdateController['idle']>>;
+  let result: Awaited<ReturnType<RunnerUpdateController['idle']>>, request: string;
   try {
     if (immediate) {
       const left = await endLeftAgents(runnerRunRoot(serverUrl, home), immediate.runner);
@@ -307,7 +432,8 @@ async function updateRunnerIdle(serverUrl: string, checkOnly: boolean, deps: Run
     }
     // Windows requires the process holding the executable to exit before its replacement.
     const applyHere = immediate !== undefined && (deps.platform ?? process.platform) !== 'win32';
-    queue(); result = await update.idle(applyHere ? 'caller' : undefined);
+    request = queue();
+    result = await update.idle(applyHere ? 'caller' : undefined);
     if (applyHere && result === 'restart') {
       const target = installedRunnerTarget(executorServiceTarget(serverUrl, deps, 'runner'));
       const options = { platform: target.platform, runner: deps.runner };
@@ -337,9 +463,10 @@ async function updateRunnerIdle(serverUrl: string, checkOnly: boolean, deps: Run
     return true;
   }
   if (result === 'hold') { summary('awaiting restart or health verification'); out('A runner update is already awaiting restart or health verification.'); return true; }
-  summary('runner update result');
   const status = update.statusPayload();
-  const receipt = status.lastResult;
+  // An earlier update's result says nothing of this one.
+  const receipt = status.lastResult?.requestId === request ? status.lastResult : undefined;
+  summary('runner update result', undefined, receipt === undefined ? status.currentVersion : undefined);
   out(receipt === undefined ? 'Update check deferred; check runner status for the next check.' : `${receipt.result}: ${receipt.fromVersion} → ${receipt.toVersion}${receipt.reason === undefined ? '' : ` (${receipt.reason})`}`);
   return receipt?.result === 'no_update' || receipt?.result === 'updated';
 }

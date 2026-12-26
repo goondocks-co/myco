@@ -48,7 +48,7 @@ async function commandSurfaces(): Promise<Map<string, CommandSurface>> {
           if (branches.some((branch) => branch[0].includes('cloudflareOptions()'))) flags.add('--account-id');
         }
       }
-    } else if (command === 'config') subcommands.set('get', new Set());
+    } else if (command === 'config') for (const [, op] of help.matchAll(/^(?:Usage:)? +myco config ([a-z]+)/gm)) subcommands.set(op, new Set());
     else if (command === 'tool') {
       const credential = readSource('member/constants.ts').match(/export const CREDENTIAL_FLAG = '([^']+)'/);
       if (!credential) throw new Error('Missing credential flag');

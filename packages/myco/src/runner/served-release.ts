@@ -2,7 +2,8 @@
 import { serverCommand, serverTarget, servingRelease } from '@goondocks/myco-shared/server-update';
 import type { OperatorTarget } from '@goondocks/myco-shared/github-app-setup';
 import { compareReleaseVersions, releaseKey } from '../../scripts/release-policy.mjs';
-import { isLiveRunner, listRunnerRecordsResult } from './runner-registry.js';
+import { operatorState, type Binding } from '../runtime/operator-state.js';
+import { isLiveRunner, listRunnerRecordsResult, readRunnerRecord } from './runner-registry.js';
 
 /** What a server last said of itself on a runner's contact. */
 export interface ServedRelease {
@@ -74,10 +75,24 @@ export function holdingServer(version: string, bounds: readonly ServedBound[]): 
     left.release === null || right.release === null ? Number(left.release !== null) - Number(right.release !== null) : compareReleaseVersions(left.release, right.release))[0];
 }
 
-/** What a person is told of a release beyond the automatic update limit, with the step that lets it through and the way to go ahead without it. */
-export function heldReleaseWords(version: string, held: ServedBound, goAhead: string): string {
-  return `Myco ${version} is newer than ${held.url}${held.release === null ? '' : `, which runs ${held.release}`}. If the runner needs a newer data format, it cannot take work until that server is updated. `
-    + `Run ${serverCommand('update', held.target ?? null)} on the machine that manages the server. To go ahead before that, run ${goAhead}.`
-    // Without a sign-in to it, a self-hosted server's machine has no release to fetch for it but its own program.
-    + (held.target === 'local' ? ' If that machine is not signed in to the server, go ahead there first: the server takes its release.' : '');
+/**
+ * This machine's hold on the server at `url` where it keeps it up to date: the binding that server gave its operator. A
+ * server record or an address alone never says so, and a self-hosted address may since serve another Deployment.
+ */
+export function keptHere(home: string, url: string): Binding | undefined {
+  const deployment = readRunnerRecord(url, home)?.deploymentId;
+  return (['cloudflare', 'local'] as const).flatMap(kind => {
+    let binding: Binding | null;
+    // A binding that cannot be read proves nothing. Every server command that needs it says what is wrong with it.
+    try { binding = operatorState(kind).bindingFile.read(home); } catch { return []; }
+    if (binding === null) return [];
+    return (binding.target === 'local' && deployment !== undefined ? binding.deployment === deployment : binding.origin === new URL(url).origin) ? [binding] : [];
+  })[0];
+}
+
+/** What a person is told of a release a server holds back: what to do first, then why. */
+export function heldReleaseWords(home: string, version: string, held: ServedBound): string {
+  const here = keptHere(home, held.url);
+  return `Update the server first: run ${serverCommand('update', here?.target ?? held.target ?? null)} on ${here === undefined ? 'the machine that updates it' : 'this machine'}. `
+    + `${held.url} ${held.release === null ? `is too old for Myco ${version}` : `runs ${held.release}, so this machine can't take Myco ${version} yet`}.`;
 }

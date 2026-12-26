@@ -1,3 +1,4 @@
+import { setUpdatePreferences } from '@myco/member/automatic-update-state.js';
 import { afterEach, beforeEach, expect, it, spyOn } from 'bun:test';
 import { readUpdateNotice } from '@myco/upgrade/check-cache.js';
 import fs from 'node:fs';
@@ -59,6 +60,17 @@ for (const installed of [false, true]) for (const version of ['0.0.0-dev', '0.0.
   expect(await updateBinary('automatic', {}, deps)).toEqual({ kind: 'skipped', reason: 'this is a source build' });
   expect(stages).toBe(0);
   expect(fs.readFileSync(live, 'utf8')).toBe(installed ? version : from);
+});
+
+it('installs nothing from a channel the machine left during the download, unless this run named it', async () => {
+  const stageBinary = deps.stageBinary!;
+  deps.stageBinary = async (...args) => { setUpdatePreferences(home, { channel: 'stable' }); return stageBinary(...args); };
+  for (const [caller, kind] of [['manual', 'failed'], ['automatic', 'skipped']] as const) {
+    setUpdatePreferences(home, { channel: 'alpha' });
+    expect(await updateBinary(caller, {}, deps)).toMatchObject({ kind, reason: `the release channel changed to stable during the download, so ${to} from alpha was not installed. Next: myco update` });
+    expect(fs.readFileSync(live, 'utf8')).toBe(from);
+  }
+  expect(await updateBinary('manual', { channel: 'alpha' }, deps)).toMatchObject({ kind: 'adopted', version: to });
 });
 
 it('explicit skip keeps the binary and never resolves a release', async () => {
@@ -885,11 +897,19 @@ it('keeps a machine that is also a runner at the release its server runs until t
   expect(await updateBinary('manual', {}, deps)).toMatchObject({ kind: 'already-current', version: from });
   built = assetName('linux-x64');
   expect(await updateBinary('manual', { targetVersion: '2.0.0-alpha.1' }, deps)).toEqual({ kind: 'failed', reason: 'no release found for version 2.0.0-alpha.1' });
-  expect(await updateBinary('automatic', {}, deps)).toMatchObject({ kind: 'skipped', reason: expect.stringContaining(`newer than ${url}`) });
+  expect(await updateBinary('automatic', {}, deps)).toMatchObject({ kind: 'skipped', reason: expect.stringContaining(`${url} runs ${from}`) });
   for (const targetVersion of [null, to]) {
-    expect(await updateBinary('manual', { targetVersion }, deps)).toMatchObject({ kind: 'failed', reason: expect.stringContaining('needs a newer data format') });
+    expect(await updateBinary('manual', { targetVersion }, deps)).toMatchObject({ kind: 'failed', reason: expect.stringContaining('Update the server first') });
   }
-  expect(await updateBinary('manual', { channel: 'alpha' }, deps)).toMatchObject({ kind: 'failed', reason: expect.stringContaining('myco update --channel alpha --ahead-of-server') });
+  // A release that is not out, or not on its channel, is held by no server.
+  expect(await updateBinary('manual', { targetVersion: '9.9.9' }, deps)).toEqual({ kind: 'failed', reason: 'no release found for version 9.9.9' });
+  const complete = [built, 'SHA256SUMS'].map(name => ({ name, browser_download_url: `https://fixture.invalid/${name}` }));
+  for (const [version, unfinished] of [[to, { prerelease: true, assets: [] }], [to, { prerelease: true, draft: true, assets: complete }], ['2.0.0', { prerelease: true, assets: complete }]] as const) {
+    expect(await updateBinary('manual', { targetVersion: version, channel: 'alpha' }, { ...deps, fetchReleases: async () => [{ tag_name: `myco/v${version}`, ...unfinished, assets: [...unfinished.assets] }] }))
+      .toEqual({ kind: 'failed', reason: `no release found for version ${version}` });
+  }
+  expect(await updateBinary('manual', { targetVersion: to, channel: 'stable' }, deps)).toEqual({ kind: 'already-current', version: from, reason: `version ${to} is outside 'stable'; staying put` });
+  expect(await updateBinary('manual', { channel: 'alpha' }, deps)).toMatchObject({ kind: 'failed', reason: expect.stringContaining('myco server update') });
   expect(stages).toBe(0);
   expect(await updateBinary('manual', { aheadOfServer: true }, deps)).toMatchObject({ kind: 'adopted', version: to });
   expect(readUpdateNotice(home, from)).toBeNull();

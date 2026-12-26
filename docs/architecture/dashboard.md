@@ -35,7 +35,7 @@ the shell, for the page's scope: the project in the path, or every project. It i
 - `recovery` moves when a backup attempt starts, advances or settles (the producer status the heartbeat already reads for the backup wait).
 - `fleet` moves when a runner comes, goes, pauses, takes a run or reports another release. For an administrator it also moves when any machine reports another release, through one revision the report itself advances, so the heartbeat reads no machine for it.
 - `attention` moves when one of the server's own notices appears or clears.
-- `updates` moves when a server update is asked for, moves or ends, a release is seen, or the channel or automatic switch changes, and at most every ten minutes for the operator machine's contact. An administrator's alone, as `recovery` and `attention` are.
+- `updates` moves when a server update is asked for, moves or ends, a look for a release is asked for or made, a release is seen, or the channel or automatic switch changes, and at most every ten minutes for the operator machine's contact. An administrator's alone, as `recovery` and `attention` are.
 
 When a mark moves, `LiveRefresh` invalidates only the open queries that follow it.
 

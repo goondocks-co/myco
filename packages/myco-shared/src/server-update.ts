@@ -1,13 +1,14 @@
 import * as z from 'zod/mini';
 import { type Decoded, unknownValue, wordSchema } from './contract.js';
 import { RELEASE_CHANNELS } from './member-protocol.js';
-import { compareReleaseKeys, compareReleaseVersions, releaseKey, RELEASE_POLICY } from './release-policy.mjs';
+import { compareReleaseKeys, releaseKey, RELEASE_POLICY } from './release-policy.mjs';
 import { SERVER_UPDATE_RESULTS, SERVER_UPDATE_STATES, SERVER_UPDATE_STEP_WORDS, SERVER_UPDATE_STEPS, SERVER_TARGETS, servingRelease, type UpdateReason } from './server-update-words.js';
 export * from './server-update-words.js';
 
 export const REQUEST_SCHEMA = 909;
 export const SERVER_UPDATE_PROTOCOL = 1;
-export interface ServerUpdateHint { serverUpdatePending?: true }
+/** What the server's own machine is told at its contacts: that an update waits for it, or that someone asked it to look for a new release. */
+export interface ServerUpdateHint { serverUpdatePending?: true; serverLookAsked?: true }
 export type ServerChannel = typeof RELEASE_CHANNELS[number];
 
 export function serverChannel(serving: string, configured: ServerChannel | null): ServerChannel {
@@ -51,6 +52,7 @@ const detail = z.nullable(text);
 export const requestUpdate = z.strictObject({ release: text, channel: z.enum(RELEASE_CHANNELS) });
 export const cancelUpdate = z.strictObject({ id: z.string().check(z.minLength(1)) });
 export const updateReceipt = z.strictObject({ id: text });
+export const lookReceipt = z.strictObject({ askedAt: time });
 export type UpdateTarget = Decoded<typeof requestUpdate>;
 
 function updateAnswer<Other extends z.ZodMiniType = never>(other?: Other) {
@@ -66,6 +68,10 @@ function updateAnswer<Other extends z.ZodMiniType = never>(other?: Other) {
   return object({
     manualUpdate: z.optional(text), target: z.nullable(word(SERVER_TARGETS)), release: servingName, channel: word(RELEASE_CHANNELS), automatic: z.boolean(), policyRevision: time,
     newestRelease: z.nullable(releaseName), lastRequest: z.nullable(request),
+    /** When the operator's machine last looked for a release, on which channel, and the newest it found there. A server of an earlier release does not say. */
+    lastLook: z.optional(z.nullable(object({ at: time, channel: word(RELEASE_CHANNELS), release: z.nullable(releaseName) }))),
+    /** Since when a look that was asked for waits for that machine. */
+    lookAskedAt: z.optional(optionalTime),
     /** Jobs machines hold now, which an update that holds writes stops. A server of an earlier release does not say. */
     runningJobs: z.optional(time),
     operator: z.nullable(object({ machineId: text, memberId: text, boundAt: time, lastSeenAt: optionalTime, memberRelease: z.nullable(servingName) })),
@@ -154,14 +160,19 @@ export function personRequest(held: Observation, target: UpdateTarget, id: strin
   } satisfies OperatorSql;
 }
 
-export function observeReleaseSql(held: Observation, release: string, now: number): OperatorSql | null {
-  const channel = serverChannel(held.servingRelease, held.configuredChannel);
-  const eligibility = updateEligibility(release, held.servingRelease, channel);
-  if (eligibility !== 'newer' && eligibility !== 'equal') return null;
-  if (held.newestRelease && updateEligibility(held.newestRelease, held.servingRelease, channel) === 'newer'
-    && compareReleaseVersions(release, held.newestRelease) < 0) return null;
+/** What a look that was answered found takes the place of what was known: a release that is no longer out is offered to no one. */
+export function observeReleaseSql(held: Observation, release: string | null, now: number): OperatorSql {
+  const eligibility = release === null ? null : updateEligibility(release, held.servingRelease, serverChannel(held.servingRelease, held.configuredChannel));
   return {
-    sql: operatorStatements.observe, values: [...observed(held), release, now],
+    sql: operatorStatements.observe, values: [...observed(held), eligibility === 'newer' || eligibility === 'equal' ? release : null, now],
+  };
+}
+
+/** What a look found on the server's channel, null where it holds no release. It answers the look that was asked for, unless the channel moved meanwhile. */
+export function recordLookSql(held: Observation, release: string | null, now: number): OperatorSql {
+  return {
+    sql: operatorStatements.look,
+    values: [...identity(held), held.configuredChannel, now, serverChannel(held.servingRelease, held.configuredChannel), release],
   };
 }
 
@@ -228,12 +239,30 @@ export function reconcileServingSql(held: Identity, live: Pick<Identity, 'servin
   };
 }
 
+const LOOK_ASKED = 'server.look_asked';
+const LOOK = 'server.look';
+const askedLook = `(SELECT value FROM schema_meta WHERE key='${LOOK_ASKED}')`;
+const answeredLook = `(SELECT json_extract(value,'$.asked') FROM schema_meta WHERE key='${LOOK}')`;
+/** The instant of the ask no look has answered yet, or null. Asking while one waits is the same ask. */
+export const waitingLookSql = `(SELECT CAST(value AS INTEGER) FROM schema_meta WHERE key='${LOOK_ASKED}' AND value IS NOT ${answeredLook})`;
+/** The last look of the machine bound under `generation`, as JSON, or null. */
+export const lastLookSql = (generation: string): string =>
+  `(SELECT value FROM schema_meta WHERE key='${LOOK}' AND json_extract(value,'$.generation')=${generation})`;
+const ask = `INSERT INTO schema_meta(key,value) SELECT '${LOOK_ASKED}',CAST(CAST(?1 AS INTEGER) AS TEXT) FROM server_operator WHERE id=1`;
+export const askLookSql = `${ask}
+  ON CONFLICT(key) DO UPDATE SET value=CASE WHEN schema_meta.value IS ${answeredLook} THEN excluded.value ELSE schema_meta.value END
+  RETURNING CAST(value AS INTEGER) askedAt`;
+/** Another channel has other releases, so an ask already waiting starts over. It runs before the channel is written. */
+export const askChannelLookSql = `${ask} AND ?2 IS NOT (SELECT p.channel FROM server_update_policy p)
+  ON CONFLICT(key) DO UPDATE SET value=excluded.value`;
+
 export const operatorStatements = {
   request: personRequestSql,
   tables: "SELECT name FROM sqlite_master WHERE type='table' AND name='server_operator'",
   snapshot: `SELECT o.machine_id machineId,o.member_id memberId,o.generation,o.fingerprint,
       o.serving_version servingVersion,o.serving_release servingRelease,o.newest_release newestRelease,
-      p.channel configuredChannel,p.revision,p.automatic,r.id,r.protocol,r.state,r.attempt,r.release,r.channel,r.predecessor,r.requested_by requestedBy
+      p.channel configuredChannel,p.revision,p.automatic,r.id,r.protocol,r.state,r.attempt,r.release,r.channel,r.predecessor,r.requested_by requestedBy,
+      ${waitingLookSql} lookAskedAt
       FROM server_update_policy p LEFT JOIN server_operator o ON o.id=1
       LEFT JOIN server_update_requests r ON r.state='pending' OR r.state='accepted'`,
   rebind: `UPDATE server_operator SET machine_id=?5,member_id=?6,bound_at=?7,fingerprint=?8,
@@ -244,6 +273,9 @@ export const operatorStatements = {
       ON CONFLICT(id) DO NOTHING RETURNING id,generation`,
   observe: `UPDATE server_operator SET newest_release=?7,last_seen_at=max(coalesce(last_seen_at,0),?8)
       WHERE ${discovery} RETURNING id`,
+  look: `INSERT INTO schema_meta(key,value)
+      SELECT '${LOOK}',json_object('generation',?4,'at',?6,'channel',?7,'release',?8,'asked',${askedLook}) FROM server_operator
+      WHERE ${operator} AND ${policy} ON CONFLICT(key) DO UPDATE SET value=excluded.value RETURNING key id`,
   automatic: `${insert}
       SELECT ?7,${SERVER_UPDATE_PROTOCOL},?6,?8,?9,NULL,${revision},'pending' FROM server_operator
       WHERE ${discovery} AND ${automatic} AND ${idle}

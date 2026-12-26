@@ -1,5 +1,5 @@
 /** Which release this machine may install: the one answer behind an update, its check and a runner's own updates. */
-import { isV2Version, releaseKey } from '../../scripts/release-policy.mjs';
+import { isV2Version, releaseKey, RELEASE_POLICY } from '../../scripts/release-policy.mjs';
 import { holdingServer, type ServedBound } from '@myco/runner/served-release.js';
 import type { ReleaseChannel } from '../constants/update.js';
 import { assetName, pickRelease, type AssetRefs, type GitHubRelease, type TargetTriple } from './release-assets.js';
@@ -8,6 +8,12 @@ import { assetName, pickRelease, type AssetRefs, type GitHubRelease, type Target
 export interface HeldRelease { version: string; by: ServedBound }
 /** What a choice comes to once its files are known; `held` only where nothing newer may be installed. */
 export interface ReleaseRefs { refs: AssetRefs | null; held?: HeldRelease }
+
+/** Whether `channel` offers releases of the kind `version` is. */
+export function channelAdmits(version: string, channel: ReleaseChannel): boolean {
+  const phase = releaseKey(version)?.phase;
+  return phase !== undefined && (RELEASE_POLICY.channels[channel] as readonly string[]).includes(phase);
+}
 
 /** The release a person named, where a server holds it back. The installed one is held by nothing. */
 export function heldRelease(version: string, currentVersion: string, bounds: readonly ServedBound[]): HeldRelease | undefined {

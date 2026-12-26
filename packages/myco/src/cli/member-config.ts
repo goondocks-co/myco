@@ -10,6 +10,7 @@ import { machineSettingsLocation } from '@goondocks/myco-shared/setup-guidance';
 import { machineBlockOf } from '../member/machine-settings.js';
 import { withoutCredentialFlag } from '../mcp/deployment-upstream.js';
 import type { CredentialSource } from '../member/constants.js';
+import { isMemberHome } from '../member/home-role.js';
 import { homeOf, membershipProblem, openDeployment, type DeploymentHandle, type MemberVerbDeps } from './deployment-reader.js';
 
 /** The §7.8 leaves whose tier is Member; `tests/cli/member-config.test.ts` holds this equal to the ledger. */
@@ -41,7 +42,13 @@ export const isMemberLeaf = (leaf: string): boolean =>
 /** What a member reads in place of the Deployment's settings. */
 const DEPLOYMENT_SETTINGS_ADMIN = 'This server’s settings are for its administrators.';
 
-const USAGE = 'Usage: myco config get [<leaf>]\n       myco config set update.channel <stable|beta|alpha>\nOther machine and Deployment settings are edited on the dashboard.';
+export const USAGE = `Usage: myco config get [<leaf>]
+       myco config set update.channel <${RELEASE_CHANNELS.join('|')}>
+
+Show settings, or choose which releases this machine follows. The channel stays
+chosen: \`myco update\`, automatic updates and an installed runner all follow it.
+It can be chosen on the machine's page in the dashboard too. Other machine and
+Deployment settings are changed there.`;
 
 export interface SettingsLeaf {
   leaf: string;
@@ -89,7 +96,7 @@ export async function run(args: readonly string[], source: CredentialSource, dep
     if (leaf === 'update.channel') {
       if (!RELEASE_CHANNELS.includes(rest[0] as typeof RELEASE_CHANNELS[number])) { err(`myco config: update.channel was not saved; use ${RELEASE_CHANNELS.join(', ')}. Next call: myco config set update.channel stable`); return false; }
       setUpdatePreferences(homeOf(deps), { channel: rest[0] });
-      out(`Release channel is ${rest[0]}.`);
+      out(`Release channel is ${rest[0]}. Every update on this machine follows it from now on.`);
       return true;
     }
     if (leaf === CONNECT_ROOTS_LEAF) {
@@ -111,7 +118,16 @@ export async function run(args: readonly string[], source: CredentialSource, dep
   if (sub !== 'get' || rest.length > 0) { err(USAGE); return false; }
   if (leaf !== undefined && isMemberLeaf(leaf) && !MACHINE_SETTING_LEAVES.includes(leaf)) { err(`myco config: ${notHonoured(leaf)}`); return false; }
 
+  const updates: Record<string, unknown> = { 'update.channel': effectiveUpdateChannel(homeOf(deps)), 'update.automatic': automaticUpdatesEnabled(homeOf(deps)) };
+  if (leaf !== undefined && Object.hasOwn(updates, leaf)) { out(render(updates[leaf])); return true; }
   const problem = source === 'registry' ? membershipProblem(deps) : null;
+  if (problem !== null && leaf === undefined && !isMemberHome(homeOf(deps))) {
+    out('=== Machine Settings (this machine) ===');
+    for (const [machineLeaf, value] of Object.entries(updates)) out(`  ${machineLeaf} = ${JSON.stringify(value)}`);
+    out('');
+    out('The server’s settings, and the folders this machine captures, need a sign-in. Run `myco login <address-or-invite-link>`.');
+    return true;
+  }
   if (problem !== null) { err(`myco config: ${problem}`); return false; }
   const deployment = await openDeployment(source, deps);
   if (deployment === null) {
@@ -122,10 +138,6 @@ export async function run(args: readonly string[], source: CredentialSource, dep
   if (answered === null) return false;
   const { leaves, machine } = answered;
 
-  if (leaf === 'update.channel' || leaf === 'update.automatic') {
-    out(render(leaf === 'update.channel' ? effectiveUpdateChannel(homeOf(deps)) : automaticUpdatesEnabled(homeOf(deps))));
-    return true;
-  }
   if (leaf !== undefined && MACHINE_SETTING_LEAVES.includes(leaf)) {
     out(machine === null ? '(this credential names no machine of its own)' : render(machine.leaves[leaf] ?? []));
     return true;
@@ -147,7 +159,7 @@ export async function run(args: readonly string[], source: CredentialSource, dep
   for (const l of leaves ?? []) out(`${l.leaf} = ${l.configured ? JSON.stringify(l.value) : '(default)'}${standing(l)}`);
   out('');
   out(`=== Machine Settings (this machine; set in ${machineSettingsLocation(deployment.serverUrl)}) ===`);
-  for (const machineLeaf of MACHINE_SETTING_LEAVES) out(`  ${machineLeaf} = ${machine === null ? '(no machine of its own)' : JSON.stringify(machineLeaf === 'update.channel' ? effectiveUpdateChannel(homeOf(deps)) : machineLeaf === 'update.automatic' ? automaticUpdatesEnabled(homeOf(deps)) : machine.leaves[machineLeaf] ?? [])}`);
+  for (const machineLeaf of MACHINE_SETTING_LEAVES) out(`  ${machineLeaf} = ${Object.hasOwn(updates, machineLeaf) ? JSON.stringify(updates[machineLeaf]) : machine === null ? '(no machine of its own)' : JSON.stringify(machine.leaves[machineLeaf] ?? [])}`);
   out('');
   out(`=== Member Settings (this machine) ===`);
   out(`Not read by the 2.0 member yet (${MEMBER_SETTINGS_ISSUE}); these leaves have no effect for a joined project:`);

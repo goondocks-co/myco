@@ -17,11 +17,14 @@ import { readUpdateNotice } from '@myco/upgrade/check-cache.js';
 import { resolveMycoPackageCheck } from '@myco/upgrade/checker.js';
 import { assetName, resolveTargetTriple } from '@myco/upgrade/release-assets.js';
 import { globalFetchDouble } from '../helpers/global-fetch.js';
-import { withRunnerUpdateState } from '@myco/runner/update.js';
+import { readRunnerUpdateState, withRunnerUpdateState } from '@myco/runner/update.js';
+import { operatorState } from '@myco/runtime/operator-state.js';
 import { newRunnerBearer, publishRunnerRecord, withRunnerLock, RUNNER_RECORD_VERSION } from '@myco/runner/runner-registry.js';
 import { bindSandboxChildHome } from '../../scripts/test-environment.ts';
 import { DEFAULT_LOCAL_RECORD, peekLocalPaths, writeLocalRecord } from '@myco/server/local.js';
 import { writeDeploymentRecord } from '@myco/server/cloudflare.js';
+
+const releaseFiles = [assetName(resolveTargetTriple()), 'SHA256SUMS'].map(name => ({ name, browser_download_url: `https://fixture.invalid/${name}` }));
 
 let network: ReturnType<typeof spyOn<typeof globalThis, 'fetch'>>;
 let exit: ReturnType<typeof spyOn<typeof process, 'exit'>>;
@@ -139,7 +142,7 @@ it('a check and the update give one answer, in one set of words, where a server 
   withRunnerUpdateState(home, state => { state.servers = { [serverUrl]: { release: from, schema: 1, target: 'local' } }; });
   await withRunnerLock(serverUrl, lock => publishRunnerRecord(lock, { version: RUNNER_RECORD_VERSION, serverUrl, runnerId: 'one', name: 'mini', token: newRunnerBearer() }), home);
   const forbidden = async () => { throw new Error('a held release reached the install'); };
-  const offered = [{ tag_name: `myco/v${to}`, prerelease: true, assets: [assetName(resolveTargetTriple()), 'SHA256SUMS'].map(name => ({ name, browser_download_url: `https://fixture.invalid/${name}` })) }];
+  const offered = [{ tag_name: `myco/v${to}`, prerelease: true, assets: releaseFiles }];
   const said = async (...flags: string[]) => {
     output.length = 0;
     await run(flags, { home, currentVersion: from, isMemberHome: () => false, runnerServiceInstalled: () => false, probeVersion: file => fs.readFileSync(file, 'utf8'),
@@ -147,8 +150,8 @@ it('a check and the update give one answer, in one set of words, where a server 
     return output.join('\n');
   };
   for (const flags of [[], [to]]) {
-    const words = /update failed \((.+)\)\.$/m.exec(await said(...flags))![1]!;
-    expect(words).toContain(`Myco ${to} is newer than ${serverUrl}, which runs ${from}.`);
+    const words = `Update the server first: run myco server update --target local on the machine that updates it. ${serverUrl} runs ${from}, so this machine can't take Myco ${to} yet. Then run myco update again.`;
+    expect(await said(...flags)).toStartWith(words);
     expect(readUpdateNotice(home, from)).toBeNull();
     const checked = await said('--check', ...flags);
     expect(checked).toContain(words);
@@ -157,6 +160,38 @@ it('a check and the update give one answer, in one set of words, where a server 
   }
   expect(await said('--check', '--ahead-of-server')).toContain('Run `myco update --ahead-of-server` to apply.');
   expect(readUpdateNotice(home, from), 'what only a person going ahead may install is advised to no one').toBeNull();
+});
+it('says which server moved and which still waits where the second of two is declined or fails', async () => {
+  const [from, to, cloud, local] = ['2.0.0-alpha.2', '2.0.0-alpha.3', 'https://cloud.invalid', 'http://127.0.0.1:8787'];
+  installedBinary(from);
+  const held = { fingerprint: 'proof', generation: 'one', machineId: 'machine', memberId: 'owner', automaticPickup: true };
+  fs.mkdirSync(path.join(home, 'server'), { recursive: true });
+  for (const [kind, origin, at] of [['cloudflare', cloud, { account: 'a', database: 'd', databaseName: 'd', worker: 'w' }], ['local', local, { volume: '/fixture', deployment: 'local-one' }]] as const) {
+    const { bindingFile } = operatorState(kind);
+    fs.mkdirSync(path.dirname(bindingFile.file(home)), { recursive: true });
+    bindingFile.write(home, { target: kind, origin, ...at, ...held } as Parameters<typeof bindingFile.write>[1]);
+    await withRunnerLock(origin, lock => publishRunnerRecord(lock, { version: RUNNER_RECORD_VERSION, serverUrl: origin, deploymentId: `${kind}-one`, runnerId: 'one', name: 'mini', token: newRunnerBearer() }), home);
+  }
+  const forbidden = async () => { throw new Error('a held release reached the install'); };
+  const next = 'myco server update --target local, then myco update', standing = `${cloud} runs ${to} now. `;
+  for (const [answer, text, code] of [
+    ['n', `${standing}${local} was not updated, and this machine stays as it is. When you are ready, run ${next}.`, 0],
+    ['y', `The server update did not finish: offline\n${standing}This machine stays as it is. Next: ${next}.`, 1],
+  ] as const) {
+    withRunnerUpdateState(home, state => { state.servers = { [cloud]: { release: '2.0.0-alpha.1', schema: 1 }, [local]: { release: from, schema: 1 } }; });
+    output.length = 0;
+    const asked: string[] = [];
+    await run([], { home, currentVersion: from, isMemberHome: () => false, runnerServiceInstalled: () => false, stageBinary: forbidden, placeBinary: forbidden, probeVersion: file => fs.readFileSync(file, 'utf8'),
+      fetchReleases: async () => [{ tag_name: `myco/v${to}`, prerelease: true, assets: releaseFiles }],
+      ask: async question => { asked.push(question); return asked.length === 1 ? 'y' : answer; },
+      updateServer: async (_home, { target }) => { if (target === 'local') throw new Error('offline'); return to; } });
+    expect(asked).toEqual([expect.stringContaining(cloud), expect.stringContaining(local)]);
+    expect(output.join('\n')).toEndWith(text);
+    expect(output.join('\n')).not.toContain('Nothing was changed');
+    expect(Object.values(readRunnerUpdateState(home).servers!).map(({ release }) => release)).toEqual([to, from]);
+    expect(process.exitCode).toBe(code);
+    process.exitCode = 0;
+  }
 });
 it('never stages an older channel-selected target', async () => {
   let staged = false;
@@ -167,6 +202,7 @@ it('never stages an older channel-selected target', async () => {
   });
   expect(staged).toBe(false);
   expect(output.join('\n')).toContain('staying put');
+  expect(output.join('\n'), 'the channel it follows already needs no word').not.toContain('This run uses');
 });
 it('a runner home delegates all selection flags to the idle-only runner path and never adopts directly', async () => {
   const collected: string[][] = [];
@@ -190,7 +226,7 @@ it('checks the exact requested version rather than a newer channel release, with
   const forbidden = async () => { throw new Error('check mutated the install'); };
   await run(['--check', '--target-version', '2.0.0-alpha.4'], {
     home, currentVersion: '2.0.0-alpha.3', targetTriple: () => 'darwin-arm64',
-    fetchReleases: async () => ['2.0.0-alpha.5', '2.0.0-alpha.4'].map(version => ({ tag_name: `myco/v${version}`, prerelease: true, assets: [] })),
+    fetchReleases: async () => ['2.0.0-alpha.5', '2.0.0-alpha.4'].map(version => ({ tag_name: `myco/v${version}`, prerelease: true, assets: releaseFiles })),
     stageBinary: forbidden, placeBinary: forbidden, refreshMember: forbidden,
   });
   expect(output.join('\n')).toContain('from 2.0.0-alpha.3 to 2.0.0-alpha.4 on channel alpha');
@@ -220,7 +256,7 @@ it('targeted and other-channel checks preserve the recorded-channel doctor notic
   const before = fs.readFileSync(path.join(home, CACHE_FILENAME), 'utf8');
   await run(['--check', '--target-version', '2.0.0-alpha.2'], {
     home, currentVersion: '2.0.0-alpha.1', targetTriple: () => 'darwin-arm64',
-    fetchReleases: async () => [{ tag_name: 'myco/v2.0.0-alpha.2', prerelease: true, assets: [] }],
+    fetchReleases: async () => [{ tag_name: 'myco/v2.0.0-alpha.2', prerelease: true, assets: releaseFiles }],
   });
   recordUpdateCheck(home, 'beta', '2.0.0-alpha.1', '2.0.0-beta.1');
   expect(fs.readFileSync(path.join(home, CACHE_FILENAME), 'utf8')).toBe(before);
@@ -234,9 +270,10 @@ it('resolves an unmarked home channel from that home and preserves it in overrid
   expect(effectiveUpdateChannel(unmarked)).toBe('beta');
   await run(['--check', '--channel', 'beta', '--target-version', '2.0.0-beta.1'], {
     home, currentVersion: '2.0.0-alpha.1', targetTriple: () => 'darwin-arm64',
-    fetchReleases: async () => [{ tag_name: 'myco/v2.0.0-beta.1', prerelease: true, assets: [] }],
+    fetchReleases: async () => [{ tag_name: 'myco/v2.0.0-beta.1', prerelease: true, assets: releaseFiles }],
   });
   expect(output.join('\n')).toContain('myco update --target-version 2.0.0-beta.1 --channel beta');
+  expect(output[0]).toBe('This run uses the beta channel. The machine still follows alpha. To keep beta, run `myco config set update.channel beta`.');
 });
 
 it('skip-binary on a runner host still blocks agent refresh while an update is pending', async () => {
