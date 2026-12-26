@@ -15,7 +15,7 @@
  */
 import { dashboardPolicies } from '../auth/http-authorization.js';
 import { projectRead } from '../auth/operation-handler.js';
-import { badRequest, instantParam, notFound, ok } from './scope.js';
+import { badRequest, idParam, instantParam, notFound, ok } from './scope.js';
 import { sporeArticle } from '../core/spore-article.js';
 import { listSporePage, sporeListWindow } from '../core/spores.js';
 import { searchRepairRefusal } from '../core/search-repair.js';
@@ -70,7 +70,7 @@ export const handleProjectSpores = projectRead(dashboardPolicies.spore, (query, 
   return ok({ spores: rows, ...page, maxPage: MAX_PAGE });
 });
 
-export const handleProjectSpore = projectRead(dashboardPolicies.spore, ({ params }) => params.sporeId,
+export const handleProjectSpore = projectRead(dashboardPolicies.spore, ({ params }) => idParam(params.sporeId) ?? notFound(),
   ({ db, key }) => id => sporeArticle({ db }, key, id), article => article === null ? notFound() : ok(article));
 
 export const handleProjectReleaseStates = projectRead(dashboardPolicies.processed, query => {

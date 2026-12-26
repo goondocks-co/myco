@@ -310,7 +310,8 @@ async function readHolds(env: ServerEnv, projectId: string | null, fleet: readon
     const reason = [...waits.values()][0]?.reason;
     const line = learningStatusLine(learning, null, reason === 'not_signed_in' || reason === 'credential_unavailable' || isStoredKeyFailure(reason),
       held.some((head) => head.task === task));
-    waiting.push({ key: 'learning', projectId, what: taskName(task), count: task === CARD_TASK ? learning.turnsAwaitingCards : learning.dueSessions, why: line[0]!.toUpperCase() + line.slice(1), since: null, nextAt: null });
+    waiting.push({ key: 'learning', projectId, what: taskName(task), count: task === CARD_TASK ? learning.turnsAwaitingCards : learning.dueSessions, why: line[0]!.toUpperCase() + line.slice(1), since: null,
+      nextAt: learning.dueSessions > 0 ? null : learning.nextCardsAt });
   }
   if (recovery !== null && (ADVANCING_STAGES as readonly string[]).includes(recovery.stage)) {
     waiting.push({ key: 'backup', projectId: null, what: 'Backup', count: null, since: recovery.startedAt, nextAt: null,

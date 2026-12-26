@@ -649,7 +649,7 @@ describe('myco member auto-join', () => {
     rig.env.sqlite.run(`UPDATE members SET role='member' WHERE id='mem_${TEST_MACHINE_ID}'`);
     await runHook('session-start', { session_id: 'sess-k', hook_event_name: 'SessionStart', cwd: root, transcript_path: transcript(root, 'sess-k') }, { helpers: 'run', fetch: rig.fetch, helperSpawn: spawn });
     const held = listPending({ mycoHome, now: Date.now() }).map((p) => p.records);
-    expect((await join(['--root', root]))[0]).toMatchObject({ result: 'missed', reason: 'no_project' });
+    expect((await join(['--root', root]))[0]).toMatchObject({ result: 'missed', reason: 'repository_held' });
     const told = await runHook('user-prompt-submit', { session_id: 'sess-k', hook_event_name: 'UserPromptSubmit', prompt: 'hi', cwd: root }, { helpers: 'run', fetch: rig.fetch, helperSpawn: spawn });
     expect(told.stdout).toContain(REPOSITORY_HELD);
     expect(readAutoJoinState(rootKeyFor(root, mycoHome), mycoHome, SERVER_URL)!.nextAttemptAt).toBeGreaterThan(Date.now());
@@ -658,7 +658,7 @@ describe('myco member auto-join', () => {
     expect((await join(['--root', root]))[0]).toMatchObject({ result: 'joined', projectId: 'proj_1' });
   });
 
-  it.each(['no_remote', 'refused', 'archived', 'auto_create_off', 'no_project'] as const)('asks nothing of a captured folder never asked about where a repository does not join (%s), holds its work, and asks again once the folder is removed', async (reason) => {
+  it.each(['no_remote', 'refused', 'archived', 'auto_create_off', 'repository_held'] as const)('asks nothing of a captured folder never asked about where a repository does not join (%s), holds its work, and asks again once the folder is removed', async (reason) => {
     const sql = (text: string, ...values: Array<string | number>) => rig.env.sqlite.run(text, values);
     const scratch = path.join(base, 'Repos', 'scratch'), member = `mem_${TEST_MACHINE_ID}`;
     const root = repository(scratch, 'widget', reason === 'no_remote' ? null : 'https://github.com/acme/widget.git');
@@ -666,7 +666,7 @@ describe('myco member auto-join', () => {
     sql("INSERT INTO project_remotes(remote,project_id,first_seen_at) VALUES('github.com/acme/known','proj_1',1)");
     await enterProjects(rig.env.db, member, 'proj_1');
     if (reason === 'refused') sql(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<?) INSERT INTO projects(project_id,name,created_at) SELECT 'proj_full_'||i,'full '||i,1 FROM n`, MAX_PROJECTS);
-    if (reason === 'archived' || reason === 'no_project') {
+    if (reason === 'archived' || reason === 'repository_held') {
       sql("INSERT INTO projects(project_id,name,created_at,archived_at) VALUES('proj_other','other',1,?)", ...(reason === 'archived' ? [1] : [null as never]));
       sql("INSERT INTO project_remotes(remote,project_id,first_seen_at) VALUES('github.com/acme/widget','proj_other',1)");
     }
@@ -678,7 +678,7 @@ describe('myco member auto-join', () => {
       const asked = await runHook('user-prompt-submit', { session_id: session, hook_event_name: 'UserPromptSubmit', prompt: 'hi', cwd: root }, { helpers: 'run', fetch: rig.fetch, helperSpawn: spawn });
       return (started.stdout + asked.stdout).includes('is not capturing this repository yet');
     };
-    const listed = reason === 'no_project' ? [] : ['widget'], missed: Awaited<ReturnType<typeof join>> = [{ root, result: 'missed', reason }];
+    const listed = reason === 'repository_held' ? [] : ['widget'], missed: Awaited<ReturnType<typeof join>> = [{ root, result: 'missed', reason }];
 
     expect(await join(['--root', root])).toEqual(missed);
     expect([uncaptured().map((row) => row.label), await prompt('before')]).toEqual([listed, true]);

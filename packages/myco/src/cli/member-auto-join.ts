@@ -20,7 +20,7 @@ import { retirement } from '../member/routing.js';
  * It writes nothing into the repository: the hooks that start it already resolve this home from the repository.
  */
 import { warmProjectContext } from '../member/prefetch.js';
-import { MACHINE_UNCAPTURED_REASONS, REPORT_UNCAPTURED_PATH, RESOLVE_PROJECT_PATH, UNCAPTURED_STATE_PATH, isUncapturedReason, type HeldState, REPOSITORY_HELD } from '@goondocks/myco-shared/member-protocol';
+import { MACHINE_UNCAPTURED_REASONS, REPORT_UNCAPTURED_PATH, RESOLVE_PROJECT_PATH, UNCAPTURED_STATE_PATH, isUncapturedReason, type HeldState, REPOSITORY_HELD_CODE } from '@goondocks/myco-shared/member-protocol';
 import fs from 'node:fs';
 import path from 'node:path';
 import { getMachineId } from '../machine-id.js';
@@ -280,11 +280,11 @@ async function joinRepository(root: string, membership: DeploymentMembership, de
     // An answer naming why is the Deployment's decision, and recorded it with the sessions. Told its Project is another's,
     // the person hears it here and the Deployment records nothing. Anything else is a Deployment not reached. All are
     // tried again later, and what is held stays held.
-    const elsewhere = answer.error.code === 'no_project' && answer.error.message === REPOSITORY_HELD;
+    const elsewhere = answer.error.code === REPOSITORY_HELD_CODE;
     if (reason !== undefined) markSessionsReported(repo.rootKey, sessions, mycoHome, membership.serverUrl);
     recordMiss(reason !== undefined
       ? { outcome: 'missed', reason, detail: answer.error.message, ...(asked ? { reportedAt: now(), reportedHeld: held } : { quietAt: now() }) }
-      : { outcome: elsewhere ? 'missed' : 'unreachable', detail: answer.error.message, hold: answer.error.hold }, reason !== undefined || elsewhere);
+      : { outcome: elsewhere ? 'missed' : 'unreachable', detail: answer.error.message, hold: answer.error.hold, ...(elsewhere ? { heldElsewhere: true as const } : {}) }, reason !== undefined || elsewhere);
     return { root, result: reason !== undefined || elsewhere ? 'missed' : 'unreachable', reason: reason ?? answer.error.code, ...(answer.error.hold === undefined ? {} : { hold: answer.error.hold }) };
   }
   const projectId = origin?.projectId ?? String(answer?.value.projectId);

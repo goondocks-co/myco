@@ -285,8 +285,18 @@ describe('Myco’s work now', () => {
     h.sqlite.run("INSERT INTO learning_sessions(project_id,session_id,init_state,source_activity_at,pending_cards) VALUES('proj_1','waiting','ready',?,1)", [NOW - 1000]);
     const project = (await h.read()).waiting.find((item) => item.key === 'learning');
     const deployment = (await h.read({ all: true })).waiting.find((item) => item.key === 'learning');
-    expect(project).toMatchObject({ projectId: 'proj_1', what: 'Summarize session turns', count: 1, why: '1 turn waiting to be summarized.' });
-    expect(deployment?.why).toContain('1 turn waiting to be summarized');
+    expect(project).toMatchObject({ projectId: 'proj_1', what: 'Summarize session turns', count: 1, nextAt: null,
+      why: '1 turn waiting to be summarized, a whole session together, once it ends or has been quiet for 2 hours.' });
+    expect(deployment?.why).toBe(project!.why);
+    // The session's own quiet time is when it is due, until its turns are ready.
+    h.sqlite.run('UPDATE learning_sessions SET quiet_at=?,next_model_due_at=1', [NOW + HOUR]);
+    expect((await h.read({ all: true })).waiting.find((item) => item.key === 'learning')?.nextAt).toBe(NOW + HOUR);
+    h.sqlite.run('UPDATE learning_sessions SET quiet_at=1');
+    expect((await h.read()).waiting.find((item) => item.key === 'learning')?.nextAt).toBe(NOW);
+    // Nothing takes the turns of a Project that does not learn, so none is said to wait.
+    h.sqlite.run("INSERT INTO project_capabilities(project_id,capability,enabled,updated_at,updated_by) VALUES('proj_1','vault_evolution',0,?,'mem_1')", [NOW]);
+    expect((await h.read({ all: true })).waiting.find((item) => item.key === 'learning')).toBeUndefined();
+    h.sqlite.run('DELETE FROM project_capabilities');
     h.sqlite.run("INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at) VALUES('proj_1','due','m1','tok_1',?,?)", [NOW - 1000, NOW - 1000]);
     h.sqlite.run("INSERT INTO learning_sessions(project_id,session_id,init_state,source_activity_at) VALUES('proj_1','due','ready',?)", [NOW - HOUR]);
     h.sqlite.run("INSERT INTO turn_cards(project_id,session_id,turn_key,state,input_hash,card,signal,created_at,carded_at) VALUES('proj_1','due','turn','carded','input','{}','high',?1,?1)", [NOW - HOUR]);

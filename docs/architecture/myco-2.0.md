@@ -286,7 +286,7 @@ Actors follow [`actors-and-boundaries.md`](actors-and-boundaries.md): the **Myco
 |---|---|---|---|---|---|
 | **Install** | Plugin alone → skills + MCP tools; the installer adds binary + hooks + capture + worker (**M**) | — | — | — | — |
 | **Setup** | The setup skill — install, log in or join, enable hooks, verify with `doctor` (**M** → **Core**) | — | — | `myco server create` (**W**/**C**) | — |
-| **Server operation** | — | — | — | `myco server update\|inspect\|rotate\|backup\|adopt\|restore\|remove\|github-app` (**W**/**C**; `github-app` registers the dashboard's sign-in app on GitHub from a manifest, installs its credentials and imports the App key repository reads use) | — |
+| **Server operation** | — | — | — | `myco server update\|status\|rotate\|backup\|adopt\|restore\|destroy\|github-app` (**W**/**C**; `github-app` registers the dashboard's sign-in app on GitHub from a manifest, installs its credentials and imports the App key repository reads use) | — |
 | **Enrollment** | Invite link or `myco login <url>` → Member Credential at the role the invitation grants; a sandbox exchanges its join code from `MYCO_JOIN_CODE` for a credential bound to one Project, as the person who sponsors it (**Core**) | — | — | An **admin** issues invites, naming the role, and join codes, naming the Project and its sponsor (**Core**, **UI**) | Receives a project-scoped grant: read plus spore create/supersede attributed to the grant (**Core**) |
 | **Capture** | — | Hooks write-ahead to spool, drain to Deployment (**M** → **Core**) | — | — | none |
 | **Intelligence** | Views results (**UI**) | Reads via MCP (**MCP**) | Runs outcomes on an attached worker under a run-scoped credential (**M** + **Core**) | — | Writes spores under a grant (**MCP**) |
@@ -300,7 +300,7 @@ Actors follow [`actors-and-boundaries.md`](actors-and-boundaries.md): the **Myco
 | **Project movement** | Project Binding change (**M**) | — | — | Project Reassignment (**Core**) | — |
 | **Update** | `myco update` updates the machine binary within its channel and refreshes member agent setup; installed runners hand off only when idle (**M**) | — | — | `myco server update` (**W**/**C**) | — |
 | **Migration** | 1.4 → 2.0 one-time cutover (**M** + **Core**) | — | — | — | — |
-| **Removal** | `myco remove` (member only; server destroyed by Operator) (**M**) | — | — | `myco server remove` (**W**/**C**) | — |
+| **Removal** | `myco remove` (member only; server destroyed by Operator) (**M**) | — | — | `myco server destroy` (**W**/**C**) | — |
 
 **Sandbox Runtime** is not a row: it is a **Member Runtime** acting as the same member, installed from the image with a join code in its environment.
 

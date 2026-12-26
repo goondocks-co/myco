@@ -26,7 +26,7 @@ import { cleanSessionText, UNTITLED_SESSION_LABEL } from '../../../lib/session-t
 import { SERVER_READS, serverItemWords, type ServerItem, type ServerReadName } from '../../today/server-items';
 import { kindOf } from '../../work/words';
 import { taskWords } from '@goondocks/myco-shared/task-words';
-import { agedOutWords, backlogWords, capabilityWords, lastLearningWords } from './words';
+import { agedOutWords, backlogWords, capabilityWords, lastLearningWords, whenLabel } from './words';
 
 /** How one line stands: Yes, a known impairment, a known outage, or not known (unread, counting, or no recent evidence). */
 export type LineState = 'yes' | 'attention' | 'no' | 'unknown' | 'failed' | 'pending';
@@ -221,7 +221,8 @@ function learningNowFact(status: StatusResponse, { now, work }: HealthFacts): Fa
   if (stuck.length > 0) return fact('attention', 'Stuck', `${said} ${stuck.map((need) => `${need.what}.`).join(' ')}`);
   const running = work.data.running.filter((run) => processesSessions(run.task));
   if (running.length > 0) return fact('yes', 'Catching up', `${said} Running now: ${[...new Set(running.map((run) => taskWords(run.task).doing))].join(', ')}.`);
-  return fact('yes', 'Catching up', `${said} It starts on its schedule.`);
+  const next = work.data.waiting.find((item) => item.key === 'learning')?.nextAt ?? null;
+  return fact('yes', 'Catching up', `${said} ${next === null ? 'It starts on its schedule.' : next <= now ? 'The next session is due now.' : `The next session is due ${whenLabel(next, now)}.`}`);
 }
 
 const ONLINE: ReadonlySet<string> = new Set(['Online', 'Busy']);

@@ -9,11 +9,11 @@ The machine-side Myco boundary that participates in one or more projects and con
 _Avoid_: Local Myco, local server
 
 **Member Service**:
-The resident part of a Member Installation on a long-lived developer machine. It maintains symbiont health and reconciles all Myco-managed global assets and locally registered Projects to the installed version. It is absent from sandbox images and is not the capture authority.
+A former resident part of a Member Installation, retired in 2.0. A member machine keeps nothing running for Myco unless it is registered as a runner or runs a server: helpers that hooks start, `myco update` and `myco doctor` keep symbionts healthy and assets current.
 _Avoid_: Daemon, local daemon
 
 **Managed Asset Reconciliation**:
-The idempotent, machine-wide maintenance performed by the Member Service on install, start, update, repair, and relevant symbiont changes. It upgrades configuration and schema revisions, launchers/runtime pins, hook and MCP registrations, skill registrations/symlinks, and generated assets for the global installation and every locally registered Project through the canonical writer for each resource. A failure in one Project is reported and retried without hiding it or preventing healthy Projects from converging.
+The idempotent, machine-wide maintenance performed by a Member Installation on install, update, repair, and relevant symbiont changes, and by the helpers its hooks start. It upgrades configuration and schema revisions, launchers/runtime pins, hook and MCP registrations, skill registrations/symlinks, and generated assets for the global installation and every locally registered Project through the canonical writer for each resource. A failure in one Project is reported and retried without hiding it or preventing healthy Projects from converging.
 _Avoid_: Treating this as one-time migration work, updating only the current Project, or adding a second writer in update code
 
 **Myco Server**:

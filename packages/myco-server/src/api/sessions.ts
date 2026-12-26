@@ -14,7 +14,8 @@ import {
   type sessions_SessionFilters as SessionFilters,
 } from '../read/catalog/sessions.js';
 import { activity_activityFeed as activityFeed, activity_CURSOR_REFUSAL as ACTIVITY_CURSOR_REFUSAL } from '../read/catalog/activity.js';
-import { badRequest, instantParam, notFound, ok, sessionInScope } from './scope.js';
+import { MAX_ID_CHARS } from '@goondocks/myco-shared/member-protocol';
+import { badRequest, idParam, instantParam, notFound, ok, sessionInScope } from './scope.js';
 import { searchRepairRefusal } from '../core/search-repair.js';
 import { decodeCursor } from '../read/scope.js';
 import {
@@ -64,22 +65,8 @@ export const CHILD_SEGMENTS = Object.keys(CHILDREN);
 /** The longest reason a deletion records; the note is an operator's own words, not a structured field. */
 const MAX_TOMBSTONE_REASON_CHARS = 512;
 
-/**
- * The session id a path segment names. Ingest admits any non-empty string within
- * `MAX_ID_CHARS` (`ingest/envelope.ts:95-98`), so an id reaches storage carrying spaces,
- * `+`, `~`, `#` or non-ASCII, and a route grammar narrower than that lists such a session
- * and then never opens it. The segment arrives percent-encoded; a malformed escape names
- * no session.
- */
-function sessionIdParam(raw: string): string | null {
-  let decoded: string;
-  try {
-    decoded = decodeURIComponent(raw);
-  } catch {
-    return null;
-  }
-  return decoded.length > 0 && decoded.length <= 128 ? decoded : null;
-}
+/** The session id a path segment names, or null where it names none. */
+const sessionIdParam = (raw: string | undefined): string | null => idParam(raw, MAX_ID_CHARS);
 
 /** The caller's paging arguments, or a refusal. A malformed cursor is refused rather than ignored: silently serving page one to a client that asked for page nine loses rows without saying so. */
 export function paging(url: Pick<URL, 'searchParams'>, cursors: { decode: (cursor: string) => unknown; refusal: string } = { decode: decodeCursor, refusal: 'malformed cursor' }): { limit?: number; cursor?: string } | Response {

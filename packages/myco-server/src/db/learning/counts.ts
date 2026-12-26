@@ -1,8 +1,9 @@
 import type { RelationalStore } from '../../core/adapters.js';
-import { read, readSet, write } from '../index.js';
+import { first, read, readSet, write } from '../index.js';
 import { jsonKeys } from '../ddl.js';
 import type { CatchupFamily } from '../projections/family.js';
 import { readyLearningProject } from './project-ready.js';
+import { capabilityOnSql } from '../settings/admission.js';
 
 const PAGE_KEYS = jsonKeys(['project_id', 'session_id']);
 const COUNT_PAGE = 25;
@@ -39,9 +40,27 @@ export interface LearningRollup {
   partial_turns: number; pending_cards: number; due_cards: number; signal_cards: number; ready_sessions: number;
   aged_out_sessions: number; awaiting_publication: number;
 }
-const ROLLUP = 'COALESCE(SUM(partial_turns),0) AS partial_turns,COALESCE(SUM(pending_cards),0) AS pending_cards,COALESCE(SUM(due_cards),0) AS due_cards,COALESCE(SUM(signal_cards),0) AS signal_cards,COALESCE(SUM(ready_sessions),0) AS ready_sessions,COALESCE(SUM(aged_out_sessions),0) AS aged_out_sessions,COALESCE(SUM(awaiting_publication),0) AS awaiting_publication';
-const deploymentRollup = read<[], LearningRollup>({ name: 'learningCounts.deployment', sql: `SELECT ${ROLLUP} FROM learning_project_counts` });
-const projectRollup = read<[project: string], LearningRollup>({ name: 'learningCounts.project', sql: `SELECT ${ROLLUP} FROM learning_project_counts WHERE project_id=?1` });
+/** Whether anything takes a Project's work: it is not archived and learns. */
+const takes = (project: string) => capabilityOnSql(project, "'vault_evolution'");
+/** What waits is counted only where it will be taken; the rest is a record, whatever its Project does now. */
+const ROLLUP = [
+  ...['pending_cards', 'due_cards', 'ready_sessions', 'awaiting_publication'].map(column => `COALESCE(SUM(CASE WHEN takes THEN ${column} END),0) AS ${column}`),
+  ...['partial_turns', 'signal_cards', 'aged_out_sessions'].map(column => `COALESCE(SUM(${column}),0) AS ${column}`),
+].join(',');
+const COUNTED = `SELECT c.*,${takes('c.project_id')} AS takes FROM learning_project_counts c`;
+const deploymentRollup = read<[], LearningRollup>({ name: 'learningCounts.deployment', sql: `SELECT ${ROLLUP} FROM (${COUNTED})` });
+const projectRollup = read<[project: string], LearningRollup>({ name: 'learningCounts.project', sql: `SELECT ${ROLLUP} FROM (${COUNTED} WHERE c.project_id=?1)` });
+/**
+ * When the next session's turns are summarized: `?1` while one is ready now, else the nearest deadline ahead. The index
+ * holds only sessions still waiting for theirs, nearest last.
+ */
+const nextCards = read<[now: number, project: string | null], { at: number | null }>({ name: 'learningCounts.nextCards',
+  sql: `SELECT CASE WHEN EXISTS(SELECT 1 FROM learning_ready_projects r WHERE r.stage='cards' AND r.ready>0 AND (?2 IS NULL OR r.project_id=?2) AND ${takes('r.project_id')}) THEN ?1
+    ELSE (SELECT l.card_deadline FROM learning_sessions l INDEXED BY idx_learning_card_deadline
+      WHERE l.aged_out_at IS NULL AND l.card_deadline IS NOT NULL AND l.card_promoted_at IS NOT l.card_deadline
+        AND (?2 IS NULL OR l.project_id=?2) AND ${takes('l.project_id')} ORDER BY l.card_deadline LIMIT 1) END AS at` });
+export const readNextCards = async (db: RelationalStore, now: number, scope: { projectId: string } | undefined): Promise<number | null> =>
+  (await first(db, nextCards.bind(now, scope?.projectId ?? null)))?.at ?? null;
 const readyProjects = read<[], { n: number }>({ name: 'learningCounts.readyProjects', sql: 'SELECT COUNT(*) AS n FROM (SELECT DISTINCT project_id FROM learning_ready_projects WHERE ready>0)' });
 
 /** One read of the maintained rollup, Deployment-wide or for one Project, and how many Projects have ready work. */
