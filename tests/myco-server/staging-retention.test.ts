@@ -8,6 +8,7 @@
  * The one case an owner feels is the last good staging: at every policy value, including one, a complete staging
  * survives the attempt that would replace it.
  */
+import { jobFailures } from '@myco-server-worker/db/maintenance/job-failures.js';
 import { expect, it } from 'bun:test';
 import { runTick } from '@myco-server-worker/core/tick.js';
 import { jobRunsAt, SERVER_JOBS, STAGING_RETENTION_JOB } from '@myco-server-worker/core/jobs.js';
@@ -183,12 +184,13 @@ it('carries the protected tokens and the budget into the request the producer re
   } finally { d.close(); }
 });
 
-it('leaves a refused pass to the next wake without failing the job', async () => {
+it('tries a refused pass again on the next wake, and keeps on record that the job fails', async () => {
   const d = await deployment({ pending: 2, refuse: 'the store refused a delete' });
   try {
-    expect(await runRetention(d.env as never, 1_000)).toBe(0);
-    expect(await runRetention(d.env as never, 2_000)).toBe(0);
+    await stampRequest(d.env.db as never, 1_000);
+    for (const now of [1_000, 2_000]) await runTick(d.env as never, now, { wake: 'clock' });
     expect(d.asked.length).toBe(2);
+    expect((await jobFailures(d.env.db as never)).find((entry) => entry.job === STAGING_RETENTION_JOB)).toMatchObject({ failures: 2, reason: 'recovery_prune_refused' });
   } finally { d.close(); }
 });
 
