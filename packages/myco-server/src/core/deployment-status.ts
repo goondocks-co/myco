@@ -17,9 +17,7 @@ import { sessions_listProjects as listProjects } from '../read/catalog/sessions.
 import type { AdmittedProjects, MachineScope } from '../read/scope.js';
 import { readFleetProjection } from '../db/runs/fleet.js';
 import { learnsByItself } from '../db/learning/state.js';
-import { pulledWorkHold } from '../read/work-holds.js';
-import { EXTRACTION_TASK } from './task-catalogue.js';
-import { CARD_TASK } from '@goondocks/myco-shared/turn-card';
+import { nextLearningTask, pulledWorkHold } from '../read/work-holds.js';
 import { CONTACT_RECENT_MS } from './worker-contacts.js';
 import { captureRecency } from '../read/capture.js';
 import { provisionedHarnessHealth } from './harness-health.js';
@@ -92,7 +90,7 @@ export async function readDeploymentStatus(env: ServerEnv, { memberId, admin, ad
   const learning=await forAdmin('learning',async()=>{
     const status=await readLearningStatus(env.db,now);
     const hold = workerFacts !== undefined && (status.dueSessions > 0 || status.turnsAwaitingCards > 0)
-      ? await pulledWorkHold(env, status.turnsAwaitingCards > 0 ? CARD_TASK : EXTRACTION_TASK, { now, includeSignIn: true, fleet: workerFacts.fleet }) : null;
+      ? await pulledWorkHold(env, nextLearningTask(status), { now, includeSignIn: true, fleet: workerFacts.fleet }) : null;
     return {...status,automatic:await learnsByItself(env.db),held:hold!==null,line:learningStatusLine(status,budget??null,hold)};
   });
   const documents=await forAdmin('documents',()=>readDocumentStatus(env.db));

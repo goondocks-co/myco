@@ -669,6 +669,7 @@ describe('Today', () => {
     expect(sporesWritten(entry)).toBe(2);
     expect(ledeCounts([entry]).spores).toBe(2);
     expect(workHeadline('learn', entry.runs)).toBe('Myco learned 2 spores from 1 session');
+    expect(workHeadline('learn', [{ ...produced, result: 'cancelled' }])).toBe('Myco learned 2 spores from 1 session; one run was cancelled');
   });
 
   it('asks again whenever capture or runs move while it shows today, never by the clock, and not at all for a past day', async () => {

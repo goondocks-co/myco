@@ -159,12 +159,15 @@ const nameHandStart = write<[project: string, now: number, run: string], { dispa
     WHERE project_id=?1 AND id=?3 AND task='${EXTRACTION_TASK}' AND origin='manual' AND status='${runStatus.key.queued}' AND json_valid(dispatch_spec)
       AND ${MANUAL_LEARNING_SESSION.replaceAll('r.', '')} IS NULL AND EXISTS(${HAND_START_HEAD}) RETURNING dispatch_spec AS dispatchSpec` });
 
+const queuedDispatch = read<[project: string, run: string], { dispatchSpec: string | null }>({ name: 'learningReady.queuedDispatch',
+  sql: `SELECT dispatch_spec AS dispatchSpec FROM agent_runs WHERE project_id=?1 AND id=?2 AND status='${runStatus.key.queued}'` });
+
 /**
  * Names the session a queued hand start learns from, where its request named none, so its turns are summarized first
- * like any named request's. The run's dispatch after it, or null where it already names one or the Project has none.
+ * like any named request's. The run's dispatch as stored after it, whoever named it: two claims may meet one request.
  */
 export async function nameHandStartSession(db: RelationalStore, project: string, run: string, now: number): Promise<string | null> {
   await advanceLearningDeadlines(db, now);
   const { named } = await commitNamed(db, { named: nameHandStart.bind(project, now, run) });
-  return named.results[0]?.dispatchSpec ?? null;
+  return named.results[0]?.dispatchSpec ?? (await first(db, queuedDispatch.bind(project, run)))?.dispatchSpec ?? null;
 }

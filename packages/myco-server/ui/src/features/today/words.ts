@@ -112,14 +112,17 @@ export function sporeLine(spore: Pick<TodaySpore, 'agentLine' | 'content'>): str
   return first.replace(/^[#>\-*\s]+/, '');
 }
 
-/** What a group of Myco's runs produced, as the timeline item's headline. */
+/** What a group of Myco's runs produced, as the timeline item's headline, with how many of them were cancelled. */
 export function workHeadline(kind: OutcomeKind, runs: readonly WorkRun[]): string {
   const produced = runs.filter(hasRunOutput);
-  if (produced.length === 0) {
-    const failed = runs.filter((run) => run.result === 'failed');
-    if (failed.length > 0) return failedHeadline(kind, failed.length);
-    return runs.some((run) => run.result === 'cancelled') ? `${taskDoing(kindWords(kind))} was cancelled${runs.length > 1 ? ` ${times(runs.length)}` : ''}` : 'Myco checked and changed nothing';
-  }
+  const cancelled = runs.filter((run) => run.result === 'cancelled').length;
+  if (produced.length > 0) return `${producedHeadline(kind, produced)}${cancelled === 0 ? '' : cancelled === 1 ? '; one run was cancelled' : `; ${cancelled} runs were cancelled`}`;
+  const failed = runs.filter((run) => run.result === 'failed');
+  if (failed.length > 0) return failedHeadline(kind, failed.length);
+  return cancelled > 0 ? `${taskDoing(kindWords(kind))} was cancelled${cancelled > 1 ? ` ${times(cancelled)}` : ''}` : 'Myco checked and changed nothing';
+}
+
+function producedHeadline(kind: OutcomeKind, produced: readonly WorkRun[]): string {
   const spores = produced.reduce((sum, run) => sum + run.outcome.spores, 0);
   const sessions = produced.reduce((sum, run) => sum + run.outcome.sessions, 0);
   switch (kind) {

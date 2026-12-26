@@ -121,6 +121,8 @@ export interface RunDetailFields extends RunFields {
   lastRenewedAt?: number | null;
   /** Why the run failed in the reader's words, where the worker that ran it gave one. */
   errorReason?: string | null;
+  /** The run was cancelled after it had saved something. */
+  cancelledWithOutput?: true;
   error: string | null;
 }
 

@@ -1,4 +1,4 @@
-import { pulledWorkHold } from './work-holds.js';
+import { nextLearningTask, pulledWorkHold } from './work-holds.js';
 import { queuedWorkExists } from '../db/runs/queue.js';
 import { admissionReady } from '../db/runs/live.js';
 import { todayProjects, todayRunning, todayQueued, type ProjectCursor } from '../db/runs/now.js';
@@ -306,8 +306,7 @@ async function readHolds(env: ServerEnv, projectId: string | null, fleet: readon
   const learning = await readLearningStatus(env.db, now, projectId === null ? undefined : { projectId });
   const learningLive = [...live].some((key) => key.endsWith(`\u0000${EXTRACTION_TASK}`) || key.endsWith(`\u0000${CARD_TASK}`));
   if (!learningLive && (learning.dueSessions > 0 || learning.turnsAwaitingCards > 0)) {
-    // A session ready to learn from is due already, so it comes before the turns of one that is still active.
-    const task = learning.dueSessions > 0 ? EXTRACTION_TASK : CARD_TASK;
+    const task = nextLearningTask(learning);
     const hold = await pulledWorkHold(env, task, { now, includeSignIn: true, fleet });
     const line = learningStatusLine(learning, null, hold);
     waiting.push({ key: 'learning', projectId, what: taskName(task), count: task === CARD_TASK ? learning.turnsAwaitingCards : learning.dueSessions, why: line[0]!.toUpperCase() + line.slice(1), since: null,

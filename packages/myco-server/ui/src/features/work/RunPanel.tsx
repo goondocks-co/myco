@@ -322,7 +322,8 @@ function Produced({ answer, projectId }: { answer: RunDetailAnswer; projectId: s
       </>
     );
   }
-  if (kind === 'title' && (run.result === 'produced' || run.result === 'failed_with_output') && run.targetSessionId !== null) {
+  const saved = run.result === 'produced' || run.result === 'failed_with_output' || run.cancelledWithOutput === true;
+  if (kind === 'title' && saved && run.targetSessionId !== null) {
     const titled = read.sessions.find((session) => session.sessionId === run.targetSessionId);
     return (
       <p className="t-small text-ink-2">
@@ -331,7 +332,7 @@ function Produced({ answer, projectId }: { answer: RunDetailAnswer; projectId: s
       </p>
     );
   }
-  if (kind === 'map' && (run.result === 'produced' || run.result === 'failed_with_output')) {
+  if (kind === 'map' && saved) {
     return (
       <div className="flex flex-col gap-s1 t-small text-ink-2">
         <p>{answer.source === null ? 'A code map.' : 'A code map of the commit it worked from.'}</p>
@@ -340,11 +341,11 @@ function Produced({ answer, projectId }: { answer: RunDetailAnswer; projectId: s
       </div>
     );
   }
-  if (run.result === 'produced' || run.result === 'failed_with_output') {
+  if (saved) {
     const words = recordedOutputWords(answer);
-    return <p className="t-small text-ink-2" data-run-output="">{words ?? 'Its output is recorded and not listed here.'}{run.result === 'failed_with_output' ? ' It is kept.' : ''}</p>;
+    return <p className="t-small text-ink-2" data-run-output="">{words ?? 'Its output is recorded and not listed here.'}{run.result === 'produced' ? '' : ' It is kept.'}</p>;
   }
-  if (run.result === 'cancelled') return <p className="t-small text-ink-2" data-run-output="">Nothing is listed here. Anything it had written before it was cancelled is kept.</p>;
+  if (run.result === 'cancelled') return <p className="t-small text-ink-2" data-run-output="">It was cancelled before it saved anything.</p>;
   if (run.result === 'failed' && kind === null) return <p className="t-small text-muted">No output recorded.</p>;
   return <p className="t-small text-muted">{run.result === 'unchanged' ? 'Checked and changed nothing' : 'Nothing'}{run.status === runStatus.key.failed ? '; it stopped before writing anything' : ''}.</p>;
 }

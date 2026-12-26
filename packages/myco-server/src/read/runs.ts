@@ -128,6 +128,8 @@ interface RunDetailRow extends RunListRow {
   lastRenewedAt: number | null;
   /** Why a failed run failed, in the reader's words, where the worker that ran it gave a reason; null where it gave none. */
   errorReason: string | null;
+  /** The run was cancelled after it had saved something; absent otherwise. */
+  cancelledWithOutput?: true;
   repositoryFailure?: RepositoryFailure | null;
   harnessStop?: HarnessStop | null;
   endedNote?: string | null;
@@ -342,6 +344,7 @@ function toDetailRow(row: Record<string, unknown>, ownNames: ReadonlyMap<string,
     errorCode: visibleRunErrorCode(runErrorCode(text(row.error), text(row.error_code)), includeSignIn),
     lastRenewedAt: num(row.last_renewed_at),
     errorReason: runErrorReason(text(row.error), text(row.error_reason)),
+    ...(num(row.cancelled_with_output) === 1 ? { cancelledWithOutput: true as const } : {}),
     ...(repositoryFailure === null ? {} : { repositoryFailure }),
     error: text(row.error),
     dispatchedBy: text(row.dispatched_by),

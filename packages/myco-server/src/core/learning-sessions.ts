@@ -205,7 +205,7 @@ export function learningStatusLine(status: LearningStatus, budget: { dailyUsd: n
       ? ['learning resumes when the rolling 24 hour budget has room as earlier spending leaves the window'] : []),
     ...(budget === null || spent === null ? [] : [`spent $${spent.toFixed(2)} of $${budget.dailyUsd.toFixed(2)} in the last 24 hours`]),
   ];
-  return `${parts.join('; ')}.${ready && hold?.by === 'machines' ? ` ${hold.words}` : ''}`;
+  return `${parts.join('; ')}.${ready && hold !== null && hold.by !== 'budget' ? ` ${hold.words}` : ''}`;
 }
 
 

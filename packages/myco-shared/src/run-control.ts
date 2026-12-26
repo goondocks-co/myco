@@ -14,7 +14,7 @@ export function storedRunFailureWords(code: string | null | undefined, agent?: s
 }
 
 /** What became of the work of a run whose login or model failed and whose work went to the next entry on the list. */
-export const HANDED_ON_WORDS = 'Myco has already started this work again with the next agent or login on the list, so there’s nothing to start.';
+export const HANDED_ON_WORDS = 'Myco has already queued this work again for the next agent or login on the list, so there’s nothing to start.';
 
 /** Who Myco itself starts runs as, each in words: its schedule, a task it was given, and work it takes up as it comes due. */
 export const STARTED_BY_MYCO = {

@@ -49,9 +49,15 @@ export async function workHistoryReady(db: RelationalStore): Promise<boolean> {
   return rows[0]?.history === 1;
 }
 
-/** A Project's runs of a task a member cancelled in the window's days, by whether they had saved output; each is counted as failed in the rollup. */
-const cancelledRuns = (produced: 0 | 1, index: string): string => `(SELECT COUNT(*) FROM work_run_contribution c INDEXED BY ${index}
-      CROSS JOIN agent_runs r ON r.project_id=c.project_id AND r.id=c.run_id
+/**
+ * A Project's runs of a task a member cancelled in the window's days, by whether they had saved output; each is counted as
+ * failed in the rollup. Both seek failed runs alone: those without output by their own index, and those with it from the
+ * runs, which had started, no more than a day before the window they ended in.
+ */
+const cancelledRuns = (produced: 0 | 1): string => `(SELECT COUNT(*) FROM ${produced === 0
+    ? 'work_run_contribution c INDEXED BY idx_work_run_failed CROSS JOIN agent_runs r ON r.project_id=c.project_id AND r.id=c.run_id'
+    : `agent_runs r INDEXED BY idx_agent_runs_task CROSS JOIN work_run_contribution c ON c.project_id=r.project_id AND c.run_id=r.id
+      AND r.project_id=d.project_id AND r.task=d.task AND r.status='${runStatus.key.failed}' AND r.started_at>=({firstday}-1)*${DAY_MS}`}
       WHERE c.project_id=d.project_id AND c.task=d.task AND c.status='${runStatus.key.failed}' AND c.produced=${produced}
         AND c.at>={firstday}*${DAY_MS} AND c.at<({lastday}+1)*${DAY_MS} AND ${cancelledRunSql('r')})`;
 const daily = admittedStatement('runs.workDaily', `SELECT d.project_id,d.task,d.status,SUM(d.runs) AS runs,SUM(d.tokens) AS tokens,
@@ -63,8 +69,8 @@ const daily = admittedStatement('runs.workDaily', `SELECT d.project_id,d.task,d.
         AND c.at>={firstday}*${DAY_MS} AND c.at<({lastday}+1)*${DAY_MS} AND r.status='${runStatus.key.skipped}'
         AND CASE WHEN json_valid(r.run_context) THEN json_extract(r.run_context,'$.reason') END='${INPUT_UNCHANGED}'
     ) ELSE 0 END AS carried_runs,
-    CASE WHEN d.status='${runStatus.key.failed}' THEN ${cancelledRuns(0, 'idx_work_run_failed')} ELSE 0 END AS cancelled_runs,
-    CASE WHEN d.status='${runStatus.key.failed}' AND SUM(d.produced)>0 THEN ${cancelledRuns(1, 'idx_work_run_latest')} ELSE 0 END AS cancelled_with_output,
+    CASE WHEN d.status='${runStatus.key.failed}' THEN ${cancelledRuns(0)} ELSE 0 END AS cancelled_runs,
+    CASE WHEN d.status='${runStatus.key.failed}' AND SUM(d.produced)>0 THEN ${cancelledRuns(1)} ELSE 0 END AS cancelled_with_output,
     MIN(d.tokens_low) AS tokens_low,MAX(d.tokens_high) AS tokens_high,MIN(d.cost_low) AS cost_low,MAX(d.cost_high) AS cost_high,MIN(d.duration_low) AS duration_low,MAX(d.duration_high) AS duration_high
   FROM v CROSS JOIN work_daily d ON d.project_id=v.project_id WHERE d.day BETWEEN {firstday} AND {lastday}
   GROUP BY d.project_id,d.task,d.status ORDER BY d.project_id,d.task,d.status`);
@@ -264,7 +270,7 @@ const DETAIL_COLUMNS = `${COLUMNS},
   CASE WHEN status = '${runStatus.key.failed}' THEN ${contextValue(REPOSITORY_FAILURE_CODE_KEY)} END AS repository_failure_code,
   CASE WHEN status = '${runStatus.key.failed}' THEN ${contextValue(REPOSITORY_FAILURE_SUMMARY_KEY)} END AS repository_failure_summary,
   CASE WHEN json_valid(${contextValue(HARNESS_STOP_KEY)}) THEN ${contextValue(HARNESS_STOP_KEY)} END AS harness_stop,
-  ${contextValue(ENDED_NOTE_KEY)} AS ended_note,
+  ${contextValue(ENDED_NOTE_KEY)} AS ended_note, (${cancelledRunSql('agent_runs')} AND ${producedSql('agent_runs')}) AS cancelled_with_output,
   dispatched_by, actions_taken, checkpoints`;
 
 const FILTERS = [['status', 'status = ?'], ['task', 'task = ?'], ['agentId', 'agent_id = ?'], ['since', 'WINDOW >= ?'], ['until', 'WINDOW < ?'], ['subject', 'subject IS ?']] as const;

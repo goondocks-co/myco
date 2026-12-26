@@ -86,6 +86,11 @@ describe('run panel recorded evidence', () => {
       }
       expect(work.summary.find((outcome: Answer) => outcome.task === 'canopy-map').runs).toEqual({ completed: 2, failed: 1 });
       expect(work.summary.find((outcome: Answer) => outcome.task === 'title-summary').runs).toEqual({ completed: 1 });
+      // Cancelled after it saved its map: no failure, and what it saved is still told.
+      f.sqlite.run(`UPDATE agent_runs SET error_code = 'run_cancelled' WHERE id = 'kept'`);
+      expect((await f.get('/api/projects/proj_1/runs/kept')).run).toMatchObject({ result: 'cancelled', cancelledWithOutput: true });
+      const after = await f.get(`/api/work?since=${Math.floor(NOW / DAY) * DAY}&until=${Math.floor(NOW / DAY) * DAY + DAY}`);
+      expect(after.summary.find((outcome: Answer) => outcome.task === 'canopy-map')).toMatchObject({ runs: { completed: 2, failed: 0 }, cancelled: 1, failed: 0, failedWithOutput: 0 });
     } finally { f.sqlite.close(); }
   });
 

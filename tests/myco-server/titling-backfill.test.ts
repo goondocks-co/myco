@@ -26,6 +26,7 @@ import { runTick } from '@myco-server-worker/core/tick.js';
 import worker from '@myco-server-worker/index.js';
 import { OWNER_ENV, ownerCookie, settingsRevisionHeaders } from './helpers/owner.js';
 import { overwriteTitle, writeTitle } from '@myco-server-worker/db/session-titles.js';
+import { readSessionWaits } from '@myco-server-worker/read/work-holds.js';
 import { takeTitleCandidates as listTitleCandidates, TITLE_WORK_RECHECK_MS, untitledReason, type TitleWindow } from '@myco-server-worker/db/sessions/title-work.js';
 import { insertFixtureEvents, count, withHarness, publishFixture } from './helpers/fixtures.js';
 import { failingStatement } from './helpers/store-faults.js';
@@ -312,6 +313,13 @@ describe('the imported-session backfill', () => {
     const answered: Record<string, string | null> = {};
     for (const id of Object.keys(expected)) answered[id] = await reason(id);
     expect(answered).toEqual(expected);
+    // Which provider or key keeps titles from being written is an administrator's to read.
+    const held = { reason: 'invalid', provider: { id: 'openai', label: 'OpenAI' } } as const;
+    const waits = (includeSignIn: boolean) => readSessionWaits({ ...r.env, completionProvider: async () => ({ held }) } as never, { projectId: 'proj_1', sessionId: 'waiting', now: NOW, includeSignIn });
+    expect(await waits(true)).toMatchObject({ untitled: 'waiting', titleHold: held });
+    const member = await waits(false);
+    expect(member).toMatchObject({ untitled: 'waiting', titleHold: null, titleWait: expect.stringContaining('An admin can see why') });
+    expect(JSON.stringify(member)).not.toContain('OpenAI');
   });
 
   /**

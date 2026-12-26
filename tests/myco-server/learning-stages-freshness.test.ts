@@ -8,7 +8,7 @@ import { readWorkNow } from '@myco-server-worker/read/work-now.js';
 import { getRunDetail } from '@myco-server-worker/read/runs.js';
 import { runStaleSweep, QUEUE_MAX_AGE_MS } from '@myco-server-worker/core/jobs-run.js';
 import { LEARNING_WINDOW_MS } from '@myco-server-worker/db/runs/learning-policy.js';
-import { advanceLearningDeadlines, LEARNING_ADVANCE_PAGE } from '@myco-server-worker/db/learning/ready.js';
+import { advanceLearningDeadlines, LEARNING_ADVANCE_PAGE, nameHandStartSession } from '@myco-server-worker/db/learning/ready.js';
 import { dispatchTask } from '@myco-server-worker/core/harness.js';
 import { learningStatusLine } from '@myco-server-worker/core/learning-sessions.js';
 import { expect, it } from 'bun:test';
@@ -322,6 +322,10 @@ it('learns from the newest unlearned session when a hand start names none, summa
     for (const [index, session] of ['newer', 'older'].entries()) {
       const at = NOW + HOUR + 10 * (index + 1);
       expect(await dispatchTask(harness.env, 'extract-curate', 'project', { serverUrl: 'https://myco.test', actor: 'mem_worker' }, at)).toMatchObject({ dispatched: true });
+      const { id } = (await db.prepare("SELECT id FROM agent_runs WHERE task='extract-curate' AND status='queued'").first<{ id: string }>())!;
+      // Two runners may meet one request: both read the session it was given.
+      const named = [await nameHandStartSession(db, 'project', id, at), await nameHandStartSession(db, 'project', id, at)];
+      expect(named.map(spec => JSON.parse(spec!).params.session_id)).toEqual([session, session]);
       const card = await harness.poll(at + 1);
       if (!card.claimed) throw new Error('the hand start did not summarize its session');
       const material = await harness.call(card.run.runToken, 'myco_run_cards', { op: 'material' });
@@ -356,10 +360,12 @@ it('says what holds back a session’s summaries, and names no time for them whi
     expect(await said(at)).toEqual({ summariesWait: null, timed: true });
     await db.prepare(`INSERT INTO agent_runs(project_id,id,agent_id,task,status,origin,queued_at) VALUES('project','title','myco-agent','title-summary','queued','automatic',?)`).bind(at).run();
     await recordQueueHolder(db, { projectId: 'project' }, 'title', 'budget', { usd: 1, at });
-    expect(await said(at)).toEqual({ summariesWait: HELD_BY_WORDS.budget, timed: false });
+    expect(await said(at), 'a title the budget holds holds no summaries').toEqual({ summariesWait: null, timed: true });
     await db.prepare("DELETE FROM agent_runs WHERE id='title'").run();
     await recordPulledBudgetHold(db, { level: pulledStages().find(stage => stage.task === 'turn-cards')!.level, task: 'turn-cards', requiredUsd: 1, at });
     expect(await said(at)).toEqual({ summariesWait: HELD_BY_WORDS.budget, timed: false });
+    await recordPulledBudgetHold(db, { level: pulledStages().find(stage => stage.task === 'turn-cards')!.level, task: 'turn-cards', requiredUsd: 900, at });
+    expect(await said(at)).toEqual({ summariesWait: expect.stringContaining('at least $900.00'), timed: false });
     await settingsWriter(db).setLeaf('agent.scheduled_tasks_enabled', false, 'owner', at);
     expect(await said(at)).toEqual({ summariesWait: expect.stringContaining('isn’t set to learn by itself'), timed: false });
   });
