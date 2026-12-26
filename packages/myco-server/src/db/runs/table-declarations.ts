@@ -6,38 +6,32 @@ export const RUNS_TABLES: readonly TableDeclaration[] = [
     nature: 'derived', scope: { kind: 'deployment' },
     derivation: { inputs: ['agent_runs', 'agent_tasks'], by: { kind: 'catchup', projection: 'run_admission' } },
     recovery: { transforms: [{ step: 'forkTenant', effect: 'reconcile', modes: ['fork'] }] },
-    export: { kind: 'approximate', loss: null },
     sessionDeletion: { kind: 'none' },
   },
   {
     table: 'agent_reports', owner: 'db/runs', key: ['id'],
     nature: 'primary', scope: { kind: 'run', retire: 'child' },
-    export: { kind: 'carry', apply: { write: 'emptyOnly', runRetention: true } },
     sessionDeletion: { kind: 'actions', actions: [{ kind: 'redactDedicatedRunReports' }] },
   },
   {
     table: 'agent_run_attempts', owner: 'db/runs', key: ['project_id', 'run_id', 'attempt_id'],
     nature: 'primary', scope: { kind: 'run', retire: 'child' },
-    export: { kind: 'carry', apply: { write: { owned: 'attempt' }, runRetention: true } },
     sessionDeletion: { kind: 'none' },
   },
   {
     table: 'agent_run_events', owner: 'db/runs', key: ['id'],
     nature: 'primary', scope: { kind: 'run', retire: 'child' },
-    export: { kind: 'carry', apply: { write: 'emptyOnly', runRetention: true } },
     sessionDeletion: { kind: 'actions', actions: [{ kind: 'keep', reason: 'Title-write payload session identifiers supply output membership and aggregate counts.' }] },
   },
   {
     table: 'agent_run_steps', owner: 'db/runs', key: ['project_id', 'run_id', 'attempt_id', 'seq'],
     nature: 'primary', scope: { kind: 'run', retire: 'child' },
     parents: [{ parent: 'agent_runs', join: { project_id: 'project_id', run_id: 'id' } }],
-    export: { kind: 'carry', apply: { write: 'insert', runRetention: true } },
     sessionDeletion: { kind: 'none' },
   },
   {
     table: 'agent_run_write_intents', owner: 'db/schema.ts', key: ['id'],
     nature: 'primary', scope: { kind: 'run', retire: 'child' },
-    export: { kind: 'carry', apply: { write: 'emptyOnly', runRetention: true } },
     sessionDeletion: { kind: 'none' },
   },
   {
@@ -46,7 +40,6 @@ export const RUNS_TABLES: readonly TableDeclaration[] = [
     sessionReferences: [{ column: 'session_ref', handled: { kind: 'redactReferences', reference: { column: 'session_ref' } } }],
     parents: [{ parent: 'sessions', join: { project_id: 'project_id', session_ref: 'session_id' } }],
     recovery: { transforms: [{ step: 'forkTenant', effect: 'fail', modes: ['fork'] }] },
-    export: { kind: 'carry', apply: { write: 'insert', runRetention: true } },
     sessionDeletion: { kind: 'actions', actions: [
       { kind: 'keep', reason: 'The run history retains its status, timing and outcomes.' },
       { kind: 'redactPlanAssignments' },
@@ -61,32 +54,27 @@ export const RUNS_TABLES: readonly TableDeclaration[] = [
   {
     table: 'agent_state', owner: 'db/runs', key: ['project_id', 'agent_id', 'key'],
     nature: 'primary', scope: { kind: 'project' },
-    export: { kind: 'carry', apply: { write: { owned: 'agentState' } } },
     sessionDeletion: { kind: 'none' },
   },
   {
     table: 'agent_tasks', owner: 'db/schema.ts', key: ['id'],
     nature: 'primary', scope: { kind: 'deployment' },
-    export: { kind: 'carry', apply: { write: 'insert' } },
     sessionDeletion: { kind: 'none' },
   },
   {
     table: 'agent_turns', owner: 'db/schema.ts', key: ['id'],
     nature: 'primary', scope: { kind: 'run', retire: 'child' },
-    export: { kind: 'carry', apply: { write: 'emptyOnly', runRetention: true } },
     sessionDeletion: { kind: 'none' },
   },
   {
     table: 'agents', owner: 'db/runs', key: ['id'],
     nature: 'primary', scope: { kind: 'deployment' },
-    export: { kind: 'carry', apply: { write: 'insert' } },
     sessionDeletion: { kind: 'none' },
   },
   {
     table: 'attempt_head', owner: 'db/runs', key: ['project_id', 'run_id', 'attempt_id'],
     nature: 'derived', scope: { kind: 'project' },
     derivation: { inputs: ['agent_run_attempts'], by: { kind: 'catchup', projection: 'run_evidence' } },
-    export: { kind: 'approximate', loss: null },
     sessionDeletion: { kind: 'none' },
   },
   {
@@ -94,7 +82,6 @@ export const RUNS_TABLES: readonly TableDeclaration[] = [
     nature: 'derived', scope: { kind: 'project' },
     derivation: { inputs: ['agent_run_attempts'], by: { kind: 'catchup', projection: 'budget' } },
     recovery: { transforms: [{ step: 'forkTenant', effect: 'reconcile', modes: ['fork'] }] },
-    export: { kind: 'approximate', loss: null },
     sessionDeletion: { kind: 'none' },
   },
   {
@@ -102,34 +89,29 @@ export const RUNS_TABLES: readonly TableDeclaration[] = [
     nature: 'derived', scope: { kind: 'project' },
     derivation: { inputs: ['agent_run_attempts'], by: { kind: 'catchup', projection: 'budget' } },
     recovery: { transforms: [{ step: 'forkTenant', effect: 'reconcile', modes: ['fork'] }] },
-    export: { kind: 'approximate', loss: null },
     sessionDeletion: { kind: 'none' },
   },
   {
     table: 'change_marks', owner: 'db/runs', key: ['kind'],
     nature: 'local', scope: { kind: 'deployment' },
     recovery: { transforms: [{ step: 'forkTenant', effect: 'reconcile', modes: ['fork'] }] },
-    export: { kind: 'destination', reason: 'Writes on the destination advance its change marks.' },
     sessionDeletion: { kind: 'none' },
   },
   {
     table: 'project_change_marks', owner: 'db/runs', key: ['project_id'],
     nature: 'local', scope: { kind: 'project' },
     recovery: { transforms: [{ step: 'forkTenant', effect: 'reconcile', modes: ['fork'] }] },
-    export: { kind: 'destination', reason: 'Writes on the destination advance its change marks.' },
     sessionDeletion: { kind: 'none' },
   },
   {
     table: 'run_bodies', owner: 'db/runs', key: ['project_id', 'run_id', 'body_kind', 'item_id'],
     nature: 'primary', scope: { kind: 'run', retire: 'body' },
     objects: [{ column: 'key', sinceSchema: 731, family: 'blob', held: 'row', order: 9 }],
-    export: { kind: 'carry', apply: { write: { owned: 'runBody' }, runRetention: true } },
     sessionDeletion: { kind: 'actions', actions: [{ kind: 'async', job: 'The agent-runs phase releases its session-owned instruction body and masks multi-session instructions before releasing their previous body.' }] },
   },
   {
     table: 'run_body_failures', owner: 'db/runs', key: ['project_id', 'run_id', 'body_kind', 'item_id'],
     nature: 'primary', scope: { kind: 'run', retire: 'keep' },
-    export: { kind: 'notCarried', loss: 'Run body failure observations and retry history are omitted.' },
     sessionDeletion: { kind: 'none' },
   },
   {
@@ -137,14 +119,12 @@ export const RUNS_TABLES: readonly TableDeclaration[] = [
     nature: 'primary', scope: { kind: 'run', retire: 'keep' },
     derivation: { inputs: ['agent_runs'], by: { kind: 'catchup', projection: 'run_hour' } },
     recovery: { transforms: [{ step: 'forkTenant', effect: 'reconcile', modes: ['fork'] }] },
-    export: { kind: 'approximate', loss: 'Run charts can lose counts of pruned runs.' },
     sessionDeletion: { kind: 'none' },
   },
   {
     table: 'run_head', owner: 'db/runs', key: ['project_id', 'run_id'],
     nature: 'derived', scope: { kind: 'run', retire: 'keep' },
     derivation: { inputs: ['agent_run_events', 'agent_run_write_intents'], by: { kind: 'catchup', projection: 'run_evidence' } },
-    export: { kind: 'approximate', loss: null },
     sessionDeletion: { kind: 'none' },
   },
   {
@@ -152,7 +132,6 @@ export const RUNS_TABLES: readonly TableDeclaration[] = [
     nature: 'primary', scope: { kind: 'project' },
     derivation: { inputs: ['agent_runs'], by: { kind: 'catchup', projection: 'run_hour' } },
     recovery: { transforms: [{ step: 'forkTenant', effect: 'reconcile', modes: ['fork'] }] },
-    export: { kind: 'approximate', loss: 'Hourly counts and breakdowns of pruned runs are lost.' },
     sessionDeletion: { kind: 'none' },
   },
   {
@@ -160,45 +139,38 @@ export const RUNS_TABLES: readonly TableDeclaration[] = [
     nature: 'derived', scope: { kind: 'project' },
     derivation: { inputs: ['agent_runs', 'agent_tasks'], by: { kind: 'catchup', projection: 'run_admission' } },
     recovery: { transforms: [{ step: 'forkTenant', effect: 'reconcile', modes: ['fork'] }] },
-    export: { kind: 'approximate', loss: null },
     sessionDeletion: { kind: 'none' },
   },
   {
     table: 'run_output_membership', owner: 'db/runs/history-schema.ts', key: ['project_id', 'session_id', 'run_id'],
     nature: 'derived', scope: { kind: 'session', route: { kind: 'column' } },
     derivation: { inputs: ['agent_runs', 'agent_run_events', 'agent_run_write_intents', 'spores'], by: { kind: 'catchup', projection: 'work_history' } },
-    export: { kind: 'approximate', loss: null },
     sessionDeletion: { kind: 'actions', actions: [{ kind: 'keep', reason: 'Work history keeps the run and session identifiers for output counts. This row carries no session content.' }] },
   },
   {
     table: 'run_reads', owner: 'db/runs', key: ['project_id', 'run_id', 'session_id'],
     nature: 'primary', scope: { kind: 'session', route: { kind: 'column' }, runRetirement: 'child' },
-    export: { kind: 'carry', apply: { write: 'insert', runRetention: true } },
     sessionDeletion: { kind: 'actions', actions: [{ kind: 'phase', key: ['project_id', 'run_id', 'session_id'] }] },
   },
   {
     table: 'run_retirements', owner: 'db/runs', key: ['project_id', 'run_id'],
     nature: 'primary', scope: { kind: 'run', retire: 'keep' },
-    export: { kind: 'carry', apply: { write: 'runRetirement', runRetention: true } },
     sessionDeletion: { kind: 'none' },
   },
   {
     table: 'run_served_material', owner: 'db/runs', key: ['project_id', 'served_id'],
     nature: 'primary', scope: { kind: 'session', route: { kind: 'column' }, runRetirement: 'child' },
-    export: { kind: 'carry', apply: { write: 'insert', runRetention: true } },
     sessionDeletion: { kind: 'actions', actions: [{ kind: 'phase', key: ['project_id', 'served_id'] }] },
   },
   {
     table: 'run_subject_interruptions', owner: 'db/runs', key: ['project_id', 'task', 'subject'],
     nature: 'primary', scope: { kind: 'project' },
-    export: { kind: 'carry', apply: { write: 'insert' } },
     sessionDeletion: { kind: 'actions', actions: [{ kind: 'removeReferences', references: [{ column: 'subject', prefix: 'session:' }, { column: 'subject', prefix: 'cards:' }] }] },
   },
   {
     table: 'run_wait_hour', owner: 'db/runs', key: ['left_hour', 'entered_hour', 'project_id', 'taken'],
     nature: 'primary', scope: { kind: 'project' },
     recovery: { transforms: [{ step: 'forkTenant', effect: 'reconcile', modes: ['fork'] }] },
-    export: { kind: 'notCarried', loss: 'Queue-wait history in the Runs charts before the import is omitted.' },
     sessionDeletion: { kind: 'none' },
   },
   {
@@ -206,7 +178,6 @@ export const RUNS_TABLES: readonly TableDeclaration[] = [
     nature: 'derived', scope: { kind: 'project' },
     derivation: { inputs: ['agent_runs', 'agent_tasks'], by: { kind: 'catchup', projection: 'run_admission' } },
     recovery: { transforms: [{ step: 'forkTenant', effect: 'reconcile', modes: ['fork'] }] },
-    export: { kind: 'approximate', loss: null },
     sessionDeletion: { kind: 'none' },
   },
   {
@@ -214,7 +185,6 @@ export const RUNS_TABLES: readonly TableDeclaration[] = [
     nature: 'derived', scope: { kind: 'project' },
     derivation: { inputs: ['agent_runs', 'agent_tasks'], by: { kind: 'catchup', projection: 'run_admission' } },
     recovery: { transforms: [{ step: 'forkTenant', effect: 'reconcile', modes: ['fork'] }] },
-    export: { kind: 'approximate', loss: null },
     sessionDeletion: { kind: 'none' },
   },
   {
@@ -222,7 +192,6 @@ export const RUNS_TABLES: readonly TableDeclaration[] = [
     nature: 'derived', scope: { kind: 'project' },
     derivation: { inputs: ['work_run_contribution'], by: { kind: 'catchup', projection: 'work_history' } },
     recovery: { transforms: [{ step: 'forkTenant', effect: 'reconcile', modes: ['fork'] }] },
-    export: { kind: 'approximate', loss: null },
     sessionDeletion: { kind: 'none' },
   },
   {
@@ -232,21 +201,18 @@ export const RUNS_TABLES: readonly TableDeclaration[] = [
     parents: [{ parent: 'sessions', join: { project_id: 'project_id', title_session: 'session_id' } }],
     derivation: { inputs: ['agent_runs', 'agent_run_events', 'resolution_events', 'spores', 'session_tombstones'], by: { kind: 'catchup', projection: 'work_history' } },
     recovery: { transforms: [{ step: 'forkTenant', effect: 'reconcile', modes: ['fork'] }] },
-    export: { kind: 'approximate', loss: null },
     sessionDeletion: { kind: 'actions', actions: [{ kind: 'keep', reason: 'The run’s work contribution retains historical counts.' }] },
   },
   {
     table: 'work_window_sessions', owner: 'db/runs/history-schema.ts', key: ['project_id', 'task', 'span_days', 'end_day', 'session_id'],
     nature: 'derived', scope: { kind: 'session', route: { kind: 'column' } },
     derivation: { inputs: ['agent_runs', 'agent_run_events', 'agent_run_write_intents', 'spores'], by: { kind: 'catchup', projection: 'work_history' } },
-    export: { kind: 'approximate', loss: null },
     sessionDeletion: { kind: 'actions', actions: [{ kind: 'keep', reason: 'Work history keeps the session identifier and its count in each aggregation window. This row carries no session content.' }] },
   },
   {
     table: 'work_window_totals', owner: 'db/runs/history-schema.ts', key: ['project_id', 'task', 'span_days', 'end_day'],
     nature: 'derived', scope: { kind: 'project' },
     derivation: { inputs: ['agent_runs', 'agent_run_events', 'agent_run_write_intents', 'spores'], by: { kind: 'catchup', projection: 'work_history' } },
-    export: { kind: 'approximate', loss: null },
     sessionDeletion: { kind: 'none' },
   },
 ];

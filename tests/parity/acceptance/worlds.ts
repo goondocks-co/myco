@@ -64,7 +64,7 @@ export interface Deployment {
   worker: Runner; holders: Runner[];
   /** The runs those keep, whose leases the walk renews while it reads. */
   kept: Array<{ runner: Runner; projectId: string; run: ClaimedRun }>;
-  telemetryKeyId: string; telemetryKey: string; installationId: string; accountId: string; backupId: string; restoreId: string; rereadJobId: string; switchId: string; testId: string;
+  telemetryKeyId: string; telemetryKey: string; installationId: string; accountId: string; rereadJobId: string; switchId: string; testId: string;
 }
 
 /** An address for quick jobs with no model to ask there leaves titles to a runner, on a server that has models of its own as on one that has none. */
@@ -156,14 +156,12 @@ export async function deploymentOf(target: ParityTarget, holding: number): Promi
     expect((await client(target, path, body, machineToken)).body).toMatchObject({ persisted: true });
   const { installationId, account } = PARITY_OPERATOR, issued = await posted(target, '/api/telemetry/keys', { label: 'walk sender' }, 201);
   await posted(target, '/api/github-app/accounts', { installationId });
-  // A backup, a restore of it and a transcript reread, as an administrator's pages list them.
-  const backupId = String((await posted(target, '/api/backups')).backup.id), begun = await owner(target, `/api/backups/${backupId}/restore`, { method: 'POST', body: '{}' }), restoreId = String(begun.body.job.id);
-  for (let pass = 0, { status } = begun; pass < 40 && status === 202; pass += 1) ({ status } = await owner(target, `/api/backups/restores/${restoreId}/continue`, { method: 'POST', body: '{}' }));
+  // A transcript reread, as an administrator's pages list it.
   const rereadJobId = String((await posted(target, '/api/transcripts/reread', { agent: 'cursor' }, 202)).job.id);
   await untilPublished(target, () => owner(target, `/api/transcripts/reread/${rereadJobId}`), answer => answer.body.job.state === 'complete');
   const testId = String((await posted(target, '/api/agents/tests', agentTest(worker.runnerId))).id);
   return { machineId, machineToken, machineTokenId, tokens: [machineToken], rootKey: key, runnerId: worker.runnerId, worker, holders, kept: [], telemetryKeyId: issued.id, telemetryKey: issued.key,
-    installationId: String(installationId), accountId: String(account.id), switchId: 'sw_never', backupId, restoreId, rereadJobId, testId };
+    installationId: String(installationId), accountId: String(account.id), switchId: 'sw_never', rereadJobId, testId };
 }
 
 /** Makes meaning searchable, as an administrator's embedding choice does. The returned function ends what serves it. */

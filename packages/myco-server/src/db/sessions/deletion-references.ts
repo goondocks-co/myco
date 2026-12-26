@@ -1,9 +1,6 @@
-import { planAssignmentSessions, redactPlanAssignment } from './deletion-plan-assignments.js';
 import type { PagedSessionRedaction, SessionReference, TableDeclaration } from '../table-declaration.js';
 import { trigger, type Trigger } from '../ddl.js';
 import { TABLE_DECLARATIONS } from '../table-declarations.js';
-
-type Row = Record<string, unknown>;
 
 export const SESSION_REDACTIONS = new Map(TABLE_DECLARATIONS.flatMap(({ table, sessionDeletion, sessionReferences }) => {
   const rowActions = sessionDeletion.kind === 'actions' ? sessionDeletion.actions : [];
@@ -66,18 +63,6 @@ export function runInstructionSessionSql(row: string): string {
   return `CASE WHEN ${row}.task IN (${singleSessionTasks.map(literal).join(',')}) THEN COALESCE(${identity.join(',')}) END`;
 }
 
-const runInstructionSession = (row: Row): string | undefined => singleSessionTasks.some(task => task === row.task)
-  ? ownerReferences.map(ref => namedSession(row, ref)).find(session => session !== undefined) : undefined;
-
-export function deletesRunInstruction(row: Row, deleted: (session: string) => boolean): boolean {
-  const session = runInstructionSession(row);
-  return session !== undefined && deleted(session);
-}
-
-export function erasesDedicatedRunPayload(row: Row, deleted: (session: string) => boolean): boolean {
-  return jsonField(row.dispatch_spec, 'sessionDeleted')?.record.sessionDeleted === true || deletesRunInstruction(row, deleted);
-}
-
 export const runPayload = (row: string, matches: string): string =>
   `instruction=CASE WHEN ${matches} THEN NULL ELSE ${row}.instruction END`;
 
@@ -136,70 +121,6 @@ export function runSessionRedactionTriggers(): Trigger[] {
     WHERE (project_id,id)=(NEW.project_id,NEW.id)`;
     return trigger(`agent_runs_redact_deleted_session_${index === 0 ? 'insert' : 'update'}`, 'agent_runs', event, redact, when);
   });
-}
-
-function jsonObject(text: unknown): Row | undefined {
-  if (typeof text !== 'string') return;
-  try {
-    const value: unknown = JSON.parse(text);
-    if (value !== null && typeof value === 'object' && !Array.isArray(value)) return value as Row;
-  } catch { /* Invalid legacy JSON carries no structured reference. */ }
-}
-
-function jsonField(text: unknown, path: string): { record: Row; field: string; root: Row } | undefined {
-  const root = jsonObject(text);
-  if (root === undefined) return;
-  const parts = path.split('.');
-  const field = parts.pop()!;
-  let record = root;
-  for (const part of parts) {
-    const parent = record[part];
-    if (parent === null || typeof parent !== 'object' || Array.isArray(parent)) return;
-    record = parent as Row;
-  }
-  return { root, record, field };
-}
-
-function namedSession(row: Row, ref: SessionReference): string | undefined {
-  if (!Object.entries(ref.where ?? {}).every(([column, values]) => values.some(value => value === row[column]))) return;
-  const json = ref.path === undefined ? undefined : jsonField(row[ref.column], ref.path);
-  const value = ref.path === undefined ? row[ref.column] : json?.record[json.field];
-  const prefix = ref.prefix ?? '';
-  return typeof value === 'string' && value.startsWith(prefix) ? value.slice(prefix.length) : undefined;
-}
-
-export function referencedSessions(table: string, row: Row): string[] {
-  const references = (SESSION_REDACTIONS.get(table) ?? []).map(({ reference }) => reference);
-  return [...[...references, ...SESSION_REMOVALS.get(table) ?? []].flatMap(reference => namedSession(row, reference) ?? []),
-    ...PLAN_ASSIGNMENT_TABLES.has(table) ? planAssignmentSessions(row) : []];
-}
-
-export function removesSessionReference(table: string, row: Row, deleted: (session: string) => boolean): boolean {
-  return SESSION_REMOVALS.get(table)?.some(reference => {
-    const session = namedSession(row, reference);
-    return session !== undefined && deleted(session);
-  }) ?? false;
-}
-
-export function redactSessionReferences(table: string, row: Row, deleted: (session: string) => boolean): void {
-  const ownsDeletedInstruction = table === 'agent_runs' && deletesRunInstruction(row, deleted);
-  if (ownsDeletedInstruction) row.instruction = null;
-  if (PLAN_ASSIGNMENT_TABLES.has(table)) redactPlanAssignment(row, [...new Set(planAssignmentSessions(row).filter(deleted))]);
-  const actions = SESSION_REDACTIONS.get(table)?.filter(({ reference }) => {
-    const session = namedSession(row, reference);
-    return session !== undefined && deleted(session);
-  });
-  for (const action of actions ?? []) for (const { column, path } of fields(action)) {
-    if (path === undefined) row[column] = null;
-    else {
-      const json = jsonField(row[column], path);
-      if (json !== undefined) {
-        delete json.record[json.field];
-        row[column] = JSON.stringify(json.root);
-      }
-    }
-  }
-  if (ownsDeletedInstruction) row.dispatch_spec = JSON.stringify({ ...jsonObject(row.dispatch_spec), sessionDeleted: true });
 }
 
 /** The new reference lookups seek each Project and matching session before paging. */

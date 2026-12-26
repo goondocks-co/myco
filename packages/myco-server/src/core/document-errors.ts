@@ -1,5 +1,3 @@
-import { UNKNOWN_RECORD_RESTORE_REFUSAL } from '@goondocks/myco-shared/backup-words';
-
 /** A failure that names itself. Its `code` decides what happens next and is what is recorded; its message is for people. */
 export abstract class CodedFailure extends Error {
   abstract readonly code: string;
@@ -27,7 +25,7 @@ export class DocumentFailure extends CodedFailure {
 
 /** A complete read cannot represent a record kind outside the document format's vocabulary. */
 export class DocumentRecordKindUnknownError extends CodedFailure {
-  static readonly code = UNKNOWN_RECORD_RESTORE_REFUSAL.code;
+  static readonly code = 'document_record_kind_unknown';
   readonly code = DocumentRecordKindUnknownError.code;
 
   constructor(readonly recordKind: string) {

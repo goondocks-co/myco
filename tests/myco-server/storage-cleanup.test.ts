@@ -1,5 +1,5 @@
 import { commit } from '@myco-server-worker/db/index.js';
-import { archivedEventMetadata } from '@myco-server-worker/db/document-tables.js';
+import { archivedEventMetadata } from './helpers/archived-event.js';
 import { releaseNow } from './helpers/release-now.js';
 import { describe,expect,it } from 'bun:test';
 import { storageCleanup, storageCleanupPending } from '@myco-server-worker/core/storage-cleanup.js';

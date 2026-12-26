@@ -20,15 +20,13 @@ import { readSetupProgress } from '@myco-server-worker/db/identity/setup.js';
  */
 import { describe, expect, it, spyOn } from 'bun:test';
 import { failingStatement } from './helpers/store-faults.js';
-import { CODEX_DEFAULTS_CAPABILITY, REPOSITORY_CHECKOUT_CAPABILITY, WORKER_CAPABILITIES } from '@goondocks/myco-shared/repository';
+import { CODEX_DEFAULTS_CAPABILITY, WORKER_CAPABILITIES } from '@goondocks/myco-shared/repository';
 import { createServer } from '@myco-server-worker/pipeline.js';
 import { ROUTES } from '@myco-server-worker/routes.js';
 import { FOREIGN_LINEAGE_REVOKER, HARNESS_MEMBER_ID, PROJECT_HEADER, SERVER_SCHEMA_VERSION, WORKER_LEASE_MS } from '@myco-server-worker/constants.js';
 import { DEVICE_TTL_MS } from '@myco-server-worker/auth/device.js';
 import { RUNNER_TOKEN_REFRESH_WINDOW_MS } from '@myco-server-worker/auth/runners.js';
 import { claimNextRun, expireLeases } from '@myco-server-worker/core/harness.js';
-import { QUEUE_MAX_AGE_MS, runStaleSweep } from '@myco-server-worker/core/jobs-run.js';
-import { holdSentence } from '@goondocks/myco-shared/run-holds';
 import { workerLiveness } from '@myco-server-worker/db/runs/status.js';
 import { commit } from '@myco-server-worker/db/index.js';
 import { runnerContactWrite, runnerObservation, readWorkerFleet, pruneWorkerContacts, WORKER_CONTACT_RETENTION_MS } from '@myco-server-worker/core/worker-contacts.js';
@@ -38,8 +36,6 @@ import { getRunDetail } from '@myco-server-worker/read/runs.js';
 import { prepareRecoveredTenant } from '@myco-server-worker/core/recovered-tenant.js';
 import { renameRunner, controlRunner, registerRunner, RUNNER_LINEAGE_IDLE_MS } from '@myco-server-worker/auth/runners.js';
 import { runnerWriteStore, RunnerWriteRefused } from '@myco-server-worker/auth/write-authority-store.js';
-import { backupArtifact, createBackup } from '@myco-server-worker/core/backup.js';
-import { restoreArtifact } from './helpers/restore-artifact.js';
 import { issueMemberToken } from './helpers/member-token.js';
 import { enterProjects } from './helpers/projects.js';
 import { toBase64Url } from '@myco-server-worker/base64.js';
@@ -789,27 +785,6 @@ describe('the review corrections', () => {
     } finally { r.e.sqlite.close(); }
   });
 
-  it('carries no approvable registration through a portable restore, into the same Deployment or another', async () => {
-    const a = rig({ deploymentId: 'deployment-a' });
-    const b = rig({ deploymentId: 'deployment-b' });
-    try {
-      const asked = await a.start('pending-backup');
-      a.e.sqlite.run('UPDATE deployment_ownership SET member_id = NULL, revision = 0 WHERE id = 1');
-      const saved = await createBackup(a.e.db, a.e.bucket, { producer: 'test', now: a.now() });
-      const artifact = (await backupArtifact(a.e.db, a.e.bucket, saved.id))!;
-      a.e.sqlite.run('UPDATE deployment_ownership SET member_id = ?, revision = 1 WHERE id = 1', [OWNER]);
-      const request = a.row(`SELECT id FROM device_requests WHERE subject = 'runner'`)!.id;
-      a.e.sqlite.run('DELETE FROM device_requests WHERE id = ?', [request]);
-      await restoreArtifact(a.e.db, { text: artifact.text, authorization: { kind: 'recovery' }, now: a.now() });
-      expect(a.row('SELECT decision, expires_at FROM device_requests WHERE id = ?', request)).toEqual({ decision: null, expires_at: a.now() });
-      expect((await a.asSession('/api/device/approve-runner', { user_code: asked.user_code })).status).toBe(409);
-      await restoreArtifact(b.e.db, { text: artifact.text, authorization: { kind: 'recovery' }, allowForeignLineage: true, now: b.now() });
-      expect((await b.asSession('/api/device/approve-runner', { user_code: asked.user_code })).status).toBe(409);
-      expect((await b.asRunner(asked.candidate, '/runners/contact', {})).status).toBe(401);
-      expect({ a: a.row('SELECT COUNT(*) AS n FROM runners'), b: b.row('SELECT COUNT(*) AS n FROM runners') }).toEqual({ a: { n: 0 }, b: { n: 0 } });
-    } finally { a.e.sqlite.close(); b.e.sqlite.close(); }
-  });
-
   it('writes one receipt per transition: the losing control of a race records nothing', async () => {
     for (const control of ['pause', 'remove'] as const) {
       const r = rig();
@@ -1014,7 +989,7 @@ describe('runner update commands', () => {
     } finally { r.e.sqlite.close(); }
   });
 
-  it('portable backups omit pending commands and replacement/fork recovery clear them while preserving receipts', async () => {
+  it('replacement and fork recovery clear pending commands while preserving receipts', async () => {
     for (const mode of ['replacement', 'fork'] as const) {
       const r = rig();
       try {
@@ -1022,18 +997,6 @@ describe('runner update commands', () => {
         await r.asRunner(token, '/runners/contact', { update: report(r.now()) });
         await r.asSession(`/api/runners/${runnerId}/update`, {});
         r.e.sqlite.run('UPDATE deployment_ownership SET member_id = NULL, revision = 0 WHERE id = 1');
-        const saved = await createBackup(r.e.db, r.e.bucket, { now: r.now(), producer: 'runner-update-test' });
-        const artifact = (await backupArtifact(r.e.db, r.e.bucket, saved.id))!.text;
-        expect(artifact).not.toContain('"t":"runner_update_requests"');
-        expect(artifact).not.toContain('"t":"runner_update_reports"');
-        expect(artifact).toContain('"t":"runner_update_audit"');
-        const restored = rig({ deploymentId: `restore-${mode}` });
-        try {
-          await restoreArtifact(restored.e.db, { text: artifact, authorization: { kind: 'recovery' }, allowForeignLineage: true, now: r.now() });
-          expect(restored.row('SELECT COUNT(*) AS n FROM runner_update_requests')).toEqual({ n: 0 });
-          expect(restored.row('SELECT COUNT(*) AS n FROM runner_update_audit')).toEqual({ n: 1 });
-        } finally { restored.e.sqlite.close(); }
-
         await prepareRecoveredTenant(r.e.db, mode, r.now());
         expect(r.row('SELECT COUNT(*) AS n FROM runner_update_requests')).toEqual({ n: 0 });
         expect(r.row('SELECT COUNT(*) AS n FROM runner_update_reports')).toEqual({ n: 0 });
@@ -1198,24 +1161,6 @@ describe('shared runner fleet projection', () => {
       expect(await r.poll(pending.device_code)).toMatchObject({ runnerId: runner.runnerId, name: 'renamed-mini' });
       expect(r.row('SELECT COUNT(*) AS n FROM runners')).toEqual({ n: 3 });
     } finally { r.e.sqlite.close(); }
-  });
-
-  it('restores replacement request targets after their runner parents and expires carried approval', async () => {
-    const source = rig();
-    const destination = rig({ deploymentId: 'restored-deployment' });
-    try {
-      const runner = await source.register();
-      const pending = await source.start('mini', bearer(), true);
-      source.e.sqlite.run('UPDATE deployment_ownership SET member_id = NULL, revision = 0 WHERE id = 1');
-      const saved = await createBackup(source.e.db, source.e.bucket, { producer: 'replacement-target', now: source.now() });
-      const artifact = (await backupArtifact(source.e.db, source.e.bucket, saved.id))!;
-      await restoreArtifact(destination.e.db, { text: artifact.text, authorization: { kind: 'recovery' }, allowForeignLineage: true, now: source.now() });
-      expect(destination.row('SELECT replacing_runner_id,expires_at FROM device_requests WHERE user_hash = ?', await sha256Hex(pending.user_code.replace('-', ''))))
-        .toEqual({ replacing_runner_id: runner.runnerId, expires_at: source.now() });
-      expect(destination.row('SELECT id FROM runners WHERE id = ?', runner.runnerId)).toEqual({ id: runner.runnerId });
-      destination.at(source.now());
-      expect((await destination.asSession('/api/device/approve-runner', { user_code: pending.user_code })).status).toBe(409);
-    } finally { source.e.sqlite.close(); destination.e.sqlite.close(); }
   });
 
   it('keeps both runners claiming through malformed auxiliary update metadata over HTTP', async () => {

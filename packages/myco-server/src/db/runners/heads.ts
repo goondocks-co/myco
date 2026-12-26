@@ -89,12 +89,8 @@ const reconcileRunners = write<[keys: string]>({ name: 'runnerHeads.reconcileRun
     FROM (SELECT json_extract(value,'$[0]') AS id FROM json_each(?1)) k CROSS JOIN runners r ON r.id=k.id WHERE 1
   ON CONFLICT(runner_id) DO UPDATE SET ${seededColumns.map(column => `${column}=${pick(column)}`).join(',')},seeded=1` });
 
-const clearMachineCaptureHeads = write<[]>({ name: 'runnerHeads.clearMachineCaptures', sql: 'UPDATE machine_head SET latest_capture_at=NULL WHERE latest_capture_at IS NOT NULL' });
-const clearRunnerHeads = write<[]>({ name: 'runnerHeads.clearRunners', sql: 'DELETE FROM runner_head' });
-
 export const MACHINE_HEAD_CATCHUP = {
   projection: MACHINE_HEAD_PROJECTION,
-  reset: () => [clearMachineCaptureHeads.bind()],
   phases: {
     [CAPTURE_PHASE]: { source: { table: 'machine_capture_heads', columns: ['machine_id', 'agent_json'], unique: true }, reconcile: [reconcileCaptures] },
   },
@@ -102,7 +98,6 @@ export const MACHINE_HEAD_CATCHUP = {
 
 export const RUNNER_HEAD_CATCHUP = {
   projection: RUNNER_HEAD_PROJECTION,
-  reset: () => [clearRunnerHeads.bind()],
   phases: { [RUNNER_PHASE]: { source: { table: 'runners', columns: ['id'], unique: true }, reconcile: [reconcileRunners] } },
 } as const satisfies CatchupFamily;
 

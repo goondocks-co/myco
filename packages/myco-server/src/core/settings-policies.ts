@@ -44,7 +44,6 @@ import { titlingIdleCloseMinutes } from './session-quiet.js';
 import { runRetentionDays } from './jobs-run.js';
 import { scheduledIntervalHours } from './recovery-schedule.js';
 import { keptStagings } from './staging-retention.js';
-import { backupRetentionPolicy } from './backup-retention.js';
 import { cadenceOf, MAINTENANCE_CHECKS, MAINTENANCE_SETTINGS } from './store-maintenance.js';
 import { STORAGE_PLAN_SETTING, knownStoragePlan } from './storage-report.js';
 import { importPolicy, sporeImportEnabled } from './import-policy.js';
@@ -198,19 +197,15 @@ const records: SettingPolicy = {
 
 const backups: SettingPolicy = {
   id: 'backups',
-  owners: ['core/recovery-schedule.ts', 'core/staging-retention.ts', 'core/backup-retention.ts'],
-  leaves: ['backup.auto_interval_hours', 'backup.recovery.keep_stagings', 'backup.retention.keep_daily', 'backup.retention.keep_weekly'],
+  owners: ['core/recovery-schedule.ts', 'core/staging-retention.ts'],
+  leaves: ['backup.auto_interval_hours', 'backup.recovery.keep_stagings'],
   async resolve(env) {
     const interval = await scheduledIntervalHours(env);
     const noProducer = env.recovery === undefined ? { state: 'inactive' as const, reason: 'This server makes no recovery copies.' } : {};
-    const retention = await backupRetentionPolicy(env.db);
     const kept = await keptStagings(env.db);
-    const off = retention.keepDaily < 1 ? { effective: null, meanwhile: 'No manual export is removed' } : null;
     return {
       'backup.auto_interval_hours': { effective: interval, meanwhile: `Backups run every ${interval} hours`, ...(interval === null ? { reason: 'Automatic backups are off.' } : {}), ...noProducer },
       'backup.recovery.keep_stagings': { effective: kept, meanwhile: 'No recovery copy is released', ...noProducer },
-      'backup.retention.keep_daily': off ?? { effective: retention.keepDaily },
-      'backup.retention.keep_weekly': off ?? { effective: retention.keepWeekly },
     };
   },
 };

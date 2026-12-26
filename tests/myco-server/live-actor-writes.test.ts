@@ -12,13 +12,7 @@ import { OWNER_ENV, ownerCookie, settingsRevisionHeaders } from './helpers/owner
 import { deploymentSecretStore } from '@myco-server-worker/core/secrets.js';
 import { wrappingKeyFromText } from '@myco-server-worker/platform/wrapping-key.js';
 import { runTimeoutForTask } from '@myco-server-worker/core/task-catalogue.js';
-import { BACKUP_FORMAT } from '@myco-server-worker/core/backup.js';
 import { changingAt, storingCall } from './helpers/store-faults.js';
-import { D1_REWIND_RETENTION_MS } from '@myco-server-worker/constants.js';
-import { drainObjectReleases } from '@myco-server-worker/core/object-release.js';
-import { serverEnvFromBindings } from '@myco-server-worker/platform/cloudflare/env.js';
-import { measuredContentEnv } from '@myco-server-worker/core/content-budget.js';
-import { JOB_IMPLEMENTATIONS } from '@myco-server-worker/core/jobs-run.js';
 
 const OWNER = 'mem_machine_1';
 const ADMIN = 'mem_machine_2';
@@ -55,10 +49,6 @@ const operations: Operation[] = [
   { name: 'model switch', method: 'POST', path: '/api/embedding/switch', body: { provider: 'workers-ai', model: '@cf/baai/bge-large-en-v1.5', confirm: true }, seed: `INSERT INTO embedding_receipts (project_id, model_key, id, type, record_id, revision, ready, updated_at) VALUES ('proj_1', '["cloudflare","@cf/baai/bge-m3"]', 'v1', 'spore', 'v1', 'r1', 1, 1)` },
   { name: 'model switch cancel', method: 'DELETE', path: '/api/embedding/switch/sw1', seed: `INSERT INTO embedding_switches (slot, id, provider, model, model_key, from_model_key, estimated_tokens, estimated_sources, state, progressed_at, started_at, started_by, updated_at) VALUES ('deployment', 'sw1', 'workers-ai', '@cf/baai/bge-large-en-v1.5', 'new', 'old', 1, 1, 'building', 1, 1, 'seed', 1)` },
   { name: 'model switch resume', method: 'POST', path: '/api/embedding/switch/sw1/resume', body: {}, seed: `INSERT INTO embedding_switches (slot, id, provider, model, model_key, from_model_key, estimated_tokens, estimated_sources, state, progressed_at, started_at, started_by, updated_at) VALUES ('deployment', 'sw1', 'workers-ai', '@cf/baai/bge-large-en-v1.5', 'new', 'old', 1, 1, 'paused', 1, 1, 'seed', 1)` },
-  { name: 'backup', method: 'POST', path: '/api/backups', body: {} },
-  { name: 'backup pin', method: 'POST', path: '/api/backups/bk_1/pin', body: { pinned: true }, seed: `INSERT INTO backups (id,key,created_at,size_bytes,counts_json,schema_version,producer) VALUES ('bk_1','backups/bk_1.jsonl',1,1,'{}',74,'seed')` },
-  { name: 'restore stop', method: 'POST', path: '/api/backups/restores/rs_1/stop', body: {}, seed: `INSERT INTO backups (id,key,created_at,size_bytes,counts_json,schema_version,producer) VALUES ('bk_1','backups/bk_1.jsonl',1,1,'{}',74,'seed');
-    INSERT INTO restore_jobs(id,backup_id,artifact_sha256,requested_by,adopt_lineage,cursor,rows_total,outcome,accepted_at,updated_at) VALUES ('rs_1','bk_1','${'a'.repeat(64)}','mem_machine_1',0,'{}',1,'{}',1,1)` },
   { name: 'account withdrawal', method: 'DELETE', path: '/api/github-app/accounts/9001', seed: `INSERT INTO github_app_accounts (account_id,login,account_type,approved_by,approved_at) VALUES (9001,'operator-org','Organization','seed',1)` },
   { name: 'recovery forget', method: 'POST', path: '/api/recovery/exports/forget-unsettled', body: {} },
   { name: 'runtime dispatch', method: 'POST', path: '/api/harness/dispatch', body: { task: 'embedding-reconcile', projectId: 'proj_1', fresh: true, timeoutSeconds: 123 } },
@@ -171,39 +161,6 @@ describe('live authority at administrative writes', () => {
       } finally { f.sqlite.close(); }
     });
   }
-  for (const operation of ['stored restore', 'restore upload'] as const) {
-    it(`${operation}: late owner revocation preserves the restore refusal`, async () => {
-      const artifactOf = (f: Fixture) => {
-        const lineage = (f.sqlite.query("SELECT value FROM schema_meta WHERE key='deployment_id'").get() as { value: string }).value;
-        return [
-          { format: BACKUP_FORMAT, deploymentId: lineage, schemaVersion: 74, createdAt: 1, producer: OWNER, counts: { members: 1 } },
-          { t: 'members', r: { id: 'mem_restore_refusal', role: 'admin', github_id: '9004', created_at: 1 } },
-        ].map(row => JSON.stringify(row)).join('\n');
-      };
-      const { f, response, unchanged, landed } = await raced({
-        prepare: async f => {
-          if (operation !== 'stored restore') return;
-          const key = 'backups/refusal.jsonl';
-          const bytes = new TextEncoder().encode(artifactOf(f));
-          await f.bucket.put(key, new Response(bytes).body!);
-          f.sqlite.run(`INSERT INTO backups (id,key,created_at,size_bytes,counts_json,schema_version,producer) VALUES ('backup_refusal', ?, 1, ?, '{"members":1}', 74, ?)`, [key, bytes.length, OWNER]);
-        },
-        request: f => send(f, {
-          name: operation, method: 'POST',
-          path: operation === 'stored restore' ? '/api/backups/backup_refusal/restore' : '/api/backups/restore-upload',
-          body: operation === 'stored restore' ? {} : { artifact: artifactOf(f) },
-        }, '583231'),
-        change: f => f.sqlite.run('UPDATE members SET revoked_at=1 WHERE id=?', [OWNER]),
-      });
-      try {
-        expect(landed).toBe(true);
-        expect(response.status).toBe(403);
-        // The job's commit rechecks the requester as an admin; an earlier check refuses the revoked owner as not the owner.
-        expect(['not_owner', 'not_admin']).toContain((await response.json() as { error: string }).error);
-        unchanged();
-      } finally { f.sqlite.close(); }
-    });
-  }
   for (const operation of ['ownership transfer', 'member role'] as const) {
     it(`${operation}: a late owner revocation preserves its writer's refusal`, async () => {
       const { f, response, unchanged, landed } = await raced({
@@ -259,32 +216,6 @@ describe('live authority at administrative writes', () => {
       } finally { f.sqlite.close(); }
     });
   }
-
-  it('a terminal backup refusal retains owned bytes through the hosted hold, then frees them after a failed delete', async () => {
-    const { f, response, landed } = await raced({
-      request: f => send(f, operations.find(operation => operation.name === 'backup')!),
-      change: f => f.sqlite.run("UPDATE members SET role='member' WHERE id=?", [ADMIN]),
-    });
-    try {
-      expect(landed).toBe(true);
-      expect(await response.json() as Record<string, unknown>).toEqual({ error: 'not_admin', reason: 'this action is for an admin' });
-      const publication = f.sqlite.query<{ key: string; expires_at: number }, []>('SELECT key,expires_at FROM backup_publications').get()!;
-      const hosted = measuredContentEnv(serverEnvFromBindings(f.env)).env;
-      const drain = (now: number) => drainObjectReleases(hosted, now, () => now);
-      await JOB_IMPLEMENTATIONS['object-release-drain']!(hosted, publication.expires_at, 'active');
-      const due = publication.expires_at + D1_REWIND_RETENTION_MS;
-      expect(await JOB_IMPLEMENTATIONS['object-release-drain']!(hosted, due - 1, 'active')).toMatchObject({ more: false });
-      expect(await f.bucket.head(publication.key)).not.toBeNull();
-      const remove = f.bucket.delete.bind(f.bucket);
-      f.bucket.delete = async () => { throw new Error('bucket unavailable'); };
-      expect((await drain(due)).unacknowledged).toBeGreaterThan(0);
-      expect(await f.bucket.head(publication.key)).not.toBeNull();
-      f.bucket.delete = remove;
-      await drain(due + 60 * 60 * 1000);
-      expect(await f.bucket.head(publication.key)).toBeNull();
-      expect(f.sqlite.query('SELECT key FROM backup_publications').all()).toEqual([]);
-    } finally { f.sqlite.close(); }
-  });
 
   for (const change of ['demotion', 'revocation'] as const) {
     it(`ordinary dispatch refuses ${change} instead of using cached admin timeout and ceiling`, async () => {

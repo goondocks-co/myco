@@ -8,7 +8,7 @@ import { toBase64Url } from '../base64.js';
 import { sha256Hex } from '../hash.js';
 import { badRequest } from '../api/scope.js';
 import type { Bound } from '../db/index.js';
-import { enrollmentMintWrite, ENROLLMENT_IDENTITY_PATTERN } from './enrollment.js';
+import { enrollmentMintWrite } from './enrollment.js';
 import { commitNamed, refused } from '../db/index.js';
 import { DEVICE_DECISION_REFUSED, DEVICE_MACHINE_CLAIMED, deviceDecisionWrites } from '../db/identity/device-decision.js';
 import {
@@ -32,15 +32,6 @@ const USER_CODE_LENGTH = 8;
 const MAX_METADATA_LENGTH = 128;
 
 type DeviceRow = DeviceRequestRow;
-
-/**
- * A device request a store carries into another instance — a member sign-in or a runner registration — admits no
- * decision there: an undecided one expires at the instant it arrives. Portable restore applies it to each carried row,
- * and recovery applies it to the recovered store as a whole.
- */
-export function expireCarriedDeviceRequest(row: Record<string, unknown>, now: number): Record<string, unknown> {
-  return row.decision === null && typeof row.expires_at === 'number' && row.expires_at > now ? { ...row, expires_at: now } : row;
-}
 
 export const deviceError = (error: DeviceRefusal, status = 400, interval?: number): Response =>
   Response.json({ error, ...(interval === undefined ? {} : { interval }) }, { status });

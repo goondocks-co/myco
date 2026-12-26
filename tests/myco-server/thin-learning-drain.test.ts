@@ -2,8 +2,6 @@ import { expect, it, spyOn } from 'bun:test';
 import { withDocumentStores } from './helpers/document-stores.js';
 import { V104_STATEMENTS } from '@myco-server-worker/db/schema-v104.js';
 import { THIN_LEARNING_ADMISSION_SQL, admitThinLearningRemoval } from '@myco-server-worker/db/thin-learning-admission.js';
-import { backupArtifact, createBackup } from '@myco-server-worker/core/backup.js';
-import { restoreArtifact } from './helpers/restore-artifact.js';
 import { sqliteEnv } from './helpers/fixtures.js';
 import { Database } from 'bun:sqlite';
 import fs from 'node:fs';
@@ -47,23 +45,6 @@ it('admits only drained pre-pause extraction on native and D1, including equal a
     await expect(db.batch(V104_STATEMENTS.map(sql => db.prepare(sql)))).rejects.toThrow('thin_learning_pause_required');
   }, 103);
 }, 30_000);
-
-it('restores current extraction work without a retired pause boundary', async () => {
-  const source = sqliteEnv(), target = sqliteEnv();
-  try {
-    source.sqlite.run("INSERT INTO agents(id,name,source,enabled,created_at) VALUES('restore-agent','Agent','built-in',1,1)");
-    source.sqlite.run("INSERT INTO agent_runs(project_id,id,agent_id,task,status,started_at) VALUES('proj_1','old','restore-agent','extract-curate','running',1)");
-    const artifact = async () => {
-      const saved = await createBackup(source.db, source.bucket, { producer: 'admission-test', now: Date.now() });
-      return (await backupArtifact(source.db, source.bucket, saved.id))!.text;
-    };
-    await restoreArtifact(target.db, { text: await artifact(), allowForeignLineage: true, authorization: { kind: 'recovery' } });
-    expect(target.sqlite.query("SELECT status FROM agent_runs WHERE id='old'").get()).toEqual({ status: 'running' });
-    source.sqlite.run("UPDATE agent_runs SET id='terminal',status='completed' WHERE id='old'");
-    await restoreArtifact(target.db, { text: await artifact(), allowForeignLineage: true, authorization: { kind: 'recovery' } });
-    expect(target.sqlite.query("SELECT status FROM agent_runs WHERE id='terminal'").get()).toEqual({ status: 'completed' });
-  } finally { source.sqlite.close(); target.sqlite.close(); }
-});
 
 it('refuses missing or malformed migration admission results', () => {
   for (const rows of [[], [{}], [{ refusal: false }], [{ refusal: 'unknown' }]]) expect(() => admitThinLearningRemoval(rows)).toThrow();

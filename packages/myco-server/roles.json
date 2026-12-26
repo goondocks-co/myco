@@ -149,7 +149,6 @@
         "core/recovery-staging.ts",
         "core/release-classify.ts",
         "core/resume-command.ts",
-        "core/retired-format-release.ts",
         "core/run-audit.ts",
         "core/run-deadline.ts",
         "core/run-material.ts",

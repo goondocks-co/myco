@@ -84,9 +84,6 @@ const agentUpsert = write<[id: string, name: string, provider: string | null, mo
   `INSERT INTO agents (id, name, provider, model, source, enabled, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, 'built-in', ?5, ?6, ?6)
    ON CONFLICT (id) DO UPDATE SET name = excluded.name, provider = excluded.provider, model = excluded.model, enabled = excluded.enabled, updated_at = excluded.updated_at,
      source = IIF(agents.source = '${IMPORTED_AGENT_SOURCE}', excluded.source, agents.source)` });
-/** Of `agents`, whom runs kept here name, each that only imported notes had brought is one of the server's own. */
-export const ownAgents = write<[agents: string]>({ name: 'runs.ownAgents', sql:
-  `UPDATE agents SET source = 'built-in' WHERE source = '${IMPORTED_AGENT_SOURCE}' AND id IN (SELECT value FROM json_each(?1))` });
 
 export async function upsertAgent(db: RelationalStore, agent: AgentIdentity, now: number): Promise<void> {
   await commit(db, agentUpsert.bind(agent.id, agent.name, agent.provider, agent.model, agent.enabled ? 1 : 0, now));

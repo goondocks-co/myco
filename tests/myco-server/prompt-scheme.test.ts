@@ -23,9 +23,7 @@ import { ingestEvent } from './helpers/capture.js';
 import { TRANSCRIPT_IDLE_MS } from '@myco-server-worker/ingest/parse.js';
 import { rereadTranscripts } from './helpers/reread.js';
 import { promptIdAtOffset } from '@myco-server-worker/ingest/parsers/index.js';
-import { DECLARED_SCHEMES, restoreSchemeDecisions, schemeGroupKey } from '@myco-server-worker/ingest/prompt-scheme.js';
-import { BACKUP_FORMAT, deploymentId } from '@myco-server-worker/core/backup.js';
-import { restoreArtifact } from './helpers/restore-artifact.js';
+import { DECLARED_SCHEMES } from '@myco-server-worker/ingest/prompt-scheme.js';
 import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
 import { sha256Hex, sha256HexOf, utf8 } from '@myco-server-worker/hash.js';
 import { applySchemaSteps } from './helpers/migrate.js';
@@ -162,25 +160,6 @@ describe('a transcript\'s prompt identity scheme', () => {
     expect(rows(m.e.sqlite, `SELECT t.prompt_identity_scheme,p.published_offset=t.size AS caught_up FROM transcripts t JOIN transcript_publication p ON p.project_id=t.project_id AND p.transcript_id=t.transcript_id`)).toEqual([{ prompt_identity_scheme: 'offset-v1', caught_up: 1 }]);
   });
 
-  it('pins the transcripts a backup taken before the pin restores by their session: one read in it pins them all to the scheme that read it', async () => {
-    const m = await member();
-    const transcript = ([id, read]: readonly [string, { version?: number; offset?: number; at?: number }], session = SESSION) => ({
-      project_id: 'proj_1', transcript_id: id, session_id: session, machine_id: 'machine_1', agent: 'codex', size: 100, segment_count: 0,
-      first_received_at: 1, last_received_at: 1, token_id: m.ctx.tokenId, parsed_offset: read.offset ?? 0, parser_version: read.version ?? 0,
-      parsed_at: read.at ?? null, role: 'primary',
-    });
-    const artifact = [
-      { format: BACKUP_FORMAT, deploymentId: await deploymentId(m.e.db), schemaVersion: 89, createdAt: 1, producer: 'scheme test', counts: { transcripts: READ_WITNESSES.length + 1 } },
-      ...READ_WITNESSES.map((witness) => ({ t: 'transcripts', r: transcript(witness) })),
-      { t: 'transcripts', r: transcript(['codex-alone-unread', {}], 'another-session') },
-    ].map((o) => JSON.stringify(o)).join('\n');
-    await restoreArtifact(m.e.db, { authorization: { kind: 'recovery' }, text: artifact });
-    expect(rows(m.e.sqlite, `SELECT transcript_id, prompt_identity_scheme FROM transcripts ORDER BY transcript_id`)).toEqual([
-      { transcript_id: 'codex-alone-unread', prompt_identity_scheme: 'codex-turn-v1' },
-      ...PINNED_BY_WITNESS.map(({ transcript_id }) => ({ transcript_id, prompt_identity_scheme: 'offset-v1' })),
-    ]);
-  });
-
   it('is pinned for every transcript held at the migration: one already read to the scheme that read it, any other to its declaration', async () => {
     const sqlite = new Database(':memory:');
     const db = sqliteD1(sqlite);
@@ -213,67 +192,12 @@ describe('one scheme for every transcript of one agent in one session', () => {
     first_received_at: 1, last_received_at: 1, token_id: tokenId, parsed_offset: read ? 100 : 0, parser_version: read ? 5 : 0, parsed_at: read ? 1 : null, role: 'primary',
     ...(pin === undefined ? {} : { prompt_identity_scheme: pin }),
   });
-  const artifactOf = async (m: Awaited<ReturnType<typeof member>>, transcripts: Record<string, unknown>[]) => [
-    { format: BACKUP_FORMAT, deploymentId: await deploymentId(m.e.db), schemaVersion: 89, createdAt: 1, producer: 'scheme test', counts: { transcripts: transcripts.length } },
-    ...transcripts.map((r) => ({ t: 'transcripts', r })),
-  ].map((o) => JSON.stringify(o)).join('\n');
   /** 24 unread transcripts of one session and one read before the pin, the read one first or last: across the restore's 20-row chunks either way. */
   const split = (tokenId: string, readFirst: boolean, pin?: string) => {
     const unread = Array.from({ length: 24 }, (_, i) => artifactRow(tokenId, `tx_${String(i).padStart(32, '0')}`, SESSION, false));
     const read = artifactRow(tokenId, `tx_${'f'.repeat(32)}`, SESSION, pin === undefined, pin);
     return readFirst ? [read, ...unread] : [...unread, read];
   };
-
-  for (const readFirst of [true, false]) {
-    for (const pin of [undefined, 'claude-v1']) {
-      it(`restores a group split across chunks to one scheme, decided over the whole artifact (${pin === undefined ? 'one read' : 'one pinned'} ${readFirst ? 'first' : 'last'})`, async () => {
-        const m = await member();
-        const alone = artifactRow(m.ctx.tokenId, `tx_${'e'.repeat(32)}`, 'another-session', false);
-        await restoreArtifact(m.e.db, { authorization: { kind: 'recovery' }, text: await artifactOf(m, [...split(m.ctx.tokenId, readFirst, pin), alone]) });
-        expect(rows(m.e.sqlite, `SELECT session_id, prompt_identity_scheme, COUNT(*) AS n FROM transcripts GROUP BY session_id, prompt_identity_scheme ORDER BY session_id`)).toEqual([
-          { session_id: 'another-session', prompt_identity_scheme: 'claude-v2', n: 1 },
-          { session_id: SESSION, prompt_identity_scheme: 'claude-v1', n: 25 },
-        ]);
-      });
-    }
-  }
-
-  it('resumes an interrupted restore to the pins its first chunk wrote, whatever the rest of the artifact holds', async () => {
-    const m = await member();
-    const transcripts = split(m.ctx.tokenId, false);
-    // The first chunk of an interrupted restore: twenty rows, written with the pin decided over the whole artifact.
-    const decided = (await restoreSchemeDecisions(m.e.db, transcripts)).get(schemeGroupKey(transcripts[0]!));
-    expect(decided).toBe('claude-v1');
-    for (const r of transcripts.slice(0, 20)) {
-      m.e.sqlite.run(`INSERT INTO transcripts (project_id, transcript_id, session_id, machine_id, agent, size, segment_count, first_received_at, last_received_at, token_id, role, prompt_identity_scheme)
-        VALUES (?, ?, ?, ?, ?, ?, 0, 1, 1, ?, 'primary', ?)`, [r.project_id, r.transcript_id, r.session_id, r.machine_id, r.agent, r.size, r.token_id, decided!]);
-    }
-    await restoreArtifact(m.e.db, { authorization: { kind: 'recovery' }, text: await artifactOf(m, transcripts) });
-    expect(rows(m.e.sqlite, `SELECT prompt_identity_scheme, COUNT(*) AS n FROM transcripts GROUP BY prompt_identity_scheme`)).toEqual([{ prompt_identity_scheme: 'claude-v1', n: 25 }]);
-  });
-
-  it('restores an unread transcript into the scheme its group already holds at the destination', async () => {
-    const m = await member();
-    m.e.sqlite.run(`INSERT INTO transcripts (project_id, transcript_id, session_id, machine_id, agent, size, segment_count, first_received_at, last_received_at, token_id, role, prompt_identity_scheme)
-      VALUES ('proj_1', ?, ?, 'machine_1', 'claude-code', 0, 0, 1, 1, ?, 'primary', 'claude-v1')`, [`tx_${'7'.repeat(32)}`, SESSION, m.ctx.tokenId]);
-    await restoreArtifact(m.e.db, { authorization: { kind: 'recovery' }, text: await artifactOf(m, [artifactRow(m.ctx.tokenId, `tx_${'8'.repeat(32)}`, SESSION, false)]) });
-    expect(rows(m.e.sqlite, `SELECT transcript_id, prompt_identity_scheme FROM transcripts ORDER BY transcript_id`)).toEqual([
-      { transcript_id: `tx_${'7'.repeat(32)}`, prompt_identity_scheme: 'claude-v1' },
-      { transcript_id: `tx_${'8'.repeat(32)}`, prompt_identity_scheme: 'claude-v1' },
-    ]);
-  });
-
-  it('leaves a restored transcript unpinned where its group already holds another scheme, and the parse names the conflict', async () => {
-    const m = await member();
-    // A live registration pinned the session's group before the restore brought a transcript read before the pin.
-    await m.ship(1, `tx_${'1'.repeat(32)}`, line({ type: 'user', promptId: 'p', uuid: 'u', message: { content: 'live' } }), 'claude-code');
-    expect(rows(m.e.sqlite, `SELECT prompt_identity_scheme FROM transcripts`)).toEqual([{ prompt_identity_scheme: 'claude-v2' }]);
-    await restoreArtifact(m.e.db, { authorization: { kind: 'recovery' }, text: await artifactOf(m, [artifactRow(m.ctx.tokenId, `tx_${'2'.repeat(32)}`, SESSION, true)]) });
-    expect(rows(m.e.sqlite, `SELECT transcript_id, prompt_identity_scheme FROM transcripts ORDER BY transcript_id`)).toEqual([
-      { transcript_id: `tx_${'1'.repeat(32)}`, prompt_identity_scheme: 'claude-v2' },
-      { transcript_id: `tx_${'2'.repeat(32)}`, prompt_identity_scheme: null },
-    ]);
-  });
 
   it('pins a registering transcript to its group\'s scheme, and leaves it unpinned where the group needs two, which the parse names', async () => {
     const m = await member();

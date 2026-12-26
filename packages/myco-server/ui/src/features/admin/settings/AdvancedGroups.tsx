@@ -12,7 +12,7 @@ import { useMemberNames } from '../members';
 import { Ownership } from '../people/Ownership';
 import { RawClaims } from '../people/RawClaims';
 import { usePersonName } from '../people/PeoplePage';
-import { BACKUP_COPIES_ANCHOR, BackupsSection } from './Backups';
+import { BackupsSection } from './Backups';
 import { ADVANCED_FOLDS, groupsIn, type AdvancedFoldId, type LeafGroup } from './catalogue';
 import { LeafControl } from './LeafControl';
 import { isRetired } from './retired';
@@ -33,7 +33,6 @@ export const ADVANCED_ANCHORS: ReadonlyArray<readonly [anchor: string, fold: Adv
   [TITLING_ANCHOR, 'new-and-past'],
   ['ownership', 'owner-actions'],
   ['raw-claims', 'owner-actions'],
-  [BACKUP_COPIES_ANCHOR, 'backups'],
 ];
 
 /** One settings group's live controls in one card. */

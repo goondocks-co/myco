@@ -2,7 +2,7 @@ import { NATIVE_BACKUP_NOTICE } from '@goondocks/myco-shared/backup-words';
 import fs from 'node:fs';
 import type { RelationalStore } from '@goondocks/myco-server/contract';
 import { copyNativeDatabase, diskBlobStore, withNativeStore, type NativeSqlite } from '@goondocks/myco-server/native';
-import { acquireRecoveryHold, openRecoveryHold, readRecoveryHold, releaseOperatorHold, restoreUploadFailed } from '@goondocks/myco-server/recovery';
+import { acquireRecoveryHold, openRecoveryHold, readRecoveryHold, releaseOperatorHold, importUploadUnfinished } from '@goondocks/myco-server/recovery';
 import { LOCAL_SECRET_NAMES, readLocalRecord, resolveLocalPaths, type LocalDeploymentPaths } from './local.js';
 import { LocalVolume } from './local-volume.js';
 import { createRecoveryBundle, type RecoveryHoldOwner, type RecoveryHoldReading, type RecoveryManifest, type RecoveryRetryPolicy } from './recovery-bundle.js';
@@ -69,6 +69,6 @@ export async function backupLocalDeployment(options: {
       return { configuration: before, credentialsRequired: [...LOCAL_SECRET_NAMES] };
     },
     blob: async (blob) => (await source.get(blob.source))?.body ?? null,
-    restoreFailed: (key) => withNativeStore(paths.databasePath, { mode: 'read', native: options.native }, db => restoreUploadFailed(db, key)),
+    importUnfinished: (key) => withNativeStore(paths.databasePath, { mode: 'read', native: options.native }, db => importUploadUnfinished(db, key)),
   }, options.report, options.retry));
 }

@@ -55,7 +55,7 @@ export const ADVANCED_FOLDS = [
   { id: 'sessions-given', label: 'What sessions are given', summary: 'The instructions each session starts with, and how much memory is attached to each prompt.' },
   { id: 'new-and-past', label: 'New repositories and past sessions', summary: 'Whether a new repository gets a project by itself, how much history a new machine brings, and whether that history gets titles.' },
   { id: 'kept', label: 'How long things are kept', summary: 'How long captured event text stays in the database, and how long the record of each task is kept.' },
-  { id: 'backups', label: 'Backups', summary: 'Make, download and import exports, how often this server backs itself up, and what it keeps.' },
+  { id: 'backups', label: 'Backups', summary: 'How this server is backed up, how often it backs itself up, and what it keeps.' },
   { id: 'upkeep', label: 'Upkeep', summary: 'How search is keeping up, housekeeping and the routine checks on the database; housekeeping and each check can be run now.' },
   { id: 'owner-actions', label: 'Owner actions', summary: 'Transfer ownership of this server. Take ownership of raw data that has no known uploader.' },
 ] as const;
@@ -242,8 +242,6 @@ export const LEAF_GROUPS: readonly LeafGroup[] = [
     leaves: [
       { leaf: 'backup.auto_interval_hours', label: 'Back up every', kind: 'number', min: 1, max: 720, unit: 'hours', note: `A self-hosted server writes a verified recovery copy on this interval; a hosted one stages a copy an operator then turns into one. ${HOSTED_BACKUP_PAUSE_NOTICE}` },
       { leaf: 'backup.recovery.keep_stagings', label: 'Full recovery copies to keep', kind: 'number', min: 1, max: 30, note: 'Complete copies kept, newest first; older ones are released, and so are failed ones past the newest. Unset keeps 2.' },
-      { leaf: 'backup.retention.keep_daily', label: 'Manual exports to keep, newest first', kind: 'number', min: 1, max: 365, note: 'Keeps the newest export copies, rather than one per day. Pruned when a manual export is created.' },
-      { leaf: 'backup.retention.keep_weekly', label: 'Recent export weeks to keep', kind: 'number', min: 0, max: 52, note: 'Keeps the newest export from each of the N most recent weeks that contain exports. Empty weeks consume no slot. Pruned when a manual export is created.' },
     ],
   },
   {

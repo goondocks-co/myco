@@ -124,7 +124,7 @@ Every shared resource below has exactly one sanctioned writer. Adding a second e
 | Resource | Capability |
 |---|---|
 | Hosted operator record and deployment staging | `withCloudflareOperation` (`packages/myco/src/server/cloudflare-operation.ts`) — holds one lease across provisioning, restore, deploy and nested record/staging writes. |
-| Worker attempt estimates, execution profiles and settled costs | `packages/myco-server/src/core/attempt-accounting.ts` — owns claim evidence, lease-authorized settlement and additive restore. |
+| Worker attempt estimates, execution profiles and settled costs | `packages/myco-server/src/core/attempt-accounting.ts` — owns claim evidence and lease-authorized settlement. |
 | Spore curation discovery, assignments and decisions | `packages/myco-server/src/core/spore-curation.ts` — owns bounded vector discovery, revision-bound decisions and guarded lifecycle authority. |
 | Deployment and Project settings | `packages/myco-server/src/core/settings.ts` — admits each leaf, authorizes, validates, persists with its actor and re-arms affected schedules. |
 | Machine settings | `packages/myco/src/member/machine-settings.ts` — owns validated member settings persistence. |

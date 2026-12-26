@@ -188,26 +188,10 @@ const holdIsOpen = read<[], { held: number }>({ name: 'storage.releaseHoldOpen',
 /** Candidates due now, oldest first: a `'*'` candidate waiting out its grace is due only when it ends. */
 const blobsDue = read<[now: number, limit: number], { project_id: string; key: string }>({ name: 'storage.blobCandidatesDue', sql:
   'SELECT project_id,key FROM blob_release_candidates WHERE created_at<=?1 ORDER BY created_at,project_id,key LIMIT ?2' });
-const backupsDue = read<[limit: number], { id: string }>({ name: 'storage.backupCandidatesDue', sql:
-  'SELECT id FROM backup_release_candidates ORDER BY created_at,id LIMIT ?' });
-
-/** The next candidates of each ordered queue; `held` while a recovery hold keeps every one of them recorded. */
-export async function releaseCandidatesDue(db: RelationalStore, now: number, limit: number): Promise<{ held: boolean; blobs: BlobRef[]; backups: string[] }> {
-  const [hold, blobs, backups] = await readSet(db, holdIsOpen.bind(), blobsDue.bind(now, limit), backupsDue.bind(limit));
-  return { held: hold[0]?.held === 1, blobs: blobs.map(row => ({ projectId: row.project_id, key: row.key })), backups: backups.map(row => row.id) };
-}
-
-const unregistered = read<[page: string], { p: string; k: string }>({ name: 'storage.unregisteredBlobs', sql:
-  `SELECT c.p,c.k FROM ${PAGE} c WHERE NOT EXISTS(SELECT 1 FROM blobs b WHERE b.project_id=c.p AND b.key=c.k)` });
-
-/** The pairs among `pairs` no `blobs` row registers, each judged in its own Project. */
-export async function unregisteredAmong(db: RelationalStore, pairs: readonly BlobRef[]): Promise<BlobRef[]> {
-  const out: BlobRef[] = [];
-  for (let at = 0; at < pairs.length; at += RELEASE_PAGE) {
-    const [rows] = await readSet(db, unregistered.bind(pageOf(pairs.slice(at, at + RELEASE_PAGE))));
-    out.push(...rows.map(row => ({ projectId: row.p, key: row.k })));
-  }
-  return out;
+/** The next candidates of the ordered queue; `held` while a recovery hold keeps every one of them recorded. */
+export async function releaseCandidatesDue(db: RelationalStore, now: number, limit: number): Promise<{ held: boolean; blobs: BlobRef[] }> {
+  const [hold, blobs] = await readSet(db, holdIsOpen.bind(), blobsDue.bind(now, limit));
+  return { held: hold[0]?.held === 1, blobs: blobs.map(row => ({ projectId: row.project_id, key: row.key })) };
 }
 
 const referenceGuard = write<[page: string]>({ name: 'storage.registeredBlobsGuard', sql:

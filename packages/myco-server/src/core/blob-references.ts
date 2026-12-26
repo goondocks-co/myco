@@ -71,10 +71,6 @@ export function blobReferenceColumn(ref: ReferenceColumns, alias?: string): stri
   const column=alias===undefined?ref.column:`${alias}.${ref.column}`;
   return column;
 }
-export function referencedBlobValue(ref: ReferenceColumns, row: Readonly<Record<string,unknown>>): unknown {
-  const value=row[ref.column];
-  return value;
-}
 
 /** The reference as a message names it: `table.column`, with the kinds a raw-log reference is limited to. */
 export const referenceLabel = (ref: BlobReference): string =>

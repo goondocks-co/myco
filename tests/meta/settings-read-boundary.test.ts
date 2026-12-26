@@ -21,7 +21,7 @@ describe('the settings contract', () => {
       return {file:path.relative(SERVER_SRC,file).split(path.sep).join('/'),code:codeOf(source,file)};
     })
       .filter(({ code }) => READERS.test(code) || /\bdeployment_settings\b/.test(code));
-    const outside = readers.filter(({ file, code }) => !owners.has(file) && !(file === 'core/backup.ts' && !READERS.test(code)) && !file.startsWith('db/'));
+    const outside = readers.filter(({ file }) => !owners.has(file) && !file.startsWith('db/'));
     expect(outside.map(({ file }) => file)).toEqual([]);
     for (const owner of owners) expect({ owner, exists: readers.some(({ file }) => file === owner) || owner === 'core/settings-policies.ts' }).toEqual({ owner, exists: true });
   });

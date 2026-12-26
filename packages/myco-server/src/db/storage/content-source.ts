@@ -26,7 +26,7 @@ interface ProofBindings {
 }
 
 /** The durable proof and matching registration for the exact source and stored bytes. */
-export function verifiedContentProofSql(bind: ProofBindings): string {
+function verifiedContentProofSql(bind: ProofBindings): string {
   return `SELECT p.generation FROM registered_content_proofs p JOIN blobs b
     ON b.project_id=p.project_id AND b.key=p.key AND b.generation IS p.generation AND b.size=p.size
     WHERE p.project_id=${bind.project} AND p.source_kind=${bind.kind} AND p.source_id=${bind.source}

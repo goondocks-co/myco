@@ -78,10 +78,6 @@ export async function beginUploadIntent(db: RelationalStore, reservation: string
   if (row === undefined) throw new Error('upload settlement intent returned no physical key');
   return row.physical;
 }
-/** An unresolved PUT retains its intent through its in-flight grace window. */
-export async function settleObjectIntent(db: RelationalStore, physical: string, now: number, settled: boolean) {
-  await commit(db,mark.bind(physical,now),settleJournal.bind(physical,now),...(settled ? [clearSettledIntent.bind(physical)] : []));
-}
 export async function reconcileObjectIntents(db: RelationalStore, now: number, limit: number) {
   const [[row]] = await readSet(db,cursorPage.bind(now,limit,OBJECT_PUT_IN_FLIGHT_MS));
   if (row === undefined) throw new Error('object reconciliation cursor is missing');

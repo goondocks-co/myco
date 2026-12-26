@@ -19,19 +19,13 @@ const RECENT_DAYS = 7;
 const pageKeys = jsonKeys(['project_id', 'session_id']);
 const pageStatements = (name: string, sql: readonly string[]) => sql.map((text, i) => write<[string]>({ name: `projectStatistics.${name}${i}`, sql: text }));
 
-const clearSessions = write<[]>({ name: 'projectStatistics.clearSessions', sql: 'DELETE FROM session_statistics' });
-const clearAttachments = write<[]>({ name: 'projectStatistics.clearAttachments', sql: 'DELETE FROM session_attachment_counts' });
-const clearDays = write<[]>({ name: 'projectStatistics.clearDays', sql: 'DELETE FROM project_session_days' });
-const clearCounters = write<[]>({ name: 'projectStatistics.clearCounters', sql: 'UPDATE project_session_counts SET open_sessions=0,prompts=0,tool_calls=0,attachments=0' });
-
-/** Every session key and every key holding an attachment, re-derived page by page; restarting drops what a replay would not overwrite. */
+/** Every session key and every key holding an attachment, re-derived page by page. */
 export const PROJECT_STATISTICS_CATCHUP = {
   projection: PROJECT_STATISTICS_PROJECTION,
   phases: {
     [PROJECT_STATISTICS_SESSION_PHASE]: { source: { table: 'sessions', columns: ['project_id', 'session_id'], unique: true }, reconcile: pageStatements('sessionPage', reconcileSessionStatistics(pageKeys)) },
     [PROJECT_STATISTICS_ATTACHMENT_PHASE]: { source: { table: 'attachments', columns: ['project_id', 'session_id'] }, reconcile: pageStatements('attachmentPage', reconcileAttachmentCounts(pageKeys)) },
   },
-  reset: (): Bound[] => [clearSessions.bind(), clearAttachments.bind(), clearDays.bind(), clearCounters.bind()],
 } as const satisfies CatchupFamily;
 
 interface ProjectCounters {

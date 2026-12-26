@@ -9,8 +9,6 @@ import { tmpdir } from 'node:os';
 import { DEPLOYMENT_TARGETS, type DeploymentTarget } from '@goondocks/myco-shared/settings-contract';
 import { MACHINE_SETTING_SPECS, MACHINE_SETTINGS_FEATURE, MACHINE_SETTINGS_HEADER, MACHINE_SETTINGS_REVISION_HEADER, MACHINE_SETTINGS_ORDER_HEADER, MACHINE_SETTINGS_INVALIDATED_HEADER, parseMachineSettingsRevision } from '@goondocks/myco-shared/member-protocol';
 import { MACHINE_LEAF_SPECS, MACHINE_SETTINGS_SNAPSHOT_LIMIT, readClaimedMachineSettings, type MachineLeaf } from '@myco-server-worker/core/machine-settings.js';
-import { backupArtifact, createBackup, deploymentId } from '@myco-server-worker/core/backup.js';
-import { restoreArtifact } from './helpers/restore-artifact.js';
 import { createServer } from '@myco-server-worker/pipeline.js';
 import { serverEnvFromBindings } from '@myco-server-worker/platform/cloudflare/env.js';
 import { serverEnvFromBunConfig } from '@myco-server-worker/platform/bun/env.js';
@@ -336,35 +334,6 @@ describe('machine settings effective contract', () => {
         await r.sync();
         expect(await row()).toMatchObject({ application: 'applied', effective: machinePlanDirs('https://s', r.home), nextEffective: ['release/plans'] });
       } finally { defaults.splice(0, defaults.length, ...previous); }
-    });
-
-    it(`${target}: never aliases an old cache after a same-URL portable restore loses the replacement response`, async () => {
-      const source = await rig(target);
-      expect((await source.set('capture.plan_dirs', ['stored/plans'])).status).toBe(200);
-      await source.sync();
-      await source.sync();
-      const oldHeaders = machineSettingsHeaders('https://s', source.home);
-      const oldRevision = oldHeaders[MACHINE_SETTINGS_REVISION_HEADER]!;
-      const saved = await createBackup(source.env.db, source.bucket, { producer: 'test', now: Date.now() });
-      const artifact = (await backupArtifact(source.env.db, source.bucket, saved.id))!;
-      const restored = await rig(target);
-      restored.sqlite.run(`DELETE FROM machine_claims WHERE machine_id = 'machine_1'`);
-      restored.sqlite.run(`UPDATE schema_meta SET value = ? WHERE key = 'deployment_id'`, [await deploymentId(source.env.db)]);
-      await restoreArtifact(restored.env.db, { authorization: { kind: 'recovery' }, text: artifact.text });
-      const ask = (headers: Record<string, string>) => restored.request(memberPost(source.token, {}, '/members/settings', headers));
-      const lostResponse = await ask(oldHeaders);
-      expect(lostResponse.status).toBe(200);
-      const lost = (await lostResponse.json() as { machine: { revision: string; leaves: Record<string, unknown> } }).machine;
-      expect(parseMachineSettingsRevision(lost.revision)!.counter).toBe(parseMachineSettingsRevision(oldRevision)!.counter);
-      expect(lost.revision).not.toBe(oldRevision);
-      const stillOld = await ask(oldHeaders);
-      expect(stillOld.status).toBe(200);
-      const replacement = (await stillOld.json() as { machine: unknown }).machine;
-      expect(machinePlanDirs('https://s', source.home)).toEqual(['stored/plans']);
-      expect((await restored.rows()).find((leaf) => leaf.leaf === 'capture.plan_dirs')!).toMatchObject({ application: 'unreported', effective: null, nextEffective: [] });
-      cacheMachineSettings('https://s', replacement, source.home);
-      expect((await ask(machineSettingsHeaders('https://s', source.home))).status).toBe(200);
-      expect((await restored.rows()).find((leaf) => leaf.leaf === 'capture.plan_dirs')!).toMatchObject({ application: 'applied', effective: machinePlanDirs('https://s', source.home), nextEffective: [] });
     });
 
     it(`${target}: refuses to clear a valid server-written connection document`, async () => {

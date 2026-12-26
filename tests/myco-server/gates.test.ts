@@ -728,7 +728,7 @@ describe('gates', () => {
     const body = new ReadableStream<Uint8Array>({
       pull(controller) { pulled += 1; if (pulled > 4) controller.close(); else controller.enqueue(new Uint8Array(64 * 1024)); },
     }, { highWaterMark: 0 });
-    const res = await worker.fetch(new Request('https://s/api/backups/restore-upload', {
+    const res = await worker.fetch(new Request('https://s/api/recovery/exports', {
       method: 'POST', body, duplex: 'half', headers: { cookie: memberCookie, 'cf-connecting-ip': '1.2.3.4', origin: 'https://s' },
     } as RequestInit), { ...e.env, ...OWNER_ENV });
     expect({ status: res.status, pulled, body: await res.json() }).toEqual({ status: 403, pulled: 5, body: { error: 'not_admin', reason: 'this action is for an admin' } });

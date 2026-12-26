@@ -13,7 +13,7 @@ export const SPORE_READ_STATE_PREFIX = 'spore_reads:';
 
 /** Derived transcript output version recorded with each publication. */
 export const PARSER_VERSION = 8;
-/** Pack format recognized by backup, restore and recovery. */
+/** Pack format recognized by recovery. */
 export const SESSION_PACK_FORMAT = 1;
 /** The uncompressed byte cap for a session document chunk. */
 export const DOCUMENT_CHUNK_BYTES = 1_048_576;
@@ -24,7 +24,7 @@ export const HARNESS_MEMBER_ID = 'mem_harness';
 export const RUN_ID_PREFIX = 'run_';
 
 /**
- * The `revoked_by` of every authority row a restore from another Deployment inserted. On a member it is a hold the
+ * The `revoked_by` of every authority row an import from another Deployment inserted. On a member it is a hold the
  * owner can lift by assigning the member a role; on a bearer credential, key or grant it is final.
  */
 export const FOREIGN_LINEAGE_REVOKER = 'foreign-lineage-restore';

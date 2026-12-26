@@ -4,7 +4,6 @@ export const META_TABLES: readonly TableDeclaration[] = [
   {
     table: 'member_naming_failures', owner: 'db/meta', key: ['member_id'],
     nature: 'primary', scope: { kind: 'deployment' },
-    export: { kind: 'notCarried', loss: 'Prior member naming failures and their retry history are omitted.' },
     sessionDeletion: { kind: 'none' },
   },
   {
@@ -15,7 +14,6 @@ export const META_TABLES: readonly TableDeclaration[] = [
       { step: 'forkTenant', effect: 'rotate', modes: ['fork'] },
       { step: 'newCredentials', effect: 'reconcile', modes: ['replacement', 'fork'], when: 'newCredentials' },
     ] },
-    export: { kind: 'destination', reason: 'The destination writes its schema, lineage, and maintenance state.' },
     sessionDeletion: { kind: 'none' },
   },
 ];

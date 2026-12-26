@@ -34,6 +34,8 @@ export interface ParityTarget {
   sql(command: string, params?: readonly unknown[]): Promise<Record<string, unknown>[]>;
   /** One wake of the target's own clock: the hosted clock object through the cron floor, the self-hosted wake loop's tick. */
   clockWake(at?:number): Promise<void>;
+  /** The text of one object in the target's own store, or null when it holds none under the key. */
+  objectText?(key: string): Promise<string | null>;
   clockAlarm?(at?:number):Promise<void>;
   primeEmbedding?(projectId:string):Promise<void>;
   readTrace?():Promise<ReadTrace>;

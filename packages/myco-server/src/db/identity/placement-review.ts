@@ -24,10 +24,7 @@ interface PlacementRow {
 /** What the server's placing of people in projects did, and who has since said it is reviewed. */
 export interface PlacementSummary extends Omit<PlacementRow, 'unresolvedBySource'> { unresolvedBySource: Partial<Record<PlacementSource, number>> }
 
-/**
- * A restore that places people adds to the record, so while one runs, and after one that ended part way, the record
- * reads as it stood before it.
- */
+/** An import's unfinished placement leaves the record running under its artifact, and the record reads as it stood before it. */
 const STANDS = `CASE WHEN u.phase='${phase.running}' AND u.restore_digest IS NOT NULL THEN IIF(u.completed_at>0,'${phase.complete}','${phase.fresh}') ELSE u.phase END`;
 const summary = read<[], PlacementRow>({
   name: 'placementReview.summary',

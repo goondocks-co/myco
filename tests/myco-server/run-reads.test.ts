@@ -19,8 +19,6 @@ import { recordDispatch } from '@myco-server-worker/db/runs/claim.js';
 import { LEARNING_TOOL } from '@myco-server-worker/core/tool-catalogue.js';
 import { OUTCOME_RUN_LIMIT, OUTCOME_SPORE_LIMIT } from '@myco-server-worker/db/runs/reads.js';
 import { tombstoneSession } from './helpers/session-deletion.js';
-import { createBackup } from '@myco-server-worker/core/backup.js';
-import { restoreStoredBackup } from './helpers/stored-restore.js';
 import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
 import { changingAtStatement } from './helpers/store-faults.js';
 import { memberHeaders, sqliteEnv } from './helpers/fixtures.js';
@@ -357,23 +355,5 @@ describe('retention', () => {
     expect((await get('/api/projects/proj_1/runs/run_rec')).body.read)
       .toEqual({ sessions: [{ sessionId: 'sess_3', title: 'Title of sess_3', readAt: NOW }], total: 1, recorded: true });
     expect((await get('/api/projects/proj_1/runs/run_old')).body.read).toEqual({ sessions: [], total: 0, recorded: false });
-  });
-
-  it('carries the reads through a backup and its restore, and a second restore adds nothing', async () => {
-    const source = await setup();
-    const harness = await source.dispatch('run_x', SWEEP, { sessionId: null });
-    await recordRunReads(source.db, { projectId: 'proj_1' }, { runId: 'run_x', tokenId: harness.tokenId, sessionIds: ['sess_1'], receivedAt: NOW });
-    source.sqlite.run("UPDATE agent_runs SET status='completed',completed_at=? WHERE id='run_x'", [NOW]);
-    const backup = await createBackup(source.db, source.bucket, { producer: 'test', now: NOW });
-
-    const target = sqliteEnv();
-    target.bucket.objects.set(backup.key, source.bucket.objects.get(backup.key)!);
-    target.sqlite.query(`INSERT INTO backups (id, key, created_at, size_bytes, counts_json, schema_version, producer, pinned, sha256) VALUES (?, ?, ?, ?, ?, ?, 'copied', 0, ?)`)
-      .run(backup.id, backup.key, backup.created_at, backup.size_bytes, backup.counts_json, backup.schema_version, backup.sha256);
-    const restored = await restoreStoredBackup(target.db, target.bucket, { authorization: { kind: 'recovery' }, id: backup.id, allowForeignLineage: true });
-    expect(restored!.tables.run_reads).toEqual({ rows: 1, inserted: 1 });
-    expect(target.sqlite.query(`SELECT run_id AS runId, session_id AS sessionId, token_id AS tokenId FROM run_reads`).all())
-      .toEqual([{ runId: 'run_x', sessionId: 'sess_1', tokenId: harness.tokenId }]);
-    expect((await restoreStoredBackup(target.db, target.bucket, { authorization: { kind: 'recovery' }, id: backup.id, allowForeignLineage: true }))!.tables.run_reads).toEqual({ rows: 1, inserted: 0 });
   });
 });

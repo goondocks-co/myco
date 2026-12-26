@@ -2,21 +2,18 @@
 import { expect, it } from 'bun:test';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
-import { backupSnapshot } from '@myco-server-worker/core/backup.js';
 import { changeMembership } from '@myco-server-worker/db/identity/project-memberships.js';
 import { ensureAgent, upsertAgent } from '@myco-server-worker/db/runs/state.js';
 import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
 import { NEXT_MEMBERSHIP_MARKS } from '@myco-server-worker/db/schema-vNEXT-membership-marks.js';
 import { sqliteD1 } from './helpers/d1.js';
-import { memoryBlobStore } from './helpers/fixtures.js';
-import { restoreArtifact } from './helpers/restore-artifact.js';
 import { schemaD1Root, schemaSqlite } from './helpers/schema-template.js';
 
 const through = NEXT_MEMBERSHIP_MARKS - 1;
 const now = 1_000;
 const PROJECTS = ['p_a', 'p_b', 'p_c', 'p_d'];
 
-async function exercise(db: RelationalStore, target: RelationalStore) {
+async function exercise(db: RelationalStore) {
   const run = (sql: string, ...values: (string | number | null)[]) => db.prepare(sql).bind(...values).run();
   const all = async (sql: string) => (await db.prepare(sql).all()).results;
   for (const [id, role] of [['maker', 'member'], ['other', 'admin']] as const) {
@@ -31,9 +28,8 @@ async function exercise(db: RelationalStore, target: RelationalStore) {
   await run("INSERT INTO agents(id,name,provider,source,enabled,created_at) VALUES ('brought','brought',NULL,'built-in',1,1),('ran','ran',NULL,'built-in',1,1),('given','given','codex','built-in',1,1),('myco-agent','myco-agent',NULL,'built-in',1,1),('key','key',NULL,'grant',1,1)");
   await run("INSERT INTO agent_runs(project_id,id,agent_id,task,status) VALUES ('p_b','r','ran','extract-curate','completed')");
   await run("INSERT INTO spores(project_id,id,agent_id,observation_type,status,content,created_at) VALUES ('p_a','n','brought','gotcha','active','x',1)");
-  const earlier = new TextDecoder().decode((await backupSnapshot(db, memoryBlobStore(), { now, producer: 'test' })).bytes);
-  for (const step of SCHEMA_STEPS.slice(through)) for (const store of [db, target]) await store.batch(step.statements.map(sql => store.prepare(sql)));
-  await restoreArtifact(target, { text: earlier, authorization: { kind: 'recovery' }, allowForeignLineage: true, now });
+  await run("UPDATE agents SET source='imported' WHERE id='brought'");
+  for (const step of SCHEMA_STEPS.slice(through)) await db.batch(step.statements.map(sql => db.prepare(sql)));
 
   // One Project's reports are queued by each change, whatever else the creator has reported, and only for their own key.
   const queued = () => all('SELECT key_id,project_id FROM telemetry_requeue ORDER BY key_id,project_id');
@@ -63,12 +59,12 @@ async function exercise(db: RelationalStore, target: RelationalStore) {
 }
 
 it('SQLite: a membership change moves one Project’s reports and that person’s machines, and an imported agent this server runs becomes its own', async () => {
-  const source = schemaSqlite({ through }), target = schemaSqlite({ through });
-  try { await exercise(sqliteD1(source), sqliteD1(target)); } finally { source.close(); target.close(); }
+  const source = schemaSqlite({ through });
+  try { await exercise(sqliteD1(source)); } finally { source.close(); }
 }, 60_000);
 
 it('D1: a membership change moves one Project’s reports and that person’s machines, and an imported agent this server runs becomes its own', async () => {
-  const ids = ['DB', 'TARGET'];
+  const ids = ['DB'];
   const mf = new Miniflare(convertV4MiniflareOptions({ modules: true, script: 'export default {fetch(){return new Response(null)}}', compatibilityDate: '2026-08-01', d1Databases: ids, resourcePersistencePath: await schemaD1Root(ids, through) }));
-  try { await exercise(await mf.getD1Database('DB') as unknown as RelationalStore, await mf.getD1Database('TARGET') as unknown as RelationalStore); } finally { await mf.dispose(); }
+  try { await exercise(await mf.getD1Database('DB') as unknown as RelationalStore); } finally { await mf.dispose(); }
 }, 60_000);

@@ -5,11 +5,8 @@ import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
 import { first } from '@myco-server-worker/db/index.js';
 import { remoteProject } from '@myco-server-worker/db/storage/project-remotes.js';
 import { MAX_REMOTE_CHARS, normalizeRemote } from '@goondocks/myco-shared/member-protocol';
-import { backupSnapshot } from '@myco-server-worker/core/backup.js';
 import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
 import { NEXT_PROJECT_REMOTE_NAMES } from '@myco-server-worker/db/schema-vNEXT-project-remote-names.js';
-import { memoryBlobStore } from './helpers/fixtures.js';
-import { restoreArtifact } from './helpers/restore-artifact.js';
 import { schemaSqlite } from './helpers/schema-template.js';
 
 const projectForRemote = async (db: RelationalStore, remote: string) => (await first(db, remoteProject(remote)))?.projectId ?? null;
@@ -67,11 +64,9 @@ describe('normalizeRemote', () => {
   });
 });
 
-it('carries existing remote bindings through schema upgrade and portable restore', async () => {
+it('carries existing remote bindings through the schema upgrade', async () => {
   using before = schemaSqlite({ through: NEXT_PROJECT_REMOTE_NAMES - 1 });
-  using restored = schemaSqlite();
   const db = sqliteRelationalStore(before);
-  const destination = sqliteRelationalStore(restored);
   before.run(`INSERT INTO projects(project_id,name,created_at) VALUES ('engine','Engine',1),('duplicate','Duplicate',2)`);
   before.run(`INSERT INTO sessions(project_id,session_id,created_by_token_id,first_received_at,last_received_at)
     VALUES ('duplicate','retained','token',1,2)`);
@@ -82,8 +77,6 @@ it('carries existing remote bindings through schema upgrade and portable restore
     ['gitlab.example/Acme/Tools', 'duplicate'],
   ] as const) before.run('INSERT INTO project_remotes(remote,project_id,first_seen_at,bound_by) VALUES (?,?,12,?)', [remote, project, 'binder']);
 
-  const blobs = memoryBlobStore();
-  const snapshot = await backupSnapshot(db, blobs, { producer: 'test', now: 12 });
   for (const step of SCHEMA_STEPS.filter(step => step.version >= NEXT_PROJECT_REMOTE_NAMES))
     await db.batch(step.statements.map(sql => db.prepare(sql)));
   const bindings = (sqlite: Database) => sqlite.query('SELECT remote,project_id,first_seen_at,bound_by FROM project_remotes ORDER BY remote').all();
@@ -97,9 +90,4 @@ it('carries existing remote bindings through schema upgrade and portable restore
   for (const remote of ['github.com/Acme/Engine', 'ssh.github.com/acme/engine', 'github.com/Acme/Tools'])
     expect(await projectForRemote(db, remote)).toBe('engine');
   expect(await projectForRemote(db, 'gitlab.example/acme/tools')).toBeNull();
-
-  const restore = () => restoreArtifact(destination, { authorization: { kind: 'recovery' }, text: new TextDecoder().decode(snapshot.bytes), allowForeignLineage: true, blobs });
-  expect((await restore()).tables.project_remotes).toEqual({ rows: 4, inserted: 4 });
-  expect(bindings(restored)).toEqual(expected);
-  expect((await restore()).tables.project_remotes).toEqual({ rows: 4, inserted: 0 });
 });

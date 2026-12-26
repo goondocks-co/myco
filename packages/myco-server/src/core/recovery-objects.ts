@@ -28,7 +28,6 @@ type LiveOmission = Exclude<RecoveryOmission['reason'], 'legacy_unrecorded'>;
 const runningUpload = { key: 'upload_key', only: { column: 'state', value: 'running' } } as const;
 export const objectEligibilitySql = ({ key, only }: { key: string; only?: { column: string; value: string } }): string =>
   only === undefined ? '' : `${only.column}='${only.value}' AND ${key} IS NOT NULL`;
-export const RUNNING_RESTORE_UPLOAD = objectEligibilitySql(runningUpload);
 
 type DirectObject = {
   table: string; key: string; sinceSchema: number;
@@ -144,10 +143,10 @@ export const recoveryInventoryIdentity = (): Promise<string> => sha256Hex(JSON.s
   ...entry, ...recoveryObjectColumns(entry), ...(entry.disposition === 'carry' ? { name: entry.name.source } : {}),
 }))));
 
-export async function classifyRecoveryAbsence(key: string, restoreFailed?: (key: string) => Promise<boolean>): Promise<LiveOmission | null> {
+export async function classifyRecoveryAbsence(key: string, importUnfinished?: (key: string) => Promise<boolean>): Promise<LiveOmission | null> {
   const policy = directFamily(key)?.onAbsent;
   if (policy === 'source_missing') return policy;
-  if (policy === 'restore_ended' && await restoreFailed?.(key)) return policy;
+  if (policy === 'restore_ended' && await importUnfinished?.(key)) return policy;
   return null;
 }
 
@@ -158,7 +157,7 @@ export function recordMissingRecoveryObject(omission: RecoveryOmission): void {
 export function reportRecoveryOmission({ key, reason }: RecoveryOmission): string {
   const causes = {
     source_missing: 'the contact export was absent from the source store',
-    restore_ended: 'the restore job failed before its upload could be copied',
+    restore_ended: 'the import it was uploaded for never finished, and its upload is no longer stored',
     legacy_unrecorded: 'the older receipt did not cover this object family',
   };
   return `Uncopied recovery object ${key} (${reason}): ${causes[reason]}.`;

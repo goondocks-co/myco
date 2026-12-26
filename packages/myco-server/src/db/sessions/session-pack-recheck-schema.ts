@@ -2,7 +2,7 @@ import { changed, trigger } from '../ddl.js';
 import { PROJECT_ID_GRAMMAR } from '../project-id.js';
 
 const PACK_RECHECK_TABLE = 'session_pack_rechecks';
-export const PACK_FAILURE_TABLE = 'session_pack_failures';
+const PACK_FAILURE_TABLE = 'session_pack_failures';
 export const PACK_VERIFIED_FORMAT_INDEX = 'idx_session_packs_verified_format';
 export const PACK_RECHECK_INDEX = 'idx_session_pack_rechecks_due';
 export const PACK_RECEIPT_RECHECK_INDEX = 'idx_session_pack_receipt_rechecks_due';

@@ -1,5 +1,5 @@
 /**
- * Statements whose SQL is composed from fragments other modules own (a stage's due predicate, a restored row's columns).
+ * Statements whose SQL is composed from fragments other modules own (a stage's due predicate).
  * Each distinct text is one statement, defined the first time it is asked for and named by its family and a digest of
  * the text, so the same composition always runs under the same name.
  */

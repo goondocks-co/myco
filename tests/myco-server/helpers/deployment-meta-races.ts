@@ -2,7 +2,6 @@ import { stampRequest, lastActivityAt, REQUEST_STAMP_INTERVAL_MS } from '@myco-s
 import type { MaintenanceOutcome } from '@myco-server-worker/core/store-maintenance.js';
 import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
 import { BUDGET_INDEXES, budgetActivation, budgetQueueOpenedAt, completeBudgetMigration } from '@myco-server-worker/db/meta/budget-activation.js';
-import { backupPruneStatus, recordBackupPrune, type BackupPruneOutcome } from '@myco-server-worker/db/meta/backup-prune.js';
 import { claimMaintenanceOutcome, maintenanceOutcomeText } from '@myco-server-worker/db/maintenance/outcomes.js';
 import { repairLearningSources } from '@myco-server-worker/db/learning/source-repair.js';
 import { createProject } from '@myco-server-worker/db/storage/projects.js';
@@ -57,43 +56,6 @@ const budgetActivationRaces = async (db: RelationalStore): Promise<void> => {
   equal(await witness(), kept, 'a refused activation keeps the witness it had');
 };
 
-const backupPruneRaces = async (db: RelationalStore): Promise<void> => {
-  const failed: BackupPruneOutcome = { state: 'failed', errorClass: 'storage' };
-  const finished: BackupPruneOutcome = { state: 'pruned', pruned: 2, deferred: 0 };
-  const deferred: BackupPruneOutcome = { state: 'deferred', reason: 'building' };
-  const whole = async (at: string) => {
-    const status = await backupPruneStatus(db);
-    const expected = status?.outcome.state === 'failed' ? { at: 100, outcome: failed, lastFailure: { at: 100, errorClass: 'storage' } } : { at: 200, outcome: finished };
-    equal(status, expected, `of two racing prune passes, the one recorded last is the status, whole, and a finished pass clears the failure (${at})`);
-  };
-  for (const order of [0, 1]) {
-    // The writer passed second records last.
-    if (order === 0) await lockstep(db, (s) => recordBackupPrune(s, 100, failed), (s) => recordBackupPrune(s, 200, finished));
-    else await lockstep(db, (s) => recordBackupPrune(s, 200, finished), (s) => recordBackupPrune(s, 100, failed));
-    equal((await backupPruneStatus(db))?.outcome.state, order === 0 ? 'pruned' : 'failed', 'the prune pass recorded last is the status');
-    await whole(`alternating, order ${order}`);
-  }
-  await sweep(db, {
-    left: () => (s) => recordBackupPrune(s, 100, failed),
-    right: () => (s) => recordBackupPrune(s, 200, finished),
-    after: (_, __, at) => whole(at),
-  });
-  const failureKept = async (at: string) =>
-    equal((await backupPruneStatus(db))?.lastFailure, { at: 400, errorClass: 'storage' }, `a failure racing an unfinished pass is kept, whichever records last (${at})`);
-  for (const order of [0, 1]) {
-    await recordBackupPrune(db, 300, finished);
-    if (order === 0) await lockstep(db, (s) => recordBackupPrune(s, 400, failed), (s) => recordBackupPrune(s, 500, deferred));
-    else await lockstep(db, (s) => recordBackupPrune(s, 500, deferred), (s) => recordBackupPrune(s, 400, failed));
-    await failureKept(`alternating, order ${order}`);
-  }
-  await sweep(db, {
-    before: async () => { await recordBackupPrune(db, 300, finished); },
-    left: () => (s) => recordBackupPrune(s, 400, failed),
-    right: () => (s) => recordBackupPrune(s, 500, deferred),
-    after: (_, __, at) => failureKept(at),
-  });
-};
-
 const requestStampRaces = async (db: RelationalStore): Promise<void> => {
   const apart = 2 * REQUEST_STAMP_INTERVAL_MS;
   for (const [earlier, later] of [[apart, 2 * apart], [4 * apart, 3 * apart]] as const) {
@@ -145,7 +107,6 @@ const learningSourceRepairRaces = async (db: RelationalStore): Promise<void> => 
 export const DEPLOYMENT_META_RACES: Record<string, (db: RelationalStore) => Promise<void>> = {
   'racing budget activations leave one active governor whose witness names the current index catalogue': budgetActivationRaces,
   ...ESTIMATE_RACES,
-  'racing backup prune passes leave one whole status and never drop an unresolved failure': backupPruneRaces,
   'racing request stamps a stamp interval apart keep the later instant and never move backwards': requestStampRaces,
   'racing maintenance runs leave exactly one holding the check': maintenanceClaimRaces,
   'racing learning source repairs stamp every row once': learningSourceRepairRaces,

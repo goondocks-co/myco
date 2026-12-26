@@ -6,7 +6,6 @@ import { activateRunnerSuccessor, type RunnerAuth } from '@myco-server-worker/au
 import { HARNESS_MEMBER_ID } from '@myco-server-worker/constants.js';
 import { recordProvisionedHarnessReport, HarnessReportContended } from '@myco-server-worker/core/harness-health.js';
 import { readRemovedRunners, readWorkerFleet } from '@myco-server-worker/core/worker-contacts.js';
-import { resetProjectionCatchup } from '@myco-server-worker/db/projections/catchup.js';
 import { commitHarnessReport, machineHarnessState } from '@myco-server-worker/db/runners/harness-health.js';
 import { hasQueuedRun, unclaimedQueued } from '@myco-server-worker/db/runs/queue.js';
 import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
@@ -15,6 +14,7 @@ import { pruneTerminalRuns } from '@myco-server-worker/db/runs/retention.js';
 import { fleetTotals, pageRunners, parseFleetPage } from '@myco-server-worker/core/fleet-page.js';
 import type { RunnerFleetRecord } from '@goondocks/myco-shared/runner-fleet';
 import { sqliteEnv } from './helpers/fixtures.js';
+import { resetProjectionCatchup } from './helpers/projection-rebuild.js';
 
 const NOW = 1_800_000_000_000;
 

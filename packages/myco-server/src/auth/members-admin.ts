@@ -42,7 +42,7 @@ export interface MemberRow {
   createdAt: number;
   revokedAt: number | null;
   revokedBy: string | null;
-  /** Whether a restore from another Deployment brought this member in held: listed, unable to sign in, until the owner re-admits it by assigning a role. */
+  /** Whether an import from another Deployment brought this member in held: listed, unable to sign in, until the owner re-admits it by assigning a role. */
   awaitingAdmission: boolean;
   /** How many of this member's own runtimes authenticate now, null while it is still being counted. Run credentials are counted under their purpose, not here. */
   liveCredentials: number | null;

@@ -16,7 +16,7 @@ import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
 import { NEXT_CURATION_UNDO } from '@myco-server-worker/db/schema-vNEXT-curation-undo.js';
 import { createServer } from '@myco-server-worker/pipeline.js';
 import { asOwner,asOwnerPost,OWNER_ENV,ownerCookie,MEMBER_SUB,seedMemberRoleAccount } from './helpers/owner.js';
-import { initializeCurationHistory } from '@myco-server-worker/db/spores/curation-history.js';
+import { CURATION_HISTORY_BACKFILL } from '@myco-server-worker/db/spores/curation-history-sql.js';
 import { consolidateSpores,resolveSpore,restoreSpore } from '@myco-server-worker/db/spores/lifecycle.js';
 
 test('one undo restores a merge, split and retirement together, keeps dates, records lineage and stays settled',async()=>{
@@ -123,7 +123,7 @@ test('undo names edited, replaced and missing notes, rejects incomplete history 
     const legacy=await merge(f,'legacy-missing');
     f.sqlite.run('DELETE FROM spore_curation_units WHERE id=?',[legacy.target]);
     f.sqlite.run('DELETE FROM spores WHERE id=?',[legacy.target]);
-    await initializeCurationHistory(f.db);
+    for (const sql of CURATION_HISTORY_BACKFILL) f.sqlite.run(sql);
     expect((await sporeCurationUndo(f.db,scope,legacy.source))!.blocker).toBeNull();
     expect(await undoSporeCuration(f.db,{projectId:'proj_1',unitId:legacy.target,actor:'mem_worker',now:f.now+1})).toMatchObject({ok:true});
     expect((await getSpore(f.db,scope,legacy.source))!.status).toBe('active');
@@ -184,7 +184,7 @@ test('later consolidate and supersede links block the creator; each one-source u
         .toMatchObject({ok:false,refusal:{code:'incoming_resolution',noteId:id,outputId:target,laterUnitId:operation,
           message:expect.stringContaining(action==='consolidate'?'was later merged into':'was later replaced by')}});
       expect((await getSpore(f.db,scope,source))!.status).toBe('consolidated');expect(await getSpore(f.db,scope,target)).toEqual(output);
-      await initializeCurationHistory(f.db);
+      for (const sql of CURATION_HISTORY_BACKFILL) f.sqlite.run(sql);
       const preview=(await sporeCurationUndo(f.db,scope,id))!;
       expect(preview.restore.map(note=>note.id)).toEqual([id]);expect(preview.retire).toEqual([]);
       expect(preview.leave).toEqual([{id:target,label:output.agentLine??target,status:'active'}]);
@@ -211,7 +211,7 @@ test('legacy units refuse a pre-existing target and distinct merge instants with
     await f.add('existing-target',[1,0],f.now-100_000,'Knowledge unique to the existing target.');await f.add('absorbed');
     await resolveInto(f,'absorbed','existing-target','consolidate',f.now);
     const {source,target}=await merge(f,'separate');await f.add('later');await resolveInto(f,'later',target,'consolidate',f.now+50_000);
-    f.sqlite.run('DELETE FROM spore_curation_units');await initializeCurationHistory(f.db);
+    f.sqlite.run('DELETE FROM spore_curation_units');for (const sql of CURATION_HISTORY_BACKFILL) f.sqlite.run(sql);
     for(const [unitId,words] of [['existing-target','existed before notes were merged into it'],[target,'separate operations']]){
       const original=(await getSpore(f.db,scope,unitId!))!;
       expect(await undoSporeCuration(f.db,{projectId:'proj_1',unitId:unitId!,actor:'mem_worker',now:f.now+60_000}))
@@ -221,7 +221,7 @@ test('legacy units refuse a pre-existing target and distinct merge instants with
     expect((await getSpore(f.db,scope,source))!.status).toBe('consolidated');
     const lost=await merge(f,'lost-history');f.sqlite.run('DELETE FROM spore_curation_units WHERE id=?',[lost.target]);
     f.sqlite.run('PRAGMA foreign_keys=OFF');f.sqlite.run('DELETE FROM spores WHERE id=?',[lost.source]);f.sqlite.run('PRAGMA foreign_keys=ON');
-    await initializeCurationHistory(f.db);
+    for (const sql of CURATION_HISTORY_BACKFILL) f.sqlite.run(sql);
     expect(await undoSporeCuration(f.db,{projectId:'proj_1',unitId:lost.target,actor:'mem_worker',now:f.now+60_001}))
       .toMatchObject({ok:false,refusal:{noteId:lost.source,message:expect.stringContaining(lost.source)}});
 
@@ -235,7 +235,7 @@ test('legacy pre-101 sources and an already retired output remain undoable after
     const source=(await getSpore(f.db,scope,'old-source'))!;
     await consolidateSpores(f.db,scope,{wisdom:{id:'old-output',agentId:'myco-agent',sessionId:null,observationType:'wisdom',content:'Merged knowledge.',agentLine:'When changing capture, preserve its history.',context:null,filePath:null,tags:null,contentHash:null,properties:null,author:null,createdAt:f.now},
       sources:[{id:'old-source',revision:0}],event:{agentId:'myco-agent',author:null,sessionId:null,reason:'One merge.',createdAt:f.now},now:f.now});
-    f.sqlite.run('UPDATE spores SET revision=0');f.sqlite.run('DELETE FROM spore_curation_units');await initializeCurationHistory(f.db);
+    f.sqlite.run('UPDATE spores SET revision=0');f.sqlite.run('DELETE FROM spore_curation_units');for (const sql of CURATION_HISTORY_BACKFILL) f.sqlite.run(sql);
     f.sqlite.run("UPDATE spores SET prompt_id=NULL WHERE id='old-source'");
     await resolveSpore(f.db,scope,{status:'obsolete',event:{id:'hand-retire',sporeId:'old-output',agentId:'myco-agent',action:'obsolete',newSporeId:null,reason:'Bad merge.',author:null,sessionId:null,createdAt:f.now+1},now:f.now+1});
     const retired=await getSpore(f.db,scope,'old-output');

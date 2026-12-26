@@ -53,13 +53,7 @@ import {
   handleDeleteSecret, handleProjectCapabilities, handleSecrets, handleSetProjectCapability,
   handleMemberSettings, handleEnableServerUpdates, handleRepairTaskDocument, handleResetSetting, handleChooseQuickJobs, handleSetEmbedding, handlePassedOverSources, handleEmbeddingSwitch, handleStartEmbeddingSwitch, handleEstimateEmbeddingSwitch, handleCancelEmbeddingSwitch, handleResumeEmbeddingSwitch, handleSetSecret, handleSetSetting, handleSetTaskTier, handleSettings,
 } from './api/settings.js';
-import {
-  handleBackupArtifact, handleCreateBackup, handleListBackups,
-  handleVerifyBackup, handlePinBackup,
-  handleContinueRestore, handleStopRestore, handleRestoreBackup, handleRestorePreview, handleRestoreProgress, handleRestoreUpload,
-} from './api/backups.js';
 import { handleForgetUnsettledExport, handleRecoveryExportStatus, handleStartRecoveryExport } from './api/recovery.js';
-import { MAX_UPLOAD_BODY_BYTES } from './core/backup.js';
 import { handleBlobRead, handleBlobUpload } from './api/blobs.js';
 import { handleGetSpore, handleListSpores, handleResolveSpore, handleSaveSpore } from './api/spores.js';
 import { sporeEraseOperation } from './api/spore-erase.js';
@@ -326,17 +320,6 @@ const ROUTE_DECLARATIONS = [
   { authorization: handleStartRecoveryExport.declaration, method: 'POST', path: '/api/recovery/exports', auth: 'session', authority: 'admin', handler: handleStartRecoveryExport },
   { authorization: handleRecoveryExportStatus.declaration, method: 'GET', path: '/api/recovery/exports', auth: 'session', authority: 'admin', handler: handleRecoveryExportStatus },
   { authorization: handleForgetUnsettledExport.declaration, method: 'POST', path: '/api/recovery/exports/forget-unsettled', auth: 'session', authority: 'admin', handler: handleForgetUnsettledExport },
-  { authorization: handleCreateBackup.declaration, method: 'POST', path: '/api/backups', auth: 'session', authority: 'admin', handler: handleCreateBackup },
-  { authorization: handleListBackups.declaration, method: 'GET', path: '/api/backups', auth: 'session', authority: 'admin', handler: handleListBackups },
-  { authorization: handleRestorePreview.declaration, method: 'POST', path: '/api/backups/{backupId}/restore-preview', pattern: /^\/api\/backups\/(?<backupId>[A-Za-z0-9._-]{1,64})\/restore-preview$/, auth: 'session', authority: 'admin', handler: handleRestorePreview },
-  { authorization: handleRestoreBackup.declaration, method: 'POST', path: '/api/backups/{backupId}/restore', pattern: /^\/api\/backups\/(?<backupId>[A-Za-z0-9._-]{1,64})\/restore$/, auth: 'session', authority: 'admin', handler: handleRestoreBackup },
-  { authorization: handlePinBackup.declaration, method: 'POST', path: '/api/backups/{backupId}/pin', pattern: /^\/api\/backups\/(?<backupId>[A-Za-z0-9._-]{1,64})\/pin$/, auth: 'session', authority: 'admin', handler: handlePinBackup },
-  { authorization: handleVerifyBackup.declaration, method: 'POST', path: '/api/backups/{backupId}/verify', pattern: /^\/api\/backups\/(?<backupId>[A-Za-z0-9._-]{1,64})\/verify$/, auth: 'session', authority: 'admin', handler: handleVerifyBackup },
-  { authorization: handleBackupArtifact.declaration, method: 'GET', path: '/api/backups/{backupId}/artifact', pattern: /^\/api\/backups\/(?<backupId>[A-Za-z0-9._-]{1,64})\/artifact$/, auth: 'session', authority: 'admin', handler: handleBackupArtifact },
-  { authorization: handleRestoreProgress.declaration, method: 'GET', path: '/api/backups/restores/{restoreId}', pattern: /^\/api\/backups\/restores\/(?<restoreId>[A-Za-z0-9._-]{1,64})$/, auth: 'session', authority: 'admin', handler: handleRestoreProgress },
-  { authorization: handleStopRestore.declaration, method: 'POST', path: '/api/backups/restores/{restoreId}/stop', pattern: /^\/api\/backups\/restores\/(?<restoreId>[A-Za-z0-9._-]{1,64})\/stop$/, auth: 'session', authority: 'admin', handler: handleStopRestore },
-  { authorization: handleContinueRestore.declaration, method: 'POST', path: '/api/backups/restores/{restoreId}/continue', pattern: /^\/api\/backups\/restores\/(?<restoreId>[A-Za-z0-9._-]{1,64})\/continue$/, auth: 'session', authority: 'admin', handler: handleContinueRestore },
-  { authorization: handleRestoreUpload.declaration, method: 'POST', path: '/api/backups/restore-upload', auth: 'session', authority: 'admin', maxBodyBytes: MAX_UPLOAD_BODY_BYTES, handler: handleRestoreUpload },
   { authorization: handleKpis.declaration, method: 'GET', path: '/api/kpis', auth: 'session', authority: 'admin', handler: handleKpis },
   // Today (#1518): the three lists across Projects, Myco's work over a window, and what needs an administrator.
   { authorization: handleSessionsAcross.declaration, method: 'GET', path: '/api/sessions', auth: 'session', authority: 'member', handler: handleSessionsAcross },

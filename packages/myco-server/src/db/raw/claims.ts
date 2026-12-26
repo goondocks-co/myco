@@ -1,10 +1,7 @@
-/**
- * Raw ownership claims: who an unattributed raw resource belongs to once the Deployment owner claims a reviewed
- * snapshot, and the revision interval a restore reserves for the claims it carries.
- */
+/** Raw ownership claims: who an unattributed raw resource belongs to once the Deployment owner claims a reviewed snapshot. */
 import type { RelationalStore } from '../../core/adapters.js';
 import { deploymentOwnerSql } from '../identity/ownership-policy.js';
-import { commit, first, read, rows, write } from '../index.js';
+import { first, read, rows, write } from '../index.js';
 
 /** A claim covers only missing provenance at its reviewed revision; recorded and contradictory identities are excluded. */
 export const effectiveRawOwnerSql = (owner: string, provenance: string, revision: string, candidate = 'NULL'): string => `COALESCE(${owner},
@@ -63,18 +60,4 @@ const claim = write<[id: string, owner: string, now: number, preview: string, re
 /** Records the claim only while `owner` owns the Deployment, the backfill is complete and the revision is still `revision`. */
 export async function recordRawClaim(db: RelationalStore, input: { id: string; owner: string; now: number; preview: string; revision: string }): Promise<boolean> {
   return (await rows(db, claim.bind(input.id, input.owner, input.now, input.preview, input.revision))).length === 1;
-}
-
-const reserveRevision = write<[artifact: string, sourceRevision: number]>({ name: 'raw.reserveRestoreRevision', sql:
-  `INSERT INTO raw_restore_revisions (artifact_hash,revision_offset,source_revision)
-    SELECT ?1, revision + 1, ?2 FROM raw_provenance_state WHERE id = 1 ON CONFLICT DO NOTHING` });
-const raiseRevision = write<[artifact: string]>({ name: 'raw.raiseRevisionPastRestore', sql:
-  `UPDATE raw_provenance_state SET revision = MAX(revision,
-    (SELECT revision_offset + source_revision + 1 FROM raw_restore_revisions WHERE artifact_hash = ?1)) WHERE id = 1` });
-const restartBackfill = write<[]>({ name: 'raw.restartBackfill', sql:
-  `UPDATE raw_provenance_backfill SET source = 0, cursor_project = '', cursor_id = '', complete = 0 WHERE id = 1` });
-
-/** Reserves the artifact's revision interval once, moves the live revision past it and restarts the backfill, in one batch. */
-export async function reserveRawRestoreRevisions(db: RelationalStore, artifactHash: string, sourceRevision: number): Promise<void> {
-  await commit(db, reserveRevision.bind(artifactHash, sourceRevision), raiseRevision.bind(artifactHash), restartBackfill.bind());
 }

@@ -507,7 +507,7 @@ function sampleFor(leaf: string): unknown {
   if (/thinking_budget_map/.test(leaf)) return { adaptive: true };
   if (/patterns$/.test(leaf)) return ['dist/**'];
   if (/(_enabled|inject_on_|inject_intent|prevent_deep_sleep|auto_optimize$|auto_integrity_check$|semantic_write_check)/.test(leaf)) return true;
-  if (/(_days|_hours|_minutes|_bytes|tier$|max_per_prompt|context_length|batch_interval|keep_daily|keep_weekly)/.test(leaf)) return 7;
+  if (/(_days|_hours|_minutes|_bytes|tier$|max_per_prompt|context_length|batch_interval)/.test(leaf)) return 7;
   if (leaf === 'skills.confidence_threshold') return 0.75;
   if (/base_url$/.test(leaf)) return 'https://provider.example';
   return 'sample';

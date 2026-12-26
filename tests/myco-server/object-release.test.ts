@@ -8,8 +8,6 @@ import { registeredObjectKeySql } from '@myco-server-worker/db/storage/registere
 import { drainObjectReleases, resetRecoveryLedger } from '@myco-server-worker/core/object-release.js';
 import { acquireRecoveryHold, releaseRecoveryHold } from '@myco-server-worker/db/recovery/holds.js';
 import { assignRestoreGeneration } from '@myco-server-worker/db/storage/release-queue.js';
-import { createBackup } from '@myco-server-worker/core/backup.js';
-import { pruneBackups } from '@myco-server-worker/core/backup-retention.js';
 import { freeOrphanedBlobs } from '@myco-server-worker/ingest/retention.js';
 import { ORPHAN_AUDIT_PAGE } from '@myco-server-worker/db/storage/blob-orphan-audit.js';
 import { OBJECT_WALK_QUARANTINE_MS } from '@myco-server-worker/db/storage/object-reconciliation.js';
@@ -392,65 +390,6 @@ describe('a recovery hold keeps what a release would take, and a decision after 
     await releaseRecoveryHold(e.db, 'hold-2', 7, 'closed');
     await drainAll(e, 8);
     expect([count(e.sqlite, 'blobs'), count(e.sqlite, 'blob_release_candidates'), count(e.sqlite, 'object_releases')]).toEqual([1, 0, 0]);
-  });
-
-  const DAY = 86_400_000;
-  const retention = (e: Env, daily: number, weekly: number) => {
-    for (const [leaf, value] of [['backup.retention.keep_daily', daily], ['backup.retention.keep_weekly', weekly]] as const) {
-      e.sqlite.run(`INSERT INTO deployment_settings (leaf, value, updated_at, updated_by) VALUES (?, ?, 1, 'm')
-                    ON CONFLICT (leaf) DO UPDATE SET value = excluded.value`, [leaf, JSON.stringify(value)]);
-    }
-  };
-  const backups = async (e: Env, now: number) => {
-    const made = [];
-    for (let day = 3; day >= 1; day -= 1) made.push(await createBackup(e.db, e.bucket, { producer: 'test', now: now - day * DAY }));
-    return made;
-  };
-
-  it('releases a backup a hold kept only if retention, as configured when the hold ends, still lets it go', async () => {
-    const e = sqliteEnv();
-    const now = 100 * DAY;
-    retention(e, 2, 0);
-    const [oldest] = await backups(e, now);
-    await acquireRecoveryHold(e.db, 'hold-1', now);
-    expect(await pruneBackups(e.db, now)).toEqual({ state: 'pruned', pruned: 0, deferred: 1 });
-    expect(count(e.sqlite, 'backup_release_candidates')).toBe(1);
-    retention(e, 3, 0);
-    await releaseRecoveryHold(e.db, 'hold-1', now + 1, 'closed');
-    await drainAll(e, now + 2);
-    expect([count(e.sqlite, 'backups'), count(e.sqlite, 'backup_release_candidates'), e.bucket.deletes]).toEqual([3, 0, []]);
-    expect(e.bucket.objects.has(oldest!.key)).toBe(true);
-  });
-
-  it('keeps a held victim when retention is turned off or the backup is pinned before the hold ends, and releases one the policy still lets go', async () => {
-    const off = sqliteEnv();
-    retention(off, 2, 0);
-    await backups(off, 100 * DAY);
-    await acquireRecoveryHold(off.db, 'hold-1', 100 * DAY);
-    await pruneBackups(off.db, 100 * DAY);
-    retention(off, 0, 0);
-    await releaseRecoveryHold(off.db, 'hold-1', 100 * DAY, 'closed');
-    await drainAll(off, 100 * DAY);
-    expect([count(off.sqlite, 'backups'), off.bucket.deletes]).toEqual([3, []]);
-
-    const pinned = sqliteEnv();
-    retention(pinned, 2, 0);
-    const [victim] = await backups(pinned, 100 * DAY);
-    await acquireRecoveryHold(pinned.db, 'hold-1', 100 * DAY);
-    await pruneBackups(pinned.db, 100 * DAY);
-    pinned.sqlite.run('UPDATE backups SET pinned = 1 WHERE id = ?', [victim!.id]);
-    await releaseRecoveryHold(pinned.db, 'hold-1', 100 * DAY, 'closed');
-    await drainAll(pinned, 100 * DAY);
-    expect([count(pinned.sqlite, 'backups'), pinned.bucket.deletes]).toEqual([3, []]);
-
-    const kept = sqliteEnv();
-    retention(kept, 2, 0);
-    const [released] = await backups(kept, 100 * DAY);
-    await acquireRecoveryHold(kept.db, 'hold-1', 100 * DAY);
-    await pruneBackups(kept.db, 100 * DAY);
-    await releaseRecoveryHold(kept.db, 'hold-1', 100 * DAY, 'closed');
-    await drainAll(kept, 100 * DAY);
-    expect([count(kept.sqlite, 'backups'), kept.bucket.deletes]).toEqual([2, [released!.key]]);
   });
 
   it('clears the source lifecycle from a restored copy, keeping blob candidates to be judged again and dropping backup candidates', async () => {

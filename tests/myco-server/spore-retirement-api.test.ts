@@ -17,7 +17,6 @@ import { sessionWriteAdmission } from '@myco-server-worker/ingest/projections.js
 import { embedding_semanticSearch as semanticSearch } from '@myco-server-worker/read/catalog/embedding.js';
 import { cloudflareVectorStore } from '@myco-server-worker/platform/cloudflare/vectors.js';
 import { indexFixture } from './helpers/vector-index.js';
-import { backupArtifact, createBackup } from '@myco-server-worker/core/backup.js';
 import { callTool } from '@myco-server-worker/mcp/server.js';
 import { issueMemberToken } from './helpers/member-token.js';
 import { interleaveAt } from './helpers/store-race.js';
@@ -180,14 +179,12 @@ describe('erasing a spore', () => {
       if (bound) h.sqlite.run("UPDATE member_credentials SET rotates=0,purpose='sandbox',bound_project_id='proj_1',source_enrollment_id='e' WHERE id=?", [tokenId]);
       return (await callTool(asCaller(h.serverEnv, { kind: 'member', memberId, machineId, tokenId }, { projectId: 'proj_1', now: NOW }), 'myco_spores', { project: 'proj_1', ...args })).result as Record<string, any>;
     };
-    const backup = async () => (await backupArtifact(h.db, h.bucket, (await createBackup(h.db, h.bucket, { producer: 'test', now: NOW })).id))!.text;
-    return { ...h, at, tool, backup };
+    return { ...h, at, tool };
   }
 
-  it('clears its words from the page, lists, search, the tool and a backup taken after, keeps its place in history, and says what it did not reach', async () => {
+  it('clears its words from the page, lists, search and the tool, keeps its place in history, and says what it did not reach', async () => {
     const h = await erasable();
     await writeSpore({ op: 'supersede', old_spore_id: 'sp1', new_spore_id: 'sp2', reason: `${WORD} was wrong` }, h.at);
-    expect(await h.backup()).toContain(WORD);
     const { revision } = (await h.read()).spore;
     const erased = await h.post(`${SPORE}/erase`, { revision });
     expect(erased).toMatchObject({ status: 200, body: { spore: 'sp1', status: 'superseded', erased_by: PRINCIPAL.id, already: false } });
@@ -202,9 +199,6 @@ describe('erasing a spore', () => {
       (await h.get(`/api/projects/proj_1/search?q=cobalt&type=spore&mode=fts&status=all`)).body];
     expect(JSON.stringify(reads)).not.toContain(WORD);
     expect((await h.get(`/api/projects/proj_1/search?q=${WORD}&type=spore&mode=fts&status=all`)).body.hits).toEqual([]);
-    const after = await h.backup();
-    expect(after).not.toContain(WORD);
-    expect(after).toContain('"sp1"');
   });
 
   it('erases by the tool for an administrator at the revision it read, changes nothing the second time, and never becomes current again', async () => {

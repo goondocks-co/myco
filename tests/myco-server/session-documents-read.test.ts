@@ -23,11 +23,8 @@ import { captureDocumentTranscript, withDocumentStores } from './helpers/documen
 import { unmasked } from './helpers/d1.js';
 import { memoryBlobStore, uuid } from './helpers/fixtures.js';
 import { cardRun, DAY, NOW } from './helpers/learning-stages.js';
-import { asOwnerPost, LINKED_SUB, OWNER_ENV } from './helpers/owner.js';
-import worker from '@myco-server-worker/index.js';
 import { sha256HexOf } from '@myco-server-worker/hash.js';
 import { prepareDerivedStream } from '@myco-server-worker/core/registered-content.js';
-import { createBackup } from '@myco-server-worker/core/backup.js';
 import { activity_activityFeed as activityFeed } from '@myco-server-worker/read/catalog/activity.js';
 import { projectStatistics } from '@myco-server-worker/db/sessions/statistics.js';
 
@@ -88,7 +85,7 @@ async function published(db: RelationalStore, session: string, tx: string, turns
   return { ...env, blobs } as ContentStore;
 }
 
-test('a newer record leaves the turn readable but refuses complete source and restore', async () => {
+test('a newer record leaves the turn readable but refuses complete source', async () => {
   await withDocumentStores(async db => {
     const turn = uuid(802);
     const run = await cardRun(db, [{ id: turn, text: 'run the tests', at: NOW - DAY, replies: ['Keep the guard in the writer because callers race.'] }]);
@@ -114,14 +111,6 @@ test('a newer record leaves the turn readable but refuses complete source and re
     expect((await run.material()).turns).toMatchObject([{ complete: false }]);
     const raw = await run.raw({ op: 'get', turn_key: turn });
     expect(JSON.parse(raw.content[0]!.text)).toMatchObject({ code: 'turn_source_partial', error: expect.stringContaining('document_record_kind_unknown') });
-
-    await db.prepare("UPDATE members SET github_id=? WHERE id='mem_worker'").bind(LINKED_SUB).run();
-    const backup = await createBackup(db, run.env.blobs, { producer: 'test', now: NOW });
-    await useChunk(row.blob_key, row.bytes, row.source_id);
-    const preview = await worker.fetch(await asOwnerPost(db, `/api/backups/${backup.id}/restore-preview`, {}), { ...run.bindings, ...OWNER_ENV });
-    expect({ status: preview.status, body: await preview.json() }).toEqual({ status: 409, body: {
-      error: 'document_record_kind_unknown', message: expect.stringContaining('Update the server, then restore again.'),
-    } });
   });
 });
 

@@ -105,7 +105,7 @@ export interface RecoveryAdapter {
   blob(object: RecoverySourceObject, workDir: string): Promise<ReadableStream | null>;
   readConcurrency?: number;
   progressNow?: () => number;
-  restoreFailed?(objectKey: string): Promise<boolean>;
+  importUnfinished?(objectKey: string): Promise<boolean>;
   /**
    * This source's recovery hold, where the source keeps one. A backup protects every object its snapshot names by
    * opening a hold before the snapshot and releasing it when the artifact completes: while it is open, the source
@@ -935,7 +935,7 @@ async function writeRecoveryBundle(
             }
           } catch (error) {
             if (!(error instanceof MissingRecoverySourceObject) || receipt !== undefined) throw error;
-            const reason = await classifyRecoveryAbsence(object.key, adapter.restoreFailed);
+            const reason = await classifyRecoveryAbsence(object.key, adapter.importUnfinished);
             if (reason === null) throw error;
             const omission = { key: object.key, reason };
             omissions.set(object.key, omission);

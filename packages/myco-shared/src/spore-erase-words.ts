@@ -9,5 +9,5 @@ export const SPORE_ERASE_KEPT_WORDS: Readonly<Record<SporeEraseKept, string>> = 
   decision_reasons: 'The explanation of a curation decision it took part in, and other spores’ reasons, which an erase doesn’t change. Secrets Myco recognises are masked; a plain word can remain. Erase that decision’s spores too.',
   source_session: 'The session it was learned from, and any other that repeats it. Delete each one.',
   run_records: 'Records of Myco’s runs that read or wrote it. They are cleaned up some time after a run ends for good, 30 days or more unless an administrator changed that.',
-  backups: 'Backups and recovery copies, later ones too. They keep it until they age out, a pinned backup for good. Restoring one made before the erase can bring it back.',
+  backups: 'Backups and recovery copies, later ones too. Automatic recovery copies keep it until they age out; an export made with an earlier version stays in the server’s storage. Restoring a backup made before the erase can bring it back.',
 };

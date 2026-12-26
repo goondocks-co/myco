@@ -30,20 +30,12 @@ const variants = [
   ['openTurn', ',open_turn_key=?11'],
   ['turnEdges', ',first_prompt=?10,open_turn_key=?11'],
 ] as const;
-const catalogWrites = variants.map(([variant, fields]) => ({
-  published: write<Delta>({ name: `documents.catalogAfterPublication.${variant}`, sql:
-    `UPDATE session_documents SET ${SET}${fields} WHERE project_id=?1 AND session_id=?2` }),
-  restored: write<[...Delta, generation: number, build: string | null]>({ name: `documents.catalogAfterRestore.${variant}`, sql:
-    `UPDATE session_documents SET state='live',generation=?16,restore_hold=NULL,due_at=0,build=?17,${SET}${fields} WHERE project_id=?1 AND session_id=?2` }),
-}));
+const catalogWrites = variants.map(([variant, fields]) => write<Delta>({ name: `documents.catalogAfterPublication.${variant}`, sql:
+  `UPDATE session_documents SET ${SET}${fields} WHERE project_id=?1 AND session_id=?2` }));
 const catalogWrite = (d: CatalogDelta) => catalogWrites[Number(d.firstPrompt !== undefined) + 2 * Number(d.openTurn !== undefined)]!;
 
 const delta = (project: string, session: string, d: CatalogDelta): Delta => [project, session, d.prompts, d.instructionPrompts, d.replies, d.toolCalls,
   d.failedTools, d.plans, d.mycoCalls, d.firstPrompt ?? null, d.openTurn ?? null, d.lastRecordAt, d.nextChunk, d.now, d.rewrittenBefore];
 
 /** The session's catalog row after a publication commit. */
-export const catalogAfterPublication = (project: string, session: string, d: CatalogDelta): Bound => catalogWrite(d).published.bind(...delta(project, session, d));
-
-/** The session's catalog row after a restore commit: live at the restored generation, with its build marker. */
-export const catalogAfterRestore = (project: string, session: string, d: CatalogDelta, restore: { generation: number; build: string | null }): Bound =>
-  catalogWrite(d).restored.bind(...delta(project, session, d), restore.generation, restore.build);
+export const catalogAfterPublication = (project: string, session: string, d: CatalogDelta): Bound => catalogWrite(d).bind(...delta(project, session, d));

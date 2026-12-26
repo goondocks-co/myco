@@ -1,31 +1,19 @@
 import { commit } from '@myco-server-worker/db/index.js';
-import { catchUpProjections, projectionReadiness } from '@myco-server-worker/db/projections/catchup.js';
 import { releaseNow } from './helpers/release-now.js';
-import {
-  readDocumentStatus as publicationStatus,
-  readDocumentStatus,
-} from '@myco-server-worker/db/documents/status.js';
-import { BACKUP_FORMAT, deploymentId, createBackup, backupArtifact } from '@myco-server-worker/core/backup.js';
-import { restoreThroughJob, shareBlobs } from './helpers/restore-through-job.js';
 import { PARSER_VERSION, SERVER_SCHEMA_VERSION } from '@myco-server-worker/constants.js';
-import { documentTurnCollection } from '@myco-server-worker/content/session-turns.js';
 import { blobHeld } from '@myco-server-worker/db/storage/blob-held.js';
 import { stoppedTranscripts, TRANSCRIPT_PARSE_MALFORMED_LIMIT, TRANSCRIPT_IDLE_MS } from '@myco-server-worker/ingest/parse.js';
 import { rereadTranscripts } from './helpers/reread.js';
-import { documentBody } from '@myco-server-worker/content/session-pages.js';
 import { afterAll, expect, test } from 'bun:test';
 import type { PreparedStatement, RelationalStore, ServerEnv } from '@myco-server-worker/core/adapters.js';
 import { RETIRED_OBJECT_GRACE_MS } from '@myco-server-worker/ingest/publish.js';
 import { publishDocuments } from './helpers/capture.js';
 import { LOCATE_CHUNKS_PER_WAKE, locatePrompts } from '@myco-server-worker/ingest/document-locators.js';
-import { readPage, readDirectory, readPageChunk } from '@myco-server-worker/content/document-reader.js';
+import { readPage } from '@myco-server-worker/content/document-reader.js';
 import { encodePageChunk, type DocRecord } from '@myco-server-worker/content/document.js';
 import { SESSION_OWNER } from '@myco-server-worker/db/document-tables.js';
 import { documentRecord } from '@myco-server-worker/content/document-records.js';
 import { ingestEvent } from './helpers/capture.js';
-import { prepareArchive } from '@myco-server-worker/core/event-content.js';
-import { bundleArchiveStatements } from '@myco-server-worker/core/archive-bundle.js';
-import { cleanupCandidate } from '@myco-server-worker/core/storage-cleanup.js';
 import { prepareDerivedStream } from '@myco-server-worker/core/registered-content.js';
 import { blobObjectKey } from '@myco-server-worker/core/blob-objects.js';
 import { sha256Hex, sha256HexOf } from '@myco-server-worker/hash.js';
@@ -42,7 +30,7 @@ import { captureDocumentSession, captureDocumentTranscript, documentFileStores }
 
 const withDocumentStores = documentFileStores(24);
 afterAll(() => withDocumentStores.close());
-import { queueFixtureEvents, envelope, memoryBlobStore, uuid, readFixtureRecords } from './helpers/fixtures.js';
+import { envelope, memoryBlobStore, uuid, readFixtureRecords } from './helpers/fixtures.js';
 import { MIN, tx, item, user, reply, call, output, limits, one, counters, ran, seedRecords, queueLocatorRepair } from './helpers/document-publication.js';
 
 test('a transcript publishes after a failed pass, its closed turn takes a late result in place, and the old version retires', async () => {
@@ -206,40 +194,6 @@ test('a lost commit acknowledgement keeps the live version, and a version whose 
     expect(await one(db, `SELECT COUNT(*) n FROM registered_content_proofs p WHERE p.source_kind='document'
       AND NOT EXISTS (SELECT 1 FROM session_chunks c WHERE c.source_id=p.source_id)`), name).toEqual({ n: 0 });
     expect(await one(db, `SELECT COUNT(*) n FROM retired_objects`), name).toEqual({ n: 0 });
-  });
-});
-
-test('a restored session whose prompt was archived publishes the prompt read from its bundle', async () => {
-  const artifacts = new Map<string, { rows: { t: string; r: Record<string, unknown> }[]; blobs: ReturnType<typeof memoryBlobStore> }>();
-  await withDocumentStores(async (db, name) => {
-    const blobs = memoryBlobStore();
-    await captureDocumentSession(db, 'project', 'archived', { blobs });
-    const row = await cleanupCandidate(db, { project_id: 'project', resource_id: uuid(2), resource_kind: 'event' }, true);
-    await commit(db, ...bundleArchiveStatements(db, (await prepareArchive({ db, blobs }, 'event', row!, Date.now())).bundle));
-    const rows: { t: string; r: Record<string, unknown> }[] = [];
-    for (const t of ['members', 'member_credentials', 'sessions', 'blobs', 'archive_bundles', 'registered_content_proofs', 'events', 'raw_credentials'])
-      for (const r of (await db.prepare(`SELECT * FROM ${t}`).all<Record<string, unknown>>()).results) rows.push({ t, r });
-    artifacts.set(name, { rows, blobs });
-  });
-  await withDocumentStores(async (db, name) => {
-    const { rows, blobs } = artifacts.get(name)!;
-    const issued = await captureDocumentSession(db, 'project', 'bootstrap', { blobs, idOffset: 10_000 });
-    for (const { r } of rows.filter((row) => row.t === 'blobs')) {
-      const bytes = blobs.objects.get(blobObjectKey(String(r.project_id), String(r.key), r.generation as string | null))!.bytes;
-      const id = crypto.randomUUID();
-      await prepareDerivedStream({ db, blobs }, { projectId: String(r.project_id), sessionId: 'bootstrap', tokenId: issued.tokenId, sourceKind: 'event',
-        eventId: id, resourceId: id, envelopeHash: id }, { size: Number(r.size), digest: String(r.key), stream: () => new Blob([bytes as Uint8Array<ArrayBuffer>]).stream() }, Date.now());
-    }
-    const counts: Record<string, number> = {};
-    for (const { t } of rows) counts[t] = (counts[t] ?? 0) + 1;
-    const header = { format: BACKUP_FORMAT, deploymentId: await deploymentId(db), schemaVersion: SCHEMA_STEPS.at(-1)!.version, createdAt: Date.now(), producer: 'test', counts };
-    await restoreThroughJob(db, { authorization: { kind: 'recovery' }, blobs, text: [header, ...rows].map((line) => JSON.stringify(line)).join('\n') + '\n' });
-    expect(await one(db, `SELECT payload_format FROM events WHERE event_id=?`, uuid(2)), name).toEqual({ payload_format: 'archived' });
-    await publishDocuments({ db, blobs }, Date.now(), limits());
-    expect((await db.prepare(`SELECT prompt_id,preview FROM session_prompts WHERE session_id='archived'`).all()).results, name)
-      .toEqual([{ prompt_id: uuid(20), preview: 'factcanary' }]);
-    expect((await readPage({ db, blobs }, 'project', 'archived', uuid(20), 0))!.map((record) => [record.k, record.id, record.text]), name)
-      .toEqual([['prompt', uuid(20), 'factcanary'], ['reply', uuid(30), 'factcanary']]);
   });
 });
 
@@ -550,82 +504,6 @@ test('step 116 makes a quiet session due for every clearable stop, and the publi
     expect(await documentPublicationStoppedFinding(db), name).toBeNull();
   });
 }, 60_000);
-
-test('a backup holding content in the format before session documents is refused before any write, naming its rows', async () => {
-  await withDocumentStores(async (db, name) => {
-    const blobs = memoryBlobStore();
-    await captureDocumentSession(db, 'project', 'source', { blobs });
-    const source = (await db.prepare(`SELECT * FROM sessions WHERE project_id='project' AND session_id='source'`).first<Record<string, unknown>>())!;
-    const prompt = { project_id:'project', session_id:'restored', prompt_id:uuid(980), text:'Retained artifact content', origin:'user', created_at:100, received_at:100 };
-    const rows: {t:string;r:Record<string,unknown>}[] = [{t:'sessions',r:{...source,session_id:'restored'}},
-      {t:'prompt_batches',r:prompt},{t:'prompt_batches',r:{...prompt,prompt_id:uuid(981)}},
-      {t:'tool_calls',r:{project_id:'project',session_id:'restored',tool_call_id:'legacy-output',tool_name:'Read',input:'{}',created_at:100}},
-      {t:'transcript_parser_state_chunks',r:{project_id:'project',transcript_id:tx,cursor_offset:42,chunk_index:0,chunk_count:1,payload:'{}'}}];
-    const header = {format:BACKUP_FORMAT,deploymentId:await deploymentId(db),schemaVersion:115,createdAt:100,producer:'test',
-      counts:rows.reduce<Record<string,number>>((counts,{t})=>({...counts,[t]:(counts[t]??0)+1}),{})};
-    const text = [header,...rows].map(row=>JSON.stringify(row)).join('\n')+'\n';
-    const before = await db.prepare('SELECT (SELECT COUNT(*) FROM sessions) sessions,(SELECT COUNT(*) FROM session_documents) documents,(SELECT COUNT(*) FROM backup_restore_progress) progress').first();
-    const refused = restoreThroughJob(db, {text,blobs,authorization:{kind:'recovery'}});
-    await expect(refused, name).rejects.toMatchObject({code:'artifact_format_retired',counts:{prompt_batches:2,tool_calls:1,transcript_parser_state_chunks:1}});
-    expect(await db.prepare('SELECT (SELECT COUNT(*) FROM sessions) sessions,(SELECT COUNT(*) FROM session_documents) documents,(SELECT COUNT(*) FROM backup_restore_progress) progress').first(), name).toEqual(before);
-    expect(await db.prepare("SELECT session_id FROM sessions WHERE session_id='restored'").first(), name).toBeNull();
-  });
-});
-
-test('portable backups restore published document bodies and frontiers into destination blob generations', async () => {
-  const artifacts=new Map<string,{text:string;blobs:ReturnType<typeof memoryBlobStore>;rows:Record<string,unknown>[];prompt:string;reference:Record<string,unknown>;continuation:Record<string,unknown>|undefined}>();
-  const body='retained document body '.repeat(16000);
-  await withDocumentStores(async(db,name)=>{
-    const blobs=memoryBlobStore();
-    const env=await captureDocumentTranscript(db,blobs,'portable',tx,user('portable-turn',body)+reply('<proposed_plan>Retained portable plan</proposed_plan>'),Date.now(),0,'codex');
-    for(let pass=0;pass<20;pass++)if(!(await publishDocuments(env,Date.now()+TRANSCRIPT_IDLE_MS*2,limits())).more)break;
-    const prompt=await db.prepare(`SELECT prompt_id FROM session_prompts WHERE session_id='portable'`).first<{prompt_id:string}>();
-    expect(prompt,name).not.toBeNull();
-    const raw=(await db.prepare("SELECT blob_key FROM transcript_segments WHERE transcript_id=?").bind(tx).first<{blob_key:string}>())!;
-    await db.prepare('DELETE FROM transcript_segments WHERE transcript_id=?').bind(tx).run();
-    expect(await releaseNow(db,[{projectId:'project',key:raw.blob_key}],Date.now()),name).toMatchObject({released:1});
-    expect(await one(db,"SELECT COUNT(*) n FROM event_refs WHERE kind='transcript.segment'"),name).toEqual({n:0});
-    await db.prepare(`INSERT INTO events(project_id,event_id,session_id,token_id,kind,channel,payload,envelope_hash,created_at,received_at)
-      SELECT 'project','portable-output','portable',token_id,'tool.use','cli',json_set(?,'$.outputBlob',(SELECT blob_key FROM session_chunks WHERE kind='page' LIMIT 1)),'hash',1,1 FROM events LIMIT 1`)
-      .bind(JSON.stringify({toolCallId:uuid(99200),toolName:'Read',input:{}})).run();
-    await db.prepare(queueFixtureEvents("project_id='project' AND event_id='portable-output'")).run();
-    const reference=(await db.prepare(`UPDATE event_refs SET output_blob=(SELECT blob_key FROM session_chunks WHERE kind='body' LIMIT 1)
-      WHERE event_id='portable-output' RETURNING event_id,output_blob`).first<Record<string,unknown>>())!;
-    const metadataId='tx_00000000000000000000000000000999';
-    await captureDocumentTranscript(db,blobs,'metadata-only',metadataId,item('session_meta',{id:uuid(999),timestamp:new Date().toISOString(),cwd:'/fixture'}),Date.now(),0,'codex');
-    await publishDocuments(env,Date.now()+TRANSCRIPT_IDLE_MS*2,limits());
-    const metadataDirectory=(await readDirectory(db,'project','metadata-only'))!;
-    const metadataChunk=[...metadataDirectory.chunks.values()].find(row=>row.metadata===1)!;
-    const continuation=(await readPageChunk({blobs},metadataChunk)).states.get(metadataId);
-    expect(continuation,name).toBeDefined();
-    await db.prepare("UPDATE transcript_publication SET parser_version=? WHERE session_id='metadata-only'").bind(PARSER_VERSION-1).run();
-    const backup=await createBackup(db,blobs,{producer:'test',now:Date.now()});
-    artifacts.set(name,{text:(await backupArtifact(db,blobs,backup.id))!.text,blobs,
-      rows:(await db.prepare('SELECT * FROM blobs').all<Record<string,unknown>>()).results,prompt:prompt!.prompt_id,reference,continuation});
-  });
-  await withDocumentStores(async(db,name)=>{
-    const source=artifacts.get(name)!,blobs=memoryBlobStore();
-    await shareBlobs(db,blobs,source,99000);
-    await restoreThroughJob(db,{text:source.text,blobs,allowForeignLineage:true,authorization:{kind:'recovery'}});
-    expect(await db.prepare('SELECT event_id,output_blob FROM event_refs WHERE event_id=?').bind(source.reference.event_id).first(),name).toEqual(source.reference);
-    const metadataDirectory=(await readDirectory(db,'project','metadata-only'))!;
-    const metadataChunk=[...metadataDirectory.chunks.values()].find(row=>row.metadata===1)!;
-    expect((await readPageChunk({blobs},metadataChunk)).states.get('tx_00000000000000000000000000000999'),name).toEqual(source.continuation);
-    expect(await one(db,"SELECT prompts,parser_version FROM session_documents JOIN transcript_publication USING(project_id,session_id,generation) WHERE session_id='metadata-only'"),name)
-      .toEqual({prompts:0,parser_version:PARSER_VERSION-1});
-    await db.prepare('DELETE FROM events').run();
-    await db.prepare('DELETE FROM transcript_segments').run();
-    const locator=(await db.prepare(`SELECT generation,turn_key AS owner,page FROM session_prompts WHERE session_id='portable' AND prompt_id=?`).bind(source.prompt).first<{generation:number;owner:string;page:number}>())!;
-    const restoredBody=await documentBody({db,blobs},'project','portable','prompt',source.prompt,locator);
-    expect(restoredBody?.length,name).toBe(body.length);
-    expect(restoredBody===body,name).toBe(true);
-    const frontier=await db.prepare(`SELECT published_offset FROM transcript_publication WHERE session_id='portable'`).first();
-    expect(frontier,name).not.toBeNull();
-    await restoreThroughJob(db,{text:source.text,blobs,allowForeignLineage:true,authorization:{kind:'recovery'}});
-    expect(await counters(db,'portable'),name).toMatchObject({prompts:1,user_prompts:1,plans:1});
-    expect(await db.prepare(`SELECT published_offset FROM transcript_publication WHERE session_id='portable'`).first(),name).toEqual(frontier);
-  });
-});
 
 test('a stopped publication retains bounded diagnostics and reread clears them', async () => {
   await withDocumentStores(async db => {

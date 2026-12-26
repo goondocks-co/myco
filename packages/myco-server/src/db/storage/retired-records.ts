@@ -7,10 +7,9 @@ import { BLOB_RESERVATION_TTL_MS } from '../../constants.js';
 import type { RelationalStore } from '../../core/adapters.js';
 import type { BlobRef } from '../../core/blob-references.js';
 import { assertion, commitNamed, first, read, refusalCode, refused, rows, write } from '../index.js';
-import { RESTORE_RUNNING_SQL } from '../recovery/restore-jobs.js';
 import { HOLD_OPEN, holderReleaseCandidatesSql, RELEASE_PAGE } from './release-queue.js';
 
-const available = `NOT ${HOLD_OPEN} AND NOT ${RESTORE_RUNNING_SQL}`;
+const available = `NOT ${HOLD_OPEN}`;
 const paused = refusalCode('retired_records_paused');
 const canRetire = assertion<[]>({ name: 'retiredRecords.available', refusal: paused, when: available });
 

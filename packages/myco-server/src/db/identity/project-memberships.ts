@@ -1,12 +1,10 @@
 import { membershipKind, membershipUpgradePhase, membershipUpgradeRefusal, membershipUpgradeSource, membershipRefusal, membershipVia, type membershipStart, type MembershipVia } from '@goondocks/myco-shared/vocabulary';
-import { admitMemberships, membershipPages, UPGRADE_ACTOR } from './membership-restore.js';
 import { isSystemMember, personMemberSql } from '../../auth/member-kind.js';
 import type { RelationalStore } from '../../core/adapters.js';
 import { FOREIGN_LINEAGE_REVOKER } from '../../constants.js';
 import { sha256Hex } from '../../hash.js';
 import { guardedStore } from '../kernel/guarded-store.js';
-import { NEXT_MEMBERSHIP_SWITCH } from '../schema-vNEXT-membership-switch.js';
-import { evidence, type Candidate, type EvidenceSource, type Fact, type Key, type Placement as ProvenPair, type RestoredEvidence } from './membership-evidence.js';
+import { evidence, type Candidate, type EvidenceSource, type Fact, type Key, type Placement as ProvenPair } from './membership-evidence.js';
 import { exitEndings } from './binding-endings.js';
 import { claimGuard, claimLost, needsPlacement, ownPlacementClaim, type PlacementGuard } from './placement-guard.js';
 import { assertion, commit, first, read, refusalCode, refused, rows, write, type Bound } from '../index.js';
@@ -17,8 +15,7 @@ import { requeueEveryLiveKey } from '../telemetry/requeue.js';
 const via = membershipVia.key;
 const kind = membershipKind.key;
 const reason = membershipRefusal.key;
-export const MEMBERSHIP_RESTORE_CONFLICT = refusalCode('membership_restore_conflict');
-export const COUNTER_MISMATCH = refusalCode(reason.membership_counter_mismatch);
+const COUNTER_MISMATCH = refusalCode(reason.membership_counter_mismatch);
 
 interface Pair { memberId: string; projectId: string; revision: number }
 type Action<V extends MembershipVia> = { via: V; now: number };
@@ -152,70 +149,16 @@ function compose(change: Change | Placement) {
     advance.bind(pairs), advanced.bind(pairs), state.bind(pairs)] as const;
 }
 
-const absent = assertion<[member: string]>({
-  name: 'membership.newParent', refusal: MEMBERSHIP_RESTORE_CONFLICT,
-  when: 'NOT EXISTS (SELECT 1 FROM members WHERE id=?1)',
-});
-const parentInserted = assertion<[member: string]>({
-  name: 'membership.parentInserted', refusal: MEMBERSHIP_RESTORE_CONFLICT,
-  when: 'EXISTS (SELECT 1 FROM members WHERE id=?1 AND membership_revision=0)',
-});
-const importHistory = write<[page: string]>({
-  name: 'membership.importHistory',
-  sql: `INSERT INTO project_membership_history(member_id,revision,project_id,kind,via,actor_id,at,start_revision)
-    SELECT json_extract(value,'$.member_id'),json_extract(value,'$.revision'),json_extract(value,'$.project_id'),
-      json_extract(value,'$.kind'),json_extract(value,'$.via'),
-      json_extract(value,'$.actor_id'),json_extract(value,'$.at'),json_extract(value,'$.start_revision') FROM json_each(?1)`,
-});
-const importCurrent = write<[page: string]>({
-  name: 'membership.importCurrent',
-  sql: `INSERT INTO project_memberships(member_id,project_id,added_by,added_at,via,start_revision)
-    SELECT json_extract(value,'$.member_id'),json_extract(value,'$.project_id'),
-      json_extract(value,'$.added_by'),json_extract(value,'$.added_at'),
-      json_extract(value,'$.via'),json_extract(value,'$.start_revision') FROM json_each(?1)`,
-});
-
-/** The parent and all pages of its history and live starts have one publication point. */
-export async function membershipRestore(...args: Parameters<typeof admitMemberships>) {
-  const { incoming, totals } = await admitMemberships(...args);
-  return {
-    totals,
-    forMembers(members: readonly Record<string, unknown>[]) {
-      const before: Bound[] = [];
-      const after: Bound[] = [];
-      const parents: { memberId: string; revision: number }[] = [];
-      for (const { id } of members) {
-        const chain = incoming.get(id);
-        if (!chain || typeof id !== 'string') continue;
-        parents.push({ memberId: id, revision: 0 });
-        before.push(absent.bind(id));
-        after.push(parentInserted.bind(id));
-        for (const [rows, statement] of [[chain.history, importHistory], [chain.current, importCurrent]] as const) {
-          for (const page of membershipPages(rows)) after.push(statement.bind(JSON.stringify(page)));
-        }
-      }
-      if (parents.length) {
-        const pairs = JSON.stringify(parents);
-        after.push(advance.bind(pairs), advanced.bind(pairs));
-      }
-      return { before, after };
-    },
-  };
-}
-
+const UPGRADE_ACTOR = 'project-membership-upgrade';
 const phase = membershipUpgradePhase.key;
 const source = membershipUpgradeSource.key;
 const sources = membershipUpgradeSource.values;
-const { membership_claim_lost: lost, membership_page_changed: moved, membership_server_unplaced: serverUnplaced, membership_export_unplaced: exportUnplaced } = membershipUpgradeRefusal.key;
+const { membership_claim_lost: lost, membership_page_changed: moved } = membershipUpgradeRefusal.key;
 const PAGE_CHANGED = refusalCode(moved);
-/** The first schema whose backup says who is in which Project. A restore places the people of an older one from their work. */
-export const PLACED_SCHEMA = NEXT_MEMBERSHIP_SWITCH;
 
 const REFUSED = {
   [lost]: 'Something else holds this server’s writes, so nobody could be placed in projects. Finish the server update or rollback that holds them, then start again. If none is running, release its hold as “Release a hosted maintenance claim by hand” in docs/self-hosting.md says.',
   [moved]: 'What placing people in projects had read changed before it was written. Every page before it is kept; start it again to go on.',
-  [serverUnplaced]: 'This server has not placed its own people in projects yet, so nothing was imported. Run myco server update; a self-hosted server also does it when it starts. Then import the same export again.',
-  [exportUnplaced]: 'This export was taken from a server that had not placed its people in projects yet, so nothing was imported. Run myco server update on that server, take a new export there, then import that one.',
 } as const;
 
 export class MembershipUpgradeRefused extends Error {
@@ -234,13 +177,9 @@ export interface PlacementProgress {
   claim_digest: string | null; restore_digest: string | null;
 }
 
-async function evidencePage(db: RelationalStore, table: EvidenceSource, after: string | null, restore?: RestoredEvidence) {
+async function evidencePage(db: RelationalStore, table: EvidenceSource, after: string | null) {
   const spec = evidence.sources[table];
-  const arrived = table === source.machine_settings ? [] : restore?.inserted.get(table) ?? [];
-  const from = evidence.following(table, arrived, after);
-  const incoming = arrived.slice(from, from + spec.limit);
-  const keys = restore ? incoming.map(row => evidence.keyOf(row, spec.keys)) : (await rows(db, after === null ? spec.first.bind() : spec.next.bind(after)))
-    .map(row => JSON.parse(row.cursor) as Key);
+  const keys = (await rows(db, after === null ? spec.first.bind() : spec.next.bind(after))).map(row => JSON.parse(row.cursor) as Key);
   const cursor = keys.length < spec.limit ? null : JSON.stringify(keys.at(-1));
   const selected = JSON.stringify(keys);
   const facts = keys.length ? (await rows(db, spec.page.bind(selected))).map(row => row.fact) : [];
@@ -252,12 +191,8 @@ async function evidencePage(db: RelationalStore, table: EvidenceSource, after: s
     const fact = JSON.parse(text) as Fact;
     const sourceKey = keys[index]!;
     if (fact.ignored) continue;
-    if (restore && [...spec.keys, ...spec.columns].some(column => fact[column] !== (incoming[index]![column] ?? null))) {
-      unresolved.add(sourceKey);
-      continue;
-    }
     const projects = table === source.machine_settings ? evidence.assignments(fact.value ?? null) : [fact.project_id!];
-    if (!projects || !fact.member || fact.conflict || (restore && !evidence.restoredOwner(fact, restore))) {
+    if (!projects || !fact.member || fact.conflict) {
       unresolved.add(sourceKey);
       continue;
     }
@@ -267,17 +202,14 @@ async function evidencePage(db: RelationalStore, table: EvidenceSource, after: s
     }
   }
   if (candidates.length) for (const row of await rows(db, evidence.standing.bind(JSON.stringify(candidates)))) {
-    const member = restore?.members.get(row.memberId), project = restore?.projects.get(row.projectId);
-    if (!row.memberId || !row.projectId || (restore && (member?.id !== row.memberId || member.created_at !== row.created
-      || (restore.foreign && (member.github_id ?? null) !== row.account) || project?.project_id !== row.projectId || project.created_at !== row.projectCreated))) {
+    if (!row.memberId || !row.projectId) {
       unresolved.add(candidateKeys[row.ordinal]!);
       continue;
     }
-    if (row.seen || member?.revoked_at != null) continue;
-    const imported = row.revoker === FOREIGN_LINEAGE_REVOKER;
-    if (row.hold === null || (restore?.foreign && imported)) {
+    if (row.seen) continue;
+    if (row.hold === null) {
       pairs.push({ memberId: row.memberId, projectId: row.projectId, revision: row.revision, hold: row.hold });
-    } else if (imported) unresolved.add(candidateKeys[row.ordinal]!);
+    } else if (row.revoker === FOREIGN_LINEAGE_REVOKER) unresolved.add(candidateKeys[row.ordinal]!);
   }
   return { guards, cursor, pairs, unresolved: [...unresolved] };
 }
@@ -290,20 +222,12 @@ const atPage = assertion<[generation: number, phase: string, source: string, aft
   when: `EXISTS (SELECT 1 FROM project_membership_upgrade WHERE id=1 AND generation=?1 AND phase=?2 AND source=?3
     AND after_key IS ?4 AND claim_digest IS ?5 AND restore_digest IS ?6)`,
 });
-const begin = write<[claim: string, restore: string | null, at: number]>({
+const begin = write<[claim: string, at: number]>({
   name: 'placement.begin',
   sql: `UPDATE project_membership_upgrade SET generation=generation+1,phase='${phase.running}',source='${sources[0]}',
-    claim_digest=?1,restore_digest=?2,started_at=?3,completed_at=NULL,after_key=NULL,people=0,projects=0,
+    claim_digest=?1,restore_digest=NULL,started_at=?2,completed_at=NULL,after_key=NULL,people=0,projects=0,
     ended_credentials=0,ended_codes=0,unresolved=0,unresolved_by_source='{}',dismissed_at=NULL,dismissed_by=NULL WHERE id=1`,
 });
-/** A restore adds to what this server's record already says: its counts, its review list and when it was last complete all stay. */
-const beginRestore = write<[claim: string, restore: string | null, at: number]>({
-  name: 'placement.beginRestore',
-  sql: `UPDATE project_membership_upgrade SET generation=generation+1,phase='${phase.running}',source='${sources[0]}',
-    claim_digest=?1,restore_digest=?2,started_at=?3,after_key=NULL WHERE id=1`,
-});
-const carried = (['marks', 'review'] as const).map(kept => write<[]>({ name: `placement.${kept}Carried`,
-  sql: `UPDATE project_membership_upgrade_${kept} SET generation=generation+1 WHERE generation=(SELECT generation-1 FROM project_membership_upgrade WHERE id=1)` }));
 /** The holder of this server's one claim goes on with an update's placement whose own claim is gone. */
 const takeOver = write<[claim: string]>({ name: 'placement.takeOver', sql: 'UPDATE project_membership_upgrade SET claim_digest=?1 WHERE id=1' });
 
@@ -359,23 +283,13 @@ const complete = write<[at: number]>({ name: 'placement.complete',
 const isComplete = `EXISTS (SELECT 1 FROM project_membership_upgrade WHERE id=1 AND phase='${phase.complete}')`;
 /** One whole re-read of each telemetry key's reports: what it delivered where its creator is no member is taken back. */
 const requeueReports = requeueEveryLiveKey(isComplete);
-const arrivedEnded = (table: string, ids: string) => `(SELECT count(*) FROM json_each(${ids}) j CROSS JOIN ${table} a ON a.id=j.value
-  WHERE a.revoked_by='${UPGRADE_ACTOR}' AND a.revoked_at>=started_at)`;
-/** Adds the sign-ins and codes a restore brought here already ended. */
-const countArrived = write<[credentials: string, codes: string]>({ name: 'placement.arrivedEnded',
-  sql: `UPDATE project_membership_upgrade SET ended_credentials=ended_credentials+${arrivedEnded(source.member_credentials, '?1')},
-    ended_codes=ended_codes+${arrivedEnded(source.enrollment_authorities, '?2')} WHERE id=1 AND phase='${phase.complete}'` });
-
-interface PlacementOptions { pages?: number; restore?: RestoredEvidence }
+interface PlacementOptions { pages?: number }
 /**
  * Places people in the Projects their recorded work names, then ends every sign-in and code issued without a purpose.
  * Each page is one commit under `held`, so whoever holds the same guard goes on from the last page that landed.
  */
 export async function upgradeProjectMemberships(store: RelationalStore, held: PlacementGuard, options: PlacementOptions = {}): Promise<PlacementProgress> {
-  const { restore, pages = Infinity } = options;
-  if (restore && (!Number.isSafeInteger(restore.schemaVersion) || restore.schemaVersion < 1 || !restore.artifactHash)) {
-    throw new MembershipUpgradeRefused(moved);
-  }
+  const { pages = Infinity } = options;
   let at: string | undefined;
   const db = guardedStore(store, {
     covers: 'every', before: () => [held.held()],
@@ -386,7 +300,6 @@ export async function upgradeProjectMemberships(store: RelationalStore, held: Pl
     },
   });
   const digest = await sha256Hex(JSON.stringify(held.holder));
-  const artifact = restore ? await sha256Hex(JSON.stringify([restore.artifactHash, restore.schemaVersion, restore.foreign])) : null;
   const position = (p: PlacementProgress) => {
     at = JSON.stringify([p.generation, p.phase, p.source, p.after_key]);
     return atPage.bind(p.generation, p.phase, p.source, p.after_key, p.claim_digest, p.restore_digest);
@@ -396,26 +309,23 @@ export async function upgradeProjectMemberships(store: RelationalStore, held: Pl
 
   let p = await first(db, progress.bind());
   if (!p) throw new MembershipUpgradeRefused(moved);
-  if (restore && restore.schemaVersion >= PLACED_SCHEMA) return p;
-  const own = p.claim_digest === digest && p.restore_digest === artifact;
+  const own = p.claim_digest === digest && p.restore_digest === null;
   if (!own || p.phase !== phase.running) {
     const unfinished = p.phase === phase.running && p.restore_digest === null;
-    if (restore && (unfinished || p.phase === phase.pending)) throw new MembershipUpgradeRefused(serverUnplaced);
-    // What an ended restore left unfinished begins again under the next one. An update leaves a restore's placement to the restore.
-    if (restore ? own && p.phase === phase.complete : !unfinished && p.phase !== phase.pending) return p;
-    p = await commitPage(position(p), ...(unfinished ? [takeOver.bind(digest)]
-      : restore ? [beginRestore.bind(digest, artifact, held.at), ...carried.map(statement => statement.bind())] : [begin.bind(digest, artifact, held.at)]));
+    // What an import left unfinished stays as it is: the record says how it stood before that import.
+    if (!unfinished && p.phase !== phase.pending) return p;
+    p = await commitPage(position(p), unfinished ? takeOver.bind(digest) : begin.bind(digest, held.at));
   }
   for (let page = 0; page < pages && p.phase === phase.running; page++) {
     if (p.source === source.member_credentials || p.source === source.enrollment_authorities) {
       // The last stage ends both, so a sign-in issued since the first was done is ended before the placement completes.
       const last = p.source === source.enrollment_authorities;
       p = await commitPage(position(p), ...endCredentials(p.started_at), ...(last ? endCodes(p.started_at) : []),
-        ...(last ? [complete.bind(Date.now()), ...(restore ? [countArrived.bind(...restore.ended)] : requeueReports.map(statement => statement.bind())),
+        ...(last ? [complete.bind(Date.now()), ...requeueReports.map(statement => statement.bind()),
           ...(held.release ? [held.release] : [])] : [credentialsDone.bind()]));
       continue;
     }
-    const found = await evidencePage(db, p.source, p.after_key, restore);
+    const found = await evidencePage(db, p.source, p.after_key);
     const statements: Bound[] = [position(p), ...found.guards];
     if (found.pairs.length) {
       const pairs = JSON.stringify(found.pairs);
@@ -433,9 +343,9 @@ export async function upgradeProjectMemberships(store: RelationalStore, held: Pl
  * Runs the pass to its end. A page whose answer was lost may have committed, so a page that finds the record moved goes
  * on from where the record stands; a second refusal at one position is the caller's to explain.
  */
-export async function finishPlacement(store: RelationalStore, held: PlacementGuard, options: Pick<PlacementOptions, 'restore'> = {}): Promise<PlacementProgress> {
+export async function finishPlacement(store: RelationalStore, held: PlacementGuard): Promise<PlacementProgress> {
   for (let stopped: string | undefined; ;) {
-    try { return await upgradeProjectMemberships(store, held, options); }
+    try { return await upgradeProjectMemberships(store, held); }
     catch (error) {
       if (!(error instanceof MembershipUpgradeRefused) || error.code !== moved || error.at === undefined || error.at === stopped) throw error;
       stopped = error.at;

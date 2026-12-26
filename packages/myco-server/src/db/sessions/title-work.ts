@@ -103,9 +103,6 @@ const pageKeys = `SELECT project_id,session_id,mode.value AS mode FROM (${jsonKe
 const dropPage = write<[keys: string]>({ name: 'titleWork.dropPage', sql: dropSql(pageKeys) });
 const seedPage = write<[keys: string, now: number, idleBefore: number]>({ name: 'titleWork.seedPage', sql: upsertSql(pageKeys, '?2', '?3') });
 
-const clearRows = write<[]>({ name: 'titleWork.clearRows', sql: 'DELETE FROM session_title_work' });
-const clearCounts = write<[]>({ name: 'titleWork.clearCounts', sql: 'DELETE FROM session_title_work_counts' });
-
 /** The seed walks every session key, settling each row as a promotion would; a quiet open session waits for a wake to read the idle bound. */
 export const TITLE_WORK_CATCHUP = {
   projection: TITLE_WORK_PROJECTION,
@@ -113,7 +110,6 @@ export const TITLE_WORK_CATCHUP = {
     source: { table: 'sessions', columns: ['project_id', 'session_id'], unique: true },
     reconcile: [dropPage, { bindAt: (keys: string, now: number) => seedPage.bind(keys, now, 0) }],
   } },
-  reset: () => [clearRows.bind(), clearCounts.bind()],
 } as const satisfies CatchupFamily;
 
 type WorkCohort = 'live' | 'imported';

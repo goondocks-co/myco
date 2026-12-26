@@ -1,21 +1,16 @@
-import { backupSnapshot } from '@myco-server-worker/core/backup.js';
-import { restoreArtifact } from './restore-artifact.js';
 import { ESTIMATE_PUBLISH_PAGE, estimateForClaim, estimateRefreshDue, refreshEstimates } from '@myco-server-worker/core/budget-estimates.js';
-import type { BlobStore, RelationalStore } from '@myco-server-worker/core/adapters.js';
+import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
 import { completeBudgetMigration } from '@myco-server-worker/db/meta/budget-activation.js';
 import { createProject } from '@myco-server-worker/db/storage/projects.js';
 import type { ExecutionProfile } from '@goondocks/myco-shared/execution-profile';
 import { issueMemberToken } from './member-token.js';
-import { check, equal, interleaveAt, lockstep, MACHINE, MEMBER, seedDeployment, sweep } from './store-race.js';
+import { check, equal, lockstep, MACHINE, MEMBER, seedDeployment, sweep } from './store-race.js';
 
 /** The budget estimator's refresh racing a restore of the attempts it reads, and racing another refresh. */
 
 const PROFILE: ExecutionProfile = { tier: 'low', model: 'gpt-fixture', effort: 'low', sources: { tier: 'task', model: 'configured' } };
 const TASK = 'title-summary';
 const ACTIVATED = 1_000_000;
-
-/** A content store the estimator's backups never reach: their tables hold no content references. */
-const NO_CONTENT = new Proxy({}, { get: () => () => { throw new Error('an estimator backup reads no content'); } }) as BlobStore;
 
 async function estimator(db: RelationalStore) {
   await seedDeployment(db);
@@ -40,34 +35,6 @@ async function estimator(db: RelationalStore) {
     finish: async () => { while ((await refreshEstimates(db, at)).more) { /* the rest of the cycle */ } },
   };
 }
-
-const near = (actual: number, expected: number): boolean => Math.abs(actual - expected) < 1e-9;
-
-const refreshRestoreRaces = async (db: RelationalStore): Promise<void> => {
-  const e = await estimator(db);
-  // An attempt claimed before activation counts only once a restore lowers the floor; costs 1, 3 and 8 make each
-  // possible sample distinct: before the race 3, from reads the restore made stale 5.5, after the restore 4.
-  for (let round = 1, inside = true; inside; round += 1) {
-    const project = `p${round}`;
-    check(await createProject(db, project, project, 0), 'the round\'s Project is created');
-    await e.settle(project, `${project}-old`, ACTIVATED - 1000 - round, 1);
-    await e.settle(project, `${project}-kept`, ACTIVATED + round, 3);
-    const backup = new TextDecoder().decode((await backupSnapshot(db, NO_CONTENT, { producer: 'race', now: ACTIVATED })).bytes);
-    await e.due();
-    await e.finish();
-    equal(await e.estimate(project), 3, 'an attempt claimed before activation is not in the estimate');
-    await db.prepare('DELETE FROM agent_run_attempts WHERE project_id=?1 AND run_id=?2').bind(project, `${project}-old`).run();
-    await e.settle(project, `${project}-new`, ACTIVATED + round, 8);
-    await e.due();
-    const restore = (s: RelationalStore) => restoreArtifact(s, { text: backup, authorization: { kind: 'recovery' }, now: ACTIVATED });
-    ({ inside } = await interleaveAt(db, e.refresh, restore, round - 1));
-    const raced = await e.estimate(project);
-    check(inside ? near(raced, 3) || near(raced, 4) : near(raced, 5.5),
-      `a refresh racing a restore publishes no estimate from attempts the restore replaced (restore before the refresh's call ${round - 1}): ${raced}`);
-    await e.finish();
-    equal(await e.estimate(project), 4, `after a restore the estimator rebuilds from every restored attempt, its original order and claim kept (restore before the refresh's call ${round - 1})`);
-  }
-};
 
 const refreshRefreshRaces = async (db: RelationalStore): Promise<void> => {
   const e = await estimator(db);
@@ -99,6 +66,5 @@ const refreshRefreshRaces = async (db: RelationalStore): Promise<void> => {
 };
 
 export const ESTIMATE_RACES: Record<string, (db: RelationalStore) => Promise<void>> = {
-  'a refresh racing a restore never keeps estimates from the attempts the restore replaced': refreshRestoreRaces,
   'two racing refreshes publish the estimate one refresh alone publishes': refreshRefreshRaces,
 };

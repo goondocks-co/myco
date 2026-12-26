@@ -26,11 +26,10 @@ Admins and the owner use `GET /api/storage-cleanup` for persisted state and reta
 | Tool children and dashboard | Byte-safe prefix, full UTF-8 byte count, truncation and Full input link |
 | Raw transcript API | Uploader-only admission and private/no-store policy for every segment, including those an earlier server archived |
 | Search, turns, KPIs and release provenance | Existing processed text, identities, counts, classifications and file facts |
-| Additive backup/restore | Bundle/proof closure, exact object and entry verification, ID remapping and atomic adoption |
 | Full recovery | Snapshot and complete verified bundle/receipt object inventory, independent of the source store |
 | Session deletion | Bundle holds, proofs, queues and checkpoints follow the session tombstone and release owner |
 
-A request scope caches verified bundle bytes while resolving several entries. Every raw entry retains its own admission; caching does not grant access to another entry. Snapshot and recovery publication verify all represented entries, including a locator that points to the wrong valid entry. Private scan/sweep cursors are excluded from additive export.
+A request scope caches verified bundle bytes while resolving several entries. Every raw entry retains its own admission; caching does not grant access to another entry. Recovery verifies all represented entries, including a locator that points to the wrong valid entry.
 
 Rollback means pausing cleanup through its admin API and holding retention and shipping a compatible fixed build. Keep the schema, mixed-format readers, inventories and object holds. There is no row-reversal operation. An older binary that treats a sentinel or prefix as the complete body cannot serve converted rows.
 

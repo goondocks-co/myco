@@ -8,8 +8,6 @@ import { issueIdentityLinkAuthority, spendIdentityLinkAuthority, memberByGithubI
 import { revokeMember } from '@myco-server-worker/auth/members-admin.js';
 import { revokeCredentialAsMember, revokeMachineCredentialsAsMember } from '@myco-server-worker/auth/tokens.js';
 import { issueMemberToken } from './helpers/member-token.js';
-import { BACKUP_FORMAT, createBackup } from '@myco-server-worker/core/backup.js';
-import { restoreArtifact } from './helpers/restore-artifact.js';
 import { envelope, memberPost, sqliteEnv } from './helpers/fixtures.js';
 import { OWNER_ENV, ownerCookie } from './helpers/owner.js';
 import { schemaSqlite } from './helpers/schema-image.js';
@@ -116,6 +114,8 @@ describe('owner lifecycle mutation gates', () => {
       await expect(changeMemberRole(f.db, OWNER, MEMBER, 'member', '0', NOW)).rejects.toThrow('revision_conflict');
       expect(await changeMemberRole(f.db, OWNER, MEMBER, 'member', '1', NOW + 1)).toEqual({ memberId: MEMBER, role: 'member', roleRevision: '2' });
       await expect(changeMemberRole(f.db, OWNER, OWNER, 'member', '0', NOW)).rejects.toThrow('active_owner');
+      f.sqlite.run('UPDATE members SET revoked_at=? WHERE id=?', [NOW, ADMIN]);
+      await expect(changeMemberRole(f.db, OWNER, ADMIN, 'admin', '0', NOW)).rejects.toThrow('invalid_member');
       expect(f.sqlite.query('SELECT member_id,revision,previous_role,role,actor_id FROM member_role_audit ORDER BY revision').all()).toEqual([
         { member_id: MEMBER, revision: 1, previous_role: 'member', role: 'admin', actor_id: OWNER },
         { member_id: MEMBER, revision: 2, previous_role: 'admin', role: 'member', actor_id: OWNER },
@@ -197,58 +197,6 @@ describe('owner lifecycle mutation gates', () => {
       expect(await revokeMember(f.db, OWNER, OWNER, NOW)).toEqual({ ok: false, reason: 'active_owner' });
     } finally { f.sqlite.close(); }
   });
-
-  it('restores transferred ownership, complete role history and owner access without changing raw attribution', async () => {
-    const source = await rig();
-    const dest = sqliteEnv();
-    try {
-      await changeMemberRole(source.db, OWNER, MEMBER, 'admin', '0', NOW);
-      await transferOwnership(source.db, OWNER, ADMIN, '1', NOW + 1);
-      const backup = await createBackup(source.db, source.bucket, { producer: 'owner-lifecycle-test', now: NOW + 2 });
-      const text = new TextDecoder().decode(source.bucket.objects.get(backup.key)!.bytes);
-      const header = JSON.parse(text.split('\n')[0]!) as { deploymentId: string };
-      dest.sqlite.run("UPDATE schema_meta SET value=? WHERE key='deployment_id'", [header.deploymentId]);
-      dest.sqlite.run('DELETE FROM members');
-      await restoreArtifact(dest.db, { authorization: { kind: 'recovery' }, text });
-      expect(await ownershipPreview(dest.db)).toMatchObject({ ownerMemberId: ADMIN, revision: '2' });
-      expect(await memberByGithubId(dest.db, '9002')).toMatchObject({ id: ADMIN, role: 'admin' });
-      expect(dest.sqlite.query('SELECT * FROM deployment_ownership_audit ORDER BY revision').all()).toEqual(source.sqlite.query('SELECT * FROM deployment_ownership_audit ORDER BY revision').all());
-      expect(dest.sqlite.query('SELECT * FROM member_role_audit ORDER BY revision').all()).toEqual(source.sqlite.query('SELECT * FROM member_role_audit ORDER BY revision').all());
-    } finally { source.sqlite.close(); dest.sqlite.close(); }
-  });
-
-  it('keeps future restored audit receipts from replacing the next local authority receipts', async () => {
-    const f = await rig();
-    try {
-      await changeMemberRole(f.db, OWNER, MEMBER, 'admin', '0', NOW);
-      const lineage = (await f.db.prepare("SELECT value FROM schema_meta WHERE key='deployment_id'").first<{ value: string }>())!.value;
-      const artifact = (rows: Array<{ t: string; r: Record<string, unknown> }>) => [
-        { format: BACKUP_FORMAT, deploymentId: lineage, schemaVersion: 73, createdAt: NOW, producer: 'audit-collision', counts: {} },
-        ...rows,
-      ].map(row => JSON.stringify(row)).join('\n');
-      await restoreArtifact(f.db, { authorization: { kind: 'recovery' }, text: artifact([
-        { t: 'deployment_ownership', r: { id: 1, member_id: ADMIN, revision: 2, bootstrap_mode: 'selection' } },
-        { t: 'deployment_ownership_audit', r: { revision: 2, member_id: ADMIN, actor_id: OWNER,
-          previous_member_id: OWNER, operation: 'transfer', created_at: NOW } },
-      ]) });
-      expect(f.sqlite.query('SELECT revision,member_id FROM deployment_ownership_audit ORDER BY revision').all())
-        .toEqual([{ revision: 1, member_id: OWNER }]);
-      await transferOwnership(f.db, OWNER, ADMIN, '1', NOW + 1);
-      expect(f.sqlite.query('SELECT revision,member_id,actor_id FROM deployment_ownership_audit ORDER BY revision').all())
-        .toEqual([{ revision: 1, member_id: OWNER, actor_id: OWNER }, { revision: 2, member_id: ADMIN, actor_id: OWNER }]);
-
-      await restoreArtifact(f.db, { authorization: { kind: 'recovery' }, text: artifact([
-        { t: 'members', r: { id: MEMBER, role: 'member', role_revision: 2, github_id: '9003', created_at: NOW } },
-        { t: 'member_role_audit', r: { member_id: MEMBER, revision: 2, previous_role: 'admin',
-          role: 'member', actor_id: OWNER, created_at: NOW } },
-      ]) });
-      expect(f.sqlite.query('SELECT revision,role FROM member_role_audit WHERE member_id=? ORDER BY revision').all(MEMBER))
-        .toEqual([{ revision: 1, role: 'admin' }]);
-      await changeMemberRole(f.db, ADMIN, MEMBER, 'member', '1', NOW + 2);
-      expect(f.sqlite.query('SELECT revision,role,actor_id FROM member_role_audit WHERE member_id=? ORDER BY revision').all(MEMBER))
-        .toEqual([{ revision: 1, role: 'admin', actor_id: OWNER }, { revision: 2, role: 'member', actor_id: ADMIN }]);
-    } finally { f.sqlite.close(); }
-  });
 });
 
 describe('owner bootstrap and migration gates', () => {
@@ -309,25 +257,6 @@ describe('owner bootstrap and migration gates', () => {
       await expect(spendIdentityLinkAuthority(db, key.key, '583231', NOW)).rejects.toThrow('receipt failure');
       expect(sqlite.query('SELECT github_id FROM members WHERE id=?').get(OWNER)).toEqual({ github_id: null });
       expect(await ownershipPreview(db)).toMatchObject({ ownerMemberId: null, revision: '0' });
-    } finally { sqlite.close(); }
-  });
-
-  it('an interrupted legacy membership restore keeps link completion pending explicit owner selection', async () => {
-    const sqlite = schemaSqlite({ foreignKeys: false });
-    try {
-      sqlite.run("CREATE TRIGGER fail_restored_claim BEFORE INSERT ON machine_claims BEGIN SELECT RAISE(ABORT,'restore interrupted'); END");
-      const db = sqliteRelationalStore(sqlite);
-      const lineage = (await db.prepare("SELECT value FROM schema_meta WHERE key='deployment_id'").first<{ value: string }>())!.value;
-      const artifact = [
-        { format: BACKUP_FORMAT, deploymentId: lineage, schemaVersion: 72, createdAt: NOW, producer: 'legacy', counts: { members: 1, machine_claims: 1 } },
-        { t: 'members', r: { id: OWNER, role: 'admin', github_id: null, created_at: NOW } },
-        { t: 'machine_claims', r: { machine_id: 'machine_legacy', member_id: OWNER, claimed_at: NOW } },
-      ].map(row => JSON.stringify(row)).join('\n');
-      await expect(restoreArtifact(db, { authorization: { kind: 'recovery' }, text: artifact })).rejects.toThrow('restore interrupted');
-      expect(sqlite.query('SELECT bootstrap_mode FROM deployment_ownership').get()).toEqual({ bootstrap_mode: 'selection' });
-      const key = (await issueIdentityLinkAuthority(db, OWNER, NOW))!;
-      expect(await spendIdentityLinkAuthority(db, key.key, '583231', NOW)).toMatchObject({ ok: true });
-      expect(await ownershipPreview(db)).toMatchObject({ ownerMemberId: null, proposalMemberId: OWNER });
     } finally { sqlite.close(); }
   });
 });

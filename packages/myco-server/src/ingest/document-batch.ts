@@ -38,7 +38,7 @@ import { sessionEditPaths } from '../db/documents/edit-paths.js';
 import { adoptVersionWrites, dropSealedRecordsWrite, holdVersionsWrite, releaseHolderWrites, savePagesWrite, saveSealedRecordsWrite, sealPagesWrite, versionsHeldGuard } from '../db/documents/chunk-versions.js';
 import { cardWrites, heldTurnKeys, insertPromptsWrite, placePromptsWrite, priorToolStates, sealedRecordPages, sessionAgentRow, settleTurnsWrite, turnRevisionsHeld } from '../db/documents/prompt-catalog.js';
 import { growPathsWrite, saveMycoCallsWrite, shrinkPathWrites, transcriptPlanWrites } from '../db/documents/session-rows.js';
-import { catalogAfterPublication, catalogAfterRestore, type CatalogDelta } from '../db/documents/catalog-row.js';
+import { catalogAfterPublication, type CatalogDelta } from '../db/documents/catalog-row.js';
 import type { Holder } from '../db/documents/retired-holders.js';
 import { heldToolCalls, turnMycoActivityStatements, turnStatisticsStatements, type MycoActivityEntry, type StatisticsChange } from '../db/documents/turn-statistics.js';
 
@@ -717,11 +717,6 @@ export class DocumentBatch {
   /** The session's catalog row after a publication commit. */
   catalogStatement(now: number): Bound {
     return catalogAfterPublication(this.projectId, this.sessionId, this.catalogDelta(now));
-  }
-
-  /** The session's catalog row after a restore commit, live at the restored generation. */
-  restoredCatalogStatement(now: number, restore: { generation: number; build: string | null }): Bound {
-    return catalogAfterRestore(this.projectId, this.sessionId, this.catalogDelta(now), restore);
   }
 
   /**

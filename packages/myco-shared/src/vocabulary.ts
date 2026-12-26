@@ -55,7 +55,6 @@ export const agentSignInRefusal = vocabulary('invalid_sign_in', 'credential_unav
 export const machineWriteRefusal = vocabulary('unknown_leaf', 'invalid_value', 'absent', 'conflict');
 export const runnerUpdateRefusal = vocabulary('not_found', 'disconnected', 'unsupported_channel', 'refused');
 export const rotationRefusal = vocabulary('parse', 'candidate_conflict', 'revoked');
-export const restoreAuthorizationRefusal = vocabulary('not_owner', 'owner_pending', 'not_admin');
 
 /** Which part of an invocation's allowance had no room for its next operation. */
 export const contentLimit = vocabulary(
@@ -118,7 +117,7 @@ export const credentialPurpose = vocabulary('person', 'sandbox', 'run');
 export type CredentialPurpose = typeof credentialPurpose.values[number];
 export const membershipUpgradePhase = vocabulary('fresh', 'pending', 'running', 'complete');
 export const membershipUpgradeSource = vocabulary('sessions', 'spores', 'plans', 'machine_settings', 'project_remotes', 'member_credentials', 'enrollment_authorities');
-export const membershipUpgradeRefusal = vocabulary('membership_claim_lost', 'membership_page_changed', 'membership_restore_ahead', 'membership_server_unplaced', 'membership_export_unplaced');
+export const membershipUpgradeRefusal = vocabulary('membership_claim_lost', 'membership_page_changed');
 
 /** The hosted plans a server's database can be on, as the administrator states them. */
 export const storagePlan = vocabulary('free', 'paid');

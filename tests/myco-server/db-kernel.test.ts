@@ -6,7 +6,6 @@ import { sqliteRelationalStore } from '@myco-server-worker/platform/bun/sqlite.j
 import { RELATIONAL_CONTEXT, type RelationalStore } from '@myco-server-worker/core/adapters.js';
 import { boundWriteGuardStore } from '@myco-server-worker/db/kernel/guarded-store.js';
 import { measuredContentEnv } from '@myco-server-worker/core/content-budget.js';
-import { excludeDeletedRestoreRows } from '@myco-server-worker/core/restore-rows.js';
 import { containsPattern } from '@myco-server-worker/read/scope.js';
 import { classify } from '@myco-server-worker/telemetry.js';
 import { schemaSqlite } from './helpers/schema-template.js';
@@ -82,21 +81,6 @@ it('prepares a reusable Bound through the supplied guards and content meter at e
   await expect(commit(measured.env.db, insert.bind('refused', 0))).rejects.toThrow('content_statement_budget_exhausted');
   const other = fixture();
   expect((await commit(measuredContentEnv({ db: other.db }).env.db, bound))[0].results).toEqual([{ id: 'b', n: 2 }]);
-});
-
-it('keeps restore frontier assertions and their positional results inside the supplied store', async () => {
-  const { db, sqlite } = fixture({ schema: true });
-  sqlite.run("INSERT INTO projects(project_id,name,created_at) VALUES('project','project',1)");
-  const context = { marker: 'restore' };
-  Object.assign(db, { [RELATIONAL_CONTEXT]: context });
-  const restoring = await excludeDeletedRestoreRows(db, new Map(), { foreign: false });
-  expect(Reflect.get(restoring, RELATIONAL_CONTEXT)).toBe(context);
-  const [inserted, revised] = await commit(restoring, insert.bind('b', 2), update.bind('a', 3));
-  expect(inserted.results).toEqual([{ id: 'b', n: 2 }]);
-  expect(revised.meta.changes).toBe(1);
-  sqlite.run("INSERT INTO session_tombstones(project_id,session_id,created_at,created_by) VALUES('project','session',1,'owner')");
-  await expect(commit(restoring, insert.bind('c', 3))).rejects.toThrow('CHECK constraint failed');
-  expect(await readSet(db, rows.bind())).toEqual([[{ id: 'a', n: 3 }, { id: 'b', n: 2 }]]);
 });
 
 it('preserves nested guard domain refusals and rolls back a failed post-assertion', async () => {

@@ -12,11 +12,7 @@ import { PROJECT_HEADER } from '@myco-server-worker/constants.js';
 import { issueMemberToken } from './helpers/member-token.js';
 import { issueExternalGrant } from '@myco-server-worker/auth/grants.js';
 import { tombstoneSession } from './helpers/session-deletion.js';
-import { backupArtifact, createBackup } from '@myco-server-worker/core/backup.js';
-import { restoreThroughJob } from './helpers/restore-through-job.js';
 import { ARTIFACT_ID_REASON, ARTIFACT_URL_REASON, reportSessionArtifact } from '@myco-server-worker/core/session-artifacts.js';
-import { RelationalSnapshotError } from '@myco-server-worker/core/relational-snapshot.js';
-import { serverEnvFromBindings } from '@myco-server-worker/platform/cloudflare/env.js';
 import { ARTIFACT_CONFLICT_REASON } from '@myco-server-worker/mcp/tools/outcomes.js';
 import { envelope, memberHeaders, memberPost, sqliteEnv, uuid } from './helpers/fixtures.js';
 import { asOwner, OWNER_ENV } from './helpers/owner.js';
@@ -192,74 +188,5 @@ describe('a session\'s reported artifacts', () => {
     const created = await write({ url: 'https://GitHub.com/o/r/pull/1' });
     expect(created.outcome === 'created' && created.artifact.url).toBe('https://github.com/o/r/pull/1');
     expect((await write({ url: 'https://github.com/o/r/pull/1' })).outcome).toBe('existing');
-  });
-
-  it('restores reports for live sessions and none for a session the destination deleted', async () => {
-    const r = await rig();
-    await r.start(r.t1.token, 's_mine');
-    await r.start(r.t1.token, 's_other');
-    expect((await r.report(r.t1.token)).created).toBe(true);
-    expect((await r.report(r.t1.token, { session_id: 's_other' })).created).toBe(true);
-    const backup = await createBackup(r.db, r.serverEnv.blobs, { producer: 'test', now: r.now });
-    const { text } = (await backupArtifact(r.db, r.serverEnv.blobs, backup.id))!;
-
-    const restored = sqliteEnv();
-    const blobs = serverEnvFromBindings(restored.env).blobs;
-    restored.sqlite.run(`INSERT INTO projects (project_id, name, created_at) VALUES (?, 'p', 1) ON CONFLICT DO NOTHING`, [P]);
-    restored.sqlite.run(`INSERT INTO session_tombstones (project_id, session_id, created_at, created_by) VALUES (?, 's_other', 1, 'owner')`, [P]);
-    for (let pass = 0; pass < 2; pass++) {
-      await restoreThroughJob(restored.db, { text, blobs, allowForeignLineage: true, authorization: { kind: 'recovery' } });
-      expect(restored.sqlite.query('SELECT session_id, kind, artifact_id, url FROM session_artifacts').all())
-        .toEqual([{ session_id: 's_mine', kind: 'pr', artifact_id: '1931', url: PR }]);
-    }
-  });
-
-  it('refuses a restore whose stored artifact fails admission or names a session nobody holds, writing nothing, and restores one whose session the destination holds', async () => {
-    const r = await rig();
-    await r.start(r.t1.token, 's_mine');
-    expect((await r.report(r.t1.token)).created).toBe(true);
-    const backup = await createBackup(r.db, r.serverEnv.blobs, { producer: 'test', now: r.now });
-    const { text } = (await backupArtifact(r.db, r.serverEnv.blobs, backup.id))!;
-    const altered = (change: (line: { t: string; r: Record<string, unknown> }) => { t: string; r: Record<string, unknown> } | null) => text.split('\n').map((line, i) => {
-      if (i === 0 || line.length === 0) return line;
-      const changed = change(JSON.parse(line));
-      return changed === null ? null : JSON.stringify(changed);
-    }).filter((line) => line !== null).join('\n');
-    const artifactRow = (patch: Record<string, unknown>) => altered((line) => (line.t === 'session_artifacts' ? { ...line, r: { ...line.r, ...patch } } : line));
-    const fresh = () => {
-      const target = sqliteEnv();
-      target.sqlite.run(`INSERT INTO projects (project_id, name, created_at) VALUES (?, 'p', 1) ON CONFLICT DO NOTHING`, [P]);
-      return target;
-    };
-    const restore = (target: ReturnType<typeof sqliteEnv>, body: string) =>
-      restoreThroughJob(target.db, { text: body, blobs: serverEnvFromBindings(target.env).blobs, allowForeignLineage: true, authorization: { kind: 'recovery' } });
-    const stored = (target: ReturnType<typeof sqliteEnv>) => target.sqlite.query('SELECT session_id, url FROM session_artifacts').all();
-
-    for (const [label, patch] of [
-      ['credentials', { url: 'https://user:secret@github.com/goondocks-co/myco/pull/1931' }],
-      ['not serialized', { url: 'https://GitHub.com/goondocks-co/myco/pull/1931' }],
-      ['orphan', { session_id: 's_never_present' }],
-    ] as const) {
-      const target = fresh();
-      const refused = await restore(target, artifactRow(patch)).then(() => null, (error: Error) => error);
-      expect({ label, name: refused?.name, table: (refused as { table?: string } | null)?.table }).toEqual({ label, name: 'BackupApplyError', table: 'session_artifacts' });
-      expect({ label, rows: stored(target), sessions: target.sqlite.query('SELECT COUNT(*) AS n FROM sessions').get() }).toEqual({ label, rows: [], sessions: { n: 0 } });
-    }
-
-    const target = fresh();
-    await restore(target, text);
-    const withoutSessions = altered((line) => (line.t === 'sessions' ? null : line));
-    await restore(target, withoutSessions);
-    expect(stored(target)).toEqual([{ session_id: 's_mine', url: PR }]);
-  });
-
-  it('refuses to publish a backup whose artifact names a session the snapshot does not carry', async () => {
-    const r = await rig();
-    await r.start(r.t1.token, 's_mine');
-    expect((await r.report(r.t1.token)).created).toBe(true);
-    r.sqlite.run(`UPDATE session_artifacts SET session_id = 's_never_present'`);
-    const refused = await createBackup(r.db, r.serverEnv.blobs, { producer: 'test', now: r.now }).then(() => null, (error: Error) => error);
-    expect(refused).toBeInstanceOf(RelationalSnapshotError);
-    expect(refused!.message).toContain('session_artifacts names a missing session');
   });
 });

@@ -1,4 +1,4 @@
-import { archivedEventMetadata } from '@myco-server-worker/db/document-tables.js';
+import { archivedEventMetadata } from './helpers/archived-event.js';
 import { expect, it } from 'bun:test';
 import type { Database } from 'bun:sqlite';
 import { execFileSync } from 'node:child_process';

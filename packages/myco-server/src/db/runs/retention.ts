@@ -3,7 +3,6 @@ import type { RelationalStore } from '../../core/adapters.js';
 import { BLOB_RESERVATION_TTL_MS } from '../../constants.js';
 import { emit } from '../../telemetry.js';
 import { assertion, commit, first, read, readSet, refusalCode, refused, write, type Bound } from '../index.js';
-import { boundWriteGuardStore } from '../kernel/guarded-store.js';
 import { RUN_RETIREMENT_ORDER } from '../table-declarations.js';
 
 const TERMINAL = `status IN (${RETENTION_SQL}) AND resumable = 0`;
@@ -25,34 +24,6 @@ const markRetiring = write<[project: string, runs: string, now: number]>({ name:
   `INSERT INTO run_retirements (project_id, run_id, marked_at)
    SELECT project_id, id, ?3 FROM agent_runs WHERE project_id = ?1 AND id IN (${RUNS}) AND ${TERMINAL}
    ON CONFLICT DO NOTHING` });
-
-export const RUN_RETIREMENT_CONFLICT = refusalCode('run_retirement_conflict');
-const canRestoreMark = assertion<[project: string, run: string]>({ name: 'runs.restoreRetirementAllowed', refusal: RUN_RETIREMENT_CONFLICT,
-  when: `EXISTS(SELECT 1 FROM agent_runs WHERE project_id=?1 AND id=?2 AND ${TERMINAL})` });
-const conflictingMarks = read<[keys: string], { runId: string }>({ name: 'runs.restoreRetirementConflict', sql:
-  `SELECT r.id AS runId FROM json_each(?1) j CROSS JOIN agent_runs r
-   ON r.project_id=json_extract(j.value,'$[0]') AND r.id=json_extract(j.value,'$[1]')
-   WHERE NOT (${TERMINAL}) LIMIT 1` });
-const RETIREMENT_CHECK_PAGE = 200;
-
-export async function hasRunRetirementConflict(db: RelationalStore, marks: readonly Readonly<Record<string, unknown>>[]): Promise<boolean> {
-  for (let at = 0; at < marks.length; at += RETIREMENT_CHECK_PAGE) {
-    const keys = marks.slice(at, at + RETIREMENT_CHECK_PAGE).map(mark => [mark.project_id, mark.run_id]);
-    if (await first(db, conflictingMarks.bind(JSON.stringify(keys))) !== null) return true;
-  }
-  return false;
-}
-
-/** The mark commits with the run, only if the destination holds a terminal, non-resumable parent. */
-export function restoreRunRetirement(row: Readonly<Record<string, unknown>>): Bound[] {
-  const project = row.project_id as string, run = row.run_id as string;
-  return [canRestoreMark.bind(project, run), markRetiring.bind(project, JSON.stringify([run]), row.marked_at as number)];
-}
-
-const importingRuns = "EXISTS(SELECT 1 FROM restore_jobs WHERE state='running' AND json_extract(cursor,'$.phase') IN ('start','tables'))";
-const importActive = read<[], { active: number }>({ name: 'runs.retirementImportActive', sql: `SELECT ${importingRuns} AS active` });
-const IMPORTING_RUNS = refusalCode('run_import_in_progress');
-const noRunImport = assertion<[]>({ name: 'runs.retirementOutsideImport', refusal: IMPORTING_RUNS, when: `NOT ${importingRuns}` });
 
 const statementName = (table: string) => table.replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase());
 const childDeletes = RUN_RETIREMENT_ORDER.map((table) => write<[project: string, runs: string, limit: number], { gone: number }>({ name: `runs.retire.${statementName(table)}`, sql:
@@ -112,34 +83,28 @@ async function retirementPage(db: RelationalStore, cutoffMs: number, limit: numb
  * Answers how many runs went.
  */
 export async function pruneTerminalRuns(db: RelationalStore, cutoffMs: number, limit: number, childRows = RETENTION_CHILD_ROWS, now: number = Date.now()): Promise<number> {
-  if ((await first(db, importActive.bind()))?.active === 1) return 0;
-  const store = boundWriteGuardStore(db, noRunImport.bind, error => { throw error; });
   const candidates = await retirementPage(db, cutoffMs, limit);
   if (candidates.length === 0) return 0;
   const byProject = new Map<string, string[]>();
   for (const run of candidates) byProject.set(run.projectId, [...(byProject.get(run.projectId) ?? []), run.id]);
   let removed = 0;
   let budget = childRows;
-  try {
-    for (const [projectId, ids] of byProject) {
-      const runs = JSON.stringify(ids);
-      await commit(store, markRetiring.bind(projectId, runs, now));
-      for (const family of childDeletes) {
-        if (budget <= 0) break;
-        const [outcome] = await commit(store, family.bind(projectId, runs, budget));
-        budget = Math.max(0, budget - outcome.results.length);
-      }
-      const [emptied] = await readSet(db, evidenceGone.bind(projectId, runs));
-      if (emptied.length === 0) continue;
-      const finishing = JSON.stringify(emptied.map(({ id }) => id));
-      const [bodies] = await readSet(db, bodyPage.bind(projectId, finishing, Math.max(1, budget)));
-      const refs = JSON.stringify(bodies);
-      const [, dropped, gone] = await commit(store, recordReleased.bind(projectId, refs, now, now - BLOB_RESERVATION_TTL_MS), deleteBodies.bind(projectId, refs), deleteParents.bind(projectId, finishing));
-      budget = Math.max(0, budget - dropped.results.length);
-      removed += gone.results.length;
+  for (const [projectId, ids] of byProject) {
+    const runs = JSON.stringify(ids);
+    await commit(db, markRetiring.bind(projectId, runs, now));
+    for (const family of childDeletes) {
+      if (budget <= 0) break;
+      const [outcome] = await commit(db, family.bind(projectId, runs, budget));
+      budget = Math.max(0, budget - outcome.results.length);
     }
-  } catch (error) {
-    if (!refused(error, IMPORTING_RUNS)) throw error;
+    const [emptied] = await readSet(db, evidenceGone.bind(projectId, runs));
+    if (emptied.length === 0) continue;
+    const finishing = JSON.stringify(emptied.map(({ id }) => id));
+    const [bodies] = await readSet(db, bodyPage.bind(projectId, finishing, Math.max(1, budget)));
+    const refs = JSON.stringify(bodies);
+    const [, dropped, gone] = await commit(db, recordReleased.bind(projectId, refs, now, now - BLOB_RESERVATION_TTL_MS), deleteBodies.bind(projectId, refs), deleteParents.bind(projectId, finishing));
+    budget = Math.max(0, budget - dropped.results.length);
+    removed += gone.results.length;
   }
   if (budget === 0) emit({ kind: 'run_retention_budget_spent', pruned: removed, runs: candidates.length });
   return removed;

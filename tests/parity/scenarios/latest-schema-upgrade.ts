@@ -8,6 +8,7 @@ import { event, mcp, owner, untilPublished } from '../clients/requests.ts';
 import { freshSchemaObjects, SCHEMA_OBJECTS_SQL } from '../schema-upgrade.ts';
 import { assertHostedTableCoverage } from '../../helpers/table-declaration-gates.ts';
 import { observe, seededDeployment } from '../upgrade-seed/index.ts';
+import { observeExport } from '../upgrade-seed/runs.ts';
 
 /**
  * A Deployment its users populated through its routes, carried to the last release's schema and upgraded with every
@@ -50,8 +51,11 @@ export const latestSchemaUpgrade: ParityScenario = {
       expect((await owner(target, '/api/wake', { method: 'POST' })).status).toBe(200);
     }
     expect(await rebuilt()).toEqual(ready);
-    const { observed, ...seeded } = seededDeployment(target.deploymentId);
+    const { observed, exported, ...seeded } = seededDeployment(target.deploymentId);
     expect(await observe(target, seeded)).toEqual(observed);
+    // The export an earlier server made keeps its row, its pin and its bytes.
+    expect(exported).toMatchObject({ row: { pinned: 1 }, text: expect.stringContaining('myco-backup/1') });
+    expect(await observeExport(target, seeded.runs.backup)).toEqual(exported);
     if (seeded.link !== null) {
       const { id, key, beforeUpgrade } = seeded.telemetry;
       const listed = (await owner<TelemetryKeyList>(target, '/api/telemetry/keys')).body.keys.find(k => k.id === id);

@@ -6,13 +6,11 @@ import { mkdtempSync, rmSync } from '../../support/fenced-fs.mjs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { type DeploymentTarget } from '@goondocks/myco-shared/settings-contract';
-import { PROFILE_HARNESSES, CONFIGURABLE_PROFILE_HARNESSES, REASONING_TIERS, type ReasoningTier } from '@goondocks/myco-shared/execution-profile';
 import { MAP_TASK } from '@goondocks/myco-shared/canopy';
 import type { ServerEnv } from '@myco-server-worker/core/adapters.js';
 import { createServer } from '@myco-server-worker/pipeline.js';
 import { serverEnvFromBindings } from '@myco-server-worker/platform/cloudflare/env.js';
 import { serverEnvFromBunConfig } from '@myco-server-worker/platform/bun/env.js';
-import { settingTexts } from '@myco-server-worker/core/settings.js';
 import { budgetHeld } from '@myco-server-worker/db/runs/budget-policy.js';
 import { completeBudgetMigration } from '@myco-server-worker/db/meta/budget-activation.js';
 import { runScheduledTasks, decideTask } from '@myco-server-worker/core/scheduled-tasks.js';
@@ -25,18 +23,12 @@ import { STAGING_RETENTION_JOB } from '@myco-server-worker/core/jobs.js';
 import { taskFactsKey } from '@myco-server-worker/db/runs/task-facts.js';
 import { backfillTitles } from '@myco-server-worker/core/titling.js';
 import { dispatchTask } from '@myco-server-worker/core/harness.js';
-import { WORKER_CAPABILITIES } from '@goondocks/myco-shared/repository';
-import {
-  CLAIM_SETTING_LEAVES,
-  type OfferedHarness,
-} from '@myco-server-worker/core/worker-selection.js';
 import { composePromptContext, composeSessionContext, readRecallLeaves } from '@myco-server-worker/core/recall.js';
 import { sessionWriteAdmission } from '@myco-server-worker/ingest/projections.js';
 import { mapInputHash, readMapSettings } from '@myco-server-worker/core/canopy.js';
 import { reconcileReleaseProvenance, releaseProvenance } from '@myco-server-worker/core/release-provenance.js';
 import { agentRunRetention, JOB_IMPLEMENTATIONS } from '@myco-server-worker/core/jobs-run.js';
 import { recoveryScheduleOf } from '@myco-server-worker/core/recovery-schedule.js';
-import { retentionDecision } from '@myco-server-worker/core/backup-retention.js';
 import { maintenanceDue } from '@myco-server-worker/core/store-maintenance.js';
 import { readStorage } from '@myco-server-worker/core/storage-report.js';
 import { sporeImportEnabled } from '@myco-server-worker/core/import-policy.js';
@@ -196,7 +188,6 @@ const sessionParts = async (r: Rig, kind: 'start' | 'subagent') =>
 const promptSkips = async (r: Rig, text: string) =>
   (await composePromptContext(r.env.db, { projectId: 'proj_1' }, await readRecallLeaves(r.env.db), true,
     ((sessionId) => ({ sessionId, admission: sessionWriteAdmission({ projectId: 'proj_1', machineId: 'machine_1' }, sessionId), promptId: 'p', text, now: NOW }))(`s_${crypto.randomUUID()}`))).skipped.concat();
-const retentionRows = Array.from({ length: 20 }, (_, i) => ({ id: `b${i}`, created_at: NOW - i * DAY, pinned: 0 }));
 
 async function memberStatus(r: Rig): Promise<unknown> {
   const { token } = await issueMemberToken(r.env.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, Date.now());
@@ -295,13 +286,6 @@ const CASES: Readonly<Record<string, BehaviorCase>> = {
     consumer: at('core/jobs-run.ts', JOB_IMPLEMENTATIONS[STAGING_RETENTION_JOB]!), value: () => 5, invalid: () => 0.5, invalidMeans: { observed: [] },
     observe: stagingPrunes,
   },
-  'backup.retention.keep_daily': {
-    consumer: at('core/backup-retention.ts', retentionDecision), value: () => 3, invalid: () => 3.5, invalidMeans: { observed: 0 }, observe: backupVictims,
-  },
-  'backup.retention.keep_weekly': {
-    consumer: at('core/backup-retention.ts', retentionDecision), setup: () => [['backup.retention.keep_daily', 1]], value: () => 0, invalid: () => 2.5,
-    invalidMeans: { observed: 0 }, observe: backupVictims,
-  },
   ...Object.fromEntries((['optimize', 'integrity'] as const).flatMap((check) => {
     const [toggle, interval] = check === 'optimize'
       ? ['maintenance.auto_optimize', 'maintenance.auto_optimize_interval_hours'] : ['maintenance.auto_integrity_check', 'maintenance.auto_integrity_check_interval_hours'];
@@ -384,21 +368,11 @@ async function stagingPrunes(r: Rig): Promise<unknown> {
   return r.prunes.map((request) => (request as { keep: number }).keep);
 }
 
-/** How many of twenty manual exports, one a day, backup retention lets go of. */
-async function backupVictims(r: Rig): Promise<number> {
-  for (let i = 0; i < 20; i++) {
-    r.sqlite.run(`INSERT OR REPLACE INTO backups (id, key, created_at, size_bytes, counts_json, schema_version, producer, pinned) VALUES (?, ?, ?, 1, '{}', 1, 'test', 0)`, [`b${i}`, `k${i}`, NOW - i * DAY]);
-  }
-  const decision = await retentionDecision(r.env.db, retentionRows.length);
-  return decision.ready ? decision.victims.length : 0;
-}
-
 async function providerKey(r: Rig): Promise<string | null> {
   const secrets = deploymentSecretStore(r.env.db, r.env.wrappingKey);
   if ((await secrets.describe('openrouter')).configured === false) await secrets.put('openrouter', 'or-contract-key', 'test', NOW);
   return (await r.env.embeddingProvider!())?.modelKey ?? null;
 }
-
 
 async function completionObservation(r: Rig, field: 'model' | 'url'): Promise<unknown> {
   let url: string | null = null;

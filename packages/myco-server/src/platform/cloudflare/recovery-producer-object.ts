@@ -1,5 +1,5 @@
 import { recoveryInventoryIdentity, type RecoveryOmission } from '../../core/recovery-objects.js';
-import { restoreUploadFailed } from '../../db/recovery/restore-jobs.js';
+import { importUploadUnfinished } from '../../db/recovery/restore-jobs.js';
 import { readRecoveryForget } from '../../db/recovery/forget-commands.js';
 import { readExportStartRefusal, releaseExportStart, releaseLapsedOperatorExportStart, reserveExportStart } from '../../db/recovery/export-start.js';
 import { deploymentStore } from './deployment-store.js';
@@ -481,7 +481,7 @@ export class RecoveryProducer extends DurableObject<CloudflareBindings> {
       testRoutes: this.env.HARNESS_LAUNCH_MODE === 'record', requestMs: bounded.requestMs,
     });
     const report = await continueAttempt(checkpoint, {
-      ...ports, restoreFailed: key => restoreUploadFailed(deploymentStore(this.env), key),
+      ...ports, importUnfinished: key => importUploadUnfinished(deploymentStore(this.env), key),
       reserveExportStart: attempt => this.reserveExportStart(attempt, bounded),
     }, bounded);
     if (report.stage === 'download' || report.stage === 'failed') {

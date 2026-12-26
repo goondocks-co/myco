@@ -13,7 +13,7 @@ export const CONTENT_WALL_MS = 2000;
 export const CONTENT_WAKE_JOB_RESERVE = 150;
 
 /** The invocation has no room for another operation. `code` says which allowance ran out; the next invocation may try again. */
-export class ContentLimitReached extends CodedFailure {
+class ContentLimitReached extends CodedFailure {
   constructor(readonly code: ContentLimit) { super(code); }
 }
 

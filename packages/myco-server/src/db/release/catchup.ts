@@ -103,9 +103,6 @@ const STATES_FIRST = refusalCode('release_states_not_canonical');
 const statesCanonical = assertion<[]>({ name: 'releaseCatchup.statesCanonical', refusal: STATES_FIRST,
   when: `EXISTS (SELECT 1 FROM projection_catchup WHERE projection='${RELEASE_PROJECTION}' AND phase='${RELEASE_STATE_PHASE}' AND done=1)` });
 
-const clearChecks = write<[]>({ name: 'releaseCatchup.clearChecks', sql: 'DELETE FROM release_check_due' });
-const clearWork = write<[]>({ name: 'releaseCatchup.clearWork', sql: 'DELETE FROM release_work_due' });
-const clearPropagation = write<[]>({ name: 'releaseCatchup.clearPropagation', sql: 'DELETE FROM release_propagation_due' });
 
 /**
  * Builds what the reconcile reads, in order: each enabled Project's due row, one current state row per record, then one
@@ -126,5 +123,4 @@ export const RELEASE_PROVENANCE_CATCHUP = {
       frontier: () => [statesCanonical.bind()],
     },
   },
-  reset: (): Bound[] => [clearChecks.bind(), clearWork.bind(), clearPropagation.bind()],
 } as const satisfies CatchupFamily;

@@ -117,7 +117,7 @@ export function anchorOf(hash: string): string {
 export const RUN_SIGN_INS_ANCHOR = 'run-sign-ins';
 export const RUN_SIGN_INS_ADDRESS = `${RUNS_PATH}#${RUN_SIGN_INS_ANCHOR}`;
 const ADVANCED_PATH = SETTINGS_SECTIONS.find((section) => section.id === 'advanced')!.to;
-/** Settings › Advanced › Backups: making, keeping and restoring backups, beside the settings that control them. */
+/** Settings › Advanced › Backups: how the server is backed up, beside the settings that control it. */
 export const BACKUPS_ADDRESS = `${ADVANCED_PATH}#backups`;
 /** Settings › Advanced › Upkeep: search upkeep, housekeeping and the store checks, each with a way to run it now. */
 export const UPKEEP_ADDRESS = `${ADVANCED_PATH}#upkeep`;

@@ -90,11 +90,6 @@ const pending = read<[], Phase>({ name: 'projection.pending', sql: `SELECT * FRO
   SELECT projection,phase,after_key,frontier,done,0 AS initialize FROM projection_catchup WHERE done=0
   UNION ALL ${unseeded}
   ) ORDER BY CASE projection WHEN 'run_admission' THEN 0 WHEN 'publication_pins' THEN 1 ELSE 2 END,projection,phase` });
-/**
- * Restart every phase. Only a phase that has progressed takes a new generation: a page sets its frontier in the same
- * commit as its state read, so a phase still at its start has no page in flight, and restarting it twice is a no-op.
- */
-const reset = write<[]>({ name: 'projection.reset', sql: "UPDATE projection_catchup SET done=0,after_key='[]',frontier=NULL,generation=generation+CASE WHEN done=0 AND after_key='[]' AND frontier IS NULL THEN 0 ELSE 1 END" });
 /** A page settles only the generation it read: a phase restarted after that read is never advanced or finished by it. */
 const advance = write<[string, number, string, string, string, number]>({ name: 'projection.advance',
   sql: 'UPDATE projection_catchup SET after_key=?,done=? WHERE projection=? AND phase=? AND after_key=? AND done=0 AND generation=?' });
@@ -154,10 +149,6 @@ export async function catchUpPhase(db: RelationalStore, phase: ProjectionPhase, 
 export async function projectionReadiness(db: RelationalStore, projection: ProjectionName): Promise<'ready' | 'building'> {
   const [rows] = await readSet(db, projectionPhases.bind(projection));
   return everyPhaseDone(FAMILIES.find(family => family.projection === projection)!, rows) ? 'ready' : 'building';
-}
-
-export async function resetProjectionCatchup(db: RelationalStore): Promise<void> {
-  await commit(db, reset.bind(), ...FAMILIES.flatMap(family => ('reset' in family ? family.reset() : [])));
 }
 
 /** Drains atomic pages within a statement and elapsed-time allowance; unfinished phases request another wake. */

@@ -6,8 +6,6 @@ import { cloudflareSourceOf } from '@myco-server-worker/platform/cloudflare/sour
 import { GitHubAccessRefused, githubAppProjects } from '@myco-server-worker/core/github-app.js';
 import { connectByRemote, GITHUB_REQUESTS_PER_PASS } from '@myco-server-worker/core/github-app-connect.js';
 import { projectRepositories, RepositoryConflictError } from '@myco-server-worker/core/repositories.js';
-import { backupArtifact, createBackup } from '@myco-server-worker/core/backup.js';
-import { restoreArtifact } from './helpers/restore-artifact.js';
 import { memberPost, sqliteEnv } from './helpers/fixtures.js';
 import { issueMemberToken } from './helpers/member-token.js';
 import { asOwner, asOwnerPost, MEMBER_PRINCIPAL, MEMBER_SUB, OWNER_ENV, ownerCookie, PRINCIPAL, seedMemberRoleAccount } from './helpers/owner.js';
@@ -338,7 +336,7 @@ describe('a Project repository connected through the Deployment’s GitHub App',
     expect((await r.passes()).connected).toMatchObject([{ projectId: 'proj_raced', fullName: 'example/raced' }]);
   });
 
-  it('leaves a Project a person disconnected unconnected through every automatic pass, and a backup restore keeps it so, until a person connects it', async () => {
+  it('leaves a Project a person disconnected unconnected through every automatic pass, until a person connects it', async () => {
     const r = rig();
     await r.project('proj_source', 'source', 'github.com/example/source');
     expect((await r.call('POST', '/api/github-app/connect', {})).body.connected).toMatchObject([{ projectId: 'proj_source', project: 'source', fullName: 'example/source' }]);
@@ -354,13 +352,6 @@ describe('a Project repository connected through the Deployment’s GitHub App',
     expect((await r.call('GET', '/api/projects/proj_source/repository/remote')).body.match).toMatchObject({ state: 'readable', fullName: 'example/source' });
     expect((await r.call('PUT', '/api/projects/proj_source/repository', choose(OPERATOR.installationId))).status).toBe(200);
     expect((await r.call('GET', '/api/projects/proj_source/repository')).body).toMatchObject({ repository: { updatedBy: PRINCIPAL.id }, disconnected: null });
-    await disconnect();
-    const saved = await createBackup(r.db, r.bucket, { producer: 'repositories-test', now: Date.now() });
-    const target = sqliteEnv();
-    seedMemberRoleAccount(target.sqlite);
-    await restoreArtifact(target.db, { authorization: { kind: 'recovery' }, text: (await backupArtifact(r.db, r.bucket, saved.id))!.text, allowForeignLineage: true });
-    expect(target.sqlite.query('SELECT project_id, disconnected_by FROM project_repository_disconnects').all()).toEqual([{ project_id: 'proj_source', disconnected_by: PRINCIPAL.id }]);
-    expect(target.sqlite.query("SELECT remote, bound_by FROM project_remotes WHERE project_id = 'proj_source'").all()).toEqual([{ remote: 'github.com/example/source', bound_by: PRINCIPAL.id }]);
   });
 
   it('states on the return from GitHub what GitHub confirms of the installation, and marks nothing installed, approved or connected', async () => {

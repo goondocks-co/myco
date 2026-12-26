@@ -239,6 +239,16 @@ it('refuses an object the store no longer holds, and one whose copy does not mat
   const gone = await settle(started(missing), missing.port);
   expect([gone.stage, gone.error]).toEqual(['failed', 'object_missing']);
 
+  // The upload of an import that never finished may be gone; any other missing upload still fails the attempt.
+  const upload = 'restores/rs_left.jsonl';
+  for (const [unfinished, stage, omitted] of [[true, 'complete', 'restore_ended'], [false, 'failed', undefined]] as const) {
+    const left = await staged({ copyObject: async (key, expected) => key === upload ? { status: 'missing' } : { status: 'copied', sha256: expected.sha256 ?? digest('a'), bytes: expected.bytes! } });
+    const held = started(left);
+    held.objectRows.push({ key: upload, source: upload, bytes: 9, sha256: digest('d'), stagedSha256: null, stagedBytes: null });
+    expect((await settle(held, { ...left.port, importUnfinished: async key => unfinished && key === upload })).stage).toBe(stage);
+    expect(held.objectRows.find(object => object.key === upload)!.omission).toBe(omitted);
+  }
+
   // A copy whose own digest disagrees with the digest the source row records is refused, not recorded.
   const changed = await staged({ copyObject: async (_key, expected) => ({ status: 'copied', sha256: digest('f'), bytes: expected.bytes }) });
   const state = started(changed);

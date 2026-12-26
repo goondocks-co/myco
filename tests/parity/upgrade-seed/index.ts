@@ -8,7 +8,7 @@ import { seedLearning } from './learning.ts';
 import { observeMachines, seedMachines, type MachinesSeed } from './machines.ts';
 import { observeRelease, seedRelease, type ReleaseSeed } from './release.ts';
 import { pick, type RouteTarget, type SeedTarget } from './requests.ts';
-import { observeRuns, seedRuns, type RunsSeed } from './runs.ts';
+import { observeExport, observeRuns, seedRuns, type RunsSeed } from './runs.ts';
 import { observeSessions, seedSessionPack, seedSessions, type SessionsSeed } from './sessions.ts';
 import { seedTelemetry } from './telemetry.ts';
 
@@ -18,7 +18,7 @@ import { seedTelemetry } from './telemetry.ts';
  */
 
 interface Seeded { telemetry: { id: string; key: string; beforeUpgrade: number }; link: string | null; sessions: SessionsSeed; knowledge: KnowledgeSeed; machines: MachinesSeed; runs: RunsSeed; release: ReleaseSeed }
-export interface SeededDeployment extends Seeded { observed: Record<string, unknown> }
+export interface SeededDeployment extends Seeded { observed: Record<string, unknown>; exported: unknown }
 
 /** The seeded Deployments, by Deployment id, for the scenario that reads them back after the upgrade. */
 const SEEDED = new Map<string, SeededDeployment>();
@@ -52,11 +52,12 @@ export async function seedDeployment(target: SeedTarget): Promise<SeededDeployme
     capture: { launched: `upgrade-launch-${stamp}`, pending: `upgrade-pending-${stamp}` } });
   const seeded = { telemetry: { id, key, beforeUpgrade: Date.now() }, link, sessions, knowledge, machines, runs, release };
   await seedSessionPack(target, sessions.sibling.sessionId, stamp);
-  await untilPublished(target, () => target.sql('SELECT projection FROM projection_catchup WHERE done=0 LIMIT 1'),
+  // Every projection's catch-up is done and the telemetry totals have no reconciliation due.
+  await untilPublished(target, () => target.sql('SELECT projection FROM projection_catchup WHERE done=0 UNION ALL SELECT id FROM telemetry_totals WHERE work_due=0 LIMIT 1'),
     pending => pending.length === 0, 12);
   // This reply reaches the queue through capture and stays there until the next wake.
   await event(target, `upgrade-queued-${stamp}`, 'response', { responseId: crypto.randomUUID(), text: 'Still waiting for publication' });
-  const result = { ...seeded, observed: await observe(target, seeded) };
+  const result = { ...seeded, observed: await observe(target, seeded), exported: await observeExport(target, runs.backup) };
   SEEDED.set(target.deploymentId, result);
   return result;
 }

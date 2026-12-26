@@ -12,6 +12,7 @@ import { readWorkNow } from '@myco-server-worker/read/work-now.js';
 import { heldBy } from '@myco-server-worker/core/limits.js';
 import { NO_LIMITS } from '@myco-server-worker/db/runs/claim.js';
 import { schemaD1Root } from './helpers/schema-template.js';
+import { resetProjectionCatchup } from './helpers/projection-rebuild.js';
 
 it('keeps exact queue counts and oldest identities through claim, requeue, deletion and cross-Project keys', async () => {
   const f = await budgetFixture();
@@ -210,7 +211,6 @@ it('readies manual admission before historical catch-up and shows no empty queue
     f.sqlite.run(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<5000)
       INSERT INTO agent_runs(project_id,id,agent_id,task,status,started_at,completed_at)
       SELECT 'proj_1','history-'||i,'myco-agent','title-summary','completed',1,2 FROM n`);
-    const {resetProjectionCatchup}=await import('@myco-server-worker/db/projections/catchup.js');
     await resetProjectionCatchup(f.db);
     expect((await readWorkNow(f.serverEnv,{kind:'named',projectIds:['proj_1']},{kind:'named',projectIds:['proj_1']},f.now,false)).waiting.some(row=>row.key==='queued:building')).toBe(false);
     const manual=f.queue('manual','manual');
@@ -227,7 +227,6 @@ it('shows the real wait after catch-up readies a run refused while the queue bui
   try {
     const { claimNextRun } = await import('@myco-server-worker/core/harness.js');
     const { offeredHarness } = await import('./helpers/offered-harness.js');
-    const { resetProjectionCatchup } = await import('@myco-server-worker/db/projections/catchup.js');
     f.queue('building-manual', 'manual');
     await resetProjectionCatchup(f.db);
     const { recordQueued } = await import('@myco-server-worker/db/runs/claim.js');

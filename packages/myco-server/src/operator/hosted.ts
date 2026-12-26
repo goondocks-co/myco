@@ -14,5 +14,5 @@ export {
 } from '../db/recovery/export-start.js';
 export { IMPORT_IDENTITY_SQL, IMPORT_PARTS_SQL, IMPORT_TABLES_SQL, importIdentityOf, importUnderway } from '../db/recovery/hosted-import.js';
 export { recoveryHoldOf, recoveryHoldSql } from '../db/recovery/holds.js';
-export { FAILED_RESTORE_UPLOAD_SQL } from '../db/recovery/restore-jobs.js';
+export { UNFINISHED_IMPORT_UPLOAD_SQL } from '../db/recovery/restore-jobs.js';
 export { THIN_LEARNING_PAUSE_VERSION, THIN_LEARNING_REMOVAL_VERSION, thinLearningUpgradeAdmission } from '../db/thin-learning-admission.js';

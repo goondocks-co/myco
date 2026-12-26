@@ -110,11 +110,6 @@ const joined = async ({ target }: Asked): Promise<Needed> => ({ memberId: (await
 let accounts = 830_000_000;
 const linked = async ({ target }: Asked): Promise<Needed> => { const sub = String(accounts += 1); return { memberId: (await person(target, sub)).id, sub }; };
 const grant = async (asked: Asked): Promise<Needed> => ({ grantId: (await posted(asked.target, `${project(asked)}/grants`, { label: 'walk spare' }, 201)).id });
-/** A restore the store interrupted, which waits to be continued or stopped. */
-const restoring = async ({ target, at }: Asked): Promise<Needed> => {
-  expect((await fetch(`${target.url}/__parity/stop-race/arm`, { method: 'POST', body: JSON.stringify({ memberId: 'nobody', write: 'INTO machine_claims', fail: true }) })).status).toBe(200);
-  return { restoreId: (await posted(target, `/api/backups/${at.backupId}/restore`, {}, 202)).job.id };
-};
 /** A repository the sender's own machine reported. */
 async function reported({ target, persona }: Asked): Promise<Needed> {
   const { machineId, token } = await persona.spare!();
@@ -177,7 +172,7 @@ async function bindOperator({ target, now }: Asked, machineId = 'operator', memb
 const alike = (names: readonly string[], write: Writing = {}): Record<string, Writing> => Object.fromEntries(names.map(name => [name, write]));
 
 const GIVEN: Record<string, Writing> = {
-  ...alike(['POST /v1/logs', 'POST /v1/metrics', 'POST /api/wake', 'POST /auth/logout', 'POST /api/backups', 'POST /api/backups/{backupId}/restore-preview', 'POST /api/backups/{backupId}/verify',
+  ...alike(['POST /v1/logs', 'POST /v1/metrics', 'POST /api/wake', 'POST /auth/logout',
     'POST /api/github-app/connect', 'POST /api/projects/{projectId}/release-provenance/check']),
   ...alike(['POST /api/recovery/exports', 'POST /api/recovery/exports/forget-unsettled'], { absent: NO_RECOVERY }),
   ...alike(['POST /api/telemetry/keys/{keyId}/revoke', 'POST /api/telemetry/keys/{keyId}/rotate'], { needs: telemetryKey }),
@@ -186,7 +181,6 @@ const GIVEN: Record<string, Writing> = {
   ...alike(['POST /api/members/{memberId}/revoke', 'POST /api/members/{memberId}/link-github'], { needs: joined }),
   ...alike(['PUT /members/projects/{projectId}/members/{memberId}', 'PUT /api/projects/{projectId}/members/{memberId}'], { needs: linked }),
   ...alike(['POST /api/projects/{projectId}/grants/{grantId}/rotate', 'POST /api/projects/{projectId}/grants/{grantId}/revoke'], { needs: grant }),
-  ...alike(['POST /api/backups/restores/{restoreId}/stop', 'POST /api/backups/restores/{restoreId}/continue'], { needs: restoring }),
   ...alike(['POST /api/uncaptured/{machineId}/{rootKey}/dismiss', 'POST /api/uncaptured/{machineId}/{rootKey}/restore'], { needs: reported }),
   ...alike(['POST /api/credentials/{id}/revoke', 'POST /api/machines/{machineId}/stop'], { needs: spared }),
   ...alike(['POST /tokens/refresh', 'POST /members/credential/revoke'], ofItself(spared)),
@@ -330,17 +324,6 @@ const GIVEN: Record<string, Writing> = {
   'POST /api/projects/{projectId}/spores/{sporeId}/restore': { needs: async asked => { const held = await noted(asked); await posted(asked.target, `${project(asked)}/spores/${held.sporeId}/retire`, { revision: 0, reason }); return held; }, ask: (_, path) => ({ path, body: { revision: 1 } }) },
   'POST /api/projects/{projectId}/spores/{sporeId}/erase': { needs: noted, ask: (_, path) => ({ path, body: { revision: 0 } }) },
 
-  // A backup that carries people is the owner's alone to restore, which only the backup itself tells.
-  'POST /api/backups/{backupId}/restore': { refuses: { administrator: 'not_owner' } },
-  'POST /api/backups/{backupId}/pin': { ask: () => ({ body: { pinned: true } }) },
-  'POST /api/backups/restore-upload': {
-    needs: async ({ target, at }) => {
-      const response = await fetch(`${target.url}/api/backups/${at.backupId}/artifact`, { headers: { ...target.ownerHeaders(), origin: target.url } });
-      expect(response.status).toBe(200);
-      return { artifact: `${JSON.stringify({ ...JSON.parse((await response.text()).split('\n')[0]!) as object, producer: 'parity', counts: {} })}\n` };
-    },
-    ask: (_, body) => ({ body }),
-  },
   'POST /api/github-app/accounts': { ask: () => ({ body: { installationId: PARITY_OPERATOR.installationId } }) },
   'DELETE /api/github-app/accounts/{accountId}': { undo: ({ target }) => posted(target, '/api/github-app/accounts', { installationId: PARITY_OPERATOR.installationId }) },
 
