@@ -75,7 +75,7 @@ export const runnerOperations = {
   /** Bind the successor the runner staged; see `rotateRunnerCredential` for idempotence and the refresh window. */
   rotate: ({ db, now, ...credential }: RunnerCaller, { candidate }: { candidate: unknown }) => rotateRunnerCredential(db, credential, candidate, now),
   /** Give back the job this runner stopped to update its machine: it starts again on any runner and is not counted as interrupted. */
-  handBack: async ({ db, runnerId, now }: RunnerCaller) => ({ handedBack: await releaseRunsOfRunner(db, runnerId, now) }),
+  handBack: async ({ db, runnerId, now }: RunnerCaller, { attemptId }: { attemptId: string }) => ({ handedBack: await releaseRunsOfRunner(db, { runnerId, attemptId }, now) }),
   /** The models the runner listed for one agent it offers. */
   recordModels: ({ db, runnerId, now }: RunnerCaller, catalog: ModelCatalog) => recordModelCatalog(db, { owner: { kind: 'runner', runnerId }, catalog, now }),
   /** How a test this runner claimed goes. Another runner's test, and one whose time ran out, is not its to report. */

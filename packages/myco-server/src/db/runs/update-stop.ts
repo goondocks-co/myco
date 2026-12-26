@@ -87,10 +87,11 @@ const stops = stopRunsSql({ now: '?1', held: `${heldRunSql(`(?1-${SERVICE_STOPPE
  */
 export const releaseRunsLapsedInUpdate = (now: number) => stops.map(stop => stop.bind(now));
 
-const handedBack = stopRunsSql({ now: '?1', held: heldRunSql('?1', 'r.leased_runner_id=?2'), when: "EXISTS(SELECT 1 FROM runners WHERE id=?2 AND state<>'removed')", update: 'machine' })
-  .map((sql, at) => write<[now: number, runner: string], { id: string }>({ name: `runs.handedBack${at}`, sql }));
-/** Gives back the run a runner holds, for the update of its machine: how many it held. A run that has ended is not one it holds. */
-export async function releaseRunsOfRunner(db: RelationalStore, runnerId: string, now: number): Promise<number> {
-  const results = await commit(db, ...handedBack.map(stop => stop.bind(now, runnerId)));
+const handedBack = stopRunsSql({ now: '?1', held: heldRunSql('?1', 'r.leased_runner_id=?2 AND r.dispatched_by=?3'),
+  when: "EXISTS(SELECT 1 FROM runners WHERE id=?2 AND state<>'removed') AND EXISTS(SELECT 1 FROM member_credentials WHERE id=?3)", update: 'machine' })
+  .map((sql, at) => write<[now: number, runner: string, attempt: string], { id: string }>({ name: `runs.handedBack${at}`, sql }));
+/** Gives back the attempt a runner was stopped in, for the update of its machine: how many it held. One that has ended, or that another attempt followed, is not held: a late or repeated request takes nothing from the next job. */
+export async function releaseRunsOfRunner(db: RelationalStore, { runnerId, attemptId }: { runnerId: string; attemptId: string }, now: number): Promise<number> {
+  const results = await commit(db, ...handedBack.map(stop => stop.bind(now, runnerId, attemptId)));
   return results.reduce((released, { results: runs }) => released + runs.length, 0);
 }

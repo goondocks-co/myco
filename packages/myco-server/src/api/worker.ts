@@ -129,8 +129,9 @@ export const handleWorkerModels = runnerOperation('recordModels', objectBody((as
 (result, { models }) => ok(result.recorded ? { persisted: true, recorded: true, models: models.length }
   : { persisted: true, ...result, reason: 'List the models again; this list is no longer current.' }));
 
-/** Take back the job this runner stopped so that its machine could update. It names no job: a runner holds one at a time, and one that ended first is not held. */
-export const handleWorkerHandBack = runnerOperation('handBack', objectBody(() => undefined), (outcome) => ok({ persisted: true, ...outcome }));
+/** Take back the attempt this runner stopped so that its machine could update. One that ended first is not held. */
+export const handleWorkerHandBack = runnerOperation('handBack', objectBody(({ attemptId }) => typeof attemptId === 'string' ? { attemptId }
+  : ok({ persisted: true, handedBack: 0, reason: 'a job is given back by its attemptId' })), (outcome) => ok({ persisted: true, ...outcome }));
 
 /**
  * Store one page of the step log a worker observed for an attempt it drove (`db/runs/steps.ts`). The attempt, not a

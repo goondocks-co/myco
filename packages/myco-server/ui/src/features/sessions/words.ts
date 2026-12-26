@@ -98,19 +98,21 @@ export interface MemberChoice {
 /**
  * The member filter, one choice for each person. Only a member whose label
  * names them is offered: one whose label is only their id would have to show
- * the id. People of the same name are told apart by when they joined, or
- * numbered where that is not known. Myco's own account reads "Myco".
+ * the id. People of the same name are told apart by their standing on the
+ * server, and numbered where that is the same. Myco's own account reads "Myco".
  */
 export function memberFilter(members: readonly MemberChoice[], picked: string): FilterDefinition {
   const named = members.flatMap((member) => {
     const name = member.id === MYCO_MEMBER_ID ? 'Myco' : memberLabel(member);
     return name === null ? [] : [{ member, name }];
   });
+  const which = ({ revokedAt, createdAt }: MemberChoice) => revokedAt != null ? 'removed' : createdAt === undefined ? '' : `joined ${dayWords(createdAt)}`;
   const options: SelectOption[] = named.map(({ member, name }) => {
-    const alike = named.filter((other) => other.name === name);
+    const alike = named.filter((other) => other.name === name).map((other) => other.member);
     if (alike.length === 1) return { value: member.id, label: name };
-    const which = member.revokedAt != null ? 'removed' : member.createdAt !== undefined ? `joined ${dayWords(member.createdAt)}` : String(alike.findIndex((other) => other.member.id === member.id) + 1);
-    return { value: member.id, label: `${name} (${which})` };
+    const same = alike.filter((other) => which(other) === which(member));
+    const told = [which(member), same.length === 1 ? '' : String(same.indexOf(member) + 1)].filter((part) => part !== '');
+    return { value: member.id, label: `${name} (${told.join(', ')})` };
   });
   options.sort((a, b) => a.label.localeCompare(b.label));
   if (picked !== 'all' && !options.some((option) => option.value === picked)) options.push({ value: picked, label: picked });

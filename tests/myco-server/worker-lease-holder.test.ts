@@ -100,8 +100,10 @@ describe('a renewal or an end is for the attempt it names', () => {
       r.e.sqlite.run("INSERT INTO runner_update_requests(runner_id,id,requested_at) VALUES(?,'asked',?)", [runnerWorker(mac, 'm1').runnerId, now]);
       expect(await r.route(mac, '/worker/lease', named)).toMatchObject({ held: true, updateRequest: { id: 'asked', requestedAt: now } });
       const vm = await r.worker('mem_vm', 'local_vm');
-      expect(await r.route(vm, '/worker/hand-back', {})).toEqual({ persisted: true, handedBack: 0 });
-      expect([await r.route(mac, '/worker/hand-back', {}), await r.route(mac, '/worker/hand-back', {})]).toEqual([{ persisted: true, handedBack: 1 }, { persisted: true, handedBack: 0 }]);
+      expect(await r.route(vm, '/worker/hand-back', named)).toEqual({ persisted: true, handedBack: 0 });
+      // A late request for an attempt before this one, or for none, takes nothing.
+      for (const body of [{}, { attemptId: 'attempt_before' }]) expect(await r.route(mac, '/worker/hand-back', body)).toMatchObject({ handedBack: 0 });
+      expect([await r.route(mac, '/worker/hand-back', named), await r.route(mac, '/worker/hand-back', named)]).toEqual([{ persisted: true, handedBack: 1 }, { persisted: true, handedBack: 0 }]);
     } else {
       r.e.sqlite.run(`INSERT INTO server_operator(id,machine_id,member_id,bound_at,generation,fingerprint,serving_version,serving_release)
       SELECT 1,machine_id,'mem_mac',?,'g','f','v','2.0.0' FROM runners WHERE id=?`, [now, runnerWorker(mac, 'm1').runnerId]);

@@ -410,7 +410,7 @@ test('a curation run a schedule started ends when its machine gives it back for 
   try {
     await f.enable(); await f.add('decision-a'); await f.add('gotcha-b'); await f.discover();
     const first = await f.poll(); if (!first.claimed) throw new Error('not claimed');
-    expect(await releaseRunsOfRunner(f.db, f.principal.runnerId, f.now)).toBe(1);
+    expect(await releaseRunsOfRunner(f.db, { runnerId: f.principal.runnerId, attemptId: first.run.attemptId }, f.now)).toBe(1);
     expect((await getRun(f.db, scope, first.run.id))!.status).toBe('skipped');
     const again = await f.poll(); if (!again.claimed) throw new Error('not claimed again');
     expect(again.run).toMatchObject({ task: 'curate-spores', instruction: expect.stringContaining('gotcha-b') });

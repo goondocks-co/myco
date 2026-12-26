@@ -283,7 +283,7 @@ const GIVEN: Record<string, Writing> = {
   'POST /worker/agent-tests/{testId}': { ask: () => ({ body: { done: [], state: 'running' } }) },
   'POST /worker/lease': { needs: driven, ask: (_, body) => ({ body }), undo: stopped },
   'POST /worker/end': { needs: driven, ask: (_, run) => ({ body: { ...run, status: 'failed', error: reason } }) },
-  'POST /worker/hand-back': { needs: driven, undo: (asked, { runId }) => cancelRun(in_(asked), runId!) },
+  'POST /worker/hand-back': { needs: driven, ask: (_, { attemptId }) => ({ body: { attemptId } }), undo: (asked, { runId }) => cancelRun(in_(asked), runId!) },
   'POST /worker/steps': { needs: driven, ask: (_, run) => ({ body: { ...run, ...step(run.attemptId!) } }), undo: stopped },
   'POST /worker/repository': {
     needs: async asked => { const { url, branch } = await connection(asked); return { ...await taken(asked, (await dispatch(in_(asked), 'canopy-map')).runId), url: url!, branch: branch! }; },

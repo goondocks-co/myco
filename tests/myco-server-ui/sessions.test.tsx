@@ -371,6 +371,7 @@ describe('the sessions table', () => {
     const choices = (members: Parameters<typeof memberFilter>[0]) => memberFilter(members, 'all').options.slice(1).map((o) => [o.value, o.label]);
     expect(choices([joined('mem_1'), joined('mem_2', NOW)])).toEqual([['mem_1', `Ada (joined ${dayWords(TODAY)})`], ['mem_2', 'Ada (removed)']]);
     expect(choices([{ id: 'mem_1', label: 'Ada' }, { id: 'mem_2', label: 'Ada' }])).toEqual([['mem_1', 'Ada (1)'], ['mem_2', 'Ada (2)']]);
+    expect(choices([joined('mem_1', NOW), joined('mem_2', NOW)])).toEqual([['mem_1', 'Ada (removed, 1)'], ['mem_2', 'Ada (removed, 2)']]);
   });
 });
 

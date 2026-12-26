@@ -315,7 +315,7 @@ for (const kind of ['cards', 'learning'] as const) it(`bounds consecutive ${kind
       if (attempt > 1) {
         updated.push(claim.id);
         if (attempt === 2) await interrupt(claim.id, at);
-        else expect(await releaseRunsOfRunner(db, principal.runnerId, at)).toBe(1);
+        else expect(await releaseRunsOfRunner(db, { runnerId: principal.runnerId, attemptId: claim.attemptId }, at)).toBe(1);
         expect(await endLeasedRun(env, { principal, now: at }, { projectId: 'project', runId: claim.id, attemptId: claim.attemptId, status: 'completed' })).toMatchObject({ ended: false });
         const again = await poll(at);
         if (!again.claimed) throw new Error('work stopped for an update not claimed at once');

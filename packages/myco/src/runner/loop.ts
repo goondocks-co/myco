@@ -1373,7 +1373,7 @@ async function claimUntilStopped(options: WorkerOptions, wake: WakeWatch, admitI
     const signal = within(options.signal, requestMs);
     let answer: WorkerAnswer;
     for (;;) {
-      answer = await noticing(requestMs, () => post({ ...options, signal }, RUNNER_HAND_BACK_PATH, {}));
+      answer = await noticing(requestMs, () => post({ ...options, signal }, RUNNER_HAND_BACK_PATH, { attemptId: run.attemptId }));
       if (answer.kind !== 'unreachable' || signal.aborted) break;
       await pause(retryWaitOf(answer, Math.max(options.pollIdleMs, 1)), signal);
     }

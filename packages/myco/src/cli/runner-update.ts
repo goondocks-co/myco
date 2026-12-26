@@ -91,13 +91,12 @@ function jobWords({ task, since }: NonNullable<ReturnType<typeof runningJob>>, n
 }
 
 /** Give the server back the job this runner was stopped in. A server that takes none back starts it again once its lease ends, and the update goes on either way. */
-async function handBack(serverUrl: string, home: string, deps: RunnerUpdateCliDeps, wasRunning: boolean): Promise<void> {
+async function handBack(serverUrl: string, home: string, deps: RunnerUpdateCliDeps, attemptId: string | null): Promise<void> {
   const signal = runnerRequestSignal();
   for (;;) {
     const token = readRunnerRecord(serverUrl, home)?.token;
-    const answer = token === undefined ? undefined : await postRunnerRoute(serverUrl, token, RUNNER_HAND_BACK_PATH, {}, deps.fetch, signal, home);
+    const answer = token === undefined ? undefined : await postRunnerRoute(serverUrl, token, RUNNER_HAND_BACK_PATH, { attemptId }, deps.fetch, signal, home);
     if (answer?.class === 'acked' && typeof answer.body.handedBack === 'number') return;
-    if (!wasRunning) return;
     if (answer?.class !== 'retry' || signal.aborted) break;
     await new Promise(resolve => setTimeout(resolve, HAND_BACK_RETRY_MS));
   }
@@ -106,8 +105,8 @@ async function handBack(serverUrl: string, home: string, deps: RunnerUpdateCliDe
 
 /** The runner service as stopped for an immediate update. */
 interface StoppedRunner {
-  /** Whether it was at work on a job. */
-  hadJob: boolean;
+  /** The job it was at work on. */
+  job?: ReturnType<typeof runningJob>;
   runner: number | null;
   /** Whether it has been started again since. */
   serving: boolean;
@@ -139,9 +138,10 @@ export async function updateRunner(serverUrl: string, checkOnly: boolean, deps: 
   const options = { platform: target.platform, runner: deps.runner };
   if (!workerServiceStatus(target, options).installed) throw new Error('runner service is not installed; run myco runner install first');
   const lockDir = deps.lockDir ?? workerLockDir(deps.home);
-  const holder = workerHolder(lockDir, serverUrl);
   out('Checking whether a newer release exists.');
   const found = await update.available(selection, deps.sourceArtifact);
+  // Read once the wait for the releases is over: the runner may have been started again meanwhile.
+  const holder = workerHolder(lockDir, serverUrl);
   const { currentVersion } = update.statusPayload();
   // A runner reports the program it runs before it records what it can do. Another runner's update may have replaced that program on disk.
   const reported = readRunnerUpdateState(home).reports?.[serverUrl]?.currentVersion;
@@ -153,7 +153,7 @@ export async function updateRunner(serverUrl: string, checkOnly: boolean, deps: 
     if (!ready.runs) throw new Error('Immediate update refused before stopping the runner. ' + ready.detail +
       ' Run myco runner update --server ' + serverUrl + ' from the installed runner release.');
   }
-  const stopped: StoppedRunner = { hadJob: false, runner: holder?.pid ?? null, serving: false, ...(replaced === undefined ? {} : { replaced }) };
+  const stopped: StoppedRunner = { runner: holder?.pid ?? null, serving: false, ...(replaced === undefined ? {} : { replaced }) };
   /** Leave the service running, by whoever is to start it. */
   const resume = (): void => {
     const pending = readRunnerUpdateState(home);
@@ -179,7 +179,7 @@ export async function updateRunner(serverUrl: string, checkOnly: boolean, deps: 
   });
   const job = holder === null ? undefined : runningJob(runnerRunRoot(serverUrl, home), holder.pid);
   if (job !== undefined) out(`Stopping the running job: ${jobWords(job, (deps.now ?? Date.now)())}. It starts again by itself after the update.`);
-  stopped.hadJob = job !== undefined;
+  stopped.job = job;
   out('Stopping runner service for immediate update.');
   try {
     stopService(spec, options);
@@ -297,7 +297,7 @@ async function updateRunnerIdle(serverUrl: string, checkOnly: boolean, deps: Run
     if (immediate) {
       const left = await endLeftAgents(runnerRunRoot(serverUrl, home), immediate.runner);
       if (left.length > 0) throw new Error(`what the stopped job started is still running (${(deps.platform ?? process.platform) === 'win32' ? 'process' : 'process group'} ${left.join(', ')}); end it and try again; no update applied`);
-      await handBack(serverUrl, home, deps, immediate.hadJob);
+      if (immediate.job !== undefined) await handBack(serverUrl, home, deps, immediate.job.attemptId);
       if (immediate.replaced !== undefined) {
         const { currentVersion, channel } = update.statusPayload();
         out(`Myco: from ${immediate.replaced} to ${currentVersion} on channel ${selection.channel ?? channel} (installed already; this runner starts again on it).`);

@@ -322,9 +322,9 @@ function recordedRuns(root: string): RunDirectoryManifest[] {
   });
 }
 
-/** The job the runner process `pid` works on, and since when; undefined where it works on none that is recorded. */
-export function runningJob(root: string, pid: number): { task: string | null; since: number | null } | undefined {
-  const jobs = recordedRuns(root).flatMap((run) => run.purpose === 'attempt' && run.pid === pid ? [{ task: run.task ?? null, since: run.allocatedAt ?? null }] : []);
+/** The job the runner process `pid` works on, the attempt it is, and since when; undefined where it works on none that is recorded. */
+export function runningJob(root: string, pid: number): { task: string | null; attemptId: string | null; since: number | null } | undefined {
+  const jobs = recordedRuns(root).flatMap((run) => run.purpose === 'attempt' && run.pid === pid ? [{ task: run.task ?? null, attemptId: run.attemptId, since: run.allocatedAt ?? null }] : []);
   return jobs.sort((left, right) => (left.since ?? 0) - (right.since ?? 0))[0];
 }
 

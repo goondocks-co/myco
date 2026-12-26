@@ -149,8 +149,8 @@ function variantSql(shape: Shape): string {
     `({fidelity} = 0 OR (${FULL_FIDELITY}))`,
     '({branch} IS NULL OR s.branch = {branch})',
     '({agent} IS NULL OR s.agent = {agent})',
-    // The member whose credential started the session, by id or by name.
-    '({member} IS NULL OR EXISTS (SELECT 1 FROM member_credentials c JOIN members m ON m.id = c.member_id WHERE c.id = s.created_by_token_id AND {member} IN (m.id, m.label)))',
+    // The member whose credential started the session, by id, or by name where no member has that id.
+    '({member} IS NULL OR EXISTS (SELECT 1 FROM member_credentials c JOIN members m ON m.id = c.member_id WHERE c.id = s.created_by_token_id AND (m.id = {member} OR (m.label = {member} AND NOT EXISTS (SELECT 1 FROM members WHERE id = {member})))))',
     // Open and ended as the page shows them, each session under one. Given the quiet instant, open is live and ended is
     // not. Without it, open is no end recorded, and a session working again after its recorded end is open while it
     // works: the working read lists it as open, and a read of ended sessions judged at an instant leaves it out.
