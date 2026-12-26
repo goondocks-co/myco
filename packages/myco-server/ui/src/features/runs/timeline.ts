@@ -1,3 +1,4 @@
+import { count } from '@goondocks/myco-shared/count-words';
 import { shortTime } from '../work/words';
 import type { Counts, RunHoursAnswer } from './RunsPage';
 
@@ -84,7 +85,7 @@ export function gapsOf(answer: Pick<RunHoursAnswer, 'window' | 'lanes'>, now: nu
 export type GapVerdict = 'normal' | 'look' | 'unrecorded';
 export interface GapReading { verdict: GapVerdict; headline: string; facts: string[] }
 
-const runs = (n: number) => `${n.toLocaleString()} run${n === 1 ? '' : 's'}`;
+const runs = (n: number) => count(n, 'run');
 function names(list: readonly string[]): string {
   if (list.length <= 2) return list.join(' and ');
   return `${list.slice(0, 2).join(', ')} and ${list.length - 2} more`;

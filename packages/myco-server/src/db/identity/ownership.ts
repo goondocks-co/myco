@@ -3,11 +3,11 @@ import { isSystemMember, personMemberSql } from '../../auth/member-kind.js';
 import { memberWriteOutcome } from '../../auth/member-write-refusal.js';
 import type { MemberRole } from '../../auth/roles.js';
 import type { RelationalStore } from '../../core/adapters.js';
-import { FOREIGN_LINEAGE_REVOKER } from '../../constants.js';
 import { assertion, commitNamed, first, read, readSet, refused, refusalCode, write } from '../index.js';
 import { demotionEndings } from './binding-endings.js';
 import { nobodyBeingPlaced, PLACEMENT_UNFINISHED } from './placement-guard.js';
 import { deploymentOwnerSql, linkedHumanAdminSql, removableAdministratorSql } from './ownership-policy.js';
+import { endLiveTelemetryKeys } from '../telemetry/keys.js';
 
 export class OwnershipRefusal extends Error {
   constructor(readonly code: 'not_owner' | 'owner_pending' | 'invalid_owner' | 'invalid_member' | 'active_owner' | 'last_admin' | 'revision_conflict' | 'not_admin' | 'owner_already_recorded' | 'backfill_pending' | typeof PLACEMENT_UNFINISHED) { super(code); }
@@ -87,17 +87,17 @@ export async function transferOwnership(db: RelationalStore, actor: string, cand
 
 interface MemberRoleOutcome { memberId: string; role: MemberRole; roleRevision: string }
 
-const memberRoleRow = read<[member: string], { role: MemberRole; role_revision: number; revoked_at: number | null; revoked_by: string | null }>({
-  name: 'ownership.memberRole', sql: 'SELECT role,role_revision,revoked_at,revoked_by FROM members WHERE id=?1',
+const memberRoleRow = read<[member: string], { role: MemberRole; role_revision: number; revoked_at: number | null }>({
+  name: 'ownership.memberRole', sql: 'SELECT role,role_revision,revoked_at FROM members WHERE id=?1',
 });
-const roleChangeAdmitted = assertion<[member: string, held: number, foreign: string, revision: string, previous: string, actor: string, role: string]>({
+const roleChangeAdmitted = assertion<[member: string, removedAt: number | null, revision: string, previous: string, actor: string, role: string]>({
   name: 'ownership.roleChangeAdmitted', refusal: OWNERSHIP_STATE_CHANGED,
-  when: `EXISTS (SELECT 1 FROM members WHERE id=?1 AND ${personMemberSql('id')} AND (revoked_at IS NULL OR (?2=1 AND revoked_by=?3))
-    AND role_revision=?4 AND role=?5 AND ${deploymentOwnerSql('?6')} AND (?7='admin' OR (${removableAdministratorSql('members')})))`,
+  when: `EXISTS (SELECT 1 FROM members WHERE id=?1 AND ${personMemberSql('id')} AND revoked_at IS ?2
+    AND role_revision=?3 AND role=?4 AND ${deploymentOwnerSql('?5')} AND (?6='admin' OR (${removableAdministratorSql('members')})))`,
 });
-const roleChange = write<[role: string, member: string], { role: MemberRole; roleRevision: string }>({
+const roleChange = write<[role: string, member: string, now: number], { role: MemberRole; roleRevision: string }>({
   name: 'ownership.roleChange',
-  sql: `UPDATE members SET role=?1,role_revision=role_revision+1,revoked_at=NULL,revoked_by=NULL WHERE id=?2
+  sql: `UPDATE members SET role=?1,role_revision=role_revision+1,readmitted_at=CASE WHEN revoked_at IS NULL THEN readmitted_at ELSE ?3 END,revoked_at=NULL,revoked_by=NULL WHERE id=?2
     RETURNING role,CAST(role_revision AS TEXT) AS roleRevision`,
 });
 const roleChangeAudit = write<[previous: string, actor: string, now: number, member: string]>({
@@ -108,22 +108,24 @@ const roleChangeAudit = write<[previous: string, actor: string, now: number, mem
 
 /**
  * Role changes and their immutable receipts share one batch, with authorization and recovery checked at the write.
- * A member an import from another Deployment held (`FOREIGN_LINEAGE_REVOKER`) is re-admitted by the role the owner
- * assigns it, the same role included; the receipt records that admission. Every other revoked member stays revoked.
+ * A person without access, removed or held by an import from another Deployment, is re-admitted by the role the owner
+ * assigns them, the same role included; the receipt records that admission. Removal advances the role revision, so a
+ * change reviewed while they still had access re-admits nobody. What ended with their access stays ended: a
+ * dashboard session from before the re-admission is refused, and a telemetry key they made that is still open ends here.
  * While people are being placed nobody is made a plain member: what that ends is judged by memberships still being written.
  */
 export async function changeMemberRole(db: RelationalStore, actor: string, memberId: string, role: MemberRole, revision: string, now: number): Promise<MemberRoleOutcome> {
   await requireOwner(db, actor);
   const before = await first(db, memberRoleRow.bind(memberId));
-  const held = before !== null && before.revoked_at !== null && before.revoked_by === FOREIGN_LINEAGE_REVOKER;
-  if (before === null || (before.revoked_at !== null && !held) || isSystemMember(memberId)) throw new OwnershipRefusal('invalid_member');
+  if (before === null || isSystemMember(memberId)) throw new OwnershipRefusal('invalid_member');
   if (String(before.role_revision) !== revision) throw new OwnershipRefusal('revision_conflict');
-  if (before.role === role && !held) return { memberId, role, roleRevision: revision };
+  if (before.role === role && before.revoked_at === null) return { memberId, role, roleRevision: revision };
   if (memberId === actor && role === 'member') throw new OwnershipRefusal('active_owner');
   const { change } = await revisionBound(() => commitNamed(db, {
     settled: role === 'member' ? [nobodyBeingPlaced.bind()] : [],
-    admitted: roleChangeAdmitted.bind(memberId, held ? 1 : 0, FOREIGN_LINEAGE_REVOKER, revision, before.role, actor, role),
-    change: roleChange.bind(role, memberId),
+    admitted: roleChangeAdmitted.bind(memberId, before.revoked_at, revision, before.role, actor, role),
+    change: roleChange.bind(role, memberId, now),
+    keys: before.revoked_at === null ? [] : endLiveTelemetryKeys(now, memberId),
     ended: role === 'member' ? demotionEndings(memberId, actor, now) : [],
     audit: roleChangeAudit.bind(before.role, actor, now, memberId),
   }));

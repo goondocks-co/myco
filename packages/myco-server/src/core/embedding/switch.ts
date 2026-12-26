@@ -1,3 +1,4 @@
+import { count } from '@goondocks/myco-shared/count-words';
 import { runStatus } from '@goondocks/myco-shared/vocabulary';
 import { passedOverHealth } from '../../db/embeddings/health.js';
 import { EmbeddingSwitchFailure, providerFailureAction as switchFailureAction } from './provider-failure.js';
@@ -77,11 +78,11 @@ const unresolved = (model: string): string => `This server now reads ${model} di
 async function stallReason(env: Pick<ServerEnv, 'db'>, sw: EmbeddingSwitch, lastMoved: number, now: number): Promise<string | null> {
   if (sw.state !== 'building' || now - lastMoved < SWITCH_STALL_MS) return null;
   const minutes = Math.floor((now - lastMoved) / 60_000);
-  if (sw.retryAt !== null) return `Rebuilding search has not moved for ${minutes} minutes: the new model has failed ${sw.failures} ${sw.failures === 1 ? 'time' : 'times'} in a row.`;
+  if (sw.retryAt !== null) return `Rebuilding search has not moved for ${count(minutes, 'minute')}: the new model has failed ${count(sw.failures, 'time')} in a row.`;
   const latest = await deploymentLatestTaskRun(env.db, EMBEDDING_TASK, lastMoved);
-  if (latest === null) return `No embedding run has started in the last ${minutes} minutes, so rebuilding search has not moved.`;
-  if (latest.status === runStatus.key.failed) return `Rebuilding search has not moved for ${minutes} minutes: the last embedding run failed (“${latest.error ?? 'no reason given'}”).`;
-  return `Rebuilding search has not moved for ${minutes} minutes, though embedding runs keep starting.`;
+  if (latest === null) return `No embedding run has started in the last ${count(minutes, 'minute')}, so rebuilding search has not moved.`;
+  if (latest.status === runStatus.key.failed) return `Rebuilding search has not moved for ${count(minutes, 'minute')}: the last embedding run failed (“${latest.error ?? 'no reason given'}”).`;
+  return `Rebuilding search has not moved for ${count(minutes, 'minute')}, though embedding runs keep starting.`;
 }
 
 /** A list of passed-over sources as a reader sees it. */

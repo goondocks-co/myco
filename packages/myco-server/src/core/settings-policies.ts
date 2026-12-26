@@ -1,7 +1,8 @@
+import { count } from '@goondocks/myco-shared/count-words';
 import { SERVER_AUTOMATIC, SERVER_CHANNEL } from '../constants.js';
 import { serverUpdatePolicy } from './server-updates.js';
 import { DIRECT_CALLS_PER_MINUTE } from './completion/provider.js';
-import { QUICK_JOBS_ROUTE_LEAVES, quickJobsRoute, storedQuickJobs } from './completion/configured-provider.js';
+import { QUICK_JOBS_ROUTE_LEAVES, quickJobsRoute, storedQuickJobs } from './completion/quick-jobs-route.js';
 import { BUDGET_LEAF } from './budget-policy.js';
 import { dailyBudget } from './settings.js';
 /**
@@ -104,9 +105,9 @@ const scheduling: SettingPolicy = {
       'agent.scheduled_tasks_active_window_days': { effective: leaves.activeWindowDays, ...off },
       'agent.cold_project_threshold_days': { effective: leaves.coldThresholdDays, ...off },
       'cortex.canopy.refresh.background_period_minutes': map.overridden.interval
-        ? { effective: minutes, source: 'task-override', state: 'inactive', reason: `Per-task overrides set the code map to every ${minutes} minutes.` }
+        ? { effective: minutes, source: 'task-override', state: 'inactive', reason: `Per-task overrides set the code map to every ${count(minutes, 'minute')}.` }
         : !map.enabled ? { effective: minutes, state: 'inactive', reason: 'The code map task’s own schedule is off under Per-task overrides.' }
-          : { effective: minutes, meanwhile: `The map updates every ${minutes} minutes`, ...off },
+          : { effective: minutes, meanwhile: `The map updates every ${count(minutes, 'minute')}`, ...off },
     };
   },
 };
@@ -117,7 +118,7 @@ const titling: SettingPolicy = {
   leaves: ['agent.titling_idle_close_minutes'],
   async resolve(env) {
     const minutes = await titlingIdleCloseMinutes(env);
-    return { 'agent.titling_idle_close_minutes': { effective: minutes, meanwhile: `A session quiet for ${minutes} minutes is titled` } };
+    return { 'agent.titling_idle_close_minutes': { effective: minutes, meanwhile: `A session quiet for ${count(minutes, 'minute')} is titled` } };
   },
 };
 
@@ -188,7 +189,7 @@ const records: SettingPolicy = {
     const fact = await transcriptRetentionFact(env.db);
     const days = await runRetentionDays(env);
     return {
-      'agent.run_retention_days': { effective: days, meanwhile: `Task records are kept for ${days} days` },
+      'agent.run_retention_days': { effective: days, meanwhile: `Task records are kept for ${count(days, 'day')}` },
       'retention.transcripts': fact.state === 'days' ? { effective: fact.days, meanwhile:'Raw content is preserved in archive storage.' } : { effective: null, reason: fact.state==='forever'?'A legacy forever choice holds archival.':fact.reason, meanwhile:'Raw content remains held.' },
       'retention.raw_days': fact.state==='days' ? { effective:fact.days,reason:fact.compatibility==='default'?`The default raw window is ${RAW_RETENTION_DEFAULT_DAYS} days.`:fact.compatibility==='legacy-finite'?'The finite legacy window supplies this value.':undefined } : { effective:null,reason:fact.state==='forever'?'Set a finite raw window to release the legacy hold.':fact.reason,meanwhile:'Raw content remains held.' },
     };
@@ -204,7 +205,7 @@ const backups: SettingPolicy = {
     const noProducer = env.recovery === undefined ? { state: 'inactive' as const, reason: 'This server makes no recovery copies.' } : {};
     const kept = await keptStagings(env.db);
     return {
-      'backup.auto_interval_hours': { effective: interval, meanwhile: `Backups run every ${interval} hours`, ...(interval === null ? { reason: 'Automatic backups are off.' } : {}), ...noProducer },
+      'backup.auto_interval_hours': { effective: interval, meanwhile: interval === null ? 'No backup runs by itself' : `Backups run every ${count(interval, 'hour')}`, ...(interval === null ? { reason: 'Automatic backups are off.' } : {}), ...noProducer },
       'backup.recovery.keep_stagings': { effective: kept, meanwhile: 'No recovery copy is released', ...noProducer },
     };
   },
@@ -273,7 +274,7 @@ const decisions: SettingPolicy = {
 
 const singleTurn: SettingPolicy = {
   id: 'single-turn',
-  owners: ['core/completion/configured-provider.ts'],
+  owners: ['core/completion/configured-provider.ts', 'core/completion/quick-jobs-route.ts'],
   leaves: [...QUICK_JOBS_ROUTE_LEAVES],
   async resolve(env) {
     const stored = storedQuickJobs(await storedSettings(env.db, QUICK_JOBS_ROUTE_LEAVES));

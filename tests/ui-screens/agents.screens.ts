@@ -51,8 +51,8 @@ const dialog = (page: Page) => page.getByRole('dialog');
 
 /** What each situation says, above the list, on its first row and where it runs. */
 const SITUATIONS: ReadonlyArray<{ situation: Situation; notice: string | null; first: string; runs: string }> = [
-  { situation: 'working', notice: null, first: 'Doing the work', runs: 'Working now with Claude Code.' },
-  { situation: 'ended', notice: 'Codex took over from Claude Code', first: 'Can’t run', runs: 'Working now with Codex.' },
+  { situation: 'working', notice: null, first: 'Doing the work', runs: 'Ready. Claude Code takes the next job.' },
+  { situation: 'ended', notice: 'Codex took over from Claude Code', first: 'Can’t run', runs: 'Ready. Codex takes the next job.' },
   { situation: 'stopped', notice: 'Myco’s work has stopped', first: 'Can’t run', runs: 'Waiting: no agent can run.' },
   { situation: 'first-visit', notice: null, first: '', runs: 'Ready.' },
 ];

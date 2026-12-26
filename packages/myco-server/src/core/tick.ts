@@ -43,6 +43,7 @@ import { CodedFailure } from './document-errors.js';
 import { RawArchiveWallBudgetExhausted } from './raw-archive.js';
 import { jobFailures, settleJobFailures, type JobFailureRow } from '../db/maintenance/job-failures.js';
 import { JobFailure } from './job-failure.js';
+import { STORED_FILES, storingWorksAgain } from './stored-files.js';
 
 /** Inactivity before each depth: the same thresholds the 1.4 daemon applies on a machine. */
 export const POWER_THRESHOLDS: PowerThresholds = { idleMs: 5 * 60_000, sleepMs: 30 * 60_000, deepSleepMs: 90 * 60_000 };
@@ -152,10 +153,12 @@ async function failuresHeld(env: ServerEnv): Promise<JobFailureRow[]> {
   try { return await jobFailures(env.db); } catch (error) { unrecorded(env, error); return []; }
 }
 
-/** Keeps the last failure of each job, and drops one held at the start once its job worked or is no longer one of this server's. */
+/** Keeps the last failure of each job, and drops one held at the start once its job worked or is no longer one of this server's, or once files can be stored again. */
 async function keepFailures(env: ServerEnv, now: number, held: readonly JobFailureRow[], { worked, failed }: WakeOutcomes): Promise<void> {
   try {
-    await settleJobFailures(env.db, now, failed, held.filter(({ job }) => worked.has(job) || jobAreaOf(job) === undefined));
+    const files = held.find(({ job }) => job === STORED_FILES);
+    const ended = held.filter((row) => row !== files && (worked.has(row.job) || jobAreaOf(row.job) === undefined));
+    await settleJobFailures(env.db, now, failed, files !== undefined && await storingWorksAgain(env, files, now) ? [...ended, files] : ended);
   } catch (error) { unrecorded(env, error); }
 }
 

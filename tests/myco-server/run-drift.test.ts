@@ -38,12 +38,12 @@ describe('versions at run time', () => {
       // A later upgrade changes what the next claim records, never what an earlier attempt ran with.
       await end(r, token, run);
       r.at(r.now() + 60_000);
-      await r.asRunner(token, '/runners/contact', { version: '2.0.0-alpha.25' });
+      await r.asRunner(token, '/runners/contact', { version: '0.0.0-dev+abcdef12.b1' });
       await r.queueTitling();
       const next = (await r.claim(token, [{ ...CLAUDE, version: '2.1.4' }])).run;
       const page = await r.get(`/api/runners/${runnerId}/runs`);
       expect(page.rows.map((row: Json) => [row.runId, row.runnerVersion, row.agentVersion, row.harness])).toEqual([
-        [next.id, '2.0.0-alpha.25', '2.1.4', 'claude-code'],
+        [next.id, '0.0.0-dev+abcdef12.b1', '2.1.4', 'claude-code'],
         [run.id, '2.0.0-alpha.24', '2.1.3', 'claude-code'],
       ]);
       expect(page.rows[0].identity).toEqual({ status: 'not_recorded' });

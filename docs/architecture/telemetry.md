@@ -8,6 +8,7 @@ Rotation issues a replacement with the same name, lifetime and creator, whoever 
 A key delivers where its creator may receive reports. Adding or removing one membership matches that person's reports
 again in that Project alone, out of every report still retained.
 A live key whose creator can receive nothing says so in Connections, and its exports still answer `200`.
+Removing a person from the server ends the keys they made, as expiry does, and re-admitting them ends any still open.
 Rotation and expiry stop intake immediately. Existing reports remain visible and follow ordinary retention.
 Connections lists the key as rotated or expired with its end date. Housekeeping removes the record only when
 no spans, hourly counts, traces or trace keys remain. An unused key is due for removal as soon as it ends.

@@ -12,13 +12,16 @@ import { EmbeddingRow } from './EmbeddingFields';
 import type { LeafRow } from './wire';
 import { agoWords } from '@goondocks/myco-shared/time-words';
 
+/** A setting's unit beside this value: "hour" for 1, "hours" for any other. */
+const unitOf = (unit: string, value: unknown): string => Number(value) === 1 && value !== '' ? unit.replace(/s$/, '') : unit;
+
 /** A value in the words its row shows: on or off, a number with its unit, an option's label, or none. */
 function valueWords(field: LeafField, value: unknown): string {
   if (field.kind === 'toggle') return value === true ? 'on' : 'off';
   if (field.kind === 'patterns') return Array.isArray(value) && value.length > 0 ? value.map(String).join(', ') : 'none';
   if (value === null || value === undefined || value === '') return field.unlimited === true ? 'no limit' : 'none';
   if (typeof value === 'object') return Object.keys(value).length === 0 ? 'none' : `overrides for ${Object.keys(value).join(', ')}`;
-  return `${field.optionLabels?.[String(value)] ?? String(value)}${field.unit !== undefined ? ` ${field.unit}` : ''}`;
+  return `${field.optionLabels?.[String(value)] ?? String(value)}${field.unit !== undefined ? ` ${unitOf(field.unit, value)}` : ''}`;
 }
 
 /** The effective value a blank override leaves in use. */
@@ -26,7 +29,7 @@ function emptyText(field: LeafField, row: LeafRow | undefined): string {
   if (row === undefined || row.state === 'unknown') return 'Not known';
   if (row.effective === null && field.unset !== undefined) return 'Choose one';
   if (row.effective === null) return field.unlimited === true ? 'No limit' : 'Not set';
-  return valueWords(field, row.effective).replace(field.unit === undefined ? '' : ` ${field.unit}`, '');
+  return valueWords({ ...field, unit: undefined }, row.effective);
 }
 
 /** The consumer's value and source, followed by its reason and the saved override's attribution. */
@@ -169,7 +172,7 @@ function ValueControl({ field, row }: { field: LeafField; row: LeafRow | undefin
           onKeyDown={(e) => { if (e.key === 'Enter') commitText(); }}
         />
         {field.unlimited === true && !locked && <Button size="sm" aria-label={`Set no limit for ${field.label}`} disabled={pending || (row?.configured === true && value === null)} onClick={() => save(null)}>No limit</Button>}
-        {field.unit !== undefined && <span className="shrink-0 t-small text-muted">{field.unit}</span>}
+        {field.unit !== undefined && <span className="shrink-0 t-small text-muted">{unitOf(field.unit, shown)}</span>}
       </>
     );
   } else if (field.kind === 'textarea' || field.kind === 'json') {

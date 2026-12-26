@@ -1,4 +1,4 @@
-import type { IdentityLinkResult, IdentityLinkRefusal } from '../../auth/identity-link.js';
+import type { IdentityLinkResult, IdentityLinkRefusal, StoredLinkRefusal } from '../../auth/identity-link.js';
 import { asMemberRole, type MemberRole } from '../../auth/roles.js';
 import type { RelationalStore } from '../../core/adapters.js';
 import { StorageContractError } from '../../telemetry.js';
@@ -21,7 +21,7 @@ const REFUSAL = `CASE
   WHEN NOT (${linkAdmitted('a.issued_by', 'a.member_id')}) THEN 'link_requires_admin'
   ELSE NULL END`;
 /** One decision for the whole redemption, recorded first: every later statement acts on this row. */
-const decide = write<[hash: string, github: string, now: number], { outcome: 'bound' | IdentityLinkRefusal }>({
+const decide = write<[hash: string, github: string, now: number], { outcome: 'bound' | StoredLinkRefusal }>({
   name: 'identity.linkDecide',
   sql: `INSERT INTO identity_link_redemptions(key_hash,github_id,outcome,member_id,decided_at)
     SELECT ?1,?2,COALESCE(${REFUSAL},'bound'),a.member_id,?3 FROM identity_link_authorities a LEFT JOIN members m ON m.id=a.member_id
@@ -48,12 +48,17 @@ const owner = write<[hash: string, github: string]>({
     WHERE id=1 AND EXISTS (SELECT 1 ${FRESH_OWNER})`,
 });
 
-const redemption = read<[hash: string, github: string], { outcome: 'bound' | IdentityLinkRefusal; id: string | null; label: string | null; role: string | null }>({
+const redemption = read<[hash: string, github: string], { outcome: 'bound' | StoredLinkRefusal; id: string | null; label: string | null; role: string | null }>({
   name: 'identity.linkRedemption',
   sql: `SELECT r.outcome,m.id,m.label,m.role FROM identity_link_redemptions r
     LEFT JOIN members m ON m.id=r.member_id AND m.github_id=r.github_id AND m.revoked_at IS NULL
     WHERE r.key_hash=?1 AND r.github_id=?2`,
 });
+
+/** What the signed-in account is told of a refusal: an account whose own member has no access learns that of itself. */
+async function toldOf(db: RelationalStore, refusal: StoredLinkRefusal, github: string): Promise<IdentityLinkRefusal> {
+  return refusal === 'identity_taken' && (await accountMemberRow(db, github))?.revoked_at != null ? 'account_removed' : refusal;
+}
 
 export type IdentityLinkRedemption = IdentityLinkResult & { replayed: boolean };
 
@@ -65,7 +70,7 @@ export type IdentityLinkRedemption = IdentityLinkResult & { replayed: boolean };
 async function readRedemption(db: RelationalStore, hash: string, github: string): Promise<IdentityLinkRedemption> {
   const row = await first(db, redemption.bind(hash, github));
   if (row === null) return { ok: false, reason: 'denied', replayed: false };
-  if (row.outcome !== 'bound') return { ok: false, reason: row.outcome, replayed: true };
+  if (row.outcome !== 'bound') return { ok: false, reason: await toldOf(db, row.outcome, github), replayed: true };
   const role = asMemberRole(row.role);
   if (row.id === null || role === null) return { ok: false, reason: 'denied', replayed: false };
   return { ok: true, member: { id: row.id, label: row.label, role }, replayed: true };
@@ -89,7 +94,7 @@ export async function redeemIdentityLink(db: RelationalStore, hash: string, gith
   }
   const outcome = committed.decided.results[0]?.outcome;
   if (outcome === undefined || committed.spent.results.length !== 1) throw new StorageContractError('Identity link outcome is missing');
-  if (outcome !== 'bound') return { ok: false, reason: outcome, replayed: false };
+  if (outcome !== 'bound') return { ok: false, reason: await toldOf(db, outcome, github), replayed: false };
   const member = committed.bound.results[0];
   if (member === undefined) throw new StorageContractError('Identity link binding is missing');
   return { ok: true, member, replayed: false };
@@ -122,10 +127,11 @@ export const hasLinkedAdmin = async (db: RelationalStore): Promise<boolean> => a
 const accountRow = read<[github: string], { revoked_at: number | null }>({ name: 'identity.accountRow', sql: 'SELECT revoked_at FROM members WHERE github_id=?1' });
 export const accountMemberRow = (db: RelationalStore, github: string): Promise<{ revoked_at: number | null } | null> => first(db, accountRow.bind(github));
 
-const dashboardRow = read<[github: string], { id: string; label: string | null; role: string }>({
-  name: 'identity.dashboardMember', sql: 'SELECT id,label,role FROM members WHERE github_id=?1 AND revoked_at IS NULL',
+interface DashboardMemberRow { id: string; label: string | null; role: string; readmitted_at: number | null }
+const dashboardRow = read<[github: string], DashboardMemberRow>({
+  name: 'identity.dashboardMember', sql: 'SELECT id,label,role,readmitted_at FROM members WHERE github_id=?1 AND revoked_at IS NULL',
 });
-export const dashboardMemberRow = (db: RelationalStore, github: string): Promise<{ id: string; label: string | null; role: string } | null> => first(db, dashboardRow.bind(github));
+export const dashboardMemberRow = (db: RelationalStore, github: string): Promise<DashboardMemberRow | null> => first(db, dashboardRow.bind(github));
 
 const memberLinkRow = read<[member: string], { github_id: string | null; revoked_at: number | null }>({
   name: 'identity.memberLinkState', sql: 'SELECT github_id,revoked_at FROM members WHERE id=?1',

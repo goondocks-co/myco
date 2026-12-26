@@ -54,6 +54,7 @@ const NON_PARSER_ENTRIES: Readonly<Record<string, readonly string[]>> = {
   'myco-server/src/core/plans.ts#planKeyFor': ['plan', 'plan-key'],
 };
 const KIND_DATA = new Set([
+  'myco-shared/src/count-words.ts#count',
   'myco-server/src/ingest/kinds.ts#kindSpec',
   'myco-server/src/db/processed-resources.ts#processedResourceProofSql',
   'myco/src/member/envelope.ts#envelope',

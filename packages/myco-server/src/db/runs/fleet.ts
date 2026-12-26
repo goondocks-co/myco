@@ -13,7 +13,8 @@ import { read, readSet } from '../index.js';
 import { queuedWorkExists } from './queue.js';
 import { admissionReady } from './live.js';
 import { heldBy, readDispatchLimits, type DispatchLimits, type DispatchLoad } from '../../core/limits.js';
-import { applyAgentStandings, memberRunner } from '../../core/agent-standing.js';
+import { applyAgentStandings, automaticWork, memberRunner } from '../../core/agent-standing.js';
+import { titlesNeedAgent } from '../../core/completion/quick-jobs-route.js';
 import { runnerModelLists } from '../../core/model-catalogs.js';
 
 /**
@@ -138,8 +139,8 @@ async function queueProjection(env: ServerEnv, fleet: readonly WorkerFleetRow[],
 
 /** Each runner's standing for each kind of agent work, from the evaluator the claim uses, with the readiness it decides. Who pays is set only where the selection may tell it. */
 export async function applyFleetStanding(env: ServerEnv, fleet: readonly WorkerFleetRow[], now: number, selection = fleetSelectionContext(env, false, now)): Promise<void> {
-  const [settings, judged] = await Promise.all([claimSettings(env), selection.judged()]);
-  await applyAgentStandings(fleet, settings, selection.login, judged, selection.includeSignIn);
+  const [settings, judged, titles] = await Promise.all([claimSettings(env), selection.judged(), titlesNeedAgent(env.db, env.platform.name)]);
+  await applyAgentStandings(fleet, automaticWork(titles), settings, selection.login, judged, selection.includeSignIn);
 }
 
 const runnersOf = (fleet: readonly WorkerFleetRow[]) => fleet.flatMap(row => row.runnerDetails === undefined ? [] : [row.runnerDetails]);

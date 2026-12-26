@@ -1,3 +1,4 @@
+import { count } from '@goondocks/myco-shared/count-words';
 import { profileModelVerdict, type ExecutionProfile } from '@goondocks/myco-shared/execution-profile';
 import type { RecordedIdentity } from '@goondocks/myco-shared/worker-usage';
 import { harnessLabel } from '../../../lib/harness';
@@ -14,7 +15,7 @@ export interface DriftFacts {
   identity: RecordedIdentity;
 }
 
-const runs = (n: number): string => `${n.toLocaleString()} run${n === 1 ? '' : 's'}`;
+const runs = (n: number): string => count(n, 'run');
 
 /** Each value with how many rows hold it, most first; ties keep first-seen order. */
 function tally<T>(rows: readonly T[], key: (row: T) => string): Array<[string, number]> {

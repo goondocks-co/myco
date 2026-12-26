@@ -82,14 +82,14 @@ describe('the list of who does Myco’s work', () => {
   });
 
   it('gives an agent whose login ended another in its place with its models kept, and holds the pasted value nowhere once sent', async () => {
-    const server = agentsServer('ended', { now: NOW });
+    const server = agentsServer('ended', { now: NOW, logins: [{ name: 'Ada plan' }] });
     server.elsewhere((list) => { list.entries[0]!.models.high = 'opus-next'; });
     const { client } = open(server);
     await screen.findByText(/Codex took over from Claude Code/);
     await giveNewLogin();
-    expect((server.sent[0]!.body as StartTest).login).toEqual({ kind: 'token', name: 'Claude subscription', value: PASTED });
+    expect((server.sent[0]!.body as StartTest).login).toEqual({ kind: 'token', name: 'Ada plan', value: PASTED });
     await press('Use this login');
-    await note('Claude Code uses Claude subscription now');
+    await note('Claude Code uses Ada plan now');
     expect(saves(server)[0]!.entries![0]).toEqual({ testId: 'test_1', agent: 'claude-code', models: { low: null, default: null, high: 'opus-next' }, efforts: { low: null, default: null, high: null } });
     await waitFor(() => expect(document.querySelector('[data-agent-notice]')).toBeNull());
     expect((await row('claude-code')).textContent).toContain('Doing the work');
@@ -156,7 +156,7 @@ describe('the list of who does Myco’s work', () => {
     const dialog = screen.getByRole('dialog');
     expect((await within(dialog).findByRole('alert')).textContent).toContain('Someone else changed the list while you were here, so nothing was saved.');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Use this login' }));
-    await note('Claude Code uses Claude subscription now');
+    await note('Claude Code uses Team subscription now');
     expect(server.list().entries.map(({ agent }) => agent)).toEqual(['codex', 'claude-code']);
   });
 
@@ -178,6 +178,13 @@ describe('the list of who does Myco’s work', () => {
     fireEvent.click(own.getByRole('button', { name: 'Use the server’s list' }));
     await waitFor(() => expect(server.list().ownLists).toEqual({}));
     await waitFor(() => expect(screen.queryByRole('region', { name: 'Who does Myco’s work on mini' })).toBeNull());
+  });
+
+  it('says that a runner’s own list is empty, not that the runner isn’t ready', async () => {
+    const server = agentsServer('working', { now: NOW, runners: [{ id: 'rn_mini', name: 'mini' }] });
+    server.answer('PUT', '/api/agents', { revision: server.list().revision, runnerId: 'rn_mini', entries: [] });
+    open(server, '/settings', { records: { rn_mini: { display: 'Not ready', readiness: { state: 'unknown', code: 'agent_unavailable', reason: 'No agent chosen can run here.', observedAt: NOW } } } });
+    await waitFor(() => expect(document.querySelector('[data-runner-now]')?.textContent).toBe('No agent work here: its own list is empty.'));
   });
 
   it('keeps a refused model name in its field beside what the agent takes, and closes the field once one is saved', async () => {

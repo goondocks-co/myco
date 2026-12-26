@@ -1,3 +1,4 @@
+import { count } from '@goondocks/myco-shared/count-words';
 import fs from 'node:fs';
 import { commandLine } from '@goondocks/myco-shared/shell-command';
 import path from 'node:path';
@@ -189,7 +190,7 @@ export function captureHealthChecks(home: string, entries: readonly RegistryEntr
       errors.push(`capture held for repositories still joining (${error instanceof Error ? error.message : String(error)})`);
     }
   }
-  const age = Number.isFinite(oldest) ? `${Math.max(0, Math.floor((now - oldest) / 60_000))} minutes ago` : 'unknown';
+  const age = Number.isFinite(oldest) ? `${count(Math.max(0, Math.floor((now - oldest) / 60_000)), 'minute')} ago` : 'unknown';
   const waiting = sessions === 0 && readable ? held.length === 0 ? 'nothing waiting to deliver' : null
     : `${readable ? '' : 'at least '}${sessions} ${sessions === 1 ? 'session' : 'sessions'} waiting (${eventSessions} with events, ${transcriptSessions} with transcripts); oldest activity ${age}${readable ? '' : '; some capture could not be checked'}`;
   const lossLabels = { payloads: 'lost payload', plans: 'lost plan', records: 'damaged record', transcripts: 'unavailable transcript', refusals: 'delivery refusal' };
@@ -212,7 +213,7 @@ export function captureHealthChecks(home: string, entries: readonly RegistryEntr
   const outsideLast = activeMisses.reduce((last, record) => Math.max(last, record.lastAt), -Infinity);
   const outsideCount = activeMisses.reduce((sum, record) => sum + record.count, 0);
   const topFolders = [...activeMisses].sort((a, b) => b.count - a.count).slice(0, UNCONNECTED_FOLDER_PREVIEW_LIMIT).map(record => `${record.root} (${record.count})`);
-  const outsideNote = `${outsideCount} requests outside connected repositories; retained folder records active in the last ${MISSING_MEMBERSHIP_RETENTION_MS / 86400_000} days${activeMisses.length ? `; counts since ${observationInstant(outsideFirst)}; most recent ${observationInstant(outsideLast)}` : ''}${topFolders.length ? `; most requests: ${topFolders.join(', ')}` : ''}${!misses.readable ? '; folder records unavailable' : ''}${misses.unavailableRecords ? `; ${misses.unavailableRecords} unrecognized folder records omitted` : ''}. These are not capture losses; capture starts only in connected repositories.`;
+  const outsideNote = `${count(outsideCount, 'request')} outside connected repositories; retained folder records active in the last ${MISSING_MEMBERSHIP_RETENTION_MS / 86400_000} days${activeMisses.length ? `; counts since ${observationInstant(outsideFirst)}; most recent ${observationInstant(outsideLast)}` : ''}${topFolders.length ? `; most requests: ${topFolders.join(', ')}` : ''}${!misses.readable ? '; folder records unavailable' : ''}${misses.unavailableRecords ? `; ${count(misses.unavailableRecords, 'unrecognized folder record')} omitted` : ''}. These are not capture losses; capture starts only in connected repositories.`;
   const lossWords = `${kinds.length ? kinds.join(', ') : 'no recorded losses or delivery refusals'} in the last ${CAPTURE_LOSS_DAYS} UTC days (including today)${refusalWords.length ? `; ${refusalWords.join('; ')}` : ''}${lastAt ? `; most recent ${observationInstant(lastAt)}` : ''}${lossesReadable ? '' : `; could not read ${lossErrors.join('; ')}`}`;
   const historical = totals.payloads + totals.plans + totals.records > 0;
   const advice = [

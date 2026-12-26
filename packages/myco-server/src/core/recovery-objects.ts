@@ -13,6 +13,8 @@ export const RESTORE_UPLOAD_PREFIX = 'restores/';
 export const RESTORE_UPLOAD_SUFFIX = '.jsonl';
 export const LEGACY_CONTACT_EXPORT_PREFIX = 'exports/legacy-worker-contacts/';
 export const VECTOR_PAGE_PREFIX = 'vector-pages/';
+/** The one object a storing check writes and removes again. No row names it, so recovery copies nothing of it. */
+export const STORING_CHECK_KEY = 'checks/storing';
 const BLOBS_SCHEMA = 2;
 const BACKUP_CATALOGUE_SCHEMA = 13;
 const LEGACY_CONTACT_EXPORT_SCHEMA = 772;

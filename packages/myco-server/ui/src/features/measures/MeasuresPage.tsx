@@ -1,3 +1,4 @@
+import { count } from '@goondocks/myco-shared/count-words';
 import { type ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Card, ErrorState, LoadingState, Select, Stat } from '../../design';
@@ -7,7 +8,7 @@ import { dateTimeWords, dayWords } from '@goondocks/myco-shared/time-words';
 import { harnessLabel } from '../../lib/harness';
 import { AdminPage } from '../admin/AdminFrame';
 import type { KpiAnswer, KpiReport, Measure, PromptIdentityCounts } from '../admin/health/wire';
-import { countOf, percent, perUnit, sampleWords } from '../admin/health/words';
+import { percent, perUnit, sampleWords } from '../admin/health/words';
 
 interface MeasureProps {
   label: string;
@@ -185,7 +186,7 @@ function ReadyMeasures({ report }: { report: KpiReport }) {
                   <span className="flex flex-wrap items-baseline gap-x-s4 t-small text-muted">
                     <span><span className="tabular-nums text-ink-2" data-cell="calls">{formatNumber(row.calls)}</span> {row.calls === 1 ? 'call' : 'calls'}</span>
                     <span><span className="tabular-nums text-ink-2" data-cell="rate">{row.value === null ? '—' : perUnit(row.value)}</span> per prompt</span>
-                    <span className="t-meta text-faint" data-cell="sample">n = {countOf(row.sampleSize, 'prompt')}</span>
+                    <span className="t-meta text-faint" data-cell="sample">n = {count(row.sampleSize, 'prompt')}</span>
                   </span>
                 </li>
               ))}
@@ -230,12 +231,12 @@ function PromptIdentityCard({ rows }: { rows: readonly PromptIdentityCounts[] })
               <li key={row.harness} className="flex flex-col gap-s1 py-s2" data-identity-agent="">
                 <span className="flex flex-wrap items-baseline justify-between gap-x-s4">
                   <span className="t-body font-medium text-ink" data-cell="agent">{harnessLabel(row.harness)}</span>
-                  <span className="t-meta text-faint" data-cell="sample">n = {countOf(row.sampleSize, 'prompt')}</span>
+                  <span className="t-meta text-faint" data-cell="sample">n = {count(row.sampleSize, 'prompt')}</span>
                 </span>
                 {nonzero.length === 0 ? <span className="t-small text-muted" data-cell="none">Every line was named the usual way.</span> : (
                   <span className="flex flex-wrap gap-x-s4 gap-y-s1 t-small text-muted">
                     {nonzero.map(([field, unit, words]) => (
-                      <span key={field} data-cell={field}><span className="tabular-nums text-ink-2">{countOf(row[field], unit)}</span> {words}</span>
+                      <span key={field} data-cell={field}><span className="tabular-nums text-ink-2">{count(row[field], unit)}</span> {words}</span>
                     ))}
                   </span>
                 )}

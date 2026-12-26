@@ -1,4 +1,5 @@
 import { nextLearningTask, pulledWorkHold } from './work-holds.js';
+import { count } from '@goondocks/myco-shared/count-words';
 import { queuedWorkExists } from '../db/runs/queue.js';
 import { admissionReady } from '../db/runs/live.js';
 import { todayProjects, todayRunning, todayQueued, type ProjectCursor } from '../db/runs/now.js';
@@ -151,7 +152,6 @@ function oneProject(admitted: AdmittedProjects): string | null {
 const taskName = (task: string | null): string => taskWords(task).name;
 const num = (value: unknown): number | null => (value === null || value === undefined ? null : Number(value));
 const str = (value: unknown): string | null => (value === null || value === undefined ? null : String(value));
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** The latest thing a run did that Myco saw: its worker's latest step, or its latest call to Myco, whichever is later. */
 function latestStep(step: Record<string, unknown> | null, call: Record<string, unknown> | null, harness: string | null): NowRunning['step'] {
@@ -209,7 +209,7 @@ async function readQueued(env: ServerEnv, admitted: AdmittedProjects, fleet: rea
 function mapHold(skip: ScheduleSkip, every: string, leaves: Pick<ScheduleLeaves, 'activeWindowDays' | 'coldThresholdDays'>): { why: string; own: boolean } | null {
   switch (skip) {
     case 'precondition': return { own: true, why: `${every}, and only after new session material arrives. None has arrived since the last refresh.` };
-    case 'quiet': case 'cold': return { own: true, why: `${every}, and only in a project that is in use. No session has arrived here for more than ${plural(skip === 'quiet' ? leaves.activeWindowDays : leaves.coldThresholdDays, 'day')}.` };
+    case 'quiet': case 'cold': return { own: true, why: `${every}, and only in a project that is in use. No session has arrived here for more than ${count(skip === 'quiet' ? leaves.activeWindowDays : leaves.coldThresholdDays, 'day')}.` };
     case 'repository_missing': return { own: false, why: 'It needs this project’s repository. Connect one under Settings › Repositories.' };
     case 'repository_unavailable': return { own: false, why: 'It needs GitHub access, which this server has not been given yet.' };
     case 'repository_backoff': return { own: false, why: 'Its repository could not be read. It tries again at the time shown.' };
@@ -257,7 +257,7 @@ async function readScheduled(env: ServerEnv, projects: readonly string[], onePag
   });
   const mapSchedule = scheduleFor(MAP_TASK, TASK_SCHEDULE[MAP_TASK]!, leaves.overrides);
   const intervalMs = leaves.mapRefresh.intervalSeconds * 1000;
-  const every = `It refreshes every ${plural(Math.max(1, Math.round(intervalMs / 3_600_000)), 'hour')}`;
+  const every = `It refreshes every ${count(Math.max(1, Math.round(intervalMs / 3_600_000)), 'hour')}`;
   const due = mapping.filter((projectId) => !live.has(`${projectId}\u0000${MAP_TASK}`));
   if (due.length === 0) return { waiting, failingGroups };
   // Each map is decided by the scheduler's own rule, so a row never promises a start the scheduler will not make. A
@@ -282,7 +282,7 @@ async function readScheduled(env: ServerEnv, projects: readonly string[], onePag
     if (dueAt > now) return row(waits, dueAt);
     const wake = await decide(projectId);
     if (wake === null) return row('Due now. It starts when the server next checks.', null);
-    return row(wake === 'max_runs_per_day' ? `It has started ${plural(mapSchedule.maxRunsPerDay ?? 0, 'time')} in the last 24 hours, the most it starts in a day.` : waits, null);
+    return row(wake === 'max_runs_per_day' ? `It has started ${count(mapSchedule.maxRunsPerDay ?? 0, 'time')} in the last 24 hours, the most it starts in a day.` : waits, null);
   }));
   waiting.push(...rows.filter((item) => item !== null));
   return { waiting, failingGroups };
@@ -323,7 +323,7 @@ async function readHolds(env: ServerEnv, projectId: string | null, fleet: readon
 export const UNCLAIMED_WAIT_MS = 30 * 60_000;
 const MINUTE_MS = 60_000;
 /** A wait as a reader says it: minutes under two hours, else hours. */
-const waitedWords = (ms: number): string => ms < 120 * MINUTE_MS ? plural(Math.floor(ms / MINUTE_MS), 'minute') : plural(Math.floor(ms / (60 * MINUTE_MS)), 'hour');
+const waitedWords = (ms: number): string => ms < 120 * MINUTE_MS ? count(Math.floor(ms / MINUTE_MS), 'minute') : count(Math.floor(ms / (60 * MINUTE_MS)), 'hour');
 
 /** Why work no job was made for yet still waits: what keeps the machines from it, else where to look. */
 const pulledWhy = (reason: QueueReason | undefined): string => reason === undefined || ['ready', 'unavailable', 'no_runner'].includes(reason)

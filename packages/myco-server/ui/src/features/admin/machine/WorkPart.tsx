@@ -19,7 +19,7 @@ const DISPLAY_TONE: Readonly<Record<string, Tone>> = { Online: 'ok', Busy: 'ok',
 
 /**
  * Whether the machine runs Myco's work: one card per runner registration on it, each with its own id and every control
- * targeting that registration alone; the registrations removed from it; else that it runs none and the one command that makes it a runner.
+ * targeting that registration alone; the registrations removed from it; else that it runs none and what makes it a runner.
  */
 export function WorkPart({ runners, read, captureContinues }: {
   runners: readonly RunnerRow[];
@@ -53,7 +53,7 @@ export function WorkPart({ runners, read, captureContinues }: {
   );
 }
 
-/** A machine that runs no Myco work: "No", or no longer, and the one command that makes it a runner. */
+/** A machine that runs no Myco work: "No", or no longer, and what makes it a runner. A removed one clears its old registration first. */
 function NotARunner({ removedAt }: { removedAt: number | null }) {
   return (
     <SettingRow
@@ -61,8 +61,14 @@ function NotARunner({ removedAt }: { removedAt: number | null }) {
       label={removedAt === null ? 'No' : 'Not any more'}
       note={removedAt === null
         ? 'It only captures. To have it take learning, titles and code maps too, run this on it; it then appears under Settings › Agents.'
-        : `It was removed as a runner ${agoWords(removedAt)}. To have it take Myco’s work again, run this on it.`}
-      control={<CommandBlock command={`myco runner register ${window.location.origin}`} className="w-full" />}
+        : `It was removed as a runner ${agoWords(removedAt)}. To have it take Myco’s work again, run these on it, in this order.`}
+      control={removedAt === null ? <CommandBlock command={`myco runner register ${window.location.origin}`} className="w-full" /> : (
+        <div className="flex w-full flex-col gap-s2">
+          <CommandBlock caption="Clear its old registration:" command={`myco runner uninstall --server ${window.location.origin}`} />
+          <CommandBlock caption="Register it again, then approve it from the link it shows:" command={`myco runner register ${window.location.origin}`} />
+          <CommandBlock caption="Start it at login:" command={`myco runner install --server ${window.location.origin}`} />
+        </div>
+      )}
     />
   );
 }

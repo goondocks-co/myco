@@ -1,4 +1,4 @@
-import { ACCOUNT_UNLINKED, OWNER_UNCLAIMED } from '@goondocks/myco-shared/setup-guidance';
+import { ACCESS_ENDED, ACCOUNT_UNLINKED, OWNER_UNCLAIMED } from '@goondocks/myco-shared/setup-guidance';
 import { Link as RouterLink } from 'react-router-dom';
 import { Button, buttonVariants } from '../design';
 import { readPendingLink } from '../lib/pending-link';
@@ -13,9 +13,9 @@ export function NotAMember({ login, membership }: { login: string; membership: {
   return (
     <div className="min-h-screen bg-bg text-ink">
       <main className="mx-auto flex w-full max-w-narrow flex-col gap-s6 p-gutter pt-s12">
-        <h1 className="t-display text-ink">{inactive ? 'Your membership is inactive' : unclaimed ? 'Finish linking the owner' : <>{login ? `@${login}` : 'This account'} isn&rsquo;t connected to a member yet</>}</h1>
+        <h1 className="t-display text-ink">{inactive ? 'You no longer have access' : unclaimed ? 'Finish linking the owner' : <>{login ? `@${login}` : 'This account'} isn&rsquo;t connected to a member yet</>}</h1>
         {inactive ? (
-          <p className="t-body text-ink-2">{membership.reason ?? 'Ask an administrator to restore your access to this server.'}</p>
+          <p className="t-body text-ink-2">{membership.reason ?? ACCESS_ENDED}</p>
         ) : <p className="t-body text-ink-2">{unclaimed ? OWNER_UNCLAIMED : ACCOUNT_UNLINKED}</p>}
         <div className="flex flex-wrap items-center gap-s3">
           {!inactive && pending && (

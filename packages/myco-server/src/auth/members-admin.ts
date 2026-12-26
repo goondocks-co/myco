@@ -12,7 +12,7 @@ import { isSystemMember } from './member-kind.js';
  *
  * Revoking a member is one transaction — the member row first, carrying
  * the one rule that holds the Deployment open, then every live credential,
- * unspent invitation and link key of that member, each conditioned on the
+ * unspent invitation and link key of that member or made by them, each conditioned on the
  * member row having changed in this very transaction. Machine claims are
  * permanent and untouched: a departed member's history stays theirs.
  */
@@ -42,7 +42,7 @@ export interface MemberRow {
   createdAt: number;
   revokedAt: number | null;
   revokedBy: string | null;
-  /** Whether an import from another Deployment brought this member in held: listed, unable to sign in, until the owner re-admits it by assigning a role. */
+  /** Whether an import from another Deployment brought this member in held, rather than a person removing them. The owner re-admits either by assigning a role. */
   awaitingAdmission: boolean;
   /** How many of this member's own runtimes authenticate now, null while it is still being counted. Run credentials are counted under their purpose, not here. */
   liveCredentials: number | null;

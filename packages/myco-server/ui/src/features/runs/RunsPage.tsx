@@ -1,3 +1,4 @@
+import { count } from '@goondocks/myco-shared/count-words';
 import { type RunPayer } from '@goondocks/myco-shared/runner-fleet';
 import { runPaymentWords } from '@goondocks/myco-shared/agent-work';
 import { useState } from 'react';
@@ -59,7 +60,6 @@ const DIMENSIONS: ReadonlyArray<{ value: Dimension; label: string; param: string
 const FILTERS = ['outcome', ...DIMENSIONS.flatMap((d) => [d.param, d.none])];
 /** The project choice that reads every project: `*` is never a project id's character. */
 const ALL_PROJECTS = '*';
-const count = (n: number, noun: string) => `${n.toLocaleString()} ${noun}${n === 1 ? '' : 's'}`;
 
 /** A failure group's name in the reader's words. */
 function groupWords(dimension: Dimension, group: Pick<FailureGroup, 'key' | 'name'>): string {

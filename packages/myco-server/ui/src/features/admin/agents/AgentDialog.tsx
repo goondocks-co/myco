@@ -11,7 +11,7 @@ import { harnessLabel } from '../../../lib/harness';
 import { listed } from '../../today/words';
 import type { useListChanges } from './use-list-changes';
 import { kept } from './use-list-changes';
-import { canDoWords, entriesOf, entryName, loginChoices, needsUpdate, pasteRefusal, runnersOf, runnersWith, TEST_WAIT_MS, testProblem, type LoginChoice } from './words';
+import { canDoWords, entriesOf, entryName, loginChoices, loginOf, needsUpdate, pasteRefusal, runnersOf, runnersWith, TEST_WAIT_MS, testProblem, type LoginChoice } from './words';
 
 /** What the dialog was opened for, on which list; `everywhere` replaces the login wherever that list uses it for the agent. */
 export type AgentTask = { scope: string | null } & ({ mode: 'add' } | { mode: 'login' | 'test'; entry: AgentEntry; everywhere?: boolean });
@@ -98,7 +98,9 @@ export function AgentDialog({ task, list, works, changes, onClose }: Props) {
     return `${listed(has.map((runner) => runner.name))} ${has.length === 1 ? 'runs' : 'run'} a Myco too old to test a login. Update ${has.length === 1 ? 'it' : 'Myco'} there first.`;
   }
 
-  const pick = (next: LoginChoice) => { setChoice(next); setName(next.name); setValue(''); setError(null); };
+  // A login that takes another's place keeps its name, where it is of the same kind.
+  const replacing = task.mode === 'add' ? undefined : loginOf(list, task.entry);
+  const pick = (next: LoginChoice) => { setChoice(next); setName(replacing?.kind === next.kind ? replacing.name : next.name); setValue(''); setError(null); };
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (choice === null || agent === null || starting.pending) return;

@@ -90,6 +90,7 @@
       "@goondocks/myco-shared/dot-path": ["./packages/myco-shared/src/dot-path.ts"],
       "@goondocks/myco-shared/setup-guidance": ["./packages/myco-shared/src/setup-guidance.ts"],
       "@goondocks/myco-shared/backup-words": ["./packages/myco-shared/src/backup-words.ts"],
+      "@goondocks/myco-shared/count-words": ["./packages/myco-shared/src/count-words.ts"],
       "@goondocks/myco-shared/time-words": ["./packages/myco-shared/src/time-words.ts"],
       "@goondocks/myco-shared/myco-activity": ["./packages/myco-shared/src/myco-activity.ts"],
       "@goondocks/myco-shared/session-family": ["./packages/myco-shared/src/session-family.ts"],

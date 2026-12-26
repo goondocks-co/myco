@@ -62,6 +62,8 @@ export const SIGN_IN_GITHUB_BUSY = (answer: string, seconds: number | null): str
 export const SIGN_IN_AGAIN = 'Sign in again';
 export const SIGN_IN_UNCONFIGURED = (origin: string): string => `GitHub sign-in is not set up for this Myco (${origin}). On the machine that created it, run ${OWNER_SETUP_COMMAND} to finish sign-in, then reload this page. Manual path: myco server github-app --target local --url ${origin} for self-hosting, or myco server github-app --target cloudflare --url ${origin} for Cloudflare.`;
 export const ACCOUNT_UNLINKED = 'Your GitHub account is not connected to a member of this Myco. Ask an owner or admin to connect it from Settings › People and machines, then open the link they send while signed in to this account.';
+/** What a person without access reads of their own account, wherever they meet it. */
+export const ACCESS_ENDED = 'Your access to this server has ended. Ask the server’s owner to re-admit you: this GitHub account then signs in again, and you sign in again on each of your machines.';
 export const SIGN_IN_WAIT = 'If nobody approves within 10 minutes, this stops; the approval page says what is missing.';
 export const SETUP_CREATE_GUIDANCE = {
   loopbackOnly: 'Guided local setup is loopback only. Keep this Myco’s configuration and use myco server status --target local.',
@@ -81,8 +83,9 @@ export const LINK_REFUSALS: Readonly<Record<string, string>> = {
   owner_link_denied: OWNER_LINK_DENIED,
   link_denied: 'This link has expired or was already used. Ask whoever gave it to you for a fresh one, then open it.',
   identity_taken: 'This GitHub account is already connected to another member. Sign out and open this link with the GitHub account meant for it.',
+  account_removed: ACCESS_ENDED,
   member_linked: 'That member already has a GitHub account connected. Ask the server operator to recover access to that account.',
-  member_revoked: 'That membership is inactive. Ask an owner or admin to restore access, then ask for a fresh link.',
+  member_revoked: 'The person this link was made for has no access to this server. Ask the server’s owner to re-admit them; their GitHub account then signs in without a new link.',
   link_requires_admin: ACCOUNT_UNLINKED,
 };
 export const noOwnerSignIn = (url: string): string => `${url} has no owner yet, so nobody can approve this machine. Whoever created it finishes with ${OWNER_SETUP_COMMAND} on the machine that created it, then run myco setup --join ${url}.`;

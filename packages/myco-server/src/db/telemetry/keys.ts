@@ -115,17 +115,21 @@ export async function revokeTelemetryKey(
   return (await first(db, revoke.bind(key.id, key.actor, key.now))) !== null;
 }
 
-const endLive = write<[now: number]>({
+const endLive = write<[now: number, creator: string | null]>({
   name: 'telemetryKeys.endLive',
-  sql: 'UPDATE telemetry_keys SET expires_at=?1 WHERE revoked_at IS NULL AND expires_at>?1',
+  sql: `UPDATE telemetry_keys SET expires_at=?1 WHERE revoked_at IS NULL AND expires_at>?1 AND (?2 IS NULL
+    OR (created_by=?2 AND EXISTS(SELECT 1 FROM members WHERE id=?2 AND (revoked_at=?1 OR readmitted_at=?1))))`,
 });
 const scheduleEnded = write<[now: number]>({
   name: 'telemetryKeys.scheduleEnded',
   sql: `UPDATE telemetry_totals SET work_due=?1 WHERE id=1 AND (work_due IS NULL OR work_due>?1)
     AND EXISTS(SELECT 1 FROM telemetry_keys WHERE revoked_at IS NULL AND expires_at=?1)`,
 });
-/** Ends every open key at `now` as its own expiry would: an earlier end stands, reports age out, and housekeeping is due. */
-export const endLiveTelemetryKeys = (now: number): Bound<never, 'write'>[] => [endLive.bind(now), scheduleEnded.bind(now)];
+/**
+ * Ends open keys at `now` as their own expiry would: an earlier end stands, reports age out, and housekeeping is due.
+ * With a `creator` it ends the keys that person made, and only where the same commit removes or re-admits them at `now`.
+ */
+export const endLiveTelemetryKeys = (now: number, creator: string | null): Bound<never, 'write'>[] => [endLive.bind(now, creator), scheduleEnded.bind(now)];
 
 export const retireEmptyKeys = (now: number, limit: number) => retire.bind(now, limit);
 export const forgetRevokedKey = (id: string) => forget.bind(id);

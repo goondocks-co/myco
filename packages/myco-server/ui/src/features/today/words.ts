@@ -1,3 +1,4 @@
+import { count } from '@goondocks/myco-shared/count-words';
 import { DECISION_PROVIDER_WORDS, decisionHoldWords } from '@goondocks/myco-shared/decision-words';
 import { ranSinceHookRepair } from '@goondocks/myco-shared/hook-trust';
 import { interruptionWords } from '@goondocks/myco-shared/run-control';
@@ -30,10 +31,7 @@ const DAY = 24 * HOUR;
 /** The member every run Myco dispatches signs in as. It is Myco, never a person. */
 export const MYCO_MEMBER_ID: typeof import('../../../../src/constants').HARNESS_MEMBER_ID = 'mem_harness';
 
-/** "1 spore", "3 spores". */
-export function count(n: number, singular: string, plural = `${singular}s`): string {
-  return `${n.toLocaleString()} ${n === 1 ? singular : plural}`;
-}
+export { count };
 
 /** A list in prose: "A", "A and B", "A, B and C". */
 export function listed(items: readonly string[]): string {
@@ -195,23 +193,25 @@ export function workPlace(
 /** A machine of the viewer's that reported no name: said as missing, never as if it were a name. */
 const OWN_UNNAMED = 'A machine of yours with no name';
 
+const numbered = (words: string, index: number, total: number): string => (total === 1 ? words : `${words} (${index + 1})`);
 /** A machine that reported no name and whose member is not known, numbered when there are several: never a made-up name. */
-export const unnamedMachine = (index: number, total: number): string => (total === 1 ? 'A machine with no name' : `A machine with no name (${index + 1})`);
+export const unnamedMachine = (index: number, total: number): string => numbered('A machine with no name', index, total);
 
 /**
  * A machine as the capture panel names it. The server names a machine only to
  * the member it belongs to; to anyone else a machine reads as its member's
  * ("Lin’s machine", and Myco's own runtime "Myco’s machine"). A second of the
  * same member's reads "Another of Lin’s machines". The viewer's own machine with no
- * name says so ("A machine of yours with no name"), never the viewer's name. A machine with neither a name
- * nor a member that has a name reads "A machine with no name" (numbered when there are more).
+ * name says so ("A machine of yours with no name"), never the viewer's name. A machine of a member who has no name yet reads
+ * "A teammate’s machine", and one with neither a name nor a member "A machine with no name", each numbered when there are more.
  * Never the machine's id.
  */
 const YOU = '\u0000you';
 export function machineNames(rows: readonly Pick<CaptureRow, 'machineId' | 'machineName' | 'member'>[], viewerId: string | null = null): Map<string, string> {
   const named = (row: Pick<CaptureRow, 'machineName'>) => row.machineName !== null && row.machineName.trim() !== '';
   const owner = (row: Pick<CaptureRow, 'member'>) => (row.member === null ? null : row.member.id === viewerId ? YOU : memberLabel(row.member));
-  const anonymous = [...new Set(rows.filter((row) => !named(row) && owner(row) === null).map((row) => row.machineId))];
+  const anonymous = [...new Set(rows.filter((row) => !named(row) && row.member === null).map((row) => row.machineId))];
+  const teammates = [...new Set(rows.filter((row) => !named(row) && row.member !== null && owner(row) === null).map((row) => row.machineId))];
   const names = new Map<string, string>();
   const perMember = new Map<string, number>();
   for (const row of rows) {
@@ -222,7 +222,8 @@ export function machineNames(rows: readonly Pick<CaptureRow, 'machineId' | 'mach
       const seen = perMember.get(who) ?? 0;
       perMember.set(who, seen + 1);
       names.set(row.machineId, who === YOU ? (seen === 0 ? OWN_UNNAMED : 'Another machine of yours with no name') : seen === 0 ? `${who}’s machine` : `Another of ${who}’s machines`);
-    } else names.set(row.machineId, unnamedMachine(anonymous.indexOf(row.machineId), anonymous.length));
+    } else if (row.member !== null) names.set(row.machineId, numbered('A teammate’s machine', teammates.indexOf(row.machineId), teammates.length));
+    else names.set(row.machineId, unnamedMachine(anonymous.indexOf(row.machineId), anonymous.length));
   }
   return names;
 }
@@ -308,6 +309,13 @@ export function attentionWords(item: AttentionItem, now: number, projectName: (p
         action,
       };
     }
+    case 'stored_files_failing':
+      return {
+        title: 'New sessions can’t be stored',
+        detail: `The server hasn’t been able to write its stored files since ${clockOrDay(item.since, now)}; its last try was ${agoWords(item.latestAt, now)}. Each machine keeps its own sessions and sends them once this works. ${
+          item.target === 'cloudflare' ? 'In Cloudflare, check that this server’s R2 bucket exists and that R2 is working.' : 'Check that the disk this server keeps its data on is there, has free space and can be written to.'} The error was ${item.reason}.`,
+        action: null,
+      };
     case 'search_index_behind': {
       const since = item.pendingSince ?? item.failingSince;
       return {
@@ -529,6 +537,7 @@ export const ATTENTION_CHECKS: Readonly<Record<AttentionKind, string>> = {
   backup_overdue: 'backups',
   storage_filling: 'how full the database is',
   job_failing: 'the server’s own jobs',
+  stored_files_failing: 'stored files',
   outcome_failed: 'Myco’s work',
   runs_without_audit: 'agents’ accounts of their work',
   search_index_behind: 'search',

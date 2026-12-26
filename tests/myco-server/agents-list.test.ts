@@ -215,6 +215,7 @@ describe('a test of a login', () => {
 
 it('moves a job from a login that ended to the next entry and back once it is replaced', async () => {
   const r = await rig();
+  r.env.platform = { ...r.env.platform, name: 'bun' };
   const [key, own] = await r.listed([{ testId: await r.tested(pasted(KEY)), agent: 'claude-code' }, { id: 'we_own_claude-code', agent: 'claude-code' }]);
   await r.queueTitling();
   const first = (await r.claim()).run;
@@ -222,11 +223,13 @@ it('moves a job from a login that ended to the next entry and back once it is re
   expect(await r.end(first, { status: 'failed', error: 'the harness stopped: error (invalid_key)' })).toMatchObject({ ended: true });
 
   // The same job goes on at once, on the machine's sign-in, and everyone who asks is told why.
+  r.at(r.now() + 1);
   const second = (await r.claim()).run;
   expect(second).toMatchObject({ harness: 'claude-code', credentialEnv: {}, login: { id: own!.loginId, kind: 'machine-sign-in' } });
   const run = (await r.get(`/api/projects/proj_1/runs/${second.id}`)).run;
   expect(run.payment).toMatchObject({ payer: 'own', movedFrom: 'login_failed:claude-code:api-key:invalid_key' });
   const moved = await r.list();
+  expect(moved.notices).toMatchObject([{ kind: 'moved', entryId: key!.id, toEntryId: own!.id }]);
   expect(moved.runners[0].standings[0]).toMatchObject({ entryId: key!.id, state: 'cannot', problem: { reason: 'login_failed:claude-code:api-key:invalid_key' }, takes: [] });
   await r.end(second, { status: 'failed', error: 'stopped' });
 

@@ -1,3 +1,4 @@
+import { count } from '@goondocks/myco-shared/count-words';
 import { LEGACY_TRANSCRIPTS_NOT_IMPORTED } from './legacy-capture.js';
 import { captureHealthChecks, retiredCaptureChecks } from './doctor-capture.js';
 import { doctorOutput } from './doctor-output.js';
@@ -280,7 +281,7 @@ export async function projectReport(source: CredentialSource, deps: MemberDoctor
     const tools = await doctorDeploymentRequest(() => deployment.listTools());
     authenticated = tools.ok;
     checks.push(tools.ok
-      ? row('Project access', 'ok', `${deployment.serverUrl} answers, and serves this machine's credential ${tools.value.length} tools.`)
+      ? row('Project access', 'ok', `${deployment.serverUrl} answers, and serves this machine's credential ${count(tools.value.length, 'tool')}.`)
       : row('Project access', 'fail', doctorDeploymentFailure(deployment.serverUrl, tools, "this machine's tool list")));
   }
 

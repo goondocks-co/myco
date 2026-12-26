@@ -1,3 +1,4 @@
+import { count } from '@goondocks/myco-shared/count-words';
 import { producerRefusal } from '@goondocks/myco-shared/vocabulary';
 /**
  * Health's words: every sentence the page says about housekeeping, automatic
@@ -103,7 +104,7 @@ export function latestWords(schedule: RecoverySchedule, form: RecoveryForm = 'st
   const latest = schedule.latest;
   if (latest === null) return 'No attempt has run yet.';
   const which = form === 'artifact' ? 'The last attempt' : `Attempt ${latest.attempt}`;
-  const when = latest.startedAt === null ? '' : ` started ${dateTimeWords(latest.startedAt)}`;
+  const when = latest.startedAt === null ? '' : `, started ${dateTimeWords(latest.startedAt)},`;
   // A waiting attempt is still advancing: what it waits on, and for how long, is what an owner reads.
   const since = latest.waitingSince == null ? '' : ` (requested ${agoWords(latest.waitingSince)})`;
   if (latest.waiting === 'earlier_export') return `${which}${when} is waiting for an earlier export to end before it starts its own${since}.`;
@@ -204,7 +205,7 @@ const FAILURE_WORDS: Record<string, string> = {
 export const measurementName = (name: string): string => MEASUREMENT_WORDS[name] ?? name;
 
 export function checkCadenceWords(cadence: Cadence): string {
-  if (cadence.state === 'on') return `Runs automatically every ${cadence.intervalHours} hours.`;
+  if (cadence.state === 'on') return `Runs automatically every ${count(cadence.intervalHours, 'hour')}.`;
   if (cadence.state === 'off') return 'Automatic runs are off.';
   if (cadence.state === 'invalid') return 'Automatic runs are not scheduled: the saved setting is invalid.';
   return 'Automatic runs are not set up. Turn them on and choose an interval under Store check schedule, below.';
@@ -234,11 +235,9 @@ export function outcomeWords(outcome: MaintenanceOutcome, running: boolean): str
 // ---------- Measures ----------
 
 export const percent = (share: number): string => `${(share * 100).toFixed(share >= 0.1 ? 0 : 1)}%`;
-/** A count and what it counts, agreeing in number the way every sample line does. */
-export const countOf = (n: number, unit: string): string => `${n.toLocaleString()} ${n === 1 ? unit : `${unit}s`}`;
 export const perUnit = (n: number): string => n.toFixed(n >= 10 ? 0 : 2);
 /** The sample behind a measure, always said: "n = 1,234 prompts". */
-export const sampleWords = (sampleSize: number, unit: string): string => `n = ${countOf(sampleSize, unit)}`;
+export const sampleWords = (sampleSize: number, unit: string): string => `n = ${count(sampleSize, unit)}`;
 
 /** What the server can run itself, in the reader's words, by the capability it reports. */
 const CAPABILITY_WORDS: Readonly<Record<string, string>> = {

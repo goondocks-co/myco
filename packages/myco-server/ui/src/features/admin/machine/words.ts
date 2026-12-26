@@ -17,7 +17,7 @@ export const CAPTURING_MS = 86_400_000;
 /** The facts of a machine's sign-ins a verdict reads. */
 export type ClaimFacts = Pick<Machine, 'standing' | 'lastCaptureAt' | 'firstSeenAt' | 'stoppedBy'>;
 /** The facts of a runner registration a verdict reads. */
-export type RunnerFacts = Pick<RunnerFleetRecord, 'state' | 'display' | 'busy' | 'lastSeenAt' | 'removedAt' | 'createdAt' | 'lastCompleted' | 'lastFailed' | 'lastAttempted' | 'readiness' | 'awaitingReplacement'> & {
+export type RunnerFacts = Pick<RunnerFleetRecord, 'state' | 'display' | 'busy' | 'lastSeenAt' | 'removedAt' | 'lastCompleted' | 'lastFailed' | 'lastAttempted' | 'readiness' | 'awaitingReplacement'> & {
   /** Why it is not ready is a login's state, which this reader may not see. */
   reasonHidden?: boolean;
 };
@@ -119,13 +119,6 @@ export function runnerDoing(runner: RunnerFacts & Pick<RunnerFleetRecord, 'state
   return lastRunWords(runner, now);
 }
 
-/** When something last happened on the machine: its latest capture or run, else when it first signed in or was registered. */
-function quietSince(claim: ClaimFacts | null, runners: readonly RunnerFacts[]): number {
-  const times = [claim?.lastCaptureAt ?? null, ...runners.map((runner) => latestRun(runner)?.run.at ?? null)].filter((at): at is number => at !== null);
-  if (times.length > 0) return Math.max(...times);
-  return claim?.firstSeenAt ?? (runners.length === 0 ? 0 : Math.min(...runners.map((runner) => runner.createdAt)));
-}
-
 const isLive = (runner: RunnerFacts): boolean => runner.state !== 'removed';
 
 /** A runner's phrase, named when the machine has more than one registration. */
@@ -134,7 +127,7 @@ const named = (runner: RunnerFacts & { name?: string }, several: boolean, now: n
 
 /**
  * The verdict a machine's page leads with, from its sign-ins (`claim`), every runner registration bound to it. Working while one of them holds a run, Capturing while its agents sent something in the last day,
- * Online while one waits for work, Quiet since its last activity when paused or not ready or only signed in, Offline
+ * Online while one waits for work, Paused or Not ready with when it last checked in, Quiet since its last activity when only signed in, Offline
  * when none was seen lately or its sign-in lapsed, and Removed when nothing on it may send or take work. That last is said
  * only when both were read: while its sign-ins or its runners are not `read`, one of them may still be at work.
  */
@@ -149,18 +142,20 @@ export function machineVerdict(claim: ClaimFacts | null, runners: readonly (Runn
   if (capturing) return { label: 'Capturing', tone: 'ok', line: `Last captured ${agoWords(claim.lastCaptureAt, now)}.` };
   const online = live.filter((runner) => runner.display === 'Online');
   if (online.length > 0) return { label: 'Online', tone: 'ok', line: `Waiting for work. ${online.map((runner) => named(runner, several, now)).join('. ')}.` };
-  const quietAt = quietSince(claim, live);
-  const since = isInstant(quietAt) ? `Quiet since ${dayWords(quietAt, now)}` : 'Quiet';
   const held = live.filter((runner) => runner.display === 'Paused' || runner.display === 'Not ready');
   if (held.length > 0) {
-    return { label: since, tone: held.some((runner) => runner.display === 'Not ready') ? 'warn' : 'faint', line: `${held.map((runner) => named(runner, several, now)).join('. ')}.` };
+    const notReady = held.some((runner) => runner.display === 'Not ready');
+    const seen = Math.max(0, ...held.map((runner) => runner.lastSeenAt ?? 0));
+    return { label: notReady ? 'Not ready' : 'Paused', tone: notReady ? 'warn' : 'faint',
+      line: `${held.map((runner) => named(runner, several, now)).join('. ')}.${seen === 0 ? '' : ` Last checked in ${agoWords(seen, now)}.`}` };
   }
   if (live.length > 0) {
     const capture = !signedIn ? '' : claim.lastCaptureAt === null ? ' Nothing captured from it lately.' : ` Last captured ${agoWords(claim.lastCaptureAt, now)}.`;
     return { label: 'Offline', tone: 'faint', line: `${live.map((runner) => named(runner, several, now)).join('. ')}.${capture}` };
   }
   if (signedIn) {
-    return { label: since, tone: 'faint', line: claim.lastCaptureAt === null ? 'Nothing captured from it lately.' : `Last captured ${agoWords(claim.lastCaptureAt, now)}.` };
+    const quietAt = claim.lastCaptureAt ?? claim.firstSeenAt;
+    return { label: isInstant(quietAt) ? `Quiet since ${dayWords(quietAt, now)}` : 'Quiet', tone: 'faint', line: claim.lastCaptureAt === null ? 'Nothing captured from it lately.' : `Last captured ${agoWords(claim.lastCaptureAt, now)}.` };
   }
   if (!read || (claim === null && runners.length === 0)) return { label: 'Unknown', tone: 'faint', line: 'What it is doing couldn’t all be read.' };
   if (claim?.standing === 'expired') return { label: 'Offline', tone: 'faint', line: 'Its sign-in expired, so it sends nothing now.' };

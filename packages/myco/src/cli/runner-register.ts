@@ -12,6 +12,7 @@ import { committedWith, RUNNER_POLL_PATH, type RunnerContact } from '../runner/r
 import { resolveMycoHome } from '../paths/home.js';
 import { runDeviceFlow, type DeviceFlowSpec, type DeviceGrant } from './device-flow.js';
 import { parseFlags } from './flags.js';
+import { machineNameOf } from '../member/join-code.js';
 import { defaultRunnerName, RUNNER_ADDRESS_RULE, runnerRemovalWords, RUNNER_NAME_PATTERN, RUNNER_NAME_RULE, runnerServerUrl, type RunnerCliDeps } from './runner-deps.js';
 
 /** Poll errors after which the Deployment may nonetheless have committed the registration. */
@@ -86,7 +87,7 @@ export async function registerRunner(args: readonly string[], deps: RunnerCliDep
   }
   if (isLiveRunner(existing) && !replace) return fail(`this machine is already registered with ${serverUrl} as ${existing.name}; start it with \`myco runner run --server ${serverUrl}\`, or register it afresh with --replace`);
 
-  const machine = { machineId: deps.machineId ?? getMachineId(), machineName: (deps.hostname ?? osHostname)(), os: (deps.os ?? platform)() };
+  const machine = { machineId: deps.machineId ?? getMachineId(), machineName: machineNameOf((deps.hostname ?? osHostname)()), os: (deps.os ?? platform)() };
   const metadata = { machineId: machine.machineId, os: machine.os, version: getPluginVersion() };
 
   const commit = (lock: RunnerLock, candidate: string, registered: RegisteredRunner, contact?: RunnerContact): boolean => {

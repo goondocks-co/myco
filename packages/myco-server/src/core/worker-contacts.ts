@@ -14,7 +14,7 @@ import { MODEL_CATALOG_FRESH_MS, parseModelCatalog } from '@goondocks/myco-share
 import { retiredRunnerHarness, retiredRunnerHarnessNotices } from '@goondocks/myco-shared/runner-fleet';
 import type { JudgedWork } from './agent-standing.js';
 import { runnerList, type AgentLists } from './agent-list.js';
-import { agentVersionOf, type PreviewReport } from './worker-selection.js';
+import { reportedVersion, type PreviewReport } from './worker-selection.js';
 import { isRunnerUpdateText, RUNNER_UPDATE_RESULTS } from '@goondocks/myco-shared/runner-update';
 import semver from 'semver';
 import type { ProfileCapability } from '@goondocks/myco-shared/execution-profile';
@@ -90,7 +90,7 @@ function boundedOffers(offers: readonly ReportedHarness[]): ReportedHarness[] {
     id: offer.id.slice(0, MAX_ID), ...(offer.installed === undefined ? {} : { installed: offer.installed === true }), authenticated: offer.authenticated === true,
     ...(isOfferUnavailableReason(offer.unavailableReason) ? { unavailableReason: offer.unavailableReason, signInFailure: parseHarnessSignInFailure(offer.signInFailure) } : {}),
     ...(offer.profile === undefined ? {} : { profile: offer.profile }),
-    ...(agentVersionOf(offer.version) === undefined ? {} : { version: offer.version }),
+    ...(reportedVersion(offer.version) === undefined ? {} : { version: offer.version }),
   }));
 }
 
@@ -114,7 +114,7 @@ export function parseOffers(raw: unknown): ReportedHarness[] | null {
         && Array.isArray(profile.efforts) && profile.efforts.every((effort) => typeof effort === 'string');
       offers.push({ id: offer.id, ...(offer.installed === undefined ? {} : { installed: offer.installed === true }), authenticated: offer.authenticated === true,
         ...(isOfferUnavailableReason(offer.unavailableReason) ? { unavailableReason: offer.unavailableReason, signInFailure: parseHarnessSignInFailure(offer.signInFailure) } : {}), ...(validProfile ? { profile } : {}),
-        ...(agentVersionOf(offer.version) === undefined ? {} : { version: offer.version }) });
+        ...(reportedVersion(offer.version) === undefined ? {} : { version: offer.version }) });
     }
     return offers;
   } catch {

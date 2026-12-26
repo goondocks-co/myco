@@ -4,8 +4,9 @@ import { createServer } from '@myco-server-worker/pipeline.js';
 import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
 import { sqliteRelationalStore } from '@myco-server-worker/platform/bun/sqlite.js';
 import { changeMemberRole, ownershipPreview, transferOwnership, bootstrapOwnership } from '@myco-server-worker/db/identity/ownership.js';
-import { issueIdentityLinkAuthority, spendIdentityLinkAuthority, memberByGithubId } from '@myco-server-worker/auth/identity-link.js';
+import { issueIdentityLinkAuthority, spendIdentityLinkAuthority, memberOfSession } from '@myco-server-worker/auth/identity-link.js';
 import { revokeMember } from '@myco-server-worker/auth/members-admin.js';
+import { insertTelemetryKey, telemetryKeyForHash, telemetryKeys } from '@myco-server-worker/db/telemetry/keys.js';
 import { revokeCredentialAsMember, revokeMachineCredentialsAsMember } from '@myco-server-worker/auth/tokens.js';
 import { issueMemberToken } from './helpers/member-token.js';
 import { envelope, memberPost, sqliteEnv } from './helpers/fixtures.js';
@@ -114,12 +115,68 @@ describe('owner lifecycle mutation gates', () => {
       await expect(changeMemberRole(f.db, OWNER, MEMBER, 'member', '0', NOW)).rejects.toThrow('revision_conflict');
       expect(await changeMemberRole(f.db, OWNER, MEMBER, 'member', '1', NOW + 1)).toEqual({ memberId: MEMBER, role: 'member', roleRevision: '2' });
       await expect(changeMemberRole(f.db, OWNER, OWNER, 'member', '0', NOW)).rejects.toThrow('active_owner');
-      f.sqlite.run('UPDATE members SET revoked_at=? WHERE id=?', [NOW, ADMIN]);
-      await expect(changeMemberRole(f.db, OWNER, ADMIN, 'admin', '0', NOW)).rejects.toThrow('invalid_member');
       expect(f.sqlite.query('SELECT member_id,revision,previous_role,role,actor_id FROM member_role_audit ORDER BY revision').all()).toEqual([
         { member_id: MEMBER, revision: 1, previous_role: 'member', role: 'admin', actor_id: OWNER },
         { member_id: MEMBER, revision: 2, previous_role: 'admin', role: 'member', actor_id: OWNER },
       ]);
+    } finally { f.sqlite.close(); }
+  });
+
+  it('lets the owner alone re-admit a removed person, with their projects and account, and nothing they had before', async () => {
+    const f = await rig();
+    try {
+      const env = { ...f.env, ...OWNER_ENV };
+      const readmit = (sub: string, revision: string) => request(f.db, env, sub, `/api/members/${ADMIN}/role`, { role: 'admin', expected_revision: revision });
+      const link = async (key: string, sub: string) => (await request(f.db, env, sub, '/auth/link', { key, confirm: true })).json();
+      f.sqlite.run("UPDATE members SET role='admin' WHERE id=?", [MEMBER]);
+      f.sqlite.run('INSERT INTO machine_claims (machine_id,member_id,claimed_at) VALUES (?,?,?)', ['machine_2', ADMIN, NOW]);
+      const machine = await issueMemberToken(f.db, { memberId: ADMIN, machineId: 'machine_2' }, NOW);
+      const made = (await issueIdentityLinkAuthority(f.db, 'mem_machine_4', NOW, { issuedBy: ADMIN }))!;
+      const invited = await (await request(f.db, env, '9002', '/api/enrollment', {})).json() as { key: string };
+      const projects = () => f.sqlite.query('SELECT project_id FROM project_memberships WHERE member_id=? ORDER BY 1').all(ADMIN);
+      const signedIn = async (iat: number) => { const cookie = await ownerCookie(f.db, iat, '9002');
+        return async (path = '/auth/me') => (await worker.fetch(new Request(`https://s${path}`, { headers: { cookie, 'cf-connecting-ip': '1.2.3.4' } }), env as never)).status; };
+      const sendsWith = (actor: string, hash: string) => insertTelemetryKey(f.db, { id: `tk_${hash}`, hash, label: hash, actor, now: NOW });
+      const keyWorks = async (hash: string) => await telemetryKeyForHash(f.db, hash, Date.now()) !== null;
+      await sendsWith(ADMIN, 'theirs');
+      await sendsWith(OWNER, 'owners');
+      const browser = await signedIn(NOW);
+      expect([await browser(), await keyWorks('theirs')]).toEqual([200, true]);
+      const before = projects();
+      expect(await revokeMember(f.db, ADMIN, OWNER, NOW)).toEqual({ ok: true });
+      expect([await keyWorks('theirs'), await keyWorks('owners')]).toEqual([false, true]);
+      // A removal an earlier release made left the person's keys open.
+      await sendsWith(ADMIN, 'left');
+      expect((await telemetryKeys(f.db, Date.now())).find(({ id }) => id === 'tk_left')!.undelivered).toBe('creator_left');
+
+      const again = (await issueIdentityLinkAuthority(f.db, 'mem_machine_4', NOW, { issuedBy: OWNER }))!;
+      expect(await link(again.key, '9002')).toEqual({ error: 'account_removed' });
+      expect(await (await readmit('9003', '1')).json()).toEqual({ error: 'not_owner' });
+      // The revision reviewed before the removal re-admits nobody.
+      expect(await (await readmit('583231', '0')).json()).toEqual({ error: 'revision_conflict' });
+      f.sqlite.run("INSERT OR IGNORE INTO members(id,created_at,role) VALUES ('mem_harness',?,'admin')", [NOW]);
+      f.sqlite.run("UPDATE members SET revoked_at=? WHERE id='mem_harness'", [NOW]);
+      await expect(changeMemberRole(f.db, OWNER, 'mem_harness', 'admin', '0', NOW)).rejects.toThrow('invalid_member');
+      expect(await memberOfSession(f.db, { sub: '9002', iat: Date.now() })).toBeNull();
+
+      expect(await (await readmit('583231', '1')).json()).toEqual({ memberId: ADMIN, role: 'admin', roleRevision: '2' });
+      expect(await memberOfSession(f.db, { sub: '9002', iat: Date.now() })).toMatchObject({ id: ADMIN, role: 'admin' });
+      expect(projects()).toEqual(before);
+      expect([await keyWorks('left'), await keyWorks('theirs'), await keyWorks('owners')]).toEqual([false, false, true]);
+      expect([await browser(), await browser('/api/members')]).toEqual([401, 401]);
+      const { at } = f.sqlite.query('SELECT readmitted_at AS at FROM members WHERE id=?').get(ADMIN) as { at: number };
+      const signedInAgain = await signedIn(at);
+      expect([await (await signedIn(at - 1))(), await signedInAgain(), await signedInAgain('/api/members')]).toEqual([401, 200, 200]);
+      expect(f.sqlite.query('SELECT member_id,revision,previous_role,role,actor_id FROM member_role_audit').all()).toEqual([
+        { member_id: ADMIN, revision: 2, previous_role: 'admin', role: 'admin', actor_id: OWNER }]);
+      expect((await worker.fetch(memberPost(machine.token, {}, '/members/roles'), env as never)).status).toBe(401);
+      expect(await link(made.key, '9004')).toEqual({ error: 'link_denied' });
+      const joined = await worker.fetch(new Request('https://s/members/join', { method: 'POST', headers: { 'content-type': 'application/json', 'cf-connecting-ip': '1.2.3.4' },
+        body: JSON.stringify({ key: invited.key, machineId: 'machine_9' }) }), env as never);
+      expect(await joined.json()).toMatchObject({ joined: false });
+      await sendsWith(ADMIN, 'new');
+      await changeMemberRole(f.db, OWNER, ADMIN, 'member', '2', Date.now() + 1_000);
+      expect([await signedInAgain(), await keyWorks('new')], 'a role change signs nobody out and ends no key').toEqual([200, true]);
     } finally { f.sqlite.close(); }
   });
 
@@ -193,7 +250,7 @@ describe('owner lifecycle mutation gates', () => {
       expect(await revokeCredentialAsMember(f.db, ADMIN, token.tokenId, NOW)).toMatchObject({ revoked: false });
       expect(await revokeMachineCredentialsAsMember(f.db, ADMIN, 'machine_owner', NOW)).toMatchObject({ revoked: 0 });
       expect(await revokeCredentialAsMember(f.db, OWNER, token.tokenId, NOW)).toMatchObject({ revoked: true });
-      expect(await memberByGithubId(f.db, '583231')).toMatchObject({ id: OWNER, role: 'admin' });
+      expect(await memberOfSession(f.db, { sub: '583231', iat: Date.now() })).toMatchObject({ id: OWNER, role: 'admin' });
       expect(await revokeMember(f.db, OWNER, OWNER, NOW)).toEqual({ ok: false, reason: 'active_owner' });
     } finally { f.sqlite.close(); }
   });

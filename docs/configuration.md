@@ -8,7 +8,7 @@ An administrator changes server settings in the dashboard. Each member sets thei
 
 ### Agents
 
-**Who does Myco’s work** is one list of coding agents, each with the login it uses. Myco uses the first one that can run. If it can’t, work moves to the next by itself, and moves back when the first can run again. A notice above the list says when that happened, why, and what waits.
+**Who does Myco’s work** is one list of coding agents, each with the login it uses. Myco uses the first one that can run. If it can’t, work moves to the next by itself, and moves back when the first can run again. A notice above the list says when that happened, why, and what waits. Titles count too, where an agent writes them.
 
 - **Add a backup** (or **Choose an agent** on an empty list) asks which agent and which login, then tests it on a runner: the agent is there, the login is accepted, and a small real job finishes. Only a login that worked is saved. An agent no runner in contact has can’t be chosen, and the page says why.
 - A login is **a Claude subscription** (a token from `claude setup-token`; lasts one year), **a ChatGPT plan** (Myco signs in on the runner by itself: you open a page and enter a code), **an API key** (billed for use), or **the sign-in already on the runner** (nothing to enter; it stops when that sign-in ends). Myco asks for your yes before work can reach an API key. It can’t tell how an account is billed: an account on a plan can also be billed for use.
@@ -17,7 +17,7 @@ An administrator changes server settings in the dashboard. Each member sets thei
 
 An entry reads **Not tried yet** until it has been tested or has done a job. A login whose end is known says so from 30 days before. With several runners, a row names them only where they differ.
 
-**When it works, and how much** holds **Work without being asked** and the **Daily budget**, each saying who changed it and when; the budget also says what was spent in the last 24 hours. Work without being asked starts off. Work started by hand is never held by the budget, and its spend counts.
+**When it works, and how much** holds **Work without being asked** and the **Daily budget**, each saying who changed it and when; the budget also says what was spent in the last 24 hours. Work without being asked starts off; finished sessions get a title and summary either way. Work started by hand is never held by the budget, and its spend counts.
 
 **Where it runs** lists each registered runner: what it does now, what it last ran, whether it needs an update, and whether it uses this list or has one of its own. **Manage** opens that runner’s page, where it can be given its own list and returned to the server’s. **Add a runner** shows the commands to run on the new machine. Adding an agent to the list does not register a runner.
 

@@ -1,3 +1,4 @@
+import { count } from '@goondocks/myco-shared/count-words';
 import { planStatus } from '@goondocks/myco-shared/member-protocol';
 /**
  * Bringing a 1.4 vault's history to a Deployment.
@@ -738,7 +739,7 @@ export async function runLegacyImport(opts: LegacyImportOptions, deps: LegacyImp
     for (const [index, g] of prepared.entries()) {
       const r = startReport(g);
       report.projects.push(r);
-      progress(`${g.project.projectId}: ${g.groups.length} sessions, ${g.project.spores.length} spores, ${g.project.plans.length} plans`);
+      progress(`${g.project.projectId}: ${count(g.groups.length, 'session')}, ${count(g.project.spores.length, 'spore')}, ${count(g.project.plans.length, 'plan')}`);
       r.notAttempted = untouched(g);
       tick = importProgress(now, deps.progress, () => `${g.project.projectId}: ${g.groups.length - (r.notAttempted?.sessions ?? 0)}/${g.groups.length} session steps started; ${r.prompts} prompts, ${r.responses} responses, ${r.plans.sent} plans, ${r.spores.saved} spores sent`);
       tick(true);

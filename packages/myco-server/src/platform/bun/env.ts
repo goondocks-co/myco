@@ -1,4 +1,5 @@
 import { guardDeploymentBlobWrites } from '../../core/recovery-objects.js';
+import { countFailedWrites } from '../../core/stored-files.js';
 import { configuredCompletionProvider } from '../../core/completion/configured-provider.js';
 /**
  * The self-hosted adapter: a SQLite file and a mounted volume in, `ServerEnv` out.
@@ -96,6 +97,7 @@ export function serverEnvFromBunConfig(config: BunServerConfig): BunServerEnv {
   const db = fenceWrites(sqliteRelationalStore(config.sqlite));
   const wrappingKey = wrappingKeyFromText(async () => config.SECRET_WRAP_KEY, 'SECRET_WRAP_KEY', undefined, config);
   const pending = new Set<Promise<void>>();
+  const platform = bunPlatform(config);
   return {
     vectors: sqliteVectorStore(config.sqlite, config.native?.vec0),
     completionProvider: () => configuredCompletionProvider(db, wrappingKey, fetch, { target: 'bun' }),
@@ -114,7 +116,7 @@ export function serverEnvFromBunConfig(config: BunServerConfig): BunServerEnv {
       GITHUB_APP_PRIVATE_KEY: config.GITHUB_APP_PRIVATE_KEY,
       SESSION_SECRET: config.SESSION_SECRET,
     },
-    platform: bunPlatform(config),
+    platform,
     releaseRetention: 'journal-due',
     ...(config.harnessLaunch === undefined ? {} : { harnessLaunch: config.harnessLaunch }),
     ...(config.recovery === undefined ? {} : { recovery: config.recovery }),
@@ -127,7 +129,7 @@ export function serverEnvFromBunConfig(config: BunServerConfig): BunServerEnv {
     // secrets: an env value outside the store it protects.
     wrappingKey,
     db,
-    blobs: guardDeploymentBlobWrites(diskBlobStore(config.blobDir)),
+    blobs: countFailedWrites(guardDeploymentBlobWrites(diskBlobStore(config.blobDir)), { db, platform }),
     sourceLimit: inProcessRateLimiter({ ...SOURCE_LIMIT, now }),
     tokenLimit: inProcessRateLimiter({ ...TOKEN_LIMIT, now }),
   };

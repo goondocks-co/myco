@@ -10,7 +10,7 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { hostname, platform } from 'node:os';
 import { memberHomeFor, pinnedHomeLine } from '../member/home-for-folder.js';
-import { exchangeJoinCode, parseJoinCode, recordJoinAnswer, runtimeLabelOf, JOIN_CODE_REFUSALS } from '../member/join-code.js';
+import { exchangeJoinCode, machineNameOf, parseJoinCode, recordJoinAnswer, runtimeLabelOf, JOIN_CODE_REFUSALS } from '../member/join-code.js';
 import type { WorkerServiceDeps } from './worker-service.js';
 import { withSignInCapture } from './signin-capture.js';
 import { drainEntryBacklog, handOver } from '../member/backlog.js';
@@ -197,7 +197,7 @@ export async function run(args: readonly string[], deps: LoginDeps = {}): Promis
   const runtimeLabel = runtimeLabelOf((deps.hostname ?? hostname)());
   const exchange = 'key' in code
     ? await exchangeJoinCode(code, { fetch: deps.fetch, machineId, runtimeKind: 'persistent', runtimeLabel })
-    : await deviceLogin(code.serverUrl, { machineId, machineName: (deps.hostname ?? hostname)(), os: (deps.os ?? platform)() },
+    : await deviceLogin(code.serverUrl, { machineId, machineName: machineNameOf((deps.hostname ?? hostname)()), os: (deps.os ?? platform)() },
       { fetch: deps.fetch, stdout: out, sleep: deps.sleep, clock: deps.clock });
   if (!exchange.ok) {
     // This machine's identity is its member's for as long as that member stands, whatever became of its credential.

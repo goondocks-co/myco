@@ -57,7 +57,7 @@ import { heldForUpdate } from './db/meta/maintenance-claim.js';
 import { readDeploymentFence, refuseWhenFenced } from './db/meta/write-fence.js';
 import { ownerConfig } from './auth/owner/config.js';
 import { readCookie, verifySession } from './auth/owner/cookie.js';
-import { memberByGithubId } from './auth/identity-link.js';
+import { memberOfSession } from './auth/identity-link.js';
 import { activateRunnerSuccessor, authenticateRunner, detectRunnerReplay, readRunner, revokeRunnerLineage, RUNNER_LINEAGE_IDLE_MS, RUNNER_TOKEN_PATTERN, type RunnerAuth } from './auth/runners.js';
 import { LEASE_UNHELD } from './core/worker-lease.js';
 
@@ -411,7 +411,8 @@ export function createServer(deps: ServerDeps) {
       try {
         // Membership is decided per request: a session names a GitHub account, and
         // the account is a member only while a live member row is linked to it.
-        const member = await memberByGithubId(env.db, session.sub);
+        const member = await memberOfSession(env.db, session);
+        if (member === 'ended') return anonymous();
         if (member !== null && matched.route.path.startsWith('/api/device/') && !(await env.tokenLimit.limit({ key: `device-member:${member.id}` })).success) return limited();
         if (matched.route.authority === 'account') {
           // The routes that serve an account ahead of membership meter a non-member

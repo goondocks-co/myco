@@ -1,4 +1,5 @@
 import { guardDeploymentBlobWrites } from '../../core/recovery-objects.js';
+import { countFailedWrites } from '../../core/stored-files.js';
 import { cloudflareCompletionProvider, type CompletionBinding } from './completion.js';
 import { cloudflareDecisionModel, type DecisionBinding } from './decision.js';
 import { configuredCompletionProvider } from '../../core/completion/configured-provider.js';
@@ -250,6 +251,7 @@ export function serverEnvFromBindings(bindings: CloudflareBindings, deferred?: D
   );
   const outbound: ServerEnv['outbound'] = (input, init) => fetch(input, init);
   const db = deploymentStore(bindings);
+  const platform = cloudflarePlatform(bindings, embeddingRuntime);
   return {
     ...(bindings.VECTORIZE === undefined ? {} : { vectors: cloudflareVectorStore(bindings.VECTORIZE) }),
     completionProvider: () => configuredCompletionProvider(db, wrappingKey, outbound, { target: 'cloudflare', ...(bindings.AI === undefined ? {} : { bindingProvider: (model, mask) => cloudflareCompletionProvider(bindings.AI!, model, mask) }) }),
@@ -273,10 +275,10 @@ export function serverEnvFromBindings(bindings: CloudflareBindings, deferred?: D
     }),
     afterResponse: deferred === undefined ? () => {} : (work) => deferred.waitUntil(work()),
     outbound,
-    platform: cloudflarePlatform(bindings, embeddingRuntime),
+    platform,
     releaseRetention: 'd1-time-travel',
     db,
-    blobs: guardDeploymentBlobWrites(durableR2Bucket(bindings.BUCKET)),
+    blobs: countFailedWrites(guardDeploymentBlobWrites(durableR2Bucket(bindings.BUCKET)), { db, platform }),
     sourceLimit: bindings.SOURCE_LIMIT,
     tokenLimit: bindings.TOKEN_LIMIT,
     wrappingKey,

@@ -1,3 +1,4 @@
+import { count } from '@goondocks/myco-shared/count-words';
 import {
   claimGuard, finishPlacement, membershipClaimLost, MembershipUpgradeRefused, ownPlacementClaim, writesTogether, type PlacementGuard, type PlacementProgress,
 } from '@goondocks/myco-server/deployment';
@@ -16,7 +17,7 @@ const CLAIM_GONE = `D1 no longer holds this update's claim. Run ${CLOUDFLARE_STA
 export const PEOPLE_UNPLACED = `The people on this Deployment are not placed in projects yet, so no Worker was started over its database. Run ${CLOUDFLARE_UPDATE_COMMAND}; it places them first.`;
 
 const placedLine = ({ people, projects, ended_credentials, ended_codes, unresolved }: PlacementProgress): string =>
-  `Placed ${people} people in ${projects} projects. Ended ${ended_credentials} sign-ins and ${ended_codes} codes issued before. ${unresolved} records are left to review on the People page.`;
+  `Placed ${count(people, 'person', 'people')} in ${count(projects, 'project')}. Ended ${count(ended_credentials, 'sign-in')} and ${count(ended_codes, 'code')} issued before. ${count(unresolved, 'record is', 'records are')} left to review on the People page.`;
 
 const storeOf = (operator: PlacementOperator, record: DeploymentRecord, databaseId: string) =>
   d1OperatorWriteStore({ ...operator, accountId: record.accountId, databaseId });

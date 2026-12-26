@@ -1,3 +1,4 @@
+import { count } from '@goondocks/myco-shared/count-words';
 import type { ReactNode } from 'react';
 import { useStatus } from '../../../hooks/use-status';
 import { anchorOf } from '../../../routes/nav';
@@ -92,7 +93,6 @@ function Subgroup({ group, rows }: { group: LeafGroup; rows: ReadonlyMap<string,
   );
 }
 
-const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
 const numberOf = (rows: ReadonlyMap<string, LeafRow>, leaf: string): number | null => {
   const value = rows.get(leaf)?.effective;
   return typeof value === 'number' ? value : null;
@@ -104,7 +104,7 @@ function backupSummary(rows: ReadonlyMap<string, LeafRow>, target: string | null
   const cost = target === 'cloudflare' ? 'A scheduled backup pauses the dashboard while it runs: nothing can be read or saved until it ends. Cloudflare can also put the database back to a recent point without one.'
     : target === 'bun' ? NATIVE_BACKUP_NOTICE
     : `On a hosted server, a scheduled backup pauses the dashboard while it runs. ${HOSTED_BACKUP_PAUSE_NOTICE}`;
-  return { summary: `How often this server backs itself up and what it keeps. ${cost}`, cadence: every === null ? 'Automatic backups off' : `Every ${plural(every, 'hour')}` };
+  return { summary: `How often this server backs itself up and what it keeps. ${cost}`, cadence: every === null ? 'Automatic backups off' : `Every ${count(every, 'hour')}` };
 }
 
 /** What How long things are kept says while folded, from what the server keeps now. */
@@ -112,8 +112,8 @@ function keptSummary(rows: ReadonlyMap<string, LeafRow>): string {
   const raw = numberOf(rows, 'retention.raw_days');
   const runs = numberOf(rows, 'agent.run_retention_days');
   return [
-    raw === null ? 'Captured event text stays in the database.' : `Captured event text moves to archive after ${plural(raw, 'day')}.`,
-    runs === null ? null : `The record of each task Myco ran is kept for ${plural(runs, 'day')}.`,
+    raw === null ? 'Captured event text stays in the database.' : `Captured event text moves to archive after ${count(raw, 'day')}.`,
+    runs === null ? null : `The record of each task Myco ran is kept for ${count(runs, 'day')}.`,
     'Sessions, knowledge and plans are kept for good.',
   ].filter((line) => line !== null).join(' ');
 }
@@ -142,7 +142,7 @@ export function AdvancedSection({ answer, rows, unread }: { answer: SettingsAnsw
     const summary = backups?.summary ?? (fold.id === 'kept' ? keptSummary(rows) : fold.summary);
     const changes = answer === null ? 'Settings unavailable' : changedWords(groups, rows, nameOf, now);
     const extra = answer === null ? null : fold.id === 'backups' ? backups!.cadence
-      : fold.id === 'pace' && changedTasks > 0 ? `${plural(changedTasks, 'job size')} changed`
+      : fold.id === 'pace' && changedTasks > 0 ? `${count(changedTasks, 'job size')} changed`
       : fold.id === 'new-and-past' && titling.data !== undefined ? `imported sessions ${titling.data.backfillEnabled ? 'get' : 'don’t get'} titles`
       : null;
     // A group's own line of state stands in for "All default": it names something the change summary does not cover.

@@ -46,5 +46,5 @@ const clearSetupCompletion = write<[]>({ name: 'recovery.clearCopiedSetupComplet
 /** A fork takes a new identity, sheds the carried state, retires every copied live authority and ends every copied run. */
 export function forkTenantStatements(identity: string, original: string, now: number): Bound<never, 'write'>[] {
   return [rotateIdentity.bind(identity, original), ...carriedStateStatements(now),
-    ...revokeAuthorities.map(statement => statement.bind(now)), ...endLiveTelemetryKeys(now), failCopiedRuns.bind(now), clearSetupCompletion.bind()];
+    ...revokeAuthorities.map(statement => statement.bind(now)), ...endLiveTelemetryKeys(now, null), failCopiedRuns.bind(now), clearSetupCompletion.bind()];
 }

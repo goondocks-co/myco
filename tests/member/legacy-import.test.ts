@@ -228,8 +228,8 @@ describe('importing a 1.4 vault', () => {
     const { ok, out } = await f.cli();
     expect(ok).toBe(false);
     const said = out.join('\n');
-    expect(said).toContain(`1 sessions deleted in 1.4 are already on the Deployment; delete them from the dashboard: ${SESSION_DELETED}`);
-    expect(said).toContain('  1 sessions deleted in 1.4 were left out, from the vault and from your agents\' transcripts');
+    expect(said).toContain(`1 session deleted in 1.4 is already on the Deployment; delete from the dashboard: ${SESSION_DELETED}`);
+    expect(said).toContain('  1 session deleted in 1.4 was left out, from the vault and from your agents\' transcripts');
   });
 
   it('decides nothing for a session whose transcript is still being written, and brings it on a run after it settles', async () => {
@@ -237,7 +237,7 @@ describe('importing a 1.4 vault', () => {
     expect(first.projects[0].stillWriting).toEqual([SESSION_ACTIVE]);
     expect(legacySessionsToLeaveOut(f.mycoHome, SERVER).has(SESSION_ACTIVE)).toBe(false);
     expect(f.rig.env.sqlite.query(`SELECT COUNT(*) AS n FROM events WHERE session_id = ?`).get(SESSION_ACTIVE)).toEqual({ n: 0 });
-    expect(legacyReportLines(first, false).join('\n')).toContain(`1 sessions are still being written; run the import again later to bring them: ${SESSION_ACTIVE}`);
+    expect(legacyReportLines(first, false).join('\n')).toContain(`1 session is still being written; run the import again later to finish: ${SESSION_ACTIVE}`);
 
     const active = path.join(f.home, '.claude', 'projects', `-${rootSlug(f.root)}`, `${SESSION_ACTIVE}.jsonl`);
     const old = new Date(Date.now() - 60 * 60_000);
@@ -330,9 +330,9 @@ describe('importing a 1.4 vault', () => {
 
   it('says what a dry run leaves unmatched and what another machine should run', async () => {
     const dry = legacyReportLines(await f.run({ dryRun: true }), true).join('\n');
-    expect(dry).toContain(`  1 sessions deleted in 1.4 could not be matched to a transcript: ${UNMATCHED_DELETE}`);
+    expect(dry).toContain(`  1 session deleted in 1.4 could not be matched to a transcript: ${UNMATCHED_DELETE}`);
     const real = legacyReportLines(await f.run(), false).join('\n');
-    expect(real).toContain('  1 sessions were captured on machine_2, not this machine; run `myco import --legacy <this vault>` on machine_2 to bring them');
+    expect(real).toContain('  1 session was captured on machine_2, not this machine; run `myco import --legacy <this vault>` on machine_2 for the rest');
   });
 
   it('leaves out every session a deletion with no row may name, not only the id 1.4 stored', async () => {

@@ -1,3 +1,4 @@
+import { count } from '@goondocks/myco-shared/count-words';
 import { RELEASE_UNKNOWN_REASONS, type ReleaseUnknownReason } from '@goondocks/myco-shared/release-check';
 import { useState, type ReactNode } from 'react';
 import { ActionLink, Button, Card, Dialog, DialogContent, DialogFooter, Disclosure, ErrorState, FactRow, Input, LoadingState, Switch, Textarea } from '../../../design';
@@ -17,7 +18,6 @@ const UNRESOLVED_REPORT_CAP = 1000;
 const lines = (text: string) => text.split('\n').map((l) => l.trim()).filter(Boolean);
 const MAPPING_SEPARATOR = ' = ';
 
-const plural = (n: number, one: string, many: string) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 
 const UNKNOWN_REASON_WORDS: Record<ReleaseUnknownReason, string> = {
   startOnly: 'had only a starting commit captured',
@@ -43,9 +43,9 @@ export function checkSummary(check: ReleaseCheck | null): string {
   const parts: string[] = [];
   const noSessionFinished = check.failure === 'budget_exhausted' && c?.checked === 0;
   if (c !== null && !noSessionFinished) {
-    const changed = c.changed === 0 ? 'no release state changed' : `${plural(c.changed, 'release state', 'release states')} changed`;
+    const changed = c.changed === 0 ? 'no release state changed' : `${count(c.changed, 'release state', 'release states')} changed`;
     const unknown = c.unknown === 0 ? '' : `, and Myco couldn’t tell for ${c.unknown.toLocaleString()}`;
-    parts.push(`Checked ${plural(c.checked, 'session', 'sessions')}; ${changed}${unknown}.`);
+    parts.push(`Checked ${count(c.checked, 'session', 'sessions')}; ${changed}${unknown}.`);
     const reasons = RELEASE_UNKNOWN_REASONS.flatMap((reason) => {
       const count = c.unknownReasons?.[reason] ?? 0;
       return count === 0 ? [] : [`${count.toLocaleString()} ${UNKNOWN_REASON_WORDS[reason]}`];
@@ -53,7 +53,7 @@ export function checkSummary(check: ReleaseCheck | null): string {
     if (reasons.length > 0) parts.push(`Of those, ${new Intl.ListFormat('en').format(reasons)}.`);
   }
   const missed = c === null ? 0 : c.unavailable + c.deferred;
-  const unfinished = `At least ${plural(missed, 'session', 'sessions')} ${missed === 1 ? 'wasn’t' : 'weren’t'} finished`;
+  const unfinished = `At least ${count(missed, 'session', 'sessions')} ${missed === 1 ? 'wasn’t' : 'weren’t'} finished`;
   if (check.failure === 'budget_exhausted') {
     const used = check.lookups === null ? 'all its GitHub lookups' : `all ${check.lookups.toLocaleString()} of its GitHub lookups`;
     if (noSessionFinished) {

@@ -165,12 +165,13 @@ describe('terminal device sign-in', () => {
       });
       try {
         const platform = recordingPlatform();
-        expect(await run([address, '--no-agents', '--root', home], { mycoHome: home, cwd: home, machineId: 'cli_device', hostname: () => 'CLI laptop', os: () => 'linux',
+        expect(await run([address, '--no-agents', '--root', home], { mycoHome: home, cwd: home, machineId: 'cli_device', hostname: () => 'laptop.local', os: () => 'linux',
           worker: { mycoHome: home, home, platform: 'darwin', binaryPath: path.join(home, 'bin', 'myco'), runner: platform.runner,
             detect: () => [{ id: 'codex', installed: true, authenticated: true }],
             ownDeploymentUrls: async () => [], harnessDirs: () => [], lockDir: path.join(home, 'locks') },
           fetch: fetchImpl, sleep: async ms => { now += ms; }, clock: () => now, stdout: line => out.push(line), stderr: line => err.push(line), agents: () => { throw new Error('no-agents must skip installer'); } })).toBe(true);
         expect(readDeploymentMembership(serverUrl, home)?.memberId).toBe('mem_machine_2');
+        expect(e.sqlite.query("SELECT runtime_label FROM member_credentials WHERE machine_id='cli_device'").get()).toEqual({ runtime_label: 'laptop' });
         expect(readRegistryEntry(home, home)).toBeNull();
         expect(out.join('\n')).toContain(`Signed in to ${serverUrl} as octocat (admin)`);
         expect(err).toEqual([]);

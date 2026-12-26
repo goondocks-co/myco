@@ -659,7 +659,7 @@ describe('myco cutover', () => {
     again.close();
     const warned = await m.run(['--dry-run']);
     expect(warned.ok).toBe(true);
-    expect(warned.out.join('\n')).toContain(`warning: the 1.4 vaults record 1 sessions under old_machine_1234, not this machine's id (${TEST_MACHINE_ID})`);
+    expect(warned.out.join('\n')).toContain(`warning: the 1.4 vaults record 1 session under old_machine_1234, not this machine's id (${TEST_MACHINE_ID})`);
   });
 
   it('refuses a daemon unit it cannot attribute to a home', async () => {

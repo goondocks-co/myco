@@ -61,6 +61,8 @@ const ALLOWLIST: readonly string[] = [
   'packages/myco-shared/src/any-agent-rules.generated.ts',
   // The one way to start a program: `node:child_process` with no window on Windows; it reaches nothing else.
   'packages/myco-shared/src/child-process.ts',
+  // How many of a thing, in words: one pure function.
+  'packages/myco-shared/src/count-words.ts',
   'packages/myco-shared/src/dot-path.ts',
   'packages/myco-shared/src/member-protocol.ts',
   'packages/myco-shared/src/refusal-subject.ts',

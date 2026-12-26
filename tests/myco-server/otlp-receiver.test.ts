@@ -1,3 +1,4 @@
+import { READMISSION_STEP } from '@myco-server-worker/db/schema-steps-readmission.js';
 import { enterProjects } from './helpers/projects.js';
 import { KEY_DAY_MS } from '@goondocks/myco-shared/key-lifetime';
 import type { IssuedTelemetryKey } from '@goondocks/myco-shared/telemetry-key-contract';
@@ -348,7 +349,7 @@ describe('OpenTelemetry receiver', () => {
   });
   it('upgrades stored inferred facts away while retaining exact reports', async () => {
     const sqlite = schemaSqlite({ through: LAST_TELEMETRY });
-    await applySchemaSteps(sqliteD1(sqlite), [PROJECT_MEMBERSHIP_STEP, TOKEN_KINDS_STEP, ...TELEMETRY_SCOPE_STEPS, TELEMETRY_INTAKE_STEP]);
+    await applySchemaSteps(sqliteD1(sqlite), [PROJECT_MEMBERSHIP_STEP, TOKEN_KINDS_STEP, ...TELEMETRY_SCOPE_STEPS, TELEMETRY_INTAKE_STEP, READMISSION_STEP]);
     sqlite.run("UPDATE schema_meta SET value=? WHERE key='version'", [String(SERVER_SCHEMA_VERSION)]);
     seedCredential(sqlite, { id: 'mt_upgrade_owner', expiresAt: NOW + TELEMETRY_RETENTION_MS });
     sqlite.query("UPDATE members SET github_id=? WHERE id=?").run('583231', 'mem_machine_1');
@@ -475,7 +476,7 @@ describe('OpenTelemetry receiver', () => {
     expect((await invocationsForSession(f.e.db, 'proj_1', 'fresh-target')).rows).toHaveLength(1);
     await settle();
     expect((await invocationsForSession(f.e.db, 'proj_1', 'backlog')).rows).toHaveLength(backlogCount);
-    // Revoked creator withdraws invocations immediately and drops spans at expiry.
+    // Removing the creator withdraws their reports, ends their key as its own expiry would, and drops spans at theirs.
     f.e.sqlite.query("UPDATE members SET github_id=?,role='admin' WHERE id=?").run(MEMBER_SUB, MEMBER_PRINCIPAL.id);
     const secondAdmin = async (path: string, body: unknown) => f.server.handleRequest(
       new Request(`https://s${path}`, {
@@ -500,8 +501,8 @@ describe('OpenTelemetry receiver', () => {
     expect((await f.owner('/api/ownership', { revision: ownership.revision, ownerMemberId: 'mem_machine_1' })).status).toBe(200);
     expect((await f.owner(`/api/members/${MEMBER_PRINCIPAL.id}/revoke`, {})).status).toBe(200);
     expect((await invocationsForSession(f.e.db, 'proj_1', 'rev-target')).rows).toEqual([]);
-    expect((await report()).status).toBe(200);
-    expect(await undelivered()).toEqual([[rotated.id, 'creator_left']]);
+    expect((await report()).status).toBe(401);
+    expect(await undelivered()).toEqual([[rotated.id, null]]);
     await settle(NOW + TELEMETRY_MATCH_WAIT_MS + 1);
     expect(f.e.sqlite.query('SELECT span_id FROM telemetry_spans WHERE key_id=?').all(rotated.id)).toEqual([]);
     f.e.sqlite.close();

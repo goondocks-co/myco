@@ -38,7 +38,8 @@ function deployment(options: { owner?: boolean; role?: 'admin' | 'member'; viewe
         { id: 'mem_member', label: 'Lin', role: 'member', roleRevision: 'lin-r1', linked: true, createdAt: 0, revokedAt: null, revokedBy: null, liveCredentials: 1 },
         { id: 'mem_not_linked', label: 'Unlinked', role: 'admin', roleRevision: 'unlinked-r1', linked: false, createdAt: 0, revokedAt: null, revokedBy: null, liveCredentials: 1 },
         { id: 'mem_system', label: 'Myco', system: true, role: 'admin', roleRevision: 'system-r1', linked: true, createdAt: 0, revokedAt: null, revokedBy: null, liveCredentials: 1 },
-        ...(options.held ? [{ id: 'mem_held', label: 'Sam', role: 'admin', roleRevision: 'sam-r3', linked: true, createdAt: 0, revokedAt: 5, revokedBy: 'foreign-lineage-restore', awaitingAdmission: true, liveCredentials: 0 }] : []),
+        ...(options.held ? [{ id: 'mem_held', label: 'Sam', role: 'admin', roleRevision: 'sam-r3', linked: true, createdAt: 0, revokedAt: 5, revokedBy: 'foreign-lineage-restore', awaitingAdmission: true, liveCredentials: 0 },
+          { id: 'mem_gone', label: 'Kim', role: 'member', roleRevision: 'kim-r2', linked: true, createdAt: 0, revokedAt: 5, revokedBy: OWNER, liveCredentials: 0 }] : []),
       ] });
       case '/api/settings': return Response.json({ leaves: [], taskTiers: [], embedding: null, quickJobs: { answeredBy: 'included', offered: ['included'] } });
       case '/api/enrollment': return Response.json({ invitations: [] });
@@ -48,6 +49,7 @@ function deployment(options: { owner?: boolean; role?: 'admin' | 'member'; viewe
       case '/api/ownership/transfer': return options.ownership?.(init) ?? Response.json({ ownerMemberId: 'mem_next', revision: 'owner-r2', candidates: [], proposalMemberId: null });
       case '/api/members/mem_member/role': return options.roleChange?.(body) ?? Response.json({ memberId: 'mem_member', role: 'admin', roleRevision: 'lin-r2' });
       case '/api/members/mem_held/role': return Response.json({ memberId: 'mem_held', role: 'admin', roleRevision: 'sam-r4' });
+      case '/api/members/mem_gone/role': return Response.json({ memberId: 'mem_gone', role: 'member', roleRevision: 'kim-r3' });
       case '/api/members/mem_not_linked/role': return options.roleChange?.(body) ?? Response.json({ memberId: 'mem_not_linked', role: 'member', roleRevision: 'unlinked-r2' });
       case '/api/raw-claims': return method === 'POST' ? options.claim?.(body) ?? Response.json({ claimId: 'claim_one', preview: { revision: 'claimed-r2', complete: true, projects: [] } }) : Response.json(options.preview?.() ?? PREVIEW);
       default: return new Response(null, { status: 404 });
@@ -258,7 +260,7 @@ describe('explicit initial ownership', () => {
     ]));
   });
 
-  it('lists a person a restore from another server held apart from the members, and lets only the owner re-admit them in their role', async () => {
+  it('lists a person a restore from another server held apart from the members, and lets the owner re-admit them, or a removed person, in their role', async () => {
     const { requests } = deployment({ held: true, path: '/people' });
     const held = await screen.findByRole('list', { name: 'Waiting to be re-admitted' });
     expect(held.textContent).toContain('Sam');
@@ -271,12 +273,19 @@ describe('explicit initial ownership', () => {
     await waitFor(() => expect(requests.filter((r) => r.path === '/api/members/mem_held/role' && r.method === 'POST')).toEqual([
       { method: 'POST', path: '/api/members/mem_held/role', body: { member_id: 'mem_held', role: 'admin', expected_revision: 'sam-r3' } },
     ]));
+    fireEvent.click(screen.getByRole('button', { name: /Removed/ }));
+    fireEvent.click(within(await screen.findByRole('list', { name: 'Removed members' })).getByRole('button', { name: 'Re-admit' }));
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Re-admit Kim?' })).getByRole('button', { name: 'Re-admit' }));
+    await waitFor(() => expect(requests.find((r) => r.path === '/api/members/mem_gone/role')?.body).toEqual({ member_id: 'mem_gone', role: 'member', expected_revision: 'kim-r2' }));
   });
 
-  it('shows a held person to a nonowner admin without the re-admit action', async () => {
+  it('shows a held and a removed person to a nonowner admin without the re-admit action', async () => {
     deployment({ owner: false, held: true, path: '/people' });
     const held = await screen.findByRole('list', { name: 'Waiting to be re-admitted' });
     expect(within(held).queryByRole('button', { name: 'Re-admit' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /Removed/ }));
+    expect((await screen.findByRole('list', { name: 'Removed members' })).textContent).toContain('The owner can re-admit them.');
+    expect(screen.queryByRole('button', { name: 'Re-admit' })).toBeNull();
   });
 
   it('shows an ordinary member the names alone through the People route', async () => {

@@ -132,6 +132,9 @@ export function runtimeLabelOf(hostname: string): string | undefined {
   return RUNTIME_LABEL.test(label) && /[A-Za-z0-9]/.test(label) ? label : undefined;
 }
 
+/** What this computer is called wherever it asks to be let in: its runtime label, else its host name as it is. */
+export const machineNameOf = (hostname: string): string => runtimeLabelOf(hostname) ?? hostname;
+
 export async function exchangeJoinCode(
   code: JoinCode,
   opts: { fetch?: typeof fetch; machineId?: string; runtimeKind?: string; runtimeLabel?: string; forProject?: boolean; timeoutMs?: number } = {},

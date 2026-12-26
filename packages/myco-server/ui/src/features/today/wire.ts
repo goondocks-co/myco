@@ -6,7 +6,7 @@ import type { PassedAgent } from '@goondocks/myco-shared/agent-work';
 import type { ExecutionProfile } from '@goondocks/myco-shared/execution-profile';
 import type { RecordedIdentity, CostProvenance } from '@goondocks/myco-shared/worker-usage';
 import type { RepositoryFailure } from '@goondocks/myco-shared/repository';
-import type { QuickJobsHold } from '@goondocks/myco-shared/settings-contract';
+import type { DeploymentTarget, QuickJobsHold } from '@goondocks/myco-shared/settings-contract';
 
 export type { CaptureRow, MachineHarnessHealth } from '../../lib/api';
 
@@ -134,6 +134,7 @@ export type AttentionItem =
   | { kind: 'people_placed'; tone: 'warn'; generation: number; people: number; projects: number; unresolved: number; endedSignIns: number; endedCodes: number }
   | { kind: 'people_in_no_project'; tone: 'warn'; people: number }
   | { kind: 'job_failing'; tone: 'warn'; affects: JobArea; jobs: string[]; reason: string; failures: number; since: number; latestAt: number }
+  | { kind: 'stored_files_failing'; tone: 'bad'; /** What this server runs on. */ target: DeploymentTarget; reason: string; since: number; latestAt: number }
   | { kind: 'schema_mismatch'; tone: 'bad'; expected: number; found: number | null }
   | { kind: 'unreadable_secrets'; tone: 'bad'; slots: string[]; paused: string; action: string }
   | { kind: 'quick_jobs_held'; tone: 'warn'; hold: QuickJobsHold }

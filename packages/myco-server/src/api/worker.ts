@@ -21,7 +21,7 @@ import { parseWorkerAccounting, WorkerUsageError } from '@goondocks/myco-shared/
  * body that does not parse is a different thing and is refused.
  */
 import { readTestReport } from '../core/agent-tests.js';
-import { agentVersionOf, type OfferedHarness } from '../core/worker-selection.js';
+import { reportedVersion, type OfferedHarness } from '../core/worker-selection.js';
 import { WORKER_HEARTBEAT_MS, WORKER_LEASE_MS, WORKER_POLL_IDLE_MS } from '../constants.js';
 import { objectBody, ok } from './scope.js';
 import { RepositoryInputError } from '@goondocks/myco-shared/repository';
@@ -41,7 +41,7 @@ function offered(value: unknown): OfferedHarness[] {
     if (entry === null || typeof entry !== 'object') continue;
     const { id, installed, authenticated, profile, unavailableReason, signInFailure, version } = entry as Record<string, unknown>;
     const capability = offeredProfile(profile);
-    const agentVersion = agentVersionOf(version);
+    const agentVersion = reportedVersion(version);
     if (typeof id === 'string' && HARNESS_ID_SHAPE.test(id)) out.push({ id, ...(installed === undefined ? {} : { installed: installed === true }), authenticated: authenticated === true, ...(isOfferUnavailableReason(unavailableReason) ? { unavailableReason, signInFailure: parseHarnessSignInFailure(signInFailure) } : {}), ...(capability === undefined ? {} : { profile: capability }), ...(agentVersion === undefined ? {} : { version: agentVersion }) });
   }
   return out;

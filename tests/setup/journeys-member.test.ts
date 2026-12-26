@@ -234,7 +234,7 @@ describe('teammate journey (c)', () => {
     expect(errors).toEqual([]);
     expect(fs.readFileSync(legacy.vault)).toEqual(vaultBefore);
     expect(lines.join('\n')).toMatch(/sessions: 1 distinct[^\n]*1 from the vault/);
-    expect(lines.join('\n')).toContain('sent 1 prompts, 0 responses, 1 plans');
+    expect(lines.join('\n')).toContain('sent 1 prompt, 0 responses, 1 plan');
     expect(lines.filter(line => line.includes('not imported by this Deployment'))).toHaveLength(1);
     expect(lines.join('\n')).toMatch(/2 spores and 0 spore history events stayed[\s\S]*Allow spore import[\s\S]*Settings → Advanced[\s\S]*vault is left untouched/);
     expect(lines.join('\n')).not.toMatch(/partial|refused|failed/);

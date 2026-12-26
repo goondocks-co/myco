@@ -110,6 +110,7 @@ export interface HealthFacts {
 /** The line each attention kind lowers; a kind not named here, or one this page does not know, stays in "What needs you" alone. */
 const KIND_LINE: Readonly<Partial<Record<AttentionKind, LineKey>>> = {
   unreadable_secrets: 'sessions', transcripts_stopped: 'sessions', records_set_aside: 'sessions', harness_capture_silent: 'sessions', harness_needs_repair: 'sessions',
+  stored_files_failing: 'sessions',
   outcome_failed: 'learning', runs_without_audit: 'learning', repository_preparation_failed: 'learning',
   no_worker: 'runners', runs_held_for_capability: 'runners', agent_work_stopped: 'runners', agent_took_over: 'runners',
   job_failing: 'database', run_body_stuck: 'database', search_index_behind: 'database', backup_overdue: 'database', storage_filling: 'database',
@@ -133,6 +134,7 @@ function attentionFacts(key: LineKey, { attention, server, now, projectName }: H
     ...items.filter((item) => item.kind !== 'outcome_failed').map((item: AttentionItem) => {
       const words = attentionWords(item, now, projectName);
       if (item.kind === 'unreadable_secrets') return fact('no', words.title, words.detail);
+      if (item.kind === 'stored_files_failing') return fact('no', 'Can’t be stored', `${words.title}. ${words.detail}`);
       if (item.kind === 'no_worker') return fact('no', 'Nothing running work', `${words.title}.`);
       if (item.kind === 'storage_filling' && item.reachesAt === null) return fact('no', 'Full', `${words.title}. ${words.detail}`);
       if (item.kind === 'records_set_aside') return {
@@ -291,7 +293,7 @@ function budgetFacts(status: StatusResponse): Fact[] {
 }
 
 /** Whether the database answers at the expected version, and what storage this server reports set up; stored files are not read back. */
-function databaseFacts(status: StatusResponse): { facts: Fact[]; rows?: WellLine['rows'] } {
+function databaseFacts(status: StatusResponse, { attention }: HealthFacts): { facts: Fact[]; rows?: WellLine['rows'] } {
   if (status.database?.readable === false) return { facts: [fact('no', 'Not answering', 'The database did not answer the read check.')] };
   if (missing(status, 'schema')) return { facts: [fact('failed', 'Couldn’t read', 'Couldn’t read the database version just now.')] };
   const schema = status.schema;
@@ -308,7 +310,8 @@ function databaseFacts(status: StatusResponse): { facts: Fact[]; rows?: WellLine
   else if (notSetUp.length > 0) {
     facts.push(fact('attention', 'Not all set up', 'Not everything this server runs itself is set up:'));
     rows = status.capabilities.map((capability) => ({ label: capabilityWords(capability), ready: capability.present }));
-  } else facts.push(fact('yes', 'Yes', 'Its storage is set up; stored files are not read back here.'));
+  } else if (attention.data?.items.some((item) => item.kind === 'stored_files_failing')) facts.push(fact('attention', NEEDS_A_LOOK, 'It can’t write its stored files; Sessions arriving says more.'));
+  else facts.push(fact('yes', 'Yes', 'Its storage is set up; stored files are not read back here.'));
   if (status.target === 'cloudflare') facts.push(fact('yes', 'Yes', 'Cloudflare can put the database back to a recent point; Backups says how.'));
   return { facts, ...(rows === undefined ? {} : { rows }) };
 }
@@ -343,7 +346,7 @@ export function wellLines(facts: HealthFacts): WellLine[] {
   if (status === undefined) return unreadLines();
   const stale = staleFacts(facts);
   const runners = runnersFacts(status, facts);
-  const database = databaseFacts(status);
+  const database = databaseFacts(status, facts);
   return [
     lineOf('sessions', [sessionsFact(status, facts), ...attentionFacts('sessions', facts), ...stale]),
     lineOf('learning', [learningFact(status, facts), ...(facts.work.data !== undefined && facts.work.failed ? readFacts(facts.work, 'what Myco is doing') : []), ...attentionFacts('learning', facts), ...stale], restingOf(status, facts.work)),

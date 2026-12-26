@@ -21,14 +21,16 @@ import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
  * `docs/architecture/myco-2.0.md` §3.3.
  */
 import { publishDocuments } from '@myco-server-worker/ingest/publish.js';
-import { describe, it, expect, afterAll } from 'bun:test';
+import { describe, it, expect, afterAll, setSystemTime } from 'bun:test';
 import type { Database } from 'bun:sqlite';
-import { mkdtempSync, rmSync } from "../../support/fenced-fs.mjs";
+import { mkdtempSync, rmSync, writeFileSync } from "../../support/fenced-fs.mjs";
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import type { ServerEnv } from '@myco-server-worker/core/adapters.js';
 import { readDeploymentStatus } from '@myco-server-worker/core/deployment-status.js';
+import { readAttention } from '@myco-server-worker/core/attention.js';
+import { runTick } from '@myco-server-worker/core/tick.js';
 import { createServer } from '@myco-server-worker/pipeline.js';
 import { serverEnvFromBindings } from '@myco-server-worker/platform/cloudflare/env.js';
 import { serverEnvFromBunConfig } from '@myco-server-worker/platform/bun/env.js';
@@ -196,6 +198,86 @@ describe('one server product, two deployment targets', () => {
     for (const t of TARGETS) {
       expect({ target: t.name, held: await t.env.blobs.head(`proj_1/${wrongKey}`) }).toEqual({ target: t.name, held: null });
     }
+  });
+
+  it('says files cannot be stored from the second failure a minute apart until storing works, and never for what a sender did', async () => {
+    const start = Date.now();
+    const SECOND = 1_000, MINUTE = 60 * SECOND, HOUR = 60 * MINUTE;
+    const hosted = sqliteEnv();
+    const bucket = hosted.env.BUCKET;
+    const put = bucket.put.bind(bucket);
+    let failing = true;
+    bucket.put = (async (key: string, value: ReadableStream | null, options?: { size?: number }) => {
+      if (failing) throw new Error('put: Internal Error (10001)');
+      if (value === null || options?.size === undefined) return put(key, value, options);
+      // The hosted store takes the declared length alone: one byte more fails the write there and then.
+      const kept: Uint8Array[] = [];
+      let left = options.size;
+      for await (const chunk of value as unknown as AsyncIterable<Uint8Array>) {
+        if ((left -= chunk.byteLength) < 0) throw new TypeError('Attempt to write too many bytes through a FixedLengthStream.');
+        kept.push(chunk);
+      }
+      return put(key, new Blob(kept as BlobPart[]).stream() as never, options);
+    }) as typeof bucket.put;
+    const { sqlite, blobDir } = seededFile();
+    const targets = [
+      { name: 'cloudflare' as const, env: serverEnvFromBindings(hosted.env as never, hosted.deferred), works: (yes: boolean) => { failing = !yes; } },
+      { name: 'bun' as const, env: serverEnvFromBunConfig({ sqlite, blobDir }), works: (yes: boolean) => {
+        rmSync(blobDir, { recursive: true, force: true });
+        if (!yes) writeFileSync(blobDir, 'not a folder');
+      } },
+    ];
+    try {
+      for (const { name, env, works } of targets) {
+        const server = createServer({ now: () => Date.now(), sourceOf: () => '1.2.3.4', fetchImpl: fetch });
+        const { token } = await issueMemberToken(env.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, start);
+        const upload = async (after: number, text = 'a transcript') => {
+          setSystemTime(new Date(start + after));
+          const bytes = utf8(`${text} for ${name}`);
+          return (await server.handleRequest(blobPost(token, await sha256HexOf(bytes), bytes), env)).status;
+        };
+        const said = async () => (await readAttention(env, Date.now())).items.filter(({ kind }) => kind === 'stored_files_failing');
+        const wake = async (after: number) => { setSystemTime(new Date(start + after)); await runTick(env, start + after); return said(); };
+        const outage = (since: number, latestAt: number) => [{ kind: 'stored_files_failing' as const, tone: 'bad' as const, target: name, reason: expect.any(String), since: start + since, latestAt: start + latestAt }];
+        works(false);
+        expect([await upload(0), await upload(SECOND), await upload(59 * SECOND)]).toEqual([503, 503, 503]);
+        expect(await said()).toEqual([]);
+        expect(await upload(MINUTE)).toBe(503);
+        expect(await wake(61 * SECOND)).toEqual(outage(0, MINUTE));
+        // One file that fits says nothing about the others, which still fail.
+        works(true);
+        expect(await upload(65 * SECOND, 'a small one')).toBe(200);
+        works(false);
+        expect(await upload(70 * SECOND)).toBe(503);
+        expect(await wake(75 * SECOND)).toEqual(outage(0, MINUTE));
+        // Ten quiet minutes and a store that still fails: the wake that tries it is a failure too.
+        expect(await wake(12 * MINUTE)).toEqual(outage(0, 12 * MINUTE));
+        works(true);
+        expect(await wake(20 * MINUTE)).toEqual(outage(0, 12 * MINUTE));
+        // No session is sent, and the next check alone finds that storing works. It leaves no file.
+        expect({ name, said: await wake(23 * MINUTE), left: (await env.blobs.list({ limit: 9 })).objects.filter(({ key }) => key.startsWith('checks/')) }).toEqual({ name, said: [], left: [] });
+
+        // Two failures hours apart with no wake between them are two troubles.
+        works(false);
+        expect([await upload(HOUR, 'later'), await upload(9 * HOUR, 'later')]).toEqual([503, 503]);
+        expect(await said()).toEqual([]);
+        expect(await upload(9 * HOUR + MINUTE, 'later')).toBe(503);
+        expect(await said()).toEqual(outage(9 * HOUR, 9 * HOUR + MINUTE));
+        const unread = new Response('five!').body!;
+        await expect(env.blobs.put(`proj_1/${'b'.repeat(64)}`, unread, { size: 5 })).rejects.toThrow();
+        expect(unread.locked, 'a store that fails before it reads leaves the body as it was').toBe(false);
+        works(true);
+        expect(await wake(10 * HOUR)).toEqual([]);
+
+        const broken = () => new ReadableStream({ pull(controller) { controller.error(new Error('the sender went away')); } });
+        const longer = () => new ReadableStream({ start(controller) { controller.enqueue(utf8('five!')); controller.enqueue(utf8('!')); controller.close(); } });
+        for (const [at, body] of [[11, broken()], [12, broken()], [21, longer()], [22, longer()]] as const) {
+          setSystemTime(new Date(start + 10 * HOUR + at * MINUTE));
+          await env.blobs.put(`proj_1/${'a'.repeat(64)}`, body, { size: 5 }).catch(() => undefined);
+        }
+        expect({ name, said: await said() }).toEqual({ name, said: [] });
+      }
+    } finally { setSystemTime(); }
   });
 
   it('refuses a blob over the cap by name identically on both', async () => {

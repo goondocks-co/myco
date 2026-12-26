@@ -1,3 +1,4 @@
+import { count } from '@goondocks/myco-shared/count-words';
 import { terminalText } from '@myco/utils/terminal-text.js';
 import type { DoctorCheck, DoctorReason } from './doctor-member.js';
 
@@ -54,8 +55,8 @@ export function doctorOutput(checks: readonly DoctorCheck[], options: { all: boo
     const tools = new Set(healthy.filter(check => check.name === 'Member MCP resolution' && check.symbiont).map(check => check.symbiont));
     const projectToolsChecked = checks.some(check => check.name === 'Member MCP resolution');
     if (!projectToolsChecked) for (const check of healthy) for (const agent of check.toolsAgents ?? []) tools.add(agent);
-    const toolSummary = projectToolsChecked || tools.size > 0 ? `tools configured for ${tools.size} agents (runtime access not checked)` : 'tools configuration not checked here; see --all';
-    lines.push(`  ${repositories.length} repositories connected`, `  ${agents.size} agents connected (configuration checked; capture execution not checked)`, `  ${toolSummary}`);
+    const toolSummary = projectToolsChecked || tools.size > 0 ? `tools configured for ${count(tools.size, 'agent')} (runtime access not checked)` : 'tools configuration not checked here; see --all';
+    lines.push(`  ${count(repositories.length, 'repository', 'repositories')} connected`, `  ${count(agents.size, 'agent')} connected (configuration checked; capture execution not checked)`, `  ${toolSummary}`);
     const groups = new Map<string, DoctorCheck[]>();
     for (const check of healthy) {
       if (['Repository', 'Capture', 'Member MCP resolution', 'Capture waiting', 'Capture losses', 'Retired Project'].includes(check.name)) continue;
@@ -75,7 +76,7 @@ export function doctorOutput(checks: readonly DoctorCheck[], options: { all: boo
     }
     if (singleAreas.length > 0) lines.push(`  Also checked: ${singleAreas.join(', ')}`);
     if (unverifiedAreas.length > 0) lines.push(`  Not verified: ${unverifiedAreas.join(', ')}`);
-    lines.push(`  ${unchecked} checks not verified at runtime; use myco doctor --all for every check and detail.`);
+    lines.push(`  ${count(unchecked, 'check')} not verified at runtime; use myco doctor --all for every check and detail.`);
   }
   return lines;
 }
