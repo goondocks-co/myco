@@ -5,7 +5,7 @@ import { useAllRunCalls, useAttemptSteps, type Loaded } from '../../hooks/use-wo
 import { cn } from '../../lib/cn';
 import { count } from '../today/words';
 import {
-  attemptActivity, attemptAt, auditChecks, callsByAttempt, coverageOf, coverageWords, ELIDED, filesRead, mycoUnnamed, stepsKnown, summaryWords,
+  attemptActivity, attemptAt, auditChecks, callsByAttempt, coverageOf, coverageWords, ELIDED, filesRead, mycoUnnamed, neverTaken, noAttemptReason, stepsKnown, summaryWords,
   type ActivityRow, type Coverage, type FilesRead, type RowState,
 } from './activity';
 import { PartLabel } from './OutcomeCard';
@@ -49,7 +49,7 @@ export function useAttemptEvidence(projectId: string, answer: RunDetailAnswer, c
   const attempt = attempts[index] ?? null;
   const steps = useAttemptSteps(projectId, answer.run.id, attempt, answer.steps, enabled);
   const failed = steps.error != null;
-  const coverage = useMemo(() => coverageOf(attempt, steps.rows.length, steps.complete, failed), [attempt, steps.rows.length, steps.complete, failed]);
+  const coverage = useMemo(() => coverageOf(attempt, steps.rows.length, steps.complete, failed, noAttemptReason(answer.run)), [attempt, steps.rows.length, steps.complete, failed, answer.run]);
   const known = stepsKnown(coverage);
   const lists = useMemo(() => callsByAttempt(calls.rows, attempts).lists, [calls.rows, attempts]);
   const mine = (attempts.length === 0 ? lists[0] : lists[index]) ?? NO_CALLS;
@@ -147,7 +147,7 @@ function AttemptList({ evidence, inFlight, grouped }: { evidence: AttemptEvidenc
         {coverageWords(coverage, inFlight, evidence.unnamedMyco).map((words) => <p key={words}>{words}</p>)}
       </div>
       {steps.error != null && <ErrorState error={steps.error} onRetry={steps.refetch} />}
-      {evidence.loading ? <LoadingState shape="reading" label="Loading what it did" /> : rows.length === 0 ? (
+      {evidence.loading ? <LoadingState shape="reading" label="Loading what it did" /> : rows.length === 0 ? !neverTaken(coverage) && (
         <p className="t-small text-muted" data-activity-none="">{hidden > 0 ? GROUPED_WORDS : stepsKnown(coverage) ? 'Neither Myco nor the runner recorded a step.' : 'Myco recorded no calls.'}</p>
       ) : <>
         <Rows rows={rows} noun={stepsKnown(coverage) ? 'steps' : 'calls'} />
@@ -232,7 +232,7 @@ export function FilesReadPart({ evidence }: { evidence: AttemptEvidence }) {
       <PartLabel end={known && read > 0 ? count(read, 'file') : undefined}>Files it read</PartLabel>
       {evidence.loading ? <p className="t-small text-muted">Loading its steps…</p>
         : coverage.state === 'unavailable' ? <p className="t-small text-muted" data-files-unknown="">
-          {coverage.reason === 'unloaded'
+          {neverTaken(coverage) ? 'It read no files: no machine took it.' : coverage.reason === 'unloaded'
             ? 'Which files it read isn’t known: its step log couldn’t be loaded.'
             : 'Which files it read isn’t recorded: Myco kept no step log for this run. This doesn’t mean it read none.'}
         </p>

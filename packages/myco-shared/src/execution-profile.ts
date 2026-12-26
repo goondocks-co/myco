@@ -129,7 +129,7 @@ export const isReasoningTier = (value: unknown): value is ReasoningTier => REASO
 export function modelRefusal(harness: string, value: unknown): string | null {
   const spec = PROFILE_HARNESSES[harness];
   if (spec === undefined) return 'unknown agent';
-  return typeof value === 'string' && new RegExp(spec.modelPattern).test(value) ? null : `expected a model id for ${harness}`;
+  return typeof value === 'string' && new RegExp(spec.modelPattern).test(value) ? null : `${harnessName(harness)} doesn’t take that model name. ${spec.modelHint}`;
 }
 
 export function effortRefusal(harness: string, value: unknown): string | null {

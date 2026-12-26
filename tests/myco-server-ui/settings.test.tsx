@@ -672,7 +672,7 @@ describe('Settings, in eight sections', () => {
     expect(within(row).getByRole('button', { name: 'Save' }).hasAttribute('disabled')).toBe(true);
   });
 
-  it('says the refusal in the person\'s words: a foreign leaf is named as not held, any other refusal carries its status, and a bad number never leaves', async () => {
+  it('says the refusal in the person\'s words: a foreign leaf is named as not held, any other failure says what became of the change, and a bad number never leaves', async () => {
     const { sent } = server(base({
       '/api/settings/cortex.spores.inject_on_prompt_submit': () => Response.json({ applied: false, reason: 'not_deployment_tier', leaf: 'cortex.spores.inject_on_prompt_submit' }, { status: 400 }),
       '/api/settings/agent.scheduled_tasks_active_window_days': () => Response.json({ error: 'nope' }, { status: 503 }),
@@ -687,7 +687,7 @@ describe('Settings, in eight sections', () => {
     const window = await screen.findByLabelText('Treat a project as active for');
     fireEvent.change(window, { target: { value: '20' } });
     fireEvent.blur(window);
-    await waitFor(() => expect(statusOf('agent.scheduled_tasks_active_window_days')).toBe('The server refused (503).'));
+    await waitFor(() => expect(statusOf('agent.scheduled_tasks_active_window_days')).toBe('The server had a problem, and the change may not have been saved. Check before you try again.'));
     expect(sent.map((s) => s.path)).toEqual(['/api/settings/cortex.spores.inject_on_prompt_submit', '/api/settings/agent.scheduled_tasks_active_window_days']);
   });
 
@@ -1154,7 +1154,7 @@ describe('Connections', () => {
     await pick('Whose key', 'OpenRouter');
     fireEvent.change(await screen.findByLabelText('OpenRouter key'), { target: { value: 'x\ny' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save key' }));
-    expect((await screen.findByRole('alert')).textContent).toBe('The server could not accept that.');
+    expect((await screen.findByRole('alert')).textContent).toBe('The server did not accept that. Nothing was changed.');
     expect(screen.getByRole('dialog')).toBeTruthy();
   });
 
@@ -1269,7 +1269,7 @@ describe('Title imported sessions', () => {
     await waitFor(() => expect(toggle.hasAttribute('disabled')).toBe(false));
     fireEvent.click(toggle);
     const alert = await screen.findByRole('alert');
-    expect(alert.textContent).toContain('The server refused (503).');
+    expect(alert.textContent).toContain('The server had a problem, and the change may not have been saved. Check before you try again.');
     expect(screen.getByRole('switch', { name: 'Title imported sessions' }).getAttribute('aria-checked')).toBe('false');
     fireEvent.click(within(alert).getByRole('button', { name: 'Try again' }));
     await waitFor(() => expect(screen.getByRole('switch', { name: 'Title imported sessions' }).getAttribute('aria-checked')).toBe('true'));

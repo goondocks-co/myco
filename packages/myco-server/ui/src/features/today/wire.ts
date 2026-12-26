@@ -107,7 +107,7 @@ export interface WorkAnswer {
 
 /** One thing an administrator should act on: a kind, a tone and the numbers its words need. */
 export type AttentionItem =
-  | { kind: 'repository_preparation_failed'; tone: 'warn'; projectId: string; runId: string; failure: RepositoryFailure; failures: number; retryAt: number; latestAt: number; task: string; backoff: boolean; retrying: boolean }
+  | { kind: 'repository_preparation_failed'; tone: 'warn'; projectId: string; runId: string; failure: RepositoryFailure; failures: number; /** When it is next due; null while Myco starts no work by itself. */ retryAt: number | null; latestAt: number; task: string; backoff: boolean; retrying: boolean }
   | { kind: 'repository_missing'; tone: 'warn'; projectId: string; codeMap?: boolean }
   | { kind: 'backup_overdue'; tone: 'warn'; lastBackupAt: number | null; intervalHours: number }
   | ({ kind: 'storage_filling'; tone: 'warn' | 'bad' } & StorageNotice)

@@ -40,8 +40,8 @@ export class ApiError extends Error {
   /** What was refused, where `code` names only the kind of refusal, as `bad_request` does. */
   readonly reasonCode: string | undefined;
 
-  /** `retryAfterMs` is how long the server asks to be left alone, or null when it does not say. */
-  constructor(public readonly status: number, public readonly body: unknown, public readonly retryAfterMs: number | null = null) {
+  /** `retryAfterMs` is how long the server asks to be left alone, or null when it does not say; `read` is whether nothing but a read was asked for. */
+  constructor(public readonly status: number, public readonly body: unknown, public readonly retryAfterMs: number | null = null, public readonly read = false) {
     super(`server answered ${status}`);
     const named = (field: string): string | undefined => {
       const value: unknown = typeof body === 'object' && body !== null ? Reflect.get(body, field) : undefined;
@@ -60,8 +60,19 @@ export const isServerUpdating = (error: unknown): boolean =>
 /** What a change an update refused says: it was not made, and nothing sends it again. That the server is updating is the page's own notice to say. */
 export const NOT_SAVED = 'That wasn’t saved. You can try it again.';
 
-/** A refusal no page has better words for. */
-export const refusedWords = (error: ApiError): string => (isServerUpdating(error) ? NOT_SAVED : `The server refused (${error.status}).`);
+/** The refusals whose `reason` is a sentence the server wrote for the person; every other one is written for an operator. */
+const SAID_FOR_A_PERSON: ReadonlySet<string | undefined> = new Set(['github_access', 'project_limit']);
+
+/** What a refusal no page has better words for says: the server's own sentence where it wrote one for a person, else what became of the change. */
+export function refusedWords(error: ApiError): string {
+  if (isServerUpdating(error)) return NOT_SAVED;
+  const reason: unknown = SAID_FOR_A_PERSON.has(error.code) ? Reflect.get(Object(error.body), 'reason') : undefined;
+  if (typeof reason === 'string' && reason.trim() !== '') return reason;
+  if (error.read) return error.status >= 500 ? 'The server had a problem. Try again.' : 'The server did not answer that.';
+  if (error.status >= 500) return 'The server had a problem, and the change may not have been saved. Check before you try again.';
+  if (error.status === 409) return 'Something changed meanwhile, so nothing was saved. Reload the page and try again.';
+  return 'The server did not accept that. Nothing was changed.';
+}
 
 /** The server answered 401: there is no dashboard session. */
 export class SignedOutError extends ApiError {
@@ -88,7 +99,7 @@ async function answered(path: string, init: RequestInit): Promise<Response> {
   if (res.status === 401) throw new SignedOutError(await bodyOf(res));
   if (!res.ok) {
     const after = Number(res.headers.get('retry-after') ?? Number.NaN);
-    const error = new ApiError(res.status, await bodyOf(res), Number.isFinite(after) ? after * 1_000 : null);
+    const error = new ApiError(res.status, await bodyOf(res), Number.isFinite(after) ? after * 1_000 : null, (init.method ?? 'GET') === 'GET');
     if (isServerUpdating(error)) void waitForUpdate(error.retryAfterMs ?? PROBE_MS, stillUpdating, serverTarget(Reflect.get(Object(error.body), 'target')));
     throw error;
   }

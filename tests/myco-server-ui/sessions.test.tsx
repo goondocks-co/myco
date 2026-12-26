@@ -24,7 +24,6 @@ import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-
 
 import App from '../../packages/myco-server/ui/src/App';
 import { AppearanceProvider } from '../../packages/myco-server/ui/src/providers/appearance';
-import { forgetProject } from '../../packages/myco-server/ui/src/lib/project-memory';
 import { sessionListPath } from '../../packages/myco-server/ui/src/hooks/use-sessions';
 import { displayPrompt, promptDisplay, replyDisplay } from '@goondocks/myco-shared/prompt-text';
 import { useTurnCollection } from '../../packages/myco-server/ui/src/hooks/use-turn-collection';
@@ -33,6 +32,7 @@ import { promptPreview, PROMPT_PREVIEW_CHARS } from '../../packages/myco-server/
 import { parseCard } from '../../packages/myco-server/ui/src/features/sessions/card-text';
 import { memberFilter, startedWords, windowBounds } from '../../packages/myco-server/ui/src/features/sessions/words';
 import { rawIdsIn } from '../helpers/raw-ids';
+import { SEARCH_QUERY_MAX_CHARS } from '@goondocks/myco-shared/search-types';
 import { containmentWords } from '../../packages/myco-server/ui/src/features/sessions/Outcomes';
 
 const MINUTE = 60_000;
@@ -92,7 +92,7 @@ const originalFetch = globalThis.fetch;
 // jsdom lays nothing out, so it has no scrollIntoView; Radix's select calls it as it opens.
 (window.Element.prototype as unknown as { scrollIntoView?: () => void }).scrollIntoView ??= () => undefined;
 beforeEach(() => { setSystemTime(new Date(NOW)); });
-afterEach(() => { cleanup(); globalThis.fetch = originalFetch; setSystemTime(); forgetProject(); });
+afterEach(() => { cleanup(); globalThis.fetch = originalFetch; setSystemTime(); window.localStorage.clear(); window.sessionStorage.clear(); });
 
 type Routes = Record<string, (init?: RequestInit, url?: URL) => Response | Promise<Response>>;
 
@@ -202,7 +202,7 @@ describe('the sessions table', () => {
     mount('/p/x/sessions');
     const table = await screen.findByRole('table', { name: 'Sessions' });
     expect(columnHeadings(table)).toEqual(['Session', 'Agent', 'Size', 'Started']);
-    expect(screen.getByText('Every session your agents ran.')).toBeTruthy();
+    expect(await screen.findByText('Every session your agents ran in Project X.')).toBeTruthy();
     await waitFor(() => expect(screen.getByRole('button', { name: 'Showing: Project X' })).toBeTruthy());
     expect(requested).toContain('/api/sessions?limit=50&project=x');
     expect(requested).toContain(livePath({ projectId: 'x' }));
@@ -236,6 +236,8 @@ describe('the sessions table', () => {
     expect(new URL(everything, 'https://s').searchParams.get('window')).toBe('activity');
     // Text in the box searches the sessions under the agent and state picked; the list never carries it. Search cannot
     // narrow by member or active period, so it says so, and one click clears those two and searches.
+    // The field stops where the server would refuse the search.
+    expect(screen.getByRole<HTMLInputElement>('searchbox', { name: 'Filter sessions' }).maxLength).toBe(SEARCH_QUERY_MAX_CHARS);
     fireEvent.change(screen.getByRole('searchbox', { name: 'Filter sessions' }), { target: { value: 'parity' } });
     expect(await screen.findByText('Search can’t narrow sessions by member or when they were active.')).toBeTruthy();
     expect(requested.some((p) => p.includes('/search?'))).toBe(false);
@@ -541,9 +543,11 @@ describe('the session reading page', () => {
     const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (text: string) => { copied.push(text); } } });
     try {
-      server(routes({ '/api/projects/x/sessions/s1': () => detail({ title: 'Flaky test port collision fixed' }, { resume: { command: 'claude --resume 0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b', line } }) }));
+      server(routes({ '/api/projects/x/sessions/s1': () => detail({ title: 'Flaky test port collision fixed' }, { unplacedToolCalls: 4, unplacedFailedTools: 1, resume: { command: 'claude --resume 0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b', line } }) }));
       mount('/p/x/sessions/s1?about=1');
       const facts = await screen.findByRole('dialog', { name: 'About this session' });
+      fireEvent.click(within(facts).getByRole('button', { name: 'Not placed on a turn' }));
+      expect(within(facts).getByText('4 tool calls without a matching turn, 1 of them failed')).toBeTruthy();
       const copy = await within(facts).findByRole('button', { name: 'Copy resume command' });
       expect(copy.closest('[data-facts]')).not.toBeNull();
       fireEvent.click(copy);
@@ -812,6 +816,7 @@ describe('the session reading page', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'End session' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     await waitFor(() => expect(lists.map((key) => client.getQueryState(key)?.isInvalidated)).toEqual([true, true, true]));
+    for (const queryKey of lists) client.removeQueries({ queryKey });
     fireEvent.click(screen.getByRole('button', { name: 'About this session' }));
     await waitFor(async () => expect((await screen.findByRole('dialog', { name: 'About this session' })).textContent).toContain('by Ada'));
     fireEvent.click(within(screen.getByRole('dialog', { name: 'About this session' })).getByRole('button', { name: 'Close' }));
@@ -830,7 +835,7 @@ describe('the session reading page', () => {
     expect((await within(dialog).findByRole('alert')).textContent).toContain('Try again');
     expect(location()).toBe('/p/x/sessions/s1');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Delete permanently' }));
-    await waitFor(() => expect(location()).toBe('/p/x/sessions'));
+    await waitFor(() => expect(location()).toBe('/sessions'));
     expect(deleteAttempts).toBe(2);
     expect(rawIdsInPage()).toEqual([]);
     cleanup();

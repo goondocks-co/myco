@@ -42,7 +42,7 @@ const REFUSALS: Record<AccessRefusal, string | null> = {
   [identityLinkRefusal.key.member_revoked]: 'That member has been removed.',
   [identityLinkRefusal.key.member_linked]: 'That member already has a GitHub account connected. Changing it needs the server operator.',
   member_is_runtime: 'That is Myco’s own account; nobody signs in as it.',
-  bad_request: 'The server could not accept that.',
+  bad_request: null,
   already_archived: 'Already archived.',
   not_archived: 'Not archived.',
   placement_changed: PLACEMENT_CHANGED,
@@ -53,10 +53,6 @@ const REFUSALS: Record<AccessRefusal, string | null> = {
 export function refusalText(err: unknown): string {
   if (err instanceof ApiError) {
     const code = err.code;
-    if (code === 'project_limit' && typeof err.body === 'object' && err.body !== null) {
-      const reason = Reflect.get(err.body, 'reason');
-      if (typeof reason === 'string') return reason;
-    }
     const words = code !== undefined && Object.hasOwn(REFUSALS, code) ? REFUSALS[code as AccessRefusal] : null;
     if (words !== null) return words;
     if (err.status === 404) return 'That is no longer here.';

@@ -136,17 +136,20 @@ function failedHeadline(kind: OutcomeKind, runs: number): string {
   return `Myco couldn’t ${kind === 'title' ? `title and summarize ${runs === 1 ? 'a session' : count(runs, 'session')}` : taskVerb(kindWords(kind))}`;
 }
 
-/** What to do about a run that failed, by what it was for and whether it kept anything. */
-export function failureNextStep(kind: OutcomeKind, keptOutput: boolean): string {
+/**
+ * What to do about a run that failed, by what it was for and whether it kept anything; `opened` where the reader has
+ * the run in front of them. It promises no later try: whether one comes is the schedule's to decide.
+ */
+export function failureNextStep(kind: OutcomeKind, keptOutput: boolean, opened = false): string {
   if (keptOutput) return 'What it saved is kept, so there’s nothing to do.';
-  return NEXT_STEP[kind] ?? 'Open the run to see where it stopped.';
+  const where = opened ? '“What happened” below shows where it stopped' : 'Open the run to see where it stopped';
+  switch (kind) {
+    case 'learn': return `Its sessions can still be learned from in a later run. ${where}.`;
+    case 'seed': return `Nothing was saved. ${where}${opened ? '. After that, run it again' : ', then run it again'}.`;
+    case 'title': return 'The session keeps its first prompt as its name until a later run titles it.';
+    default: return `${where}.`;
+  }
 }
-
-const NEXT_STEP: Readonly<Partial<Record<OutcomeKind, string>>> = {
-  learn: 'Myco tries again with the next sessions. If this keeps happening, open the run to see where it stopped.',
-  seed: 'Nothing was saved. Open the run to see where it stopped, then run it again.',
-  title: 'The session keeps its first prompt as its name, and Myco tries again later.',
-};
 
 /** The cause of a failure as the rest of a sentence after "Why:", ending in a full stop. */
 export function causeSentence(cause: string): string {
@@ -247,7 +250,7 @@ export function attentionWords(item: AttentionItem, now: number, projectName: (p
       return {
         retryTask: { projectId: item.projectId, task: item.task },
         title: `Repository preparation keeps failing in ${projectName(item.projectId) ?? 'a project'}`,
-        detail: `${runErrorWords('repository_unprepared', null, item.failure)}${item.backoff ? ' Scheduled retries are slowed down.' : ''}${item.retryAt > now ? ` Next retry in ${retryIn(item.retryAt, now)}.` : ' Another retry is due.'}`,
+        detail: `${runErrorWords('repository_unprepared', null, item.failure)}${item.backoff && item.retryAt !== null ? ' Scheduled retries are slowed down.' : ''}${!item.backoff && !item.retrying || item.retryAt === null ? '' : item.retryAt > now ? ` Next retry in ${retryIn(item.retryAt, now)}.` : ' Another retry is due.'}`,
         action: { label: 'See the last attempt', to: runPath(item.projectId, item.runId) },
         decline: { label: 'Open this project’s switches', to: capabilitiesOf(item.projectId) },
       };

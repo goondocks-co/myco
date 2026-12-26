@@ -174,14 +174,19 @@ export function allProjectsSuffix(pathname: string, forms: Readonly<Record<strin
   return Object.entries(forms).find(([, form]) => form === path)?.[0] ?? null;
 }
 
+/** Where a list leads under the chosen scope: under that project, or its all-projects form when `chosen` is null. */
+export function listHref(suffix: string, chosen: string | null): string {
+  return chosen === null ? ALL_PROJECTS_FORMS[suffix] ?? '/' : projectPath(chosen, suffix);
+}
+
 /**
- * Where a page link in the nav leads: the page's all-projects form while the
- * path is unscoped and the page has one, else the page under `projectId`.
+ * The scope a path chooses by being open: null for a list across every project, the project for a list of one. A
+ * record, a page drawn per project and a page for the whole server choose none, which is undefined.
  */
-export function pageHref(page: Pick<ProjectPage, 'suffix'>, pathname: string, projectId: string, forms: Readonly<Record<string, string>> = ALL_PROJECTS_FORMS): string {
-  const all = forms[page.suffix];
-  if (projectOf(pathname) === null && all !== undefined) return all;
-  return projectPath(projectId, page.suffix);
+export function scopeChosenBy(pathname: string): string | null | undefined {
+  const projectId = projectOf(pathname);
+  if (projectId === null) return allProjectsSuffix(pathname) === null ? undefined : null;
+  return ALL_PROJECTS_FORMS[underProject(pathname) ?? ''] === undefined ? undefined : projectId;
 }
 
 /**
@@ -202,6 +207,12 @@ export function projectOf(pathname: string): string | null {
   } catch {
     return match[1]!;
   }
+}
+
+/** The path under `/p/:project` with no trailing slash, or null for a path under no project. */
+export function underProject(pathname: string): string | null {
+  const match = /^\/p\/[^/]+(.*)$/.exec(pathname);
+  return match === null ? null : match[1]!.replace(/\/+$/, '');
 }
 
 /**

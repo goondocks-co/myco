@@ -388,7 +388,7 @@ describe('a spore’s article', () => {
     expect(within(facts).getByRole('button', { name: 'Copy spore id' })).toBeTruthy();
     const crumbs = screen.getByRole('navigation', { name: 'Breadcrumb' });
     expect(within(crumbs).getAllByRole('link').map((a) => [a.textContent, a.getAttribute('href')])).toEqual([
-      ['Knowledge', `/p/${MYCO}/knowledge`], ['Spores', `/p/${MYCO}/knowledge`], ['Myco', `/p/${MYCO}`],
+      ['Knowledge', '/knowledge'], ['Spores', '/knowledge'], ['Myco', `/p/${MYCO}`],
     ]);
     expect(within(screen.getByRole('navigation', { name: 'Pages' })).getByRole('link', { name: 'Knowledge' }).getAttribute('aria-current')).toBe('page');
     expect(rawIdsInPage()).toEqual([]);

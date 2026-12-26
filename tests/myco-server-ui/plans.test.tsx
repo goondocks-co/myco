@@ -224,8 +224,9 @@ describe('a plan’s page', () => {
     expect(tasks.map((li) => [li.getAttribute('data-task'), li.textContent])).toEqual([['done', 'Done: Group runs by task'], ['open', 'To do: Fold index upkeep into one line']]);
     expect(within(body).queryAllByRole('checkbox')).toEqual([]);
     const crumbs = screen.getByRole('navigation', { name: 'Breadcrumb' });
+    // A record opened by its own link leads back to every project's lists.
     expect(within(crumbs).getAllByRole('link').map((a) => [a.textContent, a.getAttribute('href')])).toEqual([
-      ['Knowledge', `/p/${MYCO}/knowledge`], ['Plans', `/p/${MYCO}/knowledge/plans`], ['Myco', `/p/${MYCO}`],
+      ['Knowledge', '/knowledge'], ['Plans', '/knowledge/plans'], ['Myco', `/p/${MYCO}`],
     ]);
     const written = page.querySelector('[data-plan-session]') as HTMLElement;
     expect(await within(written).findByText('Work outcomes counted per task')).toBeTruthy();

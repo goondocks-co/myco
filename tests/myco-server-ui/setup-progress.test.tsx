@@ -88,12 +88,15 @@ describe('Get started checklist', () => {
     expect(item('runner').getAttribute('data-state')).toBe('later');
   });
 
-  it('hides for this browser without persisting progress', async () => {
+  it('hides for a week in this browser, without persisting progress, then shows again', async () => {
     const { view } = mount(); await screen.findByText('You’re the owner');
-    fireEvent.click(screen.getByRole('button', { name: 'Hide for now' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Hide for a week' }));
     expect(screen.queryByText('Get started')).toBeNull();
     expect(localStorage.length).toBe(1);
-    view.unmount(); mount(); expect(screen.queryByText('Get started')).toBeNull();
+    view.unmount(); const again = mount(); expect(screen.queryByText('Get started')).toBeNull();
+    again.view.unmount();
+    const clock = spyOn(Date, 'now').mockReturnValue(Date.now() + 7 * 24 * 60 * 60_000 + 1);
+    try { mount(); expect(await screen.findByText('You’re the owner')).toBeTruthy(); } finally { clock.mockRestore(); }
   });
   for (const role of ['admin', 'member'] as const) it(`renders nothing for a ${role} whose completion is stored and never asks again`, async () => {
     const { asked, view } = mount(role, () => Response.json({ scope: role === 'admin' ? 'deployment' : 'member', complete: true, completedAt: 1 }));
@@ -114,7 +117,7 @@ describe('Get started checklist', () => {
   });
 
   it('asks once while hidden and restores an unfinished Get started from the Projects empty state', async () => {
-    localStorage.setItem('myco:get-started:hidden', 'yes');
+    localStorage.setItem('myco:get-started:hidden', String(Date.now() + 60_000));
     const { asked } = mount('admin', () => Response.json(empty), true);
     const show = await screen.findByRole('button', { name: 'Show Get started' });
     expect(asked.filter(path => path === '/api/setup')).toHaveLength(1);
@@ -122,12 +125,12 @@ describe('Get started checklist', () => {
     await waitFor(() => expect(item('machine').getAttribute('data-state')).toBe('next'));
     expect(localStorage.getItem('myco:get-started:hidden')).toBeNull();
     expect(within(item('project') as HTMLElement).queryByRole('link', { name: 'Projects' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Hide for now' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Hide for a week' }));
     expect(screen.getByText('No projects yet.')).toBeTruthy();
   });
 
   it('offers nothing to a browser that hid Get started once setup is complete', async () => {
-    localStorage.setItem('myco:get-started:hidden', 'yes');
+    localStorage.setItem('myco:get-started:hidden', String(Date.now() + 60_000));
     const { asked } = mount('admin', () => Response.json({ scope: 'deployment', complete: true, completedAt: 1 }), true);
     await waitFor(() => expect(asked).toContain('/api/setup'));
     expect(await screen.findByText('No projects yet.')).toBeTruthy();
@@ -140,7 +143,7 @@ describe('Get started checklist', () => {
     Object.defineProperty(globalThis, 'localStorage', { configurable: true, get() { throw new DOMException('blocked', 'SecurityError'); } });
     try {
       mount(); await waitFor(() => expect(item('machine').getAttribute('data-state')).toBe('next'));
-      fireEvent.click(screen.getByRole('button', { name: 'Hide for now' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Hide for a week' }));
       expect(screen.queryByRole('heading', { name: 'Get started' })).toBeNull();
     } finally { Object.defineProperty(globalThis, 'localStorage', descriptor); }
   });
@@ -149,18 +152,23 @@ describe('Get started checklist', () => {
     const write = spyOn(window.Storage.prototype, 'setItem').mockImplementation(() => { throw new DOMException('blocked', 'SecurityError'); });
     try {
       mount(); await screen.findByText('You’re the owner');
-      fireEvent.click(screen.getByRole('button', { name: 'Hide for now' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Hide for a week' }));
       expect(screen.queryByRole('heading', { name: 'Get started' })).toBeNull();
     } finally { write.mockRestore(); }
   });
 
 });
 
-it('renders nothing of Get started until a setup read answers: not while it is pending, nor when it fails', async () => {
-  mount('admin', () => new Response('', { status: 503 }));
-  await waitFor(() => expect(client.getQueryCache().getAll().some((query) => query.state.status === 'error')).toBe(true));
-  expect(document.querySelector('[data-get-started]')).toBeNull();
-  cleanup();
+it('says setup progress couldn’t be read when the first read fails, and reads it again on Retry', async () => {
+  let failing = true;
+  mount('admin', () => failing ? new Response('', { status: 503 }) : Response.json(empty));
+  expect((await screen.findByText(/Couldn’t read how far setup has got/)).closest('[data-get-started]')).toBeTruthy();
+  failing = false;
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  await waitFor(() => expect(item('machine').getAttribute('data-state')).toBe('next'));
+});
+
+it('renders nothing of Get started while its first read is pending', async () => {
   let answer: (response: Response) => void = () => undefined;
   const { asked } = mount('admin', () => new Promise<Response>((resolve) => { answer = resolve; }) as unknown as Response);
   await waitFor(() => expect(asked).toContain('/api/setup'));

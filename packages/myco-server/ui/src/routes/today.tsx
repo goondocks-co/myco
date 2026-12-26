@@ -87,7 +87,7 @@ function TodayPage({ projectId, waiting }: { projectId: string | null; waiting: 
           <PageScope />
         </div>
         {today.counts !== undefined && today.entries !== undefined && today.entries.length > 0
-          ? <Lede parts={ledeParts(today.counts, { isToday: window.isToday, scoped, projectName })} />
+          ? <Lede parts={ledeParts(today.counts, { isToday: window.isToday, projectName })} />
           : today.isPending ? <Skeleton className="h-s5 w-3/5" /> : null}
         {!window.isToday && <DayLink to={dayHref(null)}>Back to today</DayLink>}
       </header>
@@ -118,7 +118,7 @@ function TodayPage({ projectId, waiting }: { projectId: string | null; waiting: 
             scoped={scoped}
             projectName={projectName}
             truncated={today.truncated}
-            quiet={window.isToday ? 'Nothing today' : 'Nothing this day'}
+            quiet={`${window.isToday ? 'Nothing today' : 'Nothing this day'}${projectId === null ? '' : ` in ${projectName(projectId) ?? 'this project'}`}`}
             earlier={<DayLink to={dayHref(window.previous)}>{window.isToday ? 'Yesterday’s work' : 'The day before'} →</DayLink>}
             now={now}
           />

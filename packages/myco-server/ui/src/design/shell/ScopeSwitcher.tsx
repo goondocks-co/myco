@@ -29,7 +29,7 @@ export interface ScopeProject {
   sessionCount: number;
   /** Epoch milliseconds of the project's last captured activity, or null for none. */
   lastActivityAt: number | null;
-  /** Where picking it leads; absent when picking it calls `onPick` instead. */
+  /** Where picking it leads; absent when picking it only calls `onPick`. */
   href?: string;
   /** The scope the control shows now. */
   active: boolean;
@@ -50,7 +50,7 @@ export interface ScopeSwitcherProps {
   projects: readonly ScopeProject[];
   /** The all-projects row, or null where the list offers only projects. */
   all: ScopeAll | null;
-  /** Called with the project picked, for a row with no `href`. */
+  /** Called with the project picked, before a row's `href` is followed. */
   onPick?: (projectId: string) => void;
   /** A last row leading to every project in detail. */
   more?: { href: string; label: string };
@@ -90,8 +90,8 @@ export function ScopeSwitcher({ label, current, projects, all, onPick, more, now
     if (chosen === ALL) { if (all !== null && 'href' in all) void navigate(all.href); return; }
     const project = projects.find((candidate) => candidate.projectId === chosen);
     if (project === undefined) return;
+    onPick?.(project.projectId);
     if (project.href !== undefined) void navigate(project.href);
-    else onPick?.(project.projectId);
   };
   const reason = all !== null && 'reason' in all ? all.reason : null;
   return (

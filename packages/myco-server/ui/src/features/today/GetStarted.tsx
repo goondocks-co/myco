@@ -1,6 +1,6 @@
 import { type ReactNode } from 'react';
 import { useLocation } from 'react-router-dom';
-import { ActionLink, Button, Card, EmptyState, HealthDot } from '../../design';
+import { ActionLink, Button, Card, EmptyState, HealthDot, ReadUnavailable } from '../../design';
 import { useSetupProgress } from '../../hooks/use-setup-progress';
 import { PEOPLE_PATH, RUNNERS_PATH, SETTINGS_PATH, STORAGE_ADDRESS } from '../../routes/nav';
 import { GITHUB_APP_SETUP_PATH } from '@goondocks/myco-shared/github-app-setup';
@@ -62,8 +62,13 @@ export function GetStarted({ emptyState = false }: { emptyState?: boolean }) {
     ? <EmptyState title="No projects yet." action={progress.hidden && answer?.complete === false
       ? <Button size="sm" variant="ghost" onClick={progress.show}>Show Get started</Button> : undefined} />
     : null;
-  // Nothing renders until a read says whether setup is complete or which steps remain: a finished Deployment never sees it flash.
-  if (answer === undefined) return null;
+  // Nothing renders until the first read has answered or failed: a finished Deployment never sees it flash.
+  if (answer === undefined) return progress.errorUpdateCount === 0 ? null : (
+    <Card className="flex flex-col gap-s3" data-get-started="">
+      <h2 className="t-h2 text-ink">Get started</h2>
+      <ReadUnavailable label="how far setup has got" onRetry={() => void progress.refetch()} />
+    </Card>
+  );
   const items = setupItems(answer);
   const next = items.find(item => !item.done)?.id;
   // A later failed read leaves every step unchecked rather than showing old ticks.
@@ -76,7 +81,7 @@ export function GetStarted({ emptyState = false }: { emptyState?: boolean }) {
     <Card className="flex flex-col gap-s3" data-get-started="">
       <div className="flex flex-wrap items-baseline justify-between gap-s2">
         <h2 className="t-h2 text-ink">Get started</h2>
-        <Button size="sm" variant="ghost" onClick={progress.dismiss}>Hide for now</Button>
+        <Button size="sm" variant="ghost" onClick={progress.dismiss}>Hide for a week</Button>
       </div>
       {unchecked && <p className="t-small text-muted" role="alert">
         Couldn’t check just now.

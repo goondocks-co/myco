@@ -131,14 +131,14 @@ describe('Is Myco helping?', () => {
   it('shows catch-up progress and the observation window without partial figures', async () => {
     server(base({
       '/api/kpis?window=30': () => Response.json({
-        state: 'building', windowDays: 7, since: 1699315200000,
-        windowStart: 1699315200000, windowEnd: 1700006399999,
+        state: 'building', windowDays: 7, since: 1699401600000,
+        windowStart: 1699401600000, windowEnd: 1700006399999,
         asOf: 1700000000000, metricVersion: 711, progress: { completed: 3, total: 7 },
       }),
     }));
     mount('/measures');
     expect(await screen.findByText('Measuring history (3 of 7)')).toBeTruthy();
-    expect(screen.getByText('Last 7 days (UTC), through today · Nov 7 – Nov 14')).toBeTruthy();
+    expect(screen.getByText('Last 7 days (UTC), through today · Nov 8 – Nov 14')).toBeTruthy();
     expect(screen.getByText('Nov 14, 22:13 UTC').getAttribute('datetime')).toBe('2023-11-14T22:13:20.000Z');
     expect(screen.queryAllByTestId('measure-tile')).toHaveLength(0);
     expect(screen.queryByText('Prompts served')).toBeNull();

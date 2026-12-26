@@ -1,3 +1,4 @@
+import { SEARCH_QUERY_MAX_CHARS } from '@goondocks/myco-shared/search-types';
 import { forwardRef, type InputHTMLAttributes, type ReactNode, type TextareaHTMLAttributes } from 'react';
 import { Search } from 'lucide-react';
 import { cn } from '../../lib/cn';
@@ -33,7 +34,7 @@ export interface SearchInputProps extends Omit<InputHTMLAttributes<HTMLInputElem
   large?: boolean;
 }
 
-/** A search field that fills its row: a leading glass, the query, and an optional keyboard hint. */
+/** A search field that fills its row: a leading glass, the query, and an optional keyboard hint. It holds no more than a search accepts. */
 export const SearchInput = forwardRef<HTMLInputElement, SearchInputProps>(
   ({ label, hint, large = false, className, placeholder, ...props }, ref) => (
     <div className={cn('relative flex min-w-0 flex-1 items-center', className)}>
@@ -41,6 +42,7 @@ export const SearchInput = forwardRef<HTMLInputElement, SearchInputProps>(
       <input
         ref={ref}
         type="search"
+        maxLength={SEARCH_QUERY_MAX_CHARS}
         aria-label={label}
         placeholder={placeholder ?? label}
         data-filter-input=""

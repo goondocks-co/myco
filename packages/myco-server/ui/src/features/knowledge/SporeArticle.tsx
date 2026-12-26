@@ -8,7 +8,7 @@ import { cn } from '../../lib/cn';
 import { sessionHeadingText } from '../../lib/session-text';
 import { NotFound } from '../../pages/NotFound';
 import { KNOWLEDGE_SUFFIX, projectPath, runPath } from '../../routes/nav';
-import { PageScope } from '../../routes/scope';
+import { PageScope, useListHref } from '../../routes/scope';
 import type { SporeArticleAnswer } from './wire';
 import { useMemberNames } from '../admin/members';
 import { ErasedNote, SporeErase } from './SporeErase';
@@ -58,10 +58,11 @@ function Article({ answer, projectId, projectName, now }: { answer: SporeArticle
   const current = spore.status === DEFAULT_SPORE_STATUS;
   const retired = spore.status === RETIRED_SPORE_STATUS;
   const replacedBy = supersededBy;
+  const listHref = useListHref();
   return (
     <article data-spore-article="" className="flex w-full flex-col gap-s5">
       <div className="flex flex-wrap items-center justify-between gap-s3">
-        <Breadcrumbs items={[{ label: 'Knowledge', to: projectPath(projectId, KNOWLEDGE_SUFFIX) }, { label: 'Spores', to: projectPath(projectId, KNOWLEDGE_SUFFIX) }, { label: projectName, to: projectPath(projectId) }]} />
+        <Breadcrumbs items={[{ label: 'Knowledge', to: listHref(KNOWLEDGE_SUFFIX) }, { label: 'Spores', to: listHref(KNOWLEDGE_SUFFIX) }, { label: projectName, to: projectPath(projectId) }]} />
         <PageScope />
       </div>
 

@@ -27,7 +27,7 @@ import {
   turns_parseOrigins as parseOrigins,
   turns_sessionTurnContexts as sessionTurnContexts,
 } from '../read/catalog/turns.js';
-import { decodeTurnCursor, documentCounters, listSessionTurns } from '../read/document-catalog.js';
+import { decodeTurnCursor, listSessionTurns } from '../read/document-catalog.js';
 import { TurnLocatorBuilding } from '../db/documents/locators.js';
 import { documentPromptTools, documentTurnCollection, documentTurnDetail, documentUnplacedRecords, TURN_COLLECTIONS, type TurnCollection } from '../content/session-turns.js';
 import { sessionFiles } from '../read/session-files.js';
@@ -45,7 +45,7 @@ import { sessionCommits } from '../read/session-commits.js';
 import { listSessionArtifacts } from '../read/session-artifacts.js';
 import { resumeCommandFor } from '../core/resume-command.js';
 import { PROMPT_ORIGINS } from '../ingest/kinds.js';
-import { sessionEvidence } from '../read/session-evidence.js';
+import { readSessionEvidence } from '../read/session-evidence.js';
 
 /** A cursor naming a document generation that is no longer live: the reader restarts from the first page. */
 const staleCursor = (): Response => Response.json({ error: 'stale_cursor' }, { status: 409 });
@@ -149,12 +149,11 @@ function sessionCollection<Input, Result>(
   });
 }
 
-export const handleSession = projectRead(dashboardPolicies.processed, sessionParam, ({ db, key: scope, memberId, now, setAside }) => async sessionId => {
+export const handleSession = projectRead(dashboardPolicies.processed, sessionParam, ({ db, content, key: scope, memberId, now, setAside }) => async sessionId => {
   const read = await getSession(db, scope, sessionId, now, await sessionQuietBefore({ db }, now));
   if (read === null) return notFound();
   const [session] = nameOwnMachines([read], await ownMachineNames(db, memberId, now));
-  const counters = await documentCounters(db, scope, sessionId);
-  const evidence = sessionEvidence(session.agent, counters);
+  const evidence = await readSessionEvidence(content, scope, session);
   return {
     learningAgedOutAt: await learningAgedOutAt(db, scope.projectId, sessionId),
     ...evidence,

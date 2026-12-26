@@ -30,7 +30,7 @@ for (const { viewport, mode } of SHOT_MATRIX) for (const role of ['admin', 'memb
       await card.scrollIntoViewIfNeeded();
       await expectFits(page, viewport); await expectNoRawIds(page); await expectAxeClean(page);
       await shoot(page, `get-started-${role}`, viewport, mode);
-      await card.getByRole('button', { name: 'Hide for now' }).click();
+      await card.getByRole('button', { name: 'Hide for a week' }).click();
       await expect(card).toHaveCount(0);
       await page.reload(); await expect(card).toHaveCount(0);
       await expectQuiet(watch);

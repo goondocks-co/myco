@@ -15,10 +15,11 @@
  */
 import { commandShape, pathShape } from '@goondocks/myco-shared/command-shape';
 import { ELIDED, mycoToolOf, stepWords } from '@goondocks/myco-shared/step-words';
+import { runStatus } from '@goondocks/myco-shared/vocabulary';
 import { callRefusalCause, callWords, isCheckedAnswer } from './call-words';
 import { count, listed } from '../today/words';
 import { times } from './words';
-import type { RunAttempt, RunAudit, RunCall, RunStep } from './wire';
+import type { RunAttempt, RunAudit, RunCall, RunDetailAnswer, RunStep } from './wire';
 
 export { ELIDED, mycoToolOf };
 
@@ -210,8 +211,8 @@ export type CoverageState = 'complete' | 'partial' | 'pending' | 'unavailable';
 
 export interface Coverage {
   state: CoverageState;
-  /** Why it is unavailable: no attempt was recorded, or its step log could not be loaded. */
-  reason: 'none' | 'unloaded' | null;
+  /** Why it is unavailable: no machine has taken the run, it was cancelled before one did, no attempt was recorded, or its step log could not be loaded. */
+  reason: 'untaken' | 'cancelled' | 'none' | 'unloaded' | null;
   /** Steps the worker saw and kept. */
   total: number;
   /** Of them, those Myco holds. */
@@ -226,13 +227,22 @@ export interface Coverage {
 
 const EMPTY = { total: 0, received: 0, loaded: 0, overflow: 0, unrecognized: 0 };
 
+/** Why a run lists no attempt: it still waits for a machine, it was cancelled before one took it, or none was recorded. */
+export function noAttemptReason(run: Pick<RunDetailAnswer['run'], 'status' | 'startedAt' | 'errorCode'>): 'untaken' | 'cancelled' | 'none' {
+  if (run.startedAt !== null) return 'none';
+  if (run.errorCode === 'run_cancelled') return 'cancelled';
+  return run.status === runStatus.key.queued || run.status === runStatus.key.pending ? 'untaken' : 'none';
+}
+
+/** Whether a list's reason says no machine ever worked on the run, so nothing it did can be missing. */
+export const neverTaken = (coverage: Pick<Coverage, 'reason'>): boolean => coverage.reason === 'untaken' || coverage.reason === 'cancelled';
+
 /**
- * The coverage of one attempt's list: unavailable where no claim recorded an attempt (a run from before step logs, or
- * one no worker ran) or its log could not be loaded, pending where the attempt's log has not arrived, partial where
+ * The coverage of one attempt's list: unavailable where no claim recorded an attempt (`absent` says why) or its log could not be loaded, pending where the attempt's log has not arrived, partial where
  * steps are seen but not listed or records that might hold one could not be read, and complete otherwise.
  */
-export function coverageOf(attempt: RunAttempt | null, loaded: number, loadComplete: boolean, loadFailed = false): Coverage {
-  if (attempt === null) return { state: 'unavailable', reason: 'none', ...EMPTY };
+export function coverageOf(attempt: RunAttempt | null, loaded: number, loadComplete: boolean, loadFailed = false, absent: 'untaken' | 'cancelled' | 'none' = 'none'): Coverage {
+  if (attempt === null) return { state: 'unavailable', reason: absent, ...EMPTY };
   if (loadFailed) return { state: 'unavailable', reason: 'unloaded', ...EMPTY };
   const steps = attempt.steps;
   if (steps === null) return { state: 'pending', reason: null, ...EMPTY };
@@ -255,6 +265,8 @@ export function mycoUnnamed(coverage: Coverage, steps: readonly RunStep[], calls
 export function coverageWords(coverage: Coverage, inFlight: boolean, unnamedMyco = false): string[] {
   switch (coverage.state) {
     case 'unavailable':
+      if (coverage.reason === 'untaken') return ['No machine has taken this run yet, so it has done nothing.'];
+      if (coverage.reason === 'cancelled') return ['This run was cancelled before a machine took it, so it did nothing.'];
       return [coverage.reason === 'unloaded'
         ? 'The runner’s step log couldn’t be loaded. This list holds only Myco’s own record of the calls it made.'
         : 'Myco kept no step log for this run: it ran before step logs were kept, or where no runner keeps one. This list holds only Myco’s own record of the calls it made.'];

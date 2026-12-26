@@ -2,11 +2,12 @@ import { ACCOUNT_UNLINKED, OWNER_UNCLAIMED } from '@goondocks/myco-shared/setup-
 import { Link as RouterLink } from 'react-router-dom';
 import { Button, buttonVariants } from '../design';
 import { readPendingLink } from '../lib/pending-link';
-import { signOut } from '../lib/session';
+import { useSignOut } from '../components/sign-out';
 
 /** Recovery for a signed-in account without active membership in this Deployment. */
 export function NotAMember({ login, membership }: { login: string; membership: { state: 'active' | 'inactive' | 'unlinked' | 'unclaimed'; reason: string | null } }) {
   const pending = readPendingLink();
+  const leaving = useSignOut();
   const inactive = membership.state === 'inactive';
   const unclaimed = membership.state === 'unclaimed';
   return (
@@ -22,8 +23,9 @@ export function NotAMember({ login, membership }: { login: string; membership: {
               Continue connecting this account
             </RouterLink>
           )}
-          <Button variant="ghost" onClick={() => void signOut()}>Sign out</Button>
+          <Button variant="ghost" onClick={leaving.signOut}>Sign out</Button>
         </div>
+        {leaving.notice}
       </main>
     </div>
   );

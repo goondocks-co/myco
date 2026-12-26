@@ -11,6 +11,7 @@ import { AppearanceProvider } from '../../packages/myco-server/ui/src/providers/
 import { NoteBar } from '../../packages/myco-server/ui/src/design/patterns/NoteBar';
 import { endWords, noticeWords, standingOf, testProblem } from '../../packages/myco-server/ui/src/features/admin/agents/words';
 import type { RunnerOnList, SaveAgents, StartTest } from '../../packages/myco-shared/src/agents-list';
+import { modelRefusal } from '../../packages/myco-shared/src/execution-profile';
 import { passedAgent } from '../../packages/myco-shared/src/agent-work';
 import { loginFailed, testFailed } from '../../packages/myco-shared/src/run-holds';
 import { agentsServer, CURRENT_CAPABILITIES, type AgentsServer } from '../helpers/agents-list';
@@ -179,6 +180,29 @@ describe('the list of who does Myco’s work', () => {
     await waitFor(() => expect(screen.queryByRole('region', { name: 'Who does Myco’s work on mini' })).toBeNull());
   });
 
+  it('keeps a refused model name in its field beside what the agent takes, and closes the field once one is saved', async () => {
+    const server = agentsServer('working', { now: NOW });
+    const answer = server.answer.bind(server);
+    server.answer = (method, path, body) => {
+      const refused = method === 'PUT' ? modelRefusal('claude-code', (body as SaveAgents).entries?.[0]?.models?.low) : null;
+      return refused === null ? answer(method, path, body) : { status: 400, json: { applied: false, reason: 'malformed', detail: refused } };
+    };
+    open(server);
+    await press('Change Claude Code');
+    (window.HTMLElement.prototype as { scrollIntoView?: () => void }).scrollIntoView ??= () => undefined;
+    fireEvent.click(await screen.findByLabelText(/^Small jobs/));
+    fireEvent.click(await screen.findByRole('option', { name: 'Type a model name' }));
+    const field = () => screen.queryByLabelText<HTMLInputElement>('Small jobs model name');
+    fireEvent.change(field()!, { target: { value: 'audit-model' } });
+    await press('Save');
+    expect((await screen.findByRole('alert')).textContent).toBe('Claude Code doesn’t take that model name. Use haiku, sonnet, opus, fable, or a claude-* model ID. Nothing was changed.');
+    expect(field()!.value).toBe('audit-model');
+    fireEvent.change(field()!, { target: { value: 'sonnet' } });
+    await press('Save');
+    await waitFor(() => expect(field()).toBeNull());
+    expect(server.list().entries[0]!.models.low).toBe('sonnet');
+  });
+
   it('never undoes over a change someone else made after the save', async () => {
     const server = agentsServer('ended', { now: NOW });
     open(server);
@@ -190,14 +214,14 @@ describe('the list of who does Myco’s work', () => {
     expect(server.list().entries.map(({ agent }) => agent)).toEqual(['codex']);
   });
 
-  it('offers no test on a runner that needs an update, and says so', async () => {
-    const server = agentsServer('working', { now: NOW });
-    open(server, '/settings', { records: { rn_homelab: { capabilities: [] } } });
-    expect(await screen.findByText('Needs an update')).toBeTruthy();
+  it('offers no test on runners that need an update, and says so', async () => {
+    const server = agentsServer('working', { now: NOW, runners: [{ id: 'rn_homelab', name: 'homelab-mini' }, { id: 'rn_build', name: 'buildbox' }] });
+    open(server, '/settings', { records: { rn_homelab: { capabilities: [] }, rn_build: { capabilities: [] } } });
+    expect(await screen.findAllByText('Needs an update')).toHaveLength(2);
     await press('Add a backup');
     const claude = await screen.findByRole('radio', { name: /Claude Code/ }) as HTMLInputElement;
     expect(claude.disabled).toBe(true);
-    expect(claude.closest('label')!.textContent).toContain('homelab-mini runs a Myco too old to test a login. Update it there first.');
+    expect(claude.closest('label')!.textContent).toContain('homelab-mini and buildbox run a Myco too old to test a login. Update Myco there first.');
   });
 
   it('shows a member neither who pays nor how a login stands, and asks the server for neither', async () => {

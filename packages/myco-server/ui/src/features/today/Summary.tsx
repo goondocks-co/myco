@@ -12,10 +12,10 @@ import { agoWords } from '@goondocks/myco-shared/time-words';
 type Part = string | { strong: string };
 
 /** The lede's sentence as parts, the numbers and names marked strong. `projectName` answers null for a Project it does not know. */
-export function ledeParts(counts: LedeCounts, options: { isToday: boolean; scoped: boolean; projectName: (projectId: string) => string | null }): Part[] {
+export function ledeParts(counts: LedeCounts, options: { isToday: boolean; projectName: (projectId: string) => string | null }): Part[] {
   const name = (projectId: string) => options.projectName(projectId) ?? 'a project';
   const where = (projects: readonly string[]): Part[] => {
-    if (options.scoped || projects.length === 0) return [];
+    if (projects.length === 0) return [];
     if (projects.length <= 2) return [' in ', ...joinStrong(projects.map(name))];
     return [' in ', { strong: count(projects.length, 'project') }];
   };

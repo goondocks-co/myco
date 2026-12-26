@@ -1,7 +1,7 @@
 import { useCallback, useState } from 'react';
 import { SAVE_REFUSALS, type AgentsList, type AgentTest, type SaveAgents, type SaveRefusal, type StartTest } from '@goondocks/myco-shared/agents-list';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ApiError, deleteJson, fetchJson, isServerUpdating, NOT_SAVED, postJson, putJson } from '../lib/api';
+import { ApiError, deleteJson, fetchJson, isServerUpdating, NOT_SAVED, postJson, putJson, refusedWords } from '../lib/api';
 import { live } from '../lib/live';
 import { thenRead } from '../lib/query-client';
 import { RUNNERS_KEY } from './use-fleet';
@@ -98,5 +98,5 @@ export function saveRefusalWords(error: unknown): string {
   if (own !== undefined) return own;
   if (!(error instanceof ApiError)) return 'Could not reach the server. Nothing was changed.';
   const { detail } = Object(error.body) as { detail?: unknown };
-  return typeof detail === 'string' && detail.trim() !== '' ? `${detail.replace(/\.$/, '')}. Nothing was changed.` : `The server refused (${error.status}). Nothing was changed.`;
+  return typeof detail === 'string' && detail.trim() !== '' ? `${detail.replace(/\.$/, '')}. Nothing was changed.` : refusedWords(error);
 }

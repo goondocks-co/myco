@@ -2,6 +2,7 @@ import { maintenanceRefusal as upkeepCode } from '@goondocks/myco-shared/vocabul
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Button, Card, Disclosure, ErrorState, LoadingState, ReadState, errorWords } from '../../../design';
+import { queueChanged } from '../../../hooks/use-live';
 import { useWork } from '../../../hooks/use-work';
 import { ApiError, postJson } from '../../../lib/api';
 import { useMaintenance } from '../../../hooks/use-maintenance';
@@ -90,7 +91,7 @@ function Housekeeping() {
   const queries = useQueryClient();
   const wake = useMutation({
     mutationFn: () => postJson<TickReport>('/api/wake'),
-    onSuccess: () => { void queries.invalidateQueries({ queryKey: ['runs'] }); void queries.invalidateQueries({ queryKey: ['status'] }); },
+    onSuccess: () => { void queueChanged(queries); void queries.invalidateQueries({ queryKey: ['status'] }); },
   });
   return (
     <Card className="flex flex-col gap-s3" data-health-housekeeping="">

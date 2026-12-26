@@ -8,8 +8,8 @@ import { TurnLocatorBuilding } from '../../db/documents/locators.js';
  * empty until it lands. Timestamps are the Deployment's, in milliseconds.
  */
 import { documentTurnCollection, documentTurnDetail, TURN_COLLECTIONS, type TurnCollection } from '../../content/session-turns.js';
-import { decodeTurnCursor, documentCounters, listSessionTurns } from '../../read/document-catalog.js';
-import { sessionEvidence } from '../../read/session-evidence.js';
+import { decodeTurnCursor, listSessionTurns } from '../../read/document-catalog.js';
+import { readSessionEvidence } from '../../read/session-evidence.js';
 import { decodeCursor } from '../../read/scope.js';
 import { PROMPT_ORIGINS } from '../../ingest/kinds.js';
 import { getReleaseStatus } from '../../core/provenance.js';
@@ -109,7 +109,7 @@ async function sessions(input: ToolInput, { db, key, now, grant, content, family
     const turns = grant ? undefined : await listSessionTurns(db, key, id, {
       origins: PROMPT_ORIGINS, limit: typeof input.limit === 'number' ? input.limit : DEFAULT_LIMIT, cursor,
     });
-    const { turns: turnCount, ...evidence } = sessionEvidence(row.agent, await documentCounters(db, key, id));
+    const { turns: turnCount, ...evidence } = await readSessionEvidence(content, key, row);
     return { ...summary(row, { ...evidence.counts, turns: turnCount }), ...evidence, turnCount, ...(turns === undefined ? {} : { turns }), release: await getReleaseStatus(db, key, 'session', id) };
   }
 

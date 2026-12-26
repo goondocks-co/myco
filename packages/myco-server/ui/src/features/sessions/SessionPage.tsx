@@ -17,8 +17,8 @@ import { useNow } from '../../hooks/use-today';
 import { ApiError } from '../../lib/api';
 import { sessionHeading, UNTITLED_SESSION_LABEL } from '../../lib/session-text';
 import { NotFound } from '../../pages/NotFound';
-import { projectPath } from '../../routes/nav';
-import { PageScope } from '../../routes/scope';
+import { projectPath, SESSIONS_SUFFIX } from '../../routes/nav';
+import { PageScope, useListHref } from '../../routes/scope';
 import { isLive, sessionState } from '../../lib/session-state';
 import { SessionStateMark } from './SessionStateMark';
 import { dayHeading } from '../today/words';
@@ -65,20 +65,20 @@ export function SessionPage({ projectId, sessionId, projectName }: SessionPagePr
   const detail = useSession(projectId, sessionId);
   const admin = useIsAdmin();
   const navigate = useNavigate();
+  const listHref = useListHref();
   const now = useNow();
   if (detail.error instanceof ApiError && detail.error.status === 404) return <NotFound />;
   if (detail.data === undefined) {
     if (detail.isPending) return <LoadingState shape="reading" label="Loading the session" />;
     return <ErrorState error={detail.error} onRetry={() => void detail.refetch()} />;
   }
-  const listPath = projectPath(projectId, '/sessions');
   return (
     <ReadState data={detail.data} pending={detail.isPending} error={detail.error} onRetry={() => void detail.refetch()} label="session">{() => <Reading
       answer={detail.data}
       projectId={projectId}
       projectName={projectName}
       now={now}
-      actions={admin ? <SessionActions visibility={detail.data.visibility} projectId={projectId} session={detail.data.session} counts={detail.data.counts} onDeleted={() => navigate(listPath, { replace: true })} /> : null}
+      actions={admin ? <SessionActions visibility={detail.data.visibility} projectId={projectId} session={detail.data.session} counts={detail.data.counts} onDeleted={() => navigate(listHref(SESSIONS_SUFFIX), { replace: true })} /> : null}
     />}</ReadState>
   );
 }
@@ -130,6 +130,7 @@ function Reading({ answer, projectId, projectName, now, actions }: { answer: Ses
   const name = projectName ?? 'A project';
   const agent = agentName(session.agent);
   const failures = failedToolWords(answer, agent);
+  const listHref = useListHref();
   const setAside = setAsideSentence(answer.setAside);
   useFollowLive(projectId, session);
   const content: Record<Tab, ReactNode> = {
@@ -150,7 +151,7 @@ function Reading({ answer, projectId, projectName, now, actions }: { answer: Ses
       {!turnOnly && (
         <>
           <div className="flex flex-wrap items-center justify-between gap-s3">
-            <Breadcrumbs items={[{ label: 'Sessions', to: '/sessions' }, { label: name, to: projectPath(projectId, '/sessions') }]} />
+            <Breadcrumbs items={[{ label: 'Sessions', to: listHref(SESSIONS_SUFFIX) }, { label: name, to: projectPath(projectId, SESSIONS_SUFFIX) }]} />
             <span className="flex items-center gap-s2">
               {actions}
               <PageScope />

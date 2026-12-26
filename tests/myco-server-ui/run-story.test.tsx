@@ -217,6 +217,13 @@ describe('Did it do what we asked?', () => {
     expect(verdict(idle)).toContain('Ran and did not do the work');
     expect(verdict(idle)).not.toContain('Changed nothing');
     expect(idle.querySelector('[data-asked="owed"]')!.textContent).toContain('No report');
+    cleanup();
+
+    // A summary the agent filed is not the closing report: the row says which one is missing, not that there is none.
+    const summarized = await open('run_idle', { ...skipped, reports: [{ action: 'summary', summary: 'Nothing was titled.', details: null, audit: null, createdAt: NOW - 61 * MINUTE }] });
+    const owed = summarized.querySelector('[data-asked="owed"]')!.textContent;
+    expect(owed).toContain('The closing report is missing');
+    expect(owed).not.toContain('No report');
   });
 
   it('says which prompts Myco gave a run, and what the agent says it examined as files and areas, never as prompts read', async () => {

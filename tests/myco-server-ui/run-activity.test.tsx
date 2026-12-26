@@ -324,6 +324,19 @@ describe('evidence that is missing, pending or partial', () => {
     ]);
   });
 
+  it('says a run no machine has taken has done nothing, and why it never will once cancelled, promising no other try', async () => {
+    const untaken = { ...mapRun, status: 'queued', queuedAt: T0, startedAt: null, completedAt: null, worker: null };
+    const waiting = await open(runDetail(untaken, { attempts: [], attemptCount: 0 }));
+    expect(within(waiting.panel).getByRole('region', { name: 'What it did' }).textContent).toContain('No machine has taken this run yet');
+    expect(waiting.panel.textContent).not.toContain('step logs were kept');
+    cleanup();
+    const cancelled = await open(runDetail({ ...untaken, task: 'extract-curate', status: 'failed', failed: true, result: 'failed', completedAt: T0 + 1 }, { run: { errorCode: 'run_cancelled' }, attempts: [], attemptCount: 0 }));
+    expect(within(cancelled.panel).getByRole('region', { name: 'What it did' }).textContent).toContain('cancelled before a machine took it');
+    expect(cancelled.panel.textContent).not.toMatch(/step logs? w|kept no step log|does not mean/);
+    for (const words of ['Cancelled before it began', 'It read no sessions: no machine took it.']) expect(cancelled.panel.textContent).toContain(words);
+    expect(cancelled.panel.querySelector('[data-run-failure]')!.textContent).not.toMatch(/again|Open the run|later run/);
+  });
+
   it('renders a run from before step logs honestly, from Myco’s own record alone', async () => {
     const calls = [call(1, 'myco_run_map', 'get', T0), call(2, 'myco_run_map', 'write', T0 + 1, 'Map text must be a bounded nonempty line.'), call(3, 'myco_run_map', 'write', T0 + 2), call(4, 'myco_run', 'report', T0 + 3)];
     const { panel } = await open(runDetail(mapRun, { run: { task: 'canopy-map', result: 'produced' }, toolCalls: calls, read: { sessions: [], total: 0, recorded: true }, reports: [{ action: 'report', summary: 'Updated.', details: null, createdAt: T0 + 3 }] }));

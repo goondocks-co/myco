@@ -3,9 +3,10 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { SetupAnswer } from '../features/today/wire';
 import { fetchJson } from '../lib/api';
 import { ME_KEY } from '../lib/query-client';
-import { readHidden, rememberHidden } from '../lib/setup-progress';
+import { readHiddenUntil, rememberHidden } from '../lib/setup-progress';
 import { permissionOf, useMe } from './use-me';
 import { live } from '../lib/live';
+import { useNow } from './use-today';
 
 export function useSetupProgress() {
   const client = useQueryClient();
@@ -14,7 +15,8 @@ export function useSetupProgress() {
   const admin = permissionOf(me.data, 'settings').allowed;
   // An administrator's Get started is the server's, shared by every administrator; a member's is their own.
   const shared = member?.role === 'admin';
-  const [hidden, setHidden] = useState(readHidden);
+  const [hiddenUntil, setHiddenUntil] = useState(readHiddenUntil);
+  const hidden = hiddenUntil > useNow();
   const progress = useQuery({
     queryKey: ['setup-progress', shared ? null : member?.id],
     queryFn: async ({ signal }) => {
@@ -32,7 +34,7 @@ export function useSetupProgress() {
   });
   return {
     ...progress, admin, hidden,
-    dismiss: () => { rememberHidden(true); setHidden(true); },
-    show: () => { rememberHidden(false); setHidden(false); },
+    dismiss: () => setHiddenUntil(rememberHidden(true)),
+    show: () => setHiddenUntil(rememberHidden(false)),
   };
 }

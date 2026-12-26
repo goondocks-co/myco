@@ -143,7 +143,6 @@ function SearchBody({ scope, projectLabel, onScope, inputRef, onPicked, projectN
         label={all ? 'Search every project' : 'Search this project'}
         placeholder="Search spores, plans and sessions"
         hint="Esc"
-        maxLength={512}
         value={text}
         onChange={(event) => setText(event.target.value)}
         onKeyDown={moveIn}

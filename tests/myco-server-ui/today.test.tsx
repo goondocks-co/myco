@@ -1186,6 +1186,8 @@ it('names the Project and remedy and offers the existing hand-start when reposit
   expect(words.detail).toContain('Scheduled retries are slowed down.');
   expect(words.action?.label).toBe('See the last attempt');
   expect(words.detail).toContain('Next retry in 1 hour');
+  // With automatic work off nothing retries it, so nothing says it will.
+  expect(attentionWords({ ...item, retryAt: null }, NOW, () => 'Myco').detail).not.toMatch(/retr/i);
   expect(words.retryTask).toEqual({ projectId: P_MYCO, task: 'canopy-map' });
   server(day({ attention: { items: [item], unavailable: [] } }));
   mount('/');
