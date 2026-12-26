@@ -376,9 +376,8 @@ describe('the sessions table', () => {
 
 describe('the session reading page', () => {
   it('names whose prompts they are: the reader only for their own', () => {
-    const session = { memberId: 'mem_1', memberLabel: 'Ada' };
-    expect([promptAuthor(session, 'mem_1'), promptAuthor(session, 'mem_2'), promptAuthor(session, null), promptAuthor({ memberId: 'mem_3', memberLabel: 'mem_3' }, 'mem_1'), promptAuthor({ memberId: null, memberLabel: null }, null)])
-      .toEqual(['you', 'Ada', 'Ada', 'a member', 'a member']);
+    const by = (memberId: string | null, memberLabel: string | null, viewer: string | null) => promptAuthor({ memberId, memberLabel }, viewer);
+    expect([by('mem_1', 'Ada', 'mem_1'), by('mem_1', 'Ada', 'mem_2'), by('mem_1', 'Ada', null), by('mem_3', 'mem_3', 'mem_1'), by(null, null, null)]).toEqual(['you', 'Ada', 'Ada', 'a member', 'a member']);
   });
 
   const OUTCOME = {

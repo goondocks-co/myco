@@ -87,7 +87,7 @@ export function agentFilter(seen: readonly (string | null)[], picked: string): F
   return { key: 'agent', label: 'Agent', options: [{ value: 'all', label: 'Any agent', short: 'Agent' }, ...options] };
 }
 
-/** A member as the filter offers them. Only an administrator is told when they joined and whether they were removed. */
+/** A member as the filter offers them. An administrator also reads when they joined and when they left. */
 export interface MemberChoice {
   id: string;
   label: string | null;
