@@ -395,7 +395,7 @@ test('transcript agent instructions reopen an ended session and a self launch pa
   } finally { fixture.sqlite.close(); }
 });
 
-test('reported Codex errors reach the failure count and filter, and a drifted session total returns to its calls', async () => {
+test('reported Codex errors reach the failure count and filter, and a drifted session total returns to its turns', async () => {
   const fixture = sqliteEnv();
   try {
     for (const sameCall of [false, true]) {
@@ -416,10 +416,9 @@ test('reported Codex errors reach the failure count and filter, and a drifted se
       const [failed, missing] = (await get('/turns?origins=user&order=asc')).rows;
       expect([failed.failedTools, missing.failedTools]).toEqual([failures, 0]);
       expect((await get(`/turns/${missing.promptId}`)).tools).toMatchObject({ total: 1, failed: 0, failures: [] });
-      const checkTotal = async (unplaced = 0) => {
+      const checkTotal = async () => {
         const { rows } = await get('/turns?origins=user');
-        expect(await get('')).toMatchObject({ failedTools: failures + unplaced, unplacedFailedTools: unplaced,
-          counts: { failedTools: rows.reduce((sum: number, turn: { failedTools: number }) => sum + turn.failedTools, unplaced) } });
+        expect(await get('')).toMatchObject({ failedTools: failures, counts: { failedTools: rows.reduce((sum: number, turn: { failedTools: number }) => sum + turn.failedTools, 0) } });
       };
       if (sameCall) {
         await fixture.db.prepare('UPDATE session_documents SET failed_tools=failed_tools+3 WHERE session_id=?1').bind(session).run();
@@ -438,8 +437,7 @@ test('reported Codex errors reach the failure count and filter, and a drifted se
           expect(await response.json()).toMatchObject({ persisted: true });
         }
         await publishDocuments(env, now + HOUR, { calls: 500, deadline: Date.now() + 60_000, clock: Date.now });
-        // The call no turn holds is in the session's total, so its failure is too.
-        await checkTotal(1);
+        await checkTotal();
         expect((await get('/unplaced-records')).rows).toEqual(expect.arrayContaining([
           expect.objectContaining({ label: 'Reported', failed: true }), expect.objectContaining({ label: 'Unanswered', failed: false }),
         ]));

@@ -9,7 +9,6 @@ import { turnPageRows } from '../db/documents/turn-pages.js';
  * most `TURN_PAGES` pages; the rest are reached through the collection cursors.
  */
 import type { ContentStore, RelationalStore } from '../core/adapters.js';
-import { DocumentFailure } from '../core/document-errors.js';
 import { oneLine, type PromptInjection } from '../core/injection.js';
 import { MAX_SPORE_LIMIT } from '../core/spores.js';
 import { listSporesByIds } from '../db/spores/records.js';
@@ -388,26 +387,6 @@ async function hookCollection(db: RelationalStore, scope: ProjectKey, sessionId:
       parts: JSON.parse(String(r.parts)) as unknown[], skipped: JSON.parse(String(r.skipped)) as string[],
       failures: JSON.parse(String(r.failures)) as unknown[], selection: JSON.parse(String(r.selection)) as Record<string, number> }));
   return { rows, cursor: next };
-}
-
-/**
- * How many of the calls no turn holds failed, counted from the session's own pages by the rule a turn's calls are
- * counted by; 0 where those pages cannot be read, so the turns' own count still answers.
- */
-export async function documentUnplacedFailures(env: ContentStore, scope: ProjectKey, sessionId: string): Promise<number> {
-  try {
-    const doc = await SessionDocument.open(env, scope.projectId, sessionId);
-    let failed = 0;
-    for (let from = 0, more = doc !== null; more; from += TURN_PAGES) {
-      const read = await doc!.ownerPages(SESSION_OWNER, from, TURN_PAGES);
-      for (const { record } of located(read.pages, doc!.generation)) failed += toolContribution(record).failed;
-      more = read.more;
-    }
-    return failed;
-  } catch (error) {
-    if (error instanceof DocumentFailure) return 0;
-    throw error;
-  }
 }
 
 interface UnplacedDocumentRecord { key: string; kind: string; id: string; promptHint: string | null; label: string; createdAt: number; failed: boolean }

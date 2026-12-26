@@ -543,11 +543,11 @@ describe('the session reading page', () => {
     const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (text: string) => { copied.push(text); } } });
     try {
-      server(routes({ '/api/projects/x/sessions/s1': () => detail({ title: 'Flaky test port collision fixed' }, { unplacedToolCalls: 4, unplacedFailedTools: 1, resume: { command: 'claude --resume 0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b', line } }) }));
+      server(routes({ '/api/projects/x/sessions/s1': () => detail({ title: 'Flaky test port collision fixed' }, { unplacedToolCalls: 4, resume: { command: 'claude --resume 0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b', line } }) }));
       mount('/p/x/sessions/s1?about=1');
       const facts = await screen.findByRole('dialog', { name: 'About this session' });
       fireEvent.click(within(facts).getByRole('button', { name: 'Not placed on a turn' }));
-      expect(within(facts).getByText('4 tool calls without a matching turn, 1 of them failed')).toBeTruthy();
+      expect(within(facts).getByText('4 tool calls without a matching turn. The session’s failed count leaves them out.')).toBeTruthy();
       const copy = await within(facts).findByRole('button', { name: 'Copy resume command' });
       expect(copy.closest('[data-facts]')).not.toBeNull();
       fireEvent.click(copy);

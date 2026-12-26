@@ -91,8 +91,6 @@ export interface SessionEvidence {
   nestedToolCalls: number;
   scriptCalls: number;
   unplacedToolCalls: number;
-  /** How many of them failed. */
-  unplacedFailedTools: number;
   toolsByName: { toolName: string; count: number }[];
   toolEvidenceReady: boolean;
   filesEdited: number;
