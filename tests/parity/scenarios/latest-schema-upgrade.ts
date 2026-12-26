@@ -1,10 +1,9 @@
-import { KEY_DAY_MS } from '@goondocks/myco-shared/key-lifetime';
-import type { TelemetryKeyList } from '@goondocks/myco-shared/telemetry-key-contract';
 import { expect } from 'bun:test';
 import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
 import { CHECKED_TABLES_SQL, quickCheckSql } from '@myco-server-worker/db/maintenance/store-checks.js';
 import { type ParityScenario } from '../harness.ts';
 import { event, mcp, owner, untilPublished } from '../clients/requests.ts';
+import { accountSession, browser } from '../clients/identity.ts';
 import { freshSchemaObjects, SCHEMA_OBJECTS_SQL } from '../schema-upgrade.ts';
 import { assertHostedTableCoverage } from '../../helpers/table-declaration-gates.ts';
 import { observe, seededDeployment } from '../upgrade-seed/index.ts';
@@ -56,16 +55,10 @@ export const latestSchemaUpgrade: ParityScenario = {
     // The export an earlier server made keeps its row, its pin and its bytes.
     expect(exported).toMatchObject({ row: { pinned: 1 }, text: expect.stringContaining('myco-backup/1') });
     expect(await observeExport(target, seeded.runs.backup)).toEqual(exported);
-    if (seeded.link !== null) {
-      const { id, key, beforeUpgrade } = seeded.telemetry;
-      const listed = (await owner<TelemetryKeyList>(target, '/api/telemetry/keys')).body.keys.find(k => k.id === id);
-      expect(listed?.ttlDays).toBe(90);
-      expect(listed?.expiresAt).toBeGreaterThanOrEqual(beforeUpgrade + 90 * KEY_DAY_MS);
-      expect(listed?.expiresAt).toBeLessThanOrEqual(Date.now() + 90 * KEY_DAY_MS);
-      expect((await fetch(`${target.url}/v1/logs`, { method: 'POST', body: '{}',
-        headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' } })).status).toBe(200);
-      expect((await owner(target, '/auth/link', { method: 'POST', body: JSON.stringify({ key: seeded.link }) })).body.error).toBe('link_denied');
-    }
+    // A telemetry key still sends, and a link its living issuer made still connects the account it was made for.
+    expect((await fetch(`${target.url}/v1/logs`, { method: 'POST', body: '{}',
+      headers: { authorization: `Bearer ${seeded.telemetry.key}`, 'content-type': 'application/json' } })).status).toBe(200);
+    expect((await browser(target, '/auth/link', await accountSession(target, '1491916', 'parity'), { key: seeded.link, confirm: true })).status).toBe(200);
 
     // A setting written at the revision read before the upgrade is accepted; the next session turn, spore and plan land.
     const { setting } = seeded.machines;

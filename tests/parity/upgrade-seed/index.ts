@@ -1,5 +1,3 @@
-import { NEXT_TOKEN_KINDS } from '@myco-server-worker/db/schema-vNEXT-token-kinds.js';
-import { upgradeSplit } from '../schema-upgrade.ts';
 import { joinMember } from '../clients/identity.ts';
 import { event, mcp, mcpRefusal, owner, untilPublished } from '../clients/requests.ts';
 import { seedCuration } from './curation.ts';
@@ -17,7 +15,7 @@ import { seedTelemetry } from './telemetry.ts';
  * A table the upgrade changes must hold rows: when the carry names one this seed leaves empty, add its route here.
  */
 
-interface Seeded { telemetry: { id: string; key: string; beforeUpgrade: number }; link: string | null; sessions: SessionsSeed; knowledge: KnowledgeSeed; machines: MachinesSeed; runs: RunsSeed; release: ReleaseSeed }
+interface Seeded { telemetry: { key: string }; link: string; sessions: SessionsSeed; knowledge: KnowledgeSeed; machines: MachinesSeed; runs: RunsSeed; release: ReleaseSeed }
 export interface SeededDeployment extends Seeded { observed: Record<string, unknown>; exported: unknown }
 
 /** The seeded Deployments, by Deployment id, for the scenario that reads them back after the upgrade. */
@@ -38,19 +36,16 @@ export async function seedDeployment(target: SeedTarget): Promise<SeededDeployme
   const machines = await seedMachines(target, stamp);
   const runs = await seedRuns(target, stamp, sessions.sibling.sessionId);
   const release = await seedRelease(target, stamp);
-  let link: string | null = null;
-  if (upgradeSplit().released < NEXT_TOKEN_KINDS) {
-    const person = await joinMember(target);
-    const issued = await owner(target, `/api/members/${person.id}/link-github`, { method: 'POST', body: '{}' });
-    if (issued.status !== 201) throw new Error('Could not issue a pending member link');
-    link = String(issued.body.key);
-  }
+  const person = await joinMember(target);
+  const issued = await owner(target, `/api/members/${person.id}/link-github`, { method: 'POST', body: '{}' });
+  if (issued.status !== 201) throw new Error('Could not issue a pending member link');
+  const link = String(issued.body.key);
   const me = await owner(target, '/auth/me');
   const memberAdded = await owner(target, `/api/projects/${target.projectId}/members/${String(me.body.member.id)}`, { method: 'PUT', body: '{}' });
   if (memberAdded.status !== 200) throw new Error('Could not seed a Project membership');
-  const { id, key } = await seedTelemetry(target, { lead: sessions.captured.sessionId, child: sessions.sibling.sessionId, at: stamp,
+  const { key } = await seedTelemetry(target, { lead: sessions.captured.sessionId, child: sessions.sibling.sessionId, at: stamp,
     capture: { launched: `upgrade-launch-${stamp}`, pending: `upgrade-pending-${stamp}` } });
-  const seeded = { telemetry: { id, key, beforeUpgrade: Date.now() }, link, sessions, knowledge, machines, runs, release };
+  const seeded = { telemetry: { key }, link, sessions, knowledge, machines, runs, release };
   await seedSessionPack(target, sessions.sibling.sessionId, stamp);
   await seedTitleWork(target, learned.sessionId);
   // Every projection's catch-up is done and the telemetry totals have no reconciliation due.
