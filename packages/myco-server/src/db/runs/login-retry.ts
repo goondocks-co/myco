@@ -1,10 +1,10 @@
 import { runStatus } from '@goondocks/myco-shared/vocabulary';
 import { write } from '../index.js';
-import { STOPPED_FOR_UPDATE_KEY } from '../run-context.js';
+import { STOPPED_FOR_UPDATE_KEYS } from '../run-context.js';
 import { RUN_CONTEXT_OBJECT_SQL } from './queue.js';
 
 /** What a run's context holds about one attempt alone: a run queued for another drops it. */
-export const ATTEMPT_CONTEXT_PATHS = ['harnessStop', 'endedNote', 'learningRetry', 'fallbackRunId', 'materialRead', 'runControlRefusals', 'budgetEstimateUsd', 'budgetQuotedAt', STOPPED_FOR_UPDATE_KEY]
+export const ATTEMPT_CONTEXT_PATHS = ['harnessStop', 'endedNote', 'learningRetry', 'fallbackRunId', 'materialRead', 'runControlRefusals', 'budgetEstimateUsd', 'budgetQuotedAt', ...Object.values(STOPPED_FOR_UPDATE_KEYS)]
   .map(key => `'$.${key}'`).join(',');
 
 const retryOnNextEntry = write<[projectId: string, runId: string, attemptId: string, nextId: string, tried: string]>({

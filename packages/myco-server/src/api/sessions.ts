@@ -100,7 +100,7 @@ export function sessionFilters(url: Pick<URL, 'searchParams'>, projects: NamedPr
       ...(state === 'open' ? { status: 'active' } : state === 'ended' ? { status: 'completed' } : {}),
       ...(window === 'activity' ? {} : { from: since, to: until }), unsupported }));
   }
-  return { state: state ?? undefined, branch: text('branch'), memberLabel: text('member'), agent: text('agent'), sessionId: text('session'), since, until, window: window ?? undefined };
+  return { state: state ?? undefined, branch: text('branch'), member: text('member'), agent: text('agent'), sessionId: text('session'), since, until, window: window ?? undefined };
 }
 
 export const handleProjectSessions = projectRead(dashboardPolicies.processed, (query, projectId) => {

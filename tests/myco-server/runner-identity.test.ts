@@ -177,7 +177,7 @@ describe('runner registration through the device flow', () => {
       r.advance(5000);
       const polled = await r.poll(started.device_code);
       expect(polled).toEqual({ registered: true, runnerId, name: 'homelab-mini', deploymentId: r.row(`SELECT value FROM schema_meta WHERE key = 'deployment_id'`)!.value });
-      r.advance(5000);
+      // Once it is approved nobody is told to slow down, however soon they ask again.
       expect(await r.poll(started.device_code)).toEqual(polled);
       expect(r.row('SELECT COUNT(*) AS n FROM runner_credentials')).toEqual({ n: 1 });
 
@@ -193,6 +193,34 @@ describe('runner registration through the device flow', () => {
       // The request is spent: a second approval registers nothing.
       expect((await r.asSession('/api/device/approve-runner', { user_code: started.user_code })).status).toBe(409);
       expect(r.row('SELECT COUNT(*) AS n FROM runners')).toEqual({ n: 1 });
+    } finally { r.e.sqlite.close(); }
+  });
+
+  it('gives a name to one of two registrations asked for at once, tells the other only once an administrator approved it, and registers none whose name was declined', async () => {
+    const r = rig();
+    try {
+      const decide = (request: Json, decision = 'approve-runner', more = {}) => r.asSession(`/api/device/${decision}`, { user_code: request.user_code, ...more });
+      const preview = (request: Json) => r.json(r.asSession('/api/device/preview', { user_code: request.user_code }));
+      const asked = [await r.start(), await r.start()], third = await r.start(), denied = await r.start(), declined = await r.start();
+      expect(await preview(third)).not.toHaveProperty('nameTaken');
+      const answers = await Promise.all(asked.map(async (request) => { const answer = await decide(request); return { request, status: answer.status, body: await r.json(answer) }; }));
+      const won = answers.find(({ status }) => status === 200)!, lost = answers.find(({ status }) => status !== 200)!;
+      expect([lost.status, lost.body]).toEqual([409, { error: 'runner_name_taken' }]);
+      expect(await preview(third)).toMatchObject({ runnerName: 'mini', nameTaken: true });
+      await decide(denied, 'deny');
+      r.advance(5000);
+      expect(await r.poll(won.request.device_code)).toMatchObject({ registered: true, runnerId: won.body.runnerId });
+      expect(await r.poll(lost.request.device_code)).toEqual({ error: 'access_denied', reason: 'runner_name_taken' });
+      expect([await r.poll(third.device_code), await r.poll(denied.device_code)]).toEqual([{ error: 'authorization_pending' }, { error: 'access_denied' }]);
+      expect(r.row('SELECT COUNT(*) AS n FROM runner_credentials')).toEqual({ n: 1 });
+      // A removed runner's name is free, and its own request is answered as before.
+      await r.asSession(`/api/runners/${won.body.runnerId}/remove`, {});
+      expect((await decide(declined, undefined, { decline_name: 'yes' })).status).toBe(400);
+      const answer = await decide(declined, undefined, { decline_name: true });
+      expect([answer.status, await r.json(answer), await r.poll(declined.device_code)]).toEqual([409, { error: 'runner_name_taken' }, { error: 'access_denied', reason: 'runner_name_taken' }]);
+      expect(r.row("SELECT COUNT(*) AS n FROM runners WHERE state <> 'removed'")).toEqual({ n: 0 });
+      expect((await decide(third)).status).toBe(200);
+      expect(await r.json(r.post('/auth/runner/poll', { device_code: won.request.device_code }))).not.toHaveProperty('reason');
     } finally { r.e.sqlite.close(); }
   });
 
@@ -358,7 +386,7 @@ describe('what a runner credential reaches', () => {
       }
       expect(reached.map((entry) => entry.replace(/^GET /, 'POST ')).sort()).toEqual([
         'POST /runners/contact:200', 'POST /runners/rotate:200',
-        'POST /worker/agent-tests/{testId}:200', 'POST /worker/claim:200', 'POST /worker/end:200', 'POST /worker/lease:200', 'POST /worker/models:200', 'POST /worker/repository:200', 'POST /worker/steps:200',
+        'POST /worker/agent-tests/{testId}:200', 'POST /worker/claim:200', 'POST /worker/end:200', 'POST /worker/hand-back:200', 'POST /worker/lease:200', 'POST /worker/models:200', 'POST /worker/repository:200', 'POST /worker/steps:200',
       ]);
       for (const path of ['/runners/contact', '/runners/rotate']) {
         expect((await r.post(path, {}, { authorization: `Bearer ${member.token}`, ...PROTOCOL })).status).toBe(401);
@@ -670,7 +698,7 @@ describe('the guards that decide a runner\'s authority', () => {
       expect(await registerRunner(r.e.db, OWNER, memberRequest, 'h', r.now())).toBeNull();
       expect(nothing()).toEqual({ runners: { n: 0 }, decided: { n: 0 } });
       const registered = await registerRunner(r.e.db, OWNER, requestId, 'h', r.now());
-      expect(registered?.runnerId).toMatch(/^rn_/);
+      expect(registered).toEqual({ runnerId: expect.stringMatching(/^rn_/) });
       expect(await registerRunner(r.e.db, OWNER, requestId, 'h', r.now())).toBeNull();
       expect(nothing()).toEqual({ runners: { n: 1 }, decided: { n: 1 } });
       expect(member.user_code).toBeString();
@@ -1161,17 +1189,21 @@ describe('shared runner fleet projection', () => {
       const body = { name: 'renamed-mini', replace: true, runnerId: runner.runnerId, machineId: 'renamed-machine', machineName: 'Mini', os: 'darwin', candidate: bearer() };
       expect((await r.post('/auth/runner/start', { ...body, name: 'other' })).status).toBe(409);
       expect((await r.post('/auth/runner/start', { ...body, runnerId: other.runnerId })).status).toBe(409);
-      // A rename to another runner's name is refused with its reason; registering under it is how two come to share one.
+      // A rename to another runner's name is refused with its reason.
       const taken = await r.asSession(`/api/runners/${other.runnerId}/rename`, { name: 'renamed-mini' });
       expect([taken.status, await r.json(taken)]).toEqual([409, { error: 'runner_name_taken', message: expect.stringContaining('another runner has this name') }]);
       expect(r.row('SELECT name FROM runners WHERE id = ?', other.runnerId)).toEqual({ name: 'other' });
-      await r.register('renamed-mini');
+      // Two that share a name already keep it: each is replaced by its own id, and either can be renamed.
+      const twin = await r.register('twin');
+      r.e.sqlite.run("UPDATE runners SET name = 'renamed-mini' WHERE id = ?", [twin.runnerId]);
+      expect((await r.asRunner(twin.token, '/runners/contact')).status).toBe(200);
       expect((await r.post('/auth/runner/start', { ...body, runnerId: undefined })).status).toBe(409);
       const pending = await r.json(r.post('/auth/runner/start', body));
       expect(await r.json(r.asSession('/api/device/approve-runner', { user_code: pending.user_code }))).toMatchObject({ runnerId: runner.runnerId });
       r.advance(5000);
       expect(await r.poll(pending.device_code)).toMatchObject({ runnerId: runner.runnerId, name: 'renamed-mini' });
       expect(r.row('SELECT COUNT(*) AS n FROM runners')).toEqual({ n: 3 });
+      expect((await r.asSession(`/api/runners/${twin.runnerId}/rename`, { name: 'twin' })).status).toBe(200);
     } finally { r.e.sqlite.close(); }
   });
 

@@ -5,7 +5,7 @@ import { issueMemberToken } from './helpers/member-token.js';
 import { searchDeployment } from './helpers/search-fixture.js';
 import { expect, test } from 'bun:test';
 import { commit } from '@myco-server-worker/db/index.js';
-import { releaseRunsLapsedInUpdate } from '@myco-server-worker/db/runs/update-stop.js';
+import { releaseRunsLapsedInUpdate, releaseRunsOfRunner } from '@myco-server-worker/db/runs/update-stop.js';
 import { endLeasedRun, dispatchTask, prepareDispatch, enqueueDispatch } from '@myco-server-worker/core/harness.js';
 import { getRun } from '@myco-server-worker/db/runs/lifecycle.js';
 import { answerSporeCuration, curationAssignment } from '@myco-server-worker/core/spore-curation.js';
@@ -402,5 +402,20 @@ test('a curation run that returns to the queue for a server update has its whole
     expect(again.run.id).toBe(first.run.id);
     for (let answer = 1; answer < CURATION_ANSWER_ATTEMPTS; answer++) await refused(again.run.runToken);
     expect(await f.call(again.run.runToken, 'myco_run_curation', keepAnswer(['decision-a', 'gotcha-b']))).toMatchObject({ completed: true });
+  } finally { f.sqlite.close(); }
+});
+
+test('a curation run a schedule started ends when its machine gives it back for an update, and its notes are taken up again at once', async () => {
+  const f = await fixture();
+  try {
+    await f.enable(); await f.add('decision-a'); await f.add('gotcha-b'); await f.discover();
+    const first = await f.poll(); if (!first.claimed) throw new Error('not claimed');
+    expect(await releaseRunsOfRunner(f.db, { runnerId: f.principal.runnerId, attemptId: first.run.attemptId }, f.now)).toBe(1);
+    expect((await getRun(f.db, scope, first.run.id))!.status).toBe('skipped');
+    const again = await f.poll(); if (!again.claimed) throw new Error('not claimed again');
+    expect(again.run).toMatchObject({ task: 'curate-spores', instruction: expect.stringContaining('gotcha-b') });
+    expect(again.run.id).not.toBe(first.run.id);
+    // The stopped run is no failure: only the one now running counts until it has answered.
+    expect(f.sqlite.query('SELECT failures FROM spore_curation_work').all()).toEqual([{ failures: 1 }]);
   } finally { f.sqlite.close(); }
 });

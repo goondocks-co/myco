@@ -623,12 +623,13 @@ const WAIT_STATUSES: ReadonlySet<number> = new Set([429, 503]);
 /**
  * What a retryable answer calls for, by the HTTP status it carried: `wait` for
  * a rate limit, a Deployment asking to be retried, or no answer at all (a
- * network fault); `fault` for any other server error, retried a few times;
+ * network fault); `fault` for any other server error and for an answer that
+ * began well and was cut short, retried a few times;
  * `fail` for a status no retry changes (a request the Deployment rejects).
  */
 export function retryVerdict(status: number | undefined): 'wait' | 'fault' | 'fail' {
   if (status === undefined || WAIT_STATUSES.has(status)) return 'wait';
-  return status >= 500 ? 'fault' : 'fail';
+  return status >= 500 || status < 300 ? 'fault' : 'fail';
 }
 
 /** A fetch that records the status of the last response it received, undefined for a request that got none. */

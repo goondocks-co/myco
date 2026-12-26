@@ -197,6 +197,22 @@ describe('device approval page', () => {
     expect(pendingDeviceCode()).toBeNull();
   });
 
+  it('says before the decision that another runner has the name, and sends the terminal on for another', async () => {
+    const decided: unknown[] = [];
+    globalThis.fetch = (async (input, init) => {
+      if (String(input) === '/auth/me') return Response.json({ ...ME, member: { ...ME.member, role: 'admin' } });
+      if (String(input) === '/api/device/preview') return Response.json({ ...PREVIEW, subject: 'runner', runnerName: 'homelab-mini', nameTaken: true, scope: 'runner' });
+      decided.push([String(input), JSON.parse(String(init?.body))]);
+      return Response.json({ error: 'runner_name_taken' }, { status: 409 });
+    }) as typeof fetch;
+    mount('/device?code=BCDF-2345');
+    expect(await screen.findByText(/^Another runner is already named homelab-mini, so this one can’t be registered under that name\./)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Register this runner' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Ask for another name' }));
+    expect((await screen.findByRole('status')).textContent).toBe('Nothing was registered, because another runner had the name homelab-mini. Return to your terminal, which says how to go on.');
+    expect(decided).toEqual([['/api/device/approve-runner', { user_code: 'BCDF-2345', decline_name: true }]]);
+  });
+
   it('shows the replacement target and loss of current authority before approving the same runner', async () => {
     const calls: string[] = [];
     globalThis.fetch = (async input => {

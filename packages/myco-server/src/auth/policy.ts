@@ -170,7 +170,8 @@ export function authorize(subject: AuthorizationSubject, action: Action, resourc
   if (action === 'place') return subject.transport === 'http' && admin;
   // Erasing a spore's words cannot be undone: it is an administrator's, from the dashboard or a tool; no key, no run and no bound credential holds it.
   if (action === 'erase') return admin;
-  if (action === 'claimant.read' || action === 'claimant.edit') return resource.claimantMemberId === subject.memberId;
+  if (action === 'claimant.read') return resource.claimantMemberId === subject.memberId;
+  if (action === 'claimant.edit') return unbound && resource.claimantMemberId === subject.memberId;
   if (resource.kind === 'raw-index') return action === 'enumerate';
   if (resource.kind === 'raw') return action === 'append' ? subject.transport === 'http' && resource.ownerMemberId === subject.memberId : (action === 'read' || action === 'enumerate') && resource.uploader === true;
   if (resource.kind === 'run') {

@@ -19,17 +19,16 @@ export const PROMPT_PREVIEW_CHARS = 120;
 /** A prompt longer than this shows its opening, with the rest a click away. */
 const LONG_PROMPT_CHARS = 600;
 
-/** What a turn calls where its prompt came from, in the reader's words rather than the wire's. */
+/** What a turn calls where a prompt no person typed came from, in the reader's words rather than the wire's. */
 export const ORIGIN_LABEL: Record<string, string> = {
-  user: 'From you',
   system: 'System',
   agent_dispatch: 'Another agent',
   hook_injected: 'Added by a hook',
 };
 
-/** The captured origin identifies the turn's speaker. */
-export function turnOriginLabel(turn: Pick<TurnRow, 'origin'>): string {
-  return ORIGIN_LABEL[turn.origin] ?? 'Added';
+/** The captured origin identifies the turn's speaker; `author` is who typed the session's prompts. */
+export function turnOriginLabel(turn: Pick<TurnRow, 'origin'>, author: string): string {
+  return turn.origin === 'user' ? `From ${author}` : ORIGIN_LABEL[turn.origin] ?? 'Added';
 }
 
 /** A prompt's opening on one line, as the list row carries it. */
@@ -337,6 +336,7 @@ export interface TurnReaderProps {
   turn: TurnRow;
   learningAgedOut?: boolean;
   agent?: string | null;
+  author: string;
   contexts?: Record<string, { subagents: number }>;
   now: number;
   /** The way back to the outline, where the outline and the turn do not share the screen. */
@@ -351,7 +351,7 @@ export interface TurnReaderProps {
  * The one open turn: its prompt, what happened, the reply, then its tool use. This
  * is the only turn whose body is read; a steering prompt's body comes inside its parent's.
  */
-export function TurnReader({ projectId, sessionId, turn, agent = null, contexts, learningAgedOut = false, now, back, steps, link }: TurnReaderProps) {
+export function TurnReader({ projectId, sessionId, turn, agent = null, author, contexts, learningAgedOut = false, now, back, steps, link }: TurnReaderProps) {
   const detail = useTurnDetail(projectId, sessionId, turn.promptId, true);
   const body = detail.data;
   const elapsed = body?.metrics?.durationMs ?? null;
@@ -362,7 +362,7 @@ export function TurnReader({ projectId, sessionId, turn, agent = null, contexts,
           {back}
           <time dateTime={new Date(turn.createdAt).toISOString()}>{dateTimeWords(turn.createdAt, now)}</time>
           {elapsed !== null && <><span aria-hidden>·</span><span>{formatElapsed(elapsed)}</span></>}
-          <StatusChip>{turnOriginLabel(body?.prompt ?? turn)}</StatusChip>
+          <StatusChip>{turnOriginLabel(body?.prompt ?? turn, author)}</StatusChip>
           {turn.signal === 'high' && <StatusChip className="bg-primary-bg text-primary">Key moment</StatusChip>}
         </span>
         <span className="flex flex-wrap items-center gap-s2">

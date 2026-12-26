@@ -126,8 +126,8 @@ it('answers every across-Projects read naming the most Projects a read may and e
     await db.prepare(`INSERT INTO spores (project_id, id, agent_id, observation_type, status, content, created_at) VALUES ('proj_63', 'sp_last', 'a', 't', 's', 'x', 10)`).run();
     const cursor = encodeProjectCursor({ createdAt: 1, projectId: 'proj_0', id: 'k' });
     const reads = await Promise.all([
-      listSessionsAcross(db, admitted, { limit: 50, cursor: 'p2:1:proj_0:k', since: 1, until: 2, branch: 'b', agent: 'a', memberLabel: 'm', sessionId: 's', state: 'open', fidelity: 'full' }),
-      listSessionsAcross(db, admitted, { limit: 50, cursor: 'p2:1:proj_0:k', since: 1, until: 2, window: 'activity', branch: 'b', agent: 'a', memberLabel: 'm', sessionId: 's', state: 'open', fidelity: 'full' }),
+      listSessionsAcross(db, admitted, { limit: 50, cursor: 'p2:1:proj_0:k', since: 1, until: 2, branch: 'b', agent: 'a', member: 'm', sessionId: 's', state: 'open', fidelity: 'full' }),
+      listSessionsAcross(db, admitted, { limit: 50, cursor: 'p2:1:proj_0:k', since: 1, until: 2, window: 'activity', branch: 'b', agent: 'a', member: 'm', sessionId: 's', state: 'open', fidelity: 'full' }),
       listSporePageAcross(db, admitted, admitted, { observationType: 't', status: 's', sessionId: 's', createdFrom: 1, createdTo: 2, limit: 50, cursor }),
       listSporePageAcross(db, admitted, admitted, { observationType: 't', status: 's', createdFrom: 0, createdTo: DAY, limit: 50 }),
       pagePlansAcross(db, admitted, { status: 'active', since: 1, limit: 50, cursor: 'plans1:1789000000000:proj_0:k' }),

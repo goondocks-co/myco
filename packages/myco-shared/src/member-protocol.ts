@@ -498,11 +498,6 @@ export const RESOLVE_PROJECT_PATH = '/members/projects/resolve';
 export const REPOSITORY_HELD = 'That repository is already connected to a Project you are not in. Ask an administrator to add you.';
 /** The code of that refusal. */
 export const REPOSITORY_HELD_CODE = 'repository_held';
-/**
- * That refusal as a machine is answered. Its own code stands in `reasonCode`: a machine of 2.0.0-alpha.52 or earlier
- * reads `code` and compares the sentence, so both stay as they are.
- */
-export const REPOSITORY_HELD_ANSWER = { persisted: false, code: 'no_project', reasonCode: REPOSITORY_HELD_CODE, reason: REPOSITORY_HELD } as const;
 /** Where a member looks up an existing Project by the normalized repository remote. */
 export const PROJECT_BY_REMOTE_PATH = '/members/projects/by-remote';
 /** Where the operator machine's setup turns automatic server updates on, as an administrator. */
@@ -601,7 +596,7 @@ export const LINEAGE_REPLAYED_CODE = 'lineage_replayed';
 export const RUNNER_REMOVED_CODE = 'runner_removed';
 
 export const deviceRefusal = vocabulary(
-  AUTH_SETUP_CODES.noOwner, 'not_admin', 'runner_not_found', 'runner_name_ambiguous', 'slow_down', 'invalid_request',
+  AUTH_SETUP_CODES.noOwner, 'not_admin', 'runner_not_found', 'runner_name_ambiguous', 'runner_name_taken', 'slow_down', 'invalid_request',
   'invalid_grant', 'identity_claimed', 'expired_token', 'access_denied', 'authorization_pending', 'invalid_user_code',
   'request_finished', 'approval_refused',
 );

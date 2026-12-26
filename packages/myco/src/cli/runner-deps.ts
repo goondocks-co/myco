@@ -11,10 +11,13 @@ export interface RunnerCliDeps {
   sleep?: (ms: number) => Promise<void>;
   stdout?: (line: string) => void;
   stderr?: (line: string) => void;
+  /** Asked for another name where another runner holds the one asked for; null ends the registration. */
+  anotherName?: (taken: string) => Promise<string | null>;
 }
 
 /** The names a Deployment accepts for a runner. */
 export const RUNNER_NAME_PATTERN = /^[A-Za-z0-9._-]{1,64}$/;
+export const RUNNER_NAME_RULE = 'a runner name is 1 to 64 letters, digits, dots, underscores or dashes';
 const RUNNER_NAME_MAX_CHARS = 64;
 const FALLBACK_RUNNER_NAME = 'runner';
 

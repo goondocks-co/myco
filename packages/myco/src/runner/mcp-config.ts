@@ -60,8 +60,8 @@ export function mcpConfigOf(connection: RunConnection): Record<string, unknown> 
  * the user the worker runs as. Everything in it goes with `discardRunDir` when
  * the run ends, whatever the run's outcome.
  */
-export function writeRunDir(root: string, runId: string, connection: RunConnection, instructions: string | null = null, attemptId?: string): { scratchDir: string; mcpConfigPath: string } {
-  const scratchDir = allocateRunDirectory(root, { purpose: 'attempt', runId, attemptId, projectId: connection.projectId, serverUrl: connection.serverUrl });
+export function writeRunDir(root: string, runId: string, connection: RunConnection, instructions: string | null = null, attemptId?: string, task?: string): { scratchDir: string; mcpConfigPath: string } {
+  const scratchDir = allocateRunDirectory(root, { purpose: 'attempt', runId, attemptId, projectId: connection.projectId, serverUrl: connection.serverUrl, task });
   try {
     const mcpConfigPath = join(scratchDir, 'mcp.json');
     writeFileSync(mcpConfigPath, JSON.stringify(mcpConfigOf(connection), null, 2), { mode: 0o600 });

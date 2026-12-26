@@ -216,7 +216,7 @@ const GIVEN: Record<string, Writing> = {
     undo: ({ target }) => resetSetting(target, 'server.update.automatic'),
     refuses: { member: 'not_admin', 'bound credential': 'not_admin' },
   },
-  'POST /members/capture-folders': { ask: () => ({ body: { folders: ['~/walk'] } }) },
+  'POST /members/capture-folders': { ask: () => ({ body: { folders: ['~/walk'] } }), refuses: { 'bound credential': 'not_admin' } },
   'POST /api/server/update': { needs: asked => bindOperator(asked), ask: () => ({ body: update }),
     undo: ({ target }, _, answer) => posted(target, '/api/server/update/cancel', answer.pages[0]) },
   'POST /api/server/update/cancel': { needs: async asked => {
@@ -283,6 +283,7 @@ const GIVEN: Record<string, Writing> = {
   'POST /worker/agent-tests/{testId}': { ask: () => ({ body: { done: [], state: 'running' } }) },
   'POST /worker/lease': { needs: driven, ask: (_, body) => ({ body }), undo: stopped },
   'POST /worker/end': { needs: driven, ask: (_, run) => ({ body: { ...run, status: 'failed', error: reason } }) },
+  'POST /worker/hand-back': { needs: driven, ask: (_, { attemptId }) => ({ body: { attemptId } }), undo: (asked, { runId }) => cancelRun(in_(asked), runId!) },
   'POST /worker/steps': { needs: driven, ask: (_, run) => ({ body: { ...run, ...step(run.attemptId!) } }), undo: stopped },
   'POST /worker/repository': {
     needs: async asked => { const { url, branch } = await connection(asked); return { ...await taken(asked, (await dispatch(in_(asked), 'canopy-map')).runId), url: url!, branch: branch! }; },

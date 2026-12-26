@@ -179,6 +179,8 @@ export async function resetMachineLeaf(db: RelationalStore, machineId: string, l
   if (MACHINE_UPDATE_LEAVES.includes(leaf as MachineUpdateLeaf)) return await clearMachineLeaf(db, { machine: machineId, leaf, actor }) ? { applied: true } : { applied: false, reason: 'absent' };
   const declaration = MACHINE_LEAF_SPECS[leaf];
   if (declaration === undefined) return { applied: false, reason: 'unknown_leaf' };
+  // Without a row the question counts as never asked, so clearing it stores the default as its answer.
+  if (declaration.asked === true) return await putMachineLeaf(db, { machine: machineId, leaf, value: JSON.stringify(declaration.default), actor, now }) ? { applied: true } : { applied: false, reason: 'absent' };
   let invalidDocument: string | null = null;
   let repairedConnections: string | null = null;
   if (declaration.serverWritten === true) {

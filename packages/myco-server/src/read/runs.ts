@@ -69,7 +69,7 @@ interface RunListRow {
   /** Why a queued run waits, its holder's code, and the instant it began waiting; null for any other run. */
   waitReason: string | null;
   waitReasonNote?: string;
-  /** That a server update stopped this run and its work starts again by itself, in the reader's words; absent for any other run. */
+  /** That an update stopped this run, of the server or of the machine it ran on, and its work starts again by itself, in the reader's words; absent for any other run. */
   stoppedNote?: string;
   waitingSince: number | null;
   /** How many runs of this task wait in this Project, this one included; null for any other run, and while the queue is measured. */
@@ -307,7 +307,7 @@ function toListRow(row: Record<string, unknown>, ownNames: ReadonlyMap<string, s
     queuedAt: num(row.queued_at),
     heldBy: visibleRunHolder(text(row.held_by), includeSignIn),
     ...(isRetiredRunnerHold(waitReason) ? { waitReasonNote: QUEUE_REASON_WORDS[waitReason] } : {}),
-    ...(row.stopped_for_update === 1 ? { stoppedNote: STOPPED_FOR_UPDATE_WORDS } : {}),
+    ...(row.stopped_for_update == null ? {} : { stoppedNote: STOPPED_FOR_UPDATE_WORDS[row.stopped_for_update as keyof typeof STOPPED_FOR_UPDATE_WORDS] }),
     waitReason,
     waitingSince: num(row.waiting_since),
     taskQueued: num(row.task_queued),

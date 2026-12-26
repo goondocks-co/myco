@@ -853,7 +853,7 @@ describe('import explains upload failures', () => {
 describe('import retry explanations', () => {
   for (const [failure, words] of [
     [429, 'HTTP 429'], [503, 'HTTP 503'],
-    ['timeout', 'request timed out'], ['network', 'network request failed'],
+    ['timeout', 'request timed out'], ['network', 'network request failed'], ['cut short', 'trying again'],
   ] as const) {
     it(`names ${failure} while waiting and resumes safely`, async () => {
       const r = await rig([path.join(os.tmpdir(), `retry-cause-${failure}`)], 1);
@@ -864,8 +864,9 @@ describe('import retry explanations', () => {
           mycoHome: r.mycoHome, machineId: TEST_MACHINE_ID, sleep: async () => {},
           progress: (line) => lines.push(line),
           fetch: async (input, init) => {
-            if (!failed && String(input).endsWith('/import/plan')) {
+            if (!failed && String(input).includes(failure === 'cut short' ? '/blobs/' : '/import/plan')) {
               failed = true;
+              if (failure === 'cut short') return new Response(new ReadableStream({ pull: (body) => body.error(new DOMException('fixture', 'TimeoutError')) }), { headers: { 'x-myco-protocol': '1' } });
               if (failure === 'timeout') throw new DOMException('fixture', 'TimeoutError');
               if (failure === 'network') throw new Error('private transport detail');
               return new Response('fixture', { status: failure });

@@ -15,10 +15,13 @@ import { fileURLToPath } from 'node:url';
 import { presenceOf } from '../utils/process-presence.js';
 import { startable } from '../utils/startable.js';
 import { endWindowsTree } from '../utils/windows-process-tree.js';
-import { beginRunProcess } from './run-directory.js';
+import { beginRunProcess, recordedAgents } from './run-directory.js';
+import { groupExited, processBirth } from '../utils/process-birth.js';
 
 /** How long a group is given to end on SIGTERM before what remains of it is killed. */
 export const STOP_GRACE_MS = 2_000;
+/** How long a runner that is stopping is given to end its agents itself: each has its grace, the kill, and the wait for its close. */
+const RUNNER_STOP_MS = STOP_GRACE_MS * 3;
 /** How often a stopping group is looked at. */
 const STOP_POLL_MS = 50;
 
@@ -170,4 +173,34 @@ async function signalUntil(gone: () => boolean, send: (signal: NodeJS.Signals) =
 export async function endGroup(pid: number, ours: () => boolean): Promise<void> {
   if (!GROUPS) await endTree(pid, () => !groupAlive(pid) || !ours());
   await signalUntil(() => !groupAlive(pid), (signal) => { if (ours()) signalGroup(pid, signal); }, STOP_GRACE_MS);
+}
+
+/** An agent a runner started: the number of the process leading its group, and that process's birth where it could be read. */
+export interface StartedAgent { pid: number; born: string | null }
+
+/** Whether a recorded agent is gone, is proven to be the process its number names, or can't be told from another. */
+export function standing({ pid, born }: StartedAgent): 'gone' | 'proven' | 'unproven' {
+  if (groupExited(pid)) return 'gone';
+  const now = presenceOf(pid) === 'absent' ? null : processBirth(pid);
+  // A group keeps its number from being given out again, so another process under it says the whole group is gone.
+  if (now !== null && born !== null) return now === born ? 'proven' : 'gone';
+  return presenceOf(pid) === 'absent' && !groupAlive(pid) ? 'gone' : 'unproven';
+}
+
+/** Whether the group of an agent that was proven is still its own: its leader is that process, or has gone and left members that keep the number, which Windows, having no groups, never does. */
+export const stillOurs = (agent: StartedAgent): boolean => standing(agent) === 'proven' || (process.platform !== 'win32' && presenceOf(agent.pid) === 'absent' && groupAlive(agent.pid));
+
+/**
+ * See the agents recorded under `root` gone once the runner process `runner` was stopped, or null where none ran. That
+ * runner ends its own as it stops. One left behind is ended here, where it is proven to be that agent. Answers the
+ * numbers of its own that stay. What an earlier runner recorded and can't be proven may be a number since given to
+ * another process, and is left alone.
+ */
+export async function endLeftAgents(root: string, runner: number | null): Promise<number[]> {
+  const left = () => recordedAgents(root).map((agent) => ({ agent, own: agent.runner === runner, now: standing(agent) })).filter(({ own, now }) => now === 'proven' || (own && now === 'unproven'));
+  const until = async (gone: () => boolean, ms: number): Promise<void> => { for (const deadline = performance.now() + ms; !gone() && performance.now() < deadline;) await pause(STOP_POLL_MS); };
+  await until(() => !left().some(({ own }) => own) || runner === null || presenceOf(runner) === 'absent', RUNNER_STOP_MS);
+  await Promise.all(left().filter(({ now }) => now === 'proven').map(({ agent }) => endGroup(agent.pid, () => stillOurs(agent))));
+  await until(() => left().length === 0, STOP_GRACE_MS);
+  return left().map(({ agent }) => agent.pid);
 }

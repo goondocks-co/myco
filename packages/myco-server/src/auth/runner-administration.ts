@@ -3,7 +3,7 @@ import { requestRunnerUpdate } from '../core/runner-updates.js';
 import { sha256Hex } from '../hash.js';
 import { readAgentWorkCheck } from '../read/agent-work-check.js';
 import { deviceRequest } from './device.js';
-import { controlRunner, registerRunner, renameRunner, type RunnerControl } from './runners.js';
+import { controlRunner, declineRunnerName, registerRunner, renameRunner, type RunnerControl } from './runners.js';
 
 /** The administrator who manages runners. */
 export interface RunnerAdministrator {
@@ -16,12 +16,14 @@ export interface RunnerAdministrator {
 
 const control = (transition: RunnerControl) => ({ env, memberId, now, runnerId }: RunnerAdministrator) => controlRunner(env.db, memberId, runnerId(), transition, now);
 
-/** Registers what a pending request asks for: a new runner, or a new credential for the runner `replacing` picks. */
-const approval = (replacing: (actor: RunnerAdministrator, requested: string | null) => string | null) => async (actor: RunnerAdministrator, { userCode }: { userCode: string }) => {
+/** Registers what a pending request asks for: a new runner, or a new credential for the runner `replacing` picks. Where the administrator declines its name, it registers nothing. */
+const approval = (replacing: (actor: RunnerAdministrator, requested: string | null) => string | null) => async (actor: RunnerAdministrator, { userCode, declinesName }: { userCode: string; declinesName?: boolean }) => {
   const { env, memberId, now } = actor;
   const request = await deviceRequest(env.db, userCode);
   if (request === null) return { refused: 'invalid_user_code' as const };
-  return await registerRunner(env.db, memberId, request.id, await sha256Hex(request.source_ip), now, replacing(actor, request.replacing_runner_id) ?? undefined)
+  const source = await sha256Hex(request.source_ip);
+  return (declinesName ? await declineRunnerName(env.db, { approver: memberId, request: request.id, source, now })
+    : await registerRunner(env.db, memberId, request.id, source, now, replacing(actor, request.replacing_runner_id) ?? undefined))
     ?? { refused: 'approval_refused' as const };
 };
 

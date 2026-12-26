@@ -5,7 +5,7 @@ import { issueExternalGrant } from '../src/auth/grants.ts';
 import { prepareClaimCompanion } from '../src/db/runs/claim-companions.ts';
 import { mintWrite, NO_RUNTIME_CLAIMS } from '../src/auth/tokens.ts';
 import { nonAdminCredential } from '../src/db/identity/credentials.ts';
-import { MEMBER_ID } from '../src/constants.ts';
+import { MEMBER_ID, MEMBER_ID_PREFIX } from '../src/constants.ts';
 import { mintedGuard, sqlCapture } from './sql-capture.ts';
 
 const USAGE = [
@@ -46,7 +46,7 @@ if (args.includes('--grant')) {
   else console.error(`-- grant_id ${issued.id} minted; rerun with --print-token to print the raw key to stderr`);
 } else {
   const [memberId, machineId] = args.filter((a) => a !== '--print-token' && a !== '--rotating' && a !== '--non-rotating');
-  if (!memberId || !machineId || !MEMBER_ID.test(memberId)) {
+  if (!memberId || !machineId || !memberId.startsWith(MEMBER_ID_PREFIX) || !MEMBER_ID.test(memberId)) {
     console.error(memberId && machineId ? `a member id starts with mem_: ${memberId}\n${USAGE}` : USAGE);
     process.exit(2);
   }

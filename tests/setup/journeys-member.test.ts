@@ -386,22 +386,23 @@ describe('runner journey (d)', () => {
     return { deps, platform, advance: (ms: number) => { time += ms; } };
   }
 
-  it('registers a runner without membership and respects a declined service on reruns', async () => {
-    let starts = 0;
+  it('registers a runner without membership, asks for another name where another runner has the first, and respects a declined service on reruns', async () => {
+    const names: unknown[] = [], replies = ['not a name', 'mini-b'];
     const fake = runnerDeps();
     const fetchImpl = fakeFetch(async (input, init) => {
-      const route = new globalThis.URL(new Request(input, init).url).pathname;
+      const request = new Request(input, init), route = new globalThis.URL(request.url).pathname;
       if (route === '/auth/login') throw new Error('runner setup must not probe member sign-in');
-      if (route === '/auth/runner/start') { starts++; return Response.json({ device_code: MYCO_TOKENS.registration.format('d'.repeat(43)), user_code: 'BCDF-2345', expires_in: 600, interval: 1 }); }
-      if (route === '/auth/runner/poll') return Response.json({ registered: true, runnerId: 'rn_setup_enrolled', name: 'mini', deploymentId: 'fixture-deployment' });
+      if (route === '/auth/runner/start') { names.push((await request.json() as { name: string }).name); return Response.json({ device_code: MYCO_TOKENS.registration.format('d'.repeat(43)), user_code: 'BCDF-2345', expires_in: 600, interval: 1 }); }
+      if (route === '/auth/runner/poll' && names.at(-1) === 'mini') return Response.json({ error: 'access_denied', reason: 'runner_name_taken' }, { status: 400 });
+      if (route === '/auth/runner/poll') return Response.json({ registered: true, runnerId: 'rn_setup_enrolled', name: 'mini-b', deploymentId: 'fixture-deployment' });
       return configuredFetch(input, init);
     });
-    expect(await run(['--runner', URL, '--runner-name', 'mini', '--runner-service', 'skip', '--yes'], { ...fake.deps, fetch: fetchImpl })).toBe(0);
-    expect(lines.filter(line => line.startsWith('If nobody approves within 10 minutes'))).toHaveLength(1);
+    expect(await run(['--runner', URL, '--runner-name', 'mini', '--runner-service', 'skip', '--yes'], { ...fake.deps, fetch: fetchImpl, ask: async question => question.startsWith('Another name for this runner') ? replies.shift()! : null })).toBe(0);
+    expect(errors.join('\n')).toContain('another runner is named mini:');
     expect(readDeploymentMembership(URL, home)).toBeNull();
-    expect(readRunnerRecord(URL, home)?.name).toBe('mini');
+    expect(readRunnerRecord(URL, home)?.name).toBe('mini-b');
     expect(await run([], { ...fake.deps, fetch: fetchImpl })).toBe(0);
-    expect(starts).toBe(1);
+    expect(names).toEqual(['mini', 'mini-b']);
     expect(fake.platform.commands).toEqual([]);
   });
 

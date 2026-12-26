@@ -3,11 +3,12 @@ import { useLocation } from 'react-router-dom';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button, buttonVariants, Card, FactRow, FactsPanel, Input } from '../design';
 import { useMe } from '../hooks/use-me';
-import { postJson, SignedOutError } from '../lib/api';
+import { deviceRefusal } from '@goondocks/myco-shared/member-protocol';
+import { ApiError, postJson, SignedOutError } from '../lib/api';
 import { deviceRefusalWords } from '../lib/device-refusal';
 import { pendingDeviceCode } from '../lib/pending-device';
 
-interface Preview { subject: 'member' | 'runner'; runnerName?: string; replacingRunnerId?: string | null; machineName: string; os: string; ip: string; approverIp: string; ageSeconds: number; alreadyYours?: boolean; scope: string; expiresAt: number }
+interface Preview { subject: 'member' | 'runner'; runnerName?: string; replacingRunnerId?: string | null; nameTaken?: boolean; machineName: string; os: string; ip: string; approverIp: string; ageSeconds: number; alreadyYours?: boolean; scope: string; expiresAt: number }
 
 /** A human approves the machine they requested only after comparing its code and connection details. */
 export function Device() {
@@ -23,7 +24,7 @@ export function Device() {
   const revision = useRef(0);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [finished, setFinished] = useState<'approved' | 'denied' | null>(null);
+  const [finished, setFinished] = useState<'approved' | 'denied' | 'name_taken' | null>(null);
   const check = useCallback(async (checkedCode: string) => {
     initialPreviewCode.current = '';
     const version = ++revision.current;
@@ -41,20 +42,26 @@ export function Device() {
   useEffect(() => {
     if (member && initialPreviewCode.current) void check(initialPreviewCode.current);
   }, [check, member]);
-  const decide = async (decision: 'approve' | 'deny') => {
+  /** `decline_name` registers nothing, whatever became of the runner that had the name since the code was checked. */
+  const decide = async (decision: 'approve' | 'deny' | 'decline_name') => {
     if (preview === null || preview.code !== code) return;
     setPending(true); setError(null);
     try {
-      await postJson(`/api/device/${decision === 'approve' && preview.subject === 'runner' ? 'approve-runner' : decision}`, { user_code: preview.code });
+      await postJson(`/api/device/${decision !== 'deny' && preview.subject === 'runner' ? 'approve-runner' : decision}`,
+        { user_code: preview.code, ...(decision === 'decline_name' ? { decline_name: true } : {}) });
       setFinished(decision === 'approve' ? 'approved' : 'denied');
       pendingDeviceCode(null);
-    } catch (e) { pendingDeviceCode(null); setError(deviceRefusalWords(e)); }
+    } catch (e) {
+      pendingDeviceCode(null);
+      if (e instanceof ApiError && e.code === deviceRefusal.key.runner_name_taken) setFinished('name_taken');
+      else setError(deviceRefusalWords(e));
+    }
     finally { setPending(false); }
   };
   return <main className="flex min-h-screen items-center justify-center bg-bg p-gutter">
     <Card className="flex w-full max-w-measure flex-col gap-s4 p-s5">
       <h1 className="t-display text-ink">{preview?.subject === 'runner' ? `${preview.replacingRunnerId ? 'Replace registration for' : 'Register a runner named'} ${preview.runnerName ?? ''}` : 'Sign in a machine'}</h1>
-      {finished ? <p role="status" className="t-body text-ink">{finished === 'approved'
+      {finished ? <p role="status" className="t-body text-ink">{finished === 'name_taken' ? `Nothing was registered, because another runner had the name ${preview?.runnerName}. Return to your terminal, which says how to go on.` : finished === 'approved'
         ? (preview?.subject === 'runner' ? (preview.replacingRunnerId ? 'Replacement approved. Return to your terminal to finish registering this runner.' : 'Registered. Return to your terminal to finish registering the runner.') : 'Approved. Return to your terminal to finish signing in.')
         : (preview?.subject === 'runner' ? 'Denied. This runner will not be registered.' : 'Denied. This machine will not be signed in.')}</p>
         : me.error instanceof SignedOutError ? <>
@@ -85,10 +92,11 @@ export function Device() {
                   <p className="t-body text-muted">Runner name, machine name and operating system are reported by the requesting machine.</p>
                   {preview.replacingRunnerId && <p className="t-body text-ink">This replacement keeps the runner’s history and ID. Approval ends its current registration and authority, including any assigned work; that work can retry after its assignment expires.</p>}
                   {preview.ip !== preview.approverIp && <p role="alert" className="t-body text-muted">The request IP differs from yours. Check that this is the machine you are registering, especially over SSH.</p>}
+                  {preview.nameTaken && <p role="alert" className="t-body text-ink">Another runner is already named {preview.runnerName}, so this one can’t be registered under that name. {decidesRunners && 'Ask for another name, and the terminal says how to go on.'}</p>}
                   {decidesRunners ? <>
                   <p className="t-body text-muted">Register only if you started this request and the code matches your terminal. A registered runner receives the prompts and repository input of the work it takes until it is removed.</p>
                   <div className="flex gap-s3">
-                    <Button variant="primary" pending={pending} onClick={() => void decide('approve')}>{preview.replacingRunnerId ? 'Replace this runner' : 'Register this runner'}</Button>
+                    <Button variant="primary" pending={pending} onClick={() => void decide(preview.nameTaken ? 'decline_name' : 'approve')}>{preview.nameTaken ? 'Ask for another name' : preview.replacingRunnerId ? 'Replace this runner' : 'Register this runner'}</Button>
                     <Button pending={pending} onClick={() => void decide('deny')}>Deny</Button>
                   </div>
                   </> : <p role="alert" className="t-body text-muted">Only the owner or an administrator can register a runner. Ask one to approve this code.</p>}

@@ -216,9 +216,10 @@ export async function run(args: readonly string[], deps: LoginDeps = {}): Promis
   if (deps.setupCapture) await seedMachineSettings({ serverUrl: code.serverUrl, token: answer.token }, { mycoHome, fetch: deps.fetch });
   else await settleCaptureFolders(code.serverUrl, { mycoHome, fetch: deps.fetch, now: deps.now, ask: deps.ask ?? askOnTerminal, folders: parsed.folders, stdout: out });
   if (!deps.setupCapture?.connectsProject) out('  No project yet. Connect a repository with `myco member join` inside it.');
-  if (!deps.setupCapture) out(`  ${captureFoldersWords(code.serverUrl, mycoHome)}`);
   const held = readDefaultDeployment(mycoHome);
-  if (!isDefault && held !== null) out(`  New repositories keep joining ${held.serverUrl}; \`myco login --default ${deploymentUrl(code.serverUrl)}\` makes ${deploymentUrl(code.serverUrl)} the one they join.`);
+  // A repository met for the first time follows the folders of the Deployment new ones join, and of no other.
+  if (!isDefault && held !== null) out(`  New repositories keep joining ${held.serverUrl}, by the folders set there; \`myco login --default ${deploymentUrl(code.serverUrl)}\` makes ${deploymentUrl(code.serverUrl)} the one they join, by its own folders.`);
+  else if (!deps.setupCapture) out(`  ${captureFoldersWords(code.serverUrl, mycoHome)}`);
   // Provisioning is separate from sign-in and preserves other installations' settings.
   const migration = legacyCaptureGuidance(legacyMigrationState(mycoHome));
   if (migration.hint !== null) out(migration.hint);

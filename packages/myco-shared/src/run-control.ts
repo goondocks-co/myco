@@ -119,8 +119,11 @@ export const RUN_FAILURE_WORDS: Readonly<Record<string, string>> = {
     + 'Check the API base URL in Settings, then try again.',
 };
 
-/** What a run a server update stopped says, both where it waits to start again and where its work is taken up by a new run. */
-export const STOPPED_FOR_UPDATE_WORDS = 'Stopped for a server update. The work starts again by itself.';
+/** What a run an update stopped says, both where it waits to start again and where its work is taken up by a new run. */
+export const STOPPED_FOR_UPDATE_WORDS = {
+  server: 'Stopped for a server update. The work starts again by itself.',
+  machine: 'Stopped to update the machine it ran on. The work starts again by itself.',
+} as const;
 
 /** Reader words for recorded interruptions, with machine identity only where the caller may name it. */
 export function interruptionWords(code: string | null | undefined, machine: string | null = null, status = 'failed'): string | null {
@@ -129,7 +132,8 @@ export function interruptionWords(code: string | null | undefined, machine: stri
     case 'run_interrupted': return `The work was interrupted${where}. ${status === runStatus.key.skipped ? 'Myco will try again.' : 'Start it again when you are ready.'}`;
     case 'execution_abandoned': return 'The title was interrupted before a result was recorded. Myco will try again.';
     case 'run_interrupted_repeated': return `The work was interrupted three times${machine === null ? ' on a machine whose name is unavailable' : `, most recently on ${machine}`}. Automatic attempts have stopped.`;
-    case 'run_stopped_for_update': return STOPPED_FOR_UPDATE_WORDS;
+    case 'run_stopped_for_update': return STOPPED_FOR_UPDATE_WORDS.server;
+    case 'run_stopped_for_machine_update': return STOPPED_FOR_UPDATE_WORDS.machine;
     case 'title_interrupted_repeated': return 'Myco stopped after three attempts at this title.';
     case undefined:
     case null:

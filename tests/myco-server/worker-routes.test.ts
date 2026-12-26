@@ -40,7 +40,7 @@ async function rig() {
   return { e, member, harness, json };
 }
 
-const PATHS = ['/worker/claim', '/worker/lease', '/worker/end', '/worker/repository', '/worker/models', '/worker/steps'] as const;
+const PATHS = ['/worker/claim', '/worker/lease', '/worker/end', '/worker/repository', '/worker/models', '/worker/steps', '/worker/hand-back'] as const;
 
 describe('the worker control plane', () => {
   it('refuses an administrator member credential before authentication', async () => {

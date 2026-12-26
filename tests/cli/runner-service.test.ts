@@ -29,6 +29,10 @@ import { FEATURES_HEADER, PROTOCOL_HEADER } from '@goondocks/myco-shared/member-
 import { STUB_PROFILE, stubProfileHarness } from '../helpers/stub-profile-harness.js';
 import { EXECUTION_PROFILE_FEATURE } from '@goondocks/myco-shared/execution-profile';
 import { SERVER_SCHEMA_VERSION } from '@myco-server-worker/constants.js';
+import { presenceOf } from '@myco/utils/process-presence.js';
+import { allocateRunDirectory, beginRunProcess } from '@myco/runner/run-directory.js';
+import { runnerRunRoot } from '@myco/runner/runner-registry.js';
+import { spawn } from 'node:child_process';
 
 const { bindingFile } = operatorState('cloudflare');
 
@@ -68,6 +72,9 @@ const bindOperator = (checked?: number): void => {
   bindingFile.write(mycoHome, { target: 'cloudflare', origin: SERVER, account: 'account', database: 'db', databaseName: 'db',
     worker: 'fixture', fingerprint: 'proof', generation: 'one', machineId: 'machine', memberId: 'owner', automaticPickup: true, checked });
 };
+/** The releases as they are read while `version` is the newest. */
+const NEWER = (triple: ReturnType<typeof resolveTargetTriple> = resolveTargetTriple(), version = '2.0.0-alpha.3'): Response => Response.json([{ tag_name: `myco/v${version}`, prerelease: true,
+  assets: [assetName(triple), 'SHA256SUMS'].map(name => ({ name, browser_download_url: 'https://fixture.invalid/' + name })) }]);
 /** An installed runner service whose program is `script`. */
 const installRunner = (scoped: ReturnType<typeof deps>, script: string): void => {
   fs.mkdirSync(path.dirname(scoped.binaryPath), { recursive: true });
@@ -114,6 +121,53 @@ describe('explicit runner service opt-in', () => {
       expect(kicks).toEqual(['hint']);
       expect(renewals).toBeGreaterThanOrEqual(40);
       expect(now - readRunnerRecord(SERVER, mycoHome)!.lastContactAt!).toBeLessThan(10_000);
+    } finally {
+      fs.writeFileSync(release, '');
+      for (const key of Object.keys(process.env)) if (!(key in before)) delete process.env[key];
+      Object.assign(process.env, before);
+    }
+  });
+
+  for (const { name, ends = false, handBack } of [
+    { name: 'stops the job for an update asked for on its page, ends its process, then gives it back', handBack: () => Response.json({ persisted: true, handedBack: 1 }) },
+    { name: 'stops the job for that update where the server is not there to take it back', handBack: () => new Response(null, { status: 503 }) },
+    { name: 'reports a job whose turn had ended before it heard of that update, and gives nothing back', ends: true, handBack: () => Response.json({ persisted: true, handedBack: 0 }) },
+  ]) it(name, async () => {
+    await enroll();
+    const before = { ...process.env };
+    const release = path.join(root, 'release-run'), pidFile = path.join(root, 'agent-pid');
+    const scoped = { ...deps('linux'), version: '2.0.0-alpha.1', ownDeploymentUrls: async () => [] };
+    installRunner(scoped, '#!/bin/sh\necho 2.0.0-alpha.1\n');
+    writeInstallMarker(mycoHome, { channel: 'alpha', source: 'curl', bin: scoped.binaryPath });
+    const sent: string[] = [];
+    let asks = 0;
+    try {
+      stubProfileHarness({ [ends ? 'staysUntil' : 'holdUntil']: release, pidFile });
+      const fetch_ = (async (input: RequestInfo | URL) => {
+        const route = new URL(String(input)).pathname;
+        if (route === '/runners/contact') return Response.json({ persisted: true, runner: { id: 'runner-one', deploymentId: 'dep-one', name: 'renamed' } },
+          { headers: { [FEATURES_HEADER]: EXECUTION_PROFILE_FEATURE } });
+        if (route === '/worker/claim') return Response.json({ persisted: true, claimed: true, heartbeatMs: 20, leaseMs: 90_000,
+          run: { id: 'held-run', projectId: 'proj_1', task: 'title-summary', harness: 'claude-code', profile: STUB_PROFILE,
+            instruction: 'do it', instructions: null, runToken: MYCO_TOKENS.run.format('r'.repeat(43)), credentialEnv: {}, timeoutSeconds: 600 } });
+        if (route === '/worker/lease') {
+          // The agent goes once a renewal follows the one that asked.
+          if (asks > 0) fs.writeFileSync(release, '');
+          if (ends ? output.join('\n').includes('run held-run ended end_turn') : fs.existsSync(pidFile)) asks++;
+          return Response.json({ persisted: true, held: true, leaseMs: 90_000, ...(asks > 0 ? { updateRequest: { id: 'asked', requestedAt: 1, clearBlock: true } } : {}) });
+        }
+        sent.push(route);
+        if (route === '/worker/end') return Response.json({ persisted: true, ended: true });
+        expect(presenceOf(Number(fs.readFileSync(pidFile, 'utf8')))).toBe('absent');
+        return handBack();
+      }) as typeof fetch;
+      expect(await run(['run', '--once', '--harness', 'claude-code'], { ...scoped, fetch: fetch_, update: { targetTriple: () => 'linux-arm64' as const, fetch: globalFetchDouble(async () => NEWER('linux-arm64')) } })).toBe(true);
+      expect([...new Set(sent)]).toEqual([ends ? '/worker/end' : '/worker/hand-back']);
+      expect(output.join('\n').includes('so this machine can update; it starts again by itself')).toBe(name.endsWith('gives it back'));
+      expect(output.join('\n').includes('starts it again after its lease ends')).toBe(name.endsWith('take it back'));
+      expect(readRunnerUpdateState(mycoHome).requests?.[SERVER]?.id).toBe('asked');
+      // The name given on the dashboard is the one a later `register --replace` asks for.
+      expect(readRunnerRecord(SERVER, mycoHome)?.name).toBe('renamed');
     } finally {
       fs.writeFileSync(release, '');
       for (const key of Object.keys(process.env)) if (!(key in before)) delete process.env[key];
@@ -186,41 +240,119 @@ describe('explicit runner service opt-in', () => {
     await enroll();
     const scoped = deps('win32');
     installRunner(scoped, '#!/bin/sh\necho 2.0.0-alpha.1\n');
-    expect(await run(['update', '--now', '--server', SERVER], { ...scoped, binaryPath: path.join(root, 'new', 'myco') })).toBe(false);
+    writeInstallMarker(mycoHome, { channel: 'alpha', source: 'curl', bin: scoped.binaryPath });
+    expect(await run(['update', '--now', '--server', SERVER], { ...scoped, binaryPath: path.join(root, 'new', 'myco'), update: { fetch: globalFetchDouble(async () => NEWER()) } })).toBe(false);
     expect(platform.starts).toHaveLength(1);
     expect(errors.join(' ')).toContain('service-run');
     expect(platform.running.size).toBe(1);
   });
 
-  for (const os_ of ['darwin', 'linux', 'win32'] as const) it(`stops a busy service, checks under the instance lock, and starts it for update --now on ${os_}`, async () => {
+  for (const { why, args = [], releases = NEWER, marker = true, said } of [
+    { why: 'the releases can\'t be read', releases: () => { throw new Error('offline'); }, said: 'the releases could not be read' },
+    { why: 'the version asked for is older', args: ['--target-version', '2.0.0-alpha.1'], releases: () => NEWER(undefined, '2.0.0-alpha.1'), said: '2.0.0-alpha.1 is older than 2.0.0-alpha.2' },
+    { why: 'an update asked for earlier waits and no release is newer', releases: () => Response.json([]), said: '(already current)' },
+    { why: 'Myco was installed with no 2.x channel', marker: false, said: 'no installed 2.x release channel' },
+  ]) it(`stops nothing for update --now where ${why}, and says so`, async () => {
     await enroll();
-    const scoped = deps(os_);
+    const scoped = deps('linux');
+    installRunner(scoped, '#!/bin/sh\necho 2.0.0-alpha.2\n');
+    if (marker) writeInstallMarker(mycoHome, { channel: 'alpha', source: 'curl', bin: scoped.binaryPath });
+    withRunnerUpdateState(mycoHome, state => { state.requests = { [SERVER]: { id: 'earlier', requestedAt: 1, manual: true, clearBlock: true } }; });
+    platform.commands.length = 0;
+    await run(['update', '--now', '--server', SERVER, ...args], { ...scoped, update: { fetch: globalFetchDouble(async () => releases()) } });
+    expect([...output, ...errors].join('\n')).toContain(said);
+    expect(platform.commands.filter(line => /stop|disable|restart/.test(line))).toEqual([]);
+    expect(readRunnerUpdateState(mycoHome).requests?.[SERVER]?.id).toBe('earlier');
+  });
+
+  it('starts the second of two runners again on the release the first installed for both', async () => {
+    await enroll();
+    const scoped = deps('linux'), program = process.execPath;
+    installRunner(scoped, '#!/bin/sh\necho 2.0.0-alpha.3\n');
+    writeInstallMarker(mycoHome, { channel: 'alpha', source: 'curl', bin: scoped.binaryPath });
+    const held = LifecycleLock.acquire(workerLockPath(scoped.lockDir, SERVER), { command: 'fixture runner' });
+    if (!held.acquired) throw new Error('fixture lock unavailable');
+    // This runner was started before the release was put in place, and still runs the one before it.
+    const running = runnerUpdater(SERVER, { ...scoped, version: '2.0.0-alpha.1' }, () => {}, true);
+    running.contactPayload(); running.recordRuntimeCapability(workerHolder(scoped.lockDir, SERVER)!);
+    platform.commands.length = 0;
+    const runner = (command: string, args: readonly string[]) => { if (args.includes('disable')) held.lock.release(); return platform.runner(command, args); };
+    try {
+      // The command comes from the program both runners share.
+      process.execPath = scoped.binaryPath;
+      const now = () => run(['update', '--now', '--server', SERVER], { ...scoped, runner, update: { fetch: globalFetchDouble(async () => NEWER()) } });
+      expect({ updated: await now(), errors }).toEqual({ updated: true, errors: [] });
+      expect(output.join('\n')).toContain('Myco: from 2.0.0-alpha.1 to 2.0.0-alpha.3 on channel alpha');
+      expect(platform.commands.some(line => line.includes('disable'))).toBe(true);
+      expect(platform.running.size).toBe(1);
+      platform.commands.length = 0; output.length = 0;
+      expect(await now()).toBe(true);
+      expect(output.join('\n')).toContain('(already current)');
+      expect(platform.commands.some(line => line.includes('disable'))).toBe(false);
+    } finally { process.execPath = program; held.lock.release(); }
+  });
+
+  for (const os_ of ['darwin', 'linux', 'win32'] as const) it(`names the running job a plain update waits for, and with --now stops it, gives it back and updates on ${os_}`, async () => {
+    await enroll();
+    const scoped = { ...deps(os_), now: () => Date.now() };
     installRunner(scoped, '#!/bin/sh\nif [ "$1" = service-run ]; then echo service-run; else echo 2.0.0-alpha.1; fi\n');
     writeInstallMarker(mycoHome, { channel: 'alpha', source: 'curl', bin: scoped.binaryPath });
     const held = LifecycleLock.acquire(workerLockPath(scoped.lockDir, SERVER), { command: 'fixture runner' });
     if (!held.acquired) throw new Error('fixture lock unavailable');
+    const job = allocateRunDirectory(runnerRunRoot(SERVER, mycoHome), { purpose: 'attempt', runId: 'held-run', projectId: 'proj_1', serverUrl: SERVER, task: 'title-summary' });
+    const agent = spawn('sleep', ['60'], { detached: true, stdio: 'ignore' });
+    beginRunProcess(job)!.started(agent.pid!);
+    const gone = 2 ** 22 + 1, rewrite = (directory: string, fields: object): void => {
+      const manifest = path.join(directory, '.myco-run.json');
+      fs.writeFileSync(manifest, JSON.stringify({ ...JSON.parse(fs.readFileSync(manifest, 'utf8')), ...fields }));
+    };
+    // What a runner recorded before a restart of the machine, under a number another process has now.
+    const earlier = allocateRunDirectory(runnerRunRoot(SERVER, mycoHome), { purpose: 'attempt', runId: 'earlier-run', projectId: 'proj_1', serverUrl: SERVER });
+    rewrite(earlier, { pid: gone - 1, processGroups: [process.pid] });
     const events: string[] = [];
+    const print = spyOn(console, 'log').mockImplementation((line: unknown) => output.push(String(line)));
+    const runner = (command: string, args: readonly string[]) => {
+      if ((command === 'launchctl' && args[0] === 'unload') || (command === 'systemctl' && args.includes('disable')) || (command === 'schtasks' && args[0] === '/End')) {
+        events.push('stop');
+        // The service manager ended the runner before it could end its agent.
+        rewrite(job, { pid: gone });
+        held.lock.release();
+      }
+      return platform.runner(command, args);
+    };
+    const handBack = (async (input: RequestInfo | URL) => {
+      expect(new URL(String(input)).pathname).toBe('/worker/hand-back');
+      expect(presenceOf(agent.pid!)).toBe('absent');
+      events.push('hand back');
+      return os_ === 'darwin' ? Response.json({ error: 'unauthorized' }, { status: 401 }) : Response.json({ persisted: true, handedBack: 1 });
+    }) as typeof fetch;
+    const releases = globalFetchDouble(async () => {
+      if (!events.includes('stop')) return NEWER();
+      if (!events.includes('check')) expect(workerHolder(scoped.lockDir, SERVER)?.pid).toBe(process.pid);
+      events.push('check'); return Response.json([]);
+    });
+    const update = (...args: string[]) => updateMachine(args, { home: mycoHome, currentVersion: '2.0.0-alpha.1', runnerRecords: () => [readRunnerRecord(SERVER, mycoHome)!],
+      runnerServiceInstalled: () => true, isMemberHome: () => false,
+      runRunner: (args, cliDeps) => run(args, { ...scoped, ...cliDeps, runner, fetch: handBack, version: '2.0.0-alpha.1', update: { fetch: releases }, ownDeploymentUrls: async () => [SERVER] }) });
     try {
-      const runner = (command: string, args: readonly string[]) => {
-        if ((command === 'launchctl' && args[0] === 'unload') || (command === 'systemctl' && args.includes('disable')) || (command === 'schtasks' && args[0] === '/End')) {
-          events.push('stop'); held.lock.release();
-        }
-        return platform.runner(command, args);
-      };
-      expect(await run(['update', '--now', '--server', SERVER], { ...scoped, runner, version: '2.0.0-alpha.1',
-        update: { fetch: globalFetchDouble(async () => {
-          expect(events).toContain('stop');
-          expect(workerHolder(scoped.lockDir, SERVER)?.pid).toBe(process.pid);
-          events.push('check'); return Response.json([]);
-        }) },
-      })).toBe(true);
-      expect(events).toContain('check');
+      await update();
+      expect(output.join('\n')).toMatch(/The runner updates when its running job has finished: titling and summarizing sessions, since \d{2}:\d{2} \(just now\)\. To stop that job and update at once, run myco update --now\. The job then starts again by itself\./);
+      expect({ events, agent: presenceOf(agent.pid!) }).toEqual({ events: [], agent: 'present' });
+      output.length = 0;
+      await update('--now');
+      expect(events.slice(0, 3)).toEqual(['stop', 'hand back', 'check']);
+      expect(events.filter(event => event === 'hand back')).toHaveLength(1);
+      expect(output.join('\n')).toMatch(/Stopping the running job: titling and summarizing sessions, since \d{2}:\d{2} \(just now\)\. It starts again by itself after the update\./);
+      expect(output.join('\n').includes('The server did not take the job back at once.')).toBe(os_ === 'darwin');
       expect(platform.running.size).toBe(1);
-      expect(output.join('\n')).toContain('Stopping runner service');
-      expect(output.join('\n')).toContain('Starting runner service');
       expect(readRunnerUpdateState(mycoHome).requests?.[SERVER]).toBeUndefined();
       expect(workerHolder(scoped.lockDir, SERVER)).toBeNull();
-    } finally { held.lock.release(); }
+      // With the newest release installed there is nothing to stop a job for.
+      output.length = 0;
+      await update('--now');
+      expect(output.join('\n')).toContain('(already current)');
+      expect(output.join('\n')).not.toContain('Stopping');
+    } finally { print.mockRestore(); held.lock.release(); if (presenceOf(agent.pid!) === 'present') agent.kill('SIGKILL'); }
   });
 
   it('applies update --now before returning and restarts after verification failure', async () => {
@@ -254,6 +386,8 @@ describe('explicit runner service opt-in', () => {
       updateHelper: { probe: () => ({ runs: true }) },
     });
     expect({ updated, output, errors }).toMatchObject({ updated: true });
+    // The update started the service itself, so nothing starts it a second time.
+    expect(output.filter(line => line.startsWith('Starting runner service'))).toEqual(['Starting runner service with the updated program.']);
     expect(fs.readFileSync(scoped.binaryPath, 'utf8')).toBe(candidate);
     expect(readRunnerUpdateState(mycoHome).lastResults?.[SERVER]?.result).toBe('updated');
     expect(platform.running.size).toBe(1);
@@ -378,14 +512,13 @@ describe('explicit runner service opt-in', () => {
         expect(output.join('\n')).not.toContain('already current');
         expect(output.filter(line => line.includes('2.0.0-alpha.2 is installed and still being checked. If the check fails, this runner goes back to 2.0.0-alpha.0.'))).toHaveLength(2);
         expect(queued()).toBeUndefined();
-        const newer = () => Response.json([{ tag_name: 'myco/v2.0.0-alpha.3', prerelease: true, assets: [assetName(resolveTargetTriple()), 'SHA256SUMS'].map(name => ({ name, browser_download_url: 'https://fixture.invalid/' + name })) }]);
         const unanswered = () => { throw new Error('offline'); };
         // A request that already waits is replaced, never left to install what the person has since turned down.
-        answer = newer; await update('--channel', 'alpha'); expect(queued()).toMatchObject({ channel: 'alpha' });
+        answer = NEWER; await update('--channel', 'alpha'); expect(queued()).toMatchObject({ channel: 'alpha' });
         answer = () => Response.json([]); await update(); expect(queued()?.manual).toBe(true); expect(queued()?.channel).toBeUndefined();
         // Newer than its server: said, with the step and the way on, and left alone until the person says so.
         withRunnerUpdateState(mycoHome, state => { state.servers = { [SERVER]: { release: version, schema: 1, target: 'local' } }; });
-        answer = newer;
+        answer = NEWER;
         for (const args of [['--channel', 'alpha'], ['--target-version', '2.0.0-alpha.3']]) {
           output.length = 0;
           withRunnerUpdateState(mycoHome, state => { delete state.requests; });
@@ -400,9 +533,9 @@ describe('explicit runner service opt-in', () => {
         for (const [reply, args, spoil] of [
           [() => Response.json([]), [], () => trial('2.0.0-alpha.1', 'waiting')],
           [unanswered, [], () => {}],
-          [newer, ['--target-version', '2.0.0-alpha.3'], () => fs.writeFileSync(runnerUpdateStatePath(mycoHome), '{')],
+          [NEWER, ['--target-version', '2.0.0-alpha.3'], () => fs.writeFileSync(runnerUpdateStatePath(mycoHome), '{')],
           [() => Response.json([]), [], () => expect(readRunnerUpdateState(mycoHome).metadataFailure).toBeDefined()],
-          [newer, ['--channel', 'alpha'], () => fs.writeFileSync(scoped.binaryPath, '#!/bin/sh\nexit 1\n')],
+          [NEWER, ['--channel', 'alpha'], () => fs.writeFileSync(scoped.binaryPath, '#!/bin/sh\nexit 1\n')],
         ] as const) {
           withRunnerUpdateState(mycoHome, state => { delete state.requests; delete state.transaction; });
           spoil(); answer = reply; await update(...args); expect(queued()?.manual).toBe(true);

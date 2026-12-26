@@ -75,7 +75,8 @@ function approvedActions(actor: string, transport: Transport, kind: ResourceKind
   if (actor === 'grant') return GRANT_ACTIONS[kind] ?? [];
   if (['public', 'account', 'enrollment', 'runner-registration'].includes(actor)) return kind === 'protocol' ? ['protocol'] : [];
   if (actor === 'runner') return transport === 'http' ? RUNNER_HTTP[kind] ?? [] : kind === 'protocol' ? ['protocol'] : [];
-  const base = MEMBER_ACTIONS[kind] ?? [];
+  // What a machine captures is decided by its person, not by a credential that works in one Project.
+  const base = (MEMBER_ACTIONS[kind] ?? []).filter(action => actor !== 'bound' || action !== 'claimant.edit');
   const administrator = actor === 'owner' || actor === 'admin';
   // Through a tool an administrator reads the server's own state and erases a spore; every other administrator's change stays with the dashboard.
   const tooled = { settings: 'admin.read', member: 'admin.read', spore: 'erase' } as const;
@@ -148,7 +149,7 @@ describe('Deployment authorization policy', () => {
       ['POST', '/runners/contact', 'runner', 'read', 'runner', ['runner'], ['runner']],
       ['POST', '/runners/rotate', 'runner', 'edit', 'runner', ['runner'], ['runner']],
       ['POST', '/worker/claim', 'queue', 'claim', 'deployment', ['runner'], ['runner']],
-      ...(['/worker/lease', '/worker/end', '/worker/steps', '/worker/models', '/worker/repository'] as const)
+      ...(['/worker/lease', '/worker/end', '/worker/hand-back', '/worker/steps', '/worker/models', '/worker/repository'] as const)
         .map((path) => ['POST', path, 'queue', 'lease', 'deployment', ['runner'], ['runner']] as const satisfies readonly [string, string, ResourceKind, Action, AuthorizationDeclaration['resolver'], AuthorizationDeclaration['subjects'], readonly string[]]),
     ];
     for (const [method, path, kind, action, resolver, subjects, admitted] of rows) {

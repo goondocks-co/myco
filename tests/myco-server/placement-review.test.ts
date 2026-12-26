@@ -71,7 +71,7 @@ it('tells any admin who a placement put where and what it could not match, each 
   for (const path of ['placement', 'memberships', 'projects/atlas/members', 'projects/absent/members', 'placement/unresolved?source=project_remotes']) {
     expect(await ask('mem_lin', path)).toMatchObject({ status: 403, error: 'not_admin' });
   }
-  for (const path of ['memberships?cursor=x', 'memberships?member=x', 'projects/atlas/members?cursor=x', 'placement/unresolved', 'placement/unresolved?source=project_remotes&cursor=x', 'placement/unresolved?source=project_remotes&cursor=0:["x"]',
+  for (const path of ['memberships?cursor=x', 'memberships?member=not%20an%20id', 'projects/atlas/members?cursor=x', 'placement/unresolved', 'placement/unresolved?source=project_remotes&cursor=x', 'placement/unresolved?source=project_remotes&cursor=0:["x"]',
     ...['["a"b"]', '[]', '[1]'].map(key => `placement/unresolved?source=project_remotes&cursor=1:${encodeURIComponent(key)}`)]) {
     expect(await ask('mem_bea', path)).toMatchObject({ status: 400, error: 'bad_request' });
   }

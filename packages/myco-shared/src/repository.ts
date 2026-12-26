@@ -60,11 +60,13 @@ export const REPOSITORY_DIGESTS_CAPABILITY = 'repository-digests';
  * from its own release folder and offers a Codex it would not launch as unavailable.
  */
 export const CODEX_DEFAULTS_CAPABILITY = 'codex-defaults';
+/** Worker support for stopping its job when an update is asked for, and giving the job back. A runner without it finishes the job first. */
+export const STOPS_FOR_UPDATE_CAPABILITY = 'stops-for-update';
 /** Every capability a worker may report that this Deployment knows. A worker reports what it has, so a name outside this set is a worker's own text. */
 export const KNOWN_WORKER_CAPABILITIES: readonly string[] = [REPOSITORY_CHECKOUT_CAPABILITY, REPOSITORY_DIGESTS_CAPABILITY, CODEX_DEFAULTS_CAPABILITY,
-  AGENT_TEST_CAPABILITY, NAMED_LOGIN_CAPABILITY, RUNNER_SIGN_IN_CAPABILITY];
+  STOPS_FOR_UPDATE_CAPABILITY, AGENT_TEST_CAPABILITY, NAMED_LOGIN_CAPABILITY, RUNNER_SIGN_IN_CAPABILITY];
 /** What this build's worker does, reported on every claim. */
-export const WORKER_CAPABILITIES: readonly string[] = [REPOSITORY_CHECKOUT_CAPABILITY, REPOSITORY_DIGESTS_CAPABILITY, CODEX_DEFAULTS_CAPABILITY];
+export const WORKER_CAPABILITIES: readonly string[] = [REPOSITORY_CHECKOUT_CAPABILITY, REPOSITORY_DIGESTS_CAPABILITY, CODEX_DEFAULTS_CAPABILITY, STOPS_FOR_UPDATE_CAPABILITY];
 /** The tasks whose instructions read the digest listing: a worker writes it for these, and only one that reports it can take them. */
 export const REPOSITORY_DIGEST_TASKS: readonly string[] = [MAP_TASK];
 

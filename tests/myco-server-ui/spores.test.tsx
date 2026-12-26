@@ -295,7 +295,7 @@ describe('the spore stream', () => {
     const page = (spores: number) => Response.json({ spores: [spore()], cursor: null, hasMore: false, total: 1, maxPage: 200, facets: FACETS, promptMemory: { spores, minimum: 5 } });
     server(base({ [`/api/spores?project=${MYCO}&status=active&limit=25`]: () => page(2) }));
     mount(`/p/${MYCO}/knowledge`);
-    expect(await screen.findByText('Myco starts bringing spores into your agents’ prompts once this project has 5 spores. It has 2.')).toBeTruthy();
+    expect(await screen.findByText('Myco starts bringing spores into your agents’ prompts once 5 of them are ready to search. 2 are ready so far.')).toBeTruthy();
     cleanup();
     server(base({ [`/api/spores?project=${MYCO}&status=active&limit=25`]: () => page(5) }));
     mount(`/p/${MYCO}/knowledge`);

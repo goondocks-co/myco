@@ -30,7 +30,8 @@ import { useTurnCollection } from '../../packages/myco-server/ui/src/hooks/use-t
 import { PARSERS } from '@myco-server-worker/ingest/parsers/registry.js';
 import { promptPreview, PROMPT_PREVIEW_CHARS } from '../../packages/myco-server/ui/src/features/sessions/Turn';
 import { parseCard } from '../../packages/myco-server/ui/src/features/sessions/card-text';
-import { memberFilter, startedWords, windowBounds } from '../../packages/myco-server/ui/src/features/sessions/words';
+import { dayWords } from '@goondocks/myco-shared/time-words';
+import { memberFilter, promptAuthor, startedWords, windowBounds } from '../../packages/myco-server/ui/src/features/sessions/words';
 import { rawIdsIn } from '../helpers/raw-ids';
 import { SEARCH_QUERY_MAX_CHARS } from '@goondocks/myco-shared/search-types';
 import { containmentWords } from '../../packages/myco-server/ui/src/features/sessions/Outcomes';
@@ -228,12 +229,12 @@ describe('the sessions table', () => {
     fireEvent.click(screen.getByRole('combobox', { name: /^Member(?::|$)/ }));
     expect((await screen.findAllByRole('option')).map((o) => o.textContent)).toEqual(['Any member', 'Ada', 'Myco']);
     fireEvent.click(screen.getByRole('option', { name: 'Myco' }));
-    await waitFor(() => expect(requested).toContain(listPath({ projectId: 'x', agent: 'codex', member: 'harness' })));
+    await waitFor(() => expect(requested).toContain(listPath({ projectId: 'x', agent: 'codex', member: 'mem_harness' })));
 
     await pick('State', 'Open');
     // Active today is the sessions running at some point today, whenever they started: the activity window, to tomorrow.
     await pick('Active', 'Active today');
-    const everything = listPath({ projectId: 'x', state: 'open', agent: 'codex', member: 'harness', active: { since: TODAY, until: TODAY + DAY } });
+    const everything = listPath({ projectId: 'x', state: 'open', agent: 'codex', member: 'mem_harness', active: { since: TODAY, until: TODAY + DAY } });
     await waitFor(() => expect(requested).toContain(everything));
     expect(new URL(everything, 'https://s').searchParams.get('window')).toBe('activity');
     // Text in the box searches the sessions under the agent and state picked; the list never carries it. Search cannot
@@ -365,10 +366,21 @@ describe('the sessions table', () => {
       .toEqual(['15:00', 'since yesterday 21:40', 'since Sep 26, 00:00']);
     // A member named in the URL whom the list does not know is kept, so the bar never drops the pick.
     expect(memberFilter([], 'lin').options.map((o) => o.label)).toEqual(['Any member', 'lin']);
+    // Two people of one name are two choices, told apart by when they joined, or numbered for a reader who is not told.
+    const joined = (id: string, revokedAt: number | null = null) => ({ id, label: 'Ada', createdAt: TODAY, revokedAt });
+    const choices = (members: Parameters<typeof memberFilter>[0]) => memberFilter(members, 'all').options.slice(1).map((o) => [o.value, o.label]);
+    expect(choices([joined('mem_1'), joined('mem_2', NOW)])).toEqual([['mem_1', `Ada (joined ${dayWords(TODAY)})`], ['mem_2', 'Ada (removed)']]);
+    expect(choices([{ id: 'mem_1', label: 'Ada' }, { id: 'mem_2', label: 'Ada' }])).toEqual([['mem_1', 'Ada (1)'], ['mem_2', 'Ada (2)']]);
+    expect(choices([joined('mem_1', NOW), joined('mem_2', NOW)])).toEqual([['mem_1', 'Ada (removed, 1)'], ['mem_2', 'Ada (removed, 2)']]);
   });
 });
 
 describe('the session reading page', () => {
+  it('names whose prompts they are: the reader only for their own', () => {
+    const by = (memberId: string | null, memberLabel: string | null, viewer: string | null) => promptAuthor({ memberId, memberLabel }, viewer);
+    expect([by('mem_1', 'Ada', 'mem_1'), by('mem_1', 'Ada', 'mem_2'), by('mem_1', 'Ada', null), by('mem_3', 'mem_3', 'mem_1'), by(null, null, null)]).toEqual(['you', 'Ada', 'Ada', 'a member', 'a member']);
+  });
+
   const OUTCOME = {
     runs: [
       { runId: 'run_a2c4e6f801', task: 'extract-curate', status: 'completed', startedAt: NOW - 50 * MINUTE, completedAt: NOW - 42 * MINUTE, readAt: NOW - 49 * MINUTE, target: false, titled: false, spores: 2 },

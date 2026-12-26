@@ -58,17 +58,27 @@ describe('runner credential rotation', () => {
     const staged = { kind: 'register' as const, candidate: `mycorun_${'r'.repeat(43)}`, name: 'next', replace: true, startedAt: NOW - DAY_MS, deviceExpiresAt: NOW - 1, deviceCode: DEVICE };
     await seed({ pending: staged });
     const asked: unknown[] = [];
+    let approved = false;
     const renew = runnerRenewer(SERVER, opts((async (input: RequestInfo | URL, init?: RequestInit) => {
       const request = new Request(input, init);
-      asked.push([new URL(request.url).pathname, await request.json()]);
+      const route = new URL(request.url).pathname;
+      if (route === '/runners/contact') return approved ? Response.json({ persisted: true, runner: { id: 'run_1', name: 'next', deploymentId: 'dep_1' }, credential: { id: 'rc_9', expiresAt: NOW + 7 * DAY_MS, refreshAfter: NOW + 5 * DAY_MS } })
+        : Response.json({ error: 'unauthorized' }, { status: 401 });
+      asked.push([route, await request.json()]);
       return answer();
     }) as typeof fetch));
     expect(await renew(false)).toBe(status);
     expect(await renew(false)).toBe('not-due');
     expect(asked).toEqual([['/auth/runner/poll', { device_code: DEVICE }]]);
-    // A runner the server has just refused keeps waiting for the replacement; it does not end.
-    expect(await renew(true)).toBe('retry');
+    // A runner the server has just refused keeps waiting for the replacement, and asks after the registration no more
+    // often for it: each question sooner than its turn slows the approval down for whoever waits on it.
+    expect([await renew(true), await renew(true)]).toEqual(['retry', 'retry']);
+    expect(asked).toHaveLength(1);
     expect(readRunnerRecord(SERVER, home)).toMatchObject({ token: FIRST, pending: staged });
+    // The approval is taken up at the next request, without waiting for that turn.
+    approved = true;
+    expect(await renew(true)).toBe('refreshed');
+    expect(readRunnerRecord(SERVER, home)).toMatchObject({ token: staged.candidate, runnerId: 'run_1' });
   });
 
   it('renews past a replacement registration nobody can approve any more, and takes up one that was approved with nobody left to hear it', async () => {

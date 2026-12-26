@@ -8,11 +8,12 @@ import { AdminSection, RowCard, SettingRow } from '../AdminFrame';
 import { claimRelease, countedRunners, releaseAge, type Machine } from '../machines';
 import { MachineUpdates } from '../people/MachineUpdates';
 import { refreshFleet } from '../runners/refresh-fleet';
+import { stopsJobs, updateJobWords } from './words';
 
 const RESULT_WORDS = { updated: 'Updated', no_update: 'Already current', rolled_back: 'Rolled back', refused: 'Update refused', failed: 'Update failed' } as const;
 
 /**
- * How the machine stays current: the release its runner reported and a way to update it between runs, and its own
+ * How the machine stays current: the release its runner reported and a way to update it, and its own
  * update preferences, which only its member changes.
  */
 export function CurrentPart({ claim, runners, viewerId }: { claim: Machine | null; runners: readonly RunnerRow[]; viewerId: string | null }) {
@@ -39,7 +40,7 @@ export function CurrentPart({ claim, runners, viewerId }: { claim: Machine | nul
 const behindNote = (release: string, serving: string | undefined): string | null =>
   (typeof releaseAge([release], serving) === 'object' ? `Older than this server, which runs ${serving}. Run myco update on it.` : null);
 
-/** The release its runner reported, whether a newer one is out, and a way to update it between runs or have it look for one. */
+/** The release its runner reported, whether a newer one is out, and a way to update it now or have it look for one. */
 function RunnerRelease({ runner, serving }: { runner: RunnerRow; serving: string | undefined }) {
   const admin = useIsAdmin();
   const client = useQueryClient();
@@ -52,10 +53,11 @@ function RunnerRelease({ runner, serving }: { runner: RunnerRow; serving: string
   const asks = newer ? `update ${runner.name}` : `check ${runner.name} for an update`;
   const lines = [
     runner.version === null ? null : behindNote(runner.version, serving),
-    runner.channel === null ? 'It reported no release channel, so it can’t be updated from here.' : `It follows the ${runner.channel} releases and updates between runs.`,
+    runner.channel === null ? 'It reported no release channel, so it can’t be updated from here.' : `It follows the ${runner.channel} releases and by itself updates when no job is running.`,
     newer ? `A newer release, ${runner.latestVersion}, is out.` : runner.updateMetadataUnavailable ? 'Whether a newer release is out is unknown.' : null,
+    admin && reachable && runner.updateRequest === null ? updateJobWords(runner) : null,
     runner.lastCheckAt === null ? null : `It last checked for an update ${agoWords(runner.lastCheckAt)}.`,
-    runner.updateRequest !== null ? `Update requested; ${runner.busy === null ? 'waiting for the machine' : 'waiting for its current run to finish'}.` : null,
+    runner.updateRequest !== null ? `Update requested; ${runner.busy === null ? 'waiting for the machine' : stopsJobs(runner) ? 'it stops its job for a newer release' : 'waiting for its current job to finish'}.` : null,
     state == null ? null : `${state.phase === 'updating' ? 'Updating' : state.phase === 'probation' ? 'Checking the update is healthy' : 'Finishing update cleanup'} since ${dateTimeWords(state.since)}${state.reason ? `: ${state.reason}` : ''}.`,
     result === null ? null : `${RESULT_WORDS[result.result]}${result.fromVersion === result.toVersion ? `: ${result.toVersion},` : ` ${result.fromVersion} → ${result.toVersion}`} ${agoWords(result.at)}${result.reason ? `: ${result.reason}` : ''}.`,
     blocked == null ? null : blocked.until > Date.now()

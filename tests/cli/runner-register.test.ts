@@ -12,7 +12,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { run } from '@myco/cli/runner.js';
-import { readRunnerRecord, runnerDir, runnerRecordPath, stagePending, withRunnerLock, publishRunnerRecord, RUNNER_RECORD_VERSION } from '@myco/runner/runner-registry.js';
+import { registerRunner } from '@myco/cli/runner-register.js';
+import { readRunnerRecord, recordRunnerContact, runnerDir, runnerRecordPath, stagePending, withRunnerLock, publishRunnerRecord, RUNNER_RECORD_VERSION } from '@myco/runner/runner-registry.js';
 
 const SERVER = 'https://myco.example.com';
 const DEVICE = MYCO_TOKENS.registration.format('d'.repeat(43));
@@ -110,6 +111,18 @@ describe('myco runner register', () => {
     expect(record.pending).toBeUndefined();
     expect(fs.statSync(runnerRecordPath(SERVER, home)).mode & 0o777).toBe(0o600);
     expect(fs.statSync(runnerDir(SERVER, home)).mode & 0o777).toBe(0o700);
+  });
+
+  it('says that another runner has the name and the two ways on, and goes on under the next name where one is asked for', async () => {
+    const fetchImpl = serverRoutes((call) => {
+      if (call.path === '/auth/runner/start') return Response.json(START);
+      return callsTo('/auth/runner/start').at(-1)!.body.name === NAME ? Response.json({ error: 'access_denied', reason: 'runner_name_taken' }, { status: 400 }) : registered('');
+    });
+    expect(await run(['register', SERVER, '--name', NAME], deps(fetchImpl))).toBe(false);
+    expect(err).toEqual([`myco runner register: another runner is named ${NAME}: if it is this same machine registering again, run \`myco runner register ${SERVER} --name ${NAME} --replace\`, otherwise choose another name with \`myco runner register ${SERVER} --name <another>\``]);
+    expect(readRunnerRecord(SERVER, home)?.pending).toBeUndefined();
+    expect(await registerRunner([SERVER, '--name', NAME], { ...deps(fetchImpl), anotherName: async (taken) => `${taken}-b` })).toBe(true);
+    expect(callsTo('/auth/runner/start').map(call => call.body.name)).toEqual([NAME, NAME, `${NAME}-b`]);
   });
 
   it('writes the candidate to pending storage before /auth/runner/start is called', async () => {
@@ -258,21 +271,22 @@ describe('myco runner register', () => {
       expect(record.pending).toBeUndefined();
     });
 
-    it('holds both while the approval is outstanding, so an interruption leaves a usable credential', async () => {
+    it('holds both while the approval is outstanding, so an interruption leaves a usable credential, and asks for the name the dashboard gave it', async () => {
       await acknowledged();
+      await recordRunnerContact(SERVER, { runnerId: 'run_0', deploymentId: 'dep_0', name: 'renamed' }, 1, home);
       let during: ReturnType<typeof readRunnerRecord> = null;
       const fetchImpl = serverRoutes((call) => {
         if (call.path === '/auth/runner/start') return Response.json(START);
         during = readRunnerRecord(SERVER, home);
         return registered(String(callsTo('/auth/runner/start')[0]!.body.candidate));
       });
-      expect(await run(['register', SERVER, '--name', 'earlier', '--replace'], deps(fetchImpl))).toBe(true);
-      expect(during).toMatchObject({ token: OLD_BEARER, pending: { kind: 'register', name: 'earlier', deviceCode: DEVICE } });
+      expect(await run(['register', SERVER, '--replace'], deps(fetchImpl))).toBe(true);
+      expect(during).toMatchObject({ token: OLD_BEARER, pending: { kind: 'register', name: 'renamed', deviceCode: DEVICE } });
       const candidate = String(callsTo('/auth/runner/start')[0]!.body.candidate);
       expect(readRunnerRecord(SERVER, home)).toMatchObject({ token: candidate, runnerId: 'run_1', name: NAME });
       expect(readRunnerRecord(SERVER, home)!.pending).toBeUndefined();
-      expect(callsTo('/auth/runner/start')[0]!.body).toMatchObject({ replace: true, runnerId: 'run_0', name: 'earlier' });
-      expect(out.join('\n')).toContain('replace registration for earlier');
+      expect(callsTo('/auth/runner/start')[0]!.body).toMatchObject({ replace: true, runnerId: 'run_0', name: 'renamed' });
+      expect(out.join('\n')).toContain('replace registration for renamed');
       expect(out.join('\n')).toContain('keeps the same machine and history');
     });
 

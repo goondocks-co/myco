@@ -133,7 +133,7 @@ export async function runDeviceFlow<T>(serverUrl: string, spec: DeviceFlowSpec<T
       }
       const accepted = spec.accept(response, answer);
       if (accepted !== null) return { ok: true, answer: accepted };
-      const named = deviceRefusal.has(answer.error) && Object.hasOwn(spec.refusals, answer.error) ? answer.error : null;
+      const named = [answer.reason, answer.error].find((code): code is DeviceRefusal => deviceRefusal.has(code) && Object.hasOwn(spec.refusals, code)) ?? null;
       return failure(named ?? 'refused', named === null ? spec.otherRefusal : spec.refusals[named]!);
     }
     return failure('expired_token', spec.refusals.expired_token ?? spec.otherRefusal);

@@ -70,7 +70,7 @@ export interface RunFields {
   heldBy: string | null;
   /** Why a queued run is waiting, its holder's code, and since when; null for any other run. */
   waitReason: string | null;
-  /** Why a server update stopped this run and what comes next; absent for any other run. */
+  /** Which update stopped this run and what comes next; absent for any other run. */
   stoppedNote?: string;
   waitingSince: number | null;
   /** How many runs of this task wait in this Project, this one included; null while the queue is measured. */

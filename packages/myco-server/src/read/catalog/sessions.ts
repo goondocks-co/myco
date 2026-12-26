@@ -261,7 +261,7 @@ interface sessions_SessionFilters {
    */
   now?: number;
   /** The label of the member whose credential captured the session. */
-  memberLabel?: string;
+  member?: string;
   /** The agent that captured the session, as the session records it. */
   agent?: string;
   /** One session, by its exact id. */

@@ -29,8 +29,9 @@ import { readProvisionRecord } from '@myco/member/provision-record.js';
 export const UPDATE_HELP = `Usage: myco update [options] [<version>]
 
 Update this machine's Myco within its recorded release channel, then refresh
-member agent setup. Runners update only between runs. Channel updates never
-downgrade. Without an installed runner, an explicit version can step back.
+member agent setup. On a runner, the update waits for the running job to finish,
+and names it. Channel updates never downgrade.
+Without an installed runner, an explicit version can step back.
 
 A skipped release update says why; agent setup still refreshes. A refused
 source install exits before refresh. A failed replacement restores the previous
@@ -43,7 +44,8 @@ Arguments:
   <version>                    Update to this exact version (e.g. 2.0.0-alpha.3)
 
 Options:
-  --now                        Update immediately (identical to bare \`myco update\`)
+  --now                        On a runner: stop the running job and update at once.
+                               The job starts again by itself after the update
   --check                      Report available updates only — never adopt
   --skip-binary                Keep this binary; still refresh agent setup
   --claim                      Take responsibility for this machine's agent setup
@@ -203,6 +205,10 @@ export async function run(args: string[], deps: UpgradeDeps = {}): Promise<void>
   }
 
   const isCheck = parsed.has('--check');
+  if (isCheck && parsed.has('--now')) {
+    console.error('myco update: --now and --check cannot be combined');
+    process.exit(1);
+  }
   const home = deps.home ?? resolveMycoHome();
 
   // The install marker owns the default release channel.
@@ -261,7 +267,7 @@ export async function run(args: string[], deps: UpgradeDeps = {}): Promise<void>
     for (const record of parsed.has('--skip-binary') ? [] : runners) {
       const selection = [...(channelArg ? ['--channel', channelArg] : []), ...(targetVersionArg ? ['--target-version', targetVersionArg] : []),
         ...(parsed.has('--ahead-of-server') ? ['--ahead-of-server'] : [])];
-      const ok = await runner(['update', '--server', record.serverUrl, ...(isCheck ? ['--check'] : []), ...selection], { mycoHome: home,
+      const ok = await runner(['update', '--server', record.serverUrl, ...(isCheck ? ['--check'] : []), ...(parsed.has('--now') ? ['--now'] : []), ...selection], { mycoHome: home, nowCommand: 'myco update --now',
         ...(source ? { sourceArtifact: { binaryPath: deps.sourceBinary ?? process.execPath, version: currentVersion, ...source } } : {}), stdout: line => {
         if (line.startsWith('Myco: ')) summaries.add(line.slice('Myco: '.length));
         else console.log(line);

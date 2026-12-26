@@ -8,12 +8,12 @@ import { cn } from '../../lib/cn';
 import { dayHeading } from '../today/words';
 import { isMechanical } from './card-text';
 import type { ConversationQuery } from './ConversationSearch';
-import { turnOriginLabel, promptPreview } from './Turn';
+import { ORIGIN_LABEL, promptPreview } from './Turn';
 import { count } from './words';
 import { clockWords } from '@goondocks/myco-shared/time-words';
 
-export const FILTER_OPTIONS: ReadonlyArray<{ value: TurnFilter; label: string }> = [
-  { value: 'you', label: 'Your prompts' },
+const filterOptions = (author: string): ReadonlyArray<{ value: TurnFilter; label: string }> => [
+  { value: 'you', label: author === 'you' ? 'Your prompts' : 'Prompts' },
   { value: 'key', label: 'Key moments' },
   { value: 'failed', label: 'Failures' },
   { value: 'myco', label: 'Myco' },
@@ -78,7 +78,7 @@ function OutlineRow({ turn, to, open, replace, showError, agent, learningAgedOut
         )}
         {firstError !== null && <span className="truncate t-mono text-bad" data-first-error="">{firstError}</span>}
         <span className="mt-s1 flex flex-wrap items-center gap-x-s2 gap-y-s1 t-meta text-faint">
-          {turn.origin === 'agent_dispatch' && lead === null && <span>{turnOriginLabel(turn)}</span>}
+          {turn.origin === 'agent_dispatch' && lead === null && <span>{ORIGIN_LABEL.agent_dispatch}</span>}
           {MARK_WORDS.filter(([mark]) => turn.marks?.[mark] === true).map(([mark, word]) => <span key={mark} className="font-medium text-ink-2">{word}</span>)}
           {turn.failedTools > 0 && <span className="font-medium text-bad">{turn.failedTools.toLocaleString()} failed</span>}
           {turn.toolRollup != null && turn.mycoCalls > 0 && <span className="font-semibold text-primary">Myco {turn.mycoCalls.toLocaleString()}</span>}
@@ -144,11 +144,12 @@ export interface TurnRailProps {
   /** Whether stepping through turns leaves no history behind. */
   replace: boolean;
   agent: string | null;
+  author: string;
   now: number;
 }
 
 /** Search above the filters above the outline of turns; a row or a hit opens its turn. */
-export const TurnRail = forwardRef<HTMLDivElement, TurnRailProps>(function TurnRail({ search, filter, onFilter, order, onOrder, onNewest, outline, found, openId, linkTo, replace, agent, learningAgedOut = false, now }, listRef) {
+export const TurnRail = forwardRef<HTMLDivElement, TurnRailProps>(function TurnRail({ search, filter, onFilter, order, onOrder, onNewest, outline, found, openId, linkTo, replace, agent, author, learningAgedOut = false, now }, listRef) {
   const { params, draft, query } = search;
   const searching = query !== '';
   return (
@@ -157,7 +158,7 @@ export const TurnRail = forwardRef<HTMLDivElement, TurnRailProps>(function TurnR
         <SearchInput label="Search this session" placeholder="Search what happened in this session" value={draft.text} onChange={(event) => draft.setText(event.target.value)} />
         {draft.text !== '' && <Button variant="ghost" size="sm" onClick={() => { draft.reset(); params.clear(); }}>Clear</Button>}
       </div>
-      <FilterPills label="Show" options={FILTER_OPTIONS} value={searching ? null : filter} onChange={(next) => { if (searching) { draft.reset(); params.clear(); } onFilter(next); }} />
+      <FilterPills label="Show" options={filterOptions(author)} value={searching ? null : filter} onChange={(next) => { if (searching) { draft.reset(); params.clear(); } onFilter(next); }} />
       <div className="flex shrink-0 items-center justify-between gap-s2 t-meta text-faint">
         {searching
           ? <span aria-live="polite">{found.enabled && !found.isPending ? `${count(found.hits.length, 'turn')}${found.hasMore ? ' so far' : ''} match` : ' '}</span>

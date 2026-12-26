@@ -152,7 +152,7 @@ export async function heldAddress({ target }: Walker, persona: Persona, own: Hel
   for (const [remote, holder] of [...(sandbox ? [[nobodys, []]] as const : []), [active.remote, [active.projectId]], [archived.remote, [archived.projectId]]] as const) {
     await starts(remote);
     const answer = await ask('/members/projects/resolve', { rootKey: rootKey(), label: 'met', remote: `https://${remote}` });
-    expect({ remote, answer }).toEqual({ remote, answer: { persisted: false, code: 'no_project', ...(sandbox ? {} : { reasonCode: REPOSITORY_HELD_CODE }), reason } });
+    expect({ remote, answer }).toEqual({ remote, answer: { persisted: false, code: sandbox ? 'no_project' : REPOSITORY_HELD_CODE, reason } });
     expect(await ask('/members/projects/by-remote', { remote })).toEqual({ persisted: true, project: null });
     expect((await target.sql(`SELECT project_id AS id FROM project_remotes WHERE remote = ${lit(remote)}`)).map(({ id }) => id)).toEqual([...holder]);
   }

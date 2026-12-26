@@ -116,11 +116,9 @@ export { JOIN_PATH } from '@goondocks/myco-shared/member-protocol';
 
 /** The prefix of a server-named member id, minted when a join enrolls a new person. */
 export const MEMBER_ID_PREFIX = 'mem_';
-/** The one grammar of a member id: the prefix and up to 64 identity characters — long enough for the ids the v5 backfill named after machines. */
-export const MEMBER_ID_SEGMENT = `${MEMBER_ID_PREFIX}[A-Za-z0-9._-]{1,64}`;
+/** The one grammar of a stored member id: the prefix and up to 64 identity characters, or an id written without the prefix, whose member is listed and managed like any other. */
+export const MEMBER_ID_SEGMENT = '[A-Za-z0-9._-]{1,68}';
 export const MEMBER_ID = new RegExp(`^${MEMBER_ID_SEGMENT}$`);
-/** A member id as a removal names it: the prefix is optional, because a row written without one is still listed and has to be removable. */
-export const STORED_MEMBER_ID_SEGMENT = '[A-Za-z0-9._-]{1,68}';
 
 
 /**

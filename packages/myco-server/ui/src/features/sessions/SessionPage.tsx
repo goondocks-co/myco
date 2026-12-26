@@ -10,6 +10,7 @@ import { planPagePath } from '../../hooks/use-knowledge';
 import { PLAN_COLUMNS, planStatusWord, planTitle, progressWords, SPORE_TYPES, sporeStateWord, sporeTypePlural } from '../knowledge/words';
 import { useSporePages } from '../../hooks/use-intelligence';
 import { SEARCH_MIN_CHARS, useSearchPages } from '../../hooks/use-search';
+import { useMe } from '../../hooks/use-me';
 import { useMediaQuery } from '../../hooks/use-media-query';
 import { useIsAdmin } from '../../hooks/use-me';
 import { UNTITLED_REASON_TEXT, useSession, useSessionChildren, type SessionPlanRow, type SessionResponse, type SessionRow, type TurnFilter } from '../../hooks/use-sessions';
@@ -31,7 +32,7 @@ import { EVENT_TYPE_KEY, SessionEventList, useSessionEventFilters, type SessionE
 import { SessionOutcomes } from './Outcomes';
 import { ACTIVITY_FILTER_KEYS, SessionActivity } from './Activity';
 import { SessionFamilyTab, StartedByLine } from './Family';
-import { agentName, INCOMPLETE_REPLY_NOTICE, setAsideSentence, sporeLine, sporeTypeWord, spanWords } from './words';
+import { agentName, INCOMPLETE_REPLY_NOTICE, promptAuthor, setAsideSentence, sporeLine, sporeTypeWord, spanWords } from './words';
 
 const TABS = ['conversation', 'activity', 'outcomes', 'spores', 'plans', 'files', 'family'] as const;
 type Tab = (typeof TABS)[number];
@@ -129,12 +130,13 @@ function Reading({ answer, projectId, projectName, now, actions }: { answer: Ses
   const started = session.startedAt ?? session.firstReceivedAt;
   const name = projectName ?? 'A project';
   const agent = agentName(session.agent);
+  const author = promptAuthor(session, useMe().data?.member?.id ?? null);
   const failures = failedToolWords(answer, agent);
   const listHref = useListHref();
   const setAside = setAsideSentence(answer.setAside);
   useFollowLive(projectId, session);
   const content: Record<Tab, ReactNode> = {
-    conversation: <Conversation learningAgedOut={answer.learningAgedOutAt != null} projectId={projectId} sessionId={session.sessionId} agent={session.agent} contexts={answer.turnContexts} turnsTotal={answer.turns} typedTotal={answer.personTurns} now={now} />,
+    conversation: <Conversation learningAgedOut={answer.learningAgedOutAt != null} projectId={projectId} sessionId={session.sessionId} agent={session.agent} contexts={answer.turnContexts} turnsTotal={answer.turns} typedTotal={answer.personTurns} author={author} now={now} />,
     activity: <SessionActivity projectId={projectId} sessionId={session.sessionId} now={now} />,
     outcomes: <SessionOutcomes projectId={projectId} sessionId={session.sessionId} now={now} />,
     spores: <SessionSpores projectId={projectId} sessionId={session.sessionId} now={now} />,
@@ -182,7 +184,7 @@ function Reading({ answer, projectId, projectName, now, actions }: { answer: Ses
             {setAside !== null && <p className="t-small text-muted">{setAside}</p>}
             <div className="flex flex-wrap gap-s2" data-session-counts="">
               <CountButton value={answer.turns} onClick={() => openFilter('all')}>{answer.turns === 1 ? 'turn' : 'turns'}</CountButton>
-              <CountButton value={answer.personTurns} onClick={() => openFilter('you')}>from you</CountButton>
+              <CountButton value={answer.personTurns} onClick={() => openFilter('you')}>from {author}</CountButton>
               <CountButton>{countEvidence(answer, 'toolCalls', 'tool call', undefined, agent)}</CountButton>
               <CountButton tone={counts.failedTools > 0 ? 'bad' : undefined} value={failures.value} onClick={() => openFilter('failed')}>{failures.label}</CountButton>
               <CountButton tone={counts.mycoCalls > 0 ? 'primary' : undefined} value={answer.visibility.mycoCalls === 'recorded' ? counts.mycoCalls : undefined} onClick={() => openFilter('myco')}>{answer.visibility.mycoCalls === 'recorded' ? (counts.mycoCalls === 1 ? 'Myco call' : 'Myco calls') : countEvidence(answer, 'mycoCalls', 'Myco call', undefined, agent)}</CountButton>

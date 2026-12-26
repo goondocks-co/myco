@@ -56,6 +56,7 @@ export const IMPORT_STOP_WORDS: Readonly<Record<string, string>> = {
 
 export function importHttpCause(status: number | undefined, fromMyco = false): string {
   if (status === undefined) return 'a network request failed; check the connection and run the command again';
+  if (status < 300) return 'the Deployment’s answer was cut short; run the command again to resume safely';
   if (status === 401) return fromMyco ? IMPORT_STOP_WORDS.unauthorized! : IMPORT_STOP_WORDS.route_missing!;
   if (status === 403 && !fromMyco) return 'HTTP 403 before Myco answered, likely a security rule; ask the operator to check Cloudflare Security Events and allow this upload, then run the command again';
   if (status === 403) return 'Myco refused access (HTTP 403); ask an owner or admin to check this machine’s access, then run the command again';

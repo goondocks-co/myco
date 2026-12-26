@@ -1,5 +1,6 @@
 import { OWNER_UNCLAIMED, RUNNER_NEEDS_ADMIN, SIGN_IN_WAIT } from '@goondocks/myco-shared/setup-guidance';
 import { hostname as osHostname, platform } from 'node:os';
+import { deviceRefusal } from '@goondocks/myco-shared/member-protocol';
 import { getMachineId } from '../machine-id.js';
 import { getPluginVersion } from '../version.js';
 import { deploymentUrl } from '../member/registry.js';
@@ -11,7 +12,7 @@ import { committedWith, RUNNER_POLL_PATH, type RunnerContact } from '../runner/r
 import { resolveMycoHome } from '../paths/home.js';
 import { runDeviceFlow, type DeviceFlowSpec, type DeviceGrant } from './device-flow.js';
 import { parseFlags } from './flags.js';
-import { defaultRunnerName, RUNNER_ADDRESS_RULE, runnerRemovalWords, RUNNER_NAME_PATTERN, runnerServerUrl, type RunnerCliDeps } from './runner-deps.js';
+import { defaultRunnerName, RUNNER_ADDRESS_RULE, runnerRemovalWords, RUNNER_NAME_PATTERN, RUNNER_NAME_RULE, runnerServerUrl, type RunnerCliDeps } from './runner-deps.js';
 
 /** Poll errors after which the Deployment may nonetheless have committed the registration. */
 const MAYBE_COMMITTED_CODES: readonly string[] = ['unreachable', 'unreadable', 'expired_token', 'invalid_grant'];
@@ -38,8 +39,12 @@ const runnerRegistration = (serverUrl: string, name: string, replace: boolean): 
   accept: (response, answer) => response.ok && answer.registered === true && typeof answer.runnerId === 'string'
     && typeof answer.name === 'string' && typeof answer.deploymentId === 'string'
     ? { runnerId: answer.runnerId, name: answer.name, deploymentId: answer.deploymentId } : null,
-  startRefusals: { no_owner: OWNER_UNCLAIMED + ' Then run myco runner register again.', not_admin: RUNNER_NEEDS_ADMIN },
+  startRefusals: { no_owner: OWNER_UNCLAIMED + ' Then run myco runner register again.', not_admin: RUNNER_NEEDS_ADMIN,
+    runner_not_found: `no runner to replace is named ${name}; name the one this machine was with --name <name>, or leave out --replace to register a new one`,
+    runner_name_ambiguous: `more than one runner is named ${name}; rename one of them on its machine's page in the dashboard, then try again`,
+  },
   refusals: {
+    runner_name_taken: `another runner is named ${name}: if it is this same machine registering again, run \`myco runner register ${serverUrl} --name ${name} --replace\`, otherwise choose another name with \`myco runner register ${serverUrl} --name <another>\``,
     access_denied: 'registration was denied in the dashboard; ask the owner or an admin to approve your code, then run myco runner register again',
     expired_token: `registration expired; run myco runner register ${serverUrl} --name ${name}${replace ? ' --replace' : ''} again`,
     invalid_grant: `registration has expired or was already used; run myco runner register ${serverUrl} --name ${name}${replace ? ' --replace' : ''} again`,
@@ -70,7 +75,7 @@ export async function registerRunner(args: readonly string[], deps: RunnerCliDep
   const named = flags.get('name');
   if (named === 'true') return fail('--name needs a value');
   let name = named ?? defaultRunnerName((deps.hostname ?? osHostname)());
-  if (!RUNNER_NAME_PATTERN.test(name)) return fail('a runner name is 1 to 64 letters, digits, dots, underscores or dashes');
+  if (!RUNNER_NAME_PATTERN.test(name)) return fail(RUNNER_NAME_RULE);
 
   const mycoHome = deps.mycoHome ?? resolveMycoHome();
   const replace = flags.get('replace') === 'true';
@@ -97,6 +102,7 @@ export async function registerRunner(args: readonly string[], deps: RunnerCliDep
   const commitContact = (lock: RunnerLock, candidate: string, contact: RunnerContact): boolean =>
     commit(lock, candidate, { runnerId: contact.runner.id, name: contact.runner.name, deploymentId: contact.runner.deploymentId }, contact);
 
+  let taken: string | undefined;
   const locked = await withRunnerLock(serverUrl, async (lock): Promise<boolean> => {
     const held = readRunnerRecord(serverUrl, mycoHome);
     if (held?.removed === true) return fail(runnerRemovalWords(serverUrl));
@@ -145,8 +151,10 @@ export async function registerRunner(args: readonly string[], deps: RunnerCliDep
     }
     if (TRANSIENT_CODES.includes(flow.code)) return fail(`${flow.reason} (${flow.code}); run \`${retry}\` again to pick it up`);
     clearPending(lock);
+    if (flow.code === deviceRefusal.key.runner_name_taken) { taken = displayName; return fail(flow.reason); }
     return fail(`${flow.reason} (${flow.code})`);
   }, mycoHome);
   if (!locked.held) return fail(`another myco runner process is working on ${serverUrl}${locked.holder === null ? '' : ` (process ${locked.holder.pid})`}`);
-  return locked.value;
+  const another = taken === undefined ? null : await deps.anotherName?.(taken) ?? null;
+  return another === null ? locked.value : registerRunner([positionals[0]!, '--name', another], deps);
 }

@@ -125,7 +125,9 @@ describe('machine settings effective contract', () => {
         await r.sync();
         await r.sync();
         const reset = await row();
-        expect(reset).toMatchObject(MACHINE_LEAF_SPECS[leaf]!.serverWritten ? { configured: true, source: 'configured', stored: behavior.valid } : { configured: false, source: 'default', stored: null });
+        // Clearing the answer to a question answers it with the default; any other leaf goes back to having none.
+        const { serverWritten, asked, default: none } = MACHINE_LEAF_SPECS[leaf]!;
+        expect(reset).toMatchObject(asked ? { configured: true, source: 'configured', stored: none } : serverWritten ? { configured: true, source: 'configured', stored: behavior.valid } : { configured: false, source: 'default', stored: null });
         expect(reset.revision).not.toBe(invalid.revision);
         expect(reset.effective).toEqual(behavior.consume(r.home));
       });

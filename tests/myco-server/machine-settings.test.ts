@@ -179,6 +179,10 @@ describe('a machine\'s settings', () => {
       expect(await answer({ folders })).toEqual({ persisted: true });
       expect(await held()).toEqual({ folders, unanswered: undefined });
     }
+    expect(await resetMachineLeaf(e.db, 'm_a', 'capture.auto_join_roots', 'mem_a', NOW)).toEqual({ applied: true });
+    expect(await held()).toEqual({ folders: [], unanswered: undefined });
+    e.sqlite.run("UPDATE member_credentials SET rotates=0,purpose='sandbox',bound_project_id='proj_1',source_enrollment_id='e' WHERE member_id='mem_a'");
+    expect(await answer({ folders: ['~/code'] })).toMatchObject({ persisted: false, code: 'not_admin' });
     expect(await blockFor(e.db, 'mem_b', 'm_b')).toEqual({ leaves: { ...AT_DEFAULT, 'capture.plan_dirs': [] } });
   });
 

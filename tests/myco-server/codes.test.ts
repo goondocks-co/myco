@@ -118,6 +118,11 @@ const DRIVERS: Record<Classifier, (r: Rig) => Promise<Response>> = {
   },
   no_machine_identity: (r) => r.post(r.anonymous.token, {}),
   no_project: (r) => r.fetch(memberPost(r.t1.token, {}, '/context/session', { [PROJECT_HEADER]: 'proj_absent' })),
+  repository_held: (r) => {
+    r.e.sqlite.run("INSERT INTO projects(project_id,name,created_at) VALUES('proj_theirs','theirs',1)");
+    r.e.sqlite.run("INSERT INTO project_remotes(remote,project_id,first_seen_at) VALUES('github.com/acme/theirs','proj_theirs',1)");
+    return r.fetch(memberPost(r.plain.token, { rootKey: 'a'.repeat(16), label: 'theirs', remote: 'https://github.com/acme/theirs.git' }, '/members/projects/resolve'));
+  },
   project_header: (r) => r.fetch(memberPost(r.t1.token, envelope({}), '/events', { [PROJECT_HEADER]: '' })),
   enrollment_unknown: (r) => r.join('u'.repeat(43)),
   identity_claimed: async (r) => {

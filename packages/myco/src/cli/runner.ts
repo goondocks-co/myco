@@ -19,7 +19,7 @@ import { sameProgram } from '../runner/program.js';
 import { getPluginVersion } from '../version.js';
 import { workerLogLine } from '../runner/log.js';
 import { workerHolder, workerLockDir } from '../runner/instance.js';
-import { isLiveRunner, listRunnerRecords, readRunnerRecord, recordRunnerContact, rememberRunnerRemoval, runnerDir } from '../runner/runner-registry.js';
+import { isLiveRunner, listRunnerRecords, readRunnerRecord, recordRunnerContact, rememberRunnerRemoval, runnerDir, runnerRunRoot } from '../runner/runner-registry.js';
 import { rotateRunnerCredential, runnerRenewer } from '../runner/runner-rotation.js';
 import { retiredRunnerHarnessNotices } from '@goondocks/myco-shared/runner-fleet';
 import { RUNNER_REMOVED_CODE } from '@goondocks/myco-shared/member-protocol';
@@ -44,7 +44,8 @@ Usage:
   myco runner rotate [--server <url>]
                                   Rotate this runner's credential now.
   myco runner update [--check | --now] [--server <url>] [--channel <alpha|beta|stable>] [--target-version <version>] [--ahead-of-server]
-                                  Update between runs; --now stops the service and updates immediately.
+                                  Update once the running job has finished. --now stops that job and
+                                  updates at once; the job starts again by itself after the update.
   myco runner status [--server <url>]
                                   Show registration, service, contact and harnesses.
   myco runner doctor [--server <url>]
@@ -57,7 +58,8 @@ Usage:
 register prints a link and a code. Open the link on a machine signed in to the
 dashboard, check the code and the runner's name, and approve. This terminal
 waits for approval; no browser is opened here, so it works over SSH. A bare
-host defaults to HTTPS. --replace requests new access for an existing runner.
+host defaults to HTTPS. A name another runner has is refused. --replace requests
+new access for an existing runner; on its own machine it needs no --name.
 After dashboard removal, run uninstall before registering again.
 
 By itself a runner updates no further than the release its server runs, and
@@ -71,7 +73,6 @@ registered with. One runner or worker serves a Deployment per machine: a second
 one waits until the first stops.
 `;
 
-const RUNS_DIRNAME = 'runs';
 const STEPS_DIRNAME = 'steps';
 const DIAGNOSTICS_DIRNAME = 'diagnostics';
 const SERVER_NEEDED = '--server needs the Deployment\'s address';
@@ -163,9 +164,9 @@ async function runVerb(args: readonly string[], deps: RunnerRunDeps): Promise<bo
     contactBody: () => ({ version: deps.version ?? getPluginVersion(), os: process.platform, update: updater.contactPayload() }),
     beforeContact: () => kickOperator(mycoHome, 'daily', undefined, deps.spawnOperator),
     onContact: async (body, takesWork) => {
-      const runner = body.runner as { id: string; deploymentId: string };
+      const runner = body.runner as { id: string; deploymentId: string; name?: string };
       if (runner.id !== record.runnerId) throw new Error('authenticated contact names a different runner');
-      if (!await recordRunnerContact(serverUrl, { runnerId: runner.id, deploymentId: runner.deploymentId }, (deps.now ?? Date.now)(), mycoHome)) {
+      if (!await recordRunnerContact(serverUrl, { runnerId: runner.id, deploymentId: runner.deploymentId, name: runner.name }, (deps.now ?? Date.now)(), mycoHome)) {
         if (!contactBusyLogged) log('runner record busy; contact timestamp was not saved');
         contactBusyLogged = true;
       } else contactBusyLogged = false;
@@ -178,6 +179,7 @@ async function runVerb(args: readonly string[], deps: RunnerRunDeps): Promise<bo
       if (!await recordRunnerContact(serverUrl, { runnerId: record.runnerId, deploymentId: record.deploymentId! }, at, mycoHome)) {
         log('runner record busy; lease contact timestamp was not saved');
       }
+      return await updater.asked(body.updateRequest) ? 'stop' : undefined;
     },
     onOfferAcknowledged: async (offer, at) => {
       if (!await recordRunnerContact(serverUrl, { runnerId: record.runnerId, deploymentId: record.deploymentId! }, at, mycoHome, offer)) {
@@ -193,7 +195,7 @@ async function runVerb(args: readonly string[], deps: RunnerRunDeps): Promise<bo
     },
     onClaim: () => updater.recordClaim(),
     onClaimCompleted: () => updater.recordClaim(true),
-    runRoot: path.join(dir, RUNS_DIRNAME),
+    runRoot: runnerRunRoot(serverUrl, mycoHome),
     stepRoot: path.join(dir, STEPS_DIRNAME),
     diagnosticRoot: path.join(dir, DIAGNOSTICS_DIRNAME),
     loginRoot: path.join(dir, RUNNER_LOGINS_DIRNAME),

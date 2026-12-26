@@ -83,8 +83,13 @@ describe('Runners page', () => {
 });
 
 describe('a runner’s machine page', () => {
-  it('leads with Working only while it holds a run, then whose list it follows, its recent runs and the release it reported, and updates it between runs', async () => {
-    const writes = mount('admin', { ...RUNNER, busy: { projectId: 'proj_1', projectName: 'Myco', task: 'title-summary', at: NOW, status: 'running', runId: 'run_1', leaseExpiresAt: NOW + 60000 } }, { route: MACHINE });
+  it('leads with Working only while it holds a run, then whose list it follows, its recent runs and the release it reported, and says what an update does to the job', async () => {
+    const busy = { ...RUNNER, busy: { projectId: 'proj_1', projectName: 'Myco', task: 'title-summary', at: NOW, status: 'running', runId: 'run_1', leaseExpiresAt: NOW + 60000 } };
+    mount('admin', busy, { route: MACHINE });
+    expect(await screen.findByText(/A job is running: titling and summarizing sessions for Myco\. An update waits for it to finish\./)).toBeTruthy();
+    cleanup();
+    const writes = mount('admin', { ...busy, capabilities: ['stops-for-update'] }, { route: MACHINE });
+    expect(await screen.findByText(/A job is running: titling and summarizing sessions for Myco\. An update stops it at once, and it starts again by itself afterwards\./)).toBeTruthy();
     expect((await verdictOf('Working')).textContent).toContain('Titling and summarizing sessions for Myco');
     expect(screen.getByText(/It reported macOS, arm64, version 2.0.0-alpha.2/)).toBeTruthy();
     expect((await screen.findByText('It uses the server’s list')).closest('[data-runner-agents]')!.textContent).toContain('Ready.');

@@ -36,6 +36,8 @@ export const STUB_PROFILE = {
 
 interface StubOptions {
   holdUntil?: string;
+  /** A file the stub stays for once it has written its turn's result. */
+  staysUntil?: string;
   ignoreTermination?: boolean;
   pidFile?: string;
   spawnedFile?: string;
@@ -54,9 +56,9 @@ const quote = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`;
 export function stubProfileHarness(options: StubOptions = {}): { detected: DetectedHarness; resolvedIsStub: boolean } {
   const dir = removeWhenTestsEnd(mkdtempSync(join(tmpdir(), 'myco-stub-profile-')));
   const binary = join(dir, PROFILE_STUB_BINARY);
-  const hold = options.holdUntil === undefined ? '' : [
+  const waitFor = (file: string | undefined): string => file === undefined ? '' : [
     `waited=0`,
-    `while [ ! -f ${quote(options.holdUntil)} ] && [ "$waited" -lt 1200 ]; do`,
+    `while [ ! -f ${quote(file)} ] && [ "$waited" -lt 1200 ]; do`,
     '  sleep 0.05',
     '  waited=$((waited + 1))',
     'done',
@@ -79,10 +81,11 @@ export function stubProfileHarness(options: StubOptions = {}): { detected: Detec
     options.spawnedFile === undefined ? '' : `printf '%s\\n' "$$" >> ${quote(options.spawnedFile)}`,
     options.pidFile === undefined ? '' : `printf '%s\\n' "$$" > ${quote(options.pidFile)}`,
     mcpRead,
-    hold,
+    waitFor(options.holdUntil),
     `printf '%s\\n' '{"type":"system","subtype":"init","session_id":"sess_stub","model":"claude-sonnet-5-5"}'`,
     ...(options.lines ?? ['{"type":"assistant","message":{"content":[{"type":"tool_use","id":"stub_myco","name":"mcp__myco__myco_run","input":{"op":"report"}}]}}']).map((line) => `printf '%s\\n' ${quote(line)}`),
     `printf '%s\\n' ${quote(options.ending ?? '{"type":"result","subtype":"success","is_error":false,"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}')}`,
+    waitFor(options.staysUntil),
   ].join('\n');
   writeFileSync(binary, script, { mode: 0o755 });
   chmodSync(binary, 0o755);

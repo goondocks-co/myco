@@ -81,7 +81,7 @@ import { handleTaskDescriptions, handleTaskNames, handleTaskStartPreview } from 
 import { handlePresence, handleWork, handleWorkNow } from './api/work.js';
 import { handleAttention } from './api/attention.js';
 import { storageOperation } from './api/storage-report.js';
-import { MAX_BLOB_BYTES, MEMBER_ID_SEGMENT, STORED_MEMBER_ID_SEGMENT } from './constants.js';
+import { MAX_BLOB_BYTES, MEMBER_ID_SEGMENT } from './constants.js';
 import { handleJoin } from './api/join.js';
 import { handleRefresh } from './auth/refresh.js';
 import { handleMemberCredentialRevoke } from './api/credential-revoke.js';
@@ -89,7 +89,7 @@ import { handleHarnessDispatch } from './api/harness.js';
 import { handleEvents } from './api/events.js';
 import { handleImportPlan } from './api/import.js';
 import { handleMcp } from './mcp/http.js';
-import { handleWorkerClaim, handleWorkerEnd, handleWorkerLease, handleWorkerModels, handleWorkerRepository, handleWorkerSteps, handleWorkerTest } from './api/worker.js';
+import { handleWorkerClaim, handleWorkerEnd, handleWorkerHandBack, handleWorkerLease, handleWorkerModels, handleWorkerRepository, handleWorkerSteps, handleWorkerTest } from './api/worker.js';
 
 /**
  * Who a dashboard session route admits, as the route table states it. The route's authorization decides each request, and a
@@ -209,6 +209,7 @@ const ROUTE_DECLARATIONS = [
   { authorization: handleWorkerTest.declaration, method: 'POST', path: '/worker/agent-tests/{testId}', pattern: /^\/worker\/agent-tests\/(?<testId>[A-Za-z0-9._-]{1,64})$/, auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, scope: 'deployment', deployment: handleWorkerTest },
   { authorization: handleWorkerLease.declaration, method: 'POST', path: '/worker/lease', auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, scope: 'deployment', deployment: handleWorkerLease },
   { authorization: handleWorkerEnd.declaration, method: 'POST', path: '/worker/end', auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, scope: 'deployment', deployment: handleWorkerEnd },
+  { authorization: handleWorkerHandBack.declaration, method: 'POST', path: '/worker/hand-back', auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, scope: 'deployment', deployment: handleWorkerHandBack },
   { authorization: handleWorkerSteps.declaration, method: 'POST', path: '/worker/steps', auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, scope: 'deployment', deployment: handleWorkerSteps },
   { authorization: handleWorkerRepository.declaration, method: 'POST', path: '/worker/repository', maxBodyBytes: MAX_REPOSITORY_REQUEST_BYTES, auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, scope: 'deployment', deployment: handleWorkerRepository },
   { authorization: handleWorkerModels.declaration, method: 'POST', path: '/worker/models', auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, scope: 'deployment', deployment: handleWorkerModels },
@@ -283,7 +284,7 @@ const ROUTE_DECLARATIONS = [
   { authorization: handleProcessedBody.declaration, method: 'GET', path: '/api/projects/{projectId}/processed/{kind}/{id}', pattern: new RegExp(`^/api/projects/(?<projectId>${PROJECT_ID_SEGMENT})/processed/(?<kind>prompt|response|plan|tool-input|tool-output|attachment)/(?<id>${ID_SEGMENT})$`), auth: 'session', authority: 'member', handler: handleProcessedBody },
   { authorization: handleBlobRead.declaration, method: 'GET', path: '/api/projects/{projectId}/blobs/{key}', pattern: new RegExp(`^/api/projects/(?<projectId>${PROJECT_ID_SEGMENT})/blobs/(?<key>[0-9a-f]{64})$`), auth: 'session', authority: 'member', raw: 'blob', handler: handleBlobRead },
   { authorization: handleMembers.declaration, method: 'GET', path: '/api/members', auth: 'session', authority: 'member', handler: handleMembers },
-  { authorization: handleRevokeMember.declaration, method: 'POST', path: '/api/members/{memberId}/revoke', pattern: new RegExp(`^\\/api\\/members\\/(?<memberId>${STORED_MEMBER_ID_SEGMENT})\\/revoke$`), auth: 'session', authority: 'admin', handler: handleRevokeMember },
+  { authorization: handleRevokeMember.declaration, method: 'POST', path: '/api/members/{memberId}/revoke', pattern: new RegExp(`^\\/api\\/members\\/(?<memberId>${MEMBER_ID_SEGMENT})\\/revoke$`), auth: 'session', authority: 'admin', handler: handleRevokeMember },
   { authorization: handleIssueMemberLink.declaration, method: 'POST', path: '/api/members/{memberId}/link-github', pattern: new RegExp(`^\\/api\\/members\\/(?<memberId>${MEMBER_ID_SEGMENT})\\/link-github$`), auth: 'session', authority: 'admin', handler: handleIssueMemberLink },
   { authorization: handleInvitations.declaration, method: 'GET', path: '/api/enrollment', auth: 'session', authority: 'admin', handler: handleInvitations },
   { authorization: handleMintInvitation.declaration, method: 'POST', path: '/api/enrollment', auth: 'session', authority: 'admin', handler: handleMintInvitation },

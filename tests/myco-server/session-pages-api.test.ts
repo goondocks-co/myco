@@ -98,6 +98,10 @@ describe('the session pages', () => {
     const across = (await get('/api/sessions')).body.rows as Record<string, unknown>[];
     const detail = (await get('/api/projects/proj_1/sessions/s1')).body.session as Record<string, unknown>;
     const own = (await get('/api/projects/proj_1/sessions/s_own')).body.session as Record<string, unknown>;
+    // Two members of one name are told apart by id; a name asks for both.
+    sqlite.run("UPDATE members SET label='chris' WHERE id='mem_machine_1'");
+    const of = async (member: string) => ((await get(`/api/sessions?member=${member}`)).body.rows as { sessionId: string }[]).map((r) => r.sessionId).sort();
+    expect([await of('mem_a'), await of('mem_machine_1'), await of('chris')]).toEqual([['s1'], ['s_own'], ['s1', 's_own']]);
     // Another member's session names that member, and never the machine it came from.
     for (const row of [list.find((r) => r.sessionId === 's1')!, across.find((r) => r.sessionId === 's1')!, detail]) {
       expect([row.memberLabel, row.runtimeLabel, row.runtimeKind]).toEqual(['chris', null, 'host']);

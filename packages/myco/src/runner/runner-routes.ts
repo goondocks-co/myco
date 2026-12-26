@@ -10,6 +10,8 @@ import { classifyEventAnswer, credentialFetch, ServerClient, type FetchLike, typ
 import type { RunnerUpdateContact } from './update.js';
 
 export const RUNNER_CONTACT_PATH = '/runners/contact';
+/** Where a runner gives back the job it stopped to update its machine. A server that serves no such route gets it back when its lease ends. */
+export const RUNNER_HAND_BACK_PATH = '/worker/hand-back';
 export const RUNNER_POLL_PATH = '/auth/runner/poll';
 export { RUNNER_ROTATE_PATH } from '../member/transport.js';
 const JSON_CONTENT_TYPE = 'application/json';

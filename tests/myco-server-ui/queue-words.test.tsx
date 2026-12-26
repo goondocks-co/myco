@@ -34,7 +34,7 @@ describe('a queued run in the reader\'s words', () => {
   });
 
   it('says first that a server update stopped it', () => {
-    expect(queuedWords({ ...quiet, waitReason: 'worker', taskQueued: 1, stoppedNote: STOPPED_FOR_UPDATE_WORDS }, NOW)).toStartWith('Stopped for a server update. The work starts again by itself. Next in');
+    expect(queuedWords({ ...quiet, waitReason: 'worker', taskQueued: 1, stoppedNote: STOPPED_FOR_UPDATE_WORDS.server }, NOW)).toStartWith('Stopped for a server update. The work starts again by itself. Next in');
   });
 
   it('invents no count or age it wasn\'t given', () => {
