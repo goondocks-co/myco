@@ -377,7 +377,8 @@ describe('Needs you', () => {
     expect(await kinds(NOW, producer('complete', NOW - 30 * HOUR))).toEqual([]);
     expect((await read(NOW, producer('complete', NOW - 49 * HOUR))).items).toEqual([{ kind: 'backup_overdue', tone: 'warn', lastBackupAt: NOW - 49 * HOUR, intervalHours: 24 }]);
     sqlite.run(`INSERT INTO backups (id, key, created_at, size_bytes, counts_json, schema_version, producer) VALUES ('bk_1', 'backups/bk_1', ?, 1, '{}', 57, 'mem_machine_1')`, [NOW - 10 * HOUR]);
-    expect(await kinds(NOW, producer('failed', NOW - HOUR))).toEqual([]);
+    // An export an earlier server stored is no backup.
+    expect((await read(NOW, producer('failed', NOW - HOUR))).items).toEqual([{ kind: 'backup_overdue', tone: 'warn', lastBackupAt: null, intervalHours: 24 }]);
     const unreadable = await read(NOW, { recovery: { status: async () => { throw new Error('paused'); } } });
     expect(unreadable).toMatchObject({ items: [], unavailable: ['backup_overdue'] });
   });
