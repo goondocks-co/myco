@@ -11,6 +11,8 @@ import type { ServerEnv } from './adapters.js';
 import { acquireRecoveryHold, deferringOperatorHold, openRecoveryHold, readRecoveryHold, releaseOperatorHold, releaseRecoveryHold, type OperatorHoldRelease, type RecoveryHoldSource } from '../db/recovery/holds.js';
 import type { HoldSettlement } from './recovery-producer.js';
 import { classify, emit } from '../telemetry.js';
+import { JobFailure } from './job-failure.js';
+import type { JobOutcome } from './jobs-run.js';
 import { within } from './recovery-inventory.js';
 
 /** How long settling a hold may wait for the producer's answer before the hold is kept, unverified, for the next pass. */
@@ -104,10 +106,11 @@ export async function holdSettlementDue(env: Pick<ServerEnv, 'db'>): Promise<boo
   return await openHold(env) !== null;
 }
 
-/** The tick job: settle the open hold, if any. Answers 1 when this pass released a hold. */
-export async function recoveryHoldRelease(env: ServerEnv, now: number): Promise<number> {
+/** The tick job: settle the open hold, if any. Answers 1 when this pass released a hold, and a failure when no producer answered for it. */
+export async function recoveryHoldRelease(env: ServerEnv, now: number): Promise<number | JobOutcome> {
   const settled = await settleOpenHold(env, now);
-  return settled !== null && settled !== 'unverified' && settled.state !== 'open' ? 1 : 0;
+  if (settled === 'unverified') return { changed: 0, more: false, failure: new JobFailure('recovery_hold_unverified') };
+  return settled !== null && settled.state !== 'open' ? 1 : 0;
 }
 
 /**

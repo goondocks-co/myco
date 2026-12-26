@@ -368,6 +368,13 @@ describe('Health', () => {
     expect(document.querySelector('[data-well-line="database"]')!.textContent).toContain('Couldn’t check store checks just now.');
   });
 
+  it('says that something newer than the page needs attention in one line, and still answers the rest', async () => {
+    server(routes({ '/api/attention': () => Response.json({ items: [{ kind: 'moon_phase_wrong', tone: 'warn', retrying: true }], unavailable: ['moon_phase_wrong'], storage: ROOMY_STORAGE }) }));
+    mount('/status/health');
+    expect(await screen.findByText('Myco needs attention. Refresh this page to see what it is.')).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/undefined|moon/);
+  });
+
   it('words a transcript that stopped being read with its next step, and no raw id', async () => {
     server(routes({
       '/api/attention': () => Response.json({ items: [{ kind: 'transcripts_stopped', tone: 'warn', projectId: MYCO, transcripts: 2, latestAt: NOW,

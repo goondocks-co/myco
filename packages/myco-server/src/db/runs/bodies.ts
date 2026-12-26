@@ -164,18 +164,20 @@ const dueBodies = (report: DueReport): DueBody[] => {
 /**
  * Moves one page of settled bodies. A body that cannot move is marked and left on its row, named in telemetry, and
  * skipped until its backoff passes, so it never holds the bodies behind it; the pass stops when a page comes back short.
+ * `failed` counts the bodies that did not move, and is absent when every one did.
  */
-export async function moveRunBodies(env: ContentStore, now: number, page = RUN_BODY_PAGE): Promise<{ changed: number; more: boolean }> {
+export async function moveRunBodies(env: ContentStore, now: number, page = RUN_BODY_PAGE): Promise<{ changed: number; more: boolean; failed?: number }> {
   const cutoff = now - RUN_BODY_SETTLE_MS;
   const [runs, reports] = await readSet(env.db, dueInstructions.bind(cutoff, now, page), dueReports.bind(cutoff, now, page));
   const due: DueBody[] = [
     ...runs.map((row): DueBody => ({ kind: 'instruction', projectId: row.projectId, runId: row.runId, item: 0, body: row.body })),
     ...reports.flatMap(dueBodies),
   ];
-  let changed = 0, unmarked = false;
+  let changed = 0, failed = 0, unmarked = false;
   for (const body of due) {
     try { await moveBody(env, body, now); changed++; }
     catch (error) {
+      failed++;
       const failure = moveFailure(error);
       const failures = await recordBodyFailure(env.db, body, failure, now).catch((marking: unknown) => {
         unmarked = true;
@@ -185,7 +187,7 @@ export async function moveRunBodies(env: ContentStore, now: number, page = RUN_B
       emit({ kind: 'run_body_move_failed', projectId: body.projectId, runId: body.runId, bodyKind: body.kind, item: body.item, error: failure, failures });
     }
   }
-  return { changed, more: !unmarked && (runs.length === page || reports.length === page) };
+  return { changed, more: !unmarked && (runs.length === page || reports.length === page), ...(failed === 0 ? {} : { failed }) };
 }
 
 const bodyRef = read<[project: string, run: string, kind: string, item: number], { key: string | null; size: number | null; generation: string | null }>({ name: 'runs.bodyRead', sql:

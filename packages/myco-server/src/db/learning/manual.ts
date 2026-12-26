@@ -14,10 +14,10 @@ export const MANUAL_LEARNING_INDEX_SQL = `CREATE INDEX IF NOT EXISTS idx_agent_r
 export const manualCardRequestSql = (scope?: { project: string; session: string }): string =>
   `EXISTS(SELECT 1 FROM agent_runs r INDEXED BY idx_agent_runs_manual_learning WHERE ${MANUAL_LEARNING_REQUEST}${scope === undefined ? '' : ` AND r.project_id=${scope.project} AND ${MANUAL_LEARNING_SESSION}=${scope.session}`})`;
 
-/** Manual requests seek their own Project's sessions, independent of the automatic ready relation. */
-export const manualCardSessionsSql = (project: string): string => `agent_runs r INDEXED BY idx_agent_runs_manual_learning
+/** Manual requests seek their own Project's sessions, independent of the automatic ready relation; every Project's where none is named. */
+export const manualCardSessionsSql = (project?: string): string => `agent_runs r INDEXED BY idx_agent_runs_manual_learning
   JOIN learning_sessions l ON l.project_id=r.project_id AND l.session_id=${MANUAL_LEARNING_SESSION}
-  AND r.project_id=${project} AND ${MANUAL_LEARNING_REQUEST}`;
+  AND ${project === undefined ? '' : `r.project_id=${project} AND `}${MANUAL_LEARNING_REQUEST}`;
 
 export const manualLearningNeedsCardsSql = (scope: { project: string; run: string }): string => `EXISTS(
   SELECT 1 FROM agent_runs r JOIN learning_sessions l ON l.project_id=r.project_id AND l.session_id=${MANUAL_LEARNING_SESSION}

@@ -421,6 +421,7 @@ export function createServer(deps: ServerDeps) {
           if (member === null) return anonymous();
           if (matched.route.authorization === undefined) return forbiddenToMember();
         }
+        if (!matched.named) return sessionRefusal(deny('not_found'));
         const bodyBound = (matched.route as { maxBodyBytes?: number }).maxBodyBytes ?? MAX_BODY_BYTES;
         const bounded = await boundedRequest(request, bodyBound);
         if (bounded === null) return refuseOversized(bodyBound);

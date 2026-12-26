@@ -629,7 +629,7 @@ describe('why a wake of the titling convergence dispatched nothing', () => {
     r.session('behind', { imported: false, endedAt: NOW - 1000 });
     const env = { ...r.env, db: failingStatement(r.env.db, 'sessionTitle.claimAutomatic', { times: TITLING_BACKFILL_BATCH }).store };
     const events = waits();
-    expect(await backfillTitles(env, NOW, 'idle')).toBe(0);
+    await expect(backfillTitles(env, NOW, 'idle')).rejects.toThrow('title_not_started');
     expect(events).toEqual([{ kind: 'titling_backfill_waiting', wait: 'skipped', until: null, outcomes: { error: TITLING_BACKFILL_BATCH } }]);
     expect(await backfillTitles(env, NOW + 1, 'idle')).toBe(1);
     expect(r.runs().map((run) => run.sessionId)).toEqual(['behind']);

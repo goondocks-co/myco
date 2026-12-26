@@ -33,12 +33,22 @@ const REFUSAL_WORDS: Readonly<Record<ConnectRefusalCode, string>> = {
   repository_held: REPOSITORY_HELD,
 };
 
+/** The codes that name only the kind of refusal, whose reason is written for an operator. */
+const GENERAL_REFUSALS: ReadonlySet<string | undefined> = new Set([undefined, 'bad_request', 'not_found', 'forbidden', 'conflict']);
 
+/** The server's own sentence for a refusal a newer server names by a code this page does not know; null for any other failure. */
+function newerRefusalWords(error: ApiError): string | null {
+  if (error.status >= 500 || GENERAL_REFUSALS.has(error.code)) return null;
+  const reason: unknown = Reflect.get(Object(error.body), 'reason');
+  return typeof reason === 'string' && reason.trim() !== '' ? reason : null;
+}
 
-/** A refused connect in words, by the code the server names it with, never by the server's own words. */
+/** A refused connect in words, by the code the server names it with; the server's own words only for a code this page does not know. */
 export function refusalWords(error: unknown): string {
   if (error instanceof ApiError) {
     if (connectRefusal.has(error.code)) return REFUSAL_WORDS[error.code];
+    const newer = newerRefusalWords(error);
+    if (newer !== null) return newer;
     if (error.status === 403) return 'Only the member this machine belongs to can connect its repositories.';
     if (error.status === 404) return 'Myco couldn’t connect it: the repository, its machine or the project has changed. Refresh and try again.';
     if (error.status === 400) return 'Myco couldn’t connect it to that project. Choose another.';
@@ -76,9 +86,11 @@ export function RepositoryItem({ item, folders = [], now, admin, onConnect }: {
   );
 }
 
-/** A refused dismissal in words, by what the server answered, never by its own words. */
+/** A refused dismissal in words, by what the server answered; its own words only for a code this page does not know. */
 function dismissRefusalWords(error: unknown): string {
   if (error instanceof ApiError && error.code === 'dismissed_list') return 'This machine’s list of dismissed repositories can’t take any more. Ask again about some on the machine’s page first.';
+  const newer = error instanceof ApiError ? newerRefusalWords(error) : null;
+  if (newer !== null) return newer;
   if (error instanceof ApiError && error.status === 404) return 'It’s no longer waiting: it was connected or dismissed already, or its machine left.';
   if (error instanceof ApiError && error.status === 400) return 'Myco couldn’t use that folder. Start it with ~/ or / and name a folder below it.';
   return 'Myco couldn’t dismiss it just now. Try again.';

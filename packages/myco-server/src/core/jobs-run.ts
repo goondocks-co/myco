@@ -82,10 +82,12 @@ export const JOB_BATCH = 500;
  */
 type JobRun = (env: ServerEnv, now: number, state: PowerState, context?: { drainOnly: boolean }) => Promise<number | JobOutcome>;
 
-/** What a draining job answers: rows it changed, and whether work remains for another pass. */
+/** What a job answers: rows it changed, whether work remains for another pass, and what failed while the rest went on. */
 export interface JobOutcome {
   changed: number;
   more: boolean;
+  /** Set when any part of the pass failed, whatever else it did or has left: the pass is never counted as working. */
+  failure?: JobFailure;
   /** Delay before another bounded pass, or the default drain cadence. */
   continueAfterMs?: number;
 }
@@ -100,7 +102,7 @@ export interface JobOutcome {
  * A refusal is recorded rather than retried: the next admission waits the same interval whether the last attempt
  * completed or failed, and the owner's status carries what happened.
  */
-async function scheduledRecoveryExport(env: ServerEnv, now: number): Promise<number> {
+async function scheduledRecoveryExport(env: ServerEnv, now: number): Promise<number | JobOutcome> {
   const schedule = await recoveryScheduleOf(env, now);
   if (!schedule.supported) return 0;
   if (!schedule.configured) {
@@ -110,9 +112,10 @@ async function scheduledRecoveryExport(env: ServerEnv, now: number): Promise<num
   // An attempt in flight is carried on, never replaced: a producer whose work runs elsewhere is asked here, and
   // one driven by its own clock implements none of this.
   if (attemptAdvancing(schedule)) {
-    await env.recovery?.resumeAttempt?.().catch((error: unknown) => {
+    try { await env.recovery?.resumeAttempt?.(); } catch (error) {
       emit({ kind: 'recovery_resume_refused', error_class: classify(error) });
-    });
+      return { changed: 0, more: false, failure: new JobFailure('recovery_resume_refused') };
+    }
     return 0;
   }
   if (!schedule.due) return 0;
@@ -132,7 +135,7 @@ async function scheduledRecoveryExport(env: ServerEnv, now: number): Promise<num
  * pass at a time with admission. The pass is bounded by a file budget, so a staging holding many objects is
  * released over several wakes rather than one unbounded invocation.
  */
-async function pruneRecoveryStagings(env: ServerEnv, _now: number): Promise<number> {
+async function pruneRecoveryStagings(env: ServerEnv, _now: number): Promise<number | JobOutcome> {
   if (env.recovery === undefined) return 0;
   const policy = await stagingPrunePolicy(env);
   if (policy === null) return 0;
@@ -143,7 +146,7 @@ async function pruneRecoveryStagings(env: ServerEnv, _now: number): Promise<numb
       released_stagings: report.releasedStagings, pending: report.pending, refused: report.refused ?? 'none',
     });
   }
-  return report.releasedStagings;
+  return { changed: report.releasedStagings, more: false, ...(report.refused === null ? {} : { failure: new JobFailure('recovery_prune_refused') }) };
 }
 
 /** The retention window in days from the Deployment's leaf, clamped to the leaf's bounds; unset means the default. */
@@ -285,9 +288,8 @@ const scheduledMaintenance = (check: MaintenanceCheck): JobRun => async (env, no
 /** Every declared job's implementation, by name. A declared job absent here is refused by a gate, never skipped in silence. */
 export const JOB_IMPLEMENTATIONS: Readonly<Record<string, JobRun>> = {
   'projection-catch-up': async (env) => {
-    const result = await catchUpProjections(env.db, { blobs: env.blobs });
-    if (result.failures !== undefined && !result.more) throw new JobFailure('projection_catchup_failed');
-    return result;
+    const { changed, more, failures } = await catchUpProjections(env.db, { blobs: env.blobs });
+    return { changed, more, ...(failures === undefined ? {} : { failure: new JobFailure('projection_catchup_failed') }) };
   },
   'spend-expiry': (env, now) => expireSpend(env.db, now),
   'estimate-refresh': (env,now)=>refreshEstimates(env.db,now),
@@ -299,13 +301,16 @@ export const JOB_IMPLEMENTATIONS: Readonly<Record<string, JobRun>> = {
     return runEmbeddingJob(env, now, { sweepOnly: context?.drainOnly === true || !allowDispatch, allowDispatch });
   },
   'search-index': async (env, now) => {
-    const changed = await reconcileSearchIndex(env.db, env.blobs, now);
-    return { changed, more: await searchBlobsDue(env.db, now) };
+    const { changed, failed } = await reconcileSearchIndex(env.db, env.blobs, now);
+    return { changed, more: await searchBlobsDue(env.db, now), ...(failed ? { failure: new JobFailure('search_index_failed') } : {}) };
   },
   'agent-run-retention': agentRunRetention,
   [TELEMETRY_JOB]: (env, now) => runTelemetryWork(env.db, now),
   'run-hour-retention': (env, now) => pruneRunHours(env.db, now, JOB_BATCH),
-  'run-body-move': (env, now) => moveRunBodies(env, now),
+  'run-body-move': async (env, now) => {
+    const { changed, more, failed } = await moveRunBodies(env, now);
+    return { changed, more, ...(failed === undefined ? {} : { failure: new JobFailure('run_body_move_failed') }) };
+  },
   'run-stale-sweep': runStaleSweep,
   // #1158 join UX
   'invite-expiry': inviteExpiry,
@@ -321,9 +326,8 @@ export const JOB_IMPLEMENTATIONS: Readonly<Record<string, JobRun>> = {
   [SESSION_PACK_JOB]: (env, now) => retireSessionPacks(env, now),
   [RETIRED_RECORDS_JOB]: retireRecords,
   'session-deletion': async (env, now) => {
-    const result = await advanceSessionDeletions(env.db, now, undefined, env.platform?.classifyError, env.blobs);
-    if (result.failed > 0 && !result.more) throw new JobFailure('session_deletion_failed');
-    return result;
+    const { changed, more, failed } = await advanceSessionDeletions(env.db, now, undefined, env.platform?.classifyError, env.blobs);
+    return { changed, more, ...(failed === 0 ? {} : { failure: new JobFailure('session_deletion_failed') }) };
   },
   'transcript-reread': (env, now) => advanceRereads(env.db, now),
   'storage-content-cleanup': (env,now)=>storageCleanup(env,now),
@@ -335,7 +339,8 @@ export const JOB_IMPLEMENTATIONS: Readonly<Record<string, JobRun>> = {
     const prepared = await reconcileArchivePreparations(env.db, now);
     const drained = await drainObjectReleases(env, now);
     return { changed: prepared + drained.expired + drained.deleted + drained.decided,
-      more: await objectReleaseBacklogged(env, now, drained) || await archivePreparationsPending(env.db, now) };
+      more: await objectReleaseBacklogged(env, now, drained) || await archivePreparationsPending(env.db, now),
+      ...(drained.unacknowledged > 0 || drained.walkFailed ? { failure: new JobFailure('object_release_failed') } : {}) };
   },
   [MAINTENANCE_JOB.optimize]: scheduledMaintenance('optimize'),
   [MAINTENANCE_JOB.integrity]: scheduledMaintenance('integrity'),

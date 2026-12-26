@@ -22,6 +22,7 @@ import {
   JOB_BATCH,
   RUN_RETENTION_DAYS_DEFAULT,
 } from '@myco-server-worker/core/jobs-run.js';
+import { JobFailure } from '@myco-server-worker/core/job-failure.js';
 import { STALE_RUN_ERROR } from '@myco-server-worker/core/reader-codes.js';
 import { SERVER_JOBS, SESSION_PACK_JOB, TELEMETRY_JOB } from '@myco-server-worker/core/jobs.js';
 import { lastActivityAt, REQUEST_STAMP_INTERVAL_MS, stampRequest } from '@myco-server-worker/core/activity.js';
@@ -286,6 +287,36 @@ describe('run-stale-sweep', () => {
     expect(await items(last)).toEqual([{ kind: 'job_failing', tone: 'warn', affects: 'cleanup', jobs: ['agent-run-retention'], reason: 'Error:unknown', failures: 4, since: NOW, latestAt: last }]);
     await runTick(f.env, last + 60_000);
     expect({ kept: kept(), items: await items(last + 60_000) }).toEqual({ kept: [], items: [] });
+  });
+
+  it('counts a pass that failed in part and still asks for the rest of its work', async () => {
+    const f = fixture();
+    f.seedSession('s1', NOW - POWER_THRESHOLDS.sleepMs);
+    const job = spyOn(JOB_IMPLEMENTATIONS as Record<string, (typeof JOB_IMPLEMENTATIONS)[string]>, 'spend-expiry')
+      .mockResolvedValue({ changed: 2, more: true, failure: new JobFailure('projection_catchup_failed') });
+    try {
+      for (const at of [NOW, NOW + 60_000]) {
+        const report = await runTick(f.env, at);
+        expect(report.jobs.find(({ name }) => name === 'spend-expiry')).toEqual({ name: 'spend-expiry', changed: 2, failed: 'unknown', more: true });
+        expect(report.nextWakeMs).toBe(CHAINED_WAKE_MS);
+      }
+    } finally { job.mockRestore(); }
+    expect(f.sqlite.query('SELECT job, failures, reason FROM job_failures').all()).toEqual([{ job: 'spend-expiry', failures: 2, reason: 'projection_catchup_failed' }]);
+  });
+
+  it('keeps a failure a later wake counted while an earlier one worked, and never dates it back', async () => {
+    const f = fixture();
+    f.seedSession('s1', NOW - POWER_THRESHOLDS.sleepMs);
+    const broken: ServerEnv = { ...f.env, db: failingStatement(f.env.db, 'runs.retireEligible').store };
+    const kept = () => f.sqlite.query('SELECT failures, last_failed_at AS at FROM job_failures').all();
+    await runTick(broken, NOW);
+    const during = changingAtStatement(f.env.db, 'maintenance.clearJobFailures', () => runTick(broken, NOW + 120_000));
+    await runTick({ ...f.env, db: during.store }, NOW + 60_000);
+    expect({ landed: during.landed(), kept: kept() }).toEqual({ landed: true, kept: [{ failures: 2, at: NOW + 120_000 }] });
+    await runTick(broken, NOW + 60_000);
+    expect(kept()).toEqual([{ failures: 3, at: NOW + 120_000 }]);
+    await runTick(f.env, NOW + 180_000);
+    expect(kept()).toEqual([]);
   });
 
   it('ends its wake as it would when the record of failures cannot be read', async () => {

@@ -11,24 +11,6 @@ export function instantParam(url: Pick<URL, 'searchParams'>, name: string): numb
   return Number(raw);
 }
 
-/** The longest id a record's path segment names. */
-const MAX_ID_CHARS = 192;
-
-/**
- * The id a path segment names, or null where it names none. Ingest and the claim route admit any non-empty id within
- * their bound, so one may carry spaces, `+`, `~`, `#` or non-ASCII: the segment arrives percent-encoded, and it is
- * decoded and bounded rather than matched against a narrower grammar that would list a record and then never open it.
- */
-export function idParam(raw: string | undefined, max = MAX_ID_CHARS): string | null {
-  let decoded: string;
-  try {
-    decoded = decodeURIComponent(raw ?? '');
-  } catch {
-    return null;
-  }
-  return decoded.length > 0 && decoded.length <= max ? decoded : null;
-}
-
 /** An absent or out-of-scope entity. Never 403: a 403 confirms the thing exists. */
 export const notFound = (): Response => Response.json({ error: 'not_found' }, { status: 404 });
 

@@ -19,16 +19,21 @@ const held = read<[], JobFailureRow>({ name: 'maintenance.jobFailures',
 const record = write<[failed: string, now: number]>({ name: 'maintenance.recordJobFailures',
   sql: `INSERT INTO job_failures (job, failures, first_failed_at, last_failed_at, reason)
     SELECT json_extract(value, '$.job'), 1, ?2, ?2, substr(json_extract(value, '$.reason'), 1, ${REASON_CHARS}) FROM json_each(?1) WHERE true
-    ON CONFLICT (job) DO UPDATE SET failures = failures + 1, last_failed_at = excluded.last_failed_at, reason = excluded.reason` });
-const clear = write<[jobs: string]>({ name: 'maintenance.clearJobFailures',
-  sql: 'DELETE FROM job_failures WHERE job IN (SELECT value FROM json_each(?1))' });
+    ON CONFLICT (job) DO UPDATE SET failures = failures + 1, last_failed_at = MAX(last_failed_at, excluded.last_failed_at),
+      reason = CASE WHEN excluded.last_failed_at >= last_failed_at THEN excluded.reason ELSE reason END` });
+const clear = write<[held: string]>({ name: 'maintenance.clearJobFailures',
+  sql: `DELETE FROM job_failures WHERE (job, last_failed_at, failures) IN
+    (SELECT json_extract(value, '$.job'), json_extract(value, '$.latestAt'), json_extract(value, '$.failures') FROM json_each(?1))` });
 
 export const jobFailures = (db: RelationalStore): Promise<JobFailureRow[]> => rows(db, held.bind());
 
-/** Records each failure and clears each job `ended` says has nothing failing. A wake with neither writes nothing. */
-export async function settleJobFailures(db: RelationalStore, now: number, failed: ReadonlyArray<{ job: string; reason: string }>, ended: (job: string) => boolean): Promise<void> {
-  const cleared = (await jobFailures(db)).map(({ job }) => job).filter(ended);
+/**
+ * Records each failure and clears each row in `ended`, which its caller read before the jobs ran: a row another wake has
+ * counted since then stays. A wake with neither writes nothing.
+ */
+export async function settleJobFailures(db: RelationalStore, now: number, failed: ReadonlyArray<{ job: string; reason: string }>, ended: readonly JobFailureRow[]): Promise<void> {
+  if (failed.length + ended.length === 0) return;
   await commit(db,
     ...(failed.length === 0 ? [] : [record.bind(JSON.stringify(failed), now)]),
-    ...(cleared.length === 0 ? [] : [clear.bind(JSON.stringify(cleared))]));
+    ...(ended.length === 0 ? [] : [clear.bind(JSON.stringify(ended))]));
 }

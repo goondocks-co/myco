@@ -39,6 +39,14 @@ function server(size: number, limitedBy: 'plan' | 'disk' = 'plan', room?: number
   return { sqlite, env, reports, day, plan, notices };
 }
 
+/** Captured events of one Project, enough to weigh in an estimate. */
+function capture(sqlite: ReturnType<typeof server>['sqlite']): void {
+  sqlite.run(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 800)
+    INSERT INTO event_refs (project_id, event_id, session_id, kind) SELECT 'proj_1', printf('%064d', i), printf('%036d', i), 'prompt' FROM n`);
+}
+
+const captured = (space: Awaited<ReturnType<typeof readStorage>>['space']) => space.state === 'known' ? space.kinds.find(({ kind }) => kind === 'capture') : undefined;
+
 /** Every wake a day's estimate takes; `more` is what each asked for. */
 async function estimate(env: ServerEnv, now: number): Promise<number> {
   for (let wakes = 1; wakes < 200; wakes += 1) if (!(await recordStorageDay(env, now)).more) return wakes;
@@ -132,34 +140,54 @@ it('records a day once with an estimate that counts rows and not the gaps betwee
   expect((await readStorage(s.env, NOW + DAY)).space).toMatchObject({ reliable: false, sizeBytes: 1000, uncounted: null, withoutProject: { share: null } });
 });
 
-it('keeps what a failed estimate had done, says it did not finish, and finishes the same day without the table that keeps failing', async () => {
-  const s = server(50 * MB);
+it('says an estimate that failed did not finish, and finishes the same day without the table that keeps failing', async () => {
+  const s = server(50 * MB), whole = server(50 * MB);
+  for (const { sqlite } of [s, whole]) capture(sqlite);
+  await estimate(whole.env, NOW);
   expect((await readStorage(s.env, NOW)).space).toEqual(unknown('not_recorded_yet'));
   await recordStorageDay(s.env, NOW);
-  await recordStorageDay(s.env, NOW);
-  const { sampling } = s.sqlite.query('SELECT sampling FROM store_size_days').get() as { sampling: string };
-  const done = (JSON.parse(sampling) as { after: string }).after;
   expect((await readStorage(s.env, NOW)).space).toEqual(unknown('not_recorded_yet'));
   // Any read of one table fails, whichever tables are read beside it.
-  const read: string[] = [];
   const failing = { ...s.env, db: { ...s.env.db, prepare: (sql: string) => {
-    read.push(sql);
     if (sql.includes('FROM "spores"')) throw new Error('interrupted');
     return s.env.db.prepare(sql);
   } } } as ServerEnv;
-  let failures = 0;
+  let failed = false;
   for (let wakes = 0; ; wakes += 1) {
     if (wakes > 300) throw new Error('the estimate never finished');
     try { if (!(await recordStorageDay(failing, NOW + 1)).more) break; }
-    catch { failures += 1; expect((await readStorage(s.env, NOW + 1)).space).toEqual(unknown('sample_unfinished')); }
+    catch { failed = true; expect((await readStorage(s.env, NOW + 1)).space).toEqual(unknown('sample_unfinished')); }
   }
-  expect(failures).toBe(4);
-  expect(read.some((sql) => sql.includes(`FROM "${done}"`))).toBe(false);
-  const { space, growth } = await readStorage(s.env, NOW + 1);
-  if (space.state !== 'known') throw new Error('nothing recorded');
+  expect(failed).toBe(true);
+  const [{ space, growth }, undisturbed] = [await readStorage(s.env, NOW + 1), (await readStorage(whole.env, NOW)).space];
+  if (space.state !== 'known' || undisturbed.state !== 'known') throw new Error('nothing recorded');
+  // What was counted before and after the failures is what a server whose estimate never failed says.
+  expect(space.projects).toEqual(undisturbed.projects);
+  expect(captured(space)).toEqual(captured(undisturbed));
   expect(space.kinds.find(({ kind }) => kind === 'knowledge')).toMatchObject({ partial: true });
   expect(space.measuredAt).toBe(NOW);
   expect(growth.since).toBe(NOW);
+});
+
+it('counts the tables as an update left them when it came in the middle of an estimate', async () => {
+  const s = server(50 * MB);
+  capture(s.sqlite);
+  for (let wakes = 0; wakes < 20; wakes += 1) await recordStorageDay(s.env, NOW);
+  // The update takes away what the estimate has already counted.
+  s.sqlite.run('DELETE FROM event_refs');
+  s.sqlite.run("UPDATE store_size_days SET sampling = json_set(sampling, '$.schema', json_extract(sampling, '$.schema') - 1)");
+  await estimate(s.env, NOW);
+  expect(captured((await readStorage(s.env, NOW)).space)).toMatchObject({ bytes: 0 });
+});
+
+it('publishes one estimate when two wakes finish it at once', async () => {
+  const s = server(50 * MB);
+  const wakes = await estimate(server(50 * MB).env, NOW);
+  for (let wake = 1; wake < wakes; wake += 1) await recordStorageDay(s.env, NOW);
+  const both = await Promise.all([recordStorageDay(s.env, NOW), recordStorageDay(s.env, NOW)]);
+  expect(both.map(({ changed }) => changed).sort()).toEqual([0, 1]);
+  expect((await readStorage(s.env, NOW)).space).toMatchObject({ state: 'known' });
+  expect(await recordStorageDay(s.env, NOW)).toEqual({ changed: 0, more: false });
 });
 
 it('starts a recovered database on its own sizes, whichever way it was recovered', async () => {

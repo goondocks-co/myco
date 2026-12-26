@@ -23,11 +23,12 @@ const dropEarlierSampling = write<[day: string]>({ name: 'maintenance.dropEarlie
   sql: 'UPDATE store_size_days SET sampling = NULL WHERE day = (SELECT max(day) FROM store_size_days WHERE day < ?1) AND sampling IS NOT NULL' });
 const keepSampling = write<[day: string, was: string | null, sampling: string]>({ name: 'maintenance.keepSizeDaySampling',
   sql: 'UPDATE store_size_days SET sampling = ?3 WHERE day = ?1 AND sampling IS ?2 AND space IS NULL' });
-const keepSpace = write<[day: string, space: string]>({ name: 'maintenance.recordSizeDaySpace',
-  sql: 'UPDATE store_size_days SET space = ?2, sampling = NULL WHERE day = ?1' });
-/** Seeks the partial index, which holds only the one earlier row that still has a breakdown. */
+const keepSpace = write<[day: string, was: string | null, space: string], { day: string }>({ name: 'maintenance.recordSizeDaySpace',
+  sql: 'UPDATE store_size_days SET space = ?3, sampling = NULL WHERE day = ?1 AND sampling IS ?2 AND space IS NULL RETURNING day' });
+/** Once the day has its own. Seeks the partial index, which holds only the one earlier row that still has a breakdown. */
 const dropEarlierSpace = write<[day: string]>({ name: 'maintenance.dropEarlierSpace',
-  sql: 'UPDATE store_size_days INDEXED BY idx_store_size_days_space SET space = NULL WHERE day < ?1 AND space IS NOT NULL' });
+  sql: `UPDATE store_size_days INDEXED BY idx_store_size_days_space SET space = NULL WHERE day < ?1 AND space IS NOT NULL
+    AND EXISTS (SELECT 1 FROM store_size_days whole WHERE whole.day = ?1 AND whole.space IS NOT NULL)` });
 
 export const sizeDay = (db: RelationalStore, day: string): Promise<SizeDay | null> => first(db, held.bind(day));
 
@@ -45,7 +46,8 @@ export async function keepSizeDaySampling(db: RelationalStore, day: string, was:
   await commit(db, keepSampling.bind(day, was, sampling));
 }
 
-/** Puts the whole breakdown on its day and takes it off the earlier one, which keeps its size. */
-export async function recordSizeDaySpace(db: RelationalStore, day: string, space: string): Promise<void> {
-  await commit(db, keepSpace.bind(day, space), dropEarlierSpace.bind(day));
+/** Puts the whole breakdown on its day and takes it off the earlier one, which keeps its size; false when another wake has moved the day on since `was` was read. */
+export async function recordSizeDaySpace(db: RelationalStore, day: string, was: string | null, space: string): Promise<boolean> {
+  const [recorded] = await commit(db, keepSpace.bind(day, was, space), dropEarlierSpace.bind(day));
+  return recorded.results.length > 0;
 }

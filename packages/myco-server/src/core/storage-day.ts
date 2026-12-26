@@ -4,12 +4,14 @@
  * The first wake of a day records its size. Each wake after it samples a few more tables and keeps what it found on the
  * day's row, so no wake carries the whole of a large database and none repeats another's work. The tables of a step that
  * failed are tried again the same day one by one, and a table that keeps failing alone is left out, which marks its kind as
- * the least it holds. The earlier estimate stays readable until the new one is whole.
+ * the least it holds. An update that changes the tables starts the day's sample again. The earlier estimate stays readable
+ * until the new one is whole.
  */
 import { STORAGE_PROJECTS_NAMED } from '@goondocks/myco-shared/storage-terms';
 import { storageKind, type StorageKind } from '@goondocks/myco-shared/vocabulary';
 import { keepSizeDaySampling, recordSizeDay, recordSizeDaySpace, sizeDay, type SizeDay } from '../db/maintenance/size-days.js';
 import { INDEXED_KINDS, kindOfTable, SAMPLE_ROWS, sampleTables, tablesAfter, TABLES_PER_STEP, type SpaceSample, type SpaceShare } from '../db/maintenance/space-sample.js';
+import { SERVER_SCHEMA_VERSION } from '../constants.js';
 import type { ServerEnv } from './adapters.js';
 import type { MeasurementName, StoreMeasurement } from './store-maintenance.js';
 
@@ -35,6 +37,8 @@ export interface RecordedSpace {
 
 /** The part of a day's sample that is done. */
 interface Sampling extends SpaceSample {
+  /** The schema whose tables it walks. */
+  schema: number;
   /** The last table sampled, in name order. */
   after: string;
   /** The last table of a step that failed: up to it, a step takes one table. */
@@ -45,7 +49,7 @@ interface Sampling extends SpaceSample {
   stopped: boolean;
 }
 
-const START: Sampling = { after: '', singlyTo: '', failures: 0, stopped: false, shares: [], partial: [...INDEXED_KINDS] };
+const START: Sampling = { schema: SERVER_SCHEMA_VERSION, after: '', singlyTo: '', failures: 0, stopped: false, shares: [], partial: [...INDEXED_KINDS] };
 
 const total = (rows: readonly { bytes: number }[]): number => rows.reduce((sum, { bytes }) => sum + bytes, 0);
 export const largestFirst = <T extends { bytes: number }>(rows: T[]): T[] => rows.sort((a, b) => b.bytes - a.bytes);
@@ -83,8 +87,16 @@ function afterFailure(held: Sampling, tables: readonly string[]): Sampling {
   return { ...held, after: tables[0]!, failures: 0, stopped: true, partial: withPartial(held.partial, tables.map(kindOfTable)) };
 }
 
-/** This module is the only writer of the column. A day with neither was left by a sample that failed as one piece. */
-const samplingOf = (day: SizeDay): Sampling => day.sampling === null ? { ...START, stopped: true } : JSON.parse(day.sampling) as Sampling;
+/**
+ * The part of a day's sample that is done. This module is the only writer of the column. A day with neither was left by a
+ * sample that failed as one piece. A part of another schema's tables counts some this one lacks and misses others, so the
+ * day starts again.
+ */
+function samplingOf(day: SizeDay): Sampling {
+  if (day.sampling === null) return { ...START, stopped: true };
+  const held = JSON.parse(day.sampling) as Sampling;
+  return held.schema === SERVER_SCHEMA_VERSION ? held : START;
+}
 
 /** Whether the newest day's sample failed, or was left unfinished when its day ended. */
 export const samplingStopped = (newest: SizeDay, now: number): boolean =>
@@ -103,10 +115,11 @@ async function sampleStep(env: ServerEnv, day: SizeDay): Promise<{ changed: numb
   const after = tables.at(-1) ?? held.after;
   const sample = { shares: summed([...held.shares, ...found.shares]), partial: withPartial(held.partial, found.partial) };
   if (tablesAfter(after, 1).length === 0) {
-    await recordSizeDaySpace(env.db, day.day, JSON.stringify(recordedSpace(sample, day.measured_at)));
-    return { changed: 1, more: false };
+    const published = await recordSizeDaySpace(env.db, day.day, day.sampling, JSON.stringify(recordedSpace(sample, day.measured_at)));
+    // Another wake moved the day on meanwhile, so its row says whether steps remain.
+    return { changed: published ? 1 : 0, more: !published };
   }
-  const next: Sampling = { ...sample, after, singlyTo: held.singlyTo, failures: 0, stopped: false };
+  const next: Sampling = { ...sample, schema: held.schema, after, singlyTo: held.singlyTo, failures: 0, stopped: false };
   await keepSizeDaySampling(env.db, day.day, day.sampling, JSON.stringify(next));
   return { changed: 0, more: true };
 }

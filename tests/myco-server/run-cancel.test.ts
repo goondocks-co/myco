@@ -95,9 +95,11 @@ describe('POST /api/projects/{projectId}/runs/{runId}/cancel', () => {
     seedMemberRoleAccount(r.sqlite);
     r.add('proj_1', 'own', REQUESTER, 'queued');
     r.add('proj_1', 'sibling', OTHER, 'queued');
+    const written = `night/run é#1 ${'語'.repeat(178)}`;
+    r.add('proj_1', written, REQUESTER, 'queued');
     const env = { ...r.env, ...OWNER_ENV };
     const cancel = async (runId: string, sub: string) => {
-      const response = await worker.fetch(new Request(`https://s/api/projects/proj_1/runs/${runId}/cancel`, {
+      const response = await worker.fetch(new Request(`https://s/api/projects/proj_1/runs/${encodeURIComponent(runId)}/cancel`, {
         method: 'POST',
         headers: { cookie: await ownerCookie(r.db, Date.now(), sub), 'cf-connecting-ip': '1.2.3.4', origin: 'https://s' },
       }), env);
@@ -106,6 +108,10 @@ describe('POST /api/projects/{projectId}/runs/{runId}/cancel', () => {
     expect((await cancel('sibling', MEMBER_SUB)).status).toBe(404);
     expect(r.row('sibling')).toMatchObject({ status: 'queued', errorCode: null });
     expect(await cancel('own', MEMBER_SUB)).toEqual({ status: 200, body: { cancelled: true, runId: 'own' } });
+    // An id is looked up as it was recorded, whatever its address had to encode.
+    expect(written).toHaveLength(192);
+    expect(await cancel(written, MEMBER_SUB)).toEqual({ status: 200, body: { cancelled: true, runId: written } });
+    expect((await cancel(`${written}語`, MEMBER_SUB)).status).toBe(404);
     expect(await cancel('sibling', '583231')).toEqual({ status: 200, body: { cancelled: true, runId: 'sibling' } });
   });
 });

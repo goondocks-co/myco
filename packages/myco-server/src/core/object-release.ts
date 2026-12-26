@@ -57,6 +57,8 @@ interface DrainReport {
   decided: number;
   /** A store delete that failed or passed its deadline; its row stays for the next pass. */
   unacknowledged: number;
+  /** Whether the walk of the object store failed; its page is walked again next pass. */
+  walkFailed: boolean;
 }
 
 /**
@@ -73,7 +75,7 @@ export async function drainObjectReleases(
   env: ObjectReleaseStore & Partial<Pick<ServerEnv, 'platform'>>, now: number, clock: () => number = Date.now,
 ): Promise<DrainReport> {
   const { db } = env;
-  const report: DrainReport = { expired: 0, deleted: 0, decided: 0, unacknowledged: 0 };
+  const report: DrainReport = { expired: 0, deleted: 0, decided: 0, unacknowledged: 0, walkFailed: false };
 
   await reconcileObjectIntents(db,now,DRAIN_PAGE);
   try {
@@ -81,6 +83,7 @@ export async function drainObjectReleases(
     if (walked.released + walked.ownerless + walked.vectorPages > 0) emit({ kind: 'stored_objects_reconciled', ...walked });
   } catch (error) {
     // The store walk is resumable and the rest of this pass does not depend on it; the next wake revisits this page.
+    report.walkFailed = true;
     emit({ kind: 'object_store_reconcile_failed', error_class: classify(error,env.platform?.classifyError) });
   }
   report.expired = await drainAuthorities(db,now,DRAIN_PAGE);

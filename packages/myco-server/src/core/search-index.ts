@@ -68,11 +68,16 @@ async function readRange(blobs: BlobStore, key: string, offset: number, size: nu
   return { bytes: new Uint8Array(await new Response(held.body).arrayBuffer()), size: held.size };
 }
 
+interface SearchPass { changed: number; /** Whether the text this pass took could not be read or cut. */ failed: boolean }
+
 /** One pass over the soonest due blob. Answers the chunk documents written or removed. */
-export async function reconcileSearchIndex(db: RelationalStore, blobs: BlobStore, now: number): Promise<number> {
+export async function reconcileSearchIndex(db: RelationalStore, blobs: BlobStore, now: number): Promise<SearchPass> {
   const blob = await dueSearchBlob(db, now);
-  if (blob === null) return Number(await indexPlanSections(db, blobs));
-  if (blob.state === 'retiring') return (await retireSearchChunks(db, blob, SEARCH_RETIRE_PER_PASS)).removed;
+  if (blob === null) {
+    const plan = await indexPlanSections(db, blobs);
+    return { changed: Number(plan !== 'none'), failed: plan === 'failed' };
+  }
+  if (blob.state === 'retiring') return { changed: (await retireSearchChunks(db, blob, SEARCH_RETIRE_PER_PASS)).removed, failed: false };
   return indexPass(db, blobs, blob, now);
 }
 
@@ -85,24 +90,25 @@ async function cutPass(blobs: BlobStore, blob: DueBlob): Promise<{ cut: CutPass 
   } catch { return { failure: 'blob_unreadable' }; }
 }
 
-async function indexPass(db: RelationalStore, blobs: BlobStore, blob: DueBlob, now: number): Promise<number> {
+async function indexPass(db: RelationalStore, blobs: BlobStore, blob: DueBlob, now: number): Promise<SearchPass> {
   const claimed = await claimSearchBlob(db, blob, now, now + SEARCH_CLAIM_LEASE_MS);
-  if (claimed === null) return 0;
+  if (claimed === null) return { changed: 0, failed: false };
   const pass = await cutPass(blobs, blob);
   if ('failure' in pass) {
     await failSearchBlob(db, blob, claimed, pass.failure, now + RETRY_MS);
-    return 0;
+    return { changed: 0, failed: true };
   }
   const { cut } = pass;
-  return await commitSearchChunks(db, blob, claimed, {
+  const changed = await commitSearchChunks(db, blob, claimed, {
     chunks: cut.chunks, nextByte: cut.nextByte, complete: cut.complete, recordAt: blob.received_at ?? now, facets: `p${hex(blob.project_id)} kchunk`,
   }) ?? 0;
+  return { changed, failed: false };
 }
 
 /** One existing plan, or one published outside event capture, per search index pass. */
-export async function indexPlanSections(db: RelationalStore, blobs: BlobStore, key?: { project: string; plan: string }): Promise<boolean> {
+export async function indexPlanSections(db: RelationalStore, blobs: BlobStore, key?: { project: string; plan: string }): Promise<'none' | 'indexed' | 'failed'> {
   const plan = await waitingPlan(db, key);
-  if (!plan) return false;
+  if (!plan) return 'none';
   try {
     let text = plan.content;
     if (plan.object_key !== null) {
@@ -116,6 +122,7 @@ export async function indexPlanSections(db: RelationalStore, blobs: BlobStore, k
   } catch (error) {
     emit({ kind: 'search_section_index_failed', projectId: plan.project, error_class: classify(error) });
     await commit(db, ...sectionWrites(plan, []));
+    return 'failed';
   }
-  return true;
+  return 'indexed';
 }

@@ -4,7 +4,7 @@ import { processedAttachment, processedBody } from '../read/processed.js';
 import { processed_isProcessedBodyKind as isProcessedBodyKind } from '../read/catalog/processed.js';
 import { bundleContentEnv } from '../core/archive-bundle.js';
 import { imageAttachment } from '../ingest/document-text.js';
-import { idParam, notFound, sessionInScope } from './scope.js';
+import { notFound, sessionInScope } from './scope.js';
 import { documentBody, isDocumentBodyKind } from '../content/session-pages.js';
 
 const PROCESSED_SECURITY = {
@@ -20,10 +20,8 @@ const PROCESSED_SECURITY = {
  * `owner` and `page`.
  */
 export const handleProcessedBody = projectRead(dashboardPolicies.processed, ({ params, searchParams }) => {
-  const { kind } = params;
+  const { kind, id } = params;
   if (!isProcessedBodyKind(kind)) return notFound();
-  const id = idParam(params.id);
-  if (id === null) return notFound();
   if (!isDocumentBodyKind(kind)) return { kind, id } as const;
   const sessionId = searchParams.get('session'), owner = searchParams.get('owner');
   const generation = Number(searchParams.get('generation')), page = Number(searchParams.get('page'));

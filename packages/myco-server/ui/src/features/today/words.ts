@@ -9,7 +9,7 @@ import { interruptionWords } from '@goondocks/myco-shared/run-control';
  */
 import { runErrorWords } from '../work/words';
 import { kindWords, runNoun } from '../work/words';
-import type { JobArea } from '@goondocks/myco-shared/vocabulary';
+import { jobArea, type JobArea } from '@goondocks/myco-shared/vocabulary';
 import { taskDoing, taskVerb, taskWords } from '@goondocks/myco-shared/task-words';
 import { harnessToolsElsewhere } from '@goondocks/myco-shared/setup-guidance';
 import { HELD_CAPTURE_TTL_DAYS } from '@goondocks/myco-shared/member-protocol';
@@ -238,6 +238,11 @@ export type Decline = { label: string; to: string } | { label: string; turnOff: 
 /** A project's switches for what Myco does there. */
 const capabilitiesOf = (projectId: string): string => `${projectPath(projectId, PROJECT_SETTINGS_SUFFIX)}#${PROJECT_SETTINGS_ANCHORS.capabilities}`;
 
+/** Whether a server newer than this page sent the item: its kind, or what a failing job affects, is not one the page has words for. */
+export const unknownItem = (item: AttentionItem): boolean => !Object.hasOwn(ATTENTION_CHECKS, item.kind) || (item.kind === 'job_failing' && !jobArea.has(item.affects));
+
+const UNKNOWN_ITEM_WORDS: NeedsYouWords = { title: 'Myco needs attention. Refresh this page to see what it is.', detail: '', action: null };
+
 type TookOver = Extract<AttentionItem, { kind: 'agent_took_over' }>;
 
 /** One item in words. `loginWords` says what a login that took over is, where the reader knows. */
@@ -246,6 +251,7 @@ export function attentionWords(item: AttentionItem, now: number, projectName: (p
     const name = projectName(projectId);
     return name === null ? 'In a project you can’t see here.' : `In ${name}.`;
   };
+  if (unknownItem(item)) return UNKNOWN_ITEM_WORDS;
   switch (item.kind) {
     case 'repository_preparation_failed':
       return {
@@ -506,7 +512,7 @@ const JOB_AREA_WORDS: Readonly<Record<JobArea, { title: string; meaning: string;
   releases: { title: 'Release states may be out of date', meaning: 'Sessions keep the state they had.', action: null },
 };
 
-/** What each attention check reads, for the line naming the checks that could not be read. */
+/** What each attention check reads, for the line naming the checks that could not be read. It names every kind this page knows. */
 export const ATTENTION_CHECKS: Readonly<Record<AttentionKind, string>> = {
   repository_missing: 'project repositories',
   repository_preparation_failed: 'repository preparation',

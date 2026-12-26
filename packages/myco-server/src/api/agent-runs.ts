@@ -12,7 +12,7 @@ import { redactSecrets } from '@goondocks/myco-shared/redact-secrets';
 import { RunBodyUnavailable, RunNotFound, listReportsWithBodies, runInstructionBody } from '../db/runs/bodies.js';
 import { getRunCalls, getRunDetail, getRunSteps, listRuns } from '../read/runs.js';
 import { runReads } from '../db/runs/reads.js';
-import { badRequest, idParam, instantParam, notFound, ok } from './scope.js';
+import { badRequest, instantParam, notFound, ok } from './scope.js';
 import { dashboardPolicies } from '../auth/http-authorization.js';
 import type { RunDetail } from '../read/runs.js';
 import { paging } from './sessions.js';
@@ -79,8 +79,7 @@ export const handleProjectRuns = projectRead(dashboardPolicies.runs, query => {
 
 /** One run with its phases and reports, the sessions it read and the spores it wrote. A run under another project answers 404, the same as one that never existed. */
 export const handleProjectRun = projectRead(dashboardPolicies.runs, query => {
-  const runId = idParam(query.params.runId);
-  if (runId === null) return notFound();
+  const { runId } = query.params;
   const searchParams = new URLSearchParams();
   const callsLimit = query.searchParams.get('callsLimit');
   const callsCursor = query.searchParams.get('callsCursor');
@@ -109,8 +108,7 @@ export const handleProjectRun = projectRead(dashboardPolicies.runs, query => {
 
 /** One page of admitted calls, without the run's instructions, reports or current artifacts. */
 export const handleProjectRunCalls = projectRead(dashboardPolicies.runs, query => {
-  const runId = idParam(query.params.runId);
-  if (runId === null) return notFound();
+  const { runId } = query.params;
   const calls = paging(query);
   if (calls instanceof Response) return calls;
   return { runId, calls };
@@ -119,8 +117,7 @@ export const handleProjectRunCalls = projectRead(dashboardPolicies.runs, query =
 
 /** One page of the step log one attempt's worker observed — the latest attempt unless `attempt` names another — in step order. */
 export const handleProjectRunSteps = projectRead(dashboardPolicies.runs, query => {
-  const runId = idParam(query.params.runId);
-  if (runId === null) return notFound();
+  const { runId } = query.params;
   const steps = paging(query);
   if (steps instanceof Response) return steps;
   const attempt = filterParam(query, 'attempt');

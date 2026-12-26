@@ -76,7 +76,7 @@ describe('indexing a plan body stored apart', () => {
     const due = await dueSearchBlob(f.db, now);
     expect(await claimSearchBlob(f.db, due!, now, now + SEARCH_CLAIM_LEASE_MS)).not.toBeNull();
     expect(await searchBlobsDue(f.db, now + 1)).toBe(false);
-    expect(await reconcileSearchIndex(f.db, f.bucket, now + 1)).toBe(0);
+    expect((await reconcileSearchIndex(f.db, f.bucket, now + 1)).changed).toBe(0);
     await f.index(now + SEARCH_CLAIM_LEASE_MS + 1);
     expect({ found: await found(f, 'leasedneedle'), end: await found(f, 'end'), pending: await pendingSearchBlobs(f.db, 'search-a') })
       .toEqual({ found: ['plan:leased-plan'], end: ['plan:leased-plan'], pending: 0 });
@@ -85,7 +85,7 @@ describe('indexing a plan body stored apart', () => {
     await f.blob('leaving', body(1, 'leavingneedle', 'end'));
     f.spilledPlan('leaving-plan', 'leaving');
     f.bucket.get = async (key, options) => { f.sqlite.run("DELETE FROM plans WHERE plan_key = 'leaving-plan'"); return get(key, options); };
-    expect(await reconcileSearchIndex(f.db, f.bucket, now + 10)).toBe(0);
+    expect((await reconcileSearchIndex(f.db, f.bucket, now + 10)).changed).toBe(0);
     expect({ found: await found(f, 'leavingneedle'), pending: await pendingSearchBlobs(f.db, 'search-a') }).toEqual({ found: [], pending: 0 });
   });
 

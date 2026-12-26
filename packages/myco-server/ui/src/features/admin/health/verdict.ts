@@ -105,7 +105,7 @@ export interface HealthFacts {
   agents: Read<AgentsList>;
 }
 
-/** The line each attention kind lowers; a kind not named here stays in "What needs you" alone. */
+/** The line each attention kind lowers; a kind not named here, or one this page does not know, stays in "What needs you" alone. */
 const KIND_LINE: Readonly<Partial<Record<AttentionKind, LineKey>>> = {
   unreadable_secrets: 'sessions', transcripts_stopped: 'sessions', records_set_aside: 'sessions', harness_capture_silent: 'sessions', harness_needs_repair: 'sessions',
   outcome_failed: 'learning', runs_without_audit: 'learning', repository_preparation_failed: 'learning',

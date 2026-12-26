@@ -4,15 +4,8 @@ import { invocationsForSession, type InvocationCursor } from '../core/telemetry-
 import { badRequest, notFound, sessionInScope } from './scope.js';
 
 /** Project-scoped exact invocation reports retain their own sender times. */
-export const handleSessionInvocations = projectRead(dashboardPolicies.processed, ({ params, searchParams }) => {
-  let sessionId: string;
-  try {
-    sessionId = decodeURIComponent(params.sessionId);
-  } catch {
-    return notFound();
-  }
-  return { sessionId, raw: searchParams.get('cursor') };
-}, ({ db, key }) => async ({ sessionId, raw }) => {
+export const handleSessionInvocations = projectRead(dashboardPolicies.processed, ({ params, searchParams }) =>
+  ({ sessionId: params.sessionId, raw: searchParams.get('cursor') }), ({ db, key }) => async ({ sessionId, raw }) => {
   if (!(await sessionInScope(db, key, sessionId))) return notFound();
   let cursor: InvocationCursor | undefined;
   if (raw !== null) {

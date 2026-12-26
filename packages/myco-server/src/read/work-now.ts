@@ -311,7 +311,8 @@ async function readHolds(env: ServerEnv, projectId: string | null, fleet: readon
     const line = learningStatusLine(learning, null, reason === 'not_signed_in' || reason === 'credential_unavailable' || isStoredKeyFailure(reason),
       held.some((head) => head.task === task));
     waiting.push({ key: 'learning', projectId, what: taskName(task), count: task === CARD_TASK ? learning.turnsAwaitingCards : learning.dueSessions, why: line[0]!.toUpperCase() + line.slice(1), since: null,
-      nextAt: learning.dueSessions > 0 ? null : learning.nextCardsAt });
+      // A session ready to learn from is due already, so it comes before any deadline ahead.
+      nextAt: learning.dueSessions > 0 ? learning.asOf : learning.nextCardsAt });
   }
   if (recovery !== null && (ADVANCING_STAGES as readonly string[]).includes(recovery.stage)) {
     waiting.push({ key: 'backup', projectId: null, what: 'Backup', count: null, since: recovery.startedAt, nextAt: null,

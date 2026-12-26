@@ -1,3 +1,4 @@
+import { JobFailure } from './job-failure.js';
 import { isTombstoned } from '../db/sessions/tombstones.js';
 import { projectWorkEnabled } from '../db/settings/admission.js';
 import { beginDirectTitle } from '../db/runs/direct-titles.js';
@@ -217,12 +218,20 @@ export async function titleReadySessions(env: ServerEnv, now: number): Promise<n
   if (requests.length === 0) return 0;
   if (env.origin === undefined && (await env.completionProvider?.() ?? null) === null) throw new Error('Deferred titling requires the Deployment origin to be configured.');
   let dispatched = 0;
+  let failed = false;
   for (const target of requests) {
     const result = await titleSession(env, { ...target, now, origin: env.origin ?? '' });
+    failed ||= result.outcome === 'error';
     if (result.outcome === 'dispatched' || result.outcome === 'queued') dispatched += 1;
     else if (NO_LONGER_TAKEABLE.has(result.outcome)) await deferTitleWork(env.db, { ...target, mode: 'claim' }, now);
   }
-  return dispatched;
+  return started(dispatched, failed);
+}
+
+/** What a titling pass answers once it has tried every session it took: the titles it started, or that one could not be. */
+function started(titles: number, failed: boolean): number {
+  if (failed) throw new JobFailure('title_not_started');
+  return titles;
 }
 
 /** Outcomes that are the session's own: its row no longer meets its conditions, or its attempt failed. The row sleeps instead of holding the head of the ready order. */
@@ -399,7 +408,7 @@ export async function backfillTitles(env: ServerEnv, now: number, state: PowerSt
     const held = ceilingWait({ runsPerDay: share }, await deploymentTaskCeilingWindow(env.db, TITLING_TASK, since, TITLING_BACKFILL_ACTOR, share), 'reserved');
     reportWait(env.db, held ?? { reason: 'reserved', until: null }, { runsPerDay: policy.runsPerDay });
   } else reportWait(env.db, null);
-  return dispatched;
+  return started(dispatched, outcomes.error !== undefined);
 }
 
 /** The instants a wake reads candidates by, from its clock and the idle bound. */
@@ -458,11 +467,13 @@ async function backfillDirectTitles(env: ServerEnv, now: number, policy: Titling
   const idleBefore = await sessionQuietBefore(env, now);
   const candidates = await takeTitleCandidates(env.db, titleWindow(now, idleBefore, policy.enabled), TITLING_BACKFILL_BATCH);
   let dispatched = 0;
+  let failed = false;
   for (const target of [...candidates.freshClaims, ...candidates.freshRefreshes, ...candidates.backlogClaims].slice(0, TITLING_BACKFILL_BATCH)) {
     const result = await titleSession(env, { ...target, now, origin: env.origin ?? '' }, { mode: target.mode, retry: true, idleBefore });
+    failed ||= result.outcome === 'error';
     if (result.outcome === 'dispatched') dispatched++;
     else if (NO_LONGER_TAKEABLE.has(result.outcome)) await deferTitleWork(env.db, target, now);
     else if (result.outcome === 'ceiling') break;
   }
-  return dispatched;
+  return started(dispatched, failed);
 }

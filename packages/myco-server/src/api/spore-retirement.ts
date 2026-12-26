@@ -8,7 +8,7 @@
 import { projectCommand } from '../auth/operation-handler.js';
 import type { CommandResult } from '../core/project-commands.js';
 import { SPORE_ERASED } from '../core/spore-admission.js';
-import { badRequest, idParam, notFound, ok } from './scope.js';
+import { badRequest, notFound, ok } from './scope.js';
 
 /** The page's spore moved since it was read: reload it and decide again. */
 const SPORE_CHANGED = 'spore_changed';
@@ -51,14 +51,12 @@ export const handleRetireSpore = projectCommand('retireSpore', ({ params, fields
   if (revision instanceof Response) return revision;
   const reason = typeof fields.reason === 'string' ? fields.reason.trim() : '';
   if (reason === '') return badRequest(REASON_REQUIRED);
-  const sporeId = idParam(params.sporeId);
-  return sporeId === null ? notFound() : { sporeId, reason, revision };
+  return { sporeId: params.sporeId, reason, revision };
 }, answer('retire'));
 
 /** `POST …/spores/{sporeId}/restore` with `{ revision }`: return a spore retired with nothing in its place to the current spores. */
 export const handleRestoreSpore = projectCommand('restoreSpore', ({ params, fields }) => {
   const revision = pageRevision(fields.revision);
   if (revision instanceof Response) return revision;
-  const sporeId = idParam(params.sporeId);
-  return sporeId === null ? notFound() : { sporeId, revision };
+  return { sporeId: params.sporeId, revision };
 }, answer('restore'));

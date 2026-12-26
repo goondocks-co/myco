@@ -144,7 +144,7 @@ describe('search across Projects', () => {
     expect((await h.get('/api/search?q=deepneedle')).body.coverage.pendingBlobs).toBe(1);
     expect((await h.get('/api/search?q=deepneedle&project=proj_1')).body.coverage.pendingBlobs).toBe(0);
     // One body per pass.
-    while (await reconcileSearchIndex(h.fixture.db, h.fixture.bucket, 1000) > 0);
+    while ((await reconcileSearchIndex(h.fixture.db, h.fixture.bucket, 1000)).changed > 0);
     expect(await h.hits('/api/search?q=deepneedle')).toEqual(['proj_2/plan/pr_2']);
     expect(await h.hits('/api/search?q=deepneedle&project=proj_1')).toEqual([]);
     expect(await h.hits('/api/search?q=deepneedle&project=proj_3')).toEqual(['proj_3/plan/pr_3']);
@@ -156,7 +156,7 @@ describe('search across Projects', () => {
     await h.blob('proj_1', 'body-1', `${'filler '.repeat(400)} spillneedle in the spilled body`);
     h.plan('proj_1', 'pr_spilled', null, 'body-1');
     h.plan('proj_2', 'pr_inline', 'spillneedle in an inline plan');
-    while (await reconcileSearchIndex(h.fixture.db, h.fixture.bucket, 1000) > 0);
+    while ((await reconcileSearchIndex(h.fixture.db, h.fixture.bucket, 1000)).changed > 0);
     const byId = Object.fromEntries(((await h.get('/api/search?q=spillneedle&type=plan')).body.hits as any[]).map((r) => [r.id, r.preview]));
     expect(byId.pr_spilled).toContain('spillneedle in the spilled body');
     expect(byId.pr_inline).toContain('spillneedle in an inline plan');

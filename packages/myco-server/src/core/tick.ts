@@ -18,7 +18,7 @@ import { rawBackfillPending } from '../db/raw/backfill.js';
  * between calls: every input is read fresh, every job converges rather than
  * applies, and a second tick on the same clock changes nothing.
  */
-import type { ServerEnv } from './adapters.js';
+import type { ServerEnv, ErrorClass } from './adapters.js';
 import { EVENT_PAGE_REWRITE_CONTINUE_MS } from './event-page-rewrite.js';
 import { DRAIN_STEP, EVENT_PAGE_REWRITE_JOB, jobAreaOf, jobsDueAt, RAW_RETENTION_JOB, SCHEDULE_STEP, SESSION_PACK_JOB, type TickWake } from './jobs.js';
 import { JOB_IMPLEMENTATIONS, type JobOutcome } from './jobs-run.js';
@@ -41,14 +41,15 @@ import { packRetirementPending } from '../db/sessions/session-pack-retirement.js
 import { retiredRecordsPending } from '../db/storage/retired-records.js';
 import { CodedFailure } from './document-errors.js';
 import { RawArchiveWallBudgetExhausted } from './raw-archive.js';
-import { settleJobFailures } from '../db/maintenance/job-failures.js';
+import { jobFailures, settleJobFailures, type JobFailureRow } from '../db/maintenance/job-failures.js';
+import { JobFailure } from './job-failure.js';
 
 /** Inactivity before each depth: the same thresholds the 1.4 daemon applies on a machine. */
 export const POWER_THRESHOLDS: PowerThresholds = { idleMs: 5 * 60_000, sleepMs: 30 * 60_000, deepSleepMs: 90 * 60_000 };
 /** How long a woken Deployment waits before the next wake, by depth. Cadence, not a ceiling. */
 export const WAKE_INTERVALS: WakeIntervals = { activeMs: 60_000, sleepMs: 5 * 60_000 };
 
-interface JobReport extends JobOutcome {
+interface JobReport extends Omit<JobOutcome, 'failure'> {
   name: string;
   failed: string | null;
 }
@@ -132,13 +133,30 @@ function noteFailure(env: ServerEnv, outcomes: WakeOutcomes, job: string, error:
   outcomes.failed.push({ job, reason: error instanceof CodedFailure ? error.code : failureTelemetry(error, env.platform?.classifyError).error_reason });
 }
 
-/** Keeps the last failure of each job, and drops it once the job works or is no longer one of this server's. */
-async function keepFailures(env: ServerEnv, now: number, { worked, failed }: WakeOutcomes): Promise<void> {
+/** Names a job's failure in telemetry, notes it unless the pass was only put off, and answers its class. */
+function failJob(env: ServerEnv, outcomes: WakeOutcomes | null, { job, state }: { job: string; state: PowerState }, error: unknown): ErrorClass {
+  if (outcomes !== null) noteFailure(env, outcomes, job, error);
+  const failed = classify(error, env.platform?.classifyError);
+  const detail = failed === 'constraint' ? constraintDetail(error) : undefined;
+  emit({ kind: 'job_failed', job, state, error_class: failed,
+    ...(error instanceof CodedFailure ? { error_code: error.code } : { error_name: error instanceof Error ? error.name : typeof error }),
+    ...(detail === undefined ? {} : { constraint_detail: detail }) });
+  return failed;
+}
+
+const unrecorded = (env: ServerEnv, error: unknown): void =>
+  emit({ kind: 'job_failures_unrecorded', ...failureTelemetry(error, env.platform?.classifyError) });
+
+/** The failures on record as a wake starts: the only ones it may drop, so a failure another wake counts meanwhile stays. */
+async function failuresHeld(env: ServerEnv): Promise<JobFailureRow[]> {
+  try { return await jobFailures(env.db); } catch (error) { unrecorded(env, error); return []; }
+}
+
+/** Keeps the last failure of each job, and drops one held at the start once its job worked or is no longer one of this server's. */
+async function keepFailures(env: ServerEnv, now: number, held: readonly JobFailureRow[], { worked, failed }: WakeOutcomes): Promise<void> {
   try {
-    await settleJobFailures(env.db, now, failed, (job) => worked.has(job) || jobAreaOf(job) === undefined);
-  } catch (error) {
-    emit({ kind: 'job_failures_unrecorded', ...failureTelemetry(error, env.platform?.classifyError) });
-  }
+    await settleJobFailures(env.db, now, failed, held.filter(({ job }) => worked.has(job) || jobAreaOf(job) === undefined));
+  } catch (error) { unrecorded(env, error); }
 }
 
 /** Runs `jobs` at `state`, reporting each as it ends and noting what became of it in `outcomes`. */
@@ -176,19 +194,14 @@ async function runJobs(env: ServerEnv, now: number, state: PowerState, options: 
         continue;
       }
       const answered = await run(measured.env, now, state, { drainOnly });
-      const { changed, more, continueAfterMs } = typeof answered === 'number' ? { changed: answered, more: false } : answered;
-      reports.push({ name, changed, failed: null, more, ...(continueAfterMs === undefined ? {} : { continueAfterMs }) });
-      outcomes.worked.add(name);
+      const { changed, more, continueAfterMs, failure }: JobOutcome = typeof answered === 'number' ? { changed: answered, more: false } : answered;
+      const failed = failure === undefined ? null : failJob(env, outcomes, { job: name, state }, failure);
+      reports.push({ name, changed, failed, more, ...(continueAfterMs === undefined ? {} : { continueAfterMs }) });
+      if (failure === undefined) outcomes.worked.add(name);
     } catch (err) {
       const deferred = name === RAW_RETENTION_JOB && reports.length > 0 && err instanceof RawArchiveWallBudgetExhausted;
       rawArchiveDeferred ||= deferred;
-      if (!deferred) noteFailure(env, outcomes, name, err);
-      const failed = classify(err, env.platform?.classifyError);
-      const detail = failed === 'constraint' ? constraintDetail(err) : undefined;
-      const code = err instanceof CodedFailure ? err.code : undefined;
-      emit({ kind: 'job_failed', job: name, state, error_class: failed, ...(code === undefined ? { error_name: err instanceof Error ? err.name : typeof err } : { error_code: code }),
-        ...(detail === undefined ? {} : { constraint_detail: detail }) });
-      reports.push({ name, changed: 0, failed, more: deferred,
+      reports.push({ name, changed: 0, failed: failJob(env, deferred ? null : outcomes, { job: name, state }, err), more: deferred,
         ...(deferred ? { continueAfterMs: BACKLOG_CHAINED_WAKE_MS } : {}) });
     }
   }
@@ -270,6 +283,7 @@ export async function runTick(env: ServerEnv, now: number, options: { serverUrl?
   const pacer = options.pacer;
   const outcomes = wakeOutcomes();
   const telemetry = await telemetryWork(env.db);
+  const failuresBefore = await failuresHeld(env);
   if (drainOnlyAt(pacer, now) && !(pacer.heldBy === EMBEDDING_SWEEP_ASSERTION && await embeddingKeepsAwake(env, now))) {
     const workState = options.workRequested ? 'active' : pacer.state;
     const requested = options.workRequested ? jobsDueAt(workState, options.wake ?? 'clock').filter(job => job.onWorkWake).map(job => job.name) : [];
@@ -281,7 +295,7 @@ export async function runTick(env: ServerEnv, now: number, options: { serverUrl?
       ? selected.filter(name => name !== SESSION_PACK_JOB) : selected;
     const { jobs, rawArchiveDeferred } = await runJobs(env, now, workState, { jobs: jobsToRun, drainOnly: true, telemetry, outcomes });
     const drained = archiveTurn ? 0 : await drainAfterJobs(env, now, workState, outcomes);
-    await keepFailures(env, now, outcomes);
+    await keepFailures(env, now, failuresBefore, outcomes);
     const retained = [...new Set([...pacer.draining, ...requested])].filter((name) => !selected.includes(name));
     const archiveReport = archiveTurn ? jobs.find(job => job.name === RAW_RETENTION_JOB) : undefined;
     const rawArchiveTurns = rawArchiveDeferred ? RAW_ARCHIVE_RESERVED_WAKES
@@ -313,7 +327,8 @@ export async function runTick(env: ServerEnv, now: number, options: { serverUrl?
     else {
       try {
         scheduled = await runScheduledTasks(env, resolved.state, now, serverUrl);
-        outcomes.worked.add(SCHEDULE_STEP);
+        if (scheduled.failed === undefined) outcomes.worked.add(SCHEDULE_STEP);
+        else noteFailure(env, outcomes, SCHEDULE_STEP, new JobFailure('schedule_project_failed'));
       } catch (err) {
         noteFailure(env, outcomes, SCHEDULE_STEP, err);
         emit({ kind: 'schedule_failed', state: resolved.state, error_class: classify(err, env.platform?.classifyError) });
@@ -323,7 +338,7 @@ export async function runTick(env: ServerEnv, now: number, options: { serverUrl?
 
   // Capacity the jobs freed is spent at once; a queue that stays held waits for the next wake.
   const drained = await drainAfterJobs(env, now, resolved.state, outcomes);
-  await keepFailures(env, now, outcomes);
+  await keepFailures(env, now, failuresBefore, outcomes);
 
   // Work a job left is taken by a wake soon after this one; the cadence is the longest the next wake waits.
   const cadence = nextWakeDelayMs(resolved.state, WAKE_INTERVALS);
