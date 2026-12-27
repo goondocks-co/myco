@@ -1,8 +1,7 @@
 import { changed, trigger } from './ddl.js';
 import { PROJECT_ID_GRAMMAR } from './project-id.js';
 import { changing, reaching, type SchemaStep } from './schema-step.js';
-import { NEXT_EARLIER_PLANS } from './schema-vNEXT-earlier-plans.js';
-import { NEXT_PLAN_CONTRIBUTORS } from './schema-vNEXT-plan-contributors.js';
+import { NEXT_EARLIER_PLANS, NEXT_PLAN_CONTRIBUTORS } from './schema-vNEXT-plan-contributors.js';
 
 /** The member a credential belongs to, or the empty name of somebody the server cannot name. */
 const memberOf = (token: string) => `COALESCE((SELECT c.member_id FROM member_credentials c WHERE c.id=${token}),'')`;
