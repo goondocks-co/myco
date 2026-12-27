@@ -11,6 +11,7 @@ import { secretOperations, settingReset, settingsOperations } from '../core/sett
 import { credentialSummaries, deploymentSummaries, type CredentialViewer, type SummaryViewer } from '../core/deployment-summaries.js';
 import { githubAppConfigured } from '../core/github-app.js';
 import { connectAfterBinding, remoteMatch } from '../core/github-app-connect.js';
+import { noteHeldPerson } from '../core/held-work.js';
 import { projectRepositories } from '../core/repositories.js';
 import { createOrJoinProject, type PlacedProject } from '../core/project-creation.js';
 import { placementOperations, type PlacementActor } from '../core/repository-placement.js';
@@ -930,6 +931,7 @@ function creationOver(declaration: typeof dashboardPolicies.projectCreate | type
       const input = decode({ form, fields: body });
       if (input instanceof Response) return input;
       const result = await createOrJoinProject({ ...creator, db, now }, input);
+      if ('refused' in result && result.refused === 'held' && input.remote !== null) noteHeldPerson({ ...env, db }, creator.memberId, { remote: input.remote }, now);
       if (!('refused' in result) && result.created && input.remote !== null) {
         connectAfterBinding({ ...env, db: admittedStore(decision, clock) }, { projectId: result.projectId, remote: input.remote, boundBy: creator.memberId }, clock);
       }
@@ -972,8 +974,9 @@ export function repositoryOperation<const N extends PlacementName>(
     if (input instanceof Response) return input;
     if (placed === null) throw new Error('Expected a repository on an admitted machine');
     const connectLater: PlacementActor['connectLater'] = binding => connectAfterBinding({ ...env, db: admittedStore(decision, clock) }, binding, clock);
+    const heldLater: PlacementActor['heldLater'] = remote => noteHeldPerson({ ...env, db }, actor.memberId, { remote }, now);
     const { machineId, rootKey } = placed;
-    return present(await run({ ...actor, db, now, placed, connectLater }, input), { machineId, rootKey });
+    return present(await run({ ...actor, db, now, placed, connectLater, heldLater }, input), { machineId, rootKey });
   });
 }
 

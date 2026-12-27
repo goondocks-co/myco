@@ -7,6 +7,7 @@ import type { RelationalStore } from '../../core/adapters.js';
 import { MAX_PROJECTS } from '../../constants.js';
 import { emit } from '../../telemetry.js';
 import { visibleProjectSql } from '../auth/visibility.js';
+import { heldProjectMoved } from '../identity/held-people.js';
 import { projectRemoteName } from './project-remote-name.js';
 import { PLACEMENT_CHANGED } from './repository-placement.js';
 
@@ -66,7 +67,7 @@ type UnarchiveOutcome = 'restored' | 'absent' | 'not_archived'
   | { reason: 'project_limit'; active: number; limit: number };
 export async function unarchiveProject(db: RelationalStore, projectId: string): Promise<UnarchiveOutcome> {
   try {
-    const [, restored, present] = await commit(db, restoreCapacity.bind(projectId), restore.bind(projectId), exists.bind(projectId));
+    const [, restored, present] = await commit(db, restoreCapacity.bind(projectId), restore.bind(projectId), exists.bind(projectId), heldProjectMoved(projectId));
     return restored.results.length === 1 ? 'restored' : present.results.length === 1 ? 'not_archived' : 'absent';
   } catch (error) {
     const active = capacityFailure(error);

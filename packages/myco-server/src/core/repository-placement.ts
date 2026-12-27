@@ -44,12 +44,13 @@ export interface Placement {
 }
 
 interface Member { db: RelationalStore; memberId: string; now: number }
-/** A member whose request a decision placed. `connectLater` connects a newly bound remote's repository after the answer. */
+/** A member whose request a decision placed. After the answer, `connectLater` connects a newly bound remote's repository, and `heldLater` records that a remote was held by a Project they are not in. */
 export interface PlacementActor extends Creator {
   /** The credential works in one Project alone: it creates none and binds no address. */
   bound: boolean;
   placed: Placement;
   connectLater: (binding: BoundRemote) => void;
+  heldLater: (remote: string) => void;
 }
 /** A machine reporting over its own credential. */
 interface Reporter extends Member { machineId: string }
@@ -69,7 +70,7 @@ async function unlessMoved<Result>(run: () => Promise<Result>): Promise<Result |
 }
 
 /** The Project a machine's repository joins. One that joins is no longer reported. One that cannot is, with why, unless its machine says its person is never asked about it. */
-async function resolve({ placed, connectLater, bound, ...creator }: PlacementActor, { asked, ...sighting }: Sighting & { asked: boolean }) {
+async function resolve({ placed, connectLater, heldLater, bound, ...creator }: PlacementActor, { asked, ...sighting }: Sighting & { asked: boolean }) {
   const { db, memberId, now } = creator;
   const { label } = sighting;
   const { machineId, rootKey, remote, named, requested, told, entry, documents, holder } = placed;
@@ -102,6 +103,7 @@ async function resolve({ placed, connectLater, bound, ...creator }: PlacementAct
     }
     if (joined.refused === 'held') {
       if (await isPlacing(db)) throw new Error('The address is held while people are being placed');
+      if (asked) heldLater(remote);
       return { refused: joined.refused };
     }
     return miss(joined.refused === 'archived' || joined.refused === 'auto_create_off' ? joined.refused : 'refused', 'holder');

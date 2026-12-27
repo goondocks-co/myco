@@ -5,6 +5,7 @@ import type { MemberRole } from '../../auth/roles.js';
 import type { RelationalStore } from '../../core/adapters.js';
 import { assertion, commitNamed, first, read, readSet, refused, refusalCode, write } from '../index.js';
 import { demotionEndings } from './binding-endings.js';
+import { heldMemberMoved } from './held-people.js';
 import { nobodyBeingPlaced, PLACEMENT_UNFINISHED } from './placement-guard.js';
 import { deploymentOwnerSql, linkedHumanAdminSql, removableAdministratorSql } from './ownership-policy.js';
 import { endLiveTelemetryKeys } from '../telemetry/keys.js';
@@ -128,6 +129,7 @@ export async function changeMemberRole(db: RelationalStore, actor: string, membe
     keys: before.revoked_at === null ? [] : endLiveTelemetryKeys(now, memberId),
     ended: role === 'member' ? demotionEndings(memberId, actor, now) : [],
     audit: roleChangeAudit.bind(before.role, actor, now, memberId),
+    held: heldMemberMoved(memberId),
   }));
   const current = change.results[0];
   if (current === undefined) throw new Error('Changed member is missing');

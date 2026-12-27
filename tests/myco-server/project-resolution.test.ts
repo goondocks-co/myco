@@ -7,6 +7,7 @@ import { describe, expect, it } from 'bun:test';
 import { PROJECT_LIMIT_REACHED } from '@goondocks/myco-shared/vocabulary';
 import { commit } from '@myco-server-worker/db/index.js';
 import { pruneHeldPeople } from '@myco-server-worker/db/identity/held-people.js';
+import { nameFromLogin } from '@myco-server-worker/db/identity/member-naming.js';
 import { membershipChange } from '@myco-server-worker/db/identity/project-memberships.js';
 import worker from '@myco-server-worker/index.js';
 import { issueMemberToken } from './helpers/member-token.js';
@@ -14,7 +15,7 @@ import { MAX_PROJECTS, PROJECT_HEADER, PROTOCOL_HEADER, SERVER_PROTOCOL } from '
 import { envelope, memberPost, RETIRED_BYTE_CEILING, sqliteEnv, uuid } from './helpers/fixtures.js';
 import { LINKED_SUB, MEMBER_SUB, OWNER_ENV, ownerCookie } from './helpers/owner.js';
 import { seedProjects } from './helpers/projects.js';
-import { sweep } from './helpers/store-race.js';
+import { interleaveAt, sweep } from './helpers/store-race.js';
 import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
 
 const json = async (res: Response) => (await res.json()) as Record<string, unknown>;
@@ -26,9 +27,9 @@ const post = (token: string, project: string, n: number, sessionId = 'sess_1') =
 
 const ADMIN = 'mem_machine_1', MEMBER = 'mem_machine_2';
 
-/** An administrator and a member, each with a machine and a browser. */
-const rig = async () => {
-  const e = sqliteEnv(), now = Date.now();
+/** An administrator and a member, each with a machine and a browser. With `deferring`, work left for after an answer runs, and `settled` waits for it. */
+const rig = async ({ deferring = false } = {}) => {
+  const e = sqliteEnv(), now = Date.now(), later = (deferring ? e.deferred : undefined) as never;
   e.sqlite.run('UPDATE members SET role=CASE id WHEN ? THEN ? ELSE ? END, github_id=CASE id WHEN ? THEN ? WHEN ? THEN ? END', [ADMIN, 'admin', 'member', ADMIN, LINKED_SUB, MEMBER, MEMBER_SUB]);
   const tokens = {
     [ADMIN]: await issueMemberToken(e.db, { memberId: ADMIN, machineId: 'machine_1' }, now),
@@ -41,9 +42,11 @@ const rig = async () => {
   const rows = (sql: string, ...values: (string | number)[]) => e.sqlite.query(sql).all(...values) as Record<string, unknown>[];
   return {
     ...e, env, rows, token: tokens[ADMIN].token, tokens,
-    send: (person: Person, path: string, body: unknown, db = env.MYCO_DB) => worker.fetch(memberPost(tokens[person].token, body, path, { [PROJECT_HEADER]: '' }), { ...env, MYCO_DB: db }),
-    browse: (person: Person, path: string, body: unknown) => worker.fetch(new Request(`https://s${path}`, { method: 'POST', body: JSON.stringify(body),
-      headers: { cookie: cookies[person], origin: 'https://s', 'content-type': 'application/json', 'cf-connecting-ip': '1.2.3.4' } }), env),
+    send: (person: Person, path: string, body: unknown, db = env.MYCO_DB) => worker.fetch(memberPost(tokens[person].token, body, path, { [PROJECT_HEADER]: '' }), { ...env, MYCO_DB: db }, later),
+    browse: (person: Person, path: string, body?: unknown, method = 'POST') => worker.fetch(new Request(`https://s${path}`, { method, body: JSON.stringify(body),
+      headers: { cookie: cookies[person], origin: 'https://s', 'content-type': 'application/json', 'cf-connecting-ip': '1.2.3.4' } }), env, later),
+    settled: () => Promise.all(e.deferred.pending.splice(0)),
+    held: () => rows('SELECT member_id AS person, project_id AS project FROM project_held_people'),
     count: () => Number(rows('SELECT COUNT(*) AS n FROM projects')[0]!.n),
     /** Everything a placement may write. */
     placed: () => ['projects', 'project_remotes', 'project_memberships', 'project_membership_history', 'machine_settings', 'uncaptured_roots'].map(table => rows(`SELECT * FROM ${table}`))
@@ -196,16 +199,17 @@ describe('a Project moved here from Myco 1.4', () => {
 });
 
 describe('a repository’s address', () => {
-  it('held by a Project the caller is not in is answered alike whether that Project is active or archived, on connect, resolve and join', async () => {
+  it('held by a Project the caller is not in is answered alike whether that Project is active or archived, on connect, resolve and join, and recorded for an administrator only while it is active and its person may be asked about it', async () => {
     const asked: Record<string, [(r: Rig) => Promise<Response>, number, Record<string, unknown>]> = {
       connect: [r => r.browse(MEMBER, `/api/uncaptured/machine_2/${ROOT}/connect`, {}), 409, { error: 'repository_held', reason: REPOSITORY_HELD }],
       'connect to a Project they are in': [r => r.browse(MEMBER, `/api/uncaptured/machine_2/${ROOT}/connect`, { projectId: 'proj_1' }), 409, { error: 'repository_held', reason: REPOSITORY_HELD }],
       resolve: [r => r.send(MEMBER, '/members/projects/resolve', { rootKey: ROOT, label: 'engine', remote: REMOTE }), 200, held],
+      'resolve, never asked about': [r => r.send(MEMBER, '/members/projects/resolve', { rootKey: ROOT, label: 'engine', remote: REMOTE, asked: false }), 200, held],
       'join by name': [r => r.send(MEMBER, '/members/projects/resolve', { rootKey: ROOT, label: 'engine', remote: REMOTE, projectId: 'proj_1' }), 200, held],
       'join with a new Project': [r => r.send(MEMBER, '/members/projects', { name: 'engine', remote: REMOTE }), 200, held],
     };
     for (const [route, [ask, status, body]] of Object.entries(asked)) for (const archived of [false, true]) {
-      const r = await rig();
+      const r = await rig({ deferring: true });
       reported(r, ADDRESS);
       await r.join(MEMBER, 'proj_1');
       r.sqlite.run("INSERT INTO project_remotes(remote,project_id,first_seen_at) VALUES(?,'proj_2',1)", [ADDRESS]);
@@ -213,11 +217,13 @@ describe('a repository’s address', () => {
       const before = r.placed(), answer = await ask(r);
       expect({ route, archived, status: answer.status, body: await json(answer) }).toEqual({ route, archived, status, body });
       expect(r.placed()).toEqual(before);
+      await r.settled();
+      expect({ route, archived, held: r.held() }).toEqual({ route, archived, held: archived || route === 'resolve, never asked about' ? [] : [{ person: MEMBER, project: 'proj_2' }] });
     }
   });
 
   it('refused to a person needs an administrator until the person is added or it is dismissed, and changes nothing the person is told', async () => {
-    const r = await rig(), day = 86_400_000;
+    const r = await rig(), day = 86_400_000, hour = 3_600_000;
     r.sqlite.run("INSERT INTO project_remotes(remote,project_id,first_seen_at) VALUES(?,'proj_2',1)", [ADDRESS]);
     const refuse = async (env: object = r.env) => {
       const answer = await worker.fetch(memberPost(r.tokens[MEMBER].token, { rootKey: ROOT, label: 'engine', remote: REMOTE }, '/members/projects/resolve', { [PROJECT_HEADER]: '' }), env as typeof r.env, r.deferred as never);
@@ -255,12 +261,14 @@ describe('a repository’s address', () => {
     aged(6 * day);
     expect([await refuse(), await needs()]).toEqual([answered, []]);
     expect(kept()).toMatchObject([{ dismissed_by: ADMIN }]);
-    aged(7 * day);
+    aged(7 * day + hour);
     expect([await refuse(), (await needs()).length]).toEqual([answered, 1]);
-    aged(7 * day);
-    expect(await needs()).toEqual([]);
-    await pruneHeldPeople(r.db, Date.now(), 10);
-    expect(kept()).toEqual([]);
+    // A refusal within the hour after the one written is not written, so the week counts from the end of that hour.
+    for (const [ms, items] of [[7 * day, 1], [hour, 0]] as const) {
+      aged(ms);
+      await pruneHeldPeople(r.db, Date.now(), 10);
+      expect([(await needs()).length, kept().length]).toEqual([items, items]);
+    }
 
     // Archived, a Project needs nobody added; back again, it does until the person is in it or gone.
     for (const [archived, items] of [[1, 0], [null, 1]] as const) {
@@ -272,6 +280,35 @@ describe('a repository’s address', () => {
     expect(JSON.parse((await refuse()).body)).toMatchObject({ persisted: true, projectId: 'proj_2' });
     r.sqlite.run('INSERT INTO project_held_people(member_id,project_id,first_refused_at,last_refused_at) VALUES(?,?,?,?)', [MEMBER, 'proj_1', Date.now(), Date.now()]);
     expect([(await needs()).length, (await call(ADMIN, `/api/members/${MEMBER}/revoke`, 'POST')).status, kept()]).toEqual([1, 200, []]);
+  });
+
+  it('taken by another Project while its answer is made is recorded as one held all along', async () => {
+    for (const asked of [true, false]) {
+      const r = await rig({ deferring: true }), seen = new Set<unknown>();
+      for (let calls = 0, inside = true; inside; calls += 1) {
+        const ask = async (db: RelationalStore) => json(await r.send(MEMBER, '/members/projects/resolve', { rootKey: ROOT, label: 'engine', remote: `https://github.com/acme/late-${calls}`, asked }, db as never));
+        const raced = await interleaveAt(r.env.MYCO_DB, ask, async () => r.sqlite.run("INSERT OR IGNORE INTO project_remotes(remote,project_id,first_seen_at) VALUES(?,'proj_2',1)", [`github.com/acme/late-${calls}`]), calls);
+        await r.settled();
+        expect({ asked, calls, held: r.held() }).toEqual({ asked, calls, held: asked && raced.results[0].code === 'repository_held' ? [{ person: MEMBER, project: 'proj_2' }] : [] });
+        r.sqlite.run('DELETE FROM project_held_people');
+        seen.add(raced.results[0].code);
+        inside = raced.inside;
+      }
+      expect(seen).toContain('repository_held');
+    }
+  });
+
+  it('held from a person is read again by an open page when their name, their role or the Project’s name or state changes', async () => {
+    const r = await rig(), mark = async () => ((await json(await r.browse(ADMIN, '/api/work/now', undefined, 'GET'))).marks as { attention: string }).attention;
+    r.sqlite.run('UPDATE deployment_ownership SET member_id=?', [ADMIN]);
+    r.sqlite.run('INSERT INTO project_held_people(member_id,project_id,first_refused_at,last_refused_at) VALUES(?,?,?,?)', [MEMBER, 'proj_2', Date.now(), Date.now()]);
+    for (const [path, body, method, moves] of [['projects/proj_2', { name: 'Atlas' }, 'PATCH', true], ['projects/proj_2/archive', {}, 'POST', true], ['projects/proj_2/unarchive', {}, 'POST', true],
+      ['projects/proj_1', { name: 'Other' }, 'PATCH', false], [`members/${MEMBER}/role`, { role: 'admin', expected_revision: '0' }, 'POST', true]] as const) {
+      const before = await mark(), { status } = await r.browse(ADMIN, `/api/${path}`, body, method);
+      expect({ path, status, moved: await mark() !== before }).toEqual({ path, status: 200, moved: moves });
+    }
+    const before = await mark();
+    expect([await nameFromLogin(r.db, MEMBER, MEMBER_SUB, 'lin'), await mark() !== before]).toEqual(['lin', true]);
   });
 
   it('is placed by no credential bound to another Project, which is told nothing of who holds it', async () => {

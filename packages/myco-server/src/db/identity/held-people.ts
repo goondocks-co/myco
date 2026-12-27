@@ -2,19 +2,26 @@ import { personMemberSql } from '../../auth/member-kind.js';
 import type { RelationalStore } from '../../core/adapters.js';
 import { standingSql } from '../auth/visibility.js';
 import { commit, read, rows, write, type Bound } from '../index.js';
+import { projectRemoteName } from '../storage/project-remote-name.js';
 
 const HOUR_MS = 60 * 60 * 1000;
 /** A person refused again within this long is already recorded. */
 const HELD_RECORD_INTERVAL_MS = HOUR_MS;
-/** How long after the last refusal a person still counts as held. A refusal later than that starts anew, undismissed. */
-export const HELD_SHOWN_MS = 7 * 24 * HOUR_MS;
+/**
+ * How long after the last recorded refusal a person still counts as held: seven days, and the interval in which a later
+ * one went unrecorded. A refusal later than that starts anew, undismissed.
+ */
+const HELD_SHOWN_MS = 7 * 24 * HOUR_MS + HELD_RECORD_INTERVAL_MS;
 /** The most people one read names. */
 const HELD_LISTED = 50;
 
-const record = write<[member: string, project: string, now: number]>({
+/** The repository a person was refused: by the Project that holds it, or by its remote where only that is known. */
+export type HeldRepository = { projectId: string } | { remote: string };
+
+const record = write<[member: string, project: string | null, now: number, remote: string | null]>({
   name: 'heldPeople.record',
   sql: `INSERT INTO project_held_people AS h(member_id,project_id,first_refused_at,last_refused_at)
-    SELECT m.id,p.project_id,?3,?3 FROM members m JOIN projects p ON p.project_id=?2
+    SELECT m.id,p.project_id,?3,?3 FROM members m JOIN projects p ON p.project_id=COALESCE(?2,(SELECT project_id FROM project_remotes WHERE remote=?4))
     WHERE m.id=?1 AND ${personMemberSql('m.id')} AND m.revoked_at IS NULL AND p.archived_at IS NULL AND NOT ${standingSql('m.id', 'p.project_id')}
     ON CONFLICT(member_id,project_id) DO UPDATE SET last_refused_at=excluded.last_refused_at,
       first_refused_at=IIF(excluded.last_refused_at-h.last_refused_at>=${HELD_SHOWN_MS},excluded.first_refused_at,h.first_refused_at),
@@ -23,8 +30,8 @@ const record = write<[member: string, project: string, now: number]>({
     WHERE excluded.last_refused_at-h.last_refused_at>=${HELD_RECORD_INTERVAL_MS}`,
 });
 /** Records that a person's machine was refused a repository of a Project they are not in. */
-export const recordHeldPerson = async (db: RelationalStore, memberId: string, projectId: string, now: number): Promise<void> => {
-  await commit(db, record.bind(memberId, projectId, now));
+export const recordHeldPerson = async (db: RelationalStore, memberId: string, held: HeldRepository, now: number): Promise<void> => {
+  await commit(db, 'projectId' in held ? record.bind(memberId, held.projectId, now, null) : record.bind(memberId, null, now, projectRemoteName(held.remote)));
 };
 
 export interface HeldPerson { memberId: string; memberLabel: string | null; projectId: string; projectName: string; since: number; latestAt: number }
@@ -37,6 +44,16 @@ const listed = read<[after: number, limit: number], HeldPerson>({
 });
 /** The people refused in the last `HELD_SHOWN_MS` whom nobody has added or dismissed, longest held first. */
 export const heldPeople = (db: RelationalStore, now: number): Promise<HeldPerson[]> => rows(db, listed.bind(now - HELD_SHOWN_MS, HELD_LISTED));
+
+const moved = (name: string, key: 'project_id' | 'member_id') => write<[id: string]>({
+  name: `heldPeople.${name}`,
+  sql: `UPDATE change_marks SET revision=revision+1 WHERE kind='attention' AND EXISTS (SELECT 1 FROM project_held_people WHERE ${key}=?1 AND dismissed_at IS NULL)`,
+});
+const projectMoved = moved('projectMoved', 'project_id'), memberMoved = moved('memberMoved', 'member_id');
+/** For the commit that renames, archives or restores a Project: an open page that names it for held work reads again. */
+export const heldProjectMoved = (projectId: string): Bound => projectMoved.bind(projectId);
+/** For the commit that names a person or changes their role: an open page that names them for held work reads again. */
+export const heldMemberMoved = (memberId: string): Bound => memberMoved.bind(memberId);
 
 const dismiss = write<[member: string, project: string, now: number, actor: string]>({
   name: 'heldPeople.dismiss',

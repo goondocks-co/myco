@@ -15,7 +15,7 @@ import { isOperationHandler, type CarriedInput, type ProtocolOperation, type Run
 import { admittedProjects, exchangeAdmission, holderOf, type Authorized } from './auth/authorization.js';
 import { ProjectWriteRefused, ResourceWriteRefused, MemberWriteRefused, type DecisionRefusal } from './auth/member-write-store.js';
 import { credentialWriteStore, RunnerWriteRefused } from './auth/write-authority-store.js';
-import { recordHeldPerson } from './db/identity/held-people.js';
+import { noteHeldPerson } from './core/held-work.js';
 import { authorizeHttp, sessionRefusal } from './auth/http-authorization.js';
 import { deny, type Principal } from './auth/operation-input.js';
 import { emptyBodyRefusal, LINK_REQUIRES_ADMIN } from './auth/members.js';
@@ -433,7 +433,11 @@ export function createServer(deps: ServerDeps) {
         const authorization = await authorizeHttp(env, matched.route.authorization, principal, {
           params: matched.params, query: url.searchParams, body, rawKind: 'raw' in matched.route ? matched.route.raw : undefined,
         }, now);
-        if (authorization.kind === 'refused') return sessionRefusal(authorization, member?.id);
+        if (authorization.kind === 'refused') {
+          const holder = holderOf(authorization);
+          if (member !== null && holder !== undefined) noteHeldPerson(env, member.id, { projectId: holder }, now);
+          return sessionRefusal(authorization, member?.id);
+        }
         if (matched.route.authority === 'account') {
           const { handler } = matched.route;
           return isOperationHandler(handler, matched.route.authorization)
@@ -749,15 +753,6 @@ export function createServer(deps: ServerDeps) {
       credential: { expiresAt: auth.expiresAt, lineageRoot: auth.lineageRoot, lineageStartedAt: auth.lineageStartedAt, runtime: auth.runtime, report: machineContractHeaders(request) } }, deps.now);
   }
 
-  /** Records whom a held repository refused, for an administrator, once the refusal is answered. A failure is reported and changes nothing. */
-  function noteHeldPerson(env: ServerEnv, memberId: string, projectId: string | undefined, now: number): void {
-    if (projectId === undefined) return;
-    env.afterResponse(async () => {
-      try { await recordHeldPerson(env.db, memberId, projectId, now); }
-      catch (error) { emit({ kind: 'held_person_unrecorded', memberId, error_class: classify(error, errorClassifierOf(env)) }); }
-    });
-  }
-
   /** A request answered on the presented credential alone. No header it carries names a Project; only the path of a route that declares one does. */
   async function asCredential(request: Request, env: ServerEnv, auth: MemberAuth, machineId: string, route: CredentialRoute, params: Record<string, string>, now: number): Promise<Response> {
     try {
@@ -777,7 +772,9 @@ export function createServer(deps: ServerDeps) {
         if (code === 'lookup_miss') return Response.json({ persisted: true, project: null });
         if (code === 'repository_held') {
           refused(auth, shapeOf(route), code);
-          noteHeldPerson(env, auth.memberId, holderOf(authorization), now);
+          const holder = holderOf(authorization);
+          // A repository its person is never asked about is theirs to keep quiet, so nobody else is told of it.
+          if (holder !== undefined && fields.asked !== false) noteHeldPerson(env, auth.memberId, { projectId: holder }, now);
           return heldElsewhere();
         }
         if (code === 'no_project') return refuse(auth, route, message, code);

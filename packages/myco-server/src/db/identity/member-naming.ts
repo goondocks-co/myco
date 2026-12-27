@@ -1,6 +1,7 @@
 import type { RelationalStore } from '../../core/adapters.js';
 import { FIRST_MEMBER_KEY, FIRST_OWNER_MEMBER_LABEL } from '../../core/ownership.js';
 import { read, readSet, write, commit } from '../index.js';
+import { heldMemberMoved } from './held-people.js';
 export const GITHUB_LOGIN_KEY_PREFIX = 'github_login:';
 
 /**
@@ -36,6 +37,7 @@ export async function nameFromLogin(db: RelationalStore, memberId: string, githu
     db,
     name.bind(login, memberId, githubId, FIRST_OWNER_MEMBER_LABEL, FIRST_MEMBER_KEY),
     remember.bind(GITHUB_LOGIN_KEY_PREFIX, login, memberId, githubId),
+    heldMemberMoved(memberId),
   );
   return named.results[0]?.label ?? null;
 }
