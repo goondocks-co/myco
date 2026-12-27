@@ -359,15 +359,13 @@ describe('runner update helper', () => {
 
   it('holds a contacted runner in probation until the bounded window ends', async () => {
     const f = fixture('probation-window');
-    let tick = 1000;
-    let reads = 0;
+    let tick = 1000, reads = 0, looks = 0, job: number | undefined;
     const { unitFile } = servicePaths(f.tx.serviceSpec, 'linux');
     fs.mkdirSync(path.dirname(unitFile), { recursive: true });
     fs.writeFileSync(unitFile, '');
     delete f.deps.stopped;
     f.deps.runner = () => ({ status: ++reads && null, error: new Error('ETIMEDOUT') });
     // A job begins just as the time is over: the trial goes on until it has ended.
-    let looks = 0, job: number | undefined;
     const during = (at?: number) => withRunnerUpdateState(f.home, state => { state.transaction!.firstClaimAt = job = at; });
     f.deps.now = () => { if (tick > 5 * 60_000 && ++looks === 2) during(tick); return tick; };
     f.deps.wait = async () => {
