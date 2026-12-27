@@ -939,7 +939,10 @@ export function markLeft(rootKey: string, mycoHome: string, now: number, opts: {
     const explicitJoinOnly = opts.explicitJoinOnly === true || strict;
     recordsChanged(mycoHome);
     ensureMemberDir(path.dirname(file), mycoHome);
-    writePrivateFileAtomic(file, `${JSON.stringify({ at: now, repository: opts.repository ?? (held.ok ? held.value.repository : undefined), ...(explicitJoinOnly ? { explicitJoinOnly: true } : {}), ...(opts.projectGone ? { projectGone: true } : {}) })}\n`);
+    // Leaving again without a server to name keeps the one the repository sent to before.
+    const before = held.ok ? held.value.repository : undefined;
+    const repository = opts.repository && { ...opts.repository, serverUrl: opts.repository.serverUrl ?? before?.serverUrl };
+    writePrivateFileAtomic(file, `${JSON.stringify({ at: now, repository: repository ?? before, ...(explicitJoinOnly ? { explicitJoinOnly: true } : {}), ...(opts.projectGone ? { projectGone: true } : {}) })}\n`);
   };
   if (opts.locked) mark();
   else withRegistryLock(mark, mycoHome);
@@ -961,6 +964,15 @@ export function listLeftRepositories(mycoHome: string): ({ key: string; root?: s
       return { key: name.slice(0, -'.json'.length), error: error instanceof Error ? error.message : String(error) };
     }
   });
+}
+
+/** The server a repository sent its sessions to before it was left. */
+export function repositorySentTo(root: string, mycoHome: string): string | undefined {
+  const identity = canonicalRootIdentity(root);
+  for (const mark of listLeftRepositories(mycoHome)) {
+    if (!('error' in mark) && mark.serverUrl !== undefined && mark.root !== undefined && canonicalRootIdentity(mark.root) === identity) return deploymentUrl(mark.serverUrl);
+  }
+  return undefined;
 }
 
 export interface FolderAwaitingProject { key: string; root: string; serverUrl: string; projectId: string }

@@ -218,7 +218,7 @@ export async function run(args: readonly string[], deps: LoginDeps = {}): Promis
   else await settleCaptureFolders(code.serverUrl, { mycoHome, fetch: deps.fetch, now: deps.now, ask: isDefault ? deps.ask ?? askOnTerminal : null, folders: parsed.folders, stdout: out });
   const entries = listRegistryEntries(mycoHome).filter((entry) => deploymentUrl(entry.serverUrl) === deploymentUrl(code.serverUrl));
   if (entries.length === 0 && !deps.setupCapture?.connectsProject) {
-    const here = isDefault ? null : readRegistryEntry(resolveMemberProjectRoot(folder), mycoHome), join = `\`myco member join${isDefault ? '' : ` ${deploymentUrl(code.serverUrl)}`}\``;
+    const here = readRegistryEntry(resolveMemberProjectRoot(folder), mycoHome), join = `\`myco member join${isDefault && here === null ? '' : ` ${deploymentUrl(code.serverUrl)}`}\``;
     out(here === null ? `  No project yet. Connect a repository with ${join} inside it.`
       : `  ${here.root} still sends its sessions to ${deploymentUrl(here.serverUrl)}. To send them to ${deploymentUrl(code.serverUrl)} instead, run ${join} in it.`);
   }

@@ -29,9 +29,9 @@ export { MemberRepairBusyError } from './member-repair.js';
  */
 import { IDENTITY_LINK_TTL_MS, INVITE_CONTROLS, RESOLVE_PROJECT_PATH, REPOSITORY_HELD_CODE } from '@goondocks/myco-shared/member-protocol';
 import { seedMachineSettings } from '../member/machine-settings.js';
-import { askedAsAnother, autoJoinIdentityIssues, listAutoJoinStates, pendingImportHolds, repositoryAt, rootKeysFor, foldersAwaitingProject, listLeftRepositories, markLeft, silentRepository } from '../member/auto-join.js';
+import { askedAsAnother, autoJoinIdentityIssues, listAutoJoinStates, pendingImportHolds, repositoryAt, rootKeysFor, foldersAwaitingProject, repositorySentTo, markLeft, silentRepository } from '../member/auto-join.js';
 import { leftBehindLines, replacedLines } from './left-behind.js';
-import { forgetAbsentRepository, optOut, reportRepositoryLeft, settleConnection } from './member-auto-join.js';
+import { forgetAbsentRepository, keepOut, optOut, reportRepositoryLeft, settleConnection } from './member-auto-join.js';
 import { repositoryFolder } from './home-observations.js';
 import { commandLine } from '@goondocks/myco-shared/shell-command';
 import { defaultMembership, readDefaultDeployment } from '../member/default-deployment.js';
@@ -349,15 +349,16 @@ export const MEMBER_PROJECTS_LIST_PATH = '/members/projects/list';
 /** A project on the member's Deployment, as `POST /members/projects/list` answers it. */
 interface DeploymentProject { projectId: string; name: string; sessionCount: number }
 
-/** The Deployment a repository sends its sessions to, or sent them to before it was left. A join that names no address keeps to it, so no repository moves to another Myco unasked. */
-function repositoryDeployment(root: string, mycoHome: string): string | undefined {
+/**
+ * The Deployment a repository sends its sessions to, or sent them to before it was left; null where its connection
+ * cannot say. A join that names no address keeps to it, so no repository moves to another Myco unasked.
+ */
+function repositoryDeployment(root: string, mycoHome: string): string | null | undefined {
   const entry = readRegistryEntryResult(root, mycoHome);
   if (entry.status === 'present') return deploymentUrl(entry.entry.serverUrl);
-  const identity = canonicalRootIdentity(root);
-  for (const mark of listLeftRepositories(mycoHome)) {
-    if (!('error' in mark) && mark.serverUrl !== undefined && mark.root !== undefined && canonicalRootIdentity(mark.root) === identity) return deploymentUrl(mark.serverUrl);
-  }
-  return undefined;
+  if (entry.status === 'missing') return repositorySentTo(root, mycoHome);
+  const named = new Set(entry.conflict?.bindings.map(binding => deploymentUrl(binding.serverUrl)));
+  return named.size === 1 ? [...named][0] : null;
 }
 
 /**
@@ -375,9 +376,11 @@ async function connectFolder(
   const chosen = homeChoiceFor(deps, root);
   const mycoHome = chosen.home;
   const kept = parsed.serverUrl === undefined ? repositoryDeployment(root, mycoHome) : undefined;
+  const joins = () => listDeploymentMemberships(mycoHome).map(membership => `\`myco member join ${deploymentUrl(membership.serverUrl)}\``);
+  if (kept === null) return fail(`${root} has a connection that cannot be used, so Myco does not guess which server it belongs to. Name it: ${joins().join(' or ') || '`myco member join <address>`, after `myco login <address>`'}`);
   const selected = selectedDeploymentMembership(mycoHome, parsed.serverUrl ?? kept);
   if (selected === null && kept !== undefined) {
-    const others = listDeploymentMemberships(mycoHome).map(membership => `\`myco member join ${deploymentUrl(membership.serverUrl)}\``);
+    const others = joins();
     return fail(`${root} sent its sessions to ${kept}, and this machine is not signed in there — run \`myco login ${kept}\` first${others.length === 0 ? '' : `. To send them elsewhere from now on, run ${others.join(' or ')}`}`);
   }
   const memberships = selected === null ? [] : [selected];
@@ -1228,15 +1231,9 @@ export async function runLeave(args: readonly string[], deps: MemberCliDeps = {}
   const reportError = (serverUrl: string, error: unknown): void => {
     err(`myco member leave: could not tell ${deploymentUrl(serverUrl)} to forget the connection (${error instanceof Error ? error.message : String(error)}).`);
   };
-  if (!absent && !silentRepository(root, { mycoHome, env: deps.env }) && withRegistryLock(() => readRegistryEntryResult(root, mycoHome).status === 'missing', mycoHome)) {
-    // Never connected, so it is kept out before it would join by itself. Only a Deployment that was already asked about it hears of it.
-    const keys = rootKeysFor(root, mycoHome);
-    const asked = [...new Set(listAutoJoinStates(mycoHome).filter(state => keys.includes(state.rootKey)).map(state => deploymentUrl(state.serverUrl)))];
-    const held = listPending({ mycoHome, now: reportOptions.now }).filter(pending => keys.includes(pending.rootKey)).reduce((sum, pending) => sum + pending.sessions, 0);
-    for (const serverUrl of asked.length > 0 ? asked : [null]) {
-      await optOut(root, serverUrl === null ? null : readDeploymentMembership(serverUrl, mycoHome), reportOptions).catch(error => { if (serverUrl === null) throw error; reportError(serverUrl, error); });
-    }
-    clearMissingMembership(root, mycoHome);
+  const keptOut = absent || silentRepository(root, { mycoHome, env: deps.env }) ? null : await keepOut(root, reportOptions, reportError);
+  if (keptOut !== null) {
+    const held = keptOut.discarded;
     out(`Myco leaves ${root} alone: nothing of it is captured until you run \`myco member join\` in it.${held === 0 ? '' : ` ${held === 1 ? 'The session' : `The ${held} sessions`} held here for it ${held === 1 ? 'was' : 'were'} discarded.`}`);
     return true;
   }

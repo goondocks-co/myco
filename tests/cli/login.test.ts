@@ -24,7 +24,7 @@ import { mintId, promptEvent } from '@myco/member/envelope.js';
 import { appendPending, pendingSpool, recordJoinEvidence } from '@myco/member/pending.js';
 import { MemberSpool } from '@myco/member/spool.js';
 import { runtimeLabelOf } from '@myco/member/join-code.js';
-import { readDeploymentMembership, readRegistryEntry } from '@myco/member/registry.js';
+import { deploymentPath, readDeploymentMembership, readRegistryEntry } from '@myco/member/registry.js';
 import { unjoinedRig } from '../member/helpers/server.js';
 import { registerTestMember } from '../member/helpers/hooks.js';
 import { recordingPlatform } from '../member/helpers/service-platform.js';
@@ -151,6 +151,14 @@ describe('myco login', () => {
     expect(await joins()).toBeUndefined();
     expect(err.join('\n')).toMatch(/sent its sessions to https:\/\/t.*`myco login https:\/\/t` first.*`myco member join https:\/\/s`/);
     expect(await joins('https://s')).toBe('https://s');
+
+    // A new default says how to move it, and a login that is lost moves it to no other server.
+    out.length = 0;
+    expect(await run([await link('u'), '--default'], cli)).toBe(true);
+    expect(out.join('\n')).toContain('still sends its sessions to https://s. To send them to https://u instead, run `myco member join https://u` in it.');
+    fs.rmSync(deploymentPath('https://s', home));
+    expect(await joins()).toBeUndefined();
+    expect(err.join('\n')).toMatch(/does not guess which server it belongs to\. Name it: .*`myco member join https:\/\/u`/);
   });
 
   it('records the first Deployment it signs in to as the one new repositories join, and moves it only with --default (#1547)', async () => {
