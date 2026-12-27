@@ -319,6 +319,16 @@ describe('teammate journey (c)', () => {
     expect({ code: await run([], deps), errors }).toEqual({ code: 0, errors: [] });
     expect(readSetupFile(home).answers.root).toBeUndefined();
     expect(server.calls.filter(route => route === '/auth/device/start')).toHaveLength(1);
+
+    // A project named by an earlier run is never dropped without a word.
+    saveSetupFile(home, { ...file, answers: { ...file.answers, root: os.homedir(), newProject: 'Notes' } });
+    expect(await run([], deps)).toBe(2);
+    expect(errors.splice(0).join()).toContain("user's home directory");
+    // Where new repositories join another Myco, no session is promised here.
+    saveSetupFile(home, file);
+    recordDefaultDeployment('https://first.example', { mycoHome: home, now: 1, replace: true });
+    expect({ code: await run(['--join', URL, '--keep-default'], deps), errors }).toEqual({ code: 0, errors: [] });
+    expect(lines.slice(-2).join()).toMatch(/keep joining https:\/\/first\.example.*from a git repository to connect a project/);
   });
 
   it('resumes provisioning and project connection after sign-in was interrupted', async () => {

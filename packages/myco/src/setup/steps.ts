@@ -734,13 +734,15 @@ export async function conductSetup(home: string, file: SetupFile, deps: SetupDep
   const answers = chosen(ctx);
   const project = fact(ctx, 'project');
   const projectUrl = project?.detail.startsWith('bound-cutover: ') ? project.detail.slice('bound-cutover: '.length) : answers.url;
+  // A repository met for the first time follows the folders of the Deployment new ones join, and of no other.
+  const held = readDefaultDeployment(home), joinsHere = held === null || deploymentUrl(held.serverUrl) === deploymentUrl(answers.url);
   const summary = isMember(ctx)
     ? answers.root ? `Setup connected ${path.resolve(answers.root)} to ${projectUrl}. Start a session in your agent here, then open ${projectUrl}.`
       : project?.state === 'complete' ? `Your Myco is ready at ${answers.url}, and this machine is signed in. Start a session in your agent in a connected repository, then open ${answers.url}.`
-      : machineAutoJoinLeaves(answers.url, home).autoJoinRoots.length > 0 ? `Your Myco is ready at ${answers.url}, and this machine is signed in. Start a session in your agent in one of those repositories, then open ${answers.url}.`
+      : joinsHere && machineAutoJoinLeaves(answers.url, home).autoJoinRoots.length > 0 ? `Your Myco is ready at ${answers.url}, and this machine is signed in. Start a session in your agent in one of those repositories, then open ${answers.url}.`
       : `Your Myco is ready at ${answers.url}, and this machine is signed in. Next, run myco setup --join ${answers.url} from a git repository to connect a project.`
     : `Runner setup for ${answers.url}. Review this machine on ${answers.url}/runners.`;
-  if (isMember(ctx)) ctx.out(captureFoldersWords(answers.url, home));
+  if (isMember(ctx)) ctx.out(joinsHere ? captureFoldersWords(answers.url, home) : `New repositories keep joining ${held!.serverUrl}, by the folders set there.`);
   ctx.out(summary);
   if (isRunner(ctx)) ctx.out(`Myco's own work starts on its runner once Work without being asked is on, in Settings → Agents: ${answers.url}/settings.`);
 }

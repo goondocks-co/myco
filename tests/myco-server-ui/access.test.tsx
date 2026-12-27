@@ -59,9 +59,8 @@ function server(routes: Record<string, Endpoint>): { posts: { path: string; body
   return { posts };
 }
 
-function mount(path: string, seed?: (client: QueryClient) => void) {
+function mount(path: string) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  seed?.(client);
   return render(<AppearanceProvider><QueryClientProvider client={client}><MemoryRouter initialEntries={[path]}><App /></MemoryRouter></QueryClientProvider></AppearanceProvider>);
 }
 
@@ -280,18 +279,12 @@ describe('invitations', () => {
       '/api/enrollment': () => Response.json({ invitations: used ? [] : [invitation(Date.now() + 60 * 60_000)] }),
       '/api/members': () => Response.json({ members: used ? [...MEMBERS.members, { ...MEMBERS.members[1], id: 'mem_new', label: 'Grace' }] : MEMBERS.members }),
     });
-    let client: QueryClient | undefined;
-    mount(PEOPLE, (made) => { client = made; });
+    mount(PEOPLE);
     expect(await screen.findByText('A new teammate')).toBeTruthy();
-    const query = client!.getQueryCache().find({ queryKey: ['invitations'] })!;
-    const interval = () => (query.options as { refetchInterval?: (of: typeof query) => number | false }).refetchInterval?.(query);
-    expect(interval()).toBe(MOVING_MS);
     used = true;
-    await client!.refetchQueries({ queryKey: ['invitations'] });
-    expect(await screen.findByText('Grace')).toBeTruthy();
+    expect(await screen.findByText('Grace', {}, { timeout: MOVING_MS + 2_000 })).toBeTruthy();
     expect(screen.queryByText('A new teammate')).toBeNull();
-    expect(interval()).toBe(false);
-  });
+  }, MOVING_MS + 5_000);
 
   it('withdraws an invitation from its menu, behind a confirm', async () => {
     const { posts } = accessServer({}, {

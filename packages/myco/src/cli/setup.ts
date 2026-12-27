@@ -302,12 +302,13 @@ async function runSetup(args: readonly string[], deps: SetupDeps): Promise<numbe
     if (options.captureFolders !== undefined && file.answers.role === 'runner') throw new Error(`${CAPTURE_FOLDER_FLAG} and ${NO_CAPTURE_FOLDERS_FLAG} are for a machine that signs in; one that only runs Myco’s work captures nothing by itself.`);
     if (file.answers.role === 'join') {
       const cwd = deps.cwd ?? process.cwd();
-      const here = statusRepository(cwd);
-      const saved = options.answers.root === undefined ? file.answers.root : undefined;
+      const named = options.answers.root !== undefined;
+      const here = named ? undefined : statusRepository(cwd);
+      const saved = named ? undefined : file.answers.root;
+      const namesProject = file.answers.project !== undefined || file.answers.newProject !== undefined;
       // A saved folder that is no repository gives way to the one setup runs in, and is dropped where nothing was ever connected there.
-      if (saved !== undefined && statusRepository(saved) === undefined && (here !== undefined || readRegistryEntryResult(saved, home).status === 'missing')) file.answers.root = here;
+      if (saved !== undefined && statusRepository(saved) === undefined && (here !== undefined || (!namesProject && readRegistryEntryResult(saved, home).status === 'missing'))) file.answers.root = here;
       // Outside a repository a machine joins without one, unless a project was named for this folder.
-      const namesProject = options.answers.project !== undefined || options.answers.newProject !== undefined;
       file.answers.root ??= here ?? (namesProject ? resolveMemberProjectRoot(cwd) : undefined);
       if (file.answers.root !== undefined) assertSafeProjectRoot(file.answers.root);
       if (file.answers.runWork === undefined && (!freshJoin || (!options.change && readDeploymentMembershipResult(file.answers.url!, home).status === 'present'))) applyObservedSetupRunWork(file, observeSetupRunWork(home, file.answers.url!));
