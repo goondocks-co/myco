@@ -326,6 +326,7 @@ const GIVEN: Record<string, Writing> = {
     await posted(target, `/api/projects/${projectId}/archive`);
     return { projectId };
   } },
+  'PATCH /api/members/{memberId}': { needs: joined, ask: () => ({ body: { name: 'Walk Renamed' } }) },
   'PATCH /api/projects/{projectId}': { ask: () => ({ body: { name: `renamed-${crypto.randomUUID()}` } }) },
   'POST /api/projects/{projectId}/sessions/{sessionId}/plans/{planKey}/status': { ask: ({ held, persona }) => ({ path: { planKey: held.plans[1]!, sessionId: held.sessions[1]! }, body: { status: persona.name === 'owner' ? 'completed' : persona.name === 'administrator' ? 'in_progress' : persona.name === 'member' ? 'abandoned' : 'active' } }) },
   'POST /api/projects/{projectId}/sessions/{sessionId}/title': { needs: prompted, undo: cancelled },

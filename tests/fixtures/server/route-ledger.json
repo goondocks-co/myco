@@ -137,6 +137,7 @@
   "session:admin GET /api/telemetry/keys",
   "session:admin GET /api/titling-backfill",
   "session:admin GET /api/transcripts/reread/{jobId}",
+  "session:admin PATCH /api/members/{memberId}",
   "session:admin PATCH /api/projects/{projectId}",
   "session:admin PATCH /api/settings/agent.tasks",
   "session:admin PATCH /api/storage-cleanup",

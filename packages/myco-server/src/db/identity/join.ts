@@ -24,10 +24,10 @@ const joinAdmitted = assertion<[keyHash: string, now: number, memberId: string, 
     AND ${machineFreeForSql('?4', '?3')}
     AND NOT EXISTS (SELECT 1 FROM device_requests WHERE device_hash=?1 AND (machine_id<>?4 OR decision IS NOT 'approved'))`,
 });
-/** A new person's row, at the role their code grants. */
+/** A new person's row, at the role their code grants and under the name it was made for, else their id. */
 const joinMember = write<[memberId: string, now: number, keyHash: string]>({
   name: 'enrollment.joinMember',
-  sql: 'INSERT OR IGNORE INTO members(id,label,created_at,revoked_at,role) SELECT ?1,?1,?2,NULL,role FROM enrollment_authorities WHERE key_hash=?3',
+  sql: 'INSERT OR IGNORE INTO members(id,label,created_at,revoked_at,role) SELECT ?1,COALESCE(invitee_name,?1),?2,NULL,role FROM enrollment_authorities WHERE key_hash=?3',
 });
 /** A sign-in asks for the machine's capture folders, so its claim holds none until somebody answers. */
 const joinMachineClaim = write<[machineId: string, memberId: string, now: number, label: string | null]>({

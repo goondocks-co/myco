@@ -396,15 +396,14 @@ export const rejoinHint = (serverUrl?: string): string =>
  */
 export const MACHINE_IDENTITY_NOTE = 'A machine belongs to one member of a Deployment: every home on it signs in as the same machine '
   + 'unless that home holds a machine_id file of its own, and it stays that member\'s after the member is removed. '
-  + 'Nothing moves a machine to another member. If its member was removed, the server\'s owner can re-admit them in Settings › People and machines, and the machine then signs in again';
+  + 'Nothing moves a machine to another member: somebody else who works on this computer uses Myco from their own account on it. If its member was removed, the server\'s owner can re-admit them in Settings › People and machines, and the machine then signs in again';
 
 /** The same fact as an administrator reads it, when removing a member. */
 export const MEMBER_KEEPS_MACHINES = 'Their machines stay theirs: none of them can join this server as another member, and none can be moved to one. The owner can re-admit them later.';
 
 /** The same act as an administrator reads it, for a machine they stopped or whose credential ended. */
-export const REJOIN_FOR_ADMIN = `To write again, the machine needs an invitation for its member `
-  + `(${INVITE_CONTROLS.button} → ${INVITE_CONTROLS.field}: its member), redeemed with myco login <link>; `
-  + 'an invitation for a new member is refused on that machine.';
+export const REJOIN_FOR_ADMIN = 'To use it again, its person signs it in with myco login and approves it here. '
+  + `Someone with no dashboard sign-in needs an invitation made for them (${INVITE_CONTROLS.button} → ${INVITE_CONTROLS.field}).`;
 
 /**
  * The path an invite link carries: `<origin>/join#<key>`. The dashboard builds

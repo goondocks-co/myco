@@ -81,9 +81,15 @@ export function runnersByMachine<Runner extends Pick<RunnerRow, 'id' | 'machineI
   return byMachine;
 }
 
-/** Every reported release that counts for a machine, which People, its own page and Health all judge it by. */
-export const reportedReleases = (claim: Pick<Machine, 'standing' | 'release'> | null, runners: readonly Pick<RunnerRow, 'state' | 'version'>[]): string[] =>
-  [claimRelease(claim), ...countedRunners(runners).map((runner) => runner.version)].filter((reported): reported is string => reported !== null);
+/**
+ * Every reported release that counts for a machine, which People, its own page and Health all judge it by. A connected
+ * runner says what is installed there now, so what the machine's Myco said when it last captured no longer counts.
+ */
+export const reportedReleases = (claim: Pick<Machine, 'standing' | 'release'> | null, runners: readonly Pick<RunnerRow, 'state' | 'version' | 'connected'>[]): string[] => {
+  const counted = countedRunners(runners);
+  const told = counted.some((runner) => runner.connected && runner.version !== null) ? null : claimRelease(claim);
+  return [told, ...counted.map((runner) => runner.version)].filter((reported): reported is string => reported !== null);
+};
 
 /** The release that puts a machine behind the server, `current` when none does, or `unknown` when it reported none that compares. */
 export function releaseAge(reported: readonly string[], serving: string | undefined): { older: string } | 'current' | 'unknown' {

@@ -74,13 +74,14 @@ interface InvitationPageRow {
   expires_at: number;
   role: string;
   project_id: string | null;
+  invitee_name: string | null;
 }
 
 const OPEN_INVITATIONS = `FROM enrollment_authorities INDEXED BY idx_enrollment_authorities_open WHERE used_at IS NULL AND revoked_at IS NULL AND expires_at>?1
   AND (member_id IS NULL OR ${memberLive('enrollment_authorities.member_id')})
   AND (created_by_member IS NULL OR ${memberLive('enrollment_authorities.created_by_member')})
   AND ${enrollmentAuthorityPredicate('enrollment_authorities')}`;
-const INVITATION_COLUMNS = 'id,member_id,created_by_member,created_at,expires_at,role,project_id';
+const INVITATION_COLUMNS = 'id,member_id,created_by_member,created_at,expires_at,role,project_id,invitee_name';
 const invitationsFirst = read<[now: number, limit: number], InvitationPageRow>({
   name: 'invitationPage.first', sql: `SELECT ${INVITATION_COLUMNS} ${OPEN_INVITATIONS} ORDER BY created_at DESC,id DESC LIMIT ?2`,
 });

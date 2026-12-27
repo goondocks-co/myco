@@ -19,6 +19,7 @@ describe('the Deployment keeps a linked admin (#1448)', () => {
     expect(writes.sort()).toEqual([
       'src/db/identity/link.ts: github_id=?2',
       'src/db/identity/member-naming.ts: label = ?1',
+      'src/db/identity/member-naming.ts: label = ?1',
       'src/db/identity/member-revocation.ts: revoked_at=?2,revoked_by=?3,role_revision=role_revision+1',
       'src/db/identity/member-standing.ts: github_id = ?1',
       'src/db/identity/ownership.ts: role=?1,role_revision=role_revision+1,readmitted_at=CASE WHEN revoked_at IS NULL THEN readmitted_at ELSE ?3 END,revoked_at=NULL,revoked_by=NULL',
@@ -52,6 +53,7 @@ describe('the Deployment keeps a linked admin (#1448)', () => {
       'src/db/identity/join.ts: enrollment.joinMember',
       'src/db/identity/link.ts: identity.linkBind',
       'src/db/identity/member-naming.ts: identity.nameFromLogin',
+      'src/db/identity/member-naming.ts: identity.renameMember',
       'src/db/identity/member-revocation.ts: memberRevocation.member',
       'src/db/identity/member-standing.ts: memberStanding.bindAccount',
       'src/db/identity/ownership.ts: ownership.roleChange',

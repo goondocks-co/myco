@@ -13,6 +13,7 @@ import { EnrollmentAuthorizationError, issueEnrollmentAuthority, listInvitations
 import { ADMIN_IDENTITY_LINK_TTL_MS, issueIdentityLinkAuthority } from './identity-link.js';
 import { isSystemMember } from './member-kind.js';
 import { ResourceWriteRefused } from './member-write-refusal.js';
+import { renameMember } from '../db/identity/member-naming.js';
 import { everyMember, listMembers, revokeMember, type MemberRow } from './members-admin.js';
 import type { MemberRole } from './roles.js';
 import type { Page } from '../read/scope.js';
@@ -48,6 +49,12 @@ export const administrationOperations = {
   members: ({ env, now, role }: Administrator, ask: PageAsk): Promise<Page<MemberRow | PersonRow>> => role === 'admin' ? listMembers(env.db, now, ask) : peoplePage(env.db, ask),
   everyMember: ({ env, now }: Administrator) => everyMember(env.db, now),
   revokeMember: async ({ env, memberId, now, target }: Administrator) => ({ ...await revokeMember(env.db, target().id, memberId, now), actor: memberId }),
+  async renameMember({ env, memberId, target }: Administrator, { name }: { name: string }) {
+    const { id, revoked } = target();
+    if (isSystemMember(id) || revoked || !await renameMember(env.db, id, name)) return null;
+    emit({ kind: 'member_renamed', memberId: id, actor: memberId });
+    return { memberId: id, name };
+  },
   /** Creating a key withdraws the member's earlier unspent ones. It binds only while its issuer is still a live, linked admin. */
   async linkMember({ env, memberId, now, target }: Administrator) {
     const { id, revoked, linked } = target();
@@ -97,14 +104,15 @@ export const administrationOperations = {
   dismissPlacement: ({ env, memberId, now }: Administrator, { generation }: { generation: number }) => dismissPlacement(env.db, generation, memberId, now),
   invitations: ({ env, now }: Administrator, ask: PageAsk) => listInvitations(env.db, now, ask),
   /** A code for a person, or with a Project for a sandbox there, sponsored by the person named or by the administrator who asks. */
-  async invite({ env, memberId, now, recipient, projectId }: Administrator, { role, ttlMs }: { role?: MemberRole; ttlMs: number }) {
+  async invite({ env, memberId, now, recipient, projectId }: Administrator, { role, ttlMs, name }: { role?: MemberRole; ttlMs: number; name?: string }) {
     if (projectId !== null && role !== undefined) return { refused: 'sandbox_takes_no_role' as const };
+    if (name !== undefined && (projectId !== null || recipient !== null)) return { refused: 'name_is_for_a_new_member' as const };
     const issuer = { kind: 'member' as const, memberId };
     const invited = recipient?.id ?? (projectId === null ? null : memberId);
     const granted = projectId === null ? role ?? 'member' : null;
     try {
       const issued = await issueEnrollmentAuthority(env.db, now, projectId === null || invited === null
-        ? { role: granted ?? 'member', ttlMs, issuer, memberId: invited } : { ttlMs, issuer, memberId: invited, projectId });
+        ? { role: granted ?? 'member', ttlMs, issuer, memberId: invited, name } : { ttlMs, issuer, memberId: invited, projectId });
       emit({ kind: 'invitation_issued', invitationId: issued.id, memberId: invited, createdBy: memberId });
       return { key: issued.key, id: issued.id, expiresAt: issued.expiresAt, role: granted, projectId };
     } catch (error) {

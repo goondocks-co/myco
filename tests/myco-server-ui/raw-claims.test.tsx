@@ -315,18 +315,20 @@ describe('explicit initial ownership', () => {
     expect(within(menu).getByRole('menuitem', { name: 'Remove' })).toBeTruthy();
     expect(within(menu).getByRole('menuitem', { name: 'Add a machine for them' })).toBeTruthy();
     fireEvent.keyDown(menu, { key: 'Escape' });
-    // Another admin's one offer: connecting their GitHub account, and no machine link, which the server refuses.
-    expect(await screen.findByRole('button', { name: 'Connect GitHub' })).toBeTruthy();
+    // Another admin gets no machine link, which the server refuses.
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+    fireEvent.keyDown(await manage('Unlinked'), { key: 'Enter' });
+    expect(within(await screen.findByRole('menu')).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Rename', 'Connect GitHub']);
     expect(screen.queryByRole('button', { name: 'Transfer server ownership' })).toBeNull();
     expect(requests.filter((request) => request.method === 'POST')).toHaveLength(0);
   });
 
   it('owner can review an admin demotion but cannot demote or remove themselves', async () => {
     const { requests } = deployment({ path: '/people' });
-    // Nothing on the owner's own row applies to them, so it offers no menu.
+    // Of what a row offers, only their name is the owner's to change on their own.
     const list = await screen.findByRole('list', { name: 'Members' });
     const ada = within(list).getAllByRole('listitem').find((li) => li.querySelector('.font-medium')?.firstChild?.textContent === 'Ada')!;
-    expect(within(ada).queryAllByRole('button')).toEqual([]);
+    expect(within(ada).getAllByRole('button').map((button) => button.textContent)).toEqual(['Rename']);
     fireEvent.keyDown(await manage('Unlinked'), { key: 'Enter' });
     const menu = await screen.findByRole('menu');
     fireEvent.click(within(menu).getByRole('menuitem', { name: 'Make member' }));

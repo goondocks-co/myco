@@ -139,7 +139,8 @@ describe('observed setup progress', () => {
     ['an unavailable runner', `INSERT INTO runner_observations(runner_id,availability,reason,observed_at) VALUES ('rn_setup','settling','waiting',${NOW})`],
   ]) it(`does not tick runner readiness from ${name}`, async () => {
     const { read, runner, sql } = rig(); runner(); sql(change!);
-    expect((await read()).runnersReady).toBe(0);
+    // One that is paused, or offers nothing it can use, is still there to finish setting up.
+    expect(await read()).toMatchObject({ runnersReady: 0, runnerInContact: !['a stale contact', 'a removed runner'].includes(name!) });
   });
 
   it('does not tick work for a recent completed run that published nothing', async () => {
@@ -207,7 +208,7 @@ describe('observed setup progress', () => {
       complete: false, steps: [{ id: 'machine', done: false }, { id: 'project-capture', done: false }], repositoriesConnected: null,
     } });
     for (const result of [owner, admin, member]) {
-      expect(Object.keys(result.body).sort()).toEqual(['scope','complete','steps','viewerIsOwner','repositoriesConnected','queuedWithoutRunner'].sort());
+      expect(Object.keys(result.body).sort()).toEqual(['scope','complete','steps','viewerIsOwner','repositoriesConnected','runnerInContact','queuedWithoutRunner'].sort());
       expect(JSON.stringify(result.body)).not.toMatch(/secret|token|hash|email|583231|private output|machine_1|runner label/i);
     }
     expect((await get('770004')).status).toBe(401);

@@ -68,7 +68,7 @@ import {
   handleClaimRun, handleEmbeddingStep, handleRegisterAgent, handleWriteReport, handleUpdateRun,
 } from './api/runs.js';
 import {
-  handleCredentialActivity, handleCredentials, handleInvitations, handleIssueMemberLink, handleMembers, handleMintInvitation,
+  handleCredentialActivity, handleCredentials, handleInvitations, handleIssueMemberLink, handleMembers, handleMintInvitation, handleRenameMember,
   handleRevokeCredential, handleRevokeInvitation, handleRevokeMember,
 } from './api/access.js';
 import { handleAddProjectMember, handleDismissHeldPerson, handleCredentialAddProjectMember, handleDismissPlacement, handleMemberships, handlePlacement, handleProjectMembers, handleUnresolvedPlacements } from './api/memberships.js';
@@ -293,6 +293,7 @@ const ROUTE_DECLARATIONS = [
   { authorization: handleBlobRead.declaration, method: 'GET', path: '/api/projects/{projectId}/blobs/{key}', pattern: new RegExp(`^/api/projects/(?<projectId>${PROJECT_ID_SEGMENT})/blobs/(?<key>[0-9a-f]{64})$`), auth: 'session', authority: 'member', raw: 'blob', handler: handleBlobRead },
   { authorization: handleMembers.declaration, method: 'GET', path: '/api/members', auth: 'session', authority: 'member', handler: handleMembers },
   { authorization: handleRevokeMember.declaration, method: 'POST', path: '/api/members/{memberId}/revoke', pattern: new RegExp(`^\\/api\\/members\\/(?<memberId>${MEMBER_ID_SEGMENT})\\/revoke$`), auth: 'session', authority: 'admin', handler: handleRevokeMember },
+  { authorization: handleRenameMember.declaration, method: 'PATCH', path: '/api/members/{memberId}', pattern: new RegExp(`^/api/members/(?<memberId>${MEMBER_ID_SEGMENT})$`), auth: 'session', authority: 'admin', handler: handleRenameMember },
   { authorization: handleIssueMemberLink.declaration, method: 'POST', path: '/api/members/{memberId}/link-github', pattern: new RegExp(`^\\/api\\/members\\/(?<memberId>${MEMBER_ID_SEGMENT})\\/link-github$`), auth: 'session', authority: 'admin', handler: handleIssueMemberLink },
   { authorization: handleInvitations.declaration, method: 'GET', path: '/api/enrollment', auth: 'session', authority: 'admin', handler: handleInvitations },
   { authorization: handleMintInvitation.declaration, method: 'POST', path: '/api/enrollment', auth: 'session', authority: 'admin', handler: handleMintInvitation },

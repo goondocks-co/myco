@@ -11,7 +11,7 @@ export interface SetupStep { id: SetupStepId; done: boolean }
  */
 export type SetupAnswer = { scope: SetupScope } & (
   | { complete: true; completedAt: number }
-  | { complete: false; steps: SetupStep[]; viewerIsOwner: boolean; repositoriesConnected: number | null; queuedWithoutRunner: boolean });
+  | { complete: false; steps: SetupStep[]; viewerIsOwner: boolean; repositoriesConnected: number | null; runnerInContact: boolean | null; queuedWithoutRunner: boolean });
 /** Whose Get started the answer speaks for: the Deployment's, which every administrator shares, or this member's own. */
 export type SetupScope = 'deployment' | 'member';
 
@@ -50,6 +50,6 @@ export async function readSetup(env: ServerEnv, { memberId, owner: viewerIsOwner
     const recorded = await recordSetupCompletion(env.db, memberId, machines, now);
     return recorded === null ? null : { scope, complete: true, completedAt: recorded };
   }
-  const { repositoriesConnected, queuedWithoutRunner } = observations;
-  return { scope, complete: false, steps, viewerIsOwner, repositoriesConnected, queuedWithoutRunner };
+  const { repositoriesConnected, runnerInContact, queuedWithoutRunner } = observations;
+  return { scope, complete: false, steps, viewerIsOwner, repositoriesConnected, runnerInContact, queuedWithoutRunner };
 }

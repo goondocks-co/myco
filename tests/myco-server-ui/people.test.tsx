@@ -14,8 +14,8 @@ import { matchRoute } from '@myco-server-worker/routes.js';
 
 import App from '../../packages/myco-server/ui/src/App';
 import { AppearanceProvider } from '../../packages/myco-server/ui/src/providers/appearance';
-import { canRename, MACHINE_NAME_MAX, machineNameProblem } from '../../packages/myco-server/ui/src/features/admin/people/rename';
-import { machineName, MACHINE_NAME_MAX as SERVER_NAME_MAX } from '@myco-server-worker/api/machines.js';
+import { canRename, NAME_MAX, nameProblem } from '../../packages/myco-server/ui/src/features/admin/people/rename';
+import { displayName, DISPLAY_NAME_MAX as SERVER_NAME_MAX } from '@myco-server-worker/api/display-name.js';
 import type { CredentialRow } from '../../packages/myco-server/ui/src/features/admin/wire';
 import { rawIdsIn } from '../helpers/raw-ids';
 import { machineRows } from './machine-fixtures';
@@ -151,6 +151,31 @@ describe('People and machines', () => {
     fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: `${INVITE_CONTROLS.button} for them` }));
     const dialog = await screen.findByRole('dialog', { name: INVITE_CONTROLS.button });
     expect(within(dialog).getByRole('combobox', { name: new RegExp(`^${INVITE_CONTROLS.field}(?::|$)`) }).textContent).toContain('A teammate');
+  });
+
+  it('names a person from their menu, for everyone who reads the page after', async () => {
+    const members = { members: MEMBERS.members.map((row) => ({ ...row })) };
+    const sent: unknown[] = [];
+    deployment(me(ADA, 'Ada', 'admin'), [credential()], {
+      '/api/members': () => Response.json(members),
+      [`/api/members/${LIN}`]: (init) => {
+        const { name } = JSON.parse(String(init?.body)) as { name: string };
+        sent.push(init?.method, name);
+        members.members.find((row) => row.id === LIN)!.label = name;
+        return Response.json({ memberId: LIN, name });
+      },
+    });
+    mount(PEOPLE);
+    const teammate = (await screen.findByText('A teammate', { selector: '.font-medium' })).closest('li')!;
+    fireEvent.keyDown(within(teammate).getByRole('button', { name: 'Manage' }), { key: 'Enter' });
+    fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Rename' }));
+    const field = within(await screen.findByRole('dialog')).getByRole('textbox') as HTMLInputElement;
+    // Nobody named them, so there is no name to start from.
+    expect(field.value).toBe('');
+    fireEvent.change(field, { target: { value: 'Lin Ortega ' } });
+    fireEvent.submit(field.closest('form')!);
+    expect(await screen.findByText('Lin Ortega', { selector: '.font-medium' })).toBeTruthy();
+    expect(sent).toEqual(['PATCH', 'Lin Ortega']);
   });
 
   it('shows which agents need something, and what a machine wrote: what, where and when, with its session linked and no id shown', async () => {
@@ -379,7 +404,7 @@ describe('Renaming a machine', () => {
     const save = within(dialog).getByRole('button', { name: 'Rename machine' }) as HTMLButtonElement;
     for (const [value, words] of [
       ['   ', 'Give the machine a name.'],
-      ['x'.repeat(MACHINE_NAME_MAX + 1), `A name is at most ${MACHINE_NAME_MAX} characters; this one is ${MACHINE_NAME_MAX + 1}.`],
+      ['x'.repeat(NAME_MAX + 1), `A name is at most ${NAME_MAX} characters; this one is ${NAME_MAX + 1}.`],
       ['bell\u0007box', 'A name can’t hold control or invisible characters.'],
       ['zero\u200bwidth', 'A name can’t hold control or invisible characters.'],
       ['a\u0301\u0301\u0301\u0301\u0301', 'A name can’t stack more than four accents on one letter.'],
@@ -390,7 +415,7 @@ describe('Renaming a machine', () => {
       fireEvent.submit(field.closest('form')!);
     }
     // Sixty-four characters, one of them outside the BMP and counted once, is a name.
-    fireEvent.change(field, { target: { value: `${'x'.repeat(MACHINE_NAME_MAX - 1)}🖥` } });
+    fireEvent.change(field, { target: { value: `${'x'.repeat(NAME_MAX - 1)}🖥` } });
     expect(within(dialog).queryByRole('alert')).toBeNull();
     expect(save.disabled).toBe(false);
     expect(sent).toEqual([]);
@@ -407,7 +432,10 @@ describe('Renaming a machine', () => {
       fireEvent.change(within(dialog).getByRole('textbox', { name: 'Machine name' }), { target: { value: 'build-02' } });
       fireEvent.click(within(dialog).getByRole('button', { name: 'Rename machine' }));
       expect((await within(dialog).findByRole('alert')).textContent).toBe(words);
-      expect(screen.getByRole('dialog', { name: 'Rename Lin’s build box' })).toBeTruthy();
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+      fireEvent.keyDown(await screen.findByRole('button', { name: 'More for Lin’s build box' }), { key: 'Enter' });
+      fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Rename' }));
+      expect(within(await screen.findByRole('dialog', { name: 'Rename Lin’s build box' })).queryByRole('alert')).toBeNull();
       cleanup();
     }
   });
@@ -432,13 +460,13 @@ describe('Renaming a machine', () => {
   });
 
   it('takes exactly the names the server takes', () => {
-    expect(MACHINE_NAME_MAX).toBe(SERVER_NAME_MAX);
+    expect(NAME_MAX).toBe(SERVER_NAME_MAX);
     const names = [
       '', ' ', 'a', '  padded  ', 'x'.repeat(64), 'x'.repeat(65), `${'x'.repeat(63)}🖥`, `${'x'.repeat(64)}🖥`, ` ${'x'.repeat(64)} `,
       'tab\there', 'new\nline', 'bell\u0007', 'del\u007f', 'zero\u200bwidth', 'bidi\u202eflip', 'bom\ufeff', 'line\u2028sep', 'para\u2029sep',
       'private\ue000use', 'unassigned\u0378', 'lone\ud800surrogate', 'soft\u00adhyphen',
       'é', 'e\u0301', 'a\u0301\u0301\u0301\u0301', 'a\u0301\u0301\u0301\u0301\u0301', 'नमस्ते', '日本語のマシン', 'Ada’s MacBook', 'build-02.local', '🖥️ desk',
     ];
-    expect(names.map((name) => [name, machineNameProblem(name) === null])).toEqual(names.map((name) => [name, machineName(name) !== null]));
+    expect(names.map((name) => [name, nameProblem(name) === null])).toEqual(names.map((name) => [name, displayName(name) !== null]));
   });
 });

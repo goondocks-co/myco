@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { REJOIN_FOR_ADMIN } from '@goondocks/myco-shared/member-protocol';
 import { ranSinceHookRepair } from '@goondocks/myco-shared/hook-trust';
 import { agoWords } from '@goondocks/myco-shared/time-words';
-import { Button, ErrorState, StatusChip } from '../../../design';
+import { Button, CommandBlock, ErrorState, StatusChip } from '../../../design';
 import { useIsAdmin } from '../../../hooks/use-me';
 import { useProjects } from '../../../hooks/use-projects';
 import { useStatus } from '../../../hooks/use-status';
@@ -64,7 +65,12 @@ function Captures({ claim, viewerId }: { claim: Machine; viewerId: string | null
   return (
     <>
       {signedIn ? <Agents claim={claim} /> : (
-        <SettingRow label="Nothing now" note="It’s no longer signed in, so it captures nothing. What it sent is kept." control={<span />} />
+        <SettingRow
+          stacked
+          label="Nothing now"
+          note={`It’s no longer signed in, so it captures nothing. What it sent is kept. ${REJOIN_FOR_ADMIN}`}
+          control={<CommandBlock command={`myco login ${window.location.origin}`} className="w-full" />}
+        />
       )}
       {signedIn && <Folders claim={claim} viewerId={viewerId} />}
       <SettingRow

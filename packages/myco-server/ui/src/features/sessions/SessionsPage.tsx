@@ -5,6 +5,7 @@ import {
   type DataTableColumn, type DataTableGroup, type DataTableSelection,
 } from '../../design';
 import { useMembers } from '../../hooks/use-access';
+import { peopleOf } from '../admin/members';
 import { useMe } from '../../hooks/use-me';
 import { useLiveSessions, useSessionList } from '../../hooks/use-sessions';
 import { useNow } from '../../hooks/use-today';
@@ -17,7 +18,7 @@ import { SessionStateMark } from './SessionStateMark';
 import { OwnSelectionBar, useOwnSelection } from './OwnSelection';
 import type { SessionListRow } from './wire';
 import { SearchMatches } from '../search/SearchMatches';
-import { agentFilter, agentName, count, memberFilter, SESSION_FILTER_KEYS, startedWords, STATE_FILTER, WINDOW_FILTER, windowBounds } from './words';
+import { agentFilter, agentName, count, memberFilter, SESSION_FILTER_KEYS, startedWords, STATE_FILTER, whoseSession, WINDOW_FILTER, windowBounds } from './words';
 
 /** How long the search box waits after the last keystroke before the list is read again. */
 const FILTER_DEBOUNCE_MS = 250;
@@ -103,6 +104,8 @@ export function SessionsPage({ projectId, projectName }: SessionsPageProps) {
   const shown = rows.length;
   const me = useMe().data?.member?.id;
   const own = me !== undefined && shared.member === me;
+  // One person's server, or a list narrowed to one member, has nobody to tell apart.
+  const whose = shared.member === undefined && peopleOf(members.data?.members ?? []).length > 1 ? (row: SessionListRow) => whoseSession(row, me ?? null) : null;
   const under = JSON.stringify([projectId, branch, values]);
   const selection = useOwnSelection(under, rowKey);
 
@@ -164,6 +167,7 @@ export function SessionsPage({ projectId, projectName }: SessionsPageProps) {
         error={list.rows.length === 0 ? list.error : null}
         onRetry={list.retry}
         scoped={projectId !== null}
+        whose={whose}
         projectName={projectName}
         liveKeys={liveKeys}
         periodStart={bounds?.since}
@@ -204,6 +208,8 @@ interface TableProps {
   error: unknown;
   onRetry: () => void;
   scoped: boolean;
+  /** Whose a session is, where the list holds more than one person's; else null. */
+  whose: ((row: SessionListRow) => string) | null;
   projectName: (projectId: string) => string | null;
   /** The sessions live now, by `project/session`. */
   liveKeys: ReadonlySet<string>;
@@ -214,7 +220,7 @@ interface TableProps {
   selection?: DataTableSelection<SessionListRow>;
 }
 
-function Table({ count: rows, groups, pending, error, onRetry, scoped, projectName, liveKeys, periodStart, now, empty, selection }: TableProps) {
+function Table({ count: rows, groups, pending, error, onRetry, scoped, whose, projectName, liveKeys, periodStart, now, empty, selection }: TableProps) {
   if (pending) return <LoadingState label="Loading sessions" />;
   if (error) return <ErrorState error={error} onRetry={onRetry} />;
   if (rows === 0) return <>{empty}</>;
@@ -225,7 +231,9 @@ function Table({ count: rows, groups, pending, error, onRetry, scoped, projectNa
   const columns: DataTableColumn<SessionListRow>[] = [
     { key: 'session', header: 'Session', cell: (row) => <SessionHeadline row={row} /> },
     ...(scoped ? [] : [{ key: 'project', header: 'Project', width: 'lg' as const, cell: project }]),
-    { key: 'agent', header: 'Agent', width: 'md', cell: (row) => agentName(row.agent) },
+    // Whose it is shares the agent's column: one more would leave a title too narrow to read.
+    whose === null ? { key: 'agent', header: 'Agent', width: 'md', cell: (row) => agentName(row.agent) }
+      : { key: 'agent', header: 'Run by', width: 'md', cell: (row) => <><span className="block truncate">{whose(row)}</span><span className="block truncate t-small text-muted">{agentName(row.agent)}</span></> },
     { key: 'size', header: 'Size', width: 'md', align: 'end', cell: (row) => count(row.promptCount, 'prompt') },
     { key: 'started', header: 'Started', width: 'lg', align: 'end', cell: (row) => <time dateTime={new Date(sessionAt(row)).toISOString()}>{started(row)}</time> },
   ];
@@ -237,7 +245,7 @@ function Table({ count: rows, groups, pending, error, onRetry, scoped, projectNa
       rowKey={rowKey}
       rowHref={(row) => projectPath(row.projectId, `/sessions/${encodeURIComponent(row.sessionId)}`)}
       detail={(row) => sessionDetail(row, now)}
-      phoneMeta={(row) => [scoped ? null : project(row), agentName(row.agent), count(row.promptCount, 'prompt'), started(row)].filter(Boolean).join(' · ')}
+      phoneMeta={(row) => [scoped ? null : project(row), whose === null ? null : whose(row), agentName(row.agent), count(row.promptCount, 'prompt'), started(row)].filter(Boolean).join(' · ')}
       selection={selection}
       rowData={(row) => ({ 'data-live': isLiveRow(row) ? '' : undefined })}
     />

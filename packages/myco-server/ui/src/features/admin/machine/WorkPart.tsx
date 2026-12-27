@@ -35,7 +35,7 @@ export function WorkPart({ runners, read, captureContinues }: {
       {live.map((runner) => <RunnerCard key={runner.id} runner={runner} captureContinues={captureContinues} />)}
       {live.length === 0 && (
         <RowCard label="Does it do Myco’s work?">
-          {known ? <NotARunner removedAt={removed.length === 0 ? null : Math.max(...removed.map((runner) => runner.removedAt ?? 0))} />
+          {known ? <NotARunner captures={captureContinues} removedAt={removed.length === 0 ? null : Math.max(...removed.map((runner) => runner.removedAt ?? 0))} />
             : <p className="px-s4 py-s4 t-small text-muted">{read.error == null ? 'Reading whether it runs Myco’s work…' : 'Unknown until the runners can be read.'}</p>}
         </RowCard>
       )}
@@ -54,13 +54,13 @@ export function WorkPart({ runners, read, captureContinues }: {
 }
 
 /** A machine that runs no Myco work: "No", or no longer, and what makes it a runner. A removed one clears its old registration first. */
-function NotARunner({ removedAt }: { removedAt: number | null }) {
+function NotARunner({ captures, removedAt }: { captures: boolean; removedAt: number | null }) {
   return (
     <SettingRow
       stacked
       label={removedAt === null ? 'No' : 'Not any more'}
       note={removedAt === null
-        ? 'It only captures. To have it take learning, titles and code maps too, run this on it; it then appears under Settings › Agents.'
+        ? `${captures ? 'It only captures. ' : ''}To have it take learning, titles and code maps, run this on it; it then appears under Settings › Agents.`
         : `It was removed as a runner ${agoWords(removedAt)}. To have it take Myco’s work again, run these on it, in this order.`}
       control={removedAt === null ? <CommandBlock command={`myco runner register ${window.location.origin}`} className="w-full" /> : (
         <div className="flex w-full flex-col gap-s2">

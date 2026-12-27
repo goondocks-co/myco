@@ -6,7 +6,7 @@ import { scopeOf, useMe } from '../../../hooks/use-me';
 import { AdminSection, RowCard, SettingRow } from '../AdminFrame';
 import type { Machine } from '../machines';
 import { canRename } from '../people/rename';
-import { RenameMachineDialog, type RenameTarget } from '../people/RenameMachineDialog';
+import { RenameMachineDialog, type RenameTarget } from '../people/RenameDialog';
 
 /** The machine's ⋯ menu beside its name: Rename for its sign-ins, an admin's on any machine and a member's on their own. */
 export function MachineMenu({ claim }: { claim: Machine | null }) {
@@ -18,7 +18,7 @@ export function MachineMenu({ claim }: { claim: Machine | null }) {
   return (
     <>
       <MoreMenu label={`More for ${claim.name}`} items={[{ label: 'Rename', onSelect: () => setRenaming({ id: claim.machineId!, name: claim.name, named: claim.named }) }]} />
-      <RenameMachineDialog machine={renaming} onClose={() => setRenaming(null)} />
+      <RenameMachineDialog target={renaming} onClose={() => setRenaming(null)} />
     </>
   );
 }

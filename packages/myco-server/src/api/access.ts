@@ -2,6 +2,7 @@ import { credentialPurpose } from '@goondocks/myco-shared/vocabulary';
 import { ENROLLMENT_TTL_MS, EnrollmentAuthorizationError } from '../auth/enrollment.js';
 import { administration, ownResource } from '../auth/operation-handler.js';
 import type { CredentialAsk } from '../auth/own-resources.js';
+import { displayName, DISPLAY_NAME_MAX } from './display-name.js';
 import { badRequest, notFound, ok } from './scope.js';
 import { MINUTE_MS } from '../constants.js';
 import { asMemberRole, forbiddenToMember } from '../auth/roles.js';
@@ -19,6 +20,13 @@ export const handleRevokeMember = administration('revokeMember', () => undefined
   return result.reason === 'absent' ? notFound() : Response.json({ error: result.reason }, { status: 409 });
 });
 
+/** `PATCH /api/members/{memberId} {name}`: what an administrator calls a person, which every member then reads. */
+export const handleRenameMember = administration('renameMember', ({ form, fields }) => {
+  if (form !== 'object') return badRequest('body must be a JSON object');
+  const name = displayName(fields.name);
+  return name === null ? badRequest(`name must be 1 to ${DISPLAY_NAME_MAX} printable characters`) : { name };
+}, renamed => renamed === null ? notFound() : ok(renamed));
+
 /**
  * `POST /api/members/{memberId}/link-github`: an admin creates a one-time key
  * that links a GitHub account to the member they name. The member opens it,
@@ -33,10 +41,11 @@ export const handleIssueMemberLink = administration('linkMember', () => undefine
 export const handleInvitations = administration('invitations', ({ searchParams }) => paging({ searchParams }), ({ rows, cursor }) => ok({ invitations: rows, cursor }));
 
 /**
- * `POST /api/enrollment {memberId?, ttlMinutes?, role?, projectId?}`: an
+ * `POST /api/enrollment {memberId?, ttlMinutes?, role?, projectId?, name?}`: an
  * invitation for a new member, or for another runtime of an existing one. The
  * key is answered once.
  *
+ * `name` is what the new member is called from the moment they join; only an invitation for a new one takes it.
  * `role` defaults to `member`. An existing member keeps their effective authority.
  * Invitations that grant admin or owner authority require the owner. With
  * `projectId` the key signs a sandbox in to that one active Project, as
@@ -45,15 +54,18 @@ export const handleInvitations = administration('invitations', ({ searchParams }
  * without a Project admits a person, and neither kind works for the other. The decision
  * reads the member and the Project, so a missing one is answered before the rest of the body is judged.
  */
-export const handleMintInvitation = administration('invite', ({ form, fields: { ttlMinutes, role }, unreadableRecipient }) => {
+export const handleMintInvitation = administration('invite', ({ form, fields: { ttlMinutes, role, name: given }, unreadableRecipient }) => {
   if (form !== 'object') return badRequest('body must be a JSON object');
   if (unreadableRecipient) return badRequest('memberId must match the member-id grammar');
   if (ttlMinutes !== undefined && (typeof ttlMinutes !== 'number' || !Number.isInteger(ttlMinutes) || ttlMinutes < 1 || ttlMinutes > MAX_INVITATION_MINUTES))
     return badRequest(`ttlMinutes must be an integer from 1 to ${MAX_INVITATION_MINUTES}`);
+  const name = given === undefined ? undefined : displayName(given);
+  if (name === null) return badRequest(`name must be 1 to ${DISPLAY_NAME_MAX} printable characters`);
   const granted = role === undefined ? undefined : asMemberRole(role);
-  return granted === null ? badRequest('role must be admin or member') : { role: granted, ttlMs: ttlMinutes === undefined ? ENROLLMENT_TTL_MS : ttlMinutes * MINUTE_MS };
+  return granted === null ? badRequest('role must be admin or member') : { role: granted, name, ttlMs: ttlMinutes === undefined ? ENROLLMENT_TTL_MS : ttlMinutes * MINUTE_MS };
 }, issued => {
   if (!('refused' in issued)) return Response.json(issued, { status: 201 });
+  if (issued.refused === 'name_is_for_a_new_member') return badRequest('only an invitation for a new member takes a name');
   return issued.refused === 'sandbox_takes_no_role' ? badRequest('a sandbox takes no role: leave out role or projectId') : Response.json({ error: issued.refused }, { status: 409 });
 }, error => {
   if (error instanceof EnrollmentAuthorizationError) return error.recipientChanged ? Response.json({ error: 'revision_conflict' }, { status: 409 }) : forbiddenToMember();

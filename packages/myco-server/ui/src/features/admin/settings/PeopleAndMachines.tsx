@@ -1,3 +1,4 @@
+import { dateTimeWords } from '@goondocks/myco-shared/time-words';
 import { useState } from 'react';
 import { INVITE_CONTROLS } from '@goondocks/myco-shared/member-protocol';
 import { ActionLink, Button, Disclosure, ErrorState, Link, LoadingState, ShowMore, StatusChip, type Tone } from '../../../design';
@@ -76,12 +77,13 @@ function behindWords(reported: readonly string[], serving: string | undefined): 
 }
 
 /** One machine: what it captures, whether it also runs Myco's work, its verdict, and Manage, which opens its page. */
-function MachineRow({ machine, runners, runnersKnown, owner, serving }: { machine: Machine; runners: readonly RunnerRow[]; runnersKnown: boolean; owner: string | null; serving: string | undefined }) {
+function MachineRow({ machine, runners, runnersKnown, owner, alike, serving }: { machine: Machine; runners: readonly RunnerRow[]; runnersKnown: boolean; owner: string | null; alike: boolean; serving: string | undefined }) {
   const nameOf = useMemberNames();
   const verdict = machineVerdict(machine, runners, Date.now(), nameOf, runnersKnown);
   const live = runners.filter((runner) => runner.state !== 'removed');
   const line = [
     owner,
+    alike ? `first signed in ${dateTimeWords(machine.firstSeenAt)}` : null,
     machine.standing !== 'allowed' ? 'stopped capturing' : machine.capturedAgents.length === 0 ? 'has not captured an agent lately' : `captures ${machine.capturedAgents.map(harnessLabel).join(', ')}`,
     !runnersKnown ? 'whether it runs Myco’s work is unknown' : live.length > 0 ? `runs Myco’s work as ${live.map((runner) => runner.name).join(' and ')}` : null,
     behindWords(reportedReleases(machine, live), serving),
@@ -119,7 +121,9 @@ function Machines({ onAdd, addsOwn }: { onAdd: (() => void) | null; addsOwn: boo
   const allRead = read && !machines.hasMore;
   // Runners on machines nobody signed in on: one row per bound machine, and one per registration with none bound.
   const ownOnly = isAdmin && allRead && runnersKnown ? [...byMachine].filter(([key]) => !claimed.has(key)) : [];
-  const row = (machine: Machine) => <MachineRow key={machine.key} machine={machine} runners={runnersOf(machine)} runnersKnown={runnersKnown} owner={owner(machine)} serving={serving} />;
+  // Machines of one name are told apart by when each first signed in, until somebody renames one.
+  const alike = (machine: Machine) => machines.machines.some((other) => other !== machine && other.name === machine.name && other.memberId === machine.memberId);
+  const row = (machine: Machine) => <MachineRow key={machine.key} machine={machine} runners={runnersOf(machine)} runnersKnown={runnersKnown} owner={owner(machine)} alike={alike(machine)} serving={serving} />;
   return (
     <AdminSection id={PEOPLE_ANCHORS.machines} title={isAdmin ? 'Machines' : 'Your machines'} description={isAdmin ? 'Each machine that signed in or runs Myco’s work, whose it is, and what it is doing.' : 'The machines you signed in from, and what each is doing.'}>
       {machines.error != null && <ErrorState error={machines.error} onRetry={machines.retry} />}
