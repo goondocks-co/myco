@@ -1013,6 +1013,8 @@ describe('a repository left with myco member leave', () => {
     await runMemberCli(['leave'], { ...output, cwd: diary });
     await works(diary, 'sess-diary');
     expect({ requests, spawned, pending: listPending({ mycoHome, now: Date.now() }) }).toEqual({ requests: [], spawned: [], pending: [] });
+    // Also where a server still holds a connection for it: only a join there ends it.
+    rig.env.sqlite.run(`INSERT INTO machine_settings (machine_id, leaf, value, updated_at, updated_by) VALUES (?, 'capture.connect_roots', ?, 1, ?)`, [TEST_MACHINE_ID, JSON.stringify({ [rootKeyFor(diary, mycoHome)]: '' }), `mem_${TEST_MACHINE_ID}`]);
     expect((await runAutoJoin(['--root', diary], { ...output, cwd: diary }))[0]).toMatchObject({ result: 'left' });
     // One outside the capture folders waits in "Needs you", with what it captured held: leaving ends both.
     const notes = repository(path.join(base, 'elsewhere'), 'notes', 'https://github.com/acme/notes.git');
@@ -1021,9 +1023,8 @@ describe('a repository left with myco member leave', () => {
     expect(waiting()).toEqual([1, 1]);
     await runMemberCli(['leave'], { ...output, cwd: notes });
     expect(waiting()).toEqual([0, 0]);
-    // Leaving again forgets nothing of the server that knew it.
-    await runMemberCli(['leave'], { ...output, cwd: notes });
-    expect(repositorySentTo(notes, mycoHome)).toBe(SERVER_URL);
+    // A server that was only asked about it was never sent anything.
+    expect(repositorySentTo(notes, mycoHome)).toBeUndefined();
   });
 
   it('is not taken for kept out when a background join has just connected it', async () => {

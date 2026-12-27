@@ -71,6 +71,11 @@ export function resolveMemberProjectRoot(cwd: string = process.cwd()): string {
   return resolveRepositoryProjectRoot(cwd) ?? path.resolve(cwd);
 }
 
+/** The folder a named path connects: itself where it holds a connection of its own (a linked worktree can), otherwise the repository it is in. */
+export function connectionRoot(target: string, mycoHome: string): string {
+  return readRegistryEntryResult(target, mycoHome).status !== 'missing' ? target : resolveMemberProjectRoot(target);
+}
+
 const stderr = (line: string): void => { process.stderr.write(`[myco] member: ${line}\n`); };
 
 export interface CredentialOptions {

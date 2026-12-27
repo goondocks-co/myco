@@ -49,6 +49,7 @@ import { registerGitHubApp, convertManifestCode, writeSignInPending, signInPendi
 import { peekDeploymentRecord, writeDeploymentRecord } from '@myco/server/cloudflare.js';
 import { peekLocalPaths, readLocalSecrets, createLocalDeployment, DEFAULT_LOCAL_RECORD } from '@myco/server/local.js';
 import { runJoin } from '@myco/cli/member.js';
+import { markLeft, rootKeyFor } from '@myco/member/auto-join.js';
 import { cloudflareOwnerLinked } from '@myco/server/cloudflare-owner.js';
 import { SERVER_SCHEMA_VERSION } from '@myco-server-worker/constants.js';
 import { legacyJourney, LEGACY_URLS } from './fixtures/legacy-journey.js';
@@ -299,6 +300,19 @@ describe('teammate journey (c)', () => {
     expect(server.github.calls).toHaveLength(2);
   });
 
+  it('leaves a repository its person kept out alone when setup runs in it, unless it is named', async () => {
+    const server = await deployment('d1-adapter');
+    execFileSync('git', ['init', '-q', project]);
+    const deps: SetupDeps = { ...base(), cwd: project, fetch: server.fetchImpl, sleep: async () => {}, loginDeps: { machineId: 'kept-out-machine' } };
+    markLeft(rootKeyFor(project, home), home, 1, { explicitJoinOnly: true, repository: { root: project } });
+    const args = ['--join', URL, '--no-agents', '--no-runner', '--yes'];
+    expect({ code: await run(args, deps), errors }).toEqual({ code: 0, errors: [] });
+    expect(readRegistryEntry(project, home)).toBeNull();
+    expect(lines.join('\n')).toContain(`\`myco member join ${URL}\` in it`);
+    expect({ code: await run([...args, '--root', project, '--project', 'proj_1'], deps), errors }).toEqual({ code: 0, errors: [] });
+    expect(readRegistryEntry(project, home)?.projectId).toBe('proj_1');
+  });
+
   it('joins from the home folder without a repository, also where an earlier run saved that folder as one', async () => {
     const server = await deployment('d1-adapter');
     const agents: string[] = [];
@@ -379,7 +393,7 @@ describe('teammate journey (c)', () => {
   it('returns the join owner’s project-choice refusal without a terminal', async () => {
     const server = await deployment('d1-adapter');
     expect(await run(['--join', URL, '--no-agents', '--no-runner'], { ...base(), fetch: server.fetchImpl, sleep: async () => {}, loginDeps: { machineId: 'no-project-choice' } })).toBe(2);
-    expect(errors.join('\n')).toContain('myco member join --project');
+    expect(errors.join('\n')).toContain(`myco member join ${URL} --project`);
     expect(readRegistryEntry(project, home)).toBeNull();
   });
 

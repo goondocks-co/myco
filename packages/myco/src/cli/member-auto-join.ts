@@ -43,6 +43,7 @@ import { forgetConnectRoot, seedMachineSettings } from '../member/machine-settin
 import { clearMissingMembership, listMissingMemberships } from '../member/no-membership.js';
 import { discardPendingForRoot, listHeldJoins, listPending, readHeldEnd, recordJoinEvidence, type HeldJoin, type JoinEvidence } from '../member/pending.js';
 import { flushHeldCapture } from '../member/held.js';
+import { connectionRoot } from '../member/credential.js';
 import { deploymentUrl, readDeploymentMembership, readRegistryEntry, readRegistryEntryResult, REGISTRY_VERSION, withRegistryLock, writeRegistryEntry, type DeploymentMembership, type RegistryEntry } from '../member/registry.js';
 import { type FetchLike } from '../member/transport.js';
 import { openDeploymentRequests } from './deployment-reader.js';
@@ -693,7 +694,7 @@ export async function runAutoJoin(args: readonly string[], deps: MemberCliDeps =
   if (membership === null) return [];
   const run: AttemptRun = { ...deps, mycoHome, now, importNow: true };
   if (!parsed.sweep) {
-    const root = path.resolve(parsed.root!);
+    const root = connectionRoot(path.resolve(parsed.root!), mycoHome);
     return waitOut([await attempt(root, membership, run)], run);
   }
   return waitOut((await sweep(membership, run, err)).results, run);
@@ -743,10 +744,10 @@ export async function reportRepositoryLeft(serverUrl: string, keys: readonly str
 export async function keepOut(root: string, opts: RepositoryReportOptions, unreported: (serverUrl: string, error: unknown) => void): Promise<{ discarded: number } | null> {
   const { mycoHome, now } = opts, keys = rootKeysFor(root, mycoHome);
   const asked = [...new Set(listAutoJoinStates(mycoHome).filter(state => keys.includes(state.rootKey)).map(state => deploymentUrl(state.serverUrl)))];
-  const sentTo = repositorySentTo(root, mycoHome);
   const marked = withRegistryLock(() => {
     if (readRegistryEntryResult(root, mycoHome).status !== 'missing') return false;
-    markLeft(keys[0]!, mycoHome, now, { locked: true, repository: { root, serverUrl: sentTo ?? asked[0] } });
+    // Only a join here ends it, as the person is told: a connection a server still holds for the repository does not.
+    markLeft(keys[0]!, mycoHome, now, { locked: true, explicitJoinOnly: true, repository: { root, serverUrl: repositorySentTo(root, mycoHome) ?? undefined } });
     return true;
   }, mycoHome);
   if (!marked) return null;
@@ -760,10 +761,10 @@ export async function keepOut(root: string, opts: RepositoryReportOptions, unrep
 }
 
 /** Opt a repository out locally and tell the Deployment that its connection ended. */
-export async function optOut(root: string, membership: { serverUrl: string; token: string } | null, opts: RepositoryReportOptions): Promise<void> {
+export async function optOut(root: string, membership: { serverUrl: string; token: string } | null, opts: RepositoryReportOptions, sentTo = membership?.serverUrl): Promise<void> {
   if (membership !== null) assertDeploymentTokenPair(membership, opts.mycoHome);
   const keys = rootKeysFor(root, opts.mycoHome);
-  markLeft(keys[0]!, opts.mycoHome, opts.now, { repository: { root, serverUrl: membership?.serverUrl } });
+  markLeft(keys[0]!, opts.mycoHome, opts.now, { repository: { root, serverUrl: sentTo } });
   forgetRepositoryAutoJoin(root, keys, membership === null ? [] : [membership.serverUrl], opts.mycoHome);
   if (membership !== null) await reportRepositoryLeft(membership.serverUrl, keys, opts);
 }
