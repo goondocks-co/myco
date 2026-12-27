@@ -48,6 +48,7 @@ import { BACKGROUND_WORK_STEP } from './schema-steps-background-work.js';
 import { READMISSION_STEP } from './schema-steps-readmission.js';
 import { HELD_PEOPLE_STEP } from './schema-steps-held-people.js';
 import { EARLIER_PLANS_STEP, PLAN_CONTRIBUTORS_STEP } from './schema-steps-plan-contributors.js';
+import { REMOVED_PROJECTS_STEP } from './schema-steps-removed-projects.js';
 import { DECISION_USES_STEP } from './schema-steps-decision-uses.js';
 import { CAPTURE_FOLDERS_STEP } from './schema-steps-capture-folders.js';
 import { RUNNER_MACHINE_STEPS } from './schema-steps-runner-machine.js';
@@ -2549,6 +2550,7 @@ export const SCHEMA_STEPS: readonly SchemaStep[] = [
   stamp(HELD_PEOPLE_STEP),
   stamp(PLAN_CONTRIBUTORS_STEP),
   stamp(EARLIER_PLANS_STEP),
+  stamp(REMOVED_PROJECTS_STEP),
 ];
 
 /** Every statement of every step, in application order. */

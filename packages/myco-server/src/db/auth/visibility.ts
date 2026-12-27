@@ -81,7 +81,7 @@ const selected = read<[ids: string, remote: string | null, member: string | null
     SELECT visible.project_id AS projectId,visible.archived_at AS archivedAt,pm.start_revision AS startRevision,
       CASE WHEN ?7 IS NOT NULL THEN ${rawMemberResourceSql('visible.project_id', 'blob', '?7', '?3')} END AS uploader,
       a.id AS runId,a.dispatch_spec AS specification
-    FROM targets t CROSS JOIN projects visible ON visible.project_id=t.id
+    FROM targets t CROSS JOIN projects visible ON visible.project_id=t.id AND visible.removed_at IS NULL
     LEFT JOIN project_memberships pm ON pm.member_id=?3 AND pm.project_id=visible.project_id
     LEFT JOIN agent_runs a ON ?8 IS NOT NULL AND a.project_id=visible.project_id AND a.id=?8
     WHERE ${visibleProjectSql('visible.project_id', '?3', '?4', '?5', '?6', '?13')}`,
@@ -96,7 +96,7 @@ export function selectedProjects(selection: ProjectSelection, member?: string, t
 }
 
 /**
- * V: the Projects a paged list reads, one row per Project, in a single statement text for every caller, chosen by
+ * V: the Projects a paged list reads, a removed one never, one row per Project, in a single statement text for every caller, chosen by
  * the named slots this builder owns and `admittedProjectsBinds` fills: `{vEvery}` (1 or 0) admits every Project, active
  * ones only unless `archived` (a list's own choice, inlined); `{vNamed}` (a JSON array) admits the Projects named,
  * archived or not; `{vMember}` alone admits the Projects that person is a member of, and with `{vBound}` the one their
@@ -107,10 +107,10 @@ export function selectedProjects(selection: ProjectSelection, member?: string, t
  */
 export function admittedProjectsSql(archived: boolean): string {
   const listed = archived ? '' : ' AND p.archived_at IS NULL';
-  return `SELECT p.project_id FROM projects p WHERE {vEvery}=1${listed}
+  return `SELECT p.project_id FROM projects p WHERE {vEvery}=1 AND p.removed_at IS NULL${listed}
     UNION ALL SELECT p.project_id FROM ${membershipsSql('{vMember}')} WHERE {vBound} IS NULL${listed}
-    UNION ALL SELECT p.project_id FROM projects p WHERE p.project_id={vBound}${listed} AND ${standingSql('{vMember}', 'p.project_id')}
-    UNION ALL SELECT p.project_id FROM (SELECT DISTINCT value FROM json_each({vNamed})) n CROSS JOIN projects p ON p.project_id=n.value`;
+    UNION ALL SELECT p.project_id FROM projects p WHERE p.project_id={vBound} AND p.removed_at IS NULL${listed} AND ${standingSql('{vMember}', 'p.project_id')}
+    UNION ALL SELECT p.project_id FROM (SELECT DISTINCT value FROM json_each({vNamed})) n CROSS JOIN projects p ON p.project_id=n.value AND p.removed_at IS NULL`;
 }
 
 /** The binds of `admittedProjectsSql` for an admitted relation or one admitted Project. */

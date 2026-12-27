@@ -97,6 +97,39 @@ describe('Projects', () => {
     expect(screen.getByRole('button', { name: 'Unarchive' })).toBeTruthy();
   });
 
+  describe('removing an archived project', () => {
+    const HELD = { sessions: 0, deletions: 0, spores: 0, runs: 0, retiredSpores: 0 };
+    async function asked(holds: object) {
+      const sent: string[] = [];
+      server(base([LIVE, ARCH], {
+        '/api/projects/arch/removal': () => Response.json({ ...HELD, ...holds }),
+        '/api/projects/arch': (init) => { sent.push(String(init?.method)); return Response.json({ removed: true }); },
+      }));
+      mount('/projects');
+      fireEvent.click(await screen.findByRole('button', { name: 'Archived (1)' }));
+      fireEvent.click(within(await openMenu('Arch')).getByRole('menuitem', { name: 'Remove' }));
+      return { sent, dialog: within(await screen.findByRole('dialog')) };
+    }
+
+    it('names what it still holds, each with where to see to it, and removes nothing', async () => {
+      const { sent, dialog } = await asked({ sessions: 101, spores: 1 });
+      const left = within(await dialog.findByRole('list')).getAllByRole('listitem');
+      expect(left.map((line) => within(line).getByRole('link').getAttribute('href'))).toEqual(['/p/arch/sessions', '/p/arch/knowledge']);
+      expect(left[0]!.textContent).toContain('more than 100 sessions');
+      expect(dialog.getByRole('button', { name: 'Remove project' })).toHaveProperty('disabled', true);
+      expect(sent).toEqual([]);
+    });
+
+    it('removes an empty one once confirmed, after saying what stays stored', async () => {
+      const { sent, dialog } = await asked({ retiredSpores: 2 });
+      expect(await dialog.findByText(/2 retired spores/)).toBeTruthy();
+      expect(sent).toEqual([]);
+      fireEvent.click(dialog.getByRole('button', { name: 'Remove project' }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      expect(sent).toEqual(['DELETE']);
+    });
+  });
+
   it('says the refusal in the person\'s words', async () => {
     server(base([LIVE, ARCH], { '/api/projects/arch/unarchive': () => Response.json({ error: 'not_archived' }, { status: 409 }) }));
     mount('/projects');

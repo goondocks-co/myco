@@ -94,6 +94,8 @@ The server pages sit at the foot of the menu. Every member can open **Settings â
 
 **Projects** lists every project with its session count, when it last sent a session, and its archive state. Open a project to see its work, or use its project settings to change what Myco does there.
 
+**Archive** stops capture and new work there, keeps everything readable and can be undone. **Remove**, in an archived project's menu, takes the project away for good. It works once the project is empty: every session deleted, no spore in use, and no run waiting or going. Until then the dialog lists what is left and where to see to it. Afterwards nobody can open the project, its access keys and code map are gone, and its repository is free for another one. Work a machine still holds for it is never sent; to capture that repository again, someone connects it with `myco member join`. Retired spores stay stored out of reach, so erase any that hold something private first.
+
 ### People and machines
 
 **Settings â€º People and machines** lists the server's members, the invitations still open, and every machine. A person's **Manage** holds what you may do to them:

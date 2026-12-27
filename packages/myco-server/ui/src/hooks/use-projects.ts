@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { fetchJson, patchJson, postJson, type ProjectsResponse } from '../lib/api';
+import type { ProjectRemovalStanding } from '@goondocks/myco-shared/project-removal';
+import { deleteJson, fetchJson, patchJson, postJson, type ProjectsResponse } from '../lib/api';
 import { live } from '../lib/live';
 
 /** Every project, archived ones included: one read serves the landing page, the navigation and a project's home, each filtering as it needs. */
@@ -12,13 +13,26 @@ export function useProjects(options: { enabled?: boolean } = {}) {
   });
 }
 
-/** Archive, unarchive and rename, each refreshing the lists that show the change. */
+/** What an archived project still holds that keeps it, read as its dialog opens. */
+export function useProjectRemoval(projectId: string | null) {
+  return useQuery({
+    queryKey: ['project-removal', projectId],
+    queryFn: ({ signal }) => fetchJson<ProjectRemovalStanding>(`/api/projects/${encodeURIComponent(projectId!)}/removal`, signal),
+    enabled: projectId !== null,
+    ...live('still'),
+    staleTime: 0,
+    gcTime: 0,
+  });
+}
+
+/** Archive, unarchive, remove and rename, each refreshing the lists that show the change. */
 export function useProjectActions() {
   const client = useQueryClient();
   const refresh = () => Promise.all([client.invalidateQueries({ queryKey: ['projects'] }), client.invalidateQueries({ queryKey: ['status'] }), client.invalidateQueries({ queryKey: ['project-repositories'] })]);
   return {
     archive: useMutation({ mutationFn: (projectId: string) => postJson<{ archived: true; archivedBy: string }>(`/api/projects/${encodeURIComponent(projectId)}/archive`), onSuccess: refresh }),
     unarchive: useMutation({ mutationFn: (projectId: string) => postJson<{ archived: false }>(`/api/projects/${encodeURIComponent(projectId)}/unarchive`), onSuccess: refresh }),
+    remove: useMutation({ mutationFn: (projectId: string) => deleteJson<{ removed: true }>(`/api/projects/${encodeURIComponent(projectId)}`), onSuccess: refresh }),
     rename: useMutation({ mutationFn: ({ projectId, name }: { projectId: string; name: string }) => patchJson<{ projectId: string; name: string }>(`/api/projects/${encodeURIComponent(projectId)}`, { name }), onSuccess: refresh }),
   };
 }

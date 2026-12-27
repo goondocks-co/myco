@@ -39,7 +39,7 @@ import { handleConnectUncaptured, handleDismissUncaptured, handleListUncaptured,
 import { handleLink, handleLogout, handleMe } from './api/identity.js';
 import { handleLinkGithub } from './auth/members.js';
 import { handleCallback, handleLogin } from './auth/owner/routes.js';
-import { handleArchiveProject, handleCreateProject, handleProjects, handleUnarchiveProject, handleRenameProject } from './api/projects.js';
+import { handleArchiveProject, handleCreateProject, handleProjectRemoval, handleProjects, handleRemoveProject, handleUnarchiveProject, handleRenameProject } from './api/projects.js';
 import { handleMemberStatus, handleStatus } from './api/status.js';
 import { handleCreateMemberProject, handleMemberProjectByRemote, handleMemberProjectList, handleReportUncaptured, handleUncapturedState, handleResolveMemberProject } from './api/member-projects.js';
 import { handleProvisionedHarnessReport } from './api/harness-health.js';
@@ -264,6 +264,8 @@ const ROUTE_DECLARATIONS = [
   { authorization: handleCreateProject.declaration, method: 'POST', path: '/api/projects', auth: 'session', authority: 'member', handler: handleCreateProject },
   { authorization: handleArchiveProject.declaration, method: 'POST', path: '/api/projects/{projectId}/archive', pattern: new RegExp(`^/api/projects/(?<projectId>${PROJECT_ID_SEGMENT})/archive$`), auth: 'session', authority: 'admin', handler: handleArchiveProject },
   { authorization: handleUnarchiveProject.declaration, method: 'POST', path: '/api/projects/{projectId}/unarchive', pattern: new RegExp(`^/api/projects/(?<projectId>${PROJECT_ID_SEGMENT})/unarchive$`), auth: 'session', authority: 'admin', handler: handleUnarchiveProject },
+  { authorization: handleProjectRemoval.declaration, method: 'GET', path: '/api/projects/{projectId}/removal', pattern: new RegExp(`^/api/projects/(?<projectId>${PROJECT_ID_SEGMENT})/removal$`), auth: 'session', authority: 'admin', handler: handleProjectRemoval },
+  { authorization: handleRemoveProject.declaration, method: 'DELETE', path: '/api/projects/{projectId}', pattern: new RegExp(`^/api/projects/(?<projectId>${PROJECT_ID_SEGMENT})$`), auth: 'session', authority: 'admin', handler: handleRemoveProject },
   { authorization: handleRenameProject.declaration, method: 'PATCH', path: '/api/projects/{projectId}', pattern: new RegExp(`^/api/projects/(?<projectId>${PROJECT_ID_SEGMENT})$`), auth: 'session', authority: 'admin', handler: handleRenameProject },
   { authorization: handleProjectActivity.declaration, method: 'GET', path: '/api/projects/{projectId}/activity', pattern: new RegExp(`^/api/projects/(?<projectId>${PROJECT_ID_SEGMENT})/activity$`), auth: 'session', authority: 'member', handler: handleProjectActivity },
   { authorization: handleProjectSessions.declaration, method: 'GET', path: '/api/projects/{projectId}/sessions', pattern: new RegExp(`^/api/projects/(?<projectId>${PROJECT_ID_SEGMENT})/sessions$`), auth: 'session', authority: 'member', handler: handleProjectSessions },

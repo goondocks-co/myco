@@ -127,6 +127,22 @@ export async function changeMembership(db: RelationalStore, change: Change): Pro
   return held;
 }
 
+const endEvery = write<[project: string, actor: string, now: number]>({
+  name: 'membership.endEvery',
+  sql: `INSERT INTO project_membership_history(member_id,revision,project_id,kind,via,actor_id,at,start_revision)
+    SELECT c.member_id,m.membership_revision+1,c.project_id,'${kind.end}','${via.remove}',?2,?3,c.start_revision
+    FROM project_memberships c JOIN members m ON m.id=c.member_id WHERE c.project_id=?1`,
+});
+const closeEvery = write<[project: string]>({ name: 'membership.closeEvery', sql: 'DELETE FROM project_memberships WHERE project_id=?1' });
+const advanceEvery = write<[project: string]>({
+  name: 'membership.advanceEvery',
+  sql: `UPDATE members SET membership_revision=membership_revision+1 WHERE id IN (SELECT h.member_id FROM project_membership_history h
+    JOIN members m ON m.id=h.member_id WHERE h.project_id=?1 AND h.kind='${kind.end}' AND h.revision=m.membership_revision+1)`,
+});
+/** For the commit that removes a Project: everybody in it leaves, whether or not they still have access to the server. */
+export const endEveryMembership = (projectId: string, actorId: string, now: number): Bound[] =>
+  [endEvery.bind(projectId, actorId, now), closeEvery.bind(projectId), advanceEvery.bind(projectId)];
+
 /** Why a commit carrying a membership change was refused by the change itself, or null when something else stopped it. */
 export const membershipRefusedAs = (error: unknown) => membershipRefusal.values.find(code => refused(error, refusalCode(code))) ?? null;
 

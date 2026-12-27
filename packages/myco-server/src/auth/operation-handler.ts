@@ -1,5 +1,6 @@
 import { dispatchForMember, memberAllowance, type MemberDispatch } from '../core/member-dispatch.js';
 import { ownDeletionPreview, sessionDeletionOffer } from '../core/tombstones.js';
+import { removalStanding } from '../db/storage/project-removal.js';
 import { projectCommands, type CommandInput, type CommandResult, type ProjectActor, type ProjectCommand } from '../core/project-commands.js';
 import { deploymentOperations, type DeploymentActor } from '../core/deployment-operations.js';
 import { recoveryAdministration } from '../core/recovery-administration.js';
@@ -441,6 +442,7 @@ function readBindings(db: RelationalStore, decision: Authorized, transport: Sess
     fleetWaits: (tasks: readonly (string | null)[]) => fleetWaits({ ...env, db }, tasks, now, admin),
     canCancel: (runId: string, startedBy: string | null) => projectsAction(decision.subject, dashboardPolicies.runsCancel,
       { projectId: key.projectId, runId, requestedBy: startedBy ?? undefined }),
+    removalStanding: () => removalStanding(db, key.projectId),
     ownDeletionPreview: (sessionIds: readonly string[]) => ownDeletionPreview(db, key, sessionIds, memberId),
     sessionDeletion: (sessionId: string) => sessionDeletionOffer(db, key, sessionId, memberId, ownerMemberId => projectsAction(decision.subject,
       dashboardPolicies.sessionDelete, { projectId: key.projectId, id: sessionId, ownerMemberId })),
@@ -522,6 +524,7 @@ export function projectSetRead<const D extends SetDeclaration, Input, Result>(
 const commandPolicies = {
   archive: dashboardPolicies.projects,
   unarchive: dashboardPolicies.projects,
+  remove: dashboardPolicies.projects,
   rename: dashboardPolicies.projects,
   planStatus: dashboardPolicies.planStatus,
   title: dashboardPolicies.projects,

@@ -5,6 +5,7 @@ import {
 } from '../design';
 import { AdminPage, RowCard } from '../features/admin/AdminFrame';
 import { GetStarted } from '../features/today/GetStarted';
+import { RemoveProjectDialog } from '../features/admin/project/RemoveProjectDialog';
 import { RenameProjectDialog } from '../features/admin/project/RenameProjectDialog';
 import { useMemberNames } from '../features/admin/members';
 import { refusalText } from '../hooks/use-access';
@@ -25,7 +26,7 @@ function byRecency(a: ProjectSummary, b: ProjectSummary): number {
 /**
  * `/projects`: every project this server holds memory for, most recently
  * active first. An admin renames, archives and opens a project's settings from
- * its menu; archived projects wait behind one button.
+ * its menu; archived projects wait behind one button, where an admin restores one or removes it for good.
  */
 export function Projects() {
   const projects = useProjects();
@@ -36,6 +37,7 @@ export function Projects() {
   const navigate = useNavigate();
   const [showArchived, setShowArchived] = useState(false);
   const [archiving, setArchiving] = useState<ProjectSummary | null>(null);
+  const [removing, setRemoving] = useState<ProjectSummary | null>(null);
   const [renaming, setRenaming] = useState<ProjectSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
   const all = projects.data?.projects ?? [];
@@ -90,6 +92,7 @@ export function Projects() {
                     project={p}
                     now={now}
                     note={`Archived ${agoWords(p.archivedAt, now)}${by === null ? '' : ` by ${by}`}`}
+                    menu={admin ? [{ label: 'Remove', tone: 'danger', onSelect: () => { setError(null); setRemoving(p); } }] : undefined}
                     action={admin ? (
                       <Button size="sm" pending={actions.unarchive.isPending && actions.unarchive.variables === p.projectId}
                         onClick={() => { setError(null); actions.unarchive.mutate(p.projectId, { onError: (err) => setError(refusalText(err)) }); }}>
@@ -103,6 +106,7 @@ export function Projects() {
           </RowCard>
         </section>
       )}
+      <RemoveProjectDialog project={removing} onClose={() => setRemoving(null)} />
       <RenameProjectDialog project={renaming} onClose={() => setRenaming(null)} />
       <ConfirmDialog
         open={archiving !== null}
