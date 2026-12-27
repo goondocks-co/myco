@@ -76,7 +76,7 @@ Joining a repository to another Myco moves only what comes next: the sessions it
 This repository sent to https://work.example until now. 14 of your sessions are still there.
 ```
 
-If that server cannot be asked, for example because you are no longer signed in to it, the line has no number and the repository joins all the same. An administrator of the earlier server can delete sessions, each on its own page. `myco member status` in that repository (or anywhere with `--all`) and `myco doctor` repeat the line until none of your sessions are left there, or until you run `myco cutover --dismiss-earlier-copies`. Myco says it only in a terminal, and tells neither server about the other. Run these commands yourself: an agent that opens a terminal of its own can read the line, and what an agent reads is captured.
+If that server cannot be asked, for example because you are no longer signed in to it, or cannot tell whose every session is, the line has no number and the repository joins all the same. An administrator of the earlier server can delete sessions, each on its own page. `myco member status` in that repository (or anywhere with `--all`) and `myco doctor` repeat the line until none of your sessions are left there, or until you run `myco cutover --dismiss-earlier-copies`. Myco names the servers only in a terminal, and tells neither server about the other. Run these commands yourself: an agent that opens a terminal of its own can read the line, and what an agent reads is captured.
 
 ## 4. See the session on Today
 

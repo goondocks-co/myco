@@ -37,16 +37,16 @@ function earlierHistory(home: string, state: CutoverState): LegacyHistory {
   return history;
 }
 
-interface EarlierCopy extends EarlierCopyCount { name: string; address: string; line: string }
+interface EarlierCopy extends EarlierCopyCount { name: string; address: string; line: string; /** Whether it holds more than sessions. */ beyondSessions: boolean }
 
 /** Accepted imports on other Deployments are reported without contacting or changing them. */
-function earlierCopies(home: string, projects: readonly LegacyPlacement[], state: CutoverState, history: LegacyHistory): EarlierCopy[] {
+function earlierCopies(home: string, projects: readonly LegacyPlacement[], state: CutoverState, history: LegacyHistory, told: ObservationOptions['told'] = []): EarlierCopy[] {
   if (history.size === 0) return [];
   const listing = listDeploymentMembershipsResult(home);
   if (!listing.readable || listing.unavailableEntries > 0) throw new Error('Deployment memberships could not all be read; restore access before checking earlier moves.');
   const memberships = listing.memberships;
   const joined = new Set(memberships.map(member => deploymentKeyFor(member.serverUrl)));
-  const urls = memberships.map(member => member.serverUrl);
+  const urls = [...memberships, ...told].map(({ serverUrl }) => serverUrl);
   for (const receipt of Object.values(state.migrations ?? {})) for (const project of Object.values(receipt.projects)) {
     if (project.destination && 'serverUrl' in project.destination) urls.push(project.destination.serverUrl);
     urls.push(...Object.values(project.destinations ?? {}).map(destination => destination.serverUrl));
@@ -69,7 +69,7 @@ function earlierCopies(home: string, projects: readonly LegacyPlacement[], state
       const placement = savedAddress === undefined ? `. It now goes to ${deploymentUrl(destination)}.` : ` (it now goes to ${deploymentUrl(destination)}).`;
       const name = names.get(project.projectId)!;
       const line = `An earlier move also put ${name}'s history on ${address}${placement} Myco leaves that copy alone; you can remove it from that Deployment.${joined.has(key) || savedAddress === undefined ? '' : ' This machine no longer belongs to that Deployment.'} Run myco cutover --dismiss-earlier-copies once you have.`;
-      copies.set(JSON.stringify([project.projectId, key]), { projectId: project.projectId, key, count: records.size, digest, name, address, line });
+      copies.set(JSON.stringify([project.projectId, key]), { projectId: project.projectId, key, count: records.size, digest, name, address, line, beyondSessions: [...records].some(record => !/^(session|event):/.test(record)) });
     }
   }
   return [...copies.values()];
@@ -82,7 +82,7 @@ export function legacyStrayHistoryLines(home: string, projects: readonly LegacyP
 interface ObservationOptions {
   homeDir?: string;
   homes?: readonly string[];
-  /** Projects on servers the reader is already told about: a copy there is not told a second time. */
+  /** Projects on servers whose sessions the reader is already told about: a copy of nothing but sessions there is not told a second time. */
   told?: readonly { serverUrl: string; projectId: string }[];
 }
 
@@ -101,12 +101,12 @@ function observeEarlierCopies(home: string, options: ObservationOptions): Earlie
   const unreadable = issues.filter(issue => issue.kind === 'unavailable');
   if (unreadable.length > 0) throw new Error(unreadable.map(issue => issue.message).join('\n'));
   const blocked = new Set(issues.map(issue => issue.projectId));
-  return earlierCopies(home, projects.filter(project => !blocked.has(project.projectId)), state, history);
+  return earlierCopies(home, projects.filter(project => !blocked.has(project.projectId)), state, history, options.told);
 }
 
 function untold(copies: EarlierCopy[], { told = [] }: ObservationOptions): EarlierCopy[] {
   const places = new Set(told.map(({ serverUrl, projectId }) => JSON.stringify([projectId, deploymentKeyFor(serverUrl)])));
-  return copies.filter(copy => !places.has(JSON.stringify([copy.projectId, copy.key])));
+  return copies.filter(copy => copy.beyondSessions || !places.has(JSON.stringify([copy.projectId, copy.key])));
 }
 
 export function observeLegacyStrayHistory(home: string, options: ObservationOptions = {}): string[] {

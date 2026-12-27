@@ -75,10 +75,9 @@ describe('cutover project destinations and receipts', () => {
     const proof = fs.readFileSync(file);
     const bytes = fs.readFileSync(ledger.file);
     const fetch: MemberRig['fetch'] = () => { throw new Error('Dismissal must not contact a Deployment'); };
-    const dismissed = await m.run(['--dismiss-earlier-copies'], { fetch, agents: [] });
+    const dismissed = await m.run(['--dismiss-earlier-copies'], { fetch, agents: [], terminal: true });
     expect(dismissed).toMatchObject({ ok: true, err: [] });
-    expect(dismissed.out.filter(line => line.startsWith('Dismissed'))).toHaveLength(1);
-    expect(dismissed.out.join('\n')).toContain(`homelab's history on ${SERVER}`);
+    expect(dismissed.out.filter(line => line.startsWith('Dismissed'))).toEqual([expect.stringContaining(`homelab's history on ${SERVER}`)]);
     expect(fs.readFileSync(ledger.file)).toEqual(bytes);
     expect(fs.readFileSync(file)).toEqual(proof);
     const options = { homes: [m.legacyHome], homeDir: m.home };
@@ -194,19 +193,21 @@ describe('cutover project destinations and receipts', () => {
     expect(lines[0]).toContain('a Deployment this machine has left');
   });
 
+  const previewAndStatusAgree = async () => {
+    const preview = await m.run(['--dry-run'], { fetch: fetchBoth, agents: [] });
+    expect(preview.ok).toBe(true);
+    const lines = preview.out.filter(line => line.includes('An earlier move also put')).map(line => line.trim());
+    expect(lines).toEqual([expect.stringContaining(`homelab's history on ${SERVER} (it now goes to ${PERSONAL})`)]);
+    expect(observeLegacyStrayHistory(m.mycoHome, { homes: [m.legacyHome], homeDir: m.home })).toEqual(lines);
+  };
   it('status preserves the same completed destination as cutover after a repository rebind', async () => {
     expect((await m.run([], { fetch: fetchBoth, agents: [] })).ok).toBe(true);
     new LegacyLedger(m.mycoHome, SERVER, HOMELAB).append({ k: 'session', session: 'earlier-work-copy' });
     writeRegistryEntry({ version: 2, root: homelab, projectId: HOMELAB, serverUrl: SERVER, token: m.rig.token, machineId: TEST_MACHINE_ID, joinedAt: 1, updatedAt: 1 }, { mycoHome: m.mycoHome });
-    const preview = await m.run(['--dry-run'], { fetch: fetchBoth, agents: [] });
-    expect(preview.ok).toBe(true);
-    const lines = preview.out.filter(line => line.includes('An earlier move also put')).map(line => line.trim());
-    expect(lines).toHaveLength(1);
-    expect(lines[0]).toContain(`homelab's history on ${SERVER} (it now goes to ${PERSONAL})`);
-    expect(observeLegacyStrayHistory(m.mycoHome, { homes: [m.legacyHome], homeDir: m.home })).toEqual(lines);
+    await previewAndStatusAgree();
   });
 
-  it('says where a repository it connects sent before, once, and doctor and dismissal make one line of that and an earlier copy there', async () => {
+  it('says where a repository it connects sent before, once, and doctor makes one line of that and an earlier copy of sessions there', async () => {
     const work = await personal.otherMachine();
     writeRegistryEntry({ version: 2, root: homelab, projectId: HOMELAB, serverUrl: 'https://work.example', token: work.token, machineId: TEST_MACHINE_ID, joinedAt: 1, updatedAt: 1 }, { mycoHome: m.mycoHome });
     removeRegistryEntry(homelab, m.mycoHome);
@@ -221,15 +222,17 @@ describe('cutover project destinations and receipts', () => {
     expect([await doctor(true), await doctor(false)]).toEqual([['Earlier server'], ['Migration']]);
     const all = async (terminal: boolean): Promise<string> => {
       const lines: string[] = [];
-      const add = (line: string) => { lines.push(line); };
-      await runDoctor(['--all'], 'registry', { mycoHome: m.mycoHome, cwd: m.home, fetch: fetchBoth, terminal, stdout: add, stderr: add });
+      await runDoctor(['--all'], 'registry', { mycoHome: m.mycoHome, cwd: m.home, fetch: fetchBoth, terminal, stdout: line => { lines.push(line); }, stderr: line => { lines.push(line); } });
       return lines.filter(line => /Earlier server|earlier move/.test(line)).join('\n');
     };
     expect(await all(true)).toContain('work.example');
     expect(await all(false)).toContain('An earlier move also put history on another server. Run `myco doctor` in your own terminal to see where.');
     expect(await all(false)).not.toContain('work.example');
+    // Copied spores are no sessions, so the line about sessions does not stand for them.
+    new LegacyLedger(m.mycoHome, 'https://work.example', HOMELAB).append({ k: 'spore', id: 'earlier-work-spore' });
+    expect(await doctor(true)).toEqual(['Earlier server', 'Migration']);
     const dismissed = await run(['--dismiss-earlier-copies']);
-    expect(dismissed.out).toEqual([`Dismissed what ${homelab} left on the server it sent to before.`]);
+    expect(dismissed.out).toEqual([`Dismissed what ${homelab} left on the server it sent to before.`, expect.stringContaining("Dismissed the earlier copy of homelab's history on https://work.example.")]);
     expect([await doctor(true), await doctor(false)]).toEqual([[], []]);
   });
 
@@ -237,12 +240,7 @@ describe('cutover project destinations and receipts', () => {
     fs.rmSync(registryEntryPath(homelab, m.mycoHome));
     recordDefaultDeployment(PERSONAL, { mycoHome: m.mycoHome, replace: true });
     new LegacyLedger(m.mycoHome, SERVER, HOMELAB).append({ k: 'session', session: 'earlier-work-copy' });
-    const preview = await m.run(['--dry-run'], { fetch: fetchBoth, agents: [] });
-    expect(preview.ok).toBe(true);
-    const lines = preview.out.filter(line => line.includes('An earlier move also put')).map(line => line.trim());
-    expect(lines).toHaveLength(1);
-    expect(lines[0]).toContain(`homelab's history on ${SERVER} (it now goes to ${PERSONAL})`);
-    expect(observeLegacyStrayHistory(m.mycoHome, { homes: [m.legacyHome], homeDir: m.home })).toEqual(lines);
+    await previewAndStatusAgree();
   });
 
   it('reports earlier stray history through command dispatch', async () => {
@@ -278,7 +276,7 @@ describe('cutover project destinations and receipts', () => {
         try {
           const [code, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
           expect({ code, stderr }).toEqual({ code: args[0] === 'cutover' ? 0 : 3, stderr: '' });
-          if (args.includes('--dismiss-earlier-copies')) { dismissed = true; expect(stdout).toContain(`Dismissed the earlier copy of homelab's history on ${oldUrl}`); }
+          if (args.includes('--dismiss-earlier-copies')) { dismissed = true; expect(stdout).toBe('Dismissed what repositories here left on servers they sent to before.\nDismissed the copies of history that earlier moves put on other servers.\n'); }
           const lines = stdout.split('\n').filter(line => line.includes('An earlier move also put'));
           expect(lines).toHaveLength(dismissed ? 0 : 1);
           if (!dismissed) expect(lines[0]).toContain(`homelab's history on ${oldUrl} (it now goes to ${currentUrl})`);

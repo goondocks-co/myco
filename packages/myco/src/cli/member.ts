@@ -332,11 +332,13 @@ export async function runJoin(args: readonly string[], deps: MemberCliDeps = {})
   if (missed) out(`${missed.count} earlier capture attempt(s) here found no membership; new sessions are captured from now on`);
   out('connect your GitHub account for the dashboard: myco member link-github');
 
+  // Said before the steps that can end the command: the folder is connected already.
+  for (const line of await replacedLines(replaced, mycoHome, deps)) out(line);
+
   // The settings the Deployment holds for this machine, cached before the first session reads them.
   await seedMachineSettings({ serverUrl: parsed.serverUrl, token }, { mycoHome, fetch: deps.fetch });
   if (parsed.provision && !provisionAgent(parsed.provision, root, mycoHome, deps, out, fail)) return null;
 
-  for (const line of await replacedLines(replaced, mycoHome, deps)) out(line);
   await importJoinedHistory(entry, mycoHome, deps, out, err);
   return entry;
 }
@@ -458,11 +460,11 @@ async function connectFolder(
   out(`Connected ${root} to project ${project.name} (${project.projectId}) on ${deploymentUrl(serverUrl)}. Your agents capture there from now on.`);
   reportPin(pinned, mycoHome, out, err);
   reportMachinePin(machinePinned, mycoHome, out);
+  for (const line of await replacedLines(replaced, mycoHome, deps)) out(line);
   await seedMachineSettings({ serverUrl, token: entry.token }, { mycoHome, fetch: deps.fetch });
   if (!parsed.noAgents) {
     for (const line of detectedProvisionLines(provisionDetectedAgents(mycoHome, serverUrl, root, { packageRoot: deps.packageRoot, agents: deps.agents, cwd: deps.cwd }))) out(line);
   } else recordNoAgents(mycoHome, serverUrl);
-  for (const line of await replacedLines(replaced, mycoHome, deps)) out(line);
   await importJoinedHistory(entry, mycoHome, deps, out, err);
   return entry;
 }

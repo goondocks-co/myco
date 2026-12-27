@@ -92,5 +92,10 @@ describe('a member\'s projects', () => {
     e.sqlite.run(`INSERT INTO sessions (project_id, session_id, machine_id, created_by_token_id, first_received_at, last_received_at, holds_content)
       WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i <= ${OWN_SESSION_COUNT_MAX}) SELECT 'proj_2', 'many-' || i, 'machine_1', ?, 1, 1, 1 FROM n`, [mine.tokenId]);
     expect(await count(mine.token, 'proj_2')).toEqual({ persisted: true, count: OWN_SESSION_COUNT_MAX });
+    // A session whose credential is gone is somebody's: never left out of a number, and no hindrance to who it is known not to be.
+    e.sqlite.run('DELETE FROM member_credentials WHERE id = ?', [replaced.tokenId]);
+    expect([await count(mine.token, 'proj_1'), await count(theirs.token, 'proj_1')]).toEqual([null, 1].map(held => ({ persisted: true, count: held })));
+    e.sqlite.run('DELETE FROM raw_credentials WHERE token_id = ?', [replaced.tokenId]);
+    expect(await count(theirs.token, 'proj_1')).toEqual({ persisted: true, count: null });
   });
 });

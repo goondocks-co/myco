@@ -58,6 +58,12 @@ export class MemberSpool extends DeliverySpool {
   /** What is held here, without the sessions `skip` names: by default those a report leaves out. */
   readSpool(skip: (sessionId: string) => boolean = this.leftOut()) { return observeSpool(this, skip, { createReadLocks: this.createReadLocks }); }
 
+  /** Whether nothing waits here, and that is known: a spool that cannot be read is not an empty one. */
+  knownEmpty(): boolean {
+    const { readable, sessions } = this.readSpool(() => false);
+    return readable && sessions.length === 0 && this.transcriptBacklogIds().length === 0;
+  }
+
   /** Strict identity evidence includes fully delivered sessions and refuses incomplete reads. */
   readSessionRoutes(): Array<{ sessionId: string; agent: string }> {
     assertMemberPathContained(this.dir, this.mycoHome);
