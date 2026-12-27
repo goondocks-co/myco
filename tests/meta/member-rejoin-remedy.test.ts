@@ -24,7 +24,7 @@ const REPO = fileURLToPath(new URL('../../', import.meta.url));
 const RULE = 'packages/myco-shared/src/member-protocol.ts';
 const TREES = ['packages/myco/src', 'packages/myco-server/src', 'packages/myco-server/ui/src'];
 const PEOPLE_PAGE = 'packages/myco-server/ui/src/features/admin/settings/PeopleAndMachines.tsx';
-const RENAME_DIALOG = 'packages/myco-server/ui/src/features/admin/people/RenameMachineDialog.tsx';
+const RENAME_DIALOG = 'packages/myco-server/ui/src/features/admin/people/RenameDialog.tsx';
 /** The dialog that makes the invitation, whose controls the remedy names. */
 const INVITE_DIALOG = 'packages/myco-server/ui/src/features/admin/people/InviteDialog.tsx';
 

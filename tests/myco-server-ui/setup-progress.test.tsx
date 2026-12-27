@@ -13,7 +13,7 @@ afterEach(() => { cleanup(); client?.clear(); localStorage.clear(); globalThis.f
 const ADMIN_STEPS: SetupStepId[] = ['owner', 'sign-in', 'machine', 'project', 'repository-access', 'capture', 'runner', 'work'];
 /** The server's answer while steps remain: `done` names the steps that hold. */
 const steps = (done: SetupStepId[] = ['owner', 'sign-in'], over: Partial<Extract<SetupAnswer, { complete: false }>> = {}, ids = ADMIN_STEPS): SetupAnswer => ({
-  scope: ids === ADMIN_STEPS ? 'deployment' : 'member', complete: false, steps: ids.map(id => ({ id, done: done.includes(id) })), viewerIsOwner: true, repositoriesConnected: 0, queuedWithoutRunner: false, ...over });
+  scope: ids === ADMIN_STEPS ? 'deployment' : 'member', complete: false, steps: ids.map(id => ({ id, done: done.includes(id) })), viewerIsOwner: true, repositoriesConnected: 0, runnerInContact: false, queuedWithoutRunner: false, ...over });
 const empty = steps();
 function mount(role: 'admin' | 'member' = 'admin', answer: () => Response = () => Response.json(empty), projects = false) {
   const asked: string[] = [];
@@ -66,6 +66,13 @@ describe('Get started checklist', () => {
     await waitFor(() => expect(item('runner').querySelector('[data-tone=warn]')).toBeTruthy());
     expect(item('runner').querySelector('[data-tone="warn"]')).toBeTruthy();
     expect(item('runner').getAttribute('data-state')).toBe('later');
+  });
+
+  it('asks for a runner’s set-up to be finished, not for another one, while one is connected', async () => {
+    mount('admin', () => Response.json(steps(undefined, { runnerInContact: true })));
+    await waitFor(() => expect(item('runner')).toBeTruthy());
+    expect(item('runner').querySelector('code')).toBeNull();
+    expect(within(item('runner') as HTMLElement).getByRole('link')).toBeTruthy();
   });
 
   it('does not keep green ticks when a refresh fails or an observation changes', async () => {

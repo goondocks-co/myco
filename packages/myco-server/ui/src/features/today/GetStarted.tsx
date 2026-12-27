@@ -37,9 +37,10 @@ function setupItems(answer: Incomplete): Item[] {
       to: GITHUB_APP_SETUP_PATH, link: 'Repositories' },
     capture: { title: 'Capture a live session',
       nextAction: <>Start a session in your agent in that repository. Imported history doesn’t count here.</>, to: '/sessions', link: 'Sessions' },
-    runner: { title: 'Add a runner',
-      nextAction: <>On an always-on machine, run <code>{`${SETUP_COMMAND} --runner ${origin}`}</code>.
-        </>,
+    runner: answer.runnerInContact === true ? { title: 'Finish setting up your runner',
+      nextAction: <>A machine is connected to do Myco’s work, but no agent on it can take a job yet. The runner’s page says what is missing.</>,
+      to: RUNNERS_PATH, link: 'Runners', warn: answer.queuedWithoutRunner } : { title: 'Add a runner',
+      nextAction: <>On an always-on machine, run <code>{`${SETUP_COMMAND} --runner ${origin}`}</code>.</>,
       to: RUNNERS_PATH, link: 'Runners', warn: answer.queuedWithoutRunner },
     work: { title: 'See Myco’s work in the last 31 days',
       nextAction: <>Myco’s work starts a few minutes after a live session, with a ready runner and <strong>Work without being asked</strong> turned on under Settings › Agents.</>, to: SETTINGS_PATH, link: 'Agents' },

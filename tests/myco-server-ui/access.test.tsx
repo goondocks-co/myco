@@ -204,6 +204,7 @@ describe('invitations', () => {
     mount(PEOPLE);
     fireEvent.click(await screen.findByRole('button', { name: INVITE_CONTROLS.invite }));
     let dialog = await screen.findByRole('dialog', { name: INVITE_CONTROLS.invite });
+    fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: ' Lin Ortega ' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Create invitation link' }));
     await waitFor(() => expect(posts).toHaveLength(1));
     fireEvent.keyDown(dialog, { key: 'Escape' });
@@ -212,7 +213,7 @@ describe('invitations', () => {
     // What the admin sends, then what the teammate runs with it.
     expect([...dialog.querySelectorAll('code')].map((code) => code.textContent)).toEqual([`${window.location.origin}/join#${MYCO_TOKENS.invitation.format('k'.repeat(43))}`, `myco login ${window.location.origin}/join#${MYCO_TOKENS.invitation.format('k'.repeat(43))}`]);
     expect(dialog.textContent).toMatch(/shown only now/);
-    expect(posts).toEqual([{ path: '/api/enrollment', body: { ttlMinutes: 60 } }]);
+    expect(posts).toEqual([{ path: '/api/enrollment', body: { ttlMinutes: 60, name: 'Lin Ortega' } }]);
     fireEvent.keyDown(dialog, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     fireEvent.click(screen.getByRole('button', { name: INVITE_CONTROLS.invite }));

@@ -41,3 +41,12 @@ export async function nameFromLogin(db: RelationalStore, memberId: string, githu
   );
   return named.results[0]?.label ?? null;
 }
+
+const rename = write<[name: string, memberId: string], { id: string }>({
+  name: 'identity.renameMember', sql: `UPDATE members SET label = ?1 WHERE id = ?2 AND revoked_at IS NULL RETURNING id`,
+});
+/** Name a person, as an administrator does: true when a live member took the name. Pages open on work held for them read it again. */
+export async function renameMember(db: RelationalStore, memberId: string, to: string): Promise<boolean> {
+  const [renamed] = await commit(db, rename.bind(to, memberId), heldMemberMoved(memberId));
+  return renamed.results.length === 1;
+}

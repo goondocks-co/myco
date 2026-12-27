@@ -173,7 +173,7 @@ describe('the sessions table', () => {
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Sessions');
     expect(screen.getByText('Every session your agents ran.')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Showing: All projects' })).toBeTruthy();
-    expect(columnHeadings(table)).toEqual(['Session', 'Project', 'Agent', 'Size', 'Started']);
+    await waitFor(() => expect(columnHeadings(table)).toEqual(['Session', 'Project', 'Run by', 'Size', 'Started']));
     await waitFor(() => expect(within(table).getAllByRole('rowgroup').slice(1).map((g) => within(g).getAllByRole('row')[0]!.textContent)).toEqual(['Live now', 'Today', 'Yesterday']));
     const groups = within(table).getAllByRole('rowgroup').slice(1);
     const [live, overnight] = within(groups[0]!).getAllByRole('row').slice(1);
@@ -205,7 +205,7 @@ describe('the sessions table', () => {
     const { requested } = server(base({ '/api/sessions': () => page([ROWS[0]]) }));
     mount('/p/x/sessions');
     const table = await screen.findByRole('table', { name: 'Sessions' });
-    expect(columnHeadings(table)).toEqual(['Session', 'Agent', 'Size', 'Started']);
+    await waitFor(() => expect(columnHeadings(table)).toEqual(['Session', 'Run by', 'Size', 'Started']));
     expect(await screen.findByText('Every session your agents ran in Project X.')).toBeTruthy();
     await waitFor(() => expect(screen.getByRole('button', { name: 'Showing: Project X' })).toBeTruthy());
     expect(requested).toContain('/api/sessions?limit=50&project=x');

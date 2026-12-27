@@ -72,7 +72,7 @@ const purposes = enrollmentPurpose.key;
  * starts with; a sandbox code names the one Project it signs in to and the person who sponsors it, and grants no role.
  */
 type EnrollmentGrant =
-  | { purpose: typeof purposes.invite | typeof purposes.device | typeof purposes.bootstrap; role: MemberRole; memberId?: string | null }
+  | { purpose: typeof purposes.invite | typeof purposes.device | typeof purposes.bootstrap; role: MemberRole; memberId?: string | null; name?: string }
   | { purpose: typeof purposes.sandbox; projectId: string; sponsorId: string };
 /** The role column of a code that grants none. */
 const NO_GRANT: MemberRole = 'member';
@@ -97,10 +97,11 @@ export function enrollmentMintWrite(
   grant: EnrollmentGrant,
 ): { write: Bound<{ id: string }, 'write'>; expiresAt: number } {
   const expiresAt = nowMs + ttlMs;
-  const { memberId, role, projectId } = grant.purpose === purposes.sandbox
-    ? { memberId: grant.sponsorId, role: NO_GRANT, projectId: grant.projectId } : { memberId: grant.memberId ?? null, role: grant.role, projectId: null };
+  const { memberId, role, projectId, name } = grant.purpose === purposes.sandbox
+    ? { memberId: grant.sponsorId, role: NO_GRANT, projectId: grant.projectId, name: undefined }
+    : { memberId: grant.memberId ?? null, role: grant.role, projectId: null, name: grant.name };
   return {
-    write: enrollmentMint.bind(enrollmentIssuerMember(issuer), memberId, role, id, keyHash, nowMs, expiresAt, projectId, grant.purpose),
+    write: enrollmentMint.bind(enrollmentIssuerMember(issuer), memberId, role, id, keyHash, nowMs, expiresAt, projectId, grant.purpose, name ?? null),
     expiresAt,
   };
 }
@@ -108,14 +109,14 @@ export function enrollmentMintWrite(
 /** Sole enrollment minter. Stores the digest and returns the raw key once. A code without a Project admits a person, at `role` when they are new; one with a Project admits a sandbox of `memberId`. The stored write itself refuses an issuer who may not grant it. */
 export async function issueEnrollmentAuthority(
   db: RelationalStore, nowMs: number,
-  options: { issuer: EnrollmentIssuer; ttlMs?: number } & ({ role: MemberRole; memberId?: string | null; projectId?: undefined } | { projectId: string; memberId: string }),
+  options: { issuer: EnrollmentIssuer; ttlMs?: number } & ({ role: MemberRole; memberId?: string | null; name?: string; projectId?: undefined } | { projectId: string; memberId: string }),
 ): Promise<IssuedEnrollmentAuthority> {
   const createdByMember = enrollmentIssuerMember(options.issuer);
   const issuer: EnrollmentIssuer = createdByMember === null ? { kind: 'operator' } : { kind: 'member', memberId: createdByMember };
   const { key, hash } = await newEnrollmentKey(options.projectId);
   const id = `${ENROLLMENT_ID_PREFIX}${toBase64Url(crypto.getRandomValues(new Uint8Array(ENROLLMENT_ID_BYTES)))}`;
   const grant: EnrollmentGrant = options.projectId !== undefined ? { purpose: purposes.sandbox, projectId: options.projectId, sponsorId: options.memberId }
-    : { purpose: createdByMember === null ? purposes.bootstrap : purposes.invite, role: options.role, memberId: options.memberId };
+    : { purpose: createdByMember === null ? purposes.bootstrap : purposes.invite, role: options.role, memberId: options.memberId, name: options.name };
   const mint = enrollmentMintWrite(nowMs, options.ttlMs ?? ENROLLMENT_TTL_MS, issuer, hash, id, grant);
   const outcome = await memberWriteOutcome(() => rows(db, mint.write));
   if (!outcome.admitted) throw new EnrollmentAuthorizationError(outcome.resourceChanged);
@@ -174,6 +175,8 @@ export interface InvitationRow {
   createdBy: string | null;
   createdAt: number;
   expiresAt: number;
+  /** What the administrator calls the new member it is for, or null where they gave no name. */
+  name: string | null;
   /** What the invitation grants a new member, or null for a sandbox, which is granted nothing. */
   role: MemberRole | null;
   /** The Project a sandbox joining on this invitation binds to, or null for a person joining the Deployment. */
@@ -191,6 +194,7 @@ export async function listInvitations(db: RelationalStore, nowMs: number, opts: 
       createdBy: r.created_by_member,
       createdAt: r.created_at,
       expiresAt: r.expires_at,
+      name: r.invitee_name,
       role: r.project_id === null ? asMemberRole(r.role) ?? 'member' : null,
       projectId: r.project_id,
     })),

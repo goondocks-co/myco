@@ -14,7 +14,7 @@ import { LINK_REQUIRES_ADMIN } from '@myco-server-worker/auth/members.js';
 import { nameMemberFromLogin } from '@myco-server-worker/auth/members-admin.js';
 import { LINK_REQUIRES_ADMIN_HINT } from '@myco/cli/member.js';
 import { INVITE_CONTROLS } from '@goondocks/myco-shared/member-protocol';
-import { machineName } from '@myco-server-worker/api/machines.js';
+import { displayName } from '@myco-server-worker/api/display-name.js';
 import { sqliteEnv } from './helpers/fixtures.js';
 import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
 import { MEMBER_SUB, OWNER_ENV, ownerCookie, seedMemberRoleAccount } from './helpers/owner.js';
@@ -272,9 +272,9 @@ describe('renaming a machine', () => {
     // Length is counted in characters, not UTF-16 units: 64 astral characters fit, 65 do not.
     expect((await request(env, ADMIN, 'PATCH', '/api/machines/m_member', { label: '🖥'.repeat(64) })).status).toBe(200);
     expect((await request(env, ADMIN, 'PATCH', '/api/machines/m_member', { label: '🖥'.repeat(65) })).status).toBe(400);
-    expect(machineName('é'.repeat(64))).toBe('é'.repeat(64));
-    expect(machineName('é'.repeat(65))).toBeNull();
-    expect(machineName('ÉCOLE PC')).toBe('ÉCOLE PC');
+    expect(displayName('é'.repeat(64))).toBe('é'.repeat(64));
+    expect(displayName('é'.repeat(65))).toBeNull();
+    expect(displayName('ÉCOLE PC')).toBe('ÉCOLE PC');
   });
 });
 

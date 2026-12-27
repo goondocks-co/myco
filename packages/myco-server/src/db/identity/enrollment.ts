@@ -21,10 +21,10 @@ export const firstOwnerMemberWrite = (id: string, label: string, now: number, ro
   firstOwnerIdentity.bind(id, label, now, role, receiptKey, id);
 
 /** The fixed mint of an invitation, a device approval or a sandbox code: issuer, recipient and sponsor authority are decided by this statement. */
-export const enrollmentMint = write<[issuer: string | null, memberId: string | null, role: MemberRole, id: string, keyHash: string, now: number, expiresAt: number, projectId: string | null, purpose: EnrollmentPurpose], { id: string }>({
+export const enrollmentMint = write<[issuer: string | null, memberId: string | null, role: MemberRole, id: string, keyHash: string, now: number, expiresAt: number, projectId: string | null, purpose: EnrollmentPurpose, inviteeName: string | null], { id: string }>({
   name: 'enrollment.mint',
-  sql: `INSERT INTO enrollment_authorities(id,key_hash,created_at,expires_at,used_at,used_by_runtime,revoked_at,created_by_member,member_id,role,project_id,purpose)
-    SELECT candidate.id,?5,?6,?7,NULL,NULL,NULL,candidate.created_by_member,candidate.member_id,candidate.role,candidate.project_id,candidate.purpose
+  sql: `INSERT INTO enrollment_authorities(id,key_hash,created_at,expires_at,used_at,used_by_runtime,revoked_at,created_by_member,member_id,role,project_id,purpose,invitee_name)
+    SELECT candidate.id,?5,?6,?7,NULL,NULL,NULL,candidate.created_by_member,candidate.member_id,candidate.role,candidate.project_id,candidate.purpose,?10
       FROM (SELECT ?1 AS created_by_member,?2 AS member_id,?3 AS role,?4 AS id,?8 AS project_id,?9 AS purpose) candidate
      WHERE ${enrollmentAuthorityPredicate('candidate')} RETURNING id`,
 });

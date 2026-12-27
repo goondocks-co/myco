@@ -147,12 +147,14 @@ describe('an update in words', () => {
   });
 
   it('calls a machine older only by a release it reported', () => {
-    const runner = (version: string | null, state: 'enabled' | 'removed' = 'enabled') => ({ version, state });
+    const runner = (version: string | null, state: 'enabled' | 'removed' = 'enabled', connected = false) => ({ version, state, connected });
     const claim = (release: string | null, standing: 'allowed' | 'stopped' = 'allowed') => ({ release, standing });
     // A machine that may no longer write is judged by its runner alone.
     expect(releaseAge(reportedReleases(claim('2.0.0-alpha.9', 'stopped'), [runner('2.0.0-alpha.44')]), '2.0.0-alpha.44')).toBe('current');
     expect(releaseAge(reportedReleases(claim('2.0.0-alpha.9'), []), '2.0.0-alpha.44')).toEqual({ older: '2.0.0-alpha.9' });
     expect(releaseAge(reportedReleases(claim('2.0.0-alpha.44'), [runner('2.0.0-alpha.43')]), '2.0.0-alpha.44')).toEqual({ older: '2.0.0-alpha.43' });
+    // The runner in contact says what is installed now; what the machine last captured on is older news.
+    expect(releaseAge(reportedReleases(claim('2.0.0-alpha.9'), [runner('2.0.0-alpha.44', 'enabled', true)]), '2.0.0-alpha.44')).toBe('current');
     expect(releaseAge(reportedReleases(claim('2.0.0'), [runner('2.0.0-alpha.43', 'removed')]), '2.0.0-alpha.44')).toBe('current');
     for (const [release, serving] of [[null, '2.0.0'], ['source', '2.0.0'], ['0.0.0-dev', '2.0.0'], ['nonsense', '2.0.0'], ['2.0.0', 'source'], ['2.0.0', undefined]] as const) {
       expect(releaseAge(reportedReleases(claim(release), []), serving)).toBe('unknown');

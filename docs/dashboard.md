@@ -26,7 +26,7 @@ Beside the timeline, **Capture** shows which agents have sent sessions lately, a
 
 ### Sessions
 
-**Sessions** lists every captured session, newest first, with its title and summary. Search it by title, first prompt, agent or branch, or narrow it to one agent or one person.
+**Sessions** lists every captured session, newest first, with its title and summary. Search it by title, first prompt, agent or branch, or narrow it to one agent or one person. On a server with more than one person, each row says whose session it is.
 
 A session's page has the conversation turn by turn, with the tool calls inside each turn. It ends with **what came of it**: the spores Myco learned from the session, and each run of Myco's work that read it, with how it ended or how far it is. Its **Outcomes** tab lists the commits the session started and ended on, and each pull request, issue, tag, release or deploy its agent reported creating, linked when it is on GitHub. Its **Family** tab shows, on one timeline, the session that started it or that it continues, the sessions that followed it, and the sub-agents that ran inside it, all from what each session's own start recorded; launchers' reports are listed below it as reports.
 
@@ -100,7 +100,8 @@ The server pages sit at the foot of the menu. Every member can open **Settings â
 
 **Settings â€º People and machines** lists the server's members, the invitations still open, and every machine. A person's **Manage** holds what you may do to them:
 
-- **Invite a teammate** makes a one-time link for someone new. It is good for an hour or a day. Opened in a browser, it gives your teammate the install command and the exact `myco login` command to run; the list here drops it once it is used. Then add them to a project: until you do, they see none.
+- **Invite a teammate** makes a one-time link for someone new. It is good for an hour or a day. Give their name with it, and that is what everyone here sees from the moment they join. Opened in a browser, it gives your teammate the install command and the exact `myco login` command to run; the list here drops it once it is used. Then add them to a project: until you do, they see none.
+- **Rename** changes the name everyone here sees for a person. Only the owner can change the owner's.
 - **Add a machine** makes the same kind of link for a member who is already here. Use it for a second machine of theirs, or one whose sign-in ended.
 - **Connect GitHub** links a member's GitHub account so they can open the dashboard.
 - **Remove** ends a member's access, and with it the telemetry keys they made. Their history stays, and their machines stay theirs. The server's owner can bring them back with **Re-admit** in the **Removed** list: they get back their role, projects and GitHub account, and sign in again in the browser and on each machine. Whatever sign-in, invitation, link or telemetry key ended with the removal stays ended.

@@ -99,6 +99,8 @@ export interface InvitationRow {
   id: string;
   /** The member the invitation adds a machine to, or null for a new member. */
   memberId: string | null;
+  /** What the new member it is for is called, when the invitation says. */
+  name?: string | null;
   createdBy: string | null;
   createdAt: number;
   expiresAt: number;

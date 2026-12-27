@@ -177,12 +177,45 @@ describe('members and invitations', () => {
 
     const listed = await worker.fetch(await asOwner(e.db, '/api/enrollment'), env);
     const { invitations } = await jsonBody<{ invitations: InvitationRow[] }>(listed);
-    expect(invitations).toEqual([{ id: body.id, memberId: 'mem_machine_2', createdBy: PRINCIPAL.id, createdAt: expect.any(Number), expiresAt: body.expiresAt, role: 'member', projectId: null }]);
+    expect(invitations).toEqual([{ id: body.id, memberId: 'mem_machine_2', createdBy: PRINCIPAL.id, createdAt: expect.any(Number), expiresAt: body.expiresAt, name: null, role: 'member', projectId: null }]);
 
     const revoked = await worker.fetch(await asOwnerPost(e.db, `/api/enrollment/${body.id}/revoke`), env);
     expect(await jsonBody(revoked)).toEqual({ revoked: true, revokedBy: PRINCIPAL.id });
     expect(e.sqlite.query(`SELECT revoked_by FROM enrollment_authorities WHERE id = ?`).get(body.id)).toEqual({ revoked_by: PRINCIPAL.id });
     expect((await (await worker.fetch(await asOwner(e.db, '/api/enrollment'), env)).json() as { invitations: unknown[] }).invitations).toEqual([]);
+  });
+});
+
+describe('a person’s name', () => {
+  it('is the one their invitation gives from the moment they join, and an administrator can change it', async () => {
+    const e = sqliteEnv();
+    e.sqlite.run("UPDATE deployment_ownership SET member_id = 'mem_machine_1', revision = 1 WHERE id = 1");
+    const env = { ...e.env, ...OWNER_ENV };
+    const invite = async (body: object) => worker.fetch(await asOwnerPost(e.db, '/api/enrollment', body), env);
+    const members = async () => (await (await worker.fetch(await asOwner(e.db, '/api/members'), env)).json() as { members: { id: string; label: string }[] }).members;
+    for (const name of ['', ' ', 'two\nlines', 'x'.repeat(65), 42, null]) expect({ name, status: (await invite({ name })).status }).toEqual({ name, status: 400 });
+    // Someone already here has a name, and a sandbox is nobody.
+    expect((await invite({ memberId: 'mem_machine_2', name: 'Lin' })).status).toBe(400);
+    expect((await invite({ projectId: 'proj_1', name: 'Lin' })).status).toBe(400);
+
+    const { key } = await (await invite({ name: ' Lin Ortega ' })).json() as { key: string };
+    expect(await (await worker.fetch(await asOwner(e.db, '/api/enrollment'), env)).json()).toMatchObject({ invitations: [{ name: 'Lin Ortega', memberId: null }] });
+    const joined = await joinMember({ db: e.db, now: Date.now() }, { key, machineId: 'lin-laptop' });
+    if (!joined.joined) throw new Error(joined.code);
+    const lin = (await members()).find((member) => member.label === 'Lin Ortega')!;
+    expect(lin.id).toBe(joined.memberId);
+
+    const rename = async (id: string, name: unknown) => worker.fetch(new Request(`https://s/api/members/${id}`, { method: 'PATCH', headers: { cookie: await ownerCookie(e.db), 'cf-connecting-ip': '1.2.3.4', origin: 'https://s', 'content-type': 'application/json' }, body: JSON.stringify({ name }) }), env);
+    expect((await rename(lin.id, 'tab\there')).status).toBe(400);
+    expect((await rename('mem_nobody', 'Lin')).status).toBe(404);
+    expect((await rename(lin.id, 'Lin O.')).status).toBe(200);
+    expect((await members()).find((member) => member.id === lin.id)!.label).toBe('Lin O.');
+    // The owner's name is the owner's own to change.
+    e.sqlite.query('UPDATE deployment_ownership SET member_id = ? WHERE id = 1').run(lin.id);
+    expect((await rename(lin.id, 'Lin')).status).toBe(403);
+    e.sqlite.run("UPDATE deployment_ownership SET member_id = 'mem_machine_1' WHERE id = 1");
+    e.sqlite.query('UPDATE members SET revoked_at = 1 WHERE id = ?').run(lin.id);
+    expect((await rename(lin.id, 'Lin')).status).toBe(404);
   });
 });
 

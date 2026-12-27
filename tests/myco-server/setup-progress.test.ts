@@ -207,7 +207,7 @@ describe('observed setup progress', () => {
       complete: false, steps: [{ id: 'machine', done: false }, { id: 'project-capture', done: false }], repositoriesConnected: null,
     } });
     for (const result of [owner, admin, member]) {
-      expect(Object.keys(result.body).sort()).toEqual(['scope','complete','steps','viewerIsOwner','repositoriesConnected','queuedWithoutRunner'].sort());
+      expect(Object.keys(result.body).sort()).toEqual(['scope','complete','steps','viewerIsOwner','repositoriesConnected','runnerInContact','queuedWithoutRunner'].sort());
       expect(JSON.stringify(result.body)).not.toMatch(/secret|token|hash|email|583231|private output|machine_1|runner label/i);
     }
     expect((await get('770004')).status).toBe(401);

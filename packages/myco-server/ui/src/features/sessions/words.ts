@@ -12,6 +12,11 @@ import { clockWords, dayWords } from '@goondocks/myco-shared/time-words';
 
 export { agentName, count, memberName, sinceWords, sporeLine, sporeTypeWord, whenWithTime } from '../today/words';
 
+/** Whose session a list row is: the reader, the member by name, or a teammate nobody has named. */
+export function whoseSession(session: { memberId: string | null; memberLabel: string | null }, viewerId: string | null): string {
+  return session.memberId !== null && session.memberId === viewerId ? 'You' : memberName(session) ?? 'A teammate';
+}
+
 /** Who typed a session's prompts, as its page names them: the reader, the member by name, or a member whose name is not known. */
 export function promptAuthor(session: { memberId: string | null; memberLabel: string | null }, viewerId: string | null): string {
   return session.memberId !== null && session.memberId === viewerId ? 'you' : memberName(session) ?? 'a member';

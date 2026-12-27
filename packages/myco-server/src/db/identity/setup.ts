@@ -29,6 +29,8 @@ export interface SetupObservations {
   projects: number;
   liveCapture: boolean;
   runnersReady: number | null;
+  /** Whether a runner is in contact, ready or not; null for a member, who sets none up. */
+  runnerInContact: boolean | null;
   workProduced: boolean;
   /** Whether the hosted plan is stated, or settled by the database's size; null where no plan limits the database, and for a member. */
   storagePlanKnown: boolean | null;
@@ -47,13 +49,14 @@ export async function readSetupProgress(env: ServerEnv, scope: MachineScope, adm
   const fleet = scope.all ? (await readWorkerFleet(env.db, admitted, now)).filter(row => row.recent && row.eligible) : [];
   if (scope.all) await applyFleetStanding(env, fleet, now, fleetSelectionContext(env, true, now));
   const runnersReady = scope.all ? fleet.filter(row => row.runner !== null && row.runnerDetails?.readiness.state === 'ready').length : null;
+  const runnerInContact = scope.all ? fleet.some(row => row.runner !== null) : null;
   const produced = outputs?.[0] as { produced: number } | undefined;
   if (scope.all && produced === undefined) throw new Error('Setup work observation unavailable');
   const repositoriesConnected = scope.all ? (await connectedProjects(env.db, 0)).total : null;
   return {
     repositoriesConnected,
     machines: { signedIn: row.signed_in }, projects: scope.all ? row.projects : Number(row.live_capture === 1), liveCapture: row.live_capture === 1,
-    runnersReady, workProduced: produced?.produced === 1,
+    runnersReady, runnerInContact, workProduced: produced?.produced === 1,
     storagePlanKnown: scope.all && env.storeMaintenance?.limitedBy === 'plan' ? (await knownStoragePlan(env)).plan !== null : null,
 
     queuedWithoutRunner: held !== undefined && row.enabled_runner === 0,

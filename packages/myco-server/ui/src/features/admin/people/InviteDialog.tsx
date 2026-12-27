@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { INVITE_CONTROLS } from '@goondocks/myco-shared/member-protocol';
-import { Button, CommandBlock, Dialog, DialogCancel, DialogContent, DialogFooter, Select } from '../../../design';
+import { Button, CommandBlock, Dialog, DialogCancel, DialogContent, DialogFooter, Input, Select } from '../../../design';
 import { refusalText, useAccessActions } from '../../../hooks/use-access';
 import { dateTimeWords } from '@goondocks/myco-shared/time-words';
+import { nameProblem } from './rename';
 import { DEFAULT_VALIDITY, joinLink, loginCommand, VALIDITY_OPTIONS } from './words';
 
 /** What the dialog makes: an invitation for a new member, or a machine for a member already here. */
@@ -57,15 +58,17 @@ function InviteBody({ target, people, onClose }: { target: InviteTarget; people:
   const mint = useAccessActions().mintInvitation;
   const [validity, setValidity] = useState<string>(DEFAULT_VALIDITY);
   const [memberId, setMemberId] = useState<string>(target.memberId ?? people[0]?.id ?? '');
+  const [name, setName] = useState('');
   const [minted, setMinted] = useState<{ key: string; expiresAt: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const words = WORDS[target.kind];
   const forMember = target.kind === 'machine';
+  const badName = name.trim() === '' ? null : nameProblem(name);
 
   const create = () => {
     setError(null);
     const ttlMinutes = Number(validity);
-    mint.mutate(forMember ? { memberId, ttlMinutes } : { ttlMinutes }, {
+    mint.mutate(forMember ? { memberId, ttlMinutes } : { ttlMinutes, ...(name.trim() === '' ? {} : { name: name.trim() }) }, {
       onSuccess: (answer) => setMinted({ key: answer.key, expiresAt: answer.expiresAt }),
       onError: (err) => setError(refusalText(err)),
     });
@@ -89,7 +92,15 @@ function InviteBody({ target, people, onClose }: { target: InviteTarget; people:
 
   return (
     <DialogContent title={words.title} description={words.description}>
-      <form className="flex flex-col gap-s4" onSubmit={(event) => { event.preventDefault(); if (!mint.isPending) create(); }}>
+      <form className="flex flex-col gap-s4" onSubmit={(event) => { event.preventDefault(); if (!mint.isPending && badName === null) create(); }}>
+        {!forMember && (
+          <label className="flex flex-col gap-s2">
+            <span className="t-small font-medium text-ink-2">Their name</span>
+            <Input autoFocus value={name} aria-invalid={badName !== null} onChange={(event) => setName(event.target.value)} />
+            <span className="t-small text-muted">Everyone on this server sees it. Without one, they are “A teammate” until their GitHub account is connected.</span>
+            {badName !== null && <span role="alert" className="t-small text-bad">{badName}</span>}
+          </label>
+        )}
         {forMember && (
           <div className="flex flex-col gap-s2">
             <span className="t-small font-medium text-ink-2" aria-hidden>{INVITE_CONTROLS.field}</span>
@@ -108,7 +119,7 @@ function InviteBody({ target, people, onClose }: { target: InviteTarget; people:
         {error !== null && <p role="alert" className="t-small text-bad">{error}</p>}
         <DialogFooter busy={mint.isPending}>
           <DialogCancel />
-          <Button type="submit" variant="primary" pending={mint.isPending} disabled={forMember && memberId === ''}>{words.create}</Button>
+          <Button type="submit" variant="primary" pending={mint.isPending} disabled={badName !== null || (forMember && memberId === '')}>{words.create}</Button>
         </DialogFooter>
       </form>
     </DialogContent>

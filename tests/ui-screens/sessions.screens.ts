@@ -73,7 +73,7 @@ async function expectTable(page: Page, viewport: ViewportName): Promise<void> {
   await expect(titled).toContainText('Codex');
   await expect(rows(page, viewport).filter({ hasText: 'Checkout form validation messages rewritten' })).toContainText('Atlas web');
   if (viewport === 'desktop') {
-    await expect(page.getByRole('table', { name: 'Sessions' }).locator('thead th')).toHaveText(['Session', 'Project', 'Agent', 'Size', 'Started']);
+    await expect(page.getByRole('table', { name: 'Sessions' }).locator('thead th')).toHaveText(['Session', 'Project', 'Run by', 'Size', 'Started']);
     const groups = page.getByRole('table', { name: 'Sessions' }).locator('tbody th');
     await expect(groups.nth(0)).toHaveText('Live now');
     await expect(groups.nth(1)).toHaveText('Today');
@@ -270,7 +270,7 @@ test.describe('Sessions', () => {
     const { context, page, watch } = await openPage(browser, { path: `/p/${encodeURIComponent(project.projectId)}/sessions`, viewport: 'desktop', mode: 'dark', cookie: screensEnv('ownerCookie') });
     try {
       await expect(page.getByText(`Every session your agents ran in ${project.name}.`)).toBeInViewport();
-      await expect(page.getByRole('table', { name: 'Sessions' }).locator('thead th')).toHaveText(['Session', 'Agent', 'Size', 'Started']);
+      await expect(page.getByRole('table', { name: 'Sessions' }).locator('thead th')).toHaveText(['Session', 'Run by', 'Size', 'Started']);
       await expect(page.locator('main [data-scope-current]')).toHaveText(project.name);
       // Filtering is the server's: an agent the project has no sessions from empties the table, and Clear brings it back.
       await page.getByRole('button', { name: /^Agent: / }).click();

@@ -15,6 +15,7 @@ import { ApiError } from '../../../lib/api';
 import { memberName } from '../members';
 import type { CredentialRow, InvitationRow, MemberRow, PersonRow } from '../wire';
 import { AddToProjectDialog, type AddTarget } from './AddToProjectDialog';
+import { RenamePersonDialog, type RenameTarget } from './RenameDialog';
 import { PersonProjectsDialog, ProjectsLine } from './PersonProjects';
 import { mayAddMachineFor } from './may-add-machine';
 import { projectsCount, usePlaced } from './placement';
@@ -103,6 +104,7 @@ export function PeopleList({ live, held, removed, viewerId, isOwner, ownerMember
   const placed = usePlaced();
   const [viewing, setViewing] = useState<MemberRow | null>(null);
   const [adding, setAdding] = useState<AddTarget | null>(null);
+  const [renaming, setRenaming] = useState<RenameTarget | null>(null);
   const self = removing !== null && removing.id === viewerId;
   const removingName = removing === null ? '' : nameOfPerson(removing);
 
@@ -119,6 +121,7 @@ export function PeopleList({ live, held, removed, viewerId, isOwner, ownerMember
                 placed={placed}
                 actions={[
                   ...(placed ? [{ label: 'Projects', onSelect: () => setViewing(member) }] : []),
+                  ...(isOwner || member.id !== ownerMemberId ? [{ label: 'Rename', onSelect: () => setRenaming({ id: member.id, name: nameOfPerson(member), named: memberName(member) !== null }) }] : []),
                   ...(!member.linked && (isOwner || member.id !== ownerMemberId) ? [{ label: 'Connect GitHub', onSelect: () => setLinking(member) }] : []),
                   ...(member.id !== viewerId && mayAddMachineFor(member, isOwner) ? [{ label: `${INVITE_CONTROLS.button} for them`, onSelect: () => onAddMachine(member.id) }] : []),
                   ...(isOwner && member.id !== viewerId ? [{ label: member.role === 'admin' ? 'Make member' : 'Make admin', onSelect: () => { setRoleError(null); setRoleStale(false); setRoleConfirmed(false); actions.changeRole.reset(); setRoleReview(member); } }] : []),
@@ -187,6 +190,7 @@ export function PeopleList({ live, held, removed, viewerId, isOwner, ownerMember
           });
         }}
       />
+      <RenamePersonDialog target={renaming} onClose={() => setRenaming(null)} />
       <PersonProjectsDialog member={viewing} name={viewing === null ? '' : nameOfPerson(viewing)} onClose={() => setViewing(null)} onAdd={(memberId) => { setViewing(null); setAdding({ memberId }); }} />
       <AddToProjectDialog target={adding} onClose={() => setAdding(null)} />
       <ConnectGithubDialog member={linking} name={linking === null ? '' : nameOfPerson(linking)} onClose={() => setLinking(null)} />
@@ -349,7 +353,7 @@ export function Invitations({ invitations, viewerId, nameOf, people }: Invitatio
               return (
                 <li key={invitation.id} className="flex items-center gap-s3 px-s4 py-s3" data-invitation="">
                   <div className="flex min-w-0 flex-1 flex-col gap-s1">
-                    <span className="t-body text-ink">{invitation.memberId === null ? 'A new teammate' : `A machine for ${forName(invitation.memberId)}`}</span>
+                    <span className="t-body text-ink">{invitation.memberId === null ? invitation.name ?? 'A new teammate' : `A machine for ${forName(invitation.memberId)}`}</span>
                     <span className="t-small text-muted">{by === null ? '' : `by ${by} · `}{invitationExpiry(invitation.expiresAt, now)}</span>
                   </div>
                   <MoreMenu label="More for this invitation" items={[{ label: 'Withdraw', tone: 'danger', onSelect: () => { setError(null); withdraw.reset(); setWithdrawing(invitation); } }]} />
