@@ -289,6 +289,9 @@ echo '${JSON.stringify(identity)}'
     }
     fs.writeFileSync(file('version-before'), 'stays');
     await expect(operateServer(owner, 'recover')).rejects.toThrow('has not answered with it yet');
+    // A page in front of the server is no version before: it is said at once.
+    fs.writeFileSync(file('version-before'), 'page');
+    await expect(operateServer(owner, 'recover')).rejects.toThrow('Check access with myco login');
     fs.writeFileSync(file('version-before'), 'once');
     fs.writeFileSync(file('propagating'), 'stale');
     const progress: string[] = [];

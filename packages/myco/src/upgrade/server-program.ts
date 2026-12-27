@@ -5,6 +5,7 @@ import { getPluginVersion } from '../version.js';
 import { CLOUDFLARE_ROLLBACK_COMMAND } from '../server/cloudflare-update-receipt.js';
 import { afterRelease, OperatorRefusal, ReleaseNotAnswering } from '../server/cloudflare-operator.js';
 import { awaitOperatorLock, withOperatorLock } from '../runtime/operator-lock.js';
+import type { ServerHold } from '../member/server-hold.js';
 import { operatorState, requireTarget, sameTarget, type Binding, type Journal } from '../runtime/operator-state.js';
 import { afterRunnerUpdate, outsideRunnerUpdate } from '../runner/update.js';
 import { fetchMycoReleases, ReleaseSourceUnavailable } from './release-resolver.js';
@@ -12,7 +13,10 @@ import type { GitHubRelease } from './release-assets.js';
 import { resolve, resumeProgram, stage, verifiedProgram } from './server-release.js';
 import { operatorFor, stateFor, type Database, type HostedOptions, type Launch, type Operator, type OperatorOptions, type Mode, type Snapshot } from './operator-target.js';
 
-export class OperatorMaintenance extends Error {}
+/** The server takes no settings request now; `hold` says so where the server itself answered, and not a page in front of it. */
+export class OperatorMaintenance extends Error {
+  constructor(message: string, readonly hold?: ServerHold) { super(message); }
+}
 /** This machine's login to the server is missing or over: only signing in again replaces it. */
 export class OperatorSignedOut extends Error {}
 
@@ -278,7 +282,7 @@ export async function settleAttempt(operator: Operator, options: OperatorOptions
     try {
       const answers = () => options.settings(held.origin);
       await (options.local ? answers()
-        : afterRelease(held.release, answers, error => error instanceof OperatorMaintenance, options.readRetry));
+        : afterRelease(held.release, answers, error => error instanceof OperatorMaintenance && error.hold === 'unavailable', options.readRetry));
     } catch (error) {
       if (error instanceof ReleaseNotAnswering) throw error;
       throw new Error(`${String(error)}. Check access with myco login ${held.origin}, then run myco server update --target ${held.target}.`, { cause: error });

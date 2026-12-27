@@ -151,8 +151,9 @@ export function provider(root: string, home: string, db: Database) {
       if (db.query("SELECT 1 FROM schema_meta WHERE key='maintenance_claim'").get()) throw new Error('maintenance');
       // The version before still answers now and then, and refuses the newer schema.
       if (fs.existsSync(file('version-before')) && active() === candidate) {
-        if (fs.readFileSync(file('version-before'), 'utf8') === 'once') fs.unlinkSync(file('version-before'));
-        throw new OperatorMaintenance('unavailable');
+        const how = fs.readFileSync(file('version-before'), 'utf8');
+        if (how !== 'stays') fs.unlinkSync(file('version-before'));
+        throw new OperatorMaintenance('unavailable', how === 'page' ? undefined : 'unavailable');
       }
       if (fs.existsSync(file('signed-out'))) throw new OperatorSignedOut('unauthorized');
       if (fs.existsSync(file('bad-settings')) && active() === candidate) throw new Error('unauthorized');

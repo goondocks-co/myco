@@ -45,7 +45,7 @@ function optionsFor<T extends Partial<LifecycleOptions> & { local?: LocalPrepare
     const client = await openDeploymentRequests('registry', { mycoHome: home, fetch: fetchImpl ?? options.fetchImpl }, origin);
     if (!client.ok) throw new OperatorSignedOut(client.error.message);
     const result = await client.value.post(SETTINGS_READ_PATH, body);
-    if (!result.ok && result.error.code === 'unavailable') throw new OperatorMaintenance(result.error.message);
+    if (!result.ok && result.error.code === 'unavailable') throw new OperatorMaintenance(result.error.message, result.error.hold);
     if (!result.ok) {
       const held = result.error.code === 'unauthorized' ? readDeploymentMembership(origin, home) : null;
       throw new (held && loginEnded(held) ? OperatorSignedOut : Error)(`${result.error.message} (${result.error.code})`);
