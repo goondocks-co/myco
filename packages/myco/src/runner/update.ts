@@ -167,9 +167,8 @@ export function finishRunnerUpdate(tx: RunnerUpdateTransaction, result: RunnerUp
   return withState(tx.home, state => {
     if (state.transaction?.id !== tx.id) return false;
     reason ??= state.transaction.withoutWork?.reason;
-    if (result === 'updated' && !tx.taskOnly && !runnerUpdateHealthReady(state.transaction, at)) {
-      throw new Error('runner update health changed before completion');
-    }
+    // A job that began, or an answer that came, since the caller looked: the trial goes on.
+    if (result === 'updated' && !tx.taskOnly && !runnerUpdateHealthReady(state.transaction, at)) return false;
     if (!tx.taskOnly || result !== 'updated') (state.lastResults ??= {})[tx.serverUrl] = {
       ...(tx.requestId ? { requestId: tx.requestId } : {}), ...(tx.attemptId ? { attemptId: tx.attemptId } : {}),
       fromVersion: tx.fromVersion, toVersion: tx.toVersion, result, ...(reason ? { reason } : {}), at,
