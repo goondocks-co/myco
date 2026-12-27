@@ -29,7 +29,7 @@ export { MemberRepairBusyError } from './member-repair.js';
  */
 import { IDENTITY_LINK_TTL_MS, INVITE_CONTROLS, RESOLVE_PROJECT_PATH, REPOSITORY_HELD_CODE } from '@goondocks/myco-shared/member-protocol';
 import { seedMachineSettings } from '../member/machine-settings.js';
-import { askedAsAnother, autoJoinIdentityIssues, listAutoJoinStates, pendingImportHolds, repositoryAt, rootKeysFor, foldersAwaitingProject, markLeft } from '../member/auto-join.js';
+import { askedAsAnother, autoJoinIdentityIssues, listAutoJoinStates, pendingImportHolds, repositoryAt, rootKeysFor, foldersAwaitingProject, markLeft, silentRepository } from '../member/auto-join.js';
 import { leftBehindLines, replacedLines } from './left-behind.js';
 import { forgetAbsentRepository, optOut, reportRepositoryLeft, settleConnection } from './member-auto-join.js';
 import { repositoryFolder } from './home-observations.js';
@@ -1212,6 +1212,18 @@ export async function runLeave(args: readonly string[], deps: MemberCliDeps = {}
   const reportError = (serverUrl: string, error: unknown): void => {
     err(`myco member leave: could not tell ${deploymentUrl(serverUrl)} to forget the connection (${error instanceof Error ? error.message : String(error)}).`);
   };
+  if (!absent && !silentRepository(root, { mycoHome, env: deps.env }) && withRegistryLock(() => readRegistryEntryResult(root, mycoHome).status === 'missing', mycoHome)) {
+    // Never connected, so it is kept out before it would join by itself. Only a Deployment that was already asked about it hears of it.
+    const keys = rootKeysFor(root, mycoHome);
+    const asked = [...new Set(listAutoJoinStates(mycoHome).filter(state => keys.includes(state.rootKey)).map(state => deploymentUrl(state.serverUrl)))];
+    const held = listPending({ mycoHome, now: reportOptions.now }).filter(pending => keys.includes(pending.rootKey)).reduce((sum, pending) => sum + pending.sessions, 0);
+    for (const serverUrl of asked.length > 0 ? asked : [null]) {
+      await optOut(root, serverUrl === null ? null : readDeploymentMembership(serverUrl, mycoHome), reportOptions).catch(error => { if (serverUrl === null) throw error; reportError(serverUrl, error); });
+    }
+    clearMissingMembership(root, mycoHome);
+    out(`Myco leaves ${root} alone: nothing of it is captured until you run \`myco member join\` in it.${held === 0 ? '' : ` ${held === 1 ? 'The session' : `The ${held} sessions`} held here for it ${held === 1 ? 'was' : 'were'} discarded.`}`);
+    return true;
+  }
   // Leaving the last folder of a server signs this machine out of it, so who leaves is read before.
   let login: Login | undefined;
   const select = () => {
@@ -1937,7 +1949,8 @@ export const MEMBER_COMMANDS: Record<string, MemberCommandRegistration> = {
                      End this repository's connection. --root names the folder, even one that is no longer
                      there. The repository's own Myco tools entries are removed from your agents, which keep
                      the Myco tools installed for all projects. Capture not yet sent is kept; --purge discards
-                     it, unless another connected folder sends to the same Project.
+                     it, unless another connected folder sends to the same Project. In a repository that
+                     never connected, it keeps Myco out: nothing of it is captured until you join it.
   leave --purge --server <url> --project <id>
                      Discard capture held for a Project with no connected folder.`,
     run: async (rest, deps) => { await runLeave(rest, deps); },
