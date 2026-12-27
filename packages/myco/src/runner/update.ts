@@ -959,13 +959,11 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
           // The computer restarted, not the release: this start is held against nothing, and its trial begins again.
           // The contact it made before stands, so a computer that comes up without its network still ends the trial.
           if (hasAuthenticatedContact(tx)) tx.contactAt = now();
-          delete tx.completedClaimAt;
+          delete tx.firstClaimAt; delete tx.completedClaimAt;
           // A refusal already made keeps the reason it was made for.
           if (tx.healthRefusal === undefined) delete tx.withoutWork;
           if (tx.deadlineAt !== undefined) tx.deadlineAt = Math.max(tx.deadlineAt, now() + TX_DEADLINE_MS);
         } else if (tx.startedPid !== process.pid) tx.startAttempts = (tx.startAttempts ?? 0) + 1;
-        // A job of an earlier process is not this one's.
-        delete tx.firstClaimAt;
         tx.startedPid = process.pid; tx.startedBoot = startMoment();
         if ((tx.startAttempts ?? 0) > 2 && tx.completedClaimAt === undefined) tx.healthRefusal = 'updated runner repeatedly restarted before completing a claim';
       }
