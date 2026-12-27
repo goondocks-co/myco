@@ -49,6 +49,7 @@ export const ROUTE_ASKS: Reads = {
   'GET /api/projects/{projectId}/sessions/{sessionId}/invocations': ({ held }) => [{ path: { sessionId: held.sessions[1]! } }, {}],
   'GET /api/projects/{projectId}/sessions/{sessionId}/transcript': ({ held, persona, target }) => [{ path: { sessionId: held.projectId === target.projectId ? persona.own.transcriptSession : held.transcriptSession } }],
   'GET /api/projects/{projectId}/sessions/{sessionId}/deletion': ({ held }) => [{ path: { sessionId: held.deletedSession } }],
+  'GET /api/projects/{projectId}/own-sessions/deletion': ({ held }) => [{ query: { session: held.sessions[0]! } }],
   'GET /api/projects/{projectId}/sessions/{sessionId}/turns/{promptId}/tool-calls': () => [{}, { query: { limit: '1' } }],
   'GET /api/projects/{projectId}/processed/{kind}/{id}': ({ held }) => [
     { path: { kind: 'attachment', id: held.attachmentId } }, { path: { kind: 'prompt', id: held.prompts[0]! }, query: held.promptAt }, { path: { kind: 'plan', id: held.plans[0]! } }],

@@ -128,13 +128,13 @@ const RESOLVE = write<[status: string, by: string, now: number, note: string, su
   sql: `UPDATE plans SET status=?1,updated_by=?2,updated_at=MAX(updated_at+1,?3),resolved_at=MAX(updated_at+1,?3),resolution_note=?4,superseded_by=?5,
       outcome_refs=?6,reviewed_at=?3,curated_by_run=?7
     WHERE project_id=?8 AND plan_key=?9 AND updated_at=?10 AND status IN (${LIVE})
-      AND (?5 IS NULL OR EXISTS (SELECT 1 FROM plans o WHERE o.project_id=?8 AND o.plan_key=?5 AND o.plan_key<>?9))
+      AND (?5 IS NULL OR EXISTS (SELECT 1 FROM plans o WHERE o.project_id=?8 AND o.plan_key=?5 AND o.plan_key<>?9)) AND ${notTombstonedSql('plans')}
     RETURNING plan_key` });
 
 const KEEP_OPEN = write<[note: string, now: number, evidence: string, run: string, project: string, plan: string, revision: number], { plan_key: string }>({
   name: 'planCuration.keepOpen',
   sql: `UPDATE plans SET resolution_note=?1,reviewed_at=?2,outcome_refs=?3,curated_by_run=?4
-    WHERE project_id=?5 AND plan_key=?6 AND updated_at=?7 AND status IN (${LIVE}) RETURNING plan_key` });
+    WHERE project_id=?5 AND plan_key=?6 AND updated_at=?7 AND status IN (${LIVE}) AND ${notTombstonedSql('plans')} RETURNING plan_key` });
 
 /**
  * One decision, landed only on the plan as it was read: still live, unedited since `revision`, and for a supersession,
@@ -154,7 +154,7 @@ export interface CuratedPlanRow { plan_key: string; status: string; updated_at: 
 
 const CURATED = read<[project: string, plans: string], CuratedPlanRow>({ name: 'planCuration.curated',
   sql: `SELECT p.plan_key,p.status,p.updated_at,p.curated_by_run,p.outcome_refs FROM json_each(?2) j
-    CROSS JOIN plans p ON p.project_id=?1 AND p.plan_key=j.value` });
+    CROSS JOIN plans p ON p.project_id=?1 AND p.plan_key=j.value WHERE ${notTombstonedSql('p')}` });
 
 /** The assigned plans as they stand, by key; a plan the Project no longer holds is absent. */
 export async function readCuratedPlans(db: RelationalStore, projectId: string, planKeys: readonly string[]): Promise<Map<string, CuratedPlanRow>> {

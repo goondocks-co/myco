@@ -7,6 +7,7 @@ import { remoteProject } from '../storage/project-remotes.js';
 import { projectRemoteNameSql } from '../storage/project-remote-name.js';
 import { projectCreationAllowed } from '../storage/projects.js';
 import { rootDocumentsOf, rootDocumentsRead } from '../settings/admission.js';
+import { deletableBy } from '../sessions/ownership.js';
 import { commitNamed, read, type Bound } from '../index.js';
 
 export interface MemberAuthorityRow { id: string; label: string | null; github_id: string | null; role_revision: string; membership_revision: string; owner_revision: string; role: string; revoked_at: number | null; owner: string | null }
@@ -63,6 +64,8 @@ export interface AuthorizationQuery {
   credential?: string;
   machines?: readonly string[];
   runner?: string;
+  /** One session, and the member who would delete it. */
+  deletable?: { projectId: string; sessionId: string; memberId: string };
   linkedAdminPresent?: boolean;
 }
 
@@ -88,6 +91,8 @@ export interface AuthorizationSnapshot {
   credential: CredentialAuthorityRow | null;
   machineClaims: MachineClaimRow[];
   runnerId: string | null;
+  /** Whether the session asked about is that member's to delete: theirs alone, or deleted by them. */
+  sessionDeletable: boolean;
   linkedAdminPresent: boolean;
 }
 
@@ -118,6 +123,7 @@ export async function readAuthorization(db: RelationalStore, query: Authorizatio
     credential: when(query.credential === undefined ? undefined : credential.bind(query.credential)),
     machines: when(query.machines === undefined ? undefined : machines.bind(JSON.stringify(query.machines))),
     runner: when(query.runner === undefined ? undefined : runner.bind(query.runner)),
+    deletable: when(query.deletable && deletableBy(query.deletable.projectId, query.deletable.sessionId, query.deletable.memberId)),
     linkedAdminPresent: when(query.linkedAdminPresent === true ? linkedAdminPresent.bind() : undefined),
   });
   const deploymentId = result.deployment.results[0]?.value;
@@ -144,6 +150,7 @@ export async function readAuthorization(db: RelationalStore, query: Authorizatio
     credential: single(result.credential),
     machineClaims: result.machines[0]?.results ?? [],
     runnerId: single(result.runner)?.id ?? null,
+    sessionDeletable: single(result.deletable)?.deletable === 1,
     linkedAdminPresent: single(result.linkedAdminPresent) !== null,
   };
 }
@@ -152,6 +159,6 @@ export function protocolSnapshot(): AuthorizationSnapshot {
   return {
     deploymentId: 'protocol', subjectMember: null, targetMember: null, ownership: null, credentialLive: false,
     grant: null, heldRuns: [], liveCredential: null, projects: [], rootDocuments: null, reportedRoot: null, remoteHolder: null, mayCreateProjects: false, worker: null, lease: null,
-    credential: null, machineClaims: [], runnerId: null, linkedAdminPresent: false,
+    credential: null, machineClaims: [], runnerId: null, sessionDeletable: false, linkedAdminPresent: false,
   };
 }

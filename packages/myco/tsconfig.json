@@ -83,6 +83,7 @@
       "@goondocks/myco-shared/setup-guidance": ["../myco-shared/src/setup-guidance.ts"],
       "@goondocks/myco-shared/backup-words": ["../myco-shared/src/backup-words.ts"],
       "@goondocks/myco-shared/myco-activity": ["../myco-shared/src/myco-activity.ts"],
+      "@goondocks/myco-shared/session-deletion": ["../myco-shared/src/session-deletion.ts"],
       "@goondocks/myco-shared/session-family": ["../myco-shared/src/session-family.ts"],
       "@goondocks/myco-shared/member-protocol": ["../myco-shared/src/member-protocol.ts"],
       "@goondocks/myco-shared/refusal-subject": ["../myco-shared/src/refusal-subject.ts"],

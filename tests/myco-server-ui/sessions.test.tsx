@@ -80,8 +80,9 @@ const withLiveUntil = <T extends { endedAt: unknown; lastReceivedAt: unknown }>(
 const page = (rows: unknown[], cursor: string | null = null) => Response.json({ rows, cursor });
 const counts = { prompts: 1, userPrompts: 1, mycoCalls: 0, toolCalls: 3, failedTools: 0, responses: 1, plans: 0, attachments: 2 };
 const NO_OUTCOME = { runs: [], spores: { total: 0, items: [] } };
+const DELETABLE = { by: 'you', contents: { subagents: 1, plans: 0, attachments: 2, spores: 3 } };
 const detail = (over: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) =>
-  Response.json({ ...sessionEvidence(String(over.agent ?? 'claude-code'), { turns: Number((extra.counts as typeof counts | undefined)?.prompts ?? counts.prompts), userTurns: Number((extra.counts as typeof counts | undefined)?.userPrompts ?? counts.userPrompts), prompts: counts.prompts, instructionPrompts: counts.userPrompts, userPrompts: counts.userPrompts, replies: counts.responses, toolCalls: counts.toolCalls, failedTools: counts.failedTools, mycoCalls: counts.mycoCalls, filesEdited: 0, toolEvidenceReady: true, nestedToolCalls: 0, plans: counts.plans, attachments: counts.attachments, firstPrompt: null, lastRecordAt: null }), session: session(over), untitled: null, counts: { ...counts, promptEntries: counts.prompts }, release: null, outcome: NO_OUTCOME, projectId: 'x', ...extra });
+  Response.json({ ...sessionEvidence(String(over.agent ?? 'claude-code'), { turns: Number((extra.counts as typeof counts | undefined)?.prompts ?? counts.prompts), userTurns: Number((extra.counts as typeof counts | undefined)?.userPrompts ?? counts.userPrompts), prompts: counts.prompts, instructionPrompts: counts.userPrompts, userPrompts: counts.userPrompts, replies: counts.responses, toolCalls: counts.toolCalls, failedTools: counts.failedTools, mycoCalls: counts.mycoCalls, filesEdited: 0, toolEvidenceReady: true, nestedToolCalls: 0, plans: counts.plans, attachments: counts.attachments, firstPrompt: null, lastRecordAt: null }), session: session(over), untitled: null, counts: { ...counts, promptEntries: counts.prompts }, release: null, outcome: NO_OUTCOME, deletion: DELETABLE, projectId: 'x', ...extra });
 
 const turn = (over: Record<string, unknown> = {}) => ({
   promptId: P1, origin: 'user', promptKind: null, threadLabel: null, preview: 'Please rename the project card', textChars: 30, blobKey: null,
@@ -372,6 +373,48 @@ describe('the sessions table', () => {
     expect(choices([joined('mem_1'), joined('mem_2', NOW)])).toEqual([['mem_1', `Ada (joined ${dayWords(TODAY)})`], ['mem_2', 'Ada (removed)']]);
     expect(choices([{ id: 'mem_1', label: 'Ada' }, { id: 'mem_2', label: 'Ada' }])).toEqual([['mem_1', 'Ada (1)'], ['mem_2', 'Ada (2)']]);
     expect(choices([joined('mem_1', NOW), joined('mem_2', NOW)])).toEqual([['mem_1', 'Ada (removed, 1)'], ['mem_2', 'Ada (removed, 2)']]);
+  });
+});
+
+describe('deleting several of one’s own sessions', () => {
+  const mine = [1, 2, 3].map((n) => session({ sessionId: `own-${n}`, title: `Own ${n}`, memberId: MEMBER.member.id, endedAt: NOW - MINUTE, ...(n === 3 ? { projectId: 'y' } : {}) }));
+  const answers = (asked: unknown[], failures = 0): Routes => {
+    const delivery = (projectId: string): Routes[string] => (init, url) => {
+      if (init?.method !== 'POST') return Response.json({ own: url!.searchParams.getAll('session').length - (projectId === 'y' ? 1 : 0), shared: projectId === 'y' ? 1 : 0, absent: 0, contents: { subagents: 1, plans: 0, attachments: 0, spores: 2 } });
+      asked.push([projectId, JSON.parse(String(init.body))]);
+      if (asked.length <= failures) return new Response(null, { status: 503 });
+      return Response.json(projectId === 'x' ? { deleted: 2, shared: 0, absent: 0 } : { deleted: 0, shared: 1, absent: 0 }, { status: 202 });
+    };
+    return base({ '/api/sessions': (_init, url) => page(url!.searchParams.get('live') === null && url!.searchParams.get('member') === MEMBER.member.id ? mine : []),
+      '/api/projects/x/own-sessions/deletion': delivery('x'), '/api/projects/y/own-sessions/deletion': delivery('y') }, MEMBER);
+  };
+
+  it('is offered on one’s own list alone, asks once, and says how many were deleted and why the others were not', async () => {
+    const asked: unknown[] = [];
+    server(answers(asked, 1));
+    mount(`/sessions?member=${ADMIN.member.id}`);
+    await screen.findByText('No sessions match.');
+    expect(screen.queryByText('Select the sessions you want to delete.')).toBeNull();
+    cleanup();
+
+    mount(`/sessions?member=${MEMBER.member.id}`);
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select Own 1' }));
+    expect(location()).toBe(`/sessions?member=${MEMBER.member.id}`);
+    expect(screen.getByText('1 session selected.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Select all shown' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete…' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Delete the selected sessions?' });
+    const confirm = await within(dialog).findByRole('button', { name: 'Permanently delete 2 sessions' });
+    expect(dialog.querySelector('[data-delete-goes]')!.textContent).toBe('Deleted: their conversations and 2 sub-agents.');
+    expect(dialog.querySelector('[data-delete-stays]')!.textContent).toContain('4 spores learned from them');
+    const why = '1 session can’t be deleted here, because somebody else may have a part in it. Ask an admin.';
+    expect(dialog.querySelector('[data-delete-kept]')!.textContent).toBe(why);
+    fireEvent.click(confirm);
+    expect((await within(dialog).findByRole('alert')).textContent).toBe('Not every deletion could be confirmed. Try again to finish.');
+    fireEvent.click(confirm);
+    expect((await screen.findByText(`2 sessions deleted. ${why}`)).getAttribute('role')).toBe('status');
+    expect(asked.slice(1)).toEqual([['x', { sessionIds: ['own-1', 'own-2'] }], ['y', { sessionIds: ['own-3'] }]]);
+    expect(screen.getByRole('checkbox', { name: 'Select Own 1' }).matches(':checked')).toBe(false);
   });
 });
 
@@ -799,7 +842,7 @@ describe('the session reading page', () => {
     }
   });
 
-  it('keeps an admin’s delete, end and new title in the ⋯ menu, each behind a confirmation, and shows a member none of them', async () => {
+  it('keeps an admin’s delete, end and new title in the ⋯ menu, each behind a confirmation, and shows a member only a delete of what is theirs', async () => {
     let finishTitle!: () => void;
     const titleReady = new Promise<void>(resolve => { finishTitle = resolve; });
     let titled = false;
@@ -861,8 +904,10 @@ describe('the session reading page', () => {
     await within(dialog).findByRole('button', { name: 'Delete permanently' });
     expect(dialog.textContent).toContain('Permanently removes');
     expect(dialog.textContent).not.toContain('30 days');
-    expect(dialog.textContent).toContain('The spores learned from it, and other sessions');
-    expect(dialog.querySelector('[data-delete-impact]')!.textContent).toBe('1 prompt · 3 tool calls · 0 plans · 2 attachments');
+    expect(dialog.querySelector('[data-delete-goes]')!.textContent).toBe('Deleted: its conversation, 1 sub-agent, and 2 attachments.');
+    expect(dialog.querySelector('[data-delete-stays]')!.textContent).toBe('Kept for everyone: 3 spores learned from it. See them. Other sessions, including any it started, stay.');
+    expect(within(dialog).getByRole('link', { name: 'See them' }).getAttribute('href')).toBe('/p/x/sessions/s1?tab=spores');
+    expect(dialog.textContent).toContain('This can’t be undone');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Delete permanently' }));
     expect((await within(dialog).findByRole('alert')).textContent).toContain('Try again');
     expect(location()).toBe('/p/x/sessions/s1');
@@ -872,10 +917,22 @@ describe('the session reading page', () => {
     expect(rawIdsInPage()).toEqual([]);
     cleanup();
 
-    server(routes({}, MEMBER));
+    server(routes({ '/api/projects/x/sessions/s1/tombstone': () => Response.json({ error: 'not_admin' }, { status: 403 }) }, MEMBER));
     mount('/p/x/sessions/s1');
-    await screen.findByRole('heading', { level: 1 });
-    expect(screen.queryByRole('button', { name: 'Session actions' })).toBeNull();
+    const menu = await openMenu();
+    expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Delete session']);
+    fireEvent.click(within(menu).getByRole('menuitem'));
+    dialog = await screen.findByRole('dialog', { name: 'Delete this session?' });
+    fireEvent.click(await within(dialog).findByRole('button', { name: 'Delete permanently' }));
+    expect((await within(dialog).findByRole('alert')).textContent).toBe('Nothing was deleted: somebody else may now have a part in this session. Ask an admin to delete it.');
+    for (const [deletion, said] of [[{ by: 'administrator' }, 'Only an admin can delete this session, because somebody else may have a part in it.'], [null, undefined]] as const) {
+      cleanup();
+      server(routes({ '/api/projects/x/sessions/s1': () => detail({}, { deletion }) }, MEMBER));
+      mount('/p/x/sessions/s1');
+      await screen.findByRole('heading', { level: 1 });
+      expect(screen.queryByRole('button', { name: 'Session actions' })).toBeNull();
+      expect(document.querySelector('[data-delete-note]')?.textContent).toBe(said);
+    }
   });
 
   it('explains the hosted storage hold before deleting a session', async () => {
@@ -885,7 +942,7 @@ describe('the session reading page', () => {
     fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Delete session' }));
     const dialog = await screen.findByRole('dialog', { name: 'Delete this session?' });
     await waitFor(() => expect(dialog.textContent).toContain('from Myco now'));
-    expect(dialog.textContent).toContain('Its stored data is kept for at least 30 days before removal.');
+    expect(dialog.textContent).toContain('The stored data is kept for at least 30 days before removal.');
     expect(dialog.textContent).not.toContain('permanently');
     expect(within(dialog).getByRole('button', { name: 'Delete session' }).hasAttribute('disabled')).toBe(false);
   });

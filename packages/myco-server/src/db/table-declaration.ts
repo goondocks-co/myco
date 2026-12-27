@@ -1,6 +1,6 @@
 import type { ProjectionName } from './projections/catchup.js';
 
-export type BeforeWriteName = 'tagsOfPlans' | 'promptsLeaveSpores' | 'eventRefPromptsLeaveSpores' | 'servedItemsOfReceipts' | 'eventOmissions' | 'eventRawResources';
+export type BeforeWriteName = 'tagsOfPlans' | 'contributorsOfPlans' | 'promptsLeaveSpores' | 'eventRefPromptsLeaveSpores' | 'servedItemsOfReceipts' | 'eventOmissions' | 'eventRawResources';
 
 /** The two store shapes a Deployment runs on. */
 export type StoreShape = 'native' | 'hosted';

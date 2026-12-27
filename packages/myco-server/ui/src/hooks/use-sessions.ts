@@ -2,6 +2,7 @@ import type { PlanStatus, UnknownWord } from '@goondocks/myco-shared/member-prot
 import type { ReleaseStatus } from './use-release-provenance';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { QuickJobsHold } from '@goondocks/myco-shared/settings-contract';
+import type { SessionDeletionOffer } from '@goondocks/myco-shared/session-deletion';
 import type { RelatedSession, SessionFamily } from '@goondocks/myco-shared/session-family';
 import { ApiError, fetchJson, fetchText, postJson } from '../lib/api';
 import { usePaged, type Page } from './use-paged';
@@ -93,6 +94,8 @@ export interface SessionResponse extends SessionEvidence {
   release?: ReleaseStatus | null;
   /** What came of the session: the runs that read it or wrote from it, and the spores written from it. */
   outcome: SessionOutcome;
+  /** Whether the reader may delete it and what that takes, or that an admin must; null where no part of it is theirs. */
+  deletion: SessionDeletionOffer;
   /** How to pick the session up again in its agent: `line` is what to paste, the folder entered first. Null when its agent can't resume it. */
   resume?: ResumeCommand | null;
   projectId: string;
@@ -594,20 +597,6 @@ export function useEndSession(projectId: string, sessionId: string) {
       client.invalidateQueries({ queryKey: ['sessions'] }),
       client.invalidateQueries({ queryKey: ['today'] }),
     ]),
-  });
-}
-
-export function useDeleteSession() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: ({ projectId, sessionId }: { projectId: string; sessionId: string }) =>
-      postJson<{ persisted: boolean; deletion: { state: string; phase: string; pausedBy: string | null } }>(`${project(projectId)}/sessions/${seg(sessionId)}/tombstone`, {}),
-    onSuccess: async (_, { projectId }) => {
-      await client.invalidateQueries({ predicate: (query) => query.queryKey[1] === projectId, refetchType: 'none' });
-      await Promise.all([
-        ...['sessions', 'today', 'projects', 'status', 'plans', 'spore-stream', 'search'].map((key) => client.invalidateQueries({ queryKey: [key] })),
-      ]);
-    },
   });
 }
 

@@ -176,12 +176,18 @@ function resourceOf(declaration: AuthorizationDeclaration, subject: Authorizatio
         resource.requestedBy = typeof actor === 'string' ? actor : undefined;
       }
       break;
+    case 'session':
+      resource.id = selectors.params.sessionId;
+      if (snapshot.sessionDeletable) resource.ownerMemberId = subject.memberId;
+      break;
     case 'raw':
       resource.id = selectors.selection?.blob;
       resource.uploader = project?.uploader === 1;
       break;
     case 'project':
       if (declaration.action === 'append' && snapshot.liveCredential) resource.ownerMemberId = subject.memberId;
+      // The member's own sessions of the Project, whichever they are: each one named is judged in the commit that would delete it.
+      if (kind === 'session') resource.ownerMemberId = subject.memberId;
       break;
     case 'protocol': break;
   }
@@ -262,7 +268,7 @@ function refusedAction(declaration: AuthorizationDeclaration, action: Action, re
   if (resource.kind === 'credential' && declaration.resolver === 'credential' && action === 'edit') return deny('credential_edit');
   if (!resource.exists || declaration.resolver === 'machine' && resource.kind === 'credential') return deny('not_found');
   if (action === 'owner') return deny(resource.ownerPending ? 'owner_pending' : 'not_owner');
-  return deny(action === 'admin' || action === 'admin.read' || action === 'erase' ? 'not_admin' : 'not_found');
+  return deny(action === 'admin' || action === 'admin.read' || action === 'erase' || action === 'delete' ? 'not_admin' : 'not_found');
 }
 
 const liveHeld = (snapshot: AuthorizationSnapshot, now: number, control?: RunControlName) => {

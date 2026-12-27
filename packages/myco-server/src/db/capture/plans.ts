@@ -1,15 +1,18 @@
 /**
  * A captured `plan` event's projection. A plan is a Project-shared editorial row any member may update: the newest
  * event wins whole, identical content keeps its display fields and administrator, and an event that names no status
- * leaves the row's alone. Tags follow every event at least as new as the row. Every write lands only when this request
- * stored the event.
+ * leaves the row's alone. A plan a deleted session holds moves to the session that saves it. Tags follow every event at
+ * least as new as the row. Every write lands only when this request stored the event.
  */
 import { read, write, type Bound } from '../index.js';
+import { fromDeletedSessions } from '../plans/deleted-session.js';
+import { notTombstonedSql } from '../session-read-model.js';
 import { storedByThisRequest } from './event-write.js';
 import type { Stored } from './sessions.js';
 
 const prior = read<[project: string, plan: string], { content_hash: string; origin_path: string | null; updated_at: number }>({ name: 'capture.planPrior', sql:
-  'SELECT content_hash, origin_path, updated_at FROM plans WHERE project_id = ?1 AND plan_key = ?2' });
+  `SELECT content_hash, origin_path, updated_at FROM plans WHERE project_id = ?1 AND plan_key = ?2 AND ${notTombstonedSql('plans')}` });
+const leaveDeleted = fromDeletedSessions<[project: string, plan: string, event: string, nonce: string]>('capture.planLeavesDeletedSession', '?2', storedByThisRequest('?1', '?3', '?4'));
 
 /** The event is newer than the row, or ties on client time and wins the row's tiebreak. */
 const NEWER = '(excluded.updated_at > plans.updated_at OR (excluded.updated_at = plans.updated_at AND excluded.event_id < plans.event_id))';
@@ -58,13 +61,14 @@ const integer = (value: number): number => {
   return value;
 };
 
-/** The plan row as it stood before this event, read ahead of the projections. */
+/** The plan row as it stood before this event, in a session that is not deleted; read ahead of the projections. */
 export const planPrior = (project: string, planKey: string) => prior.bind(project, planKey);
 
-/** The plan row and its tags, in that order. */
+/** The plan row and its tags, in that order, once a deleted session holds neither. */
 export function planProjections(s: Stored, p: PlanEvent): Bound<{ applied: number }>[] {
   const tags: Tags = [s.project, p.planKey, p.createdAt, s.event, s.nonce];
   return [
+    ...leaveDeleted(s.project, p.planKey, s.event, s.nonce),
     upsert.bind(s.project, p.planKey, s.session, s.event, p.machine, p.title, p.content, p.blob, p.contentHash, p.status, p.originPath, p.source,
       p.promptId, integer(p.createdAt), p.token, integer(p.receivedAt), s.nonce, p.statusGiven ? 1 : 0),
     clearTags.bind(...tags),

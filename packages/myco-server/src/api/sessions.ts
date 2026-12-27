@@ -1,5 +1,6 @@
 import { dashboardPolicies } from '../auth/http-authorization.js';
 import { projectCommand, projectRead, type ProjectQuery, type ReadBindings, type NamedProjects } from '../auth/operation-handler.js';
+import { forbiddenToMember } from '../auth/roles.js';
 import { learningAgedOutAt } from '../db/learning/state.js';
 import {
   hook_placement_listUnplacedHookRecords as listUnplacedHookRecords,
@@ -128,7 +129,7 @@ function sessionCollection<Input, Result>(
   });
 }
 
-export const handleSession = projectRead(dashboardPolicies.processed, sessionParam, ({ db, key: scope, memberId, now, setAside, sessionWaits }) => async sessionId => {
+export const handleSession = projectRead(dashboardPolicies.processed, sessionParam, ({ db, key: scope, memberId, now, setAside, sessionWaits, sessionDeletion }) => async sessionId => {
   const read = await getSession(db, scope, sessionId, now, await sessionQuietBefore({ db }, now));
   if (read === null) return notFound();
   const [session] = nameOwnMachines([read], await ownMachineNames(db, memberId));
@@ -141,7 +142,7 @@ export const handleSession = projectRead(dashboardPolicies.processed, sessionPar
     setAside: await setAside(sessionId),
     metrics: { tools: evidence.toolsByName, tokens: null, durationMs: await sessionDurationMs(db, scope, sessionId) },
     session, lifecycle: await sessionLifecycleState(db, scope.projectId, sessionId), resume: resumeCommandFor(session.agent, session.sessionId, session.originPath), ...await sessionWaits(sessionId),
-    release: await getReleaseStatus(db, scope, 'session', sessionId), outcome: await sessionOutcome(db, scope, sessionId), projectId: scope.projectId,
+    release: await getReleaseStatus(db, scope, 'session', sessionId), outcome: await sessionOutcome(db, scope, sessionId), deletion: await sessionDeletion(sessionId), projectId: scope.projectId,
   };
 }, result => Response.json(result, { headers: RAW_CACHE_HEADERS }));
 
@@ -301,8 +302,10 @@ export const handleTranscript = projectRead(dashboardPolicies.transcripts, query
 
 /**
  * Accepts a session's deletion: the tombstone hides it from every read at once
- * and answers 202 with the job that removes the rest in bounded pages. 404 unless
- * the Project holds the session.
+ * and answers 202 with the job that removes the rest in bounded pages. A member
+ * deletes a session that is theirs alone, and is refused alike for any other,
+ * for one whose standing changed as they asked and for one the Project does not
+ * hold; an administrator deletes any, and is answered 404 for that last.
  *
  * The tombstone outlives the rows deliberately. It is what a re-import reads in
  * order to refuse, and what tells a deleted session from one that never
@@ -312,7 +315,7 @@ export const handleTombstoneSession = projectCommand('deleteSession', ({ params,
   const { sessionId } = params;
   const reason = typeof fields.reason === 'string' ? fields.reason.trim().slice(0, MAX_TOMBSTONE_REASON_CHARS) : '';
   return reason === '' ? { sessionId } : { sessionId, reason };
-}, deletion => deletion === null ? notFound() : Response.json({ persisted: true, deletion }, { status: 202 }));
+}, deletion => deletion === null ? notFound() : deletion === 'not_only_theirs' ? forbiddenToMember() : Response.json({ persisted: true, deletion }, { status: 202 }));
 
 /** A deletion job's progress: 404 unless the Project has deleted this session. */
 export const handleSessionDeletion = projectRead(dashboardPolicies.projects, sessionParam,

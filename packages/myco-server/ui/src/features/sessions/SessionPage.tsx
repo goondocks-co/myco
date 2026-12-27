@@ -73,13 +73,15 @@ export function SessionPage({ projectId, sessionId, projectName }: SessionPagePr
     if (detail.isPending) return <LoadingState shape="reading" label="Loading the session" />;
     return <ErrorState error={detail.error} onRetry={() => void detail.refetch()} />;
   }
+  const { deletion } = detail.data;
   return (
     <ReadState data={detail.data} pending={detail.isPending} error={detail.error} onRetry={() => void detail.refetch()} label="session">{() => <Reading
       answer={detail.data}
       projectId={projectId}
       projectName={projectName}
       now={now}
-      actions={admin ? <SessionActions visibility={detail.data.visibility} projectId={projectId} session={detail.data.session} counts={detail.data.counts} onDeleted={() => navigate(listHref(SESSIONS_SUFFIX), { replace: true })} /> : null}
+      actions={admin || deletion?.by === 'you' ? <SessionActions projectId={projectId} session={detail.data.session} admin={admin}
+        contents={deletion?.by === 'you' ? deletion.contents : null} onDeleted={() => navigate(listHref(SESSIONS_SUFFIX), { replace: true })} /> : null}
     />}</ReadState>
   );
 }
@@ -182,6 +184,7 @@ function Reading({ answer, projectId, projectName, now, actions }: { answer: Ses
             {session.startedBy !== null && (session.title ?? '').trim() !== '' && <StartedByLine projectId={projectId} sessionId={session.sessionId} />}
             <Summary session={session} untitled={untitledWords(answer)} live={live} />
             {setAside !== null && <p className="t-small text-muted">{setAside}</p>}
+            {answer.deletion?.by === 'administrator' && <p className="t-small text-muted" data-delete-note="">Only an admin can delete this session, because somebody else may have a part in it.</p>}
             <div className="flex flex-wrap gap-s2" data-session-counts="">
               <CountButton value={answer.turns} onClick={() => openFilter('all')}>{answer.turns === 1 ? 'turn' : 'turns'}</CountButton>
               <CountButton value={answer.personTurns} onClick={() => openFilter('you')}>from {author}</CountButton>

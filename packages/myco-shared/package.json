@@ -156,6 +156,7 @@
       "types": "./dist/dot-path.d.ts"
     },
     "./myco-activity": { "import": "./dist/myco-activity.js", "types": "./dist/myco-activity.d.ts" },
+    "./session-deletion": { "import": "./dist/session-deletion.js", "types": "./dist/session-deletion.d.ts" },
     "./session-family": { "import": "./dist/session-family.js", "types": "./dist/session-family.d.ts" },
     "./member-protocol": {
       "import": "./dist/member-protocol.js",

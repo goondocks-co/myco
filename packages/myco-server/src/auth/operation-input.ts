@@ -180,6 +180,7 @@ export function operationQuery(declaration: AuthorizationDeclaration, principal:
   if (resolver === 'self-enrollment' || (resolver === 'enrollment' && memberId)) query.targetMember = memberId;
   if (resolver === 'machine' || selection?.directive) query.machines = [machineId];
   if (resolver === 'credential') query.credential = tokenId;
+  if (resolver === 'session' && params.projectId && params.sessionId && memberId) query.deletable = { projectId: params.projectId, sessionId: params.sessionId, memberId };
   if (resolver === 'member') {
     query.targetMember = memberId;
     if (declaration.action === 'bootstrap') query.linkedAdminPresent = true;

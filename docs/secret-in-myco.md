@@ -10,7 +10,7 @@ Revoke or change it with the service that issued it, before anything else. Remov
 
 First note which spores were learned from the session: its page lists them, and deleting the session takes that list away. You need them in the next step. The secret may be in more than one session, so search for the others too.
 
-Open the session and choose **Delete session** from its menu. That removes its transcript, conversation, plans and attachments, and its entries in search. Only the server's owner and administrators can do this, so ask one of them if you are not. The spores learned from it stay, so continue with the next step.
+Open the session and choose **Delete session** from its menu. That removes its transcript, conversation, plans and attachments, and its entries in search. You can do this for a session that is only yours. If somebody else may have a part in it, or it is somebody else's, only the server's owner and administrators can: ask one of them. The spores learned from it stay, so continue with the next step.
 
 Your coding agent keeps its own transcript on your machine. It is not Myco's file and Myco does not change it; remove it there yourself.
 

@@ -1,20 +1,17 @@
 import { runStatus as runStatusWord, terminalRun } from '@goondocks/myco-shared/vocabulary';
-import { countEvidence } from './evidence';
-import type { SessionEvidence } from './wire';
+import type { SessionContents } from '@goondocks/myco-shared/session-deletion';
 import { useEffect, useState } from 'react';
 import { CircleStop, PenLine, Trash2 } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { ConfirmDialog, Link, MoreMenu, type MoreMenuItem } from '../../design';
 import { useRunDetail } from '../../hooks/use-work';
-import { useStatus } from '../../hooks/use-status';
 import {
-  TITLING_OUTCOME_TEXT, TITLING_WATCH_MS, useDeleteSession, useEndSession, useTitleSession,
-  type SessionCounts, type SessionRow,
+  TITLING_OUTCOME_TEXT, TITLING_WATCH_MS, useEndSession, useTitleSession, type SessionRow,
 } from '../../hooks/use-sessions';
 import { sessionHeadingText } from '../../lib/session-text';
 import { quickJobsHoldText } from '../../lib/quick-jobs-hold';
 import { runPath } from '../../routes/nav';
-import { agentName, count } from './words';
+import { DeleteSessionDialog } from './DeleteSessions';
 
 /** How often the page asks again while a new title is being written. */
 const TITLING_POLL_MS = 5_000;
@@ -25,33 +22,30 @@ type Confirming = 'retitle' | 'end' | 'delete' | null;
 export interface SessionActionsProps {
   projectId: string;
   session: SessionRow;
-  counts: SessionCounts;
-  visibility: SessionEvidence['visibility'];
+  admin: boolean;
+  /** What deleting it takes and leaves, or null where the reader may not. */
+  contents: SessionContents | null;
   onDeleted: () => void;
 }
 
 /**
- * An admin's actions on a session, in its ⋯ menu beside the facts' copy action: write a new title, end it
- * while it is open, and delete it. Each passes through a confirmation that says
+ * A person's actions on a session, in its ⋯ menu beside the facts' copy action. An admin writes a new title and ends it
+ * while it is open; whoever may delete it does. Each passes through a confirmation that says
  * what it will do. After a new title is asked for, the page watches: it reads
  * the session again every few seconds until the title moves or the run ends.
  */
-export function SessionActions({ projectId, session, counts, visibility, onDeleted }: SessionActionsProps) {
+export function SessionActions({ projectId, session, admin, contents, onDeleted }: SessionActionsProps) {
   const [confirming, setConfirming] = useState<Confirming>(null);
-  const status = useStatus({ enabled: confirming === 'delete' });
-  const target = status.error === null ? status.data?.target : null;
-  const retentionKnown = target === 'cloudflare' || target === 'bun';
   const open = session.endedAt === null;
   const heading = sessionHeadingText(session);
   const retitle = useRetitle(projectId, session);
   const ending = useEndSession(projectId, session.sessionId);
-  const deletion = useDeleteSession();
   const keptOpen = ending.data?.outcome === 'open';
 
   const items: MoreMenuItem[] = [
-    { label: 'Write a new title and summary', icon: <PenLine aria-hidden className="size-s4" />, onSelect: () => setConfirming('retitle'), disabled: retitle.busy },
-    ...(open ? [{ label: 'End session', icon: <CircleStop aria-hidden className="size-s4" />, onSelect: () => setConfirming('end') }] : []),
-    { label: 'Delete session', icon: <Trash2 aria-hidden className="size-s4" />, tone: 'danger', onSelect: () => setConfirming('delete') },
+    ...(admin ? [{ label: 'Write a new title and summary', icon: <PenLine aria-hidden className="size-s4" />, onSelect: () => setConfirming('retitle'), disabled: retitle.busy }] : []),
+    ...(admin && open ? [{ label: 'End session', icon: <CircleStop aria-hidden className="size-s4" />, onSelect: () => setConfirming('end') }] : []),
+    ...(contents !== null ? [{ label: 'Delete session', icon: <Trash2 aria-hidden className="size-s4" />, tone: 'danger' as const, onSelect: () => setConfirming('delete') }] : []),
   ];
   const close = (pending: boolean, reset: () => void) => (next: boolean) => {
     if (pending || next) return;
@@ -98,26 +92,8 @@ export function SessionActions({ projectId, session, counts, visibility, onDelet
         }}
       />
 
-      <ConfirmDialog
-        open={confirming === 'delete'}
-        onOpenChange={close(deletion.isPending, deletion.reset)}
-        title="Delete this session?"
-        description={!retentionKnown ? 'Reading how this server removes stored data…'
-          : `${target === 'cloudflare' ? `Removes “${heading}” from Myco now: its conversation, plans, transcripts and attachments. Its stored data is kept for at least 30 days before removal.` : `Permanently removes “${heading}”: its conversation, plans, transcripts and attachments.`} The spores learned from it, and other sessions, including sessions it started, stay. Capture and imports can’t bring it back. Backups made before now keep its text: automatic recovery copies age out, and an export made with an earlier version stays in the server’s storage.`}
-        confirmLabel={target === 'bun' ? 'Delete permanently' : 'Delete session'}
-        confirmDisabled={!retentionKnown}
-        pending={deletion.isPending}
-        error={deletion.error ? 'The deletion couldn’t be confirmed. Try again to finish deleting this session.'
-          : status.error !== null ? 'The storage policy couldn’t be read. Close this dialog and try again.' : null}
-        onConfirm={() => {
-          if (deletion.isPending || !retentionKnown) return;
-          deletion.mutate({ projectId, sessionId: session.sessionId }, { onSuccess: onDeleted });
-        }}
-      >
-        <p className="t-small text-ink-2" data-delete-impact="">
-          {[count(counts.prompts, 'prompt'), countEvidence({counts, visibility}, 'toolCalls', 'tool call', undefined, agentName(session.agent)), count(counts.plans, 'plan'), count(counts.attachments, 'attachment')].join(' · ')}
-        </p>
-      </ConfirmDialog>
+      {contents !== null && <DeleteSessionDialog chosen={{ projectId, sessionId: session.sessionId }} heading={heading} contents={contents}
+        open={confirming === 'delete'} onClose={() => setConfirming(null)} onDeleted={onDeleted} />}
     </>
   );
 }

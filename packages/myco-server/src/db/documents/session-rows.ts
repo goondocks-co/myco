@@ -5,6 +5,7 @@ import { LIVE_PROCESSED_FIELDS } from '../processed-resources.js';
  */
 import { TRANSCRIPT_PARSE_ADAPTER } from '../../constants.js';
 import { write, type Bound } from '../index.js';
+import { fromDeletedSessions } from '../plans/deleted-session.js';
 import type { DocumentKey } from './turn-statistics.js';
 
 const savePlans = write<[project: string, session: string, token: string, now: number, plans: string]>({ name: 'documentRows.saveTranscriptPlans', sql: `INSERT INTO plans (project_id,plan_key,session_id,event_id,machine_id,title,content,blob_key,content_hash,status,origin_path,
@@ -29,9 +30,11 @@ function bodyProof(kind: keyof typeof LIVE_PROCESSED_FIELDS) {
 export const provePlans = bodyProof('plan');
 export const proveAttachments = bodyProof('attachment');
 
-/** A page of transcript plans saved, and the processed proof each spilled body's readers require. */
+const leaveDeleted = fromDeletedSessions<[project: string, session: string, plans: string]>('documentRows.plansLeaveDeletedSession',
+  `SELECT json_extract(value,'$.key') FROM json_each(?3)`, 'NOT EXISTS (SELECT 1 FROM session_tombstones t WHERE t.project_id=?1 AND t.session_id=?2)');
+/** A page of transcript plans taken from deleted sessions and saved, and the processed proof each spilled body's readers require. */
 export function transcriptPlanWrites(project: string, session: string, token: string, now: number, plans: string): Bound[] {
-  return [savePlans.bind(project, session, token, now, plans), provePlans.bind(project, plans)];
+  return [...leaveDeleted(project, session, plans), savePlans.bind(project, session, token, now, plans), provePlans.bind(project, plans)];
 }
 
 const shrinkPaths = write<[...DocumentKey, paths: string]>({ name: 'documentRows.shrinkPaths', sql: `UPDATE session_paths SET tool_calls=tool_calls+json_extract(j.value,'$.n'),edits=edits+json_extract(j.value,'$.edits'),

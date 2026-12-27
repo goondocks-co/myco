@@ -17,13 +17,15 @@ import { sporeArticle } from './spore-article.js';
 import { undoSporeCuration } from './spore-curation-undo.js';
 import { answerSporeErase } from './spore-erase.js';
 import { titleSession } from './titling.js';
-import { tombstoneSession } from './tombstones.js';
+import { deleteOwnSessions, tombstoneOwnSession, tombstoneSession } from './tombstones.js';
 
 /** The admitted Project and member a command acts for, with the store that carries their authority. */
 export interface ProjectActor {
   env: ServerEnv;
   scope: ReadScope;
   memberId: string;
+  /** Whether they administer the server. */
+  admin: boolean;
   origin: string;
   now: number;
 }
@@ -39,6 +41,10 @@ async function changeSpore({ env, scope, memberId, now }: ProjectActor, sporeId:
   if (outcome.code === SPORE_ERASED) return { kind: 'erased' } as const;
   if (outcome.error === 'stale') return { kind: 'stale', status: outcome.status, revision: outcome.revision } as const;
   return { kind: 'invalid', reason: String(outcome.reason ?? outcome.error) } as const;
+}
+
+async function wakeForDeletion(env: ServerEnv): Promise<void> {
+  try { await env.wake?.(); } catch { /* the clock's floor still wakes the Deployment */ }
 }
 
 /** The dashboard's edits of one Project. Each lowers the admitted scope itself, so no caller names the Project it changes. */
@@ -82,11 +88,20 @@ export const projectCommands = {
 
   endSession: ({ env, scope, memberId, now }: ProjectActor, sessionId: string) => endSession(env, projectKey(scope), sessionId, now, memberId),
 
-  async deleteSession({ env, scope, memberId, now }: ProjectActor, { sessionId, reason }: { sessionId: string; reason?: string }) {
-    const progress = await tombstoneSession(env, projectKey(scope), sessionId, memberId, now, reason);
-    if (progress === null) return null;
-    try { await env.wake?.(); } catch { /* the clock's floor still wakes the Deployment */ }
+  /** An administrator deletes any session, and a member one that is theirs alone. */
+  async deleteSession({ env, scope, memberId, admin, now }: ProjectActor, { sessionId, reason }: { sessionId: string; reason?: string }) {
+    const key = projectKey(scope);
+    const progress = await (admin ? tombstoneSession(env, key, sessionId, memberId, now, reason)
+      : tombstoneOwnSession(env, { projectId: key.projectId, sessionId, by: memberId, reason, now }));
+    if (progress !== null && progress !== 'not_only_theirs') await wakeForDeletion(env);
     return progress;
+  },
+
+  /** Deletes those of the sessions that are the member's alone, whoever asks. */
+  async deleteOwnSessions({ env, scope, memberId, now }: ProjectActor, sessionIds: readonly string[]) {
+    const outcome = await deleteOwnSessions(env, projectKey(scope), sessionIds, memberId, now);
+    if (outcome.deleted > 0) await wakeForDeletion(env);
+    return outcome;
   },
 
   issueGrant: ({ env, scope, memberId, now }: ProjectActor, { label, ttlDays }: { label: string | null; ttlDays: number }) =>

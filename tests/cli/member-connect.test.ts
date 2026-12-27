@@ -173,7 +173,7 @@ describe('myco member join inside a repository', () => {
 
   describe('a repository that sent to another server', () => {
     const WORK = 'https://work.example';
-    const NEXT = 'An administrator of that server can delete sessions, each on its own page. To stop seeing this, run `myco cutover --dismiss-earlier-copies`.';
+    const NEXT = 'You can delete the ones that are only yours on that server’s Sessions page; an administrator can delete any. To stop seeing this, run `myco cutover --dismiss-earlier-copies`.';
     let requests: { host: string; path: string; sent: string }[];
     /** A machine signed in to both servers, with a repository that sent `sessions` sessions to the first. `work` stands in for that server from here on. */
     const moved = async (sessions: number) => {

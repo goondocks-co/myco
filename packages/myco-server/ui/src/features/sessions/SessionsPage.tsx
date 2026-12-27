@@ -2,9 +2,10 @@ import { useMemo, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   Button, DataTable, ReadState, dayLabel, EmptyState, ErrorState, FilterBar, LoadingState, ShowMore, StatusChip, useFilterParams, useQueryDraft,
-  type DataTableColumn, type DataTableGroup,
+  type DataTableColumn, type DataTableGroup, type DataTableSelection,
 } from '../../design';
 import { useMembers } from '../../hooks/use-access';
+import { useMe } from '../../hooks/use-me';
 import { useLiveSessions, useSessionList } from '../../hooks/use-sessions';
 import { useNow } from '../../hooks/use-today';
 import { cleanSessionText, sessionHeading, UNTITLED_SESSION_LABEL } from '../../lib/session-text';
@@ -13,6 +14,7 @@ import { PageScope } from '../../routes/scope';
 import { sessionAt } from '../today/timeline';
 import { isLive, sessionState } from '../../lib/session-state';
 import { SessionStateMark } from './SessionStateMark';
+import { OwnSelectionBar, useOwnSelection } from './OwnSelection';
 import type { SessionListRow } from './wire';
 import { SearchMatches } from '../search/SearchMatches';
 import { agentFilter, agentName, count, memberFilter, SESSION_FILTER_KEYS, startedWords, STATE_FILTER, WINDOW_FILTER, windowBounds } from './words';
@@ -39,7 +41,8 @@ const rowKey = (row: SessionListRow) => `${row.projectId}/${row.sessionId}`;
  * shows; the rest follow under the day each started, newest first. The search
  * and the filters live in the query string, the server does the filtering, and
  * "Show more" reads the next page. Text in the search box searches the sessions
- * and lists the best matches in place of the table. While a session is live the live group reads
+ * and lists the best matches in place of the table. A person who narrows the
+ * list to their own sessions can pick several and delete them. While a session is live the live group reads
  * itself again every 30 s; the pages below are read again on focus.
  */
 export function SessionsPage({ projectId, projectName }: SessionsPageProps) {
@@ -96,7 +99,12 @@ export function SessionsPage({ projectId, projectName }: SessionsPageProps) {
   ];
   const liveKeys = useMemo(() => new Set(liveRows.map(rowKey)), [liveRows]);
   const groups = useMemo(() => grouped(liveRows, list.rows.filter((row) => !liveKeys.has(rowKey(row))), now), [liveRows, list.rows, liveKeys, now]);
-  const shown = liveRows.length + list.rows.filter((row) => !liveKeys.has(rowKey(row))).length;
+  const rows = groups.flatMap((group) => group.rows);
+  const shown = rows.length;
+  const me = useMe().data?.member?.id;
+  const own = me !== undefined && shared.member === me;
+  const under = JSON.stringify([projectId, branch, values]);
+  const selection = useOwnSelection(under, rowKey);
 
   return (
     <div className="flex w-full flex-col gap-s5" data-sessions-page="">
@@ -147,7 +155,9 @@ export function SessionsPage({ projectId, projectName }: SessionsPageProps) {
       )) : <>
       {values.state !== 'ended' && <ReadState data={live.data} pending={live.isPending} error={live.error} onRetry={() => void live.refetch()} label="live sessions">{() => null}</ReadState>}
       {list.rows.length > 0 && list.error && <ReadState data={list.rows} pending={false} error={list.error} onRetry={list.retry} label="sessions">{() => null}</ReadState>}
+      {own && <OwnSelectionBar key={under} selection={selection} shown={rows} />}
       <Table
+        selection={own ? selection : undefined}
         count={shown}
         groups={groups}
         pending={list.isPending}
@@ -201,9 +211,10 @@ interface TableProps {
   periodStart: number | undefined;
   now: number;
   empty: ReactNode;
+  selection?: DataTableSelection<SessionListRow>;
 }
 
-function Table({ count: rows, groups, pending, error, onRetry, scoped, projectName, liveKeys, periodStart, now, empty }: TableProps) {
+function Table({ count: rows, groups, pending, error, onRetry, scoped, projectName, liveKeys, periodStart, now, empty, selection }: TableProps) {
   if (pending) return <LoadingState label="Loading sessions" />;
   if (error) return <ErrorState error={error} onRetry={onRetry} />;
   if (rows === 0) return <>{empty}</>;
@@ -227,6 +238,7 @@ function Table({ count: rows, groups, pending, error, onRetry, scoped, projectNa
       rowHref={(row) => projectPath(row.projectId, `/sessions/${encodeURIComponent(row.sessionId)}`)}
       detail={(row) => sessionDetail(row, now)}
       phoneMeta={(row) => [scoped ? null : project(row), agentName(row.agent), count(row.promptCount, 'prompt'), started(row)].filter(Boolean).join(' · ')}
+      selection={selection}
       rowData={(row) => ({ 'data-live': isLiveRow(row) ? '' : undefined })}
     />
   );
