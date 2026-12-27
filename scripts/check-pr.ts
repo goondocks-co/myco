@@ -446,8 +446,9 @@ try {
     await check(`generated files (${steps.length} build steps)`, 'build: Dev binary identifies the clean commit and generators preserve the checkout',
       generatorFix(steps), () => generators(copy, steps));
     if (wants('docs')) {
-      await check('docs site', 'lint: Build docs site', 'npm ci --prefix docs && (cd docs && npm run build)', async () => {
+      await check('docs site', 'lint: Build docs site', 'npm ci --prefix docs && (cd docs && npm test && npm run build)', async () => {
         if (!fs.existsSync(path.join(root, 'docs/node_modules'))) throw new Error('docs/node_modules is missing: the docs site installs separately.');
+        await run(process.execPath, ['--test'], { cwd: path.join(copy, 'docs') });
         await run(process.execPath, ['build.mjs'], { cwd: path.join(copy, 'docs') });
       });
     }

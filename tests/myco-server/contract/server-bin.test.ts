@@ -14,7 +14,7 @@
  * (`platform/bun/source.ts:59`), and the core answers 503 to every request
  * while the container reports healthy.
  */
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'bun:test';
+import { afterAll, afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { copyFileSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "../../support/fenced-fs.mjs";
 import { tmpdir } from 'node:os';
@@ -24,6 +24,7 @@ import { bunPlatform } from '@myco-server-worker/platform/bun/env.js';
 import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
 import { THIN_LEARNING_STEPPING_STONE_REQUIRED } from '@myco-server-worker/db/thin-learning-admission.js';
 import { SERVER_SCHEMA_VERSION } from '@myco-server-worker/constants.js';
+import { schemaSqlite } from '../helpers/schema-image.js';
 
 const roots: string[] = [];
 const scratch = () => {
@@ -123,41 +124,18 @@ describe('migrateOnly', () => {
   });
 });
 
-const schemaImages = new Map<number, Uint8Array>();
-let bootstrappedTemplate: string | undefined;
+const imageAt = (version: number): Uint8Array => {
+  const sqlite = schemaSqlite({ through: version });
+  try { return sqlite.serialize(); } finally { sqlite.close(); }
+};
+// Built while this file loads, which no test's time limit covers.
+for (const version of [47, 102, SCHEMA_STEPS.at(-2)!.version]) imageAt(version);
 
-beforeAll(() => {
-  imageAt(47);
-  imageAt(102);
-  imageAt(SCHEMA_STEPS.at(-2)!.version);
-  bootstrappedTemplate = join(scratch(), 'bootstrapped-template.sqlite');
-  bootstrapDatabase(bootstrappedTemplate);
-});
-
-/** Cached clean schema images indexed by target version. */
-function imageAt(version: number): Uint8Array {
-  let image = schemaImages.get(version);
-  if (image === undefined) {
-    const sqlite = new Database(':memory:');
-    sqlite.exec('PRAGMA foreign_keys = ON');
-    for (const step of SCHEMA_STEPS.filter((s) => s.version <= version)) {
-      sqlite.transaction(() => { for (const sql of step.statements) sqlite.exec(sql); })();
-    }
-    image = sqlite.serialize();
-    sqlite.close();
-    schemaImages.set(version, image);
-  }
-  return image;
-}
-
-/** Copies a bootstrapped database volume to targetPath. */
-function copyBootstrappedDatabase(targetPath: string): void {
-  if (bootstrappedTemplate === undefined) {
-    bootstrappedTemplate = join(scratch(), 'bootstrapped-template.sqlite');
-    bootstrapDatabase(bootstrappedTemplate);
-  }
-  copyFileSync(bootstrappedTemplate, targetPath);
-}
+/** A volume as a bootstrap leaves it, from the run's shared image of the schema. */
+const bootstrappedTemplate = join(scratch(), 'bootstrapped-template.sqlite');
+writeFileSync(bootstrappedTemplate, imageAt(SERVER_SCHEMA_VERSION));
+migrateOnly(bootstrappedTemplate);
+const copyBootstrappedDatabase = (targetPath: string): void => copyFileSync(bootstrappedTemplate, targetPath);
 
 /** Brings a volume to `version` as `migrateOnly` would, one transaction per step, so a test can seed rows a step then migrates. */
 function migrateTo(path: string, version: number): Database {

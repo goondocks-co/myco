@@ -109,7 +109,7 @@ If an earlier move also copied history to another Deployment, Myco reports that 
 myco cutover --dismiss-earlier-copies
 ```
 
-The same command dismisses what Myco says about [a server a repository sent to before](quickstart.md#3-let-repositories-join). This only stops reporting what is recorded on this machine. It contacts no Deployment and deletes no history. New or changed copies are reported again. Use this separately from a preview or move; only `--legacy-home <dir>` can accompany it.
+The same command dismisses what Myco says about [a server a repository sent to before](quickstart.md#let-repositories-join). This only stops reporting what is recorded on this machine. It contacts no Deployment and deletes no history. New or changed copies are reported again. Use this separately from a preview or move; only `--legacy-home <dir>` can accompany it.
 
 ### What moves, and how to check it
 
