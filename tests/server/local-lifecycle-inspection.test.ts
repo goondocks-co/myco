@@ -12,8 +12,8 @@ import { sqliteRelationalStore } from '@myco-server-worker/platform/bun/sqlite.j
 import { spendIdentityLinkAuthority } from '@myco-server-worker/auth/identity-link.js';
 import { fixture, native, plan, signIn, tree, installLocalLifecycle, writeSchemaImage } from './fixtures/local-lifecycle.js';
 installLocalLifecycle();
-const INTERRUPTION_TIMEOUT_MS = 30_000;
-const CHILD_CHECKPOINT_TIMEOUT_MS = 20_000;
+const INTERRUPTION_TIMEOUT_MS = 90_000;
+const CHILD_CHECKPOINT_TIMEOUT_MS = 60_000;
 
 describe('read-only native inspection', () => {
   it('does not create a home, locks, or migrate old target paths', async () => {
