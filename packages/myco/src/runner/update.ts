@@ -957,7 +957,9 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
       if (ownsTransaction(tx)) {
         if (startedBeforeThisBoot(tx)) {
           // The computer restarted, not the release: this start is held against nothing, and its trial begins again.
-          delete tx.contactAt; delete tx.firstClaimAt;
+          // The contact it made before stands, so a computer that comes up without its network still ends the trial.
+          if (tx.contactAt !== undefined) tx.contactAt = now();
+          delete tx.firstClaimAt; delete tx.completedClaimAt;
           // A refusal already made keeps the reason it was made for.
           if (tx.healthRefusal === undefined) delete tx.withoutWork;
           if (tx.deadlineAt !== undefined) tx.deadlineAt = Math.max(tx.deadlineAt, now() + TX_DEADLINE_MS);

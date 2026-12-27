@@ -357,6 +357,16 @@ describe('runner update helper', () => {
     expect([readRunnerUpdateState(f.home).lastResults?.[serverUrl]?.result, fs.readFileSync(f.binaryPath, 'utf8').includes(to)]).toEqual(comes ? ['updated', true] : ['rolled_back', false]);
   });
 
+  it('ends the trial of a runner that lost its server before it was given work', async () => {
+    const f = fixture('lost-before-work');
+    fs.copyFileSync(f.target, f.binaryPath);
+    withRunnerUpdateState(f.home, state => { Object.assign(state.transaction!, { phase: 'probation', startAttempts: 2, startedPid: 33333, startedBoot: startMoment(), withoutWork: { since: f.time, reason: 'ahead of its server' } }); });
+    f.setRunning(true);
+    f.deps.presence = () => 'present';
+    await runRunnerUpdateHelper(runnerUpdateStatePath(f.home), f.deps);
+    expect(readRunnerUpdateState(f.home).lastResults?.[serverUrl]).toMatchObject({ result: 'rolled_back', reason: 'ahead of its server' });
+  });
+
   it('holds a contacted runner in probation until the bounded window ends', async () => {
     const f = fixture('probation-window');
     let tick = 1000;

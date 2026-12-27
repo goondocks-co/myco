@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { afterRunnerUpdate, outsideRunnerUpdate, createRunnerUpdateController, runnerUpdateStatePath, cleanupRunnerUpdateGuardian, readRunnerUpdateState, strictRunnerReleaseProbe, startedBeforeThisBoot, withRunnerUpdateState, type RunnerUpdateDeps } from '../../packages/myco/src/runner/update.js';
+import { afterRunnerUpdate, outsideRunnerUpdate, createRunnerUpdateController, runnerUpdateStatePath, cleanupRunnerUpdateGuardian, readRunnerUpdateState, strictRunnerReleaseProbe, startedBeforeThisBoot, runnerUpdateHealthReady, RUNNER_UPDATE_PROBATION_MS, withRunnerUpdateState, type RunnerUpdateDeps } from '../../packages/myco/src/runner/update.js';
 import { HELPER_INSTALLATION_WAIT_MS, runRunnerUpdateHelper } from '../../packages/myco/src/runner/update-helper.js';
 import { writeInstallMarker, versionBinaryPath } from '../../packages/myco/src/install/managed-binary.js';
 import { setUpdatePreferences } from '../../packages/myco/src/member/automatic-update-state.js';
@@ -1299,8 +1299,12 @@ it('holds a restart of the computer against no release on trial, and still refus
     f.controller.startup();
     return readRunnerUpdateState(f.home).transaction!;
   };
-  const after = startedAfter({ phase: 'probation', startAttempts: 2, startedPid: process.pid, startedBoot: { boot: 'an earlier boot', at: 1, when: 1 }, contactAt: 900_000, firstClaimAt: 900_000, withoutWork: { since: 1, reason: 'no work from its server' } });
-  expect([after.healthRefusal, after.contactAt, after.firstClaimAt, after.withoutWork]).toEqual([undefined, undefined, undefined, undefined]);
+  const after = startedAfter({ phase: 'probation', startAttempts: 2, startedPid: process.pid, startedBoot: { boot: 'an earlier boot', at: 1, when: 1 }, contactAt: 900_000, firstClaimAt: 900_000, completedClaimAt: 900_000, withoutWork: { since: 1, reason: 'no work from its server' } });
+  expect([after.healthRefusal, after.firstClaimAt, after.completedClaimAt, after.withoutWork]).toEqual([undefined, undefined, undefined, undefined]);
+  // It had reached its server: without a network after the restart, the trial still ends when its time is over, and not before.
+  const from = after.contactAt!;
+  expect(from).toBeGreaterThan(900_000);
+  expect([0, RUNNER_UPDATE_PROBATION_MS].map(later => runnerUpdateHealthReady(after, from + later))).toEqual([false, true]);
   expect(startedAfter({ startedPid: process.pid + 1 }).healthRefusal).toContain('repeatedly restarted');
 });
 
