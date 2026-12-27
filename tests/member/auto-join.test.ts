@@ -1041,11 +1041,16 @@ describe('a repository left with myco member leave', () => {
     const { fetch, requests } = recordingFetch(rig.fetch);
     const answered: string[] = [];
     const output = { mycoHome, cwd: root, fetch, spawn, stdout: (line: string) => { answered.push(line); }, stderr: (line: string) => { answered.push(line); } };
+    const connect = { [rootKeyFor(root, mycoHome)]: '' };
+    const connected = () => cacheMachineSettings(SERVER_URL, { leaves: { 'capture.auto_join_roots': [path.join(base, 'Repos')], 'capture.connect_roots': connect } }, mycoHome);
+    // A connection the other server kept from before does not take the repository back once it is left.
+    rig.env.sqlite.run(`INSERT INTO machine_settings (machine_id, leaf, value, updated_at, updated_by) VALUES (?, 'capture.connect_roots', ?, 1, ?)`, [TEST_MACHINE_ID, JSON.stringify(connect), `mem_${TEST_MACHINE_ID}`]);
+    connected();
     await runMemberCli(['leave', '--root', root], output);
+    expect((await runAutoJoin(['--root', root], output))[0]).toMatchObject({ result: 'left' });
     answered.length = 0;
     requests.length = 0;
-    const connect = { [rootKeyFor(root, mycoHome)]: '' };
-    cacheMachineSettings(SERVER_URL, { leaves: { 'capture.auto_join_roots': [path.join(base, 'Repos')], 'capture.connect_roots': connect } }, mycoHome);
+    connected();
     const hook = async (name: Parameters<typeof runHook>[0], event: string, more = {}) => {
       const { stdout, stderr } = await runHook(name, { session_id: 'sess-w', hook_event_name: event, cwd: root, transcript_path: transcript(root, 'sess-w'), ...more }, { helpers: 'run', fetch, helperSpawn: spawn });
       answered.push(stdout, stderr);

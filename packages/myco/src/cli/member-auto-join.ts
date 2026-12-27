@@ -39,12 +39,12 @@ import type { ServerHold } from '../member/server-hold.js';
 import { defaultMembership } from '../member/default-deployment.js';
 import { assertDeploymentTokenPair } from '../member/token-pairing.js';
 import { importCompleted, importDeadlineReached, importTerminalReason, runImport } from '../member/import.js';
-import { forgetConnectRoot, seedMachineSettings } from '../member/machine-settings.js';
+import { forgetConnectRoot, machineAutoJoinLeaves, seedMachineSettings } from '../member/machine-settings.js';
 import { clearMissingMembership, listMissingMemberships } from '../member/no-membership.js';
 import { discardPendingForRoot, listHeldJoins, listPending, readHeldEnd, recordJoinEvidence, type HeldJoin, type JoinEvidence } from '../member/pending.js';
 import { flushHeldCapture } from '../member/held.js';
 import { connectionRoot } from '../member/credential.js';
-import { deploymentUrl, readDeploymentMembership, readRegistryEntry, readRegistryEntryResult, REGISTRY_VERSION, withRegistryLock, writeRegistryEntry, type DeploymentMembership, type RegistryEntry } from '../member/registry.js';
+import { deploymentUrl, listDeploymentMemberships, readDeploymentMembership, readRegistryEntry, readRegistryEntryResult, REGISTRY_VERSION, withRegistryLock, writeRegistryEntry, type DeploymentMembership, type RegistryEntry } from '../member/registry.js';
 import { type FetchLike } from '../member/transport.js';
 import { openDeploymentRequests } from './deployment-reader.js';
 import { MEMBER_PROJECTS_LIST_PATH, type MemberCliDeps } from './member.js';
@@ -741,7 +741,7 @@ export async function reportRepositoryLeft(serverUrl: string, keys: readonly str
  * background join has just made: leaving that is another matter. Only a Deployment that was already asked about the
  * repository hears of it.
  */
-export async function keepOut(root: string, opts: RepositoryReportOptions, unreported: (serverUrl: string, error: unknown) => void): Promise<{ discarded: number } | null> {
+export async function keepOut(root: string, opts: RepositoryReportOptions, unreported: Unreported): Promise<{ discarded: number } | null> {
   const { mycoHome, now } = opts, keys = rootKeysFor(root, mycoHome);
   const asked = [...new Set(listAutoJoinStates(mycoHome).filter(state => keys.includes(state.rootKey)).map(state => deploymentUrl(state.serverUrl)))];
   const marked = withRegistryLock(() => {
@@ -754,17 +754,34 @@ export async function keepOut(root: string, opts: RepositoryReportOptions, unrep
   const discarded = listPending({ mycoHome, now }).filter(pending => keys.includes(pending.rootKey)).reduce((sum, pending) => sum + pending.sessions, 0);
   forgetRepositoryAutoJoin(root, keys, asked, mycoHome);
   clearMissingMembership(root, mycoHome);
-  for (const serverUrl of asked) {
-    if (readDeploymentMembership(serverUrl, mycoHome) !== null) await reportRepositoryLeft(serverUrl, keys, opts).catch(error => unreported(serverUrl, error));
-  }
+  await tellLeft(asked, keys, opts, unreported);
   return { discarded };
 }
 
-/** Opt a repository out locally and tell the Deployment that its connection ended. */
-export async function optOut(root: string, membership: { serverUrl: string; token: string } | null, opts: RepositoryReportOptions, sentTo = membership?.serverUrl): Promise<void> {
-  if (membership !== null) assertDeploymentTokenPair(membership, opts.mycoHome);
-  const keys = rootKeysFor(root, opts.mycoHome);
-  markLeft(keys[0]!, opts.mycoHome, opts.now, { repository: { root, serverUrl: sentTo } });
-  forgetRepositoryAutoJoin(root, keys, membership === null ? [] : [membership.serverUrl], opts.mycoHome);
-  if (membership !== null) await reportRepositoryLeft(membership.serverUrl, keys, opts);
+type Unreported = (serverUrl: string, error: unknown) => void;
+
+/** Tell each of these Deployments this machine is signed in to that the repository was left. */
+async function tellLeft(servers: readonly string[], keys: readonly string[], opts: RepositoryReportOptions, unreported: Unreported): Promise<void> {
+  for (const serverUrl of servers) {
+    try {
+      const membership = readDeploymentMembership(serverUrl, opts.mycoHome);
+      if (membership === null) continue;
+      assertDeploymentTokenPair(membership, opts.mycoHome);
+      await reportRepositoryLeft(serverUrl, keys, opts);
+    } catch (error) { unreported(serverUrl, error); }
+  }
+}
+
+/**
+ * Opt a repository out locally, and tell the Deployment it sent to that its connection ended. Another one that still
+ * holds a connection for it, from before it was moved, hears so too: it would take the repository back by itself.
+ */
+export async function optOut(root: string, sentTo: string | undefined, opts: RepositoryReportOptions, unreported: Unreported): Promise<void> {
+  const { mycoHome } = opts, keys = rootKeysFor(root, mycoHome);
+  const holding = listDeploymentMemberships(mycoHome).map(membership => deploymentUrl(membership.serverUrl))
+    .filter(serverUrl => keys.some(key => Object.prototype.hasOwnProperty.call(machineAutoJoinLeaves(serverUrl, mycoHome).connectRoots, key)));
+  const servers = [...new Set([...sentTo === undefined ? [] : [deploymentUrl(sentTo)], ...holding])];
+  markLeft(keys[0]!, mycoHome, opts.now, { repository: { root, serverUrl: sentTo } });
+  forgetRepositoryAutoJoin(root, keys, servers, mycoHome);
+  await tellLeft(servers, keys, opts, unreported);
 }

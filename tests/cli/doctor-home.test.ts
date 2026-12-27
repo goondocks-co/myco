@@ -634,7 +634,7 @@ describe('home doctor', () => {
     const root = path.join(scratch, 'left-repository');
     fs.mkdirSync(root);
     join(personal);
-    await optOut(root, { serverUrl: personal, token: 'A'.repeat(43) }, { mycoHome: home, now, fetch: deps.fetch });
+    await optOut(root, personal, { mycoHome: home, now, fetch: deps.fetch }, () => {});
     const rows = await homeReport(home, deps);
     expect(rows.find(check => check.detail.includes(root + ': left alone after leaving ' + personal))?.status).toBe('warn');
     const left = path.join(home, 'member', 'auto-join', 'left');

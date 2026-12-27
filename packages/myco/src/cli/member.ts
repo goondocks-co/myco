@@ -1307,8 +1307,7 @@ export async function runLeave(args: readonly string[], deps: MemberCliDeps = {}
     const selected = select();
     if (selected === false) return false;
     entry = selected.status === 'present' ? selected.entry : null;
-    await optOut(root, entry ? readDeploymentMembership(entry.serverUrl, mycoHome) : null, reportOptions, entry?.serverUrl ?? (selected.status === 'unavailable' ? lostConnectionServer(selected) : undefined))
-      .catch(error => reportError(entry?.serverUrl ?? 'Myco', error));
+    await optOut(root, entry?.serverUrl ?? (selected.status === 'unavailable' ? lostConnectionServer(selected) : undefined), reportOptions, reportError);
     removeRegistryEntry(root, mycoHome);
     clearMissingMembership(root, mycoHome);
   }
