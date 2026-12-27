@@ -9,7 +9,7 @@ import { assertSafeProjectRoot, isTooBroadForProject } from '@myco/project-root.
 import { UNUSUAL } from '@myco/utils/git-files.js';
 import { runGitAnswer } from '@myco/utils/git.js';
 import { connectionRoot, resolveMemberProjectRoot } from '@myco/member/credential.js';
-import { readOptOutStatus, repositorySentTo, rootKeyFor } from '@myco/member/auto-join.js';
+import { readOptOutStatus, rootKeyFor } from '@myco/member/auto-join.js';
 import { runnerServerUrl, RUNNER_NAME_PATTERN } from '@myco/cli/runner-deps.js';
 import { applyObservedSetupJourney, applyObservedSetupRunWork, GITHUB_ORG_NAME, readSetupFile, saveSetupFile, setupCloudflareUrl, type SetupAnswers } from '@myco/setup/answers.js';
 import { observeSetupJourneys, observeSetupRunWork, observeSetupStatus, setupExitCode } from '@myco/setup/observe.js';
@@ -316,10 +316,11 @@ async function runSetup(args: readonly string[], deps: SetupDeps): Promise<numbe
     }
     if (file.answers.role === 'create') file.answers.root ??= statusRepository(deps.cwd ?? process.cwd());
     if (file.answers.root !== undefined) {
-      const folder = connectionRoot(file.answers.root, home), named = options.answers.root !== undefined || file.answers.project !== undefined || file.answers.newProject !== undefined;
-      if (!named && leftForAnother(folder, file.answers.url, home)) {
+      const folder = connectionRoot(file.answers.root, home), named = options.answers.root !== undefined || options.answers.project !== undefined || options.answers.newProject !== undefined;
+      if (!named && leftAlone(folder, home)) {
         out(`Myco leaves ${folder} alone, as you chose there. To connect it, run \`myco member join${file.answers.role === 'join' ? ` ${file.answers.url}` : ''}\` in it.`);
-        file.answers.root = undefined;
+        // A project an earlier run named was for this folder.
+        file.answers.root = file.answers.project = file.answers.newProject = undefined;
       } else file.answers.root = folder;
     }
     saveSetupFile(home, file);
@@ -348,12 +349,9 @@ function setupJourneyWords(journey: SetupAnswers): string {
 }
 
 /** Repository identity follows capture's common-directory rule without keeping a git verdict. A home directory kept in git is no repository to connect. */
-/** Whether this folder was kept out, or left while it sent to another server: running setup in it does not say otherwise. */
-function leftForAnother(root: string, url: string | undefined, home: string): boolean {
-  if (readRegistryEntryResult(root, home).status !== 'missing' || readOptOutStatus(rootKeyFor(root, home), home).status === 'absent') return false;
-  const sentTo = repositorySentTo(root, home);
-  return url === undefined || sentTo !== deploymentUrl(url);
-}
+/** Whether this folder was left or kept out: running setup in it does not say otherwise. */
+const leftAlone = (root: string, home: string): boolean =>
+  readRegistryEntryResult(root, home).status === 'missing' && readOptOutStatus(rootKeyFor(root, home), home).status !== 'absent';
 
 function statusRepository(cwd: string): string | undefined {
   const root = repositoryAt(cwd);

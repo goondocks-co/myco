@@ -306,6 +306,9 @@ describe('teammate journey (c)', () => {
     const deps: SetupDeps = { ...base(), cwd: project, fetch: server.fetchImpl, sleep: async () => {}, loginDeps: { machineId: 'kept-out-machine' } };
     markLeft(rootKeyFor(project, home), home, 1, { explicitJoinOnly: true, repository: { root: project } });
     const args = ['--join', URL, '--no-agents', '--no-runner', '--yes'];
+    // Not even where an earlier run named a project for it.
+    const file = readSetupFile(home);
+    saveSetupFile(home, { ...file, answers: { ...file.answers, role: 'join', url: URL, root: project, project: 'proj_1' } });
     expect({ code: await run(args, deps), errors }).toEqual({ code: 0, errors: [] });
     expect(readRegistryEntry(project, home)).toBeNull();
     expect(lines.join('\n')).toContain(`\`myco member join ${URL}\` in it`);

@@ -1045,7 +1045,6 @@ describe('a repository left with myco member leave', () => {
     const connected = () => cacheMachineSettings(SERVER_URL, { leaves: { 'capture.auto_join_roots': [path.join(base, 'Repos')], 'capture.connect_roots': connect } }, mycoHome);
     // A connection the other server kept from before does not take the repository back once it is left.
     rig.env.sqlite.run(`INSERT INTO machine_settings (machine_id, leaf, value, updated_at, updated_by) VALUES (?, 'capture.connect_roots', ?, 1, ?)`, [TEST_MACHINE_ID, JSON.stringify(connect), `mem_${TEST_MACHINE_ID}`]);
-    connected();
     await runMemberCli(['leave', '--root', root], output);
     expect((await runAutoJoin(['--root', root], output))[0]).toMatchObject({ result: 'left' });
     answered.length = 0;

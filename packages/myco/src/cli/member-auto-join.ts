@@ -778,10 +778,13 @@ async function tellLeft(servers: readonly string[], keys: readonly string[], opt
  */
 export async function optOut(root: string, sentTo: string | undefined, opts: RepositoryReportOptions, unreported: Unreported): Promise<void> {
   const { mycoHome } = opts, keys = rootKeysFor(root, mycoHome);
-  const holding = listDeploymentMemberships(mycoHome).map(membership => deploymentUrl(membership.serverUrl))
-    .filter(serverUrl => keys.some(key => Object.prototype.hasOwnProperty.call(machineAutoJoinLeaves(serverUrl, mycoHome).connectRoots, key)));
-  const servers = [...new Set([...sentTo === undefined ? [] : [deploymentUrl(sentTo)], ...holding])];
   markLeft(keys[0]!, mycoHome, opts.now, { repository: { root, serverUrl: sentTo } });
+  const own = sentTo === undefined ? [] : [deploymentUrl(sentTo)];
+  const others = listDeploymentMemberships(mycoHome).filter(membership => !own.includes(deploymentUrl(membership.serverUrl)));
+  // What they hold is read now: a choice made there since the last read counts as well.
+  await Promise.all(others.map(membership => seedMachineSettings(membership, opts)));
+  const servers = [...own, ...others.map(membership => deploymentUrl(membership.serverUrl))
+    .filter(serverUrl => keys.some(key => Object.prototype.hasOwnProperty.call(machineAutoJoinLeaves(serverUrl, mycoHome).connectRoots, key)))];
   forgetRepositoryAutoJoin(root, keys, servers, mycoHome);
   await tellLeft(servers, keys, opts, unreported);
 }
