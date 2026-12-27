@@ -38,10 +38,10 @@ const ownCount = read<[member: string, project: string, max: number], { held: nu
   `WITH mine(held) AS (SELECT COUNT(*) FROM (SELECT 1 FROM member_credentials c INDEXED BY idx_member_credentials_member
     CROSS JOIN sessions s INDEXED BY idx_sessions_credential ON s.created_by_token_id = c.id AND s.project_id = ?2
     WHERE c.member_id = ?1 AND s.holds_content = 1 AND ${notTombstonedSql('s')} LIMIT ?3))
-  SELECT held, held < ?3 AND EXISTS (SELECT 1 FROM sessions s WHERE s.project_id = ?2 AND s.holds_content = 1
+  SELECT held, CASE WHEN held >= ?3 THEN 0 ELSE EXISTS (SELECT 1 FROM sessions s WHERE s.project_id = ?2 AND s.holds_content = 1
     AND NOT EXISTS (SELECT 1 FROM member_credentials c WHERE c.id = s.created_by_token_id)
     AND NOT EXISTS (SELECT 1 FROM raw_credentials r WHERE r.token_id = s.created_by_token_id AND r.owner_member_id <> ?1)
-    AND ${notTombstonedSql('s')}) AS unowned FROM mine` });
+    AND ${notTombstonedSql('s')}) END AS unowned FROM mine` });
 
 export interface DurationRow {
   agent: string | null; started_at: number | null; ended_at: number | null; ended_by: string | null;
