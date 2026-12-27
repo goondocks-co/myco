@@ -40,7 +40,7 @@ export function nativeOperator(options: NativeOptions): Operator {
           const launch = await localRecovery(options, target, registered, row, answering);
           if (launch) return launch;
           const replace = () => db.replace(!!row?.attempt);
-          const applied = await (answering ? outsideRunnerUpdate(home, replace) : replace());
+          const applied = await (answering ? outsideRunnerUpdate(home, replace, options.runnerWait) : replace());
           options.report?.(`Deployment updated. ${applied} schema steps applied.`);
           return true;
         },

@@ -44,8 +44,8 @@ export interface WellLine {
   detail: string;
   /** Rows shown beneath the line: what this server runs itself, only while one of them is not set up. */
   rows?: ReadonlyArray<{ label: string; ready: boolean }>;
-  /** For Somewhere to run: how many runners can do Myco's work now, of how many. */
-  runners?: { working: number; total: number };
+  /** For Somewhere to run: how many runners can do Myco's work now, how many finish an update of their own, of how many. */
+  runners?: { working: number; updating: number; total: number };
   /** For Learning from them: why nothing is being learned by itself now, where that is so. */
   resting?: 'held' | 'asked';
   /** Pages a fact on the line names, each a link beneath its words. */
@@ -270,11 +270,14 @@ function runnersFacts(status: StatusResponse, { now, agents }: HealthFacts): { f
   const learns = new Set((agents.data?.runners ?? []).filter((runner) => runner.standings.some((standing) => standing.takes.includes('extract-curate'))).map((runner) => runner.id));
   const canWork = (runner: (typeof runners)[number]) => ONLINE.has(runner.display) && (agents.data === undefined || learns.has(runner.id));
   const working = runners.filter(canWork);
+  // A runner checks each update of its own for a few minutes before it works again: a pause that ends by itself.
+  const updating = runners.filter((runner) => runner.display === 'Not ready' && runner.readiness.code === 'updating');
   const each = runners.map((runner) => (canWork(runner) ? `${runner.name} can work${runner.display === 'Busy' ? ' and is working' : ''}`
-    : ONLINE.has(runner.display) ? `${runner.name} is online but has no agent it can use for learning`
+    : updating.includes(runner) ? `${runner.name} is finishing an update, which takes about five minutes`
+      : ONLINE.has(runner.display) ? `${runner.name} is online but has no agent it can use for learning`
       : `${runner.name} is ${runner.display.toLowerCase()}${runner.lastSeenAt === null ? '' : `, last seen ${agoWords(runner.lastSeenAt, now)}`}`)).join('. ');
   const answer = `${working.length} of ${runners.length} can work`;
-  const facts: Fact[] = [working.length === 0 ? fact('no', answer, `${each}. Nothing can run Myco’s work until one can.`) : fact('yes', answer, `${each}.`)];
+  const facts: Fact[] = [working.length === 0 && updating.length > 0 ? fact('yes', 'Updating', `${each}.`) : working.length === 0 ? fact('no', answer, `${each}. Nothing can run Myco’s work until one can.`) : fact('yes', answer, `${each}.`)];
   facts.push(...readFacts(agents, 'which agent each runner can use for learning'));
   const queue = status.workers.queue;
   if (queue === undefined || queue.state === 'building' || queue.count === null) facts.push(fact('unknown', 'Unknown', 'Whether runs are waiting couldn’t be read.'));
@@ -282,7 +285,7 @@ function runnersFacts(status: StatusResponse, { now, agents }: HealthFacts): { f
     const blocked = queue.reasons.filter(({ reason, count }) => reason !== 'ready' && reason !== 'capacity' && (count ?? 1) > 0);
     if (blocked.length > 0) facts.push(fact('attention', 'Runs held', blocked.map(({ reason }) => QUEUE_REASON_WORDS[reason]).join(' ')));
   }
-  return { facts, counts: { working: working.length, total: runners.length } };
+  return { facts, counts: { working: working.length, updating: updating.length, total: runners.length } };
 }
 
 /** What counts against the daily budget now, in the words Settings › Agents uses; reached or holding a task, Myco waits for room. */
@@ -387,7 +390,8 @@ export function verdictOf(lines: readonly WellLine[]): { verdict: Verdict; sente
   if (no.length === 0 && unsure.length === 0) {
     const runners = lines.find((entry) => entry.key === 'runners')?.runners;
     if (runners === undefined) return { verdict: 'Yes', sentence: 'Sessions are arriving. Myco isn’t learning from them, because no machine is set to run its work.' };
-    const working = `${runners.working} of ${runners.total} ${runners.total === 1 ? 'runner' : 'runners'} can work`;
+    const working = runners.working === 0 && runners.updating > 0 ? `${runners.updating === 1 ? 'a runner is' : `${runners.updating} runners are`} finishing an update`
+      : `${runners.working} of ${runners.total} ${runners.total === 1 ? 'runner' : 'runners'} can work`;
     const resting = lines.find((entry) => entry.key === 'learning')?.resting;
     if (resting === undefined) return { verdict: 'Yes', sentence: `Sessions are arriving, Myco is learning from them, and ${working}.` };
     return { verdict: 'Yes', sentence: `Sessions are arriving, and ${working}. ${resting === 'asked'

@@ -9,7 +9,7 @@ import { fetchMycoReleases } from '../upgrade/release-resolver.js';
 import { CLOUDFLARE_ROLLBACK_COMMAND, CLOUDFLARE_UPDATE_COMMAND, openCloudflareUpdate, unsettledRequest } from '../server/cloudflare-update-receipt.js';
 import { peekDeploymentRecord } from '../server/cloudflare.js';
 import type { RunOptions } from '../server/runner.js';
-import { outsideRunnerUpdate } from '../runner/update.js';
+import { outsideRunnerUpdate, type RunnerWait } from '../runner/update.js';
 import { createCloudflareDeployment, type LifecycleOptions } from '../server/cloudflare-lifecycle.js';
 import { operateServer, deploySource, servingHere } from '../upgrade/server-operator.js';
 import { OperatorMaintenance, OperatorSignedOut, rollbackServer, runServerProgram } from '../upgrade/server-program.js';
@@ -65,8 +65,8 @@ function optionsFor<T extends Partial<LifecycleOptions> & { local?: LocalPrepare
   } };
 }
 
-export function createHostedServer(options: Parameters<typeof createCloudflareDeployment>[0]) {
-  return outsideRunnerUpdate(options.mycoHome ?? resolveMycoHome(), () => createCloudflareDeployment(options));
+export function createHostedServer(options: Parameters<typeof createCloudflareDeployment>[0], runnerWait?: RunnerWait) {
+  return outsideRunnerUpdate(options.mycoHome ?? resolveMycoHome(), () => createCloudflareDeployment(options), runnerWait);
 }
 
 export function manualRollback(options: LifecycleOptions & { versionId?: string; message?: string }) {
@@ -135,12 +135,13 @@ export async function operatorCommand(args: string[]) {
         });
         if (!claimed) return;
       }
-      let failed = true;
+      let failed = true, why: unknown;
       try {
         await operateServer({ ...ownOptions(home, kind), terminal: undefined, report: line => withOperatorLock(home, kind, () => operatorState(kind).operatorLog(home, line)) }, action);
         failed = false;
       }
-      finally { finishKick(home, kind, failed); }
+      catch (error) { why = error; throw error; }
+      finally { finishKick(home, kind, failed, why); }
       return;
     }
     default: throw new Error('Unknown server update operation.');

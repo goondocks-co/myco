@@ -79,17 +79,21 @@ export async function checkWorkerServices(vaultDir: string, deps: import('./work
   const { deploymentUrl, listDeploymentMemberships } = await import('../member/registry.js');
   const { describeWorkerService, workerServiceWords, nativeDeploymentUrls } = await import('./worker-service.js');
   const { listWorkerUnits } = await import('../runner/service.js');
+  const { isLiveRunner, listRunnerRecords } = await import('../runner/runner-registry.js');
   const { resolveHomeDir } = await import('../paths/home.js');
   const mycoHome = deps.mycoHome ?? resolveMycoHome({ cwd: resolveProjectRoot(vaultDir) });
   const urls = new Set([
     ...listDeploymentMemberships(mycoHome).map((membership) => deploymentUrl(membership.serverUrl)),
     ...listWorkerUnits(deps.home ?? resolveHomeDir(), deps.platform).filter((unit) => unit.mycoHome === mycoHome).flatMap((unit) => unit.serverUrl === null ? [] : [unit.serverUrl]),
   ]);
-  const checks: DoctorCheck[] = [...urls].map((url) => {
+  // A runner is reported as one; here only the worker service it replaced would be left to remove.
+  const runnerUrls = new Set(listRunnerRecords(mycoHome).filter(isLiveRunner).map(({ serverUrl }) => serverUrl));
+  const checks: DoctorCheck[] = [...urls].flatMap((url): DoctorCheck[] => {
     const service = describeWorkerService(url, { ...deps, mycoHome });
+    if (service?.installed !== true && runnerUrls.has(url)) return [];
     const words = workerServiceWords(service);
-    if (service?.installed === true) return { name: 'Worker service', status: 'warn', detail: `${url}: retired legacy worker installed. Remove it with myco worker uninstall --server ${url}.`, fixable: false };
-    return { name: 'Worker service', status: words.status, detail: `${url}: ${words.line}`, fixable: false };
+    if (service?.installed === true) return [{ name: 'Worker service', status: 'warn', detail: `${url}: retired legacy worker installed. Remove it with myco worker uninstall --server ${url}.`, fixable: false }];
+    return [{ name: 'Worker service', status: words.status, detail: `${url}: ${words.line}`, fixable: false }];
   });
   const nativeUrls = await (deps.ownDeploymentUrls ?? nativeDeploymentUrls)(mycoHome);
   if (nativeUrls.length > 0) checks.push({

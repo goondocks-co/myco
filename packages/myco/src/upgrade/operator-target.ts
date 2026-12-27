@@ -5,6 +5,7 @@ import type { LifecycleOptions } from '../server/cloudflare-lifecycle.js';
 import type { LocalPrepareDeps } from '../server/local-lifecycle.js';
 import type { OperatorDatabase } from '../server/cloudflare-operator.js';
 import { operatorState, type Binding, type Journal, type OperatorTarget } from '../runtime/operator-state.js';
+import type { RunnerWait } from '../runner/update.js';
 import type { ReleaseOptions } from './server-release.js';
 import { hostedOperator } from './hosted-operator.js';
 import { nativeOperator } from './native-operator.js';
@@ -16,6 +17,7 @@ type CommonOptions = ReleaseOptions & {
   terminal?: RunOptions['output'];
   /** The hold on the server a person said yes for: no other server is updated or read in its place. */
   confirmed?: Binding;
+  runnerWait?: RunnerWait;
   settings: (origin: string, body?: Record<string, unknown>) => Promise<Record<string, unknown>>;
   setAutomatic?: (origin: string, body: { proof: string; revision: number; automatic?: false }) => Promise<void>;
 };

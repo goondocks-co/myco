@@ -4,7 +4,7 @@ import { advanceServerUpdateSql, reconcileServingSql, SERVER_UPDATE_PROTOCOL, se
 import { getPluginVersion } from '../version.js';
 import { CLOUDFLARE_ROLLBACK_COMMAND } from '../server/cloudflare-update-receipt.js';
 import { OperatorRefusal, ReleaseNotAnswering } from '../server/cloudflare-operator.js';
-import { withOperatorLock } from '../runtime/operator-lock.js';
+import { awaitOperatorLock, withOperatorLock } from '../runtime/operator-lock.js';
 import { operatorState, requireTarget, sameTarget, type Binding, type Journal } from '../runtime/operator-state.js';
 import { outsideRunnerUpdate } from '../runner/update.js';
 import { fetchMycoReleases, ReleaseSourceUnavailable } from './release-resolver.js';
@@ -16,10 +16,11 @@ export class OperatorMaintenance extends Error {}
 /** This machine's login to the server is missing or over: only signing in again replaces it. */
 export class OperatorSignedOut extends Error {}
 
-export async function operatorAction<T>(options: OperatorOptions, run: (operator: Operator) => Promise<T>) {
+/** One action under the operation lock. A person's (`waits`) takes its turn after another; one that starts by itself is tried again later. */
+export async function operatorAction<T>(options: OperatorOptions, run: (operator: Operator) => Promise<T>, waits = false) {
   const home = options.mycoHome;
   const { kind, operatorNotice } = stateFor(options);
-  return withOperatorLock(home, kind, async () => {
+  return (waits ? awaitOperatorLock<T> : withOperatorLock<T>)(home, kind, async () => {
     try { return await run(operatorFor(options)); }
     catch (error) {
       if (error instanceof OperatorRefusal) operatorNotice.write(home, { message: error.message });
@@ -309,11 +310,11 @@ export async function settleAttempt(operator: Operator, options: OperatorOptions
 export async function rollbackServer(options: HostedOptions) {
   const home = options.mycoHome;
   return operatorAction(options, async operator => {
-    const result = await outsideRunnerUpdate(home, () => settleAttempt(operator, options, 'rollback'));
+    const result = await outsideRunnerUpdate(home, () => settleAttempt(operator, options, 'rollback'), options.runnerWait);
     if (!result.stop || !result.versionId) throw new Error('Rollback result unconfirmed. Run myco server status.');
     operator.prune();
     return { versionId: result.versionId };
-  });
+  }, true);
 }
 
 /** Only the selected release may deploy. */
@@ -325,6 +326,6 @@ export async function runServerProgram(options: OperatorOptions, attempt: string
         job.release !== getPluginVersion() || !await verifiedProgram(options, job)) {
       throw new Error('Wrong server update program or protocol.');
     }
-    await outsideRunnerUpdate(home, () => settleAttempt(operator, options, 'apply'));
+    await outsideRunnerUpdate(home, () => settleAttempt(operator, options, 'apply'), options.runnerWait);
   });
 }

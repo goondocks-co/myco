@@ -1,13 +1,13 @@
 import { createHash, randomUUID } from 'node:crypto';
 import {
   SERVER_UPDATE_PROTOCOL, automaticRequestSql, bindOperatorSql, observeReleaseSql, personRequest, recordLookSql,
-  refuseServerUpdateSql, serverChannel, updateEligibility, type UpdateReason,
+  refuseServerUpdateSql, SERVER_UPDATE_STEPS, serverChannel, updateEligibility, type UpdateReason,
 } from '@goondocks/myco-shared/server-update';
 import { binarySha256 } from '../install/place-binary.js';
 import { readInstallMarker } from '../install/marker-reader.js';
 import { isRunningExecutable } from '../runtime/binary-resolution.js';
 import { getPluginVersion } from '../version.js';
-import { outsideRunnerUpdate } from '../runner/update.js';
+import { outsideRunnerUpdate, RUNNER_UPDATE_WAIT_MS } from '../runner/update.js';
 import { systemRunner } from '../server/runner.js';
 import { readDeploymentMembership } from '../member/registry.js';
 import { confirm, type Ask } from '../setup/prompt.js';
@@ -110,7 +110,7 @@ async function prepare(operator: Operator, db: Database, binding: Binding, optio
   const held = { ...live, fingerprint: row.fingerprint, generation: row.generation, id: row.id, attempt: randomUUID() };
   const refuse = async (reason: UpdateReason): Promise<never> => {
     if (!await db.write(refuseServerUpdateSql(held, reason, Date.now()))) throw new Error('The pending update changed.');
-    throw new Error('Server update refused: ' + reason);
+    throw new Error(`Server update refused (${reason}). ${SERVER_UPDATE_STEPS[reason]}`);
   };
   if (row.protocol !== SERVER_UPDATE_PROTOCOL) return refuse('unsupported_protocol');
   if (row.channel !== channel) return refuse('wrong_channel');
@@ -121,7 +121,7 @@ async function prepare(operator: Operator, db: Database, binding: Binding, optio
   if (eligibility === 'equal' && !options.cpuLimit) {
     const job = { ...attempt, program: null, digest: null };
     attemptFile.write(home, job);
-    await outsideRunnerUpdate(home, () => settleAttempt(operator, options, 'apply', db));
+    await outsideRunnerUpdate(home, () => settleAttempt(operator, options, 'apply', db), options.runnerWait);
     return null;
   }
   return stage(options, attempt, releases, { refuse });
@@ -139,7 +139,7 @@ async function start(operator: Operator, options: OperatorOptions, mode: Opportu
   }
   const db = settled.db ?? await preflight(operator, options);
   if (!options.local && options.ask && (mode === 'manual' || mode === 'setup')) stateFor(options).rememberPath(home);
-  if (mode === 'manual' && !binding && db.bootstrap && await outsideRunnerUpdate(home, db.bootstrap)) {
+  if (mode === 'manual' && !binding && db.bootstrap && await outsideRunnerUpdate(home, db.bootstrap, options.runnerWait)) {
     if (options.ask && await consent(options.ask)) {
       const current = operatorFor(options);
       await bind(current, await preflight(current, options), options, true);
@@ -166,7 +166,7 @@ export async function operateServer(options: OperatorOptions, mode: Opportunity)
     const next = await start(operator, options, mode);
     if (!next) operator.prune();
     return next;
-  });
+  }, mode === 'manual' || mode === 'setup');
   if (job) await launch(options, job);
 }
 
@@ -174,7 +174,7 @@ export async function operateServer(options: OperatorOptions, mode: Opportunity)
 export const servingHere = (options: OperatorOptions) => operatorAction(options, async operator => {
   if (options.confirmed && !sameTarget(options.confirmed, operator.target)) throw new ConfirmedServerChanged('Which release it runs now was not recorded.');
   return (await (await operator.connect()).live()).servingRelease;
-});
+}, true);
 
 async function bindReplacement(options: OperatorOptions, target: OperatorTarget) {
   const home = options.mycoHome;
@@ -205,7 +205,7 @@ async function launch(options: OperatorOptions, job: Launch) {
   let result;
   try {
     result = await systemRunner().run(job.program, [...command, action, home, job.attempt],
-      { output: options.terminal, cwd: operatorHome(home), timeoutMs: SERVER_PROGRAM_TIMEOUT_MS, env: { ...process.env, MYCO_HOME: home, CI: 'true' } });
+      { output: options.terminal, cwd: operatorHome(home), timeoutMs: RUNNER_UPDATE_WAIT_MS + SERVER_PROGRAM_TIMEOUT_MS, env: { ...process.env, MYCO_HOME: home, CI: 'true' } });
   } finally {
     if (job.replacement) localHandoff(home, job.attempt).clear();
   }
@@ -232,7 +232,7 @@ export async function deploySource(options: HostedOptions, commit: string) {
     if (!db.source) throw new Error('Source deployment unavailable.');
     await db.source();
     if (settled.binding) await observation(db, settled.binding);
-  }));
+  }, options.runnerWait));
   if (pending) {
     if (pending.job) await launch(options, pending.job);
     throw new Error('A release update needed settlement. Run make source-deploy again to deploy the source build.');
