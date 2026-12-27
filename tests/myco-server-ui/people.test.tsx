@@ -432,7 +432,10 @@ describe('Renaming a machine', () => {
       fireEvent.change(within(dialog).getByRole('textbox', { name: 'Machine name' }), { target: { value: 'build-02' } });
       fireEvent.click(within(dialog).getByRole('button', { name: 'Rename machine' }));
       expect((await within(dialog).findByRole('alert')).textContent).toBe(words);
-      expect(screen.getByRole('dialog', { name: 'Rename Lin’s build box' })).toBeTruthy();
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+      fireEvent.keyDown(await screen.findByRole('button', { name: 'More for Lin’s build box' }), { key: 'Enter' });
+      fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Rename' }));
+      expect(within(await screen.findByRole('dialog', { name: 'Rename Lin’s build box' })).queryByRole('alert')).toBeNull();
       cleanup();
     }
   });

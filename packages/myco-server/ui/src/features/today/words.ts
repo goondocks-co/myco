@@ -406,7 +406,7 @@ export function attentionWords(item: AttentionItem, now: number, projectName: (p
     case 'person_held':
       return {
         title: `${memberLabel({ id: item.memberId, label: item.memberLabel }) ?? 'A teammate'} isn’t in ${item.projectName}, so their work there is held`,
-        detail: `Held ${sinceWords(item.since, now)}. Their machine keeps it for up to ${HELD_CAPTURE_TTL_DAYS} days, and only up to a limit. Once you add them, it arrives when their machine next asks, within about an hour.`,
+        detail: `Held ${sinceWords(item.since, now)}. Their machine keeps it for up to ${HELD_CAPTURE_TTL_DAYS} days, and only up to a limit. Once you add them, it arrives as they work there, within about an hour, or at once when they run myco member join in the folder.`,
         action: null, held: { memberId: item.memberId, projectId: item.projectId },
       };
     case 'unreadable_secrets':

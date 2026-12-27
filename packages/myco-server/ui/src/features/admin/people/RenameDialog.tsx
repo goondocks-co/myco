@@ -45,9 +45,11 @@ export function RenamePersonDialog(props: RenameDialogProps) {
 interface RenameActs { words: RenameWords; pending: boolean; error: unknown; reset: () => void; save: (id: string, name: string, onSuccess: () => void) => void }
 
 function RenameDialog({ target, onClose, ...acts }: RenameDialogProps & RenameActs) {
+  // What one rename came to never shows on the next.
+  const close = () => { acts.reset(); onClose(); };
   return (
-    <Dialog open={target !== null} onOpenChange={(open) => { if (!open) onClose(); }}>
-      {target !== null && <RenameBody key={target.id} target={target} onClose={onClose} {...acts} />}
+    <Dialog open={target !== null} onOpenChange={(open) => { if (!open) close(); }}>
+      {target !== null && <RenameBody key={target.id} target={target} onClose={close} {...acts} />}
     </Dialog>
   );
 }
