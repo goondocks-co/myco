@@ -243,8 +243,8 @@ echo '${JSON.stringify(identity)}'
     const binding = bindingFile.read(a.mycoHome)!;
     await operateServer({ ...a, settings: async () => ({ serverUpdatePending: false }),
       runner: { run: async () => { throw new Error('unexpected provider access'); } } }, 'contact');
-    await outsideRunnerUpdate(a.mycoHome, async () => expect(rollbackServer({ ...a, runnerWait: noWait() })).rejects.toThrow('still finishing its own update'));
-    await outsideRunnerUpdate(a.mycoHome, async () => expect(createHostedServer(a, noWait())).rejects.toThrow('still finishing its own update'));
+    await outsideRunnerUpdate(a.mycoHome, async () => expect(rollbackServer({ ...a, runnerWait: noWait() })).rejects.toThrow('Another Myco command'));
+    await outsideRunnerUpdate(a.mycoHome, async () => expect(createHostedServer(a, noWait())).rejects.toThrow('Another Myco command'));
     bindingFile.write(b.mycoHome, binding);
     const kicks: string[] = [];
     const due = (reason: 'daily' | 'contact') => kickOperator(a.mycoHome, reason, origin, (_cmd, args) => {

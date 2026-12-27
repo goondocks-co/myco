@@ -168,8 +168,8 @@ it('leaves out the server update only where a recent answer says the server has 
   withRunnerUpdateState(home, state => { state.servers = { [url]: { release: installed, schema: 1 } }; });
   const line = 'To update the Cloudflare server now, run myco server update --target cloudflare.';
   const record = { version: RUNNER_RECORD_VERSION, serverUrl: url, runnerId: 'one', name: 'mini', token: newRunnerBearer() } as const;
-  const said = async (lastContactAt: number, queued: boolean) => {
-    await withRunnerLock(url, lock => publishRunnerRecord(lock, { ...record, lastContactAt }), home);
+  const said = async (lastContactAt: number | undefined, queued: boolean) => {
+    await withRunnerLock(url, lock => publishRunnerRecord(lock, { ...record, ...(lastContactAt === undefined ? {} : { lastContactAt }) }), home);
     withRunnerUpdateState(home, state => { state.requests = queued ? { [url]: { id: 'request', requestedAt: 1, manual: true } } : {}; });
     output.length = 0;
     installedBinary(from);
@@ -179,6 +179,7 @@ it('leaves out the server update only where a recent answer says the server has 
   };
   expect(await said(Date.now(), false)).toBe(false);
   expect(await said(Date.now() - 8 * 86_400_000, false), 'the server may have been put back since').toBe(true);
+  expect(await said(undefined, false), 'a runner that never reached it knows nothing of it').toBe(true);
   expect(await said(Date.now(), true), 'the busy runner has yet to choose its release').toBe(true);
 });
 it('says which server moved and which still waits where the second of two is declined or fails', async () => {

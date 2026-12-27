@@ -22,7 +22,7 @@ import { isMemberHome } from '../member/home-role.js';
 import { getPluginVersion } from '../version.js';
 import { olderThanServing } from '@goondocks/myco-shared/server-update-words';
 import { deploymentUrl } from '../member/registry.js';
-import { listRunnerRecords, isLiveRunner } from '../runner/runner-registry.js';
+import { listRunnerRecords, listRunnerRecordsResult, isLiveRunner } from '../runner/runner-registry.js';
 import { recordUpdateCheck, effectiveUpdateChannel } from '../upgrade/check-cache.js';
 import { workerServiceInstalled } from '../runner/service.js';
 import { executorServiceTarget } from './worker-service.js';
@@ -101,7 +101,9 @@ async function reportDeploymentUpdate(home: string, installed: string | null, tr
   }
   if (existsSync(peekDeploymentRecordPath(home))) {
     const url = peekDeploymentRecord(home)?.url;
-    const serving = url === undefined ? null : updateBounds(home, false, Date.now()).find(bound => bound.url === deploymentUrl(url))?.release ?? null;
+    // A record without a contact holds an update back, but proves nothing of what the server runs now.
+    const answered = url !== undefined && listRunnerRecordsResult(home).records.some(record => record.serverUrl === deploymentUrl(url) && record.lastContactAt !== undefined);
+    const serving = answered ? updateBounds(home, false, Date.now()).find(bound => bound.url === deploymentUrl(url))?.release ?? null : null;
     if (installed !== null && serving !== null && olderThanServing(installed, serving) !== null && olderThanServing(serving, installed) !== true) return;
     console.log(trial ? 'After the runner health check, run myco server update --target cloudflare.'
       : 'To update the Cloudflare server now, run myco server update --target cloudflare.');
