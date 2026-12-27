@@ -11,7 +11,8 @@ import { handleCurationAnswer, handleCurationCoverage } from './api/curation.js'
 import { MAX_REPOSITORY_REQUEST_BYTES } from '@goondocks/myco-shared/repository';
 import { handleSetup } from './api/setup.js';
 import { handleLegacyHistory } from './api/legacy-history.js';
-import { LEGACY_HISTORY_PATH, PROJECT_BY_REMOTE_PATH, SERVER_UPDATE_CONSENT_PATH, CAPTURE_FOLDERS_PATH } from '@goondocks/myco-shared/member-protocol';
+import { handleOwnSessionCount } from './api/own-sessions.js';
+import { LEGACY_HISTORY_PATH, OWN_SESSION_COUNT_PATH, PROJECT_BY_REMOTE_PATH, SERVER_UPDATE_CONSENT_PATH, CAPTURE_FOLDERS_PATH } from '@goondocks/myco-shared/member-protocol';
 import { handleDeviceApprove, handleDeviceDeny, handleDevicePoll, handleDevicePreview, handleDeviceStart, handleRunnerDevicePoll, handleRunnerDeviceStart } from './api/device.js';
 import { handleAgentWorkCheck, handleRenameRunner, handleRecredentialRunner, handleRequestRunnerUpdate, handlePauseRunner, handleResumeRunner, handleRemoveRunner, handleRunnerDeviceApprove, handleListRunners, handleRemovedRunners, handleRunnerContact, handleRunnerRotate } from './api/runners.js';
 import {
@@ -181,6 +182,7 @@ const ROUTE_DECLARATIONS = [
   // #1148 — bounded import and backfill
   { authorization: handleImportPlan.declaration, method: 'POST', path: '/import/plan', auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, handler: handleImportPlan },
   { authorization: handleLegacyHistory.declaration, method: 'POST', path: LEGACY_HISTORY_PATH, auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, handler: handleLegacyHistory },
+  { authorization: handleOwnSessionCount.declaration, method: 'POST', path: OWN_SESSION_COUNT_PATH, auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, handler: handleOwnSessionCount },
   // The retained runtime channel binds every operation to its dispatch credential,
   // Project, lifecycle and task capability at the pipeline. It is not member capture.
   { authorization: handleClaimRun.declaration, method: 'POST', path: '/runs/claim', auth: 'member', legacyRunRoute: true, bodyMode: 'json', shape: 'persisted', capture: false, handler: handleClaimRun },

@@ -5,6 +5,7 @@ import { completedLegacyDestination, completedLegacyVault, legacyMigrationState,
 import { LegacyMigrationUnreadable, legacyProjectNames, legacyRealpath, legacySources, legacyVaultProjectIds, legacyVaultStamp } from './legacy-sources.js';
 import { readVaultContent } from './legacy-backup.js';
 import { legacyContentSessionIds, legacyVaultCompletionIdentities, readLegacyVault } from './legacy-import.js';
+import type { RequestBudget } from './budget.js';
 import { deploymentKeyFor, deploymentUrl, listDeploymentMembershipsResult, listRegistryEntriesResult } from './registry.js';
 import { MemberSpool } from './spool.js';
 import { ensureMemberDir, ensurePrivateFile, memberRoot } from './store.js';
@@ -70,9 +71,9 @@ function evidenceReader(client: ServerClient, spool: MemberSpool | null, failed?
   };
 }
 
-async function readDeploymentIdentity(client: ServerClient): Promise<DeploymentIdentity> {
-  const answer = classifyEventAnswer(await client.request('POST', DEPLOYMENT_IDENTITY_PATH, { scope: 'deployment', body: '{}',
-    budget: { connectTimeoutMs: CONFIRMATION_BUDGET_MS, requestTimeoutMs: CONFIRMATION_BUDGET_MS, capped: true } }));
+/** Which Deployment answers at an address: one Deployment may answer at several. */
+export async function readDeploymentIdentity(client: ServerClient, budget: RequestBudget = { connectTimeoutMs: CONFIRMATION_BUDGET_MS, requestTimeoutMs: CONFIRMATION_BUDGET_MS, capped: true }): Promise<DeploymentIdentity> {
+  const answer = classifyEventAnswer(await client.request('POST', DEPLOYMENT_IDENTITY_PATH, { scope: 'deployment', body: '{}', budget }));
   if (answer.class !== 'acked') return { state: 'pending' };
   return typeof answer.body.deploymentId === 'string' && answer.body.deploymentId.length > 0
     ? { state: 'known', id: answer.body.deploymentId } : { state: 'update-required' };

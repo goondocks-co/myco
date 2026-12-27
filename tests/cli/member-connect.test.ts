@@ -4,7 +4,7 @@
  * No token is typed: the membership `myco login` recorded carries it. The project is one the Deployment holds, named
  * by id or name, or one created for the folder, and the dashboard's project list shows it at once.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -12,10 +12,14 @@ import path from 'node:path';
 import { recordingPlatform } from '../member/helpers/service-platform.js';
 import { issueEnrollmentAuthority } from '@myco-server-worker/auth/enrollment.js';
 import { run as login } from '@myco/cli/login.js';
-import { runJoin } from '@myco/cli/member.js';
-import { readDeploymentMembership, readRegistryEntry } from '@myco/member/registry.js';
-import { deploymentScopedHeaders, RESOLVE_PROJECT_PATH, REPOSITORY_HELD } from '@goondocks/myco-shared/member-protocol';
+import { run as cutover } from '@myco/cli/cutover.js';
+import { run as runDoctor } from '@myco/cli/member-doctor.js';
+import { run as member, runJoin, type MemberCliDeps } from '@myco/cli/member.js';
+import { readDeploymentMembership, readRegistryEntry, writeDeploymentMembership } from '@myco/member/registry.js';
+import { deploymentScopedHeaders, OWN_SESSION_COUNT_PATH, RESOLVE_PROJECT_PATH, REPOSITORY_HELD } from '@goondocks/myco-shared/member-protocol';
 import { unjoinedRig } from '../member/helpers/server.js';
+import { issueMemberToken } from '../myco-server/helpers/member-token.js';
+import { envelope } from '../myco-server/helpers/fixtures.js';
 
 describe('myco member join inside a repository', () => {
   let home: string;
@@ -164,5 +168,191 @@ describe('myco member join inside a repository', () => {
     const rig = unjoinedRig();
     expect(await runJoin(['--new'], deps(rig, repo('lonely')))).toBeNull();
     expect(err.join('\n')).toContain('run `myco login <address>` first');
+  });
+
+  describe('a repository that sent to another server', () => {
+    const WORK = 'https://work.example';
+    const NEXT = 'An administrator of that server can delete sessions, each on its own page. To stop seeing this, run `myco cutover --dismiss-earlier-copies`.';
+    let requests: { host: string; path: string; sent: string }[];
+    /** A machine signed in to both servers, with a repository that sent `sessions` sessions to the first. `work` stands in for that server from here on. */
+    const moved = async (sessions: number) => {
+      const here = await signedIn();
+      const there = unjoinedRig();
+      const server: { fetch: typeof fetch } = { fetch: there.fetch as typeof fetch };
+      requests = [];
+      const both = (async (input: string | URL | Request, init?: RequestInit) => {
+        const request = new Request(input, init);
+        const { host, pathname } = new URL(request.url);
+        requests.push({ host, path: pathname, sent: `${request.url} ${JSON.stringify([...request.headers])} ${await request.clone().text()}` });
+        return host === 'work.example' ? server.fetch(request, { signal: init?.signal }) : here.fetch(request);
+      }) as typeof fetch;
+      const key = (await issueEnrollmentAuthority(there.env.db, Date.now(), { issuer: { kind: 'operator' }, role: 'member' })).key;
+      const terminal = { ...deps(here, repos), fetch: both, terminal: true };
+      expect(await login([`${WORK}/join#${key}`, '--no-agents'], { fetch: both, mycoHome: home, machineId: 'machine_person', cwd: repos, stdout: () => {}, stderr: () => {}, worker: terminal.worker })).toBe(true);
+      const dir = repo('billing-service');
+      const at = { ...terminal, cwd: dir };
+      const { projectId } = (await runJoin([WORK, '--new'], at))!;
+      const member = readDeploymentMembership(WORK, home)!;
+      for (let n = 0; n < sessions; n += 1) {
+        const sent = await there.fetch(`${WORK}/events`, { method: 'POST', headers: { ...deploymentScopedHeaders(member), 'x-myco-project': projectId },
+          body: JSON.stringify(envelope({ eventId: crypto.randomUUID(), sessionId: `sent-${n}`, kind: 'prompt', payload: { promptId: crypto.randomUUID(), text: 'hello', origin: 'user' } })) });
+        expect(await sent.json()).toMatchObject({ persisted: true });
+      }
+      const remove = (sessionId: string) => there.env.sqlite.run('INSERT INTO session_tombstones (project_id, session_id, created_at, created_by) VALUES (?, ?, 1, ?)', [projectId, sessionId, member.memberId!]);
+      out.length = 0;
+      requests.length = 0;
+      return { at, dir, projectId, server, there, remove };
+    };
+    const said = () => out.filter((line) => line.includes('work.example'));
+    const status = async (at: MemberCliDeps, ...args: string[]) => { out.length = 0; await member(['status', ...args], at); return said(); };
+    const doctor = async (at: MemberCliDeps) => { out.length = 0; await runDoctor([], 'registry', at); return said(); };
+
+    it('is told of by name and number when it joins the next one, and by status and doctor until nothing is left there', async () => {
+      const { at, dir, projectId, remove } = await moved(3);
+      expect(await runJoin(['https://s', '--new'], at)).toMatchObject({ serverUrl: 'https://s' });
+      expect(said()).toEqual([`This repository sent to ${WORK} until now. 3 of your sessions are still there. ${NEXT}`]);
+      // The earlier server is asked one question, about the project it holds, and neither server hears of the other.
+      expect(requests.filter(({ host }) => host === 'work.example').map(({ path }) => path)).toEqual([OWN_SESSION_COUNT_PATH]);
+      expect(requests.find(({ path }) => path === OWN_SESSION_COUNT_PATH)!.sent).toContain(projectId);
+      expect(requests.filter(({ host, sent }) => host === 'work.example' ? /https:\/\/s(?![a-z])/.test(sent) : sent.includes('work.example') || sent.includes(projectId))).toEqual([]);
+
+      remove('sent-0');
+      expect(await status(at)).toEqual([`earlier:    ${dir} sent to ${WORK} before. 2 of your sessions are still there. ${NEXT}`]);
+      remove('sent-1');
+      expect(await doctor(at)).toEqual([`  Earlier server: ${dir} sent to ${WORK} before. 1 of your sessions is still there. ${NEXT}`]);
+      // Joining the same server again replaces nothing, so there is nothing new to say.
+      out.length = 0;
+      await runJoin(['https://s', '--project', readRegistryEntry(dir, home)!.projectId], at);
+      expect(said()).toEqual([]);
+      remove('sent-2');
+      expect(await status(at)).toEqual([]);
+      requests.length = 0;
+      expect([await status(at), await doctor(at)]).toEqual([[], []]);
+      expect(requests.filter(({ path }) => path === OWN_SESSION_COUNT_PATH)).toEqual([]);
+    });
+
+    it('is told of no more once it sends to the first again, is told of after leaving that and joining the next, and not once the person dismisses it', async () => {
+      const { at, projectId } = await moved(1);
+      await runJoin(['https://s', '--new'], at);
+      expect(await status(at)).toHaveLength(1);
+      await runJoin([WORK, '--project', projectId], at);
+      await member(['leave'], at);
+      expect(await status(at)).toEqual([]);
+      out.length = 0;
+      await runJoin(['https://s', '--new', 'again'], at);
+      expect(said()).toHaveLength(1);
+      expect(await doctor(at)).toHaveLength(1);
+      out.length = 0;
+      expect(await cutover(['--dismiss-earlier-copies'], { ...at, env: { HOME: home } })).toBe(true);
+      expect(out.filter((line) => line.startsWith('Dismissed'))).toHaveLength(1);
+      expect([await status(at), await doctor(at)]).toEqual([[], []]);
+    });
+
+    it.each([
+      ['is too old to be asked', async () => Response.json({ error: 'unauthorized' }, { status: 401, headers: { 'x-myco-protocol': '1' } })],
+      ['cannot be reached', async () => { throw new TypeError('unreachable'); }],
+      ['ended the sign-in', async () => Response.json({ error: 'unauthorized' }, { status: 401 })],
+      ['answers something else', async () => Response.json({ persisted: true, count: 'many' }, { headers: { 'x-myco-protocol': '1' } })],
+      ['never answers', (_: unknown, init?: RequestInit) => new Promise<Response>((_answer, stop) => init?.signal?.addEventListener('abort', () => stop(init.signal!.reason)))],
+    ])('is told of without a number when the server %s, and joins all the same', async (_, answer) => {
+      const { at, dir, server } = await moved(2);
+      server.fetch = answer as typeof fetch;
+      const from = Date.now();
+      expect(await runJoin(['https://s', '--new'], at)).toMatchObject({ serverUrl: 'https://s' });
+      expect(Date.now() - from).toBeLessThan(8_000);
+      expect(readRegistryEntry(dir, home)?.serverUrl).toBe('https://s');
+      expect(said()).toEqual([`This repository sent to ${WORK} until now. Some of your sessions may still be there; they could not be counted. ${NEXT}`]);
+      expect(err).toEqual([]);
+    }, 20_000);
+
+    it('is told of on a terminal alone: an agent that joins, or asks for the status, reads nothing of it and nobody is asked', async () => {
+      const { at } = await moved(1);
+      const agent = { ...at, terminal: false };
+      await runJoin(['https://s', '--new'], agent);
+      expect([said(), await status(agent), await doctor(agent)]).toEqual([[], [], []]);
+      expect(requests.filter(({ path }) => path === OWN_SESSION_COUNT_PATH)).toEqual([]);
+      expect(await status(at)).toHaveLength(1);
+    });
+
+    it('is told of by status in its own folder, and in another only when every repository is asked for', async () => {
+      const { at } = await moved(1);
+      await runJoin(['https://s', '--new'], at);
+      const elsewhere = { ...at, cwd: repo('other-service') };
+      await runJoin(['https://s', '--new'], elsewhere);
+      expect(await status(elsewhere)).toEqual([]);
+      expect([(await status(at)).length, (await status(elsewhere, '--all')).filter((line) => line.startsWith('earlier:')).length]).toEqual([1, 1]);
+    });
+
+    it('is not told of in a terminal that a marked agent session opened', async () => {
+      const { at } = await moved(1);
+      await runJoin(['https://s', '--new'], at);
+      const tty = Object.getOwnPropertyDescriptor(process.stdout, 'isTTY');
+      Object.defineProperty(process.stdout, 'isTTY', { value: true, configurable: true });
+      try {
+        const opened = (env: NodeJS.ProcessEnv) => status({ ...at, terminal: undefined, env });
+        expect(await opened({ GROK_AGENT: '1', GROK_SESSION_ID: 'session' })).toEqual([]);
+        expect(await opened({})).toHaveLength(1);
+      } finally { if (tty === undefined) delete (process.stdout as { isTTY?: boolean }).isTTY; else Object.defineProperty(process.stdout, 'isTTY', tty); }
+    });
+
+    it('is counted with the sign-in as it is held, and nothing waits for a command that holds the connections', async () => {
+      const { at, remove, server, there } = await moved(1);
+      writeDeploymentMembership({ ...readDeploymentMembership(WORK, home)!, refreshAfter: 1 }, { mycoHome: home });
+      const held = readDeploymentMembership(WORK, home);
+      const noise: string[] = [];
+      const write = spyOn(process.stderr, 'write').mockImplementation(((chunk: unknown) => { noise.push(String(chunk)); return true; }) as never);
+      try {
+        await runJoin(['https://s', '--new'], at);
+        expect(said()).toEqual([expect.stringContaining('1 of your sessions is still there.')]);
+        server.fetch = (async () => Response.json({ error: 'unauthorized' }, { status: 401 })) as unknown as typeof fetch;
+        expect(await status(at)).toEqual([expect.stringContaining('they could not be counted')]);
+      } finally { write.mockRestore(); }
+      expect(requests.filter(({ host }) => host === 'work.example').map(({ path }) => path)).toEqual([OWN_SESSION_COUNT_PATH, OWN_SESSION_COUNT_PATH]);
+      expect([readDeploymentMembership(WORK, home), noise.filter((line) => line.includes('work.example'))]).toEqual([held, []]);
+
+      server.fetch = there.fetch as typeof fetch;
+      remove('sent-0');
+      const busy = Bun.spawn([process.execPath, '-e', `import { withRegistryLock } from ${JSON.stringify(path.resolve('packages/myco/src/member/registry.ts'))};
+        withRegistryLock(() => { require('node:fs').writeSync(1, 'held'); Bun.sleepSync(12_000); }, ${JSON.stringify(home)});`], { stdout: 'pipe', stderr: 'inherit' });
+      try {
+        await busy.stdout.getReader().read();
+        const from = Date.now();
+        expect(await status(at)).toEqual([]);
+        expect(await cutover(['--dismiss-earlier-copies'], { ...at, env: { HOME: home } })).toBe(false);
+        expect(err.splice(0)).toEqual([expect.stringContaining('nothing was dismissed. Run this again in a moment.')]);
+        expect(Date.now() - from).toBeLessThan(8_000);
+      } finally { busy.kill(); await busy.exited; }
+      // It stayed recorded, so it is asked about once more, and forgotten now that nothing holds the connections.
+      requests.length = 0;
+      expect([await status(at), await status(at)]).toEqual([[], []]);
+      expect(requests.filter(({ path }) => path === OWN_SESSION_COUNT_PATH)).toHaveLength(1);
+    }, 40_000);
+
+    it('is told of when one of two folders that left it stays with the same server at another address', async () => {
+      const { at, projectId, there } = await moved(1);
+      const second = { ...at, cwd: repo('billing-clone') };
+      await runJoin([WORK, '--project', projectId], second);
+      const again = await issueMemberToken(there.env.db, { memberId: readDeploymentMembership(WORK, home)!.memberId!, machineId: 'machine_person' }, Date.now());
+      writeDeploymentMembership({ serverUrl: 'https://new.example', token: again.token, machineId: 'machine_person', joinedAt: 1, updatedAt: 1 }, { mycoHome: home });
+      const moving = ((input: string | URL | Request, init?: RequestInit) => {
+        const request = new Request(input, init);
+        return new URL(request.url).host === 'new.example' ? there.fetch(request) : (at.fetch as typeof fetch)(request, init);
+      }) as typeof fetch;
+      await runJoin(['https://new.example', '--project', projectId], { ...at, fetch: moving, terminal: false });
+      await runJoin(['https://s', '--new'], { ...second, fetch: moving, terminal: false });
+      expect((await status({ ...at, fetch: moving }, '--all')).filter((line) => line.startsWith('earlier:'))).toEqual([expect.stringContaining(`${second.cwd} sent to ${WORK} before. 1 of your sessions is still there.`)]);
+    });
+
+    it('is not told of a server that only changed its address, where the sessions are the ones in use', async () => {
+      const { at, projectId, there } = await moved(1);
+      const moving = ((input: string | URL | Request, init?: RequestInit) => {
+        const request = new Request(input, init);
+        return new URL(request.url).host === 'new.example' ? there.fetch(request) : (at.fetch as typeof fetch)(request, init);
+      }) as typeof fetch;
+      const again = await issueMemberToken(there.env.db, { memberId: readDeploymentMembership(WORK, home)!.memberId!, machineId: 'machine_person' }, Date.now());
+      writeDeploymentMembership({ serverUrl: 'https://new.example', token: again.token, machineId: 'machine_person', joinedAt: 1, updatedAt: 1 }, { mycoHome: home });
+      await runJoin(['https://new.example', '--project', projectId], { ...at, fetch: moving });
+      expect([said(), await status({ ...at, fetch: moving })]).toEqual([[], []]);
+    });
   });
 });

@@ -2,6 +2,11 @@ import { count } from '@goondocks/myco-shared/count-words';
 import { terminalText } from '@myco/utils/terminal-text.js';
 import type { DoctorCheck, DoctorReason } from './doctor-member.js';
 
+/** What a repository left on a server it sent to before. */
+export const EARLIER_SERVER = 'Earlier server';
+/** Checks the default output says in full, each on a line of its own, whatever their status. */
+const SAID_ALONE = ['Capture waiting', 'Capture losses', 'Retired Project', EARLIER_SERVER];
+
 const attention = (check: DoctorCheck): boolean => check.status === 'warn' || check.status === 'fail';
 const label = (check: DoctorCheck): string => check.status === 'fail' ? 'FAIL' : check.status === 'warn' ? 'WARN' : check.status === 'not-checked' ? 'not checked' : check.status;
 const oneLine = (text: string): string => terminalText(text, text.length).trim();
@@ -59,13 +64,13 @@ export function doctorOutput(checks: readonly DoctorCheck[], options: { all: boo
     lines.push(`  ${count(repositories.length, 'repository', 'repositories')} connected`, `  ${count(agents.size, 'agent')} connected (configuration checked; capture execution not checked)`, `  ${toolSummary}`);
     const groups = new Map<string, DoctorCheck[]>();
     for (const check of healthy) {
-      if (['Repository', 'Capture', 'Member MCP resolution', 'Capture waiting', 'Capture losses', 'Retired Project'].includes(check.name)) continue;
+      if (['Repository', 'Capture', 'Member MCP resolution', ...SAID_ALONE].includes(check.name)) continue;
       const name = names[check.name] ?? check.name;
       groups.set(name, [...(groups.get(name) ?? []), check]);
     }
-    for (const check of visible.filter(check => ['Capture waiting', 'Capture losses', 'Retired Project'].includes(check.name))) lines.push(`  ${attention(check) ? label(check) + ' ' : ''}${check.name}: ${oneLine(shortDetail(check))}`);
+    for (const check of visible.filter(check => SAID_ALONE.includes(check.name))) lines.push(`  ${attention(check) ? label(check) + ' ' : ''}${check.name}: ${oneLine(shortDetail(check))}`);
     const problemAreas = new Set(visible.filter(attention).map(check => names[check.name] ?? check.name));
-    for (const check of visible.filter(check => attention(check) && !['Capture waiting', 'Capture losses', 'Retired Project'].includes(check.name))) lines.push(`  ${label(check)} ${names[check.name] ?? check.name}: ${oneLine(shortDetail(check))}`);
+    for (const check of visible.filter(check => attention(check) && !SAID_ALONE.includes(check.name))) lines.push(`  ${label(check)} ${names[check.name] ?? check.name}: ${oneLine(shortDetail(check))}`);
     const singleAreas: string[] = [];
     const unverifiedAreas: string[] = [];
     for (const [name, items] of groups) {

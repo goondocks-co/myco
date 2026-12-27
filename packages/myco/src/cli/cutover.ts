@@ -80,6 +80,8 @@ import { LifecycleLock } from '@myco/utils/lifecycle-lock.js';
 import { count } from '@goondocks/myco-shared/count-words';
 import { commandLine } from '@goondocks/myco-shared/shell-command';
 import { legacyStrayHistoryLines, dismissLegacyEarlierCopies } from '@myco/member/legacy-strays.js';
+import type { EndedConnection } from '@myco/member/left-behind.js';
+import { dismissLeftBehind, replacedLines } from './left-behind.js';
 import { planLegacyProjects, repositoryPresent, type LegacyDestination } from '@myco/member/legacy-placement.js';
 import { cutoverAbsentFolder, cutoverForeignBinding, cutoverWillCreate } from '@goondocks/myco-shared/setup-guidance';
 import { folderTranscriptDiscovery } from '../symbionts/settings-folders.js';
@@ -111,7 +113,8 @@ Options:
   --skip <id>          Skip one 1.4 project's history; keep its spool; repeat
   --server <url>       Fallback for projects with no repository binding
   --dismiss-earlier-copies
-                       Stop reporting the earlier copies currently recorded;
+                       Stop reporting the earlier copies, and the servers your
+                       repositories sent to before, currently recorded;
                        no Deployment is contacted and no history is deleted
   --dry-run            Report what each step would do, and do nothing
   --help               Show this message
@@ -180,6 +183,8 @@ export function parseArgs(args: readonly string[]): Parsed {
 }
 
 export interface CutoverDeps {
+  /** Whether a person reads the output; by default, whether it is a terminal no agent's session is known to have opened. */
+  terminal?: boolean;
   signal?: AbortSignal;
   fetch?: FetchLike;
   now?: () => number;
@@ -433,8 +438,10 @@ export async function run(args: readonly string[], deps: CutoverDeps = {}): Prom
     const home = deps.mycoHome ?? resolveMycoHomeWithSource({ env, homeDir }).home;
     if (parsed.dismissEarlierCopies) {
       const out = deps.stdout ?? ((line: string) => process.stdout.write(`${line}\n`));
-      const lines = dismissLegacyEarlierCopies(home, { homeDir, ...(parsed.legacyHomes.length > 0 ? { homes: parsed.legacyHomes } : {}) });
-      for (const line of lines.length > 0 ? lines : ['No earlier copies need dismissing.']) out(line);
+      const left = dismissLeftBehind(home);
+      for (const root of new Set(left.map(one => one.root))) out(`Dismissed what ${root} left on the server it sent to before.`);
+      const lines = dismissLegacyEarlierCopies(home, { homeDir, told: left, ...(parsed.legacyHomes.length > 0 ? { homes: parsed.legacyHomes } : {}) });
+      for (const line of lines.length + left.length > 0 ? lines : ['No earlier copies need dismissing.']) out(line);
       return true;
     }
     await observeLegacyMigration(home, { fetch: deps.fetch, now: deps.now, homeDir, ...(parsed.legacyHomes.length > 0 ? { homes: parsed.legacyHomes } : {}) });
@@ -581,6 +588,7 @@ function prepareCutover(cutover: CutoverPlan, deps: CutoverDeps) {
     return new Set(planned.map(removalOutcome).filter((o) => current.includes(o)));
   };
   const claimFile = (claimsHome: string) => path.join(claimsHome, 'claims', `${SYMBIONT_CONFIG_SUBSYSTEM}.json`);
+  const replaced: EndedConnection[] = [];
   const plan: Array<{ step: number; title: string; actions: Action[] }> = [
     { step: 1, title: 'Back up every agent settings file the cutover changes', actions: touched.flatMap((file) => backupAction(file, backup, mycoHome) ?? []) },
     { step: 2, title: 'Connect every folder a 1.4 project names', actions: bindings.flatMap((b): Action[] => (b.kind !== 'connect' ? [] : [{
@@ -592,7 +600,7 @@ function prepareCutover(cutover: CutoverPlan, deps: CutoverDeps) {
         withRegistryLock(() => {
           const membership = readDeploymentMembership(b.serverUrl, mycoHome);
           if (membership === null) throw new Error(`${b.projectId}: this machine is no longer signed in to ${b.serverUrl}; run myco login ${b.serverUrl}`);
-          writeRegistryEntry({ ...membership, version: REGISTRY_VERSION, projectId: b.projectId, root: b.root, joinedAt: now(), updatedAt: now() }, { mycoHome, locked: true });
+          replaced.push(...writeRegistryEntry({ ...membership, version: REGISTRY_VERSION, projectId: b.projectId, root: b.root, joinedAt: now(), updatedAt: now() }, { mycoHome, locked: true }));
         }, mycoHome);
         return { lines: [`${b.projectId}: connected ${b.root}`], made: readRegistryEntry(b.root, mycoHome)?.projectId === b.projectId ? [`connect ${b.root}`] : [] };
       },
@@ -803,6 +811,7 @@ function prepareCutover(cutover: CutoverPlan, deps: CutoverDeps) {
             return false;
           }
         }
+        if (!dry && n === 2) for (const line of await replacedLines(replaced, mycoHome, deps, true)) out(`   ${line}`);
         if (!dry && n === 4) {
           const kept = backup.pruneUnchanged().filter((e) => 'backup' in e);
           if (kept.length > 0) {

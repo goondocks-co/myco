@@ -1,0 +1,127 @@
+/**
+ * What a person at a terminal is told of the servers their repositories sent to before (`member/left-behind.ts`).
+ *
+ * Each earlier server is asked, with the sign-in this machine still holds there, how many of the person's own sessions
+ * its project keeps. The question has a short deadline of its own, and any answer but a number leaves the line without
+ * one. Nothing is said, and nobody is asked, where no person is known to read the output: an agent runs these commands
+ * too, and what it reads is captured by the server the repository sends to now.
+ */
+import { OWN_SESSION_COUNT_MAX, OWN_SESSION_COUNT_PATH } from '@goondocks/myco-shared/member-protocol';
+import type { RequestBudget } from '../member/budget.js';
+import { forgetLeftBehind, leftBehind, type EndedConnection } from '../member/left-behind.js';
+import { readDeploymentIdentity } from '../member/legacy-confirmation.js';
+import { acquireRegistryLock, readDeploymentMembership, readRegistryEntryResult } from '../member/registry.js';
+import { memberRoutingIdentity } from '../member/routing.js';
+import { MemberSpool } from '../member/spool.js';
+import { ServerClient, type FetchLike } from '../member/transport.js';
+import { startedByHookHost } from '../hooks/host.js';
+import { canonicalRootIdentity } from '../utils/git-files.js';
+
+/** How long the earlier servers have to answer, all together. */
+const COUNT_DEADLINE_MS = 3_000;
+const DISMISS = 'myco cutover --dismiss-earlier-copies';
+
+export interface LeftBehindDeps {
+  fetch?: FetchLike;
+  env?: NodeJS.ProcessEnv;
+  /** Whether a person reads the output; by default, whether it is a terminal no agent's session is known to have opened. */
+  terminal?: boolean;
+}
+
+/** Whether a person reads the output: a terminal, and not one an agent's session is known to have opened. */
+export const personReads = (deps: Pick<LeftBehindDeps, 'terminal' | 'env'>): boolean =>
+  deps.terminal ?? (process.stdout.isTTY === true && !startedByHookHost(deps.env ?? process.env));
+
+/** What one earlier server and project still holds. */
+interface Remaining {
+  /** The records whose sessions are the person's to hear of; none where every folder's earlier address is the server in use now. */
+  left: EndedConnection[];
+  /** The records whose earlier address is the server their folder uses now. */
+  here: EndedConnection[];
+  /** How many of the person's sessions are there, or null where that is not known. */
+  held: number | null;
+}
+
+/** Asks with the sign-ins as this machine holds them: none is renewed, so no lock is held, nothing is written, and one that is over is an answer without a number. */
+async function remaining(all: readonly EndedConnection[], mycoHome: string, deps: LeftBehindDeps, budget: RequestBudget): Promise<Remaining> {
+  const { serverUrl, projectId } = all[0]!;
+  const client = (record: { serverUrl: string; token: string }): ServerClient => new ServerClient({ serverUrl: record.serverUrl, token: record.token, projectId }, deps.fetch ?? globalThis.fetch, { mycoHome });
+  const unknown: Remaining = { left: [...all], here: [], held: null };
+  try {
+    const membership = readDeploymentMembership(serverUrl, mycoHome);
+    if (membership === null) return unknown;
+    const earlier = client(membership);
+    const moved = all.map(one => {
+      const now = readRegistryEntryResult(one.root, mycoHome);
+      return now.status === 'present' && now.entry.projectId === projectId ? now.entry : null;
+    });
+    const identity = async (at: ServerClient): Promise<string | null> => {
+      const answer = await readDeploymentIdentity(at, budget).catch(() => null);
+      return answer?.state === 'known' ? answer.id : null;
+    };
+    const before = moved.some(entry => entry !== null) ? await identity(earlier) : null;
+    const same = await Promise.all(moved.map(async entry => before !== null && entry !== null && await identity(client(entry)) === before));
+    const here = all.filter((_, at) => same[at]);
+    const others = all.filter((_, at) => !same[at]);
+    // Someone else's number would be a number about someone else.
+    const own = others.filter(({ memberId }) => memberId === undefined || membership.memberId === undefined || memberId === membership.memberId);
+    if (own.length === 0) return { left: others, here, held: null };
+    const answer = await earlier.postPersisted(OWN_SESSION_COUNT_PATH, {}, budget, 'none').catch(() => null);
+    const held = answer?.class === 'acked' ? answer.body.count : undefined;
+    return { left: own, here, held: typeof held === 'number' && Number.isSafeInteger(held) && held >= 0 ? held : null };
+  } catch { return unknown; }
+}
+
+/** Whether capture for that connection still waits on this machine to be sent there. */
+const stillSending = (one: EndedConnection, mycoHome: string): boolean => {
+  const spool = new MemberSpool(memberRoutingIdentity(one), { mycoHome, initialize: false, createReadLocks: false });
+  return spool.sessionIds().length + spool.transcriptBacklogIds().length > 0;
+};
+
+function sessionsLeft(held: number | null): string {
+  if (held === null) return 'Some of your sessions may still be there; they could not be counted.';
+  const number = held.toLocaleString('en-US');
+  return held >= OWN_SESSION_COUNT_MAX ? `${number} or more of your sessions are still there.` : `${number} of your sessions ${held === 1 ? 'is' : 'are'} still there.`;
+}
+
+const NEXT = `An administrator of that server can delete sessions, each on its own page. To stop seeing this, run \`${DISMISS}\`.`;
+
+export interface LeftBehindLine { serverUrl: string; projectId: string; line: string }
+
+/** One line for each earlier server and project, in the words `opening` starts it with. What nothing is left of is forgotten and not said. */
+async function lines(records: readonly EndedConnection[], opening: (one: EndedConnection) => string, mycoHome: string, deps: LeftBehindDeps): Promise<LeftBehindLine[]> {
+  if (records.length === 0 || !personReads(deps)) return [];
+  const places = new Map<string, EndedConnection[]>();
+  for (const one of records) {
+    const place = JSON.stringify([one.serverUrl, one.projectId]);
+    places.set(place, [...(places.get(place) ?? []), one]);
+  }
+  const budget: RequestBudget = { connectTimeoutMs: COUNT_DEADLINE_MS, requestTimeoutMs: COUNT_DEADLINE_MS, capped: true, signal: AbortSignal.timeout(COUNT_DEADLINE_MS) };
+  const asked = await Promise.all([...places.values()].map(all => remaining(all, mycoHome, deps, budget)));
+  const done = asked.flatMap(({ left, here, held }) => held === 0 && left.length > 0 && !stillSending(left[0]!, mycoHome) ? [...here, ...left] : here);
+  if (done.length > 0) forgetIfFree(done, mycoHome);
+  return asked.flatMap(({ left: [one], held }) => one === undefined || held === 0 ? []
+    : [{ serverUrl: one.serverUrl, projectId: one.projectId, line: `${opening(one)} ${sessionsLeft(held)} ${NEXT}` }]);
+}
+
+/** Forget what is dealt with, unless another command holds the registry: then it is asked and forgotten the next time. Answers whether it was forgotten. */
+function forgetIfFree(done: readonly EndedConnection[], mycoHome: string): boolean {
+  const lease = acquireRegistryLock(mycoHome);
+  if (!lease.acquired) return false;
+  try { forgetLeftBehind(done, mycoHome); return true; } finally { lease.lock.release(); }
+}
+
+/** What `myco member status` and `myco doctor` keep saying until it is dealt with: of every repository, or of the one whose folder is named. */
+export const leftBehindLines = (mycoHome: string, deps: LeftBehindDeps, root?: string): Promise<LeftBehindLine[]> =>
+  lines(leftBehind(mycoHome).filter(({ identity }) => root === undefined || identity === canonicalRootIdentity(root)), one => `${one.root} sent to ${one.serverUrl} before.`, mycoHome, deps);
+
+/** What the command that just replaced these connections says of them. `named` says which repository, where the command connects several. */
+export const replacedLines = async (replaced: readonly EndedConnection[], mycoHome: string, deps: LeftBehindDeps, named = false): Promise<string[]> =>
+  (await lines(replaced, one => `${named ? one.root : 'This repository'} sent to ${one.serverUrl} until now.`, mycoHome, deps)).map(({ line }) => line);
+
+/** Forget every earlier server at the person's word. Answers what was forgotten. */
+export function dismissLeftBehind(mycoHome: string): EndedConnection[] {
+  const held = leftBehind(mycoHome);
+  if (held.length > 0 && !forgetIfFree(held, mycoHome)) throw new Error('another Myco command is changing this machine\'s connections, so nothing was dismissed. Run this again in a moment.');
+  return held;
+}

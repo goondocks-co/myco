@@ -1005,6 +1005,38 @@ describe('a repository left with myco member leave', () => {
     expect(spawned).toHaveLength(1);
   });
 
+  it('is told on a terminal where it sent before once "Needs you" connects it to another server, and no hook or request says so', async () => {
+    const root = repository(path.join(base, 'Repos'), 'widget', 'https://github.com/acme/widget.git');
+    const earlier = await rig.otherMachine();
+    writeRegistryEntry({ version: REGISTRY_VERSION, root, projectId: 'proj_earlier', serverUrl: 'https://work.example', token: earlier.token, machineId: TEST_MACHINE_ID, joinedAt: 1, updatedAt: 1 }, { mycoHome });
+    const { fetch, requests } = recordingFetch(rig.fetch);
+    const answered: string[] = [];
+    const output = { mycoHome, cwd: root, fetch, spawn, stdout: (line: string) => { answered.push(line); }, stderr: (line: string) => { answered.push(line); } };
+    await runMemberCli(['leave', '--root', root], output);
+    answered.length = 0;
+    requests.length = 0;
+    const connect = { [rootKeyFor(root, mycoHome)]: '' };
+    cacheMachineSettings(SERVER_URL, { leaves: { 'capture.auto_join_roots': [path.join(base, 'Repos')], 'capture.connect_roots': connect } }, mycoHome);
+    const hook = async (name: Parameters<typeof runHook>[0], event: string, more = {}) => {
+      const { stdout, stderr } = await runHook(name, { session_id: 'sess-w', hook_event_name: event, cwd: root, transcript_path: transcript(root, 'sess-w'), ...more }, { helpers: 'run', fetch, helperSpawn: spawn });
+      answered.push(stdout, stderr);
+    };
+    await hook('session-start', 'SessionStart');
+    expect((await runAutoJoin(['--root', root], output))[0]).toMatchObject({ result: 'joined' });
+    await hook('session-start', 'SessionStart');
+    await hook('user-prompt-submit', 'UserPromptSubmit', { prompt: 'where did this repository send before?' });
+    await hook('stop', 'Stop');
+    await runMemberCli(['export'], output);
+    expect(readRegistryEntry(root, mycoHome)?.serverUrl).toBe(SERVER_URL);
+    expect(requests.map((request) => request.path)).toContain('/context/prompt');
+    const log = helperLogPath(mycoHome);
+    const carried = JSON.stringify([answered, requests, fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '']);
+    for (const word of ['work.example', 'proj_earlier', 'until now', 'still there']) expect({ word, carried: carried.includes(word) }).toEqual({ word, carried: false });
+    answered.length = 0;
+    await runMemberCli(['status'], { ...output, terminal: true });
+    expect(answered.filter((line) => line.includes('work.example'))).toEqual([expect.stringContaining(`${root} sent to https://work.example before. Some of your sessions may still be there;`)]);
+  });
+
   it('is joined again by myco member join, which ends even a logout opt-out', async () => {
     const root = repository(path.join(base, 'Repos'), 'widget', 'https://github.com/acme/widget.git');
     await join(['--root', root]);

@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import { clearLeft, clearPendingImport, foldersAwaitingProject, dropJoinRequest, markLeft, rootKeyFor, rootKeysFor } from './auto-join.js';
+import type { EndedConnection } from './left-behind.js';
 import { forgetConnectRoot } from './machine-settings.js';
 import { deploymentUrl, disconnectRootBindings, listRegistryEntriesResult, readRegistryEntryResult, withRegistryLock, writeRegistryEntry, type RegistryEntry } from './registry.js';
 import { memberRoutingIdentity, retirement, retirementPath, sameRoutingIdentity, type MemberRoutingIdentity } from './routing.js';
@@ -65,16 +66,16 @@ export function keptCaptureNext(route: MemberRoutingIdentity, home: string): str
     : 'Once an administrator adds you, run `myco member join` in its folder to connect it again and send what is kept.';
 }
 
-/** Publish the granted binding and lift its local opt-outs in the same registry transaction. */
-export function connectProject(entry: RegistryEntry, opts: { mycoHome: string; locked?: boolean; resolveConflict?: boolean }): void {
+/** Publish the granted binding and lift its local opt-outs in the same registry transaction. Answers the connections to other Deployments it replaced. */
+export function connectProject(entry: RegistryEntry, opts: { mycoHome: string; locked?: boolean; resolveConflict?: boolean }): EndedConnection[] {
   const home = opts.mycoHome;
   const connect = () => {
-    writeRegistryEntry(entry, { ...opts, locked: true });
+    const replaced = writeRegistryEntry(entry, { ...opts, locked: true });
     clearLeft(rootKeyFor(entry.root, home), home);
     clearRegistryRetirement(entry, home);
+    return replaced;
   };
-  if (opts.locked) connect();
-  else withRegistryLock(connect, home);
+  return opts.locked ? connect() : withRegistryLock(connect, home);
 }
 
 function clearRegistryRetirement(route: MemberRoutingIdentity, home: string): void {

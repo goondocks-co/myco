@@ -290,6 +290,10 @@ export const PLAN_STATUSES = planStatus.values;
  */
 export const LEGACY_IMPORT_ADAPTER = 'legacy-import';
 export const LEGACY_HISTORY_PATH = '/import/legacy-history';
+/** The member route answering how many sessions of one Project the asking member uploaded and still has there. */
+export const OWN_SESSION_COUNT_PATH = '/members/sessions/count';
+/** The highest number {@link OWN_SESSION_COUNT_PATH} answers: it stands for this many or more. */
+export const OWN_SESSION_COUNT_MAX = 1000;
 export const LEGACY_HISTORY_MAX_EVENTS = 1000;
 export interface LegacyHistoryIdentities {
   eventGroups: string[][];

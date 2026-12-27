@@ -36,6 +36,7 @@ describe('route table', () => {
     '/members/raw-claims', '/members/ownership', '/members/ownership/transfer', '/members/roles', '/members/projects/{projectId}/members/{memberId}',
     '/members/status',        // a read of Deployment health
     '/import/plan',           // advice on what to ship; stores nothing
+    '/members/sessions/count', // the member's own number of sessions in a Project; stores nothing
     '/import/legacy-history', // source completion evidence; stores nothing
     '/spores/save', '/spores/list', '/spores/get', '/spores/resolve',  // the member's own spore surface
     '/context/prompt', '/context/session', '/context/discard',          // context reads and selection release

@@ -31,6 +31,7 @@
   "member POST /members/raw-claims",
   "member POST /members/roles",
   "member POST /members/server-updates/automatic",
+  "member POST /members/sessions/count",
   "member POST /members/settings",
   "member POST /members/status",
   "member POST /members/uncaptured",

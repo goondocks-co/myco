@@ -46,7 +46,7 @@ afterEach(() => {
   process.exitCode = 0;
 });
 
-const join = (): void => writeRegistryEntry({
+const join = () => writeRegistryEntry({
   version: REGISTRY_VERSION, projectId: 'proj_1', serverUrl: SERVER, token: TOKEN, root, machineId: 'm1', joinedAt: 1, updatedAt: 1,
 }, { mycoHome });
 
