@@ -6,7 +6,7 @@ import { CLOUDFLARE_ROLLBACK_COMMAND } from '../server/cloudflare-update-receipt
 import { OperatorRefusal, ReleaseNotAnswering } from '../server/cloudflare-operator.js';
 import { awaitOperatorLock, withOperatorLock } from '../runtime/operator-lock.js';
 import { operatorState, requireTarget, sameTarget, type Binding, type Journal } from '../runtime/operator-state.js';
-import { outsideRunnerUpdate } from '../runner/update.js';
+import { afterRunnerUpdate, outsideRunnerUpdate } from '../runner/update.js';
 import { fetchMycoReleases, ReleaseSourceUnavailable } from './release-resolver.js';
 import type { GitHubRelease } from './release-assets.js';
 import { resolve, resumeProgram, stage, verifiedProgram } from './server-release.js';
@@ -307,12 +307,9 @@ export async function settleAttempt(operator: Operator, options: OperatorOptions
   }
 }
 
-/** Waits for the runner's own update before an action takes the operation lock, so that other commands on the server go on meanwhile. The action still excludes one that begins later. */
-export const afterRunnerUpdate = (options: OperatorOptions): Promise<void> => outsideRunnerUpdate(options.mycoHome, async () => {}, options.runnerWait);
-
 export async function rollbackServer(options: HostedOptions) {
   const home = options.mycoHome;
-  await afterRunnerUpdate(options);
+  await afterRunnerUpdate(home, options.runnerWait);
   return operatorAction(options, async operator => {
     const result = await outsideRunnerUpdate(home, () => settleAttempt(operator, options, 'rollback'), options.runnerWait);
     if (!result.stop || !result.versionId) throw new Error('Rollback result unconfirmed. Run myco server status.');
@@ -324,7 +321,7 @@ export async function rollbackServer(options: HostedOptions) {
 /** Only the selected release may deploy. */
 export async function runServerProgram(options: OperatorOptions, attempt: string) {
   const home = options.mycoHome;
-  await afterRunnerUpdate(options);
+  await afterRunnerUpdate(home, options.runnerWait);
   await operatorAction(options, async operator => {
     const job = stateFor(options).readAttempt(home);
     if (!job || attempt !== job.attempt || job.protocol !== SERVER_UPDATE_PROTOCOL ||

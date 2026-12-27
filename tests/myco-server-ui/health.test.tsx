@@ -232,6 +232,7 @@ describe('Health', () => {
       ['an online runner with no agent it can use', {}, { agents: { data: agents('stopped'), ...READ } }, { runners: 'no' }],
       ['work waiting on a rejected key', { workers: { ...STATUS.workers, queue: { ...STATUS.workers.queue, reasons: [{ reason: 'invalid_key', count: 2 }] } } } as unknown as Partial<StatusResponse>, {}, { runners: 'attention' }],
       ['its only runner finishing an update, with work waiting for it', updating, {}, {}],
+      ['its only runner finishing an update, before its agents could be read', updating, { agents: { data: { ...agents('stopped'), runners: agents('stopped').runners.map((each) => ({ ...each, standings: each.standings.map((standing) => ({ ...standing, state: 'unknown' as const })) })) }, ...READ } }, {}],
       ['its only runner finishing an update, with no agent it can use', updating, { agents: { data: agents('stopped'), ...READ } }, { runners: 'no' }],
       ['no queue fact', { workers: { ...STATUS.workers, queue: undefined } } as unknown as Partial<StatusResponse>, {}, { runners: 'unknown' }],
       ['the budget reached', { budget: { ...STATUS.budget, automaticUsd: 20 } } as Partial<StatusResponse>, {}, { budget: 'attention' }],

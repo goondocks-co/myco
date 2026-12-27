@@ -45,8 +45,7 @@ export function kickTarget(home: string, kind: Target, reason: Kick, serverUrl?:
       if (recoveryBlocked(home)) return;
       const attempt = localAttemptId(home, kind);
       // The server hints only at what it has not accepted yet: someone is waiting, and nothing has changed.
-      const asked = reason === 'hint' && (serverUrl === undefined || new URL(serverUrl).origin === (attemptFile.read(home) ?? bindingFile.read(home))?.origin);
-      if (operatorRecovery.waiting(home, attempt, asked ? UNACCEPTED_PAUSE_MS : undefined)) return;
+      if (operatorRecovery.waiting(home, attempt, reason === 'hint' ? UNACCEPTED_PAUSE_MS : undefined)) return;
       if (attempt) reason = 'recover';
       else {
         const binding = bindingFile.read(home);
@@ -72,7 +71,7 @@ export function kickTarget(home: string, kind: Target, reason: Kick, serverUrl?:
       if (!start.started || start.contained || !start.pid) throw new Error('Start the update from a terminal on the operator machine.');
       return true;
     } catch (error) {
-      finishKick(home, kind, true);
+      finishKick(home, kind, true, error);
       throw error;
     }
   } catch (error) {
