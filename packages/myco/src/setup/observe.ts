@@ -213,7 +213,7 @@ export async function observeSetup(home: string, answers: SetupAnswers, deps: Ob
         const listing = listRegistryEntriesResult(home);
         if (!listing.readable || listing.unavailableEntries > 0) throw new Error('Repository bindings could not all be read.');
         const count = listing.entries.filter(entry => deploymentUrl(entry.serverUrl) === url).length;
-        add('project', count > 0 ? 'complete' : 'absent', count > 0 ? `${count} ${count === 1 ? 'repository sends' : 'repositories send'} to ${url}` : 'Choose a repository with --root, and --project or --new.', url, answers.role === 'create');
+        add('project', count > 0 ? 'complete' : 'absent', count > 0 ? `${count} ${count === 1 ? 'repository sends' : 'repositories send'} to ${url}` : 'Choose a repository with --root, and --project or --new.', url, true);
         return;
       }
       const binding = readRegistryEntryResult(root, home);

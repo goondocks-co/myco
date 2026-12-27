@@ -36,7 +36,7 @@ After you join, ask an administrator to choose **Connect GitHub** for your entry
 
 ### If you already sign in to the dashboard
 
-Run this from the repository you want to connect:
+Run this from the repository you want to connect, or from any other folder to set up only the machine:
 
 ```bash
 myco setup --join <address>

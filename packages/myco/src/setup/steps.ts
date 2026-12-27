@@ -32,6 +32,7 @@ import { deploymentUrl, listDeploymentMembershipsResult, listRegistryEntriesResu
 import { GITHUB_ORG_NAME, hasObservedSetupJourney, planFingerprint, readablePlan, saveSetupFile, setupCloudflareUrl, type SetupFile, type SetupPlan } from '@myco/setup/answers.js';
 import { noAgentHere, observeSetup, type Observation, type ObserveDeps } from '@myco/setup/observe.js';
 import { askOnTerminal, askRequired, confirm, type Ask } from '@myco/setup/prompt.js';
+import { machineAutoJoinLeaves } from '@myco/member/machine-settings.js';
 import { captureFoldersWords, settleCaptureFolders } from '@myco/setup/capture-folders.js';
 import { planCutover, runCutover, cutoverSourcePlan, cutoverReconciliation, type CutoverDeps, type CutoverPlan } from '@myco/cli/cutover.js';
 import { checkCutoverDestinations } from '@myco/cli/cutover-destinations.js';
@@ -130,9 +131,10 @@ export async function consentToPlan(input: {
   const fingerprint = planFingerprint(input.plan);
   const previous = input.file.consented[input.id];
   if (previous === fingerprint) return;
-  input.out(`${input.question}\n${readablePlan(input.plan)}`);
+  const approved = previous === undefined && input.yes;
+  input.out(`${approved ? input.question.replace(/\?$/, '.') : input.question}\n${readablePlan(input.plan)}`);
   if (previous !== undefined) input.out('This plan changed; its previous consent no longer applies.');
-  if (!(previous === undefined && input.yes)
+  if (!approved
     && !await confirm(input.ask, 'Approve this plan?', previous === undefined ? '--yes or an interactive terminal' : 'an interactive terminal (changed plans require fresh consent)')) {
     throw new Error('Plan declined; run myco setup again when ready.');
   }
@@ -560,7 +562,7 @@ const STEPS: readonly SetupStep[] = [
   {
     id: 'project', requires: ['deployment.health', 'machine.signin', 'machine.credential', 'project'], applies: isMember,
     act: async (ctx) => {
-      if (isCreate(ctx) && !ctx.file.answers.root) return;
+      if (!ctx.file.answers.root) return;
       if (fact(ctx, 'project')?.state === 'complete') {
         if (ctx.newProjectChanged) throw new Error('This repository already has a Project. Choose another --root for --new, or use myco member join to change its connection.');
         if (!ctx.explicitProject) return;
@@ -735,6 +737,7 @@ export async function conductSetup(home: string, file: SetupFile, deps: SetupDep
   const summary = isMember(ctx)
     ? answers.root ? `Setup connected ${path.resolve(answers.root)} to ${projectUrl}. Start a session in your agent here, then open ${projectUrl}.`
       : project?.state === 'complete' ? `Your Myco is ready at ${answers.url}, and this machine is signed in. Start a session in your agent in a connected repository, then open ${answers.url}.`
+      : machineAutoJoinLeaves(answers.url, home).autoJoinRoots.length > 0 ? `Your Myco is ready at ${answers.url}, and this machine is signed in. Start a session in your agent in one of those repositories, then open ${answers.url}.`
       : `Your Myco is ready at ${answers.url}, and this machine is signed in. Next, run myco setup --join ${answers.url} from a git repository to connect a project.`
     : `Runner setup for ${answers.url}. Review this machine on ${answers.url}/runners.`;
   if (isMember(ctx)) ctx.out(captureFoldersWords(answers.url, home));

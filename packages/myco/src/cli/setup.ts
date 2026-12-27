@@ -5,6 +5,7 @@ import { resolveMycoHome } from '@myco/paths/home.js';
 import { normalizeMemberServerAddress } from '@myco/member/server-url.js';
 import { parseJoinCode } from '@myco/member/join-code.js';
 import { repoVerdict } from '@myco/member/git-verdict.js';
+import { assertSafeProjectRoot, isTooBroadForProject } from '@myco/project-root.js';
 import { UNUSUAL } from '@myco/utils/git-files.js';
 import { runGitAnswer } from '@myco/utils/git.js';
 import { resolveMemberProjectRoot } from '@myco/member/credential.js';
@@ -301,11 +302,14 @@ async function runSetup(args: readonly string[], deps: SetupDeps): Promise<numbe
     if (options.captureFolders !== undefined && file.answers.role === 'runner') throw new Error(`${CAPTURE_FOLDER_FLAG} and ${NO_CAPTURE_FOLDERS_FLAG} are for a machine that signs in; one that only runs Myco’s work captures nothing by itself.`);
     if (file.answers.role === 'join') {
       const cwd = deps.cwd ?? process.cwd();
-      if (options.answers.root === undefined && file.answers.root !== undefined && statusRepository(file.answers.root) === undefined) {
-        const here = statusRepository(cwd);
-        if (here !== undefined) file.answers.root = here;
-      }
-      file.answers.root ??= resolveMemberProjectRoot(deps.cwd);
+      const here = statusRepository(cwd);
+      const saved = options.answers.root === undefined ? file.answers.root : undefined;
+      // A saved folder that is no repository gives way to the one setup runs in, and is dropped where nothing was ever connected there.
+      if (saved !== undefined && statusRepository(saved) === undefined && (here !== undefined || readRegistryEntryResult(saved, home).status === 'missing')) file.answers.root = here;
+      // Outside a repository a machine joins without one, unless a project was named for this folder.
+      const namesProject = options.answers.project !== undefined || options.answers.newProject !== undefined;
+      file.answers.root ??= here ?? (namesProject ? resolveMemberProjectRoot(cwd) : undefined);
+      if (file.answers.root !== undefined) assertSafeProjectRoot(file.answers.root);
       if (file.answers.runWork === undefined && (!freshJoin || (!options.change && readDeploymentMembershipResult(file.answers.url!, home).status === 'present'))) applyObservedSetupRunWork(file, observeSetupRunWork(home, file.answers.url!));
     }
     if (file.answers.role === 'create') file.answers.root ??= statusRepository(deps.cwd ?? process.cwd());
@@ -334,8 +338,13 @@ function setupJourneyWords(journey: SetupAnswers): string {
   return journey.url ? `starts Myco at ${journey.url}` : journey.target === 'local' ? 'starts Myco on this machine' : 'starts Myco on Cloudflare';
 }
 
-/** Repository identity follows capture's common-directory rule without keeping a git verdict. */
+/** Repository identity follows capture's common-directory rule without keeping a git verdict. A home directory kept in git is no repository to connect. */
 function statusRepository(cwd: string): string | undefined {
+  const root = repositoryAt(cwd);
+  return root === undefined || isTooBroadForProject(root) ? undefined : root;
+}
+
+function repositoryAt(cwd: string): string | undefined {
   const verdict = repoVerdict(cwd, process.env, { mycoHome: null });
   if (verdict === null) return undefined;
   try {

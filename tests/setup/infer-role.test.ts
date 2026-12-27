@@ -214,8 +214,8 @@ it('re-infers after leaving the observed Deployment without signing back in or r
   const calls: string[] = [];
   lines = []; errors = [];
   expect(await run(['--cutover', '--yes', '--no-agents', '--no-runner'], { ...deps(), fetch: online(calls),
-    login: async args => { logins.push([...args]); return false; }, join: async () => null,
-  })).toBe(2);
+    login: async args => { logins.push([...args]); return false; }, join: async () => { throw new Error('no repository to connect'); },
+  })).toBe(0);
   expect(logins).toEqual([]);
   expect(calls.length).toBeGreaterThan(0);
   expect(calls.every(url => url === SECOND)).toBe(true);
