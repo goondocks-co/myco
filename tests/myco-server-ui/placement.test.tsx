@@ -231,7 +231,7 @@ it('asks an admin about each person whose work is held, and adds or dismisses th
   mount('/');
   const row = async (title: string) => within((await screen.findByText(title)).closest('li')!);
   const lin = await row('Lin isn’t in Ledger, so their work there is held');
-  expect(lin.getByText(/^Held since .* Their machine keeps it for 7 days, and anything older is lost\./)).toBeTruthy();
+  expect(lin.getByText(/^Held since .* Their machine keeps it for up to 7 days, and only up to a limit\./)).toBeTruthy();
   expect(rawIdsIn(document.body)).toEqual([]);
   server.refusal = refused(409, 'project_archived');
   fireEvent.click(lin.getByRole('button', { name: 'Add to project' }));

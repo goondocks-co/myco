@@ -406,7 +406,7 @@ export function attentionWords(item: AttentionItem, now: number, projectName: (p
     case 'person_held':
       return {
         title: `${memberLabel({ id: item.memberId, label: item.memberLabel }) ?? 'A teammate'} isn’t in ${item.projectName}, so their work there is held`,
-        detail: `Held ${sinceWords(item.since, now)}. Their machine keeps it for ${HELD_CAPTURE_TTL_DAYS} days, and anything older is lost. Add them and what it kept arrives.`,
+        detail: `Held ${sinceWords(item.since, now)}. Their machine keeps it for up to ${HELD_CAPTURE_TTL_DAYS} days, and only up to a limit. Add them so what it still has can arrive.`,
         action: null, held: { memberId: item.memberId, projectId: item.projectId },
       };
     case 'unreadable_secrets':
