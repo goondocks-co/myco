@@ -1,12 +1,11 @@
 import fs from 'node:fs';
-import os from 'node:os';
 import { createHash, randomUUID } from 'node:crypto';
 import { basename, dirname, join, resolve } from 'node:path';
 import { RETIRED_RUN_CREDENTIAL_FILES } from '@myco/paths/retired-run-credentials.js';
 import { getMachineId } from '@myco/machine-id.js';
 import { HARNESS_FACTS } from './harnesses.generated.js';
 import { runHomeName } from './drivers/run-home.js';
-import { bootIdentity, ofThisBoot, processBirth } from '../utils/process-birth.js';
+import { bootMoment, ofThisBoot, processBirth } from '../utils/process-birth.js';
 
 export const RUN_DIRECTORY_MANIFEST = '.myco-run.json';
 const MANIFEST_VERSION = 2;
@@ -220,7 +219,7 @@ export function allocateRunDirectory(root: string, identity: RunDirectoryIdentit
     writeManifest(path, {
       ...recorded, version: MANIFEST_VERSION, directory: basename(path),
       machineId: getMachineId(), platform: process.platform, pid: process.pid, nonce: PROCESS_NONCE, pendingStarts: [], processGroups: [],
-      allocatedAt: Date.now(), births: [], started: { boot: bootIdentity(), at: os.uptime() },
+      allocatedAt: Date.now(), births: [], started: bootMoment(),
     });
   } catch (error) {
     fs.rmSync(path, { recursive: true, force: true });

@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { afterRunnerUpdate, outsideRunnerUpdate, createRunnerUpdateController, runnerUpdateStatePath, cleanupRunnerUpdateGuardian, readRunnerUpdateState, strictRunnerReleaseProbe, withRunnerUpdateState, type RunnerUpdateDeps } from '../../packages/myco/src/runner/update.js';
+import { afterRunnerUpdate, outsideRunnerUpdate, createRunnerUpdateController, runnerUpdateStatePath, cleanupRunnerUpdateGuardian, readRunnerUpdateState, strictRunnerReleaseProbe, startedBeforeThisBoot, withRunnerUpdateState, type RunnerUpdateDeps } from '../../packages/myco/src/runner/update.js';
 import { HELPER_INSTALLATION_WAIT_MS, runRunnerUpdateHelper } from '../../packages/myco/src/runner/update-helper.js';
 import { writeInstallMarker, versionBinaryPath } from '../../packages/myco/src/install/managed-binary.js';
 import { setUpdatePreferences } from '../../packages/myco/src/member/automatic-update-state.js';
@@ -1291,6 +1291,24 @@ for (const failure of ['no-contact', 'refused-contact', 'changed-marker'] as con
     expect(f.recoveries()).toBe(2);
   });
 }
+
+it('holds a restart of the computer against no release on trial, and still refuses one that keeps restarting', async () => {
+  const f = await exhaustedLocalFixture('computer-restarted');
+  const startedAfter = (over: object) => {
+    withRunnerUpdateState(f.home, state => { Object.assign(state.transaction!, over); });
+    f.controller.startup();
+    return readRunnerUpdateState(f.home).transaction!;
+  };
+  const after = startedAfter({ phase: 'probation', startAttempts: 2, startedPid: process.pid, startedBoot: { boot: 'an earlier boot', at: 1, when: 1 }, contactAt: 900_000, firstClaimAt: 900_000, withoutWork: { since: 1, reason: 'no work from its server' } });
+  expect([after.healthRefusal, after.contactAt, after.firstClaimAt, after.withoutWork]).toEqual([undefined, undefined, undefined, undefined]);
+  expect(startedAfter({ startedPid: process.pid + 1 }).healthRefusal).toContain('repeatedly restarted');
+});
+
+it('tells a start in an earlier boot where the system names no boot', () => {
+  const up = (at: number, when: number) => ({ boot: '', at, when: when * 1_000 });
+  // The last has been up for longer than the computer had been at that start, and is still a later boot.
+  expect([up(90, 1_030), up(20, 1_100), up(120, 1_200)].map(here => startedBeforeThisBoot({ startedBoot: up(60, 1_000) }, here))).toEqual([false, true, true]);
+});
 
 it('keeps probation and its open claim recoverable beyond the old guardian cap', async () => {
   const f = await exhaustedLocalFixture('spent-open-claim');

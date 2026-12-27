@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { runRunnerUpdateHelper, HELPER_INSTALLATION_WAIT_MS, type RunnerUpdateHelperDeps } from '../../packages/myco/src/runner/update-helper.js';
-import { readRunnerUpdateState, runnerUpdateStatePath, strictRunnerReleaseProbe, withRunnerUpdateState, type RunnerUpdateTransaction } from '../../packages/myco/src/runner/update.js';
+import { readRunnerUpdateState, runnerUpdateStatePath, strictRunnerReleaseProbe, startMoment, withRunnerUpdateState, type RunnerUpdateTransaction } from '../../packages/myco/src/runner/update.js';
 import { versionBinaryPath, writeInstallMarker } from '../../packages/myco/src/install/managed-binary.js';
 import { writeDeploymentMembership } from '@myco/member/registry.js';
 import { acquireInstallationLease, beginBinaryPublication, publishAdoptedMarker } from '../../packages/myco/src/install/adoption.js';
@@ -340,6 +340,21 @@ describe('runner update helper', () => {
     expect(readRunnerUpdateState(f.home).blockedVersions?.[to]).toBeDefined();
     expect(readRunnerUpdateState(f.home).lastResults?.[serverUrl]?.result).toBe('rolled_back');
     expect(fs.readFileSync(f.binaryPath, 'utf8')).toContain(from);
+  });
+
+  for (const comes of [true, false]) it(`after the computer restarted during the trial, ${comes ? 'waits for the runner to come up' : 'goes back when it never comes up'}`, async () => {
+    const f = fixture(`computer-restarted-${comes}`), { wait, start } = f.deps;
+    fs.copyFileSync(f.target, f.binaryPath);
+    const trial = (over: object) => withRunnerUpdateState(f.home, state => { Object.assign(state.transaction!, { phase: 'probation', contactAt: f.time }, over); });
+    trial({ startAttempts: 2, startedPid: 22222, startedBoot: { boot: 'an earlier boot', at: 1, when: 1 } });
+    // The system takes the start and has not brought the runner up when it answers.
+    f.deps.start = (...service) => { f.deps.start = start; return { ...start!(...service), running: false }; };
+    f.setRunning(false);
+    f.deps.presence = pid => pid === 33333 ? 'present' : 'absent';
+    const comeUp = () => { f.setRunning(true); trial({ startedPid: 33333, startedBoot: startMoment(), completedClaimAt: f.time }); };
+    f.deps.wait = async ms => { await wait!(ms); if (comes) comeUp(); };
+    await runRunnerUpdateHelper(runnerUpdateStatePath(f.home), f.deps);
+    expect([readRunnerUpdateState(f.home).lastResults?.[serverUrl]?.result, fs.readFileSync(f.binaryPath, 'utf8').includes(to)]).toEqual(comes ? ['updated', true] : ['rolled_back', false]);
   });
 
   it('holds a contacted runner in probation until the bounded window ends', async () => {
