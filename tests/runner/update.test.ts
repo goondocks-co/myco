@@ -1302,7 +1302,7 @@ it('holds a restart of the computer against no release on trial, and still refus
   const after = startedAfter({ phase: 'probation', startAttempts: 2, startedPid: process.pid, startedBoot: { boot: 'an earlier boot', at: 1, when: 1 }, contactAt: 900_000, firstClaimAt: 900_000, completedClaimAt: 900_000, withoutWork: { since: 1, reason: 'no work from its server' } });
   expect([after.healthRefusal, after.firstClaimAt, after.completedClaimAt, after.withoutWork]).toEqual([undefined, undefined, undefined, undefined]);
   // It had reached its server: without a network after the restart, the trial still ends when its time is over, and not before.
-  expect([0, RUNNER_UPDATE_PROBATION_MS].map(later => runnerUpdateHealthReady(after, after.contactAt! + later))).toEqual([false, true]);
+  expect([RUNNER_UPDATE_PROBATION_MS - 1, RUNNER_UPDATE_PROBATION_MS].map(later => runnerUpdateHealthReady(after, 1_000_000 + later))).toEqual([false, true]);
   expect(startedAfter({ startedPid: process.pid + 1 }).healthRefusal).toContain('repeatedly restarted');
 });
 
