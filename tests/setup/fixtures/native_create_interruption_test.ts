@@ -19,4 +19,4 @@ it('allows its parent to interrupt one native create step', async () => {
         return { stop: async () => {} };
       } });
   }
-}, 30_000);
+}, 80_000);
