@@ -4,13 +4,13 @@
  * A session's state carries the answer while the session is here, so a hook of a session it knows reads nothing else.
  * State is pruned, expires and can be damaged, so the answer is written to one append-only record for each server
  * before anything of the session is: `[session, member]` a line, or `[session, null]` where it could not be told. The
- * first line of a session stands, whatever any clock says; only `[session, member, 1]`, a person saying it is theirs,
- * settles one that could not be told. A session the record does not list names nobody.
+ * first line of a session stands, whatever any clock says. Where that could not tell, `[session, member, 1]`, a person
+ * saying it is theirs, does; it takes no session from anyone named before. A session the record does not list names nobody.
  */
 import fs from 'node:fs';
 import path from 'node:path';
 import { withFileLockSync } from '../utils/lifecycle-lock.js';
-import { ensureMemberDir, ensurePrivateFile, pathIsAbsent, renameReplacing, reportSkippedPrivateFile } from './store.js';
+import { ensureMemberDir, ensurePrivateFile, pathIsAbsent, readPrivateText, renameKept, reportSkippedPrivateFile } from './store.js';
 
 /** The member a credential says it is; absent where it does not say (a sandbox's environment, a token given by hand). */
 export interface Login { memberId?: string }
@@ -43,7 +43,7 @@ function ownersFile(spoolDir: string): string | null {
 
 /** The text of one file of the record; null where it cannot be read. */
 function readOwners(file: string): string | null {
-  try { return fs.readFileSync(file, 'utf8'); }
+  try { return readPrivateText(file); }
   catch (error) {
     if (pathIsAbsent(file)) return '';
     reportSkippedPrivateFile('session owners', file, { reason: 'unreadable', detail: (error as Error).message });
@@ -69,8 +69,7 @@ export function recordedOwners(spoolDir: string): (sessionId: string) => Owner {
       let line: unknown[] = [];
       try { line = JSON.parse(text.slice(at + 1, text.indexOf('\n', at + 1))); } catch { /* damaged: it cannot be told */ }
       const named = answeredMember(line[1]) ?? null;
-      if (line.length > 2) return named;
-      if (owner === undefined) owner = named;
+      if (owner === undefined || (owner === null && line.length > 2)) owner = named;
     }
     return owner;
   };
@@ -84,7 +83,7 @@ export function recordOwner(spoolDir: string, sessionId: string, owner: string |
   ensurePrivateFile(file);
   const full = (): boolean => (fs.statSync(file, { throwIfNoEntry: false })?.size ?? 0) > OWNERS_MAX_BYTES;
   if (full()) {
-    try { withFileLockSync(`${file}.lock`, () => { if (full()) renameReplacing(file, `${file}.1`); }); }
+    try { withFileLockSync(`${file}.lock`, () => { if (full()) renameKept(file, `${file}.1`); }); }
     catch { /* It grows until a later session can start it anew. */ }
   }
   // One write, closed at both ends, so a line cut short takes no other with it.

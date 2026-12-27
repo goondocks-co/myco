@@ -192,6 +192,26 @@ describe('capture of more than one member', () => {
     expect(new Set(events())).toEqual(new Set(['delivered', 'damaged', 'misdated'].map((id) => `first-2 event ${id}`)));
   });
 
+  it('keeps its member\'s name while the record of names cannot be read or started anew, and nobody claims it then', async () => {
+    const mycoHome = tempMycoHome();
+    signIn(mycoHome, 'mem_first', 'first-1');
+    const spool = captured(mycoHome, 'delivered');
+    const record = path.join(mycoHome, 'member', 'session-owners', `${deploymentKeyFor(A)}.log`), older = `${record}.1`;
+    fs.appendFileSync(record, `\n["filler","${'x'.repeat(1024 * 1024)}"]\n`);
+    // The older file cannot be read, nor replaced by the one that is full.
+    fs.mkdirSync(path.join(older, 'held'), { recursive: true });
+    captured(mycoHome, 'begun-then');
+    updateSessionState(spool.dir, 'delivered', (state) => { state.memberId = null; });
+    signIn(mycoHome, 'mem_second', 'second-1');
+    const said: string[] = [];
+    await runMemberCli(['claim', '--server', A], { mycoHome, stdout: () => {}, stderr: (line) => said.push(line) });
+    expect(said.join('')).toContain('2 sessions stay here');
+    process.exitCode = 0;
+    fs.rmSync(older, { recursive: true });
+    expect(['delivered', 'begun-then', 'filler'].map((id) => spool.ownerOf(id))).toEqual(['mem_first', 'mem_first', 'x'.repeat(1024 * 1024)]);
+    expect(untoldOwnerLines(mycoHome)).toEqual([]);
+  });
+
   it('is left out of every report to someone else', () => {
     const mycoHome = tempMycoHome();
     signIn(mycoHome, 'mem_first', 'first-1');
@@ -264,6 +284,16 @@ describe('capture of more than one member', () => {
     signIn(mycoHome, 'mem_third', 'third-1');
     reviewWaitingMembers(mycoHome, start + 200 * DAY);
     expect(spool.sessionIds().sort()).toEqual(['of-nobody', 'of-second']);
+  });
+
+  it('ends after ninety days also where only the record names its member', () => {
+    const mycoHome = tempMycoHome();
+    signIn(mycoHome, 'mem_first', 'first-1');
+    const spool = captured(mycoHome, 'of-first');
+    updateSessionState(spool.dir, 'of-first', (state) => { delete state.memberId; delete state.startedAt; });
+    signIn(mycoHome, 'mem_second', 'second-1');
+    waited(mycoHome, Date.UTC(2027, 0, 1), Date.UTC(2027, 0, 8) + PENDING_UNASKED_TTL_MS);
+    expect(spool.sessionIds()).toEqual([]);
   });
 
   it('is not removed from under a person who signs in as its time runs out, moves by no look that only reports, and stops nothing when it cannot be looked at', async () => {

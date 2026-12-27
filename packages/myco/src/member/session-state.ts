@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { withFileLockSync } from '../utils/lifecycle-lock.js';
 import { REFUSAL_RETRY_INITIAL_MS, REFUSAL_RETRY_MAX_MS } from './constants.js';
-import { ensurePrivateFile, readPrivateJson, reportSkippedPrivateFile, writePrivateFileAtomic } from './store.js';
+import { ensurePrivateFile, readPrivateJson, renameKept, reportSkippedPrivateFile, writePrivateFileAtomic } from './store.js';
 import { CaptureLossLedger, type CaptureLoss } from './capture-loss.js';
 import { recordedOwners, type Owner } from './session-owner.js';
 
@@ -320,12 +320,13 @@ export function readSessionStateResultUnlocked(spoolDir: string, sessionId: stri
   return reportable ? read : { ok: false, reason: 'invalid', detail: 'a reported field is not a number a report can use' };
 }
 
-/** Whose a session is: what its state says of one begun, else what the record of its server does. A state that cannot be read says it cannot be told, unless the record knows. */
+/** Whose a session is: what its state says of one begun, else what the record of its server does. Where the state cannot be read, or could not tell as it was written, that stands only until the record can. */
 export function sessionOwner(spoolDir: string, sessionId: string, recorded: (sessionId: string) => Owner = recordedOwners(spoolDir)): Owner {
   const read = readStateFile(spoolDir, sessionId);
-  if (read.ok && (read.state.memberId !== undefined || read.state.startedAt !== undefined)) return read.state.memberId;
+  const said = read.ok ? read.state.memberId : read.reason === 'missing' ? undefined : null;
+  if (typeof said === 'string' || (said === undefined && read.ok && read.state.startedAt !== undefined)) return said;
   const owner = recorded(sessionId);
-  return owner === undefined && !read.ok && read.reason !== 'missing' ? null : owner;
+  return owner === undefined ? said : owner;
 }
 
 /** The state as last written; a missing, loose-moded, malformed or invalid file reads as empty (all but missing with one stderr line), and one that is there still says whose the session is or that it cannot be told. */
@@ -374,7 +375,7 @@ export function writeSessionStateUnlocked(store: SessionStore, sessionId: string
   }
   const previous = readStateFile(spoolDir, sessionId);
   // What could not be read is kept beside what takes its place: it may be all that says whose the session is.
-  if (!previous.ok && previous.reason !== 'missing') fs.renameSync(sessionStatePath(spoolDir, sessionId), `${sessionStatePath(spoolDir, sessionId)}${UNREADABLE_SUFFIX}`);
+  if (!previous.ok && previous.reason !== 'missing') renameKept(sessionStatePath(spoolDir, sessionId), `${sessionStatePath(spoolDir, sessionId)}${UNREADABLE_SUFFIX}`);
   const prior = previous.ok ? previous.state.transcript : undefined;
   if (prior !== undefined && state.transcript !== undefined && prior.path !== state.transcript.path &&
       (isMemberOwnedTranscriptPath(prior.path) || pointerBehind(prior))) {

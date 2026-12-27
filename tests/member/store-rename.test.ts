@@ -3,7 +3,7 @@
  * for a moment (a scanner, the indexer) is refused with EPERM, EACCES or EBUSY, and is tried again before it fails.
  */
 import { describe, expect, it } from 'bun:test';
-import { renameReplacing } from '@myco/member/store.js';
+import { readPrivateText, renameReplacing } from '@myco/member/store.js';
 
 const refusal = (code: string) => Object.assign(new Error(code), { code });
 
@@ -30,5 +30,12 @@ describe('a rename onto a member file', () => {
     let calls = 0;
     expect(() => renameReplacing('/no-such.tmp', '/a', { platform: 'win32', wait: () => {}, rename: () => { calls += 1; throw refusal('EACCES'); } })).toThrow('EACCES');
     expect(calls).toBe(9);
+  });
+
+  it('and a read of one, are tried again alike', () => {
+    let calls = 0;
+    expect(readPrivateText('/a', { platform: 'win32', wait: () => {}, read: () => { calls += 1; if (calls < 3) throw refusal('EBUSY'); return 'text'; } })).toBe('text');
+    expect(() => readPrivateText('/a', { platform: 'linux', wait: () => {}, read: () => { calls += 1; throw refusal('EACCES'); } })).toThrow('EACCES');
+    expect(calls).toBe(4);
   });
 });

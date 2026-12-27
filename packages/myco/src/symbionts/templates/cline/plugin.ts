@@ -245,11 +245,14 @@ function routingKeyFor(directory: string, refresh = true): string | null {
 /** The member signed in at the Deployment a routing key names, read as a session is first captured; undefined where the credential is the environment's or none is said, null where it could not be read. */
 function signedInMember(directory: string, routingKey: string): string | null | undefined {
   if (MYCO_CREDENTIAL_SOURCE !== "registry") return undefined;
-  try {
+  for (let attempt = 1; ; attempt += 1) try {
     const held = JSON.parse(nodeFs.readFileSync(join(resolveMycoHome(directory), "member", "deployments", `${routingKey.split("/")[0]}.json`), "utf8")) as { memberId?: unknown };
     return typeof held.memberId === "string" && held.memberId.length > 0 ? held.memberId : undefined;
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    const code = (error as NodeJS.ErrnoException).code ?? "";
+    if (code === "ENOENT") return undefined;
+    // Windows refuses a file another process has open for a moment; that says nothing of who is signed in.
+    if (attempt <= 4 && process.platform === "win32" && ["EPERM", "EACCES", "EBUSY"].includes(code)) { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10 * attempt); continue; }
     noteOnce(`member-${directory}`, `${directory}: who is signed in could not be read — what is captured now waits on this machine; \`myco doctor\` says what to do`);
     return null;
   }

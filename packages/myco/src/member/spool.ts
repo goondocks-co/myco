@@ -309,7 +309,7 @@ export class MemberSpool {
     if (!lease.acquired) return false;
     try {
       ensurePrivateFile(bufferLockPath(this.dir, sessionId));
-      if (!retireSessionFiles(this.dir, sessionId, (state) => over(state.memberId), { undelivered: true })) return false;
+      if (!retireSessionFiles(this.dir, sessionId, () => over(this.ownerOf(sessionId)), { undelivered: true })) return false;
       this.clearTranscriptBacklog(sessionId);
       if (!keepBytes) fs.rmSync(this.blobsDirFor(sessionId), { recursive: true, force: true });
       return true;
@@ -577,8 +577,9 @@ export class MemberSpool {
       let begun: SessionState | undefined;
       if (begunBy !== undefined && state.startedAt === undefined) {
         const recorded = recordedOwners(this.dir)(sessionId);
-        if (recorded !== undefined) state.memberId ??= recorded;
-        else if (state.memberId === undefined && begunBy.memberId !== undefined && isEmptyFile(file)) state.memberId = recordOwner(this.dir, sessionId, begunBy.memberId);
+        // Written down also where the record cannot be read just now: whoever is first in it stands once it can.
+        if (typeof recorded !== 'string' && state.memberId === undefined && begunBy.memberId !== undefined && isEmptyFile(file)) state.memberId = recordOwner(this.dir, sessionId, begunBy.memberId);
+        else if (recorded !== undefined) state.memberId ??= recorded;
         state.startedAt = now;
         begun = structuredClone(state);
       }

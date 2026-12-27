@@ -126,14 +126,15 @@ export function untoldOwnerLines(mycoHome: string): string[] {
   });
 }
 
-/** Make every session kept for a server whose member cannot be told `memberId`'s, who says so: how many. */
-export function claimUntold(serverUrl: string, memberId: string, mycoHome: string): number {
+/** Make every session kept for a server whose member cannot be told `memberId`'s, who says so, but none the record says is someone else's or cannot be read for: how many are, and how many are left. */
+export function claimUntold(serverUrl: string, memberId: string, mycoHome: string): { claimed: number; left: number } {
   const sessions = untoldSessions(mycoHome).get(deploymentUrl(serverUrl)) ?? [];
-  for (const { spool, sessionId } of sessions) {
-    recordOwner(spool.dir, sessionId, memberId, true);
+  const claimed = sessions.filter(({ spool, sessionId }) => {
+    if (recordOwner(spool.dir, sessionId, memberId, true) !== memberId) return false;
     updateSessionState(spool, sessionId, (state) => { state.memberId ??= memberId; });
-  }
-  return sessions.length;
+    return true;
+  }).length;
+  return { claimed, left: sessions.length - claimed };
 }
 
 /** What a person is told of the capture that waits here for someone else to sign in: one line for each server. */
