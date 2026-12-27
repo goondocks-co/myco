@@ -45,7 +45,8 @@ export function kickTarget(home: string, kind: Target, reason: Kick, serverUrl?:
       if (recoveryBlocked(home)) return;
       const attempt = localAttemptId(home, kind);
       // The server hints only at what it has not accepted yet: someone is waiting, and nothing has changed.
-      if (operatorRecovery.waiting(home, attempt, reason === 'hint' ? UNACCEPTED_PAUSE_MS : undefined)) return;
+      const asked = reason === 'hint' && (serverUrl === undefined || new URL(serverUrl).origin === (attemptFile.read(home) ?? bindingFile.read(home))?.origin);
+      if (operatorRecovery.waiting(home, attempt, asked ? UNACCEPTED_PAUSE_MS : undefined)) return;
       if (attempt) reason = 'recover';
       else {
         const binding = bindingFile.read(home);
@@ -96,7 +97,7 @@ export function finishKick(home: string, kind: Target, failed: boolean, why?: un
         operatorRecovery.clear(home);
       }
       const said = why instanceof Error ? why.message.trim().split('\n')[0]!.slice(0, 300) : '';
-      operatorLog(home, failed ? `Failed. ${note?.message ?? (said || `Run myco server update --target ${kind} for details.`)}` : 'Finished.');
+      operatorLog(home, failed ? `Failed. ${said || note?.message || `Run myco server update --target ${kind} for details.`}` : 'Finished.');
     });
   } catch (error) { console.error('Could not record the operator result:', String(error)); }
 }

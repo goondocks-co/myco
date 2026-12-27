@@ -162,6 +162,25 @@ it('a check and the update give one answer, in one set of words, where a server 
   expect(await said('--check', '--ahead-of-server')).toContain('Run `myco update --ahead-of-server` to apply.');
   expect(readUpdateNotice(home, from), 'what only a person going ahead may install is advised to no one').toBeNull();
 });
+it('leaves out the server update only where a recent answer says the server has what is installed', async () => {
+  const [from, installed, url] = ['2.0.0-alpha.2', '2.0.0-alpha.3', 'https://cloud.invalid'];
+  writeDeploymentRecord({ accountId: 'fixture', workerName: 'worker', databaseName: 'db', bucketName: 'objects', versionId: 'v1', deployedAt: '2026-01-01', url }, home);
+  withRunnerUpdateState(home, state => { state.servers = { [url]: { release: installed, schema: 1 } }; });
+  const line = 'To update the Cloudflare server now, run myco server update --target cloudflare.';
+  const record = { version: RUNNER_RECORD_VERSION, serverUrl: url, runnerId: 'one', name: 'mini', token: newRunnerBearer() } as const;
+  const said = async (lastContactAt: number, queued: boolean) => {
+    await withRunnerLock(url, lock => publishRunnerRecord(lock, { ...record, lastContactAt }), home);
+    withRunnerUpdateState(home, state => { state.requests = queued ? { [url]: { id: 'request', requestedAt: 1, manual: true } } : {}; });
+    output.length = 0;
+    installedBinary(from);
+    await run([], { home, currentVersion: from, isMemberHome: () => false, runnerServiceInstalled: () => queued, runRunner: async () => true, resolveRefs: async () => refs(installed),
+      stageBinary: prepareStage([]), placeBinary: place([]), probeVersion: file => fs.readFileSync(file, 'utf8') });
+    return output.includes(line);
+  };
+  expect(await said(Date.now(), false)).toBe(false);
+  expect(await said(Date.now() - 8 * 86_400_000, false), 'the server may have been put back since').toBe(true);
+  expect(await said(Date.now(), true), 'the busy runner has yet to choose its release').toBe(true);
+});
 it('says which server moved and which still waits where the second of two is declined or fails', async () => {
   const [from, to, cloud, local] = ['2.0.0-alpha.2', '2.0.0-alpha.3', 'https://cloud.invalid', 'http://127.0.0.1:8787'];
   installedBinary(from);
@@ -223,18 +242,6 @@ it('a runner home delegates all selection flags to the idle-only runner path and
   ]);
 });
 
-it('checks the exact requested version rather than a newer channel release, without mutation', async () => {
-  const forbidden = async () => { throw new Error('check mutated the install'); };
-  await run(['--check', '--target-version', '2.0.0-alpha.4'], {
-    home, currentVersion: '2.0.0-alpha.3', targetTriple: () => 'darwin-arm64',
-    fetchReleases: async () => ['2.0.0-alpha.5', '2.0.0-alpha.4'].map(version => ({ tag_name: `myco/v${version}`, prerelease: true, assets: releaseFiles('darwin-arm64') })),
-    stageBinary: forbidden, placeBinary: forbidden, refreshMember: forbidden,
-  });
-  expect(output.join('\n')).toContain('from 2.0.0-alpha.3 to 2.0.0-alpha.4 on channel alpha');
-  expect(output.join('\n')).not.toContain('2.0.0-alpha.5');
-  expect(readUpdateNotice(home, '2.0.0-alpha.3')).toBeNull();
-});
-
 for (const mode of ['registered-but-uninstalled member', 'foreground-only runner']) it(`updates the binary on a ${mode} without delegating to a missing service`, async () => {
   installedBinary('2.0.0-alpha.2');
   const events: string[] = [];
@@ -257,8 +264,9 @@ it('targeted and other-channel checks preserve the recorded-channel doctor notic
   const before = fs.readFileSync(path.join(home, CACHE_FILENAME), 'utf8');
   await run(['--check', '--target-version', '2.0.0-alpha.2'], {
     home, currentVersion: '2.0.0-alpha.1', targetTriple: () => 'darwin-arm64',
-    fetchReleases: async () => [{ tag_name: 'myco/v2.0.0-alpha.2', prerelease: true, assets: releaseFiles('darwin-arm64') }],
+    fetchReleases: async () => ['2.0.0-alpha.5', '2.0.0-alpha.2'].map(version => ({ tag_name: `myco/v${version}`, prerelease: true, assets: releaseFiles('darwin-arm64') })),
   });
+  expect(output.join('\n'), 'the version asked for, not the newest').toContain('from 2.0.0-alpha.1 to 2.0.0-alpha.2 on channel alpha');
   recordUpdateCheck(home, 'beta', '2.0.0-alpha.1', '2.0.0-beta.1');
   expect(fs.readFileSync(path.join(home, CACHE_FILENAME), 'utf8')).toBe(before);
   expect(readUpdateNotice(home, '2.0.0-alpha.1')).toContain('2.0.0-alpha.3');

@@ -11,6 +11,7 @@ import { checkWorkerServices } from '@myco/cli/doctor-member.js';
 import { type WorkerServiceDeps } from '@myco/cli/worker-service.js';
 import { installWorkerService } from '@myco/runner/service.js';
 import { writeDeploymentMembership } from '@myco/member/registry.js';
+import { runnerRecordPath } from '@myco/runner/runner-registry.js';
 import { holdWorkerInstance } from '@myco/runner/instance.js';
 import { recordingPlatform } from '../member/helpers/service-platform.js';
 
@@ -41,6 +42,10 @@ describe('the doctor worker service check', () => {
 
   it('treats member-only execution as healthy and reports an existing worker', async () => {
     writeDeploymentMembership({ serverUrl: 'https://myco.example', token: 'A'.repeat(43), machineId: 'm1', joinedAt: 1, updatedAt: 1 }, { mycoHome: deps.mycoHome });
+    // One damaged runner record hides none of these rows.
+    const damaged = runnerRecordPath('https://damaged.example', deps.mycoHome!);
+    fs.mkdirSync(path.dirname(damaged), { recursive: true });
+    fs.writeFileSync(damaged, '{unreadable');
     const [missing] = await checkWorkerServices(scratch, deps);
     expect(missing).toMatchObject({ name: 'Worker service', status: 'ok' });
     expect(missing!.detail).toContain('no executor on this machine (member only)');

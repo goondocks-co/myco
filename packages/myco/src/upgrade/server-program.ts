@@ -307,8 +307,12 @@ export async function settleAttempt(operator: Operator, options: OperatorOptions
   }
 }
 
+/** Waits for the runner's own update before an action takes the operation lock, so that other commands on the server go on meanwhile. The action still excludes one that begins later. */
+export const afterRunnerUpdate = (options: OperatorOptions): Promise<void> => outsideRunnerUpdate(options.mycoHome, async () => {}, options.runnerWait);
+
 export async function rollbackServer(options: HostedOptions) {
   const home = options.mycoHome;
+  await afterRunnerUpdate(options);
   return operatorAction(options, async operator => {
     const result = await outsideRunnerUpdate(home, () => settleAttempt(operator, options, 'rollback'), options.runnerWait);
     if (!result.stop || !result.versionId) throw new Error('Rollback result unconfirmed. Run myco server status.');
@@ -320,6 +324,7 @@ export async function rollbackServer(options: HostedOptions) {
 /** Only the selected release may deploy. */
 export async function runServerProgram(options: OperatorOptions, attempt: string) {
   const home = options.mycoHome;
+  await afterRunnerUpdate(options);
   await operatorAction(options, async operator => {
     const job = stateFor(options).readAttempt(home);
     if (!job || attempt !== job.attempt || job.protocol !== SERVER_UPDATE_PROTOCOL ||
