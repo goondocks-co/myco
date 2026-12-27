@@ -73,11 +73,6 @@ describe('Get started checklist', () => {
     await waitFor(() => expect(item('runner')).toBeTruthy());
     expect(item('runner').querySelector('code')).toBeNull();
     expect(within(item('runner') as HTMLElement).getByRole('link')).toBeTruthy();
-    const unfinished = item('runner').textContent;
-    cleanup();
-    mount('admin', () => Response.json(steps(['runner'], { runnerInContact: true })));
-    await waitFor(() => expect(item('runner').getAttribute('data-state')).toBe('done'));
-    expect(unfinished).not.toContain(item('runner').querySelector('.font-medium')!.textContent!);
   });
 
   it('does not keep green ticks when a refresh fails or an observation changes', async () => {

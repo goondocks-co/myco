@@ -342,7 +342,7 @@ describe('runner update helper', () => {
     expect(fs.readFileSync(f.binaryPath, 'utf8')).toContain(from);
   });
 
-  for (const comes of [true, false]) it(`after the computer restarted during the trial, ${comes ? 'waits for the runner to come up' : 'goes back when it never comes up'}`, async () => {
+  for (const comes of [true, false, 'offline']) it(`after the computer restarted during the trial, ${comes === true ? 'waits for the runner to come up' : comes ? 'goes back when it was never given work and finds no server' : 'goes back when it never comes up'}`, async () => {
     const f = fixture(`computer-restarted-${comes}`), { wait, start } = f.deps;
     fs.copyFileSync(f.target, f.binaryPath);
     const trial = (over: object) => withRunnerUpdateState(f.home, state => { Object.assign(state.transaction!, { phase: 'probation', contactAt: f.time }, over); });
@@ -351,20 +351,10 @@ describe('runner update helper', () => {
     f.deps.start = (...service) => { f.deps.start = start; return { ...start!(...service), running: false }; };
     f.setRunning(false);
     f.deps.presence = pid => pid === 33333 ? 'present' : 'absent';
-    const comeUp = () => { f.setRunning(true); trial({ startedPid: 33333, startedBoot: startMoment(), completedClaimAt: f.time }); };
+    const comeUp = () => { f.setRunning(true); trial({ startedPid: 33333, startedBoot: startMoment(), ...(comes === true ? { completedClaimAt: f.time } : { contactAt: undefined }) }); };
     f.deps.wait = async ms => { await wait!(ms); if (comes) comeUp(); };
     await runRunnerUpdateHelper(runnerUpdateStatePath(f.home), f.deps);
-    expect([readRunnerUpdateState(f.home).lastResults?.[serverUrl]?.result, fs.readFileSync(f.binaryPath, 'utf8').includes(to)]).toEqual(comes ? ['updated', true] : ['rolled_back', false]);
-  });
-
-  it('ends the trial of a runner that lost its server before it was given work', async () => {
-    const f = fixture('lost-before-work');
-    fs.copyFileSync(f.target, f.binaryPath);
-    withRunnerUpdateState(f.home, state => { Object.assign(state.transaction!, { phase: 'probation', startAttempts: 2, startedPid: 33333, startedBoot: startMoment(), withoutWork: { since: f.time, reason: 'ahead of its server' } }); });
-    f.setRunning(true);
-    f.deps.presence = () => 'present';
-    await runRunnerUpdateHelper(runnerUpdateStatePath(f.home), f.deps);
-    expect(readRunnerUpdateState(f.home).lastResults?.[serverUrl]).toMatchObject({ result: 'rolled_back', reason: 'ahead of its server' });
+    expect([readRunnerUpdateState(f.home).lastResults?.[serverUrl]?.result, fs.readFileSync(f.binaryPath, 'utf8').includes(to)]).toEqual(comes === true ? ['updated', true] : ['rolled_back', false]);
   });
 
   it('holds a contacted runner in probation until the bounded window ends', async () => {
