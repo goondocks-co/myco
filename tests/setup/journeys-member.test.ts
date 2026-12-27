@@ -363,7 +363,6 @@ describe('teammate journey (c)', () => {
     recordDefaultDeployment('https://other.invalid', { mycoHome: home });
     expect(await run(['--join', URL, '--project', 'proj_1', '--default', '--no-agents', '--no-runner'], { ...base(), fetch: server.fetchImpl, sleep: async () => {}, loginDeps: { machineId: 'default-machine' } })).toBe(0);
     expect(readDefaultDeployment(home)?.serverUrl).toBe(URL);
-    expect(lines.join('\n')).toContain('#1724');
   });
 
   it('re-asks before a saved default answer replaces a later user choice', async () => {

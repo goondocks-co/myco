@@ -26,7 +26,7 @@ import path from 'node:path';
 import { getMachineId } from '../machine-id.js';
 import { resolveMycoHome } from '../paths/home.js';
 import {
-  clearJoinRequest, clearPendingImport, dropJoinRequest, attemptDueAt, JOIN_BUCKET, isLeft, leftForConnection, canConnectOnDashboard, joinStanding, listJoinRequests, listPendingImports, pendingImportWork, markSweepDone, placeRepository, askedAbout, enclosingFolders, settingsMoved, queueImport,
+  clearJoinRequest, clearPendingImport, dropJoinRequest, attemptDueAt, JOIN_BUCKET, isLeft, leftForConnection, canConnectOnDashboard, joinStanding, listAutoJoinStates, listJoinRequests, listPendingImports, pendingImportWork, repositorySentTo, markSweepDone, placeRepository, askedAbout, enclosingFolders, settingsMoved, queueImport,
   readAutoJoinState, repositoryAt, requestJoin, sweepDone, takeRepositoryLock,
   autoJoinLeavesFor, awaitingProjectDue, foldersAwaitingProject, markAwaitingAsked, clearLeft, forgetAutoJoinState, forgetUncapturedReport, markLeft, markSessionsReported, needsReportMaintenance, nextAttemptAfter, reportMaintenance, rootKeyFor, rootKeyMatches, rootKeysFor, silentRepository, uncapturedWithdrawal, withRepositoryRecords, type JoinRequest, UNCAPTURED_REPORT_INTERVAL_MS, unreportedSessions, writeAutoJoinState, type AutoJoinState, type FolderAwaitingProject, type Repository,
 } from '../member/auto-join.js';
@@ -41,7 +41,7 @@ import { assertDeploymentTokenPair } from '../member/token-pairing.js';
 import { importCompleted, importDeadlineReached, importTerminalReason, runImport } from '../member/import.js';
 import { forgetConnectRoot, seedMachineSettings } from '../member/machine-settings.js';
 import { clearMissingMembership, listMissingMemberships } from '../member/no-membership.js';
-import { discardPendingForRoot, listHeldJoins, readHeldEnd, recordJoinEvidence, type HeldJoin, type JoinEvidence } from '../member/pending.js';
+import { discardPendingForRoot, listHeldJoins, listPending, readHeldEnd, recordJoinEvidence, type HeldJoin, type JoinEvidence } from '../member/pending.js';
 import { flushHeldCapture } from '../member/held.js';
 import { deploymentUrl, readDeploymentMembership, readRegistryEntry, readRegistryEntryResult, REGISTRY_VERSION, withRegistryLock, writeRegistryEntry, type DeploymentMembership, type RegistryEntry } from '../member/registry.js';
 import { type FetchLike } from '../member/transport.js';
@@ -733,6 +733,30 @@ export async function reportRepositoryLeft(serverUrl: string, keys: readonly str
   const failures = new Set(reports.flatMap(report => report.status === 'rejected'
     ? [report.reason instanceof Error ? report.reason.message : String(report.reason)] : []));
   if (failures.size > 0) throw new Error([...failures].join(', '));
+}
+
+/**
+ * Keep a repository that never connected out before it would join by itself. Null when it has a connection, also one a
+ * background join has just made: leaving that is another matter. Only a Deployment that was already asked about the
+ * repository hears of it.
+ */
+export async function keepOut(root: string, opts: RepositoryReportOptions, unreported: (serverUrl: string, error: unknown) => void): Promise<{ discarded: number } | null> {
+  const { mycoHome, now } = opts, keys = rootKeysFor(root, mycoHome);
+  const asked = [...new Set(listAutoJoinStates(mycoHome).filter(state => keys.includes(state.rootKey)).map(state => deploymentUrl(state.serverUrl)))];
+  const sentTo = repositorySentTo(root, mycoHome);
+  const marked = withRegistryLock(() => {
+    if (readRegistryEntryResult(root, mycoHome).status !== 'missing') return false;
+    markLeft(keys[0]!, mycoHome, now, { locked: true, repository: { root, serverUrl: sentTo ?? asked[0] } });
+    return true;
+  }, mycoHome);
+  if (!marked) return null;
+  const discarded = listPending({ mycoHome, now }).filter(pending => keys.includes(pending.rootKey)).reduce((sum, pending) => sum + pending.sessions, 0);
+  forgetRepositoryAutoJoin(root, keys, asked, mycoHome);
+  clearMissingMembership(root, mycoHome);
+  for (const serverUrl of asked) {
+    if (readDeploymentMembership(serverUrl, mycoHome) !== null) await reportRepositoryLeft(serverUrl, keys, opts).catch(error => unreported(serverUrl, error));
+  }
+  return { discarded };
 }
 
 /** Opt a repository out locally and tell the Deployment that its connection ended. */

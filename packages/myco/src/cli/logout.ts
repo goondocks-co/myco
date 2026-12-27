@@ -37,10 +37,13 @@ export async function run(args: readonly string[], deps: LogoutCliDeps = {}): Pr
     if (pinned !== null) out(pinned);
     out(`Signed out of ${report.serverUrl}.`);
     if (!report.revoked) out(`Credential may stay valid on the server until it expires; stop it on the dashboard: Settings › People and machines › ${report.machineId} › Remove.`);
-    out(`${count(report.keptSpool.sessions, 'undelivered session')} kept at ${report.keptSpool.paths.join(', ')}; \`myco member drain\` after signing in again.`);
-    out(`${count(report.leftRoots.length, 'repository', 'repositories')} won't be captured until you connect them again:`);
-    for (const root of report.leftRoots) out(`  ${root}`);
-    if (report.leftRoots.length > 0) out('Reconnect these repositories explicitly with `myco member join`.');
+    if (report.keptSpool.sessions > 0) out(`${count(report.keptSpool.sessions, 'undelivered session')} kept at ${report.keptSpool.paths.join(', ')}; \`myco member drain\` after signing in again.`);
+    if (report.leftRoots.length > 0) {
+      const one = report.leftRoots.length === 1;
+      out(`${count(report.leftRoots.length, 'repository', 'repositories')} won't be captured, here or by another Myco, until you connect ${one ? 'it' : 'them'} again:`);
+      for (const root of report.leftRoots) out(`  ${root}`);
+      out(`To connect ${one ? 'it' : 'one'} again, run \`myco login ${report.serverUrl}\`, then \`myco member join\` in it.`);
+    }
     if (report.defaultUrl !== null) out(`New repositories join ${report.defaultUrl}.`);
     else if (report.survivors.length > 1) out('Choose the Deployment new repositories join with `myco login --default <url>`.');
     if (report.runner) out(`This machine is also a runner for ${report.serverUrl}; remove it on its machine page under Settings › People and machines (Remove it as a runner), then run \`myco runner uninstall --server ${report.serverUrl}\`.`);

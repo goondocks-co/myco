@@ -16,6 +16,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
+  repositorySentTo,
   writeAutoJoinState, AUTO_JOIN_RETRY_MS, autoJoinDir, isLeft, JOIN_BUCKET, listJoinRequests, listPendingImports, queueImport, requestJoin, takeRepositoryLock, machineSalt, markLeft, markSweepDone, placeRepository, askedAbout, enclosingFolders, notCapturedNotice, readAutoJoinState, rootKeyFor, silentRepository, sweepDone,
 } from '@myco/member/auto-join.js';
 import type { DetachedSpawn } from '@myco/runtime/spawn-detached.js';
@@ -34,7 +35,7 @@ import { mintId, promptEvent, sessionStartEvent } from '@myco/member/envelope.js
 import { observeSetupStatus } from '@myco/setup/observe.js';
 import { renderSetupStatus } from '@myco/cli/setup-status.js';
 import { captureHealthChecks, waitingMemberChecks } from '@myco/cli/doctor-capture.js';
-import { joinPass, runAutoJoin, settleConnection } from '@myco/cli/member-auto-join.js';
+import { joinPass, keepOut, runAutoJoin, settleConnection } from '@myco/cli/member-auto-join.js';
 import { logoutDeployment } from '@myco/member/logout.js';
 import { helperPass } from '@myco/cli/member-helper.js';
 import { helperLogPath, kickHelper, runHelper, type HelperPass, type HelperPassResult } from '@myco/member/helper.js';
@@ -1003,6 +1004,33 @@ describe('a repository left with myco member leave', () => {
     cacheMachineSettings(SERVER_URL, { leaves: { 'capture.auto_join_roots': [path.join(base, 'Repos')], 'capture.connect_roots': { [key]: '' } } }, mycoHome);
     await runHook('user-prompt-submit', { session_id: 'sess-2', hook_event_name: 'UserPromptSubmit', prompt: 'hi', cwd: root, transcript_path: transcript(root, 'sess-2') }, { helpers: 'run', fetch: rig.fetch, helperSpawn: spawn });
     expect(spawned).toHaveLength(1);
+  });
+
+  it('keeps out a repository that never connected, telling only a server that was already asked about it', async () => {
+    const { fetch, requests } = recordingFetch(rig.fetch), output = { mycoHome, fetch, spawn, stdout: () => {}, stderr: () => {} };
+    const works = (root: string, id: string) => runHook('user-prompt-submit', { session_id: id, hook_event_name: 'UserPromptSubmit', prompt: 'hi', cwd: root, transcript_path: transcript(root, id) }, { helpers: 'run', fetch, helperSpawn: spawn });
+    const diary = repository(path.join(base, 'Repos'), 'diary', 'https://github.com/acme/diary.git');
+    await runMemberCli(['leave'], { ...output, cwd: diary });
+    await works(diary, 'sess-diary');
+    expect({ requests, spawned, pending: listPending({ mycoHome, now: Date.now() }) }).toEqual({ requests: [], spawned: [], pending: [] });
+    expect((await runAutoJoin(['--root', diary], { ...output, cwd: diary }))[0]).toMatchObject({ result: 'left' });
+    // One outside the capture folders waits in "Needs you", with what it captured held: leaving ends both.
+    const notes = repository(path.join(base, 'elsewhere'), 'notes', 'https://github.com/acme/notes.git');
+    await works(notes, 'sess-notes').then(() => runAutoJoin(['--root', notes], { ...output, cwd: notes }));
+    const waiting = () => [rig.env.sqlite.query('SELECT label FROM uncaptured_roots').all().length, listPending({ mycoHome, now: Date.now() }).length];
+    expect(waiting()).toEqual([1, 1]);
+    await runMemberCli(['leave'], { ...output, cwd: notes });
+    expect(waiting()).toEqual([0, 0]);
+    // Leaving again forgets nothing of the server that knew it.
+    await runMemberCli(['leave'], { ...output, cwd: notes });
+    expect(repositorySentTo(notes, mycoHome)).toBe(SERVER_URL);
+  });
+
+  it('is not taken for kept out when a background join has just connected it', async () => {
+    const root = repository(path.join(base, 'Repos'), 'widget', 'https://github.com/acme/widget.git');
+    await join(['--root', root]);
+    expect(await keepOut(root, { mycoHome, now: Date.now(), fetch: rig.fetch }, () => {})).toBeNull();
+    expect(repositorySentTo(root, mycoHome)).toBeUndefined();
   });
 
   it('is told on a terminal where it sent before once "Needs you" connects it to another server, and no hook or request says so', async () => {

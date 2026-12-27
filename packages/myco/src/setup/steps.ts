@@ -27,7 +27,7 @@ import { carriedNative } from '@myco/server/local-run.js';
 import { requireNativeDeps } from '@myco/runtime/native-deps.js';
 import { runOrThrow } from '@myco/server/runner.js';
 import { readRunnerRecord } from '@myco/runner/runner-registry.js';
-import { readDefaultDeployment, recordDefaultDeployment } from '@myco/member/default-deployment.js';
+import { newRepositoriesJoin, readDefaultDeployment, recordDefaultDeployment } from '@myco/member/default-deployment.js';
 import { deploymentUrl, listDeploymentMembershipsResult, listRegistryEntriesResult } from '@myco/member/registry.js';
 import { GITHUB_ORG_NAME, hasObservedSetupJourney, planFingerprint, readablePlan, saveSetupFile, setupCloudflareUrl, type SetupFile, type SetupPlan } from '@myco/setup/answers.js';
 import { noAgentHere, observeSetup, type Observation, type ObserveDeps } from '@myco/setup/observe.js';
@@ -518,21 +518,12 @@ const STEPS: readonly SetupStep[] = [
     },
   },
   {
-    id: 'machine.folders', requires: ['machine.signin', 'machine.credential'], applies: isMember,
-    act: async (ctx) => {
-      await settleCaptureFolders(chosen(ctx).url, {
-        mycoHome: ctx.home, fetch: ctx.deps.fetch, now: ctx.deps.now, ask: ctx.yes ? null : ctx.ask, folders: ctx.captureFolders, stdout: ctx.out,
-      });
-    },
-  },
-  {
     id: 'default', requires: ['default'], applies: isMember,
     act: async (ctx) => {
       if (hasObservedSetupJourney(ctx.file) && !ctx.explicitDefault) return;
       const answers = chosen(ctx);
       const previous = readDefaultDeployment(ctx.home, { strict: true });
       if (!previous || previous.serverUrl === answers.url) return;
-      ctx.out('On a machine with two Deployments, Myco tools may still point to the other Deployment until per-project MCP routing is available (#1724).');
       const plan = { from: previous.serverUrl, to: answers.url };
       if (answers.makeDefault === undefined) {
         ctx.file.answers.makeDefault = await confirm(ctx.ask, `Should new repositories join ${answers.url} instead of ${previous.serverUrl}?`, '--default or --keep-default');
@@ -543,6 +534,15 @@ const STEPS: readonly SetupStep[] = [
         await consent(ctx, 'default', plan, 'Change the Default Deployment for new repositories?', ctx.explicitDefault);
         recordDefaultDeployment(answers.url, { mycoHome: ctx.home, replace: true });
       }
+    },
+  },
+  {
+    id: 'machine.folders', requires: ['machine.signin', 'machine.credential'], applies: isMember,
+    act: async (ctx) => {
+      const { url } = chosen(ctx);
+      await settleCaptureFolders(url, {
+        mycoHome: ctx.home, fetch: ctx.deps.fetch, now: ctx.deps.now, ask: ctx.yes || !newRepositoriesJoin(url, ctx.home) ? null : ctx.ask, folders: ctx.captureFolders, stdout: ctx.out,
+      });
     },
   },
   {
@@ -735,14 +735,14 @@ export async function conductSetup(home: string, file: SetupFile, deps: SetupDep
   const project = fact(ctx, 'project');
   const projectUrl = project?.detail.startsWith('bound-cutover: ') ? project.detail.slice('bound-cutover: '.length) : answers.url;
   // A repository met for the first time follows the folders of the Deployment new ones join, and of no other.
-  const held = readDefaultDeployment(home), joinsHere = held === null || deploymentUrl(held.serverUrl) === deploymentUrl(answers.url);
+  const joinsHere = newRepositoriesJoin(answers.url, home);
   const summary = isMember(ctx)
     ? answers.root ? `Setup connected ${path.resolve(answers.root)} to ${projectUrl}. Start a session in your agent here, then open ${projectUrl}.`
       : project?.state === 'complete' ? `Your Myco is ready at ${answers.url}, and this machine is signed in. Start a session in your agent in a connected repository, then open ${answers.url}.`
       : joinsHere && machineAutoJoinLeaves(answers.url, home).autoJoinRoots.length > 0 ? `Your Myco is ready at ${answers.url}, and this machine is signed in. Start a session in your agent in one of those repositories, then open ${answers.url}.`
       : `Your Myco is ready at ${answers.url}, and this machine is signed in. Next, run myco setup --join ${answers.url} from a git repository to connect a project.`
     : `Runner setup for ${answers.url}. Review this machine on ${answers.url}/runners.`;
-  if (isMember(ctx)) ctx.out(joinsHere ? captureFoldersWords(answers.url, home) : `New repositories keep joining ${held!.serverUrl}, by the folders set there.`);
+  if (isMember(ctx)) ctx.out(joinsHere ? captureFoldersWords(answers.url, home) : `New repositories keep joining ${readDefaultDeployment(home)!.serverUrl}, by the folders set there.`);
   ctx.out(summary);
   if (isRunner(ctx)) ctx.out(`Myco's own work starts on its runner once Work without being asked is on, in Settings → Agents: ${answers.url}/settings.`);
 }

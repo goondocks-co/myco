@@ -10,6 +10,7 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { hostname, platform } from 'node:os';
 import { memberHomeFor, pinnedHomeLine } from '../member/home-for-folder.js';
+import { resolveMemberProjectRoot } from '../member/credential.js';
 import { exchangeJoinCode, machineNameOf, parseJoinCode, recordJoinAnswer, runtimeLabelOf, JOIN_CODE_REFUSALS } from '../member/join-code.js';
 import type { WorkerServiceDeps } from './worker-service.js';
 import { withSignInCapture } from './signin-capture.js';
@@ -20,7 +21,7 @@ import { heldJoinsWait } from '../member/pending.js';
 import { foldersAwaitingProject, listLeftRepositories } from '../member/auto-join.js';
 import { keptCaptureNext } from '../member/project-gone.js';
 import type { DetachedSpawn } from '../runtime/spawn-detached.js';
-import { deploymentUrl, listRegistryEntries } from '../member/registry.js';
+import { deploymentUrl, listRegistryEntries, readRegistryEntry } from '../member/registry.js';
 import { detectedProvisionLines, provisionDetectedAgents, recordNoAgents, MemberRepairBusyError } from './member.js';
 import { legacyMigrationState } from '@myco/member/legacy-migration.js';
 import { legacyCaptureGuidance } from '@myco/cli/legacy-capture.js';
@@ -214,9 +215,13 @@ export async function run(args: readonly string[], deps: LoginDeps = {}): Promis
   out(`Signed in to the wrong Myco? \`myco logout ${code.serverUrl}\` removes this machine from it.`);
   // The settings the Deployment holds for this machine are cached before the first session reads them.
   if (deps.setupCapture) await seedMachineSettings({ serverUrl: code.serverUrl, token: answer.token }, { mycoHome, fetch: deps.fetch });
-  else await settleCaptureFolders(code.serverUrl, { mycoHome, fetch: deps.fetch, now: deps.now, ask: deps.ask ?? askOnTerminal, folders: parsed.folders, stdout: out });
+  else await settleCaptureFolders(code.serverUrl, { mycoHome, fetch: deps.fetch, now: deps.now, ask: isDefault ? deps.ask ?? askOnTerminal : null, folders: parsed.folders, stdout: out });
   const entries = listRegistryEntries(mycoHome).filter((entry) => deploymentUrl(entry.serverUrl) === deploymentUrl(code.serverUrl));
-  if (entries.length === 0 && !deps.setupCapture?.connectsProject) out('  No project yet. Connect a repository with `myco member join` inside it.');
+  if (entries.length === 0 && !deps.setupCapture?.connectsProject) {
+    const here = readRegistryEntry(resolveMemberProjectRoot(folder), mycoHome), join = `\`myco member join${isDefault && here === null ? '' : ` ${deploymentUrl(code.serverUrl)}`}\``;
+    out(here === null ? `  No project yet. Connect a repository with ${join} inside it.`
+      : `  ${here.root} still sends its sessions to ${deploymentUrl(here.serverUrl)}. To send them to ${deploymentUrl(code.serverUrl)} instead, run ${join} in it.`);
+  }
   const held = readDefaultDeployment(mycoHome);
   // A repository met for the first time follows the folders of the Deployment new ones join, and of no other.
   if (!isDefault && held !== null) out(`  New repositories keep joining ${held.serverUrl}, by the folders set there; \`myco login --default ${deploymentUrl(code.serverUrl)}\` makes ${deploymentUrl(code.serverUrl)} the one they join, by its own folders.`);
@@ -260,6 +265,7 @@ export async function run(args: readonly string[], deps: LoginDeps = {}): Promis
         const delivered = backlog.sessions.filter((s) => (s.events?.acked ?? 0) > 0 || (typeof s.transcripts === 'object' && s.transcripts.shipped > 0)).length;
         if (delivered > 0) out(`  Delivered ${delivered} session(s) captured in ${entry.root} while this machine could not reach the deployment.`);
         if (backlog.endedBy === 'retired') err(`  You are not in the Project ${entry.root} was connected to, so Myco stopped capturing there and keeps what it holds. ${keptCaptureNext(entry, mycoHome)}`);
+        else if (backlog.endedBy === 'budget') out(`  The rest of what was captured in ${entry.root} is sent the next time an agent works there, or now with \`myco member drain\` in it.`);
         else if (backlog.endedBy !== 'done') err(`  Some capture in ${entry.root} is still waiting (${backlog.endedBy}); \`myco member drain\` retries it.`);
       } catch (error) {
         err(`  Could not deliver waiting capture in ${entry.root} (${(error as Error).message}); \`myco member drain\` retries it.`);

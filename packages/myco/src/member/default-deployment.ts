@@ -50,6 +50,12 @@ export function recordDefaultDeployment(serverUrl: string, opts: { mycoHome?: st
 }
 
 /** The membership a repository with no connection of its own joins through: the default's, when this home still holds it. */
+/** Whether a repository met for the first time joins this Deployment: the recorded default, or the first one signed in to. */
+export function newRepositoriesJoin(serverUrl: string, mycoHome: string): boolean {
+  const held = readDefaultDeployment(mycoHome);
+  return held === null || deploymentUrl(held.serverUrl) === deploymentUrl(serverUrl);
+}
+
 export function defaultMembership(mycoHome: string = resolveMycoHome()): DeploymentMembership | null {
   const held = readDefaultDeployment(mycoHome);
   return held === null ? null : readDeploymentMembership(held.serverUrl, mycoHome);

@@ -29,9 +29,9 @@ export { MemberRepairBusyError } from './member-repair.js';
  */
 import { IDENTITY_LINK_TTL_MS, INVITE_CONTROLS, RESOLVE_PROJECT_PATH, REPOSITORY_HELD_CODE } from '@goondocks/myco-shared/member-protocol';
 import { seedMachineSettings } from '../member/machine-settings.js';
-import { askedAsAnother, autoJoinIdentityIssues, listAutoJoinStates, pendingImportHolds, repositoryAt, rootKeysFor, foldersAwaitingProject, markLeft } from '../member/auto-join.js';
+import { askedAsAnother, autoJoinIdentityIssues, listAutoJoinStates, pendingImportHolds, repositoryAt, rootKeysFor, foldersAwaitingProject, repositorySentTo, markLeft, silentRepository } from '../member/auto-join.js';
 import { leftBehindLines, replacedLines } from './left-behind.js';
-import { forgetAbsentRepository, optOut, reportRepositoryLeft, settleConnection } from './member-auto-join.js';
+import { forgetAbsentRepository, keepOut, optOut, reportRepositoryLeft, settleConnection } from './member-auto-join.js';
 import { repositoryFolder } from './home-observations.js';
 import { commandLine } from '@goondocks/myco-shared/shell-command';
 import { defaultMembership, readDefaultDeployment } from '../member/default-deployment.js';
@@ -350,6 +350,18 @@ export const MEMBER_PROJECTS_LIST_PATH = '/members/projects/list';
 interface DeploymentProject { projectId: string; name: string; sessionCount: number }
 
 /**
+ * The Deployment a repository sends its sessions to, or sent them to before it was left; null where its connection
+ * cannot say. A join that names no address keeps to it, so no repository moves to another Myco unasked.
+ */
+function repositoryDeployment(root: string, mycoHome: string): string | null | undefined {
+  const entry = readRegistryEntryResult(root, mycoHome);
+  if (entry.status === 'present') return deploymentUrl(entry.entry.serverUrl);
+  if (entry.status === 'missing') return repositorySentTo(root, mycoHome);
+  const named = new Set(entry.conflict?.bindings.map(binding => deploymentUrl(binding.serverUrl)));
+  return named.size === 1 ? [...named][0] : null;
+}
+
+/**
  * `myco member join [<server-url>] [--project <id|name> | --new [name]] [--root <dir>] [--no-agents]`: connect the folder
  * this runs in to a project on the Deployment this machine is a member of, over the membership `myco login` recorded,
  * so no token is typed. The project is one the Deployment holds, named by id or name, or one created for the folder.
@@ -363,7 +375,14 @@ async function connectFolder(
   if (!isSafeProjectRoot(root)) return fail(`${root} is not a project directory; run this inside the repository to connect`);
   const chosen = homeChoiceFor(deps, root);
   const mycoHome = chosen.home;
-  const selected = selectedDeploymentMembership(mycoHome, parsed.serverUrl);
+  const kept = parsed.serverUrl === undefined ? repositoryDeployment(root, mycoHome) : undefined;
+  const joins = () => listDeploymentMemberships(mycoHome).map(membership => `\`myco member join ${deploymentUrl(membership.serverUrl)}\``);
+  if (kept === null) return fail(`${root} has a connection that cannot be used, so Myco does not guess which server it belongs to. Name it: ${joins().join(' or ') || '`myco member join <address>`, after `myco login <address>`'}`);
+  const selected = selectedDeploymentMembership(mycoHome, parsed.serverUrl ?? kept);
+  if (selected === null && kept !== undefined) {
+    const others = joins();
+    return fail(`${root} sent its sessions to ${kept}, and this machine is not signed in there — run \`myco login ${kept}\` first${others.length === 0 ? '' : `. To send them elsewhere from now on, run ${others.join(' or ')}`}`);
+  }
   const memberships = selected === null ? [] : [selected];
   // A pin chose this home: say so before anything reads its credential, and refuse where it holds none. A pin that sends
   // the folder away from this machine's own home never has one of that home's memberships picked for it.
@@ -1212,6 +1231,12 @@ export async function runLeave(args: readonly string[], deps: MemberCliDeps = {}
   const reportError = (serverUrl: string, error: unknown): void => {
     err(`myco member leave: could not tell ${deploymentUrl(serverUrl)} to forget the connection (${error instanceof Error ? error.message : String(error)}).`);
   };
+  const keptOut = absent || silentRepository(root, { mycoHome, env: deps.env }) ? null : await keepOut(root, reportOptions, reportError);
+  if (keptOut !== null) {
+    const held = keptOut.discarded;
+    out(`Myco leaves ${root} alone: nothing of it is captured until you run \`myco member join\` in it.${held === 0 ? '' : ` ${held === 1 ? 'The session' : `The ${held} sessions`} held here for it ${held === 1 ? 'was' : 'were'} discarded.`}`);
+    return true;
+  }
   // Leaving the last folder of a server signs this machine out of it, so who leaves is read before.
   let login: Login | undefined;
   const select = () => {
@@ -1922,7 +1947,9 @@ export const MEMBER_COMMANDS: Record<string, MemberCommandRegistration> = {
     help: `  join [--project <id|name> | --new [name]] [--root <dir>] [--no-agents] [<server-url>]
                      Connect the repository you are in to a project on the Deployment this machine is
                      signed in to (\`myco login\`): an existing one by id or name, or a new one (named
-                     for the folder unless you name it). With neither, use the project bound to the
+                     for the folder unless you name it). On a machine with two, a repository stays with
+                     the one it sends to, or last sent to; name the other to move it there.
+                     With no project named, use the project bound to the
                      repository's remote or ask which project to connect. Your agents
                      are set up to capture there; --no-agents leaves them as they are.
   join <server-url> --project <id> (--token-stdin | --token-env <NAME>) [--root <dir>] [--provision <agent>]
@@ -1937,7 +1964,8 @@ export const MEMBER_COMMANDS: Record<string, MemberCommandRegistration> = {
                      End this repository's connection. --root names the folder, even one that is no longer
                      there. The repository's own Myco tools entries are removed from your agents, which keep
                      the Myco tools installed for all projects. Capture not yet sent is kept; --purge discards
-                     it, unless another connected folder sends to the same Project.
+                     it, unless another connected folder sends to the same Project. In a repository that
+                     never connected, it keeps Myco out: nothing of it is captured until you join it.
   leave --purge --server <url> --project <id>
                      Discard capture held for a Project with no connected folder.`,
     run: async (rest, deps) => { await runLeave(rest, deps); },
