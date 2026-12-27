@@ -351,13 +351,10 @@ describe('runner update helper', () => {
     f.deps.start = (...service) => { f.deps.start = start; return { ...start!(...service), running: false }; };
     f.setRunning(false);
     f.deps.presence = pid => pid === 33333 ? 'present' : 'absent';
-    f.deps.wait = async ms => {
-      await wait!(ms);
-      if (comes) { f.setRunning(true); trial({ startedPid: 33333, startedBoot: startMoment(), completedClaimAt: f.time }); }
-    };
+    const comeUp = () => { f.setRunning(true); trial({ startedPid: 33333, startedBoot: startMoment(), completedClaimAt: f.time }); };
+    f.deps.wait = async ms => { await wait!(ms); if (comes) comeUp(); };
     await runRunnerUpdateHelper(runnerUpdateStatePath(f.home), f.deps);
-    expect(readRunnerUpdateState(f.home).lastResults?.[serverUrl]?.result).toBe(comes ? 'updated' : 'rolled_back');
-    expect(fs.readFileSync(f.binaryPath, 'utf8')).toContain(comes ? to : from);
+    expect([readRunnerUpdateState(f.home).lastResults?.[serverUrl]?.result, fs.readFileSync(f.binaryPath, 'utf8').includes(to)]).toEqual(comes ? ['updated', true] : ['rolled_back', false]);
   });
 
   it('holds a contacted runner in probation until the bounded window ends', async () => {

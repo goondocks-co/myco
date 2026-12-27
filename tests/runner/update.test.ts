@@ -1306,11 +1306,8 @@ it('holds a restart of the computer against no release on trial, and still refus
 
 it('tells a start in an earlier boot where the system names no boot', () => {
   const up = (at: number, when: number) => ({ boot: '', at, when: when * 1_000 });
-  const start = { startedBoot: up(60, 1_000) };
-  expect(startedBeforeThisBoot(start, up(90, 1_030))).toBe(false);
-  expect(startedBeforeThisBoot(start, up(20, 1_100))).toBe(true);
-  // Up for longer than it had been at that start, and still a later boot.
-  expect(startedBeforeThisBoot(start, up(120, 1_200))).toBe(true);
+  // The last has been up for longer than the computer had been at that start, and is still a later boot.
+  expect([up(90, 1_030), up(20, 1_100), up(120, 1_200)].map(here => startedBeforeThisBoot({ startedBoot: up(60, 1_000) }, here))).toEqual([false, true, true]);
 });
 
 it('keeps probation and its open claim recoverable beyond the old guardian cap', async () => {
