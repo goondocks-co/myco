@@ -177,6 +177,7 @@
         "db/schema-vNEXT-readmission.ts",
         "db/schema-vNEXT-held-people.ts",
         "db/schema-vNEXT-plan-contributors.ts",
+        "db/schema-vNEXT-removed-projects.ts",
         "db/schema-vNEXT-decision-uses.ts",
         "db/schema-vNEXT-attention.ts",
         "db/schema-vNEXT-curation-answer.ts",

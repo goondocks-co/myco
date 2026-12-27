@@ -52,7 +52,7 @@ const projects = assertion<[targets: string, member: string, token: string | nul
     AND NOT EXISTS (SELECT 1 FROM json_each(?1) j
       LEFT JOIN projects p ON p.project_id=json_extract(j.value,'$.projectId')
       LEFT JOIN project_memberships pm ON pm.project_id=p.project_id AND pm.member_id=?2
-      WHERE p.project_id IS NULL OR pm.start_revision IS NOT json_extract(j.value,'$.startRevision')
+      WHERE p.project_id IS NULL OR p.removed_at IS NOT NULL OR pm.start_revision IS NOT json_extract(j.value,'$.startRevision')
         OR (?5=1 AND p.archived_at IS NOT NULL)
         OR NOT (${visibleProjectSql('p.project_id', '?2', '?3', 'NULL', 'NULL', 'NULL')}))`,
 });

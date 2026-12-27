@@ -82,7 +82,7 @@ it('answers the object set the canonical owner reads back, on the pinned schema'
   const file = path.join(root, 'snapshot.sqlite');
   const db = schemaSqlite({ foreignKeys: false });
   const definitionOf = (table: string) => (db.prepare('SELECT sql FROM sqlite_master WHERE name = ?').get(table) as { sql: string }).sql;
-  const columns = { blobs: tableColumns(definitionOf('blobs'))!, backups: tableColumns(definitionOf('backups'))! };
+  const columns = { projects: tableColumns(definitionOf('projects'))!, blobs: tableColumns(definitionOf('blobs'))!, backups: tableColumns(definitionOf('backups'))! };
 
   // Positional rows, as an export writes them: every column the real schema declares, in its own order.
   const digest = (seed: string) => seed.repeat(64).slice(0, 64);
@@ -90,7 +90,7 @@ it('answers the object set the canonical owner reads back, on the pinned schema'
   const row = (table: keyof typeof columns, values: string[]) =>
     `INSERT INTO ${table} VALUES(${[...values, ...Array(columns[table].length - values.length).fill('NULL')].join(',')});`;
   const rows = [
-    "INSERT INTO projects VALUES('proj_1','Oracle',1789590000000,NULL,NULL);",
+    row('projects', ["'proj_1'", "'Oracle'", '1789590000000']),
     row('blobs', ["'proj_1'", `'${digest('a')}'`, '12', "'text/plain'", "'mt_1'", '1789590000000', 'NULL']),
     row('blobs', ["'proj_1'", `'${digest('b')}'`, '34', "'text/plain'", "'mt_1'", '1789590000001', `'${GENERATION}'`]),
     row('backups', ["'b1'", "'backups/b1.jsonl'", '1789590000000', '56', "'{}'", '41', "'myco'", '0', `'${digest('c')}'`]),

@@ -1,6 +1,7 @@
 import type { ServerEnv } from './adapters.js';
 import { projectKey, type ReadScope } from '../auth/authorization.js';
 import { issueExternalGrant, revokeExternalGrant, rotateExternalGrant } from '../auth/grants.js';
+import { removeProject } from '../db/storage/project-removal.js';
 import { unarchiveProject } from '../db/storage/projects.js';
 import { archiveProject, renameProject } from '../db/storage/s2a3.js';
 import { plans_planInSession as planInSession } from '../read/catalog/plans.js';
@@ -60,6 +61,14 @@ export const projectCommands = {
     const { projectId } = projectKey(scope);
     const outcome = await unarchiveProject(env.db, projectId);
     if (outcome === 'restored') emit({ kind: 'project_unarchived', projectId, actor: memberId });
+    return outcome;
+  },
+
+  /** Cannot be undone; the storage owner refuses it while the Project holds anything. */
+  async remove({ env, scope, memberId, now }: ProjectActor) {
+    const { projectId } = projectKey(scope);
+    const outcome = await removeProject(env.db, projectId, memberId, now);
+    if (outcome === 'removed') emit({ kind: 'project_removed', projectId, actor: memberId });
     return outcome;
   },
 

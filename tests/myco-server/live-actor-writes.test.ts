@@ -36,6 +36,7 @@ const operations: Operation[] = [
     seed: `INSERT INTO deployment_settings (leaf, value, updated_at, updated_by) VALUES ('capture.auto_create_projects', 'false', 1, 'mem_machine_1')` },
   { name: 'project rename', method: 'PATCH', path: '/api/projects/proj_1', body: { name: 'new name' } },
   { name: 'project archive', method: 'POST', path: '/api/projects/proj_1/archive', body: {} },
+  { name: 'project removal', method: 'DELETE', path: '/api/projects/proj_1', body: {}, seed: `UPDATE projects SET archived_at = 1 WHERE project_id = 'proj_1'` },
   { name: 'project unarchive', method: 'POST', path: '/api/projects/proj_1/unarchive', body: {}, seed: `UPDATE projects SET archived_at = 1 WHERE project_id = 'proj_1'` },
   { name: 'session deletion', method: 'POST', path: '/api/projects/proj_1/sessions/s1/tombstone', body: {}, status: 202,
     seed: `INSERT INTO sessions (project_id, session_id, machine_id, created_by_token_id, first_received_at, last_received_at, agent, started_at) VALUES ('proj_1', 's1', 'machine_1', 'tok_1', 1, 1, 'claude-code', 1)` },

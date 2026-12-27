@@ -28,14 +28,17 @@ function connectionsIn(document: string, withheld: (entry: string) => string): s
     THEN (SELECT json_group_object(j.key,json(CASE WHEN j.type IN ('object','array') THEN j.value WHEN j.type IN ('true','false') THEN j.type ELSE json_quote(j.value) END))
       FROM json_each(${document}) j WHERE NOT (${outside})) ELSE ${document} END`;
 }
+/** Whose machines or sign-ins a statement ends: one person's, or everybody's where it is bound to no member. */
+export type Whose = 'person' | 'everybody';
+export const ofMember = (column: string, whose: Whose): string => whose === 'person' ? `${column}=?1` : '?1 IS NULL';
 /**
- * One person's machines lose every connection to a Project that `left` holds for, while `within` holds. A document that
+ * The machines of `whose` lose every connection to a Project that `left` holds for, while `within` holds. A document that
  * names none, or that cannot be read, stays exactly as it is stored.
  */
-export const clearConnections = (name: string, left: (project: string) => string, within: string): Statement<[member: string, project: string | null, actor: string, now: number], never, 'write'> => write({
+export const clearConnections = (name: string, left: (project: string) => string, within: string, whose: Whose = 'person'): Statement<[member: string | null, project: string | null, actor: string, now: number], never, 'write'> => write({
   name: `machineSettings.${name}`,
   sql: `WITH kept AS (SELECT s.machine_id,${connectionsIn('s.value', entry => left(`${entry}.value`))} AS value
-      FROM machine_claims c CROSS JOIN machine_settings s ON s.machine_id=c.machine_id AND s.leaf='${CONNECT_ROOTS_LEAF}' WHERE c.member_id=?1)
+      FROM machine_claims c CROSS JOIN machine_settings s ON s.machine_id=c.machine_id AND s.leaf='${CONNECT_ROOTS_LEAF}' WHERE ${ofMember('c.member_id', whose)})
     UPDATE machine_settings SET value=(SELECT k.value FROM kept k WHERE k.machine_id=machine_settings.machine_id),updated_at=?4,updated_by=?3
     WHERE leaf='${CONNECT_ROOTS_LEAF}' AND machine_id IN (SELECT machine_id FROM kept)
       AND value IS NOT (SELECT k.value FROM kept k WHERE k.machine_id=machine_settings.machine_id) AND ${within}`,

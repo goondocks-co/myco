@@ -110,7 +110,7 @@ Use `myco member leave --root <dir>` to end a repository's connection even if it
 
 If you are not in a connected folder's Project, Myco disconnects its folders and keeps you signed in. This happens when a server starts to show people only the Projects they are in, and when an administrator is made a member. Each session capturing there gets this notice once. If none receives it, the next session does.
 
-> You are not in this folder's Project on &lt;server&gt;, so Myco stopped capturing here. An administrator can add you: capture then starts again by itself, and what was held on this machine is sent. `myco doctor` shows what is held.
+> You are not in this folder's Project on &lt;server&gt;, so Myco stopped capturing here. An administrator can add you: capture then starts again by itself, and what was held on this machine is sent. If the Project was removed, run `myco member join` here to connect this folder to another one. `myco doctor` shows what is held.
 
 `myco doctor` and `myco member status` show how much capture is held. After an administrator adds you, the folder connects again within a few minutes of work on the machine, and Myco sends what it held. Sessions from the time you were disconnected are not captured; `myco member join` in the folder can import them. To discard the held capture when no folder is connected, run `myco member leave --purge --server <url> --project <id>`.
 

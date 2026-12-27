@@ -23,6 +23,10 @@ const retirePredecessor = write<[now: number, actor: string, successor: string, 
                  WHERE id = ?4 AND project_id = ?5 AND revoked_at IS NULL` });
 const revoke = write<[now: number, actor: string, grant: string, project: string], { id: string }>({ name: 'externalGrants.revoke', sql:
   'UPDATE external_grants SET revoked_at = ?1, revoked_by = ?2 WHERE id = ?3 AND project_id = ?4 AND revoked_at IS NULL RETURNING id' });
+const revokeEvery = write<[project: string, actor: string, now: number]>({ name: 'externalGrants.revokeEvery', sql:
+  'UPDATE external_grants SET revoked_at = ?3, revoked_by = ?2 WHERE project_id = ?1 AND revoked_at IS NULL' });
+/** For the commit that removes a Project: none of its access keys works any more. */
+export const revokeEveryGrant = (project: string, actor: string, now: number) => revokeEvery.bind(project, actor, now);
 const touch = write<[now: number, grant: string, before: number], { id: string }>({ name: 'externalGrants.touch', sql:
   'UPDATE external_grants SET last_used_at = ?1 WHERE id = ?2 AND revoked_at IS NULL AND (last_used_at IS NULL OR last_used_at < ?3) RETURNING id' });
 const expire = write<[now: number, actor: string, limit: number], { id: string }>({ name: 'externalGrants.expire', sql:

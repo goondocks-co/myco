@@ -1,4 +1,5 @@
-import { createProjectOperation, deploymentSummary, projectCommand } from '../auth/operation-handler.js';
+import { dashboardPolicies } from '../auth/http-authorization.js';
+import { createProjectOperation, deploymentSummary, projectCommand, projectRead } from '../auth/operation-handler.js';
 import { PROJECT_NAME_MAX } from '../db/storage/projects.js';
 import { CREATION_REFUSED } from './member-projects.js';
 import { badRequest, notFound, ok } from './scope.js';
@@ -27,6 +28,18 @@ export const handleUnarchiveProject = projectCommand('unarchive', () => undefine
   }
   if (outcome === 'not_archived') return Response.json({ error: outcome }, { status: 409 });
   return ok({ archived: false });
+});
+
+/** `GET /api/projects/{projectId}/removal`: what a project still holds that keeps it from being removed, and what would stay stored. */
+export const handleProjectRemoval = projectRead(dashboardPolicies.projects, () => undefined, ({ removalStanding }) => removalStanding,
+  standing => standing === null ? notFound() : ok(standing));
+
+/** `DELETE /api/projects/{projectId}`: an archived project that holds nothing goes for good; one that does is refused with what it holds. */
+export const handleRemoveProject = projectCommand('remove', () => undefined, (outcome) => {
+  if (outcome === 'removed') return ok({ removed: true });
+  if (outcome === 'absent') return notFound();
+  if (outcome === 'not_archived') return Response.json({ error: outcome, reason: 'Archive the project first.' }, { status: 409 });
+  return Response.json({ error: 'not_empty', reason: 'The project still holds something. Delete or retire it, then try again.', holds: outcome }, { status: 409 });
 });
 
 /** `PATCH /api/projects/{projectId}`: a new display name, under the same grammar as creation; an archived project renames too. */

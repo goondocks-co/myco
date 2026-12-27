@@ -57,7 +57,7 @@ export function projectGoneNotice(root: string, sessionId: string, home: string,
     if (!pathIsAbsent(told) && !spool.stateSessionIds().includes(sessionId) && !spool.sessionIds().includes(sessionId)) return LEFT_ALONE;
     if (!noticeOnce(`${route.projectId}/${held.at}/${sessionId}`, home, now, route.serverUrl, 'project-gone')) return LEFT_ALONE;
     writePrivateFileAtomic(told, String(held.at));
-    return `You are not in this folder's Project on ${route.serverUrl}, so Myco stopped capturing here. An administrator can add you: capture then starts again by itself, and what was held on this machine is sent. \`myco doctor\` shows what is held.`;
+    return `You are not in this folder's Project on ${route.serverUrl}, so Myco stopped capturing here. An administrator can add you: capture then starts again by itself, and what was held on this machine is sent. If the Project was removed, run \`myco member join\` here to connect this folder to another one. \`myco doctor\` shows what is held.`;
   }, home);
 }
 

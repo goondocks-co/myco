@@ -17,6 +17,7 @@ import { cloudflareDeploymentStatus, createCloudflareDeployment, rollbackCloudfl
 import type { CommandResult } from '@myco/server/runner.js';
 import { VECTOR_METADATA_FIELDS } from '@myco/server/vector-config.js';
 import { allocateOwnedFixture } from '../support/owned-fixtures.js';
+import { migratedCopy } from '../myco-server/helpers/schema-image.js';
 import { schemaSqlite } from '../myco-server/helpers/schema-template.js';
 import { envelope, memberHeaders, memberPost, sqliteEnv, uuid } from '../myco-server/helpers/fixtures.js';
 import { heldBefore, issueMemberToken } from '../myco-server/helpers/member-token.js';
@@ -269,12 +270,14 @@ it('waits for a live lease, retains acknowledged capture at the bookmark, and fe
     const server = createServer({ now: Date.now, sourceOf: () => '127.0.0.1', fetchImpl: () => { throw new Error('network forbidden'); } });
     const stamp = (schema: number) => f.db.run("UPDATE schema_meta SET value=? WHERE key='version'", [String(schema)]);
     stamp(TARGET);
-    const { token } = await issueMemberToken(env.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, Date.now());
+    const { token, tokenId } = await issueMemberToken(env.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, Date.now());
+    stamp(START);
     const capture = (id: number) => server.handleRequest(memberPost(token, envelope({
       eventId: uuid(id), payload: { promptId: uuid(id + 10), text: 'fixture', origin: 'user' },
     })), env);
-    expect((await capture(1)).status).toBe(200);
-    stamp(START);
+    // What the Worker before the update acknowledged.
+    f.db.run(`INSERT INTO events(project_id,event_id,session_id,token_id,kind,channel,payload,envelope_hash,created_at,received_at)
+      VALUES('proj_1',?,'s',?,'prompt','cli','{}','h',1,1)`, [uuid(1), tokenId]);
     const runnerToken = newRunnerBearer();
     holdJob(f, runnerToken);
     f.during.wait = () => {
@@ -421,13 +424,8 @@ it('leaves D1 unchanged when the migration request meets a released claim', asyn
 it('names rollback after a guarded migration refusal and lets capture resume when rollback releases the claim', async () => {
   const f = rig();
   try {
-    const stamp = (schema: number) => f.db.run("UPDATE schema_meta SET value=? WHERE key='version'", [String(schema)]);
     f.db.run("INSERT INTO projects(project_id,name,created_at) VALUES('proj_1','fixture',0)");
     f.db.run("INSERT INTO members(id,label,created_at) VALUES('mem_machine_1','fixture',0)");
-    const env = sqliteEnv({ sqlite: f.db }).serverEnv;
-    stamp(TARGET);
-    const { token } = await issueMemberToken(env.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, Date.now());
-    stamp(START);
     f.faults.migrationFailed = true;
     await expect(updateCloudflareDeployment(f.options)).rejects.toThrow('migration SQL refused');
     const output = f.lines.join('\n');
@@ -437,10 +435,13 @@ it('names rollback after a guarded migration refusal and lets capture resume whe
     expect((await cloudflareDeploymentStatus(f.options))?.maintenance).toContain('Run myco server rollback --target cloudflare.');
     await expect(rollbackCloudflareDeployment(f.options)).resolves.toEqual({ versionId: OLD });
     expect(f.claim()).toBeUndefined();
-    stamp(TARGET);
+    const served = migratedCopy(f.db, START);
+    const env = sqliteEnv({ sqlite: served }).serverEnv;
+    const { token } = await issueMemberToken(env.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, Date.now());
     const server = createServer({ now: Date.now, sourceOf: () => '127.0.0.1', fetchImpl: () => { throw new Error('network forbidden'); } });
     const capture = memberPost(token, envelope({ eventId: uuid(99), payload: { promptId: uuid(100), text: 'fixture', origin: 'user' } }));
     expect((await server.handleRequest(capture, env)).status).toBe(200);
+    served.close();
   } finally { f.close(); }
 });
 

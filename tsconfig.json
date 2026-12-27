@@ -93,6 +93,7 @@
       "@goondocks/myco-shared/count-words": ["./packages/myco-shared/src/count-words.ts"],
       "@goondocks/myco-shared/time-words": ["./packages/myco-shared/src/time-words.ts"],
       "@goondocks/myco-shared/myco-activity": ["./packages/myco-shared/src/myco-activity.ts"],
+      "@goondocks/myco-shared/project-removal": ["./packages/myco-shared/src/project-removal.ts"],
       "@goondocks/myco-shared/session-deletion": ["./packages/myco-shared/src/session-deletion.ts"],
       "@goondocks/myco-shared/session-family": ["./packages/myco-shared/src/session-family.ts"],
       "@goondocks/myco-shared/member-protocol": ["./packages/myco-shared/src/member-protocol.ts"],

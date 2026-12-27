@@ -51,17 +51,17 @@ const restoreCapacity = assertion<[string]>({
   name: 'storage.projectRestoreCapacity',
   refusal: PROJECT_LIMIT,
   detail: ACTIVE_PROJECTS,
-  when: `NOT EXISTS(SELECT 1 FROM projects WHERE project_id=? AND archived_at IS NOT NULL)
+  when: `NOT EXISTS(SELECT 1 FROM projects WHERE project_id=? AND archived_at IS NOT NULL AND removed_at IS NULL)
     OR ${CAPACITY}`,
 });
 const restore = write<[string], { project_id: string }>({
   name: 'storage.unarchiveProject',
   sql: `
-  UPDATE projects SET archived_at=NULL,archived_by=NULL WHERE project_id=? AND archived_at IS NOT NULL RETURNING project_id`,
+  UPDATE projects SET archived_at=NULL,archived_by=NULL WHERE project_id=? AND archived_at IS NOT NULL AND removed_at IS NULL RETURNING project_id`,
 });
 const exists = read<[string], { project_id: string }>({
   name: 'storage.projectExistsForRestore',
-  sql: 'SELECT project_id FROM projects WHERE project_id=?',
+  sql: 'SELECT project_id FROM projects WHERE project_id=? AND removed_at IS NULL',
 });
 type UnarchiveOutcome = 'restored' | 'absent' | 'not_archived'
   | { reason: 'project_limit'; active: number; limit: number };

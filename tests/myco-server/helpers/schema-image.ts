@@ -114,4 +114,11 @@ export function schemaSqlite(options: { foreignKeys?: boolean; through?: number 
   return sqlite;
 }
 
+/** A copy of a database that stands at schema `from`, brought to the current schema with its rows. */
+export function migratedCopy(source: Database, from: number): Database {
+  const sqlite = Database.deserialize(source.serialize());
+  applySteps(sqlite, from, LATEST);
+  return sqlite;
+}
+
 imageThrough(LATEST); // Taken while the importing test file loads, which no test's time limit covers.
