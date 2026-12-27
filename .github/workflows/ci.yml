@@ -45,6 +45,7 @@ jobs:
         working-directory: docs
         run: |
           npm ci --no-audit --no-fund
+          npm test
           npm run build
 
   build:

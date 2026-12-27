@@ -54,6 +54,8 @@ A bare address such as `myco.example.com` uses HTTPS. Use the full address, incl
 
 The terminal prints a URL and a code. Open that URL in a browser already signed in to the Myco dashboard. Check the code and machine details, then choose **Approve this machine**. The terminal waits for approval, so this works over SSH too.
 
+<a id="let-repositories-join"></a>
+
 ## 3. Let repositories join
 
 Start a new agent session after setup. Check [agent compatibility](agents.md) for capture locations, context support and known limits.
