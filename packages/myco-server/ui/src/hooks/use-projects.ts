@@ -13,13 +13,13 @@ export function useProjects(options: { enabled?: boolean } = {}) {
   });
 }
 
-/** What an archived project still holds that keeps it, read as its dialog opens. */
+/** What an archived project still holds that keeps it, read as its dialog opens, and again while a deletion or a run in it has yet to end. */
 export function useProjectRemoval(projectId: string | null) {
   return useQuery({
     queryKey: ['project-removal', projectId],
     queryFn: ({ signal }) => fetchJson<ProjectRemovalStanding>(`/api/projects/${encodeURIComponent(projectId!)}/removal`, signal),
     enabled: projectId !== null,
-    ...live('still'),
+    ...live<ProjectRemovalStanding>({ whileMoving: (held) => held !== undefined && held.deletions + held.runs > 0 }),
     staleTime: 0,
     gcTime: 0,
   });

@@ -20,7 +20,7 @@ export { rejoinHint } from '@goondocks/myco-shared/member-protocol';
 
 /** Signing in comes first: it is all an ended sign-in needs, and one that fails leaves what is stored as it was. A server older than this machine refuses it too. */
 export const refusedTokenAdvice = (serverUrl?: string): string =>
-  `To fix it, ${rejoinHint(serverUrl)}. If that is refused too, update the Deployment, then run \`myco update\` on this machine.`;
+  `To fix it, ${rejoinHint(serverUrl)}. If that is refused too, ask an administrator whether you are still a member; if you are, update the Deployment, then run \`myco update\` on this machine.`;
 
 /** The notice for a credential, or null while it is still rotating, or does not rotate and has not expired. */
 export function deliveryNotice(credential: Pick<CredentialRecord, 'serverUrl' | 'expiresAt' | 'refreshTerminal' | 'refreshTerminalReason' | 'nonRotating' | 'refusedAt'>, now: number): string | null {

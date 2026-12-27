@@ -9,6 +9,7 @@ import App from '../../packages/myco-server/ui/src/App';
 import { AppearanceProvider } from '../../packages/myco-server/ui/src/providers/appearance';
 import { rememberNavCollapsed } from '../../packages/myco-server/ui/src/lib/nav-collapse';
 import { recencyOf } from '../../packages/myco-server/ui/src/design';
+import { INSTALL_COMMANDS } from '@goondocks/myco-shared/setup-guidance';
 import { scopeAll } from '../../packages/myco-server/ui/src/routes/scope';
 import {
   clearProjectHref, keptFilters, pageSuffix, projectOf, switchProjectHref, titleOf,
@@ -653,12 +654,13 @@ describe('/join', () => {
     window.location.hash = `#${KEY}`;
     mount('/join');
     expect(await screen.findByRole('heading', { name: 'Connect a machine to Myco' })).toBeTruthy();
-    expect(screen.getByText('On the machine you want to connect, run:')).toBeTruthy();
     const command = `myco login http://localhost/join#${KEY}`;
     expect(screen.getByText(command)).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Copy' }));
-    await waitFor(() => expect(copied).toEqual([command]));
-    expect(await screen.findByText('Copied')).toBeTruthy();
+    // Whoever is new has no Myco yet: installing it comes first, for either system, then the command that needs it.
+    const copy = screen.getAllByRole('button', { name: 'Copy' });
+    for (const button of copy) fireEvent.click(button);
+    await waitFor(() => expect(copied).toEqual([INSTALL_COMMANDS.unix, INSTALL_COMMANDS.windows, command]));
+    expect(await screen.findAllByText('Copied')).toHaveLength(copy.length);
     expect(screen.getByText(/works once and then expires/)).toBeTruthy();
     expect(screen.queryByText('Sign in with GitHub')).toBeNull();
   });

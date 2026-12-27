@@ -47,7 +47,7 @@ function WhoCanSignIn({ onInvite, onAddMachine }: { onInvite: () => void; onAddM
           ownerMemberId={people.find((member) => member.effectiveRole === 'owner')?.id ?? null}
           nameOf={nameOf}
           onAddMachine={onAddMachine}
-          footer={<AddRow words="A teammate signs in with their own GitHub account from a link you send."><Button variant="primary" onClick={onInvite}>{INVITE_CONTROLS.invite}</Button></AddRow>}
+          footer={<AddRow words="A teammate joins from a link you send. Once they have, connect their GitHub account so they can sign in here too."><Button variant="primary" onClick={onInvite}>{INVITE_CONTROLS.invite}</Button></AddRow>}
         />
       )}
       {placement.isError && <ErrorState error={placement.error} onRetry={() => void placement.refetch()}><p>Couldn’t read who is in which project.</p></ErrorState>}

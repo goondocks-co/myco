@@ -229,7 +229,7 @@ async function performBinaryUpdate(
       : { kind: 'already-current', version: current, reason: 'no newer eligible release' };
     if (!options.source && !admitsUpdate(refs.targetVersion, current, channel, caller === 'manual' && target !== null)) return {
       kind: 'already-current', version: current, reason: target === null
-        ? `channel target ${refs.targetVersion} is older or outside '${channel}'; staying put`
+        ? refs.targetVersion === current ? 'the newest eligible release' : `channel target ${refs.targetVersion} is older or outside '${channel}'; staying put`
         : explicitUpdateRefusal(refs.targetVersion, current, channel),
     };
     const failedBefore = hasAdoptFailed(home, platform, refs.targetVersion, localAppData);

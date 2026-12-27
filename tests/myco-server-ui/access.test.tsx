@@ -14,6 +14,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 import App from '../../packages/myco-server/ui/src/App';
 import { AppearanceProvider } from '../../packages/myco-server/ui/src/providers/appearance';
+import { MOVING_MS } from '../../packages/myco-server/ui/src/lib/live';
 import { formatUntil } from '../../packages/myco-server/ui/src/lib/format';
 import { agoWords, dateTimeWords, dayWords } from '../../packages/myco-shared/src/time-words';
 import type { CredentialRow } from '../../packages/myco-server/ui/src/features/admin/wire';
@@ -271,6 +272,25 @@ describe('invitations', () => {
     mount(PEOPLE);
     expect(await screen.findByText(/^by you · expired$/)).toBeTruthy();
     expect(screen.queryByText(/expires/)).toBeNull();
+  });
+
+  it('drops an invitation used elsewhere from the list, and shows whom it brought', async () => {
+    let used = false;
+    accessServer({}, {
+      '/api/enrollment': () => Response.json({ invitations: used ? [] : [invitation(Date.now() + 60 * 60_000)] }),
+      '/api/members': () => Response.json({ members: used ? [...MEMBERS.members, { ...MEMBERS.members[1], id: 'mem_new', label: 'Grace' }] : MEMBERS.members }),
+    });
+    let client: QueryClient | undefined;
+    mount(PEOPLE, (made) => { client = made; });
+    expect(await screen.findByText('A new teammate')).toBeTruthy();
+    const query = client!.getQueryCache().find({ queryKey: ['invitations'] })!;
+    const interval = () => (query.options as { refetchInterval?: (of: typeof query) => number | false }).refetchInterval?.(query);
+    expect(interval()).toBe(MOVING_MS);
+    used = true;
+    await client!.refetchQueries({ queryKey: ['invitations'] });
+    expect(await screen.findByText('Grace')).toBeTruthy();
+    expect(screen.queryByText('A new teammate')).toBeNull();
+    expect(interval()).toBe(false);
   });
 
   it('withdraws an invitation from its menu, behind a confirm', async () => {

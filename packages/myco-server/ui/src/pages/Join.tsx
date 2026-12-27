@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { ENROLLMENT_KEY_PATTERN, JOIN_PATH } from '@goondocks/myco-shared/member-protocol';
+import { INSTALL_COMMANDS } from '@goondocks/myco-shared/setup-guidance';
 import { loginCommand } from '../features/admin/people/words';
 import { CommandBlock, Link } from '../design';
 
@@ -11,7 +12,7 @@ function keyFromFragment(): string {
 /**
  * `/join#<key>`: where an invitation link opens in a browser. The invitation
  * is redeemed by `myco login` on the machine joining, not here, so the page
- * hands over the exact command. It reads nothing from the server, needs no
+ * hands over the exact commands, installing Myco first: whoever is new has none yet. It reads nothing from the server, needs no
  * sign-in, and the key never leaves the fragment.
  */
 export function Join() {
@@ -37,7 +38,16 @@ export function Join() {
           </div>
         ) : (
           <>
-            <CommandBlock caption="On the machine you want to connect, run:" command={loginCommand(key)} />
+            <section className="flex flex-col gap-s4">
+              <h2 className="t-h3 text-ink">1. Install Myco</h2>
+              <p className="t-small text-muted">On the computer where your coding agents run. Skip this if it already has Myco 2.</p>
+              <CommandBlock caption="macOS or Linux, in a terminal:" command={INSTALL_COMMANDS.unix} />
+              <CommandBlock caption="Windows, in PowerShell:" command={INSTALL_COMMANDS.windows} />
+            </section>
+            <section className="flex flex-col gap-s4">
+              <h2 className="t-h3 text-ink">2. Connect it</h2>
+              <CommandBlock caption="On the same computer, in a new terminal, run:" command={loginCommand(key)} />
+            </section>
             <ul className="flex list-disc flex-col gap-s2 pl-s5 t-small text-muted">
               <li>The link works once and then expires. If it is refused, ask whoever sent it for a fresh one.</li>
               <li>If the invitation names a project, run the command from inside that project&rsquo;s folder.</li>
