@@ -1,6 +1,7 @@
 import { expect, it } from 'bun:test';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import { advanceSessionDeletions, acceptSessionDeletion, deletionProgress } from '@myco-server-worker/db/sessions/deletion.js';
+import { ownDeletionPreview } from '@myco-server-worker/core/tombstones.js';
 import { advanceRereads, requestReread } from '@myco-server-worker/db/documents/reread.js';
 import { queueFixtureEvents } from './helpers/fixtures.js';
 import { measuredStore } from './helpers/read-budget.js';
@@ -25,6 +26,9 @@ async function seed(db: D1Database, session: string, events: number): Promise<vo
 /** Reads for one wake of one deletion step at this scale, against a session whose rows already fill the phase being paged. */
 async function measure(db: D1Database, session: string, events: number) {
   await seed(db, session, events);
+  const own = measuredStore(db);
+  expect(await ownDeletionPreview(own.db as never, { projectId: 'proj_1' }, [session], 'mem_m')).toMatchObject({ own: 1 });
+  const ownReads = own.reads();
   await acceptSessionDeletion(db as never, { projectId: 'proj_1', sessionId: session, by: 'owner', now: NOW });
   const measured = measuredStore(db);
   let referenceReads = 0;
@@ -40,16 +44,20 @@ async function measure(db: D1Database, session: string, events: number) {
   measured.reset();
   await deletionProgress(measured.db as never, 'proj_1', session, NOW);
   const progressReads = measured.reads();
-  return { stepReads, progressReads, referenceReads };
+  return { stepReads, progressReads, referenceReads, ownReads };
 }
 
-it('a deletion step and a progress read cost the same whatever the session holds, on D1', async () => {
+it('a deletion step, a progress read and whose a session is cost the same whatever the session holds, on D1', async () => {
   const mf = new Miniflare(convertV4MiniflareOptions({ modules: true, script: 'export default { fetch() { return new Response(null); } }', compatibilityDate: '2026-07-01', d1Databases: ['DB'], resourcePersistencePath: await schemaD1Root() }));
   try {
     const db = await mf.getD1Database('DB');
     await db.prepare("INSERT INTO projects(project_id,name,created_at) VALUES('proj_1','Project',1)").run();
+    await db.batch(["INSERT OR IGNORE INTO members(id,label,created_at) VALUES('mem_m','m',1)", "INSERT INTO machine_claims(machine_id,member_id,claimed_at) VALUES('m','mem_m',1)",
+      "INSERT INTO member_credentials(purpose,id,member_id,machine_id,token_hash,issued_at,expires_at,lineage_root,lineage_started_at) VALUES('person','t','mem_m','m','t',1,2,'t',1)"].map(sql => db.prepare(sql)));
     const small = await measure(db, 'small', 1_000);
     const large = await measure(db, 'large', 10_000);
+    expect(small.ownReads).toBeGreaterThan(0);
+    expect(large.ownReads).toBe(small.ownReads);
     expect(large.progressReads).toBe(small.progressReads);
     expect(large.stepReads).toBeLessThanOrEqual(small.stepReads + 16);
     expect(small.stepReads).toBeGreaterThan(0);

@@ -8,6 +8,7 @@ import { PLAN_ASSIGNMENT_CHANGED, planAssignmentSessions, redactPlanAssignment }
 import { BLOB_REFERENCES, blobReferenceColumn, kindFilter } from '../../core/blob-references.js';
 import { BLOB_RESERVATION_TTL_MS } from '../../constants.js';
 import { jsonKeys } from '../ddl.js';
+import { notTombstonedSql } from '../session-read-model.js';
 import { assertion, read, refusalCode, rows, write, type Bound, type Statement } from '../index.js';
 import type { BeforeWriteName, PagedSessionRedaction, SessionDeletionAction, SessionReference, SessionRoute } from '../table-declaration.js';
 import { referenceAssignments, referenceMatch, runInstructionSessionSql, PLAN_ASSIGNMENT_TABLES, SESSION_REDACTIONS, SESSION_REMOVALS } from './deletion-references.js';
@@ -27,8 +28,10 @@ type ParentPage = (db: RelationalStore, project: string, session: string, after:
 const deletionName = (table: string) => `deletion.${table.replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase())}`;
 const SESSION_OWNED = 'r.session_id=?2';
 const JSON_COLUMN = (position: number) => `json_extract(value,'$[${position}]')`;
-const tags = (name: string) => write<[keys: string]>({ name, sql: `DELETE FROM tags WHERE (project_id,entity_kind,entity_id) IN
-  (SELECT ${JSON_COLUMN(0)},'plan',${JSON_COLUMN(1)} FROM json_each(?1))` });
+/** The page's plans that a deleted session still holds: one a live session saved since the page was read is that session's. */
+const plansLeaving = (columns: string) => `SELECT ${columns} FROM plans p WHERE (p.project_id,p.plan_key) IN (${jsonKeys(['project_id', 'plan_key'])}) AND NOT ${notTombstonedSql('p')}`;
+const tags = (name: string) => write<[keys: string]>({ name, sql: `DELETE FROM tags WHERE (project_id,entity_kind,entity_id) IN (${plansLeaving("p.project_id,'plan',p.plan_key")})` });
+const contributors = (name: string) => write<[keys: string]>({ name, sql: `DELETE FROM plan_contributors WHERE (project_id,plan_key) IN (${plansLeaving('p.project_id,p.plan_key')})` });
 /** A spore outlives its session and stops naming a prompt the deletion removes; `position` is the prompt's place in the key. */
 const promptsLeaveSpores = (position: number) => (name: string) => write<[keys: string]>({ name, sql:
   `UPDATE spores SET prompt_id=NULL WHERE (project_id,prompt_id) IN (SELECT ${JSON_COLUMN(0)},${JSON_COLUMN(position)} FROM json_each(?1))` });
@@ -58,6 +61,7 @@ const rawReferencesCleared = new Map<string, Statement<[keys: string], unknown, 
 
 const beforeWrites = {
   tagsOfPlans: tags,
+  contributorsOfPlans: contributors,
   promptsLeaveSpores: promptsLeaveSpores(3),
   eventRefPromptsLeaveSpores,
   servedItemsOfReceipts: servedItems,

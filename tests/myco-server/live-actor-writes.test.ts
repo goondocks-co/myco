@@ -206,6 +206,7 @@ describe('live authority at administrative writes', () => {
       const f = await setup();
       try {
         if (operation.seed) f.sqlite.exec(operation.seed);
+        await enterProjects(f.db, MEMBER, 'proj_1');
         const before = snapshot(f);
         const member = await send(f, operation, '9003');
         expect(member.status).toBe(403);

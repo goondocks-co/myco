@@ -33,7 +33,7 @@ export {
 export { ListRow, type ListRowProps } from './patterns/ListRow';
 export { LaneTimeline, type Lane, type LaneTimelineProps } from './patterns/LaneTimeline';
 export { FacetList, type FacetListProps, type FacetRow } from './patterns/FacetList';
-export { DataTable, type DataTableProps, type DataTableColumn, type DataTableGroup } from './patterns/DataTable';
+export { DataTable, type DataTableProps, type DataTableColumn, type DataTableGroup, type DataTableSelection } from './patterns/DataTable';
 export { Markdown, type MarkdownProps } from './patterns/Markdown';
 export { DayGroup, dayLabel, type DayGroupProps } from './patterns/DayGroup';
 export { ShowMore, type ShowMoreProps } from './patterns/ShowMore';

@@ -1,8 +1,9 @@
 import type { BlobStore, ErrorClassifier, RelationalStore } from '../../core/adapters.js';
 import type { BlobRef } from '../../core/blob-references.js';
-import { assertion, commitNamed, first, read, readSet, refusalCode, refused, rows, write } from '../index.js';
+import { assertion, commitNamed, first, read, readSet, refusalCode, refused, rows, write, type Bound } from '../index.js';
 import { RELEASE_PAGE, HOLD_OPEN, decideRecordedBlobs } from '../storage/release-queue.js';
 import { DELETION_PAGE, DELETION_PHASES, RESERVATION_CUTOFF, type DeletionPhase, type RecordedCandidate } from './deletion-phases.js';
+import { NOT_ONLY_THEIRS, onlyTheirs } from './ownership.js';
 import { sessionFactsCleared, sessionPresent } from './tombstones.js';
 import { classify, emit } from '../../telemetry.js';
 
@@ -99,15 +100,11 @@ const CANDIDATES = (recorded: readonly (readonly RecordedCandidate[])[]): BlobRe
 
 export interface DeletionAccept { projectId: string; sessionId: string; by: string; reason?: string; now: number }
 
-/**
- * Accepts a session's deletion, in one commit: the tombstone that hides it from every read and refuses further capture,
- * the facts it says of itself, its snapshots in other sessions' receipts, and the job that owns bounded cleanup.
- * Answers the job as it stands, or null when the Project holds no such session.
- */
-export async function acceptSessionDeletion(db: RelationalStore, accept: DeletionAccept): Promise<DeletionProgress | null> {
-  const { projectId, sessionId, by, reason, now } = accept;
+/** The accepting commit, after any condition it stands on. Answers the job as it stands, or null when the Project holds no such session. */
+async function accepted(db: RelationalStore, { projectId, sessionId, by, reason, now }: DeletionAccept, condition: readonly Bound[]): Promise<DeletionProgress | null> {
   if (!await sessionPresent(db, projectId, sessionId)) return null;
   const { status } = await commitNamed(db, {
+    condition,
     tombstone: insertTombstone.bind(projectId, sessionId, reason ?? null, now, by),
     job: insertJob.bind(projectId, sessionId, firstPhase, now),
     facts: sessionFactsCleared(projectId, sessionId),
@@ -118,8 +115,27 @@ export async function acceptSessionDeletion(db: RelationalStore, accept: Deletio
     status: statusRead.bind(projectId, sessionId),
   });
   const row = status.results[0];
-  if (row === undefined) return null;
-  return progressOf(row);
+  return row === undefined ? null : progressOf(row);
+}
+
+/**
+ * Accepts a session's deletion, in one commit: the tombstone that hides it from every read and refuses further capture,
+ * the facts it says of itself, its snapshots in other sessions' receipts, and the job that owns bounded cleanup.
+ * Answers the job as it stands, or null when the Project holds no such session.
+ */
+export const acceptSessionDeletion = (db: RelationalStore, accept: DeletionAccept): Promise<DeletionProgress | null> => accepted(db, accept, []);
+
+/**
+ * The same, only while the session is `by`'s alone. What anybody else adds to it lands before the commit, which then
+ * answers `not_only_theirs` and changes nothing, or after it, where the tombstone refuses them.
+ */
+export async function acceptOwnSessionDeletion(db: RelationalStore, accept: DeletionAccept): Promise<DeletionProgress | 'not_only_theirs' | null> {
+  try {
+    return await accepted(db, accept, [onlyTheirs.bind(accept.projectId, accept.sessionId, accept.by)]);
+  } catch (error) {
+    if (refused(error, NOT_ONLY_THEIRS)) return 'not_only_theirs';
+    throw error;
+  }
 }
 
 const deletionTombstoned = read<[project: string, session: string], { present: number }>({ name: 'deletion.tombstoned', sql:

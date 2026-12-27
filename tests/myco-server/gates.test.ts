@@ -684,7 +684,9 @@ describe('gates', () => {
       const label = `${who} ${r.method} ${r.path}`;
       (body?.error === 'not_admin' ? refused : admitted).push(label); e.sqlite.close();
     }
-    const adminRoutes = ROUTES.filter((r) => r.auth === 'session' && r.authority === 'admin').map((r) => `member ${r.method} ${r.path}`).sort();
+    // The session it names is not there, so it is not the member's own to delete.
+    const notTheirs = 'POST /api/projects/{projectId}/sessions/{sessionId}/tombstone';
+    const adminRoutes = ROUTES.filter((r) => r.auth === 'session' && (r.authority === 'admin' || `${r.method} ${r.path}` === notTheirs)).map((r) => `member ${r.method} ${r.path}`).sort();
     expect(adminRoutes.length).toBeGreaterThan(0);
     expect(refused.sort()).toEqual(who === 'member' ? adminRoutes : []);
     if (who === 'admin') expect(admitted.length).toBe(ROUTES.filter((r) => r.auth === 'session' && r.authority !== 'account').length);

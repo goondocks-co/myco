@@ -1,4 +1,5 @@
 import { dispatchForMember, memberAllowance, type MemberDispatch } from '../core/member-dispatch.js';
+import { ownDeletionPreview, sessionDeletionOffer } from '../core/tombstones.js';
 import { projectCommands, type CommandInput, type CommandResult, type ProjectActor, type ProjectCommand } from '../core/project-commands.js';
 import { deploymentOperations, type DeploymentActor } from '../core/deployment-operations.js';
 import { recoveryAdministration } from '../core/recovery-administration.js';
@@ -440,6 +441,9 @@ function readBindings(db: RelationalStore, decision: Authorized, transport: Sess
     fleetWaits: (tasks: readonly (string | null)[]) => fleetWaits({ ...env, db }, tasks, now, admin),
     canCancel: (runId: string, startedBy: string | null) => projectsAction(decision.subject, dashboardPolicies.runsCancel,
       { projectId: key.projectId, runId, requestedBy: startedBy ?? undefined }),
+    ownDeletionPreview: (sessionIds: readonly string[]) => ownDeletionPreview(db, key, sessionIds, memberId),
+    sessionDeletion: (sessionId: string) => sessionDeletionOffer(db, key, sessionId, memberId, ownerMemberId => projectsAction(decision.subject,
+      dashboardPolicies.sessionDelete, { projectId: key.projectId, id: sessionId, ownerMemberId })),
     blob: () => RawResourceReader.admittedBlob(content, decision),
     transcripts: (sessionId: string, options: TranscriptOptions) => RawResourceReader.transcriptPage(content, decision, sessionId, options),
     setAside: (sessionId: string) => RawResourceReader.sessionCounts(content, decision, sessionId),
@@ -522,7 +526,8 @@ const commandPolicies = {
   planStatus: dashboardPolicies.planStatus,
   title: dashboardPolicies.projects,
   endSession: dashboardPolicies.projects,
-  deleteSession: dashboardPolicies.projects,
+  deleteSession: dashboardPolicies.sessionDelete,
+  deleteOwnSessions: dashboardPolicies.ownSessionsDelete,
   issueGrant: dashboardPolicies.grants,
   rotateGrant: dashboardPolicies.grants,
   revokeGrant: dashboardPolicies.grants,
@@ -542,7 +547,7 @@ const commands: { readonly [N in ProjectCommand]: (actor: ProjectActor, input: C
 
 /** Every body field a command may read. A Project named in a body is the decision's to admit, so it never arrives here. */
 const COMMAND_FIELDS = [
-  'name', 'label', 'expires_in_days', 'reason', 'status', 'revision', 'value', 'reset', 'enabled', 'agent', 'sessionId',
+  'name', 'label', 'expires_in_days', 'reason', 'status', 'revision', 'value', 'reset', 'enabled', 'agent', 'sessionId', 'sessionIds',
   'installationId', 'repositoryId', 'branch', 'url', 'username', 'credential', 'githubRepo',
   'productionRefs', 'integrationRefs', 'packageMap', 'includeUnknown', 'maxLookups',
 ] as const;
@@ -590,7 +595,7 @@ export function projectCommand<const N extends ProjectCommand>(
     const { projectId } = projectKey(scope);
     const input = decode(commandRequest(transport), projectId);
     if (input instanceof Response) return input;
-    return answered(() => run({ env: { ...env, db }, scope, memberId, origin, now }, input), result => present(result, { projectId, memberId, input }), refuse);
+    return answered(() => run({ env: { ...env, db }, scope, memberId, admin: dashboardAdmin(decision), origin, now }, input), result => present(result, { projectId, memberId, input }), refuse);
   }, answerSchema);
 }
 

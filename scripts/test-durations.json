@@ -584,6 +584,7 @@
     "tests/myco-server/otlp-cost.test.ts": 18653,
     "tests/myco-server/otlp-receiver.test.ts": 11375,
     "tests/myco-server/otlp-security.test.ts": 620,
+    "tests/myco-server/own-session-deletion.test.ts": 6480,
     "tests/myco-server/owned-paths.test.ts": 20630,
     "tests/myco-server/owner-auth.test.ts": 1257,
     "tests/myco-server/owner-lifecycle.test.ts": 15846,

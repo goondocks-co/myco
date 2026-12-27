@@ -115,13 +115,13 @@ async function openAbout(page: Page): Promise<Locator> {
   return about;
 }
 
-async function expectReadingPage(page: Page, viewport: ViewportName, role: 'admin' | 'member'): Promise<void> {
+async function expectReadingPage(page: Page, viewport: ViewportName): Promise<void> {
   await expect(page.getByRole('heading', { level: 1 })).toBeInViewport();
   await expect(page.locator('[data-summary]')).toBeInViewport();
   await expect(page.locator('[data-summary]')).toHaveText('The test reserved a fixed port that the server’s ephemeral fallback could also pick; it now asks the kernel for one.');
   await expect(page.locator('[data-session-counts]')).toContainText('tool calls');
   await expect(page.locator('[data-facts]')).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Session actions' })).toHaveCount(role === 'admin' ? 1 : 0);
+  await expect(page.getByRole('button', { name: 'Session actions' })).toHaveCount(1);
 
   // The outline lists the turns; a row opens one turn, the only body read.
   const outline = page.getByRole('list', { name: 'Conversation', exact: true });
@@ -213,7 +213,7 @@ test.describe('Sessions', () => {
         // The reading page is a link of its own: loaded directly, it reads the same.
         await page.reload();
         await expect(page.getByRole('heading', { level: 1 })).toHaveText(OUTCOME_TITLE);
-        await expectReadingPage(page, viewport, role);
+        await expectReadingPage(page, viewport);
         await page.waitForLoadState('networkidle');
         await expectFits(page, viewport);
         await expectNoRawIds(page);
@@ -626,6 +626,7 @@ test.describe('Sessions', () => {
         await menu.getByRole('menuitem', { name: 'Delete session' }).click();
         const dialog = page.getByRole('dialog', { name: 'Delete this session?' });
         await expect(dialog).toContainText(OUTCOME_TITLE);
+        await expect(dialog.locator('[data-delete-goes]')).toContainText('its conversation');
         await expect(dialog.getByRole('button', { name: 'Delete permanently' })).toBeInViewport();
         await expectFits(page, viewport);
         await expectNoRawIds(page, '[role="dialog"]');

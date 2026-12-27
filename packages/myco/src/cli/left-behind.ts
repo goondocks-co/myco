@@ -90,7 +90,7 @@ function sessionsLeft(held: number | null): string {
   return held >= OWN_SESSION_COUNT_MAX ? `${number} or more of your sessions are still there.` : `${number} of your sessions ${held === 1 ? 'is' : 'are'} still there.`;
 }
 
-const NEXT = `An administrator of that server can delete sessions, each on its own page. To stop seeing this, run \`${DISMISS}\`.`;
+const NEXT = `You can delete the ones that are only yours on that server’s Sessions page; an administrator can delete any. To stop seeing this, run \`${DISMISS}\`.`;
 
 export interface LeftBehindLine { serverUrl: string; projectId: string; line: string }
 

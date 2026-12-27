@@ -38,6 +38,16 @@ export interface DataTableProps<T> {
   phoneMeta?: (row: T) => ReactNode;
   /** Data attributes a row carries, for a state such as live. */
   rowData?: (row: T) => Readonly<Record<`data-${string}`, string | undefined>>;
+  /** Puts a checkbox before each row, for an action on several of them. */
+  selection?: DataTableSelection<T>;
+}
+
+export interface DataTableSelection<T> {
+  /** The keys of the picked rows. */
+  picked: ReadonlySet<string>;
+  onToggle: (row: T) => void;
+  /** Names a row's checkbox, as in "Select Fix the login". */
+  name: (row: T) => string;
 }
 
 const WIDTH: Record<NonNullable<DataTableColumn<unknown>['width']>, string> = {
@@ -58,10 +68,16 @@ const rowLink = cn('rounded-chip text-ink after:absolute after:inset-0 after:con
  * targets. On a phone, a tablet or a small window the rows become cards under
  * the same headings.
  */
-export function DataTable<T>({ label, columns, groups, rowKey, rowHref, detail, phoneMeta, rowData }: DataTableProps<T>) {
+export function DataTable<T>({ label, columns, groups, rowKey, rowHref, detail, phoneMeta, rowData, selection }: DataTableProps<T>) {
   const narrow = useMediaQuery(CARDS_QUERY);
   const [primary, ...rest] = columns;
   if (primary === undefined) return null;
+  // Above the row's stretched link, so a press on it picks the row and opens nothing.
+  const check = (row: T, picks: DataTableSelection<T>) => (
+    <label className="relative z-10 flex size-s8 shrink-0 cursor-pointer items-center justify-center">
+      <input type="checkbox" checked={picks.picked.has(rowKey(row))} onChange={() => picks.onToggle(row)} aria-label={picks.name(row)} className={cn('size-s4 accent-[var(--primary)]', focusRing)} />
+    </label>
+  );
   if (narrow) {
     return (
       <div data-table={label} className="overflow-hidden rounded-card border border-line bg-surface-1">
@@ -70,10 +86,13 @@ export function DataTable<T>({ label, columns, groups, rowKey, rowHref, detail, 
             <h2 className="border-b border-line bg-surface-2 px-s4 py-s2 t-small font-medium text-muted">{group.label}</h2>
             <ul className="flex flex-col">
               {group.rows.map((row) => (
-                <li key={rowKey(row)} {...rowData?.(row)} className="relative flex flex-col gap-s1 border-b border-line px-s4 py-s3 last:border-b-0 hover:bg-surface-2">
-                  <RouterLink to={rowHref(row)} className={cn(rowLink, 't-body font-medium')}>{primary.cell(row)}</RouterLink>
-                  {detail !== undefined && <DetailLine>{detail(row)}</DetailLine>}
-                  {phoneMeta !== undefined && <div className="t-small text-muted">{phoneMeta(row)}</div>}
+                <li key={rowKey(row)} {...rowData?.(row)} className="relative flex gap-s2 border-b border-line px-s4 py-s3 last:border-b-0 hover:bg-surface-2">
+                  {selection !== undefined && check(row, selection)}
+                  <div className="flex min-w-0 flex-1 flex-col gap-s1">
+                    <RouterLink to={rowHref(row)} className={cn(rowLink, 't-body font-medium')}>{primary.cell(row)}</RouterLink>
+                    {detail !== undefined && <DetailLine>{detail(row)}</DetailLine>}
+                    {phoneMeta !== undefined && <div className="t-small text-muted">{phoneMeta(row)}</div>}
+                  </div>
                 </li>
               ))}
             </ul>
@@ -87,6 +106,7 @@ export function DataTable<T>({ label, columns, groups, rowKey, rowHref, detail, 
       <table aria-label={label} className="w-full table-fixed border-collapse">
         <thead>
           <tr className="h-s10 border-b border-line">
+            {selection !== undefined && <th scope="col" className="w-s12"><span className="sr-only">Select</span></th>}
             {columns.map((column, i) => (
               <th
                 key={column.key}
@@ -105,12 +125,13 @@ export function DataTable<T>({ label, columns, groups, rowKey, rowHref, detail, 
         {groups.map((group) => (
           <tbody key={group.key}>
             <tr>
-              <th scope="rowgroup" colSpan={columns.length} className="border-b border-line bg-surface-2 px-s4 py-s2 text-left t-small font-medium text-muted">
+              <th scope="rowgroup" colSpan={columns.length + (selection === undefined ? 0 : 1)} className="border-b border-line bg-surface-2 px-s4 py-s2 text-left t-small font-medium text-muted">
                 {group.label}
               </th>
             </tr>
             {group.rows.map((row) => (
               <tr key={rowKey(row)} {...rowData?.(row)} className="relative border-b border-line transition-colors duration-120 last:border-b-0 hover:bg-surface-2">
+                {selection !== undefined && <td className="pl-s3 align-middle">{check(row, selection)}</td>}
                 <td className="min-w-0 px-s4 py-s3 align-baseline">
                   <div className="flex min-w-0 flex-col gap-s1">
                     <RouterLink to={rowHref(row)} className={cn(rowLink, 'line-clamp-1 t-body font-medium')}>{primary.cell(row)}</RouterLink>

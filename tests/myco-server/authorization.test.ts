@@ -85,6 +85,7 @@ function approvedActions(actor: string, transport: Transport, kind: ResourceKind
   return [
     ...shared,
     ...(kind === 'project' && actor !== 'bound' ? ['create' as const] : []),
+    ...(kind === 'session' && actor !== 'bound' ? ['delete' as const] : []),
     ...(kind === 'raw' ? ['append' as const] : []),
     ...(kind === 'run' ? ['dispatch' as const, 'cancel' as const] : []),
     ...(kind === 'runner' ? ['read' as const] : []),
@@ -238,8 +239,8 @@ describe('Deployment authorization policy', () => {
   });
 
   it('enumerates every approved role × resource × action × transport cell independently of policy implementation', () => {
-    expect(RESOURCE_KINDS.map(String).sort()).toEqual(['protocol', 'settings', 'secret', 'directory', 'member', 'credential', 'machine', 'machine-settings', 'project', 'processed', 'plan', 'spore', 'raw', 'raw-index', 'run', 'grant', 'enrollment', 'backup', 'queue', 'runner', 'telemetry'].sort());
-    expect(ACTIONS.map(String).sort()).toEqual(['read', 'enumerate', 'append', 'bootstrap', 'edit', 'erase', 'status', 'admin', 'admin.read', 'owner', 'enroll.self', 'claimant.read', 'claimant.edit', 'cancel', 'execute', 'capture', 'dispatch', 'create', 'protocol', 'claim', 'lease', 'place', 'never'].sort());
+    expect(RESOURCE_KINDS.map(String).sort()).toEqual(['protocol', 'settings', 'secret', 'directory', 'member', 'credential', 'machine', 'machine-settings', 'project', 'processed', 'session', 'plan', 'spore', 'raw', 'raw-index', 'run', 'grant', 'enrollment', 'backup', 'queue', 'runner', 'telemetry'].sort());
+    expect(ACTIONS.map(String).sort()).toEqual(['read', 'enumerate', 'append', 'bootstrap', 'edit', 'erase', 'delete', 'status', 'admin', 'admin.read', 'owner', 'enroll.self', 'claimant.read', 'claimant.edit', 'cancel', 'execute', 'capture', 'dispatch', 'create', 'protocol', 'claim', 'lease', 'place', 'never'].sort());
     expect(new Set(Object.values(SUBJECTS).map((s) => s.kind))).toEqual(new Set(SUBJECT_KINDS));
     for (const [actor, initial] of Object.entries({ ...SUBJECTS, bound: BOUND })) {
       for (const transport of ['http', 'mcp'] as const) {
@@ -313,6 +314,13 @@ describe('Deployment authorization policy', () => {
       expect(authorize(SUBJECTS[actor], 'execute', resource('run'))).toBe(false);
     }
     expect(authorize(SUBJECTS.member, 'cancel', { ...resource('run'), requestedBy: undefined })).toBe(false);
+  });
+
+  it('members delete only the session that is theirs, from the dashboard and through no credential or tool', () => {
+    const [mine, theirs] = [SUBJECTS.member.memberId, 'member-b'].map(ownerMemberId => ({ ...resource('session'), ownerMemberId }));
+    expect([mine, theirs].map(session => authorize(SUBJECTS.member, 'delete', session!))).toEqual([true, false]);
+    for (const subject of [{ ...SUBJECTS.member, tokenId: 'credential-a' }, { ...SUBJECTS.admin, tokenId: 'credential-a' }, { ...SUBJECTS.member, transport: 'mcp' as const }, BOUND])
+      expect(authorize(subject, 'delete', mine!)).toBe(false);
   });
 
   it('run admission requires its credential, run, Project and authoritative attempt together', () => {
