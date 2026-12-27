@@ -20,7 +20,7 @@ function fixture() {
   const mycoHome = tempMycoHome();
   const repo = { root: path.join(mycoHome, 'repo'), rootKey: 'd'.repeat(32), serverUrl: 'https://s' };
   fs.mkdirSync(repo.root);
-  const opts = { mycoHome, now: Date.now() };
+  const opts = { login: {}, mycoHome, now: Date.now() };
   const held = pendingSpool(repo, opts)!;
   const live = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s' }, { mycoHome });
   const context = (sessionId: string) => ({ agent: 'claude-code', sessionId, stage: held.stagerFor(sessionId), now: () => opts.now });
@@ -56,7 +56,7 @@ describe('pending migration', () => {
     appendPending(f.repo, 'ordered', [old], undefined, f.opts);
     const fresh = responseEvent({ agent: 'claude-code', sessionId: 'ordered', stage: f.live.stagerFor('ordered'), now: () => f.opts.now + 1 },
       { promptId, text: 'after' });
-    f.live.append('ordered', fresh);
+    f.live.captureAs({}).append('ordered', fresh);
     expect(f.live.readRecords('ordered').map((record) => record?.kind)).toEqual(['response']);
     expect(flushPending(f.repo.rootKey, f.live, f.opts)).toBe(1);
     expect(f.live.readRecords('ordered').map((record) => record?.kind)).toEqual(['prompt', 'response']);
@@ -115,7 +115,7 @@ describe('pending migration', () => {
     appendPending(f.repo, 'held-helper', [old], undefined, f.opts);
     const live = sessionStartEvent({ agent: 'claude-code', sessionId: 'live-helper', stage: f.live.stagerFor('live-helper'), now: () => f.opts.now },
       { startedAt: f.opts.now, originPath: f.repo.root });
-    f.live.append('live-helper', live);
+    f.live.captureAs({}).append('live-helper', live);
     const rig = await memberRig();
     join(f, rig.token);
     const remove = fs.rmSync.bind(fs);

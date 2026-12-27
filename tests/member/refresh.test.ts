@@ -103,6 +103,7 @@ describe('member token rotation', () => {
   it('a hook inside the window writes the successor before it delivers, and delivers on it: the predecessor is revoked at that first use', async () => {
     const rig = await nearExpiryRig();
     registerTestMember({ mycoHome, token: rig.token, tokenId: rig.tokenId, projectId: PROJECT, expiresAt: rig.expiresAt, serverUrl: SERVER_URL });
+    writeDeploymentMembership({ ...readDeploymentMembership(SERVER_URL, mycoHome)!, memberId: 'mem_machine_1' }, { mycoHome });
     const spy = recordingFetch(rig.fetch);
 
     await prompt(spy.fetch, 'first');
@@ -111,6 +112,8 @@ describe('member token rotation', () => {
     const successor = readRegistryEntry(root, mycoHome)!;
     expect(successor.token).not.toBe(rig.token);
     expect(successor.tokenId).not.toBe(rig.tokenId);
+    // A renewed token is the same member's: what they captured before it still goes.
+    expect(successor.memberId).toBe('mem_machine_1');
     expect(successor.expiresAt).toBeGreaterThan(rig.expiresAt);
     expect(successor.refreshAfter).toBe(successor.expiresAt! - MEMBER_TOKEN_REFRESH_WINDOW_MS);
     expect(tokenRow(rig, successor.tokenId!)).toMatchObject({ predecessor_id: rig.tokenId, lineage_root: rig.tokenId, revoked_at: null });

@@ -5,7 +5,7 @@ import path from 'node:path';
 import { TITLING_IDLE_CLOSE_MINUTES_DEFAULT } from '@goondocks/myco-server/contract';
 import { TAIL_IDLE_MS } from '@myco/member/backlog.js';
 import { HELPER_DEADLINE_MS, HELPER_LINGER_MS } from '@myco/member/helper.js';
-import { CAPTURE_LOSS_FILE } from '@myco/member/capture-loss.js';
+import { lossesToldTo } from '@myco/member/capture-loss.js';
 import { REFUSED_LOG_FILE } from '@myco/member/spool.js';
 import { deploymentUrl, readRegistryEntryResult } from '@myco/member/registry.js';
 import { CaptureLossLedger } from '@myco/member/capture-observations.js';
@@ -17,10 +17,11 @@ import { MemberSpool } from '@myco/member/capture-observations.js';
 import { listSpoolDestinationsResult, anyRetirement, routingKey } from '@myco/member/routing.js';
 import type { RegistryEntry } from '@myco/member/registry.js';
 import { keptCaptureNext } from '@myco/member/project-gone.js';
-import { askedAbout, attemptDueAt, connectionNotice, listAutoJoinStates } from '@myco/member/auto-join.js';
+import { askedAbout, askedAsAnother, attemptDueAt, connectionNotice, listAutoJoinStates } from '@myco/member/auto-join.js';
 import { machineAutoJoinLeaves } from '@myco/member/machine-settings.js';
 import { observeHeldCapture, PENDING_MAX_RECORDS } from '@myco/member/pending.js';
 import { heldCaptureWords, serverHold, type ServerHold } from '@myco/member/server-hold.js';
+import { namedSessions, untoldOwnerLines, waitingMemberLines } from '@myco/member/waiting-members.js';
 import { observationInstant } from './home-observations.js';
 import type { DoctorCheck } from './doctor-member.js';
 
@@ -41,6 +42,7 @@ export function retiredCaptureChecks(home: string): DoctorCheck[] {
       if (!anyRetirement(route, home)) continue;
       const spool = new MemberSpool(route, { mycoHome: home, initialize: false, createReadLocks: false });
       const queue = captureQueue(spool);
+      if (queue.readable && queue.sessions === 0 && [...namedSessions(spool).keys()].some(spool.waiting())) continue;
       const sessions = queue.readable ? queue.sessions : 'unknown';
       const purge = commandLine(['myco', 'member', 'leave', '--purge', '--server', route.serverUrl, '--project', route.projectId]);
       rows.push({ name: 'Retired Project', status: 'info', fixable: false,
@@ -50,6 +52,12 @@ export function retiredCaptureChecks(home: string): DoctorCheck[] {
     }
   }
   return rows;
+}
+
+/** Capture that waits for someone else to sign in: nothing the reader has to act on, so it is told and never warned of. What nobody can be told to have captured waits for them to say. */
+export function waitingMemberChecks(home: string, now: number): DoctorCheck[] {
+  return [...untoldOwnerLines(home).map((detail): DoctorCheck => ({ name: 'Capture of an unknown person', status: 'warn', fixable: false, detail })),
+    ...waitingMemberLines(home, now).map((detail): DoctorCheck => ({ name: 'Capture of another person', status: 'info', fixable: false, detail }))];
 }
 
 const DOCTOR_TRANSCRIPT_IDLE_MS = TITLING_IDLE_CLOSE_MINUTES_DEFAULT * 60_000;
@@ -77,7 +85,7 @@ class HeldCapture {
 /** What this machine holds for repositories with no Project yet, one line each, and what of it could not be read. No drain reaches it. */
 export function joiningCapture(home: string, now: number, url?: string): { rows: Array<{ root: string; detail: string }>; unreadable: Array<{ dir: string; reason: string }> } {
   const { held, unreadable } = observeHeldCapture(home, url);
-  const states = held.length === 0 ? [] : listAutoJoinStates(home);
+  const states = held.length === 0 ? [] : listAutoJoinStates(home).filter(state => !askedAsAnother(state, home));
   const rows = held.flatMap(({ root, serverUrl, rootKeys, sessions, discardAfter, full }) => {
     const state = states.find(one => deploymentUrl(one.serverUrl) === serverUrl && rootKeys.includes(one.rootKey));
     const leaves = machineAutoJoinLeaves(serverUrl, home);
@@ -151,8 +159,8 @@ export function captureHealthChecks(home: string, entries: readonly RegistryEntr
           ? '`myco member drain` from an affected repository'
           : `\`myco member drain --server ${destination.serverUrl} --project ${destination.projectId}\``);
       }
-      try {
-        const loss = new CaptureLossLedger(spool.dir).recent(now);
+      for (const ledger of lossesToldTo(spool.login).map(memberId => new CaptureLossLedger(spool.dir, () => now, memberId))) try {
+        const loss = ledger.recent(now);
         for (const field of CAPTURE_LOSS_FIELDS) {
           totals[field] += loss[field];
           undated += loss.undated[field];
@@ -162,7 +170,7 @@ export function captureHealthChecks(home: string, entries: readonly RegistryEntr
       } catch (error) {
         lossesReadable = false;
         lossLocations.push(location(destination));
-        lossErrors.push(`${path.join(spool.dir, CAPTURE_LOSS_FILE)} (${error instanceof Error ? error.message : String(error)})`);
+        lossErrors.push(`${ledger.file} (${error instanceof Error ? error.message : String(error)})`);
       }
       const refused = spool.readRefused();
       lossesReadable &&= refused.readable && refused.unreadableLines === 0;

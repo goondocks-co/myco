@@ -4,8 +4,9 @@ import { refuseImportAfter } from '../setup/fixtures/interruption.js';
 import { run as runImportCli, reportLines } from '@myco/cli/import.js';
 import { recordDefaultDeployment } from '@myco/member/default-deployment.js';
 import { spoolDirFor, MemberSpool } from '@myco/member/spool.js';
+import { sessionStatePath } from '@myco/member/session-state.js';
 import { routingKey } from '@myco/member/routing.js';
-import { deploymentPath, writeRegistryEntry, readRegistryEntry } from '@myco/member/registry.js';
+import { deploymentPath, readDeploymentMembership, writeDeploymentMembership, writeRegistryEntry, readRegistryEntry } from '@myco/member/registry.js';
 /**
  * Importing a machine's existing history, against the real worker.
  *
@@ -203,6 +204,46 @@ describe('an import with a deadline', () => {
 });
 
 describe('importing a machine of one project', () => {
+  it('leaves a session another person captured on this machine for them, its state long gone or not, and says so', async () => {
+    const r = await rig([path.join(os.tmpdir(), 'myco-import-people')]);
+    const signIn = (memberId: string) => writeDeploymentMembership({ ...readDeploymentMembership('https://member-test.invalid', r.mycoHome)!, memberId }, { mycoHome: r.mycoHome });
+    const grow = () => { for (const file of r.files) { fs.appendFileSync(file, line({ type: 'assistant', message: { content: [{ type: 'text', text: 'later' }] }, timestamp: '2026-09-01T11:00:00Z' })); age(file); } };
+    try {
+      signIn('mem_first');
+      await r.run();
+      const first = r.snapshot();
+      signIn('mem_second');
+      grow();
+      r.resetUploads();
+      const report = await r.run();
+      expect(r.uploadCount()).toBe(0);
+      expect(report.projects[0]!.agents[0]!.skipped).toEqual({ 'another-member': r.files.length });
+      const spool = new MemberSpool({ projectId: report.projects[0]!.projectId, serverUrl: 'https://member-test.invalid' }, { mycoHome: r.mycoHome });
+      const states = spool.stateSessionIds().map((id) => [sessionStatePath(spool.dir, id), fs.readFileSync(sessionStatePath(spool.dir, id))] as const);
+      for (const [file] of states) fs.rmSync(file);
+      expect((await r.run()).projects[0]!.agents[0]!.skipped).toEqual({ 'another-member': r.files.length });
+      expect([states.length, r.uploadCount()]).toEqual([r.files.length, 0]);
+      for (const [file, state] of states) fs.writeFileSync(file, state, { mode: 0o600 });
+      signIn('mem_first');
+      await r.run();
+      expect(r.snapshot().segments).toBe(first.segments + r.files.length);
+    } finally { r.restore(); }
+  });
+
+  it('asks after no session once someone else has signed in, and says so', async () => {
+    const r = await rig([path.join(os.tmpdir(), 'myco-import-switched')]);
+    const as = (memberId: string, token = r.env.token) => writeDeploymentMembership({ ...readDeploymentMembership('https://member-test.invalid', r.mycoHome)!, token, memberId }, { mycoHome: r.mycoHome });
+    try {
+      as('mem_first');
+      const asked: string[] = [];
+      const report = await runImport({ serverUrl: 'https://member-test.invalid' }, { mycoHome: r.mycoHome, machineId: TEST_MACHINE_ID, now: () => Date.now(),
+        fetch: async (input) => { asked.push(new Request(input).url); return Response.json({ persisted: true, candidates: [] }); },
+        progress: () => as('mem_second', 'second-token') });
+      expect(asked).toEqual([]);
+      expect(report.projects[0]!.stoppedBy).toStartWith('someone else signed in to that Deployment while this ran');
+    } finally { r.restore(); }
+  });
+
   it('is a no-op when run again, ships only a delta, and never re-derives a moved file', async () => {
     const cwd = path.join(os.tmpdir(), 'myco-import-alpha');
     const r = await rig([cwd]);

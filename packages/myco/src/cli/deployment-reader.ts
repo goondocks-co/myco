@@ -24,7 +24,7 @@ import { deploymentUrl, readDeploymentMembershipResult, readRegistryEntryResult,
 import { readDefaultDeployment } from '../member/default-deployment.js';
 import { serverHoldOf, type ServerHold } from '../member/server-hold.js';
 import { admitMemberServerUrl, MEMBER_SERVER_URL_RULE } from '../member/server-url.js';
-import { routeMissing, ServerClient, type FetchLike, type LinkOutcome, type RawAnswer } from '../member/transport.js';
+import { linkGithub, routeMissing, ServerClient, type FetchLike, type LinkOutcome, type RawAnswer } from '../member/transport.js';
 import { resolveMycoHome } from '../paths/home.js';
 
 export interface MemberVerbDeps {
@@ -257,7 +257,7 @@ export async function openDeployment(source: CredentialSource, deps: MemberVerbD
     projectId: record.projectId,
     healthy: () => client(credential.current()).health(budget),
     linkGithub: () => credential.run(async at => {
-      const outcome = await client(at).linkGithub(budget);
+      const outcome = await linkGithub(client(at), budget);
       if (outcome.class === 'linked') return { ok: true, value: outcome };
       return { ok: false, error: {
         code: outcome.class === 'refused' ? outcome.code : outcome.class,

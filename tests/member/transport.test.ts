@@ -12,7 +12,7 @@ import { sha256HexOf, utf8 } from '@myco-server-worker/hash.js';
 import { mintId, promptEvent, transcriptSegmentEvent, type EnvelopeContext } from '@myco/member/envelope.js';
 import { MEMBER_PROTOCOL } from '@myco/member/constants.js';
 import { type FetchLike } from '@myco/member/transport.js';
-import { ServerClient } from './helpers/env-client.js';
+import { ServerClient, UNNAMED } from './helpers/env-client.js';
 import { memberRig, olderServerAtQuota, tempStager } from './helpers/server.js';
 
 const budget = { connectTimeoutMs: 2_000, requestTimeoutMs: 4_000 };
@@ -26,7 +26,7 @@ describe('ServerClient classification', () => {
       init?.signal?.addEventListener('abort', () => reject(init.signal?.reason), { once: true });
     });
     const outcome = await new ServerClient({ serverUrl: 'https://s', token: 'fixture', projectId: 'proj_1' }, fetch)
-      .postEvent(promptEvent(ctx('timer-first'), { promptId: mintId(), text: 'waiting' }).envelope, { connectTimeoutMs: 20, requestTimeoutMs: 20, signal: controller.signal, deferOnTimeout: true });
+      .postEvent(promptEvent(ctx('timer-first'), { promptId: mintId(), text: 'waiting' }).envelope, { connectTimeoutMs: 20, requestTimeoutMs: 20, signal: controller.signal, deferOnTimeout: true }, UNNAMED);
     expect(controller.signal.aborted).toBe(false);
     expect(outcome.class).toBe('deferred');
   });
@@ -42,7 +42,7 @@ describe('ServerClient classification', () => {
     const timer = setTimeout(() => controller.abort(), 20);
     try {
       const outcome = await new ServerClient({ serverUrl: 'https://s', token: 'fixture', projectId: 'proj_1' }, fetch)
-        .postEvent(promptEvent(ctx('cancelled'), { promptId: mintId(), text: 'waiting' }).envelope, { ...budget, signal: controller.signal });
+        .postEvent(promptEvent(ctx('cancelled'), { promptId: mintId(), text: 'waiting' }).envelope, { ...budget, signal: controller.signal }, UNNAMED);
       expect(outcome).toMatchObject(status === 503 ? { class: 'retry', status: 503 } : { class: 'deferred' });
     } finally {
       clearTimeout(timer);
@@ -58,26 +58,26 @@ describe('ServerClient classification', () => {
     });
     const env = promptEvent(ctx('s1'), { promptId: mintId(), text: 'hi' }).envelope;
     const before = Date.now();
-    expect(await client.postEvent(env, budget)).toMatchObject({ class: 'acked' });
+    expect(await client.postEvent(env, budget, UNNAMED)).toMatchObject({ class: 'acked' });
     expect(sentAt).toBeGreaterThanOrEqual(before);
     expect(sentAt).toBeLessThanOrEqual(Date.now());
-    expect(await client.postEvent(env, budget)).toMatchObject({ class: 'acked', duplicate: true });
+    expect(await client.postEvent(env, budget, UNNAMED)).toMatchObject({ class: 'acked', duplicate: true });
   });
 
   it('reslice carries the held size on offset_gap and offset_overlap', async () => {
     const rig = await memberRig();
     const client = new ServerClient({ serverUrl: 'https://s', token: rig.token, projectId: 'proj_1' }, rig.fetch);
     const first = stager.stage(utf8('first-line\n'), 'text/plain; charset=utf-8');
-    expect(await client.postBlob(utf8('first-line\n'), first.sha256, first.mediaType, budget)).toMatchObject({ class: 'acked' });
+    expect(await client.postBlob(utf8('first-line\n'), first.sha256, first.mediaType, budget, 'none')).toMatchObject({ class: 'acked' });
     const tx = `tx_${'b'.repeat(32)}`;
     const seg0 = transcriptSegmentEvent(ctx('s2'), { transcriptId: tx, baseOffset: 0, blobSource: first }).envelope;
-    const acked = await client.postEvent(seg0, budget);
+    const acked = await client.postEvent(seg0, budget, UNNAMED);
     expect(acked).toMatchObject({ class: 'acked', transcript: { size: first.size, segmentCount: 1 } });
     const second = stager.stage(utf8('second\n'), 'text/plain; charset=utf-8');
-    expect(await client.postBlob(utf8('second\n'), second.sha256, second.mediaType, budget)).toMatchObject({ class: 'acked' });
-    expect(await client.postEvent(transcriptSegmentEvent(ctx('s2'), { transcriptId: tx, baseOffset: first.size + 5, blobSource: second }).envelope, budget))
+    expect(await client.postBlob(utf8('second\n'), second.sha256, second.mediaType, budget, 'none')).toMatchObject({ class: 'acked' });
+    expect(await client.postEvent(transcriptSegmentEvent(ctx('s2'), { transcriptId: tx, baseOffset: first.size + 5, blobSource: second }).envelope, budget, UNNAMED))
       .toEqual({ class: 'reslice', code: 'offset_gap', heldSize: first.size });
-    expect(await client.postEvent(transcriptSegmentEvent(ctx('s2'), { transcriptId: tx, baseOffset: 0, blobSource: second }).envelope, budget))
+    expect(await client.postEvent(transcriptSegmentEvent(ctx('s2'), { transcriptId: tx, baseOffset: 0, blobSource: second }).envelope, budget, UNNAMED))
       .toEqual({ class: 'reslice', code: 'offset_overlap', heldSize: first.size, lastOffset: 0, held: [{ baseOffset: 0, length: first.size, digestPrefix: first.sha256.slice(0, 32) }] });
   });
 
@@ -88,23 +88,23 @@ describe('ServerClient classification', () => {
     const client = new ServerClient({ serverUrl: 'https://s', token: rig.token, projectId: 'proj_1' }, older.fetch);
     const event = promptEvent(ctx('s3'), { promptId: mintId(), text: 'hi' }).envelope;
     const bytes = utf8('x');
-    expect(await client.postEvent(event, budget)).toMatchObject({ class: 'parked', code: 'quota' });
-    expect(await client.postBlob(bytes, await sha256HexOf(bytes), 'text/plain', budget)).toMatchObject({ class: 'parked', code: 'quota' });
+    expect(await client.postEvent(event, budget, UNNAMED)).toMatchObject({ class: 'parked', code: 'quota' });
+    expect(await client.postBlob(bytes, await sha256HexOf(bytes), 'text/plain', budget, 'none')).toMatchObject({ class: 'parked', code: 'quota' });
     older.atQuota = false;
-    expect(await client.postEvent(event, budget)).toMatchObject({ class: 'acked' });
-    expect(await client.postBlob(bytes, await sha256HexOf(bytes), 'text/plain', budget)).toMatchObject({ class: 'acked' });
+    expect(await client.postEvent(event, budget, UNNAMED)).toMatchObject({ class: 'acked' });
+    expect(await client.postBlob(bytes, await sha256HexOf(bytes), 'text/plain', budget, 'none')).toMatchObject({ class: 'acked' });
   });
 
   it('refused carries the server code for every other terminal refusal', async () => {
     const rig = await memberRig();
     const client = new ServerClient({ serverUrl: 'https://s', token: rig.token, projectId: 'proj_1' }, rig.fetch);
     const env = promptEvent(ctx('s4'), { promptId: mintId(), text: 'hi' }).envelope;
-    expect(await client.postEvent({ ...env, payload: { ...env.payload, nope: 1 } }, budget)).toMatchObject({ class: 'refused', code: 'unknown_field' });
-    expect(await client.postEvent({ ...env, kind: 'made.up' as never }, budget)).toMatchObject({ class: 'refused', code: 'unknown_kind' });
-    expect(await client.postEvent({ ...env, eventId: 'nope' }, budget)).toMatchObject({ class: 'refused', code: 'id_grammar' });
-    expect(await client.postEvent({ ...env, payload: { promptId: mintId(), blob: 'd'.repeat(64), origin: 'user' } }, budget)).toMatchObject({ class: 'refused', code: 'blob_absent' });
+    expect(await client.postEvent({ ...env, payload: { ...env.payload, nope: 1 } }, budget, UNNAMED)).toMatchObject({ class: 'refused', code: 'unknown_field' });
+    expect(await client.postEvent({ ...env, kind: 'made.up' as never }, budget, UNNAMED)).toMatchObject({ class: 'refused', code: 'unknown_kind' });
+    expect(await client.postEvent({ ...env, eventId: 'nope' }, budget, UNNAMED)).toMatchObject({ class: 'refused', code: 'id_grammar' });
+    expect(await client.postEvent({ ...env, payload: { promptId: mintId(), blob: 'd'.repeat(64), origin: 'user' } }, budget, UNNAMED)).toMatchObject({ class: 'refused', code: 'blob_absent' });
     const bytes = utf8('media');
-    expect(await client.postBlob(bytes, await sha256HexOf(bytes), 'nonsense', budget)).toMatchObject({ class: 'refused', code: 'media_type' });
+    expect(await client.postBlob(bytes, await sha256HexOf(bytes), 'nonsense', budget, 'none')).toMatchObject({ class: 'refused', code: 'media_type' });
     expect(CLASSIFIERS).toContain('unknown_field');
   });
 
@@ -113,14 +113,14 @@ describe('ServerClient classification', () => {
     rig.env.sqlite.query(`UPDATE schema_meta SET value = '999' WHERE key = 'version'`).run();
     const client = new ServerClient({ serverUrl: 'https://s', token: rig.token, projectId: 'proj_1' }, rig.fetch);
     const env = promptEvent(ctx('s5'), { promptId: mintId(), text: 'hi' }).envelope;
-    expect(await client.postEvent(env, budget)).toMatchObject({ class: 'retry', status: 503, retryAfterMs: 60_000 });
+    expect(await client.postEvent(env, budget, UNNAMED)).toMatchObject({ class: 'retry', status: 503, retryAfterMs: 60_000 });
 
     const throwing: FetchLike = async () => { throw new Error('ECONNREFUSED'); };
-    expect(await new ServerClient({ serverUrl: 'https://s', token: rig.token, projectId: 'proj_1' }, throwing).postEvent(env, budget)).toMatchObject({ class: 'retry', detail: 'ECONNREFUSED' });
+    expect(await new ServerClient({ serverUrl: 'https://s', token: rig.token, projectId: 'proj_1' }, throwing).postEvent(env, budget, UNNAMED)).toMatchObject({ class: 'retry', detail: 'ECONNREFUSED' });
 
     const hanging: FetchLike = (_input, init) => new Promise((_resolve, reject) => { init?.signal?.addEventListener('abort', () => reject(new Error('aborted'))); });
     const started = Date.now();
-    expect(await new ServerClient({ serverUrl: 'https://s', token: rig.token, projectId: 'proj_1' }, hanging).postEvent(env, { connectTimeoutMs: 20, requestTimeoutMs: 100 }))
+    expect(await new ServerClient({ serverUrl: 'https://s', token: rig.token, projectId: 'proj_1' }, hanging).postEvent(env, { connectTimeoutMs: 20, requestTimeoutMs: 100 }, UNNAMED))
       .toEqual({ class: 'retry', detail: expect.stringMatching(/^timed out waiting for the answer to start after \d+ ms$/), hold: 'unreachable', timedOut: true });
     expect(Date.now() - started).toBeLessThan(2_000);
   });
@@ -136,30 +136,30 @@ describe('ServerClient classification', () => {
       return new Response(body, { status, headers: { 'content-type': 'application/json', ...headers } });
     };
     const capped = { connectTimeoutMs: 40, requestTimeoutMs: 40, capped: true as const };
-    expect(await new ServerClient({ serverUrl: 'https://s', token: 'x'.repeat(43), projectId: 'proj_1' }, stalled(503, { 'retry-after': '7' })).postEvent(env, capped))
+    expect(await new ServerClient({ serverUrl: 'https://s', token: 'x'.repeat(43), projectId: 'proj_1' }, stalled(503, { 'retry-after': '7' })).postEvent(env, capped, UNNAMED))
       .toEqual({ class: 'retry', status: 503, detail: 'http 503', retryAfterMs: 7_000, hold: 'unavailable' });
-    expect(await new ServerClient({ serverUrl: 'https://s', token: 'x'.repeat(43), projectId: 'proj_1' }, stalled(429)).postEvent(env, capped))
+    expect(await new ServerClient({ serverUrl: 'https://s', token: 'x'.repeat(43), projectId: 'proj_1' }, stalled(429)).postEvent(env, capped, UNNAMED))
       .toMatchObject({ class: 'retry', status: 429 });
     // A 200 whose body stalls is still the slow answer it is.
-    expect((await new ServerClient({ serverUrl: 'https://s', token: 'x'.repeat(43), projectId: 'proj_1' }, stalled(200)).postEvent(env, capped)).class).toBe('slow');
+    expect((await new ServerClient({ serverUrl: 'https://s', token: 'x'.repeat(43), projectId: 'proj_1' }, stalled(200)).postEvent(env, capped, UNNAMED)).class).toBe('slow');
   });
 
   it('reads a capped share running out as slow, not as a dark Deployment, and says which step it stopped in', async () => {
     const env = promptEvent(ctx('s_slow'), { promptId: mintId(), text: 'hi' }).envelope;
     const hanging: FetchLike = () => new Promise(() => {});
     const client = new ServerClient({ serverUrl: 'https://s', token: 'x'.repeat(43), projectId: 'proj_1' }, hanging);
-    const capped = await client.postEvent(env, { connectTimeoutMs: 40, requestTimeoutMs: 40, capped: true });
+    const capped = await client.postEvent(env, { connectTimeoutMs: 40, requestTimeoutMs: 40, capped: true }, UNNAMED);
     expect(capped).toEqual({ class: 'slow', phase: 'headers', elapsedMs: expect.any(Number), detail: expect.stringMatching(/^timed out waiting for the answer to start after \d+ ms$/) });
     expect((capped as { elapsedMs: number }).elapsedMs).toBeGreaterThanOrEqual(35);
     // The same timeout on a share that is not capped is the Deployment not answering at all.
     const cooperative = new ServerClient({ serverUrl: 'https://s', token: 'x'.repeat(43), projectId: 'proj_1' }, (_input, init) => new Promise((_resolve, reject) => { init?.signal?.addEventListener('abort', () => reject(new Error('aborted'))); }));
-    expect((await cooperative.postEvent(env, { connectTimeoutMs: 40, requestTimeoutMs: 40 })).class).toBe('retry');
+    expect((await cooperative.postEvent(env, { connectTimeoutMs: 40, requestTimeoutMs: 40 }, UNNAMED)).class).toBe('retry');
     // Every other failure of a capped share is still what it was: a dead socket and a 5xx are retry.
     const refusing: FetchLike = async () => { throw new Error('ECONNREFUSED'); };
-    expect(await new ServerClient({ serverUrl: 'https://s', token: 'x'.repeat(43), projectId: 'proj_1' }, refusing).postEvent(env, { connectTimeoutMs: 40, requestTimeoutMs: 40, capped: true }))
+    expect(await new ServerClient({ serverUrl: 'https://s', token: 'x'.repeat(43), projectId: 'proj_1' }, refusing).postEvent(env, { connectTimeoutMs: 40, requestTimeoutMs: 40, capped: true }, UNNAMED))
       .toMatchObject({ class: 'retry', detail: 'ECONNREFUSED' });
     const busy: FetchLike = async () => new Response('busy', { status: 503 });
-    expect(await new ServerClient({ serverUrl: 'https://s', token: 'x'.repeat(43), projectId: 'proj_1' }, busy).postEvent(env, { connectTimeoutMs: 40, requestTimeoutMs: 40, capped: true }))
+    expect(await new ServerClient({ serverUrl: 'https://s', token: 'x'.repeat(43), projectId: 'proj_1' }, busy).postEvent(env, { connectTimeoutMs: 40, requestTimeoutMs: 40, capped: true }, UNNAMED))
       .toMatchObject({ class: 'retry', status: 503 });
   });
 
@@ -174,7 +174,7 @@ describe('ServerClient classification', () => {
     });
     const client = new ServerClient({ serverUrl: 'https://s', token: rig.token, projectId: 'proj_1' }, delayed);
     const bytes = utf8('a transcript segment');
-    expect(await client.postBlob(bytes, await sha256HexOf(bytes), 'text/plain', { connectTimeoutMs: 20, requestTimeoutMs: 500 }))
+    expect(await client.postBlob(bytes, await sha256HexOf(bytes), 'text/plain', { connectTimeoutMs: 20, requestTimeoutMs: 500 }, 'none'))
       .toMatchObject({ class: 'acked' });
   });
 
@@ -182,22 +182,22 @@ describe('ServerClient classification', () => {
     const rig = await memberRig();
     const unknown = new ServerClient({ serverUrl: 'https://s', token: mintMemberToken(), projectId: 'proj_1' }, rig.fetch);
     const env = promptEvent(ctx('s6'), { promptId: mintId(), text: 'hi' }).envelope;
-    expect(await unknown.postEvent(env, budget)).toEqual({ class: 'unauthorized', status: 401 });
+    expect(await unknown.postEvent(env, budget, UNNAMED)).toEqual({ class: 'unauthorized', status: 401 });
     // Exhaust the source bucket: the recording limiter never refuses, so stub a refusing one for this check.
     rig.env.env.SOURCE_LIMIT = { limit: async () => ({ success: false }) };
-    expect(await unknown.postEvent(env, budget)).toMatchObject({ class: 'retry', status: 429, anonymousLimited: true });
+    expect(await unknown.postEvent(env, budget, UNNAMED)).toMatchObject({ class: 'retry', status: 429, anonymousLimited: true });
     rig.env.env.TOKEN_LIMIT = { limit: async () => ({ success: false }) };
     const member = new ServerClient({ serverUrl: 'https://s', token: rig.token, projectId: 'proj_1' }, rig.fetch);
-    expect(await member.postEvent(env, budget)).toMatchObject({ class: 'retry', status: 429, anonymousLimited: false });
+    expect(await member.postEvent(env, budget, UNNAMED)).toMatchObject({ class: 'retry', status: 429, anonymousLimited: false });
   });
 
   it('401 with the protocol header is route_missing (a route this build does not serve); 409 is protocol with the window', async () => {
     const rig = await memberRig();
     const env = promptEvent(ctx('s7'), { promptId: mintId(), text: 'hi' }).envelope;
     const wrongBase = new ServerClient({ serverUrl: 'https://s/v9', token: rig.token, projectId: 'proj_1' }, rig.fetch);
-    expect(await wrongBase.postEvent(env, budget)).toEqual({ class: 'route_missing', status: 401 });
+    expect(await wrongBase.postEvent(env, budget, UNNAMED)).toEqual({ class: 'route_missing', status: 401 });
     const old = new ServerClient({ serverUrl: 'https://s', token: rig.token, projectId: 'proj_1' }, rig.fetch, { protocol: MEMBER_PROTOCOL + 999 });
-    expect(await old.postEvent(env, budget)).toMatchObject({ class: 'protocol', serverProtocol: 1, minCompatMemberProtocol: 1 });
+    expect(await old.postEvent(env, budget, UNNAMED)).toMatchObject({ class: 'protocol', serverProtocol: 1, minCompatMemberProtocol: 1 });
   });
 
   it('a 401 naming a replay revocation is a refusal of the credential that says why — and only without the protocol header, which alone makes a 401 route_missing', async () => {
@@ -205,10 +205,10 @@ describe('ServerClient classification', () => {
     const answering = (headers: Record<string, string>): FetchLike => async () =>
       Response.json({ error: 'unauthorized', code: 'lineage_replayed' }, { status: 401, headers });
     const replayed = new ServerClient({ serverUrl: 'https://s', token: 'x'.repeat(43), projectId: 'proj_1' }, answering({}));
-    expect(await replayed.postEvent(env, budget)).toEqual({ class: 'unauthorized', status: 401, replayed: true });
+    expect(await replayed.postEvent(env, budget, UNNAMED)).toEqual({ class: 'unauthorized', status: 401, replayed: true });
     expect(await replayed.refresh(budget)).toEqual({ class: 'unauthorized', status: 401, replayed: true });
     const served = new ServerClient({ serverUrl: 'https://s', token: 'x'.repeat(43), projectId: 'proj_1' }, answering({ 'x-myco-protocol': '1' }));
-    expect(await served.postEvent(env, budget)).toEqual({ class: 'route_missing', status: 401 });
+    expect(await served.postEvent(env, budget, UNNAMED)).toEqual({ class: 'route_missing', status: 401 });
   });
 
   it('a redirect is never followed and never answers acked: the capture body reaches no other host', async () => {
@@ -228,7 +228,7 @@ describe('ServerClient classification', () => {
     const client = new ServerClient({ serverUrl: 'https://s', token: rig.token, projectId: 'proj_1' }, redirecting);
     const env = promptEvent(ctx('s8'), { promptId: mintId(), text: 'secret prompt text' }).envelope;
 
-    const outcome = await client.postEvent(env, budget);
+    const outcome = await client.postEvent(env, budget, UNNAMED);
 
     expect(outcome.class).toBe('retry');
     expect(elsewhere).toEqual([]);
@@ -256,7 +256,7 @@ describe('an answer cut short by the request deadline', () => {
   it('is a request that timed out, never a 200 in the wrong shape', async () => {
     const client = new ServerClient({ serverUrl: 'https://s', token: 'x'.repeat(43), projectId: 'proj_1' }, cutShort);
     const env = promptEvent(ctx('s_cut'), { promptId: mintId(), text: 'hi' }).envelope;
-    expect(await client.postEvent(env, { connectTimeoutMs: 50, requestTimeoutMs: 50 })).toEqual({ class: 'retry', detail: expect.stringMatching(/^timed out waiting for the answer to finish after \d+ ms$/), hold: 'unreachable', timedOut: true });
+    expect(await client.postEvent(env, { connectTimeoutMs: 50, requestTimeoutMs: 50 }, UNNAMED)).toEqual({ class: 'retry', detail: expect.stringMatching(/^timed out waiting for the answer to finish after \d+ ms$/), hold: 'unreachable', timedOut: true });
   });
 
   /** A body that ends when the request is aborted, after `sent` of it, under `headers`. */
@@ -281,7 +281,7 @@ describe('an answer cut short by the request deadline', () => {
     ] as const) {
       const client = new ServerClient({ serverUrl: 'https://s', token: 'x'.repeat(43), projectId: 'proj_1' }, cutAfter(sent, headers));
       const env = promptEvent(ctx(`s_chunked_${what.replace(/[^a-z]/g, '_')}`), { promptId: mintId(), text: 'hi' }).envelope;
-      expect({ what, outcome: await client.postEvent(env, { connectTimeoutMs: 50, requestTimeoutMs: 50 }) })
+      expect({ what, outcome: await client.postEvent(env, { connectTimeoutMs: 50, requestTimeoutMs: 50 }, UNNAMED) })
         .toEqual({ what, outcome: { class: 'retry', detail: expect.stringMatching(/^timed out waiting for the answer to finish after \d+ ms$/), hold: 'unreachable', timedOut: true } });
     }
   });
@@ -293,7 +293,7 @@ describe('an answer cut short by the request deadline', () => {
     const client = new ServerClient({ serverUrl: 'https://s', token: 'x'.repeat(43), projectId: 'proj_1' },
       cutAfter(decoded, { 'content-encoding': 'gzip', 'content-length': String(new TextEncoder().encode(decoded).byteLength) }));
     const env = promptEvent(ctx('s_gzip_length'), { promptId: mintId(), text: 'hi' }).envelope;
-    expect(await client.postEvent(env, { connectTimeoutMs: 50, requestTimeoutMs: 50 })).toEqual({ class: 'retry', detail: expect.stringMatching(/^timed out waiting for the answer to finish after \d+ ms$/), hold: 'unreachable', timedOut: true });
+    expect(await client.postEvent(env, { connectTimeoutMs: 50, requestTimeoutMs: 50 }, UNNAMED)).toEqual({ class: 'retry', detail: expect.stringMatching(/^timed out waiting for the answer to finish after \d+ ms$/), hold: 'unreachable', timedOut: true });
   });
 
   it('keeps a whole answer that landed as the deadline fired', async () => {
@@ -304,6 +304,6 @@ describe('an answer cut short by the request deadline', () => {
     };
     const client = new ServerClient({ serverUrl: 'https://s', token: 'x'.repeat(43), projectId: 'proj_1' }, whole);
     const env = promptEvent(ctx('s_whole'), { promptId: mintId(), text: 'hi' }).envelope;
-    expect(await client.postEvent(env, { connectTimeoutMs: 50, requestTimeoutMs: 50 })).toMatchObject({ class: 'acked' });
+    expect(await client.postEvent(env, { connectTimeoutMs: 50, requestTimeoutMs: 50 }, UNNAMED)).toMatchObject({ class: 'acked' });
   });
 });

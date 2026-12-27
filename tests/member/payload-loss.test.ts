@@ -27,7 +27,7 @@ describe('payload loss disposition', () => {
     registerTestMember({ root, serverUrl: 'https://s', token: rig.token, projectId: 'proj_1', mycoHome });
     const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s' }, { mycoHome });
     const ctx = { agent: 'claude-code', sessionId: 'events', stage: spool.stagerFor('events') };
-    spool.appendAndRecord('events', [sessionStartEvent(ctx, {}), promptEvent(ctx, { promptId: mintId(), text: 'deliver despite bookkeeping failure' })]);
+    spool.captureAs({}).appendAndRecord('events', [sessionStartEvent(ctx, {}), promptEvent(ctx, { promptId: mintId(), text: 'deliver despite bookkeeping failure' })]);
     updateSessionState(spool.dir, 'gone', state => {
       state.agent = 'claude-code';
       state.transcript = { path: path.join(root, 'gone.jsonl'), transcriptId: 'missing', inode: 1, nextOffset: 0, parsedSize: 4 };
@@ -45,7 +45,7 @@ describe('payload loss disposition', () => {
       expect(spool.hasTranscriptBacklog('gone')).toBe(true);
       if (lock?.acquired) lock.lock.release();
       else fs.unlinkSync(ledger);
-      spool.append('events', promptEvent(ctx, { promptId: mintId(), text: 'delivered after accounting recovers' }));
+      spool.captureAs({}).append('events', promptEvent(ctx, { promptId: mintId(), text: 'delivered after accounting recovers' }));
       await runDrain([], { mycoHome, cwd: root, fetch: rig.fetch, stdout: () => {} });
       expect(new CaptureLossLedger(spool.dir).read().transcripts).toBe(1);
       expect(spool.hasTranscriptBacklog('gone')).toBe(false);
@@ -68,7 +68,7 @@ describe('payload loss disposition', () => {
     updateSessionState(spool.dir, 'done', state => { state.agent = 'claude-code'; state.transcript = gone; });
     spool.markTranscriptBacklog('done');
     const ctx = { agent: 'claude-code', sessionId: 'active', stage: spool.stagerFor('active') };
-    spool.appendAndRecord('active', [sessionStartEvent(ctx, {})]);
+    spool.captureAs({}).appendAndRecord('active', [sessionStartEvent(ctx, {})]);
     updateSessionState(spool.dir, 'active', state => {
       state.agent = 'claude-code';
       state.transcript = { ...transcriptPointerFor(active, 'machine_1')!, parsedSize: 9 };
@@ -89,7 +89,7 @@ describe('payload loss disposition', () => {
     const ctx = { agent: 'claude-code', sessionId: 'deleted', stage: spool.stagerFor('deleted') };
     const lost = promptEvent(ctx, { promptId: mintId(), text: TEXT });
     const tail = promptEvent(ctx, { promptId: mintId(), text: 'after missing bytes' });
-    spool.appendAndRecord('deleted', [sessionStartEvent(ctx, {}), lost, tail]);
+    spool.captureAs({}).appendAndRecord('deleted', [sessionStartEvent(ctx, {}), lost, tail]);
     fs.unlinkSync(lost.blobSource!.path);
     const answers: string[] = [];
     const client = new ServerClient({ serverUrl: 'https://s', token: rig.token, projectId: 'proj_1' }, async (input, init) => {
@@ -104,7 +104,7 @@ describe('payload loss disposition', () => {
     await spool.drainSession('deleted', client, unboundedBudget(), { now: () => now });
     expect(rig.rows("events WHERE kind='prompt'")).toBe(1);
     expect(spool.depth('deleted')).toBe(1);
-    spool.append('deleted', promptEvent(ctx, { promptId: mintId(), text: 'fresh capture during payload backoff' }));
+    spool.captureAs({}).append('deleted', promptEvent(ctx, { promptId: mintId(), text: 'fresh capture during payload backoff' }));
     await spool.drainSession('deleted', client, unboundedBudget(), { now: () => now + 1_000, honourRetry: true });
     expect(rig.rows("events WHERE kind='prompt'")).toBe(2);
     expect(spool.depth('deleted')).toBe(1);
@@ -122,7 +122,7 @@ describe('payload loss disposition', () => {
     const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s' }, { mycoHome });
     const ctx = { agent: 'claude-code', sessionId: code, stage: spool.stagerFor(code) };
     const first = promptEvent(ctx, { promptId: mintId(), text: TEXT });
-    spool.appendAndRecord(code, [sessionStartEvent(ctx, {}), first, promptEvent(ctx, { promptId: mintId(), text: 'healthy tail' })]);
+    spool.captureAs({}).appendAndRecord(code, [sessionStartEvent(ctx, {}), first, promptEvent(ctx, { promptId: mintId(), text: 'healthy tail' })]);
     const rig = await memberRig();
     const client = new ServerClient({ serverUrl: 'https://s', token: rig.token, projectId: 'proj_1' }, rig.fetch);
     const read = fs.readFileSync.bind(fs);
@@ -152,7 +152,7 @@ describe('payload loss disposition', () => {
     const event = promptEvent(ctx, { promptId: mintId(), text: TEXT });
     event.blobSource!.recovery = { path: original };
     fs.truncateSync(event.blobSource!.path, 1);
-    spool.appendAndRecord('repair', [sessionStartEvent(ctx, {}), event]);
+    spool.captureAs({}).appendAndRecord('repair', [sessionStartEvent(ctx, {}), event]);
     const rig = await memberRig();
     const client = new ServerClient({ serverUrl: 'https://s', token: rig.token, projectId: 'proj_1' }, rig.fetch);
     expect(await spool.drainSession('repair', client, unboundedBudget())).toMatchObject({ acked: 2, remaining: 0 });
@@ -179,7 +179,7 @@ describe('payload loss disposition', () => {
     const target = new MemberSpool({ projectId: 'proj_target', serverUrl: 'https://s' }, { mycoHome: tempMycoHome() });
     new CaptureLossLedger(source.dir).record([{ key: 'lost-plan', kind: 'plan', at: Date.now() }]);
     const ledger = new CaptureLossLedger(target.dir);
-    for (let i = 0; i <= MAX_RECENT_CAPTURE_LOSSES; i++) ledger.transferFrom(source.dir, `hold-${i}`);
+    for (let i = 0; i <= MAX_RECENT_CAPTURE_LOSSES; i++) CaptureLossLedger.transfer(source.dir, target.dir, `hold-${i}`);
     const counts = ledger.read();
     expect(counts.plans).toBe(MAX_RECENT_CAPTURE_LOSSES + 1);
     expect(counts.imports).toHaveLength(MAX_RECENT_CAPTURE_LOSSES);
@@ -194,11 +194,11 @@ describe('payload loss disposition', () => {
     fs.mkdirSync(path.join(home, 'member', 'buffer', 'project'), { recursive: true });
     const now = Date.now();
     held.record([{ key: 'first', kind: 'plan', at: now }]);
-    live.transferFrom(path.join(home, 'member', 'pending', 'held'), 'held-generation');
+    CaptureLossLedger.transfer(path.join(home, 'member', 'pending', 'held'), path.join(home, 'member', 'buffer', 'project'), 'held-generation');
     expect(live.read().plans).toBe(1);
     held.record([{ key: 'second', kind: 'plan', at: now + 1 }]);
-    live.transferFrom(path.join(home, 'member', 'pending', 'held'), 'held-generation');
-    live.transferFrom(path.join(home, 'member', 'pending', 'held'), 'held-generation');
+    CaptureLossLedger.transfer(path.join(home, 'member', 'pending', 'held'), path.join(home, 'member', 'buffer', 'project'), 'held-generation');
+    CaptureLossLedger.transfer(path.join(home, 'member', 'pending', 'held'), path.join(home, 'member', 'buffer', 'project'), 'held-generation');
     expect(live.read().plans).toBe(2);
     expect(live.recent(now + 1)).toMatchObject({ plans: 2, lastAt: now + 1 });
   });
@@ -210,8 +210,8 @@ describe('payload loss disposition', () => {
     const client = new ServerClient({ serverUrl: 'https://s', token: rig.token, projectId: 'proj_1' }, rig.fetch);
     const start = sessionStartEvent(ctx, {});
     const lost = promptEvent(ctx, { promptId: mintId(), text: TEXT });
-    spool.appendAndRecord('crash', [start, lost, promptEvent(ctx, { promptId: mintId(), text: 'tail' })]);
-    await client.postEvent(start.envelope, unboundedBudget());
+    spool.captureAs({}).appendAndRecord('crash', [start, lost, promptEvent(ctx, { promptId: mintId(), text: 'tail' })]);
+    await client.postEvent(start.envelope, unboundedBudget(), spool);
     updateSessionState(spool.dir, 'crash', (state) => { state.highWater = 1; });
     fs.unlinkSync(lost.blobSource!.path);
     const rename = fs.renameSync.bind(fs);
@@ -236,8 +236,8 @@ describe('payload loss disposition', () => {
     const event = promptEvent(ctx, { promptId: mintId(), text: TEXT });
     const rig = await memberRig();
     const client = new ServerClient({ serverUrl: 'https://s', token: rig.token, projectId: 'proj_1' }, rig.fetch);
-    await client.postBlob(Buffer.from(TEXT), event.blobSource!.sha256, event.blobSource!.mediaType, unboundedBudget());
-    spool.appendAndRecord(ctx.sessionId, [sessionStartEvent(ctx, {}), event]);
+    await client.postBlob(Buffer.from(TEXT), event.blobSource!.sha256, event.blobSource!.mediaType, unboundedBudget(), 'none');
+    spool.captureAs({}).appendAndRecord(ctx.sessionId, [sessionStartEvent(ctx, {}), event]);
     fs.unlinkSync(event.blobSource!.path);
     const now = Date.now();
     await spool.drainSession(ctx.sessionId, client, unboundedBudget(), { now: () => now });
@@ -253,7 +253,7 @@ describe('payload loss disposition', () => {
     const missing = promptEvent(ctx, { promptId: mintId(), text: TEXT });
     const refused = promptEvent(ctx, { promptId: mintId(), text: 'future event' });
     refused.envelope.kind = 'future.kind' as never;
-    spool.appendAndRecord(ctx.sessionId, [sessionStartEvent(ctx, {}), missing, refused]);
+    spool.captureAs({}).appendAndRecord(ctx.sessionId, [sessionStartEvent(ctx, {}), missing, refused]);
     fs.unlinkSync(missing.blobSource!.path);
     const rig = await memberRig();
     const client = new ServerClient({ serverUrl: 'https://s', token: rig.token, projectId: 'proj_1' }, rig.fetch);

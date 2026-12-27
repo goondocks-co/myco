@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  acquireRegistryLock, removeRegistryEntry, deploymentKeyFor, listRegistryEntriesResult, projectsDir, readRegistryEntry, readRegistryEntryResult,
+  acquireRegistryLock, removeRegistryEntry, deploymentKeyFor, listRegistryEntriesResult, projectsDir, readDeploymentMembership, readRegistryEntry, readRegistryEntryResult,
   registryEntryPath, registryKeyFor, REGISTRY_VERSION, writeDeploymentMembership, writeRegistryEntry, type RegistryEntry,
 } from '@myco/member/registry.js';
 import { canonicalRootIdentity } from '@myco/utils/git-files.js';
@@ -118,7 +118,7 @@ const legacyRootKey = (at: string): string => crypto.createHash('sha256').update
 
 function heldAlias(serverUrl = 'https://personal.invalid', at = alias) {
   const repo = { root: at, rootKey: legacyRootKey(at), serverUrl };
-  const opts = { mycoHome, now: Date.now() };
+  const opts = { login: {}, mycoHome, now: Date.now() };
   const spool = pendingSpool(repo, opts)!;
   const event = promptEvent({ agent: 'claude-code', sessionId: 'held-alias', stage: spool.stagerFor('held-alias'), now: () => opts.now },
     { promptId: 'prompt-old-key', text: 'retained capture' });
@@ -520,10 +520,10 @@ for (const damage of ['malformed', 'loose-mode', 'outside-link']) {
 }
 it('held capture and status share canonical root identity across aliases', () => {
   const key = rootKeyFor(root, mycoHome);
-  const opts = { mycoHome, now: 1 };
+  const opts = { login: {}, mycoHome, now: 1 };
   const personal = 'https://personal.invalid';
   const held = pendingSpool({ root, rootKey: key, serverUrl: personal }, opts)!;
-  held.append('held-alias', { envelope: {
+  held.captureAs({}).append('held-alias', { envelope: {
     eventId: '00000000-0000-7000-8000-000000000001', sessionId: 'held-alias', kind: 'session.end', createdAt: 1,
     channel: 'cli', producer: { adapter: 'test', version: '1' }, payload: {},
   } });
@@ -940,7 +940,7 @@ it('leaves a deleted root by its stored identity and a new checkout can join the
   const pending = pendingSpool(held.repo, held.opts)!;
   const sharedBlob = pending.stagerFor('held-alias')(Buffer.from('queued bytes'), 'text/plain');
   const live = new MemberSpool({ projectId: TEST_PROJECT_ID, serverUrl }, { mycoHome });
-  live.append('held-alias', { ...held.event, blobSource: sharedBlob });
+  live.captureAs({}).append('held-alias', { ...held.event, blobSource: sharedBlob });
   const choice = { [key]: TEST_PROJECT_ID };
   cacheMachineSettings(serverUrl, { leaves: { 'capture.connect_roots': choice } }, mycoHome);
   rig.env.sqlite.run('INSERT INTO machine_claims (machine_id, member_id, claimed_at) VALUES (?, ?, ?)', [TEST_MACHINE_ID, `mem_${TEST_MACHINE_ID}`, Date.now()]);
@@ -993,13 +993,26 @@ it('--purge keeps capture not yet sent while another connected folder sends to t
   fs.mkdirSync(other);
   for (const at of [root, other]) writeRegistryEntry(entry(at), { mycoHome });
   const live = new MemberSpool({ projectId: 'proj_personal', serverUrl: 'https://personal.invalid' }, { mycoHome });
-  live.append('waiting', promptEvent({ agent: 'claude-code', sessionId: 'waiting', stage: live.stagerFor('waiting'), now: () => 1 }, { promptId: 'prompt-waiting', text: 'queued' }));
+  live.captureAs({}).append('waiting', promptEvent({ agent: 'claude-code', sessionId: 'waiting', stage: live.stagerFor('waiting'), now: () => 1 }, { promptId: 'prompt-waiting', text: 'queued' }));
   fs.rmSync(root, { recursive: true });
   const leave = (at: string) => runLeave(['--root', at, '--purge'], { cwd: base, mycoHome, stdout: () => {}, stderr: () => {}, fetch: async () => new Response('{}', { status: 503 }) });
   await leave(root);
   expect(live.sessionIds()).toEqual(['waiting']);
   await leave(other);
   expect(fs.existsSync(live.dir)).toBe(false);
+});
+
+it('--purge discards what the person signed in captured and keeps what another person did', async () => {
+  const lines: string[] = [];
+  writeRegistryEntry(entry(root), { mycoHome });
+  const live = new MemberSpool({ projectId: 'proj_personal', serverUrl: 'https://personal.invalid' }, { mycoHome });
+  for (const memberId of ['mem_first', 'mem_second']) {
+    writeDeploymentMembership({ ...readDeploymentMembership('https://personal.invalid', mycoHome)!, memberId }, { mycoHome });
+    live.captureAs({ memberId }).append(memberId, promptEvent({ agent: 'claude-code', sessionId: memberId, stage: live.stagerFor(memberId), now: () => 1 }, { promptId: `prompt-${memberId}`, text: 'queued' }));
+  }
+  await runLeave(['--root', root, '--purge'], { cwd: base, mycoHome, stdout: (line) => lines.push(line), stderr: () => {}, fetch: async () => new Response('{}', { status: 503 }) });
+  expect(live.sessionIds()).toEqual(['mem_first']);
+  expect(lines).toContain('your capture was discarded; 1 session captured under another sign-in was kept');
 });
 
 it('leaving preserves unrelated damaged held metadata and capture', async () => {

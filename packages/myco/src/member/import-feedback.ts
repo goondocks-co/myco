@@ -32,6 +32,7 @@ export function importRefusals(log: readonly RefusedEntry[], seen: number, sessi
 
 /** Import recovery words shared by every terminal entry point. */
 export const IMPORT_STOP_WORDS: Readonly<Record<string, string>> = {
+  deferred: 'someone else signed in to that Deployment while this ran; run the command again to import what is yours',
   parked: "the Deployment's storage quota refused the upload; ask its operator to update the Deployment, then run the command again",
   unauthorized: 'this machine is not signed in to that Deployment; run myco login <address>, then run the command again',
   [MEMBERSHIP_UNAVAILABLE]: 'this machine no longer holds a membership of that Deployment; run myco login <address>, then run the command again',

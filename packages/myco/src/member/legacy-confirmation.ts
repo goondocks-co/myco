@@ -6,6 +6,7 @@ import { LegacyMigrationUnreadable, legacyProjectNames, legacyRealpath, legacySo
 import { readVaultContent } from './legacy-backup.js';
 import { legacyContentSessionIds, legacyVaultCompletionIdentities, readLegacyVault } from './legacy-import.js';
 import { deploymentKeyFor, deploymentUrl, listDeploymentMembershipsResult, listRegistryEntriesResult } from './registry.js';
+import { MemberSpool } from './spool.js';
 import { ensureMemberDir, ensurePrivateFile, memberRoot } from './store.js';
 import { classifyEventAnswer, ServerClient, type FetchLike, type Outcome } from './transport.js';
 
@@ -56,9 +57,10 @@ function membershipFailure(answer: Outcome): Confirmation | null {
 }
 
 /** Each bounded batch has its own budget, including on large vaults. */
-function evidenceReader(client: ServerClient, failed?: (state: Confirmation) => void): EvidenceReader {
+function evidenceReader(client: ServerClient, spool: MemberSpool | null, failed?: (state: Confirmation) => void): EvidenceReader {
   return async body => {
-    const answer = await client.postPersisted(LEGACY_HISTORY_PATH, body, { connectTimeoutMs: CONFIRMATION_BUDGET_MS, requestTimeoutMs: CONFIRMATION_BUDGET_MS, capped: true });
+    const answer = await client.postPersisted(LEGACY_HISTORY_PATH, body, { connectTimeoutMs: CONFIRMATION_BUDGET_MS, requestTimeoutMs: CONFIRMATION_BUDGET_MS, capped: true },
+      body.sessions === undefined || spool === null ? 'none' : { spool, ids: body.sessions });
     const probe = body.projectState === true && body.eventGroups.length === 0
       && body.recordIds === undefined && body.sporeIds === undefined
       && body.lineageIds === undefined && body.sessions === undefined;
@@ -77,7 +79,7 @@ async function readDeploymentIdentity(client: ServerClient): Promise<DeploymentI
 }
 
 export function legacyDestinationEnd(client: ServerClient): Promise<'active' | 'project_archived' | 'project_deleted' | Confirmation> {
-  return destinationEnd(evidenceReader(client));
+  return destinationEnd(evidenceReader(client, null));
 }
 
 async function destinationEnd(read: EvidenceReader): Promise<'active' | 'project_archived' | 'project_deleted' | Confirmation> {
@@ -206,7 +208,7 @@ export async function observeLegacyMigration(home: string, deps: LegacyConfirmat
         const previous = prior?.projects[choice.projectId];
         const candidate = { projectId: choice.projectId, membership };
         const client = new ServerClient({ ...candidate.membership, projectId: candidate.projectId }, deps.fetch, { mycoHome: home });
-        const read = evidenceReader(client, state => failures.set(url, state));
+        const read = evidenceReader(client, new MemberSpool({ serverUrl: candidate.membership.serverUrl, projectId: candidate.projectId }, { mycoHome: home, initialize: false }), state => failures.set(url, state));
         if (choice.fallback) {
           const destination = await destinationEnd(read);
           if (destination === 'project_deleted' || destination === 'project-missing') continue;

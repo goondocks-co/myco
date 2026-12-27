@@ -15,7 +15,8 @@ import { MemberSpool } from './spool.js';
 import type { DetachedSpawn } from '../runtime/spawn-detached.js';
 import { heldJoinsWait } from './pending.js';
 import { autoJoinDir, awaitingProjectDue, JOIN_BUCKET, listAutoJoinStates, needsReportMaintenance } from './auto-join.js';
-import { assertMemberPathContained } from './store.js';
+import { assertMemberPathContained, ensureMemberDir, memberRoot } from './store.js';
+import { reviewWaitingMembers } from './waiting-members.js';
 
 /** The least time between two sweeps' kicks of one project. */
 export const SWEEP_INTERVAL_MS = 10 * 60_000;
@@ -40,10 +41,20 @@ function markSwept(dir: string, now: number): void {
   } catch { /* the mark only spares a second kick */ }
 }
 
+/** Count the days of the capture that waits for another member to sign in, at most once per `SWEEP_INTERVAL_MS`. */
+function reviewWaits(mycoHome: string, now: number): void {
+  const dir = memberRoot(mycoHome);
+  if (sweptRecently(dir, now)) return;
+  ensureMemberDir(dir, mycoHome);
+  markSwept(dir, now);
+  reviewWaitingMembers(mycoHome, now);
+}
+
 /** Wake other Project helpers with undelivered capture and the join helper for report maintenance. */
 export function kickWaitingProjects(mycoHome: string, self: MemberRoutingIdentity | string, opts: { now?: () => number; spawn?: DetachedSpawn } = {}): Array<{ projectId: string; outcome: KickOutcome }> {
   const now = opts.now ?? Date.now;
   const kicked: Array<{ projectId: string; outcome: KickOutcome }> = [];
+  reviewWaits(mycoHome, now());
   const projects = new Map(listRoutingEntries(mycoHome).map((entry) => [routingKey(entry), entry]));
   for (const [key, route] of projects) {
     if (typeof self !== 'string' && key === routingKey(self)) continue;

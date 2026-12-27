@@ -33,7 +33,7 @@ import { ServerClient } from './helpers/env-client.js';
 import { mintId, promptEvent, sessionStartEvent } from '@myco/member/envelope.js';
 import { observeSetupStatus } from '@myco/setup/observe.js';
 import { renderSetupStatus } from '@myco/cli/setup-status.js';
-import { captureHealthChecks } from '@myco/cli/doctor-capture.js';
+import { captureHealthChecks, waitingMemberChecks } from '@myco/cli/doctor-capture.js';
 import { joinPass, runAutoJoin, settleConnection } from '@myco/cli/member-auto-join.js';
 import { logoutDeployment } from '@myco/member/logout.js';
 import { helperPass } from '@myco/cli/member-helper.js';
@@ -453,7 +453,7 @@ describe('many hooks in a repository still joining (G4d, with pending capture)',
           const spool = new MemberSpool({ projectId: entry.projectId, serverUrl: SERVER_URL }, { mycoHome });
           const event = promptEvent({ agent: 'claude-code', sessionId, stage: spool.stagerFor(sessionId), version: 't' }, { promptId: mintId(), text: `${sessionId} ${h}` });
           sent.push(event.envelope.eventId);
-          spool.append(sessionId, event);
+          spool.captureAs({}).append(sessionId, event);
           kickHelper({ projectId: entry.projectId, serverUrl: 'https://s', mycoHome, spawn: startFor(entry.projectId, helperPass({ projectId: entry.projectId, serverUrl: SERVER_URL }, mycoHome, { fetch: rig.fetch })) });
         } else {
           const steps: Array<() => void> = [];
@@ -461,7 +461,7 @@ describe('many hooks in a repository still joining (G4d, with pending capture)',
           if (hold === null || hold === 'left' || hold.spool === null) throw new Error('the repository held nothing');
           const event = promptEvent({ agent: 'claude-code', sessionId, stage: hold.spool.stagerFor(sessionId), version: 't' }, { promptId: mintId(), text: `${sessionId} ${h}` });
           sent.push(event.envelope.eventId);
-          appendPending(hold.repo, sessionId, [event], undefined, { mycoHome, now: Date.now() });
+          appendPending(hold.repo, sessionId, [event], undefined, { login: {}, mycoHome, now: Date.now() });
           // The join is asked for once the hook's capture is appended.
           for (const step of steps) step();
         }
@@ -541,10 +541,10 @@ describe('myco member auto-join', () => {
     expect((await join(['--root', clone]))[0]).toMatchObject({ result: 'outside_folders' });
     const at = Date.now();
     const route = { root: clone, rootKey: rootKeyFor(clone, mycoHome), serverUrl: SERVER_URL };
-    const stage = pendingSpool(route, { mycoHome, now: at })!.stagerFor('sess-clone');
+    const stage = pendingSpool(route, { login: {}, mycoHome, now: at })!.stagerFor('sess-clone');
     const event = sessionStartEvent({ agent: 'claude-code', sessionId: 'sess-clone', stage, now: () => at },
       { startedAt: at, originPath: clone, branch: 'clone-branch' });
-    expect(appendPending(route, 'sess-clone', [event], undefined, { mycoHome, now: at })).toBe('pending');
+    expect(appendPending(route, 'sess-clone', [event], undefined, { login: {}, mycoHome, now: at })).toBe('pending');
     const dismissed = path.join(base, 'dismissed');
     execFileSync('git', ['clone', '-q', source, dismissed]);
     const apart = path.join(base, 'scratch', 'apart'), captured = path.join(base, 'Repos', 'scratch', 'captured');
@@ -959,9 +959,9 @@ describe('a repository that keeps missing', () => {
     await prompt(root, 'sess-b');
     await join(['--root', root]);
     expect(row()).toEqual({ reason: 'no_remote', held: 'held', misses: 2 });
-    const ctx = { agent: 'claude-code', sessionId: 'sess-f', stage: pendingSpool(repo, { mycoHome, now: at })!.stagerFor('sess-f'), now: () => at };
-    appendPending(repo, 'sess-f', Array.from({ length: PENDING_MAX_RECORDS }, () => sessionStartEvent(ctx, { startedAt: at, originPath: root })), undefined, { mycoHome, now: at });
-    pendingSpool(repo, { mycoHome, now: at });
+    const ctx = { agent: 'claude-code', sessionId: 'sess-f', stage: pendingSpool(repo, { login: {}, mycoHome, now: at })!.stagerFor('sess-f'), now: () => at };
+    appendPending(repo, 'sess-f', Array.from({ length: PENDING_MAX_RECORDS }, () => sessionStartEvent(ctx, { startedAt: at, originPath: root })), undefined, { login: {}, mycoHome, now: at });
+    pendingSpool(repo, { login: {}, mycoHome, now: at });
     await join(['--root', root]);
     expect(row()).toEqual({ reason: 'no_remote', held: 'full', misses: 2 });
     // A second attempt says the same: the row stays full.
@@ -1040,9 +1040,9 @@ describe('the pending spool', () => {
     const at = Date.now();
     const sessionId = 'sess-receipt';
     const promptId = mintId();
-    const held = pendingSpool(repo, { mycoHome, now: at })!;
+    const held = pendingSpool(repo, { login: {}, mycoHome, now: at })!;
     appendPending(repo, sessionId, [promptEvent({ agent: 'windsurf', sessionId, stage: held.stagerFor(sessionId), now: () => at },
-      { promptId, text: 'held prompt' })], (state) => { state.promptId = promptId; }, { mycoHome, now: at });
+      { promptId, text: 'held prompt' })], (state) => { state.promptId = promptId; }, { login: {}, mycoHome, now: at });
     writeRegistryEntry({ version: REGISTRY_VERSION, projectId: 'proj_1', serverUrl: SERVER_URL, token: rig.token,
       root, machineId: TEST_MACHINE_ID, joinedAt: at, updatedAt: at }, { mycoHome });
 
@@ -1058,10 +1058,10 @@ describe('the pending spool', () => {
     const root = repository(path.join(base, 'Repos'), 'joined-cleanup-eio', 'https://github.com/acme/joined-cleanup-eio.git');
     const repo = { root, rootKey: rootKeyFor(root, mycoHome), serverUrl: SERVER_URL };
     const at = Date.now();
-    const held = pendingSpool(repo, { mycoHome, now: at })!;
+    const held = pendingSpool(repo, { login: {}, mycoHome, now: at })!;
     const old = sessionStartEvent({ agent: 'claude-code', sessionId: 'sess-cleanup', stage: held.stagerFor('sess-cleanup'), now: () => at },
       { startedAt: at, originPath: root });
-    appendPending(repo, 'sess-cleanup', [old], undefined, { mycoHome, now: at });
+    appendPending(repo, 'sess-cleanup', [old], undefined, { login: {}, mycoHome, now: at });
     writeRegistryEntry({ version: REGISTRY_VERSION, projectId: 'proj_1', serverUrl: SERVER_URL, token: rig.token,
       root, machineId: TEST_MACHINE_ID, joinedAt: at, updatedAt: at }, { mycoHome });
     const remove = fs.rmSync.bind(fs);
@@ -1088,11 +1088,11 @@ describe('the pending spool', () => {
     const root = repository(path.join(base, 'Repos'), 'joined-many', 'https://github.com/acme/joined-many.git');
     const repo = { root, rootKey: rootKeyFor(root, mycoHome), serverUrl: SERVER_URL };
     const at = Date.now();
-    const held = pendingSpool(repo, { mycoHome, now: at })!;
+    const held = pendingSpool(repo, { login: {}, mycoHome, now: at })!;
     const sessionId = 'sess-many';
     const missing = promptEvent({ agent: 'claude-code', sessionId, stage: held.stagerFor(sessionId), now: () => at },
       { promptId: mintId(), text: 'held'.repeat(80_000) });
-    appendPending(repo, sessionId, [missing], undefined, { mycoHome, now: at });
+    appendPending(repo, sessionId, [missing], undefined, { login: {}, mycoHome, now: at });
     fs.unlinkSync(missing.blobSource!.path);
     writeRegistryEntry({ version: REGISTRY_VERSION, projectId: 'proj_1', serverUrl: SERVER_URL, token: rig.token,
       root, machineId: TEST_MACHINE_ID, joinedAt: at, updatedAt: at }, { mycoHome });
@@ -1122,11 +1122,11 @@ describe('the pending spool', () => {
     const root = repository(path.join(base, 'Repos'), 'joined-held', 'https://github.com/acme/joined-held.git');
     const repo = { root, rootKey: rootKeyFor(root, mycoHome), serverUrl: SERVER_URL };
     const at = Date.now();
-    const held = pendingSpool(repo, { mycoHome, now: at })!;
+    const held = pendingSpool(repo, { login: {}, mycoHome, now: at })!;
     const old = promptEvent({ agent: 'claude-code', sessionId: 'sess-order', stage: held.stagerFor('sess-order'), now: () => at },
       { promptId: mintId(), text: 'held'.repeat(80_000) });
     const transcriptPath = transcript(root, 'sess-order');
-    appendPending(repo, 'sess-order', [old], undefined, { mycoHome, now: at });
+    appendPending(repo, 'sess-order', [old], undefined, { login: {}, mycoHome, now: at });
     writeRegistryEntry({ version: REGISTRY_VERSION, projectId: 'proj_1', serverUrl: SERVER_URL, token: rig.token,
       root, machineId: TEST_MACHINE_ID, joinedAt: at, updatedAt: at }, { mycoHome });
     const read = fs.readFileSync.bind(fs);
@@ -1153,9 +1153,9 @@ describe('the pending spool', () => {
     const root = repository(path.join(base, 'Repos'), 'widget', null);
     const repo = { root, rootKey: rootKeyFor(root, mycoHome), serverUrl: SERVER_URL };
     const at = Date.now();
-    const ctx = { agent: 'claude-code', sessionId: 'sess-p', stage: pendingSpool(repo, { mycoHome, now: at })!.stagerFor('sess-p'), now: () => at };
-    expect(appendPending(repo, 'sess-p', [sessionStartEvent(ctx, { startedAt: at, originPath: root })], undefined, { mycoHome, now: at })).toBe('pending');
-    const answered = () => recordJoinEvidence([repo.rootKey], SERVER_URL, 'answered', { mycoHome, now: at });
+    const ctx = { agent: 'claude-code', sessionId: 'sess-p', stage: pendingSpool(repo, { login: {}, mycoHome, now: at })!.stagerFor('sess-p'), now: () => at };
+    expect(appendPending(repo, 'sess-p', [sessionStartEvent(ctx, { startedAt: at, originPath: root })], undefined, { login: {}, mycoHome, now: at })).toBe('pending');
+    const answered = () => recordJoinEvidence([repo.rootKey], SERVER_URL, 'answered', readDeploymentMembership(SERVER_URL, mycoHome), { mycoHome, now: at });
     answered();
     expect(expirePending(repo.rootKey, { serverUrl: SERVER_URL, mycoHome, now: at + PENDING_TTL_MS - 1 })).toBe(false);
     expect(listPending({ mycoHome, now: at + PENDING_TTL_MS - 1 })).toHaveLength(1);
@@ -1163,10 +1163,9 @@ describe('the pending spool', () => {
     expect(fs.existsSync(pendingDir(repo.rootKey, mycoHome, SERVER_URL))).toBe(false);
 
     const many = Array.from({ length: PENDING_MAX_RECORDS }, () => sessionStartEvent(ctx, { startedAt: at, originPath: root }));
-    expect(appendPending(repo, 'sess-p', many, undefined, { mycoHome, now: at })).toBe('pending');
+    expect(appendPending(repo, 'sess-p', many, undefined, { login: {}, mycoHome, now: at })).toBe('pending');
     answered();
-    expect(pendingSpool(repo, { mycoHome, now: at })).toBeNull();
-    expect(appendPending(repo, 'sess-q', [sessionStartEvent({ ...ctx, sessionId: 'sess-q' }, { startedAt: at, originPath: root })], undefined, { mycoHome, now: at })).toBe('full');
+    expect(pendingSpool(repo, { login: {}, mycoHome, now: at })).toBeNull();
   });
 
   it('keeps a repository\'s capture past the TTL and the cap while the Deployment cannot answer its join, and joins by itself once it can', async () => {
@@ -1184,13 +1183,13 @@ describe('the pending spool', () => {
     // A pass that comes before the retry is due leaves it due.
     expect((await pass() as HelperPassResult).nextLook?.()).toBe(next);
     now += 2 * PENDING_TTL_MS;
-    const ctx = { agent: 'claude-code', sessionId: 'sess-h', stage: pendingSpool(repo, { mycoHome, now })!.stagerFor('sess-h'), now: () => now };
+    const ctx = { agent: 'claude-code', sessionId: 'sess-h', stage: pendingSpool(repo, { login: {}, mycoHome, now })!.stagerFor('sess-h'), now: () => now };
     const many = Array.from({ length: PENDING_MAX_RECORDS }, () => sessionStartEvent(ctx, { startedAt: now, originPath: root }));
-    expect([many, many.slice(0, 1)].map(events => appendPending(repo, 'sess-h', events, undefined, { mycoHome, now }))).toEqual(['pending', 'pending']);
+    expect([many, many.slice(0, 1)].map(events => appendPending(repo, 'sess-h', events, undefined, { login: {}, mycoHome, now }))).toEqual(['pending', 'pending']);
     await runHook('session-start', { session_id: 'sess-h', hook_event_name: 'SessionStart', transcript_path: transcript(root, 'sess-h'), cwd: root }, { helpers: 'run', fetch: rig.fetch, helperSpawn: spawn });
     expect(listPending({ mycoHome, now })).toMatchObject([{ records: PENDING_MAX_RECORDS + 3, discardAfter: null }]);
     // Another Deployment holds a session of the same folder, and nothing of it waits on this one.
-    appendPending({ ...repo, serverUrl: 'https://other.invalid' }, 'sess-other', many.slice(0, 1), undefined, { mycoHome, now });
+    appendPending({ ...repo, serverUrl: 'https://other.invalid' }, 'sess-other', many.slice(0, 1), undefined, { login: {}, mycoHome, now });
     next = (await pass() as HelperPassResult).nextLook?.();
     expect(captureHealthChecks(mycoHome, [], now, new Set())[0]).toMatchObject({ name: 'Capture waiting', status: 'warn',
       summary: expect.stringContaining(`1 session waits on this machine in ${root}: ${SERVER_URL} has no room left in its database. Nothing is lost`), detail: expect.stringMatching(/^1 session waits/) });
@@ -1213,14 +1212,38 @@ describe('the pending spool', () => {
     const offline = async () => { throw new Error('offline'); };
     await attempt(0, offline);
     const repo = { root, rootKey: rootKeyFor(root, mycoHome), serverUrl: SERVER_URL };
-    const ctx = { agent: 'claude-code', sessionId: 'sess-t', stage: pendingSpool(repo, { mycoHome, now: start + 7 * HOUR })!.stagerFor('sess-t'), now: () => start };
-    appendPending(repo, 'sess-t', [sessionStartEvent(ctx, { startedAt: start, originPath: root })], undefined, { mycoHome, now: start + 7 * HOUR });
+    const ctx = { agent: 'claude-code', sessionId: 'sess-t', stage: pendingSpool(repo, { login: {}, mycoHome, now: start + 7 * HOUR })!.stagerFor('sess-t'), now: () => start };
+    appendPending(repo, 'sess-t', [sessionStartEvent(ctx, { startedAt: start, originPath: root })], undefined, { login: {}, mycoHome, now: start + 7 * HOUR });
     await attempt(8, rig.fetch);
     await attempt(11, offline);
     await attempt(14, rig.fetch);
     const end = start + 11 * HOUR + PENDING_TTL_MS;
     expect(listPending({ mycoHome, now: end - 1 })).toMatchObject([{ discardAfter: end }]);
     expect(listPending({ mycoHome, now: end })).toEqual([]);
+  });
+
+  it('counts an answer for the member the Deployment gave it to, though someone else signs in before it comes', async () => {
+    const root = repository(path.join(base, 'Repos'), 'widget', null);
+    const at = Date.now(), first = readDeploymentMembership(SERVER_URL, mycoHome)!;
+    const signIn = (memberId: string) => writeDeploymentMembership({ ...first, memberId, updatedAt: at }, { mycoHome });
+    const repo = { root, rootKey: rootKeyFor(root, mycoHome), serverUrl: SERVER_URL };
+    for (const memberId of ['mem_first', 'mem_second']) {
+      const login = { memberId };
+      const ctx = { agent: 'claude-code', sessionId: memberId, stage: pendingSpool(repo, { login, mycoHome, now: at })!.stagerFor(memberId), now: () => at };
+      appendPending(repo, memberId, [sessionStartEvent(ctx, { startedAt: at, originPath: root })], undefined, { login, mycoHome, now: at });
+    }
+    signIn('mem_first');
+    let answered = 0;
+    const fetch: typeof rig.fetch = async (input, init) => {
+      const answer = await rig.fetch(input, init);
+      if (new Request(input, init).url.endsWith(RESOLVE_PROJECT_PATH)) { signIn('mem_second'); answered += 1; }
+      return answer;
+    };
+    await runAutoJoin(['--root', root], { mycoHome, now: () => at, fetch, spawn, stdout: () => {}, stderr: () => {} });
+    expect(answered).toBe(1);
+    expect(listPending({ mycoHome, now: at })).toMatchObject([{ discardAfter: null }]);
+    signIn('mem_first');
+    expect(listPending({ mycoHome, now: at })).toMatchObject([{ discardAfter: at + PENDING_TTL_MS }]);
   });
 
   describe('while the Deployment cannot answer', () => {
@@ -1353,12 +1376,12 @@ describe('the pending spool', () => {
     const root = repository(path.join(base, 'Repos'), 'widget', null);
     const repo = { root, rootKey: rootKeyFor(root, mycoHome), serverUrl: SERVER_URL };
     const at = Date.now();
-    const ctx = (sessionId: string) => ({ agent: 'claude-code', sessionId, stage: pendingSpool(repo, { mycoHome, now: at })!.stagerFor(sessionId), now: () => at });
-    appendPending(repo, 'sess-o', [sessionStartEvent(ctx('sess-o'), { startedAt: at, originPath: root })], undefined, { mycoHome, now: at });
+    const ctx = (sessionId: string) => ({ agent: 'claude-code', sessionId, stage: pendingSpool(repo, { login: {}, mycoHome, now: at })!.stagerFor(sessionId), now: () => at });
+    appendPending(repo, 'sess-o', [sessionStartEvent(ctx('sess-o'), { startedAt: at, originPath: root })], undefined, { login: {}, mycoHome, now: at });
     // The join wrote the connection and has not moved the held capture.
     writeRegistryEntry({ version: REGISTRY_VERSION, projectId: 'proj_1', serverUrl: SERVER_URL, token: rig.token, root, machineId: TEST_MACHINE_ID, joinedAt: 1, updatedAt: 1 }, { mycoHome });
     const late = promptEvent({ ...ctx('sess-o'), now: () => at + 1 }, { promptId: mintId(), text: 'after' });
-    expect(appendPending(repo, 'sess-o', [late], undefined, { mycoHome, now: at + 1 })).toBe('project');
+    expect(appendPending(repo, 'sess-o', [late], undefined, { login: {}, mycoHome, now: at + 1 })).toBe('project');
     const into = new MemberSpool({ projectId: 'proj_1', serverUrl: SERVER_URL }, { mycoHome });
     expect(into.readRecords('sess-o').map((r) => r?.kind)).toEqual(['prompt']);
     expect(flushPending(repo.rootKey, into, { mycoHome, now: at + 2 })).toBe(1);
@@ -1370,10 +1393,10 @@ describe('the pending spool', () => {
     const repo = { root, rootKey: rootKeyFor(root, mycoHome), serverUrl: SERVER_URL };
     const at = Date.now();
     // The hook began before the join: it reads the pending spool and stages through it.
-    const stage = pendingSpool(repo, { mycoHome, now: at })!.stagerFor('sess-r');
+    const stage = pendingSpool(repo, { login: {}, mycoHome, now: at })!.stagerFor('sess-r');
     const [joined] = await join(['--root', root]);
     const projectId = (joined as { projectId: string }).projectId;
-    expect(appendPending(repo, 'sess-r', [sessionStartEvent({ agent: 'claude-code', sessionId: 'sess-r', stage, now: () => at }, { startedAt: at, originPath: root })], undefined, { mycoHome, now: at })).toBe('project');
+    expect(appendPending(repo, 'sess-r', [sessionStartEvent({ agent: 'claude-code', sessionId: 'sess-r', stage, now: () => at }, { startedAt: at, originPath: root })], undefined, { login: {}, mycoHome, now: at })).toBe('project');
     expect(new MemberSpool({ projectId: projectId, serverUrl: SERVER_URL }, { mycoHome }).readRecords('sess-r').map((r) => (r !== null && "kind" in r ? r.kind : null))).toEqual(['session.start']);
     expect(listPending({ mycoHome, now: at })).toEqual([]);
   });
@@ -1382,12 +1405,12 @@ describe('the pending spool', () => {
     const full = repository(path.join(base, 'Repos'), 'busy', null);
     const old = repository(path.join(base, 'Repos'), 'stale', null);
     const at = Date.now();
-    const ctx = (root: string, createdAt: number = at) => ({ agent: 'claude-code', sessionId: 'sess-f', stage: pendingSpool({ root, rootKey: rootKeyFor(root, mycoHome), serverUrl: SERVER_URL }, { mycoHome, now: createdAt })!.stagerFor('sess-f'), now: () => createdAt });
+    const ctx = (root: string, createdAt: number = at) => ({ agent: 'claude-code', sessionId: 'sess-f', stage: pendingSpool({ root, rootKey: rootKeyFor(root, mycoHome), serverUrl: SERVER_URL }, { login: {}, mycoHome, now: createdAt })!.stagerFor('sess-f'), now: () => createdAt });
     const many = Array.from({ length: PENDING_MAX_RECORDS }, () => sessionStartEvent(ctx(full), { startedAt: at, originPath: full }));
-    appendPending({ root: full, rootKey: rootKeyFor(full, mycoHome), serverUrl: SERVER_URL }, 'sess-f', many, undefined, { mycoHome, now: at });
-    appendPending({ root: old, rootKey: rootKeyFor(old, mycoHome), serverUrl: SERVER_URL }, 'sess-f', [sessionStartEvent(ctx(old, at - PENDING_TTL_MS - 1), { startedAt: at, originPath: old })], undefined, { mycoHome, now: at - PENDING_TTL_MS - 1 });
+    appendPending({ root: full, rootKey: rootKeyFor(full, mycoHome), serverUrl: SERVER_URL }, 'sess-f', many, undefined, { login: {}, mycoHome, now: at });
+    appendPending({ root: old, rootKey: rootKeyFor(old, mycoHome), serverUrl: SERVER_URL }, 'sess-f', [sessionStartEvent(ctx(old, at - PENDING_TTL_MS - 1), { startedAt: at, originPath: old })], undefined, { login: {}, mycoHome, now: at - PENDING_TTL_MS - 1 });
     await join(['--root', full]);
-    recordJoinEvidence([rootKeyFor(old, mycoHome)], SERVER_URL, 'answered', { mycoHome, now: at - PENDING_TTL_MS - 1 });
+    recordJoinEvidence([rootKeyFor(old, mycoHome)], SERVER_URL, 'answered', readDeploymentMembership(SERVER_URL, mycoHome), { mycoHome, now: at - PENDING_TTL_MS - 1 });
     const prompt = await runHook('user-prompt-submit', { session_id: 'sess-n1', hook_event_name: 'UserPromptSubmit', prompt: 'hi', cwd: full, transcript_path: transcript(full, 'sess-n1') }, { helpers: 'run', fetch: rig.fetch, helperSpawn: spawn });
     expect(prompt.stdout).toContain('is no longer held');
     expect(prompt.stderr).toContain("this hook's capture was not retained");
@@ -1403,6 +1426,45 @@ describe('the pending spool', () => {
     const lines: string[] = [];
     await runMemberCli(['status', '--all'], { mycoHome, stdout: (l) => lines.push(l), stderr: () => {} });
     expect(lines.filter((l) => l.startsWith('held no more:')).map((l) => l.split(' — ')[0])).toEqual(expect.arrayContaining([`held no more: ${full} (${SERVER_URL})`, `held no more: ${old} (${SERVER_URL})`]));
+  });
+
+  it('delivers what a person captured as them alone, whoever signs in between, by a hook, the join and a drain', async () => {
+    const root = repository(path.join(base, 'Repos'), 'widget', 'https://github.com/acme/widget.git');
+    const other = await rig.otherMachine();
+    const as = new Map([[rig.token, 'first'], [other.token, 'second']]);
+    const sent: string[] = [];
+    const fetch = async (input: string | URL | Request, init?: RequestInit) => {
+      const request = new Request(input, init);
+      if (new URL(request.url).pathname === '/events') {
+        sent.push(`${as.get(request.headers.get('authorization')!.slice('Bearer '.length))} sent ${(await request.clone().json() as { sessionId: string }).sessionId}`);
+      }
+      return rig.fetch(request);
+    };
+    const signIn = (token: string, tokenId: string, memberId: string) =>
+      writeDeploymentMembership({ serverUrl: SERVER_URL, token, tokenId, memberId, machineId: TEST_MACHINE_ID, joinedAt: Date.now(), updatedAt: Date.now() }, { mycoHome });
+    const hook = (session: string) => runHook('session-start', { session_id: session, hook_event_name: 'SessionStart', transcript_path: transcript(root, session), cwd: root }, { helpers: 'run', fetch, helperSpawn: spawn });
+    const member = async (verb: string[]) => {
+      const lines: string[] = [];
+      await runMemberCli(verb, { mycoHome, cwd: root, fetch, spawn, stdout: (l) => lines.push(l), stderr: () => {} });
+      return lines;
+    };
+    await hook('of-first');
+    signIn(other.token, other.tokenId, 'mem_machine_2');
+    expect((await runAutoJoin(['--root', root], { mycoHome, fetch, spawn, stdout: () => {}, stderr: () => {} }))[0]).toMatchObject({ result: 'joined' });
+    await hook('of-second');
+    const waits = `1 session waits on this machine for another person who uses this computer to sign in to ${SERVER_URL}. Myco sends it then.`;
+    expect((await member(['drain', '--all'])).some((line) => line.startsWith(waits))).toBe(true);
+    const status = await member(['status', '--all']);
+    expect(status.some((line) => line.startsWith(`waiting:    ${waits} Nothing is lost until `))).toBe(true);
+    expect(status.join('\n')).not.toMatch(/of-first|mem_/);
+    const checks = [...captureHealthChecks(mycoHome, [readRegistryEntry(root, mycoHome)!], Date.now(), new Set()), ...waitingMemberChecks(mycoHome, Date.now())];
+    expect(checks.find((check) => check.name === 'Capture waiting')?.status).toBe('ok');
+    expect(checks.at(-1)).toMatchObject({ status: 'info', detail: expect.stringContaining(waits) });
+    expect(new Set(sent)).toEqual(new Set(['second sent of-second']));
+    signIn(rig.token, rig.tokenId, `mem_${TEST_MACHINE_ID}`);
+    await member(['drain', '--all']);
+    expect(new Set(sent.filter((line) => line.endsWith('of-first')))).toEqual(new Set(['first sent of-first']));
+    expect(waitingMemberChecks(mycoHome, Date.now())).toEqual([]);
   });
 
   it('is shown by `myco member status`, with when it is discarded', async () => {

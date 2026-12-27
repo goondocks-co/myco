@@ -61,14 +61,14 @@ export function recoverPluginCapture(spool: MemberSpool, now: () => number, sour
       if (spool.routing !== null && key === routingKey(spool.routing)) prepareMemberTranscriptScope(spool.routing, spool.mycoHome);
       const file = transcript(scope.directory, scope.agent, scope.sessionId);
       assertMemberPathContained(file, spool.mycoHome);
-      store ??= createPluginCaptureStore({ note, home: () => spool.mycoHome, routing: () => key, transcript, format: FORMAT });
+      store ??= createPluginCaptureStore({ note, home: () => spool.mycoHome, routing: () => key, transcript, format: FORMAT, member: () => undefined });
       if (!store.recoverInbox(scope.directory, scope.agent, scope.sessionId)) { more = true; continue; }
       const state = readSessionState(spool.dir, scope.sessionId);
       const pointer = transcriptPointerFor(file, getMachineId(), state.transcript, scope.agent);
       if (pointer === null) throw new Error('Recovered plugin transcript is unavailable');
       const size = fs.statSync(file).size;
       if (state.transcript?.transcriptId === pointer.transcriptId && pointer.nextOffset >= size) continue;
-      spool.appendAndRecord(scope.sessionId, [], next => {
+      spool.recoverSession(scope.sessionId, next => {
         next.agent = scope!.agent;
         next.transcript = pointer;
         next.hookAt = now();

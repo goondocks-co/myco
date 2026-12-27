@@ -15,7 +15,7 @@ it('the Deployment deduplicates an event delivered from both migrated and old jo
   const entry = registerTestMember({ mycoHome, root: path.join(mycoHome, 'repo'), serverUrl: 'https://s', projectId: 'proj_1', token: rig.token });
   const source = new MemberSpool(null, { mycoHome, dir: legacySpoolDir(entry.projectId, mycoHome) });
   const event = promptEvent({ agent: 'claude-code', sessionId: 'same-session', stage: source.stagerFor('same-session') }, { promptId: mintId(), text: 'one durable event' });
-  source.append('same-session', event);
+  source.captureAs({}).append('same-session', event);
   expect(migrateLegacySpool(entry, mycoHome)).toMatchObject({ status: 'migrated', copied: 1 });
   const target = new MemberSpool(entry, { mycoHome });
   const client = new ServerClient(entry, rig.fetch);

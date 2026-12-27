@@ -416,7 +416,7 @@ describe('the backlog walk', () => {
   /** A session that ended with its transcript undelivered: the pointer and the mark, and no hook left to fire. */
   const stranded = (spool: MemberSpool, sessionId: string, agent: string | null = 'claude-code'): string => {
     const file = transcript(sessionId, `stranded ${sessionId}`);
-    spool.appendAndRecord(sessionId, [], (state) => {
+    spool.captureAs({}).appendAndRecord(sessionId, [], (state) => {
       if (agent !== null) state.agent = agent;
       state.transcript = transcriptPointerFor(file, 'machine_1')!;
     });
@@ -611,8 +611,8 @@ describe('the backlog walk', () => {
     const file = path.join(mycoHome, 'long.jsonl');
     const line = `${JSON.stringify({ type: 'user', message: { role: 'user', content: 'w'.repeat(200_000) } })}\n`;
     fs.writeFileSync(file, line.repeat(30));
-    spool.append('sess-a', promptEvent({ agent: 'claude-code', sessionId: 'sess-a', stage: spool.stagerFor('sess-a'), version: 't' }, { promptId: mintId(), text: 'x'.repeat(2_000_000) }));
-    spool.append('sess-b', promptEvent({ agent: 'claude-code', sessionId: 'sess-b', stage: spool.stagerFor('sess-b'), version: 't' }, { promptId: mintId(), text: 'small' }));
+    spool.captureAs({}).append('sess-a', promptEvent({ agent: 'claude-code', sessionId: 'sess-a', stage: spool.stagerFor('sess-a'), version: 't' }, { promptId: mintId(), text: 'x'.repeat(2_000_000) }));
+    spool.captureAs({}).append('sess-b', promptEvent({ agent: 'claude-code', sessionId: 'sess-b', stage: spool.stagerFor('sess-b'), version: 't' }, { promptId: mintId(), text: 'small' }));
     updateSessionState(spool.dir, 'sess-b', (s) => { s.agent = 'claude-code'; s.endedAt = 1; s.transcript = { path: file, transcriptId: `tx_${'a'.repeat(32)}`, inode: 1, nextOffset: 0, parsedSize: 0 }; });
     let carries = 1_000_000;
     const sent: number[] = [];
@@ -681,7 +681,7 @@ describe('the backlog walk', () => {
     const longAgo = Date.now() - 40 * DAY_MS;
     const ctx = (sessionId: string) => ({ agent: 'claude-code', sessionId, stage: spool.stagerFor(sessionId), now: () => longAgo });
     const { sessionStartEvent } = await import('@myco/member/envelope.js');
-    for (const id of ['sess-a-stuck', 'sess-b', 'sess-c']) spool.appendAndRecord(id, [sessionStartEvent(ctx(id), { startedAt: longAgo })], undefined, longAgo);
+    for (const id of ['sess-a-stuck', 'sess-b', 'sess-c']) spool.captureAs({}).appendAndRecord(id, [sessionStartEvent(ctx(id), { startedAt: longAgo })], undefined, longAgo);
     // A record this build's protocol cannot send: the session is stuck on its own spool.
     const stuckFile = path.join(spool.dir, 'sess-a-stuck.jsonl');
     fs.writeFileSync(stuckFile, fs.readFileSync(stuckFile, 'utf-8').replace('"_memberProtocol":1', '"_memberProtocol":999'));
@@ -700,8 +700,8 @@ describe('the backlog walk', () => {
     const spool = new MemberSpool({ projectId: PROJECT, serverUrl: SERVER_URL }, { mycoHome });
     const ctx = (id: string) => ({ agent: 'copilot', sessionId: id, stage: spool.stagerFor(id), version: 't' });
     // The last walk ended on sess-a, so the next would start with sess-b; sess-a is the one written to last.
-    spool.append('sess-b', promptEvent(ctx('sess-b'), { promptId: mintId(), text: 'b' }));
-    spool.append('sess-a', promptEvent(ctx('sess-a'), { promptId: mintId(), text: 'a' }));
+    spool.captureAs({}).append('sess-b', promptEvent(ctx('sess-b'), { promptId: mintId(), text: 'b' }));
+    spool.captureAs({}).append('sess-a', promptEvent(ctx('sess-a'), { promptId: mintId(), text: 'a' }));
     fs.utimesSync(path.join(spool.dir, 'sess-b.jsonl'), 1, 1);
     fs.utimesSync(path.join(spool.dir, 'sess-a.jsonl'), 2, 2);
     fs.writeFileSync(path.join(spool.dir, '.backlog-cursor'), 'sess-a');
@@ -714,7 +714,7 @@ describe('the backlog walk', () => {
     const rig = await memberRig();
     const spool = new MemberSpool({ projectId: PROJECT, serverUrl: SERVER_URL }, { mycoHome });
     const { sessionStartEvent } = await import('@myco/member/envelope.js');
-    for (const id of ['sess-a-slow', 'sess-b']) spool.appendAndRecord(id, [sessionStartEvent({ agent: 'claude-code', sessionId: id, stage: spool.stagerFor(id) }, { startedAt: Date.now() })]);
+    for (const id of ['sess-a-slow', 'sess-b']) spool.captureAs({}).appendAndRecord(id, [sessionStartEvent({ agent: 'claude-code', sessionId: id, stage: spool.stagerFor(id) }, { startedAt: Date.now() })]);
     let t = Date.now();
     // The Deployment answers the first session's events with a re-slice, and the answer takes the rest of the budget.
     const slow: typeof rig.fetch = async (input, init) => {

@@ -40,7 +40,8 @@ import { PENDING_MAX_RECORDS, type HeldEnd } from './pending.js';
 import { machineAutoJoinLeaves, type AutoJoinLeaves } from './machine-settings.js';
 import type { ServerHold } from './server-hold.js';
 import { isProjectId } from './constants.js';
-import { acquireRegistryLock, deploymentKeyFor, deploymentUrl, listDeploymentMembershipsResult, readRegistryEntryResult, withRegistryLock, type RegistryEntry } from './registry.js';
+import { waitsForAnother, type Login } from './session-owner.js';
+import { acquireRegistryLock, deploymentKeyFor, deploymentUrl, listDeploymentMembershipsResult, readDeploymentMembership, readRegistryEntryResult, withRegistryLock, type RegistryEntry } from './registry.js';
 
 
 export const AUTO_JOIN_DIRNAME = 'auto-join';
@@ -182,6 +183,8 @@ export interface AutoJoinState {
   projectId?: string;
   serverUrl: string;
   attemptAt: number;
+  /** The member the attempt was made as: its answer and its wait are theirs alone. */
+  memberId?: string;
   /** When the next attempt is due, after a miss: backed off while the same miss repeats under the same settings. */
   nextAttemptAt?: number;
   /** Why the Deployment could not answer the last attempt, where it took nothing for now. */
@@ -528,8 +531,12 @@ export function readAutoJoinState(rootKey: string, mycoHome: string, serverUrl?:
     const scoped = serverUrl === undefined ? null : readStateFile(statePath(key, mycoHome, serverUrl));
     const state = scoped ?? readStateFile(statePath(key, mycoHome));
     return state !== null && state.rootKey === key && (serverUrl === undefined || deploymentUrl(state.serverUrl) === deploymentUrl(serverUrl)) ? [state] : [];
-  }).sort((a, b) => b.attemptAt - a.attemptAt)[0] ?? null;
+  }).sort((a, b) => b.attemptAt - a.attemptAt).map(state => askedAsAnother(state, mycoHome) ? { ...state, nextAttemptAt: state.attemptAt, repeats: 0, hold: undefined } : state)[0] ?? null;
 }
+
+/** Whether a repository's last attempt was made as a member other than the one signed in, who is then due one of their own. */
+export const askedAsAnother = (state: AutoJoinState, mycoHome: string): boolean =>
+  state.outcome !== 'joined' && state.memberId !== undefined && waitsForAnother(state.memberId, readDeploymentMembership(state.serverUrl, mycoHome));
 
 export function writeAutoJoinState(state: Omit<AutoJoinState, 'version'>, mycoHome: string): void {
   const file = statePath(state.rootKey, mycoHome, state.serverUrl);
@@ -855,8 +862,11 @@ export function connectionNotice(state: Pick<AutoJoinState, 'outcome' | 'reason'
   }
 }
 
-/** The sessions that met a repository on one Deployment while it had no connection, by a hash of their id, and how many are not yet reported. */
-interface SeenSessions { seen: string[]; unreported: number }
+/**
+ * The sessions that met a repository on one Deployment while it had no connection, by a hash of their id, and how many
+ * are not yet reported: those of each member who said who they are, and `unreported` of the rest.
+ */
+interface SeenSessions { seen: string[]; unreported: number; members?: Record<string, number> }
 /** The most sessions a repository remembers having met. */
 const SEEN_SESSIONS_MAX = 500;
 const seenPath = (rootKey: string, mycoHome: string, serverUrl?: string): string => serverUrl === undefined
@@ -878,27 +888,33 @@ export function sessionMetUnconnected(rootKey: string, sessionId: string, mycoHo
 }
 
 /** Count a session that met the repository, once. A lost write costs a count, never the hook. */
-export function recordSessionSeen(rootKey: string, sessionId: string, mycoHome: string, serverUrl?: string): void {
+export function recordSessionSeen(rootKey: string, sessionId: string, mycoHome: string, serverUrl: string | undefined, { memberId }: Login): void {
   try {
     const seen = readSeen(rootKey, mycoHome, serverUrl);
     const id = seenSessionId(sessionId);
     if (seen.seen.includes(id)) return;
     const file = seenPath(rootKey, mycoHome, serverUrl);
     ensureMemberDir(path.dirname(file), mycoHome);
-    writePrivateFileAtomic(file, `${JSON.stringify({ seen: [...seen.seen, id].slice(-SEEN_SESSIONS_MAX), unreported: seen.unreported + 1 })}\n`);
+    writePrivateFileAtomic(file, `${JSON.stringify({ ...seen, seen: [...seen.seen, id].slice(-SEEN_SESSIONS_MAX),
+      ...(memberId === undefined ? { unreported: seen.unreported + 1 } : { members: { ...seen.members, [memberId]: (seen.members?.[memberId] ?? 0) + 1 } }) })}\n`);
   } catch {
     // Counted at the next session.
   }
 }
 
-/** How many sessions met the repository after its last report. */
-export const unreportedSessions = (rootKey: string, mycoHome: string, serverUrl?: string): number => readSeen(rootKey, mycoHome, serverUrl).unreported;
-
-/** Note that `count` sessions were reported. */
-export function markSessionsReported(rootKey: string, count: number, mycoHome: string, serverUrl?: string): void {
+/** How many sessions `login` may speak of met the repository after its last report. */
+export function unreportedSessions(rootKey: string, mycoHome: string, serverUrl: string | undefined, { memberId }: Login): number {
   const seen = readSeen(rootKey, mycoHome, serverUrl);
-  if (count <= 0 || seen.unreported === 0) return;
-  writePrivateFileAtomic(seenPath(rootKey, mycoHome, serverUrl), `${JSON.stringify({ ...seen, unreported: Math.max(0, seen.unreported - count) })}\n`);
+  return seen.unreported + (memberId === undefined ? 0 : seen.members?.[memberId] ?? 0);
+}
+
+/** Note that `count` of the sessions `login` may speak of were reported. */
+export function markSessionsReported(rootKey: string, count: number, mycoHome: string, serverUrl: string | undefined, { memberId }: Login): void {
+  const seen = readSeen(rootKey, mycoHome, serverUrl);
+  const own = memberId === undefined ? 0 : seen.members?.[memberId] ?? 0;
+  if (count <= 0 || seen.unreported + own === 0) return;
+  writePrivateFileAtomic(seenPath(rootKey, mycoHome, serverUrl), `${JSON.stringify({ ...seen, unreported: Math.max(0, seen.unreported - Math.max(0, count - own)),
+    ...(memberId === undefined ? {} : { members: { ...seen.members, [memberId]: Math.max(0, own - count) } }) })}\n`);
 }
 
 interface LeftRepository { root: string; serverUrl?: string; projectId?: string }
@@ -957,15 +973,19 @@ export function foldersAwaitingProject(mycoHome: string): FolderAwaitingProject[
 
 const awaitingAskedPath = (mycoHome: string): string => path.join(autoJoinDir(mycoHome), 'awaiting-asked.json');
 
-/** Whether a folder awaits its Project and the Deployment was last asked at least {@link AUTO_JOIN_RETRY_MS} ago. */
+/** Who is signed in where folders await their Project: the answer for one member says nothing of another. */
+const awaitingLogins = (mycoHome: string): string => JSON.stringify([...new Set(foldersAwaitingProject(mycoHome).map(folder => folder.serverUrl))].sort()
+  .map(serverUrl => [serverUrl, readDeploymentMembership(serverUrl, mycoHome)?.memberId ?? null]));
+
+/** Whether a folder awaits its Project and the Deployment was last asked, as whoever is signed in now, at least {@link AUTO_JOIN_RETRY_MS} ago. */
 export function awaitingProjectDue(mycoHome: string, now: number): boolean {
   if (foldersAwaitingProject(mycoHome).length === 0) return false;
-  const asked = readPrivateJson<{ at: number }>(awaitingAskedPath(mycoHome));
-  return !asked.ok || !Number.isFinite(asked.value?.at) || now < asked.value.at || now - asked.value.at >= AUTO_JOIN_RETRY_MS;
+  const asked = readPrivateJson<{ at: number; as?: string }>(awaitingAskedPath(mycoHome));
+  return !asked.ok || asked.value?.as !== awaitingLogins(mycoHome) || !Number.isFinite(asked.value?.at) || now < asked.value.at || now - asked.value.at >= AUTO_JOIN_RETRY_MS;
 }
 
 export function markAwaitingAsked(mycoHome: string, now: number): void {
-  writePrivateFileAtomic(awaitingAskedPath(mycoHome), `${JSON.stringify({ at: now })}\n`);
+  writePrivateFileAtomic(awaitingAskedPath(mycoHome), `${JSON.stringify({ at: now, as: awaitingLogins(mycoHome) })}\n`);
 }
 
 /** Logout opt-outs require an explicit local join; settings directives carry no proof of a new connection choice. */

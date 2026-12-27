@@ -375,9 +375,9 @@ export interface ShipResult {
    * again later. `ordered`: nothing sent, the session's start is still waiting in its journal, and a transcript never
    * reaches the Deployment ahead of the session it belongs to. `held`: the bytes left are a last line still being
    * written, or the last line of a file its agent rewrites; they ship once it ends. `oversize`: one record too large to
-   * arrive within a request; it is sent again later.
+   * arrive within a request; it is sent again later. `another-member`: the session names a member who is not signed in.
    */
-  endedBy: 'retired' | 'done' | 'budget' | 'retry' | 'slow' | 'deferred' | 'parked' | 'refused' | 'rejected' | 'unauthorized' | 'route_missing' | 'protocol' | 'absent' | 'ordered' | 'held' | 'oversize';
+  endedBy: 'retired' | 'done' | 'budget' | 'retry' | 'slow' | 'deferred' | 'parked' | 'refused' | 'rejected' | 'unauthorized' | 'route_missing' | 'protocol' | 'absent' | 'ordered' | 'held' | 'oversize' | 'another-member';
 }
 
 const readSlice = (file: string, offset: number, length: number): Buffer => {
@@ -478,7 +478,7 @@ export async function shipTranscriptSegments(
     now?: () => number; until?: number; headHash?: string; slot?: TranscriptSlot; machineId?: string;
   } = {},
 ): Promise<ShipResult> {
-  spool.assertClientDestination(client);
+  if (!spool.maySend(client, ctx.sessionId)) return { shipped: 0, endedBy: 'another-member' };
   const now = opts.now ?? Date.now;
   const slot = opts.slot ?? PRIMARY_SLOT;
   const rewritten = rewritesTranscript(ctx.agent);
@@ -619,14 +619,14 @@ export async function shipTranscriptSegments(
     if (spool.retired(client)) return { shipped, endedBy: 'retired' };
     const share = clippedRequestBudget(budget, now());
     const sentAt = performance.now();
-    const blob = await client.postBlob(bytes, source.sha256, source.mediaType, share, 'transcript');
+    const blob = await client.postBlob(bytes, source.sha256, source.mediaType, share, { spool, ids: [sessionId] }, 'transcript');
     if (blob.class !== 'acked') {
       // One policy for what an outcome does: the spool's `endPass` owns the
       // latch and the diagnostics, here as much as on the event path — and,
       // as `endPass` documents, the caller logs its own refusal.
       if (blob.class === 'refused') {
         if (spool.retireIfMissing(client, blob, now(), event.envelope)) return { shipped, endedBy: 'retired' };
-        spool.endPass(blob, now());
+        spool.endPass(blob, now(), client.login);
         return { shipped, endedBy: logRefusal(blob.code, blob.reason, refusalPermanent(blob), blob.serverCode) };
       }
       // Too much for the connection, which says nothing of the Deployment: the next send is smaller. A segment sent again as
@@ -636,13 +636,13 @@ export async function shipTranscriptSegments(
         if (slice.indexOf(LF) === -1 || slice.indexOf(LF) === slice.byteLength - 1) return { shipped, endedBy: 'oversize' };
         if (smaller) continue;
       }
-      if (blob.class !== 'reslice') spool.endPass(blob, now());
+      if (blob.class !== 'reslice') spool.endPass(blob, now(), client.login);
       return { shipped, endedBy: blob.class === 'reslice' ? 'refused' : blob.class };
     }
     spool.growSend(bytes.byteLength, performance.now() - sentAt, share.requestTimeoutMs);
     if (blob.blobKey) event.envelope.payload.blob = blob.blobKey;
     if (spool.retired(client)) return { shipped, endedBy: 'retired' };
-    const outcome = await client.postEvent(event.envelope, clippedRequestBudget(budget, now()));
+    const outcome = await client.postEvent(event.envelope, clippedRequestBudget(budget, now()), spool);
     switch (outcome.class) {
       case 'acked': {
         spool.clearLatch();
@@ -692,7 +692,7 @@ export async function shipTranscriptSegments(
         }
         // A second disagreement under a fresh identity is final; so is any code final for these bytes.
         const permanent = refusalPermanent(outcome) || (outcome.code === REPLACED_CODE && reminted && !rewritten);
-        spool.endPass(outcome, now());
+        spool.endPass(outcome, now(), client.login);
         return { shipped, endedBy: logRefusal(outcome.code, outcome.reason, permanent, outcome.serverCode) };
       }
       case 'deferred':
@@ -702,7 +702,7 @@ export async function shipTranscriptSegments(
       case 'route_missing':
       case 'slow':
       case 'unauthorized':
-        spool.endPass(outcome, now());
+        spool.endPass(outcome, now(), client.login);
         return { shipped, endedBy: outcome.class };
     }
   }
@@ -730,7 +730,7 @@ export async function shipSessionTranscripts(
   ctx: EnvelopeContext, spool: MemberSpool, client: ServerClient, budget: HookBudget,
   opts: { now?: () => number; until?: number; machineId: string; only?: 'new' },
 ): Promise<ShipResult> {
-  spool.assertClientDestination(client);
+  if (!spool.maySend(client, ctx.sessionId)) return { shipped: 0, endedBy: 'another-member' };
   const now = opts.now ?? Date.now;
   // The one order the transcript lane keeps with the event lane: the session's start first.
   if (spool.sessionStartPending(ctx.sessionId)) {

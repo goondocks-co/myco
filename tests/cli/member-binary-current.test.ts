@@ -581,7 +581,7 @@ for (const damage of ['truncated', 'malformed', 'unreadable']) {
           expect(kickHelper({ projectId: 'proj_fixture', serverUrl: SERVER, mycoHome: home, now, spawn }).kind).toBe('failed');
         } else if (route === 'sweep') {
           const spool = new MemberSpool({ projectId: 'proj_fixture', serverUrl: SERVER }, { mycoHome: home });
-          spool.append('marker', promptEvent({ agent: 'claude-code', sessionId: 'marker', stage: spool.stagerFor('marker'), version: 'test' }, { promptId: 'prompt_marker', text: 'fixture' }));
+          spool.captureAs({}).append('marker', promptEvent({ agent: 'claude-code', sessionId: 'marker', stage: spool.stagerFor('marker'), version: 'test' }, { promptId: 'prompt_marker', text: 'fixture' }));
           expect(kickWaitingProjects(home, 'other', { now, spawn })).toHaveLength(1);
         } else if (route === 'successor') {
           await runHelper({ projectId: 'proj_fixture', serverUrl: SERVER, mycoHome: home, now, deadlineMs: 10, spawn,

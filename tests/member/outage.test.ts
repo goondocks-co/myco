@@ -49,7 +49,7 @@ describe('outage convergence', () => {
         ? toolUseEvent(ctx, normalizeHookInput({ session_id: sessionId, tool_name: 'Read', tool_input: { file_path: `/f${i}` }, tool_output: 'ok' }))
         : promptEvent(ctx, { promptId: mintId(), text: `prompt ${i} ${i % 7 === 0 ? 'z'.repeat(250_000) : ''}` });
       ids.add(ev.envelope.eventId);
-      spool.append(sessionId, ev);
+      spool.captureAs({}).append(sessionId, ev);
     }
     process.argv = argv;
 

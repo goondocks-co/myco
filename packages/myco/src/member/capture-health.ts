@@ -11,10 +11,12 @@ interface WaitingCapture { events: boolean; transcripts: boolean; eventAt?: numb
 
 /**
  * Undelivered sessions, counted once even when both delivery lanes have work. With `now`, a session whose transcripts
- * only wait for their next send is up to date and not counted; without it, every unsent byte counts.
+ * only wait for their next send is up to date and not counted; without it, every unsent byte counts. A session that
+ * waits for another member to sign in is not counted: `waitingMemberLines` tells of it.
  */
 export function captureQueue(spool: ObservedSpool, now?: number) {
-  const listing = spool.readSpool();
+  const leftOut = spool.leftOut();
+  const listing = spool.readSpool(leftOut);
   let readable = listing.readable;
   const events = new Set<string>();
   const transcripts = new Set<string>();
@@ -37,6 +39,7 @@ export function captureQueue(spool: ObservedSpool, now?: number) {
   }
   for (const sessionId of spool.stateSessionIds()) {
     const read = spool.peekSessionState(sessionId);
+    if (leftOut(sessionId)) continue;
     if (!read.ok) { readable = false; continue; }
     lastDeliveryAt = Math.max(lastDeliveryAt, read.state.lastDeliveryAt ?? read.state.lastAckAt ?? 0);
     const upToDate = now !== undefined && transcriptsDue(read.state, now) === 'held';
@@ -73,7 +76,7 @@ export function recordTranscriptUnavailable(spool: MemberSpool, loss: { sessionI
       const pointer = pointersOf(read.state).find(pointer => pointer.transcriptId === loss.transcriptId);
       if (pointer === undefined || pointer.unavailableAt !== undefined) return;
       if ((loss.error as NodeJS.ErrnoException)?.code === 'ENOENT' && pointer.parsedSize <= pointer.nextOffset) return;
-      if (!new CaptureLossLedger(spool.dir, () => loss.at).record([{ key: loss.transcriptId, kind: 'transcript', at: loss.at }])) return false;
+      if (!new CaptureLossLedger(spool.dir, () => loss.at, read.state.memberId).record([{ key: loss.transcriptId, kind: 'transcript', at: loss.at }])) return false;
       pointer.unavailableAt = loss.at;
       writeSessionStateUnlocked(spool, loss.sessionId, read.state, loss.at);
     }, { wait: false });

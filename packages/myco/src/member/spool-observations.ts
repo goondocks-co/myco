@@ -5,8 +5,8 @@ import { REFUSED_LOG_FILE } from './spool.js';
 import { assertMemberPathContained, pathIsAbsent } from './store.js';
 import { readSessionStateResult, type SessionStateRead } from './session-state.js';
 
-/** A report retains unreadable sessions as unknown depth and admits every path before reading. */
-export function observeSpool(spool: MemberSpool, options: { createReadLocks?: boolean } = {}): { readable: boolean; sessions: Array<{ sessionId: string; unacknowledged: number | null }> } {
+/** A report leaves out the sessions `skip` names, retains unreadable sessions as unknown depth and admits every path before reading. */
+export function observeSpool(spool: MemberSpool, skip: (sessionId: string) => boolean, options: { createReadLocks?: boolean } = {}): { readable: boolean; sessions: Array<{ sessionId: string; unacknowledged: number | null }> } {
   try { assertMemberPathContained(spool.dir, spool.mycoHome); }
   catch { return { readable: false, sessions: [] }; }
   let names: string[];
@@ -22,7 +22,7 @@ export function observeSpool(spool: MemberSpool, options: { createReadLocks?: bo
   const refusedLog = path.basename(REFUSED_LOG_FILE, '.jsonl');
   const sessions = names
     .map((name) => path.basename(name, '.jsonl'))
-    .filter((sessionId) => sessionId !== refusedLog)
+    .filter((sessionId) => sessionId !== refusedLog && !skip(sessionId))
     .map((sessionId) => {
       const read = spool.readRecordsOrNull(sessionId);
       if (!read.readable) return { sessionId, unacknowledged: null };

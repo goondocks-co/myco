@@ -7,6 +7,11 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { describe, expect, it } from 'bun:test';
 import { snippetModule } from '../support/plugin-snippet.js';
+import { sessionStartEvent } from '@myco/member/envelope.js';
+import { recoverPluginCapture } from '@myco/member/plugin-capture.js';
+import { writeDeploymentMembership } from '@myco/member/registry.js';
+import { routingKey } from '@myco/member/routing.js';
+import { MemberSpool } from '@myco/member/spool.js';
 import { issueMemberToken } from '../myco-server/helpers/member-token.js';
 import { sha256HexOf } from '@myco-server-worker/hash.js';
 import { publishDocuments } from '@myco-server-worker/ingest/publish.js';
@@ -68,6 +73,46 @@ async function parse(text: string, agent: string, options: { endedAt?: number; s
 }
 
 describe('plugin capture recovery', () => {
+  it('names the member a record was kept under, whoever is signed in as it is recovered and whatever its file\'s date, holds one whose member could not be read, and leaves one that says none to the next hook', () => {
+    const route = { serverUrl: 'https://plugin.example', projectId: 'proj_1' };
+    const r = rig('opencode');
+    const mycoHome = r.env.MYCO_HOME;
+    const signIn = (memberId: string) => writeDeploymentMembership({ serverUrl: route.serverUrl, token: `token-${memberId}`, memberId, machineId: 'machine_plugin', joinedAt: 1, updatedAt: 1 }, { mycoHome });
+    const plugin = snippetModule(r.env, [], [], undefined, routingKey(route), () => NOW, fs, () => 0);
+    plugin.retainPendingCapture('/repo', 'opencode', 'older', { type: 'prompt', text: 'mine' });
+    signIn('mem_first');
+    expect(plugin.retainPendingCapture('/repo', 'opencode', 'of-first', { type: 'prompt', text: 'mine' })).toBe('committed');
+    const inbox = (id: string) => path.join(mycoHome, 'member', 'claims', routingKey(route), `opencode-${id}.lock.pending`);
+    for (const id of ['switched', 'replayed']) plugin.retainPendingCapture('/repo', 'opencode', id, { type: 'prompt', text: 'mine' });
+    const membership = path.join(mycoHome, 'member', 'deployments', `${routingKey(route).split('/')[0]}.json`);
+    fs.writeFileSync(membership, '{torn', { mode: 0o600 });
+    plugin.retainPendingCapture('/repo', 'opencode', 'unread', { type: 'prompt', text: 'whose' });
+    fs.rmSync(membership);
+    signIn('mem_second');
+    const next = snippetModule(r.env, [], [], undefined, routingKey(route), () => NOW, fs, () => 0);
+    next.retainPendingCapture('/repo', 'opencode', 'switched', { type: 'prompt', text: 'later' });
+    // The first person's record has the later date.
+    for (const file of fs.readdirSync(inbox('switched')).map((name) => path.join(inbox('switched'), name))) {
+      const at = fs.readFileSync(file, 'utf8').includes('mem_first') ? NOW / 1000 : 1;
+      fs.utimesSync(file, at, at);
+    }
+    // The second person's own runtime takes the kept record into the transcript, and stops before any hook has said whose it is.
+    expect(next.initializeTranscriptSession('/repo', 'opencode', 'replayed').status).toBe('committed');
+    expect(fs.readdirSync(inbox('replayed'))).toEqual([]);
+    const spool = new MemberSpool(route, { mycoHome });
+    recoverPluginCapture(spool, () => NOW);
+    for (const id of ['switched', 'replayed', 'unread']) {
+      spool.captureAs({ memberId: 'mem_second' }).append(id, sessionStartEvent({ agent: 'opencode', sessionId: id, stage: spool.stagerFor(id), now: () => NOW }, { startedAt: NOW, originPath: '/repo' }));
+      expect([id, spool.waitsForAnother(id)]).toEqual([id, true]);
+    }
+    expect(fs.readFileSync(plugin.transcriptPathFor('/repo', 'opencode', 'unread'), 'utf8')).not.toContain('memberId');
+    expect(spool.waitsForAnother('of-first')).toBe(true);
+    expect(fs.readFileSync(plugin.transcriptPathFor('/repo', 'opencode', 'of-first'), 'utf8')).not.toContain('mem_first');
+    expect(spool.waitsForAnother('older')).toBe(false);
+    spool.captureAs({ memberId: 'mem_first' }).append('older', sessionStartEvent({ agent: 'opencode', sessionId: 'older', stage: spool.stagerFor('older'), now: () => NOW }, { startedAt: NOW, originPath: '/repo' }));
+    expect(spool.waitsForAnother('older')).toBe(true);
+  });
+
   it('retries exact-token cleanup after a temporary gate removal failure', () => {
     const r = rig('opencode');
     let failCleanup = false;

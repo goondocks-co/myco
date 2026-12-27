@@ -6,7 +6,7 @@ import { describe, expect, it } from 'bun:test';
 import { HOOK_CONFIG } from '@myco/hooks/hook-config.generated.js';
 import { canStartRequest, clippedRequestBudget, declaredTimeoutMs, longestDeclaredHookTimeoutMs, remainingMs, resolveHookBudget, subRequestBudget, unboundedBudget } from '@myco/member/budget.js';
 import { type FetchLike } from '@myco/member/transport.js';
-import { ServerClient } from './helpers/env-client.js';
+import { ServerClient, UNNAMED } from './helpers/env-client.js';
 import { mintId, promptEvent } from '@myco/member/envelope.js';
 import { tempStager } from './helpers/server.js';
 import { CONNECT_TIMEOUT_CAP_MS, HOOK_BUDGET_MARGIN_MS, MEMBER_DEFAULT_HOOK_TIMEOUT_MS, NEVER_DRAINS_HOOK } from '@myco/member/constants.js';
@@ -89,7 +89,7 @@ describe('hook budget', () => {
     const client = new ServerClient({ serverUrl: 'https://s', token: 'x'.repeat(43), projectId: 'proj_1' }, hanging);
     const envelope = promptEvent({ agent: 'claude-code', sessionId: 's_budget', stage: tempStager().stage, version: '2.0.0-test' }, { promptId: mintId(), text: 'hi' }).envelope;
     const nearDeadline = b.deadline - 60;
-    expect((await client.postEvent(envelope, clippedRequestBudget(b, nearDeadline))).class).toBe('retry');
-    expect((await client.postEvent(envelope, subRequestBudget(b, 1_500, b.deadline - 150))).class).toBe('slow');
+    expect((await client.postEvent(envelope, clippedRequestBudget(b, nearDeadline), UNNAMED)).class).toBe('retry');
+    expect((await client.postEvent(envelope, subRequestBudget(b, 1_500, b.deadline - 150), UNNAMED)).class).toBe('slow');
   });
 });

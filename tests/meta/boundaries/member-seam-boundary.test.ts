@@ -508,6 +508,13 @@ describe('member seam boundary (transitive)', () => {
     expect(() => resolveSpecifier(from, '@goondocks/myco-server/db/index.js')).toThrow('not an entry');
   });
 
+  it('says a request names no session only where one asks after a Project, not after captured work', () => {
+    const unnamed = [...listTs(path.join(SRC_ROOT, 'member')), ...listTs(path.join(SRC_ROOT, 'cli')), ...listTs(path.join(SRC_ROOT, 'hooks'))]
+      .flatMap((file) => [...codeOf(fs.readFileSync(file, 'utf8'), file).matchAll(/sessions: "none"|, "none"\)|\? "none" : \{/g)].map(() => path.relative(SRC_ROOT, file)));
+    // The refresh of a credential, the preview of a Project's own context, and the three that name one only where they hold it.
+    expect(unnamed.sort()).toEqual(['member/legacy-confirmation.ts', 'member/legacy-import.ts', 'member/legacy-import.ts', 'member/prefetch.ts', 'member/transport.ts'].map((file) => path.normalize(file)));
+  });
+
   it('scans literals in code, not in comments — regex- and string-aware, dead code included', () => {
     expect(codeOf("// daemon.json\nconst a = 1; /* 127.0.0.1 */\nexport const b = 'x';")).not.toContain('daemon.json');
     expect(codeOf("export const url = 'http://127.0.0.1';")).toContain('127.0.0.1');

@@ -6,6 +6,7 @@ import type { HookMainOptions } from './capture.js';
 import { resolveMycoHome } from '../paths/home.js';
 import { isAgentScratchDirectory } from '../utils/temporary-folders.js';
 import { terminalText } from '../utils/terminal-text.js';
+import { waitsForAnother } from './session-owner.js';
 import { MemberSpool } from './spool.js';
 import { kickHelper } from './helper.js';
 import { toolPromptContext } from './prompt-context.js';
@@ -25,10 +26,11 @@ export async function renderToolRecall(opts: HookMainOptions): Promise<void> {
     const mycoHome = resolveMycoHome({ cwd });
     const credential = resolveCredential(source, { cwd, env, mycoHome, readOnly: true });
     if (credential === null) return;
-    const spool = new MemberSpool(credential, { mycoHome, initialize: false });
+    const spool = new MemberSpool(credential, { mycoHome, initialize: false, login: credential });
     const snapshot = spool.peekSessionState(input.sessionId);
     if (!snapshot.ok && snapshot.reason === 'missing') return;
     if (!snapshot.ok) throw new Error(`Prompt recall state is ${snapshot.reason}`);
+    if (waitsForAnother(snapshot.state.memberId, credential)) return;
     const recall = snapshot.state.promptRecall;
     const held = recall?.asks[recall.current];
     if (!held?.late) return;
@@ -42,7 +44,7 @@ export async function renderToolRecall(opts: HookMainOptions): Promise<void> {
     const run = { input, sessionId, agent: input.agent, credential, spool, ctx: { agent: input.agent, sessionId, stage: spool.stagerFor(sessionId), now } };
     let response: HookResponse | undefined;
     let delivered = false;
-    spool.appendAndRecord(sessionId, state => {
+    spool.continueSession(sessionId, state => {
       const claimed = toolPromptContext(run, state);
       response = claimed.response;
       delivered = claimed.events.length > 0;

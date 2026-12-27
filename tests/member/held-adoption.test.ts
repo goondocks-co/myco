@@ -37,10 +37,10 @@ function rig() {
 
 /** Hold `record` for `sessionId` in the repository's pending spool, with the session's start event. */
 function hold(r: ReturnType<typeof rig>, sessionId: string, record: (state: SessionState) => void, now = 1_000): void {
-  const held = pendingSpool(r.repo, { mycoHome: r.mycoHome, now });
+  const held = pendingSpool(r.repo, { login: {}, mycoHome: r.mycoHome, now });
   if (held === null) throw new Error('pending spool unavailable');
   const event = sessionStartEvent({ agent: 'claude-code', sessionId, stage: held.stagerFor(sessionId), now: () => now }, { startedAt: now, originPath: r.repo.root });
-  expect(appendPending(r.repo, sessionId, [event], record, { mycoHome: r.mycoHome, now })).toBe('pending');
+  expect(appendPending(r.repo, sessionId, [event], record, { login: {}, mycoHome: r.mycoHome, now })).toBe('pending');
 }
 
 const pointer = (file: string): TranscriptPointer => ({ path: file, transcriptId: `tx-${path.basename(file)}`, inode: 1, nextOffset: 0, parsedSize: 0 });
@@ -125,7 +125,7 @@ describe('held capture adoption', () => {
     const r = rig();
     const sessionId = 'older-format';
     hold(r, sessionId, (state) => { state.hookAt = 100; });
-    const file = sessionStatePath(pendingSpool(r.repo, { mycoHome: r.mycoHome, now: 1 })!.dir, sessionId);
+    const file = sessionStatePath(pendingSpool(r.repo, { login: {}, mycoHome: r.mycoHome, now: 1 })!.dir, sessionId);
     const stored = JSON.parse(fs.readFileSync(file, 'utf8'));
     fs.writeFileSync(file, JSON.stringify({ ...stored, contextAsks: [{ kind: 'start', at: 1 }, { kind: 'prompt', text: 'old', at: 2 }], renderedAsk: 100 }), { mode: 0o600 });
     const stderr = spyOn(process.stderr, 'write').mockImplementation(() => true);

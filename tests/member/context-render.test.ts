@@ -21,7 +21,7 @@ import { cacheDeploymentFeatures, readDeploymentFeatures, readProjectContext, up
 import { projectLine } from '@goondocks/myco-shared/recall';
 import { removeWhenTestsEnd } from '../support/remove-when-tests-end.ts';
 import { featureCacheDiagnostic, projectContextPath } from '@myco/member/context-cache.js';
-import { deploymentFeaturesPath } from '@myco/member/registry.js';
+import { deploymentFeaturesPath, readDeploymentMembership, writeDeploymentMembership } from '@myco/member/registry.js';
 import { prefetchContext, watchingFeatures } from '@myco/member/prefetch.js';
 import { promptContextLogPrefix } from '@myco/member/context-diagnostics.js';
 import { helperLogPath, routeStderrToHelperLog } from '@myco/member/helper.js';
@@ -33,7 +33,7 @@ import { transcriptPointerFor } from '@myco/member/transcript.js';
 import { MemberSpool } from '@myco/member/spool.js';
 import { ServerClient } from './helpers/env-client.js';
 import { deadlineBudget } from '@myco/member/budget.js';
-import type { FetchLike } from '@myco/member/transport.js';
+import { ServerClient as SignedInClient, type FetchLike } from '@myco/member/transport.js';
 import { memberRig, tempMycoHome, type MemberRig } from './helpers/server.js';
 import { recordingFetch, registerTestMember, runHook } from './helpers/hooks.js';
 
@@ -159,7 +159,7 @@ describe('a prompt', () => {
       return new Promise<Response>(done => { resolve = done; });
     };
     const spawn = () => {
-      background ??= prefetchContext({ spool: spool(), client: new ServerClient({ serverUrl: 'https://member-test.invalid', token: rig.token, projectId: 'proj_1' }, fetch),
+      background ??= prefetchContext({ spool: spool(), client: new SignedInClient({ serverUrl: 'https://member-test.invalid', token: rig.token, projectId: 'proj_1' }, fetch),
         serverUrl: 'https://member-test.invalid', mycoHome, budget: deadlineBudget(Date.now() + 10_000), now: Date.now });
       return { started: true, pid: process.pid };
     };
@@ -189,6 +189,19 @@ describe('a prompt', () => {
     const delivery = spool().readRecords('sess-tool').find(record => record?.kind === 'context.delivered');
     const promptId = held.asking()?.promptId;
     expect(delivery?.payload).toMatchObject(promptId === undefined ? { renderedScopeReason: 'transcript_only' } : { renderedIn: promptId });
+  });
+
+  it.each(['codex', 'opencode'])('%s is never given the answer to another person\'s prompt', async agent => {
+    const as = (memberId: string) => writeDeploymentMembership({ ...readDeploymentMembership('https://member-test.invalid', mycoHome)!, memberId }, { mycoHome });
+    as('mem_first');
+    const held = await latePrompt(agent, 'sess-of-first', PROMPT_CONTEXT_TOOL_CAP_MS);
+    await held.finish();
+    expect(readSessionState(spool().dir, 'sess-of-first').promptRecall!.asks).toMatchObject({ [readSessionState(spool().dir, 'sess-of-first').promptRecall!.current]: { stage: 'ready' } });
+    as('mem_second');
+    const recalled = () => agent === 'codex' ? held.tool() : runHook('prompt-recall', { session_id: 'sess-of-first' }, { fetch: held.fetch, symbiont: agent });
+    expect((await recalled()).stdout).not.toContain('held memory');
+    as('mem_first');
+    expect((await recalled()).stdout).toContain('held memory');
   });
 
   it('keeps native tool callbacks eligible while recall is still in flight', async () => {
@@ -644,7 +657,7 @@ describe('Deployment feature scope', () => {
   it('ships every session transcript in one backlog drain', async () => {
     for (const sessionId of ['sess-drain-a', 'sess-drain-b']) {
       const file = transcript(sessionId);
-      spool().appendAndRecord(sessionId, [], (state) => { state.hookAt = 100; state.agent = 'claude-code'; state.transcript = transcriptPointerFor(file, 'machine_1')!; }, 100);
+      spool().captureAs({}).appendAndRecord(sessionId, [], (state) => { state.hookAt = 100; state.agent = 'claude-code'; state.transcript = transcriptPointerFor(file, 'machine_1')!; }, 100);
     }
     const report = await drainBacklog(spool(), new ServerClient({ serverUrl, projectId: 'proj_1', token: rig.token }, rig.fetch), deadlineBudget(Date.now() + 10_000), { machineId: 'machine_1' });
     expect(report.sessions.filter((session) => session.transcripts !== undefined)).toHaveLength(2);

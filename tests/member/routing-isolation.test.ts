@@ -84,7 +84,7 @@ for (const pass of ['drain', 'helper'] as const) it(`one ${pass} after a deferre
   writeDeploymentMembership({ serverUrl: route.serverUrl, token: MYCO_TOKENS.member.digestInput(rig.token), tokenId: rig.tokenId, expiresAt: rig.expiresAt,
     refreshAfter: Date.now() + 3_600_000, machineId: 'machine_1', joinedAt: 1, updatedAt: 1 }, { mycoHome });
   const spool = new MemberSpool(route, { mycoHome });
-  spool.append(SESSION, promptEvent({ sessionId: SESSION, agent: 'claude-code', stage: spool.stagerFor(SESSION) }, { promptId: mintId(), text: 'held across the handoff' }));
+  spool.captureAs({}).append(SESSION, promptEvent({ sessionId: SESSION, agent: 'claude-code', stage: spool.stagerFor(SESSION) }, { promptId: mintId(), text: 'held across the handoff' }));
   updateSessionState(spool, SESSION, (state) => { state.contextAsks = withAsk(undefined, { kind: 'start', at: Date.now() }); });
   const spy = recordingFetch(rig.fetch);
   if (pass === 'drain') await runDrain(['--server', route.serverUrl, '--project', PROJECT], { mycoHome, fetch: spy.fetch, stdout: () => {} });
@@ -98,7 +98,7 @@ describe('Deployment and Project member routing', () => {
     const rig = await pair();
     const entry = rig.entries[0];
     const spool = new MemberSpool(entry, { mycoHome });
-    spool.append(SESSION, promptEvent({ sessionId: SESSION, agent: 'claude-code', stage: spool.stagerFor(SESSION) }, { promptId: mintId(), text: 'waiting for sign-in' }));
+    spool.captureAs({}).append(SESSION, promptEvent({ sessionId: SESSION, agent: 'claude-code', stage: spool.stagerFor(SESSION) }, { promptId: mintId(), text: 'waiting for sign-in' }));
     const entered = Promise.withResolvers<void>();
     const fetch: FetchLike = (input, init) => new URL(new Request(input, init).url).pathname === '/events'
       ? new Promise((_resolve, reject) => {
@@ -125,7 +125,7 @@ describe('Deployment and Project member routing', () => {
     const rig = await pair();
     const old = rig.entries[0];
     const spool = new MemberSpool(old, { mycoHome });
-    spool.append(SESSION, promptEvent({ sessionId: SESSION, agent: 'claude-code', stage: spool.stagerFor(SESSION) }, { promptId: mintId(), text: 'held for original destination' }));
+    spool.captureAs({}).append(SESSION, promptEvent({ sessionId: SESSION, agent: 'claude-code', stage: spool.stagerFor(SESSION) }, { promptId: mintId(), text: 'held for original destination' }));
     writeRegistryEntry({ ...rig.entries[1], root: old.root }, { mycoHome });
     const result = await runDrain(['--all'], { mycoHome, fetch: rig.fetch, signInCapture: { serverUrl: A }, stdout: () => {}, stderr: () => {} });
     expect(result.some(pass => pass.acked === 1)).toBe(true);
@@ -217,8 +217,8 @@ describe('Deployment and Project member routing', () => {
     const repo = { root, rootKey: rootKeyFor(root, mycoHome), serverUrl: A };
     expect(() => assertMemberTranscriptDestination(pendingFile, rig.entries[0], mycoHome)).toThrow('adoption');
     expect(() => assertMemberTranscriptDestination(pendingFile, { serverUrl: A, projectId: '' }, mycoHome, 'different-root')).toThrow('does not match');
-    const held = pendingSpool(repo, { mycoHome, now: Date.now() })!;
-    appendPending(repo, SESSION, [], (state) => { state.transcript = transcriptPointerFor(pendingFile, 'machine_1')!; }, { mycoHome, now: Date.now() });
+    const held = pendingSpool(repo, { login: {}, mycoHome, now: Date.now() })!;
+    appendPending(repo, SESSION, [], (state) => { state.transcript = transcriptPointerFor(pendingFile, 'machine_1')!; }, { login: {}, mycoHome, now: Date.now() });
     expect(held.stateSessionIds()).toContain(SESSION);
     writeRegistryEntry({ ...rig.entries[0], root }, { mycoHome });
     const spool = new MemberSpool(rig.entries[0], { mycoHome });
@@ -306,7 +306,7 @@ describe('Deployment and Project member routing', () => {
     const rig = await pair();
     const original = rig.entries[0];
     const spool = new MemberSpool(original, { mycoHome });
-    spool.append(SESSION, promptEvent({ agent: 'copilot', sessionId: SESSION, stage: spool.stagerFor(SESSION) }, { promptId: mintId(), text: 'old destination' }));
+    spool.captureAs({}).append(SESSION, promptEvent({ agent: 'copilot', sessionId: SESSION, stage: spool.stagerFor(SESSION) }, { promptId: mintId(), text: 'old destination' }));
     writeRegistryEntry({ ...rig.entries[1], root: original.root }, { mycoHome });
     const lines: string[] = [];
     runStatus(['--all'], { mycoHome, stdout: (line) => lines.push(line), stderr: () => {} });
@@ -348,8 +348,12 @@ describe('Deployment and Project member routing', () => {
   it('refuses mismatched delivery and refresh clients before any outbound request', async () => {
     const rig = await pair();
     const spool = new MemberSpool(rig.entries[0], { mycoHome });
-    spool.append(SESSION, promptEvent({ sessionId: SESSION, agent: 'claude-code', stage: spool.stagerFor(SESSION) }, { promptId: mintId(), text: 'capture for A' }));
+    spool.captureAs({}).append(SESSION, promptEvent({ sessionId: SESSION, agent: 'claude-code', stage: spool.stagerFor(SESSION) }, { promptId: mintId(), text: 'capture for A' }));
     await expect(spool.drainSession(SESSION, new ServerClient(rig.entries[1], rig.fetch), unboundedBudget())).rejects.toThrow('buffered destination');
+    // The same person signed in at both servers: what waits at one still goes to no other.
+    for (const entry of rig.entries) writeDeploymentMembership({ ...readDeploymentMembership(entry.serverUrl, mycoHome)!, memberId: 'mem_one' }, { mycoHome });
+    const elsewhere = new ServerClient({ ...rig.entries[1], memberId: 'mem_one' }, rig.fetch, { mycoHome });
+    expect(await elsewhere.request('POST', '/events', { body: '{}', budget: unboundedBudget(), sessions: { spool, ids: [SESSION] } })).toMatchObject({ kind: 'deferred' });
     expect(rig.calls).toHaveLength(0);
     const expected = rig.entries[0];
     writeRegistryEntry({ ...rig.entries[1], root: expected.root }, { mycoHome });
@@ -359,6 +363,7 @@ describe('Deployment and Project member routing', () => {
     const rotated = rotatedCredential(expected.root, expected, mycoHome)!;
     expect(sameRoutingIdentity(rotated, expected)).toBe(true);
     expect(rotated.token === 'synthetic-rotated-a').toBe(true);
+    expect(rotated.memberId).toBe('mem_one');
   });
 
   it('refreshes each original destination before replay after a rebind', async () => {
@@ -367,7 +372,7 @@ describe('Deployment and Project member routing', () => {
     const predecessorTokens = rig.entries.map((entry) => entry.token);
     for (const entry of rig.entries) {
       const spool = new MemberSpool(entry, { mycoHome });
-      spool.append(SESSION, promptEvent({ sessionId: SESSION, agent: 'copilot', stage: spool.stagerFor(SESSION) }, { promptId: mintId(), text: entry.serverUrl }));
+      spool.captureAs({}).append(SESSION, promptEvent({ sessionId: SESSION, agent: 'copilot', stage: spool.stagerFor(SESSION) }, { promptId: mintId(), text: entry.serverUrl }));
     }
     writeRegistryEntry({ ...rig.entries[1], root: rig.entries[0].root }, { mycoHome });
     for (const entry of rig.entries) await helperPass(entry, mycoHome, { fetch: rig.fetch })(Date.now() + 5000, { force: true });
@@ -380,7 +385,7 @@ describe('Deployment and Project member routing', () => {
     const rig = await pair();
     const old = rig.entries[0];
     const spool = new MemberSpool(old, { mycoHome });
-    spool.append(SESSION, promptEvent({ sessionId: SESSION, agent: 'claude-code', stage: spool.stagerFor(SESSION) }, { promptId: mintId(), text: 'old A capture' }));
+    spool.captureAs({}).append(SESSION, promptEvent({ sessionId: SESSION, agent: 'claude-code', stage: spool.stagerFor(SESSION) }, { promptId: mintId(), text: 'old A capture' }));
     writeRegistryEntry({ ...rig.entries[1], root: old.root }, { mycoHome });
     expect(routingEntry(old, mycoHome)?.serverUrl).toBe(A);
     const started: string[][] = [];

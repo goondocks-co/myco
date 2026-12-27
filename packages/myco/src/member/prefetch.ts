@@ -23,7 +23,7 @@ import { terminalText } from '@myco/utils/terminal-text.js';
 import { refusalPermanent } from './constants.js';
 import { readSessionState, updateSessionState } from './session-state.js';
 import { MemberSpool } from './spool.js';
-import { classifyEventAnswer, ServerClient, type FetchLike } from './transport.js';
+import { classifyEventAnswer, ServerClient, type FetchLike, type NamedSessions } from './transport.js';
 import { deadlineBudget } from './budget.js';
 
 /** The longest one context request may take: the helper is off the hook's path, but a pass still has its deadline. */
@@ -50,10 +50,10 @@ function requestFor(sessionId: string, ask: Exclude<ContextAsk, { kind: 'prompt'
   };
 }
 
-/** Every session holding an ask, the kicking sessions' oldest asks first. */
-function sessionsWithAsks(spool: MemberSpool): Array<{ sessionId: string; asks: ContextAsk[] }> {
+/** Every session holding an ask that `client` may send, the kicking sessions' oldest asks first. */
+function sessionsWithAsks(spool: MemberSpool, client: ServerClient): Array<{ sessionId: string; asks: ContextAsk[] }> {
   const held: Array<{ sessionId: string; asks: ContextAsk[]; oldest: number }> = [];
-  for (const sessionId of spool.stateSessionIds()) {
+  for (const sessionId of spool.sendable(client, spool.stateSessionIds())) {
     const asks = readSessionState(spool.dir, sessionId).contextAsks ?? [];
     if (asks.length > 0) held.push({ sessionId, asks, oldest: Math.min(...asks.map((a) => a.at)) });
   }
@@ -73,20 +73,20 @@ export async function prefetchContext(opts: {
   spool: MemberSpool; client: ServerClient; serverUrl: string; mycoHome: string; budget: HookBudget; now: () => number; force?: boolean;
 }): Promise<PrefetchReport> {
   const { spool, client, now } = opts;
-  spool.assertClientDestination(client);
+  spool.assertProjectClient(client);
   const report: PrefetchReport = { asked: 0, answered: 0 };
   try {
     if (await fetchPromptRecalls({ ...opts, capMs: CONTEXT_CAP_MS })) report.stoppedBy = 'budget';
   } catch (error) {
-    process.stderr.write(`${promptContextLogPrefix(opts.serverUrl, spool.projectId)}prompt recall failed: ${terminalText(error instanceof Error ? error.message : String(error))}\n`);
+    process.stderr.write(`${promptContextLogPrefix(opts.serverUrl, spool.projectId, client.login)}prompt recall failed: ${terminalText(error instanceof Error ? error.message : String(error))}\n`);
   }
-  for (const { sessionId, asks } of sessionsWithAsks(spool)) {
+  for (const { sessionId, asks } of sessionsWithAsks(spool, client)) {
     for (const ask of asks) {
       if (ask.kind === 'prompt') { settleAsk(spool, sessionId, ask, now()); continue; }
       if (!canStartRequest(opts.budget, now())) { report.stoppedBy = 'budget'; return report; }
       const request = requestFor(sessionId, ask);
       report.asked += 1;
-      const answer = await sessionContextRequest(opts, request);
+      const answer = await sessionContextRequest(opts, request, { spool, ids: [sessionId] });
       if (answer.class === 'refused' && refusalPermanent(answer)) {
         const who = `(${ask.kind})`;
         process.stderr.write(`[myco] helper: session ${terminalText(sessionId)} ${who} refused: ${terminalText(answer.code)}\n`);
@@ -120,11 +120,11 @@ export async function prefetchContext(opts: {
 }
 
 /** One session-context request, with machine settings processed even when the context is empty. */
-async function sessionContextRequest(opts: { client: ServerClient; mycoHome: string; budget: HookBudget; now: () => number }, body: Record<string, unknown>) {
+async function sessionContextRequest(opts: { client: ServerClient; mycoHome: string; budget: HookBudget; now: () => number }, body: Record<string, unknown>, sessions: NamedSessions) {
   const machine = machineSettingsExchange(opts.client.serverUrl, opts.mycoHome);
   const answer = classifyEventAnswer(await opts.client.request('POST', SESSION_PATH, {
     body: JSON.stringify(body), headers: { 'content-type': 'application/json', ...machine.headers },
-    budget: subRequestBudget(opts.budget, CONTEXT_CAP_MS, opts.now()),
+    budget: subRequestBudget(opts.budget, CONTEXT_CAP_MS, opts.now()), sessions,
   }));
   if (answer.class === 'acked') {
     try { machine.receive({ machine: answer.body.machine, at: opts.now() }); }
@@ -180,13 +180,13 @@ export async function warmProjectContext(
   const budget = opts.budget ?? deadlineBudget(now() + WARMED.length * CONTEXT_CAP_MS);
   const fetchImpl = watchingFeatures(opts.fetch ?? globalThis.fetch, { serverUrl: membership.serverUrl, spoolDir, mycoHome: opts.mycoHome, now });
   const client = new ServerClient(membership, fetchImpl, { mycoHome: opts.mycoHome });
-  spool.assertClientDestination(client);
+  spool.assertProjectClient(client);
   let cached = 0;
   for (const kind of WARMED) {
     if (readProjectContext(spoolDir).blocks[kind] !== undefined) continue;
     if (!canStartRequest(budget, now())) break;
     let answer: ReturnType<typeof classifyEventAnswer>;
-    try { answer = await sessionContextRequest({ client, mycoHome: opts.mycoHome, now, budget }, { kind, preview: true }); }
+    try { answer = await sessionContextRequest({ client, mycoHome: opts.mycoHome, now, budget }, { kind, preview: true }, 'none'); }
     catch { break; }
     if (answer.class !== 'acked') break;
     const context = typeof answer.body.context === 'string' ? answer.body.context : '';

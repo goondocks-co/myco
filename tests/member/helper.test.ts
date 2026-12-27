@@ -144,7 +144,7 @@ describe('myco member helper', () => {
     const spool = new MemberSpool({ projectId: PROJECT, serverUrl }, { mycoHome });
     const sessionId = 'sess-prompt-prefetch-fails';
     const promptId = mintId();
-    spool.append(sessionId, promptEvent({ agent: 'claude-code', sessionId, stage: spool.stagerFor(sessionId), version: 't' }, { promptId, text: 'must arrive' }));
+    spool.captureAs({}).append(sessionId, promptEvent({ agent: 'claude-code', sessionId, stage: spool.stagerFor(sessionId), version: 't' }, { promptId, text: 'must arrive' }));
     updateSessionState(spool.dir, sessionId, (state) => { state.contextAsks = withAsk(undefined, { kind: 'start', at: Date.now() }); });
     const deployment = async (input: string | URL | Request, init?: RequestInit) => {
       const request = new Request(input, init);
@@ -167,7 +167,7 @@ describe('myco member helper', () => {
       const spool = new MemberSpool({ projectId: PROJECT, serverUrl: 'https://s' }, { mycoHome });
       const sessionId = `sess-order-${damage}`;
       const ctx = { agent: 'claude-code', sessionId, stage: spool.stagerFor(sessionId), version: 't' };
-      spool.append(sessionId, promptEvent(ctx, { promptId: mintId(), text: 'must arrive' }));
+      spool.captureAs({}).append(sessionId, promptEvent(ctx, { promptId: mintId(), text: 'must arrive' }));
       updateSessionState(spool.dir, sessionId, (state) => { state.contextAsks = withAsk(undefined, { kind: 'start', at: Date.now() }); });
       const orderFile = `${machineSettingsPath('https://s', mycoHome)}.order`;
       fs.mkdirSync(path.dirname(orderFile), { recursive: true, mode: 0o700 });
@@ -208,7 +208,7 @@ describe('myco member helper', () => {
     const spool = new MemberSpool({ projectId: PROJECT, serverUrl: 'https://s' }, { mycoHome });
     const sessionId = 'sess-prefetch-fails';
     const ctx = { agent: 'claude-code', sessionId, stage: spool.stagerFor(sessionId), version: 't' };
-    spool.append(sessionId, promptEvent(ctx, { promptId: mintId(), text: 'must arrive' }));
+    spool.captureAs({}).append(sessionId, promptEvent(ctx, { promptId: mintId(), text: 'must arrive' }));
     updateSessionState(spool.dir, sessionId, (state) => { state.contextAsks = withAsk(undefined, { kind: 'start', at: Date.now() }); });
     const orderFile = `${machineSettingsPath('https://s', mycoHome)}.order`;
     const realRename = fs.renameSync;
@@ -235,7 +235,7 @@ describe('myco member helper', () => {
     registerTestMember({ mycoHome, token: rig.token, tokenId: rig.tokenId, projectId: PROJECT, expiresAt: rig.expiresAt, serverUrl: 'https://s' });
     const spool = new MemberSpool({ projectId: PROJECT, serverUrl: 'https://s' }, { mycoHome });
     const ctx = { agent: 'claude-code', sessionId: 'sess-helper', stage: spool.stagerFor('sess-helper'), version: 't' };
-    for (const text of ['one', 'two', 'three']) spool.append('sess-helper', promptEvent(ctx, { promptId: mintId(), text }));
+    for (const text of ['one', 'two', 'three']) spool.captureAs({}).append('sess-helper', promptEvent(ctx, { promptId: mintId(), text }));
 
     const result = await runHelperVerb(['--project', PROJECT, '--server', 'https://s', '--home', mycoHome], { fetch: rig.fetch, lingerMs: 0 });
     expect(result).toEqual({ endedBy: 'idle', passes: 1 });
@@ -286,7 +286,7 @@ describe('no kick is lost on the way out', () => {
     registerTestMember({ mycoHome, token: rig.token, tokenId: rig.tokenId, projectId: PROJECT, expiresAt: rig.expiresAt, serverUrl: 'https://s' });
     const spool = new MemberSpool({ projectId: PROJECT, serverUrl: 'https://s' }, { mycoHome });
     const ctx = { agent: 'claude-code', sessionId: 'sess-late', stage: spool.stagerFor('sess-late'), version: 't' };
-    spool.append('sess-late', promptEvent(ctx, { promptId: mintId(), text: 'before' }));
+    spool.captureAs({}).append('sess-late', promptEvent(ctx, { promptId: mintId(), text: 'before' }));
     const clock = fakeTime(Date.now());
     const deps = { fetch: rig.fetch, keepStderr: true, lingerMs: 0, deadlineMs: 10_000, now: clock.now, sleep: clock.sleep };
     const successors = inProcessHelpers(deps);
@@ -299,7 +299,7 @@ describe('no kick is lost on the way out', () => {
         const result = await realPass(deadline, opts);
         passes += 1;
         // The Stop hook of a busy turn: it appends and kicks while the helper holds the lock, then the pass runs out the clock.
-        spool.append('sess-late', promptEvent(ctx, { promptId: mintId(), text: 'the turn\'s last words' }));
+        spool.captureAs({}).append('sess-late', promptEvent(ctx, { promptId: mintId(), text: 'the turn\'s last words' }));
         expect(kickHelper({ projectId: PROJECT, serverUrl: 'https://s', mycoHome, reason: 'turn-end', spawn: () => { throw new Error('a running helper is not started again'); } })).toEqual({ kind: 'running', contained: false });
         clock.advance(20_000);
         return result;
@@ -318,7 +318,7 @@ describe('no kick is lost on the way out', () => {
     registerTestMember({ mycoHome, token: rig.token, tokenId: rig.tokenId, projectId: PROJECT, expiresAt: rig.expiresAt, serverUrl: 'https://s' });
     const spool = new MemberSpool({ projectId: PROJECT, serverUrl: 'https://s' }, { mycoHome });
     const ctx = { agent: 'claude-code', sessionId: 'sess-fail', stage: spool.stagerFor('sess-fail'), version: 't' };
-    spool.append('sess-fail', promptEvent(ctx, { promptId: mintId(), text: 'kept' }));
+    spool.captureAs({}).append('sess-fail', promptEvent(ctx, { promptId: mintId(), text: 'kept' }));
     // A turn's end asked for a probe past the latch: the failed pass must not spend it.
     kickHelper({ projectId: PROJECT, serverUrl: 'https://s', mycoHome, reason: 'turn-end', spawn: () => ({ started: false }) });
     const forces: boolean[] = [];
@@ -433,9 +433,9 @@ describe('the offline latch', () => {
     const spool = new MemberSpool({ projectId: PROJECT, serverUrl: 'https://s' }, { mycoHome });
     const ctx = { agent: 'claude-code', sessionId: 'sess-latch', stage: spool.stagerFor('sess-latch'), version: 't' };
     const promptId = mintId();
-    spool.append('sess-latch', promptEvent(ctx, { promptId, text: 'while offline' }));
+    spool.captureAs({}).append('sess-latch', promptEvent(ctx, { promptId, text: 'while offline' }));
     updateSessionState(spool.dir, 'sess-latch', state => { queuePromptRecall(state, { kind: 'prompt', promptId, text: 'while offline', at: Date.now(), agent: 'claude-code' }, { late: true }); });
-    spool.markOffline(Date.now());
+    spool.markOffline(Date.now(), {});
     const noSpawn: DetachedSpawn = () => ({ started: true });
     let recalled = false;
     const helper = () => runHelperVerb(['--project', PROJECT, '--server', 'https://s', '--home', mycoHome], { fetch: async (input, init) => {
@@ -463,7 +463,7 @@ describe('the offline latch', () => {
     registerTestMember({ mycoHome, token: rig.token, tokenId: rig.tokenId, projectId: PROJECT, expiresAt: rig.expiresAt, serverUrl: 'https://s' });
     const spool = new MemberSpool({ projectId: PROJECT, serverUrl: 'https://s' }, { mycoHome });
     const ctx = { agent: 'claude-code', sessionId: 'sess-full', stage: spool.stagerFor('sess-full'), version: 't' };
-    for (let i = 0; i < 40; i++) spool.append('sess-full', promptEvent(ctx, { promptId: mintId(), text: 'x'.repeat(8_000) }));
+    for (let i = 0; i < 40; i++) spool.captureAs({}).append('sess-full', promptEvent(ctx, { promptId: mintId(), text: 'x'.repeat(8_000) }));
     rig.env.sqlite.run('VACUUM');
     const { page_count: pages } = rig.env.sqlite.query('PRAGMA page_count').get() as { page_count: number };
     rig.env.sqlite.run(`PRAGMA max_page_count = ${pages}`);
@@ -500,7 +500,7 @@ describe('the next look at undelivered capture', () => {
     writeDeploymentMembership({ ...readDeploymentMembership('https://s', mycoHome)!, ...member }, { mycoHome });
     const spool = new MemberSpool(route, { mycoHome });
     const clock = fakeTime(Date.now());
-    spool.append('sess-look', promptEvent({ agent: 'claude-code', sessionId: 'sess-look', stage: spool.stagerFor('sess-look'), version: 't' }, { promptId: mintId(), text: 'waits' }));
+    spool.captureAs({}).append('sess-look', promptEvent({ agent: 'claude-code', sessionId: 'sess-look', stage: spool.stagerFor('sess-look'), version: 't' }, { promptId: mintId(), text: 'waits' }));
     const server = { answer };
     const fetch = (input: string | URL | Request, init?: RequestInit) => server.answer(new Request(input, init), rig);
     const pass = async () => await helperPass(route, mycoHome, { fetch, now: clock.now })(clock.now() + 60_000, { force: false }) as HelperPassResult;
@@ -597,10 +597,10 @@ describe('a forced pass', () => {
     registerTestMember({ mycoHome, token: rig.token, tokenId: rig.tokenId, projectId: PROJECT, expiresAt: rig.expiresAt, serverUrl: 'https://s' });
     const spool = new MemberSpool({ projectId: PROJECT, serverUrl: 'https://s' }, { mycoHome });
     const ctx = { agent: 'claude-code', sessionId: 'sess-wait', stage: spool.stagerFor('sess-wait'), version: 't' };
-    spool.append('sess-wait', promptEvent(ctx, { promptId: mintId(), text: 'held for now' }));
+    spool.captureAs({}).append('sess-wait', promptEvent(ctx, { promptId: mintId(), text: 'held for now' }));
     // A refusal set a wait that has not run out; the spool is also latched offline.
     updateSessionState(spool.dir, 'sess-wait', (s) => { s.eventRetry = { at: Date.now() + 60_000, backoffMs: 60_000 }; });
-    spool.markOffline(Date.now());
+    spool.markOffline(Date.now(), {});
     kickHelper({ projectId: PROJECT, serverUrl: 'https://s', mycoHome, reason: 'session-end', spawn: () => ({ started: true }) });
     await runHelperVerb(['--project', PROJECT, '--server', 'https://s', '--home', mycoHome], { fetch: rig.fetch, lingerMs: 0, waits: false, keepStderr: true });
     expect(rig.rows('events')).toBe(0);
@@ -690,15 +690,15 @@ describe('the sweep a helper ends with', () => {
     }
     // proj_2's last turn never reached the Deployment; proj_3 holds nothing.
     const waiting = new MemberSpool({ projectId: 'proj_2', serverUrl: 'https://s' }, { mycoHome });
-    waiting.append('sess-left', promptEvent({ agent: 'claude-code', sessionId: 'sess-left', stage: waiting.stagerFor('sess-left') }, { promptId: mintId(), text: 'the last turn' }));
+    waiting.captureAs({}).append('sess-left', promptEvent({ agent: 'claude-code', sessionId: 'sess-left', stage: waiting.stagerFor('sess-left') }, { promptId: mintId(), text: 'the last turn' }));
     fs.mkdirSync(new MemberSpool({ projectId: 'proj_3', serverUrl: 'https://s' }, { mycoHome }).dir, { recursive: true });
     const starts: string[][] = [];
     // proj_4 holds work too, but its Deployment is latched offline for the next hour: its own probe decides when it dials.
     const latched = new MemberSpool({ projectId: 'proj_4', serverUrl: 'https://s' }, { mycoHome });
-    latched.append('sess-latched', promptEvent({ agent: 'claude-code', sessionId: 'sess-latched', stage: latched.stagerFor('sess-latched') }, { promptId: mintId(), text: 'offline' }));
+    latched.captureAs({}).append('sess-latched', promptEvent({ agent: 'claude-code', sessionId: 'sess-latched', stage: latched.stagerFor('sess-latched') }, { promptId: mintId(), text: 'offline' }));
     const spawn: DetachedSpawn = (_command, args) => { starts.push([...args]); return { started: false }; };
     const clock = fakeTime(Date.now());
-    latched.markOffline(clock.now(), 3_600_000);
+    latched.markOffline(clock.now(), {}, 3_600_000);
     const helperOf = () => runHelperVerb(['--project', 'proj_1', '--server', 'https://s', '--home', mycoHome], { keepStderr: true, now: clock.now, sleep: clock.sleep, lingerMs: 0, spawn, pass: async () => {} });
 
     await helperOf();

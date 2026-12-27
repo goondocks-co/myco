@@ -51,6 +51,8 @@ export interface DeploymentMembership {
   token: string;
   tokenId?: string;
   memberId?: string;
+  /** Since when this member has been the one signed in; absent on a sign-in recorded before this was. */
+  memberSince?: number;
   expiresAt?: number;
   /** The server-announced instant the token's refresh window opens; absent until the first window answer. */
   refreshAfter?: number;
@@ -236,16 +238,18 @@ export const TOKEN_SCOPED_FIELDS = ['tokenId', 'expiresAt', 'refreshAfter', 'ref
  * project's write knows when the machine joined the Deployment. A `fresh`
  * carrying a different token replaces the credential, so none of the held
  * token's own fields survive it: a new token starts with no expiry, no refresh
- * window and no terminal refusal but the ones `fresh` itself records.
+ * window and no terminal refusal but the ones `fresh` itself records. Nor does
+ * the member: only `fresh` can say whose token it is.
  */
 function mergeMembership(held: DeploymentMembership | null, fresh: DeploymentMembership): DeploymentMembership {
-  if (held === null) return fresh;
+  if (held === null) return { ...fresh, memberSince: fresh.updatedAt };
   const base: Partial<DeploymentMembership> = { ...held };
-  if (held.token !== fresh.token) for (const field of TOKEN_SCOPED_FIELDS) delete base[field];
+  if (held.token !== fresh.token) for (const field of [...TOKEN_SCOPED_FIELDS, 'memberId'] as const) delete base[field];
   return {
     ...base,
     ...Object.fromEntries(Object.entries(fresh).filter(([, v]) => v !== undefined)),
     joinedAt: held.joinedAt,
+    memberSince: (fresh.memberId ?? base.memberId) === held.memberId ? held.memberSince : fresh.updatedAt,
   } as DeploymentMembership;
 }
 

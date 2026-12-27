@@ -153,9 +153,9 @@ describe('session reconciler paths', () => {
     fs.mkdirSync(root);
     const repo = { root, rootKey: rootKeyFor(root, mycoHome), serverUrl: SERVER_URL };
     const live = new MemberSpool({ serverUrl: SERVER_URL, projectId: PROJECT_ID }, { mycoHome });
-    const held = pendingSpool(repo, { mycoHome, now: 1 })!;
+    const held = pendingSpool(repo, { login: {}, mycoHome, now: 1 })!;
     const event = sessionStartEvent({ agent: 'claude-code', sessionId, stage: held.stagerFor(sessionId), now: () => 1 }, { startedAt: 1, originPath: root });
-    appendPending(repo, sessionId, [event], (s) => Object.assign(s, rich('source', 100)), { mycoHome, now: 1 });
+    appendPending(repo, sessionId, [event], (s) => Object.assign(s, rich('source', 100)), { login: {}, mycoHome, now: 1 });
     updateSessionState(live.dir, sessionId, (s) => Object.assign(s, rich('target', 200)));
     return { mycoHome, repo, live, held };
   }

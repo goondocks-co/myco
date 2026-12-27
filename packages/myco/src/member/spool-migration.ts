@@ -54,7 +54,7 @@ function sourceJournal(dir: string, sessionId: string): string { return path.joi
 
 function legacyCounts(dir: string, mycoHome: string): Pick<LegacySpoolMigrationReport, 'sessions' | 'records'> {
   const source = new MemberSpool(null, { dir, mycoHome, initialize: false });
-  const read = observeSpool(source);
+  const read = observeSpool(source, () => false);
   if (!read.readable || read.sessions.some((session) => session.unacknowledged === null)) throw new MigrationHold('Legacy spool is unreadable');
   const sessions = new Set([...read.sessions.map((session) => session.sessionId), ...source.stateSessionIds(), ...source.transcriptBacklogIds()]);
   return { sessions: sessions.size, records: read.sessions.reduce((count, session) => count + session.unacknowledged!, 0) };
@@ -630,7 +630,7 @@ export function listLegacySpools(mycoHome: string = resolveMycoHome()): LegacySp
     catch (error) { return { ...reportFor(projectId, null), status: 'held' as const, reason: (error as Error).message }; }
     const hold = readRoutingHold(dir);
     const source = new MemberSpool(null, { dir, mycoHome, initialize: false });
-    const sessions = observeSpool(source);
+    const sessions = observeSpool(source, () => false);
     let sidecarError: string | null = null;
     let sidecarHolds: string[] = [];
     let ignoredSidecars: string[] = [];

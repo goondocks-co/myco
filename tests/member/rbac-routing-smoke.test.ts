@@ -219,7 +219,7 @@ function change<T>(deployment: Deployment, apply: (db: Database) => T): T {
   try { db.run('PRAGMA foreign_keys = OFF'); return apply(db); } finally { db.close(); }
 }
 const held = (spool: MemberSpool, session: string) =>
-  spool.append(session, sessionStartEvent({ agent: 'claude-code', sessionId: session, stage: spool.stagerFor(session) }, { startedAt: Date.now() }));
+  spool.captureAs({}).append(session, sessionStartEvent({ agent: 'claude-code', sessionId: session, stage: spool.stagerFor(session) }, { startedAt: Date.now() }));
 /** A folder the compiled member connects to the Project, holding one event. */
 async function connect(deployment: Deployment, projectId: string, folder = projectId) {
   const root = path.join(scratch, folder);

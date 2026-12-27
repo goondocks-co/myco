@@ -186,36 +186,44 @@ export function writePrivateFileAtomic(file: string, content: string): void {
   renameReplacing(tmp, file);
 }
 
-/** The errors a Windows rename onto a file another process briefly holds open (a scanner, the indexer) answers. */
-const WINDOWS_RENAME_BUSY: readonly string[] = ['EPERM', 'EACCES', 'EBUSY'];
-/** How many times a rename refused that way is tried again, waiting a little longer each time (about 0.4 s in all). */
+/** The errors Windows answers for a file another process briefly holds open (a scanner, the indexer, a rename under way). */
+const WINDOWS_BUSY: readonly string[] = ['EPERM', 'EACCES', 'EBUSY'];
+const BUSY_WAIT_MS = 10;
+/** How many times a refused rename is tried again, waiting a little longer each time (about 0.4 s in all). */
 const RENAME_RETRIES = 8;
-const RENAME_WAIT_MS = 10;
+/** The same for a read (0.1 s in all): one that is refused for good is met again by every hook. */
+const READ_RETRIES = 4;
 
-/**
- * Rename `from` onto `to`, replacing it. On Windows a rename onto a file something else has open for a moment fails
- * with EPERM, EACCES or EBUSY, and is tried again a few times before the failure stands: a hook that cannot rename its
- * state would end in an error for what is no fault of its own. A rename that fails for good removes `from`.
- */
-export function renameReplacing(from: string, to: string, deps: {
-  platform?: NodeJS.Platform; rename?: (from: string, to: string) => void; wait?: (ms: number) => void;
-} = {}): void {
-  const rename = deps.rename ?? fs.renameSync;
+interface BusyDeps { platform?: NodeJS.Platform; wait?: (ms: number) => void }
+
+/** Do what Windows refuses while something else has the file open for a moment, trying again before the refusal stands: it is no fault of the hook's, and says nothing of the file. */
+function pastBusy<T>(act: () => T, retries: number, deps: BusyDeps = {}): T {
   const wait = deps.wait ?? ((ms: number) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); });
-  for (let attempt = 0; ; attempt += 1) {
-    try {
-      rename(from, to);
-      return;
-    } catch (err) {
-      const busy = (deps.platform ?? process.platform) === 'win32' && WINDOWS_RENAME_BUSY.includes((err as NodeJS.ErrnoException).code ?? '');
-      if (!busy || attempt >= RENAME_RETRIES) {
-        try { fs.unlinkSync(from); } catch { /* already gone */ }
-        throw err;
-      }
-      wait(RENAME_WAIT_MS * (attempt + 1));
+  for (let attempt = 1; ; attempt += 1) {
+    try { return act(); }
+    catch (err) {
+      const busy = (deps.platform ?? process.platform) === 'win32' && WINDOWS_BUSY.includes((err as NodeJS.ErrnoException).code ?? '');
+      if (!busy || attempt > retries) throw err;
+      wait(BUSY_WAIT_MS * attempt);
     }
   }
 }
+
+/** Rename a file that is kept: one that cannot be renamed stays where it is. */
+export const renameKept = (from: string, to: string): void => pastBusy(() => fs.renameSync(from, to), RENAME_RETRIES);
+
+/** Rename a temporary file onto `to`, replacing it. A rename that fails for good removes `from`. */
+export function renameReplacing(from: string, to: string, deps: BusyDeps & { rename?: (from: string, to: string) => void } = {}): void {
+  try { pastBusy(() => (deps.rename ?? fs.renameSync)(from, to), RENAME_RETRIES, deps); }
+  catch (err) {
+    try { fs.unlinkSync(from); } catch { /* already gone */ }
+    throw err;
+  }
+}
+
+/** The text of a member file. */
+export const readPrivateText = (file: string, deps: BusyDeps & { read?: (file: string) => string } = {}): string =>
+  pastBusy(() => (deps.read ?? ((path: string) => fs.readFileSync(path, 'utf-8')))(file), READ_RETRIES, deps);
 
 export type PrivateRead<T> =
   | { ok: true; value: T }
@@ -239,7 +247,7 @@ export function readPrivateJson<T>(file: string, options?: { entry: 'owned-file'
   if (!isPrivateMode(stat.mode)) return { ok: false, reason: 'loose-mode', detail: (stat.mode & 0o777).toString(8) };
   let raw: string;
   try {
-    raw = fs.readFileSync(file, 'utf-8');
+    raw = readPrivateText(file);
   } catch (err) {
     return { ok: false, reason: 'unreadable', detail: (err as NodeJS.ErrnoException).code };
   }

@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { watchingFeatures } from '@myco/member/prefetch.js';
 import { MemberSpool } from '@myco/member/spool.js';
-import { ServerClient } from '@myco/member/transport.js';
+import { importPlan, ServerClient } from '@myco/member/transport.js';
 import { unboundedBudget } from '@myco/member/budget.js';
 import { repositoryName } from '@myco/utils/git.js';
 import { sessionStartEvent } from '@myco/member/envelope.js';
@@ -51,7 +51,7 @@ export const projectNaming: ParityScenario = {
         const spool = new MemberSpool({ serverUrl: target.url, projectId: project });
         const advertised = watchingFeatures(fetchMember, { serverUrl: target.url, spoolDir: spool.dir, mycoHome: spool.mycoHome, now: Date.now });
         const client = new ServerClient({ serverUrl: target.url, token: target.memberToken, projectId: project }, advertised, { credentialSource: 'env' });
-        expect((await client.importPlan({ candidates: [] }, unboundedBudget())).class).toBe('acked');
+        expect((await importPlan(client, { candidates: [] }, unboundedBudget(), spool)).class).toBe('acked');
         const sessionId = crypto.randomUUID();
         const transcript = path.join(base, sessionId + '.jsonl');
         fs.writeFileSync(transcript, JSON.stringify({ type: 'user', cwd: linked, message: { role: 'user', content: 'worktree session' } }) + '\n');

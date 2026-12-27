@@ -30,7 +30,7 @@ const bind = (name: string, project = projectId, server = serverUrl, member = ri
   return registerTestMember({ mycoHome: home, root, projectId: project, serverUrl: server, token: member.token, tokenId: member.tokenId });
 };
 function append(target: MemberSpool, sessionId = session) {
-  target.append(sessionId, sessionStartEvent({ agent: 'claude-code', sessionId, stage: target.stagerFor(sessionId) }, { startedAt: Date.now() }));
+  target.captureAs({}).append(sessionId, sessionStartEvent({ agent: 'claude-code', sessionId, stage: target.stagerFor(sessionId) }, { startedAt: Date.now() }));
 }
 const drain = (target = spool, route = entry, fetch = rig.fetch) =>
   target.drainSession(session, new ServerClient(route, fetch, { mycoHome: home }), unboundedBudget(), { force: true });

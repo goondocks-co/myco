@@ -86,7 +86,7 @@ describe('many hooks kicking the helper at once (G4d)', () => {
       for (let h = 0; h < HOOKS; h++) {
         const event = promptEvent(ctx, { promptId: mintId(), text: `${sessionId} hook ${h} ${'z'.repeat(h * 40)}` });
         sent.get(projectId)!.push(event.envelope.eventId);
-        spool.append(sessionId, event);
+        spool.captureAs({}).append(sessionId, event);
         const outcome = kickHelper({ projectId, serverUrl: `https://${projectId}.test`, mycoHome, spawn: spawnFor(projectId) });
         if (outcome.kind === 'started') kicks.started += 1;
         else if (outcome.kind === 'running') kicks.running += 1;

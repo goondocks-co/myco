@@ -28,13 +28,13 @@ export function machineMember(target: ParityTarget, machine: { token: string; ma
     pass: (deliveries = 1) => {
       for (let i = 0; i < deliveries; i++) {
         sessionId = crypto.randomUUID();
-        spool.append(sessionId, sessionStartEvent({ agent: 'windsurf', sessionId, stage: spool.stagerFor(sessionId) }, { startedAt: Date.now() }));
+        spool.captureAs({}).append(sessionId, sessionStartEvent({ agent: 'windsurf', sessionId, stage: spool.stagerFor(sessionId) }, { startedAt: Date.now() }));
       }
       return deliver();
     },
     prompt: () => {
       if (sessionId === undefined) throw new Error('Start the fixture session before its prompt.');
-      spool.append(sessionId, promptEvent({ agent: 'windsurf', sessionId, stage: spool.stagerFor(sessionId) }, { promptId: mintId(), text: 'Continue the same task.' }));
+      spool.captureAs({}).append(sessionId, promptEvent({ agent: 'windsurf', sessionId, stage: spool.stagerFor(sessionId) }, { promptId: mintId(), text: 'Continue the same task.' }));
       return deliver();
     },
     paths: () => [...paths],

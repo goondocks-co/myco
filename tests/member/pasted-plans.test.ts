@@ -16,7 +16,7 @@ it('stages a spilled body inside the session capture transaction', () => {
     const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'http://127.0.0.1:1' });
     const body = '# Large plan\\n' + 'x'.repeat(300000);
     const ctx = { agent: 'codex', sessionId: 'large-plan', stage: spool.stagerFor('large-plan'), now: Date.now };
-    spool.appendAndRecord('large-plan', () => [planEvent(ctx, { planKey: 'plan-1', content: body })]);
+    spool.captureAs({}).appendAndRecord('large-plan', () => [planEvent(ctx, { planKey: 'plan-1', content: body })]);
     const plan = spool.readRecords('large-plan').find(row => row?.kind === 'plan');
     if (!plan?._blobSource || fs.readFileSync(plan._blobSource.path, 'utf8') !== body) throw new Error('missing durable body');
   `], { encoding: 'utf8', timeout: 6000, env: process.env });

@@ -24,6 +24,8 @@ export interface CredentialRecord {
   serverUrl: string;
   token: string;
   tokenId?: string;
+  /** The member the credential signs in as; absent where it does not say. */
+  memberId?: string;
   projectId: string;
   expiresAt?: number;
   refreshAfter?: number;
@@ -205,7 +207,7 @@ function joinCodeCredential(env: NodeJS.ProcessEnv, entry: RegistryEntry | null,
 /** The credential a registry entry holds, for the project root it is keyed on. */
 export function registryCredential(entry: RegistryEntry, root: string): CredentialRecord {
   return {
-    serverUrl: entry.serverUrl, token: entry.token, tokenId: entry.tokenId, projectId: entry.projectId,
+    serverUrl: entry.serverUrl, token: entry.token, tokenId: entry.tokenId, memberId: entry.memberId, projectId: entry.projectId,
     expiresAt: entry.expiresAt, refreshAfter: entry.refreshAfter, refreshTerminal: entry.refreshTerminal, refreshTerminalBy: entry.refreshTerminalBy,
     refreshTerminalReason: entry.refreshTerminalReason, refreshRetries: entry.refreshRetries, nonRotating: entry.nonRotating, refusedAt: entry.refusedAt, source: 'registry', root,
   };

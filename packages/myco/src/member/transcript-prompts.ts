@@ -49,7 +49,7 @@ export function captureTranscriptPrompts(spool: MemberSpool, sessionId: string, 
   if (prompts.length === 0) return 0;
   const captured: string[] = [];
   const ctx = { agent: state.agent, sessionId, stage: spool.stagerFor(sessionId), now: () => request.at };
-  spool.appendAndRecord(sessionId, next => {
+  spool.continueSession(sessionId, next => {
     const known = new Set(Object.values(next.prompts));
     return prompts.flatMap((turn, position) => {
       const promptId = canonicalPromptId(deriveId, { scheme: 'member-transcript-v1', sessionId, dedupeKey: turn.submissionKey, position });
@@ -68,12 +68,13 @@ export function captureTranscriptPrompts(spool: MemberSpool, sessionId: string, 
   return captured.length;
 }
 
-/** Append every requested session's transcript prompts not captured yet. */
+/** Append every requested session's transcript prompts not captured yet; a session of another member's is left as it is. */
 export function backfillTranscriptPrompts(spool: MemberSpool, now: () => number): number {
   let appended = 0;
+  const waits = spool.waiting();
   for (const sessionId of spool.stateSessionIds()) {
     const request = readSessionState(spool.dir, sessionId).promptBackfill;
-    if (request !== undefined) appended += captureTranscriptPrompts(spool, sessionId, request, now);
+    if (request !== undefined && !waits(sessionId)) appended += captureTranscriptPrompts(spool, sessionId, request, now);
   }
   return appended;
 }

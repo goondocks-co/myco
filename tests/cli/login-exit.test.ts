@@ -59,7 +59,7 @@ for (const [operation, tty, stalled] of [['login', false, true], ['login', true,
       joinedAt: Date.now(), updatedAt: Date.now(), expiresAt: Date.now() + 7 * 86400_000 };
     if (operation !== 'setup-new') writeRegistryEntry(entry, { mycoHome: env.MYCO_HOME });
     const spool = new MemberSpool(entry, { mycoHome: env.MYCO_HOME });
-    if (operation !== 'setup-new') spool.append('waiting', sessionStartEvent({ agent: 'claude-code', sessionId: 'waiting', stage: spool.stagerFor('waiting') }, { originPath: root, startedAt: Date.now() }));
+    if (operation !== 'setup-new') spool.captureAs({}).append('waiting', sessionStartEvent({ agent: 'claude-code', sessionId: 'waiting', stage: spool.stagerFor('waiting') }, { originPath: root, startedAt: Date.now() }));
     const foreign = isSetup ? Bun.serve({ port: 0, hostname: '127.0.0.1', fetch() {
       foreignRequests++;
       return new Response('Another Deployment', { status: 503 });
@@ -70,7 +70,7 @@ for (const [operation, tty, stalled] of [['login', false, true], ['login', true,
       fs.mkdirSync(other.root);
       writeRegistryEntry(other, { mycoHome: env.MYCO_HOME });
       foreignSpool = new MemberSpool(other, { mycoHome: env.MYCO_HOME });
-      foreignSpool.append('foreign', sessionStartEvent({ agent: 'claude-code', sessionId: 'foreign', stage: foreignSpool.stagerFor('foreign') }, { originPath: other.root }));
+      foreignSpool.captureAs({}).append('foreign', sessionStartEvent({ agent: 'claude-code', sessionId: 'foreign', stage: foreignSpool.stagerFor('foreign') }, { originPath: other.root }));
       withRegistryLock(() => removeDeploymentForLogout(other.serverUrl,
         membershipTokenDigest(readDeploymentMembership(other.serverUrl, env.MYCO_HOME!)!),
         logoutBindings(env.MYCO_HOME!).filter(binding => binding.serverUrl === other.serverUrl), env.MYCO_HOME!), env.MYCO_HOME);

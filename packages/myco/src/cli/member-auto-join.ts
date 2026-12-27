@@ -227,7 +227,7 @@ async function joinRepository(root: string, membership: DeploymentMembership, de
   // What this machine holds of the repository's capture now, and the sessions that met it after its last report: the
   // machine is the authority on both, and says them every time.
   const held: HeldState = readHeldEnd(repo.rootKey, mycoHome, membership.serverUrl)?.held ?? 'held';
-  const sessions = unreportedSessions(repo.rootKey, mycoHome, membership.serverUrl);
+  const sessions = unreportedSessions(repo.rootKey, mycoHome, membership.serverUrl, membership);
   // The remote leaves as its canonical name, credentials and port already gone, in a form every Deployment reads.
   const named = { rootKey: repo.rootKey, label: repo.label, ...(repo.remote === null ? {} : { remote: `https://${repo.remote}` }), held, sessions,
     ...(asked ? { folders: enclosingFolders(repo.root, leaves.autoJoinRoots, mycoHome) } : { asked: false }) };
@@ -243,14 +243,14 @@ async function joinRepository(root: string, membership: DeploymentMembership, de
       && !settingsMoved(previous, { placement, connectTo, asked });
     const repeats = same ? (previous!.repeats ?? 1) + 1 : 1;
     writeAutoJoinState({
-      root: repo.root, rootKey: repo.rootKey, label: repo.label, serverUrl: membership.serverUrl, attemptAt: now(),
+      root: repo.root, rootKey: repo.rootKey, label: repo.label, serverUrl: membership.serverUrl, attemptAt: now(), memberId: membership.memberId,
       nextAttemptAt: nextAttemptAfter(now(), repeats), repeats, placement, connectTo, quietOrigin: candidate !== null && placement !== 'connected' ? true : undefined,
       reportedAt: previous?.reportedAt, reportedHeld: previous?.reportedHeld,
       // Asked about or not, and, where not, since when the Deployment knows.
       ...(asked ? {} : { asked, quietAt: acknowledged }), ...state,
     }, mycoHome);
     const evidence: JoinEvidence | undefined = state.hold !== undefined ? 'held' : answered ? 'answered' : undefined;
-    if (evidence !== undefined) recordJoinEvidence(rootKeysFor(repo.root, mycoHome), membership.serverUrl, evidence, { mycoHome, now: now() });
+    if (evidence !== undefined) recordJoinEvidence(rootKeysFor(repo.root, mycoHome), membership.serverUrl, evidence, membership, { mycoHome, now: now() });
   };
 
   if (placement === 'outside_folders' && !leaves.foldersKnown) {
@@ -271,7 +271,7 @@ async function joinRepository(root: string, membership: DeploymentMembership, de
     const due = previous?.reportedAt === undefined || previous.asked === false || now() - previous.reportedAt >= UNCAPTURED_REPORT_INTERVAL_MS
       || sessions > 0 || previous.reportedHeld !== held || previous.hold !== undefined;
     const reported = due ? await client.post(REPORT_UNCAPTURED_PATH, { ...named, reason: MACHINE_UNCAPTURED_REASONS[0] }) : null;
-    if (reported?.ok === true) markSessionsReported(repo.rootKey, sessions, mycoHome, membership.serverUrl);
+    if (reported?.ok === true) markSessionsReported(repo.rootKey, sessions, mycoHome, membership.serverUrl, membership);
     const hold = reported?.ok === false ? reported.error.hold : undefined;
     recordMiss({
       outcome: 'outside_folders', reason: 'outside_folders', hold,
@@ -287,7 +287,7 @@ async function joinRepository(root: string, membership: DeploymentMembership, de
     // the person hears it here and the Deployment records nothing. Anything else is a Deployment not reached. All are
     // tried again later, and what is held stays held.
     const elsewhere = answer.error.code === REPOSITORY_HELD_CODE;
-    if (reason !== undefined) markSessionsReported(repo.rootKey, sessions, mycoHome, membership.serverUrl);
+    if (reason !== undefined) markSessionsReported(repo.rootKey, sessions, mycoHome, membership.serverUrl, membership);
     recordMiss(reason !== undefined
       ? { outcome: 'missed', reason, detail: answer.error.message, ...(asked ? { reportedAt: now(), reportedHeld: held } : { quietAt: now() }) }
       : { outcome: elsewhere ? 'missed' : 'unreachable', detail: answer.error.message, hold: answer.error.hold, ...(elsewhere ? { heldElsewhere: true as const } : {}) }, reason !== undefined || elsewhere);
@@ -330,7 +330,7 @@ async function joinRepository(root: string, membership: DeploymentMembership, de
   clearMissingMembership(root, mycoHome);
   const sameDeployment = deploymentUrl(serverUrl) === deploymentUrl(membership.serverUrl);
   const originReportPending = origin !== null && previous !== null && sameDeployment ? true : undefined;
-  markSessionsReported(repo.rootKey, sessions, mycoHome, membership.serverUrl);
+  markSessionsReported(repo.rootKey, sessions, mycoHome, membership.serverUrl, membership);
   writeAutoJoinState({ root: repo.root, rootKey: repo.rootKey, label: repo.label, serverUrl, attemptAt: now(), outcome: 'joined', projectId, placement, connectTo, originReportPending }, mycoHome);
 
   const { moved, toolsPending } = await deliverAutoJoin(entry, deps);
@@ -582,10 +582,9 @@ function waitingJoins(mycoHome: string, now: number): WaitingJoin[] {
   return waiting.sort((a, b) => a.at - b.at);
 }
 
-/** Try one waiting join where it is due: whether the Deployment was asked, another process has it (`busy`), it is not this pass's to make (`left`), or nothing could ask. */
-async function tryWaiting(join: WaitingJoin, run: AttemptRun, err: (line: string) => void): Promise<'asked' | 'busy' | 'left' | 'unasked'> {
+/** Try one waiting join as `login` where it is due: whether the Deployment was asked, another process has it (`busy`), it is not this pass's to make (`left`), or nothing could ask. */
+async function tryWaiting(join: WaitingJoin, login: DeploymentMembership | null, run: AttemptRun, err: (line: string) => void): Promise<'asked' | 'busy' | 'left' | 'unasked'> {
   const { mycoHome, now } = run;
-  const login = readDeploymentMembership(join.serverUrl, mycoHome);
   if (login === null) return 'unasked';
   const connected = readRegistryEntryResult(join.root, mycoHome);
   // Capture left behind in a connected repository is its project's to move, on that project's Deployment.
@@ -629,10 +628,11 @@ export function joinPass(mycoHome: string, deps: { fetch?: FetchLike; now?: () =
     const untried = new Set<string>(), busy = new Map<string, number>();
     for (const join of waitingJoins(mycoHome, now())) {
       if (now() >= deadline) return { more: true };
-      const tried = await isolateRepository(join.root, err, () => tryWaiting(join, run, err)) ?? 'unasked';
+      const login = readDeploymentMembership(join.serverUrl, mycoHome);
+      const tried = await isolateRepository(join.root, err, () => tryWaiting(join, login, run, err)) ?? 'unasked';
       if (tried === 'busy') busy.set(joinKey(join), now() + CONTENDED_RETRY_MS);
       else if (tried !== 'asked') untried.add(joinKey(join));
-      if (tried === 'unasked') recordJoinEvidence([join.rootKey], join.serverUrl, 'unasked', { mycoHome, now: now() });
+      if (tried === 'unasked') recordJoinEvidence([join.rootKey], join.serverUrl, 'unasked', login, { mycoHome, now: now() });
     }
     if (awaitingProjectDue(mycoHome, now())) {
       if (now() >= deadline) return { more: true };

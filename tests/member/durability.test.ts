@@ -53,9 +53,10 @@ const run = (name: Parameters<typeof runHook>[0], raw: Record<string, unknown>, 
 
 /** Kill the hook at the commit point: `appendAndRecord` is where the events and their receipts land together. */
 function crashAtCommit<T>(body: () => Promise<T>): Promise<T> {
-  const original = MemberSpool.prototype.appendAndRecord;
-  MemberSpool.prototype.appendAndRecord = function crashed(): void { throw new Error('ENOSPC: no space left on device'); };
-  return body().finally(() => { MemberSpool.prototype.appendAndRecord = original; });
+  const original = MemberSpool.prototype.captureAs;
+  const crashed = (): void => { throw new Error('ENOSPC: no space left on device'); };
+  MemberSpool.prototype.captureAs = () => ({ append: crashed, appendAndRecord: crashed });
+  return body().finally(() => { MemberSpool.prototype.captureAs = original; });
 }
 
 const memberKinds = () => Object.fromEntries((rig.env.sqlite.query(`SELECT kind, COUNT(*) n FROM events WHERE producer_adapter <> 'transcript-parse' AND kind <> 'turn' GROUP BY kind`).all() as Array<{ kind: string; n: number }>).map((k) => [k.kind, k.n]));

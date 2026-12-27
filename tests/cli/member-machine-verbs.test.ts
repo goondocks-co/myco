@@ -23,6 +23,7 @@ import { readRegistryEntry, registryEntryPath } from '@myco/member/registry.js';
 import { unmemberedDir } from '@myco/member/no-membership.js';
 import { MemberSpool } from '@myco/member/spool.js';
 import { appendHelperLog } from '@myco/member/helper.js';
+import { updateSessionState } from '@myco/member/session-state.js';
 import { promptContextLogPrefix } from '@myco/member/context-diagnostics.js';
 import type { FetchLike } from '@myco/member/transport.js';
 import { memberRig, tempMycoHome, type MemberRig } from '../member/helpers/server.js';
@@ -390,9 +391,13 @@ describe('a joined member with no 1.4 vault', () => {
       `${prefix}session sess-1 prompt p1 answered empty; skipped: spores:empty`,
       `${prefix}session sess-1 prompt p2 refused: parse; server\u001b[31mtext`,
     ]) appendHelperLog(mycoHome, PROJECT, line, SERVER_URL);
+    appendHelperLog(mycoHome, PROJECT, `${promptContextLogPrefix(SERVER_URL, PROJECT, { memberId: 'mem_another' })}other person`, SERVER_URL);
     appendHelperLog(mycoHome, 'proj_2', `${prefix}other project`, SERVER_URL);
     appendHelperLog(mycoHome, PROJECT, `${prefix}other deployment`, 'https://other-deployment.invalid');
-    new MemberSpool({ projectId: PROJECT, serverUrl: SERVER_URL }, { mycoHome }).appendRefused({ eventId: '0f0e0d0c-0b0a-4908-8706-050403020100', sessionId: 'sess-1', kind: 'session.start', code: 'parse', reason: 'bad', at: Date.UTC(2026, 8, 24) });
+    const spool = new MemberSpool({ projectId: PROJECT, serverUrl: SERVER_URL }, { mycoHome });
+    updateSessionState(spool.dir, 'of-another', (state) => { state.memberId = 'mem_another'; });
+    spool.appendRefused({ eventId: 'event-of-another', sessionId: 'of-another', kind: 'prompt', code: 'parse', reason: 'their words', at: 1 });
+    spool.appendRefused({ eventId: '0f0e0d0c-0b0a-4908-8706-050403020100', sessionId: 'sess-1', kind: 'session.start', code: 'parse', reason: 'bad', at: Date.UTC(2026, 8, 24) });
 
     const ran = await verb('logs', ['--tail', '2'], rig.fetch);
 
@@ -410,6 +415,7 @@ describe('a joined member with no 1.4 vault', () => {
     expect(ran.stdout).not.toContain('\u001b');
     expect(ran.stdout).not.toContain('older prompt');
     expect(ran.stdout).not.toContain('other project');
+    expect(ran.stdout).not.toMatch(/other person|of-another|their words/);
     expect(ran.stdout).not.toContain('other deployment');
     expect(ran.stdout).not.toContain('daemon.log');
     appendHelperLog(mycoHome, PROJECT, `${prefix}context for sess-1 prompt p3 not served (retry)`, SERVER_URL);

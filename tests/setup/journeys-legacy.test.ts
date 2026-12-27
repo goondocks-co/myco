@@ -503,7 +503,7 @@ describe('legacy journey (e)', () => {
     const vault = fs.readFileSync(fixture.legacy.vault);
     const skippedSpool = new MemberSpool({ serverUrl: LEGACY_URLS[0], projectId: pending.id }, { mycoHome: home });
     const retainedId = mintId();
-    skippedSpool.append('retained-skip', { envelope: { eventId: retainedId, sessionId: 'retained-skip', kind: 'prompt', createdAt: 1, channel: 'cli', producer: { adapter: 'claude-code', version: 'fixture' }, payload: { promptId: mintId(), text: 'Keep skipped capture', origin: 'user' } } });
+    skippedSpool.captureAs({}).append('retained-skip', { envelope: { eventId: retainedId, sessionId: 'retained-skip', kind: 'prompt', createdAt: 1, channel: 'cli', producer: { adapter: 'claude-code', version: 'fixture' }, payload: { promptId: mintId(), text: 'Keep skipped capture', origin: 'user' } } });
     const spoolBytes = snapshot(skippedSpool.dir);
     expect(await run(flags, fixture.deps)).toBe(2);
     expect(snapshot(skippedSpool.dir)).toEqual(spoolBytes);
