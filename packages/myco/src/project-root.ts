@@ -114,6 +114,11 @@ export function isSafeProjectRoot(projectRoot: string, env: NodeJS.ProcessEnv = 
   }
 }
 
+/** Whether a folder is too broad to be one repository, such as the user's home directory. */
+export function isTooBroadForProject(projectRoot: string): boolean {
+  try { assertSafeProjectRoot(projectRoot); return false; } catch { return true; }
+}
+
 export function assertSafeProjectRoot(projectRoot: string): void {
   const resolved = path.resolve(projectRoot);
 

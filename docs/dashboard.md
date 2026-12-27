@@ -100,7 +100,7 @@ The server pages sit at the foot of the menu. Every member can open **Settings â
 
 **Settings â€º People and machines** lists the server's members, the invitations still open, and every machine. A person's **Manage** holds what you may do to them:
 
-- **Invite a teammate** makes a one-time link for someone new. It is good for an hour or a day, and it shows the exact `myco login` command to send. Then add them to a project: until you do, they see none.
+- **Invite a teammate** makes a one-time link for someone new. It is good for an hour or a day. Opened in a browser, it gives your teammate the install command and the exact `myco login` command to run; the list here drops it once it is used. Then add them to a project: until you do, they see none.
 - **Add a machine** makes the same kind of link for a member who is already here. Use it for a second machine of theirs, or one whose sign-in ended.
 - **Connect GitHub** links a member's GitHub account so they can open the dashboard.
 - **Remove** ends a member's access, and with it the telemetry keys they made. Their history stays, and their machines stay theirs. The server's owner can bring them back with **Re-admit** in the **Removed** list: they get back their role, projects and GitHub account, and sign in again in the browser and on each machine. Whatever sign-in, invitation, link or telemetry key ended with the removal stays ended.

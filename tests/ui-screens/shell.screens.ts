@@ -278,7 +278,8 @@ test.describe('dashboard shell', () => {
       try {
         await expect(page.getByRole('heading', { name: 'Connect a machine to Myco' })).toBeInViewport();
         await expect(page.getByText(`myco login ${new URL(page.url()).origin}/join#${key}`)).toBeVisible();
-        await expect(page.getByRole('button', { name: 'Copy' })).toBeVisible();
+        // Installing Myco, for either system, and then the command that needs it.
+        await expect(page.getByRole('button', { name: 'Copy' })).toHaveCount(3);
         await expectFits(page, viewport);
         await expectAxeClean(page);
         await shoot(page, 'join', viewport, mode);

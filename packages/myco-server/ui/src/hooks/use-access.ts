@@ -1,5 +1,6 @@
 import { identityLinkRefusal, PLACEMENT_CHANGED, PLACEMENT_UNFINISHED, PROJECT_MEMBER_GONE, PROJECT_MEMBER_REFUSALS, projectMemberRefusal, revokeMemberRefusal } from '@goondocks/myco-shared/vocabulary';
 import { queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useRef } from 'react';
 import { ApiError, fetchEveryPage, refusedWords, patchJson, postJson, putJson } from '../lib/api';
 import type { InvitationsAnswer, MemberRow, MembersAnswer, MintedInvitation, PersonRow, PlacementAnswer } from '../features/admin/wire';
 import { useIdentityMutation, useIsAdmin } from './use-me';
@@ -24,9 +25,27 @@ export function useManagedMembers() {
   return useQuery(readMembers<MemberRow>(useIsAdmin()));
 }
 
-/** Open invitations; asked only where `enabled`, which a page sets for an admin, the only member the server answers them to. */
+/**
+ * Open invitations; asked only where `enabled`, which a page sets for an admin, the only member the server answers them
+ * to. While one is open it may be used at any moment, elsewhere, so it is read again until none is; one that is gone
+ * brought a person or a machine, or lapsed, so those lists are read again with it.
+ */
 export function useInvitations(options: { enabled?: boolean } = {}) {
-  return useQuery({ queryKey: ['invitations'], queryFn: ({ signal }) => fetchEveryPage<InvitationsAnswer>('/api/enrollment', 'invitations', signal), enabled: options.enabled ?? true, ...live('still') });
+  const client = useQueryClient();
+  const query = useQuery({
+    queryKey: ['invitations'], queryFn: ({ signal }) => fetchEveryPage<InvitationsAnswer>('/api/enrollment', 'invitations', signal), enabled: options.enabled ?? true,
+    ...live<InvitationsAnswer>({ whileMoving: (answer) => (answer?.invitations.length ?? 0) > 0 }),
+  });
+  const seen = useRef<ReadonlySet<string>>(new Set());
+  const invitations = query.data?.invitations;
+  useEffect(() => {
+    if (invitations === undefined) return;
+    const open = new Set(invitations.map((invitation) => invitation.id));
+    const gone = [...seen.current].some((id) => !open.has(id));
+    seen.current = open;
+    if (gone) for (const queryKey of [['members'], MACHINE_LIST_KEY]) void client.invalidateQueries({ queryKey });
+  }, [client, invitations]);
+  return query;
 }
 
 type AccessRefusal = typeof revokeMemberRefusal.values[number] | typeof identityLinkRefusal.values[number]

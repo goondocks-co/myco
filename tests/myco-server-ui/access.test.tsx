@@ -14,6 +14,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 import App from '../../packages/myco-server/ui/src/App';
 import { AppearanceProvider } from '../../packages/myco-server/ui/src/providers/appearance';
+import { MOVING_MS } from '../../packages/myco-server/ui/src/lib/live';
 import { formatUntil } from '../../packages/myco-server/ui/src/lib/format';
 import { agoWords, dateTimeWords, dayWords } from '../../packages/myco-shared/src/time-words';
 import type { CredentialRow } from '../../packages/myco-server/ui/src/features/admin/wire';
@@ -58,9 +59,8 @@ function server(routes: Record<string, Endpoint>): { posts: { path: string; body
   return { posts };
 }
 
-function mount(path: string, seed?: (client: QueryClient) => void) {
+function mount(path: string) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  seed?.(client);
   return render(<AppearanceProvider><QueryClientProvider client={client}><MemoryRouter initialEntries={[path]}><App /></MemoryRouter></QueryClientProvider></AppearanceProvider>);
 }
 
@@ -272,6 +272,19 @@ describe('invitations', () => {
     expect(await screen.findByText(/^by you · expired$/)).toBeTruthy();
     expect(screen.queryByText(/expires/)).toBeNull();
   });
+
+  it('drops an invitation used elsewhere from the list, and shows whom it brought', async () => {
+    let used = false;
+    accessServer({}, {
+      '/api/enrollment': () => Response.json({ invitations: used ? [] : [invitation(Date.now() + 60 * 60_000)] }),
+      '/api/members': () => Response.json({ members: used ? [...MEMBERS.members, { ...MEMBERS.members[1], id: 'mem_new', label: 'Grace' }] : MEMBERS.members }),
+    });
+    mount(PEOPLE);
+    expect(await screen.findByText('A new teammate')).toBeTruthy();
+    used = true;
+    expect(await screen.findByText('Grace', {}, { timeout: MOVING_MS + 2_000 })).toBeTruthy();
+    expect(screen.queryByText('A new teammate')).toBeNull();
+  }, MOVING_MS + 5_000);
 
   it('withdraws an invitation from its menu, behind a confirm', async () => {
     const { posts } = accessServer({}, {

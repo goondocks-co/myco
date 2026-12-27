@@ -39,6 +39,11 @@ describe('the verdict a machine page leads with', () => {
     expect(machineVerdict(claim({ lastCaptureAt: NOW - 3 * DAY }), [], NOW).label).toMatch(/^Quiet since /);
   });
 
+  it('never calls a machine quiet that signed in within the day and has yet to capture', () => {
+    expect(machineVerdict(claim({ lastCaptureAt: null, firstSeenAt: NOW - 60_000 }), [], NOW).label).toBe('Signed in');
+    expect(machineVerdict(claim({ lastCaptureAt: null, firstSeenAt: NOW - 3 * DAY }), [], NOW).label).toMatch(/^Quiet since /);
+  });
+
   it('says Paused or Not ready, and when it last checked in, for a runner in contact that takes no work, never that it is quiet', () => {
     const seen = { lastSeenAt: NOW - 60_000 };
     expect(machineVerdict(null, [runner({ ...seen, state: 'paused', display: 'Paused' })], NOW)).toEqual({ label: 'Paused', tone: 'faint', line: 'Paused; it takes no new work. Last checked in 1 min ago.' });

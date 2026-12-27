@@ -299,6 +299,38 @@ describe('teammate journey (c)', () => {
     expect(server.github.calls).toHaveLength(2);
   });
 
+  it('joins from the home folder without a repository, also where an earlier run saved that folder as one', async () => {
+    const server = await deployment('d1-adapter');
+    const agents: string[] = [];
+    const deps: SetupDeps = { ...base(), cwd: os.homedir(), fetch: server.fetchImpl, sleep: async () => {}, loginDeps: { machineId: 'home-folder-machine' },
+      agents: () => { agents.push('looked'); return []; }, ask: async question => question.includes('Which folders') ? '~/code' : 'no' };
+    expect(await run(['--join', URL, '--root', os.homedir()], deps)).toBe(2);
+    expect(errors.splice(0).join()).toContain("user's home directory");
+    expect(server.calls).not.toContain('/auth/device/start');
+
+    expect({ code: await run(['--join', URL], deps), errors }).toEqual({ code: 0, errors: [] });
+    expect(readDeploymentMembership(URL, home)).not.toBeNull();
+    expect(readRegistryEntry(os.homedir(), home)).toBeNull();
+    expect(agents).not.toEqual([]);
+    expect(lines.at(-1)).toContain('Start a session in your agent in one of those repositories');
+
+    const file = readSetupFile(home);
+    saveSetupFile(home, { ...file, answers: { ...file.answers, root: os.homedir() } });
+    expect({ code: await run([], deps), errors }).toEqual({ code: 0, errors: [] });
+    expect(readSetupFile(home).answers.root).toBeUndefined();
+    expect(server.calls.filter(route => route === '/auth/device/start')).toHaveLength(1);
+
+    // A project named by an earlier run is never dropped without a word.
+    saveSetupFile(home, { ...file, answers: { ...file.answers, root: os.homedir(), newProject: 'Notes' } });
+    expect(await run([], deps)).toBe(2);
+    expect(errors.splice(0).join()).toContain("user's home directory");
+    // Where new repositories join another Myco, no session is promised here.
+    saveSetupFile(home, file);
+    recordDefaultDeployment('https://first.example', { mycoHome: home, now: 1, replace: true });
+    expect({ code: await run(['--join', URL, '--keep-default'], deps), errors }).toEqual({ code: 0, errors: [] });
+    expect(lines.slice(-2).join()).toMatch(/keep joining https:\/\/first\.example.*from a git repository to connect a project/);
+  });
+
   it('resumes provisioning and project connection after sign-in was interrupted', async () => {
     const server = await deployment('d1-adapter');
     let interrupted = true;

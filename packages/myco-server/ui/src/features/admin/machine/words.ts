@@ -127,7 +127,7 @@ const named = (runner: RunnerFacts & { name?: string }, several: boolean, now: n
 
 /**
  * The verdict a machine's page leads with, from its sign-ins (`claim`), every runner registration bound to it. Working while one of them holds a run, Capturing while its agents sent something in the last day,
- * Online while one waits for work, Paused or Not ready with when it last checked in, Quiet since its last activity when only signed in, Offline
+ * Online while one waits for work, Paused or Not ready with when it last checked in, Signed in while new and yet to capture, Quiet since its last activity when only signed in, Offline
  * when none was seen lately or its sign-in lapsed, and Removed when nothing on it may send or take work. That last is said
  * only when both were read: while its sign-ins or its runners are not `read`, one of them may still be at work.
  */
@@ -154,6 +154,9 @@ export function machineVerdict(claim: ClaimFacts | null, runners: readonly (Runn
     return { label: 'Offline', tone: 'faint', line: `${live.map((runner) => named(runner, several, now)).join('. ')}.${capture}` };
   }
   if (signedIn) {
+    if (claim.lastCaptureAt === null && isInstant(claim.firstSeenAt) && now - claim.firstSeenAt < CAPTURING_MS) {
+      return { label: 'Signed in', tone: 'ok', line: 'Nothing captured from it yet.' };
+    }
     const quietAt = claim.lastCaptureAt ?? claim.firstSeenAt;
     return { label: isInstant(quietAt) ? `Quiet since ${dayWords(quietAt, now)}` : 'Quiet', tone: 'faint', line: claim.lastCaptureAt === null ? 'Nothing captured from it lately.' : `Last captured ${agoWords(claim.lastCaptureAt, now)}.` };
   }
