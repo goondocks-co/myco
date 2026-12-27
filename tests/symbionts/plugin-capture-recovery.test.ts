@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { describe, expect, it } from 'bun:test';
-import { snippetModule } from '../support/plugin-snippet.js';
+import { signInFixture, snippetModule } from '../support/plugin-snippet.js';
 import { sessionStartEvent } from '@myco/member/envelope.js';
 import { recoverPluginCapture } from '@myco/member/plugin-capture.js';
 import { writeDeploymentMembership } from '@myco/member/registry.js';
@@ -24,6 +24,7 @@ const NOW = Date.parse('2026-10-04T12:00:00Z');
 function rig(agent: string) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-plugin-recovery-'));
   const env = { HOME: home, MYCO_HOME: path.join(home, '.myco') };
+  signInFixture(env.MYCO_HOME);
   let now = NOW;
   let elapsed = 0;
   const notes: string[] = [];
@@ -73,12 +74,13 @@ async function parse(text: string, agent: string, options: { endedAt?: number; s
 }
 
 describe('plugin capture recovery', () => {
-  it('names the member a record was kept under, whoever is signed in as it is recovered and whatever its file\'s date, holds one whose member could not be read, and leaves one that says none to the next hook', () => {
+  it('names the member a record was kept under, whoever is signed in as it is recovered and whatever its file\'s date, holds one whose member could not be read or whom nobody was signed in for, and leaves one that says none to the next hook', () => {
     const route = { serverUrl: 'https://plugin.example', projectId: 'proj_1' };
     const r = rig('opencode');
     const mycoHome = r.env.MYCO_HOME;
     const signIn = (memberId: string) => writeDeploymentMembership({ serverUrl: route.serverUrl, token: `token-${memberId}`, memberId, machineId: 'machine_plugin', joinedAt: 1, updatedAt: 1 }, { mycoHome });
     const plugin = snippetModule(r.env, [], [], undefined, routingKey(route), () => NOW, fs, () => 0);
+    signIn('');
     plugin.retainPendingCapture('/repo', 'opencode', 'older', { type: 'prompt', text: 'mine' });
     signIn('mem_first');
     expect(plugin.retainPendingCapture('/repo', 'opencode', 'of-first', { type: 'prompt', text: 'mine' })).toBe('committed');
@@ -88,6 +90,8 @@ describe('plugin capture recovery', () => {
     fs.writeFileSync(membership, '{torn', { mode: 0o600 });
     plugin.retainPendingCapture('/repo', 'opencode', 'unread', { type: 'prompt', text: 'whose' });
     fs.rmSync(membership);
+    // The plugin outlives the sign-out, and still knows where this repository's capture went.
+    plugin.retainPendingCapture('/repo', 'opencode', 'signed-out', { type: 'prompt', text: 'whose' });
     signIn('mem_second');
     const next = snippetModule(r.env, [], [], undefined, routingKey(route), () => NOW, fs, () => 0);
     next.retainPendingCapture('/repo', 'opencode', 'switched', { type: 'prompt', text: 'later' });
@@ -101,7 +105,7 @@ describe('plugin capture recovery', () => {
     expect(fs.readdirSync(inbox('replayed'))).toEqual([]);
     const spool = new MemberSpool(route, { mycoHome });
     recoverPluginCapture(spool, () => NOW);
-    for (const id of ['switched', 'replayed', 'unread']) {
+    for (const id of ['switched', 'replayed', 'unread', 'signed-out']) {
       spool.captureAs({ memberId: 'mem_second' }).append(id, sessionStartEvent({ agent: 'opencode', sessionId: id, stage: spool.stagerFor(id), now: () => NOW }, { startedAt: NOW, originPath: '/repo' }));
       expect([id, spool.waitsForAnother(id)]).toEqual([id, true]);
     }
@@ -309,6 +313,7 @@ describe('emitted plugin lifecycle recovery', () => {
       if (agent === 'cline') subject.MycoClinePlugin.setup({}, ctx);
       else await hooks.event({ event: { type: 'session.created', properties: { info: { id: 'resumed' } } } });
       route = 'fedcba9876543210/reassigned';
+      signInFixture(r.env.MYCO_HOME, 'fedcba9876543210');
       if (agent === 'cline') await hooks.beforeModel({ messages: [{ role: 'user', content: 'new route' }] }, ctx);
       else await hooks['chat.message']({}, { message: { sessionID: 'resumed', id: 'submission-1' }, parts: [{ type: 'text', text: 'new route' }] });
       expect(routingCalls).toBe(2);

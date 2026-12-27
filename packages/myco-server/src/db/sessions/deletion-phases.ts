@@ -8,7 +8,6 @@ import { PLAN_ASSIGNMENT_CHANGED, planAssignmentSessions, redactPlanAssignment }
 import { BLOB_REFERENCES, blobReferenceColumn, kindFilter } from '../../core/blob-references.js';
 import { BLOB_RESERVATION_TTL_MS } from '../../constants.js';
 import { jsonKeys } from '../ddl.js';
-import { notTombstonedSql } from '../session-read-model.js';
 import { assertion, read, refusalCode, rows, write, type Bound, type Statement } from '../index.js';
 import type { BeforeWriteName, PagedSessionRedaction, SessionDeletionAction, SessionReference, SessionRoute } from '../table-declaration.js';
 import { referenceAssignments, referenceMatch, runInstructionSessionSql, PLAN_ASSIGNMENT_TABLES, SESSION_REDACTIONS, SESSION_REMOVALS } from './deletion-references.js';
@@ -28,10 +27,10 @@ type ParentPage = (db: RelationalStore, project: string, session: string, after:
 const deletionName = (table: string) => `deletion.${table.replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase())}`;
 const SESSION_OWNED = 'r.session_id=?2';
 const JSON_COLUMN = (position: number) => `json_extract(value,'$[${position}]')`;
-/** The page's plans that a deleted session still holds: one a live session saved since the page was read is that session's. */
-const plansLeaving = (columns: string) => `SELECT ${columns} FROM plans p WHERE (p.project_id,p.plan_key) IN (${jsonKeys(['project_id', 'plan_key'])}) AND NOT ${notTombstonedSql('p')}`;
-const tags = (name: string) => write<[keys: string]>({ name, sql: `DELETE FROM tags WHERE (project_id,entity_kind,entity_id) IN (${plansLeaving("p.project_id,'plan',p.plan_key")})` });
-const contributors = (name: string) => write<[keys: string]>({ name, sql: `DELETE FROM plan_contributors WHERE (project_id,plan_key) IN (${plansLeaving('p.project_id,p.plan_key')})` });
+/** The page's plans that this session still holds: one another session saved since the page was read is that session's, deleted or not. */
+const plansLeaving = (columns: string) => `SELECT ${columns} FROM plans p WHERE (p.project_id,p.plan_key) IN (${jsonKeys(['project_id', 'plan_key'])}) AND p.session_id=?2`;
+const tags = (name: string) => write<[keys: string, session: string]>({ name, sql: `DELETE FROM tags WHERE (project_id,entity_kind,entity_id) IN (${plansLeaving("p.project_id,'plan',p.plan_key")})` });
+const contributors = (name: string) => write<[keys: string, session: string]>({ name, sql: `DELETE FROM plan_contributors WHERE (project_id,plan_key) IN (${plansLeaving('p.project_id,p.plan_key')})` });
 /** A spore outlives its session and stops naming a prompt the deletion removes; `position` is the prompt's place in the key. */
 const promptsLeaveSpores = (position: number) => (name: string) => write<[keys: string]>({ name, sql:
   `UPDATE spores SET prompt_id=NULL WHERE (project_id,prompt_id) IN (SELECT ${JSON_COLUMN(0)},${JSON_COLUMN(position)} FROM json_each(?1))` });
@@ -59,15 +58,24 @@ const rawReferencesCleared = new Map<string, Statement<[keys: string], unknown, 
     when: `NOT EXISTS (SELECT 1 FROM raw_resources WHERE ${rawResourceKeys(kind)})` }),
 ] as const));
 
+type BeforeWrite = (keys: string, session: string) => Bound;
+const ofPage = (define: (name: string) => Statement<[keys: string], never, 'write'>) => (name: string): BeforeWrite => {
+  const statement = define(name);
+  return keys => statement.bind(keys);
+};
+const ofSession = (define: (name: string) => Statement<[keys: string, session: string], never, 'write'>) => (name: string): BeforeWrite => {
+  const statement = define(name);
+  return (keys, session) => statement.bind(keys, session);
+};
 const beforeWrites = {
-  tagsOfPlans: tags,
-  contributorsOfPlans: contributors,
-  promptsLeaveSpores: promptsLeaveSpores(3),
-  eventRefPromptsLeaveSpores,
-  servedItemsOfReceipts: servedItems,
-  eventOmissions,
-  eventRawResources,
-} satisfies Record<BeforeWriteName, (name: string) => Statement<[keys: string], never, 'write'>>;
+  tagsOfPlans: ofSession(tags),
+  contributorsOfPlans: ofSession(contributors),
+  promptsLeaveSpores: ofPage(promptsLeaveSpores(3)),
+  eventRefPromptsLeaveSpores: ofPage(eventRefPromptsLeaveSpores),
+  servedItemsOfReceipts: ofPage(servedItems),
+  eventOmissions: ofPage(eventOmissions),
+  eventRawResources: ofPage(eventRawResources),
+} satisfies Record<BeforeWriteName, (name: string) => BeforeWrite>;
 
 type PhaseAction = Extract<SessionDeletionAction, { kind: 'phase' }>;
 
@@ -164,7 +172,7 @@ function phase(table: string, spec: PhaseAction, route: SessionRoute, index: num
       ? `EXISTS(SELECT 1 FROM ${route.parent} t CROSS JOIN ${table} s ON ${throughJoin(route, 's')} WHERE t.project_id=${project} AND t.session_id=${session} LIMIT 1)`
       : `EXISTS(SELECT 1 FROM ${table} WHERE project_id=${project} AND session_id=${session} LIMIT 1)`,
     statements: (keys, session, cutoff, now) => ({
-      before: before.map(statement => statement.bind(keys)),
+      before: before.map(write => write(keys, session)),
       recorded: recorded.map(statement => statement.bind(keys, session, cutoff, now)),
       removed: removal.bind(keys, session),
       after: rawCheck?.bind(keys),

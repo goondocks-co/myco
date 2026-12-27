@@ -697,11 +697,13 @@ it('backs off before discovery and clears the delay on a successful detached kic
       expect(operatorRecovery.waiting(home)).toBe(false);
     }
     expect(fs.readFileSync(path.join(path.dirname(operatorKick.file(home)), 'operator.log'), 'utf8')).toContain('Failed. Missing Cloudflare deployment record');
-    // An update someone waits for is held no longer than the first pause, however long the pause has grown.
-    operatorRecovery.delay(home, 'accepted', 60 * 60_000);
-    setSystemTime(Date.now() + 3 * 60_000);
-    expect(operatorRecovery.waiting(home, 'accepted')).toBe(true);
-    expect(operatorRecovery.waiting(home, 'accepted', 2 * 60_000)).toBe(false);
+    // However long the pause has grown, one that fails before its end is not tried again at once: the pause starts anew.
+    operatorRecovery.delay(home, 'discovery', 60 * 60_000);
+    setSystemTime(Date.now() + 16 * 60_000);
+    expect(operatorRecovery.waiting(home, 'discovery', 15 * 60_000)).toBe(false);
+    await expect(dispatch()).rejects.toThrow('Missing Cloudflare deployment record');
+    setSystemTime(Date.now() + 14 * 60_000);
+    expect(operatorRecovery.waiting(home, 'discovery', 15 * 60_000)).toBe(true);
     operatorRecovery.clear(home);
     writeDeploymentRecord({ accountId: account, workerName: 'fixture', databaseName: 'fixture', bucketName: 'fixture',
       versionId: old, deployedAt: 'then', url: origin, databaseId: old }, home);

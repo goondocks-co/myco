@@ -23,8 +23,10 @@ type Kick = 'helper' | 'daily' | 'hint' | 'contact' | 'recover';
 
 const KICK_FRESH_MS = SERVER_PROGRAM_TIMEOUT_MS;
 const RETRY_AFTER_MS = 60_000;
-/** The first pause after a run that failed with nothing accepted, and the longest a request the server says is waiting is held back. */
+/** The first pause after a run that failed with nothing accepted. */
 const UNACCEPTED_PAUSE_MS = 2 * 60_000;
+/** The longest a request the server says is waiting is held back after the last failure, however long the pause has grown. */
+const ASKED_PAUSE_MS = 15 * 60_000;
 
 export function kickOperator(home: string, reason: Kick, serverUrl?: string, spawn: DetachedSpawn = spawnDetached) {
   for (const kind of ['cloudflare', 'local'] as const) kickTarget(home, kind, reason, serverUrl, spawn);
@@ -45,7 +47,7 @@ export function kickTarget(home: string, kind: Target, reason: Kick, serverUrl?:
       if (recoveryBlocked(home)) return;
       const attempt = localAttemptId(home, kind);
       // The server hints only at what it has not accepted yet: someone is waiting, and nothing has changed.
-      if (operatorRecovery.waiting(home, attempt, reason === 'hint' ? UNACCEPTED_PAUSE_MS : undefined)) return;
+      if (operatorRecovery.waiting(home, attempt, reason === 'hint' ? ASKED_PAUSE_MS : undefined)) return;
       if (attempt) reason = 'recover';
       else {
         const binding = bindingFile.read(home);
@@ -90,7 +92,8 @@ export function finishKick(home: string, kind: Target, failed: boolean, why?: un
         operatorKick.write(home, { pid: process.pid, time: Date.now(), failed });
         if (note?.blocked) return;
         const key = localAttemptId(home, kind) ?? 'discovery';
-        if (!operatorRecovery.waiting(home, key)) operatorRecovery.delay(home, key, UNACCEPTED_PAUSE_MS);
+        // A pause this run set itself stands. One from before it starts again from now: what is asked for does not wait it out.
+        if (!operatorRecovery.setSince(home, key, current.time)) operatorRecovery.delay(home, key, UNACCEPTED_PAUSE_MS);
       } else {
         operatorKick.clear(home);
         operatorRecovery.clear(home);

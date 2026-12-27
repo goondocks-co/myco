@@ -347,10 +347,11 @@ describe('myco member join inside a repository', () => {
       const spool = routedSpoolDir({ serverUrl: WORK, projectId }, home);
       fs.rmSync(spool, { recursive: true });
       fs.writeFileSync(spool, 'not a folder');
-      expect([await status(at), left()]).toEqual([[], [one]]);
+      const uncounted = `earlier:    ${dir} sent to ${WORK} before. Some of your sessions may still be there; they could not be counted. ${NEXT}`;
+      expect([await status(at), left()]).toEqual([[uncounted], [one]]);
       fs.rmSync(spool);
       fs.writeFileSync(record(), JSON.stringify({ version: 1, left: [{ ...one, memberId: undefined }] }));
-      expect([await status(at), left()]).toEqual([[`earlier:    ${dir} sent to ${WORK} before. Some of your sessions may still be there; they could not be counted. ${NEXT}`], [{ ...one, memberId: undefined }]]);
+      expect([await status(at), left()]).toEqual([[uncounted], [{ ...one, memberId: undefined }]]);
     });
 
     it('names every folder in one line, also when setting up an agent fails, and is dismissed only when that is kept, naming nothing where no person reads', async () => {

@@ -3,6 +3,7 @@ import { describe, expect, it } from 'bun:test';
 import type { Database } from 'bun:sqlite';
 import worker from '@myco-server-worker/index.js';
 import { advanceSessionDeletions } from '@myco-server-worker/db/sessions/deletion.js';
+import { EARLIER_PLANS_STEP } from '@myco-server-worker/db/schema-steps-plan-contributors.js';
 import { ingestEvent } from './helpers/capture.js';
 import { count, envelope, memberPost, publishFixture, sqliteEnv, uuid } from './helpers/fixtures.js';
 import { issueMemberToken } from './helpers/member-token.js';
@@ -78,6 +79,7 @@ describe('a session is a member\'s alone', () => {
     'somebody else\'s session wrote its plan before the member wrote it again': async r => {
       await r.plan('other', 'theirs', '# theirs'); await r.plan('me', 'mine', '# mine again');
     },
+    'its plan is older than the record of who worked on it': r => r.sqlite.run(EARLIER_PLANS_STEP.statements[0]!),
     'somebody else\'s session wrote its plan with an earlier time': r => r.send('other', 'theirs', 'plan', { planKey: PLAN, content: '# theirs' }, r.now),
   };
   for (const [part, add] of Object.entries(others)) it(`not where ${part}`, async () => {
@@ -171,6 +173,19 @@ describe('a plan of a deleted session', () => {
     expect(await r.offer(LINKED_SUB, 'theirs')).toMatchObject({ contents: { plans: 1 } });
     expect((await status('theirs')).status).toBe(200);
   });
+
+  it('keeps what is known of it where another session saves it during the cleanup, though that one is deleted too', async () => {
+    let during: ((sqlite: Database) => void) | undefined;
+    const r = await rig((sql, sqlite) => { if (sql.includes('DELETE FROM tags')) { during?.(sqlite); during = undefined; } });
+    during = sqlite => {
+      sqlite.run("UPDATE plans SET session_id='theirs'");
+      sqlite.run("INSERT INTO session_tombstones (project_id,session_id,created_at,created_by) VALUES ('proj_1','theirs',1,'admin')");
+    };
+    expect((await r.remove(LINKED_SUB, 'mine')).status).toBe(202);
+    for (let wake = 0; wake < 100 && (await advanceSessionDeletions(r.db, Date.now())).more; wake += 1) { /* drain */ }
+    expect(during).toBeUndefined();
+    expect(['plans', 'plan_contributors', 'tags'].map(table => count(r.sqlite, table))).toEqual([1, 1, 1]);
+  });
 });
 
 describe('several sessions at once', () => {
@@ -181,7 +196,7 @@ describe('several sessions at once', () => {
     await r.ask(LINKED_SUB, `${SESSION}/mixed/plans/${uuid(51)}/status`, { status: 'completed' });
     const sessionIds = ['mine', 'second', 'mixed', 'theirs', 'never-here'];
     const query = sessionIds.map(id => `session=${id}`).join('&');
-    expect((await r.ask(MEMBER_SUB, `${OWN}?${query}`)).body).toEqual({ own: 2, shared: 1, absent: 2, contents: { subagents: 0, plans: 1, attachments: 0, spores: 0 } });
+    expect((await r.ask(MEMBER_SUB, `${OWN}?${query}`)).body).toEqual({ own: ['mine', 'second'], shared: 1, absent: 2, contents: { subagents: 0, plans: 1, attachments: 0, spores: 0 } });
     expect(await r.ask(MEMBER_SUB, OWN, { sessionIds })).toEqual({ status: 202, body: { deleted: 2, shared: 1, absent: 2 } });
     expect(await r.ask(LINKED_SUB, OWN, { sessionIds: ['mixed', 'theirs'] })).toEqual({ status: 202, body: { deleted: 1, shared: 1, absent: 0 } });
     expect(r.sqlite.query('SELECT session_id FROM session_tombstones ORDER BY session_id').all()).toEqual([{ session_id: 'mine' }, { session_id: 'second' }, { session_id: 'theirs' }]);

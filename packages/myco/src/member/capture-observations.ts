@@ -61,7 +61,8 @@ export class MemberSpool extends DeliverySpool {
   /** Whether nothing waits here, and that is known: a spool that cannot be read is not an empty one. */
   knownEmpty(): boolean {
     const { readable, sessions } = this.readSpool(() => false);
-    return readable && sessions.length === 0 && this.transcriptBacklogIds().length === 0;
+    if (!readable || sessions.length > 0) return false;
+    try { return this.listTranscriptBacklog().length === 0; } catch (error) { return (error as NodeJS.ErrnoException).code === 'ENOENT'; }
   }
 
   /** Strict identity evidence includes fully delivered sessions and refuses incomplete reads. */

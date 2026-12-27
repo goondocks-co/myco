@@ -109,7 +109,7 @@ const ANCESTRY_DEPTH = 8;
 
 /** A plan a transcript holds, as placed, with the digest of its whole body and whether the body moved to a body chunk. */
 interface TranscriptPlan { record: DocRecord; hash: string; spilled: boolean }
-const PLAN_STATEMENTS_PER_PAGE = 2;
+const PLAN_STATEMENTS_PER_PAGE = transcriptPlanWrites('', '', '', 0, '[]').length;
 /** Fixed guard, frontier and session-control statements reserved for a commit. */
 const DOCUMENT_COMMIT_FIXED_STATEMENTS = 6;
 

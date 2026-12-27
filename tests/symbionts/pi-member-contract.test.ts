@@ -18,6 +18,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { loadManifests, resolvePackageRoot } from '@myco/symbionts/detect.js';
 import { SymbiontInstaller } from '@myco/symbionts/installer.js';
+import { signInFixture } from '../support/plugin-snippet.js';
 
 const MEMBER_FLAG = Symbol.for('myco.member-extension');
 const TOOLS = '{"ok":true,"result":[{"name":"myco_search","description":"search","inputSchema":{"type":"object","properties":{"query":{"description":"q"}}}},{"name":"myco_fail","description":"fails","inputSchema":{"type":"object","properties":{}}}]}';
@@ -36,6 +37,7 @@ beforeEach(() => {
   home = path.join(dir, 'home');
   log = path.join(dir, 'binary.log');
   fs.mkdirSync(path.join(home, 'bin'), { recursive: true });
+  signInFixture(home);
   execFileSync('git', ['init', '-q', root]);
   fs.writeFileSync(path.join(home, 'bin', 'myco'), [
     '#!/bin/sh',

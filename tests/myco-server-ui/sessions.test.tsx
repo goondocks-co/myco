@@ -380,10 +380,10 @@ describe('deleting several of one’s own sessions', () => {
   const mine = [1, 2, 3].map((n) => session({ sessionId: `own-${n}`, title: `Own ${n}`, memberId: MEMBER.member.id, endedAt: NOW - MINUTE, ...(n === 3 ? { projectId: 'y' } : {}) }));
   const answers = (asked: unknown[], failures = 0): Routes => {
     const delivery = (projectId: string): Routes[string] => (init, url) => {
-      if (init?.method !== 'POST') return Response.json({ own: url!.searchParams.getAll('session').length - (projectId === 'y' ? 1 : 0), shared: projectId === 'y' ? 1 : 0, absent: 0, contents: { subagents: 1, plans: 0, attachments: 0, spores: 2 } });
+      if (init?.method !== 'POST') return Response.json({ own: projectId === 'y' ? [] : url!.searchParams.getAll('session'), shared: projectId === 'y' ? 1 : 0, absent: 0, contents: { subagents: 1, plans: 0, attachments: 0, spores: 2 } });
       asked.push([projectId, JSON.parse(String(init.body))]);
       if (asked.length <= failures) return new Response(null, { status: 503 });
-      return Response.json(projectId === 'x' ? { deleted: 2, shared: 0, absent: 0 } : { deleted: 0, shared: 1, absent: 0 }, { status: 202 });
+      return Response.json({ deleted: 2, shared: 0, absent: 0 }, { status: 202 });
     };
     return base({ '/api/sessions': (_init, url) => page(url!.searchParams.get('live') === null && url!.searchParams.get('member') === MEMBER.member.id ? mine : []),
       '/api/projects/x/own-sessions/deletion': delivery('x'), '/api/projects/y/own-sessions/deletion': delivery('y') }, MEMBER);
@@ -413,8 +413,12 @@ describe('deleting several of one’s own sessions', () => {
     expect((await within(dialog).findByRole('alert')).textContent).toBe('Not every deletion could be confirmed. Try again to finish.');
     fireEvent.click(confirm);
     expect((await screen.findByText(`2 sessions deleted. ${why}`)).getAttribute('role')).toBe('status');
-    expect(asked.slice(1)).toEqual([['x', { sessionIds: ['own-1', 'own-2'] }], ['y', { sessionIds: ['own-3'] }]]);
+    // Only what the person was shown goes: the session that was to stay is not even named.
+    expect(asked.slice(1)).toEqual([['x', { sessionIds: ['own-1', 'own-2'] }]]);
     expect(screen.getByRole('checkbox', { name: 'Select Own 1' }).matches(':checked')).toBe(false);
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select Own 2' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete…' }));
+    expect(await screen.findByRole('button', { name: 'Permanently delete 1 session' }), 'the next choice is counted anew').toBeTruthy();
   });
 });
 

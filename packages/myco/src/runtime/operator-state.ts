@@ -126,6 +126,11 @@ export function recoverySchedule(directory: (home: string) => string) {
       const age = Date.now() - prior.time;
       return age >= 0 && age < Math.min(longest, prior.delay);
     },
+    /** Whether the pause of this attempt was set at `time` or later. */
+    setSince(home: string, attempt: string, time: number) {
+      const prior = recovery.read(home);
+      return prior?.attempt === attempt && prior.time >= time;
+    },
     clear: recovery.clear,
   };
 }
