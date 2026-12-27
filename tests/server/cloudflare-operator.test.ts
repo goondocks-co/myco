@@ -39,6 +39,9 @@ import { account, candidate, old, origin, provider, published, release } from '.
 
 const { attemptFile, operatorRecovery, bindingFile, operatorProgram, operatorNotice, operatorKick } = operatorState('cloudflare');
 
+/** The wait behind the runner's own update, on a clock that has already run out. */
+const noWait = () => { let clock = 0; return { now: () => { clock += 3_600_000; return clock; }, sleep: async () => {}, say: () => {} }; };
+
 function fixtureOptions(root: string, home: string, db: Database) {
   writeDeploymentRecord({ workerName: 'fixture', accountId: account, url: origin, versionId: old, deployedAt: 'then',
     databaseName: 'fixture', databaseId: old, bucketName: 'fixture', storeId: 'f'.repeat(32) }, home);
@@ -240,8 +243,8 @@ echo '${JSON.stringify(identity)}'
     const binding = bindingFile.read(a.mycoHome)!;
     await operateServer({ ...a, settings: async () => ({ serverUpdatePending: false }),
       runner: { run: async () => { throw new Error('unexpected provider access'); } } }, 'contact');
-    await outsideRunnerUpdate(a.mycoHome, async () => expect(rollbackServer(a)).rejects.toThrow('runner update'));
-    await outsideRunnerUpdate(a.mycoHome, async () => expect(createHostedServer(a)).rejects.toThrow('runner update'));
+    await outsideRunnerUpdate(a.mycoHome, async () => expect(rollbackServer({ ...a, runnerWait: noWait() })).rejects.toThrow('still finishing its own update'));
+    await outsideRunnerUpdate(a.mycoHome, async () => expect(createHostedServer(a, noWait())).rejects.toThrow('still finishing its own update'));
     bindingFile.write(b.mycoHome, binding);
     const kicks: string[] = [];
     const due = (reason: 'daily' | 'contact') => kickOperator(a.mycoHome, reason, origin, (_cmd, args) => {
@@ -685,13 +688,20 @@ it('backs off before discovery and clears the delay on a successful detached kic
     return operatorCommand(['contact', home, String(time)]);
   };
   try {
-    for (const minutes of [31, 61]) {
+    for (const minutes of [2, 4]) {
       await expect(dispatch()).rejects.toThrow('Missing Cloudflare deployment record');
-      setSystemTime(Date.now() + (minutes - 2) * 60_000);
+      setSystemTime(Date.now() + (minutes - 1) * 60_000);
       expect(operatorRecovery.waiting(home)).toBe(true);
       setSystemTime(Date.now() + 2 * 60_000);
       expect(operatorRecovery.waiting(home)).toBe(false);
     }
+    expect(fs.readFileSync(path.join(path.dirname(operatorKick.file(home)), 'operator.log'), 'utf8')).toContain('Failed. Missing Cloudflare deployment record');
+    // An update someone waits for is held no longer than the first pause, however long the pause has grown.
+    operatorRecovery.delay(home, 'accepted', 60 * 60_000);
+    setSystemTime(Date.now() + 3 * 60_000);
+    expect(operatorRecovery.waiting(home, 'accepted')).toBe(true);
+    expect(operatorRecovery.waiting(home, 'accepted', 2 * 60_000)).toBe(false);
+    operatorRecovery.clear(home);
     writeDeploymentRecord({ accountId: account, workerName: 'fixture', databaseName: 'fixture', bucketName: 'fixture',
       versionId: old, deployedAt: 'then', url: origin, databaseId: old }, home);
     await dispatch();

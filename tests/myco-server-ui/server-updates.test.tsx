@@ -45,7 +45,7 @@ describe('an update in words', () => {
       if (typeof request.nextStep === 'string') expect(words.detail).toContain(request.nextStep);
     }
     expect(new Set(sentences.map(({ words }) => `${words.title} ${words.detail}`)).size).toBe(sentences.length);
-    expect(requestWords(received({}), HERE, names)).toMatchObject({ tone: 'neutral', detail: 'Waiting for Studio, last seen 3 h ago. That machine checks the request when it is next in contact. You asked for it 1 min ago.' });
+    expect(requestWords(received({}), HERE, names)).toMatchObject({ tone: 'neutral', detail: 'Waiting for Studio, last seen 3 h ago. That machine checks the request when it is next in contact, and finishes any update of its own first. You asked for it 1 min ago.' });
     for (const result of ['failed', 'abandoned', 'recovery_needed']) expect(requestWords(received({ state: 'settled', result, reason: 'update_failed' }), HERE, names).command).toBe('myco server update --target cloudflare');
     expect(requestWords(received({ requestedBy: null }), HERE, names).detail).toContain('Automatic updates asked for it 1 min ago.');
   });

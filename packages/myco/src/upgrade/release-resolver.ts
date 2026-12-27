@@ -50,6 +50,7 @@ export interface MycoReleaseResolverDeps {
 export const MAX_RELEASE_PAGES = 100;
 
 export class ReleaseSourceUnavailable extends Error {}
+const unreachable = (cause: unknown) => new ReleaseSourceUnavailable(`Could not read the list of Myco releases: ${cause instanceof Error ? cause.message : String(cause)}`, { cause });
 
 export async function fetchMycoReleases(fetchFn: ReleaseFetch = globalThis.fetch): Promise<GitHubRelease[]> {
   const releases: GitHubRelease[] = [];
@@ -58,12 +59,12 @@ export async function fetchMycoReleases(fetchFn: ReleaseFetch = globalThis.fetch
     const init = { headers: githubHeaders(), signal: AbortSignal.timeout(RELEASES_FETCH_TIMEOUT_MS) };
     let res;
     try { res = await fetchFn(url, init); }
-    catch (cause) { throw new ReleaseSourceUnavailable(String(cause), { cause }); }
+    catch (cause) { throw unreachable(cause); }
     if (res.status === 403 || res.status === 429 || res.status >= 500) throw new ReleaseSourceUnavailable(`GitHub releases responded with ${res.status}`);
     if (!res.ok) throw new Error(`GitHub releases responded with ${res.status}`);
     let body;
     try { body = await res.text(); }
-    catch (cause) { throw new ReleaseSourceUnavailable(String(cause), { cause }); }
+    catch (cause) { throw unreachable(cause); }
     const batch = JSON.parse(body) as GitHubRelease[];
     if (!Array.isArray(batch)) throw new Error('GitHub releases response must be an array');
     releases.push(...batch);

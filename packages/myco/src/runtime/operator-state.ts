@@ -115,16 +115,16 @@ export function recoverySchedule(directory: (home: string) => string) {
   }), directory);
 
   return {
-    delay(home: string, attempt: string) {
+    delay(home: string, attempt: string, first = INITIAL_RECOVERY_MS) {
       const prior = recovery.read(home);
-      const delay = prior?.attempt === attempt ? Math.min(MAX_RECOVERY_MS, prior.delay * 2) : INITIAL_RECOVERY_MS;
+      const delay = prior?.attempt === attempt ? Math.min(MAX_RECOVERY_MS, Math.max(first, prior.delay * 2)) : first;
       recovery.write(home, { attempt, time: Date.now(), delay });
     },
-    waiting(home: string, attempt?: string) {
+    waiting(home: string, attempt?: string, longest = Infinity) {
       const prior = recovery.read(home);
       if (!prior || (attempt && prior.attempt !== attempt)) return false;
       const age = Date.now() - prior.time;
-      return age >= 0 && age < prior.delay;
+      return age >= 0 && age < Math.min(longest, prior.delay);
     },
     clear: recovery.clear,
   };

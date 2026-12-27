@@ -29,6 +29,14 @@ const serviceSpec = (binaryPath: string, home: string): ServiceSpec => ({
   binaryPath, home, pathEnv: '', logDir: home, env: { MYCO_HOME: home },
   unit: { label: 'fixture', unitName: 'fixture', description: 'fixture', args: ['runner', 'run'], logName: 'fixture', restartDelaySeconds: 1 },
 });
+/** A server action's wait on a clock of its own: each pause is a second, and `during` runs in the first one. */
+function waited(during?: () => Promise<unknown>) {
+  let clock = 0;
+  const said: string[] = [];
+  const wait = { now: () => clock, say: (line: string) => { said.push(line); },
+    sleep: async (ms: number) => { if (clock === 0) await during?.(); clock += ms; } };
+  return { wait, said, seconds: () => clock / 1000 };
+}
 function fixture(label: string) {
   const home = path.join(root, label);
   const binaryPath = path.join(home, 'service-bin', 'myco');
@@ -332,7 +340,7 @@ describe('runner release handoff', () => {
     controller.onContact({ updateRequest: { id: 'request-1', requestedAt: 900 } });
     expect(await controller.idle()).toBe('restart');
     expect(readRunnerUpdateState(f.home).transaction?.requestId).toBe('request-1');
-    await expect(outsideRunnerUpdate(f.home, async () => 'started')).rejects.toThrow('runner update');
+    await expect(outsideRunnerUpdate(f.home, async () => 'started', waited().wait)).rejects.toThrow('still finishing its own update');
     expect(fs.existsSync(versionBinaryPath(f.home, process.platform, from))).toBe(true);
     expect(fs.readFileSync(f.binaryPath, 'utf8')).toContain(from);
     let running = true;
@@ -904,9 +912,14 @@ it('keeps an update under way that a damaged record still names', async () => {
   const file = runnerUpdateStatePath(f.home);
   const state = JSON.parse(fs.readFileSync(file, 'utf8'));
   fs.writeFileSync(file, JSON.stringify({ ...state, attempts: 'damaged' }));
-  await expect(outsideRunnerUpdate(f.home, async () => 'started')).rejects.toThrow('Wait for the runner update');
+  const never = waited();
+  await expect(outsideRunnerUpdate(f.home, async () => 'started', never.wait)).rejects.toThrow('still finishing its own update');
+  expect(never.said).toHaveLength(1);
   expect(readRunnerUpdateState(f.home)).toMatchObject({ transaction: state.transaction, guardian: state.guardian });
-  await healthyLocal(f);
+  // A server action asked for in the middle of it goes on by itself once the runner's update has settled.
+  const later = waited(() => healthyLocal(f));
+  expect(await outsideRunnerUpdate(f.home, async () => 'started', later.wait)).toBe('started');
+  expect(later.seconds()).toBe(1);
   expect(readRunnerUpdateState(f.home).lastResults?.['https://deployment.invalid']).toMatchObject({ result: 'updated', toVersion: to });
 });
 

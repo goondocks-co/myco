@@ -20,6 +20,8 @@ import { refusedRenewals } from '../member/renewal-repair.js';
 import { readRunnerUpdateState } from '../runner/update.js';
 import { isMemberHome } from '../member/home-role.js';
 import { getPluginVersion } from '../version.js';
+import { olderThanServing } from '@goondocks/myco-shared/server-update-words';
+import { deploymentUrl } from '../member/registry.js';
 import { listRunnerRecords, isLiveRunner } from '../runner/runner-registry.js';
 import { recordUpdateCheck, effectiveUpdateChannel } from '../upgrade/check-cache.js';
 import { workerServiceInstalled } from '../runner/service.js';
@@ -88,8 +90,9 @@ function liveInstalledRunners(home: string, deps: UpgradeDeps) {
     (deps.runnerServiceInstalled ?? ((serverUrl, mycoHome) => workerServiceInstalled(executorServiceTarget(serverUrl, { mycoHome, binaryPath: deps.mycoBinary, platform: deps.platform }, 'runner'))))(record.serverUrl, home));
 }
 
-async function reportDeploymentUpdate(home: string, trial = false): Promise<void> {
-  const [{ peekDeploymentRecordPath }, { localDeploymentPresent, peekLocalPaths }] = await Promise.all([
+/** Names the server update still to do on this machine; nothing where its server is known to run `installed` or newer. */
+async function reportDeploymentUpdate(home: string, installed: string, trial = false): Promise<void> {
+  const [{ peekDeploymentRecord, peekDeploymentRecordPath }, { localDeploymentPresent, peekLocalPaths }] = await Promise.all([
     import('../server/cloudflare.js'), import('../server/local.js'),
   ]);
   if (localDeploymentPresent(peekLocalPaths(home))) {
@@ -97,6 +100,8 @@ async function reportDeploymentUpdate(home: string, trial = false): Promise<void
       : 'To update the local server now, run myco server update --target local.');
   }
   if (existsSync(peekDeploymentRecordPath(home))) {
+    const url = peekDeploymentRecord(home)?.url, serving = url === undefined ? null : readRunnerUpdateState(home).servers?.[deploymentUrl(url)]?.release ?? null;
+    if (serving !== null && olderThanServing(installed, serving) !== null && olderThanServing(serving, installed) !== true) return;
     console.log(trial ? 'After the runner health check, run myco server update --target cloudflare.'
       : 'To update the Cloudflare server now, run myco server update --target cloudflare.');
   }
@@ -298,7 +303,7 @@ export async function run(args: string[], deps: UpgradeDeps = {}): Promise<void>
       console.log(memberHome()
         ? 'Agents refreshed: not yet (runner update pending). Agents this home set up refresh by themselves the next time one runs the new version. Next: myco runner status'
         : 'Agents refreshed: no (this home is not a member machine). Next: myco runner status');
-      if (!parsed.has('--skip-binary') && step !== 'updated') await reportDeploymentUpdate(home, !!state.transaction);
+      if (!parsed.has('--skip-binary') && step !== 'updated') await reportDeploymentUpdate(home, state.transaction?.toVersion ?? currentVersion, !!state.transaction);
     } else await refresh();
     return;
   }
@@ -325,7 +330,7 @@ export async function run(args: string[], deps: UpgradeDeps = {}): Promise<void>
     if (replacingSource) console.log('Replacing this source build with the selected channel release.');
     const change = outcome.previousVersion === undefined ? `Installed ${outcome.version}` : `from ${outcome.previousVersion} to ${outcome.version}`;
     console.log(`Myco: ${change}${source ? ' (source build)' : ` on channel ${channel}`}.`);
-    if (step !== 'updated') await reportDeploymentUpdate(home);
+    if (step !== 'updated') await reportDeploymentUpdate(home, outcome.version);
   } else if (replacingSource) {
     console.log(`Myco: kept source build ${outcome.version}; no eligible release on the '${channel}' channel (${outcome.reason}).`);
     console.log('Choose a release channel with `myco update --channel alpha`, `--channel beta` or `--channel stable`.');

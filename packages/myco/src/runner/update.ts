@@ -6,6 +6,7 @@ import { issueReportOrder } from '@myco/utils/order-stamp.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { sleep } from '@myco/utils/sleep.js';
 import { spawnSync } from '@goondocks/myco-shared/child-process';
 import semver from 'semver';
 import { isDevelopmentVersion, releaseKey } from '../../scripts/release-policy.mjs';
@@ -45,6 +46,8 @@ const TX_DEADLINE_MS = 3 * 60 * 1000;
 const GUARDIAN_RECOVERY_MS = 30_000;
 const MAX_GUARDIAN_RECOVERIES = 2;
 export const RUNNER_UPDATE_PROBATION_MS = 5 * 60_000;
+/** How long a server update waits for an update of this machine's runner. */
+export const RUNNER_UPDATE_WAIT_MS = 2 * RUNNER_UPDATE_PROBATION_MS;
 const BLOCK_EXPIRY_MS = 24 * 60 * 60 * 1000;
 const MAX_VERSION_ATTEMPTS = 20;
 /** 82 MB at roughly 0.37 Mbit/s, including checksum retrieval and verification. */
@@ -274,19 +277,30 @@ export function assertRunnerLocalCandidate(candidate: RunnerLocalCandidate, file
     throw new Error('queued local runner candidate digest changed');
   }
 }
+/** Clock and wait of a server action behind the runner's update, and where it says that it waits. */
+export interface RunnerWait { now?: () => number; sleep?: (ms: number) => Promise<unknown>; say?: (line: string) => void }
+
 /** The operation lock excludes binary recovery and handoff until the server finishes.
- * A runner transaction extends that exclusion through the detached helper. A damaged record is set aside here as
- * anywhere, and holds the server only for an update under way that it still names. */
-export async function outsideRunnerUpdate<T>(home: string, operation: () => Promise<T>): Promise<T> {
+ * A runner transaction extends that exclusion through the detached helper: the server waits for it, up to `RUNNER_UPDATE_WAIT_MS`.
+ * A damaged record is set aside here as anywhere, and holds the server only for an update under way that it still names. */
+export async function outsideRunnerUpdate<T>(home: string, operation: () => Promise<T>,
+  { now = () => performance.now(), sleep: pause = sleep, say = console.log }: RunnerWait = {}): Promise<T> {
   const directory = path.join(home, 'runner');
   fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
-  const held = LifecycleLock.acquire(path.join(directory, UPDATE_OPERATION_LOCK), { command: 'myco server update' });
-  if (!held.acquired) throw new Error('A runner update is in progress. Wait for its health check.');
-  try {
-    const state = readState(home);
-    if (state.transaction || runnerHandoffUnread(home, state)) throw new Error('Wait for the runner update to settle before updating the server.');
-    return await operation();
-  } finally { held.lock.release(); }
+  const until = now() + RUNNER_UPDATE_WAIT_MS;
+  for (let said = false; ; said = true) {
+    const held = LifecycleLock.acquire(path.join(directory, UPDATE_OPERATION_LOCK), { command: 'myco server update' });
+    if (held.acquired) {
+      try {
+        const state = readState(home);
+        if (!state.transaction && !runnerHandoffUnread(home, state)) return await operation();
+      } finally { held.lock.release(); }
+    }
+    // Waiting holds no lock: the runner's update needs it to finish.
+    if (now() >= until) throw new Error('This machine’s runner is still finishing its own update, so the server was not changed. See myco runner status, then try again.');
+    if (!said) say('This machine’s runner is finishing its own update. The server goes on after it, within about five minutes.');
+    await pause(1000);
+  }
 }
 
 const text = (value: unknown): value is string => typeof value === 'string';

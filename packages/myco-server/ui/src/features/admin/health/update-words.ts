@@ -139,7 +139,7 @@ function waitingWords(request: ServerUpdateRequest, server: RequestState, { mach
   const seen = server.operator?.lastSeenAt ?? null;
   const waits = `Waiting for ${machine ?? OPERATOR}, ${seen === null ? 'not seen yet' : `last seen ${agoWords(seen, now)}`}.`;
   if (offChannel(request, server)) return `${waits} It will refuse this request: the release was asked for on the ${String(request.channel)} channel, and the server now follows ${String(server.channel)}. Cancel it.`;
-  return `${waits} That machine checks the request when it is next in contact.`;
+  return `${waits} That machine checks the request when it is next in contact, and finishes any update of its own first.`;
 }
 
 export function requestWords(request: ServerUpdateRequest, server: RequestState, names: RequestNames): RequestWords {

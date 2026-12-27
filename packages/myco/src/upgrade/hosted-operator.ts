@@ -111,7 +111,7 @@ export function hostedOperator(options: HostedOptions): Operator {
           if (open && !open.requestId && mode !== 'source') {
             if (open.source) throw new Error('Resume the source deployment with make source-deploy.');
             if (mode !== 'manual') throw new Error('Recovery needed. Run myco server update --target cloudflare to resume.');
-            const updated = await updateByHand(options, () => outsideRunnerUpdate(home, () => updateCloudflareDeployment(database)));
+            const updated = await updateByHand(options, () => outsideRunnerUpdate(home, () => updateCloudflareDeployment(database), options.runnerWait));
             for (const line of cloudflareUpdateLines(updated.summary)) options.report?.(line);
             options.report?.(`  Worker version applied: ${updated.versionId ?? 'unknown'}.`);
             return {};

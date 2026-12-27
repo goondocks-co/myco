@@ -144,7 +144,7 @@ function OlderMachines({ release }: { release: string }) {
   return (
     <ListRow data="older-machines"
       name={older === 0 ? 'No machine reports an older release' : `${count(older, 'machine runs', 'machines run')} an older release than this server`}
-      line={release === 'source' ? 'A development build has no release to compare machines with.' : `${older === 0 ? '' : 'Update each with myco update on that machine.'}${unread}`.trim()}>
+      line={release === 'source' ? 'A development build has no release to compare machines with.' : `${older === 0 ? '' : 'Update each with myco update on that machine. One that was just updated says so when an agent next works there.'}${unread}`.trim()}>
       <ActionLink to={MACHINES_ADDRESS}>See the machines</ActionLink>
     </ListRow>
   );
