@@ -6,6 +6,7 @@ import { sha256Hex } from '../../hash.js';
 import { guardedStore } from '../kernel/guarded-store.js';
 import { evidence, type Candidate, type EvidenceSource, type Fact, type Key, type Placement as ProvenPair } from './membership-evidence.js';
 import { exitEndings } from './binding-endings.js';
+import { endHeldPairs } from './held-people.js';
 import { claimGuard, claimLost, needsPlacement, ownPlacementClaim, type PlacementGuard } from './placement-guard.js';
 import { assertion, commit, first, read, refusalCode, refused, rows, write, type Bound } from '../index.js';
 import { abortSql } from '../kernel/refusal.js';
@@ -145,7 +146,7 @@ function compose(change: Change | Placement) {
   if (exit && !Number.isSafeInteger(start)) throw new Error('An exit requires the exact start revision');
   const request: Request = [pairs, change.via, actor, start];
   return [admitted.bind(...request), ...creation, append.bind(...request, change.now),
-    ...(exit ? [close.bind(change.memberId, change.projectId, change.startRevision), ...exitEndings(change)] : [open.bind(pairs)]),
+    ...(exit ? [close.bind(change.memberId, change.projectId, change.startRevision), ...exitEndings(change)] : [open.bind(pairs), endHeldPairs(pairs)]),
     advance.bind(pairs), advanced.bind(pairs), state.bind(pairs)] as const;
 }
 

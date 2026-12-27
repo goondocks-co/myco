@@ -78,7 +78,7 @@ _Avoid_: Treating a joined member as an administrator or deriving authority from
 
 **Project Membership (2.0)**:
 A person's place in one Project, held by a live member who created it or was added to it by an admin. It opens that Project's shared intelligence to them, and nothing of any other Project. An admin sees every Project without one.
-A person who names a repository that another Project holds is told it is held, never by which Project.
+A person who names a repository that another Project holds is told it is held, never by which Project. An admin is told who and which Project.
 _Avoid_: Deployment-wide sharing, or telling a member the name, id or people of a Project they are not in
 
 **Member Access**:

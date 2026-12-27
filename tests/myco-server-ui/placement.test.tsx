@@ -21,7 +21,7 @@ afterEach(() => { cleanup(); globalThis.fetch = originalFetch; });
 /** A server whose people are placed: Lin in Atlas and the archived Retired, the removed Olga in Atlas, and Sam, an admin, in none. */
 function deployment(phase = 'complete') {
   const held = [[LIN, ATLAS], [LIN, RETIRED], [OLD, ATLAS]].map(([memberId, projectId]) => ({ memberId: memberId!, projectId: projectId!, via: 'upgrade', addedBy: 'mem_harness', addedAt: NOW - 3 * DAY }));
-  const answered = { refusal: null as Response | null, dismissedAt: null as number | null, sent: [] as string[] };
+  const answered = { refusal: null as Response | null, dismissedAt: null as number | null, sent: [] as string[], waiting: [] as { memberId: string; projectId: string }[] };
   const member = (id: string, label: string, role: string, over = {}) => ({ id, label, role, effectiveRole: id === ADA ? 'owner' : role, roleRevision: '1', linked: true, createdAt: 0, revokedAt: null, revokedBy: null, liveMachines: 1, projects: held.filter((row) => row.memberId === id).length, ...over });
   const rows = (keep: (row: typeof held[number]) => boolean) => ({ cursor: null, rows: held.filter(keep).map((row) => ({ ...row, projectName: NAMES[row.projectId], projectArchivedAt: row.projectId === RETIRED ? NOW : null, memberRevokedAt: row.memberId === OLD ? NOW : null })) });
   const facts = () => ({ generation: 2, people: 2, projects: 2, unresolved: 4, endedSignIns: 12, endedCodes: 1 });
@@ -36,10 +36,17 @@ function deployment(phase = 'complete') {
     '/api/memberships': (url) => rows((row) => !url.searchParams.has('member') || row.memberId === url.searchParams.get('member')),
     [`/api/projects/${ATLAS}/members`]: () => rows((row) => row.projectId === ATLAS),
     [`/api/projects/${RETIRED}/members`]: () => rows((row) => row.projectId === RETIRED),
-    '/api/attention': () => ({ items: phase === 'fresh' ? [{ kind: 'people_in_no_project', tone: 'warn', people: 1 }] : answered.dismissedAt === null ? [{ kind: 'people_placed', tone: 'warn', ...facts() }] : [], unavailable: [] }),
+    '/api/attention': () => ({ items: phase === 'fresh' ? [{ kind: 'people_in_no_project', tone: 'warn', people: 1 }] : answered.dismissedAt === null ? [{ kind: 'people_placed', tone: 'warn', ...facts() }] : answered.waiting, unavailable: [] }),
   };
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(input instanceof Request ? input.url : String(input), 'https://s'), add = /^\/api\/projects\/([^/]+)\/members\/([^/]+)$/.exec(url.pathname);
+    const waits = answered.waiting.find((item) => url.pathname.startsWith(`/api/projects/${item.projectId}/members/${item.memberId}`));
+    if (waits !== undefined) {
+      answered.sent.push(`${init?.method} ${url.pathname}`);
+      if (answered.refusal !== null) return answered.refusal;
+      answered.waiting = answered.waiting.filter((item) => item !== waits);
+      return Response.json({});
+    }
     if (init?.method === 'PUT' || url.pathname === '/api/placement/dismiss' || url.pathname.endsWith('/role')) {
       answered.sent.push(`${url.pathname} ${String(init?.body)}`);
       if (answered.refusal !== null) return answered.refusal;
@@ -214,4 +221,25 @@ it('offers a placement’s review and its dismissal where things need an admin',
   fireEvent.click(screen.getAllByRole('button', { name: 'Dismiss' })[0]!);
   await waitFor(() => expect(screen.queryByText('Myco placed 2 people in 2 projects')).toBeNull());
   expect(server.sent).toEqual(['/api/placement/dismiss {"generation":2}']);
+});
+
+it('asks an admin about each person whose work is held, and adds or dismisses them there', async () => {
+  const server = deployment();
+  server.dismissedAt = NOW;
+  const item = (memberId: string, memberLabel: string | null) => ({ kind: 'person_held', tone: 'warn', memberId, memberLabel, projectId: LEDGER, projectName: 'Ledger', since: NOW - DAY, latestAt: NOW });
+  server.waiting = [item(LIN, 'Lin'), item(SAM, SAM)];
+  mount('/');
+  const row = async (title: string) => within((await screen.findByText(title)).closest('li')!);
+  const lin = await row('Lin isn’t in Ledger, so their work there is held');
+  expect(lin.getByText(/^Held since .* Their machine keeps it for 7 days, and anything older is lost\./)).toBeTruthy();
+  expect(rawIdsIn(document.body)).toEqual([]);
+  server.refusal = refused(409, 'project_archived');
+  fireEvent.click(lin.getByRole('button', { name: 'Add to project' }));
+  expect((await lin.findByRole('alert')).textContent).toBe(PROJECT_MEMBER_REFUSALS.project_archived);
+  server.refusal = null;
+  fireEvent.click(lin.getByRole('button', { name: 'Add to project' }));
+  await waitFor(() => expect(screen.queryByText(/^Lin isn’t in/)).toBeNull());
+  fireEvent.click((await row('A teammate isn’t in Ledger, so their work there is held')).getByRole('button', { name: 'Dismiss' }));
+  await waitFor(() => expect(screen.queryByText(/so their work there is held/)).toBeNull());
+  expect(server.sent).toEqual([...Array(2).fill(`PUT /api/projects/${LEDGER}/members/${LIN}`), `POST /api/projects/${LEDGER}/members/${SAM}/held-work/dismiss`]);
 });

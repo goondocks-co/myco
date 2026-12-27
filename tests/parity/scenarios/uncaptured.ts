@@ -1,6 +1,7 @@
 import { expect } from 'bun:test';
-import { memberHeadersFor, type ParityScenario, type ParityTarget } from '../harness.ts';
-import { browser, deviceMachine, person, stopMember } from '../clients/identity.ts';
+import { REPOSITORY_HELD, REPOSITORY_HELD_CODE } from '@goondocks/myco-shared/member-protocol';
+import { memberHeadersFor, waitFor, type ParityScenario, type ParityTarget } from '../harness.ts';
+import { browser, deviceMachine, enterProjects, person, stopMember } from '../clients/identity.ts';
 
 /**
  * Repositories a machine joins by itself, or cannot (#1547), on both targets: a repository joins the project created
@@ -74,6 +75,16 @@ export const uncaptured: ParityScenario = {
       expect(JSON.stringify(await groups(asOther))).not.toContain(claude.name);
       const never = await fetch(`${target.url}/api/uncaptured/${MACHINE_ID}/${keyOf(5)}/dismiss`, { method: 'POST', headers: owner, body: JSON.stringify({ folderKey: claude.key }) });
       expect([never.status, await inFolder(8), await listed(owner)]).toEqual([200, { persisted: false }, []]);
+
+      // The other member's machine is refused the project's repository, told nothing of whose it is; an administrator is asked, and adding them ends it.
+      const resolve = () => machine(memberHeadersFor(other.token, target.projectId), '/members/projects/resolve', { rootKey: keyOf(9), label: 'theirs', remote });
+      const asked = async () => ((await browser(target, '/api/attention', target.ownerHeaders())).body.items as Array<Record<string, unknown>>).filter((item) => item.memberId === other.id);
+      expect(await resolve()).toEqual({ persisted: false, code: REPOSITORY_HELD_CODE, reason: REPOSITORY_HELD });
+      expect(await waitFor(asked, (items) => items.length > 0)).toEqual([expect.objectContaining({ kind: 'person_held', projectId: created, projectName: `auto-join-${now}` })]);
+      expect((await fetch(`${target.url}/api/attention`, { headers: asOther })).status).toBe(403);
+      await enterProjects(target, other.id, created);
+      expect(await asked()).toEqual([]);
+      expect(await resolve()).toMatchObject({ persisted: true, projectId: created, created: false });
     } finally {
       if (created !== null) expect((await browser(target, `/api/projects/${created}/archive`, target.ownerHeaders(), {})).status).toBe(200);
       if (otherMember !== null) await stopMember(target, otherMember);

@@ -159,6 +159,7 @@
   "session:admin POST /api/projects/{projectId}/grants",
   "session:admin POST /api/projects/{projectId}/grants/{grantId}/revoke",
   "session:admin POST /api/projects/{projectId}/grants/{grantId}/rotate",
+  "session:admin POST /api/projects/{projectId}/members/{memberId}/held-work/dismiss",
   "session:admin POST /api/projects/{projectId}/release-provenance/check",
   "session:admin POST /api/projects/{projectId}/repository/remote",
   "session:admin POST /api/projects/{projectId}/sessions/{sessionId}/end",

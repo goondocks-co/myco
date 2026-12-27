@@ -4,7 +4,7 @@ import { ActionLink, Button, Card, Disclosure, HealthDot, errorWords, Skeleton, 
 import { settingsRefusalText, useCapabilities, useSettingsActions } from '../../hooks/use-settings';
 import { ConnectDialog, connectedWords, loneRepositories, RemotelessGroup, remotelessGroups, remotelessOf, remotelessTitle, RepositoryGroup, RepositoryItem, repositoriesTitle, type ConnectTarget, type RestOfWaiting } from './Repositories';
 import { needsItems, serverItemKey, serverItemWords, type ServerItemsRead } from './server-items';
-import { refusalText, useAccessActions } from '../../hooks/use-access';
+import { addRefusalText, refusalText, useAccessActions } from '../../hooks/use-access';
 import { useTaskDescriptions } from '../../hooks/use-tasks';
 import type { AgentsList } from '@goondocks/myco-shared/agents-list';
 import { takenOverLogin } from '../admin/agents/words';
@@ -28,6 +28,7 @@ export function NeedsYouItem({ tone, words }: { tone: AttentionItem['tone']; wor
           <RunTaskConfirm projectId={words.retryTask.projectId} task={retrying ? words.retryTask.task : null} admin now={Date.now()} onOpenChange={setRetrying}
             onStarted={() => { setRetrying(false); }} />
         </>}
+        {words.held !== undefined && <HeldPerson {...words.held} />}
         {(words.action !== null || words.decline !== undefined) && <div className="flex flex-wrap items-center gap-x-s4 gap-y-s1">
           {words.action !== null && (
             <ActionLink to={words.action.to}>
@@ -39,6 +40,20 @@ export function NeedsYouItem({ tone, words }: { tone: AttentionItem['tone']; wor
       </div>
     </li>
   );
+}
+
+/** Adds a person to the project their work is held for, or dismisses it; either way the item leaves once the list is read again. */
+function HeldPerson(held: { memberId: string; projectId: string }) {
+  const { addToProject, dismissHeld } = useAccessActions();
+  const busy = addToProject.isPending || dismissHeld.isPending;
+  const refused = addToProject.error !== null ? addRefusalText(addToProject.error) : dismissHeld.error !== null ? refusalText(dismissHeld.error) : null;
+  return <>
+    <div className="flex flex-wrap items-center gap-x-s4 gap-y-s1">
+      <Button size="sm" disabled={busy} pending={addToProject.isPending} onClick={() => { dismissHeld.reset(); addToProject.mutate(held); }}>Add to project</Button>
+      <Button size="sm" variant="ghost" disabled={busy} pending={dismissHeld.isPending} onClick={() => { addToProject.reset(); dismissHeld.mutate(held); }}>Dismiss</Button>
+    </div>
+    {refused !== null && <p role="alert" className="t-small text-bad">{refused}</p>}
+  </>;
 }
 
 /** The way to say no to an item: a link to the setting that raises it, or a capability turned off for its project here. */
@@ -143,8 +158,8 @@ function rowsOf({ admin, answer, repositories, server, agents, now, projectName 
   const seen = new Map<string, number>();
   const attention = items.attention.map((item): Row => {
     const words = attentionWords(item, now, projectName, (moved) => takenOverLogin(agents, moved));
-    // An item keeps its row, and what was done on it, when another leaves the list: its kind, project and task, or what it affects, name it.
-    const named = `${item.kind}:${'projectId' in item ? item.projectId : ''}:${'task' in item ? item.task : ''}${'affects' in item ? item.affects : ''}`;
+    // An item keeps its row, and what was done on it, when another leaves the list: its kind, project, person and task, or what it affects, name it.
+    const named = `${item.kind}:${'projectId' in item ? item.projectId : ''}:${'memberId' in item ? item.memberId : ''}${'task' in item ? item.task : ''}${'affects' in item ? item.affects : ''}`;
     const nth = seen.get(named) ?? 0;
     seen.set(named, nth + 1);
     const key = `${named}:${nth}`;

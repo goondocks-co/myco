@@ -27,7 +27,8 @@ import { scheduleLeaves, scheduledTasks } from './schedule-rules.js';
  * - a decision model provider is held, whether or not Myco asks it again by itself, and for a removed key only within
  *   the outcome window;
  * - a background job of this server has failed `JOB_FAILURES_NOTICED` times in a row over at least `JOB_FAILING_MS`;
- * - the server placed people in projects, whatever it found, and no administrator has said that is reviewed.
+ * - the server placed people in projects, whatever it found, and no administrator has said that is reviewed;
+ * - a person's machine holds work for a Project they are not in, and nobody has added them or dismissed it.
  *
  * A failure Myco tries again by itself says so in `retrying`, decided from recorded state by the admission the work
  * itself passes (`failuresRetrying`), or a repository failure that is not a settings one.
@@ -46,6 +47,7 @@ import type { ServerEnv } from './adapters.js';
 import { CAPABILITY_HOLDS } from '@goondocks/myco-shared/run-holds';
 import { MAP_TASK } from '@goondocks/myco-shared/canopy';
 import { SERVER_SCHEMA_VERSION } from '../constants.js';
+import { heldPeople, type HeldPerson } from '../db/identity/held-people.js';
 import { membersInNoProject, placementSummary } from '../db/identity/placement-review.js';
 import { statusMetadata, type StatusMetadata } from '../db/documents/failure-head.js';
 import { memberNamingFailures, type MemberNamingFailure } from '../db/meta/member-naming-failure.js';
@@ -113,6 +115,7 @@ export type AttentionItem =
   | { kind: 'member_naming_failed'; tone: 'warn'; members: MemberNamingFailure[]; hasMore: boolean }
   | { kind: 'people_placed'; tone: 'warn'; generation: number; people: number; projects: number; unresolved: number; endedSignIns: number; endedCodes: number }
   | { kind: 'people_in_no_project'; tone: 'warn'; people: number }
+  | ({ kind: 'person_held'; tone: 'warn' } & HeldPerson)
   | { kind: 'run_body_stuck'; tone: 'warn'; bodies: StuckRunBody[]; hasMore: boolean }
   | { kind: 'job_failing'; tone: 'warn'; affects: JobArea; jobs: string[]; reason: string; failures: number; since: number; latestAt: number }
   | { kind: 'stored_files_failing'; tone: 'bad'; target: DeploymentTarget; reason: string; since: number; latestAt: number }
@@ -315,6 +318,10 @@ const RULES: readonly Rule[] = [
       const people = await membersInNoProject(env.db);
       return people === 0 ? [] : [{ kind: 'people_in_no_project', tone: 'warn', people }];
     },
+  },
+  {
+    kind: 'person_held',
+    read: async (env, now) => (await heldPeople(env.db, now)).map(person => ({ kind: 'person_held', tone: 'warn', ...person })),
   },
   {
     kind: 'run_body_stuck',

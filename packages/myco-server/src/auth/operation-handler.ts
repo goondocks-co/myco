@@ -853,6 +853,7 @@ const administrationPolicies = {
   revokeMember: dashboardPolicies.memberRemoval,
   linkMember: dashboardPolicies.people,
   addProjectMember: dashboardPolicies.placeMember,
+  dismissHeldPerson: dashboardPolicies.placeMember,
   memberships: dashboardPolicies.placement,
   projectMembers: dashboardPolicies.projects,
   placement: dashboardPolicies.placement,

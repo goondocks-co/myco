@@ -93,6 +93,11 @@ export const IDENTITY_TABLES: readonly TableDeclaration[] = [
     sessionDeletion: { kind: 'none' },
   },
   {
+    table: 'project_held_people', owner: 'db/identity', key: ['member_id', 'project_id'],
+    nature: 'primary', scope: { kind: 'project' },
+    sessionDeletion: { kind: 'none' },
+  },
+  {
     table: 'project_memberships', owner: 'db/identity', key: ['member_id', 'project_id'],
     nature: 'primary', scope: { kind: 'project' },
     sessionDeletion: { kind: 'none' },
