@@ -523,7 +523,7 @@ async function sessions_sessionsOwnedByImporter(db: sessions_import_RelationalSt
 }
 
 /** How many of the Project's listed sessions the member uploaded with their own credentials, at most `max`. */
-const sessions_ownSessionCount = (db: sessions_import_RelationalStore, scope: sessions_import_ReadScope, memberId: string, max: number): Promise<number> =>
+const sessions_ownSessionCount = (db: sessions_import_RelationalStore, scope: sessions_import_ReadScope, memberId: string, max: number): Promise<number | null> =>
   ownSessionCountRow(db, scope.projectId, memberId, max);
 
 /** Which of these sessions hold a prompt `producer` sent on the import channel. */

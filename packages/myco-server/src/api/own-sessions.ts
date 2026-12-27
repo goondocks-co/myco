@@ -5,6 +5,6 @@ import { sessions_ownSessionCount as ownSessionCount } from '../read/catalog/ses
 import { OWN_SESSION_COUNT_MAX } from '@goondocks/myco-shared/member-protocol';
 import { ok } from './scope.js';
 
-/** `POST /members/sessions/count`: how many sessions the asking member uploaded to the named Project and still has there, at most `OWN_SESSION_COUNT_MAX`. */
+/** `POST /members/sessions/count`: how many sessions the asking member uploaded to the named Project and still has there, at most `OWN_SESSION_COUNT_MAX`, or null where that is not known. */
 export const handleOwnSessionCount = machineOperation(dashboardPolicies.machineMemory, async ({ db, projectId, memberId }, body) =>
   emptyBody(body) ?? ok({ persisted: true, count: await ownSessionCount(db, { projectId }, memberId, OWN_SESSION_COUNT_MAX) }));

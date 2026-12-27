@@ -26,7 +26,7 @@ interface LeftBehindRecord extends EndedConnection {
   replaced: boolean;
 }
 
-const leftBehindPath = (mycoHome: string): string => path.join(memberRoot(mycoHome), 'left-behind.json');
+export const leftBehindPath = (mycoHome: string): string => path.join(memberRoot(mycoHome), 'left-behind.json');
 
 const isRecord = (value: unknown): value is LeftBehindRecord => {
   const { identity, root, serverUrl, projectId, memberId, replaced } = (value ?? {}) as Record<string, unknown>;
@@ -44,14 +44,17 @@ function read(mycoHome: string): LeftBehindRecord[] | null {
   return null;
 }
 
-/** Replace what was read. A record that cannot be kept is reported and never stops the connection it is about. Caller holds the registry lock. */
-function write(held: LeftBehindRecord[] | null, left: LeftBehindRecord[], mycoHome: string): void {
-  if (held === null || JSON.stringify(left) === JSON.stringify(held)) return;
+/** Replace what was read, and answer whether the file says `left` now. A record that cannot be kept is reported and never stops the connection it is about. Caller holds the registry lock. */
+function write(held: LeftBehindRecord[] | null, left: LeftBehindRecord[], mycoHome: string): boolean {
+  if (held === null) return false;
+  if (JSON.stringify(left) === JSON.stringify(held)) return true;
   try {
     ensureMemberDir(memberRoot(mycoHome), mycoHome);
     writePrivateFileAtomic(leftBehindPath(mycoHome), `${JSON.stringify({ version: LEFT_BEHIND_VERSION, left }, null, 2)}\n`);
+    return true;
   } catch (error) {
     reportSkippedPrivateFile('record of earlier servers', leftBehindPath(mycoHome), { reason: 'unwritable', detail: (error as NodeJS.ErrnoException).code });
+    return false;
   }
 }
 
@@ -76,11 +79,11 @@ export function noteConnected(identity: string, serverUrl: string, before: reado
   return replaced;
 }
 
-/** The connections another server has replaced. */
-export const leftBehind = (mycoHome: string): EndedConnection[] => (read(mycoHome) ?? []).filter(record => record.replaced).map(({ replaced: _, ...one }) => one);
+/** The connections another server has replaced, or null where the record of them cannot be read. */
+export const leftBehind = (mycoHome: string): EndedConnection[] | null => read(mycoHome)?.filter(record => record.replaced).map(({ replaced: _, ...one }) => one) ?? null;
 
-/** Forget the replaced connections `done` names. Caller holds the registry lock. */
-export function forgetLeftBehind(done: readonly EndedConnection[], mycoHome: string): void {
+/** Forget the replaced connections `done` names, and answer whether they are forgotten. Caller holds the registry lock. */
+export function forgetLeftBehind(done: readonly EndedConnection[], mycoHome: string): boolean {
   const held = read(mycoHome);
-  write(held, (held ?? []).filter(record => !record.replaced || !done.some(one => sameConnection(one, record))), mycoHome);
+  return write(held, (held ?? []).filter(record => !record.replaced || !done.some(one => sameConnection(one, record))), mycoHome);
 }

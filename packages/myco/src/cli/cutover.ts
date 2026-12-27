@@ -81,7 +81,7 @@ import { count } from '@goondocks/myco-shared/count-words';
 import { commandLine } from '@goondocks/myco-shared/shell-command';
 import { legacyStrayHistoryLines, dismissLegacyEarlierCopies } from '@myco/member/legacy-strays.js';
 import type { EndedConnection } from '@myco/member/left-behind.js';
-import { dismissLeftBehind, replacedLines } from './left-behind.js';
+import { dismissLeftBehind, personReads, replacedLines } from './left-behind.js';
 import { planLegacyProjects, repositoryPresent, type LegacyDestination } from '@myco/member/legacy-placement.js';
 import { cutoverAbsentFolder, cutoverForeignBinding, cutoverWillCreate } from '@goondocks/myco-shared/setup-guidance';
 import { folderTranscriptDiscovery } from '../symbionts/settings-folders.js';
@@ -439,9 +439,12 @@ export async function run(args: readonly string[], deps: CutoverDeps = {}): Prom
     if (parsed.dismissEarlierCopies) {
       const out = deps.stdout ?? ((line: string) => process.stdout.write(`${line}\n`));
       const left = dismissLeftBehind(home);
-      for (const root of new Set(left.map(one => one.root))) out(`Dismissed what ${root} left on the server it sent to before.`);
+      const named = personReads(deps);
+      const say = (lines: string[], unnamed: string) => { for (const line of named || lines.length === 0 ? lines : [unnamed]) out(line); };
+      say([...new Set(left.map(one => one.root))].map(root => `Dismissed what ${root} left on the server it sent to before.`), 'Dismissed what repositories here left on servers they sent to before.');
       const lines = dismissLegacyEarlierCopies(home, { homeDir, told: left, ...(parsed.legacyHomes.length > 0 ? { homes: parsed.legacyHomes } : {}) });
-      for (const line of lines.length + left.length > 0 ? lines : ['No earlier copies need dismissing.']) out(line);
+      say(lines, 'Dismissed the copies of history that earlier moves put on other servers.');
+      if (lines.length + left.length === 0) out('No earlier copies need dismissing.');
       return true;
     }
     await observeLegacyMigration(home, { fetch: deps.fetch, now: deps.now, homeDir, ...(parsed.legacyHomes.length > 0 ? { homes: parsed.legacyHomes } : {}) });
