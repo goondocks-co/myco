@@ -1303,10 +1303,11 @@ it('holds a restart of the computer against no release on trial, and still refus
   expect([after.healthRefusal, after.firstClaimAt, after.completedClaimAt, after.withoutWork]).toEqual([undefined, undefined, undefined, undefined]);
   // It had reached its server: without a network after the restart, the trial still ends when its time is over, and not before.
   expect([RUNNER_UPDATE_PROBATION_MS - 1, RUNNER_UPDATE_PROBATION_MS].map(later => runnerUpdateHealthReady(after, 1_000_000 + later))).toEqual([false, true]);
-  // A job done counts also when the clock went back meanwhile; a server that now gives no work takes the earlier contact back.
+  // A job done counts also when the clock went back meanwhile; a server that now gives no work starts the time again, and does not leave the trial without an end.
   expect(runnerUpdateHealthReady({ ...after, completedClaimAt: 1 }, 1_000_000)).toBe(true);
+  f.advance();
   f.controller.acknowledgeHealthy(false);
-  expect(runnerUpdateHealthReady(readRunnerUpdateState(f.home).transaction!, 1_000_000 + RUNNER_UPDATE_PROBATION_MS)).toBe(false);
+  expect([0, 31_000].map(later => runnerUpdateHealthReady(readRunnerUpdateState(f.home).transaction!, 1_000_000 + RUNNER_UPDATE_PROBATION_MS + later))).toEqual([false, true]);
   expect(startedAfter({ startedPid: process.pid + 1 }).healthRefusal).toContain('repeatedly restarted');
 });
 

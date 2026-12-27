@@ -959,7 +959,7 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
         if (startedBeforeThisBoot(tx)) {
           // The computer restarted, not the release: this start is held against nothing, and its trial begins again.
           // The contact it made before stands, so a computer that comes up without its network still ends the trial.
-          if (tx.contactAt !== undefined) tx.contactAt = now();
+          if (hasAuthenticatedContact(tx)) tx.contactAt = now();
           delete tx.completedClaimAt;
           // A refusal already made keeps the reason it was made for.
           if (tx.healthRefusal === undefined) delete tx.withoutWork;
@@ -980,10 +980,12 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
         tx.phase = 'probation'; tx.startedPid = process.pid;
         if (takesWork) delete tx.withoutWork;
         else tx.withoutWork ??= { since: now(), reason: runnerAheadWords(state.servers?.[serverUrl]?.target ?? null) };
+        // Contacts are made between jobs, so none is running now, also where its end could not be written.
+        delete tx.firstClaimAt;
         if (takesWork || tx.aheadOfServer) tx.contactAt = Math.min(tx.contactAt ?? now(), now());
         else {
-          // The answer that counts is the last one: a server that gives no work now takes back what an earlier contact showed.
-          delete tx.contactAt;
+          // While its server gives no work the time starts again with every answer. It has a start all the same: a trial without one never ends.
+          tx.contactAt = now();
           if (now() - tx.withoutWork!.since >= RUNNER_UPDATE_PROBATION_MS) tx.healthRefusal = tx.withoutWork!.reason;
         }
         return tx.id;

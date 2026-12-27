@@ -6,7 +6,7 @@ import { acquireInstallationLease, recoverInterruptedBinaryPublication, assertSo
 import { versionBinaryPath } from '../install/managed-binary.js';
 import { pruneVersions } from '../upgrade/apply-binary.js';
 import { ServiceUnread, startService, serviceReportedStopped, statusOfService, stopService, type ServiceOutcome, type ServiceSpec, type WindowsTaskBackup, type WindowsTaskRestart, type ServiceRunner } from '../server/service.js';
-import { probeRunnerLocalCandidate, assertRunnerLocalCandidate, finishRunnerUpdate, runnerUpdateHealthReady, RUNNER_UPDATE_PROBATION_MS, startedBeforeThisBoot, startMoment, cleanupRunnerUpdateGuardian, readRunnerUpdateState, runnerCurrentReleaseProbe, runnerUpdateStatePath, strictRunnerReleaseProbe, withRunnerUpdateState, UPDATE_HELPER_LOCK, type RunnerUpdateState, type RunnerUpdateTransaction } from './update.js';
+import { probeRunnerLocalCandidate, assertRunnerLocalCandidate, finishRunnerUpdate, runnerUpdateHealthReady, startedBeforeThisBoot, startMoment, cleanupRunnerUpdateGuardian, readRunnerUpdateState, runnerCurrentReleaseProbe, runnerUpdateStatePath, strictRunnerReleaseProbe, withRunnerUpdateState, UPDATE_HELPER_LOCK, type RunnerUpdateState, type RunnerUpdateTransaction } from './update.js';
 import { LifecycleLock } from '../utils/lifecycle-lock.js';
 import { presenceOf } from '../utils/process-presence.js';
 import type { ProcessPresence } from '@goondocks/myco-shared/vocabulary';
@@ -297,10 +297,6 @@ export async function runRunnerUpdateHelper(file: string, deps: RunnerUpdateHelp
         return;
       }
       if (observed.phase !== 'probation' && now() - healthStart >= HEALTH_WAIT_MS) throw new Error('updated runner did not make authenticated contact');
-      // One that lost its server before that gave it work ends too: a trial without an end keeps the server's own update waiting.
-      if (observed.contactAt === undefined && now() - healthStart >= RUNNER_UPDATE_PROBATION_MS + HEALTH_WAIT_MS) {
-        throw new HealthRollback(observed.withoutWork?.reason ?? 'updated runner did not make authenticated contact');
-      }
       releaseInstallation();
       await wait(POLL_MS);
     }
