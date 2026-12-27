@@ -195,6 +195,7 @@ async function runVerb(args: readonly string[], deps: RunnerRunDeps): Promise<bo
     },
     onClaim: () => updater.recordClaim(),
     onClaimCompleted: () => updater.recordClaim(true),
+    onClaimEnded: () => updater.endClaim(),
     runRoot: runnerRunRoot(serverUrl, mycoHome),
     stepRoot: path.join(dir, STEPS_DIRNAME),
     diagnosticRoot: path.join(dir, DIAGNOSTICS_DIRNAME),

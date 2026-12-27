@@ -155,7 +155,7 @@ function hasAuthenticatedContact(tx: RunnerUpdateTransaction): boolean {
 /** A runner whose server gives it no work has contact but is not healthy, unless a person chose to run ahead of it. */
 export function runnerUpdateHealthReady(tx: RunnerUpdateTransaction, at: number): boolean {
   return tx.healthRefusal === undefined && (tx.phase === 'healthy' || (tx.phase === 'probation' && finite(tx.contactAt)
-    && ((finite(tx.completedClaimAt) && tx.completedClaimAt >= tx.contactAt)
+    && (finite(tx.completedClaimAt)
       || (tx.firstClaimAt === undefined && at - tx.contactAt >= RUNNER_UPDATE_PROBATION_MS))));
 }
 function finishTaskRefresh(state: RunnerUpdateState, tx: RunnerUpdateTransaction): void {
@@ -674,6 +674,7 @@ export interface RunnerUpdateController {
   startup(): void;
   acknowledgeHealthy(takesWork?: boolean): void;
   recordClaim(completed?: boolean): void;
+  endClaim(): void;
   /** `serverBehind` is whether the server refused this release for being newer than itself. */
   recordHealthRefusal(reason: string, serverBehind?: boolean): void;
   recordRuntimeCapability(holder: { pid: number; startedAt: number }): void;
@@ -959,11 +960,13 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
           // The computer restarted, not the release: this start is held against nothing, and its trial begins again.
           // The contact it made before stands, so a computer that comes up without its network still ends the trial.
           if (tx.contactAt !== undefined) tx.contactAt = now();
-          delete tx.firstClaimAt; delete tx.completedClaimAt;
+          delete tx.completedClaimAt;
           // A refusal already made keeps the reason it was made for.
           if (tx.healthRefusal === undefined) delete tx.withoutWork;
           if (tx.deadlineAt !== undefined) tx.deadlineAt = Math.max(tx.deadlineAt, now() + TX_DEADLINE_MS);
         } else if (tx.startedPid !== process.pid) tx.startAttempts = (tx.startAttempts ?? 0) + 1;
+        // A job of an earlier process is not this one's.
+        delete tx.firstClaimAt;
         tx.startedPid = process.pid; tx.startedBoot = startMoment();
         if ((tx.startAttempts ?? 0) > 2 && tx.completedClaimAt === undefined) tx.healthRefusal = 'updated runner repeatedly restarted before completing a claim';
       }
@@ -977,8 +980,12 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
         tx.phase = 'probation'; tx.startedPid = process.pid;
         if (takesWork) delete tx.withoutWork;
         else tx.withoutWork ??= { since: now(), reason: runnerAheadWords(state.servers?.[serverUrl]?.target ?? null) };
-        if (takesWork || tx.aheadOfServer) tx.contactAt ??= now();
-        else if (now() - tx.withoutWork!.since >= RUNNER_UPDATE_PROBATION_MS) tx.healthRefusal = tx.withoutWork!.reason;
+        if (takesWork || tx.aheadOfServer) tx.contactAt = Math.min(tx.contactAt ?? now(), now());
+        else {
+          // The answer that counts is the last one: a server that gives no work now takes back what an earlier contact showed.
+          delete tx.contactAt;
+          if (now() - tx.withoutWork!.since >= RUNNER_UPDATE_PROBATION_MS) tx.healthRefusal = tx.withoutWork!.reason;
+        }
         return tx.id;
       }
       return undefined;
@@ -992,6 +999,10 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
         if (completed) tx.completedClaimAt = now();
       }
     });
+  };
+  /** The job is over, whether or not the server took its outcome: the trial's time decides again. */
+  const endClaim = (): void => {
+    changeState(state => { if (ownsTransaction(state.transaction)) delete state.transaction.firstClaimAt; });
   };
   const recordHealthRefusal = (reason: string, serverBehind = false): void => {
     changeState(state => { const tx = state.transaction;
@@ -1406,7 +1417,7 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
     statusPayload: () => payload(inspectState(home).state),
     hasLiveDownload: () => liveDownload(inspectState(home).state) !== undefined,
     onContact: guard(onContact, () => undefined), underWay, available, asked: guard(asked, async () => false), startup: guard(startup, () => undefined),
-    acknowledgeHealthy: guard(acknowledgeHealthy, () => undefined), recordClaim: guard(recordClaim, () => undefined),
+    acknowledgeHealthy: guard(acknowledgeHealthy, () => undefined), recordClaim: guard(recordClaim, () => undefined), endClaim: guard(endClaim, () => undefined),
     recordHealthRefusal: guard(recordHealthRefusal, () => undefined), recordRuntimeCapability: guard(recordRuntimeCapability, () => undefined), queueManual, queueLocal,
     check, declined, follows,
     idle: async (handoff, signal) => {

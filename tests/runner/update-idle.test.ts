@@ -73,6 +73,7 @@ describe('runner update idle admission', () => {
           contactBody: () => ({ update: { currentVersion: '2.0.0-alpha.2', channel: 'alpha' } }),
           onClaim: () => { expect(active).toBe(true); lifecycle.push('claim-started'); },
           onClaimCompleted: () => { expect(ended).toBe(true); lifecycle.push('claim-completed'); },
+          onClaimEnded: () => { lifecycle.push('claim-ended'); },
           onIdle: async () => {
             idleCalls++;
             expect(active).toBe(false);
@@ -111,7 +112,7 @@ describe('runner update idle admission', () => {
         expect(contacts).toBeGreaterThan(1);
         expect(contactsAtClaim).toBe(1);
         expect(ended).toBe(true);
-        expect(lifecycle).toEqual(['claim-started', 'ended', 'claim-completed', 'restart']);
+        expect(lifecycle).toEqual(['claim-started', 'ended', 'claim-completed', 'claim-ended', 'restart']);
       } finally { clearInterval(timer); stopping.abort(); }
     } finally {
       restore();

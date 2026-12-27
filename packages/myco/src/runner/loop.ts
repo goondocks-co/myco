@@ -175,6 +175,8 @@ export interface WorkerOptions {
   onClaim?: () => void;
   /** A driven attempt's terminal outcome was accepted by the Deployment. */
   onClaimCompleted?: () => void;
+  /** The attempt is over, however it ended and whether or not its outcome was accepted. */
+  onClaimEnded?: () => void;
   /** What a harness probe reads of a credential file. Defaults to reading it. */
   detection?: DetectionMode;
 }
@@ -1319,7 +1321,7 @@ async function claimUntilStopped(options: WorkerOptions, wake: WakeWatch, admitI
             }
           }
         }
-      } finally { lease.release(); }
+      } finally { lease.release(); options.onClaimEnded?.(); }
       if (givesBack) await handBack(run);
       driven += 1;
       if (await deliverStepLogs(options, answer.steps, requestMs)) return { driven, refused: RUNNER_REMOVED_CODE };

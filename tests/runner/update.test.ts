@@ -1303,6 +1303,10 @@ it('holds a restart of the computer against no release on trial, and still refus
   expect([after.healthRefusal, after.firstClaimAt, after.completedClaimAt, after.withoutWork]).toEqual([undefined, undefined, undefined, undefined]);
   // It had reached its server: without a network after the restart, the trial still ends when its time is over, and not before.
   expect([RUNNER_UPDATE_PROBATION_MS - 1, RUNNER_UPDATE_PROBATION_MS].map(later => runnerUpdateHealthReady(after, 1_000_000 + later))).toEqual([false, true]);
+  // A job done counts also when the clock went back meanwhile; a server that now gives no work takes the earlier contact back.
+  expect(runnerUpdateHealthReady({ ...after, completedClaimAt: 1 }, 1_000_000)).toBe(true);
+  f.controller.acknowledgeHealthy(false);
+  expect(runnerUpdateHealthReady(readRunnerUpdateState(f.home).transaction!, 1_000_000 + RUNNER_UPDATE_PROBATION_MS)).toBe(false);
   expect(startedAfter({ startedPid: process.pid + 1 }).healthRefusal).toContain('repeatedly restarted');
 });
 
@@ -1324,6 +1328,11 @@ it('keeps probation and its open claim recoverable beyond the old guardian cap',
   f.advance();
   expect(await f.controller.idle()).toBe('continue');
   expect(f.recoveries()).toBe(2);
+  // Its outcome was never accepted: once the job is over, the trial's time ends it.
+  const ready = () => runnerUpdateHealthReady(readRunnerUpdateState(f.home).transaction!, 1_000_000 + RUNNER_UPDATE_PROBATION_MS);
+  expect(ready()).toBe(false);
+  f.controller.endClaim();
+  expect(ready()).toBe(true);
 });
 
 it('automatically restores an exhausted rollback after installation contention outlasts its wait window', async () => {
