@@ -6,9 +6,8 @@ import { acquireInstallationLease, recoverInterruptedBinaryPublication, assertSo
 import { versionBinaryPath } from '../install/managed-binary.js';
 import { pruneVersions } from '../upgrade/apply-binary.js';
 import { ServiceUnread, startService, serviceReportedStopped, statusOfService, stopService, type ServiceOutcome, type ServiceSpec, type WindowsTaskBackup, type WindowsTaskRestart, type ServiceRunner } from '../server/service.js';
-import { probeRunnerLocalCandidate, assertRunnerLocalCandidate, finishRunnerUpdate, runnerUpdateHealthReady, startedBeforeThisBoot, cleanupRunnerUpdateGuardian, readRunnerUpdateState, runnerCurrentReleaseProbe, runnerUpdateStatePath, strictRunnerReleaseProbe, withRunnerUpdateState, UPDATE_HELPER_LOCK, type RunnerUpdateState, type RunnerUpdateTransaction } from './update.js';
+import { probeRunnerLocalCandidate, assertRunnerLocalCandidate, finishRunnerUpdate, runnerUpdateHealthReady, startedBeforeThisBoot, startMoment, cleanupRunnerUpdateGuardian, readRunnerUpdateState, runnerCurrentReleaseProbe, runnerUpdateStatePath, strictRunnerReleaseProbe, withRunnerUpdateState, UPDATE_HELPER_LOCK, type RunnerUpdateState, type RunnerUpdateTransaction } from './update.js';
 import { LifecycleLock } from '../utils/lifecycle-lock.js';
-import { bootMoment } from '../utils/process-birth.js';
 import { presenceOf } from '../utils/process-presence.js';
 import type { ProcessPresence } from '@goondocks/myco-shared/vocabulary';
 
@@ -259,33 +258,32 @@ export async function runRunnerUpdateHelper(file: string, deps: RunnerUpdateHelp
       releaseInstallation();
       if (tx.installMarker.source === 'checkout' && !tx.localCandidate) console.log('Replacing this source build with the selected channel release.');
       active('adopted');
-      change((next) => { if (next.transaction?.id === tx.id) Object.assign(next.transaction, { startAttempts: (next.transaction.startAttempts ?? 0) + 1, startedBoot: bootMoment() }); });
+      change((next) => { if (next.transaction?.id === tx.id) Object.assign(next.transaction, { startAttempts: (next.transaction.startAttempts ?? 0) + 1, startedBoot: startMoment() }); });
       const startedService = await restart('upgrade');
       if (!startedService.running && !startedService.unread) throw new HealthRollback(startedService.detail ?? 'runner service did not start');
     } else if (startedBeforeThisBoot(current)) {
-      // The computer restarted during the trial. What starts at its boot may not have come up yet, which is no fault of the release.
-      if (await stopped(tx.serviceSpec, tx.platform)) {
-        const resumed = await restart('upgrade');
-        if (!resumed.running && !resumed.unread) throw new HealthRollback(resumed.detail ?? 'updated runner service did not start after the computer restarted');
-      }
+      // The computer restarted during the trial. What starts at its boot may not have come up yet, which is no fault of the release: the watch below gives it its time.
+      if (ended(tx.serviceSpec, tx.platform)) await restart('upgrade').catch(error => (deps.log ?? console.warn)(`The runner could not be started yet: ${error instanceof Error ? error.message : String(error)}`));
     } else if (current.phase === 'adopted' && await ((current.startAttempts ?? 0) > 0 ? ended : stopped)(tx.serviceSpec, tx.platform)) {
       if ((current.startAttempts ?? 0) > 0) throw new HealthRollback('updated runner stopped before authenticated contact');
       active('adopted');
-      change((next) => { if (next.transaction?.id === tx.id) Object.assign(next.transaction, { startAttempts: 1, startedBoot: bootMoment() }); });
+      change((next) => { if (next.transaction?.id === tx.id) Object.assign(next.transaction, { startAttempts: 1, startedBoot: startMoment() }); });
       const restarted = await restart('upgrade');
       if (!restarted.running && !restarted.unread) throw new HealthRollback(restarted.detail ?? 'updated runner service did not restart');
     }
-    const healthStart = now();
+    let healthStart = now(), comingUp = false;
     for (;;) {
       const observed = observe();
       if (observed?.id !== tx.id) throw new Error('runner update handoff changed during health watch');
       if (observed.healthRefusal) throw new HealthRollback(observed.withoutWork?.reason ?? `updated runner contact was refused: ${observed.healthRefusal}`);
       if (startedBeforeThisBoot(observed)) {
         if (now() - healthStart >= HEALTH_WAIT_MS) throw new HealthRollback('updated runner did not start after the computer restarted');
+        comingUp = true;
         releaseInstallation();
         await wait(POLL_MS);
         continue;
       }
+      if (comingUp) { comingUp = false; healthStart = now(); }
       if (observed.startedPid !== undefined && presence(observed.startedPid) === 'absent') throw new HealthRollback('updated runner exited during health probation');
       if (ended(tx.serviceSpec, tx.platform)) throw new HealthRollback('updated runner service stopped during health probation');
       if (runnerUpdateHealthReady(observed, now())) {

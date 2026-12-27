@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { afterRunnerUpdate, outsideRunnerUpdate, createRunnerUpdateController, runnerUpdateStatePath, cleanupRunnerUpdateGuardian, readRunnerUpdateState, strictRunnerReleaseProbe, withRunnerUpdateState, type RunnerUpdateDeps } from '../../packages/myco/src/runner/update.js';
+import { afterRunnerUpdate, outsideRunnerUpdate, createRunnerUpdateController, runnerUpdateStatePath, cleanupRunnerUpdateGuardian, readRunnerUpdateState, strictRunnerReleaseProbe, startedBeforeThisBoot, withRunnerUpdateState, type RunnerUpdateDeps } from '../../packages/myco/src/runner/update.js';
 import { HELPER_INSTALLATION_WAIT_MS, runRunnerUpdateHelper } from '../../packages/myco/src/runner/update-helper.js';
 import { writeInstallMarker, versionBinaryPath } from '../../packages/myco/src/install/managed-binary.js';
 import { setUpdatePreferences } from '../../packages/myco/src/member/automatic-update-state.js';
@@ -1299,9 +1299,18 @@ it('holds a restart of the computer against no release on trial, and still refus
     f.controller.startup();
     return readRunnerUpdateState(f.home).transaction!;
   };
-  const after = startedAfter({ phase: 'probation', startAttempts: 2, startedPid: process.pid, startedBoot: { boot: 'an earlier boot', at: 1 }, contactAt: 900_000, firstClaimAt: 900_000 });
-  expect([after.healthRefusal, after.contactAt, after.firstClaimAt]).toEqual([undefined, undefined, undefined]);
+  const after = startedAfter({ phase: 'probation', startAttempts: 2, startedPid: process.pid, startedBoot: { boot: 'an earlier boot', at: 1, when: 1 }, contactAt: 900_000, firstClaimAt: 900_000, withoutWork: { since: 1, reason: 'no work from its server' } });
+  expect([after.healthRefusal, after.contactAt, after.firstClaimAt, after.withoutWork]).toEqual([undefined, undefined, undefined, undefined]);
   expect(startedAfter({ startedPid: process.pid + 1 }).healthRefusal).toContain('repeatedly restarted');
+});
+
+it('tells a start in an earlier boot where the system names no boot', () => {
+  const up = (at: number, when: number) => ({ boot: '', at, when: when * 1_000 });
+  const start = { startedBoot: up(60, 1_000) };
+  expect(startedBeforeThisBoot(start, up(90, 1_030))).toBe(false);
+  expect(startedBeforeThisBoot(start, up(20, 1_100))).toBe(true);
+  // Up for longer than it had been at that start, and still a later boot.
+  expect(startedBeforeThisBoot(start, up(120, 1_200))).toBe(true);
 });
 
 it('keeps probation and its open claim recoverable beyond the old guardian cap', async () => {

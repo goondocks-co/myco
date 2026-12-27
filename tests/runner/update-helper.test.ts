@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { runRunnerUpdateHelper, HELPER_INSTALLATION_WAIT_MS, type RunnerUpdateHelperDeps } from '../../packages/myco/src/runner/update-helper.js';
-import { readRunnerUpdateState, runnerUpdateStatePath, strictRunnerReleaseProbe, withRunnerUpdateState, type RunnerUpdateTransaction } from '../../packages/myco/src/runner/update.js';
+import { readRunnerUpdateState, runnerUpdateStatePath, strictRunnerReleaseProbe, startMoment, withRunnerUpdateState, type RunnerUpdateTransaction } from '../../packages/myco/src/runner/update.js';
 import { versionBinaryPath, writeInstallMarker } from '../../packages/myco/src/install/managed-binary.js';
 import { writeDeploymentMembership } from '@myco/member/registry.js';
 import { acquireInstallationLease, beginBinaryPublication, publishAdoptedMarker } from '../../packages/myco/src/install/adoption.js';
@@ -19,7 +19,6 @@ import { bindSandboxChildHome } from '../../scripts/test-environment.ts';
 import { updateBinary } from '@myco/upgrade/guarded-binary.js';
 import { runnerProgramVersion } from '@myco/runner/program.js';
 import { LifecycleLock } from '@myco/utils/lifecycle-lock.js';
-import { bootMoment } from '@myco/utils/process-birth.js';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-runner-helper-test-'));
 afterAll(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -344,15 +343,17 @@ describe('runner update helper', () => {
   });
 
   for (const comes of [true, false]) it(`after the computer restarted during the trial, ${comes ? 'waits for the runner to come up' : 'goes back when it never comes up'}`, async () => {
-    const f = fixture(`computer-restarted-${comes}`), { wait } = f.deps;
+    const f = fixture(`computer-restarted-${comes}`), { wait, start } = f.deps;
     fs.copyFileSync(f.target, f.binaryPath);
     const trial = (over: object) => withRunnerUpdateState(f.home, state => { Object.assign(state.transaction!, { phase: 'probation', contactAt: f.time }, over); });
-    trial({ startAttempts: 2, startedPid: 22222, startedBoot: { boot: 'an earlier boot', at: 1 } });
+    trial({ startAttempts: 2, startedPid: 22222, startedBoot: { boot: 'an earlier boot', at: 1, when: 1 } });
+    // The system takes the start and has not brought the runner up when it answers.
+    f.deps.start = (...service) => { f.deps.start = start; return { ...start!(...service), running: false }; };
     f.setRunning(false);
     f.deps.presence = pid => pid === 33333 ? 'present' : 'absent';
     f.deps.wait = async ms => {
       await wait!(ms);
-      if (comes) trial({ startedPid: 33333, startedBoot: bootMoment(), completedClaimAt: f.time });
+      if (comes) { f.setRunning(true); trial({ startedPid: 33333, startedBoot: startMoment(), completedClaimAt: f.time }); }
     };
     await runRunnerUpdateHelper(runnerUpdateStatePath(f.home), f.deps);
     expect(readRunnerUpdateState(f.home).lastResults?.[serverUrl]?.result).toBe(comes ? 'updated' : 'rolled_back');
