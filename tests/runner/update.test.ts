@@ -1292,6 +1292,18 @@ for (const failure of ['no-contact', 'refused-contact', 'changed-marker'] as con
   });
 }
 
+it('holds a restart of the computer against no release on trial, and still refuses one that keeps restarting', async () => {
+  const f = await exhaustedLocalFixture('computer-restarted');
+  const startedAfter = (over: object) => {
+    withRunnerUpdateState(f.home, state => { Object.assign(state.transaction!, over); });
+    f.controller.startup();
+    return readRunnerUpdateState(f.home).transaction!;
+  };
+  const after = startedAfter({ phase: 'probation', startAttempts: 2, startedPid: process.pid, startedBoot: { boot: 'an earlier boot', at: 1 }, contactAt: 900_000, firstClaimAt: 900_000 });
+  expect([after.healthRefusal, after.contactAt, after.firstClaimAt]).toEqual([undefined, undefined, undefined]);
+  expect(startedAfter({ startedPid: process.pid + 1 }).healthRefusal).toContain('repeatedly restarted');
+});
+
 it('keeps probation and its open claim recoverable beyond the old guardian cap', async () => {
   const f = await exhaustedLocalFixture('spent-open-claim');
   f.controller.acknowledgeHealthy();

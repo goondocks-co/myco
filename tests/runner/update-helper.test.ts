@@ -19,6 +19,7 @@ import { bindSandboxChildHome } from '../../scripts/test-environment.ts';
 import { updateBinary } from '@myco/upgrade/guarded-binary.js';
 import { runnerProgramVersion } from '@myco/runner/program.js';
 import { LifecycleLock } from '@myco/utils/lifecycle-lock.js';
+import { bootMoment } from '@myco/utils/process-birth.js';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-runner-helper-test-'));
 afterAll(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -340,6 +341,22 @@ describe('runner update helper', () => {
     expect(readRunnerUpdateState(f.home).blockedVersions?.[to]).toBeDefined();
     expect(readRunnerUpdateState(f.home).lastResults?.[serverUrl]?.result).toBe('rolled_back');
     expect(fs.readFileSync(f.binaryPath, 'utf8')).toContain(from);
+  });
+
+  for (const comes of [true, false]) it(`after the computer restarted during the trial, ${comes ? 'waits for the runner to come up' : 'goes back when it never comes up'}`, async () => {
+    const f = fixture(`computer-restarted-${comes}`), { wait } = f.deps;
+    fs.copyFileSync(f.target, f.binaryPath);
+    const trial = (over: object) => withRunnerUpdateState(f.home, state => { Object.assign(state.transaction!, { phase: 'probation', contactAt: f.time }, over); });
+    trial({ startAttempts: 2, startedPid: 22222, startedBoot: { boot: 'an earlier boot', at: 1 } });
+    f.setRunning(false);
+    f.deps.presence = pid => pid === 33333 ? 'present' : 'absent';
+    f.deps.wait = async ms => {
+      await wait!(ms);
+      if (comes) trial({ startedPid: 33333, startedBoot: bootMoment(), completedClaimAt: f.time });
+    };
+    await runRunnerUpdateHelper(runnerUpdateStatePath(f.home), f.deps);
+    expect(readRunnerUpdateState(f.home).lastResults?.[serverUrl]?.result).toBe(comes ? 'updated' : 'rolled_back');
+    expect(fs.readFileSync(f.binaryPath, 'utf8')).toContain(comes ? to : from);
   });
 
   it('holds a contacted runner in probation until the bounded window ends', async () => {

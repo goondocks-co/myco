@@ -103,5 +103,9 @@ export function bootIdentity(): string {
   return boot ??= process.platform === 'linux' ? linuxBoot() : process.platform === 'darwin' ? darwinBoot() : '';
 }
 
+/** A moment of one boot of the machine. */
+export interface BootMoment { boot: string; at: number }
+export const bootMoment = (): BootMoment => ({ boot: bootIdentity(), at: os.uptime() });
+
 /** Whether a record made in the boot `boot`, `at` seconds into it, is of this one. No process outlives its boot. Where a boot has no name, an uptime that went back tells of another. */
-export const ofThisBoot = ({ boot, at }: { boot: string; at: number }): boolean => boot === bootIdentity() && (boot !== '' || at <= os.uptime());
+export const ofThisBoot = ({ boot, at }: BootMoment): boolean => boot === bootIdentity() && (boot !== '' || at <= os.uptime());

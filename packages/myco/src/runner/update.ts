@@ -22,6 +22,7 @@ import { chooseRelease, type HeldRelease, type ReleaseRefs } from '../upgrade/re
 import { heldReleaseWords, servedBounds, servedRelease, tooNewFor, type ServedBound, type ServedReleases } from './served-release.js';
 import { runnerAheadWords } from '@goondocks/myco-shared/server-update';
 import { LifecycleLock } from '../utils/lifecycle-lock.js';
+import { bootMoment, ofThisBoot, type BootMoment } from '../utils/process-birth.js';
 import { atomicWriteFileSync } from '../utils/atomic-write.js';
 import { presenceOf } from '../utils/process-presence.js';
 import type { ProcessPresence } from '@goondocks/myco-shared/vocabulary';
@@ -92,6 +93,8 @@ type RunnerUpdateTransaction = ({ taskOnly: true; installMarker?: never } | { ta
   firstClaimAt?: number;
   completedClaimAt?: number;
   startAttempts?: number;
+  /** The boot of the computer the release was last started in. */
+  startedBoot?: BootMoment;
   healthRefusal?: string;
   aheadOfServer?: true;
   /** Why the server's answer leaves this release without work, and since when. */
@@ -137,6 +140,10 @@ interface RunnerUpdateState {
     serverUrl?: string; fromVersion?: string; toVersion?: string; attemptId?: string; localCandidate?: RunnerLocalCandidate };
 }
 
+/** Whether the computer has restarted since the release was last started: that start, and what it showed, say nothing of it now. */
+export function startedBeforeThisBoot(tx: RunnerUpdateTransaction): boolean {
+  return tx.startedBoot !== undefined && !ofThisBoot(tx.startedBoot);
+}
 function hasAuthenticatedContact(tx: RunnerUpdateTransaction): boolean {
   return finite(tx.contactAt ?? tx.withoutWork?.since) && finite(tx.startedPid) && Number.isSafeInteger(tx.startedPid) && tx.startedPid > 0;
 }
@@ -336,6 +343,7 @@ function validTransaction(value: unknown, home: string): value is RunnerUpdateTr
   return text(tx.id) && text(tx.serverUrl) && text(tx.fromVersion) && text(tx.toVersion)
     && text(tx.binaryPath) && path.isAbsolute(tx.binaryPath) && text(tx.home) && path.resolve(tx.home) === path.resolve(home)
     && text(tx.phase) && Number.isSafeInteger(tx.ownerPid) && tx.ownerPid > 0 && finite(tx.startedAt) && tx.serviceSpec?.binaryPath === tx.binaryPath
+    && optional(tx.startedBoot, boot => record(boot) && typeof boot.boot === 'string' && finite(boot.at))
     && (tx.previousTask === undefined || (text(tx.previousTask?.xml) && (tx.previousTask.fileBase64 === undefined || text(tx.previousTask.fileBase64))))
     && (tx.taskOnly === undefined ? validInstallMarker(tx.installMarker)
       : tx.taskOnly === true && tx.platform === 'win32' && tx.fromVersion === tx.toVersion && tx.phase === 'waiting' && tx.localCandidate === undefined)
@@ -942,8 +950,12 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
     changeState(state => {
       const tx = state.transaction;
       if (ownsTransaction(tx)) {
-        if (tx.startedPid !== process.pid) tx.startAttempts = (tx.startAttempts ?? 0) + 1;
-        tx.startedPid = process.pid;
+        if (startedBeforeThisBoot(tx)) {
+          // The computer restarted, not the release: this start is held against nothing, and its trial begins again.
+          delete tx.contactAt; delete tx.firstClaimAt;
+          if (tx.deadlineAt !== undefined) tx.deadlineAt = Math.max(tx.deadlineAt, now() + TX_DEADLINE_MS);
+        } else if (tx.startedPid !== process.pid) tx.startAttempts = (tx.startAttempts ?? 0) + 1;
+        tx.startedPid = process.pid; tx.startedBoot = bootMoment();
         if ((tx.startAttempts ?? 0) > 2 && tx.completedClaimAt === undefined) tx.healthRefusal = 'updated runner repeatedly restarted before completing a claim';
       }
     });
