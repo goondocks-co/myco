@@ -72,7 +72,8 @@ async function remaining(all: readonly EndedConnection[], mycoHome: string, deps
       // Zero for the person signed in there. Whose sessions a record without a member id means is not known, so it stays, without a number.
       const theirs = own.filter(({ memberId }) => memberId !== undefined && memberId === membership.memberId);
       const spool = new MemberSpool(memberRoutingIdentity(all[0]!), { mycoHome, initialize: false, createReadLocks: false });
-      return { left: own.filter(one => !theirs.includes(one)), done: spool.knownEmpty() ? [...here, ...theirs] : here, held: null };
+      // What waits here may still go there, so until nothing does the place is said.
+      return spool.knownEmpty() ? { left: own.filter(one => !theirs.includes(one)), done: [...here, ...theirs], held: null } : { left: own, done: here, held: null };
     }
     return { left: own, done: here, held: typeof held === 'number' && Number.isSafeInteger(held) && held > 0 ? held : null };
   } catch { return unknown; }

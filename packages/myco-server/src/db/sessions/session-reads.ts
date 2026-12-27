@@ -32,16 +32,16 @@ const importedPrompts = read<[sessions: string, project: string, producer: strin
 
 /**
  * The sessions the member's credentials started, counted up to the ceiling, and whether one of the Project's sessions
- * may be the member's without being counted: its credential is gone, and no kept record names somebody else as its owner.
+ * may be the member's without being counted, which nobody asks at the ceiling: its credential is gone, and no kept record names somebody else as its owner.
  */
 const ownCount = read<[member: string, project: string, max: number], { held: number; unowned: number }>({ name: 'sessionReads.ownCount', sql:
-  `SELECT (SELECT COUNT(*) FROM (SELECT 1 FROM member_credentials c INDEXED BY idx_member_credentials_member
+  `WITH mine(held) AS (SELECT COUNT(*) FROM (SELECT 1 FROM member_credentials c INDEXED BY idx_member_credentials_member
     CROSS JOIN sessions s INDEXED BY idx_sessions_credential ON s.created_by_token_id = c.id AND s.project_id = ?2
-    WHERE c.member_id = ?1 AND s.holds_content = 1 AND ${notTombstonedSql('s')} LIMIT ?3)) AS held,
-  EXISTS (SELECT 1 FROM sessions s WHERE s.project_id = ?2 AND s.holds_content = 1
+    WHERE c.member_id = ?1 AND s.holds_content = 1 AND ${notTombstonedSql('s')} LIMIT ?3))
+  SELECT held, CASE WHEN held >= ?3 THEN 0 ELSE EXISTS (SELECT 1 FROM sessions s WHERE s.project_id = ?2 AND s.holds_content = 1
     AND NOT EXISTS (SELECT 1 FROM member_credentials c WHERE c.id = s.created_by_token_id)
     AND NOT EXISTS (SELECT 1 FROM raw_credentials r WHERE r.token_id = s.created_by_token_id AND r.owner_member_id <> ?1)
-    AND ${notTombstonedSql('s')}) AS unowned` });
+    AND ${notTombstonedSql('s')}) END AS unowned FROM mine` });
 
 export interface DurationRow {
   agent: string | null; started_at: number | null; ended_at: number | null; ended_by: string | null;
@@ -173,5 +173,5 @@ export async function sessionCountsRow(db: RelationalStore, project: string, ses
 /** How many live, listed sessions of the Project the member started, at most `max`; null where that is not known, so the number is never too low. */
 export async function ownSessionCountRow(db: RelationalStore, project: string, member: string, max: number): Promise<number | null> {
   const [[row]] = await readSet(db, ownCount.bind(member, project, max));
-  return row!.unowned === 1 && row!.held < max ? null : row!.held;
+  return row!.unowned === 1 ? null : row!.held;
 }

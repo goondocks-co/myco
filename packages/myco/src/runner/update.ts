@@ -280,30 +280,50 @@ export function assertRunnerLocalCandidate(candidate: RunnerLocalCandidate, file
 /** Clock and wait of a server action behind the runner's update, and where it says that it waits. */
 export interface RunnerWait { now?: () => number; sleep?: (ms: number) => Promise<unknown>; say?: (line: string) => void; platform?: NodeJS.Platform }
 
-/** The operation lock excludes binary recovery and handoff until the server finishes.
- * A runner transaction extends that exclusion through the detached helper: the server waits for it, up to `RUNNER_UPDATE_WAIT_MS`.
+/** Runs `begin` until it answers, with a pause after each time something else kept it from beginning, up to `RUNNER_UPDATE_WAIT_MS`.
  * Windows cannot replace a program that runs, and a waiting command runs the one the helper may have to put back: there it
- * is refused at once, and what started by itself is tried again.
- * A damaged record is set aside here as anywhere, and holds the server only for an update under way that it still names. */
-export async function outsideRunnerUpdate<T>(home: string, operation: () => Promise<T>,
+ * is refused at once behind the runner's update, and what started by itself is tried again. */
+async function behindRunnerUpdate<T>(home: string, begin: () => Promise<{ value: T } | null>,
   { now = () => performance.now(), sleep: pause = sleep, say = console.log, platform = process.platform }: RunnerWait = {}): Promise<T> {
-  const directory = path.join(home, 'runner');
-  fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
-  const until = now() + (platform === 'win32' ? 0 : RUNNER_UPDATE_WAIT_MS);
+  const until = now() + RUNNER_UPDATE_WAIT_MS;
   for (let said = false; ; said = true) {
-    const held = LifecycleLock.acquire(path.join(directory, UPDATE_OPERATION_LOCK), { command: 'myco server update' });
-    if (held.acquired) {
-      try {
-        const state = readState(home);
-        if (!state.transaction && !runnerHandoffUnread(home, state)) return await operation();
-      } finally { held.lock.release(); }
-    }
+    const began = await begin();
+    if (began !== null) return began.value;
     // Waiting holds no lock: the runner's update needs it to finish.
-    if (now() >= until) throw new Error('This machine’s runner is still finishing its own update, so the server was not changed. It takes about five minutes; myco runner status shows it. Then try again.');
-    if (!said) say('This machine’s runner is finishing its own update. The server goes on after it, within about five minutes.');
+    const updating = runnerUpdating(home);
+    if (now() >= until || (platform === 'win32' && updating)) {
+      throw new Error(updating ? 'This machine’s runner is still finishing its own update, so the server was not changed. It takes about five minutes; myco runner status shows it. Then try again.'
+        : 'Another Myco command on this machine is still at work on a server or a runner, so the server was not changed. Try again when it has ended.');
+    }
+    if (!said) say(updating ? 'This machine’s runner is finishing its own update. The server goes on after it, within about five minutes.'
+      : 'Another Myco command on this machine is at work on a server or a runner. This goes on when that ends.');
     await pause(1000);
   }
 }
+
+/** A damaged record is set aside here as anywhere, and holds the server only for an update under way that it still names. */
+function runnerUpdating(home: string): boolean {
+  const state = readState(home);
+  return state.transaction !== undefined || runnerHandoffUnread(home, state);
+}
+
+/** The operation lock excludes binary recovery and handoff until the server finishes.
+ * A runner transaction extends that exclusion through the detached helper, and the server waits for it. */
+export function outsideRunnerUpdate<T>(home: string, operation: () => Promise<T>, wait?: RunnerWait): Promise<T> {
+  const directory = path.join(home, 'runner');
+  fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+  return behindRunnerUpdate(home, async () => {
+    const held = LifecycleLock.acquire(path.join(directory, UPDATE_OPERATION_LOCK), { command: 'myco server update' });
+    if (!held.acquired) return null;
+    try { return runnerUpdating(home) ? null : { value: await operation() }; }
+    finally { held.lock.release(); }
+  }, wait);
+}
+
+/** Waits for the runner's own update before an action takes the server's lock, so that other commands on the server go on
+ * meanwhile. It looks at the update alone: another server action holds the lock above, and has its own turn to wait for. */
+export const afterRunnerUpdate = (home: string, wait?: RunnerWait): Promise<void> =>
+  behindRunnerUpdate(home, async () => runnerUpdating(home) ? null : { value: undefined }, wait);
 
 const text = (value: unknown): value is string => typeof value === 'string';
 /**

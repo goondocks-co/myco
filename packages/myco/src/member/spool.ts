@@ -645,13 +645,14 @@ export class MemberSpool {
   /** Every session marked as holding transcript bytes not yet acknowledged. */
   transcriptBacklogIds(): string[] {
     if (!this.reachable(this.dir)) return [];
-    try {
-      return fs.readdirSync(this.dir)
-        .filter((file) => file.startsWith('.') && file.endsWith(TRANSCRIPT_BACKLOG_SUFFIX))
-        .map((file) => file.slice(1, -TRANSCRIPT_BACKLOG_SUFFIX.length));
-    } catch {
-      return [];
-    }
+    try { return this.listTranscriptBacklog(); } catch { return []; }
+  }
+
+  /** The same, or the reason it could not be read. */
+  protected listTranscriptBacklog(): string[] {
+    return fs.readdirSync(this.dir)
+      .filter((file) => file.startsWith('.') && file.endsWith(TRANSCRIPT_BACKLOG_SUFFIX))
+      .map((file) => file.slice(1, -TRANSCRIPT_BACKLOG_SUFFIX.length));
   }
 
   private acquireDrainLease(sessionId: string) {

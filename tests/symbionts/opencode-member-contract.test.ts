@@ -19,6 +19,7 @@ import { PARSERS } from '@myco-server-worker/ingest/parsers/registry.js';
 import { DECLARED_SCHEMES } from '@myco-server-worker/ingest/prompt-scheme.js';
 import { DECLARED_RECORD_SCHEMES } from '@myco-server-worker/ingest/record-scheme.js';
 import { LEGACY_RECORD_ID_SCHEME } from '@goondocks/myco-shared/record-identity';
+import { signInFixture } from '../support/plugin-snippet.js';
 
 let dir: string;
 let root: string;
@@ -30,6 +31,7 @@ beforeEach(() => {
   root = path.join(dir, 'proj');
   home = path.join(dir, 'home');
   fs.mkdirSync(path.join(home, 'bin'), { recursive: true });
+  signInFixture(home);
   execFileSync('git', ['init', '-q', root]);
   // The binary mints a prompt id per prompt, as `myco hook user-prompt-submit` does.
   fs.writeFileSync(path.join(home, 'bin', 'myco'), [

@@ -16,7 +16,7 @@ import { run as cutover } from '@myco/cli/cutover.js';
 import { run as runDoctor } from '@myco/cli/member-doctor.js';
 import { run as member, runJoin, type MemberCliDeps } from '@myco/cli/member.js';
 import { readDeploymentMembership, readRegistryEntry, writeDeploymentMembership } from '@myco/member/registry.js';
-import { routedSpoolDir } from '@myco/member/routing.js';
+import { routedSpoolDir, routingKey } from '@myco/member/routing.js';
 import { deploymentScopedHeaders, OWN_SESSION_COUNT_PATH, RESOLVE_PROJECT_PATH, REPOSITORY_HELD } from '@goondocks/myco-shared/member-protocol';
 import { unjoinedRig } from '../member/helpers/server.js';
 import { issueMemberToken } from '../myco-server/helpers/member-token.js';
@@ -347,10 +347,16 @@ describe('myco member join inside a repository', () => {
       const spool = routedSpoolDir({ serverUrl: WORK, projectId }, home);
       fs.rmSync(spool, { recursive: true });
       fs.writeFileSync(spool, 'not a folder');
-      expect([await status(at), left()]).toEqual([[], [one]]);
+      const uncounted = `earlier:    ${dir} sent to ${WORK} before. Some of your sessions may still be there; they could not be counted. ${NEXT}`;
+      expect([await status(at), left()]).toEqual([[uncounted], [one]]);
       fs.rmSync(spool);
+      const kept = path.join(home, 'member', 'claims', routingKey({ serverUrl: WORK, projectId }), 'opencode-kept.lock.pending');
+      fs.mkdirSync(kept, { recursive: true });
+      fs.writeFileSync(path.join(kept, 'one.jsonl'), '{}\n');
+      expect([await status(at), left()], 'an agent\'s plugin kept capture for it').toEqual([[uncounted], [one]]);
+      fs.rmSync(kept, { recursive: true });
       fs.writeFileSync(record(), JSON.stringify({ version: 1, left: [{ ...one, memberId: undefined }] }));
-      expect([await status(at), left()]).toEqual([[`earlier:    ${dir} sent to ${WORK} before. Some of your sessions may still be there; they could not be counted. ${NEXT}`], [{ ...one, memberId: undefined }]]);
+      expect([await status(at), left()]).toEqual([[uncounted], [{ ...one, memberId: undefined }]]);
     });
 
     it('names every folder in one line, also when setting up an agent fails, and is dismissed only when that is kept, naming nothing where no person reads', async () => {

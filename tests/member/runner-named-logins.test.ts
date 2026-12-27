@@ -132,7 +132,10 @@ ${early ? "AbortSignal.prototype.addEventListener = () => process.kill(process.p
 await listHarnessModels('codex', ${JSON.stringify(runner.at('runner', 'runs'))}, new AbortController().signal, Date.now, signInTurns(${JSON.stringify(runner.at('locks', 'sign-ins'))}, () => {}));`);
     const killed = spawn(process.execPath, ['--no-env-file', runner.at('killed.ts')], { env: { ...process.env, ...runner.env }, stdio: 'inherit' });
     const gone = once(killed, 'close');
-    while (runner.starts().length === 0) await sleep(20);
+    // The agent can run before the runner has kept its number: a kill in between is the `early` case.
+    const locks = runner.at('locks', 'sign-ins');
+    const kept = () => readdirSync(locks).some((name) => name.endsWith('.agents') && readFileSync(join(locks, name), 'utf8').includes(`"pid":${runner.starts()[0]!.pid}`));
+    while (runner.starts().length === 0 || !(early || kept())) await sleep(20);
     killed.kill('SIGKILL');
     await gone;
     const [{ pid }] = runner.starts() as [Start];

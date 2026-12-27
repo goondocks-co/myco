@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
-import type { OwnDeletionPreview, OwnDeletions, SessionContents } from '@goondocks/myco-shared/session-deletion';
+import type { OwnDeletions, SessionContents } from '@goondocks/myco-shared/session-deletion';
 import { ConfirmDialog, Link } from '../../design';
-import { useDeleteOwnSessions, useDeleteSession, useDeletionPreview, type ChosenSession } from '../../hooks/use-session-deletion';
+import { useDeleteOwnSessions, useDeleteSession, useDeletionPreview, type ChosenPreview, type ChosenSession } from '../../hooks/use-session-deletion';
 import { useStatus } from '../../hooks/use-status';
 import { ApiError } from '../../lib/api';
 import { KNOWLEDGE_SUFFIX, projectPath } from '../../routes/nav';
@@ -97,8 +97,8 @@ export function DeleteOwnSessionsDialog({ chosen, admin, open, onClose, onDelete
   const deletion = useDeleteOwnSessions();
   // The choice is counted as the dialog opened on it: a deletion under way changes no number the person agreed to.
   const preview = useDeletionPreview(chosen, open && deletion.isIdle);
-  const held: OwnDeletionPreview | undefined = preview.data;
-  const own = held?.own ?? 0;
+  const held: ChosenPreview | undefined = preview.data;
+  const own = held?.own.length ?? 0;
   const removal = useRemoval(open, own === 0 ? 'the sessions' : count(own, 'session'));
   const listHref = useListHref();
   const kept = held === undefined ? '' : keptWords(held, admin);
@@ -113,7 +113,14 @@ export function DeleteOwnSessionsDialog({ chosen, admin, open, onClose, onDelete
       pending={deletion.isPending}
       error={deletion.error ? 'Not every deletion could be confirmed. Try again to finish.'
         : preview.error !== null ? 'What would be deleted couldn’t be read. Close this dialog and try again.' : removal.failed ? POLICY_FAILED : null}
-      onConfirm={() => { if (!deletion.isPending) deletion.mutate(chosen, { onSuccess: onDeleted }); }}
+      onConfirm={() => {
+        if (deletion.isPending || held === undefined) return;
+        // Only what the person was shown goes, whatever became deletable since.
+        deletion.mutate(held.own, { onSuccess: (answer) => {
+          onDeleted({ ...answer, shared: answer.shared + held.shared, absent: answer.absent + held.absent });
+          deletion.reset();
+        } });
+      }}
     >
       {own > 0 && <Impact sessions={own} contents={held!.contents} spores={<Link to={listHref(KNOWLEDGE_SUFFIX)}>See the spores</Link>} />}
       {kept !== '' && <p className="t-small text-ink-2" data-delete-kept="">{kept}</p>}

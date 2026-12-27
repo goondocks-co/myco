@@ -27,7 +27,7 @@ async function seed(db: D1Database, session: string, events: number): Promise<vo
 async function measure(db: D1Database, session: string, events: number) {
   await seed(db, session, events);
   const own = measuredStore(db);
-  expect(await ownDeletionPreview(own.db as never, { projectId: 'proj_1' }, [session], 'mem_m')).toMatchObject({ own: 1 });
+  expect(await ownDeletionPreview(own.db as never, { projectId: 'proj_1' }, [session], 'mem_m')).toMatchObject({ own: [session] });
   const ownReads = own.reads();
   await acceptSessionDeletion(db as never, { projectId: 'proj_1', sessionId: session, by: 'owner', now: NOW });
   const measured = measuredStore(db);

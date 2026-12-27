@@ -1,10 +1,10 @@
-import { anyRetirement, retirementPath, type MemberRoutingIdentity } from './routing.js';
+import { anyRetirement, retirementPath, routingKey, type MemberRoutingIdentity } from './routing.js';
 import { observeSpool } from './spool-observations.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { MemberSpool as DeliverySpool, REFUSED_LOG_FILE, STATE_FILE_SUFFIX, type RefusedEntry } from './spool.js';
 import { CaptureLossLedger as DeliveryLossLedger, CAPTURE_LOSS_DAY_MS, CAPTURE_LOSS_DAYS } from './capture-loss.js';
-import { assertMemberPathContained, pathIsAbsent, reportSkippedPrivateFile } from './store.js';
+import { assertMemberPathContained, memberRoot, pathIsAbsent, reportSkippedPrivateFile } from './store.js';
 import { waitsForAnother } from './session-owner.js';
 import { bufferLockPath, readSessionStateResult, readSessionStateResultUnlocked, sessionStatePath, type SessionStateRead } from './session-state.js';
 
@@ -39,6 +39,11 @@ function isRefusedEntry(value: unknown): value is RefusedEntry {
   return typeof row.at === 'number' && Number.isFinite(row.at);
 }
 
+/** A folder's listing: nothing where it is not there, and what kept it from being read thrown. */
+function whereThere(list: () => string[]): string[] {
+  try { return list(); } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []; throw error; }
+}
+
 /** Read-only observations share the delivery spool's path and lock admission. */
 export class MemberSpool extends DeliverySpool {
   /**
@@ -61,7 +66,17 @@ export class MemberSpool extends DeliverySpool {
   /** Whether nothing waits here, and that is known: a spool that cannot be read is not an empty one. */
   knownEmpty(): boolean {
     const { readable, sessions } = this.readSpool(() => false);
-    return readable && sessions.length === 0 && this.transcriptBacklogIds().length === 0;
+    if (!readable || sessions.length > 0) return false;
+    try { return whereThere(() => this.listTranscriptBacklog()).length === 0 && !this.pluginCaptureWaits(); } catch { return false; }
+  }
+
+  /** Whether an agent's plugin kept capture for this destination that no spool holds yet. */
+  private pluginCaptureWaits(): boolean {
+    if (this.routing === null) return false;
+    const claims = path.join(memberRoot(this.mycoHome), 'claims', routingKey(this.routing));
+    assertMemberPathContained(claims, this.mycoHome);
+    return whereThere(() => fs.readdirSync(claims)).some(name => name.endsWith('.lock.pending')
+      && whereThere(() => fs.readdirSync(path.join(claims, name))).some(file => file.endsWith('.jsonl')));
   }
 
   /** Strict identity evidence includes fully delivered sessions and refuses incomplete reads. */

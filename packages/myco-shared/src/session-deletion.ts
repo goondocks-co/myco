@@ -9,5 +9,6 @@ export type SessionDeletionOffer = { by: 'you'; contents: SessionContents } | { 
 
 /** Of the sessions a member chose: those that are theirs alone, those somebody else may have a part in, and those that are not theirs or are gone. */
 interface Refused { shared: number; absent: number }
-export interface OwnDeletionPreview extends Refused { own: number; contents: SessionContents }
+/** `own` names the sessions the contents were counted over, so that a person deletes those they were shown and no other. */
+export interface OwnDeletionPreview extends Refused { own: readonly string[]; contents: SessionContents }
 export interface OwnDeletions extends Refused { deleted: number }

@@ -55,7 +55,7 @@ export async function ownDeletionPreview(db: RelationalStore, scope: ProjectKey,
   const standings = await sessionStandings(db, projectId, wanted, memberId);
   const own = wanted.filter(id => standings.get(id) === 'only');
   const shared = wanted.filter(id => standings.get(id) === 'part').length;
-  return { own: own.length, shared, absent: wanted.length - own.length - shared, contents: await sessionContents(db, projectId, own) };
+  return { own, shared, absent: wanted.length - own.length - shared, contents: await sessionContents(db, projectId, own) };
 }
 
 /** Whether a session's page offers its reader to delete it. */

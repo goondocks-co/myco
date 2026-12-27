@@ -8,7 +8,7 @@ import { describe, it, expect } from 'bun:test';
 import { BUNDLED_MANIFESTS } from '@myco/symbionts/manifests.generated.js';
 import { expandRoot, manifestTranscriptDiscovery, sessionIdFromTranscriptPath } from '@myco/symbionts/transcript-discovery.js';
 import { memberOwnedTranscriptRoots } from '@myco/member/retention.js';
-import { pluginTestEnv, snippetModule } from '../support/plugin-snippet.js';
+import { pluginTestEnv, signInFixture, snippetModule } from '../support/plugin-snippet.js';
 
 /**
  * The native plugins' transcript contract.
@@ -166,6 +166,7 @@ describe('one instance speaks for a session', () => {
   it('keeps the same session id separate across routing keys', () => {
     const env = pluginTestEnv();
     const first = snippetModule(env, [], [], undefined, '0123456789abcdef/project');
+    signInFixture(env.MYCO_HOME!, 'fedcba9876543210');
     const second = snippetModule(env, [], [], undefined, 'fedcba9876543210/project');
     expect(first.holdsSessionClaim('/repo', 'opencode', 'same')).toBe(true);
     expect(second.holdsSessionClaim('/repo', 'opencode', 'same')).toBe(true);

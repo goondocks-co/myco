@@ -242,7 +242,7 @@ function routingKeyFor(directory: string, refresh = true): string | null {
   return null;
 }
 
-/** The member signed in at the Deployment a routing key names, read as a session is first captured; undefined where the credential is the environment's or none is said, null where it could not be read. */
+/** The member signed in at the Deployment a routing key names, read as a session is first captured; undefined where the credential is the environment's or names none, null where nobody is signed in or it could not be read: what is captured then goes with nobody's next sign-in by itself. */
 function signedInMember(directory: string, routingKey: string): string | null | undefined {
   if (MYCO_CREDENTIAL_SOURCE !== "registry") return undefined;
   for (let attempt = 1; ; attempt += 1) try {
@@ -250,7 +250,10 @@ function signedInMember(directory: string, routingKey: string): string | null | 
     return typeof held.memberId === "string" && held.memberId.length > 0 ? held.memberId : undefined;
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code ?? "";
-    if (code === "ENOENT") return undefined;
+    if (code === "ENOENT") {
+      noteOnce(`member-${directory}`, `${directory}: nobody is signed in where this session goes — what is captured now waits on this machine; \`myco doctor\` says what to do`);
+      return null;
+    }
     // Windows refuses a file another process has open for a moment; that says nothing of who is signed in.
     if (attempt <= 4 && process.platform === "win32" && ["EPERM", "EACCES", "EBUSY"].includes(code)) { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10 * attempt); continue; }
     noteOnce(`member-${directory}`, `${directory}: who is signed in could not be read — what is captured now waits on this machine; \`myco doctor\` says what to do`);

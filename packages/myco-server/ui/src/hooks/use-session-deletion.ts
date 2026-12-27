@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
-import { OWN_DELETIONS_MAX, type OwnDeletionPreview, type OwnDeletions } from '@goondocks/myco-shared/session-deletion';
+import { OWN_DELETIONS_MAX, type OwnDeletionPreview, type OwnDeletions, type SessionContents } from '@goondocks/myco-shared/session-deletion';
 import { fetchJson, postJson } from '../lib/api';
 import { live } from '../lib/live';
 
@@ -34,6 +34,9 @@ function requests(chosen: readonly ChosenSession[]): { projectId: string; sessio
   return asked;
 }
 
+/** Those of the chosen sessions that would be deleted, with what they hold, and how many of the rest stay for which reason. */
+export interface ChosenPreview { own: ChosenSession[]; shared: number; absent: number; contents: SessionContents }
+
 /** What deleting the chosen sessions would take and leave, read as the dialog opens. */
 export function useDeletionPreview(chosen: readonly ChosenSession[], enabled: boolean) {
   return useQuery({
@@ -43,10 +46,11 @@ export function useDeletionPreview(chosen: readonly ChosenSession[], enabled: bo
     staleTime: 0,
     gcTime: 0,
     queryFn: async ({ signal }) => {
-      const sum: OwnDeletionPreview = { own: 0, shared: 0, absent: 0, contents: { subagents: 0, plans: 0, attachments: 0, spores: 0 } };
+      const sum: ChosenPreview = { own: [], shared: 0, absent: 0, contents: { subagents: 0, plans: 0, attachments: 0, spores: 0 } };
       for (const { projectId, sessionIds } of requests(chosen)) {
-        const { contents, ...answer } = await fetchJson<OwnDeletionPreview>(`${project(projectId)}/own-sessions/deletion?${new URLSearchParams(sessionIds.map((id) => ['session', id]))}`, signal);
-        for (const key of ['own', 'shared', 'absent'] as const) sum[key] += answer[key];
+        const { own, contents, ...answer } = await fetchJson<OwnDeletionPreview>(`${project(projectId)}/own-sessions/deletion?${new URLSearchParams(sessionIds.map((id) => ['session', id]))}`, signal);
+        sum.own.push(...own.map((sessionId) => ({ projectId, sessionId })));
+        for (const key of ['shared', 'absent'] as const) sum[key] += answer[key];
         for (const key of ['subagents', 'plans', 'attachments', 'spores'] as const) sum.contents[key] += contents[key];
       }
       return sum;

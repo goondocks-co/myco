@@ -268,11 +268,11 @@ function runnersFacts(status: StatusResponse, { now, agents }: HealthFacts): { f
   const runners = status.workers.fleet.flatMap((row) => (row.runnerDetails === undefined || row.runnerDetails.state === 'removed' ? [] : [row.runnerDetails]));
   if (runners.length === 0) return { facts: [fact('yes', 'None set up', 'No machine is set to run Myco’s work. Add a runner under Settings › Agents to have Myco learn from sessions.')] };
   const learns = new Set((agents.data?.runners ?? []).filter((runner) => runner.standings.some((standing) => standing.takes.includes('extract-curate'))).map((runner) => runner.id));
-  const canLearn = (runner: (typeof runners)[number]) => agents.data === undefined || learns.has(runner.id);
-  const canWork = (runner: (typeof runners)[number]) => ONLINE.has(runner.display) && canLearn(runner);
+  const canWork = (runner: (typeof runners)[number]) => ONLINE.has(runner.display) && (agents.data === undefined || learns.has(runner.id));
   const working = runners.filter(canWork);
-  // A runner checks each update of its own for a few minutes before it works again: a pause that ends by itself.
-  const updating = runners.filter((runner) => runner.display === 'Not ready' && runner.readiness.code === 'updating' && canLearn(runner));
+  // A runner checks each update of its own for a few minutes before it works again: a pause that ends by itself, unless it is known to have no agent for learning.
+  const cannot = new Set((agents.data?.runners ?? []).filter((runner) => !learns.has(runner.id) && runner.standings.every((standing) => standing.state !== 'unknown')).map((runner) => runner.id));
+  const updating = runners.filter((runner) => runner.display === 'Not ready' && runner.readiness.code === 'updating' && !cannot.has(runner.id));
   const each = runners.map((runner) => (canWork(runner) ? `${runner.name} can work${runner.display === 'Busy' ? ' and is working' : ''}`
     : updating.includes(runner) ? `${runner.name} is finishing an update, which takes about five minutes`
       : ONLINE.has(runner.display) ? `${runner.name} is online but has no agent it can use for learning`
@@ -283,7 +283,7 @@ function runnersFacts(status: StatusResponse, { now, agents }: HealthFacts): { f
   const queue = status.workers.queue;
   if (queue === undefined || queue.state === 'building' || queue.count === null) facts.push(fact('unknown', 'Unknown', 'Whether runs are waiting couldn’t be read.'));
   else {
-    const blocked = queue.reasons.filter(({ reason, count }) => reason !== 'ready' && reason !== 'capacity' && !(reason === 'updating' && updating.length > 0) && (count ?? 1) > 0);
+    const blocked = queue.reasons.filter(({ reason, count }) => reason !== 'ready' && reason !== 'capacity' && reason !== 'updating' && (count ?? 1) > 0);
     if (blocked.length > 0) facts.push(fact('attention', 'Runs held', blocked.map(({ reason }) => QUEUE_REASON_WORDS[reason]).join(' ')));
   }
   return { facts, counts: { working: working.length, updating: updating.length, total: runners.length } };

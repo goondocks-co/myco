@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { outsideRunnerUpdate, createRunnerUpdateController, runnerUpdateStatePath, cleanupRunnerUpdateGuardian, readRunnerUpdateState, strictRunnerReleaseProbe, withRunnerUpdateState, type RunnerUpdateDeps } from '../../packages/myco/src/runner/update.js';
+import { afterRunnerUpdate, outsideRunnerUpdate, createRunnerUpdateController, runnerUpdateStatePath, cleanupRunnerUpdateGuardian, readRunnerUpdateState, strictRunnerReleaseProbe, withRunnerUpdateState, type RunnerUpdateDeps } from '../../packages/myco/src/runner/update.js';
 import { HELPER_INSTALLATION_WAIT_MS, runRunnerUpdateHelper } from '../../packages/myco/src/runner/update-helper.js';
 import { writeInstallMarker, versionBinaryPath } from '../../packages/myco/src/install/managed-binary.js';
 import { setUpdatePreferences } from '../../packages/myco/src/member/automatic-update-state.js';
@@ -916,6 +916,7 @@ it('keeps an update under way that a damaged record still names', async () => {
   const refused = waited();
   await expect(outsideRunnerUpdate(f.home, async () => 'started', { ...refused.wait, platform: 'win32' })).rejects.toThrow('about five minutes');
   expect([refused.said, refused.seconds()]).toEqual([[], 0]);
+  await expect(afterRunnerUpdate(f.home, { ...refused.wait, platform: 'win32' })).rejects.toThrow('about five minutes');
   const never = waited();
   await expect(outsideRunnerUpdate(f.home, async () => 'started', never.wait)).rejects.toThrow('still finishing its own update');
   expect(never.said).toHaveLength(1);
@@ -924,6 +925,8 @@ it('keeps an update under way that a damaged record still names', async () => {
   const later = waited(() => healthyLocal(f));
   expect(await outsideRunnerUpdate(f.home, async () => 'started', later.wait)).toBe('started');
   expect(later.seconds()).toBe(1);
+  // Another server action is no update of the runner's: it holds nobody up here.
+  await outsideRunnerUpdate(f.home, () => afterRunnerUpdate(f.home, { ...refused.wait, platform: 'win32' }));
   expect(readRunnerUpdateState(f.home).lastResults?.['https://deployment.invalid']).toMatchObject({ result: 'updated', toVersion: to });
 });
 

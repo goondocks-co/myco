@@ -6,8 +6,16 @@ import { tmpdir } from 'node:os';
 const TEMPLATES = path.resolve(import.meta.dirname, '../../packages/myco/src/symbionts/templates');
 const ROUTING_KEY = '0123456789abcdef/project';
 
+/** Somebody is signed in where the fixture's captures go. */
+export function signInFixture(mycoHome: string, server = ROUTING_KEY.split('/')[0]!): void {
+  const file = path.join(mycoHome, 'member', 'deployments', `${server}.json`);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, '{}');
+}
+
 export function pluginTestEnv(): NodeJS.ProcessEnv {
   const home = fs.mkdtempSync(path.join(tmpdir(), 'myco-gate-'));
+  signInFixture(path.join(home, '.myco'));
   return { HOME: home, MYCO_HOME: path.join(home, '.myco') } as NodeJS.ProcessEnv;
 }
 
