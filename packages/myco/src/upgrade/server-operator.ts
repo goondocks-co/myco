@@ -15,7 +15,7 @@ import { fetchMycoReleases } from './release-resolver.js';
 import type { GitHubRelease } from './release-assets.js';
 import { resolve, stage } from './server-release.js';
 import { discoveryDue, SERVER_PROGRAM_TIMEOUT_MS } from './operator-kick.js';
-import { acceptedUpdate, matchesBinding, observation, operatorAction, preflight, settleAttempt } from './server-program.js';
+import { acceptedUpdate, afterRunnerUpdate, matchesBinding, observation, operatorAction, preflight, settleAttempt } from './server-program.js';
 import { operatorFor, stateFor, type Database, type Launch, type Operator, type OperatorOptions, type HostedOptions, type Opportunity } from './operator-target.js';
 import { localProgram } from '../server/local-program.js';
 import { ConfirmedServerChanged, localHandoff, requireTarget, sameBinding, sameTarget, type Binding, type OperatorTarget } from '../runtime/operator-state.js';
@@ -225,6 +225,7 @@ export async function deploySource(options: HostedOptions, commit: string) {
       !isRunningExecutable(marker.bin) || binarySha256(marker.bin) !== marker.binary_sha256.toLowerCase()) {
     throw new Error('Source deployment requires the verified installation from make source-deploy.');
   }
+  await afterRunnerUpdate(options);
   const pending = await operatorAction(options, operator => outsideRunnerUpdate(home, async () => {
     const settled = await settleAttempt(operator, options, 'source');
     if (settled.stop) return settled;
@@ -232,7 +233,7 @@ export async function deploySource(options: HostedOptions, commit: string) {
     if (!db.source) throw new Error('Source deployment unavailable.');
     await db.source();
     if (settled.binding) await observation(db, settled.binding);
-  }, options.runnerWait));
+  }, options.runnerWait), true);
   if (pending) {
     if (pending.job) await launch(options, pending.job);
     throw new Error('A release update needed settlement. Run make source-deploy again to deploy the source build.');

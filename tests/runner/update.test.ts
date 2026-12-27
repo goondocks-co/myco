@@ -33,7 +33,7 @@ const serviceSpec = (binaryPath: string, home: string): ServiceSpec => ({
 function waited(during?: () => Promise<unknown>) {
   let clock = 0;
   const said: string[] = [];
-  const wait = { now: () => clock, say: (line: string) => { said.push(line); },
+  const wait = { platform: 'linux' as const, now: () => clock, say: (line: string) => { said.push(line); },
     sleep: async (ms: number) => { if (clock === 0) await during?.(); clock += ms; } };
   return { wait, said, seconds: () => clock / 1000 };
 }
@@ -912,6 +912,10 @@ it('keeps an update under way that a damaged record still names', async () => {
   const file = runnerUpdateStatePath(f.home);
   const state = JSON.parse(fs.readFileSync(file, 'utf8'));
   fs.writeFileSync(file, JSON.stringify({ ...state, attempts: 'damaged' }));
+  // Windows cannot replace a program that waits on it: the action is refused at once there.
+  const refused = waited();
+  await expect(outsideRunnerUpdate(f.home, async () => 'started', { ...refused.wait, platform: 'win32' })).rejects.toThrow('about five minutes');
+  expect([refused.said, refused.seconds()]).toEqual([[], 0]);
   const never = waited();
   await expect(outsideRunnerUpdate(f.home, async () => 'started', never.wait)).rejects.toThrow('still finishing its own update');
   expect(never.said).toHaveLength(1);

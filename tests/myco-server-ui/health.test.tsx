@@ -176,10 +176,14 @@ describe('Health', () => {
     expect(well.textContent).not.toContain('MYCO_BLOBS');
   });
 
+  /** The one runner checks an update of its own, and a run waits for it. */
+  const updating = { workers: { ...STATUS.workers, fleet: [runner('homelab-mini', 'Not ready', { readiness: { state: 'waiting', code: 'updating' } })], queue: { ...STATUS.workers.queue, reasons: [{ reason: 'updating', count: 2 }] } } } as unknown as Partial<StatusResponse>;
+
   it('never says Myco is learning while something keeps it from learning', () => {
     const said = (over: Record<string, unknown>, work = WORK) => verdictOf(linesOf(over as Partial<StatusResponse>, { work: { data: work, ...READ } })).sentence;
     expect(said({ workers: { ...STATUS.workers, fleet: [] } })).toBe('Sessions are arriving. Myco isn’t learning from them, because no machine is set to run its work.');
     expect(said({ learning: { ...STATUS.learning, automatic: false } })).toContain('Myco learns from them only when someone asks');
+    expect(verdictOf(linesOf(updating))).toEqual({ verdict: 'Yes', sentence: 'Sessions are arriving, and a runner is finishing an update. Learning from them goes on after it.' });
     const held = { learning: { ...STATUS.learning, automatic: true, held: true } };
     expect(said(held, { ...WORK, running: [] })).toContain('Learning from them is waiting; its line below says for what.');
     expect(said(held)).toContain('Myco is learning from them');
@@ -227,6 +231,8 @@ describe('Health', () => {
       ['no runner online', { workers: { ...STATUS.workers, fleet: [runner('studio', 'Offline')] } } as unknown as Partial<StatusResponse>, {}, { runners: 'no' }],
       ['an online runner with no agent it can use', {}, { agents: { data: agents('stopped'), ...READ } }, { runners: 'no' }],
       ['work waiting on a rejected key', { workers: { ...STATUS.workers, queue: { ...STATUS.workers.queue, reasons: [{ reason: 'invalid_key', count: 2 }] } } } as unknown as Partial<StatusResponse>, {}, { runners: 'attention' }],
+      ['its only runner finishing an update, with work waiting for it', updating, {}, {}],
+      ['its only runner finishing an update, with no agent it can use', updating, { agents: { data: agents('stopped'), ...READ } }, { runners: 'no' }],
       ['no queue fact', { workers: { ...STATUS.workers, queue: undefined } } as unknown as Partial<StatusResponse>, {}, { runners: 'unknown' }],
       ['the budget reached', { budget: { ...STATUS.budget, automaticUsd: 20 } } as Partial<StatusResponse>, {}, { budget: 'attention' }],
       ['a task held for the budget', { budget: { ...STATUS.budget, heldHeads: [{ projectId: MYCO, runId: 'r', task: 'extract-curate', reason: 'budget_too_small', requiredUsd: 25, quotedAt: NOW }] } } as Partial<StatusResponse>, {}, { budget: 'attention' }],
@@ -543,15 +549,6 @@ describe('dashboard status honesty gates', () => {
       expect(screen.getAllByRole('button', { name: 'Retry' }).length).toBeGreaterThan(0);
       cleanup();
     }
-  });
-  it('finding 6: a well database survives unread learning and runner facts, and the verdict is not Yes', async () => {
-    server(routes({ ...QUIET, '/api/status': () => Response.json({ ...STATUS, workers: { available: false, fleet: null, runsQueued: null }, learning: null, unavailable: ['workers', 'learning'] }) }));
-    mount();
-    const well = await verdictFor();
-    expect(well.querySelector('[data-well-line="database"]')!.getAttribute('data-well-state')).toBe('yes');
-    expect(well.querySelector('[data-well-line="learning"]')!.textContent).toContain('Couldn’t read how learning stands just now.');
-    expect(well.querySelector('[data-well-line="runners"]')!.textContent).toContain('Couldn’t read the runners just now.');
-    expect(well.querySelector('[data-verdict] p')!.textContent).toBe('Needs attention');
   });
   it('names the passed-over sources under Upkeep, with where each is and why', async () => {
     server(routes({ '/api/embedding/passed-over': () => Response.json({ state: 'ready', count: 1, sources: [

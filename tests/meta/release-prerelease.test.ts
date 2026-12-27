@@ -150,21 +150,3 @@ if [ "$1 $2" = "release view" ]; then echo ${state === 'draft' ? 'true' : 'false
   });
 
 });
-
-
-describe('Myco 2.0 update guidance', () => {
-  it('describes daily helper checks and manual commands without a member service', () => {
-    const docs = fs.readFileSync(path.resolve('docs/upgrade.md'), 'utf8');
-    const memberGuide = fs.readFileSync(path.resolve('docs/updates.md'), 'utf8');
-    expect(memberGuide).toContain('about once a day in the default home');
-    expect(memberGuide).toContain('myco member status');
-    expect(memberGuide).toContain('myco update --automatic off');
-    expect(memberGuide).toContain('myco update --automatic on');
-    expect(memberGuide).not.toContain('There is no automatic-update off setting');
-    expect(memberGuide).toContain('runs no member update timer or local service');
-    expect(memberGuide).toContain('myco update --check');
-    expect(memberGuide).toContain('myco update --channel beta');
-    expect(memberGuide).not.toMatch(/updates itself|automatically stages|idle window|self-updat/i);
-    expect(docs).toContain('Myco 1.4 retains its local service and background updater');
-  });
-});

@@ -90,8 +90,8 @@ function liveInstalledRunners(home: string, deps: UpgradeDeps) {
     (deps.runnerServiceInstalled ?? ((serverUrl, mycoHome) => workerServiceInstalled(executorServiceTarget(serverUrl, { mycoHome, binaryPath: deps.mycoBinary, platform: deps.platform }, 'runner'))))(record.serverUrl, home));
 }
 
-/** Names the server update still to do on this machine; nothing where its server is known to run `installed` or newer. */
-async function reportDeploymentUpdate(home: string, installed: string, trial = false): Promise<void> {
+/** Names the server update still to do on this machine; nothing where its server is known to run `installed` or newer. Null is a release still being chosen. */
+async function reportDeploymentUpdate(home: string, installed: string | null, trial = false): Promise<void> {
   const [{ peekDeploymentRecord, peekDeploymentRecordPath }, { localDeploymentPresent, peekLocalPaths }] = await Promise.all([
     import('../server/cloudflare.js'), import('../server/local.js'),
   ]);
@@ -100,8 +100,9 @@ async function reportDeploymentUpdate(home: string, installed: string, trial = f
       : 'To update the local server now, run myco server update --target local.');
   }
   if (existsSync(peekDeploymentRecordPath(home))) {
-    const url = peekDeploymentRecord(home)?.url, serving = url === undefined ? null : readRunnerUpdateState(home).servers?.[deploymentUrl(url)]?.release ?? null;
-    if (serving !== null && olderThanServing(installed, serving) !== null && olderThanServing(serving, installed) !== true) return;
+    const url = peekDeploymentRecord(home)?.url;
+    const serving = url === undefined ? null : updateBounds(home, false, Date.now()).find(bound => bound.url === deploymentUrl(url))?.release ?? null;
+    if (installed !== null && serving !== null && olderThanServing(installed, serving) !== null && olderThanServing(serving, installed) !== true) return;
     console.log(trial ? 'After the runner health check, run myco server update --target cloudflare.'
       : 'To update the Cloudflare server now, run myco server update --target cloudflare.');
   }
@@ -303,7 +304,7 @@ export async function run(args: string[], deps: UpgradeDeps = {}): Promise<void>
       console.log(memberHome()
         ? 'Agents refreshed: not yet (runner update pending). Agents this home set up refresh by themselves the next time one runs the new version. Next: myco runner status'
         : 'Agents refreshed: no (this home is not a member machine). Next: myco runner status');
-      if (!parsed.has('--skip-binary') && step !== 'updated') await reportDeploymentUpdate(home, state.transaction?.toVersion ?? currentVersion, !!state.transaction);
+      if (!parsed.has('--skip-binary') && step !== 'updated') await reportDeploymentUpdate(home, state.transaction?.toVersion ?? null, !!state.transaction);
     } else await refresh();
     return;
   }

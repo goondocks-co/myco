@@ -79,7 +79,7 @@ export async function checkWorkerServices(vaultDir: string, deps: import('./work
   const { deploymentUrl, listDeploymentMemberships } = await import('../member/registry.js');
   const { describeWorkerService, workerServiceWords, nativeDeploymentUrls } = await import('./worker-service.js');
   const { listWorkerUnits } = await import('../runner/service.js');
-  const { isLiveRunner, listRunnerRecords } = await import('../runner/runner-registry.js');
+  const { isLiveRunner, listRunnerRecordsResult } = await import('../runner/runner-registry.js');
   const { resolveHomeDir } = await import('../paths/home.js');
   const mycoHome = deps.mycoHome ?? resolveMycoHome({ cwd: resolveProjectRoot(vaultDir) });
   const urls = new Set([
@@ -87,7 +87,7 @@ export async function checkWorkerServices(vaultDir: string, deps: import('./work
     ...listWorkerUnits(deps.home ?? resolveHomeDir(), deps.platform).filter((unit) => unit.mycoHome === mycoHome).flatMap((unit) => unit.serverUrl === null ? [] : [unit.serverUrl]),
   ]);
   // A runner is reported as one; here only the worker service it replaced would be left to remove.
-  const runnerUrls = new Set(listRunnerRecords(mycoHome).filter(isLiveRunner).map(({ serverUrl }) => serverUrl));
+  const runnerUrls = new Set(listRunnerRecordsResult(mycoHome).records.filter(isLiveRunner).map(({ serverUrl }) => deploymentUrl(serverUrl)));
   const checks: DoctorCheck[] = [...urls].flatMap((url): DoctorCheck[] => {
     const service = describeWorkerService(url, { ...deps, mycoHome });
     if (service?.installed !== true && runnerUrls.has(url)) return [];

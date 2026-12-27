@@ -17,7 +17,7 @@ import { workerServiceSpec } from '@myco/runner/service.js';
 import { writeInstallMarker } from '@myco/install/managed-binary.js';
 import { run as loginMember } from '@myco/cli/login.js';
 import { fetchMycoReleases } from '@myco/upgrade/release-resolver.js';
-import { kickOperator } from '@myco/upgrade/operator-kick.js';
+import { kickOperator, kickTarget } from '@myco/upgrade/operator-kick.js';
 import { createHostedServer, operatorCommand } from '@myco/cli/server-operator.js';
 import { cloudflareClaimedMigrationLocation } from '@myco/server/cloudflare-stage.js';
 import { operatorAccess, operatorTarget } from '@myco/server/cloudflare-operator.js';
@@ -688,6 +688,7 @@ it('backs off before discovery and clears the delay on a successful detached kic
     return operatorCommand(['contact', home, String(time)]);
   };
   try {
+    operatorNotice.write(home, { message: 'An earlier refusal' });
     for (const minutes of [2, 4]) {
       await expect(dispatch()).rejects.toThrow('Missing Cloudflare deployment record');
       setSystemTime(Date.now() + (minutes - 1) * 60_000);
@@ -697,10 +698,20 @@ it('backs off before discovery and clears the delay on a successful detached kic
     }
     expect(fs.readFileSync(path.join(path.dirname(operatorKick.file(home)), 'operator.log'), 'utf8')).toContain('Failed. Missing Cloudflare deployment record');
     // An update someone waits for is held no longer than the first pause, however long the pause has grown.
-    operatorRecovery.delay(home, 'accepted', 60 * 60_000);
+    const accepted = randomUUID();
+    operatorRecovery.delay(home, accepted, 60 * 60_000);
     setSystemTime(Date.now() + 3 * 60_000);
-    expect(operatorRecovery.waiting(home, 'accepted')).toBe(true);
-    expect(operatorRecovery.waiting(home, 'accepted', 2 * 60_000)).toBe(false);
+    expect(operatorRecovery.waiting(home, accepted)).toBe(true);
+    expect(operatorRecovery.waiting(home, accepted, 2 * 60_000)).toBe(false);
+    attemptFile.write(home, { target: 'cloudflare', origin, account, database: old, databaseName: 'fixture', worker: 'fixture', memberId: 'operator', machineId: 'here', fingerprint: 'bound',
+      generation: 'one', servingVersion: old, servingRelease: '2.0.0', automaticPickup: true, v: 1, id: 'request', attempt: accepted, channel: 'stable', protocol: SERVER_UPDATE_PROTOCOL,
+      release, program: operatorProgram(home, release), digest: 'missing' } as Parameters<typeof attemptFile.write>[1]);
+    operatorKick.clear(home);
+    const kicked: string[] = [];
+    // Only the server this attempt is for says that someone waits for it.
+    for (const server of ['https://other.invalid', origin]) kickTarget(home, 'cloudflare', 'hint', server, () => { kicked.push(server); return { started: false }; });
+    expect(kicked).toEqual([origin]);
+    attemptFile.clear(home);
     operatorRecovery.clear(home);
     writeDeploymentRecord({ accountId: account, workerName: 'fixture', databaseName: 'fixture', bucketName: 'fixture',
       versionId: old, deployedAt: 'then', url: origin, databaseId: old }, home);
