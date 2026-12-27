@@ -40,6 +40,15 @@ export class ReleaseNotAnswering extends Error {
   }
 }
 
+/**
+ * What the server answers a signed-in request once its new release serves. After the first answer from that release,
+ * Cloudflare can still send a request to the version before, which refuses the newer schema: `old` tells that refusal.
+ */
+export function afterRelease<T>(release: string, read: () => Promise<T>, old: (error: unknown) => boolean, retry?: LifecycleOptions['readRetry']): Promise<T> {
+  return readCloudflarePropagation({ retry, read, windowMs: RELEASE_WINDOW_MS, confirmed: () => true, retryError: old })
+    .catch((error: unknown) => { throw old(error) ? new ReleaseNotAnswering(release, error) : error; });
+}
+
 function unattendedRunner(raw: CommandRunner = cloudflareRunner()): CommandRunner {
   return { run(command, args, run) {
     if (run?.stdio) throw new Error('Server updates require a noninteractive command.');

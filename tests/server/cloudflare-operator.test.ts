@@ -287,12 +287,15 @@ echo '${JSON.stringify(identity)}'
       await expect(operateServer(owner, next)).rejects.toThrow('interrupted');
       expect(results()).toEqual(held);
     }
+    fs.writeFileSync(file('version-before'), 'stays');
+    await expect(operateServer(owner, 'recover')).rejects.toThrow('has not answered with it yet');
+    fs.writeFileSync(file('version-before'), 'once');
     fs.writeFileSync(file('propagating'), 'stale');
     const progress: string[] = [];
     await operateServer({ ...owner, terminal: (_stream, bytes) => progress.push(bytes.toString()),
       report: () => { throw new Error('buffered terminal progress'); } }, 'recover');
     expect(progress.join('')).toContain('Server update');
-    expect(fs.existsSync(file('propagating'))).toBe(false);
+    expect([file('propagating'), file('version-before')].map(name => fs.existsSync(name))).toEqual([false, false]);
     expect(results()).toEqual([expect.objectContaining({ result: 'updated', state: 'settled', release })]);
     expect(fs.readFileSync(file('switched'), 'utf8')).toBe('activated');
     expect(attemptFile.read(owner.mycoHome)).toBeNull();

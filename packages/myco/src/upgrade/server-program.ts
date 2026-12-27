@@ -3,7 +3,7 @@ import { confirm } from '../setup/prompt.js';
 import { advanceServerUpdateSql, reconcileServingSql, SERVER_UPDATE_PROTOCOL, serverChannel, updateEligibility, acceptServerUpdateSql, refuseServerUpdateSql, reportServerUpdateSql, type UpdateResult, type UpdateAttempt } from '@goondocks/myco-shared/server-update';
 import { getPluginVersion } from '../version.js';
 import { CLOUDFLARE_ROLLBACK_COMMAND } from '../server/cloudflare-update-receipt.js';
-import { OperatorRefusal, ReleaseNotAnswering } from '../server/cloudflare-operator.js';
+import { afterRelease, OperatorRefusal, ReleaseNotAnswering } from '../server/cloudflare-operator.js';
 import { awaitOperatorLock, withOperatorLock } from '../runtime/operator-lock.js';
 import { operatorState, requireTarget, sameTarget, type Binding, type Journal } from '../runtime/operator-state.js';
 import { afterRunnerUpdate, outsideRunnerUpdate } from '../runner/update.js';
@@ -275,8 +275,12 @@ export async function settleAttempt(operator: Operator, options: OperatorOptions
     if (equal) return await finish({ result: 'no_update' });
     if (!candidate) throw new Error('The requested release is not serving.');
     await db.confirm(held.release);
-    try { await options.settings(held.origin); }
-    catch (error) {
+    try {
+      const answers = () => options.settings(held.origin);
+      await (options.local ? answers()
+        : afterRelease(held.release, answers, error => error instanceof OperatorMaintenance, options.readRetry));
+    } catch (error) {
+      if (error instanceof ReleaseNotAnswering) throw error;
       throw new Error(`${String(error)}. Check access with myco login ${held.origin}, then run myco server update --target ${held.target}.`, { cause: error });
     }
     return await finish({ result: 'updated', successor: candidate });
