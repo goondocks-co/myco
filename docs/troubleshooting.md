@@ -58,8 +58,6 @@ This revokes this machine's member credential and removes its local connections 
 
 If the server is unreachable, `myco logout <address> --local-only` removes local connections without revoking the remote credential. Ask an administrator to stop that machine's access in the dashboard. Then sign in to the intended server and reconnect the repository.
 
-On a machine joined to two servers, an agent's Myco tools may reach only one of them. Check Doctor before relying on both ([#1724](https://github.com/goondocks-co/myco/issues/1724)).
-
 ## Capturing
 
 ### A repository is not captured

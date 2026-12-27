@@ -17,6 +17,7 @@ import path from 'node:path';
 import { issueEnrollmentAuthority } from '@myco-server-worker/auth/enrollment.js';
 import { run } from '@myco/cli/login.js';
 import { run as logout } from '@myco/cli/logout.js';
+import { runJoin } from '@myco/cli/member.js';
 import { readDefaultDeployment } from '@myco/member/default-deployment.js';
 import { rootKeyFor } from '@myco/member/auto-join.js';
 import { mintId, promptEvent } from '@myco/member/envelope.js';
@@ -123,12 +124,37 @@ describe('myco login', () => {
     expect(held(none)).toEqual(['[]']);
   });
 
-  it('records the first Deployment it signs in to as the one new repositories join, and moves it only with --default (#1547)', async () => {
-    // Three Deployments, each its own store: a machine joins each once, as a member of that one.
+  /** Three Deployments, each its own store: a machine joins each once, as a member of that one. */
+  const severalDeployments = () => {
     const at = { s: unjoinedRig(), t: unjoinedRig(), u: unjoinedRig() };
     const fetchAll = ((input: RequestInfo | URL, init?: RequestInit) => at[new URL(new Request(input, init).url).host as 's' | 't' | 'u'].fetch(input as never, init)) as typeof fetch;
-    const rig = { ...at.s, fetch: fetchAll } as ReturnType<typeof unjoinedRig>;
     const link = async (host: 's' | 't' | 'u') => `https://${host}/join#${(await issueEnrollmentAuthority(at[host].env.db, Date.now(), { issuer: { kind: 'operator' }, role: 'member' })).key}`;
+    return { rig: { ...at.s, fetch: fetchAll } as ReturnType<typeof unjoinedRig>, link };
+  };
+
+  it('keeps a repository on the Deployment it was moved to, until another is named', async () => {
+    const { rig, link } = severalDeployments();
+    execFileSync('git', ['remote', 'add', 'origin', 'https://github.com/a-person/diary.git'], { cwd: root });
+    const asked: string[] = [];
+    const cli = { ...deps(rig), cwd: root, agents: () => [], ask: async (question: string) => { asked.push(question); return null; } };
+    const joins = async (...args: string[]) => { out.length = 0; err.length = 0; await runJoin(args, cli); process.exitCode = 0; return readRegistryEntry(root, home)?.serverUrl; };
+    expect(await run([await link('s')], cli)).toBe(true);
+    expect(await joins('--new')).toBe('https://s');
+    out.length = asked.length = 0;
+    expect(await run([await link('t')], cli)).toBe(true);
+    expect(asked).toEqual([]);
+    expect(out.join('\n')).toContain(`${fs.realpathSync(root)} still sends its sessions to https://s. To send them to https://t instead, run \`myco member join https://t\` in it.`);
+
+    expect(await joins('https://t', '--new')).toBe('https://t');
+    expect(await joins()).toBe('https://t');
+    expect(await logout(['https://t'], cli)).toBe(true);
+    expect(await joins()).toBeUndefined();
+    expect(err.join('\n')).toMatch(/sent its sessions to https:\/\/t.*`myco login https:\/\/t` first.*`myco member join https:\/\/s`/);
+    expect(await joins('https://s')).toBe('https://s');
+  });
+
+  it('records the first Deployment it signs in to as the one new repositories join, and moves it only with --default (#1547)', async () => {
+    const { rig, link } = severalDeployments();
     expect(await run([await link('s')], deps(rig))).toBe(true);
     expect(readDefaultDeployment(home)?.serverUrl).toBe('https://s');
     expect(await run([await link('t')], deps(rig))).toBe(true);

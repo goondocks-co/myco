@@ -74,6 +74,8 @@ myco member join
 
 Choose an existing project or create one when asked. To choose directly, use `myco member join --project <id-or-name>` or `myco member join --new [name]`. Only Git repositories capture. `myco member status` shows connected repositories and those that are still joining or could not join.
 
+A machine can be signed in to two Mycos, such as your team's and your own. New repositories keep joining the first one; `myco login --default <address>` changes which. A connected repository stays with its Myco, also when you run `myco member join` in it again. To move it, name the other: `myco member join <address>`.
+
 Joining a repository to another Myco moves only what comes next: the sessions it already sent stay on the server it leaves. The command says which server that is and how many of your own sessions are still there:
 
 ```text
@@ -126,4 +128,3 @@ myco logout <address>
 
 This revokes this machine's member credential for that Myco and removes its local connections. Captured data is kept. Other Mycos and runner registrations remain in place. Agent configuration is updated separately for each agent. If logout reports that it could not finish updating an agent, fix the named file problem and rerun the same logout command, even if the local connection has already been removed. If the server is unreachable, `myco logout <address> --local-only` removes the local connection without revoking the server credential; an administrator can stop it in the dashboard.
 
-**Known limit:** on a machine joined to two Deployments, an agent's Myco tools may reach only one of them. Check `myco doctor` before relying on tools across both ([#1724](https://github.com/goondocks-co/myco/issues/1724)).

@@ -29,7 +29,7 @@ export { MemberRepairBusyError } from './member-repair.js';
  */
 import { IDENTITY_LINK_TTL_MS, INVITE_CONTROLS, RESOLVE_PROJECT_PATH, REPOSITORY_HELD_CODE } from '@goondocks/myco-shared/member-protocol';
 import { seedMachineSettings } from '../member/machine-settings.js';
-import { askedAsAnother, autoJoinIdentityIssues, listAutoJoinStates, pendingImportHolds, repositoryAt, rootKeysFor, foldersAwaitingProject, markLeft, silentRepository } from '../member/auto-join.js';
+import { askedAsAnother, autoJoinIdentityIssues, listAutoJoinStates, pendingImportHolds, repositoryAt, rootKeysFor, foldersAwaitingProject, listLeftRepositories, markLeft, silentRepository } from '../member/auto-join.js';
 import { leftBehindLines, replacedLines } from './left-behind.js';
 import { forgetAbsentRepository, optOut, reportRepositoryLeft, settleConnection } from './member-auto-join.js';
 import { repositoryFolder } from './home-observations.js';
@@ -349,6 +349,17 @@ export const MEMBER_PROJECTS_LIST_PATH = '/members/projects/list';
 /** A project on the member's Deployment, as `POST /members/projects/list` answers it. */
 interface DeploymentProject { projectId: string; name: string; sessionCount: number }
 
+/** The Deployment a repository sends its sessions to, or sent them to before it was left. A join that names no address keeps to it, so no repository moves to another Myco unasked. */
+function repositoryDeployment(root: string, mycoHome: string): string | undefined {
+  const entry = readRegistryEntryResult(root, mycoHome);
+  if (entry.status === 'present') return deploymentUrl(entry.entry.serverUrl);
+  const identity = canonicalRootIdentity(root);
+  for (const mark of listLeftRepositories(mycoHome)) {
+    if (!('error' in mark) && mark.serverUrl !== undefined && mark.root !== undefined && canonicalRootIdentity(mark.root) === identity) return deploymentUrl(mark.serverUrl);
+  }
+  return undefined;
+}
+
 /**
  * `myco member join [<server-url>] [--project <id|name> | --new [name]] [--root <dir>] [--no-agents]`: connect the folder
  * this runs in to a project on the Deployment this machine is a member of, over the membership `myco login` recorded,
@@ -363,7 +374,12 @@ async function connectFolder(
   if (!isSafeProjectRoot(root)) return fail(`${root} is not a project directory; run this inside the repository to connect`);
   const chosen = homeChoiceFor(deps, root);
   const mycoHome = chosen.home;
-  const selected = selectedDeploymentMembership(mycoHome, parsed.serverUrl);
+  const kept = parsed.serverUrl === undefined ? repositoryDeployment(root, mycoHome) : undefined;
+  const selected = selectedDeploymentMembership(mycoHome, parsed.serverUrl ?? kept);
+  if (selected === null && kept !== undefined) {
+    const others = listDeploymentMemberships(mycoHome).map(membership => `\`myco member join ${deploymentUrl(membership.serverUrl)}\``);
+    return fail(`${root} sent its sessions to ${kept}, and this machine is not signed in there — run \`myco login ${kept}\` first${others.length === 0 ? '' : `. To send them elsewhere from now on, run ${others.join(' or ')}`}`);
+  }
   const memberships = selected === null ? [] : [selected];
   // A pin chose this home: say so before anything reads its credential, and refuse where it holds none. A pin that sends
   // the folder away from this machine's own home never has one of that home's memberships picked for it.
@@ -1934,7 +1950,9 @@ export const MEMBER_COMMANDS: Record<string, MemberCommandRegistration> = {
     help: `  join [--project <id|name> | --new [name]] [--root <dir>] [--no-agents] [<server-url>]
                      Connect the repository you are in to a project on the Deployment this machine is
                      signed in to (\`myco login\`): an existing one by id or name, or a new one (named
-                     for the folder unless you name it). With neither, use the project bound to the
+                     for the folder unless you name it). On a machine with two, a repository stays with
+                     the one it sends to, or last sent to; name the other to move it there.
+                     With no project named, use the project bound to the
                      repository's remote or ask which project to connect. Your agents
                      are set up to capture there; --no-agents leaves them as they are.
   join <server-url> --project <id> (--token-stdin | --token-env <NAME>) [--root <dir>] [--provision <agent>]

@@ -211,9 +211,7 @@ Where supported, Myco can supply project instructions at session start and relev
 
 Cursor, Grok Build and OpenCode use a small local connection to reach Myco's tools. They read and write the same project knowledge as the other agents.
 
-**Known limit:** with two Deployments on one machine, an agent's Myco tools may reach only one. Use `myco doctor` to check the setup ([#1724](https://github.com/goondocks-co/myco/issues/1724)).
-
-For connected projects on a machine with two Deployments, Claude Code uses private project entries in its user configuration, keyed by the canonical repository root shared by subfolders and worktrees. Codex and Grok Build resolve tools from the session folder. Claude Code accepts trust for the project or an ancestor folder; Myco leaves that trust decision to you. After a repository auto-joins, its waiting session receives a notice to reconnect Myco tools with `/mcp`. Doctor names each project's tools destination and any missing trust. Cursor and OpenCode still have the routing limit above.
+On a machine signed in to two Mycos, an agent's tools reach the one its repository is connected to. Claude Code uses private project entries in its user configuration, keyed by the canonical repository root shared by subfolders and worktrees. Codex and Grok Build resolve tools from the session folder, and Cursor and OpenCode from the folders they have open. Cline doesn’t tell Myco its folder, so on such a machine its tools can’t choose. Claude Code accepts trust for the project or an ancestor folder; Myco leaves that trust decision to you. After a repository auto-joins, its waiting session receives a notice to reconnect Myco tools with `/mcp`. Doctor names each project's tools destination and any missing trust.
 
 ## Who sees what
 
