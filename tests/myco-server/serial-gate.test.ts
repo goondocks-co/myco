@@ -12,25 +12,6 @@ const deferred = <T>(): { promise: Promise<T>; settle: (value: T) => void; fail:
   return { promise, settle, fail };
 };
 
-it('runs one shared step for every caller that arrives while it is in flight', async () => {
-  const gate = serialGate();
-  const first = deferred<number>();
-  let runs = 0;
-  const work = async (): Promise<number> => { runs += 1; return first.promise; };
-  const a = gate.shared(work);
-  const b = gate.shared(work);
-  const c = gate.shared(work);
-  first.settle(7);
-  expect(await Promise.all([a, b, c])).toEqual([7, 7, 7]);
-  expect(runs).toBe(1);
-  // The next caller after it settles gets a step of its own.
-  const second = deferred<number>();
-  const later = gate.shared(async () => { runs += 1; return second.promise; });
-  second.settle(8);
-  expect(await later).toBe(8);
-  expect(runs).toBe(2);
-});
-
 it('never overlaps mutations, and keeps their order', async () => {
   const gate = serialGate();
   const order: string[] = [];

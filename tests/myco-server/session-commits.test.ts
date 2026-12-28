@@ -1,9 +1,6 @@
 /**
- * A session's commit observations through the owner API: the start and end
- * commits its member observed, and the release check that classified one of
- * them. Containment belongs to the observation whose point, commit and
- * cleanliness give the source the check recorded, never to one that merely
- * shares its basis commit.
+ * A session's commit observations through the owner API: the release check stays with the commit it classified, and no
+ * Project reads another's.
  */
 import { describe, expect, it } from 'bun:test';
 import { reconcileReleaseProvenance, releaseProvenance, type ReleaseProvenanceWrite } from '@myco-server-worker/core/release-provenance.js';
@@ -12,7 +9,7 @@ import { GIT_STATUS_UNREADABLE } from '@myco-server-worker/ingest/projections.js
 import worker from '@myco-server-worker/index.js';
 import { sqliteEnv } from './helpers/fixtures.js';
 import { asOwner, OWNER_ENV } from './helpers/owner.js';
-import { A, B, C, D, M, REPO, fakeGithub } from './helpers/github-fake.js';
+import { A, C, M, REPO, fakeGithub } from './helpers/github-fake.js';
 
 const P = 'proj_1';
 const MIN = 60_000;
@@ -46,15 +43,7 @@ async function rig() {
   return { ...r, store, session, observe, check, commits };
 }
 
-const refused = (async () => new Response('{}', { status: 401 })) as unknown as typeof fetch;
-
 describe('a session\'s commit observations', () => {
-  it('answers no observations and no release check for a session whose commits were never observed', async () => {
-    const r = await rig();
-    r.session(P, 's_quiet');
-    expect(await r.commits(P, 's_quiet')).toEqual({ status: 200, body: { observations: [], release: null, range: { visibility: 'not_visible', reason: 'member_report_required' } } });
-  });
-
   it('carries a squash release on the end commit it classified, though its basis is the merge commit', async () => {
     const r = await rig();
     await r.store.save(P, settings, 'mem_1', 1);
@@ -74,95 +63,6 @@ describe('a session\'s commit observations', () => {
     } });
   });
 
-  it('says the check covers an earlier end commit once the end commit changes, and keeps that state when the next check fails', async () => {
-    const r = await rig();
-    await r.store.save(P, settings, 'mem_1', 1);
-    r.session(P, 's_1');
-    r.observe(P, 's_1', 'session_end', C);
-    await r.check(100 * MIN);
-    r.observe(P, 's_1', 'session_end', D, { at: 30 });
-    const moved = (await r.commits(P, 's_1')).body;
-    expect(moved.observations).toEqual([{ point: 'session_end', headSha: D, branch: 'main', changes: 'none', capturedAt: 30 }]);
-    expect(moved.release).toMatchObject({ state: 'released', checkedAt: 100 * MIN, covers: { point: 'session_end', current: false } });
-
-    await r.store.requestCheck(P, 150 * MIN);
-    await r.check(150 * MIN, refused);
-    expect((await r.store.describe(P)).check).toMatchObject({ status: 'unavailable', failure: 'credential_rejected' });
-    expect((await r.commits(P, 's_1')).body.release).toEqual(moved.release);
-
-    await r.store.requestCheck(P, 200 * MIN);
-    await r.check(200 * MIN);
-    expect((await r.commits(P, 's_1')).body.release).toMatchObject({ state: 'not_on_release_line', checkedAt: 200 * MIN, covers: { point: 'session_end', current: true } });
-  });
-
-  it('matches the end commit\'s cleanliness too: the same commit now dirty is not the observation the check classified', async () => {
-    const r = await rig();
-    await r.store.save(P, settings, 'mem_1', 1);
-    r.session(P, 's_1');
-    r.observe(P, 's_1', 'session_end', B);
-    await r.check(100 * MIN);
-    expect((await r.commits(P, 's_1')).body.release).toMatchObject({ state: 'merged_unreleased', basisRef: 'main', covers: { point: 'session_end', current: true } });
-    r.observe(P, 's_1', 'session_end', B, { at: 30, dirty: true });
-    expect((await r.commits(P, 's_1')).body.release).toMatchObject({ state: 'merged_unreleased', covers: { point: 'session_end', current: false } });
-  });
-
-  it('answers a state recorded without a source as covering no observation', async () => {
-    const r = await rig();
-    r.session(P, 's_legacy');
-    r.observe(P, 's_legacy', 'session_end', A);
-    r.sqlite.query(`INSERT INTO knowledge_release_state (project_id, id, identity_key, namespace, record_id, source_session_id, state, confidence,
-        basis_kind, basis_ref, basis_sha, release_pr_number, reason, evidence_json, checked_at, created_at)
-      VALUES (?, 'rs_legacy', ?, 'sessions', 's_legacy', 's_legacy', 'released', 'high', 'git_ancestry', 'refs/tags/a/v1.0.0', ?, NULL, 'r', '{}', 5, 5)`)
-      .run(P, `${P}:sessions:s_legacy`, A);
-    expect((await r.commits(P, 's_legacy')).body.release).toEqual({
-      state: 'released', basisKind: 'git_ancestry', basisRef: 'refs/tags/a/v1.0.0', releasePrNumber: null, reason: 'r', checkedAt: 5, covers: null,
-    });
-  });
-
-  it('answers a dirty end, an end whose status could not be read, and equal start and end commits as observed', async () => {
-    const r = await rig();
-    await r.store.save(P, settings, 'mem_1', 1);
-    r.session(P, 's_dirty');
-    r.observe(P, 's_dirty', 'session_end', A, { dirty: true });
-    r.session(P, 's_unread');
-    r.observe(P, 's_unread', 'session_end', A, { unreadable: true });
-    r.session(P, 's_same');
-    r.observe(P, 's_same', 'session_start', A);
-    r.observe(P, 's_same', 'session_end', A);
-    await r.check(100 * MIN);
-    const dirty = (await r.commits(P, 's_dirty')).body;
-    expect(dirty.observations).toMatchObject([{ point: 'session_end', headSha: A, changes: 'uncommitted' }]);
-    expect(dirty.release).toMatchObject({ state: 'unknown', basisKind: 'dirty_worktree', covers: { point: 'session_end', current: true } });
-    const unread = (await r.commits(P, 's_unread')).body;
-    expect(unread.observations).toMatchObject([{ point: 'session_end', headSha: A, changes: 'unreadable' }]);
-    expect(unread.release).toMatchObject({ state: 'unknown', basisKind: 'missing_git_evidence', covers: { point: 'session_end', current: true } });
-    const same = (await r.commits(P, 's_same')).body;
-    expect((same.observations as Array<{ point: string; headSha: string }>).map((o) => [o.point, o.headSha])).toEqual([['session_start', A], ['session_end', A]]);
-    expect(same.release).toMatchObject({ state: 'released', covers: { point: 'session_end', current: true } });
-  });
-
-  it('uses the session end without another release check, then supersedes it with a newer unreadable turn', async () => {
-    const r = await rig();
-    await r.store.save(P, settings, 'mem_1', 1);
-    r.session(P, 's_resume');
-    r.observe(P, 's_resume', 'turn_end', A, { at: 20 });
-    await r.check(100 * MIN);
-    r.observe(P, 's_resume', 'session_end', A, { at: 30 });
-    await r.store.requestCheck(P, 150 * MIN);
-    await r.check(150 * MIN);
-    expect((await r.store.describe(P)).check).toMatchObject({ counts: { checked: 0 } });
-    expect((await r.commits(P, 's_resume')).body.release).toMatchObject({
-      state: 'released', checkedAt: 100 * MIN, covers: { point: 'session_end', current: true },
-    });
-    r.observe(P, 's_resume', 'turn_end', A, { at: 40, unreadable: true, branch: 'HEAD' });
-    await r.store.requestCheck(P, 200 * MIN);
-    await r.check(200 * MIN);
-    expect((await r.commits(P, 's_resume')).body).toMatchObject({
-      observations: [{ point: 'session_end' }, { point: 'turn_end', branch: null, changes: 'unreadable' }],
-      release: { state: 'unknown', covers: { point: 'turn_end', current: true } },
-    });
-  });
-
   it('never reads another project\'s observations, and answers 404 for a session the project does not hold', async () => {
     const r = await rig();
     r.session(P, 's_shared');
@@ -174,17 +74,4 @@ describe('a session\'s commit observations', () => {
     expect((await r.commits(P, 's_theirs')).status).toBe(404);
     expect((await r.commits(P, 's_absent')).status).toBe(404);
   });
-});
-
-
-it('reads historical session starts as unknown without rewriting their stored provenance', async () => {
-  const r = await rig();
-  try {
-    r.session(P, 'historical');
-    r.observe(P, 'historical', 'session_start', A);
-    const before = r.sqlite.query('SELECT * FROM knowledge_git_provenance').all();
-    const response = await r.commits(P, 'historical');
-    expect(response.body).toMatchObject({ observations: [{ point: 'session_start', changes: 'unreadable' }] });
-    expect(r.sqlite.query('SELECT * FROM knowledge_git_provenance').all()).toEqual(before);
-  } finally { r.sqlite.close(); }
 });

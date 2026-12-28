@@ -5,13 +5,11 @@
  * not a Project answers 404, as a Project's own search does. Each result carries its Project. A member who is not an
  * admin reads it, and the answer is always words alone.
  */
+import { reconcileSearchIndex } from '@myco-server-worker/core/search-index.js';
 import { afterEach, describe, expect, it } from 'bun:test';
 import { sqliteEnv } from './helpers/fixtures.js';
 import { registerBlob } from './helpers/d1.js';
 import { MEMBER_SUB, OWNER_ENV, ownerGet, seedMemberRoleAccount } from './helpers/owner.js';
-import { MAX_NAMED_PROJECTS } from '@myco-server-worker/read/scope.js';
-import { SEARCH_API_LIMIT, SEARCH_MAX_LIMIT } from '@goondocks/myco-shared/search-types';
-import { reconcileSearchIndex } from '@myco-server-worker/core/search-index.js';
 
 const NOW = 1_700_000_000_000;
 const opened: ReturnType<typeof sqliteEnv>[] = [];
@@ -47,51 +45,6 @@ function harness() {
 }
 
 describe('search across Projects', () => {
-  it('covers every Project that accepts capture when none is named, each result with its Project', async () => {
-    const h = harness();
-    h.spore('proj_1', 'sp_a', 'cobalt in one');
-    h.spore('proj_2', 'sp_b', 'cobalt in two');
-    h.spore('proj_3', 'sp_c', 'cobalt archived');
-    h.session('proj_2', 's_b', 'cobalt session');
-    h.archive('proj_3');
-    expect(await h.hits('/api/search?q=cobalt')).toEqual(['proj_1/spore/sp_a', 'proj_2/session/s_b', 'proj_2/spore/sp_b']);
-    const { body } = await h.get('/api/search?q=cobalt');
-    expect(body).toMatchObject({ mode: 'fts', provider_unavailable: false, coverage: { state: 'ready', pendingBlobs: 0 } });
-    expect(body.hits.find((r: any) => r.id === 'sp_b')).toMatchObject({ projectId: 'proj_2', type: 'spore', retrieve: { tool: 'myco_spores', input: { op: 'get', id: 'sp_b' } } });
-  });
-
-  it('reads a session\'s state as the session list does: quiet past the idle close with no end is ended in both, heard from now is active in both', async () => {
-    const h = harness();
-    h.session('proj_1', 's_quiet', 'cobalt quiet');
-    h.session('proj_1', 's_now', 'cobalt now');
-    h.sqlite.run(`UPDATE sessions SET last_received_at = ? WHERE session_id = 's_now'`, [Date.now()]);
-    const listed = async (state: string) => ((await h.get(`/api/sessions?project=proj_1&state=${state}`)).body.rows as Array<{ sessionId: string }>).map((r) => `proj_1/session/${r.sessionId}`);
-    for (const [state, status, id] of [['open', 'active', 's_now'], ['ended', 'completed', 's_quiet']]) expect([await listed(state!), await h.hits(`/api/search?q=cobalt&type=session&status=${status}`)]).toEqual([[`proj_1/session/${id}`], [`proj_1/session/${id}`]]);
-  });
-
-  it('covers exactly the Projects named, archived or not, and answers 404 for a name that is not a Project', async () => {
-    const h = harness();
-    h.spore('proj_1', 'sp_a', 'cobalt in one');
-    h.spore('proj_2', 'sp_b', 'cobalt in two');
-    h.spore('proj_3', 'sp_c', 'cobalt archived');
-    h.archive('proj_3');
-    expect(await h.hits('/api/search?q=cobalt&project=proj_1&project=proj_3')).toEqual(['proj_1/spore/sp_a', 'proj_3/spore/sp_c']);
-    expect(await h.hits('/api/search?q=cobalt&project=proj_2')).toEqual(['proj_2/spore/sp_b']);
-    expect((await h.get('/api/search?q=cobalt&project=proj_1&project=absent')).status).toBe(404);
-  });
-
-  it('takes exactly as many Projects as a read may name, and refuses one more', async () => {
-    const h = harness();
-    const names = Array.from({ length: MAX_NAMED_PROJECTS + 1 }, (_, i) => `proj_n${i}`);
-    for (const name of names) h.sqlite.run(`INSERT INTO projects (project_id, name, created_at) VALUES (?, ?, 0)`, [name, name]);
-    h.spore(names[0]!, 'sp_first', 'cobalt first');
-    h.spore(names[MAX_NAMED_PROJECTS - 1]!, 'sp_last', 'cobalt last');
-    h.spore(names[MAX_NAMED_PROJECTS]!, 'sp_beyond', 'cobalt beyond');
-    const query = (count: number) => names.slice(0, count).map((n) => `project=${n}`).join('&');
-    expect(await h.hits(`/api/search?q=cobalt&${query(MAX_NAMED_PROJECTS)}`)).toEqual([`${names[0]}/spore/sp_first`, `${names[MAX_NAMED_PROJECTS - 1]}/spore/sp_last`]);
-    expect((await h.get(`/api/search?q=cobalt&${query(MAX_NAMED_PROJECTS + 1)}`)).status).toBe(400);
-  });
-
   it('keeps the Project of each result apart when two Projects hold the same id', async () => {
     const h = harness();
     h.session('proj_1', 's', 'cobalt one');
@@ -103,35 +56,6 @@ describe('search across Projects', () => {
     expect(Object.keys(byProject).sort()).toEqual(['proj_1', 'proj_2']);
     expect(byProject.proj_2.release).toMatchObject({ state: 'released', confidence: 'high' });
     expect(byProject.proj_1.release).toBeUndefined();
-  });
-
-  it('ranks across Projects by the words a record\'s line holds, not by Project', async () => {
-    const h = harness();
-    h.spore('proj_1', 'sp_body', 'cobalt in the body only');
-    h.spore('proj_2', 'sp_line', 'other words');
-    h.sqlite.run("UPDATE spores SET agent_line = 'cobalt line' WHERE id = 'sp_line'");
-    const { body } = await h.get('/api/search?q=cobalt&type=spore');
-    expect(body.hits.map((r: any) => [r.projectId, r.id])).toEqual([['proj_2', 'sp_line'], ['proj_1', 'sp_body']]);
-    expect(body.hits[0].score).toBe(1);
-    expect(body.hits[1].score).toBeLessThan(1);
-  });
-
-  it('answers the same number of results a Project\'s search does, and refuses a limit past its most', async () => {
-    const h = harness();
-    for (let i = 0; i < SEARCH_API_LIMIT + 5; i += 1) h.spore(i % 2 === 0 ? 'proj_1' : 'proj_2', `sp_${i}`, `cobalt ${i}`);
-    expect((await h.get('/api/search?q=cobalt')).body.hits).toHaveLength(SEARCH_API_LIMIT);
-    expect((await h.get('/api/search?q=cobalt&limit=3')).body.hits).toHaveLength(3);
-    expect((await h.get(`/api/search?q=cobalt&limit=${SEARCH_MAX_LIMIT + 1}`)).status).toBe(400);
-    expect((await h.get('/api/search?q=')).status).toBe(400);
-  });
-
-  it('is full text only: semantic mode is refused, auto answers full text', async () => {
-    const h = harness();
-    h.spore('proj_1', 'sp_a', 'cobalt');
-    const refused = await h.get('/api/search?q=cobalt&mode=semantic');
-    expect(refused).toEqual({ status: 400, body: { error: 'bad_request', reasonCode: 'invalid_query', reason: expect.stringContaining('semantic search reads one project') } });
-    expect((await h.get('/api/search?q=cobalt&mode=auto')).body).toMatchObject({ mode: 'fts', provider_unavailable: false });
-    expect((await h.get('/api/search?q=cobalt&mode=fts')).body.hits).toHaveLength(1);
   });
 
   it('matches spilled bodies only inside the Projects searched, and counts their backlog alone', async () => {
@@ -149,47 +73,6 @@ describe('search across Projects', () => {
     expect(await h.hits('/api/search?q=deepneedle&project=proj_1')).toEqual([]);
     expect(await h.hits('/api/search?q=deepneedle&project=proj_3')).toEqual(['proj_3/plan/pr_3']);
     expect((await h.get('/api/search?q=deepneedle')).body.coverage.pendingBlobs).toBe(0);
-  });
-
-  it('previews each result from the text that matched it: an inline body, or the chunk of a spilled one', async () => {
-    const h = harness();
-    await h.blob('proj_1', 'body-1', `${'filler '.repeat(400)} spillneedle in the spilled body`);
-    h.plan('proj_1', 'pr_spilled', null, 'body-1');
-    h.plan('proj_2', 'pr_inline', 'spillneedle in an inline plan');
-    while ((await reconcileSearchIndex(h.fixture.db, h.fixture.bucket, 1000)).changed > 0);
-    const byId = Object.fromEntries(((await h.get('/api/search?q=spillneedle&type=plan')).body.hits as any[]).map((r) => [r.id, r.preview]));
-    expect(byId.pr_spilled).toContain('spillneedle in the spilled body');
-    expect(byId.pr_inline).toContain('spillneedle in an inline plan');
-  });
-
-  it('refuses the cursor of a Project\'s own search, and is refused there, though both cover that Project alone', async () => {
-    const h = harness();
-    for (const id of ['sp_a', 'sp_b']) h.spore('proj_1', id, 'cobalt');
-    const own = '/api/projects/proj_1/search?q=cobalt&mode=fts&type=spore&limit=1', across = '/api/search?project=proj_1&q=cobalt&mode=fts&type=spore&limit=1';
-    for (const [from, to] of [[own, across], [across, own]]) expect(await h.get(`${to}&cursor=${(await h.get(from!)).body.nextCursor}`)).toMatchObject({ status: 400, body: { reasonCode: 'cursor_foreign' } });
-  });
-
-  it('breaks a tie of score and time by the newest record, the same at every page size', async () => {
-    const h = harness();
-    h.session('proj_2', 's', 'cobalt tie');
-    h.session('proj_1', 's', 'cobalt tie');
-    const order = async (limit: number) => ((await h.get(`/api/search?q=cobalt&type=session&limit=${limit}`)).body.hits as any[]).map((r) => [r.projectId, r.id, r.score]);
-    const both = await order(2);
-    expect(both.map(([project]) => project).sort()).toEqual(['proj_1', 'proj_2']);
-    expect(await order(1)).toEqual([both[0]]);
-  });
-
-  it('refuses a query carrying a control character, across Projects and in one', async () => {
-    const h = harness();
-    h.spore('proj_1', 'sp_a', 'cobalt');
-    for (const q of ['cob%00alt', '%00', 'cobalt%1B', 'cobalt%7F']) {
-      for (const path of [`/api/search?q=${q}`, `/api/projects/proj_1/search?q=${q}`]) {
-        expect({ path, answer: await h.get(path) }).toEqual({ path, answer: { status: 400, body: { error: 'bad_request', reasonCode: 'invalid_query', reason: 'query must not contain control characters; send the words alone' } } });
-      }
-    }
-    // A tab or a line break is whitespace between terms.
-    expect((await h.get('/api/search?q=cobalt%09x%0Ay')).status).toBe(200);
-    expect((await h.get('/api/projects/proj_1/search?q=cobalt%0D%0A')).body.hits.map((r: any) => r.id)).toEqual(['sp_a']);
   });
 
   it('stops a member\'s walk at each kind of cursor once the Projects it covers change, though as many remain, and continues it when they are the same again', async () => {

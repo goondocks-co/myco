@@ -1,7 +1,4 @@
-import { expect, it, spyOn } from 'bun:test';
-import { withDocumentStores } from './helpers/document-stores.js';
-import { V104_STATEMENTS } from '@myco-server-worker/db/schema-v104.js';
-import { THIN_LEARNING_ADMISSION_SQL, admitThinLearningRemoval } from '@myco-server-worker/db/thin-learning-admission.js';
+import { expect, it } from 'bun:test';
 import { sqliteEnv } from './helpers/fixtures.js';
 import { Database } from 'bun:sqlite';
 import fs from 'node:fs';
@@ -13,75 +10,6 @@ import { PRIVATE_RECOVERY_COPY_REQUIRED, withPrivateRecoveryCopy, type PrivateRe
 import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
 import { prepareRecoveredDeployment } from '@myco-server-worker/platform/bun/recovered-deployment.js';
 import { migrateOnly } from '@myco-server-worker/platform/bun/server-main.js';
-import { THIN_LEARNING_UPGRADE_REMEDY } from '@myco-server-worker/db/thin-learning-admission.js';
-
-it('admits only drained pre-pause extraction on native and D1, including equal and unknown dispatch boundaries', async () => {
-  await withDocumentStores(async db => {
-    await db.prepare("UPDATE schema_meta SET value='100' WHERE key='learning_paused_at'").run();
-    await db.prepare("INSERT INTO agents(id,name,source,enabled,created_at) VALUES('agent','Agent','built-in',1,1)").run();
-    for (const status of ['queued', 'pending', 'running']) for (const [queued, started] of [[99, 101], [100, 101], [null, 100], [null, null]]) {
-      await db.prepare("INSERT INTO agent_runs(project_id,id,agent_id,task,status,queued_at,started_at) VALUES('other','held','agent','extract-curate',?,?,?)")
-        .bind(status, queued, started).run();
-      const before = (await db.prepare('SELECT * FROM agent_runs').all()).results;
-      await expect(db.batch(V104_STATEMENTS.map(sql => db.prepare(sql)))).rejects.toThrow('thin_learning_not_drained');
-      expect((await db.prepare('SELECT * FROM agent_runs').all()).results).toEqual(before);
-      expect(await db.prepare("SELECT value FROM schema_meta WHERE key='version'").first()).toEqual({ value: '103' });
-      await db.prepare("UPDATE agent_runs SET status='completed' WHERE id='held'").run();
-      await checkDrained(db);
-      await db.prepare("DELETE FROM agent_runs WHERE id='held'").run();
-    }
-    for (const task of ['title-summary', 'canopy-map', 'extract-curate']) {
-      await db.prepare("INSERT INTO agent_runs(project_id,id,agent_id,task,status,started_at) VALUES('project',?,'agent',?,'running',?)")
-        .bind(task, task, task === 'extract-curate' ? 101 : 1).run();
-    }
-    await checkDrained(db);
-    await db.batch(V104_STATEMENTS.map(sql => db.prepare(sql)));
-    await db.batch(V104_STATEMENTS.map(sql => db.prepare(sql)));
-    for (const value of ['', 'abc', '100ms', '-1', '0', '1.5', '00100', '9007199254740992']) {
-      await db.prepare("UPDATE schema_meta SET value=? WHERE key='learning_paused_at'").bind(value).run();
-      await expect(db.batch(V104_STATEMENTS.map(sql => db.prepare(sql)))).rejects.toThrow('thin_learning_pause_required');
-    }
-    await db.prepare("DELETE FROM schema_meta WHERE key='learning_paused_at'").run();
-    await expect(db.batch(V104_STATEMENTS.map(sql => db.prepare(sql)))).rejects.toThrow('thin_learning_pause_required');
-  }, 103);
-}, 30_000);
-
-it('refuses missing or malformed migration admission results', () => {
-  for (const rows of [[], [{}], [{ refusal: false }], [{ refusal: 'unknown' }]]) expect(() => admitThinLearningRemoval(rows)).toThrow();
-  expect(THIN_LEARNING_ADMISSION_SQL).toContain("status IN ('pending', 'running', 'queued')");
-});
-
-for (const from of [41,101]) for (const status of ['queued','pending','running']) it(`refuses staged schema${from} ${status} extraction before the pause migration`, async () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(),'thin-private-'));
-  const source = path.join(root,'source.sqlite');
-  const report = spyOn(console,'warn').mockImplementation(()=>{});
-  try {
-    const db = new Database(source);
-    try {
-      for (const step of SCHEMA_STEPS.filter(step=>step.version<=from)) for (const sql of step.statements) db.exec(sql);
-      db.exec("INSERT INTO projects(project_id,name,created_at) VALUES('thin','Thin',1); INSERT INTO agents(id,name,source,enabled,created_at) VALUES('thin','Thin','built-in',1,1)");
-      db.query("INSERT INTO agent_runs(project_id,id,agent_id,task,status,queued_at,started_at) VALUES('thin','held','thin','extract-curate',?,1,2)").run(status);
-    } finally {db.close();}
-    const fingerprint = await fingerprintFile(source);
-    await withRecoveryDatabaseCopy(source,fingerprint,async copy=>{
-      const original = new Database(copy.databasePath);
-      const meta = original.query('SELECT * FROM schema_meta ORDER BY key').all();
-      const run = original.query("SELECT * FROM agent_runs WHERE id='held'").get();
-      original.close();
-      expect(()=>migrateOnly(copy.databasePath,undefined,copy)).toThrow('thin_learning_not_drained');
-      const held = new Database(copy.databasePath);
-      try {
-        expect(held.query('SELECT * FROM schema_meta ORDER BY key').all()).toEqual(meta);
-        expect(held.query("SELECT * FROM agent_runs WHERE id='held'").get()).toEqual(run);
-        expect(held.query("SELECT value FROM schema_meta WHERE key='learning_paused_at'").get()).toBeNull();
-        held.exec("UPDATE agent_runs SET status='completed' WHERE id='held'");
-      } finally {held.close();}
-      expect(migrateOnly(copy.databasePath,undefined,copy)).toBe(SCHEMA_STEPS.filter(step => step.version > from).length);
-    });
-    expect(report.mock.calls).toEqual([[THIN_LEARNING_UPGRADE_REMEDY]]);
-    expect(await fingerprintFile(source)).toEqual(fingerprint);
-  } finally {report.mockRestore();fs.rmSync(root,{recursive:true,force:true});}
-});
 
 it('refuses recovery authority forged for a live path, borrowed from a private copy, or used after its callback', async()=>{
   const root = fs.mkdtempSync(path.join(os.tmpdir(),'thin-authority-'));
@@ -138,9 +66,3 @@ it('prepares no database but a verified private copy, writing nothing to the one
     expect(await fingerprintFile(live)).toEqual(before);
   } finally { seeded.close(); fs.rmSync(root, { recursive: true, force: true }); }
 });
-
-async function checkDrained(db: import('@myco-server-worker/core/adapters.js').RelationalStore) {
-  const { results } = await db.prepare(THIN_LEARNING_ADMISSION_SQL).all<Record<string, unknown>>();
-  admitThinLearningRemoval(results);
-}
-

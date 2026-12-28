@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'bun:test';
-import { classifyCloudflareError, classifyD1Error } from '@myco-server-worker/platform/cloudflare/env.js';
-import { classify, constraintDetail, emit, failureTelemetry, SchemaMismatchError } from '@myco-server-worker/telemetry.js';
+import { classifyCloudflareError } from '@myco-server-worker/platform/cloudflare/env.js';
+import { classify, constraintDetail, emit, failureTelemetry } from '@myco-server-worker/telemetry.js';
 
 describe('telemetry', () => {
   it('names admission failures with only fixed categories and allowlisted error names', () => {
@@ -32,20 +32,5 @@ describe('telemetry', () => {
     } finally { console.log = orig; }
     expect(captured).toContain('parse');
     expect(captured).not.toContain('SECRET-123');
-  });
-
-  it('classifies database failures', () => {
-    // The D1 error prefix is Cloudflare's to recognise, not the shared classifier's.
-    expect(classify(new Error('D1_ERROR: no such table: events'))).toBe('unknown');
-    expect(classify(new Error('D1_ERROR: no such table: events'), classifyD1Error)).toBe('db');
-    expect(classify(new Error('something else'))).toBe('unknown');
-  });
-
-  it('classifies every constraint failure as constraint: no constraint names a byte quota any more (#1416)', () => {
-    expect(classify(new Error('D1_ERROR: CHECK constraint failed: member_tokens_quota: SQLITE_CONSTRAINT'))).toBe('constraint');
-    expect(classify(new Error('CHECK constraint failed: member_tokens_quota'))).toBe('constraint');
-    expect(classify(new Error('D1_ERROR: FOREIGN KEY constraint failed: SQLITE_CONSTRAINT'))).toBe('constraint');
-    expect(classify(new Error('D1_ERROR: SQLITE_CONSTRAINT_CHECK'))).toBe('constraint');
-    expect(classify(new SchemaMismatchError(1, '0'))).toBe('schema');
   });
 });

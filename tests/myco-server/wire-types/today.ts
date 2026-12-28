@@ -5,36 +5,34 @@
  * `/api/attention`, `/api/uncaptured`, capture recency and the lists across Projects: they sit in
  * modules whose runtime imports its build does not carry. So it declares them
  * in `features/today/wire.ts`, and this file holds the two to each other. The
- * assertions are types: `npm run typecheck:tests` fails when a shape drifts,
- * and the one runtime expectation keeps the file a test Bun collects.
+ * assertions are types: `npm run typecheck:tests` fails when a shape drifts.
  */
-import { describe, expect, it } from 'bun:test';
-import type { SetupAnswer } from '../../packages/myco-server/src/core/setup.ts';
-import type * as Ui from '../../packages/myco-server/ui/src/features/today/wire.ts';
+import type { SetupAnswer } from '../../../packages/myco-server/src/core/setup.ts';
+import type * as Ui from '../../../packages/myco-server/ui/src/features/today/wire.ts';
 import type {
   WorkAnswer,
   WorkOutcome,
   WorkRun,
   Upkeep,
   OutcomeKind,
-} from '../../packages/myco-server/src/read/work.ts';
-import type { RunResult } from '../../packages/myco-server/src/db/runs/run-output';
-import type { AttentionAnswer, AttentionItem } from '../../packages/myco-server/src/core/attention.ts';
-import type { CaptureRow } from '../../packages/myco-server/src/read/capture.ts';
-import type { ConnectAnswer, ConnectRefusal, ConnectRefusalCode, ConnectRequest, UncapturedAnswer, UncapturedRootItem } from '../../packages/myco-server/src/api/uncaptured.ts';
-import type { HeldState, UncapturedReason } from '../../packages/myco-shared/src/member-protocol.ts';
+} from '../../../packages/myco-server/src/read/work.ts';
+import type { RunResult } from '../../../packages/myco-server/src/db/runs/run-output';
+import type { AttentionAnswer, AttentionItem } from '../../../packages/myco-server/src/core/attention.ts';
+import type { CaptureRow } from '../../../packages/myco-server/src/read/capture.ts';
+import type { ConnectAnswer, ConnectRefusal, ConnectRefusalCode, ConnectRequest, UncapturedAnswer, UncapturedRootItem } from '../../../packages/myco-server/src/api/uncaptured.ts';
+import type { HeldState, UncapturedReason } from '../../../packages/myco-shared/src/member-protocol.ts';
 import type {
   sessions_SessionAcrossRow as SessionAcrossRow,
   sessions_listSessionSummariesAcross as listSessionSummariesAcross,
-} from '../../packages/myco-server/src/read/catalog/sessions';
-import type { SporeAcrossRow, listSporePageAcross } from '../../packages/myco-server/src/core/spores.ts';
+} from '../../../packages/myco-server/src/read/catalog/sessions';
+import type { SporeAcrossRow, listSporePageAcross } from '../../../packages/myco-server/src/core/spores.ts';
 
 /** True only when each type is assignable to the other. */
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
 /** True when what the server sends carries every field the dashboard reads, typed as it reads it. */
 type Reads<Server, Dashboard> = [Server] extends [Dashboard] ? true : false;
 
-const SAME: [
+export const SAME: [
   Same<Ui.SetupAnswer, SetupAnswer>,
   Same<Ui.OutcomeKind, OutcomeKind>,
   Same<Ui.RunResult, RunResult>,
@@ -61,15 +59,9 @@ type SessionsAnswer = Awaited<ReturnType<typeof listSessionSummariesAcross>>;
 type SporePage = NonNullable<Awaited<ReturnType<typeof listSporePageAcross>>>;
 type SporesAnswer = Omit<SporePage, 'rows'> & { spores: SporePage['rows'] };
 
-const READS: [
+export const READS: [
   Reads<SessionAcrossRow, Ui.TodaySession>,
   Reads<SporeAcrossRow, Ui.TodaySpore>,
   Reads<SessionsAnswer, Ui.TodaySessionPage>,
   Reads<SporesAnswer, Ui.TodaySporePage>,
 ] = [true, true, true, true];
-
-describe("Today's wire shapes", () => {
-  it('are held to the server declarations by the tests typecheck', () => {
-    expect([...SAME, ...READS].every(Boolean)).toBe(true);
-  });
-});

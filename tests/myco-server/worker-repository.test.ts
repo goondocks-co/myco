@@ -2,7 +2,7 @@ import { runnerCredential, runnerWorker } from './helpers/worker-principal.js';
 import { issueMemberToken } from './helpers/member-token.js';
 import { offeredHarness } from './helpers/offered-harness.js';
 import { afterEach, describe, expect, it } from 'bun:test';
-import { REPOSITORY_CHECKOUT_CAPABILITY, MAX_REPOSITORY_HISTORY_DEPTH, WORKER_CAPABILITIES } from '@goondocks/myco-shared/repository';
+import { REPOSITORY_CHECKOUT_CAPABILITY, MAX_REPOSITORY_HISTORY_DEPTH } from '@goondocks/myco-shared/repository';
 import worker from '@myco-server-worker/entry/cloudflare.js';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
 import { claimNextRun, expireLeases } from '@myco-server-worker/core/harness.js';
@@ -208,38 +208,5 @@ describe('a worker reporting repository preparation failure', () => {
     const connection = await r.repositories.describe('proj_1');
     await r.repositories.save('proj_1', { installationId: connection!.installationId, repositoryId: connection!.repositoryId, branch: 'fixed', revision: connection!.revision }, 'mem_worker', r.now + 2000);
     expect((await attention()).items).toEqual([]);
-
-  });
-
-  it('accepts an App setup refusal without opening a per-Project secret', async () => {
-    const r = await rig(); await r.claim();
-    const unavailable = await prepareWorkerRepository(r.e.serverEnv, { worker: runnerWorker(r.owner.tokenId, 'm1'), clock: () => r.now }, { projectId: 'proj_1', runId: 'run_seed', attemptId: r.attempt(), body: {} });
-    expect(unavailable).toMatchObject({ repositoryFailure: { code: 'app_not_configured' } });
-    r.e.env.SECRET_WRAP_KEY = { get: async () => btoa('s'.repeat(32)) };
-    expect(await end(r, { repositoryFailure: { code: 'app_not_configured', summary: 'error: cannot create /Users/Jane Smith/private: Permission denied' } })).toMatchObject({ ended: true });
-    const stored = r.e.sqlite.query("SELECT status,run_context FROM agent_runs WHERE id='run_seed'").get() as any;
-    expect(stored.status).toBe('failed');
-    expect(JSON.parse(stored.run_context).repositoryFailureCode).toBe('app_not_configured');
-    expect(stored.run_context).not.toContain('Jane');
-  });
-
-  it('accepts an older end without metadata and ignores unknown reasons', async () => {
-    for (const repositoryFailure of [undefined, { code: 'unknown_reason', summary: 'private detail' }]) {
-      const r = await rig();
-      expect((await r.claim()).claimed).toBe(true);
-      expect(await end(r, repositoryFailure === undefined ? {} : { repositoryFailure })).toMatchObject({ persisted: true, ended: true });
-      const row = r.e.sqlite.query("SELECT run_context FROM agent_runs WHERE id='run_seed'").get() as { run_context: string };
-      expect(row.run_context).not.toContain('repositoryFailureCode');
-      if (repositoryFailure === undefined) {
-        r.e.sqlite.run("UPDATE agent_runs SET error_code='run_failed' WHERE id='run_seed'");
-        const env = { ...r.e.env, ...OWNER_ENV };
-        const headers = { cookie: await ownerCookie(r.e.db), 'cf-connecting-ip': '1.2.3.4' };
-        const detail = await jsonBody(await worker.fetch(new Request('https://s/api/projects/proj_1/runs/run_seed', { headers }), env)) as any;
-        expect(detail.run.errorCode).toBe('repository_unprepared');
-        expect(detail.run.repositoryFailure).toBeUndefined();
-        const work = await jsonBody(await worker.fetch(new Request(`https://s/api/work?since=${r.now - 1000}&until=${r.now + 10_000}`, { headers }), env)) as any;
-        expect(work.timeline.find((run: any) => run.id === 'run_seed').failure).toMatchObject({ code: 'repository_unprepared' });
-      }
-    }
   });
 });

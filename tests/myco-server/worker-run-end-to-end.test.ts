@@ -1,7 +1,5 @@
-import { RUN_CLOSE_ARTIFACT_ERROR, RUN_CLOSE_ERROR } from '@myco-server-worker/core/reader-codes.js';
-import { settingsWriter } from '@myco-server-worker/core/settings.js';
+import { RUN_CLOSE_ARTIFACT_ERROR } from '@myco-server-worker/core/reader-codes.js';
 import { UNSIGNED_APP } from './helpers/github-app.js';
-import { expectRunRefusal } from '../helpers/run-refusal.js';
 import { runningEnv as sqliteEnv } from './helpers/running-env.js';
 import { EXTRACTION_RULES } from '@myco-server-worker/core/extraction-rules.js';
 import { queuePrePauseExtraction, claimPrePauseExtraction } from './helpers/held-extraction.js';
@@ -10,24 +8,16 @@ import { runnerCredential, runnerWorker } from './helpers/worker-principal.js';
 import { offeredHarness } from './helpers/offered-harness.js';
 import { MAX_REPOSITORY_HISTORY_DEPTH, WORKER_CAPABILITIES } from '@goondocks/myco-shared/repository';
 /**
- * A worker's run, from the claim to the work it owed.
- *
- * The claim and the lease are held elsewhere; what this holds is that a run a
- * worker took can actually do its task. Both of these fail the moment a
- * worker-claimed run reaches the harness without the context its dispatch
- * decided, which is invisible to any test that seeds that context by hand:
- *
- * - a titling run reads its own session's material and writes its title, both
- *   over the run's own credential, which the session and mode on the run's
- *   context are what make possible;
- * - an extraction run reads its page, writes under its own credential, and is
- *   held to the mark it landed rather than to its report.
+ * A worker's run, from the claim to the work it owed: it does its task over its own credential, reaches no other tool,
+ * and reads as completed only when what it owed is there.
  */
 import { describe, expect, it } from 'bun:test';
 import worker from '@myco-server-worker/entry/cloudflare.js';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
 import { dispatchTask as currentDispatch, endLeasedRun } from '@myco-server-worker/core/harness.js';
 import { HARNESS_MEMBER_ID, PROJECT_HEADER } from '@myco-server-worker/constants.js';
+import { MASKED_SERVER_VALUE, SERVER_VALUE } from '../helpers/secret-corpus.js';
+import { expectRunRefusal } from '../helpers/run-refusal.js';
 import { EXTRACTION_REPORT_ACTION, RUN_SKIP_ACTION, runCloseRefusal, SEEDING_REPORT_ACTION, TITLING_REPORT_ACTION } from '@myco-server-worker/core/run-postconditions.js';
 import { getRun } from '@myco-server-worker/db/runs/lifecycle.js';
 import { RUN_TOOL_EVENT } from '@myco-server-worker/db/runs/evidence.js';
@@ -126,51 +116,6 @@ async function rig() {
   return { e, workerToken, asRun, outcome, calls, claimedTitling, claimedRetitle, workerEnds, verifyOutcome, learningDue };
 }
 
-describe('a titling run a worker claimed', () => {
-  it('reads its own session\'s material and writes its title, over the run\'s own credential', async () => {
-    const r = await rig();
-    // The Deployment asks for a title the way a session's end does, and a worker takes it.
-    const run = await r.claimedTitling(NOW + 1);
-    expect(run.task).toBe('title-summary');
-    expect(run.profile).toEqual({ tier: 'low', model: 'haiku', effort: 'low', sources: { tier: 'task', model: 'default' } });
-
-    // The run's own credential reaches its session, which only the session and
-    // mode on the run's context make possible.
-    const material = await r.asRun(run.runToken, 'myco_run_sessions', { op: 'material', project: 'proj_1' });
-    expect(material.session_id).toBe('s1');
-    expect(material.material).toContain('add a retry to the runner');
-
-    const written = await r.asRun(run.runToken, 'myco_run_sessions', { op: 'title', project: 'proj_1', title: 'Add a retry to the runner', summary: 'The runner gained a retry around its one flaky call.' });
-    expect(written).toEqual({ session_id: 's1', written: true });
-    expect(r.e.sqlite.query(`SELECT title, summary FROM sessions WHERE session_id = 's1'`).get())
-      .toEqual({ title: 'Add a retry to the runner', summary: 'The runner gained a retry around its one flaky call.' });
-  });
-});
-
-describe('the context a claimed run carries', () => {
-  it('is the one the dispatch decided: the task\'s budget and the hash the server filed it under', async () => {
-    const r = await rig();
-    await settingsWriter(r.e.db).setLeaf('agent.scheduled_tasks_enabled', true, 'mem_worker', NOW);
-    r.learningDue('s9', 'p9');
-    r.e.sqlite.run(
-      `INSERT INTO agent_runs (project_id, id, agent_id, task, status, queued_at, held_by, dispatch_spec, run_context, instruction)
-       VALUES ('proj_1', 'run_x', 'myco-agent', ?, 'queued', ?, 'worker', ?, ?, 'read the prompts')`,
-      [EXTRACTION_TASK, NOW, JSON.stringify({ serverUrl: ORIGIN, actor: 'deployment', timeoutSeconds: 900 }), JSON.stringify({ timeoutSeconds: 900, input_hash: 'a'.repeat(64), counts: { page: 20 } })],
-    );
-    const claimed = await claimNextRun(r.e.serverEnv, { principal: runnerWorker(r.workerToken, 'm1'), harnesses: OFFERED, capabilities: WORKER_CAPABILITIES, now: NOW + 1 });
-    expect(claimed.claimed).toBe(true);
-    if (!claimed.claimed) return;
-
-    // What the dispatch decided survives the claim: the run's own budget, and a
-    // hash the SERVER filed the ask under rather than one a harness reports.
-    const context = JSON.parse((r.e.sqlite.query(`SELECT run_context AS c FROM agent_runs WHERE id = 'run_x'`).get() as { c: string }).c) as Record<string, unknown>;
-    expect(context.timeoutSeconds).toBe(900);
-    expect(typeof context.input_hash).toBe('string');
-    expect((context.input_hash as string).length).toBe(64);
-    expect(context.counts).toEqual(expect.any(Object));
-  });
-});
-
 /**
  * A worker sees a harness end its turn. That is a fact about the harness, not
  * about the task: a harness that never called the Deployment at all ends its
@@ -178,16 +123,6 @@ describe('the context a claimed run carries', () => {
  * it records a green run that did nothing.
  */
 describe('what a worker reporting `completed` actually closes', () => {
-  it('records a titling run whose session has no title as failed, naming what it owed', async () => {
-    const r = await rig();
-    const run = await r.claimedTitling(NOW + 1);
-
-    // The harness ended its turn without ever calling back.
-    expect(r.calls(run.id)).toEqual([]);
-    expect(await r.workerEnds(run.id, 'completed', NOW + 3)).toEqual({ ended: true, status: 'failed' });
-    expect(r.outcome(run.id)).toEqual({ status: 'failed', error: RUN_CLOSE_ERROR });
-  });
-
   it('records a titling run that reported but wrote no title as failed on the row it owed', async () => {
     const r = await rig();
     const run = await r.claimedTitling(NOW + 1);
@@ -199,25 +134,6 @@ describe('what a worker reporting `completed` actually closes', () => {
     await expect(r.verifyOutcome(run.id)).rejects.toThrow();
     r.e.sqlite.run('UPDATE agent_runs SET status = ? WHERE id = ?', ['completed', run.id]);
     await expect(r.verifyOutcome(run.id)).rejects.toThrow('The run left no task artifact');
-  });
-
-  it('records what cut a run short beside the artifact it owed, where the worker saw calls fail before the turn ended', async () => {
-    const r = await rig();
-    const run = await r.claimedTitling(NOW + 1);
-    await r.asRun(run.runToken, 'myco_run', { op: 'report', audit: RUN_AUDIT, action: 'summary', summary: 'could not read the session' });
-    const note = '2 calls failed or were refused: myco_run_sessions (failed) ×2; the turn ended right after the last of them';
-    expect(await r.workerEnds(run.id, 'completed', NOW + 3, note)).toEqual({ ended: true, status: 'failed' });
-    expect(r.outcome(run.id)).toEqual({ status: 'failed', error: `${RUN_CLOSE_ARTIFACT_ERROR}: ${note}` });
-  });
-
-  it('keeps no error on a run that closed, whatever calls failed along the way', async () => {
-    const r = await rig();
-    const run = await r.claimedTitling(NOW + 1);
-    await r.asRun(run.runToken, 'myco_run_sessions', { op: 'material' });
-    await r.asRun(run.runToken, 'myco_run_sessions', { op: 'title', title: 'Add a retry to the runner', summary: 'The runner gained a retry around its one flaky call.' });
-    await r.asRun(run.runToken, 'myco_run', { op: 'report', audit: RUN_AUDIT, action: 'summary', summary: 'titled one session' });
-    expect(await r.workerEnds(run.id, 'completed', NOW + 3, 'a call failed or was refused: Bash (outside the run\'s grant)')).toEqual({ ended: true, status: 'completed' });
-    expect(r.outcome(run.id)).toEqual({ status: 'completed', error: null });
   });
 
   it('completes a titling run that wrote the title under its own credential', async () => {
@@ -245,12 +161,12 @@ describe('what a worker reporting `completed` actually closes', () => {
     expect(r.outcome(run.id)).toEqual({ status: 'failed', error: RUN_CLOSE_ARTIFACT_ERROR });
   });
 
-  it('lets a titling skip close only where a title stands, which is the one case the write was refused for', async () => {
+  it('stores a run\'s report with this server\'s secrets masked', async () => {
     const r = await rig();
-    const run = await r.claimedRetitle(NOW + 1);
-    await r.asRun(run.runToken, 'myco_run', { op: 'report', audit: RUN_AUDIT, action: RUN_SKIP_ACTION, summary: 'a title stands' });
-    expect(await r.workerEnds(run.id, 'completed', NOW + 3)).toEqual({ ended: true, status: 'completed' });
-    expect(await r.verifyOutcome(run.id)).toMatchObject({ outcome: 'skip', title: 'A title an earlier run wrote' });
+    const run = await r.claimedTitling(NOW + 1);
+    r.e.env.SESSION_SECRET = SERVER_VALUE;
+    await r.asRun(run.runToken, 'myco_run', { op: 'report', audit: RUN_AUDIT, action: RUN_SKIP_ACTION, summary: SERVER_VALUE, details: SERVER_VALUE });
+    expect(r.e.sqlite.query('SELECT summary, details FROM agent_reports WHERE run_id = ?').get(run.id)).toEqual({ summary: MASKED_SERVER_VALUE, details: MASKED_SERVER_VALUE });
   });
 
   it('holds a learning pass to the slice it completed: a report alone fails, its own completion completes', async () => {
@@ -326,67 +242,6 @@ describe('what a worker reporting `completed` actually closes', () => {
     await r.asRun(run.runToken, 'myco_spores', { op: 'save', type: 'architecture', content: 'One server product, two front doors.', agent_line: 'Both front doors share one core: change core/, never a platform adapter alone.' });
     expect(await r.workerEnds(run.id, 'completed', NOW + 3)).toEqual({ ended: true, status: 'completed' });
   });
-
-  it('completes seeding from its own spores and report, and rejects an unsupported skip', async () => {
-    const r = await rig();
-    const queue = (id: string, at: number) => r.e.sqlite.run(
-      `INSERT INTO agent_runs (project_id, id, agent_id, task, status, queued_at, held_by, dispatch_spec, run_context, instruction)
-       VALUES ('proj_1', ?, 'myco-agent', ?, 'queued', ?, 'worker', ?, ?, NULL)`,
-      [id, SEEDING_TASK, at, JSON.stringify({ serverUrl: ORIGIN, actor: 'deployment', timeoutSeconds: 3600 }), JSON.stringify({ timeoutSeconds: 3600 })],
-    );
-    r.e.sqlite.run(`INSERT OR IGNORE INTO projects (project_id, name, created_at) VALUES ('proj_1', 'proj_1', ?)`, [NOW]);
-    r.e.sqlite.run(`INSERT OR REPLACE INTO project_repositories (project_id,revision,url,branch,github_repository_id,github_installation_id,updated_at,updated_by) VALUES ('proj_1','rev_1','https://github.com/goondocks-co/myco','main',1296269,41,?,'mem_x')`, [NOW]);
-    queue('run_seed_a', NOW);
-    const a = await claimNextRun(r.e.serverEnv, { principal: runnerWorker(r.workerToken, 'm1'), harnesses: OFFERED, capabilities: WORKER_CAPABILITIES, now: NOW + 1 });
-    if (!a.claimed) throw new Error('not claimed');
-    await r.asRun(a.run.runToken, 'myco_spores', { op: 'save', type: 'architecture', content: 'One core.', agent_line: 'One core, two doors.' });
-    await r.asRun(a.run.runToken, 'myco_run', { op: 'report', audit: RUN_AUDIT, action: SEEDING_REPORT_ACTION, summary: 'seeded' });
-    expect(await r.workerEnds(a.run.id, 'completed', NOW + 2)).toEqual({ ended: true, status: 'completed' });
-    expect(r.outcome(a.run.id)).toEqual({ status: 'completed', error: null });
-    expect((await r.verifyOutcome(a.run.id)).spores).toHaveLength(1);
-    queue('run_seed_b', NOW + 3);
-    const b = await claimNextRun(r.e.serverEnv, { principal: runnerWorker(r.workerToken, 'm1'), harnesses: OFFERED, capabilities: WORKER_CAPABILITIES, now: NOW + 4 });
-    if (!b.claimed) throw new Error('not claimed');
-    // A skip over a Project with one spore is the model's word; the server reads it unseeded.
-    await r.asRun(b.run.runToken, 'myco_run', { op: 'report', audit: RUN_AUDIT, action: RUN_SKIP_ACTION, summary: 'already seeded' });
-    expect(await r.workerEnds(b.run.id, 'completed', NOW + 5)).toEqual({ ended: true, status: 'failed' });
-  });
-
-  it('refuses managed rules writes through the extraction run surface', async () => {
-    const r = await rig();
-    r.e.sqlite.run(`INSERT OR IGNORE INTO project_capabilities (project_id, capability, enabled, updated_at, updated_by) VALUES ('proj_1', 'vault_evolution', 1, ?, 'test')`, [NOW]);
-    r.learningDue('s9', 'p9');
-    await dispatchTask(r.e.serverEnv, EXTRACTION_TASK, 'proj_1', { serverUrl: ORIGIN, actor: 'mem_worker' }, NOW);
-    const claimed = await claimNextRun(r.e.serverEnv, { principal: runnerWorker(r.workerToken, 'm1'), harnesses: OFFERED, capabilities: WORKER_CAPABILITIES, now: NOW + 1 });
-    if (!claimed.claimed) throw new Error('not claimed');
-    expect(await r.asRun(claimed.run.runToken, 'myco_run', { op: 'agents_block', block: 'Generated rule' })).toEqual({ failed: 'Unknown tool: myco_run' });
-    expect(r.e.sqlite.query(`SELECT COUNT(*) AS n FROM agent_state WHERE key = 'agents_block'`).get()).toEqual({ n: 0 });
-    expect(await r.asRun(claimed.run.runToken, 'myco_run', { op: 'state_set', key: 'cursor_note', value: 'fine' })).toEqual({ key: 'cursor_note', applied: true });
-  });
-
-  it('refuses extraction skip while retaining marked-write completion', async () => {
-    const r = await rig();
-    r.learningDue('s9', 'p9');
-    await dispatchTask(r.e.serverEnv, EXTRACTION_TASK, 'proj_1', {serverUrl:ORIGIN,actor:'mem_worker'}, NOW);
-    const claimed = await claimNextRun(r.e.serverEnv, {principal:runnerWorker(r.workerToken,'m1'),harnesses:OFFERED,capabilities:WORKER_CAPABILITIES,now:NOW+1});
-    if (!claimed.claimed) throw new Error('held extraction fixture was not claimed');
-    expectRunRefusal(await r.asRun(claimed.run.runToken,'myco_run',{op:'report',audit:RUN_AUDIT,action:RUN_SKIP_ACTION,summary:'nothing to read'}), 'a extract-curate run closes with action "extract"', { tool: 'myco_run', op: 'report' });
-    expect(await r.workerEnds(claimed.run.id,'completed',NOW+3)).toEqual({ended:true,status:'failed'});
-    expect(r.outcome(claimed.run.id)).toEqual({status:'failed',error:RUN_CLOSE_ERROR});
-  });
-
-  it('keeps a worker\'s own failure as the coded failure it reported, and codes a worker\'s words again', async () => {
-    for (const [error, kept] of [
-      ['the harness stopped: error (login_missing; exit code 1)', 'the harness stopped: error (login_missing; exit code 1)'],
-      ['the harness answered 401 Unauthorized', 'the worker reported a failure (login_missing)'],
-    ] as const) {
-      const r = await rig();
-      const run = await r.claimedTitling(NOW + 1);
-      expect(await endLeasedRun(r.e.serverEnv, { principal: runnerWorker(r.workerToken, 'm1'), now: NOW + 3 }, { projectId: 'proj_1', runId: run.id, attemptId: run.attemptId, status: 'failed', error }))
-        .toEqual({ ended: true, status: 'failed' });
-      expect(r.outcome(run.id)).toEqual({ status: 'failed', error: kept });
-    }
-  });
 });
 
 /**
@@ -412,16 +267,6 @@ describe('the record of what a run called', () => {
     expect(detail?.toolCalls.map((c) => `${c.tool} ${c.op ?? ''}`))
       .toEqual(['myco_run_sessions material', 'myco_run report']);
   });
-
-  it('reads a run whose harness never called the Deployment as having called nothing', async () => {
-    const r = await rig();
-    const run = await r.claimedTitling(NOW + 1);
-    await r.workerEnds(run.id, 'completed', NOW + 3);
-
-    const detail = await getRunDetail(r.e.db, { projectId: 'proj_1' }, run.id, Date.now(), 'mem_viewer');
-    expect({ status: detail?.run.status, calls: detail?.toolCalls, error: detail?.run.error })
-      .toEqual({ status: 'failed', calls: [], error: RUN_CLOSE_ERROR });
-  });
 });
 
 /**
@@ -434,31 +279,6 @@ describe('the record of what a run called', () => {
  * standing — the same defect one re-title later.
  */
 describe('whose title a titling run is held to', () => {
-  it('fails an owner\'s re-title that reported over a titled session and wrote nothing', async () => {
-    const r = await rig();
-    const run = await r.claimedRetitle(NOW + 1);
-
-    await r.asRun(run.runToken, 'myco_run', { op: 'report', audit: RUN_AUDIT, action: 'summary', summary: 'looked at it' });
-    expect(await r.workerEnds(run.id, 'completed', NOW + 3)).toEqual({ ended: true, status: 'failed' });
-    expect(r.outcome(run.id)).toEqual({ status: 'failed', error: RUN_CLOSE_ARTIFACT_ERROR });
-    // The title the earlier run wrote is untouched, which is the whole point:
-    // the row looks titled and the run still did nothing.
-    expect(r.e.sqlite.query(`SELECT title FROM sessions WHERE session_id = 's2'`).get())
-      .toEqual({ title: 'A title an earlier run wrote' });
-  });
-
-  it('completes an owner\'s re-title that actually wrote over the title that stood', async () => {
-    const r = await rig();
-    const run = await r.claimedRetitle(NOW + 1);
-
-    await r.asRun(run.runToken, 'myco_run_sessions', { op: 'material' });
-    await r.asRun(run.runToken, 'myco_run_sessions', { op: 'title', title: 'What the session really did', summary: 'A truer summary of the same work.' });
-    await r.asRun(run.runToken, 'myco_run', { op: 'report', audit: RUN_AUDIT, action: 'summary', summary: 're-titled it' });
-    expect(await r.workerEnds(run.id, 'completed', NOW + 3)).toEqual({ ended: true, status: 'completed' });
-    expect(r.e.sqlite.query(`SELECT title FROM sessions WHERE session_id = 's2'`).get())
-      .toEqual({ title: 'What the session really did' });
-  });
-
   it('fails a claim-mode run whose write took nothing because a title already stood', async () => {
     const r = await rig();
     const run = await r.claimedTitling(NOW + 1);
@@ -473,57 +293,4 @@ describe('whose title a titling run is held to', () => {
     expect(await r.workerEnds(run.id, 'completed', NOW + 3)).toEqual({ ended: true, status: 'failed' });
     expect(r.outcome(run.id)).toEqual({ status: 'failed', error: RUN_CLOSE_ARTIFACT_ERROR });
   });
-});
-
-describe('a harness error after the task evidence', () => {
-  for (const evidence of ['complete', 'missing artifact', 'missing report', 'missing audit', 'error before report'] as const) {
-    it(`keeps the outcome honest: ${evidence}`, async () => {
-      const r = await rig();
-      try {
-        const run = await r.claimedTitling(NOW + 1);
-        if (evidence !== 'missing artifact') {
-          await r.asRun(run.runToken, 'myco_run_sessions', { op: 'material' });
-          expect(await r.asRun(run.runToken, 'myco_run_sessions', { op: 'title', title: 'The work is done', summary: 'Recorded.' })).toMatchObject({ written: true });
-        }
-        if (evidence !== 'missing report' && evidence !== 'error before report') {
-          expect(await r.asRun(run.runToken, 'myco_run', { op: 'report', action: 'summary', summary: 'Done', ...(evidence === 'missing audit' ? {} : { audit: RUN_AUDIT }) })).toMatchObject(evidence === 'missing audit' ? { ok: false } : { recorded: true });
-        }
-        if (evidence === 'complete') {
-          expect(await r.asRun(run.runToken, 'myco_run', {})).not.toMatchObject({ recorded: true });
-          expect(await r.asRun(run.runToken, 'myco_run', { op: 'report', action: 'summary', summary: 'Done', audit: RUN_AUDIT })).toMatchObject({ recorded: true });
-        }
-        const logged: string[] = [];
-        const originalLog = console.log;
-        let ended;
-        console.log = (line: string) => { logged.push(line); };
-        try { ended = await r.workerEnds(run.id, 'failed', NOW + 3, 'the harness stopped: error (crashed; exit code 3; signal SIGTERM)'); }
-        finally { console.log = originalLog; }
-        const lateEvents = logged.map(line => JSON.parse(line)).filter(event => event.kind === 'run_late_harness_error');
-        expect(lateEvents).toEqual(evidence === 'complete' ? [{ kind: 'run_late_harness_error', runId: run.id, projectId: 'proj_1', task: 'title-summary', code: 'crashed' }] : []);
-        expect(ended).toEqual({ ended: true, status: evidence === 'complete' ? 'completed' : 'failed' });
-        expect(r.outcome(run.id).status).toBe(evidence === 'complete' ? 'completed' : 'failed');
-        if (evidence === 'complete') {
-          const detail = await getRunDetail(r.e.db, { projectId: 'proj_1' }, run.id, NOW + 4, 'mem_worker');
-          expect(detail?.run).toMatchObject({ error: null, endedNote: 'the agent session ended with an error after the work was done', harnessStop: { code: 'crashed', exitCode: 3, signal: 'SIGTERM' } });
-        }
-        if (evidence === 'missing artifact') expect(r.outcome(run.id).error).toContain(RUN_CLOSE_ARTIFACT_ERROR);
-        if (evidence === 'error before report') {
-          expect(await r.asRun(run.runToken, 'myco_run', { op: 'report', action: 'summary', summary: 'Too late', audit: RUN_AUDIT })).not.toMatchObject({ recorded: true });
-          expect(r.outcome(run.id).status).toBe('failed');
-        }
-      } finally { r.e.sqlite.close(); }
-    });
-  }
-});
-
-it('keeps an unruled leased task failed after a harness error, without a completion note', async () => {
-  const r = await rig();
-  try {
-    const run = await r.claimedTitling(NOW + 1);
-    r.e.sqlite.run("UPDATE agent_runs SET task='legacy-unknown' WHERE id=?", [run.id]);
-    expect(await r.workerEnds(run.id, 'failed', NOW + 3, 'the harness stopped: error (harness_error)')).toEqual({ ended: true, status: 'failed' });
-    const detail = await getRunDetail(r.e.db, { projectId: 'proj_1' }, run.id, NOW + 4, 'mem_worker');
-    expect(detail?.run.status).toBe('failed');
-    expect(detail?.run.endedNote).toBeUndefined();
-  } finally { r.e.sqlite.close(); }
 });

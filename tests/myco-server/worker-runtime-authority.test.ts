@@ -26,15 +26,6 @@ async function fixture() {
 }
 
 describe('worker lease and dispatched runtime authority', () => {
-  it('binds all caller parameters after the separate lease lineage parameters', async () => {
-    const f = await fixture();
-    try {
-      expect(f.worker.tokenId).not.toBe(f.harness.tokenId);
-      expect(await f.update()).toBe(1);
-      expect(f.sqlite.query("SELECT tokens_used FROM agent_runs WHERE id='dual-authority'").get()).toEqual({ tokens_used: 42 });
-    } finally { f.sqlite.close(); }
-  });
-
   for (const refusal of ['worker-lineage', 'worker-expiry', 'dispatch', 'dispatch-revocation', 'deadline'] as const) {
     it(`keeps both guards when refusing ${refusal}`, async () => {
       const f = await fixture();

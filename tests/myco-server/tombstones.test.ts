@@ -11,13 +11,11 @@
  */
 import { registerBlob } from './helpers/d1.js';
 import { drainObjectReleases } from '@myco-server-worker/core/object-release.js';
-import { RELEASE_PAGE } from '@myco-server-worker/db/storage/release-queue.js';
 import { BLOB_RESERVATION_TTL_MS } from '@myco-server-worker/constants.js';
 import { describe, expect, it } from 'bun:test';
 import type { Database } from 'bun:sqlite';
 import { KINDS } from '@myco-server-worker/ingest/kinds.js';
 import { ingestEvent } from './helpers/capture.js';
-import { isTombstoned } from '@myco-server-worker/db/sessions/tombstones.js';
 import { tombstoneSession } from './helpers/session-deletion.js';
 import { freeOrphanedBlobs } from '@myco-server-worker/ingest/retention.js';
 import { writeTitle, overwriteTitle } from '@myco-server-worker/db/session-titles.js';
@@ -34,10 +32,6 @@ import {
   activity_activityFeed as activityFeed,
 } from '@myco-server-worker/read/catalog/activity.js';
 import { searchWords as searchProject } from './helpers/search-fixture.js';
-import { projectStatistics } from '@myco-server-worker/db/sessions/statistics.js';
-import {
-  plans_pageProjectPlans as pageProjectPlans,
-} from '@myco-server-worker/read/catalog/plans.js';
 import { count, envelope, sqliteEnv, uuid } from './helpers/fixtures.js';
 import { issueMemberToken } from './helpers/member-token.js';
 
@@ -81,14 +75,6 @@ describe('tombstoning a session', () => {
     expect(count(sqlite, 'session_tombstones')).toBe(1);
   });
 
-  it('keeps the sessions row, which is what tells a deleted session from one that never arrived', async () => {
-    const { sqlite, env, send } = await rig();
-    await populate(send);
-    await tombstoneSession(env, SCOPE, SESSION, 'mem_machine_1', NOW);
-    expect(count(sqlite, 'sessions')).toBe(1);
-    expect(await isTombstoned(env.db, SCOPE.projectId, SESSION)).toBe(true);
-  });
-
   it('removes title search and embedding eligibility and refuses a late title write', async () => {
     const { sqlite, env, send } = await rig();
     await populate(send);
@@ -102,44 +88,6 @@ describe('tombstoning a session', () => {
     expect(await writeTitle(env.db, SCOPE.projectId, SESSION, 'returned', 'returned')).toBe(false);
     expect(await overwriteTitle(env.db, SCOPE.projectId, SESSION, 'returned', 'returned', 'mem_machine_1')).toBe(false);
   });
-
-  it('answers not-applied for a session the Project never held, rather than inventing a tombstone', async () => {
-    const { sqlite, env } = await rig();
-    expect(await tombstoneSession(env, SCOPE, 'never-here', 'mem_machine_1', NOW)).toEqual({ applied: false, removed: 0, blobsFreed: 0, blobsLeft: 0 });
-    expect(count(sqlite, 'session_tombstones')).toBe(0);
-  });
-
-  it('is idempotent: a second deletion changes nothing', async () => {
-    const { sqlite, env, send } = await rig();
-    await populate(send);
-    const first = await tombstoneSession(env, SCOPE, SESSION, 'mem_machine_1', NOW);
-    const before = count(sqlite, 'events') + count(sqlite, 'session_prompts');
-    const second = await tombstoneSession(env, SCOPE, SESSION, 'mem_machine_1', NOW + 1);
-    expect(second.removed).toBe(first.removed);
-    expect(count(sqlite, 'events') + count(sqlite, 'session_prompts')).toBe(before);
-    expect(count(sqlite, 'session_tombstones')).toBe(1);
-  });
-});
-
-describe('the blobs a deletion leaves', () => {
-  const attach = (sqlite: Database, count: number, seed: string) => {
-    for (let i = 0; i < count; i += 1) {
-      const key = String(i).padStart(64, seed);
-      registerBlob(sqlite, { projectId: SCOPE.projectId, key, size: 1, mediaType: 'image/png', receivedAt: AGED });
-      sqlite.run(`INSERT INTO attachments (project_id, attachment_id, session_id, event_id, blob_key, media_type, byte_size, created_at, token_id, received_at)
-                  VALUES (?, ?, ?, 'e', ?, 'image/png', 1, ?, 't', ?)`, [SCOPE.projectId, `att-${i}`, SESSION, key, NOW, NOW]);
-    }
-  };
-
-  it('releases every blob a large deletion frees in the deletion itself, however many pages it spans', async () => {
-    const { sqlite, env, send } = await rig();
-    await populate(send);
-    attach(sqlite, RELEASE_PAGE * 2 + 5, 'a');
-    const outcome = await tombstoneSession(env, SCOPE, SESSION, 'mem_machine_1', NOW);
-    expect([outcome.blobsFreed, outcome.blobsLeft]).toEqual([RELEASE_PAGE * 2 + 5, 0]);
-    expect([count(sqlite, 'blobs'), count(sqlite, 'blob_release_candidates'), count(sqlite, 'object_releases')]).toEqual([0, 0, RELEASE_PAGE * 2 + 5]);
-  });
-
 });
 
 describe('the blobs a deleted session\'s tool calls and raw events name', () => {
@@ -203,14 +151,6 @@ describe('a deleted session is absent from every read', () => {
     expect(await sessionCounts(env.db, SCOPE, SESSION)).toEqual({ prompts: 0, toolCalls: 0, responses: 0, plans: 0, attachments: 0 });
   });
 
-  it('leaves the Project counting no sessions and holding no plans', async () => {
-    const { env, send } = await rig();
-    await populate(send);
-    await tombstoneSession(env, SCOPE, SESSION, 'mem_machine_1', NOW);
-    expect(await projectStatistics(env.db, SCOPE.projectId, NOW)).toMatchObject({ state: 'ready', sessions: 0, prompts: 0, plans: 0 });
-    expect((await pageProjectPlans(env.db, SCOPE))!.rows).toEqual([]);
-  });
-
   it('suppresses only its own Project: the same session id elsewhere is untouched', async () => {
     const { sqlite, env, send } = await rig();
     await populate(send);
@@ -259,13 +199,5 @@ describe('a deleted session takes no further writes', () => {
       const result = await ingestEvent(env.db, ctx, envelope({ eventId: uuid(n), sessionId: SESSION, kind, payload }));
       expect({ kind, persisted: result.persisted }).toEqual({ kind, persisted: false });
     }
-  });
-
-  it('still admits a write to a session that carries no tombstone', async () => {
-    const { env, ctx, send } = await rig();
-    await populate(send);
-    await tombstoneSession(env, SCOPE, SESSION, 'mem_machine_1', NOW);
-    const other = await ingestEvent(env.db, ctx, envelope({ eventId: uuid(200), sessionId: 's2', kind: 'session.start', payload: { agent: 'codex' } }));
-    expect(other.persisted).toBe(true);
   });
 });

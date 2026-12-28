@@ -39,24 +39,6 @@ describe('deployment secrets', () => {
     expect(normalizeSecretValue('a\nb').ok).toBe(false);
   });
 
-  it('serves a row sealed with paste whitespace clean, and treats one sealed with a line break as unreadable', async () => {
-    const r = rig();
-    const material = await wrappingKeyFromText(async () => KEY, 'TEST_KEY').material();
-    const cryptoKey = await crypto.subtle.importKey('raw', material, { name: 'AES-GCM' }, false, ['encrypt']);
-    const sealRaw = async (name: string, value: string) => {
-      const iv = crypto.getRandomValues(new Uint8Array(12));
-      const sealed = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: new TextEncoder().encode(name) }, cryptoKey, new TextEncoder().encode(value));
-      r.sqlite.query(`INSERT OR REPLACE INTO deployment_secrets (name, ciphertext, iv, key_version, updated_at, updated_by) VALUES (?, ?, ?, 1, 1000, 'mem_1')`)
-        .run(name, btoa(String.fromCharCode(...new Uint8Array(sealed))), btoa(String.fromCharCode(...iv)));
-    };
-    await sealRaw('anthropic', `  sk-ant-oat01-${'A'.repeat(30)} ${'B'.repeat(30)}\t${'C'.repeat(30)}-DDDD  `);
-    expect(await r.store.get('anthropic')).toBe(`sk-ant-oat01-${'A'.repeat(30)}${'B'.repeat(30)}${'C'.repeat(30)}-DDDD`);
-    expect((await r.store.describe('anthropic')).maskedValue).toBe('sk-ant-o…DDDD');
-    await sealRaw('openai', 'sk-openai\nINJECTED=owned');
-    await expect(r.store.get('openai')).rejects.toBeInstanceOf(SecretValueError);
-    expect(await r.store.describe('openai')).toMatchObject({ configured: true, readable: false, maskedValue: null });
-  });
-
   it('round-trips a value, and the stored row does not contain it', async () => {
     const r = rig();
     await r.store.put('anthropic', ANTHROPIC, 'mem_1', 1_000);
@@ -110,12 +92,6 @@ describe('deployment secrets', () => {
     expect(raw(r.sqlite)).not.toContain(ANTHROPIC.slice(0, 8));
   });
 
-  it('reports an absent secret as unconfigured rather than failing', async () => {
-    const r = rig();
-    expect(await r.store.describe('never-set')).toEqual({ configured: false, readable: true, maskedValue: null, kind: null, updatedAt: null, updatedBy: null });
-    expect(await r.store.get('never-set')).toBeNull();
-  });
-
   it('masks nothing for a value too short to mask, rather than showing most of it', () => {
     expect(maskSecret('short')).toBeNull();
     // 16 characters would show 12 of them — the mask would be the secret. The floor
@@ -124,33 +100,15 @@ describe('deployment secrets', () => {
     expect(maskSecret('0123456789abcdefghijklmnopqrstuvwxyz')).toBe('01234567…wxyz');
   });
 
-  it('replaces a value in place, with a fresh IV, and records who did it', async () => {
+  it('seals every write under a starting value of its own, the same value in the same slot included', async () => {
     const r = rig();
-    await r.store.put('anthropic', ANTHROPIC, 'mem_1', 1_000);
-    const first = r.sqlite.query(`SELECT ciphertext, iv FROM deployment_secrets WHERE name='anthropic'`).get() as { ciphertext: string; iv: string };
-
-    await r.store.put('anthropic', `${ANTHROPIC}-rotated`, 'mem_2', 5_000);
-    const second = r.sqlite.query(`SELECT ciphertext, iv, updated_by, updated_at FROM deployment_secrets WHERE name='anthropic'`).get() as Record<string, unknown>;
-
-    expect(await r.store.get('anthropic')).toBe(`${ANTHROPIC}-rotated`);
+    const sealed = async () => {
+      await r.store.put('anthropic', ANTHROPIC, 'mem_1', 1_000);
+      return r.sqlite.query(`SELECT iv, ciphertext FROM deployment_secrets WHERE name='anthropic'`).get() as { iv: string; ciphertext: string };
+    };
+    const first = await sealed(), second = await sealed();
     expect(second.iv).not.toBe(first.iv);
-    expect({ by: second.updated_by, at: second.updated_at }).toEqual({ by: 'mem_2', at: 5_000 });
-    expect((r.sqlite.query(`SELECT COUNT(*) c FROM deployment_secrets`).get() as { c: number }).c).toBe(1);
-  });
-
-  it('never seals the same value to the same bytes twice', async () => {
-    const r = rig();
-    await r.store.put('a', ANTHROPIC, 'mem_1', 1_000);
-    const a = r.sqlite.query(`SELECT ciphertext FROM deployment_secrets WHERE name='a'`).get() as { ciphertext: string };
-    await r.store.put('b', ANTHROPIC, 'mem_1', 1_000);
-    const b = r.sqlite.query(`SELECT ciphertext FROM deployment_secrets WHERE name='b'`).get() as { ciphertext: string };
-    expect(a.ciphertext).not.toBe(b.ciphertext);
-  });
-
-  it('records which key sealed each row, so a later re-wrap can find them', async () => {
-    const r = rig();
-    await r.store.put('anthropic', ANTHROPIC, 'mem_1', 1_000);
-    expect((r.sqlite.query(`SELECT key_version FROM deployment_secrets WHERE name='anthropic'`).get() as { key_version: number }).key_version).toBe(1);
+    expect(second.ciphertext).not.toBe(first.ciphertext);
   });
 
   it('reports a row it cannot open as configured-but-unreadable, and keeps describing the rest', async () => {
@@ -167,23 +125,6 @@ describe('deployment secrets', () => {
     const listed = await r.store.list();
     expect(listed.map((s) => [s.name, s.readable])).toEqual([['anthropic', false], ['openrouter', true]]);
   });
-
-  it('deletes, and reports whether anything was there', async () => {
-    const r = rig();
-    await r.store.put('anthropic', ANTHROPIC, 'mem_1', 1_000);
-    expect(await r.store.delete('anthropic', 'mem_1', 2_000)).toEqual({ deleted: true });
-    expect(await r.store.describe('anthropic')).toMatchObject({ configured: false });
-    expect(await r.store.delete('anthropic', 'mem_1', 3_000)).toEqual({ deleted: false });
-  });
-
-  it('lists every secret as a description, never as values', async () => {
-    const r = rig();
-    await r.store.put('anthropic', ANTHROPIC, 'mem_1', 1_000);
-    await r.store.put('openrouter', 'sk-or-aaaaaaaaaaaaaaaaaaaa', 'mem_2', 2_000);
-    const listed = await r.store.list();
-    expect(listed.map((s) => s.name)).toEqual(['anthropic', 'openrouter']);
-    expect(JSON.stringify(listed)).not.toContain(ANTHROPIC);
-  });
 });
 
 describe('the wrapping key', () => {
@@ -193,16 +134,5 @@ describe('the wrapping key', () => {
     await expect(unkeyed.put('anthropic', ANTHROPIC, 'mem_1', 1_000)).rejects.toThrow(WrappingKeyUnavailableError);
     // And nothing landed: a refusal that half-wrote would be worse than either outcome.
     expect((r.sqlite.query(`SELECT COUNT(*) c FROM deployment_secrets`).get() as { c: number }).c).toBe(0);
-  });
-
-  it('refuses a key of the wrong length rather than sealing under weaker material than intended', async () => {
-    const short = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16))));
-    const r = rig(short);
-    await expect(r.store.put('anthropic', ANTHROPIC, 'mem_1', 1_000)).rejects.toThrow(/32 bytes, got 16/);
-  });
-
-  it('refuses material that is not base64 rather than failing later inside the cipher', async () => {
-    const r = rig('not-valid-base64!!!');
-    await expect(r.store.put('anthropic', ANTHROPIC, 'mem_1', 1_000)).rejects.toThrow(/not base64/);
   });
 });

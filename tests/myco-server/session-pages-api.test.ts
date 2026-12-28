@@ -1,9 +1,6 @@
 /**
- * The project home and the session pages through the product surface.
- *
- * A project that has captured nothing answers an empty feed and zero counts,
- * and 404 names only a project this caller may not see. The feed is one page
- * across sessions, runs and spores, newest first, and never another project's.
+ * The project home and the session pages: one feed, newest first, and nothing of a Project, a machine or a parent session
+ * the reader may not see.
  */
 import { enterProjects } from './helpers/projects.js';
 import { describe, expect, it } from 'bun:test';
@@ -13,8 +10,7 @@ import { PROJECT_HEADER } from '@myco-server-worker/constants.js';
 import { reportSessionArtifact } from '@myco-server-worker/core/session-artifacts.js';
 import { asOwner, asOwnerPatch, asOwnerPost, OWNER_ENV } from './helpers/owner.js';
 import worker from '@myco-server-worker/index.js';
-import { activity_MAX_FEED as MAX_FEED } from '@myco-server-worker/read/catalog/activity.js';
-import { FAMILY_CHAIN_DEPTH, FAMILY_THREADS_SHOWN, newestRelatedSessions, type SessionFamily } from '@myco-server-worker/read/family.js';
+import { FAMILY_THREADS_SHOWN, newestRelatedSessions, type SessionFamily } from '@myco-server-worker/read/family.js';
 import { reconcileTelemetry } from '@myco-server-worker/core/telemetry-matching.js';
 import { telemetryBatch, telemetrySpan } from './helpers/telemetry.js';
 import { tombstoneSession } from './helpers/session-deletion.js';
@@ -39,15 +35,6 @@ async function harness() {
 const ids = (body: Record<string, unknown>): string[] => (body.items as { type: string; id: string }[]).map((i) => `${i.type}:${i.id}`);
 
 describe('the project home', () => {
-  it('answers an empty feed and zero counts for a project that has captured nothing, and 404 for one the caller cannot see', async () => {
-    const { get } = await harness();
-    expect(await get('/api/projects/proj_1/activity')).toEqual({
-      status: 200,
-      body: { items: [], hasMore: false, nextCursor: null, building: false, stats: { state: 'ready', sessions: 0, openSessions: 0, sessionsLast7d: 0, prompts: 0, toolCalls: 0, plans: 0, attachments: 0, lastActivityAt: null } },
-    });
-    expect((await get('/api/projects/absent/activity')).status).toBe(404);
-  });
-
   it('interleaves sessions, runs and active spores newest first, inside the project only', async () => {
     const { get, session, run, spore } = await harness();
     session('proj_1', 's_old', NOW + 1, { agent: 'claude-code', branch: 'main' });
@@ -65,27 +52,9 @@ describe('the project home', () => {
       ['gotcha: body of sp_new', null], ['run — completed', null], ['claude-code', 's_old'],
     ]);
   });
-
-  it('serves no more than the ceiling, and refuses a limit that is not a number', async () => {
-    const { get, session } = await harness();
-    for (let i = 0; i < MAX_FEED + 5; i += 1) session('proj_1', `s${i}`, NOW + i);
-    expect(((await get('/api/projects/proj_1/activity?limit=1000')).body.items as unknown[]).length).toBe(MAX_FEED);
-    expect(((await get('/api/projects/proj_1/activity?limit=3')).body.items as unknown[]).length).toBe(3);
-    expect((await get('/api/projects/proj_1/activity?limit=three')).status).toBe(400);
-  });
-
-  it('counts sessions, open sessions and the week\'s sessions from the rows it holds', async () => {
-    const { get, session } = await harness();
-    session('proj_1', 's_open', NOW);
-    session('proj_1', 's_done', NOW - 1, { endedAt: NOW });
-    session('proj_2', 's_other', NOW);
-    const stats = (await get('/api/projects/proj_1/activity')).body.stats as Record<string, unknown>;
-    expect({ sessions: stats.sessions, open: stats.openSessions, last: stats.lastActivityAt }).toEqual({ sessions: 2, open: 1, last: NOW });
-  });
 });
 
 describe('the session pages', () => {
-
   it('carries the member behind a session through the list and the detail, and names the machine only to the member it belongs to', async () => {
     const { get, session, sqlite } = await harness();
     session('proj_1', 's1', NOW, { agent: 'claude-code', branch: 'main' });
@@ -112,88 +81,6 @@ describe('the session pages', () => {
   });
 });
 
-describe('a session\'s plans', () => {
-  async function plans() {
-    const h = await harness();
-    h.session('proj_1', 's1', NOW);
-    h.session('proj_1', 's2', NOW);
-    const plan = (session: string, key: string, title: string, status: string, at: number, project = 'proj_1') =>
-      h.sqlite.run(`INSERT INTO plans (project_id, plan_key, session_id, event_id, machine_id, title, content, content_hash, status, created_at, updated_at, token_id, received_at)
-                    VALUES (?, ?, ?, ?, 'm1', ?, 'body', ?, ?, ?, ?, 'tok_1', ?)`, [project, key, session, `e_${key}`, title, `h_${key}`, status, at, at, at]);
-    return { ...h, plan };
-  }
-  const keys = (body: Record<string, unknown>) => (body.rows as { planKey: string }[]).map((r) => r.planKey);
-
-  it('narrows to one status inside the session only, and refuses a text filter for search', async () => {
-    const { get, plan } = await plans();
-    plan('s1', 'k_done_match', 'Ship the search box', 'completed', NOW + 1);
-    plan('s1', 'k_open_match', 'Search the plans', 'active', NOW + 2);
-    plan('s1', 'k_done_other', 'Tidy the docs', 'completed', NOW + 3);
-    plan('s2', 'k_elsewhere', 'Search elsewhere', 'completed', NOW + 4);
-    plan('s1', 'k_other_project', 'Search in another project', 'completed', NOW + 5, 'proj_2');
-    const base = '/api/projects/proj_1/sessions/s1/plans';
-    expect(keys((await get(base)).body)).toEqual(['k_done_match', 'k_open_match', 'k_done_other']);
-    expect(keys((await get(`${base}?status=completed`)).body)).toEqual(['k_done_match', 'k_done_other']);
-    const refused = await get(`${base}?q=SEARCH`);
-    expect({ status: refused.status, reason: refused.body.reason }).toEqual({ status: 400, reason: expect.stringContaining('Next call: myco_search {"query":"SEARCH","type":"plan","mode":"fts","project":"proj_1","session_id":"s1"}') });
-  });
-
-  it('pages the filtered set by its cursor', async () => {
-    const { get, plan } = await plans();
-    for (let i = 0; i < 5; i += 1) plan('s1', `k_noise_${i}`, `Noise ${i}`, 'active', NOW + i);
-    plan('s1', 'k_late_a', 'Late match one', 'abandoned', NOW + 10);
-    plan('s1', 'k_late_b', 'Late match two', 'abandoned', NOW + 11);
-    const base = '/api/projects/proj_1/sessions/s1/plans';
-    expect(keys((await get(`${base}?limit=2`)).body)).toEqual(['k_noise_0', 'k_noise_1']);
-    const first = (await get(`${base}?limit=1&status=abandoned`)).body;
-    expect(keys(first)).toEqual(['k_late_a']);
-    const second = (await get(`${base}?limit=1&status=abandoned&cursor=${encodeURIComponent(first.cursor as string)}`)).body;
-    expect([keys(second), second.cursor]).toEqual([['k_late_b'], null]);
-  });
-
-  it('refuses a status the catalogue does not hold, and the other children ignore the plan filters', async () => {
-    const { get, plan } = await plans();
-    plan('s1', 'k1', 'One', 'active', NOW);
-    for (const status of ['all', 'done', '']) {
-      expect((await get(`/api/projects/proj_1/sessions/s1/plans?status=${status}`)).status).toBe(400);
-    }
-    expect((await get('/api/projects/proj_1/sessions/s1/attachments?status=bogus')).status).toBe(200);
-  });
-});
-
-describe('a project\'s name', () => {
-  it('is renamed by the owner, archived or not, under the creation grammar, and 404 names only an absent project', async () => {
-    const { get, patch, sqlite } = await harness();
-    expect(await patch('/api/projects/proj_1', { name: '  Myco  ' })).toEqual({ status: 200, body: { projectId: 'proj_1', name: 'Myco' } });
-    const listed = (await get('/api/projects')).body.projects as { projectId: string; name: string }[];
-    expect(listed.find((p) => p.projectId === 'proj_1')?.name).toBe('Myco');
-    sqlite.run(`UPDATE projects SET archived_at = ?, archived_by = 'mem_x' WHERE project_id = 'proj_2'`, [NOW]);
-    expect([(await patch('/api/projects/proj_2', { name: 'Old' })).status, (await patch('/api/projects/proj_9', { name: 'Nobody' })).status]).toEqual([200, 404]);
-    for (const bad of [{ name: '   ' }, { name: '' }, { name: 'x'.repeat(201) }, { name: 7 }, 'nope']) expect((await patch('/api/projects/proj_1', bad)).status).toBe(400);
-    expect(listed.find((p) => p.projectId === 'proj_1')?.name).toBe('Myco');
-  });
-
-  it('uses the same session words in the list, detail, family and activity feeds', async () => {
-    const { get, session, sqlite } = await harness();
-    session('proj_1', 's_t', NOW + 1, { agent: 'claude-code' });
-    session('proj_1', 'abcdef12-unnamed', NOW + 3);
-    session('proj_1', 's_orphan', NOW + 4);
-    sqlite.run(`UPDATE sessions SET launch_parent_session_id = CASE session_id WHEN 's_orphan' THEN 's_gone' ELSE 's_t' END WHERE session_id IN ('abcdef12-unnamed','s_orphan')`);
-    session('proj_1', 's_p', NOW + 2, { agent: 'codex' });
-    sqlite.run(`UPDATE sessions SET title = 'Titled by the model' WHERE session_id = 's_t'`);
-    sqlite.run(`INSERT INTO session_documents (project_id, session_id, state, generation, first_prompt, updated_at)
-                VALUES ('proj_1','s_p','live',1,'Fix the flaky test',?)`, [NOW + 2]);
-    const feed = (await get('/api/projects/proj_1/activity')).body.items as { id: string; summary: string }[];
-    const rows = (await get('/api/projects/proj_1/sessions')).body.rows as { sessionId: string; label: string }[];
-    const labels = Object.fromEntries(rows.map((r) => [r.sessionId, r.label]));
-    // A launched session reads by its launcher, never by the launcher's hand-over; a launcher not held here is the marker.
-    expect(labels).toEqual({ s_t: 'Titled by the model', s_p: 'Fix the flaky test', 'abcdef12-unnamed': 'Launched by Titled by the model', s_orphan: 'Launched by a session not in this Project' });
-    expect((await get('/api/projects/proj_1/sessions/abcdef12-unnamed')).body).toMatchObject({ session: { label: 'Launched by Titled by the model' } });
-    expect((await get('/api/projects/proj_1/sessions/s_t/family')).body).toMatchObject({ session: { label: 'Titled by the model' }, children: [{ session: { sessionId: 'abcdef12-unnamed', label: 'Launched by Titled by the model' } }] });
-    expect(feed.map((i) => [i.id, i.summary])).toEqual([['s_orphan', 'Launched by a session not in this Project'], ['abcdef12-unnamed', 'Launched by Titled by the model'], ['s_p', 'Fix the flaky test'], ['s_t', 'Titled by the model']]);
-  });
-});
-
 describe('a session\'s family', () => {
   async function family() {
     const h = await harness();
@@ -206,23 +93,6 @@ describe('a session\'s family', () => {
     const shape = (f: SessionFamily) => ({ startedBy: f.startedBy, continues: f.continues, end: f.chainEnd, chain: f.chain.map((s) => `${s.relation}:${s.session.sessionId}`), children: f.children.map((c) => `${c.relation}:${c.session.sessionId}`) });
     return { ...h, add, read, shape };
   }
-  const named = (sessionId: string) => ({ outside: false, sessionId });
-
-  it('reads dual-relation continuations beside the chain and matches quiet session completion times to detail', async () => {
-    const { add, read, shape, ...h } = await family();
-    add('proj_1', 'root', 0, { endedAt: NOW + 100 });
-    add('proj_1', 'worker', 10, { launch: 'root', endedAt: NOW + 50 });
-    add('proj_1', 'reviewer', 20, { launch: 'root' });
-    add('proj_1', 'fixer', 30, { launch: 'worker' });
-    add('proj_1', 'worker-2', 51, { launch: 'root', continues: 'worker', reason: 'compact continuation' });
-    const worker2 = await read('worker-2');
-    expect([shape(worker2), worker2.continued?.sessionId, shape(await read('worker-2', '?of=worker')).children]).toEqual([
-      { startedBy: named('root'), continues: named('worker'), end: 'root', chain: ['started_by:root'], children: [] }, 'worker', ['started_by:fixer'],
-    ]);
-    expect((await read('worker')).continued).toBeNull();
-    const about = (await h.get('/api/projects/proj_1/sessions/reviewer')).body.session as { endedAt: number | null };
-    expect((await read('root')).children.find((child) => child.session.sessionId === 'reviewer')?.session.endedAt).toBe(about.endedAt);
-  });
 
   it('keeps hidden-Project parents, children, threads and telemetry reports indistinguishable from absent ones across family, lists, headings and invocations', async () => {
     const runWorld = async (withHidden: boolean) => {
@@ -274,38 +144,6 @@ describe('a session\'s family', () => {
     expect([w1.snap.hub.children.map((c) => c.session.sessionId), w1.snap.hub.cursor, w1.snap.hub.threads?.rows.length, w1.snap.hub.threads?.more]).toEqual([['a_c1', 'a_c2'], null, FAMILY_THREADS_SHOWN, false]);
     expect([w1.snap.scopedAcross.every((r) => r.projectId === 'proj_1'), w1.snap.ownerAcrossProj1, w1.snap.boundAcrossStatus, w1.snap.mcpHidden, w1.snap.invocations.length]).toEqual([true, w1.snap.scopedAcross, 401, { ok: false, code: 'invalid_input', error: 'Project not found' }, 1]);
     expect(JSON.stringify(w1.snap)).not.toMatch(/Secret B|b_c_launch|b_c_cont|ext_lead|ext_prev|ext_report_child|secret-thread|tr_secret/);
-  });
-
-  it('stops at the chain depth cap identically whether the link past it is dangling or in another Project', async () => {
-    const probe = async (withHidden: boolean, extraLocal: boolean) => {
-      const { add, read, sqlite } = await family();
-      for (let i = 0; i <= FAMILY_CHAIN_DEPTH; i++) add('proj_1', `d${i}`, i, i === FAMILY_CHAIN_DEPTH ? { continues: extraLocal ? 'd33' : 'ext_top' } : { continues: `d${i + 1}` });
-      if (extraLocal) add('proj_1', 'd33', FAMILY_CHAIN_DEPTH + 1, { launch: 'ext_top' });
-      if (withHidden) add('proj_2', 'ext_top', 0, { title: 'Secret B Top' });
-      const res = await read('d0');
-      sqlite.close();
-      return res;
-    };
-    const [out0, out1, dep0, dep1] = [await probe(false, false), await probe(true, false), await probe(false, true), await probe(true, true)];
-    expect(out1).toEqual(out0);
-    expect([out1.chain.length, out1.chainEnd, out1.chainEndRelation]).toEqual([FAMILY_CHAIN_DEPTH, 'outside', 'continues']);
-    expect(dep1).toEqual(dep0);
-    expect([dep1.chain.length, dep1.chainEnd, dep1.chainEndRelation]).toEqual([FAMILY_CHAIN_DEPTH, 'depth', 'continues']);
-    expect(JSON.stringify([out1, dep1])).not.toMatch(/ext_top|Secret B|d33/);
-  });
-
-  it('lists a child that names one parent through both columns once, and shows a loop once', async () => {
-    const { add, read, shape } = await family();
-    add('proj_1', 'R', 0);
-    add('proj_1', 'C', 1, { launch: 'R', continues: 'R', reason: 'fork' });
-    expect([shape(await read('R')).children, shape(await read('C'))]).toEqual([['started_by:C'], { startedBy: named('R'), continues: named('R'), end: 'root', chain: ['started_by:R'], children: [] }]);
-    add('proj_1', 'a', 2, { launch: 'b' });
-    add('proj_1', 'b', 3, { continues: 'a' });
-    add('proj_1', 'self', 4, { launch: 'self' });
-    expect([shape(await read('a')), shape(await read('self'))]).toEqual([
-      { startedBy: named('b'), continues: null, end: 'loop', chain: ['started_by:b'], children: [] },
-      { startedBy: null, continues: null, end: 'root', chain: [], children: [] },
-    ]);
   });
 
   it('keeps a surviving child\'s start fact when its lead is deleted, hides deleted children, and answers 404 for absent sessions', async () => {

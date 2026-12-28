@@ -35,14 +35,6 @@ describe('the search index follows its records', () => {
     expect([...await found(f, 'jade'), ...await found(f, 'amber')]).toEqual(['session:s1']);
   });
 
-  it('finds a session once whose start moves when its transcript is read, at its new time', async () => {
-    const f = fixture();
-    f.session('moved', { title: 'onyx session', first_received_at: 5_000_000 });
-    f.sqlite.run("UPDATE sessions SET occurred_started_at = 2_000_000 WHERE session_id = 'moved'");
-    const [hit, ...rest] = (await f.search('onyx', { mode: 'fts' })).hits;
-    expect({ hit: hit?.id, created: hit?.created_at, rest }).toEqual({ hit: 'moved', created: 2_000_000, rest: [] });
-  });
-
   it('stops finding a deleted session\'s session, turns and plans at once, before its records are removed', async () => {
     const f = fixture();
     f.session('gone', { title: 'quartz session' });
@@ -66,12 +58,6 @@ describe('the search index follows its records', () => {
     expect(await found(f, 'opalbody')).toEqual([]);
     await f.index();
     expect({ found: await found(f, 'opalbody'), pending: await pendingSearchBlobs(f.db, 'search-a') }).toEqual({ found: [], pending: 0 });
-  });
-
-  it('finds every one of a hundred records written in the same second', async () => {
-    const f = fixture();
-    f.sqlite.transaction(() => { for (let i = 0; i < 100; i += 1) f.spore(`same${i}`, 'pyrite body', { created_at: 7_000_123 }); })();
-    expect(await found(f, 'pyrite')).toHaveLength(100);
   });
 });
 

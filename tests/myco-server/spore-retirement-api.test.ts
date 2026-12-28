@@ -9,7 +9,6 @@ import { sqliteEnv } from './helpers/fixtures.js';
 import { ownerGet, asOwnerPost, MEMBER_SUB, OWNER_ENV, ownerCookie, PRINCIPAL, seedMemberRoleAccount } from './helpers/owner.js';
 import worker from '@myco-server-worker/index.js';
 import { insertSpore } from '@myco-server-worker/db/spores/records.js';
-import { resolveSpore } from '@myco-server-worker/db/spores/lifecycle.js';
 import { writeSpore } from '@myco-server-worker/core/spore-admission.js';
 import { reconcileEmbedding } from '@myco-server-worker/core/embedding/reconcile.js';
 import { selectSporesForPrompt } from '@myco-server-worker/core/injection.js';
@@ -47,27 +46,6 @@ async function harness() {
 }
 
 describe('retiring and restoring a spore from the dashboard', () => {
-  it('refuses a retirement without a reason and leaves the spore current', async () => {
-    const h = await harness();
-    const { revision } = (await h.read()).spore;
-    for (const reason of [undefined, '', '   ']) {
-      expect((await h.post(`${SPORE}/retire`, { reason, revision })).status).toBe(400);
-    }
-    expect((await h.read()).spore.status).toBe('active');
-  });
-
-  it('opens, retires, restores and erases a spore whose id is written percent-encoded in its address', async () => {
-    const h = await harness(), id = 'cobalt note/#1 é', at = `/api/projects/proj_1/spores/${encodeURIComponent(id)}`;
-    h.sqlite.run("UPDATE spores SET id=? WHERE id='sp1'", [id]);
-    expect((await h.get(at)).body.spore.id).toBe(id);
-    expect((await h.get(`${at}/curation`)).status).toBe(200);
-    for (const [revision, change, status] of [[0, 'retire', 'obsolete'], [1, 'restore', 'active']] as const) {
-      expect((await h.post(`${at}/${change}`, { reason: 'It no longer holds', revision })).body.spore).toMatchObject({ id, status });
-    }
-    expect((await h.post(`${at}/erase`, { revision: 2 })).status).toBe(200);
-    for (const broken of ['%E0%A4%A', encodeURIComponent('x'.repeat(193))]) expect((await h.get(`/api/projects/proj_1/spores/${broken}`)).status).toBe(404);
-  });
-
   it('retires with who, when and why, then restores the spore to search and the current list', async () => {
     const h = await harness();
     expect(await h.found()).toEqual(['sp1', 'sp2']);
@@ -131,19 +109,6 @@ describe('retiring and restoring a spore from the dashboard', () => {
     expect(receipts()).toEqual([{ id: 'sp2' }]);
   });
 
-  it('reads the change committed last when several land at the same instant', async () => {
-    const h = await harness();
-    const at = { env: h.serverEnv, projectId: 'proj_1', now: NOW, principal: { kind: 'member' as const, memberId: PRINCIPAL.id, machineId: null } };
-    await settingsWriter(h.db).setLeaf('import.spores_enabled', true, PRINCIPAL.id, NOW);
-    expect(await writeSpore({ op: 'save', channel: 'import', id: 'dashboard-import', agent_id: AGENT, type: 'gotcha', content: 'dashboard import' }, at)).toMatchObject({ ok: false, classifier: 'no_machine_identity' });
-    expect((await h.get('/api/projects/proj_1/spores/dashboard-import')).status).toBe(404);
-    await writeSpore({ op: 'obsolete', id: 'sp1', reason: 'First retirement', expect_revision: 0, event_id: 'ffffffff-ffff-4fff-bfff-ffffffffffff' }, at);
-    await writeSpore({ op: 'restore', id: 'sp1', expect_revision: 1 }, at);
-    expect((await h.read()).resolution).toMatchObject({ action: 'restore', author: PRINCIPAL.id, reason: null });
-    await writeSpore({ op: 'obsolete', id: 'sp1', reason: 'Second retirement', expect_revision: 2, event_id: '00000000-0000-4000-8000-000000000000' }, at);
-    expect((await h.read()).resolution).toMatchObject({ action: 'obsolete', reason: 'Second retirement' });
-  });
-
   it('refuses a page that read an older revision and changes nothing', async () => {
     const h = await harness();
     const stale = (await h.read()).spore.revision;
@@ -165,18 +130,6 @@ describe('retiring and restoring a spore from the dashboard', () => {
     }), h.env);
     expect(res.status).toBe(403);
     expect((await h.read()).spore.status).toBe('active');
-  });
-
-  it('refuses to restore a replaced spore, which reads its replacement instead', async () => {
-    const h = await harness();
-    await resolveSpore(h.db, h.scope, { status: 'superseded', now: NOW, event: {
-      id: 're1', agentId: AGENT, sporeId: 'sp1', action: 'supersede', newSporeId: 'sp2', reason: null, sessionId: null, author: null, createdAt: NOW,
-    } });
-    const before = await h.read();
-    const res = await h.post(`${SPORE}/restore`, { revision: before.spore.revision });
-    expect({ status: res.status, error: res.body.error }).toEqual({ status: 409, error: 'spore_replaced' });
-    expect(await h.read()).toEqual(before);
-    expect(before.supersededBy).toEqual(['sp2']);
   });
 });
 

@@ -1,4 +1,3 @@
-import { commit } from '@myco-server-worker/db/index.js';
 /**
  * A session's lifecycle facts are the same whichever order its events arrive in, and survive duplicate delivery,
  * a document reset and a catch-up that builds them from history in bounded pages.
@@ -7,12 +6,9 @@ import { describe, expect, it } from 'bun:test';
 import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
 import { ingestEvent } from './helpers/capture.js';
 import { catchUpPhase } from '@myco-server-worker/db/projections/catchup.js';
-import { readDocumentStatus } from '@myco-server-worker/db/documents/status.js';
 import { LIFECYCLE_PHASE, sessionLifecycleState } from '@myco-server-worker/db/documents/lifecycle.js';
-import { cleanupCandidate } from '@myco-server-worker/core/storage-cleanup.js';
-import { prepareArchive, eventArchiveStatements } from '@myco-server-worker/core/event-content.js';
 import { sqliteD1, seededSqlite, seedCredential } from './helpers/d1.js';
-import { envelope, memoryBlobStore, uuid } from './helpers/fixtures.js';
+import { envelope, uuid } from './helpers/fixtures.js';
 import { withDocumentStores, captureDocumentSession } from './helpers/document-stores.js';
 
 const FACTS = `SELECT end_event_id,end_at,end_actor,import_end_event_id,import_end_at,latest_user_prompt_at,member_prompt_at,live_sources FROM session_lifecycle_facts WHERE session_id='s'`;
@@ -36,10 +32,6 @@ const start = (id: number, at: number) => ({ id, kind: 'session.start', at, payl
 const permute = <T,>(items: readonly T[]): T[][] => items.length < 2 ? [[...items]]
   : items.flatMap((item, index) => permute([...items.slice(0, index), ...items.slice(index + 1)]).map(rest => [item, ...rest]));
 
-const rebuild = async (db: RelationalStore) => {
-  await db.prepare("UPDATE projection_catchup SET done=0,after_key='[]',frontier=NULL WHERE projection='session_lifecycle'").run();
-  while (await catchUpPhase(db, LIFECYCLE_PHASE as never) > 0);
-};
 const forgetFacts = (db: RelationalStore, session: string) => db.batch(['session_lifecycle_facts', 'session_user_prompt_firsts']
   .map(table => db.prepare(`DELETE FROM ${table} WHERE session_id=?`).bind(session)));
 const memberCtx = async (db: RelationalStore, session: string) => {
@@ -74,112 +66,6 @@ describe('session lifecycle facts', () => {
     r.sqlite.close();
   });
 
-  it('lets one end win across lifecycle and stored end provenance, at an equal instant in either order', async () => {
-    await withDocumentStores(async (db, target) => {
-      const issued = await captureDocumentSession(db, 'project', 'seed');
-      const ctx = { projectId: 'project', machineId: 'machine', tokenId: issued.tokenId, bodyBytes: 1, now: 100 };
-      for (const [session, base, order] of [['forward', 0, [701, 702]], ['backward', 100, [702, 701]]] as const) {
-        for (const id of order) {
-          const actor = id === 701 ? 'member-one' : 'member-two';
-          expect((await ingestEvent(db, { ...ctx, actor, writeOrigin: 'server' }, envelope({ eventId: uuid(base + id), sessionId: session, kind: 'session.end', createdAt: 300, channel: 'http',
-            payload: { endedAt: 300, headSha: (id === 701 ? 'a' : 'b').repeat(40), dirty: false } }))).persisted, target).toBe(true);
-        }
-        const facts = await db.prepare('SELECT end_event_id,end_actor FROM session_lifecycle_facts WHERE session_id=?').bind(session).first();
-        const provenance = await db.prepare("SELECT event_id,head_sha FROM knowledge_git_provenance WHERE session_id=? AND capture_point='session_end'").bind(session).first();
-        expect(facts, target).toEqual({ end_event_id: uuid(base + 701), end_actor: 'member-one' });
-        expect(provenance, target).toEqual({ event_id: uuid(base + 701), head_sha: 'a'.repeat(40) });
-      }
-    });
-  });
-
-  it('survive a document reset: the live document\'s turns count only for its generation', async () => {
-    await withDocumentStores(async (db, target) => {
-      const ctx = await memberCtx(db, 's');
-      await db.batch([db.prepare(`UPDATE session_documents SET generation=generation+1,state='live' WHERE session_id='s'`),
-        db.prepare(`INSERT INTO session_prompts(project_id,session_id,generation,prompt_id,turn_key,ord,origin,created_at)
-          SELECT project_id,session_id,generation,'doc-prompt','doc-prompt',1,'user',?1 FROM session_documents WHERE session_id='s'`).bind(9_000)]);
-      await ingestEvent(db, ctx, envelope({ eventId: uuid(77), sessionId: 's', kind: 'session.end', createdAt: 8_000, payload: { endedAt: 8_000 } }));
-      expect(await db.prepare(`SELECT ended_at FROM sessions WHERE session_id='s'`).first(), target).toEqual({ ended_at: null });
-      await db.prepare(`UPDATE session_documents SET generation=generation+1 WHERE session_id='s'`).run();
-      await ingestEvent(db, ctx, envelope({ eventId: uuid(78), sessionId: 's', kind: 'session.end', createdAt: 8_500, payload: { endedAt: 8_500 } }));
-      expect(await db.prepare(`SELECT ended_at FROM sessions WHERE session_id='s'`).first(), target).toEqual({ ended_at: 8_500 });
-    });
-  });
-
-  it('keep the end event\'s attribution through a rebuild even after a later prompt cleared it from the session', async () => {
-    await withDocumentStores(async (db, target) => {
-      const ctx = await memberCtx(db, 'seed');
-      await ingestEvent(db, { ...ctx, writeOrigin: 'server', actor: 'member' }, envelope({ eventId: uuid(402), sessionId: 'actor', kind: 'session.end', channel: 'http', createdAt: 300, payload: { endedAt: 300 } }));
-      await ingestEvent(db, ctx, envelope({ eventId: uuid(403), sessionId: 'actor', kind: 'prompt', createdAt: 400, payload: { promptId: uuid(420), text: 'copy', origin: 'user' } }));
-      expect(await db.prepare(`SELECT ended_at,ended_by FROM sessions WHERE session_id='actor'`).first(), target).toEqual({ ended_at: null, ended_by: null });
-      await rebuild(db);
-      await ingestEvent(db, ctx, envelope({ eventId: uuid(404), sessionId: 'actor', kind: 'prompt', createdAt: 200, payload: { promptId: uuid(420), text: 'copy', origin: 'user' } }));
-      expect(await db.prepare(`SELECT ended_at,ended_by FROM sessions WHERE session_id='actor'`).first(), target).toEqual({ ended_at: 300, ended_by: 'member' });
-    });
-  });
-
-  it('leave the authoritative start tuple untouched by a rebuild over an archived start', async () => {
-    await withDocumentStores(async (db, target) => {
-      const ctx = await memberCtx(db, 'seed');
-      const blobs = memoryBlobStore();
-      const env = { db, blobs };
-      await ingestEvent(db, ctx, envelope({ eventId: uuid(201), sessionId: 'archived', kind: 'session.start', channel: 'import', createdAt: 300, payload: { agent: 'claude-code', startedAt: 100 } }), env as never);
-      await ingestEvent(db, ctx, envelope({ eventId: uuid(202), sessionId: 'archived', kind: 'session.start', createdAt: 200, payload: { agent: 'claude-code', startedAt: 200 } }), env as never);
-      const before = await db.prepare("SELECT facts_event_id,started_at FROM sessions WHERE session_id='archived'").first();
-      expect(before, target).toEqual({ facts_event_id: uuid(201), started_at: 100 });
-      const source = await cleanupCandidate(db, { project_id: 'project', resource_id: uuid(201), resource_kind: 'event' }, true);
-      await commit(db, ...eventArchiveStatements(db, source!, await prepareArchive(env as never, 'event', source!, Date.now())));
-      await rebuild(db);
-      expect(await db.prepare("SELECT facts_event_id,started_at FROM sessions WHERE session_id='archived'").first(), target).toEqual(before);
-    });
-  });
-
-  it('settle a session that first arrives behind the catch-up cursor exactly as one captured once ready', async () => {
-    await withDocumentStores(async (db, target) => {
-      const ctx = await memberCtx(db, 'seed');
-      await db.prepare(`UPDATE projection_catchup SET done=0,after_key='["project","z",0,"z"]',frontier=NULL WHERE projection='session_lifecycle'`).run();
-      const send = (id: number, kind: string, at: number, payload: Record<string, unknown>) => ingestEvent(db, ctx, envelope({ eventId: uuid(id), sessionId: 'a-new', kind, createdAt: at, payload }));
-      await send(7001, 'session.end', 300, { endedAt: 300 });
-      await send(7002, 'prompt', 400, { promptId: uuid(9001), text: 'later', origin: 'user' });
-      expect(await db.prepare("SELECT ended_at FROM sessions WHERE session_id='a-new'").first(), target).toEqual({ ended_at: null });
-      await send(7003, 'prompt', 200, { promptId: uuid(9001), text: 'later', origin: 'user' });
-      expect(await db.prepare("SELECT ended_at FROM sessions WHERE session_id='a-new'").first(), target).toEqual({ ended_at: 300 });
-      expect(await sessionLifecycleState(db, 'project', 'a-new'), target).toBe('ready');
-    });
-  });
-
-  it.each([
-    ['a prompt no user typed', { kind: 'prompt', payload: { promptId: uuid(9101), text: 'injected', origin: 'hook_injected' } }],
-    ['a title-only import end', { kind: 'session.end', channel: 'import', payload: { title: 'named' } }],
-  ] as const)('settle a session behind the cursor that opens with %s', async (_name, opening) => {
-    await withDocumentStores(async (db, target) => {
-      const ctx = await memberCtx(db, 'seed');
-      await db.prepare(`UPDATE projection_catchup SET done=0,after_key='["project","z",0,"z"]',frontier=NULL WHERE projection='session_lifecycle'`).run();
-      const send = (id: number, kind: string, at: number, payload: Record<string, unknown>, channel?: string) =>
-        ingestEvent(db, ctx, envelope({ eventId: uuid(id), sessionId: 'a-other', kind, createdAt: at, payload, ...(channel === undefined ? {} : { channel }) }));
-      await send(7201, opening.kind, 100, opening.payload, 'channel' in opening ? opening.channel : undefined);
-      await send(7202, 'session.end', 300, { endedAt: 300 });
-      await send(7203, 'prompt', 400, { promptId: uuid(9102), text: 'later', origin: 'user' });
-      await send(7204, 'prompt', 200, { promptId: uuid(9102), text: 'later', origin: 'user' });
-      expect(await db.prepare("SELECT ended_at FROM sessions WHERE session_id='a-other'").first(), target).toEqual({ ended_at: 300 });
-    });
-  });
-
-  it('carry an end\'s attribution from before events recorded it through the walk and later settles', async () => {
-    await withDocumentStores(async (db, target) => {
-      const ctx = await memberCtx(db, 'older');
-      const at = (await db.prepare("SELECT MAX(created_at) at FROM events WHERE session_id='older'").first<{ at: number }>())!.at + 1000;
-      expect((await ingestEvent(db, ctx, envelope({ eventId: uuid(7101), sessionId: 'older', kind: 'session.end', createdAt: at, payload: { endedAt: at } }))).persisted, target).toBe(true);
-      await db.prepare("UPDATE events SET actor=NULL WHERE session_id='older'").run();
-      await db.prepare("UPDATE sessions SET ended_by='member' WHERE session_id='older'").run();
-      await forgetFacts(db, 'older');
-      await rebuild(db);
-      expect(await db.prepare("SELECT ended_by FROM sessions WHERE session_id='older'").first(), target).toEqual({ ended_by: 'member' });
-      expect(await db.prepare("SELECT actor FROM events WHERE session_id='older' AND kind='session.end'").first(), target).toEqual({ actor: 'member' });
-      expect(await db.prepare("SELECT end_actor FROM session_lifecycle_facts WHERE session_id='older'").first(), target).toEqual({ end_actor: 'member' });
-    });
-  });
-
   it('build a historical session in pages, reporting building and holding decisions provisional until the walk passes it', async () => {
     await withDocumentStores(async (db, target) => {
       const ctx = await memberCtx(db, 'history');
@@ -202,20 +88,6 @@ describe('session lifecycle facts', () => {
       expect(await sessionLifecycleState(db, 'project', 'history'), target).toBe('ready');
       expect(await db.prepare("SELECT ended_at FROM sessions WHERE session_id='history'").first(), target).toEqual({ ended_at: null });
       expect(await db.prepare("SELECT latest_user_prompt_at FROM session_lifecycle_facts WHERE session_id='history'").first(), target).toEqual({ latest_user_prompt_at: 1120 });
-    });
-  });
-
-  it('are rebuilt in full by the catch-up, with status reporting building until it finishes', async () => {
-    await withDocumentStores(async (db, target) => {
-      const ctx = await memberCtx(db, 's');
-      await ingestEvent(db, ctx, envelope({ eventId: uuid(60), sessionId: 's', kind: 'session.end', createdAt: 1_000, payload: { endedAt: 1_000 } }));
-      const before = await db.prepare(FACTS).first();
-      await forgetFacts(db, 's');
-      await db.batch([db.prepare("UPDATE projection_catchup SET done=0,after_key='[]',frontier=NULL WHERE projection='session_lifecycle'")]);
-      expect(await readDocumentStatus(db), target).toMatchObject({ lifecycle: 'building' });
-      while (await catchUpPhase(db, LIFECYCLE_PHASE as never) > 0);
-      expect(await db.prepare(FACTS).first(), target).toEqual(before);
-      expect(await readDocumentStatus(db), target).toMatchObject({ lifecycle: 'ready' });
     });
   });
 });

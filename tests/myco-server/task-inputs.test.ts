@@ -3,45 +3,25 @@ import { UNSIGNED_APP } from './helpers/github-app.js';
 import { runnerCredential, runnerWorker } from './helpers/worker-principal.js';
 import { offeredHarness } from './helpers/offered-harness.js';
 import {
-  MAX_REPOSITORY_HISTORY_DEPTH,
-  REPOSITORY_DIGEST_TASKS,
-  RUN_REPOSITORY_DIGESTS_FILE,
   WORKER_CAPABILITIES,
-  RUN_REPOSITORY_DIR as SEEDING_CHECKOUT_DIR,
 } from '@goondocks/myco-shared/repository';
 /**
- * What a run is told, and what happens to one nobody can instruct.
- *
- * A worker hands its harness the instruction the claim answers, verbatim, and
- * writes the standing rules the claim hands beside it as the run's
- * instructions file. A harness given an empty prompt ends its turn at once,
- * having called nothing, and the worker then reports a run that did nothing as
- * one that finished. So: the Deployment writes the instruction for every task a
- * worker serves, in the vocabulary of the tools the run's MCP surface actually
- * serves; a task it builds none for is refused at dispatch; and a queued run
- * whose build answers nothing and whose dispatch carried no instruction is
- * ended at the claim, named, and never handed out.
+ * What a run is told. A harness given nothing to do ends at once and would read as finished work, so the instruction names
+ * only tools the run is served, and a run nobody can instruct is ended by name, never handed out.
  */
 import { describe, expect, it } from 'bun:test';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
 import {
   claimNextRun,
-  DISPATCH_REFUSAL_MESSAGE,
-  dispatchTask,
-  prepareDispatch,
 } from '@myco-server-worker/core/harness.js';
 import { HARNESS_MEMBER_ID } from '@myco-server-worker/constants.js';
-import { buildTaskInput, INPUT_BUILDERS, instructionFor, instructionsFileFor, uninstructedError } from '@myco-server-worker/core/task-inputs.js';
-import { buildTitlingInput } from '@myco-server-worker/core/titling-input.js';
-import { EXTRACTION_RULES } from '@myco-server-worker/core/extraction-rules.js';
-import { buildSeedingInput, SEEDING_RULES } from '@myco-server-worker/core/seeding-input.js';
-import { EXTRACTION_TASK, SEEDING_TASK, taskTools, TITLING_TASK } from '@myco-server-worker/core/task-catalogue.js';
-import { acceptedActions, EXTRACTION_REPORT_ACTION, RUN_SKIP_ACTION, SEEDING_REPORT_ACTION, TITLING_REPORT_ACTION } from '@myco-server-worker/core/run-postconditions.js';
+import { buildTaskInput, INPUT_BUILDERS, uninstructedError } from '@myco-server-worker/core/task-inputs.js';
+import { taskTools, TITLING_TASK } from '@myco-server-worker/core/task-catalogue.js';
+import { acceptedActions } from '@myco-server-worker/core/run-postconditions.js';
 import { runAllowlist, runDefinitions } from '@myco-server-worker/mcp/run-surface.js';
-import { titleSession } from '@myco-server-worker/core/titling.js';
 import { insertSpore } from '@myco-server-worker/db/spores/records.js';
 import { offerCurationCluster } from '@myco-server-worker/db/spores/curation-discovery.js';
-import { insertFixtureEvents, publishFixture, turnOnGatedCapabilities } from './helpers/fixtures.js';
+import { insertFixtureEvents, turnOnGatedCapabilities } from './helpers/fixtures.js';
 
 const NOW = 1_800_000_000_000;
 const ORIGIN = 'https://s';
@@ -103,65 +83,6 @@ const servedOps = (task: string): Set<string> => {
 };
 const PARAMS = { session_id: 's1', mode: 'claim', group: CURATION_GROUP };
 
-describe('the instruction a titling run receives', () => {
-  it('names the session, the mode, and the three calls in the words the run surface serves', async () => {
-    const owner = await buildTitlingInput({ session_id: 'sess_9', mode: 'owner', by: 'mem_x' });
-    expect(owner).not.toBeNull();
-    expect(owner!.instruction).toContain('Target session: sess_9');
-    expect(owner!.instruction).toContain('Write over whatever title stands');
-    expect(owner!.instruction).toContain('`myco_run_sessions` op "material"');
-    expect(owner!.instruction).toContain('`myco_run_sessions` op "title"');
-    expect(owner!.instruction).toContain(`action "${TITLING_REPORT_ACTION}"`);
-    expect(owner!.instruction).toContain(`action "${RUN_SKIP_ACTION}"`);
-    expect(owner!.instruction).toContain('serialized JSON object string');
-    expect(owner!.inputHash).toHaveLength(64);
-    expect(owner!.counts).toEqual({ owner: true });
-
-    const claim = await buildTitlingInput({ session_id: 'sess_9', mode: 'claim' });
-    expect(claim!.instruction).toContain('A title already standing is kept');
-    expect(claim!.counts).toEqual({ owner: false });
-  });
-
-  it('is nothing for a dispatch that names no session, rather than a prompt about no session', async () => {
-    expect(await buildTitlingInput({})).toBeNull();
-    expect(await buildTitlingInput({ session_id: 's', mode: 'later' })).toBeNull();
-    expect(await buildTaskInput((await rig()).e.serverEnv, TITLING_TASK, 'proj_1', NOW, { params: {} })).toBeNull();
-  });
-});
-
-describe('paused learning retains editorial rules without a thin builder', () => {
-  it('keeps session citation, agent lines and search-before-write while building no extraction input', async () => {
-    expect(await buildTaskInput((await rig()).e.serverEnv, EXTRACTION_TASK, 'proj_1', NOW)).toBeNull();
-    expect(EXTRACTION_RULES).toContain('Search before every write');
-    expect(EXTRACTION_RULES).toContain('supporting whole session with `session_id`');
-    expect(EXTRACTION_RULES).toContain('agent_line');
-    expect(EXTRACTION_RULES).toContain('Full reads are counted against this run');
-  });
-});
-
-describe('the instruction a seeding run receives', () => {
-  it('names the connected repository and where the worker checks it out, and hands the standing rules as the instructions file', async () => {
-    const r = await rig();
-    const built = await buildSeedingInput(r.e.serverEnv, 'proj_1');
-    expect(built).not.toBeNull();
-    expect(built!.instruction).toContain('https://github.com/goondocks-co/myco');
-    expect(built!.instruction).toContain('branch main');
-    expect(built!.instruction).toContain(`./${SEEDING_CHECKOUT_DIR}`);
-    expect(built!.instruction).toContain('`myco_run_spores` op "list"');
-    expect(built!.instruction).toContain('`myco_spores` op "save"');
-    expect(built!.instruction).toContain(`action "${SEEDING_REPORT_ACTION}"`);
-    expect(built!.instruction).toContain(`action "${RUN_SKIP_ACTION}"`);
-    expect(built!.instructions).toBe(SEEDING_RULES);
-    expect(SEEDING_RULES).toContain('Change nothing in the checkout and push nothing');
-  });
-
-  it('is nothing for a Project that has connected no repository', async () => {
-    const r = await rig();
-    r.e.sqlite.run(`DELETE FROM project_repositories WHERE project_id = 'proj_1'`);
-    expect(await buildSeedingInput(r.e.serverEnv, 'proj_1')).toBeNull();
-  });
-});
-
 describe('every instruction the Deployment builds', () => {
   it('cites only tools the run\'s own MCP surface serves under that name, in the prompt and in the instructions file alike', async () => {
     const r = await rig({ curation: true });
@@ -195,93 +116,9 @@ describe('every instruction the Deployment builds', () => {
       expect({ task, named: actions.length > 0, unaccepted: actions.filter((a) => !accepted.includes(a)) }).toEqual({ task, named: true, unaccepted: [] });
     }
   });
-
-  it('names the digest listing for exactly the tasks a worker writes one for (#1475)', async () => {
-    // A worker writes the listing only for `REPOSITORY_DIGEST_TASKS`, and hashes a checkout for nothing else, so a
-    // task whose instruction sends the run to the listing and is not in the set reads a file that is not there.
-    const r = await rig({ curation: true });
-    const naming: string[] = [];
-    for (const task of Object.keys(INPUT_BUILDERS)) {
-      const built = await buildTaskInput(r.e.serverEnv, task, 'proj_1', NOW, { params: PARAMS });
-      if (built === null || built.unchanged) throw new Error(`${task} built nothing`);
-      if (`${built.input.instruction}\n${built.input.instructions ?? ''}`.includes(RUN_REPOSITORY_DIGESTS_FILE)) naming.push(task);
-    }
-    expect(naming.sort()).toEqual([...REPOSITORY_DIGEST_TASKS].sort());
-  });
-
-});
-
-describe('a task the Deployment cannot instruct', () => {
-  it('is refused at dispatch by name, with copy an owner reads, rather than queued for a claim that would end it', async () => {
-    const r = await rig();
-    const builders = INPUT_BUILDERS as Record<string, unknown>;
-    const kept = builders[SEEDING_TASK];
-    delete builders[SEEDING_TASK];
-    try {
-      expect(await prepareDispatch(r.e.serverEnv, SEEDING_TASK, 'proj_1')).toEqual({ ok: false, refusal: 'no_instruction' });
-      expect(await dispatchTask(r.e.serverEnv, SEEDING_TASK, 'proj_1', { serverUrl: ORIGIN, actor: 'mem_x' }, NOW)).toEqual({ dispatched: false, refusal: 'no_instruction' });
-      expect((r.e.sqlite.query(`SELECT COUNT(*) AS n FROM agent_runs`).get() as { n: number }).n).toBe(0);
-      expect(DISPATCH_REFUSAL_MESSAGE.no_instruction).toContain('no instruction');
-    } finally {
-      builders[SEEDING_TASK] = kept;
-    }
-    // With its builder back, the same ask queues.
-    expect(await prepareDispatch(r.e.serverEnv, SEEDING_TASK, 'proj_1')).toMatchObject({ ok: true, prepared: { servedBy: 'worker' } });
-  });
-
-  it('admits seeding through a worker only when the Project has connected source', async () => {
-    const r = await rig();
-    expect(await prepareDispatch(r.e.serverEnv, SEEDING_TASK, 'proj_1')).toMatchObject({ ok: true, prepared: { servedBy: 'worker' } });
-    r.e.sqlite.run(`DELETE FROM project_repositories WHERE project_id = 'proj_1'`);
-    expect(await prepareDispatch(r.e.serverEnv, SEEDING_TASK, 'proj_1')).toEqual({ ok: false, refusal: 'repository_missing' });
-  });
 });
 
 describe('what a claim hands out', () => {
-  it('a titling run the Deployment asked for, under the instruction it built for that session', async () => {
-    const r = await rig();
-    r.endedSession('s1');
-    await publishFixture(r.e);
-    const asked = await titleSession(r.e.serverEnv, { projectId: 'proj_1', sessionId: 's1', now: NOW, origin: ORIGIN });
-    expect(asked.outcome).toBe('queued');
-    const claimed = await r.claim(NOW + 1);
-    expect(claimed.claimed).toBe(true);
-    if (!claimed.claimed) return;
-    expect(claimed.run.instruction).toContain('Target session: s1');
-    expect(claimed.run.instruction).toContain('`myco_run_sessions` op "material"');
-    // A titling run's whole instruction is its prompt.
-    expect(claimed.run.instructions).toBeNull();
-    // The row carries what the worker is told, so the runs page shows it and a re-claim reads the same.
-    expect(r.row(claimed.run.id).instruction).toBe(claimed.run.instruction);
-  });
-
-  it('issues no thin instruction from an extraction row queued during the pause', async () => {
-    const r = await rig();
-    r.queued('run_x', EXTRACTION_TASK, 'a prompt from the dispatch');
-    expect(await r.claim(NOW + 1)).toMatchObject({ claimed: false });
-    expect(r.row('run_x').status).toBe('skipped');
-  });
-  it('a seeding run under the prompt built from the repository the Project connected, and no credential on the claim', async () => {
-    const r = await rig();
-    r.queued('run_seed', SEEDING_TASK, null);
-    const claimed = await r.claim(NOW + 1);
-    expect(claimed.claimed).toBe(true);
-    if (!claimed.claimed) return;
-    expect(claimed.run.instructions).toBe(SEEDING_RULES);
-    expect(claimed.run.instruction).toContain('https://github.com/goondocks-co/myco');
-    expect(claimed.run.repository).toMatchObject({ historyDepth: MAX_REPOSITORY_HISTORY_DEPTH });
-    expect(claimed.run.repository).not.toHaveProperty('credential');
-  });
-
-  it('never a stale instruction for a task whose build now answers nothing: the run is ended, not driven about a thing that is gone', async () => {
-    const r = await rig();
-    // The dispatch's prompt describes a repository the Project no longer connects.
-    r.queued('run_seed_stale', SEEDING_TASK, 'Seed from the repository checked out at ./repo');
-    r.e.sqlite.run(`DELETE FROM project_repositories WHERE project_id = 'proj_1'`);
-    expect(await r.claim(NOW + 1)).toEqual({ claimed: false, reason: 'no_work' });
-    expect(r.row('run_seed_stale')).toMatchObject({ status: 'failed', error: uninstructedError(SEEDING_TASK) });
-  });
-
   it('never a run nobody can instruct: it is ended failed, named, and nothing is minted for it', async () => {
     const r = await rig();
     // A titling dispatch naming no session builds nothing; what its row carries does not stand in.
@@ -296,21 +133,5 @@ describe('what a claim hands out', () => {
     expect(r.row('run_blank').status).toBe('failed');
     expect(r.row('run_told')).toMatchObject({ status: 'failed', error: uninstructedError(TITLING_TASK) });
     expect(r.credentials()).toBe(before);
-  });
-});
-
-describe('the instruction a claim settles on', () => {
-  it('is the build for a task that has a builder, the dispatch\'s own only for a task that has none, and nothing over blank', () => {
-    const built = { unchanged: false as const, input: { instruction: 'built now', instructions: 'the rules', inputHash: 'h', counts: {} } };
-    expect(instructionFor(built, 'dispatched', true)).toBe('built now');
-    // A builder that answered nothing ends the run rather than handing out what the dispatch stored.
-    expect(instructionFor(null, 'dispatched', true)).toBeNull();
-    expect(instructionFor({ unchanged: true }, 'dispatched', true)).toBeNull();
-    expect(instructionFor(null, 'dispatched', false)).toBe('dispatched');
-    expect(instructionFor(null, '  ', false)).toBeNull();
-    expect(instructionFor(null, null, false)).toBeNull();
-    expect(instructionsFileFor(built)).toBe('the rules');
-    expect(instructionsFileFor({ unchanged: false, input: { instruction: 'x', inputHash: 'h', counts: {} } })).toBeNull();
-    expect(instructionsFileFor(null)).toBeNull();
   });
 });

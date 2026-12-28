@@ -6,8 +6,8 @@ The fixture uses 1,000 events with these UTF-8 payload cohorts: 350 × 549 B,
 16 × 7,000 B and 2 × 18,000 B. The independent input-only fixture places one
 eligible input among every ten identities, using the same eligible size cohorts.
 
-`tests/myco-server/storage-cleanup-volume.test.ts` measures each phase separately
-with SQLite `dbstat`, including every table and index. These are occupied record
+A test that has since been removed measured each phase separately with SQLite
+`dbstat`, including every table and index. These are occupied record
 bytes, rather than a prediction from cleared source bytes or a claim of physical
 database file shrinkage. Negative net bytes indicate savings.
 

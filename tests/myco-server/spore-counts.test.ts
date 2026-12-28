@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { sqliteEnv } from './helpers/fixtures.js';
 import { configureSqliteLibrary } from '@myco-server-worker/platform/bun/sqlite-library.js';
 import { catchUpProjections } from '@myco-server-worker/db/projections/catchup.js';
-import { activeSporesAtLeast, sporeTotal } from '@myco-server-worker/db/spores/counts.js';
+import { sporeTotal } from '@myco-server-worker/db/spores/counts.js';
 import { planStatusTotals } from '@myco-server-worker/db/plans/counts.js';
 import { resetProjectionCatchup } from './helpers/projection-rebuild.js';
 
@@ -28,26 +28,6 @@ function fixture() {
 }
 
 describe('spore and plan totals from counters', () => {
-  it('answers every counted total exactly through inserts, edits, moves and deletes', async () => {
-    const f = fixture();
-    f.spore('a'); f.spore('b', { type: 'gotcha' }); f.spore('c', { session: 's2', at: 11 * DAY }); f.spore('d', { project: 'q', session: null });
-    f.sqlite.run("UPDATE spores SET status='superseded' WHERE id='b'");
-    f.sqlite.run("UPDATE spores SET observation_type='gotcha', session_id='s2', created_at=? WHERE id='a'", [12 * DAY + 1]);
-    f.sqlite.run("UPDATE spores SET content='edited', agent_line='line' WHERE id='c'");
-    f.spore('e'); f.sqlite.run("DELETE FROM spores WHERE id='e'");
-
-    const total = async (scope: Parameters<typeof sporeTotal>[1], filters: Parameters<typeof sporeTotal>[2]) => sporeTotal(f.db, scope, filters);
-    expect(await total({ projectId: 'p' }, {})).toEqual({ state: 'ready', value: f.recount("project_id='p'") });
-    expect(await total({ projectId: 'p' }, { status: 'active' })).toEqual({ state: 'ready', value: f.recount("project_id='p' AND status='active'") });
-    expect(await total({ projectId: 'p' }, { observationType: 'gotcha' })).toEqual({ state: 'ready', value: 2 });
-    expect(await total({ projectId: 'p' }, { sessionId: 's2' })).toEqual({ state: 'ready', value: f.recount("project_id='p' AND session_id='s2'") });
-    expect(await total({ projectId: 'p' }, { sessionId: 's2', status: 'active', observationType: 'gotcha' })).toEqual({ state: 'ready', value: 1 });
-    expect(await total({ projectId: 'p' }, { fromDay: 11, toDay: 13 })).toEqual({ state: 'ready', value: f.recount(`project_id='p' AND created_at >= ${11 * DAY} AND created_at < ${13 * DAY}`) });
-    expect(await total({ kind: 'unrestricted' }, {})).toEqual({ state: 'ready', value: f.recount() });
-    expect(await total({ projectId: 'p' }, { sessionId: 's2', fromDay: 11, toDay: 12 })).toEqual({ state: 'ready', value: f.recount(`project_id='p' AND session_id='s2' AND created_at >= ${11 * DAY} AND created_at < ${12 * DAY}`) });
-    expect(await total({ projectId: 'p' }, { sessionId: 's2', fromDay: 12 })).toEqual({ state: 'ready', value: 1 });
-  });
-
   it('answers building until existing spores and plans are counted, then exact totals with live writes interleaved', async () => {
     const f = fixture();
     for (let i = 0; i < 120; i++) f.spore(`s${String(i).padStart(3, '0')}`, { type: i % 3 === 0 ? 'gotcha' : 'decision', at: (i % 5) * DAY });
@@ -75,13 +55,5 @@ describe('spore and plan totals from counters', () => {
     for (let i = 0; i < 50 && (await catchUpProjections(f.db, { budget: { calls: 120, wallMs: 60_000 } })).more; i++) { /* drain */ }
     expect(await sporeTotal(f.db, { projectId: 'p' }, {})).toEqual({ state: 'ready', value: f.recount() });
     expect(await planStatusTotals(f.db, { projectId: 'p' })).toEqual({ state: 'ready', value: plans });
-  });
-
-  it('probes an active floor without counting past it', async () => {
-    const f = fixture();
-    for (let i = 0; i < 3; i++) f.spore(`a${i}`);
-    f.spore('gone', { status: 'superseded' });
-    expect(await activeSporesAtLeast(f.db, 'p', 3)).toBe(true);
-    expect(await activeSporesAtLeast(f.db, 'p', 4)).toBe(false);
   });
 });

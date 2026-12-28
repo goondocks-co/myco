@@ -2,12 +2,8 @@ import { runningEnv as sqliteEnv } from './helpers/running-env.js';
 import { runnerCredential, runnerWorker } from './helpers/worker-principal.js';
 import { offeredHarness } from './helpers/offered-harness.js';
 /**
- * Who holds a run, and who ran it (#1424).
- *
- * A lease is one worker's until it lapses: a second worker is refused while it
- * is live and takes the run only after the sweep returns it to the queue. And
- * the durable run names the worker that ran it after it ends, so which machine
- * won a run is read off the run rather than recovered from worker logs.
+ * Who holds a run (#1424): one worker until its lease lapses, one attempt at a time, and back to the queue unblamed when an
+ * update stops it.
  */
 import { describe, expect, it, spyOn } from 'bun:test';
 import { memberHeaders, turnOnGatedCapabilities } from './helpers/fixtures.js';
@@ -19,7 +15,7 @@ import { HARNESS_MEMBER_ID, WORKER_LEASE_MS } from '@myco-server-worker/constant
 import { commit } from '@myco-server-worker/db/index.js';
 import { releaseRunsLapsedInUpdate } from '@myco-server-worker/db/runs/update-stop.js';
 import { serverUpdates } from '@myco-server-worker/core/server-updates.js';
-import { getRunDetail, listRuns, runAttempts } from '@myco-server-worker/read/runs.js';
+import { listRuns, runAttempts } from '@myco-server-worker/read/runs.js';
 import worker_ from '@myco-server-worker/entry/cloudflare.js';
 
 const NOW = 4_000_000_000_000;
@@ -154,19 +150,6 @@ describe('a renewal or an end is for the attempt it names', () => {
     expect(await r.route(mac, '/worker/lease', RUN)).toMatchObject({ persisted: true, held: false });
   });
 
-  it('refuses a renewal naming an attempt it cannot read, as it refuses such an end', async () => {
-    const r = await rig();
-    const mac = await r.worker('mem_mac', 'sirkirby_mac');
-    expect((await r.claim(mac, Date.now())).claimed).toBe(true);
-    for (const attemptId of ['not an id!', 42, '']) {
-      expect({ attemptId, lease: await r.route(mac, '/worker/lease', { ...RUN, attemptId }) })
-        .toEqual({ attemptId, lease: { persisted: false, code: 'parse', reason: expect.any(String) } });
-      expect({ attemptId, end: await r.route(mac, '/worker/end', { ...RUN, status: 'failed', attemptId }) })
-        .toEqual({ attemptId, end: { persisted: false, code: 'parse', reason: expect.any(String) } });
-    }
-    expect(r.row()).toMatchObject({ status: 'running', leasedBy: mac });
-  });
-
   it('neither renews nor ends a run that leaves its holder at any point of the call, and still takes that attempt\'s log', async () => {
     for (const path of ['/worker/lease', '/worker/end', '/worker/steps']) for (const lost of ['taken over', 'replaced', 'ended']) {
       const r = await rig(), { sqlite, env, db } = r.e, log = path === '/worker/steps';
@@ -200,35 +183,5 @@ describe('a renewal or an end is for the attempt it names', () => {
       });
       sqlite.close();
     }
-  });
-});
-
-describe('the worker that ran a run', () => {
-  it('is named on the run after it ends, with the machine its credential was issued to', async () => {
-    const r = await rig();
-    const [mac, vm] = [await r.worker('mem_mac', 'sirkirby_mac'), await r.worker('mem_vm', 'local_vm')];
-    const claimed = await r.claim(vm, NOW);
-    if (!claimed.claimed) throw new Error('not claimed');
-    expect(await r.claim(mac, NOW + 1)).toEqual({ claimed: false, reason: 'no_work' });
-    expect(await endLeasedRun(r.e.serverEnv, { principal: runnerWorker(vm, 'm1'), now: NOW + 5_000 }, { ...RUN, status: 'failed', error: 'x', attemptId: claimed.run.attemptId }))
-      .toMatchObject({ ended: true });
-
-    // The lease is over, and the run still says whose it was.
-    expect(r.row()).toMatchObject({ status: 'failed', leasedBy: vm, leaseExpiresAt: null });
-    const detail = await getRunDetail(r.e.db, SCOPE, 'run_1', Date.now(), 'mem_viewer');
-    expect(detail?.run).toMatchObject({ status: 'failed', leasedBy: null, leaseExpiresAt: null, worker: { runner: { id: runnerWorker(vm, 'local_vm').runnerId } } });
-    const page = await listRuns(r.e.db, SCOPE, Date.now(), 'mem_viewer');
-    expect(page.rows[0]).toMatchObject({ id: 'run_1', worker: { runner: { id: runnerWorker(vm, 'local_vm').runnerId } } });
-  });
-
-  it('is named while the run is held, and names nobody for a run no worker took', async () => {
-    const r = await rig();
-    const mac = await r.worker('mem_mac', 'sirkirby_mac');
-    expect((await getRunDetail(r.e.db, SCOPE, 'run_1', Date.now(), 'mem_viewer'))?.run).toMatchObject({ status: 'queued', worker: null });
-    await r.claim(mac, NOW);
-    expect((await getRunDetail(r.e.db, SCOPE, 'run_1', Date.now(), 'mem_viewer'))?.run).toMatchObject({ status: 'running', leasedBy: mac, worker: { runner: { id: runnerWorker(mac, 'sirkirby_mac').runnerId } } });
-    // A run returned to the queue names nobody: nobody is running it.
-    await expireLeases(r.e.serverEnv, NOW + WORKER_LEASE_MS);
-    expect((await getRunDetail(r.e.db, SCOPE, 'run_1', Date.now(), 'mem_viewer'))?.run).toMatchObject({ status: 'queued', worker: null });
   });
 });

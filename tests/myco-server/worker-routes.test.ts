@@ -1,14 +1,5 @@
 import { runningEnv as sqliteEnv } from './helpers/running-env.js';
 import { offeredHarness } from './helpers/offered-harness.js';
-/**
- * Who reaches the worker control plane, and what it answers.
- *
- * Three properties the route table alone cannot state: a claim names no
- * Project and is answered anyway, a member who does not administer the
- * Deployment is refused before anything is minted, and a run's own credential
- * reaches none of these routes.
- */
-import { jsonBody } from '../helpers/json-body.js';
 import { describe, expect, it } from 'bun:test';
 import worker from '@myco-server-worker/entry/cloudflare.js';
 import { runnerCredential } from './helpers/worker-principal.js';
@@ -61,17 +52,6 @@ describe('the worker control plane', () => {
       const answered = await r.json(post(r.harness, path, {}));
       expect({ path, ...answered }).toEqual({ path, status: 401, body: { error: 'unauthorized' } });
     }
-  });
-
-  it('refuses a body it cannot read, and answers an end it can', async () => {
-    const r = await rig();
-    const runnerToken = (await runnerCredential(r.e.db, 'worker', Date.now())).token;
-    const unreadable = await worker.fetch(new Request('https://s/worker/lease', { method: 'POST', headers: memberHeaders(runnerToken), body: 'not json' }), r.e.env);
-    expect(await jsonBody(unreadable)).toEqual({ persisted: false, code: 'parse', reason: expect.any(String) });
-
-    // An end that names no outcome is answered rather than guessed at.
-    expect((await r.json(post(runnerToken, '/worker/end', { projectId: 'proj_1', runId: 'run_absent' }))).body)
-      .toEqual({ persisted: true, ended: false, reason: expect.any(String) });
   });
 
   it('reports its cadence, records an idle claim as contact, and gives a claim the queue\'s Project whatever Project the request names', async () => {

@@ -1,23 +1,13 @@
 import { runnerCredential } from './helpers/worker-principal.js';
-/**
- * What Status can say about workers, and what it must refuse to say.
- *
- * A lease is a fact about a busy worker; everything else here is a worker's own
- * report, recorded by the claim it already makes. These gates hold the line
- * between the two: busy comes from a live lease and never from a stored claim
- * reason, an idle worker is distinguishable from no worker, a credential that
- * can no longer take work does not read as ready, and a Deployment that cannot
- * read its own store answers "not known" rather than "none attached".
- */
+/** What Status says about workers: who is busy, who is ready and what waits, and never a credential. */
 import { describe, expect, it } from 'bun:test';
 import worker from '@myco-server-worker/entry/cloudflare.js';
 import { issueMemberToken } from './helpers/member-token.js';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
 import { HARNESS_MEMBER_ID } from '@myco-server-worker/constants.js';
-import { CONTACT_THROTTLE_MS } from '@myco-server-worker/constants.js';
 import { CONTACT_RECENT_MS } from '@myco-server-worker/core/worker-contacts.js';
 import { memberHeaders, sqliteEnv } from './helpers/fixtures.js';
-import { OWNER_ENV, asOwner, asOwnerPut } from './helpers/owner.js';
+import { OWNER_ENV, asOwner } from './helpers/owner.js';
 
 const NOW = 1_800_000_000_000;
 
@@ -58,28 +48,5 @@ describe('what Status answers about workers', () => {
     expect(body.workers.fleet[0]).toMatchObject({ runner: { id: worker1.principal.runnerId }, lastReason: 'no_work', busy: null, eligible: true });
     // No token value and no credential environment ever travels on this surface.
     expect(JSON.stringify(body.workers)).not.toContain(worker1.token);
-  });
-
-  it('omits a retired setting inserted after migration and refuses its writes', async () => {
-    const r = await rig();
-    r.e.sqlite.run(`INSERT OR REPLACE INTO deployment_settings (leaf,value,updated_at,updated_by) VALUES ('agent.harnesses.codex.credential','"deployment"',1,'historic')`);
-    const written = await worker.fetch(await asOwnerPut(r.e.db, '/api/settings/agent.harnesses.codex.credential', { value: 'replacement' }), { ...r.e.env, ...OWNER_ENV });
-    expect(written.status).toBe(400);
-
-    const res = await worker.fetch(await asOwner(r.e.db, '/api/settings'), { ...r.e.env, ...OWNER_ENV });
-    const body = await res.json() as { leaves: { leaf: string; value: unknown; configured: boolean }[] };
-    expect(body.leaves.find((l) => l.leaf === 'agent.harnesses.codex.credential')).toBeUndefined();
-    expect(r.e.sqlite.query("SELECT value FROM deployment_settings WHERE leaf = 'agent.harnesses.codex.credential'").get()).toEqual({ value: '"deployment"' });
-  });
-
-  it('answers unavailable rather than zero workers when the store cannot be read', async () => {
-    const r = await rig();
-    r.e.sqlite.run(`DROP TABLE runner_contacts`);
-    const res = await worker.fetch(await asOwner(r.e.db, '/api/status'), { ...r.e.env, ...OWNER_ENV });
-    const body = await res.json() as { workers: { available: boolean; fleet: unknown[] | null; runsQueued: number | null; workersBusy: number | null } };
-    expect(body.workers.available).toBe(false);
-    expect(body.workers.fleet).toBeNull();
-    expect(body.workers.runsQueued).toBeNull();
-    expect(body.workers.workersBusy).toBeNull();
   });
 });

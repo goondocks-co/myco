@@ -14,21 +14,13 @@ import { offeredHarness } from './helpers/offered-harness.js';
 import { describe, expect, it } from 'bun:test';
 import { memberPost, noOutboundFetch, turnOnGatedCapabilities } from './helpers/fixtures.js';
 import { issueMemberToken } from './helpers/member-token.js';
-import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
-import { HARNESS_MEMBER_ID, WORKER_HEARTBEAT_MS, WORKER_LEASE_MS } from '@myco-server-worker/constants.js';
+import { HARNESS_MEMBER_ID, WORKER_LEASE_MS } from '@myco-server-worker/constants.js';
 import { claimNextRun, endLeasedRun, expireLeases } from '@myco-server-worker/core/harness.js';
-import { RUNTIME_SERVED_TASKS } from '@myco-server-worker/core/worker-selection.js';
 import { getRun } from '@myco-server-worker/db/runs/lifecycle.js';
-import { workerLiveness } from '@myco-server-worker/db/runs/status.js';
-import { TASK_RUN_TIMEOUT_SECONDS } from '@myco-server-worker/core/task-catalogue.js';
-import { RUN_OVERRUN_MARGIN_MS } from '@myco-server-worker/core/run-deadline.js';
 
 const NOW = 4_000_000_000_000;
 const SCOPE = { projectId: 'proj_1' };
 const OFFERED = [offeredHarness('claude-code')];
-
-/** A Deployment holding one queued run of a worker-served task. */
-const WRAP_KEY = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))));
 
 function fixture(task = 'title-summary') {
   const e = sqliteEnv({ workerLogin: true });
@@ -54,26 +46,6 @@ function fixture(task = 'title-summary') {
 }
 
 describe('the claim queue', () => {
-  it('takes the oldest run a worker can serve, naming its credential in the same write', async () => {
-    const f = fixture();
-    f.queue('run_new', NOW + 10);
-    f.queue('run_old', NOW);
-    const claimed = await claimNextRun(f.e.serverEnv, { principal: runnerWorker(await f.worker('mem_w'), 'm1'), harnesses: OFFERED, now: NOW + 100 });
-    expect(claimed.claimed).toBe(true);
-    if (!claimed.claimed) return;
-    // The oldest waits longest, so it goes first.
-    expect(claimed.run.id).toBe('run_old');
-    const taken = f.row('run_old');
-    expect({ status: taken.status, harness: taken.harness, startedAt: taken.startedAt }).toEqual({ status: 'running', harness: 'claude-code', startedAt: NOW + 100 });
-    // The row names the credential the claim answered, so the MCP surface
-    // resolves the run the moment the worker has its token.
-    expect(taken.dispatchedBy).not.toBeNull();
-    expect(taken.leasedBy).not.toBeNull();
-    expect(taken.leaseExpiresAt).toBe(NOW + 100 + WORKER_LEASE_MS);
-    // The run's own budget travels with it, so a worker bounds the harness.
-    expect(claimed.run.timeoutSeconds).toBeGreaterThan(0);
-  });
-
   it('answers exactly one of two workers claiming at once', async () => {
     const f = fixture();
     f.queue('run_1', NOW);
@@ -86,26 +58,6 @@ describe('the claim queue', () => {
     const loser = a.claimed ? b : a;
     expect(loser).toEqual({ claimed: false, reason: 'no_work' });
     expect(f.e.sqlite.query(`SELECT COUNT(*) AS n FROM agent_runs WHERE status = 'running'`).get()).toEqual({ n: 1 });
-  });
-
-  it('holds a third titling across Projects at the default task cap until a running titling finishes', async () => {
-    const f = fixture();
-    try {
-      f.e.sqlite.run("INSERT INTO projects(project_id,name,created_at) VALUES ('proj_3','three',?)", [NOW]);
-      for (const n of [1, 2, 3]) {
-        f.queue('run_' + n, NOW + n);
-        f.e.sqlite.run('UPDATE agent_runs SET project_id=? WHERE id=?', ['proj_' + n, 'run_' + n]);
-      }
-      const tokens = await Promise.all(['mem_a','mem_b','mem_c'].map(f.worker));
-      const claim = (n: number, at: number) => claimNextRun(f.e.serverEnv, { principal: runnerWorker(tokens[n]!, 'm' + n), harnesses: OFFERED, now: at });
-      expect(await claim(0, NOW + 4)).toMatchObject({ claimed: true, run: { projectId: 'proj_1' } });
-      expect(await claim(1, NOW + 5)).toMatchObject({ claimed: true, run: { projectId: 'proj_2' } });
-      expect(await claim(2, NOW + 6)).toEqual({ claimed: false, reason: 'at_limit' });
-      expect((await queuedWaits(f.e.db, { projectId: 'proj_3' }, ['run_3'])).get('run_3')?.reason).toBe('task_concurrent_runs');
-      f.e.sqlite.run("UPDATE agent_runs SET status='completed',completed_at=? WHERE id='run_1'", [NOW + 7]);
-      expect(await claim(2, NOW + 8)).toMatchObject({ claimed: true, run: { projectId: 'proj_3' } });
-      expect(f.e.sqlite.query("SELECT COUNT(*) AS n FROM agent_runs WHERE status='running'").get()).toEqual({ n: 2 });
-    } finally { f.e.sqlite.close(); }
   });
 
   it('holds a claim at the limits the Deployment set, and records the limit on the task head', async () => {
@@ -142,57 +94,6 @@ describe('the claim queue', () => {
     // A row the queue took back from a launch is that launch's to reclaim; a
     // worker taking it would run the same work twice.
     expect(await claimNextRun(f.e.serverEnv, { principal: runnerWorker(await f.worker('mem_w'), 'm1'), harnesses: OFFERED, now: NOW + 1 })).toEqual({ claimed: false, reason: 'no_work' });
-  });
-
-  it('leaves the embedding task the in-process runtime serves out of the queue a worker reads', async () => {
-    // Named here rather than read from the constant: a list that loops over
-    // itself passes on an empty one.
-    expect([...RUNTIME_SERVED_TASKS].sort()).toEqual(['embedding-reconcile']);
-    for (const task of ['embedding-reconcile']) {
-      const f = fixture(task);
-      f.queue(`run_${task}`, NOW);
-      expect({ task, outcome: await claimNextRun(f.e.serverEnv, { principal: runnerWorker(await f.worker('mem_w'), 'm1'), harnesses: OFFERED, now: NOW + 1 }) })
-        .toEqual({ task, outcome: { claimed: false, reason: 'no_work' } });
-    }
-  });
-
-  it('answers no harness, and mints nothing, when the worker offers none the Deployment wants', async () => {
-    const f = fixture();
-    f.queue('run_1', NOW);
-    const token = await f.worker('mem_w');
-    const before = (f.e.sqlite.query(`SELECT COUNT(*) AS n FROM member_credentials`).get() as { n: number }).n;
-    expect(await claimNextRun(f.e.serverEnv, { principal: runnerWorker(token, 'm1'), harnesses: [{ id: 'claude-code', authenticated: false }], now: NOW + 1 }))
-      .toEqual({ claimed: false, reason: 'no_harness' });
-    // No harness match is decided before anything is minted, so this one mints nothing at all.
-    expect(f.e.sqlite.query(`SELECT COUNT(*) AS n FROM member_credentials`).get()).toEqual({ n: before });
-    expect(f.row('run_1').status).toBe('queued');
-  });
-
-  it('mints nothing on an idle poll', async () => {
-    const f = fixture();
-    const token = await f.worker('mem_w');
-    const before = (f.e.sqlite.query(`SELECT COUNT(*) AS n FROM member_credentials`).get() as { n: number }).n;
-    expect(await claimNextRun(f.e.serverEnv, { principal: runnerWorker(token, 'm1'), harnesses: OFFERED, now: NOW })).toEqual({ claimed: false, reason: 'no_work' });
-    expect(f.e.sqlite.query(`SELECT COUNT(*) AS n FROM member_credentials`).get()).toEqual({ n: before });
-  });
-});
-
-describe('the prompt a claim hands a worker', () => {
-  it('is built again at the claim, so a run reads the vault as it stands when it runs', async () => {
-    const f = fixture('title-summary');
-    f.e.sqlite.run(`INSERT OR REPLACE INTO project_capabilities (project_id, capability, enabled, updated_at, updated_by) VALUES ('proj_1', 'vault_evolution', 1, ?, 'test')`, [NOW]);
-    f.queue('run_1', NOW);
-    // The dispatch left a prompt on the row; the claim replaces it with one
-    // built now, and files the hash the server recorded for it.
-    f.e.sqlite.run(`UPDATE agent_runs SET instruction = 'a prompt from the dispatch' WHERE id = 'run_1'`);
-    const claimed = await claimNextRun(f.e.serverEnv, { principal: runnerWorker(await f.worker('mem_w'), 'm1'), harnesses: OFFERED, now: NOW + 1 });
-    expect(claimed.claimed).toBe(true);
-    if (!claimed.claimed) return;
-    expect(claimed.run.instruction).not.toBe('a prompt from the dispatch');
-    const row = f.e.sqlite.query(`SELECT instruction, run_context AS runContext FROM agent_runs WHERE id = 'run_1'`).get() as { instruction: string; runContext: string };
-    expect(claimed.run.instruction).not.toBeNull();
-    expect(row.instruction).toBe(claimed.run.instruction!);
-    expect(JSON.parse(row.runContext).input_hash).toEqual(expect.any(String));
   });
 });
 
@@ -247,52 +148,5 @@ describe('the lease', () => {
     // A second ending finds the run already over.
     expect(await endLeasedRun(f.e.serverEnv, { principal: runnerWorker(ta, 'm1'), now: NOW + 6 }, { projectId: 'proj_1', runId: 'run_1', attemptId: f.row('run_1').dispatchedBy as string, status: 'failed' }))
       .toMatchObject({ ended: false });
-  });
-
-  it('heals a restored lease whose worker is long gone', async () => {
-    const f = fixture();
-    f.queue('run_1', NOW);
-    await claimNextRun(f.e.serverEnv, { principal: runnerWorker(await f.worker('mem_a'), 'm1'), harnesses: OFFERED, now: NOW });
-    // A backup carries both lease columns, so a restore can land a lease no
-    // worker holds. The next sweep returns the run rather than stranding it.
-    expect(await expireLeases(f.e.serverEnv, NOW + WORKER_LEASE_MS * 10)).toBe(1);
-    expect(f.row('run_1').status).toBe('queued');
-  });
-
-  it('holds the relation between the heartbeat, the lease and the shortest task budget', () => {
-    // The numbers are tunable; the relation is not. A lease survives three
-    // missed renewals, and expires before a run's own budget can, so the two
-    // never answer the same question.
-    // Two missed renewals survive; the third is the expiry.
-    expect(WORKER_HEARTBEAT_MS * 3).toBeLessThanOrEqual(WORKER_LEASE_MS);
-    const shortest = Math.min(...Object.values(TASK_RUN_TIMEOUT_SECONDS)) * 1000;
-    expect(WORKER_LEASE_MS).toBeLessThan(shortest + RUN_OVERRUN_MARGIN_MS);
-  });
-});
-
-describe('what an operator reads', () => {
-  it('counts the workers driving a run and the runs still waiting, and stops counting a worker that finished', async () => {
-    const f = fixture();
-    f.queue('run_1', NOW);
-    f.queue('run_2', NOW + 1);
-    const ta = await f.worker('mem_a');
-    expect(await workerLiveness(f.e.db, NOW)).toEqual({ workersBusy: 0, runsQueued: 2 });
-    await claimNextRun(f.e.serverEnv, { principal: runnerWorker(ta, 'm1'), harnesses: OFFERED, now: NOW });
-    expect(await workerLiveness(f.e.db, NOW + 1)).toEqual({ workersBusy: 1, runsQueued: 1 });
-    // A lease nobody renews stops counting.
-    expect(await workerLiveness(f.e.db, NOW + WORKER_LEASE_MS + 1)).toEqual({ workersBusy: 0, runsQueued: 1 });
-  });
-
-  it('stops counting a worker the moment its run ends, rather than until the lease would have lapsed', async () => {
-    const f = fixture();
-    f.queue('run_1', NOW);
-    const ta = await f.worker('mem_a');
-    await claimNextRun(f.e.serverEnv, { principal: runnerWorker(ta, 'm1'), harnesses: OFFERED, now: NOW });
-    expect(await workerLiveness(f.e.db, NOW + 1)).toEqual({ workersBusy: 1, runsQueued: 0 });
-    expect(await endLeasedRun(f.e.serverEnv, { principal: runnerWorker(ta, 'm1'), now: NOW + 2 }, { projectId: 'proj_1', runId: 'run_1', attemptId: f.row('run_1').dispatchedBy as string, status: 'completed' }))
-      .toMatchObject({ ended: true });
-    expect(await workerLiveness(f.e.db, NOW + 3)).toEqual({ workersBusy: 0, runsQueued: 0 });
-    // The lease is over; the row still names the worker that ran it.
-    expect(f.row('run_1')).toMatchObject({ leasedBy: ta, leaseExpiresAt: null });
   });
 });

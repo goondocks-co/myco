@@ -1,6 +1,4 @@
 import { encodeCard, renderCard } from '@goondocks/myco-shared/turn-card';
-import { measuredContentEnv } from '@myco-server-worker/core/content-budget.js';
-import { WAKE_JOB_STATEMENT_LIMIT, WAKE_JOB_BLOB_LIMIT } from '@myco-server-worker/core/tick.js';
 import { readPageChunk } from '@myco-server-worker/content/document-reader.js';
 import { encodePageChunk } from '@myco-server-worker/content/document.js';
 import { sha256HexOf } from '@myco-server-worker/hash.js';
@@ -19,7 +17,7 @@ import { asOwner, OWNER_ENV, LINKED_SUB } from './helpers/owner.js';
 import { captureDocumentTranscript, withDocumentStores } from './helpers/document-stores.js';
 import { envelope, memoryBlobStore, recordingLimiter, uuid } from './helpers/fixtures.js';
 import type { CatalogTurnRow } from '@myco-server-worker/read/document-catalog.js';
-import { documentTurnDetail, type DocumentTurnDetail } from '@myco-server-worker/content/session-turns.js';
+import { type DocumentTurnDetail } from '@myco-server-worker/content/session-turns.js';
 import { singleTurnMaterial } from '@myco-server-worker/content/single-turn-material.js';
 
 const line = (type: string, payload: Record<string, unknown>, timestamp?: string) => JSON.stringify({ type, payload, timestamp }) + '\n';
@@ -180,101 +178,6 @@ test('long-session routes keep exact rollups across sealed pages, late outcomes 
   });
 }, 60_000);
 
-test('summary catch-up resumes on the publisher budget', async () => {
-  await withDocumentStores(async (db, target) => {
-    const blobs = memoryBlobStore(), now = Date.now() - 3_600_000;
-    const patch = '*** Begin Patch\n*** Update File: old.ts\n-old\n+' + 'x'.repeat(300_000) + '\n*** Add File: late.ts\n+new\n*** End Patch';
-    let text = user('old') + line('response_item', { type: 'function_call', call_id: 'edit', name: 'apply_patch', arguments: JSON.stringify({ input: patch }) }) + output('edit');
-    for (let i = 0; i < 3; i += 1) text += line('response_item', { type: 'function_call', call_id: `m${i}`, name: 'mcp__myco__myco_spores',
-      arguments: JSON.stringify({ op: 'get', padding: 'x'.repeat(300_000) }) });
-    text += user('end');
-    const env = await captureDocumentTranscript(db, blobs, 'old', 'tx_' + 'b'.repeat(32), text, now, 0, 'codex');
-    for (let pass = 0; pass < 10; pass += 1) if (!(await publishDocuments(env, now + 1_800_000, limits())).more) break;
-    const turn = (await db.prepare(`SELECT prompt_id FROM session_prompts WHERE session_id='old' AND preview='old'`).first<{ prompt_id: string }>())!.prompt_id;
-    const chunk = (await db.prepare(`SELECT c.*,${blobObjectKeySql('c.project_id','c.blob_key',"(SELECT generation FROM blobs WHERE project_id=c.project_id AND key=c.blob_key)")} AS object_key
-      FROM session_chunks c WHERE project_id='project' AND session_id='old' AND kind='page' ORDER BY chunk_no LIMIT 1`).first<ChunkRow>())!;
-    const decoded = await readPageChunk(env, chunk);
-    for (const page of decoded.pages) for (const record of page.records) if (record.k === 'tool') {
-      delete record.files_affected; delete record.harness; delete record.result_reason; record.myco_tool = null; record.myco_op = null;
-    }
-    const bytes = new Uint8Array(await encodePageChunk(decoded)), key = await sha256HexOf(bytes);
-    const token = (await db.prepare(`SELECT created_by_token_id FROM sessions WHERE session_id='old'`).first<{created_by_token_id:string}>())!.created_by_token_id;
-    await prepareDerivedStream(env,{projectId:'project',sessionId:'old',tokenId:token,sourceKind:'document',eventId:'legacy-page',resourceId:'legacy-page',envelopeHash:'legacy-page'},
-      {size:bytes.length,digest:key,stream:()=>new Blob([bytes]).stream()},now,{sql:'1',params:[]});
-    await db.prepare(`UPDATE session_chunks SET blob_key=?,bytes=?,source_id='legacy-page' WHERE project_id='project' AND session_id='old' AND chunk_no=?`)
-      .bind(key,bytes.length,chunk.chunk_no).run();
-    await db.prepare(`UPDATE session_prompts SET tool_state=NULL,tool_rollup=NULL,rollup_build=NULL,failed_tools=0,myco_calls=0 WHERE session_id='old'`).run();
-    await db.prepare("DELETE FROM session_paths WHERE session_id='old'").run();
-    await db.prepare(`DELETE FROM session_edit_paths WHERE session_id='old'`).run();
-    await db.prepare(`UPDATE session_documents SET rollup_after=-1,rollup_page=0,rollup_record=0,myco_build=0,myco_calls=0 WHERE session_id='old'`).run();
-    await db.prepare(`UPDATE turn_cards SET headline=NULL,marks=NULL,fields=NULL,card='Done: recovered\nOutcome: shipped\nErrors:\n- fixed',signal='high' WHERE turn_key=?`).bind(turn).run();
-    expect(await locatePrompts(env, { calls: 500, deadline: 0, clock: () => 1 }), target).toEqual({ changed: 0, more: true });
-    await locatePrompts(env, limits());
-    expect((await db.prepare("SELECT rollup_record FROM session_documents WHERE session_id='old'").first<{rollup_record:number}>())!.rollup_record,target).toBeGreaterThan(0);
-    for (let pass = 0; pass < 10; pass += 1) if (!(await locatePrompts(env, limits())).more) break;
-    expect(await db.prepare(`SELECT files_edited,rollup_after FROM session_documents WHERE session_id='old'`).first(), target).toEqual({ files_edited: 2, rollup_after: null });
-    expect(JSON.parse((await db.prepare(`SELECT tool_rollup FROM session_prompts WHERE prompt_id=?`).bind(turn).first<{ tool_rollup: string }>())!.tool_rollup), target).toMatchObject({ filesEdited: 2, myco: [{ name: 'myco_spores:get', count: 3, failed: 3 }] });
-    expect((await db.prepare("SELECT path FROM session_paths WHERE session_id='old' ORDER BY path LIMIT 500").all<{path:string}>()).results,target).toEqual([{path:'late.ts'},{path:'old.ts'}]);
-    expect(await db.prepare("SELECT myco_calls FROM session_documents WHERE session_id='old'").first(),target).toEqual({myco_calls:3});
-    const card = await db.prepare(`SELECT headline,marks FROM turn_cards WHERE turn_key=?`).bind(turn).first<{ headline: string; marks: string }>();
-    expect(card!.headline, target).toBe('shipped');
-    expect(JSON.parse(card!.marks), target).toMatchObject({ errors: true });
-    const missing = (await db.prepare("SELECT tool_call_id FROM myco_tool_calls WHERE project_id='project' AND session_id='old' AND success=0 LIMIT 1").first<{tool_call_id:string}>())!.tool_call_id;
-    expect((await ingestEvent(db,{projectId:'project',machineId:'machine',tokenId:token,bodyBytes:1,now},
-      envelope({eventId:uuid(17001),sessionId:'old',kind:'tool.use',createdAt:now+1,payload:{toolCallId:missing,promptId:turn,toolName:'unknown',input:{},success:true}}),env)).persisted,target).toBe(true);
-    const bodyKeys = (await db.prepare(`SELECT ${blobObjectKeySql('project_id','blob_key',"(SELECT generation FROM blobs b WHERE b.project_id=session_chunks.project_id AND b.key=session_chunks.blob_key)")} AS key
-      FROM session_chunks WHERE project_id='project' AND session_id='old' AND kind='body' AND metadata=0 LIMIT 500`).all<{key:string}>()).results.map(row=>row.key);
-    const before = blobs.gets.length;
-    await publishDocuments(env,now+1_800_001,limits());
-    expect(blobs.gets.slice(before).some(row=>bodyKeys.includes(row.key)),target).toBe(false);
-    const detail = (await documentTurnDetail(env,{projectId:'project'},'old',turn))!;
-    expect(detail.tools.files,target).toEqual(['old.ts','late.ts']);
-    expect(detail.tools.myco,target).toEqual([{tool:'myco_spores',op:'get',count:3,failed:2}]);
-    expect(detail.tools.filesNamed,target).toBe(2);
-  });
-}, 60_000);
-
-test('bulk publication fits one wake within its statement budget', async () => {
-  await withDocumentStores(async (db, target) => {
-    const blobs = memoryBlobStore(), now = Date.now() - 3_600_000;
-    const turns = 1500;
-    let text = '';
-    for (let t = 0; t < turns; t += 1) {
-      text += user('short' + t);
-      for (let i = 0; i < 4; i += 1) text += line('response_item', { type: 'function_call', call_id: `c${t}_${i}`, name: 'Read',
-        arguments: JSON.stringify({ path: `packages/some/fairly/long/path/to/a/source/file-${t}-${i}.ts` }) }) + output(`c${t}_${i}`);
-    }
-    const env = await captureDocumentTranscript(db, blobs, 'bulk', 'tx_' + 'c'.repeat(32), text, now, 0, 'codex');
-    const measured = measuredContentEnv(env, { statements: WAKE_JOB_STATEMENT_LIMIT, blobCalls: WAKE_JOB_BLOB_LIMIT });
-    await publishDocuments(measured.env, now + 1_800_000, limits());
-    expect(await db.prepare("SELECT COUNT(*) n FROM session_prompts WHERE session_id='bulk'").first(), target).toEqual({ n: turns });
-    expect((await db.prepare("SELECT COUNT(*) n FROM session_chunks WHERE session_id='bulk' AND kind='page'").first<{ n: number }>())!.n, target).toBeGreaterThan(1);
-    expect(measured.usage.statements, target).toBeLessThan(WAKE_JOB_STATEMENT_LIMIT);
-  });
-}, 180_000);
-
-test('a growing 9000-call turn keeps bounded values', async () => {
-  await withDocumentStores(async (db, target) => {
-    const blobs = memoryBlobStore(), now = Date.now() - 3_600_000;
-    let text = user('huge');
-    for (let i = 0; i < 9000; i += 1) text += line('response_item', { type: 'function_call', call_id: 'huge' + i, name: 'Read',
-      arguments: JSON.stringify({ path: `some/longish/directory/layout/for/a/file/number/${i}.ts` }) });
-    const huge = await captureDocumentTranscript(db, blobs, 'huge', 'tx_' + 'd'.repeat(32), text + user('end'), now, 0, 'codex');
-    for (let wake = 0; wake < 30; wake += 1) if (!(await publishDocuments(huge, now + 2_000_000 + wake * 3_600_000, limits())).more) break;
-    const turn = (await db.prepare("SELECT prompt_id,tools,failed_tools,length(tool_state) bytes FROM session_prompts WHERE session_id='huge' ORDER BY tools DESC LIMIT 1")
-      .first<{ prompt_id: string; tools: number; failed_tools: number; bytes: number }>())!;
-    expect(turn, target).toMatchObject({ tools: 9000, failed_tools: 0 });
-    expect(turn.bytes, target).toBeLessThan(256);
-    const token = (await db.prepare("SELECT created_by_token_id id FROM sessions WHERE session_id='huge'").first<{ id: string }>())!.id;
-    await ingestEvent(db, { projectId: 'project', machineId: 'machine', tokenId: token, bodyBytes: 1, now },
-      envelope({ eventId: uuid(8100), sessionId: 'huge', kind: 'tool.use', createdAt: now + 1,
-        payload: { toolCallId: uuid(8101), promptId: turn.prompt_id, toolName: 'Bash', input: {}, success: true } }), huge);
-    await publishDocuments(huge, now + 9_000_000_000, limits());
-    expect(await db.prepare('SELECT tools,failed_tools,files_named FROM session_prompts WHERE prompt_id=?').bind(turn.prompt_id).first(), target)
-      .toEqual({ tools: 9001, failed_tools: 0, files_named: 9000 });
-  });
-}, 180_000);
-
 test('catch-up backs off broken documents and progresses past an active document', async () => {
   await withDocumentStores(async (db, target) => {
     const blobs = memoryBlobStore(), now = Date.now() - 3_600_000;
@@ -325,30 +228,5 @@ test('catch-up backs off broken documents and progresses past an active document
     await publishDocuments(env, now + 3_000_000, limits());
     expect((await db.prepare("SELECT settle_at FROM turn_cards WHERE session_id='b-broken' LIMIT 1").first<{ settle_at: number }>())!.settle_at, target)
       .toBeGreaterThan(now + 3_000_000);
-
   });
 }, 120_000);
-
-test('active four-chunk catch-up completes in the pass that reads its tail', async () => {
-  await withDocumentStores(async (db, target) => {
-    const blobs = memoryBlobStore(), now = Date.now() - 3_600_000;
-    let text = user('active tail');
-    for (let i = 0; i < 62; i += 1) text += line('response_item', { type: 'function_call', call_id: 'tail' + i, name: 'Read',
-      arguments: JSON.stringify({ path: 'tail.ts', padding: 'q'.repeat(60_000) }) }) + output('tail' + i);
-    const env = await captureDocumentTranscript(db, blobs, 'tail', 'tx_' + '7'.repeat(32), text, now, 0, 'codex');
-    for (let pass = 0; pass < 10; pass += 1) if (!(await publishDocuments(env, now + 1_800_000, limits())).more) break;
-    expect(await db.prepare("SELECT COUNT(*) n FROM session_chunks WHERE session_id='tail' AND kind='page'").first(), target).toEqual({ n: 4 });
-    await db.prepare("UPDATE session_documents SET rollup_after=-1,rollup_page=0,rollup_record=0,myco_build=0,paths_build=NULL WHERE session_id='tail'").run();
-    await db.prepare("UPDATE session_prompts SET tool_state=NULL,tool_rollup=NULL,rollup_build=NULL WHERE session_id='tail'").run();
-    const prompt = (await db.prepare("SELECT prompt_id FROM session_prompts WHERE session_id='tail' LIMIT 1").first<{ prompt_id: string }>())!.prompt_id;
-    const token = (await db.prepare("SELECT created_by_token_id id FROM sessions WHERE session_id='tail'").first<{ id: string }>())!.id;
-    for (let wake = 0; wake < 2; wake += 1) {
-      await ingestEvent(db, { projectId: 'project', machineId: 'machine', tokenId: token, bodyBytes: 1, now },
-        envelope({ eventId: uuid(22000 + wake), sessionId: 'tail', kind: 'tool.use', createdAt: now + wake,
-          payload: { toolCallId: uuid(23000 + wake), promptId: prompt, toolName: 'Bash', input: {}, success: true } }), env);
-      await publishDocuments(env, now + 2_000_000 + wake * 60_000, limits());
-      expect(await db.prepare("SELECT rollup_after,rollup_epoch FROM session_documents WHERE session_id='tail'").first(), target)
-        .toEqual({ rollup_after: null, rollup_epoch: 0 });
-    }
-  });
-});

@@ -16,21 +16,21 @@
  * start unchanged; the two together are what "one core, two option sources"
  * means for this target.
  */
-import { jsonBody } from '../../helpers/json-body.js';
 import { afterAll, describe, expect, it } from 'bun:test';
 import { Database } from 'bun:sqlite';
+import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { mkdtempSync, rmSync } from "../../support/fenced-fs.mjs";
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import { createBunHandler } from '@myco-server-worker/entry/bun.js';
 import { bootstrapDatabase } from '@myco-server-worker/platform/bun/server-main.js';
-import { issueMemberToken } from '../helpers/member-token.js';
-import { sqliteRelationalStore } from '@myco-server-worker/platform/bun/sqlite.js';
 import { FRAME_HEADERS } from '@myco-server-worker/platform/bun/static.js';
-import { memberPost, envelope } from '../helpers/fixtures.js';
 import { hostReleaseTarget } from '../../../packages/myco/scripts/release-targets.mjs';
+import { builtSqlite } from '../../../scripts/built-sqlite.ts';
 
 const roots: string[] = [];
 afterAll(() => { for (const root of roots) rmSync(root, { recursive: true, force: true }); });
@@ -75,26 +75,22 @@ const serving = (paths: ReturnType<typeof volume>) => createBunHandler({
 });
 
 describe('the deployment a compiled binary runs', () => {
-  it('serves a fresh volume with its dashboard carried as bytes, and admits a member prompt', async () => {
-    const paths = volume();
-    const handler = await serving(paths);
-    try {
-      expect((await handler.fetch(new Request('https://s/health'))).status).toBe(200);
-
-      const sqlite = new Database(paths.databasePath);
-      const token = (await issueMemberToken(
-        sqliteRelationalStore(sqlite),
-        { memberId: 'mem_machine_1', machineId: 'machine_1' },
-        Date.now(),
-      )).token;
-      sqlite.close();
-
-      const request = memberPost(token, envelope());
-      request.headers.set('x-forwarded-for', '203.0.113.7');
-      expect(await jsonBody((await handler.fetch(request)))).toEqual({ persisted: true, projected: true });
-    } finally {
-      await handler.close();
+  it('serves through the SQLite library it carries, and loads the vector extension into it', () => {
+    const carried = builtSqlite(fileURLToPath(new URL('../../../', import.meta.url)), hostReleaseTarget()!.name);
+    // CI stages the library before the suite runs, so one missing there is a broken pipeline, not a checkout without build output.
+    if (carried?.library == null) {
+      expect({ ci: process.env.CI ?? '', staged: false }).toEqual({ ci: '', staged: false });
+      return;
     }
+    const { databasePath, blobDir } = volume();
+    const program = fileURLToPath(new URL('../helpers/carried-library-program.ts', import.meta.url));
+    const ran = spawnSync(process.execPath, [program, databasePath, blobDir, carried.library, vec0Path()], { encoding: 'utf8', timeout: 60_000 });
+    expect(ran.stderr).not.toContain('rror');
+    const served = JSON.parse(ran.stdout) as { health: number; source: string; distance: number };
+    expect({ health: served.health, distance: served.distance }).toEqual({ health: 200, distance: 1 });
+    // Bun takes another SQLite on macOS only; on Linux and Windows its own is linked in, and loads extensions already.
+    if (process.platform !== 'darwin') return;
+    expect(served.source).toBe(/^#define SQLITE_SOURCE_ID +"([^"]+)"/m.exec(readFileSync(join(carried.source, 'sqlite3.h'), 'utf8'))![1]!);
   });
 
   it('answers a deep route with the carried shell, refuses a traversal, and refuses a write to a path it does not own', async () => {

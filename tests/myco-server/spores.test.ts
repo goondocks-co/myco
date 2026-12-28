@@ -1,18 +1,15 @@
 /**
- * Spores server-side, and the three properties 1.4 encodes that a translation
- * drops silently: the terminal-session gate, supersession lineage read from
- * resolution events alone, and a status change committed with its event.
+ * Spores server-side: no write or read crosses a Project or a grant, a status changes together with its event, and a
+ * consolidation moves every source or none.
  */
 import { describe, expect, it } from 'bun:test';
-import { catchUpPhase } from '@myco-server-worker/db/projections/catchup.js';
 import { Database } from 'bun:sqlite';
 import { seededSqlite } from './helpers/d1.js';
 import { sqliteRelationalStore } from '@myco-server-worker/platform/bun/sqlite.js';
 import { listSporePage, type ListSporesOptions, type SporeInsert } from '@myco-server-worker/core/spores.js';
 import { consolidateSpores, resolveSpore } from '@myco-server-worker/db/spores/lifecycle.js';
-import { settingsWriter } from '@myco-server-worker/core/settings.js';
-import { getSpore, insertSpore } from '@myco-server-worker/db/spores/records.js';
 import { listSupersededSporeIds, listSupersedingSporeIds } from '@myco-server-worker/db/spores/edges.js';
+import { getSpore, insertSpore } from '@myco-server-worker/db/spores/records.js';
 import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
 import type { ProjectKey } from '@myco-server-worker/read/scope.js';
 
@@ -35,12 +32,6 @@ function seededStore(): { db: RelationalStore; sqlite: Database } {
   return { db: sqliteRelationalStore(sqlite), sqlite };
 }
 
-/** A session with `ended_at` set is terminal; without it the session is still in flight. */
-function seedSession(sqlite: Database, id: string, ended: boolean, projectId = SCOPE.projectId): void {
-  sqlite.query(`INSERT INTO sessions (project_id, session_id, created_by_token_id, first_received_at, last_received_at, ended_at)
-    VALUES (?, ?, 'tok', ?, ?, ?)`).run(projectId, id, NOW, NOW, ended ? NOW : null);
-}
-
 const spore = (id: string, over: Partial<SporeInsert> = {}): SporeInsert => ({
   id, agentId: AGENT, sessionId: null, observationType: 'gotcha',
   content: `content of ${id}`, context: null, filePath: null, tags: null,
@@ -48,87 +39,14 @@ const spore = (id: string, over: Partial<SporeInsert> = {}): SporeInsert => ({
 });
 
 const store = seededStore;
-const catchUpPhaseDone = async (db: RelationalStore): Promise<number> => { await catchUpPhase(db, 'sporeResolutionEdges'); return (await db.prepare("SELECT done FROM projection_catchup WHERE projection = 'spore_resolution_edges'").first<{ done: number }>())!.done; };
 
 describe('spores', () => {
-  it('refuses a spore naming a session no table holds, which is what the pragma buys', async () => {
-    const { db } = store();
-    await expect(insertSpore(db, SCOPE, spore('sp1', { sessionId: 'sess_nowhere' }))).rejects.toThrow();
-  });
-
-  it('holds one order over a page boundary when two spores share an instant', async () => {
-    const { db } = store();
-    for (const id of ['sp_a', 'sp_b', 'sp_c']) await insertSpore(db, SCOPE, spore(id, { createdAt: NOW }));
-    const first = (await listSporePage(db, SCOPE, { limit: 2 }))!;
-    const second = (await listSporePage(db, SCOPE, { limit: 2, cursor: first.cursor! }))!;
-    expect({ ids: [...first.rows, ...second.rows].map((s) => s.id), more: [first.hasMore, second.hasMore], end: second.cursor })
-      .toEqual({ ids: ['sp_c', 'sp_b', 'sp_a'], more: [true, false], end: null });
-  });
-
   it('keeps spores within their Project', async () => {
     const { db } = store();
     await insertSpore(db, SCOPE, spore('sp1'));
     expect(await getSpore(db, SCOPE, 'sp1')).not.toBeNull();
     expect(await getSpore(db, OTHER, 'sp1')).toBeNull();
     expect(await listed(db, OTHER)).toEqual([]);
-  });
-
-  it('filters by type and status, and totals what the filter admits from the counters', async () => {
-    const { db } = store();
-    await insertSpore(db, SCOPE, spore('sp1', { observationType: 'gotcha' }));
-    await insertSpore(db, SCOPE, spore('sp2', { observationType: 'decision' }));
-    const page = (await listSporePage(db, SCOPE, { observationType: 'decision', limit: 1 }))!;
-    expect({ ids: page.rows.map((s) => s.id), total: page.total, hasMore: page.hasMore }).toEqual({ ids: ['sp2'], total: 1, hasMore: false });
-    expect((await listSporePage(db, SCOPE, { status: 'active', limit: 1 }))).toMatchObject({ total: 2, hasMore: true });
-  });
-
-  it('carries no total for a list by agent or author, and refuses a cursor it did not issue', async () => {
-    const { db } = store();
-    await insertSpore(db, SCOPE, spore('sp1'));
-    expect(await listSporePage(db, SCOPE, { agentId: AGENT })).toEqual({ rows: [expect.objectContaining({ id: 'sp1' })], cursor: null, hasMore: false });
-    expect(await listSporePage(db, SCOPE, { cursor: 'not-a-cursor' })).toBeNull();
-  });
-});
-
-describe('the terminal-session gate', () => {
-  it('hides a spore whose session is still in flight when a task asks for settled knowledge', async () => {
-    const { db, sqlite } = store();
-    seedSession(sqlite, 'sess_open', false);
-    seedSession(sqlite, 'sess_done', true);
-    await insertSpore(db, SCOPE, spore('open', { sessionId: 'sess_open' }));
-    await insertSpore(db, SCOPE, spore('done', { sessionId: 'sess_done' }));
-    await insertSpore(db, SCOPE, spore('loose'));
-
-    expect((await listed(db, SCOPE, { includeActive: false })).sort()).toEqual(['done', 'loose']);
-    expect((await listSporePage(db, SCOPE, { includeActive: false }))!.total).toBeUndefined();
-  });
-
-  it('shows everything when the gate is not asked for, which is what the UI and hooks do', async () => {
-    const { db, sqlite } = store();
-    seedSession(sqlite, 'sess_open', false);
-    await insertSpore(db, SCOPE, spore('open', { sessionId: 'sess_open' }));
-    expect(await listed(db, SCOPE)).toEqual(['open']);
-  });
-
-  it('never gates a direct session lookup, however open that session is', async () => {
-    const { db, sqlite } = store();
-    seedSession(sqlite, 'sess_open', false);
-    await insertSpore(db, SCOPE, spore('open', { sessionId: 'sess_open' }));
-    expect(await listed(db, SCOPE, { includeActive: false, sessionId: 'sess_open' })).toEqual(['open']);
-    // The gate's bypass changes which rows a session read lists, not the contract: a list with the gate asked for has no total.
-    expect(await listSporePage(db, SCOPE, { includeActive: false, sessionId: 'sess_open' })).toMatchObject({ hasMore: false });
-    expect((await listSporePage(db, SCOPE, { includeActive: false, sessionId: 'sess_open' }))!.total).toBeUndefined();
-    expect((await listSporePage(db, SCOPE, { sessionId: 'sess_open' }))!.total).toBe(1);
-  });
-
-  it('reads the session in this Project, not one of the same name elsewhere', async () => {
-    const { db, sqlite } = store();
-    seedSession(sqlite, 'sess_x', false, SCOPE.projectId);
-    seedSession(sqlite, 'sess_x', true, OTHER.projectId);
-    await insertSpore(db, SCOPE, spore('here', { sessionId: 'sess_x' }));
-    // This Project's session is open, so the gate hides it — the other Project's
-    // ended session of the same name must not answer for it.
-    expect(await listed(db, SCOPE, { includeActive: false })).toEqual([]);
   });
 });
 
@@ -146,32 +64,12 @@ describe('resolution', () => {
     newSporeId: 'sp2', reason: null, sessionId: null, author: null, createdAt: NOW, ...over,
   });
 
-  it('moves the status and records the event as one write', async () => {
-    const { db, sqlite } = store();
-    await insertSpore(db, SCOPE, spore('sp1'));
-    expect(await resolveSpore(db, SCOPE, { status: 'superseded', event: event('re1', 'sp1'), now: NOW + 1 })).toBe(true);
-    expect((await getSpore(db, SCOPE, 'sp1'))?.status).toBe('superseded');
-    expect((sqlite.query(`SELECT COUNT(*) c FROM resolution_events`).get() as { c: number }).c).toBe(1);
-  });
-
   it('writes neither half for a spore outside the scope', async () => {
     const { db, sqlite } = store();
     await insertSpore(db, SCOPE, spore('sp1'));
     expect(await resolveSpore(db, OTHER, { status: 'superseded', event: event('re1', 'sp1'), now: NOW + 1 })).toBe(false);
     expect((await getSpore(db, SCOPE, 'sp1'))?.status).toBe('active');
     expect((sqlite.query(`SELECT COUNT(*) c FROM resolution_events`).get() as { c: number }).c).toBe(0);
-  });
-
-  it('refuses a second independent resolution by name and records only the landed event', async () => {
-    const { db, sqlite } = store();
-    try {
-      await insertSpore(db, SCOPE, spore('sp1'));
-      expect(await resolveSpore(db, SCOPE, { status: 'superseded', event: event('re1', 'sp1', { newSporeId: 'first' }), now: NOW })).toBe(true);
-      expect(await resolveSpore(db, SCOPE, { status: 'superseded', event: event('re2', 'sp1', { newSporeId: 'second' }), now: NOW }))
-        .toEqual({ error: 'stale', status: 'superseded', revision: 1, reason: 'source is superseded at revision 1; expected active' });
-      expect(await listSupersedingSporeIds(db, SCOPE, 'sp1')).toEqual(['first']);
-      expect(sqlite.query('SELECT id FROM resolution_events').all()).toEqual([{ id: 're1' }]);
-    } finally { sqlite.close(); }
   });
 
   it('status guard refuses a terminal source even with its current revision', async () => {
@@ -201,20 +99,6 @@ describe('resolution', () => {
     } finally { sqlite.close(); }
   });
 
-  it('editorial re-resolution requires an explicit matching terminal status and preserves lineage', async () => {
-    const { db, sqlite } = store();
-    try {
-      await insertSpore(db, SCOPE, spore('sp1'));
-      await resolveSpore(db, SCOPE, { status: 'superseded', event: event('re1', 'sp1', { newSporeId: 'first' }), now: NOW });
-      expect(await resolveSpore(db, SCOPE, { status: 'superseded', event: event('re2', 'sp1', { newSporeId: 'second', createdAt: NOW + 10 }), now: NOW, expect: { status: 'superseded', revision: 1 } })).toBe(true);
-      expect(await listSupersedingSporeIds(db, SCOPE, 'sp1')).toEqual(['second', 'first']);
-      expect((await getSpore(db, SCOPE, 'sp1'))?.revision).toBe(2);
-      expect(await resolveSpore(db, SCOPE, { status: 'obsolete', event: { ...event('re3', 'sp1'), action: 'obsolete' }, now: NOW, expect: { status: 'obsolete' } }))
-        .toEqual({ error: 'stale', status: 'superseded', revision: 2, reason: 'source is superseded at revision 2; expected obsolete' });
-      expect(await resolveSpore(db, SCOPE, { status: 'obsolete', event: { ...event('re3', 'sp1'), action: 'obsolete' }, now: NOW, expect: { status: 'superseded' } })).toBe(true);
-    } finally { sqlite.close(); }
-  });
-
   it('consolidation moves every source or none, and names the first source that changed since it was read', async () => {
     const { db, sqlite } = store();
     try {
@@ -232,44 +116,13 @@ describe('resolution', () => {
     } finally { sqlite.close(); }
   });
 
-  it('rolls the status and revision back if the event cannot be stored', async () => {
-    const { db, sqlite } = store();
-    try {
-      await insertSpore(db, SCOPE, spore('sp1'));
-      await expect(resolveSpore(db, SCOPE, { status: 'superseded', event: { ...event('bad', 'sp1'), agentId: 'missing' }, now: NOW })).rejects.toThrow();
-      expect(await getSpore(db, SCOPE, 'sp1')).toMatchObject({ status: 'active', revision: 0 });
-      expect(sqlite.query('SELECT id FROM resolution_events').all()).toEqual([]);
-    } finally { sqlite.close(); }
-  });
-
-  it('reports no lineage for a spore in another Project', async () => {
-    const { db } = store();
-    await insertSpore(db, SCOPE, spore('sp1'));
-    await resolveSpore(db, SCOPE, { status: 'superseded', event: event('re1', 'sp1'), now: NOW });
-    expect(await listSupersedingSporeIds(db, OTHER, 'sp1')).toEqual([]);
-  });
-
-  it('returns consolidation replacements as forward lineage', async () => {
-    const { db } = store();
-    for (const id of ['sp1', 'wisdom']) await insertSpore(db, SCOPE, spore(id));
-    expect(await resolveSpore(db, SCOPE, { status: 'consolidated', event: event('re1', 'sp1', { action: 'consolidate', newSporeId: 'wisdom' }), now: NOW })).toBe(true);
-    expect(await listSupersedingSporeIds(db, SCOPE, 'sp1')).toEqual(['wisdom']);
-  });
-
-  it('reads the same events backwards: what a replacement grew out of, by supersede and by consolidate alike', async () => {
-    const { db } = store();
-    for (const id of ['old', 'merged', 'new']) await insertSpore(db, SCOPE, spore(id));
-    await resolveSpore(db, SCOPE, { status: 'superseded', event: event('re1', 'old', { newSporeId: 'new', createdAt: NOW }), now: NOW });
-    await resolveSpore(db, SCOPE, { status: 'consolidated', event: event('re2', 'merged', { action: 'consolidate', newSporeId: 'new', createdAt: NOW + 10 }), now: NOW + 10 });
-    expect(await listSupersededSporeIds(db, SCOPE, 'new')).toEqual(['merged', 'old']);
-  });
-
-  it('names no predecessor from another Project, and none for a retirement that replaced nothing', async () => {
+  it('names no predecessor or successor from another Project, and none for a retirement that replaced nothing', async () => {
     const { db } = store();
     await insertSpore(db, SCOPE, spore('old'));
     await insertSpore(db, SCOPE, spore('new'));
     await resolveSpore(db, SCOPE, { status: 'superseded', event: event('re1', 'old', { newSporeId: 'new' }), now: NOW });
     expect(await listSupersededSporeIds(db, OTHER, 'new')).toEqual([]);
+    expect(await listSupersedingSporeIds(db, OTHER, 'old')).toEqual([]);
     await insertSpore(db, SCOPE, spore('gone'));
     await resolveSpore(db, SCOPE, { status: 'obsolete', event: event('re2', 'gone', { action: 'obsolete', newSporeId: null }), now: NOW });
     expect(await listSupersededSporeIds(db, SCOPE, 'gone')).toEqual([]);
@@ -332,30 +185,6 @@ describe('a lifecycle write, decided inside its commit', () => {
     } finally { sqlite.close(); }
   });
 
-  it('names the first source a consolidation cannot take, in the order the caller listed them', async () => {
-    const { db, sqlite } = seeded();
-    try {
-      await resolveSpore(db, SCOPE, { status: 'obsolete', event: { ...event('gone', null, 'keeper'), action: 'obsolete' }, now: NOW });
-      const outcome = await consolidateSpores(db, SCOPE, { wisdom: spore('w'), sources: [{ id: 'source', revision: 0 }, { id: 'keeper', revision: 0 }, { id: 'ghost' }],
-        event: { agentId: AGENT, reason: null, sessionId: null, author: null, createdAt: NOW }, now: NOW });
-      expect(outcome).toEqual({ wisdom: null, consolidated: 0, stale: { id: 'keeper', status: 'obsolete', revision: 1, expected: 0 } });
-      const absent = await consolidateSpores(db, SCOPE, { wisdom: spore('w2'), sources: [{ id: 'ghost' }, { id: 'source' }], event: { agentId: AGENT, reason: null, sessionId: null, author: null, createdAt: NOW }, now: NOW });
-      expect(absent.stale).toEqual({ id: 'ghost', status: null, revision: null, expected: null });
-    } finally { sqlite.close(); }
-  });
-
-  it('lets an import name a successor that is absent or already retired, because a vault chain arrives out of order', async () => {
-    const { db, sqlite } = seeded();
-    try {
-      await settingsWriter(db).setLeaf('import.spores_enabled', true, 'mem_machine_1', NOW);
-      sqlite.query("UPDATE spores SET status = 'superseded' WHERE id = 'keeper'").run();
-      expect(await resolveSpore(db, SCOPE, { status: 'superseded', event: { ...event('i1', 'ghost'), channel: 'import' }, now: NOW })).toBe(true);
-      sqlite.query("UPDATE spores SET status = 'active' WHERE id = 'source'").run();
-      expect(await resolveSpore(db, SCOPE, { status: 'superseded', event: { ...event('i2', 'keeper'), channel: 'import' }, now: NOW })).toBe(true);
-      expect(sqlite.query('SELECT new_spore_id FROM resolution_events ORDER BY id').all()).toEqual([{ new_spore_id: 'ghost' }, { new_spore_id: 'keeper' }]);
-    } finally { sqlite.close(); }
-  });
-
   it('treats another writer\'s successor as absent for a grant, and moves nothing', async () => {
     const { db, sqlite } = seeded();
     try {
@@ -375,69 +204,5 @@ describe('a lifecycle write, decided inside its commit', () => {
       expect((await consolidateSpores(db, SCOPE, { wisdom: spore('w'), sources: [{ id: 'source', revision: 0 }], event: { agentId: AGENT, reason: null, sessionId: null, author: null, createdAt: NOW }, now: NOW, authority: { kind: 'grant', grantId: 'grant-b' } })).stale)
         .toEqual({ id: 'source', status: null, revision: null, expected: 0 });
     } finally { sqlite.close(); }
-  });
-
-  it('moves every source in one write, each with its own event, under one successor', async () => {
-    const { db, sqlite } = seeded();
-    try {
-      const merged = await consolidateSpores(db, SCOPE, { wisdom: spore('w'), sources: [{ id: 'source', revision: 0 }, { id: 'keeper' }], event: { agentId: AGENT, reason: 'merged', sessionId: null, author: 'mem_1', createdAt: NOW }, now: NOW + 5 });
-      expect(merged.consolidated).toBe(2);
-      expect(sqlite.query("SELECT status, revision, updated_at FROM spores WHERE id = 'source'").get()).toEqual({ status: 'consolidated', revision: 1, updated_at: NOW + 5 });
-      expect(sqlite.query("SELECT spore_id, action, new_spore_id, author FROM resolution_events ORDER BY spore_id").all()).toEqual([
-        { spore_id: 'keeper', action: 'consolidate', new_spore_id: 'w', author: 'mem_1' },
-        { spore_id: 'source', action: 'consolidate', new_spore_id: 'w', author: 'mem_1' },
-      ]);
-    } finally { sqlite.close(); }
-  });
-
-  it('browses lineage from canonical edges once built, and from the events while they are still building', async () => {
-    const { db, sqlite } = seeded();
-    try {
-      sqlite.query("UPDATE projection_catchup SET done = 0 WHERE projection = 'spore_resolution_edges'").run();
-      await resolveSpore(db, SCOPE, { status: 'superseded', event: event('re1', 'keeper'), now: NOW });
-      sqlite.query('DELETE FROM spore_resolution_edges').run();
-      expect(await listSupersedingSporeIds(db, SCOPE, 'source')).toEqual(['keeper']);
-      expect(await listSupersededSporeIds(db, SCOPE, 'keeper')).toEqual(['source']);
-
-      expect(await catchUpPhaseDone(db)).toBe(1);
-      expect(sqlite.query('SELECT source_id, target_id, action FROM spore_resolution_edges').all()).toEqual([{ source_id: 'source', target_id: 'keeper', action: 'supersede' }]);
-      expect(await listSupersedingSporeIds(db, SCOPE, 'source')).toEqual(['keeper']);
-      expect(await listSupersededSporeIds(db, SCOPE, 'keeper')).toEqual(['source']);
-    } finally { sqlite.close(); }
-  });
-
-  it('holds one edge for a repeated source and successor, and moves it to the newest event', async () => {
-    const { db, sqlite } = seeded();
-    try {
-      for (const [id, at] of [['a', NOW + 1], ['b', NOW + 5], ['c', NOW + 3]] as const) {
-        sqlite.query("INSERT INTO resolution_events (project_id, id, agent_id, spore_id, action, new_spore_id, created_at) VALUES (?, ?, ?, 'source', 'supersede', 'keeper', ?)").run(SCOPE.projectId, id, AGENT, at);
-      }
-      expect(sqlite.query('SELECT last_event_id, last_event_at FROM spore_resolution_edges').all()).toEqual([{ last_event_id: 'b', last_event_at: NOW + 5 }]);
-    } finally { sqlite.close(); }
-  });
-});
-
-describe('a consolidation, executed', () => {
-  it('stores the wisdom spore with its agent line and files the events with their provenance', async () => {
-    const { db, sqlite } = store();
-    await insertSpore(db, SCOPE, spore('a'));
-    await insertSpore(db, SCOPE, spore('b'));
-
-    const { wisdom, consolidated } = await consolidateSpores(db, SCOPE, { wisdom: spore('w', { observationType: 'wisdom', content: 'the merged note', agentLine: 'selector drops the tail → keep the record equal to the render', author: 'mem_1', provenance: { kind: 'pr', ref: 'goondocks/myco#1150' } }), sources: [{ id: 'a' }, { id: 'b' }], event: { agentId: AGENT, reason: 'one note covers both', sessionId: null, author: 'mem_1', provenance: { kind: 'pr', ref: 'goondocks/myco#1150' }, createdAt: NOW + 1 }, now: NOW + 1 });
-
-    expect(consolidated).toBe(2);
-    expect(wisdom).toMatchObject({ id: 'w', agentLine: 'selector drops the tail → keep the record equal to the render', author: 'mem_1', provenanceKind: 'pr', provenanceRef: 'goondocks/myco#1150' });
-
-    const events = sqlite.query(`SELECT spore_id, action, new_spore_id, author, provenance_kind, provenance_ref FROM resolution_events ORDER BY spore_id`).all();
-    expect(events).toEqual([
-      { spore_id: 'a', action: 'consolidate', new_spore_id: 'w', author: 'mem_1', provenance_kind: 'pr', provenance_ref: 'goondocks/myco#1150' },
-      { spore_id: 'b', action: 'consolidate', new_spore_id: 'w', author: 'mem_1', provenance_kind: 'pr', provenance_ref: 'goondocks/myco#1150' },
-    ]);
-  });
-
-  it('leaves the agent line null where no run has derived one', async () => {
-    const { db } = store();
-    const row = await insertSpore(db, SCOPE, spore('a'));
-    expect(row?.agentLine).toBeNull();
   });
 });

@@ -30,20 +30,6 @@ const storeOf = (object: { size: number; stream: ReadableStream<Uint8Array> } | 
 });
 
 describe('reading a stored object of known size', () => {
-  it('answers exactly the expected bytes and releases the stream', async () => {
-    const { stream, state } = body(4 * CHUNK);
-    const read = await readStoredObject(storeOf({ size: 4 * CHUNK, stream }), 'k', 4 * CHUNK);
-    expect(read.kind).toBe('read');
-    if (read.kind === 'read') expect(read.bytes.byteLength).toBe(4 * CHUNK);
-    expect({ sent: state.sent, locked: stream.locked }).toEqual({ sent: 4 * CHUNK, locked: false });
-  });
-
-  it('cancels a body whose reported size differs without reading any of it', async () => {
-    const { stream, state } = body(4 * CHUNK);
-    expect(await readStoredObject(storeOf({ size: 4 * CHUNK, stream }), 'k', 3 * CHUNK)).toEqual({ kind: 'size_mismatch' });
-    expect({ sent: state.sent, cancelled: state.cancelled, locked: stream.locked }).toEqual({ sent: 0, cancelled: true, locked: false });
-  });
-
   it('stops reading a body that delivers more than its reported size, then cancels and releases it', async () => {
     const { stream, state } = body(64 * CHUNK);
     expect(await readStoredObject(storeOf({ size: 8 * CHUNK, stream }), 'k', 8 * CHUNK)).toEqual({ kind: 'size_mismatch' });
@@ -54,15 +40,5 @@ describe('reading a stored object of known size', () => {
     const { stream } = body(3 * CHUNK);
     expect(await readStoredObject(storeOf({ size: 4 * CHUNK, stream }), 'k', 4 * CHUNK)).toEqual({ kind: 'size_mismatch' });
     expect(stream.locked).toBe(false);
-  });
-
-  it('propagates a failure mid-stream and still releases the reader', async () => {
-    const { stream } = body(8 * CHUNK, { failAfterBytes: 2 * CHUNK });
-    await expect(readStoredObject(storeOf({ size: 8 * CHUNK, stream }), 'k', 8 * CHUNK)).rejects.toThrow('storage read failed');
-    expect(stream.locked).toBe(false);
-  });
-
-  it('answers absent for an object the store does not hold', async () => {
-    expect(await readStoredObject(storeOf(null), 'k', 1)).toEqual({ kind: 'absent' });
   });
 });

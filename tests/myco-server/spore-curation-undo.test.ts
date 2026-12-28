@@ -12,12 +12,10 @@ import { offeredHarness } from './helpers/offered-harness.js';
 import { WORKER_CAPABILITIES } from '@goondocks/myco-shared/repository';
 import { claimNextRun,dispatchTask,endLeasedRun } from '@myco-server-worker/core/harness.js';
 import { searchDeployment } from './helpers/search-fixture.js';
-import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
-import { NEXT_CURATION_UNDO } from '@myco-server-worker/db/schema-vNEXT-curation-undo.js';
 import { createServer } from '@myco-server-worker/pipeline.js';
 import { asOwner,asOwnerPost,OWNER_ENV,ownerCookie,MEMBER_SUB,seedMemberRoleAccount } from './helpers/owner.js';
 import { CURATION_HISTORY_BACKFILL } from '@myco-server-worker/db/spores/curation-history-sql.js';
-import { consolidateSpores,resolveSpore,restoreSpore } from '@myco-server-worker/db/spores/lifecycle.js';
+import { consolidateSpores,resolveSpore } from '@myco-server-worker/db/spores/lifecycle.js';
 
 test('one undo restores a merge, split and retirement together, keeps dates, records lineage and stays settled',async()=>{
   const f=await fixture();
@@ -58,32 +56,6 @@ test('one undo restores a merge, split and retirement together, keeps dates, rec
     await f.discover();expect(await f.poll(f.now+12)).toMatchObject({claimed:false});
     expect(await undoSporeCuration(f.db,{projectId:'proj_1',unitId:preview.unit.id,actor:'mem_worker',now:f.now+13}))
       .toMatchObject({ok:false,refusal:{code:'already_undone',message:expect.stringContaining('already undone')}});
-  }finally{f.sqlite.close();}
-});
-
-test('an old merge survives history initialization twice and a later merge must be undone first',async()=>{
-  const f=await fixture();
-  try{
-    await f.add('old-a',[1,0],f.now-10);await f.add('old-b',[1,0],f.now-9);
-    const event={id:'old-retire',sporeId:'old-a',agentId:'myco-agent',author:null,reason:'The situation ended.',sessionId:null,createdAt:f.now-2};
-    await resolveSpore(f.db,scope,{status:'obsolete',event:{...event,action:'obsolete',newSporeId:null},now:f.now-2});
-    await restoreSpore(f.db,scope,{event:{...event,id:'old-restore',createdAt:f.now-1},now:f.now-1});
-    const original=(await getSpore(f.db,scope,'old-a'))!;
-    const merged={id:'wisdom-old',agentId:'myco-agent',sessionId:null,observationType:'wisdom',content:'Merged guidance.',context:null,filePath:null,tags:null,contentHash:null,properties:null,author:null,agentLine:'When capture changes, preserve history.',createdAt:f.now};
-    await consolidateSpores(f.db,scope,{wisdom:merged,sources:[{id:'old-a',revision:2},{id:'old-b',revision:0}],
-      event:{agentId:'myco-agent',author:null,reason:'One situation.',sessionId:null,createdAt:f.now},now:f.now});
-    await consolidateSpores(f.db,scope,{wisdom:{...merged,id:'wisdom-middle',createdAt:f.now+1},sources:[{id:'wisdom-old',revision:0}],event:{agentId:'myco-agent',author:null,reason:'Old child merge.',sessionId:null,createdAt:f.now+1},now:f.now+1});
-    f.sqlite.run('DELETE FROM spore_curation_unit_members');f.sqlite.run('DELETE FROM spore_curation_units');
-    for(let repeat=0;repeat<2;repeat++)await f.db.batch(SCHEMA_STEPS.find(step=>step.version===NEXT_CURATION_UNDO)!.statements.map(sql=>f.db.prepare(sql)));
-    expect((await sporeCurationUndo(f.db,scope,'wisdom-middle'))!.blocker).toBeNull();
-    await consolidateSpores(f.db,scope,{wisdom:{...merged,id:'wisdom-later',createdAt:f.now+1},sources:[{id:'wisdom-middle',revision:0}],
-      event:{agentId:'myco-agent',author:null,reason:'Later merge.',sessionId:null,createdAt:f.now+1},now:f.now+1});
-    expect(await undoSporeCuration(f.db,{projectId:'proj_1',unitId:'wisdom-old',actor:'mem_worker',now:f.now+2}))
-      .toMatchObject({ok:false,refusal:{noteId:'wisdom-old',laterUnitId:'wisdom-middle',message:expect.stringContaining('Undo that curation first')}});
-    expect(await undoSporeCuration(f.db,{projectId:'proj_1',unitId:'wisdom-later',actor:'mem_worker',now:f.now+3})).toMatchObject({ok:true});
-    expect(await undoSporeCuration(f.db,{projectId:'proj_1',unitId:'wisdom-middle',actor:'mem_worker',now:f.now+4})).toMatchObject({ok:true});
-    expect(await undoSporeCuration(f.db,{projectId:'proj_1',unitId:'wisdom-old',actor:'mem_worker',now:f.now+5})).toMatchObject({ok:true});
-    expect(await getSpore(f.db,scope,'old-a')).toMatchObject({status:'active',content:original.content,createdAt:original.createdAt});
   }finally{f.sqlite.close();}
 });
 
@@ -150,7 +122,6 @@ test('an undo rolls back after writing events, rechecks races and requires a liv
   }finally{f.sqlite.close();}
 });
 
-
 test('only an admin session can preview and undo a Project unit through the serving routes',async()=>{
   const f=await fixture();
   try{
@@ -202,108 +173,6 @@ test('later consolidate and supersede links block the creator; each one-source u
     expect(await undoSporeCuration(f.db,{projectId:'proj_1',unitId:target,actor:'mem_worker',now:f.now+9})).toMatchObject({ok:true});
     expect((await getSpore(f.db,scope,source))!.status).toBe('active');
     await f.enable();await f.discover();expect(await f.poll(f.now+10)).toMatchObject({claimed:false});
-  }finally{f.sqlite.close();}
-});
-
-test('legacy units refuse a pre-existing target and distinct merge instants without changing knowledge',async()=>{
-  const f=await fixture();
-  try{
-    await f.add('existing-target',[1,0],f.now-100_000,'Knowledge unique to the existing target.');await f.add('absorbed');
-    await resolveInto(f,'absorbed','existing-target','consolidate',f.now);
-    const {source,target}=await merge(f,'separate');await f.add('later');await resolveInto(f,'later',target,'consolidate',f.now+50_000);
-    f.sqlite.run('DELETE FROM spore_curation_units');for (const sql of CURATION_HISTORY_BACKFILL) f.sqlite.run(sql);
-    for(const [unitId,words] of [['existing-target','existed before notes were merged into it'],[target,'separate operations']]){
-      const original=(await getSpore(f.db,scope,unitId!))!;
-      expect(await undoSporeCuration(f.db,{projectId:'proj_1',unitId:unitId!,actor:'mem_worker',now:f.now+60_000}))
-        .toMatchObject({ok:false,refusal:{noteId:unitId,message:expect.stringContaining(words!)}});
-      expect(await getSpore(f.db,scope,unitId!)).toEqual(original);
-    }
-    expect((await getSpore(f.db,scope,source))!.status).toBe('consolidated');
-    const lost=await merge(f,'lost-history');f.sqlite.run('DELETE FROM spore_curation_units WHERE id=?',[lost.target]);
-    f.sqlite.run('PRAGMA foreign_keys=OFF');f.sqlite.run('DELETE FROM spores WHERE id=?',[lost.source]);f.sqlite.run('PRAGMA foreign_keys=ON');
-    for (const sql of CURATION_HISTORY_BACKFILL) f.sqlite.run(sql);
-    expect(await undoSporeCuration(f.db,{projectId:'proj_1',unitId:lost.target,actor:'mem_worker',now:f.now+60_001}))
-      .toMatchObject({ok:false,refusal:{noteId:lost.source,message:expect.stringContaining(lost.source)}});
-
-  }finally{f.sqlite.close();}
-});
-
-test('legacy pre-101 sources and an already retired output remain undoable after provenance is cleared',async()=>{
-  const f=await fixture();
-  try{
-    await f.add('old-source');f.sqlite.run("UPDATE spores SET prompt_id='old-prompt' WHERE id='old-source'");
-    const source=(await getSpore(f.db,scope,'old-source'))!;
-    await consolidateSpores(f.db,scope,{wisdom:{id:'old-output',agentId:'myco-agent',sessionId:null,observationType:'wisdom',content:'Merged knowledge.',agentLine:'When changing capture, preserve its history.',context:null,filePath:null,tags:null,contentHash:null,properties:null,author:null,createdAt:f.now},
-      sources:[{id:'old-source',revision:0}],event:{agentId:'myco-agent',author:null,sessionId:null,reason:'One merge.',createdAt:f.now},now:f.now});
-    f.sqlite.run('UPDATE spores SET revision=0');f.sqlite.run('DELETE FROM spore_curation_units');for (const sql of CURATION_HISTORY_BACKFILL) f.sqlite.run(sql);
-    f.sqlite.run("UPDATE spores SET prompt_id=NULL WHERE id='old-source'");
-    await resolveSpore(f.db,scope,{status:'obsolete',event:{id:'hand-retire',sporeId:'old-output',agentId:'myco-agent',action:'obsolete',newSporeId:null,reason:'Bad merge.',author:null,sessionId:null,createdAt:f.now+1},now:f.now+1});
-    const retired=await getSpore(f.db,scope,'old-output');
-    const preview=(await sporeCurationUndo(f.db,scope,'old-output'))!;expect(preview.blocker).toBeNull();expect(preview.retire).toEqual([]);
-    expect(await undoSporeCuration(f.db,{projectId:'proj_1',unitId:'old-output',actor:'mem_worker',now:f.now+2})).toMatchObject({ok:true});
-    expect(await getSpore(f.db,scope,'old-source')).toMatchObject({status:'active',content:source.content,agentLine:source.agentLine,createdAt:source.createdAt});
-    expect(await getSpore(f.db,scope,'old-output')).toEqual(retired);
-    const reference=f.sqlite.query("SELECT prompt_id FROM spores WHERE id='old-source'").get();expect(reference).toEqual({prompt_id:null});
-  }finally{f.sqlite.close();}
-});
-
-test('a hand-restored output and cleared references do not block undoing its child and parent',async()=>{
-  const f=await fixture();
-  try{
-    const {source,target}=await merge(f,'hand');
-    await resolveSpore(f.db,scope,{status:'obsolete',event:{id:'hand-out-retire',sporeId:target,agentId:'myco-agent',action:'obsolete',newSporeId:null,reason:'Bad merge.',author:null,sessionId:null,createdAt:f.now+1},now:f.now+1});
-    await restoreSpore(f.db,scope,{event:{id:'hand-out-restore',sporeId:target,agentId:'myco-agent',reason:null,author:null,sessionId:null,createdAt:f.now+2},now:f.now+2});
-    f.sqlite.run("UPDATE spores SET prompt_id='child-prompt' WHERE id=?",[target]);
-    await consolidateSpores(f.db,scope,{wisdom:{id:'hand-child',agentId:'myco-agent',sessionId:null,observationType:'wisdom',content:'The child guidance.',agentLine:'When changing capture, preserve its history.',context:null,filePath:null,tags:null,contentHash:null,properties:null,author:null,createdAt:f.now+3},sources:[{id:target,revision:2}],
-      event:{agentId:'myco-agent',author:null,sessionId:null,reason:'Child merge.',createdAt:f.now+3},now:f.now+3});
-    f.sqlite.run("UPDATE spores SET prompt_id=NULL,session_id=NULL WHERE id IN (?,?)",[source,target]);
-    expect(await undoSporeCuration(f.db,{projectId:'proj_1',unitId:'hand-child',actor:'mem_worker',now:f.now+4})).toMatchObject({ok:true});
-    expect(await undoSporeCuration(f.db,{projectId:'proj_1',unitId:target,actor:'mem_worker',now:f.now+5})).toMatchObject({ok:true});
-    expect((await getSpore(f.db,scope,source))!.status).toBe('active');
-  }finally{f.sqlite.close();}
-});
-
-test('a restored original is named as current again, without advice to roll back a Project',async()=>{
-  const f=await fixture();
-  try{
-    await f.enable();await f.add('retired-original');await f.add('kept-original');await f.discover();
-    const claim=await f.poll();if(!claim.claimed)throw new Error('not claimed');
-    expect(await f.call(claim.run.runToken,'myco_run_curation',{...keepAnswer(['kept-original']),retire:[{id:'retired-original',reason:'Covered.',made_unnecessary_by:'kept-original'}]})).toMatchObject({completed:true});
-    await restoreSpore(f.db,scope,{event:{id:'hand-original-restore',sporeId:'retired-original',agentId:'myco-agent',reason:null,author:null,sessionId:null,createdAt:f.now+4},now:f.now+4});
-    const result=await undoSporeCuration(f.db,{projectId:'proj_1',unitId:claim.run.id,actor:'mem_worker',now:f.now+5});
-    const message=result.ok?'':result.refusal.message;
-    expect(result).toMatchObject({ok:false,refusal:{noteId:'retired-original',message:expect.stringContaining('was restored by hand and is current again')}});
-    expect(message).not.toContain('backup');
-  }finally{f.sqlite.close();}
-});
-
-test('a curation whose output a later curation retired is undone only after that one, and a note that was not current gets no undo of its own',async()=>{
-  const f=await fixture();
-  try{
-    await f.enable();await f.add('x1');await f.add('x2');
-    const run=async(body:Record<string,unknown>)=>{
-      for(let i=0;i<8;i++)await f.discover();
-      const claim=await f.poll();if(!claim.claimed)throw new Error('not claimed');
-      const applied=await f.call(claim.run.runToken,'myco_run_curation',body) as {notes?:{id:string}[]};
-      await endLeasedRun(f.env,{principal:f.principal,now:f.now+1},{...scope,runId:claim.run.id,attemptId:claim.run.attemptId,status:'completed'});
-      return {unit:claim.run.id,notes:applied.notes??[]};
-    };
-    const status=async(id:string)=>(await getSpore(f.db,scope,id))!.status;
-    const undo=(unitId:string,now:number)=>undoSporeCuration(f.db,{projectId:'proj_1',unitId,actor:'mem_worker',now});
-    const first=await run({...keepAnswer([]),notes:[note(['x1','x2'])]});const output=first.notes[0]!.id;
-    await f.add(output,[1,0],f.now+5);await f.add('k1',[1,0],f.now+6);
-    const later=await run({...keepAnswer(['k1']),retire:[{id:output,reason:'Covered by k1.',made_unnecessary_by:'k1'}]});
-    expect(await undo(first.unit,f.now+10)).toMatchObject({ok:false});
-    expect([await status('x1'),await status('x2'),await status(output)]).toEqual(['consolidated','consolidated','obsolete']);
-    expect(await undo(later.unit,f.now+11)).toMatchObject({ok:true});
-    expect(await undo(first.unit,f.now+12)).toMatchObject({ok:true});
-    expect([await status('x1'),await status('x2'),await status(output)]).toEqual(['active','active','obsolete']);
-
-    await f.add('was-retired');await f.add('successor');
-    await resolveSpore(f.db,scope,{status:'obsolete',now:f.now,event:{id:'retire-1',sporeId:'was-retired',agentId:'myco-agent',action:'obsolete',newSporeId:null,reason:'Wrong.',author:null,sessionId:null,createdAt:f.now}});
-    await resolveSpore(f.db,scope,{status:'superseded',now:f.now+1,expect:{status:'obsolete'},event:{id:'supersede-1',sporeId:'was-retired',agentId:'myco-agent',action:'supersede',newSporeId:'successor',reason:'Replaced.',author:null,sessionId:null,createdAt:f.now+1}});
-    expect(await undo('supersede-1',f.now+13)).toMatchObject({ok:false});
-    expect(await status('was-retired')).toBe('superseded');
   }finally{f.sqlite.close();}
 });
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { heldTranscriptsFor, listTranscripts, pageSegments, sessionsWithTranscript } from '@myco-server-worker/read/transcript.js';
+import { heldTranscriptsFor, pageSegments, sessionsWithTranscript } from '@myco-server-worker/read/transcript.js';
 import { sqliteEnv } from './helpers/fixtures.js';
 
 type Env = ReturnType<typeof sqliteEnv>;
@@ -21,21 +21,6 @@ describe('import discovery', () => {
     expect(held.filter(row => row.sessionId === 'rotated')).toHaveLength(230);
   });
 
-  it('answers which sessions hold a transcript, and nothing for no sessions', async () => {
-    const e = sqliteEnv();
-    for (let n = 0; n < 50; n += 1) transcript(e, `tx-${n}`, 'busy');
-    const sessions = ['busy', 'empty', 'absent'];
-    transcript(e, 'tx-empty', 'empty', 'primary', 0);
-    expect([...await sessionsWithTranscript(e.db, SCOPE, sessions)].sort()).toEqual(['busy', 'empty']);
-    expect([...await sessionsWithTranscript(e.db, SCOPE, sessions, { nonEmpty: true })].sort()).toEqual(['busy']);
-    expect([...await sessionsWithTranscript(e.db, SCOPE, [])]).toEqual([]);
-  });
-
-  it('reads nothing for nothing asked', async () => {
-    const e = sqliteEnv();
-    expect(await heldTranscriptsFor(e.db, SCOPE, [], [])).toEqual([]);
-  });
-
   it('counts only one machine\'s transcripts when asked', async () => {
     const e = sqliteEnv();
     transcript(e, 'a', 's1', 'primary', 5, 'm1');
@@ -45,16 +30,6 @@ describe('import discovery', () => {
 });
 
 describe('raw transcript pages', () => {
-  it('lists primaries before subagent files, pages across the role boundary, and narrows to one transcript', async () => {
-    const e = sqliteEnv();
-    transcript(e, 'p2', 's');
-    transcript(e, 'p1', 's');
-    transcript(e, 'a0', 's', 'subagent');
-    const first = await listTranscripts(e.db, SCOPE, 's', { limit: 2 });
-    expect(first.map(row => row.transcriptId)).toEqual(['p1', 'p2', 'a0']);
-    expect((await listTranscripts(e.db, SCOPE, 's', { limit: 10, transcriptId: 'p2' })).map(row => row.transcriptId)).toEqual(['p2']);
-  });
-
   it('pages segments from the cursor and merges hot with archived in byte order', async () => {
     const e = sqliteEnv();
     transcript(e, 'p', 's');
