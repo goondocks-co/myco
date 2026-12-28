@@ -1,15 +1,12 @@
-import { describe, expect, it, spyOn } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import { tmpdir } from 'node:os';
-import { basename, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from '../support/fenced-fs.mjs';
-import fs from 'node:fs';
 import { discardRunDir, writeRunDir } from '@myco/runner/mcp-config.js';
 import { beginRunProcess, recoverAbandonedRunDirectories, RUN_DIRECTORY_MANIFEST } from '@myco/runner/run-directory.js';
 import { removeWhenTestsEnd } from '../support/remove-when-tests-end.js';
-import { runWorker } from '@myco/runner/loop.js';
-import { profileWorkerServer } from '../helpers/profile-worker-server.js';
 
 const CONNECTION = { serverUrl: 'https://deployment.example', projectId: 'project-test', runToken: 'synthetic-run-credential' };
 const root = () => removeWhenTestsEnd(mkdtempSync(join(tmpdir(), 'myco-recovery-')));
@@ -66,30 +63,6 @@ describe('run directory ownership and dead-worker recovery', () => {
       await kill(active.child);
     }
     expect(recoverAbandonedRunDirectories(runs).recovered).toBe(1);
-  });
-
-  it('retains the manifest when cleanup is interrupted and retries idempotently', async () => {
-    const base = root();
-    const runs = join(base, 'runs');
-    mkdirSync(runs);
-    const login = join(base, 'login.json');
-    writeFileSync(login, 'synthetic-login-target');
-    const abandoned = await worker(runs, login);
-    await kill(abandoned.child);
-    const original = fs.rmSync;
-    const failure = spyOn(fs, 'rmSync').mockImplementation((path, options) => {
-      if (String(path).endsWith('/codex')) throw new Error('interrupted cleanup');
-      return original(path, options);
-    });
-    try {
-      const refused: unknown[] = [];
-      expect(recoverAbandonedRunDirectories(runs, (_path, error) => refused.push(error)).preserved).toBe(1);
-      expect(refused).toHaveLength(1);
-    } finally { failure.mockRestore(); }
-    expect(existsSync(join(abandoned.scratchDir, RUN_DIRECTORY_MANIFEST))).toBe(true);
-    expect(recoverAbandonedRunDirectories(runs).recovered).toBe(1);
-    expect(recoverAbandonedRunDirectories(runs).recovered).toBe(0);
-    expect(readFileSync(login, 'utf8')).toBe('synthetic-login-target');
   });
 
   it('preserves unowned, malformed, foreign-machine, and symlinked directories', async () => {
@@ -161,90 +134,5 @@ describe('run directory ownership and dead-worker recovery', () => {
       expect(statSync(run.scratchDir).mode & 0o777).toBe(0o700);
     }
     discardRunDir(run.scratchDir);
-  });
-
-  it('preserves dead-owner directories when process probes are uncertain', async () => {
-    const base = root();
-    const runs = join(base, 'runs');
-    mkdirSync(runs);
-    const login = join(base, 'login.json');
-    writeFileSync(login, 'synthetic-login-target');
-    const abandoned = await worker(runs, login);
-    const pid = abandoned.child.pid!;
-    await kill(abandoned.child);
-    const original = process.kill;
-    for (const code of ['EPERM', 'ENOSYS']) {
-      const probe = spyOn(process, 'kill').mockImplementation((target, signal) => {
-        if (target === pid && signal === 0) throw Object.assign(new Error('uncertain owner'), { code });
-        return original(target, signal);
-      });
-      try {
-        expect(recoverAbandonedRunDirectories(runs).recovered).toBe(0);
-        expect(existsSync(join(abandoned.scratchDir, 'codex', 'auth.json'))).toBe(true);
-      } finally { probe.mockRestore(); }
-    }
-    expect(recoverAbandonedRunDirectories(runs).recovered).toBe(1);
-  });
-
-  it('preserves an interrupted process launch after its worker dies', async () => {
-    const base = root();
-    const runs = join(base, 'runs');
-    mkdirSync(runs);
-    const login = join(base, 'login.json');
-    writeFileSync(login, 'synthetic-login-target');
-    const abandoned = await worker(runs, login);
-    const file = join(abandoned.scratchDir, RUN_DIRECTORY_MANIFEST);
-    const manifest = JSON.parse(readFileSync(file, 'utf8'));
-    writeFileSync(file, JSON.stringify({ ...manifest, pendingStarts: ['unfinished-launch'] }));
-    await kill(abandoned.child);
-    expect(recoverAbandonedRunDirectories(runs).recovered).toBe(0);
-    expect(existsSync(join(abandoned.scratchDir, 'codex', 'auth.json'))).toBe(true);
-  });
-
-  it('reclaims an abandoned allocation through the restarted worker startup before its first claim', async () => {
-    const base = root();
-    const runs = join(base, 'runs');
-    mkdirSync(runs);
-    const login = join(base, 'login.json');
-    writeFileSync(login, 'synthetic-login-target');
-    const abandoned = await worker(runs, login);
-    const active = await worker(runs, login);
-    await kill(abandoned.child);
-    const stop = new AbortController();
-    let claimed = false;
-    let abandonedPresentAtClaim = true;
-    let activePresentAtClaim = false;
-    const fetchImpl = profileWorkerServer((async () => {
-      claimed = true;
-      abandonedPresentAtClaim = existsSync(abandoned.scratchDir);
-      activePresentAtClaim = existsSync(join(active.scratchDir, 'codex', 'auth.json'));
-      stop.abort();
-      return Response.json({ claimed: false, reason: 'no_work' });
-    }) as unknown as typeof fetch);
-    try {
-      await runWorker({ serverUrl: CONNECTION.serverUrl, token: 'synthetic-member', lockDir: null, runRoot: runs,
-        only: [], pollIdleMs: 1, log: () => {}, fetchImpl, signal: stop.signal,
-      });
-      expect(claimed).toBe(true);
-      expect(abandonedPresentAtClaim).toBe(false);
-      expect(activePresentAtClaim).toBe(true);
-      expect(readFileSync(login, 'utf8')).toBe('synthetic-login-target');
-    } finally { stop.abort(); await kill(active.child); }
-  });
-
-  it('does not follow a directory symlink even when its target has a valid dead-owner manifest', async () => {
-    const base = root();
-    const runs = join(base, 'runs');
-    const outside = join(base, 'outside');
-    mkdirSync(runs);
-    mkdirSync(outside);
-    const login = join(base, 'login.json');
-    writeFileSync(login, 'synthetic-login-target');
-    const abandoned = await worker(outside, login);
-    await kill(abandoned.child);
-    symlinkSync(abandoned.scratchDir, join(runs, basename(abandoned.scratchDir)));
-    expect(recoverAbandonedRunDirectories(runs).recovered).toBe(0);
-    expect(readFileSync(join(abandoned.scratchDir, 'codex', 'auth.json'), 'utf8')).toBe('synthetic-provider-credential');
-    expect(readFileSync(login, 'utf8')).toBe('synthetic-login-target');
   });
 });

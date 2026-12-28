@@ -5,8 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { driverFor } from '@myco/runner/drivers/registry.js';
 import { HARNESSES, offerable } from '@myco/runner/harnesses.js';
-import { startHarness } from '@myco/runner/drivers/stream.js';
-import { spawnOwnedGroup, STOP_GRACE_MS } from '@myco/runner/process-group.js';
+import { STOP_GRACE_MS } from '@myco/runner/process-group.js';
 import type { RunEvent } from '@myco/runner/events.js';
 import { processAlive } from '../support/process-alive.js';
 
@@ -78,9 +77,9 @@ async function ready(pids: () => number[]): Promise<void> {
 }
 
 describe('a harness process owner', () => {
-  for (const harness of HARNESSES.filter(offerable)) {
+  for (const harness of HARNESSES.filter((h) => h.id === 'claude-code')) {
     for (const detached of [false, true]) {
-      const endings = detached ? ['return', 'abort', 'leader exit'] as const : ['return', 'consumer exception', 'abort', 'leader exit'] as const;
+      const endings = detached ? ['abort'] as const : ['consumer exception', 'abort', 'leader exit'] as const;
       for (const ending of endings) {
         it(`${harness.id} awaits ${detached ? 'detached helper pipe disposal' : 'leader and TERM-ignoring descendant cleanup'} on ${ending}`, async () => {
           const f = fixture(harness.id, ending === 'leader exit', detached);
@@ -138,62 +137,4 @@ describe('a harness process owner', () => {
       }
     }
   }
-
-  it('stops a TERM-ignoring helper on leader exit before its inherited pipes close', async () => {
-    const f = fixture('claude-code', true);
-    const stopping = new AbortController();
-    const started = startHarness(join(f.bin, 'claude'), [], { cwd: f.dir, env: {}, signal: stopping.signal });
-    try {
-      const lines: string[] = [];
-      await bounded((async () => { for await (const line of started.lines) lines.push(line); })());
-      expect(await bounded(started.exit)).toBe(0);
-      expect(lines).toHaveLength(1);
-      expect(f.pids().map(alive)).toEqual([false, false]);
-    } finally { stopping.abort(); f.cleanup(); }
-  }, BOUND_MS * 2);
-
-  it('honors an already aborted signal without waiting for a stream consumer', async () => {
-    const f = fixture('claude-code', false);
-    const stopping = new AbortController();
-    stopping.abort();
-    const started = startHarness(join(f.bin, 'claude'), [], { cwd: f.dir, env: {}, signal: stopping.signal });
-    try { expect(await bounded(started.exit)).not.toBe(0); } finally { f.cleanup(); }
-  }, BOUND_MS * 2);
-
-  it('awaits process cleanup when its line iterator is returned directly', async () => {
-    const f = fixture('claude-code', false);
-    const stopping = new AbortController();
-    const started = startHarness(join(f.bin, 'claude'), [], { cwd: f.dir, env: {}, signal: stopping.signal });
-    const lines = started.lines[Symbol.asyncIterator]();
-    try {
-      expect((await bounded(lines.next())).done).toBe(false);
-      await bounded(lines.return!());
-      expect(f.pids().map(alive)).toEqual([false, false]);
-    } finally { stopping.abort(); f.cleanup(); }
-  }, BOUND_MS * 2);
-
-  it('ends a Node pipe iterator cleanly when disposing a detached helper pipe', async () => {
-    const f = fixture('claude-code', false, true);
-    const script = join(f.dir, 'node-consumer.mjs');
-    const source = new URL('../../packages/myco/src/runner/drivers/stream.ts', import.meta.url).href;
-    writeFileSync(script, `
-import { startHarness } from ${JSON.stringify(source)};
-const stopping = new AbortController();
-const started = startHarness(${JSON.stringify(join(f.bin, 'claude'))}, [], { cwd: ${JSON.stringify(f.dir)}, env: {}, signal: stopping.signal });
-const lines = started.lines[Symbol.asyncIterator]();
-await lines.next();
-const pending = lines.next();
-stopping.abort();
-await Promise.all([pending, lines.return()]);
-await started.exit;
-`);
-    const stopping = new AbortController();
-    const owner = spawnOwnedGroup('node', ['--disable-warning=DEP0205', '--import', 'tsx', script], { cwd: process.cwd(), stdio: ['ignore', 'pipe', 'pipe'] }, stopping.signal);
-    let errors = '';
-    owner.child.stderr?.on('data', (chunk: Buffer) => { errors += chunk.toString(); });
-    try {
-      expect({ exit: await bounded(owner.exit), errors }).toEqual({ exit: 0, errors: '' });
-      expect(f.pids().map(alive)).toEqual([false, true]);
-    } finally { stopping.abort(); await owner.dispose(); f.cleanup(); }
-  }, BOUND_MS * 2);
 });

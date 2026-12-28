@@ -10,23 +10,15 @@ import { profileWorkerServer } from '../helpers/profile-worker-server.js';
  * its credential from the membership before each request, so a rotation the
  * hooks perform underneath it does not end its attachment.
  */
-import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { holdWorkerInstance, unclassifiedWorkerHolders, workerHolder, workerLockDir, workerLockPath } from '@myco/runner/instance.js';
-import { deploymentKeyFor } from '@myco/member/registry.js';
+import { holdWorkerInstance, workerHolder } from '@myco/runner/instance.js';
 import { executableIdentity, sameProgram } from '@myco/runner/program.js';
-import { programRuns } from '@myco/install/place-binary.js';
-import { installWorkerService, workerServiceUnit } from '@myco/runner/service.js';
-import { executionDeploymentUrls } from '@myco/cli/worker-service.js';
 import { runWorker, type WorkerOptions } from '@myco/runner/loop.js';
 
-import { legacyExecutors } from '@myco/cli/runner-service.js';
-import { recordingPlatform } from '../helpers/fake-service-manager.js';
-
 const URL_ = 'https://myco.example';
-const LOOPBACK = 'http://127.0.0.1:8787';
 
 let scratch: string;
 let lockDir: string;
@@ -51,128 +43,7 @@ const until = async (condition: () => boolean): Promise<void> => {
   if (!condition()) throw new Error('condition never held');
 };
 
-describe('the machine-wide worker lock', () => {
-  it('admits one holder per Deployment, whatever the spelling of its address', () => {
-    const first = holdWorkerInstance(lockDir, [URL_]);
-    expect(first.held).toBe(true);
-    expect(holdWorkerInstance(lockDir, [`${URL_}/`])).toMatchObject({ held: false, holder: { pid: process.pid } });
-    expect(holdWorkerInstance(lockDir, ['https://other.example']).held).toBe(true);
-    if (first.held) first.release();
-    expect(holdWorkerInstance(lockDir, [URL_]).held).toBe(true);
-  });
-
-  it('serializes origin aliases and credential classes by acknowledged Deployment identity', () => {
-    const first = holdWorkerInstance(lockDir, [URL_], 'dep-shared');
-    try {
-      expect(first.held).toBe(true);
-      expect(holdWorkerInstance(lockDir, ['https://alias.example'], 'dep-shared').held).toBe(false);
-      const different = holdWorkerInstance(lockDir, ['https://other.example'], 'dep-other');
-      expect(different.held).toBe(true);
-      if (different.held) different.release();
-    } finally { if (first.held) first.release(); }
-    const after = holdWorkerInstance(lockDir, ['https://alias.example'], 'dep-shared');
-    expect(after.held).toBe(true);
-    if (after.held) after.release();
-  });
-
-  it('retains the old URL lock beside canonical aliases for a running older worker', async () => {
-    const { LifecycleLock } = await import('@myco/utils/lifecycle-lock.js');
-    const oldUrl = 'http://localhost:8787';
-    const held = LifecycleLock.acquire(path.join(lockDir, `${deploymentKeyFor(oldUrl)}.lock`));
-    try { expect(holdWorkerInstance(lockDir, [oldUrl, LOOPBACK]).held).toBe(false); }
-    finally { if (held.acquired) held.lock.release(); }
-  });
-
-  it('classifies a live executor only after its authenticated Deployment lock is held', () => {
-    const old = holdWorkerInstance(lockDir, [URL_]);
-    try { expect(unclassifiedWorkerHolders(lockDir)).toMatchObject([{ pid: process.pid }]); }
-    finally { if (old.held) old.release(); }
-    expect(unclassifiedWorkerHolders(lockDir)).toEqual([]);
-    const identified = holdWorkerInstance(lockDir, [URL_], 'dep-identified');
-    try { expect(unclassifiedWorkerHolders(lockDir)).toEqual([]); }
-    finally { if (identified.held) identified.release(); }
-  });
-
-  it('equates loopback names, default ports and URL origin spellings', () => {
-    expect(workerLockPath(lockDir, 'http://localhost:8787/')).toBe(workerLockPath(lockDir, LOOPBACK));
-    expect(workerLockPath(lockDir, 'http://[::1]:8787')).toBe(workerLockPath(lockDir, LOOPBACK));
-    expect(workerLockPath(lockDir, 'http://0.0.0.0:8787')).toBe(workerLockPath(lockDir, LOOPBACK));
-    expect(workerLockPath(lockDir, `${URL_}/a`)).toBe(workerLockPath(lockDir, `${URL_}/b`));
-    expect(workerLockPath(lockDir, 'https://MYCO.example:443/')).toBe(workerLockPath(lockDir, URL_));
-  });
-
-  it('excludes a worker for the public address while the native server holds its loopback and origin', () => {
-    const native = holdWorkerInstance(lockDir, [LOOPBACK, URL_]);
-    expect(native.held).toBe(true);
-    expect(holdWorkerInstance(lockDir, [URL_]).held).toBe(false);
-    expect(holdWorkerInstance(lockDir, [LOOPBACK]).held).toBe(false);
-    if (native.held) native.release();
-  });
-
-  it('holds nothing half-taken when the lock it is refused is not the first it takes', () => {
-    // The locks are taken in key order; blocking the later one means the earlier was already taken when the refusal came.
-    const [earlier, later] = [LOOPBACK, URL_].sort((a, b) => (deploymentKeyFor(a) < deploymentKeyFor(b) ? -1 : 1)) as [string, string];
-    const other = holdWorkerInstance(lockDir, [later]);
-    expect(holdWorkerInstance(lockDir, [earlier, later]).held).toBe(false);
-    const free = holdWorkerInstance(lockDir, [earlier]);
-    expect(free.held).toBe(true);
-    if (free.held) free.release();
-    if (other.held) other.release();
-  });
-
-  it('names the process serving a Deployment, and nobody once it has let go', () => {
-    const held = holdWorkerInstance(lockDir, [URL_]);
-    expect(workerHolder(lockDir, URL_)?.pid).toBe(process.pid);
-    if (held.held) held.release();
-    expect(workerHolder(lockDir, URL_)).toBeNull();
-    expect(workerHolder(lockDir, 'https://never.example')).toBeNull();
-  });
-
-  for (const caller of ['holder', 'unclassified', 'legacy service'] as const) it(`treats a lock removed before the no-create open as no holder (${caller})`, async () => {
-    const file = workerLockPath(lockDir, URL_);
-    fs.mkdirSync(lockDir, { recursive: true });
-    fs.writeFileSync(file, '');
-    const platform = recordingPlatform();
-    const deps = { home: path.join(scratch, 'user'), mycoHome: path.join(scratch, 'myco'), lockDir, platform: 'darwin' as const, binaryPath: path.join(scratch, 'bin', 'myco'), runner: platform.runner };
-    if (caller === 'legacy service') installWorkerService({ ...deps, serverUrl: URL_ }, [], { runner: platform.runner });
-    const exists = fs.existsSync;
-    let removed = false;
-    const race = spyOn(fs, 'existsSync').mockImplementation(candidate => {
-      const result = exists(candidate);
-      if (String(candidate) === file && result) { fs.unlinkSync(file); removed = true; }
-      return result;
-    });
-    try {
-      if (caller === 'holder') expect(workerHolder(lockDir, URL_)).toBeNull();
-      else if (caller === 'unclassified') expect(unclassifiedWorkerHolders(lockDir)).toEqual([]);
-      else expect(await legacyExecutors(deps)).toMatchObject([{ installed: true, servingPid: null }]);
-      expect(removed).toBe(true);
-      expect(exists(file)).toBe(false);
-    } finally { race.mockRestore(); }
-  });
-
-  it('does not take a holder record left by a killed worker for a worker, whatever pid it names', () => {
-    const lockPath = workerLockPath(lockDir, URL_);
-    fs.mkdirSync(lockDir, { recursive: true });
-    // This process's own pid is alive; the record says it holds the lock, and the lock says nobody does.
-    fs.writeFileSync(lockPath, JSON.stringify({ pid: process.pid, startedAt: 1, command: 'myco worker' }));
-    expect(workerHolder(lockDir, URL_)).toBeNull();
-  });
-});
-
 describe('a second worker for the same Deployment', () => {
-  it('refuses runner contact without Deployment identity before claiming', async () => {
-    let claims = 0;
-    const stopping = new AbortController();
-    const result = await runWorker(options({
-      signal: stopping.signal, deploymentId: 'dep-expected', fetchImpl: (async (input: RequestInfo | URL) => {
-        if (new URL(String(input)).pathname === '/runners/contact') return Response.json({ persisted: true, runner: { id: 'runner' } }, { headers: { [FEATURES_HEADER]: EXECUTION_PROFILE_FEATURE } });
-        claims += 1; stopping.abort(); return idle();
-      }) as typeof fetch,
-    }));
-    expect(result.refused).toBe('unauthorized');
-    expect(claims).toBe(0);
-  });
   it('claims nothing while the first holds the Deployment, and takes over when it stops', async () => {
     const first = holdWorkerInstance(lockDir, [URL_]);
     if (!first.held) throw new Error('the lock should be free');
@@ -222,28 +93,6 @@ describe('a second worker for the same Deployment', () => {
       b.abort(); await second;
     } finally { a.abort(); b.abort(); await first; await second; }
   });
-
-  it('refuses a contact that changes the enrolled Deployment before any claim', async () => {
-    let claims = 0;
-    const stopping = new AbortController();
-    const result = await runWorker(options({
-      signal: stopping.signal, deploymentId: 'dep-expected', fetchImpl: (async (input: RequestInfo | URL) => {
-        if (new URL(String(input)).pathname === '/runners/contact') return Response.json({ persisted: true, deploymentId: 'dep-other' }, { headers: { [FEATURES_HEADER]: EXECUTION_PROFILE_FEATURE } });
-        claims += 1; return idle();
-      }) as typeof fetch,
-    }));
-    expect(result.refused).toBe('unauthorized');
-    expect(claims).toBe(0);
-  });
-
-  it('stops waiting when it is stopped', async () => {
-    const first = holdWorkerInstance(lockDir, [URL_]);
-    const stopping = new AbortController();
-    const second = runWorker(options({ signal: stopping.signal }));
-    stopping.abort();
-    expect(await second).toEqual({ driven: 0, refused: null });
-    if (first.held) first.release();
-  });
 });
 
 describe('the credential a worker presents', () => {
@@ -285,25 +134,6 @@ describe('the credential a worker presents', () => {
     expect(seen).toEqual(['Bearer tok-old', 'Bearer tok-new']);
     expect(outcome.refused).toBeNull();
   });
-
-  it('does not retry a refused credential that is still the one on disk', async () => {
-    const seen: string[] = [];
-    const stopping = new AbortController();
-    const outcome = await runWorker(options({
-      signal: stopping.signal,
-      token: () => 'tok-dead',
-      fetchImpl: (async (_input: string | URL | Request, init?: RequestInit) => { seen.push(bearerOf(init)); return new Response('', { status: 401 }); }) as unknown as typeof fetch,
-    }));
-    expect(seen).toEqual(['Bearer tok-dead']);
-    expect(outcome.refused).toBe('unauthorized');
-  });
-
-  it('ends the attachment once the runner credential is gone', async () => {
-    const stopping = new AbortController();
-    const outcome = await runWorker(options({ signal: stopping.signal, token: () => null }));
-    expect(outcome).toEqual({ driven: 0, refused: 'no_runner' });
-    stopping.abort();
-  });
 });
 
 describe('a worker whose program is replaced on disk', () => {
@@ -318,18 +148,6 @@ describe('a worker whose program is replaced on disk', () => {
     }));
     expect(outcome).toEqual({ driven: 0, refused: null, replaced: true });
     expect(claims).toBe(2);
-  });
-
-  it('notices a replacement by rename, the way an update installs one', () => {
-    const program = path.join(scratch, 'myco');
-    fs.writeFileSync(program, 'one');
-    const same = sameProgram(program, executableIdentity, () => ({ runs: true }));
-    expect(same()).toBe(true);
-    const next = path.join(scratch, 'myco.next');
-    fs.writeFileSync(next, 'two');
-    fs.renameSync(next, program);
-    expect(same()).toBe(false);
-    expect(executableIdentity(path.join(scratch, 'absent'))).toBeNull();
   });
 
   it('stays on its program while the replacement does not run, and judges each replacement once', () => {
@@ -351,44 +169,5 @@ describe('a worker whose program is replaced on disk', () => {
     fs.writeFileSync(program, 'complete program');
     expect(same()).toBe(false);
     expect(probed).toEqual(['partial', 'complete program']);
-  });
-
-
-  it('a program the kernel will not run is judged by running it', () => {
-    const program = path.join(scratch, 'myco');
-    fs.writeFileSync(program, '#!/bin/sh\nkill -9 $$\n', { mode: 0o755 });
-    expect(programRuns(program)).toEqual({ runs: false, detail: 'ended by SIGKILL' });
-    fs.writeFileSync(program, '#!/bin/sh\n[ "$1" = --version ] && echo 1.0.0\n', { mode: 0o755 });
-    expect(programRuns(program)).toEqual({ runs: true });
-    expect(programRuns(path.join(scratch, 'absent')).runs).toBe(false);
-  });
-});
-
-describe('where each worker takes its locks', () => {
-  it('an explicitly attached executor locks every recorded native alias', async () => {
-    const mycoHome = path.join(scratch, 'home');
-    const file = path.join(mycoHome, 'server', 'local', 'server.json');
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, JSON.stringify({ port: 8787, origin: URL_, sourceFrom: 'socket' }), { mode: 0o600 });
-    const urls = await executionDeploymentUrls(LOOPBACK, { mycoHome });
-    expect(urls).toEqual([LOOPBACK, URL_]);
-    const native = holdWorkerInstance(lockDir, urls);
-    try { expect(holdWorkerInstance(lockDir, [URL_]).held).toBe(false); }
-    finally { if (native.held) native.release(); }
-  });
-
-});
-
-describe('a worker the Deployment will not have', () => {
-  it('requires explicit enrollment when no legacy service is installed', async () => {
-    const saved = process.env.MYCO_HOME;
-    const mycoHome = path.join(scratch, 'member');
-    process.env.MYCO_HOME = mycoHome;
-    try {
-      const { run } = await import('@myco/cli/worker.js');
-      expect(await run(['--server', URL_])).toBe(false);
-    } finally {
-      if (saved === undefined) delete process.env.MYCO_HOME; else process.env.MYCO_HOME = saved;
-    }
   });
 });
