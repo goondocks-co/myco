@@ -780,6 +780,7 @@
     "tests/server/service-seams.test.ts": 176,
     "tests/server/sql-dump-contract.test.ts": 427,
     "tests/server/sql-dump.test.ts": 335,
+    "tests/server/wrangler-template-drift.test.ts": 190,
     "tests/service/task-proof.test.ts": 99,
     "tests/service/windows-native-ci-contract.test.ts": 200,
     "tests/setup/agent-set.test.ts": 26459,
