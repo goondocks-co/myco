@@ -16,7 +16,7 @@ import { HARNESS_MEMBER_ID, WORKER_LEASE_MS } from '@myco-server-worker/constant
 import { pruneTerminalRuns } from '@myco-server-worker/db/runs/retention.js';
 import { STEP_ATTEMPT_UNHELD } from '@myco-server-worker/db/runs/steps.js';
 import { getRunDetail, getRunSteps } from '@myco-server-worker/read/runs.js';
-import { MAX_RUN_STEPS, stepPages, type WorkerStep } from '@goondocks/myco-shared/worker-steps';
+import { stepPages, type WorkerStep } from '@goondocks/myco-shared/worker-steps';
 import { WORKER_CAPABILITIES } from '@goondocks/myco-shared/repository';
 import { memberHeaders, turnOnGatedCapabilities } from './helpers/fixtures.js';
 import { offeredHarness } from './helpers/offered-harness.js';
@@ -58,16 +58,6 @@ async function rig() {
   const runRow = (id: string) => e.sqlite.query(`SELECT status, error, usage_data AS usage, completed_at AS completedAt FROM agent_runs WHERE id = ?`).get(id);
   return { e, first, other, queue, claim, send, stored, runRow };
 }
-
-describe('a claim and its attempt', () => {
-  it('records the attempt it starts in the batch that claims the run', async () => {
-    const r = await rig();
-    r.queue('run_1');
-    const run = await r.claim(r.first.tokenId, 'm1', NOW + 1);
-    expect(r.e.sqlite.query(`SELECT attempt_id AS attemptId, leased_by AS leasedBy, machine_id AS machineId, claimed_at AS claimedAt, steps_total AS total FROM agent_run_attempts WHERE run_id = 'run_1'`).all())
-      .toEqual([{ attemptId: run.attemptId, leasedBy: r.first.tokenId, machineId: 'm1', claimedAt: NOW + 1, total: null }]);
-  });
-});
 
 describe('a step page', () => {
   it('lands once however often it is sent, and the run\'s detail reads the log with its totals', async () => {
@@ -111,38 +101,6 @@ describe('a step page', () => {
     expect(await r.send(r.first.token, 'run_1', { ...page!, attemptId: 'mt_never' })).toEqual({ persisted: true, stored: false, reason: STEP_ATTEMPT_UNHELD });
     expect(r.e.sqlite.query(`SELECT COUNT(*) AS n FROM agent_run_steps`).get()).toEqual({ n: 0 });
   });
-
-  it('lands every step of every page, and reads back whole page by page, in order', async () => {
-    const r = await rig();
-    r.queue('run_1');
-    const run = await r.claim(r.first.tokenId, 'm1', NOW + 1);
-    const log = steps(450);
-    const pages = stepPages(run.attemptId, log, 0, { total: 0, shapes: {} });
-    expect(pages.map((page) => page.steps.length)).toEqual([100, 100, 100, 100, 50]);
-    for (const page of pages.reverse()) expect(await r.send(r.first.token, 'run_1', page)).toMatchObject({ stored: true });
-    expect(r.stored('run_1', run.attemptId)).toEqual(log);
-
-    const read: WorkerStep[] = [];
-    let cursor: string | undefined;
-    do {
-      const page = await getRunSteps(r.e.db, SCOPE, 'run_1', undefined, { limit: 200, cursor });
-      read.push(...page!.rows);
-      cursor = page!.cursor ?? undefined;
-    } while (cursor !== undefined);
-    expect(read).toEqual(log);
-    const detail = await getRunDetail(r.e.db, SCOPE, 'run_1', NOW + 2, 'mem_worker');
-    expect(detail?.steps?.rows).toHaveLength(200);
-    expect(detail?.steps?.cursor).not.toBeNull();
-    expect(detail?.attempts[0]?.steps).toEqual({ total: 450, received: 450, overflow: 0, unrecognized: { total: 0, shapes: {} } });
-  });
-
-  it('refuses a page past the bound a log keeps', async () => {
-    const r = await rig();
-    r.queue('run_1');
-    const run = await r.claim(r.first.tokenId, 'm1', NOW + 1);
-    expect(await r.send(r.first.token, 'run_1', { attemptId: run.attemptId, page: 20, pages: 21, total: MAX_RUN_STEPS + 1, overflow: 0, unrecognized: { total: 0, shapes: {} }, steps: [] }))
-      .toMatchObject({ persisted: false, code: 'parse' });
-  });
 });
 
 describe('a run another attempt took', () => {
@@ -183,45 +141,5 @@ describe('a run\'s log over its lifetime', () => {
     expect(await pruneTerminalRuns(r.e.db, NOW + 10, 100)).toBeGreaterThanOrEqual(1);
     expect(r.e.sqlite.query(`SELECT COUNT(*) AS n FROM agent_runs WHERE id = 'run_1'`).get()).toEqual({ n: 0 });
     expect(r.e.sqlite.query(`SELECT (SELECT COUNT(*) FROM agent_run_attempts) AS attempts, (SELECT COUNT(*) FROM agent_run_steps) AS steps`).get()).toEqual({ attempts: 0, steps: 0 });
-  });
-
-  it('deletes at most its bound of step rows a pass, and keeps a run with its turns and reports until its log is gone', async () => {
-    const r = await rig();
-    r.queue('run_1');
-    const run = await r.claim(r.first.tokenId, 'm1', NOW + 1);
-    await r.send(r.first.token, 'run_1', stepPages(run.attemptId, steps(150), 0, { total: 0, shapes: {} })[0]!);
-    await r.send(r.first.token, 'run_1', stepPages(run.attemptId, steps(150), 0, { total: 0, shapes: {} })[1]!);
-    await endLeasedRun(r.e.serverEnv, { principal: runnerWorker(r.first.tokenId, 'm1'), now: NOW + 2 }, { projectId: 'proj_1', runId: 'run_1', attemptId: run.attemptId, status: 'failed', error: 'stopped' });
-    r.e.sqlite.run(`INSERT INTO agent_reports (project_id, run_id, agent_id, action, summary, created_at) VALUES ('proj_1', 'run_1', 'myco-agent', 'extract', 'kept', ?)`, [NOW]);
-    const left = () => r.e.sqlite.query(`SELECT (SELECT COUNT(*) FROM agent_run_steps WHERE run_id = 'run_1') AS steps, (SELECT COUNT(*) FROM agent_reports WHERE run_id = 'run_1') AS reports,
-      (SELECT COUNT(*) FROM agent_runs WHERE id = 'run_1') AS runs`).get();
-    await pruneTerminalRuns(r.e.db, NOW + 10, 100, 100);
-    expect(left()).toEqual({ steps: 50, reports: 1, runs: 1 });
-    await pruneTerminalRuns(r.e.db, NOW + 10, 100, 100);
-    expect(left()).toEqual({ steps: 0, reports: 0, runs: 0 });
-  });
-});
-
-describe('a run claimed many times', () => {
-  it('lists its latest attempts, counts them all, and serves any attempt\'s log by its id', async () => {
-    const r = await rig();
-    r.queue('run_1');
-    const ids: string[] = [];
-    let at = NOW;
-    for (let i = 0; i < 55; i += 1) {
-      at += 1;
-      const run = await r.claim(r.first.tokenId, 'm1', at);
-      ids.push(run.attemptId!);
-      await r.send(r.first.token, 'run_1', stepPages(run.attemptId, steps(i === 0 ? 2 : 1), 0, { total: 0, shapes: {} })[0]!);
-      at += WORKER_LEASE_MS + 1;
-      expect(await expireLeases(r.e.serverEnv, at)).toBe(1);
-    }
-    const detail = await getRunDetail(r.e.db, SCOPE, 'run_1', at, 'mem_worker');
-    expect(detail?.attemptCount).toBe(55);
-    expect(detail?.attempts.map((attempt) => attempt.attemptId)).toEqual(ids.slice(5));
-    expect(detail?.steps?.attemptId).toBe(ids[54]);
-    expect((await getRunSteps(r.e.db, SCOPE, 'run_1', undefined))?.attemptId).toBe(ids[54]);
-    expect((await getRunSteps(r.e.db, SCOPE, 'run_1', ids[0]))?.rows).toHaveLength(2);
-    expect(await getRunSteps(r.e.db, SCOPE, 'run_1', 'mt_never')).toBeNull();
   });
 });

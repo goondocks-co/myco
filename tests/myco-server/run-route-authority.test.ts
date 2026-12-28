@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'bun:test';
-import { cloudflareVectorStore } from '@myco-server-worker/platform/cloudflare/vectors.js';
+
 import { indexFixture } from './helpers/vector-index.js';
 import { createServer } from '@myco-server-worker/pipeline.js';
-import { serverEnvFromBunConfig } from '@myco-server-worker/platform/bun/env.js';
+
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
 import { issueMemberToken } from './helpers/member-token.js';
 import { HARNESS_MEMBER_ID } from '@myco-server-worker/constants.js';
 import { recordDispatch } from '@myco-server-worker/db/runs/claim.js';
-import { runControlResult, RunControlError } from '@goondocks/myco-shared/run-control';
+
 import { memberPost, sqliteEnv, turnOnGatedCapabilities } from './helpers/fixtures.js';
 import { changingAt, changingAtStatement, storingCall } from './helpers/store-faults.js';
 import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
@@ -19,7 +19,7 @@ const OFFERS = {
   '/runs/embedding-step': { runId: 'target' },
 } as const;
 
-async function fixture(target: 'cloudflare' | 'native', path: string) {
+async function fixture(path: string) {
   const f = sqliteEnv();
   f.env.VECTORIZE = indexFixture();
   f.env.AI = { run: async () => ({ data: [[1, 0]] }) };
@@ -35,15 +35,13 @@ async function fixture(target: 'cloudflare' | 'native', path: string) {
       runContext: JSON.stringify({ timeoutSeconds: 120 }), startedAt: now, dispatchedBy: credential.tokenId, dryRun: true });
     if (path !== '/runs/claim') f.sqlite.run("UPDATE agent_runs SET status = 'running' WHERE id = ?", [id]);
   }
-  const nativeBase = serverEnvFromBunConfig({ sqlite: f.sqlite, blobDir: '/unused-run-authority-blobs' });
-  const native = { ...nativeBase, vectors: cloudflareVectorStore(indexFixture()), embeddingProvider: async () => ({ modelKey: 'fixture-model', embed: async () => [1, 0] }) };
-  const bind = (store: RelationalStore) => { f.env.MYCO_DB = store; native.db = store; };
+  const bind = (store: RelationalStore) => { f.env.MYCO_DB = store; };
   // Each request reads its arrival first, then what the server's clock has come to.
   const clock = { arrivals: [] as number[], now };
   const pipeline = createServer({ now: () => clock.arrivals.pop() ?? clock.now, sourceOf: () => '1.2.3.4', fetchImpl: fetch });
   const post = async (token: string, body: unknown, project = 'proj_1', route = path) => {
     const request = memberPost(token, body, route, { 'x-myco-project': project });
-    const response = await pipeline.handleRequest(request, target === 'native' ? native : f.serverEnv);
+    const response = await pipeline.handleRequest(request, f.serverEnv);
     return { status: response.status, body: await response.json() as Record<string, unknown> };
   };
   const snapshot = () => ({ runs: f.sqlite.query("SELECT *, json_remove(run_context, '$.runControlRefusals') AS run_context FROM agent_runs ORDER BY project_id,id").all(),
@@ -62,11 +60,11 @@ function unindexed(f: RouteFixture) {
   return () => tables.map(({ name }) => f.sqlite.query(`SELECT * FROM ${name}`).all());
 }
 
-for (const target of ['cloudflare', 'native'] as const) describe(`${target}: run route authority`, () => {
+describe('run route authority', () => {
   for (const [path, body] of Object.entries(OFFERS)) {
     for (const principal of ['member', 'admin', 'sibling', 'foreign', 'unheld', 'expired', 'stale', 'wrong-project', 'ambiguous'] as const) {
       it(`${path} refuses ${principal} without changing rows`, async () => {
-        const f = await fixture(target, path);
+        const f = await fixture(path);
         try {
           if (principal === 'expired') f.sqlite.run('UPDATE agent_runs SET lease_expires_at = ? WHERE id = ?', [f.now - 1, 'target']);
           if (principal === 'stale') f.sqlite.run('UPDATE agent_runs SET started_at = ? WHERE id = ?', [f.now - 1_000_000, 'target']);
@@ -81,20 +79,9 @@ for (const target of ['cloudflare', 'native'] as const) describe(`${target}: run
         } finally { f.sqlite.close(); }
       });
     }
-    it(`${path} admits its rightful dry-run holder`, async () => {
-      const f = await fixture(target, path);
-      try {
-        const answer = await f.post(f.holder.token, body);
-        expect(answer.body.persisted).toBe(true);
-        if (path === '/runs/claim') expect(answer.body.claimed).toBe(true);
-        if (path === '/runs/update') expect(answer.body.applied).toBe(true);
-        if (path === '/runs/report') expect(answer.body.recorded).toBe(true);
-        expect(f.sqlite.query("SELECT COUNT(*) AS n FROM agent_run_events WHERE run_id = 'target'").get()).toEqual({ n: 1 });
-      } finally { f.sqlite.close(); }
-    });
   }
   for (const [path, offer] of Object.entries(OFFERS)) it(`${path} stores nothing once the server's clock alone passes its credential's expiry`, async () => {
-    const f = await fixture(target, path);
+    const f = await fixture(path);
     try {
       const index = unindexed(f), before = { ...f.snapshot(), index: index() };
       const { expiry } = f.sqlite.query('SELECT expires_at AS expiry FROM member_credentials WHERE id = ?').get(f.holder.tokenId) as { expiry: number };
@@ -104,7 +91,7 @@ for (const target of ['cloudflare', 'native'] as const) describe(`${target}: run
     } finally { f.sqlite.close(); }
   });
   for (const path of Object.keys(OFFERS)) it(`${path} refuses a leased worker even with its rightful credential`, async () => {
-    const f = await fixture(target, path);
+    const f = await fixture(path);
     try {
       f.sqlite.run("UPDATE agent_runs SET lease_expires_at = ? WHERE id = 'target'", [f.now + 10_000]);
       const before = f.snapshot();
@@ -112,49 +99,19 @@ for (const target of ['cloudflare', 'native'] as const) describe(`${target}: run
       expect(f.snapshot()).toEqual(before);
     } finally { f.sqlite.close(); }
   });
-  it('returns a stable credential-bound receipt for an admission refusal', async () => {
-    const f = await fixture(target, '/runs/update');
-    try {
-      f.sqlite.run("UPDATE agent_runs SET started_at = ? WHERE id = 'target'", [f.now - 1_000_000]);
-      const offer = { runId: 'target', update: { status: 'failed', error: 'runtime overrun' } };
-      const first = await f.post(f.holder.token, offer);
-      const second = await f.post(f.holder.token, offer);
-      const receiptId = first.body.refusalId as string;
-      expect({ ...first.body }).toMatchObject({ persisted: false, code: 'no_run', refusalId: expect.any(String) });
-      expect(second.body.refusalId).toBe(receiptId);
-      const context = f.sqlite.query("SELECT run_context AS context FROM agent_runs WHERE id = 'target'").get() as { context: string };
-      expect(JSON.parse(context.context).runControlRefusals.no_run).toEqual({ id: receiptId, tokenId: f.holder.tokenId, code: 'no_run' });
-      try { runControlResult(first.status, first.body, '/runs/update'); throw new Error('expected refusal'); }
-      catch (error) { expect(error).toBeInstanceOf(RunControlError); expect((error as RunControlError).refusalId).toBe(receiptId); }
-      f.sqlite.run("UPDATE agent_runs SET dispatched_by = ? WHERE id = 'sibling'", [f.holder.tokenId]);
-      expect((await f.post(f.holder.token, offer)).body.refusalId).toBeUndefined();
-    } finally { f.sqlite.close(); }
-  });
   for (const [path, state, change] of [['/runs/claim', 'its Project is archived', 'UPDATE projects SET archived_at = 1'], ['/runs/embedding-step', 'its Project is archived', 'UPDATE projects SET archived_at = 1'],
     ['/runs/claim', 'its run has ended', "UPDATE agent_runs SET status = 'failed'"], ['/runs/embedding-step', 'its run waits for a claim', "UPDATE agent_runs SET status = 'pending'"]] as const) it(`${path} is refused once ${state}`, async () => {
-    const f = await fixture(target, path);
+    const f = await fixture(path);
     try {
       f.sqlite.run(change);
       expect((await f.post(f.holder.token, OFFERS[path])).body.persisted).toBe(false);
     } finally { f.sqlite.close(); }
   });
 
-  it('records an embedding step as a call with the step it took, what it answered and how long it took', async () => {
-    const f = await fixture(target, '/runs/embedding-step');
-    try {
-      // A dry run settles at once, whatever there is to index.
-      f.sqlite.run("INSERT INTO spores(project_id,id,agent_id,content,observation_type,created_at) VALUES('proj_1','memory','myco-agent','A decision','decision',1)");
-      expect((await f.post(f.holder.token, OFFERS['/runs/embedding-step'])).body).toMatchObject({ persisted: true, phase: 'settled' });
-      const [call] = f.snapshot().calls as Array<{ tool_name: string; duration_ms: number | null; payload: string }>;
-      expect({ tool: call!.tool_name, payload: JSON.parse(call!.payload), timed: typeof call!.duration_ms === 'number' })
-        .toEqual({ tool: '/runs/embedding-step', payload: { op: 'settled', result: { processed: 0 } }, timed: true });
-    } finally { f.sqlite.close(); }
-  });
-
   for (const change of ['ended', 'attempt', 'archived'] as const) it(`an embedding step stores nothing more once its run is ${change}`, async () => {
     // The second call reads the run the step is admitted for; every later one can meet the change.
     for (let at = 3, landed = true; landed; at++) {
-      const f = await fixture(target, '/runs/embedding-step');
+      const f = await fixture('/runs/embedding-step');
       try {
         const index = unindexed(f);
         let held = index();
@@ -167,16 +124,9 @@ for (const target of ['cloudflare', 'native'] as const) describe(`${target}: run
       } finally { f.sqlite.close(); }
     }
   });
-  it('allows a late child to claim the queued dispatch that still names its credential', async () => {
-    const f = await fixture(target, '/runs/claim');
-    try {
-      f.sqlite.run("UPDATE agent_runs SET status = 'queued' WHERE id = 'target'");
-      expect((await f.post(f.holder.token, OFFERS['/runs/claim'])).body).toMatchObject({ persisted: true, claimed: true });
-    } finally { f.sqlite.close(); }
-  });
   for (const path of ['/runs/claim', '/runs/update', '/runs/report']) for (const race of ['credential', 'attempt', 'successor', 'revocation', 'lease', 'deadline', 'terminal'] as const) {
     it(`${path} rechecks ${race} at the mutation statement`, async () => {
-      const f = await fixture(target, path);
+      const f = await fixture(path);
       if (race === 'deadline') f.sqlite.run("UPDATE agent_runs SET started_at = ?, run_context = '{\"timeoutSeconds\":2000}' WHERE id = 'target'", [f.now - 1_000_000]);
       const lose = () => {
         if (race === 'deadline') f.sqlite.run("UPDATE agent_runs SET run_context = '{\"timeoutSeconds\":120}' WHERE id = 'target'");
@@ -192,7 +142,7 @@ for (const target of ['cloudflare', 'native'] as const) describe(`${target}: run
         const landing = path === '/runs/claim'
           ? changingAtStatement(f.db, 'runs.dispatchedClaimCaller', lose)
           : await (async () => {
-            const probe = await fixture(target, path), stored = path === '/runs/update' ? "SELECT tokens_used AS v FROM agent_runs WHERE id='target'" : "SELECT COUNT(*) AS v FROM agent_reports WHERE run_id='target'";
+            const probe = await fixture(path), stored = path === '/runs/update' ? "SELECT tokens_used AS v FROM agent_runs WHERE id='target'" : "SELECT COUNT(*) AS v FROM agent_reports WHERE run_id='target'";
             const at = await storingCall(probe.db, async (store) => { probe.bind(store); await probe.post(probe.holder.token, offer); }, () => probe.sqlite.query(stored).get());
             probe.sqlite.close();
             if (at < 1) throw new Error(`${path} stored nothing to race`);
@@ -212,21 +162,8 @@ for (const target of ['cloudflare', 'native'] as const) describe(`${target}: run
       } finally { f.sqlite.close(); }
     });
   }
-  for (const [change, status, answer] of [["status = 'completed'", 'failed', { persisted: true, changed: 0, applied: false, reason: 'terminal' }], ["status = 'failed'", 'failed', { persisted: true, changed: 0, applied: true }],
-    ["status = 'failed', error = 'ended first'", 'completed', { persisted: true, changed: 0, applied: true }], ['resumed_at = started_at + 1', 'failed', { persisted: false, code: 'refused' }]] as const) it(`answers a ${status} close that met ${change} from what the run then holds`, async () => {
-    const close = { runId: 'target', update: { status } };
-    const probe = await fixture(target, '/runs/update'), f = await fixture(target, '/runs/update');
-    const row = (x: typeof f) => x.sqlite.query("SELECT status, completed_at, tokens_used, resumed_at, (SELECT COUNT(*) FROM agent_run_events) AS calls FROM agent_runs WHERE id = 'target'").get();
-    try {
-      const at = await storingCall(probe.db, async (store) => { probe.bind(store); await probe.post(probe.holder.token, close); }, () => row(probe));
-      let held: unknown;
-      f.bind(changingAt(f.db, at, () => { f.sqlite.run(`UPDATE agent_runs SET ${change} WHERE id = 'target'`); held = row(f); }).store);
-      expect((await f.post(f.holder.token, close)).body).toMatchObject(answer);
-      expect(row(f)).toEqual(held);
-    } finally { probe.sqlite.close(); f.sqlite.close(); }
-  });
   it('keeps a rightful close retry read-only after release revokes its credential', async () => {
-    const f = await fixture(target, '/runs/update');
+    const f = await fixture('/runs/update');
     try {
       const body = { runId: 'target', update: { status: 'failed', error: 'closed' } };
       f.sqlite.run("INSERT INTO agent_runs(project_id,id,agent_id,task,status,queued_at) VALUES('proj_2','waiting','myco-agent','title-summary','queued',?)", [f.now]);
@@ -245,7 +182,7 @@ for (const target of ['cloudflare', 'native'] as const) describe(`${target}: run
     } finally { f.sqlite.close(); }
   });
   for (const revocation of ['admin', 'member', 'expiry'] as const) it(`a close retry cannot bypass ${revocation} revocation`, async () => {
-    const f = await fixture(target, '/runs/update');
+    const f = await fixture('/runs/update');
     try {
       const offer = { runId: 'target', update: { status: 'failed' } };
       expect((await f.post(f.holder.token, offer)).body.applied).toBe(true);

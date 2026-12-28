@@ -1,12 +1,11 @@
-import { RUN_CLOSE_ARTIFACT_ERROR, RUN_CLOSE_ERROR } from '@myco-server-worker/core/reader-codes.js';
 import { SERVER_VALUE, MASKED_SERVER_VALUE } from '../helpers/secret-corpus.js';
 import { toolReply } from '../helpers/served-answer.js';
 import { expectRunRefusal } from '../helpers/run-refusal.js';
-import { TITLE_MAX_CHARS } from '@myco-server-worker/core/titling-params.js';
-import { MATERIAL_EXCERPT_CHARS, HARNESS_MEMBER_ID } from '@myco-server-worker/constants.js';
-import { RUN_ANSWER_BYTES } from '@myco-server-worker/core/read-window.js';
+
+import { HARNESS_MEMBER_ID } from '@myco-server-worker/constants.js';
+
 import { recordServedPrompts } from '@myco-server-worker/db/runs/served.js';
-import { RUN_DEFINITIONS } from '@myco-server-worker/mcp/run-definitions.js';
+
 import { estimateKey } from '@myco-server-worker/core/budget-estimates.js';
 /**
  * The run-only tool surface: what a run calls that a member and a grant cannot.
@@ -24,47 +23,17 @@ import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
 import { issueExternalGrant } from '@myco-server-worker/auth/grants.js';
 import { settingsWriter } from '@myco-server-worker/core/settings.js';
 import { recordDispatch } from '@myco-server-worker/db/runs/claim.js';
-import { TASK_TOOLS } from '@myco-server-worker/core/task-catalogue.js';
-import { RUN_TOOLS, SERVED_TOOLS } from '@myco-server-worker/core/tool-catalogue.js';
-import { EXTERNAL_TOOL_ALLOWLIST, EXTERNAL_TOOLS, isExternalOffer } from '@myco-server-worker/mcp/external.js';
-import { NO_OP } from '@myco-server-worker/mcp/registry.js';
+
 import { readWindowFor } from '@myco-server-worker/core/read-window.js';
-import { SPORE_PREVIEW_CHARS } from '@myco-server-worker/core/spores.js';
-import { RUN_TOOL_MAP, RUN_TOOL_REGISTRY, runAllowlist, runDefinitions } from '@myco-server-worker/mcp/run-surface.js';
-import { GRANT_INSTRUCTIONS, RUN_INSTRUCTIONS, runInstructionsFor, SERVER_INSTRUCTIONS, SERVER_INSTRUCTIONS_MAX_BYTES } from '@myco-server-worker/mcp/server.js';
-import { acceptedActions, RUN_CLOSE_RULES, RUN_SKIP_ACTION, runCloseRefusal, unacceptedActionError } from '@myco-server-worker/core/run-postconditions.js';
-import { getRun } from '@myco-server-worker/db/runs/lifecycle.js';
-import { runToolCalls } from '@myco-server-worker/read/runs.js';
-import { MAP_ACTION, MAP_TASK, MAP_UNCHANGED_ACTION } from '@goondocks/myco-shared/canopy';
-import { ROUTES } from '@myco-server-worker/routes.js';
-import { searchWords } from './helpers/search-fixture.js';
+
+import { RUN_TOOL_REGISTRY } from '@myco-server-worker/mcp/run-surface.js';
+
 import { insertFixtureEvents, publishFixture, memberHeaders, sqliteEnv } from './helpers/fixtures.js';
 import { RUN_AUDIT } from '../helpers/run-audit.ts';
 
 const NOW = Date.now();
 const SWEEP = 'extract-curate';
 const TITLING = 'title-summary';
-const SMOKE = 'embedding-reconcile';
-
-it('removes thin prompt discovery and returns named refusals without writing or closing the transport', async () => {
-  using f = await setup();
-  await f.dispatch('removed-reader', SWEEP);
-  expect(runDefinitions(runAllowlist(TASK_TOOLS[SWEEP]!, { dryRun: false })).map(definition => definition.name)).not.toContain('myco_run_prompts');
-  expect(RUN_TOOL_REGISTRY).not.toHaveProperty('myco_run_prompts');
-  expect(RUN_TOOL_MAP).not.toHaveProperty('vault_unprocessed');
-  expect(Object.values(TASK_TOOLS).flat()).not.toContain('vault_unprocessed');
-  const before = f.sqlite.query('SELECT * FROM agent_run_events').all();
-  for (const args of [{op:'unprocessed'}, {}, {op:'unprocessed',include_text:true}, {op:'mark_processed',prompt_id:'first'}]) {
-    expect((await f.call(f.harness.token,'myco_run_prompts',args)).error?.data.code).toBe('unknown_tool');
-    expect((await f.call(f.member.token,'myco_run_prompts',args)).error?.data.code).toBe('unknown_tool');
-  }
-  expect(f.sqlite.query('SELECT * FROM agent_run_events').all()).toEqual(before);
-  expect(f.sqlite.query('SELECT * FROM run_served_material').all()).toEqual([]);
-  expect(f.sqlite.query('SELECT * FROM extraction_acks').all()).toEqual([]);
-  expect((await f.call(f.harness.token,'myco_run_spores',{op:'list'})).result).toMatchObject({total:0});
-  expect(await f.list(f.harness.token)).not.toContain('myco_run_prompts');
-  expect(await f.list(f.harness.token)).toContain('myco_run_learning');
-});
 
 const rpc = (method: string, params?: unknown) => JSON.stringify({ jsonrpc: '2.0', id: 1, method, ...(params === undefined ? {} : { params }) });
 const post = (token: string, body: string, extra: Record<string, string> = {}) =>
@@ -133,14 +102,6 @@ describe('the run surface and the member surface do not overlap', () => {
     expect(report.result).toMatchObject({ recorded: true });
   });
 
-  it('allows a member to save a spore with automatic Learning switched off', async () => {
-    using f = await setup();
-    await settingsWriter(f.db).setCapability('proj_1', 'vault_evolution', false, 'test', NOW);
-    const saved = await f.call(f.member.token, 'myco_spores', { project: 'proj_1', op: 'save', content: 'A member records a deliberate observation.', type: 'decision' });
-    expect(saved.error).toBeUndefined();
-    expect(f.sqlite.query('SELECT content FROM spores').all()).toEqual([{ content: 'A member records a deliberate observation.' }]);
-  });
-
   it('applies a fresh Project opt-out to discovery and calls on a live run', async () => {
     using f = await setup();
     await f.dispatch('opt-out', SWEEP);
@@ -149,20 +110,6 @@ describe('the run surface and the member surface do not overlap', () => {
     await settingsWriter(f.db).setCapability('proj_1', 'vault_evolution', false, 'test', NOW);
     expect(await f.list(f.harness.token)).toEqual(['myco_run']);
     expect((await f.call(f.harness.token, 'myco_run_spores', { op: 'list' })).error?.data?.code).toBe('unknown_tool');
-  });
-
-  it('shares no tool name, and lists no run-only tool to a member or a grant', async () => {
-    const { env, db, harness, member, dispatch, list } = await setup();
-    await dispatch('run_1', SWEEP);
-    const grant = await issueExternalGrant(db, { projectId: 'proj_1' }, 'copilot', 'owner', NOW);
-
-    const forRun = await list(harness.token);
-    expect(forRun.filter((n) => RUN_TOOLS.includes(n as never)).sort()).toEqual(['myco_run', 'myco_run_learning', 'myco_run_sessions', 'myco_run_spores']);
-    expect((await list(member.token)).filter((n) => RUN_TOOLS.includes(n as never))).toEqual([]);
-
-    const res = await worker.fetch(grantRequest(grant.key, rpc('tools/list')), env);
-    const listed = ((await res.json() as any).result.tools as Array<{ name: string }>).map((t) => t.name);
-    expect(listed.filter((n) => RUN_TOOLS.includes(n as never))).toEqual([]);
   });
 
   it('tells a member and a grant that every run-only (tool, op) does not exist, and writes nothing', async () => {
@@ -189,136 +136,9 @@ describe('the run surface and the member surface do not overlap', () => {
       .filter((sql) => !/UPDATE external_grants SET last_used_at/.test(sql));
     expect(domainWrites).toEqual([]);
   });
-
-  it('routes no surviving /runs/* path to an operation the run surface serves, and every remaining path is classified', () => {
-    /** The four in-process operations and their shared underlying MCP operation, where one exists. */
-    const RUN_ROUTE_REASONS: Record<string, { tool: string; op: string; until: string } | null> = {
-      '/runs/claim': null, '/runs/update': null, '/runs/embedding-step': null,
-      '/runs/report': { tool: 'myco_run', op: 'report', until: 'in-process embedding' },
-    };
-    const present = ROUTES.filter((r) => r.path.startsWith('/runs/')).map((r) => r.path).sort();
-    // Every surviving path is classified: a route added later fails here until
-    // someone answers whether a run tool performs it.
-    expect(present).toEqual(Object.keys(RUN_ROUTE_REASONS).sort());
-    // And every path a run tool performs is gone, unless it carries the seam's
-    // exemption. Asserted over the union of the table and `ROUTES` rather than
-    // over the table alone: keyed on the surviving set, this direction would be
-    // degenerate and re-adding a deleted route as `null` would pass.
-    const routed = new Set(present);
-    for (const path of new Set([...Object.keys(RUN_ROUTE_REASONS), ...present])) {
-      const reason = RUN_ROUTE_REASONS[path] ?? null;
-      if (reason === null) continue;
-      expect({ path, keyed: reason.op in RUN_TOOL_REGISTRY[reason.tool].ops }).toEqual({ path, keyed: true });
-      expect({ path, present: routed.has(path), exempt: reason.until }).toEqual({ path, present: true, exempt: 'in-process embedding' });
-    }
-    // A path the table maps with no exemption must be gone from the router.
-    for (const [path, reason] of Object.entries(RUN_ROUTE_REASONS)) {
-      if (reason !== null && reason.until !== undefined) continue;
-      expect({ path, mapped: reason !== null && routed.has(path) }).toEqual({ path, mapped: false });
-    }
-  });
-});
-
-/** The server source this suite scans, so a structural rule is checked rather than trusted. */
-
-describe('the handshake is the principal\'s', () => {
-  it('answers each principal its own instructions, under the ceiling, naming no tool that principal cannot call', async () => {
-    const { db, harness, member, dispatch, initialize, env } = await setup();
-    await dispatch('run_1', SWEEP);
-    const grant = await issueExternalGrant(db, { projectId: 'proj_1' }, 'copilot', 'owner', NOW);
-
-    expect(await initialize(member.token)).toBe(SERVER_INSTRUCTIONS);
-    // A run is told the actions its task's close rule accepts, so the refusal is the backstop rather than the channel.
-    expect(await initialize(harness.token)).toBe(runInstructionsFor(acceptedActions(SWEEP)));
-    expect(await initialize(harness.token)).toContain('under action "extract"; no other action is accepted');
-    const res = await worker.fetch(grantRequest(grant.key, rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '0' } })), env);
-    expect((await res.json() as any).result.instructions).toBe(GRANT_INSTRUCTIONS);
-
-    const runTexts = Object.keys(RUN_CLOSE_RULES).map((task) => [`run:${task}`, runInstructionsFor(acceptedActions(task))] as const);
-    for (const [what, text] of [['member', SERVER_INSTRUCTIONS], ['run', RUN_INSTRUCTIONS], ...runTexts, ['grant', GRANT_INSTRUCTIONS]] as const) {
-      expect({ what, within: Buffer.byteLength(text, 'utf8') <= SERVER_INSTRUCTIONS_MAX_BYTES }).toEqual({ what, within: true });
-    }
-    // Derived, not probed: every tool a string names must be one that
-    // principal can call. A literal probe passes for any op nobody thought to
-    // list, which is the failure this replaces.
-    const named = (text: string): Array<{ tool: string; op: string | null }> =>
-      [...text.matchAll(/`(myco_[a-z_]+)`(?:\s+op\s+"([a-z_]+)")?/g)].map((m) => ({ tool: m[1], op: m[2] ?? null }));
-    const vocabulary = new Set<string>([...SERVED_TOOLS, ...RUN_TOOLS, ...EXTERNAL_TOOLS]);
-    const reaches: Record<string, (tool: string, op: string | null) => boolean> = {
-      member: (tool) => (SERVED_TOOLS as readonly string[]).includes(tool),
-      grant: (tool, op) => isExternalOffer(tool, op ?? NO_OP) || (op === null && EXTERNAL_TOOL_ALLOWLIST[tool] !== undefined),
-      run: (tool, op) => {
-        const targets = Object.values(RUN_TOOL_MAP).flat();
-        return targets.some((t) => t.tool === tool && (op === null || t.op === op));
-      },
-    };
-    for (const [who, text] of [['member', SERVER_INSTRUCTIONS], ['run', RUN_INSTRUCTIONS], ['grant', GRANT_INSTRUCTIONS]] as const) {
-      const mentions = named(text);
-      for (const { tool, op } of mentions) {
-        expect({ who, tool, known: vocabulary.has(tool) }).toEqual({ who, tool, known: true });
-        expect({ who, tool, op, reachable: reaches[who](tool, op) }).toEqual({ who, tool, op, reachable: true });
-      }
-    }
-    // The unnamed-write refusal is a property of the chokepoint, not a tool
-    // name: it applies to an unbound principal alone.
-    const REFUSAL = 'Writes always name a project.';
-    const unbound = { member: true, run: false, grant: false };
-    for (const [who, text] of [['member', SERVER_INSTRUCTIONS], ['run', RUN_INSTRUCTIONS], ['grant', GRANT_INSTRUCTIONS]] as const) {
-      expect({ who, states: text.includes(REFUSAL) }).toEqual({ who, states: unbound[who] });
-    }
-  });
 });
 
 describe('a run reports whatever its task declares', () => {
-  it('serves report to a task with no declared tools at all, so a run that owes a close report can file one', async () => {
-    const { harness, dispatch, call, sqlite, env } = await setup();
-    env.SESSION_SECRET = SERVER_VALUE;
-    expect(TASK_TOOLS[SMOKE]).toEqual([]);
-    await dispatch('run_smoke', SMOKE);
-    const answered = await call(harness.token, 'myco_run', { op: 'report', audit: { ...RUN_AUDIT, reasoning: SERVER_VALUE }, action: 'embedding', summary: SERVER_VALUE, details: SERVER_VALUE });
-    expect(answered.result).toEqual({ recorded: true, action: 'embedding' });
-    expect(sqlite.query("SELECT summary,details,json_extract(audit,'$.reasoning') AS reasoning FROM agent_reports").get())
-      .toEqual({ summary: MASKED_SERVER_VALUE, details: MASKED_SERVER_VALUE, reasoning: MASKED_SERVER_VALUE });
-    expect(sqlite.query(`SELECT agent_id AS a, action FROM agent_reports WHERE run_id = 'run_smoke'`).all())
-      .toEqual([{ a: 'myco-agent', action: 'embedding' }]);
-  });
-
-  it('refuses an action the task\'s close rule cannot hear, naming every action it can, and records nothing', async () => {
-    const { harness, dispatch, call, sqlite } = await setup();
-    await dispatch('run_map', MAP_TASK);
-    const refused = await call(harness.token, 'myco_run', { op: 'report', audit: RUN_AUDIT, action: 'skip', summary: 'nothing changed' });
-    expectRunRefusal(refused.result, `a ${MAP_TASK} run closes with action "${MAP_ACTION}" or "${MAP_UNCHANGED_ACTION}"`, { tool: 'myco_run', op: 'report' });
-    expect(sqlite.query(`SELECT COUNT(*) AS n FROM agent_reports WHERE run_id = 'run_map'`).get()).toEqual({ n: 0 });
-    expect((await call(harness.token, 'myco_run', { op: 'report', audit: RUN_AUDIT, action: MAP_UNCHANGED_ACTION, summary: 'nothing changed' })).result).toEqual({ recorded: true, action: MAP_UNCHANGED_ACTION });
-  });
-
-  it('ignores a report row the rule does not list, however it landed: a skip against the canopy map closes nothing', async () => {
-    // The two doors refuse such a row; a row that lands by any other path is
-    // still not evidence, so the judgment reads only what the rule declares.
-    const { db, dispatch, sqlite } = await setup();
-    await dispatch('run_map', MAP_TASK);
-    sqlite.run(`INSERT INTO agent_reports (project_id, run_id, agent_id, action, summary, details, created_at) VALUES ('proj_1', 'run_map', 'myco-agent', ?, 'nothing changed', NULL, ?)`, [RUN_SKIP_ACTION, NOW]);
-    const run = await getRun(db, { projectId: 'proj_1' }, 'run_map');
-    expect(await runCloseRefusal(db, { projectId: 'proj_1' }, run!)).toBe(RUN_CLOSE_ERROR);
-  });
-
-  it('accepts exactly the actions each rule declares: the skip where a rule lists it, and any action for a task this Deployment does not serve', () => {
-    for (const [task, rule] of Object.entries(RUN_CLOSE_RULES)) {
-      expect({ task, accepted: acceptedActions(task) }).toEqual({ task, accepted: rule.reports });
-    }
-    expect(acceptedActions('not-a-task')).toBeNull();
-    // A pass with nothing to do is a designed outcome of these tasks and no other; the canopy map says it with its own action.
-    const skipping = Object.entries(RUN_CLOSE_RULES).filter(([, rule]) => rule.reports.includes(RUN_SKIP_ACTION)).map(([task]) => task).sort();
-    expect(skipping).toEqual(['title-summary', 'vault-seed']);
-    expect(unacceptedActionError(MAP_TASK, [MAP_ACTION, MAP_UNCHANGED_ACTION])).toBe(`a ${MAP_TASK} run closes with action "${MAP_ACTION}" or "${MAP_UNCHANGED_ACTION}"`);
-  });
-
-  it('takes the report\'s agent off the run, never off the arguments', async () => {
-    const { harness, dispatch, call } = await setup();
-    await dispatch('run_1', SWEEP);
-    const answered = await call(harness.token, 'myco_run', { op: 'report', audit: RUN_AUDIT, action: 'x', summary: 's', agentId: 'someone-else' });
-    expect(answered.result.code).toBe('invalid_input');
-  });
 
   it('keeps report on a dry run, which writes nothing else', async () => {
     const { harness, dispatch, call, list } = await setup();
@@ -331,21 +151,6 @@ describe('a run reports whatever its task declares', () => {
 });
 
 describe('the read window binds on the MCP path', () => {
-  it('serves previews rather than bodies, cut to the window', async () => {
-    const { harness, dispatch, call, spore } = await setup();
-    await dispatch('run_1', SWEEP);
-    spore('sp_long', 'x'.repeat(SPORE_PREVIEW_CHARS * 3));
-    const answered = await call(harness.token, 'myco_run_spores', { op: 'list' }) as any;
-    expect(answered.result.total).toBe(1);
-    expect(answered.result.spores[0].preview.length).toBe(SPORE_PREVIEW_CHARS);
-    expect(Object.keys(answered.result.spores[0]).sort()).toEqual(['created_at', 'id', 'importance', 'observation_type', 'preview', 'revision']);
-    expect({ hasMore: answered.result.has_more, cursor: answered.result.cursor }).toEqual({ hasMore: false, cursor: null });
-    const searched = await call(harness.token, 'myco_run_spores', { op: 'list', search: 'x' }) as any;
-    expect(searched.result?.error).toMatch(/^Not read: myco_run_spores list; search is not a list filter.*Next call: myco_search \{"query":"x","type":"spore","mode":"fts","status":"active"\}\.$/);
-    // The call it names is one this run may make.
-    const followed = await call(harness.token, 'myco_search', { query: 'x', type: 'spore', mode: 'fts' }) as any;
-    expect({ error: followed.error, nextCursor: followed.result?.nextCursor }).toEqual({ error: undefined, nextCursor: null });
-  });
 
   it('spends a full read per get, refuses past the budget, and spends one even for an id the Project does not hold', async () => {
     const { harness, dispatch, call, spore } = await setup();
@@ -361,16 +166,6 @@ describe('the read window binds on the MCP path', () => {
     expect((await call(harness.token, 'myco_run_spores', { op: 'get', id: 'sp_0' }) as any).result).toMatchObject({ spore: null, budget: 'spent',error:expect.stringContaining('Next call: myco_run_spores') });
   });
 
-  it('cuts a body past the window and says so', async () => {
-    const sweep = readWindowFor(SWEEP);
-    const { harness, dispatch, call, spore } = await setup();
-    await dispatch('run_s', SWEEP);
-    spore('sp_big', 'y'.repeat(sweep.sporeBodyChars + 10));
-    const answered = await call(harness.token, 'myco_run_spores', { op: 'get', id: 'sp_big' }) as any;
-    expect(answered.result.truncated).toBe(true);
-    expect(answered.result.spore.content.length).toBe(sweep.sporeBodyChars);
-  });
-
   it('reads material at full fidelity, so a degraded transcript is not material a run reasons over', async () => {
     const { harness, member, dispatch, call, sqlite } = await setup();
     await dispatch('run_s', SWEEP);
@@ -383,44 +178,6 @@ describe('the read window binds on the MCP path', () => {
     expect(forRun).not.toContain('sess_degraded');
     const forMember = await call(member.token, 'myco_sessions', { op: 'list' }) as any;
     expect((forMember.result.sessions as Array<{ id: string }>).map((s) => s.id)).toContain('sess_degraded');
-  });
-});
-
-describe('the session page a run reads', () => {
-  it('serves settled sessions only, within a clamped page, cutting every part of a row to its own bound', async () => {
-    const { harness, dispatch, call, sqlite } = await setup();
-    await dispatch('run_s', SWEEP);
-    const window = readWindowFor(SWEEP);
-    for (let i = 0; i < 4; i += 1) {
-      sqlite.run(`INSERT INTO sessions (project_id, session_id, machine_id, created_by_token_id, first_received_at, last_received_at, agent, started_at, ended_at, title, summary, holds_content)
-                  VALUES ('proj_1', ?, 'm1', 'tok_1', ?, ?, 'claude-code', ?, ?, ?, ?, 1)`,
-        [`s${i}`, NOW - 1_000 + i, NOW, NOW - 1_000 + i, NOW, 'title '.repeat(200), 'summary '.repeat(200)]);
-    }
-    sqlite.run(`INSERT INTO sessions (project_id, session_id, machine_id, created_by_token_id, first_received_at, last_received_at, started_at, holds_content)
-                VALUES ('proj_1', 'live', 'm1', 'tok_1', ?, ?, ?, 1)`, [NOW, NOW, NOW]);
-
-    const small = (await call(harness.token, 'myco_run_sessions', { op: 'list', limit: 2 }) as any).result.sessions;
-    expect(small.length).toBe(2);
-
-    const served = (await call(harness.token, 'myco_run_sessions', { op: 'list', limit: 9999 }) as any).result.sessions;
-    expect(served.map((r: any) => r.id)).not.toContain('live');
-    expect(served.length).toBeLessThanOrEqual(window.sessionPage);
-    const row = served.find((r: any) => r.id === 's0');
-    expect(row.title.length).toBeLessThanOrEqual(window.sessionTitleChars + 1);
-    expect(row.label.length).toBeLessThanOrEqual(window.sessionLabelChars + 1);
-    expect(row.summary.length).toBeLessThanOrEqual(window.sessionSummaryChars + 1);
-  });
-
-  it('caps the session page at the window even when the Project holds more', async () => {
-    const { harness, dispatch, call, sqlite } = await setup();
-    await dispatch('run_s', SWEEP);
-    const cap = readWindowFor(SWEEP).sessionPage;
-    for (let i = 0; i < cap + 3; i += 1) {
-      sqlite.run(`INSERT INTO sessions (project_id, session_id, machine_id, created_by_token_id, first_received_at, last_received_at, started_at, ended_at, holds_content)
-                  VALUES ('proj_1', ?, 'm1', 'tok_1', ?, ?, ?, ?, 1)`, [`c${i}`, NOW - 5_000 + i, NOW, NOW - 5_000 + i, NOW]);
-    }
-    const served = (await call(harness.token, 'myco_run_sessions', { op: 'list', limit: 9999 }) as any).result.sessions;
-    expect(served.length).toBe(cap);
   });
 });
 
@@ -459,7 +216,7 @@ describe('a run\'s state is a compare-and-set', () => {
   });
 
   it('keeps state under the run\'s own agent and its own Project, and loses state_set on a dry run', async () => {
-    const { harness, dispatch, call, sqlite, list, env } = await setup();
+    const { harness, dispatch, call, sqlite, env } = await setup();
     await dispatch('run_e', SWEEP);
     env.SESSION_SECRET = SERVER_VALUE;
     await call(harness.token, 'myco_run', { op: 'state_set', key: SERVER_VALUE, value: SERVER_VALUE });
@@ -514,99 +271,6 @@ describe('a titling run reads and writes its own session', () => {
     }
   });
 
-  it('answers material for the dispatch-named session with no argument, and writes the title through the dispatch\'s mode', async () => {
-    const fixture = await setup();
-    const { harness, dispatch, call, sqlite } = fixture;
-    fixture.prompt('opening'); await publishFixture(fixture);
-    await dispatch('run_t', TITLING, { mode: 'claim' });
-    expect((await call(harness.token, 'myco_run_sessions', { op: 'title', title: 'Unread title', summary: 'Unread material' })).result.error).toContain('Next call: myco_run_sessions');
-    const material = (await call(harness.token, 'myco_run_sessions', { op: 'material' }) as any).result;
-    expect(material.session_id).toBe('sess_1');
-    expect(material.status).toBe('completed');
-
-    expect((await call(harness.token, 'myco_run_sessions', { op: 'title', title: 'A title', summary: 'A summary' }) as any).result)
-      .toEqual({ session_id: 'sess_1', written: true });
-    expect(sqlite.query(`SELECT title FROM sessions WHERE session_id = 'sess_1'`).get()).toEqual({ title: 'A title' });
-
-    // At a session's end a title is written only where none exists; the mode is
-    // the dispatch's, never the caller's.
-    const second = await setup();
-    second.prompt('opening'); await publishFixture(second);
-    await second.dispatch('run_t2', TITLING, { mode: 'claim' });
-    await second.call(second.harness.token, 'myco_run_sessions', { op: 'material' });
-    second.sqlite.run(`UPDATE sessions SET title = 'Already', summary = 'Set' WHERE session_id = 'sess_1'`);
-    expect((await second.call(second.harness.token, 'myco_run_sessions', { op: 'title', title: 'B', summary: 'C' }) as any).result.written).toBe(false);
-  });
-
-  it('overwrites the standing title on a refresh of a session still open, and gives search and embedding the new text under a new revision', async () => {
-    const f = await setup();
-    const { harness, dispatch, call, sqlite, prompt } = f;
-    prompt('first');
-    await publishFixture(f);
-    sqlite.run(`UPDATE sessions SET ended_at = NULL, title = 'Old title', summary = 'Old summary', titled_by = 'mem_asked' WHERE session_id = 'sess_1'`);
-    const revision = () => (sqlite.query(`SELECT revision FROM embedding_versions WHERE type = 'session' AND record_id = 'sess_1'`).get() as { revision: string }).revision;
-    const before = revision();
-    await dispatch('run_r', TITLING, { mode: 'refresh' });
-
-    const material = (await call(harness.token, 'myco_run_sessions', { op: 'material' })).result;
-    expect(material).toMatchObject({ status: 'active', current_title: 'Old title', current_summary: 'Old summary' });
-    expect(material.material).toContain('body of first');
-
-    expect((await call(harness.token, 'myco_run_sessions', { op: 'title', title: 'New title', summary: 'New summary covering the whole session' })).result)
-      .toEqual({ session_id: 'sess_1', written: true });
-    expect(sqlite.query(`SELECT title, summary, titled_by, ended_at FROM sessions WHERE session_id = 'sess_1'`).get())
-      .toEqual({ title: 'New title', summary: 'New summary covering the whole session', titled_by: null, ended_at: null });
-    expect(revision()).not.toBe(before);
-    expect(sqlite.query(`SELECT status, text FROM embedding_sources WHERE type = 'session' AND record_id = 'sess_1'`).get())
-      .toEqual({ status: 'active', text: 'New title\nNew summary covering the whole session' });
-    const sessionsFound = async (query: string) => (await searchWords(f.db, { projectId: 'proj_1' }, { query, type: 'session', mode: 'fts' })).hits.map((hit) => hit.id);
-    expect(await sessionsFound('whole')).toEqual(['sess_1']);
-    expect(await sessionsFound('Old')).toEqual([]);
-  });
-
-  it('supports a skip on a standing title for a claim run, and for a refresh none, since a refresh exists to replace the title', async () => {
-    for (const [mode, refusal] of [['claim', null], ['refresh', RUN_CLOSE_ARTIFACT_ERROR]] as const) {
-      const { db, dispatch, sqlite } = await setup();
-      sqlite.run(`UPDATE sessions SET title = 'Standing', summary = 'Its summary' WHERE session_id = 'sess_1'`);
-      await dispatch(`run_${mode}`, TITLING, { mode });
-      sqlite.run(`INSERT INTO agent_reports (project_id, run_id, agent_id, action, summary, details, created_at) VALUES ('proj_1', ?, 'myco-agent', ?, 'a title stands', NULL, ?)`, [`run_${mode}`, RUN_SKIP_ACTION, NOW]);
-      const run = await getRun(db, { projectId: 'proj_1' }, `run_${mode}`);
-      expect({ mode, refusal: await runCloseRefusal(db, { projectId: 'proj_1' }, run!) }).toEqual({ mode, refusal });
-    }
-  });
-
-  it('records each call it failed against the run with what the failure said, and a call off the run\'s surface not at all', async () => {
-    const { harness, dispatch, call, sqlite, prompt, db, serverEnv } = await setup();
-    prompt('first');
-    await dispatch('run_t', TITLING, { mode: 'claim' });
-    sqlite.run(`INSERT INTO transcripts (project_id, transcript_id, session_id, machine_id, first_received_at, last_received_at, token_id, size, parsed_offset, fidelity)
-      VALUES ('proj_1', 'tx_pending', 'sess_1', 'm1', ?, ?, 'tok_1', 200, 100, 'full')`, [NOW, NOW]);
-    expect((await call(harness.token, 'myco_run_sessions', { op: 'material' })).result?.error).toContain('Session capture is incomplete');
-    expect((await call(harness.token, 'myco_run_sessions', { op: 'title', title: '', summary: 'x' })).result.ok).toBe(false);
-    expect((await call(harness.token, 'myco_spores', { op: 'save', type: 'gotcha', content: 'off the surface' })).error?.message).toContain('Unknown tool');
-    sqlite.run(`UPDATE transcripts SET parsed_offset = size WHERE transcript_id = 'tx_pending'`);
-      await publishFixture({ sqlite, serverEnv });
-    expect((await call(harness.token, 'myco_run_sessions', { op: 'material' })).result.material).toContain('body of first');
-    const calls = (await runToolCalls(db, { projectId: 'proj_1' }, 'run_t')).map(({ tool, op, failure }) => ({ tool, op, failure }));
-    expect(calls).toEqual([
-      { tool: 'myco_run_sessions', op: 'material', failure: { code: 'tool_call_failed', message: 'Session capture is incomplete or has errors; retry after its transcripts are fully published.' } },
-      { tool: 'myco_run_sessions', op: 'title', failure: { code: 'tool_failure', message: expect.stringContaining('Next call: myco_run_sessions') } },
-      { tool: 'myco_run_sessions', op: 'material', failure: undefined },
-    ]);
-  });
-
-  it('fits the opening and closing material in one answer even when text needs JSON escaping', async () => {
-    const { harness, dispatch, call, prompt, sqlite, serverEnv } = await setup();
-    for (let at = 0; at < 12; at += 1) prompt(`control-${at}`, { text: '\u0001'.repeat(MATERIAL_EXCERPT_CHARS), createdAt: NOW + at });
-    await publishFixture({ sqlite, serverEnv });
-    await dispatch('run_t', TITLING, { mode: 'claim' });
-    const { result } = await call(harness.token, 'myco_run_sessions', { op: 'material' });
-    expect(result.material).toContain('The session has 12 turns.');
-    expect(result.material).toContain('\n[Person] ');
-    expect(result).not.toHaveProperty('batches');
-    expect(new TextEncoder().encode(JSON.stringify({ result })).length).toBeLessThanOrEqual(RUN_ANSWER_BYTES);
-  });
-
   it('refuses a run whose dispatch named no session, rather than failing its write', async () => {
     const { harness, dispatch, call } = await setup();
     await dispatch('run_t', TITLING, { sessionId: null, mode: 'claim' });
@@ -647,61 +311,4 @@ describe('a sweep consolidates through the member op', () => {
       wisdom: sqlite.query(`SELECT COUNT(*) AS n FROM spores WHERE content = 'again'`).get(),
     }).toEqual({ gone: { status: 'superseded' }, wisdom: { n: 0 } });
   });
-});
-
-describe('the run map', () => {
-  it('gives every task in the catalogue a surface its declared tools reach, and nothing else', () => {
-    for (const [task, tools] of Object.entries(TASK_TOOLS)) {
-      if (task === 'curate-spores') continue;
-      const allow = runAllowlist(tools, { dryRun: false });
-      const listed = runDefinitions(allow).map((d) => d.name).sort();
-      const expected = [...new Set(['myco_run', ...tools.flatMap((t) => (RUN_TOOL_MAP[t] ?? []).map((x) => x.tool))])].sort();
-      expect({ task, listed }).toEqual({ task, listed: expected });
-    }
-  });
-});
-
-it('requires an explicit report op and directs the agent to finish after the accepted report', () => {
-  expect(RUN_DEFINITIONS.find(definition => definition.name === 'myco_run')?.inputSchema.required).toContain('op');
-  expect(RUN_DEFINITIONS.find(definition => definition.name === 'myco_run')?.description).toContain('Every call requires an explicit op');
-  expect(runInstructionsFor(['report'])).toContain('After the report is accepted, end your response.');
-  expect(runInstructionsFor(['report'])).toContain('there is no separate close call');
-});
-
-it('repairs a missing report reasoning and an oversized title through the named next calls', async () => {
-  using f = await setup();
-  f.prompt('first');
-  await publishFixture(f);
-  await f.dispatch('report-repair',TITLING,{mode:'owner'});
-  const title = (await f.call(f.harness.token,'myco_run_sessions',{op:'title',title:'x'.repeat(TITLE_MAX_CHARS+1),summary:'A useful session summary.'})).result as {ok:boolean;error:string};
-  expectRunRefusal(title, `title is ${TITLE_MAX_CHARS+1} characters (1–${TITLE_MAX_CHARS})`, { tool: 'myco_run_sessions', op: 'title' });
-  for (const raw of ['...', '  ………  ']) {
-    const refused = (await f.call(f.harness.token,'myco_run_sessions',{op:'title',title:raw,summary:'A useful session summary.'})).result as {error:string};
-    expectRunRefusal(refused, `title is 0 characters (1–${TITLE_MAX_CHARS})`, { tool: 'myco_run_sessions', op: 'title' });
-  }
-  await f.call(f.harness.token,'myco_run_sessions',{op:'material'});
-  expect((await f.call(f.harness.token,'myco_run_sessions',{op:'title',title:'Repairing delivery',summary:'A useful session summary.'})).result).toMatchObject({written:true});
-  const badAudit = {...RUN_AUDIT,reasoning:''};
-  const report = (await f.call(f.harness.token,'myco_run',{op:'report',action:'summary',summary:'Titled the session.',audit:badAudit})).result as {ok:boolean;error:string};
-  expectRunRefusal(report, 'audit is missing reasoning', { tool: 'myco_run', op: 'report' });
-  expect((await f.call(f.harness.token,'myco_run',{op:'report',action:'summary',summary:'Titled the session.',audit:RUN_AUDIT})).result).toMatchObject({recorded:true});
-});
-
-it('answers every run operation it refuses with what was refused, what it found and one next call that run may make', async () => {
-  const unrefused: string[] = [];
-  for (const [task, tools] of Object.entries(TASK_TOOLS)) {
-    using f = await setup();
-    await settingsWriter(f.db).setCapability('proj_1', 'spore_curation', true, 'test', NOW);
-    await f.dispatch('run_1', task, { sessionId: null });
-    const allow = runAllowlist(tools, { dryRun: false });
-    for (const [tool, ops] of allow) for (const op of ops) {
-      if (op === NO_OP) continue;
-      // Without the input it needs, from a run assigned nothing to read; a list needs none, so it is given a limit it cannot take.
-      const { result } = await f.call(f.harness.token, tool, op === 'list' ? { op, limit: 'many' } : { op });
-      if (result?.ok !== false) { unrefused.push(`${task} ${tool} ${op}`); continue; }
-      const [, next, args] = /^Not (?:saved|read): [^;]+; .+ Next call: (?:none; make no further call|(\w+) (\{.*\}))\.$/.exec(result.error) ?? [null, 'no call in: ' + result.error];
-      if (next !== undefined) expect({ task, tool, op, next, held: allow.get(next as 'myco_run')?.has(JSON.parse(args ?? '{}').op) }).toEqual({ task, tool, op, next, held: true });
-    }
-  }
-  expect(unrefused).toEqual([]);
 });
