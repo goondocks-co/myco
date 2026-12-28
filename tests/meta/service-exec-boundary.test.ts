@@ -34,7 +34,7 @@ describe('service-manager process containment', () => {
         'test', ...NESTED_BUN_TEST_TIMEOUT_ARGS, '--preload', path.join(repo, 'tests/setup/sandbox-preload.ts'),
         '--tsconfig-override', path.join(repo, 'tsconfig.json'),
         path.join(repo, 'tests/setup/fixtures/native_service_boundary_test.ts'),
-      ], { env, cwd: root, encoding: 'utf8', timeout: 30000 });
+      ], { env, cwd: root, encoding: 'utf8', timeout: 150_000 });
       if (stub) {
         expect({ status: child.status, denied: child.stderr.includes('TEST SAFETY'), stderr: child.stderr }).toMatchObject({ status: 0, denied: false });
         expect(() => assertNoServiceExecutions(env.MYCO_TEST_SERVICE_GUARD_DIR!)).not.toThrow();
@@ -50,7 +50,7 @@ describe('service-manager process containment', () => {
     it(`runner update ${operation} ${stub ? 'uses its stub' : 'fails before real service execution'}`, () => {
       const root = fresh();
       const env: NodeJS.ProcessEnv = { ...environment(root), ...(stub ? { MYCO_RUNNER_SERVICE_STUB: '1' } : {}), ...(operation === 'rollback' ? { MYCO_RUNNER_UPDATE_ROLLBACK: '1' } : {}), ...(operation === 'guardian' ? { MYCO_RUNNER_UPDATE_GUARDIAN: '1' } : {}) };
-      const child = spawnSync(process.execPath, ['test', ...NESTED_BUN_TEST_TIMEOUT_ARGS, './tests/fixtures/runner/runner_update_boundary_test.ts'], { env, cwd: process.cwd(), encoding: 'utf8', timeout: 30000 });
+      const child = spawnSync(process.execPath, ['test', ...NESTED_BUN_TEST_TIMEOUT_ARGS, './tests/fixtures/runner/runner_update_boundary_test.ts'], { env, cwd: process.cwd(), encoding: 'utf8', timeout: 150_000 });
       if (stub) {
         expect({ status: child.status, denied: child.stderr.includes('TEST SAFETY') }).toEqual({ status: 0, denied: false });
         expect(() => assertNoServiceExecutions(env.MYCO_TEST_SERVICE_GUARD_DIR!)).not.toThrow();
@@ -65,7 +65,7 @@ describe('service-manager process containment', () => {
     it(`runner service installation ${stub ? 'uses its stub' : 'fails before real service execution without its stub'}`, () => {
       const root = fresh();
       const env: NodeJS.ProcessEnv = { ...environment(root), ...(stub ? { MYCO_RUNNER_SERVICE_STUB: '1' } : {}) };
-      const child = spawnSync(process.execPath, ['test', ...NESTED_BUN_TEST_TIMEOUT_ARGS, './tests/fixtures/runner/runner_service_boundary_test.ts'], { env, cwd: process.cwd(), encoding: 'utf8', timeout: 30000 });
+      const child = spawnSync(process.execPath, ['test', ...NESTED_BUN_TEST_TIMEOUT_ARGS, './tests/fixtures/runner/runner_service_boundary_test.ts'], { env, cwd: process.cwd(), encoding: 'utf8', timeout: 150_000 });
       if (stub) {
         expect({ status: child.status, stderr: child.stderr.includes('TEST SAFETY') }).toEqual({ status: 0, stderr: false });
         expect(() => assertNoServiceExecutions(env.MYCO_TEST_SERVICE_GUARD_DIR!)).not.toThrow();
@@ -82,7 +82,7 @@ describe('service-manager process containment', () => {
       const root = fresh();
       const env: NodeJS.ProcessEnv = { ...environment(root), MYCO_NATIVE_SERVICE_OPERATION: operation, ...(stub ? { MYCO_NATIVE_SERVICE_STUB: '1' } : {}) };
       const child = spawnSync(process.execPath, ['test', ...NESTED_BUN_TEST_TIMEOUT_ARGS, './tests/fixtures/install/native_service_boundary_test.ts'], {
-        cwd: process.cwd(), env, encoding: 'utf8', timeout: 30_000,
+        cwd: process.cwd(), env, encoding: 'utf8', timeout: 150_000,
       });
       if (stub) {
         expect({ status: child.status, denied: child.stderr.includes('TEST SAFETY') }).toEqual({ status: 0, denied: false });

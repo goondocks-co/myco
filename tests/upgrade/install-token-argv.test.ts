@@ -64,7 +64,8 @@ if (argv.includes('-w')) {
     expect(result.error, 'installer must finish before its subprocess timeout').toBeUndefined();
     const secrets = Object.values(tokens).flatMap(token => [token, token.replaceAll('\\', '\\\\').replaceAll('"', '\\"')]);
     assertTokenFree(result.stdout + result.stderr, secrets);
-    expect(result.status === (fail ? 22 : 0), 'installer exit status must match the scenario').toBe(true);
+    // Shown to hold no credential just above.
+    expect(result.status, `${result.signal ?? ''} ${result.stderr.slice(-1_500)}`).toBe(fail ? 22 : 0);
     const calls: CurlCall[] = readFileSync(log, 'utf8').trim().split('\n').map(line => JSON.parse(line));
     return { result, calls, tempFiles: readdirSync(temp) };
   } finally {
