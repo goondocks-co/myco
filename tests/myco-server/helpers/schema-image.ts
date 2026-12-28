@@ -16,8 +16,8 @@ import { DEPLOYMENT_ID_KEY } from './d1.js';
  *
  * A replay leaves exactly four values that depend on when and where it ran: the Deployment's random id, the instants
  * the run ledger and its guard were enabled, and the instant the object store walk arms itself. Every copy draws those
- * again, with the expressions the steps use, so a copy is the database a replay at that instant would leave.
- * `schema-template.test.ts` compares copies with full replays on both stores.
+ * again, with the expressions the steps use, so a copy is the database a replay at that instant would leave. A step that
+ * stamps another clock or random value adds its cell here.
  */
 
 /** The cells a replay stamps from the clock or at random, drawn again on every copy as the steps draw them. */
