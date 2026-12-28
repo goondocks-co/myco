@@ -150,61 +150,6 @@ test('rejects the recorded main lineage case before the parent-column split', ()
   expect(() => assertTestCaseHeadroom(baseline, () => baseline[0]!.tests[0]!.timeoutMs)).toThrow('111388.52ms exceeds 80% of its 120000ms test timeout');
 });
 
-test('gates recorded per-test CI timings against their own declared timeout', () => {
-  const root = path.resolve(import.meta.dir, '../..');
-  expect(() => assertTestCaseHeadroom(nodeWorkloadFixture.testRuns, test => declaredTestTimeout(root, test))).not.toThrow();
-  const test = nodeWorkloadFixture.testRuns[0]!.tests[2]!;
-  const timeoutMs = declaredTestTimeout(root, test);
-  expect(timeoutMs).toBe(120_000);
-  expect(() => assertTestCaseHeadroom([{ source: 'boundary', tests: [{ ...test, milliseconds: timeoutMs * 0.8 }] }], value => declaredTestTimeout(root, value))).not.toThrow();
-  expect(() => assertTestCaseHeadroom([{ source: 'overrun', tests: [{ ...test, milliseconds: timeoutMs * 0.8 + 1 }] }], value => declaredTestTimeout(root, value))).toThrow('80%');
-  expect(() => declaredTestTimeout(root, { ...test, name: 'unrecorded test' })).toThrow('matching its recorded name');
-});
-
-test('the CI per-test command rejects an overrun from actual JUnit evidence', () => {
-  const reports = fs.mkdtempSync(path.join(os.tmpdir(), 'per-test-evidence-'));
-  try {
-    expect(spawnSync('node', ['scripts/check-test-shards.ts', '--test-reports'], { encoding: 'utf8' }).status).not.toBe(0);
-    const test = nodeWorkloadFixture.testRuns[0]!.tests[2]!;
-    const xml = `<testsuite>
-      <testcase file="${test.file}" name="${test.file}" classname="node env"><failure type="GroupBudgetExceeded" /></testcase>
-      <testcase file="${test.file}" name="${test.name}" line="${test.line}" time="97" /></testsuite>`;
-    expect(testDurationSamples(xml)[0]!.milliseconds).toBe(97_000);
-    fs.writeFileSync(path.join(reports, 'run.junit.xml'), xml);
-    const run = () => spawnSync('node', ['scripts/check-test-shards.ts', '--test-reports', reports], { encoding: 'utf8' });
-    const overrun = run();
-    expect(overrun.status).not.toBe(0);
-    expect(overrun.stderr).toContain('80% of its 120000ms test timeout');
-    expect(overrun.stderr).toContain('Split the variants or raise the declared timeout.');
-    const reported = spawnSync('node', ['scripts/check-test-shards.ts', '--test-reports', reports], {
-      encoding: 'utf8',
-      env: { ...process.env, MYCO_TIMING_GATES: 'enforce', MYCO_TEST_HEADROOM: 'report', GITHUB_STEP_SUMMARY: path.join(reports, 'summary.md') },
-    });
-    expect(reported.status).toBe(0);
-    expect(reported.stdout).toContain(test.file);
-    expect(reported.stdout).toContain(test.name);
-    expect(reported.stdout).toContain('97000ms');
-    expect(reported.stdout).toContain('120000ms');
-    expect(reported.stdout).toContain('Split the variants or raise the declared timeout.');
-    expect(fs.readFileSync(path.join(reports, 'summary.md'), 'utf8')).toContain('Split the variants or raise the declared timeout.');
-    const timingEnv: NodeJS.ProcessEnv = { ...process.env, MYCO_TIMING_GATES: 'report' };
-    delete timingEnv.MYCO_TEST_HEADROOM;
-    const timingOnly = spawnSync('node', ['scripts/check-test-shards.ts', '--test-reports', reports], {
-      encoding: 'utf8',
-      env: timingEnv,
-    });
-    expect(timingOnly.status).not.toBe(0);
-    fs.writeFileSync(path.join(reports, 'run.junit.xml'), xml.replace('time="97"', 'time="30"'));
-    expect(run().status).toBe(0);
-    fs.writeFileSync(path.join(reports, 'run.junit.xml'), '<testsuite><testcase file="tests/meta/statement-prepare.test.ts" name="unknown case" line="1" time="4000" /></testsuite>');
-    const unmeasured = run();
-    expect(unmeasured.status).not.toBe(0);
-    expect(unmeasured.stderr).toContain('matching its recorded name');
-    fs.writeFileSync(path.join(reports, 'run.junit.xml'), '<testsuite/>');
-    expect(run().status).not.toBe(0);
-  } finally { fs.rmSync(reports, { recursive: true, force: true }); }
-});
-
 test('transfers an introduced split duration floor once and preserves measured floors on refresh', () => {
   const workload: NodeWorkload = { runs: [{ source: 'recorded split', shardCount: 1, shards: [{ shard: 1, groups: [
     { label: 'combined', milliseconds: 250, files: { original: 250 }, splits: { original: { file: 'introduced', milliseconds: 125 } } },

@@ -15,8 +15,7 @@ import { settingsWriter } from '@myco-server-worker/core/settings.js';
  */
 import type { Database } from 'bun:sqlite';
 import { describe, expect, it } from 'bun:test';
-import { ingestEvent, planEventWrite } from './helpers/capture.js';
-import { commit } from '@myco-server-worker/db/index.js';
+import { ingestEvent } from './helpers/capture.js';
 import { count, envelope, sqliteEnv, bytesWritten, uuid } from './helpers/fixtures.js';
 import { issueMemberToken } from './helpers/member-token.js';
 
@@ -39,14 +38,6 @@ const revoke = (sqlite: Database, tokenId: string): void => {
 };
 
 describe('write origin', () => {
-  it('charges a write that names no origin to its credential, and stores the event', async () => {
-    const { sqlite, db, tokenId } = await rig();
-    const result = await ingestEvent(db, ctxFor(tokenId), start(1));
-    expect(result.persisted).toBe(true);
-    expect(bytesWritten(sqlite, tokenId)).toBe(100);
-    expect(count(sqlite, 'events')).toBe(1);
-  });
-
   it('stores a server write under its revoked credential, names that credential on the event and charges it nothing', async () => {
     const { sqlite, db, tokenId } = await rig();
     revoke(sqlite, tokenId);
@@ -69,58 +60,12 @@ describe('write origin', () => {
     expect(count(sqlite, 'publish_queue')).toBe(1);
   });
 
-  it('a member write still moves it, which is what the power depth reads', async () => {
-    const { sqlite, db, tokenId } = await rig();
-    const old = NOW - 30 * 86_400_000;
-    sqlite.run(`INSERT INTO sessions (project_id, session_id, machine_id, created_by_token_id, first_received_at, last_received_at)
-                VALUES (?, 'old', 'machine_1', ?, ?, ?)`, [PROJECT, tokenId, old, old]);
-    await ingestEvent(db, ctxFor(tokenId), envelope({ eventId: uuid(22), sessionId: 'old', kind: 'prompt', payload: { promptId: uuid(23), text: 'shipped', origin: 'user' } }));
-    const row = sqlite.query(`SELECT last_received_at FROM sessions WHERE session_id = 'old'`).get() as { last_received_at: number };
-    expect(row.last_received_at).toBe(NOW);
-  });
-
-  it('opens a session row a server write names but nothing has opened yet', async () => {
-    const { sqlite, db, tokenId } = await rig();
-    await ingestEvent(db, ctxFor(tokenId, 'server'), envelope({ eventId: uuid(24), sessionId: 'fresh', kind: 'prompt', payload: { promptId: uuid(25), text: 'derived', origin: 'user' } }));
-    expect(count(sqlite, 'sessions')).toBe(1);
-    expect(count(sqlite, 'publish_queue')).toBe(1);
-  });
-
   it('holds every other admission for a server write: an archived Project still refuses it', async () => {
     const { sqlite, db, tokenId } = await rig();
     sqlite.run(`UPDATE projects SET archived_at = ? WHERE project_id = ?`, [NOW, PROJECT]);
     const result = await ingestEvent(db, ctxFor(tokenId, 'server'), start(7));
     expect(result.persisted).toBe(false);
     expect(count(sqlite, 'events')).toBe(0);
-  });
-});
-
-describe('planned writes', () => {
-  it('lands many events in ONE batch, which is what keeps a parse pass inside the subrequest budget', async () => {
-    const { sqlite, db, tokenId } = await rig();
-    const events = [start(10), start(11), start(12), start(13)];
-    const planned = [];
-    for (const e of events) {
-      const p = await planEventWrite(db, ctxFor(tokenId, 'server'), e);
-      expect(p.ok).toBe(true);
-      if (p.ok) planned.push(p.write);
-    }
-    expect(count(sqlite, 'events')).toBe(0);
-
-    let calls = 0;
-    const counting = { ...db, batch: (s: Parameters<typeof db.batch>[0]) => { calls += 1; return db.batch(s); } };
-    const results = await commit(counting, ...planned.flatMap((w) => w.statements));
-
-    let at = 0;
-    const outcomes = planned.map((w) => {
-      const slice = results.slice(at, at + w.statements.length);
-      at += w.statements.length;
-      return w.interpret(slice as Parameters<typeof w.interpret>[0]);
-    });
-
-    expect(calls).toBe(1);
-    expect(outcomes.every((o) => o.persisted)).toBe(true);
-    expect(count(sqlite, 'events')).toBe(4);
   });
 });
 

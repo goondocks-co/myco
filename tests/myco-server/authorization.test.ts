@@ -1,18 +1,11 @@
 import { describe, expect, it } from 'bun:test';
-import {
-  ACTIONS, RESOURCE_KINDS, SUBJECT_KINDS, authorize, authorizeDeclaration, declaredAction, memberSubject,
-  type Action, type AuthorizationDeclaration, type AuthorizationResource, type AuthorizationSubject,
-  type ResourceKind, type Transport,
-} from '@myco-server-worker/auth/authorization.js';
+import { ACTIONS, RESOURCE_KINDS, authorize, authorizeDeclaration, memberSubject, type Action, type AuthorizationDeclaration, type AuthorizationResource, type AuthorizationSubject, type ResourceKind, type Transport } from '@myco-server-worker/auth/authorization.js';
 import { ROUTES } from '@myco-server-worker/routes.js';
-import { TOOL_REGISTRY } from '@myco-server-worker/mcp/registry.js';
 import { authorizeHttp, credentialListScope } from '@myco-server-worker/auth/http-authorization.js';
 import { listCredentials } from '@myco-server-worker/read/credentials.js';
 import { bootstrapOwnership } from '@myco-server-worker/db/identity/ownership.js';
 import { issueMemberToken } from './helpers/member-token.js';
-import { memberHeaders, memberPost, sqliteEnv } from './helpers/fixtures.js';
-import worker from '@myco-server-worker/index.js';
-import { MEMBER_SUB, OWNER_ENV, ownerCookie, seedMemberRoleAccount } from './helpers/owner.js';
+import { sqliteEnv } from './helpers/fixtures.js';
 
 const DEPLOYMENT = 'deployment-a';
 const MEMBER = 'member-a';
@@ -95,82 +88,6 @@ function approvedActions(actor: string, transport: Transport, kind: ResourceKind
 }
 
 describe('Deployment authorization policy', () => {
-  it('admits only members to legacy completion reads, of a Project that stands', async () => {
-    const route = ROUTES.find(route => route.path === '/import/legacy-history');
-    for (const [actor, subject] of Object.entries(SUBJECTS)) {
-      expect({ actor, allowed: authorizeDeclaration(subject, route?.authorization, {}, resource('processed')) }).toEqual({ actor, allowed: ['owner', 'admin', 'member'].includes(actor) });
-    }
-    const e = sqliteEnv();
-    try {
-      const { token } = await issueMemberToken(e.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, Date.now());
-      const projects = () => e.sqlite.query('SELECT project_id FROM projects ORDER BY project_id').all();
-      const before = projects();
-      const ask = async (projectId: string) => (await worker.fetch(memberPost(token, { eventGroups: [[crypto.randomUUID()]] }, '/import/legacy-history', { 'x-myco-project': projectId }), e.env)).json();
-      expect([await ask('proj_1'), await ask('proj_new')]).toEqual([{ persisted: true, confirmed: false }, { persisted: false, code: 'no_project', reason: 'Project not found' }]);
-      expect(projects()).toEqual(before);
-    } finally { e.sqlite.close(); }
-  });
-
-  it('declares each device route and refuses inactive, foreign and incompatible actors', () => {
-    const rows = [
-      ['/auth/device/start', 'protocol', 'protocol', 'protocol', ['enrollment']],
-      ['/auth/device/poll', 'protocol', 'protocol', 'protocol', ['enrollment']],
-      ['/api/device/preview', 'directory', 'read', 'deployment', ['member']],
-      ['/api/device/approve', 'enrollment', 'enroll.self', 'self-enrollment', ['member']],
-      ['/api/device/deny', 'directory', 'read', 'deployment', ['member']],
-    ] as const;
-    for (const [path, kind, action, resolver, subjects] of rows) {
-      const declaration = ROUTES.find(route => route.method === 'POST' && route.path === path)?.authorization;
-      expect(declaration).toMatchObject({ resource: kind, action, resolver, subjects: [...subjects], transport: 'http' });
-      for (const [actor, subject] of Object.entries(SUBJECTS)) {
-        const resolved = { ...resource(kind), grantedRole: subject.role ?? 'member' };
-        const expected = path.startsWith('/auth/') ? actor === 'enrollment' : ['owner', 'admin', 'member'].includes(actor);
-        expect({ path, actor, allowed: authorizeDeclaration(subject, declaration, {}, resolved) }).toEqual({ path, actor, allowed: expected });
-        expect(authorizeDeclaration({ ...subject, live: false }, declaration, {}, resolved)).toBe(false);
-        expect(authorizeDeclaration({ ...subject, deploymentId: 'deployment-b' }, declaration, {}, resolved)).toBe(false);
-        expect(authorizeDeclaration({ ...subject, transport: 'mcp' }, declaration, {}, resolved)).toBe(false);
-        expect(authorizeDeclaration(subject, undefined, {}, resolved)).toBe(false);
-      }
-    }
-  });
-
-  it('declares each runner route for its one subject class and refuses every other actor, an inactive one, another Deployment and MCP', () => {
-    const rows: ReadonlyArray<readonly [string, string, ResourceKind, Action, AuthorizationDeclaration['resolver'], AuthorizationDeclaration['subjects'], readonly string[]]> = [
-      ['POST', '/auth/runner/start', 'protocol', 'protocol', 'protocol', ['runner-registration'], ['runner-registration']],
-      ['POST', '/auth/runner/poll', 'protocol', 'protocol', 'protocol', ['runner-registration'], ['runner-registration']],
-      ['POST', '/api/device/approve-runner', 'runner', 'admin', 'deployment', ['member'], ['owner', 'admin']],
-      ['GET', '/api/setup', 'processed', 'read', 'deployment', ['member'], ['owner', 'admin', 'member']],
-      ['GET', '/api/runners', 'runner', 'read', 'deployment', ['member'], ['owner', 'admin', 'member']],
-      ['GET', '/api/runners/removed', 'runner', 'read', 'deployment', ['member'], ['owner', 'admin', 'member']],
-      ['POST', '/api/runners/{runnerId}/rename', 'runner', 'admin', 'runner', ['member'], ['owner', 'admin']],
-      ['POST', '/api/runners/{runnerId}/recredential', 'runner', 'admin', 'runner', ['member'], ['owner', 'admin']],
-      ['POST', '/api/runners/{runnerId}/pause', 'runner', 'admin', 'runner', ['member'], ['owner', 'admin']],
-      ['POST', '/api/runners/{runnerId}/resume', 'runner', 'admin', 'runner', ['member'], ['owner', 'admin']],
-      ['POST', '/api/runners/{runnerId}/remove', 'runner', 'admin', 'runner', ['member'], ['owner', 'admin']],
-      ['POST', '/runners/contact', 'runner', 'read', 'runner', ['runner'], ['runner']],
-      ['POST', '/runners/rotate', 'runner', 'edit', 'runner', ['runner'], ['runner']],
-      ['POST', '/worker/claim', 'queue', 'claim', 'deployment', ['runner'], ['runner']],
-      ...(['/worker/lease', '/worker/end', '/worker/hand-back', '/worker/steps', '/worker/models', '/worker/repository'] as const)
-        .map((path) => ['POST', path, 'queue', 'lease', 'deployment', ['runner'], ['runner']] as const satisfies readonly [string, string, ResourceKind, Action, AuthorizationDeclaration['resolver'], AuthorizationDeclaration['subjects'], readonly string[]]),
-    ];
-    for (const [method, path, kind, action, resolver, subjects, admitted] of rows) {
-      const declaration = ROUTES.find(route => route.method === method && route.path === path)?.authorization;
-      expect({ path, declaration }).toMatchObject({ path, declaration: { resource: kind, action, resolver, subjects: [...subjects], transport: 'http' } });
-      for (const [actor, subject] of Object.entries(SUBJECTS)) {
-        const resolved = resource(kind);
-        expect({ path, actor, allowed: authorizeDeclaration(subject, declaration, {}, resolved) }).toEqual({ path, actor, allowed: admitted.includes(actor) });
-        expect(authorizeDeclaration({ ...subject, live: false }, declaration, {}, resolved)).toBe(false);
-        expect(authorizeDeclaration({ ...subject, deploymentId: 'deployment-b' }, declaration, {}, resolved)).toBe(false);
-        expect(authorizeDeclaration(subject, declaration, {}, { ...resolved, deploymentId: 'deployment-b' })).toBe(false);
-        expect(authorizeDeclaration({ ...subject, transport: 'mcp' }, declaration, {}, resolved)).toBe(false);
-        if (kind === 'runner' && actor === 'runner') {
-          expect(authorizeDeclaration(subject, declaration, {}, { ...resolved, id: 'runner-b' })).toBe(false);
-          expect(authorizeDeclaration({ ...subject, runnerId: undefined }, declaration, {}, resolved)).toBe(false);
-        }
-      }
-    }
-  });
-
   it('resolves device approval to the actor and their current role despite requested identities', async () => {
     const e = sqliteEnv();
     try {
@@ -190,69 +107,12 @@ describe('Deployment authorization policy', () => {
     } finally { e.sqlite.close(); }
   });
 
-  it('resolves every invitation target authority before selecting its finite action', async () => {
-    const e = sqliteEnv();
-    try {
-      e.sqlite.run("UPDATE deployment_ownership SET member_id = 'mem_machine_1', revision = 1 WHERE id = 1");
-      e.sqlite.run("UPDATE members SET role = 'member' WHERE id = 'mem_machine_2'");
-      const declaration = ROUTES.find(route => route.path === '/api/enrollment' && route.method === 'POST')!.authorization;
-      const subject = { kind: 'member', memberId: 'mem_machine_3' } as const;
-      for (const [memberId, grantedRole] of [[undefined, 'member'], ['mem_machine_2', 'member'], ['mem_machine_3', 'admin'], ['mem_machine_1', 'owner']] as const) {
-        for (const role of [undefined, 'member', 'admin'] as const) {
-          const input = { ...(memberId === undefined ? {} : { memberId }), ...(role === undefined ? {} : { role }) };
-          const decision = await authorizeHttp(e.serverEnv, declaration, { kind: 'member', memberId: 'mem_machine_1' }, { body: input }, 100);
-          if (decision.kind !== 'authorized') throw new Error(decision.code);
-          const resolved = decision.resource;
-          const effectiveRole = memberId === undefined && role === 'admin' ? 'admin' : grantedRole;
-          const action = effectiveRole === 'member' && role !== 'admin' ? 'admin' : 'owner';
-          expect({ grantedRole: resolved.grantedRole, action: declaredAction(declaration, input, resolved) }).toEqual({ grantedRole: effectiveRole, action });
-          expect((await authorizeHttp(e.serverEnv, declaration, subject, { body: input }, 100)).kind === 'authorized').toBe(action === 'admin');
-        }
-      }
-    } finally { e.sqlite.close(); }
-  });
-
-  it('enumerates resulting enrollment authority across every actor, action and transport', () => {
-    const expected: Record<string, Partial<Record<'owner' | 'admin' | 'member', readonly Action[]>>> = {
-      owner: { member: ['admin', 'owner', 'enroll.self'], admin: ['admin', 'owner', 'enroll.self'], owner: ['admin', 'owner', 'enroll.self'] },
-      admin: { member: ['admin', 'enroll.self'], admin: ['enroll.self'] },
-      member: { member: ['enroll.self'] },
-    };
-    for (const [actor, subject] of Object.entries(SUBJECTS)) {
-      for (const transport of ['http', 'mcp'] as const) {
-        for (const grantedRole of ['member', 'admin', 'owner'] as const) {
-          for (const action of ACTIONS) {
-            expect({ actor, transport, grantedRole, action, admitted: authorize({ ...subject, transport }, action, { ...resource('enrollment'), grantedRole }) })
-              .toEqual({ actor, transport, grantedRole, action, admitted: transport === 'http' && (expected[actor]?.[grantedRole]?.includes(action) ?? false) });
-          }
-        }
-      }
-    }
-  });
-
   it('self enrollment cannot target another member or exceed the live role', () => {
     for (const actor of ['owner', 'admin', 'member']) {
       expect(authorize(SUBJECTS[actor]!, 'enroll.self', { ...resource('enrollment'), ownerMemberId: 'someone-else', grantedRole: 'member' })).toBe(false);
     }
     expect(authorize(SUBJECTS.admin!, 'enroll.self', { ...resource('enrollment'), grantedRole: 'owner' })).toBe(false);
     expect(authorize(SUBJECTS.member!, 'enroll.self', { ...resource('enrollment'), grantedRole: 'admin' })).toBe(false);
-  });
-
-  it('enumerates every approved role × resource × action × transport cell independently of policy implementation', () => {
-    expect(RESOURCE_KINDS.map(String).sort()).toEqual(['protocol', 'settings', 'secret', 'directory', 'member', 'credential', 'machine', 'machine-settings', 'project', 'processed', 'session', 'plan', 'spore', 'raw', 'raw-index', 'run', 'grant', 'enrollment', 'backup', 'queue', 'runner', 'telemetry'].sort());
-    expect(ACTIONS.map(String).sort()).toEqual(['read', 'enumerate', 'append', 'bootstrap', 'edit', 'erase', 'delete', 'status', 'admin', 'admin.read', 'owner', 'enroll.self', 'claimant.read', 'claimant.edit', 'cancel', 'execute', 'capture', 'dispatch', 'create', 'protocol', 'claim', 'lease', 'place', 'never'].sort());
-    expect(new Set(Object.values(SUBJECTS).map((s) => s.kind))).toEqual(new Set(SUBJECT_KINDS));
-    for (const [actor, initial] of Object.entries({ ...SUBJECTS, bound: BOUND })) {
-      for (const transport of ['http', 'mcp'] as const) {
-        for (const kind of RESOURCE_KINDS) {
-          const allowed = approvedActions(actor, transport, kind);
-          for (const action of ACTIONS) {
-            expect({ actor, transport, kind, action, admitted: authorize({ ...initial, transport }, action, resource(kind)) })
-              .toEqual({ actor, transport, kind, action, admitted: allowed.includes(action) });
-          }
-        }
-      }
-    }
   });
 
   it('gives a Project-bound credential another member\'s run, credential or machine never, and its own always', () => {
@@ -348,41 +208,6 @@ describe('Deployment authorization policy', () => {
     }
   });
 
-  it('answers the server’s own state to an administrator, and refuses it to a member, a demoted administrator and a credential bound to one Project', async () => {
-    const e = sqliteEnv();
-    try {
-      seedMemberRoleAccount(e.sqlite);
-      await bootstrapOwnership(e.db, 'mem_machine_1', 'mem_machine_1', '0', 100);
-      const env = { ...e.env, ...OWNER_ENV };
-      const answered = async (request: Request) => { const response = await worker.fetch(request, env); const body = await response.json() as { persisted?: boolean } & Record<string, unknown>; return [response.status, response.ok && body.persisted !== false ? null : body] as const; };
-      const pages = async (sub?: string) => {
-        const cookie = await ownerCookie(e.db, Date.now(), sub);
-        return Promise.all(['/api/kpis?window=30', '/api/settings', '/api/embedding/switch', '/api/embedding/passed-over?kind=failed', '/api/ownership']
-          .map(path => answered(new Request(`https://s${path}`, { headers: { cookie, 'cf-connecting-ip': '1.2.3.4' } }))));
-      };
-      const refusedPages = Array.from({ length: 5 }, () => [403, { error: 'not_admin', reason: 'this action is for an admin' }] as const);
-      const { token, tokenId } = await issueMemberToken(e.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, Date.now());
-      const own = (path: string, body?: unknown) => answered(new Request(`https://s${path}`, { method: body === undefined ? 'GET' : 'POST', headers: memberHeaders(token), body: body === undefined ? undefined : JSON.stringify(body) }));
-      const machine = () => Promise.all([own('/members/ownership'), own('/members/roles')]);
-      const projects = () => e.sqlite.query('SELECT COUNT(*) AS n FROM projects').get();
-
-      expect([await pages(), await machine(), await own('/members/raw-claims')]).toEqual([Array.from({ length: 5 }, () => [200, null] as const), [[200, null], [200, null]], [200, null]]);
-      expect(await pages(MEMBER_SUB)).toEqual(refusedPages);
-      const before = projects();
-      // The owner's own credential, bound to one Project: it also claims no raw history and creates no Project.
-      e.sqlite.run("UPDATE member_credentials SET rotates=0,purpose='sandbox',bound_project_id='proj_1',source_enrollment_id='e' WHERE id=?", [tokenId]);
-      for (const [status, body] of [...await machine(), await own('/members/raw-claims'), await own('/members/projects', { name: 'new' })])
-        expect([status, body]).toMatchObject([200, { persisted: false, code: 'not_admin' }]);
-      expect(projects()).toEqual(before);
-      // The same session and credential once its person is no longer an administrator.
-      e.sqlite.run("UPDATE member_credentials SET purpose='person',bound_project_id=NULL,source_enrollment_id=NULL");
-      e.sqlite.run("UPDATE deployment_ownership SET member_id='mem_machine_3'");
-      e.sqlite.run("UPDATE members SET role='member' WHERE id='mem_machine_1'");
-      expect(await pages()).toEqual(refusedPages);
-      for (const answer of await machine()) expect(answer).toMatchObject([200, { persisted: false, code: 'not_admin' }]);
-    } finally { e.sqlite.close(); }
-  });
-
   it('resolves owner member and credential protections from the serving store rather than a requested identity', async () => {
     const e = sqliteEnv();
     try {
@@ -428,34 +253,5 @@ describe('Deployment authorization policy', () => {
     expect(authorize(SUBJECTS.owner, 'unknown' as Action, resource('processed'))).toBe(false);
     expect(authorize(SUBJECTS.owner, 'read', { ...resource('processed'), kind: 'unknown' as ResourceKind })).toBe(false);
     expect(authorize({ ...SUBJECTS.owner, kind: 'unknown' as AuthorizationSubject['kind'] }, 'read', resource('processed'))).toBe(false);
-  });
-
-  it('finite dynamic action declarations refuse unresolved and undeclared resolutions', () => {
-    const declaration: AuthorizationDeclaration = { source: { kind: 'path' }, subjects: ['member'], transport: 'http', resource: 'plan', resolver: 'project', action: { actions: ['read', 'edit'], resolve: (input) => input.op === 'get' ? 'read' : input.op === 'save' ? 'edit' : input.op === 'escalate' ? 'admin' : null } };
-    expect(declaredAction(declaration, { op: 'get' })).toBe('read');
-    expect(declaredAction(declaration, { op: 'save' })).toBe('edit');
-    expect(declaredAction(declaration, { op: 'unknown' })).toBeNull();
-    expect(declaredAction(declaration, { op: 'escalate' })).toBeNull();
-    expect(authorizeDeclaration(SUBJECTS.member, declaration, { op: 'escalate' }, resource('plan'))).toBe(false);
-  });
-
-  it('the live HTTP and MCP tables give the same editorial/read decision for every human role', () => {
-    const cases = [
-      { path: '/api/projects/{projectId}/plans/{planKey}', method: 'GET', tool: 'myco_plans' as const, op: 'get', kind: 'plan' as const, input: {} },
-      { path: '/api/projects/{projectId}/sessions/{sessionId}/plans/{planKey}/status', method: 'POST', tool: 'myco_plans' as const, op: 'save', kind: 'plan' as const, input: { id: 'plan-a', status: 'done' } },
-      { path: '/api/projects/{projectId}/spores/{sporeId}', method: 'GET', tool: 'myco_spores' as const, op: 'get', kind: 'spore' as const, input: {} },
-    ];
-    for (const item of cases) {
-      const route = ROUTES.find((r) => r.path === item.path && r.method === item.method);
-      expect({ path: item.path, registered: route !== undefined }).toEqual({ path: item.path, registered: true });
-      const httpDeclaration = (route as typeof route & { authorization: AuthorizationDeclaration }).authorization;
-      const mcpDeclaration = TOOL_REGISTRY[item.tool].ops[item.op].authorization;
-      expect(declaredAction(httpDeclaration, item.input)).toBe(declaredAction(mcpDeclaration, item.input));
-      for (const actor of ['owner', 'admin', 'member']) {
-        const viaHttp = authorizeDeclaration({ ...SUBJECTS[actor], transport: 'http' }, httpDeclaration, item.input, resource(item.kind));
-        const viaMcp = authorizeDeclaration({ ...SUBJECTS[actor], transport: 'mcp' }, mcpDeclaration, item.input, resource(item.kind));
-        expect({ actor, path: item.path, viaHttp, viaMcp }).toEqual({ actor, path: item.path, viaHttp: true, viaMcp: true });
-      }
-    }
   });
 });

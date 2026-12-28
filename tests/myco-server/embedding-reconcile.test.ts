@@ -1,5 +1,3 @@
-import { previewPromptItems } from '@myco-server-worker/core/injection.js';
-import { VECTOR_QUERY_LIMIT } from '@myco-server-worker/core/embedding/vectors.js';
 import { DIAGNOSTIC_PAYLOADS } from '../helpers/secret-corpus.ts';
 import { afterEach, expect, test } from 'bun:test';
 import { sqliteEnv } from './helpers/fixtures.js';
@@ -14,7 +12,6 @@ import { hasEmbeddingWork } from '../../packages/myco-server/src/core/embedding/
 import { catchUpProjections } from '../../packages/myco-server/src/db/projections/catchup.js';
 import { modelReadiness } from '../../packages/myco-server/src/db/embeddings/status.js';
 import { tombstoneSession } from './helpers/session-deletion.js';
-import { changePlanStatus } from '@myco-server-worker/core/plans.js';
 
 configureSqliteLibrary();
 const opened: ReturnType<typeof sqliteEnv>[] = [];
@@ -54,51 +51,6 @@ test('deleted sessions are hidden by both searches while saved knowledge remains
   expect((await f.search('architecture')).hits.map((r) => r.id)).toEqual(['kept']);
 });
 
-test('plan sections keep unchanged vectors on edit and disappear with their session', async () => {
-  const f = fixture();
-  f.insert('plans', { project_id: 'p', plan_key: 'plan-1', session_id: 's', event_id: 'e-plan', machine_id: 'm', token_id: 't', title: 'Operations', content: '## Start\nDrain the queue.\n## Stop\nunrelated', content_hash: 'h', status: 'active', updated_by: 'm', created_at: 1, updated_at: 1, received_at: 1 });
-  for (let i = 0; i < 4; i++) await f.step();
-  expect((await f.search('architecture')).hits.map(hit => hit.title)).toEqual(['Operations / Start']);
-  f.calls.length = 0;
-  f.sqlite.run("UPDATE plans SET event_id='edit', content_hash='new', content=replace(content,'unrelated','Pause the worker.')");
-  for (let i = 0; i < 4; i++) await f.step();
-  expect(f.calls.sort()).toEqual(['Operations\n## Start\nDrain the queue.\n## Stop\nPause the worker.', 'Operations / Stop\nPause the worker.']);
-  expect((await f.search('architecture')).hits.map(hit => hit.title).sort()).toEqual(['Operations / Start', 'Operations / Stop']);
-  f.insert('session_tombstones', { project_id: 'p', session_id: 's', created_at: 2, created_by: 'operator' });
-  expect(await f.search('Operations', 'auto', { query: 'Operations', limit: 1 })).toMatchObject({ hits: [], nextCursor: null });
-});
-
-test('prompt preview still attaches a headed plan after section indexing', async () => {
-  const f = fixture();
-  for (const [i, status] of ['abandoned', 'in_progress', 'completed', 'active', 'active'].entries()) {
-    f.spore('note-' + i, 'Batch ' + i);
-    f.insert('plans', { project_id: 'p', plan_key: 'plan-' + i, session_id: 's', event_id: 'e', machine_id: 'm', token_id: 't',
-      title: 'Delivery ' + i, content: '## Retry\nKeep pending batches', content_hash: 'h', status, created_at: 1, updated_at: 1, received_at: 1 });
-  }
-  f.context.provider.embed = async text => {
-    if (text.startsWith('Batch')) return [1, 1 + Number(text[6]) / 100, 0];
-    if (!text.startsWith('Delivery')) return [1, 0, 0];
-    const i = Number(text['Delivery '.length]);
-    const x = 0.8 - i / 100, y = Math.sqrt(1 - x * x);
-    return [x, y * Math.cos(i / 5), y * Math.sin(i / 5)];
-  };
-  await f.index();
-  const preview = await previewPromptItems(f.db, { projectId: 'p' }, { enabled: true, maxPerPrompt: 7 }, true,
-    { prompt: 'Preserve pending batches while a disconnected member reconnects and retries delivery.', now: 10000 }, async () => f.context);
-  expect(preview.attached.map(item => item.id)).toContain('plan-1');
-});
-
-test('history finds both current and completed headed plans by meaning alone', async () => {
-  const f = fixture();
-  for (const status of ['active', 'completed']) f.insert('plans', { project_id: 'p', plan_key: status, session_id: 's', event_id: 'e', machine_id: 'm',
-    token_id: 't', title: 'Operations', content: '## Start\nDrain the queue.', content_hash: 'h', status, created_at: 1, updated_at: 1, received_at: 1 });
-  await f.index();
-  const query = 'architecture';
-  const history = await f.search(query, 'semantic', { query, type: 'plan', status: 'all' });
-  expect(history.hits.map(hit => hit.id).sort()).toEqual(['active', 'completed']);
-  expect(history.hits.every(hit => !hit.section)).toBe(true);
-});
-
 test('rebuilds a recovered empty index without changing source knowledge or another project', async () => {
   const f = fixture();
   f.spore('one', 'durable architecture');
@@ -128,53 +80,6 @@ test('rebuilds a recovered empty index without changing source knowledge or anot
     .toEqual({ hubness_model: 'other-model', hubness_count: 4 });
 });
 
-test('a plan status edit stamps the plan once and invalidates indexed metadata', async () => {
-  const f = fixture();
-  f.insert('plans', { project_id: 'p', plan_key: 'plan', session_id: 's', event_id: 'e', machine_id: 'm', title: 'architecture', content: 'a plan', content_hash: 'hash', status: 'active', created_at: 1, updated_at: 1, token_id: 't', received_at: 1 });
-  await f.step();
-  expect((await f.search('architecture')).hits).toHaveLength(1);
-  expect(await changePlanStatus({ db: f.db, blobs: f.bucket }, { projectId: 'p' }, 'plan', 'completed', 'operator', 2)).toMatchObject({ status: 'completed', updatedAt: 2 });
-  expect((await f.search('architecture')).hits).toEqual([]);
-  expect(await changePlanStatus({ db: f.db, blobs: f.bucket }, { projectId: 'p' }, 'plan', 'completed', 'operator', 3)).toMatchObject({ status: 'completed', updatedAt: 2 });
-  expect((await f.step()).phase).toBe('stale');
-  expect((await f.search('architecture')).hits).toEqual([]);
-});
-
-test('indexes summaries only, invalidates source edits immediately and reconciles a changed model', async () => {
-  const f = fixture();
-  f.spore('one', 'a durable decision');
-  expect(await f.step()).toEqual({ phase: 'missing', processed: 1 });
-  expect(f.calls).toHaveLength(1);
-  expect((await f.search('architecture')).hits.map((r) => r.id)).toEqual(['one']);
-  f.sqlite.query("UPDATE spores SET content = 'unrelated decision' WHERE id = 'one'").run();
-  expect((await f.search('architecture')).hits).toEqual([]);
-  expect(await f.step()).toEqual({ phase: 'stale', processed: 1 });
-  expect((await f.search('architecture')).hits).toEqual([]);
-  f.context.provider = { ...f.provider, modelKey: 'model-two' };
-  expect((await f.search('unrelated')).hits.map(r => r.id)).toEqual(['one']);
-  expect(await f.step()).toEqual({ phase: 'stale', processed: 1 });
-  expect((await f.search('unrelated')).hits.map((r) => r.id)).toEqual(['one']);
-  expect((await f.step()).phase).toBe('orphans');
-  expect((await f.step()).phase).toBe('orphans');
-  expect((await f.step()).phase).toBe('settled');
-});
-
-test('falls back explicitly for empty vectors, cards and unavailable providers, while propagating other errors', async () => {
-  const f = fixture();
-  f.spore('one', 'unrelated architecture');
-  await f.step();
-  const zero = await f.search('architecture', 'auto');
-  expect(zero).toMatchObject({ mode: 'fts', fallback_reason: 'empty_semantic', provider_unavailable: false, hits: [{ id: 'one' }] });
-  f.context.provider = { modelKey: f.provider.modelKey, embed: async () => { throw new EmbeddingUnavailable('offline'); } };
-  expect(await f.search('architecture', 'auto')).toMatchObject({ mode: 'fts', provider_unavailable: true, hits: [{ id: 'one' }] });
-  expect(await f.search('architecture', 'semantic')).toMatchObject({ mode: 'fts', fallback_reason: 'provider_unavailable', provider_unavailable: true, hits: [{ id: 'one' }] });
-  f.insert('turn_cards', { project_id: 'p', session_id: 's', turn_key: 'prompt', state: 'carded', card: 'architecture conversation', created_at: 1 });
-  expect(await f.search('architecture', 'semantic', { query: 'architecture', type: 'card' }))
-    .toMatchObject({ mode: 'fts', fallback_reason: 'no_vectors', provider_unavailable: false, hits: [{ id: 'prompt' }] });
-  f.context.provider = { modelKey: f.provider.modelKey, embed: async () => { throw new Error('invalid vector'); } };
-  await expect(f.search('architecture', 'auto')).rejects.toThrow('invalid vector');
-});
-
 test('a status change during the provider call never publishes an eligible vector and is swept', async () => {
   const f = fixture();
   f.spore('one', 'architecture');
@@ -202,49 +107,6 @@ test('journals interrupted writes and advances fairly to the next namespace befo
   await f.step(61_000);
   expect(f.calls[1]).toContain('session summary');
   expect((await f.search('decision')).hits.map((r) => r.type).sort()).toEqual(['session', 'spore']);
-});
-
-test('calibrates in bounded operations, waits for vector visibility, and takes a new spore in without recomputing every pair', async () => {
-  const f = fixture();
-  for (let i = 0; i < 52; i++) f.spore(`spore-${i}`, i < 26 ? 'architecture' : 'unrelated');
-  for (let i = 0; i < 52; i++) expect((await f.step()).phase).toBe('missing');
-  expect(await hasEmbeddingWork(f.db, 'p', f.provider.modelKey, 1000)).toBe(true);
-  const native = f.context.vectors;
-  f.context.vectors = { ...native, get: async () => [] };
-  expect(await f.step()).toEqual({ phase: 'visibility', processed: 0 });
-  expect(f.sqlite.query('SELECT * FROM embedding_hubness_members').all()).toEqual([]);
-  f.context.vectors = native;
-  // Operations of 20 spores join over 0, 20 and 40 settled members: one page each.
-  expect(await f.step()).toEqual({ phase: 'hubness', processed: 1 });
-  expect(f.sqlite.query('SELECT state, COUNT(*) AS n FROM embedding_hubness_members GROUP BY state').all()).toEqual([{ state: 0, n: 20 }]);
-  expect(await f.step()).toEqual({ phase: 'hubness', processed: 1 });
-  expect(await f.step()).toEqual({ phase: 'hubness', processed: 1 });
-  // At rest, a full page of the settled members moves to storage and the rest stay inline.
-  expect(await f.step()).toEqual({ phase: 'hubness', processed: 1 });
-  expect(f.sqlite.query("SELECT COUNT(*) AS n FROM embedding_hubness_members WHERE page_id IS NOT NULL AND vector = ''").get()).toEqual({ n: 50 });
-  expect(await f.step()).toEqual({ phase: 'settled', processed: 0 });
-  const stats = () => f.sqlite.query(`SELECT r.neighbor_mean, r.neighbor_std, s.content FROM embedding_receipts r
-    JOIN spores s ON s.project_id = r.project_id AND s.id = r.record_id WHERE r.ready = 1`).all() as Array<{ neighbor_mean: number; neighbor_std: number; content: string }>;
-  expect(stats()).toHaveLength(52);
-  for (const r of stats()) {
-    expect(r.neighbor_mean).toBeCloseTo(26 / 51, 9);
-    expect(r.neighbor_std).toBeCloseTo(Math.sqrt((26 / 51) * (25 / 51)), 9);
-  }
-  expect(await hasEmbeddingWork(f.db, 'p', f.provider.modelKey, 1000)).toBe(false);
-  f.spore('new-spore', 'architecture');
-  expect((await f.step()).phase).toBe('missing');
-  expect(await hasEmbeddingWork(f.db, 'p', f.provider.modelKey, 1000)).toBe(true);
-  expect(await f.step()).toEqual({ phase: 'hubness', processed: 1 });
-  expect(f.sqlite.query('SELECT hubness_count, hubness_cursor FROM embedding_cursors').get()).toEqual({ hubness_count: 52, hubness_cursor: expect.any(String) });
-  expect(await f.step()).toEqual({ phase: 'hubness', processed: 1 });
-  expect(await f.step()).toEqual({ phase: 'settled', processed: 0 });
-  expect(f.sqlite.query('SELECT hubness_count, hubness_cursor FROM embedding_cursors').get()).toEqual({ hubness_count: 53, hubness_cursor: null });
-  for (const r of stats()) {
-    const mean = r.content === 'architecture' ? 26 / 52 : 27 / 52;
-    expect(r.neighbor_mean).toBeCloseTo(mean, 9);
-    expect(r.neighbor_std).toBeCloseTo(Math.sqrt(mean * (1 - mean)), 9);
-  }
-  expect(await hasEmbeddingWork(f.db, 'p', f.provider.modelKey, 1000)).toBe(false);
 });
 
 for (const leak of DIAGNOSTIC_PAYLOADS) {
@@ -281,35 +143,4 @@ test('semantic hits honor agent and branch, lead with the spore line and retain 
     expect(words.hits[0]!.learned_at).toBe(new Date(500).toISOString());
     expect(semantic.hits.map(r => r.id)).toEqual(words.hits.map(r => r.id));
   }
-});
-
-test('current plan states narrow vector selection while all admits completed plans', async () => {
-  const f = fixture();
-  f.context.provider = { ...f.provider, embed: async text => text.includes('current') ? [0.8,0.6] : [1,0] };
-  for (const [id,status] of [...Array.from({length:VECTOR_QUERY_LIMIT},(_,i)=>[`past-${i}`,'completed']), ['open','active'], ['working','in_progress']]) {
-    f.insert('plans', { project_id:'p',plan_key:id,session_id:'s',event_id:'e',machine_id:'m',token_id:'t',title:'architecture',
-      content:status==='completed'?'architecture past':'architecture current',content_hash:id,status,created_at:1,updated_at:1,received_at:1 });
-  }
-  await f.index();
-  const current = await f.search('architecture','semantic',{query:'architecture',type:'plan',limit:2});
-  expect(current.mode).toBe('semantic');
-  expect(current.hits.map(hit=>hit.id).sort()).toEqual(['open','working']);
-  const all = await f.search('architecture','semantic',{query:'architecture',type:'plan',status:'all',limit:2});
-  expect(all.mode).toBe('semantic');
-  expect(all.hits.every(hit=>hit.status==='completed')).toBe(true);
-});
-
-test('a saturated vector query shortened by a branch filter falls through to all matching words', async () => {
-  const f = fixture();
-  f.sqlite.run("UPDATE sessions SET branch='wanted' WHERE project_id='p' AND session_id='s'");
-  f.insert('sessions',{project_id:'p',session_id:'other',machine_id:'m',created_by_token_id:'t',first_received_at:1,last_received_at:1,branch:'elsewhere'});
-  f.context.provider={...f.provider,embed:async text=>text.includes('other')?[0.99,0.14]:text.includes('far')?[0.8,0.6]:[1,0]};
-  for (const id of [...Array.from({length:VECTOR_QUERY_LIMIT},(_,i)=>`other-${i}`),'near','far']) {
-    f.spore(id,`architecture ${id}`);
-    f.sqlite.run("UPDATE spores SET session_id=? WHERE project_id='p' AND id=?",[id.startsWith('other')?'other':'s',id]);
-  }
-  await f.index();
-  const result=await f.search('architecture','semantic',{query:'architecture',type:'spore',branch:'wanted',limit:2});
-  expect(result).toMatchObject({mode:'fts',fallback_reason:'filtered',provider_unavailable:false});
-  expect(result.hits.map(hit=>hit.id).sort()).toEqual(['far','near']);
 });

@@ -3,20 +3,18 @@
  *
  * `features/admin/wire.ts` declares what People & machines, My machines and a
  * project's access keys read of members, invitations, credentials and grants;
- * this file holds each to the server's own declaration. The assertions are
- * types: `npm run typecheck:tests` fails when a shape drifts, and the one
- * runtime expectation keeps the file a test Bun collects.
+ * this file holds each to the server's own declaration. The assertions are types:
+ * `npm run typecheck:tests` fails when a shape drifts, and nothing here runs.
  */
-import { describe, expect, it } from 'bun:test';
-import type * as Ui from '../../packages/myco-server/ui/src/features/admin/wire.ts';
-import type { MemberRow } from '../../packages/myco-server/src/auth/members-admin.ts';
-import type { InvitationRow } from '../../packages/myco-server/src/auth/enrollment.ts';
-import type { GrantRow } from '../../packages/myco-server/src/auth/grants.ts';
-import type { ActivityRow, CredentialRow, credentialActivity, listCredentials } from '../../packages/myco-server/src/read/credentials.ts';
-import type { membershipPage } from '../../packages/myco-server/src/db/identity/membership-pages.ts';
-import type { PlacementSummary, unresolvedPage } from '../../packages/myco-server/src/db/identity/placement-review.ts';
-import type { machineActivity } from '../../packages/myco-server/src/read/machines.ts';
-import type { DashboardMachineAnswer, DashboardMachineRow, DashboardMachinesAnswer } from '../../packages/myco-server/src/api/machines.ts';
+import type * as Ui from '../../../packages/myco-server/ui/src/features/admin/wire.ts';
+import type { MemberRow } from '../../../packages/myco-server/src/auth/members-admin.ts';
+import type { InvitationRow } from '../../../packages/myco-server/src/auth/enrollment.ts';
+import type { GrantRow } from '../../../packages/myco-server/src/auth/grants.ts';
+import type { ActivityRow, CredentialRow, credentialActivity, listCredentials } from '../../../packages/myco-server/src/read/credentials.ts';
+import type { membershipPage } from '../../../packages/myco-server/src/db/identity/membership-pages.ts';
+import type { PlacementSummary, unresolvedPage } from '../../../packages/myco-server/src/db/identity/placement-review.ts';
+import type { machineActivity } from '../../../packages/myco-server/src/read/machines.ts';
+import type { DashboardMachineAnswer, DashboardMachineRow, DashboardMachinesAnswer } from '../../../packages/myco-server/src/api/machines.ts';
 
 /** True only when each type is assignable to the other. */
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
@@ -31,12 +29,12 @@ type MachineActivityAnswer = Awaited<ReturnType<typeof machineActivity>>;
 /** `POST /api/enrollment`: the body `handleMintInvitation` answers. */
 type MintAnswer = { key: string; id: string; expiresAt: number; role: 'admin' | 'member'; projectId: string | null };
 
-const SAME: [
+export const SAME: [
   Same<Ui.GrantRow, GrantRow>,
   Same<Ui.ActivityRow, ActivityRow>,
 ] = [true, true];
 
-const READS: [
+export const READS: [
   Reads<MemberRow, Ui.MemberRow>,
   Reads<{ members: MemberRow[] }, Ui.MembersAnswer>,
   Reads<InvitationRow, Ui.InvitationRow>,
@@ -54,9 +52,3 @@ const READS: [
   Reads<PlacementSummary, Ui.PlacementAnswer>,
   Reads<NonNullable<Awaited<ReturnType<typeof unresolvedPage>>>['rows'], readonly Ui.UnresolvedRow[]>,
 ] = [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true];
-
-describe("the admin pages' shared wire shapes", () => {
-  it('are held to the server declarations by the tests typecheck', () => {
-    expect([...SAME, ...READS].every(Boolean)).toBe(true);
-  });
-});

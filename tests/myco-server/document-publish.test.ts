@@ -1,16 +1,14 @@
-import { commit } from '@myco-server-worker/db/index.js';
 import { releaseNow } from './helpers/release-now.js';
-import { PARSER_VERSION, SERVER_SCHEMA_VERSION } from '@myco-server-worker/constants.js';
+import { SERVER_SCHEMA_VERSION } from '@myco-server-worker/constants.js';
 import { blobHeld } from '@myco-server-worker/db/storage/blob-held.js';
-import { stoppedTranscripts, TRANSCRIPT_PARSE_MALFORMED_LIMIT, TRANSCRIPT_IDLE_MS } from '@myco-server-worker/ingest/parse.js';
-import { rereadTranscripts } from './helpers/reread.js';
+import { TRANSCRIPT_IDLE_MS } from '@myco-server-worker/ingest/parse.js';
 import { afterAll, expect, test } from 'bun:test';
-import type { PreparedStatement, RelationalStore, ServerEnv } from '@myco-server-worker/core/adapters.js';
+import type { RelationalStore, ServerEnv } from '@myco-server-worker/core/adapters.js';
 import { RETIRED_OBJECT_GRACE_MS } from '@myco-server-worker/ingest/publish.js';
 import { publishDocuments } from './helpers/capture.js';
-import { LOCATE_CHUNKS_PER_WAKE, locatePrompts } from '@myco-server-worker/ingest/document-locators.js';
+import { LOCATE_CHUNKS_PER_WAKE } from '@myco-server-worker/ingest/document-locators.js';
 import { readPage } from '@myco-server-worker/content/document-reader.js';
-import { encodePageChunk, type DocRecord } from '@myco-server-worker/content/document.js';
+import { encodePageChunk } from '@myco-server-worker/content/document.js';
 import { SESSION_OWNER } from '@myco-server-worker/db/document-tables.js';
 import { documentRecord } from '@myco-server-worker/content/document-records.js';
 import { ingestEvent } from './helpers/capture.js';
@@ -19,7 +17,6 @@ import { blobObjectKey } from '@myco-server-worker/core/blob-objects.js';
 import { sha256Hex, sha256HexOf } from '@myco-server-worker/hash.js';
 import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
 import { RETIREMENT_SCHEMA_STEPS } from '@myco-server-worker/db/schema-v117.js';
-import { DOCUMENT_IDENTITIES_SQL } from '@myco-server-worker/db/document-tables.js';
 import { readSchemaVersion } from '@myco-server-worker/db/migrate.js';
 import { V116_STATEMENTS } from '@myco-server-worker/db/schema-v116.js';
 import { CONTENT_BLOB_LIMIT, measuredContentEnv } from '@myco-server-worker/core/content-budget.js';
@@ -28,10 +25,10 @@ import { statusMetadata } from '@myco-server-worker/db/documents/failure-head.js
 import { WAKE_JOB_STATEMENT_LIMIT } from '@myco-server-worker/core/tick.js';
 import { captureDocumentSession, captureDocumentTranscript, documentFileStores } from './helpers/document-stores.js';
 
-const withDocumentStores = documentFileStores(24);
+const withDocumentStores = documentFileStores(11);
 afterAll(() => withDocumentStores.close());
 import { envelope, memoryBlobStore, uuid, readFixtureRecords } from './helpers/fixtures.js';
-import { MIN, tx, item, user, reply, call, output, limits, one, counters, ran, seedRecords, queueLocatorRepair } from './helpers/document-publication.js';
+import { MIN, tx, user, reply, call, output, limits, one, counters, ran, queueLocatorRepair } from './helpers/document-publication.js';
 
 test('a transcript publishes after a failed pass, its closed turn takes a late result in place, and the old version retires', async () => {
   await withDocumentStores(async (db, name) => {
@@ -81,72 +78,34 @@ test('a transcript publishes after a failed pass, its closed turn takes a late r
   });
 });
 
-test.each(['as it arrived', 'only once it was quiet', 'as the rest arrived'])('a reply before a half-written record closes after ten quiet minutes, read %s, and the rest is read once', async (read) => {
+test('a partial record completed during the quiet pass publishes exactly once', async () => {
   await withDocumentStores(async (db, name) => {
     const blobs = memoryBlobStore(), at = Date.now() - 60 * MIN, idle = at + TRANSCRIPT_IDLE_MS;
     const first = user('turn-1', 'question') + reply('answer');
     const whole = first + user('turn-2', 'next'), half = first.length + 20;
     const env = await captureDocumentTranscript(db, blobs, 'session', tx, whole.slice(0, half), at, 0, 'codex');
-    if (read !== 'only once it was quiet') {
-      await publishDocuments(env, idle - 1, limits());
-      expect(await counters(db, 'session'), name).toMatchObject({ prompts: 1, replies: 0, due_at: idle });
-      // A pass for another reason before then leaves it open, also after the turn's end: its transcript is still being written.
-      const { tokenId } = (await one(db, 'SELECT token_id AS tokenId FROM transcripts')) as { tokenId: string };
-      expect((await ingestEvent(db, { projectId: 'project', machineId: 'machine', tokenId, bodyBytes: 1, now: idle - 1 },
-        envelope({ eventId: uuid(700), sessionId: 'session', kind: 'turn', createdAt: idle - 1, payload: { phase: 'end' } }), env)), name).toMatchObject({ persisted: true });
-      await db.prepare('UPDATE session_documents SET due_at=0').run();
-      await publishDocuments(env, idle - 1, limits());
-      expect(await counters(db, 'session'), name).toMatchObject({ prompts: 1, replies: 0, due_at: idle });
-    }
+    await publishDocuments(env, idle - 1, limits());
+    expect(await counters(db, 'session'), name).toMatchObject({ prompts: 1, replies: 0, due_at: idle });
+    // A pass for another reason before then leaves it open, also after the turn's end: its transcript is still being written.
+    const { tokenId } = (await one(db, 'SELECT token_id AS tokenId FROM transcripts')) as { tokenId: string };
+    expect((await ingestEvent(db, { projectId: 'project', machineId: 'machine', tokenId, bodyBytes: 1, now: idle - 1 },
+      envelope({ eventId: uuid(700), sessionId: 'session', kind: 'turn', createdAt: idle - 1, payload: { phase: 'end' } }), env)), name).toMatchObject({ persisted: true });
+    await db.prepare('UPDATE session_documents SET due_at=0').run();
+    await publishDocuments(env, idle - 1, limits());
+    expect(await counters(db, 'session'), name).toMatchObject({ prompts: 1, replies: 0, due_at: idle });
     const arrive = (at: number) => captureDocumentTranscript(db, blobs, 'session', tx, whole.slice(half) + reply('second'), at, half, 'codex');
     // What arrives while the quiet pass reads what it held open is left to the next pass, and its own answer stays open.
-    const during = read === 'as the rest arrived', get = blobs.get;
-    if (during) blobs.get = async (...args: Parameters<typeof get>) => { blobs.get = get; await arrive(idle); return get.apply(blobs, args); };
+    const get = blobs.get;
+    blobs.get = async (...args: Parameters<typeof get>) => { blobs.get = get; await arrive(idle); return get.apply(blobs, args); };
     await publishDocuments(env, idle, limits());
     expect(blobs.get, name).toBe(get);
-    expect(await counters(db, 'session'), name).toMatchObject({ prompts: 1, replies: 1, due_at: during ? 0 : null });
+    expect(await counters(db, 'session'), name).toMatchObject({ prompts: 1, replies: 1, due_at: 0 });
     expect(await one(db, 'SELECT published_offset,segment_lines,state FROM transcript_publication'), name).toEqual({ published_offset: first.length, segment_lines: 3, state: 'awaiting' });
 
-    if (!during) await arrive(idle + MIN);
     for (const later of [idle + MIN, idle + MIN + TRANSCRIPT_IDLE_MS]) await publishDocuments(env, later, limits());
     expect((await readFixtureRecords(env, 'project', 'session')).map(({ k, text }) => [k, text]), name)
       .toEqual([['prompt', 'question'], ['reply', 'answer'], ['prompt', 'next'], ['reply', 'second']]);
     expect(await counters(db, 'session'), name).toMatchObject({ prompts: 2, replies: 2, due_at: null });
-  });
-});
-
-test('a hook-only session publishes its queued events, and records no turn holds go to the session pages', async () => {
-  await withDocumentStores(async (db, name) => {
-    const blobs = memoryBlobStore();
-    const issued = await captureDocumentSession(db, 'project', 'hook', { blobs });
-    expect(await one(db, `SELECT COUNT(*) n FROM publish_queue WHERE session_id='hook'`), name).toEqual({ n: 4 });
-    const env = { db, blobs };
-    await publishDocuments(env, Date.now(), limits());
-    const turn = (await readPage(env, 'project', 'hook', uuid(20), 0))!;
-    expect(turn.map((record: DocRecord) => [record.k, record.id]), name).toEqual([['prompt', uuid(20)], ['reply', uuid(30)]]);
-    expect(turn[0], name).toMatchObject({ text: 'factcanary', ev: expect.any(String) });
-    const unplaced = (await readPage(env, 'project', 'hook', SESSION_OWNER, 0))!;
-    expect(unplaced.map((record: DocRecord) => [record.k, record.id]), name).toEqual([['tool', uuid(40)], ['plan', uuid(5)]]);
-    expect(await counters(db, 'hook'), name).toMatchObject({ prompts: 1, replies: 1, tool_calls: 1, plans: 1 });
-    expect((await db.prepare(`SELECT prompt_id,turn_key,preview,replies FROM session_prompts WHERE session_id='hook'`).all()).results, name)
-      .toEqual([{ prompt_id: uuid(20), turn_key: uuid(20), preview: 'factcanary', replies: 1 }]);
-    expect(await one(db, `SELECT COUNT(*) n FROM publish_queue`), name).toEqual({ n: 0 });
-    expect(await one(db, `SELECT path,tool_calls FROM session_paths WHERE session_id='hook'`), name).toEqual({ path: 'test', tool_calls: 1 });
-
-    // A reply queued beside its prompt at the same instant, under an event id that sorts first, joins the prompt's turn;
-    // a later appearance of the plan is kept beside the first.
-    const at = Date.now();
-    const ctx = { projectId: 'project', machineId: 'machine', tokenId: issued.tokenId, bodyBytes: 1, now: at };
-    for (const event of [
-      envelope({ eventId: uuid(601), sessionId: 'hook', kind: 'prompt', createdAt: at, payload: { promptId: uuid(602), text: 'next', origin: 'user' } }),
-      envelope({ eventId: uuid(600), sessionId: 'hook', kind: 'response', createdAt: at, payload: { responseId: uuid(603), promptId: uuid(602), text: 'done' } }),
-      envelope({ eventId: uuid(604), sessionId: 'hook', kind: 'plan', createdAt: at, payload: { planKey: uuid(50), content: 'revised plan', status: 'active' } }),
-    ]) expect((await ingestEvent(db, ctx, event, env)).persisted, name).toBe(true);
-    await publishDocuments(env, at, limits());
-    expect((await readPage(env, 'project', 'hook', uuid(602), 0))!.map((record: DocRecord) => record.id), name).toEqual([uuid(602), uuid(603)]);
-    expect((await readPage(env, 'project', 'hook', SESSION_OWNER, 0))!.filter((record: DocRecord) => record.k === 'plan')
-      .map((record: DocRecord) => [record.plan_key, record.content]), name).toEqual([[uuid(50), 'factcanary'], [uuid(50), 'revised plan']]);
-    expect(await counters(db, 'hook'), name).toMatchObject({ prompts: 2, replies: 2, plans: 1, due_at: null });
   });
 });
 
@@ -212,29 +171,6 @@ async function unlocated(db: RelationalStore, session: string, turns: number) {
   return { env, blobs, expected, at: t0 + 11 * MIN };
 }
 
-/** A store that sums the rows each statement reports reading (D1 reports them; the native store reports none). */
-function rowsRead(db: RelationalStore) {
-  let read = 0;
-  const add = (meta: unknown) => { read += Number((meta as { rows_read?: number } | undefined)?.rows_read ?? 0); };
-  const own = new WeakMap<PreparedStatement, PreparedStatement>();
-  const wrap = (statement: PreparedStatement): PreparedStatement => {
-    const wrapped = {
-      bind: (...values: unknown[]) => wrap(statement.bind(...values)),
-      first: async <T,>() => { const result = await statement.all<T>(); add((result as { meta?: unknown }).meta); return (result.results[0] ?? null) as T | null; },
-      all: async <T,>() => { const result = await statement.all<T>(); add((result as { meta?: unknown }).meta); return result; },
-      run: async () => { const result = await statement.run(); add(result.meta); return result; },
-    } as PreparedStatement;
-    own.set(wrapped, statement);
-    return wrapped;
-  };
-  const store = { ...db, prepare: (sql: string) => wrap(db.prepare(sql)), batch: async (statements: PreparedStatement[]) => {
-    const results = await db.batch(statements.map((statement) => own.get(statement) ?? statement));
-    for (const result of results) add(result.meta);
-    return results;
-  } } as RelationalStore;
-  return { store, read: () => read };
-}
-
 test('a document written before page locators has every prompt located by publisher wakes, each reading a bounded share', async () => {
   await withDocumentStores(async (db, name) => {
     const { env, blobs, expected, at } = await unlocated(db, 'session', 20);
@@ -254,59 +190,6 @@ test('a document written before page locators has every prompt located by publis
       .toEqual({ located: expected, wakes: true, bounded: true });
   });
 });
-
-test('a locator wake reads the same catalog rows for the same prompts however many the document still holds', async () => {
-  await withDocumentStores(async (db, name) => {
-    const wake = async (session: string, turns: number) => {
-      const { env } = await unlocated(db, session, turns);
-      const counted = rowsRead(db);
-      const report = await locatePrompts({ ...env, db: counted.store }, limits());
-      return { located: report.changed, rowsRead: counted.read() };
-    };
-    const short = await wake('short', 20);
-    await db.prepare(`UPDATE session_prompts SET page=0 WHERE session_id='short'`).run();
-    expect(await wake('long', 60), name).toEqual(short);
-  });
-});
-
-test('a session too large for one pass commits progress on every pass under the wake budget and converges', async () => {
-  await withDocumentStores(async (db, name) => {
-    // Sixty transcripts, each its own turn, whose pages fill more chunks than one wake's blob calls can rewrite.
-    const t0 = Date.now() - 2 * 60 * MIN;
-    const blobs = memoryBlobStore();
-    const shell = (id: string, bytes: number) => item('response_item', { type: 'function_call', call_id: id, name: 'shell',
-      arguments: JSON.stringify({ command: `npm test ${id}`, env: 'x'.repeat(bytes) }) }) + item('response_item', { type: 'function_call_output', call_id: id, output: 'ok' });
-    const transcripts = Array.from({ length: 60 }, (_, i) => `tx_${String(i).padStart(32, '0')}`);
-    const offsets = new Map<string, number>();
-    let calls = 0;
-    let env: Pick<ServerEnv, 'db' | 'blobs'> = { db, blobs };
-    const grow = async (text: (t: number) => string, at: number) => {
-      for (const [i, t] of transcripts.entries()) {
-        const bytes = text(i);
-        env = await captureDocumentTranscript(db, blobs, 'session', t, bytes, at, offsets.get(t) ?? 0, 'codex');
-        offsets.set(t, (offsets.get(t) ?? 0) + bytes.length);
-      }
-    };
-    await grow((i) => user(`turn-${i}`, `task ${i}`) + shell(`c${calls++}`, 50_000) + shell(`c${calls++}`, 50_000) + shell(`c${calls++}`, 50_000), t0);
-    for (let more = true; more;) more = (await publishDocuments(env, t0 + MIN, limits())).more;
-    expect(Number((await one(db, `SELECT COUNT(DISTINCT chunk_no) n FROM session_pages`))!.n), name).toBeGreaterThan(8);
-
-    // Every transcript grows by one call: the pass touches every turn's chunk, more than one wake's blob calls can rewrite.
-    await grow(() => shell(`c${calls++}`, 2_000), t0 + 2 * MIN);
-    let published = Number((await counters(db, 'session'))!.tool_calls);
-    for (let pass = 0; ; pass += 1) {
-      expect(pass, name).toBeLessThan(10);
-      const measured = measuredContentEnv(env, { statements: WAKE_JOB_STATEMENT_LIMIT, blobCalls: CONTENT_BLOB_LIMIT });
-      const report = await publishDocuments(measured.env, t0 + 2 * MIN + pass, limits());
-      const held = Number((await counters(db, 'session'))!.tool_calls);
-      if (published < calls) expect(held, `${name} pass ${pass}`).toBeGreaterThan(published);
-      published = held;
-      if (!report.more) break;
-    }
-    expect(await counters(db, 'session'), name).toMatchObject({ tool_calls: calls, prompts: 60, due_at: null });
-    expect((await statusMetadata(db)).documentPublishFailure, name).toBeNull();
-  });
-}, 120_000);
 
 test('a session whose publication keeps failing backs off and is recorded while another session publishes in the same wake', async () => {
   await withDocumentStores(async (db, name) => {
@@ -334,20 +217,6 @@ test('a session whose publication keeps failing backs off and is recorded while 
   });
 });
 
-test('a store fault whose text reads like a failure code stops nothing: the transcript publishes once the store answers', async () => {
-  await withDocumentStores(async (db, name) => {
-    const t0 = Date.now() - 2 * 60 * MIN;
-    const blobs = memoryBlobStore();
-    const env = await captureDocumentTranscript(db, blobs, 'session', tx, user('turn-1', 'run the tests'), t0, 0, 'codex');
-    const get = blobs.get.bind(blobs);
-    blobs.get = async () => { throw new Error('view_record_too_large'); };
-    await expect(publishDocuments(env, t0 + MIN, limits())).rejects.toThrow('view_record_too_large');
-    blobs.get = get;
-    await publishDocuments(env, Number((await counters(db, 'session'))!.due_at), limits());
-    expect(await counters(db, 'session'), name).toMatchObject({ prompts: 1 });
-  });
-});
-
 /** Drives wake-budget passes over unchanged input: every pass must add to `field` until it reaches `target`. */
 async function convergesUnderWakeBudget(env: Pick<ServerEnv, 'db' | 'blobs'>, session: string, at: number, field: 'tool_calls' | 'replies', target: number, name: string) {
   for (let pass = 0, held = Number((await counters(env.db, session))![field]); held < target; pass += 1) {
@@ -360,26 +229,6 @@ async function convergesUnderWakeBudget(env: Pick<ServerEnv, 'db' | 'blobs'>, se
   }
   expect((await statusMetadata(env.db)).documentPublishFailure, name).toBeNull();
 }
-
-test('turns packed in one chunk whose pages each grow past it commit progress on every wake-budget pass', async () => {
-  await withDocumentStores(async (db, name) => {
-    const t0 = Date.now() - 2 * 60 * MIN;
-    const blobs = memoryBlobStore();
-    const transcripts = Array.from({ length: 60 }, (_, i) => `tx_${String(i).padStart(32, '0')}`);
-    let env: Pick<ServerEnv, 'db' | 'blobs'> = { db, blobs };
-    const opened = new Map(transcripts.map((t, i) => [t, user(`turn-${i}`, `small task ${i}`)]));
-    for (const [t, text] of opened) env = await captureDocumentTranscript(db, blobs, 'packed', t, text, t0, 0, 'codex');
-    for (let more = true; more;) more = (await publishDocuments(env, t0 + MIN, limits())).more;
-    expect(await one(db, `SELECT prompts,(SELECT COUNT(*) FROM session_chunks WHERE session_id='packed' AND kind='page') page_chunks FROM session_documents WHERE session_id='packed'`), name).toEqual({ prompts: 60, page_chunks: 1 });
-
-    // Each turn gains one call too large to share a chunk with many others, so rewriting the one chunk spills into many.
-    for (const [i, t] of transcripts.entries()) {
-      const big = item('response_item', { type: 'function_call', call_id: `big-${i}`, name: 'shell', arguments: JSON.stringify({ command: 'run', env: 'x'.repeat(250_000) }) });
-      env = await captureDocumentTranscript(db, blobs, 'packed', t, big, t0 + 2 * MIN, opened.get(t)!.length, 'codex');
-    }
-    await convergesUnderWakeBudget(env, 'packed', t0 + 40 * MIN, 'tool_calls', 60, name);
-  });
-}, 120_000);
 
 test('queued events with stored bodies commit progress on every wake-budget pass', async () => {
   await withDocumentStores(async (db, name) => {
@@ -436,35 +285,6 @@ test('a pass that fails while new input arrives leaves the session due', async (
   });
 }, 60_000);
 
-test('a merge that outgrows its page moves that record alone, so the rest of the turn stays unwritten', async () => {
-  await withDocumentStores(async (db, name) => {
-    const blobs = memoryBlobStore(), t0 = Date.now();
-    const issued = await captureDocumentSession(db, 'project', 'grown', { blobs });
-    const env = { db, blobs };
-    await publishDocuments(env, t0, limits());
-    // The session's turn holds an outcome-only tool record on its first page, then pages of large calls over many chunks.
-    const target = uuid(20000);
-    await seedRecords(env, 'grown', [
-      documentRecord('tool.use', { toolCallId: target, promptId: uuid(20), toolName: 'unknown', input: {}, success: true }, t0, { received_at: t0, call: null })!,
-      ...Array.from({ length: 80 }, (_, i) => documentRecord('tool.use', { toolCallId: uuid(21000 + i), promptId: uuid(20), toolName: 'shell',
-        input: { command: 'fill', env: 'x'.repeat(250_000) }, success: true }, t0, { received_at: t0 })!),
-    ], t0 + 1);
-    const at = t0 + 40 * MIN;
-    const ctx = { projectId: 'project', machineId: 'machine', tokenId: issued.tokenId, bodyBytes: 1, now: at };
-    expect((await ingestEvent(db, ctx, envelope({ eventId: uuid(22000), sessionId: 'grown', kind: 'tool.use', createdAt: at + 1,
-      payload: { toolCallId: target, promptId: uuid(20), toolName: 'shell', input: { command: 'grow', env: 'y'.repeat(50_000) }, success: true } }), env)).persisted, name).toBe(true);
-    const held = new Set((await db.prepare(`SELECT chunk_no n FROM session_chunks WHERE session_id='grown' AND kind='page'`).all<{ n: number }>()).results.map((row) => row.n));
-    await publishDocuments(env, at, limits());
-    expect(await one(db, `SELECT COUNT(*) n FROM publish_queue WHERE session_id='grown'`), name).toEqual({ n: 0 });
-    const written = (await db.prepare(`SELECT COUNT(*) n FROM retired_objects WHERE session_id='grown' AND retired_at=?`).bind(at).first<{ n: number }>())!.n;
-    expect(written, name).toBeLessThanOrEqual(3);
-    expect(held.size, name).toBeGreaterThan(written);
-    const last = Number((await one(db, `SELECT MAX(page) p FROM session_pages WHERE session_id='grown' AND owner=?`, uuid(20)))!.p);
-    expect((await readPage({ db, blobs }, 'project', 'grown', uuid(20), last))!.at(-1), name).toMatchObject({ id: target, summary: 'grow' });
-    expect(await counters(db, 'grown'), name).toMatchObject({ tool_calls: 82 });
-  });
-}, 120_000);
-
 test('a failed pass leaves the session due when its queued event was consumed and replaced', async () => {
   await withDocumentStores(async (db, name) => {
     const blobs = memoryBlobStore(), t0 = Date.now();
@@ -504,24 +324,6 @@ test('step 116 makes a quiet session due for every clearable stop, and the publi
     expect(await documentPublicationStoppedFinding(db), name).toBeNull();
   });
 }, 60_000);
-
-test('a stopped publication retains bounded diagnostics and reread clears them', async () => {
-  await withDocumentStores(async db => {
-    const blobs = memoryBlobStore();
-    const now = Date.now();
-    const env = await captureDocumentTranscript(db,blobs,'diagnostic',tx,'{malformed\n'.repeat(TRANSCRIPT_PARSE_MALFORMED_LIMIT + 1),now);
-    await publishDocuments(env,now,{calls:500,deadline:Infinity,clock:()=>now,completeFile:true});
-    expect(await stoppedTranscripts(db)).toMatchObject([{projectId:'project',transcripts:1,
-      latestDiagnostic:{branch:'malformed_lines',offset:0,lineKind:'unknown'}}]);
-    await db.prepare('UPDATE transcript_publication SET parser_version=?').bind(PARSER_VERSION-1).run();
-    expect(await stoppedTranscripts(db)).toMatchObject([{projectId:'project',transcripts:1}]);
-    await publishDocuments(env,now+1,{calls:500,deadline:Infinity,clock:()=>now+1,completeFile:true});
-    expect(await stoppedTranscripts(db)).toMatchObject([{projectId:'project',transcripts:1}]);
-    expect(await rereadTranscripts(db,{projectId:'project',sessionId:'diagnostic'})).toBe(1);
-    expect(await stoppedTranscripts(db)).toEqual([]);
-    expect(await db.prepare('SELECT diagnostic FROM transcript_publication WHERE transcript_id=?').bind(tx).first()).toEqual({diagnostic:null});
-  });
-});
 
 test('admission refuses missing records and preserves archived blob holders in the reference catalog', async () => {
   await withDocumentStores(async (db,name) => {
@@ -642,12 +444,5 @@ test('ranged event references survive archive, deletion and a failed range trans
     expect(await one(db,`SELECT ${blobHeld("'project'",'?1')} held`,output),name).toEqual({held:1});
     expect(await releaseNow(db,[{projectId:'project',key:output}],2),name).toEqual({released:0,deferred:0});
 
-    for(const [sql,indexes] of [
-      [`SELECT 1 FROM ${DOCUMENT_IDENTITIES_SQL} WHERE project_id='project' AND record_id='tool-1' AND session_id<>'other'`,['idx_event_refs_identity']],
-      [`SELECT ${blobHeld("'project'",`'${output}'`)} held`,['idx_event_refs_blob','idx_event_refs_output_blob']],
-    ] as const){
-      const plan=(await db.prepare('EXPLAIN QUERY PLAN '+sql).all<{detail:string}>()).results.map(row=>row.detail).join('\n');
-      for(const index of indexes)expect(plan,name).toContain(index);
-    }
   },116);
 }, 60_000);

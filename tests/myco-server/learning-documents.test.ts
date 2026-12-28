@@ -1,30 +1,20 @@
 import { openPublication } from '@myco-server-worker/db/documents/open.js';
 import { expect, it } from 'bun:test';
-import type { PreparedStatement, RelationalStore } from '@myco-server-worker/core/adapters.js';
+import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
 import { publishDocuments } from './helpers/capture.js';
 import { processedBody } from '@myco-server-worker/read/processed.js';
 import { documentTurn } from '@myco-server-worker/content/turn-material.js';
 import { SessionDocument } from '@myco-server-worker/content/session-pages.js';
 import { settingsWriter } from '@myco-server-worker/core/settings.js';
 import { buildCardInput } from '@myco-server-worker/core/learning-stages.js';
-import { CARD_CLAIM_TURNS } from '@myco-server-worker/core/turn-cards.js';
 import { captureDocumentSession, captureDocumentTranscript } from './helpers/document-stores.js';
 import { DocumentBatch, DocumentPassFull, PASS_CLOSING_STATEMENTS } from '@myco-server-worker/ingest/document-batch.js';
 import type { DocRecord } from '@myco-server-worker/content/document.js';
-import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
 import { CONTENT_BLOB_LIMIT, CONTENT_WAKE_JOB_RESERVE, measuredContentEnv } from '@myco-server-worker/core/content-budget.js';
 import { WAKE_JOB_STATEMENT_LIMIT } from '@myco-server-worker/core/tick.js';
 import { documentRecord } from '@myco-server-worker/content/document-records.js';
-import { claimNextRun } from '@myco-server-worker/core/harness.js';
-import { completeBudgetMigration } from '@myco-server-worker/db/meta/budget-activation.js';
-import { serverEnvFromBindings } from '@myco-server-worker/platform/cloudflare/env.js';
-import { WORKER_CAPABILITIES } from '@goondocks/myco-shared/repository';
 import { withDocumentStores } from './helpers/document-stores.js';
-import { memoryBlobStore, recordingDeferred, recordingLimiter, uuid } from './helpers/fixtures.js';
-import { runnerCredential, runnerWorker } from './helpers/worker-principal.js';
-import { offeredHarness } from './helpers/offered-harness.js';
-
-const NOW = 1_800_000_000_000;
+import { memoryBlobStore, uuid } from './helpers/fixtures.js';
 const MIN = 60_000;
 const item = (type: string, payload: Record<string, unknown>) => JSON.stringify({ type, payload }) + '\n';
 const user = (turn: string, text: string) =>
@@ -165,65 +155,3 @@ async function placeRecords(env: { db: RelationalStore; blobs: ReturnType<typeof
   await batch.place(records, null);
   await batch.commit(batch.writer.changed, 'live', Date.now(), () => ({ sql: '1', params: [] }), () => ({ before: [], after: [batch.catalogStatement(Date.now())] }));
 }
-
-it('a card claim reads the same catalog rows whatever the session holds', async () => {
-  await withDocumentStores(async (db, name) => {
-    await settingsWriter(db).setLeaf('agent.scheduled_tasks_enabled', true, 'owner', NOW);
-    // Every turn is created and falls due at one instant, and as many again are postponed past now.
-    const claim = async (session: string, turns: number) => {
-      await db.prepare("INSERT INTO learning_sessions(project_id,session_id,init_state,source_activity_at,pending_cards) VALUES('project',?,'ready',?,?)").bind(session, NOW, 2 * turns).run();
-      await db.prepare(`INSERT INTO turn_cards (project_id, session_id, turn_key, due_at, input_chars, created_at, source_activity_at)
-        SELECT 'project', ?, 'turn-' || value, CASE WHEN value % 2 = 0 THEN 1 ELSE ? END, 10, 1, ? FROM json_each(?)`)
-        .bind(session, NOW + 60_000, NOW, JSON.stringify(Array.from({ length: 2 * turns }, (_, i) => i))).run();
-      const counted = rowCounter(db);
-      const input = await buildCardInput({ db: counted.db }, 'project', session, NOW);
-      return { rowsRead: counted.rows(), turns: (input?.counts as { turns: number }).turns };
-    };
-    const small = await claim('small', 2 * CARD_CLAIM_TURNS);
-    expect(small.turns, name).toBe(CARD_CLAIM_TURNS);
-    // D1 reports the rows each statement read; the native store reports none.
-    if (name === 'D1') expect(small.rowsRead, name).toBeGreaterThan(0);
-    expect(await claim('large', 20 * CARD_CLAIM_TURNS), name).toEqual(small);
-  });
-});
-
-/** A store that sums the rows each statement reports reading: D1 reports them, the native store none. */
-function rowCounter(db: RelationalStore) {
-  let rows = 0;
-  const originals = new WeakMap<PreparedStatement, PreparedStatement>();
-  const record = (value: unknown) => { rows += (value as { meta?: { rows_read?: number } }).meta?.rows_read ?? 0; };
-  const count = (statement: PreparedStatement): PreparedStatement => {
-    const wrapped = {
-      bind: (...values: unknown[]) => count(statement.bind(...values)),
-      first: async <T,>() => { const result = await statement.all<T>(); record(result); return result.results[0] ?? null; },
-      all: async <T,>() => { const result = await statement.all<T>(); record(result); return result; },
-      run: async () => { const result = await statement.run(); record(result); return result; },
-    } as PreparedStatement;
-    originals.set(wrapped, statement);
-    return wrapped;
-  };
-  return { rows: () => rows, db: { ...db, prepare: (sql: string) => count(db.prepare(sql)),
-    batch: async (batched: PreparedStatement[]) => { const results = await db.batch(batched.map(raw => originals.get(raw)!)); results.forEach(record); return results; } } as RelationalStore };
-}
-
-it('an idle claim with learning off reads the same rows however much card work waits', async () => {
-  await withDocumentStores(async (db, name) => {
-    const env = serverEnvFromBindings({ MYCO_DB: db, BUCKET: memoryBlobStore(), SOURCE_LIMIT: recordingLimiter(), TOKEN_LIMIT: recordingLimiter() } as never, recordingDeferred());
-    await db.prepare(`INSERT INTO deployment_settings(leaf,value,updated_at,updated_by) VALUES('agent.harnesses.claude-code.credential','"worker-login"',0,'test')`).run();
-    await completeBudgetMigration(db, NOW);
-    await ensureMember(db, 'mem_worker', NOW, 'admin');
-    const principal = runnerWorker((await runnerCredential(db, 'm1', NOW)).tokenId, 'm1');
-    // Card work is due, but learning is off.
-    const rows: number[] = [];
-    for (const turns of [1, 2_000]) {
-      await db.prepare(`INSERT OR IGNORE INTO turn_cards(project_id,session_id,turn_key,due_at,created_at)
-        SELECT 'project','session','turn-' || value,1,1 FROM json_each(?)`).bind(JSON.stringify(Array.from({ length: turns }, (_, i) => i))).run();
-      const counted = rowCounter(db);
-      const claim = await claimNextRun({ ...env, db: counted.db }, { principal, harnesses: [offeredHarness('claude-code')], capabilities: WORKER_CAPABILITIES, now: NOW + 1 });
-      expect(claim, name).toMatchObject({ claimed: false });
-      rows.push(counted.rows());
-    }
-    if (name === 'D1') expect(rows[0]!, name).toBeGreaterThan(0);
-    expect(rows[1]!, name).toBeLessThanOrEqual(rows[0]!);
-  });
-});

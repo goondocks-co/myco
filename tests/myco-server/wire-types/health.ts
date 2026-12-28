@@ -3,20 +3,18 @@
  *
  * `features/admin/health/wire.ts` declares what Health reads of the measures,
  * store checks, housekeeping and automatic recovery; this file holds
- * each to the server's own declaration. The assertions are types: `npm run
- * typecheck:tests` fails when a shape drifts, and the one runtime expectation
- * keeps the file a test Bun collects.
+ * each to the server's own declaration. The assertions are types:
+ * `npm run typecheck:tests` fails when a shape drifts, and nothing here runs.
  */
-import { describe, expect, it } from 'bun:test';
-import type * as Ui from '../../packages/myco-server/ui/src/features/admin/health/wire.ts';
-import type { MachineHarnessHealth } from '../../packages/myco-server/ui/src/features/today/wire.ts';
-import type { provisionedHarnessHealth } from '../../packages/myco-server/src/core/harness-health.ts';
-import type { KpiReport, KpiAnswer } from '../../packages/myco-server/src/db/insights/kpis';
-import type { MaintenanceCheckStatus, MaintenanceOutcome } from '../../packages/myco-server/src/core/store-maintenance.ts';
-import type { TickReport } from '../../packages/myco-server/src/core/tick.ts';
-import type { RecoverySchedule } from '../../packages/myco-server/src/core/recovery-schedule.ts';
-import type { RecoveryProducerStatus } from '../../packages/myco-server/src/core/recovery-producer.ts';
-import type { RecoveryUnsupportedAnswer } from '../../packages/myco-server/src/api/recovery.ts';
+import type * as Ui from '../../../packages/myco-server/ui/src/features/admin/health/wire.ts';
+import type { MachineHarnessHealth } from '../../../packages/myco-server/ui/src/features/today/wire.ts';
+import type { provisionedHarnessHealth } from '../../../packages/myco-server/src/core/harness-health.ts';
+import type { KpiReport, KpiAnswer } from '../../../packages/myco-server/src/db/insights/kpis';
+import type { MaintenanceCheckStatus, MaintenanceOutcome } from '../../../packages/myco-server/src/core/store-maintenance.ts';
+import type { TickReport } from '../../../packages/myco-server/src/core/tick.ts';
+import type { RecoverySchedule } from '../../../packages/myco-server/src/core/recovery-schedule.ts';
+import type { RecoveryProducerStatus } from '../../../packages/myco-server/src/core/recovery-producer.ts';
+import type { RecoveryUnsupportedAnswer } from '../../../packages/myco-server/src/api/recovery.ts';
 
 /** True only when each type is assignable to the other. */
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
@@ -26,13 +24,13 @@ type Reads<Server, Dashboard> = [Server] extends [Dashboard] ? true : false;
 /** `GET /api/recovery/exports`: the producer's status with the schedule, or that it could not be read; or that the Deployment runs no producer. */
 type RecoveryAnswer = (RecoveryProducerStatus & { supported: true; recoverable: false; schedule: RecoverySchedule | { unreadable: string } }) | RecoveryUnsupportedAnswer;
 
-const SAME: [
+export const SAME: [
   Same<Ui.KpiReport, KpiReport>,
   Same<Ui.KpiAnswer, KpiAnswer>,
   Same<MachineHarnessHealth, Awaited<ReturnType<typeof provisionedHarnessHealth>>[number]>,
 ] = [true, true, true];
 
-const READS: [
+export const READS: [
   Reads<MaintenanceOutcome, Ui.MaintenanceOutcome>,
   Reads<MaintenanceCheckStatus, Ui.CheckStatus>,
   Reads<{ checks: MaintenanceCheckStatus[] }, Ui.MaintenanceAnswer>,
@@ -41,9 +39,3 @@ const READS: [
   Reads<RecoveryAnswer, Ui.RecoveryStatus>,
   Reads<RecoveryUnsupportedAnswer, Ui.RecoveryUnsupported>,
 ] = [true, true, true, true, true, true, true];
-
-describe("Health's wire shapes", () => {
-  it('are held to the server declarations by the tests typecheck', () => {
-    expect([...SAME, ...READS].every(Boolean)).toBe(true);
-  });
-});

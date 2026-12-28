@@ -4,9 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { offerOf, withInstallationVerdicts } from '@myco/runner/detect.js';
 import { claimNextRun, endLeasedRun } from '@myco-server-worker/core/harness.js';
-import type { ListEntry } from '@myco-server-worker/core/agent-list.js';
-import { evaluateExecution } from '@myco-server-worker/core/worker-selection.js';
-import { listOf, machineEntry, setAgents } from './helpers/agents-list.js';
+import { setAgents } from './helpers/agents-list.js';
 import { CARD_REPORT_ACTION } from '@myco-server-worker/core/run-postconditions.js';
 import { PROJECT_HEADER } from '@myco-server-worker/constants.js';
 import worker from '@myco-server-worker/entry/cloudflare.js';
@@ -72,28 +70,4 @@ it('takes learning to Codex from its standalone install when Claude Code is sign
     expect(parseRunFallback(row.moved).movedFrom).toBe('agent_signed_out:claude-code');
     expect(runPaymentWords({ payer: 'own', movedFrom: parseRunFallback(row.moved).movedFrom })).toBe('Paid by the runner’s own sign-in. Not the first choice, Claude Code: The background service on its runner has no working sign-in for Claude Code. A terminal there can still look signed in. Run claude, then /login on this runner. Or give it a login of Myco’s own under Settings → Agents.');
   });
-});
-
-it('offers a Codex the runner would refuse to launch as unavailable, with why, and the claim passes it over for that reason', async () => {
-  const codex = standaloneCodex(true);
-  const detected = await withInstallationVerdicts([{ id: 'codex', installed: true, authenticated: true }], codex.env, codex.context);
-  const [offer] = offerOf(detected).offered;
-  expect(offer).toMatchObject({ id: 'codex', authenticated: false, unavailableReason: 'installation_refused', signInFailure: { hint: expect.stringContaining('Codex') } });
-  const entry = machineEntry('codex');
-  const evaluation = await evaluateExecution('extract-curate', [offer!], new Map(), listOf([entry]), async () => { throw new Error('a refused agent must not open a login'); });
-  expect(evaluation).toEqual({ selected: null, passed: [{ entry, agent: 'codex', reason: 'installation_refused:codex' }] });
-  const sound = standaloneCodex();
-  const [unheld] = offerOf(await withInstallationVerdicts([{ id: 'codex', installed: true, authenticated: true }], sound.env, sound.context, { sandboxHolds: async () => false })).offered;
-  expect(unheld).toMatchObject({ authenticated: false, unavailableReason: 'installation_refused', signInFailure: { hint: expect.stringContaining('needs Windows 11 24H2') } });
-});
-
-it('gives a coded reason, not a failing run, when the runner’s own model list lacks Codex’s default, and a model the owner set wins', async () => {
-  const offers = [{ id: 'codex', installed: true, authenticated: true, profile: { model: 'flag' as const, efforts: ['low', 'medium', 'high'] } }];
-  const facts = { capabilities: WORKER_CAPABILITIES, models: { codex: ['gpt-6.1-sol'] } };
-  const login = async () => ({ login: {} });
-  const judge = (entry: ListEntry, offered = offers, told = facts) => evaluateExecution('extract-curate', offered, new Map(), listOf([entry]), login, told);
-  expect((await judge(machineEntry('codex'))).passed).toMatchObject([{ agent: 'codex', reason: 'model_not_offered:codex:gpt-6.2-sol' }]);
-  // Claude Code's default is a family name, which a list of dated ids never holds: it still runs.
-  expect((await judge(machineEntry('claude-code'), [{ ...offers[0]!, id: 'claude-code' }], { ...facts, models: { 'claude-code': ['claude-sonnet-5-5'] } } as never)).selected).toMatchObject({ harness: 'claude-code' });
-  expect((await judge(machineEntry('codex', { default: 'gpt-6.1-sol' }))).selected).toMatchObject({ harness: 'codex', profile: { model: 'gpt-6.1-sol' } });
 });

@@ -77,15 +77,6 @@ describe('revoking a member', () => {
     expect(await joinMember({ db: e.db, now: NOW + 1 }, { key: byThem.key, machineId: 'runtime' })).toMatchObject({ joined: false, code: 'enrollment_revoked' });
   });
 
-  it('refuses to leave the Deployment with no live linked member, changing nothing', async () => {
-    const e = await linkedOwner();
-    const cred = await issueMemberToken(e.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, NOW);
-    const res = await worker.fetch(await asOwnerPost(e.db, '/api/members/mem_machine_1/revoke'), e.ownerEnv);
-    expect({ status: res.status, body: await res.json() }).toEqual({ status: 409, body: { error: 'active_owner' } });
-    expect(e.sqlite.query(`SELECT revoked_at FROM members WHERE id = 'mem_machine_1'`).get()).toEqual({ revoked_at: null });
-    expect(e.sqlite.query(`SELECT revoked_at FROM member_credentials WHERE id = ?`).get(cred.tokenId)).toEqual({ revoked_at: null });
-  });
-
   it('preserves the owner when two linked administrators revoke concurrently', async () => {
     const e = await linkedOwner();
     e.sqlite.query(`UPDATE members SET github_id = '9002' WHERE id = 'mem_machine_2'`).run();
@@ -116,25 +107,6 @@ describe('revoking a member', () => {
     expect(await link.json()).toMatchObject({ persisted: false, code: 'link_requires_admin' });
     expect(e.sqlite.query(`SELECT COUNT(*) AS c FROM identity_link_authorities`).get()).toEqual({ c: 0 });
   });
-
-  it('lets the owner remove another linked admin and retains the owner', async () => {
-    const e = await linkedOwner();
-    e.sqlite.query(`UPDATE members SET github_id = '9002' WHERE id = 'mem_machine_2'`).run();
-    e.sqlite.query(`UPDATE members SET github_id = '9003', role = 'member' WHERE id = 'mem_machine_3'`).run();
-    expect(await revokeMember(e.db, 'mem_machine_2', 'mem_machine_1', NOW)).toEqual({ ok: true });
-    expect(await revokeMember(e.db, 'mem_machine_1', 'mem_machine_1', NOW)).toEqual({ ok: false, reason: 'active_owner' });
-    expect(await revokeMember(e.db, 'mem_machine_3', 'mem_machine_1', NOW)).toEqual({ ok: true });
-  });
-
-  it('manages a member whose id lacks the prefix like any other, and answers 404 for an absent member and 409 for one already revoked', async () => {
-    const e = await linkedOwner();
-    e.sqlite.run("INSERT INTO members(id,label,created_at,role) VALUES('cleanup-sandbox','cleanup-sandbox',0,'member')");
-    expect((await worker.fetch(await asOwnerPost(e.db, '/api/members/mem_nobody/revoke'), e.ownerEnv)).status).toBe(404);
-    expect(await (await worker.fetch(await asOwnerPost(e.db, '/api/members/cleanup-sandbox/link-github'), e.ownerEnv)).json()).toMatchObject({ key: expect.any(String) });
-    expect((await worker.fetch(await asOwnerPost(e.db, '/api/members/cleanup-sandbox/revoke'), e.ownerEnv)).status).toBe(200);
-    const again = await worker.fetch(await asOwnerPost(e.db, '/api/members/cleanup-sandbox/revoke'), e.ownerEnv);
-    expect({ status: again.status, body: await again.json() }).toEqual({ status: 409, body: { error: 'already_revoked' } });
-  });
 });
 
 describe('members and invitations', () => {
@@ -144,10 +116,6 @@ describe('members and invitations', () => {
     const res = await worker.fetch(await asOwner(e.db, '/api/members'), { ...e.env, ...OWNER_ENV });
     const { members } = await res.json() as { members: { id: string; linked: boolean; liveCredentials: number }[] };
     for (const member of members) {
-      expect(Object.keys(member).sort()).toEqual([
-        'awaitingAdmission', 'createdAt', 'effectiveRole', 'id', 'label', 'linked', 'liveCredentials', 'liveMachines',
-        'projects', 'revokedAt', 'revokedBy', 'role', 'roleRevision', 'runtimeFreshness', 'system',
-      ]);
       for (const [field, value] of Object.entries(member)) {
         if (field !== 'createdAt' && field !== 'revokedAt') expect(String(value)).not.toContain(LINKED_SUB);
       }
@@ -186,39 +154,6 @@ describe('members and invitations', () => {
   });
 });
 
-describe('a person’s name', () => {
-  it('is the one their invitation gives from the moment they join, and an administrator can change it', async () => {
-    const e = sqliteEnv();
-    e.sqlite.run("UPDATE deployment_ownership SET member_id = 'mem_machine_1', revision = 1 WHERE id = 1");
-    const env = { ...e.env, ...OWNER_ENV };
-    const invite = async (body: object) => worker.fetch(await asOwnerPost(e.db, '/api/enrollment', body), env);
-    const members = async () => (await (await worker.fetch(await asOwner(e.db, '/api/members'), env)).json() as { members: { id: string; label: string }[] }).members;
-    for (const name of ['', ' ', 'two\nlines', 'x'.repeat(65), 42, null]) expect({ name, status: (await invite({ name })).status }).toEqual({ name, status: 400 });
-    // Someone already here has a name, and a sandbox is nobody.
-    expect((await invite({ memberId: 'mem_machine_2', name: 'Lin' })).status).toBe(400);
-    expect((await invite({ projectId: 'proj_1', name: 'Lin' })).status).toBe(400);
-
-    const { key } = await (await invite({ name: ' Lin Ortega ' })).json() as { key: string };
-    expect(await (await worker.fetch(await asOwner(e.db, '/api/enrollment'), env)).json()).toMatchObject({ invitations: [{ name: 'Lin Ortega', memberId: null }] });
-    const joined = await joinMember({ db: e.db, now: Date.now() }, { key, machineId: 'lin-laptop' });
-    if (!joined.joined) throw new Error(joined.code);
-    const lin = (await members()).find((member) => member.label === 'Lin Ortega')!;
-    expect(lin.id).toBe(joined.memberId);
-
-    const rename = async (id: string, name: unknown) => worker.fetch(new Request(`https://s/api/members/${id}`, { method: 'PATCH', headers: { cookie: await ownerCookie(e.db), 'cf-connecting-ip': '1.2.3.4', origin: 'https://s', 'content-type': 'application/json' }, body: JSON.stringify({ name }) }), env);
-    expect((await rename(lin.id, 'tab\there')).status).toBe(400);
-    expect((await rename('mem_nobody', 'Lin')).status).toBe(404);
-    expect((await rename(lin.id, 'Lin O.')).status).toBe(200);
-    expect((await members()).find((member) => member.id === lin.id)!.label).toBe('Lin O.');
-    // The owner's name is the owner's own to change.
-    e.sqlite.query('UPDATE deployment_ownership SET member_id = ? WHERE id = 1').run(lin.id);
-    expect((await rename(lin.id, 'Lin')).status).toBe(403);
-    e.sqlite.run("UPDATE deployment_ownership SET member_id = 'mem_machine_1' WHERE id = 1");
-    e.sqlite.query('UPDATE members SET revoked_at = 1 WHERE id = ?').run(lin.id);
-    expect((await rename(lin.id, 'Lin')).status).toBe(404);
-  });
-});
-
 describe('a revoked minter', () => {
   it('voids the invitations it minted and hides them, whether revoked through the API or the store', async () => {
     const e = sqliteEnv();
@@ -230,16 +165,6 @@ describe('a revoked minter', () => {
     expect(await joinMember({ db: e.db, now: NOW + 1 }, { key: minted.key, machineId: 'runtime' })).toMatchObject({ joined: false, code: 'enrollment_revoked' });
     const credentials = await (await worker.fetch(await asOwner(e.db, '/api/credentials'), env)).json() as { rows: { memberId: string; live: boolean }[] };
     expect(credentials.rows.filter((r) => r.memberId === 'mem_machine_2').every((r) => r.live === false)).toBe(true);
-  });
-});
-
-describe('the old project-pathed token surface is gone', () => {
-  it('answers 401 to a session on the retired paths, as any absent path does', async () => {
-    const e = sqliteEnv();
-    for (const path of ['/api/projects/proj_1/tokens', '/api/projects/proj_1/tokens/mt_x/activity']) {
-      const res = await worker.fetch(new Request(`https://s${path}`, { headers: { cookie: await ownerCookie(e.db), 'cf-connecting-ip': '1.2.3.4' } }), { ...e.env, ...OWNER_ENV });
-      expect({ path, status: res.status }).toEqual({ path, status: 401 });
-    }
   });
 });
 

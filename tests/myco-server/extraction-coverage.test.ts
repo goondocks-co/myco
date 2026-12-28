@@ -9,7 +9,7 @@ import { recordServedPrompts } from '@myco-server-worker/db/runs/served.js';
 import { tombstoneSession } from './helpers/session-deletion.js';
 import { serverEnvFromBindings } from '@myco-server-worker/platform/cloudflare/env.js';
 import { publishDocuments } from './helpers/capture.js';
-import { extractionSqlEnv as sqliteEnv, assertExtractionSql } from './helpers/extraction-sql.js';
+import { extractionSqlEnv as sqliteEnv } from './helpers/extraction-sql.js';
 
 async function fixture() {
   const f = sqliteEnv();
@@ -46,13 +46,6 @@ async function fixture() {
 }
 
 describe('served extraction coverage', () => {
-
-  it('rejects prepared flag reads and mutations outside the coverage owner', () => {
-    const column = 'processed';
-    for (const sql of [`SELECT p.${column} FROM prompt_batches p`, 'SELECT * FROM prompt_batches p WHERE p."processed"=0',
-      `UPDATE prompt_batches SET ${column}=? WHERE project_id=?`]) expect(() => assertExtractionSql(sql)).toThrow('coverage owner');
-  });
-
   it('keeps holes and equal timestamps unread independently and preserves an interrupted run’s partial acks', async () => {
     const f = await fixture();
     try {

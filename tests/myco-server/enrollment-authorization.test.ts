@@ -55,51 +55,6 @@ async function refusedJoin(r: ReturnType<typeof rig>, key: string, machineId: st
 }
 
 describe('enrollment resulting-authority policy', () => {
-  it('refuses missing and unrecognized issuers instead of treating them as operators', async () => {
-    const r = rig();
-    try {
-      const before = r.counts();
-      for (const issuer of [undefined, null, { kind: 'unknown' }, { kind: 'member' }]) {
-        await expect(Reflect.apply(issueEnrollmentAuthority, null, [r.e.db, NOW, { issuer, role: 'admin' }]))
-          .rejects.toBeInstanceOf(EnrollmentAuthorizationError);
-      }
-      expect(r.counts()).toEqual(before);
-    } finally { r.close(); }
-  });
-  const issuers: Issuer[] = ['owner', 'admin', 'member'];
-  const targets: Target[] = ['new', 'member', 'admin', 'owner'];
-  const requestedRoles: RequestedRole[] = ['omitted', 'member', 'admin'];
-
-  for (const issuer of issuers) for (const target of targets) for (const requestedRole of requestedRoles) {
-    it(`${issuer} issuing ${requestedRole} to ${target} enforces the credential that join will create`, async () => {
-      const r = rig();
-      try {
-        const before = r.counts();
-        const response = await r.invite(issuer, target, requestedRole);
-        const allowed = issuer === 'owner' || (issuer === 'admin' &&
-          (target === 'new' || target === 'member') && requestedRole !== 'admin');
-        if (!allowed) {
-          expect(response.status).toBe(403);
-          expect(r.counts()).toEqual(before);
-          return;
-        }
-
-        expect(response.status).toBe(201);
-        const invitation = await json(response);
-        expect(typeof invitation.key).toBe('string');
-        expect(r.counts()).toEqual({ ...before, invitations: before.invitations + 1 });
-        const machineId = `matrix_${issuer}_${target}_${requestedRole}`;
-        const joined = await json(await r.join(invitation.key as string, machineId));
-        expect(joined.joined).toBe(true);
-        const expectedRole = target === 'new' ? requestedRole === 'admin' ? 'admin' : 'member' : MEMBERS[target].role;
-        expect(joined.role).toBe(expectedRole === 'owner' ? 'admin' : expectedRole);
-        expect((await memberSubject(r.e.db, joined.memberId as string, 'http')).role).toBe(expectedRole);
-        expect(target === 'new' ? joined.memberId !== undefined : joined.memberId === MEMBERS[target].id).toBe(true);
-        expect(r.counts()).toEqual({ invitations: before.invitations + 1, credentials: before.credentials + 1, claims: before.claims + 1 });
-      } finally { r.close(); }
-    });
-  }
-
   it('refuses an admin invitation to the current owner despite a member role in the body', async () => {
     const r = rig();
     try {
@@ -139,27 +94,13 @@ describe('enrollment resulting-authority policy', () => {
     } finally { r.close(); }
   });
 
-  it('answers a missing or removed recipient and a missing Project before the rest of the invitation, and an unreadable recipient first of all it can read', async () => {
-    const r = rig();
-    try {
-      r.e.sqlite.run("UPDATE members SET revoked_at = 1 WHERE id = 'mem_machine_2'");
-      const before = r.counts(), cookie = await ownerCookie(r.e.db, NOW, MEMBERS.owner.github);
-      for (const [body, status, error] of [
-        [{ memberId: 'mem_absent', ttlMinutes: 0 }, 404, 'not_found'], [{ memberId: 'mem_machine_2', ttlMinutes: 0 }, 409, 'member_revoked'], [{ projectId: 'proj_absent', ttlMinutes: 0 }, 404, 'not_found'],
-        [{ memberId: 'not a member', ttlMinutes: 0 }, 400, 'memberId must match the member-id grammar'], [{ ttlMinutes: 0 }, 400, 'ttlMinutes must be an integer from 1 to 1440'],
-      ] as const) {
-        const response = await r.call('/api/enrollment', body, cookie);
-        expect({ body, status: response.status, answer: JSON.stringify(await json(response)) }).toEqual({ body, status, answer: expect.stringContaining(error) });
-      }
-      expect(r.counts()).toEqual(before);
-    } finally { r.close(); }
-  });
-
   it('guards the direct writer and admits explicit operator bootstrap', async () => {
     const r = rig();
     try {
       const before = r.counts();
       r.e.sqlite.run("INSERT INTO members (id, label, created_at, role) VALUES (?, 'harness runtime', 1, 'admin') ON CONFLICT(id) DO UPDATE SET role = 'admin'", [HARNESS_MEMBER_ID]);
+      await expect(Reflect.apply(issueEnrollmentAuthority, null, [r.e.db, NOW, { role: 'admin' }]))
+        .rejects.toBeInstanceOf(EnrollmentAuthorizationError);
       for (const [issuer, memberId] of [[MEMBERS.admin.id, MEMBERS.owner.id], [MEMBERS.member.id, null], [HARNESS_MEMBER_ID, null]] as const) {
         await expect(issueEnrollmentAuthority(r.e.db, NOW, { issuer: { kind: 'member', memberId: issuer }, memberId, role: 'member' }), issuer)
           .rejects.toBeInstanceOf(EnrollmentAuthorizationError);

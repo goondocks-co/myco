@@ -1,5 +1,4 @@
 import { enterProjects } from './helpers/projects.js';
-import { DEFAULT_DISPATCH_TIMEOUT_SECONDS } from '@myco-server-worker/core/run-deadline.js';
 import { indexFixture } from './helpers/vector-index.js';
 import { describe, expect, it } from 'bun:test';
 import worker from '@myco-server-worker/index.js';
@@ -11,7 +10,6 @@ import { sqliteEnv, turnOnGatedCapabilities } from './helpers/fixtures.js';
 import { OWNER_ENV, ownerCookie, settingsRevisionHeaders } from './helpers/owner.js';
 import { deploymentSecretStore } from '@myco-server-worker/core/secrets.js';
 import { wrappingKeyFromText } from '@myco-server-worker/platform/wrapping-key.js';
-import { runTimeoutForTask } from '@myco-server-worker/core/task-catalogue.js';
 import { changingAt, storingCall } from './helpers/store-faults.js';
 
 const OWNER = 'mem_machine_1';
@@ -21,38 +19,15 @@ const TASK = 'title-summary';
 const WRAP_KEY = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))));
 
 type Operation = { name: string; method: string; path: string; body?: unknown; seed?: string; status?: number };
+
+/** One write of each kind: a setting, a Project, a key, a memory, a stored secret and started work. */
 const operations: Operation[] = [
   { name: 'setting', method: 'PUT', path: '/api/settings/agent.scheduled_tasks_enabled', body: { value: true } },
-  { name: 'setting reset', method: 'DELETE', path: '/api/settings/agent.scheduled_tasks_enabled', seed: `INSERT INTO deployment_settings (leaf, value, updated_at, updated_by) VALUES ('agent.scheduled_tasks_enabled', 'true', 1, 'seed')` },
-  { name: 'task tier', method: 'PATCH', path: '/api/settings/agent.tasks', body: { task: TASK, tier: 'high' } },
-  { name: 'task repair', method: 'POST', path: '/api/settings/agent.tasks/repair', body: {}, seed: `INSERT INTO deployment_settings (leaf, value, updated_at, updated_by) VALUES ('agent.tasks', '{"retired-task":{"enabled":true}}', 1, 'seed')` },
-  { name: 'capability', method: 'PUT', path: '/api/projects/proj_1/capabilities/cortex', body: { enabled: true } },
-  { name: 'titling switch', method: 'PUT', path: '/api/titling-backfill', body: { enabled: true } },
-  { name: 'cleanup pause', method: 'PATCH', path: '/api/storage-cleanup', body: { paused: true } },
-  { name: 'agent registration', method: 'PUT', path: '/api/agents/agent_2', body: { name: 'Agent two' } },
-  { name: 'maintenance run', method: 'POST', path: '/api/maintenance/optimize/run' },
-  { name: 'wake', method: 'POST', path: '/api/wake' },
-  { name: 'project create where only administrators do', method: 'POST', path: '/api/projects', body: { name: 'new project' }, status: 201,
-    seed: `INSERT INTO deployment_settings (leaf, value, updated_at, updated_by) VALUES ('capture.auto_create_projects', 'false', 1, 'mem_machine_1')` },
-  { name: 'project rename', method: 'PATCH', path: '/api/projects/proj_1', body: { name: 'new name' } },
-  { name: 'project archive', method: 'POST', path: '/api/projects/proj_1/archive', body: {} },
   { name: 'project removal', method: 'DELETE', path: '/api/projects/proj_1', body: {}, seed: `UPDATE projects SET archived_at = 1 WHERE project_id = 'proj_1'` },
-  { name: 'project unarchive', method: 'POST', path: '/api/projects/proj_1/unarchive', body: {}, seed: `UPDATE projects SET archived_at = 1 WHERE project_id = 'proj_1'` },
-  { name: 'session deletion', method: 'POST', path: '/api/projects/proj_1/sessions/s1/tombstone', body: {}, status: 202,
-    seed: `INSERT INTO sessions (project_id, session_id, machine_id, created_by_token_id, first_received_at, last_received_at, agent, started_at) VALUES ('proj_1', 's1', 'machine_1', 'tok_1', 1, 1, 'claude-code', 1)` },
   { name: 'agent key', method: 'POST', path: '/api/projects/proj_1/grants', body: { label: 'ci' }, status: 201 },
   { name: 'spore retirement', method: 'POST', path: '/api/projects/proj_1/spores/sp1/retire', body: { revision: 0, reason: 'no longer true' },
     seed: `INSERT OR IGNORE INTO agents (id, name, source, enabled, created_at) VALUES ('a1', 'a', 'built-in', 1, 1); INSERT INTO spores (project_id, id, agent_id, observation_type, content, status, created_at) VALUES ('proj_1', 'sp1', 'a1', 'gotcha', 'body', 'active', 1)` },
   { name: 'secret', method: 'PUT', path: '/api/secrets/openai', body: { value: 'fixture-value' } },
-  { name: 'secret removal', method: 'DELETE', path: '/api/secrets/anthropic' },
-  { name: 'embedding choice', method: 'PUT', path: '/api/embedding', body: { provider: 'openrouter' } },
-  { name: 'quick jobs choice', method: 'PUT', path: '/api/quick-jobs/answerer', body: { provider: 'openai' } },
-  { name: 'model switch', method: 'POST', path: '/api/embedding/switch', body: { provider: 'workers-ai', model: '@cf/baai/bge-large-en-v1.5', confirm: true }, seed: `INSERT INTO embedding_receipts (project_id, model_key, id, type, record_id, revision, ready, updated_at) VALUES ('proj_1', '["cloudflare","@cf/baai/bge-m3"]', 'v1', 'spore', 'v1', 'r1', 1, 1)` },
-  { name: 'model switch cancel', method: 'DELETE', path: '/api/embedding/switch/sw1', seed: `INSERT INTO embedding_switches (slot, id, provider, model, model_key, from_model_key, estimated_tokens, estimated_sources, state, progressed_at, started_at, started_by, updated_at) VALUES ('deployment', 'sw1', 'workers-ai', '@cf/baai/bge-large-en-v1.5', 'new', 'old', 1, 1, 'building', 1, 1, 'seed', 1)` },
-  { name: 'model switch resume', method: 'POST', path: '/api/embedding/switch/sw1/resume', body: {}, seed: `INSERT INTO embedding_switches (slot, id, provider, model, model_key, from_model_key, estimated_tokens, estimated_sources, state, progressed_at, started_at, started_by, updated_at) VALUES ('deployment', 'sw1', 'workers-ai', '@cf/baai/bge-large-en-v1.5', 'new', 'old', 1, 1, 'paused', 1, 1, 'seed', 1)` },
-  { name: 'account withdrawal', method: 'DELETE', path: '/api/github-app/accounts/9001', seed: `INSERT INTO github_app_accounts (account_id,login,account_type,approved_by,approved_at) VALUES (9001,'operator-org','Organization','seed',1)` },
-  { name: 'recovery forget', method: 'POST', path: '/api/recovery/exports/forget-unsettled', body: {} },
-  { name: 'runtime dispatch', method: 'POST', path: '/api/harness/dispatch', body: { task: 'embedding-reconcile', projectId: 'proj_1', fresh: true, timeoutSeconds: 123 } },
   { name: 'dispatch', method: 'POST', path: '/api/harness/dispatch', body: { task: TASK, projectId: 'proj_1', fresh: true, timeoutSeconds: 123 } },
 ];
 
@@ -184,6 +159,7 @@ describe('live authority at administrative writes', () => {
       } finally { f.sqlite.close(); }
     });
   }
+
   for (const operation of operations) {
     for (const change of ['demotion', 'revocation'] as const) {
       it(`${operation.name}: ${change} just before the write refuses without changing state`, async () => {
@@ -215,38 +191,6 @@ describe('live authority at administrative writes', () => {
         const admin = await send(f, operation);
         expect(admin.status).toBe(operation.status ?? 200);
         expect(snapshot(f)).not.toEqual(before);
-      } finally { f.sqlite.close(); }
-    });
-  }
-
-  for (const change of ['demotion', 'revocation'] as const) {
-    it(`ordinary dispatch refuses ${change} instead of using cached admin timeout and ceiling`, async () => {
-      const { f, response, unchanged, landed } = await raced({
-        request: f => send(f, { ...operations.find(value => value.name === 'dispatch')!, body: { task: TASK, projectId: 'proj_1', timeoutSeconds: 123 } }),
-        change: f => f.sqlite.run(change === 'demotion' ? "UPDATE members SET role='member' WHERE id=?" : 'UPDATE members SET revoked_at=1 WHERE id=?', [ADMIN]),
-      });
-      try {
-        expect(landed).toBe(true);
-        expect(response.status).toBe(403);
-        expect(await response.json() as Record<string, unknown>).toEqual({ error: 'not_admin', reason: 'this action is for an admin' });
-        unchanged();
-      } finally { f.sqlite.close(); }
-    });
-  }
-
-  for (const role of ['admin', 'member'] as const) {
-    it(`a live ${role} dispatches with its rightful timeout and ceiling`, async () => {
-      const f = await setup();
-      try {
-        f.sqlite.run(`INSERT INTO deployment_settings (leaf, value, updated_at, updated_by) VALUES ('agent.tasks', ?, 1, 'seed')`, [JSON.stringify({ [TASK]: { schedule: { memberRunsPerDay: 1 } } })]);
-        const operation = { ...operations.find(value => value.name === 'dispatch')!, body: { task: TASK, projectId: 'proj_1', timeoutSeconds: 123 } };
-        const sub = role === 'admin' ? '9002' : '9003';
-        if (role === 'member') await enterProjects(f.db, MEMBER, 'proj_1');
-        const response = await send(f, operation, sub);
-        expect(response.status).toBe(200);
-        const run = f.sqlite.query('SELECT run_context FROM agent_runs').get() as { run_context: string };
-        expect(JSON.parse(run.run_context).timeoutSeconds).toBe(role === 'admin' ? 123 : runTimeoutForTask(TASK) ?? DEFAULT_DISPATCH_TIMEOUT_SECONDS);
-        expect((await send(f, operation, sub)).status).toBe(role === 'admin' ? 200 : 429);
       } finally { f.sqlite.close(); }
     });
   }

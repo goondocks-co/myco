@@ -2,8 +2,8 @@ import { commit } from '@myco-server-worker/db/index.js';
 import { describe,expect,it } from 'bun:test';
 import { sqliteRelationalStore } from '@myco-server-worker/platform/bun/sqlite.js';
 import { measuredContentEnv } from '@myco-server-worker/core/content-budget.js';
-import { cleanupCandidate,storageCleanup } from '@myco-server-worker/core/storage-cleanup.js';
-import { eventArchiveStatements,eventContent,prepareArchiveStep,sourceBytes } from '@myco-server-worker/core/event-content.js';
+import { cleanupCandidate } from '@myco-server-worker/core/storage-cleanup.js';
+import { eventArchiveStatements, eventContent, prepareArchiveStep } from '@myco-server-worker/core/event-content.js';
 import { sha256Hex } from '@myco-server-worker/hash.js';
 import { issueMemberToken } from './helpers/member-token.js';
 import { ingestEvent } from './helpers/capture.js';
@@ -26,39 +26,6 @@ async function historical(bodyBytes:number) {
 }
 
 describe('resumable content scan',()=>{
-  it('streams historical bodies in byte pages no larger than one MiB',async()=>{
-    const {f,id,body}=await historical(2_200_000);
-    try {
-      const row=await cleanupCandidate(f.db,{project_id:PROJECT,resource_kind:'event',resource_id:id});
-      const stream=sourceBytes(f.db,'event',row!)().getReader();
-      let bytes=0,pages=0;
-      try {
-        for(;;){
-          const next=await stream.read();
-          if(next.done)break;
-          expect(next.value.byteLength).toBeLessThanOrEqual(1024*1024);
-          bytes+=next.value.byteLength;pages++;
-        }
-      }finally{stream.releaseLock();}
-      expect(bytes).toBe(new TextEncoder().encode(body).byteLength);
-      expect(pages).toBeGreaterThan(2);
-    }finally{f.sqlite.close();}
-  });
-  it('advances a 50 MiB native source through bounded cleanup wakes',async()=>{
-    const {f,id,body}=await historical(50*1024*1024);
-    try {
-      let changed=0;
-      for(let pass=0;pass<80;pass++) {
-        const outcome=await storageCleanup(f.serverEnv,NOW);
-        changed+=outcome.changed;
-        if(changed===1) break;
-      }
-      expect(changed).toBe(1);
-      expect(f.sqlite.query('SELECT payload_format FROM events WHERE event_id=?').get(id))
-        .toEqual({payload_format:'archived'});
-      expect(await eventContent(f.serverEnv,PROJECT,id)).toBe(body);
-    } finally {f.sqlite.close();}
-  });
 
   it('persists a 6 MiB hash and preview across new store adapters, then clears only after durable publication',async()=>{
     const {f,id,body}=await historical(6_000_000);

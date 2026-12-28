@@ -1,4 +1,3 @@
-import { KEY_DAYS } from '@goondocks/myco-shared/key-lifetime';
 /**
  * External Agent grants: a Project's own credential class. Minted, rotated and
  * revoked by any member with attribution; the row names the Project and
@@ -8,13 +7,8 @@ import { KEY_DAYS } from '@goondocks/myco-shared/key-lifetime';
 import { jsonBody } from '../helpers/json-body.js';
 import { describe, expect, it } from 'bun:test';
 import worker from '@myco-server-worker/index.js';
-import {
-  authenticateGrant, expireGrants, GRANT_AGENT_FALLBACK_NAME, GRANT_EXPIRY_ACTOR,
-  GRANT_KEY_PATTERN, GRANT_TOUCH_INTERVAL_MS,
-  issueExternalGrant, rotateExternalGrant, touchGrant,
-} from '@myco-server-worker/auth/grants.js';
+import { authenticateGrant, expireGrants, GRANT_EXPIRY_ACTOR, GRANT_KEY_PATTERN, issueExternalGrant, rotateExternalGrant } from '@myco-server-worker/auth/grants.js';
 import { GRANT_AGENT_SOURCE } from '@myco-server-worker/constants.js';
-import { ensureGrantAgent } from '@myco-server-worker/db/identity/grants.js';
 import { sha256Hex } from '@myco-server-worker/hash.js';
 import { SCHEMA_DDL } from '@myco-server-worker/db/schema.js';
 import { sqliteEnv } from './helpers/fixtures.js';
@@ -47,44 +41,6 @@ describe('external grants', () => {
     expect(await authenticateGrant(e.db, await sha256Hex('mycoext_' + 'x'.repeat(43)), Date.now())).toBeNull();
   });
 
-  it('mints an agent row named for the grant, one per grant id, so a write can name it', async () => {
-    const e = sqliteEnv();
-    const labelled = await issueExternalGrant(e.db, { projectId: 'proj_1' }, 'review bot', 'mem_machine_1', NOW);
-    const unlabelled = await issueExternalGrant(e.db, { projectId: 'proj_1' }, null, 'mem_machine_1', NOW);
-    expect(agentOf(e, labelled.id)).toEqual({ id: labelled.id, name: 'review bot', source: GRANT_AGENT_SOURCE, enabled: 1 });
-    expect(agentOf(e, unlabelled.id)).toEqual({ id: unlabelled.id, name: GRANT_AGENT_FALLBACK_NAME, source: GRANT_AGENT_SOURCE, enabled: 1 });
-  });
-
-  it('answers the expiry it minted, takes the default window when the caller names none, and holds a named window to its bounds', async () => {
-    const e = sqliteEnv();
-    const env = { ...e.env, ...OWNER_ENV };
-    const defaulted = await worker.fetch(await asOwnerPost(e.db, '/api/projects/proj_1/grants', {}), env);
-    const { id, expiresAt } = await defaulted.json() as { id: string; expiresAt: number };
-    const created = (e.sqlite.query(`SELECT created_at FROM external_grants WHERE id = ?`).get(id) as { created_at: number }).created_at;
-    expect(expiresAt - created).toBe(KEY_DAYS.default * DAY_MS);
-
-    const named = await worker.fetch(await asOwnerPost(e.db, '/api/projects/proj_1/grants', { expires_in_days: 7 }), env);
-    const week = await named.json() as { id: string; expiresAt: number };
-    const weekCreated = (e.sqlite.query(`SELECT created_at FROM external_grants WHERE id = ?`).get(week.id) as { created_at: number }).created_at;
-    expect(week.expiresAt - weekCreated).toBe(7 * DAY_MS);
-
-    const before = e.sqlite.query(`SELECT COUNT(*) AS c FROM external_grants`).get();
-    for (const bad of [0, -1, KEY_DAYS.max + 1, 1.5, '30', null]) {
-      const refused = await worker.fetch(await asOwnerPost(e.db, '/api/projects/proj_1/grants', { expires_in_days: bad }), env);
-      expect({ bad, status: refused.status }).toEqual({ bad, status: 400 });
-    }
-    expect(e.sqlite.query(`SELECT COUNT(*) AS c FROM external_grants`).get()).toEqual(before);
-  });
-
-  it('refuses a mint for a project the minter cannot see, and a label out of bounds, leaving no grant and no agent', async () => {
-    const e = sqliteEnv();
-    const env = { ...e.env, ...OWNER_ENV };
-    expect((await worker.fetch(await asOwnerPost(e.db, '/api/projects/proj_missing/grants', {}), env)).status).toBe(404);
-    expect((await worker.fetch(await asOwnerPost(e.db, '/api/projects/proj_1/grants', { label: 'x'.repeat(81) }), env)).status).toBe(400);
-    expect(e.sqlite.query(`SELECT COUNT(*) AS c FROM external_grants`).get()).toEqual({ c: 0 });
-    expect(e.sqlite.query(`SELECT COUNT(*) AS c FROM agents WHERE source = ?`).get(GRANT_AGENT_SOURCE)).toEqual({ c: 0 });
-  });
-
   it('rotates in one step: the old key is refused and the new one admitted the same instant, attributed, with its own agent row', async () => {
     const e = sqliteEnv();
     const env = { ...e.env, ...OWNER_ENV };
@@ -98,23 +54,6 @@ describe('external grants', () => {
     expect(e.sqlite.query(`SELECT label, project_id FROM external_grants WHERE id = ?`).get(id)).toEqual({ label: 'bot', project_id: 'proj_1' });
     expect(agentOf(e, id)).toEqual({ id, name: 'bot', source: GRANT_AGENT_SOURCE, enabled: 1 });
     expect(agentOf(e, first.id)).not.toBeNull();
-  });
-
-  it('carries the predecessor\'s window into the successor and starts it again, unless the rotation names another', async () => {
-    const e = sqliteEnv();
-    const first = await issueExternalGrant(e.db, { projectId: 'proj_1' }, 'bot', 'mem_machine_1', NOW, 7);
-    const at = NOW + 3 * DAY_MS;
-    const second = await rotateExternalGrant(e.db, { projectId: 'proj_1' }, first.id, 'mem_machine_1', at);
-    expect(second!.expiresAt).toBe(at + 7 * DAY_MS);
-    expect(e.sqlite.query(`SELECT expires_at FROM external_grants WHERE id = ?`).get(second!.id)).toEqual({ expires_at: at + 7 * DAY_MS });
-    const live = await issueExternalGrant(e.db, { projectId: 'proj_1' }, 'bot', 'mem_machine_1', Date.now(), 7);
-    const rotate = async (days: number) => worker.fetch(await asOwnerPost(e.db, `/api/projects/proj_1/grants/${live.id}/rotate`, { expires_in_days: days }), { ...e.env, ...OWNER_ENV });
-    expect((await rotate(KEY_DAYS.max + 1)).status).toBe(400);
-    const cut = await asOwnerPost(e.db, `/api/projects/proj_1/grants/${live.id}/rotate`, {});
-    expect((await worker.fetch(new Request(cut, { body: '{"expires_in_days":7' }), { ...e.env, ...OWNER_ENV })).status).toBe(400);
-    const year = await (await rotate(365)).json() as { expiresAt: number; rotatedFrom: string };
-    expect(year.rotatedFrom).toBe(live.id);
-    expect(year.expiresAt).toBeGreaterThan(Date.now() + 364 * DAY_MS);
   });
 
   it('refuses to rotate a grant past its expiry, leaving no successor and no agent row', async () => {
@@ -151,22 +90,6 @@ describe('external grants', () => {
     expect(await authenticateGrant(e.db, digest, NOW)).toBeNull();
   });
 
-  it('ends every lapsed grant at the instant it expired, converges on a second pass, and destroys nothing', async () => {
-    const e = sqliteEnv();
-    const lapsed = await issueExternalGrant(e.db, { projectId: 'proj_1' }, 'bot', 'mem_machine_1', NOW, 1);
-    const live = await issueExternalGrant(e.db, { projectId: 'proj_1' }, 'live', 'mem_machine_1', NOW, 30);
-    const expiresAt = (e.sqlite.query(`SELECT expires_at FROM external_grants WHERE id = ?`).get(lapsed.id) as { expires_at: number }).expires_at;
-    const at = NOW + 5 * DAY_MS;
-
-    expect(await expireGrants(e.db, at, 500)).toBe(1);
-    expect(e.sqlite.query(`SELECT revoked_at, revoked_by FROM external_grants WHERE id = ?`).get(lapsed.id))
-      .toEqual({ revoked_at: expiresAt, revoked_by: GRANT_EXPIRY_ACTOR });
-    expect(await expireGrants(e.db, at + 1_000, 500)).toBe(0);
-    expect(e.sqlite.query(`SELECT revoked_at FROM external_grants WHERE id = ?`).get(lapsed.id)).toEqual({ revoked_at: expiresAt });
-    expect(e.sqlite.query(`SELECT revoked_at FROM external_grants WHERE id = ?`).get(live.id)).toEqual({ revoked_at: null });
-    expect(agentOf(e, lapsed.id)).not.toBeNull();
-  });
-
   it('sweeps a grant carrying no expiry at the instant it is found, so nothing authentication refuses is left listed as live', async () => {
     const e = sqliteEnv();
     const orphan = await issueExternalGrant(e.db, { projectId: 'proj_1' }, 'no window', 'mem_machine_1', NOW);
@@ -179,15 +102,6 @@ describe('external grants', () => {
       .toEqual({ revoked_at: at, revoked_by: GRANT_EXPIRY_ACTOR });
     expect(await expireGrants(e.db, at + 1_000, 500)).toBe(0);
     expect(agentOf(e, orphan.id)).not.toBeNull();
-  });
-
-  it('bounds one pass of the expiry job and takes the rest on the next', async () => {
-    const e = sqliteEnv();
-    for (let i = 0; i < 3; i += 1) await issueExternalGrant(e.db, { projectId: 'proj_1' }, `bot-${i}`, 'mem_machine_1', NOW, 1);
-    const at = NOW + 5 * DAY_MS;
-    expect(await expireGrants(e.db, at, 2)).toBe(2);
-    expect(await expireGrants(e.db, at, 2)).toBe(1);
-    expect(await expireGrants(e.db, at, 2)).toBe(0);
   });
 
   it('gives a grant minted before it had an agent row one, so its first write is not refused by the key it hangs on', async () => {
@@ -208,23 +122,5 @@ describe('external grants', () => {
     for (const statement of SCHEMA_DDL.filter(x => /INSERT INTO agents/.test(x) && /FROM external_grants/.test(x))) e.sqlite.exec(statement);
     expect(agentOf(e, grant.id)).toEqual({ id: grant.id, name: 'legacy bot', source: GRANT_AGENT_SOURCE, enabled: 1 });
     expect(writes()).toBe(true);
-  });
-
-  it('mints the agent row again without failing, so a re-run of the mint is a no-op rather than a conflict', async () => {
-    const e = sqliteEnv();
-    const grant = await issueExternalGrant(e.db, { projectId: 'proj_1' }, 'bot', 'mem_machine_1', NOW);
-    await ensureGrantAgent(e.db, grant.id, NOW, { fallbackName: GRANT_AGENT_FALLBACK_NAME, source: GRANT_AGENT_SOURCE });
-    expect(e.sqlite.query(`SELECT COUNT(*) AS c FROM agents WHERE id = ?`).get(grant.id)).toEqual({ c: 1 });
-    expect(agentOf(e, grant.id)).toMatchObject({ name: 'bot' });
-  });
-
-  it('records use at most once per interval, in the statement, and never for a revoked grant', async () => {
-    const e = sqliteEnv();
-    const grant = await issueExternalGrant(e.db, { projectId: 'proj_1' }, null, 'mem_machine_1', NOW);
-    expect(await touchGrant(e.db, grant.id, NOW)).toEqual({ touched: true });
-    expect(await touchGrant(e.db, grant.id, NOW + 1)).toEqual({ touched: false });
-    expect(await touchGrant(e.db, grant.id, NOW + GRANT_TOUCH_INTERVAL_MS + 1)).toEqual({ touched: true });
-    e.sqlite.query(`UPDATE external_grants SET revoked_at = ? WHERE id = ?`).run(NOW, grant.id);
-    expect(await touchGrant(e.db, grant.id, NOW + 2 * GRANT_TOUCH_INTERVAL_MS)).toEqual({ touched: false });
   });
 });

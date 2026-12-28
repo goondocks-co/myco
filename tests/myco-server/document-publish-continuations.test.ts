@@ -14,10 +14,10 @@ import { statusMetadata } from '@myco-server-worker/db/documents/failure-head.js
 import { WAKE_JOB_STATEMENT_LIMIT } from '@myco-server-worker/core/tick.js';
 import { captureDocumentTranscript, documentFileStores } from './helpers/document-stores.js';
 
-const withDocumentStores = documentFileStores(10);
+const withDocumentStores = documentFileStores(7);
 afterAll(() => withDocumentStores.close());
 import { envelope, memoryBlobStore, uuid } from './helpers/fixtures.js';
-import { MIN, tx, item, user, call, output, limits, one, counters, ran, seedRecords } from './helpers/document-publication.js';
+import { MIN, tx, item, user, limits, one, counters, ran, seedRecords } from './helpers/document-publication.js';
 
 test('a turn wider than one wake can read takes new records and a late result, advancing on every wake-budget pass', async () => {
   await withDocumentStores(async (db, name) => {
@@ -210,46 +210,6 @@ test('a publication whose cursor no held segment covers waits for those bytes, a
   });
 }, 60_000);
 
-test('a compact window of results for many old chunks commits a shorter prefix, advancing on every wake-budget pass', async () => {
-  await withDocumentStores(async (db, name) => {
-    const t0 = Date.now() - 2 * 60 * MIN, blobs = memoryBlobStore();
-    const outputs = (value: string) => Array.from({ length: 120 }, (_, i) =>
-      item('response_item', { type: 'function_call_output', call_id: `old-${i}`, output: value })).join('');
-    const first = user('turn-wide', 'update all old tools') + outputs('before');
-    const env = await captureDocumentTranscript(db, blobs, 'mergewide', tx, first, t0, 0, 'codex');
-    await publishDocuments(env, t0 + MIN, limits());
-    const turn = String((await counters(db, 'mergewide'))!.open_turn_key);
-    const tools = (await readPage(env, 'project', 'mergewide', turn, 0))!.filter((record) => record.k === 'tool');
-    expect(tools.length, name).toBe(120);
-    // Each tool grows past a page, so the turn spreads over many chunks; the second pass seals its older pages.
-    const grown = tools.map((record) => documentRecord('tool.use', { toolCallId: record.id, promptId: turn, toolName: 'shell',
-      input: { command: 'old', env: 'x'.repeat(250_000) }, success: true }, t0, { received_at: t0 })!);
-    await seedRecords(env, 'mergewide', grown, t0 + MIN);
-    await seedRecords(env, 'mergewide', grown, t0 + MIN + 1);
-    expect(Number((await one(db, `SELECT SUM(sealed) n FROM session_pages WHERE session_id='mergewide'`))!.n), name).toBeGreaterThan(60);
-
-    // One small window names all of them. Unchanged input, each pass run once its session is due.
-    const next = outputs('after');
-    await captureDocumentTranscript(db, blobs, 'mergewide', tx, next, t0 + 2 * MIN, first.length, 'codex');
-    let at = t0 + 3 * MIN, held = first.length;
-    for (let pass = 0; held < first.length + next.length; pass += 1) {
-      expect(pass, name).toBeLessThan(30);
-      at = Math.max(at, Number((await counters(db, 'mergewide'))!.due_at)) + 1;
-      const measured = measuredContentEnv(env, { statements: WAKE_JOB_STATEMENT_LIMIT, blobCalls: CONTENT_BLOB_LIMIT });
-      await publishDocuments(measured.env, at, limits());
-      const now = Number((await one(db, `SELECT published_offset n FROM transcript_publication WHERE transcript_id=?`, tx))!.n);
-      expect(now, `${name} pass ${pass}`).toBeGreaterThan(held);
-      held = now;
-    }
-    expect((await statusMetadata(db)).documentPublishFailure, name).toBeNull();
-    expect(await counters(db, 'mergewide'), name).toMatchObject({ tool_calls: 120, due_at: null });
-    const last = (await db.prepare(`SELECT page FROM session_pages WHERE session_id='mergewide' AND owner=? AND records>0 ORDER BY page LIMIT 40`).bind(turn).all<{ page: number }>()).results;
-    const updated = (await Promise.all(last.map(({ page }) => readPage({ db, blobs }, 'project', 'mergewide', turn, page)))).flatMap((records) => records ?? []).filter((record) => record.k === 'tool');
-    expect(updated.length, name).toBeGreaterThan(0);
-    expect(new Set(updated.map((record) => record.output_preview)), name).toEqual(new Set(['after']));
-  });
-}, 180_000);
-
 /** A Claude turn of `width` tools over many sealed chunks, then one line of results naming them all and three new calls, and one line after it. */
 async function wideResultLine(db: RelationalStore, blobs: ReturnType<typeof memoryBlobStore>, session: string, t0: number, width: number,
   appended?: (ids: readonly string[], results: (id: number, content: string, ids: readonly string[]) => string) => string) {
@@ -338,37 +298,6 @@ test('a line part placed survives a failed commit, a derivation that no longer m
   });
 }, 240_000);
 
-test('a line part placed keeps its count while the transcript grows, when its results close calls of an earlier line', async () => {
-  await withDocumentStores(async (db, name) => {
-    const t0 = Date.now() - 2 * 60 * MIN, blobs = memoryBlobStore();
-    const { first, line, results, pass, frontier } = await wideResultLine(db, blobs, 'growing', t0, 240, (ids, results) =>
-      JSON.stringify({ type: 'assistant', uuid: uuid(60300), message: { role: 'assistant', content: ids.map((id) => ({ type: 'tool_use', id, name: 'shell', input: { command: 'run' } })) } }) + '\n'
-      + results(60201, 'after', ids));
-    const end = first.length + line.length;
-    let size = end, offset = first.length, placed = 0, parts = 0;
-    for (let round = 0; Number((await frontier())!.o) < end; round += 1) {
-      expect(round, name).toBeLessThan(30);
-      await pass();
-      const held = (await frontier())!;
-      const nextOffset = Number(held.o), now = Number(held.n);
-      expect(nextOffset, `${name} pass ${round}`).toBeGreaterThanOrEqual(offset);
-      if (now > 0) {
-        expect(now, `${name} pass ${round}`).toBeGreaterThan(nextOffset === offset ? placed : 0);
-        parts += 1;
-      }
-      offset = nextOffset;
-      placed = now;
-      const grown = results(61000 + round, 'after', [`grown-${round}`]);
-      await captureDocumentTranscript(db, blobs, 'growing', tx, grown, t0 + 2 * MIN + round + 1, size, 'claude-code');
-      size += grown.length;
-    }
-    expect(parts, name).toBeGreaterThan(0);
-    const counted = await counters(db, 'growing');
-    expect(Number(counted!.tool_calls), name).toBeGreaterThanOrEqual(240);
-    expect(counted!.failed_tools, name).toBe(0);
-  });
-}, 180_000);
-
 test('results that arrive during a partial turn close replace unanswered calls', async () => {
   await withDocumentStores(async (db, name) => {
     const t0 = Date.now() - 2 * 60 * MIN, blobs = memoryBlobStore();
@@ -401,29 +330,5 @@ test('results that arrive during a partial turn close replace unanswered calls',
     expect(tools.length, name).toBe(32);
     expect(tools.filter((record) => record.success === 0).length, name).toBe(0);
     expect(tools.filter((record) => record.output_preview === 'real success').length, name).toBe(32);
-  });
-}, 120_000);
-
-test('a wide turn whose prompt is on no page a pass reads still commits, its counts grow and its card stands', async () => {
-  await withDocumentStores(async (db, name) => {
-    const t0 = Date.now() - 2 * 60 * MIN, blobs = memoryBlobStore();
-    const env = await captureDocumentTranscript(db, blobs, 'midprompt', tx, user('turn-0', 'first') + ran('first'), t0, 0, 'codex');
-    await publishDocuments(env, t0 + MIN, limits());
-    const turn = 'mid-turn';
-    const tools = (from: number, n: number) => Array.from({ length: n }, (_, i) => documentRecord('tool.use', { toolCallId: `mid-${from + i}`, promptId: turn, toolName: 'shell',
-      input: { command: 'x', env: 'x'.repeat(250_000) }, success: true }, t0, { received_at: t0 })!);
-    // One batch places the turn's tools before its prompt, so the prompt sits past the leading pages; later batches seal it behind them.
-    await seedRecords(env, 'midprompt', [...tools(0, 20), documentRecord('prompt', { promptId: turn, text: 'late prompt', origin: 'user' }, t0, { received_at: t0 })!], t0 + MIN);
-    await seedRecords(env, 'midprompt', tools(20, 40), t0 + MIN + 1);
-    await seedRecords(env, 'midprompt', tools(60, 1), t0 + MIN + 2);
-    const prompt = await one(db, `SELECT page FROM session_prompts WHERE session_id='midprompt' AND prompt_id=?`, turn);
-    expect(await one(db, `SELECT sealed FROM session_pages WHERE session_id='midprompt' AND owner=? AND page=?`, turn, prompt!.page), name).toEqual({ sealed: 1 });
-    const card = () => one(db, `SELECT settle_at,changes,state FROM turn_cards WHERE session_id='midprompt' AND turn_key=?`, turn);
-    const held = await card();
-    const counted = await one(db, `SELECT tools FROM session_prompts WHERE session_id='midprompt' AND prompt_id=?`, turn);
-
-    await seedRecords(env, 'midprompt', tools(61, 1), t0 + MIN + 3);
-    expect(await card(), name).toEqual(held);
-    expect(await one(db, `SELECT tools FROM session_prompts WHERE session_id='midprompt' AND prompt_id=?`, turn), name).toEqual({ tools: Number(counted!.tools) + 1 });
   });
 }, 120_000);

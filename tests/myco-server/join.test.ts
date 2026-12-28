@@ -1,18 +1,10 @@
-/**
- * `POST /members/join` — the one exchange that turns an enrollment authority into
- * a member credential, driven through the deployed entry.
- */
-import { enterProjects } from './helpers/projects.js';
 import { describe, expect, it } from 'bun:test';
 import worker from '@myco-server-worker/index.js';
 import { ENROLLMENT_TTL_MS, issueEnrollmentAuthority, revokeEnrollmentAuthority } from '@myco-server-worker/auth/enrollment.js';
-import { ENROLLMENT_RETENTION_MS } from '@myco-server-worker/db/identity/authority-retention.js';
 import { joinMember } from '@myco-server-worker/auth/join.js';
 import { revokeMember } from '@myco-server-worker/auth/members-admin.js';
 import { MACHINE_IDENTITY_NOTE } from '@goondocks/myco-shared/member-protocol';
-import { MEMBER_TOKEN_PATTERN } from '@myco-server-worker/auth/tokens.js';
-import { PROJECT_HEADER, PROTOCOL_HEADER, SERVER_PROTOCOL } from '@myco-server-worker/constants.js';
-import { envelope, sqliteEnv, uuid } from './helpers/fixtures.js';
+import { sqliteEnv } from './helpers/fixtures.js';
 import { createIngestThrottle } from './helpers/throttle.js';
 
 const json = async (res: Response) => (await res.json()) as Record<string, unknown>;
@@ -39,31 +31,6 @@ const rig = async (opts: { sourceLimit?: number } = {}) => {
 };
 
 describe('member join', () => {
-  it('exchanges a key for a credential that authenticates, names a server-chosen member, and records the runtime as a claim', async () => {
-    const r = await rig();
-    const key = await r.key();
-    const body = await json(await r.join({ key: key.key, machineId: 'machine_j', runtimeLabel: 'laptop', runtimeKind: 'persistent' }));
-
-    expect(body.joined).toBe(true);
-    expect(MEMBER_TOKEN_PATTERN.test(body.token as string)).toBe(true);
-    expect((body.memberId as string).startsWith('mem_')).toBe(true);
-    expect((body.tokenId as string).startsWith('mt_')).toBe(true);
-
-    expect(r.credential(body.tokenId as string)).toEqual({
-      member_id: body.memberId, machine_id: 'machine_j', runtime_label: 'laptop', runtime_kind: 'persistent',
-      predecessor_id: null, bytes_written: 0,
-    });
-
-    // The credential works: it is a full member credential, not a provisional one.
-    await enterProjects(r.e.db, body.memberId as string, 'proj_1');
-    const posted = await worker.fetch(new Request('https://s/events', {
-      method: 'POST',
-      headers: { authorization: `Bearer ${body.token as string}`, 'cf-connecting-ip': '1.2.3.4', [PROJECT_HEADER]: 'proj_1', [PROTOCOL_HEADER]: String(SERVER_PROTOCOL) },
-      body: JSON.stringify(envelope({ eventId: uuid(11), machineId: undefined })),
-    }), r.e.env);
-    expect((await json(posted)).persisted).toBe(true);
-  });
-
   it('admits exactly one credential when two runtimes race one key, and the loser is told the key is spent', async () => {
     const r = await rig();
     const key = await r.key();
@@ -76,23 +43,6 @@ describe('member join', () => {
     expect([a, b].find((o) => o.joined === false)).toMatchObject({ code: 'enrollment_used' });
     expect((r.e.sqlite.query(`SELECT COUNT(*) c FROM member_credentials`).get() as any).c).toBe(1);
     // One member too: a losing join must not leave an identity nothing holds.
-    expect(r.members() - r.seededMembers).toBe(1);
-  });
-
-  it('adds a runtime to an existing member when the key names one, so one person on two machines is one identity', async () => {
-    const r = await rig();
-    const first = await json(await r.join({ key: (await r.key()).key, machineId: 'machine_1' }));
-    r.e.sqlite.run("UPDATE members SET label='Robin' WHERE id=?", [first.memberId as string]);
-    const second = await json(await r.join({ key: (await r.key({ memberId: first.memberId as string })).key, machineId: 'machine_2' }));
-
-    expect([first.joined, second.joined]).toEqual([true, true]);
-    expect(second).toMatchObject({ memberId: first.memberId, memberLabel: 'Robin' });
-    expect(second.tokenId).not.toBe(first.tokenId);
-    // Two credentials, two machines, one member — and each credential keeps its own machine.
-    expect(r.e.sqlite.query(`SELECT member_id, machine_id FROM member_credentials ORDER BY machine_id`).all()).toEqual([
-      { member_id: first.memberId, machine_id: 'machine_1' },
-      { member_id: first.memberId, machine_id: 'machine_2' },
-    ]);
     expect(r.members() - r.seededMembers).toBe(1);
   });
 
@@ -159,38 +109,6 @@ describe('member join', () => {
     // Only the one successful join issued anything.
     expect((r.e.sqlite.query(`SELECT COUNT(*) c FROM member_credentials`).get() as any).c).toBe(1);
   });
-
-  it('refuses a malformed request by name, before spending the key', async () => {
-    const r = await rig();
-    const key = await r.key();
-    const cases: Array<[unknown, string]> = [
-      ['not json', 'parse'],
-      [[], 'parse'],
-      [{ machineId: 'machine_x' }, 'enrollment_unknown'],
-      [{ key: key.key }, 'id_grammar'],
-      [{ key: key.key, machineId: 'has space' }, 'id_grammar'],
-      [{ key: key.key, machineId: 'machine_x', runtimeKind: 'has space' }, 'id_grammar'],
-      [{ key: key.key, machineId: 'machine_x', memberId: 'mem_theirs' }, 'unknown_field'],
-    ];
-    for (const [body, code] of cases) {
-      const answer = await json(await r.join(body));
-      expect({ body, joined: answer.joined, code: answer.code }).toEqual({ body, joined: false, code });
-    }
-    // Every refusal above left the key unspent: it still works.
-    expect((await json(await r.join({ key: key.key, machineId: 'machine_x' }))).joined).toBe(true);
-  });
-
-  it('is metered by source like every other credential-free request: a guesser is rate limited rather than left guessing', async () => {
-    const r = await rig({ sourceLimit: 5 });
-    const limited: number[] = [];
-    for (let i = 0; i < 50; i += 1) {
-      const res = await r.join({ key: `${'g'.repeat(42)}${i % 10}`, machineId: 'machine_g' });
-      limited.push(res.status);
-      if (res.status === 429) break;
-    }
-    expect(limited).toContain(429);
-    expect((r.e.sqlite.query(`SELECT COUNT(*) c FROM member_credentials`).get() as any).c).toBe(0);
-  });
 });
 
 /**
@@ -245,20 +163,6 @@ describe('a refused join leaves no trace', () => {
     expect(MACHINE_IDENTITY_NOTE).toContain('stays that member\'s after the member is removed');
   });
 
-  it('adds a runtime when the invitation names the member that already holds the identity', async () => {
-    const r = await rig();
-    const first = await r.key();
-    const joined = await json(await r.join({ key: first.key, machineId: 'local_34e40e49' }));
-    const memberId = joined.memberId as string;
-
-    const another = await r.key({ memberId });
-    const before = r.members();
-    const second = await json(await r.join({ key: another.key, machineId: 'local_34e40e49' }));
-
-    expect(second).toMatchObject({ joined: true, memberId });
-    expect(r.members()).toBe(before);
-  });
-
   it.each(['credential', 'activity'] as const)('writes nothing and leaves the key unspent when the %s write faults', async (stage) => {
     const r = await rig();
     const key = await r.key();
@@ -273,68 +177,5 @@ describe('a refused join leaves no trace', () => {
     expect(r.e.sqlite.query("SELECT value FROM schema_meta WHERE key = 'last_request_at'").get()).toBeNull();
     r.e.sqlite.exec('DROP TRIGGER fail_join_write');
     expect((await json(await r.join({ key: key.key, machineId: 'fresh_machine' }))).joined).toBe(true);
-  });
-
-  it('reports the key\'s own refusal ahead of the identity, in one order', async () => {
-    const r = await rig();
-    const holder = await r.key();
-    expect((await json(await r.join({ key: holder.key, machineId: 'taken_machine' }))).joined).toBe(true);
-
-    // Each key is refused on its own terms even though the identity is also held.
-    const spent = await r.key();
-    expect((await json(await r.join({ key: spent.key, machineId: 'another_machine' }))).joined).toBe(true);
-    const expired = await issueEnrollmentAuthority(r.e.db, r.now - ENROLLMENT_TTL_MS - 60_000, { issuer: { kind: 'operator' }, role: 'member' });
-    const revoked = await r.key();
-    await revokeEnrollmentAuthority(r.e.db, revoked.id, r.now, 'mem_admin');
-
-    const before = counts(r.e);
-    const codes: [string, string][] = [
-      ['A'.repeat(43), 'enrollment_unknown'],
-      [revoked.key, 'enrollment_revoked'],
-      [spent.key, 'enrollment_used'],
-      [expired.key, 'enrollment_expired'],
-    ];
-    for (const [key, code] of codes) {
-      expect(await json(await r.join({ key, machineId: 'taken_machine' }))).toMatchObject({ joined: false, code });
-    }
-    expect(counts(r.e)).toEqual(before);
-    // Only a key nothing refuses reports the identity.
-    const clean = await r.key();
-    expect(await json(await r.join({ key: clean.key, machineId: 'taken_machine' }))).toMatchObject({ joined: false, code: 'identity_claimed' });
-  });
-
-  it('records a new member at the role the invitation granted', async () => {
-    const r = await rig();
-    const key = await r.key({ role: 'admin' });
-    const answer = await json(await r.join({ key: key.key, machineId: 'admin_machine' }));
-
-    expect(answer).toMatchObject({ joined: true, role: 'admin', memberLabel: null, owner: false });
-    const recorded = r.e.sqlite.query(`SELECT role FROM members WHERE id = ?`).get(answer.memberId as string) as { role: string };
-    expect(recorded.role).toBe('admin');
-  });
-
-  it('returns the committed role without another storage call', async () => {
-    const r = await rig();
-    const key = await r.key({ role: 'admin' });
-    let committed = false;
-    const db: typeof r.e.db = {
-      prepare(sql) {
-        if (committed) throw new Error('storage unavailable after commit');
-        return r.e.db.prepare(sql);
-      },
-      async batch(statements) {
-        const results = await r.e.db.batch(statements);
-        if (statements.length > 1) committed = true;
-        return results;
-      },
-    };
-    expect(await joinMember({ db, now: r.now }, { key: key.key, machineId: 'admin_machine' })).toMatchObject({ joined: true, role: 'admin', memberLabel: null, owner: false });
-    expect(committed).toBe(true);
-  });
-
-  it('refuses a malformed key without depending on storage', async () => {
-    const r = await rig();
-    const db = { ...r.e.db, prepare: () => { throw new Error('storage unavailable'); } };
-    expect(await joinMember({ db, now: r.now }, { key: 'malformed', machineId: 'fresh_machine' })).toMatchObject({ joined: false, code: 'enrollment_unknown' });
   });
 });

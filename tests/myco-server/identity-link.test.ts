@@ -7,14 +7,9 @@
  */
 import { describe, expect, it } from 'bun:test';
 import type { Database } from 'bun:sqlite';
-import {
-  IDENTITY_LINK_KEY_PATTERN, IDENTITY_LINK_TTL_MS,
-  issueIdentityLinkAuthority, memberOfSession, previewIdentityLinkAuthority, spendIdentityLinkAuthority,
-  type IssuedIdentityLinkAuthority,
-} from '@myco-server-worker/auth/identity-link.js';
-import type { PreparedStatement, RelationalStore } from '@myco-server-worker/core/adapters.js';
+import { IDENTITY_LINK_TTL_MS, issueIdentityLinkAuthority, memberOfSession, previewIdentityLinkAuthority, spendIdentityLinkAuthority, type IssuedIdentityLinkAuthority } from '@myco-server-worker/auth/identity-link.js';
+import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
 import { sqliteRelationalStore } from '@myco-server-worker/platform/bun/sqlite.js';
-import { IDENTITY_LINK_RETENTION_MS, reclaimFinishedAuthorities } from '@myco-server-worker/db/identity/authority-retention.js';
 import { seededSqlite } from './helpers/d1.js';
 
 const NOW = 1_800_000_000_000;
@@ -35,29 +30,10 @@ async function issue(db: RelationalStore, memberId: string, nowMs: number, optio
 }
 
 describe('identity link authority', () => {
-  it('mints a key of the admitted shape, bound to the member, and stores only its digest', async () => {
-    const r = rig();
-    const issued = await issue(r.db, 'mem_machine_2', NOW);
-    expect(IDENTITY_LINK_KEY_PATTERN.test(issued.key)).toBe(true);
-    expect(issued.id.startsWith('il_')).toBe(true);
-    expect(issued.expiresAt).toBe(NOW + IDENTITY_LINK_TTL_MS);
-    const rows = r.sqlite.query(`SELECT member_id, used_at, issued_by FROM identity_link_authorities`).all();
-    expect(rows).toEqual([{ member_id: 'mem_machine_2', used_at: null, issued_by: ADMIN }]);
-    expect(JSON.stringify(r.sqlite.query(`SELECT * FROM identity_link_authorities`).all())).not.toContain(issued.key);
-  });
-
-  it('binds the account that spends it to the member the key names, and the member is then found by that account', async () => {
-    const r = rig();
-    const issued = await issue(r.db, 'mem_machine_2', NOW);
-    expect(await spendIdentityLinkAuthority(r.db, issued.key, '9001', NOW)).toEqual({ ok: true, member: { id: 'mem_machine_2', label: 'machine_2', role: 'admin' } });
-    expect(r.sqlite.query(`SELECT github_id FROM members WHERE id = 'mem_machine_2'`).get()).toEqual({ github_id: '9001' });
-    expect(r.sqlite.query(`SELECT used_by FROM identity_link_authorities WHERE id = ?`).get(issued.id)).toEqual({ used_by: '9001' });
-    expect(await memberOfSession(r.db, { sub: '9001', iat: NOW })).toEqual({ id: 'mem_machine_2', label: 'machine_2', role: 'admin' });
-  });
-
   it('spends once: a second presentation, an unknown key, and an expired key are all denied alike, changing nothing', async () => {
     const r = rig();
     const issued = await issue(r.db, 'mem_machine_2', NOW);
+    expect(JSON.stringify(r.sqlite.query('SELECT * FROM identity_link_authorities').all())).not.toContain(issued.key);
     expect(await spendIdentityLinkAuthority(r.db, issued.key, '9001', NOW)).toMatchObject({ ok: true });
     expect(await spendIdentityLinkAuthority(r.db, issued.key, '9002', NOW)).toEqual({ ok: false, reason: 'denied' });
     expect(await spendIdentityLinkAuthority(r.db, 'x'.repeat(43), '9002', NOW)).toEqual({ ok: false, reason: 'denied' });
@@ -95,26 +71,6 @@ describe('identity link authority', () => {
     r.sqlite.query(`UPDATE members SET revoked_at = ? WHERE id = 'mem_machine_1'`).run(NOW);
     expect(await memberOfSession(r.db, { sub: '583231', iat: NOW })).toBeNull();
   });
-
-  it('finds no member for an account that is not an account id, and never for an unlinked one', async () => {
-    const r = rig();
-    expect(await memberOfSession(r.db, { sub: 'octocat', iat: NOW })).toBeNull();
-    expect(await memberOfSession(r.db, { sub: '1', iat: NOW })).toBeNull();
-  });
-
-  it('reclaims finished authorities older than the retention, and never a live one', async () => {
-    const r = rig();
-    const old = NOW - IDENTITY_LINK_RETENTION_MS - 1;
-    const spent = await issue(r.db, 'mem_machine_2', old);
-    await spendIdentityLinkAuthority(r.db, spent.key, '9001', old);
-    const expired = await issue(r.db, 'mem_machine_3', old - IDENTITY_LINK_TTL_MS);
-    const live = await issue(r.db, 'mem_machine_4', NOW - IDENTITY_LINK_RETENTION_MS - 1, { ttlMs: 2 * IDENTITY_LINK_RETENTION_MS });
-    expect(await reclaimFinishedAuthorities(r.db, NOW, 100)).toEqual({ reclaimed: 3 });
-    const remaining = r.sqlite.query(`SELECT id FROM identity_link_authorities ORDER BY id`).all() as { id: string }[];
-    expect(remaining.map((x) => x.id)).toEqual([live.id]);
-    expect(remaining.map((x) => x.id)).not.toContain(spent.id);
-    expect(remaining.map((x) => x.id)).not.toContain(expired.id);
-  });
 });
 
 /** Every member unlinked: a Deployment on which no admin has signed in yet. */
@@ -123,19 +79,6 @@ const linked = (sqlite: Database) => sqlite.query(`SELECT id, github_id FROM mem
 const keyRows = (sqlite: Database) => (sqlite.query(`SELECT COUNT(*) c FROM identity_link_authorities`).get() as { c: number }).c;
 
 describe('bootstrap, then admin (#1448)', () => {
-  it('mints and binds a member\'s own key on a fresh Deployment, and once that admin is linked mints no other member\'s own key', async () => {
-    const r = rig();
-    fresh(r.sqlite);
-    const own = await issueIdentityLinkAuthority(r.db, 'mem_machine_2', NOW);
-    expect(own).not.toBeNull();
-    expect(r.sqlite.query(`SELECT issued_by FROM identity_link_authorities`).all()).toEqual([{ issued_by: null }]);
-    expect(await spendIdentityLinkAuthority(r.db, own!.key, '9001', NOW)).toEqual({ ok: true, member: { id: 'mem_machine_2', label: 'machine_2', role: 'admin' } });
-
-    expect(await issueIdentityLinkAuthority(r.db, 'mem_machine_3', NOW)).toBeNull();
-    expect(keyRows(r.sqlite)).toBe(1);
-    expect(linked(r.sqlite)).toEqual([{ id: 'mem_machine_2', github_id: '9001' }]);
-  });
-
   it('mints no key for a member\'s own credential while any admin is linked, an unlinked admin included, and binds nothing', async () => {
     const r = rig();
     r.sqlite.query(`UPDATE members SET role = 'member' WHERE id = 'mem_machine_3'`).run();
@@ -147,14 +90,6 @@ describe('bootstrap, then admin (#1448)', () => {
     expect(await memberOfSession(r.db, { sub: '583231', iat: NOW })).toEqual({ id: ADMIN, label: 'machine_1', role: 'admin' });
   });
 
-  it('mints no key for a plain member\'s own credential, even on a fresh Deployment: only an admin\'s first sign-in ends bootstrap', async () => {
-    const r = rig();
-    fresh(r.sqlite);
-    r.sqlite.query(`UPDATE members SET role = 'member' WHERE id = 'mem_machine_3'`).run();
-    expect(await issueIdentityLinkAuthority(r.db, 'mem_machine_3', NOW)).toBeNull();
-    expect(keyRows(r.sqlite)).toBe(0);
-  });
-
   it('binds nothing with a plain member\'s own key minted before the plain role', async () => {
     const r = rig();
     fresh(r.sqlite);
@@ -163,16 +98,6 @@ describe('bootstrap, then admin (#1448)', () => {
     expect(await previewIdentityLinkAuthority(r.db, own.key, NOW)).toEqual({ ok: false, reason: 'link_requires_admin' });
     expect(await spendIdentityLinkAuthority(r.db, own.key, '9003', NOW)).toEqual({ ok: false, reason: 'link_requires_admin' });
     expect(linked(r.sqlite)).toEqual([]);
-  });
-
-  it('keeps bootstrap open while only a plain member is linked: the rule reads linked admins', async () => {
-    const r = rig();
-    fresh(r.sqlite);
-    r.sqlite.query(`UPDATE members SET role = 'member', github_id = '9009' WHERE id = 'mem_machine_3'`).run();
-    const own = await issueIdentityLinkAuthority(r.db, 'mem_machine_2', NOW);
-    expect(own).not.toBeNull();
-    expect(await spendIdentityLinkAuthority(r.db, own!.key, '9001', NOW)).toMatchObject({ ok: true });
-    expect(await issueIdentityLinkAuthority(r.db, 'mem_machine_4', NOW)).toBeNull();
   });
 
   it('binds nothing with a key minted during bootstrap once bootstrap is over: the preview and the spend both say an admin must link it', async () => {

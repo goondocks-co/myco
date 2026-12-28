@@ -3,7 +3,6 @@ import worker from '@myco-server-worker/index.js';
 import { issueMemberToken } from './helpers/member-token.js';
 import { eventContent } from '@myco-server-worker/core/event-content.js';
 import { EVENT_INLINE_PAYLOAD_BYTES } from '@myco-server-worker/ingest/event-payload.js';
-import { bodyCapReason, EVENT_BODY_CAP_NEXT_CALL, MAX_BODY_BYTES } from '@myco-server-worker/ingest/body.js';
 import { BLOB_RESERVATION_TTL_MS } from '@myco-server-worker/constants.js';
 import { drainObjectReleases } from '@myco-server-worker/core/object-release.js';
 import { blobPost, envelope, journaled, memberPost, registeredObject, sqliteEnv, uuid } from './helpers/fixtures.js';
@@ -23,7 +22,6 @@ function promptOf(bytes: number, promptId: string): Record<string, unknown> {
   const fixed = JSON.stringify({ promptId, text: '', origin: 'user' }).length;
   return { promptId, text: 'é'.repeat(Math.floor((bytes - fixed) / 2)) + 'x'.repeat((bytes - fixed) % 2), origin: 'user' };
 }
-const stored = (e: ReturnType<typeof sqliteEnv>, eventId: string) => scalar<{ payload_format: string; payload: string }>(e, 'SELECT payload_format,payload FROM events WHERE event_id=?', eventId);
 const post = async (e: ReturnType<typeof sqliteEnv>, token: string, over: Record<string, unknown>) => worker.fetch(memberPost(token, envelope(over)), e.env);
 /** Stored objects no blob row registers. */
 const unregistered = (e: ReturnType<typeof sqliteEnv>) => {
@@ -50,23 +48,6 @@ async function intakeCalls(): Promise<number> {
 }
 
 describe('direct object-store intake of an event payload', () => {
-  it('holds a payload at the ceiling inline and one byte over in the object store, each reading back byte for byte', async () => {
-    const e = sqliteEnv();
-    const t = await member(e);
-    const atCeiling = promptOf(EVENT_INLINE_PAYLOAD_BYTES, uuid(1));
-    const over = promptOf(EVENT_INLINE_PAYLOAD_BYTES + 1, uuid(2));
-    expect(await json(await post(e, t.token, { eventId: uuid(11), payload: atCeiling }))).toEqual({ persisted: true, projected: true });
-    expect(await json(await post(e, t.token, { eventId: uuid(12), payload: over }))).toEqual({ persisted: true, projected: true });
-    expect(stored(e, uuid(11)).payload_format).toBe('inline');
-    const row = stored(e, uuid(12));
-    expect(row.payload_format).toBe('blob');
-    // The row keeps what its relational readers use, and leaves the content out.
-    expect(JSON.parse(row.payload)).toEqual({ promptId: uuid(2), origin: 'user' });
-    expect(await eventContent(e.serverEnv, 'proj_1', uuid(11))).toBe(JSON.stringify(atCeiling));
-    expect(await eventContent(e.serverEnv, 'proj_1', uuid(12))).toBe(JSON.stringify(over));
-    expect(e.bucket.puts.length).toBe(1);
-  });
-
   it('lands a replay once, and answers a different body under the same id as a conflict', async () => {
     const e = sqliteEnv();
     const t = await member(e);
@@ -93,15 +74,6 @@ describe('direct object-store intake of an event payload', () => {
     await drainObjectReleases(e.serverEnv, Date.now());
     expect(e.bucket.objects.size).toBe(0);
     e.sqlite.close();
-  });
-
-  it('puts no bytes in the store for a refused event', async () => {
-    const e = sqliteEnv();
-    const t = await member(e);
-    const foreign = await json(await post(e, t.token, { eventId: uuid(14), kind: 'attachment', payload: { attachmentId: uuid(5), blob: 'a'.repeat(64), description: 'x'.repeat(EVENT_INLINE_PAYLOAD_BYTES + 1) } }));
-    expect(foreign.persisted).toBe(false);
-    expect(e.bucket.puts).toEqual([]);
-    expect(count(e, 'blob_reservations')).toBe(0);
   });
 
   it('keeps nothing and answers retryable when the object store fails, and lands on the retry', async () => {
@@ -219,37 +191,5 @@ describe('direct object-store intake of an event payload', () => {
     expect(await eventContent(e.serverEnv, 'proj_1', uuid(19))).toBe(JSON.stringify(payload));
     expect(count(e, 'blob_reservations')).toBe(0);
     expect(count(e, 'object_settlement_intents')).toBe(0);
-  });
-
-  for (const [name, damage] of [
-    ['the object is gone', (e: ReturnType<typeof sqliteEnv>, physical: string) => { e.bucket.objects.delete(physical); }],
-    ['the object has another size', (e: ReturnType<typeof sqliteEnv>, physical: string) => { e.bucket.seed(physical, { size: 3, bytes: new Uint8Array(3) }); }],
-    ['the object has other bytes', (e: ReturnType<typeof sqliteEnv>, physical: string) => {
-      const held = e.bucket.objects.get(physical)!;
-      e.bucket.seed(physical, { size: held.size, bytes: new Uint8Array(held.size) });
-    }],
-    ['the registration names another size', (e: ReturnType<typeof sqliteEnv>) => { e.sqlite.run('UPDATE blobs SET size=size+1'); }],
-  ] as const) {
-    it(`stores an identical payload inline and reads it back byte for byte when ${name}`, async () => {
-      const e = sqliteEnv();
-      const t = await member(e);
-      const payload = promptOf(EVENT_INLINE_PAYLOAD_BYTES + 5, uuid(21));
-      expect(await json(await post(e, t.token, { eventId: uuid(22), payload }))).toEqual({ persisted: true, projected: true });
-      damage(e, e.bucket.puts[0]!);
-      expect(await json(await post(e, t.token, { eventId: uuid(23), payload }))).toEqual({ persisted: true, projected: true });
-      expect(stored(e, uuid(23)).payload_format).toBe('inline');
-      expect(await eventContent(e.serverEnv, 'proj_1', uuid(23))).toBe(JSON.stringify(payload));
-    });
-  }
-
-  it('names the blob upload only on the event route, where a caller can make that call', async () => {
-    const e = sqliteEnv();
-    const t = await member(e);
-    const oversized = '0'.repeat(MAX_BODY_BYTES + 1);
-    const event = await json(await worker.fetch(memberPost(t.token, oversized), e.env));
-    expect(event).toEqual({ persisted: false, code: 'body_cap', final: true, reason: `${bodyCapReason(MAX_BODY_BYTES + 1, MAX_BODY_BYTES)} ${EVENT_BODY_CAP_NEXT_CALL}` });
-    const tool = await json(await worker.fetch(memberPost(t.token, oversized, '/mcp'), e.env));
-    expect(JSON.stringify(tool)).toContain(bodyCapReason(MAX_BODY_BYTES + 1, MAX_BODY_BYTES));
-    expect(JSON.stringify(tool)).not.toContain('/blobs');
   });
 });

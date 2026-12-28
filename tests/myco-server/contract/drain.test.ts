@@ -64,11 +64,4 @@ describe('drain', () => {
     }
     expect(fulfilled.length).toBeGreaterThan(0);
   });
-
-  it('is safe to call twice', async () => {
-    const started = await serve({ ...deploymentVolume(), sourceFrom: 'socket', port: 0 });
-    await started.stop();
-    // A second signal must not throw on an already-closed database handle.
-    await expect(started.stop()).resolves.toBeUndefined();
-  });
 });

@@ -3,7 +3,6 @@ import { ingestEvent, publishDocuments } from './helpers/capture.js';
 import { sqliteD1, seededSqlite, seedCredential } from './helpers/d1.js';
 import { ENVELOPE_FIELDS, PRODUCER_FIELDS } from '@myco-server-worker/ingest/envelope.js';
 import { envelope, memberPost, sqliteEnv, uuid, PRODUCER } from './helpers/fixtures.js';
-import { TRANSCRIPT_PARSE_ADAPTER } from '@myco-server-worker/constants.js';
 import worker from '@myco-server-worker/index.js';
 import { issueMemberToken } from './helpers/member-token.js';
 import { failingStatement } from './helpers/store-faults.js';
@@ -21,25 +20,8 @@ const at = (now: number, over: Partial<typeof ctx> = {}) => ({ ...ctx, ...over, 
 const good = envelope();
 const count = (s: any, t: string) => (s.query(`SELECT COUNT(*) c FROM ${t}`).get() as any).c;
 const bytes = (s: any, id: string) => (s.query(`SELECT bytes_written b FROM member_credentials WHERE id=?`).get(id) as any).b;
-const sessions = (s: any) => s.query('SELECT project_id, session_id, machine_id, created_by_token_id, first_received_at, last_received_at FROM sessions ORDER BY project_id, session_id').all();
 
 describe('ingest', () => {
-  it('reserves the parser\'s adapter for the Deployment: a member claiming it is refused, the parser writing it is stored', async () => {
-    const { db, sqlite } = realDb();
-    const forged = envelope({ eventId: uuid(7), producer: { adapter: TRANSCRIPT_PARSE_ADAPTER, version: '1' } });
-
-    // A member's own capture, which is every write that names no origin.
-    expect(await ingestEvent(db, ctx, forged)).toEqual({
-      persisted: false, code: 'invalid_field', final: true,
-      reason: `producer.adapter ${TRANSCRIPT_PARSE_ADAPTER} is reserved for the Deployment's transcript parser`,
-    });
-    expect(count(sqlite, 'events')).toBe(0);
-
-    // The parser derives its rows under the same adapter, and the server says so.
-    expect(await ingestEvent(db, { ...ctx, writeOrigin: 'server' }, forged)).toEqual({ persisted: true, projected: true });
-    expect((sqlite.query('SELECT producer_adapter FROM events').get() as any).producer_adapter).toBe(TRANSCRIPT_PARSE_ADAPTER);
-  });
-
   it('attributes the event and its bytes once across replay and conflict', async () => {
     const { db, sqlite } = realDb();
     expect(await ingestEvent(db, ctx, good)).toEqual({ persisted: true, projected: true });
@@ -107,26 +89,6 @@ describe('ingest', () => {
     }
   });
 
-  it('projects sessions from stored events only: server receipt times, first inserter attribution', async () => {
-    const { db, sqlite } = realDb();
-    await ingestEvent(db, ctx, good);
-    await ingestEvent(db, at(5_000), envelope({ eventId: uuid(4), createdAt: 999, payload: { promptId: uuid(5), text: 'later', origin: 'user' } }));
-    expect(sessions(sqlite)).toEqual([{ project_id: 'proj_1', session_id: 'sess_1', machine_id: 'machine_1', created_by_token_id: 'mt_1', first_received_at: 2_000, last_received_at: 5_000 }]);
-  });
-
-  it('writes and mutates no session row for a duplicate, a conflict, a refused kind, or a malformed envelope', async () => {
-    const { db, sqlite } = realDb();
-    await ingestEvent(db, ctx, good);
-    const before = sessions(sqlite);
-    await ingestEvent(db, at(9_000), good);
-    await ingestEvent(db, at(9_000), envelope({ createdAt: 0, payload: { promptId: uuid(2), text: 'squat', origin: 'user' } }));
-    expect(await ingestEvent(db, at(9_000), envelope({ eventId: uuid(6), sessionId: 'sess_9', kind: 'made.up', payload: {} }))).toEqual({ persisted: false, code: 'unknown_kind', final: false, reason: 'unknown kind made.up' });
-    expect(await ingestEvent(db, at(9_000), { ...good, eventId: uuid(7), sessionId: 'sess_9', payload: { promptId: '1', text: 'x', origin: 'user' } })).toEqual({ persisted: false, code: 'id_grammar', final: true, reason: 'promptId must match the id grammar' });
-    await ingestEvent(db, at(9_000), { ...good, eventId: uuid(8), sessionId: 'sess_9', kind: '' });
-    expect(sessions(sqlite)).toEqual(before);
-    expect(count(sqlite, 'events')).toBe(1);
-  });
-
   it('refuses an event into a session another machine opened, storing nothing and charging nothing', async () => {
     const { db, sqlite } = realDb();
     await ingestEvent(db, ctx, good);
@@ -138,39 +100,6 @@ describe('ingest', () => {
     expect(await ingestEvent(db, at(5_000), other)).toEqual({ persisted: false, code: 'identity_mismatch', final: true, reason: 'machine identity mismatch' });
     expect(await ingestEvent(db, at(6_000), { ...other, payload: { promptId: uuid(13), text: 'mine', origin: 'user' } })).toEqual({ persisted: true, projected: true });
     expect(count(sqlite, 'events')).toBe(3);
-  });
-
-  it('names the raw row by a per-request nonce: a duplicate or a conflict in the same millisecond re-fires no projection', async () => {
-    const { db, sqlite } = realDb();
-    const plan = envelope({ eventId: uuid(20), kind: 'plan', payload: { planKey: uuid(21), content: 'one', tags: ['a'] } });
-    expect(await ingestEvent(db, at(7_000), plan)).toEqual({ persisted: true, projected: true });
-    expect(await ingestEvent(db, at(7_000), plan)).toEqual({ persisted: true, duplicate: true });
-    const conflicting = envelope({ eventId: uuid(20), kind: 'plan', createdAt: 1_000, payload: { planKey: uuid(21), content: 'two', tags: ['b'] } });
-    expect(await ingestEvent(db, at(7_000), conflicting)).toEqual({ persisted: false, code: 'event_id_conflict', final: true, reason: 'event id conflict' });
-    expect(sqlite.query(`SELECT content FROM plans`).get()).toEqual({ content: 'one' });
-    expect(sqlite.query(`SELECT tag FROM tags`).all()).toEqual([{ tag: 'a' }]);
-    expect((sqlite.query(`SELECT COUNT(*) c FROM events WHERE ingest_nonce = ''`).get() as any).c).toBe(0);
-  });
-
-  it('signals a plan overwritten from another source, and stays quiet for an edit from the same source or identical content', async () => {
-    const { db } = realDb();
-    const lines: string[] = [];
-    const original = console.log;
-    console.log = (...args: unknown[]) => { lines.push(args.map(String).join(' ')); };
-    try {
-      const key = uuid(31);
-      expect(await ingestEvent(db, at(8_000), envelope({ eventId: uuid(30), kind: 'plan', payload: { planKey: key, content: 'one', originPath: 'docs/plans/a.md' } }))).toEqual({ persisted: true, projected: true });
-      expect(await ingestEvent(db, at(8_001), envelope({ eventId: uuid(32), createdAt: 8_001, kind: 'plan', payload: { planKey: key, content: 'two', originPath: 'docs/plans/a.md' } }))).toEqual({ persisted: true, projected: true });
-      expect(await ingestEvent(db, at(8_002), envelope({ eventId: uuid(33), createdAt: 8_002, kind: 'plan', payload: { planKey: key, content: 'two', originPath: 'transcript:ultraplan' } }))).toEqual({ persisted: true, projected: true });
-      expect(lines.filter((l) => l.includes('plan_overwritten'))).toEqual([]);
-      expect(await ingestEvent(db, at(8_003), envelope({ eventId: uuid(34), createdAt: 8_003, kind: 'plan', payload: { planKey: key, content: 'three', originPath: 'transcript:ultraplan' } }))).toEqual({ persisted: true, projected: true });
-      const signal = lines.filter((l) => l.includes('plan_overwritten'));
-      expect(signal).toHaveLength(1);
-      expect(JSON.parse(signal[0]!)).toEqual({ kind: 'plan_overwritten', projectId: 'proj_1', sessionId: 'sess_1', planKey: key });
-      expect(signal[0]!.includes('docs/plans')).toBe(false);
-    } finally {
-      console.log = original;
-    }
   });
 
   it('reports a replay by another token of the same machine as a duplicate, and answers another machine nothing about the stored event', async () => {

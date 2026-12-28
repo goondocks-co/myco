@@ -6,7 +6,7 @@
  * The server's declarations (`core/spores.ts`, `read/plans.ts`) pull in the
  * server's runtime modules, which this dashboard's build does not carry, so the
  * shapes are declared here and held to the server's by
- * `tests/myco-server/knowledge-wire.test.ts`, which the tests typecheck
+ * `tests/myco-server/wire-types/knowledge.ts`, which the tests typecheck
  * compiles. This file imports nothing, so that check can read it outside the
  * dashboard.
  */

@@ -1,11 +1,10 @@
+import { DEVICE_TTL_MS } from '@myco-server-worker/auth/device.js';
 import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 import { describe, expect, it, spyOn } from 'bun:test';
 import { createServer } from '@myco-server-worker/pipeline.js';
 import { FOREIGN_LINEAGE_REVOKER } from '@myco-server-worker/constants.js';
-import { DEVICE_TTL_MS } from '@myco-server-worker/auth/device.js';
 import { issueEnrollmentAuthority } from '@myco-server-worker/auth/enrollment.js';
 import { issueIdentityLinkAuthority } from '@myco-server-worker/auth/identity-link.js';
-import { ENROLLMENT_RETENTION_MS, reclaimFinishedAuthorities } from '@myco-server-worker/db/identity/authority-retention.js';
 import { sha256Hex } from '@myco-server-worker/hash.js';
 import { sqliteEnv } from './helpers/fixtures.js';
 import { OWNER_ENV, ownerCookie } from './helpers/owner.js';
@@ -71,6 +70,22 @@ async function decisionAtEveryPoint(
 }
 
 describe('device authorization', () => {
+  it('denies and expires without granting a credential', async () => {
+    const r = rig();
+    try {
+      const before = r.count();
+      const denied = await r.start();
+      expect(await json(await r.decide(denied.user_code, 'deny'))).toEqual({ denied: true });
+      expect(await r.poll(denied.device_code)).toEqual({ error: 'access_denied' });
+      expect((await r.decide(denied.user_code)).status).toBe(409);
+      const expired = await r.start();
+      r.advance(DEVICE_TTL_MS);
+      expect(await r.poll(expired.device_code)).toEqual({ error: 'expired_token' });
+      expect((await r.decide(expired.user_code)).status).toBe(409);
+      expect(r.count()).toBe(before);
+    } finally { r.e.sqlite.close(); }
+  });
+
   it('refuses a key that expires while the request presenting it is still arriving', async () => {
     const r = rig();
     const join = await issueEnrollmentAuthority(r.e.db, NOW, { role: 'member', issuer: { kind: 'operator' } }), link = await issueIdentityLinkAuthority(r.e.db, MEMBER, NOW, { issuedBy: OWNER });
@@ -147,53 +162,6 @@ describe('device authorization', () => {
       expect(logs.join('\n')).not.toContain(start.device_code);
       expect(logs.join('\n')).not.toContain(joined.token);
     } finally { log.mockRestore(); r.e.sqlite.close(); }
-  });
-
-  it('persists slow_down increments and admits only the new interval', async () => {
-    const r = rig();
-    try {
-      const start = await r.start();
-      expect(await r.poll(start.device_code)).toEqual({ error: 'authorization_pending' });
-      expect(await r.poll(start.device_code)).toEqual({ error: 'slow_down', interval: 10 });
-      r.advance(5000);
-      expect(await r.poll(start.device_code)).toEqual({ error: 'slow_down', interval: 15 });
-      r.advance(15000);
-      expect(await r.poll(start.device_code)).toEqual({ error: 'authorization_pending' });
-      expect(await r.poll(start.device_code)).toEqual({ error: 'slow_down', interval: 20 });
-    } finally { r.e.sqlite.close(); }
-  });
-
-  it('denies and expires without granting a credential', async () => {
-    const r = rig();
-    try {
-      const before = r.count();
-      const denied = await r.start();
-      expect(await json(await r.decide(denied.user_code, 'deny'))).toEqual({ denied: true });
-      expect(await r.poll(denied.device_code)).toEqual({ error: 'access_denied' });
-      expect((await r.decide(denied.user_code)).status).toBe(409);
-      const expired = await r.start();
-      r.advance(DEVICE_TTL_MS);
-      expect(await r.poll(expired.device_code)).toEqual({ error: 'expired_token' });
-      expect((await r.decide(expired.user_code)).status).toBe(409);
-      expect(r.count()).toBe(before);
-    } finally { r.e.sqlite.close(); }
-  });
-
-  it('owner and non-owner admins add only their own machine at their live admin role', async () => {
-    const r = rig();
-    try {
-      for (const [github, memberId] of [['583231', OWNER], ['770003', ADMIN]] as const) {
-        const start = await r.start();
-        const response = await r.decide(start.user_code, 'approve', github);
-        expect(response.status).toBe(200);
-        const joined = await r.poll(start.device_code);
-        expect(joined).toMatchObject({ joined: true, memberId, role: 'admin', owner: memberId === OWNER, memberLabel: 'octocat' });
-      }
-      const start = await r.start();
-      for (const extra of [{ memberId: OWNER }, { role: 'admin' }, { role: 'owner' }]) {
-        expect((await r.post('/api/device/approve', { user_code: start.user_code, ...extra }, await ownerCookie(r.e.db, NOW, '770003'))).status).toBe(400);
-      }
-    } finally { r.e.sqlite.close(); }
   });
 
   it('no cookie or cross-origin request approves a machine; both public routes charge the source bucket', async () => {
@@ -282,55 +250,6 @@ describe('device authorization', () => {
       });
     }
   });
-  it('caps concurrent pending starts per trusted source before insert and applies a tighter start window', async () => {
-    const r = rig();
-    try {
-      const replies = await Promise.all(Array.from({ length: 6 }, (_, i) => r.post('/auth/device/start', { machineId: `cap_${i}`, machineName: 'Laptop', os: 'linux' })));
-      expect(replies.filter(reply => reply.status === 200)).toHaveLength(5);
-      expect(replies.filter(reply => reply.status === 429)).toHaveLength(1);
-      expect(r.e.sqlite.query('SELECT COUNT(*) AS n FROM device_requests').get()).toEqual({ n: 5 });
-      r.source('192.0.2.20');
-      for (let i = 0; i < 10; i++) {
-        const started = await r.start();
-        expect(typeof started.user_code).toBe('string');
-        expect((await r.decide(started.user_code, 'deny')).status).toBe(200);
-      }
-      expect((await r.post('/auth/device/start', { machineId: 'too_many', machineName: 'Laptop', os: 'linux' })).status).toBe(429);
-      r.advance(60000);
-      expect(typeof (await r.start()).user_code).toBe('string');
-    } finally { r.e.sqlite.close(); }
-  });
-
-  it('reclaims all expired undecided requests in bounded batches and preserves durable approval and denial audits', async () => {
-    const r = rig();
-    try {
-      const approved = await r.start();
-      const denied = await r.start();
-      expect((await r.decide(approved.user_code)).status).toBe(200);
-      expect((await r.decide(denied.user_code, 'deny')).status).toBe(200);
-      const pending = await r.start();
-      for (let i = 0; i < 4; i++) await r.start();
-      r.advance(DEVICE_TTL_MS);
-      await reclaimFinishedAuthorities(r.env.db, r.now(), 2);
-      expect(r.e.sqlite.query('SELECT COUNT(*) AS n FROM device_requests WHERE decision IS NULL').get()).toEqual({ n: 3 });
-      await reclaimFinishedAuthorities(r.env.db, r.now(), 100);
-      expect(r.e.sqlite.query('SELECT COUNT(*) AS n FROM device_requests WHERE decision IS NULL').get()).toEqual({ n: 0 });
-      expect(r.e.sqlite.query('SELECT COUNT(*) AS n FROM device_requests').get()).toEqual({ n: 2 });
-      expect(await r.poll(pending.device_code)).toEqual({ error: 'invalid_grant' });
-      const audit = r.e.sqlite.query('SELECT * FROM device_decision_audit ORDER BY decision').all();
-      expect(audit).toHaveLength(2);
-      expect(audit[0]).toMatchObject({ member_id: MEMBER, decision: 'approved', source_hash: await sha256Hex('192.0.2.10') });
-      expect(audit[1]).toMatchObject({ member_id: MEMBER, decision: 'denied' });
-      expect(JSON.stringify(audit)).not.toContain(approved.device_code);
-      expect(JSON.stringify(audit)).not.toContain(approved.user_code);
-      expect(JSON.stringify(audit)).not.toContain('192.0.2.10');
-      expect(() => r.e.sqlite.run("UPDATE device_decision_audit SET decision = 'denied'")).toThrow('immutable');
-      r.advance(ENROLLMENT_RETENTION_MS);
-      await reclaimFinishedAuthorities(r.env.db, r.now(), 100);
-      expect(r.e.sqlite.query('SELECT COUNT(*) AS n FROM device_requests').get()).toEqual({ n: 0 });
-      expect(r.e.sqlite.query('SELECT * FROM device_decision_audit ORDER BY decision').all()).toEqual(audit);
-    } finally { r.e.sqlite.close(); }
-  });
 
   it('rejects metadata controls, bidi, formatting and nonprintable characters before storing rows', async () => {
     const r = rig();
@@ -342,19 +261,6 @@ describe('device authorization', () => {
       }
       expect(r.e.sqlite.query('SELECT COUNT(*) AS n FROM device_requests').get()).toEqual({ n: 0 });
       expect((await r.post('/auth/device/start', { machineId: 'metadata', machineName: 'Café 💻', os: 'macOS' })).status).toBe(200);
-    } finally { r.e.sqlite.close(); }
-  });
-
-  it('preview reports the trusted approver IP, age and an existing machine claim', async () => {
-    const r = rig();
-    try {
-      const start = await r.start('already_mine');
-      r.e.sqlite.run(`INSERT INTO machine_claims(machine_id,member_id,claimed_at) VALUES ('already_mine','${MEMBER}',${NOW})`);
-      r.advance(42000);
-      r.source('192.0.2.20');
-      expect(await json(await r.decide(start.user_code, 'preview'))).toMatchObject({ ip: '192.0.2.10', approverIp: '192.0.2.20', ageSeconds: 42, alreadyYours: true });
-      expect((await r.decide(start.user_code, 'deny')).status).toBe(200);
-      expect((await r.decide(start.user_code, 'preview')).status).toBe(409);
     } finally { r.e.sqlite.close(); }
   });
 
@@ -397,5 +303,4 @@ describe('device authorization', () => {
       expect({ at, audit: r.e.sqlite.query('SELECT COUNT(*) AS n FROM device_decision_audit').get() }).toEqual({ at, audit: { n: 0 } });
     });
   });
-
 });

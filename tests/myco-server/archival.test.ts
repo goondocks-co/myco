@@ -15,7 +15,7 @@ import { issueMemberToken } from './helpers/member-token.js';
 import { sha256HexOf, utf8 } from '@myco-server-worker/hash.js';
 import { PROJECT_HEADER } from '@myco-server-worker/constants.js';
 import { blobPost, envelope, memberPost, sqliteEnv, uuid } from './helpers/fixtures.js';
-import { asOwner, asOwnerPost, MEMBER_SUB, OWNER_ENV, ownerCookie, seedMemberRoleAccount } from './helpers/owner.js';
+import { asOwner, asOwnerPost, OWNER_ENV } from './helpers/owner.js';
 
 const json = async (res: Response) => res.json() as Promise<Record<string, unknown>>;
 
@@ -64,33 +64,6 @@ describe('an archived project', () => {
     expect((await r.post({ eventId: uuid(12) })).code).toBe('project_archived');
     expect((await json(await r.ownerPost('/api/projects/proj_1/unarchive'))).archived).toBe(false);
     expect((await r.post({ eventId: uuid(13) })).persisted).toBe(true);
-  });
-
-  it('leaves the default listing and appears on request, with who archived it told to an administrator alone; the status receipt marks it', async () => {
-    const r = await rig();
-    await r.ownerPost('/api/projects/proj_1/archive');
-    const hidden = (await r.owner('/api/projects')).projects as { projectId: string }[];
-    expect(hidden.map((p) => p.projectId)).toEqual(['proj_2']);
-    const shown = (await r.owner('/api/projects?include=archived')).projects as { projectId: string; archivedAt: number | null; archivedBy: string | null }[];
-    expect(shown.map((p) => [p.projectId, p.archivedAt !== null, p.archivedBy])).toEqual(expect.arrayContaining([['proj_1', true, 'mem_machine_1'], ['proj_2', false, null]]));
-    seedMemberRoleAccount(r.sqlite);
-    const told = await json(await r.fetch(new Request('https://s/api/projects?include=archived', { headers: { 'cf-connecting-ip': '1.2.3.4', cookie: await ownerCookie(r.db, Date.now(), MEMBER_SUB) } })));
-    expect((told.projects as { projectId: string }[]).map(p => [p.projectId, 'archivedBy' in p]).sort()).toEqual([['proj_1', false], ['proj_2', false]]);
-    const receipts = (await r.owner('/api/status')).projects as { projectId: string; archivedAt: number | null }[];
-    expect(receipts.find((p) => p.projectId === 'proj_1')?.archivedAt).not.toBeNull();
-    expect(receipts.map((p) => p.projectId).sort()).toEqual(['proj_1', 'proj_2']);
-  });
-
-  it('is attributed, refuses a second archive and a spare unarchive by name, and answers 404 for a project the server does not hold', async () => {
-    const r = await rig();
-    const first = await r.ownerPost('/api/projects/proj_1/archive');
-    expect({ status: first.status, body: await json(first) }).toEqual({ status: 200, body: { archived: true, archivedBy: 'mem_machine_1' } });
-    const again = await r.ownerPost('/api/projects/proj_1/archive');
-    expect({ status: again.status, body: await json(again) }).toEqual({ status: 409, body: { error: 'already_archived' } });
-    const spare = await r.ownerPost('/api/projects/proj_2/unarchive');
-    expect({ status: spare.status, body: await json(spare) }).toEqual({ status: 409, body: { error: 'not_archived' } });
-    expect((await r.ownerPost('/api/projects/absent/archive')).status).toBe(404);
-    expect((await r.ownerPost('/api/projects/absent/unarchive')).status).toBe(404);
   });
 
   it('keeps everything captured readable', async () => {

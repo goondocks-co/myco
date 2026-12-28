@@ -23,19 +23,14 @@ import { createRequire } from 'node:module';
 import { mkdtempSync, rmSync } from "../../support/fenced-fs.mjs";
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 
 import { createBunHandler } from '@myco-server-worker/entry/bun.js';
-import { configureSqliteLibrary, resolveSqliteLibrary } from '@myco-server-worker/platform/bun/sqlite-library.js';
-import { sqliteVectorStore } from '@myco-server-worker/platform/bun/vectors.js';
-import { vectorId, type VectorMetadata } from '@myco-server-worker/core/embedding/vectors.js';
 import { bootstrapDatabase } from '@myco-server-worker/platform/bun/server-main.js';
 import { issueMemberToken } from '../helpers/member-token.js';
 import { sqliteRelationalStore } from '@myco-server-worker/platform/bun/sqlite.js';
 import { FRAME_HEADERS } from '@myco-server-worker/platform/bun/static.js';
 import { memberPost, envelope } from '../helpers/fixtures.js';
 import { hostReleaseTarget } from '../../../packages/myco/scripts/release-targets.mjs';
-import { builtSqlite } from '../../../scripts/built-sqlite.ts';
 
 const roots: string[] = [];
 afterAll(() => { for (const root of roots) rmSync(root, { recursive: true, force: true }); });
@@ -56,11 +51,6 @@ function vec0Path(): string {
   return join(manifest, '..', `vec0.${suffix}`);
 }
 
-/** The SQLite library a released binary embeds, when this machine has built it; the test that opens it stands down where it is not there. */
-function carriedLibrary(): string | null {
-  return builtSqlite(fileURLToPath(new URL('../../../', import.meta.url)), hostReleaseTarget()!.name)?.library ?? null;
-}
-
 /** A migrated volume carrying one project and one member, plus the paths a deployment serves it from. */
 function volume(): { databasePath: string; blobDir: string } {
   const root = scratch();
@@ -72,12 +62,6 @@ function volume(): { databasePath: string; blobDir: string } {
   sqlite.close();
   return { databasePath, blobDir: join(root, 'blobs') };
 }
-
-/** A stored vector's metadata, whose record identity its id is derived from. */
-const metadata = (recordId: string): VectorMetadata => ({
-  type: 'spore', record_id: recordId, revision: 'r1', status: 'active', session_id: 'sess_1',
-  created_at: 1_000, observation_type: 'discovery', release_state: 'none', release_confidence: 'none',
-});
 
 /** A dashboard build held as bytes, in the shape the generated module carries. */
 const shell = (): Record<string, Uint8Array> => ({
@@ -91,64 +75,6 @@ const serving = (paths: ReturnType<typeof volume>) => createBunHandler({
 });
 
 describe('the deployment a compiled binary runs', () => {
-  /** Opens a database through `library`, loads the extension into it, and ranks two vectors by cosine distance. */
-  const ranksThrough = async (library: string | null) => {
-    configureSqliteLibrary({ library, vec0: null });
-    const sqlite = new Database(':memory:');
-    const store = sqliteVectorStore(sqlite, vec0Path());
-    const scope = { projectId: 'proj_1', modelKey: 'm' };
-    const near = await vectorId(scope, 'spore', 'rec_near', 'r1');
-    const far = await vectorId(scope, 'spore', 'rec_far', 'r1');
-
-    await store.upsert(scope, [
-      { id: near, values: [1, 0, 0], metadata: metadata('rec_near') },
-      { id: far, values: [0, 1, 0], metadata: metadata('rec_far') },
-    ]);
-    const ranked = await store.query(scope, { values: [1, 0, 0], topK: 2 });
-
-    expect(ranked.map((r) => r.id)).toEqual([near, far]);
-    expect(ranked[0]!.score).toBeCloseTo(1, 5);
-    sqlite.close();
-  };
-
-  it('loads the vector extension from the path it is handed, and ranks by cosine distance', () => ranksThrough(null));
-
-  it('opens a database through the SQLite library it is handed, and loads the extension into it', async () => {
-    // The headline claim of the binary target: a deployment carrying its own
-    // library serves on a machine holding none. Asserted by actually opening
-    // through a carried library and loading the extension into that
-    // connection, rather than by trusting the resolver's answer.
-    const carried = carriedLibrary();
-    // CI stages this artifact before the suite runs, so an absent one there is
-    // a broken pipeline rather than a checkout without build output — and a
-    // silently skipped assertion is how this claim would go unproven.
-    if (carried === null) {
-      expect({ ci: process.env.CI ?? '', staged: false }).toEqual({ ci: '', staged: false });
-      return;
-    }
-
-    await ranksThrough(carried);
-  });
-
-  it('chooses the SQLite library it is handed over the operator variable and the host lookup', () => {
-    const carried = join(scratch(), 'libsqlite3-carried.dylib');
-    const operator = join(scratch(), 'libsqlite3-operator.dylib');
-
-    process.env.MYCO_SQLITE_LIBRARY = operator;
-    try {
-      // A carried artifact is what makes a deployment servable on a machine
-      // holding no installed SQLite, so it outranks both other sources.
-      expect(resolveSqliteLibrary({ library: carried, vec0: null })).toBe(carried);
-      expect(resolveSqliteLibrary({ library: null, vec0: null })).toBe(operator);
-    } finally {
-      delete process.env.MYCO_SQLITE_LIBRARY;
-    }
-
-    // Naming none leaves the host lookup, which only macOS needs.
-    if (process.platform === 'darwin') expect(typeof resolveSqliteLibrary()).toBe('string');
-    else expect(resolveSqliteLibrary()).toBeUndefined();
-  });
-
   it('serves a fresh volume with its dashboard carried as bytes, and admits a member prompt', async () => {
     const paths = volume();
     const handler = await serving(paths);

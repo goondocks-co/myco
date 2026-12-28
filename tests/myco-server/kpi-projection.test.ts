@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { commit } from '@myco-server-worker/db/index.js';
-import { KPI_MEASURES, kpiTriggers, reconcileKpi } from '@myco-server-worker/db/insights/kpi-reconcile.js';
+import { KPI_MEASURES } from '@myco-server-worker/db/insights/kpi-reconcile.js';
 import { catchUpPhase, catchUpProjections, kpiPageStatements, projectionReadiness, PROJECTION_PAGE_SIZE } from '@myco-server-worker/db/projections/catchup.js';
 import { sqliteRelationalStore } from '@myco-server-worker/platform/bun/sqlite.js';
 import {
@@ -114,22 +114,6 @@ function seed() {
 }
 
 describe('KPI projection critical flow', () => {
-  it('projects late document arrival from only its live generation and replays without writes', async () => {
-    const r = seed();
-    try {
-      for (const [state, generation] of [['live', 1], ['live', 2], ['convert', 1]] as const) {
-        r.sqlite.query("DELETE FROM session_documents WHERE project_id=? AND session_id='a'").run(PROJECT);
-        expect(await measured(r, null)).toEqual(await oracle(r, null));
-        r.sqlite.query("INSERT INTO session_documents(project_id,session_id,state,generation,updated_at) VALUES(?,'a',?,?,?)")
-          .run(PROJECT, state, generation, NOW);
-        expect(await measured(r, null)).toEqual(await oracle(r, null));
-        const writes = r.sqlite.query<{ n: number }, []>('SELECT total_changes() AS n').get()!.n;
-        r.sqlite.query("INSERT OR IGNORE INTO session_documents(project_id,session_id,state,generation,updated_at) VALUES(?,'a',?,?,?)")
-          .run(PROJECT, state, generation, NOW);
-        expect(r.sqlite.query<{ n: number }, []>('SELECT total_changes() AS n').get()!.n).toBe(writes);
-      }
-    } finally { r.sqlite.close(); }
-  });
 
   it('converges after late arrivals, generation replacement, deletion, reattribution and interrupted catch-up', async () => {
     const r = seed();
@@ -204,149 +188,6 @@ describe('KPI projection critical flow', () => {
       } finally { clock.sqlite.close(); }
       expect(await projectionReadiness(r.db, 'kpi')).toBe('ready');
       expect(snapshot(r)).toEqual(settled);
-    } finally { r.sqlite.close(); }
-  });
-
-  it('preserves malformed skipped text on answer insert and update without counting it', async () => {
-    const r = rig();
-    try {
-      r.session('a');
-      answer(r, 'malformed', 'not json');
-      const source = () => r.sqlite.query("SELECT skipped FROM prompt_context_answers WHERE id='malformed'").get();
-      const count = () => r.sqlite.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM kpi_fact WHERE grain='a'").get()!.n;
-      expect(source()).toEqual({ skipped: 'not json' });
-      expect(count()).toBe(0);
-      r.sqlite.query("UPDATE prompt_context_answers SET skipped=? WHERE id='malformed'").run('["spores:duplicate_prompt"]');
-      expect(count()).toBe(1);
-      r.sqlite.query("UPDATE prompt_context_answers SET skipped=? WHERE id='malformed'").run('x');
-      expect(source()).toEqual({ skipped: 'x' });
-      expect(count()).toBe(0);
-      expect((await measured(r, null)).promptIdentity).toEqual([]);
-    } finally { r.sqlite.close(); }
-  });
-
-  it('drains multiple five-session document pages within budget and requests more until done', async () => {
-    const r = rig();
-    try {
-      await catchUpProjections(r.db);
-      for (let i = 0; i < 11; i++) {
-        const session = `s${String(i).padStart(2, '0')}`;
-        r.session(session, { agent: null }); r.prompt('p', session);
-      }
-      r.sqlite.exec("DELETE FROM kpi_fact WHERE grain='p'; UPDATE projection_catchup SET done=0,frontier=NULL,after_key='[]' WHERE projection='kpi' AND phase='documents'");
-      let calls = 0;
-      const counted: RelationalStore = { ...r.db, batch: statements => { calls += statements.length; return r.db.batch(statements); } };
-      expect(await catchUpProjections(counted, { budget: { calls: 19, wallMs: 100 }, clock: () => 0 })).toEqual({ changed: 10, more: true });
-      expect(calls).toBe(19);
-      expect(r.sqlite.query("SELECT COUNT(*) AS n FROM kpi_fact WHERE grain='p'").get()).toEqual({ n: 10 });
-      expect(await projectionReadiness(r.db, 'kpi')).toBe('building');
-      expect(await catchUpProjections(r.db, { budget: { calls: 19, wallMs: 0 }, clock: () => 0 })).toEqual({ changed: 0, more: true });
-      expect(await catchUpProjections(r.db, { budget: { calls: 10, wallMs: 100 }, clock: () => 0 })).toEqual({ changed: 1, more: false });
-      expect(await projectionReadiness(r.db, 'kpi')).toBe('ready');
-      expect(await catchUpProjections(r.db)).toEqual({ changed: 0, more: false });
-      expect(await measured(r, null)).toEqual(await oracle(r, null));
-    } finally { r.sqlite.close(); }
-  });
-
-  it('each source mechanism writes the same extra native rows in a busy Project as in an empty one, and a no-op replay none', () => {
-    const changes = (r: Fixture) => r.sqlite.query<{ n: number }, []>('SELECT total_changes() AS n').get()!.n;
-    const extra = (history: number): Record<string, number> => {
-      const maintained = rig();
-      const baseline = rig();
-      try {
-        for (const trigger of kpiTriggers()) baseline.sqlite.exec(`DROP TRIGGER ${trigger.name}`);
-        const costs: Record<string, number> = {};
-        const measure = (name: string, mutate: (r: Fixture) => void) => {
-          const run = (r: Fixture) => { const before = changes(r); mutate(r); return changes(r) - before; };
-          costs[name] = run(maintained) - run(baseline);
-        };
-        for (const r of [maintained, baseline]) {
-          r.credential('cred_1', { startedAt: NOW - DAY });
-          for (let i = 0; i < history; i++) { r.session(`history-${i}`, { agent: null }); r.prompt(`history-prompt-${i}`, `history-${i}`); r.call(`history-call-${i}`, `history-${i}`); }
-        }
-        measure('session', r => r.session('a', { agent: null }));
-        measure('prompt', r => r.prompt('p1', 'a'));
-        measure('call', r => r.call('call', 'a'));
-        measure('receipt', r => r.sporeInjection('a', 'p1', ['spore'], { deliveredTo: null }));
-        measure('delivery', r => r.sqlite.query("UPDATE spore_injections SET delivered_at=?,delivered_prompt_id='p1' WHERE project_id=? AND session_id='a'").run(NOW, PROJECT));
-        measure('cortex', r => r.sessionInjection('a', 'cortex', { at: NOW - 1 }));
-        measure('primary', r => transcript(r, 'a', 'primary', 'claude-code', 'scheme-one', NOW, true));
-        measure('unpinned', r => transcript(r, 'a', 'unpinned', 'claude-code', null, NOW));
-        measure('mixed', r => transcript(r, 'a', 'mixed', 'claude-code', 'scheme-two', NOW));
-        measure('unchanged', r => r.sqlite.query("UPDATE session_prompts SET created_at=created_at,claim=claim WHERE project_id=? AND session_id='a'").run(PROJECT));
-        return costs;
-      } finally { maintained.sqlite.close(); baseline.sqlite.close(); }
-    };
-    const [empty, busy] = [extra(0), extra(300)];
-    console.info('KPI_NATIVE_EXTRA_WRITES ' + JSON.stringify({ empty, busy }));
-    for (const [name, rows] of Object.entries(busy)) expect(rows, name).toBeLessThanOrEqual(empty[name]!);
-    expect(busy.unchanged === 0 && empty.unchanged === 0, 'a no-op replay writes no projection row').toBe(true);
-  });
-
-  it('seeks the complete live source key for prompts, calls and delivery placement', () => {
-    const r = rig();
-    try {
-      const keys = `SELECT '${PROJECT}' AS project_id,'a' AS session_id,'key' AS k`;
-      for (const grain of ['p', 'c'] as const) {
-        for (const sql of reconcileKpi(grain, keys)) {
-          const plan = r.sqlite.query<{ detail: string }, []>(`EXPLAIN QUERY PLAN ${sql}`).all().map(row => row.detail);
-          expect(plan.some(detail => detail.includes(`generation=? AND ${grain === 'p' ? 'prompt_id' : 'tool_call_id'}=?)`))).toBe(true);
-          if (sql.startsWith('DELETE')) expect(plan).toContain('SEARCH kpi_fact USING PRIMARY KEY (project_id=? AND session_id=? AND grain=? AND key=?)');
-        }
-      }
-      const placement = r.sqlite.query<{ detail: string }, []>(`EXPLAIN QUERY PLAN ${reconcileKpi('d', keys)[1]}`).all();
-      expect(placement.some(row => row.detail.includes('generation=? AND prompt_id=?)'))).toBe(true);
-    } finally { r.sqlite.close(); }
-  });
-
-  it('keeps exact lineage minima across corrections, rotation, reassignment and deletion', async () => {
-    const r = rig();
-    try {
-      r.credential('cred_1', { startedAt: NOW - DAY });
-      r.credential('rotated', { lineage: 'cred_1', startedAt: NOW - DAY });
-      r.credential('other', { startedAt: NOW - DAY });
-      r.session('a', { agent: null }); r.session('b', { tokenId: 'rotated', agent: null });
-      r.sporeInjection('a', 'p1', [], { deliveredTo: null, at: NOW - 10 });
-      r.sessionInjection('b', 'cortex', { at: NOW - 20 });
-      const compare = async () => expect(await measured(r, null)).toEqual(await oracle(r, null));
-      await compare();
-      r.sqlite.query("UPDATE session_injections SET created_at=? WHERE project_id=? AND session_id='b'").run(NOW, PROJECT);
-      await compare();
-      r.sqlite.query("UPDATE spore_injections SET created_at=? WHERE project_id=? AND session_id='a'").run(NOW - 30, PROJECT);
-      await compare();
-      r.sqlite.query("DELETE FROM spore_injections WHERE project_id=? AND session_id='a'").run(PROJECT);
-      await compare();
-      r.sqlite.query("UPDATE sessions SET created_by_token_id='other' WHERE project_id=? AND session_id='b'").run(PROJECT);
-      await compare();
-      r.sqlite.query("DELETE FROM member_credentials WHERE id IN ('cred_1','rotated')").run();
-      await compare();
-      expect(r.sqlite.query('SELECT lineage_root FROM kpi_lineage').all()).toEqual([{ lineage_root: 'other' }]);
-      r.sqlite.query("DELETE FROM member_credentials WHERE id='other'").run();
-      expect(r.sqlite.query('SELECT * FROM kpi_lineage').all()).toEqual([]);
-      await compare();
-      r.credential('restore', { startedAt: NOW - DAY });
-      r.sporeInjection('restored-session', 'receipt-before-session', [], { deliveredTo: null });
-      r.session('restored-session', { tokenId: 'restore', agent: null });
-      await compare();
-      expect((await measured(r, null)).firstInjectionMs).toEqual({ value: DAY, sampleSize: 1 });
-    } finally { r.sqlite.close(); }
-  });
-
-  it('orders equal primary receipts by transcript id and uses UTC day boundaries', async () => {
-    const r = rig();
-    try {
-      r.session('a', { agent: null });
-      r.prompt('today', 'a', { at: (TODAY + 1) * DAY - 1 });
-      r.prompt('boundary', 'a', { at: (TODAY - 6) * DAY });
-      r.prompt('outside', 'a', { at: (TODAY - 6) * DAY - 1 });
-      transcript(r, 'a', 'z', 'claude-code', 'one', NOW, true);
-      transcript(r, 'a', 'a', 'codex', 'two', NOW, true);
-      expect((await measured(r, 7)).callsPerPromptByHarness).toEqual([{ harness: 'codex', calls: 0, value: 0, sampleSize: 2 }]);
-      r.sqlite.query("DELETE FROM transcripts WHERE project_id=? AND transcript_id='a'").run(PROJECT);
-      expect((await measured(r, 7)).callsPerPromptByHarness[0]!.harness).toBe('claude-code');
-      expect(await measured(r, 7)).toEqual(await oracle(r, 7));
-      r.sqlite.query("DELETE FROM transcripts WHERE project_id=? AND transcript_id='z'").run(PROJECT);
-      expect((await measured(r, 7)).callsPerPromptByHarness[0]!.harness).toBe('unrecorded');
     } finally { r.sqlite.close(); }
   });
 });

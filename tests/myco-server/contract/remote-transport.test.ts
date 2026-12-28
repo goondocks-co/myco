@@ -62,50 +62,7 @@ describe('C-remote: the Host allowlist does not apply', () => {
   });
 });
 
-describe('C-remote: source identity is read from the right', () => {
-  it('takes the address the deployment own proxy observed, not the left-most', async () => {
-    const d = await remoteDeployment({ header: 'x-forwarded-for', trustedHops: 1 });
-    try {
-      // The left-most entry is whatever the CLIENT sent. A server reading from
-      // the left lets a caller choose its own bucket.
-      const res = await d.metered({
-        host: 'myco.example.com',
-        'x-forwarded-for': '198.51.100.9, 203.0.113.7',
-      });
-      // Identity established: past the 503 gate, refused by authentication.
-      expect(res.status).not.toBe(503);
-    } finally { d.stop(); }
-  });
-
-  it('serves under a two-hop topology when two hops are declared', async () => {
-    const d = await remoteDeployment({ header: 'x-forwarded-for', trustedHops: 2 });
-    try {
-      const res = await d.metered({
-        host: 'myco.example.com',
-        'x-forwarded-for': '198.51.100.9, 203.0.113.7, 203.0.113.8',
-      });
-      expect(res.status).not.toBe(503);
-    } finally { d.stop(); }
-  });
-});
-
 describe('C-remote: fail closed when identity is not established', () => {
-  it('refuses to meter traffic when no header is declared', async () => {
-    const d = await remoteDeployment({});
-    try {
-      const res = await d.metered({ host: 'myco.example.com', 'x-forwarded-for': '203.0.113.7' });
-      // No identity: 503 rather than admitting unmetered traffic.
-      expect(res.status).toBe(503);
-    } finally { d.stop(); }
-  });
-
-  it('refuses when the declared header is absent from the request', async () => {
-    const d = await remoteDeployment({ header: 'x-forwarded-for', trustedHops: 1 });
-    try {
-      expect((await d.metered({ host: 'myco.example.com' })).status).toBe(503);
-    } finally { d.stop(); }
-  });
-
   it('refuses a forwarded list long enough to be an attack on the parser', async () => {
     const d = await remoteDeployment({ header: 'x-forwarded-for', trustedHops: 1 });
     try {

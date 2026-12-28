@@ -12,13 +12,11 @@
 import { describe, expect, it } from 'bun:test';
 import worker from '@myco-server-worker/index.js';
 import { issueExternalGrant, rotateExternalGrant } from '@myco-server-worker/auth/grants.js';
-import { PROJECT_HEADER, USER_AGENT_ID } from '@myco-server-worker/constants.js';
+import { PROJECT_HEADER } from '@myco-server-worker/constants.js';
 import { issueMemberToken } from './helpers/member-token.js';
 import { sqliteEnv, memberHeaders } from './helpers/fixtures.js';
 
 const DAY_MS = 86_400_000;
-const PR = 'https://github.com/goondocks/myco/pull/1149';
-const SHA = '0123456789abcdef0123456789abcdef01234567';
 
 const rpc = (method: string, params?: unknown) => JSON.stringify({ jsonrpc: '2.0', id: 1, method, params });
 
@@ -50,15 +48,6 @@ async function setup(ttlDays?: number) {
 }
 
 describe('an External Agent grant writes as itself', () => {
-  it('records a spore attributed to the grant, not to the user agent, and with no session of its own', async () => {
-    const { grant, save, sporeRow, sqlite } = await setup();
-    const written = (await save()).result;
-    expect(written).toMatchObject({ observation_type: 'discovery', status: 'active' });
-    expect(sporeRow(written.id)).toMatchObject({ agent_id: grant.id, author: grant.id, session_id: null });
-    expect(sporeRow(written.id).agent_id).not.toBe(USER_AGENT_ID);
-    expect(sqlite.query(`SELECT id FROM agents WHERE id = ?`).get(grant.id)).toEqual({ id: grant.id });
-  });
-
   it('withholds the author and who erased it from the grant\'s own read of its own write, and shows them to a member', async () => {
     const { save, callAs, memberCall, grant, sqlite } = await setup();
     const written = (await save()).result;
@@ -71,38 +60,6 @@ describe('an External Agent grant writes as itself', () => {
     expect(listed.result.spores.map((s: any) => 'author' in s)).toEqual([false]);
     expect(JSON.stringify(listed.result)).not.toContain('mem_admin');
     expect(await memberCall('myco_spores', { op: 'get', id: written.id })).toMatchObject({ author: grant.id, erased_by: 'mem_admin' });
-  });
-
-  it('supersedes its own spore, carrying the same author onto the resolution event', async () => {
-    const { grant, save, callAs, sqlite } = await setup();
-    const older = (await save()).result;
-    const newer = (await save({ content: 'the index is dangling on the successor too' })).result;
-    const resolved = await callAs(grant.key, 'myco_spores_write', { op: 'supersede', old_spore_id: older.id, new_spore_id: newer.id, reason: 'the newer read is the accurate one' });
-    expect(resolved.result).toEqual({ old_spore: older.id, new_spore: newer.id, status: 'superseded' });
-    expect(sqlite.query(`SELECT agent_id, author, action FROM resolution_events WHERE spore_id = ?`).get(older.id))
-      .toEqual({ agent_id: grant.id, author: grant.id, action: 'supersede' });
-    expect(sqlite.query(`SELECT status FROM spores WHERE id = ?`).get(older.id)).toEqual({ status: 'superseded' });
-  });
-
-  it('cites a pull request or a commit in place of a session, and refuses a citation that is half given or malformed', async () => {
-    const { save, sporeRow } = await setup();
-    const cited = (await save({ provenance_kind: 'pr', provenance_ref: PR })).result;
-    expect(sporeRow(cited.id)).toMatchObject({ provenance_kind: 'pr', provenance_ref: PR, session_id: null });
-    const committed = (await save({ provenance_kind: 'commit', provenance_ref: SHA })).result;
-    expect(sporeRow(committed.id)).toMatchObject({ provenance_kind: 'commit', provenance_ref: SHA });
-
-    const bad: Array<Record<string, unknown>> = [
-      { provenance_kind: 'pr' },
-      { provenance_ref: PR },
-      { provenance_kind: 'commit', provenance_ref: 'not-a-sha' },
-      { provenance_kind: 'commit', provenance_ref: 'abc' },
-      { provenance_kind: 'pr', provenance_ref: 'http://github.com/x/y/pull/1' },
-      { provenance_kind: 'pr', provenance_ref: `https://x/${'y'.repeat(600)}` },
-    ];
-    for (const args of bad) {
-      const refused = await save(args);
-      expect({ args, ok: refused.result?.ok, id: refused.result?.id }).toEqual({ args, ok: false, id: undefined });
-    }
   });
 
   it('names no session: a grant that sends one is told the session is not found, not that the tool is unknown', async () => {

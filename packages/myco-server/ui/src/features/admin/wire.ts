@@ -4,7 +4,7 @@
  *
  * The dashboard cannot import the server's declarations (their modules carry
  * runtime imports its build does not), so they are declared here over the
- * shared vocabulary's types, and `tests/myco-server/admin-wire.test.ts` holds each to the
+ * shared vocabulary's types, and `tests/myco-server/wire-types/admin.ts` holds each to the
  * server's own under `typecheck:tests`.
  */
 import type { CredentialPurpose, membershipStart, membershipUpgradePhase, membershipUpgradeSource } from '@goondocks/myco-shared/vocabulary';
