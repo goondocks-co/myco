@@ -12,7 +12,7 @@ myco update
 myco doctor
 ```
 
-Myco keeps itself current about once a day in the default home, when a coding session starts a helper with enough time to check. Skipped checks and failed attempts wait until the next day too. Run `myco member status` or `myco doctor` to see when it last checked and what happened.
+Myco keeps itself current in the default home. It looks for a new release about once an hour while you use a coding agent, when a helper has enough time to check. After a failed attempt it waits six hours. Run `myco member status` or `myco doctor` to see when it last checked and what happened.
 
 Automatic member updates are on by default. To turn them off or back on:
 
@@ -21,7 +21,7 @@ myco update --automatic off
 myco update --automatic on
 ```
 
-These commands save the choice for this installation without running an update. Turning updates on checks for an update at the next coding session with enough time. When off, `myco member status` and `myco doctor` show that choice; the helper records a skipped check about once a day without contacting the release service. Manual updates still work. A missing or unreadable setting means on; doctor reports an unreadable setting.
+These commands save the choice for this installation without running an update. Turning updates on checks for an update at the next coding session with enough time. When off, `myco member status` and `myco doctor` show that choice; the helper records a skipped check about once an hour without contacting the release service. Manual updates still work. A missing or unreadable setting means on; doctor reports an unreadable setting.
 
 A member installation runs no member update timer or local service. Automatic replacement also skips a non-default `MYCO_HOME`, a runtime pin selecting another binary, or a development build. `--skip-binary` applies only to the manual command.
 
@@ -75,7 +75,7 @@ An update from schema 101 or earlier to schema 104 or later refuses `thin_learni
 
 If an update from schema 102 or 103 refuses `thin_learning_not_drained`, let in-flight learning runs finish or lapse under the current version, then retry. These preflight refusals leave the database at its original schema version. `thin_learning_pause_required` means the learning pause marker is missing or invalid; restore the valid Deployment state before retrying.
 
-**From the dashboard**, an administrator opens **Health › Server updates**. It shows the release the server runs, its channel, and when the machine that updates it last looked for a new one. That machine looks once a day. To have it look now, choose **Look for a new release**; changing the server's channel asks for the same. The machine hears it at its next contact, and a release it finds can then be installed with **Update now**. A release that is no longer published stops being offered at the next look. If the machine isn't in contact, the page gives the command to run on it.
+**From the dashboard**, an administrator opens **Health › Server updates**. It shows the release the server runs, its channel, and when the machine that updates it last looked for a new one. That machine looks every 15 minutes while it is in use: while its runner works, or while someone uses a coding agent on it. With automatic updates on, it starts the update when it finds a newer release. If you cancel an automatic update, the same release isn't asked for again for a day. To have it look now, choose **Look for a new release**; changing the server's channel asks for the same. The machine hears it at its next contact, and a release it finds can then be installed with **Update now**. A release that is no longer published stops being offered at the next look. If the machine isn't in contact, the page gives the command to run on it.
 
 **On the machine that updates the server**, run the command for its target. It fetches the newest release on the server's channel itself, whichever version this machine runs, and a runner on the machine follows:
 

@@ -8,9 +8,9 @@ import { awaitOperatorLock, withOperatorLock } from '../runtime/operator-lock.js
 import type { ServerHold } from '../member/server-hold.js';
 import { operatorState, requireTarget, sameTarget, type Binding, type Journal } from '../runtime/operator-state.js';
 import { afterRunnerUpdate, outsideRunnerUpdate } from '../runner/update.js';
-import { fetchMycoReleases, ReleaseSourceUnavailable } from './release-resolver.js';
+import { ReleaseSourceUnavailable } from './release-resolver.js';
 import type { GitHubRelease } from './release-assets.js';
-import { resolve, resumeProgram, stage, verifiedProgram } from './server-release.js';
+import { readServerReleases, resolve, resumeProgram, stage, verifiedProgram } from './server-release.js';
 import { operatorFor, stateFor, type Database, type HostedOptions, type Launch, type Operator, type OperatorOptions, type Mode, type Snapshot } from './operator-target.js';
 
 /** The server takes no settings request now; `hold` says so where the server itself answered, and not a page in front of it. */
@@ -224,7 +224,7 @@ export async function settleAttempt(operator: Operator, options: OperatorOptions
     }
     if (mode === 'manual' && !equal && (db.forward || serving === held.release) && receipt?.stage !== 'failed' && receipt?.stage !== 'abandoned') {
       let releases;
-      try { releases = await (options.releases ?? fetchMycoReleases)(); }
+      try { releases = await readServerReleases(options, held.channel); }
       catch (error) {
         if (!db.forward && !(error instanceof ReleaseSourceUnavailable)) throw error;
         job = await resumeProgram(options, held, job);

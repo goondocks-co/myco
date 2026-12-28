@@ -114,7 +114,7 @@ export const policy: ParityScenario = {
   async run(target) {
     const { observed, read, execute, request } = await setup(target);
     const current = { ...observed, newestRelease: ask.release };
-    const automatic = (id: string) => execute(automaticRequestSql(current, id, Date.now()));
+    const automatic = (id: string, later = 0) => execute(automaticRequestSql(current, id, Date.now() + later));
     await execute(observeReleaseSql(observed, binding.servingRelease, Date.now()));
     const equal = { ...observed, newestRelease: binding.servingRelease };
     await putSetting(target, automaticLeaf, true);
@@ -162,7 +162,9 @@ export const policy: ParityScenario = {
     const manual = await request();
     expect(manual.status).toBe(200);
     await owner(target, path + '/cancel', { method: 'POST', body: JSON.stringify(manual.body) });
-    expect(await automatic('requested')).toEqual([{ id: 'requested' }]);
+    expect((await read()).lastRequest).toMatchObject({ id: manual.body.id, state: 'cancelled', reason: null });
+    expect(await automatic('cancelled'), 'a person said not now').toEqual([]);
+    expect(await automatic('requested', 86_400_001)).toEqual([{ id: 'requested' }]);
     await execute(observeReleaseSql(current, '2.1.0-alpha.1', Date.now()));
     await resetSetting(target, channelLeaf);
     expect((await read()).lastRequest).toMatchObject({ id: 'requested', state: 'cancelled' });

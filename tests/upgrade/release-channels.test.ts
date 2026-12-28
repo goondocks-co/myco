@@ -32,6 +32,12 @@ describe('one channel policy for install and update', () => {
     const releases = await fetchMycoReleases(async url => { urls.push(String(url)); return Response.json(urls.length === 1 ? first : [release('2.0.0')]); });
     expect(releases).toHaveLength(101);
     expect(selectChannelRelease(releases, 'stable')?.tag_name).toBe('myco/v2.0.0');
+    const asked: string[] = [];
+    const page = async (url: unknown) => { asked.push(String(url)); return Response.json(asked.length % 2 ? first : [release('2.0.0')]); };
+    const look = (channel: 'alpha' | 'stable') => resolveMycoBinaryUpdateRefs(channel, { fetchReleases: enough => fetchMycoReleases(page, enough), targetTriple: () => triple }, '2.0.0-alpha.1');
+    expect([(await look('alpha')).refs?.targetVersion, asked.length], 'the first page settles it').toEqual(['2.0.0-alpha.100', 1]);
+    asked.length = 0;
+    expect([(await look('stable')).refs?.targetVersion, asked.length], 'the first page has none of this channel').toEqual(['2.0.0', 2]);
     const lost = new ReadableStream({ start(controller) { controller.error(new TypeError('reset')); } });
     await expect(fetchMycoReleases(async () => new Response(lost))).rejects.toBeInstanceOf(ReleaseSourceUnavailable);
     await expect(fetchMycoReleases(async () => new Response('{'))).rejects.toBeInstanceOf(SyntaxError);

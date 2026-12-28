@@ -5,7 +5,7 @@ import { withOperatorLock } from '../runtime/operator-lock.js';
 import { finishKick, kickTarget } from '../upgrade/operator-kick.js';
 import path from 'node:path';
 import { openDeploymentRequests, type MemberVerbDeps } from './deployment-reader.js';
-import { fetchMycoReleases } from '../upgrade/release-resolver.js';
+import { fetchMycoReleases, type ReadReleases } from '../upgrade/release-resolver.js';
 import { CLOUDFLARE_ROLLBACK_COMMAND, CLOUDFLARE_UPDATE_COMMAND, openCloudflareUpdate, unsettledRequest } from '../server/cloudflare-update-receipt.js';
 import { peekDeploymentRecord } from '../server/cloudflare.js';
 import type { RunOptions } from '../server/runner.js';
@@ -101,7 +101,7 @@ export function updateServerHere(home: string, confirmed: Binding, deps: OwnServ
 export async function setupOperator(home: string, ask: Ask | undefined, deps: SetupDeps, kind: Target) {
   if (kind === 'local') {
     const local = { ...deps.local, native: deps.local?.native ?? carriedNative(), fetchImpl: (deps.fetch as typeof fetch | undefined) ?? deps.local?.fetchImpl };
-    const releases = () => fetchMycoReleases(deps.github?.fetchImpl);
+    const releases: ReadReleases = enough => fetchMycoReleases(deps.github?.fetchImpl, enough);
     return operateServer({ ...optionsFor(home, { local, report: deps.stdout ?? console.log }, deps.fetch), ask, releases }, 'setup');
   }
   const record = peekDeploymentRecord(home);

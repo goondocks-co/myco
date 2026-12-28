@@ -7,7 +7,9 @@ import type { BinaryUpdateOutcome } from '@myco/upgrade/guarded-binary.js';
 import { AUTOMATIC_UPDATE_PREFERENCE_FILE, writeUpdatePreferences } from '../../scripts/install-marker.mjs';
 import { MACHINE_UPDATE_LEAVES, RELEASE_CHANNELS, validMachineUpdateValue, machineUpdateRequests, type MachineUpdateRequests } from '@goondocks/myco-shared/member-protocol';
 
-export const AUTOMATIC_UPDATE_INTERVAL_MS = 24 * 60 * 60 * 1_000;
+export const AUTOMATIC_UPDATE_INTERVAL_MS = 60 * 60_000;
+/** An attempt that failed may have downloaded the whole program, so the next one waits longer. */
+export const FAILED_UPDATE_RETRY_MS = 6 * 60 * 60_000;
 export const AUTOMATIC_UPDATE_CLOCK_SKEW_MS = 5 * 60 * 1_000;
 export const PROTOCOL_RETRY_MS = 60 * 60_000;
 export interface AutomaticUpdateState {
@@ -146,7 +148,8 @@ export async function attemptAutomaticUpdate(
     const previous = readAutomaticUpdate(home);
     const lastAttemptAt = now();
     const urgent = protocolUpdatePending(home);
-    const interval = urgent ? (previous?.protocolAttempt ? PROTOCOL_RETRY_MS : 0) : AUTOMATIC_UPDATE_INTERVAL_MS;
+    const interval = urgent ? (previous?.protocolAttempt ? PROTOCOL_RETRY_MS : 0)
+      : previous?.lastOutcome.kind === 'failed' ? FAILED_UPDATE_RETRY_MS : AUTOMATIC_UPDATE_INTERVAL_MS;
     if (interval && previous !== null && previous.lastAttemptAt <= lastAttemptAt + AUTOMATIC_UPDATE_CLOCK_SKEW_MS
       && lastAttemptAt - previous.lastAttemptAt < interval) return null;
     const write = (lastOutcome: AutomaticUpdateState['lastOutcome']) => {

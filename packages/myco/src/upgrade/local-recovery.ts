@@ -13,8 +13,8 @@ import type { localTarget } from '../server/local-operator.js';
 import { getPluginVersion } from '../version.js';
 import { DEFAULT_BINARY_UPDATE_DEPS } from './apply-binary.js';
 import type { NativeOptions, Snapshot } from './operator-target.js';
-import { fetchMycoReleases, ReleaseSourceUnavailable } from './release-resolver.js';
-import { downloadProgram, resolve } from './server-release.js';
+import { ReleaseSourceUnavailable } from './release-resolver.js';
+import { readServerReleases, downloadProgram, resolve } from './server-release.js';
 
 const retry = 'Run myco server update --target local.';
 const { operatorProgram, readAttempt } = operatorState('local');
@@ -43,7 +43,7 @@ async function choose(options: NativeOptions, floor: string, channel: NonNullabl
   const available = () => updateEligibility(floor, floor, channel) === 'equal' && fs.existsSync(slot);
   if (floor === 'source' && machine === 'source') return { release: machine, source: binary };
   let releases;
-  try { releases = await (options.releases ?? fetchMycoReleases)(); }
+  try { releases = await readServerReleases(options, channel); }
   catch (error) {
     if (!(error instanceof ReleaseSourceUnavailable)) throw error;
     const release = newest([available() ? floor : null,

@@ -17,7 +17,7 @@ import { heldReleaseWords, servedBounds, type ServedBound } from '@myco/runner/s
 import { readRunnerUpdateState, runnerHandoffUnread, takeRunnerRecordDamage } from '@myco/runner/update.js';
 import { getPluginVersion } from '@myco/version.js';
 import { pruneVersions, stageBinary, createBinaryUpdateDeps, type StageBinaryDeps } from './apply-binary.js';
-import { resolveMycoBinaryUpdateRefs, fetchMycoReleases } from './release-resolver.js';
+import { resolveMycoBinaryUpdateRefs, fetchMycoReleases, type ReadReleases } from './release-resolver.js';
 import { assetName, pickRelease, resolveAssetRefs, resolveTargetTriple, type AssetRefs, type GitHubRelease, type TargetTriple } from './release-assets.js';
 import { heldRelease, type HeldRelease, type ReleaseRefs } from './release-choice.js';
 import { recordUpdateCheck, effectiveUpdateChannel } from './check-cache.js';
@@ -43,7 +43,7 @@ export type BinaryUpdateOutcome = (
 
 export interface BinaryUpdateDeps extends UpdateDeadline {
   resolveRefs?: (channel: ReleaseChannel) => Promise<AssetRefs | null>;
-  fetchReleases?: () => Promise<GitHubRelease[]>;
+  fetchReleases?: ReadReleases;
   stageBinary?: typeof stageBinary;
   stageDeps?: StageBinaryDeps;
   failureRecordWriter?: typeof atomicWriteFileSync;
@@ -92,11 +92,12 @@ export function heldUpdateWords(home: string, { version, by }: HeldRelease): str
 /** The release to install, the one named or else the newest that may be. A server holds back only a release that is out and that this machine could take. */
 export async function resolveUpdateRelease(target: string | null, channel: ReleaseChannel, deps: BinaryUpdateDeps, bounds: readonly ServedBound[]): Promise<ReleaseRefs> {
   const currentVersion = deps.currentVersion ?? getPluginVersion();
-  const fetchReleases = deps.fetchReleases ?? (() => fetchMycoReleases(updateBudget(deps).fetch));
+  const fetchReleases = deps.fetchReleases ?? (enough => fetchMycoReleases(updateBudget(deps).fetch, enough));
   if (target !== null) {
     const triple = (deps.targetTriple ?? resolveTargetTriple)();
     // Whether the version is out for this machine at all. That it is on another channel is said apart, by `explicitUpdateRefusal`.
-    const release = pickRelease((await fetchReleases()).filter(each => each.tag_name === `myco/v${target}`), 'alpha', { asset: assetName(triple) });
+    const named = (found: GitHubRelease[]) => found.filter(each => each.tag_name === `myco/v${target}`);
+    const release = pickRelease(named(await fetchReleases(found => named(found).length > 0)), 'alpha', { asset: assetName(triple) });
     const refs = release === null ? null : resolveAssetRefs(release, triple);
     const held = refs !== null && admitsUpdate(target, currentVersion, channel, true) ? heldRelease(target, currentVersion, bounds) : undefined;
     return held === undefined ? { refs } : { refs: null, held };
@@ -221,7 +222,7 @@ async function performBinaryUpdate(
     const followed = effectiveUpdateChannel(home), channel = options.channel ?? followed;
     const target = options.targetVersion ?? null;
     const { refs, held }: ReleaseRefs = options.source ? { refs: { targetVersion: runningVersion, assetUrl: '', sha256sumsUrl: '', assetName: '' } }
-      : await resolveUpdateRelease(target, channel, { ...deps, fetchReleases: deps.fetchReleases ?? (() => fetchMycoReleases(budget.fetch)), currentVersion: current }, updateBounds(home, options.aheadOfServer, (deps.now ?? Date.now)()));
+      : await resolveUpdateRelease(target, channel, { ...deps, fetchReleases: deps.fetchReleases ?? (enough => fetchMycoReleases(budget.fetch, enough)), currentVersion: current }, updateBounds(home, options.aheadOfServer, (deps.now ?? Date.now)()));
     if (!options.source && !options.aheadOfServer && target === null) recordUpdateCheck(home, channel, current, refs?.targetVersion ?? current);
     if (held !== undefined) return caller === 'manual' ? { kind: 'failed', reason: heldUpdateWords(home, held), held: true } : { kind: 'skipped', reason: heldUpdateWords(home, held) };
     if (refs === null) return target !== null
