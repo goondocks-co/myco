@@ -1,13 +1,7 @@
 import { setAgents, type Listed } from './helpers/agents-list.js';
 import { connectRepository, githubFixture, UNSIGNED_APP, withApp } from './helpers/github-app.js';
 import { capabilitiesRequiredBy } from '@goondocks/myco-shared/repository';
-/**
- * `GET /api/tasks/start`: what starting a task by hand in one Project would do
- * right now. The agent, model and effort it names are the ones a claim then
- * runs the task under; while no worker could take it, it names the holder a
- * queued run waits under; and a member reads their own day of runs of it as
- * the dispatch counts it.
- */
+/** `GET /api/tasks/start`: what starting a task by hand would do right now, in one Project the reader may see. */
 import { reportRunnerContact, runnerCredential, runnerWorker } from './helpers/worker-principal.js';
 import { afterEach, describe, expect, it } from 'bun:test';
 import worker from '@myco-server-worker/index.js';

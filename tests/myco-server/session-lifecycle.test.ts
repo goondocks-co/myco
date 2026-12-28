@@ -1,10 +1,7 @@
 import { publishDocuments } from './helpers/capture.js';
 /**
- * A session's lifecycle at its two projections: an end on any channel applies
- * only when it is not older than the newest captured human turn, a newer human
- * turn reopens, a replayed event changes nothing, an import's end applies over
- * the turns it brings and requests no title. Retained prompt references keep
- * archived human turns distinct.
+ * When a captured end applies: only when it is not older than the newest human turn, in either delivery order. A replay
+ * changes nothing, and an import requests no title.
  */
 import { describe, expect, it } from 'bun:test';
 import { ingestEvent } from './helpers/capture.js';

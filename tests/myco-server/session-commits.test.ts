@@ -1,9 +1,6 @@
 /**
- * A session's commit observations through the owner API: the start and end
- * commits its member observed, and the release check that classified one of
- * them. Containment belongs to the observation whose point, commit and
- * cleanliness give the source the check recorded, never to one that merely
- * shares its basis commit.
+ * A session's commit observations through the owner API: the release check stays with the commit it classified, and no
+ * Project reads another's.
  */
 import { describe, expect, it } from 'bun:test';
 import { reconcileReleaseProvenance, releaseProvenance, type ReleaseProvenanceWrite } from '@myco-server-worker/core/release-provenance.js';

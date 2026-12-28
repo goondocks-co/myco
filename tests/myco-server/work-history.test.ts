@@ -1,7 +1,4 @@
-/**
- * Work history's maintained rollups: built by the shared catch-up, kept by source writes, and read as `building`
- * until catch-up finishes.
- */
+/** Work history's rollups follow the rows they summarise, whatever arrives late, is reopened or is corrected. */
 import { describe, expect, it } from 'bun:test';
 import { sqliteEnv } from './helpers/fixtures.js';
 import { OWNER_ENV, ownerCookie } from './helpers/owner.js';

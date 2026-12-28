@@ -1,8 +1,6 @@
 /**
- * What the settings surface reports as in effect, through the shipped request handler on each target: the hosted
- * embedding default with nothing stored, a stored provider the target does not offer, every self-hosted provider's
- * exact defaults, values refused before storage, reset back to the effective default, and an embedding model whose
- * vectors would not compare with the ones search holds.
+ * What the settings surface reports as in effect: an embedding model whose vectors would not compare with the ones search
+ * holds is not taken, and a stored address is never swapped for another in silence.
  */
 import { afterAll, describe, expect, it } from 'bun:test';
 import { mkdtempSync, rmSync } from "../support/fenced-fs.mjs";

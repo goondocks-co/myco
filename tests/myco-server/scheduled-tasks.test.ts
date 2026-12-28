@@ -1,7 +1,6 @@
 /**
- * The clock's own dispatches: each gate by name, in the 1.4 order, and what
- * a wake leaves behind — a launched run, a queued one, a skipped row where a
- * ceiling is met, and nothing at all where the switch is off.
+ * What the clock dispatches by itself: one Project's fault never stops the others, two wakes start one run, and a task
+ * keeps to its interval, its ceiling and its Project's hold.
  */
 import { describe, expect, it } from 'bun:test';
 import { readAttention } from '@myco-server-worker/core/attention.js';

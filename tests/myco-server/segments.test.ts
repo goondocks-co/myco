@@ -1,11 +1,6 @@
 /**
- * The byte arithmetic the parse cursor rests on.
- *
- * Everything about resuming a transcript reduces to two properties: a pass
- * consumes only complete lines, and the offset it reports is the byte just past
- * the last one. If either slips, the next pass starts mid-record and every row
- * after it is lost or duplicated — so these are asserted against multi-byte
- * text, straddled boundaries and gaps, not only against clean ASCII.
+ * The byte arithmetic the parse cursor rests on. A pass consumes only complete lines, and the offset it reports is the byte
+ * just past the last one: if either slips, every row after it is lost or doubled.
  */
 import { describe, expect, it } from 'bun:test';
 import { segmentsToRead, splitCompleteLines } from '@myco-server-worker/ingest/segments.js';

@@ -1,14 +1,5 @@
 import { runnerCredential } from './helpers/worker-principal.js';
-/**
- * What Status can say about workers, and what it must refuse to say.
- *
- * A lease is a fact about a busy worker; everything else here is a worker's own
- * report, recorded by the claim it already makes. These gates hold the line
- * between the two: busy comes from a live lease and never from a stored claim
- * reason, an idle worker is distinguishable from no worker, a credential that
- * can no longer take work does not read as ready, and a Deployment that cannot
- * read its own store answers "not known" rather than "none attached".
- */
+/** What Status says about workers: who is busy, who is ready and what waits, and never a credential. */
 import { describe, expect, it } from 'bun:test';
 import worker from '@myco-server-worker/entry/cloudflare.js';
 import { issueMemberToken } from './helpers/member-token.js';

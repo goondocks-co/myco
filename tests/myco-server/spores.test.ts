@@ -1,7 +1,6 @@
 /**
- * Spores server-side, and the three properties 1.4 encodes that a translation
- * drops silently: the terminal-session gate, supersession lineage read from
- * resolution events alone, and a status change committed with its event.
+ * Spores server-side: no write or read crosses a Project or a grant, a status changes together with its event, and a
+ * consolidation moves every source or none.
  */
 import { describe, expect, it } from 'bun:test';
 import { Database } from 'bun:sqlite';

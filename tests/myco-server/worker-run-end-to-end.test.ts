@@ -8,18 +8,8 @@ import { runnerCredential, runnerWorker } from './helpers/worker-principal.js';
 import { offeredHarness } from './helpers/offered-harness.js';
 import { MAX_REPOSITORY_HISTORY_DEPTH, WORKER_CAPABILITIES } from '@goondocks/myco-shared/repository';
 /**
- * A worker's run, from the claim to the work it owed.
- *
- * The claim and the lease are held elsewhere; what this holds is that a run a
- * worker took can actually do its task. Both of these fail the moment a
- * worker-claimed run reaches the harness without the context its dispatch
- * decided, which is invisible to any test that seeds that context by hand:
- *
- * - a titling run reads its own session's material and writes its title, both
- *   over the run's own credential, which the session and mode on the run's
- *   context are what make possible;
- * - an extraction run reads its page, writes under its own credential, and is
- *   held to the mark it landed rather than to its report.
+ * A worker's run, from the claim to the work it owed: it does its task over its own credential, reaches no other tool,
+ * and reads as completed only when what it owed is there.
  */
 import { describe, expect, it } from 'bun:test';
 import worker from '@myco-server-worker/entry/cloudflare.js';

@@ -1,7 +1,4 @@
-/**
- * The self-hosted wake loop: one timer, re-armed from the tick's answer,
- * bounded by a floor, brought forward by `ensure`, and quiet after `stop`.
- */
+/** The self-hosted wake loop: a request for work outlives a held tick, and `stop` leaves nothing running. */
 import { describe, expect, it } from 'bun:test';
 import { startWakeLoop } from '@myco-server-worker/platform/bun/wake-loop.js';
 

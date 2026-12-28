@@ -1,9 +1,6 @@
 /**
- * The bounded backfill of imported sessions: off until an operator
- * turns it on, newest first over untitled imported sessions with parsed
- * material, one `claim` attempt per session through the live titling gate,
- * inside the block's interval and the Deployment-wide daily ceiling, and
- * stoppable through the same override the operator's switch writes.
+ * The titling of imported and quiet sessions: off until switched on, newest first, inside its Deployment-wide ceiling even
+ * when wakes overlap, and leaving every other session alone.
  */
 import { describe, expect, it } from 'bun:test';
 import type { PreparedStatement, RelationalStore, ServerEnv } from '@myco-server-worker/core/adapters.js';
@@ -206,7 +203,8 @@ describe('the imported-session backfill', () => {
   const isCeilingCount = (sql: string) => sql.includes('MIN(at) AS pivot') && sql.includes("status != 'skipped'");
   const isRunInsert = (sql: string) => sql.startsWith('INSERT INTO agent_runs');
 
-  it.each([3])('holds a ceiling of one under %i staggered wakes that each read free capacity and each select an unclaimed session', async (wakes) => {
+  it('holds a ceiling of one under three staggered wakes that each read free capacity and each select an unclaimed session', async () => {
+    const wakes = 3;
     const r = rig();
     r.setting('agent.scheduled_tasks_enabled', true);
     r.setting('agent.tasks', { [TITLING_TASK]: { schedule: { enabled: true, intervalSeconds: 0, maxRunsPerDay: 1 } } });

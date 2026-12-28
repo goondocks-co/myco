@@ -1,9 +1,4 @@
-/**
- * The settings surface under load and failure, and the fallbacks that keep data: one read of the settings table per
- * answer; a policy that cannot resolve reports its leaves as unknown without costing a machine its own settings; an
- * embedding write that loses a race writes nothing; and retention, backup and map values the rule refuses keep
- * everything, clamp, or hold.
- */
+/** A task's retention that cannot be read keeps its records longest, never for the default. */
 import { describe, expect, it } from 'bun:test';
 import { runRetentionDays } from '@myco-server-worker/core/jobs-run.js';
 import { sqliteEnv } from './helpers/fixtures.js';

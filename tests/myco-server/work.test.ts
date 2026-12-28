@@ -1,10 +1,4 @@
-/**
- * Myco's work over a window (`/api/work`): what the runs produced, counted by outcome rather than by status.
- *
- * A learning run marked failed that saved spores reports them, with its failure as a note; a run that completed having
- * written nothing remains in the counts and is omitted from the timeline; a failed search-index update a later one recovered from is a retry, not
- * a failure. A member who is not an admin reads all of it, cost included.
- */
+/** Myco's work over a window (`/api/work`), counted by outcome rather than by status, over the Projects asked for. */
 import { describe, expect, it } from 'bun:test';
 import { sqliteEnv } from './helpers/fixtures.js';
 import { OWNER_ENV, ownerCookie } from './helpers/owner.js';

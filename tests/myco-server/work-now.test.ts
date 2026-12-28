@@ -1,6 +1,6 @@
 /**
- * What Myco is doing now (`/api/work/now`, `read/work-now.ts`): a running run with its latest step, each reason work
- * waits under in the server's own words, and a needs-you item that clears once a later run succeeds.
+ * What Myco is doing now (`/api/work/now`): why work waits, in the server's own words, and what only an administrator is
+ * told.
  */
 import { describe, expect, it } from 'bun:test';
 import { sqliteEnv } from './helpers/fixtures.js';

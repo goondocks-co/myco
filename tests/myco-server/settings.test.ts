@@ -1,8 +1,6 @@
 /**
- * Deployment Settings — the one validated write path (#915 L2).
- *
- * Every write validates, authorizes, persists, records its actor, and re-arms.
- * Capability reads default on and preserve explicit per-Project opt-outs.
+ * The one validated write path of Deployment settings: a refused or raced write changes nothing, and a sibling written
+ * meanwhile is kept.
  */
 import { describe, expect, it } from 'bun:test';
 import { settingsWriter } from '@myco-server-worker/core/settings.js';

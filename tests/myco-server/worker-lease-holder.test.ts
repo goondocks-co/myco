@@ -2,12 +2,8 @@ import { runningEnv as sqliteEnv } from './helpers/running-env.js';
 import { runnerCredential, runnerWorker } from './helpers/worker-principal.js';
 import { offeredHarness } from './helpers/offered-harness.js';
 /**
- * Who holds a run, and who ran it (#1424).
- *
- * A lease is one worker's until it lapses: a second worker is refused while it
- * is live and takes the run only after the sweep returns it to the queue. And
- * the durable run names the worker that ran it after it ends, so which machine
- * won a run is read off the run rather than recovered from worker logs.
+ * Who holds a run (#1424): one worker until its lease lapses, one attempt at a time, and back to the queue unblamed when an
+ * update stops it.
  */
 import { describe, expect, it, spyOn } from 'bun:test';
 import { memberHeaders, turnOnGatedCapabilities } from './helpers/fixtures.js';

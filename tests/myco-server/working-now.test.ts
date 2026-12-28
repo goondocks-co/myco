@@ -1,11 +1,7 @@
 import { readDirectory, readPageChunk } from '@myco-server-worker/content/document-reader.js';
 /**
- * A session working now (#1531): a turn opens when its prompt asks the Deployment for context and closes when the
- * turn's end reaches it, so a long turn that sends nothing until it stops still reads as working.
- *
- * The stamp is written past the answer and never costs the prompt its context; an end older than the turn it would
- * close leaves the turn open; a turn open past `WORKING_CAP_MS` reads as working no longer; and a session the
- * Deployment does not hold yet has no turn to open.
+ * A session working now (#1531): a turn opens when its prompt asks for context and closes when its own end arrives. A late
+ * end closes no newer turn, the stamp never holds up the prompt, and a turn's reply is published once, whole.
  */
 import { describe, expect, it } from 'bun:test';
 import worker from '@myco-server-worker/index.js';

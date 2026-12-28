@@ -1,8 +1,4 @@
-/**
- * How full the database is: the size and limit are the ones measured in the read, growth comes from recorded days, the
- * estimate counts what tables hold and not the gaps deletion left, and Needs you says so from thirty days before the
- * limit's date.
- */
+/** How full the database is, and the date it reaches its limit at the growth recorded. */
 import { expect, it } from 'bun:test';
 import type { ServerEnv } from '@myco-server-worker/core/adapters.js';
 import { readAttention } from '@myco-server-worker/core/attention.js';

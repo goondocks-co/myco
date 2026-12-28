@@ -1,7 +1,4 @@
-/**
- * `POST /api/transcripts/reread`: an owner reads stored transcripts again after
- * a parser fix, by agent or by session (#1461).
- */
+/** `POST /api/transcripts/reread`: an owner reads stored transcripts again after a parser fix (#1461). */
 import { describe, expect, it } from 'bun:test';
 import worker from '@myco-server-worker/index.js';
 import { sqliteEnv } from './helpers/fixtures.js';

@@ -1,9 +1,6 @@
 /**
- * The project home and the session pages through the product surface.
- *
- * A project that has captured nothing answers an empty feed and zero counts,
- * and 404 names only a project this caller may not see. The feed is one page
- * across sessions, runs and spores, newest first, and never another project's.
+ * The project home and the session pages: one feed, newest first, and nothing of a Project, a machine or a parent session
+ * the reader may not see.
  */
 import { enterProjects } from './helpers/projects.js';
 import { describe, expect, it } from 'bun:test';

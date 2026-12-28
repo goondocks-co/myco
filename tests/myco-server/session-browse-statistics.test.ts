@@ -1,7 +1,6 @@
 /**
  * The session list across Projects, what a Project holds, and the repositories machines could not capture: paging that
- * never skips or repeats a row, counters that agree with the rows they summarise, `building` instead of a false zero,
- * and the live state every list reads. What these reads cost as history grows is `polled-reads-cost.test.ts`.
+ * never skips or repeats a row, `building` instead of a false zero, and only the Projects a reader may see.
  */
 import { describe, expect, it } from 'bun:test';
 import { SETTLED_SESSION_CONTENT_STEPS } from '@myco-server-worker/db/schema-steps-settled-session-content.js';

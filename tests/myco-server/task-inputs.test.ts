@@ -6,17 +6,8 @@ import {
   WORKER_CAPABILITIES,
 } from '@goondocks/myco-shared/repository';
 /**
- * What a run is told, and what happens to one nobody can instruct.
- *
- * A worker hands its harness the instruction the claim answers, verbatim, and
- * writes the standing rules the claim hands beside it as the run's
- * instructions file. A harness given an empty prompt ends its turn at once,
- * having called nothing, and the worker then reports a run that did nothing as
- * one that finished. So: the Deployment writes the instruction for every task a
- * worker serves, in the vocabulary of the tools the run's MCP surface actually
- * serves; a task it builds none for is refused at dispatch; and a queued run
- * whose build answers nothing and whose dispatch carried no instruction is
- * ended at the claim, named, and never handed out.
+ * What a run is told. A harness given nothing to do ends at once and would read as finished work, so the instruction names
+ * only tools the run is served, and a run nobody can instruct is ended by name, never handed out.
  */
 import { describe, expect, it } from 'bun:test';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';

@@ -1,7 +1,4 @@
-/**
- * One row of title work per session and mode: what makes a session owed a title, when it becomes ready, how the
- * counters follow, and that what a pass reads does not grow with the sessions a Deployment holds.
- */
+/** An archived Project's sessions owe no title until it is brought back. */
 import { describe, expect, it } from 'bun:test';
 import {
   takeTitleCandidates,
