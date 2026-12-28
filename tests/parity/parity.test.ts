@@ -40,7 +40,7 @@ if (!process.env.MYCO_PARITY) {
   try { configureSqliteLibrary(); } catch (error) { sqliteVecRefusal = error instanceof Error ? error.message : String(error); }
   const boots = [
     { name: 'selfhosted' as const, boot: (scenario?: ParityScenario) => bootSelfhosted({ stopRace: scenario?.dedicated?.stopRace === true, embeddingFixture:scenario?.dedicated?.selfhosted?.embeddingRuntime===true||scenario?.dedicated?.cloudflare?.embeddingFixture===true, latestSchemaUpgrade: scenario?.dedicated?.latestSchemaUpgrade === true }) },
-    { name: 'cloudflare' as const, boot: (scenario?: ParityScenario) => bootCloudflare({ ...scenario?.dedicated?.cloudflare, stopRace: scenario?.dedicated?.stopRace, latestSchemaUpgrade: scenario?.dedicated?.latestSchemaUpgrade === true }) },
+    { name: 'cloudflare' as const, boot: (scenario?: ParityScenario) => bootCloudflare({ ...scenario?.dedicated?.cloudflare, ownSecret: scenario?.paired, stopRace: scenario?.dedicated?.stopRace, latestSchemaUpgrade: scenario?.dedicated?.latestSchemaUpgrade === true }) },
   ];
   // A part holds scenarios on a store, so the two runs of a long scenario can go to two parts.
   const runs = boots.filter(({ name }) => process.env.MYCO_PARITY_TARGET === undefined || name === process.env.MYCO_PARITY_TARGET)
