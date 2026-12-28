@@ -31,6 +31,7 @@ scenario names one of them (`only`).
   finding gets the fix.
 - Delete a test that reads source text, repeats wording, pins call order or wiring, checks a mock, or guards our own
   scripts. Delete it also when another test fails for the same break.
+- A schema step never changes once it is released. Its own test goes when every server is past it.
 - A change that removes tests says in its pull request what is no longer tested, breaks the protections nearby on
   purpose, and shows that a remaining test fails.
 

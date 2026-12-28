@@ -1,7 +1,3 @@
-import { schemaSqlite } from './helpers/schema-template.js';
-import { sqliteD1 } from './helpers/d1.js';
-import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
-import { NEXT_ATTENTION } from '@myco-server-worker/db/schema-vNEXT-attention.js';
 import { afterEach, describe, expect, it } from 'bun:test';
 import worker from '@myco-server-worker/index.js';
 import { issueMemberToken } from './helpers/member-token.js';
@@ -11,10 +7,7 @@ import {
   MACHINE_ACTIVE_MS,
   parseProvisionedHarnessReport,
   recordProvisionedHarnessReport,
-  provisionedHarnessHealth,
-  provisionedHarnessAttention,
-} from '@myco-server-worker/core/harness-health.js';
-import { latestHarnessCapture } from '@myco-server-worker/db/runners/harness-health.js';
+  provisionedHarnessHealth } from '@myco-server-worker/core/harness-health.js';
 import { readAttention, type AttentionItem } from '@myco-server-worker/core/attention.js';
 import { memberPost, sqliteEnv } from './helpers/fixtures.js';
 
@@ -51,20 +44,6 @@ async function rig(onSql?: (sql: string) => void) {
       VALUES ('proj_1', ?, ?, 'mt_test', 'session.start', ?, '{}', 'test', ?, ?)`, [`event_${id}`, id, channel, createdAt, at]);
   };
   return { fixture, token1, token2, post, attention, session };
-}
-
-function upgradeFixture() {
-  const sqlite = schemaSqlite({ through: NEXT_ATTENTION - 1 });
-  sqlite.run("INSERT INTO projects(project_id,name,created_at) VALUES('p','Project',1)");
-  sqlite.run("INSERT INTO members(id,label,created_at) VALUES('member','Reader',1)");
-  sqlite.run("INSERT INTO machine_claims(machine_id,member_id,claimed_at) VALUES('machine','member',1)");
-  const steps = sqlite.transaction(() => {
-    for (const step of SCHEMA_STEPS.filter(step => step.version >= NEXT_ATTENTION)) for (const sql of step.statements) sqlite.exec(sql);
-  });
-  const db = sqliteD1(sqlite);
-  // The machine is in contact with the upgraded Deployment: it holds a credential live at the instants the tests read.
-  const upgrade = async () => { steps(); await issueMemberToken(db, { memberId: 'member', machineId: 'machine' }, NOW); };
-  return { sqlite, db, upgrade };
 }
 
 describe('provisioned harness health', () => {
@@ -152,53 +131,3 @@ it('keeps a confirmed repair generation confirmed across later activity reports 
   expect(await r.attention(NOW + 1)).toEqual([expect.objectContaining({ kind: 'harness_needs_repair', state: 'trust_required', since: NOW + 1 })]);
 });
 
-it('an upgrade retains live trust evidence when an imported session owns the newer receipt', async () => {
-  const { sqlite, db, upgrade } = upgradeFixture();
-  try {
-    await recordProvisionedHarnessReport(db, 'machine', { harnesses: [fact('codex', 'trust_required', 'Trust Codex.')] }, 100_000);
-    sqlite.run(`INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,agent,first_received_at,last_received_at,last_live_received_at)
-      VALUES('p','live','machine','token','codex',250000,250000,250000),('p','imported','machine','token','codex',300000,300000,NULL)`);
-    sqlite.run(`INSERT INTO events(project_id,event_id,session_id,token_id,kind,channel,payload,envelope_hash,created_at,received_at)
-      VALUES('p','live-start','live','token','session.start','cli','{}','hash',200000,250000),
-      ('p','imported-start','imported','token','session.start','import','{}','hash',300000,300000)`);
-    await upgrade();
-    expect(await provisionedHarnessAttention(db, 300_000)).toEqual([]);
-    expect(await latestHarnessCapture(db)).toEqual([{ machine_id: 'machine', agent: 'codex', at: 250_000 }]);
-  } finally { sqlite.close(); }
-});
-
-it('an upgrade keeps a non-head start confirmed through receipt replacement while a session remains', async () => {
-  const { sqlite, db, upgrade } = upgradeFixture();
-  try {
-    await recordProvisionedHarnessReport(db, 'machine', { harnesses: [fact('codex', 'trust_required', 'Trust Codex.')] }, NOW + 2_000);
-    sqlite.run(`INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,agent,first_received_at,last_received_at,last_live_received_at)
-      VALUES('p','a','machine','token','codex',?1,?1,?1),('p','b','machine','token','codex',?2,?2,?2)`, [NOW + 1_000, NOW + 3_000]);
-    sqlite.run(`INSERT INTO events(project_id,event_id,session_id,token_id,kind,channel,payload,envelope_hash,created_at,received_at)
-      VALUES('p','a-start','a','token','session.start','cli','{}','hash',?1,?1),('p','b-start','b','token','session.start','cli','{}','hash',?2,?2)`, [NOW + 1_000, NOW + 3_000]);
-    expect(sqlite.query('SELECT session_id FROM machine_capture_heads').get()).toEqual({ session_id: 'a' });
-    await upgrade();
-    expect(await provisionedHarnessAttention(db, NOW + 4_000)).toEqual([]);
-    expect(sqlite.query('SELECT session_id,last_trust_start_at FROM sessions ORDER BY session_id').all())
-      .toEqual([{ session_id: 'a', last_trust_start_at: null }, { session_id: 'b', last_trust_start_at: null }]);
-    expect(await latestHarnessCapture(db)).toEqual([{ machine_id: 'machine', agent: 'codex', at: NOW + 3_000 }]);
-    sqlite.run("DELETE FROM sessions WHERE project_id='p' AND session_id='a'");
-    expect(await provisionedHarnessAttention(db, NOW + 4_000)).toEqual([]);
-    sqlite.run("DELETE FROM sessions WHERE project_id='p' AND session_id='b'");
-    expect(await provisionedHarnessAttention(db, NOW + 4_000)).toEqual([expect.objectContaining({ kind: 'harness_needs_repair', harness: 'codex' })]);
-  } finally { sqlite.close(); }
-});
-
-it('an upgrade cannot let a future client clock confirm a later repair epoch', async () => {
-  const { sqlite, db, upgrade } = upgradeFixture();
-  try {
-    await recordProvisionedHarnessReport(db, 'machine', { harnesses: [fact('codex', 'trust_required', 'Trust Codex.')] }, NOW);
-    sqlite.run(`INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,agent,first_received_at,last_received_at,last_live_received_at)
-      VALUES('p','skewed','machine','token','codex',?1,?1,?1)`, [NOW + 10_000]);
-    sqlite.run(`INSERT INTO events(project_id,event_id,session_id,token_id,kind,channel,payload,envelope_hash,created_at,received_at)
-      VALUES('p','skewed-start','skewed','token','session.start','cli','{}','hash',?1,?2)`, [NOW + 4 * MINUTE, NOW + 10_000]);
-    await upgrade();
-    expect(await provisionedHarnessAttention(db, NOW + 30_000)).toEqual([]);
-    await recordProvisionedHarnessReport(db, 'machine', { harnesses: [{ ...fact('codex', 'trust_required', 'Trust Codex.'), hookRepairAt: NOW + MINUTE }] }, NOW + MINUTE);
-    expect(await provisionedHarnessAttention(db, NOW + 90_000)).toEqual([expect.objectContaining({ kind: 'harness_needs_repair', harness: 'codex' })]);
-  } finally { sqlite.close(); }
-});

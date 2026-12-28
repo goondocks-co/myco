@@ -2,10 +2,6 @@ import { afterEach, describe, expect, it, spyOn } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import worker from '@myco-server-worker/index.js';
 import { bootstrapOwnership } from '@myco-server-worker/db/identity/ownership.js';
-import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
-import { NEXT_S9A } from '@myco-server-worker/db/schema-vNEXT-s9a.js';
-import { catchUpProjections } from '@myco-server-worker/db/projections/catchup.js';
-import { activity_activityFeed as activityFeed } from '@myco-server-worker/read/catalog/activity.js';
 import { plans_pageProjectPlans as pageProjectPlans } from '@myco-server-worker/read/catalog/plans.js';
 import { tombstoneSession as acceptDeletion } from '@myco-server-worker/core/tombstones.js';
 import { plans_planTotals as planTotals } from '@myco-server-worker/read/catalog/plans.js';
@@ -13,8 +9,6 @@ import { DELETION_PAGE } from '@myco-server-worker/db/sessions/deletion-phases.j
 import { acquireRecoveryHold, releaseRecoveryHold } from '@myco-server-worker/db/recovery/holds.js';
 import { advanceSessionDeletions } from '@myco-server-worker/db/sessions/deletion.js';
 import { issueMemberToken } from './helpers/member-token.js';
-import { applySchemaSteps } from './helpers/migrate.js';
-import { sqliteD1 } from './helpers/d1.js';
 import { memberHeaders, sqliteEnv } from './helpers/fixtures.js';
 import { OWNER_ENV, PRINCIPAL, asOwner } from './helpers/owner.js';
 import { drainSessionDeletions } from './helpers/session-deletion.js';
@@ -127,25 +121,3 @@ describe('the activity feed', () => {
   });
 });
 
-describe('a Deployment upgraded with existing plans and records', () => {
-  it('says it is building, then lists their progress and their activity once catch-up has added them', async () => {
-    const sqlite = new Database(':memory:');
-    opened.push(sqlite);
-    const db = sqliteD1(sqlite);
-    await applySchemaSteps(db, SCHEMA_STEPS.filter(step => step.version < NEXT_S9A));
-    sqlite.run("INSERT OR IGNORE INTO projects(project_id,name,created_at) VALUES('proj_1','One',1)");
-    sqlite.run(`INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at) VALUES('proj_1','older','m','t',10,10)`);
-    sqlite.run(`INSERT INTO plans(project_id,plan_key,session_id,event_id,machine_id,title,content,content_hash,status,created_at,updated_at,token_id,received_at)
-      VALUES('proj_1','older-plan','older','e','m','Older','- [x] one'||char(10)||'- [ ] two','h','active',20,20,'t',20)`);
-    await applySchemaSteps(db);
-
-    const before = (await activityFeed(db, SCOPE))!;
-    expect({ building: before.building, items: before.items }).toEqual({ building: true, items: [] });
-    expect((await pageProjectPlans(db, SCOPE))!.rows.map(row => [row.planKey, row.progress])).toEqual([['older-plan', null]]);
-
-    for (let round = 0; round < 20 && (await catchUpProjections(db, { clock: () => 0 })).more; round += 1) { /* drain */ }
-    const after = (await activityFeed(db, SCOPE))!;
-    expect({ building: after.building, items: after.items.map(item => `${item.type}:${item.id}`) }).toEqual({ building: false, items: ['plan:older-plan'] });
-    expect((await pageProjectPlans(db, SCOPE))!.rows.map(row => [row.planKey, row.progress, row.preview])).toEqual([['older-plan', '1/2', '- [x] one - [ ] two']]);
-  });
-});

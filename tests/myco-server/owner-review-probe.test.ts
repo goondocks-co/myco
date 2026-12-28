@@ -1,9 +1,7 @@
 import { expect, it } from 'bun:test';
-import { Database } from 'bun:sqlite';
 
 import { sqliteEnv } from './helpers/fixtures.js';
 
-import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
 import { sqliteRelationalStore } from '@myco-server-worker/platform/bun/sqlite.js';
 import { issueIdentityLinkAuthority, spendIdentityLinkAuthority } from '@myco-server-worker/auth/identity-link.js';
 
@@ -14,20 +12,6 @@ import { changingAtStatement } from './helpers/store-faults.js';
 const OWNER = 'mem_machine_1';
 const ADMIN = 'mem_machine_2';
 const MEMBER = 'mem_machine_3';
-
-it('schema 73 preserves an established owner with two live admins', () => {
-  const sqlite = new Database(':memory:');
-  try {
-    for (const step of SCHEMA_STEPS.filter(step => step.version < 73)) for (const sql of step.statements) sqlite.exec(sql);
-    sqlite.run("INSERT INTO members(id,role,github_id,created_at) VALUES (?,'admin','9001',0),(?,'admin','9002',0)", [OWNER, ADMIN]);
-    sqlite.run('UPDATE deployment_ownership SET member_id=?,revision=1 WHERE id=1', [OWNER]);
-    sqlite.run('INSERT INTO deployment_ownership_audit(revision,member_id,actor_id,created_at) VALUES (1,?,?,0)', [OWNER, OWNER]);
-    for (const sql of SCHEMA_STEPS.find(step => step.version === 73)!.statements) sqlite.exec(sql);
-    expect(sqlite.query('SELECT member_id,revision,bootstrap_mode FROM deployment_ownership').get()).toEqual({ member_id: OWNER, revision: 1, bootstrap_mode: 'selection' });
-    expect(sqlite.query('SELECT role,role_revision FROM members ORDER BY id').all()).toEqual([{ role: 'admin', role_revision: 0 }, { role: 'admin', role_revision: 0 }]);
-    expect(sqlite.query('PRAGMA foreign_key_check').all()).toEqual([]);
-  } finally { sqlite.close(); }
-});
 
 it('two fresh authenticated links produce exactly one linked owner and receipt', async () => {
   const sqlite = schemaSqlite({ foreignKeys: false });

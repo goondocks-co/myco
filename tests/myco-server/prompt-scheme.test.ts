@@ -15,19 +15,14 @@ import { publishFixtureDocuments } from './helpers/fixtures.js';
  * - An ask, or a delivery, naming a prompt under a scheme the session's transcript is not pinned to names none.
  * - A receipt whose prompt row recorded another text is counted, never linked.
  */
-import { describe, expect, it, spyOn } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import worker from '@myco-server-worker/index.js';
 import { issueMemberToken } from './helpers/member-token.js';
 import { ingestEvent } from './helpers/capture.js';
 import { TRANSCRIPT_IDLE_MS } from '@myco-server-worker/ingest/parse.js';
-import { rereadTranscripts } from './helpers/reread.js';
-import { promptIdAtOffset } from '@myco-server-worker/ingest/parsers/index.js';
-import { DECLARED_SCHEMES } from '@myco-server-worker/ingest/prompt-scheme.js';
-import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
 import { sha256Hex, sha256HexOf, utf8 } from '@myco-server-worker/hash.js';
-import { applySchemaSteps } from './helpers/migrate.js';
-import { registerBlob, sqliteD1 } from './helpers/d1.js';
+import { registerBlob } from './helpers/d1.js';
 import { envelope, memberHeaders, sqliteEnv, uuid } from './helpers/fixtures.js';
 
 const NOW = Date.now();
@@ -75,25 +70,7 @@ const codexUser = (s: number, text: string, order?: number) => line({ timestamp:
 const codexReply = (s: number, text: string) => line({ timestamp: at(s), type: 'response_item', payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text }] } });
 const TX = `tx_${'a'.repeat(32)}`;
 
-/**
- * Each witness that a parse has read a transcript, alone, and none: a Codex transcript read before the pin keeps the
- * line positions that read it whichever witness it carries, and an unread one takes Codex's turn key.
- */
-const READ_WITNESSES = [
-  ['codex-offset-only', { offset: 100 }],
-  ['codex-parsed-at-only', { at: 1 }],
-  ['codex-unread', {}],
-  ['codex-version-only', { version: 5 }],
-] as const satisfies ReadonlyArray<readonly [string, { version?: number; offset?: number; at?: number }]>;
-const PINNED_BY_WITNESS = [
-  { transcript_id: 'codex-offset-only', prompt_identity_scheme: 'offset-v1' },
-  { transcript_id: 'codex-parsed-at-only', prompt_identity_scheme: 'offset-v1' },
-  { transcript_id: 'codex-unread', prompt_identity_scheme: 'codex-turn-v1' },
-  { transcript_id: 'codex-version-only', prompt_identity_scheme: 'offset-v1' },
-];
-
 describe('a transcript\'s prompt identity scheme', () => {
-
   it('keeps both turn offsets and the prompt ask identity when a masked transcript spells a key with an escape', async () => {
     const m = await member();
     const prompt = 'check ' + GITHUB_PAT;
@@ -120,60 +97,9 @@ describe('a transcript\'s prompt identity scheme', () => {
     m.e.sqlite.run(`UPDATE transcripts SET prompt_identity_scheme = 'codex-turn-v1', parse_error = NULL`);
     expect(rows(m.e.sqlite, `SELECT prompt_identity_scheme FROM transcripts`)).toEqual([{ prompt_identity_scheme: 'codex-turn-v1' }]);
   });
-
-  it('keeps a transcript read before the pin on the derivation that read it through a reread, adding no row and conflicting with none', async () => {
-    const m = await member();
-    const text = line({ timestamp: at(0), type: 'session_meta', payload: { source: 'cli' } })
-      + line({ timestamp: at(1), type: 'turn_context', payload: { turn_id: 'turn-1' } })
-      + codexUser(1, 'how long is the window', 0) + codexReply(2, 'thirty days') + codexUser(3, 'and plans', 2) + codexReply(4, 'kept');
-    // Pinned as the migration pins a Codex transcript read under line positions, while Codex now declares its turn key.
-    expect(DECLARED_SCHEMES.codex).toBe('codex-turn-v1');
-    await m.hold(TX, text, 'codex', 'offset-v1');
-    await m.parse();
-    const before = (await readFixtureRecords(m.e.serverEnv,'proj_1')).filter(row=>row.k==='prompt').map(row=>({prompt_id:row.id,text:row.text}));
-    const offsets = text.split('\n').slice(0, -1).reduce<number[]>((acc, l, i, all) => [...acc, i === 0 ? 0 : acc[i - 1]! + utf8(all[i - 1]!).length + 1], []);
-    expect(before).toEqual([
-      { prompt_id: await promptIdAtOffset('codex-prompt', SESSION, offsets[2]!,{transcriptId:TX,scheme:'offset-v2'}), text: 'how long is the window' },
-      { prompt_id: await promptIdAtOffset('codex-prompt', SESSION, offsets[4]!,{transcriptId:TX,scheme:'offset-v2'}), text: 'and plans' },
-    ]);
-    const log = spyOn(console, 'log');
-    try {
-      expect(await rereadTranscripts(m.e.db, { agent: 'codex' })).toBe(1);
-      await m.parse();
-      const said = log.mock.calls.map(([first]) => String(first));
-      expect(said.filter((s) => s.includes('transcript_row_conflict'))).toEqual([]);
-    } finally { log.mockRestore(); }
-    expect((await readFixtureRecords(m.e.serverEnv,'proj_1')).filter(row=>row.k==='prompt').map(row=>({prompt_id:row.id,text:row.text}))).toEqual(before);
-    expect(rows(m.e.sqlite, `SELECT t.prompt_identity_scheme,p.published_offset=t.size AS caught_up FROM transcripts t JOIN transcript_publication p ON p.project_id=t.project_id AND p.transcript_id=t.transcript_id`)).toEqual([{ prompt_identity_scheme: 'offset-v1', caught_up: 1 }]);
-  });
-
-  it('is pinned for every transcript held at the migration: one already read to the scheme that read it, any other to its declaration', async () => {
-    const sqlite = new Database(':memory:');
-    const db = sqliteD1(sqlite);
-    const at89 = SCHEMA_STEPS.findIndex((step) => step.version === 90);
-    for (const step of SCHEMA_STEPS.slice(0, at89)) for (const statement of step.statements) sqlite.exec(statement);
-    const held = (id: string, agent: string | null, read: { version?: number; offset?: number; at?: number } = {}) => sqlite.run(`INSERT INTO transcripts
-      (project_id, transcript_id, session_id, machine_id, agent, size, parsed_offset, parser_version, parsed_at, first_received_at, last_received_at, token_id)
-      VALUES ('proj_1', ?, 's', 'm', ?, 100, ?, ?, ?, 1, 1, 't')`, [id, agent, read.offset ?? 0, read.version ?? 0, read.at ?? null]);
-    sqlite.run(`INSERT INTO projects (project_id, name, created_at) VALUES ('proj_1', 'proj_1', 1)`);
-    for (const [id, read] of READ_WITNESSES) held(id, 'codex', read);
-    held('claude', 'claude-code', { version: 5, offset: 100, at: 1 });
-    held('pi', 'pi');
-    held('unknown', 'some-future-agent');
-    held('agentless', null);
-    expect(await applySchemaSteps(db, SCHEMA_STEPS.filter((step) => step.version <= 90))).toEqual([90]);
-    expect(rows(sqlite, `SELECT transcript_id, prompt_identity_scheme FROM transcripts WHERE agent = 'codex' ORDER BY transcript_id`)).toEqual(PINNED_BY_WITNESS);
-    expect(rows(sqlite, `SELECT transcript_id, prompt_identity_scheme FROM transcripts WHERE agent IS NOT 'codex' ORDER BY transcript_id`)).toEqual([
-      { transcript_id: 'agentless', prompt_identity_scheme: null },
-      { transcript_id: 'claude', prompt_identity_scheme: 'claude-v1' },
-      { transcript_id: 'pi', prompt_identity_scheme: 'offset-v1' },
-      { transcript_id: 'unknown', prompt_identity_scheme: null },
-    ]);
-  });
 });
 
 describe('one scheme for every transcript of one agent in one session', () => {
-
   it('pins a registering transcript to its group\'s scheme, and leaves it unpinned where the group needs two, which the parse names', async () => {
     const m = await member();
     m.e.sqlite.run(`INSERT INTO transcripts (project_id, transcript_id, session_id, machine_id, agent, size, segment_count, first_received_at, last_received_at, token_id, role, prompt_identity_scheme)

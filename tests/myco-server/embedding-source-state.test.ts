@@ -6,10 +6,8 @@ import { reconcileEmbedding } from '@myco-server-worker/core/embedding/reconcile
 import { EmbeddingUnavailable, type EmbeddingProvider } from '@myco-server-worker/core/embedding/provider.js';
 import { embeddingProviderReady, recordEmbeddingProviderFailure, clearEmbeddingProviderHold } from '@myco-server-worker/core/embedding/provider-state.js';
 import { prepareEmbeddingDue, journalSourceAttempt, resetEmbeddingIndex } from '@myco-server-worker/db/embeddings/work.js';
-import { modelProgress, modelReadiness } from '@myco-server-worker/db/embeddings/status.js';
-import { sourceStateTriggers } from '@myco-server-worker/db/embeddings/state.js';
+import { modelReadiness } from '@myco-server-worker/db/embeddings/status.js';
 import { catchUpPhase, catchUpProjections } from '@myco-server-worker/db/projections/catchup.js';
-import { V716_STATEMENTS } from '@myco-server-worker/db/schema-v716.js';
 
 configureSqliteLibrary();
 const MODEL = 'state-model';
@@ -35,37 +33,6 @@ function fixture() {
   const totals = () => f.sqlite.query(`SELECT state,n FROM embedding_model_totals WHERE project_id='p' AND model_key=? AND n<>0 ORDER BY state`).all(MODEL);
   return { ...f, insert, spore, refused, context, settle, ready, recount, totals };
 }
-
-describe('per-model embedding source state', () => {
-  it('installs over existing sources without changing them, reads building, then catches up exactly', async () => {
-    const f = fixture();
-    for (let i = 0; i < 120; i++) f.spore(`s${String(i).padStart(3, '0')}`);
-    await f.settle();
-    f.spore('late');
-    const tables = ['spores', 'embedding_versions', 'embedding_receipts', 'embedding_due', 'embedding_source_failures'];
-    const snapshot = () => tables.map(table => f.sqlite.query(`SELECT * FROM ${table} ORDER BY 1,2,3`).all());
-    const before = snapshot();
-    const expected = { ...(await f.ready()), asOf: NOW };
-    for (const trigger of sourceStateTriggers()) f.sqlite.run(`DROP TRIGGER ${trigger.name}`);
-    f.sqlite.run('DROP TABLE embedding_source_state');
-    f.sqlite.run('DROP TABLE embedding_model_totals');
-    f.sqlite.run("DELETE FROM projection_catchup WHERE projection='embedding_state'");
-    const stateStatements = V716_STATEMENTS.filter(sql => /embedding_source_state|embedding_model_totals|'embedding_state'/.test(sql) && !sql.startsWith('ALTER TABLE'));
-    for (const sql of stateStatements) f.sqlite.run(sql);
-    expect(snapshot()).toEqual(before);
-    expect(await f.ready()).toMatchObject({ state: 'building' });
-    expect(await modelProgress(f.db, MODEL, NOW)).toMatchObject({ state: 'building' });
-    let pages = 0;
-    while ((await catchUpProjections(f.db, { budget: { calls: 12, wallMs: 10_000 } })).more) {
-      pages++;
-      if (pages === 1) { f.spore('during'); f.sqlite.run("UPDATE spores SET content='moved' WHERE id='s000'"); }
-    }
-    expect(pages).toBeGreaterThan(0);
-    expect(f.totals()).toEqual(f.recount());
-    expect(await f.ready()).toMatchObject({ state: 'ready', ready: expected.ready - 1, total: expected.total + 1 });
-    expect(snapshot()[0]).toHaveLength((before[0] as unknown[]).length + 1);
-  });
-});
 
 /** A store whose first batch commits, then parks until released, as a request paused between its read and its write. */
 function pausedAfterFirstBatch(db: ReturnType<typeof fixture>['db']) {

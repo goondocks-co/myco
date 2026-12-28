@@ -98,10 +98,8 @@ carry enforces both:
 What this scenario does not exercise: a step that narrows a CHECK, NOT NULL or
 UNIQUE over values release-era writers produced, and a step that moves data out
 of a column before dropping it. The carried rows come from the latest writers,
-which never produce the values such a step meets. Each keeps its own unit test,
-seeded at the release's shape beside the step, as
-`storage-schema-upgrade.test.ts`, `harness-report-schema-upgrade.test.ts` and
-`record-scheme.test.ts` do.
+which never produce the values such a step meets. Such a step needs its own unit
+test, seeded at the release's shape, until every server is past it.
 
 The two-Deployment isolation scenario boots two independent front doors on
 each runtime. It asserts distinct database, blob and secret bindings, sweeps
