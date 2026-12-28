@@ -5,7 +5,7 @@
  */
 import type { InventoryObject, RecoveryOmission } from '@myco-server-worker/core/recovery-objects.js';
 import { expect, it } from 'bun:test';
-import { ADVANCING_STAGES, continueAttempt, freshScan, PRODUCER_LIMITS, TransientProducerFailure, type AttemptCheckpoint, type AttemptObject, type AttemptPart, type AttemptState, type CopyAnswer, type ExportAnswer, type PortFailure, type ProducerPorts, type RangeAnswer, type ScanProgress, type UnsettledExport } from '@myco-server-worker/core/recovery-producer.js';
+import { ADVANCING_STAGES, continueAttempt, exportWait, freshScan, PRODUCER_LIMITS, TransientProducerFailure, type AttemptCheckpoint, type AttemptObject, type AttemptPart, type AttemptState, type CopyAnswer, type ExportAnswer, type PortFailure, type ProducerPorts, type RangeAnswer, type ScanProgress, type UnsettledExport } from '@myco-server-worker/core/recovery-producer.js';
 import { newInventoryProgress, type InventoryProgress } from '@myco-server-worker/core/recovery-inventory.js';
 
 const digestOf = async (bytes: Uint8Array): Promise<string> => {
@@ -414,4 +414,54 @@ it('keeps one export budget across restarts, and spends it once', async () => {
   clock = 101;
   const ended = await continueAttempt(state, port, limits);
   expect([ended.stage, ended.error, ended.sourcePaused]).toEqual(['failed', 'export_stalled', false]);
+});
+
+it('asks once after an earlier attempt\'s export past the window before it starts another, and waits while it still runs (#1484)', async () => {
+  const stale = PRODUCER_LIMITS.exportStaleMs;
+  for (const [what, probe, posts] of [
+    ['still running', { status: 'running', bookmark: 'b-old' }, 0],
+    ['ended', { status: 'ended', bookmark: 'b-old' }, 1],
+    ['answered with nothing that settles it', { status: 'error', bookmark: 'b-old', failure: failure('http', 400, false) }, 1],
+  ] as const) {
+    const state = checkpoint({ id: 2 });
+    state.earlier = { attempt: 1, requestedAt: 0, answeredAt: 10, bookmark: 'b-old' };
+    const clock = 10 + stale;
+    const asked: Array<string | null> = [];
+    const { port } = ports({ exports: [probe as ExportAnswer, { status: 'running', bookmark: 'b-new' }], now: () => clock });
+    const polled = port.pollExport;
+    port.pollExport = async (bookmark) => { asked.push(bookmark); return polled(bookmark); };
+    const report = await continueAttempt(state, port, { ...PRODUCER_LIMITS, maxPollsPerStep: 2 });
+    expect({ what, asked: asked.slice(0, 1), fresh: asked.filter((b) => b === null).length }).toEqual({ what, asked: ['b-old'], fresh: posts });
+    if (posts === 0) {
+      // Waited on, and its window starts again from this answer.
+      expect({ what, stage: report.stage, progressed: report.progressed, earlier: state.earlier }).toEqual({ what, stage: 'export', progressed: false, earlier: { attempt: 1, requestedAt: 0, answeredAt: clock, bookmark: 'b-old' } });
+    } else {
+      expect({ what, earlier: state.earlier as unknown, bookmark: state.state.bookmark }).toEqual({ what, earlier: null, bookmark: 'b-new' });
+    }
+  }
+});
+
+it('names the wait an attempt is in: its own unanswered request, or an earlier attempt\'s export (#1484)', () => {
+  const unsettled = { attempt: 1, requestedAt: 0, answeredAt: 100, bookmark: 'b1' };
+  const at = (id: number, bookmark: string | null = null, stage: 'export' | 'download' = 'export') => ({ id, stage, bookmark });
+  expect([
+    exportWait(at(1), unsettled, 200, PRODUCER_LIMITS),
+    exportWait(at(2), unsettled, 200, PRODUCER_LIMITS),
+    exportWait(at(2), unsettled, 100 + PRODUCER_LIMITS.exportStaleMs, PRODUCER_LIMITS),
+    exportWait(at(2, 'b2'), unsettled, 200, PRODUCER_LIMITS),
+    exportWait(at(2, null, 'download'), unsettled, 200, PRODUCER_LIMITS),
+    exportWait(at(2), null, 200, PRODUCER_LIMITS),
+  ]).toEqual(['own_request', 'earlier_export', null, null, null, null]);
+});
+
+it('ends an attempt whose own request was never answered as export_unanswered, never as a stalled export (#1484)', async () => {
+  const state = checkpoint();
+  let clock = 0;
+  const limits = { ...PRODUCER_LIMITS, exportPollMs: 60_000, maxPollsPerStep: 1 };
+  const { port } = ports({ exports: [{ status: 'error', bookmark: null, failure: failure('transport', null, true) }], now: () => clock });
+  await continueAttempt(state, port, limits);
+  expect(exportWait(state.state, state.unsettledExport(), clock, limits)).toBe('own_request');
+  clock = limits.exportPollMs + 1;
+  const over = await continueAttempt(state, port, limits);
+  expect([over.stage, over.error]).toEqual(['failed', 'export_unanswered']);
 });

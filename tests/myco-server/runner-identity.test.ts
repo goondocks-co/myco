@@ -385,6 +385,9 @@ describe('the guards that decide a runner\'s authority', () => {
       expect((await r.asRunner(token, '/runners/contact', {})).status).toBe(401);
       expect((await r.asRunner(token, '/worker/claim', {})).status).toBe(401);
       expect(await r.json(r.asRunner(token, '/runners/rotate', { candidate: bearer() }))).toMatchObject({ rotated: true });
+      const moved = await r.register('moved');
+      r.e.sqlite.run('UPDATE runners SET credential_epoch = credential_epoch + 1, revision = revision + 1 WHERE id = ?', [moved.runnerId]);
+      for (const [route, body] of [['/runners/contact', {}], ['/runners/rotate', { candidate: bearer() }]] as const) expect((await r.asRunner(moved.token, route, body)).status).toBe(401);
     } finally { r.e.sqlite.close(); }
   });
 

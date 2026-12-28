@@ -227,6 +227,20 @@ describe('owner lifecycle mutation gates', () => {
       expect((f.sqlite.query("SELECT COUNT(*) AS n FROM members WHERE role='admin' AND revoked_at IS NULL AND github_id IS NOT NULL").get() as { n: number }).n).toBeGreaterThanOrEqual(1);
     } finally { f.sqlite.close(); }
   });
+
+  it('revisioned role promotion and demotion preserve attribution and refuse the active owner', async () => {
+    const f = await rig();
+    try {
+      expect(await changeMemberRole(f.db, OWNER, MEMBER, 'admin', '0', NOW)).toEqual({ memberId: MEMBER, role: 'admin', roleRevision: '1' });
+      await expect(changeMemberRole(f.db, OWNER, MEMBER, 'member', '0', NOW)).rejects.toThrow('revision_conflict');
+      expect(await changeMemberRole(f.db, OWNER, MEMBER, 'member', '1', NOW + 1)).toEqual({ memberId: MEMBER, role: 'member', roleRevision: '2' });
+      await expect(changeMemberRole(f.db, OWNER, OWNER, 'member', '0', NOW)).rejects.toThrow('active_owner');
+      expect(f.sqlite.query('SELECT member_id,revision,previous_role,role,actor_id FROM member_role_audit ORDER BY revision').all()).toEqual([
+        { member_id: MEMBER, revision: 1, previous_role: 'member', role: 'admin', actor_id: OWNER },
+        { member_id: MEMBER, revision: 2, previous_role: 'admin', role: 'member', actor_id: OWNER },
+      ]);
+    } finally { f.sqlite.close(); }
+  });
 });
 
 describe('owner bootstrap and migration gates', () => {

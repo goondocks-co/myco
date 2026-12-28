@@ -17,6 +17,7 @@ import { Database } from 'bun:sqlite';
 import { seedCredential, seededSqlite } from './helpers/d1.js';
 import { sqliteRelationalStore } from '@myco-server-worker/platform/bun/sqlite.js';
 import { type RunInsert } from '@myco-server-worker/core/runs.js';
+import { applyRunUpdate } from '@myco-server-worker/db/runs/change.js';
 
 import { RUN_IMMUTABLE_COLUMNS, RUN_UPDATE_COLUMNS } from '@myco-server-worker/db/runs/lifecycle.js';
 import { claimRun, recordDispatch } from '@myco-server-worker/db/runs/claim.js';
@@ -141,5 +142,15 @@ describe('run lifecycle', () => {
       expect({ column, settable: (RUN_UPDATE_COLUMNS as readonly string[]).includes(column) })
         .toEqual({ column, settable: false });
     }
+  });
+
+  it('refuses a status change on a run that has already ended, and applies a column that names no status', async () => {
+    const { db, sqlite } = store();
+    await claimRun(db, SCOPE, run('r1', 'digest'), guardFor('digest'), NOW);
+    expect(await applyRunUpdate(db, SCOPE, 'r1', { status: 'completed', completed_at: NOW })).toBe(1);
+    expect(await applyRunUpdate(db, SCOPE, 'r1', { status: 'failed', completed_at: NOW + 1, error: 'replaced' })).toBe(0);
+    expect(await applyRunUpdate(db, SCOPE, 'r1', { tokens_used: 7 })).toBe(1);
+    expect(sqlite.query(`SELECT status, completed_at c, error, tokens_used t FROM agent_runs WHERE id = 'r1'`).get())
+      .toEqual({ status: 'completed', c: NOW, error: null, t: 7 });
   });
 });
