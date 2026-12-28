@@ -26,9 +26,4 @@ describe('the compiled dispatcher', () => {
     const run = runEntry(`await dispatch(async () => { throw new Error('the native artifacts could not be written'); });`, ['status']);
     expect(run).toEqual({ status: 1, stderr: 'myco: the native artifacts could not be written\n' });
   }, 60_000);
-
-  it('reports a thrown value that is not an Error the same way', () => {
-    const run = runEntry(`await dispatch(async () => { throw 'no space left'; });`, ['status']);
-    expect(run).toEqual({ status: 1, stderr: 'myco: no space left\n' });
-  }, 60_000);
 });

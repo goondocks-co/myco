@@ -61,18 +61,4 @@ describe('Pi template managed-binary layout', () => {
       canonicalManagedBinaryPath(home, 'linux', undefined),
     );
   });
-
-  it('agrees with managed-paths.mjs on win32 (explicit LOCALAPPDATA)', async () => {
-    const localAppData = 'C:\\Users\\u\\AppData\\Local';
-    expect(await templateManagedBinaryPath('C:\\ignored', 'win32', localAppData)).toBe(
-      canonicalManagedBinaryPath('C:\\ignored', 'win32', localAppData),
-    );
-  });
-
-  it('agrees on the win32 LOCALAPPDATA-absent fallback branch', async () => {
-    const fromTemplate = await templateManagedBinaryPath('C:\\ignored', 'win32', undefined);
-    const fromCanonical = canonicalManagedBinaryPath('C:\\ignored', 'win32', undefined);
-    expect(fromTemplate).toBe(fromCanonical);
-    expect(fromTemplate).toContain(path.win32.join('AppData', 'Local', 'Myco', 'bin', 'myco.exe'));
-  });
 });

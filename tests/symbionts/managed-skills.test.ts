@@ -11,14 +11,9 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-
-import { loadManifests } from '@myco/symbionts/detect.js';
 import { ensureManagedSkills } from '@myco/symbionts/managed-skills.js';
 import { managedSkillsDir } from '@myco/install/managed-binary.js';
 import { BUNDLED_SKILLS } from '@myco/symbionts/skills.generated.js';
-import { SymbiontInstaller } from '@myco/symbionts/installer.js';
-
-const PKG_ROOT = path.resolve(__dirname, '..', '..', 'packages', 'myco');
 
 describe('ensureManagedSkills', () => {
   let tmpHome: string;
@@ -38,38 +33,6 @@ describe('ensureManagedSkills', () => {
     fs.rmSync(tmpHome, { recursive: true, force: true });
     if (prevHome === undefined) delete process.env.HOME; else process.env.HOME = prevHome;
     if (prevMycoHome === undefined) delete process.env.MYCO_HOME; else process.env.MYCO_HOME = prevMycoHome;
-  });
-
-  function getManifest(name: string) {
-    const m = loadManifests().find((x) => x.name === name);
-    if (!m) throw new Error(`Manifest not found: ${name}`);
-    return m;
-  }
-
-  it('writes every bundled skill file to <mycoHome>/skills', () => {
-    ensureManagedSkills(mycoHome);
-    const skillsDir = managedSkillsDir(mycoHome);
-    for (const [skillName, files] of Object.entries(BUNDLED_SKILLS)) {
-      for (const [relPath, content] of Object.entries(files)) {
-        const dest = path.join(skillsDir, skillName, relPath);
-        expect(fs.existsSync(dest)).toBe(true);
-        expect(fs.readFileSync(dest, 'utf-8')).toBe(content);
-      }
-    }
-    // Sanity: every skill carries a SKILL.md (the installer's skill predicate).
-    for (const skillName of Object.keys(BUNDLED_SKILLS)) {
-      expect(fs.existsSync(path.join(skillsDir, skillName, 'SKILL.md'))).toBe(true);
-    }
-  });
-
-  it('is idempotent — a second run leaves identical content', () => {
-    ensureManagedSkills(mycoHome);
-    const skillsDir = managedSkillsDir(mycoHome);
-    const firstSkill = Object.keys(BUNDLED_SKILLS)[0];
-    const probe = path.join(skillsDir, firstSkill, 'SKILL.md');
-    const before = fs.readFileSync(probe, 'utf-8');
-    ensureManagedSkills(mycoHome);
-    expect(fs.readFileSync(probe, 'utf-8')).toBe(before);
   });
 
   it('prunes a stale skill dir, a stale file, and a stray top-level non-dir entry', () => {

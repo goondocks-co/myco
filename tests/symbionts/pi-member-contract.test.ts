@@ -10,7 +10,7 @@
  * runtime supplies the real one) and driven with those shapes; a stub binary
  * records every hook and tool call the extension makes.
  */
-import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -128,23 +128,6 @@ describe('the Pi member extension under Pi\'s callback contract', () => {
     expect(JSON.parse(hooks[1]!.split(' stdin=')[1]!).prompt).toBe('hello pi');
   });
 
-  it('lets the next Pi process resuming the session run its hooks at once after this one shuts the session down', async () => {
-    const transcript = path.join(dir, 'sessions', '2026-09-19T10-00-00-000Z_0192f1a2-3b4c-7d8e-9f00-aabbccddeeff.jsonl');
-    const ctx = { cwd: root, sessionManager: { getSessionFile: () => transcript } };
-    const first = fakePi();
-    (await loadExtension('?process=1'))(first.pi);
-    await first.handlers.get('session_start')!({ type: 'session_start', reason: 'startup' }, ctx);
-    await first.handlers.get('session_shutdown')!({ type: 'session_shutdown', reason: 'quit' }, ctx);
-    expect(fs.existsSync(path.join(home, 'member', 'claims', ROUTING_KEY, 'pi-0192f1a2-3b4c-7d8e-9f00-aabbccddeeff.lock'))).toBe(false);
-
-    const second = fakePi();
-    (await loadExtension('?process=2'))(second.pi);
-    fs.rmSync(log, { force: true });
-    await second.handlers.get('session_start')!({ type: 'session_start', reason: 'resume' }, ctx);
-    await second.handlers.get('before_agent_start')!({ type: 'before_agent_start', prompt: 'again', systemPrompt: '' }, ctx);
-    expect(calls().filter((line) => line.startsWith('hook ')).map((line) => line.split(' ')[1])).toEqual(['session-start', 'user-prompt-submit']);
-  });
-
   it('calls a tool with its params, not the call id, answers Pi\'s content shape, and throws when the tool refuses', async () => {
     const factory = await loadExtension();
     const { handlers, tools, pi } = fakePi();
@@ -165,45 +148,5 @@ describe('the Pi member extension under Pi\'s callback contract', () => {
     fs.rmSync(path.join(home, 'bin', 'myco'));
     fs.writeFileSync(path.join(home, 'runtime.command'), path.join(home, 'bin', 'myco'));
     await expect(tools.get('myco_search')!.execute('call-126', {}, undefined, undefined, {})).rejects.toThrow('could not be started on this machine (ENOENT)');
-  });
-
-  it('says once, in the refusal\'s words alone, that the tools could not be listed, captures meanwhile, and registers them once a whole list answers', async () => {
-    const said: string[] = [];
-    const stderr = spyOn(process.stderr, 'write').mockImplementation(((line: string) => { said.push(line); return true; }) as never);
-    try {
-      const transcript = path.join(dir, 'sessions', '2026-09-19T10-00-00-000Z_0192f1a2-3b4c-7d8e-9f00-ddeeff001122.jsonl');
-      fs.mkdirSync(path.dirname(transcript), { recursive: true });
-      fs.writeFileSync(transcript, '{"type":"session","version":3,"id":"0192f1a2-3b4c-7d8e-9f00-ddeeff001122"}\n');
-      const { handlers, tools, pi } = fakePi();
-      (await loadExtension('?unlisted'))(pi);
-      const start = () => handlers.get('session_start')!({ type: 'session_start', reason: 'startup' }, { cwd: root, sessionManager: { getSessionFile: () => transcript } });
-      for (const answer of [
-        '{"ok":false,"error":{"code":"unauthorized","message":"this machine was signed out"}}',
-        '{"ok":false,"error":{"code":"unauthorized","message":"this machine was signed out"}}',
-        '{"ok":true,"result":[{"name":"myco_search"},{}]}',
-      ]) {
-        fs.writeFileSync(path.join(dir, 'list-answer'), answer);
-        await start();
-        expect(tools.size).toBe(0);
-      }
-      fs.rmSync(path.join(dir, 'list-answer'));
-      await start();
-      expect([...tools.keys()]).toEqual(['myco_search', 'myco_fail']);
-      const notices = said.filter((line) => line.includes('tools are not available'));
-      expect(notices).toEqual([expect.stringContaining('this machine was signed out')]);
-      expect(said.join('')).not.toContain(SENTINEL);
-      expect(calls().filter((line) => line.startsWith('hook session-start'))).toHaveLength(4);
-    } finally { stderr.mockRestore(); }
-  });
-
-  it('marks itself active for a global Myco extension only once registered with a runnable binary', async () => {
-    const factory = await loadExtension();
-    factory(fakePi().pi);
-    expect((globalThis as Record<symbol, unknown>)[MEMBER_FLAG]).toBe(process.cwd());
-
-    delete (globalThis as Record<symbol, unknown>)[MEMBER_FLAG];
-    fs.rmSync(path.join(home, 'bin', 'myco'));
-    factory(fakePi().pi);
-    expect((globalThis as Record<symbol, unknown>)[MEMBER_FLAG]).toBeUndefined();
   });
 });

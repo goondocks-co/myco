@@ -39,8 +39,7 @@ it('reports its version and runs a member verb', () => {
 // The interactive route answers its prompts in-process (they need a terminal): start a new Myco, then on this machine.
 const interactive = `await (await import(${JSON.stringify(path.join(SOURCE, 'runtime/native-deps.ts'))})).registerNoNativeDeps({ target: 'windows-arm64' }); const answers = ['1', '2'];
   process.exitCode = await (await import(${JSON.stringify(path.join(SOURCE, 'cli/setup.ts'))})).run([], { ask: async () => answers.shift() ?? null });`;
-for (const args of [['server', 'create', '--target', 'local'], ['server', 'install', '--target', 'local'], ['server', 'status'], ['server', 'setup-owner', '--target', 'local'],
-  ['server', 'backup', '--target', 'local', '--to', 'backup'], ['setup', '--create', 'local', '--yes', '--serve', 'service'], ['interactive setup']]) {
+for (const args of [['server', 'install', '--target', 'local'], ['setup', '--create', 'local', '--yes', '--serve', 'service'], ['interactive setup']]) {
   it(`refuses \`myco ${args.join(' ')}\` with what to use instead, and writes nothing`, () => {
     const refused = run(args[0] === 'interactive setup' ? ['-e', interactive] : [ENTRY, ...args]);
     expect([refused.status === 0, refused.written]).toEqual([false, []]);

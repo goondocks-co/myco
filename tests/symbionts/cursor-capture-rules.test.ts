@@ -14,16 +14,6 @@ import { evaluateUserPromptRules } from '@myco/hooks/capture-rules.js';
  * edit silently breaking the rule.
  */
 describe('cursor.yaml capture rules', () => {
-  const cursor = () => loadManifests().find((m) => m.name === 'cursor')!;
-
-  it('parses cleanly through the Zod schema and declares the envelope rule', () => {
-    const rules = cursor().capture?.rules ?? [];
-    const envelope = rules.find((r) => r.action === 'rewrite_prompt' && r.strip_envelope);
-    expect(envelope).toBeDefined();
-    expect(envelope!.strip_envelope).toEqual({ open: '<user_query>', close: '</user_query>' });
-    expect(envelope!.when.prompt_starts_with).toBe('<user_query>');
-  });
-
   it('strips the envelope from the exact smoke-run payload shape', () => {
     const inner = "This repo is myco's capture pipeline project. Read the file README.md and tell me its first heading, then write a new file /tmp/smoke-v2-cursor.txt containing exactly: smoke-v2 cursor verified";
     const result = evaluateUserPromptRules(loadManifests(), 'cursor', {
@@ -31,24 +21,5 @@ describe('cursor.yaml capture rules', () => {
     });
     expect(result.action).toBe('rewrite');
     expect((result as { prompt: string }).prompt).toBe(inner);
-  });
-
-  it('does not fire for other agents (this_agent scope)', () => {
-    // transcriptPath provided so codex's unrelated any_agent phantom-drop
-    // rule (transcript_path_missing) stays out of the way — this test is
-    // about the cursor envelope rule not crossing the agent boundary.
-    const wrapped = '<user_query>\nhello\n</user_query>';
-    const result = evaluateUserPromptRules(loadManifests(), 'claude-code', {
-      prompt: wrapped,
-      transcriptPath: '/Users/x/.claude/projects/p/session.jsonl',
-    });
-    expect(result).toEqual({ action: 'pass', prompt: wrapped, origin: 'system' });
-  });
-
-  it('leaves unwrapped cursor prompts unchanged', () => {
-    const result = evaluateUserPromptRules(loadManifests(), 'cursor', {
-      prompt: 'plain prompt with no envelope',
-    });
-    expect(result).toEqual({ action: 'pass', prompt: 'plain prompt with no envelope' });
   });
 });

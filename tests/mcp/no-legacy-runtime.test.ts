@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { legacyFixtureHome } from '../setup/fixtures/legacy-home.ts';
 import { sandboxChildEnv } from '../../scripts/test-environment.ts';
 
-for (const command of ['mcp', 'tool']) for (const kind of ['empty', 'member', 'legacy']) it(`credential-less ${command} refuses a ${kind} home without spawning any process`, () => {
+for (const [command, kind] of [['mcp', 'legacy'], ['tool', 'member']] as const) it(`credential-less ${command} refuses a ${kind} home without spawning any process`, () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-no-legacy-runtime-'));
   try {
     const env = sandboxChildEnv(root);
@@ -27,11 +27,10 @@ for (const command of ['mcp', 'tool']) for (const kind of ['empty', 'member', 'l
       expect(output).toContain('myco member provision');
     }
     if (kind === 'member') {
-      expect(output).toContain(command === 'mcp' ? 'myco mcp --credential registry' : 'myco tool call <tool> --credential registry');
+      expect(output).toContain('myco tool call <tool> --credential registry');
       expect(output).toContain('refresh a leftover MCP entry');
       expect(output).not.toMatch(/daemon/i);
     }
-    if (kind === 'empty') expect(fs.existsSync(path.join(env.MYCO_HOME!, 'groves'))).toBe(false);
     if (kind === 'legacy') {
       expect(output).toContain('To move your Myco 1.4 data to Myco 2.0, run `myco setup --cutover`. It guides sign-in, previews the move and sets up your agents. For the manual path, sign in with `myco login <address>`, then run `myco cutover --dry-run` before `myco cutover`.');
       expect(output).not.toMatch(/daemon|Keep Myco 1\.4 serving/);

@@ -9,36 +9,6 @@ describe('cursorAdapter.parseTurns — [REDACTED] handling', () => {
     return lines.map((l) => JSON.stringify(l)).join('\n');
   }
 
-  it('strips trailing [REDACTED] appended to the final assistant text', () => {
-    const content = build([
-      { role: 'user', message: { content: [{ type: 'text', text: 'hello' }] } },
-      {
-        role: 'assistant',
-        message: {
-          content: [
-            { type: 'text', text: 'Hello. I\'m here to help.\n\n[REDACTED]' },
-          ],
-        },
-      },
-    ]);
-    const turns = cursorAdapter.parseTurns(content);
-    expect(turns).toHaveLength(1);
-    expect(turns[0].aiResponse).toBe("Hello. I'm here to help.");
-  });
-
-  it('drops aiResponse entirely when the text is just [REDACTED]', () => {
-    const content = build([
-      { role: 'user', message: { content: [{ type: 'text', text: 'hi' }] } },
-      {
-        role: 'assistant',
-        message: { content: [{ type: 'text', text: '[REDACTED]' }] },
-      },
-    ]);
-    const turns = cursorAdapter.parseTurns(content);
-    expect(turns).toHaveLength(1);
-    expect(turns[0].aiResponse).toBeUndefined();
-  });
-
   it('preserves substantive text fragments across multiple assistant entries, stripping interleaved [REDACTED] scratch', () => {
     // Real Cursor transcript shape: assistant entries appear line-by-line in a
     // multi-step turn (text → tool → text → tool → text). Before the

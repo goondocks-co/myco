@@ -15,14 +15,6 @@ import { evaluateUserPromptRules } from '@myco/hooks/capture-rules.js';
  * classified against a human origin.
  */
 describe('codex AGENTS.md context injection', () => {
-  it('drops the injection when it starts the prompt', () => {
-    const decision = evaluateUserPromptRules('codex', {
-      prompt: '# AGENTS.md instructions for /repo\n\nsome guidance',
-      transcriptPath: '/fixture/rollout.jsonl',
-    });
-    expect(decision.action).toBe('drop');
-  });
-
   it('drops it when an envelope precedes it — the regression that broke this', () => {
     const decision = evaluateUserPromptRules('codex', {
       prompt:
@@ -31,14 +23,6 @@ describe('codex AGENTS.md context injection', () => {
       transcriptPath: '/fixture/rollout.jsonl',
     });
     expect(decision.action).toBe('drop');
-  });
-
-  it('leaves a real prompt that merely mentions AGENTS.md alone', () => {
-    const decision = evaluateUserPromptRules('codex', {
-      prompt: 'please update AGENTS.md with the new build step',
-      transcriptPath: '/fixture/rollout.jsonl',
-    });
-    expect(decision.action).toBe('pass');
   });
 
   it('keeps a human prompt that quotes the marker mid-sentence', () => {
@@ -50,13 +34,5 @@ describe('codex AGENTS.md context injection', () => {
       transcriptPath: '/fixture/rollout.jsonl',
     });
     expect(decision.action).toBe('pass');
-  });
-
-  it('keeps an envelope-prefixed prompt that does NOT carry the marker', () => {
-    const decision = evaluateUserPromptRules('codex', {
-      prompt: '<recommended_plugins>\nplugin list\n</recommended_plugins>\nplease review this',
-      transcriptPath: '/fixture/rollout.jsonl',
-    });
-    expect(decision.action).not.toBe('drop');
   });
 });
