@@ -330,9 +330,6 @@ try {
     ...git(['diff', '--name-only', '-z', '--no-renames', base]).split('\0'),
     ...git(['ls-files', '--others', '--exclude-standard', '-z']).split('\0'),
   ].filter(Boolean))].sort();
-  if (git(['status', '--porcelain']).trim()) {
-    console.warn('WARNING: dirty tree: check:test-budget reads HEAD for the line ratio. Commit your changes and rerun check:pr before pushing.');
-  }
   const stale = installRoots.map(({ label, directory, removable }) => [label, staleReason(path.join(root, directory), undefined, removable)])
     .filter(([, reason]) => reason);
   await check('workspace dependencies', 'CI setup: install dependencies', 'node scripts/ensure-deps.ts', () => {
