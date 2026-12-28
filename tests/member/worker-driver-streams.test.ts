@@ -463,8 +463,12 @@ describe('the Codex driver', () => {
     process.env.PATH = `${stubCodexReadingItsHome()}:${process.env.PATH ?? ''}`;
     try {
       const run = runDir();
-      await collect(codexDriver.run({ ...run, prompt: 'do it', credentialEnv: {} }, new AbortController().signal));
       const home = join(run.scratchDir, 'codex-home');
+      // What a runner that was killed left in the run's home is gone before the next attempt starts.
+      mkdirSync(home);
+      writeFileSync(join(home, 'left.json'), 'tok_machine_login');
+      await collect(codexDriver.run({ ...run, prompt: 'do it', credentialEnv: {} }, new AbortController().signal));
+      expect(existsSync(join(home, 'left.json'))).toBe(false);
       // The login is reachable from the run's home and is not in it: a token the
       // harness refreshes is refreshed in the file the machine signs in with,
       // and there is no second copy of a credential for anything to read.

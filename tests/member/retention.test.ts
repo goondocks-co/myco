@@ -110,6 +110,27 @@ describe('spool retention', () => {
     expect(fs.existsSync(file)).toBe(true);
   });
 
+  it('keeps staged bytes an undelivered record names at any age, and every byte while a journal line is torn', async () => {
+    const { rig, spool, client } = await connectedSpool();
+    const old = (Date.now() - longestDeclaredHookTimeoutMs() - DAY) / 1000;
+    const stage = (last: number) => {
+      const source = spool.stagerFor('sess-staged')(new Uint8Array([137, 80, 78, 71, last]), 'image/png');
+      fs.utimesSync(source.path, old, old);
+      return source;
+    };
+    const named = stage(1), unnamed = stage(2);
+    spool.captureAs({}).append('sess-staged', attachmentEvent(ctxFor(spool, 'sess-staged'), { blobSource: named, attachmentId: mintId() }));
+    const journal = path.join(spool.dir, 'sess-staged.jsonl');
+    const whole = fs.readFileSync(journal, 'utf8');
+    fs.appendFileSync(journal, '{"_blobSource":');
+    expect(sweepStagedBlobs(spool, spool.sessionIds())).toBe(0);
+    fs.writeFileSync(journal, whole);
+    expect(sweepStagedBlobs(spool, spool.sessionIds())).toBe(1);
+    expect([named, unnamed].map((source) => fs.existsSync(source.path))).toEqual([true, false]);
+    expect(await spool.drainSession('sess-staged', client, unboundedBudget(), { force: true })).toMatchObject({ acked: 1, remaining: 0 });
+    expect(rig.rows('attachments')).toBe(1);
+  });
+
   it('keeps the state of a session whose transcript bytes are undelivered, and lets it go once its transcript file is gone', async () => {
     const { spool, client } = await connectedSpool();
     const t0 = Date.now();
@@ -124,6 +145,10 @@ describe('spool retention', () => {
     const late = t0 + MEMBER_SESSION_STATE_RETENTION_MS + DAY;
     expect(applySpoolRetention(spool, late, { delivered: true }).prunedStates).toBe(0);
     expect(readSessionState(spool.dir, 'sess-tx').transcript?.path).toBe(file);
+    // Its place is kept by the file being ahead of it, also where the mark that says so was lost.
+    spool.clearTranscriptBacklog('sess-tx');
+    expect(applySpoolRetention(spool, late, { delivered: true }).prunedStates).toBe(0);
+    spool.markTranscriptBacklog('sess-tx');
 
     fs.rmSync(file);
     const report = await drainBacklog(spool, client, unboundedBudget(), { force: true, machineId: 'machine_1' });

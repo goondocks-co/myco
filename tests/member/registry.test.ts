@@ -77,8 +77,15 @@ describe('member registry', () => {
     });
   }
 
-  it('ensureMemberDir refuses a path outside the member root and fixes a loose mode', () => {
+  it('ensureMemberDir refuses a path outside the member root, by name or through a link, and fixes a loose mode', () => {
     expect(() => ensureMemberDir(path.join(mycoHome, 'elsewhere'), mycoHome)).toThrow('outside the member root');
+    const outside = path.join(mycoHome, 'outside');
+    fs.mkdirSync(outside, { mode: 0o755 });
+    ensureMemberDir(memberRoot(mycoHome), mycoHome);
+    fs.symlinkSync(outside, path.join(memberRoot(mycoHome), 'spool'));
+    expect(() => ensureMemberDir(path.join(memberRoot(mycoHome), 'spool', 'proj_1'), mycoHome)).toThrow('out of');
+    expect(fs.readdirSync(outside)).toEqual([]);
+    expect(mode(outside)).toBe(0o755);
     const dir = path.join(memberRoot(mycoHome), 'x', 'y');
     ensureMemberDir(dir, mycoHome);
     fs.chmodSync(dir, 0o755);

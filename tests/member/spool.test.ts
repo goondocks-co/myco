@@ -68,6 +68,12 @@ describe('member spool', () => {
     expect((records[0] as unknown as Record<string, unknown>).timestamp).toBeDefined();
     expect(Object.keys(toWire(records[0])).sort()).toEqual([...WIRE_FIELDS].sort());
 
+    // A short prompt travels inside its record, so the journal itself is where its secrets are masked.
+    spool.captureAs({}).append('sess-inline', promptEvent(ctxFor(spool, 'sess-inline'), { promptId: mintId(), text: CAPTURE_SAMPLE }));
+    const journal = fs.readFileSync(path.join(spool.dir, 'sess-inline.jsonl'), 'utf8');
+    expect(journal).toContain('output');
+    expect(captureLeaks(journal)).toEqual([]);
+
     const { fetch, requests } = recordingFetch(rig.fetch);
     const result = await spool.drainSession('sess-wire', clientFor(rig, fetch), unboundedBudget());
     expect(result).toMatchObject({ acked: 1, refused: 0, remaining: 0, endedBy: 'drained' });

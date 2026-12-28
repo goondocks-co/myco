@@ -21,7 +21,8 @@ import { runningEnv as sqliteEnv } from '../myco-server/helpers/running-env.js';
  * hung test with no output at all.
  */
 import { describe, expect, it } from 'bun:test';
-import { mkdtempSync, rmSync } from "../support/fenced-fs.mjs";
+import { mkdtempSync, readFileSync, rmSync } from "../support/fenced-fs.mjs";
+import { removeWhenTestsEnd } from '../support/remove-when-tests-end.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runWorker, type WorkerOutcome } from '@myco/runner/loop.js';
@@ -126,7 +127,8 @@ function reportOf(what: string, attached: WorkerOutcome & { lines: string[] }, p
 
 describe('a worker on the real claim wire', () => {
   it('drives an approved runner’s claim to completion', async () => {
-    expect(stubProfileHarness()).toEqual(PROFILE_STUB_DETECTED);
+    const argumentsFile = join(removeWhenTestsEnd(mkdtempSync(join(tmpdir(), 'myco-wire-argv-'))), 'argv.txt');
+    expect(stubProfileHarness({ argumentsFile })).toEqual(PROFILE_STUB_DETECTED);
     const r = await rig();
     const admin = await r.runner();
     r.queueRun('run_wire');
@@ -137,6 +139,10 @@ describe('a worker on the real claim wire', () => {
     // declaring no protocol. A worker whose headers carry none never gets here.
     if (attached.driven !== 1 || attached.refused !== null) throw new Error(reportOf('the worker drove no run', attached, paths));
     expect(attached.lines.some((l) => l.startsWith('claimed run_wire'))).toBe(true);
+    // A run that reads no source is offered none of the harness's own tools, only its server's.
+    const argv = readFileSync(argumentsFile, 'utf8').split('\n');
+    expect(argv[argv.indexOf('--tools') + 1]).toBe('');
+    expect(argv.slice(argv.indexOf('--allowedTools'))).toEqual(['--allowedTools', 'mcp__myco', '']);
     // The row reached a terminal status over the wire. It is `failed` rather than
     // `completed` on the Deployment's own judgement: the stub ends its turn
     // without calling back, and a titling run owes a report and a title.

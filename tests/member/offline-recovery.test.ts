@@ -318,6 +318,10 @@ describe('the backlog walk', () => {
 
     await drainBacklog(spool, client, unboundedBudget(), { force: true, machineId: 'machine_1', rescan: true });
     await runMemberCli(['drain'], { mycoHome, fetch: spy.fetch, stdout: () => {}, stderr: () => {} });
+    // Nor does the session's own next turn send the file that has grown since.
+    const file = readSessionState(spool.dir, 'sess-refused').transcript!.path;
+    fs.appendFileSync(file, `${JSON.stringify({ type: 'user', message: { role: 'user', content: 'later' } })}\n`);
+    await runHook('stop', { session_id: 'sess-refused', hook_event_name: 'Stop', transcript_path: file, last_assistant_message: 'x' }, { helpers: 'run', fetch: spy.fetch });
     expect(blobUploads(spy)).toBe(1);
     expect(spool.readRefused().entries.map((e) => e.code)).toEqual(['media_type']);
   });

@@ -2,8 +2,7 @@
  * The member's MCP server, written beside the member hooks on join and removed
  * on leave: the Deployment's remote `/mcp` with a headers helper for a host
  * that takes one (Codex, Claude Code), else the symbiont's own stdio launcher carrying the
- * credential flag. The template shape is untouched — the launcher stays a
- * stdio command — so `mcp-template-shape.test.ts` keeps holding it.
+ * credential flag.
  */
 import { beforeEach, afterEach, describe, expect, it } from 'bun:test';
 import fs from 'node:fs';

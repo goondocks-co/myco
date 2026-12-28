@@ -138,6 +138,28 @@ describe('run directory ownership and dead-worker recovery', () => {
 });
 
 describe('credentials left in run directories', () => {
+  it.each(['symbolic', 'hard'])('leaves the login file a %s link leads to as it is where the link cannot be removed, and scrubs the rest', (kind) => {
+    const path = writeRunDir(root(), 'run_link_locked', CONNECTION).scratchDir;
+    const target = join(root(), 'auth.json');
+    writeFileSync(target, 'synthetic-login-target');
+    mkdirSync(join(path, 'codex-home'));
+    const link = join(path, 'codex-home', 'auth.json');
+    if (kind === 'hard') fs.linkSync(target, link); else symlinkSync(target, link);
+    writeFileSync(join(path, 'codex-home', 'config.toml'), 'synthetic-provider-credential');
+    const original = fs.unlinkSync;
+    const unlink = spyOn(fs, 'unlinkSync').mockImplementation((at) => {
+      if (String(at) === link) throw Object.assign(new Error('locked login link'), { code: 'EPERM' });
+      return original(at);
+    });
+    try {
+      expect(() => discardRunDir(path)).toThrow('Run credential cleanup failed');
+      expect(readFileSync(target, 'utf8')).toBe('synthetic-login-target');
+      expect(existsSync(join(path, 'mcp.json'))).toBe(false);
+      expect(existsSync(join(path, 'codex-home', 'config.toml'))).toBe(false);
+    } finally { unlink.mockRestore(); }
+    discardRunDir(path);
+  });
+
   it('sweeps only old legacy credential files under the run root and preserves unknown contents and symlink targets', () => {
     const runs = root();
     const outside = root();
