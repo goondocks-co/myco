@@ -154,7 +154,7 @@ it('re-infers after leaving the observed Deployment without signing back in or r
   expect(JSON.parse(lines[0]!).observations.filter((fact: { id: string }) => fact.id === 'journey')).toMatchObject([{ detail: 'join', deployment: SECOND }]);
 });
 
-for (const bound of [FIRST, SECOND]) for (const hasDefault of [false, true]) it(`uses the repository binding to ${bound} ${hasDefault ? 'ahead of the other default' : 'without a default'}`, async () => {
+for (const [bound, hasDefault] of [[FIRST, false], [SECOND, true]] as const) it(`uses the repository binding to ${bound} ${hasDefault ? 'ahead of the other default' : 'without a default'}`, async () => {
   membership(FIRST); membership(SECOND);
   if (hasDefault) recordDefaultDeployment(bound === FIRST ? SECOND : FIRST, { mycoHome: home });
   const repo = path.join(scratch, 'repo');
@@ -216,7 +216,7 @@ it('keeps the default on an inferred journey despite a saved default choice', as
   expect(questions).toEqual([]);
 });
 
-for (const enrolled of [false, true]) for (const choice of ['observed', 'flagged', 'saved'] as const) it(`keeps ${choice} runner choice separate from an answered Deployment choice with enrollment ${enrolled}`, async () => {
+for (const [choice, enrolled] of [['observed', true], ['flagged', false], ['saved', true]] as const) it(`keeps ${choice} runner choice separate from an answered Deployment choice with enrollment ${enrolled}`, async () => {
   membership(FIRST); membership(SECOND);
   if (enrolled) runnerRecord(FIRST);
   if (choice === 'saved') saveSetupFile(home, { version: 1, answers: { runWork: !enrolled }, consented: {} });

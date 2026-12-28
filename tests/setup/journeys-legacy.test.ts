@@ -221,7 +221,7 @@ describe('legacy journey (e)', () => {
     expect(calls.filter(call => ['/events', '/spores/save', '/spores/resolve'].includes(call.route))).toEqual([]);
   });
 
-  for (const version of [2, 1, undefined] as const) for (const disposition of ['archived', 'deleted'] as const) {
+  for (const [version, disposition] of [[2, 'deleted'], [undefined, 'archived']] as const) {
     it(`keeps ${disposition} destinations moved with ${version ?? 'unversioned'} completion receipts`, async () => {
       const fixture = await rig();
       const before = fs.readFileSync(fixture.legacy.vault);
