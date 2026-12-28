@@ -604,3 +604,26 @@ describe('When it works, how much, and where', () => {
     await waitFor(() => expect(statusOf('agent.budget.daily_usd')).toContain('Still measuring what counts against the budget'));
   });
 });
+
+describe('Decisions', () => {
+  it('sends Right or Wrong for the decision it stands on, with the result picked instead, and takes the answer back', async () => {
+    const found = (id: string, title: string, was: number, likely: number) => ({ kind: 'spore', id, title, was, likely });
+    let row = { id: '00000000-0000-4000-8000-000000000001', projectId: 'proj_1', at: NOW - 60_000, use: 'search_order', provider: 'jev', model: 'jev-1.16.0', acted: true, about: { spore: null, text: 'outbox lease' }, verdict: null as string | null, pick: null as number | null,
+      items: [found('a', 'Raise the limit', 2, 0.91), found('b', 'Check the lease', 0, 0.4), found('c', 'Retry once', 1, 0.1)] };
+    const other = { ...row, id: '00000000-0000-4000-8000-000000000002', about: { spore: null, text: 'fixed port' } };
+    const { sent } = server(base({
+      '/api/decisions': () => Response.json({ decisions: [other, row], before: null, today: [], agreement: [] }),
+      [`/api/decisions/${row.id}/answer`]: (init) => { row = { ...row, ...JSON.parse(String(init!.body)) }; return Response.json({ answered: true }); },
+    }));
+    mount('/settings/decisions');
+    const asked = within(await screen.findByRole('group', { name: 'Is the first result right? outbox lease' }));
+    fireEvent.click(asked.getByRole('button', { name: 'Wrong' }));
+    await screen.findByRole('combobox', { name: /Which one should be first/ });
+    await pick('Which one should be first\\?', 'Check the lease');
+    await waitFor(() => expect(sent.map(({ body }) => body)).toEqual([{ verdict: 'wrong', pick: null }, { verdict: 'wrong', pick: 1 }]));
+    fireEvent.click(asked.getByRole('button', { name: 'Wrong' }));
+    await waitFor(() => expect(sent.at(-1)!.body).toEqual({ verdict: null, pick: null }));
+    fireEvent.click(asked.getByRole('button', { name: 'Right' }));
+    await waitFor(() => expect(sent.at(-1)!.body).toEqual({ verdict: 'right', pick: null }));
+  });
+});
