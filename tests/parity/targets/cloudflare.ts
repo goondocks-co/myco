@@ -152,7 +152,7 @@ export async function bootCloudflare(options: CloudflareBootOptions = {}): Promi
   let started = false;
   const runtime = session ??= devSession(SERVER_DIR);
   try {
-    const secret = wrangler(['secrets-store', 'secret', 'create', storeId, '--name', 'parity-wrap-key', '--scopes', 'workers', '--value', btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))), '-c', configName, '--persist-to', persistDir]);
+    await wrangler(['secrets-store', 'secret', 'create', storeId, '--name', 'parity-wrap-key', '--scopes', 'workers', '--value', btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))), '-c', configName, '--persist-to', persistDir]);
     const store = path.join(persistDir, 'v3', 'd1');
     const migrated = async (): Promise<void> => {
       if (migratedStore === undefined) {
@@ -167,7 +167,7 @@ export async function bootCloudflare(options: CloudflareBootOptions = {}): Promi
       fs.cpSync(migratedStore, store, { recursive: true });
       atRest(restampCopy);
     };
-    await Promise.all([secret, migrated()]);
+    await migrated();
     const databaseFile = localD1File(persistDir);
 
     const signIn = async (): Promise<string> => {
