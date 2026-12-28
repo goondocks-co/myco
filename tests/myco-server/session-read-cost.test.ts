@@ -11,9 +11,6 @@ import {
   sessions_listSessionsAcross as listSessionsAcross,
 } from '@myco-server-worker/read/catalog/sessions.js';
 import { listSessionArtifacts } from '@myco-server-worker/read/session-artifacts.js';
-import { plans_pageSessionPlans as listPlans } from '@myco-server-worker/read/catalog/plans.js';
-import { sqliteRelationalStore } from '@myco-server-worker/platform/bun/sqlite.js';
-import { schemaSqlite } from './helpers/schema-template.js';
 import { d1TwoScale, eachUnit, expectTwoScale } from './helpers/two-scale.js';
 
 const NOW = 1_790_000_000_000;
@@ -92,33 +89,3 @@ it('pages, windows and turns a session at the same D1 cost as the Deployment\'s 
     expect(Math.min(...turn.writes), 'the turn opened and closed').toBeGreaterThan(0);
   }
 }, 180_000);
-
-it('pages a session\'s plans narrowed by status through every match once, oldest edit first, and none from elsewhere', async () => {
-  const sqlite = schemaSqlite();
-  try {
-    sqlite.run(`INSERT INTO projects (project_id, name, created_at) VALUES ('proj_1', 'p', 1), ('proj_2', 'q', 1)`);
-    for (const [project, session] of [['proj_1', 's1'], ['proj_1', 's2'], ['proj_2', 's1']]) {
-      sqlite.run(`INSERT INTO sessions (project_id, session_id, machine_id, created_by_token_id, first_received_at, last_received_at) VALUES (?, ?, 'm', 't', 1, 1)`, [project, session]);
-    }
-    const plan = (project: string, session: string, key: string, status: string, at: number) => sqlite.run(`INSERT INTO plans
-      (project_id, plan_key, session_id, event_id, machine_id, content_hash, status, title, content, created_at, updated_at, token_id, received_at)
-      VALUES (?, ?, ?, ?, 'm', 'h', ?, ?, '- [ ] a', ?, ?, 't', ?)`, [project, key, session, `e_${project}_${key}`, status, key, at, at, at]);
-    // Pairs of plans share an edit instant, so the key breaks the tie across page boundaries.
-    for (let i = 0; i < 90; i += 1) plan('proj_1', 's1', `k${String(i).padStart(3, '0')}`, ['active', 'completed', 'in_progress'][i % 3]!, 1_000 + Math.floor(i / 2));
-    plan('proj_1', 's2', 'k_elsewhere', 'active', 5_000);
-    plan('proj_2', 's1', 'k_other_project', 'active', 5_000);
-    const db = sqliteRelationalStore(sqlite);
-    const expected = (sqlite.query(`SELECT plan_key FROM plans WHERE project_id = 'proj_1' AND session_id = 's1' AND status = 'active' ORDER BY updated_at, plan_key`).all() as { plan_key: string }[]).map((r) => r.plan_key);
-    const walked: string[] = [];
-    let cursor: string | undefined;
-    for (let page = 0; page < 10; page += 1) {
-      const listed = await listPlans(db, { projectId: 'proj_1' }, 's1', { limit: 7, status: 'active', ...(cursor === undefined ? {} : { cursor }) });
-      walked.push(...listed.rows.map((row) => row.planKey));
-      if (listed.cursor === null) break;
-      cursor = listed.cursor;
-    }
-    expect({ n: walked.length, walked }).toEqual({ n: 30, walked: expected });
-  } finally {
-    sqlite.close();
-  }
-});

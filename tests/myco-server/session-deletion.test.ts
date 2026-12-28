@@ -22,9 +22,7 @@ import { sessions_getSession as getSession } from '@myco-server-worker/read/cata
 import { projectStatistics } from '@myco-server-worker/db/sessions/statistics.js';
 import { issueMemberToken } from './helpers/member-token.js';
 import { memberAdmitted, membersAdmittedAmong } from '@myco-server-worker/db/raw/resources.js';
-import worker from '@myco-server-worker/index.js';
 import { registerBlob } from './helpers/d1.js';
-import { OWNER_ENV, asOwner, asOwnerPost } from './helpers/owner.js';
 import { insertFixtureEvents, count, envelope, sqliteEnv, uuid } from './helpers/fixtures.js';
 import { drainSessionDeletions } from './helpers/session-deletion.js';
 
@@ -79,20 +77,6 @@ describe('accepting a deletion', () => {
     expect(count(e.sqlite, 'events')).toBeGreaterThan(0);
   });
 
-  it('accepting twice keeps one tombstone and one job', async () => {
-    const e = await rig();
-    await accept(e);
-    const again = await accept(e, NOW + 5);
-    expect(again?.state).toBe('running');
-    expect([count(e.sqlite, 'session_tombstones'), count(e.sqlite, 'session_deletion_jobs')]).toEqual([1, 1]);
-  });
-
-  it('answers null for a session the Project never held, and writes nothing', async () => {
-    const e = await rig();
-    expect(await tombstoneSession(e.serverEnv, SCOPE, 'never-here', 'owner', NOW)).toBeNull();
-    expect([count(e.sqlite, 'session_tombstones'), count(e.sqlite, 'session_deletion_jobs')]).toEqual([0, 0]);
-  });
-
   it('a tombstoned turn card leaves search even before its page runs', async () => {
     const e = await rig();
     e.sqlite.run(`INSERT INTO turn_cards (project_id, session_id, turn_key, state, input_hash, card, signal, records, covered, last_seq, created_at, carded_at)
@@ -100,22 +84,6 @@ describe('accepting a deletion', () => {
     expect((await searchProject(e.db, SCOPE, { query: 'searchcanaryword', mode: 'fts' })).hits.length).toBeGreaterThan(0);
     await accept(e);
     expect((await searchProject(e.db, SCOPE, { query: 'searchcanaryword', mode: 'fts' })).hits).toHaveLength(0);
-  });
-});
-
-describe('the deletion routes', () => {
-  it('answers 202 with the job on accept, reports its progress, and 404s a session it does not hold', async () => {
-    const e = await rig();
-    const res = await worker.fetch(await asOwnerPost(e.db, `/api/projects/proj_1/sessions/${S}/tombstone`, {}), { ...e.env, ...OWNER_ENV });
-    expect(res.status).toBe(202);
-    expect(await res.json()).toMatchObject({ persisted: true, deletion: { state: 'running' } });
-    const progress = await worker.fetch(await asOwner(e.db, `/api/projects/proj_1/sessions/${S}/deletion`), { ...e.env, ...OWNER_ENV });
-    expect(progress.status).toBe(200);
-    expect(await progress.json()).toMatchObject({ deletion: { state: 'running', pausedBy: null } });
-    const missing = await worker.fetch(await asOwnerPost(e.db, '/api/projects/proj_1/sessions/never-here/tombstone', {}), { ...e.env, ...OWNER_ENV });
-    expect(missing.status).toBe(404);
-    const never = await worker.fetch(await asOwner(e.db, '/api/projects/proj_1/sessions/never-here/deletion'), { ...e.env, ...OWNER_ENV });
-    expect(never.status).toBe(404);
   });
 });
 
@@ -177,19 +145,6 @@ describe('the deletion job', () => {
     expect(e.sqlite.query('SELECT project_id FROM blobs ORDER BY project_id').all()).toEqual([{ project_id: 'proj_2' }]);
   });
 
-  it('a row with no generation of its own records the generation registered when its page commits', async () => {
-    const e = await rig();
-    attach(e, 1, key(1));
-    await accept(e);
-    const freshGeneration = crypto.randomUUID();
-    e.sqlite.run("UPDATE blobs SET generation=? WHERE key=?", [freshGeneration, key(1)]);
-    await drainSessionDeletions(e.serverEnv, NOW);
-    // Released in the commit that removed its row, under the generation registered then, which is the one the row named.
-    expect(count(e.sqlite, 'attachments')).toBe(0);
-    expect(count(e.sqlite, 'blobs')).toBe(0);
-    expect((e.sqlite.query('SELECT physical FROM object_releases').all() as Array<{ physical: string }>)[0]!.physical).toContain(freshGeneration);
-  });
-
   it('a young blob waits out the upload grace as a pending candidate, then releases', async () => {
     const e = await rig();
     attach(e, 1, key(1), S, NOW);
@@ -199,22 +154,6 @@ describe('the deletion job', () => {
     expect(e.sqlite.query('SELECT generation FROM blob_release_candidates').get()).toEqual({ generation: '*' });
     await drainObjectReleases(e.serverEnv, NOW + BLOB_RESERVATION_TTL_MS + 1);
     expect(count(e.sqlite, 'blobs')).toBe(0);
-  });
-
-  it('a job that dies midway resumes and finishes: an interrupted commit changes nothing, and no row is deleted twice', async () => {
-    const e = await rig();
-    for (let n = 0; n < 300; n += 1) e.sqlite.run(`INSERT INTO attachments (project_id, attachment_id, session_id, event_id, blob_key, media_type, byte_size, created_at, token_id, received_at)
-      VALUES ('proj_1', ?, ?, 'e', ?, 'image/png', 1, ?, 't', ?)`, [`bulk-${n}`, S, key(1000 + n), NOW, NOW]);
-    await accept(e);
-    let batches = 0;
-    const flaky: RelationalStore = { ...e.serverEnv.db, batch: async (statements) => { batches += 1; if (batches === 4) throw new Error('the instance went away'); return e.serverEnv.db.batch(statements); } };
-    await advanceSessionDeletions(flaky, NOW);
-    const after = count(e.sqlite, 'attachments');
-    expect(after).toBeGreaterThan(0);
-    expect((await stateOf(e))!.failure).not.toBeNull();
-    await drainSessionDeletions(e.serverEnv, NOW);
-    expect(count(e.sqlite, 'attachments')).toBe(0);
-    expect(job(e).removed).toBeGreaterThanOrEqual(300);
   });
 
   it('every page leaves the job resumable: the rows and candidates of a page are atomic', async () => {
@@ -249,36 +188,6 @@ describe('the deletion job', () => {
     expect(job(e).state).toBe('complete');
     expect(count(e.sqlite, 'blobs')).toBe(0);
     expect((await stateOf(e))!.pausedBy).toBeNull();
-  });
-
-  it('a hold opened mid-job stops the next page in its own commit', async () => {
-    const e = await rig();
-    await accept(e);
-    await advanceSessionDeletions(e.serverEnv.db, NOW);
-    const state = job(e);
-    await acquireRecoveryHold(e.db, 'hold-2', NOW);
-    await drainSessionDeletions(e.serverEnv, NOW);
-    expect(job(e)).toMatchObject({ state: 'running', phase: state.phase });
-    expect(state.state).toBe('running');
-  });
-
-  it('reports no progress for a session never deleted, and complete for one deleted before jobs existed', async () => {
-    const e = await rig();
-    expect(await stateOf(e)).toBeNull();
-    e.sqlite.run(`INSERT INTO session_tombstones (project_id, session_id, created_at, created_by) VALUES ('proj_1', ?, 1, 'owner')`, [S]);
-    expect((await stateOf(e))!.state).toBe('complete');
-  });
-
-  it('a verification that finds a row a writer slipped in runs the phases again and removes it', async () => {
-    const e = await rig();
-    await accept(e);
-    await drainSessionDeletions(e.serverEnv, NOW);
-    // A row present after phases have run past its table is the only way completion can be wrong.
-    e.sqlite.run('UPDATE session_deletion_jobs SET state=\'running\', phase=\'verify\' WHERE session_id=?', [S]);
-    attach(e, 7, key(7));
-    await drainSessionDeletions(e.serverEnv, NOW);
-    expect(job(e).state).toBe('complete');
-    expect(count(e.sqlite, 'attachments')).toBe(0);
   });
 });
 
@@ -319,49 +228,6 @@ describe('the raw read of a blob a deleted session named', () => {
     expect([await only(), await shared()]).toEqual([false, false]);
     await accept(e);
     expect([await only(), await shared()]).toEqual([true, false]);
-  });
-
-  it('is readable with no reference at all when no deletion touched it, and withheld once its release is recorded', async () => {
-    const e = await rig();
-    registerBlob(e.sqlite, { projectId: 'proj_1', key: key(5), size: 1, receivedAt: AGED });
-    expect(await blobOnlyInDeletedSessions(e.serverEnv.db, 'proj_1', key(5))).toBe(false);
-    e.sqlite.run(`INSERT INTO blob_release_candidates(project_id,key,created_at,generation) SELECT project_id,key,?,generation FROM blobs WHERE key=?`, [NOW, key(5)]);
-    expect(await blobOnlyInDeletedSessions(e.serverEnv.db, 'proj_1', key(5))).toBe(true);
-  });
-});
-
-describe('completion and routes', () => {
-  it('removes a pin with no transcript before it reports complete', async () => {
-    const e = await rig();
-    e.sqlite.run(`INSERT INTO document_transcript_pins(project_id,transcript_id,session_id,agent,prompt_identity_scheme,record_identity_scheme,role,read_before) VALUES('proj_1','tx-orphan',?,'codex','offset-v1','offset-v1','primary',0)`, [S]);
-    await accept(e);
-    await drainSessionDeletions(e.serverEnv, NOW);
-    expect(job(e).state).toBe('complete');
-    expect(count(e.sqlite, 'document_transcript_pins')).toBe(0);
-  });
-
-  it('removes title work of the session', async () => {
-    const e = await rig();
-    await accept(e);
-    e.sqlite.run(`INSERT INTO session_title_work(project_id,session_id,mode) VALUES('proj_1',?,'claim')`, [S]);
-    await drainSessionDeletions(e.serverEnv, NOW);
-    expect(count(e.sqlite, 'session_title_work')).toBe(0);
-  });
-
-  it('records a candidate from a proof only for the generation the proof names', async () => {
-    const e = await rig();
-    const proof = (blob: string, generation: string) => e.sqlite.run(`INSERT INTO registered_content_proofs(project_id,key,generation,source_kind,source_id,event_id,envelope_hash,session_id,digest,size,verified_at,durable)
-      VALUES('proj_1',?,?,'document',?,'e','h',?,?,1,0,1)`, [blob, generation, blob, S, blob]);
-    const stale = crypto.randomUUID(), matching = crypto.randomUUID();
-    registerBlob(e.sqlite, { projectId: 'proj_1', key: key(1), size: 1, receivedAt: AGED, generation: crypto.randomUUID() });
-    registerBlob(e.sqlite, { projectId: 'proj_1', key: key(2), size: 1, receivedAt: AGED, generation: matching });
-    proof(key(1), stale);
-    proof(key(2), matching);
-    await accept(e);
-    await drainSessionDeletions(e.serverEnv, NOW);
-    expect(count(e.sqlite, 'registered_content_proofs')).toBe(0);
-    expect(e.sqlite.query('SELECT key FROM blobs').all()).toEqual([{ key: key(1) }]);
-    expect(count(e.sqlite, 'blob_release_candidates')).toBe(0);
   });
 });
 

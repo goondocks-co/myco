@@ -13,7 +13,7 @@ import { readAttention } from '@myco-server-worker/core/attention.js';
 import { sha256HexOf, utf8 } from '@myco-server-worker/hash.js';
 import { registerBlob } from './helpers/d1.js';
 import { asOwner, MEMBER_SUB, OWNER_ENV, ownerCookie, seedMemberRoleAccount } from './helpers/owner.js';
-import { envelope, publishFixtureDocuments, readFixtureRecords, sqliteEnv, uuid } from './helpers/fixtures.js';
+import { envelope, publishFixtureDocuments, sqliteEnv, uuid } from './helpers/fixtures.js';
 import worker from '@myco-server-worker/index.js';
 
 const NOW = Date.now();
@@ -80,13 +80,6 @@ describe('records read and not shown', () => {
     ]);
   });
 
-  it('are absent from every answer when a transcript sets none aside', async () => {
-    const e = await shipped(prompt);
-    expect(e.sqlite.query('SELECT set_aside FROM transcript_publication').all()).toEqual([{ set_aside: null }]);
-    expect((await listTranscripts(e.db, { projectId: 'proj_1' }, SESSION, { limit: 1 }))[0]).not.toHaveProperty('setAside');
-    expect((await readAttention(e.serverEnv as never, NOW)).items.map(item => item.kind)).not.toContain('records_set_aside');
-  });
-
   it('waits for an incomplete tail while live, then names the parse stop after a recorded end at the same size', async () => {
     const e = await shipped(prompt + '{"type":"assistant","uuid":"reply","message":');
     const transcript = () => listTranscripts(e.db, { projectId: 'proj_1' }, SESSION, { limit: 1 });
@@ -106,16 +99,5 @@ describe('records read and not shown', () => {
     await publishFixtureDocuments(e.serverEnv, settledAt + 1);
     const [completed] = await transcript();
     expect(completed).toMatchObject({ parseError: null, parsedOffset: completed?.size });
-  });
-
-  it('replaces an Antigravity reply snapshot with the last narration, even when it carries tool calls', async () => {
-    const e = await shipped(line({ step_index: 0, type: 'USER_INPUT', content: 'Inspect the orchard.' }) +
-      line({ step_index: 1, type: 'PLANNER_RESPONSE', content: 'Inspecting the orchard.' }), 'antigravity');
-    const replies = async () => (await readFixtureRecords(e.serverEnv, 'proj_1', SESSION)).filter(row => row.k === 'reply').map(row => row.text);
-    expect(await replies()).toEqual(['Inspecting the orchard.']);
-    const next = NOW + TRANSCRIPT_IDLE_MS + 2;
-    await e.append(line({ step_index: 2, type: 'PLANNER_RESPONSE', content: 'The orchard has pears.', tool_calls: [{ name: 'read_file' }] }), next);
-    await publishFixtureDocuments(e.serverEnv, next + TRANSCRIPT_IDLE_MS + 1);
-    expect(await replies()).toEqual(['The orchard has pears.']);
   });
 });

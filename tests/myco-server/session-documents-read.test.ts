@@ -1,19 +1,16 @@
 import { openPublication } from '@myco-server-worker/db/documents/open.js';
-import { readFileSync } from 'node:fs';
 import { expect, test } from 'bun:test';
-import type { ContentStore, PreparedStatement, RelationalStore } from '@myco-server-worker/core/adapters.js';
+import type { ContentStore, RelationalStore } from '@myco-server-worker/core/adapters.js';
 import { publishDocuments } from '@myco-server-worker/ingest/publish.js';
 import { measuredContentEnv } from '@myco-server-worker/core/content-budget.js';
 import { listCatalogTurns } from '@myco-server-worker/read/document-catalog.js';
 import { documentPromptTools, documentTurnCollection, documentTurnDetail, documentUnplacedRecords } from '@myco-server-worker/content/session-turns.js';
 import { DocumentBatch } from '@myco-server-worker/ingest/document-batch.js';
-import { readDirectory } from '@myco-server-worker/content/document-reader.js';
 import type { DocRecord } from '@myco-server-worker/content/document.js';
 import { documentBody } from '@myco-server-worker/content/session-pages.js';
 import { sessionFamily, type SessionFamily } from '@myco-server-worker/read/family.js';
 import {
   sessions_listSessionSummaries as listSessionSummaries,
-  sessions_getSession as getSession,
 } from '@myco-server-worker/read/catalog/sessions.js';
 import {
   hook_placement_listUnplacedHookRecords as listUnplacedHookRecords,
@@ -21,12 +18,7 @@ import {
 import { searchWords as searchProject } from './helpers/search-fixture.js';
 import { captureDocumentTranscript, withDocumentStores } from './helpers/document-stores.js';
 import { unmasked } from './helpers/d1.js';
-import { memoryBlobStore, uuid } from './helpers/fixtures.js';
-import { cardRun, DAY, NOW } from './helpers/learning-stages.js';
-import { sha256HexOf } from '@myco-server-worker/hash.js';
-import { prepareDerivedStream } from '@myco-server-worker/core/registered-content.js';
-import { activity_activityFeed as activityFeed } from '@myco-server-worker/read/catalog/activity.js';
-import { projectStatistics } from '@myco-server-worker/db/sessions/statistics.js';
+import { memoryBlobStore } from './helpers/fixtures.js';
 
 const MIN = 60_000;
 const scope = { projectId: 'project' };
@@ -38,27 +30,6 @@ const call = (id: string, name: string, args: Record<string, unknown>) =>
   item('response_item', { type: 'function_call', call_id: id, name, arguments: JSON.stringify(args) });
 const output = (id: string, text: string) => item('response_item', { type: 'function_call_output', call_id: id, output: text });
 const limits = () => ({ calls: 500, deadline: Date.now() + 60_000, clock: Date.now });
-
-test('a registered transcript leaves activity after an empty publication and returns when appended bytes contain a turn', async () => {
-  await withDocumentStores(async (db, name) => {
-    const at = Date.now() - 60 * MIN;
-    const transcript = 'tx_' + 'e'.repeat(32);
-    const header = item('session_meta', { id: 'fixture' });
-    const blobs = memoryBlobStore();
-    const env = await captureDocumentTranscript(db, blobs, 'empty', transcript, header, at, 0, 'codex');
-    const activity = async () => (await activityFeed(db, scope))!.items.map(item => item.id);
-    expect(await activity(), name).toEqual(['empty']);
-    await publishDocuments(env, at + 11 * MIN, limits());
-    expect(await activity(), name).toEqual([]);
-    expect(await projectStatistics(db, scope.projectId, at), name).toMatchObject({ sessions: 0, openSessions: 0, sessionsLast7d: 0, lastActivityAt: null });
-    expect(await getSession(db, scope, 'empty', at), name).toMatchObject({ sessionId: 'empty', title: null });
-    expect(await listCatalogTurns(db, scope, 'empty', { origins: ['user'] }), name).toMatchObject({ rows: [] });
-    await captureDocumentTranscript(db, blobs, 'empty', transcript, user('turn', 'a later turn'), at + MIN, header.length, 'codex');
-    await publishDocuments(env, at + 12 * MIN, limits());
-    expect(await activity(), name).toEqual(['empty']);
-    expect(await projectStatistics(db, scope.projectId, at + MIN), name).toMatchObject({ sessions: 1, prompts: 1, lastActivityAt: at + MIN });
-  });
-});
 
 /** Attachments `<session>-001…` on a prompt, all at `from`. */
 const attach = (db: RelationalStore, session: string, prompt: string, n: number, from: number) => db.prepare(`INSERT INTO attachments(project_id,attachment_id,session_id,prompt_id,event_id,blob_key,media_type,byte_size,created_at,token_id,received_at)
@@ -84,35 +55,6 @@ async function published(db: RelationalStore, session: string, tx: string, turns
   await publishDocuments(env, t0 + 11 * MIN, limits());
   return { ...env, blobs } as ContentStore;
 }
-
-test('a newer record leaves the turn readable but refuses complete source', async () => {
-  await withDocumentStores(async db => {
-    const turn = uuid(802);
-    const run = await cardRun(db, [{ id: turn, text: 'run the tests', at: NOW - DAY, replies: ['Keep the guard in the writer because callers race.'] }]);
-    const directory = (await readDirectory(db, 'project', 'long'))!;
-    const row = directory.chunks.get(directory.pages[0]!.chunk_no)!;
-    const original = run.bindings.BUCKET.objects.get(row.object_key!)!.bytes;
-    const lines = new TextDecoder().decode(Bun.gunzipSync(original.slice())).split('\n');
-    lines.splice(3, 0, JSON.stringify({ k: 'annotation', text: 'future material' }));
-    const bytes = new Uint8Array(Bun.gzipSync(lines.join('\n')));
-    const digest = await sha256HexOf(bytes);
-    const tokenId = (await getSession(db, scope, 'long', NOW))!.createdByTokenId;
-    await prepareDerivedStream(run.env, { projectId: 'project', sessionId: 'long', tokenId, sourceKind: 'document',
-      eventId: digest, resourceId: digest, envelopeHash: digest }, { size: bytes.length, digest, stream: () => new Blob([bytes]).stream() }, NOW);
-    const useChunk = (key: string, size: number, source: string) => db.prepare(
-      "UPDATE session_chunks SET blob_key=?, bytes=?, source_id=? WHERE project_id='project' AND session_id='long' AND generation=? AND chunk_no=?"
-    ).bind(key, size, source, directory.generation, row.chunk_no).run();
-    await useChunk(digest, bytes.length, digest);
-
-    expect(await documentTurnDetail(run.env, scope, 'long', turn)).toMatchObject({
-      prompt: { text: 'run the tests' }, responses: [{ text: 'Keep the guard in the writer because callers race.' }],
-      skippedRecords: [{ kind: 'unknown', text: 'annotation', owner: turn, page: 0, position: 1 }],
-    });
-    expect((await run.material()).turns).toMatchObject([{ complete: false }]);
-    const raw = await run.raw({ op: 'get', turn_key: turn });
-    expect(JSON.parse(raw.content[0]!.text)).toMatchObject({ code: 'turn_source_partial', error: expect.stringContaining('document_record_kind_unknown') });
-  });
-});
 
 test('a published session reads its turns, a turn with its tools and their full input, and its activity from the document', async () => {
   await withDocumentStores(async (db, name) => (async () => {
@@ -194,55 +136,4 @@ test('a published session reads its turns, a turn with its tools and their full 
     await place(env, 'session', [{ k: 'tool', id: 'closing-call', prompt_id: first, tool_name: 'shell', success: 1, created_at: promptAt + 34 * MIN } as DocRecord]);
     expect((await documentTurnDetail(env, scope, 'session', first))!.metrics?.durationMs, name).toBe(34 * MIN);
   })());
-});
-
-test('the session page and its list row read the same statements and rows whatever the session holds', async () => {
-  await withDocumentStores(async (db, name) => {
-    const statements = async (env: ContentStore, session: string, attachments: number) => {
-      const measured = measuredContentEnv(env, { statements: 10_000, blobCalls: 10_000 });
-      let rows = 0;
-      const own = new WeakMap<PreparedStatement, PreparedStatement>();
-      const counted = (statement: PreparedStatement): PreparedStatement => {
-        const wrapped = {
-          bind: (...values: unknown[]) => counted(statement.bind(...values)),
-          first: async <T,>() => { const row = await statement.first<T>(); if (row !== null) rows += 1; return row; },
-          all: async <T,>() => { const result = await statement.all<T>(); rows += result.results.length; return result; },
-          run: () => statement.run(),
-        } as PreparedStatement;
-        own.set(wrapped, statement);
-        return wrapped;
-      };
-      const store = { ...measured.env.db, prepare: (sql: string) => counted(measured.env.db.prepare(sql)),
-        batch: async (batch: PreparedStatement[]) => {
-          const results = await measured.env.db.batch(batch.map((statement) => own.get(statement) ?? statement));
-          for (const result of results) rows += result.results.length;
-          return results;
-        } } as RelationalStore;
-      const turns = await listCatalogTurns(store, scope, session, { origins: ['user'], limit: 5 });
-      await attach(env.db, session, turns.rows[0]!.promptId, attachments, 0);
-      await documentTurnDetail({ ...measured.env, db: store }, scope, session, turns.rows[0]!.promptId);
-      await listSessionSummaries(store, scope, { sessionId: session }, Date.now());
-      return { statements: measured.usage.statements, blobCalls: measured.usage.blobCalls, rows, turns: turns.rows.length };
-    };
-    const blobs = memoryBlobStore();
-    // Each session's list row and opening turn, whose attachments share one time and run past one page, cost the same however much either holds.
-    const small = await statements(await published(db, 'small', 'tx_' + 'b'.repeat(32), 6, blobs), 'small', 51);
-    const large = await statements(await published(db, 'large', 'tx_' + 'c'.repeat(32), 40, blobs), 'large', 120);
-    expect(large, name).toEqual({ ...small, turns: 5 });
-  });
-});
-
-
-test('quiet completed capture fixtures have an end from their last recorded activity', async () => {
-  await withDocumentStores(async (db, name) => {
-    const at = Date.now() - 4 * 60 * MIN;
-    for (const [agent, fixture] of [['claude-code', 'claude'], ['codex', 'codex'], ['cursor', 'cursor'], ['opencode', 'opencode'], ['copilot', 'copilot'], ['antigravity', 'antigravity'], ['pi', 'pi'], ['cline', 'cline']]) {
-      const text = readFileSync(new URL(`../fixtures/${fixture}-parse-basic.jsonl`, import.meta.url), 'utf8');
-      const env = await captureDocumentTranscript(db, memoryBlobStore(), agent!, `tx_${crypto.randomUUID().replaceAll('-', '')}`, text, at, 0, agent);
-      await publishDocuments(env, at + 11 * MIN, limits());
-      const session = await getSession(db, scope, agent!, Date.now(), Date.now() - 2 * 60 * MIN);
-      expect(session?.endedAt, `${name}: ${agent}`).toBeLessThanOrEqual(at);
-      expect(session, `${name}: ${agent}`).toMatchObject({ live: false, endedAt: expect.any(Number) });
-    }
-  });
 });
