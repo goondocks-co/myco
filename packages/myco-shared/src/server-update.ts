@@ -123,6 +123,9 @@ export function operatorSnapshotSql(): OperatorSql {
   };
 }
 
+/** How an attempt ended; no row while it is still open. */
+export const attemptResultSql = (attempt: string): OperatorSql => ({ sql: operatorStatements.ended, values: [attempt] });
+
 export function bindOperatorSql(binding: OperatorBinding, now: number, prior: Identity | null = null): OperatorSql {
   if (!servingName.safeParse(binding.servingRelease).success) throw new Error('Invalid serving release');
   const values = [binding.machineId, binding.memberId, now, binding.fingerprint, binding.servingVersion, binding.servingRelease];
@@ -307,6 +310,7 @@ export const operatorStatements = {
         AND (?3 NOT IN ('updated','no_update','abandoned') OR ${unfenced})
         AND (?3<>'no_update' OR release=(SELECT serving_release FROM server_operator))
         AND (result IS NOT 'recovery_needed' OR ?3<>'recovery_needed') RETURNING id`,
+  ended: "SELECT result FROM server_update_requests WHERE attempt=?1 AND state='settled' ORDER BY rowid DESC LIMIT 1",
   reconcile: `UPDATE server_operator SET serving_version=?5,serving_release=?6,newest_release=NULL
       WHERE ${operator} AND ${unaccepted}
       RETURNING id`,

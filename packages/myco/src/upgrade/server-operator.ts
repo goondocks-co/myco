@@ -204,8 +204,9 @@ async function launch(options: OperatorOptions, job: Launch) {
   const action = job.replacement ? 'replace' : 'apply';
   let result;
   try {
+    // The program may first wait for another run on this machine that took the same update.
     result = await systemRunner().run(job.program, [...command, action, home, job.attempt],
-      { output: options.terminal, cwd: operatorHome(home), timeoutMs: RUNNER_UPDATE_WAIT_MS + SERVER_PROGRAM_TIMEOUT_MS, env: { ...process.env, MYCO_HOME: home, CI: 'true' } });
+      { output: options.terminal, cwd: operatorHome(home), timeoutMs: RUNNER_UPDATE_WAIT_MS + 2 * SERVER_PROGRAM_TIMEOUT_MS, env: { ...process.env, MYCO_HOME: home, CI: 'true' } });
   } finally {
     if (job.replacement) localHandoff(home, job.attempt).clear();
   }

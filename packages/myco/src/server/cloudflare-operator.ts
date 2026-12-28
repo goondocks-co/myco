@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { RELEASE_CHANNELS } from '@goondocks/myco-shared/member-protocol';
-import { type Identity, operatorSnapshotSql, renderOperatorSql, requestTablesSql, servingRelease, type OperatorSql } from '@goondocks/myco-shared/server-update';
+import { attemptResultSql, type Identity, operatorSnapshotSql, renderOperatorSql, requestTablesSql, servingRelease, type OperatorSql } from '@goondocks/myco-shared/server-update';
 import {
   WranglerNotReady, cloudflareCredentialSource, resolveWrangler, wranglerIdentity, ensureCommandDir, D1_STATEMENT_TIMEOUT_MS, queryCloudflareDatabase, readCloudflareDatabase,
   runCloudflareCommand, wranglerJson, type DeploymentRecord, type CloudflareOptions,
@@ -120,6 +120,7 @@ export function operatorAccess(rows: (command: OperatorSql) => Promise<unknown>,
     release,
     tracked: async () => z.array(z.unknown()).parse(await ask(requestTablesSql())).length > 0,
     read: async () => snapshot.parse(await ask(operatorSnapshotSql()))[0],
+    ended: async (attempt: string) => z.array(z.object({ result: z.string().nullable() })).parse(await ask(attemptResultSql(attempt)))[0]?.result ?? undefined,
     async write(command: OperatorSql | null) {
       if (!command) return undefined;
       return z.array(z.object({ id: z.union([z.string(), z.number()]), generation: z.string().min(1).optional() })).max(1)

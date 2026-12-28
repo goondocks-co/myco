@@ -303,17 +303,20 @@ echo '${JSON.stringify(identity)}'
     expect(attemptFile.read(owner.mycoHome)).toBeNull();
     const home = owner.mycoHome;
     // The runner took this update while a person's own run of it was starting, and is still at work.
-    const late = async (running: string) => {
+    const late = async (attempt: string) => {
       const other = LifecycleLock.acquire(path.join(home, 'server/cloudflare.lock'), { command: 'operator' });
       if (!other.acquired) throw new Error('operator busy');
       setTimeout(() => other.lock.release(), 100);
-      setPluginVersion(running);
-      try { await runServerProgram({ ...owner, report: line => progress.push(line) }, randomUUID()); }
+      setPluginVersion(release);
+      try { await runServerProgram({ ...owner, report: line => progress.push(line) }, attempt); }
       finally { setPluginVersion('2.1.0'); }
     };
-    await late(release);
+    const taken = (results()[0] as { attempt: string }).attempt;
+    await late(taken);
     expect(progress.at(-1)).toBe(`Server update ${release}: updated`);
-    await expect(late('2.2.0')).rejects.toThrow('myco server update --target cloudflare');
+    db.run("UPDATE server_update_requests SET result='failed',reason='update_failed',next_step='again' WHERE attempt=?", [taken]);
+    await expect(late(taken)).rejects.toThrow('already ended: failed. Run myco server update --target cloudflare');
+    db.run("UPDATE server_update_requests SET result='updated',reason=NULL,next_step=NULL WHERE attempt=?", [taken]);
     expect(fs.existsSync(operatorProgram(home, release))).toBe(false);
     const offline = { ...owner, binary: { ...owner.binary, download: async () => { throw new Error('offline'); } } };
     await operateServer({ ...offline, releases: async () => (await owner.releases()).slice(0, 1) }, 'manual');
