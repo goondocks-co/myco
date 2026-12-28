@@ -966,10 +966,12 @@ export function listLeftRepositories(mycoHome: string): ({ key: string; root?: s
   });
 }
 
-/** The server a repository sent its sessions to before it was left. */
-export function repositorySentTo(root: string, mycoHome: string): string | undefined {
-  const identity = canonicalRootIdentity(root);
-  for (const mark of listLeftRepositories(mycoHome)) {
+/** The server a repository sent its sessions to before it was left; null where its opt-out cannot be read, so it may have been any. */
+export function repositorySentTo(root: string, mycoHome: string): string | null | undefined {
+  const identity = canonicalRootIdentity(root), keys = rootKeysFor(root, mycoHome);
+  const marks = listLeftRepositories(mycoHome);
+  if (marks.some(mark => 'error' in mark && keys.includes(mark.key))) return null;
+  for (const mark of marks) {
     if (!('error' in mark) && mark.serverUrl !== undefined && mark.root !== undefined && canonicalRootIdentity(mark.root) === identity) return deploymentUrl(mark.serverUrl);
   }
   return undefined;

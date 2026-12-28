@@ -17,9 +17,10 @@ import path from 'node:path';
 import { issueEnrollmentAuthority } from '@myco-server-worker/auth/enrollment.js';
 import { run } from '@myco/cli/login.js';
 import { run as logout } from '@myco/cli/logout.js';
-import { runJoin } from '@myco/cli/member.js';
+import { runJoin, run as runMemberCli } from '@myco/cli/member.js';
+import { runAutoJoin } from '@myco/cli/member-auto-join.js';
 import { readDefaultDeployment } from '@myco/member/default-deployment.js';
-import { rootKeyFor } from '@myco/member/auto-join.js';
+import { autoJoinDir, listLeftRepositories, rootKeyFor } from '@myco/member/auto-join.js';
 import { mintId, promptEvent } from '@myco/member/envelope.js';
 import { appendPending, pendingSpool, recordJoinEvidence } from '@myco/member/pending.js';
 import { MemberSpool } from '@myco/member/spool.js';
@@ -157,6 +158,21 @@ describe('myco login', () => {
     expect(await run([await link('u'), '--default'], cli)).toBe(true);
     expect(out.join('\n')).toContain('still sends its sessions to https://s. To send them to https://u instead, run `myco member join https://u` in it.');
     fs.rmSync(deploymentPath('https://s', home));
+    const sentToS = /sent its sessions to https:\/\/s.*`myco login https:\/\/s` first.*`myco member join https:\/\/u`/;
+    expect(await joins()).toBeUndefined();
+    expect(err.join('\n')).toMatch(sentToS);
+    // Leaving with that login lost forgets the server no more than it did before, from a worktree of it either.
+    await runMemberCli(['leave'], cli);
+    const worktree = path.join(home, 'worktree');
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-q', '--allow-empty', '-m', 'x'], { cwd: root });
+    execFileSync('git', ['worktree', 'add', '-q', worktree], { cwd: root });
+    for (const args of [[], ['--root', worktree]]) {
+      expect(await joins(...args)).toBeUndefined();
+      expect(err.join('\n')).toMatch(sentToS);
+    }
+    expect((await runAutoJoin(['--root', worktree], cli))[0]?.root).toBe(fs.realpathSync(root));
+    // An opt-out that cannot be read may name any server.
+    for (const { key } of listLeftRepositories(home)) fs.writeFileSync(path.join(autoJoinDir(home), 'left', `${key}.json`), '{', { mode: 0o600 });
     expect(await joins()).toBeUndefined();
     expect(err.join('\n')).toMatch(/does not guess which server it belongs to\. Name it: .*`myco member join https:\/\/u`/);
   });

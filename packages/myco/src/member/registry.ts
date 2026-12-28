@@ -886,7 +886,7 @@ export type RegistryRefusal = 'missing' | 'unreadable' | 'loose-mode' | 'malform
  * is read as one, so nothing here migrates or writes.
  */
 function readEntryFile(file: string, name: string, mycoHome: string, readLegacy = false, queried?: QueriedIdentity):
-  { ok: true; entry: RegistryEntry; identity: string } | { ok: false; reason: RegistryRefusal; stderrReason: RegistryRefusal; detail?: string; stub?: MigrationStub } {
+  { ok: true; entry: RegistryEntry; identity: string } | { ok: false; reason: RegistryRefusal; stderrReason: RegistryRefusal; detail?: string; stub?: MigrationStub; serverUrl?: string } {
   const read = readBindingFile(file, name, mycoHome, false, queried);
   if (!read.ok) return read;
   const binding = read.binding;
@@ -902,7 +902,7 @@ function readEntryFile(file: string, name: string, mycoHome: string, readLegacy 
     return { ok: false, reason: 'unreadable', stderrReason: 'unreadable' };
   }
   const composed = compose(binding, mycoHome, read.identity, queried?.root);
-  if (composed === null) return { ok: false, reason: 'malformed', stderrReason: 'malformed', detail: `no membership for ${binding.serverUrl}` };
+  if (composed === null) return { ok: false, reason: 'malformed', stderrReason: 'malformed', detail: `no membership for ${binding.serverUrl}`, serverUrl: binding.serverUrl };
   return { ok: true, entry: composed, identity: read.identity };
 }
 
@@ -910,7 +910,8 @@ function readEntryFile(file: string, name: string, mycoHome: string, readLegacy 
 export type RegistryEntryResult =
   | { status: 'present'; entry: RegistryEntry }
   | { status: 'missing' }
-  | { status: 'unavailable'; conflict?: RegistryConflict };
+  /** `serverUrl` names the server of a connection whose login is gone. */
+  | { status: 'unavailable'; conflict?: RegistryConflict; serverUrl?: string };
 
 /** Every membership this machine holds, with what the registry could not answer for. Reads only: no migration, no lock, nothing written. `readable` is false only where the projects directory itself could not be listed. */
 export function listRegistryEntriesResult(mycoHome: string = resolveMycoHome()): { entries: RegistryEntry[]; readable: boolean; unavailableEntries: number; conflicts?: RegistryConflict[] } {
@@ -1020,7 +1021,8 @@ function lookupRegistryEntry(root: string, mycoHome: string, opts: { upgrade?: b
   }
   if (!read.ok && read.reason !== 'missing') reportSkippedPrivateFile('registry entry', at, { reason: read.stderrReason, detail: read.detail });
   if (read.ok) reportSkippedPrivateFile('registry entry', at, { reason: 'malformed', detail: 'root mismatch' });
-  return !read.ok && read.reason === 'missing' ? { status: 'missing' } : { status: 'unavailable' };
+  if (!read.ok && read.reason === 'missing') return { status: 'missing' };
+  return { status: 'unavailable', ...(read.ok || read.serverUrl === undefined ? {} : { serverUrl: read.serverUrl }) };
 }
 
 /** Every Deployment this home holds a membership of, whether or not a project is bound to it. Reads only. */

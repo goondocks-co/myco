@@ -55,7 +55,7 @@ import { FORGET_SETTINGS_FOLDER_FLAG, SETTINGS_FOLDER_FLAG } from './flags.js';
 import { memberHomeFor, pinnedElsewhere, pinnedElsewhereRefusal, pinnedHomeLine, pinnedHomeRefusal } from '../member/home-for-folder.js';
 import { deadlineBudget, unboundedBudget, type HookBudget } from '../member/budget.js';
 import { CONNECT_TIMEOUT_CAP_MS, CREDENTIAL_FLAG, CREDENTIAL_SOURCES, deploymentScopedHeaders, isProjectId, memberHeaders, MEMBER_TOKEN_REFRESH_WINDOW_MS, SERVER_FLAG } from '../member/constants.js';
-import { adviseEnvironmentUpgrade, isMemberTokenShape, parseCredentialFlag, resolveCredential, resolveMemberProjectRoot } from '../member/credential.js';
+import { adviseEnvironmentUpgrade, connectionRoot, isMemberTokenShape, parseCredentialFlag, resolveCredential, resolveMemberProjectRoot } from '../member/credential.js';
 import { admitMemberServerUrl, memberServerDialUrl, MEMBER_SERVER_URL_RULE } from '../member/server-url.js';
 import { clearJoinRefusals } from '../member/join-code.js';
 import { refreshMemberCredential, type RefreshReport } from '../member/refresh.js';
@@ -349,6 +349,12 @@ export const MEMBER_PROJECTS_LIST_PATH = '/members/projects/list';
 /** A project on the member's Deployment, as `POST /members/projects/list` answers it. */
 interface DeploymentProject { projectId: string; name: string; sessionCount: number }
 
+/** The one Deployment a connection that cannot be used still names. */
+function lostConnectionServer({ conflict, serverUrl }: { conflict?: RegistryConflict; serverUrl?: string }): string | undefined {
+  const named = new Set([...conflict?.bindings.map(binding => binding.serverUrl) ?? [], ...serverUrl === undefined ? [] : [serverUrl]].map(deploymentUrl));
+  return named.size === 1 ? [...named][0] : undefined;
+}
+
 /**
  * The Deployment a repository sends its sessions to, or sent them to before it was left; null where its connection
  * cannot say. A join that names no address keeps to it, so no repository moves to another Myco unasked.
@@ -357,8 +363,7 @@ function repositoryDeployment(root: string, mycoHome: string): string | null | u
   const entry = readRegistryEntryResult(root, mycoHome);
   if (entry.status === 'present') return deploymentUrl(entry.entry.serverUrl);
   if (entry.status === 'missing') return repositorySentTo(root, mycoHome);
-  const named = new Set(entry.conflict?.bindings.map(binding => deploymentUrl(binding.serverUrl)));
-  return named.size === 1 ? [...named][0] : null;
+  return lostConnectionServer(entry) ?? null;
 }
 
 /**
@@ -371,10 +376,11 @@ async function connectFolder(
   parsed: JoinArgs, deps: MemberCliDeps, out: (line: string) => void, err: (line: string) => void, fail: (line: string) => null,
 ): Promise<RegistryEntry | null> {
   const now = deps.now ?? Date.now;
-  const root = path.resolve(parsed.root ?? resolveMemberProjectRoot(deps.cwd));
-  if (!isSafeProjectRoot(root)) return fail(`${root} is not a project directory; run this inside the repository to connect`);
-  const chosen = homeChoiceFor(deps, root);
+  const target = path.resolve(parsed.root ?? resolveMemberProjectRoot(deps.cwd));
+  const chosen = homeChoiceFor(deps, target);
   const mycoHome = chosen.home;
+  const root = connectionRoot(target, mycoHome);
+  if (!isSafeProjectRoot(root)) return fail(`${root} is not a project directory; run this inside the repository to connect`);
   const kept = parsed.serverUrl === undefined ? repositoryDeployment(root, mycoHome) : undefined;
   const joins = () => listDeploymentMemberships(mycoHome).map(membership => `\`myco member join ${deploymentUrl(membership.serverUrl)}\``);
   if (kept === null) return fail(`${root} has a connection that cannot be used, so Myco does not guess which server it belongs to. Name it: ${joins().join(' or ') || '`myco member join <address>`, after `myco login <address>`'}`);
@@ -402,6 +408,7 @@ async function connectFolder(
   }
   const membership = memberships[0];
   const serverUrl = membership.serverUrl;
+  const again = `myco member join${parsed.serverUrl === undefined ? '' : ` ${deploymentUrl(serverUrl)}`}`;
   const opened = await openDeploymentRequests('registry', { ...deps, cwd: root, mycoHome, requestTimeoutMs: PROJECT_REQUEST_TIMEOUT_MS }, serverUrl);
   if (!opened.ok) return fail(opened.error.message);
   const client = opened.value;
@@ -434,7 +441,7 @@ async function connectFolder(
     if (parsed.project !== undefined) {
       const wanted = parsed.project;
       const matches = projects.filter((p) => p.projectId === wanted || p.name.toLowerCase() === wanted.toLowerCase());
-      if (matches.length === 0) return fail(`${deploymentUrl(serverUrl)} holds no project "${wanted}"; see its projects with \`myco member join\`, or create one with \`myco member join --new\``);
+      if (matches.length === 0) return fail(`${deploymentUrl(serverUrl)} holds no project "${wanted}"; see its projects with \`${again}\`, or create one with \`${again} --new\``);
       if (matches.length > 1) return fail(`${matches.length} projects are named "${wanted}"; name one by id (${matches.map((p) => p.projectId).join(', ')})`);
       project = matches[0];
       chosenHere = true;
@@ -443,7 +450,7 @@ async function connectFolder(
       const answer = await (deps.ask ?? askOnTerminal)([...lines, `  n) a new project named "${defaultProjectName}"`, `Connect ${root} to which? `].join('\n'));
       if (answer === null) {
         for (const line of lines) out(line);
-        return fail(`name the project to connect ${root} to: \`myco member join --project <id or name>\`, or \`myco member join --new [name]\` to create one`);
+        return fail(`name the project to connect ${root} to: \`${again} --project <id or name>\`, or \`${again} --new [name]\` to create one`);
       }
       const picked = answer.trim().toLowerCase();
       if (picked === 'n' || picked === 'new') {
@@ -1218,8 +1225,7 @@ export async function runLeave(args: readonly string[], deps: MemberCliDeps = {}
   if (folder === 'unavailable') return fail(`could not check the repository folder ${target}`);
   const absent = folder === 'absent';
   const mycoHome = homeFor(deps, absent ? undefined : target);
-  // The named folder when it holds a connection of its own (a linked worktree can); otherwise the repository it is inside.
-  const root = absent || readRegistryEntryResult(target, mycoHome).status !== 'missing' ? target : resolveMemberProjectRoot(target);
+  const root = absent ? target : connectionRoot(target, mycoHome);
   const reportOptions = { mycoHome, now: (deps.now ?? Date.now)(), fetch: deps.fetch };
   const awaiting = purge || readRegistryEntryResult(root, mycoHome).status !== 'missing' ? undefined
     : foldersAwaitingProject(mycoHome).find(folder => rootKeysFor(root, mycoHome).includes(folder.key));
@@ -1301,8 +1307,7 @@ export async function runLeave(args: readonly string[], deps: MemberCliDeps = {}
     const selected = select();
     if (selected === false) return false;
     entry = selected.status === 'present' ? selected.entry : null;
-    await optOut(root, entry ? readDeploymentMembership(entry.serverUrl, mycoHome) : null, reportOptions)
-      .catch(error => reportError(entry?.serverUrl ?? 'Myco', error));
+    await optOut(root, entry?.serverUrl ?? (selected.status === 'unavailable' ? lostConnectionServer(selected) : undefined), reportOptions, reportError);
     removeRegistryEntry(root, mycoHome);
     clearMissingMembership(root, mycoHome);
   }

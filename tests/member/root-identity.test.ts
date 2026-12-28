@@ -336,7 +336,7 @@ it.skipIf(!caseAliases)('leave discards old-key held capture across Deployments 
   const kept = heldAlias('https://personal.invalid', other);
   const keptFile = path.join(pendingDir(kept.repo.rootKey, mycoHome, kept.repo.serverUrl), 'held-alias.jsonl');
   const keptBytes = fs.readFileSync(keptFile);
-  await optOut(root, null, { mycoHome, now: held.opts.now });
+  await optOut(root, undefined, { mycoHome, now: held.opts.now }, () => {});
   expect(fs.existsSync(pendingDir(held.repo.rootKey, mycoHome, held.repo.serverUrl))).toBe(false);
   expect(fs.existsSync(pendingDir(held.repo.rootKey, mycoHome, 'https://work.invalid'))).toBe(false);
   expect(fs.readFileSync(keptFile)).toEqual(keptBytes);
@@ -1022,7 +1022,7 @@ it('leaving preserves unrelated damaged held metadata and capture', async () => 
   const dir = pendingDir(held.repo.rootKey, mycoHome, held.repo.serverUrl);
   const bytes = fs.readFileSync(path.join(dir, 'held-alias.jsonl'));
   fs.writeFileSync(path.join(dir, 'pending.json'), '{damaged', { mode: 0o600 });
-  await optOut(root, null, { mycoHome, now: held.opts.now });
+  await optOut(root, undefined, { mycoHome, now: held.opts.now }, () => {});
   expect(fs.readFileSync(path.join(dir, 'held-alias.jsonl'))).toEqual(bytes);
   expect(fs.readFileSync(path.join(dir, 'pending.json'), 'utf8')).toBe('{damaged');
 });
@@ -1034,7 +1034,7 @@ for (const shape of ['root-file', 'deployment-file']) it('an unrelated held ' + 
   fs.mkdirSync(path.dirname(bad), { recursive: true });
   fs.writeFileSync(bad, 'unrelated bytes', { mode: 0o600 });
   expect(flushHeldCapture(root, entry(root), held.opts)).toBe(1);
-  await optOut(root, null, { mycoHome, now: held.opts.now });
+  await optOut(root, undefined, { mycoHome, now: held.opts.now }, () => {});
   expect(fs.readFileSync(bad, 'utf8')).toBe('unrelated bytes');
 });
 
@@ -1043,6 +1043,6 @@ it('a malformed held directory for this repository still fails closed', async ()
   const dir = pendingDir(key, mycoHome, 'https://personal.invalid');
   fs.mkdirSync(path.dirname(dir), { recursive: true });
   fs.writeFileSync(dir, 'own unavailable capture', { mode: 0o600 });
-  await expect(optOut(root, null, { mycoHome, now: Date.now() })).rejects.toThrow('directory unavailable');
+  await expect(optOut(root, undefined, { mycoHome, now: Date.now() }, () => {})).rejects.toThrow('directory unavailable');
   expect(fs.readFileSync(dir, 'utf8')).toBe('own unavailable capture');
 });
