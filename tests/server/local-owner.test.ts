@@ -23,6 +23,8 @@ it('retries one pending administrator and connects it through the ordinary ident
   const configured = readLocalSecrets(paths);
   writeLocalSecrets({ ...configured, GITHUB_CLIENT_SECRET: '' }, paths);
   await expect(setupLocalOwner(paths, native)).rejects.toThrow(/github-app/);
+  const untouched = new Database(paths.databasePath, { readonly: true });
+  try { expect(untouched.query('SELECT COUNT(*) AS n FROM members').get()).toEqual({ n: 0 }); } finally { untouched.close(); }
   writeLocalSecrets(configured, paths);
   const first = await setupLocalOwner(paths, native);
   const second = await setupLocalOwner(paths, native);

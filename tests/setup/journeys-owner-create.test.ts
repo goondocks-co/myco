@@ -14,6 +14,7 @@ import { peekDeploymentRecord, writeDeploymentRecord } from '@myco/server/cloudf
 import { peekLocalPaths, createLocalDeployment, DEFAULT_LOCAL_RECORD, readLocalSecrets } from '@myco/server/local.js';
 import { SERVER_SCHEMA_VERSION } from '@myco-server-worker/constants.js';
 import { writeSignInPending } from '@myco/server/github-app.js';
+import { LifecycleLock } from '@myco/utils/lifecycle-lock.js';
 import path from 'node:path';
 import fs from 'node:fs';
 
@@ -254,6 +255,28 @@ describe('owner link and account recovery', () => {
     expect(errors.join('\n')).not.toContain('/link#');
     expect(logs.join('\n')).not.toContain('/link#');
     expect(fs.readFileSync(setupFilePath(home), 'utf8')).not.toContain('/link#');
+  });
+
+  it('asks the person to serve in another terminal and never starts a service', async () => {
+    const server = ownerDeployment(root, home, 'local', 'http://127.0.0.1:8787');
+    closers.push(server.close);
+    const terminal: (() => void)[] = [];
+    closers.unshift(() => { terminal.forEach(release => release()); });
+    const deps: SetupDeps = { ...base(), ...server.deps, cwd: root, sleep: async () => {}, openUrl: server.openUrl, stdout: line => {
+      lines.push(line);
+      if (!line.startsWith('In another terminal, run:')) return;
+      const paths = peekLocalPaths(home);
+      for (const [name, mode] of [[`${paths.root}.serve.lock`, 'exclusive'], [`${paths.root}.lock`, 'shared']] as const) {
+        const held = LifecycleLock.acquire(name, { command: 'fixture separate terminal', mode });
+        if (!held.acquired) throw new Error('fixture terminal lease unavailable');
+        terminal.push(() => held.lock.release());
+      }
+    } };
+    expect(await run(['--create', 'local', '--serve', 'terminal', '--yes', '--no-agents', '--no-runner'], deps)).toBe(0);
+    expect(errors).toEqual([]);
+    expect(terminal).toHaveLength(2);
+    expect(server.platform.commands).toEqual([]);
+    expect(server.links).toHaveLength(1);
   });
 
   it('asks for each Cloudflare login occurrence instead of saving standing consent', async () => {
