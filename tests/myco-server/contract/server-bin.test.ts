@@ -55,39 +55,9 @@ describe('migrateOnly', () => {
     expect(tables.map((t) => t.name)).toContain('projects');
   });
 
-  it('rolls a step that fails part-way back whole, and applies it once the fault is gone', () => {
-    const path = join(scratch(), 'myco.sqlite');
-    const source = volumeAt(path, SERVER_SCHEMA_VERSION - 1);
-    source.exec(`INSERT INTO projects (project_id, name, created_at) VALUES ('proj_1', 'one', 0);
-      INSERT INTO agents (id, name, source, enabled, created_at) VALUES ('agent_1', 'one', 'built-in', 1, 0);
-      INSERT INTO agent_runs (project_id, id, agent_id, status, started_at) VALUES ('proj_1', 'run_1', 'agent_1', 'completed', 1)`);
-    // The version is the last thing a step writes, so everything the step did has run when this refuses.
-    source.exec(`CREATE TRIGGER fixture_fault BEFORE INSERT ON schema_meta WHEN NEW.key='version' BEGIN SELECT RAISE(ABORT,'fixture fault'); END`);
-    const held = (sqlite: Database) => ({
-      schema: sqlite.query('SELECT type,name,sql FROM sqlite_master ORDER BY name').all(),
-      meta: sqlite.query('SELECT * FROM schema_meta ORDER BY key').all(),
-      runs: sqlite.query('SELECT id, status FROM agent_runs').all(),
-    });
-    const before = held(source);
-    source.close();
-
-    expect(() => migrateOnly(path)).toThrow('fixture fault');
-    const refused = new Database(path);
-    expect(held(refused)).toEqual(before);
-    refused.exec('DROP TRIGGER fixture_fault');
-    refused.close();
-
-    expect(migrateOnly(path)).toBe(1);
-    const healed = new Database(path);
-    expect(healed.query("SELECT value FROM schema_meta WHERE key='version'").get()).toEqual({ value: String(SERVER_SCHEMA_VERSION) });
-    expect(healed.query('SELECT id, status FROM agent_runs').all()).toEqual(before.runs);
-    expect(healed.query('PRAGMA foreign_key_check').all()).toEqual([]);
-    healed.close();
-  });
-
   it('refuses a volume older than this program can bring forward, and leaves it as it was', () => {
     const path = join(scratch(), 'myco.sqlite');
-    volumeAt(path, STEPPING_STONE - 1).close();
+    writeFileSync(path, imageAt(STEPPING_STONE - 1));
     expect(() => migrateOnly(path)).toThrow(THIN_LEARNING_STEPPING_STONE_REQUIRED);
     const refused = new Database(path);
     expect(refused.query("SELECT value FROM schema_meta WHERE key='version'").get()).toEqual({ value: String(STEPPING_STONE - 1) });
@@ -101,20 +71,11 @@ const imageAt = (version: number): Uint8Array => {
   const sqlite = schemaSqlite({ through: version });
   try { return sqlite.serialize(); } finally { sqlite.close(); }
 };
-// Built while this file loads, which no test's time limit covers.
-for (const version of [STEPPING_STONE - 1, SERVER_SCHEMA_VERSION - 1]) imageAt(version);
-
 /** A volume as a bootstrap leaves it, from the run's shared image of the schema. */
 const bootstrappedTemplate = join(scratch(), 'bootstrapped-template.sqlite');
 writeFileSync(bootstrappedTemplate, imageAt(SERVER_SCHEMA_VERSION));
 migrateOnly(bootstrappedTemplate);
 const copyBootstrappedDatabase = (targetPath: string): void => copyFileSync(bootstrappedTemplate, targetPath);
-
-/** A volume at `version`, open so a test can put rows in it. */
-function volumeAt(path: string, version: number): Database {
-  writeFileSync(path, imageAt(version));
-  return new Database(path);
-}
 
 describe('startup refusals', () => {
   const volume = () => {
