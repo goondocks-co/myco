@@ -16,6 +16,7 @@ import worker from '@myco-server-worker/entry/cloudflare.js';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
 import { dispatchTask as currentDispatch, endLeasedRun } from '@myco-server-worker/core/harness.js';
 import { HARNESS_MEMBER_ID, PROJECT_HEADER } from '@myco-server-worker/constants.js';
+import { MASKED_SERVER_VALUE, SERVER_VALUE } from '../helpers/secret-corpus.js';
 import { expectRunRefusal } from '../helpers/run-refusal.js';
 import { EXTRACTION_REPORT_ACTION, RUN_SKIP_ACTION, runCloseRefusal, SEEDING_REPORT_ACTION, TITLING_REPORT_ACTION } from '@myco-server-worker/core/run-postconditions.js';
 import { getRun } from '@myco-server-worker/db/runs/lifecycle.js';
@@ -158,6 +159,14 @@ describe('what a worker reporting `completed` actually closes', () => {
     expect(await r.asRun(run.runToken, 'myco_run', { op: 'report', audit: RUN_AUDIT, action: RUN_SKIP_ACTION, summary: 'nothing to do' })).toEqual({ recorded: true, action: RUN_SKIP_ACTION });
     expect(await r.workerEnds(run.id, 'completed', NOW + 3)).toEqual({ ended: true, status: 'failed' });
     expect(r.outcome(run.id)).toEqual({ status: 'failed', error: RUN_CLOSE_ARTIFACT_ERROR });
+  });
+
+  it('stores a run\'s report with this server\'s secrets masked', async () => {
+    const r = await rig();
+    const run = await r.claimedTitling(NOW + 1);
+    r.e.env.SESSION_SECRET = SERVER_VALUE;
+    await r.asRun(run.runToken, 'myco_run', { op: 'report', audit: RUN_AUDIT, action: RUN_SKIP_ACTION, summary: SERVER_VALUE, details: SERVER_VALUE });
+    expect(r.e.sqlite.query('SELECT summary, details FROM agent_reports WHERE run_id = ?').get(run.id)).toEqual({ summary: MASKED_SERVER_VALUE, details: MASKED_SERVER_VALUE });
   });
 
   it('holds a learning pass to the slice it completed: a report alone fails, its own completion completes', async () => {
