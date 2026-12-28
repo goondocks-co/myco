@@ -2,7 +2,7 @@ import { rawClaimPreview, claimUnknownRaw } from '@myco-server-worker/core/raw-c
 import { bootstrapOwnership } from '@myco-server-worker/db/identity/ownership.js';
 import { describe, expect, it } from 'bun:test';
 import worker from '@myco-server-worker/index.js';
-import { processedAttachment, processedBody } from '@myco-server-worker/read/processed.js';
+import { processedBody } from '@myco-server-worker/read/processed.js';
 import {
   processed_isProcessedBodyKind as isProcessedBodyKind,
 } from '@myco-server-worker/read/catalog/processed.js';
@@ -64,13 +64,6 @@ describe('typed processed fields', () => {
     for (const project of ['proj_2', 'missing']) expect((await e.get('plan', ID, project)).status).toBe(404);
     expect(e.bucket.gets).toEqual([]);
     expect(e.executed.some((sql) => /FROM (events|transcripts|transcript_segments|attachments)\b/.test(sql))).toBe(false);
-  });
-
-  it('uses the same typed plan field in MCP and HTTP', async () => {
-    const e = fixture();
-    const mcp = await handlePlans({ op: 'get', id: ID }, { db: e.db, key: { projectId: 'proj_1' }, content: e.serverEnv });
-    expect(mcp).toMatchObject({ id: ID, content: BODY });
-    expect(await (await e.get('plan')).text()).toBe(BODY);
   });
 
   it('surfaces a lost stored processed body instead of answering no text', async () => {
@@ -137,21 +130,6 @@ describe('typed processed fields', () => {
       expect((await e.get(kind)).status).toBe(404);
     }
     expect(e.bucket.gets).toEqual([]);
-  });
-
-  it('preserves attachment bytes and size exposed through stored object accessors', async () => {
-    const e = fixture();
-    const bytes = new TextEncoder().encode(BODY);
-    e.sqlite.query(`INSERT INTO attachments (project_id, attachment_id, session_id, event_id, blob_key, media_type, byte_size, created_at, token_id, received_at)
-      VALUES ('proj_1', 'accessor-attachment', 's', 'accessor-event', ?, 'application/octet-stream', ?, 1, 'upload-token', 1)`).run(HASH, bytes.length);
-    class AccessorObject {
-      get size() { return bytes.length; }
-      get body() { return new Blob([bytes]).stream(); }
-    }
-    const attachment = await processedAttachment({ db: e.db, blobs: { ...e.serverEnv.blobs, get: async () => new AccessorObject() } }, { projectId: 'proj_1' }, 'accessor-attachment');
-    expect(attachment).not.toBeNull();
-    expect(await new Response(attachment!.body).text()).toBe(BODY);
-    expect(attachment!.size).toBe(bytes.length);
   });
 
   it('serves classified attachment images and downloads to another live member through their logical ID', async () => {

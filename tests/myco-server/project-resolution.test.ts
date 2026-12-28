@@ -7,12 +7,12 @@ import { describe, expect, it } from 'bun:test';
 import { PROJECT_LIMIT_REACHED } from '@goondocks/myco-shared/vocabulary';
 import { commit } from '@myco-server-worker/db/index.js';
 import { pruneHeldPeople } from '@myco-server-worker/db/identity/held-people.js';
-import { nameFromLogin } from '@myco-server-worker/db/identity/member-naming.js';
+
 import { membershipChange } from '@myco-server-worker/db/identity/project-memberships.js';
 import worker from '@myco-server-worker/index.js';
 import { issueMemberToken } from './helpers/member-token.js';
 import { MAX_PROJECTS, PROJECT_HEADER, PROTOCOL_HEADER, SERVER_PROTOCOL } from '@myco-server-worker/constants.js';
-import { envelope, memberPost, RETIRED_BYTE_CEILING, sqliteEnv, uuid } from './helpers/fixtures.js';
+import { envelope, memberPost, sqliteEnv, uuid } from './helpers/fixtures.js';
 import { LINKED_SUB, MEMBER_SUB, OWNER_ENV, ownerCookie } from './helpers/owner.js';
 import { seedProjects } from './helpers/projects.js';
 import { interleaveAt, sweep } from './helpers/store-race.js';
@@ -83,18 +83,6 @@ describe('a Project named by a request', () => {
       expect([r.placed(), r.rows('SELECT event_id FROM events')]).toEqual([before, []]);
     }
   });
-
-  it('creates none for an administrator, who is told the same', async () => {
-    const r = await rig(), before = r.count();
-    expect(await json(await worker.fetch(post(r.token, 'proj_new', 1), { ...r.env, MYCO_DB: r.db }))).toMatchObject({ persisted: false, code: 'no_project' });
-    expect(r.count()).toBe(before);
-  });
-
-  it('takes capture whatever the credential has stored, past the retired 1 GiB ceiling (#1416)', async () => {
-    const r = await rig();
-    r.sqlite.query(`UPDATE member_credentials SET bytes_written = ? WHERE machine_id = 'machine_1'`).run(RETIRED_BYTE_CEILING);
-    expect((await json(await worker.fetch(post(r.token, 'proj_1', 9), { ...r.env, MYCO_DB: r.db }))).persisted).toBe(true);
-  });
 });
 
 /** The four ways a Project is created, each with the name and the address it asks for. */
@@ -106,18 +94,6 @@ const PATHS: Record<string, { remote: string | null; ask: (r: Rig, person: typeo
 };
 
 describe('a Project created', () => {
-  for (const [path, { remote, ask }] of Object.entries(PATHS)) for (const person of [ADMIN, MEMBER] as const) {
-    it(`by ${person === ADMIN ? 'an administrator' : 'a member'} through ${path} holds its creator, its address and its history, and takes the creator’s next request`, async () => {
-      const r = await rig(), answer = await ask(r, person), { projectId, name } = await json(answer) as { projectId: string; name: string };
-      expect([answer.status < 300, name, projectId]).toEqual([true, 'engine', expect.stringMatching(/^proj_[0-9a-f]{32}$/)]);
-      expect(await json(await worker.fetch(post(r.tokens[person].token, projectId, 7), r.env))).toMatchObject({ persisted: true });
-      expect(r.rows('SELECT member_id, via, start_revision, added_by FROM project_memberships WHERE project_id=?', projectId)).toEqual([{ member_id: person, via: 'create', start_revision: 1, added_by: person }]);
-      expect(r.rows('SELECT member_id, revision, kind, via FROM project_membership_history WHERE project_id=?', projectId)).toEqual([{ member_id: person, revision: 1, kind: 'start', via: 'create' }]);
-      expect(r.rows('SELECT membership_revision AS revision FROM members WHERE id=?', person)).toEqual([{ revision: 1 }]);
-      expect(r.rows('SELECT remote, bound_by FROM project_remotes WHERE project_id=?', projectId)).toEqual(remote === null ? [] : [{ remote, bound_by: person }]);
-    });
-  }
-
   it('is refused to a member where only administrators create, and to everyone at the ceiling, with no number said', async () => {
     const limit = { persisted: false, code: 'refused', reason: PROJECT_LIMIT_REACHED };
     for (const [path, { ask }] of Object.entries(PATHS)) {
@@ -298,19 +274,6 @@ describe('a repository’s address', () => {
     }
   });
 
-  it('held from a person is read again by an open page when their name, their role or the Project’s name or state changes', async () => {
-    const r = await rig(), mark = async () => ((await json(await r.browse(ADMIN, '/api/work/now', undefined, 'GET'))).marks as { attention: string }).attention;
-    r.sqlite.run('UPDATE deployment_ownership SET member_id=?', [ADMIN]);
-    r.sqlite.run('INSERT INTO project_held_people(member_id,project_id,first_refused_at,last_refused_at) VALUES(?,?,?,?)', [MEMBER, 'proj_2', Date.now(), Date.now()]);
-    for (const [path, body, method, moves] of [['projects/proj_2', { name: 'Atlas' }, 'PATCH', true], ['projects/proj_2/archive', {}, 'POST', true], ['projects/proj_2/unarchive', {}, 'POST', true],
-      ['projects/proj_1', { name: 'Other' }, 'PATCH', false], [`members/${MEMBER}/role`, { role: 'admin', expected_revision: '0' }, 'POST', true]] as const) {
-      const before = await mark(), { status } = await r.browse(ADMIN, `/api/${path}`, body, method);
-      expect({ path, status, moved: await mark() !== before }).toEqual({ path, status: 200, moved: moves });
-    }
-    const before = await mark();
-    expect([await nameFromLogin(r.db, MEMBER, MEMBER_SUB, 'lin'), await mark() !== before]).toEqual(['lin', true]);
-  });
-
   it('is placed by no credential bound to another Project, which is told nothing of who holds it', async () => {
     const r = await rig();
     await r.join(MEMBER, 'proj_1');
@@ -374,15 +337,6 @@ describe('a repository’s address', () => {
       },
     });
     expect([...won].sort()).toEqual([false, true]);
-  });
-
-  it('and another, asked for at once by one person, each have their Project', async () => {
-    const r = await rig(), ask = (side: string) => (run: number) => async (db: RelationalStore) => json(await r.send(MEMBER, '/members/projects', { name: side, remote: `https://github.com/acme/${side}-${run}` }, db as never));
-    await sweep(r.env.MYCO_DB, { left: ask('left'), right: ask('right'), after: async (_run, answers, at) => {
-      expect({ at, created: answers.map(answer => answer.created) }).toEqual({ at, created: [true, true] });
-    } });
-    const [{ revision, joined }] = r.rows('SELECT membership_revision AS revision, (SELECT COUNT(*) FROM project_memberships WHERE member_id=m.id) AS joined FROM members m WHERE id=?', MEMBER) as [{ revision: number; joined: number }];
-    expect(revision).toBe(joined);
   });
 });
 

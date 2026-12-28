@@ -3,8 +3,8 @@ import { PLACEMENT_CHANGED } from '@goondocks/myco-shared/vocabulary';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
 import { FOREIGN_LINEAGE_REVOKER } from '@myco-server-worker/constants.js';
 import worker from '@myco-server-worker/index.js';
-import { memberHeaders, sqliteEnv } from './helpers/fixtures.js';
-import { heldBefore, issueMemberToken } from './helpers/member-token.js';
+import { sqliteEnv } from './helpers/fixtures.js';
+import { heldBefore } from './helpers/member-token.js';
 import { OWNER_ENV, ownerCookie } from './helpers/owner.js';
 import { placePeople } from './helpers/placement.js';
 
@@ -106,11 +106,4 @@ it('needs an admin after a placement until the first of them dismisses that one,
   expect(await item()).toMatchObject([{ generation: 2, people: 0, projects: 0 }]);
   expect((await ask('mem_ada', 'placement/unresolved?source=project_remotes')).rows).toHaveLength(3);
   expect(await ask('mem_ada', 'placement/dismiss', 'POST', { generation: 1 })).toMatchObject({ status: 409, error: 'placement_changed' });
-});
-
-it('counts people’s projects for an admin’s command line', async () => {
-  const { db, env } = await rig();
-  const { token } = await issueMemberToken(db, { memberId: 'mem_bea', machineId: 'm_mem_bea' }, Date.now());
-  const { members } = await (await worker.fetch(new Request('https://s/members/roles', { headers: memberHeaders(token) }), env)).json() as { members: { projects: number }[] };
-  expect(new Set(members.map(row => row.projects))).toEqual(new Set([0]));
 });

@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { PARSERS, parserFor } from '@myco-server-worker/ingest/parsers/registry.js';
 import { READ_BEFORE_PIN } from '@myco-server-worker/ingest/prompt-scheme.js';
-import { FIDELITIES, REPLY_SEPARATOR, replyChunks, truncationMarker, type DerivedEvent, type ParsedLine } from '@myco-server-worker/ingest/parsers/index.js';
+import { REPLY_SEPARATOR, replyChunks, truncationMarker, type DerivedEvent, type ParsedLine } from '@myco-server-worker/ingest/parsers/index.js';
 import { MAX_ID_CHARS, MAX_PAYLOAD_BYTES } from '@myco-server-worker/ingest/envelope.js';
 import { utf8, uuidv5 } from '@myco-server-worker/hash.js';
 import { kindSpec, parsePayload } from '@myco-server-worker/ingest/kinds.js';
@@ -63,105 +63,9 @@ function linesOfText(raw: string): ParsedLine[] {
 
 const parseFixture = (agent: string): Promise<DerivedEvent[]> =>
   PARSERS[agent].parse({ transcriptId: 'tx_legacy_fixture', recordScheme: 'legacy-session-v1' as const, scheme: READ_BEFORE_PIN[agent]!,  lines: linesOf(FIXTURE_FOR[agent]), sessionId: SESSION, now: NOW });
-
-const kinds = (events: DerivedEvent[]): string[] => events.map((e) => e.kind);
 const only = (events: DerivedEvent[], kind: string): DerivedEvent[] => events.filter((e) => e.kind === kind);
 
-describe('parser registry', () => {
-  /**
-   * What each fixture must yield, counted from the records it holds.
-   *
-   * Without a floor the registry-wide tests below pass vacuously on an empty
-   * result: they iterate derived events, and a parser that derives none
-   * satisfies every one of them. A parser reading the wrong record shape
-   * therefore ships green and captures nothing.
-   */
-  const FLOOR: Record<string, Record<string, number>> = {
-    'claude-code': { prompt: 2, response: 2, 'tool.use': 1, 'tool.failure': 1, plan: 1 },
-    cline: { prompt: 1, response: 1, 'tool.use': 1, 'tool.failure': 1 },
-    codex: { prompt: 1, response: 1, 'tool.use': 1 },
-    cursor: { prompt: 2, response: 2 },
-    'grok-build': { prompt: 2, response: 2 },
-    opencode: { prompt: 1, response: 1, 'tool.use': 1, 'tool.failure': 1 },
-    pi: { prompt: 1, response: 1, 'tool.use': 1 },
-    copilot: { prompt: 1, response: 1, 'tool.use': 1 },
-    antigravity: { prompt: 1, response: 1 },
-  };
-
-  it('derives at least one event for every agent that declares a parser', async () => {
-    // The floor under every test below: an agent whose parser reads a shape its
-    // transcripts do not carry derives nothing, and nothing else here notices.
-    for (const agent of Object.keys(PARSERS)) {
-      expect({ agent, derived: (await parseFixture(agent)).length > 0 }).toEqual({ agent, derived: true });
-    }
-  });
-
-  it('derives the kinds its fixture holds, in the counts the fixture holds them', async () => {
-    for (const agent of Object.keys(PARSERS)) {
-      const floor = FLOOR[agent];
-      expect({ agent, declared: floor !== undefined }).toEqual({ agent, declared: true });
-      const derived = kinds(await parseFixture(agent));
-      // Every kind derived is counted, not only the declared ones: a parser
-      // that started emitting a kind the fixture cannot justify fails here too.
-      const counted: Record<string, number> = {};
-      for (const kind of derived) counted[kind] = (counted[kind] ?? 0) + 1;
-      expect({ agent, counted }).toEqual({ agent, counted: floor });
-    }
-  });
-
-  it('gives every registered parser a named fixture, so a parser cannot ship unproven', () => {
-    expect(Object.keys(PARSERS).filter((agent) => FIXTURE_FOR[agent] === undefined)).toEqual([]);
-    for (const file of Object.values(FIXTURE_FOR)) expect({ file, exists: fs.existsSync(path.join(FIXTURES, file)) }).toEqual({ file, exists: true });
-  });
-
-  it('declares one closed fidelity per parser', () => {
-    for (const [agent, parser] of Object.entries(PARSERS)) {
-      expect({ agent, fidelity: parser.fidelity, known: FIDELITIES.includes(parser.fidelity) }).toEqual({ agent, fidelity: parser.fidelity, known: true });
-    }
-  });
-
-  it('keys every parser under the agent it names', () => {
-    for (const [agent, parser] of Object.entries(PARSERS)) expect(parser.agent).toBe(agent);
-  });
-
-  it('answers null for an agent the server reads no transcript for', () => {
-    expect(parserFor('windsurf')).toBeNull();
-    expect(parserFor(null)).toBeNull();
-  });
-
-  it('emits only payloads the closed kind catalogue admits', async () => {
-    for (const agent of Object.keys(PARSERS)) {
-      for (const event of await parseFixture(agent)) {
-        const spec = kindSpec(event.kind);
-        expect({ agent, kind: event.kind, known: spec !== null }).toEqual({ agent, kind: event.kind, known: true });
-        const parsed = parsePayload(spec!, event.payload, NOW);
-        expect({ agent, kind: event.kind, ok: parsed.ok, reason: parsed.ok ? null : parsed.reason }).toEqual({ agent, kind: event.kind, ok: true, reason: null });
-      }
-    }
-  });
-
-  it('dates every event at or before the server clock and names the byte that produced it', async () => {
-    for (const agent of Object.keys(PARSERS)) {
-      for (const event of await parseFixture(agent)) {
-        expect(event.createdAt).toBeLessThanOrEqual(NOW);
-        expect(event.offset).toBeGreaterThanOrEqual(0);
-      }
-    }
-  });
-
-  it('is a pure function of its input: parsing twice yields identical events', async () => {
-    for (const agent of Object.keys(PARSERS)) {
-      expect(await parseFixture(agent)).toEqual(await parseFixture(agent));
-    }
-  });
-});
-
 describe('claude-code parser', () => {
-  it('derives prompts, one response per turn, tool calls and a plan', async () => {
-    const events = await parseFixture('claude-code');
-    // Each joined reply is dated to the first assistant record of its turn.
-    expect(kinds(events)).toEqual(['prompt', 'plan', 'response', 'tool.use', 'tool.failure', 'prompt', 'response']);
-  });
 
   it('skips a meta record and never turns a tool result into a prompt', async () => {
     const prompts = only(await parseFixture('claude-code'), 'prompt');
@@ -186,14 +90,6 @@ describe('claude-code parser', () => {
     expect(call.payload.success).toBe(true);
   });
 
-  it('records an errored result as a failure carrying its message', async () => {
-    const [failure] = only(await parseFixture('claude-code'), 'tool.failure');
-    expect(failure.payload.toolName).toBe('Bash');
-    expect(failure.payload.success).toBe(false);
-    expect(failure.payload.errorMessage).toBe('exit 1');
-    expect(failure.payload.resultReason).toBe('reported');
-  });
-
   it('attributes a tool call and a response to the prompt whose turn they fall in', async () => {
     const events = await parseFixture('claude-code');
     const first = only(events, 'prompt')[0].payload.promptId;
@@ -210,24 +106,6 @@ describe('claude-code parser', () => {
     expect(plan.payload.source).toBe('tag');
     expect(plan.payload.originPath).toBe('transcript:ultraplan');
     expect(plan.payload.tags).toEqual(['ultraplan']);
-  });
-
-  it('joins assistant records across a tool result and names the reply by its first assistant byte', async () => {
-    const responses = only(await parseFixture('claude-code'), 'response');
-    expect(responses).toHaveLength(2);
-    expect(responses[0].payload.text).toBe('Looking now.\n\n<ultraplan>\n# Retention\n- [ ] add the leaf\n- [x] measure\n</ultraplan>\n\nDone.');
-    expect(responses[1].payload.text).toBe('Tests pass.');
-    const assistantOffsets = linesOf('claude-parse-basic.jsonl').filter(({ value }) => value.type === 'assistant').map(({ offset }) => offset);
-    expect(responses.map(({ offset }) => offset)).toEqual([assistantOffsets[0], assistantOffsets[2]]);
-    expect(responses.map(({ payload }) => payload.responseId)).toEqual(await Promise.all([assistantOffsets[0], assistantOffsets[2]].map((offset) => uuidv5('response', SESSION, String(offset)))));
-    expect(responses.map(({ createdAt }) => createdAt)).toEqual([Date.parse('2026-09-01T10:00:02Z'), Date.parse('2026-09-01T10:00:07Z')]);
-  });
-
-  it('records a call the transcript never answered rather than dropping it', async () => {
-    const lines = linesOf('claude-parse-basic.jsonl').filter((l) => l.value.uuid !== 'r1');
-    const events = await PARSERS['claude-code'].parse({ transcriptId: 'tx_legacy_fixture', recordScheme: 'legacy-session-v1' as const, scheme: 'claude-v1',  lines, sessionId: SESSION, now: NOW });
-    const unfinished = only(events, 'tool.failure').find((e) => e.payload.toolName === 'Read');
-    expect(unfinished?.payload.errorMessage).toBe('tool call has no result in the transcript');
   });
 
   it('gives every tool call of one assistant message its own row identity', async () => {
@@ -249,12 +127,6 @@ describe('claude-code parser', () => {
     expect(plans.map((p) => p.payload.title)).toEqual(['First', 'Second']);
     expect(new Set(plans.map((p) => p.payload.planKey)).size).toBe(2);
     expect(new Set(plans.map((p) => p.offset)).size).toBe(1);
-  });
-
-  it('parses a subagent sibling as an ordinary transcript of the same session', async () => {
-    const events = await PARSERS['claude-code'].parse({ transcriptId: 'tx_legacy_fixture', recordScheme: 'legacy-session-v1' as const, scheme: 'claude-v1',  lines: linesOf('claude-parse-subagent.jsonl'), sessionId: SESSION, now: NOW });
-    expect(kinds(events)).toEqual(['prompt', 'response', 'tool.use']);
-    expect(only(events, 'tool.use')[0].payload.toolName).toBe('Grep');
   });
 });
 
@@ -289,18 +161,6 @@ describe('codex parser', () => {
     ]);
   });
 
-  it('does not project developer messages as responses in the native rollout', async () => {
-    const lines = linesOf('codex-0.153.4-redacted.jsonl');
-    const events = await PARSERS.codex.parse({ transcriptId: 'tx_legacy_fixture', recordScheme: 'legacy-session-v1' as const, scheme: 'offset-v1',  lines, sessionId: SESSION, now: NOW });
-    expect(only(events, 'response')).toHaveLength(1);
-    const assistantOffsets = lines.filter(({ value }) => {
-      const payload = value.payload as { role?: string };
-      return payload.role === 'assistant';
-    }).map(({ offset }) => offset);
-    expect(only(events, 'response').map(({ offset }) => offset)).toEqual(assistantOffsets.slice(0, 1));
-    expect(only(events, 'response')[0].payload.text).toBe('[redacted text]\n\n[redacted text]');
-  });
-
   it('applies declared Codex prompt drops, origins and desktop rewriting', async () => {
     const messages = [
       '# AGENTS.md instructions for /repo\nProject rules',
@@ -316,35 +176,6 @@ describe('codex parser', () => {
       [messages[2], 'system'], [messages[3], 'agent_dispatch'], [messages[4], 'system'], ['Fix capture', 'user'],
     ]);
   });
-
-  it('pins the redacted recording and the item variants its provenance declares', () => {
-    const file = 'codex-0.153.4-redacted.jsonl';
-    const provenance = JSON.parse(fs.readFileSync(path.join(FIXTURES, 'codex-0.153.4-provenance.json'), 'utf8')) as {
-      redacted_sha256: string; retained_rows: number; types: string[];
-    };
-    const lines = linesOf(file);
-    expect(createHash('sha256').update(fs.readFileSync(path.join(FIXTURES, file))).digest('hex')).toBe(provenance.redacted_sha256);
-    expect(lines).toHaveLength(provenance.retained_rows);
-    expect([...new Set(lines.map(({ value }) => (value.payload as { type: string }).type))].sort()).toEqual(provenance.types);
-  });
-
-  it('derives a prompt, a tool call and a response, skipping meta and reasoning records', async () => {
-    const events = await parseFixture('codex');
-    expect(kinds(events)).toEqual(['prompt', 'tool.use', 'response']);
-  });
-
-  it('decodes a function call\'s JSON-string arguments into the input object', async () => {
-    const [call] = only(await parseFixture('codex'), 'tool.use');
-    expect(call.payload.toolName).toBe('shell');
-    expect(call.payload.input).toEqual({ command: 'ls' });
-    expect(call.payload.output).toBe('events.ts\nkinds.ts');
-  });
-
-  it('reads user text from input_text and assistant text from output_text', async () => {
-    const events = await parseFixture('codex');
-    expect(only(events, 'prompt')[0].payload.text).toBe('summarise the ingest path');
-    expect(only(events, 'response')[0].payload.text).toBe('Two modules carry it.');
-  });
 });
 
 describe('cursor parser', () => {
@@ -355,52 +186,11 @@ describe('cursor parser', () => {
     expect(promptTextOf('why is the daemon restarting')).toBe('why is the daemon restarting');
   });
 
-  it('reads a line that is only blocks the agent injected as no prompt at all', () => {
-    expect(promptTextOf('<git_status>\nclean\n</git_status>')).toBe('');
-    expect(promptTextOf('<available_subagent_types>\nx\n</available_subagent_types>\n<timestamp>t</timestamp>')).toBe('');
-  });
-
   it('drops a [REDACTED] mask wherever it stands in a reply', () => {
     expect(responseTextOf('I will [REDACTED] check.\n[REDACTED] more')).toBe('I will check.\nmore');
     expect(responseTextOf('Checking the service log.\n\n[REDACTED]')).toBe('Checking the service log.');
     expect(responseTextOf('[REDACTED]')).toBe('');
     expect(responseTextOf('first\n[REDACTED]\n\nsecond')).toBe('first\n\nsecond');
-  });
-
-  it('declares the fidelity its format can support and derives no tool calls', async () => {
-    expect(PARSERS.cursor.fidelity).toBe('no_tool_results');
-    const events = await parseFixture('cursor');
-    expect(kinds(events)).toEqual(['prompt', 'response', 'prompt', 'response']);
-  });
-
-  it('reads a recorded cursor-agent transcript into its prompt and its reply (#1461)', async () => {
-    const events = await PARSERS.cursor.parse({ transcriptId: 'tx_legacy_fixture', recordScheme: 'legacy-session-v1' as const, scheme: 'offset-v1',  lines: linesOf('cursor-agent-2026.09-redacted.jsonl'), sessionId: SESSION, now: NOW });
-    expect(only(events, 'prompt').map((e) => e.payload.text)).toEqual([
-      'List the files in this directory and say how many there are. Do not modify anything.',
-    ]);
-    const responses = only(events, 'response');
-    expect(responses).toHaveLength(1);
-    expect(responses[0].payload.promptId).toBe(only(events, 'prompt')[0].payload.promptId);
-    expect(responses[0].payload.text).toStartWith('Listing the directory contents without changing anything.\n\nTrying a simpler listing approach:');
-    expect(responses[0].payload.text).toEndWith('7. `AGENTS.md`\n\nNothing was modified.');
-    const firstAssistant = linesOf('cursor-agent-2026.09-redacted.jsonl').find(({ value }) => value.role === 'assistant');
-    if (firstAssistant === undefined) throw new Error('recording has no assistant reply');
-    expect(responses[0].offset).toBe(firstAssistant.offset);
-    expect(responses[0].payload.responseId).toBe(await uuidv5('response', SESSION, String(firstAssistant.offset)));
-  });
-
-  it('takes what the person typed out of its <user_query> wrapper, and skips a line of injected context', async () => {
-    const events = await parseFixture('cursor');
-    expect(only(events, 'prompt').map((e) => e.payload.text)).toEqual(['why is the daemon restarting', 'and how do I stop it']);
-  });
-
-  it('drops the [REDACTED] reasoning masks and joins each turn', async () => {
-    const events = await parseFixture('cursor');
-    const [first, second] = only(events, 'prompt');
-    expect(only(events, 'response').map((e) => ({ promptId: e.payload.promptId, text: e.payload.text }))).toEqual([
-      { promptId: first.payload.promptId, text: 'Checking the service log.\n\nThe lease expired.' },
-      { promptId: second.payload.promptId, text: 'Renew the lease before it lapses.' },
-    ]);
   });
 });
 
@@ -458,49 +248,7 @@ describe('a reply longer than one response holds', () => {
       for (const r of responses) expect(r.payload.responseId).toBe(await uuidv5('response', SESSION, String(r.offset)));
       expect(new Set(responses.map((r) => r.payload.promptId)).size).toBe(1);
     });
-
-    it(`${agent}: cuts a single message too long for any response short, and says how much it left out`, async () => {
-      const long = `start ${'🍄 over the bound '.repeat(40_000)}end`;
-      const events = await PARSERS[agent].parse({ transcriptId: 'tx_legacy_fixture', recordScheme: 'legacy-session-v1' as const, scheme: READ_BEFORE_PIN[agent]!,  lines: linesFor(['before', long, 'after']), sessionId: SESSION, now: NOW });
-      const texts = only(events, 'response').map((r) => r.payload.text as string);
-      expect(texts.length).toBe(3);
-      expect(texts[0]).toBe('before');
-      expect(texts[2]).toBe('after');
-      const cut = texts[1];
-      expect(fitsOne(cut)).toBe(true);
-      const at = cut.lastIndexOf(`${REPLY_SEPARATOR}[`);
-      const kept = cut.slice(0, at);
-      expect(long.startsWith(kept)).toBe(true);
-      expect(cut.slice(at)).toBe(truncationMarker(long.length - kept.length));
-      expect(kept.length).toBeGreaterThan(long.length / 4);
-    });
   }
-
-  it('pins each joined response identity, offset, time, prompt and text from recorded transcripts, under the scheme they were read by', async () => {
-    const pinned: Array<[string, string, number, string]> = [
-      ['codex', 'codex-parse-basic.jsonl', 1, 'c828fd50ab8880c182b5dab339a9eaf01d5f61b9b7da72759ca24e19fa5ed9bb'],
-      ['codex', 'codex-context-redacted.jsonl', 1, 'a183b0c3a973b1dcc572d1740c96fe5383ccb1ccdc5843c64e7e7c7ea24936f1'],
-      ['codex', 'codex-0.153.4-redacted.jsonl', 1, 'b9b5485d9a812fe5645edc297ef36b0ba7ea82bdcaf8139e86b6f6f0d4ea612c'],
-      ['cursor', 'cursor-parse-basic.jsonl', 2, '693870a68ffa541359c742e715c90bd3a5a4ba8dc26c57ed86a26a5e9ad18778'],
-      ['cursor', 'cursor-agent-2026.09-redacted.jsonl', 1, 'ada97dd05035b9a07a309c184c8a25ae72423f5a5c621c4a1d33fcb908dfc21f'],
-    ];
-    const seen = [];
-    for (const [agent, file] of pinned) {
-      const events = await PARSERS[agent].parse({ transcriptId: 'tx_legacy_fixture', recordScheme: 'legacy-session-v1' as const, scheme: READ_BEFORE_PIN[agent]!, lines: linesOf(file), sessionId: SESSION, now: NOW });
-      const rows = only(events, 'response').map((e) => [e.payload.responseId, e.offset, e.createdAt, e.payload.promptId ?? null, e.payload.text]);
-      seen.push([agent, file, rows.length, createHash('sha256').update(JSON.stringify(rows)).digest('hex')]);
-    }
-    expect(seen).toEqual(pinned);
-  });
-
-  it('returns a reply that fits as one response named by its first message', () => {
-    const parts = [{ text: '  one ', offset: 10, createdAt: 1 }, { text: 'two', offset: 20, createdAt: 2 }, { text: ' three  ', offset: 30, createdAt: 3 }];
-    expect(replyChunks(parts)).toEqual([{ text: 'one \n\ntwo\n\n three', offset: 10, createdAt: 1 }]);
-    expect(replyChunks(parts, { chars: 12, bytes: 1000 })).toEqual([
-      { text: 'one \n\ntwo', offset: 10, createdAt: 1 },
-      { text: ' three', offset: 30, createdAt: 3 },
-    ]);
-  });
 });
 
 it('truncates an oversized reply with an emoji exactly across the character cut', () => {

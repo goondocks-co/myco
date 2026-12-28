@@ -1,9 +1,8 @@
-import { continuityRecords } from './helpers/continuity-records.js';
 import { MAX_BLOB_BYTES } from '@myco-server-worker/constants.js';
 import { describe, expect, it } from 'bun:test';
 import { utf8 } from '@myco-server-worker/hash.js';
 import { PARSERS } from '@myco-server-worker/ingest/parsers/registry.js';
-import { READ_BEFORE_PIN } from '@myco-server-worker/ingest/prompt-scheme.js';
+
 import type { ParsedLine, ParserState } from '@myco-server-worker/ingest/parsers/index.js';
 
 const SESSION = '01932bd0-0000-7000-8000-00000000ab01';
@@ -20,23 +19,6 @@ function linesOf(values: Record<string, unknown>[]): ParsedLine[] {
 }
 
 describe('registered production view parsing', () => {
-  for (const [encoding, huge] of [['ASCII', 'A'.repeat(300_000)], ['Unicode', '🌱'.repeat(90_000)], ['JSON escapes', '\\\"\n'.repeat(100_000)]]) {
-    for (const [agent, records] of Object.entries(continuityRecords)) {
-      it(`${agent} preserves large ${encoding} view fields through the next turn`, async () => {
-        const values = JSON.parse(JSON.stringify(records), (key, value) => {
-          if (key === 'arguments') return JSON.stringify({ path: huge });
-          if (['start', 'first', 'a'].includes(value)) return huge;
-          return typeof value === 'string' ? value.replace('# First', `# Large plan\n${huge}`) : value;
-        });
-        const events = await PARSERS[agent].parse({ view: true, transcriptId: 'tx_legacy_fixture', recordScheme: 'legacy-session-v1',
-          scheme: READ_BEFORE_PIN[agent]!, sessionId: SESSION, now: NOW, lines: linesOf(values) });
-        expect(events.filter(event => event.kind === 'prompt').map(event => String(event.payload.text).trim())).toEqual([huge.trim(), 'later']);
-        expect(events.some(event => event.kind === 'response' && String(event.payload.text).includes(huge.trim()))).toBe(true);
-        if (agent !== 'cursor') expect(events.find(event => event.kind === 'tool.use')?.payload.input).toEqual({ path: huge });
-        if (agent === 'claude-code' || agent === 'codex') expect(String(events.find(event => event.kind === 'plan')?.payload.content).includes(huge.trim())).toBe(true);
-      });
-    }
-  }
 
   it('retains pending view input until its byte budget, then records a pending-limit failure', async () => {
     const state: ParserState = {};

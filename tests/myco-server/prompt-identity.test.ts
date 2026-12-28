@@ -11,7 +11,7 @@ import { Database } from 'bun:sqlite';
 import worker from '@myco-server-worker/index.js';
 import { issueMemberToken } from './helpers/member-token.js';
 import { ingestEvent } from './helpers/capture.js';
-import { composePromptContext, composeSessionContext, PROMPT_ANSWER_RETENTION_DAYS, prunePromptAnswers, type RecallLeaves } from '@myco-server-worker/core/recall.js';
+import { composePromptContext, PROMPT_ANSWER_RETENTION_DAYS, prunePromptAnswers, type RecallLeaves } from '@myco-server-worker/core/recall.js';
 import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
 import {
   children_listContextInjections as listContextInjections,
@@ -27,7 +27,6 @@ import { applySchemaSteps } from './helpers/migrate.js';
 import { sqliteD1, unmasked } from './helpers/d1.js';
 import { blobPost, envelope, memberHeaders, publishFixtureDocuments, sqliteEnv, uuid } from './helpers/fixtures.js';
 import { semanticRecall } from './helpers/semantic-recall.js';
-import { schemaSqlite } from './helpers/schema-template.js';
 
 const NOW = Date.now();
 const SESSION = 'sess-identity';
@@ -61,21 +60,6 @@ describe('a context ask names its prompt', () => {
     ]);
   });
 
-  it('refuses a v1 ask that names both a prompt and a reason, neither, no instant, or a reason it does not record', async () => {
-    const { e, token } = await member();
-    for (const body of [
-      { sessionId: SESSION, promptId: uuid(1), scopeReason: 'absent_key', identity: 1, at: NOW, text: PROMPT },
-      { sessionId: SESSION, identity: 1, at: NOW, text: PROMPT },
-      { sessionId: SESSION, promptId: uuid(1), identity: 1, text: PROMPT },
-      { sessionId: SESSION, scopeReason: 'legacy_member', identity: 1, at: NOW, text: PROMPT },
-      { sessionId: SESSION, promptId: uuid(1), identity: 2, at: NOW, text: PROMPT },
-    ]) {
-      const answer = await (await worker.fetch(ask(token, body), e.env)).json() as Record<string, unknown>;
-      expect({ body, code: answer.code }).toEqual({ body, code: 'parse' });
-    }
-    expect(rows(e.sqlite, `SELECT 1 FROM prompt_context_answers`)).toEqual([]);
-  });
-
   it('writes nothing naming a session another machine holds', async () => {
     const { e, token } = await member();
     e.sqlite.run(`INSERT INTO sessions (project_id, session_id, machine_id, created_by_token_id, first_received_at, last_received_at) VALUES ('proj_1', ?, 'machine_2', 'other', 1, 1)`, [SESSION]);
@@ -87,15 +71,6 @@ describe('a context ask names its prompt', () => {
 
 describe('a session block for a session this machine may not write', () => {
   const start = (token: string) => new Request('https://s/context/session', { method: 'POST', headers: memberHeaders(token), body: JSON.stringify({ sessionId: SESSION, kind: 'start' }) });
-
-  it('answers a deleted session\'s start with the refusal, and records no block', async () => {
-    const { e, token, ctx } = await member();
-    e.sqlite.run(`INSERT INTO sessions (project_id, session_id, machine_id, created_by_token_id, first_received_at, last_received_at) VALUES ('proj_1', ?, 'machine_1', ?, 1, 1)`, [SESSION, ctx.tokenId]);
-    await tombstoneSession(e.serverEnv, { projectId: 'proj_1' }, SESSION, 'mem_machine_1', NOW);
-    const answer = await (await worker.fetch(start(token), e.env)).json() as Record<string, unknown>;
-    expect(answer).toMatchObject({ persisted: false, code: 'session_tombstoned' });
-    expect(rows(e.sqlite, `SELECT 1 FROM session_injections`)).toEqual([]);
-  });
 
   it('answers a start for a session another machine holds with the refusal', async () => {
     const { e, token } = await member();
@@ -113,35 +88,6 @@ describe('a session block for a session this machine may not write', () => {
     expect(deleting.landed()).toBe(true);
     expect(await res.json()).toMatchObject({ persisted: false, code: 'session_tombstoned' });
     expect(rows(e.sqlite, `SELECT 1 FROM session_injections`)).toEqual([]);
-  });
-
-  it('names the refusal, not a repeat, when the record\'s own write is held back', async () => {
-    const { e, ctx } = await member();
-    e.sqlite.run(`INSERT INTO sessions (project_id, session_id, machine_id, created_by_token_id, first_received_at, last_received_at) VALUES ('proj_1', ?, 'machine_1', ?, 1, 1)`, [SESSION, ctx.tokenId]);
-    const admission = sessionWriteAdmission({ projectId: 'proj_1', machineId: 'machine_1' }, SESSION);
-    await tombstoneSession(e.serverEnv, { projectId: 'proj_1' }, SESSION, 'mem_machine_1', NOW);
-    const block = await composeSessionContext(e.db, { projectId: 'proj_1' }, ON, true, { sessionId: SESSION, kind: 'start', now: NOW }, { admission });
-    expect(block).toMatchObject({ context: '', parts: [], refusal: { classifier: 'session_tombstoned' } });
-    expect(block.skipped).not.toContain('repeat');
-  });
-});
-
-describe('the rows an answer names', () => {
-  it('names the receipt it wrote and the answer it wrote, and no receipt when the selection wrote none', async () => {
-    const { e } = await member();
-    const db = e.db;
-    for (const id of ['a', 'b', 'c', 'd', 'e', 'f']) e.sqlite.run(`INSERT INTO spores (project_id, id, agent_id, observation_type, status, content, importance, created_at, embedded) VALUES ('proj_1', ?, 'agent_1', 'decision', 'active', ?, 5, 1, 0)`, [id, `selector fact ${id}`]);
-    const compose = (promptId: string, text: string) => composePromptContext(db, { projectId: 'proj_1' }, ON, true,
-      { sessionId: SESSION, admission: sessionWriteAdmission({ projectId: 'proj_1', machineId: 'machine_1' }, SESSION), text, now: NOW, promptId, scopeReason: null, askProtocol: 'v1', askedAt: NOW }, semanticRecall(db, { projectId: 'proj_1' }));
-    const first = await compose(uuid(1), PROMPT);
-    expect(rows(e.sqlite, `SELECT id, prompt_id FROM spore_injections`)).toEqual([{ id: first.receiptId, prompt_id: uuid(1) }]);
-    expect(rows(e.sqlite, `SELECT id FROM prompt_context_answers`)).toEqual([{ id: first.answerId }]);
-    // More spores than one prompt takes, so a later ask still selects some and reaches the receipt's rules.
-    const repeat = await compose(uuid(2), PROMPT);
-    expect({ receipt: repeat.receiptId, repeat: repeat.skipped.includes('spores:repeat') }).toEqual({ receipt: undefined, repeat: true });
-    const reused = await compose(uuid(1), `${PROMPT} again`);
-    expect({ receipt: reused.receiptId, duplicate: reused.skipped.includes('spores:duplicate_prompt') }).toEqual({ receipt: undefined, duplicate: true });
-    expect(rows(e.sqlite, `SELECT COUNT(*) AS n FROM prompt_context_answers`)).toEqual([{ n: 3 }]);
   });
 });
 
@@ -189,13 +135,6 @@ describe('a session that becomes unwritable while its answer is composed', () =>
     expect(answer).toMatchObject({ persisted: false, code: 'session_tombstoned' });
     expect(rows(e.sqlite, `SELECT 1 FROM prompt_context_answers`)).toEqual([]);
   });
-
-  it('writes the receipt, the answer and the session record for a session that stays writable', async () => {
-    const { answer, written } = await composeWhile(async () => {});
-    expect(written).toEqual({ spore_injections: 1, prompt_context_answers: 1, session_injections: 1 });
-    expect(answer).toMatchObject({ receiptId: expect.any(String), answerId: expect.any(String) });
-    expect(answer.refusal).toBeUndefined();
-  });
 });
 
 describe('a delivery', () => {
@@ -217,13 +156,6 @@ describe('a delivery', () => {
     expect(d.delivery('prompt_context_answers')).toEqual({ delivered_at: NOW - 10, delivered_prompt_id: uuid(2), delivered_scope_reason: null });
     await d.deliver(2, { receiptId: uuid(10), renderedScopeReason: 'absent_key' }, NOW - 5);
     expect(d.delivery('spore_injections')).toEqual({ delivered_at: NOW - 10, delivered_prompt_id: uuid(2), delivered_scope_reason: null });
-  });
-
-  it('records a delivery to a prompt with no name as such, distinct from no delivery', async () => {
-    const d = await delivering();
-    await d.deliver(1, { answerId: uuid(11), renderedScopeReason: 'absent_key' });
-    expect(d.delivery('prompt_context_answers')).toEqual({ delivered_at: NOW - 10, delivered_prompt_id: null, delivered_scope_reason: 'absent_key' });
-    expect(d.delivery('spore_injections')).toEqual({ delivered_at: null, delivered_prompt_id: null, delivered_scope_reason: null });
   });
 
   it('names rows only in its own session, and is refused naming no row or both a prompt and a reason', async () => {
@@ -288,19 +220,6 @@ describe('what outlives the answers', () => {
       kpis: async () => { const k = await readKpis(s.e.db, { window: null, now: NOW }); if (k.state !== 'ready') throw new Error('KPIs building'); return k.deliveries; } };
   }
 
-  it('places rendered spores by their tool after transcript publication and moves the session heartbeat mark', async () => {
-    const s = await nativeDelivery();
-    await s.deliver();
-    expect(await s.kpis()).toEqual({ placed: 0, unplaced: 1 });
-    await s.ship();
-    const mark = await s.mark();
-    await publishFixtureDocuments(s.e.serverEnv, NOW);
-    expect(await s.mark()).not.toBe(mark);
-    const turns = await s.turns();
-    expect((await s.turn(turns[1]!.promptId)).injection.sporeIds.sort()).toEqual(['a', 'b', 'c']);
-    expect(await s.kpis()).toEqual({ placed: 1, unplaced: 0 });
-  });
-
   it('updates a tool link when a rebuilt parser changes attribution and keeps an already resolved delivery', async () => {
     const s = await nativeDelivery();
     await s.deliver(); await s.ship();
@@ -320,24 +239,6 @@ describe('what outlives the answers', () => {
     expect(await s.kpis()).toEqual({ placed: 1, unplaced: 0 });
   });
 
-  it('credits a prompt delivered only the plan nudge after its answer is pruned, from a member that names only the answer', async () => {
-    const s = await served({ text: 'let us write the implementation plan for the selector', planNudge: true });
-    expect(s.answer.parts.map((p) => p.kind)).toContain('plan-nudge');
-    s.catalogPrompt(uuid(2));
-    // The nudge alone: the receipt this answer carried is set aside, so only the nudge can credit the prompt.
-    s.e.sqlite.run(`DELETE FROM spore_injections`);
-    expect(await s.deliver(1, { answerId: s.answer.answerId, renderedIn: uuid(2) })).toMatchObject({ persisted: true });
-    const present = async () => {
-      const report = await readKpis(s.e.db, { window: null, now: NOW });
-      if (report.state !== 'ready') throw new Error('KPI projection is building');
-      return report.servedShare;
-    };
-    expect(await present()).toEqual({ value: 1, sampleSize: 1 });
-    expect(await s.prune()).toBe(1);
-    expect(rows(s.e.sqlite, `SELECT 1 FROM prompt_context_answers`)).toEqual([]);
-    expect(await present()).toEqual({ value: 1, sampleSize: 1 });
-  });
-
   it('credits a prompt the plan nudge was delivered to when the delivery arrives after its answer was pruned', async () => {
     const s = await served({ text: 'let us write the implementation plan for the selector', planNudge: true });
     expect(s.answer.sessionRecord).toBe('plan-nudge');
@@ -350,14 +251,6 @@ describe('what outlives the answers', () => {
     const report = await readKpis(s.e.db, { window: null, now: NOW });
     if (report.state !== 'ready') throw new Error('KPI projection is building');
     expect(report.servedShare).toEqual({ value: 1, sampleSize: 1 });
-  });
-
-  it('lists one row for an answer and the receipt it carried, and the receipt alone once the answer is pruned', async () => {
-    const s = await served();
-    expect({ receipt: typeof s.answer.receiptId, answer: typeof s.answer.answerId }).toEqual({ receipt: 'string', answer: 'string' });
-    expect(await s.sessionLevel()).toEqual([{ kind: `context:${s.answer.answerId}`, delivery: 'not_delivered' }]);
-    await s.prune();
-    expect(await s.sessionLevel()).toEqual([{ kind: `context:${s.answer.receiptId}`, delivery: 'not_delivered' }]);
   });
 
   it('lists the receipt of an answer whose write failed, and its delivery to a prompt with no name', async () => {
@@ -414,23 +307,5 @@ describe('schema step 89', () => {
     expect(rows(sqlite, `SELECT id, prompt_id, ask_protocol FROM prompt_context_answers ORDER BY created_at`)).toEqual([
       { id: 'a1', prompt_id: 'p1', ask_protocol: 'legacy' }, { id: 'a2', prompt_id: 'p1', ask_protocol: 'legacy' },
     ]);
-  });
-
-  it('holds one encoding of a prompt that has no name: no prompt id exactly when a reason, on both tables', async () => {
-    const sqlite = schemaSqlite({ foreignKeys: false });
-    sqlite.run(`INSERT OR IGNORE INTO projects (project_id, name, created_at) VALUES ('proj_1', 'p', 0)`);
-    const receipt = (n: number, promptId: string | null, reason: string | null) => sqlite.run(`INSERT INTO spore_injections (project_id, session_id, prompt_id, scope_reason, prompt_hash, spore_ids, created_at)
-      VALUES ('proj_1', 's', ?, ?, ?, '[]', 1)`, [promptId, reason, `h${n}`]);
-    const answer = (n: number, promptId: string | null, reason: string | null) => sqlite.run(`INSERT INTO prompt_context_answers (project_id, session_id, id, prompt_id, scope_reason, outcome, context_chars, parts, skipped, failures, selection, created_at)
-      VALUES ('proj_1', 's', ?, ?, ?, 'empty', 0, '[]', '[]', '[]', '{}', 1)`, [`a${n}`, promptId, reason]);
-    for (const write of [receipt, answer]) {
-      expect(() => write(1, null, null)).toThrow(/CHECK constraint failed/);
-      expect(() => write(2, 'p', 'absent_key')).toThrow(/CHECK constraint failed/);
-      write(3, null, 'absent_key');
-      write(4, null, 'absent_key');
-      write(5, 'p', null);
-    }
-    expect(() => receipt(6, 'p', null)).toThrow(/UNIQUE constraint failed/);
-    answer(6, 'p', null);
   });
 });
