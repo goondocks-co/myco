@@ -108,7 +108,7 @@ describe('a worker driving a harness that fails', () => {
 });
 
 describe('first Claude Code login recovery', () => {
-  for (const mode of ['recovers', 'tool-called'] as const) {
+  for (const mode of ['recovers', 'always-fails', 'tool-called'] as const) {
     it(`rechecks readiness and bounds retries: ${mode}`, async () => {
       const scratch = removeWhenTestsEnd(mkdtempSync(join(tmpdir(), 'myco-first-login-')));
       const count = join(scratch, 'starts');

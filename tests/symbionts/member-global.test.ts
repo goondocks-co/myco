@@ -150,7 +150,7 @@ describe('member-global lifecycle contracts', () => {
       expect(commands.filter(command => command.match(/--symbiont\s+(\S+)/)?.[1] !== manifest.name)).toEqual([]);
       const hooks = commands.map(command => hookNameInCommand(command));
       // An agent whose plugin captures installs no such hooks.
-      if (commands.length > 0 && manifest.capabilities?.turnRowSource === 'transcript') {
+      if (manifest.registration!.hooksFormat !== 'plugin-file' && manifest.capabilities?.turnRowSource === 'transcript') {
         // Its transcript is what is captured: it is registered at the start and sent at each turn's end, and no hook writes a call it holds a second time.
         expect(hooks).toEqual(expect.arrayContaining(['session-start', 'stop']));
         if (manifest.capabilities.transcriptFidelity !== 'no_tool_results' && !manifest.capabilities.promptRecallToolDelivery) expect(hooks).not.toContain('post-tool-use');
