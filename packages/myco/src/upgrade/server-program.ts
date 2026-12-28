@@ -326,16 +326,28 @@ export async function rollbackServer(options: HostedOptions) {
   }, true);
 }
 
-/** Only the selected release may deploy. */
+/**
+ * Only the selected release may deploy. The lock is free while this program starts, so another run on this machine, such as
+ * its runner's, can take the same update first: this one waits its turn, and what the other one finished stands.
+ */
 export async function runServerProgram(options: OperatorOptions, attempt: string) {
   const home = options.mycoHome;
   await afterRunnerUpdate(home, options.runnerWait);
   await operatorAction(options, async operator => {
-    const job = stateFor(options).readAttempt(home);
-    if (!job || attempt !== job.attempt || job.protocol !== SERVER_UPDATE_PROTOCOL ||
+    const { kind, readAttempt } = stateFor(options);
+    const job = readAttempt(home);
+    if (!job) {
+      const release = getPluginVersion();
+      if ((await (await operator.connect()).live()).servingRelease !== release) {
+        throw new Error(`The server update to ${release} has already ended, and the server does not run it. Run myco server update --target ${kind}.`);
+      }
+      options.report?.(`Server update ${release}: updated`);
+      return;
+    }
+    if (attempt !== job.attempt || job.protocol !== SERVER_UPDATE_PROTOCOL ||
         job.release !== getPluginVersion() || !await verifiedProgram(options, job)) {
       throw new Error('Wrong server update program or protocol.');
     }
     await outsideRunnerUpdate(home, () => settleAttempt(operator, options, 'apply'), options.runnerWait);
-  });
+  }, true);
 }
