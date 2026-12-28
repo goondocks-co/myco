@@ -75,6 +75,12 @@ describe('a runner’s machine page', () => {
     await waitFor(() => expect(writes).toContain('POST /api/runners/rn_mini/recredential'));
   });
 
+  it('shows a member the runner without any control', async () => {
+    mount('member', RUNNER, { route: MACHINE });
+    expect(((await screen.findByRole('switch', { name: 'homelab-mini runs Myco’s work' })) as HTMLButtonElement).disabled).toBe(true);
+    for (const name of ['Update homelab-mini now', 'Remove homelab-mini…', 'More for homelab-mini']) expect(screen.queryByRole('button', { name })).toBeNull();
+  });
+
   it('refuses a replacement preview for a different runner', async () => {
     const writes = mount('admin', RUNNER, { route: MACHINE, previewRunnerId: 'rn_other' });
     fireEvent.keyDown(await screen.findByRole('button', { name: 'More for homelab-mini' }), { key: 'Enter' });

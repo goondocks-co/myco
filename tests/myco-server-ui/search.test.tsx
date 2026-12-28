@@ -59,6 +59,21 @@ it('never says nothing matches while older matches follow: Show more reads them'
   expect(asked.at(-1)!.searchParams.get('cursor')).toBe('older');
 });
 
+it('searches every project on request, and each result opens in its own project', async () => {
+  const asked: string[] = [];
+  globalThis.fetch = (async (path: string) => {
+    asked.push(new URL(path, 'https://s').pathname);
+    return answer([hit({ projectId: 'two', type: 'plan', id: 'k1', title: 'One filter bar' }), hit({ projectId: 'proj_6d79636f3a3e1c0b', id: 'sp2', title: 'A fixed port races the fallback.', preview: 'A fixed port races the fallback.' })]);
+  }) as typeof fetch;
+  mount();
+  fireEvent.click(screen.getByRole('button', { name: /Search/ }));
+  fireEvent.click(screen.getByRole('button', { name: 'Every project' }));
+  fireEvent.change(screen.getByRole('searchbox', { name: 'Search every project' }), { target: { value: 'form' } });
+  expect((await screen.findByRole('link', { name: /One filter bar/ })).getAttribute('href')).toBe('/p/two/plans/k1');
+  expect(screen.getByRole('link', { name: /fixed port/ }).getAttribute('href')).toBe('/p/proj_6d79636f3a3e1c0b/spores/sp2');
+  expect(asked).toEqual(['/api/search']);
+});
+
 it('hides stale matches while typing and discards a pending search when the project changes', async () => {
   let finish: ((response: Response) => void) | undefined;
   const asked: string[] = [];
