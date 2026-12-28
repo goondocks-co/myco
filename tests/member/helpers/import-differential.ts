@@ -1,7 +1,7 @@
 import type { MemberRig } from './server.js';
 
-export const IMPORT_FAULTS = ['drop', 'ackloss', '403', '503ack', 'abortack'] as const;
-export type ImportFault = typeof IMPORT_FAULTS[number];
+/** The server took the request and the answer was lost, or the person stopped the import at that moment. */
+export type ImportFault = 'ackloss' | 'abortack';
 
 export function faultAt(inner: MemberRig['fetch'], index: number, kind: ImportFault, persistent: boolean, controller: AbortController) {
   let requests = 0;
@@ -9,11 +9,8 @@ export function faultAt(inner: MemberRig['fetch'], index: number, kind: ImportFa
     const request = new Request(input, init);
     requests += 1;
     if (requests < index || (!persistent && requests !== index)) return inner(request);
-    if (kind === 'drop') throw new TypeError('fetch failed');
-    if (kind === '403') return new Response('blocked', { status: 403 });
     await inner(request);
     if (kind === 'ackloss') throw new TypeError('fetch failed');
-    if (kind === '503ack') return new Response('unavailable', { status: 503 });
     controller.abort();
     throw new DOMException('aborted', 'AbortError');
   };

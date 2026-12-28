@@ -1,11 +1,11 @@
-import { describe, expect, it } from 'bun:test';
+import { describe, expect, it, spyOn } from 'bun:test';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from '../support/fenced-fs.mjs';
+import { dirname, join, resolve } from 'node:path';
+import fs, { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, symlinkSync, utimesSync, writeFileSync } from '../support/fenced-fs.mjs';
 import { discardRunDir, writeRunDir } from '@myco/runner/mcp-config.js';
-import { beginRunProcess, recoverAbandonedRunDirectories, RUN_DIRECTORY_MANIFEST } from '@myco/runner/run-directory.js';
+import { beginRunProcess, recoverAbandonedRunDirectories, removeOwnedRunDirectoryEntry, RUN_DIRECTORY_MANIFEST } from '@myco/runner/run-directory.js';
 import { removeWhenTestsEnd } from '../support/remove-when-tests-end.js';
 
 const CONNECTION = { serverUrl: 'https://deployment.example', projectId: 'project-test', runToken: 'synthetic-run-credential' };
@@ -135,4 +135,86 @@ describe('run directory ownership and dead-worker recovery', () => {
     }
     discardRunDir(run.scratchDir);
   });
+});
+
+describe('credentials left in run directories', () => {
+  it('sweeps only old legacy credential files under the run root and preserves unknown contents and symlink targets', () => {
+    const runs = root();
+    const outside = root();
+    writeFileSync(join(outside, 'auth.json'), 'synthetic-login-target');
+    const old = join(runs, 'run_legacy');
+    const unknown = join(runs, 'run_unknown');
+    const young = join(runs, 'run_young');
+    const linkedHome = join(runs, 'run_linked_home');
+    const homeFiles = ['grok-build-home/auth.json', 'grok-build-home/config.toml', 'cursor-home/cli-config.json', 'cursor-home/acp-config.json'];
+    for (const path of [old, unknown, young]) {
+      mkdirSync(join(path, 'codex-home'), { recursive: true });
+      for (const file of homeFiles) {
+        mkdirSync(dirname(join(path, file)), { recursive: true });
+        writeFileSync(join(path, file), 'synthetic-provider-secret');
+      }
+      writeFileSync(join(path, 'mcp.json'), 'synthetic-run-secret');
+      writeFileSync(join(path, 'codex-home', 'config.toml'), 'synthetic-run-secret');
+      symlinkSync(join(outside, 'auth.json'), join(path, 'codex-home', 'auth.json'));
+    }
+    writeFileSync(join(unknown, 'keep.txt'), 'unknown-owned-content');
+    mkdirSync(linkedHome);
+    writeFileSync(join(linkedHome, 'mcp.json'), 'synthetic-run-secret');
+    symlinkSync(outside, join(linkedHome, 'codex-home'));
+    symlinkSync(outside, join(runs, 'linked'));
+    const past = new Date(Date.now() - 7 * 24 * 60 * 60 * 1_000);
+    for (const path of [old, unknown, linkedHome]) utimesSync(path, past, past);
+    recoverAbandonedRunDirectories(runs);
+    expect(existsSync(old)).toBe(false);
+    expect(readFileSync(join(unknown, 'keep.txt'), 'utf8')).toBe('unknown-owned-content');
+    expect(existsSync(join(unknown, 'mcp.json'))).toBe(false);
+    expect(existsSync(join(unknown, 'codex-home', 'config.toml'))).toBe(false);
+    expect(homeFiles.filter((file) => existsSync(join(unknown, file)))).toEqual([]);
+    expect(readFileSync(join(young, 'mcp.json'), 'utf8')).toBe('synthetic-run-secret');
+    expect(existsSync(join(linkedHome, 'mcp.json'))).toBe(false);
+    expect(readFileSync(join(outside, 'auth.json'), 'utf8')).toBe('synthetic-login-target');
+  });
+
+  it('scrubs credentials before an unrelated directory-removal failure and retains retry ownership', () => {
+    const path = writeRunDir(root(), 'run_locked', CONNECTION).scratchDir;
+    mkdirSync(join(path, 'codex-home'));
+    writeFileSync(join(path, 'codex-home', 'config.toml'), 'synthetic-provider-secret');
+    writeFileSync(join(path, 'locked.txt'), 'locked-unknown-content');
+    const original = fs.rmSync;
+    let scrubbedBeforeFailure = false;
+    const removal = spyOn(fs, 'rmSync').mockImplementation((at, options) => {
+      if (String(at) === join(path, 'locked.txt')) {
+        scrubbedBeforeFailure = !existsSync(join(path, 'mcp.json')) && !existsSync(join(path, 'codex-home', 'config.toml'));
+        throw Object.assign(new Error('locked entry'), { code: 'EPERM' });
+      }
+      return original(at, options);
+    });
+    try {
+      expect(() => discardRunDir(path)).toThrow('Run directory cleanup failed');
+      expect(scrubbedBeforeFailure).toBe(true);
+      expect(existsSync(join(path, 'mcp.json'))).toBe(false);
+      expect(existsSync(join(path, 'codex-home', 'config.toml'))).toBe(false);
+      expect(existsSync(join(path, RUN_DIRECTORY_MANIFEST))).toBe(true);
+    } finally { removal.mockRestore(); }
+    discardRunDir(path);
+    expect(existsSync(path)).toBe(false);
+  });
+});
+
+it('removes only an owned direct child and refuses traversal, manifest deletion and foreign ownership', () => {
+  const path = writeRunDir(root(), 'run_entry_validation', CONNECTION).scratchDir;
+  const target = root();
+  writeFileSync(join(target, 'keep.txt'), 'outside-content');
+  symlinkSync(target, join(path, 'repo'));
+  try {
+    removeOwnedRunDirectoryEntry(path, 'repo');
+    expect(existsSync(join(path, 'repo'))).toBe(false);
+    expect(readFileSync(join(target, 'keep.txt'), 'utf8')).toBe('outside-content');
+    expect(readFileSync(join(path, 'mcp.json'), 'utf8')).toContain(CONNECTION.runToken);
+    for (const entry of ['', '.', '..', '../outside', 'repo/source.txt', 'repo\\source.txt', RUN_DIRECTORY_MANIFEST]) {
+      expect(() => removeOwnedRunDirectoryEntry(path, entry)).toThrow('Invalid run directory entry');
+    }
+    expect(() => removeOwnedRunDirectoryEntry(target, 'keep.txt')).toThrow('belongs to another owner');
+    expect(readFileSync(join(target, 'keep.txt'), 'utf8')).toBe('outside-content');
+  } finally { discardRunDir(path); }
 });

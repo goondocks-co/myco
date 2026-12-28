@@ -2,11 +2,9 @@ import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 import { HARNESS_STOP_FEATURE } from '@goondocks/myco-shared/run-protocol';
 import { FEATURES_HEADER } from '@goondocks/myco-shared/member-protocol';
 /**
- * A harness that stops on a missing login, a rate limit, a timeout or a crash is recorded by its coded reason, read
- * by each driver from that harness's own stream (`tests/fixtures/runner/diagnostics/`): Claude Code and Codex from a
- * stub that writes the recorded stream and stderr and exits as the harness did, the agent protocol from a peer that
- * answers as OpenCode does. The words the harness said — each case carries a secret — never reach the run's error;
- * a worker keeps them only in its local diagnostics log, bounded and rotated.
+ * A run that fails is recorded by its coded reason. The words the harness said, which can carry a secret, never reach
+ * the Deployment: a worker keeps them in its local diagnostics log, masked. The harness is a stub that writes a
+ * recorded stream (`tests/fixtures/runner/diagnostics/`).
  */
 import { describe, expect, it } from 'bun:test';
 import { chmodSync, existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from '../support/fenced-fs.mjs';

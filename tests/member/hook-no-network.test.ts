@@ -1,4 +1,4 @@
-/** Every harness answers inside its hook deadline; only prompt recall and inline turn ends may dial. */
+/** A hook answers inside its deadline; only prompt recall and inline turn ends may dial. */
 import { afterEach, describe, expect, it } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';

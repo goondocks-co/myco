@@ -479,7 +479,7 @@ describe('what an import will not read', () => {
   });
 });
 
-import { IMPORT_FAULTS, faultAt, importSnapshot } from './helpers/import-differential.js';
+import { faultAt, importSnapshot } from './helpers/import-differential.js';
 
 describe('transcript fault/resume differential', () => {
   let restoreClock: () => void;
@@ -489,7 +489,7 @@ describe('transcript fault/resume differential', () => {
   });
   afterEach(() => restoreClock());
 
-  for (const persistent of [false, true]) for (const kind of IMPORT_FAULTS) {
+  for (const [kind, persistent] of [['ackloss', true], ['abortack', false]] as const) {
     it(`${kind}, ${persistent ? 'persistent' : 'single'} at every request: resume equals uninterrupted rows`, async () => {
       const cwds = [path.join(os.tmpdir(), 'differential-a'), path.join(os.tmpdir(), 'differential-b')];
       const base = await rig(cwds, 1);

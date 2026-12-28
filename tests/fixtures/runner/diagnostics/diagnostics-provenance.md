@@ -2,7 +2,7 @@
 
 What each driver reads when a harness stops on a missing login, a rate limit, a timeout or a crash, for the gate in
 `tests/member/worker-diagnostics.test.ts`. Each case is a harness's stdout lines, what it writes to stderr and its exit
-status (or, for the agent protocol, its answer to `session/prompt`). `{{SECRET}}` is replaced by the test with a value
+status. `{{SECRET}}` is replaced by the test with a value
 from the shared secret corpus, so each case also proves no word the harness said reaches the run's error.
 
 - `claude-code.json` `login_missing` is recorded from Claude Code 2.1.285 (2026-10-02), run with
@@ -13,5 +13,4 @@ from the shared secret corpus, so each case also proves no word the harness said
   `codex exec --json --skip-git-repo-check hi` under an empty `CODEX_HOME` and no login. The `Reconnecting… n/5`
   error lines are cut to the last, and stderr to its first two lines.
 - Every other case is written to the shape its harness's stream takes (`recorded: false`): Claude Code's in-band
-  `error` codes (`rate_limit`, `unknown`) with its API error text, Codex's `turn.failed` message and a Rust panic,
-  and OpenCode's JSON-RPC error answer or a connection it closes mid-turn.
+  `error` codes (`rate_limit`, `unknown`) with its API error text, and Codex's `turn.failed` message and a Rust panic.

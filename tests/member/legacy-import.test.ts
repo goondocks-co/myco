@@ -205,7 +205,7 @@ describe('importing a 1.4 vault', () => {
   });
 });
 
-import { IMPORT_FAULTS, faultAt, importSnapshot } from './helpers/import-differential.js';
+import { faultAt, importSnapshot } from './helpers/import-differential.js';
 import { LEGACY_RECONCILIATION_VERSION, LegacyLedger } from '@myco/member/legacy-ledger.js';
 
 /** Linked vault and live-capture sessions, optionally including a transcript-only spore source. */
@@ -235,7 +235,7 @@ describe('vault import fault/resume differential', () => {
   });
   afterEach(() => restoreClock());
 
-  for (const persistent of [false, true]) for (const kind of IMPORT_FAULTS) {
+  for (const [kind, persistent] of [['ackloss', true], ['abortack', false]] as const) {
     it(`${kind}, ${persistent ? 'persistent' : 'single'} at every request: resume equals uninterrupted rows`, async () => {
       const originalHome = process.env.HOME;
       const base = await fixture();

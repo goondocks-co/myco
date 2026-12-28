@@ -1,15 +1,4 @@
-/**
- * One run-event model, three drivers, one contract.
- *
- * Every case here is enumerated from the harness manifest rather than written
- * per harness, so a harness added to the manifest without a driver, without an
- * isolation mechanism, or without a credential probe fails by name instead of
- * being quietly absent.
- *
- * What each driver does with its harness's own bytes is executed in
- * `worker-driver-streams`; what is held here is the manifest every driver,
- * the detector and `myco doctor` read, and the shape of the model they answer in.
- */
+/** Which harnesses a runner offers, and where a run's credential is written. */
 import { describe, expect, it } from 'bun:test';
 import { mkdtempSync, readFileSync, existsSync } from "../support/fenced-fs.mjs";
 import { tmpdir } from 'node:os';
