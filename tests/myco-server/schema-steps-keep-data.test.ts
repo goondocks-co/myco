@@ -29,9 +29,16 @@ function undeclaredLosses(sqlite: Database, steps: readonly SchemaStep[]): strin
     const after = standing();
     const declared = (kind: string, name: string) => step.retires?.some((r) => r.kind === kind && r.name === name) ?? false;
     const working = (table: string) => table.startsWith('_') || declared('table', table) || FTS_SHADOWS.some((s) => table.endsWith(s) && declared('table', table.slice(0, -s.length)));
+    /** Follows a table's rows through renames: lost when they are dropped, or left under another name, before anything copied them. */
     const emptied = (table: string) => {
-      const at = step.statements.findIndex((s) => new RegExp(`^\\s*DROP TABLE (?:IF EXISTS )?${table}\\b`, 'i').test(s));
-      return at >= 0 && table !== COUNTED_AGAIN && !step.statements.slice(0, at).some((s) => new RegExp(`^\\s*(?:INSERT|CREATE TABLE)\\b[\\s\\S]*\\bFROM ${table}\\b`, 'i').test(s));
+      if (table === COUNTED_AGAIN) return false;
+      let rows = table;
+      for (const s of step.statements) {
+        if (new RegExp(`^\\s*(?:INSERT|CREATE TABLE)\\b[\\s\\S]*\\bFROM ${rows}\\b`, 'i').test(s)) return false;
+        if (new RegExp(`^\\s*DROP TABLE (?:IF EXISTS )?${rows}\\b`, 'i').test(s)) return true;
+        rows = new RegExp(`^\\s*ALTER TABLE ${rows} RENAME TO (\\w+)`, 'i').exec(s)?.[1] ?? rows;
+      }
+      return rows !== table;
     };
     for (const [table, columns] of before) {
       if (working(table)) continue;
@@ -53,6 +60,9 @@ it('takes no table or column away from a server unless the step says so', () => 
   };
   expect(next('ALTER TABLE backups DROP COLUMN counts_json')).toEqual([`step ${version}: column backups.counts_json`]);
   expect(next('DROP TABLE backups', 'CREATE TABLE backups (id TEXT)')).toEqual([`step ${version}: table backups`]);
+  const away = 'ALTER TABLE backups RENAME TO _former';
+  expect(next(away, 'CREATE TABLE backups (id TEXT)', 'DROP TABLE _former')).toEqual([`step ${version}: table backups`]);
+  expect(next(away, 'CREATE TABLE backups (id TEXT)')).toEqual([`step ${version}: table backups`]);
 });
 
 it('gives a hosted server the same steps as every other server, in order', () => {

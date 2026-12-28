@@ -6,7 +6,7 @@
  * the tasks the clock dispatches to the harness (`TASK_SCHEDULE`, decided in
  * `scheduled-tasks.ts`). One wake — `tick.ts` — runs both. The timer that
  * delivers a wake is the only per-target part, and it lives behind
- * `WakeScheduler` (#913, #914); `tests/myco-server/one-scheduler.test.ts` holds
+ * `WakeScheduler` (#913, #914); `tests/meta/boundaries/one-scheduler.test.ts` holds
  * this registry to that: a task not declared here is a task nothing runs, and a
  * timer outside the wake path fails the gate by name.
  *

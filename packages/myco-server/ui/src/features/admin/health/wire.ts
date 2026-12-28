@@ -3,7 +3,7 @@
  * maintenance and housekeeping, as the server sends them.
  *
  * Declared here with only the shared contract's types imported, since the
- * server's modules carry runtime imports the dashboard's build does not; `tests/myco-server/health-wire.test.ts`
+ * server's modules carry runtime imports the dashboard's build does not; `tests/myco-server/wire-types/health.ts`
  * holds each to the server's own declaration under `typecheck:tests`.
  */
 
