@@ -144,7 +144,7 @@ it('rejects encoded ranges and provider refusals, and retries interrupted transf
     const malformed = await cloudflareProducerPorts(target(), bucket(), source()).pollExport(null);
     expect(malformed).toEqual({ status: 'error', bookmark: null, failure: { cause: 'provider', status: 200, transient: false } });
 
-    globalThis.fetch = (async () => Response.json({ success: true, result: { success: false, error: 'private detail' } })) as typeof fetch;
+    globalThis.fetch = (async () => Response.json({ success: true, result: { success: false, error: 'private detail' } })) as unknown as typeof fetch;
     const refused = await cloudflareProducerPorts(target(), bucket(), source()).pollExport('b1');
     expect(refused.status).toBe('error');
     expect(JSON.stringify(refused)).not.toContain('private detail');
