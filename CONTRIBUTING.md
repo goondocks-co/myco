@@ -70,9 +70,9 @@ npm test -- tests/member/
 npm run lint
 ```
 
-`npm test` is the canonical full test command. `make build` runs lint, the fast test profile and the distributable build; `make build-all` includes the full test sweep. Both also attempt a dogfood refresh in the main checkout. In a worktree that refresh is skipped. Use `make build-only` when you need artifacts without a dogfood refresh.
+`npm test` is the canonical full test command. `make build` runs lint and the distributable build; `make check` runs lint and every test. Run the tests your change touches with `npm test -- <file or folder>`; the pull request runs all of them. `make build` also attempts a dogfood refresh in the main checkout. In a worktree that refresh is skipped. Use `make build-only` when you need artifacts without a dogfood refresh.
 
-`npm run hooks:install` installs this repository's git hooks: a fixture check before each commit, and before each push the check of added tests CI's build job runs (test size against product size, and test additions), which take a few seconds.
+`npm run hooks:install` installs this repository's git hooks: a fixture check before each commit, and before each push the check of added tests that CI's build job runs, which takes a few seconds.
 
 Before finishing a feature, run `make build` and smoke-test the changed behavior through the real command or runtime path. Use isolated homes for smoke tests. Do not install test services or connect test machines to real accounts.
 
