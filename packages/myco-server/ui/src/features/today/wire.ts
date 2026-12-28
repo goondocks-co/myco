@@ -19,7 +19,7 @@ export type { CaptureRow, MachineHarnessHealth } from '../../lib/api';
  * `read/capture.ts`, `read/catalog/sessions.ts`, `core/spores.ts`) pull in the server's
  * runtime modules, which this dashboard's build does not carry, so the shapes
  * are declared here and held to the server's by
- * `tests/myco-server/today-wire.test.ts`, which the tests typecheck compiles.
+ * `tests/myco-server/wire-types/today.ts`, which the tests typecheck compiles.
  */
 
 /** What an outcome task produces. */

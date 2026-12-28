@@ -18,7 +18,7 @@ export type RunCallPage = RunDetailAnswer['toolCallCoverage'] & { rows: RunDetai
  * The server's own declarations (`read/runs.ts`, `read/run-reads.ts`,
  * `api/harness.ts`) pull in the server's runtime modules, which this
  * dashboard's build does not carry, so the shapes are declared here and held to
- * the server's by `tests/myco-server/work-wire.test.ts`, which the tests
+ * the server's by `tests/myco-server/wire-types/work.ts`, which the tests
  * typecheck compiles. This file imports only shared accounting types, so that check can read it
  * outside the dashboard.
  */

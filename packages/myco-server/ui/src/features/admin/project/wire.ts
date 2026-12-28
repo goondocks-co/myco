@@ -5,7 +5,7 @@ import type { ReleaseUnknownCounts } from '@goondocks/myco-shared/release-check'
  * are `GrantRow` in `features/admin/wire.ts`.
  *
  * Declared here with no imports, since the dashboard cannot import the
- * server's declarations; `tests/myco-server/settings-wire.test.ts` holds each
+ * server's declarations; `tests/myco-server/wire-types/settings.ts` holds each
  * to the server's own under `typecheck:tests`.
  */
 

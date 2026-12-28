@@ -5,7 +5,7 @@
  *
  * Declared here, with only the shared contract's serializable types imported,
  * since the dashboard cannot import the server's declarations;
- * `tests/myco-server/settings-wire.test.ts` holds each to the server's own
+ * `tests/myco-server/wire-types/settings.ts` holds each to the server's own
  * under `typecheck:tests`.
  */
 import type { EffectiveSetting, EmbeddingChoices, IdleCloseDeadlines, QuickJobs } from '@goondocks/myco-shared/settings-contract';
