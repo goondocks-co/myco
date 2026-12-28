@@ -92,6 +92,19 @@ it('answers a stale API edit with 409, its current revision, and the current rea
   e.sqlite.close();
 });
 
+it('refuses an edit that does not say which revision it read, and writes nothing', async () => {
+  const e = sqliteEnv();
+  const env = { ...e.env, ...OWNER_ENV };
+  for (const [path, body] of [['/api/settings/instructions.template', { value: 'blind' }], ['/api/projects/proj_1/capabilities/canopy', { enabled: false }], ['/api/embedding', { provider: 'workers-ai' }]] as const) {
+    const blind = await asOwnerPut(e.db, path, body);
+    blind.headers.delete('if-match');
+    const refused = await worker.fetch(blind, env);
+    expect([path, refused.status, (await refused.json() as { reason: string }).reason]).toEqual([path, 428, 'revision_required']);
+  }
+  expect(e.sqlite.query('SELECT leaf FROM deployment_settings').all()).toEqual([]);
+  e.sqlite.close();
+});
+
 it('refuses setup consent when another machine binds between the consent check and its commit', async () => {
   const r = rig();
   r.sqlite.run(`INSERT INTO server_operator (id,machine_id,member_id,bound_at,generation,fingerprint,serving_version,serving_release)
