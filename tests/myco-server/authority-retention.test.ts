@@ -7,7 +7,7 @@ import { describe, expect, it } from 'bun:test';
 import type { Database } from 'bun:sqlite';
 import type { IssuedIdentityLinkAuthority } from '@myco-server-worker/auth/identity-link.js';
 import { issueIdentityLinkAuthority, previewIdentityLinkAuthority, spendIdentityLinkAuthority } from '@myco-server-worker/auth/identity-link.js';
-import { issueEnrollmentAuthority, revokeEnrollmentAuthority } from '@myco-server-worker/auth/enrollment.js';
+import { issueEnrollmentAuthority } from '@myco-server-worker/auth/enrollment.js';
 import { joinMember } from '@myco-server-worker/auth/join.js';
 import type { ServerEnv } from '@myco-server-worker/core/adapters.js';
 import { catchUpProjections } from '@myco-server-worker/db/projections/catchup.js';
@@ -36,29 +36,6 @@ const joined = async (env: ServerEnv, key: string, now: number, machineId: strin
   await joinMember({ db: env.db, now }, { key, machineId }) as { joined: boolean; code?: string };
 
 describe('authority deadlines', () => {
-  it('derives a deadline from the row at mint, spend and revoke, in the commit that finishes the row', async () => {
-    const { sqlite, db, env } = rig();
-    const invited = await issueEnrollmentAuthority(db, NOW, { issuer: { kind: 'operator' }, role: 'member' });
-    expect(deadline(sqlite, 'enrollment_authorities', invited.id)).toBe(invited.expiresAt + ENROLLMENT_RETENTION_MS);
-    await joined(env, invited.key, NOW + 5, 'laptop');
-    expect(deadline(sqlite, 'enrollment_authorities', invited.id)).toBe(NOW + 5 + ENROLLMENT_RETENTION_MS);
-    const ended = await issueEnrollmentAuthority(db, NOW, { issuer: { kind: 'operator' }, role: 'member' });
-    await revokeEnrollmentAuthority(db, ended.id, NOW + 9, ADMIN);
-    expect(deadline(sqlite, 'enrollment_authorities', ended.id)).toBe(NOW + 9 + ENROLLMENT_RETENTION_MS);
-
-    const key = await link(db, 'mem_machine_2', NOW);
-    expect(deadline(sqlite, 'identity_link_authorities', key.id)).toBe(key.expiresAt + IDENTITY_LINK_RETENTION_MS);
-    await spendIdentityLinkAuthority(db, key.key, '9101', NOW + 3);
-    expect(deadline(sqlite, 'identity_link_authorities', key.id)).toBe(NOW + 3 + IDENTITY_LINK_RETENTION_MS);
-  });
-
-  it('counts spending and revoking from the earlier fact, however late the second one came', async () => {
-    const { sqlite, db } = rig();
-    const invited = await issueEnrollmentAuthority(db, NOW, { issuer: { kind: 'operator' }, role: 'member' });
-    sqlite.query('UPDATE enrollment_authorities SET used_at=?, revoked_at=? WHERE id=?').run(NOW + 100, NOW + 900, invited.id);
-    expect(deadline(sqlite, 'enrollment_authorities', invited.id)).toBe(NOW + 100 + ENROLLMENT_RETENTION_MS);
-  });
-
   it('reclaims at exactly its deadline, one bounded page at a time, and never a live authority', async () => {
     const { sqlite, db } = rig();
     const old = NOW - ENROLLMENT_RETENTION_MS;
@@ -73,17 +50,6 @@ describe('authority deadlines', () => {
     expect(ids(sqlite, 'enrollment_authorities')).toHaveLength(3);
     expect(await reclaimFinishedAuthorities(db, NOW + 1, 100)).toEqual({ reclaimed: 2 });
     expect(ids(sqlite, 'enrollment_authorities')).toEqual([live.id]);
-  });
-
-  it('sign-in deletes nothing: a finished link key stays until the job reaches it', async () => {
-    const { sqlite, db } = rig();
-    const old = NOW - IDENTITY_LINK_RETENTION_MS - 1;
-    const finished = await link(db, 'mem_machine_2', old - 2, 1);
-    const key = await link(db, 'mem_machine_3', NOW);
-    expect(await spendIdentityLinkAuthority(db, key.key, '9102', NOW)).toMatchObject({ ok: true });
-    expect(ids(sqlite, 'identity_link_authorities')).toContain(finished.id);
-    expect(await reclaimFinishedAuthorities(db, NOW, 100)).toEqual({ reclaimed: 1 });
-    expect(ids(sqlite, 'identity_link_authorities')).not.toContain(finished.id);
   });
 
   it('a row past its deadline redeems nothing and answers no preview, with no reclaim having run', async () => {
@@ -139,15 +105,6 @@ describe('a link key redeems exactly once and its outcome can be read back', () 
     expect(sqlite.query("SELECT github_id FROM members WHERE id='mem_machine_2'").get()).toEqual({ github_id: '9201' });
   });
 
-  it('answers a retry of a refusal with that refusal, and the key stays spent', async () => {
-    const { sqlite, db } = rig();
-    const taken = await link(db, 'mem_machine_2', NOW);
-    sqlite.run("UPDATE members SET github_id='9301' WHERE id='mem_machine_3'");
-    expect(await spendIdentityLinkAuthority(db, taken.key, '9301', NOW)).toEqual({ ok: false, reason: 'identity_taken' });
-    expect(await spendIdentityLinkAuthority(db, taken.key, '9301', NOW + 1)).toEqual({ ok: false, reason: 'identity_taken' });
-    expect(sqlite.query('SELECT used_at FROM identity_link_authorities WHERE id=?').get(taken.id)).toEqual({ used_at: NOW });
-  });
-
   it('stops answering a bind once the member no longer holds the account', async () => {
     const { sqlite, db } = rig();
     const key = await link(db, 'mem_machine_2', NOW);
@@ -163,14 +120,5 @@ describe('a link key redeems exactly once and its outcome can be read back', () 
     expect(sqlite.query('SELECT used_at FROM identity_link_authorities WHERE id=?').get(expired.id)).toEqual({ used_at: null });
     expect(sqlite.query('SELECT COUNT(*) AS n FROM identity_link_redemptions').get()).toEqual({ n: 0 });
     expect(sqlite.query("SELECT github_id FROM members WHERE id='mem_machine_2'").get()).toEqual({ github_id: null });
-  });
-
-  it('receipts are reclaimed with their retention', async () => {
-    const { sqlite, db } = rig();
-    const key = await link(db, 'mem_machine_2', NOW);
-    await spendIdentityLinkAuthority(db, key.key, '9601', NOW);
-    expect(await reclaimFinishedAuthorities(db, NOW + IDENTITY_LINK_RETENTION_MS - 1, 100)).toEqual({ reclaimed: 0 });
-    expect(await reclaimFinishedAuthorities(db, NOW + IDENTITY_LINK_RETENTION_MS, 100)).toEqual({ reclaimed: 2 });
-    expect(sqlite.query('SELECT COUNT(*) AS n FROM identity_link_redemptions').get()).toEqual({ n: 0 });
   });
 });

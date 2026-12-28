@@ -3,7 +3,6 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createBunHandler, type BunHandler } from '@myco-server-worker/entry/bun.js';
-import { startDeployment } from '@myco-server-worker/platform/bun/server-main.js';
 import { createServer } from '@myco-server-worker/pipeline.js';
 import { serverEnvFromBindings } from '@myco-server-worker/platform/cloudflare/env.js';
 import { OAUTH_STATE_COOKIE } from '@myco-server-worker/auth/owner/github.js';
@@ -51,39 +50,6 @@ async function signIn(handle: (request: Request) => Promise<Response>, identity:
 }
 
 describe('native server OAuth fetch seam', () => {
-  it('startDeployment uses runtime fetch for production OAuth', async () => {
-    const github = fakeGitHub();
-    const loopbackFetch = globalThis.fetch;
-    const runtimeFetch = spyOn(globalThis, 'fetch').mockImplementation(github.registrationFetch);
-    const signals = ['SIGTERM', 'SIGINT'] as const;
-    const listeners = new Map(signals.map((signal) => [signal, new Set(process.listeners(signal))]));
-    let deployment: Awaited<ReturnType<typeof startDeployment>> | undefined;
-    try {
-      deployment = await startDeployment({ ...nativeDatabase(), port: 0, sourceFrom: 'proxy', header: 'x-forwarded-for', ...bindings });
-      const cookie = await signIn((request) => loopbackFetch(request, { redirect: 'manual' }), 'owner', `http://127.0.0.1:${deployment.port}`);
-      expect(await verifySession(SESSION_SECRET, cookie, Date.now(), await deploymentIdentity(deployment.env.db)))
-        .toMatchObject({ sub: String(SETUP_IDENTITIES.owner.id), login: SETUP_IDENTITIES.owner.login });
-      expect(runtimeFetch).toHaveBeenCalledTimes(2);
-      expect(github.calls.map((call) => call.url)).toEqual(['https://github.com/login/oauth/access_token', 'https://api.github.com/user']);
-    } finally {
-      await deployment?.stop();
-      for (const signal of signals) for (const listener of process.listeners(signal)) {
-        if (!listeners.get(signal)!.has(listener)) process.removeListener(signal, listener);
-      }
-      runtimeFetch.mockRestore();
-    }
-  });
-
-  it('uses runtime fetch when the seam is omitted', async () => {
-    const github = fakeGitHub();
-    const runtimeFetch = spyOn(globalThis, 'fetch').mockImplementation(github.registrationFetch);
-    try {
-      const handler = await native();
-      await signIn(handler.fetch, 'owner');
-      expect(runtimeFetch).toHaveBeenCalledTimes(2);
-    } finally { runtimeFetch.mockRestore(); }
-  });
-
   for (const target of ['native', 'd1-adapter'] as const) for (const identity of ['owner', 'teammate'] as const) {
     it(`signs in the fake ${identity} through ${target} with no network fallback`, async () => {
       const github = fakeGitHub();

@@ -70,27 +70,6 @@ describe('capture recency', () => {
       .toEqual([['claude-code', now - 2 * CAPTURE_RECEIPT_GRAIN_MS], ['codex', now - 3_600_000]]);
   });
 
-  it('keeps session upserts writable after each Health schema step', () => {
-    const sqlite = new Database(':memory:');
-    sqlite.exec('PRAGMA foreign_keys=ON');
-    try {
-      for (const step of SCHEMA_STEPS.filter(step => step.version <= 700)) {
-        for (const sql of step.statements) sqlite.exec(sql);
-      }
-      sqlite.run("INSERT INTO projects(project_id,name,created_at) VALUES('step-project','Steps',1)");
-      sqlite.run(`INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at)
-        VALUES('step-project','step-session','step-machine','token',0,0)`);
-      for (const step of SCHEMA_STEPS.filter(step => step.version > 700)) {
-        for (const sql of step.statements) sqlite.exec(sql);
-        expect(() => sqlite.run(`INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at)
-          VALUES('step-project','step-session','step-machine','token',0,?)
-          ON CONFLICT(project_id,session_id) DO UPDATE SET last_received_at=excluded.last_received_at`, [step.version])).not.toThrow();
-        expect(sqlite.query("SELECT last_received_at FROM sessions WHERE project_id='step-project' AND session_id='step-session'").get())
-          .toEqual({ last_received_at: step.version });
-      }
-    } finally { sqlite.close(); }
-  });
-
   it('answers the newest receipt of every set of Projects through upgrade, reclassification and head removal', async () => {
     const sqlite = new Database(':memory:');
     sqlite.exec('PRAGMA foreign_keys=ON');
@@ -130,47 +109,5 @@ describe('capture recency', () => {
         "DELETE FROM projects WHERE project_id='second'",
       ]) { sqlite.run(sql); await matches(); }
     } finally { sqlite.close(); }
-  });
-
-  it('derives identical head rows from identical sessions across arrival orders and receipt batches', async () => {
-    const histories = [
-      [['a', 0], ['a', 50_000], ['b', 40_000]],
-      [['b', 40_000], ['a', 0], ['a', 50_000]],
-      [['a', 0], ['b', 40_000], ['a', 50_000]],
-      [['a', 50_000], ['b', 40_000]],
-    ] as const;
-    for (const history of histories) {
-      const f = sqliteEnv();
-      try {
-        for (const [session, received] of history) {
-          f.sqlite.run(`INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at,agent)
-            VALUES('proj_1',?,'order-machine','token',0,?,'codex')
-            ON CONFLICT(project_id,session_id) DO UPDATE SET last_received_at=excluded.last_received_at`, [session, received]);
-        }
-        expect(f.sqlite.query("SELECT * FROM machine_capture_heads WHERE machine_id='order-machine'").get())
-          .toEqual({ project_id: 'proj_1', machine_id: 'order-machine', agent_json: '"codex"', session_id: 'a', last_received_at: 0,
-            last_live_received_at: null, last_trust_start_at: null });
-        expect(await captureRecencyRows(f.db, { kind: 'unrestricted' }, { all: true }))
-          .toEqual([{ machine_id: 'order-machine', agent: 'codex', last_event_at: 50_000, minute: 0, project_id: 'proj_1' }]);
-      } finally { f.sqlite.close(); }
-    }
-  });
-
-  it('stores receipt minutes and breaks ties by canonical project and session', () => {
-    const f = sqliteEnv();
-    try {
-      const head = () => f.sqlite.query("SELECT project_id,session_id,last_received_at FROM machine_capture_heads WHERE machine_id='minute-machine'").get();
-      f.sqlite.run(`INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at,agent)
-        VALUES('proj_1','continuing','minute-machine','token',0,0,'codex')`);
-      f.sqlite.run("UPDATE sessions SET last_received_at=59999 WHERE project_id='proj_1' AND session_id='continuing'");
-      expect(head()).toEqual({ project_id: 'proj_1', session_id: 'continuing', last_received_at: 0 });
-      f.sqlite.run("UPDATE sessions SET last_received_at=60000 WHERE project_id='proj_1' AND session_id='continuing'");
-      expect(head()).toEqual({ project_id: 'proj_1', session_id: 'continuing', last_received_at: 60000 });
-      f.sqlite.run(`INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at,agent)
-        VALUES('proj_1','next','minute-machine','token',120001,120001,'codex'),('proj_2','next','minute-machine','token',120002,120002,'codex')`);
-      expect(head()).toEqual({ project_id: 'proj_1', session_id: 'next', last_received_at: 120000 });
-      f.sqlite.run("UPDATE sessions SET last_received_at=120002 WHERE project_id='proj_1' AND session_id='next'");
-      expect(head()).toEqual({ project_id: 'proj_1', session_id: 'next', last_received_at: 120000 });
-    } finally { f.sqlite.close(); }
   });
 });

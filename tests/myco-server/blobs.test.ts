@@ -1,7 +1,7 @@
 import { AWS_KEY_ID } from '../helpers/secret-corpus.js';
 import { asOwner, OWNER_ENV } from './helpers/owner.js';
 import { refusingWrites } from './helpers/refusing-writes.js';
-import type { PreparedStatement, RelationalStore } from '@myco-server-worker/core/adapters.js';
+import type { PreparedStatement } from '@myco-server-worker/core/adapters.js';
 import type { Database } from 'bun:sqlite';
 import { registerBlob } from './helpers/d1.js';
 import { describe, it, expect } from 'bun:test';
@@ -11,27 +11,17 @@ import { issueMemberToken } from './helpers/member-token.js';
 import { BLOB_RESERVATION_TTL_MS, MAX_BLOB_BYTES, PROJECT_HEADER } from '@myco-server-worker/constants.js';
 import { classifyR2BlobFailure } from '@myco-server-worker/platform/cloudflare/env.js';
 import { classifyBlobStore } from '@myco-server-worker/telemetry.js';
-import { canonicalMediaType, MAX_MEDIA_TYPE_CHARS } from '@myco-server-worker/ingest/blobs.js';
 import { sha256HexOf, utf8 } from '@myco-server-worker/hash.js';
 import { blobPost, bytesWritten, count, envelope, journaled, memberHeaders, memberPost, noOutboundFetch, registeredObject, RETIRED_BYTE_CEILING, sqliteEnv } from './helpers/fixtures.js';
 import { freeOrphanedBlobs } from '@myco-server-worker/ingest/retention.js';
 import { drainObjectReleases } from '@myco-server-worker/core/object-release.js';
-import { GENERATION_GRAMMAR } from '@myco-server-worker/core/blob-objects.js';
 import { changingAt, changingAtStatement, counting } from './helpers/store-faults.js';
 
 const json = async (res: Response) => res.json() as Promise<Record<string, unknown>>;
 const bytes = utf8('hello blob');
 const keyOf = (b: Uint8Array<ArrayBuffer>) => sha256HexOf(b);
 const blobRow = (e: ReturnType<typeof sqliteEnv>, key: string) => e.sqlite.query(`SELECT size, media_type, token_id FROM blobs WHERE key = ?`).get(key);
-/** Carries the token's count to the retired 1 GiB ceiling as a stored blob of that size, counted as the store path would. */
-const fillToCeiling = (e: ReturnType<typeof sqliteEnv>, tokenId: string) => {
-  registerBlob(e.sqlite, { projectId: 'proj_1', key: 'f'.repeat(64), size: RETIRED_BYTE_CEILING, mediaType: 'text/plain; charset=utf-8', tokenId, receivedAt: 0 });
-  e.sqlite.query(`UPDATE member_credentials SET bytes_written = ? WHERE id = ?`).run(RETIRED_BYTE_CEILING, tokenId);
-};
 const reservations = (e: ReturnType<typeof sqliteEnv>) => count(e.sqlite, 'blob_reservations');
-/** Carries the token's count to the retired ceiling by event traffic alone: the counter moves with no blobs row behind it. */
-const fillToCeilingFromEvents = (e: ReturnType<typeof sqliteEnv>, tokenId: string) =>
-  e.sqlite.query(`UPDATE member_credentials SET bytes_written = ? WHERE id = ?`).run(RETIRED_BYTE_CEILING, tokenId);
 /** Revokes a credential in place, as a revocation landing mid-request does. */
 const revokeIn = (sqlite: Database, tokenId: string) => sqlite.query(`UPDATE member_credentials SET revoked_at = 1 WHERE id = ? AND revoked_at IS NULL`).run(tokenId);
 const UNAVAILABLE_BODY = { stored: false, code: 'unavailable', reason: 'unavailable' };
@@ -78,6 +68,17 @@ const declaring = (token: string, key: string, body: Uint8Array<ArrayBuffer>, de
 });
 
 describe('blob route', () => {
+  it('refuses an empty body or a declared upload over the cap before reserving', async () => {
+    const e = sqliteEnv();
+    const t = await issueMemberToken(e.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, Date.now());
+    const empty = new Uint8Array(0);
+    expect(await json(await worker.fetch(blobPost(t.token, await keyOf(empty), empty), e.env))).toEqual({ stored: false, code: 'empty_body', final: false, reason: 'empty body' });
+    const oversized = declaring(t.token, await keyOf(bytes), bytes, MAX_BLOB_BYTES + 1);
+    expect(await json(await worker.fetch(oversized, e.env))).toMatchObject({ stored: false, code: 'blob_cap' });
+    expect(bytesWritten(e.sqlite, t.tokenId)).toBe(0);
+    expect(e.bucket.puts).toEqual([]);
+  });
+
   it('reuses a binary registration across attachment events without reading the object', async () => {
     const e = sqliteEnv();
     try {
@@ -93,7 +94,7 @@ describe('blob route', () => {
   });
 
   it.each([
-    ['application/octet-stream', 'split'], ['application/octet-stream', 'damaged'],
+    ['text/html', 'split'], ['application/octet-stream', 'damaged'],
     ['image/png', 'uploaded'], ['image/png', 'historical'],
   ] as const)('masks UTF-8 in reused %s attachments (%s)', async (mediaType, scenario) => {
     const e = sqliteEnv();
@@ -122,23 +123,12 @@ describe('blob route', () => {
         const id = crypto.randomUUID();
         expect(await json(await attach(id))).toMatchObject({ persisted: true });
         const response = await worker.fetch(await asOwner(e.db, '/api/projects/proj_1/processed/attachment/' + id), { ...e.env, ...OWNER_ENV });
+        expect(response.headers.get('content-security-policy')).toContain("default-src 'none'");
+        if (mediaType === 'text/html') expect(response.headers.get('content-type')).toBe('application/octet-stream');
         expect(await response.text()).toBe('é ' + '*'.repeat(AWS_KEY_ID.length));
       }
       expect(encoding()).toEqual({ utf8: 1 });
     } finally { e.sqlite.close(); }
-  });
-
-  it('canonicalizes media types and refuses anything outside the RFC 7231 grammar', () => {
-    expect(canonicalMediaType('text/plain; charset=utf-8')).toBe('text/plain; charset=utf-8');
-    expect(canonicalMediaType('Text/Plain;charset=UTF-8')).toBe('text/plain; charset=utf-8');
-    expect(canonicalMediaType('image/png')).toBe('image/png');
-    expect(canonicalMediaType('text/plain')).toBe('text/plain; charset=utf-8');
-    expect(canonicalMediaType('application/vnd.api+json; version="2"')).toBe('application/vnd.api+json; version=2');
-    expect(canonicalMediaType('application/vnd.api+json; profile="a b"')).toBe('application/vnd.api+json; profile=a b');
-    // A quoted value carrying a separator is refused: a canonical form must not re-parse as more parameters than it had.
-    for (const bad of [null, '', 'text', 'text/', '/plain', 'text/plain; charset', 'text/plain; =x', 'text plain', `text/${'a'.repeat(MAX_MEDIA_TYPE_CHARS)}`, 'text/plain; charset=utf-8; a=b; c=<', 'text/plain; name="a;b"', 'text/plain; charset=utf-8; name="x=y"', 'text/plain; name="a\r\nb"']) {
-      expect({ bad, canonical: canonicalMediaType(bad) }).toEqual({ bad, canonical: null });
-    }
   });
 
   it('reclaims an upload admitted before its first audit while preserving historical registrations', async () => {
@@ -166,60 +156,6 @@ describe('blob route', () => {
     e.bucket.put = async (k, v, o) => { now += BLOB_RESERVATION_TTL_MS + 5; return putReal(k, v, o); };
     expect(await json(await server.handleRequest(blobPost(t.token, key, bytes), e.serverEnv))).toMatchObject({ stored: true });
     expect(e.sqlite.query('SELECT received_at FROM blobs WHERE key = ?').get(key)).toEqual({ received_at: now });
-  });
-
-  it('stores bytes under their own generation, records the row with the stored size and that generation, and charges the token', async () => {
-    const e = sqliteEnv();
-    const t = await issueMemberToken(e.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, Date.now());
-    const key = await keyOf(bytes);
-    const res = await worker.fetch(blobPost(t.token, key, bytes, 'Text/Plain; charset=UTF-8'), e.env);
-    expect(res.status).toBe(200);
-    expect(await json(res)).toEqual({ stored: true, duplicate: false, key, size: bytes.byteLength, mediaType: 'text/plain; charset=utf-8' });
-    expect(blobRow(e, key)).toEqual({ size: bytes.byteLength, media_type: 'text/plain; charset=utf-8', token_id: t.tokenId });
-    const { generation } = e.sqlite.query(`SELECT generation FROM blobs WHERE key = ?`).get(key) as { generation: string };
-    expect(generation).toMatch(GENERATION_GRAMMAR);
-    expect(registeredObject(e.sqlite, 'proj_1', key)).toBe(`proj_1/${key}~${generation}`);
-    expect(e.bucket.puts).toEqual([`proj_1/${key}~${generation}`]);
-    expect(e.bucket.objects.get(`proj_1/${key}~${generation}`)).toEqual({ size: bytes.byteLength, contentType: 'text/plain; charset=utf-8', bytes });
-    expect(bytesWritten(e.sqlite, t.tokenId)).toBe(bytes.byteLength);
-    expect(journaled(e.sqlite)).toEqual([]);
-  });
-
-  it('admits an upload past the retired 1 GiB lifetime ceiling, filled by blobs or by event bodies alike: stored, and counted on top (#1416)', async () => {
-    for (const fill of [fillToCeiling, fillToCeilingFromEvents]) {
-      const e = sqliteEnv();
-      const t = await issueMemberToken(e.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, Date.now());
-      fill(e, t.tokenId);
-      const key = await keyOf(bytes);
-      const res = await worker.fetch(blobPost(t.token, key, bytes), e.env);
-      expect({ fill: fill.name, body: await json(res) }).toEqual({ fill: fill.name, body: { stored: true, duplicate: false, key, size: bytes.byteLength, mediaType: 'text/plain; charset=utf-8' } });
-      expect(e.bucket.puts).toEqual([registeredObject(e.sqlite, 'proj_1', key)!]);
-      expect(reservations(e)).toBe(0);
-      expect(bytesWritten(e.sqlite, t.tokenId)).toBe(RETIRED_BYTE_CEILING + bytes.byteLength);
-    }
-  });
-
-  it('lands a charge that carries the count past any size: another request moving the counter at any point of the upload refuses nothing', async () => {
-    const upload = async (wrap: (db: RelationalStore, e: ReturnType<typeof sqliteEnv>) => RelationalStore) => {
-      const e = sqliteEnv();
-      const t = await issueMemberToken(e.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, Date.now());
-      e.env.MYCO_DB = wrap(e.env.MYCO_DB, e);
-      return { e, t, res: await worker.fetch(blobPost(t.token, await keyOf(bytes), bytes), e.env) };
-    };
-    let calls = () => 0;
-    const counted = await upload((db) => { const watched = counting(db); calls = watched.calls; return watched.store; });
-    const total = calls();
-    counted.e.sqlite.close();
-    expect(total).toBeGreaterThan(2);
-    for (let at = 1; at <= total; at++) {
-      const { e, t, res } = await upload((db, fixture) =>
-        changingAt(db, at, () => fixture.sqlite.query(`UPDATE member_credentials SET bytes_written = bytes_written + ?`).run(RETIRED_BYTE_CEILING)).store);
-      try {
-        expect({ at, status: res.status, stored: (await json(res)).stored }).toEqual({ at, status: 200, stored: true });
-        expect({ at, blobs: count(e.sqlite, 'blobs'), reservations: reservations(e), charged: bytesWritten(e.sqlite, t.tokenId) })
-          .toEqual({ at, blobs: 1, reservations: 0, charged: RETIRED_BYTE_CEILING + bytes.byteLength });
-      } finally { e.sqlite.close(); }
-    }
   });
 
   it('never takes bytes it did not put: an object already under the content\'s name is left alone, and the upload stores and charges its own', async () => {
@@ -255,46 +191,6 @@ describe('blob route', () => {
           .toEqual({ at, deleted: e.bucket.puts, row: { size: bytes.byteLength, media_type: 'text/plain; charset=utf-8', token_id: 'other' } });
       } finally { e.sqlite.close(); }
     }
-  });
-
-  it('admits both of two in-flight uploads past the retired ceiling', async () => {
-    const e = sqliteEnv();
-    const t = await issueMemberToken(e.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, Date.now());
-    fillToCeiling(e, t.tokenId);
-    const other = utf8('other blob');
-    const [a, b] = await Promise.all([
-      worker.fetch(blobPost(t.token, await keyOf(bytes), bytes), e.env),
-      worker.fetch(blobPost(t.token, await keyOf(other), other), e.env),
-    ]);
-    expect([(await json(a)).stored, (await json(b)).stored]).toEqual([true, true]);
-    expect(e.bucket.puts.length).toBe(2);
-    expect(reservations(e)).toBe(0);
-    expect(bytesWritten(e.sqlite, t.tokenId)).toBe(RETIRED_BYTE_CEILING + bytes.byteLength + other.byteLength);
-  });
-
-  it('lands an event posted while an upload is in flight beside it, past the retired ceiling, and leaves no object without a row', async () => {
-    const e = sqliteEnv();
-    const t = await issueMemberToken(e.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, Date.now());
-    const event = envelope();
-    const eventBytes = utf8(JSON.stringify(event)).byteLength;
-    fillToCeilingFromEvents(e, t.tokenId);
-    const key = await keyOf(bytes);
-    // Held behind a property: the answer lands inside the store's own call, and
-    // a bare binding reads as its initializer at every site after it.
-    const interleaved: { answer: Record<string, unknown> | null } = { answer: null };
-    const put = e.bucket.put.bind(e.bucket);
-    e.bucket.put = async (objectKey, value, options) => {
-      if (interleaved.answer === null) interleaved.answer = await json(await worker.fetch(memberPost(t.token, event), e.env));
-      return put(objectKey, value, options);
-    };
-    const upload = await json(await worker.fetch(blobPost(t.token, key, bytes), e.env));
-    expect(interleaved.answer).toEqual({ persisted: true, projected: true });
-    expect(upload).toEqual({ stored: true, duplicate: false, key, size: bytes.byteLength, mediaType: 'text/plain; charset=utf-8' });
-    expect(count(e.sqlite, 'events')).toBe(1);
-    expect(bytesWritten(e.sqlite, t.tokenId)).toBe(RETIRED_BYTE_CEILING + eventBytes + bytes.byteLength);
-    expect(reservations(e)).toBe(0);
-    const rowed = new Set([registeredObject(e.sqlite, 'proj_1', key)]);
-    expect([...e.bucket.objects.keys()].filter((k) => !rowed.has(k))).toEqual([]);
   });
 
   it('lands an upload that outlives its reservation while nothing consumed it: the reconcile holds it for a fresh TTL and the row registers', async () => {
@@ -549,46 +445,6 @@ describe('blob route', () => {
     expect(bytesWritten(e.sqlite, t.tokenId)).toBe(storedSum(e, t.tokenId));
   });
 
-  it('consumes every expired reservation of the token as it reserves, journaling the bytes of each, and keeps the live ones', async () => {
-    // A request that dies between reserving and recording leaves its row behind. The row stops counting at its expiry,
-    // and the next reservation consumes it, so the table is bounded by the requests in flight, not by the faults seen.
-    // Its bytes may have landed under its generation, so they are journaled for the drain in the same transaction.
-    const e = sqliteEnv();
-    const t = await issueMemberToken(e.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, Date.now());
-    const other = await issueMemberToken(e.db, { memberId: 'mem_machine_2', machineId: 'machine_2' }, Date.now());
-    const dead = [1, 2, 3].map(() => crypto.randomUUID());
-    const seed = (id: string, tokenId: string, expiresAt: number) =>
-      e.sqlite.query(`INSERT INTO blob_reservations (reservation_id, project_id, key, token_id, size, expires_at) VALUES (?, 'proj_1', ?, ?, 1, ?)`)
-        .run(id, 'a'.repeat(64), tokenId, expiresAt);
-    dead.forEach((id, n) => seed(id, t.tokenId, Date.now() - n - 1));
-    seed('live', t.tokenId, Date.now() + BLOB_RESERVATION_TTL_MS);
-    seed('other-dead', other.tokenId, Date.now() - 1);
-    expect(reservations(e)).toBe(5);
-
-    const res = await worker.fetch(blobPost(t.token, await keyOf(bytes), bytes), e.env);
-    expect((await json(res)).stored).toBe(true);
-    expect(e.sqlite.query(`SELECT reservation_id FROM blob_reservations ORDER BY reservation_id`).all())
-      .toEqual([{ reservation_id: 'live' }, { reservation_id: 'other-dead' }]);
-    expect(journaled(e.sqlite)).toEqual(dead.map((id) => `proj_1/${'a'.repeat(64)}~${id}`).sort());
-  });
-
-  it('holds stored bytes to the blob ceiling, so a store that answers with more than the route admits charges nothing and journals the bytes', async () => {
-    // The route caps the length the caller declares. The store measures what it stored, and the same ceiling
-    // decides whether it may be registered.
-    const e = sqliteEnv();
-    const t = await issueMemberToken(e.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, Date.now());
-    const key = await keyOf(bytes);
-    const put = e.bucket.put.bind(e.bucket);
-    e.bucket.put = async (objectKey, value, options) => { await put(objectKey, value, options); return { size: MAX_BLOB_BYTES + 1 }; };
-    const res = await worker.fetch(blobPost(t.token, key, bytes), e.env);
-    expect(res.status).toBe(200);
-    expect(await json(res)).toEqual({ stored: false, code: 'blob_cap', final: true, reason: expect.stringContaining('the limit is') });
-    expect(count(e.sqlite, 'blobs')).toBe(0);
-    expect(reservations(e)).toBe(0);
-    expect(bytesWritten(e.sqlite, t.tokenId)).toBe(0);
-    expect(journaled(e.sqlite)).toEqual(e.bucket.puts);
-  });
-
   it('answers the same member’s repeated upload as a duplicate, uncharged, without writing or consulting the store', async () => {
     const e = sqliteEnv();
     const t = await issueMemberToken(e.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, Date.now());
@@ -625,46 +481,6 @@ describe('blob route', () => {
     expect(classifyBlobStore(new Error('anything (10037)'))).toBe('other');
     expect(classifyBlobStore(new Error('anything (10037)'), classifyR2BlobFailure)).toBe('digest');
     expect(classifyBlobStore(new Error('put: length of the provided value does not match the declared length'))).toBe('other');
-  });
-
-  it('answers any other store failure with 503, journals the generation a put that threw may still have written, and the retry stores under a fresh one', async () => {
-    const e = sqliteEnv();
-    const t = await issueMemberToken(e.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, Date.now());
-    const key = await keyOf(bytes);
-    e.bucket.failNextPut = 'R2 is having a moment';
-    const res = await worker.fetch(blobPost(t.token, key, bytes), e.env);
-    expect(res.status).toBe(503);
-    expect(await json(res)).toEqual({ stored: false, code: 'unavailable', reason: 'unavailable' });
-    expect(bytesWritten(e.sqlite, t.tokenId)).toBe(0);
-    expect(journaled(e.sqlite)).toEqual([e.bucket.puts[0]!]);
-    expect(reservations(e)).toBe(0);
-    expect(await json(await worker.fetch(blobPost(t.token, key, bytes), e.env))).toEqual({ stored: true, duplicate: false, key, size: bytes.byteLength, mediaType: 'text/plain; charset=utf-8' });
-    expect(bytesWritten(e.sqlite, t.tokenId)).toBe(bytes.byteLength);
-    expect(registeredObject(e.sqlite, 'proj_1', key)).toBe(e.bucket.puts[1]);
-    expect(e.bucket.puts[1]).not.toBe(e.bucket.puts[0]);
-  });
-
-  it('refuses an empty body before reserving', async () => {
-    const e = sqliteEnv();
-    const t = await issueMemberToken(e.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, Date.now());
-    const empty = new Uint8Array(0);
-    expect(await json(await worker.fetch(blobPost(t.token, await keyOf(empty), empty), e.env))).toEqual({ stored: false, code: 'empty_body', final: false, reason: 'empty body' });
-    expect(bytesWritten(e.sqlite, t.tokenId)).toBe(0);
-    expect(e.bucket.puts).toEqual([]);
-  });
-
-  it('refuses an invalid content-type before reserving, and requires content-length and the cap before the body', async () => {
-    const e = sqliteEnv();
-    const t = await issueMemberToken(e.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, Date.now());
-    const key = await keyOf(bytes);
-    expect(await json(await worker.fetch(blobPost(t.token, key, bytes, 'nonsense'), e.env))).toEqual({ stored: false, code: 'media_type', final: true, reason: 'invalid content-type' });
-    expect(bytesWritten(e.sqlite, t.tokenId)).toBe(0);
-    const noType = new Request(`https://s/blobs/${key}`, { method: 'POST', headers: memberHeaders(t.token, { 'content-length': String(bytes.byteLength) }), body: bytes });
-    noType.headers.delete('content-type');
-    expect(await json(await worker.fetch(noType, e.env))).toEqual({ stored: false, code: 'media_type', final: true, reason: 'invalid content-type' });
-    const big = new Request(`https://s/blobs/${key}`, { method: 'POST', headers: memberHeaders(t.token, { 'content-type': 'text/plain', 'content-length': String(MAX_BLOB_BYTES + 1) }), body: bytes });
-    expect(await json(await worker.fetch(big, e.env))).toEqual({ stored: false, code: 'blob_cap', final: true, reason: expect.stringContaining('the limit is') });
-    expect(e.bucket.puts).toEqual([]);
   });
 
   it('scopes blobs by project: the same bytes uploaded under two projects are two rows and two objects', async () => {

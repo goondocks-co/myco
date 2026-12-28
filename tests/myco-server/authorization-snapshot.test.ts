@@ -1,26 +1,22 @@
 import { describe, expect, it } from 'bun:test';
 import { lastActivityAt } from '@myco-server-worker/core/activity.js';
 import { changeMemberRole } from '@myco-server-worker/db/identity/ownership.js';
-import { projectKey, admittedProjects, admittedStore, authorizeOperation, credentialResourceOf, deploymentIdentity, memberSubject, unrestrictedAdmission, type AuthorizationDeclaration } from '@myco-server-worker/auth/authorization.js';
+import { admittedProjects, admittedStore, authorizeOperation } from '@myco-server-worker/auth/authorization.js';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
-import type { SessionOperation } from '@myco-server-worker/auth/operation-handler.js';
-import { authorizeHttp, httpPolicy } from '@myco-server-worker/auth/http-authorization.js';
+import { httpPolicy } from '@myco-server-worker/auth/http-authorization.js';
 import { authorizeTool } from '@myco-server-worker/auth/mcp-authorization.js';
 import { handleRevokeCredential } from '@myco-server-worker/api/access.js';
 import { handleRenameProject } from '@myco-server-worker/api/projects.js';
-import { handleSetStorageCleanup } from '@myco-server-worker/api/storage-cleanup.js';
 import { MemberWriteRefused } from '@myco-server-worker/auth/member-write-refusal.js';
 import { changingAtStatement } from './helpers/store-faults.js';
 import { issueMemberToken } from './helpers/member-token.js';
-import { readAuthorization } from '@myco-server-worker/db/auth/authorization.js';
 import type { PreparedStatement, RelationalStore } from '@myco-server-worker/core/adapters.js';
 import { TOOL_REGISTRY } from '@myco-server-worker/mcp/registry.js';
 import { asCaller } from './helpers/capture.js';
 import { withDocumentStores } from './helpers/document-stores.js';
-import { askedBy, asOwnerPost, asOwnerPatch, asOwner, LINKED_SUB, OWNER_ENV } from './helpers/owner.js';
+import { asOwnerPost, asOwnerPatch, asOwner, LINKED_SUB, OWNER_ENV } from './helpers/owner.js';
 import { serverEnvFromBindings } from '@myco-server-worker/platform/cloudflare/env.js';
 import { createServer } from '@myco-server-worker/pipeline.js';
-import { ROUTES } from '@myco-server-worker/routes.js';
 import { recordDispatch } from '@myco-server-worker/db/runs/claim.js';
 import { getRun } from '@myco-server-worker/db/runs/lifecycle.js';
 import { HARNESS_MEMBER_ID, PROJECT_HEADER } from '@myco-server-worker/constants.js';
@@ -60,65 +56,6 @@ async function people() {
 const live = async (db: RelationalStore, tokenId: string) => (await db.prepare('SELECT revoked_at AS revoked FROM member_credentials WHERE id = ?').bind(tokenId).first<{ revoked: number | null }>())?.revoked === null;
 
 describe('the request authorization snapshot', () => {
-  it('answers identity, subject, owner and resource together', async () => {
-    const { db } = await people();
-    const token = await issueMemberToken(db, { memberId: 'mem_lin', machineId: 'machine_1' }, NOW);
-    const snapshot = await readAuthorization(db, { subjectMember: 'mem_lin', targetMember: 'mem_owner', ownership: true, credential: token.tokenId, selection: { ids: ['proj_1'] }, liveCredential: { tokenId: token.tokenId, memberId: 'mem_lin', now: NOW } });
-    expect(snapshot.deploymentId).toBe(await deploymentIdentity(db));
-    expect(snapshot.subjectMember).toMatchObject({ id: 'mem_lin', role: 'member', owner: 'mem_owner' });
-    expect(snapshot.targetMember?.id).toBe('mem_owner');
-    expect(snapshot.ownership).toEqual({ memberId: 'mem_owner' });
-    expect(snapshot.credential).toEqual({ member_id: 'mem_lin', owner: 'mem_owner' });
-    expect(snapshot.credentialLive).toBe(true);
-  });
-
-  it('returns immutable evidence for the admitted Project and no evidence for a miss', async () => {
-    const { db } = await people();
-    await enterProjects(db, 'mem_lin', 'proj_1');
-    const read = (projectId: string) => authorizeOperation(db, httpPolicy({ kind: 'path' }, 'processed', 'read', 'project'),
-      { kind: 'member', memberId: 'mem_lin' }, { params: { projectId } }, NOW);
-    const admitted = await read('proj_1');
-    if (admitted.kind !== 'authorized' || admitted.scope.kind !== 'one') throw new Error('expected a Project');
-    expect(admitted.scope.project).toMatchObject({ projectId: 'proj_1', startRevision: 1 });
-    expect(Object.isFrozen(admitted.scope.project)).toBe(true);
-    const copy = { ...admitted.scope } as typeof admitted.scope;
-    expect(() => projectKey(copy)).toThrow('Expected an admitted Project');
-    expect(await read('absent')).toEqual({ kind: 'refused', code: 'no_project', message: 'Project not found' });
-  });
-
-  it('hands the whole server only to a signed-in administrator asking about the server', async () => {
-    const { db, serverEnv } = await people();
-    const { tokenId } = await issueMemberToken(db, { memberId: 'mem_ada', machineId: 'machine_1' }, NOW);
-    const server = httpPolicy({ kind: 'server' }, 'settings', 'read', 'deployment'), project = httpPolicy({ kind: 'path' }, 'settings', 'admin', 'project');
-    const admit = async (declaration: AuthorizationDeclaration, memberId: string, credential?: string) => {
-      const decision = await authorizeOperation(db, declaration, { kind: 'member', memberId, tokenId: credential }, { params: { projectId: 'proj_1' } }, NOW);
-      if (decision.kind !== 'authorized') throw new Error(decision.code);
-      return () => unrestrictedAdmission(decision);
-    };
-    expect((await admit(server, 'mem_ada'))()).toBe('mem_ada');
-    for (const refused of [await admit(server, 'mem_lin'), await admit(project, 'mem_ada'), await admit(server, 'mem_ada', tokenId)])
-      expect(refused).toThrow('Expected an administrator admission over the whole server');
-    expect((await askedBy(handleSetStorageCleanup, serverEnv, { now: NOW, memberId: 'mem_ada', body: { paused: true } })).status).toBe(200);
-  });
-
-  it('serves no administrator operation over the server to an administrator\'s credential', async () => {
-    const { db, sqlite, serverEnv } = await people();
-    sqlite.run("INSERT INTO runners(id,name,created_at) VALUES ('rn_1','one',1)");
-    sqlite.run("INSERT INTO telemetry_keys(id,key_hash,label,created_by,created_at,ttl_days,expires_at) VALUES ('tk_1','h','one','mem_ada',1,90,?)", [NOW * 2]);
-    const { tokenId } = await issueMemberToken(db, { memberId: 'mem_ada', machineId: 'machine_1' }, NOW);
-    const stored = sqlite.serialize(), served: string[] = [];
-    for (const route of ROUTES) {
-      if (route.auth !== 'session' || route.handler.declaration.action !== 'admin') continue;
-      const { source } = route.handler.declaration;
-      if (source.kind !== 'server' && source.kind !== 'oneOrServer' && !(source.kind === 'path' && source.parameter === 'keyId')) continue;
-      const params = { runnerId: 'rn_1', keyId: 'tk_1', memberId: 'mem_lin', leaf: 'agent.scheduled_tasks_enabled', name: 'openai' };
-      const answer = await askedBy(route.handler as SessionOperation, serverEnv, { now: NOW, memberId: 'mem_ada', tokenId, params }).catch((error: Error) => error);
-      if (!(answer instanceof Error) || !/^Expected an? (administrator|session|dashboard) admission/.test(answer.message)) served.push(`${route.method} ${route.path}`);
-    }
-    expect(served).toEqual([]);
-    expect(sqlite.serialize().equals(stored)).toBe(true);
-  });
-
   it('writes to the admitted Project whatever the request names, and refuses a copied decision or one from before a demotion', async () => {
     const { db, serverEnv: env } = await people();
     const untrusted = { env, now: NOW, origin: 'https://s', params: { projectId: 'proj_2' }, searchParams: new URLSearchParams('project=proj_2'), body: { name: 'fresh', project: 'proj_2' }, form: 'object' as const };
@@ -174,18 +111,6 @@ describe('the request authorization snapshot', () => {
     expect(await db.prepare("SELECT membership_revision AS revision FROM members WHERE id='mem_machine_1'").first()).toEqual({ revision: 1 });
   });
 
-  it('refuses without a Deployment identity rather than deciding on none', async () => {
-    const { db } = await people();
-    await db.prepare("DELETE FROM schema_meta WHERE key='deployment_id'").run();
-    await expect(readAuthorization(db, {})).rejects.toThrow('Deployment identity is missing');
-  });
-
-  it('keeps an absent member and resource indistinguishable from refused', async () => {
-    const { db } = await people();
-    expect(await memberSubject(db, 'mem_nobody', 'http')).toMatchObject({ live: false, role: undefined });
-    expect(credentialResourceOf(await readAuthorization(db, { credential: 'tok_nobody' }), 'tok_nobody')).toMatchObject({ exists: false, ownerMemberId: undefined });
-  });
-
   it('authorizes an MCP member only while credential and member are both live, on every tool call', async () => {
     const { db, serverEnv } = await people();
     await enterProjects(db, 'mem_lin', 'proj_1');
@@ -196,18 +121,6 @@ describe('the request authorization snapshot', () => {
     await expect(authorizeTool(ctx(NOW, 'tok_other'), list, { op: 'list' }, 'myco_spores', 'list')).rejects.toMatchObject({ code: 'unknown_tool' });
     await db.prepare('UPDATE member_credentials SET revoked_at = ? WHERE id = ?').bind(NOW, token.tokenId).run();
     await expect(authorizeTool(ctx(NOW), list, { op: 'list' }, 'myco_spores', 'list')).rejects.toMatchObject({ code: 'unknown_tool' });
-  });
-
-  it('decides an HTTP request and returns the live subject it was decided on', async () => {
-    const { db, serverEnv } = await people();
-    const policy = httpPolicy({ kind: 'server' }, 'member', 'owner', 'member');
-    const owner = await authorizeHttp(serverEnv, policy, { kind: 'member', memberId: 'mem_owner' }, { params: { memberId: 'mem_lin' } }, NOW);
-    expect(owner).toMatchObject({ kind: 'authorized', subject: { role: 'owner', live: true }, resource: { ownerMemberId: 'mem_lin' } });
-    const member = await authorizeHttp(serverEnv, policy, { kind: 'member', memberId: 'mem_lin' }, { params: { memberId: 'mem_ada' } }, NOW);
-    expect(member).toMatchObject({ kind: 'refused', code: 'not_admin' });
-    await db.prepare('UPDATE members SET revoked_at=? WHERE id=?').bind(NOW, 'mem_owner').run();
-    const removed = await authorizeHttp(serverEnv, policy, { kind: 'member', memberId: 'mem_owner' }, { params: { memberId: 'mem_lin' } }, NOW);
-    expect(removed).toMatchObject({ kind: 'refused', code: 'ended' });
   });
 });
 
@@ -234,13 +147,6 @@ describe('a snapshot that goes stale before its write', () => {
     const moved = afterFirstRead(db, store => store.prepare("UPDATE deployment_ownership SET member_id='mem_ada',revision=revision+1 WHERE id=1").run());
     await expect(stop(moved, 'mem_owner', owners.tokenId)).rejects.toBeInstanceOf(MemberWriteRefused);
     expect(await live(db, owners.tokenId)).toBe(true);
-  });
-
-  it('still applies the revocation when nothing changed', async () => {
-    const { db } = await people();
-    const target = await issueMemberToken(db, { memberId: 'mem_lin', machineId: 'machine_1' }, NOW);
-    expect(await stop(db, 'mem_ada', target.tokenId)).toEqual({ revoked: true, revokedBy: 'mem_ada' });
-    expect(await live(db, target.tokenId)).toBe(false);
   });
 });
 

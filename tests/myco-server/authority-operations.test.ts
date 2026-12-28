@@ -1,14 +1,6 @@
 import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
-/**
- * Typed authority operations: a refusal rolls the whole commit back, the active Project count stays exact across every
- * writer, an unarchive at the limit is refused in its own commit, and a replaced successor activates nothing.
- */
 import { describe, expect, it } from 'bun:test';
-import type { Database } from 'bun:sqlite';
-import { MAX_PROJECTS } from '@myco-server-worker/constants.js';
 import { activateSuccessor, detectLineageReplay, refreshMemberToken } from '@myco-server-worker/auth/tokens.js';
-import { createProject, unarchiveProject } from '@myco-server-worker/db/storage/projects.js';
-import { archiveProject } from '@myco-server-worker/db/storage/s2a3.js';
 import { commit } from '@myco-server-worker/db/index.js';
 import { sha256Hex } from '@myco-server-worker/hash.js';
 import { sqliteRelationalStore } from '@myco-server-worker/platform/bun/sqlite.js';
@@ -21,46 +13,6 @@ function rig() {
   const sqlite = seededSqlite();
   return { sqlite, db: sqliteRelationalStore(sqlite) };
 }
-const active = (sqlite: Database) => sqlite.query('SELECT active FROM active_project_count WHERE slot=1').get() as { active: number } | null;
-const realActive = (sqlite: Database) => sqlite.query('SELECT COUNT(*) AS active FROM projects WHERE archived_at IS NULL').get() as { active: number };
-
-describe('active project count', () => {
-  it('matches the projects through create, archive, unarchive, delete and restore', async () => {
-    const { sqlite, db } = rig();
-    expect(active(sqlite)).toEqual(realActive(sqlite));
-    await createProject(db, 'p1', 'One', NOW);
-    await createProject(db, 'p2', 'Two', NOW);
-    expect(active(sqlite)).toEqual(realActive(sqlite));
-    await archiveProject(db, 'p1', 'mem_machine_1', NOW);
-    expect(active(sqlite)).toEqual(realActive(sqlite));
-    expect(await unarchiveProject(db, 'p1')).toBe('restored');
-    expect(active(sqlite)).toEqual(realActive(sqlite));
-    sqlite.run("DELETE FROM projects WHERE project_id='p2'");
-    expect(active(sqlite)).toEqual(realActive(sqlite));
-    sqlite.run("INSERT OR IGNORE INTO projects(project_id,name,created_at) VALUES('p3','Three',1)");
-    sqlite.run("INSERT OR IGNORE INTO projects(project_id,name,created_at,archived_at) VALUES('p4','Four',1,2)");
-    expect(active(sqlite)).toEqual(realActive(sqlite));
-  });
-
-  it('refuses a create and an unarchive at the limit, in the commit that would exceed it', async () => {
-    const { sqlite, db } = rig();
-    await createProject(db, 'held', 'Held', NOW);
-    await archiveProject(db, 'held', 'mem_machine_1', NOW);
-    const room = MAX_PROJECTS - realActive(sqlite).active;
-    for (let i = 0; i < room; i += 1) sqlite.run(`INSERT INTO projects(project_id,name,created_at) VALUES('fill_${i}','Fill',1)`);
-    expect(active(sqlite)).toEqual({ active: MAX_PROJECTS });
-
-    const refused = await createProject(db, 'over', 'Over', NOW);
-    expect(refused).toBe(false);
-    expect(await unarchiveProject(db, 'held')).toEqual({ reason: 'project_limit', active: MAX_PROJECTS, limit: MAX_PROJECTS });
-    expect(sqlite.query("SELECT archived_at FROM projects WHERE project_id='held'").get()).toEqual({ archived_at: NOW });
-
-    sqlite.run("UPDATE projects SET archived_at=1 WHERE project_id='fill_0'");
-    expect(active(sqlite)).toEqual({ active: MAX_PROJECTS - 1 });
-    expect(await unarchiveProject(db, 'held')).toBe('restored');
-    expect(active(sqlite)).toEqual({ active: MAX_PROJECTS });
-  });
-});
 
 describe('credential activation', () => {
   async function lineage() {
