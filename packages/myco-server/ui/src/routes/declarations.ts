@@ -106,16 +106,3 @@ export const movedPaths = {
 export function routeGroup<P extends Record<string, string>, E extends Record<keyof P, unknown>>(paths: P, elements: E) {
   return Object.entries(paths).map(([key, path]) => ({ path, element: elements[key as keyof E] }));
 }
-
-interface RouteNode { path?: string; children?: readonly RouteNode[] }
-const declaredPaths = [ROUTESPaths, adminRoutesPaths, knowledgeRoutesPaths, workRoutesPaths, sessionRoutesPaths, movedPaths];
-export function routePaths(routes: readonly RouteNode[] = [
-  ...declaredPaths.flatMap(group => Object.values(group).map(path => ({ path }))),
-  ...SETTINGS_SECTIONS.map(section => ({ path: section.to })),
-  ...MOVED_SETTINGS_SECTIONS.map(section => ({ path: section.from })),
-], parent = ''): string[] {
-  return routes.flatMap(route => {
-    const full = route.path === undefined ? parent : route.path.startsWith('/') || !parent ? route.path : parent.replace(/\/+$/, '') + '/' + route.path;
-    return [...(route.path === undefined ? [] : [full]), ...routePaths(route.children ?? [], full)];
-  });
-}

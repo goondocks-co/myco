@@ -5,8 +5,8 @@
  * first so a person is told before anything is sent: trimmed, 1 to 64
  * characters counted as characters, none of them a control, format,
  * private-use, unassigned or separator character, and no more than four marks
- * stacked on one letter. `tests/myco-server-ui/people.test.tsx` holds this
- * rule to the server's `displayName`.
+ * stacked on one letter. The server's `displayName` holds the same rule and
+ * has the last word.
  */
 import { ApiError, refusedWords } from '../../../lib/api';
 import type { Machine } from '../machines';
