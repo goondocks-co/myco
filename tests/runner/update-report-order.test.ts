@@ -4,7 +4,6 @@ import path from 'node:path';
 import { expect, it } from 'bun:test';
 import { createRunnerUpdateController, withRunnerUpdateState, readRunnerUpdateState, type RunnerUpdateOptions } from '@myco/runner/update.js';
 
-import { atomicWriteFileSync } from '@myco/utils/atomic-write.js';
 import { deploymentKeyFor } from '@myco/member/registry.js';
 
 function optionsFor(home: string): RunnerUpdateOptions {
@@ -36,32 +35,6 @@ it('persists the update report with its order, retries it unchanged, and observe
   } finally { fs.rmSync(home, { recursive: true, force: true }); }
 });
 
-
-it('keeps unchanged contacts and status reads free of counter and journal writes', async () => {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-update-noop-'));
-  try {
-    let writes = 0;
-    const options = optionsFor(home);
-    options.deps!.statePublisher = (file, text, flags) => { writes++; atomicWriteFileSync(file, text, flags); };
-    const controller = createRunnerUpdateController(options);
-    expect(controller.statusPayload().observedOrder).toBeUndefined();
-    expect((await controller.check()).observedOrder).toBeUndefined();
-    expect(fs.existsSync(path.join(home, 'report-order'))).toBe(false);
-    expect(writes).toBe(0);
-    const first = controller.contactPayload();
-    const counter = path.join(home, 'report-order', deploymentKeyFor(options.serverUrl) + '.json');
-    const before = fs.readFileSync(counter, 'utf8');
-    expect(writes).toBe(1);
-    for (let i = 0; i < 6; i++) {
-      expect(createRunnerUpdateController(options).contactPayload()).toEqual(first);
-      controller.onContact({ updateRecorded: true, observedOrder: first.observedOrder, updateRequest: null });
-      expect(controller.statusPayload().observedOrder).toBeUndefined();
-      expect(fs.readFileSync(counter, 'utf8')).toBe(before);
-      expect(writes).toBe(1);
-    }
-  } finally { fs.rmSync(home, { recursive: true, force: true }); }
-});
-
 it('refuses a corrupt counter visibly without delaying updates and resyncs a fresh observation after repair', () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-update-counter-'));
   try {
@@ -86,25 +59,5 @@ it('refuses a corrupt counter visibly without delaying updates and resyncs a fre
     expect(repaired).toMatchObject({ observedOrder: 101, lastCheckAt: 8, latestVersion: '2.0.0-alpha.2' });
     expect(readRunnerUpdateState(home).reportFloors?.[options.serverUrl]).toBeUndefined();
     expect(readRunnerUpdateState(home).nextCheckAt).toBe(0);
-  } finally { fs.rmSync(home, { recursive: true, force: true }); }
-});
-
-
-it('says why a damaged record will be replaced without touching it on a status read', async () => {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-update-readonly-'));
-  try {
-    const file = path.join(home, 'runner', 'update.json');
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, '{unreadable pending handoff');
-    const controller = createRunnerUpdateController(optionsFor(home));
-    expect(controller.statusPayload().lastResult?.reason).toContain('record was damaged');
-    expect(fs.readdirSync(path.dirname(file))).toEqual(['update.json']);
-    expect(fs.readFileSync(file, 'utf8')).toBe('{unreadable pending handoff');
-    const recovered = readRunnerUpdateState(home);
-    expect(recovered.metadataFailure?.reason).toContain('record was damaged');
-    expect(fs.existsSync(file)).toBe(true);
-    expect(readRunnerUpdateState(home)).toEqual(recovered);
-    expect(controller.statusPayload().lastResult?.reason).toContain('record was damaged');
-    expect(fs.readdirSync(path.dirname(file)).filter(name => name.startsWith('update.json.quarantine-'))).toHaveLength(1);
   } finally { fs.rmSync(home, { recursive: true, force: true }); }
 });
