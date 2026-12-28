@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import worker from '@myco-server-worker/index.js';
 import { claimNextRun } from '@myco-server-worker/core/harness.js';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
+import { credentialUnavailable } from '@goondocks/myco-shared/run-holds';
 import type { TaskStartPreview } from '@myco-server-worker/read/task-start.js';
 import { sqliteEnv, turnOnGatedCapabilities } from './helpers/fixtures.js';
 import { offeredHarness } from './helpers/offered-harness.js';
@@ -53,6 +54,19 @@ async function rig(listed: readonly Listed[] = [], settings: Record<string, unkn
 }
 
 describe('previewing a task started by hand', () => {
+  it('holds an unreadable stored login without exposing a credential or failing the preview', async () => {
+    const r = await rig([{ agent: 'codex', slot: 'codex', models: { default: 'gpt-6-sol' } }]);
+    await r.heard(['codex']);
+    expect(await r.preview('vault-seed')).toMatchObject({ executions: [], heldBy: credentialUnavailable('codex') });
+    r.f.sqlite.query(`INSERT INTO deployment_secrets (name, ciphertext, iv, key_version, updated_at, updated_by) VALUES ('codex', 'not-a-ciphertext', 'not-an-iv', 1, 1, 'test')`).run();
+    const broken = { ...r.env, SECRET_WRAP_KEY: { get: async () => { throw new Error('the wrapping key is unavailable'); } } };
+    const response = await worker.fetch(new Request(`https://s/api/tasks/start?${new URLSearchParams({ project: 'proj_1', task: 'vault-seed' })}`, {
+      headers: { cookie: await ownerCookie(r.f.db, Date.now()), 'cf-connecting-ip': '1.2.3.4' },
+    }), broken);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ heldBy: credentialUnavailable('codex'), executions: [], fleetWait: { reason: 'credential_unavailable' } });
+  });
+
   it('reads a member’s own day of runs of the task as the dispatch counts it', async () => {
     const r = await rig([], { 'agent.tasks': { 'canopy-map': { schedule: { memberRunsPerDay: 1 } }, 'title-summary': { schedule: { memberRunsPerDay: 0 } } } });
     expect((await r.preview('canopy-map', MEMBER_SUB)).allowance).toEqual({ perDay: 1, spent: false });

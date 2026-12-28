@@ -16,7 +16,8 @@ import worker from '@myco-server-worker/entry/cloudflare.js';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
 import { dispatchTask as currentDispatch, endLeasedRun } from '@myco-server-worker/core/harness.js';
 import { HARNESS_MEMBER_ID, PROJECT_HEADER } from '@myco-server-worker/constants.js';
-import { EXTRACTION_REPORT_ACTION, runCloseRefusal, SEEDING_REPORT_ACTION } from '@myco-server-worker/core/run-postconditions.js';
+import { expectRunRefusal } from '../helpers/run-refusal.js';
+import { EXTRACTION_REPORT_ACTION, RUN_SKIP_ACTION, runCloseRefusal, SEEDING_REPORT_ACTION, TITLING_REPORT_ACTION } from '@myco-server-worker/core/run-postconditions.js';
 import { getRun } from '@myco-server-worker/db/runs/lifecycle.js';
 import { RUN_TOOL_EVENT } from '@myco-server-worker/db/runs/evidence.js';
 import { EXTRACTION_TASK, SEEDING_TASK } from '@myco-server-worker/core/task-catalogue.js';
@@ -144,6 +145,19 @@ describe('what a worker reporting `completed` actually closes', () => {
     expect(await r.workerEnds(run.id, 'completed', NOW + 3)).toEqual({ ended: true, status: 'completed' });
     expect(r.outcome(run.id)).toEqual({ status: 'completed', error: null });
     expect(await r.verifyOutcome(run.id)).toMatchObject({ task: 'title-summary', outcome: 'write', title: 'Add a retry to the runner' });
+  });
+
+  it('refuses a report under an action the task\'s close rule cannot hear, naming the ones it can, and records nothing', async () => {
+    const r = await rig();
+    const run = await r.claimedTitling(NOW + 1);
+    const refused = await r.asRun(run.runToken, 'myco_run', { op: 'report', audit: RUN_AUDIT, action: 'title', summary: 'wrote the title' });
+    expectRunRefusal(refused, `a title-summary run closes with action "${TITLING_REPORT_ACTION}" or "${RUN_SKIP_ACTION}"`, { tool: 'myco_run', op: 'report' });
+    expect(r.e.sqlite.query(`SELECT COUNT(*) AS n FROM agent_reports WHERE run_id = ?`).get(run.id)).toEqual({ n: 0 });
+    // A retry under an accepted action lands. The skip is still the model's word:
+    // the session carries no title, so the server does not agree and the run fails on its artifact.
+    expect(await r.asRun(run.runToken, 'myco_run', { op: 'report', audit: RUN_AUDIT, action: RUN_SKIP_ACTION, summary: 'nothing to do' })).toEqual({ recorded: true, action: RUN_SKIP_ACTION });
+    expect(await r.workerEnds(run.id, 'completed', NOW + 3)).toEqual({ ended: true, status: 'failed' });
+    expect(r.outcome(run.id)).toEqual({ status: 'failed', error: RUN_CLOSE_ARTIFACT_ERROR });
   });
 
   it('holds a learning pass to the slice it completed: a report alone fails, its own completion completes', async () => {
