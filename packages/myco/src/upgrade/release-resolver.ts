@@ -57,7 +57,10 @@ export type Enough = (found: GitHubRelease[]) => boolean;
 /** Reads the list of releases, all of it unless `enough` says earlier that it need not. */
 export type ReadReleases = (enough?: Enough) => Promise<GitHubRelease[]>;
 
-/** GitHub lists the newest first and allows an address 60 anonymous reads an hour, so a look stops at the page that settles it. */
+/**
+ * GitHub lists the newest first and allows an address 60 anonymous reads an hour, so a look stops at the page that settles it.
+ * Versions only rise from one release to the next, so a higher one would have to stand over a hundred releases back to be missed.
+ */
 export async function fetchMycoReleases(fetchFn: ReleaseFetch = globalThis.fetch, enough: Enough = () => false): Promise<GitHubRelease[]> {
   const releases: GitHubRelease[] = [];
   for (let page = 1; page <= MAX_RELEASE_PAGES; page++) {
