@@ -119,7 +119,6 @@ const rawIdsInPage = (): string[] => rawIdsIn(document.body, ['[data-testid="loc
 const listPath = (filters: Parameters<typeof sessionListPath>[0]) => sessionListPath(filters);
 
 describe('the sessions table', () => {
-
   it('pages with Show more, keeping the filters on the next page, and lists a session the order revised onto two pages once', async () => {
     const first = [session({ sessionId: 'a', title: 'session a', startedAt: NOW - 1000, endedAt: NOW }), session({ sessionId: 'b', title: 'session b', startedAt: NOW - 2000, endedAt: NOW })];
     const second = [session({ sessionId: 'b', title: 'session b refined', startedAt: NOW - 4000, endedAt: NOW }), session({ sessionId: 'c', title: 'session c', startedAt: NOW - 5000, endedAt: NOW })];
@@ -187,7 +186,6 @@ describe('deleting several of one’s own sessions', () => {
 });
 
 describe('the session reading page', () => {
-
   const OUTCOME = {
     runs: [
       { runId: 'run_a2c4e6f801', task: 'extract-curate', status: 'completed', result: 'produced', startedAt: NOW - 50 * MINUTE, completedAt: NOW - 42 * MINUTE, readAt: NOW - 49 * MINUTE, target: false, titled: false, spores: 2 },
@@ -401,7 +399,7 @@ describe('the session reading page', () => {
     }
   });
 
-  it('gate 1643.1: continues every turn collection and steering replies, retaining content when a page fails', async () => {
+  it('continues every turn collection and steering replies, retaining content when a page fails', async () => {
     const prompt = (id: string, text: string) => ({ promptId: id, origin: 'user', promptKind: null, parentPromptId: null, threadLabel: null, text, blobKey: null, createdAt: NOW });
     const replies = (offset: number, length: number, parent = P1) => Array.from({ length }, (_, i) => ({ responseId: `${parent}-reply-${offset + i}`, promptId: parent, text: `Reply ${parent} ${offset + i}`, blobKey: null, createdAt: NOW, orderedAt: NOW }));
     const attachments = (offset: number, length: number) => Array.from({ length }, (_, i) => ({ attachmentId: `file-${offset + i}`, promptId: P1, blobKey: KEY_TEXT, mediaType: 'application/pdf', byteSize: 1, description: `File ${offset + i}`, createdAt: NOW, orderedAt: NOW }));
@@ -438,7 +436,7 @@ describe('the session reading page', () => {
   });
 
   for (const refresh of ['cached', 'failed', 'fresh'] as const) {
-    it(`gate 1643.1: inserted first-page replies appear once with ${refresh} parent detail and retained continuations`, async () => {
+    it(`inserted first-page replies appear once with ${refresh} parent detail and retained continuations`, async () => {
       let changed = false;
       const reply = (id: number) => ({ responseId: `insert-reply-${id}`, promptId: P1, text: `Inserted-page reply ${id}`, blobKey: null, createdAt: NOW, orderedAt: NOW });
       const original = Array.from({ length: 61 }, (_, i) => reply(i + 1));
@@ -481,7 +479,7 @@ describe('the session reading page', () => {
     });
   }
 
-  it('gate 1643.1: overlapping plan identities retain the latest status and every final plan', async () => {
+  it('overlapping plan identities retain the latest status and every final plan', async () => {
     const plan = (id: number, status = 'draft') => ({ planKey: `merge-plan-${id}`, promptId: P1, title: `Merge plan ${id}`, status, content: null, blobKey: null, originPath: null, progress: '', updatedBy: null, createdAt: NOW, updatedAt: NOW, orderedAt: NOW });
     const turnPath = `/api/projects/x/sessions/s1/turns/${P1}`;
     server(routes({
@@ -598,6 +596,16 @@ describe('the session reading page', () => {
     expect(within(groups[0]!).getByRole('link', { name: 'Open the prompt' }).getAttribute('href')).toBe(`/p/x/sessions/s1?turn=${P1}`);
     expect(within(groups[0]!).getByRole('img', { name: 'a screenshot' }).getAttribute('src')).toBe('/api/projects/x/processed/attachment/a1');
     expect(within(groups[2]!).getByText('Download a diagram').getAttribute('href')).toBe('/api/projects/x/processed/attachment/a2');
+  });
+
+  it('says a hosted server keeps what is deleted for a while, before a session is deleted', async () => {
+    server(routes({ '/api/status': () => Response.json({ target: 'cloudflare' }) }));
+    mount('/p/x/sessions/s1');
+    fireEvent.keyDown(await screen.findByRole('button', { name: 'Session actions' }), { key: 'Enter' });
+    fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Delete session' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Delete this session?' });
+    await waitFor(() => expect(dialog.textContent).toContain('The stored data is kept for at least 30 days before removal.'));
+    expect(dialog.textContent).not.toMatch(/permanently/i);
   });
 
   it('explains raw transcript privacy and does not request raw bytes when permission is absent', async () => {

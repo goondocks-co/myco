@@ -7,7 +7,7 @@ import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } 
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { SERVER_UPDATING } from '@goondocks/myco-shared/live-marks';
-import { serverUpdateContract, type ServerUpdateState } from '@goondocks/myco-shared/server-update';
+import { SERVER_UPDATE_STEPS, serverUpdateContract, type ServerUpdateState } from '@goondocks/myco-shared/server-update';
 import App from '../../packages/myco-server/ui/src/App';
 import { releaseWords, upToDate } from '../../packages/myco-server/ui/src/features/admin/health/update-words';
 import { useAccessActions, useInvitations } from '../../packages/myco-server/ui/src/hooks/use-access';
@@ -27,7 +27,6 @@ const receive = (sent: ServerUpdateState) => {
 };
 
 describe('an update in words', () => {
-
   it('dates every word on what is newest, and calls the server up to date only by a recent look on its channel', () => {
     const said = (over: Partial<ServerUpdateState>) => { const state = receive(serverUpdate(NOW, over)); return [releaseWords(state, names), upToDate(state, NOW)]; };
     const look = { at: NOW - 180_000, channel: 'alpha', release: null } as const, follows = 'It follows the alpha channel. ';
@@ -98,6 +97,13 @@ describe('Server updates on Health', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel the update' }));
     await within(updates).findByText(/^You cancelled it just now\./);
     expect(posts).toEqual([['/api/server/update', { release: '2.0.0-alpha.45', channel: 'alpha' }], ['/api/server/update/cancel', { id: 'up_1' }]]);
+  });
+
+  it('offers no Update now to a server that cannot update itself, and shows the server’s own sentence', async () => {
+    health(() => serverUpdate(NOW, { newestRelease: '2.0.0-alpha.45', manualUpdate: SERVER_UPDATE_STEPS.manual_update }), () => new Response(null, { status: 404 }));
+    const updates = await part();
+    expect(updates.textContent).toContain(SERVER_UPDATE_STEPS.manual_update);
+    expect(within(updates).queryByRole('button', { name: 'Update now' })).toBeNull();
   });
 
   it('says once that the server is updating, keeps every read it had whatever its retry rule, and asks for all of them with one probe', async () => {

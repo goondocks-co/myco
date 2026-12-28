@@ -60,7 +60,6 @@ function deployment(options: { owner?: boolean; role?: 'admin' | 'member'; viewe
 }
 
 describe('owner raw claims', () => {
-
   it('posts the revision displayed in the dialog despite a background refresh', async () => {
     let preview = PREVIEW;
     const { requests, client } = deployment({ preview: () => preview });
@@ -97,7 +96,6 @@ describe('owner raw claims', () => {
 });
 
 describe('explicit initial ownership', () => {
-
   it('offers only live linked human admins and requires confirmation before recording the selected person', async () => {
     const { requests } = deployment({ owner: false, ownership: (init) => Response.json({ ownerMemberId: init?.method === 'POST' ? OWNER : null, revision: 'owner-r1', candidates: [{ memberId: OWNER, label: 'Ada', role: 'admin', roleRevision: 'ada-r1' }], proposalMemberId: OWNER }) });
     const button = await screen.findByRole('button', { name: 'Record server owner' });

@@ -137,7 +137,6 @@ const verdictFor = async (): Promise<HTMLElement> => {
 };
 
 describe('Health', () => {
-
   /** The one runner checks an update of its own, and a run waits for it. */
   const updating = { workers: { ...STATUS.workers, fleet: [runner('homelab-mini', 'Not ready', { readiness: { state: 'waiting', code: 'updating' } })], queue: { ...STATUS.workers.queue, reasons: [{ reason: 'updating', count: 2 }] } } } as unknown as Partial<StatusResponse>;
 

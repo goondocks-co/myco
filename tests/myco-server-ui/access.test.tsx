@@ -7,7 +7,7 @@ import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 import { dashboardMe } from '../helpers/dashboard-permissions';
 import { afterEach, describe, expect, it } from 'bun:test';
 import { MACHINE_SETTINGS_CONTROLS } from '@goondocks/myco-shared/setup-guidance';
-import { INVITE_CONTROLS, rejoinHint } from '@goondocks/myco-shared/member-protocol';
+import { INVITE_CONTROLS, MEMBER_KEEPS_MACHINES, rejoinHint } from '@goondocks/myco-shared/member-protocol';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -95,6 +95,19 @@ const miniRunner = (over: Record<string, unknown> = {}) => ({ id: 'rn_mini', nam
 const PEOPLE = '/settings/people';
 const ADA_MACHINE = '/settings/people/machines/ada_5a2d54af';
 
+/** Opens a ⋯ menu by its trigger and answers the menu. */
+async function menuOf(trigger: HTMLElement): Promise<HTMLElement> {
+  fireEvent.keyDown(trigger, { key: 'Enter' });
+  return screen.findByRole('menu');
+}
+
+/** Opens a person's Manage menu and answers the menu. */
+async function personMenu(name: string): Promise<HTMLElement> {
+  const list = await screen.findByRole('list', { name: 'Members' });
+  const row = within(list).getAllByRole('listitem').find((item) => item.querySelector('.font-medium')?.firstChild?.textContent === name)!;
+  return menuOf(within(row).getByRole('button', { name: 'Manage' }));
+}
+
 /** Opens the machine page's confirmation to stop it capturing. */
 async function openRemove(): Promise<HTMLElement> {
   fireEvent.click(await screen.findByRole('button', { name: 'Stop capturing…' }));
@@ -152,11 +165,42 @@ describe('invitations', () => {
     expect(rejoinHint()).toContain(`${INVITE_CONTROLS.page} → ${INVITE_CONTROLS.button} → ${INVITE_CONTROLS.field}`);
   });
 
-  const invitation = (expiresAt: number, memberId: string | null = null) => ({ id: 'en_1', memberId, createdBy: ADA, createdAt: NOW_MS, expiresAt, role: 'member', projectId: null });
+  it('removes a person and withdraws an invitation only once each is confirmed', async () => {
+    const { posts } = accessServer({}, {
+      '/api/enrollment': () => Response.json({ invitations: [{ id: 'en_1', memberId: null, createdBy: ADA, createdAt: NOW_MS, expiresAt: NOW_MS + 3_600_000, role: 'member', projectId: null }] }),
+      '/api/enrollment/en_1/revoke': () => Response.json({ revoked: true }),
+      [`/api/members/${LIN}/revoke`]: () => Response.json({ revoked: true }),
+    });
+    mount(PEOPLE);
+    fireEvent.click(within(await menuOf(await screen.findByRole('button', { name: 'More for this invitation' }))).getByRole('menuitem', { name: 'Withdraw' }));
+    let dialog = await screen.findByRole('dialog', { name: 'Withdraw this invitation?' });
+    expect(posts).toEqual([]);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Withdraw invitation' }));
+    await waitFor(() => expect(posts.map((post) => post.path)).toEqual(['/api/enrollment/en_1/revoke']));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    fireEvent.click(within(await personMenu('Lin')).getByRole('menuitem', { name: 'Remove' }));
+    dialog = await screen.findByRole('dialog', { name: 'Remove Lin?' });
+    expect(dialog.textContent).toContain(MEMBER_KEEPS_MACHINES);
+    expect(posts).toHaveLength(1);
+    fireEvent.click(within(dialog).getByRole('button', { name: /^Remove/ }));
+    await waitFor(() => expect(posts.map((post) => post.path)).toEqual(['/api/enrollment/en_1/revoke', `/api/members/${LIN}/revoke`]));
+  });
+
+  it('shows the one-time link that connects a person’s GitHub account once, and never to whoever is picked next', async () => {
+    accessServer({}, { [`/api/members/${LIN}/link-github`]: () => Response.json({ key: MYCO_TOKENS.link.format('k'.repeat(43)), expiresAt: NOW_MS + 3_600_000 }, { status: 201 }) });
+    mount(PEOPLE);
+    fireEvent.click(within(await personMenu('Lin')).getByRole('menuitem', { name: 'Connect GitHub' }));
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Connect a GitHub account to Lin' })).getByRole('button', { name: 'Create link' }));
+    const ready = await screen.findByRole('dialog', { name: 'Link ready' });
+    expect(ready.querySelector('code')?.textContent).toBe(`${window.location.origin}/link#${MYCO_TOKENS.link.format('k'.repeat(43))}`);
+    fireEvent.keyDown(ready, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    fireEvent.click(within(await personMenu('Lin')).getByRole('menuitem', { name: 'Connect GitHub' }));
+    expect((await screen.findByRole('dialog', { name: 'Connect a GitHub account to Lin' })).querySelector('code')).toBeNull();
+  });
 });
 
 describe('machines', () => {
-
   it('offers the folders a machine captures on its own, and saves only what changed', async () => {
     const puts: { path: string; body: unknown }[] = [];
     let roots: string[] = ['~/Repos'];

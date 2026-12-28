@@ -10,7 +10,7 @@ import { dashboardMe } from '../helpers/dashboard-permissions';
 import { hostedStorage } from '../helpers/storage-answer';
 import { dateTimeWords } from '@goondocks/myco-shared/time-words';
 import { beforeAll, afterEach, describe, expect, it } from 'bun:test';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
@@ -197,7 +197,6 @@ const connection = (label: string): HTMLElement => {
 const statusOf = (leaf: string) => document.querySelector(`[data-setting-status="${leaf}"]`)?.textContent;
 
 describe('Settings, in eight sections', () => {
-
   it('patches and resets one task tier while keeping newer sibling fields', async () => {
     const initial = {
       'title-summary': { reasoningLevel: 'low', schedule: { maxRunsPerDay: 4 }, harness: 'claude-code', model: 'haiku' },
@@ -329,14 +328,17 @@ describe('Settings, in eight sections', () => {
     const { sent } = server(base({
       '/api/settings': () => { reads++; return Response.json(leaves({ 'instructions.template': { value: current, revision } })); },
       '/api/settings/instructions.template': () => {
-        current = 'saved by another editor'; revision = '8';
         return Response.json({ applied: false, reason: 'conflict', leaf: 'instructions.template', revision: 8 }, { status: 409 });
       },
     }));
-    mount('/settings/advanced#cortex');
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    mount('/settings/advanced#cortex', client);
     const field = await screen.findByLabelText('Session-start instructions');
     const row = field.closest('[data-setting]') as HTMLElement;
     fireEvent.change(field, { target: { value: 'my stale draft' } });
+    // Someone else saves while this is being typed, and the page reads their change before Save is pressed.
+    current = 'saved by another editor'; revision = '8';
+    await act(() => client.refetchQueries({ queryKey: ['settings'] }));
     fireEvent.click(within(row).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0]!.headers['if-match']).toBe('7');
@@ -365,7 +367,6 @@ describe('Settings, in eight sections', () => {
     expect(sent.map((s) => s.path)).toEqual(['/api/settings/cortex.spores.inject_on_prompt_submit', '/api/settings/agent.scheduled_tasks_active_window_days']);
   });
 
-
   it('saves the task overrides document on Save, and refuses one that is not JSON before it leaves', async () => {
     const { sent } = server(base({ '/api/settings/agent.tasks': () => Response.json({ applied: true }) }));
     mount('/settings/models#advanced');
@@ -378,6 +379,19 @@ describe('Settings, in eight sections', () => {
     fireEvent.click(within(row).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0]).toMatchObject({ path: '/api/settings/agent.tasks', body: { value: { 'title-summary': { harness: 'codex' } } } });
+  });
+
+  it('adds a path the code map leaves out beside the ones already there', async () => {
+    const { sent } = server(base({
+      '/api/settings': () => Response.json(leaves({ 'cortex.canopy.exclude.patterns': { value: ['fixtures'], updatedBy: ADA, updatedAt: NOW } })),
+      '/api/settings/cortex.canopy.exclude.patterns': () => Response.json({ applied: true }),
+    }));
+    mount('/settings/advanced#code-map');
+    const add = await screen.findByLabelText('Add to paths left out');
+    fireEvent.change(add, { target: { value: '**/*.generated.ts' } });
+    fireEvent.click(within(add.closest('[data-setting]') as HTMLElement).getByRole('button', { name: 'Add' }));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toMatchObject({ body: { value: ['fixtures', '**/*.generated.ts'] } });
   });
 
   /**
@@ -430,7 +444,6 @@ describe('Settings, in eight sections', () => {
 });
 
 describe('Titles and search', () => {
-
   it('lists each bundled provider by name, chooses one in one write, and shows its model and whether its key can answer', async () => {
     const anthropic = QUICK_JOBS_PROVIDERS.find((provider) => provider.id === 'anthropic')!;
     const answering = (key: string) => ({ ...HOSTED_QUICK_JOBS, answeredBy: 'provider', providers: providerChoices(key),
@@ -552,7 +565,6 @@ describe('Connections', () => {
 const STATUS = (budget: Record<string, unknown>) => Response.json({ workers: { available: true, fleet: [] }, budget: { active: true, reason: null, dailyUsd: 30, automaticUsd: 4, manualUsd: 0.56, liveUsd: 0, unconfirmed: null, heldHeads: [], pricedExposure: null, state: 'ready', ...budget } });
 
 describe('When it works, how much, and where', () => {
-
   it('saves a typed budget against the revision it was read at, so a newer change by someone else refuses it', async () => {
     let revision = '5';
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });

@@ -55,7 +55,6 @@ function mount(role: 'admin' | 'member', initial: RunnerRow = RUNNER,
 const MACHINE = '/settings/people/runners/rn_mini';
 
 describe('a runner’s machine page', () => {
-
   it('turns the runner off, removes it on its own, and replaces its registration through the device flow', async () => {
     const writes = mount('admin', RUNNER, { route: MACHINE });
     fireEvent.click(await screen.findByRole('switch', { name: 'homelab-mini runs Myco’s work' }));

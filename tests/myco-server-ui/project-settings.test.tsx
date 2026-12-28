@@ -10,7 +10,6 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
-
 import App from '../../packages/myco-server/ui/src/App';
 import { AppearanceProvider } from '../../packages/myco-server/ui/src/providers/appearance';
 import { TASK_DESCRIPTIONS } from './task-fixture';
@@ -102,7 +101,6 @@ async function openMenu(name: string) {
 }
 
 describe('a project\'s settings', () => {
-
   it('lets an admin preview curation while it is off, reading each outcome and refusal and continuing from where the last answer left off', async () => {
     const first = { version: 2, projectId: P, position: { after_at: 1 }, shown: ['decision-a'] };
     const further = { version: 2, projectId: P, position: { after_at: 2 }, shown: [] };
@@ -153,8 +151,17 @@ describe('a project\'s settings', () => {
   });
 });
 
-describe('the repository', () => {
+it('saves release tracking as one write, at the revision it was read, with every rule it had', async () => {
+  const form = { enabled: true, productionRefs: ['refs/tags/myco/v*'], integrationRefs: ['main'], packageMap: [{ pathGlob: 'packages/myco/', tagPattern: 'refs/tags/myco/v*' }], includeUnknown: true, maxLookups: 50, revision: 'rev_1' };
+  const { sent } = server(base({ [`${api}/release-provenance`]: () => Response.json({ releaseProvenance: { ...RELEASES, ...form } }) }));
+  mount(`/p/${P}/settings`);
+  fireEvent.click(await screen.findByRole('button', { name: 'Edit release tracking' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Save release tracking' }));
+  await waitFor(() => expect(sent).toHaveLength(1));
+  expect(sent[0]!.body).toEqual(form);
+});
 
+describe('the repository', () => {
   it('shows what is connected, offers only approved installations, and approves an account by its installation', async () => {
     const { sent } = server(base({
       [`PUT ${api}/repository`]: () => Response.json({ repository: REPOSITORY, disconnected: null, appConfigured: true }),
@@ -223,7 +230,6 @@ describe('the repository', () => {
 });
 
 describe('access keys', () => {
-
   it('adds a key and shows it once: closing forgets it, and reopening offers the form again', async () => {
     const made = Promise.withResolvers<Response>();
     const { sent } = server(base({ [`POST ${api}/grants`]: () => made.promise }));

@@ -88,7 +88,6 @@ const findCard = (kind: string) => waitFor(() => { const found = card(kind); if 
 const location = () => screen.getByTestId('location').textContent;
 
 describe('Myco’s work', () => {
-
   it('surfaces a failed per-task run read with a retry', async () => {
     server({
       ...week(),

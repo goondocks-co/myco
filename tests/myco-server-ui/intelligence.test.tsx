@@ -17,7 +17,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import App from '../../packages/myco-server/ui/src/App';
 import { AppearanceProvider } from '../../packages/myco-server/ui/src/providers/appearance';
 import { forgetProject } from '../../packages/myco-server/ui/src/lib/project-memory';
-import { ADMIN, HOUR, MEMBER, MEMBERS, MINUTE, NOW, P, PROJECTS, runDetail, S1, S2, sessionAnswer, STUDIO_ID, TASK_RUNS, WEEK_SPORES, WEEK_WORK } from '../helpers/work-fixture';
+import { ADMIN, HOUR, MEMBER, MEMBERS, MINUTE, NOW, P, PROJECTS, runDetail, S1, S2, sessionAnswer, STUDIO_ID, TASK_RUNS, taskRunsFor, WEEK_SPORES, WEEK_WORK } from '../helpers/work-fixture';
 import type { WorkAnswer } from '../../packages/myco-server/ui/src/features/today/wire';
 import type { TaskStartPreview } from '../../packages/myco-server/ui/src/features/tasks/wire';
 import { RunPanel } from '../../packages/myco-server/ui/src/features/work/RunPanel';
@@ -118,7 +118,6 @@ async function settled(dialog: HTMLElement): Promise<HTMLElement> {
 }
 
 describe('running a task by hand', () => {
-
   it('sends one dispatch however fast the confirming button is clicked', async () => {
     let answer: (value: Response) => void = () => undefined;
     const { sent } = server(routes({ dispatch: () => new Promise<Response>((resolve) => { answer = resolve; }) as unknown as Response }));
@@ -161,6 +160,26 @@ describe('running a task by hand', () => {
     await waitFor(() => expect(sent).toEqual([{ path: '/api/harness/dispatch', body: { projectId: P, task: 'canopy-map' } }]));
     const started = await waitFor(() => { const line = document.querySelector('[data-started]'); if (line === null) throw new Error('not yet'); return line as HTMLElement; });
     expect(within(started).getByRole('link', { name: 'Open the run →' }).getAttribute('href')).toBe(`/p/${P}/work/runs/run_new0000001`);
+  });
+});
+
+describe('one run in its panel', () => {
+  it('says a run with no record of its reads has none, never that it read nothing', async () => {
+    server(routes({ detail: { [`/api/projects/${P}/runs/run_7d1e2f3a40`]: () => Response.json(runDetail(TASK_RUNS['title-summary']![0]!, {})) } }));
+    mount(`/p/${P}/work/runs/run_7d1e2f3a40`);
+    const read = await within(await panel()).findByRole('region', { name: 'Sessions it read' });
+    expect(read.querySelector('[data-no-record]')!.textContent).toBe('No session reads were recorded. This does not mean it read no sessions.');
+  });
+
+  it('names another member’s machine as theirs, never by its name or its id', async () => {
+    const linRun = taskRunsFor(MEMBER.member.id)['extract-curate']![2]!;
+    server(routes({ who: MEMBER, detail: { [`/api/projects/${P}/runs/run_a2c4e6f801`]: () => Response.json({ ...READ_AND_WROTE, run: { ...READ_AND_WROTE.run, worker: linRun.worker } }) } }));
+    mount(`/p/${P}/work/runs/run_a2c4e6f801`);
+    const open = await panel();
+    await within(open).findByRole('heading', { level: 2 });
+    expect(open.querySelector('[data-run-technical]')!.textContent).toContain('Ada’s machine');
+    expect(open.textContent).not.toContain('Ada’s studio Mac');
+    expect(open.textContent).not.toContain(STUDIO_ID);
   });
 });
 

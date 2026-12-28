@@ -23,7 +23,6 @@ const DAY = 24 * HOUR;
 /** Tuesday, September 29 2026, 16:00 local. */
 const NOW = new Date(2026, 8, 29, 16, 0, 0).getTime();
 
-
 const ADMIN = { sub: '1', login: 'ada', member: { id: 'mem_q3Vb8xRk2LmT7wYz', label: 'Ada', role: 'admin' as const } };
 const PROJECTS = { projects: [
   { projectId: 'proj_6d79636f3a3e1c0b', name: 'Myco', createdAt: 0, sessionCount: 3, lastActivityAt: NOW },
@@ -97,7 +96,19 @@ afterEach(() => { window.matchMedia = originalMatchMedia; });
 /** Visible text carrying a raw id, outside the facts panel and the test's own location probe. */
 const rawIdsInPage = (): string[] => rawIdsIn(document.body, ['[data-testid="location"]']);
 
+const cards = () => [...document.querySelectorAll<HTMLElement>('[data-spore-stream] li[data-spore]')];
+
 describe('the spore stream', () => {
+  it('reads the next page by the cursor the last one answered, listing a repeated spore once', async () => {
+    const [first, second, third] = ROWS;
+    server(base({
+      '/api/spores?status=active&limit=25': () => stream([first, second], 3, FACETS, 'c1'),
+      '/api/spores?status=active&limit=25&cursor=c1': () => stream([second, third], 3, null),
+    }));
+    mount('/knowledge');
+    fireEvent.click(await screen.findByRole('button', { name: 'Show more' }));
+    await waitFor(() => expect(cards()).toHaveLength(3));
+  });
 
   it('never says no spores match while older ones follow a page the filters emptied: Show more reads them', async () => {
     const hit = (id: string, title: string) => ({ id, type: 'spore', title, preview: '', score: 1, created_at: NOW - MINUTE, projectId: MYCO });

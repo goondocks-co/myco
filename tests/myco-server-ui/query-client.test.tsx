@@ -3,7 +3,6 @@ import { ApiError, refusedWords, SignedOutError } from '../../packages/myco-serv
 import { shouldRetry } from '../../packages/myco-server/ui/src/lib/query-client';
 
 describe('dashboard query retry', () => {
-
   it('says in words what became of a refused change, the server\'s own sentence only where it wrote one for a person', () => {
     const said = (status: number, body: unknown = null, read = false) => refusedWords(new ApiError(status, body, null, read));
     expect(said(400, { error: 'bad_request', reason: 'prose for an operator' })).toBe('The server did not accept that. Nothing was changed.');

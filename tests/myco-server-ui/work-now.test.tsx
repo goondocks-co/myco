@@ -39,7 +39,6 @@ function wrap(client: QueryClient) {
 }
 
 describe('Myco’s work now', () => {
-
   it('says each part is empty, and names a part the server could not read without hiding the others', () => {
     render(<WorkNow answer={{ ...ANSWER, running: [], runningTotal: 0, needsYou: [], unavailable: ['needsYou'] }} pending={false} error={null} onRetry={() => {}} now={NOW} projectName={() => null} />, { wrapper: wrap(new QueryClient()) });
     expect(screen.getByText('Nothing is running right now.')).toBeTruthy();
@@ -49,7 +48,6 @@ describe('Myco’s work now', () => {
 });
 
 describe('the shared live refresh', () => {
-
   it('re-reads only the open reads that follow a mark that moved', async () => {
     globalThis.setInterval = ((handler: TimerHandler, ms?: number, ...args: unknown[]) =>
       originalSetInterval(handler, ms === TICK_MS || ms === RUNNING_TICK_MS ? 20 : ms, ...args)) as typeof setInterval;

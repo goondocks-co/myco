@@ -50,6 +50,12 @@ function mount(path: string) {
 }
 
 describe('Projects', () => {
+  it('says it is loading while the list is unread, never that there are no projects', async () => {
+    server(base([], { '/api/projects': () => new Promise<Response>(() => undefined) as unknown as Response }));
+    mount('/projects');
+    expect(await screen.findByRole('status', { name: 'Loading projects' })).toBeTruthy();
+    expect(screen.queryByText('No projects yet.')).toBeNull();
+  });
 
   it('asks before archiving, names the consequence, and posts the archive', async () => {
     const { posts } = server(base([LIVE], { '/api/projects/live/archive': () => Response.json({ archived: true, archivedBy: 'mem_1' }) }));

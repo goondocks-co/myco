@@ -85,7 +85,6 @@ function deployment(viewer: ReturnType<typeof me>, credentials: CredentialRow[],
 const machinePage = (machineId: string) => `/settings/people/machines/${machineId}`;
 
 describe('People and machines', () => {
-
   it('keeps the first machine activity page with an error and retry when the next page fails', async () => {
     let failNext = true;
     deployment(me(ADA, 'Ada', 'admin'), [credential()], {

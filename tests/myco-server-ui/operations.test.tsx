@@ -73,7 +73,7 @@ describe('automatic recovery under Backups', () => {
   });
   const recoveryBase = { supported: true, configured: true, ready: true, intervalHours: 6, dueAt: null, due: false, latest: null, available: { state: 'none' }, idleBecause: null };
 
-  it('offers to forget an earlier export only where the last attempt failed waiting on it, behind a confirm (#1493 G3)', async () => {
+  it('offers to forget an earlier export only where the last attempt failed waiting on it, behind a confirm', async () => {
     const failed = (error: string, unsettledExport?: { attempt: number; forgettableAt: number }) => ({
       ...RECOVERY({ ...recoveryBase, latest: { attempt: 4, stage: 'failed', startedAt: Date.parse('2026-09-18T09:00:00.000Z'), failure: error } }),
       attempt: 4, stage: 'failed', error, ...(unsettledExport === undefined ? {} : { unsettledExport }),
@@ -131,6 +131,7 @@ describe('automatic recovery under Backups', () => {
       expect(words).not.toContain('recoverable');
       expect(words.length).toBeGreaterThan(10);
     }
+    expect(availableWords({ state: 'staged', attempt: 2, prefix: 'staging/2', needs: 'x' })).toContain('It is not a recovery artifact yet');
     expect(cadenceWords({ ...recoveryBase, supported: false, configured: false } as never, Date.now())).toContain('doesn’t run on this server');
     expect(latestWords({ ...recoveryBase, latest: null } as never)).toContain('No attempt has run yet');
   });

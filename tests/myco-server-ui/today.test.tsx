@@ -213,7 +213,6 @@ const timeline = async () => screen.findByRole('list', { name: 'What happened' }
 const items = (list: HTMLElement) => [...list.querySelectorAll<HTMLElement>(':scope > li')];
 
 describe('Today', () => {
-
   it('says the day held more than it read instead of calling it quiet', async () => {
     let pages = 0;
     server({ ...day({ work: { ...WORK, timeline: [] }, spores: { spores: [], total: 0 } }), '/api/sessions': () => { pages += 1; return Response.json({ rows: [], cursor: `c${pages}` }); } });
@@ -346,9 +345,8 @@ describe('Today', () => {
   });
 });
 
-
 describe('dashboard honesty gates', () => {
-  it('finding 3: Today names a failed supporting spore read rather than a quiet timeline', async () => {
+  it('Today names a failed supporting spore read rather than a quiet timeline', async () => {
     server({ ...day({ sessions: { rows: [], cursor: null }, work: { ...WORK, timeline: [] } }), '/api/spores': () => Response.json({ error: 'unavailable' }, { status: 503 }) });
     mount('/');
     await screen.findAllByRole('alert');
@@ -356,7 +354,7 @@ describe('dashboard honesty gates', () => {
     expect(screen.getAllByRole('button', { name: 'Retry' }).length).toBeGreaterThan(0);
   });
 
-  it('finding 3: a failed refresh labels retained capture and attention on desktop and phone', async () => {
+  it('a failed refresh labels retained capture and attention on desktop and phone', async () => {
     for (const width of [1280, 390]) {
     screenWidth(width);
     let failed = false;

@@ -69,7 +69,6 @@ function mount(path: string) {
 const location = () => screen.getByTestId('location').textContent;
 
 describe('the dashboard shell', () => {
-
   it('serves the link page to a signed-in non-member: the confirm names the member the key was minted for, and the key is never sent until confirmed', async () => {
     const posts: unknown[] = [];
     let label = 'laptop';
@@ -93,6 +92,13 @@ describe('the dashboard shell', () => {
     expect((await screen.findByText(/to the member this link names\?$/)).textContent).toMatch(/^Connect @\S+ to the member this link names\?$/);
     window.sessionStorage.clear();
   });
+});
+
+it('refuses a malformed invitation before offering a command to run', async () => {
+  window.location.hash = '#$(touch%20fixture)';
+  mount('/join');
+  expect(await screen.findByRole('heading', { name: 'This link carries no valid invitation' })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Copy' })).toBeNull();
 });
 
 describe('signing out', () => {

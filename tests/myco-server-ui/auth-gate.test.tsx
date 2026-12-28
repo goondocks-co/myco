@@ -52,7 +52,6 @@ function mount(path: string) {
 }
 
 describe('the auth gate', () => {
-
   it('a session that ends while the dashboard is open hands the view back to the gate, asking /auth/me once more and no more', async () => {
     let signedIn = true;
     const { asked } = server({

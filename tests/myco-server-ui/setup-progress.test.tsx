@@ -30,7 +30,6 @@ function mount(role: 'admin' | 'member' = 'admin', answer: () => Response = () =
 const item = (id: string) => document.querySelector(`[data-setup-item="${id}"]`)!;
 
 describe('Get started checklist', () => {
-
   it('does not keep green ticks when a refresh fails or an observation changes', async () => {
     let answer = steps(ADMIN_STEPS.filter(id => id !== 'owner'), { repositoriesConnected: 1 });
     let failed = false;

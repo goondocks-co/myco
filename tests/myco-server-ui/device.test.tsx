@@ -19,7 +19,6 @@ function mount(path = '/device') {
 }
 
 describe('device approval page', () => {
-
   for (const decision of ['approve', 'deny']) {
     it(`shows the code, machine, OS and IP before ${decision}, and posts only the human code`, async () => {
       const calls: Array<{ url: string; body: unknown }> = [];
@@ -76,6 +75,12 @@ describe('device approval page', () => {
     await waitFor(() => expect((screen.getByText('Check machine') as HTMLButtonElement).disabled).toBe(false));
     expect(screen.queryByText('SSH laptop')).toBeNull();
     expect(screen.queryByText('Approve this machine')).toBeNull();
+    fireEvent.click(screen.getByText('Check machine'));
+    expect(await screen.findByText('New machine')).toBeTruthy();
+    // Changing the code once a machine is shown takes the machine and its Approve away until that code is checked.
+    fireEvent.change(screen.getByLabelText('Code from your terminal'), { target: { value: 'LMNP-3456' } });
+    expect(screen.queryByText('Approve this machine')).toBeNull();
+    fireEvent.change(screen.getByLabelText('Code from your terminal'), { target: { value: 'GHJK-6789' } });
     fireEvent.click(screen.getByText('Check machine'));
     expect(await screen.findByText('New machine')).toBeTruthy();
     fireEvent.click(screen.getByText('Approve this machine'));

@@ -3,7 +3,7 @@
  * starts, a change by someone else, a list for one runner, and what a reader who is no administrator is shown.
  */
 import { afterEach, describe, expect, it } from 'bun:test';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import App from '../../packages/myco-server/ui/src/App';
@@ -142,10 +142,12 @@ describe('the list of who does Myco’s work', () => {
 
   it('never undoes over a change someone else made after the save', async () => {
     const server = agentsServer('ended', { now: NOW });
-    open(server);
+    const { client } = open(server);
     await press('Move Codex up');
     await screen.findByRole('button', { name: 'Undo' });
     server.elsewhere((list) => { list.entries.pop(); });
+    // The page has read their change by the time Undo is pressed.
+    await act(() => client.refetchQueries({ queryKey: ['agents-list'] }));
     await press('Undo');
     expect((await screen.findByRole('alert')).textContent).toContain('Someone else changed the list after you');
     expect(server.list().entries.map(({ agent }) => agent)).toEqual(['codex']);
