@@ -6,6 +6,8 @@ import path from 'node:path';
 import { parse as parseToml } from 'smol-toml';
 import { REGISTRY_VERSION, writeRegistryEntry } from '@myco/member/registry.js';
 import { loadManifests, resolvePackageRoot } from '@myco/symbionts/detect.js';
+import { hookCommands } from '@myco/symbionts/member-hooks.js';
+import { hookNameInCommand } from '@myco/member/constants.js';
 import { SymbiontInstaller } from '@myco/symbionts/installer.js';
 import { claimSubsystem, releaseSubsystemClaim, resolveClaimsHome, SYMBIONT_CONFIG_SUBSYSTEM } from '@myco/member/subsystem-claim.js';
 import { tempMycoHome } from '../member/helpers/server.js';
@@ -143,6 +145,16 @@ describe('member-global lifecycle contracts', () => {
       expect(member.memberRegistrationCurrent()).toBe(true);
       const first = snapshot();
       expect(Object.keys(first).length).toBeGreaterThan(0);
+      const commands = hookCommands(member.renderMemberHooks('registry') ?? {});
+      // Capture is filed under the agent a hook names: a hook copied from another agent files it there.
+      expect(commands.filter(command => command.match(/--symbiont\s+(\S+)/)?.[1] !== manifest.name)).toEqual([]);
+      const hooks = commands.map(command => hookNameInCommand(command));
+      // An agent whose plugin captures installs no such hooks.
+      if (commands.length > 0 && manifest.capabilities?.turnRowSource === 'transcript') {
+        // Its transcript is what is captured: it is registered at the start and sent at each turn's end, and no hook writes a call it holds a second time.
+        expect(hooks).toEqual(expect.arrayContaining(['session-start', 'stop']));
+        if (manifest.capabilities.transcriptFidelity !== 'no_tool_results' && !manifest.capabilities.promptRecallToolDelivery) expect(hooks).not.toContain('post-tool-use');
+      }
       member.install();
       expect(snapshot()).toEqual(first);
       member.uninstallMemberRegistration();

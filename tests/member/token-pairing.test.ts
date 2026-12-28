@@ -3,6 +3,8 @@ import fs from 'node:fs';
 import { drainBacklog } from '@myco/member/backlog.js';
 import { unboundedBudget } from '@myco/member/budget.js';
 import { sessionStartEvent } from '@myco/member/envelope.js';
+import { seedMachineSettings } from '@myco/member/machine-settings.js';
+import { refreshMembership } from '@myco/member/refresh.js';
 import { REGISTRY_VERSION, writeDeploymentMembership } from '@myco/member/registry.js';
 import { updateSessionState } from '@myco/member/session-state.js';
 import { MemberSpool } from '@myco/member/spool.js';
@@ -198,5 +200,19 @@ describe('member destination token pairing', () => {
     expect(await spool.drainSession(sessionId, new ServerClient({ serverUrl: A, projectId: PROJECT, token: 'token-a-rotated' }, fetch), unboundedBudget()))
       .toMatchObject({ acked: 1, remaining: 0 });
     expect(fetches).toBe(1);
+  });
+
+  it('sends another Deployment\'s token with no question about settings and no renewal', async () => {
+    let calls = 0;
+    const fetch = async (): Promise<Response> => { calls += 1; throw new Error('unexpected network request'); };
+    const mycoHome = tempMycoHome();
+    membership(mycoHome, A, 'token-a');
+    membership(mycoHome, B, 'token-b');
+    expect(await seedMachineSettings({ serverUrl: A, token: 'token-b' }, { mycoHome, fetch })).toBe(false);
+    for (const nonRotating of [false, true]) {
+      writeDeploymentMembership({ serverUrl: A, token: 'token-b', machineId: 'machine_pairing', joinedAt: 1, updatedAt: 1, nonRotating }, { mycoHome });
+      await expect(refreshMembership(A, { mycoHome, fetch, budget: unboundedBudget(), force: true })).rejects.toThrow('belongs to another Deployment');
+    }
+    expect(calls).toBe(0);
   });
 });

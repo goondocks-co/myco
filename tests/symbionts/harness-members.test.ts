@@ -137,8 +137,11 @@ it('keeps shared skills when the provision record and destination cannot be read
   const deps = { cwd: scratch, mycoHome, env: {}, stdout: () => {}, stderr: () => {} };
   await memberCli(['provision', 'codex', '--server', 'https://myco.example'], deps);
   await memberCli(['provision', 'copilot', '--server', 'https://myco.example'], deps);
-  fs.writeFileSync(provisionRecordPath(mycoHome), '{torn');
-  expect(() => recordProvision(mycoHome, { version: 'two', serverUrl: 'https://myco.example', agents: ['cursor'] })).toThrow();
+  for (const unreadable of ['{"agents":"codex"}', '{torn']) {
+    fs.writeFileSync(provisionRecordPath(mycoHome), unreadable);
+    expect(() => recordProvision(mycoHome, { version: 'two', serverUrl: 'https://myco.example', agents: ['cursor'] })).toThrow();
+    expect(fs.readFileSync(provisionRecordPath(mycoHome), 'utf8')).toBe(unreadable);
+  }
   fs.rmSync(path.join(mycoHome, 'member', 'deployments'), { recursive: true, force: true });
   fs.rmSync(path.join(mycoHome, 'member', 'registry'), { recursive: true, force: true });
   await memberCli(['provision', '--remove', 'copilot'], deps);

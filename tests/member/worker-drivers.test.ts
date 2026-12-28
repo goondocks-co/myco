@@ -7,6 +7,7 @@ import { HARNESSES, offerable } from '@myco/runner/harnesses.js';
 import { offerOf } from '@myco/runner/detect.js';
 import { discardRunDir, MCP_SERVER_NAME, RUN_INSTRUCTIONS_FILES, writeRunDir } from '@myco/runner/mcp-config.js';
 import { PROJECT_HEADER, PROTOCOL_HEADER } from '@myco/member/constants.js';
+import { HARNESS_CREDENTIALS } from '@goondocks/myco-shared/harness-providers';
 
 const CONNECTION = { serverUrl: 'https://deployment.example', projectId: 'proj_1', runToken: 'tok_run_secret_value' };
 
@@ -25,6 +26,13 @@ describe('the harness manifest', () => {
 });
 
 describe('the run credential', () => {
+  it('gives each agent the key of its own provider, from its own slot', () => {
+    expect(Object.fromEntries(Object.entries(HARNESS_CREDENTIALS).map(([id, held]) => [id, [held.provider, held.slot]]))).toEqual({
+      'claude-code': ['anthropic', 'anthropic'], codex: ['openai', 'codex'], opencode: ['anthropic', 'anthropic'], antigravity: ['google', null],
+    });
+    expect(Object.keys(HARNESS_CREDENTIALS).sort()).toEqual(HARNESSES.map((harness) => harness.id).sort());
+  });
+
   it('reaches the run\'s own configuration file and nothing else, readable only by the worker', () => {
     const root = mkdtempSync(join(tmpdir(), 'myco-worker-'));
     const { scratchDir, mcpConfigPath } = writeRunDir(root, 'run_1', CONNECTION);

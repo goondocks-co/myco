@@ -4,6 +4,7 @@ import { describe, it, expect } from 'bun:test';
 
 import { BUNDLED_MANIFESTS } from '@myco/symbionts/manifests.generated.js';
 import { expandRoot } from '@myco/symbionts/transcript-discovery.js';
+import { isMemberStatePath } from '@myco/member/import.js';
 import { memberOwnedTranscriptRoots } from '@myco/member/retention.js';
 import { pluginTestEnv, snippetModule } from '../support/plugin-snippet.js';
 
@@ -31,6 +32,9 @@ describe('native plugin transcripts', () => {
           .toEqual({ root, insidePruned: false });
       }
     }
+    // Nor does the import read, for any agent, a folder Myco keeps its own state in.
+    expect(BUNDLED_MANIFESTS.flatMap((m) => m.capture?.transcriptDiscovery?.roots ?? [])
+      .filter((root) => isMemberStatePath(`${expandRoot(root, ENV)}/any/file.jsonl`, ENV.MYCO_HOME!))).toEqual([]);
   });
 });
 

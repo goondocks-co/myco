@@ -4,16 +4,16 @@
  * on is asserted here against the worker's own exports.
  */
 import { describe, expect, it } from 'bun:test';
-import { MIN_COMPAT_MEMBER_PROTOCOL, PROTOCOL_HEADER as SERVER_PROTOCOL_HEADER, SERVER_PROTOCOL } from '@myco-server-worker/constants.js';
+import { MAX_BLOB_BYTES, MIN_COMPAT_MEMBER_PROTOCOL, PROTOCOL_HEADER as SERVER_PROTOCOL_HEADER, SERVER_PROTOCOL } from '@myco-server-worker/constants.js';
 import { CLASSIFIERS, UNAVAILABLE } from '@myco-server-worker/telemetry.js';
 import { JOIN_PATH as SERVER_JOIN_PATH } from '@myco-server-worker/constants.js';
 import { ENROLLMENT_KEY_PATTERN as SERVER_ENROLLMENT_KEY_PATTERN } from '@myco-server-worker/auth/enrollment.js';
-import { CHANNELS as SERVER_CHANNELS, PRODUCER_GRAMMAR } from '@myco-server-worker/ingest/envelope.js';
+import { CHANNELS as SERVER_CHANNELS, MAX_PAYLOAD_BYTES, PRODUCER_GRAMMAR } from '@myco-server-worker/ingest/envelope.js';
 import { KINDS, kindSpec, PROMPT_ORIGINS as SERVER_PROMPT_ORIGINS } from '@myco-server-worker/ingest/kinds.js';
-import { LAUNCH_PARENT_FEATURE, MYCO_TOOL_RESULT_FEATURE, TOOL_RESULT_REASON_FEATURE, MEMBER_KINDS, PROMPT_ORIGINS } from '@goondocks/myco-shared/member-protocol';
+import { FEATURE_KINDS, LAUNCH_PARENT_FEATURE, MYCO_TOOL_RESULT_FEATURE, TOOL_RESULT_REASON_FEATURE, MEMBER_KINDS, PROMPT_ORIGINS } from '@goondocks/myco-shared/member-protocol';
 import { CaptureRuleSchema } from '@goondocks/myco-shared/capture-rule-schema';
-import { ENROLLMENT_KEY_PATTERN, JOIN_PATH, REFUSAL_SUBJECT, MEMBER_CODES, MEMBER_PROTOCOL, PROTOCOL_HEADER, RETIRED_SERVER_CODES } from '@myco/member/constants.js';
-import { BOUNDS, producerIdentifier, wireOrigin } from '@myco/member/envelope.js';
+import { ENROLLMENT_KEY_PATTERN, JOIN_PATH, REFUSAL_SUBJECT, MEMBER_CODES, MEMBER_INLINE_TEXT_MAX_BYTES, MEMBER_PROTOCOL, PROTOCOL_HEADER, RETIRED_SERVER_CODES, TRANSCRIPT_SLICE_BYTES } from '@myco/member/constants.js';
+import { BOUNDS, OUTBOUND_CHANNELS, producerIdentifier, wireOrigin } from '@myco/member/envelope.js';
 import { HOOK_CONFIG } from '@myco/hooks/hook-config.generated.js';
 import { getPluginVersion } from '@myco/version.js';
 
@@ -160,6 +160,13 @@ describe('member ↔ worker pins', () => {
   it('changes the kinds a member ships only with a member protocol bump, and ships only kinds the worker catalogues', () => {
     expect({ protocol: MEMBER_PROTOCOL, memberKinds: [...MEMBER_KINDS].sort() as readonly string[] }).toEqual({ protocol: MEMBER_PROTOCOL, memberKinds: FINAL_SHAPE_BY_PROTOCOL[MEMBER_PROTOCOL]?.memberKinds });
     expect(MEMBER_KINDS.filter((kind) => kindSpec(kind) === null)).toEqual([]);
+  });
+
+  it('sends nothing the worker would refuse for good: its channels are known, its sizes are under the caps, and a kind only newer servers know is sent to none that did not name it', () => {
+    expect(OUTBOUND_CHANNELS.filter((channel) => !SERVER_CHANNELS.has(channel))).toEqual([]);
+    expect(MEMBER_INLINE_TEXT_MAX_BYTES).toBeLessThan(MAX_PAYLOAD_BYTES);
+    expect(TRANSCRIPT_SLICE_BYTES).toBeLessThanOrEqual(MAX_BLOB_BYTES);
+    expect(KINDS.map((kind) => kind.name).sort()).toEqual([...MEMBER_KINDS, ...Object.values(FEATURE_KINDS)].sort());
   });
 
   it('sends every origin a capture rule can set as a prompt origin the worker admits', () => {
