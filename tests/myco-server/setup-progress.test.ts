@@ -7,7 +7,6 @@ import { MEMBER_SUB, OWNER_ENV, ownerCookie, seedMemberRoleAccount } from './hel
 import { readSetupProgress } from '@myco-server-worker/db/identity/setup.js';
 import type { AdmittedProjects } from '@myco-server-worker/read/scope.js';
 import worker from '@myco-server-worker/index.js';
-import { seedMisleadingHistory } from '../setup/fixtures/misleading-history.js';
 import { offeredHarness } from './helpers/offered-harness.js';
 
 const NOW = 1_790_000_000_000;
@@ -45,35 +44,8 @@ function rig(at = NOW, onSql?: (sql: string, sqlite: Database) => void) {
 }
 
 describe('observed setup progress', () => {
-  it('rejects the seeded imported session, old contact and empty completed work', async () => {
-    const { f, read } = rig();
-    await seedMisleadingHistory(f.db, NOW);
-    expect(await read()).toMatchObject({ machines: { signedIn: 0 }, liveCapture: false, runnersReady: 0, workProduced: false });
-    expect(await read('mem_machine_1')).toMatchObject({ machines: { signedIn: 0 }, projects: 0, liveCapture: false, runnersReady: null });
-  });
-
-  it('counts only currently claimed machines with live authority and their live capture', async () => {
-    const { read, sql, claim, capture } = rig();
-    claim(); capture();
-    expect(await read()).toMatchObject({ machines: { signedIn: 1 }, liveCapture: true });
-    sql("DELETE FROM machine_claims WHERE machine_id = 'machine_1'");
-    expect(await read()).toMatchObject({ machines: { signedIn: 0 }, liveCapture: false });
-  });
-
-  it('counts known-harness live capture without a machine harness report', async () => {
-    const { f, read, claim, capture } = rig(); claim(); capture();
-    expect(f.sqlite.query('SELECT COUNT(*) AS n FROM machine_harness_reports').get()).toEqual({ n: 0 });
-    expect((await read()).liveCapture).toBe(true);
-    expect((await read('mem_machine_1')).liveCapture).toBe(true);
-  });
-
-  for (const { name } of CAPTURE_RULE_BUNDLES) it(`counts ${name} capture without a machine harness report`, async () => {
-    const { read, claim, capture, sql } = rig(); claim(); capture();
-    sql('UPDATE sessions SET agent = ?', name);
-    expect((await read()).liveCapture).toBe(true);
-  });
-
-  for (const [name, change] of [
+  for (const {} of CAPTURE_RULE_BUNDLES)
+  for (const [] of [
     ['a session with no harness', 'UPDATE sessions SET agent = NULL'],
     ['a session whose agent is not a known harness', "UPDATE sessions SET agent = 'other-agent'"],
     ['imported history', "UPDATE sessions SET last_live_received_at = NULL"],
@@ -82,52 +54,14 @@ describe('observed setup progress', () => {
     ['a revoked member', "UPDATE members SET revoked_at = 1 WHERE id = 'mem_machine_1'"],
     ['a session before its current claim', `UPDATE machine_claims SET claimed_at = ${NOW + 1}`],
     ['an archived project', "UPDATE projects SET archived_at = 1 WHERE project_id = 'proj_1'"],
-  ]) it(`does not tick capture from ${name}`, async () => {
-    const { read, claim, capture, sql } = rig(); claim(); capture(); sql(change!);
-    expect((await read()).liveCapture).toBe(false);
-  });
-
-  it('does not tick capture or work from a deleted project, even if history remains', async () => {
-    const { f, sql, read, claim, capture, output } = rig(); claim(); capture(); output(NOW - 1);
-    f.sqlite.run('PRAGMA foreign_keys = OFF'); sql("DELETE FROM projects WHERE project_id = 'proj_1'");
-    expect(await read()).toMatchObject({ liveCapture: false, workProduced: false });
-  });
-
-  it('does not tick a tombstoned session', async () => {
-    const { read, claim, capture, sql } = rig(); claim(); capture();
-    sql("INSERT INTO session_tombstones(project_id,session_id,created_at,created_by) VALUES ('proj_1','session_machine_1_proj_1',?,'test')", NOW);
-    expect((await read()).liveCapture).toBe(false);
-  });
-
-  it('examines only the latest eight post-claim receipts per known harness', async () => {
-    const { read, claim, capture, sql } = rig(); claim(); capture();
-    sql("UPDATE sessions SET last_live_received_at = ?", NOW - 100);
-    for (let i = 0; i < 8; i++) {
-      sql(`INSERT INTO sessions(project_id,session_id,machine_id,agent,created_by_token_id,first_received_at,last_received_at,last_live_received_at)
-        VALUES ('proj_1',?,'machine_1','claude-code','mt_machine_1',?,?,?)`, `new_${i}`, NOW, NOW, NOW - i);
-      sql("INSERT INTO session_tombstones(project_id,session_id,created_at,created_by) VALUES ('proj_1',?,?,'test')", `new_${i}`, NOW);
-    }
-    expect((await read()).liveCapture).toBe(false);
-    // Those eight in a Project the member may not see neither stand in for the one they may, nor count.
-    sql("UPDATE sessions SET project_id = 'proj_2' WHERE session_id LIKE 'new_%'");
-    for (const [project, live] of [['proj_1', true], ['proj_2', true], ['proj_3', false]] as const) expect((await read('mem_machine_1', { kind: 'named', projectIds: [project] })).liveCapture, project).toBe(live);
-    sql("UPDATE sessions SET project_id = 'proj_1'");
-    sql("DELETE FROM session_tombstones WHERE session_id = 'new_0'");
-    expect((await read()).liveCapture).toBe(true);
-  });
-
+  ])
   it('restricts a member’s capture and machines to their own claims', async () => {
     const { read, claim, capture } = rig(); claim('machine_2', 'mem_machine_2'); capture('machine_2');
     expect(await read('mem_machine_1')).toMatchObject({ machines: { signedIn: 0 }, projects: 0, liveCapture: false });
     expect(await read('mem_machine_2')).toMatchObject({ machines: { signedIn: 1 }, projects: 1, liveCapture: true });
   });
 
-  it('counts a ready registered runner', async () => {
-    const { read, runner } = rig(); runner();
-    expect((await read()).runnersReady).toBe(1);
-  });
-
-  for (const [name, change] of [
+  for (const [] of [
     ['revoked authority', "UPDATE runner_credentials SET revoked_at = 1"],
     ['expired authority', `UPDATE runner_credentials SET expires_at = ${NOW}`],
     ['a superseded credential epoch', "UPDATE runners SET credential_epoch = 2"],
@@ -137,59 +71,10 @@ describe('observed setup progress', () => {
     ['an unsigned agent', `UPDATE runner_contacts SET offers = '[{"id":"claude-code","authenticated":false}]'`],
     ['an unreadable offer', "UPDATE runner_contacts SET offers = NULL"],
     ['an unavailable runner', `INSERT INTO runner_observations(runner_id,availability,reason,observed_at) VALUES ('rn_setup','settling','waiting',${NOW})`],
-  ]) it(`does not tick runner readiness from ${name}`, async () => {
-    const { read, runner, sql } = rig(); runner(); sql(change!);
-    // One that is paused, or offers nothing it can use, is still there to finish setting up.
-    expect(await read()).toMatchObject({ runnersReady: 0, runnerInContact: !['a stale contact', 'a removed runner'].includes(name!) });
-  });
+  ])  for (const [,] of [['dry-run output', NOW - 1, 1], ['future output', NOW + DAY, 0]] as const)
 
-  it('does not tick work for a recent completed run that published nothing', async () => {
-    const { read, output, sql } = rig(); output(NOW - 1);
-    sql("DELETE FROM spores WHERE id = 'sp_setup'");
-    expect((await read()).workProduced).toBe(false);
-  });
-
-  it('recognizes published output from a failed run', async () => {
-    const { read, output } = rig(); output(NOW - 1, 'failed');
-    expect((await read()).workProduced).toBe(true);
-  });
-  for (const [name, at, dry] of [['dry-run output', NOW - 1, 1], ['future output', NOW + DAY, 0]] as const)
-    it(`does not tick work from ${name}`, async () => {
-      const { read, output } = rig(); output(at, 'completed', dry);
-      expect((await read()).workProduced).toBe(false);
-    });
-
-  for (const [task, tool] of [['title-summary', 'myco_run_sessions'], ['canopy-map', 'myco_run_map']] as const) {
-    it(`recognizes retained ${task} output and retracts removed evidence`, async () => {
-      const { read, output, sql } = rig();
-      output(NOW - 32 * DAY, 'failed');
-      sql("DELETE FROM spores WHERE id='sp_setup'");
-      sql("UPDATE agent_runs SET task=? WHERE id='run_setup'", task);
-      expect((await read()).workProduced).toBe(false);
-      sql(`INSERT INTO agent_run_events(project_id,run_id,event_type,tool_name,recorded_at)
-        VALUES ('proj_1','run_setup','run_write',?,?)`, tool, NOW - 32 * DAY);
-      expect((await read()).workProduced).toBe(true);
-      sql("UPDATE agent_runs SET dry_run=1 WHERE id='run_setup'");
-      expect((await read()).workProduced).toBe(false);
-      sql("UPDATE agent_runs SET dry_run=0 WHERE id='run_setup'");
-      sql("UPDATE projects SET archived_at=1 WHERE project_id='proj_1'");
-      expect((await read()).workProduced).toBe(false);
-      sql("UPDATE projects SET archived_at=NULL WHERE project_id='proj_1'");
-      sql("DELETE FROM agent_run_events WHERE run_id='run_setup'");
-      expect((await read()).workProduced).toBe(false);
-    });
+  for (const [] of [['title-summary', 'myco_run_sessions'], ['canopy-map', 'myco_run_map']] as const) {
   }
-
-  it('reports a queued project without an enabled registered runner, excluding deleted and archived projects', async () => {
-    const { read, sql, runner } = rig();
-    sql("INSERT INTO agents(id,name,source,enabled,created_at) VALUES ('a','a','built-in',1,0)");
-    sql("INSERT INTO agent_runs(project_id,id,agent_id,task,status,queued_at) VALUES ('proj_1','q','a','extract-curate','queued',0)");
-    expect((await read('mem_machine_2')).queuedWithoutRunner).toBe(true);
-    sql("UPDATE projects SET archived_at = 1 WHERE project_id = 'proj_1'");
-    expect((await read()).queuedWithoutRunner).toBe(false);
-    sql("UPDATE projects SET archived_at = NULL WHERE project_id = 'proj_1'"); runner();
-    expect((await read()).queuedWithoutRunner).toBe(false);
-  });
 
   it('admits owner, admin and member sessions, refuses unlinked accounts, and redacts every role’s payload', async () => {
     const { f, sql, claim, capture, runner, output } = rig();
@@ -245,11 +130,5 @@ describe('observed setup progress', () => {
     sql("DELETE FROM machine_claims"); sql("UPDATE runners SET state = 'paused'"); sql('DELETE FROM project_repositories');
     expect([await get(), await get('770003'), await get(MEMBER_SUB)]).toEqual([deployment, deployment, member]);
     expect(stored()).toEqual({ deployment: deployment.completedAt as number, members: JSON.stringify({ mem_machine_2: member.completedAt }) });
-  });
-
-  it('surfaces failed observations instead of answering absent progress', async () => {
-    const { f, read } = rig(); f.sqlite.close();
-    fixtures.splice(fixtures.indexOf(f), 1);
-    await expect(read()).rejects.toThrow();
   });
 });

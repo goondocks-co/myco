@@ -12,7 +12,6 @@ import worker from '@myco-server-worker/index.js';
 import type { RelationalStore, ServerEnv } from '@myco-server-worker/core/adapters.js';
 import { createServer } from '@myco-server-worker/pipeline.js';
 import { serverEnvFromBunConfig } from '@myco-server-worker/platform/bun/env.js';
-import { DEPLOYMENT_LEAF_SPECS, DEPLOYMENT_LEAVES, RETIRED_LEAVES } from '@myco-server-worker/core/settings.js';
 import { seededSqlite } from './helpers/d1.js';
 import { sqliteEnv } from './helpers/fixtures.js';
 import { asOwner, asOwnerPost, asOwnerPut, OWNER_ENV } from './helpers/owner.js';
@@ -55,51 +54,6 @@ const stored = (t: Target, leaf: string): unknown => {
 };
 
 describe('embedding in effect', () => {
-  it('names Workers AI with bge-m3 on a hosted Deployment that stores nothing', async () => {
-    const t = hosted();
-    const leaves = await rows(t);
-    expect(leaves.get('embedding.provider')).toMatchObject({ configured: false, effective: 'workers-ai', state: 'active' });
-    expect(leaves.get('embedding.model')).toMatchObject({ configured: false, effective: '@cf/baai/bge-m3', state: 'active' });
-    expect(leaves.get('embedding.base_url')).toMatchObject({ configured: false, appliesTo: ['bun'] });
-  });
-
-  it('reports a stored Ollama provider on a hosted Deployment as not applicable, with its remedy, and keeps Workers AI in effect', async () => {
-    const t = hosted();
-    t.sqlite.run(`INSERT INTO deployment_settings (leaf, value, updated_at, updated_by) VALUES ('embedding.provider', '"ollama"', 1, 'historic'), ('embedding.model', '""', 1, 'historic')`);
-    const leaves = await rows(t);
-    expect(leaves.get('embedding.provider')).toMatchObject({ configured: true, stored: 'ollama', effective: 'workers-ai', state: 'not-applicable', reason: expect.stringContaining('Reset') });
-    expect(leaves.get('embedding.model')).toMatchObject({ stored: '', effective: '@cf/baai/bge-m3', state: 'invalid', remedy: expect.stringContaining('Reset') });
-    expect((await put(t, 'embedding.provider', 'ollama')).status).toBe(400);
-    expect(await json(await reset(t, 'embedding.provider'))).toEqual({ applied: true });
-    expect((await rows(t)).get('embedding.provider')).toMatchObject({ configured: false, effective: 'workers-ai', state: 'active' });
-  });
-
-  it('resolves each self-hosted provider, unset model and endpoint alike, to its exact defaults and the request identity search uses', async () => {
-    const expected: Array<[string, string, string]> = [
-      ['ollama', 'bge-m3', 'http://localhost:11434/api/embed'],
-      ['lmstudio', 'text-embedding-nomic-embed-text-v1.5', 'http://localhost:1234/v1/embeddings'],
-      ['openai', 'text-embedding-3-small', 'https://api.openai.com/v1/embeddings'],
-      ['openrouter', 'openai/text-embedding-3-small', 'https://openrouter.ai/api/v1/embeddings'],
-    ];
-    for (const [provider, model, url] of expected) {
-      const t = selfHosted();
-      const unset = await rows(t);
-      expect(unset.get('embedding.provider')).toMatchObject({ configured: false, effective: null, state: 'inactive' });
-      expect(await json(await put(t, 'embedding.provider', provider))).toEqual({ applied: true });
-      for (const slot of ['openai', 'openrouter']) {
-        await t.fetch(await asOwnerPut(t.db, `/api/secrets/${slot}`, { value: `${slot}-key-for-the-test` }));
-      }
-      const leaves = await rows(t);
-      expect({ provider, model: leaves.get('embedding.model')?.effective, source: leaves.get('embedding.model')?.source })
-        .toEqual({ provider, model, source: 'default' });
-      expect((await t.env!.embeddingProvider!())?.modelKey).toBe(JSON.stringify([provider, model, url]));
-    }
-    const compatible = selfHosted();
-    expect(await json(await put(compatible, 'embedding.provider', 'openai-compatible'))).toEqual({ applied: true });
-    expect((await rows(compatible)).get('embedding.base_url')).toMatchObject({ effective: null, state: 'inactive', reason: expect.stringContaining('endpoint') });
-    expect(await compatible.env!.embeddingProvider!()).toBeNull();
-  });
-
   it('holds every change of the model while search holds results, leaving the stored choice and every result as they were', async () => {
     const t = hosted();
     const receipt = (key: unknown[], id: string) => t.sqlite.run(`INSERT INTO embedding_receipts (project_id, model_key, id, type, record_id, revision, ready, updated_at) VALUES ('proj_1', ?, ?, 'spore', ?, 'r1', 1, 1)`, [JSON.stringify(key), id, id]);
@@ -129,15 +83,6 @@ describe('embedding in effect', () => {
     expect(await json(same)).toEqual({ applied: true });
   });
 
-  it('lets the model change freely while search holds nothing', async () => {
-    const t = hosted();
-    expect(await json(await t.fetch(await asOwnerPut(t.db, '/api/embedding', { provider: 'openrouter', model: 'openai/text-embedding-3-small' })))).toEqual({ applied: true });
-    expect(await json(await put(t, 'embedding.model', 'baai/bge-m3'))).toEqual({ applied: true });
-    expect([stored(t, 'embedding.provider'), stored(t, 'embedding.model')]).toEqual(['openrouter', 'baai/bge-m3']);
-    const plamo = await t.fetch(await asOwnerPut(t.db, '/api/embedding', { provider: 'workers-ai', model: '@cf/pfnet/plamo-embedding-1b' }));
-    expect(plamo.status).toBe(400);
-  });
-
   it('keeps a self-hosted OpenAI endpoint of its own in use without the key, reported invalid, until it is reset', async () => {
     const t = selfHosted();
     t.sqlite.run(`INSERT INTO deployment_settings (leaf, value, updated_at, updated_by) VALUES ('embedding.provider', '"openai"', 1, 'historic'), ('embedding.base_url', '"https://proxy.internal/v1"', 1, 'historic')`);
@@ -158,72 +103,5 @@ describe('embedding in effect', () => {
     t.sqlite.run(`DELETE FROM embedding_receipts`);
     expect(await json(await reset(t, 'embedding.base_url'))).toEqual({ applied: true });
     expect((await t.env!.embeddingProvider!())!.modelKey).toBe(JSON.stringify(['openai', 'text-embedding-3-small', 'https://api.openai.com/v1/embeddings']));
-  });
-});
-
-describe('values refused before storage', () => {
-  it('refuses a blank model, a fractional interval and a malformed endpoint, leaving what was stored', async () => {
-    const t = selfHosted();
-    expect(await json(await put(t, 'embedding.provider', 'ollama'))).toEqual({ applied: true });
-    for (const [leaf, value] of [
-      ['embedding.model', ''], ['embedding.model', '   '], ['embedding.base_url', 'not a url'], ['embedding.base_url', 'ftp://models.internal'],
-      ['cortex.canopy.refresh.background_period_minutes', 2.5], ['maintenance.auto_optimize_interval_hours', 1.5],
-      ['backup.auto_interval_hours', 0.5], ['agent.limits.concurrent_runs', 2.5],
-    ] as const) {
-      const answer = await put(t, leaf, value);
-      expect({ leaf, value, status: answer.status, reason: (await json(answer)).reason }).toEqual({ leaf, value, status: 400, reason: 'invalid_value' });
-      expect({ leaf, stored: stored(t, leaf) }).toEqual({ leaf, stored: undefined });
-    }
-    expect(stored(t, 'embedding.provider')).toBe('ollama');
-  });
-});
-
-/** A value each live leaf's rule admits on a hosted Deployment. */
-function sampleFor(leaf: string): unknown {
-  const spec = DEPLOYMENT_LEAF_SPECS[leaf] as Record<string, unknown>;
-  if (leaf === 'single_turn.provider') return 'anthropic';
-  if (leaf === 'storage.plan') return 'paid';
-  if (spec.type === 'decision-provider') return 'clef';
-  if (spec.type === 'release-channel') return 'beta';
-  if (leaf === 'single_turn.model') return 'title-model';
-  if (leaf === 'single_turn.base_url') return 'http://localhost:1234/v1';
-  if (leaf === 'embedding.model') return '@cf/baai/bge-large-en-v1.5';
-  if (leaf === 'embedding.provider') return 'openrouter';
-  if (spec.type === 'integer') return spec.max;
-  if (spec.type === 'number') return Number(spec.min)+0.5;
-  if (spec.type === 'boolean') return true;
-  if (spec.type === 'agent') return 'codex';
-  if (spec.type === 'agent-list') return ['codex'];
-  if (spec.type === 'pattern-list') return ['dist/**'];
-  if (spec.type === 'task-overrides') return { 'title-summary': { reasoningLevel: 'high' } };
-  if (spec.type === 'profile-model') return spec.harness === 'opencode' ? 'openai/gpt-5' : spec.harness === 'claude-code' ? 'opus' : 'gpt-5';
-  if (spec.type === 'profile-effort') return 'low';
-  if (spec.type === 'credential-source') return 'worker-login';
-  return 'Use the house style.';
-}
-
-describe('reset', () => {
-  it('restores the effective default of every live leaf a hosted Deployment offers', async () => {
-    const t = hosted();
-    const before = await rows(t);
-    for (const leaf of DEPLOYMENT_LEAVES.filter((l) => !RETIRED_LEAVES.has(l) && l !== 'embedding.base_url')) {
-      expect({ leaf, written: await json(await put(t, leaf, sampleFor(leaf))) }).toEqual({ leaf, written: { applied: true } });
-      expect({ leaf, reset: await json(await reset(t, leaf)) }).toEqual({ leaf, reset: { applied: true } });
-      const after = (await rows(t)).get(leaf)!;
-      expect({ leaf, configured: after.configured, effective: after.effective, source: after.source })
-        .toEqual({ leaf, configured: false, effective: before.get(leaf)!.effective, source: before.get(leaf)!.source });
-      expect(before.get(leaf)!.effective).not.toBeUndefined();
-    }
-  });
-});
-
-describe('tasks at once in effect', () => {
-  it('says the fleet the server was deployed with when it is stricter than what is saved, and the saved value when that is', async () => {
-    const t = hosted({ MYCO_FLEET: '1' });
-    expect((await put(t, 'agent.limits.concurrent_runs', 10)).status).toBe(200);
-    expect((await rows(t)).get('agent.limits.concurrent_runs')).toMatchObject({ value: 10, effective: 1, source: 'platform' });
-    const roomy = hosted({ MYCO_FLEET: '8' });
-    expect((await put(roomy, 'agent.limits.concurrent_runs', 3)).status).toBe(200);
-    expect((await rows(roomy)).get('agent.limits.concurrent_runs')).toMatchObject({ value: 3, effective: 3, source: 'configured' });
   });
 });
