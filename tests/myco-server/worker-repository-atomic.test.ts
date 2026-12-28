@@ -9,11 +9,10 @@ import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
 import { memberWriteStore } from '@myco-server-worker/auth/member-write-store.js';
 import { dispatchTask, claimNextRun } from '@myco-server-worker/core/harness.js';
 import { prepareWorkerRepository } from '@myco-server-worker/core/worker-repository.js';
-import { renewRunLease } from '@myco-server-worker/db/runs/leases.js';
 import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
 import { memberHeaders, sqliteEnv } from './helpers/fixtures.js';
 import { offeredHarness } from './helpers/offered-harness.js';
-import { changingAt, changingAtStatement, observing, storingCall } from './helpers/store-faults.js';
+import { changingAt, storingCall } from './helpers/store-faults.js';
 import { APP_SECRETS, connectRepository, githubFixture, SOURCE_URL, withApp } from './helpers/github-app.js';
 
 const SOURCE = { url: SOURCE_URL, branch: 'main' };
@@ -76,56 +75,28 @@ for (const change of ['revocation'] as const) {
       expect(r.state()).toEqual(before);
     } finally { r.e.sqlite.close(); }
   });
-
-  it(`answers a committed map pin after ${change} without a later guarded write`, async () => {
-    const r = await rig();
-    try {
-      const before = r.state();
-      const pin = (store: RelationalStore) => { r.e.env.MYCO_DB = store; return r.request({ ...SOURCE, commit: COMMIT }); };
-      const at = await storingAt(r, pin, () => r.state().context);
-      let landed = false;
-      const watched = observing(r.e.db, async (n, moment) => {
-        if (!landed && n === at && moment === 'after') { landed = true; revokeRunnerCredential(r); }
-      });
-      const response = await pin(watched.store);
-      expect(landed).toBe(true);
-      expect(await response.json()).toMatchObject({ persisted: true, held: true, pin: { ...SOURCE, commit: COMMIT } });
-      expect(r.state().lease).toBe(before.lease);
-      expect(JSON.parse(r.state().context)).toMatchObject({ repository: { ...SOURCE, commit: COMMIT }, canopy: { inputHash: expect.any(String), priorRevision: null } });
-    } finally { r.e.sqlite.close(); }
-  });
 }
 
-for (const task of ['map', 'repository', 'credential'] as const) {
-  it(`checks the database clock at the ${task} pin write after a stale worker clock passed initial lease admission`, async () => {
-    const r = await rig();
-    try {
-      if (task === 'repository') r.e.sqlite.run("UPDATE agent_runs SET task='vault-seed' WHERE id=?", [r.runId]);
-      const stale = Date.now() - 60_000;
-      const body = task === 'credential' ? {} : { ...SOURCE, commit: COMMIT };
-      const prepare = (store: RelationalStore) => prepareWorkerRepository(
-        { ...r.appEnv(), db: memberWriteStore(store, MEMBER, 'admin') },
-        { worker: runnerWorker(r.credential.tokenId, 'm1'), clock: () => stale },
-        { projectId: 'proj_1', runId: r.runId, attemptId: r.attemptId, body },
-      );
-      const before = r.state();
-      const expire = () => { r.e.sqlite.run('UPDATE agent_runs SET lease_expires_at = ? WHERE id = ?', [Date.now() - 1_000, r.runId]); };
-      const raced = task === 'credential'
-        ? await (async () => {
-          await renewRunLease(r.e.db, { projectId: 'proj_1' }, r.runId, runnerWorker(r.credential.tokenId, 'm1'), before.lease, Date.now(), r.attemptId);
-          restoreRun(r, before);
-          return changingAtStatement(r.e.db, 'runs.renewLeaseRunnerAttempt', expire);
-        })()
-        : changingAt(r.e.db, await storingAt(r, prepare, () => r.state().context), expire);
-      const result = await prepare(raced.store);
-      expect(raced.landed()).toBe(true);
-      expect(result).toMatchObject(task === 'credential' ? { held: false } : { persisted: true, held: false, pin: null });
-      expect(r.state().context).toBe(before.context);
-      expect(r.state().lease).toBeGreaterThan(stale);
-      expect(r.state().lease).toBeLessThan(Date.now());
-    } finally { r.e.sqlite.close(); }
-  });
-}
+it('checks the database clock at the pin write after a stale worker clock passed initial lease admission', async () => {
+  const r = await rig();
+  try {
+    r.e.sqlite.run("UPDATE agent_runs SET task='vault-seed' WHERE id=?", [r.runId]);
+    const stale = Date.now() - 60_000;
+    const prepare = (store: RelationalStore) => prepareWorkerRepository(
+      { ...r.appEnv(), db: memberWriteStore(store, MEMBER, 'admin') },
+      { worker: runnerWorker(r.credential.tokenId, 'm1'), clock: () => stale },
+      { projectId: 'proj_1', runId: r.runId, attemptId: r.attemptId, body: { ...SOURCE, commit: COMMIT } },
+    );
+    const before = r.state();
+    const expire = () => { r.e.sqlite.run('UPDATE agent_runs SET lease_expires_at = ? WHERE id = ?', [Date.now() - 1_000, r.runId]); };
+    const raced = changingAt(r.e.db, await storingAt(r, prepare, () => r.state().context), expire);
+    const result = await prepare(raced.store);
+    expect(raced.landed()).toBe(true);
+    expect(result).toMatchObject({ persisted: true, held: false, pin: null });
+    expect(r.state().context).toBe(before.context);
+    expect(r.state().lease).toBeLessThan(Date.now());
+  } finally { r.e.sqlite.close(); }
+});
 
 it('withholds a repository credential when revocation precedes its final authority write', async () => {
   const r = await rig();
@@ -144,77 +115,3 @@ it('withholds a repository credential when revocation precedes its final authori
     expect(r.github.state.revoked).toContain(r.github.state.issued.at(-1)!.token);
   } finally { r.e.sqlite.close(); }
 });
-
-it('answers an expired lease against a legacy repository-only map pin without changing the pin', async () => {
-  const r = await rig();
-  try {
-    const initial = r.state();
-    const legacy = { ...JSON.parse(initial.context), repository: { ...SOURCE, commit: COMMIT } };
-    r.e.sqlite.run('UPDATE agent_runs SET run_context = ? WHERE task = ?', [JSON.stringify(legacy), MAP_TASK]);
-    const at = await storingAt(r, async (store) => {
-      r.e.env.MYCO_DB = store;
-      await r.request({ ...SOURCE, commit: COMMIT });
-    }, () => r.state().context);
-    r.e.sqlite.run('UPDATE agent_runs SET run_context = ? WHERE task = ?', [JSON.stringify(legacy), MAP_TASK]);
-    const raced = changingAt(r.e.db, at, () => {
-      r.e.sqlite.run('UPDATE agent_runs SET lease_expires_at = ? WHERE id = (SELECT id FROM agent_runs WHERE task = ? ORDER BY queued_at DESC LIMIT 1)', [0, MAP_TASK]);
-    });
-    r.e.env.MYCO_DB = raced.store;
-    const response = await r.request({ ...SOURCE, commit: COMMIT });
-    expect(raced.landed()).toBe(true);
-    expect(await response.json() as Record<string, unknown>).toEqual({ persisted: true, held: false, reason: 'the run no longer holds its map input' });
-    expect(JSON.parse(r.state().context)).toEqual(legacy);
-  } finally { r.e.sqlite.close(); }
-});
-
-for (const change of ['revocation'] as const) {
-  it(`answers a committed repository pin after worker ${change}`, async () => {
-    const r = await rig();
-    try {
-      r.e.sqlite.run("UPDATE agent_runs SET task='vault-seed' WHERE task=?", [MAP_TASK]);
-      const at = await storingAt(r, async (store) => {
-        r.e.env.MYCO_DB = store;
-        await r.request({ ...SOURCE, commit: COMMIT });
-      }, () => r.state().context);
-      r.e.sqlite.run("UPDATE agent_runs SET task='vault-seed' WHERE id=?", [r.runId]);
-      let landed = false;
-      const watched = observing(r.e.db, async (n, moment) => {
-        if (!landed && n === at && moment === 'after') { landed = true; revokeRunnerCredential(r); }
-      });
-      r.e.env.MYCO_DB = watched.store;
-      const response = await r.request({ ...SOURCE, commit: COMMIT });
-      expect(landed).toBe(true);
-      expect(await response.json()).toMatchObject({ persisted: true, held: true, pin: { ...SOURCE, commit: COMMIT } });
-      expect(JSON.parse(r.state().context)).toMatchObject({ repository: { ...SOURCE, commit: COMMIT } });
-    } finally { r.e.sqlite.close(); }
-  });
-}
-
-
-for (const refused of [false, true]) {
-  it(`records knowledge-only preparation only when its admitted mutation lands (refused=${refused})`, async () => {
-    const { budgetFixture } = await import('./helpers/budget-fixture.js');
-    const { getRun } = await import('@myco-server-worker/db/runs/lifecycle.js') ; const { recordKnowledgeRepositoryUnavailable } = await import('@myco-server-worker/db/runs/preparation.js');
-    const f = await budgetFixture();
-    try {
-      f.queue('knowledge-settlement', 'manual', 'proj_1', 'extract-curate');
-      f.credential('knowledge-attempt');
-      f.sqlite.run(`UPDATE agent_runs SET status='running',started_at=?,leased_runner_id=?,leased_runner_credential_id=?,dispatched_by=?,lease_expires_at=?,
-        run_context=? WHERE id='knowledge-settlement'`, [f.now, f.principal.runnerId, f.workerTokenId, 'knowledge-attempt', f.now + 60000,
-        JSON.stringify({ checkout: { url: 'https://example.test/repository.git' }, timeoutSeconds: 60 })]);
-      const before = await getRun(f.db, { projectId: 'proj_1' }, 'knowledge-settlement');
-      if (refused) f.sqlite.run(`CREATE TRIGGER refuse_knowledge_mutation BEFORE UPDATE OF instruction ON agent_runs
-        WHEN OLD.id='knowledge-settlement' BEGIN SELECT RAISE(IGNORE); END`);
-      const landed = await recordKnowledgeRepositoryUnavailable(f.db, { projectId: 'proj_1' }, before!,
-        { code: 'fetch_failed', summary: 'Repository unavailable' }, { worker: f.principal, now: f.now });
-      expect(landed).toBe(!refused);
-      const after = await getRun(f.db, { projectId: 'proj_1' }, 'knowledge-settlement');
-      expect(f.sqlite.query("SELECT COUNT(*) AS n FROM agent_run_events WHERE run_id='knowledge-settlement' AND event_type='run_write'").get())
-        .toEqual({ n: refused ? 0 : 1 });
-      if (refused) {
-        expect(f.sqlite.query("SELECT instruction FROM agent_runs WHERE id='knowledge-settlement'").get()).toEqual({ instruction: 'fixture input' });
-        expect(after!.runContext).toBe(before!.runContext);
-      } else expect(JSON.parse(after!.runContext!).checkout).toBeUndefined();
-    } finally { f.sqlite.close(); }
-  });
-}

@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import type { Database } from 'bun:sqlite';
-import { CAPTURE_RULE_BUNDLES } from '@goondocks/myco-shared/capture-rules-data';
 import { sqliteEnv } from './helpers/fixtures.js';
 import { seedCredential } from './helpers/d1.js';
 import { MEMBER_SUB, OWNER_ENV, ownerCookie, seedMemberRoleAccount } from './helpers/owner.js';
@@ -44,37 +43,11 @@ function rig(at = NOW, onSql?: (sql: string, sqlite: Database) => void) {
 }
 
 describe('observed setup progress', () => {
-  for (const {} of CAPTURE_RULE_BUNDLES)
-  for (const [] of [
-    ['a session with no harness', 'UPDATE sessions SET agent = NULL'],
-    ['a session whose agent is not a known harness', "UPDATE sessions SET agent = 'other-agent'"],
-    ['imported history', "UPDATE sessions SET last_live_received_at = NULL"],
-    ['a stopped machine', "UPDATE member_credentials SET revoked_at = 1"],
-    ['an expired machine', `UPDATE member_credentials SET expires_at = ${NOW}`],
-    ['a revoked member', "UPDATE members SET revoked_at = 1 WHERE id = 'mem_machine_1'"],
-    ['a session before its current claim', `UPDATE machine_claims SET claimed_at = ${NOW + 1}`],
-    ['an archived project', "UPDATE projects SET archived_at = 1 WHERE project_id = 'proj_1'"],
-  ])
   it('restricts a member’s capture and machines to their own claims', async () => {
     const { read, claim, capture } = rig(); claim('machine_2', 'mem_machine_2'); capture('machine_2');
     expect(await read('mem_machine_1')).toMatchObject({ machines: { signedIn: 0 }, projects: 0, liveCapture: false });
     expect(await read('mem_machine_2')).toMatchObject({ machines: { signedIn: 1 }, projects: 1, liveCapture: true });
   });
-
-  for (const [] of [
-    ['revoked authority', "UPDATE runner_credentials SET revoked_at = 1"],
-    ['expired authority', `UPDATE runner_credentials SET expires_at = ${NOW}`],
-    ['a superseded credential epoch', "UPDATE runners SET credential_epoch = 2"],
-    ['a stale contact', `UPDATE runner_contacts SET last_seen_at = ${NOW - DAY}`],
-    ['a paused runner', "UPDATE runners SET state = 'paused'"],
-    ['a removed runner', "UPDATE runners SET state = 'removed', removed_at = 1"],
-    ['an unsigned agent', `UPDATE runner_contacts SET offers = '[{"id":"claude-code","authenticated":false}]'`],
-    ['an unreadable offer', "UPDATE runner_contacts SET offers = NULL"],
-    ['an unavailable runner', `INSERT INTO runner_observations(runner_id,availability,reason,observed_at) VALUES ('rn_setup','settling','waiting',${NOW})`],
-  ])  for (const [,] of [['dry-run output', NOW - 1, 1], ['future output', NOW + DAY, 0]] as const)
-
-  for (const [] of [['title-summary', 'myco_run_sessions'], ['canopy-map', 'myco_run_map']] as const) {
-  }
 
   it('admits owner, admin and member sessions, refuses unlinked accounts, and redacts every role’s payload', async () => {
     const { f, sql, claim, capture, runner, output } = rig();
