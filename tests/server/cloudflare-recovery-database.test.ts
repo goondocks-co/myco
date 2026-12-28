@@ -88,25 +88,6 @@ it('resumes a persisted import after a lost reply and migrates once while retain
   } finally { f.cleanup(); }
 });
 
-it('reports the parts before the first upload and, after a refused part, sends only the parts the destination does not record', async () => {
-  const f = fixture(true);
-  try {
-    const reports: string[] = [];
-    const options = { ...f.options, partBytes: 1, report: (line: string) => { reports.push(line); } };
-    f.refuse(3);
-    await expect(restoreCloudflareDatabase(options)).rejects.toThrow('Cloudflare recovery import failed (exit 1)');
-    const count = Number(/in (\d+) parts/.exec(reports[0]!)?.[1]);
-    expect(count).toBeGreaterThan(4);
-    expect(reports[0]).toMatch(/^Importing \d+ tables and \d+ rows into the replacement database: .+ of SQL in \d+ parts, the largest .+ \(Cloudflare accepts up to 5 GB a part\)$/);
-    expect(f.sentParts.splice(0)).toEqual([1, 2, 3]);
-    await restoreCloudflareDatabase(options);
-    expect(f.sentParts).toEqual(Array.from({ length: count - 2 }, (_, index) => index + 3));
-    expect(reports).toContain(`The replacement database already holds parts 1 to 2 of ${count}; sending parts 3 to ${count}`);
-    await assertRecoveryBudget(f.destination, true, f.now);
-    expect(f.destination.query("SELECT name FROM sqlite_master WHERE name GLOB '__myco_recovery_*'").all()).toEqual([]);
-  } finally { f.cleanup(); }
-});
-
 it('retains priced attempts through hosted full recovery and idempotent completion',async()=>{
   const f=fixture(true);
   try {

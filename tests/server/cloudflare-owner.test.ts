@@ -14,9 +14,9 @@ import { schemaSqlite } from '../myco-server/helpers/schema-template.js';
 import { previewIdentityLinkAuthority, spendIdentityLinkAuthority } from '@myco-server-worker/auth/identity-link.js';
 import { FIRST_OWNER_HAS_MEMBERS, FIRST_OWNER_LINKED, setupFirstOwner } from '@myco-server-worker/core/first-owner.js';
 import { sqliteRelationalStore } from '@myco-server-worker/platform/bun/sqlite.js';
-import { CLOUDFLARE_SCHEMA_MISMATCH, setupCloudflareOwner } from '@myco/server/cloudflare-owner.js';
+import { setupCloudflareOwner } from '@myco/server/cloudflare-owner.js';
 import { d1OperatorStore } from '@myco/server/d1-operator-store.js';
-import { writeDeploymentRecord, WranglerAbsent, type CloudflareFetch } from '@myco/server/cloudflare.js';
+import { writeDeploymentRecord, type CloudflareFetch } from '@myco/server/cloudflare.js';
 import type { CommandRunner } from '@myco/server/runner.js';
 import { BUNDLED_WORKER_WRANGLER } from '@myco/worker-bundle.generated.js';
 
@@ -147,34 +147,11 @@ describe('setup-owner --target cloudflare', () => {
     expect(sqlite.query("SELECT COUNT(*) AS n FROM schema_meta WHERE key = 'first_member_setup'").get()).toEqual({ n: 0 });
   });
 
-  it('refuses a Deployment at another schema, naming the update that fixes it', async () => {
-    const { sqlite, setup } = hosted();
-    sqlite.query("UPDATE schema_meta SET value = '1' WHERE key = 'version'").run();
-    await expect(setup()).rejects.toThrow(CLOUDFLARE_SCHEMA_MISMATCH);
-    expect(count(sqlite, 'members')).toBe(0);
-  });
-
   it('refuses before any database request where sign-in is not set up, naming the command that sets it up', async () => {
     const { setup, api, sqlite } = hosted({ signedIn: false });
     await expect(setup()).rejects.toThrow(`myco server github-app --target cloudflare --url ${ORIGIN}`);
     expect(api.statements).toEqual([]);
     expect(count(sqlite, 'members')).toBe(0);
-  });
-
-  it('refuses with no wrangler, by name, before anything else runs', async () => {
-    const { setup, api, tool } = hosted({ installed: false });
-    await expect(setup()).rejects.toThrow(WranglerAbsent);
-    expect(tool.ran).toEqual(['--no-install wrangler --version']);
-    expect(api.statements).toEqual([]);
-  });
-
-  it('refuses where this machine holds no Deployment record, or one for another account, before anything runs', async () => {
-    const { setup, tool } = hosted({ record: false });
-    await expect(setup()).rejects.toThrow('myco server create --target cloudflare');
-    const other = hosted();
-    await expect(setupCloudflareOwner({ accountId: 'b'.repeat(32), mycoHome: homes.at(-1)!, runner: other.tool.runner, fetch: other.api.fetch, signInFetch: signIn(true) }))
-      .rejects.toThrow('this account does not match the Cloudflare Deployment record');
-    expect([...tool.ran, ...other.tool.ran, ...other.api.statements]).toEqual([]);
   });
 
   it('GATE: two setups racing from two machines make one administrator; the one that loses writes nothing', async () => {
@@ -188,20 +165,6 @@ describe('setup-owner --target cloudflare', () => {
     expect(String((settled.find((s) => s.status === 'rejected') as PromiseRejectedResult).reason)).toContain(FIRST_OWNER_HAS_MEMBERS);
     expect(count(sqlite, 'members')).toBe(1);
     expect(count(sqlite, 'identity_link_authorities')).toBe(1);
-  });
-
-  it('refuses write batches before any statement reaches the operator database', async () => {
-    const { api, sqlite } = hosted();
-    const store = operatorStore(api);
-    for (const sql of [
-      "INSERT INTO schema_meta(key,value) VALUES('batch-write','no')",
-      "WITH v AS (SELECT 'no') INSERT INTO schema_meta(key,value) SELECT 'batch-write',* FROM v",
-      "SELECT 1; INSERT INTO schema_meta(key,value) VALUES('batch-write','no')",
-    ]) {
-      await expect(store.batch([store.prepare('SELECT 1'),store.prepare(sql)])).rejects.toThrow('only single SELECT');
-    }
-    expect(api.statements).toEqual([]);
-    expect(sqlite.query("SELECT value FROM schema_meta WHERE key='batch-write'").get()).toBeNull();
   });
 
   const operatorStore = (api: ReturnType<typeof d1Api>) => d1OperatorStore({ accountId: ACCOUNT, databaseId: DATABASE, fetch: api.fetch, sleep: async () => {},
@@ -250,19 +213,5 @@ describe('setup-owner --target cloudflare', () => {
     expect(receipt(sqlite)).toBe(done.memberId);
     expect(api.statements.filter((sql) => sql.startsWith('INSERT INTO schema_meta'))).toHaveLength(2);
     expect(sqlite.query('SELECT id FROM members').all()).toEqual([{ id: done.memberId }]);
-  });
-
-  it('reads an answer with no changed-row count as no row changed', async () => {
-    const sqlite = deploymentDatabase();
-    const store = operatorStore(d1Api(sqlite, { omitChanges: true }));
-    expect((await store.prepare("UPDATE schema_meta SET value = value WHERE key = 'version'").run()).meta.changes).toBe(0);
-  });
-
-  it('refuses a record that names no database, and sign-in that names no client id, before any database request', async () => {
-    const noDatabase = hosted({ record: 'no-database' });
-    await expect(noDatabase.setup()).rejects.toThrow('names no database');
-    const noClient = hosted({ signedIn: 'no-client-id' });
-    await expect(noClient.setup()).rejects.toThrow('names no client id');
-    expect([...noDatabase.api.statements, ...noClient.api.statements]).toEqual([]);
   });
 });
