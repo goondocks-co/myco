@@ -7,8 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse as parseYaml } from 'yaml';
-import { BUILD_JOB_FILES, HEAVY_AND_SCALE_SUITES } from './ci-scopes.ts';
-import { nestedRunnerEnvKeys, parityShardSelectors } from './check-test-shards.ts';
+import { BUILD_JOB_FILES } from './test-shards.ts';
 import { installRoots, staleReason } from './ensure-deps.ts';
 import { affectedTests, PARITY_TEST, SERVER_GATES_TEST } from './pr-test-selection.ts';
 import { buildSteps, parseArgs, planConsumers, retryAlone, rowTestFiles, settleLanes, summaryLine, windowsJobTests } from './check-pr-plan.ts';
@@ -138,83 +137,61 @@ async function check(name: string, ci: string, fix: string, body: () => unknown)
 const tail = (text: string, lines = 60) => text.trimEnd().split('\n').slice(-lines).join('\n');
 
 // ---------------------------------------------------------------------------
-// Test shards: the runner's own plan, restricted to the selected files, split as CI splits it.
+// Tests: the runner CI uses, over the selected files.
 // ---------------------------------------------------------------------------
 
 function runnerEnv(extra: NodeJS.ProcessEnv) {
   const env = { ...sandbox };
-  for (const key of nestedRunnerEnvKeys) delete env[key];
+  for (const key of Object.keys(env)) if (/^MYCO_(TEST|PARITY)_|^MYCO_PARITY$/.test(key)) delete env[key];
   return { ...env, ...extra };
 }
 
-/** The runner's FAILURES and OVER BUDGET entries, each with the test files it names. */
+/** What the runner says of each failed file at the end of its output: the file, and the lines under it. */
 function runnerFailures(output: string) {
-  const entries = [];
-  let section = null;
+  const failures = new Map<string, string[]>();
+  let lines: string[] | null = null;
   for (const line of output.split('\n')) {
-    if (line.startsWith('=== FAILURES ===') || line.startsWith('=== OVER BUDGET')) { section = line; continue; }
-    if (/^\d+ failures?\. Artifacts:/.test(line)) { section = null; continue; }
-    if (/^\[run-bun-tests\] FAIL/.test(line)) entries.push({ text: line.trim() });
-    else if (section && /^\[/.test(line)) entries.push({ text: line.trimEnd() });
-    else if (section && line.trim() && entries.length) entries.at(-1)!.text += `\n${line.trimEnd()}`;
+    const file = /^FAILED (\S+) /.exec(line)?.[1];
+    if (file !== undefined) failures.set(file, lines = [line]);
+    else if (lines !== null && line.startsWith('  ')) lines.push(line);
+    else lines = null;
   }
-  const named = entries.map((entry) => ({ ...entry, files: new Set(entry.text.match(/tests\/[\w./@-]+?\.test\.tsx?/g) ?? []) }));
-  return { lines: named.map((entry) => entry.text), entries: named, files: new Set(named.flatMap((entry) => [...entry.files])) };
+  return failures;
 }
 
-async function testShards(groups: Array<{ name: string, ci: string, files: string[] }>) {
+const runTests = (files: string[], reports: string, extra: NodeJS.ProcessEnv = {}) => run(process.execPath, ['scripts/run-tests.ts', ...files],
+  { env: runnerEnv({ MYCO_TEST_REPORT_DIR: path.join(checkRoot, reports), MYCO_TEST_JOBS: String(options.jobs), ...extra }) });
+
+async function testFiles(groups: Array<{ name: string, ci: string, files: string[] }>) {
   const files = [...new Set(groups.flatMap((group) => group.files))].sort();
   if (!files.length) return;
-  const selectionFile = path.join(scratch, 'selection.txt');
-  fs.writeFileSync(selectionFile, `${files.join('\n')}\n`);
-  const planFile = path.join(scratch, 'plan.json');
-  const base = { MYCO_TEST_SELECTION_FILE: selectionFile, MYCO_TEST_KIND: 'all' };
-  const planned = await check('test plan', 'tests (node/dom shards): the runner\'s plan', `MYCO_RUNNER_DRY_RUN=1 MYCO_TEST_SELECTION_FILE=<selection> npm test`,
-    () => run(process.execPath, ['scripts/run-bun-tests.ts'], { env: runnerEnv({ ...base, MYCO_TEST_SHARD: '1/1',
-      MYCO_RUNNER_DRY_RUN: '1', MYCO_RUNNER_PLAN_FILE: planFile, MYCO_RUNNER_REPORT_DIR: path.join(checkRoot, 'plan') }) }).then(() => undefined));
-  if (!planned) return;
-  const plan: { estimatedMs: number }[] = JSON.parse(fs.readFileSync(planFile, 'utf8'));
-  const count = Math.max(1, Math.min(options.jobs, plan.length));
-  const estimate = Math.round(plan.reduce((sum, phase) => sum + phase.estimatedMs, 0) / 1000);
-  console.log(`Test shards: ${files.length} files in ${plan.length} groups (about ${estimate} s of CI runner time) across ${count} shards`);
+  const list = path.join(scratch, 'files.txt');
+  fs.writeFileSync(list, `${files.join('\n')}\n`);
   const start = performance.now();
-  const shards = await Promise.all(Array.from({ length: count }, (_, index) => run(process.execPath, ['scripts/run-bun-tests.ts'], {
-    env: runnerEnv({ ...base, MYCO_TEST_SHARD: `${index + 1}/${count}`, MYCO_RUNNER_REPORT_DIR: path.join(checkRoot, `shard-${index + 1}`) }),
-  }).then((output) => ({ index, output, ok: true }), (error) => {
+  const output = await runTests([], 'tests', { MYCO_TEST_FILE_LIST: list }).then(() => null, (error) => {
     if (error instanceof Stop) throw error;
-    return { index, output: error.output ?? error.message, ok: false };
-  })));
-  const failures = shards.filter((shard) => !shard.ok).map((shard) => ({ ...shard, ...runnerFailures(shard.output) }));
-  // A file that fails in its shard runs again by itself, one file at a time, in its own CI group. One that passes then
-  // does not fail the step, and the final line names it.
-  const firstFailing = [...new Set(failures.flatMap((failure) => [...failure.files]))];
-  const { confirmed, passedOnRerun: passedAlone } = await retryAlone({ failing: firstFailing, runAlone: async (file) => {
-    const alone = path.join(scratch, 'alone.txt');
-    fs.writeFileSync(alone, `${file}\n`);
+    return String(error.output ?? error.message);
+  });
+  const failures = runnerFailures(output ?? '');
+  // A file that fails beside others runs again by itself. One that passes then does not fail the step, and the final
+  // line names it.
+  const { confirmed, passedOnRerun: passedAlone } = await retryAlone({ failing: failures.keys(), runAlone: async (file) => {
     console.log(`Running ${file} again, by itself`);
-    return run(process.execPath, ['scripts/run-bun-tests.ts'], { env: runnerEnv({ MYCO_TEST_SELECTION_FILE: alone,
-      MYCO_TEST_KIND: 'all', MYCO_TEST_SHARD: '1/1', MYCO_RUNNER_REPORT_DIR: path.join(checkRoot, 'alone') }) })
-      .then(() => true, (error) => { if (error instanceof Stop) throw error; return false; });
+    return runTests([file], 'alone').then(() => true, (error) => { if (error instanceof Stop) throw error; return false; });
   } });
   passedOnRerun.push(...passedAlone);
-  const failingFiles = new Set(confirmed);
-  const owned = new Set();
+  const owned = new Set<string>();
   for (const group of groups) {
     const mine = group.files.filter((file) => !owned.has(file));
     mine.forEach((file) => owned.add(file));
     if (!mine.length) continue;
-    const failing = mine.filter((file) => failingFiles.has(file));
-    const lines = failures.flatMap((failure) => failure.entries).filter((entry) => failing.some((file) => entry.files.has(file))).map((entry) => entry.text);
+    const failing = mine.filter((file) => confirmed.includes(file));
     report({ name: `${group.name} (${mine.length} files)`, ci: group.ci, start,
       fix: `Fix the reported failures; npm test -- ${failing.map(quote).join(' ')}`,
-      error: failing.length ? new Error(`Failing: ${failing.join(', ')}\n${lines.join('\n')}`) : undefined });
+      error: failing.length ? new Error(failing.flatMap((file) => failures.get(file) ?? []).join('\n')) : undefined });
   }
-  // A shard that failed without naming a selected file (a crash, a runner refusal) still fails the run.
-  for (const failure of failures.filter((one) => ![...one.files].some((file) => owned.has(file)))) {
-    report({ name: `test shard ${failure.index + 1}/${count}`, ci: 'tests (node/dom shards)', start,
-      fix: `MYCO_TEST_SELECTION_FILE=<the files above> MYCO_TEST_SHARD=${failure.index + 1}/${count} npm test`,
-      error: new Error(tail(failure.output)) });
-  }
+  // A run that failed without naming a file (a crash, a runner refusal) still fails the check.
+  if (output !== null && failures.size === 0) report({ name: 'test run', ci: 'tests', start, fix: 'npm test -- <the files above>', error: new Error(tail(output)) });
 }
 
 // ---------------------------------------------------------------------------
@@ -383,8 +360,6 @@ try {
     'Restore shipped migrations; add a new schema step, then npm run migrations:emit -w @goondocks/myco-server');
   await gate('test additions', 'check-test-additions', 'Added test lines assert behaviour, not code',
     'Replace the reported added test statements with assertions of observable behaviour; npm run check:test-additions');
-  await gate('test budget', 'check-test-budget', 'Test runner time and test-to-product ratio stay inside their budget',
-    'Delete or demote redundant/heavy tests, commit, then npm run check:test-budget');
   await check('server gates', `tests (node): ${SERVER_GATES_TEST}`,
     `Reconcile runtime dependency pins and the server contract; npm test -- ${SERVER_GATES_TEST}`,
     () => command(npm, ['test', '--', SERVER_GATES_TEST]));
@@ -394,13 +369,13 @@ try {
   await check('dashboard preparation', 'lint (prelint)', bundleFix,
     () => command(npm, ['run', 'build:ui']));
 
-  // What runs: changed tests, the tests that import a changed file, PR-scope meta tests, and the consumer rows.
+  // What runs: changed tests, the tests that import a changed file, the meta tests, and the consumer rows.
   const tracked = [...new Set(git(['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', 'packages', 'tests', 'scripts']).split('\0').filter(Boolean))];
   const affected = affectedTests({ root, files: tracked, changed });
   const separate = new Set([PARITY_TEST, ...BUILD_JOB_FILES, SERVER_GATES_TEST]);
   const changedTests = affected.filter(({ tier }) => tier === 0).map(({ file }) => file).filter((file) => !separate.has(file));
   const importers = affected.filter(({ tier }) => tier > 0).map(({ file }) => file).filter((file) => !separate.has(file)).sort();
-  const meta = changed.length ? tracked.filter((file) => /^tests\/meta\/.*\.test\.tsx?$/.test(file) && !HEAVY_AND_SCALE_SUITES.includes(file)) : [];
+  const meta = changed.length ? tracked.filter((file) => /^tests\/meta\/.*\.test\.tsx?$/.test(file)) : [];
   const windowsTests = windowsJobTests(root);
   const plan = planConsumers({ changed, tests: affected.map(({ file }) => file), windowsTests, hasTool });
   const { rows } = plan;
@@ -412,10 +387,10 @@ try {
     console.warn(`Run importing tests: npm test -- ${importers.map(quote).join(' ')}`);
   }
   const groups = [
-    { name: 'changed tests', ci: 'tests (node/dom shards)', files: changedTests },
-    { name: 'meta tests (PR scope)', ci: 'tests (node): tests/meta in the PR scope', files: meta },
+    { name: 'changed tests', ci: 'tests', files: changedTests },
+    { name: 'meta tests', ci: 'tests: tests/meta', files: meta },
     ...rows.filter((row) => row.tests).map((row) => ({ name: row.name, ci: row.ci, files: rowTestFiles(row, tracked) })),
-    { name: 'importing tests', ci: 'tests (node/dom shards); heavy suites in the full run', files: options.skipImporters ? [] : importers },
+    { name: 'importing tests', ci: 'tests', files: options.skipImporters ? [] : importers },
   ];
   const wants = (check: string) => rows.some((row) => row.check === check);
   const compiled = ['compiled-sign-in', 'hook-startup', 'compiled-routing'].some(wants);
@@ -423,8 +398,8 @@ try {
   const steps = buildSteps(root);
   console.log(`Generators (from npm run build, less the executable's compile and verify): ${steps.map((step) => step.command).join('; ')}`);
 
-  // Three lanes at once: the test shards, the scratch copy's builds, and the type checks.
-  const testsLane = testShards(groups);
+  // Three lanes at once: the tests, the scratch copy's builds, and the type checks.
+  const testsLane = testFiles(groups);
   const buildLane = (async () => {
     let built = false;
     await check('scratch checkout', 'actions/checkout', 'Free space in the temp directory, then rerun', () => {
@@ -502,18 +477,14 @@ try {
   const rejected = await settleLanes(lanes, cancelAll);
   if (rejected.length) throw rejected[0];
 
-  // After the shards: the shard audit reads the runner's plan, and timing is measured on a quieter machine.
-  await check('test shards', 'lint: check-test-shards', 'Fix the shard plan or durations; node scripts/check-test-shards.ts',
-    () => run(process.execPath, ['scripts/run-test-command.ts', process.execPath, 'scripts/check-test-shards.ts']));
   if (compiled && binary && fs.existsSync(binary)) {
     const testWith = (file: string, variable: string, name: string, ci: string) => check(name, ci, `${variable}=<binary> npm test -- ${file}`, async () => {
-      const once = () => run(process.execPath, ['scripts/run-bun-tests.ts', file], { env: runnerEnv({ [variable]: binary,
-        MYCO_RUNNER_REPORT_DIR: path.join(checkRoot, path.basename(file, '.test.ts')) }) });
+      const once = () => runTests([file], path.basename(file, '.test.ts'), { [variable]: binary });
       try {
         await againIfFailed(`${name}: ${file}`, once);
       } catch (error) {
         if (error instanceof Stop) throw error;
-        const { lines } = runnerFailures(error instanceof Error && 'output' in error ? String(error.output) : '');
+        const lines = [...runnerFailures(error instanceof Error && 'output' in error ? String(error.output) : '').values()].flat();
         throw new Error(lines.length ? lines.join('\n') : tail(error instanceof Error ? error.message : String(error)));
       }
     });
@@ -538,17 +509,12 @@ try {
       }
     }
   }
-  // Parity shards run together after the other lanes and the hook measurements.
+  // Parity runs after the other lanes and the hook measurements.
   if (wants('parity')) {
-    const env = runnerEnv({ MYCO_PARITY: '1', MYCO_PARITY_TARGET: 'selfhosted', MYCO_RUNNER_GROUP_BUDGET_MS: '780000' });
-    for (const key of ['MYCO_PARITY_SCOPE', 'MYCO_PARITY_ONLY', 'MYCO_PARITY_PLAN', 'MYCO_RUNNER_DRY_RUN', 'MYCO_TEST_SELECTION_FILE']) delete env[key];
-    const shards = parityShardSelectors().map((shard) => check(`parity (self-hosted) ${shard}`, `parity (${shard}): npm run test:parity`,
-      `MYCO_PARITY_TARGET=selfhosted MYCO_PARITY_SHARD=${shard} npm run test:parity`,
-      () => run(process.execPath, ['scripts/run-bun-tests.ts', PARITY_TEST], { env: {
-        ...env, MYCO_PARITY_SHARD: shard, MYCO_RUNNER_REPORT_DIR: path.join(checkRoot, 'parity', shard.replace('/', '-of-')),
-      } })));
-    lanes.push(...shards);
-    const stopped = await settleLanes(shards, cancelAll);
+    const parity = check('parity (self-hosted)', 'parity: npm run test:parity', 'MYCO_PARITY_TARGET=selfhosted npm run test:parity',
+      () => runTests([PARITY_TEST], 'parity', { MYCO_PARITY: '1', MYCO_PARITY_TARGET: 'selfhosted' }));
+    lanes.push(parity);
+    const stopped = await settleLanes([parity], cancelAll);
     if (stopped.length) throw stopped[0];
   }
 } catch (error) {

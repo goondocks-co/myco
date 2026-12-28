@@ -1,4 +1,4 @@
-.PHONY: build build-all build-fast build-only build-rebuild rebuild check check-fast check-all test test-fast test-integration test-all lint clean watch install prepare-build source-build source-install worktree-sweep source-build-windows source-build-windows-arm64
+.PHONY: build build-all build-fast build-only build-rebuild rebuild check check-fast check-all test lint clean watch install prepare-build source-build source-install worktree-sweep source-build-windows source-build-windows-arm64
 
 .DEFAULT_GOAL := build
 
@@ -28,13 +28,8 @@ check-all: lint test-all
 check: check-all
 lint: deps
 	npm run lint
-test: test-fast
-test-fast: deps
-	npm run test:fast
-test-all: deps
+test: deps
 	npm test
-test-integration: deps
-	npm run test:integration
 watch: deps
 	npm run build:watch
 clean:

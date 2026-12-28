@@ -54,15 +54,14 @@ Myco captures project memory and serves it back through context injection, MCP t
 - Tests are a cost; the product is the value. Read [what we test](docs/development/testing.md) before adding, changing or deleting a test:
   - Keep a test only when someone who uses Myco would notice what it catches. Test behavior where it shows (the command, the hook, the route, the page), never source text, wording, call order, SQL or wiring. A test that breaks when code is refactored without changing behavior is a defect.
   - One test per behavior and one representative case. Extend an existing walk before adding a test; delete a test when another one fails for the same break. Answer a review finding with the fix, not with a test.
-  - Test lines MUST NOT outgrow product lines, and a change MUST NOT slow the pull request gate. `npm run check:test-budget` and `npm run check:test-additions` refuse the common forms; make room by deleting tests, never by raising a budget.
-  - Heavy tests (nested test runs, whole setup journeys, kill and resume, recovery, D1 scale) run in the full run, listed in `scripts/ci-scopes.ts`.
+  - Test lines MUST NOT outgrow product lines, and a change MUST NOT slow the pull request gate: it answers in about five minutes. `npm run check:test-additions` refuses the common forms of a test that checks code instead of behavior.
 
 ## Quality Gates
 
 - When changing database operations, schema steps, dashboard text, or shared validation inputs, read [development rules](docs/development/contributor-rules.md) before editing and reporting completion.
 
 - Run `npm run check:pr` before pushing.
-- For local test loops, target the smallest relevant scope first: `npm test -- <test-file-or-dir>` or `npm run test:debug -- <test-file-or-dir>`. Do not repeatedly pipe the full `npm test` suite through `grep` just to find one failure.
+- For local test loops, target the smallest relevant scope first: `npm test -- <test-file-or-dir>`. Do not repeatedly pipe the full `npm test` suite through `grep` just to find one failure.
 - Before finishing a feature, run `make build` (it runs the checks too — no need to run `make check` separately).
 - Before finishing a feature, smoke-test the changed behavior.
 - When changing an installed, generated, or user-facing surface, verify it through the real command or runtime path, not only through unit tests.

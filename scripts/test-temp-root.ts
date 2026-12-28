@@ -20,7 +20,7 @@ function ownerPid(root: string) {
   } catch (error) {
     if (['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM', 'EISDIR'].includes((error as NodeJS.ErrnoException).code ?? '')) return null;
     if (typeof (error as NodeJS.ErrnoException).code === 'string') {
-      console.warn(`[run-bun-tests] cannot read temp-root owner ${root} (${(error as NodeJS.ErrnoException).code}): ${error instanceof Error ? error.message : String(error)}`);
+      console.warn(`[run-tests] cannot read temp-root owner ${root} (${(error as NodeJS.ErrnoException).code}): ${error instanceof Error ? error.message : String(error)}`);
       return null;
     }
     throw error;
@@ -32,7 +32,7 @@ function alive(pid: number) {
   catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ESRCH') return false;
     if ((error as NodeJS.ErrnoException).code === 'EPERM') return true;
-    console.warn(`[run-bun-tests] cannot judge temp-root owner PID ${pid} (${(error as NodeJS.ErrnoException).code ?? 'unknown'}): ${error instanceof Error ? error.message : String(error)}`);
+    console.warn(`[run-tests] cannot judge temp-root owner PID ${pid} (${(error as NodeJS.ErrnoException).code ?? 'unknown'}): ${error instanceof Error ? error.message : String(error)}`);
     return null;
   }
 }
@@ -118,7 +118,7 @@ export function createTestTempRun({ parent = os.tmpdir(), directories = systemTe
   finish(): string[];
 } {
   const swept = sweepStaleRunRoots(parent);
-  if (swept > 0) console.log(`[run-bun-tests] removed ${swept} temp root(s) left by earlier runs`);
+  if (swept > 0) console.log(`[run-tests] removed ${swept} temp root(s) left by earlier runs`);
   const startedAt = Date.now();
   const before = snapshotTestTemps(directories);
   const root = fs.realpathSync(fs.mkdtempSync(path.join(parent, 'mt-')));
@@ -138,17 +138,17 @@ export function createTestTempRun({ parent = os.tmpdir(), directories = systemTe
         const leaks = newTestTemps(before, startedAt, root);
         for (const dir of directories) {
           const left = leaks.filter((entry) => path.dirname(entry) === dir);
-          console.log(`[run-bun-tests] temp entries left in ${dir}: ${left.length}${left.length ? ` (${left.join(', ')})` : ''}`);
+          console.log(`[run-tests] temp entries left in ${dir}: ${left.length}${left.length ? ` (${left.join(', ')})` : ''}`);
         }
-        if (leaks.length) console.error(`[run-bun-tests] ${strict ? 'FAIL' : 'WARN'}: new test temp entries outside the run root (creator unknown)`);
+        if (leaks.length) console.error(`[run-tests] ${strict ? 'FAIL' : 'WARN'}: new test temp entries outside the run root (creator unknown)`);
         return leaks;
       } finally {
         try {
           removeRunRoot(root);
         } catch (error) {
           if (process.platform === 'win32' && error instanceof Error && 'code' in error && error.code === 'EBUSY' && 'path' in error && typeof error.path === 'string') {
-            try { console.error(`[run-bun-tests] locked file ${error.path}: ${describeWindowsFileLock(error.path)}`); }
-            catch (inspectionError) { console.error(`[run-bun-tests] file-lock inspection failed: ${inspectionError}`); }
+            try { console.error(`[run-tests] locked file ${error.path}: ${describeWindowsFileLock(error.path)}`); }
+            catch (inspectionError) { console.error(`[run-tests] file-lock inspection failed: ${inspectionError}`); }
           }
           throw error;
         }
