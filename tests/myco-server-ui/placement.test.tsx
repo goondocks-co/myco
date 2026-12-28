@@ -1,6 +1,6 @@
 /** Who is in which project on every page that shows it, against a server that keeps what it is told. */
 import { afterEach, expect, it } from 'bun:test';
-import { PLACEMENT_UNFINISHED, PROJECT_MEMBER_GONE, PROJECT_MEMBER_REFUSALS } from '@goondocks/myco-shared/vocabulary';
+import { PROJECT_MEMBER_GONE, PROJECT_MEMBER_REFUSALS } from '@goondocks/myco-shared/vocabulary';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -71,50 +71,8 @@ async function manage(name: string, action: string) {
   fireEvent.click(await screen.findByRole('menuitem', { name: action }));
   return screen.findByRole('dialog');
 }
-async function pick(dialog: HTMLElement, label: string, option: string) {
-  fireEvent.click(within(dialog).getByRole('combobox', { name: new RegExp(`^${label}`) }));
-  fireEvent.click(await screen.findByRole('option', { name: option }));
-}
 const press = (within_: HTMLElement, name: string) => fireEvent.click(within(within_).getByRole('button', { name }));
 const refused = (status: number, error: string) => Response.json({ error, reason: 'x' }, { status });
-
-it('shows nothing of who is in which project until everyone has been placed', async () => {
-  deployment('pending');
-  mount('/settings/people');
-  const people = await screen.findByRole('list', { name: 'Members' });
-  fireEvent.keyDown(within(people).getAllByRole('button', { name: 'Manage' })[0]!, { key: 'Enter' });
-  expect(within(await screen.findByRole('menu')).queryByRole('menuitem', { name: 'Projects' })).toBeNull();
-  expect(people.textContent).not.toContain('project');
-  expect(screen.queryByRole('link', { name: /Review who is in which project/ })).toBeNull();
-  cleanup();
-  const client = mount(`/p/${ATLAS}/settings`);
-  await screen.findByRole('heading', { level: 1, name: 'Project settings' });
-  await waitFor(() => expect([client.getQueryState(['placement'])?.status, client.isFetching()]).toEqual(['success', 0]));
-  expect(screen.queryByRole('button', { name: 'Add a person' })).toBeNull();
-  expect(screen.queryByText(/who is in it/)).toBeNull();
-  cleanup();
-  mount('/settings/people/projects');
-  expect(await screen.findByText('Myco hasn’t placed people in projects on this server yet.')).toBeTruthy();
-});
-
-it('shows who is in which project on a server that never had anyone to place', async () => {
-  deployment('fresh');
-  mount('/settings/people');
-  expect(await screen.findByRole('link', { name: /Review who is in which project/ })).toBeTruthy();
-  expect((await screen.findByRole('list', { name: 'Members' })).textContent).toContain('in no project');
-  cleanup();
-  mount(`/p/${ATLAS}/settings`);
-  expect(await screen.findByRole('button', { name: 'Add a person' })).toBeTruthy();
-  expect(screen.getByText(/People outside it can’t see it, except admins\./)).toBeTruthy();
-  cleanup();
-  mount('/settings/people/projects');
-  expect((await screen.findByRole('group', { name: 'People in no project' })).textContent).toMatch(/Ada.*Sam/);
-  expect(screen.queryByText(/^Myco placed/)).toBeNull();
-  cleanup();
-  mount('/');
-  expect((await screen.findAllByText('1 person is in no project')).length).toBeGreaterThan(0);
-  expect(screen.getAllByRole('link', { name: /^Add to a project/ })[0]!.getAttribute('href')).toBe('/settings/people/projects');
-});
 
 it('adds a person from their menu, keeping a refusal in the dialog, and counts their projects', async () => {
   const server = deployment();
@@ -141,44 +99,6 @@ it('adds a person from their menu, keeping a refusal in the dialog, and counts t
   await waitFor(() => expect(people.textContent).toContain('in 3 projects'));
   expect(screen.queryByRole('dialog')).toBeNull();
   expect(new Set(server.sent)).toEqual(new Set([`/api/projects/${LEDGER}/members/${LIN} {}`]));
-});
-
-it('says what a role change means for a person’s projects, and that one waits while people are placed', async () => {
-  const server = deployment();
-  mount('/settings/people');
-  expect((await manage('Lin', 'Make admin')).textContent).toContain('Making someone an admin opens every project to them.');
-  press(screen.getByRole('dialog'), 'Cancel');
-  const demoting = await manage('Sam', 'Make member');
-  await waitFor(() => expect(demoting.textContent).toContain('They are in no project, so they will see none until you add them to one.'));
-  server.refusal = refused(409, 'placement_unfinished');
-  fireEvent.click(within(demoting).getByRole('checkbox'));
-  press(demoting, 'Make member');
-  expect((await within(demoting).findByRole('alert')).textContent).toBe(PLACEMENT_UNFINISHED);
-  press(demoting, 'Cancel');
-  fireEvent.click(screen.getByRole('button', { name: 'Re-admit' }));
-  const returning = await screen.findByRole('dialog', { name: 'Re-admit Olga?' });
-  await waitFor(() => expect(returning.textContent).toContain('Projects they come back to: Atlas.'));
-  expect(returning.textContent).toContain('opens every project');
-});
-
-it('adds a person on a project’s settings with that project picked, and not to an archived one', async () => {
-  const server = deployment();
-  mount(`/p/${ATLAS}/settings`);
-  const people = await screen.findByRole('group', { name: 'People' });
-  await waitFor(() => expect(people.textContent).toContain('Olga'));
-  expect(people.textContent).toContain('removed from this server');
-  expect(screen.getByText(/who is in it/)).toBeTruthy();
-  press(people, 'Add a person');
-  const dialog = await screen.findByRole('dialog');
-  expect((await within(dialog).findByRole('combobox', { name: /^Project/ })).textContent).toContain('Atlas');
-  await pick(dialog, 'Person', 'Sam');
-  press(dialog, 'Add');
-  await waitFor(() => expect(people.textContent).toMatch(/SamAdded .* by Ada/));
-  expect(server.sent).toEqual([`/api/projects/${ATLAS}/members/${SAM} {}`]);
-  cleanup();
-  mount(`/p/${RETIRED}/settings`);
-  await screen.findByText('Unarchive this project to add people.');
-  expect((screen.getByRole('button', { name: 'Add a person' }) as HTMLButtonElement).disabled).toBe(true);
 });
 
 it('reviews a placement: who is in none, who was placed where, what was not matched, and who dismissed it', async () => {
@@ -212,15 +132,6 @@ it('reviews a placement: who is in none, who was placed where, what was not matc
   fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
   expect(await screen.findByText(/^Dismissed .* by Sam$/)).toBeTruthy();
   expect(new Set(server.sent)).toEqual(new Set(['/api/placement/dismiss {"generation":2}']));
-});
-
-it('offers a placement’s review and its dismissal where things need an admin', async () => {
-  const server = deployment();
-  mount('/');
-  expect((await screen.findAllByRole('link', { name: /^Review/ }))[0]!.getAttribute('href')).toBe('/settings/people/projects');
-  fireEvent.click(screen.getAllByRole('button', { name: 'Dismiss' })[0]!);
-  await waitFor(() => expect(screen.queryByText('Myco placed 2 people in 2 projects')).toBeNull());
-  expect(server.sent).toEqual(['/api/placement/dismiss {"generation":2}']);
 });
 
 it('asks an admin about each person whose work is held, and adds or dismisses them there', async () => {

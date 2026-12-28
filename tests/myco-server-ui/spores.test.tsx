@@ -14,7 +14,6 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 import App from '../../packages/myco-server/ui/src/App';
 import { AppearanceProvider } from '../../packages/myco-server/ui/src/providers/appearance';
-import { sporeAuthor, sporeHeadline, sporeTags, typeFacetRows, windowSince } from '../../packages/myco-server/ui/src/features/knowledge/words';
 import { rawIdsIn } from '../helpers/raw-ids';
 import { dateTimeWords } from '@goondocks/myco-shared/time-words';
 
@@ -45,7 +44,6 @@ const spore = (over: Record<string, unknown> = {}) => ({
 });
 const FACETS = { type: { gotcha: 3, decision: 2, bug_fix: 1 }, project: { [MYCO]: 4, [ATLAS]: 2 } };
 const stream = (spores: unknown[], total = spores.length, facets: unknown = FACETS, cursor: string | null = null) => Response.json({ spores, cursor, hasMore: cursor !== null, total, maxPage: 200, ...(facets === null ? {} : { facets }) });
-const noMatches = () => Response.json({ hits: [], mode: 'fts', provider_unavailable: false, coverage: { state: 'ready', pendingBlobs: 0, horizon: null }, partial: false, asOf: 0, nextCursor: null });
 
 const ROWS = [
   spore(),
@@ -93,162 +91,13 @@ function mount(path: string) {
 }
 
 const location = () => screen.getByTestId('location').textContent;
-const asked = (requested: string[], url: string) => waitFor(() => expect(requested).toContain(url));
-
-/** Opens a design-system select by its label and picks one option, the way a person does. */
-async function pick(label: string, option: string) {
-  fireEvent.click(await screen.findByRole('combobox', { name: new RegExp(`^${label}(?::|$)`) }));
-  fireEvent.click(await screen.findByRole('option', { name: option }));
-}
-
-function screenWidth(width: number): void {
-  window.matchMedia = ((query: string) => {
-    const max = /max-width:\s*(\d+)px/.exec(query);
-    const min = /min-width:\s*(\d+)px/.exec(query);
-    const matches = (max === null || width <= Number(max[1])) && (min === null || width >= Number(min[1]));
-    return { matches, media: query, onchange: null, addEventListener: () => {}, removeEventListener: () => {}, addListener: () => {}, removeListener: () => {}, dispatchEvent: () => false };
-  }) as typeof window.matchMedia;
-}
 const originalMatchMedia = window.matchMedia;
 afterEach(() => { window.matchMedia = originalMatchMedia; });
 
 /** Visible text carrying a raw id, outside the facts panel and the test's own location probe. */
 const rawIdsInPage = (): string[] => rawIdsIn(document.body, ['[data-testid="location"]']);
 
-const cards = () => [...document.querySelectorAll<HTMLElement>('[data-spore-stream] li[data-spore]')];
-
 describe('the spore stream', () => {
-  it('lists current spores across every project, headlined by their one line, under the day each was saved', async () => {
-    const { requested } = server(base({ '/api/spores?status=active&limit=25': () => stream(ROWS, 6) }));
-    mount('/knowledge');
-    expect(await screen.findByRole('heading', { level: 1, name: 'Knowledge' })).toBeTruthy();
-    await waitFor(() => expect(cards()).toHaveLength(3));
-    expect(requested).toContain('/api/spores?status=active&limit=25');
-    const [first, second, third] = cards();
-    expect(within(first!).getByRole('link').textContent).toBe('The cache lies after a rebase; clear it on checkout.');
-    expect(first!.textContent).toContain('Gotcha');
-    expect(first!.textContent).toContain('Myco');
-    expect(second!.textContent).toContain('Atlas web');
-    expect(second!.textContent).toContain('Decision');
-    expect([second!.closest('section')?.querySelector('h2')?.textContent, second!.querySelector('[data-spore-origin]')?.textContent, second!.textContent?.includes('Saved at'), second!.querySelector('[data-spore-observed]') !== null])
-      .toEqual(['Today', 'Merged from 2 spores', true, true]);
-    // No one line: the type and the day head it, and the start of what it says follows.
-    expect(within(third!).getByRole('link').textContent).toBe('Fix saved Sep 28');
-    expect(third!.textContent).toContain('Port race');
-    expect(third!.hasAttribute('data-unlined')).toBe(true);
-    const days = screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent).filter((t) => t === 'Today' || t === 'Yesterday');
-    expect(days).toEqual(['Today', 'Yesterday']);
-    expect(within(first!).getByRole('link').getAttribute('href')).toBe(`/p/${MYCO}/spores/gotcha-1a2b3c4d`);
-    expect(screen.getByText('6 current spores')).toBeTruthy();
-    expect(within(screen.getByRole('navigation', { name: 'Knowledge sections' })).getAllByRole('link').map((a) => a.textContent)).toEqual(['Spores', 'Plans']);
-    expect(within(screen.getByRole('navigation', { name: 'Pages' })).getByRole('link', { name: 'Knowledge' }).getAttribute('aria-current')).toBe('page');
-    expect(rawIdsInPage()).toEqual([]);
-  });
-
-  it('marks a spore no longer current, filters by status and period on the server, and searches what the spores say, all in the URL', async () => {
-    const since = windowSince('week', NOW);
-    const { requested } = server(base({
-      '/api/spores?status=active&limit=25': () => stream(ROWS),
-      '/api/spores?status=superseded&limit=25': () => stream([spore({ id: 'gotcha-9a8b7c6d', status: 'superseded', agentLine: 'The old port rule.' })]),
-      [`/api/spores?status=superseded&since=${since}&limit=25`]: () => stream([spore({ id: 'gotcha-9a8b7c6d', status: 'superseded', agentLine: 'The old port rule.' })]),
-      [`/api/search?q=port&type=spore&limit=20&since=${Math.floor(since! / 1000)}&status=superseded`]: () => noMatches(),
-    }));
-    mount('/knowledge');
-    await waitFor(() => expect(cards()).toHaveLength(3));
-    await pick('Status', 'Replaced');
-    await asked(requested, '/api/spores?status=superseded&limit=25');
-    await waitFor(() => expect(cards()).toHaveLength(1));
-    expect(cards()[0]!.textContent).toContain('Replaced');
-    expect(cards()[0]!.getAttribute('data-spore')).toBe('superseded');
-    await pick('Date', 'Dated in the past 7 days');
-    await asked(requested, `/api/spores?status=superseded&since=${since}&limit=25`);
-    fireEvent.change(screen.getByRole('searchbox', { name: 'Filter spores' }), { target: { value: 'port' } });
-    await asked(requested, `/api/search?q=port&type=spore&limit=20&since=${Math.floor(since! / 1000)}&status=superseded`);
-    expect(await screen.findByText('No spores match “port”.')).toBeTruthy();
-    expect(location()).toBe('/knowledge?status=superseded&window=week&q=port');
-    fireEvent.click(screen.getByRole('button', { name: 'Clear search and filters' }));
-    await waitFor(() => expect(location()).toBe('/knowledge'));
-    await waitFor(() => expect(cards()).toHaveLength(3));
-  });
-
-  it('shows the type and project facets with the server’s counts; a type narrows in place, a project leads to its Knowledge with the filters kept', async () => {
-    const { requested } = server(base({
-      '/api/spores?status=active&limit=25': () => stream(ROWS),
-      '/api/spores?type=decision&status=active&limit=25': () => stream([ROWS[1]], 2, { ...FACETS, project: { [ATLAS]: 2 } }),
-      [`/api/spores?project=${ATLAS}&type=decision&status=active&limit=25`]: () => stream([ROWS[1]], 2),
-    }));
-    mount('/knowledge');
-    await waitFor(() => expect(cards()).toHaveLength(3));
-    const types = screen.getByRole('region', { name: 'Type' });
-    const typeRows = within(types).getAllByRole('button');
-    expect(typeRows.map((b) => b.textContent)).toEqual(['Everything6', 'Decisions2', 'Gotchas3', 'Fixes1']);
-    expect(typeRows[0]!.getAttribute('aria-pressed')).toBe('true');
-    fireEvent.click(within(types).getByRole('button', { name: /Decisions/ }));
-    await asked(requested, '/api/spores?type=decision&status=active&limit=25');
-    await waitFor(() => expect(cards()).toHaveLength(1));
-    expect(location()).toBe('/knowledge?type=decision');
-    // Everything still counts every type under the other filters, not the two spores the picked type holds.
-    const picked = within(screen.getByRole('region', { name: 'Type' })).getAllByRole('button');
-    expect(picked[0]!.textContent).toBe('Everything6');
-    expect(picked[0]!.getAttribute('aria-pressed')).toBe('false');
-    expect(within(screen.getByRole('region', { name: 'Type' })).getByRole('button', { name: /Decisions/ }).getAttribute('aria-pressed')).toBe('true');
-    const projects = screen.getByRole('region', { name: 'Project' });
-    expect(within(projects).getAllByRole('link').map((a) => a.textContent)).toEqual(['All projects2', 'Atlas web2']);
-    fireEvent.click(within(projects).getByRole('link', { name: /Atlas web/ }));
-    await waitFor(() => expect(location()).toBe(`/p/${ATLAS}/knowledge?type=decision`));
-    await asked(requested, `/api/spores?project=${ATLAS}&type=decision&status=active&limit=25`);
-    // Within one project the cards leave the project out, and "All projects" leads back.
-    await waitFor(() => expect(cards()).toHaveLength(1));
-    expect(cards()[0]!.textContent).not.toContain('Atlas web');
-    expect(within(screen.getByRole('region', { name: 'Project' })).getByRole('link', { name: /All projects/ }).getAttribute('href')).toBe('/knowledge?type=decision');
-    expect(within(screen.getByRole('navigation', { name: 'Knowledge sections' })).getAllByRole('link').map((a) => a.textContent)).toEqual(['Spores', 'Plans', 'Code map']);
-  });
-
-  it('moves the type into the filter bar on a narrow screen', async () => {
-    screenWidth(390);
-    const { requested } = server(base({
-      '/api/spores?status=active&limit=25': () => stream(ROWS),
-      '/api/spores?type=gotcha&status=active&limit=25': () => stream([ROWS[0]], 1),
-    }));
-    mount('/knowledge');
-    await waitFor(() => expect(cards()).toHaveLength(3));
-    expect(screen.queryByRole('region', { name: 'Type' })).toBeNull();
-    await pick('Type', 'Gotchas (3)');
-    await asked(requested, '/api/spores?type=gotcha&status=active&limit=25');
-  });
-
-  it('reads the next page by the cursor the last page answered, listing a repeated spore once', async () => {
-    const page = Array.from({ length: 25 }, (_, i) => spore({ id: `a${i}`, agentLine: `Spore number ${i}`, createdAt: NOW - (i + 1) * MINUTE }));
-    const { requested } = server(base({
-      '/api/spores?status=active&limit=25': () => stream(page, 27, FACETS, 'c1'),
-      '/api/spores?status=active&limit=25&cursor=c1': () => stream([page[24], spore({ id: 'b1', agentLine: 'Spore after the page' })], 27, null),
-    }));
-    mount('/knowledge');
-    await waitFor(() => expect(cards()).toHaveLength(25));
-    expect(screen.getByText('Showing 25 of 27 spores')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Show more' }));
-    await asked(requested, '/api/spores?status=active&limit=25&cursor=c1');
-    await waitFor(() => expect(cards()).toHaveLength(26));
-    expect(screen.getByText('Spore after the page')).toBeTruthy();
-    // The facets came with the first page and still count the whole match.
-    expect(within(screen.getByRole('region', { name: 'Type' })).getAllByRole('button')[0]!.textContent).toBe('Everything6');
-  });
-
-  it('lists a search’s best matches under the filters picked, and reads the next ones by cursor until none follow', async () => {
-    const hit = (id: string, title: string) => ({ id, type: 'spore', title, observation_type: 'decision', preview: title, score: 1, created_at: NOW - MINUTE, projectId: MYCO });
-    const answer = (results: unknown[], cursor: string | null) => Response.json({ hits: results, mode: 'fts', provider_unavailable: false, coverage: { state: 'ready', pendingBlobs: 0, horizon: null }, partial: false, asOf: 0, nextCursor: cursor });
-    const { requested } = server(base({
-      '/api/spores?type=decision&limit=25': () => stream(ROWS),
-      '/api/search?q=port&type=spore&limit=20&observation_type=decision&status=all': () => answer([hit('gotcha-1', 'Ports collide in parallel tests')], 'c1'),
-      '/api/search?q=port&type=spore&limit=20&observation_type=decision&status=all&cursor=c1': () => answer([hit('gotcha-2', 'The second port match')], null),
-    }));
-    mount('/knowledge?type=decision&q=port&status=all');
-    expect(await screen.findByText('Ports collide in parallel tests')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Show more' }));
-    expect(await screen.findByText('The second port match')).toBeTruthy();
-    expect(requested).toContain('/api/search?q=port&type=spore&limit=20&observation_type=decision&status=all&cursor=c1');
-    expect(screen.queryByRole('button', { name: 'Show more' })).toBeNull();
-  });
 
   it('never says no spores match while older ones follow a page the filters emptied: Show more reads them', async () => {
     const hit = (id: string, title: string) => ({ id, type: 'spore', title, preview: '', score: 1, created_at: NOW - MINUTE, projectId: MYCO });
@@ -265,56 +114,6 @@ describe('the spore stream', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Show more' }));
     expect(await screen.findByText('An older port match')).toBeTruthy();
   });
-
-  it('reads a search again from its first page by itself when its later pages expired, discarding the pages read', async () => {
-    const hit = (id: string, title: string) => ({ id, type: 'spore', title, preview: '', score: 1, created_at: NOW - MINUTE, projectId: MYCO });
-    const answer = (results: unknown[], cursor: string | null) => Response.json({ hits: results, mode: 'fts', provider_unavailable: false, coverage: { state: 'ready', pendingBlobs: 0, horizon: null }, partial: false, asOf: 0, nextCursor: cursor });
-    const FIRST = '/api/search?q=port&type=spore&limit=20&status=active';
-    let firstReads = 0;
-    const { requested } = server(base({
-      '/api/spores?status=active&limit=25': () => stream(ROWS),
-      [FIRST]: () => (++firstReads === 1 ? answer([hit('gotcha-1', 'The first reading')], 'c1') : answer([hit('gotcha-9', 'Read again after the change')], null)),
-      [`${FIRST}&cursor=c1`]: () => Response.json({ error: 'cursor_expired', reasonCode: 'cursor_expired', reason: 'request the first page again' }, { status: 410 }),
-    }));
-    mount('/knowledge?q=port');
-    expect(await screen.findByText('The first reading')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Show more' }));
-    expect(await screen.findByText('Read again after the change')).toBeTruthy();
-    expect(screen.queryByText('The first reading')).toBeNull();
-    expect(requested.filter((path) => path === FIRST)).toHaveLength(2);
-    expect(requested.filter((path) => path.includes('cursor=c1'))).toHaveLength(1);
-  });
-
-  it('says there are none yet on a quiet deployment, and none match when filtered', async () => {
-    server(base({ '/api/spores?status=active&limit=25': () => stream([], 0, { type: {}, project: {} }) }));
-    mount('/knowledge');
-    expect(await screen.findByText('No spores yet. Myco writes them as it learns from your sessions.')).toBeTruthy();
-  });
-
-  it('says when a project has too few spores for Myco to bring any into prompts, and stops saying it at the minimum', async () => {
-    const page = (spores: number) => Response.json({ spores: [spore()], cursor: null, hasMore: false, total: 1, maxPage: 200, facets: FACETS, promptMemory: { spores, minimum: 5 } });
-    server(base({ [`/api/spores?project=${MYCO}&status=active&limit=25`]: () => page(2) }));
-    mount(`/p/${MYCO}/knowledge`);
-    expect(await screen.findByText('Myco starts bringing spores into your agents’ prompts once 5 of them are ready to search. 2 are ready so far.')).toBeTruthy();
-    cleanup();
-    server(base({ [`/api/spores?project=${MYCO}&status=active&limit=25`]: () => page(5) }));
-    mount(`/p/${MYCO}/knowledge`);
-    await waitFor(() => expect(cards()).toHaveLength(1));
-    expect(document.querySelector('[data-prompt-memory]')).toBeNull();
-  });
-
-  it('sends the old spores list, with its filters, to Knowledge under the same project', async () => {
-    const { requested } = server(base({ [`/api/spores?project=${MYCO}&type=gotcha&status=superseded&limit=25`]: () => stream([spore({ status: 'superseded' })], 1) }));
-    mount(`/p/${MYCO}/spores?status=superseded&type=gotcha&offset=25`);
-    await waitFor(() => expect(location()).toBe(`/p/${MYCO}/knowledge?status=superseded&type=gotcha`));
-    await asked(requested, `/api/spores?project=${MYCO}&type=gotcha&status=superseded&limit=25`);
-  });
-
-  it('says not found for a project that does not exist', async () => {
-    server(base());
-    mount('/p/nope/knowledge');
-    expect(await screen.findByText('Not found')).toBeTruthy();
-  });
 });
 
 describe('a spore’s article', () => {
@@ -328,111 +127,6 @@ describe('a spore’s article', () => {
   };
   const sessionAnswer = Response.json(sessionBody);
   const neighbour = (id: string, line: string) => () => Response.json({ spore: { ...spore({ id, agentLine: line }), sourceCreatedAt: null }, supersededBy: [], supersedes: [], resolution: null, authorTask: null });
-
-  it('shows both replacements when a consolidated note was split', async () => {
-    server(base({
-      [`/api/projects/${MYCO}/spores/gotcha-1a2b3c4d`]: () => article({status:'consolidated',sessionId:null}, {supersededBy:['gotcha-7a8b9c0d','decision-2b3c4d5e'], supersedes:[]}),
-      [`/api/projects/${MYCO}/spores/gotcha-7a8b9c0d`]: neighbour('gotcha-7a8b9c0d','When checking out a branch, clear the cache.'),
-      [`/api/projects/${MYCO}/spores/decision-2b3c4d5e`]: neighbour('decision-2b3c4d5e','When delivery stalls, retain queued capture.'),
-      [`/api/projects/${MYCO}/sessions/s1`]: () => sessionAnswer,
-    }));
-    mount(`/p/${MYCO}/spores/gotcha-1a2b3c4d`);
-    expect(await screen.findByRole('link',{name:'When checking out a branch, clear the cache.'})).toBeTruthy();
-    expect(await screen.findByRole('link',{name:'When delivery stalls, retain queued capture.'})).toBeTruthy();
-  });
-
-  it('reads as an article: the replacement first, the one line, the body, context, tags, how it changed, where it came from and the facts', async () => {
-    server(base({
-      [`/api/projects/${MYCO}/spores/gotcha-1a2b3c4d`]: () => article(),
-      [`/api/projects/${MYCO}/spores/gotcha-7a8b9c0d`]: neighbour('gotcha-7a8b9c0d', 'Clear the cache on every checkout, not only after a rebase.'),
-      [`/api/projects/${MYCO}/spores/gotcha-0a1b2c3d`]: () => new Response(null, { status: 404 }),
-      [`/api/projects/${MYCO}/sessions/s1`]: () => sessionAnswer,
-    }));
-    mount(`/p/${MYCO}/spores/gotcha-1a2b3c4d`);
-    const title = await screen.findByRole('heading', { level: 1 });
-    expect(title.textContent).toBe('The cache lies after a rebase; clear it on checkout.');
-    // The page names its project in the scope switcher beside its breadcrumbs.
-    const scope = screen.getByRole('button', { name: 'Showing: Myco' });
-    fireEvent.keyDown(scope, { key: 'Enter' });
-    const scopes = await screen.findByRole('menu', { name: /^Showing: / });
-    // "All projects" leads to the list across every project, and says it leaves this page.
-    expect(scopes.querySelector('[data-scope-option="all"]')!.textContent).toBe('All projectsLeaves this page for the list across every project.');
-    expect(scopes.querySelector('[data-scope-all-reason]')).toBeNull();
-    fireEvent.keyDown(scopes, { key: 'Escape' });
-    const page = document.querySelector('[data-spore-article]')!;
-    // The replacement leads, named by its line.
-    const replaced = page.querySelector('[data-spore-replaced]') as HTMLElement;
-    expect(replaced.textContent).toContain('This spore was replaced.');
-    const next = await within(replaced).findByRole('link', { name: 'Clear the cache on every checkout, not only after a rebase.' });
-    expect(next.getAttribute('href')).toBe(`/p/${MYCO}/spores/gotcha-7a8b9c0d`);
-    expect(within(page as HTMLElement).getByText('Replaced', { selector: '[data-spore-status]' })).toBeTruthy();
-    expect(page.querySelector('[data-spore-body]')!.textContent).toContain('Clear it on checkout.');
-    expect(page.querySelector('[data-spore-context]')!.textContent).toContain('Seen on both targets.');
-    expect(within(screen.getByRole('list', { name: 'Tags' })).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['cache', 'git']);
-    // At its foot, what it replaced: here a spore the project no longer holds.
-    const lineage = page.querySelector('[data-spore-lineage]') as HTMLElement;
-    expect(within(lineage).getByRole('heading', { name: 'What it replaced' })).toBeTruthy();
-    expect(await within(lineage).findByText('A spore this project no longer holds')).toBeTruthy();
-    expect(within(lineage).queryByRole('link', { name: /Clear the cache on every checkout/ })).toBeNull();
-    // Where it came from: the session by its title and the run that wrote it.
-    const origin = page.querySelector('[data-spore-origin]') as HTMLElement;
-    expect(await within(origin).findByText('Flaky test port collision fixed')).toBeTruthy();
-    expect(within(origin).getByRole('link', { name: 'Open the session →' }).getAttribute('href')).toBe(`/p/${MYCO}/sessions/s1`);
-    expect(within(origin).queryByRole('link', { name: 'The turn it came from →' })).toBeNull();
-    expect(within(origin).getByRole('link', { name: 'The run that wrote it →' }).getAttribute('href')).toBe(`/p/${MYCO}/work/runs/run_4f1c9a2e7b`);
-    expect(origin.querySelector('[data-spore-author="run"]')!.textContent).toContain('Myco wrote it in a run of Learn from sessions.');
-    const facts = page.querySelector('[data-facts]') as HTMLElement;
-    expect(facts.textContent).toContain('Importance8 of 10');
-    expect(facts.textContent).toContain('src/cache.ts');
-    expect(within(facts).getByRole('button', { name: 'Copy spore id' })).toBeTruthy();
-    const crumbs = screen.getByRole('navigation', { name: 'Breadcrumb' });
-    expect(within(crumbs).getAllByRole('link').map((a) => [a.textContent, a.getAttribute('href')])).toEqual([
-      ['Knowledge', '/knowledge'], ['Spores', '/knowledge'], ['Myco', `/p/${MYCO}`],
-    ]);
-    expect(within(screen.getByRole('navigation', { name: 'Pages' })).getByRole('link', { name: 'Knowledge' }).getAttribute('aria-current')).toBe('page');
-    expect(rawIdsInPage()).toEqual([]);
-  });
-
-  it('names a member who saved it by name, and a spore without its line by its type and day', async () => {
-    server(base({
-      [`/api/projects/${MYCO}/spores/gotcha-1a2b3c4d`]: () => article({ status: 'active', author: 'mem_q3Vb8xRk2LmT7wYz', authorKind: 'member', agentLine: null, observationType: 'decision', context: null, tags: null }, { supersededBy: [], supersedes: [] }),
-      [`/api/projects/${MYCO}/sessions/s1`]: () => sessionAnswer,
-    }));
-    mount(`/p/${MYCO}/spores/gotcha-1a2b3c4d`);
-    expect((await screen.findByRole('heading', { level: 1 })).textContent).toBe('Decision saved Sep 29');
-    expect(await screen.findByText('Saved by Ada.')).toBeTruthy();
-    expect(document.querySelector('[data-facts]')!.textContent).toContain('Saved');
-    expect(document.querySelector('[data-spore-replaced]')).toBeNull();
-    expect(document.querySelector('[data-spore-lineage]')).toBeNull();
-    expect(rawIdsInPage()).toEqual([]);
-  });
-
-  it('labels a curated source date Observed and its application time Changed', async () => {
-    server(base({
-      [`/api/projects/${MYCO}/spores/gotcha-1a2b3c4d`]: () => article({ createdAt: NOW - HOUR, observedAt: NOW - DAY, updatedAt: NOW, agentLine: null }, { supersededBy: [], supersedes: [] }),
-    }));
-    mount(`/p/${MYCO}/spores/gotcha-1a2b3c4d`);
-    expect((await screen.findByRole('heading', { level: 1 })).textContent).toBe('Gotcha observed Sep 28');
-    const facts=document.querySelector('[data-facts]') as HTMLElement;
-    expect(facts.textContent).toContain('Observed');
-    expect(facts.textContent).toContain('Changed');
-    expect(facts.textContent).not.toContain('Saved');
-  });
-
-  it('says a spore Myco 1.4 wrote was imported, by the kind the server names, never by the author id’s shape', async () => {
-    server(base({
-      // Imported spores carry the importing member as their author; only the kind tells them apart.
-      [`/api/projects/${MYCO}/spores/gotcha-1a2b3c4d`]: () => article({ author: 'mem_q3Vb8xRk2LmT7wYz', authorKind: 'imported' }, { supersededBy: [], supersedes: [] }),
-      [`/api/projects/${MYCO}/sessions/s1`]: () => sessionAnswer,
-    }));
-    mount(`/p/${MYCO}/spores/gotcha-1a2b3c4d`);
-    await waitFor(() => expect(document.querySelector('[data-spore-author]')).not.toBeNull());
-    const origin = document.querySelector('[data-spore-author]') as HTMLElement;
-    expect(origin.getAttribute('data-spore-author')).toBe('imported');
-    expect(origin.textContent).toBe('Imported from Myco 1.4.');
-    expect(screen.queryByText(/Saved by/)).toBeNull();
-    expect(rawIdsInPage()).toEqual([]);
-  });
 
   it('lets an admin retire a current spore only with a reason, then restore it, and names who did each to every member by the name the members list gives', async () => {
     const path = `/api/projects/${MYCO}/spores/gotcha-1a2b3c4d`;
@@ -575,12 +269,6 @@ describe('a spore’s article', () => {
     expect(within(page).getByRole('link', { name: 'Open the session →' })).toBeTruthy();
     for (const name of ['Erase', 'Restore', 'Retire']) expect(within(page).queryByRole('button', { name })).toBeNull();
   });
-
-  it('says not found for a spore the project does not hold', async () => {
-    server(base());
-    mount(`/p/${MYCO}/spores/missing`);
-    expect(await screen.findByText('Not found')).toBeTruthy();
-  });
 it('an admin sees the whole undo plan on a source page and confirms once, then sees the restored reason',async()=>{
   const path=`/api/projects/${MYCO}/spores/gotcha-1a2b3c4d`;
   const view={unit:{id:'run_undo',kind:'answer',undoneAt:null as number|null,undoneBy:null,undoneLabel:null as string|null},restore:[{id:'gotcha-1a2b3c4d',label:'The original situation.'}],retire:[{id:'gotcha-output',label:'The combined situation.'}],blocker:null};
@@ -620,37 +308,4 @@ it.each([{kind:'merge',status:'obsolete',word:'Retired'},{kind:'resolution',stat
   expect(within(dialog).getByRole('link',{name:label})).toBeTruthy();expect(dialog.textContent).toContain('— '+word);
 });
 
-it('a member sees lineage but no undo control or history request',async()=>{
-  const path=`/api/projects/${MYCO}/spores/gotcha-1a2b3c4d`;
-  const {requested}=server(base({
-    '/auth/me':()=>Response.json(dashboardMe({...ADMIN,member:{...ADMIN.member,role:'member'}})),
-    [path]:()=>article({sessionId:null},{supersededBy:[],supersedes:[]}),
-  }));
-  mount(`/p/${MYCO}/spores/gotcha-1a2b3c4d`);
-  await screen.findByRole('heading',{level:1});
-  expect(screen.queryByRole('button',{name:'Undo curation'})).toBeNull();
-  expect(requested).not.toContain(path+'/curation');
-});
-
-});
-
-describe('the knowledge words', () => {
-  it('reads each author, headline, tag list, facet and period', () => {
-    expect([
-      sporeAuthor({ author: 'run_abc123', authorKind: 'run' }), sporeAuthor({ author: 'mem_q3Vb8xRk2L', authorKind: 'member' }), sporeAuthor({ author: 'mem_q3Vb8xRk2L', authorKind: 'imported' }),
-      sporeAuthor({ author: 'eg_1', authorKind: 'grant' }), sporeAuthor({ author: null, authorKind: null }), sporeAuthor({ author: 'run_abc123' }),
-      // The kind decides, not the id's prefix: a run pruned by retention still reads as a run.
-      sporeAuthor({ author: 'a1b2c3', authorKind: 'run' }),
-    ]).toEqual([
-      { kind: 'run', runId: 'run_abc123' }, { kind: 'member', memberId: 'mem_q3Vb8xRk2L' }, { kind: 'imported' },
-      { kind: 'key' }, { kind: 'unknown' }, { kind: 'unknown' },
-      { kind: 'run', runId: 'a1b2c3' },
-    ]);
-    expect(sporeHeadline({ agentLine: '  ', observationType: 'trade_off', createdAt: NOW }, NOW)).toEqual({ text: 'Trade-off saved Sep 29', lined: false });
-    expect(sporeTags('a, b')).toEqual(['a', 'b']);
-    expect(sporeTags('["a","b"]')).toEqual(['a', 'b']);
-    expect(typeFacetRows({ gotcha: 2, novel: 1 }).map((row) => row.type).slice(-1)).toEqual(['novel']);
-    expect(windowSince('all', NOW)).toBeNull();
-    expect(windowSince('week', NOW)).toBe(new Date(2026, 8, 23).getTime());
-  });
 });

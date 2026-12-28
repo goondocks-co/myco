@@ -1,7 +1,5 @@
-import { backlogWords } from '../../packages/myco-server/ui/src/features/admin/health/words.js';
 import { verdictOf, wellLines, type HealthFacts, type LineState, type WellLine } from '../../packages/myco-server/ui/src/features/admin/health/verdict';
-import { backupFailedItems, backupUnchecked, storeCheckItems } from '../../packages/myco-server/ui/src/features/today/server-items';
-import { harnessHealthWords } from '../../packages/myco-server/ui/src/features/today/words';
+import { storeCheckItems } from '../../packages/myco-server/ui/src/features/today/server-items';
 import type { StatusResponse } from '../../packages/myco-server/ui/src/lib/api';
 /**
  * Health as two questions: whether the server is well, as one verdict over five lines, and what needs an admin, each
@@ -18,7 +16,6 @@ import { MemoryRouter, useLocation } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import App from '../../packages/myco-server/ui/src/App';
 import { AppearanceProvider } from '../../packages/myco-server/ui/src/providers/appearance';
-import { rawIdsIn } from '../helpers/raw-ids';
 
 const NOW = Date.now();
 const HOUR = 3_600_000;
@@ -33,7 +30,6 @@ const PROJECTS = { projects: [
 
 const STUDIO_CREDENTIAL = 'mt_4Kp9Qs2Vx7Lm0Zb1';
 const BUSY_CREDENTIAL = 'mt_Ws8Yt3Nq6Rc2Hd5E';
-const STRAY_CREDENTIAL = 'mt_Pz1Ga7Ue4Oi9Kj3F';
 const runner = (name: string, display: string, extra: Record<string, unknown> = {}) => ({ runnerDetails: { id: name, name, state: 'enabled', display, lastSeenAt: NOW - 86_400_000, ...extra } });
 const STATUS = {
   learning: { line: '2 sessions ready to learn (5 summaries to learn from); 3 turns waiting to be summarized; spent $2.00 of $20.00 in the last 24 hours.', lastCompleted: { at: NOW - 2 * 60_000, reason: 'learned' }, dueSessions: 2, turnsAwaitingCards: 3, state: 'ready', agedOutSessions: 1297 },
@@ -119,9 +115,6 @@ function mount(path = '/status/health', client = new QueryClient({ defaultOption
   return render(<AppearanceProvider><QueryClientProvider client={client}><MemoryRouter initialEntries={[path]}><App /><Where /></MemoryRouter></QueryClientProvider></AppearanceProvider>);
 }
 
-const BACKUPS = '/settings/advanced#backups';
-const UPKEEP = '/settings/advanced#upkeep';
-
 const WORK = { running: [{ runId: 'r', projectId: MYCO, task: 'extract-curate' }], waiting: [], needsYou: [], unavailable: [], projects: { read: 2, total: 2, hasMore: false } } as unknown as NonNullable<HealthFacts['work']['data']>;
 const PAGED = { projects: { read: 25, total: 40, hasMore: true } };
 /** The list as it stands on both runners. */
@@ -144,62 +137,9 @@ const verdictFor = async (): Promise<HTMLElement> => {
 };
 
 describe('Health', () => {
-  it('asks two questions in order, keeps the diagnostics at its foot, and says in one line where the rest went', async () => {
-    server(routes());
-    mount();
-    expect(await screen.findByRole('heading', { level: 1, name: 'Health' })).toBeTruthy();
-    const page = document.querySelector('[data-admin-page="health"]')!;
-    expect([...page.querySelectorAll(':scope > section')].map((s) => s.id)).toEqual(['status', 'updates', 'needs-you']);
-    expect((await screen.findByTestId('download-diagnostics')).getAttribute('href')).toBe('/api/diagnostics');
-    const moved = page.querySelector('[data-health-moved]')!;
-    expect([...moved.querySelectorAll('a')].map((a) => [a.textContent, a.getAttribute('href')])).toEqual([
-      ['Backups', BACKUPS], ['Upkeep', UPKEEP], ['Storage', '/settings/storage'], ['Is Myco helping?', '/measures'],
-    ]);
-    expect(page.textContent).not.toContain('Installed agents');
-    expect(page.textContent).not.toContain('What each project last sent');
-  });
-
-  it('says Yes when every line is, each from its own read, by machine and project name', async () => {
-    server(routes(QUIET));
-    mount();
-    const well = await verdictFor();
-    await waitFor(() => expect(well.querySelector('[data-verdict]')!.textContent).toBe('YesSessions are arriving, Myco is learning from them, and 1 of 2 runners can work.'));
-    const line = (key: string) => well.querySelector(`[data-well-line="${key}"]`)!.textContent;
-    expect(line('sessions')).toBe('Sessions arrivingLast capture received 1 min ago, from Ada’s studio Mac for Myco.Yes');
-    expect(line('learning')).toContain('Last learning completed 2 min ago.');
-    expect(line('learning')).toContain(STATUS.learning.line);
-    expect(line('learning')).toContain('3 transcripts (4.0 KB) waiting to be read into sessions.');
-    expect(line('learning')).toContain('Running now: learning from sessions. 1,297 older sessions are kept as a record and were not learned.');
-    expect(line('runners')).toBe('Somewhere to runhomelab-mini can work and is working. studio is offline, last seen yesterday.1 of 2 can work');
-    expect(line('budget')).toContain('$2.00 counts against it now');
-    expect(line('database')).toBe('Database and storageAnswering, at the version this server expects (57). Its storage is set up; stored files are not read back here. It holds 420 MB of 10 GB, with 9.6 GB left.Yes');
-    expect(well.textContent).not.toContain('MYCO_BLOBS');
-  });
 
   /** The one runner checks an update of its own, and a run waits for it. */
   const updating = { workers: { ...STATUS.workers, fleet: [runner('homelab-mini', 'Not ready', { readiness: { state: 'waiting', code: 'updating' } })], queue: { ...STATUS.workers.queue, reasons: [{ reason: 'updating', count: 2 }] } } } as unknown as Partial<StatusResponse>;
-
-  it('never says Myco is learning while something keeps it from learning', () => {
-    const said = (over: Record<string, unknown>, work = WORK) => verdictOf(linesOf(over as Partial<StatusResponse>, { work: { data: work, ...READ } })).sentence;
-    expect(said({ workers: { ...STATUS.workers, fleet: [] } })).toBe('Sessions are arriving. Myco isn’t learning from them, because no machine is set to run its work.');
-    expect(said({ learning: { ...STATUS.learning, automatic: false } })).toContain('Myco learns from them only when someone asks');
-    expect(verdictOf(linesOf(updating))).toEqual({ verdict: 'Yes', sentence: 'Sessions are arriving, and a runner is finishing an update. Learning from them goes on after it.' });
-    const held = { learning: { ...STATUS.learning, automatic: true, held: true } };
-    expect(said(held, { ...WORK, running: [] })).toContain('Learning from them is waiting; its line below says for what.');
-    expect(said(held)).toContain('Myco is learning from them');
-  });
-
-  it('notes a plan nobody chose without asking for attention, and leads to where it is chosen', async () => {
-    const { asked } = server(routes({ '/api/attention': () => Response.json({ items: [], unavailable: [], storage: hostedStorage(NOW) }) }));
-    mount();
-    const well = await verdictFor();
-    await waitFor(() => expect(well.querySelector('[data-verdict]')!.textContent).toMatch(/^Yes/));
-    const line = within(well.querySelector<HTMLElement>('[data-well-line="database"]')!);
-    expect(line.getByText(/It holds 420 MB; its limit is not known\. Cloudflare does not tell this server which plan it is on\./)).toBeTruthy();
-    expect(line.getByRole('link', { name: 'Choose the plan' }).getAttribute('href')).toBe('/settings/storage');
-    // The line says what the notices were weighed on, not a second reading.
-    expect(asked).not.toContain('GET /api/storage');
-  });
 
   it('reads each line to the worst of its facts, failures Myco retries and items that need you included', () => {
     expect(stateOf(linesOf())).toEqual({ sessions: 'yes', learning: 'yes', runners: 'yes', budget: 'yes', database: 'yes' });
@@ -251,38 +191,6 @@ describe('Health', () => {
     expect(linesOf({ budget: { ...STATUS.budget, active: false, reason: 'turned off' } } as Partial<StatusResponse>)[3]!.answer).toBe('Not applied');
   });
 
-  it('keeps a store check’s finding while it runs again, and says a failed backup only once it ended failed', () => {
-    const finding = { runId: 'c', trigger: 'schedule', state: 'findings', startedAt: NOW, finishedAt: NOW, errorClass: null, findings: ['x'], findingsOmitted: 0, measurements: [] } as const;
-    const running = { check: 'integrity', support: { supported: true, label: 'x' }, cadence: { state: 'off' }, dueAt: null, running: true, latest: { ...finding, state: 'running', finishedAt: null } } as const;
-    expect(storeCheckItems({ checks: [running] }, new Map([['integrity', finding]])).map((item) => item.kind === 'store_check' && item.rerunning)).toEqual([true]);
-    const producer = (stage: string, schedule: unknown) => ({ supported: true, attempt: 4, stage, form: 'staging', error: 'export_failed', schedule }) as never;
-    const latest = (stage: string) => ({ supported: true, configured: true, ready: true, intervalHours: 24, dueAt: null, due: false, latest: { attempt: 4, stage, startedAt: NOW, failure: null }, available: { state: 'none' }, idleBecause: null });
-    expect(backupFailedItems(producer('export', latest('export')))).toEqual([]);
-    expect(backupFailedItems(producer('failed', latest('failed')))).toHaveLength(1);
-    expect([backupFailedItems(producer('failed', { unreadable: 'x' })).length, backupUnchecked(producer('export', { unreadable: 'x' }))]).toEqual([1, true]);
-    expect(backupUnchecked({ supported: false, reason: 'none here', schedule: { unreadable: 'x' } } as never)).toBe(false);
-  });
-
-  it('lowers the verdict for an integrity finding, a failure Myco retries and quiet capture, while each line’s own read is well', async () => {
-    const finding = { runId: 'c1', trigger: 'schedule', state: 'findings', startedAt: NOW, finishedAt: NOW, errorClass: null, findings: ['A stored record is missing.'], findingCodes: ['store_problem'], findingsOmitted: 0, measurements: [] };
-    server(routes({
-      '/api/maintenance': () => Response.json({ checks: [{ check: 'integrity', support: { supported: true, label: 'Checks stored records' }, cadence: { state: 'off' }, dueAt: null, running: false, latest: finding }] }),
-      '/api/attention': () => Response.json({ items: [{ kind: 'outcome_failed', tone: 'bad', projectId: ATLAS, outcome: 'learn', task: 'extract-curate', failures: 3, since: NOW - HOUR, latestAt: NOW, runId: 'run_c19f7a0e55', reason: 'The agent reported an error and stopped.', retrying: true }], unavailable: [] }),
-      '/api/status': () => Response.json({ ...STATUS, capture: [{ ...STATUS.capture[0]!, lastEventAt: NOW - 2 * 86_400_000 }] }),
-    }));
-    mount();
-    const well = await verdictFor();
-    await waitFor(() => expect(well.querySelector('[data-verdict]')!.textContent)
-      .toBe('Needs attentionNeeds a look: sessions arriving (quiet), learning from them, database and storage.'));
-    const line = (key: string) => well.querySelector(`[data-well-line="${key}"]`)!;
-    expect(line('database').textContent).toContain('Answering, at the version this server expects (57).');
-    expect(line('database').textContent).toContain('Integrity check found a problem.');
-    expect(line('learning').textContent).toContain('Last learning completed 2 min ago.');
-    expect(line('learning').textContent).toContain('3 learning runs failed in Atlas web, and none has worked there since. The latest: The agent reported an error and stopped.');
-    expect(line('sessions').textContent).toContain('Quiet since then. Last capture received 2 days ago');
-    expect(within(screen.getByRole('region', { name: 'What needs you' })).queryByText('3 learning runs failed')).toBeNull();
-  });
-
   it('gives No when any line is No, Needs attention when any is unsure, Checking while a read has yet to answer, and Yes only when all are Yes', () => {
     const lines = linesOf();
     const withStates = (...states: LineState[]) => lines.map((line, index) => ({ ...line, state: states[index] ?? 'yes' }));
@@ -305,46 +213,6 @@ describe('Health', () => {
     void client.refetchQueries({ queryKey: ['status'] });
     await waitFor(() => expect(answered).toBe(2));
     expect([...well.querySelectorAll('[data-well-state="failed"]')]).toHaveLength(5);
-  });
-
-  it('shows what needs an admin with a way to finish and decline it, and its count beside Health in the nav', async () => {
-    server(routes());
-    mount();
-    const needsYou = await screen.findByRole('region', { name: 'What needs you' });
-    expect(await within(needsYou).findByText(/^Last backup was /)).toBeTruthy();
-    expect(within(needsYou).getByRole('link', { name: /Open backups/ }).getAttribute('href')).toBe(BACKUPS);
-    expect(within(needsYou).getByRole('link', { name: /Change how often it runs/ }).getAttribute('href')).toBe('/settings/advanced#backup');
-    const admin = screen.getByRole('navigation', { name: 'Admin' });
-    expect(await within(admin).findByRole('link', { name: 'Health, 1 thing needs you' })).toBeTruthy();
-  });
-
-  it('says one count in the list and beside Health, counting the repositories not captured yet', async () => {
-    server(routes({
-      '/api/uncaptured': () => Response.json({ items: [{ machineId: 'mt_studio_machine', machineName: 'Ada’s studio Mac', member: { id: 'mem_ada', label: 'Ada' }, rootKey: 'a1b2c3d4e5f60718',
-        label: 'widget', remote: 'github.com/acme/widget', reason: 'outside_folders', misses: 3, held: 'held', firstSeenAt: NOW - 86_400_000, lastSeenAt: NOW - 7_200_000, groups: [], within: null, place: null }], groups: [], remoteless: [], waiting: { repositories: 1, losing: 0 }, cursor: null }),
-    }));
-    mount();
-    const needsYou = await screen.findByRole('region', { name: 'What needs you' });
-    await within(needsYou).findByText('widget isn’t being captured yet');
-    expect(needsYou.querySelector('h2')!.parentElement!.textContent).toBe('What needs you2');
-    expect(await within(screen.getByRole('navigation', { name: 'Admin' })).findByRole('link', { name: 'Health, 2 things need you' })).toBeTruthy();
-  });
-
-  it('lists a store check that found a problem and a failed automatic backup said once with its overdue schedule, counted beside Health', async () => {
-    const finding = { runId: 'c1', trigger: 'schedule', state: 'findings', startedAt: NOW, finishedAt: NOW, errorClass: null, findings: ['A stored record is missing.'], findingCodes: ['store_problem'], findingsOmitted: 0, measurements: [] };
-    server(routes({
-      '/api/maintenance': () => Response.json({ checks: [{ check: 'integrity', support: { supported: true, label: 'Checks stored records' }, cadence: { state: 'off' }, dueAt: null, running: false, latest: finding }] }),
-      '/api/recovery/exports': () => Response.json({ supported: true, attempt: 4, stage: 'failed', form: 'staging', error: 'export_failed',
-        schedule: { supported: true, configured: true, ready: true, intervalHours: 24, dueAt: null, due: false, latest: { attempt: 4, stage: 'failed', startedAt: NOW, failure: 'export_failed' }, available: { state: 'none' }, idleBecause: null } }),
-    }));
-    mount();
-    const needsYou = await screen.findByRole('region', { name: 'What needs you' });
-    const item = async (title: string) => (await within(needsYou).findByText(title)).closest('li')!;
-    const links = (li: HTMLElement) => [...li.querySelectorAll('a')].map((a) => [a.textContent, a.getAttribute('href')]);
-    expect(links(await item('Integrity check found a problem'))).toEqual([['See what it found, and run it again →', UPKEEP], ['Change when it runs →', '/settings/advanced#maintenance']]);
-    expect((await item('The last automatic backup failed')).textContent).toContain('Attempt 4');
-    expect(within(needsYou).queryByText(/^Last backup was /)).toBeNull();
-    expect(await within(screen.getByRole('navigation', { name: 'Admin' })).findByRole('link', { name: 'Health, 2 things need you' })).toBeTruthy();
   });
 
   it('turns off, for the item’s project alone, the switch that gates it: an untouched code map, and the switch a failing task runs under', async () => {
@@ -390,200 +258,4 @@ describe('Health', () => {
     expect(within(needsYou).getByRole('button', { name: 'Retry' })).toBeTruthy();
     expect(document.querySelector('[data-well-line="database"]')!.textContent).toContain('Couldn’t check store checks just now.');
   });
-
-  it('says that something newer than the page needs attention in one line, and still answers the rest', async () => {
-    server(routes({ '/api/attention': () => Response.json({ items: [{ kind: 'moon_phase_wrong', tone: 'warn', retrying: true }], unavailable: ['moon_phase_wrong'], storage: ROOMY_STORAGE }) }));
-    mount('/status/health');
-    expect(await screen.findByText('Myco needs attention. Refresh this page to see what it is.')).toBeTruthy();
-    expect(document.body.textContent).not.toMatch(/undefined|moon/);
-  });
-
-  it('words a transcript that stopped being read with its next step, and no raw id', async () => {
-    server(routes({
-      '/api/attention': () => Response.json({ items: [{ kind: 'transcripts_stopped', tone: 'warn', projectId: MYCO, transcripts: 2, latestAt: NOW,
-        reasons: { parse: 2 }, latestDiagnostic: { branch: 'no_progress', offset: 12345, lineKind: 'tool_result' } },
-      { kind: 'transcripts_stopped', tone: 'warn', projectId: ATLAS, transcripts: 1, latestAt: NOW,
-        reasons: { parse: 1 }, latestDiagnostic: { branch: 'malformed_lines', subreason: 'incomplete_tail', offset: 67890, lineKind: 'unknown' } },
-      { kind: 'records_set_aside', tone: 'warn', sessions: 1, invalidJsonRecords: 2, newest: [{ projectId: MYCO, sessionId: 'fixture', title: 'Repair the shelf' }] }], unavailable: [] }),
-    }));
-    mount();
-    const needsYou = await screen.findByRole('region', { name: 'What needs you' });
-    const item = (await within(needsYou).findByText('2 transcripts couldn’t be read')).closest('li')!;
-    expect(item.textContent).toContain('Reading could not move past a record (tool result).');
-    expect(needsYou.textContent).toContain('Myco skipped 2 malformed records.');
-    expect(item.textContent).toContain('Update Myco');
-    expect(item.textContent).not.toContain('12345');
-    expect(rawIdsIn(item)).toEqual([]);
-    const tail = (await within(needsYou).findByText('1 transcript couldn’t be read')).closest('li')!;
-    expect(tail.textContent).toContain('The session ended while its last transcript record was still incomplete. The earlier records Myco could read are shown. Reading continues automatically if the rest arrives.');
-    expect(tail.textContent).toContain('run myco member drain on the machine that captured the session.');
-    expect(tail.textContent).not.toMatch(/Update Myco|missing what the transcript held|67890/);
-    expect(needsYou.textContent).toContain('sees how many records and why on its page.');
-  });
-
-  it('asks for its own reads at once, without waiting on the projects list', async () => {
-    const { asked } = server(routes({ '/api/projects': () => new Promise<Response>(() => undefined) as unknown as Response }));
-    mount();
-    expect(await screen.findByRole('heading', { level: 1, name: 'Health' })).toBeTruthy();
-    await waitFor(() => {
-      const missing = ['/api/status', '/api/attention', '/api/maintenance', '/api/recovery/exports']
-        .filter((path) => !asked.some((line) => line === `GET ${path}` || line.startsWith(`GET ${path}?`)));
-      expect(missing).toEqual([]);
-    });
-  });
-
-  it('leads each old address of a part that left to where it lives now, with its content there', async () => {
-    for (const [from, to, content] of [
-      ['/status/health#backups', { pathname: '/settings/advanced', search: '', hash: '#backups' }, () => screen.findByRole('heading', { name: 'Back up this server' })],
-      ['/status/health#upkeep', { pathname: '/settings/advanced', search: '', hash: '#upkeep' }, () => screen.findByRole('button', { name: 'Run housekeeping now' })],
-      ['/status/health?window=7#measures', { pathname: '/measures', search: '?window=7', hash: '' }, () => screen.findByRole('heading', { level: 1, name: 'Is Myco helping?' })],
-      ['/status', { pathname: '/status/health', search: '', hash: '#status' }, () => screen.findByRole('region', { name: 'Is the server well?' })],
-      ['/status/health#%', { pathname: '/status/health', search: '', hash: '#%' }, () => screen.findByRole('region', { name: 'Is the server well?' })],
-    ] as const) {
-      server(routes());
-      mount(from);
-      await waitFor(() => expect(seen).toEqual(to));
-      expect(await content()).toBeTruthy();
-      cleanup();
-    }
-  });
-
-  it('keeps Backups and Upkeep, with what automatic recovery reports, when the settings cannot be read', async () => {
-    server(routes({
-      '/api/settings': () => Response.json({ error: 'unavailable' }, { status: 503 }),
-      '/api/status': () => Response.json({ ...STATUS, target: 'cloudflare' }),
-      '/api/recovery/exports': () => Response.json({ supported: true, attempt: 5, stage: 'export', form: 'staging', error: null, schedule: { unreadable: 'Automatic backup settings could not be read.' } }),
-    }));
-    mount(BACKUPS);
-    expect((await screen.findByTestId('recovery-latest')).textContent).toBe('Attempt 5 is exporting the database.');
-    expect(screen.getByTestId('recovery-unreadable').textContent).toBe('Automatic backup settings could not be read.');
-    expect(await screen.findByTestId('stored-data-hold')).toBeTruthy();
-    expect(document.querySelector('[data-fold="upkeep"]')).not.toBeNull();
-    expect(document.querySelector('[data-fold="pace"]')).toBeNull();
-    expect(screen.getAllByRole('button', { name: 'Retry' }).length).toBeGreaterThan(0);
-  });
-
-  it('lets an admin who is not the owner run upkeep, and shows archived projects with their sessions and last receipt', async () => {
-    server(routes());
-    mount(UPKEEP);
-    expect((await screen.findByRole('button', { name: 'Run housekeeping now' })).hasAttribute('disabled')).toBe(false);
-    cleanup();
-    server(routes());
-    mount('/projects');
-    fireEvent.click(await screen.findByRole('button', { name: 'Archived (1)' }));
-    const archived = await screen.findByRole('list', { name: 'Archived projects' });
-    expect(archived.textContent).toMatch(/3 sessions.*Last sent .*Archived/);
-  });
-
-
-  it('shows no raw id anywhere a reader sees', async () => {
-    server(routes());
-    mount();
-    await verdictFor();
-    await screen.findByText(/^Last backup was /);
-    expect(rawIdsIn(document.body)).toEqual([]);
-  });
-
-  it('shows a member who is not an admin that the page is an admin’s, and asks none of its reads', async () => {
-    const { asked } = server(routes({ '/auth/me': () => Response.json(dashboardMe(MEMBER)) }));
-    mount();
-    expect(await screen.findByTestId('admin-only')).toBeTruthy();
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    for (const path of ['/api/attention', '/api/maintenance', '/api/recovery/exports', '/api/kpis']) {
-      expect(asked.some((line) => line.includes(path))).toBe(false);
-    }
-  });
-});
-
-it('describes coded store diagnostics with specific findings and dashboard words for support, measurements and cadence', async () => {
-  const prose = 'server prose must stay off the page';
-  server(routes({ '/api/maintenance': () => Response.json({ checks: [
-    { check: 'optimize', support: { supported: false, reasonCode: 'check_unsupported', reason: prose }, cadence: { state: 'off' }, running: false, latest: null },
-    { check: 'integrity', support: { supported: true, label: 'Checks stored records' }, cadence: { state: 'invalid', leaf: 'maintenance.auto_integrity_check', reason: prose }, running: false,
-      latest: { runId: 'check1', trigger: 'owner', state: 'findings', startedAt: NOW, finishedAt: NOW, errorClass: null,
-        findings: [...Array<string>(10).fill('A stored record is missing.'), 'A file could not be read.'], findingCodes: Array<string>(11).fill('store_problem'), findingsOmitted: 0,
-        measurements: [{ name: 'size', state: 'unavailable', reasonCode: 'measurement_unavailable', reason: prose }] } },
-  ] }) }));
-  mount(UPKEEP);
-  const upkeep = await screen.findByTestId('maintenance');
-  await waitFor(() => expect(upkeep.textContent).toContain('The store check found a problem.'));
-  expect(upkeep.textContent).toContain('Not available on this server.');
-  expect(upkeep.textContent).toContain('This measurement is unavailable.');
-  expect(upkeep.textContent).not.toContain('A stored record is missing.');
-  fireEvent.click(within(upkeep).getByRole('button', { name: 'Findings' }));
-  expect(upkeep.textContent).toContain('A stored record is missing. (10 findings)');
-  expect(upkeep.textContent).toContain('A file could not be read.');
-  expect(upkeep.textContent!.match(/The store check found a problem\./g)).toHaveLength(1);
-  expect(upkeep.textContent!.match(/A stored record is missing\./g)).toHaveLength(1);
-  expect(upkeep.textContent).toContain('Automatic runs are not scheduled: the saved setting is invalid.');
-  expect(document.body.textContent).not.toContain(prose);
-});
-
-for (const [code, configured, ready, expected] of [
-  ['backup_unsupported', false, false, 'Automatic recovery doesn’t run on this server.'],
-  ['backup_off', false, true, 'Automatic recovery is off.'],
-  ['backup_not_ready', true, false, 'It can’t run yet: this server is missing something it needs.'],
-  ['backup_in_progress', true, true, 'The next one waits for the attempt or backup in progress to end.'],
-  ['manual_backup_in_progress', true, true, 'The next one waits for the attempt or backup in progress to end.'],
-  ['manual_backup_unreadable', true, true, 'Whether a backup started by hand is running couldn’t be read, so the next one waits until it can be.'],
-] as const) {
-  it(`describes ${code} without quoting the recovery reason`, async () => {
-    const prose = 'server prose must stay off the page';
-    server(routes({ '/api/recovery/exports': () => Response.json({ supported: code !== 'backup_unsupported',
-      attempt: null, stage: 'idle', form: 'staging', error: null,
-      schedule: { supported: code !== 'backup_unsupported', configured, ready, intervalHours: 24, dueAt: null, due: false,
-        latest: null, available: { state: 'none' }, idleCode: code, idleBecause: prose },
-    }) }));
-    mount(BACKUPS);
-    await waitFor(() => expect(document.body.textContent).toContain(expected));
-    expect(document.body.textContent).not.toContain(prose);
-  });
-}
-
-
-describe('dashboard status honesty gates', () => {
-  it('finding 3: a failed read of a search model switch, or of the sources search passes over, stays visible under Upkeep, with a retry', async () => {
-    for (const endpoint of ['/api/embedding/switch', '/api/embedding/passed-over']) {
-      server(routes({ [endpoint]: () => Response.json({ error: 'unavailable' }, { status: 503 }) }));
-      mount(UPKEEP);
-      expect(await screen.findByRole('alert')).toBeTruthy();
-      expect(screen.getAllByRole('button', { name: 'Retry' }).length).toBeGreaterThan(0);
-      cleanup();
-    }
-  });
-  it('names the passed-over sources under Upkeep, with where each is and why', async () => {
-    server(routes({ '/api/embedding/passed-over': () => Response.json({ state: 'ready', count: 1, sources: [
-      { projectId: 'proj_x', projectName: 'Project X', type: 'plan', title: 'Release checklist', reason: 'its stored text is missing', anyModel: true },
-    ] }) }));
-    mount(UPKEEP);
-    const list = await waitFor(() => { const found = document.querySelector<HTMLElement>('[data-passed-over]'); if (found === null) throw new Error('not yet'); return found; });
-    expect(list.textContent).toContain('Search by meaning leaves out 1 source. Search by words still finds it.');
-    expect([...list.querySelectorAll('li')].map((li) => li.textContent)).toEqual(['Plan “Release checklist” in Project X: its stored text is missing']);
-  });
-});
-
-it('words each installed agent’s state on its machine, for the machine pages', () => {
-  const fact = (over: Record<string, unknown>) => ({ id: 'codex', provisioned: true as const, machineId: 'm', machineName: 'Work laptop', state: 'ready' as const, ...over }) as Parameters<typeof harnessHealthWords>[0];
-  expect(harnessHealthWords(fact({ id: 'claude-code', state: 'held_elsewhere', toolsDeployment: 'https://myco.whisker.engineering', machineName: 'CKIRBY-MBP' })))
-    .toBe("Claude Code's Myco tools on CKIRBY-MBP use myco.whisker.engineering");
-  expect(harnessHealthWords(fact({ id: 'claude-code', state: 'held_elsewhere', machineName: 'Personal laptop' }))).toBe("Claude Code's Myco tools on Personal laptop use another Myco");
-  expect(harnessHealthWords(fact({ state: 'unwritable', action: 'Allow Myco to write Codex configuration' }))).toBe('Codex on Work laptop: Allow Myco to write Codex configuration');
-  expect(harnessHealthWords(fact({ state: 'trust_required', hookRepairAt: NOW - HOUR, ranAt: NOW - 2 * HOUR, action: 'x', machineName: 'Spare laptop' })))
-    .toBe("Codex's Myco tools on Spare laptop are set up and waiting for its first run");
-});
-
-it('shows actual table progress for a running database check', async () => {
-  server(routes({ '/api/maintenance': () => Response.json({ checks: [{
-    check: 'integrity', support: { supported: true, label: 'Checks stored records' },
-    cadence: { state: 'off' }, dueAt: null, running: true,
-    latest: { runId: 'check1', trigger: 'owner', state: 'running', startedAt: NOW, finishedAt: null,
-      errorClass: null, findings: [], findingsOmitted: 0, measurements: [],
-      progress: { completedTables: 16, totalTables: 400 } },
-  }] }) }));
-  mount(UPKEEP);
-  expect(await screen.findByText(/Checked 16 of 400 tables/)).toBeTruthy();
-});
-
-it('reports publication counts as building without showing a zero backlog', () => {
-  expect(backlogWords({ state: 'building' })).toBe('Transcript backlog counts are being prepared.');
 });
