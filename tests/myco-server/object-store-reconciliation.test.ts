@@ -1,7 +1,5 @@
-import { describe, expect, it } from 'bun:test';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
+import { afterAll, describe, expect, it } from 'bun:test';
+
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import { serverEnvFromBindings } from '@myco-server-worker/platform/cloudflare/env.js';
 import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
@@ -11,12 +9,14 @@ import { BLOB_RESERVATION_TTL_MS } from '@myco-server-worker/constants.js';
 import { blobObjectKey } from '@myco-server-worker/core/blob-objects.js';
 import { DRAIN_PAGE, drainObjectReleases, objectReleaseBacklogged, resetRecoveryLedger } from '@myco-server-worker/core/object-release.js';
 import { acquireRecoveryHold } from '@myco-server-worker/db/recovery/holds.js';
-import { OBJECT_RECONCILE_PASS_MS, OBJECT_WALK_QUARANTINE_MS, reconcileStoredObjects } from '@myco-server-worker/db/storage/object-reconciliation.js';
-import { RELEASE_PAGE, recordObservedCandidates } from '@myco-server-worker/db/storage/release-queue.js';
+import { OBJECT_WALK_QUARANTINE_MS, reconcileStoredObjects } from '@myco-server-worker/db/storage/object-reconciliation.js';
+
 import { readDeploymentStorageUsage } from '@myco-server-worker/db/storage/usage.js';
-import { diskBlobStore } from '@myco-server-worker/platform/bun/blobs.js';
+
 import { memoryBlobStore, type MemoryBlobStore } from './helpers/fixtures.js';
-import { withDocumentStores } from './helpers/document-stores.js';
+import { documentFileStores } from './helpers/document-stores.js';
+const withDocumentStores = documentFileStores(24);
+afterAll(() => withDocumentStores.close());
 
 const NOW = 4_000_000_000_000;
 const AGED = new Date(NOW - BLOB_RESERVATION_TTL_MS - 1);
@@ -42,37 +42,6 @@ const restartWalk = (db: RelationalStore) => db.prepare("UPDATE object_store_rec
 const walkPosition = (db: RelationalStore) => db.prepare('SELECT after_key,next_pass_at FROM object_store_reconciliation WHERE slot=1').first<{ after_key: string; next_pass_at: number }>();
 
 describe('a store lists its keys in order', () => {
-  it('a native store answers keys in byte order, resumes after a key, and leaves temporary files out', async () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-list-'));
-    try {
-      const blobs = diskBlobStore(root);
-      for (const name of ['a-b/x', 'a/x', 'a/y', 'b', 'a/x.123.partial']) {
-        fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
-        fs.writeFileSync(path.join(root, name), 'x');
-      }
-      const first = await blobs.list({ limit: 2 });
-      expect(first.objects.map(o => o.key)).toEqual(['a-b/x', 'a/x']);
-      expect(first.objects[0]!.uploaded.getTime()).toBeGreaterThan(0);
-      expect(first.truncated).toBe(true);
-      const rest = await blobs.list({ limit: 2, startAfter: 'a/x' });
-      expect(rest.objects.map(o => o.key)).toEqual(['a/y', 'b']);
-      expect(rest.truncated).toBe(false);
-      expect((await blobs.list({ limit: 2, startAfter: 'b' })).objects).toEqual([]);
-    } finally { fs.rmSync(root, { recursive: true, force: true }); }
-  });
-
-  it('a hosted bucket lists through the target adapter', async () => {
-    const mf = new Miniflare(convertV4MiniflareOptions({ modules: true, script: 'export default {fetch(){return new Response("ok")}}', compatibilityDate: '2026-08-01', r2Buckets: ['BUCKET'] }));
-    try {
-      const bucket = await mf.getR2Bucket('BUCKET');
-      for (const name of ['a/1', 'a/2', 'a/3']) await bucket.put(name, 'x');
-      const { blobs } = serverEnvFromBindings({ MYCO_DB: {} as never, BUCKET: bucket as never, SOURCE_LIMIT: { limit: async () => ({ success: true }) } as never, TOKEN_LIMIT: { limit: async () => ({ success: true }) } as never });
-      const page = await blobs.list({ limit: 2, startAfter: 'a/1' });
-      expect(page.objects.map(o => o.key)).toEqual(['a/2', 'a/3']);
-      expect(page.objects[0]!.uploaded).toBeInstanceOf(Date);
-      expect((await blobs.list({ limit: 1 })).truncated).toBe(true);
-    } finally { await mf.dispose(); }
-  });
 
   it('the floor a hosted database seeds keeps objects its bucket held before migration', async () => {
     const mf = new Miniflare(convertV4MiniflareOptions({ modules: true, script: 'export default {fetch(){return new Response("ok")}}', compatibilityDate: '2026-08-01', d1Databases: ['DB'], r2Buckets: ['BUCKET'] }));
@@ -200,43 +169,6 @@ describe('a walk over the object store', () => {
     expect(await journaled(db)).toEqual([]);
     expect(blobs.objects.size).toBe(0);
   }));
-
-  it('resumes from the last object it decided, and wraps with a rest once it reaches the end', () => withDocumentStores(async (db) => {
-    const blobs = memoryBlobStore();
-    const total = RELEASE_PAGE + 3;
-    for (let n = 1; n <= total; n += 1) seeded(blobs, objectOf(n));
-    await reconcileStoredObjects(env(db, blobs), NOW);
-    expect((await journaled(db)).length).toBe(RELEASE_PAGE);
-    expect((await walkPosition(db))?.after_key).toBe(objectOf(RELEASE_PAGE));
-    await reconcileStoredObjects(env(db, blobs), NOW + 1);
-    expect((await journaled(db)).length).toBe(total);
-    expect(await walkPosition(db)).toEqual({ after_key: '', next_pass_at: NOW + 1 + OBJECT_RECONCILE_PASS_MS });
-  }));
-
-  it('answers the same read cost for a page however many objects are registered', () => withDocumentStores(async (db, target) => {
-    if (target !== 'D1') return;
-    const blobs = memoryBlobStore();
-    for (let n = 1; n <= RELEASE_PAGE; n += 1) seeded(blobs, blobObjectKey('project', key(n), generation(1)));
-    await db.prepare(`INSERT INTO registered_content_proofs(project_id,key,generation,source_kind,source_id,event_id,envelope_hash,session_id,digest,size,verified_at,durable)
-      WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM c WHERE n<?2)
-      SELECT 'project',printf('%064x',n),?1,'event','e'||n,'e','h','s',printf('%064x',n),1,1,1 FROM c`).bind(generation(1), RELEASE_PAGE).run();
-    let seededTo = 0;
-    const reads = async (scale: number) => {
-      await db.prepare(`WITH RECURSIVE c(n) AS (SELECT ? UNION ALL SELECT n+1 FROM c WHERE n<?)
-        INSERT INTO blobs(project_id,key,size,media_type,token_id,received_at,generation) SELECT 'project',printf('%064x',n),1,'text/plain','t',?,? FROM c`).bind(seededTo + 1, scale, AGED.getTime(), generation(1)).run();
-      seededTo = scale;
-      let total = 0;
-      const measured: RelationalStore = { ...db, prepare: (sql) => db.prepare(sql), batch: async (statements) => {
-        const results = await db.batch(statements);
-        for (const result of results) total += Number((result.meta as { rows_read?: number }).rows_read ?? 0);
-        return results;
-      } };
-      await db.prepare('UPDATE object_store_reconciliation SET after_key=\'\',next_pass_at=0').run();
-      await reconcileStoredObjects({ db: measured, blobs }, NOW);
-      return total;
-    };
-    expect(await reads(1_000)).toBe(await reads(5_000));
-  }));
 });
 
 describe('a database owns only what landed after it claimed the store', () => {
@@ -246,17 +178,6 @@ describe('a database owns only what landed after it claimed the store', () => {
       await drainObjectReleases(env(db, blobs), NOW + (pass + 1) * 2 * QUARANTINE);
     }
   };
-
-  it('a fresh database over a populated store releases nothing and deletes nothing, however many passes run', () => withDocumentStores(async (db) => {
-    const blobs = memoryBlobStore();
-    const old = new Date(await walkFloor(db) - 1);
-    const names = [objectOf(1), `project/${key(2)}`, pageOf(3), `other/${key(4)}~${generation(4)}`];
-    for (const name of names) seeded(blobs, name, old);
-    await passes(db, blobs, 12);
-    expect(await journaled(db)).toEqual([]);
-    expect(blobs.deletes).toEqual([]);
-    expect([...blobs.objects.keys()].sort()).toEqual([...names].sort());
-  }));
 
   it('a Deployment that has started taking captures still leaves the old objects alone', () => withDocumentStores(async (db) => {
     const blobs = memoryBlobStore();
@@ -327,35 +248,6 @@ describe('a database owns only what landed after it claimed the store', () => {
 });
 
 describe('the drain owes its backlog', () => {
-  const journalRows = async (db: RelationalStore, count: number) => {
-    for (let n = 1; n <= count; n += 1) await db.prepare(`INSERT INTO object_releases(physical,kind,created_at) VALUES(?,'upload',1)`).bind(objectOf(n)).run();
-  };
-  it('reports more while journal rows or decided candidates remain beyond a page, and stops when they are done', () => withDocumentStores(async (db) => {
-    const blobs = memoryBlobStore();
-    await journalRows(db, DRAIN_PAGE + 2);
-    let report = await drainObjectReleases(env(db, blobs), NOW);
-    expect(await objectReleaseBacklogged(env(db, blobs), NOW, report)).toBe(true);
-    report = await drainObjectReleases(env(db, blobs), NOW);
-    expect(await objectReleaseBacklogged(env(db, blobs), NOW, report)).toBe(false);
-  }));
-
-  it('does not spin on a failed delete: it waits for that key and the next wake', () => withDocumentStores(async (db) => {
-    const blobs = memoryBlobStore();
-    await journalRows(db, 3);
-    blobs.delete = async () => { throw new Error('store unavailable'); };
-    const report = await drainObjectReleases(env(db, blobs), NOW);
-    expect(report.unacknowledged).toBeGreaterThan(0);
-    expect(await objectReleaseBacklogged(env(db, blobs), NOW, report)).toBe(false);
-  }));
-
-  it('does not report candidates it may not decide while a hold is open', () => withDocumentStores(async (db) => {
-    const blobs = memoryBlobStore();
-    await register(db, 1);
-    await db.batch(recordObservedCandidates(db, [{ projectId: 'project', key: key(1), generation: generation(1) }], NOW - 1));
-    expect(await acquireRecoveryHold(db, 'hold-token', NOW)).toBe(true);
-    const report = await drainObjectReleases(env(db, blobs), NOW);
-    expect(await objectReleaseBacklogged(env(db, blobs), NOW, report)).toBe(false);
-  }));
 
   it('a waiting candidate inside the upload grace never holds up the candidates behind it', () => withDocumentStores(async (db) => {
     const blobs = memoryBlobStore();

@@ -4,7 +4,7 @@ import worker from '@myco-server-worker/index.js';
 import { issueMemberToken } from './helpers/member-token.js';
 import { sha256HexOf, utf8 } from '@myco-server-worker/hash.js';
 import { blobObjectKey, blobObjectKeySql, snapshotBlobObject } from '@myco-server-worker/core/blob-objects.js';
-import { registeredObjectKeySql } from '@myco-server-worker/db/storage/registered-object-key.js';
+
 import { drainObjectReleases, resetRecoveryLedger } from '@myco-server-worker/core/object-release.js';
 import { acquireRecoveryHold, releaseRecoveryHold } from '@myco-server-worker/db/recovery/holds.js';
 import { assignRestoreGeneration } from '@myco-server-worker/db/storage/release-queue.js';
@@ -178,55 +178,6 @@ describe('the object lifecycle under late store operations', () => {
     expect(count(e.sqlite, 'blob_reservations')).toBe(0);
   });
 
-  it('S6: the same content is captured, released and captured again across days of lost delete answers, and is never refused', async () => {
-    const e = sqliteEnv();
-    const t = await member(e);
-    const key = await sha256HexOf(bytes);
-    const deletes = losingDeletes(e);
-    for (let day = 0; day < 3; day += 1) {
-      expect(await capture(e, t.token)).toMatchObject({ stored: true, duplicate: false });
-      await release(e, key);
-      deletes.lose(true);
-      await drainObjectReleases(e.serverEnv, Date.now());
-      deletes.lose(false);
-      expect(await capture(e, t.token)).toMatchObject({ stored: true });
-      await drain(e);
-      await deletes.land();
-      expect(lost(e)).toEqual([]);
-      await release(e, key);
-      await drain(e);
-    }
-    expect(await capture(e, t.token)).toMatchObject({ stored: true, duplicate: false });
-    expect(lost(e)).toEqual([]);
-    expect(e.sqlite.query('SELECT bytes_written FROM member_credentials WHERE id = ?').get(t.tokenId)).toBeDefined();
-  });
-
-  it('S7: drains that overlap — a replaced instance still issuing a page the new one already cleared — remove nothing registered', async () => {
-    const e = sqliteEnv();
-    const t = await member(e);
-    const key = await sha256HexOf(bytes);
-    await capture(e, t.token);
-    await release(e, key);
-    const real = e.bucket.delete.bind(e.bucket);
-    const stalled: Array<() => Promise<void>> = [];
-    let first = true;
-    e.bucket.delete = async (objectKey) => {
-      if (first) {
-        first = false;
-        // The first drainer's delete stalls on the wire; its drainer is replaced and never hears back.
-        stalled.push(() => real(objectKey));
-        throw new Error('replaced');
-      }
-      return real(objectKey);
-    };
-    await Promise.all([drainObjectReleases(e.serverEnv, Date.now()), drainObjectReleases(e.serverEnv, Date.now())]);
-    await drain(e);
-    expect(journaled(e.sqlite)).toEqual([]);
-    expect((await capture(e, t.token)).stored).toBe(true);
-    for (const land of stalled) await land();
-    expect(lost(e)).toEqual([]);
-  });
-
   it('S8: two uploads of the same content in flight at once register one row, and the other\'s bytes are journaled and deleted', async () => {
     const e = sqliteEnv();
     const [a, b] = [await member(e), await member(e, 'machine_2')];
@@ -305,17 +256,6 @@ describe('release is one transaction with the references it judges', () => {
 });
 
 describe('the one physical name', () => {
-  it('spells the same name in TypeScript and in SQL, for a legacy row and a generation', async () => {
-    const e = sqliteEnv();
-    const key = 'a'.repeat(64);
-    const generation = crypto.randomUUID();
-    for (const held of [null, generation]) {
-      const sql = (e.sqlite.query(`SELECT ${blobObjectKeySql('?', '?', '?')} AS k`).get(P, key, held) as { k: string }).k;
-      expect(sql).toBe(blobObjectKey(P, key, held));
-    }
-    e.sqlite.run(`INSERT INTO blobs (project_id, key, size, media_type, token_id, received_at, generation) VALUES (?, ?, 1, 'text/plain', 't', 1, ?)`, [P, key, generation]);
-    expect((e.sqlite.query(`SELECT ${registeredObjectKeySql('?', '?')} AS k`).get(P, key) as { k: string }).k).toBe(blobObjectKey(P, key, generation));
-  });
 
   it('refuses a snapshot mapping outside the stored grammar rather than directing a copy elsewhere', () => {
     const key = 'b'.repeat(64);

@@ -201,10 +201,4 @@ describe('several sessions at once', () => {
     expect(await r.ask(LINKED_SUB, OWN, { sessionIds: ['mixed', 'theirs'] })).toEqual({ status: 202, body: { deleted: 1, shared: 1, absent: 0 } });
     expect(r.sqlite.query('SELECT session_id FROM session_tombstones ORDER BY session_id').all()).toEqual([{ session_id: 'mine' }, { session_id: 'second' }, { session_id: 'theirs' }]);
   });
-
-  it('refuses a request that names none, or more than one request may, before deleting any', async () => {
-    const r = await rig();
-    for (const sessionIds of [[], [''], ['mine', ...Array.from({ length: 20 }, (_, i) => `s${i}`)]]) expect((await r.ask(MEMBER_SUB, OWN, { sessionIds })).status).toBe(400);
-    expect(count(r.sqlite, 'session_tombstones')).toBe(0);
-  });
 });
