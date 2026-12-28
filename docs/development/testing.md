@@ -16,7 +16,8 @@ a command that fails, a page that lies, an update that breaks a machine. Everyth
 | **Stored data** | An upgrade, backup, restore, clean-up or deletion loses data or leaves deleted data behind | `tests/server/*recovery*.test.ts`, `tests/server/*backup*.test.ts`; parity `object-lifecycle`, `storage*`, `plan-retirement` |
 | **Dashboard** | A page fails, shows something untrue, or a button does not do what it says | `tests/ui-screens` |
 
-Parity scenarios (`tests/parity/scenarios`) run against a real server on both the self-hosted and the Cloudflare side.
+Parity scenarios (`tests/parity/scenarios`) run against a real server, on the self-hosted and the Cloudflare side unless the
+scenario names one of them (`only`).
 
 ## Writing, keeping and deleting
 
