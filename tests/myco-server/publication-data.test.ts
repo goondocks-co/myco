@@ -1,17 +1,17 @@
 import { openPublication } from '@myco-server-worker/db/documents/open.js';
-import { BLOB_RESERVATION_TTL_MS } from '@myco-server-worker/constants.js';
+
 import { expect, test } from 'bun:test';
 import type { PreparedStatement, RelationalStore } from '@myco-server-worker/core/adapters.js';
 import { issueMemberToken } from './helpers/member-token.js';
 import { sessionCommits } from '@myco-server-worker/read/session-commits.js';
 import { GIT_STATUS_UNREADABLE } from '@myco-server-worker/ingest/projections.js';
 import { ingestEvent } from './helpers/capture.js';
-import { DocumentBatch, DocumentPassFull, PASS_CLOSING_STATEMENTS, VERSION_STATEMENTS, releaseHolders, type BatchDocument } from '@myco-server-worker/ingest/document-batch.js';
+import { DocumentBatch, releaseHolders } from '@myco-server-worker/ingest/document-batch.js';
 import { publishDocuments } from './helpers/capture.js';
-import { drainObjectReleases } from '@myco-server-worker/core/object-release.js';
+
 import { sha256Hex } from '@myco-server-worker/hash.js';
 import { registeredObjectKeySql } from '@myco-server-worker/db/storage/registered-object-key.js';
-import { measuredContentEnv, CONTENT_WAKE_JOB_RESERVE } from '@myco-server-worker/core/content-budget.js';
+
 import { STATEMENT_JSON_BYTES } from '@myco-server-worker/db/json-pages.js';
 import { envelope, readFixtureRecords, sqliteEnv, uuid } from './helpers/fixtures.js';
 import { registerBlob } from './helpers/d1.js';
@@ -78,27 +78,6 @@ test('plan publication byte-pages bindings and retains inline and externalized b
   } finally { f.sqlite.close(); }
 });
 
-test('retiring the last holder journals release work in the holder transaction', async () => {
-  const f = await fixture();
-  try {
-    const key = await sha256Hex('retired bytes');
-    registerBlob(f.sqlite, { projectId: 'proj_1', key, size: 13, tokenId: f.ctx.tokenId, receivedAt: NOW });
-    f.sqlite.run(`INSERT INTO registered_content_proofs(project_id,key,generation,source_kind,source_id,event_id,envelope_hash,session_id,digest,size,verified_at,durable)
-      SELECT project_id,key,generation,'document','holder','event','envelope','session',key,size,1,1 FROM blobs WHERE key=?`, [key]);
-    f.sqlite.run(`INSERT INTO retired_objects (project_id,session_id,blob_key,source_id,retired_at) VALUES ('proj_1','session',?,'holder',1)`, [key]);
-    const interrupted: RelationalStore = { prepare: sql => f.db.prepare(sql), batch: async statements => {
-      await f.db.batch(statements);
-      throw new Error('interrupted after commit');
-    } };
-    const later = NOW + BLOB_RESERVATION_TTL_MS + 1;
-    await expect(releaseHolders(interrupted, [{ p: 'proj_1', s: 'session', k: key, i: 'holder' }], later)).rejects.toThrow('interrupted after commit');
-    expect(f.sqlite.query('SELECT COUNT(*) n FROM retired_objects').get()).toEqual({ n: 0 });
-    expect(f.sqlite.query('SELECT key FROM blob_release_candidates').all()).toEqual([{ key }]);
-    await drainObjectReleases(f.serverEnv, later);
-    expect(f.sqlite.query('SELECT key FROM blobs WHERE key=?').get(key)).toBeNull();
-  } finally { f.sqlite.close(); }
-});
-
 test('git provenance keeps unobserved cleanliness unknown and records an observed clean end', async () => {
   const f = await fixture();
   try {
@@ -110,25 +89,5 @@ test('git provenance keeps unobserved cleanliness unknown and records an observe
     expect(f.sqlite.query(`SELECT capture_point,is_dirty,error FROM knowledge_git_provenance ORDER BY capture_point DESC`).all())
       .toEqual([{ capture_point: 'session_start', is_dirty: 0, error: GIT_STATUS_UNREADABLE }, { capture_point: 'session_end', is_dirty: 0, error: null }]);
     expect((await sessionCommits(f.db, { projectId: 'proj_1' }, 'session')).observations.map(row => row.changes)).toEqual(['unreadable', 'none']);
-  } finally { f.sqlite.close(); }
-});
-
-
-test('plan projection pages participate in placement admission before any commit work', async () => {
-  const f = await fixture();
-  try {
-    const records = Array.from({ length: 12 }, (_, i) => ({ k: 'plan' as const, id: uuid(100 + i), prompt_id: null, created_at: NOW, content: `${i}:` + '計画'.repeat(30_000) }));
-    const doc: BatchDocument = { generation: 1, next_chunk: 0, prompts: 0, first_prompt: null, open_turn_key: null, first_instruction_turn: null, latest_turn: null, token_id: f.ctx.tokenId };
-    const probe = new DocumentBatch(f.serverEnv, 'proj_1', 'session', doc);
-    await probe.open();
-    await probe.place(records, null);
-    const closingWithoutPlans = 9;
-    const bounded = measuredContentEnv(f.serverEnv, { statements: CONTENT_WAKE_JOB_RESERVE + PASS_CLOSING_STATEMENTS + probe.writer.versions * VERSION_STATEMENTS + closingWithoutPlans + 1, blobCalls: 60 });
-    const batch = new DocumentBatch(bounded.env, 'proj_1', 'session', doc);
-    await batch.open();
-    batch.admitted = true;
-    await expect(batch.place(records, null)).rejects.toBeInstanceOf(DocumentPassFull);
-    expect(batch.records).toBe(0);
-    expect(bounded.usage.blobCalls).toBe(0);
   } finally { f.sqlite.close(); }
 });

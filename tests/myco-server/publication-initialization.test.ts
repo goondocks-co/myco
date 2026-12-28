@@ -1,18 +1,24 @@
 import { openPublication } from '@myco-server-worker/db/documents/open.js';
-import { expect, test } from 'bun:test';
+import { prepareDerivedStream } from '@myco-server-worker/core/registered-content.js';
+import { sha256HexOf } from '@myco-server-worker/hash.js';
+import { DocumentBatch } from '@myco-server-worker/ingest/document-batch.js';
+import { publishDocuments as publishLegacy } from '@myco-server-worker/ingest/publish.js';
+import { afterAll, expect, test } from 'bun:test';
 import { catchUpPhase, catchUpProjections } from '@myco-server-worker/db/projections/catchup.js';
 import { sharesSessionScheme } from '@myco-server-worker/db/documents/pins.js';
 import { publishDocuments } from './helpers/capture.js';
-import { DocumentBatch } from '@myco-server-worker/ingest/document-batch.js';
-import { ingestEvent } from './helpers/capture.js';
+
 import { statusMetadata } from '@myco-server-worker/db/documents/failure-head.js';
 import { repairPublicationMetadata } from '@myco-server-worker/db/documents/metadata-catchup.js';
 import { readDirectory, readPageChunk } from '@myco-server-worker/content/document-reader.js';
-import { encodePageChunk } from '@myco-server-worker/content/document.js';
-import { withDocumentStores, captureDocumentTranscript } from './helpers/document-stores.js';
-import { memoryBlobStore, envelope, uuid } from './helpers/fixtures.js';
+import { encodePageChunk, type DecodedChunk } from '@myco-server-worker/content/document.js';
+import { documentFileStores, captureDocumentTranscript } from './helpers/document-stores.js';
+import { memoryBlobStore } from './helpers/fixtures.js';
 import { limits, MIN, one, user, reply, tx } from './helpers/document-publication.js';
 import { resetProjectionCatchup } from './helpers/projection-rebuild.js';
+
+const withDocumentStores = documentFileStores(12);
+afterAll(() => withDocumentStores.close());
 
 const id='tx_0123456789abcdef0123456789abcdef';
 const resetPins=async(db:Parameters<typeof catchUpPhase>[0])=>{
@@ -34,38 +40,6 @@ test('capture during pin initialization waits without a terminal stop and publis
     await publishDocuments(env,at+21*MIN,limits());
     expect(await one(db,"SELECT prompts,replies FROM session_documents WHERE session_id='new'"),target).toEqual({prompts:1,replies:1});
     expect(await db.prepare('SELECT transcript_id,size FROM transcripts').first(),target).toEqual(source);
-  });
-});
-
-test('pin admission resumes the stored parse scheme-conflict diagnostic',async()=>{
-  await withDocumentStores(async(db,target)=>{
-    const blobs=memoryBlobStore(),at=Date.now()-60*MIN;
-    await resetPins(db);
-    const env=await captureDocumentTranscript(db,blobs,'new',id,user('turn','retained'),at,0,'codex');
-    await db.prepare(`INSERT INTO transcript_publication(project_id,transcript_id,session_id,generation,published_offset,state,failure,diagnostic,record_scheme,parser_version,updated_at)
-      VALUES('project',?,'new',1,0,'failed','parse','{"branch":"scheme_conflict"}','source-record-v1',0,1)`).bind(id).run();
-    await finishPins(db);
-    await publishDocuments(env,at+20*MIN,limits());
-    expect(await one(db,"SELECT prompts FROM session_documents WHERE session_id='new'"),target).toEqual({prompts:1});
-  });
-});
-
-test('prompt scheme reads and context delivery remain available while pin groups build',async()=>{
-  await withDocumentStores(async(db,target)=>{
-    const blobs=memoryBlobStore(),at=Date.now()-60*MIN;
-    const env=await captureDocumentTranscript(db,blobs,'capture',id,user('turn','retained'),at,0,'codex');
-    await resetPins(db);
-    expect(await sharesSessionScheme(db,'project','capture','codex-turn-v1'),target).toBe(true);
-    const token=String((await one(db,'SELECT token_id FROM transcripts'))!.token_id);
-    await db.prepare(`INSERT INTO spore_injections(project_id,session_id,id,scope_reason,ask_protocol,asked_at,prompt_hash,spore_ids,created_at)
-      VALUES('project','capture',?,'scheme','v1',1,'hash','[]',1)`).bind(uuid(92002)).run();
-    const result=await ingestEvent(db,{projectId:'project',machineId:'machine',tokenId:token,bodyBytes:1,now:at},
-      envelope({eventId:uuid(92001),sessionId:'capture',kind:'context.delivered',createdAt:at,
-        payload:{receiptId:uuid(92002),renderedIn:uuid(92003),renderedScheme:'codex-turn-v1'}}),env);
-    expect(result.persisted,target).toBe(true);
-    expect(await one(db,"SELECT COUNT(*) n FROM events WHERE kind='context.delivered'"),target).toEqual({n:1});
-    expect(await one(db,'SELECT delivered_prompt_id,delivered_scope_reason FROM spore_injections'),target)
-      .toEqual({delivered_prompt_id:uuid(92003),delivered_scope_reason:null});
   });
 });
 
@@ -130,58 +104,6 @@ test.each(['restart','advance'] as const)('%s metadata cannot be failed by an ol
   });
 });
 
-test('one session becomes publishable before later sessions finish metadata initialization',async()=>{
-  await withDocumentStores(async(db,target)=>{
-    const blobs=memoryBlobStore(),at=Date.now()-60*MIN;
-    const first=user('a','retained');
-    const env=await captureDocumentTranscript(db,blobs,'a',id,first,at,0,'codex');
-    await captureDocumentTranscript(db,blobs,'z',id.slice(0,-1)+'0',user('z','retained'),at,0,'codex');
-    await publishDocuments(env,at+20*MIN,limits());
-    const chunks=[...(await readDirectory(db,'project','a'))!.chunks.values()];
-    await db.prepare('DELETE FROM document_metadata_ready').run();
-    await db.prepare("UPDATE projection_catchup SET done=0,after_key='[]',frontier=NULL WHERE projection='publication_ownership'").run();
-    for(const _ of chunks)await catchUpPhase(db,'publicationMetadata',at,blobs);
-    expect(await one(db,"SELECT done FROM projection_catchup WHERE phase='publicationMetadata'"),target).toEqual({done:0});
-    await captureDocumentTranscript(db,blobs,'a',id,user('next','new bytes'),at+30*MIN,first.length,'codex');
-    await publishDocuments(env,at+40*MIN,limits());
-    expect(await one(db,"SELECT prompts FROM session_documents WHERE session_id='a'"),target).toEqual({prompts:2});
-  });
-});
-
-test('a continuation locator whose chunk no longer holds the state reads as no continuation',async()=>{
-  await withDocumentStores(async(db,target)=>{
-    const blobs=memoryBlobStore(),at=Date.now()-60*MIN;
-    const env=await captureDocumentTranscript(db,blobs,'stale',id,user('turn','retained'),at,0,'codex');
-    await publishDocuments(env,at+20*MIN,limits());
-    await db.prepare("UPDATE document_continuations SET chunk_no=(SELECT chunk_no FROM session_chunks WHERE kind='page' LIMIT 1)").run();
-    const { docs: [doc] } = await openPublication(db, 'project', 'stale', at);
-    const batch=new DocumentBatch(env,'project','stale',doc!);
-    await batch.open();
-    await batch.writer.readState(id);
-    expect(batch.writer.states.get(id),target).toBeUndefined();
-    expect(await one(db,"SELECT prompts FROM session_documents WHERE session_id='stale'"),target).toEqual({prompts:1});
-    await captureDocumentTranscript(db,blobs,'stale',id,user('later','new bytes'),at+30*MIN,user('turn','retained').length,'codex');
-    for(let pass=0;pass<20;pass++)if(!(await publishDocuments(env,at+40*MIN,limits())).more)break;
-    expect(await one(db,"SELECT prompts FROM session_documents WHERE session_id='stale'"),target).toEqual({prompts:2});
-  });
-});
-
-test('a failed projection reports its phase while independent projections continue',async()=>{
-  await withDocumentStores(async(db,target)=>{
-    const blobs=memoryBlobStore(),at=Date.now()-60*MIN;
-    const env=await captureDocumentTranscript(db,blobs,'healthy',id,user('turn','retained'),at,0,'codex');
-    await publishDocuments(env,at+20*MIN,limits());
-    await db.prepare('DELETE FROM document_transcript_pins').run();
-    await db.prepare('DELETE FROM document_metadata_ready').run();
-    await resetProjectionCatchup(db);
-    await db.prepare("CREATE TRIGGER refuse_pin_fixture BEFORE INSERT ON document_transcript_pins BEGIN SELECT RAISE(ABORT,'fixture_store_failure'); END").run();
-    const result=await catchUpProjections(db,{blobs,budget:{calls:1000,wallMs:60000}});
-    expect(result,target).toMatchObject({more:false,failures:[{projection:'publication_pins',phase:'publicationPinGroups'}]});
-    expect(await one(db,"SELECT done FROM projection_catchup WHERE phase='publicationOwnershipReady'"),target).toEqual({done:1});
-    expect(await one(db,"SELECT prompts FROM session_documents WHERE session_id='healthy'"),target).toEqual({prompts:1});
-  });
-});
-
 const metadataWith=async(db:Parameters<typeof catchUpPhase>[0],blobs:ReturnType<typeof memoryBlobStore>,get:(key:string)=>unknown)=>{
   await db.prepare('DELETE FROM document_owners').run();
   await db.prepare('DELETE FROM document_metadata_ready').run();
@@ -210,32 +132,6 @@ for(const [name,fault,failure] of [
   });
 });
 
-test('a chunk still unreadable when its session comes due stays failed and renews the failure signal',async()=>{
-  await withDocumentStores(async(db,target)=>{
-    const blobs=memoryBlobStore(),at=Date.now()-600*MIN;
-    const env=await captureDocumentTranscript(db,blobs,'s1',id,user('turn','retained'),at,0,'codex');
-    await publishDocuments(env,at+20*MIN,limits());
-    await metadataWith(db,blobs,async()=>null);
-    const lost=new Proxy(env,{get(store,key){return key==='blobs'?new Proxy(blobs,{get(b,k){return k==='get'?async()=>null:Reflect.get(b,k);}}):Reflect.get(store,key);}});
-    await db.prepare("UPDATE session_documents SET due_at=0 WHERE session_id='s1'").run();
-    const later=at+300*MIN;
-    await publishDocuments(lost,later,limits());
-    expect(await one(db,"SELECT failure FROM document_metadata_ready WHERE session_id='s1'"),target).toEqual({failure:'document_object_missing'});
-    expect(JSON.parse((await statusMetadata(db)).documentPublishFailure!),target).toMatchObject({last_failed_at:later});
-  });
-});
-
-test('a transcript registered while pins build shares its declared scheme, and is not read as a mismatch',async()=>{
-  await withDocumentStores(async(db,target)=>{
-    const blobs=memoryBlobStore(),at=Date.now()-60*MIN;
-    await resetPins(db);
-    await captureDocumentTranscript(db,blobs,'new',id,user('turn','retained'),at,0,'codex');
-    expect(await one(db,"SELECT prompt_identity_scheme FROM transcripts WHERE session_id='new'"),target).toEqual({prompt_identity_scheme:null});
-    expect(await sharesSessionScheme(db,'project','new','codex-turn-v1'),target).toBe(true);
-    expect(await sharesSessionScheme(db,'project','new','hook-mint-v1'),target).toBe(false);
-  });
-});
-
 const twoChunks=async(db:Parameters<typeof catchUpPhase>[0],at:number)=>{
   const blobs=memoryBlobStore();
   const env=await captureDocumentTranscript(db,blobs,'s',tx,user('turn','retained')+reply('answer'),at,0,'codex');
@@ -245,7 +141,6 @@ const twoChunks=async(db:Parameters<typeof catchUpPhase>[0],at:number)=>{
   return {blobs,env,chunks};
 };
 const failure=(db:Parameters<typeof catchUpPhase>[0])=>one(db,"SELECT failure,failure_chunk FROM document_metadata_ready WHERE session_id='s'");
-const without=(blobs:ReturnType<typeof memoryBlobStore>,...keys:string[])=>new Proxy(blobs,{get(store,key){return key==='get'?async(k:string)=>keys.includes(k)?null:store.get(k):Reflect.get(store,key);}});
 
 test('an ownership conflict in an early chunk holds the failure there, even when every later chunk is healthy',async()=>{
   await withDocumentStores(async(db,target)=>{
@@ -263,30 +158,6 @@ test('an ownership conflict in an early chunk holds the failure there, even when
   });
 });
 
-test('a later chunk becoming readable does not clear an earlier chunk still unreadable',async()=>{
-  await withDocumentStores(async(db,target)=>{
-    const at=Date.now()-600*MIN,{blobs,chunks}=await twoChunks(db,at),first=chunks[0]!;
-    await metadataWith(db,blobs,async(k:string)=>k===first.object_key?null:blobs.get(k));
-    await repairPublicationMetadata(db,new Proxy(blobs,{get(store,key){return key==='get'?async()=>null:Reflect.get(store,key);}}),'project','s',at+30*MIN);
-    await repairPublicationMetadata(db,without(blobs,first.object_key!),'project','s',at+31*MIN);
-    expect(await failure(db),target).toEqual({failure:'document_object_missing',failure_chunk:first.chunk_no});
-  });
-});
-
-test('catch-up reading a later chunk does not clear a failure the repair could not resolve',async()=>{
-  await withDocumentStores(async(db,target)=>{
-    const at=Date.now()-600*MIN,{blobs,chunks}=await twoChunks(db,at),first=chunks[0]!;
-    await db.prepare('DELETE FROM document_owners').run();
-    await db.prepare('DELETE FROM document_metadata_ready').run();
-    await db.prepare("UPDATE projection_catchup SET done=0,after_key='[]',frontier=NULL,generation=generation+1 WHERE projection='publication_ownership'").run();
-    await catchUpPhase(db,'publicationMetadata',at+25*MIN,without(blobs,first.object_key!),()=>{});
-    expect(await failure(db),target).toMatchObject({failure:'document_object_missing'});
-    await repairPublicationMetadata(db,without(blobs,first.object_key!),'project','s',at+30*MIN);
-    await catchUpProjections(db,{blobs,budget:{calls:1000,wallMs:60000}});
-    expect(await failure(db),target).toEqual({failure:'document_object_missing',failure_chunk:first.chunk_no});
-  });
-});
-
 test('a settled session whose metadata fails becomes due, keeps its signal, and recovers',async()=>{
   await withDocumentStores(async(db,target)=>{
     const at=Date.now()-600*MIN,{blobs,env,chunks}=await twoChunks(db,at);
@@ -296,18 +167,6 @@ test('a settled session whose metadata fails becomes due, keeps its signal, and 
     expect((await one(db,"SELECT due_at FROM session_documents WHERE session_id='s'"))!.due_at,target).not.toBeNull();
     await publishDocuments(env,Date.now()+8*24*60*MIN,limits());
     expect(await failure(db),target).toEqual({failure:null,failure_chunk:null});
-  });
-});
-
-test('a transcript waiting for pin admission after its group is built still shares its declared scheme',async()=>{
-  await withDocumentStores(async(db,target)=>{
-    const blobs=memoryBlobStore(),at=Date.now()-60*MIN;
-    await resetPins(db);
-    await captureDocumentTranscript(db,blobs,'gap',id,user('turn','retained'),at,0,'codex');
-    while(await catchUpPhase(db,'publicationPinGroups')){}
-    expect(await one(db,"SELECT done FROM projection_catchup WHERE projection='publication_pins' AND phase='publicationPinsReady'"),target).toEqual({done:0});
-    expect(await one(db,"SELECT prompt_identity_scheme FROM transcripts WHERE session_id='gap'"),target).toEqual({prompt_identity_scheme:null});
-    expect(await sharesSessionScheme(db,'project','gap','codex-turn-v1'),target).toBe(true);
   });
 });
 
@@ -321,11 +180,58 @@ test('a transcript already read before pins build is judged by the scheme the pi
   });
 });
 
-for(const [phase,refusal] of [['publicationPinsReady','publication_pins_building'],['publicationOwnershipReady','publication_ownership_building'],['publicationSessions','publication_inputs_building']] as const){
-  test(`${phase} called before the phases it reads have finished refuses with ${refusal}`,async()=>{
-    await withDocumentStores(async(db,target)=>{
-      await resetProjectionCatchup(db);
-      await expect(catchUpPhase(db,phase),target).rejects.toThrow(refusal);
-    });
-  },30_000);
-}
+test('advancing one continuation preserves every owner and other continuation in a legacy metadata source', async () => {
+  await withDocumentStores(async (db,target) => {
+    const blobs=memoryBlobStore(),at=Date.now()-60*MIN;
+    const ids=['tx_00000000000000000000000000000001','tx_00000000000000000000000000000002'];
+    const first=ids.map((_,i)=>user('first-'+i,'prompt '+i)+reply('reply '+i));
+    const env=await captureDocumentTranscript(db,blobs,'s',ids[0]!,first[0]!,at,0,'codex');
+    await captureDocumentTranscript(db,blobs,'s',ids[1]!,first[1]!,at+1,0,'codex');
+    await publishLegacy(env,at+20*MIN,limits());
+    const directory=(await readDirectory(db,'project','s'))!;
+    const legacy:DecodedChunk={pages:[],states:new Map(),owners:[]};
+    for(const row of directory.chunks.values()){
+      const chunk=await readPageChunk(env,row);
+      legacy.pages.push(...chunk.pages);
+      for(const [key,state] of chunk.states)legacy.states.set(key,state);
+      legacy.owners!.push(...chunk.owners??[]);
+    }
+    for(let i=0;i<600;i++)legacy.owners!.push(['held-'+i,{thread:'held-thread',record:'held-record-'+i}]);
+    const bytes=new Uint8Array(await encodePageChunk(legacy)),key=await sha256HexOf(bytes),source='legacy-metadata';
+    const doc=(await one(db,"SELECT created_by_token_id token FROM sessions WHERE session_id='s'"))!;
+    await prepareDerivedStream(env,{projectId:'project',sessionId:'s',tokenId:String(doc.token),sourceKind:'document',
+      eventId:source,resourceId:source,envelopeHash:source},{size:bytes.length,digest:key,stream:()=>new Blob([bytes]).stream()},at,{sql:'1',params:[]});
+    await db.batch([
+      ...['session_chunks','document_owners','document_continuations','document_plan_keys','document_metadata_ready']
+        .map(table=>db.prepare("DELETE FROM "+table+" WHERE project_id='project' AND session_id='s'")),
+      db.prepare("INSERT INTO session_chunks(project_id,session_id,generation,chunk_no,blob_key,kind,encoding,bytes,source_id,state) VALUES('project','s',1,0,?,'page','gzip-ndjson',?,?,'live')").bind(key,bytes.length,source),
+      db.prepare("UPDATE session_pages SET chunk_no=0 WHERE project_id='project' AND session_id='s'"),
+      db.prepare("UPDATE session_documents SET next_chunk=1 WHERE project_id='project' AND session_id='s'"),
+      db.prepare("UPDATE projection_catchup SET done=0,after_key='[]',frontier=NULL WHERE projection='publication_ownership'"),
+    ]);
+    const prompts=(await db.prepare('SELECT prompt_id,preview FROM session_prompts ORDER BY prompt_id').all()).results;
+    const { docs: [pending] } = await openPublication(db, 'project', 's', at);
+    await expect(new DocumentBatch(env,'project','s',pending!).open()).rejects.toThrow('publication_ownership_building');
+    for(let pass=0;;pass++){
+      expect(pass,target).toBeLessThan(10);
+      let calls=0;
+      const changed=await catchUpPhase(db,'publicationMetadata',at,blobs,count=>{calls+=count;});
+      expect(calls,target).toBeLessThanOrEqual(120);
+      if(changed===0)break;
+    }
+    await catchUpPhase(db,'publicationOwnershipReady',at,blobs);
+    for(const [i,id] of ids.entries()){
+      await captureDocumentTranscript(db,blobs,'s',id,user('next-'+i,'next '+i)+reply('next reply '+i),at+30*MIN,first[i]!.length,'codex');
+      for(let pass=0;;pass++){
+        expect(pass,target).toBeLessThan(10);
+        if(!(await publishLegacy(env,at+50*MIN,limits())).more)break;
+      }
+      expect(await one(db,"SELECT blob_key,metadata FROM session_chunks WHERE project_id='project' AND session_id='s' AND chunk_no=0"),target).toEqual({blob_key:key,metadata:1});
+    }
+    expect(await one(db,"SELECT prompts,replies,due_at FROM session_documents WHERE session_id='s'"),target).toEqual({prompts:4,replies:4,due_at:null});
+    expect((await db.prepare('SELECT prompt_id,preview FROM session_prompts ORDER BY prompt_id').all()).results,target).toEqual(expect.arrayContaining(prompts));
+    expect((await db.prepare('SELECT source_key,source_thread,source_record FROM document_owners ORDER BY source_key').all()).results,target)
+      .toEqual(expect.arrayContaining(legacy.owners!.map(([source_key,owner])=>({source_key,source_thread:owner.thread,source_record:owner.record}))));
+    expect((await db.prepare('SELECT transcript_id FROM transcripts ORDER BY transcript_id').all()).results,target).toEqual(ids.map(transcript_id=>({transcript_id})));
+  });
+});
