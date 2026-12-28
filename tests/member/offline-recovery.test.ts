@@ -298,6 +298,28 @@ describe('the backlog walk', () => {
     expect(segmentsOf(rig, 'sess-held')).toBe(1);
   });
 
+  it('sends a transcript again after a refusal that names a passing cause, once its wait is over', async () => {
+    const rig = await memberRig();
+    const spool = new MemberSpool({ projectId: PROJECT, serverUrl: SERVER_URL }, { mycoHome });
+    const file = stranded(spool, 'sess-skew');
+    let skewed = true;
+    const client = new ServerClient({ serverUrl: SERVER_URL, token: rig.token, projectId: PROJECT }, async (input, init) => {
+      const req = new Request(input, init);
+      if (skewed && new URL(req.url).pathname === '/events' && (await req.clone().text()).includes('"transcript.segment"')) {
+        skewed = false;
+        return Response.json({ persisted: false, code: 'clock_skew', reason: 'clock_skew' }, { headers: { 'x-myco-protocol': '1' } });
+      }
+      return rig.fetch(req);
+    });
+    let at = Date.now();
+    const walk = () => drainBacklog(spool, client, unboundedBudget(), { force: true, machineId: 'machine_1', now: () => at });
+    expect((await walk()).sessions).toEqual([{ sessionId: 'sess-skew', transcripts: { shipped: 0, endedBy: 'refused' } }]);
+    at = readSessionState(spool.dir, 'sess-skew').transcriptRetry!.at + 1;
+    expect((await walk()).sessions).toEqual([{ sessionId: 'sess-skew', transcripts: { shipped: 1, endedBy: 'done' } }]);
+    expect(readSessionState(spool.dir, 'sess-skew').transcript?.nextOffset).toBe(fs.statSync(file).size);
+    expect(segmentsOf(rig, 'sess-skew')).toBe(1);
+  });
+
   it('gives up on a transcript the Deployment refuses for good: logged once, never uploaded again, by a turn end or by `member drain`', async () => {
     const rig = await memberRig();
     registerTestMember({ mycoHome, token: rig.token, tokenId: rig.tokenId, projectId: PROJECT, expiresAt: rig.expiresAt, serverUrl: SERVER_URL });

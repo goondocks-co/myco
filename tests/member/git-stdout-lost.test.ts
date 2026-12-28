@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { resolveCredential, resolveMemberProjectRoot } from '@myco/member/credential.js';
+import { gitFacts } from '@myco/member/git-facts.js';
 import { unmemberedDir } from '@myco/member/no-membership.js';
 import { registerTestMember } from './helpers/hooks.js';
 import { installLostGit, type LostGit } from './helpers/lost-git.js';
@@ -87,5 +88,17 @@ describe('a git stdout lost in transit', () => {
     expect(git.armsLeft()).toBe(1);
     expect(credential).toMatchObject({ root: checkout, projectId: 'proj_1' });
     expectNoMissedCapture();
+  });
+
+  it('keeps every git fact a session carries when one answer is lost', async () => {
+    commitOnce();
+    realGit(['remote', 'add', 'origin', 'https://example.com/team/repo.git'], checkout);
+    const facts = await gitFacts(checkout);
+    expect(facts).toEqual({ branch: expect.any(String), remote: 'https://example.com/team/repo.git', headSha: expect.stringMatching(/^[0-9a-f]{40}$/), dirty: false });
+    for (const query of ['rev-parse HEAD --abbrev-ref HEAD', 'remote get-url origin']) {
+      git.loseNext(1, query);
+      expect({ query, facts: await gitFacts(checkout) }).toEqual({ query, facts });
+      expect(git.armsLeft()).toBe(0);
+    }
   });
 });

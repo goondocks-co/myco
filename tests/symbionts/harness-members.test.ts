@@ -4,8 +4,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { run as logoutCli } from '@myco/cli/logout.js';
 import { run as memberCli } from '@myco/cli/member.js';
+import { keepCurrent } from '@myco/cli/member-keep-current.js';
 import { normalizeHookInput } from '@myco/hooks/normalize.js';
 import { REGISTRY_VERSION, writeRegistryEntry } from '@myco/member/registry.js';
+import { provisionRecordPath, recordProvision } from '@myco/member/provision-record.js';
 import { readProvisionRecord } from '@myco/symbionts/member-provision-record.js';
 import { bindSandboxChildHome } from '../../scripts/test-environment.ts';
 
@@ -119,12 +121,24 @@ it("keeps a person's own Cursor hooks file when Myco's hooks are taken out again
   expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toEqual({ version: 1 });
 });
 
+it('does not set up again the agent a person removed, though another it would take over from is still there', async () => {
+  const provision = (...args: string[]) => memberCli(['provision', ...args, '--server', 'https://myco.example'], { cwd: scratch, mycoHome, env: {}, stdout: () => {}, stderr: () => {} });
+  const refresh = () => keepCurrent(mycoHome, { binaryFound: name => name === 'grok' })?.ready;
+  fs.mkdirSync(path.join(home, '.grok'));
+  await provision('cursor');
+  expect(refresh()).toEqual(['Grok Build']);
+  await provision('cursor');
+  await provision('--remove', 'grok-build');
+  expect(refresh()).toEqual(['Cursor']);
+  expect(fs.readdirSync(path.join(home, '.grok'))).toEqual([]);
+});
+
 it('keeps shared skills when the provision record and destination cannot be read', async () => {
   const deps = { cwd: scratch, mycoHome, env: {}, stdout: () => {}, stderr: () => {} };
   await memberCli(['provision', 'codex', '--server', 'https://myco.example'], deps);
   await memberCli(['provision', 'copilot', '--server', 'https://myco.example'], deps);
-  const { provisionRecordPath } = await import('@myco/symbionts/member-provision-record.js');
   fs.writeFileSync(provisionRecordPath(mycoHome), '{torn');
+  expect(() => recordProvision(mycoHome, { version: 'two', serverUrl: 'https://myco.example', agents: ['cursor'] })).toThrow();
   fs.rmSync(path.join(mycoHome, 'member', 'deployments'), { recursive: true, force: true });
   fs.rmSync(path.join(mycoHome, 'member', 'registry'), { recursive: true, force: true });
   await memberCli(['provision', '--remove', 'copilot'], deps);

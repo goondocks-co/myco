@@ -183,6 +183,13 @@ describe('member token rotation', () => {
     expect((await refreshMembership(SERVER_URL, { mycoHome, fetch: olderServer, budget: budget() })).status).toBe('not-due');
     expect(dials).toBe(1);
   });
+
+  it('keeps a sign-in an older server refuses to renew for want of a Project, and asks again later', async () => {
+    writeDeploymentMembership({ serverUrl: SERVER_URL, token: 'x'.repeat(43), expiresAt: Date.now() + DAY_MS, machineId: 'machine_1', joinedAt: 1, updatedAt: 1 }, { mycoHome });
+    const olderServer: FetchLike = async () => Response.json({ refreshed: false, code: 'no_project', reason: 'no project' }, { headers: { 'x-myco-protocol': '1' } });
+    expect((await refreshMembership(SERVER_URL, { mycoHome, fetch: olderServer, budget: budget() })).status).toBe('retry');
+    expect(readDeploymentMembership(SERVER_URL, mycoHome)!.refreshTerminal).toBeUndefined();
+  });
 });
 
 /** A rig whose credential its issuer minted not to rotate, issued `ageMs` ago. */

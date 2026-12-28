@@ -6,7 +6,7 @@ import type { OutboundEvent } from '@myco/member/envelope.js';
 import { rootKeyFor } from '@myco/member/auto-join.js';
 import { askedAsAnother, listAutoJoinStates, writeAutoJoinState } from '@myco/member/auto-join.js';
 import { flushHeldCapture } from '@myco/member/held.js';
-import { appendPending, discardPendingForRoot, flushPending, listHeldEnds, listHeldJoins, listPending, pendingDir, pendingSpool, recordJoinEvidence, PENDING_TTL_MS, PENDING_UNASKED_TTL_MS } from '@myco/member/pending.js';
+import { appendPending, discardPendingForRoot, expirePending, flushPending, listHeldEnds, listHeldJoins, listPending, pendingDir, pendingSpool, recordJoinEvidence, PENDING_TTL_MS, PENDING_UNASKED_TTL_MS } from '@myco/member/pending.js';
 import { deploymentPath, readDeploymentMembership, REGISTRY_VERSION, writeDeploymentMembership, writeRegistryEntry } from '@myco/member/registry.js';
 import { readSessionState } from '@myco/member/session-state.js';
 import { MemberSpool } from '@myco/member/spool.js';
@@ -136,6 +136,15 @@ describe('pending capture destination', () => {
     fs.rmSync(spool.dir, { recursive: true });
     reviewWaitingMembers(mycoHome, 30 + PENDING_UNASKED_TTL_MS);
     expect(readWaits(FIRST, mycoHome)).toEqual({});
+  });
+
+  it('is not discarded with age where the record that says what it is for is gone', () => {
+    const mycoHome = home();
+    appendPending({ ...repo, serverUrl: FIRST }, 'sess-kept', [event('sess-kept')], undefined, { login: {}, mycoHome, now: 1 });
+    const dir = pendingDir(repo.rootKey, mycoHome, FIRST);
+    fs.rmSync(path.join(dir, 'pending.json'));
+    expect(expirePending(repo.rootKey, { mycoHome, now: Date.now() + 2 * PENDING_UNASKED_TTL_MS, serverUrl: FIRST })).toBe(false);
+    expect(fs.readFileSync(path.join(dir, 'sess-kept.jsonl'), 'utf8')).toContain('session.start');
   });
 
   it('keeps a hook on its original Deployment when the repository binding changes while it runs', () => {
