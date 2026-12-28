@@ -407,6 +407,24 @@ exec '${cp}' "$@"
     });
   });
 
+  describe('installs nothing it cannot trust', () => {
+    const cases = [
+      ['a binary whose bytes do not match SHA256SUMS', 'tampered', 'Checksum mismatch for'],
+      ['a binary SHA256SUMS does not list', 'unlisted', 'not found in SHA256SUMS; nothing was installed.'],
+      ['a binary reporting another version', 'recording', 'The downloaded binary did not report the selected version; nothing was installed.'],
+      ['a binary that does not run here', 'broken', 'The downloaded binary does not run on this machine; nothing was installed.'],
+    ] as const;
+    for (const [what, source, message] of cases) {
+      it.skipIf(!HAS_CC)(what, () => {
+        const home = freshHome();
+        const run = install(home, { MYCO_INSTALL_FROM: sources[source], MYCO_INSTALL_VERSION: '2.0.0-beta.1' });
+        expect(run.status).toBe(1);
+        expect(run.out).toContain(message);
+        expect(files(home)).toEqual([]);
+      });
+    }
+  });
+
   it('runs nothing when the download is cut short', () => {
     const script = fs.readFileSync(SCRIPT, 'utf8');
     expect(script.trimEnd().split('\n').at(-1)).toBe('main "$@"');

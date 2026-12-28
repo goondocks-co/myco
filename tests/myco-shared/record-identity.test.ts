@@ -2,10 +2,23 @@ import { describe, expect, it } from 'bun:test';
 import { canonicalRecordId, deriveLegacyRecordId, extractRecordSource, isReplySource, RecordKindUndeclared, RecordSourceAbsent, RecordSourceInvalid, type RecordIdRequest, type ReplySource } from '@goondocks/myco-shared/record-identity';
 import { CAPTURE_RULE_BUNDLES } from '@goondocks/myco-shared/capture-rules-data';
 import { deriveId, planKeyForPromptTag, planKeyForTag } from '@myco/member/envelope.js';
+import { uuidv5 } from '@myco-server-worker/hash.js';
 
 const base = { sessionId: 'session-1', transcriptId: 'transcript-1', agent: 'claude-code', offset: 123 };
 
 describe('record identity registry', () => {
+
+  it('gives a record already stored the same id on the member and on the server', async () => {
+    const source = { key: 'assistant-a', thread: 'main', block: 0 };
+    const stored: [RecordIdRequest, string][] = [
+      [{ ...base, scheme: 'source-record-v1', kind: 'response', source }, '89643d49-bd78-5a0d-a2b1-34a2e078f73b'],
+      [{ ...base, scheme: 'source-record-v1', kind: 'plan', source, tag: 'ultraplan', coordinate: [0, 1], legacyPosition: 7 }, 'f2dfc921-3245-5f8a-b625-517df95cb6e2'],
+    ];
+    for (const [request, id] of stored) {
+      expect(canonicalRecordId(deriveId, request)).toBe(id);
+      expect(await canonicalRecordId(uuidv5, request)).toBe(id);
+    }
+  });
 
   it('keeps copied keyed records stable while separating record keys, threads, blocks and positional transcripts', () => {
     const request: RecordIdRequest = { ...base, kind: 'response', scheme: 'source-record-v1', source: { key: 'a', thread: 'main', block: 0 } };
