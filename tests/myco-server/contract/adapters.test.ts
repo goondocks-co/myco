@@ -40,7 +40,7 @@ describe('the in-process rate limiter', () => {
     return count;
   };
 
-  it('does not admit a second full allowance by timing requests across the boundary', async () => {
+  it('admits the full allowance again after a quiet period, and never two across one boundary', async () => {
     at.now = 0;
     const l = limiter();
     at.now = 999;
@@ -48,6 +48,8 @@ describe('the in-process rate limiter', () => {
     expect(before).toBe(5);
     at.now = 1_001;
     expect(before + (await admitted(l, 'k', 10))).toBeLessThan(10);
+    at.now = 3_500;
+    expect(await admitted(l, 'k', 10)).toBe(5);
   });
 
   it('refuses rather than admits once the tracked key space is full', async () => {
