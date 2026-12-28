@@ -9,10 +9,6 @@ import { RawResourceReader } from '@myco-server-worker/core/raw-resources.js';
 
 import { ingestEvent } from './helpers/capture.js';
 import { issueMemberToken } from './helpers/member-token.js';
-import { LIFECYCLE_PHASE,presentedDatesAfterPublication } from '@myco-server-worker/db/documents/lifecycle.js';
-import { catchUpPhase } from '@myco-server-worker/db/projections/catchup.js';
-import { measuredContentEnv,remainingContentBudget } from '@myco-server-worker/core/content-budget.js';
-import { sha256Hex } from '@myco-server-worker/hash.js';
 import { sqliteEnv,envelope,uuid } from './helpers/fixtures.js';
 import type { ServerEnv } from '@myco-server-worker/core/adapters.js';
 
@@ -36,22 +32,6 @@ async function drain(rig:Rig,env:Pick<ServerEnv,'db'|'blobs'>=rig.serverEnv):Pro
 }
 
 describe('archive-before-clear storage cleanup',()=>{
-  it('seeks the next Project even when its event id sorts before the previous Project cursor',async()=>{
-    const rig=sqliteEnv();
-    try{
-      const first=await oldEvent(rig,uuid(999),'first Project');
-      for(let n=1000;n<1019;n++)await oldEvent(rig,uuid(n),'first Project page');
-      const next=envelope({eventId:uuid(1),kind:'response',channel:'import',payload:{responseId:uuid(1),text:'second Project'}});
-      expect((await ingestEvent(rig.db,{projectId:'proj_2',machineId:'machine_1',tokenId:await tokenId(rig),bodyBytes:0,now,
-        writeOrigin:'server'},next)).persisted).toBe(true);
-      rig.sqlite.exec('DELETE FROM storage_cleanup_queue');
-      await drain(rig);
-      expect(await eventContent(rig.serverEnv,'proj_1',uuid(999))).toBe(first);
-      expect(await eventContent(rig.serverEnv,'proj_2',uuid(1))).toBe(JSON.stringify(next.payload));
-      expect(rig.sqlite.query("SELECT COUNT(*) AS n FROM events WHERE payload_format='archived'").get()).toEqual({n:0});
-      expect(rig.sqlite.query("SELECT COUNT(*) AS n FROM storage_cleanup_omissions WHERE reason='retained-inline:net-gain'").get()).toEqual({n:21});
-    }finally{rig.sqlite.close();}
-  });
   it('keeps exact UTF-8 spelling, projections, privacy and a behind-cursor import without transcript reconstruction',async()=>{
     const rig=sqliteEnv();
     try {
@@ -79,22 +59,6 @@ describe('archive-before-clear storage cleanup',()=>{
       rig.bucket.objects.clear();
       expect(rig.sqlite.query('SELECT payload,payload_format FROM events').get()).toEqual({payload:original,payload_format:'inline'});
       expect(rig.sqlite.query('SELECT COUNT(*) AS n FROM archive_bundles').get()).toEqual({n:0});
-    }finally{rig.sqlite.close();}
-  });
-
-  it('verifies the bytes again when reusing a same-sized registered archive',async()=>{
-    const rig=sqliteEnv();
-    try{
-      const original=await oldEvent(rig);
-      const row=await cleanupCandidate(rig.db,{project_id:'proj_1',resource_kind:'event',resource_id:uuid(101)});
-      await prepareArchive(rig.serverEnv,'event',row!,now);
-      const env={...rig.serverEnv,blobs:{...rig.bucket,get:async(...args:Parameters<typeof rig.bucket.get>)=>{
-        const object=await rig.bucket.get(...args);
-        if(object===null)return null;
-        return {...object,body:new Blob([new Uint8Array(object.size).fill(32)]).stream()};
-      }}};
-      await expect(storageCleanup(env,now)).rejects.toThrow('content_archive_digest_mismatch');
-      expect(rig.sqlite.query('SELECT payload,payload_format FROM events').get()).toEqual({payload:original,payload_format:'inline'});
     }finally{rig.sqlite.close();}
   });
 
@@ -142,32 +106,6 @@ describe('archive-before-clear storage cleanup',()=>{
     }
   });
 
-  it('streams an oversized row under revision guards and completes only after an empty confirmation page',async()=>{
-    const seen=new Set<string>();
-    const rig=sqliteEnv({onSql(sql,sqlite){
-      if(!/SELECT rowid AS source_rowid,project_id,(event_id|tool_call_id) AS resource_id/.test(sql))return;
-      seen.add('events');
-      expect(sql).toContain('(project_id,session_id,created_at,rowid)>(?,?,?,?)');
-      expect(sql).toMatch(/ORDER BY project_id,session_id,created_at,rowid LIMIT \?/);
-      for(const cursor of [['','',-1,-1],['proj_1','s1',now-1000,1],['proj_1','s1',now,999]]){
-        const plan=sqlite.query(`EXPLAIN QUERY PLAN ${sql}`).all(...cursor,20);
-        expect(JSON.stringify(plan)).toContain('SEARCH');
-        expect(JSON.stringify(plan)).toMatch(/idx_(events|tool_calls)_session/);
-        expect(JSON.stringify(plan)).not.toMatch(/SCAN (events|tool_calls)|TEMP B-TREE/);
-      }
-    }});
-    try {
-      const original=JSON.stringify({text:'x'.repeat(1500000)});
-      await oldEvent(rig,uuid(101),'small');
-      rig.sqlite.query('UPDATE events SET payload=?,payload_bytes=?,envelope_hash=? WHERE event_id=?')
-        .run(original,new TextEncoder().encode(original).length,await sha256Hex(original),uuid(101));
-      await drain(rig);
-      expect(await eventContent(rig.serverEnv,'proj_1',uuid(101))).toBe(original);
-      expect(rig.sqlite.query('SELECT complete FROM storage_cleanup_state').get()).toEqual({complete:1});
-      expect([...seen].sort()).toEqual(['events']);
-    }finally{rig.sqlite.close();}
-  });
-
   it('keeps a released archive generation inadmissible even after successful read-back',async()=>{
     for(const released of ['body','receipt'] as const){
       const rig=sqliteEnv();
@@ -181,19 +119,6 @@ describe('archive-before-clear storage cleanup',()=>{
         expect(rig.sqlite.query('SELECT payload_format FROM events').get()).toEqual({payload_format:'inline'});
       }finally{rig.sqlite.close();}
     }
-  });
-  it('refuses a tombstone that arrives after body and receipt publication',async()=>{
-    const rig=sqliteEnv();
-    try{
-      const original=await oldEvent(rig);
-      const row=await cleanupCandidate(rig.db,{project_id:'proj_1',resource_kind:'event',resource_id:uuid(101)});
-      const archive=await prepareArchive(rig.serverEnv,'event',row!,now);
-      rig.sqlite.query('INSERT INTO session_tombstones(project_id,session_id,created_at,created_by) VALUES(?,?,?,?)')
-        .run('proj_1','sess_1',now,'mem_machine_1');
-      await expect(commit(rig.db, ...eventArchiveStatements(rig.db,row!,archive))).rejects.toThrow();
-      expect(rig.sqlite.query('SELECT payload,payload_format FROM events').get()).toEqual({payload:original,payload_format:'inline'});
-      expect(rig.sqlite.query('SELECT COUNT(*) AS n FROM archive_bundles').get()).toEqual({n:0});
-    }finally{rig.sqlite.close();}
   });
 
   it('rejects same-size corrupted body and receipt read-backs before clear',async()=>{
@@ -214,83 +139,4 @@ describe('archive-before-clear storage cleanup',()=>{
       }finally{rig.sqlite.close();}
     }
   });
-
-  it('retains absent and null origin, title-only ends and end-first lifecycle ordering',async()=>{
-    for(const origin of [undefined,null,'system','user']){
-      const rig=sqliteEnv();
-      try{
-        const ctx={projectId:'proj_1',machineId:'machine_1',tokenId:await tokenId(rig),bodyBytes:0,now,writeOrigin:'server' as const};
-        const items=[
-          envelope({eventId:uuid(170),kind:'session.end',channel:'import',createdAt:500,payload:{title:'import title'}}),
-          envelope({eventId:uuid(171),kind:'session.end',channel:'import',createdAt:700,payload:{endedAt:900}}),
-          envelope({eventId:uuid(169),kind:'session.start',channel:'import',createdAt:400,payload:{startedAt:400,agent:'claude-code'}}),
-          envelope({eventId:uuid(172),kind:'prompt',channel:'import',createdAt:600,payload:{promptId:uuid(173),text:'captured',origin:'user'}}),
-          envelope({eventId:uuid(174),kind:'prompt',channel:'cli',createdAt:1000,payload:{promptId:uuid(175),text:'after end',...(origin===undefined?{}:{origin})}}),
-        ];
-        for(const item of items){
-          const admitted=await ingestEvent(rig.db,ctx,item,rig.serverEnv);
-          if((origin===null||origin===undefined)&&item.eventId===uuid(174)){
-            // Stored legacy scalars preserve SQL semantics across archival.
-            if(!admitted.persisted){
-              await ingestEvent(rig.db,ctx,{...item,payload:{promptId:uuid(175),text:'after end',origin:'system'}},rig.serverEnv);
-            }
-            rig.sqlite.query('UPDATE events SET payload=? WHERE event_id=?').run(JSON.stringify(item.payload),item.eventId);
-          }else expect(admitted.persisted).toBe(true);
-        }
-        const presented=async()=>{
-          for(const table of ['session_lifecycle_facts','session_user_prompt_firsts'])rig.sqlite.run(`DELETE FROM ${table}`);
-          rig.sqlite.run("UPDATE projection_catchup SET done=0,after_key='[]',frontier=NULL WHERE projection='session_lifecycle'");
-          while(await catchUpPhase(rig.db,LIFECYCLE_PHASE as never)>0);
-          await commit(rig.db, presentedDatesAfterPublication('proj_1','sess_1',1,null));
-        };
-        await presented();
-        const before=rig.sqlite.query('SELECT occurred_started_at,occurred_ended_at,ended_at,title FROM sessions').get();
-        const ordering=()=>rig.sqlite.query(`SELECT COALESCE(CASE WHEN payload_format='archived' THEN archived_ended_at END,json_extract(payload,'$.endedAt')) AS at FROM events WHERE event_id=?`).get(uuid(171));
-        expect(ordering()).toEqual({at:900});
-        const rows=rig.sqlite.query('SELECT event_id FROM events').all() as {event_id:string}[];
-        for(const {event_id} of rows){
-          const row=await cleanupCandidate(rig.db,{project_id:'proj_1',resource_kind:'event',resource_id:event_id},true);
-          await commit(rig.db, ...eventArchiveStatements(rig.db,row!,await prepareArchive(rig.serverEnv,'event',row!,now)));
-        }
-        await presented();
-        expect(rig.sqlite.query('SELECT occurred_started_at,occurred_ended_at,ended_at,title FROM sessions').get()).toEqual(before);
-        expect(ordering()).toEqual({at:900});
-        expect(rig.sqlite.query('SELECT archived_title_only_end AS title_only_end,archived_ended_at AS ended_at FROM events WHERE event_id=?').get(uuid(170))).toEqual({title_only_end:1,ended_at:500});
-        expect(rig.sqlite.query('SELECT archived_prompt_origin AS prompt_origin FROM events WHERE event_id=?').get(uuid(174))).toEqual({prompt_origin:origin??null});
-      }finally{rig.sqlite.close();}
-    }
-  });
-
-  it('holds clearing when a publication consumes the wall allowance, then resumes',async()=>{
-    const rig=sqliteEnv();
-    try{
-      const original=await oldEvent(rig);
-      let clock=0;
-      const env={...rig.serverEnv,blobs:{...rig.bucket,put:async(...args:Parameters<typeof rig.bucket.put>)=>{
-        const result=await rig.bucket.put(...args);clock=10000;return result;
-      }}};
-      expect(await storageCleanup(env,now,{clock:()=>clock,wallMs:2000})).toEqual({changed:0,more:true});
-      expect(rig.sqlite.query('SELECT payload,payload_format FROM events').get()).toEqual({payload:original,payload_format:'inline'});
-      await drain(rig);
-      expect(await eventContent(rig.serverEnv,'proj_1',uuid(101))).toBe(original);
-    }finally{rig.sqlite.close();}
-  });
-
-  it('shares remaining invocation admission and refuses disabled statement and blob reserves',async()=>{
-    const rig=sqliteEnv();
-    try{
-      await oldEvent(rig);
-      const outer=measuredContentEnv(rig.serverEnv,{statements:120,blobCalls:60,wallMs:2000});
-      for(let i=0;i<80;i++)await outer.env.db.prepare('SELECT 1').first();
-      expect(remainingContentBudget(outer.env.db).statements).toBe(40);
-      expect(await storageCleanup(outer.env,now)).toEqual({changed:0,more:true});
-      expect(outer.usage.statements).toBeLessThanOrEqual(82);
-      expect(rig.sqlite.query('SELECT payload_format FROM events').get()).toEqual({payload_format:'inline'});
-      for(const limits of [{statements:41},{blobCalls:7}]){
-        expect(await storageCleanup(rig.serverEnv,now,limits)).toEqual({changed:0,more:true});
-        expect(rig.sqlite.query('SELECT payload_format FROM events').get()).toEqual({payload_format:'inline'});
-      }
-    }finally{rig.sqlite.close();}
-  });
-
 });

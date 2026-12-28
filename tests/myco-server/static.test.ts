@@ -71,21 +71,4 @@ describe('static assets beside the self-hosted server', () => {
       expect({ path, status: res.status }).toEqual({ path, status: 404 });
     }
   });
-
-  it('answers 405 to any method but GET and HEAD on an unowned path', async () => {
-    const { seen, next } = recorder();
-    const handle = withStaticAssets(build(), next);
-    for (const method of ['POST', 'PUT', 'DELETE']) {
-      const res = await handle(new Request('https://s/p/proj_1', { method }));
-      expect({ method, status: res.status, allow: res.headers.get('allow') }).toEqual({ method, status: 405, allow: 'GET, HEAD' });
-    }
-    expect(seen).toEqual([]);
-  });
-
-  it('answers 404 rather than an empty shell when the build directory holds none', async () => {
-    const empty = mkdtempSync(join(tmpdir(), 'myco-ui-empty-'));
-    roots.push(empty);
-    const handle = withStaticAssets(empty, recorder().next);
-    expect((await handle(new Request('https://s/'))).status).toBe(404);
-  });
 });

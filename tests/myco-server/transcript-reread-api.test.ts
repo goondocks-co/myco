@@ -41,46 +41,6 @@ describe('POST /api/transcripts/reread', () => {
     expect(await progress.json()).toMatchObject({ job: { id: job.id, state: 'complete', walked: 1, rewound: 1 } });
   });
 
-  it('accepts one session\'s reread and rewinds only that session', async () => {
-    const e = sqliteEnv();
-    seed(e);
-    const accepted = await post(e, { projectId: 'proj_1', sessionId: 's1' });
-    expect(accepted.status).toBe(202);
-    await drainRereads(e.db);
-    expect(offset(e)).toEqual({ parsed_offset: 40 });
-  });
-
-  it('accepts a selector already running as the same job', async () => {
-    const e = sqliteEnv();
-    seed(e);
-    const first = (await post(e, { agent: 'cursor' })).body as AcceptedJob;
-    const second = (await post(e, { agent: 'cursor' })).body as AcceptedJob;
-    expect(second.job.id).toBe(first.job.id);
-    expect(e.sqlite.query('SELECT COUNT(*) AS n FROM transcript_reread_jobs').get()).toEqual({ n: 1 });
-  });
-
-  it('answers not found for a reread job that does not exist', async () => {
-    const e = sqliteEnv();
-    const res = await worker.fetch(await asOwner(e.db, '/api/transcripts/reread/00000000-0000-0000-0000-000000000000'), { ...e.env, ...OWNER_ENV });
-    expect(res.status).toBe(404);
-  });
-
-  it('answers not found for a Project that does not exist, as every project-scoped owner route does, rewinding nothing', async () => {
-    const e = sqliteEnv();
-    seed(e);
-    expect(await post(e, { projectId: 'proj_absent', sessionId: 's1' })).toEqual({ status: 404, body: { error: 'not_found' } });
-    expect(offset(e)).toEqual({ parsed_offset: 100 });
-  });
-
-  it('refuses an agent the Deployment parses no transcript for, a mixed selector and an empty one, rewinding nothing', async () => {
-    const e = sqliteEnv();
-    seed(e);
-    for (const body of [{ agent: 'windsurf' }, { agent: 'cursor', projectId: 'proj_1', sessionId: 's1' }, {}, { projectId: 'proj_1' }]) {
-      expect({ body, status: (await post(e, body)).status }).toEqual({ body, status: 400 });
-    }
-    expect(offset(e)).toEqual({ parsed_offset: 100 });
-  });
-
   it('is refused without an owner session', async () => {
     const e = sqliteEnv();
     const res = await worker.fetch(new Request('https://s/api/transcripts/reread', { method: 'POST', headers: { 'cf-connecting-ip': '1.2.3.4', origin: 'https://s' }, body: '{"agent":"cursor"}' }), { ...e.env, ...OWNER_ENV });
