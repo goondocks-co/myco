@@ -549,10 +549,7 @@ test.describe('Sessions', () => {
         await tabs.getByRole('tab', { name: 'Spores' }).click();
         await expect(page).toHaveURL(/\?tab=spores$/);
         // Leaving the tab may cancel what it was still reading.
-        await watch.navigate(async () => {
-          await tabs.getByRole('tab', { name: 'Conversation' }).click();
-          await expect(page).toHaveURL(/\/sessions\/[^/?]+$/);
-        });
+        await watch.navigate(async () => { await tabs.getByRole('tab', { name: 'Conversation' }).click(); await expect(page).toHaveURL(/\/sessions\/[^/?]+$/); });
         expectQuiet(watch);
       } finally {
         await context.close();
