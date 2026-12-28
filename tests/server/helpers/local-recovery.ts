@@ -27,9 +27,8 @@ import { migrateOnly, startDeployment } from '../../../packages/myco-server/src/
 import { getBlob } from '../../../packages/myco-server/src/read/blobs.js';
 import { publishTurnStatisticsFixtures } from '../../myco-server/helpers/turn-statistics-fixtures.js';
 import { SERVER_SCHEMA_VERSION } from '../../../packages/myco-server/src/constants.js';
-import { LEGACY_TEXT, recoverySource, asSchema41, asHistoricalSchema } from '../legacy-recovery-fixture.js';
+import { LEGACY_TEXT, recoverySource, asSchema41 } from '../legacy-recovery-fixture.js';
 import { seedRecoveryAuthority } from '../recovery-authority-fixture.js';
-import { V102_STATEMENTS } from '@myco-server-worker/db/schema-v102.js';
 import { seedRecoveryBudget } from '../budget-recovery-fixture.js';
 
 /** Where the fixture source holds the object an artifact key names. */
@@ -104,7 +103,7 @@ export async function seedSealedCalibration(source: ReturnType<typeof sqliteEnv>
 
 export async function fixture(target: 'local' | 'cloudflare' = 'cloudflare',
   { legacy = false, configuration = {} as Record<string, unknown>, turnStatistics = false, authority = false,
-    learningSource = null as 'paused' | 'pre-pause' | null, budgetSource = null as 'current'|'pre-budget'|null, sealedCalibration = false, credentialConsumers = false } = {}) {
+    budget = false, sealedCalibration = false, credentialConsumers = false } = {}) {
   const source = sqliteEnv({ sqlite: recoverySource() });
   const blobs = await storedBlobs(source);
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-native-recovery-'));
@@ -135,13 +134,7 @@ export async function fixture(target: 'local' | 'cloudflare' = 'cloudflare',
   if (turnStatistics) await publishTurnStatisticsFixtures(source.db, source.bucket, 'proj_1', key);
   const carriedToken = authority ? await issueMemberToken(source.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, Date.now()) : null;
   if (authority) seedRecoveryAuthority(source.sqlite);
-  if(learningSource!==null) {
-    source.sqlite.run("INSERT INTO deployment_settings(leaf,value,updated_at,updated_by) VALUES('agent.tasks',?,123,'owner')",
-      [JSON.stringify({'extract-curate':{schedule:{enabled:false,memberRunsPerDay:7,intervalSeconds:60}}})]);
-    source.sqlite.run("DELETE FROM schema_meta WHERE key='learning_paused_at'");
-    if(learningSource==='paused') await source.db.batch(V102_STATEMENTS.map(sql=>source.db.prepare(sql)));
-  }
-  if(budgetSource) seedRecoveryBudget(source.sqlite,true,Date.now());
+  if (budget) seedRecoveryBudget(source.sqlite,true,Date.now());
   if (sealedCalibration) await seedSealedCalibration(source, provider.modelKey);
   const backup = await storedExport(source.sqlite, source.bucket, 'bk_recovered', { pinned: true });
   await createRecoveryBundle(artifact, {
@@ -149,9 +142,6 @@ export async function fixture(target: 'local' | 'cloudflare' = 'cloudflare',
     snapshot: async (file) => {
       source.sqlite.query('VACUUM INTO ?').run(file);
       if (legacy) asSchema41(file);
-      if(learningSource==='pre-pause') asHistoricalSchema(file,101);
-      if(learningSource==='paused') asHistoricalSchema(file,103);
-      if(budgetSource==='pre-budget') asHistoricalSchema(file,102);
       return { configuration, credentialsRequired: [...LOCAL_SECRET_NAMES] };
     },
     blob: async (object) => {

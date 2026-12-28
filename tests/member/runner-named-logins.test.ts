@@ -140,7 +140,7 @@ describe('a runner killed while its agent runs', () => {
   it('ends a helper of that agent that outlives it', () => beside(ENDS_BEFORE_ITS_HELPER, async (pid) => {
     const { turn } = await recorded([{ pid, born: processBirth(pid) }]);
     await hurried(turn);
-    expect(groupAlive(pid)).toBe(false);
+    while (groupAlive(pid)) await Bun.sleep(20); // Killed is not yet gone: the system still has to collect it.
   }), 30_000);
 
   it('signals no process it can no longer prove is that agent', () => beside('trap "" TERM; echo up; while :; do sleep 1; done', async (pid) => {

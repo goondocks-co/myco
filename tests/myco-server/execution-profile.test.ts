@@ -10,10 +10,6 @@ import { sqliteEnv, turnOnGatedCapabilities } from './helpers/fixtures.js';
 import { connectRepository, githubFixture, withApp } from './helpers/github-app.js';
 import { capabilitiesRequiredBy } from '@goondocks/myco-shared/repository';
 import { type Database } from 'bun:sqlite';
-import { NEXT_RETIRED_RUNNER_HARNESSES } from '@myco-server-worker/db/schema-vNEXT-retired-runner-harnesses.js';
-import { applySchemaSteps } from './helpers/migrate.js';
-import { schemaSqlite } from './helpers/schema-image.js';
-import { sqliteD1 } from './helpers/d1.js';
 
 const NOW = 4_000_000_000_000;
 const OFFER = { id: 'claude-code', authenticated: true, profile: { model: 'flag' as const, efforts: ['low', 'medium', 'high', 'xhigh'] } };
@@ -45,18 +41,6 @@ async function hold(r:Awaited<ReturnType<typeof rig>>,id:string) {
 }
 
 describe('task execution profiles', () => {
-
-  it('holds work after upgrading a server that named only retired agents, instead of sending it to any agent', async () => {
-    const sqlite = schemaSqlite({ through: NEXT_RETIRED_RUNNER_HARNESSES - 1 });
-    sqlite.run("INSERT INTO projects (project_id,name,created_at) VALUES ('proj_1','a',0)");
-    sqlite.run("INSERT INTO deployment_settings (leaf,value,updated_at,updated_by) VALUES ('worker.harness_fallback',?,1,'fixture')", [JSON.stringify(['cursor', 'grok-build'])]);
-    await applySchemaSteps(sqliteD1(sqlite));
-    const r = await rig(true, sqlite);
-    r.queue('fallback_only');
-    expect(await r.claim()).toMatchObject({ claimed: false });
-    expect(await hold(r, 'fallback_only')).toEqual({ held_by: 'agent_not_listed:' });
-  });
-
   it('keeps a pinned task waiting for its agent until a list names another, which then runs its own model', async () => {
     const r = await rig();
     await r.writer.setLeaf('agent.tasks', { 'vault-seed': { harness: 'opencode', model: 'anthropic/claude-pinned', reasoningLevel: 'high' } }, 'mem_worker', NOW);

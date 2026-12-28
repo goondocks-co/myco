@@ -1,11 +1,9 @@
 import { afterEach, expect, it } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
-import { V717, V717_STATEMENTS } from '@myco-server-worker/db/schema-v717.js';
+import { V717 } from '@myco-server-worker/db/schema-v717.js';
 
 import { deferObservedDocumentRead } from '@myco-server-worker/db/documents/failures.js';
-import { readDocumentStatus, pendingPublication } from '@myco-server-worker/db/documents/status.js';
-import { catchUpProjections, projectionReadiness, catchUpPhase } from '@myco-server-worker/db/projections/catchup.js';
 import { sqliteRelationalStore } from '@myco-server-worker/platform/bun/sqlite.js';
 import { seededSqlite } from './helpers/d1.js';
 
@@ -58,36 +56,6 @@ it('keeps unread bytes, pending sources and import membership exact across growt
   expect(r.facts()).toEqual({ transcripts: 0, bytes: 0, imported: 0 });
 });
 
-it('preserves source identities and bytes through additive migration and interrupted catch-up', async () => {
-  const r = fixture(true);
-  for (let i = 0; i < 55; i++) { r.transcript(`t${String(i).padStart(3,'0')}`, 100, 1); r.publish(`t${String(i).padStart(3,'0')}`, 1, 40); }
-  r.sqlite.exec("INSERT INTO session_prompts(project_id,session_id,generation,prompt_id,ord,created_at,preview) VALUES('proj_pub','s',1,'canonical-prompt',0,1,'retained body')");
-  const snapshot = () => ['transcripts','transcript_publication','session_prompts'].map(table => r.sqlite.query(`SELECT * FROM ${table} ORDER BY 1,2,3`).all());
-  const before = snapshot(); const facts = r.facts();
-  r.sqlite.transaction(() => { for (const sql of V717_STATEMENTS) r.sqlite.exec(sql); })();
-  expect(snapshot()).toEqual(before);
-  expect(r.facts()).toEqual(facts);
-  expect(await readDocumentStatus(r.db)).toEqual({ state: 'building' });
-  await expect(catchUpPhase(r.db, 'publicationSessions')).rejects.toThrow('publication_inputs_building');
-  expect(r.facts()).toEqual(facts);
-  await catchUpPhase(r.db, 'publicationInputs');
-  expect(r.facts()).toEqual(facts);
-  r.sqlite.exec("UPDATE transcripts SET size=110 WHERE transcript_id='t000'");
-  r.publish('t054', 1, 70);
-  r.transcript('late-key-before-cursor', 30, 1);
-  for (let i = 0; i < 20 && await projectionReadiness(r.db, 'publication') === 'building'; i++) await catchUpProjections(r.db);
-  expect(await projectionReadiness(r.db, 'publication')).toBe('ready');
-  expect(r.facts()).toEqual({ transcripts: 56, bytes: 3310, imported: 1 });
-  for (const step of SCHEMA_STEPS.filter(step => step.version > V717)) for (const sql of step.statements) r.sqlite.exec(sql);
-  expect((await readDocumentStatus(r.db))).toMatchObject({ lagBytes: 3310 });
-  const caught = r.facts();
-  r.sqlite.exec("UPDATE projection_catchup SET done=0,after_key='[]',frontier=NULL WHERE projection='publication'");
-  for (let i = 0; i < 10 && await projectionReadiness(r.db, 'publication') === 'building'; i++) await catchUpProjections(r.db);
-  expect(r.facts()).toEqual(caught);
-  expect(r.sqlite.query("SELECT prompt_id,preview FROM session_prompts WHERE project_id='proj_pub'").all()).toEqual([{ prompt_id: 'canonical-prompt', preview: 'retained body' }]);
-  expect(r.sqlite.query("SELECT COUNT(*) AS n FROM transcripts WHERE project_id='proj_pub'").get()).toEqual({ n: 56 });
-});
-
 it('settles a current read failure atomically and leaves newer generations, inputs and cards ready', async () => {
   const r = fixture(); r.transcript('a');
   r.sqlite.exec("INSERT INTO turn_cards(project_id,session_id,turn_key,state,changes,settle_at,created_at) VALUES('proj_pub','s','turn','pending',1,0,1)");
@@ -135,14 +103,3 @@ it('settles a frontier against the transcript’s current session after it moves
   expect(r.sqlite.query("SELECT bytes FROM document_publication_facts WHERE session_id='other'").get()).toEqual({bytes:100});
 });
 
-it('keeps sessions added after refused activation inside the eventual initialization frontier', async () => {
-  const r=fixture(true); r.transcript('a');
-  r.sqlite.transaction(() => { for(const sql of V717_STATEMENTS) r.sqlite.exec(sql); })();
-  await expect(catchUpPhase(r.db,'publicationSessions')).rejects.toThrow('publication_inputs_building');
-  r.sqlite.exec("INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at) VALUES('proj_pub','z','m','t',1,1)");
-  r.sqlite.exec("INSERT INTO transcripts(project_id,transcript_id,session_id,machine_id,token_id,size,first_received_at,last_received_at) VALUES('proj_pub','z','z','m','t',100,1,1)");
-  await catchUpPhase(r.db,'publicationInputs');
-  await catchUpPhase(r.db,'publicationSessions');
-  expect(await projectionReadiness(r.db,'publication')).toBe('ready');
-  expect(await pendingPublication(r.db,100)).toEqual({sessions:2,transcripts:2,bytes:200,imported:{sessions:0,transcripts:0,bytes:0}});
-});

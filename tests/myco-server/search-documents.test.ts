@@ -1,12 +1,6 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { Database } from 'bun:sqlite';
-import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
-import { NEXT_SEARCH } from '@myco-server-worker/db/schema-vNEXT-search.js';
-import { catchUpProjections } from '@myco-server-worker/db/projections/catchup.js';
 import { pendingSearchBlobs } from '@myco-server-worker/db/search/blob-index.js';
-import { searchFixture, searchWords, type SearchFixture } from './helpers/search-fixture.js';
-import { sqliteD1 } from './helpers/d1.js';
-import { applySchemaSteps } from './helpers/migrate.js';
+import { searchFixture, type SearchFixture } from './helpers/search-fixture.js';
 
 const opened: SearchFixture[] = [];
 afterEach(() => { for (const f of opened.splice(0)) f.sqlite.close(); });
@@ -61,32 +55,3 @@ describe('the search index follows its records', () => {
   });
 });
 
-describe('building the index for records it does not hold yet', () => {
-  it('answers building after the upgrade until every existing record is indexed, then ready, and a record edited during the build holds its new words', async () => {
-    const sqlite = new Database(':memory:');
-    try {
-      const db = sqliteD1(sqlite);
-      await applySchemaSteps(db, SCHEMA_STEPS.filter((step) => step.version < NEXT_SEARCH));
-      sqlite.run("INSERT INTO agents (id, name, source, enabled, created_at) VALUES ('agent', 'agent', 'built-in', 1, 1)");
-      sqlite.run("INSERT INTO projects (project_id, name, created_at) VALUES ('search-a', 'search-a', 1)");
-      for (let i = 0; i < 120; i += 1) {
-        sqlite.run("INSERT INTO spores (project_id, id, agent_id, observation_type, status, content, created_at) VALUES ('search-a', ?, 'agent', 'gotcha', 'active', 'beryl body', ?)", [`b${String(i).padStart(3, '0')}`, 1_000 + i]);
-      }
-      await applySchemaSteps(db, SCHEMA_STEPS);
-      const words = (query: string, cursor?: string) => searchWords(db, { projectId: 'search-a' }, { query, mode: 'fts', limit: 100, type: 'spore', ...(cursor === undefined ? {} : { cursor }) });
-      const every = async (query: string) => {
-        const listed: string[] = [];
-        for (let answer = await words(query); ; answer = await words(query, answer.nextCursor!)) {
-          listed.push(...answer.hits.map((hit) => hit.id));
-          if (answer.nextCursor === null) return listed.sort();
-        }
-      };
-      expect((await words('beryl')).coverage.state).toBe('building');
-      await catchUpProjections(db, { budget: { calls: 12, wallMs: 60_000 } });
-      sqlite.run("UPDATE spores SET content = 'garnet body' WHERE id IN ('b000', 'b119')");
-      for (let round = 0; round < 20; round += 1) if (!(await catchUpProjections(db)).more) break;
-      expect({ state: (await words('beryl')).coverage.state, beryl: (await every('beryl')).length, garnet: await every('garnet') })
-        .toEqual({ state: 'ready', beryl: 118, garnet: ['b000', 'b119'] });
-    } finally { sqlite.close(); }
-  });
-});

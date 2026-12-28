@@ -4,18 +4,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
-import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
 import { removeWhenTestsEnd } from '../../support/remove-when-tests-end.js';
-import { keepRunImage, runImage } from '../../helpers/run-image.js';
-import { LATEST, restampCopy } from './schema-image.js';
+import { imageThrough, LATEST, restampCopy } from './schema-image.js';
 
-/** The D1 half of the schema templates `schema-image.ts` describes: a copy of Miniflare's own D1 object file, opened through its real D1 path. */
-export { RESTAMPED_CELLS, schemaSqlite } from './schema-image.js';
-
-/** The schema steps a template replays, through `through`, each as one batch, as `wrangler d1 migrations apply` applies them. */
-export async function replaySchema(db: RelationalStore, through = LATEST): Promise<void> {
-  for (const step of SCHEMA_STEPS) if (step.version <= through) await db.batch(step.statements.map((sql) => db.prepare(sql)));
-}
+/** The D1 half of the schema templates `schema-image.ts` describes: a copy of its image as Miniflare's own D1 object file, opened through its real D1 path. */
+export { schemaSqlite } from './schema-image.js';
 
 const D1_OBJECT_DIR = path.join('d1', 'miniflare-D1DatabaseObject');
 const WORKER = 'export default { fetch() { return new Response(null); } }';
@@ -46,24 +39,7 @@ function checkpoint(file: string, change: (sqlite: Database) => void = () => {})
   } finally { sqlite.close(); }
 }
 
-const d1Templates = new Map<number, Promise<Uint8Array>>();
 const objectNames = new Map<string, Promise<string>>();
-
-/** The D1 template's object file holding the schema through `through`, replayed once in this test run and kept in memory, as the native images are. */
-function d1TemplateImage(through = LATEST): Promise<Uint8Array> {
-  const kind = `d1-${COMPATIBILITY_DATE}-${through}`;
-  if (!d1Templates.has(through)) d1Templates.set(through, (async () => {
-    const kept = runImage(kind);
-    if (kept !== null) return kept;
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-schema-d1-'));
-    try {
-      const file = path.join(root, D1_OBJECT_DIR, await persistD1(root, 'myco-schema-template', (db) => replaySchema(db, through)));
-      checkpoint(file);
-      return keepRunImage(kind, fs.readFileSync(file));
-    } finally { fs.rmSync(root, { recursive: true, force: true }); }
-  })());
-  return d1Templates.get(through)!;
-}
 
 /**
  * The file names Miniflare stores these D1 database ids under, learnt by opening them once in one empty root.
@@ -110,7 +86,7 @@ function objectName(id: string): Promise<string> {
  * each name as its own id); the root is removed when the tests end.
  */
 export async function schemaD1Root(ids: readonly string[] = ['DB'], through = LATEST): Promise<string> {
-  const template = await d1TemplateImage(through);
+  const template = imageThrough(through);
   await learnObjectNames(ids);
   const root = removeWhenTestsEnd(fs.mkdtempSync(path.join(os.tmpdir(), 'myco-schema-d1-copy-')));
   fs.mkdirSync(path.join(root, D1_OBJECT_DIR), { recursive: true });
@@ -129,6 +105,3 @@ export async function snapshotD1Fixture(file: string, use: (db: RelationalStore)
   const sqlite = new Database(path.join(root, D1_OBJECT_DIR, name), { readonly: true });
   try { sqlite.query('VACUUM INTO ?').run(file); } finally { sqlite.close(); }
 }
-
-// Taken while the importing test file loads, so the one process of a run that replays it charges that to no test.
-await d1TemplateImage();

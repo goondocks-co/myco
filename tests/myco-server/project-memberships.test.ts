@@ -4,14 +4,13 @@ import fs from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it } from 'bun:test';
-import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
 import { PROJECT_HEADER } from '@myco-server-worker/constants.js';
 import worker from '@myco-server-worker/index.js';
-import { commit, refusalCode, refusalDetail } from '@myco-server-worker/db/index.js';
+import { commit } from '@myco-server-worker/db/index.js';
 import { memberIdentityInsert } from '@myco-server-worker/db/identity/enrollment.js';
 import { changeMemberRole } from '@myco-server-worker/db/identity/ownership.js';
-import { finishPlacement, membershipChange, placeUnderOwnClaim, upgradeProjectMemberships } from '@myco-server-worker/db/identity/project-memberships.js';
+import { finishPlacement, placeUnderOwnClaim, upgradeProjectMemberships } from '@myco-server-worker/db/identity/project-memberships.js';
 import { claimGuard } from '@myco-server-worker/db/identity/placement-guard.js';
 import { unresolvedPage } from '@myco-server-worker/db/identity/placement-review.js';
 import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
@@ -23,7 +22,7 @@ import { sqliteD1 } from './helpers/d1.js';
 import { envelope, memberPost, sqliteEnv } from './helpers/fixtures.js';
 import { heldBefore, issueMemberToken } from './helpers/member-token.js';
 import { dying } from './helpers/store-faults.js';
-import { schemaD1Root, schemaSqlite } from './helpers/schema-template.js';
+import { schemaSqlite } from './helpers/schema-template.js';
 
 const through = NEXT_PROJECT_MEMBERSHIP - 1;
 const migrate = async (store: RelationalStore) => {
@@ -34,61 +33,12 @@ const held = claimGuard(claim);
 const take = (db: RelationalStore, value = claim) => db.prepare("INSERT OR REPLACE INTO schema_meta(key,value) VALUES ('maintenance_claim',?)").bind(JSON.stringify(value)).run();
 const actorId = 'mem_creator';
 const memberId = 'mem_person';
-const projectId = 'proj_first';
 const now = 1000;
 const read = async (store: RelationalStore) => ({
   members: (await store.prepare('SELECT id,membership_revision FROM members WHERE membership_revision>0 ORDER BY id').all()).results,
   history: (await store.prepare('SELECT * FROM project_membership_history ORDER BY member_id,revision').all()).results,
   current: (await store.prepare('SELECT * FROM project_memberships ORDER BY member_id,project_id').all()).results,
 });
-
-async function exercise(db: RelationalStore) {
-  await commit(db, memberIdentityInsert.bind(actorId, 'Creator', now, 'admin'), memberIdentityInsert.bind(memberId, 'Person', now, 'member'));
-  await db.prepare("INSERT INTO enrollment_authorities(id,key_hash,created_at,expires_at,member_id) VALUES ('enroll','hash',?,?,?)").bind(now, now + 100, memberId).run();
-  const tokenId = 'mt_before';
-  await heldBefore(db, tokenId, memberId);
-  await migrate(db);
-  expect(await db.prepare('SELECT label,role,membership_revision FROM members WHERE id=?').bind(memberId).first())
-    .toEqual({ label: 'Person', role: 'member', membership_revision: 0 });
-  expect(await db.prepare('SELECT purpose,revoked_at FROM enrollment_authorities WHERE id=?').bind('enroll').first()).toEqual({ purpose: null, revoked_at: null });
-  expect(await db.prepare('SELECT purpose,revoked_at FROM member_credentials WHERE id=?').bind(tokenId).first()).toEqual({ purpose: null, revoked_at: null });
-
-  expect(await db.prepare('SELECT generation,phase,completed_at FROM project_membership_upgrade').first())
-    .toEqual({ generation: 0, phase: 'pending', completed_at: null });
-  const change = async (input: Parameters<typeof membershipChange>[0]) => (await commit(db, ...membershipChange(input))).at(-1)!.results;
-  const create = { via: 'create', actorId, memberId: actorId, projectId, revision: 0, now, name: 'First' } as const;
-  await change(create);
-  const add = { via: 'add', actorId, memberId, projectId, revision: 0, now } as const;
-  await change(add);
-  const remove = { ...add, via: 'remove', revision: 1, startRevision: 1 } as const;
-  expect(await change({ ...remove, revision: 0 }).catch(error => refusalDetail(error, refusalCode('stale_revision')))).toBe('1');
-  await change(remove);
-  await change({ ...create, projectId: 'proj_other', name: 'Other', revision: 1 });
-  await db.prepare("INSERT INTO project_remotes(remote,project_id,first_seen_at,bound_by) VALUES ('one',?,1,?),('two','proj_other',1,?)")
-    .bind(projectId, memberId, memberId).run();
-  await take(db);
-  expect(await upgradeProjectMemberships(db, held)).toMatchObject({ people: 1, projects: 1, ended_credentials: 1, ended_codes: 1 });
-  await db.prepare("DELETE FROM schema_meta WHERE key='maintenance_claim'").run();
-  await expect(db.prepare("UPDATE member_credentials SET purpose='run' WHERE id=?").bind(tokenId).run()).rejects.toThrow();
-  await expect(db.prepare("DELETE FROM project_memberships WHERE member_id=?").bind(memberId).run()).rejects.toThrow();
-  await expect(db.prepare("UPDATE project_membership_history SET at=0 WHERE member_id=?").bind(memberId).run()).rejects.toThrow();
-  await expect(db.prepare("DELETE FROM project_membership_history WHERE member_id=?").bind(memberId).run()).rejects.toThrow();
-  await expect(db.prepare("UPDATE project_memberships SET added_at=0 WHERE member_id=?").bind(memberId).run()).rejects.toThrow();
-  const pair = db.prepare("INSERT INTO project_memberships(member_id,project_id,added_by,added_at,via,start_revision) VALUES (?,?,?,?,'add',?)");
-  await expect(pair.bind(memberId, projectId, actorId, now, 1).run()).rejects.toThrow();
-  await expect(pair.bind(memberId, projectId, actorId, now, 3).run()).rejects.toThrow();
-  await expect(pair.bind(memberId, projectId, actorId, now, 2).run()).rejects.toThrow();
-  const expected = await read(db);
-  expect(expected.history).toHaveLength(5);
-  expect(expected.current).toHaveLength(3);
-  await change({ ...remove, projectId: 'proj_other', revision: 3, startRevision: 3 });
-
-  const end = `INSERT INTO project_membership_history(member_id,revision,project_id,kind,via,actor_id,at,start_revision)
-    VALUES (?1,6,?2,'end','remove',?3,?4,?5)`;
-  await expect(db.prepare(end).bind(memberId, projectId, actorId, now, 3).run()).rejects.toThrow();
-  await expect(db.prepare(end).bind(memberId, projectId, actorId, now, 2).run()).rejects.toThrow();
-  await db.prepare(`${end}, (?1,5,?2,'start','add',?3,?4,5)`).bind(memberId, projectId, actorId, now, 5).run();
-}
 
 async function placement(db: RelationalStore, copy?: () => () => RelationalStore) {
   const machine = 'mem_machine_a', run = HARNESS_MEMBER_ID;
@@ -210,24 +160,6 @@ it('places only recorded evidence, resumes under its claim on SQLite', async () 
   }
   finally { source.close(); copies.at(-1)?.close(); }
 });
-
-it('native SQLite upgrades existing identities and keeps membership history without reviving an exit', async () => {
-  const source = schemaSqlite({ through });
-  try { await exercise(sqliteD1(source)); }
-  finally { source.close(); }
-}, 60_000);
-
-it('D1 upgrades existing identities and keeps membership history without reviving an exit', async () => {
-  const ids = ['DB', 'UPGRADE'];
-  const mf = new Miniflare(convertV4MiniflareOptions({ modules: true, script: 'export default {fetch(){return new Response(null)}}',
-    compatibilityDate: '2026-08-01', d1Databases: ids, resourcePersistencePath: await schemaD1Root(ids, through) }));
-  const store = async (name: string) => await mf.getD1Database(name) as unknown as RelationalStore;
-  try {
-    await exercise(await store('DB'));
-    await placement(await store('UPGRADE'));
-  }
-  finally { await mf.dispose(); }
-}, 60_000);
 
 it('ends every old sign-in and open code, past one page and while it runs, and none that says what it is for', async () => {
   const sqlite = schemaSqlite({ through }), db = sqliteD1(sqlite), many = 'WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<620)';

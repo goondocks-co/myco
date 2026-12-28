@@ -1,13 +1,10 @@
 import { describe, expect, it } from 'bun:test';
 import { Database } from 'bun:sqlite';
 
-import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
-
 import { issueMemberToken } from './helpers/member-token.js';
 import { ingestEvent } from './helpers/capture.js';
 import { sha256HexOf } from '@myco-server-worker/hash.js';
-import { registerBlob, sqliteD1 } from './helpers/d1.js';
-import { applySchemaSteps } from './helpers/migrate.js';
+import { registerBlob } from './helpers/d1.js';
 import { envelope, sqliteEnv, uuid } from './helpers/fixtures.js';
 
 const LEGACY = 'legacy-session-v1';
@@ -24,35 +21,6 @@ function insert(sqlite: Database, table: string, row: Record<string, unknown>) {
 }
 
 describe('immutable record identity pin', () => {
-  it('adds a legacy default to parsed, unread and in-flight v92 transcripts without changing held records or checkpoints', async () => {
-    const sqlite = new Database(':memory:');
-    try {
-      for (const step of SCHEMA_STEPS.filter(step => step.version <= 92)) for (const statement of step.statements) sqlite.exec(statement);
-      insert(sqlite, 'projects', { project_id: 'proj_1', name: 'record pins', created_at: 1 });
-      for (const [id, state] of [
-        ['parsed', { parsed_offset: 12, parser_version: 5, parsed_at: 1 }],
-        ['unread', {}],
-        ['inflight', { parsed_offset: 6, parser_version: 5, parser_context: '{"mycoParserState":{"chunked":true}}' }],
-      ] as const) insert(sqlite, 'transcripts', { ...transcript(id), ...state });
-      insert(sqlite, 'transcript_parser_state_chunks', { project_id: 'proj_1', transcript_id: 'inflight', cursor_offset: 6, chunk_index: 0, chunk_count: 1, payload: '{"pending":true}' });
-      const children = [
-        ['responses', { response_id: uuid(901), text: 'held reply', content_hash: 'reply' }],
-        ['tool_calls', { tool_call_id: uuid(902), tool_name: 'Read', success: 1 }],
-        ['plans', { plan_key: uuid(903), machine_id: 'machine_1', content: 'held plan', content_hash: 'plan', status: 'active', updated_at: 1 }],
-      ] as const;
-      for (const [table, fields] of children) insert(sqlite, table, { project_id: 'proj_1', session_id: 'record-scheme-session', event_id: uuid(900), created_at: 1, received_at: 1, token_id: 'token_1', ...fields });
-      const frozen = children.map(([table]) => [table, sqlite.query<Record<string, unknown>, []>(`SELECT * FROM ${table}`).all()]);
-      const held = sqlite.query('SELECT * FROM transcripts ORDER BY transcript_id').all() as Record<string, unknown>[];
-      expect(await applySchemaSteps(sqliteD1(sqlite),SCHEMA_STEPS.filter(step=>step.version<=93))).toEqual(SCHEMA_STEPS.filter(step => step.version > 92 && step.version <=93).map(step => step.version));
-      expect(sqlite.query('SELECT * FROM transcripts ORDER BY transcript_id').all()).toEqual(held.map(row => ({ ...row, record_identity_scheme: LEGACY })));
-      expect(children.map(([table])=>[table,sqlite.query(`SELECT * FROM ${table}`).all()])).toEqual(frozen);
-      expect(sqlite.query('SELECT payload FROM transcript_parser_state_chunks').all()).toEqual([{ payload: '{"pending":true}' }]);
-      expect(() => sqlite.exec(`UPDATE transcripts SET record_identity_scheme = '${SOURCE}' WHERE transcript_id = 'unread'`)).toThrow(/record_identity_scheme_immutable/);
-      sqlite.exec(`UPDATE transcripts SET parsed_offset = 0, parser_context = NULL WHERE transcript_id = 'inflight'`);
-      expect(sqlite.query(`SELECT record_identity_scheme FROM transcripts WHERE transcript_id = 'inflight'`).get()).toEqual({ record_identity_scheme: LEGACY });
-    } finally { sqlite.close(); }
-  });
-
   it('pins a new transcript independently of its prompt group and never repins an existing transcript on later segments', async () => {
     const e = sqliteEnv();
     try {

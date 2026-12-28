@@ -9,7 +9,6 @@ import { serverEnvFromBindings } from '@myco-server-worker/platform/cloudflare/e
 import { memoryBlobStore, recordingLimiter, uuid } from './helpers/fixtures.js';
 
 const NOW = 4_000_000_000_000;
-const BEFORE_PAUSE_RETIREMENT = 694;
 
 it('holds unpublished sessions and archives live unlearned source without losing card material on both stores', async () => {
   await withDocumentStores(async db => {
@@ -37,22 +36,3 @@ it('holds unpublished sessions and archives live unlearned source without losing
   });
 });
 
-it('retires pause state and keeps pending counts exact through the final card transition on both stores', async () => {
-  await withDocumentStores(async db => {
-    const { SCHEMA_STEPS } = await import('@myco-server-worker/db/schema.js');
-    await db.prepare("INSERT OR REPLACE INTO schema_meta(key,value) VALUES('learning_paused_at','1'),('learning_resumed_at','2')").run();
-    for (const step of SCHEMA_STEPS.filter(step => step.version > BEFORE_PAUSE_RETIREMENT))
-      await db.batch(step.statements.map(sql => db.prepare(sql)));
-    const turns = 1003;
-    expect((await db.prepare("SELECT key FROM schema_meta WHERE key LIKE 'learning_pause%' OR key='learning_resumed_at'").all()).results).toEqual([]);
-    await db.prepare("INSERT INTO learning_sessions(project_id,session_id,init_state) VALUES('project','many','ready')").run();
-    await db.prepare(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i < ?)
-      INSERT INTO turn_cards(project_id,session_id,turn_key,created_at) SELECT 'project','many',CAST(i AS TEXT),1 FROM n`)
-      .bind(turns).run();
-    expect(await db.prepare("SELECT pending_cards FROM learning_sessions WHERE session_id='many'").first()).toEqual({ pending_cards: turns });
-    await db.prepare("UPDATE turn_cards SET state='carded' WHERE session_id='many' AND turn_key <> '1'").run();
-    expect(await db.prepare("SELECT pending_cards FROM learning_sessions WHERE session_id='many'").first()).toEqual({ pending_cards: 1 });
-    await db.prepare("UPDATE turn_cards SET state='carded' WHERE session_id='many' AND turn_key='1'").run();
-    expect(await db.prepare("SELECT pending_cards FROM learning_sessions WHERE session_id='many'").first()).toEqual({ pending_cards: 0 });
-  }, BEFORE_PAUSE_RETIREMENT);
-}, 60_000);

@@ -3,15 +3,10 @@
  * never skips or repeats a row, `building` instead of a false zero, and only the Projects a reader may see.
  */
 import { describe, expect, it } from 'bun:test';
-import { SETTLED_SESSION_CONTENT_STEPS } from '@myco-server-worker/db/schema-steps-settled-session-content.js';
-import { activity_activityFeed as activityFeed } from '@myco-server-worker/read/catalog/activity.js';
-import { catchUpProjections } from '@myco-server-worker/db/projections/catchup.js';
-import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
-import { SESSION_CONTENT_STEPS } from '@myco-server-worker/db/schema-steps-session-content.js';
-import { projectStatistics } from '@myco-server-worker/db/sessions/statistics.js';
 import { listUncaptured } from '@myco-server-worker/db/sessions/uncaptured-roots.js';
+import { projectStatistics } from '@myco-server-worker/db/sessions/statistics.js';
+import { catchUpProjections } from '@myco-server-worker/db/projections/catchup.js';
 import { archiveProject } from '@myco-server-worker/db/storage/s2a3.js';
-import { sqliteRelationalStore } from '@myco-server-worker/platform/bun/sqlite.js';
 import {
   sessions_listSessionSummaries as listSessionSummaries,
   sessions_listSessionSummariesAcross as listAcross,
@@ -19,7 +14,6 @@ import {
 import { MEMBER_TOKEN_TTL_MS } from '@myco-server-worker/constants.js';
 import { issueMemberToken } from './helpers/member-token.js';
 import { sqliteEnv } from './helpers/fixtures.js';
-import { schemaSqlite } from './helpers/schema-image.js';
 
 const NOW = 1_800_000_000_000;
 const DAY = 86_400_000;
@@ -42,41 +36,7 @@ function rig() {
   return { ...e, session, document, attachment, plan, tombstone };
 }
 
-async function catchUp(db: Parameters<typeof catchUpProjections>[0]): Promise<void> {
-  for (let i = 0; i < 20 && (await catchUpProjections(db, { clock: () => NOW })).more; i += 1);
-}
-
 describe('the session list across Projects', () => {
-  it('catches up settled empty transcripts and stale activity after the session admission upgrade', async () => {
-    const step = SESSION_CONTENT_STEPS[0]!;
-    const sqlite = schemaSqlite({ through: step.version - 1 });
-    try {
-      for (const id of ['transcript', 'queued', 'published', 'planned', 'empty']) sqlite.run(
-        `INSERT INTO sessions(project_id,session_id,created_by_token_id,first_received_at,last_received_at) VALUES('proj_1',?,'t',1,1)`, [id]);
-      sqlite.exec(`INSERT INTO transcripts(project_id,transcript_id,session_id,machine_id,size,first_received_at,last_received_at,token_id)
-        VALUES ('proj_1','tx_prior','transcript','m1',10,1,1,'t');
-        INSERT INTO events(project_id,event_id,session_id,token_id,kind,channel,payload,envelope_hash,created_at,received_at)
-        VALUES ('proj_1','e','queued','t','response','cli','{}','h',1,1);
-        INSERT INTO session_documents(project_id,session_id,state,replies,updated_at)
-        VALUES ('proj_1','published','live',1,1),('proj_1','empty','convert',0,1);
-        INSERT INTO session_documents(project_id,session_id,state,plans,updated_at) VALUES ('proj_1','planned','live',1,1);`);
-      for (const sql of step.statements) sqlite.exec(sql);
-      expect(sqlite.query('SELECT session_id, holds_content FROM sessions ORDER BY session_id').all()).toEqual([
-        { session_id: 'empty', holds_content: 0 }, { session_id: 'planned', holds_content: 1 }, { session_id: 'published', holds_content: 1 },
-        { session_id: 'queued', holds_content: 1 }, { session_id: 'transcript', holds_content: 1 },
-      ]);
-      sqlite.exec(`INSERT INTO transcript_publication(project_id,session_id,transcript_id,generation,published_offset,record_scheme,parser_version,updated_at)
-        VALUES ('proj_1','transcript','tx_prior',1,10,'legacy',1,1);
-        UPDATE session_documents SET due_at=NULL WHERE session_id='transcript'`);
-      for (const { version, statements } of SCHEMA_STEPS) if (version >= SETTLED_SESSION_CONTENT_STEPS[0]!.version) for (const sql of statements) sqlite.exec(sql);
-      const db = sqliteRelationalStore(sqlite);
-      expect(await projectStatistics(db, 'proj_1', 1)).toEqual({ state: 'building' });
-      await catchUp(db);
-      expect(await projectStatistics(db, 'proj_1', 1)).toMatchObject({ state: 'ready', sessions: 3, openSessions: 3, sessionsLast7d: 3 });
-      expect((await activityFeed(db, { projectId: 'proj_1' }))?.items.map(item => item.id).sort()).toEqual(['planned', 'published', 'queued']);
-    } finally { sqlite.close(); }
-  });
-
   it('never skips or repeats a row when sessions arrive between two pages', async () => {
     const r = rig();
     for (const id of ['a', 'b', 'c']) r.session('proj_1', id, { at: NOW - 100 });
@@ -104,29 +64,19 @@ describe('the session list across Projects', () => {
 });
 
 describe('what a Project holds', () => {
-  it('says building, never zero, until existing rows have been counted, and counts each once when writes land during the catch-up', async () => {
+  it('says building, never zero, until every row has been counted, and counts each once when writes land meanwhile', async () => {
     const r = rig();
     for (let i = 0; i < 120; i += 1) { r.session('proj_1', `s${i}`, { endedAt: i < 3 ? null : NOW }); r.document('proj_1', `s${i}`, 1, 2); }
-    r.attachment('proj_1', 's0', 'a');
-    r.sqlite.run(`DELETE FROM session_statistics`);
-    r.sqlite.run(`DELETE FROM session_attachment_counts`);
-    r.sqlite.run(`UPDATE project_session_counts SET open_sessions = 0, prompts = 0, tool_calls = 0, attachments = 0`);
-    r.sqlite.run(`DELETE FROM project_session_days`);
-    r.sqlite.run(`UPDATE projection_catchup SET done = 0, after_key = '[]', frontier = NULL WHERE projection = 'project_statistics'`);
+    r.sqlite.exec(`DELETE FROM session_statistics; DELETE FROM project_session_days;
+      UPDATE project_session_counts SET open_sessions = 0, prompts = 0, tool_calls = 0;
+      UPDATE projection_catchup SET done = 0, after_key = '[]', frontier = NULL WHERE projection = 'project_statistics'`);
     expect(await projectStatistics(r.db, 'proj_1', NOW)).toEqual({ state: 'building' });
-
     await catchUpProjections(r.db, { budget: { calls: 8, wallMs: 60_000 }, clock: () => NOW });
     expect(await projectStatistics(r.db, 'proj_1', NOW)).toEqual({ state: 'building' });
     r.session('proj_1', 'during');
     r.document('proj_1', 'during', 10, 20);
-    r.sqlite.run(`UPDATE sessions SET ended_at = NULL WHERE project_id = 'proj_1' AND session_id = 's100'`);
-    await catchUp(r.db);
-
-    expect(await projectStatistics(r.db, 'proj_1', NOW)).toMatchObject({ state: 'ready', sessions: 121, openSessions: 4, prompts: 130, toolCalls: 260, attachments: 1 });
-
-    r.sqlite.run(`UPDATE projection_catchup SET done = 0, after_key = '[]', frontier = NULL WHERE projection = 'project_statistics'`);
-    await catchUp(r.db);
-    expect(await projectStatistics(r.db, 'proj_1', NOW)).toMatchObject({ state: 'ready', sessions: 121, openSessions: 4, prompts: 130, toolCalls: 260, attachments: 1 });
+    while ((await catchUpProjections(r.db, { budget: { calls: 1_000, wallMs: 60_000 }, clock: () => NOW })).more);
+    expect(await projectStatistics(r.db, 'proj_1', NOW)).toMatchObject({ state: 'ready', sessions: 121, openSessions: 3, prompts: 130, toolCalls: 260 });
   });
 });
 

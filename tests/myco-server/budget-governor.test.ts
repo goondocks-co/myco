@@ -17,7 +17,8 @@ import { WORKER_CAPABILITIES } from '@goondocks/myco-shared/repository';
 import { capture, GOTCHAS, ready, NOW as CAPTURE_NOW } from './helpers/learning-stages.js';
 import { runStaleSweep,QUEUE_MAX_AGE_MS } from '@myco-server-worker/core/jobs-run.js';
 import { engineAssertions } from '@myco-server-worker/core/tick.js';
-import { completeBudgetMigration } from '@myco-server-worker/db/meta/budget-activation.js';
+import { budgetActivation, completeBudgetMigration } from '@myco-server-worker/db/meta/budget-activation.js';
+import { counting, failingAt, representativePoints } from './helpers/store-faults.js';
 
 it('holds automatic work through activation refusal and resumes under the preserved budget after operator migration', async () => {
   const f = await budgetFixture(false);
@@ -39,6 +40,24 @@ it('holds automatic work through activation refusal and resumes under the preser
     const runner = await runnerCredential(f.db, 'automatic-runner', f.now);
     expect(await f.claim(automatic, f.now + 1, runner.principal)).not.toBeNull();
   } finally { f.sqlite.close(); }
+});
+
+it('keeps an active budget enforced when the last step of an update fails part-way',async()=>{
+  const f=await budgetFixture();
+  try {
+    await f.setting(1);f.history('spent',1);
+    const before=f.sqlite.query('SELECT key,value FROM schema_meta ORDER BY key').all();
+    const counter=counting(f.db);
+    expect(await completeBudgetMigration(counter.store,f.now+1)).toEqual({active:true,reason:null});
+    expect(counter.calls()).toBeGreaterThan(0);
+    for(const when of ['before','after'] as const)for(const at of representativePoints(counter.calls())) {
+      const failing=failingAt(f.db,at,when,()=>new Error('fixture transient read'));
+      expect(await completeBudgetMigration(failing.store,f.now+1),`${when} call ${at}`).toMatchObject({active:null,reason:expect.stringContaining('transient')});
+      expect(f.sqlite.query('SELECT key,value FROM schema_meta ORDER BY key').all(),`${when} call ${at}`).toEqual(before);
+      expect(await budgetActivation(f.db),`${when} call ${at}`).toEqual({active:true,reason:null});
+    }
+    expect(await f.claim(f.queue('over-budget'))).toBeNull();
+  }finally{f.sqlite.close();}
 });
 
 it('governs across Projects atomically and lets manual work spend past the budget',async()=>{

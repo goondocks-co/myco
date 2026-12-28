@@ -1,5 +1,4 @@
 /** Runner history, fleet paging, harness report concurrency and credential activation. */
-import { Database } from 'bun:sqlite';
 import { describe, expect, it } from 'bun:test';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
 import { activateRunnerSuccessor, type RunnerAuth } from '@myco-server-worker/auth/runners.js';
@@ -8,8 +7,6 @@ import { recordProvisionedHarnessReport } from '@myco-server-worker/core/harness
 import { readWorkerFleet } from '@myco-server-worker/core/worker-contacts.js';
 import { commitHarnessReport, machineHarnessState } from '@myco-server-worker/db/runners/harness-health.js';
 
-import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
-import { NEXT_S1C } from '@myco-server-worker/db/schema-vNEXT-s1c.js';
 import { pruneTerminalRuns } from '@myco-server-worker/db/runs/retention.js';
 
 import { sqliteEnv } from './helpers/fixtures.js';
@@ -82,22 +79,6 @@ describe('harness reports under concurrency', () => {
     // Capture never confirmed the newest trust request, so the ready report cannot clear it, and it keeps the winner's instant.
     expect(r.e.sqlite.query('SELECT state, since_at, hook_repair_at FROM machine_harness_reports').all())
       .toEqual([{ state: 'trust_required', since_at: NOW + 5, hook_repair_at: 9 }]);
-  });
-});
-
-describe('the schema step', () => {
-  it('splits a stored report into per-harness rows and drops what it cannot read, keeping other machines', () => {
-    const db = new Database(':memory:');
-    for (const step of SCHEMA_STEPS.filter(step => step.version < NEXT_S1C)) db.exec(step.statements.join(';\n'));
-    db.run(`INSERT INTO machine_harness_reports (machine_id, harnesses, reported_at) VALUES
-      ('good', '[{"id":"codex","provisioned":true,"state":"trust_required","action":"Do it.","sinceAt":5,"hookRepairAt":3},{"id":"cursor","provisioned":true,"state":"ready","sinceAt":6,"ranAt":7}]', 9),
-      ('broken', 'not json', 9), ('partial', '[{"id":"codex","state":"ready"}]', 9)`);
-    db.exec(SCHEMA_STEPS.find(step => step.version === NEXT_S1C)!.statements.join(';\n'));
-    expect(db.query('SELECT machine_id, harness, position, state, action, since_at, trust_epoch, ran_at, hook_repair_at FROM machine_harness_reports ORDER BY machine_id, position').all()).toEqual([
-      { machine_id: 'good', harness: 'codex', position: 0, state: 'trust_required', action: 'Do it.', since_at: 5, trust_epoch: 1, ran_at: null, hook_repair_at: 3 },
-      { machine_id: 'good', harness: 'cursor', position: 1, state: 'ready', action: null, since_at: 6, trust_epoch: 0, ran_at: 7, hook_repair_at: null },
-    ]);
-    db.close();
   });
 });
 

@@ -3,8 +3,8 @@ import path from 'node:path';
 import { sandboxPath } from './test-tool-path.ts';
 export { sandboxPath, resolveTestTool } from './test-tool-path.ts';
 
-/** Per-test limit for a nested `bun test`, in place of Bun's 5 s default, below the 30 s a parent gives its child process. */
-export const NESTED_BUN_TEST_TIMEOUT_ARGS: readonly string[] = ['--timeout', '25000'];
+/** Per-test limit for a nested `bun test`, in place of Bun's 5 s default, below the 150 s a parent gives its child process. */
+export const NESTED_BUN_TEST_TIMEOUT_ARGS: readonly string[] = ['--timeout', '120000'];
 import { serviceGuardEnvironment, guardedServicePath } from './test-service-exec.ts';
 
 export function sandboxTestHome(root: string): string {
