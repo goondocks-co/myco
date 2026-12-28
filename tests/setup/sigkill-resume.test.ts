@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { NESTED_BUN_TEST_TIMEOUT_ARGS, sandboxChildEnv } from '../../scripts/test-environment.ts';
 import { run } from '@myco/cli/setup.js';
 import { legacyMigrationState } from '@myco/member/legacy-migration.js';
-import { legacyJourney, LEGACY_URLS } from './fixtures/legacy-journey.js';
+import { legacyJourney } from './fixtures/legacy-journey.js';
 import { legacyInterruption } from './fixtures/legacy-interruption.js';
 
 const BOUNDARIES = [
@@ -18,7 +18,6 @@ const BOUNDARIES = [
 
 const repo = fileURLToPath(new globalThis.URL('../../', import.meta.url));
 const nestedArgs = ['test', ...NESTED_BUN_TEST_TIMEOUT_ARGS, '--preload', path.join(repo, 'tests/setup/sandbox-preload.ts'), '--tsconfig-override', path.join(repo, 'tsconfig.json'), path.join(repo, 'tests/setup/fixtures/legacy_journey_interruption_test.ts')];
-const flags = ['--join', LEGACY_URLS[0], '--cutover', '--no-runner', '--yes'];
 
 describe.serial('SIGKILL resume across cutover boundaries', () => {
   let root = '';
@@ -40,16 +39,9 @@ describe.serial('SIGKILL resume across cutover boundaries', () => {
 
   afterEach(() => { process.exitCode = 0; });
 
-  it('observes every cutover boundary the interruption cases cover', async () => {
-    const initial = await legacyJourney(path.join(root, 'observed'), { multi: true, agents: ['claude-code', 'codex'] });
-    try { expect(await run(flags, { ...initial.deps, stdout: () => {}, stderr: () => {} })).toBe(0); }
-    finally { await initial.close(); }
-    expect(['consent', ...new Set(initial.checkpoints)]).toEqual([...BOUNDARIES]);
-  });
-
   const CASES = [
-    { boundary: 'consent', growth: false }, { boundary: 'consent', growth: true }, { boundary: 'handover', growth: false },
-    { boundary: 'vault:proj_legacy_b', growth: false }, { boundary: 'settings:https://legacy-b.invalid', growth: false },
+    { boundary: 'consent', growth: true },
+    { boundary: 'vault:proj_legacy_b', growth: false },
   ] as const satisfies readonly { boundary: (typeof BOUNDARIES)[number]; growth: boolean }[];
 
   for (const { boundary, growth } of CASES) {

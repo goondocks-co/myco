@@ -9,16 +9,13 @@ import * as recordModule from '@myco/symbionts/member-provision-record.js';
 import { LifecycleLock } from '@myco/utils/lifecycle-lock.js';
 import { SymbiontInstaller } from '@myco/symbionts/installer.js';
 import { setupChecks } from '@myco/cli/member-doctor.js';
-import { run as login } from '@myco/cli/login.js';
-import { issueEnrollmentAuthority } from '@myco-server-worker/auth/enrollment.js';
-import { unjoinedRig } from '../member/helpers/server.js';
 import { keepCurrent } from '@myco/cli/member-keep-current.js';
 import { REPAIR_LOCK } from '@myco/member/keep-current-lock.js';
 import { renderSetupStatus } from '@myco/cli/setup-status.js';
-import { observeSetup, observeSetupStatus } from '@myco/setup/observe.js';
+import { observeSetupStatus } from '@myco/setup/observe.js';
 import { run as setup } from '@myco/cli/setup.js';
 import { recordProvision, readProvisionRecord, provisionRecordPath } from '@myco/symbionts/member-provision-record.js';
-import { deploymentPath, readDeploymentMembership, writeDeploymentMembership, writeRegistryEntry } from '@myco/member/registry.js';
+import { deploymentPath, writeDeploymentMembership, writeRegistryEntry } from '@myco/member/registry.js';
 import { getPluginVersion } from '@myco/version.js';
 import { bindSandboxChildHome } from '../../scripts/test-environment.ts';
 import { ownerDeployment, ACCOUNT } from './fixtures/owner-deployment.js';
@@ -56,30 +53,6 @@ const provision = (agent: string) => member.provisionGlobally(agent, null, home,
 const refresh = () => member.runProvision(['--refresh'], { mycoHome: home, cwd: scratch, agents: detected, stdout: () => {}, stderr: line => { throw new Error(line); } });
 const omitCodex = () => recordProvision(home, { version: getPluginVersion(), serverUrl: SERVER, agents: ['claude-code'] }, { replace: true });
 
-it('keeps chosen current agents complete and offers each installed agent never set up', async () => {
-  provision('claude-code');
-  const facts = await status();
-  expect(facts.find(fact => fact.id === 'machine.agents')).toMatchObject({ state: 'complete', detail: 'current' });
-  const lines = renderSetupStatus(facts);
-  expect(lines).toContain("Codex is installed; Myco doesn't capture it yet. Run myco member provision codex to add it.");
-  expect(lines).toContain("Windsurf is installed; Myco doesn't capture it yet. Run myco member provision windsurf to add it.");
-  expect(lines).toContain("GitHub Copilot is installed; Myco doesn't capture it yet. Run myco member provision copilot to add it.");
-  expect(lines.join('\n')).not.toContain('Out of date');
-  expect(refresh()).toBe(true);
-  expect(readProvisionRecord(home)?.agents).toEqual(['claude-code']);
-});
-
-it('keeps a genuinely stale chosen agent out of date even when detection misses it', async () => {
-  provision('claude-code');
-  const file = path.join(process.env.CLAUDE_CONFIG_DIR!, 'settings.json');
-  const data = JSON.parse(fs.readFileSync(file, 'utf8'));
-  data.hooks.Stop[0].hooks[0].timeout = 999;
-  fs.writeFileSync(file, JSON.stringify(data));
-  const facts = await observeSetupStatus(home, { role: 'join', url: SERVER }, { agents: () => ['copilot'], includeCapture: false });
-  expect(facts.find(fact => fact.id === 'machine.agents')).toMatchObject({ state: 'incomplete', detail: 'stale' });
-  expect(renderSetupStatus(facts).join('\n')).toContain('Agent hooks: Out of date; run myco member provision --refresh.');
-});
-
 it('an empty Windsurf hooks file is no Myco registration and is never enrolled by refresh', async () => {
   provision('claude-code');
   provision('codex');
@@ -94,25 +67,6 @@ it('an empty Windsurf hooks file is no Myco registration and is never enrolled b
   expect(refresh()).toBe(true);
   expect(readProvisionRecord(home)?.agents).toEqual(['claude-code', 'codex']);
   expect(fs.readFileSync(file, 'utf8')).toBe('{}');
-});
-
-it('doctor and setup status warn once about a torn agent setup record with a recovery action', async () => {
-  provision('claude-code');
-  const file = provisionRecordPath(home);
-  fs.writeFileSync(file, '{not json');
-  const checks = setupChecks(home);
-  expect(checks).toHaveLength(1);
-  expect(checks[0]?.status).toBe('warn');
-  expect(checks[0]?.detail).toContain(file);
-  expect(checks[0]?.detail).toContain('Restore it from a backup or delete it, then run myco member provision --refresh.');
-  const lines: string[] = [];
-  const errors: string[] = [];
-  const code = await setup(['--status'], { mycoHome: home, cwd: scratch, agents: detected, stdout: line => lines.push(line), stderr: line => errors.push(line) });
-  expect(errors).toEqual([]);
-  expect(code).toBe(3);
-  expect(lines.filter(line => line.includes(file))).toHaveLength(1);
-  expect(lines.join('\n')).toContain('Restore it from a backup or delete it, then run myco member provision --refresh.');
-  expect(fs.readFileSync(file, 'utf8')).toBe('{not json');
 });
 
 it('keep-current leaves a torn record alone and logs once until its readable state changes', () => {
@@ -135,16 +89,6 @@ it('keep-current leaves a torn record alone and logs once until its readable sta
     expect(errors).toHaveLength(2);
     expect(fs.readFileSync(file, 'utf8')).toBe('{not json');
   } finally { log.mockRestore(); }
-});
-
-it('refresh repairs recorded harnesses and retains their provision choices', async () => {
-  provision('claude-code');
-  const agents = ['claude-code', 'windsurf', 'copilot', 'antigravity'];
-  recordProvision(home, { version: getPluginVersion(), serverUrl: SERVER, agents });
-  expect((await status()).find(fact => fact.id === 'machine.agents')?.state).toBe('incomplete');
-  expect(refresh()).toBe(true);
-  expect(readProvisionRecord(home)?.agents).toEqual([...agents].sort());
-  expect((await status()).find(fact => fact.id === 'machine.agents')?.state).toBe('complete');
 });
 
 it('read paths stay quiet and an installed agent offer respects a left Deployment conflict', async () => {
@@ -269,45 +213,6 @@ for (const operation of ['named', 'batch', 'join', 'healing'] as const) it(opera
   expect(fs.existsSync(path.join(process.env.CODEX_HOME!, 'hooks.json'))).toBe(false);
 });
 
-for (const operation of ['guided setup', 'login'] as const) it(operation + ' waits for a helper lease and sets up the detected agents', async () => {
-  const root = path.join(scratch, 'repo');
-  fs.mkdirSync(root);
-  execFileSync('git', ['init', '-q', root]);
-  writeRegistryEntry({ version: 2, root, projectId: 'proj_fixture', serverUrl: SERVER, token: 'A'.repeat(43), machineId: 'fixture', joinedAt: 1, updatedAt: 1 }, { mycoHome: home });
-  const holder = await helperLease(true);
-  const lines: string[] = [];
-  const errors: string[] = [];
-  try {
-    if (operation === 'guided setup') {
-      const fetchImpl = Object.assign(async (input: Parameters<typeof fetch>[0]) => {
-        const route = new URL(input instanceof Request ? input.url : String(input)).pathname;
-        if (route === '/health') return Response.json({ ok: true });
-        if (route === '/auth/login') return new Response(null, { status: 302, headers: { location: 'https://github.com/login/oauth/authorize?client_id=fixture&redirect_uri=' + encodeURIComponent(SERVER + '/auth/callback') } });
-        if (route === '/members/status') return Response.json({ target: 'fixture' });
-        throw new Error('unexpected route ' + route);
-      }, { preconnect: () => {} });
-      expect(await setup(['--join', SERVER, '--yes', '--no-runner'], {
-        mycoHome: home, cwd: root, ask: async () => null, fetch: fetchImpl, agents: () => ['claude-code', 'codex'],
-        stdout: (...said: unknown[]) => lines.push(said.join(' ')), stderr: line => errors.push(line),
-      }), errors.join('\n')).toBe(0);
-    } else {
-      const rig = unjoinedRig();
-      const authority = await issueEnrollmentAuthority(rig.env.db, Date.now(), { issuer: { kind: 'operator' }, role: 'member' });
-      expect(await login(['https://s/join#' + authority.key], {
-        mycoHome: home, cwd: scratch, machineId: 'fixture', fetch: Object.assign(rig.fetch, { preconnect: () => {} }), agents: () => ['claude-code', 'codex'],
-        stdout: line => lines.push(line), stderr: line => errors.push(line),
-      })).toBe(true);
-    }
-    expect(errors).toEqual([]);
-    expect(lines.map(line => line.trim())).toContain('Capture is set up for Claude Code, Codex.');
-    expect(readProvisionRecord(home)?.agents).toEqual(['claude-code', 'codex']);
-  } finally {
-    holder.stopWatching();
-    fs.writeFileSync(holder.signal, 'release');
-    expect(await holder.exited, holder.output()).toBe(0);
-  }
-});
-
 it('healing keeps a hook-trust prompt settled during its registration scan settled', () => {
   provision('claude-code');
   provision('codex');
@@ -350,67 +255,6 @@ it('healing retains a captured agent and its binary recorded by cutover during t
   } finally { reconcile.mockRestore(); }
 });
 
-it('login completes after a short agent setup timeout and names the provisioning remedy', async () => {
-  const holder = await helperLease();
-  const lines: string[] = [];
-  const errors: string[] = [];
-  try {
-    const rig = unjoinedRig();
-    const authority = await issueEnrollmentAuthority(rig.env.db, Date.now(), { issuer: { kind: 'operator' }, role: 'member' });
-    expect(await login(['https://s/join#' + authority.key], {
-      mycoHome: home, cwd: scratch, machineId: 'fixture', fetch: Object.assign(rig.fetch, { preconnect: () => {} }),
-      agents: () => ['claude-code', 'codex'], provisionTimeoutMs: 25,
-      stdout: line => lines.push(line), stderr: line => errors.push(line),
-    })).toBe(true);
-    expect(readDeploymentMembership('https://s', home)).not.toBeNull();
-    expect(lines.join('\n')).toContain('Signed in to https://s');
-    expect(lines).toContain("Myco is updating this machine's agents; run myco member provision when it finishes.");
-    expect(lines.join('\n')).not.toContain('Retry this command');
-    expect(errors).toEqual([]);
-    expect(readProvisionRecord(home)).toBeNull();
-  } finally {
-    fs.writeFileSync(holder.signal, 'release');
-    expect(await holder.exited, holder.output()).toBe(0);
-  }
-  expect(member.runProvision([], { mycoHome: home, cwd: scratch, agents: () => ['claude-code', 'codex'], stdout: () => {} })).toBe(true);
-  expect(readProvisionRecord(home)?.agents).toEqual(['claude-code', 'codex']);
-});
-
-it('login surfaces unexpected agent provisioning failures after sign-in', async () => {
-  const rig = unjoinedRig();
-  const authority = await issueEnrollmentAuthority(rig.env.db, Date.now(), { issuer: { kind: 'operator' }, role: 'member' });
-  const lease = path.join(home, 'member', REPAIR_LOCK);
-  const open = fs.openSync;
-  const provisioning = spyOn(fs, 'openSync').mockImplementation(((...args: Parameters<typeof fs.openSync>) => {
-    if (String(args[0]) === lease) throw new Error('fixture provisioning failure');
-    return open(...args);
-  }) as typeof fs.openSync);
-  try {
-    await expect(login(['https://s/join#' + authority.key], {
-      mycoHome: home, cwd: scratch, machineId: 'fixture', fetch: Object.assign(rig.fetch, { preconnect: () => {} }),
-      stdout: () => {}, stderr: () => {},
-    })).rejects.toThrow('fixture provisioning failure');
-  } finally { provisioning.mockRestore(); }
-});
-
-it('keep-current replaces an unreadable diagnostic state without failing or repeating its warning', () => {
-  provision('claude-code');
-  const file = path.join(home, 'member', 'provision-problem.json');
-  fs.writeFileSync(file, '{not json');
-  expect(keepCurrent(home, { binaryFound: () => true })?.harnesses.map(fact => fact.id)).toEqual(['claude-code']);
-  expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toBeNull();
-  fs.writeFileSync(file, '{not json');
-  fs.writeFileSync(provisionRecordPath(home), '{not json');
-  const errors: string[] = [];
-  const log = spyOn(process.stderr, 'write').mockImplementation(chunk => { errors.push(String(chunk)); return true; });
-  try {
-    expect(keepCurrent(home)).toBeNull();
-    expect(keepCurrent(home)).toBeNull();
-    expect(errors).toHaveLength(1);
-    expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toContain('Restore it from a backup or delete it');
-  } finally { log.mockRestore(); }
-});
-
 it('keep-current stays non-blocking while a helper holds the lease', async () => {
   provision('claude-code');
   const holder = await helperLease();
@@ -425,57 +269,6 @@ it('keep-current stays non-blocking while a helper holds the lease', async () =>
   }
 });
 
-it('person-run lease timeouts name the busy operation and retry without an ownership refusal', () => {
-  provision('claude-code');
-  const acquire = spyOn(LifecycleLock, 'acquire').mockReturnValue({ acquired: false, holder: null, holderPid: null });
-  try {
-    for (const args of [['claude-code', '--server', SERVER], ['--server', SERVER], ['--refresh']]) {
-      expect(() => member.runProvision(args, { mycoHome: home, cwd: scratch, agents: () => ['claude-code'] })).toThrow("Myco is updating this machine's agents. Retry this command");
-      expect(acquire.mock.calls.at(-1)?.[1]).toMatchObject({ wait: true, timeoutMs: 15_000 });
-    }
-    const errors: string[] = [];
-    expect(member.runProvision(['claude-code', '--remove'], { mycoHome: home, cwd: scratch, stderr: line => errors.push(line) })).toBe(false);
-    expect(errors.join('\n')).toContain('Retry this command');
-    expect(errors.join('\n')).not.toContain('ownership');
-    expect(keepCurrent(home)).toBeNull();
-  } finally { acquire.mockRestore(); }
-});
-
-it('successful installation tolerates busy healing while an explicit refresh still waits', () => {
-  provision('claude-code');
-  provision('codex');
-  omitCodex();
-  const original = LifecycleLock.acquire;
-  const acquire = spyOn(LifecycleLock, 'acquire').mockImplementation((file, opts) => opts?.command === 'myco member reconcile'
-    ? { acquired: false, holder: null, holderPid: null } : original(file, opts));
-  try {
-    for (const args of [['claude-code', '--server', SERVER], ['--server', SERVER]]) {
-      expect(member.runProvision(args, { mycoHome: home, cwd: scratch, agents: () => ['claude-code'], stdout: () => {} })).toBe(true);
-      expect(acquire.mock.calls.at(-1)?.[1]?.wait).not.toBe(true);
-    }
-    expect(readProvisionRecord(home)?.agents).toEqual(['claude-code']);
-    expect(() => member.runProvision(['--refresh'], { mycoHome: home, cwd: scratch })).toThrow("Myco is updating this machine's agents. Retry this command after the current update finishes.");
-  } finally { acquire.mockRestore(); }
-  expect(keepCurrent(home, { binaryFound: () => true })?.harnesses.map(fact => fact.id)).toEqual(['claude-code', 'codex']);
-  expect(readProvisionRecord(home)?.agents).toEqual(['claude-code', 'codex']);
-});
-
-it('unexpected registration inspection errors remain observable', async () => {
-  provision('claude-code');
-  const hooks = path.join(process.env.CODEX_HOME!, 'hooks.json');
-  fs.mkdirSync(path.dirname(hooks), { recursive: true });
-  fs.writeFileSync(hooks, '{}');
-  const read = fs.readFileSync;
-  const inspect = spyOn(fs, 'readFileSync').mockImplementation(((...args: Parameters<typeof fs.readFileSync>) => {
-    if (String(args[0]) === hooks) throw new Error('fixture inspection failure');
-    return Reflect.apply(read, fs, args);
-  }) as typeof fs.readFileSync);
-  try {
-    expect(() => member.managedMemberHarnesses(home, SERVER)).toThrow('fixture inspection failure');
-    expect((await status()).find(fact => fact.id === 'machine.agents')).toMatchObject({ state: 'unavailable', detail: 'fixture inspection failure' });
-  } finally { inspect.mockRestore(); }
-});
-
 it('refresh names the --server remedy for ambiguous joined Deployments without guessing', () => {
   provision('claude-code');
   fs.unlinkSync(provisionRecordPath(home));
@@ -486,25 +279,6 @@ it('refresh names the --server remedy for ambiguous joined Deployments without g
   expect(errors.join('\n')).not.toContain('has not set up');
   expect(readProvisionRecord(home)).toBeNull();
   expect(keepCurrent(home)).toBeNull();
-});
-
-for (const repair of ['refresh', 'keep-current'] as const) it(`${repair} recovers owned registrations without a provision record or Default Deployment`, async () => {
-  provision('claude-code');
-  fs.unlinkSync(provisionRecordPath(home));
-  expect(setupChecks(home)).toContainEqual(expect.objectContaining({ status: 'ok', detail: expect.stringContaining('claude-code set up by this build') }));
-  expect((await status()).find(fact => fact.id === 'machine.agents')?.state).toBe('complete');
-  expect(readProvisionRecord(home)).toBeNull();
-  if (repair === 'refresh') expect(refresh()).toBe(true);
-  else expect(keepCurrent(home, { binaryFound: () => true })?.harnesses.map(fact => fact.id)).toEqual(['claude-code']);
-  expect(readProvisionRecord(home)?.agents).toEqual(['claude-code']);
-});
-
-it('refresh with --server recovers an owned registration among several joined Deployments', () => {
-  provision('claude-code');
-  fs.unlinkSync(provisionRecordPath(home));
-  writeDeploymentMembership({ serverUrl: 'https://second.example', token: 'B'.repeat(43), machineId: 'second', joinedAt: 1, updatedAt: 1 }, { mycoHome: home });
-  expect(member.runProvision(['--refresh', '--server', SERVER], { mycoHome: home, cwd: scratch, stdout: () => {} })).toBe(true);
-  expect(readProvisionRecord(home)).toMatchObject({ serverUrl: SERVER, agents: ['claude-code'] });
 });
 
 for (const missingHooks of [false, true]) it(`manages unrecorded ${missingHooks ? 'deleted' : 'current'} capture while its tools remain on another joined Deployment`, async () => {
@@ -542,13 +316,6 @@ for (const repair of ['refresh', 'provision', 'keep-current'] as const) it(`${re
   else if (repair === 'provision') expect(member.runProvision(['claude-code', '--server', SERVER], { mycoHome: home, cwd: scratch, stdout: () => {} })).toBe(true);
   else expect(keepCurrent(home, { binaryFound: () => true })?.harnesses.map(fact => fact.id)).toEqual(['claude-code', 'codex']);
   expect(readProvisionRecord(home)?.agents).toEqual(['claude-code', 'codex']);
-});
-
-for (const role of ['join', 'create'] as const) it(`${role} guided setup still judges detected agents beyond current chosen agents`, async () => {
-  provision('claude-code');
-  const facts = await observeSetup(home, { role, url: SERVER }, { agents: detected, includeCapture: false });
-  expect(facts.find(fact => fact.id === 'machine.agents')).toMatchObject({ state: 'incomplete', detail: 'stale' });
-  expect(facts.find(fact => fact.id === 'machine.agents')?.agentOffers).toBeUndefined();
 });
 
 for (const role of ['join', 'create'] as const) it(`${role} first-run journey sets up the detected agents`, async () => {

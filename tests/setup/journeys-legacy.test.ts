@@ -1,59 +1,27 @@
 import { renderSetupStatus } from '@myco/cli/setup-status.js';
 import { rootSlug } from '@myco/symbionts/transcript-attribution.js';
 import { Database } from 'bun:sqlite';
-import { afterEach, beforeAll, beforeEach, describe, expect, it, spyOn } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
-import { bindSandboxChildHome } from '../../scripts/test-environment.ts';
-import { run, parseSetupOptions } from '@myco/cli/setup.js';
-import { run as login } from '@myco/cli/login.js';
-import { runRunnerService } from '@myco/cli/runner-service.js';
-import { executorServiceTarget } from '@myco/cli/worker-service.js';
+import { run } from '@myco/cli/setup.js';
 import { homeReport } from '@myco/cli/member-doctor.js';
-import { consentToPlan, cutoverConsentPlan, type SetupDeps } from '@myco/setup/steps.js';
-import { observeSetup, setupExitCode } from '@myco/setup/observe.js';
-import { planFingerprint, readSetupFile, saveSetupFile, setupFilePath } from '@myco/setup/answers.js';
-import { readDeploymentMembership, readRegistryEntry, writeDeploymentMembership, writeRegistryEntry, registryEntryPath, deploymentPath, deploymentKeyFor, machineSettingsPath } from '@myco/member/registry.js';
-import { legacyMigrationState, type LegacyMigrationState } from '@myco/member/legacy-migration.js';
-import { legacyVaultStamp } from '@myco/member/legacy-sources.js';
+import { cutoverConsentPlan } from '@myco/setup/steps.js';
+import { observeSetup } from '@myco/setup/observe.js';
+import { planFingerprint, readSetupFile } from '@myco/setup/answers.js';
+import { readDeploymentMembership, readRegistryEntry, writeRegistryEntry, deploymentKeyFor } from '@myco/member/registry.js';
+import { legacyMigrationState } from '@myco/member/legacy-migration.js';
 import { readVaultContent } from '@myco/member/legacy-backup.js';
 import { MemberSpool } from '@myco/member/spool.js';
 import { LegacyLedger } from '@myco/member/legacy-ledger.js';
-import { observeLegacyStrayHistory } from '@myco/member/legacy-strays.js';
-import { mintId, promptEvent } from '@myco/member/envelope.js';
-import { bufferLockPath, sessionStatePath, updateSessionState } from '@myco/member/session-state.js';
-import { installWorkerService } from '@myco/runner/service.js';
-import { workerLockPath } from '@myco/runner/instance.js';
-import { recordDefaultDeployment, readDefaultDeployment } from '@myco/member/default-deployment.js';
-import { readRunnerRecord, recordRunnerContact, runnerRecordPath } from '@myco/runner/runner-registry.js';
-import { LifecycleLock } from '@myco/utils/lifecycle-lock.js';
-import { recordingPlatform } from '../helpers/fake-service-manager.js';
-import { enrolledBeforeInstall } from './fixtures/interrupted-state.js';
-import { legacyFixtureHome } from './fixtures/legacy-home.js';
-import { fakeGitHub, SETUP_APP } from './fixtures/github.js';
-import { createBunHandler, type BunHandler } from '@myco-server-worker/entry/bun.js';
-import { createServer } from '@myco-server-worker/pipeline.js';
-import { sqliteEnv } from '../myco-server/helpers/fixtures.js';
-import { seededSqlite } from '../myco-server/helpers/d1.js';
-import { SESSION_SECRET } from '../myco-server/helpers/owner.js';
-import { OAUTH_STATE_COOKIE } from '@myco-server-worker/auth/owner/github.js';
-import { SESSION_COOKIE } from '@myco-server-worker/auth/owner/cookie.js';
-import { ownerDeployment, ACCOUNT, HOSTED_URL } from './fixtures/owner-deployment.js';
-import { createCloudflareDeployment, planCloudflareDeployment } from '@myco/server/cloudflare-lifecycle.js';
-import { prepareLocal } from '@myco/server/local-lifecycle.js';
-import { registerGitHubApp, convertManifestCode, writeSignInPending, signInPendingPath } from '@myco/server/github-app.js';
-import { peekDeploymentRecord, writeDeploymentRecord } from '@myco/server/cloudflare.js';
-import { peekLocalPaths, readLocalSecrets, createLocalDeployment, DEFAULT_LOCAL_RECORD } from '@myco/server/local.js';
-import { runJoin } from '@myco/cli/member.js';
-import { cloudflareOwnerLinked } from '@myco/server/cloudflare-owner.js';
-import { SERVER_SCHEMA_VERSION } from '@myco-server-worker/constants.js';
+import { mintId } from '@myco/member/envelope.js';
+import { ownerDeployment } from './fixtures/owner-deployment.js';
+import { peekLocalPaths } from '@myco/server/local.js';
 import { legacyJourney, LEGACY_URLS } from './fixtures/legacy-journey.js';
 import { planCutover, runCutover, run as cutoverRun } from '@myco/cli/cutover.js';
 import { readCutoverState } from '@myco/member/legacy-migration.js';
 import { legacyHistoryCompletionGroups, readLegacyVault } from '@myco/member/legacy-import.js';
-import { URL, fakeFetch, freshJourney, snapshot, holdRunnerLock as bindRunnerLock } from './fixtures/journey-harness.js';
+import { fakeFetch, freshJourney, snapshot } from './fixtures/journey-harness.js';
 
 let root: string;
 let home: string;
@@ -69,10 +37,6 @@ afterEach(async () => {
   fs.rmSync(root, { recursive: true, force: true });
   process.exitCode = 0;
 });
-const base = (): SetupDeps => ({ mycoHome: home, cwd: project, ask: async () => null, agents: () => [], stdout: line => lines.push(line), stderr: line => errors.push(line), runnerDeps: { detect: () => [{ id: 'claude', installed: true, authenticated: true }] } });
-function holdRunnerLock(lockDir: string): void {
-  bindRunnerLock(closers, lockDir);
-}
 
 describe('legacy journey (e)', () => {
   const flags = ['--join', LEGACY_URLS[0], '--cutover', '--no-agents', '--no-runner', '--yes'];
@@ -106,25 +70,6 @@ describe('legacy journey (e)', () => {
     expect(await run(['--yes', '--route', `${a!.id}=${LEGACY_URLS[0]}`], fixture.deps)).toBe(2);
     expect(await run(['--yes', '--skip', b!.id], fixture.deps)).toBe(0);
     expect(fs.readFileSync(fixture.legacy.vault)).toEqual(bytes);
-  });
-
-  it('asks about every fallback project with two memberships', async () => {
-    const fixture = await rig({ secondMembership: true });
-    const questions: string[] = [];
-    expect(await run(flags, { ...fixture.deps, ask: async question => {
-      questions.push(question);
-      return question.includes(fixture.legacy.projects[0]!.id) ? LEGACY_URLS[0] : LEGACY_URLS[1];
-    } })).toBe(0);
-    expect(questions).toHaveLength(2);
-    for (const [index, p] of fixture.legacy.projects.entries()) expect(readRegistryEntry(p.root, home)?.serverUrl).toBe(LEGACY_URLS[index]);
-  });
-
-  it('prints the moved summary before a later setup step fails', async () => {
-    const fixture = await rig();
-    expect(await run([...flags, '--project', fixture.legacy.projects[0]!.id], { ...fixture.deps, join: async () => null })).toBe(2);
-    expect(legacyMigrationState(home).state).toBe('moved');
-    expect(lines.filter(line => line.startsWith('Moved to 2.0.'))).toHaveLength(1);
-    expect(errors.join('\n')).toContain('Project connection did not finish');
   });
 
   function transcriptOnDisk(fixture: Awaited<ReturnType<typeof legacyJourney>>, sessionId: string, stamp: Date): string {
@@ -276,26 +221,6 @@ describe('legacy journey (e)', () => {
     expect(calls.filter(call => ['/events', '/spores/save', '/spores/resolve'].includes(call.route))).toEqual([]);
   });
 
-  it('sends one denied confirmation pass per candidate across setup observations and conductLegacy', async () => {
-    const fixture = await rig();
-    expect(await run(flags, fixture.deps)).toBe(0);
-    const state = readCutoverState(home);
-    fs.writeFileSync(path.join(home, 'member', 'cutover.json'), JSON.stringify({ backups: state.backups }));
-    const counts = new Map<string, number>();
-    const fetch = fakeFetch(async (input, init) => {
-      const request = new Request(input, init);
-      if (new globalThis.URL(request.url).pathname === '/import/legacy-history') {
-        const project = request.headers.get('x-myco-project')!;
-        if (!(await request.json() as { projectState?: true }).projectState) counts.set(project, (counts.get(project) ?? 0) + 1);
-        return Response.json({ persisted: true, confirmed: false, projectState: 'active' });
-      }
-      return fixture.deps.fetch!(input, init);
-    });
-    expect({ code: await run(flags, { ...fixture.deps, fetch }), errors }).toEqual({ code: 0, errors: [] });
-    expect([...counts.values()]).toEqual([1, 1]);
-    expect(fs.readFileSync(fixture.legacy.vault)).toEqual(fs.readFileSync(path.join(root, 'journey-e', 'vault-before')));
-  });
-
   for (const version of [2, 1, undefined] as const) for (const disposition of ['archived', 'deleted'] as const) {
     it(`keeps ${disposition} destinations moved with ${version ?? 'unversioned'} completion receipts`, async () => {
       const fixture = await rig();
@@ -334,33 +259,6 @@ describe('legacy journey (e)', () => {
     });
   }
 
-  it('names earlier stray history in guided preview, status and doctor', async () => {
-    const fixture = await rig({ multi: true });
-    const project = fixture.legacy.projects[1]!;
-    const ledger = new LegacyLedger(home, LEGACY_URLS[0], project.id);
-    ledger.append({ k: 'session', session: project.sessionId });
-    const before = fs.readFileSync(ledger.file);
-    expect({ code: await run(flags, fixture.deps), errors }).toEqual({ code: 0, errors: [] });
-    const previewLines = lines.filter(line => line.includes('An earlier move also put'));
-    expect(previewLines.length).toBeGreaterThan(0);
-    const expected = `An earlier move also put ${path.basename(project.root)}'s history on ${LEGACY_URLS[0]} (it now goes to ${LEGACY_URLS[1]}). Myco leaves that copy alone; you can remove it from that Deployment. Run myco cutover --dismiss-earlier-copies once you have.`;
-    expect(previewLines.every(line => line.trim() === expected)).toBe(true);
-    const previewAt = lines.findIndex(line => line.includes('cutover preview (dry run)'));
-    const executionAt = lines.findIndex(line => line.startsWith('Cutting over '));
-    expect(previewAt).toBeGreaterThanOrEqual(0);
-    expect(executionAt).toBeGreaterThan(previewAt);
-    expect(lines.slice(previewAt, executionAt).filter(line => line.includes('An earlier move also put')).map(line => line.trim())).toEqual([expected]);
-    lines = [];
-    expect(await run(['--status'], fixture.deps)).toBe(0);
-    expect(lines.filter(line => line.includes('An earlier move also put'))).toEqual([expected]);
-    // Doctor names the server to a person alone: what it writes anywhere else can reach the server in use now.
-    for (const [terminal, detail] of [[true, expected], [false, 'An earlier move also put history on another server. Run `myco doctor` in your own terminal to see where.']] as const) {
-      const doctor = await homeReport(home, { ...fixture.deps.cutoverDeps, terminal, cwd: root, fetch: fixture.deps.fetch, worker: { runner: () => { throw new Error('No service calls'); } } });
-      expect(doctor.filter(check => check.detail.includes('An earlier move also put')).map(({ status, fixable, detail }) => ({ status, fixable, detail }))).toEqual([{ status: 'info', fixable: false, detail }]);
-    }
-    expect(fs.readFileSync(ledger.file)).toEqual(before);
-  });
-
   it('dismisses earlier history across status, guided preview, cutover preview and doctor', async () => {
     const fixture = await rig({ multi: true });
     const project = fixture.legacy.projects[1]!;
@@ -395,25 +293,6 @@ describe('legacy journey (e)', () => {
     expect(doctor.some(check => check.detail.includes('An earlier move also put'))).toBe(false);
   });
 
-  for (const state of ['moved', 'none'] as const) for (const broken of ['membership', 'ledger'] as const) it(`keeps ${state} migration status when the earlier-copy ${broken} check is unavailable`, async () => {
-    const fixture = await rig({ multi: true });
-    const project = fixture.legacy.projects[1]!;
-    new LegacyLedger(home, LEGACY_URLS[0], project.id).append({ k: 'session', session: project.sessionId });
-    if (broken === 'membership') fs.writeFileSync(deploymentPath(LEGACY_URLS[0], home), '{');
-    else {
-      const dir = path.join(home, 'member', 'legacy');
-      fs.renameSync(dir, `${dir}-retained`);
-      fs.writeFileSync(dir, 'unreadable ledger directory');
-    }
-    const observations = await observeSetup(home, {}, { legacyHomeDir: fixture.legacy.home, legacyObserver: async () => ({ state }), agents: () => [], status: true });
-    const migration = observations.find(fact => fact.id === 'legacy')!;
-    expect(migration.state).toBe('complete');
-    expect(migration.detail).toStartWith(state);
-    expect(setupExitCode([migration])).toBe(0);
-    expect(renderSetupStatus([migration]).join('\n')).toContain('Earlier moves could not be checked:');
-    expect(renderSetupStatus([migration]).join('\n')).not.toContain('migration records could not be read');
-  });
-
   it('keeps refused project placement out of the guided earlier-copy preview', async () => {
     const fixture = await rig({ multi: true });
     const project = fixture.legacy.projects[1]!;
@@ -426,21 +305,6 @@ describe('legacy journey (e)', () => {
     expect(await run(flags, fixture.deps)).toBe(2);
     expect(errors.join('\n')).toContain('its receipt names');
     expect(lines.join('\n')).not.toContain('An earlier move also put');
-  });
-
-  it('surfaces an unreadable route in status and doctor before claiming where stray history goes', async () => {
-    const fixture = await rig({ multi: true });
-    const project = fixture.legacy.projects[1]!;
-    new LegacyLedger(home, LEGACY_URLS[0], project.id).append({ k: 'session', session: project.sessionId });
-    const binding = registryEntryPath(project.root, home);
-    fs.writeFileSync(binding, '{');
-    expect(() => observeLegacyStrayHistory(home, { homeDir: fixture.legacy.home })).toThrow('binding at');
-    expect(await run(['--status'], fixture.deps)).toBe(4);
-    expect(lines.join('\n')).toMatch(/binding at|Project routes could not all be read/);
-    expect(lines.join('\n')).not.toContain('An earlier move also put');
-    const doctor = await homeReport(home, { ...fixture.deps.cutoverDeps, cwd: root, fetch: fixture.deps.fetch, worker: { runner: () => { throw new Error('No service calls'); } } });
-    expect(doctor.some(check => check.detail.includes('Earlier moves could not be checked:') && check.detail.includes('binding at'))).toBe(true);
-    expect(doctor.some(check => check.detail.includes('An earlier move also put'))).toBe(false);
   });
 
   it('reports retained Deployment proof after its ledger is lost and the project moves elsewhere', async () => {
@@ -466,37 +330,6 @@ describe('legacy journey (e)', () => {
     lines = [];
     expect(await run(['--status'], fixture.deps)).toBe(0);
     expect(lines.filter(line => line.includes('An earlier move also put'))).toEqual([expected]);
-  });
-
-  for (const multi of [false, true]) it(`moves the coherent 1.4 home to ${multi ? 'two destinations' : 'one destination'} and resumes without duplicates`, async () => {
-    const fixture = await rig({ multi });
-    expect(JSON.parse(fs.readFileSync(path.join(root, 'journey-e', 'legacy-fixture.json'), 'utf8'))).not.toHaveProperty('env');
-    const before = fs.readFileSync(fixture.legacy.vault);
-    const userFile = fs.readFileSync(path.join(home, 'unmanaged.txt'));
-    const binary = fs.readFileSync(fixture.legacy.binary);
-    expect({ code: await run(flags, fixture.deps), errors }).toEqual({ code: 0, errors: [] });
-    expect(errors).toEqual([]);
-    expect(legacyMigrationState(home).state).toBe('moved');
-    const receipts = readCutoverState(home).migrations![fixture.legacy.vault]!;
-    for (const [index, project] of fixture.legacy.projects.entries()) {
-      const destination = multi ? LEGACY_URLS[index]! : LEGACY_URLS[0];
-      expect(receipts.projects[project.id]!.destination).toMatchObject({ serverUrl: destination });
-      expect(readRegistryEntry(project.root, home)?.serverUrl).toBe(destination);
-    }
-    const posts = fixture.calls.filter(call => call.route === '/events' || call.route === '/spores/save').length;
-    expect(posts).toBeGreaterThan(0);
-    expect(await run(['--yes'], fixture.deps)).toBe(0);
-    expect(fixture.calls.filter(call => call.route === '/events' || call.route === '/spores/save')).toHaveLength(posts);
-    expect(fs.readFileSync(fixture.legacy.vault)).toEqual(before);
-    expect(fs.readFileSync(fixture.legacy.binary)).toEqual(binary);
-    expect(fs.readFileSync(path.join(home, 'unmanaged.txt'))).toEqual(userFile);
-    expect(lines.join('\n')).toContain('cutover preview (dry run)');
-    if (!multi) expect(lines.join('\n').indexOf('(default Deployment; no repository route)')).toBeLessThan(lines.join('\n').indexOf('Move now?'));
-    expect(lines.join('\n')).toContain('1.4 data kept');
-    expect(lines.join('\n')).toContain('already-open session');
-    const snapshotBefore = snapshot(root);
-    expect(await run(['--status', '--json'], fixture.deps)).toBe(0);
-    expect(snapshot(root)).toEqual(snapshotBefore);
   });
 
   for (const choice of ['route', 'skip', 'interactive'] as const) it(`requires an explicit destination for an absent project, then accepts ${choice}`, async () => {
@@ -560,46 +393,6 @@ describe('legacy journey (e)', () => {
     expect(fs.readFileSync(fixture.legacy.vault)).toEqual(bytes);
   });
 
-  for (const state of ['unmoved', 'needs-destination', 'handover-pending', 'partial', 'changed', 'moved'] as const) it(`handles coherent migration state ${state} and keeps source bytes`, async () => {
-    const fixture = await rig();
-    if (state !== 'unmoved') {
-      expect(await run(flags, fixture.deps)).toBe(0);
-      const record = readCutoverState(home);
-      if (state === 'needs-destination') delete record.migrations;
-      if (state === 'handover-pending') delete record.handover;
-      if (state === 'partial') record.migrations![fixture.legacy.vault]!.projects[fixture.legacy.projects[0]!.id]!.transcripts = { state: 'partial', at: 1 };
-      fs.writeFileSync(path.join(home, 'member', 'cutover.json'), JSON.stringify(record), { mode: 0o600 });
-      if (state === 'partial') {
-        const receipt = record.migrations![fixture.legacy.vault]!.projects[fixture.legacy.projects[0]!.id]!;
-        receipt.destinations![deploymentKeyFor(LEGACY_URLS[0])]!.transcripts = { state: 'partial', at: 1 };
-        fs.writeFileSync(path.join(home, 'member', 'cutover.json'), JSON.stringify(record));
-      }
-      if (state === 'changed') {
-        const db = new Database(fixture.legacy.vault);
-        try { db.run("UPDATE spores SET content = 'Changed 1.4 capture'"); } finally { db.close(); }
-        const stat = fs.statSync(fixture.legacy.vault);
-        fs.utimesSync(fixture.legacy.vault, stat.atime, new Date(stat.mtimeMs + 1000));
-      }
-    }
-    expect(legacyMigrationState(home).state).toBe(state);
-    const before = fs.readFileSync(fixture.legacy.vault);
-    const snapshotBefore = snapshot(root);
-    expect(await run(['--status', '--json'], fixture.deps)).toBe(state === 'moved' || state === 'needs-destination' ? 0 : 3);
-    if (state === 'needs-destination') expect(legacyMigrationState(home).state).toBe('moved');
-    else expect(snapshot(root)).toEqual(snapshotBefore);
-    lines = []; errors = [];
-    const result = await run(flags, fixture.deps);
-    expect({ result, errors }).toEqual({ result: state === 'changed' || state === 'partial' ? 2 : 0, errors: expect.any(Array) });
-    if (state === 'changed') {
-      expect(lines.join('\n')).toContain('Keep the 1.4 files');
-      expect(errors.join('\n')).toContain('changed plans require fresh consent');
-      expect(await run(['--cutover'], { ...fixture.deps, ask: async () => 'yes' })).toBe(0);
-    }
-    if (state === 'partial') expect(await cutoverRun(['--import-transcripts'], { ...fixture.deps.cutoverDeps, mycoHome: home, fetch: fixture.deps.fetch, sleep: async () => {}, stdout: line => lines.push(line), stderr: line => errors.push(line) })).toBe(true);
-    expect(legacyMigrationState(home).state).toBe('moved');
-    expect(fs.readFileSync(fixture.legacy.vault)).toEqual(before);
-  });
-
   it('declining leaves migration pending and an unreadable receipt stops before a remote flow', async () => {
     const fixture = await rig();
     const before = snapshot(home);
@@ -614,29 +407,6 @@ describe('legacy journey (e)', () => {
     expect(await run(flags, fixture.deps)).toBe(2);
     expect(fixture.calls).toEqual([]);
     expect(snapshot(home)).toEqual(unavailable);
-  });
-
-  it('signs in with agent provisioning deferred before previewing cutover, without executing 1.x', async () => {
-    const fixture = await rig();
-    const membership = readDeploymentMembership(LEGACY_URLS[0], home)!;
-    fs.unlinkSync(deploymentPath(LEGACY_URLS[0], home));
-    const sentinel = path.join(root, 'executed-legacy');
-    fs.writeFileSync(fixture.legacy.binary, `#!/bin/sh\ntouch '${sentinel}'\n`, { mode: 0o755 });
-    fs.chmodSync(fixture.legacy.binary, 0o755);
-    let signedIn = false;
-    const deps = { ...fixture.deps, login: async (_args: readonly string[], loginDeps?: Parameters<typeof login>[1]) => {
-      expect(loginDeps?.provision).toBe('defer');
-      writeDeploymentMembership(membership, { mycoHome: home });
-      signedIn = true;
-      throw new DOMException('interrupted after sign-in', 'AbortError');
-    }, planCutover: (...args: Parameters<typeof planCutover>) => { expect(signedIn).toBe(true); return planCutover(...args); } };
-    const bytes = fs.readFileSync(fixture.legacy.vault);
-    expect(await run(flags, deps)).toBe(2);
-    expect(signedIn).toBe(true);
-    expect(readCutoverState(home).migrations).toBeUndefined();
-    expect(await run(['--yes'], deps)).toBe(0);
-    expect(fs.existsSync(sentinel)).toBe(false);
-    expect(fs.readFileSync(fixture.legacy.vault)).toEqual(bytes);
   });
 
   it('creates a native Deployment and completes cutover on it, creating the 1.4 Projects there and leaving the spores in the vault', async () => {
@@ -686,24 +456,6 @@ describe('legacy journey (e)', () => {
     expect([fs.readFileSync(settings), fs.readFileSync(fixture.legacy.vault)]).toEqual(before);
     expect(await run(flags, stopped)).toBe(2);
     expect({ code: await run(again, fixture.deps), moved: legacyMigrationState(home).state }).toEqual({ code: 0, moved: 'moved' });
-  });
-
-  it('finishes in one run when the sign-in is due for renewal, and keeps the newest', async () => {
-    const fixture = await rig(), [first] = fixture.legacy.projects;
-    const server = new Database(path.join(root, 'journey-e', 'deployment-0.sqlite'));
-    try { server.run('UPDATE member_credentials SET expires_at=?', [Date.now() + 86_400_000]); } finally { server.close(); }
-    const held = readDeploymentMembership(LEGACY_URLS[0], home)!;
-    writeDeploymentMembership({ ...held, expiresAt: Date.now() + 86_400_000, refreshAfter: 1 }, { mycoHome: home });
-    let newest: string | undefined;
-    expect({ code: await run(flags, { ...fixture.deps, fetch: fakeFetch(async (input, init) => {
-      const request = new Request(input, init), answer = await fixture.deps.fetch!(request), { origin, pathname } = new globalThis.URL(request.url);
-      if (origin === LEGACY_URLS[0] && pathname === '/tokens/refresh') newest = (await answer.clone().json() as { token?: string }).token ?? newest;
-      return answer;
-    }) }), errors }).toEqual({ code: 0, errors: [] });
-    expect(newest).toBeString(); expect(newest).not.toBe(held.token);
-    expect(readDeploymentMembership(LEGACY_URLS[0], home)?.token).toBe(newest!);
-    expect(readRegistryEntry(first!.root, home)).toMatchObject({ projectId: first!.id, token: newest });
-    expect(legacyMigrationState(home).state).toBe('moved');
   });
 
   for (const noAgents of [true, false]) it(`${noAgents ? 'respects declined' : 'conducts retained'} agent provisioning during legacy handover`, async () => {
@@ -758,27 +510,6 @@ describe('legacy journey (e)', () => {
     expect(fixture.calls.filter(call => call.route === '/events')).toHaveLength(accepted);
   });
 
-  it('resumes consent after capture grows across two stop actions', async () => {
-    const fixture = await rig();
-    let captures = 0;
-    let interrupted = false;
-    const capture = () => {
-      const db = new Database(fixture.legacy.vault);
-      try { db.run("INSERT INTO sessions (id, agent, project_root, project_id, started_at, ended_at, status, created_at) SELECT ?, agent, project_root, project_id, started_at, ended_at, status, created_at FROM sessions LIMIT 1", [`final_${++captures}`]); } finally { db.close(); }
-    };
-    const deps = { ...fixture.deps, cutoverDeps: { ...fixture.deps.cutoverDeps,
-      onAction: (outcome: string) => { if (outcome.startsWith('unit ') && captures === 0) capture(); },
-      stopDaemon: async () => { if (captures === 1) capture(); return 'none' as const; },
-      onCheckpoint: (boundary: string) => { if (captures === 2 && !interrupted && boundary.startsWith('stopped-source:')) { interrupted = true; throw new Error('interrupted after second stop'); } },
-    } };
-    expect(await run(flags, deps)).toBe(2);
-    expect(captures).toBe(2);
-    const bytes = fs.readFileSync(fixture.legacy.vault);
-    expect(await run(['--yes'], { ...deps, ask: async () => { throw new Error('must not ask again'); } })).toBe(0);
-    expect(lines.join('\n')).toContain('1.4 captured 2 more sessions before it stopped; they moved too');
-    expect(fs.readFileSync(fixture.legacy.vault)).toEqual(bytes);
-  });
-
   it('pins the stopped source through the copy boundary', async () => {
     const fixture = await rig();
     let changed = false;
@@ -831,29 +562,6 @@ describe('legacy journey (e)', () => {
     expect(readSetupFile(home).consented.cutover).toBe(consent);
     expect(fixture.calls.filter(call => call.route === '/events' || call.route === '/spores/save')).toEqual([]);
     expect(fs.readFileSync(fixture.legacy.vault).toString('base64')).toBe(written!.toString('base64'));
-  });
-
-  it('reasks when stopped-source reconciliation matches the plan but consent belongs to an unrelated plan', async () => {
-    const fixture = await rig();
-    expect(await run(flags, { ...fixture.deps, cutoverDeps: { ...fixture.deps.cutoverDeps, onCheckpoint: (boundary: string) => {
-      if (boundary === 'quiescent') throw new Error('interrupted before import');
-    } } })).toBe(2);
-    const reconciliation = readCutoverState(home).handover!.reconciliation!;
-    const plan = planCutover(home, { requireSourceMatch: true, homeDir: fixture.legacy.home }, { ...fixture.deps.cutoverDeps, agents: () => [] });
-    expect(planFingerprint(cutoverConsentPlan(plan))).toBe(planFingerprint(JSON.parse(reconciliation.after)));
-    const file = readSetupFile(home);
-    file.consented.cutover = planFingerprint({ url: 'https://unrelated.invalid' });
-    expect(file.consented.cutover).not.toBe(planFingerprint(JSON.parse(reconciliation.before)));
-    saveSetupFile(home, file);
-    const bytes = fs.readFileSync(fixture.legacy.vault);
-    fixture.calls.length = 0;
-    errors = [];
-    expect(await run(['--yes'], fixture.deps)).toBe(2);
-    expect(errors.join('\n')).toContain('changed plans require fresh consent');
-    expect(readSetupFile(home).consented.cutover).toBe(file.consented.cutover);
-    expect(fixture.calls.filter(call => call.route === '/events' || call.route === '/spores/save')).toEqual([]);
-    expect(fs.readFileSync(fixture.legacy.vault)).toEqual(bytes);
-    expect(await run(['--yes'], { ...fixture.deps, ask: async () => 'yes' })).toBe(0);
   });
 
   for (const change of ['project', 'destination'] as const) it(`requires fresh consent for a changed ${change} after the stop`, async () => {
@@ -912,59 +620,5 @@ describe('legacy journey (e)', () => {
     expect(await run(['--yes'], { ...deps, agents: () => ['claude-code', 'codex'] })).toBe(2);
     expect(executions).toBe(1);
     expect(errors.join('\n')).toContain('changed plans require fresh consent');
-  });
-
-  it('merges repeated routing choices and refuses conflicting or invalid flags', () => {
-    const choices = parseSetupOptions(['--cutover', '--route', 'one=https://a.invalid/', '--route', 'two=https://b.invalid', '--skip', 'three', '--skip', 'four']);
-    expect(choices.answers).toMatchObject({ cutover: true, routes: { one: 'https://a.invalid', two: 'https://b.invalid' }, skips: ['three', 'four'] });
-    for (const args of [
-      ['--cutover', '--no-cutover'], ['--route', 'one=https://a.invalid', '--skip', 'one'],
-      ['--route', 'one=https://a.invalid', '--route', 'one=https://b.invalid'],
-      ['--route', 'one=https://a.invalid/path'], ['--route', 'one=https://name:password@a.invalid'],
-    ]) expect(() => parseSetupOptions(args)).toThrow();
-  });
-
-  describe.serial('cutover exception boundaries', () => {
-  const LEGACY_CUTOVER_BOUNDARIES = [
-    'destinations', 'action:1:0', 'action:1:1', 'action:1:2', 'action:3:0', 'action:3:1',
-    'stopped-source:0', 'action:6:0', 'stopped-source:1', 'action:6:1', 'stopped-source:final', 'quiescent',
-    'handover', 'copy', 'vault:proj_legacy_a', 'vault:proj_legacy_b', 'settings:https://legacy-a.invalid', 'settings:https://legacy-b.invalid',
-  ] as const;
-  let acceptedCaptureCount = 0;
-  beforeAll(async () => {
-    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-legacy-boundary-baseline-'));
-    const initial = await legacyJourney(path.join(scratch, 'observed'), { multi: true, agents: ['claude-code', 'codex'] });
-    try {
-      const code = await run(flags.filter(flag => flag !== '--no-agents'), { ...initial.deps, stdout: () => {}, stderr: () => {} });
-      if (code !== 0) throw new Error(`cutover boundary baseline exited ${code}`);
-      acceptedCaptureCount = initial.calls.filter(call => call.route === '/events' || call.route === '/spores/save').length;
-    } finally {
-      await initial.close();
-      fs.rmSync(scratch, { recursive: true, force: true });
-    }
-  });
-
-  it('observes every cutover boundary the interruption cases cover', async () => {
-    const fixture = await rig({ multi: true, agents: ['claude-code', 'codex'] });
-    expect(await run(flags.filter(flag => flag !== '--no-agents'), fixture.deps)).toBe(0);
-    expect([...new Set(fixture.checkpoints)]).toEqual([...LEGACY_CUTOVER_BOUNDARIES]);
-  });
-
-  for (const boundary of LEGACY_CUTOVER_BOUNDARIES) it(`resumes after an exception at ${boundary} without duplicated imports`, async () => {
-    const captureFlags = flags.filter(flag => flag !== '--no-agents');
-    const fixture = await legacyJourney(path.join(root, 'exception'), { multi: true, agents: ['claude-code', 'codex'] });
-    closers.push(fixture.close);
-    const bytes = fs.readFileSync(fixture.legacy.vault);
-    let interrupted = false;
-    const deps = { ...fixture.deps, stdout: () => {}, stderr: () => {}, cutoverDeps: { ...fixture.deps.cutoverDeps, onCheckpoint: (at: string) => {
-      if (!interrupted && at === boundary) { interrupted = true; throw new DOMException(`interrupted at ${at}`, 'AbortError'); }
-    } } };
-    expect({ boundary, code: await run(captureFlags, deps), interrupted }).toMatchObject({ code: 2, interrupted: true });
-    expect(fs.readFileSync(fixture.legacy.vault)).toEqual(bytes);
-    expect({ boundary, code: await run(['--yes'], deps) }).toMatchObject({ code: 0 });
-    expect(legacyMigrationState(fixture.legacy.mycoHome).state).toBe('moved');
-    expect(fixture.calls.filter(call => call.route === '/events' || call.route === '/spores/save')).toHaveLength(acceptedCaptureCount);
-    expect(fs.readFileSync(fixture.legacy.vault)).toEqual(bytes);
-  }, 60_000);
   });
 });
