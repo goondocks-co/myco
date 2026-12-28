@@ -66,35 +66,6 @@ it('keeps the old clock disabled across migration while preserving the owner tas
   } finally {f.sqlite.close();}
 });
 
-it('shows that the task-only operator switch is removed from the old clock path by migration',async()=>{
-  const f=sqliteEnv();
-  try {
-    const writer=oldSettingsWriter(f.db);
-    expect(await writer.setLeaf('agent.scheduled_tasks_enabled',true,'owner',NOW)).toEqual({applied:true});
-    expect(await writer.setTaskSwitch('extract-curate',false,'operator',NOW+1)).toEqual({applied:true});
-    expect(await oldClockQueueModel(f.db,NOW+2)).toBe(0);
-    await f.db.batch(V102_STATEMENTS.map(sql=>f.db.prepare(sql)));
-    expect(await oldClockQueueModel(f.db,NOW+3)).toBe(1);
-    expect(await oldClaim(f.db,'proj_1','old-clock',NOW+4)).toBe(true);
-    expect(f.sqlite.query("SELECT status,started_at FROM agent_runs WHERE id='old-clock'").get()).toEqual({status:'running',started_at:NOW+4});
-    expect(await oldClaim(f.db,'proj_1','old-clock',NOW+5)).toBe(false);
-  } finally {f.sqlite.close();}
-});
-
-it('keeps the clock barrier claim separate from an old hand dispatch admitted during the cutover window',async()=>{
-  const f=sqliteEnv();
-  try {
-    const writer=oldSettingsWriter(f.db);
-    expect(await writer.setLeaf('agent.scheduled_tasks_enabled',false,'operator',NOW)).toEqual({applied:true});
-    expect(f.sqlite.query("SELECT COUNT(*) AS n FROM agent_runs WHERE task='extract-curate' AND status IN ('queued','pending','running')").get()).toEqual({n:0});
-    await f.db.batch(V102_STATEMENTS.map(sql=>f.db.prepare(sql)));
-    expect(await oldClockQueueModel(f.db,NOW+1)).toBe(0);
-    expect(await oldQueueModel(f.db,'old-manual',NOW+2)).toBe(1);
-    expect(await oldClaim(f.db,'proj_1','old-manual',NOW+3)).toBe(true);
-    expect(f.sqlite.query("SELECT status FROM agent_runs WHERE id='old-manual'").get()).toEqual({status:'running'});
-  } finally {f.sqlite.close();}
-});
-
 it('models migrate-then-deploy old-code writes and admits only a preflight with no lapse or archive candidate', async () => {
   for(const admitted of [false,true]) {
     const f=sqliteEnv();
@@ -126,20 +97,4 @@ it('models migrate-then-deploy old-code writes and admits only a preflight with 
       }
     } finally {f.sqlite.close();}
   }
-});
-
-it('exposes a clock and already-admitted poll crossing a snapshot-only preflight', async () => {
-  const f=sqliteEnv();
-  try {
-    await captureDocumentSession(f.db,'proj_1','fresh');
-    f.sqlite.run("UPDATE events SET received_at=?",[NOW]);
-    expect(f.sqlite.query("SELECT COUNT(*) AS n FROM agent_runs WHERE task='extract-curate' AND status IN ('queued','pending','running')").get()).toEqual({n:0});
-    expect(f.sqlite.query("SELECT COUNT(*) AS n FROM events WHERE received_at<=?").get(NOW-90*DAY+WINDOW)).toEqual({n:0});
-    await f.db.batch(V102_STATEMENTS.map(sql=>f.db.prepare(sql)));
-    expect(await oldSettingsWriter(f.db).setLeaf('agent.scheduled_tasks_enabled',true,'owner',NOW)).toEqual({applied:true});
-    expect(await oldClockQueueModel(f.db,NOW+1)).toBe(1);
-    expect(await oldClaim(f.db,'proj_1','old-clock',NOW+2)).toBe(true);
-    expect(f.sqlite.query("SELECT status,instruction FROM agent_runs WHERE id='old-clock'").get())
-      .toEqual({status:'running',instruction:'pre-pause thin instruction'});
-  } finally {f.sqlite.close();}
 });

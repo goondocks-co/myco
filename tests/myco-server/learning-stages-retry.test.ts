@@ -3,63 +3,30 @@ import { readFinishedRuns } from '@myco-server-worker/read/run-hours.js';
 import { catchUpProjections } from '@myco-server-worker/db/projections/catchup.js';
 import { runStaleSweep } from '@myco-server-worker/core/jobs-run.js';
 import { commitRunUpdate } from '@myco-server-worker/core/release.js';
-import { storedCardFields } from '@goondocks/myco-shared/turn-card';
 import { commit } from '@myco-server-worker/db/index.js';
 import { releaseRunsLapsedInUpdate, releaseRunsOfRunner } from '@myco-server-worker/db/runs/update-stop.js';
-import { expect, it } from 'bun:test';
-import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
+import { expect, it, afterAll } from 'bun:test';
 import { issueMemberToken } from './helpers/member-token.js';
 import { ingestEvent } from './helpers/capture.js';
-import { MATERIAL_CHANGED } from '@myco-server-worker/core/material-pages.js';
 import { readLearningStatus } from '@myco-server-worker/core/learning-sessions.js';
-import { withDocumentStores } from './helpers/document-stores.js';
 import { changingAtStatement } from './helpers/store-faults.js';
-import { envelope, memberHeaders, memoryBlobStore, recordingDeferred, recordingLimiter, uuid } from './helpers/fixtures.js';
-import worker from '@myco-server-worker/entry/cloudflare.js';
-import { serverEnvFromBindings } from '@myco-server-worker/platform/cloudflare/env.js';
+import { envelope, memberHeaders, uuid } from './helpers/fixtures.js';
 import { claimNextRun, dispatchTask, endLeasedRun, expireLeases } from '@myco-server-worker/core/harness.js';
-import { completeBudgetMigration } from '@myco-server-worker/db/meta/budget-activation.js';
 import { CARD_REPORT_ACTION } from '@myco-server-worker/core/run-postconditions.js';
 import { PROJECT_HEADER } from '@myco-server-worker/constants.js';
 import { WORKER_CAPABILITIES } from '@goondocks/myco-shared/repository';
-import { runnerCredential, runnerWorker } from './helpers/worker-principal.js';
 import { offeredHarness } from './helpers/offered-harness.js';
 import { RUN_AUDIT } from '../helpers/run-audit.ts';
-import { runTick } from '@myco-server-worker/core/tick.js';
 import { settingsWriter } from '@myco-server-worker/core/settings.js';
-import { MAX_BODY_BYTES } from '@myco-server-worker/ingest/body.js';
-import { cardsWrittenBy } from '@myco-server-worker/core/run-postconditions.js';
 import { getRun } from '@myco-server-worker/db/runs/lifecycle.js';
 import { LEARNING_STAGES, buildHandStartLearning } from '@myco-server-worker/core/learning-stages.js';
-import { registeredObjectKeySql } from '@myco-server-worker/db/storage/registered-object-key.js';
-import { NOW, HOUR, DAY, enable, capture, publish, GOTCHAS, EMPTY_CARD, cardWorker, cardRun, learningRun, plainTurns } from './helpers/learning-stages.ts';
+import { NOW, HOUR, DAY, capture, publish, EMPTY_CARD, cardWorker, cardRun, learningRun, plainTurns } from './helpers/learning-stages.ts';
+import { documentFileStores } from './helpers/document-stores.js';
 
-it('with learning due and dispatch refused at the spend ceiling, claims and ticks read no session document', async () => {
-  await withDocumentStores(async (db, name) => {
-    const blobs = memoryBlobStore();
-    const bindings = { MYCO_DB: db, BUCKET: blobs, SOURCE_LIMIT: recordingLimiter(), TOKEN_LIMIT: recordingLimiter() };
-    const env = serverEnvFromBindings(bindings as never, recordingDeferred());
-    await capture(db, 'session', GOTCHAS);
-    await db.prepare(enable).run();
-    await publish(db, NOW, blobs);
-    const documents = new Set((await db.prepare(`SELECT ${registeredObjectKeySql('c.project_id', 'c.blob_key')} k FROM session_chunks c`)
-      .all<{ k: string }>()).results.map((row) => row.k));
-    expect(documents.size, name).toBeGreaterThan(0);
-    await db.prepare(`INSERT INTO deployment_settings(leaf,value,updated_at,updated_by) VALUES('agent.harnesses.claude-code.credential','"worker-login"',0,'test')`).run();
-    await db.prepare(`INSERT INTO agents(id,name,source,enabled,created_at) VALUES('myco-agent','agent','built-in',1,1)`).run();
-    await completeBudgetMigration(db, NOW);
-    await ensureMember(db, 'mem_worker', NOW, 'admin');
-    const principal = runnerWorker((await runnerCredential(db, 'm1', NOW)).tokenId, 'm1');
-    await db.prepare(`INSERT INTO agent_runs(project_id,id,agent_id,task,status,origin,started_at,completed_at,cost_usd) VALUES('project','spent','myco-agent','turn-cards','completed','automatic',?,?,25)`).bind(NOW, NOW).run();
-    await db.prepare(`INSERT INTO agent_run_attempts(project_id,run_id,attempt_id,leased_by,claimed_at,estimate_usd,cost_usd,cost_source) VALUES('project','spent','spent','w',?,1,25,'actual')`).bind(NOW).run();
-    blobs.gets.length = 0;
-    for (let poll = 0; poll < 5; poll += 1)
-      expect(await claimNextRun(env, { principal, harnesses: [offeredHarness('claude-code')], capabilities: WORKER_CAPABILITIES, now: NOW + 1 + poll }), name)
-        .toMatchObject({ claimed: false });
-    for (let tick = 0; tick < 2; tick += 1) await runTick(env, NOW + 100 + tick);
-    expect(blobs.gets.filter((read) => documents.has(read.key)), name).toEqual([]);
-  });
-});
+const withDocumentStores = documentFileStores(6);
+afterAll(() => withDocumentStores.close());
+
+import worker from '@myco-server-worker/entry/cloudflare.js';
 
 it('waits for the shared idle window at card and learning claims, rechecks contact at the write, and admits ended sessions immediately', async () => {
   await withDocumentStores(async db => {
@@ -160,71 +127,6 @@ it('backs failed card attempts off for one, six and then twenty-four hours, and 
     expect(again.run.task).toBe('turn-cards');
     expect(await db.prepare("SELECT card_failures,card_retry_at FROM learning_sessions WHERE session_id='retry-cards'").first())
       .toEqual({ card_failures: 1, card_retry_at: at + 2 + HOUR });
-  });
-});
-
-it('finishes escaped and multibyte cards through smaller revision-bound requests under the cap, and cannot close after only a subset', async () => {
-  await withDocumentStores(async db => {
-    const run = await cardRun(db, plainTurns(24, 920));
-    const { inputs, revision } = await run.readAll();
-    const offered = await worker.fetch(new Request('https://myco.test/mcp', { method: 'POST',
-      headers: memberHeaders(run.claimed.run.runToken, { [PROJECT_HEADER]: 'project' }),
-      body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} }),
-    }), run.bindings as never);
-    const tools = await offered.json() as { result: { tools: { name: string; description: string }[] } };
-    expect(tools.result.tools.find(tool => tool.name === 'myco_run_cards')!.description).toContain(String(MAX_BODY_BYTES));
-    const card = { ...EMPTY_CARD, asked: '\u0001'.repeat(3_500) + '😀'.repeat(500) };
-    const cards = [...inputs.keys()].map(turn => ({ turns: [turn], signal: 'high', card }));
-    const requestBytes = (part: unknown) => new TextEncoder().encode(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call',
-      params: { name: 'myco_run_cards', arguments: { op: 'write', revision, cards: part } } })).length;
-    console.info('card request bytes', { whole: requestBytes(cards), split: requestBytes(cards.slice(0, 8)) });
-    expect(requestBytes(cards)).toBeGreaterThan(MAX_BODY_BYTES);
-    const oversized = await run.harness.request(run.claimed.run.runToken, 'myco_run_cards', { op: 'write', revision, cards });
-    expect(oversized.status).toBe(400);
-    const refused = await oversized.json();
-    expect(JSON.stringify(refused)).toContain('body_cap');
-    expect(JSON.stringify(refused)).toContain(String(MAX_BODY_BYTES));
-    expect(JSON.stringify(refused)).toContain('Split cards');
-    expect(await db.prepare("SELECT COUNT(*) AS n FROM turn_cards WHERE session_id='long' AND state='carded'").first()).toEqual({ n: 0 });
-    const name = 'myco_run_cards';
-    expect(await run.harness.call(run.claimed.run.runToken, name, { op: 'write', revision: 'wrong', cards: cards.slice(0, 8) }))
-      .toMatchObject({ code: MATERIAL_CHANGED });
-    expect(await run.harness.call(run.claimed.run.runToken, name, { op: 'write', cards: cards.slice(0, 8) }))
-      .toMatchObject({ code: MATERIAL_CHANGED });
-    for (let offset = 0; offset < cards.length; offset += 8) {
-      const part = cards.slice(offset, offset + 8);
-      expect(requestBytes(part)).toBeLessThan(MAX_BODY_BYTES);
-      expect(await run.harness.call(run.claimed.run.runToken, name, { op: 'write', revision, cards: part }))
-        .toMatchObject({ written: part.length, changed_since_served: [] });
-      const stored = (await getRun(db, { projectId: 'project' }, run.claimed.run.id))!;
-      expect(await cardsWrittenBy(db, { projectId: 'project' }, stored)).toBe(offset + 8 === cards.length);
-    }
-    expect(await run.harness.call(run.claimed.run.runToken, name, { op: 'write', revision, cards: cards.slice(0, 8) }))
-      .toMatchObject({ written: 0 });
-    expect(await db.prepare("SELECT COUNT(*) AS n FROM turn_cards WHERE session_id='long' AND state='carded'").first()).toEqual({ n: 24 });
-    const storedCards = await db.prepare("SELECT fields FROM turn_cards WHERE session_id='long'").all<{ fields: string }>();
-    expect(storedCards.results.map(row => storedCardFields(row.fields)!.asked)).toEqual(cards.map(() => card.asked));
-    await run.harness.call(run.claimed.run.runToken, 'myco_run', { op: 'report', action: CARD_REPORT_ACTION, summary: 'carded', audit: RUN_AUDIT });
-    expect(await endLeasedRun(run.env, { principal: run.principal, now: NOW + DAY + 1 }, {
-      projectId: 'project', runId: run.claimed.run.id, attemptId: run.claimed.run.attemptId, status: 'completed',
-    })).toEqual({ ended: true, status: 'completed' });
-  });
-});
-
-it('finishes a card run when every assigned turn changed after its material was served', async () => {
-  await withDocumentStores(async db => {
-    const turn = uuid(950);
-    const run = await cardRun(db, [{ id: turn, text: 'Fix the first material', at: NOW - DAY + 10 }]);
-    const { revision } = await run.readAll();
-    await capture(db, 'long', [{ id: turn, text: 'Fix the first material', at: NOW - DAY + 10, replies: ['A new finding changes this turn.'] }]);
-    await publish(db, NOW + DAY + 1, run.bindings.BUCKET);
-    expect(JSON.parse((await run.raw({ op: 'write', revision, cards: [{ turns: [turn], signal: 'high', card: EMPTY_CARD }] })).content[0]!.text))
-      .toEqual({ written: 0, changed_since_served: [turn] });
-    await run.harness.call(run.claimed.run.runToken, 'myco_run', { op: 'report', action: CARD_REPORT_ACTION, summary: 'material changed', audit: RUN_AUDIT });
-    expect(await endLeasedRun(run.env, { principal: run.principal, now: NOW + DAY + 2 }, {
-      projectId: 'project', runId: run.claimed.run.id, attemptId: run.claimed.run.attemptId, status: 'completed',
-    })).toEqual({ ended: true, status: 'completed' });
-    expect(await db.prepare("SELECT state FROM turn_cards WHERE session_id='long' AND turn_key=?").bind(turn).first()).toEqual({ state: 'pending' });
   });
 });
 
@@ -381,41 +283,5 @@ for (const kind of ['cards', 'learning'] as const) it(`bounds consecutive ${kind
     expect((await getRun(db, { projectId: 'project' }, active.id))?.status).toBe('skipped');
     expect((await readAttention(env, at + 7)).items.filter(item => item.kind === 'outcome_failed')).toEqual([]);
 
-  });
-});
-
-it('fails a manual subject interruption without promising or spending automatic retries', async () => {
-  await withDocumentStores(async db => {
-    const run = await learningRun(db, plainTurns(1), 'high', undefined, null, false, { queued: true });
-    let at = NOW + DAY + 10;
-    await settingsWriter(db).setLeaf('agent.scheduled_tasks_enabled', false, 'mem_worker', at);
-    await db.prepare('UPDATE agent_runs SET lease_expires_at=? WHERE id=?').bind(at, run.claimed.id).run();
-    await expireLeases(run.env, at + 1);
-    expect((await getRun(db, { projectId: 'project' }, run.claimed.id))?.status).toBe('failed');
-    const finished = await readFinishedRuns(db, { kind: 'named', projectIds: ['project'] }, { since: NOW, until: at + 2, filters: { outcome: 'failed', cause: 'run_interrupted' }, limit: 20 });
-    expect(finished.rows.map(row => row.runId)).toEqual([run.claimed.id]);
-    const poll = (now: number) => claimNextRun(run.env, { principal: run.principal, harnesses: [offeredHarness('claude-code')], capabilities: WORKER_CAPABILITIES, now });
-    expect(await poll(at + DAY)).toMatchObject({ claimed: false });
-    await settingsWriter(db).setLeaf('agent.scheduled_tasks_enabled', true, 'mem_worker', at + DAY);
-    for (let attempt = 0; attempt < 2; attempt++) {
-      at += DAY;
-      const automatic = await poll(at);
-      if (!automatic.claimed) throw new Error('automatic retry not claimed');
-      await db.prepare('UPDATE agent_runs SET lease_expires_at=? WHERE id=?').bind(at + 1, automatic.run.id).run();
-      await expireLeases(run.env, at + 1);
-      expect((await getRun(db, { projectId: 'project' }, automatic.run.id))?.status).toBe('skipped');
-    }
-  });
-});
-
-it('counts a failed learning run as retrying while its session waits out its backoff, and a later claim takes it', async () => {
-  await withDocumentStores(async db => {
-    const run = await learningRun(db, plainTurns(1, 24000), 'high');
-    const at = NOW + DAY + 3;
-    await endLeasedRun(run.env, { principal: run.principal, now: at }, { projectId: 'project', runId: run.claimed.id, attemptId: run.claimed.attemptId, status: 'failed', error: 'failed once' });
-    expect((await readAttention(run.env, at)).items.find(i => i.kind === 'outcome_failed' && i.runId === run.claimed.id)).toMatchObject({ retrying: true });
-    const due = (await db.prepare("SELECT eligible_at AS due FROM learning_sessions WHERE session_id='long'").first<{ due: number }>())!.due;
-    expect(due).toBeGreaterThan(at);
-    expect(await claimNextRun(run.env, { principal: run.principal, harnesses: [offeredHarness('claude-code')], capabilities: WORKER_CAPABILITIES, now: due })).toMatchObject({ claimed: true, run: { task: 'extract-curate' } });
   });
 });

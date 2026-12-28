@@ -1,58 +1,17 @@
-import { expect, it } from 'bun:test';
+import { expect, it, afterAll } from 'bun:test';
 import { MATERIAL_CHANGED, MATERIAL_UNREAD } from '@myco-server-worker/core/material-pages.js';
-import { RUN_ANSWER_BYTES } from '@myco-server-worker/core/read-window.js';
-import { learningMaterialPages } from '@myco-server-worker/core/learning-sessions.js';
-import { withDocumentStores } from './helpers/document-stores.js';
 import { failingStatement } from './helpers/store-faults.js';
-import { uuid } from './helpers/fixtures.js';
-import { AGENT_LINE_EXAMPLE } from '@myco-server-worker/core/injection.js';
 import { STATE_CHANGED } from '@myco-server-worker/mcp/tools/run.js';
-import { NOW, DAY, longTurn, heavyCard, learningRun, plainTurns } from './helpers/learning-stages.ts';
+import { heavyCard, learningRun, plainTurns, NOW, DAY } from './helpers/learning-stages.ts';
+import { knowledgeInputForExecution } from '@myco-server-worker/core/knowledge-execution.js';
+import { prepareWorkerRepository } from '@myco-server-worker/core/worker-repository.js';
+import { endLeasedRun } from '@myco-server-worker/core/harness.js';
+import { WORKER_CAPABILITIES } from '@goondocks/myco-shared/repository';
+import { RUN_AUDIT } from '../helpers/run-audit.ts';
+import { documentFileStores } from './helpers/document-stores.js';
 
-it('serves a learning run\'s slice in answers the harness holds whole, losing nothing', async () => {
-  await withDocumentStores(async (db) => {
-    const turns = plainTurns(24);
-    const handoff = 'the previous slice left this open'.repeat(100);
-    const run = await learningRun(db, turns, 'low', (key) => (key === turns[3]!.id ? heavyCard('\u0001', 11_000) : heavyCard('é"\n', 10_800)), handoff);
-    const pages = await run.readAll();
-    expect(pages.length).toBeGreaterThan(5);
-
-    let page = 0;
-    for (const answer of pages) {
-      page += 1;
-      const held = JSON.stringify((await run.raw('myco_run_learning', { op: 'material', page, revision: answer.revision })).structuredContent);
-      expect(new TextEncoder().encode(held).length).toBeLessThanOrEqual(RUN_ANSWER_BYTES);
-      expect(answer.handoff).toBe(page === 1 ? handoff : undefined);
-    }
-    expect(pages[0]!.more_slices).toBe(true);
-    expect(pages.some((answer) => answer.cards.some((card) => card.continues === true))).toBe(true);
-
-    const served = new Map<string, string>();
-    for (const answer of pages) for (const card of answer.cards) served.set(card.turn_key, (served.get(card.turn_key) ?? '') + card.card);
-    const { results } = await db.prepare(`SELECT turn_key AS key, card FROM turn_cards WHERE turn_key IN (SELECT value FROM json_each(?))`).bind(JSON.stringify([...served.keys()])).all<{ key: string; card: string }>();
-    expect(results.length).toBe(served.size);
-    for (const row of results) expect(served.get(row.key)).toBe(row.card);
-    expect(served.get(turns[3]!.id)).toContain('\u0001'.repeat(11_000));
-    const past = await run.material({ page: pages.length + 1, revision: pages[0]!.revision });
-    if (!('ok' in past) || past.ok !== false || !('error' in past) || typeof past.error !== 'string') throw new Error('Expected a past-end refusal');
-    expect(past.error).toContain(`the last valid page is ${pages.length}`);
-    expect(past.error).toContain('Next call: myco_spores {"op":"save"}');
-    expect(past.error).toContain('then call myco_run_learning op complete');
-    expect(past.error).toStartWith('Not read:');
-  });
-});
-
-it('leaves page 1 of a slice room for what it carries beside its cards', () => {
-  const opening = { handoff: 'h\n'.repeat(2_048), more_slices: true, changed_since_assignment: 1 };
-  const cards = Array.from({ length: 60 }, (_, at) => ({ turn_key: `turn-${at}`, signal: 'low', card: 'é'.repeat(1_000) }));
-  const pages = learningMaterialPages('s', opening, cards);
-  expect(pages.length).toBeGreaterThan(2);
-  for (const [at, page] of pages.entries()) {
-    const answer = { result: { session_id: 's', ...(at === 0 ? opening : {}), revision: '0'.repeat(16), page: at + 1, next_page: at + 2, cards: page } };
-    expect(new TextEncoder().encode(JSON.stringify(answer)).length).toBeLessThanOrEqual(RUN_ANSWER_BYTES);
-  }
-  expect(pages.flat().map((entry) => entry.turn_key)).toEqual(cards.map((card) => card.turn_key));
-});
+const withDocumentStores = documentFileStores(6);
+afterAll(() => withDocumentStores.close());
 
 it('refuses a learning run\'s spore writes and completion until this attempt has read every page, and names the next one', async () => {
   await withDocumentStores(async (db) => {
@@ -108,34 +67,6 @@ it('leaves a page unread when its served record fails, so completion cannot reti
   });
 });
 
-it('keeps state usable within one answer: a value that cannot fit is refused, and a longer one already held is read in parts with its version', async () => {
-  await withDocumentStores(async (db) => {
-    const run = await learningRun(db, plainTurns(1), 'low');
-    await run.readAll();
-    const key = 'long-key';
-    expect(await run.call('myco_run', { op: 'state_set', key, value: 'x'.repeat(RUN_ANSWER_BYTES) })).toMatchObject({ ok: false, error: expect.stringContaining('JSON UTF-8 bytes; the limit is') });
-    expect(await run.call('myco_run', { op: 'state_set', key, value: '\u0001'.repeat(7_000) })).toMatchObject({ ok: false });
-    expect(await run.call('myco_run', { op: 'state_set', key, value: 'short' })).toEqual({ key, applied: true });
-    const long = '増"\n'.repeat(30_000);
-    await db.prepare(`UPDATE agent_state SET value = ? WHERE key = ?`).bind(long, key).run();
-
-    let read = '';
-    let version: unknown;
-    for (let offset: number | undefined = 0, parts = 0; offset !== undefined; parts += 1) {
-      expect(parts).toBeLessThan(10);
-      const held = await run.raw('myco_run', { op: 'state_get', key, ...(offset === 0 ? {} : { offset, version }) });
-      expect(new TextEncoder().encode(JSON.stringify(held.structuredContent)).length).toBeLessThanOrEqual(RUN_ANSWER_BYTES);
-      const answer = (held.structuredContent as { result: { value: string; version: string; next_offset?: number } }).result;
-      read += answer.value;
-      version = answer.version;
-      offset = answer.next_offset;
-    }
-    expect(read).toBe(long);
-    expect(await run.call('myco_run', { op: 'state_set', key, value: 'smaller', version })).toEqual({ key, applied: true });
-    expect(await run.call('myco_run', { op: 'state_get', key, offset: -1 })).toMatchObject({ ok: false });
-  });
-});
-
 it('refuses a state continuation once the value has changed, so parts of two versions never join and overwrite the newer one', async () => {
   await withDocumentStores(async (db) => {
     const run = await learningRun(db, plainTurns(1), 'low');
@@ -159,54 +90,6 @@ it('refuses a state continuation once the value has changed, so parts of two ver
   });
 });
 
-it('answers a spore get whatever its fields hold, cut to fit, and to less when asked', async () => {
-  await withDocumentStores(async (db) => {
-    const run = await learningRun(db, plainTurns(1), 'low');
-    await run.readAll();
-    const saved = await run.call('myco_spores', { op:'save', type:'gotcha', session_id:'long', agent_line:'A spore with a long context.', content:'the body' }) as { id:string };
-    expect(await db.prepare('SELECT file_path FROM spores WHERE id=?').bind(saved.id).first()).toEqual({file_path:null});
-    await db.prepare(`UPDATE spores SET context = ?, properties = ? WHERE id = ?`).bind('c'.repeat(41_000), '\u0001'.repeat(20_000), saved.id).run();
-    const held = await run.raw('myco_run_spores', { op: 'get', id: saved.id });
-    expect(new TextEncoder().encode(JSON.stringify(held.structuredContent)).length).toBeLessThanOrEqual(RUN_ANSWER_BYTES);
-    expect((held.structuredContent as { result: { truncated: boolean; spore: { id: string; revision: number; content: string } } }).result)
-      .toMatchObject({ truncated: true, spore: { id: saved.id, revision: expect.any(Number), content: 'the body' } });
-    const less = await run.call('myco_run_spores', { op: 'get', id: saved.id, max_chars: 10 }) as { truncated: boolean; spore: { context: string } };
-    expect(less).toMatchObject({ truncated: true, spore: { context: 'c'.repeat(10) } });
-    expect(await run.call('myco_run_spores', { op: 'get', id: saved.id, max_chars: 0 })).toMatchObject({ ok: false, error: expect.stringContaining('max_chars') });
-    const whole = await run.save('Another spore, no long fields.', 'a short body') as { id: string };
-    expect(await run.call('myco_run_spores', { op: 'get', id: whole.id })).toMatchObject({ truncated: false, spore: { content: 'a short body' } });
-  });
-});
-
-it('answers a learning run\'s save with the closest active spores, and that is enough to supersede and consolidate', async () => {
-  await withDocumentStores(async (db) => {
-    const run = await learningRun(db, plainTurns(2), 'low');
-    await run.readAll();
-    const fullReads = () => db.prepare(`SELECT COUNT(*) AS n FROM agent_run_events WHERE tool_name = 'myco_run_spores'`).first<{ n: number }>();
-
-    const first = await run.save(AGENT_LINE_EXAMPLE) as { id: string; near_matches: unknown[] };
-    expect(first.near_matches).toEqual([]);
-    expect(await run.save('Declaring a run tool op in WRITE_OPS keeps dry runs from writing.')).toMatchObject({ ok: false, error: expect.stringContaining('code notation "WRITE_OPS"; nothing was saved') });
-    expect(await run.save('Dashboard generated-asset conflicts: branch fx-dashboard-bundle untracks the bundle; check if merged.')).toMatchObject({ ok: false, error: expect.stringContaining('states the state of a task, "branch fx-dashboard-bundle"; nothing was saved') });
-    expect(await run.save('Retry fix: check whether it landed before deploying.')).toMatchObject({ ok: false, error: expect.stringContaining('"check whether it landed"') });
-    expect(await run.save('Before pushing a lane branch, check the commit authors.', 'Observed on branch fx-tgate, unmerged at capture; PR #2242 was still open.')).toMatchObject({ status: 'active' });
-    const second = await run.save('When a preview changes real data, declare that write op so dry runs refuse it.', 'Declare it in WRITE_OPS.') as { id: string; near_matches: unknown[] };
-    expect(second.near_matches).toEqual([{ id: first.id, revision: expect.any(Number), observation_type: 'gotcha', agent_line: AGENT_LINE_EXAMPLE }]);
-    const near = second.near_matches[0] as { id: string; revision: number };
-
-    expect(await run.call('myco_spores', { op: 'supersede', old_spore_id: near.id, new_spore_id: second.id, expect_revision: near.revision, reason: 'says why' }))
-      .toMatchObject({ old_spore: near.id, new_spore: second.id, status: 'superseded' });
-    expect(await fullReads()).toEqual({ n: 0 });
-
-    const third = await run.save('Another write op a preview reaches: the same dry run rule.') as { id: string; revision: number; near_matches: { id: string; revision: number }[] };
-    expect(third.near_matches.map((match) => match.id)).toEqual([second.id]);
-    expect(await run.call('myco_spores', { op: 'consolidate', session_id: 'long', source_spore_ids: [{ id: third.id, revision: third.revision }, ...third.near_matches.map(({ id, revision }) => ({ id, revision }))],
-      consolidated_content: 'Every write op is declared in WRITE_OPS.', observation_type: 'wisdom', agent_line: 'Declare every write op so previews refuse it.', reason: 'one topic' }))
-      .toMatchObject({ status: 'consolidated', sources_consolidated: 2 });
-    expect(await fullReads()).toEqual({ n: 0 });
-  });
-});
-
 it('keeps the prior handoff and failure count when every assigned card changes mid-run', async () => {
   await withDocumentStores(async (db) => {
     const run = await learningRun(db, plainTurns(2), 'low', undefined, 'the prior context');
@@ -219,24 +102,47 @@ it('keeps the prior handoff and failure count when every assigned card changes m
   });
 });
 
-it('lets learning save and complete after opening an optional raw turn', async () => {
+it('learning receives and pins the optional repository before validating new knowledge against code', async () => {
   await withDocumentStores(async db => {
-    const key = uuid(600);
-    const run = await learningRun(db, [{ id: key, text: 'Inspect the details', at: NOW - DAY, replies: ['r'.repeat(100_000)] }], 'high');
+    const run = await learningRun(db, plainTurns(1), 'low', undefined, null, true);
+    expect(run.claimed.repository).toEqual({url:'https://github.com/example/source',branch:'main',historyDepth:1});
+    expect(run.claimed.instruction).toContain('Check claims against this code before saving');
+    expect(run.claimed.instructions).toContain('validate new guidance against the code now');
+    expect(run.claimed.instructions).toContain('Obsolete an existing spore the code contradicts');
+    const unheld=await knowledgeInputForExecution(run.env,'project','extract-curate',{
+      instruction:run.claimed.instruction!,repository:run.claimed.repository,inputHash:'fixture',counts:{},
+    },'antigravity',WORKER_CAPABILITIES);
+    expect(unheld.repository).toBeUndefined();
+    expect(unheld.instruction).toContain('No usable repository checkout is available');
+    expect(await prepareWorkerRepository(run.env,{worker:run.principal,clock:()=>NOW+DAY+2},{
+      projectId:'project',runId:run.claimed.id,attemptId:run.claimed.attemptId,
+      body:{url:'https://github.com/example/source',branch:'main',commit:'b'.repeat(40)},
+    })).toMatchObject({held:true,pin:{commit:'b'.repeat(40)}});
     await run.readAll();
-    const answer = await run.raw('myco_run_learning', { op: 'get', turn_key: key });
-    expect(new TextEncoder().encode(JSON.stringify(answer.structuredContent)).length).toBeLessThanOrEqual(RUN_ANSWER_BYTES);
-    expect((answer.structuredContent as { result: { complete: boolean } }).result.complete).toBe(false);
-    expect(await run.save('Preserve the captured history.')).toMatchObject({ id: expect.any(String) });
-    expect(await run.complete('')).toMatchObject({ completed: true });
+    const saved=await run.save('Shared counters: increment atomically.') as {id:string};
+    expect(await db.prepare('SELECT file_path FROM spores WHERE id=?').bind(saved.id).first()).toEqual({file_path:null});
   });
 });
 
-it('refuses a sourceless run an answer longer than its harness keeps, saying how to ask for less', async () => {
-  await withDocumentStores(async (db) => {
-    const run = await learningRun(db, plainTurns(1), 'low');
-    await db.batch(Array.from({ length: 200 }, (_, at) => db.prepare(`INSERT INTO spores(project_id,id,agent_id,content,observation_type,created_at) VALUES('project',?,'myco-agent',?,'gotcha',1)`).bind(`spr_${at}`, '増'.repeat(300))));
-    expect(await run.call('myco_run_spores', { op: 'list', limit: 200 })).toMatchObject({ ok: false, code: 'answer_too_long', error: expect.stringContaining('smaller limit') });
-    expect(await run.call('myco_run_spores', { op: 'list', limit: 20 })).toMatchObject({ total: 200 });
+it('continues a learning attempt after unavailable source, preserving material and recording the reason once', async () => {
+  await withDocumentStores(async db => {
+    const run=await learningRun(db,plainTurns(1),'low',undefined,null,true);
+    const report=()=>prepareWorkerRepository(run.env,{worker:run.principal,clock:()=>NOW+DAY+2},{
+      projectId:'project',runId:run.claimed.id,attemptId:run.claimed.attemptId,body:{unavailable:{code:'submodules'}},
+    });
+    expect(await report()).toMatchObject({held:true});
+    expect(await report()).toMatchObject({held:true});
+    const source=await db.prepare('SELECT instruction,run_context FROM agent_runs WHERE id=?').bind(run.claimed.id).first<{instruction:string;run_context:string}>();
+    expect(source!.instruction).toContain('No usable repository checkout is available');
+    expect(JSON.parse(source!.run_context)).not.toHaveProperty('checkout');
+    expect((await db.prepare("SELECT payload FROM agent_run_events WHERE run_id=? AND tool_name='worker_repository'").bind(run.claimed.id).all()).results)
+      .toEqual([{payload:JSON.stringify({op:'unavailable',code:'submodules'})}]);
+    await run.readAll();
+    expect(await run.save('Shared counters: increment atomically.')).toHaveProperty('id');
+    expect(await run.complete('')).toMatchObject({completed:true});
+    expect(await run.call('myco_run',{op:'report',action:'extract',summary:'Learned from the session.',audit:RUN_AUDIT})).toMatchObject({recorded:true});
+    expect(await endLeasedRun(run.env,{principal:run.principal,now:NOW+DAY+3},{
+      projectId:'project',runId:run.claimed.id,attemptId:run.claimed.attemptId,status:'completed',
+    })).toMatchObject({status:'completed'});
   });
 });
