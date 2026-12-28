@@ -9,6 +9,7 @@ import { isRunningExecutable } from '../runtime/binary-resolution.js';
 import { getPluginVersion } from '../version.js';
 import { afterRunnerUpdate, outsideRunnerUpdate, RUNNER_UPDATE_WAIT_MS } from '../runner/update.js';
 import { systemRunner } from '../server/runner.js';
+import { OperatorBusy } from '../runtime/operator-lock.js';
 import { readDeploymentMembership } from '../member/registry.js';
 import { confirm, type Ask } from '../setup/prompt.js';
 import type { GitHubRelease } from './release-assets.js';
@@ -203,13 +204,15 @@ async function launch(options: OperatorOptions, job: Launch) {
   const action = job.replacement ? 'replace' : 'apply';
   let result;
   try {
+    // The program may first wait for another run on this machine that took the same update.
     result = await systemRunner().run(job.program, [...command, action, home, job.attempt],
-      { output: options.terminal, cwd: operatorHome(home), timeoutMs: RUNNER_UPDATE_WAIT_MS + SERVER_PROGRAM_TIMEOUT_MS, env: { ...process.env, MYCO_HOME: home, CI: 'true' } });
+      { output: options.terminal, cwd: operatorHome(home), timeoutMs: RUNNER_UPDATE_WAIT_MS + 2 * SERVER_PROGRAM_TIMEOUT_MS, env: { ...process.env, MYCO_HOME: home, CI: 'true' } });
   } finally {
     if (job.replacement) localHandoff(home, job.attempt).clear();
   }
   try { await operatorAction(options, async operator => operator.prune()); }
-  catch (error) { console.error('Could not clean up staged server programs:', error); }
+  // Whoever holds the lock cleans up at its own end.
+  catch (error) { if (!(error instanceof OperatorBusy)) console.error('Could not clean up staged server programs:', String(error)); }
   if (result.stdout) options.report?.(result.stdout.trim());
   if (result.code !== 0) throw new Error(result.stderr.trim() || `Server update interrupted. Run myco server update --target ${stateFor(options).kind}.`);
   if (job.replacement) await bindReplacement(options, job.replacement);

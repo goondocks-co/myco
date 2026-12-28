@@ -41,6 +41,8 @@ const CHECK_JITTER_MS = 30 * 60 * 1000;
 /** How long a job goes on before an update asked for meanwhile is looked for again, where the releases could not be read. */
 const ASKED_RETRY_MS = 5 * 60 * 1000;
 const FAILURE_BACKOFF_MS = 60 * 60 * 1000;
+/** After a new release was installed and put back for a reason that may pass. Each such try stops the runner and downloads the program. */
+const FAILED_TRIAL_RETRY_MS = 6 * 60 * 60 * 1000;
 const MAX_FAILURE_BACKOFF_MS = 24 * 60 * 60 * 1000;
 const PROBE_TIMEOUT_MS = 30_000;
 const TX_DEADLINE_MS = 3 * 60 * 1000;
@@ -178,6 +180,7 @@ export function finishRunnerUpdate(tx: RunnerUpdateTransaction, result: RunnerUp
       return true;
     }
     if (result === 'rolled_back' && state.transaction.withoutWork === undefined) blockRunnerUpdateVersion(state, tx.toVersion, reason ?? 'updated runner failed health', at);
+    if (result === 'failed') state.nextCheckAt = Math.max(state.nextCheckAt, at + FAILED_TRIAL_RETRY_MS);
     state.cleanup = {
       currentVersion: result === 'updated' ? tx.toVersion : tx.fromVersion,
       ...(result === 'updated' ? { previousVersion: tx.fromVersion } : { failedVersion: tx.toVersion }),

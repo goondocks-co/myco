@@ -36,7 +36,7 @@ export type Change = {
   automatic: boolean;
   job: Journal | null; receipt?: Evidence; equal: boolean; rollback: boolean;
 };
-export type Database = Pick<OperatorDatabase, 'read' | 'write' | 'live' | 'confirm' | 'tracked'> & {
+export type Database = Pick<OperatorDatabase, 'read' | 'write' | 'live' | 'confirm' | 'tracked' | 'ended'> & {
   target: OperatorTarget;
   recovery: string;
   manual?: (row: Snapshot | null, binding: Binding | null) => Promise<true | Launch | undefined>;

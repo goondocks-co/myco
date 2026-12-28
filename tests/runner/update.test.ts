@@ -144,6 +144,10 @@ describe('runner release handoff', () => {
     expect(fs.readdirSync(path.join(f.home, 'bin', 'versions')).sort()).toEqual([priorGood, from]);
     expect(readRunnerUpdateState(f.home).cleanup).toBeUndefined();
     expect(JSON.parse(fs.readFileSync(path.join(f.home, 'install.json'), 'utf8'))).toEqual(previousMarker);
+    // By itself it waits hours, since each try stops the runner; a person's request below does not wait.
+    const failedAt = readRunnerUpdateState(f.home).lastResults!['https://deployment.invalid']!.at;
+    expect(await f.updater({ now: () => failedAt + 5 * 3_600_000, fetch: (() => { throw new Error('looked too soon'); }) as unknown as typeof fetch }).idle()).toBe('continue');
+    expect(readRunnerUpdateState(f.home).failures).toBe(0);
     expect((await controller.check()).latestVersion).toBe(to);
     expect(readRunnerUpdateState(f.home).blockedVersions?.[to]).toBeUndefined();
     controller.onContact({ updateRequest: { id: 'retry-failed-release', requestedAt: 1100, clearBlock: true } });

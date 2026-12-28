@@ -9,6 +9,7 @@ import type { ServerHold } from '../member/server-hold.js';
 import { operatorState, requireTarget, sameTarget, type Binding, type Journal } from '../runtime/operator-state.js';
 import { afterRunnerUpdate, outsideRunnerUpdate } from '../runner/update.js';
 import { ReleaseSourceUnavailable } from './release-resolver.js';
+import { SERVER_PROGRAM_TIMEOUT_MS } from './operator-kick.js';
 import type { GitHubRelease } from './release-assets.js';
 import { readServerReleases, resolve, resumeProgram, stage, verifiedProgram } from './server-release.js';
 import { operatorFor, stateFor, type Database, type HostedOptions, type Launch, type Operator, type OperatorOptions, type Mode, type Snapshot } from './operator-target.js';
@@ -20,17 +21,18 @@ export class OperatorMaintenance extends Error {
 /** This machine's login to the server is missing or over: only signing in again replaces it. */
 export class OperatorSignedOut extends Error {}
 
-/** One action under the operation lock. A person's (`waits`) takes its turn after another; one that starts by itself is tried again later. */
-export async function operatorAction<T>(options: OperatorOptions, run: (operator: Operator) => Promise<T>, waits = false) {
+/** One action under the operation lock. A person's (`waits`, or how long at most) takes its turn after another; one that starts by itself is tried again later. */
+export async function operatorAction<T>(options: OperatorOptions, run: (operator: Operator) => Promise<T>, waits: boolean | number = false) {
   const home = options.mycoHome;
   const { kind, operatorNotice } = stateFor(options);
-  return (waits ? awaitOperatorLock<T> : withOperatorLock<T>)(home, kind, async () => {
+  const action = async () => {
     try { return await run(operatorFor(options)); }
     catch (error) {
       if (error instanceof OperatorRefusal) operatorNotice.write(home, { message: error.message });
       throw error;
     }
-  });
+  };
+  return waits ? awaitOperatorLock(home, kind, action, waits === true ? {} : { limitMs: waits }) : withOperatorLock(home, kind, action);
 }
 
 export async function preflight(operator: Operator, options: OperatorOptions) {
@@ -326,16 +328,28 @@ export async function rollbackServer(options: HostedOptions) {
   }, true);
 }
 
-/** Only the selected release may deploy. */
+/**
+ * Only the selected release may deploy. The lock is free while this program starts, so another run on this machine, such as
+ * its runner's, can take the same update first: this one waits its turn, and what the other one finished stands.
+ */
 export async function runServerProgram(options: OperatorOptions, attempt: string) {
   const home = options.mycoHome;
   await afterRunnerUpdate(home, options.runnerWait);
   await operatorAction(options, async operator => {
-    const job = stateFor(options).readAttempt(home);
-    if (!job || attempt !== job.attempt || job.protocol !== SERVER_UPDATE_PROTOCOL ||
+    const { kind, readAttempt } = stateFor(options);
+    const job = readAttempt(home);
+    if (!job) {
+      const result = await (await operator.connect()).ended(attempt);
+      if (result !== 'updated' && result !== 'no_update') {
+        throw new Error(`The server update to ${getPluginVersion()} has already ended: ${result ?? 'no result recorded'}. Run myco server update --target ${kind}.`);
+      }
+      options.report?.(`Server update ${getPluginVersion()}: ${result}`);
+      return;
+    }
+    if (attempt !== job.attempt || job.protocol !== SERVER_UPDATE_PROTOCOL ||
         job.release !== getPluginVersion() || !await verifiedProgram(options, job)) {
       throw new Error('Wrong server update program or protocol.');
     }
     await outsideRunnerUpdate(home, () => settleAttempt(operator, options, 'apply'), options.runnerWait);
-  });
+  }, SERVER_PROGRAM_TIMEOUT_MS);
 }
