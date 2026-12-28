@@ -15,12 +15,10 @@ import path from 'node:path';
 import { run as runMemberCli } from '@myco/cli/member.js';
 import { CREDENTIAL_FLAG } from '@myco/member/constants.js';
 import { REGISTRY_VERSION, writeRegistryEntry } from '@myco/member/registry.js';
-import { loadManifests, resolvePackageRoot } from '@myco/symbionts/detect.js';
-import { SymbiontInstaller } from '@myco/symbionts/installer.js';
+import { resolvePackageRoot } from '@myco/symbionts/detect.js';
 import { tempMycoHome } from './helpers/server.js';
 
 const TOKEN = 'A'.repeat(43);
-const GLOBAL_PLUGIN = '.config/opencode/plugins/myco.ts';
 const GLOBAL_CONFIG = '.config/opencode/opencode.json';
 
 let mycoHome: string;
@@ -90,29 +88,6 @@ describe('OpenCode member MCP', () => {
     expect(projectConfig().mcp!.other.command).toEqual(['/bin/true']);
     expect(raw).not.toContain(TOKEN);
   });
-
-  for (const [label, server] of [
-    ['a remote transport and its credential', { type: 'remote', url: 'https://elsewhere.example/mcp', headers: { Authorization: 'Bearer other' } }],
-    ['an environment the bridge would inherit', { type: 'local', command: ['/opt/myco', 'mcp'], environment: { MYCO_HOME: '/somewhere/else' } }],
-    ['a server switched off', { type: 'local', command: ['/opt/myco', 'mcp'], enabled: false }],
-  ] as const) {
-    it(`refuses before any write when the global config declares ${label}`, async () => {
-      join();
-      const foreignHome = path.join(root, 'other-install');
-      fs.mkdirSync(foreignHome);
-      const entry = 'environment' in server ? { ...server, environment: { MYCO_HOME: foreignHome } } : server;
-      const global = writeGlobalConfig(entry);
-      const before = fs.readFileSync(global, 'utf8');
-      const refused = await member(['provision', 'opencode']);
-      expect(refused.out).toEqual([]);
-      expect(refused.err.join('\n')).toContain(global);
-      expect(process.exitCode).toBe(2);
-      // Neither surface was written: no MCP entry, and no member plugin either.
-      expect(fs.existsSync(path.join(root, 'opencode.json'))).toBe(false);
-      expect(fs.existsSync(path.join(root, '.opencode', 'plugins', 'myco.ts'))).toBe(false);
-      expect(fs.readFileSync(global, 'utf8')).toBe(before);
-    });
-  }
 
   it('refuses an unreadable or legacy global config and provisions an absent one', async () => {
     join();

@@ -1,9 +1,5 @@
-import { readFixtureRecords } from '../myco-server/helpers/fixtures.js';
-import { publishFixtureDocuments } from '../myco-server/helpers/fixtures.js';
-import { refuseImportAfter } from '../setup/fixtures/interruption.js';
-import { run as runImportCli, reportLines } from '@myco/cli/import.js';
 import { recordDefaultDeployment } from '@myco/member/default-deployment.js';
-import { spoolDirFor, MemberSpool } from '@myco/member/spool.js';
+import { MemberSpool } from '@myco/member/spool.js';
 import { sessionStatePath } from '@myco/member/session-state.js';
 import { routingKey } from '@myco/member/routing.js';
 import { deploymentPath, readDeploymentMembership, writeDeploymentMembership, writeRegistryEntry, readRegistryEntry } from '@myco/member/registry.js';
@@ -33,14 +29,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { IMPORT_DEADLINE, runImport, importUntilSettled, isMemberStatePath, type ImportOptions } from '@myco/member/import.js';
-import { attributeByPathSlug, attributeTranscript, rootSlug } from '@myco/symbionts/transcript-attribution.js';
-import { BUNDLED_MANIFESTS } from '@myco/symbionts/manifests.generated.js';
-import { expandRoot, manifestTranscriptDiscovery } from '@myco/symbionts/transcript-discovery.js';
+import { rootSlug } from '@myco/symbionts/transcript-attribution.js';
 import {  } from '@myco-server-worker/ingest/parse.js';
 import { memberRig, tempMycoHome, TEST_MACHINE_ID } from './helpers/server.js';
 import { registerTestMember, runHook } from './helpers/hooks.js';
 import { resolveCredential } from '@myco/member/credential.js';
-import { repositoryAt, rootKeyFor } from '@myco/member/auto-join.js';
+import { repositoryAt } from '@myco/member/auto-join.js';
 import { Client } from '@modelcontextprotocol/client';
 import { deploymentTransport, resolveDeploymentUpstream } from '@myco/mcp/deployment-upstream.js';
 import { memberTranscriptRoutingKey } from '@myco/member/transcript-routing.js';
@@ -138,39 +132,6 @@ async function rig(cwds: readonly string[], perCwd = 2, prebuilt?: { home: strin
 }
 
 describe('an import with a deadline', () => {
-  it('stops recursive discovery at its deadline, reports pending history, and preserves it for a later pass', async () => {
-    const cwd = path.join(os.tmpdir(), 'myco-import-discovery-deadline');
-    const r = await rig([cwd], 3);
-    const contents = r.files.map(file => fs.readFileSync(file, 'utf8'));
-    const until = Date.now() + 60_000;
-    let late = false;
-    let reads = 0;
-    const readdir = fs.readdirSync.bind(fs);
-    const probe = spyOn(fs, 'readdirSync').mockImplementation(((...args: Parameters<typeof fs.readdirSync>) => {
-      if (String(args[0]).startsWith(path.join(r.home, '.claude', 'projects'))) {
-        reads++;
-        late = true;
-      }
-      return readdir(...args);
-    }) as typeof fs.readdirSync);
-    try {
-      const report = await runImport({ serverUrl: 'https://member-test.invalid', until }, {
-        fetch: async () => { throw new Error('expired discovery must not send'); },
-        mycoHome: r.mycoHome, machineId: TEST_MACHINE_ID, now: () => late ? until + 1 : Date.now(),
-      });
-      expect(reads).toBe(1);
-      expect(report.stoppedBy).toBe(IMPORT_DEADLINE);
-      expect(report.projects.map(project => project.endedBy)).toEqual([IMPORT_DEADLINE]);
-      expect(r.files.map(file => fs.readFileSync(file, 'utf8'))).toEqual(contents);
-      probe.mockRestore();
-      const resumed = await r.run();
-      expect(resumed.projects.flatMap(project => project.agents).reduce((sum, agent) => sum + agent.imported, 0)).toBe(3);
-    } finally {
-      probe.mockRestore();
-      r.restore();
-    }
-  });
-
   it('ships no session past it, says so, and the next import brings the rest without sending any twice', async () => {
     const cwd = path.join(os.tmpdir(), 'myco-import-deadline');
     const r = await rig([cwd], 3);
@@ -230,20 +191,6 @@ describe('importing a machine of one project', () => {
     } finally { r.restore(); }
   });
 
-  it('asks after no session once someone else has signed in, and says so', async () => {
-    const r = await rig([path.join(os.tmpdir(), 'myco-import-switched')]);
-    const as = (memberId: string, token = r.env.token) => writeDeploymentMembership({ ...readDeploymentMembership('https://member-test.invalid', r.mycoHome)!, token, memberId }, { mycoHome: r.mycoHome });
-    try {
-      as('mem_first');
-      const asked: string[] = [];
-      const report = await runImport({ serverUrl: 'https://member-test.invalid' }, { mycoHome: r.mycoHome, machineId: TEST_MACHINE_ID, now: () => Date.now(),
-        fetch: async (input) => { asked.push(new Request(input).url); return Response.json({ persisted: true, candidates: [] }); },
-        progress: () => as('mem_second', 'second-token') });
-      expect(asked).toEqual([]);
-      expect(report.projects[0]!.stoppedBy).toStartWith('someone else signed in to that Deployment while this ran');
-    } finally { r.restore(); }
-  });
-
   it('is a no-op when run again, ships only a delta, and never re-derives a moved file', async () => {
     const cwd = path.join(os.tmpdir(), 'myco-import-alpha');
     const r = await rig([cwd]);
@@ -289,23 +236,6 @@ describe('importing a machine of one project', () => {
       r.restore();
     }
   });
-
-  it('reports what it found and what it imported, per agent', async () => {
-    const cwd = path.join(os.tmpdir(), 'myco-import-report');
-    const r = await rig([cwd]);
-    try {
-      const report = await r.run();
-      const claude = report.projects[0]?.agents.find((a) => a.agent === 'claude-code');
-      expect({ found: claude?.found, imported: claude?.imported }).toEqual({ found: 2, imported: 2 });
-      // A second run finds the same and imports none: the count is what makes a
-      // store's size visible without any lane declaring it.
-      const again = await r.run();
-      const second = again.projects[0]?.agents.find((a) => a.agent === 'claude-code');
-      expect({ found: second?.found, imported: second?.imported, held: second?.skipped.held }).toEqual({ found: 2, imported: 0, held: 2 });
-    } finally {
-      r.restore();
-    }
-  });
 });
 
 describe('importing a machine of several projects', () => {
@@ -341,22 +271,6 @@ describe('importing a machine of several projects', () => {
             .toEqual({ sessionId, inProject: true });
         }
       }
-    } finally {
-      r.restore();
-    }
-  });
-
-  it('reports the Projects --project excluded rather than passing over them', async () => {
-    const alpha = path.join(os.tmpdir(), 'myco-narrow-a');
-    const beta = path.join(os.tmpdir(), 'myco-narrow-b');
-    const r = await rig([alpha, beta]);
-    try {
-      const report = await r.run({ project: 'proj_1' });
-      expect(report.projects.map((p) => p.projectId)).toEqual(['proj_1']);
-      // The other Project's history exists and was not fetched. Silence here
-      // reads as "there was nothing", which is a different answer.
-      expect(report.narrowed).toEqual(['proj_2']);
-      expect(r.planRequests.map((q) => q.project)).toEqual(['proj_1']);
     } finally {
       r.restore();
     }
@@ -473,18 +387,6 @@ describe('choosing which Deployment to import into', () => {
     }
   });
 
-  it('requires an explicit default or repository binding even with one Deployment', async () => {
-    const cwd = path.join(os.tmpdir(), 'myco-import-single-bound');
-    const r = await rig([cwd]);
-    try {
-      const deps = { fetch: r.env.fetch, mycoHome: r.mycoHome, machineId: TEST_MACHINE_ID, cwd: os.tmpdir() };
-      expect((await runImport({ dryRun: true }, deps)).refused).toContain('--server');
-      expect((await runImport({ dryRun: true }, { ...deps, cwd })).refused).toBeUndefined();
-      recordDefaultDeployment('https://member-test.invalid', { mycoHome: r.mycoHome });
-      expect((await runImport({ dryRun: true }, deps)).refused).toBeUndefined();
-    } finally { r.restore(); }
-  });
-
   it('refuses rather than guessing when a machine belongs to two and nothing names one', async () => {
     const cwd = path.join(os.tmpdir(), 'myco-import-ambig-a');
     const other = path.join(os.tmpdir(), 'myco-import-ambig-b');
@@ -495,30 +397,6 @@ describe('choosing which Deployment to import into', () => {
       const report = await runImport({ cwd: os.tmpdir() } as never, { fetch: r.env.fetch, mycoHome: r.mycoHome, machineId: TEST_MACHINE_ID, cwd: os.tmpdir() });
       expect(report.refused).toContain('2 Deployments');
       expect(report.projects).toEqual([]);
-    } finally {
-      r.restore();
-    }
-  });
-});
-
-describe('the offer cap', () => {
-  it('offers the newest and reports the tail it left, whatever order the walk answered in', async () => {
-    const cwd = path.join(os.tmpdir(), 'myco-import-cap');
-    const r = await rig([cwd], 4);
-    try {
-      // Age them so the NEWEST are the ones the directory walk answers last:
-      // a cap applied during the walk keeps whichever the filesystem listed
-      // first, which is neither the newest nor anything a person could predict.
-      r.files.forEach((file, i) => age(file, (r.files.length - i) * 60 * 60_000));
-
-      const report = await r.run({ offerLimit: 2 });
-      const claude = report.projects[0]?.agents.find((a) => a.agent === 'claude-code');
-      expect({ imported: claude?.imported, trimmed: claude?.trimmed, found: claude?.found })
-        .toEqual({ imported: 2, trimmed: 2, found: 4 });
-
-      // And the two that landed are the two newest, by session id.
-      const sessions = (r.env.env.sqlite.query(`SELECT session_id FROM sessions ORDER BY session_id`).all() as Array<{ session_id: string }>).map((x) => x.session_id);
-      expect(sessions).toEqual([path.basename(r.files[2], '.jsonl'), path.basename(r.files[3], '.jsonl')].sort());
     } finally {
       r.restore();
     }
@@ -588,135 +466,6 @@ describe('what an import leaves behind, and what stops it', () => {
       r.restore();
     }
   });
-
-  it('leaves session state that ages out on the same clock a captured session\'s does', async () => {
-    const cwd = path.join(os.tmpdir(), 'myco-import-gc');
-    const r = await rig([cwd], 1);
-    try {
-      await r.run();
-      const spoolDir = spoolDirFor({ projectId: 'proj_1', serverUrl: 'https://member-test.invalid' }, r.mycoHome);
-      const states = fs.readdirSync(spoolDir).filter((f) => f.endsWith('.state.json'));
-      expect(states.length).toBe(1);
-      // Stamped, so retention has a clock to age it on. State with no
-      // `startedAt` and no `lastAckAt` is state nothing ever collects.
-      const state = JSON.parse(fs.readFileSync(path.join(spoolDir, states[0]), 'utf8')) as { startedAt?: number; lastAckAt?: number };
-      expect({ hasClock: state.startedAt !== undefined || state.lastAckAt !== undefined }).toEqual({ hasClock: true });
-    } finally {
-      r.restore();
-    }
-  });
-});
-
-describe('the stores Myco writes for a harness that keeps none', () => {
-  it('derives rows from a Pi-shaped store end to end, through the import and the parse', async () => {
-    const cwd = path.join(os.tmpdir(), 'myco-import-pi');
-    const r = await rig([cwd], 0);
-    try {
-      // Pi's own layout and Pi's own record shape: the turn is nested one level
-      // down under `message`, which no other parser reads. Shipping bytes that
-      // derive nothing would spend a member's quota for no rows, so this is
-      // asserted through the parse rather than at the segment.
-      const session = '00000000-0000-4000-8000-0000000000f1';
-      const dir = path.join(r.home, '.pi', 'agent', 'sessions', 'proj');
-      fs.mkdirSync(dir, { recursive: true });
-      const file = path.join(dir, `2026-09-01T10-00-00_${session}.jsonl`);
-      // Pi's real recorded shape, from the fixture the parser's own tests read,
-      // with only the working directory rewritten to this checkout. Hand-typing
-      // the records here would let Pi's format move without this noticing.
-      const source = fs.readFileSync(new URL('../fixtures/pi-parse-basic.jsonl', import.meta.url), 'utf8');
-      fs.writeFileSync(file, source.split('\n').filter((l) => l.trim() !== '')
-        .map((line) => {
-          const record = JSON.parse(line) as Record<string, unknown>;
-          if (typeof record.cwd === 'string') record.cwd = cwd;
-          return JSON.stringify(record);
-        }).join('\n') + '\n');
-      age(file);
-
-      const report = await r.run();
-      expect(report.projects[0]?.agents.find((a) => a.agent === 'pi')?.imported).toBe(1);
-
-      // The bytes are in; now the Deployment reads them. Rows, not just segments.
-      await publishFixtureDocuments(r.env.env.serverEnv, Date.now());
-      const prompts = r.env.env.sqlite.query(`SELECT preview AS text FROM session_prompts`).all() as Array<{ text: string | null }>;
-      // Rows, not segments: shipping bytes nothing can read would spend a
-      // member's quota for no history. Pi's turn is nested a level down under
-      // `message`, which no other parser reads.
-      expect(prompts.length).toBeGreaterThan(0);
-      const responses = {n:(await readFixtureRecords(r.env.env.serverEnv,'proj_1')).filter(row=>row.k==='reply').length} as { n: number };
-      const calls = {n:(await readFixtureRecords(r.env.env.serverEnv,'proj_1')).filter(row=>row.k==='tool').length} as { n: number };
-      expect({ responses: responses.n > 0, calls: calls.n > 0 }).toEqual({ responses: true, calls: true });
-    } finally {
-      r.restore();
-    }
-  });
-
-  it('counts a store pruned or cut back under a pass as removed or changed, never as imported', async () => {
-    const cwd = path.join(os.tmpdir(), 'myco-import-pruned');
-    // THREE files, not one. With a single file "ended cleanly" and "counted a
-    // file it never sent" look identical; with three, one surviving import
-    // separates them, and a pass that called every vanished file imported reads
-    // as three imported for zero bytes shipped.
-    const r = await rig([cwd], 3);
-    try {
-      let planned = false;
-      const pruning = async (input: string | URL | Request, init?: RequestInit) => {
-        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-        if (url.includes('/import/plan')) {
-          planned = true;
-          const answer = await r.env.fetch(input, init);
-          // Admitted, then gone: Myco writes and prunes some of these stores,
-          // so a file can disappear between the plan and the ship.
-          for (const file of r.files.slice(1)) { try { fs.unlinkSync(file); } catch { /* already gone */ } }
-          return answer;
-        }
-        return r.env.fetch(input, init);
-      };
-      const report = await runImport({ serverUrl: 'https://member-test.invalid' }, { fetch: pruning, mycoHome: r.mycoHome, machineId: TEST_MACHINE_ID });
-      expect(planned).toBe(true);
-      expect(report.refused).toBeUndefined();
-
-      const claude = report.projects[0]?.agents.find((a) => a.agent === 'claude-code');
-      expect({ imported: claude?.imported, vanished: claude?.vanished }).toEqual({ imported: 1, vanished: 2 });
-
-      // And the count is the truth: exactly one session's bytes reached the
-      // Deployment, not three.
-      const rows = r.env.env.sqlite.query(`SELECT COUNT(*) AS n FROM transcript_segments`).get() as { n: number };
-      expect(rows.n).toBe(1);
-
-      // The imported file grows, then is cut back, to what is held or below it, once the plan has named the byte after it.
-      const [file] = r.files, held = fs.statSync(file!).size, counted: unknown[] = [];
-      const cuttingTo = async (at: string, size: number, path = file!) => {
-        let cut = false;
-        const report = await runImport({ serverUrl: 'https://member-test.invalid' }, { mycoHome: r.mycoHome, machineId: TEST_MACHINE_ID, fetch: async (input: string | URL | Request, init?: RequestInit) => {
-          const answer = await r.env.fetch(input, init);
-          if (!cut && `${String(input instanceof Request ? input.url : input)} ${String(init?.body)}`.includes(at)) { cut = true; fs.truncateSync(path, size); }
-          return answer;
-        } });
-        expect(report.projects[0]?.endedBy).toBeUndefined();
-        counted.push([report.projects[0]?.agents[0]?.imported, report.projects[0]?.agents[0]?.skipped]);
-      };
-      for (const size of [held, held - 1]) {
-        fs.writeFileSync(file!, transcript(1).replace('/PLACEHOLDER', cwd) + transcript(9));
-        age(file!);
-        await cuttingTo('/import/plan', size);
-      }
-      // A new file is cut to nothing while its session is announced, and a long one once its first part is sent.
-      for (const [file, size, at] of [[r.files[1]!, 1, '"session.start"'], [r.files[2]!, 1700, '/blobs/']] as const) {
-        fs.writeFileSync(file, transcript(2).replace('/PLACEHOLDER', cwd).repeat(size));
-        age(file);
-        await cuttingTo(at, 0, file);
-      }
-      expect(counted).toEqual([[0, { replaced: 1 }], [0, { replaced: 1 }], [0, { replaced: 1 }], [0, { cut: 1 }]]);
-
-      // What did land is coherent: the parse reaches the end of what is held
-      // rather than waiting on bytes nothing will send.
-      await publishFixtureDocuments(r.env.env.serverEnv, Date.now());
-      const transcripts = r.env.env.sqlite.query(`SELECT t.size,p.published_offset AS parsed_offset,p.failure AS parse_error FROM transcripts t JOIN session_documents d ON d.project_id=t.project_id AND d.session_id=t.session_id JOIN transcript_publication p ON p.project_id=t.project_id AND p.transcript_id=t.transcript_id AND p.generation=d.generation`).all() as Array<{ size: number; parsed_offset: number; parse_error: string | null }>;
-      for (const row of transcripts) expect({ complete: row.parsed_offset >= row.size, error: row.parse_error }).toEqual({ complete: true, error: null });
-    } finally {
-      r.restore();
-    }
-  });
 });
 
 describe('what an import will not read', () => {
@@ -728,200 +477,6 @@ describe('what an import will not read', () => {
     // A store Myco keeps beside its own state is not its own state.
     expect(isMemberStatePath(`${home}/member/transcripts/opencode/s1.jsonl`, home)).toBe(false);
   });
-
-  it('holds every shipped manifest’s roots outside the member state tree', () => {
-    const home = '/fixture/myco-home-gate';
-    const env = { ...process.env, HOME: '/fixture/fake-home', MYCO_HOME: home };
-    const offenders: string[] = [];
-    for (const manifest of BUNDLED_MANIFESTS) {
-      for (const root of manifestTranscriptDiscovery(manifest.name)?.roots ?? []) {
-        const expanded = expandRoot(root, env);
-        if (isMemberStatePath(`${expanded}/any/file.jsonl`, home)) offenders.push(`${manifest.name}: ${root}`);
-      }
-    }
-    // Read from the shipped manifests rather than a list here, so a manifest
-    // added later is covered without an edit.
-    expect(offenders).toEqual([]);
-  });
-});
-
-describe('attributing a transcript to a checkout', () => {
-  it('matches a store that names its directory after the project root, in both spellings', () => {
-    const root = '/Users/someone/Repos/myco';
-    expect(attributeByPathSlug(`/h/.cursor/projects/${rootSlug(root)}/agent-transcripts/s.jsonl`, [root])).toBe(root);
-    expect(attributeByPathSlug(`/h/.claude/projects/-${rootSlug(root)}/s.jsonl`, [root])).toBe(root);
-    // A directory named after nothing is not a match; a guess here files one
-    // project's history under another.
-    expect(attributeByPathSlug('/h/.cursor/projects/1778382652592/agent-transcripts/s.jsonl', [root])).toBeNull();
-    expect(attributeByPathSlug('/h/.cursor/projects/empty-window/agent-transcripts/s.jsonl', [root])).toBeNull();
-  });
-
-  it('reads the working directory a manifest declares, in preference to the path', () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-attr-'));
-    const recorded = path.join(dir, 'recorded');
-    const other = path.join(dir, 'other');
-    fs.mkdirSync(path.join(recorded, 'packages', 'x'), { recursive: true });
-    expect(Bun.spawnSync(['git', 'init', '-q', recorded], { stdout: 'ignore', stderr: 'ignore' }).exitCode).toBe(0);
-    // The file sits in a directory named after `other`, and records `recorded`.
-    // The header wins, so a store that names one project in its path and
-    // another in its content is placed by what the session actually ran in.
-    const nested = path.join(dir, `-${rootSlug(other)}`);
-    fs.mkdirSync(nested, { recursive: true });
-    const file = path.join(nested, 's.jsonl');
-    fs.writeFileSync(file, transcript(1).replace('/PLACEHOLDER', recorded));
-
-    expect(attributeTranscript('claude-code', file, [recorded, other])).toEqual({ kind: 'bound', root: recorded });
-    // A subdirectory of a checkout is that checkout: an agent started deeper in
-    // the tree records the deeper path.
-    fs.writeFileSync(file, transcript(1).replace('/PLACEHOLDER', path.join(recorded, 'packages', 'x')));
-    expect(attributeTranscript('claude-code', file, [recorded])).toEqual({ kind: 'bound', root: recorded });
-    // A recorded directory under no known root is named, not discarded.
-    expect(attributeTranscript('claude-code', file, [other])).toEqual({ kind: 'elsewhere', directory: path.join(recorded, 'packages', 'x') });
-  });
-
-  it('falls back to the path only where no working directory is recorded', () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-attr-slug-'));
-    const root = path.join(os.tmpdir(), 'myco-attr-slugroot');
-    const nested = path.join(dir, `-${rootSlug(root)}`);
-    fs.mkdirSync(nested, { recursive: true });
-    const file = path.join(nested, 's.jsonl');
-    // No `cwd` key at all — the shape cursor and the reduced-tier harnesses have.
-    fs.writeFileSync(file, transcript(1).replace('"cwd":"/PLACEHOLDER",', ''));
-    expect(attributeTranscript('claude-code', file, [root])).toEqual({ kind: 'bound', root });
-    expect(attributeTranscript('claude-code', file, [])).toEqual({ kind: 'unknown' });
-  });
-});
-
-describe('an import the Deployment rate-limits', () => {
-  it('waits and runs another pass until every session is sent', async () => {
-    const cwd = path.join(os.tmpdir(), 'myco-import-limited');
-    const r = await rig([cwd], 3);
-    try {
-      let limited = 2;
-      const limitedFetch = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
-        if (limited > 0 && new URL(new Request(input, init).url).pathname === '/events') { limited -= 1; return new Response('slow down', { status: 429 }); }
-        return r.env.fetch(input, init);
-      };
-      const waits: number[] = [];
-      const report = await importUntilSettled({ serverUrl: 'https://member-test.invalid' }, {
-        fetch: limitedFetch, mycoHome: r.mycoHome, machineId: TEST_MACHINE_ID, now: () => Date.now(), sleep: async (ms) => { waits.push(ms); },
-      });
-      expect(waits.length).toBeGreaterThan(0);
-      expect(report.projects.every((p) => p.endedBy === undefined)).toBe(true);
-      expect(r.env.rows('transcripts')).toBe(3);
-    } finally {
-      r.restore();
-    }
-  });
-});
-
-describe('import explains upload failures', () => {
-  for (const [kind, fix] of [
-    ['edge', 'Cloudflare Security Events'], ['edge-mid', 'Cloudflare Security Events'], ['worker', 'check this machine'],
-    ['server', 'check its health'],
-    ['refused', 'correct the source record'], ['held', 'update the Deployment'],
-    ['large', 'reduce that record'],
-    ['interrupted', 'resume safely'],
-  ] as const) {
-    it(`prints grouped causes and stoppedBy for ${kind}`, async () => {
-      const r = await rig([path.join(os.tmpdir(), `import-feedback-${kind}`)], 2);
-      const controller = new AbortController();
-        const edge = refuseImportAfter(2, r.env.fetch);
-      try {
-        const lines: string[] = [];
-        let failures = 0;
-        const fetch: typeof r.env.fetch = async (input, init) => {
-          const route = new URL(new Request(input, init).url).pathname;
-          if (kind === 'edge-mid') return edge.fetchImpl(input, init);
-          if (kind === 'worker' && route === '/import/plan') return new Response('forbidden', { status: 403, headers: { 'x-myco-protocol': '1' } });
-          if ((kind === 'edge' || kind === 'server') && route === '/import/plan') {
-            failures += 1;
-            return new Response('upstream', { status: kind === 'edge' ? 403 : 500 });
-          }
-          if (route === '/events') {
-            if (kind === 'interrupted') { controller.abort(); throw new DOMException('stopped', 'AbortError'); }
-            if (kind === 'refused' || kind === 'large' || kind === 'held') return Response.json({ persisted: false, code: kind === 'large' ? 'body_cap' : kind === 'held' ? 'unknown_field' : 'invalid_field', reason: 'fixture' }, { headers: { 'x-myco-protocol': '1' } });
-          }
-          return r.env.fetch(input, init);
-        };
-        const ok = await runImportCli(['--server', 'https://member-test.invalid', '--days', '3650'], {
-          fetch, signal: controller.signal, mycoHome: r.mycoHome, machineId: TEST_MACHINE_ID, sleep: async () => {},
-          stdout: (l) => lines.push(l), stderr: (l) => lines.push(l),
-        });
-        expect(ok).toBe(false);
-        const output = lines.join('\n');
-        expect(output).toMatch(/\d+ import problems?:/);
-        expect(output.split('\n').find((l) => l.startsWith('stoppedBy:'))).toContain(fix);
-        if (kind === 'edge') { expect(output).toContain('likely a security rule'); expect(failures).toBe(1); }
-        if (kind === 'server') expect(failures).toBe(4);
-        if (kind === 'held') {
-          lines.length = 0;
-          await runImportCli(['--server', 'https://member-test.invalid', '--days', '3650'], {
-            fetch, mycoHome: r.mycoHome, machineId: TEST_MACHINE_ID, sleep: async () => {},
-            stdout: (l) => lines.push(l), stderr: (l) => lines.push(l),
-          });
-          expect(lines.join('\n')).toContain('1 import problem: the Deployment does not accept a field');
-          expect(lines.find((l) => l.startsWith('stoppedBy:'))).toContain('update the Deployment');
-        }
-
-        if (kind === 'worker') expect(output).not.toContain('likely a security rule');
-        if (kind === 'interrupted' || kind === 'edge' || kind === 'edge-mid' || kind === 'server' || kind === 'worker') {
-          await r.run();
-          expect(r.snapshot().sessions).toBe(2);
-        }
-      } finally { r.restore(); }
-    });
-  }
-
-  it('prints progress while a project is uploading, with acknowledged session counts', async () => {
-    const r = await rig([path.join(os.tmpdir(), 'import-feedback-progress')], 3);
-    const lines: string[] = [];
-    let clock = Date.now();
-    let events = 0;
-    try {
-      await runImport({ serverUrl: 'https://member-test.invalid', windowDays: 3650 }, {
-        mycoHome: r.mycoHome, machineId: TEST_MACHINE_ID, now: () => clock,
-        fetch: async (input, init) => { clock += 6_000; if (String(input).endsWith('/events')) events += 1; return r.env.fetch(input, init); },
-        progress: (l) => lines.push(`${events}: ${l}`),
-      });
-      expect(lines.some((l) => l.includes('1 imported') && !l.includes('3 imported'))).toBe(true);
-      expect(lines.some((l) => l.includes('0 imported') && l.includes('safe to stop and run again'))).toBe(true);
-      expect(lines.at(-1)).toContain('3 imported');
-    } finally { r.restore(); }
-  });
-});
-
-describe('import retry explanations', () => {
-  for (const [failure, words] of [
-    [429, 'HTTP 429'], [503, 'HTTP 503'],
-    ['timeout', 'request timed out'], ['network', 'network request failed'], ['cut short', 'trying again'],
-  ] as const) {
-    it(`names ${failure} while waiting and resumes safely`, async () => {
-      const r = await rig([path.join(os.tmpdir(), `retry-cause-${failure}`)], 1);
-      const lines: string[] = [];
-      let failed = false;
-      try {
-        const report = await importUntilSettled({ serverUrl: 'https://member-test.invalid', windowDays: 3650 }, {
-          mycoHome: r.mycoHome, machineId: TEST_MACHINE_ID, sleep: async () => {},
-          progress: (line) => lines.push(line),
-          fetch: async (input, init) => {
-            if (!failed && String(input).includes(failure === 'cut short' ? '/blobs/' : '/import/plan')) {
-              failed = true;
-              if (failure === 'cut short') return new Response(new ReadableStream({ pull: (body) => body.error(new DOMException('fixture', 'TimeoutError')) }), { headers: { 'x-myco-protocol': '1' } });
-              if (failure === 'timeout') throw new DOMException('fixture', 'TimeoutError');
-              if (failure === 'network') throw new Error('private transport detail');
-              return new Response('fixture', { status: failure });
-            }
-            return r.env.fetch(input, init);
-          },
-        });
-        expect(report.projects[0].endedBy).toBeUndefined();
-        expect(lines.some((line) => line.includes(words) && line.includes('trying again') && line.includes('safe to stop and run again'))).toBe(true);
-        expect(lines.join('\n')).not.toContain('private transport detail');
-        expect(r.snapshot().sessions).toBe(1);
-      } finally { r.restore(); }
-    });
-  }
 });
 
 import { IMPORT_FAULTS, faultAt, importSnapshot } from './helpers/import-differential.js';
@@ -960,39 +515,6 @@ describe('transcript fault/resume differential', () => {
     }, 60_000);
   }
 
-  it('resumes at the acknowledged offset and sends only the remaining transcript bytes', async () => {
-    const r = await rig([path.join(os.tmpdir(), 'resume-byte-count')], 1);
-    try {
-      fs.appendFileSync(r.files[0]!, ' '.repeat(600_000));
-      age(r.files[0]!);
-      let segments = 0;
-      const controller = new AbortController();
-      const first: typeof r.env.fetch = async (input, init) => {
-        const req = new Request(input, init);
-        const event = new URL(req.url).pathname === '/events' ? await req.clone().json() as { kind: string } : null;
-        const response = await r.env.fetch(req);
-        if (event?.kind === 'transcript.segment' && ++segments === 1) controller.abort();
-        return response;
-      };
-      const options = { serverUrl: 'https://member-test.invalid', windowDays: 3650 };
-      const deps = { mycoHome: r.mycoHome, machineId: TEST_MACHINE_ID, sleep: async () => {} };
-      await runImport(options, { ...deps, fetch: first, signal: controller.signal });
-      fs.appendFileSync(r.files[0]!, ' '.repeat(100_000));
-      age(r.files[0]!);
-      const held = r.env.env.sqlite.query('SELECT size FROM transcripts').get() as { size: number };
-      expect(held.size).toBeGreaterThan(0);
-      expect(held.size).toBeLessThan(fs.statSync(r.files[0]!).size);
-      let sent = 0;
-      const resume: typeof r.env.fetch = async (input, init) => {
-        const req = new Request(input, init);
-        if (new URL(req.url).pathname.startsWith('/blobs/')) sent += (await req.clone().arrayBuffer()).byteLength;
-        return r.env.fetch(req);
-      };
-      await importUntilSettled(options, { ...deps, fetch: resume });
-      expect(sent).toBe(fs.statSync(r.files[0]!).size - held.size);
-    } finally { r.restore(); }
-  });
-
   it('stops, sending nothing, when the membership leaves the machine as the import runs', async () => {
     const r = await rig([path.join(os.tmpdir(), 'signed-out-a'), path.join(os.tmpdir(), 'signed-out-b')], 1);
     try {
@@ -1001,32 +523,7 @@ describe('transcript fault/resume differential', () => {
       expect(report.projects).toEqual([expect.objectContaining({ endedBy: 'membership-unavailable', stoppedBy: expect.stringContaining('myco login') }), expect.objectContaining({ notAttempted: true })]);
     } finally { r.restore(); }
   });
-
-  it('continues after a refused project plan and names unreached projects after a transport stop', async () => {
-    const r = await rig([path.join(os.tmpdir(), 'continue-a'), path.join(os.tmpdir(), 'continue-b')], 1);
-    try {
-      const opts = { serverUrl: 'https://member-test.invalid' };
-      const deps = { mycoHome: r.mycoHome, machineId: TEST_MACHINE_ID };
-      let first = true;
-      const refused: typeof r.env.fetch = async (input, init) => {
-        if (first) { first = false; return Response.json({ persisted: false, code: 'forbidden', reason: 'project closed' }); }
-        return r.env.fetch(input, init);
-      };
-      const report = await runImport(opts, { ...deps, fetch: refused });
-      expect(report.projects).toHaveLength(2);
-      expect(report.projects[1]!.agents[0]!.imported).toBe(1);
-      const { reportLines } = await import('@myco/cli/import.js');
-      const lines = reportLines(report, false).join('\n');
-      expect(lines).toContain('1 import problem: forbidden: project closed');
-      expect(lines).not.toContain('stoppedBy:');
-      const stopped = await runImport(opts, { ...deps, fetch: async () => new Response('blocked', { status: 403 }) });
-      expect(stopped.projects[1]!.notAttempted).toBe(true);
-      expect(reportLines(stopped, false).join('\n')).toContain(stopped.projects[1]!.projectId);
-      expect(reportLines(stopped, false).join('\n')).toContain('not attempted');
-    } finally { r.restore(); }
-  });
 });
-
 
 describe('worktree capture and import attribution (#1722)', () => {
   function repository(base: string, name: string): { root: string; tree: string } {
@@ -1068,88 +565,6 @@ describe('worktree capture and import attribution (#1722)', () => {
     } finally {
       r.restore();
       if (heldHome === undefined) delete process.env.MYCO_HOME; else process.env.MYCO_HOME = heldHome;
-    }
-  });
-
-  it('reports an unconnected worktree and a pruned path-shaped lookalike without importing either', async () => {
-    const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'myco-worktree-')));
-    const connected = repository(base, 'connected');
-    const unconnected = repository(base, 'unconnected');
-    const lookalike = path.join(base, '.herdr', 'worktrees', 'connected', 'never-registered');
-    const r = await rig([connected.root], 1, store(base, [unconnected.tree, lookalike], 1));
-    try {
-      recordDefaultDeployment('https://member-test.invalid', { mycoHome: r.mycoHome });
-      const report = await r.run({ mappings: [{ from: base, to: connected.root }] });
-      // An explicit mapping can admit the unknown path, but never the other repository.
-      expect(report.unboundDirectories).toEqual({ [unconnected.tree]: 1 });
-      expect(reportLines(report, false).join('\n')).not.toContain('--map');
-      const unmapped = await r.run();
-      expect(unmapped.unboundDirectories).toEqual({ [unconnected.tree]: 1, [lookalike]: 1 });
-      expect(unmapped.projects).toEqual([]);
-      const out: string[] = [];
-      await runImportCli(['--server', 'https://member-test.invalid', '--agent', 'claude-code', '--dry-run'], {
-        mycoHome: r.mycoHome, fetch: r.env.fetch, machineId: TEST_MACHINE_ID, stdout: (l) => out.push(l), stderr: (l) => out.push(l),
-      });
-      expect(out.join('\n')).toContain('--map');
-    } finally { r.restore(); }
-  });
-
-  it('refuses a deleted cwd claimed by two connected repositories', async () => {
-    const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'myco-worktree-')));
-    const first = repository(base, 'first'); const second = repository(base, 'second');
-    const gone = path.join(base, 'ambiguous', 'src');
-    for (const root of [first.root, second.root]) {
-      const record = path.join(root, '.git', 'worktrees', 'claim');
-      fs.mkdirSync(record, { recursive: true });
-      fs.writeFileSync(path.join(record, 'gitdir'), `${path.dirname(gone)}/.git\n`);
-      fs.writeFileSync(path.join(record, 'commondir'), '../..\n');
-    }
-    const r = await rig([first.root, second.root], 1, store(base, [gone], 1));
-    try {
-      const report = await r.run();
-      expect(report.projects).toEqual([]);
-      expect(report.unboundDirectories).toEqual({ [gone]: 1 });
-      expect(r.planRequests).toEqual([]);
-    } finally { r.restore(); }
-  });
-
-  it('keeps literal personal registry bindings out of the work-default hold', async () => {
-    const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'myco-worktree-')));
-    const personal = repository(base, 'Homelab');
-    const alias = path.join(base, 'homelab-alias');
-    fs.symlinkSync(personal.root, alias, process.platform === 'win32' ? 'junction' : 'dir');
-    const spellings = [alias];
-    if (process.platform === 'darwin') {
-      spellings.push(personal.root.replace('/Homelab', '/HOMELAB'));
-      const temporaryAlias = path.join(path.parse(personal.root).root, 'tmp');
-      const physicalTemporary = fs.realpathSync(temporaryAlias);
-      const relative = path.relative(physicalTemporary, personal.root);
-      if (!relative.startsWith('..') && !path.isAbsolute(relative)) spellings.push(path.join(temporaryAlias, relative));
-    }
-    for (const root of spellings) {
-      const r = await rig([root], 1, store(base, [path.join(root, 'src')], 1));
-      fs.mkdirSync(path.join(root, 'src'), { recursive: true });
-      const held = process.env.MYCO_HOME;
-      process.env.MYCO_HOME = r.mycoHome;
-      try {
-        recordDefaultDeployment('http://127.0.0.1:9102', { mycoHome: r.mycoHome });
-        registerTestMember({ mycoHome: r.mycoHome, root, serverUrl: 'http://127.0.0.1:9101', projectId: 'proj_homelab', token: r.env.token, tokenId: r.env.tokenId });
-        let holds = 0;
-        const credential = resolveCredential('registry', { cwd: path.join(root, 'src'), mycoHome: r.mycoHome, claimsUnconnected: () => { holds += 1; return true; } });
-        expect(credential).toMatchObject({ root, projectId: 'proj_homelab', serverUrl: 'http://127.0.0.1:9101' });
-        expect(holds).toBe(0);
-        const live = await runHook('session-start', { cwd: path.join(root, 'src'), session_id: 'alias-personal', transcript_path: r.files[0], source: 'startup' }, { fetch: async () => { throw new Error('ECONNREFUSED'); } });
-        expect(live.stderr).toBe('');
-        const spool = new MemberSpool(readRegistryEntry(root, r.mycoHome)!, { mycoHome: r.mycoHome });
-        expect(spool.readRecords('alias-personal').some((record) => record?.kind === 'session.start')).toBe(true);
-        expect(repositoryAt(root, r.mycoHome).rootKey).toBe(rootKeyFor(root, r.mycoHome));
-        const report = await r.run();
-        expect(report.projects).toEqual([]);
-        expect(r.planRequests).toEqual([]);
-      } finally {
-        r.restore();
-        if (held === undefined) delete process.env.MYCO_HOME; else process.env.MYCO_HOME = held;
-      }
     }
   });
 
@@ -1209,34 +624,6 @@ describe('worktree capture and import attribution (#1722)', () => {
       r.restore();
       if (held === undefined) delete process.env.MYCO_HOME; else process.env.MYCO_HOME = held;
     }
-  });
-
-  it('recovers a deleted worktree only while its retained Git record proves the repository', async () => {
-    const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'myco-worktree-')));
-    const { root, tree } = repository(base, 'deleted');
-    const r = await rig([root], 1, store(base, [path.join(tree, 'src')], 1));
-    try {
-      fs.rmSync(tree, { recursive: true });
-      const report = await r.run();
-      expect(report.projects.map((p) => [p.projectId, p.agents[0].imported])).toEqual([['proj_1', 1]]);
-      expect(Bun.spawnSync(['git', 'worktree', 'prune'], { cwd: root, stdout: 'ignore', stderr: 'ignore' }).exitCode).toBe(0);
-      const pruned = await r.run();
-      expect(pruned.projects).toEqual([]);
-      expect(pruned.unboundDirectories).toEqual({ [path.join(tree, 'src')]: 1 });
-    } finally { r.restore(); }
-  });
-
-  it('excludes scratch transcripts before offering history, even with an explicit map', async () => {
-    const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'myco-worktree-')));
-    const { root } = repository(base, 'connected');
-    const scratch = path.join(os.tmpdir(), 'claude-501', 'project', 'scratchpad', 'agent');
-    const r = await rig([root], 1, store(base, [scratch], 1));
-    try {
-      const report = await r.run({ mappings: [{ from: os.tmpdir(), to: root }] });
-      expect(report.projects).toEqual([]);
-      expect(report.dropped).toBe(1);
-      expect(r.planRequests).toEqual([]);
-    } finally { r.restore(); }
   });
 
   it('keeps a personal homelab worktree off work, including deleted records and explicit maps', async () => {

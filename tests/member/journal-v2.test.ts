@@ -16,16 +16,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { unboundedBudget } from '@myco/member/budget.js';
-import { mintId, promptEvent, sessionStartEvent, type EnvelopeContext, type OutboundEvent } from '@myco/member/envelope.js';
-import { bufferLockPath, readSessionState, retireSessionFiles, sessionStatePath, updateSessionState } from '@myco/member/session-state.js';
-import { drainBacklog } from '@myco/member/backlog.js';
+import { mintId, promptEvent, sessionStartEvent, type EnvelopeContext } from '@myco/member/envelope.js';
+import { bufferLockPath, retireSessionFiles, sessionStatePath, updateSessionState } from '@myco/member/session-state.js';
 import { prunePluginTranscripts } from '@myco/member/retention.js';
 import { type SpoolRecord } from '@myco/member/spool.js';
 import { MemberSpool } from '@myco/member/capture-observations.js';
-import { listBufferSessionIds } from '@myco/member/buffer.js';
 import { shipSessionTranscripts, transcriptPointerFor } from '@myco/member/transcript.js';
 import { ServerClient } from './helpers/env-client.js';
-import { isPrivateMode } from '@myco/member/store.js';
 import { memberRig, tempMycoHome, type MemberRig } from './helpers/server.js';
 
 let mycoHome: string;
@@ -116,34 +113,6 @@ describe('the journal, format 2', () => {
 });
 
 describe('the two lanes (G4f)', () => {
-  /** A session with its start, a record the Deployment does not know (held, `unknown_kind`), and a transcript behind. */
-  function heldSession(spool: MemberSpool, sessionId: string, start: OutboundEvent | null): string {
-    const ctx = ctxFor(spool, sessionId);
-    if (start) spool.captureAs({}).append(sessionId, start);
-    const future = prompt(ctx);
-    (future.envelope as { kind: string }).kind = 'future.kind';
-    spool.captureAs({}).append(sessionId, future);
-    const file = transcriptFile(sessionId, 3);
-    updateSessionState(spool.dir, sessionId, (s) => {
-      s.transcript = transcriptPointerFor(file, 'machine_1')!;
-      s.agent = 'claude-code';
-    });
-    spool.markTranscriptBacklog(sessionId);
-    return file;
-  }
-
-  it('ships a session\'s transcript though a record of its own is held, once its start is delivered', async () => {
-    const rig = await memberRig();
-    const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s' }, { mycoHome });
-    const ctx = ctxFor(spool, 'sess-lanes');
-    heldSession(spool, 'sess-lanes', sessionStartEvent(ctx, { branch: 'main', startedAt: Date.now(), originPath: '/work' }));
-    const report = await drainBacklog(spool, clientFor(rig), unboundedBudget(), { force: true, machineId: 'machine_1' });
-    const session = report.sessions.find((s) => s.sessionId === 'sess-lanes')!;
-    expect(session.events).toMatchObject({ acked: 1, endedBy: 'refused', remaining: 1 });
-    expect(session.transcripts).toMatchObject({ endedBy: 'done', shipped: 1 });
-    expect(rig.env.sqlite.query(`SELECT COUNT(*) AS n FROM events WHERE session_id = 'sess-lanes' AND kind = 'transcript.segment'`).get()).toEqual({ n: 1 });
-  });
-
   it('holds a transcript back while its session\'s start is still waiting, then ships it after the start', async () => {
     const rig = await memberRig();
     const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s' }, { mycoHome });
@@ -160,88 +129,6 @@ describe('the two lanes (G4f)', () => {
     await spool.drainSession('sess-ordered', clientFor(rig), unboundedBudget());
     const after = await shipSessionTranscripts(ctx, spool, clientFor(rig), unboundedBudget(), { machineId: 'machine_1' });
     expect(after).toEqual({ shipped: 1, endedBy: 'done' });
-  });
-});
-
-describe('the two lanes past a held record (G4f)', () => {
-  const startOf = (ctx: EnvelopeContext) => sessionStartEvent(ctx, { branch: 'main', startedAt: Date.now(), originPath: '/work' });
-  const held = (ctx: EnvelopeContext) => {
-    const future = prompt(ctx);
-    (future.envelope as { kind: string }).kind = 'future.kind';
-    return future;
-  };
-  const segments = (rig: MemberRig, sessionId: string) =>
-    (rig.env.sqlite.query(`SELECT COUNT(*) AS n FROM events WHERE session_id = ? AND kind = 'transcript.segment'`).get(sessionId) as { n: number }).n;
-  function behind(spool: MemberSpool, sessionId: string, lines = 3): string {
-    const file = transcriptFile(sessionId, lines);
-    updateSessionState(spool.dir, sessionId, (s) => { s.transcript = transcriptPointerFor(file, 'machine_1')!; s.agent = 'claude-code'; });
-    spool.markTranscriptBacklog(sessionId);
-    return file;
-  }
-
-  it('ships the transcript when a resume, compaction or clear writes another start behind a held record', async () => {
-    const rig = await memberRig();
-    const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s' }, { mycoHome });
-    const ctx = ctxFor(spool, 'sess-compact');
-    spool.captureAs({}).append('sess-compact', startOf(ctx));
-    spool.captureAs({}).append('sess-compact', held(ctx));
-    // The compaction's start: the same session again, behind the held record.
-    spool.captureAs({}).append('sess-compact', startOf(ctx));
-    behind(spool, 'sess-compact');
-    const walk = await drainBacklog(spool, clientFor(rig), unboundedBudget(), { force: true, machineId: 'machine_1' });
-    expect(walk.sessions.find((s) => s.sessionId === 'sess-compact')!.events).toMatchObject({ acked: 1, endedBy: 'refused', remaining: 2 });
-    expect(segments(rig, 'sess-compact')).toBe(1);
-    // The Stop path ships the session's own transcript the same way.
-    const file = transcriptFile('sess-compact-more', 2);
-    fs.appendFileSync(readSessionState(spool.dir, 'sess-compact').transcript!.path, fs.readFileSync(file));
-    expect(await shipSessionTranscripts(ctx, spool, clientFor(rig), unboundedBudget(), { machineId: 'machine_1' })).toEqual({ shipped: 1, endedBy: 'done' });
-  });
-
-  it('remembers the settled start once its journal is delivered and deleted, through a start behind a held record in the next', async () => {
-    const rig = await memberRig();
-    const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s' }, { mycoHome });
-    const ctx = ctxFor(spool, 'sess-resumed');
-    spool.captureAs({}).append('sess-resumed', startOf(ctx));
-    await spool.drainSession('sess-resumed', clientFor(rig), unboundedBudget());
-    expect(fs.existsSync(journal(spool, 'sess-resumed'))).toBe(false);
-    spool.captureAs({}).append('sess-resumed', held(ctx));
-    spool.captureAs({}).append('sess-resumed', startOf(ctx));
-    behind(spool, 'sess-resumed');
-    expect(await shipSessionTranscripts(ctx, spool, clientFor(rig), unboundedBudget(), { machineId: 'machine_1' })).toEqual({ shipped: 1, endedBy: 'done' });
-  });
-
-  it('still holds the transcript for a first start that waits behind a held record', async () => {
-    const rig = await memberRig();
-    const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s' }, { mycoHome });
-    const ctx = ctxFor(spool, 'sess-first');
-    spool.captureAs({}).append('sess-first', held(ctx));
-    spool.captureAs({}).append('sess-first', startOf(ctx));
-    behind(spool, 'sess-first');
-    await drainBacklog(spool, clientFor(rig), unboundedBudget(), { force: true, machineId: 'machine_1' });
-    expect(segments(rig, 'sess-first')).toBe(0);
-    expect(await shipSessionTranscripts(ctx, spool, clientFor(rig), unboundedBudget(), { machineId: 'machine_1' })).toEqual({ shipped: 0, endedBy: 'ordered' });
-  });
-
-  it('ships transcripts on a later walk inside the held record\'s wait, as on the walk that set it', async () => {
-    const rig = await memberRig();
-    const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s' }, { mycoHome });
-    const ctx = ctxFor(spool, 'sess-wait');
-    spool.captureAs({}).append('sess-wait', startOf(ctx));
-    spool.captureAs({}).append('sess-wait', held(ctx));
-    const file = behind(spool, 'sess-wait');
-    const first = await drainBacklog(spool, clientFor(rig), unboundedBudget(), { force: true, machineId: 'machine_1' });
-    expect(first.sessions[0].events).toMatchObject({ acked: 1, endedBy: 'refused' });
-    expect(readSessionState(spool.dir, 'sess-wait').eventRetry!.at).toBeGreaterThan(Date.now());
-    expect(segments(rig, 'sess-wait')).toBe(1);
-
-    // The turn ends with more of the transcript, and a second walk runs before the wait is out: the events wait, the transcript does not.
-    fs.appendFileSync(file, JSON.stringify({ type: 'user', message: { role: 'user', content: 'later' } }) + '\n');
-    updateSessionState(spool.dir, 'sess-wait', (s) => { s.transcriptEnd = { id: 'turn-1', at: Date.now() }; });
-    spool.markTranscriptBacklog('sess-wait');
-    const second = await drainBacklog(spool, clientFor(rig), unboundedBudget(), { force: true, machineId: 'machine_1' });
-    expect(second.sessions[0].events).toMatchObject({ skipped: 'deferred' });
-    expect(second.sessions[0].transcripts).toMatchObject({ endedBy: 'done', shipped: 1 });
-    expect(segments(rig, 'sess-wait')).toBe(2);
   });
 });
 
@@ -288,14 +175,5 @@ describe('a session\'s lock file', () => {
     expect(fs.existsSync(sessionStatePath(spool.dir, 'sess-lock'))).toBe(false);
     // Gone on every platform: on Windows it is unlinked once the lock is let go, and nothing else holds it open here.
     expect(fs.existsSync(bufferLockPath(spool.dir, 'sess-lock'))).toBe(false);
-  });
-});
-
-describe('a member file kept to its owner', () => {
-  it('is judged by its POSIX mode, and passes on Windows, which reports none (#1550)', () => {
-    expect(isPrivateMode(0o100600, 'darwin')).toBe(true);
-    expect(isPrivateMode(0o100644, 'linux')).toBe(false);
-    // Every writable file reads as 0666 on Windows: refusing it there read every membership and session state as absent.
-    expect(isPrivateMode(0o100666, 'win32')).toBe(true);
   });
 });

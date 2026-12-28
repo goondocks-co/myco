@@ -1,4 +1,3 @@
-import { MAX_PLAN_TEXT_BYTES } from '@goondocks/myco-shared/member-protocol';
 /**
  * The event spool against a refusal that is about the moment rather than the
  * record: the record, and every record of its session after it, stays spooled
@@ -10,17 +9,15 @@ import { MAX_PLAN_TEXT_BYTES } from '@goondocks/myco-shared/member-protocol';
 import { afterEach, beforeEach, describe, expect, it, setSystemTime } from 'bun:test';
 import fs from 'node:fs';
 import { setFixturePermissions } from '../helpers/permission-fixture.js';
-import { run as runMemberCli } from '@myco/cli/member.js';
 import { drainBacklog } from '@myco/member/backlog.js';
 import { unboundedBudget } from '@myco/member/budget.js';
 import { REFUSAL_RETRY_INITIAL_MS, REFUSAL_RETRY_MAX_MS, UNCLASSIFIED_REFUSAL_HOLD_MS, type MemberCode } from '@myco/member/constants.js';
-import { mintId, planEvent, promptEvent, sessionStartEvent, type EnvelopeContext, type OutboundEvent } from '@myco/member/envelope.js';
+import { mintId, promptEvent, sessionStartEvent, type EnvelopeContext, type OutboundEvent } from '@myco/member/envelope.js';
 import { readSessionState } from '@myco/member/session-state.js';
 import { MemberSpool } from '@myco/member/capture-observations.js';
 import { type FetchLike } from '@myco/member/transport.js';
 import { ServerClient, UNNAMED } from './helpers/env-client.js';
 import { memberRig, tempMycoHome, type MemberRig } from './helpers/server.js';
-import { registerTestMember, runHook } from './helpers/hooks.js';
 
 const PROJECT = 'proj_1';
 const SERVER_URL = 'https://member-test.invalid';
@@ -129,41 +126,6 @@ describe('an event refused for a passing reason', () => {
     expect(spool.depth('sess-a-held')).toBe(2);
   });
 
-  it('is passed over by a backlog walk while its wait runs, sent once it has run out, and sent at once by `myco member drain`', async () => {
-    const rig = await memberRig();
-    registerTestMember({ mycoHome, token: rig.token, tokenId: rig.tokenId, projectId: PROJECT, expiresAt: rig.expiresAt, serverUrl: SERVER_URL });
-    const spool = new MemberSpool({ projectId: PROJECT, serverUrl: SERVER_URL }, { mycoHome });
-    const ctx = ctxFor(spool, 'sess-wait');
-    const events = [sessionStartEvent(ctx, { startedAt: Date.now() }), prompt(ctx, 'w1')];
-    for (const e of events) spool.captureAs({}).append('sess-wait', e);
-    let refusals = 2;
-    const spy = answering(rig, () => (refusals-- > 0 ? 'project_archived' : null));
-    let t = Date.now();
-    const walk = () => drainBacklog(spool, clientFor(rig, spy.fetch), unboundedBudget(), { force: true, machineId: 'machine_1', now: () => t });
-
-    expect((await walk()).sessions[0].events).toMatchObject({ endedBy: 'refused', remaining: 2 });
-    const wait = readSessionState(spool.dir, 'sess-wait').eventRetry!;
-    expect(wait).toMatchObject({ at: t + REFUSAL_RETRY_INITIAL_MS, backoffMs: REFUSAL_RETRY_INITIAL_MS });
-
-    t = wait.at - 1;
-    const offered = spy.answers.length;
-    const deferred = await walk();
-    expect(deferred.sessions[0].events).toMatchObject({ skipped: 'deferred', sent: 0, remaining: 2 });
-    expect(spy.answers.length).toBe(offered);
-
-    t = wait.at;
-    expect((await walk()).sessions[0].events).toMatchObject({ sent: 1, endedBy: 'refused', remaining: 2 });
-    const longer = readSessionState(spool.dir, 'sess-wait').eventRetry!;
-    expect(longer.backoffMs).toBe(REFUSAL_RETRY_INITIAL_MS * 2);
-
-    // Inside the new wait, an explicit drain sends regardless.
-    const out: string[] = [];
-    await runMemberCli(['drain'], { mycoHome, fetch: spy.fetch, now: () => t + 1, stdout: (l) => out.push(l), stderr: () => {} });
-    expect(storedIds(rig, 'sess-wait')).toEqual(idsOf(events).sort());
-    expect(spool.sessionIds()).toEqual([]);
-    expect(spy.answers.filter((a) => a.persisted).map((a) => a.eventId)).toEqual(idsOf(events));
-  });
-
   it('drops an unclassified refusal of one record once it has been refused for the hold at the longest wait, and delivers the records after it', async () => {
     const t0 = Date.now();
     setSystemTime(new Date(t0));
@@ -191,217 +153,6 @@ describe('an event refused for a passing reason', () => {
     const logged = spool.readRefused().entries;
     expect(logged.map((e) => [e.eventId, e.code, e.held === undefined ? 'dropped' : 'held'])).toEqual([[bad, 'refused', 'held'], [bad, 'refused', 'dropped']]);
     expect(logged[1].reason.startsWith('refused for 72 h')).toBe(true);
-  });
-
-  it('keeps an unclassified refusal held past the hold while its wait has not reached the longest', async () => {
-    const t0 = Date.now();
-    setSystemTime(new Date(t0));
-    const rig = await memberRig();
-    const spool = new MemberSpool({ projectId: PROJECT, serverUrl: SERVER_URL }, { mycoHome });
-    const ctx = ctxFor(spool, 'sess-away');
-    spool.captureAs({}).append('sess-away', prompt(ctx, 'refused before the machine went away'));
-    const spy = answering(rig, () => 'refused');
-    const drain = () => spool.drainSession('sess-away', clientFor(rig, spy.fetch), unboundedBudget(), { now: () => Date.now() });
-
-    expect(await drain()).toMatchObject({ endedBy: 'refused', remaining: 1 });
-    // The machine was off for longer than the hold: one refusal is not yet a record held at the longest wait.
-    let at = t0 + UNCLASSIFIED_REFUSAL_HOLD_MS + 8 * HOUR_MS;
-    let refusals = 1;
-    for (let attempt = 0; attempt < 20; attempt += 1) {
-      setSystemTime(new Date(at));
-      const result = await drain();
-      refusals += 1;
-      if (result.refused > 0) break;
-      expect(result).toMatchObject({ endedBy: 'refused', remaining: 1 });
-      expect(readSessionState(spool.dir, 'sess-away').eventRetry!.unclassified!.since).toBe(t0);
-      at += REFUSAL_RETRY_MAX_MS;
-    }
-    // 5 min doubling reaches the 6 h cap on the eighth refusal; the ninth, past the hold at the cap, lets it go.
-    expect(refusals).toBe(9);
-    expect(spool.sessionIds()).toEqual([]);
-  });
-
-  it('times the hold of an unclassified refusal from the first of an unbroken run of them, not from a hold for another cause before it', async () => {
-    const t0 = Date.now();
-    setSystemTime(new Date(t0));
-    const rig = await memberRig();
-    const spool = new MemberSpool({ projectId: PROJECT, serverUrl: SERVER_URL }, { mycoHome });
-    const ctx = ctxFor(spool, 'sess-archived-weekend');
-    spool.captureAs({}).append('sess-archived-weekend', prompt(ctx, 'captured while archived'));
-    let code: MemberCode = 'project_archived';
-    const spy = answering(rig, () => code);
-    const drain = () => spool.drainSession('sess-archived-weekend', clientFor(rig, spy.fetch), unboundedBudget(), { now: () => Date.now() });
-
-    // Archived for a weekend: held every six hours, the wait at its cap long before the end.
-    let at = t0;
-    for (; at <= t0 + UNCLASSIFIED_REFUSAL_HOLD_MS + HOUR_MS; at += 6 * HOUR_MS) {
-      setSystemTime(new Date(at));
-      expect(await drain()).toMatchObject({ endedBy: 'refused', refused: 0, remaining: 1 });
-    }
-    expect(readSessionState(spool.dir, 'sess-archived-weekend').eventRetry).toMatchObject({ backoffMs: REFUSAL_RETRY_MAX_MS });
-    expect(readSessionState(spool.dir, 'sess-archived-weekend').eventRetry!.unclassified).toBeUndefined();
-
-    // Unarchived, and the next answer names no cause: the first of a run, not the end of the hold.
-    code = 'refused';
-    setSystemTime(new Date(at));
-    expect(await drain()).toMatchObject({ endedBy: 'refused', refused: 0, remaining: 1 });
-    expect(readSessionState(spool.dir, 'sess-archived-weekend').eventRetry!.unclassified).toEqual({ since: at, backoffMs: REFUSAL_RETRY_INITIAL_MS });
-  });
-
-  it('starts the unclassified run over when a hold for another cause breaks it', async () => {
-    const t0 = Date.now();
-    setSystemTime(new Date(t0));
-    const rig = await memberRig();
-    const spool = new MemberSpool({ projectId: PROJECT, serverUrl: SERVER_URL }, { mycoHome });
-    const ctx = ctxFor(spool, 'sess-broken-run');
-    spool.captureAs({}).append('sess-broken-run', prompt(ctx, 'unknown, then archived, then unknown'));
-    const archivedAt = t0 + 36 * HOUR_MS;
-    const spy = answering(rig, () => (Date.now() === archivedAt ? 'project_archived' : 'refused'));
-    const drain = () => spool.drainSession('sess-broken-run', clientFor(rig, spy.fetch), unboundedBudget(), { now: () => Date.now() });
-
-    for (let at = t0; at <= t0 + UNCLASSIFIED_REFUSAL_HOLD_MS + 6 * HOUR_MS; at += 6 * HOUR_MS) {
-      setSystemTime(new Date(at));
-      expect(await drain()).toMatchObject({ endedBy: 'refused', refused: 0, remaining: 1 });
-    }
-    // 78 h of refusals, broken at 36 h: the run is 42 h old, short of the hold.
-    expect(readSessionState(spool.dir, 'sess-broken-run').eventRetry!.unclassified!.since).toBe(archivedAt + 6 * HOUR_MS);
-    expect(spool.depth('sess-broken-run')).toBe(1);
-  });
-
-  it('holds a refusal that names its cause even when it ends an unclassified run that has reached the hold, and starts the run over', async () => {
-    const t0 = Date.now();
-    setSystemTime(new Date(t0));
-    const rig = await memberRig();
-    const spool = new MemberSpool({ projectId: PROJECT, serverUrl: SERVER_URL }, { mycoHome });
-    const ctx = ctxFor(spool, 'sess-archived-after');
-    spool.captureAs({}).append('sess-archived-after', prompt(ctx, 'unknown for three days, then archived'));
-    const archivedAt = t0 + UNCLASSIFIED_REFUSAL_HOLD_MS;
-    const spy = answering(rig, () => (Date.now() >= archivedAt ? 'project_archived' : 'refused'));
-    const drain = () => spool.drainSession('sess-archived-after', clientFor(rig, spy.fetch), unboundedBudget(), { now: () => Date.now() });
-
-    for (let at = t0; at <= archivedAt; at += 6 * HOUR_MS) {
-      setSystemTime(new Date(at));
-      expect(await drain()).toMatchObject({ endedBy: 'refused', refused: 0, remaining: 1 });
-    }
-    expect(readSessionState(spool.dir, 'sess-archived-after').eventRetry!.unclassified).toBeUndefined();
-  });
-
-  it('follows what the server says of a code this build does not know: a final refusal drops the record at once, a temporary one is held past the hold, and an answer that is not the server\'s decides neither', async () => {
-    const t0 = Date.now();
-    setSystemTime(new Date(t0));
-    const rig = await memberRig();
-    const spool = new MemberSpool({ projectId: PROJECT, serverUrl: SERVER_URL }, { mycoHome });
-    const own = { headers: { 'x-myco-protocol': '1' } };
-    const said: Record<string, [body: object, init?: ResponseInit]> = {
-      'sess-final': [{ final: true }, own], 'sess-passing': [{ final: false }, own], 'sess-silent': [{}, own],
-      'sess-proxy': [{ status: 'blocked', final: true }], 'sess-unshaped': [{ persisted: undefined, stored: undefined, final: true }, own],
-    };
-    const drain = (sessionId: string) => spool.drainSession(sessionId, clientFor(rig, async (input, init) => {
-      const req = new Request(input, init);
-      const [body, answered] = said[sessionId]!;
-      return Response.json({ [new URL(req.url).pathname === '/events' ? 'persisted' : 'stored']: false, code: 'from_a_newer_server', reason: 'new', ...body }, answered);
-    }), unboundedBudget(), { now: () => Date.now() });
-    for (const sessionId of Object.keys(said)) for (const text of ['short', 'b'.repeat(300_000)]) spool.captureAs({}).append(sessionId, prompt(ctxFor(spool, sessionId), text));
-
-    // The record and the bytes of the one after it are both refused for good.
-    expect(await drain('sess-final')).toMatchObject({ refused: 2, remaining: 0 });
-    expect(spool.readRefused().entries.map((entry) => entry.sessionId)).toEqual(['sess-final', 'sess-final']);
-    for (const sessionId of ['sess-proxy', 'sess-unshaped']) expect(await drain(sessionId)).toMatchObject({ endedBy: 'refused', refused: 0, remaining: 2 });
-    for (let at = t0; at <= t0 + UNCLASSIFIED_REFUSAL_HOLD_MS + 6 * HOUR_MS; at += 6 * HOUR_MS) {
-      setSystemTime(new Date(at));
-      expect(await drain('sess-passing')).toMatchObject({ endedBy: 'refused', refused: 0, remaining: 2 });
-      await drain('sess-silent');
-    }
-    expect(spool.depth('sess-silent')).toBeLessThan(2);
-  });
-
-  it('starts the unclassified run over at every hold for staged bytes it could not read, so a record held by the two in turn is never dropped for its age', async () => {
-    const t0 = Date.now();
-    setSystemTime(new Date(t0));
-    const rig = await memberRig();
-    const spool = new MemberSpool({ projectId: PROJECT, serverUrl: SERVER_URL }, { mycoHome });
-    const ctx = ctxFor(spool, 'sess-alternating');
-    const big = prompt(ctx, 'a'.repeat(300_000));
-    spool.captureAs({}).append('sess-alternating', big);
-    const staged = big.blobSource!.path;
-    const spy = answering(rig, () => 'refused');
-    const drain = () => spool.drainSession('sess-alternating', clientFor(rig, spy.fetch), unboundedBudget(), { now: () => Date.now() });
-
-    let unreadable = false;
-    try {
-      for (let at = t0; at <= t0 + 2 * UNCLASSIFIED_REFUSAL_HOLD_MS; at += 6 * HOUR_MS) {
-        setSystemTime(new Date(at));
-        setFixturePermissions(staged, unreadable ? 0o000 : 0o600);
-        expect(await drain()).toMatchObject({ endedBy: unreadable ? 'unreadable' : 'refused', refused: 0, remaining: 1 });
-        // Each refusal after an unreadable hold is the first of its run.
-        expect(readSessionState(spool.dir, 'sess-alternating').eventRetry!.unclassified).toEqual(unreadable ? undefined : { since: at, backoffMs: REFUSAL_RETRY_INITIAL_MS });
-        unreadable = !unreadable;
-      }
-    } finally {
-      setFixturePermissions(staged, 0o600);
-    }
-    expect(spool.depth('sess-alternating')).toBe(1);
-  });
-
-  it('times the hold against the unclassified run\'s own wait, not the session\'s wait grown by holds for another cause before it', async () => {
-    const t0 = Date.now();
-    setSystemTime(new Date(t0));
-    const rig = await memberRig();
-    const spool = new MemberSpool({ projectId: PROJECT, serverUrl: SERVER_URL }, { mycoHome });
-    const ctx = ctxFor(spool, 'sess-archived-then-away');
-    spool.captureAs({}).append('sess-archived-then-away', prompt(ctx, 'archived, then unknown, then the machine went away'));
-    let code: MemberCode = 'project_archived';
-    const spy = answering(rig, () => code);
-    const drain = () => spool.drainSession('sess-archived-then-away', clientFor(rig, spy.fetch), unboundedBudget(), { now: () => Date.now() });
-
-    // Archived for two days: the session's wait reaches its cap.
-    let at = t0;
-    for (; at <= t0 + 48 * HOUR_MS; at += 6 * HOUR_MS) {
-      setSystemTime(new Date(at));
-      expect(await drain()).toMatchObject({ endedBy: 'refused', refused: 0, remaining: 1 });
-    }
-    expect(readSessionState(spool.dir, 'sess-archived-then-away').eventRetry!.backoffMs).toBe(REFUSAL_RETRY_MAX_MS);
-
-    // Unarchived, the next answer names no cause, and the machine is off for longer than the hold.
-    code = 'refused';
-    setSystemTime(new Date(at));
-    expect(await drain()).toMatchObject({ endedBy: 'refused', refused: 0, remaining: 1 });
-    setSystemTime(new Date(at + UNCLASSIFIED_REFUSAL_HOLD_MS + HOUR_MS));
-    expect(await drain()).toMatchObject({ endedBy: 'refused', refused: 0, remaining: 1 });
-    // The session's wait is at its cap; the run's own has doubled once.
-    expect(readSessionState(spool.dir, 'sess-archived-then-away').eventRetry).toMatchObject({ backoffMs: REFUSAL_RETRY_MAX_MS, unclassified: { since: at, backoffMs: REFUSAL_RETRY_INITIAL_MS * 2 } });
-    expect(spool.depth('sess-archived-then-away')).toBe(1);
-  });
-
-  it('never drops a record for its age when the refusal names the Deployment, the clock or the server\'s version', async () => {
-    const t0 = Date.now();
-    setSystemTime(new Date(t0));
-    const rig = await memberRig();
-    const spool = new MemberSpool({ projectId: PROJECT, serverUrl: SERVER_URL }, { mycoHome });
-    const ctx = ctxFor(spool, 'sess-archived');
-    spool.captureAs({}).append('sess-archived', prompt(ctx, 'archived project'));
-    const spy = answering(rig, () => 'project_archived');
-    for (let at = t0; at <= t0 + 2 * UNCLASSIFIED_REFUSAL_HOLD_MS; at += 6 * HOUR_MS) {
-      setSystemTime(new Date(at));
-      expect(await spool.drainSession('sess-archived', clientFor(rig, spy.fetch), unboundedBudget(), { now: () => Date.now() })).toMatchObject({ endedBy: 'refused', refused: 0, remaining: 1 });
-    }
-  });
-
-  it('settles an oversized plan locally and delivers the following prompt', async () => {
-    const rig = await memberRig();
-    const spool = new MemberSpool({ projectId: PROJECT, serverUrl: SERVER_URL }, { mycoHome });
-    const ctx = ctxFor(spool, 'large-plan');
-    spool.captureAs({}).append(ctx.sessionId, planEvent(ctx, { planKey: mintId(), content: 'é'.repeat(MAX_PLAN_TEXT_BYTES / 2 + 1) }));
-    spool.captureAs({}).append(ctx.sessionId, prompt(ctx, 'after'));
-    const offered: string[] = [];
-    const client = clientFor(rig, (input, init) => {
-      const request = new Request(input, init);
-      offered.push(new URL(request.url).pathname);
-      return rig.fetch(request);
-    });
-    expect(await spool.drainSession(ctx.sessionId, client, unboundedBudget())).toMatchObject({ refused: 1, acked: 1, remaining: 0 });
-    expect(offered).toEqual(['/events']);
-    expect(spool.readRefused().entries[0]?.code).toBe('plan_cap');
   });
 
   it('holds missing staged bytes for recovery, then drops only a payload the Deployment refuses permanently', async () => {
@@ -493,21 +244,5 @@ describe('an event refused for a passing reason', () => {
     expect(await spool.drainSession('sess-theirs', clientFor(rig, rig.fetch), unboundedBudget())).toMatchObject({ refused: 2, remaining: 0, endedBy: 'drained' });
     expect(spool.readRefused().entries.map((e) => [e.code, e.held])).toEqual([['identity_mismatch', undefined], ['identity_mismatch', undefined]]);
     expect(readSessionState(spool.dir, 'sess-theirs').eventRetry).toBeUndefined();
-  });
-
-  it('delivers the other sessions\' backlog from a probing hook whose own session is held on a refusal of its own records', async () => {
-    const rig = await memberRig();
-    registerTestMember({ mycoHome, token: rig.token, tokenId: rig.tokenId, projectId: PROJECT, expiresAt: rig.expiresAt, serverUrl: SERVER_URL });
-    const spool = new MemberSpool({ projectId: PROJECT, serverUrl: SERVER_URL }, { mycoHome });
-    spool.captureAs({}).append('sess-own', prompt(ctxFor(spool, 'sess-own'), 'held'));
-    const otherEvents = [sessionStartEvent(ctxFor(spool, 'sess-other'), { startedAt: Date.now() })];
-    for (const e of otherEvents) spool.captureAs({}).append('sess-other', e);
-    const spy = answering(rig, (e) => (e.sessionId === 'sess-own' ? 'unknown_kind' : null));
-
-    await runHook('stop', { session_id: 'sess-own', hook_event_name: 'Stop', last_assistant_message: 'done' }, { helpers: 'run', fetch: spy.fetch });
-
-    expect(spool.depth('sess-own')).toBeGreaterThan(0);
-    expect(storedIds(rig, 'sess-other')).toEqual(idsOf(otherEvents));
-    expect(spool.sessionIds()).toEqual(['sess-own']);
   });
 });

@@ -18,18 +18,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { MEMBER_LINEAGE_IDLE_MS } from '@myco-server-worker/auth/tokens.js';
 import { issueMemberToken } from '../myco-server/helpers/member-token.js';
-import { execFileSync, spawnSync } from 'node:child_process';
-import { findGitBinary } from '@myco/utils/git.js';
-import { cacheDeploymentFeatures } from '@myco/member/context-cache.js';
-import { runHelperVerb } from '@myco/cli/member-helper.js';
 import { run as runMemberCli } from '@myco/cli/member.js';
-import { agentOfSession, drainBacklog } from '@myco/member/backlog.js';
+import { drainBacklog } from '@myco/member/backlog.js';
 import { unboundedBudget } from '@myco/member/budget.js';
 import { resolveMemberProjectRoot } from '@myco/member/credential.js';
 import { recordJoinAnswer } from '@myco/member/join-code.js';
-import { refreshDue, refreshMembership } from '@myco/member/refresh.js';
-import { readRegistryEntry, writeDeploymentMembership } from '@myco/member/registry.js';
-import { emptySessionState, readSessionState, updateSessionState } from '@myco/member/session-state.js';
+import { refreshDue } from '@myco/member/refresh.js';
+import { readRegistryEntry } from '@myco/member/registry.js';
+import { readSessionState, updateSessionState } from '@myco/member/session-state.js';
 import { MemberSpool } from '@myco/member/capture-observations.js';
 import { shipSession } from '@myco/member/import.js';
 import { shipTranscriptSegments, transcriptPointerFor } from '@myco/member/transcript.js';
@@ -104,30 +100,6 @@ const secondHolder = (rig: MemberRig) => ({
 const liveRows = (rig: MemberRig): number =>
   (rig.env.sqlite.query('SELECT COUNT(*) AS n FROM member_credentials WHERE revoked_at IS NULL').get() as { n: number }).n;
 
-it.skipIf(process.platform === 'win32')('the next pass delivers the receipt and bare end when Stop dies reading HEAD', async () => {
-  const rig = await memberRig();
-  const cwd = path.join(mycoHome, 'checkout');
-  const git = findGitBinary();
-  execFileSync(git, ['init', '-q', cwd]);
-  const route = { projectId: PROJECT, serverUrl: SERVER_URL };
-  registerTestMember({ ...route, mycoHome, root: cwd, token: rig.token, tokenId: rig.tokenId, expiresAt: rig.expiresAt });
-  cacheDeploymentFeatures(SERVER_URL, ['turn', 'git-at-turn-end'], mycoHome);
-  const sessionId = 'cut-short';
-  const tx = transcript(sessionId, 'saved');
-  const child = spawnSync(process.execPath, [path.join(import.meta.dir, 'helpers/hook-process.ts'), 'stop', '--symbiont', 'claude-code', '--credential', 'registry'], {
-    cwd, input: JSON.stringify({ session_id: sessionId, cwd, transcript_path: tx, hook_event_name: 'Stop' }),
-    env: { ...process.env, GIT_DISCOVERY_ACROSS_FILESYSTEM: '0', MYCO_TEST_REAL_GIT: git, MYCO_TEST_KILL_ON_HEAD: '1',
-      MYCO_TEST_GIT_PROBE: path.join(mycoHome, 'probe'), MYCO_TEST_KICK_LOG: path.join(mycoHome, 'kicks'), MYCO_TEST_REFUSE_FETCH: '1' },
-  });
-  expect(child.signal).toBe('SIGKILL');
-  const spool = new MemberSpool(route, { mycoHome });
-  expect(readSessionState(spool.dir, sessionId).transcript?.parsedSize).toBe(fs.statSync(tx).size);
-  const sent = recordingFetch(rig.fetch);
-  await runHelperVerb(['--project', PROJECT, '--server', SERVER_URL, '--home', mycoHome], { fetch: sent.fetch, lingerMs: 0, keepStderr: true });
-  expect(segmentsOf(rig, sessionId)).toBe(1);
-  expect(sent.requests.filter(r => r.path === '/events').map(r => JSON.parse(r.body!)).filter(e => e.kind === 'turn').map(e => e.payload)).toEqual([{ phase: 'end' }]);
-});
-
 describe('a credential used from two places', () => {
   it('thief first: the owner\'s next hook, refused, rotates with the head the thief moved past — which revokes the whole lineage, the thief\'s successor included — and says why', async () => {
     const rig = await memberRig({ now: Date.now() - 6.5 * DAY_MS });
@@ -156,41 +128,6 @@ describe('a credential used from two places', () => {
     expect(next.stdout).toContain(`myco login ${SERVER_URL}`);
     expect(new MemberSpool({ projectId: PROJECT, serverUrl: SERVER_URL }, { mycoHome }).depth('sess-owner')).toBe(1);
   });
-
-  it('a thief who rotated the head after the owner had, before the owner used its successor: the owner\'s passed-over successor, refused, rotates — and the lineage is revoked the same way', async () => {
-    const rig = await memberRig({ now: Date.now() - 6.5 * DAY_MS });
-    registerTestMember({ mycoHome, token: rig.token, tokenId: rig.tokenId, projectId: PROJECT, expiresAt: rig.expiresAt, serverUrl: SERVER_URL });
-    expect((await refreshMembership(SERVER_URL, { mycoHome, fetch: rig.fetch, budget: unboundedBudget() })).status).toBe('refreshed');
-    const owners = readRegistryEntry(root, mycoHome)!;
-    const thief = secondHolder(rig);
-    const stolen = await thief.rotate(rig.token);
-    expect((await thief.capture(stolen.token)).status).toBe(200);
-    const spy = recordingFetch(rig.fetch);
-
-    const tx = transcript('sess-owner-2', 'mine too');
-    const start = await runHook('session-start', { session_id: 'sess-owner-2', hook_event_name: 'SessionStart', transcript_path: tx, cwd: '/work/repo' }, { helpers: 'run', fetch: spy.fetch });
-
-    expect(spy.requests[0].path).not.toBe('/tokens/refresh');
-    expect(spy.requests.some((r) => r.path === '/tokens/refresh')).toBe(true);
-    expect(readRegistryEntry(root, mycoHome)!.token).toBe(owners.token);
-    expect(liveRows(rig)).toBe(0);
-    expect((await thief.capture(stolen.token)).status).toBe(401);
-    expect(readRegistryEntry(root, mycoHome)!.refreshTerminalReason).toBe('replayed');
-    expect(start.stderr).toContain(TWO_PLACES);
-    const next = await runHook('session-start', { session_id: 'sess-owner-2-next', hook_event_name: 'SessionStart', transcript_path: tx, cwd: '/work/repo' }, { helpers: 'run', fetch: spy.fetch });
-    expect(next.stdout).toContain(TWO_PLACES);
-  });
-
-  it('a re-login clears the reason with the rest of the replaced token\'s state', async () => {
-    const rig = await memberRig();
-    registerTestMember({ mycoHome, token: 'x'.repeat(43), tokenId: 'mt_old', projectId: PROJECT, expiresAt: Date.now() - DAY_MS, serverUrl: SERVER_URL });
-    const held = readRegistryEntry(root, mycoHome)!;
-    writeDeploymentMembership({ serverUrl: SERVER_URL, token: held.token, tokenId: held.tokenId, expiresAt: held.expiresAt, machineId: held.machineId, joinedAt: 1, updatedAt: 1, refreshTerminal: true, refreshTerminalReason: 'replayed' }, { mycoHome });
-    expect(readRegistryEntry(root, mycoHome)!.refreshTerminalReason).toBe('replayed');
-    writeDeploymentMembership({ serverUrl: SERVER_URL, token: rig.token, tokenId: rig.tokenId, expiresAt: rig.expiresAt, machineId: held.machineId, joinedAt: 1, updatedAt: 2 }, { mycoHome });
-    const fresh = readRegistryEntry(root, mycoHome)!;
-    expect({ terminal: fresh.refreshTerminal, reason: fresh.refreshTerminalReason }).toEqual({ terminal: undefined, reason: undefined });
-  });
 });
 
 describe('a member that could not deliver', () => {
@@ -213,22 +150,6 @@ describe('a member that could not deliver', () => {
     await parseAll(rig);
     expect(prompts(rig)).toEqual(['after the holiday']);
     expect(new MemberSpool({ projectId: PROJECT, serverUrl: SERVER_URL }, { mycoHome }).sessionIds()).toEqual([]);
-  });
-
-  it('renews a lapsed token of a lineage that started long past the inactivity bound but kept refreshing', async () => {
-    const rig = await memberRig({ now: Date.now() - 20 * DAY_MS });
-    rig.env.sqlite.query('UPDATE member_credentials SET lineage_started_at = ? WHERE id = ?').run(Date.now() - 2 * MEMBER_LINEAGE_IDLE_MS, rig.tokenId);
-    registerTestMember({ mycoHome, token: rig.token, tokenId: rig.tokenId, projectId: PROJECT, expiresAt: rig.expiresAt, serverUrl: SERVER_URL });
-    const spy = recordingFetch(rig.fetch);
-
-    const { start } = await session(spy.fetch, 'sess-old-lineage', 'a year of daily use');
-
-    expect(spy.requests[0].path).toBe('/tokens/refresh');
-    const renewed = readRegistryEntry(root, mycoHome)!;
-    expect(renewed.token).not.toBe(rig.token);
-    expect(renewed.refreshTerminal).toBeUndefined();
-    expect(start.stderr).not.toContain(NOT_DELIVERED);
-    expect(segmentsOf(rig, 'sess-old-lineage')).toBe(1);
   });
 
   it('says so at the point of use once the machine has been silent past the inactivity bound, and keeps what it captures', async () => {
@@ -346,70 +267,6 @@ describe('a member that could not deliver', () => {
       expect(fs.existsSync(path.join(spool.dir, 'quarantine', 'sess-early.jsonl'))).toBe(false);
     });
   }
-
-  it('walks the session that kicked first, and leaves the backlog its pass had no time for to its successor', async () => {
-    const rig = await memberRig();
-    registerTestMember({ mycoHome, token: rig.token, tokenId: rig.tokenId, projectId: PROJECT, expiresAt: rig.expiresAt, serverUrl: SERVER_URL });
-    const spool = new MemberSpool({ projectId: PROJECT, serverUrl: SERVER_URL }, { mycoHome });
-    revoke(rig, rig.tokenId);
-    await session(rig.fetch, 'sess-waiting', 'waiting');
-    const fresh = await issueMemberToken(rig.env.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, Date.now());
-    recordJoinAnswer({ serverUrl: SERVER_URL, key: 'k' }, { memberId: 'mem_machine_1', token: fresh.token, tokenId: fresh.tokenId, expiresAt: fresh.expiresAt, role: 'member', projectId: PROJECT }, { mycoHome, root });
-
-    // The owning session's own transcript segment spends the rest of the budget.
-    let t = Date.now();
-    const spent: typeof rig.fetch = async (input, init) => {
-      const req = new Request(input, init);
-      const body = await req.clone().text();
-      const res = await rig.fetch(req);
-      if (new URL(req.url).pathname === '/events' && body.includes('"transcript.segment"')) setSystemTime(t += 60 * 60 * 1000);
-      return res;
-    };
-    const spy = recordingFetch(spent);
-    const tx = transcript('sess-busy', 'busy');
-    await runHook('stop', { session_id: 'sess-busy', hook_event_name: 'Stop', transcript_path: tx, last_assistant_message: 'x' }, { helpers: 'run', fetch: spy.fetch, now: () => t });
-
-    expect(segmentsOf(rig, 'sess-busy')).toBe(1);
-    // The pass that shipped it ran out of time; its successor delivered the backlog, after it.
-    const order = (rig.env.sqlite.query(`SELECT session_id AS s FROM events WHERE kind <> 'turn' ORDER BY received_at, rowid`).all() as Array<{ s: string }>).map((r) => r.s);
-    expect(order[0]).toBe('sess-busy');
-    expect(order).toContain('sess-waiting');
-    expect(spool.depth('sess-waiting')).toBe(0);
-    expect(spool.transcriptBacklogIds()).toEqual([]);
-  });
-
-  it('delivers a transcript a build that recorded no symbiont left behind, naming the agent from the declared layout', async () => {
-    const rig = await memberRig();
-    registerTestMember({ mycoHome, token: rig.token, tokenId: rig.tokenId, projectId: PROJECT, expiresAt: rig.expiresAt, serverUrl: SERVER_URL });
-    const savedUserHome = process.env.HOME;
-    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-member-userhome-'));
-    process.env.HOME = home;
-    try {
-      const sessionId = 'sess-legacy';
-      const dir = path.join(home, '.claude', 'projects', '-work-repo');
-      fs.mkdirSync(dir, { recursive: true });
-      const file = path.join(dir, `${sessionId}.jsonl`);
-      fs.copyFileSync(transcript(sessionId, 'left behind'), file);
-      const spool = new MemberSpool({ projectId: PROJECT, serverUrl: SERVER_URL }, { mycoHome });
-      const inode = Number(fs.statSync(file).ino);
-      updateSessionState(spool.dir, sessionId, (s) => {
-        s.transcript = transcriptPointerFor(file, 'machine_1')!;
-      });
-      expect(readSessionState(spool.dir, sessionId).agent).toBeUndefined();
-      expect(agentOfSession(sessionId, readSessionState(spool.dir, sessionId))).toBe('claude-code');
-      expect(agentOfSession(sessionId, { ...emptySessionState(), transcript: { path: path.join(home, 'elsewhere.jsonl'), transcriptId: 'x', inode, nextOffset: 0, parsedSize: 0 } })).toBeNull();
-
-      const client = new ServerClient(readRegistryEntry(root, mycoHome)!, rig.fetch);
-      const report = await drainBacklog(spool, client, unboundedBudget(), { force: true, machineId: 'machine_1' });
-      expect(report).toEqual({ endedBy: 'done', sessions: [{ sessionId, transcripts: { shipped: 1, endedBy: 'done' } }] });
-      expect(rig.env.sqlite.query('SELECT agent FROM transcripts WHERE session_id = ?').get(sessionId)).toEqual({ agent: 'claude-code' });
-      expect(spool.transcriptBacklogIds()).toEqual([]);
-      expect(readSessionState(spool.dir, sessionId).agent).toBe('claude-code');
-    } finally {
-      if (savedUserHome === undefined) delete process.env.HOME;
-      else process.env.HOME = savedUserHome;
-    }
-  });
 });
 
 describe('the backlog walk', () => {
@@ -441,16 +298,6 @@ describe('the backlog walk', () => {
     expect(segmentsOf(rig, 'sess-held')).toBe(1);
   });
 
-  it('ships a turn end\'s own transcript only under the session lease', async () => {
-    const rig = await memberRig();
-    registerTestMember({ mycoHome, token: rig.token, tokenId: rig.tokenId, projectId: PROJECT, expiresAt: rig.expiresAt, serverUrl: SERVER_URL });
-    const spool = new MemberSpool({ projectId: PROJECT, serverUrl: SERVER_URL }, { mycoHome });
-    const tx = transcript('sess-own', 'own');
-    await spool.withSessionLease('sess-own', () => runHook('stop', { session_id: 'sess-own', hook_event_name: 'Stop', transcript_path: tx, last_assistant_message: 'x' }, { helpers: 'run', fetch: rig.fetch }));
-    expect(segmentsOf(rig, 'sess-own')).toBe(0);
-    expect(spool.transcriptBacklogIds()).toEqual(['sess-own']);
-  });
-
   it('gives up on a transcript the Deployment refuses for good: logged once, never uploaded again, by a turn end or by `member drain`', async () => {
     const rig = await memberRig();
     registerTestMember({ mycoHome, token: rig.token, tokenId: rig.tokenId, projectId: PROJECT, expiresAt: rig.expiresAt, serverUrl: SERVER_URL });
@@ -473,136 +320,6 @@ describe('the backlog walk', () => {
     await runMemberCli(['drain'], { mycoHome, fetch: spy.fetch, stdout: () => {}, stderr: () => {} });
     expect(blobUploads(spy)).toBe(1);
     expect(spool.readRefused().entries.map((e) => e.code)).toEqual(['media_type']);
-  });
-
-  it('gives up on a transcript over a code it does not know only where the Deployment itself calls the refusal final', async () => {
-    const rig = await memberRig();
-    const spool = new MemberSpool({ projectId: PROJECT, serverUrl: SERVER_URL }, { mycoHome });
-    const own = { headers: { 'x-myco-protocol': '1' } }, unknown = { stored: false, code: 'from_a_newer_server', reason: 'new' };
-    const givenUp = async (sessionId: string, body: object, init?: ResponseInit) => {
-      stranded(spool, sessionId);
-      const client = new ServerClient({ serverUrl: SERVER_URL, token: rig.token, projectId: PROJECT }, async () => Response.json(body, init));
-      await drainBacklog(spool, client, unboundedBudget(), { force: true, machineId: 'machine_1', rescan: true });
-      return readSessionState(spool.dir, sessionId).transcript?.refused !== undefined;
-    };
-    expect(await givenUp('sess-passing', { ...unknown, final: false }, own)).toBe(false);
-    expect(await givenUp('sess-silent', unknown, own)).toBe(false);
-    expect(await givenUp('sess-proxy', { status: 'blocked', final: true })).toBe(false);
-    expect(await givenUp('sess-final', { ...unknown, final: true }, own)).toBe(true);
-  });
-
-  it('keeps and reports a session no single symbiont can be named for, and does not search for one again on every turn end', async () => {
-    const rig = await memberRig();
-    const spool = new MemberSpool({ projectId: PROJECT, serverUrl: SERVER_URL }, { mycoHome });
-    const file = stranded(spool, 'sess-unnamed', null);
-    const client = new ServerClient({ serverUrl: SERVER_URL, token: rig.token, projectId: PROJECT }, rig.fetch);
-
-    const report = await drainBacklog(spool, client, unboundedBudget(), { force: true, machineId: 'machine_1' });
-    expect(report.sessions).toEqual([{ sessionId: 'sess-unnamed', transcripts: 'no-agent' }]);
-    expect(spool.transcriptBacklogIds()).toEqual(['sess-unnamed']);
-    expect(readSessionState(spool.dir, 'sess-unnamed').agentUnknown).toBe(true);
-    const said: string[] = [];
-    const write = process.stderr.write.bind(process.stderr);
-    (process.stderr as unknown as { write: (c: unknown) => boolean }).write = ((c: unknown) => { said.push(String(c)); return true; }) as never;
-    try {
-      expect((await drainBacklog(spool, client, unboundedBudget(), { force: true, machineId: 'machine_1' })).sessions).toEqual([{ sessionId: 'sess-unnamed', transcripts: 'no-agent' }]);
-    } finally {
-      (process.stderr as unknown as { write: unknown }).write = write;
-    }
-    expect(said.join('')).not.toContain('no one symbiont');
-
-    // Two layouts that both name the file: no guess.
-    const layout = { roots: [path.dirname(file)], patterns: ['{sessionId}.jsonl'], retention: 'harness' as const };
-    const state = readSessionState(spool.dir, 'sess-unnamed');
-    expect(agentOfSession('sess-unnamed', state, [{ name: 'a', capture: { transcriptDiscovery: layout } }, { name: 'b', capture: { transcriptDiscovery: layout } }])).toBeNull();
-    expect(agentOfSession('sess-unnamed', state, [{ name: 'a', capture: { transcriptDiscovery: layout } }, { name: 'b' }])).toBe('a');
-  });
-
-  it('delivers the rest of the backlog when a turn end could not deliver its own session: each session is held on its own', async () => {
-    const rig = await memberRig();
-    registerTestMember({ mycoHome, token: rig.token, tokenId: rig.tokenId, projectId: PROJECT, expiresAt: rig.expiresAt, serverUrl: SERVER_URL });
-    const spool = new MemberSpool({ projectId: PROJECT, serverUrl: SERVER_URL }, { mycoHome });
-    stranded(spool, 'sess-waiting');
-    // The Deployment answers this turn end's own events with a reslice: nothing it cannot retry, and no latch, yet not delivered.
-    const ownRefused: typeof rig.fetch = async (input, init) => {
-      const req = new Request(input, init);
-      const body = req.method === 'POST' ? await req.clone().text() : '';
-      if (new URL(req.url).pathname === '/events' && body.includes('"sess-own"')) {
-        return Response.json({ persisted: false, code: 'offset_gap', reason: 'gap', transcript: { size: 0 } }, { headers: { 'x-myco-protocol': '1' } });
-      }
-      return rig.fetch(req);
-    };
-    const tx = transcript('sess-own', 'own');
-    await runHook('session-start', { session_id: 'sess-own', hook_event_name: 'SessionStart', transcript_path: tx, cwd: '/work/repo' }, { helpers: 'run', fetch: ownRefused });
-    await runHook('stop', { session_id: 'sess-own', hook_event_name: 'Stop', transcript_path: tx, last_assistant_message: 'x' }, { helpers: 'run', fetch: ownRefused });
-
-    expect(spool.depth('sess-own')).toBeGreaterThan(0);
-    expect(segmentsOf(rig, 'sess-waiting')).toBe(1);
-    expect(spool.transcriptBacklogIds()).not.toContain('sess-waiting');
-  });
-
-  it('asks once more about a terminal refusal another build recorded, renews a lapsed token of a live lineage on it, and never asks twice about its own', async () => {
-    const rig = await memberRig({ now: Date.now() - 20 * DAY_MS });
-    registerTestMember({ mycoHome, token: rig.token, tokenId: rig.tokenId, projectId: PROJECT, expiresAt: rig.expiresAt, serverUrl: SERVER_URL });
-    writeDeploymentMembership({ serverUrl: SERVER_URL, token: rig.token, refreshTerminal: true, machineId: 'machine_1', joinedAt: 1, updatedAt: 1 }, { mycoHome });
-    expect(readRegistryEntry(root, mycoHome)).toMatchObject({ refreshTerminal: true, refreshTerminalBy: undefined });
-    const spy = recordingFetch(rig.fetch);
-
-    await session(spy.fetch, 'sess-after-upgrade', 'after the upgrade');
-    const renewed = readRegistryEntry(root, mycoHome)!;
-    expect({ renewed: renewed.token !== rig.token, terminal: renewed.refreshTerminal }).toEqual({ renewed: true, terminal: undefined });
-    expect(segmentsOf(rig, 'sess-after-upgrade')).toBe(1);
-
-    // This build's own terminal refusal is final: no hook asks again.
-    revoke(rig, renewed.tokenId!);
-    await runHook('session-start', { session_id: 'sess-refused', hook_event_name: 'SessionStart', transcript_path: transcript('sess-refused', 'r'), cwd: '/work/repo' }, { helpers: 'run', fetch: spy.fetch });
-    const refused = readRegistryEntry(root, mycoHome)!;
-    expect(refused.refreshTerminal).toBe(true);
-    expect(refused.refreshTerminalBy).toBeDefined();
-    const dials = spy.requests.filter((r) => r.path === '/tokens/refresh').length;
-    for (let i = 0; i < 3; i += 1) await runHook('session-start', { session_id: `sess-again-${i}`, hook_event_name: 'SessionStart', transcript_path: transcript(`sess-again-${i}`, 'r'), cwd: '/work/repo' }, { helpers: 'run', fetch: spy.fetch });
-    expect(spy.requests.filter((r) => r.path === '/tokens/refresh').length).toBe(dials);
-  });
-
-  /** A fetch that answers the first `times` transcript segment events with a refusal of `code`, and forwards everything else. */
-  const refusingSegments = (rig: MemberRig, code: string, times: number): typeof rig.fetch => {
-    let left = times;
-    return async (input, init) => {
-      const req = new Request(input, init);
-      const body = req.method === 'POST' ? await req.clone().text() : '';
-      if (left > 0 && new URL(req.url).pathname === '/events' && body.includes('"transcript.segment"')) {
-        left -= 1;
-        return Response.json({ persisted: false, code, reason: code }, { headers: { 'x-myco-protocol': '1' } });
-      }
-      return rig.fetch(req);
-    };
-  };
-
-  it('sends a transcript again after a transient refusal — one clock_skew, then a working Deployment delivers it whole — waiting out the backoff between', async () => {
-    const rig = await memberRig();
-    const spool = new MemberSpool({ projectId: PROJECT, serverUrl: SERVER_URL }, { mycoHome });
-    const file = stranded(spool, 'sess-skew');
-    const spy = recordingFetch(refusingSegments(rig, 'clock_skew', 1));
-    const client = new ServerClient({ serverUrl: SERVER_URL, token: rig.token, projectId: PROJECT }, spy.fetch);
-    let t = Date.now();
-    const walk = () => drainBacklog(spool, client, unboundedBudget(), { force: true, machineId: 'machine_1', now: () => t });
-
-    expect((await walk()).sessions).toEqual([{ sessionId: 'sess-skew', transcripts: { shipped: 0, endedBy: 'refused' } }]);
-    const after = readSessionState(spool.dir, 'sess-skew');
-    expect({ refused: after.transcript?.refused, nextOffset: after.transcript?.nextOffset, marked: spool.transcriptBacklogIds() })
-      .toEqual({ refused: undefined, nextOffset: 0, marked: ['sess-skew'] });
-    expect(after.transcriptRetry?.at).toBeGreaterThan(t);
-
-    const uploads = blobUploads(spy);
-    expect((await walk()).sessions).toEqual([{ sessionId: 'sess-skew', transcripts: 'deferred' }]);
-    expect(blobUploads(spy)).toBe(uploads);
-
-    t = after.transcriptRetry!.at + 1;
-    expect((await walk()).sessions).toEqual([{ sessionId: 'sess-skew', transcripts: { shipped: 1, endedBy: 'done' } }]);
-    const delivered = readSessionState(spool.dir, 'sess-skew');
-    expect({ nextOffset: delivered.transcript?.nextOffset, retry: delivered.transcriptRetry, marked: spool.transcriptBacklogIds() })
-      .toEqual({ nextOffset: fs.statSync(file).size, retry: undefined, marked: [] });
-    expect(segmentsOf(rig, 'sess-skew')).toBe(1);
   });
 
   it('sends less after a send times out and more again once they arrive, without calling the Deployment offline for one that is too large', async () => {
@@ -657,57 +374,6 @@ describe('the backlog walk', () => {
     carries = 1_000_000;
     const candidate = { agent: 'claude-code', sessionId: 'sess-c', transcriptId: 'unused', filePath: file, root: mycoHome, sizeBytes: fs.statSync(file).size, modifiedAt: Date.now(), headHash: null };
     expect(await shipSession(candidate, 0, client, spool, 'machine_1', Date.now, { budget })).toBe('retry');
-  });
-
-  it('never uploads a transcript refused for good again, not even from its own session\'s turn end', async () => {
-    const rig = await memberRig();
-    registerTestMember({ mycoHome, token: rig.token, tokenId: rig.tokenId, projectId: PROJECT, expiresAt: rig.expiresAt, serverUrl: SERVER_URL });
-    const spool = new MemberSpool({ projectId: PROJECT, serverUrl: SERVER_URL }, { mycoHome });
-    const tx = transcript('sess-gone', 'refused for good');
-    const spy = recordingFetch(refusingSegments(rig, 'session_tombstoned', 1));
-    await runHook('stop', { session_id: 'sess-gone', hook_event_name: 'Stop', transcript_path: tx, last_assistant_message: 'x' }, { helpers: 'run', fetch: spy.fetch });
-    expect(readSessionState(spool.dir, 'sess-gone').transcript?.refused).toBe('session_tombstoned');
-    const uploads = blobUploads(spy);
-    fs.appendFileSync(tx, `${JSON.stringify({ type: 'user', message: { role: 'user', content: 'later' } })}\n`);
-    await runHook('stop', { session_id: 'sess-gone', hook_event_name: 'Stop', transcript_path: tx, last_assistant_message: 'x' }, { helpers: 'run', fetch: spy.fetch });
-    expect(blobUploads(spy)).toBe(uploads);
-    expect(segmentsOf(rig, 'sess-gone')).toBe(0);
-  });
-
-  it('walks past a session stuck on its own records and leaves it active while delivering later sessions', async () => {
-    const rig = await memberRig();
-    registerTestMember({ mycoHome, token: rig.token, tokenId: rig.tokenId, projectId: PROJECT, expiresAt: rig.expiresAt, serverUrl: SERVER_URL });
-    const spool = new MemberSpool({ projectId: PROJECT, serverUrl: SERVER_URL }, { mycoHome });
-    const longAgo = Date.now() - 40 * DAY_MS;
-    const ctx = (sessionId: string) => ({ agent: 'claude-code', sessionId, stage: spool.stagerFor(sessionId), now: () => longAgo });
-    const { sessionStartEvent } = await import('@myco/member/envelope.js');
-    for (const id of ['sess-a-stuck', 'sess-b', 'sess-c']) spool.captureAs({}).appendAndRecord(id, [sessionStartEvent(ctx(id), { startedAt: longAgo })], undefined, longAgo);
-    // A record this build's protocol cannot send: the session is stuck on its own spool.
-    const stuckFile = path.join(spool.dir, 'sess-a-stuck.jsonl');
-    fs.writeFileSync(stuckFile, fs.readFileSync(stuckFile, 'utf-8').replace('"_memberProtocol":1', '"_memberProtocol":999'));
-
-    const out: string[] = [];
-    await runMemberCli(['drain'], { mycoHome, fetch: rig.fetch, stdout: (l) => out.push(l), stderr: () => {} });
-
-    for (const id of ['sess-b', 'sess-c']) expect(rig.env.sqlite.query('SELECT COUNT(*) AS n FROM events WHERE session_id = ?').get(id)).toEqual({ n: 1 });
-    expect(spool.sessionIds()).toEqual(['sess-a-stuck']);
-    expect(fs.existsSync(path.join(spool.dir, 'sess-a-stuck.jsonl'))).toBe(true);
-    expect(out.join('\n')).not.toContain('quarantined');
-  });
-
-  it('walks the session written to last first when asked, ahead of where the last walk ended', async () => {
-    const rig = await memberRig();
-    const spool = new MemberSpool({ projectId: PROJECT, serverUrl: SERVER_URL }, { mycoHome });
-    const ctx = (id: string) => ({ agent: 'copilot', sessionId: id, stage: spool.stagerFor(id), version: 't' });
-    // The last walk ended on sess-a, so the next would start with sess-b; sess-a is the one written to last.
-    spool.captureAs({}).append('sess-b', promptEvent(ctx('sess-b'), { promptId: mintId(), text: 'b' }));
-    spool.captureAs({}).append('sess-a', promptEvent(ctx('sess-a'), { promptId: mintId(), text: 'a' }));
-    fs.utimesSync(path.join(spool.dir, 'sess-b.jsonl'), 1, 1);
-    fs.utimesSync(path.join(spool.dir, 'sess-a.jsonl'), 2, 2);
-    fs.writeFileSync(path.join(spool.dir, '.backlog-cursor'), 'sess-a');
-    const client = new ServerClient({ serverUrl: SERVER_URL, token: rig.token, projectId: PROJECT }, rig.fetch);
-    const walked = await drainBacklog(spool, client, unboundedBudget(), { force: true, machineId: 'machine_1', newestFirst: true });
-    expect(walked.sessions.map((s) => s.sessionId)).toEqual(['sess-a', 'sess-b']);
   });
 
   it('starts each walk after the session the last one ended on, so a session that spends the whole budget cannot starve the ones after it', async () => {

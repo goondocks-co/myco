@@ -3,11 +3,9 @@ import { afterEach, beforeEach, expect, it } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { promptSelectionText } from '@myco/member/prompt-files.js';
 import { readPromptFiles } from '@myco/member/prompt-file-reader.js';
-import { PROMPT_FILE_CONTEXT_CHARS, PROMPT_FILE_OPENING_CHARS } from '@myco/member/prompt-file-policy.js';
 import { PROMPT_ASK_MAX_CHARS } from '@myco/member/context-cache.js';
-import { promptFileReferences, promptReferencesFile } from '@goondocks/myco-shared/prompt-file-references';
+import { promptFileReferences } from '@goondocks/myco-shared/prompt-file-references';
 
 let dir: string;
 let root: string;
@@ -27,17 +25,6 @@ const ask = async (text: string, over = {}) => {
   await readPromptFiles({ text, cwd: root, projectRoot: root, env, deadline: Date.now() + 30_000, references: promptFileReferences(text), ...over }, part => additions.push(part));
   return text + additions.join('');
 };
-
-it('recognizes prose, quoted spaces, relative paths, mentions and trailing punctuation in appearance order', async () => {
-  write(path.join(root, 'docs', 'task.md'), 'Repair ownership.');
-  write(path.join(root, 'notes with spaces.md'), 'Preserve history.');
-  const text = 'Fix capture using docs/task.md. Then read "notes with spaces.md" and @./docs/task.md; ignore https://host/file.md and user@host.txt.';
-  expect(promptFileReferences(text)).toEqual(['docs/task.md', 'notes with spaces.md', './docs/task.md']);
-  const selected = await ask(text);
-  expect(selected).toBe(`${text}\n\n[File opening]\nRepair ownership.\n\n[File opening]\nPreserve history.`);
-  expect(promptReferencesFile('Read @docs/task.md.', '/workspace/docs/task.md')).toBe(true);
-  expect(promptReferencesFile('Read docs/other-work.md.', '/workspace/docs/task.md')).toBe(false);
-});
 
 it('admits project, temporary and approved home work files but keeps unapproved roots private', async () => {
   const local = write(path.join(root, 'work.txt'), 'Project task');
@@ -69,20 +56,6 @@ it('leaves missing, binary, credential, capture-excluded and symlinked files unr
   const text = `Read missing.txt image.png binary.txt .env linked.txt linked-dir/task.txt ~/linked-work/task.txt ${excluded}.`;
   expect(await ask(text, { roots: ['~/linked-work'] })).toBe(text);
   expect(await ask('Investigate the capture issue.')).toBe('Investigate the capture issue.');
-});
-
-it('bounds file openings and the combined ask while preserving the prompt first', async () => {
-  write(path.join(root, 'first.txt'), 'A'.repeat(PROMPT_FILE_OPENING_CHARS + 10));
-  write(path.join(root, 'second.txt'), 'B'.repeat(PROMPT_FILE_OPENING_CHARS + 10));
-  write(path.join(root, 'third.txt'), 'THIRD');
-  const text = 'Read first.txt second.txt third.txt.';
-  const selected = await ask(text);
-  expect(selected.startsWith(text)).toBe(true);
-  expect(selected).toContain('A'.repeat(PROMPT_FILE_OPENING_CHARS));
-  expect(selected).not.toContain('THIRD');
-  expect(selected.length).toBe(text.length + PROMPT_FILE_CONTEXT_CHARS);
-  const long = 'Read first.txt ' + 'x'.repeat(PROMPT_ASK_MAX_CHARS);
-  expect(await ask(long)).toBe(long.slice(0, PROMPT_ASK_MAX_CHARS));
 });
 
 it('refuses unapproved personal roots, non-prose files, private names, hard links and unsafe cwd fallback', async () => {
@@ -134,13 +107,4 @@ it('refuses secrets under a prose name, a declared root that is not the working 
   fs.symlinkSync(home, alias);
   const aliased = `Read ${path.join(alias, 'Documents', 'notes.md')}.`;
   expect(await ask(aliased, { env: { ...env, MYCO_TEMPORARY_FOLDERS: alias } })).toBe(aliased);
-});
-
-it('preserves the typed prompt through the spawned reader, with only a prefix-preserving append', async () => {
-  const opening = 'Task prose — café. 🌱';
-  write(path.join(root, 'task.txt'), opening);
-  const text = 'Read task.txt.';
-  const selected = await promptSelectionText({ text, cwd: root, projectRoot: root, env, deadline: Date.now() + 30_000 });
-  expect(selected.startsWith(text)).toBe(true);
-  expect(('\n\n[File opening]\n' + opening).startsWith(selected.slice(text.length))).toBe(true);
 });

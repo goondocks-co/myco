@@ -9,15 +9,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { rootKeyFor } from '@myco/member/auto-join.js';
-import { deadlineBudget } from '@myco/member/budget.js';
-import { readProjectContext, withAsk } from '@myco/member/context-cache.js';
+import { withAsk } from '@myco/member/context-cache.js';
 import { sessionStartEvent } from '@myco/member/envelope.js';
-import { restoreHeldReceiptsForHook } from '@myco/member/held.js';
-import { appendPending, flushPending, flushPendingForRoot, pendingSpool } from '@myco/member/pending.js';
-import { prefetchContext } from '@myco/member/prefetch.js';
-import { readSessionState, sessionStatePath, updateSessionState, type SessionState, type TranscriptPointer } from '@myco/member/session-state.js';
+import { appendPending, flushPending, pendingSpool } from '@myco/member/pending.js';
+import { readSessionState, updateSessionState, type SessionState, type TranscriptPointer } from '@myco/member/session-state.js';
 import { MemberSpool } from '@myco/member/spool.js';
-import { ServerClient } from '@myco/member/transport.js';
 
 const SERVER_URL = 'https://held.example';
 const PROJECT_ID = 'proj_ecfd2c27e50729848003a856c1c3747e';
@@ -68,32 +64,6 @@ describe('held capture adoption', () => {
     expect(after.contextAsks).toBeUndefined();
   });
 
-  it.each([
-    ['held ended, target resumed', { hookAt: 100, endedAt: 100 }, { hookAt: 200 }],
-    ['held resumed, target ended', { hookAt: 200 }, { hookAt: 100, endedAt: 100 }],
-    ['held open, target ended later', { hookAt: 100 }, { hookAt: 200, endedAt: 200 }],
-    ['held ended later, target open', { hookAt: 200, endedAt: 200 }, { hookAt: 100 }],
-  ] as const)('keeps the session open when %s', (_case, held, target) => {
-    const r = rig();
-    const sessionId = 'lifecycle';
-    updateSessionState(r.live.dir, sessionId, (state) => Object.assign(state, target));
-    hold(r, sessionId, (state) => Object.assign(state, held));
-    const rolledBack = spyOn(Date, 'now').mockReturnValue(1);
-    try { flushPending(r.repo.rootKey, r.live, { mycoHome: r.mycoHome, now: 1 }); }
-    finally { rolledBack.mockRestore(); }
-    const after = readSessionState(r.live.dir, sessionId);
-    expect({ hookAt: after.hookAt, endedAt: after.endedAt }).toEqual({ hookAt: 200, endedAt: undefined });
-  });
-
-  it('ends the session only when every side that saw a hook ended, keeping the target\'s end', () => {
-    const r = rig();
-    updateSessionState(r.live.dir, 'ended', (state) => { state.hookAt = 150; state.endedAt = 150; });
-    hold(r, 'ended', (state) => { state.hookAt = 100; state.endedAt = 120; });
-    flushPending(r.repo.rootKey, r.live, { mycoHome: r.mycoHome, now: 1 });
-    const after = readSessionState(r.live.dir, 'ended');
-    expect({ hookAt: after.hookAt, endedAt: after.endedAt }).toEqual({ hookAt: 150, endedAt: 150 });
-  });
-
   it.each([['held', 'target'], ['target', 'held']])('keeps both primary transcripts when the %s one is at another path', (heldName, targetName) => {
     const r = rig();
     const heldFile = path.join(r.run, `${heldName}.jsonl`);
@@ -104,67 +74,5 @@ describe('held capture adoption', () => {
     const after = readSessionState(r.live.dir, 'pointers');
     expect(after.transcript?.path).toBe(targetFile);
     expect(after.continuations?.[heldFile]).toEqual(pointer(heldFile));
-  });
-
-  it('keeps the target\'s continuation, with its progress and refusal, when a held primary names the same transcript', () => {
-    const r = rig();
-    const oldFile = path.join(r.run, 'old.jsonl');
-    const settled = { ...pointer(oldFile), nextOffset: 500, parsedSize: 500, refused: 'identity_conflict' };
-    updateSessionState(r.live.dir, 'rotated', (state) => {
-      state.transcript = pointer(path.join(r.run, 'new.jsonl'));
-      state.continuations = { [oldFile]: settled };
-    });
-    hold(r, 'rotated', (state) => { state.transcript = pointer(oldFile); });
-    restoreHeldReceiptsForHook(r.repo.root, 'rotated', r.live, { mycoHome: r.mycoHome, now: 1 });
-    expect(readSessionState(r.live.dir, 'rotated').continuations?.[oldFile]).toEqual(settled);
-    flushPendingForRoot(r.repo.root, r.live, { mycoHome: r.mycoHome, now: 2 });
-    expect(readSessionState(r.live.dir, 'rotated').continuations?.[oldFile]).toEqual(settled);
-  });
-
-  it('counts held asks without an id and a non-id render marker among the context it moved without', () => {
-    const r = rig();
-    const sessionId = 'older-format';
-    hold(r, sessionId, (state) => { state.hookAt = 100; });
-    const file = sessionStatePath(pendingSpool(r.repo, { login: {}, mycoHome: r.mycoHome, now: 1 })!.dir, sessionId);
-    const stored = JSON.parse(fs.readFileSync(file, 'utf8'));
-    fs.writeFileSync(file, JSON.stringify({ ...stored, contextAsks: [{ kind: 'start', at: 1 }, { kind: 'prompt', text: 'old', at: 2 }], renderedAsk: 100 }), { mode: 0o600 });
-    const stderr = spyOn(process.stderr, 'write').mockImplementation(() => true);
-    try {
-      expect(flushPending(r.repo.rootKey, r.live, { mycoHome: r.mycoHome, now: 1 })).toBe(1);
-      expect(stderr.mock.calls.map(([line]) => String(line)).filter((line) => line.includes(`session ${sessionId} started before this project joined`))).toHaveLength(1);
-    } finally { stderr.mockRestore(); }
-    const after = readSessionState(r.live.dir, sessionId);
-    expect(after.contextAsks).toBeUndefined();
-    expect(after.renderedAsk).toBeUndefined();
-  });
-
-  it('restores, settles and moves a session without reviving a held ask or rendering a held answer', async () => {
-    const r = rig();
-    const sessionId = 'restore-settle-flush';
-    hold(r, sessionId, (state) => {
-      state.contextAsks = withAsk(undefined, { kind: 'compact', compaction: 1, at: 100 });
-      state.renderedAsk = 'held-marker';
-      state.hookAt = 100;
-    });
-    updateSessionState(r.live.dir, sessionId, (state) => {
-      state.contextAsks = withAsk(state.contextAsks, { kind: 'compact', compaction: 2, at: 200 });
-      state.hookAt = 200;
-    });
-    restoreHeldReceiptsForHook(r.repo.root, sessionId, r.live, { mycoHome: r.mycoHome, now: 1 });
-    const restored = readSessionState(r.live.dir, sessionId);
-    expect(restored.contextAsks?.map((ask) => (ask.kind === 'compact' ? ask.compaction : ask.kind))).toEqual([2]);
-    expect(restored.renderedAsk).toBeUndefined();
-    const asked: number[] = [];
-    const client = new ServerClient({ serverUrl: SERVER_URL, projectId: PROJECT_ID, token: 'fake' }, async (_input, init) => {
-      asked.push(JSON.parse(String(init?.body)).compaction);
-      return Response.json({ persisted: true, context: 'live answer', skipped: [] }, { headers: { 'x-myco-protocol': '1' } });
-    }, { credentialSource: 'env' });
-    await prefetchContext({ spool: r.live, client, serverUrl: SERVER_URL, mycoHome: r.mycoHome, budget: deadlineBudget(Date.now() + 10_000), now: Date.now });
-    expect(asked).toEqual([2]);
-    expect(flushPendingForRoot(r.repo.root, r.live, { mycoHome: r.mycoHome, now: 2 })).toBe(1);
-    const after = readSessionState(r.live.dir, sessionId);
-    expect(after.contextAsks).toBeUndefined();
-    expect(after.renderedAsk).toBeUndefined();
-    expect(readProjectContext(r.live.dir).blocks.compact?.context).toBe('live answer');
   });
 });

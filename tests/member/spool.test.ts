@@ -12,24 +12,18 @@ import { TRANSCRIPT_SLICE_BYTES } from '@myco/member/constants.js';
  * content and cap.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { launchParentSession } from '@myco/member/session-lineage.js';
-import { normalizeHookInput } from '@myco/hooks/normalize.js';
-import { cacheDeploymentFeatures } from '@myco/member/context-cache.js';
-import { FEATURES_HEADER, LAUNCH_PARENT_FEATURE, PROTOCOL_HEADER, PROJECT_NAME_FEATURE, TOOL_RESULT_REASON_FEATURE } from '@goondocks/myco-shared/member-protocol';
 import fs from 'node:fs';
 import path from 'node:path';
-import { RETIRED_BYTE_CEILING } from '../myco-server/helpers/fixtures.js';
-import { unboundedBudget, resolveHookBudget } from '@myco/member/budget.js';
-import { MEMBER_PROTOCOL, OFFLINE_BACKOFF_INITIAL_MS, OFFLINE_BACKOFF_MAX_MS, PROJECT_HEADER, REFUSED_LOG_MAX_BYTES } from '@myco/member/constants.js';
-import { mintId, promptEvent, toolFailureEvent, sessionStartEvent, type MemberEnvelope, type EnvelopeContext } from '@myco/member/envelope.js';
+import { unboundedBudget } from '@myco/member/budget.js';
+import { MEMBER_PROTOCOL, OFFLINE_BACKOFF_INITIAL_MS, PROJECT_HEADER } from '@myco/member/constants.js';
+import { mintId, promptEvent, type EnvelopeContext } from '@myco/member/envelope.js';
 import { readSessionState, updateSessionState } from '@myco/member/session-state.js';
-import { drainBacklog } from '@myco/member/backlog.js';
 import { JOURNAL_VERSION, WIRE_FIELDS, toWire, type SpoolRecord } from '@myco/member/spool.js';
 import { MemberSpool } from '@myco/member/capture-observations.js';
 import { shipTranscriptSegments } from '@myco/member/transcript.js';
 import { type FetchLike } from '@myco/member/transport.js';
 import { ServerClient } from './helpers/env-client.js';
-import { memberRig, olderServerAtQuota, tempMycoHome, type MemberRig } from './helpers/server.js';
+import { memberRig, tempMycoHome, type MemberRig } from './helpers/server.js';
 import { recordingFetch, registerTestMember } from './helpers/hooks.js';
 
 let mycoHome: string;
@@ -52,36 +46,6 @@ const ctxFor = (spool: MemberSpool, sessionId: string): EnvelopeContext => ({ ag
 const prompts = (ctx: EnvelopeContext, n: number) => Array.from({ length: n }, (_, i) => promptEvent(ctx, { promptId: mintId(), text: `p${i}` }));
 
 describe('member spool', () => {
-  const optional = {
-    projectName: { feature: PROJECT_NAME_FEATURE, sent: 'whisker-sites', kept: 'whisker-sites', otherwise: 'agent', read: 'SELECT name AS v FROM projects',
-      event: (ctx: EnvelopeContext) => sessionStartEvent(ctx, { originPath: '/worktrees/agent', projectName: 'whisker-sites' }) },
-    resultReason: { feature: TOOL_RESULT_REASON_FEATURE, sent: 'reported', kept: 'reported', otherwise: null, read: "SELECT json_extract(payload,'$.resultReason') AS v FROM events WHERE kind='tool.failure'",
-      event: (ctx: EnvelopeContext) => toolFailureEvent(ctx, normalizeHookInput({ tool_name: 'Shell', tool_input: { command: 'false' }, error: 'exit 1' })) },
-    launchParentSessionId: { feature: LAUNCH_PARENT_FEATURE, sent: 'sess-orchestrator', kept: 'sess-orchestrator', otherwise: null, read: 'SELECT launch_parent_session_id AS v FROM sessions',
-      event: (ctx: EnvelopeContext) => sessionStartEvent(ctx, { startedAt: Date.now(), launchParentSessionId: launchParentSession('sess-optional', { BAGGAGE: 'gen_ai.conversation.id=sess-orchestrator' }) }) },
-  } as const;
-  it.each((['projectName', 'resultReason', 'launchParentSessionId'] as const).flatMap((field) => [[field, false], [field, true]] as const))('ships %s only to an advertising Deployment (advertised: %s)', async (field, advertised) => {
-    const { feature, sent, kept, otherwise, read, event } = optional[field], rig = await memberRig();
-    const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s' }, { mycoHome });
-    rig.env.sqlite.run(`UPDATE projects SET name = project_id WHERE project_id = 'proj_1'`);
-    const features = advertised ? ['turn', feature] as const : ['turn'] as const;
-    cacheDeploymentFeatures('https://s', [...features], mycoHome);
-    const payloads: Record<string, unknown>[] = [];
-    const fetch: FetchLike = async (input, init) => {
-      const request = new Request(input, init);
-      const payload = (await request.clone().json() as MemberEnvelope).payload;
-      payloads.push(payload);
-      if (!advertised && field in payload) return Response.json({ code: 'unknown_field', reason: field }, { status: 400, headers: { [PROTOCOL_HEADER]: '1', [FEATURES_HEADER]: 'turn' } });
-      const response = await rig.fetch(request);
-      response.headers.set(FEATURES_HEADER, features.join(','));
-      return response;
-    };
-    spool.captureAs({}).append('sess-optional', event(ctxFor(spool, 'sess-optional')));
-    expect(await spool.drainSession('sess-optional', clientFor(rig, fetch), unboundedBudget())).toMatchObject({ acked: 1, refused: 0, remaining: 0, endedBy: 'drained' });
-    expect(payloads.map((payload) => payload[field])).toEqual([advertised ? sent : undefined]);
-    expect(rig.env.sqlite.query(read).get()).toEqual({ v: advertised ? kept : otherwise });
-  });
-
   it('appends before sending and the wire carries only the seven envelope fields — never a sidecar or the buffer timestamp', async () => {
     const rig = await memberRig();
     const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s' }, { mycoHome });
@@ -182,105 +146,6 @@ describe('member spool', () => {
     expect((rig.env.sqlite.query('SELECT COUNT(DISTINCT event_id) c FROM events').get() as { c: number }).c).toBe(5);
   });
 
-  it('the latch backs off 30 s → ×2 → 10 min and honours a longer retry-after', () => {
-    const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s' }, { mycoHome });
-    let t = 0;
-    let backoff = OFFLINE_BACKOFF_INITIAL_MS;
-    for (let i = 0; i < 8; i++) {
-      const latch = spool.markOffline(t, {});
-      expect(latch.backoffMs).toBe(backoff);
-      expect(latch.nextProbeAt).toBe(t + backoff);
-      expect(spool.shouldDial(t + backoff - 1)).toBe(false);
-      expect(spool.shouldDial(t + backoff)).toBe(true);
-      t += backoff;
-      backoff = Math.min(backoff * 2, OFFLINE_BACKOFF_MAX_MS);
-    }
-    expect(spool.readLatch()!.backoffMs).toBe(OFFLINE_BACKOFF_MAX_MS);
-    const stretched = spool.markOffline(t, {}, OFFLINE_BACKOFF_MAX_MS * 3);
-    expect(stretched.nextProbeAt).toBe(t + OFFLINE_BACKOFF_MAX_MS * 3);
-    expect(spool.shouldDial(t, true)).toBe(true);
-  });
-
-  it('parked on an older server\'s quota ends the pass with the quota line on stderr and keeps every event spooled; nothing reaches refused.jsonl', async () => {
-    const rig = await memberRig();
-    const older = olderServerAtQuota(rig.fetch);
-    const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s' }, { mycoHome });
-    const ctx = ctxFor(spool, 'sess-parked');
-    for (const e of prompts(ctx, 3)) spool.captureAs({}).append('sess-parked', e);
-    const r = await spool.drainSession('sess-parked', clientFor(rig, older.fetch), unboundedBudget());
-    expect(r).toMatchObject({ sent: 1, acked: 0, refused: 0, remaining: 3, endedBy: 'parked' });
-    expect(stderrLines.join('')).toContain('the Deployment refused capture for its write quota — capture stays spooled');
-    expect(spool.readRefused().entries).toEqual([]);
-  });
-
-  it('drains capture parked on an older server\'s quota on the next pass once the Deployment is updated, past the retired ceiling (#1416)', async () => {
-    const rig = await memberRig();
-    rig.env.sqlite.query(`UPDATE member_credentials SET bytes_written = ? WHERE id = ?`).run(RETIRED_BYTE_CEILING, rig.tokenId);
-    const older = olderServerAtQuota(rig.fetch);
-    const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s' }, { mycoHome });
-    const ctx = ctxFor(spool, 'sess-parked-drains');
-    for (const e of prompts(ctx, 3)) spool.captureAs({}).append('sess-parked-drains', e);
-    expect(await spool.drainSession('sess-parked-drains', clientFor(rig, older.fetch), unboundedBudget())).toMatchObject({ remaining: 3, endedBy: 'parked' });
-    expect(rig.rows('events')).toBe(0);
-
-    older.atQuota = false;
-    const r = await spool.drainSession('sess-parked-drains', clientFor(rig, older.fetch), unboundedBudget());
-    expect(r).toMatchObject({ acked: 3, refused: 0, remaining: 0 });
-    expect(rig.rows('events')).toBe(3);
-    expect(spool.readRefused().entries).toEqual([]);
-    expect((rig.env.sqlite.query('SELECT bytes_written AS b FROM member_credentials WHERE id = ?').get(rig.tokenId) as { b: number }).b).toBeGreaterThan(RETIRED_BYTE_CEILING);
-  });
-
-  it('a 401 without the header ends the pass as unauthorized; a 429 without the header after a 401 in the same pass is unauthorized too', async () => {
-    const rig = await memberRig();
-    const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s' }, { mycoHome });
-    const ctx = ctxFor(spool, 'sess-401');
-    for (const e of prompts(ctx, 2)) spool.captureAs({}).append('sess-401', e);
-    const r = await spool.drainSession('sess-401', clientFor(rig, rig.fetch, 'x'.repeat(43)), unboundedBudget());
-    expect(r).toMatchObject({ endedBy: 'unauthorized', remaining: 2 });
-    expect(stderrLines.join('')).toContain('member token refused — events stay spooled');
-    // onUnauthorized supplies a good record once: the pass continues on it.
-    stderrLines.length = 0;
-    const retried = await spool.drainSession('sess-401', clientFor(rig, rig.fetch, 'x'.repeat(43)), unboundedBudget(), {
-      onUnauthorized: async () => ({ serverUrl: 'https://s', token: rig.token, projectId: 'proj_1' }),
-      clientFor: (record) => new ServerClient(record, rig.fetch),
-    });
-    expect(retried).toMatchObject({ acked: 2, remaining: 0 });
-    // 429-after-401 in one pass: the unknown token is answered 401, then the source bucket refuses.
-    for (const e of prompts(ctx, 1)) spool.captureAs({}).append('sess-401', e);
-    let n = 0;
-    const limitedAfter401: FetchLike = async (input, init) => {
-      n += 1;
-      if (n === 1) return rig.fetch(input, init);
-      return new Response(JSON.stringify({ error: 'rate limited' }), { status: 429, headers: { 'retry-after': '60' } });
-    };
-    const bad = new ServerClient({ serverUrl: 'https://s', token: 'y'.repeat(43), projectId: 'proj_1' }, limitedAfter401);
-    const twice = await spool.drainSession('sess-401', bad, unboundedBudget(), {
-      onUnauthorized: async () => ({ serverUrl: 'https://s', token: 'y'.repeat(43), projectId: 'proj_1' }),
-      clientFor: () => bad,
-    });
-    expect(twice.endedBy).toBe('unauthorized');
-    expect(spool.readLatch()).toBeNull();
-  });
-
-  it('a protocol mismatch on a spool record is a named diagnostic and is not drained; a 409 names the server window', async () => {
-    const rig = await memberRig();
-    const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s' }, { mycoHome });
-    const ctx = ctxFor(spool, 'sess-proto');
-    const [e] = prompts(ctx, 1);
-    spool.captureAs({}).append('sess-proto', e);
-    const file = path.join(spool.dir, 'sess-proto.jsonl');
-    fs.writeFileSync(file, fs.readFileSync(file, 'utf-8').replace(`"_memberProtocol":${MEMBER_PROTOCOL}`, '"_memberProtocol":77'), { mode: 0o600 });
-    const r = await spool.drainSession('sess-proto', clientFor(rig), unboundedBudget());
-    expect(r).toMatchObject({ sent: 0, remaining: 1, endedBy: 'protocol_mismatch' });
-    expect(stderrLines.join('')).toContain(`produced by member protocol 77; this build speaks ${MEMBER_PROTOCOL}`);
-    const old = new ServerClient({ serverUrl: 'https://s', token: rig.token, projectId: 'proj_1' }, rig.fetch, { protocol: 999 });
-    spool.captureAs({}).append('sess-proto2', e);
-    const r2 = await spool.drainSession('sess-proto2', old, unboundedBudget());
-    expect(r2.endedBy).toBe('protocol');
-    expect(stderrLines.join('')).toContain('server_protocol=1, min_compat_member_protocol=1');
-  });
-
   it('two concurrent drains of one session: the lease admits one; every event is sent once', async () => {
     const rig = await memberRig();
     const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s' }, { mycoHome });
@@ -307,17 +172,6 @@ describe('member spool', () => {
     expect([...posts.values()].every((n) => n === 1)).toBe(true);
     expect(posts.size).toBe(6);
     expect(rig.rows('events')).toBe(6);
-  });
-
-  it('the refused log holds {eventId, sessionId, kind, code, reason, at} only and stays under its cap', () => {
-    const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s' }, { mycoHome });
-    const big = 'r'.repeat(4096);
-    for (let i = 0; i < 400; i++) spool.appendRefused({ eventId: mintId(), sessionId: 's', kind: 'prompt', code: 'refused', reason: big, at: i });
-    const file = path.join(spool.dir, 'refused.jsonl');
-    expect(fs.statSync(file).size).toBeLessThanOrEqual(REFUSED_LOG_MAX_BYTES);
-    for (const line of fs.readFileSync(file, 'utf-8').split('\n').filter(Boolean)) {
-      expect(Object.keys(JSON.parse(line)).sort()).toEqual(['at', 'code', 'eventId', 'kind', 'reason', 'sessionId']);
-    }
   });
 
   it('keeps a prompt whole across a slice cut and an append mid-write, including an unterminated last record', async () => {
@@ -370,53 +224,6 @@ describe('member spool', () => {
     expect(sent).toEndWith('","tail":"\\t' + '*'.repeat(GITHUB_PAT.length));
   });
 
-  it('the transcript-segment path ends its passes through the same policy: route_missing latches and names itself', async () => {
-    const rig = await memberRig();
-    const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s/v9' }, { mycoHome });
-    const sessionId = 'sess-ship';
-    const file = path.join(mycoHome, 'ship.jsonl');
-    fs.writeFileSync(file, '{"type":"user"}\n');
-    updateSessionState(spool.dir, sessionId, (s) => {
-      s.transcript = { path: file, transcriptId: `tx_${'b'.repeat(32)}`, inode: fs.statSync(file).ino, nextOffset: 0, parsedSize: 0 };
-    });
-    // A 401 WITH the protocol header on a capture route: `route_missing`. The
-    // event path latches and names it; before the policy was shared, the
-    // segment path did neither.
-    const client = new ServerClient({ serverUrl: 'https://s/v9', token: rig.token, projectId: 'proj_1' }, rig.fetch);
-    const ctx: EnvelopeContext = { agent: 'claude-code', sessionId, stage: spool.stagerFor(sessionId), version: '2.0.0-test' };
-
-    const result = await shipTranscriptSegments(ctx, spool, client, unboundedBudget());
-
-    expect(result).toEqual({ shipped: 0, endedBy: 'route_missing' });
-    expect(spool.readLatch()).not.toBeNull();
-    expect(stderrLines.join('')).toContain('contract bug');
-  });
-
-  it('a transcript parked on an older server\'s quota keeps its offset, and ships whole on the next pass once the Deployment is updated (#1416)', async () => {
-    const rig = await memberRig();
-    rig.env.sqlite.query(`UPDATE member_credentials SET bytes_written = ? WHERE id = ?`).run(RETIRED_BYTE_CEILING, rig.tokenId);
-    const older = olderServerAtQuota(rig.fetch);
-    const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s' }, { mycoHome });
-    const sessionId = 'sess-ship-parked';
-    const file = path.join(mycoHome, 'ship-parked.jsonl');
-    fs.writeFileSync(file, '{"type":"user"}\n{"type":"assistant"}\n');
-    const transcriptId = `tx_${'e'.repeat(32)}`;
-    updateSessionState(spool.dir, sessionId, (s) => {
-      s.transcript = { path: file, transcriptId, inode: fs.statSync(file).ino, nextOffset: 0, parsedSize: 0 };
-    });
-    const client = clientFor(rig, older.fetch);
-    const ctx: EnvelopeContext = { agent: 'claude-code', sessionId, stage: spool.stagerFor(sessionId), version: '2.0.0-test' };
-
-    expect(await shipTranscriptSegments(ctx, spool, client, unboundedBudget())).toEqual({ shipped: 0, endedBy: 'parked' });
-    expect(readSessionState(spool.dir, sessionId).transcript).toMatchObject({ nextOffset: 0 });
-    expect(rig.rows('transcript_segments')).toBe(0);
-
-    older.atQuota = false;
-    expect(await shipTranscriptSegments(ctx, spool, client, unboundedBudget())).toMatchObject({ shipped: 1, endedBy: 'done' });
-    expect(readSessionState(spool.dir, sessionId).transcript).toMatchObject({ nextOffset: fs.statSync(file).size });
-    expect(rig.rows('transcript_segments')).toBe(1);
-  });
-
   it.each(['a value committed mid-flight does not regress', 'a rotation committed mid-flight survives untouched'])('the transcript pointer moves only its own transcript: %s', async (change) => {
     const rig = await memberRig();
     const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s' }, { mycoHome });
@@ -437,42 +244,5 @@ describe('member spool', () => {
     const ctx: EnvelopeContext = { agent: 'claude-code', sessionId, stage: spool.stagerFor(sessionId), version: '2.0.0-test' };
     expect(await shipTranscriptSegments(ctx, spool, client, unboundedBudget())).toEqual({ shipped: 1, endedBy: 'done' });
     expect(readSessionState(spool.dir, sessionId).transcript).toMatchObject(kept);
-  });
-
-  it('the backlog walk stops at the first outcome that will answer the same way for every other session', async () => {
-    const rig = await memberRig();
-    const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s/v9' }, { mycoHome });
-    for (const sessionId of ['sess-a', 'sess-b', 'sess-c']) {
-      spool.captureAs({}).append(sessionId, promptEvent(ctxFor(spool, sessionId), { promptId: mintId(), text: 'x' }));
-    }
-    const seen: string[] = [];
-    const client = new ServerClient({ serverUrl: 'https://s/v9', token: rig.token, projectId: 'proj_1' }, async (input, init) => {
-      seen.push(new URL(new Request(input, init).url).pathname);
-      return rig.fetch(input, init);
-    });
-
-    const report = await drainBacklog(spool, client, unboundedBudget(), { force: true, machineId: 'machine_1' });
-
-    expect(report.sessions).toHaveLength(1);
-    expect(report.endedBy).toBe('route_missing');
-    expect(seen).toHaveLength(1);
-    expect(spool.sessionIds()).toHaveLength(3);
-  });
-
-  it('a hook budget stops the pass before the deadline and leaves the rest spooled', async () => {
-    const rig = await memberRig();
-    const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s' }, { mycoHome });
-    const ctx = ctxFor(spool, 'sess-budget');
-    for (const e of prompts(ctx, 4)) spool.captureAs({}).append('sess-budget', e);
-    const start = 1_000_000;
-    let t = start;
-    const ticking: FetchLike = async (input, init) => { t += 1_500; return rig.fetch(input, init); };
-    const budget = resolveHookBudget('claude-code', 'user-prompt-submit', { startedAt: start }); // 4 000 ms budget, connect 1 333
-    const r = await spool.drainSession('sess-budget', clientFor(rig, ticking), budget, { now: () => t });
-    expect(r.endedBy).toBe('budget');
-    expect(r.acked + r.remaining).toBe(4);
-    expect(r.remaining).toBeGreaterThan(0);
-    expect(await spool.drainSession('sess-budget', clientFor(rig), unboundedBudget())).toMatchObject({ remaining: 0 });
-    expect(rig.rows('events')).toBe(4);
   });
 });

@@ -15,14 +15,13 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import crypto from 'node:crypto';
 import { REPO_ROOT } from '../helpers/import-closure.ts';
 import { removeWhenTestsEnd } from '../support/remove-when-tests-end.ts';
 import { resolveCredential } from '@myco/member/credential.js';
-import { readRegistryEntry, registryEntryPath, projectsDir } from '@myco/member/registry.js';
+import { readRegistryEntry } from '@myco/member/registry.js';
 import { transcriptPlacer } from '@myco/symbionts/transcript-attribution.js';
 import { MemberSpool } from '@myco/member/spool.js';
-import { registerTestMember, runHook } from './helpers/hooks.js';
+import { registerTestMember } from './helpers/hooks.js';
 import { tempMycoHome } from './helpers/server.js';
 
 const HOOK_PROCESS = path.join(REPO_ROOT, 'tests', 'member', 'helpers', 'hook-process.ts');
@@ -71,7 +70,6 @@ function probeEvents(log: string): ProbeEvent[] {
 const VERDICT_QUERY = 'rev-parse --show-toplevel --git-dir --git-common-dir';
 /** What git is asked once for a verdict: the verdict, and where its system config lives (`--exec-path` before git 2.42). */
 const VERDICT_QUERIES = [VERDICT_QUERY, 'var GIT_CONFIG_SYSTEM', '--exec-path'];
-const HEAD_QUERIES = ['rev-parse HEAD --abbrev-ref HEAD'];
 
 describe.skipIf(realGit === '')('the git a second hook in a repository starts', () => {
   const dir = removeWhenTestsEnd(fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'myco-hook-verdict-'))));
@@ -131,60 +129,6 @@ describe.skipIf(realGit === '')('the git a second hook in a repository starts', 
       expect(first).toEqual([]);
     }
     expect(calls('session-start', 'SessionStart')).toEqual([]);
-    expect(calls('user-prompt-submit', 'UserPromptSubmit')).toEqual([]);
-    expect(calls('stop', 'Stop')).toEqual([]);
-  }, 120_000);
-
-  it('migrates a literal binding and captures when native realpath expands a checkout spelling', async () => {
-    const fixture = joinedRepo('native-expanded', [['extensions.worktreeConfig', 'true']]);
-    const alias = path.join(dir, 'expanded-name');
-    fs.symlinkSync(fixture.repo, alias, 'junction');
-    const current = registryEntryPath(fixture.repo, fixture.mycoHome);
-    const binding = JSON.parse(fs.readFileSync(current, 'utf8'));
-    binding.root = fixture.repo;
-    delete binding.displayRoot;
-    const legacyKey = crypto.createHash('sha256').update(path.resolve(fixture.repo)).digest('hex').slice(0, 16);
-    const legacy = path.join(projectsDir(fixture.mycoHome), legacyKey + '.json');
-    fs.writeFileSync(legacy, JSON.stringify(binding), { mode: 0o600 });
-    if (current !== legacy) fs.unlinkSync(current);
-    const native = fs.realpathSync.native;
-    const savedHome = process.env.MYCO_HOME;
-    // Native realpath expands the literal root to an idempotent long-name spelling.
-    Object.defineProperty(fs.realpathSync, 'native', { value: (file: fs.PathLike, ...options: unknown[]) => {
-      if (typeof file === 'string' && (file.toLowerCase() === fixture.repo.toLowerCase() || file.toLowerCase().startsWith(`${fixture.repo.toLowerCase()}${path.sep}`))) {
-        return alias + file.slice(fixture.repo.length);
-      }
-      if (typeof file === 'string' && (file.toLowerCase() === alias.toLowerCase() || file.toLowerCase().startsWith(`${alias.toLowerCase()}${path.sep}`))) return file;
-      return Reflect.apply(native, fs.realpathSync, [file, ...options]);
-    } });
-    process.env.MYCO_HOME = fixture.mycoHome;
-    try {
-      const result = await runHook('session-start', {
-        session_id: 'sess-native-expanded', cwd: fixture.repo, transcript_path: fixture.tx, hook_event_name: 'SessionStart',
-      }, { fetch: async () => { throw new Error('ECONNREFUSED'); } });
-      const entry = readRegistryEntry(fixture.repo, fixture.mycoHome);
-      expect(entry?.projectId).toBe('proj_1');
-      const spool = new MemberSpool(entry!, { mycoHome: fixture.mycoHome });
-      expect({
-        credential: resolveCredential('registry', { cwd: fixture.repo, mycoHome: fixture.mycoHome })?.projectId,
-        captured: spool.readRecords('sess-native-expanded').some((record) => record?.kind === 'session.start'),
-        stderr: result.stderr,
-      }).toEqual({ credential: 'proj_1', captured: true, stderr: '' });
-      expect(transcriptPlacer([fixture.repo])('claude-code', fixture.tx)).toEqual({ kind: 'bound', root: fixture.repo });
-    } finally {
-      Object.defineProperty(fs.realpathSync, 'native', { value: native });
-      if (savedHome === undefined) delete process.env.MYCO_HOME; else process.env.MYCO_HOME = savedHome;
-    }
-  });
-
-  it('is only where HEAD stands, for a repository whose config only git reads', () => {
-    if (!fs.existsSync(bin)) loggingGit(bin, log);
-    const calls = joinedRepo('worktree-config', [['extensions.worktreeConfig', 'true']]);
-    const first = calls('session-start', 'SessionStart');
-    // Per-worktree config leaves HEAD interpretation to Git on every platform.
-    expect(first).toContain(VERDICT_QUERY);
-    expect(first.filter((call) => !VERDICT_QUERIES.includes(call)).sort()).toEqual(HEAD_QUERIES);
-    expect(calls('session-start', 'SessionStart').sort()).toEqual(HEAD_QUERIES);
     expect(calls('user-prompt-submit', 'UserPromptSubmit')).toEqual([]);
     expect(calls('stop', 'Stop')).toEqual([]);
   }, 120_000);

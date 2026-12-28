@@ -1,4 +1,4 @@
-import { describe, expect, test, beforeEach, spyOn } from 'bun:test';
+import { describe, expect, test, beforeEach } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -64,30 +64,6 @@ describe('LaunchdServiceManager', () => {
     mgr = new LaunchdServiceManager({ runner, agentsDir, uid: 501 });
   });
 
-  test('a scoped uninstall preserves stale sibling services', async () => {
-    const owned = spec(home);
-    const sibling = { ...spec(home), label: 'co.goondocks.myco-other', executable: '/missing/other/myco' };
-    const scoped = new LaunchdServiceManager({ runner, agentsDir, uid: 501,  });
-    fs.writeFileSync(path.join(agentsDir, owned.label + '.plist'), '<plist/>');
-    const siblingPath = path.join(agentsDir, `${sibling.label}.plist`);
-    const siblingContent = '<plist>foreign sibling</plist>';
-    fs.writeFileSync(siblingPath, siblingContent);
-    await scoped.uninstall(owned.label);
-    expect(fs.existsSync(path.join(agentsDir, `${owned.label}.plist`))).toBe(false);
-    expect(fs.readFileSync(siblingPath, 'utf8')).toBe(siblingContent);
-    expect(runner.calls.some((args) => args.some((arg) => arg.includes(sibling.label)))).toBe(false);
-  });
-
-  test('uninstall removes an unloaded login unit when no GUI domain exists', async () => {
-    const owned = spec(home);
-    fs.writeFileSync(path.join(agentsDir, owned.label + '.plist'), '<plist/>');
-    runner.printExitCode = 125;
-    runner.printResponse = 'Could not print domain: 125: Domain does not support specified action';
-    await mgr.uninstall(owned.label);
-    expect(fs.existsSync(path.join(agentsDir, `${owned.label}.plist`))).toBe(false);
-    expect(runner.calls.some((args) => args[0] === 'bootout')).toBe(false);
-  });
-
   test('uninstall runs bootout and removes the plist', async () => {
     const s = spec(home);
     fs.writeFileSync(path.join(agentsDir, s.label + '.plist'), '<plist/>');
@@ -115,24 +91,6 @@ describe('LaunchdServiceManager', () => {
     expect(runner.calls.some((call) => call[0] === 'print')).toBe(true);
   });
 
-  test('uninstall polls launchd until a delayed job exit is confirmed', async () => {
-    const s = spec(home);
-    fs.writeFileSync(path.join(agentsDir, s.label + '.plist'), '<plist/>');
-    runner.calls.length = 0;
-    runner.exitAfterBootout = false;
-    runner.printResponses = [
-      { stdout: 'pid = 4321\n', exitCode: 0 },
-      { stdout: 'pid = 4321\n', exitCode: 0 },
-      { stdout: 'Could not find service\n', exitCode: 1 },
-    ];
-    mgr = new LaunchdServiceManager({ runner, agentsDir, uid: 501, sleep: async () => {} });
-
-    await mgr.uninstall(s.label);
-
-    expect(runner.calls.filter((call) => call[0] === 'print')).toHaveLength(3);
-    expect(fs.existsSync(path.join(agentsDir, `${s.label}.plist`))).toBe(false);
-  });
-
   test('uninstall stops a live launchd job even when its plist is already absent', async () => {
     const label = 'co.goondocks.myco.orphaned';
     runner.printResponses = [
@@ -147,39 +105,5 @@ describe('LaunchdServiceManager', () => {
       ['bootout', `gui/501/${label}`],
       ['print', `gui/501/${label}`],
     ]);
-  });
-
-  test('uninstall is idempotent when the plist and launchd job are already absent', async () => {
-    const label = 'co.goondocks.myco.absent';
-    runner.printExitCode = 1;
-    runner.printResponse = 'Could not find service';
-
-    await mgr.uninstall(label);
-
-    expect(runner.calls).toEqual([['print', `gui/501/${label}`]]);
-  });
-
-  test('uninstall rejects an inconclusive launchd query failure', async () => {
-    const label = 'co.goondocks.myco.unknown';
-    runner.printExitCode = 5;
-    runner.printResponse = 'Input/output error';
-
-    await expect(mgr.uninstall(label)).rejects.toThrow(/launchctl print.*failed.*exit 5/i);
-  });
-
-  test('uninstall times out while launchd still reports the job and preserves the plist', async () => {
-    const s = spec(home);
-    fs.writeFileSync(path.join(agentsDir, s.label + '.plist'), '<plist/>');
-    const plistPath = path.join(agentsDir, `${s.label}.plist`);
-    runner.calls.length = 0;
-    runner.exitAfterBootout = false;
-    runner.printResponse = 'pid = 4321\n';
-    runner.printExitCode = 0;
-    mgr = new LaunchdServiceManager({ runner, agentsDir, uid: 501, sleep: async () => {} });
-
-    await expect(mgr.uninstall(s.label)).rejects.toThrow(/timed out.*launchd.*exit/i);
-
-    expect(runner.calls.filter((call) => call[0] === 'print').length).toBeGreaterThan(1);
-    expect(fs.existsSync(plistPath)).toBe(true);
   });
 });

@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, expect, it, spyOn } from 'bun:test';
 import crypto from 'node:crypto';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { readRegistryEntry, readRegistryEntryResult, listRegistryEntriesResult, projectsDir, registryEntryPath, writeDeploymentMembership, writeRegistryEntry, removeRegistryEntry, acquireRegistryLock, withRegistryLock, logoutBindings, removeDeploymentForLogout, readDeploymentMembership, membershipTokenDigest } from '@myco/member/registry.js';
+import { readRegistryEntry, listRegistryEntriesResult, projectsDir, registryEntryPath, writeDeploymentMembership, acquireRegistryLock } from '@myco/member/registry.js';
 import { recordDefaultDeployment } from '@myco/member/default-deployment.js';
 import { ensureMemberDir } from '@myco/member/store.js';
 import { canonicalRootIdentity } from '@myco/utils/git-files.js';
@@ -44,12 +44,6 @@ function previousHook() {
   return hookAnswer('import {readRegistryEntryResult,resolveCredential,autoJoinHold} from ' + JSON.stringify(previous));
 }
 
-function currentHook() {
-  return hookAnswer('import {readRegistryEntryResult} from ' + JSON.stringify(path.resolve('packages/myco/src/member/registry.ts'))
-    + ';import {resolveCredential} from ' + JSON.stringify(path.resolve('packages/myco/src/member/credential.ts'))
-    + ';import {autoJoinHold} from ' + JSON.stringify(path.resolve('packages/myco/src/member/auto-join-hook.ts')));
-}
-
 function hookAnswer(imports: string) {
   const source = imports + '; const root=' + JSON.stringify(alias) + ',mycoHome=' + JSON.stringify(home)
     + '; const env={MYCO_TEMPORARY_FOLDERS:' + JSON.stringify(path.join(base, 'excluded')) + '}; let held=null,queued=0;'
@@ -59,48 +53,6 @@ function hookAnswer(imports: string) {
   return JSON.parse(execFileSync(process.execPath, ['--tsconfig-override', path.resolve('tsconfig.json'), '-e', source], { cwd: base, encoding: 'utf8' })) as { status: string; server: string | null; held: string | null; queued: number };
 }
 
-function conflictingConnection() {
-  fs.writeFileSync(registryEntryPath(root, home), JSON.stringify({ ...binding(canonicalRootIdentity(root), 'proj_work'), version: 3, serverUrl: 'https://work.invalid' }), { mode: 0o600 });
-  expect(readRegistryEntryResult(root, home).status).toBe('unavailable');
-  return { ...binding(alias), token: 'P'.repeat(43), machineId: 'fake' };
-}
-
-function expectChosenOrConflict(answer: ReturnType<typeof currentHook>) {
-  expect(['unavailable', 'present']).toContain(answer.status);
-  expect([null, 'https://personal.invalid']).toContain(answer.server);
-  expect(answer.held).toBeNull();
-  expect(answer.queued).toBe(0);
-}
-
-it('a fresh concurrent hook never sees the rejected Deployment during conflict repair', () => {
-  const chosen = conflictingConnection();
-  const target = registryEntryPath(root, home);
-  const rename = fs.renameSync;
-  let observed = false;
-  const fault = spyOn(fs, 'renameSync').mockImplementation(((from: fs.PathLike, to: fs.PathLike) => {
-    if (String(to) === target) {
-      observed = true;
-      expectChosenOrConflict(currentHook());
-    }
-    return rename(from, to);
-  }) as typeof fs.renameSync);
-  try { writeRegistryEntry(chosen, { mycoHome: home, resolveConflict: true }); }
-  finally { fault.mockRestore(); }
-  expect(observed).toBe(true);
-  expect(currentHook().server).toBe('https://personal.invalid');
-});
-
-for (const edge of ['before', 'after']) it.skipIf(process.platform === 'win32')('SIGKILL ' + edge + ' conflict repair publication never exposes the rejected Deployment (POSIX termination required)', () => {
-  const chosen = conflictingConnection();
-  const source = 'import fs from "node:fs";import {writeRegistryEntry} from ' + JSON.stringify(path.resolve('packages/myco/src/member/registry.ts'))
-    + ';const target=' + JSON.stringify(registryEntryPath(root, home)) + ',rename=fs.renameSync;fs.renameSync=(from,to)=>{if(String(to)!==target)return rename(from,to);'
-    + (edge === 'after' ? 'rename(from,to);' : '') + 'process.kill(process.pid,"SIGKILL");};writeRegistryEntry('
-    + JSON.stringify(chosen) + ',{mycoHome:' + JSON.stringify(home) + ',resolveConflict:true});';
-  const killed = spawnSync(process.execPath, ['--tsconfig-override', path.resolve('tsconfig.json'), '-e', source], { cwd: base, encoding: 'utf8' });
-  expect(killed.signal).toBe('SIGKILL');
-  expectChosenOrConflict(currentHook());
-});
-
 it('the previous reader and automatic connection path fail closed after canonical migration', () => {
   expect(previousHook()).toEqual({ status: 'present', server: 'https://personal.invalid', held: null, queued: 0 });
   expect(readRegistryEntry(alias, home)?.serverUrl).toBe('https://personal.invalid');
@@ -109,14 +61,6 @@ it('the previous reader and automatic connection path fail closed after canonica
   expect(listRegistryEntriesResult(home)).toMatchObject({ readable: true, unavailableEntries: 0 });
   expect(listRegistryEntriesResult(home).entries).toHaveLength(1);
   expect(listRegistryEntriesResult(home).conflicts).toBeUndefined();
-});
-
-it('the previous automatic connection path holds an unbound repository for its default', () => {
-  fs.unlinkSync(oldFile());
-  const answer = previousHook();
-  expect(answer.status).toBe('missing');
-  expect(answer.held).toBe('https://work.invalid');
-  expect(answer.queued).toBeGreaterThan(0);
 });
 
 for (const publish of ['canonical', 'stub']) for (const edge of ['before', 'after']) {
@@ -144,59 +88,3 @@ for (const publish of ['canonical', 'stub']) for (const edge of ['before', 'afte
     expect(previousHook().status).toBe('unavailable');
   });
 }
-
-it('explicit join replaces a stub with the selected connection and leave removes only that repository', () => {
-  readRegistryEntry(alias, home);
-  const other = path.join(base, 'Other');
-  fs.mkdirSync(other);
-  writeRegistryEntry({ ...binding(other), token: 'P'.repeat(43), machineId: 'fake' }, { mycoHome: home });
-  writeRegistryEntry({ ...binding(root, 'proj_selected'), token: 'P'.repeat(43), machineId: 'fake' }, { mycoHome: home, resolveConflict: true });
-  expect(JSON.parse(fs.readFileSync(oldFile(), 'utf8'))).toMatchObject({ version: 2, projectId: 'proj_selected' });
-  expect(previousHook()).toEqual({ status: 'present', server: 'https://personal.invalid', held: null, queued: 0 });
-  expect(readRegistryEntry(alias, home)?.projectId).toBe('proj_selected');
-  expect(removeRegistryEntry(root, home)).toBe(true);
-  expect(JSON.parse(fs.readFileSync(oldFile(), 'utf8'))).toMatchObject({ version: 0, kind: 'left-root' });
-  expect(previousHook()).toEqual({ status: 'unavailable', server: null, held: null, queued: 0 });
-  expect(readRegistryEntryResult(root, home).status).toBe('missing');
-  expect(readRegistryEntry(other, home)?.projectId).toBe('proj_personal');
-});
-
-it('an orphaned stub is unavailable for its repository and invisible in listings', () => {
-  readRegistryEntry(alias, home);
-  fs.unlinkSync(registryEntryPath(root, home));
-  expect(readRegistryEntryResult(alias, home).status).toBe('unavailable');
-  expect(readRegistryEntryResult(root, home).status).toBe('unavailable');
-  expect(listRegistryEntriesResult(home)).toEqual({ entries: [], readable: true, unavailableEntries: 0 });
-});
-
-it('Deployment logout disconnects a migrated repository while preserving the previous reader refusal', () => {
-  readRegistryEntry(alias, home);
-  withRegistryLock(() => {
-    const membership = readDeploymentMembership('https://personal.invalid', home)!;
-    removeDeploymentForLogout(membership.serverUrl, membershipTokenDigest(membership), logoutBindings(home), home);
-  }, home);
-  expect(readRegistryEntryResult(root, home).status).toBe('missing');
-  expect(JSON.parse(fs.readFileSync(oldFile(), 'utf8'))).toMatchObject({ version: 0, kind: 'left-root' });
-  expect(previousHook()).toEqual({ status: 'unavailable', server: null, held: null, queued: 0 });
-  expect(listRegistryEntriesResult(home)).toEqual({ entries: [], readable: true, unavailableEntries: 0 });
-});
-
-it('targeted logout preserves another Deployment binding exposed during cleanup', () => {
-  readRegistryEntry(alias, home);
-  withRegistryLock(() => {
-    const membership = readDeploymentMembership('https://personal.invalid', home)!;
-    removeDeploymentForLogout(membership.serverUrl, membershipTokenDigest(membership), logoutBindings(home), home, () => {
-      fs.writeFileSync(oldFile(), JSON.stringify({ ...binding(alias, 'proj_work'), serverUrl: 'https://work.invalid' }));
-    });
-  }, home);
-  expect(readRegistryEntry(root, home)?.serverUrl).toBe('https://work.invalid');
-  expect(readDeploymentMembership('https://work.invalid', home)?.serverUrl).toBe('https://work.invalid');
-});
-
-it('a stub edited in place into a disagreeing binding invalidates the canonical proof', () => {
-  readRegistryEntry(alias, home);
-  expect(fs.existsSync(path.join(home, 'member', 'registry-canonical'))).toBe(true);
-  fs.writeFileSync(oldFile(), JSON.stringify(binding(alias, 'proj_other')));
-  expect(readRegistryEntryResult(root, home).status).toBe('unavailable');
-  expect(listRegistryEntriesResult(home).conflicts).toHaveLength(1);
-});

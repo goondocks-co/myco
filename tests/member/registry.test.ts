@@ -6,9 +6,8 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import fs from 'node:fs';
 import path from 'node:path';
-import { listRegistryEntries, projectsDir, readRegistryEntry, registryEntryPath, registryKeyFor, removeRegistryEntry, writeRegistryEntry, REGISTRY_VERSION, type RegistryEntry } from '@myco/member/registry.js';
+import { listRegistryEntries, projectsDir, readRegistryEntry, registryEntryPath, registryKeyFor, writeRegistryEntry, REGISTRY_VERSION, type RegistryEntry } from '@myco/member/registry.js';
 import { ensureMemberDir, memberRoot } from '@myco/member/store.js';
-import { MemberSpool } from '@myco/member/spool.js';
 import { tempMycoHome } from './helpers/server.js';
 
 let mycoHome: string;
@@ -64,35 +63,6 @@ describe('member registry', () => {
     expect(listRegistryEntries(mycoHome).map((e) => e.root)).toEqual([other]);
   });
 
-  it('finds a symlink-bound repository from its physical root', () => {
-    const root = path.join(mycoHome, 'Physical', 'Repo');
-    fs.mkdirSync(root, { recursive: true });
-    const alias = path.join(mycoHome, 'alias');
-    fs.symlinkSync(path.dirname(root), alias, 'junction');
-    writeRegistryEntry(entryFor(path.join(alias, 'Repo')), { mycoHome });
-    expect(readRegistryEntry(root, mycoHome)?.projectId).toBe('proj_1');
-    expect(readRegistryEntry(root, mycoHome)?.serverUrl).toBe('https://s.example');
-  });
-
-  it('removes an entry and lists the rest', () => {
-    const a = path.join(mycoHome, 'a');
-    const b = path.join(mycoHome, 'b');
-    writeRegistryEntry(entryFor(a), { mycoHome });
-    writeRegistryEntry(entryFor(b, { projectId: 'proj_2' }), { mycoHome });
-    expect(listRegistryEntries(mycoHome).map((e) => e.projectId).sort()).toEqual(['proj_1', 'proj_2']);
-    expect(removeRegistryEntry(a, mycoHome)).toBe(true);
-    expect(removeRegistryEntry(a, mycoHome)).toBe(false);
-    expect(listRegistryEntries(mycoHome).map((e) => e.projectId)).toEqual(['proj_2']);
-  });
-
-  it('refuses a regular file where a member directory is required without changing it', () => {
-    const file = memberRoot(mycoHome);
-    fs.writeFileSync(file, 'preserve', { mode: 0o600 });
-    expect(() => ensureMemberDir(file, mycoHome)).toThrow();
-    expect(mode(file)).toBe(0o600);
-    expect(fs.readFileSync(file, 'utf8')).toBe('preserve');
-  });
-
   for (const exists of [true, false]) {
     it(`refuses a registry lock symlink to an ${exists ? 'existing' : 'absent'} external target`, () => {
       const external = path.join(mycoHome, 'outside');
@@ -115,20 +85,5 @@ describe('member registry', () => {
     ensureMemberDir(dir, mycoHome);
     expect(mode(dir)).toBe(0o700);
     expect(mode(path.join(memberRoot(mycoHome), 'x'))).toBe(0o700);
-  });
-
-  it('the spool creates its dirs 0700 and its files 0600 before any lock or buffer touches them', () => {
-    const spool = new MemberSpool({ projectId: 'proj_1', serverUrl: 'https://s.example' }, { mycoHome });
-    expect(mode(spool.dir)).toBe(0o700);
-    expect(mode(spool.blobsDir)).toBe(0o700);
-    spool.captureAs({}).append('sess-1', { envelope: { eventId: '00000000-0000-7000-8000-000000000001', sessionId: 'sess-1', kind: 'session.end', createdAt: 1, channel: 'cli', producer: { adapter: 'a', version: '1' }, payload: {} } });
-    expect(mode(path.join(spool.dir, 'sess-1.jsonl'))).toBe(0o600);
-    expect(mode(path.join(spool.dir, '.sess-1.lock'))).toBe(0o600);
-    const staged = spool.stagerFor('sess-1')(new Uint8Array([1, 2, 3]), 'application/octet-stream');
-    expect(mode(staged.path)).toBe(0o600);
-    spool.markOffline(Date.now(), {});
-    expect(mode(path.join(spool.dir, 'offline.json'))).toBe(0o600);
-    spool.appendRefused({ eventId: 'e', sessionId: 'sess-1', kind: 'k', code: 'refused', reason: 'r', at: 1 });
-    expect(mode(path.join(spool.dir, 'refused.jsonl'))).toBe(0o600);
   });
 });

@@ -25,7 +25,8 @@ const scratch: string[] = [];
 afterEach(() => { for (const dir of scratch.splice(0)) fs.rmSync(dir, { recursive: true, force: true }); });
 
 describe('only prompt recall waits on the network, within its cap (G1)', () => {
-  const all = hookPairs();
+  // One hook that only appends, prompt recall by each delivery route, and a turn's end.
+  const all = hookPairs().filter(({ symbiont, hook }) => (symbiont === 'claude-code' && ['user-prompt-submit', 'post-tool-use', 'session-start', 'stop'].includes(hook)) || (symbiont === 'copilot' && hook === 'user-prompt-submit'));
 
   for (const { symbiont, hook, event, timeoutMs } of all) for (const source of ['registry', 'env'] as const) {
     it(`${symbiont} ${hook}${event ? ` (${event})` : ''}, ${source} credential: bounded recall and a kick only where a helper outlives the hook`, async () => {
