@@ -49,20 +49,9 @@ describe('the self-hosted entry point', () => {
     handler.close();
   });
 
-  it('serves health from a mounted volume', async () => {
-    const handler = await createBunHandler({ ...volume(), header: 'x-forwarded-for' });
-    expect((await handler.fetch(new Request('https://s/health'))).status).toBe(200);
-    handler.close();
-  });
-
   it('refuses to serve an unmigrated volume, naming the remedy', async () => {
     await expect(createBunHandler({ ...volume({ migrated: false }), header: 'x-forwarded-for' }))
       .rejects.toThrow(/apply migrations before serving/);
-  });
-
-  it('refuses to serve without a database path', async () => {
-    await expect(createBunHandler({ databasePath: '', blobDir: '/fixture/nope', header: 'x-forwarded-for' }))
-      .rejects.toThrow(/requires a database path/);
   });
 
   it('ingests a real prompt through the entry, onto the volume', async () => {

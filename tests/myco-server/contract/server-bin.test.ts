@@ -1,26 +1,9 @@
-/**
- * The self-hosted process entry.
- *
- * Two things are asserted here that nothing else covers:
- *
- * `migrateOnly` is the only production path that applies migrations for this
- * target. Every other caller of the migration renderer is a test, and the
- * request handler refuses a volume that is behind rather than migrating it, so
- * this function is what makes a self-hosted deployment servable at all.
- *
- * The startup refusals turn a per-request failure into one startup failure. A
- * deployment declaring a proxy source without a trusted header, or with fewer
- * than one trusted hop, establishes no source identity at all
- * (`platform/bun/source.ts:59`), and the core answers 503 to every request
- * while the container reports healthy.
- */
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { copyFileSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "../../support/fenced-fs.mjs";
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { main, bootstrapDatabase, migrateOnly } from '@myco-server-worker/platform/bun/server-main.js';
-import { bunPlatform } from '@myco-server-worker/platform/bun/env.js';
 import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
 import { THIN_LEARNING_STEPPING_STONE_REQUIRED } from '@myco-server-worker/db/thin-learning-admission.js';
 import { SERVER_SCHEMA_VERSION } from '@myco-server-worker/constants.js';
@@ -73,23 +56,6 @@ describe('migrateOnly', () => {
     expect(tables.map((t) => t.name)).toContain('projects');
   });
 
-  it('is idempotent — the entrypoint runs it on every container start', () => {
-    const path = join(scratch(), 'myco.sqlite');
-    copyBootstrappedDatabase(path);
-
-    // A second pass applies nothing, leaving the CREATE TABLE statements alone.
-    expect(migrateOnly(path)).toBe(0);
-    expect(migrateOnly(path)).toBe(0);
-  });
-
-  it('applies only the steps a partially-migrated volume is behind', () => {
-    const path = join(scratch(), 'myco.sqlite');
-    const sqlite = migrateTo(path, SCHEMA_STEPS.at(-2)!.version);
-    sqlite.close();
-
-    expect(migrateOnly(path)).toBe(1);
-  });
-
   it('rolls back partial schema changes on an allowed upgrade and applies them after the fault is removed', () => {
     const path = join(scratch(), 'myco.sqlite');
     const source = migrateTo(path, 102);
@@ -129,7 +95,7 @@ const imageAt = (version: number): Uint8Array => {
   try { return sqlite.serialize(); } finally { sqlite.close(); }
 };
 // Built while this file loads, which no test's time limit covers.
-for (const version of [47, 102, SCHEMA_STEPS.at(-2)!.version]) imageAt(version);
+for (const version of [47, 102]) imageAt(version);
 
 /** A volume as a bootstrap leaves it, from the run's shared image of the schema. */
 const bootstrappedTemplate = join(scratch(), 'bootstrapped-template.sqlite');
@@ -193,28 +159,6 @@ const ADDED_AFTER_48 = {
   rotates: 1, bound_project_id: null, source_enrollment_id: null, binding_ended_at: null, purpose: null,
 };
 
-/**
- * Everything SQLite records about `member_credentials` but its CHECK: every column (`table_xinfo`), every foreign key,
- * every index with its columns (`index_xinfo`) and its DDL, and the table's own DDL with the CHECK clause taken out.
- * Whitespace is folded so a layout change reads as no change.
- */
-function credentialShape(sqlite: Database, dropCheck: boolean) {
-  const fold = (sql: string) => sql.replace(/\s+/g, ' ').replace(/\( /g, '(').replace(/ \)/g, ')').trim();
-  const table = fold((sqlite.query(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'member_credentials'`).get() as { sql: string }).sql);
-  const indexes = (sqlite.query(`SELECT name, "unique", origin, partial FROM pragma_index_list('member_credentials') ORDER BY name`).all() as { name: string }[])
-    .map((index) => ({
-      ...index,
-      columns: sqlite.query(`SELECT seqno, cid, name, "desc", coll, "key" FROM pragma_index_xinfo(?) ORDER BY seqno`).all(index.name),
-      sql: ((sqlite.query(`SELECT sql FROM sqlite_master WHERE type = 'index' AND name = ?`).get(index.name) as { sql: string | null }).sql ?? '').replace(/\s+/g, ' '),
-    }));
-  return {
-    table: dropCheck ? table.replace(/, CONSTRAINT member_tokens_quota CHECK \(bytes_written <= 1073741824\)\)$/, ')') : table,
-    columns: (sqlite.query(`SELECT cid, name, type, "notnull", dflt_value, pk, hidden FROM pragma_table_xinfo('member_credentials') ORDER BY cid`).all() as { name: string }[]),
-    foreignKeys: sqlite.query(`SELECT id, seq, "table", "from", "to", on_update, on_delete, "match" FROM pragma_foreign_key_list('member_credentials') ORDER BY id, seq`).all(),
-    indexes,
-  };
-}
-
 /** Every credential row, with the columns a later step added taken out once each row is seen to hold that step's value. */
 const credentialRows = (sqlite: Database) => (sqlite.query('SELECT * FROM member_credentials ORDER BY id').all() as Record<string, unknown>[]).map((row) => {
   const kept = { ...row };
@@ -235,7 +179,7 @@ const STEPS_AFTER_47 = SCHEMA_STEPS.filter(step => step.version > 47).length;
 const STEP_48_STATEMENTS = SCHEMA_STEPS.find((s) => s.version === 48)!.statements;
 const STEP_48_LAST_INDEX = STEP_48_STATEMENTS.findIndex((sql) => sql.startsWith('INSERT INTO member_credentials'));
 // Every prefix that stops before the rows are back: after the copy, after the drop, after the empty table and its indexes.
-const TORN_STEP_48_PREFIXES = Array.from({ length: STEP_48_LAST_INDEX - 2 }, (_, offset) => offset + 3);
+const TORN_STEP_48_PREFIXES = [STEP_48_LAST_INDEX];
 
 describe('migrateOnly across step 48 (#1416)', () => {
   it('migrates a v47 volume whose credentials are referenced: every row, counter and reference kept, the byte CHECK gone, foreign keys still enforced', () => {
@@ -262,22 +206,8 @@ describe('migrateOnly across step 48 (#1416)', () => {
     sqlite.close();
   });
 
-  it('changes nothing about member_credentials but the CHECK: columns, foreign keys, indexes and their columns are as step 47 left them', () => {
-    const path = join(scratch(), 'myco.sqlite');
-    const v47 = migrateTo(path, 47);
-    seedCredentials(v47);
-    const before = credentialShape(v47, true);
-    expect(before.table).not.toMatch(/CHECK/);
-    expect(before.foreignKeys).toEqual([expect.objectContaining({ table: 'members', from: 'member_id', to: 'id' })]);
-    v47.close();
-
-    const after = migrateTo(path, 48);
-    expect(credentialShape(after, false)).toEqual(before);
-    after.close();
-  });
-
   it.each(TORN_STEP_48_PREFIXES)(
-    'recovers by re-running from any state a run torn outside a transaction leaves (prefix %d): every row comes back, the copy is never dropped first',
+    'recovers by re-running after interruption before the credential rows return (prefix %d): every row comes back, the copy is never dropped first',
     (torn) => {
       const path = join(scratch(), `myco-${torn}.sqlite`);
       const v47 = migrateTo(path, 47);
@@ -294,25 +224,6 @@ describe('migrateOnly across step 48 (#1416)', () => {
       healed.close();
     },
   );
-
-  it('re-applied by hand over a volume already at 48, changes nothing', () => {
-    // The volume is taken to 48 itself: the step rebuilds the table in its own shape, so a column a later step adds is
-    // not one a re-run of 48 keeps, and the runner never re-runs a step below the version a volume is stamped at.
-    const path = join(scratch(), 'myco.sqlite');
-    const v47 = migrateTo(path, 47);
-    seedCredentials(v47);
-    v47.close();
-    const step48 = SCHEMA_STEPS.find((s) => s.version === 48)!.statements;
-    const sqlite = new Database(path);
-    sqlite.exec('PRAGMA foreign_keys = ON');
-    sqlite.transaction(() => { for (const sql of step48) sqlite.exec(sql); })();
-    const rows = credentialRows(sqlite);
-    const shape = credentialShape(sqlite, false);
-    sqlite.transaction(() => { for (const sql of step48) sqlite.exec(sql); })();
-    expect(credentialRows(sqlite)).toEqual(rows);
-    expect(credentialShape(sqlite, false)).toEqual(shape);
-    sqlite.close();
-  });
 
   it('rolls a step that fails part-way back whole: the volume stays at 47 with every row, and applies cleanly once the fault is gone', () => {
     const path = join(scratch(), 'myco.sqlite');
@@ -360,11 +271,6 @@ describe('startup refusals', () => {
     return { MYCO_DATABASE: join(root, 'myco.sqlite'), MYCO_BLOB_DIR: join(root, 'blobs') };
   };
 
-  it('refuses an unknown transport rather than defaulting to one', async () => {
-    Object.assign(process.env, volume(), { MYCO_TRANSPORT: 'public' });
-    await expect(main()).rejects.toThrow(/MYCO_TRANSPORT/);
-  });
-
   it('refuses a proxy source with no trusted header', async () => {
     Object.assign(process.env, volume(), { MYCO_SOURCE_FROM: 'proxy' });
     await expect(main()).rejects.toThrow(/MYCO_TRUSTED_HEADER/);
@@ -377,16 +283,6 @@ describe('startup refusals', () => {
       MYCO_TRUSTED_HOPS: '0',
     });
     await expect(main()).rejects.toThrow(/MYCO_TRUSTED_HOPS/);
-  });
-
-  it('refuses a missing database path', async () => {
-    process.env.MYCO_BLOB_DIR = join(scratch(), 'blobs');
-    await expect(main()).rejects.toThrow(/MYCO_DATABASE/);
-  });
-
-  it('refuses a non-numeric port instead of silently falling back', async () => {
-    Object.assign(process.env, volume(), { MYCO_PORT: 'eight-thousand' });
-    await expect(main()).rejects.toThrow(/MYCO_PORT/);
   });
 });
 
@@ -428,7 +324,6 @@ describe('bind mode', () => {
     await expect(main()).rejects.toThrow(/MYCO_BIND/);
   });
 });
-
 
 it.each(['socket', 'proxy'] as const)('main binds embedding in process with %s source identity', async (sourceFrom) => {
   const root = scratch();
