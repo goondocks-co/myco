@@ -64,20 +64,15 @@ export const HEAVY_AND_SCALE_SUITES: string[] = [
   'tests/server/local-lifecycle-preserve.test.ts',
   'tests/server/local-operator.test.ts',
   'tests/server/local-recovery.test.ts',
-  'tests/server/local-recovery-choices.test.ts',
   'tests/server/recovery-bundle.test.ts',
   'tests/server/recovery-hold-destination.test.ts',
-  'tests/server/recovery-materialize-boundaries.test.ts',
   'tests/server/recovery-materialize.test.ts',
   'tests/server/recovery-transforms.test.ts',
   'tests/setup/create-sigkill-resume-cloudflare.test.ts',
   'tests/setup/create-sigkill-resume-local.test.ts',
   'tests/setup/journeys-legacy.test.ts',
-  'tests/setup/journeys-owner-consent.test.ts',
   'tests/setup/journeys-owner-create.test.ts',
-  'tests/setup/journeys-owner-link.test.ts',
   'tests/setup/sigkill-resume.test.ts',
-  'tests/setup/status-journey-contract.test.ts',
 ];
 
 /** Files that need the binary the build job compiles: the build job runs them, so test shards need no build first. */
