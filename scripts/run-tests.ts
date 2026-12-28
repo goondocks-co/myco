@@ -46,6 +46,8 @@ const under = (target: string): string[] => fs.statSync(target).isFile() ? [targ
 const args = process.argv.slice(2);
 const targets = args.filter((arg) => !arg.startsWith('-') && fs.existsSync(path.resolve(REPO, arg)));
 const options = args.filter((arg) => !targets.includes(arg));
+const missing = options.filter((arg) => /^(\.\/)?tests\/|\.test\.tsx?$/.test(arg));
+if (missing.length > 0) throw new Error(`No such test: ${missing.join(', ')}`);
 const chosen = list !== undefined ? fs.readFileSync(list, 'utf8').split('\n').map((line) => line.trim()).filter(Boolean)
   : (targets.length > 0 ? targets : ['tests']).flatMap((target) => under(path.resolve(REPO, target)));
 const files = [...new Set(chosen.map((file) => path.relative(REPO, path.resolve(REPO, file)).split(path.sep).join('/')))].filter(isTest).sort()

@@ -56,6 +56,12 @@ test.skipIf(process.platform === 'win32').each([
   expect((await run([file('any.test.ts', '')], { MYCO_TEST_BUN: bun })).status).toBe(1);
 });
 
+test('a test named wrongly fails the run instead of being left out of it', async () => {
+  const { status, output } = await run([file('here.test.ts', "test('runs', () => {});"), path.join(dir, 'gone.test.ts')]);
+  expect(status).toBe(1);
+  expect(output).toContain('No such test');
+});
+
 test('a lost connection runs the file once more; the same fault again fails it', async () => {
   const body = (always: boolean) => `test('connects', () => {
     const seen = ${JSON.stringify(path.join(dir, `seen-${always}`))};
