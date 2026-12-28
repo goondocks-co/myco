@@ -87,8 +87,7 @@ let seededImage: Uint8Array | null = null;
 /**
  * A fresh in-memory database, migrated and seeded. Migrating takes seconds, so the chain runs once per test run and each
  * caller gets an independent copy: the schema, the seed rows and `user_version`. `foreign_keys` is a setting of the
- * connection, so each copy turns it on again, and each draws a Deployment id of its own
- * (`tests/myco-server/seeded-copy.test.ts` holds a copy equal to a fresh migration in everything else). A caller that
+ * connection, so each copy turns it on again, and each draws a Deployment id of its own. A caller that
  * acts between the migration steps (`beforeStep42`) gets the whole chain run for it.
  */
 export function seededSqlite(options: { beforeStep42?: (sqlite: Database) => void } = {}): Database {
