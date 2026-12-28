@@ -489,6 +489,7 @@
     "tests/myco-server/run-heads.test.ts": 3621,
     "tests/myco-server/run-panel-truth.test.ts": 1478,
     "tests/myco-server/run-reads.test.ts": 4883,
+    "tests/myco-server/run-report-door.test.ts": 174,
     "tests/myco-server/run-route-authority.test.ts": 44000,
     "tests/myco-server/run-steps.test.ts": 3317,
     "tests/myco-server/run-tools.test.ts": 4982,
