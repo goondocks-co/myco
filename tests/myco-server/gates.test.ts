@@ -1,3 +1,5 @@
+import { join } from 'node:path';
+import { FRAME_HEADERS } from '@myco-server-worker/platform/bun/static.js';
 import { createHash } from 'node:crypto';
 import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 import { jsonBody } from '../helpers/json-body.js';
@@ -390,5 +392,11 @@ describe('gates', () => {
     expect(opened).toEqual([]);
     expect({ events: count(e.sqlite, 'events'), blobs: count(e.sqlite, 'blobs') }).toEqual({ events: 0, blobs: 0 });
     e.sqlite.close();
+  });
+
+  it('sends the hosted shell with the same framing refusal the self-hosted server sends', () => {
+    const [, everyPath] = /^\/\*\n((?:  .+\n?)+)/m.exec(readFileSync(join(import.meta.dir, '../../packages/myco-server/ui/public/_headers'), 'utf8')) ?? [];
+    const hosted = Object.fromEntries((everyPath ?? '').trim().split('\n').map(line => line.trim().split(/:\s*(.*)/s)).map(([name, value]) => [name!.toLowerCase(), value]));
+    expect(hosted).toMatchObject(FRAME_HEADERS);
   });
 });

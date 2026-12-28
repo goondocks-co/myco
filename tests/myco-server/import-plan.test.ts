@@ -25,6 +25,7 @@ import { settingsWriter } from '@myco-server-worker/core/settings.js';
 import { sqliteEnv, count } from './helpers/fixtures.js';
 
 const NOW = Date.parse('2027-01-01T00:00:00Z');
+const DAY = 86_400_000;
 const PROJECT = 'proj_1';
 const MACHINE = 'machine_1';
 const hash = (c: string) => c.repeat(64);
@@ -153,6 +154,24 @@ describe('the import plan', () => {
     expect([count(r.sqlite, 'blobs'), count(r.sqlite, 'events'), count(r.sqlite, 'transcript_segments')]).toEqual([0, 0, 0]);
     expect((r.sqlite.query(`SELECT bytes_written AS b FROM member_credentials WHERE id = ?`).get(r.tokenId) as { b: number }).b)
       .toBe(RETIRED_BYTE_CEILING);
+  });
+
+  it('applies the window and the per-agent cap, admits a caller that asks wider, and refuses the whole ask when import is off', async () => {
+    const r = await rig();
+    const old = { sessionId: 's-old', transcriptId: 'tx_old', modifiedAt: NOW - 60 * DAY };
+    expect((await r.answers([old])).get('tx_old')?.reason).toBe('window');
+    expect((await r.answers([old], { windowDays: 90 })).get('tx_old')?.take).toBe('from');
+
+    const many = Array.from({ length: 3 }, (_, i) => ({ sessionId: `s${i}`, transcriptId: `tx_${i}` }));
+    const capped = await r.answers(many, { maxPerAgent: 2 });
+    expect(many.map((m) => capped.get(m.transcriptId)?.take)).toEqual(['from', 'from', 'none']);
+    expect(capped.get('tx_2')?.reason).toBe('cap');
+
+    await r.leaf('import.enabled', false);
+    const outcome = await r.plan([{ sessionId: 's1', transcriptId: 'tx_a' }]);
+    expect({ persisted: outcome.persisted, code: outcome.code }).toEqual({ persisted: false, code: 'import_disabled' });
+    // Even a caller asking for a wider window is refused while the switch is off.
+    expect((await r.plan([{ sessionId: 's1', transcriptId: 'tx_a' }], { windowDays: 90 })).code).toBe('import_disabled');
   });
 });
 

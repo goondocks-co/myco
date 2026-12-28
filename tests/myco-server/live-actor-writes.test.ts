@@ -1,3 +1,4 @@
+import { enterProjects } from './helpers/projects.js';
 import { indexFixture } from './helpers/vector-index.js';
 import { describe, expect, it } from 'bun:test';
 import worker from '@myco-server-worker/index.js';
@@ -14,9 +15,21 @@ import { changingAt, storingCall } from './helpers/store-faults.js';
 const OWNER = 'mem_machine_1';
 const ADMIN = 'mem_machine_2';
 const MEMBER = 'mem_machine_3';
+const TASK = 'title-summary';
 const WRAP_KEY = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))));
 
 type Operation = { name: string; method: string; path: string; body?: unknown; seed?: string; status?: number };
+
+/** One write of each kind: a setting, a Project, a key, a memory, a stored secret and started work. */
+const operations: Operation[] = [
+  { name: 'setting', method: 'PUT', path: '/api/settings/agent.scheduled_tasks_enabled', body: { value: true } },
+  { name: 'project removal', method: 'DELETE', path: '/api/projects/proj_1', body: {}, seed: `UPDATE projects SET archived_at = 1 WHERE project_id = 'proj_1'` },
+  { name: 'agent key', method: 'POST', path: '/api/projects/proj_1/grants', body: { label: 'ci' }, status: 201 },
+  { name: 'spore retirement', method: 'POST', path: '/api/projects/proj_1/spores/sp1/retire', body: { revision: 0, reason: 'no longer true' },
+    seed: `INSERT OR IGNORE INTO agents (id, name, source, enabled, created_at) VALUES ('a1', 'a', 'built-in', 1, 1); INSERT INTO spores (project_id, id, agent_id, observation_type, content, status, created_at) VALUES ('proj_1', 'sp1', 'a1', 'gotcha', 'body', 'active', 1)` },
+  { name: 'secret', method: 'PUT', path: '/api/secrets/openai', body: { value: 'fixture-value' } },
+  { name: 'dispatch', method: 'POST', path: '/api/harness/dispatch', body: { task: TASK, projectId: 'proj_1', fresh: true, timeoutSeconds: 123 } },
+];
 
 function snapshot(f: ReturnType<typeof sqliteEnv>) {
   const unpublished = new Set(f.sqlite.query<{ key: string }, []>('SELECT key FROM backup_publications').all().map(row => row.key));
@@ -143,6 +156,41 @@ describe('live authority at administrative writes', () => {
         expect(await response.json() as Record<string, unknown>).toEqual({ error: 'revision_conflict' });
         unchanged();
         expect(f.sqlite.query('SELECT role FROM members WHERE id=?').get(ADMIN)).toEqual({ role: 'admin' });
+      } finally { f.sqlite.close(); }
+    });
+  }
+
+  for (const operation of operations) {
+    for (const change of ['demotion', 'revocation'] as const) {
+      it(`${operation.name}: ${change} just before the write refuses without changing state`, async () => {
+        const { f, response, unchanged, landed } = await raced({
+          prepare: f => { if (operation.seed) f.sqlite.exec(operation.seed); },
+          request: f => send(f, operation),
+          change: f => f.sqlite.run(change === 'demotion' ? "UPDATE members SET role='member', role_revision=role_revision+1 WHERE id=?" : 'UPDATE members SET revoked_at=1 WHERE id=?', [ADMIN]),
+        });
+        try {
+          expect(landed).toBe(true);
+          expect(response.status).toBe(403);
+          expect(await response.json() as Record<string, unknown>).toEqual(operation.path === '/api/harness/dispatch'
+            ? { error: 'fresh_needs_admin' }
+            : { error: 'not_admin', reason: 'this action is for an admin' });
+          unchanged();
+          expect(f.sqlite.query('SELECT role, revoked_at FROM members WHERE id=?').get(ADMIN)).toMatchObject(change === 'demotion' ? { role: 'member' } : { revoked_at: 1 });
+        } finally { f.sqlite.close(); }
+      });
+    }
+    it(`${operation.name}: a rightful admin writes and an ordinary member is refused`, async () => {
+      const f = await setup();
+      try {
+        if (operation.seed) f.sqlite.exec(operation.seed);
+        await enterProjects(f.db, MEMBER, 'proj_1');
+        const before = snapshot(f);
+        const member = await send(f, operation, '9003');
+        expect(member.status).toBe(403);
+        expect(snapshot(f)).toEqual(before);
+        const admin = await send(f, operation);
+        expect(admin.status).toBe(operation.status ?? 200);
+        expect(snapshot(f)).not.toEqual(before);
       } finally { f.sqlite.close(); }
     });
   }
