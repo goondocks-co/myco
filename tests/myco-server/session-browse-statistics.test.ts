@@ -4,6 +4,8 @@
  */
 import { describe, expect, it } from 'bun:test';
 import { listUncaptured } from '@myco-server-worker/db/sessions/uncaptured-roots.js';
+import { projectStatistics } from '@myco-server-worker/db/sessions/statistics.js';
+import { catchUpProjections } from '@myco-server-worker/db/projections/catchup.js';
 import { archiveProject } from '@myco-server-worker/db/storage/s2a3.js';
 import {
   sessions_listSessionSummaries as listSessionSummaries,
@@ -58,6 +60,23 @@ describe('the session list across Projects', () => {
     expect(ids((await listAcross(r.db, { kind: 'unrestricted' }, {}, NOW)).rows)).toEqual(['live', 'imported']);
     expect(ids((await listAcross(r.db, { kind: 'named', projectIds: ['proj_1', 'proj_2'] }, {}, NOW)).rows).sort()).toEqual(['archived', 'imported', 'live']);
     expect(ids((await listSessionSummaries(r.db, { projectId: 'proj_1' }, {}, NOW)).rows)).toEqual(['live', 'imported']);
+  });
+});
+
+describe('what a Project holds', () => {
+  it('says building, never zero, until every row has been counted, and counts each once when writes land meanwhile', async () => {
+    const r = rig();
+    for (let i = 0; i < 120; i += 1) { r.session('proj_1', `s${i}`, { endedAt: i < 3 ? null : NOW }); r.document('proj_1', `s${i}`, 1, 2); }
+    r.sqlite.exec(`DELETE FROM session_statistics; DELETE FROM project_session_days;
+      UPDATE project_session_counts SET open_sessions = 0, prompts = 0, tool_calls = 0;
+      UPDATE projection_catchup SET done = 0, after_key = '[]', frontier = NULL WHERE projection = 'project_statistics'`);
+    expect(await projectStatistics(r.db, 'proj_1', NOW)).toEqual({ state: 'building' });
+    await catchUpProjections(r.db, { budget: { calls: 8, wallMs: 60_000 }, clock: () => NOW });
+    expect(await projectStatistics(r.db, 'proj_1', NOW)).toEqual({ state: 'building' });
+    r.session('proj_1', 'during');
+    r.document('proj_1', 'during', 10, 20);
+    while ((await catchUpProjections(r.db, { budget: { calls: 1_000, wallMs: 60_000 }, clock: () => NOW })).more);
+    expect(await projectStatistics(r.db, 'proj_1', NOW)).toMatchObject({ state: 'ready', sessions: 121, openSessions: 3, prompts: 130, toolCalls: 260 });
   });
 });
 

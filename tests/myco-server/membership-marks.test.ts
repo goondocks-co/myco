@@ -1,0 +1,56 @@
+/** What a change to who may see what sets in motion: that person's machines hear of it, and one Project's reports are read again. */
+import { expect, it } from 'bun:test';
+
+import { changeMembership } from '@myco-server-worker/db/identity/project-memberships.js';
+import { ensureAgent, upsertAgent } from '@myco-server-worker/db/runs/state.js';
+import { sqliteD1 } from './helpers/d1.js';
+import { schemaSqlite } from './helpers/schema-template.js';
+
+const now = 1_000;
+const PROJECTS = ['p_a', 'p_b', 'p_c', 'p_d'];
+
+it('a membership change moves one Project’s reports and that person’s machines, and an imported agent this server runs becomes its own', async () => {
+  using sqlite = schemaSqlite();
+  const db = sqliteD1(sqlite);
+  const run = (sql: string, ...values: (string | number | null)[]) => db.prepare(sql).bind(...values).run();
+  const all = async (sql: string) => (await db.prepare(sql).all()).results;
+  for (const [id, role] of [['maker', 'member'], ['other', 'admin']] as const) {
+    await run('INSERT INTO members(id,label,created_at,role) VALUES (?1,?1,1,?2)', id, role);
+    await run("INSERT INTO machine_claims(machine_id,member_id,claimed_at) VALUES ('m_'||?1,?1,1)", id);
+    await run("INSERT INTO telemetry_keys(id,key_hash,label,created_by,created_at,ttl_days,expires_at) VALUES ('k_'||?1,?1,?1,?1,1,90,9999999999999)", id);
+  }
+  for (const [i, id] of PROJECTS.entries()) {
+    await run('INSERT INTO projects(project_id,name,created_at) VALUES (?1,?1,1)', id);
+    await run("INSERT INTO telemetry_spans(trace_id,span_id,key_id,name,kind,start_ns,end_ns,start_ms,end_ms,conversation_id,operation,attributes,status,received_at) VALUES (?1,'s','k_maker','n',3,'0','0',0,1,?2,'invoke_agent','{}',0,1)", `t${i}`, `in ${id}`);
+  }
+  await run("INSERT INTO agents(id,name,provider,source,enabled,created_at) VALUES ('brought','brought',NULL,'built-in',1,1),('ran','ran',NULL,'built-in',1,1),('given','given','codex','built-in',1,1),('myco-agent','myco-agent',NULL,'built-in',1,1),('key','key',NULL,'grant',1,1)");
+  await run("INSERT INTO agent_runs(project_id,id,agent_id,task,status) VALUES ('p_b','r','ran','extract-curate','completed')");
+  await run("INSERT INTO spores(project_id,id,agent_id,observation_type,status,content,created_at) VALUES ('p_a','n','brought','gotcha','active','x',1)");
+  await run("UPDATE agents SET source='imported' WHERE id='brought'");
+
+  // One Project's reports are queued by each change, whatever else the creator has reported, and only for their own key.
+  const queued = () => all('SELECT key_id,project_id FROM telemetry_requeue ORDER BY key_id,project_id');
+  const revisions = async () => (await all('SELECT settings_revision AS at FROM machine_claims ORDER BY member_id')).map(row => Number(row.at));
+  expect(await queued()).toEqual([]);
+  const change = { actorId: 'other', memberId: 'maker', now } as const;
+  const moves = [{ via: 'add', projectId: 'p_b', revision: 0 }, { via: 'add', projectId: 'p_c', revision: 1 }, { via: 'remove', projectId: 'p_b', revision: 2, startRevision: 1 }, { via: 'add', projectId: 'p_b', revision: 3 }] as const;
+  let [settings, others] = await revisions();
+  for (const move of moves) {
+    await run('DELETE FROM telemetry_requeue');
+    await run('UPDATE telemetry_totals SET work_due=NULL');
+    await changeMembership(db, { ...change, ...move });
+    expect(await queued()).toEqual([{ key_id: 'k_maker', project_id: move.projectId }]);
+    expect(await all('SELECT work_due FROM telemetry_totals')).toEqual([{ work_due: 0 }]);
+    expect(await revisions()).toEqual([++settings!, others!]);
+  }
+  for (const [sql, by] of [["UPDATE members SET role='admin' WHERE id='maker'", 1], ["UPDATE members SET label='New',role='admin' WHERE id='maker'", 0], ["UPDATE members SET revoked_at=1 WHERE id='maker'", 1]] as const) {
+    await run(sql);
+    expect(await revisions()).toEqual([settings = settings! + by, others!]);
+  }
+
+  // Declaring an imported agent, or running as it, makes it the server's own; an access key's agent stays that key's.
+  await upsertAgent(db, { id: 'brought', name: 'Declared', provider: null, model: null, enabled: true }, now);
+  await run("INSERT INTO agents(id,name,source,enabled,created_at) VALUES ('later','later','imported',1,1)");
+  for (const id of ['later', 'key']) await ensureAgent(db, { id, name: id, provider: null, model: null, enabled: true }, now);
+  expect(await all("SELECT id,source FROM agents WHERE id IN ('brought','later','key') ORDER BY id")).toEqual([{ id: 'brought', source: 'built-in' }, { id: 'key', source: 'grant' }, { id: 'later', source: 'built-in' }]);
+});
