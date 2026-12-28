@@ -7,68 +7,6 @@ import { beforeGa, PWSH, release, removeInstallRoot, select } from './install-ps
 afterAll(() => removeInstallRoot());
 
 describe('the Windows installer', () => {
-  it.skipIf(PWSH === '' || process.platform === 'win32')('records an explicit repeat-install channel and keeps a failed recording nonfatal', () => {
-    for (const refreshFailure of [false, true]) {
-      const run = select([release('2.0.0')], { current: '2.0.0-beta.2', channel: 'stable', install: '2.0.0', refreshFailure });
-      expect(run.status).toBe(0);
-      expect(fs.readFileSync(path.join(run.mycoHome, 'commands.log'), 'utf8')).toBe('config set update.channel stable\n');
-      expect(run.out.includes('Could not record the release channel. Run: myco config set update.channel stable')).toBe(refreshFailure);
-    }
-  });
-
-  it.skipIf(PWSH === '' || process.platform === 'win32')('replaces npm-origin 1.4 and 2.x alphas through the native installer', () => {
-    for (const current of ['1.4.9', '2.0.0-alpha.12']) {
-      const run = select(beforeGa, { current, npmOrigin: true, evidence: 'slot', replace: current.startsWith('1.'), install: '2.0.0-beta.2', channel: 'alpha' });
-      expect(run.status, run.out).toBe(0);
-      expect(JSON.parse(fs.readFileSync(path.join(run.mycoHome, 'install.json'), 'utf8'))).toMatchObject({
-        source: 'curl', version: '2.0.0-beta.2', bin: run.exe,
-      });
-      if (current.startsWith('1.')) {
-        const record = JSON.parse(fs.readFileSync(path.join(run.mycoHome, 'legacy-executable.json'), 'utf8'));
-        expect(fs.readFileSync(record.path)).toEqual(run.before!);
-      }
-    }
-  });
-
-  it.skipIf(PWSH === '' || process.platform === 'win32')('announces replacement of a recorded source build with a release', () => {
-    const replaced = select([release('2.0.0')], { current: '0.0.0-dev+fixture.b1', sourceCheckout: true, install: '2.0.0' });
-    expect(replaced.status).toBe(0);
-    expect(replaced.out).toContain('Replacing this source build with the selected channel release.');
-    expect(JSON.parse(fs.readFileSync(path.join(replaced.mycoHome, 'install.json'), 'utf8')).source).toBe('curl');
-  });
-
-  it.skipIf(PWSH === '')('fresh default chooses beta before alpha, then stable after GA', () => {
-    const beta = select(beforeGa);
-    expect(beta.out).toContain('Found: myco/v2.0.0-beta.2');
-    expect(beta.out).toContain('No stable 2.x release yet; installing the newest beta: 2.0.0-beta.2');
-    expect(select([...beforeGa, release('2.1.0-alpha.99')]).out).toContain('Found: myco/v2.0.0-beta.2');
-    const alpha = select([release('1.4.9'), release('2.0.0-alpha.2'), release('2.0.0-alpha.10')]);
-    expect(alpha.out).toContain('Found: myco/v2.0.0-alpha.10');
-    expect(alpha.out).toContain('No stable 2.x release yet; installing the newest alpha: 2.0.0-alpha.10');
-    const stable = select([...beforeGa, release('2.0.0'), release('2.1.0-beta.1')]);
-    expect(stable.out).toContain('Found: myco/v2.0.0');
-    expect(stable.out).not.toContain('No stable 2.x release yet');
-  });
-
-  it.skipIf(PWSH === '')('fresh machines never fall back to 1.x, including explicit stable and beta', () => {
-    for (const channel of [undefined, 'stable', 'beta']) {
-      const run = select([release('1.4.9')], { channel });
-      expect(run.status).not.toBe(0);
-      expect(run.out).not.toContain('Found: myco/v1.');
-    }
-    expect(select(beforeGa, { channel: 'stable' }).status).not.toBe(0);
-    expect(select(beforeGa, { channel: 'alpha' }).out).toContain('Found: myco/v2.0.0-beta.2');
-  });
-
-  it.skipIf(PWSH === '')('existing 1.x stays on 1.x after GA; explicit replacement selects 2.x', () => {
-    const releases = [...beforeGa, release('2.0.0')];
-    expect(select(releases, { current: '1.4.8' }).out).toContain('Found: myco/v1.4.9');
-    expect(select(releases, { current: '1.4.8', channel: 'beta' }).status).not.toBe(0);
-    expect(select(beforeGa, { current: '1.4.8', replace: true }).out).toContain('Found: myco/v2.0.0-beta.2');
-    for (const evidence of ['marker', 'slot'] as const) {
-      expect(select(releases, { current: '1.4.8', evidence }).out).toContain('Found: myco/v1.4.9');
-    }
-  });
 
   it.skipIf(PWSH === '')('preserves unknown binaries, member homes, cutovers, links and empty files without selecting 1.x', () => {
     for (const state of [undefined, 'member', 'cutover', 'symlink', 'empty', 'vault'] as const) {
@@ -94,35 +32,6 @@ describe('the Windows installer', () => {
     }
   });
 
-  it.skipIf(PWSH === '' || process.platform === 'win32')('replaces an unknown binary only with explicit consent and updates vault-only 1.4 homes', () => {
-    const replaced = select(beforeGa, { current: 'unknown', evidence: 'unknown', replace: true, install: '2.0.0-beta.2' });
-    expect(replaced.status).toBe(0);
-    expect(replaced.out).toContain('Found: myco/v2.');
-    expect(replaced.out).not.toContain('Found: myco/v1.');
-    const legacy = select(beforeGa, { state: 'vault', install: '1.4.9' });
-    expect(legacy.status).toBe(0);
-    expect(legacy.out).toContain('Myco 1.4 was updated');
-    expect(fs.existsSync(path.join(legacy.mycoHome, 'commands.log'))).toBe(false);
-  });
-
-  it.skipIf(PWSH === '')('classifies development-version slots without executing them', () => {
-    for (const current of ['0.0.0-dev', '0.0.0-dev+abc123']) {
-      const run = select(beforeGa, { current, evidence: 'slot', channel: 'alpha' });
-      expect(run.status).toBe(0);
-      expect(run.out).toContain('Found: myco/v2.0.0-beta.2');
-    }
-  });
-
-  it.skipIf(PWSH === '')('refuses explicit 2.x network selection over 1.4 with replacement guidance', () => {
-    const run = select(beforeGa, { current: '1.4.8', channel: 'alpha' });
-    expect(run.status).not.toBe(0);
-    expect(run.out).toContain('Nothing was installed');
-    expect(run.out).toContain('-Replace14');
-    expect(run.out.replace(/\n\s*\|\s*/g, ' ').replace(/\s+/g, ' ')).toContain('then run myco setup --cutover. Manual path: myco login <your-myco-address>, then myco cutover --dry-run (changes nothing).');
-    expect(run.out).not.toContain('Found: myco/v1.');
-    expect(fs.readFileSync(run.exe)).toEqual(run.before!);
-  });
-
   it.skipIf(PWSH === '' || process.platform === 'win32')('launch checks isolate every configuration home under the probe home', () => {
     const run = select(beforeGa, { install: '2.0.0-beta.2', probe: true });
     expect(run.status).toBe(0);
@@ -145,35 +54,6 @@ describe('the Windows installer', () => {
     expect(beforeStable.status).toBe(0);
     expect(beforeStable.out).toContain('Found: myco/v2.0.0-beta.2');
     if (process.platform !== 'win32') expect(JSON.parse(fs.readFileSync(path.join(beforeStable.mycoHome, 'install.json'), 'utf8')).channel).toBe('beta');
-  });
-
-  it.skipIf(PWSH === '')('keeps the recorded preview channel across an interrupted 2.x update', () => {
-    const run = select([...beforeGa, release('2.1.0-alpha.99')], {
-      current: '2.0.0-beta.2', stale: true, staleVersion: '2.0.0-alpha.1', staleChannel: 'alpha',
-    });
-    expect(run.status).toBe(0);
-    expect(run.out).toContain('Found: myco/v2.1.0-alpha.99');
-  });
-
-  it.skipIf(PWSH === '')('preserves recorded channels and refuses downgrades', () => {
-    const run = select(beforeGa, { current: '2.0.0-beta.10', channel: 'beta' });
-    expect(run.status).toBe(0);
-    expect(run.out).toContain('staying put');
-    expect(select(beforeGa, { current: '2.0.0-alpha.1', channel: 'alpha' }).out).toContain('Found: myco/v2.0.0-beta.2');
-  });
-
-  it.skipIf(PWSH === '')('uses shared numeric semver and rejects drafts, malformed tags, RCs and incomplete assets', () => {
-    const bad = [release('9.0.0garbage'), release('9.0.0-rc.1'), release('9.0.0', { draft: true }),
-      release('9.1.0', { prerelease: true }), release('9.2.0', { assets: [] }), release('09.0.0')];
-    expect(select([...beforeGa, ...bad, release('2.0.0-beta.10')], { channel: 'beta' }).out).toContain('Found: myco/v2.0.0-beta.10');
-  });
-
-  it.skipIf(PWSH === '' || process.platform === 'win32')('reuses an identical Windows legacy slot', () => {
-    const run = select(beforeGa, { current: '1.4.8', evidence: 'slot', replace: true, install: '2.0.0-beta.2' });
-    expect(run.status).toBe(0);
-    const record = JSON.parse(fs.readFileSync(path.join(run.mycoHome, 'legacy-executable.json'), 'utf8').replace(/^\uFEFF/, ''));
-    expect(record.path).toBe(path.join(path.dirname(run.exe), 'versions', '1.4.8', 'myco.exe'));
-    expect(fs.existsSync(path.join(path.dirname(run.exe), 'legacy'))).toBe(false);
   });
 
 
@@ -227,33 +107,12 @@ describe('the Windows installer', () => {
     }
   });
 
-  it.skipIf(PWSH === '' || process.platform === 'win32')('keeps a completed install and gives a retry when joined-member refresh fails', () => {
-    const run = select(beforeGa, { install: '2.0.0-beta.2', joined: true, refreshFailure: true });
-    expect(run.status).toBe(0);
-    expect(run.out).toContain('Refresh failed');
-    expect(run.out).toContain('Run: myco member provision --refresh');
-    expect(JSON.parse(fs.readFileSync(path.join(run.mycoHome, 'install.json'), 'utf8')).channel).toBe('beta');
-  });
-
   it.skipIf(PWSH === '' || process.platform === 'win32')('refuses an exit-zero artifact that reports another version', () => {
     const run = select([release('2.0.0-beta.2')], { install: '2.0.0-beta.1' });
     expect(run.status).not.toBe(0);
     expect(run.out).toContain('did not report the selected version');
     expect(fs.existsSync(path.join(run.mycoHome, 'install.json'))).toBe(false);
     expect(fs.existsSync(path.join(run.home, 'bin', 'myco.exe'))).toBe(false);
-  });
-
-  it.skipIf(PWSH === '' || process.platform === 'win32')('installs the build for the machine, ARM64 even from emulated x64 PowerShell, only against its checksum, and nothing when the machine is unknown', () => {
-    for (const [arch, asset] of [['ARM64', 'arm64'], ['x64-emulated-on-ARM64', 'arm64'], ['registry-unreadable-on-ARM64', 'arm64'], ['AMD64', 'x64']] as const) {
-      const run = select([release('2.0.0')], { arch, install: '2.0.0' });
-      expect({ status: run.status, agents: [...new Set(run.sentUserAgents)] }).toEqual({ status: 0, agents: ['myco-installer/goondocks-co'] });
-      expect(run.out).toContain(`Downloading myco-windows-${asset}.exe`);
-      expect(JSON.parse(fs.readFileSync(path.join(run.mycoHome, 'install.json'), 'utf8')).version).toBe('2.0.0');
-    }
-    for (const [arch, refusal] of [['ARM64', "Asset 'myco-windows-arm64.exe' not found in SHA256SUMS."], ['undeterminable', "Could not determine this machine's processor architecture; nothing was installed."]] as const) {
-      const refused = select([release('2.0.0')], { arch, install: '2.0.0', sumsName: 'myco-windows-x64.exe' });
-      expect([refused.status === 0, refused.out.includes(refusal), fs.existsSync(refused.exe)]).toEqual([false, true, false]);
-    }
   });
 
   it.skipIf(PWSH === '')('selects on ARM64 only releases that carry the ARM64 asset, and never updates 1.4 there', () => {

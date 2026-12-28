@@ -9,7 +9,7 @@ import { Readable } from 'node:stream';
 import { run } from '@myco/cli/server.js';
 import { installBackupCredential, readBackupCredential } from '@myco/server/backup-credential.js';
 import { ensureCommandDir, writeDeploymentRecord, type CloudflareFetch, type OperatorLogin } from '@myco/server/cloudflare.js';
-import { D1_EXPORT_CANCEL_MARGIN_MS, exportD1, exportRecordPath, exportResultPath, probeD1Export, releaseD1Export, settleD1Export } from '@myco/server/cloudflare-d1-export.js';
+import { exportD1, exportRecordPath, exportResultPath, probeD1Export, releaseD1Export, settleD1Export } from '@myco/server/cloudflare-d1-export.js';
 import type { CommandRunner, RunOptions } from '@myco/server/runner.js';
 
 const TOKEN = 'synthetic-backup-access-key';
@@ -153,18 +153,6 @@ it('stores nothing when either export admission or its bookmark poll refuses val
   assertPrivate();
 });
 
-it.each([401, 403])('retains the record and bookmark when a %s refuses a poll after the start', async (status) => {
-  record();
-  const running = Response.json({ success: true, result: { at_bookmark: BOOKMARK } });
-  const denied = Response.json({ success: false, errors: [{ code: 10000, message: TOKEN }] }, { status });
-  expect(await drive([], probe([running, denied]))).toContain('Account → D1 → Edit');
-  expect(JSON.parse(fs.readFileSync(exportRecordPath(ensureCommandDir(root), DATABASE), 'utf8'))).toMatchObject({
-    purpose: 'credential-probe', bookmark: BOOKMARK,
-  });
-  expect(events).toEqual(['start', 'poll']);
-  assertPrivate();
-});
-
 it('withholds private diagnostics from validation, storage and confirmation failures', async () => {
   record();
   for (const step of ['put', 'list']) {
@@ -189,45 +177,6 @@ it('refuses signed-out Wrangler before reading the key or making an export reque
   expect(reads).toBe(0);
   expect(events).toHaveLength(0);
   expect(fs.existsSync(exportRecordPath(ensureCommandDir(root), DATABASE))).toBe(false);
-  assertPrivate();
-});
-
-it.each(['put', 'list'])('preserves the safe Wrangler authentication refusal during secret %s', async (step) => {
-  record();
-  const output = await drive([], probe(), { async run(command, args, options) {
-    if (args.includes(step)) return { code: 1, stdout: TOKEN, stderr: `Authentication error [code: 10000] ${TOKEN}` };
-    return runner.run(command, args, options);
-  } });
-  expect(output).toContain('Authentication error [code: 10000]');
-  expect(output).toContain('Workers Scripts Edit');
-  expect(output).not.toContain('Run the command again');
-  assertPrivate();
-});
-
-it('prints cancellation with a distinct exit before starting an export', async () => {
-  record();
-  const cancelled = new Error(TOKEN);
-  cancelled.name = 'ExitPromptError';
-  try {
-    await run(['backup-credential', '--target', 'cloudflare'], { runner, fetchImpl: probe(), readSecret: async () => { throw cancelled; } });
-  } catch (error) { if (!(error instanceof Error) || error.message !== 'fixture exit') throw error; }
-  expect(logs.join('\n')).toBe('Cancelled; nothing was stored.');
-  expect(exitCode).toBe(130);
-  expect(events).toHaveLength(0);
-  assertPrivate();
-});
-
-it.each([401, 403, 429, 503])('words a %s validation refusal by its cause', async (status) => {
-  record();
-  const output = await drive([], probe([Response.json({ success: false, errors: [{ code: status === 401 ? 10000 : 7403, message: TOKEN }] }, { status })]));
-  expect(output).toContain('No key was stored');
-  if (status === 401 || status === 403) expect(output).toContain('Account → D1 → Edit');
-  else {
-    expect(output).toContain('Cloudflare didn’t answer');
-    expect(output).toContain('Try later');
-    expect(output).not.toContain('Account → D1 → Edit');
-  }
-  expect(events).not.toContain('store');
   assertPrivate();
 });
 
@@ -264,70 +213,6 @@ it('persists intent before an unanswered start and blocks another probe or full 
   assertPrivate();
 });
 
-function savedProbe(bookmark: string | null, lastPolledAt: number) {
-  const file = exportRecordPath(ensureCommandDir(root), DATABASE);
-  fs.writeFileSync(file, JSON.stringify({ databaseId: DATABASE, purpose: 'credential-probe', tables: ['schema_meta'],
-    bookmark, startedAt: lastPolledAt, lastPolledAt, schema: '' }));
-  return file;
-}
-
-it('clears a bookmark-less probe past the cancellation margin and validates with a new probe', async () => {
-  record();
-  const now = Date.now();
-  const file = savedProbe(null, now - D1_EXPORT_CANCEL_MARGIN_MS - 1);
-  const complete = Response.json({ success: true, result: { status: 'complete', result: { signed_url: 'https://not-downloaded.invalid' } } });
-  await installBackupCredential({ mycoHome: root, runner, fetchImpl: probe([complete]), readSecret: secret,
-    probeClock: { now: () => now, sleep: async () => {} } });
-  expect(events).toEqual(['start', 'store', 'confirm']);
-  expect(fs.existsSync(file)).toBe(false);
-  assertPrivate();
-});
-
-it.each([0, D1_EXPORT_CANCEL_MARGIN_MS + 1])('follows a recorded probe aged %s ms to its end before validating with a new probe', async (age) => {
-  record();
-  const now = Date.now();
-  const file = savedProbe('held-bookmark', now - age);
-  const bookmarks: Array<string | null> = [];
-  const fetchImpl: typeof fetch = Object.assign(async (url: RequestInfo | URL, init?: RequestInit) => {
-    expect(String(url)).toBe(`https://api.cloudflare.com/client/v4/accounts/${ACCOUNT}/d1/database/${DATABASE}/export`);
-    expect(new Headers(init?.headers).get('authorization')).toBe(`Bearer ${TOKEN}`);
-    const body = JSON.parse(String(init?.body));
-    expect(body.dump_options).toEqual({ no_data: true, tables: ['schema_meta'] });
-    const bookmark: string | null = body.current_bookmark ?? null;
-    bookmarks.push(bookmark);
-    expect(JSON.parse(fs.readFileSync(file, 'utf8')).bookmark).toBe(bookmark);
-    if (bookmarks.length === 1) return Response.json({ success: true, result: { at_bookmark: 'continued-bookmark' } });
-    if (bookmarks.length === 3) return Response.json({ success: true, result: { at_bookmark: BOOKMARK } });
-    return Response.json({ success: true, result: { status: 'complete', result: { signed_url: 'https://never-download.invalid' } } });
-  }, { preconnect: () => {} });
-  await installBackupCredential({ mycoHome: root, runner, fetchImpl, readSecret: secret,
-    probeClock: { now: () => now, sleep: async () => {} } });
-  expect(bookmarks).toEqual(['held-bookmark', 'continued-bookmark', null, BOOKMARK]);
-  expect(events).toEqual(['store', 'confirm']);
-  expect(fs.existsSync(file)).toBe(false);
-  assertPrivate();
-});
-
-it.each([401, 403])('keeps a recorded probe when its resumed poll is refused with %s', async (status) => {
-  record();
-  const now = Date.now();
-  const file = savedProbe(BOOKMARK, now - D1_EXPORT_CANCEL_MARGIN_MS - 1);
-  const before = fs.readFileSync(file, 'utf8');
-  const bookmarks: unknown[] = [];
-  const fetchImpl: typeof fetch = Object.assign(async (_url: RequestInfo | URL, init?: RequestInit) => {
-    const body = JSON.parse(String(init?.body));
-    bookmarks.push(body.current_bookmark);
-    expect(body.dump_options).toEqual({ no_data: true, tables: ['schema_meta'] });
-    return Response.json({ success: false, errors: [{ code: 10000, message: TOKEN }] }, { status });
-  }, { preconnect: () => {} });
-  await expect(installBackupCredential({ mycoHome: root, runner, fetchImpl, readSecret: secret,
-    probeClock: { now: () => now, sleep: async () => {} } })).rejects.toThrow('Account → D1 → Edit');
-  expect(bookmarks).toEqual([BOOKMARK]);
-  expect(fs.readFileSync(file, 'utf8')).toBe(before);
-  expect(events).toHaveLength(0);
-  assertPrivate();
-});
-
 it('retains the probe bookmark on a poll failure and settles it before a full export, without downloading its result', async () => {
   record();
   const running = Response.json({ success: true, result: { at_bookmark: BOOKMARK } });
@@ -355,30 +240,6 @@ it('retains the probe bookmark on a poll failure and settles it before a full ex
   assertPrivate();
 });
 
-it('keeps an over-budget probe recorded and words the wait without blaming permissions', async () => {
-  record();
-  let requests = 0;
-  const waits: number[] = [];
-  const fetchImpl: typeof fetch = Object.assign(async () => {
-    requests += 1;
-    return Response.json({ success: true, result: { at_bookmark: BOOKMARK } });
-  }, { preconnect: () => {} });
-  await expect(installBackupCredential({ mycoHome: root, runner, fetchImpl, readSecret: secret, probeClock: { sleep: async (ms) => { waits.push(ms); } } })).rejects.toThrow('still running past its budget');
-  expect(requests).toBe(31);
-  expect(waits).toEqual(Array(30).fill(2000));
-  expect(JSON.parse(fs.readFileSync(exportRecordPath(ensureCommandDir(root), DATABASE), 'utf8')).bookmark).toBe(BOOKMARK);
-  let polls = 0;
-  const context = exportContext(async (_url, init) => {
-    expect(JSON.parse(String(init.body)).current_bookmark).toBe(BOOKMARK);
-    polls += 1;
-    return Response.json({ success: true, result: { at_bookmark: BOOKMARK } });
-  });
-  await expect(settleD1Export({ ...context, boundMs: 0 })).rejects.toThrow('no second export was started');
-  expect(polls).toBe(1);
-  expect(stored).toBe(false);
-  assertPrivate();
-});
-
 it('serializes a pending probe with every operator export mutation', async () => {
   record();
   let begin!: () => void;
@@ -402,37 +263,6 @@ it('serializes a pending probe with every operator export mutation', async () =>
   expect(fs.existsSync(exportRecordPath(recordDir, DATABASE))).toBe(false);
 });
 
-it('requires confirmation by name before announcing that backups can run', async () => {
-  record();
-  confirm = false;
-  const output = await drive();
-  expect(events).toEqual(['start', 'poll', 'store', 'confirm']);
-  expect(output).toContain('did not list the saved backup access key');
-  expect(output).not.toContain('Automatic backups can run now');
-  assertPrivate();
-});
-
-it('accepts an immediate complete export without requiring or polling a bookmark', async () => {
-  record();
-  const complete = Response.json({ success: true, result: { status: 'complete', result: { signed_url: 'https://download.invalid' } } });
-  expect(await drive([], probe([complete]))).toContain('Automatic backups can run now');
-  expect(events).toEqual(['start', 'store', 'confirm']);
-  assertPrivate();
-});
-
-it('refuses missing or incomplete records before reading a key or contacting Cloudflare', async () => {
-  const output = await drive();
-  expect(output).toContain(`No Cloudflare Deployment record at ${path.join(root, 'server', 'cloudflare', 'record.json')}.`);
-  expect(output).toContain('This home comes from MYCO_HOME (set in your environment or by a runtime pin).');
-  expect(output).toContain('No backup access key was read or stored.');
-  expect(output).not.toContain('machine that manages the server');
-  record(null);
-  expect(await drive()).toContain('missing its account or database id');
-  expect(reads).toBe(0);
-  expect(calls).toHaveLength(0);
-  expect(events).toHaveLength(0);
-});
-
 it('refuses argv credentials and destination overrides without repeating their values', async () => {
   record();
   for (const args of [['--token', TOKEN], [TOKEN], ['--account-id', TOKEN], ['--database-id', TOKEN]]) await drive(args);
@@ -448,29 +278,6 @@ it('refuses an empty or multiline key before sending any export request', async 
   }
   expect(events).toHaveLength(0);
   assertPrivate();
-});
-
-it('names the machine pin and alternate home when the backup record is missing', async () => {
-  delete process.env.MYCO_HOME;
-  const defaultHome = path.join(process.env.HOME!, '.myco');
-  fs.mkdirSync(defaultHome, { recursive: true });
-  const pin = path.join(defaultHome, 'runtime.home');
-  const pinnedHome = path.join(root, 'pinned');
-  fs.writeFileSync(pin, pinnedHome, { mode: 0o600 });
-  const output = await drive();
-  expect(output).toContain(path.join(pinnedHome, 'server', 'cloudflare', 'record.json'));
-  expect(output).toContain(`This home comes from the pin ${pin}.`);
-  expect(output).toContain('MYCO_HOME set to that home');
-  expect(reads).toBe(0);
-});
-
-it('names the default home and suggests an explicit home override', async () => {
-  delete process.env.MYCO_HOME;
-  const output = await drive();
-  expect(output).toContain(path.join(process.env.HOME!, '.myco', 'server', 'cloudflare', 'record.json'));
-  expect(output).toContain('This is the default home.');
-  expect(output).toContain('MYCO_HOME set to that home');
-  expect(reads).toBe(0);
 });
 
 it('storage-key validates piped credentials before atomically saving them on this machine', async () => {

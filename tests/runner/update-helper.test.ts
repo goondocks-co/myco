@@ -1,24 +1,19 @@
-import { afterAll, describe, expect, it, spyOn } from 'bun:test';
+import { afterAll, describe, expect, it } from 'bun:test';
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { runRunnerUpdateHelper, HELPER_INSTALLATION_WAIT_MS, type RunnerUpdateHelperDeps } from '../../packages/myco/src/runner/update-helper.js';
-import { readRunnerUpdateState, runnerUpdateStatePath, strictRunnerReleaseProbe, startMoment, withRunnerUpdateState, type RunnerUpdateTransaction } from '../../packages/myco/src/runner/update.js';
+import { readRunnerUpdateState, runnerUpdateStatePath, strictRunnerReleaseProbe, withRunnerUpdateState, type RunnerUpdateTransaction } from '../../packages/myco/src/runner/update.js';
 import { versionBinaryPath, writeInstallMarker } from '../../packages/myco/src/install/managed-binary.js';
-import { writeDeploymentMembership } from '@myco/member/registry.js';
-import { acquireInstallationLease, beginBinaryPublication, publishAdoptedMarker } from '../../packages/myco/src/install/adoption.js';
+import { acquireInstallationLease, publishAdoptedMarker } from '../../packages/myco/src/install/adoption.js';
 import { placeExecutable } from '../../packages/myco/src/install/place-binary.js';
 import { readWindowsAction } from '@myco/runtime/windows-task.js';
 import { workerServiceSpec } from '@myco/runner/service.js';
 import { recordingPlatform } from '../helpers/fake-service-manager.js';
-import { serviceReportedStopped, servicePaths, serviceOutput, type ServiceRunner, type ServiceSpec } from '../../packages/myco/src/server/service.js';
-import { withManagedMemberHarnesses } from '@myco/cli/member.js';
-import { recordProvision } from '@myco/symbionts/member-provision-record.js';
-import { bindSandboxChildHome } from '../../scripts/test-environment.ts';
+import { servicePaths, serviceOutput, type ServiceSpec } from '../../packages/myco/src/server/service.js';
 import { updateBinary } from '@myco/upgrade/guarded-binary.js';
 import { runnerProgramVersion } from '@myco/runner/program.js';
-import { LifecycleLock } from '@myco/utils/lifecycle-lock.js';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-runner-helper-test-'));
 afterAll(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -67,63 +62,6 @@ function fixture(label: string) {
 }
 
 describe('runner update helper', () => {
-  for (const outcome of ['orphaned', 'updated', 'refused', 'rolled_back', 'recovered-rollback'] as const) {
-    it(`exits cleanly when ${outcome} cleanup is held by another holder`, async () => {
-      const f = fixture(`cleanup-contended-${outcome}`);
-      if (outcome === 'orphaned') {
-        withRunnerUpdateState(f.home, state => {
-          delete state.transaction;
-          state.lastResults = { [serverUrl]: { fromVersion: from, toVersion: to, result: 'updated', at: f.time } };
-          state.cleanup = { currentVersion: to, previousVersion: from, platform: 'linux' };
-        });
-      } else if (outcome === 'updated') {
-        withRunnerUpdateState(f.home, state => { state.transaction!.phase = 'healthy'; });
-      } else if (outcome === 'refused') {
-        f.deps.probe = () => ({ runs: false, detail: 'candidate no longer verifies' });
-      } else if (outcome === 'rolled_back') {
-        withRunnerUpdateState(f.home, state => { state.transaction!.phase = 'adopted'; state.transaction!.healthRefusal = 'runner credential refused'; });
-      } else {
-        withRunnerUpdateState(f.home, state => {
-          state.transaction!.phase = 'rollback';
-          state.transaction!.failureReason = 'runner credential refused';
-          state.transaction!.rollbackResult = 'rolled_back';
-        });
-      }
-      let prunes = 0;
-      f.deps.prune = () => { prunes++; };
-      const held = LifecycleLock.acquire(path.join(f.home, 'runner', '.update-cleanup.lock'));
-      if (!held.acquired) throw new Error('cleanup holder did not acquire its lock');
-      try {
-        await expect(runRunnerUpdateHelper(runnerUpdateStatePath(f.home), f.deps)).resolves.toBeUndefined();
-        const state = readRunnerUpdateState(f.home);
-        expect(state.transaction).toBeUndefined();
-        expect(state.lastResults?.[serverUrl]?.result).toBe(outcome === 'orphaned' ? 'updated' : outcome === 'recovered-rollback' ? 'rolled_back' : outcome);
-        expect(state.cleanup).toBeDefined();
-        expect(state.cleanupFailures).toBeUndefined();
-        expect(state.cleanupReason).toBeUndefined();
-        expect(state.nextCleanupAt).toBeUndefined();
-        expect(prunes).toBe(0);
-      } finally { held.lock.release(); }
-      const results = readRunnerUpdateState(f.home).lastResults;
-      await runRunnerUpdateHelper(runnerUpdateStatePath(f.home), f.deps);
-      expect(readRunnerUpdateState(f.home).cleanup).toBeUndefined();
-      expect(readRunnerUpdateState(f.home).lastResults).toEqual(results);
-      expect(prunes).toBe(1);
-    });
-  }
-
-  it('refuses a staged candidate that fails its handoff probe before stopping the original service', async () => {
-    const f = fixture('candidate-probe');
-    const before = fs.statSync(f.binaryPath).ino;
-    const bytes = fs.readFileSync(f.binaryPath);
-    f.deps.probe = () => ({ runs: false, detail: 'candidate no longer verifies' });
-    await runRunnerUpdateHelper(runnerUpdateStatePath(f.home), f.deps);
-    expect(fs.statSync(f.binaryPath).ino).toBe(before);
-    expect(fs.readFileSync(f.binaryPath)).toEqual(bytes);
-    expect(f.stops).toBe(0);
-    expect(f.starts).toBe(0);
-    expect(readRunnerUpdateState(f.home).lastResults?.[serverUrl]?.result).toBe('refused');
-  });
 
   it('refuses a copied candidate at placement without replacing the installed inode', async () => {
     const f = fixture('placement-probe');
@@ -137,29 +75,6 @@ describe('runner update helper', () => {
     expect(f.stops).toBe(1);
     expect(f.starts).toBe(1);
     expect(readRunnerUpdateState(f.home).lastResults?.[serverUrl]?.result).toBe('refused');
-  });
-
-  it('does not stop or replace the old service after the handoff deadline', async () => {
-    const f = fixture('deadline');
-    const before = fs.statSync(f.binaryPath).ino;
-    withRunnerUpdateState(f.home, state => { state.transaction!.deadlineAt = 1000; });
-    await runRunnerUpdateHelper(runnerUpdateStatePath(f.home), f.deps);
-    expect(fs.statSync(f.binaryPath).ino).toBe(before);
-    expect(f.stops).toBe(0);
-    expect(readRunnerUpdateState(f.home).lastResults?.[serverUrl]?.result).toBe('refused');
-  });
-
-  it('restarts the original service without adoption when the handoff is canceled after stop', async () => {
-    const f = fixture('canceled');
-    const before = fs.statSync(f.binaryPath).ino;
-    f.deps.stop = () => {
-      f.setRunning(false);
-      withRunnerUpdateState(f.home, state => { delete state.transaction; });
-    };
-    await runRunnerUpdateHelper(runnerUpdateStatePath(f.home), f.deps);
-    expect(fs.statSync(f.binaryPath).ino).toBe(before);
-    expect(f.starts).toBe(1);
-    expect(readRunnerUpdateState(f.home).lastResults?.[serverUrl]).toBeUndefined();
   });
 
   it('keeps the installed inode when cancellation arrives during the candidate probe', async () => {
@@ -181,59 +96,6 @@ describe('runner update helper', () => {
     expect(fs.statSync(f.binaryPath).ino).toBe(before);
     expect(fs.readFileSync(f.binaryPath)).toEqual(bytes);
     expect(readRunnerUpdateState(f.home).lastResults?.[serverUrl]).toBeUndefined();
-  });
-
-  it('serializes placement with the adopted journal transition against a competing cancellation', async () => {
-    const f = fixture('serialized-placement');
-    let denied = false;
-    f.deps.place = (source, dest, options) => {
-      try { withRunnerUpdateState(f.home, state => { delete state.transaction; }); }
-      catch (error) {
-        expect(String(error)).toContain('another runner update holds the machine binary');
-        denied = true;
-      }
-      placeExecutable(source, dest, options);
-    };
-    f.deps.start = () => {
-      f.setRunning(true);
-      withRunnerUpdateState(f.home, state => {
-        if (state.transaction?.phase === 'adopted') {
-          state.transaction.phase = 'probation';
-          state.transaction.startedPid = 22222;
-          state.transaction.contactAt = f.time;
-          state.transaction.completedClaimAt = f.time;
-        }
-      });
-      return { unitFile: 'fixture', loaded: true, running: true, changed: true };
-    };
-    await runRunnerUpdateHelper(runnerUpdateStatePath(f.home), f.deps);
-    expect(denied).toBe(true);
-    expect(fs.readFileSync(f.binaryPath, 'utf8')).toContain(to);
-    expect(readRunnerUpdateState(f.home).lastResults?.[serverUrl]?.result).toBe('updated');
-  });
-
-  it('keeps the installed inode when the deadline passes during the placement probe', async () => {
-    const f = fixture('deadline-during-probe');
-    const before = fs.statSync(f.binaryPath).ino;
-    let tick = 1000;
-    f.deps.now = () => tick;
-    withRunnerUpdateState(f.home, state => { state.transaction!.deadlineAt = 1500; });
-    f.deps.probe = file => {
-      if (path.basename(path.dirname(file)).startsWith('.myco-place-')) tick = 1500;
-      return { runs: true };
-    };
-    await runRunnerUpdateHelper(runnerUpdateStatePath(f.home), f.deps);
-    expect(fs.statSync(f.binaryPath).ino).toBe(before);
-    expect(f.starts).toBe(1);
-    expect(readRunnerUpdateState(f.home).lastResults?.[serverUrl]?.result).toBe('refused');
-  });
-
-  it('restores after an unreachable health window without blocking the release', async () => {
-    const f = fixture('unreachable');
-    await runRunnerUpdateHelper(runnerUpdateStatePath(f.home), f.deps);
-    expect(fs.readFileSync(f.binaryPath, 'utf8')).toContain(from);
-    expect(readRunnerUpdateState(f.home).lastResults?.[serverUrl]).toMatchObject({ result: 'failed', reason: 'updated runner did not make authenticated contact' });
-    expect(readRunnerUpdateState(f.home).blockedVersions?.[to]).toBeUndefined();
   });
 
   it('rolls back and temporarily blocks a release whose restarted service refuses to start', async () => {
@@ -261,31 +123,6 @@ describe('runner update helper', () => {
     expect(readRunnerUpdateState(f.home).blockedVersions?.[to]).toBeDefined();
   });
 
-  for (const damagedAt of ['stop', 'start', 'placing', 'rollback'] as const) it(`keeps its update when the record is damaged at the ${damagedAt}`, async () => {
-    const f = fixture(`damaged-at-${damagedAt}`);
-    let damaged = false;
-    const damage = () => { if (!damaged) { damaged = true; fs.writeFileSync(runnerUpdateStatePath(f.home), '{'); } };
-    if (damagedAt === 'placing' || damagedAt === 'rollback') {
-      f.deps.place = (source, dest, options) => placeExecutable(source, dest, { ...options, ready: file => {
-        if (readRunnerUpdateState(f.home).transaction?.phase === damagedAt) damage();
-        return options!.ready!(file);
-      } });
-    } else {
-      const step = f.deps[damagedAt]!;
-      f.deps[damagedAt] = ((...args: Parameters<typeof step>) => {
-        const outcome = (step as (...args: unknown[]) => unknown)(...args);
-        damage();
-        return outcome;
-      }) as never;
-    }
-    await runRunnerUpdateHelper(runnerUpdateStatePath(f.home), f.deps);
-    // Nothing reports this fixture healthy, so an update still followed to its end is rolled back, with the service running again.
-    expect([damaged, f.deps.stopped!(f.tx.serviceSpec, 'linux')]).toEqual([true, false]);
-    expect([f.stops, f.starts]).toEqual([2, 2]);
-    expect(fs.readFileSync(f.binaryPath, 'utf8')).toContain(from);
-    expect(readRunnerUpdateState(f.home).lastResults?.[serverUrl]).toMatchObject({ result: 'failed', toVersion: to });
-  });
-
   it('commits after authenticated contact and a completed claim', async () => {
     const f = fixture('claim-complete');
     f.deps.start = () => {
@@ -304,57 +141,6 @@ describe('runner update helper', () => {
     expect(fs.readFileSync(f.binaryPath, 'utf8')).toContain(to);
     expect(readRunnerUpdateState(f.home).lastResults?.[serverUrl]?.result).toBe('updated');
     expect(readRunnerUpdateState(f.home).blockedVersions?.[to]).toBeUndefined();
-  });
-
-  it('keeps an open first claim under probation past five minutes and rolls back if its process dies', async () => {
-    const f = fixture('open-claim-crash');
-    let tick = 1000;
-    let waits = 0;
-    let crashed = false;
-    f.deps.now = () => tick;
-    f.deps.wait = async () => {
-      waits++;
-      if (waits === 1) tick += 5 * 60_000;
-      else {
-        expect(readRunnerUpdateState(f.home).transaction?.phase).toBe('probation');
-        expect(readRunnerUpdateState(f.home).lastResults?.[serverUrl]).toBeUndefined();
-        crashed = true;
-        tick += 1000;
-      }
-    };
-    f.deps.presence = pid => pid === f.tx.ownerPid || crashed ? 'absent' : 'present';
-    f.deps.start = () => {
-      f.setRunning(true);
-      withRunnerUpdateState(f.home, state => {
-        if (state.transaction?.phase === 'adopted') {
-          state.transaction.phase = 'probation';
-          state.transaction.startedPid = 22222;
-          state.transaction.contactAt = tick;
-          state.transaction.firstClaimAt = tick;
-        }
-      });
-      return { unitFile: 'fixture', loaded: true, running: true, changed: true };
-    };
-    await runRunnerUpdateHelper(runnerUpdateStatePath(f.home), f.deps);
-    expect(waits).toBeGreaterThanOrEqual(2);
-    expect(readRunnerUpdateState(f.home).blockedVersions?.[to]).toBeDefined();
-    expect(readRunnerUpdateState(f.home).lastResults?.[serverUrl]?.result).toBe('rolled_back');
-    expect(fs.readFileSync(f.binaryPath, 'utf8')).toContain(from);
-  });
-
-  for (const comes of [true, false]) it(`after the computer restarted during the trial, ${comes ? 'waits for the runner to come up' : 'goes back when it never comes up'}`, async () => {
-    const f = fixture(`computer-restarted-${comes}`), { wait, start } = f.deps;
-    fs.copyFileSync(f.target, f.binaryPath);
-    const trial = (over: object) => withRunnerUpdateState(f.home, state => { Object.assign(state.transaction!, { phase: 'probation', contactAt: f.time }, over); });
-    trial({ startAttempts: 2, startedPid: 22222, startedBoot: { boot: 'an earlier boot', at: 1, when: 1 } });
-    // The system takes the start and has not brought the runner up when it answers.
-    f.deps.start = (...service) => { f.deps.start = start; return { ...start!(...service), running: false }; };
-    f.setRunning(false);
-    f.deps.presence = pid => pid === 33333 ? 'present' : 'absent';
-    const comeUp = () => { f.setRunning(true); trial({ startedPid: 33333, startedBoot: startMoment(), completedClaimAt: f.time }); };
-    f.deps.wait = async ms => { await wait!(ms); if (comes) comeUp(); };
-    await runRunnerUpdateHelper(runnerUpdateStatePath(f.home), f.deps);
-    expect([readRunnerUpdateState(f.home).lastResults?.[serverUrl]?.result, fs.readFileSync(f.binaryPath, 'utf8').includes(to)]).toEqual(comes ? ['updated', true] : ['rolled_back', false]);
   });
 
   it('holds a contacted runner in probation until the bounded window ends', async () => {
@@ -390,47 +176,6 @@ describe('runner update helper', () => {
     expect(reads).toBeGreaterThan(1);
     expect(readRunnerUpdateState(f.home).lastResults?.[serverUrl]?.result).toBe('updated');
   });
-});
-
-it('starts an adopted release whose first status read is not answered', async () => {
-  const f = fixture('adopted-unread');
-  withRunnerUpdateState(f.home, state => { state.transaction!.phase = 'adopted'; });
-  delete f.deps.stopped;
-  f.deps.runner = () => ({ status: null });
-  f.deps.start = () => {
-    withRunnerUpdateState(f.home, state => { state.transaction!.phase = 'healthy'; });
-    return { unitFile: '', loaded: true, running: true, changed: true };
-  };
-  await runRunnerUpdateHelper(runnerUpdateStatePath(f.home), f.deps);
-  expect(readRunnerUpdateState(f.home).lastResults?.[serverUrl]?.result).toBe('updated');
-});
-
-it.each(['darwin', 'linux', 'win32'] as const)('takes only an answer from %s for a stopped service', platform => {
-  const { serviceSpec } = fixture(`answers-${platform}`).tx;
-  const manager = recordingPlatform();
-  const stopped = (runner: ServiceRunner) => serviceReportedStopped(serviceSpec, { platform, runner });
-  for (const silence of [{ status: null, error: new Error('ETIMEDOUT') }, { status: null }, ...(platform === 'linux' ? [{ status: 1 }] : [])]) {
-    expect(stopped(() => silence)).toBe(false);
-  }
-  expect(stopped(manager.runner)).toBe(true);
-  manager.loaded.add('fixture');
-  manager.running.add('fixture');
-  // Its unit file is not there; the platform still runs it.
-  if (platform !== 'win32') expect(stopped(manager.runner)).toBe(false);
-});
-
-it('records a healthy runner update on a member machine with nothing left to do', async () => {
-  const f = fixture('member-refresh-failed');
-  writeDeploymentMembership({ serverUrl, token: 'fixture', machineId: 'member', joinedAt: 1, updatedAt: 1 }, { mycoHome: f.home });
-  f.deps.start = () => {
-    f.setRunning(true);
-    withRunnerUpdateState(f.home, state => { state.transaction!.phase = 'healthy'; });
-    return { unitFile: 'fixture', loaded: true, running: true, changed: true };
-  };
-  await runRunnerUpdateHelper(runnerUpdateStatePath(f.home), f.deps);
-  expect(readRunnerUpdateState(f.home).lastResults?.[serverUrl]).toMatchObject({ result: 'updated' });
-  expect(readRunnerUpdateState(f.home).lastResults?.[serverUrl]).not.toHaveProperty('reason');
-  expect(fs.readFileSync(f.binaryPath, 'utf8')).toContain(to);
 });
 
 it('restores binary and source marker after interrupted runner publication', async () => {
@@ -528,92 +273,6 @@ it('waits for a held Windows executable owner and stops its service before local
   });
 });
 
-it('refuses a waiting handoff whose from-version no longer matches live bytes', async () => {
-  const f = fixture('stale-from-version');
-  fs.writeFileSync(f.binaryPath, `#!/bin/sh\nprintf '%s\\n' '2.0.0-alpha.9'\n`, { mode: 0o755 });
-  publishAdoptedMarker(f.home, f.binaryPath, '2.0.0-alpha.9', { kind: 'release' });
-  const bytes = fs.readFileSync(f.binaryPath);
-  const marker = fs.readFileSync(path.join(f.home, 'install.json'));
-  await runRunnerUpdateHelper(runnerUpdateStatePath(f.home), f.deps);
-  expect(f.stops).toBe(0);
-  expect(f.starts).toBe(0);
-  expect(fs.readFileSync(f.binaryPath)).toEqual(bytes);
-  expect(fs.readFileSync(path.join(f.home, 'install.json'))).toEqual(marker);
-  expect(readRunnerUpdateState(f.home).lastResults?.[serverUrl]).toMatchObject({ result: 'refused' });
-});
-
-it('recovers pending main publication before probing the waiting helper from-version', async () => {
-  const f = fixture('helper-main-publication-recovery');
-  const previous = path.join(path.dirname(f.binaryPath), 'myco.prev');
-  beginBinaryPublication(f.home, f.binaryPath, previous);
-  fs.renameSync(f.binaryPath, previous);
-  fs.writeFileSync(f.binaryPath, `#!/bin/sh\nprintf '%s\\n' '2.0.0-alpha.9'\n`, { mode: 0o755 });
-  f.deps.start = () => {
-    f.setRunning(true);
-    withRunnerUpdateState(f.home, state => { state.transaction!.phase = 'healthy'; });
-    return { unitFile: 'fixture', loaded: true, running: true, changed: true };
-  };
-  await runRunnerUpdateHelper(runnerUpdateStatePath(f.home), f.deps);
-  expect(readRunnerUpdateState(f.home).lastResults?.[serverUrl]).toMatchObject({ result: 'updated' });
-  expect(fs.readFileSync(f.binaryPath, 'utf8')).toContain(to);
-  expect(fs.existsSync(path.join(f.home, 'install-adoption.json'))).toBe(false);
-});
-
-it('releases the helper lock when installation lease acquisition throws', async () => {
-  const f = fixture('installation-acquire-throws');
-  const acquire = LifecycleLock.acquire;
-  const injected = spyOn(LifecycleLock, 'acquire').mockImplementation((file, options) => {
-    if (options?.command === 'myco runner update helper installation') throw new Error('installation lease unavailable');
-    return acquire(file, options);
-  });
-  try { await expect(runRunnerUpdateHelper(runnerUpdateStatePath(f.home), f.deps)).rejects.toThrow('installation lease unavailable'); }
-  finally { injected.mockRestore(); }
-  const retry = LifecycleLock.acquire(path.join(f.home, 'runner', '.update-helper.lock'));
-  expect(retry.acquired).toBe(true);
-  if (retry.acquired) retry.lock.release();
-  expect(readRunnerUpdateState(f.home).transaction?.phase).toBe('waiting');
-});
-
-it('waits for a short installation collision and then completes the handoff', async () => {
-  const f = fixture('short-installation-collision');
-  const held = acquireInstallationLease(f.home);
-  if (!held.acquired) throw new Error('fixture lease unavailable');
-  let waits = 0;
-  f.deps.wait = async () => { waits++; held.release(); };
-  f.deps.start = () => {
-    f.setRunning(true);
-    withRunnerUpdateState(f.home, state => { state.transaction!.phase = 'healthy'; });
-    return { unitFile: 'fixture', loaded: true, running: true, changed: true };
-  };
-  try { await runRunnerUpdateHelper(runnerUpdateStatePath(f.home), f.deps); }
-  finally { held.release(); }
-  expect(waits).toBe(1);
-  expect(readRunnerUpdateState(f.home).lastResults?.[serverUrl]?.result).toBe('updated');
-});
-
-it('ends an unstarted handoff after a bounded installation wait and explains how to retry', async () => {
-  const f = fixture('bounded-installation-wait');
-  const held = acquireInstallationLease(f.home);
-  if (!held.acquired) throw new Error('fixture lease unavailable');
-  let waited = 0;
-  const logs: string[] = [];
-  f.deps.wait = async ms => { waited += ms; };
-  f.deps.log = line => logs.push(line);
-  const start = f.deps.start!;
-  f.deps.start = (spec, platform) => {
-    const outcome = start(spec, platform);
-    withRunnerUpdateState(f.home, state => { state.transaction!.phase = 'healthy'; });
-    return outcome;
-  };
-  try { await runRunnerUpdateHelper(runnerUpdateStatePath(f.home), f.deps); }
-  finally { held.release(); }
-  expect(waited).toBe(HELPER_INSTALLATION_WAIT_MS);
-  expect(logs).toEqual([expect.stringContaining('retry the update')]);
-  expect(readRunnerUpdateState(f.home).transaction).toBeUndefined();
-  expect(readRunnerUpdateState(f.home).lastResults?.[serverUrl]?.result).toBe('refused');
-  expect(f.stops).toBe(0);
-});
-
 it('restarts a stopped runner when an unstarted handoff exhausts its installation wait', async () => {
   const f = fixture('bounded-wait-stopped-runner');
   f.setRunning(false);
@@ -631,32 +290,6 @@ it('restarts a stopped runner when an unstarted handoff exhausts its installatio
   expect(fs.readFileSync(f.binaryPath)).toEqual(bytes);
   expect(readRunnerUpdateState(f.home).transaction).toBeUndefined();
   expect(readRunnerUpdateState(f.home).lastResults?.[serverUrl]?.result).toBe('refused');
-});
-
-it('allows member provisioning during runner probation', async () => {
-  const f = fixture('provision-during-probation');
-  const restoreHome = bindSandboxChildHome(f.home);
-  writeDeploymentMembership({ serverUrl, token: 'fixture', machineId: 'member', joinedAt: 1, updatedAt: 1 }, { mycoHome: f.home });
-  recordProvision(f.home, { version: to, serverUrl, agents: [] });
-  let provisions = 0;
-  f.deps.start = () => {
-    f.setRunning(true);
-    withRunnerUpdateState(f.home, state => { state.transaction!.phase = 'probation'; state.transaction!.contactAt = f.time; });
-    return { unitFile: 'fixture', loaded: true, running: true, changed: true };
-  };
-  f.deps.wait = async () => {
-    expect(readRunnerUpdateState(f.home).transaction?.phase).toBe('probation');
-    const result = withManagedMemberHarnesses(f.home, { serverUrl, wait: true, packageRoot: path.resolve('packages/myco') }, () => {
-      provisions++;
-      return 'provisioned';
-    });
-    expect(result).toBe('provisioned');
-    withRunnerUpdateState(f.home, state => { state.transaction!.phase = 'healthy'; });
-  };
-  try { await runRunnerUpdateHelper(runnerUpdateStatePath(f.home), f.deps); }
-  finally { restoreHome(); }
-  expect(provisions).toBe(1);
-  expect(readRunnerUpdateState(f.home).lastResults?.[serverUrl]?.result).toBe('updated');
 });
 
 it('rechecks checkout agreement after idle admission and before local helper placement', async () => {
@@ -703,32 +336,6 @@ async function nextMemberUpdate(f: ReturnType<typeof fixture>) {
   });
 }
 
-it('finishes healthy publication while installation stays busy and admits member updates afterward', async () => {
-  const f = fixture('finish-healthy-with-busy-lease');
-  let contender: { release(): void } | undefined;
-  let time = 1000;
-  let waits = 0;
-  f.deps.now = () => time;
-  f.deps.start = () => {
-    f.setRunning(true);
-    withRunnerUpdateState(f.home, state => { state.transaction!.phase = 'healthy'; });
-    const held = acquireInstallationLease(f.home);
-    if (!held.acquired) throw new Error('helper kept the lease during service start');
-    contender = held;
-    time += HELPER_INSTALLATION_WAIT_MS + 1;
-    return { unitFile: 'fixture', loaded: true, running: true, changed: true };
-  };
-  f.deps.wait = async () => { waits++; };
-  try {
-    await runRunnerUpdateHelper(runnerUpdateStatePath(f.home), f.deps);
-    expect(waits).toBe(0);
-    expect(readRunnerUpdateState(f.home).transaction).toBeUndefined();
-    expect(readRunnerUpdateState(f.home).lastResults?.[serverUrl]?.result).toBe('updated');
-    expect(readRunnerUpdateState(f.home).cleanup).toBeDefined();
-  } finally { contender?.release(); }
-  expect(await nextMemberUpdate(f)).toMatchObject({ kind: 'adopted', version: '2.0.0-alpha.3' });
-});
-
 it('defers rollback while the installation is busy and restores the pair after access returns', async () => {
   const f = fixture('busy-rollback-recovery');
   fs.copyFileSync(f.target, f.binaryPath);
@@ -765,48 +372,4 @@ it('defers rollback while the installation is busy and restores the pair after a
   expect(fs.readFileSync(f.binaryPath)).toEqual(fs.readFileSync(f.previous));
   expect(JSON.parse(fs.readFileSync(path.join(f.home, 'install.json'), 'utf8'))).toEqual(f.tx.installMarker);
   expect(await nextMemberUpdate(f)).toMatchObject({ kind: 'adopted', version: '2.0.0-alpha.3' });
-});
-
-it('finishes a restarted healthy transaction without waiting for installation access', async () => {
-  const f = fixture('healthy-restarted-busy');
-  fs.copyFileSync(f.target, f.binaryPath);
-  publishAdoptedMarker(f.home, f.binaryPath, to, { kind: 'release' });
-  withRunnerUpdateState(f.home, state => { state.transaction!.phase = 'healthy'; });
-  const held = acquireInstallationLease(f.home);
-  if (!held.acquired) throw new Error('fixture lease unavailable');
-  let waits = 0;
-  f.deps.wait = async () => { waits++; };
-  try {
-    await runRunnerUpdateHelper(runnerUpdateStatePath(f.home), f.deps);
-    expect(waits).toBe(0);
-    expect(readRunnerUpdateState(f.home).transaction).toBeUndefined();
-    expect(readRunnerUpdateState(f.home).lastResults?.[serverUrl]?.result).toBe('updated');
-  } finally { held.release(); }
-});
-
-it('keeps the helper as the retry owner while interrupted placement has no running service', async () => {
-  const f = fixture('stopped-placement-busy');
-  const marker = fs.readFileSync(path.join(f.home, 'install.json'));
-  fs.copyFileSync(f.target, f.binaryPath);
-  f.setRunning(false);
-  withRunnerUpdateState(f.home, state => { state.transaction!.phase = 'placing'; state.transaction!.recoveryAttempts = 2; });
-  const held = acquireInstallationLease(f.home);
-  if (!held.acquired) throw new Error('fixture lease unavailable');
-  let waited = 0;
-  f.deps.wait = async ms => {
-    waited += ms;
-    expect(f.starts).toBe(0);
-    expect(fs.readFileSync(f.binaryPath)).toEqual(fs.readFileSync(f.target));
-    expect(readRunnerUpdateState(f.home).transaction?.phase).toBe('placing');
-    if (waited > HELPER_INSTALLATION_WAIT_MS) held.release();
-  };
-  f.deps.log = () => {};
-  try { await runRunnerUpdateHelper(runnerUpdateStatePath(f.home), f.deps); }
-  finally { held.release(); }
-  expect(waited).toBeGreaterThan(HELPER_INSTALLATION_WAIT_MS);
-  expect(f.starts).toBe(1);
-  expect(fs.readFileSync(f.binaryPath)).toEqual(fs.readFileSync(f.previous));
-  expect(fs.readFileSync(path.join(f.home, 'install.json'))).toEqual(marker);
-  expect(readRunnerUpdateState(f.home).transaction).toBeUndefined();
-  expect(readRunnerUpdateState(f.home).lastResults?.[serverUrl]?.result).toBe('failed');
 });

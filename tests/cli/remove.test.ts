@@ -13,7 +13,6 @@ import { installWorkerService, workerServiceUnit } from '@myco/runner/service.js
 import { recordingPlatform } from '../helpers/fake-service-manager.js';
 import { legacyFixtureHome } from '../setup/fixtures/legacy-home.ts';
 import { sandboxChildEnv } from '../../scripts/test-environment.ts';
-import { resolveLocalPaths } from '@myco/server/local.js';
 import { spyOn } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { writeAutomaticUpdatePreference, writeInstallMarker } from '@myco/install/managed-binary.js';

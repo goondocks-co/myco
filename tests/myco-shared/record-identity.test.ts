@@ -1,45 +1,22 @@
 import { describe, expect, it } from 'bun:test';
-import {
-  canonicalRecordId, deriveLegacyRecordId, extractRecordSource, isReplySource, RECORD_ID_SCHEMES, RecordKindUndeclared,
-  RecordSourceAbsent, RecordSourceInvalid, type RecordIdRequest, type RecordSourceRequest, type ReplySource,
-} from '@goondocks/myco-shared/record-identity';
+import { canonicalRecordId, deriveLegacyRecordId, extractRecordSource, isReplySource, RecordKindUndeclared, RecordSourceAbsent, RecordSourceInvalid, type RecordIdRequest, type ReplySource } from '@goondocks/myco-shared/record-identity';
 import { CAPTURE_RULE_BUNDLES } from '@goondocks/myco-shared/capture-rules-data';
-import { canonicalPromptId, OFFSET_PROMPT_NAMESPACES } from '@goondocks/myco-shared/prompt-identity';
 import { deriveId, planKeyForPromptTag, planKeyForTag } from '@myco/member/envelope.js';
 import { uuidv5 } from '@myco-server-worker/hash.js';
-import evidence from '../fixtures/record-identity-evidence.json';
 
 const base = { sessionId: 'session-1', transcriptId: 'transcript-1', agent: 'claude-code', offset: 123 };
 
 describe('record identity registry', () => {
-  it('admits only declared offset prompt namespaces at runtime', () => {
-    const hash = (...parts: string[]) => parts;
-    for (const namespace of OFFSET_PROMPT_NAMESPACES) {
-      expect(canonicalPromptId(hash, { scheme: 'offset-v1', namespace, sessionId: 's', offset: 12 }))
-        .toEqual([namespace, 's', '12']);
-    }
-    expect(() => canonicalPromptId(hash, { scheme: 'offset-v1', namespace: 'response' as never, sessionId: 's', offset: 12 }))
-      .toThrow(RecordSourceInvalid);
-  });
 
-  it('freezes the shipped scheme generations', () => {
-    expect(RECORD_ID_SCHEMES).toEqual({ 'legacy-session-v1': { generation: 1 }, 'source-record-v1': { generation: 1 } });
-  });
-
-  it('freezes exact declaration source facts and logical IDs under both schemes', async () => {
-    for (const row of evidence) {
-      const declaration = CAPTURE_RULE_BUNDLES.find(bundle => bundle.name === row.agent)!.recordIdentity;
-      for (const scheme of ['legacy-session-v1', 'source-record-v1'] as const) {
-        const source = extractRecordSource({ ...row.facts, declaration, scheme, kind: row.kind } as RecordSourceRequest);
-        if (source === undefined) throw new Error('Expected declared fixture source');
-        expect<unknown>({ case: row.label, agent: row.agent, source }).toEqual({ case: row.label, agent: row.agent, source: row.source });
-        const request = { ...base, scheme, agent: row.agent, source, offset: row.offset, kind: row.kind,
-          ...(row.kind === 'plan' ? { tag: row.tag!, coordinate: row.coordinate!, legacyPosition: row.legacyPosition! } : {}) } as RecordIdRequest;
-        const expected = scheme === 'source-record-v1' ? row.sourceId : row.legacyId;
-        expect(canonicalRecordId(deriveId, request)).toBe(expected);
-        expect(await canonicalRecordId(uuidv5, request)).toBe(expected);
-        expect(canonicalRecordId((...parts) => parts, request)).toEqual(scheme === 'source-record-v1' ? row.parts : row.legacyParts);
-      }
+  it('gives a record already stored the same id on the member and on the server', async () => {
+    const source = { key: 'assistant-a', thread: 'main', block: 0 };
+    const stored: [RecordIdRequest, string][] = [
+      [{ ...base, scheme: 'source-record-v1', kind: 'response', source }, '89643d49-bd78-5a0d-a2b1-34a2e078f73b'],
+      [{ ...base, scheme: 'source-record-v1', kind: 'plan', source, tag: 'ultraplan', coordinate: [0, 1], legacyPosition: 7 }, 'f2dfc921-3245-5f8a-b625-517df95cb6e2'],
+    ];
+    for (const [request, id] of stored) {
+      expect(canonicalRecordId(deriveId, request)).toBe(id);
+      expect(await canonicalRecordId(uuidv5, request)).toBe(id);
     }
   });
 

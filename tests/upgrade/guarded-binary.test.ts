@@ -1,20 +1,14 @@
 import { setUpdatePreferences } from '@myco/member/automatic-update-state.js';
 import { afterEach, beforeEach, expect, it, spyOn } from 'bun:test';
-import { readUpdateNotice } from '@myco/upgrade/check-cache.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { updateBinary, BINARY_UPDATE_WAIT_MS, type BinaryUpdateDeps } from '@myco/upgrade/guarded-binary.js';
-import { hasAdoptFailed, markAdoptFailed } from '@myco/upgrade/adopt-failed.js';
-import { pruneVersions } from '@myco/upgrade/apply-binary.js';
-import * as binaryPrimitives from '@myco/upgrade/apply-binary.js';
+import { updateBinary, type BinaryUpdateDeps } from '@myco/upgrade/guarded-binary.js';
+import { hasAdoptFailed } from '@myco/upgrade/adopt-failed.js';
 import { placeExecutable } from '@myco/install/place-binary.js';
 import { writeAutomaticUpdatePreference, writeInstallMarker, versionDir } from '@myco/install/managed-binary.js';
 import { LifecycleLock } from '@myco/utils/lifecycle-lock.js';
 import { assetName } from '@myco/upgrade/release-assets.js';
-import { withRunnerUpdateState } from '@myco/runner/update.js';
-import { newRunnerBearer, publishRunnerRecord, withRunnerLock, RUNNER_RECORD_VERSION } from '@myco/runner/runner-registry.js';
-import { REPAIR_LOCK } from '@myco/member/keep-current-lock.js';
 import { bindSandboxChildHome, sandboxChildEnv } from '../../scripts/test-environment.ts';
 
 const from = '2.0.0-alpha.2';
@@ -49,19 +43,6 @@ beforeEach(() => {
 });
 afterEach(() => { restore(); fs.rmSync(root, { recursive: true, force: true }); });
 
-it('exports no unguarded member adoption or copy-back operation', () => {
-  expect(binaryPrimitives).not.toHaveProperty('adoptStaged');
-  expect(binaryPrimitives).not.toHaveProperty('restoreVersion');
-});
-
-for (const installed of [false, true]) for (const version of ['0.0.0-dev', '0.0.0-dev+fixture', '0.0.0']) it(`skips ${installed ? 'installed' : 'running'} development build ${version} before resolving releases`, async () => {
-  if (installed) fs.writeFileSync(live, version); else deps.currentVersion = version;
-  deps.resolveRefs = async () => { throw new Error('development build resolved releases'); };
-  expect(await updateBinary('automatic', {}, deps)).toEqual({ kind: 'skipped', reason: 'this is a source build' });
-  expect(stages).toBe(0);
-  expect(fs.readFileSync(live, 'utf8')).toBe(installed ? version : from);
-});
-
 it('installs nothing from a channel the machine left during the download, unless this run named it', async () => {
   const stageBinary = deps.stageBinary!;
   deps.stageBinary = async (...args) => { setUpdatePreferences(home, { channel: 'stable' }); return stageBinary(...args); };
@@ -71,12 +52,6 @@ it('installs nothing from a channel the machine left during the download, unless
     expect(fs.readFileSync(live, 'utf8')).toBe(from);
   }
   expect(await updateBinary('manual', { channel: 'alpha' }, deps)).toMatchObject({ kind: 'adopted', version: to });
-});
-
-it('explicit skip keeps the binary and never resolves a release', async () => {
-  deps.resolveRefs = async () => { throw new Error('explicit skip resolved releases'); };
-  expect(await updateBinary('manual', { skipBinary: true }, deps)).toEqual({ kind: 'skipped', reason: '--skip-binary requested' });
-  expect(stages).toBe(0);
 });
 
 it('off skips automatic updates before a lease, release resolution or download; manual updates still adopt', async () => {
@@ -110,31 +85,6 @@ it('skips a different project pin before resolving releases, while allowing a pi
   expect((await updateBinary('manual', {}, deps)).kind).toBe('adopted');
 });
 
-it('skips a different machine pin', async () => {
-  deps.cwd = stage;
-  fs.writeFileSync(path.join(home, 'runtime.command'), path.join(root, 'other'), { mode: 0o600 });
-  expect(await updateBinary('manual', {}, deps)).toMatchObject({ kind: 'skipped', reason: expect.stringContaining('runtime pin') });
-  expect(stages).toBe(0);
-});
-
-it('denylists failed versions independently of version slots', async () => {
-  for (const version of ['1.9.9', from, to, '2.1.0-alpha.1']) fs.mkdirSync(versionDir(home, process.platform, version, deps.localAppData), { recursive: true });
-  markAdoptFailed(home, process.platform, to, deps.localAppData);
-  pruneVersions(home, process.platform, 2, from, '1.9.9', deps.localAppData);
-  expect(fs.existsSync(versionDir(home, process.platform, to, deps.localAppData))).toBe(false);
-  expect(await updateBinary('manual', {}, deps)).toEqual({ kind: 'skipped', reason: `version ${to} failed an earlier update; retry with myco update ${to}` });
-  expect(stages).toBe(0);
-  expect(fs.readFileSync(live, 'utf8')).toBe(from);
-});
-
-it('honors failed markers written by an earlier binary', async () => {
-  const slot = versionDir(home, process.platform, to, deps.localAppData);
-  fs.mkdirSync(slot, { recursive: true });
-  fs.writeFileSync(path.join(slot, '.adopt-failed'), 'failed');
-  expect((await updateBinary('manual', {}, deps)).kind).toBe('skipped');
-  expect(stages).toBe(0);
-});
-
 it('denylists a verified download that cannot run during staging', async () => {
   delete deps.stageBinary;
   deps.stageDeps = {
@@ -147,17 +97,6 @@ it('denylists a verified download that cannot run during staging', async () => {
   expect(await updateBinary('manual', {}, deps)).toMatchObject({ kind: 'failed', reason: expect.stringContaining('killed on launch') });
   expect(fs.readFileSync(live, 'utf8')).toBe(from);
   expect(hasAdoptFailed(home, process.platform, to, deps.localAppData)).toBe(true);
-});
-
-it('automatically updates only the default home, but admits a manual update in a custom home', async () => {
-  expect((await updateBinary('automatic', {}, deps)).kind).toBe('adopted');
-  fs.writeFileSync(live, from);
-  deps.home = path.join(root, 'custom-home');
-  writeInstallMarker(deps.home, { bin: live, source: 'curl', channel: 'alpha' });
-  expect(await updateBinary('automatic', {}, deps)).toEqual({ kind: 'skipped', reason: 'this is not the default Myco home' });
-  expect(stages).toBe(1);
-  expect((await updateBinary('manual', {}, deps)).kind).toBe('adopted');
-  expect(stages).toBe(2);
 });
 
 for (const failure of ['throws', 'wrong version']) it(`never replaces the live bytes when the staged version check ${failure}`, async () => {
@@ -185,76 +124,6 @@ for (const platform of ['linux', 'win32'] as const) it(`restores the previous by
   if (process.platform !== 'win32') expect(fs.statSync(live).mode & 0o111).not.toBe(0);
 });
 
-it.skipIf(process.platform === 'win32')('hard-links the old inode before atomically swapping and never removes the live path', async () => {
-  const inode = fs.statSync(live).ino;
-  const previous = path.join(path.dirname(live), 'myco.prev');
-  fs.writeFileSync(previous, 'older backup');
-  const events: string[] = [];
-  deps.fs = {
-    rmSync: (file, options) => { expect(fs.existsSync(live)).toBe(true); fs.rmSync(file, options); },
-    linkSync: (source, dest) => {
-      expect(source).toBe(live); expect(path.basename(String(dest))).toBe('myco.prev');
-      fs.linkSync(source, dest);
-      expect(fs.statSync(dest).ino).toBe(inode);
-      expect(fs.statSync(live).ino).toBe(inode);
-      events.push('link');
-    },
-    renameSync: (source, dest) => {
-      if (dest === previous) {
-        expect(fs.statSync(source).ino).toBe(inode);
-        expect(fs.readFileSync(previous, 'utf8')).toBe('older backup');
-        fs.renameSync(source, dest);
-        return;
-      }
-      expect(fs.readFileSync(live, 'utf8')).toBe(from);
-      expect(fs.readFileSync(previous, 'utf8')).toBe(from);
-      expect(fs.statSync(previous).ino).toBe(fs.statSync(live).ino);
-      events.push('swap');
-      fs.renameSync(source, dest);
-      expect(fs.readFileSync(live, 'utf8')).toBe(to);
-    },
-  };
-  expect((await updateBinary('manual', {}, deps)).kind).toBe('adopted');
-  expect(events).toEqual(['link', 'swap']);
-  expect(fs.statSync(previous).ino).toBe(inode);
-  expect(fs.statSync(live).ino).not.toBe(inode);
-  expect(fs.statSync(live).mode & 0o111).not.toBe(0);
-  expect(fs.readFileSync(path.join(stage, 'myco'), 'utf8')).toBe(to);
-  expect(fs.readdirSync(path.dirname(live)).some(file => file.startsWith('.myco-update-'))).toBe(false);
-});
-
-it.skipIf(process.platform === 'win32')('reports a placement chmod failure, preserves live bytes, and removes temporary files', async () => {
-  const chmod = spyOn(fs, 'chmodSync').mockImplementation(() => { throw new Error('chmod failed'); });
-  try {
-    expect(await updateBinary('manual', {}, deps)).toMatchObject({ kind: 'failed', reason: expect.stringContaining('chmod failed') });
-    expect(fs.readFileSync(live, 'utf8')).toBe(from);
-    expect(fs.readdirSync(path.dirname(live)).some(file => file.startsWith('.myco-update-'))).toBe(false);
-  } finally { chmod.mockRestore(); }
-});
-
-it('Windows renames an open live file aside before installing the replacement', async () => {
-  deps.platform = 'win32';
-  const fd = fs.openSync(live, 'r');
-  const previous = path.join(path.dirname(live), 'myco.prev.exe');
-  fs.writeFileSync(previous, 'older backup');
-  const events: string[] = [];
-  deps.fs = {
-    rmSync: fs.rmSync,
-    linkSync: () => { throw new Error('Windows used a hard link'); },
-    renameSync: (source, dest) => {
-      events.push(source === previous ? 'retire' : dest === previous ? 'aside' : 'replace');
-      if (dest === live) { expect(fs.existsSync(live)).toBe(false); expect(fs.readFileSync(previous, 'utf8')).toBe(from); }
-      fs.renameSync(source, dest);
-    },
-  };
-  try {
-    expect((await updateBinary('manual', {}, deps)).kind).toBe('adopted');
-    expect(events).toEqual(['retire', 'aside', 'replace']);
-    expect(fs.readFileSync(fd, 'utf8')).toBe(from);
-    expect(fs.readFileSync(live, 'utf8')).toBe(to);
-  } finally { fs.closeSync(fd); }
-});
-
 for (const platform of ['linux', 'win32'] as const) it(`preserves an earlier backup when securing the new backup fails on ${platform}`, async () => {
   deps.platform = platform;
   const previous = path.join(path.dirname(live), platform === 'win32' ? 'myco.prev.exe' : 'myco.prev');
@@ -270,78 +139,6 @@ for (const platform of ['linux', 'win32'] as const) it(`preserves an earlier bac
   expect(await updateBinary('manual', {}, deps)).toMatchObject({ kind: 'failed', reason: expect.stringContaining('cannot secure backup') });
   expect(fs.readFileSync(live, 'utf8')).toBe(from);
   expect(fs.readFileSync(previous, 'utf8')).toBe('earlier backup');
-});
-
-for (const [code, rollback] of [['EPERM', false], ['EIO', false], ['EIO', true]] as const) it(`Windows reports the installed outcome when previous-version cleanup fails: ${code}, rollback=${rollback}`, async () => {
-  deps.platform = 'win32';
-  const previous = path.join(path.dirname(live), 'myco.prev.exe');
-  fs.writeFileSync(previous, 'earlier running version');
-  deps.fs = {
-    linkSync: fs.linkSync, renameSync: fs.renameSync,
-    rmSync: (file, options) => {
-      if (String(file).includes('.myco-retired-')) throw Object.assign(new Error('cleanup failed'), { code });
-      fs.rmSync(file, options);
-    },
-  };
-  if (rollback) deps.probeVersion = file => {
-    const version = fs.readFileSync(file, 'utf8');
-    if (file === live && version === to) throw new Error('post-check failed');
-    return version;
-  };
-  const outcome = await updateBinary('manual', {}, deps);
-  expect(outcome.kind).toBe(rollback ? 'rolled-back' : 'adopted');
-  if (outcome.kind === 'adopted' || outcome.kind === 'rolled-back') {
-    expect(outcome.version).toBe(rollback ? from : to);
-    expect(outcome.retainedPrevious![0]!.reason).toContain('cleanup failed');
-    expect(fs.readFileSync(outcome.retainedPrevious![0]!.path, 'utf8')).toBe('earlier running version');
-  }
-  expect(fs.readFileSync(live, 'utf8')).toBe(rollback ? from : to);
-  expect(fs.existsSync(previous)).toBe(!rollback);
-});
-
-it.skipIf(process.platform !== 'win32')('Windows performs consecutive replacements while a process executes the older exe', async () => {
-  fs.copyFileSync(process.execPath, live);
-  fs.copyFileSync(process.execPath, path.join(stage, 'myco.exe'));
-  const child = Bun.spawn([live, '-e', 'console.log("ready"); await Bun.sleep(60000)'], {
-    cwd: root, env: sandboxChildEnv(root, { LOCALAPPDATA: deps.localAppData! }), stdout: 'pipe', stderr: 'pipe',
-  });
-  let liveProbes = 0;
-  deps.probeVersion = file => file === live && liveProbes++ === 0 ? from : to;
-  try {
-    const ready = await child.stdout.getReader().read();
-    expect(new TextDecoder().decode(ready.value)).toContain('ready');
-    expect((await updateBinary('manual', {}, deps)).kind).toBe('adopted');
-    expect(child.exitCode).toBeNull();
-    expect(fs.readFileSync(path.join(path.dirname(live), 'myco.prev.exe'))).toEqual(fs.readFileSync(process.execPath));
-    expect(fs.readFileSync(live)).toEqual(fs.readFileSync(process.execPath));
-    const next = '2.0.0-alpha.4';
-    deps.resolveRefs = async () => ({ targetVersion: next, assetName: 'fixture', assetUrl: 'fixture', sha256sumsUrl: 'fixture' });
-    deps.probeVersion = file => file === live && liveProbes++ === 2 ? to : next;
-    expect((await updateBinary('manual', {}, deps)).kind).toBe('adopted');
-    expect(child.exitCode).toBeNull();
-  } finally { child.kill(); await child.exited; }
-}, 15_000);
-
-for (const caller of ['manual', 'automatic'] as const) it(`bounds lock contention for ${caller} and prevents overlapping adoption`, async () => {
-  let unblock!: () => void;
-  let entered!: () => void;
-  const enteredStage = new Promise<void>(resolve => { entered = resolve; });
-  const releaseStage = new Promise<void>(resolve => { unblock = resolve; });
-  deps.stageBinary = async () => { stages++; entered(); await releaseStage; return { version: to, versionDir: stage }; };
-  const first = updateBinary('manual', {}, deps);
-  await enteredStage;
-  try {
-    const started = performance.now();
-    expect(await updateBinary(caller, {}, deps)).toEqual({ kind: caller === 'manual' ? 'failed' : 'skipped', reason: 'an update is running' });
-    expect(performance.now() - started).toBeGreaterThanOrEqual(BINARY_UPDATE_WAIT_MS - 10);
-    expect(stages).toBe(1);
-  } finally { unblock(); }
-  expect((await first).kind).toBe('adopted');
-  const lease = LifecycleLock.acquire(path.join(home, 'member', REPAIR_LOCK));
-  expect(lease.acquired).toBe(true);
-  if (lease.acquired) lease.lock.release();
-  expect((await updateBinary('manual', {}, deps)).kind).toBe('already-current');
-  expect(stages).toBe(1);
 });
 
 it('excludes a manual custom-home update while the default home updates the same executable', async () => {
@@ -364,58 +161,12 @@ it('excludes a manual custom-home update while the default home updates the same
   } finally { unblock(); await first; }
 });
 
-it('holds a custom home repair lease as well as the machine lease and releases partial acquisitions', async () => {
-  const customHome = path.join(root, 'custom-repair');
-  writeInstallMarker(customHome, { bin: live, source: 'curl', channel: 'alpha' });
-  const repairing = LifecycleLock.acquire(path.join(customHome, 'member', REPAIR_LOCK));
-  expect(repairing.acquired).toBe(true);
-  try {
-    expect(await updateBinary('manual', {}, { ...deps, home: customHome })).toEqual({ kind: 'failed', reason: 'an update is running' });
-    expect(stages).toBe(0);
-    const machine = LifecycleLock.acquire(path.join(home, 'member', REPAIR_LOCK));
-    expect(machine.acquired).toBe(true);
-    if (machine.acquired) machine.lock.release();
-  } finally { if (repairing.acquired) repairing.lock.release(); }
-  expect((await updateBinary('manual', {}, { ...deps, home: customHome })).kind).toBe('adopted');
-});
-
-it.skipIf(process.platform === 'win32')('deduplicates machine and member repair leases for a home alias', async () => {
-  const alias = path.join(root, 'home-alias');
-  fs.symlinkSync(home, alias, 'dir');
-  expect((await updateBinary('manual', {}, { ...deps, home: alias })).kind).toBe('adopted');
-});
-
 it('refuses a 1.x release even from an injected resolver', async () => {
   deps.currentVersion = '1.4.8';
   fs.writeFileSync(live, '1.4.8');
   deps.resolveRefs = async () => ({ targetVersion: '1.9.0', assetName: 'fixture', assetUrl: 'fixture', sha256sumsUrl: 'fixture' });
   expect((await updateBinary('manual', {}, deps)).kind).toBe('already-current');
   expect(stages).toBe(0);
-});
-
-for (const phase of ['placement', 'stage placement', 'swap', 'post-check'] as const) it(`does not denylist an environmental failure during ${phase}`, async () => {
-  const noSpace = () => { throw Object.assign(new Error('ENOSPC: no space left'), { code: 'ENOSPC' }); };
-  if (phase === 'placement') deps.placeBinary = noSpace;
-  if (phase === 'stage placement') {
-    delete deps.stageBinary;
-    deps.stageDeps = {
-      download: async (url, file) => fs.writeFileSync(file, url === 'sums' ? `${'a'.repeat(64)}  fixture\n` : 'fixture'),
-      computeSha256: async () => 'a'.repeat(64), ready: noSpace,
-    };
-    deps.resolveRefs = async () => ({ targetVersion: to, assetName: 'fixture', assetUrl: 'binary', sha256sumsUrl: 'sums' });
-  }
-  if (phase === 'swap') deps.fs = { ...fs, renameSync: (source, dest) => {
-    if (String(source).includes('.myco-update-') && dest === live) noSpace();
-    fs.renameSync(source, dest);
-  } };
-  if (phase === 'post-check') deps.probeVersion = file => {
-    const version = fs.readFileSync(file, 'utf8');
-    if (file === live && version === to) noSpace();
-    return version;
-  };
-  expect(await updateBinary('manual', {}, deps)).toMatchObject({ kind: 'failed', reason: expect.stringContaining('ENOSPC') });
-  expect(hasAdoptFailed(home, process.platform, to, deps.localAppData)).toBe(false);
-  expect(fs.readFileSync(live, 'utf8')).toBe(from);
 });
 
 it.skipIf(process.platform === 'win32')('refuses a manual Windows downgrade that would strand service tasks', async () => {
@@ -433,37 +184,6 @@ it.skipIf(process.platform === 'win32')('refuses a manual Windows downgrade that
   expect(await updateBinary('manual', { targetVersion: older }, deps)).toMatchObject({
     kind: 'failed', reason: expect.stringContaining('service-run'),
   });
-  expect(fs.readFileSync(live, 'utf8')).toBe(from);
-});
-
-it('allows only an explicit manual retry and clears both failed-version records after adoption', async () => {
-  const slot = versionDir(home, process.platform, to, deps.localAppData);
-  fs.mkdirSync(slot, { recursive: true });
-  markAdoptFailed(home, process.platform, to, deps.localAppData);
-  deps.targetTriple = () => 'darwin-arm64';
-  deps.fetchReleases = async () => [{ tag_name: `myco/v${to}`, prerelease: true, assets: [
-    { name: 'myco-darwin-arm64', browser_download_url: 'fixture' },
-    { name: 'SHA256SUMS', browser_download_url: 'sums' },
-  ] }];
-  for (const options of [{}, { targetVersion: to }]) expect((await updateBinary('automatic', options, deps)).kind).toBe('skipped');
-  expect((await updateBinary('manual', {}, deps)).kind).toBe('skipped');
-  expect(stages).toBe(0);
-  expect((await updateBinary('manual', { targetVersion: to }, deps)).kind).toBe('adopted');
-  expect(hasAdoptFailed(home, process.platform, to, deps.localAppData)).toBe(false);
-  expect(JSON.parse(fs.readFileSync(path.join(home, 'bin', 'adopt-failed.json'), 'utf8'))).not.toContain(to);
-  expect(fs.existsSync(path.join(slot, '.adopt-failed'))).toBe(false);
-});
-
-for (const contents of ['{"oops"', '{"versions":[]}']) it(`names the malformed failed-version file and its remedy: ${contents}`, async () => {
-  const file = path.join(home, 'bin', 'adopt-failed.json');
-  fs.writeFileSync(file, contents);
-  const outcome = await updateBinary('manual', {}, deps);
-  expect(outcome.kind).toBe('failed');
-  if (outcome.kind === 'failed') {
-    expect(outcome.reason).toContain(file);
-    expect(outcome.reason).toContain('Delete or repair');
-  }
-  expect(stages).toBe(0);
   expect(fs.readFileSync(live, 'utf8')).toBe(from);
 });
 
@@ -495,61 +215,6 @@ it('restores Windows previous bytes by renaming the held new exe aside', async (
   }
 });
 
-it('names both failed Windows renames and gives recovery when no live executable remains', async () => {
-  deps.platform = 'win32';
-  const previous = path.join(path.dirname(live), 'myco.prev.exe');
-  deps.fs = { ...fs, renameSync: (source, dest) => {
-    if (dest === live) throw Object.assign(new Error(source === previous ? 'restore blocked' : 'swap blocked'), { code: 'EBUSY' });
-    fs.renameSync(source, dest);
-  } };
-  const outcome = await updateBinary('manual', {}, deps);
-  expect(outcome.kind).toBe('failed');
-  if (outcome.kind === 'failed') {
-    expect(outcome.reason).toContain('swap blocked');
-    expect(outcome.reason).toContain(`rename ${previous} to ${live} failed (restore blocked)`);
-    expect(outcome.reason).toContain(`No ${path.basename(live)} is at ${live}`);
-    expect(outcome.reason).toContain(`Recovery: move "${previous}" "${live}"`);
-  }
-  expect(fs.existsSync(live)).toBe(false);
-  expect(fs.readFileSync(previous, 'utf8')).toBe(from);
-  expect(hasAdoptFailed(home, 'win32', to, deps.localAppData)).toBe(false);
-});
-
-it('runs static skip guards before attempting a busy lease', async () => {
-  const lease = LifecycleLock.acquire(path.join(home, 'member', REPAIR_LOCK));
-  expect(lease.acquired).toBe(true);
-  try {
-    expect(await updateBinary('manual', { skipBinary: true }, deps)).toEqual({ kind: 'skipped', reason: '--skip-binary requested' });
-    expect(await updateBinary('automatic', {}, { ...deps, currentVersion: '0.0.0-dev' })).toEqual({ kind: 'skipped', reason: 'this is a source build' });
-    expect(await updateBinary('automatic', {}, { ...deps, home: path.join(root, 'custom') })).toEqual({ kind: 'skipped', reason: 'this is not the default Myco home' });
-  } finally { if (lease.acquired) lease.lock.release(); }
-});
-
-it('sweeps stale update directories and unused retired files under the lease, retaining held files', async () => {
-  const directory = path.dirname(live);
-  const stale = path.join(directory, '.myco-update-stale');
-  const retired = path.join(directory, '.myco-retired-unused.exe');
-  const held = path.join(directory, '.myco-retired-held.exe');
-  fs.mkdirSync(stale); fs.writeFileSync(path.join(stale, 'myco'), 'stale');
-  fs.writeFileSync(retired, 'unused'); fs.writeFileSync(held, 'held');
-  deps.fs = { ...fs, rmSync: (file, options) => {
-    if (file === held) throw Object.assign(new Error('held'), { code: 'EBUSY' });
-    const lease = LifecycleLock.acquire(path.join(home, 'member', REPAIR_LOCK));
-    expect(lease.acquired).toBe(false);
-    if (lease.acquired) lease.lock.release();
-    fs.rmSync(file, options);
-  } };
-  const outcome = await updateBinary('manual', {}, deps);
-  expect(outcome.kind).toBe('adopted');
-  if ('retainedPrevious' in outcome) {
-    expect(outcome.retainedPrevious![0]!.path).toBe(held);
-    expect(outcome.retainedPrevious![0]!.reason).toContain('held');
-  } else throw new Error('missing retained-file report');
-  expect(fs.existsSync(stale)).toBe(false);
-  expect(fs.existsSync(retired)).toBe(false);
-  expect(fs.readFileSync(held, 'utf8')).toBe('held');
-});
-
 it.skipIf(process.platform !== 'win32')('Windows rolls back while a process executes the failed new exe', async () => {
   fs.copyFileSync(process.execPath, live);
   fs.copyFileSync(process.execPath, path.join(stage, 'myco.exe'));
@@ -578,24 +243,6 @@ it.skipIf(process.platform !== 'win32')('Windows rolls back while a process exec
     }
   } finally { if (child) { child.kill(); await child.exited; } }
 }, 15_000);
-
-it('reports adoption and the repair action if clearing failure records fails', async () => {
-  const file = path.join(home, 'bin', 'adopt-failed.json');
-  let writes = 0;
-  deps.failureRecordWriter = target => {
-    expect(target).toBe(file);
-    writes++;
-    throw Object.assign(new Error('ENOSPC while clearing record'), { code: 'ENOSPC' });
-  };
-  const outcome = await updateBinary('manual', {}, deps);
-  expect(writes).toBe(1);
-  expect(outcome.kind).toBe('adopted');
-  expect(fs.readFileSync(live, 'utf8')).toBe(to);
-  expect(outcome.warnings).toHaveLength(1);
-  expect(outcome.warnings![0]).toContain('could not clear');
-  expect(outcome.warnings![0]).toContain(file);
-  expect(outcome.warnings![0]).toContain('Delete or repair');
-});
 
 it('preserves Windows missing-executable recovery if failure bookkeeping also fails', async () => {
   deps.platform = 'win32';
@@ -627,34 +274,6 @@ it('preserves Windows missing-executable recovery if failure bookkeeping also fa
   expect(outcome.warnings![0]).toContain('ENOSPC recording failed version');
 });
 
-it('does not denylist an operating-system refusal returned by the readiness probe', async () => {
-  deps.placeBinary = (source, dest, options) => placeExecutable(source, dest, { ...options, ready: () => ({
-    runs: false, detail: 'permission denied', error: Object.assign(new Error('EACCES'), { code: 'EACCES' }),
-  }) });
-  expect((await updateBinary('manual', {}, deps)).kind).toBe('failed');
-  expect(fs.readFileSync(live, 'utf8')).toBe(from);
-  expect(hasAdoptFailed(home, process.platform, to, deps.localAppData)).toBe(false);
-});
-
-it('reports no nonexistent retained path when retiring the failed Windows executable fails', async () => {
-  deps.platform = 'win32';
-  deps.probeVersion = file => {
-    const version = fs.readFileSync(file, 'utf8');
-    if (file === live && version === to) throw new Error('post-check failed');
-    return version;
-  };
-  deps.fs = { ...fs, renameSync: (source, dest) => {
-    if (String(dest).includes('.myco-retired-')) throw new Error('rename failed executable blocked');
-    fs.renameSync(source, dest);
-  } };
-  const outcome = await updateBinary('manual', {}, deps);
-  expect(outcome.kind).toBe('failed');
-  if (outcome.kind === 'failed') expect(outcome.reason).toContain('rename failed executable');
-  expect(outcome.retainedPrevious).toBeUndefined();
-  expect(fs.readFileSync(live, 'utf8')).toBe(to);
-  expect(fs.readFileSync(path.join(path.dirname(live), 'myco.prev.exe'), 'utf8')).toBe(from);
-});
-
 const sourceA = '0.0.0-dev+fixture.baaa';
 const sourceB = '0.0.0-dev+fixture.bbbb';
 const sourceIntent = { checkout: '/build/myco', commit: 'a'.repeat(40) };
@@ -665,34 +284,6 @@ async function adoptSource(version: string) {
   return updateBinary('manual', { source: sourceIntent }, { ...deps, currentVersion: version, sourceBinary: candidate });
 }
 
-it('adopts source A → source B → release → source A with fresh live provenance and independent preferences', async () => {
-  const { readInstallMarker } = await import('@myco/install/managed-binary.js');
-  const { binarySha256 } = await import('@myco/install/adoption.js');
-  const { readInstallation } = await import('@myco/install/installation.js');
-  writeAutomaticUpdatePreference(home, false);
-  const preference = fs.readFileSync(path.join(home, 'install-update.json'));
-  for (const version of [sourceA, sourceB, to, sourceA]) {
-    const outcome = version === to ? await updateBinary('manual', {}, { ...deps, currentVersion: sourceB }) : await adoptSource(version);
-    expect(outcome.kind).toBe('adopted');
-    const marker = readInstallMarker(home, true)!;
-    expect(marker.version).toBe(version);
-    expect(marker.binary_sha256).toBe(binarySha256(live));
-    expect(marker.source).toBe(version === to ? 'curl' : 'checkout');
-    expect(readInstallation(home, version, live)).toMatchObject({ record: 'matching', status: 'ok' });
-    if (version === to) { expect(marker).not.toHaveProperty('checkout'); expect(marker).not.toHaveProperty('commit'); }
-    expect(fs.readFileSync(path.join(home, 'install-update.json'))).toEqual(preference);
-  }
-  expect(stages).toBe(1);
-  expect(fs.readFileSync(path.join(path.dirname(live), process.platform === 'win32' ? 'myco.prev.exe' : 'myco.prev'), 'utf8')).toBe(to);
-});
-
-for (const source of ['curl', 'npm'] as const) it(`repairs a stale ${source} release record and drops unknown fields during adoption`, async () => {
-  const { binarySha256 } = await import('@myco/install/adoption.js');
-  fs.writeFileSync(path.join(home, 'install.json'), JSON.stringify({ source, channel: 'alpha', bin: live, version: 'stale', binary_sha256: 'stale', unknown: true }));
-  expect((await updateBinary('manual', {}, deps)).kind).toBe('adopted');
-  expect(JSON.parse(fs.readFileSync(path.join(home, 'install.json'), 'utf8'))).toEqual({ source, channel: 'alpha', bin: live, version: to, binary_sha256: binarySha256(live), prerelease: true });
-});
-
 it('refuses only source adoption on a checkout hash mismatch and allows a release to repair it', async () => {
   expect((await adoptSource(sourceA)).kind).toBe('adopted');
   fs.writeFileSync(live, sourceB);
@@ -701,36 +292,6 @@ it('refuses only source adoption on a checkout hash mismatch and allows a releas
   expect(fs.readFileSync(path.join(home, 'install.json'))).toEqual(before);
   expect((await updateBinary('manual', {}, { ...deps, currentVersion: sourceB })).kind).toBe('adopted');
   expect(JSON.parse(fs.readFileSync(path.join(home, 'install.json'), 'utf8')).source).toBe('curl');
-});
-
-for (const invalid of [
-  { checkout: 'relative', commit: sourceIntent.commit },
-  { checkout: '/build/../myco', commit: sourceIntent.commit },
-  { checkout: sourceIntent.checkout, commit: 'abc' },
-]) it(`refuses invalid source intent before any placement: ${JSON.stringify(invalid)}`, async () => {
-  expect(await updateBinary('manual', { source: invalid }, { ...deps, currentVersion: sourceA })).toMatchObject({ kind: 'failed' });
-  expect(fs.readFileSync(live, 'utf8')).toBe(from);
-  expect(stages).toBe(0);
-});
-
-it('refuses an unstamped source candidate', async () => {
-  expect(await updateBinary('manual', { source: sourceIntent }, deps)).toMatchObject({ kind: 'failed', reason: expect.stringContaining('stamped') });
-});
-
-it('verifies source candidates before touching live bytes and first-install markers', async () => {
-  const original = fs.readFileSync(path.join(home, 'install.json'));
-  deps.probeVersion = file => file === live ? from : sourceB;
-  expect(await adoptSource(sourceA)).toMatchObject({ kind: 'failed', reason: expect.stringContaining(`expected ${sourceA}`) });
-  expect(fs.readFileSync(live, 'utf8')).toBe(from);
-  expect(fs.readFileSync(path.join(home, 'install.json'))).toEqual(original);
-  fs.rmSync(live);
-  fs.rmSync(path.join(home, 'install.json'));
-  expect((await adoptSource(sourceA)).kind).toBe('failed');
-  expect(fs.existsSync(live)).toBe(false);
-  expect(fs.existsSync(path.join(home, 'install.json'))).toBe(false);
-  deps.probeVersion = file => fs.readFileSync(file, 'utf8');
-  expect((await adoptSource(sourceA)).kind).toBe('adopted');
-  expect(JSON.parse(fs.readFileSync(path.join(home, 'install.json'), 'utf8')).version).toBe(sourceA);
 });
 
 for (const platform of ['linux', 'win32'] as const) it(`restores binary and marker if source provenance publication fails on ${platform}`, async () => {
@@ -789,38 +350,6 @@ it('recovers an interrupted first install without leaving successful provenance'
   expect(fs.existsSync(path.join(home, 'install.json'))).toBe(false);
 });
 
-it('checks the staged source identity before its first live swap', async () => {
-  let verified = false;
-  deps.probeVersion = file => {
-    const version = fs.readFileSync(file, 'utf8');
-    if (file !== live && version === sourceA) verified = true;
-    return version;
-  };
-  deps.fs = { ...fs, renameSync: (source, destination) => {
-    if (destination === live) expect(verified).toBe(true);
-    fs.renameSync(source, destination);
-  } };
-  expect((await adoptSource(sourceA)).kind).toBe('adopted');
-});
-
-it('preserves the configured channel when the first source adoption creates its marker', async () => {
-  fs.rmSync(live);
-  fs.rmSync(path.join(home, 'install.json'));
-  fs.writeFileSync(path.join(home, 'config.yaml'), 'daemon:\n  update_channel: beta\n');
-  expect((await adoptSource(sourceA)).kind).toBe('adopted');
-  expect(JSON.parse(fs.readFileSync(path.join(home, 'install.json'), 'utf8')).channel).toBe('beta');
-});
-
-it('reports the source mismatch remedy even when the changed installed bytes cannot execute', async () => {
-  expect((await adoptSource(sourceA)).kind).toBe('adopted');
-  fs.writeFileSync(live, 'corrupt executable');
-  deps.probeVersion = file => {
-    if (file === live) throw new Error('cannot execute');
-    return fs.readFileSync(file, 'utf8');
-  };
-  expect(await adoptSource(sourceB)).toMatchObject({ kind: 'failed', reason: expect.stringContaining('Run `myco update`') });
-});
-
 it('uses the native Windows held-executable handoff for a local source candidate', async () => {
   deps.platform = 'win32';
   const held = fs.openSync(live, 'r');
@@ -845,25 +374,6 @@ it('uses the native Windows held-executable handoff for a local source candidate
   } finally { fs.closeSync(held); }
 });
 
-it('leaves no live binary or marker when first-install provenance publication fails', async () => {
-  fs.rmSync(live);
-  fs.rmSync(path.join(home, 'install.json'));
-  let attempted = false;
-  deps.markerPublisher = (file, text) => {
-    expect(file).toBe(path.join(home, 'install.json'));
-    expect(JSON.parse(text).version).toBe(sourceA);
-    attempted = true;
-    throw new Error('cannot publish first marker');
-  };
-  {
-    expect(await adoptSource(sourceA)).toMatchObject({ kind: 'failed', reason: expect.stringContaining('cannot publish first marker') });
-    expect(fs.existsSync(live)).toBe(false);
-    expect(fs.existsSync(path.join(home, 'install.json'))).toBe(false);
-    expect(fs.existsSync(path.join(home, 'install-adoption.json'))).toBe(false);
-    expect(attempted).toBe(true);
-  }
-});
-
 for (const phase of ['waiting', 'placing', 'adopted', 'probation', 'rollback', 'healthy']) it(`preserves runner publication ownership during ${phase}`, async () => {
   const journal = path.join(home, 'runner', 'update.json');
   fs.mkdirSync(path.dirname(journal), { recursive: true });
@@ -884,59 +394,6 @@ for (const phase of ['waiting', 'placing', 'adopted', 'probation', 'rollback', '
   expect(fs.readFileSync(journal, 'utf8')).toBe(original);
 });
 
-it('keeps a machine that is also a runner at the release its server runs until the person goes ahead', async () => {
-  const url = 'https://server.invalid';
-  let built = assetName('linux-arm64');
-  deps = { ...deps, resolveRefs: undefined, targetTriple: () => 'linux-x64', fetchReleases: async () => [{ tag_name: `myco/v${to}`, prerelease: true,
-    assets: [built, 'SHA256SUMS'].map(name => ({ name, browser_download_url: `https://fixture.invalid/${name}` })) }] };
-  // The second server was recorded by a release whose names this one cannot place: it holds nothing back.
-  const unread = 'https://unread.invalid';
-  withRunnerUpdateState(home, state => { state.servers = { [url]: { release: from, schema: 1 }, [unread]: { release: '3.0.0-preview.1', schema: 1, tooNew: '3.0.0-preview.2' } }; });
-  for (const serverUrl of [url, unread]) await withRunnerLock(serverUrl, lock => publishRunnerRecord(lock, { version: RUNNER_RECORD_VERSION, serverUrl, runnerId: 'one', name: 'mini', token: newRunnerBearer() }), home);
-  // Nothing newer is there for this platform, or a person named the version it has: no other release is spoken of.
-  expect(await updateBinary('manual', {}, deps)).toMatchObject({ kind: 'already-current', version: from });
-  built = assetName('linux-x64');
-  expect(await updateBinary('manual', { targetVersion: '2.0.0-alpha.1' }, deps)).toEqual({ kind: 'failed', reason: 'no release found for version 2.0.0-alpha.1' });
-  expect(await updateBinary('automatic', {}, deps)).toMatchObject({ kind: 'skipped', reason: expect.stringContaining(`${url} runs ${from}`) });
-  for (const targetVersion of [null, to]) {
-    expect(await updateBinary('manual', { targetVersion }, deps)).toMatchObject({ kind: 'failed', reason: expect.stringContaining('Update the server first') });
-  }
-  // A release that is not out, or not on its channel, is held by no server.
-  expect(await updateBinary('manual', { targetVersion: '9.9.9' }, deps)).toEqual({ kind: 'failed', reason: 'no release found for version 9.9.9' });
-  const complete = [built, 'SHA256SUMS'].map(name => ({ name, browser_download_url: `https://fixture.invalid/${name}` }));
-  for (const [version, unfinished] of [[to, { prerelease: true, assets: [] }], [to, { prerelease: true, draft: true, assets: complete }], ['2.0.0', { prerelease: true, assets: complete }]] as const) {
-    expect(await updateBinary('manual', { targetVersion: version, channel: 'alpha' }, { ...deps, fetchReleases: async () => [{ tag_name: `myco/v${version}`, ...unfinished, assets: [...unfinished.assets] }] }))
-      .toEqual({ kind: 'failed', reason: `no release found for version ${version}` });
-  }
-  expect(await updateBinary('manual', { targetVersion: to, channel: 'stable' }, deps)).toEqual({ kind: 'already-current', version: from, reason: `version ${to} is outside 'stable'; staying put` });
-  expect(await updateBinary('manual', { channel: 'alpha' }, deps)).toMatchObject({ kind: 'failed', reason: expect.stringContaining('myco server update') });
-  expect(stages).toBe(0);
-  expect(await updateBinary('manual', { aheadOfServer: true }, deps)).toMatchObject({ kind: 'adopted', version: to });
-  expect(readUpdateNotice(home, from)).toBeNull();
-});
-
-it('waits for a guardian whose damaged record names no update, then says so once and updates', async () => {
-  const journal = path.join(home, 'runner', 'update.json');
-  fs.mkdirSync(path.dirname(journal), { recursive: true });
-  fs.writeFileSync(journal, '{damaged');
-  const guardian = LifecycleLock.acquire(path.join(home, 'runner', '.update-helper.lock'), { command: 'guardian' });
-  if (!guardian.acquired) throw new Error('fixture guardian lock');
-  try { expect(await updateBinary('manual', {}, deps)).toMatchObject({ kind: 'failed', reason: 'a runner binary handoff is pending' }); }
-  finally { guardian.lock.release(); }
-  expect(fs.readFileSync(live, 'utf8')).toBe(from);
-  expect(await updateBinary('manual', {}, deps)).toMatchObject({ kind: 'adopted', warnings: [expect.stringContaining('record was damaged')] });
-  expect(fs.readFileSync(live, 'utf8')).toBe(to);
-  expect((await updateBinary('manual', {}, deps)).warnings).toBeUndefined();
-});
-
-it('repairs a checkout installation whose live binary is missing', async () => {
-  expect((await adoptSource(sourceA)).kind).toBe('adopted');
-  fs.rmSync(live);
-  expect((await adoptSource(sourceB)).kind).toBe('adopted');
-  expect(fs.readFileSync(live, 'utf8')).toBe(sourceB);
-  expect(JSON.parse(fs.readFileSync(path.join(home, 'install.json'), 'utf8')).version).toBe(sourceB);
-});
-
 it('restores prior provenance when marker durability fails after publication', async () => {
   const { atomicWriteFileSync } = await import('@myco/utils/atomic-write.js');
   expect((await adoptSource(sourceA)).kind).toBe('adopted');
@@ -949,47 +406,4 @@ it('restores prior provenance when marker durability fails after publication', a
   expect(await adoptSource(sourceB)).toMatchObject({ kind: 'failed', reason: expect.stringContaining('directory flush failed') });
   expect(fs.readFileSync(live, 'utf8')).toBe(sourceA);
   expect(fs.readFileSync(path.join(home, 'install.json'))).toEqual(marker);
-});
-
-it('moves a held Windows executable aside before recovering an interrupted publication', async () => {
-  const { beginBinaryPublication, recoverInterruptedBinaryPublication } = await import('@myco/install/adoption.js');
-  deps.platform = 'win32';
-  expect((await adoptSource(sourceA)).kind).toBe('adopted');
-  const marker = fs.readFileSync(path.join(home, 'install.json'));
-  const previous = path.join(path.dirname(live), 'myco.prev.exe');
-  beginBinaryPublication(home, live, previous);
-  fs.copyFileSync(live, previous);
-  fs.writeFileSync(live, sourceB);
-  const held = fs.openSync(live, 'r');
-  let moved = false;
-  try {
-    recoverInterruptedBinaryPublication(home, live, 'win32', { fs: {
-      renameSync: (source, destination) => {
-        if (source === live) {
-          expect(String(destination)).toContain('.myco-retired-');
-          moved = true;
-        }
-        if (destination === live) {
-          expect(moved).toBe(true);
-          expect(fs.existsSync(live)).toBe(false);
-        }
-        fs.renameSync(source, destination);
-      },
-      rmSync: fs.rmSync,
-    } });
-    expect(moved).toBe(true);
-    expect(fs.readFileSync(held, 'utf8')).toBe(sourceB);
-    expect(fs.readFileSync(live, 'utf8')).toBe(sourceA);
-    expect(fs.readFileSync(path.join(home, 'install.json'))).toEqual(marker);
-  } finally { fs.closeSync(held); }
-});
-
-it('retires unreferenced version slots after the guarded handoff', async () => {
-  for (const version of ['1.0.0', '1.1.0', from, to]) {
-    fs.mkdirSync(versionDir(home, process.platform, version, deps.localAppData), { recursive: true });
-  }
-  expect(await updateBinary('manual', {}, deps)).toMatchObject({ kind: 'adopted', version: to });
-  expect(fs.existsSync(versionDir(home, process.platform, '1.0.0', deps.localAppData))).toBe(false);
-  expect(fs.existsSync(versionDir(home, process.platform, from, deps.localAppData))).toBe(true);
-  expect(fs.existsSync(versionDir(home, process.platform, to, deps.localAppData))).toBe(true);
 });

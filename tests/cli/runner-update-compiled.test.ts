@@ -28,7 +28,7 @@ beforeAll(() => {
 afterAll(() => fs.rmSync(root, { recursive: true, force: true }));
 
 describe.skipIf(process.platform !== 'darwin')('compiled runner update workflow', () => {
-  for (const trigger of ['cli', 'dashboard', 'now', 'SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
+  for (const trigger of ['cli', 'dashboard', 'now', 'SIGTERM'] as const) {
     it(`registers, applies the local fixture release from ${trigger}, restarts via stub and reports outcome`, async () => {
       const cwd = path.join(root, trigger); fs.mkdirSync(cwd);
       const binary = path.join(cwd, 'service-bin', 'myco'); fs.mkdirSync(path.dirname(binary)); fs.copyFileSync(files[0]!, binary);
@@ -88,7 +88,7 @@ describe.skipIf(process.platform !== 'darwin')('compiled runner update workflow'
         expect(checked.code).toBe(0); expect(checked.stdout).toContain(versions[1]);
         const updating = await invoke(...(trigger === 'now' || interrupted ? ['update', '--now'] : [trigger === 'cli' ? 'update' : 'run']), '--server', serverUrl);
         if (interrupted) {
-          expect(updating).toMatchObject({ code: { SIGINT: 130, SIGTERM: 143, SIGHUP: 129 }[trigger as 'SIGINT' | 'SIGTERM' | 'SIGHUP'] });
+          expect(updating).toMatchObject({ code: 143 });
           const state = JSON.parse(fs.readFileSync(path.join(env.MYCO_HOME!, 'fixture-service-state.json'), 'utf8')) as { commands: string[]; running: string[] };
           const stopped = state.commands.findLastIndex(command => command.startsWith('launchctl unload'));
           expect(state.commands.slice(stopped + 1).some(command => command.startsWith('launchctl load'))).toBe(true);

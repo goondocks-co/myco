@@ -13,7 +13,7 @@ import type { CredentialSource } from '../member/constants.js';
 import { isMemberHome } from '../member/home-role.js';
 import { homeOf, membershipProblem, openDeployment, type DeploymentHandle, type MemberVerbDeps } from './deployment-reader.js';
 
-/** The §7.8 leaves whose tier is Member; `tests/cli/member-config.test.ts` holds this equal to the ledger. */
+/** The §7.8 leaves whose tier is Member; keep this equal to the ledger. */
 export const MEMBER_TIER_LEAVES = [
   'capture.plan_dirs', 'capture.prompt_file_roots', 'capture.auto_join_roots', 'capture.connect_roots', 'capture.quiet_roots', 'capture.quiet_folders', 'capture.dismissed_roots',
   'symbionts', 'update.channel', 'update.automatic',

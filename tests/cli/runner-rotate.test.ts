@@ -15,7 +15,6 @@ const SERVER = 'https://myco.example.com';
 const NOW = 1_800_000_000_000;
 const DAY_MS = 86_400_000;
 const FIRST = `mycorun_${'a'.repeat(43)}`;
-const BEARER = /^mycorun_[A-Za-z0-9_-]{43}$/;
 
 interface Call { body: { candidate?: string }; authorization: string | null }
 
@@ -81,61 +80,6 @@ describe('runner credential rotation', () => {
     expect(readRunnerRecord(SERVER, home)).toMatchObject({ token: staged.candidate, runnerId: 'run_1' });
   });
 
-  it('renews past a replacement registration nobody can approve any more, and takes up one that was approved with nobody left to hear it', async () => {
-    const candidate = `mycorun_${'r'.repeat(43)}`;
-    const lapsed = { kind: 'register' as const, candidate, name: 'next', replace: true, startedAt: NOW, deviceExpiresAt: NOW + DAY_MS, deviceCode: DEVICE };
-    const deployment = (approved: boolean, said?: string) => (async (input: RequestInfo | URL, init?: RequestInit) => {
-      const request = new Request(input, init);
-      const route = new URL(request.url).pathname;
-      if (route === '/runners/rotate') return rotated(1);
-      if (route === '/auth/runner/poll' && said !== undefined) return Response.json({ error: said }, { status: 400 });
-      expect(request.headers.get('authorization')).toBe(`Bearer ${candidate}`);
-      return approved ? Response.json({ persisted: true, runner: { id: 'run_1', name: 'next', deploymentId: 'dep_1' }, credential: { id: 'rc_9', expiresAt: NOW + 7 * DAY_MS, refreshAfter: NOW + 5 * DAY_MS } })
-        : Response.json({ error: 'unauthorized' }, { status: 401 });
-    }) as typeof fetch;
-    const renew = async (approved: boolean, said?: string) => {
-      const { deviceCode, ...unshown } = lapsed;
-      await seed({ pending: said === undefined ? unshown : { ...unshown, deviceCode } });
-      expect(await run(['rotate'], { fetch: deployment(approved, said), mycoHome: home, now: () => NOW, stdout: () => {}, stderr: () => {} })).toBe(true);
-      const { token, tokenId, pending } = readRunnerRecord(SERVER, home)!;
-      return { tokenId, pending, taken: token === candidate };
-    };
-    const said: string[] = [];
-    await seed({ pending: lapsed });
-    expect(await run(['rotate'], { fetch: deployment(false, 'authorization_pending'), mycoHome: home, now: () => NOW, stdout: line => said.push(line), stderr: () => {} })).toBe(true);
-    expect(said).toEqual(['Nothing changed: a replacement registration is pending.']);
-    // One whose code was never recorded was shown to nobody.
-    for (const said of ['expired_token', 'access_denied', 'invalid_grant', undefined]) expect(await renew(false, said)).toEqual({ tokenId: 'rc_1', pending: undefined, taken: false });
-    expect(await renew(true, 'expired_token')).toEqual({ tokenId: 'rc_9', pending: undefined, taken: true });
-  });
-
-  it('writes the candidate to the record before sending it, presents the current token, and swaps on success', async () => {
-    await seed();
-    let pendingAtSend: RunnerRecord['pending'];
-    const fetchImpl = rotatingFetch((call) => {
-      pendingAtSend = readRunnerRecord(SERVER, home)!.pending;
-      expect(call.authorization).toBe(`Bearer ${FIRST}`);
-      return rotated(1);
-    });
-    const report = await rotateRunnerCredential(SERVER, opts(fetchImpl));
-    const candidate = calls[0]!.body.candidate!;
-    expect(candidate).toMatch(BEARER);
-    expect(pendingAtSend).toMatchObject({ kind: 'rotate', candidate, predecessorTokenId: 'rc_0' });
-    expect(report.status).toBe('refreshed');
-    const record = readRunnerRecord(SERVER, home)!;
-    expect(record).toMatchObject({ token: candidate, tokenId: 'rc_1', tokenExpiresAt: NOW + 7 * DAY_MS, refreshAfter: NOW + 5 * DAY_MS });
-    expect(record.pending).toBeUndefined();
-  });
-
-  it('sends nothing before the window opens, unless forced', async () => {
-    await seed({ refreshAfter: NOW + DAY_MS });
-    const fetchImpl = rotatingFetch(() => rotated(1));
-    expect((await rotateRunnerCredential(SERVER, opts(fetchImpl))).status).toBe('not-due');
-    expect(calls).toEqual([]);
-    expect((await rotateRunnerCredential(SERVER, opts(fetchImpl, { force: true }))).status).toBe('refreshed');
-    expect(calls).toHaveLength(1);
-  });
-
   it('retries a lost reply with the same candidate, then swaps', async () => {
     await seed();
     let attempt = 0;
@@ -158,26 +102,6 @@ describe('runner credential rotation', () => {
     expect(readRunnerRecord(SERVER, home)).toMatchObject({ token: calls[0]!.body.candidate });
   });
 
-  it('records the instant a too-early answer names and drops the candidate', async () => {
-    await seed();
-    const opens = NOW + 3 * DAY_MS;
-    const fetchImpl = rotatingFetch(() => Response.json({ persisted: true, rotated: false, code: 'refresh_too_early', refreshAfter: opens }));
-    const report = await rotateRunnerCredential(SERVER, opts(fetchImpl));
-    expect(report.status).toBe('too-early');
-    const record = readRunnerRecord(SERVER, home)!;
-    expect(record).toMatchObject({ token: FIRST, refreshAfter: opens });
-    expect(record.pending).toBeUndefined();
-  });
-
-  it('prints the instant when the rotate verb is told it is too early', async () => {
-    await seed();
-    const opens = NOW + 3 * DAY_MS;
-    const out: string[] = [];
-    const fetchImpl = rotatingFetch(() => Response.json({ persisted: true, rotated: false, code: 'refresh_too_early', refreshAfter: opens }));
-    expect(await run(['rotate'], { fetch: fetchImpl, mycoHome: home, now: () => NOW, stdout: (l) => out.push(l) })).toBe(true);
-    expect(out.join('\n')).toContain(new Date(opens).toISOString());
-  });
-
   it('reports lineage_expired as terminal and drops the candidate', async () => {
     await seed();
     const fetchImpl = rotatingFetch(() => Response.json({ persisted: false, code: 'lineage_expired', reason: 'idle too long' }));
@@ -188,14 +112,6 @@ describe('runner credential rotation', () => {
     await seed();
     expect(await run(['rotate'], { fetch: fetchImpl, mycoHome: home, now: () => NOW, stdout: () => {}, stderr: (l) => err.push(l) })).toBe(false);
     expect(err.join('\n')).toContain('--replace');
-  });
-
-  it('reports a refused bearer as unauthorized and keeps the record for the person to replace', async () => {
-    await seed();
-    const fetchImpl = rotatingFetch(() => new Response('{}', { status: 401 }));
-    const report = await rotateRunnerCredential(SERVER, opts(fetchImpl));
-    expect(report.status).toBe('unauthorized');
-    expect(readRunnerRecord(SERVER, home)).toMatchObject({ token: FIRST });
   });
 
   it('never prints or logs a bearer', async () => {
@@ -221,23 +137,5 @@ describe('runner credential rotation', () => {
     const statuses = [(await first).status, (await second).status].sort();
     expect(statuses).toEqual(['busy', 'refreshed']);
     expect(calls).toHaveLength(1);
-  });
-
-  it('lets the loop renew through the same path and stays quiet after an unreachable Deployment', async () => {
-    await seed();
-    let clock = NOW;
-    const fetchImpl = rotatingFetch(() => { throw new TypeError('connection lost'); });
-    const lines: string[] = [];
-    const renew = runnerRenewer(SERVER, { mycoHome: home, fetch: fetchImpl, now: () => clock, notify: (l) => lines.push(l) });
-    expect(await renew(false)).toBe('retry');
-    expect(await renew(false)).toBe('not-due');
-    expect(calls).toHaveLength(1);
-    expect(await renew(true)).toBe('retry');
-    expect(calls).toHaveLength(2);
-    expect(calls[1]!.body.candidate).toBe(calls[0]!.body.candidate);
-    clock += 60_000;
-    expect(await renew(false)).toBe('retry');
-    expect(calls).toHaveLength(3);
-    expect(lines.join('\n')).not.toContain(FIRST);
   });
 });

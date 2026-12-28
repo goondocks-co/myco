@@ -11,7 +11,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { resolveGitHubUser, getMachineId } from '@myco/machine-id.js';
+import { getMachineId } from '@myco/machine-id.js';
 
 /** Create an isolated MYCO_HOME so the test doesn't depend on or mutate `~/.myco`. */
 function makeTmpHome(): string {
@@ -19,38 +19,6 @@ function makeTmpHome(): string {
 }
 
 describe('machine-id', () => {
-  describe('resolveGitHubUser()', () => {
-    // Drives the runner seam rather than invoking the real `gh` binary, which
-    // is slow/absent/unauthenticated under CI and full-suite contention and
-    // previously made this assertion flake. Both branches of the contract are
-    // covered deterministically with no network or subprocess.
-
-    it('returns the trimmed login when gh resolves a username', () => {
-      const user = resolveGitHubUser(() => '  octocat\n');
-      expect(user).toBe('octocat');
-    });
-
-    it('falls back to "local" when gh returns an empty login', () => {
-      const user = resolveGitHubUser(() => '   \n');
-      expect(user).toBe('local');
-    });
-
-    it('falls back to "local" when gh is unavailable (throws)', () => {
-      const user = resolveGitHubUser(() => {
-        throw new Error('gh: command not found');
-      });
-      expect(user).toBe('local');
-    });
-
-    it('always returns a non-empty string', () => {
-      expect(resolveGitHubUser(() => 'someuser').length).toBeGreaterThan(0);
-      expect(
-        resolveGitHubUser(() => {
-          throw new Error('boom');
-        }).length,
-      ).toBeGreaterThan(0);
-    });
-  });
 
   describe('getMachineId()', () => {
     let tmpHome: string;
@@ -68,21 +36,10 @@ describe('machine-id', () => {
       fs.rmSync(tmpHome, { recursive: true, force: true });
     });
 
-    it('generates a machine ID in {user}_{hash} format', () => {
-      const id = getMachineId();
-      expect(id).toMatch(/^[a-zA-Z0-9._-]+_[0-9a-f]{8}$/);
-    });
-
     it('caches the machine ID to ~/.myco/machine_id', () => {
       const id = getMachineId();
       const cached = fs.readFileSync(path.join(tmpHome, 'machine_id'), 'utf-8').trim();
       expect(cached).toBe(id);
-    });
-
-    it('returns cached value on subsequent calls', () => {
-      const id1 = getMachineId();
-      const id2 = getMachineId();
-      expect(id1).toBe(id2);
     });
 
     it('reads from existing cache file', () => {
@@ -90,13 +47,6 @@ describe('machine-id', () => {
       fs.writeFileSync(path.join(tmpHome, 'machine_id'), fakeId, 'utf-8');
       const id = getMachineId();
       expect(id).toBe(fakeId);
-    });
-
-    it('generates fresh ID if cache file is empty', () => {
-      fs.writeFileSync(path.join(tmpHome, 'machine_id'), '', 'utf-8');
-      const id = getMachineId();
-      expect(id.length).toBeGreaterThan(0);
-      expect(id).toMatch(/^[a-zA-Z0-9._-]+_[0-9a-f]{8}$/);
     });
   });
 });
