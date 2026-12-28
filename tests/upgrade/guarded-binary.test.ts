@@ -242,7 +242,7 @@ it.skipIf(process.platform !== 'win32')('Windows rolls back while a process exec
       expect(fs.readFileSync(outcome.retainedPrevious![0]!.path)).toEqual(fs.readFileSync(process.execPath));
     }
   } finally { if (child) { child.kill(); await child.exited; } }
-}, 15_000);
+});
 
 it('preserves Windows missing-executable recovery if failure bookkeeping also fails', async () => {
   deps.platform = 'win32';

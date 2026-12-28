@@ -85,7 +85,7 @@ describe.skipIf(process.platform === 'win32')('a lock file unlinked under a wait
     // The waiter re-took the lock on the file the path names now, so it ran after `late` released it.
     expect(waiterSpan.in).toBeGreaterThanOrEqual(lateSpan.out);
     fs.rmSync(dir, { recursive: true, force: true });
-  }, 30_000);
+  });
 
   it('is taken again on a fresh file when its path is gone by the time the lock is granted', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-lock-identity-'));
@@ -107,7 +107,7 @@ describe.skipIf(process.platform === 'win32')('a lock file unlinked under a wait
     const a = spans.get('after')!;
     expect({ waiterAndAfterOverlap: w.in < a.out && a.in < w.out }).toEqual({ waiterAndAfterOverlap: false });
     fs.rmSync(dir, { recursive: true, force: true });
-  }, 30_000);
+  });
 });
 
 describe.skipIf(process.platform === 'win32')('a lifecycle lock whose file is replaced between its open and its lock', () => {

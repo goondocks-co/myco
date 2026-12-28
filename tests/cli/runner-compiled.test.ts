@@ -59,7 +59,7 @@ for (const mode of ['member-only', 'both']) {
       exit = await exited;
     }
     expect(exit).toBe(0);
-  }, 60000);
+  });
 
   it(`compiled service verbs keep capture independent in ${mode}`, () => {
     const cwd = path.join(root, mode); fs.mkdirSync(cwd);

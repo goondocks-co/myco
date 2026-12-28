@@ -90,7 +90,7 @@ describe.skipIf(!supported)('EventBuffer.append — concurrent-writer serializat
       expect(seqs.length).toBe(perWriter);
       expect(seqs).toEqual(Array.from({ length: perWriter }, (_, i) => i));
     }
-  }, 30_000);
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -165,5 +165,5 @@ describe.skipIf(!supported)('EventBuffer.deleteIfSync — cross-process flock mu
     // The delete provably waited for the lock holder rather than racing past
     // it (child held for ~400ms after the sentinel; tolerate scheduling slop).
     expect(blockedMs).toBeGreaterThanOrEqual(200);
-  }, 30_000);
+  });
 });

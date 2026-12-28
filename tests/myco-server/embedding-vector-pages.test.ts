@@ -34,7 +34,7 @@ for (const target of ['native', 'd1'] as const) {
         await settle(db, blobs, later);
         expect(await results(db)).toEqual(control as Awaited<ReturnType<typeof results>>);
       });
-    }, 120_000);
+    });
 
     for (const [who, projectId, modelKey] of [['the same model', 'p', MODEL], ['another Project', 'q', 'other']] as const) {
       test(`a sealer whose page was released and replaced for ${who} clears no row against an object it did not verify`, async () => {
@@ -57,7 +57,7 @@ for (const target of ['native', 'd1'] as const) {
           expect(await count(db, 'embedding_hubness_members WHERE page_id IS NOT NULL')).toBe(0);
           expect(await db.prepare('SELECT state,live FROM embedding_vector_pages WHERE page_id=?').bind(replacement).first()).toEqual({ state: VECTOR_PAGE.writing, live: 0 });
         });
-      }, 120_000);
+      });
     }
 
     test('a page row holding the same id under another object is never sealed in its place', async () => {
@@ -79,7 +79,7 @@ for (const target of ['native', 'd1'] as const) {
         expect(await inlineBytes(db)).toEqual(held);
         expect(await count(db, "embedding_vector_pages WHERE object_key='vector-pages/p/other' AND state=0 AND live=0")).toBe(1);
       });
-    }, 120_000);
+    });
 
     test('a released page id is never given to a later page', async () => {
       await withEmbeddingStore(target, async (db) => {
@@ -87,7 +87,7 @@ for (const target of ['native', 'd1'] as const) {
         expect(await reclaimVectorPages(db, 'p', NOW, NOW)).toBe(1);
         expect(await beginVectorPage(db, 'p', MODEL, 'vector-pages/p/second', 1, NOW)).toBeGreaterThan(first);
       });
-    }, 120_000);
+    });
 
     test('an object landing after its released page was already deleted goes back to the release owner', async () => {
       await withEmbeddingStore(target, async (db) => {
@@ -110,7 +110,7 @@ for (const target of ['native', 'd1'] as const) {
         await drainObjectReleases({ releaseRetention: 'journal-due', db, blobs }, NOW + 3 * OBJECT_PUT_IN_FLIGHT_MS);
         expect(blobs.objects.has(written)).toBe(false);
       });
-    }, 120_000);
+    });
 
     test('every member departing retires the memberships and releases their pages, with no distance computed', async () => {
       await withEmbeddingStore(target, async (db) => {
@@ -123,7 +123,7 @@ for (const target of ['native', 'd1'] as const) {
         expect(await count(db, 'embedding_hubness_members')).toBe(0);
         expect(await count(db, `object_releases WHERE physical='${key}'`)).toBe(1);
       });
-    }, 120_000);
+    });
 
     for (const current of [0, 1]) {
       test(`a new model with ${current} current vectors retires the old model's members and pages, with no distance computed`, async () => {
@@ -141,7 +141,7 @@ for (const target of ['native', 'd1'] as const) {
           expect(await count(db, 'embedding_hubness_members')).toBe(0);
           expect(await count(db, `object_releases WHERE physical='${key}'`)).toBe(1);
         });
-      }, 120_000);
+      });
     }
 
     test('a late upload whose verification fails is still handed to the release owner', async () => {
@@ -169,7 +169,7 @@ for (const target of ['native', 'd1'] as const) {
         await drainObjectReleases({ releaseRetention: 'journal-due', db, blobs }, NOW + 4 * OBJECT_PUT_IN_FLIGHT_MS);
         expect(blobs.objects.has(written)).toBe(false);
       });
-    }, 60_000);
+    });
 
   });
 }

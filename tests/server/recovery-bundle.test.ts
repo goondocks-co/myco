@@ -129,7 +129,7 @@ describe('verified recovery artifacts', () => {
       f.source.sqlite.run("UPDATE restore_jobs SET state='complete' WHERE id=?", [id]);
       await expect(without('finished')).rejects.toThrow(key);
     } finally { f.cleanup(); }
-  }, 60_000);
+  });
 
   it('reports a missing pack proof during recovery and keeps the recovery complete', async () => {
     const f = fixture();

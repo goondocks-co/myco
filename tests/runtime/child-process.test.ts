@@ -13,4 +13,4 @@ it.skipIf(process.platform !== 'win32')('opens no console window for a program s
   // Windows gives a detached child no console; the last line shows that a plain start from it does open a window.
   const child = plainSpawn(me, ['-e', script], { detached: true, stdio: ['ignore', 'pipe', 'inherit'] });
   expect((await new Response(child.stdout as never).text()).trim().split(/\s+/)).toEqual(['false', 'false', 'true']);
-}, 30_000);
+});

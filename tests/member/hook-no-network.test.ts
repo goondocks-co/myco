@@ -73,6 +73,6 @@ describe('only prompt recall waits on the network, within its cap (G1)', () => {
         expect(kicks.length).toBeGreaterThan(0);
         expect(kicks[0].slice(-8)).toEqual(['member', 'helper', '--project', 'proj_1', '--server', 'https://member-test.invalid', '--home', mycoHome]);
       }
-    }, 30_000);
+    });
   }
 });

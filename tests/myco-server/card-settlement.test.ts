@@ -72,5 +72,5 @@ describe('card settlement', () => {
       const unmoved = await db.prepare('SELECT session_id, COUNT(*) AS n FROM turn_cards WHERE settle_at<=? GROUP BY session_id').bind(now).all();
       expect(unmoved.results, target).toEqual([]);
     });
-  }, 60_000);
+  });
 });

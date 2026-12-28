@@ -165,7 +165,7 @@ describe('a turn\'s end that ships inline', () => {
     expect(rig.rows("events WHERE kind='response'")).toBe(1);
     expect(fs.statSync(tx).size).toBeGreaterThan(readSessionState(spool().dir, 'sess-own').transcript?.nextOffset ?? 0);
     await holder;
-  }, 20_000);
+  });
 });
 
 describe('a journal across builds (G4h)', () => {

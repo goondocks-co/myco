@@ -129,7 +129,7 @@ describe('Server updates on Health', () => {
     await client.refetchQueries({ queryKey: ['server-update'] });
     await within(document.querySelector('section#updates') as HTMLElement).findByRole('alert');
     expect(screen.queryByText('The server is updating')).toBeNull();
-  }, 15_000);
+  });
 
   it('finishes a change the update refused at once, in the past tense, and never sends it again', async () => {
     let held: (() => Response) | null = null;
@@ -148,7 +148,7 @@ describe('Server updates on Health', () => {
     expect(asked.filter((line) => line.startsWith('POST'))).toEqual(['POST /api/server/update']);
     // A read the update never met is read again too, though the same release still answers.
     await waitFor(() => expect(asked).toContain('GET /api/recovery/exports'));
-  }, 15_000);
+  });
 
   it('shows a one-time key and finishes a saved change when an update starts during their refresh', async () => {
     let held = false;
@@ -167,5 +167,5 @@ describe('Server updates on Health', () => {
       held = false;
     }
     await waitFor(() => expect(result.current.read.fetchStatus).toBe('idle'), { timeout: 4_000 });
-  }, 15_000);
+  });
 });

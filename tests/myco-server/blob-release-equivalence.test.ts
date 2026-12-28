@@ -121,5 +121,5 @@ describe('blob release decisions on native SQLite and local D1', () => {
       const [onNative, onD1] = [await exercise(stores[0]!, seeded[0]!), await exercise(stores[1]!, seeded[1]!)];
       expect(onD1).toEqual(onNative);
     } finally { native.close(); await mf.dispose(); }
-  }, 120_000);
+  });
 });

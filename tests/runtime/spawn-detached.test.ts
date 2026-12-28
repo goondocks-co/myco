@@ -40,7 +40,7 @@ describe('a detached start', () => {
     const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true; } catch { return false; } };
     for (let i = 0; i < 200 && answer.pid !== undefined && alive(answer.pid); i++) await new Promise((r) => setTimeout(r, 50));
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
-  }, 30_000);
+  });
 });
 
 /**
@@ -101,5 +101,5 @@ describe.skipIf(process.platform !== 'win32')('a detached start from inside a Jo
     expect(start).toMatchObject({ started: true, contained: true });
     // What it answered is so: the job's close ended the child.
     expect(outlived).toBe(false);
-  }, 30_000);
+  });
 });

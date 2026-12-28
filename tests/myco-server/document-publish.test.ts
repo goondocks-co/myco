@@ -261,7 +261,7 @@ test('queued events with stored bodies commit progress on every wake-budget pass
     await convergesUnderWakeBudget(env, 'queue', t0 + 40 * MIN, 'replies', 61, name);
     expect(await one(db, `SELECT COUNT(*) n FROM publish_queue WHERE session_id='queue'`), name).toEqual({ n: 0 });
   });
-}, 120_000);
+});
 
 test('a pass that fails while new input arrives leaves the session due', async () => {
   await withDocumentStores(async (db, name) => {
@@ -283,7 +283,7 @@ test('a pass that fails while new input arrives leaves the session due', async (
     expect(documentPublishFailureFinding((await statusMetadata(db)).documentPublishFailure, t0 + 40 * MIN)?.failure, name).toBe('document_object_missing');
     expect((await counters(db, 'race'))!.due_at, name).toBe(0);
   });
-}, 60_000);
+});
 
 test('a failed pass leaves the session due when its queued event was consumed and replaced', async () => {
   await withDocumentStores(async (db, name) => {
@@ -306,7 +306,7 @@ test('a failed pass leaves the session due when its queued event was consumed an
     expect(await one(db, `SELECT COUNT(*) n FROM publish_queue WHERE session_id='aba'`), name).toEqual({ n: 1 });
     expect((await counters(db, 'aba'))!.due_at, name).toBe(0);
   });
-}, 60_000);
+});
 
 test('step 116 makes a quiet session due for every clearable stop, and the publication resumes', async () => {
   await withDocumentStores(async (db, name) => {
@@ -323,7 +323,7 @@ test('step 116 makes a quiet session due for every clearable stop, and the publi
     expect(await counters(db, 'receipt'), name).toMatchObject({ tool_calls: 2, due_at: null });
     expect(await documentPublicationStoppedFinding(db), name).toBeNull();
   });
-}, 60_000);
+});
 
 test('admission refuses missing records and preserves archived blob holders in the reference catalog', async () => {
   await withDocumentStores(async (db,name) => {
@@ -385,7 +385,7 @@ test('admission refuses missing records and preserves archived blob holders in t
     expect(await db.prepare(`SELECT record_id id FROM event_refs WHERE event_id='archived'`).first(),name).toEqual({id:'tool'});
     expect(await db.prepare(`SELECT payload FROM events WHERE event_id='invalid'`).first(),name).toEqual({payload:'not JSON'});
   },116);
-}, 60_000);
+});
 
 test('ranged event references survive archive, deletion and a failed range transaction', async () => {
   await withDocumentStores(async (db,name)=>{
@@ -445,4 +445,4 @@ test('ranged event references survive archive, deletion and a failed range trans
     expect(await releaseNow(db,[{projectId:'project',key:output}],2),name).toEqual({released:0,deferred:0});
 
   },116);
-}, 60_000);
+});

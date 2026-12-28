@@ -1,0 +1,9 @@
+name: Fetch the last release
+description: Fetches the newest release tag and the files it holds, without the history between.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        tag=$(git -c versionsort.suffix=- ls-remote --tags --refs --sort=-v:refname origin 'refs/tags/myco/v*' | sed -n '1s/^[^[:space:]]*[[:space:]]*//p')
+        git fetch --quiet --depth=1 origin "+$tag:$tag"

@@ -10,7 +10,6 @@ import type { MycoUnit } from '@myco/member/legacy-unit-files.js';
 import { sandboxChildEnv, resolveTestTool } from '../../scripts/test-environment.ts';
 
 const PWSH = resolveTestTool('pwsh', process.env.PATH ?? '') ?? '';
-const SHELL_TEST_TIMEOUT_MS = 60_000;
 const SHELL_PROCESS_TIMEOUT_MS = 45_000;
 
 function runShell(command: string, args: string[], options: SpawnSyncOptions) {
@@ -71,7 +70,7 @@ describe('cutover executable recovery', () => {
     const undo = runShell('sh', ['-c', commands], { cwd: f.home, env: download.env, encoding: 'utf8' });
     expect({ status: undo.status, stderr: undo.stderr }).toEqual({ status: 0, stderr: '' });
     expect(fs.readFileSync(f.executable)).toEqual(fs.readFileSync(download.artifact));
-  }, SHELL_TEST_TIMEOUT_MS);
+  });
 
   for (const shell of ['sh', 'bash', 'zsh']) {
     const available = resolveTestTool(shell, [process.env.PATH, '/bin', '/usr/bin'].join(path.delimiter));
@@ -110,7 +109,7 @@ describe('cutover executable recovery', () => {
           ]);
         }
       }
-    }, SHELL_TEST_TIMEOUT_MS);
+    });
   }
 
   it.each([false, true])('never restores a modified stable-only preserved slot (daemon state %s)', (daemon) => {
@@ -137,7 +136,7 @@ esac
     const undo = runShell('sh', ['-c', commands], { cwd: f.home, env: sandboxChildEnv(f.home, { PATH: tools + path.delimiter + process.env.PATH }), encoding: 'utf8' });
     expect({ status: undo.status, stderr: undo.stderr }).toEqual({ status: 0, stderr: '' });
     expect(fs.readFileSync(f.executable, 'utf8')).toBe('original 1.4 executable');
-  }, SHELL_TEST_TIMEOUT_MS);
+  });
 
   it.skipIf(PWSH === '')('stops the Windows restore recipe on a failed executable copy', () => {
     const f = fixture('win32'); f.slot('1.4.8', 'saved 1.4 bytes');
@@ -155,5 +154,5 @@ esac
     expect(undo.status).not.toBe(0); expect(undo.stderr).toContain('fixture executable copy failure');
     expect(fs.existsSync(marker)).toBe(false);
     expect(fs.readFileSync(f.executable, 'utf8')).toBe('2.0 executable');
-  }, SHELL_TEST_TIMEOUT_MS);
+  });
 });

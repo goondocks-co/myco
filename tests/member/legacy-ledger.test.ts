@@ -90,5 +90,5 @@ describe('legacy ledger evidence', () => {
     const state = ledger.readState();
     expect(state.sources).toEqual(new Map([['deleted-session', 'deleted'], ['concurrent-deletion', 'deleted']]));
     expect(state.spores).toEqual(new Set(['concurrent-spore']));
-  }, 15_000);
+  });
 });

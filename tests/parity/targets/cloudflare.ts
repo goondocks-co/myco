@@ -5,8 +5,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { createRequire } from 'node:module';
 import {build as buildObservedWorker} from 'esbuild';
-import { renderMigrationFiles } from '@myco-server-worker/db/migrate.js';
-import { restampCopy } from '../../myco-server/helpers/schema-image.js';
+import { restampCopy, schemaSqlite } from '../../myco-server/helpers/schema-image.js';
 import { devSession } from './dev-session.ts';
 import { localD1File, migrationFilesOf, upgradeSplit } from '../schema-upgrade.ts';
 import { carryToPreviousSchema } from '../schema-carry.ts';
@@ -29,8 +28,8 @@ export async function stopCloudflareRuntime(): Promise<void> {
   try { await session?.close(); }
   finally {
     session = undefined;
-    if (migratedStore !== undefined) fs.rmSync(path.dirname(migratedStore), { recursive: true, force: true });
-    migratedStore = undefined;
+    if (firstState !== undefined) fs.rmSync(firstState, { recursive: true, force: true });
+    firstState = undefined;
   }
 }
 
@@ -76,8 +75,8 @@ export function entryConfig(config: string, main: string | undefined): string {
   return config.replace(pattern, `main = ${JSON.stringify(main)}`);
 }
 
-/** The local D1 store as Wrangler left it after applying every migration, for the boots that follow the first in this process. */
-let migratedStore: string | undefined;
+/** The local state the first boot of this process made: a D1 file at the current schema, and the wrapping secret. Later boots copy it. */
+let firstState: string | undefined;
 
 /** What a scenario that needs its own boot may change about the Worker it runs against. */
 export interface CloudflareBootOptions {
@@ -87,12 +86,17 @@ export interface CloudflareBootOptions {
   unconfiguredSignIn?: true;
   /** Seed the Deployment through its routes, carry its rows to the previous schema, and upgrade it with the latest migration file. */
   latestSchemaUpgrade?: boolean;
+  /** Two Deployments of one scenario share no secret, so each makes its own. */
+  ownSecret?: boolean;
 }
 
-/** The shipped Worker under wrangler dev: real workerd, real migrations, local D1/R2, a throwaway state dir. */
+/**
+ * The shipped Worker under wrangler dev: real workerd, local D1/R2, a throwaway state dir. Its schema is the one every
+ * step leaves; the upgrade scenario is where Wrangler applies the migration files themselves.
+ */
 export async function bootCloudflare(options: CloudflareBootOptions = {}): Promise<ParityTarget> {
   const tag = Math.random().toString(36).slice(2, 8);
-  const storeId = `parity-store-${tag}`;
+  const storeId = 'parity-store';
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-parity-cloudflare-'));
   const configPath = path.join(root, 'wrangler.toml');
   const configName = configPath;
@@ -152,22 +156,29 @@ export async function bootCloudflare(options: CloudflareBootOptions = {}): Promi
   let started = false;
   const runtime = session ??= devSession(SERVER_DIR);
   try {
-    await wrangler(['secrets-store', 'secret', 'create', storeId, '--name', 'parity-wrap-key', '--scopes', 'workers', '--value', btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))), '-c', configName, '--persist-to', persistDir]);
-    const store = path.join(persistDir, 'v3', 'd1');
-    const migrated = async (): Promise<void> => {
-      if (migratedStore === undefined) {
-        const schemaFile = path.join(root, 'fresh-schema.sql');
-        fs.writeFileSync(schemaFile, renderMigrationFiles().map((file) => file.sql).join('\n'));
-        await wrangler(['d1', 'execute', 'myco-server', '--local', '-c', configName, '--persist-to', persistDir, '--file', schemaFile]);
-        const kept = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'myco-parity-schema-')), 'd1');
-        fs.cpSync(store, kept, { recursive: true });
-        migratedStore = kept;
-        return;
-      }
-      fs.cpSync(migratedStore, store, { recursive: true });
-      atRest(restampCopy);
+    const secret = async (): Promise<void> => {
+      await wrangler(['secrets-store', 'secret', 'create', storeId, '--name', 'parity-wrap-key', '--scopes', 'workers', '--value', btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))), '-c', configName, '--persist-to', persistDir]);
     };
-    await migrated();
+    const state = path.join(persistDir, 'v3');
+    if (firstState === undefined) {
+      await secret();
+      // Opened once for the name Wrangler gives the file, which then takes the schema this process already built.
+      await wrangler(['d1', 'execute', 'myco-server', '--local', '-c', configName, '--persist-to', persistDir, '--command', 'SELECT 1']);
+      const file = localD1File(persistDir);
+      for (const suffix of ['-wal', '-shm']) fs.rmSync(file + suffix, { force: true });
+      const schema = schemaSqlite();
+      fs.writeFileSync(file, schema.serialize());
+      schema.close();
+      firstState = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-parity-state-'));
+      fs.cpSync(state, firstState, { recursive: true });
+    } else {
+      fs.cpSync(firstState, state, { recursive: true });
+      if (options.ownSecret === true) {
+        fs.rmSync(path.join(state, 'secrets-store'), { recursive: true, force: true });
+        await secret();
+      }
+      atRest(restampCopy);
+    }
     const databaseFile = localD1File(persistDir);
 
     const signIn = async (): Promise<string> => {

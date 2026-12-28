@@ -142,7 +142,7 @@ it.skipIf(process.platform === 'win32')('the service keeps its program through m
     await operateServer(options, 'recover');
     expect(results()).toEqual([failed, { ...held as object, state: 'settled', result: 'updated' }]);
   } finally { setPluginVersion(original); }
-}, 60_000);
+});
 
 it('a server outside the operator account explains and refuses unattended updates', async () => {
   const f = fixture();
@@ -228,7 +228,7 @@ it.skipIf(process.platform === 'win32')('a hand update restarts with the publish
       expect(stampedSchemaVersion(f.paths.databasePath, f.deps.native)).toBe(SERVER_SCHEMA_VERSION);
     }
   } finally { setPluginVersion(original); }
-}, 60_000);
+});
 
 for (const platform of ['darwin', 'win32'] as const) {
   it.skipIf(process.platform === 'win32')(`${platform} boots the new program if login interrupts the update after stop`, async () => {
@@ -260,148 +260,146 @@ for (const platform of ['darwin', 'win32'] as const) {
   });
 }
 
-it.skipIf(process.platform === 'win32')('the service owner can finish each local update or follow its recovery command', async () => {
+it.skipIf(process.platform === 'win32').each(['withdrawn', 'first owner', 'damaged', 'missing', 'offline', 'equal', 'newer volume',
+  'install crash', 'request crash', 'migrated crash', 'lost operator', 'before retirement'])('the service owner can finish a local update or follow its recovery command: %s', async (scenario) => {
   const original = getPluginVersion();
   const old = '2.0.0', broken = '2.0.1', fixed = '2.1.0';
   const command = 'myco server update --target local';
   try {
-    for (const scenario of ['withdrawn', 'first owner', 'damaged', 'missing', 'offline', 'equal', 'newer volume',
-      'install crash', 'request crash', 'migrated crash', 'lost operator', 'before retirement']) {
-      const f = fixture();
-      using db = new Database(f.paths.databasePath);
-      const schema = (stamp: number) => db.run("UPDATE schema_meta SET value=? WHERE key='version'", [String(stamp)]);
-      const selected = () => localProgram(f.home)?.release;
-      const requested = ['request crash', 'migrated crash', 'lost operator', 'before retirement'].includes(scenario);
-      const service = { ...f.deps.service, platform: 'win32' as const };
-      const name = f.spec.unit.unitName;
-      let clock = 0, offered = broken;
-      const lines: string[] = [];
-      const local = { ...f.deps, service, now: () => clock, sleep: async (ms: number) => { clock += ms; },
-        fetchImpl: Object.assign(async () => Response.json({ ok: true, release: selected() ?? broken },
-          { status: selected() === broken && scenario !== 'missing' && scenario !== 'damaged' ? 503 : 200 }), { preconnect() {} }) };
-      const options = { mycoHome: f.home, local, settings: async () => ({}), report: (line: string) => lines.push(line),
-        ...published(broken) };
-      const update = () => operateServer({ ...options, ...published(offered) }, 'manual');
-      const install = () => startLocalService(f.spec, origin, local, 'install');
-      const { readAttempt } = operatorState('local');
-      const apply = async () => {
-        await expect(operateServer({ ...options, ...published(offered, '#!/bin/sh\nexit 1\n') }, 'manual')).rejects.toThrow('interrupted');
-        setPluginVersion(offered);
-        return runServerProgram(options, readAttempt(f.home)!.attempt);
-      };
-      setPluginVersion(['install crash', 'missing', 'damaged'].includes(scenario) ? broken : old);
-      const withRunner = scenario === 'migrated crash';
-      const { home, spec: { binaryPath } } = f;
-      fs.writeFileSync(binaryPath, script);
-      if (withRunner) {
-        shellBinary(binaryPath, old);
-        writeInstallMarker(home, { channel: 'stable', source: 'curl', bin: binaryPath });
-        await withRunnerLock(origin, lock => publishRunnerRecord(lock, { version: 1, serverUrl: origin,
-          deploymentId: 'local', runnerId: 'runner', name: 'runner', token: newRunnerBearer() }), home);
-      }
-      if (scenario === 'install crash') {
-        await expect(install()).rejects.toThrow(command);
-        stopService(f.spec, service);
-      } else await install();
-      if (scenario === 'damaged' || scenario === 'missing') {
-        const file = path.join(f.paths.root, 'program.json');
-        if (scenario === 'damaged') fs.writeFileSync(file, '{');
-        else fs.unlinkSync(file);
-        await expect(operateServer({ ...options, ...published(old) }, 'manual')).rejects.toThrow('No eligible');
-      }
-      if (scenario === 'newer volume') {
-        stopService(f.spec, service);
-        schema(SERVER_SCHEMA_VERSION + 1);
-        fs.writeFileSync(path.join(home, 'service-state'), 'down');
-        await expect(update()).rejects.toThrow('cannot be updated');
-        expect(selected()).toBe(old);
-        continue;
-      }
-      if (scenario === 'first owner') {
-        schema(SERVER_SCHEMA_VERSION - 1);
-        stopService(f.spec, service);
-        await expect(placedStartup(f.paths, local.native).startup()).rejects.toThrow(command);
-        expect(() => createLocalDeployment(DEFAULT_LOCAL_RECORD, local.native, f.paths)).toThrow(command);
-        await install();
-      }
-      if (requested) {
-        writeDeploymentMembership({ serverUrl: origin, machineId: 'machine', memberId: 'admin', token: 'A'.repeat(43),
-          joinedAt: 1, updatedAt: 1 }, { mycoHome: f.home });
-        if (scenario !== 'request crash') schema(SERVER_SCHEMA_VERSION - 1);
-        await expect(apply()).rejects.toThrow('When a fixed release is published, run ' + command);
-        const restored = scenario === 'request crash';
-        expect(selected()).toBe(restored ? old : broken);
-        expect(f.platform.running.has(name)).toBe(true);
-        if (!restored) stopService(f.spec, service);
-        if (scenario === 'lost operator') bindingFile.clear(f.home);
-      }
-      offered = fixed;
-      if (scenario === 'request crash') {
-        await apply();
-        expect(f.platform.running.has(name)).toBe(true);
-      } else {
-        f.platform.dispose();
-        f.platform.running.clear();
-        f.platform.loaded.clear();
-        fs.writeFileSync(path.join(home, 'service-state'), scenario === 'before retirement' ? 'interrupt-confirmed' : 'down');
-        setPluginVersion(withRunner ? old : '2.2.0-beta.1');
-      }
-      if (withRunner) {
-        const held = readAttempt(home);
-        expect(held?.beforeSchema).toBe(SERVER_SCHEMA_VERSION - 1);
-        expect(stampedSchemaVersion(f.paths.databasePath, local.native)).toBe(SERVER_SCHEMA_VERSION);
-        const { update: release } = runnerRelease(home, broken);
-        await updateMachine([], { home, currentVersion: old, runnerServiceInstalled: release.serviceInstalled,
-          runRunner: (args, deps) => runner(args, { ...deps, home: f.root, binaryPath, update: release }) });
-        let failure: unknown, contacts = 0, idle = false;
-        await withoutRunnerContact(home, async () => {
-          const trial = readRunnerUpdateState(home).transaction;
-          const stop = new AbortController();
-          await runWorker({ serverUrl: origin, token: 'fixture', deploymentId: 'local', lockDir: workerLockDir(f.root),
-            runRoot: path.join(home, 'runs'), only: ['fixture-missing'], pollIdleMs: 1, log: () => {},
-            signal: AbortSignal.any([stop.signal, AbortSignal.timeout(10_000)]), onIdle: async () => { idle = true; },
-            fetchImpl: Object.assign(async () => {
-              if (++contacts === 2) {
-                try {
-                  await update();
-                  expect(runnerProgramVersion(binaryPath)).toBe(broken);
-                  expect(readRunnerUpdateState(home).transaction).toEqual(trial);
-                } catch (error) { failure = error; } finally { stop.abort(); }
-              }
-              throw new TypeError('server down');
-            }, { preconnect() {} }),
-          });
-        });
-        expect([contacts, idle]).toEqual([2, false]);
-        expect(runnerProgramVersion(binaryPath)).toBe(old);
-        expect(readRunnerUpdateState(home).lastResults?.[origin]?.reason).toContain('authenticated contact');
-        if (failure) throw failure;
-      } else if (scenario === 'offline') {
-        offered = old;
-        await operateServer({ ...options, releases: () => fetchMycoReleases(async () => new Response(null, { status: 403 })) }, 'manual');
-        expect(lines.join(' ')).toContain('offline');
-      } else if (scenario === 'before retirement') {
-        await expect(update()).rejects.toThrow('interrupted');
-        expect(readAttempt(home)?.release).toBe(broken);
-        await startLocalService(f.spec, origin, local, 'install');
-        await operateServer(options, 'recover');
-        expect((await localDatabase(home, local).live()).servingRelease).toBe(fixed);
-      } else if (scenario !== 'request crash') {
-        if (scenario === 'equal' || scenario === 'withdrawn') offered = old;
-        if (scenario === 'withdrawn') await operateServer({ ...options, releases: async () => [] }, 'manual');
-        else await update();
-        if (scenario === 'equal') expect(lines.join(' ')).toContain('No newer fix');
-      }
-      expect(installedServiceProgram(f.spec, service)).toBe(operatorProgram(home, offered));
-      expect(selected()).toBe(offered);
-      expect(stampedSchemaVersion(f.paths.databasePath, local.native)).toBe(SERVER_SCHEMA_VERSION);
-      expect(readAttempt(f.home)).toBeNull();
-      if (requested) expect(db.query('SELECT result FROM server_update_requests WHERE release=?').get(broken))
-        .toEqual({ result: scenario === 'request crash' ? 'failed' : 'abandoned' });
-      else expect(lines.join(' ')).toContain('myco login ' + origin);
+    const f = fixture();
+    using db = new Database(f.paths.databasePath);
+    const schema = (stamp: number) => db.run("UPDATE schema_meta SET value=? WHERE key='version'", [String(stamp)]);
+    const selected = () => localProgram(f.home)?.release;
+    const requested = ['request crash', 'migrated crash', 'lost operator', 'before retirement'].includes(scenario);
+    const service = { ...f.deps.service, platform: 'win32' as const };
+    const name = f.spec.unit.unitName;
+    let clock = 0, offered = broken;
+    const lines: string[] = [];
+    const local = { ...f.deps, service, now: () => clock, sleep: async (ms: number) => { clock += ms; },
+      fetchImpl: Object.assign(async () => Response.json({ ok: true, release: selected() ?? broken },
+        { status: selected() === broken && scenario !== 'missing' && scenario !== 'damaged' ? 503 : 200 }), { preconnect() {} }) };
+    const options = { mycoHome: f.home, local, settings: async () => ({}), report: (line: string) => lines.push(line),
+      ...published(broken) };
+    const update = () => operateServer({ ...options, ...published(offered) }, 'manual');
+    const install = () => startLocalService(f.spec, origin, local, 'install');
+    const { readAttempt } = operatorState('local');
+    const apply = async () => {
+      await expect(operateServer({ ...options, ...published(offered, '#!/bin/sh\nexit 1\n') }, 'manual')).rejects.toThrow('interrupted');
+      setPluginVersion(offered);
+      return runServerProgram(options, readAttempt(f.home)!.attempt);
+    };
+    setPluginVersion(['install crash', 'missing', 'damaged'].includes(scenario) ? broken : old);
+    const withRunner = scenario === 'migrated crash';
+    const { home, spec: { binaryPath } } = f;
+    fs.writeFileSync(binaryPath, script);
+    if (withRunner) {
+      shellBinary(binaryPath, old);
+      writeInstallMarker(home, { channel: 'stable', source: 'curl', bin: binaryPath });
+      await withRunnerLock(origin, lock => publishRunnerRecord(lock, { version: 1, serverUrl: origin,
+        deploymentId: 'local', runnerId: 'runner', name: 'runner', token: newRunnerBearer() }), home);
     }
+    if (scenario === 'install crash') {
+      await expect(install()).rejects.toThrow(command);
+      stopService(f.spec, service);
+    } else await install();
+    if (scenario === 'damaged' || scenario === 'missing') {
+      const file = path.join(f.paths.root, 'program.json');
+      if (scenario === 'damaged') fs.writeFileSync(file, '{');
+      else fs.unlinkSync(file);
+      await expect(operateServer({ ...options, ...published(old) }, 'manual')).rejects.toThrow('No eligible');
+    }
+    if (scenario === 'newer volume') {
+      stopService(f.spec, service);
+      schema(SERVER_SCHEMA_VERSION + 1);
+      fs.writeFileSync(path.join(home, 'service-state'), 'down');
+      await expect(update()).rejects.toThrow('cannot be updated');
+      expect(selected()).toBe(old);
+      return;
+    }
+    if (scenario === 'first owner') {
+      schema(SERVER_SCHEMA_VERSION - 1);
+      stopService(f.spec, service);
+      await expect(placedStartup(f.paths, local.native).startup()).rejects.toThrow(command);
+      expect(() => createLocalDeployment(DEFAULT_LOCAL_RECORD, local.native, f.paths)).toThrow(command);
+      await install();
+    }
+    if (requested) {
+      writeDeploymentMembership({ serverUrl: origin, machineId: 'machine', memberId: 'admin', token: 'A'.repeat(43),
+        joinedAt: 1, updatedAt: 1 }, { mycoHome: f.home });
+      if (scenario !== 'request crash') schema(SERVER_SCHEMA_VERSION - 1);
+      await expect(apply()).rejects.toThrow('When a fixed release is published, run ' + command);
+      const restored = scenario === 'request crash';
+      expect(selected()).toBe(restored ? old : broken);
+      expect(f.platform.running.has(name)).toBe(true);
+      if (!restored) stopService(f.spec, service);
+      if (scenario === 'lost operator') bindingFile.clear(f.home);
+    }
+    offered = fixed;
+    if (scenario === 'request crash') {
+      await apply();
+      expect(f.platform.running.has(name)).toBe(true);
+    } else {
+      f.platform.dispose();
+      f.platform.running.clear();
+      f.platform.loaded.clear();
+      fs.writeFileSync(path.join(home, 'service-state'), scenario === 'before retirement' ? 'interrupt-confirmed' : 'down');
+      setPluginVersion(withRunner ? old : '2.2.0-beta.1');
+    }
+    if (withRunner) {
+      const held = readAttempt(home);
+      expect(held?.beforeSchema).toBe(SERVER_SCHEMA_VERSION - 1);
+      expect(stampedSchemaVersion(f.paths.databasePath, local.native)).toBe(SERVER_SCHEMA_VERSION);
+      const { update: release } = runnerRelease(home, broken);
+      await updateMachine([], { home, currentVersion: old, runnerServiceInstalled: release.serviceInstalled,
+        runRunner: (args, deps) => runner(args, { ...deps, home: f.root, binaryPath, update: release }) });
+      let failure: unknown, contacts = 0, idle = false;
+      await withoutRunnerContact(home, async () => {
+        const trial = readRunnerUpdateState(home).transaction;
+        const stop = new AbortController();
+        await runWorker({ serverUrl: origin, token: 'fixture', deploymentId: 'local', lockDir: workerLockDir(f.root),
+          runRoot: path.join(home, 'runs'), only: ['fixture-missing'], pollIdleMs: 1, log: () => {},
+          signal: AbortSignal.any([stop.signal, AbortSignal.timeout(10_000)]), onIdle: async () => { idle = true; },
+          fetchImpl: Object.assign(async () => {
+            if (++contacts === 2) {
+              try {
+                await update();
+                expect(runnerProgramVersion(binaryPath)).toBe(broken);
+                expect(readRunnerUpdateState(home).transaction).toEqual(trial);
+              } catch (error) { failure = error; } finally { stop.abort(); }
+            }
+            throw new TypeError('server down');
+          }, { preconnect() {} }),
+        });
+      });
+      expect([contacts, idle]).toEqual([2, false]);
+      expect(runnerProgramVersion(binaryPath)).toBe(old);
+      expect(readRunnerUpdateState(home).lastResults?.[origin]?.reason).toContain('authenticated contact');
+      if (failure) throw failure;
+    } else if (scenario === 'offline') {
+      offered = old;
+      await operateServer({ ...options, releases: () => fetchMycoReleases(async () => new Response(null, { status: 403 })) }, 'manual');
+      expect(lines.join(' ')).toContain('offline');
+    } else if (scenario === 'before retirement') {
+      await expect(update()).rejects.toThrow('interrupted');
+      expect(readAttempt(home)?.release).toBe(broken);
+      await startLocalService(f.spec, origin, local, 'install');
+      await operateServer(options, 'recover');
+      expect((await localDatabase(home, local).live()).servingRelease).toBe(fixed);
+    } else if (scenario !== 'request crash') {
+      if (scenario === 'equal' || scenario === 'withdrawn') offered = old;
+      if (scenario === 'withdrawn') await operateServer({ ...options, releases: async () => [] }, 'manual');
+      else await update();
+      if (scenario === 'equal') expect(lines.join(' ')).toContain('No newer fix');
+    }
+    expect(installedServiceProgram(f.spec, service)).toBe(operatorProgram(home, offered));
+    expect(selected()).toBe(offered);
+    expect(stampedSchemaVersion(f.paths.databasePath, local.native)).toBe(SERVER_SCHEMA_VERSION);
+    expect(readAttempt(f.home)).toBeNull();
+    if (requested) expect(db.query('SELECT result FROM server_update_requests WHERE release=?').get(broken))
+      .toEqual({ result: scenario === 'request crash' ? 'failed' : 'abandoned' });
+    else expect(lines.join(' ')).toContain('myco login ' + origin);
   } finally { setPluginVersion(original); }
-}, 60_000);
+});
 
 it.skipIf(process.platform === 'win32')('a script binds without pickup, repairs a lost program and keeps pending work when the service is down', async () => {
   const f = fixture();
@@ -613,7 +611,7 @@ it.skipIf(process.platform === 'win32').each(['pending', 'missing', 'different a
       }
     }
   } finally { setPluginVersion(original); }
-}, 60_000);
+});
 
 /** One machine that is a member, a runner and the operator of the server it runs, all on an alpha, with a beta published. */
 async function oneMachine() {
@@ -707,7 +705,7 @@ it.skipIf(process.platform === 'win32')('myco update leads one machine that is m
     await healthyLocal(m);
     expect([asked.length, await m.runs(), readRunnerUpdateState(m.home).lastResults?.[origin]?.result]).toEqual([4, { server: m.beta, program: m.beta }, 'updated']);
   } finally { for (const print of prints) print.mockRestore(); setPluginVersion(original); process.exitCode = 0; }
-}, 60_000);
+});
 
 it.skipIf(process.platform === 'win32')('Health leads the same machine there: one look for many asks, then Update now, and the runner follows', async () => {
   const original = getPluginVersion();
@@ -754,4 +752,4 @@ it.skipIf(process.platform === 'win32')('Health leads the same machine there: on
     await healthyLocal(m);
     expect(await m.runs()).toEqual({ server: m.beta, program: m.beta });
   } finally { setPluginVersion(original); }
-}, 60_000);
+});

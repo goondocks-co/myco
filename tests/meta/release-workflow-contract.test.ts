@@ -202,40 +202,29 @@ test('release recipe runs on every main push and build or release changes; unrel
 });
 
 test.skipIf(process.platform === 'win32')('the actual aggregate command refuses every unsuccessful dependency', () => {
-  const execute = (results: Record<string, { result: string }>, scope: string, required = 'true', before = '') => {
+  const execute = (results: Record<string, { result: string }>, required = 'true', before = '') => {
     const child = spawnSync('bash', ['-e', '-o', 'pipefail', '-c', ci.jobs.check.steps[0].run], {
-      env: { ...process.env, RESULTS: JSON.stringify(results), DARWIN_DISTRIBUTION_REQUIRED: required, MYCO_TEST_SCOPE: scope, TESTED_BEFORE: before }, encoding: 'utf8',
+      env: { ...process.env, RESULTS: JSON.stringify(results), DARWIN_DISTRIBUTION_REQUIRED: required, TESTED_BEFORE: before }, encoding: 'utf8',
     });
     if (child.error) throw child.error;
-    return child;
+    return child.status;
   };
   const green = Object.fromEntries(ci.jobs.check.needs.filter((job: string) => job !== 'tested-before').map((job: string) => [job, { result: 'success' }]));
-  for (const [scope, leftOut] of [['pr', 'parity'], ['full', 'parity-smoke']] as const) {
-    const scoped = { ...green, [leftOut]: { result: 'skipped' } };
-    expect(execute(scoped, scope).status).toBe(0);
-    for (const job of Object.keys(green)) {
-      for (const result of ['failure', 'cancelled', 'skipped']) {
-        if (job === leftOut && result === 'skipped') continue;
-        expect(execute({ ...scoped, [job]: { result } }, scope).status).toBe(1);
-      }
-    }
-    const notRequired = { ...scoped, 'darwin-release-build': { result: 'skipped' }, 'darwin-release-verify': { result: 'skipped' } };
-    expect(execute(notRequired, scope, 'false').status).toBe(0);
-    expect(execute(notRequired, scope, 'true').status).toBe(1);
-    expect(execute(notRequired, scope, '').status).toBe(1);
-    for (const result of ['failure', 'cancelled']) {
-      expect(execute({ ...notRequired, 'darwin-release-verify': { result } }, scope, 'false').status).toBe(1);
-    }
-    expect(execute({ ...notRequired, build: { result: 'skipped' } }, scope, 'false').status).toBe(1);
+  expect(execute(green)).toBe(0);
+  for (const job of Object.keys(green)) {
+    for (const result of ['failure', 'cancelled', 'skipped']) expect(execute({ ...green, [job]: { result } })).toBe(1);
   }
+  const notRequired = { ...green, 'darwin-release-build': { result: 'skipped' }, 'darwin-release-verify': { result: 'skipped' } };
+  expect(execute(notRequired, 'false')).toBe(0);
+  expect(execute(notRequired, 'true')).toBe(1);
+  expect(execute(notRequired, '')).toBe(1);
+  for (const result of ['failure', 'cancelled']) expect(execute({ ...notRequired, 'darwin-release-verify': { result } }, 'false')).toBe(1);
+  expect(execute({ ...notRequired, build: { result: 'skipped' } }, 'false')).toBe(1);
   // Files that passed before: the jobs are skipped, and anything else that happened to one still fails.
   const skipped = Object.fromEntries(Object.keys(green).map(job => [job, { result: 'skipped' }]));
-  expect(execute(skipped, 'full', '', '4711').status).toBe(0);
-  expect(execute(skipped, 'full', '').status).toBe(1);
-  expect(execute({ ...skipped, tests: { result: 'cancelled' } }, 'full', '', '4711').status).toBe(1);
-  // A pull request can never go green with its parity jobs missing, and the full run cannot skip the full matrix.
-  expect(execute({ ...green, parity: { result: 'skipped' } }, 'full').status).toBe(1);
-  expect(execute({ ...green, 'parity-smoke': { result: 'skipped' } }, 'pr').status).toBe(1);
+  expect(execute(skipped, '', '4711')).toBe(0);
+  expect(execute(skipped, '')).toBe(1);
+  expect(execute({ ...skipped, tests: { result: 'cancelled' } }, '', '4711')).toBe(1);
 });
 
 test('ordinary tests passing cannot publish when parity or runtime makes the aggregate fail', () => {
@@ -245,7 +234,7 @@ test('ordinary tests passing cannot publish when parity or runtime makes the agg
     const results = Object.fromEntries(ci.jobs.check.needs.map((job: string) => [job, { result: job === failed ? 'failure' : 'success' }]));
     expect(results.tests.result).toBe('success');
     expect(Object.values(results).every((value: { result: string }) => value.result === 'success')).toBe(false);
-    expect(releaseCiDecision(run, [{ name: 'tests (node, 1/5)', head_sha: sha, conclusion: 'success' }], sha).state).toBe('refused');
+    expect(releaseCiDecision(run, [{ name: 'tests (1/5)', head_sha: sha, conclusion: 'success' }], sha).state).toBe('refused');
   }
   expect(releaseCiDecision(null, [], sha).state).toBe('waiting');
   expect(releaseCiDecision({ ...run, conclusion: 'success' }, [{ name: 'check', head_sha: sha, conclusion: 'failure' }], sha).state).toBe('refused');

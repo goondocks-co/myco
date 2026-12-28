@@ -12,6 +12,10 @@ on:
     paths:
       - '.github/workflows/publish.yml'
       - 'scripts/**'
+      - '!scripts/run-tests.ts'
+      - '!scripts/test-*.ts'
+      - '!scripts/test-durations.json'
+      - '!scripts/check-*.ts'
       - 'packages/myco/scripts/**'
       - 'packages/myco/plugin-version.json'
       - 'plugins/myco/**'
@@ -50,14 +54,14 @@ jobs:
         if: github.event_name != 'push'
         run: echo 'Dry run verifies release artifacts; publication requires the exact-SHA main CI aggregate.'
 
-  # A tag needs a full pass on its files: the one its pull request had, or a full run here. A manual candidate runs the
-  # fast gate, including populated upgrades on both stores. A pull request has its own CI run.
+  # A tag needs a pass on exactly its files: the one its pull request had, or a run here. A manual candidate runs it too;
+  # a pull request has its own CI run.
   full-ci:
     name: CI for release candidate
     if: github.event_name != 'pull_request'
     uses: ./.github/workflows/ci.yml
     with:
-      full: ${{ github.event_name != 'workflow_dispatch' }}
+      enforce_timing: ${{ github.event_name != 'workflow_dispatch' }}
 
   validate-tag:
     name: Validate Release Tag

@@ -186,7 +186,7 @@ describe('the release work on D1', () => {
       expect(page).toMatchObject({ states: [{ id: 'legacy' }], nextCursor: null });
       expect(await store.requestCheck(P, 200 * MIN)).toBe(true);
     } finally { await mf.dispose(); }
-  }, 120_000);
+  });
 });
 
 it('keeps release states separate across Projects and record kinds', async () => {

@@ -478,7 +478,7 @@ it('places everybody before the new Worker serves, whatever the update stopped a
     expect([p.batches, p.stage(), p.record(), f.claim()]).toEqual([sent, 'completed', placed, undefined]);
     expect(f.log).toEqual(['upload', 'claim taken', 'bookmark requested', 'migration sent', 'activate', `release at ${TARGET} with ${CANDIDATE}`, 'triggers']);
   } finally { f.close(); }
-}, 60_000);
+});
 
 it('starts no Worker over a database at this schema whose people are not placed, and places them by the ordinary update', async () => {
   const f = rig();
@@ -504,7 +504,7 @@ it('starts no Worker over a database at this schema whose people are not placed,
     await updateCloudflareDeployment(f.options);
     expect([p.stage(), p.record(), f.claim()]).toEqual(['completed', { phase: 'complete', people: 1, ended: 1 }, undefined]);
   } finally { f.close(); }
-}, 60_000);
+});
 
 it('refuses the update where D1 keeps the first write of a batch it refused, and places nobody', async () => {
   const f = rig();
@@ -516,4 +516,4 @@ it('refuses the update where D1 keeps the first write of a batch it refused, and
     expect([p.stage(), p.record(), f.log.includes('activate')]).toEqual(['schema-ready', { phase: 'pending', people: 0, ended: 0 }, false]);
     expect(f.db.query("SELECT 1 FROM schema_meta WHERE key='write_batch_proof'").get()).toBeNull();
   } finally { f.close(); }
-}, 60_000);
+});

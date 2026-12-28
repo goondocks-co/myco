@@ -62,5 +62,5 @@ it.skipIf(process.platform === 'win32')('keeps file openings out of persisted re
     child?.kill('SIGKILL'); release(); await server.stop(true); rig.env.sqlite.close();
     fs.rmSync(root, { recursive: true, force: true });
   }
-}, 90_000);
+});
 

@@ -198,7 +198,7 @@ describe('the windows an object read waits in', () => {
     expect(Date.now() - started).toBeLessThan(timeouts.stallMs * 10);
     // The request itself is ended, so its connection is not held open.
     expect(signal?.aborted).toBe(true);
-  }, 5_000);
+  });
 });
 
 describe('object retry review contracts', () => {

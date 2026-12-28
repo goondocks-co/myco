@@ -1,23 +1,16 @@
 name: CI
 
-# Every pull request and main push runs the fast gate. The full run (nightly.yml, a release tag through publish.yml,
-# or a pull request labelled full-ci) adds the full Windows contract list, every parity scenario, every dashboard
-# screen and the heavy and scale suites listed in scripts/ci-scopes.ts.
-# Pull requests that change dashboard or screen files also run every dashboard screen.
+# One scope: every pull request runs everything, and a push or tag whose files passed runs nothing again.
+# The nightly run (nightly.yml) repeats it on main, and a release tag (publish.yml) needs a pass on exactly its files.
 on:
   push:
     branches: [main]
   pull_request:
     branches: [main]
-    types: [opened, synchronize, reopened, labeled]
   workflow_call:
     inputs:
-      full:
-        description: Run the full suite and enforce timing limits other than per-test headroom
-        type: boolean
-        default: false
-      enforce_test_headroom:
-        description: Fail when a passing test used more than 80% of its declared timeout
+      enforce_timing:
+        description: Fail when a hook misses its time limit, where a pull request only reports it
         type: boolean
         default: false
 
@@ -26,14 +19,14 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  MYCO_TEST_SCOPE: ${{ (inputs.full || contains(github.event.pull_request.labels.*.name, 'full-ci')) && 'full' || 'pr' }}
-  # Shard, job and hook budgets report on pull requests and main pushes, and fail only a run the nightly or a release asked for.
-  MYCO_TIMING_GATES: ${{ inputs.full && 'enforce' || 'report' }}
-  # The 80% per-test near-miss reports on pull requests, main pushes and tagged releases. The nightly asks it to fail.
-  MYCO_TEST_HEADROOM: ${{ inputs.enforce_test_headroom && 'enforce' || 'report' }}
+  # A hook over its time limit is reported on pull requests and main pushes, and fails only the nightly and a release.
+  MYCO_TIMING_GATES: ${{ inputs.enforce_timing && 'enforce' || 'report' }}
+  # A git connection that goes silent ends after this many seconds, and checkout tries again; git itself waits for ever.
+  GIT_HTTP_LOW_SPEED_LIMIT: 1000
+  GIT_HTTP_LOW_SPEED_TIME: 20
 
 jobs:
-  # Have these very files passed this scope before? Then every job below is skipped, and `check` passes on that run.
+  # Have these very files passed before? Then every job below is skipped, and `check` passes on that run.
   # The nightly and a pull request always run. The job itself is never skipped: a skip reaches every job after it.
   tested-before:
     runs-on: ubuntu-latest
@@ -50,27 +43,21 @@ jobs:
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
-        # `check` leaves the name. A full pass stands for a fast one, never the other way round. Only a passed run of this
-        # repository's own CI or nightly counts; one from a fork does not: its author decides what the checks are there.
+        # `check` leaves the name. Only a passed run of this repository's own CI or nightly counts; one from a fork does
+        # not: its author decides what the checks are there.
         run: |
           set -euo pipefail
           TREE=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA" --jq .commit.tree.sha)
           [ -n "$TREE" ]
-          SCOPES=full
-          if [ "$MYCO_TEST_SCOPE" = pr ]; then SCOPES='full pr'; fi
-          for SCOPE in $SCOPES; do
-            RUNS=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=tested-$SCOPE-$TREE" --jq '.artifacts[]
-              | select((.expired | not) and .workflow_run.head_repository_id == .workflow_run.repository_id)
-              | .workflow_run.id')
-            RUN=
-            for ID in $RUNS; do
-              RUN=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$ID" --jq 'select(.conclusion == "success"
-                and (.path == ".github/workflows/ci.yml" or .path == ".github/workflows/nightly.yml")) | .id')
-              if [ -n "$RUN" ]; then break; fi
-            done
+          RUNS=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=tested-full-$TREE" --jq '.artifacts[]
+            | select((.expired | not) and .workflow_run.head_repository_id == .workflow_run.repository_id)
+            | .workflow_run.id')
+          for ID in $RUNS; do
+            RUN=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$ID" --jq 'select(.conclusion == "success"
+              and (.path == ".github/workflows/ci.yml" or .path == ".github/workflows/nightly.yml")) | .id')
             if [ -n "$RUN" ]; then
               echo "run=$RUN" >> "$GITHUB_OUTPUT"
-              echo "These files passed the $SCOPE run $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$RUN" >> "$GITHUB_STEP_SUMMARY"
+              echo "These files passed in $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$RUN" >> "$GITHUB_STEP_SUMMARY"
               break
             fi
           done
@@ -84,7 +71,6 @@ jobs:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/ci-setup
       - run: npm run lint
-      - run: node scripts/run-test-command.ts node scripts/check-test-shards.ts
       - name: Build docs site
         working-directory: docs
         run: |
@@ -120,11 +106,6 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: node scripts/check-test-additions.ts
-      - name: Test runner time and test-to-product ratio stay inside their budget
-        if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: node scripts/check-test-budget.ts
       - name: Build the Linux SQLite library
         run: bash packages/myco/scripts/build-libsqlite3-target.sh linux-x64
       - name: Build the standalone dashboard from source without shared build artifacts
@@ -181,8 +162,6 @@ jobs:
         with:
           recipe: mingw-w64-x64
           install: sudo apt-get update && sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64
-      - if: matrix.target == 'windows-x64'
-        run: node scripts/check-test-shards.ts --start hook-startup
       - if: ${{ !matrix.no_native }}
         run: bash packages/myco/scripts/build-libsqlite3-target.sh "${{ matrix.target }}"
       - name: Hand the Darwin native library to the Linux cross-compiler
@@ -235,15 +214,6 @@ jobs:
           path: packages/myco-${{ matrix.target }}/bin/*.exe
           if-no-files-found: error
           retention-days: 1
-
-      - if: matrix.target == 'windows-x64'
-        run: node scripts/check-test-shards.ts --finish hook-startup
-      - if: always() && matrix.target == 'windows-x64'
-        uses: actions/upload-artifact@v7
-        with:
-          name: hook-startup-timing
-          path: target/ci-timings/
-          if-no-files-found: error
 
   darwin-release-build:
     name: Cross-compile Darwin release recipe
@@ -349,192 +319,99 @@ jobs:
       - name: Measure a no-op hook
         run: node packages/myco/scripts/measure-hook-startup.mjs windows-arm64-bin/myco.exe
 
+  # Each test file in a process of its own, as many at once as the machine has cores. scripts/test-durations.json shares
+  # the files out; to add or drop a part, change the list.
   tests:
-    name: tests (${{ matrix.kind }}, ${{ matrix.shard }})
+    name: tests (${{ matrix.part }}/${{ strategy.job-total }})
     needs: tested-before
     if: ${{ !cancelled() && needs.tested-before.outputs.run == '' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 22
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { kind: node, shard: '1/18' }
-          - { kind: node, shard: '2/18' }
-          - { kind: node, shard: '3/18' }
-          - { kind: node, shard: '4/18' }
-          - { kind: node, shard: '5/18' }
-          - { kind: node, shard: '6/18' }
-          - { kind: node, shard: '7/18' }
-          - { kind: node, shard: '8/18' }
-          - { kind: node, shard: '9/18' }
-          - { kind: node, shard: '10/18' }
-          - { kind: node, shard: '11/18' }
-          - { kind: node, shard: '12/18' }
-          - { kind: node, shard: '13/18' }
-          - { kind: node, shard: '14/18' }
-          - { kind: node, shard: '15/18' }
-          - { kind: node, shard: '16/18' }
-          - { kind: node, shard: '17/18' }
-          - { kind: node, shard: '18/18' }
-          - { kind: dom, shard: '1/2' }
-          - { kind: dom, shard: '2/2' }
+        part: [1, 2, 3, 4, 5, 6, 7, 8]
     env:
-      MYCO_TEST_RUN_BUDGET_MS: 780000
-      MYCO_TEST_KIND: ${{ matrix.kind }}
-      MYCO_TEST_SHARD: ${{ matrix.shard }}
+      MYCO_TEST_SHARD: ${{ matrix.part }}/${{ strategy.job-total }}
     steps:
       - uses: actions/checkout@v7
-        # The recovery transforms test prepares a populated copy that starts where the last release tag left a Deployment.
-        with:
-          fetch-tags: true
+      # The recovery transforms test prepares a populated copy that starts where the last release tag left a Deployment.
+      - uses: ./.github/actions/last-release
       - uses: ./.github/actions/ci-setup
       - name: Install dashboard test dependencies
-        run: npm ci --prefix packages/myco-server/ui
-      # The library plus the amalgamation it was built from: the budget meter compiles against the source.
+        run: npm ci --prefer-offline --no-audit --no-fund --prefix packages/myco-server/ui
+      # The library a macOS or Linux Deployment carries, with the source it was built from.
       - name: Restore the Linux SQLite library
         id: libsqlite
-        if: matrix.kind == 'node'
         uses: actions/cache@v6
         with:
           path: packages/myco/vendor-src/libsqlite3/
           key: libsqlite3-linux-x64-${{ hashFiles('packages/myco/scripts/build-libsqlite3-target.sh', 'packages/myco/scripts/check-native-build-tools.sh') }}
-      - if: matrix.kind == 'node' && steps.libsqlite.outputs.cache-hit != 'true'
+      - if: steps.libsqlite.outputs.cache-hit != 'true'
         run: bash packages/myco/scripts/build-libsqlite3-target.sh linux-x64
-      # Memory, load and the largest processes every 20 seconds, kept with the test reports.
-      - name: Sample the machine during the tests
-        run: |
-          mkdir -p target/test-reports
-          nohup bash -c 'while :; do { date -u +%FT%TZ; cat /proc/loadavg; free -m | sed -n 2,3p; ps -eo pid,ppid,stat,pcpu,rss,etime,args --sort=-rss | head -12 | cut -c1-200; echo; } >> target/test-reports/machine.log 2>&1; sleep 20; done' >/dev/null 2>&1 &
-      # The test runner ends the group still running 13 minutes after the tests start, naming its file and test, and starts no
-      # other. The deadline starts here, after checkout and setup, so a slow checkout is not charged to the tests; the job's
-      # limit leaves room for setup before it and for the reporting steps after it.
-      - name: Set the test run deadline
-        run: echo "MYCO_RUNNER_DEADLINE_AT_MS=$(( $(date +%s) * 1000 + MYCO_TEST_RUN_BUDGET_MS ))" >> "$GITHUB_ENV"
-      # The kernel ends a test step that outlives the runner's own deadline, so the reporting steps still run and the evidence is kept.
-      - run: timeout --signal=KILL 815 npm test
-      - name: Per-test timeout headroom
-        if: always() && matrix.kind == 'node'
-        run: node scripts/check-test-shards.ts --test-reports target/test-reports
-      - name: Test timing summary
-        if: always()
-        shell: bash
-        run: |
-          echo '### Test phase timings' >> "$GITHUB_STEP_SUMMARY"
-          # A shard that leaves under 4 GB available is close to stopping its machine, which loses the job's log: it is named here.
-          awk '/^Mem:/{if(min==""||$7+0<min)min=$7+0} END{print "Lowest available memory during the tests: " min " MB"; if(min!=""&&min<4096)print "::warning title=Test shard is short of memory::Only " min " MB stayed available; find the test that holds it."}' target/test-reports/machine.log | tee -a "$GITHUB_STEP_SUMMARY"
-          find target/test-reports -name '*.log' -type f -exec grep -hE '\[run-bun-tests\] (FINISHED|KILLED)' {} + >> "$GITHUB_STEP_SUMMARY"
-      - name: Node duration drift
-        if: always() && matrix.kind == 'node'
-        continue-on-error: true
-        run: node scripts/report-node-duration-drift.ts target/test-reports
+      - run: npm test
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: test-reports-${{ matrix.kind }}-${{ strategy.job-index }}
+          name: test-reports-${{ matrix.part }}
           path: target/test-reports/
           if-no-files-found: error
 
-
-  # Every parity scenario on both stores, in the full run.
+  # Every parity scenario on both stores. Each job runs its scenarios in as many parts as the machine has cores.
   parity:
-    name: parity (${{ matrix.shard }}/9)
+    name: parity (${{ matrix.part }}/${{ strategy.job-total }})
     needs: tested-before
-    if: ${{ !cancelled() && needs.tested-before.outputs.run == '' && (inputs.full || contains(github.event.pull_request.labels.*.name, 'full-ci')) }}
+    if: ${{ !cancelled() && needs.tested-before.outputs.run == '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9]
+        part: [1, 2, 3, 4, 5]
     env:
-      MYCO_PARITY_SHARD: ${{ matrix.shard }}/9
-      MYCO_RUNNER_GROUP_BUDGET_MS: 780000
+      MYCO_TEST_SHARD: ${{ matrix.part }}/${{ strategy.job-total }}
     steps:
       - uses: actions/checkout@v7
-        # The populated schema upgrade starts where the last release tag left a Deployment.
-        with:
-          fetch-tags: true
+      # The populated schema upgrade starts where the last release tag left a Deployment.
+      - uses: ./.github/actions/last-release
       - uses: ./.github/actions/ci-setup
       - run: npm run test:parity
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: parity-reports-${{ matrix.part }}
+          path: target/test-reports/
+          if-no-files-found: error
       - if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: parity-wrangler-logs-${{ matrix.shard }}
+          name: parity-wrangler-logs-${{ matrix.part }}
           path: packages/myco-server/.wrangler/parity-dev-*.log
           retention-days: 7
           overwrite: true
           include-hidden-files: true
           if-no-files-found: ignore
-
-  # The critical capture and read flow on every store plus both populated schema upgrades, on each pull request.
-  parity-smoke:
-    needs: tested-before
-    if: ${{ !cancelled() && needs.tested-before.outputs.run == '' && !(inputs.full || contains(github.event.pull_request.labels.*.name, 'full-ci')) }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    env:
-      MYCO_PARITY_SCOPE: smoke
-      MYCO_RUNNER_GROUP_BUDGET_MS: 780000
-    steps:
-      - uses: actions/checkout@v7
-        # The populated schema upgrade starts where the last release tag left a Deployment.
-        with:
-          fetch-tags: true
-      - uses: ./.github/actions/ci-setup
-      - run: npm run test:parity
-      - if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: parity-smoke-wrangler-logs
-          path: packages/myco-server/.wrangler/parity-dev-*.log
-          retention-days: 7
-          overwrite: true
-          include-hidden-files: true
-          if-no-files-found: ignore
-
-  ui-screens-scope:
-    needs: tested-before
-    if: ${{ !cancelled() && needs.tested-before.outputs.run == '' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    outputs:
-      matrix: ${{ steps.select.outputs.matrix }}
-      smoke_files: ${{ steps.select.outputs.smoke_files }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          sparse-checkout: /scripts/select-ui-screens.ts
-          sparse-checkout-cone-mode: false
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-      - id: select
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: node scripts/select-ui-screens.ts
 
   # The dashboard in a real browser: the built UI served by the self-hosted
   # server over a seeded fixture, checked page by page (landmarks, console and
   # request errors, axe-core, raw ids) and shot at two viewports in both modes.
   ui-screens:
-    name: ui-screens (${{ matrix.name }})
-    needs: ui-screens-scope
+    name: ui-screens (${{ matrix.part }}/${{ strategy.job-total }})
+    needs: tested-before
+    if: ${{ !cancelled() && needs.tested-before.outputs.run == '' }}
     runs-on: ubuntu-latest
-    # 2x measured 620s screens + 617s cold apt + 240s setup/build = 2097s.
-    timeout-minutes: 35
+    # Room for a cold package cache, which alone has taken ten minutes.
+    timeout-minutes: 25
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(needs.ui-screens-scope.outputs.matrix) }}
+      matrix:
+        part: [1, 2, 3, 4]
     env:
       PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/target/playwright-browsers
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/ci-setup
-      - run: npm ci --prefix packages/myco-server/ui
+      - run: npm ci --prefer-offline --no-audit --no-fund --prefix packages/myco-server/ui
       - name: Identify Playwright dependencies
         id: playwright-version
         run: echo "version=$(node -p "require('playwright/package.json').version")" >> "$GITHUB_OUTPUT"
@@ -552,33 +429,17 @@ jobs:
         run: npx playwright install chromium
       - run: npm run build:ui
       - run: npm run build:specimen --prefix packages/myco-server/ui
-      - if: matrix.shard != ''
-        env:
-          SCREEN_SHARD: ${{ matrix.shard }}
-        run: node scripts/check-test-shards.ts --measure ui-screens -- npm run test:screens -- --shard="$SCREEN_SHARD"
-      - if: matrix.shard == ''
-        shell: bash
-        env:
-          SMOKE_FILES: ${{ needs.ui-screens-scope.outputs.smoke_files }}
-        run: |
-          read -r -a files <<< "$SMOKE_FILES"
-          npm run test:screens -- "${files[@]}"
+      - run: npm run test:screens -- --shard="${{ matrix.part }}/${{ strategy.job-total }}"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: ui-screens-${{ matrix.name }}
+          name: ui-screens-${{ matrix.part }}
           path: target/ui-screens/
           if-no-files-found: warn
-      - uses: actions/upload-artifact@v7
-        if: always() && matrix.shard != ''
-        with:
-          name: ui-screens-timing-${{ matrix.name }}
-          path: target/ci-timings/
-          if-no-files-found: error
 
   check:
     if: always()
-    needs: [tested-before, lint, build, tests, parity, parity-smoke, self-hosted-container, windows-native, windows-arm64, ui-screens-scope, ui-screens, hook-startup, hook-startup-windows, darwin-release-build, darwin-release-verify]
+    needs: [tested-before, lint, build, tests, parity, self-hosted-container, windows-native, windows-arm64, ui-screens, hook-startup, hook-startup-windows, darwin-release-build, darwin-release-verify]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -588,11 +449,9 @@ jobs:
           DARWIN_DISTRIBUTION_REQUIRED: ${{ needs.build.outputs.darwin_distribution_required }}
           TESTED_BEFORE: ${{ needs.tested-before.outputs.run }}
         run: |
-          echo "$RESULTS" | jq -e --arg required "$DARWIN_DISTRIBUTION_REQUIRED" --arg scope "$MYCO_TEST_SCOPE" --arg before "$TESTED_BEFORE" 'del(."tested-before")
+          echo "$RESULTS" | jq -e --arg required "$DARWIN_DISTRIBUTION_REQUIRED" --arg before "$TESTED_BEFORE" 'del(."tested-before")
             | if $before != "" then all(.[]; .result == "skipped") else all(to_entries[]; .value.result == "success"
-            or ($required == "false" and (.key == "darwin-release-build" or .key == "darwin-release-verify") and .value.result == "skipped")
-            or ($scope == "pr" and .key == "parity" and .value.result == "skipped")
-            or ($scope == "full" and .key == "parity-smoke" and .value.result == "skipped")) end'
+            or ($required == "false" and (.key == "darwin-release-build" or .key == "darwin-release-verify") and .value.result == "skipped")) end'
       # Remembered by the files that were tested, which for a pull request are those its merge gives main.
       - uses: actions/checkout@v7
         if: needs.tested-before.outputs.run == ''
@@ -605,7 +464,7 @@ jobs:
         if: needs.tested-before.outputs.run == ''
         continue-on-error: true
         with:
-          name: tested-${{ env.MYCO_TEST_SCOPE }}-${{ steps.tree.outputs.sha }}
+          name: tested-full-${{ steps.tree.outputs.sha }}
           path: tested.txt
           retention-days: 14
           overwrite: true
@@ -762,8 +621,7 @@ jobs:
           "MYCO_WINDOWS_NATIVE_SCRATCH=$scratch" >> $env:GITHUB_ENV
           "MYCO_WINDOWS_NATIVE_EXE=$executable" >> $env:GITHUB_ENV
       - run: npm ci
-      - name: Full Windows unit contracts
-        if: env.MYCO_TEST_SCOPE == 'full'
+      - name: Windows unit contracts
         run: >-
           npm test --
           tests/service/windows-native-ci-contract.test.ts
@@ -791,14 +649,6 @@ jobs:
           tests/utils/git-capabilities.test.ts
           tests/member/git-verdict.test.ts
           tests/member/hook-git-calls.test.ts
-      - name: Windows smoke contracts
-        if: env.MYCO_TEST_SCOPE != 'full'
-        run: >-
-          npm test --
-          tests/service/windows-native-ci-contract.test.ts
-          tests/utils/windows-atomic-replace.test.ts
-          tests/utils/canonical-path.test.ts
-          tests/utils/git-files.test.ts
       - name: Compile Windows native contract executable
         shell: pwsh
         run: |

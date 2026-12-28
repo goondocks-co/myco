@@ -16,7 +16,7 @@ export default defineConfig({
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   retries: 0,
-  workers: process.env.CI ? 2 : undefined,
+  workers: process.env.CI ? 3 : undefined,
   timeout: 60_000,
   reporter: process.env.CI ? [['list'], ['html', { outputFolder: '../../target/ui-screens/report', open: 'never' }]] : [['list']],
   globalSetup: './global-setup.ts',

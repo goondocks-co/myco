@@ -65,5 +65,5 @@ describe('blob publication durability', () => {
         answer: { stored: { size: 12, durable: true }, present: true, absent: false,
           large: { size: 1024 * 1024 + 1, durable: true }, largePresent: true } });
     } finally { await mf.dispose(); }
-  }, 60_000);
+  });
 });

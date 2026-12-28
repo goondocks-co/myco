@@ -1,38 +1,11 @@
 
 export interface Shard { index: number; count: number }
 
-export const DEFAULT_TEST_TIMEOUT_MS: number = 30_000;
+/** Stops a test that hangs. Files share a machine, so a limit near a test's own time would fail on a busy one. */
+export const DEFAULT_TEST_TIMEOUT_MS: number = 120_000;
 const MAX_SHARDS = 256;
-export const PARITY_PLAN_PREFIX: string = '[myco-parity-plan] ';
-/** Fill execution groups in input order within duration and worker limits. */
-export function groupByDuration<T>(items: T[], budgetMs: number, weight: (item: T) => number, maxItems = Infinity) {
-  if (!Number.isFinite(budgetMs) || budgetMs <= 0) throw new Error('Group budget must be positive and finite');
-  if (maxItems !== Infinity && (!Number.isSafeInteger(maxItems) || maxItems <= 0)) throw new Error('Group item limit must be a positive integer');
-  const groups = [];
-  let group = [];
-  let elapsed = 0;
-  for (const item of items) {
-    const duration = weight(item);
-    if (!Number.isFinite(duration) || duration <= 0) throw new Error('Group weights must be positive and finite');
-    if (group.length > 0 && (group.length >= maxItems || elapsed + duration > budgetMs)) {
-      groups.push(group);
-      group = [];
-      elapsed = 0;
-    }
-    group.push(item);
-    elapsed += duration;
-  }
-  if (group.length > 0) groups.push(group);
-  return groups;
-}
-
-/** Select one intact group from an already assigned shard. */
-export function selectGroup<T extends { label: string }>(groups: T[], label: string | undefined) {
-  if (label === undefined) return groups;
-  const selected = groups.filter((group) => group.label === label);
-  if (selected.length === 0) throw new Error(`Group ${label} is not in the selected shard`);
-  return selected;
-}
+/** Files that need the compiled binary: the build job runs them by name, and a whole run leaves them out. */
+export const BUILD_JOB_FILES: string[] = ['tests/member/rbac-routing-smoke.test.ts'];
 
 export function parseShard(value: string | undefined): Shard {
   if (value === undefined) return { index: 1, count: 1 };
@@ -48,10 +21,9 @@ export function parseShard(value: string | undefined): Shard {
 export function selectShard<T>(items: T[], shard: Shard, weight: (item: T) => number = () => 1) {
   const loads = Array<number>(shard.count).fill(0);
   const assignments = new Map<number, number>();
-  items.map((item, index) => ({ index, weight: weight(item) }))
+  items.map((item, index) => ({ index, weight: Math.max(1, weight(item)) }))
     .sort((a, b) => b.weight - a.weight || a.index - b.index)
     .forEach(({ index, weight: duration }) => {
-      if (!Number.isFinite(duration) || duration <= 0) throw new Error('Shard weights must be positive and finite');
       const destination = loads.indexOf(Math.min(...loads));
       assignments.set(index, destination + 1);
       loads[destination] += duration;

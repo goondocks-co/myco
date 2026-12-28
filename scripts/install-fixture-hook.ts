@@ -52,7 +52,7 @@ try {
   if (realpathSync(hooksDir) !== path.join(realpathSync(commonDir), 'hooks')) {
     throw new Error('The hooks directory is a symlink. Install the fixture check through your hook manager.');
   }
-  // Each hook this repository ships: the fixture check before a commit, the line gates before a push.
+  // Each hook this repository ships: the fixture check before a commit, the check of added tests before a push.
   for (const name of readdirSync(path.join(root, 'scripts/hooks'))) {
     const destination = path.join(hooksDir, name);
     const source = readFileSync(path.join(root, 'scripts/hooks', name), 'utf8').replace(/\r\n/g, '\n');

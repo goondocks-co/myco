@@ -32,7 +32,7 @@ beforeAll(async () => {
     },
   }));
   await mf.ready;
-}, 60_000);
+});
 afterAll(async () => {
   await mf?.dispose();
   rmSync(dir, { recursive: true, force: true });

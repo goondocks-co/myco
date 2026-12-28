@@ -195,5 +195,5 @@ describe('command payloads through the worker and Deployment', () => {
       for (const shape of shapes) expect(rows).toContain(shape);
       expect(w.outbox()).toEqual([]);
     } finally { w.e.sqlite.close(); }
-  }, 20_000);
+  });
 });

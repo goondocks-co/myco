@@ -35,7 +35,7 @@ it('holds unpublished sessions and archives live unlearned source without losing
     await tombstoneSession(env, { projectId: 'other' }, 'session', 'owner', NOW + 1);
     expect(await learningHolds(db, 'other', 'session')).toBe(false);
   });
-}, 30_000);
+});
 
 it('retires pause state and keeps pending counts exact through the final card transition on both stores', async () => {
   await withDocumentStores(async db => {

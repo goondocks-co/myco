@@ -201,7 +201,7 @@ describe('a member of a loopback http native Deployment', () => {
     expect(refresh.status).toBe(0);
     // The Deployment's own answer: it holds the window, so this dial reached it.
     expect(refresh.stdout).toContain(`${PROJECT}: the server is not ready to rotate yet`);
-  }, 90_000);
+  });
 
   it('env triplet: a Claude Code session inside a Grok Build terminal still captures and answers search and stats', async () => {
     const m = machine({
@@ -214,7 +214,7 @@ describe('a member of a loopback http native Deployment', () => {
     expect((await inlineStop(m, 'sess-loopback-env')).status).toBe(0);
     expect(landed('sess-loopback-env')).toBe(true);
     await expectReads(m, 'env');
-  }, 90_000);
+  });
 
   it('Claude Code and Cursor compatibility hooks run inside Grok Build without writing or sending', async () => {
     const sessionId = 'sess-grok-build';
@@ -235,7 +235,7 @@ describe('a member of a loopback http native Deployment', () => {
       expect((await cli(m, ['hook', hook, '--symbiont', 'grok-build', '--credential', 'env', '--ship', 'inline'], input)).status).toBe(0);
     }
     expect(landed(sessionId)).toBe(true);
-  }, 90_000);
+  });
 
   it('env join code: the first hook redeems the code and captures, the second captures on the same credential, and the reads answer', async () => {
     const invite = await invitation(true);
@@ -256,7 +256,7 @@ describe('a member of a loopback http native Deployment', () => {
     );
     expect(tokens?.n).toBe(1);
     await expectReads(m, 'env');
-  }, 90_000);
+  });
 
   it('plain http to a host off this machine is refused everywhere a member takes a server URL', async () => {
     const m = machine({ [ENV_SERVER_URL]: 'http://10.0.0.5:8787', [ENV_MEMBER_TOKEN]: orchestratorToken, [ENV_PROJECT]: PROJECT });
@@ -271,5 +271,5 @@ describe('a member of a loopback http native Deployment', () => {
     const join = await cli(machine({ JOIN_TOKEN: orchestratorToken }), ['member', 'join', 'http://10.0.0.5:8787', '--project', PROJECT, '--token-env', 'JOIN_TOKEN']);
     expect(join.status).toBe(2);
     expect(join.stderr).toContain("is not a server URL a member accepts (https, or http on this machine's loopback)");
-  }, 90_000);
+  });
 });

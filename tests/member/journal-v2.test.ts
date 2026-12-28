@@ -109,7 +109,7 @@ describe('the journal, format 2', () => {
     // Not vacuous: the writers did get appends in before they were killed.
     expect(completed).toBeGreaterThan(KILLS);
     expect((lines.at(-1) as SpoolRecord).payload.text).toBe('the sentinel');
-  }, 120_000);
+  });
 });
 
 describe('the two lanes (G4f)', () => {

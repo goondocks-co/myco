@@ -219,7 +219,7 @@ await Bun.stdin.text();
       'first', 'first reply', 'second', 'second reply',
     ]);
   } finally { child.kill('SIGKILL'); }
-}, 10000);
+});
 
 it('retains plugin turns durably while a writer identity cannot be verified and replays them once', async () => {
   const r = rig('cline');

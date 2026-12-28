@@ -209,7 +209,7 @@ it('places only recorded evidence, resumes under its claim on SQLite', async () 
     });
   }
   finally { source.close(); copies.at(-1)?.close(); }
-}, 60_000);
+});
 
 it('native SQLite upgrades existing identities and keeps membership history without reviving an exit', async () => {
   const source = schemaSqlite({ through });
@@ -251,7 +251,7 @@ it('ends every old sign-in and open code, past one page and while it runs, and n
     expect(unsaid('live', null)).toThrow('an open code says what it is for');
     expect(unsaid('ended', 2)).not.toThrow();
   } finally { sqlite.close(); }
-}, 60_000);
+});
 
 it('tells a person who may yet be placed to ask again, on every way in, and only while an update places people', async () => {
   const e = sqliteEnv({ sqlite: schemaSqlite() }), { db, sqlite } = e, remote = 'github.com/acme/held';
@@ -334,4 +334,4 @@ it('places the people of a recovered copy before it becomes a server', async () 
       expect(placed.query("SELECT 1 FROM schema_meta WHERE key='maintenance_claim'").values()).toEqual([]);
     });
   } finally { source.close(); fs.rmSync(root, { recursive: true, force: true }); }
-}, 60_000);
+});

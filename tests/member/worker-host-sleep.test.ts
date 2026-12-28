@@ -230,7 +230,7 @@ describe('two workers on a host that sleeps', () => {
         await h.stop();
       }
     });
-  }, 60_000);
+  });
 
   it('stops a harness whose lease lapsed while the host slept, from its own clock, and reports nothing on the run', async () => {
     const turn = heldTurn();
@@ -266,7 +266,7 @@ describe('two workers on a host that sleeps', () => {
         await h.stop();
       }
     });
-  }, 30_000);
+  });
 
   it('has one of two polling workers drive a slow run through many renewals while the other takes nothing', async () => {
     const release = turnRelease();
@@ -297,5 +297,5 @@ describe('two workers on a host that sleeps', () => {
         await h.stop();
       }
     });
-  }, 30_000);
+  });
 });

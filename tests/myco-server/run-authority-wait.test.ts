@@ -27,4 +27,4 @@ it('D1 workerd: authority expires while the real store batch waits', async () =>
     const answer = await response.json();
     expect({ status: response.status, answer }).toEqual({ status: 200, answer: expected });
   } finally { await mf.dispose(); }
-}, 60_000);
+});

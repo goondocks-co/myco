@@ -4,7 +4,6 @@ import path from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import { requiresDarwinRecipe } from './darwin-release-inputs.ts';
 import { PARITY_TEST } from './pr-test-selection.ts';
-import { DASHBOARD_SCREEN_DIRS, DASHBOARD_SCREEN_SMOKE_FILES, requiresAllDashboardScreens } from './select-ui-screens.ts';
 
 export interface ConsumerRow {
   name: string;
@@ -27,6 +26,9 @@ export function pathMatches(pattern: string, file: string): boolean {
 const PARITY_INPUTS = { tests: [PARITY_TEST], paths: [
   'tests/parity/**', 'scripts/test-durations.json', 'scripts/test-shards.ts', 'scripts/test-process-tree.ts',
 ] };
+const DASHBOARD = ['packages/myco-server/ui/**', 'tests/ui-screens/**'];
+/** The screens a change outside the dashboard runs here: the shell every page sits in and the first-run flows. CI runs them all. */
+const SHELL_SCREENS = ['shell.screens.ts', 'setup.screens.ts', 'auth-setup.screens.ts'];
 const CLI_AND_HOOKS = ['packages/myco/src/cli/**', 'packages/myco/src/hooks/**', 'packages/myco/src/symbionts/**'];
 /** What a compiled hook runs and how CI builds and measures it. */
 const HOOK_BINARY = ['packages/myco/src/**', 'packages/myco-shared/src/**', 'packages/myco/scripts/build-single-target.mjs',
@@ -41,20 +43,20 @@ const IMAGE = ['packages/myco-shared/**', 'packages/myco-server/Dockerfile', 'pa
  * Checks that consume a change without importing it, selected by what changed. Each row names the CI job or step it
  * stands in for. `when.paths` matches changed paths; `when.tests` matches a reached test file (changed or importing),
  * or names a windows-native step list; `when.changed` is a predicate over every changed path. A row with `tests` adds
- * those test files to the sharded test run; a row with `check` runs that check; `requires` names the tools its tests or
+ * those test files to the test run; a row with `check` runs that check; `requires` names the tools its tests or
  * check need, without which they would skip or cannot run; a row with `ciOnly` runs nothing here and says why.
  */
 export const CONSUMERS: ConsumerRow[] = [
   {
     name: 'installer and source install',
-    ci: 'tests (node): tests/scripts/source-install.test.ts runs make source-install; tests/install',
+    ci: 'tests: tests/scripts/source-install.test.ts runs make source-install; tests/install',
     when: { paths: ['packages/myco/scripts/**', 'Makefile', 'docs/install.sh', 'docs/install.ps1', 'packages/myco-shared/**'] },
     tests: ['tests/install/**', 'tests/scripts/source-install.test.ts'],
     requires: ['pwsh', 'cc', 'shellcheck'],
   },
   {
     name: 'test runner consumers',
-    ci: 'tests (node): tests/scripts exercise the runner and its tooling through subprocesses',
+    ci: 'tests: tests/scripts exercise the runner and its tooling through subprocesses',
     when: { paths: ['scripts/**'] },
     tests: ['tests/scripts/**'],
   },
@@ -66,26 +68,26 @@ export const CONSUMERS: ConsumerRow[] = [
   },
   {
     name: 'native Deployment lifecycle',
-    ci: 'tests (node, full run): tests/server/local-lifecycle-*.test.ts, which boot a native Deployment',
+    ci: 'tests: tests/server/local-lifecycle-*.test.ts, which boot a native Deployment',
     when: { paths: ['packages/myco-server/src/**'] },
     tests: ['tests/server/local-lifecycle-inspection.test.ts', 'tests/server/local-lifecycle-prepare.test.ts', 'tests/server/local-lifecycle-preserve.test.ts'],
   },
   {
     name: 'harness configuration',
-    ci: 'tests (node, full run): tests/member, tests/hooks and tests/symbionts run hooks through each harness\'s generated configuration',
+    ci: 'tests: tests/member, tests/hooks and tests/symbionts run hooks through each harness\'s generated configuration',
     when: { paths: ['packages/myco/src/symbionts/manifests/**', 'packages/myco/src/symbionts/templates/**', 'packages/myco/src/symbionts/manifest-schema.ts',
       'packages/myco/src/symbionts/manifests.generated.ts', 'packages/myco/src/hooks/hook-config.generated.ts', 'packages/myco/scripts/gen-hook-config.ts'] },
     tests: ['tests/member/**', 'tests/hooks/**', 'tests/symbionts/**'],
   },
   {
     name: 'dashboard consumers',
-    ci: 'tests (dom): tests/myco-server-ui render the dashboard through App, which reaches a changed component through layers no direct import shows',
+    ci: 'tests: tests/myco-server-ui render the dashboard through App, which reaches a changed component through layers no direct import shows',
     when: { paths: ['packages/myco-server/ui/src/**', 'packages/myco/scripts/gen-ui-assets.ts'] },
     tests: ['tests/myco-server-ui/**'],
   },
   {
     name: 'member doctor CLI consumers',
-    ci: 'tests (node): member CLI doctor dispatch and entry contracts',
+    ci: 'tests: member CLI doctor dispatch and entry contracts',
     when: { paths: ['packages/myco/src/cli/member-doctor.ts', 'packages/myco/src/cli/doctor-member.ts', 'packages/myco/src/cli/doctor-output.ts', 'packages/myco/src/cli/doctor-capture.ts'] },
     tests: ['tests/cli/doctor-home.test.ts', 'tests/cli/member-machine-verbs.test.ts', 'tests/cli/member-reads-dispatch.test.ts', 'tests/cli/runtime-redirect.test.ts', 'tests/cli/retired-verbs.test.ts', 'tests/entries/windows-arm64-entry.test.ts', 'tests/member/repository-ownership.test.ts'],
   },
@@ -117,7 +119,7 @@ export const CONSUMERS: ConsumerRow[] = [
   {
     name: 'dashboard screens',
     ci: 'ui-screens: Playwright dashboard checks',
-    when: { paths: [...DASHBOARD_SCREEN_DIRS.map((dir) => `${dir}**`), 'packages/myco-shared/**'] },
+    when: { paths: [...DASHBOARD, 'packages/myco-shared/**'] },
     check: 'screens',
     requires: ['chromium'],
   },
@@ -147,7 +149,7 @@ export const CONSUMERS: ConsumerRow[] = [
   },
   {
     name: 'Windows contracts',
-    ci: 'windows-native: Windows smoke contracts, Full Windows unit contracts, Execute Windows native contract',
+    ci: 'windows-native: Windows unit contracts, Execute Windows native contract',
     when: { tests: 'windows-native', paths: ['tests/helpers/windows-native-contract.ts'] },
     ciOnly: 'it runs on Windows',
   },
@@ -218,7 +220,7 @@ export function planConsumers({ hasTool, ...input }: ConsumerInputs & { hasTool:
     else runnable.push(row);
   }
   // Playwright runs every screen when no filename filters are supplied.
-  const screenFiles = requiresAllDashboardScreens(input.changed) ? [] : DASHBOARD_SCREEN_SMOKE_FILES;
+  const screenFiles = input.changed.some((file) => DASHBOARD.some((folder) => pathMatches(folder, file))) ? [] : SHELL_SCREENS;
   return { rows: runnable, notRun, screenFiles };
 }
 
@@ -229,7 +231,7 @@ export function rowTestFiles(row: ConsumerRow, files: string[]): string[] {
 
 /**
  * Runs each failing item again by itself, one after another. An item that fails again stays failed; one that passes is
- * reported as having failed in its shard and passed when run again, so it is named on the final line, not hidden.
+ * reported as having failed beside others and passed when run alone, so it is named on the final line, not hidden.
  */
 export async function retryAlone({ failing, runAlone }: { failing: Iterable<string>; runAlone: (item: string) => Promise<boolean> }): Promise<{ confirmed: string[]; passedOnRerun: string[] }> {
   const confirmed: string[] = [];
@@ -299,16 +301,16 @@ export function parseArgs(argv: string[], cpus: number): { skipImporters: boolea
     if (arg === '--skip-importers') options.skipImporters = true;
     else if (arg === '--jobs' || arg.startsWith('--jobs=')) {
       const value = arg.includes('=') ? arg.slice('--jobs='.length) : argv[++index];
-      if (!/^[1-9]\d*$/.test(value ?? '')) throw new Error(`--jobs takes a positive whole number of test shards, not ${value}`);
+      if (!/^[1-9]\d*$/.test(value ?? '')) throw new Error(`--jobs takes a positive whole number of test files to run at once, not ${value}`);
       options.jobs = Number(value);
-    } else throw new Error(`Unknown check:pr option ${arg}; options are --skip-importers and --jobs <shards>`);
+    } else throw new Error(`Unknown check:pr option ${arg}; options are --skip-importers and --jobs <files at once>`);
   }
   return options;
 }
 
-/** The final line: counts, what failed in its shard and passed when run again, and anything not run here and why. */
+/** The final line: counts, what failed beside others and passed when run alone, and anything not run here and why. */
 export function summaryLine({ passed, failed, seconds, base, notRun, passedOnRerun = [] }: { passed: number; failed: number; seconds: number; base: string; notRun: Array<{ what: string; why: string }>; passedOnRerun?: string[] }): string {
-  const rerun = passedOnRerun.length ? `; failed in its shard, passed when run again: ${passedOnRerun.join(', ')}` : '';
+  const rerun = passedOnRerun.length ? `; failed beside others, passed when run alone: ${passedOnRerun.join(', ')}` : '';
   const tail = notRun.length ? `; not run here: ${notRun.map(({ what, why }) => `${what} (${why})`).join('; ')}` : '';
   return `check:pr: ${passed} passed, ${failed} failed in ${seconds} s (base ${base.slice(0, 9)})${rerun}${tail}`;
 }

@@ -33,8 +33,7 @@ test-results/
 
 .context/
 
-# Test runner output (JUnit XML per phase, written by scripts/run-bun-tests.ts
-# so failures are programmatically discoverable without scrolling 4,900+ lines)
+# Build and test output: scripts/run-tests.ts leaves each test file's log and time here
 target/
 
 # Myco managed (machine-specific)

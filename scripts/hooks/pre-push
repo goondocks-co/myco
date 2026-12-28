@@ -1,8 +1,8 @@
 #!/bin/sh
-# Runs the build job's two line gates before a push costs a CI round. A push that only deletes refs skips them.
+# Runs the build job's check of added tests before a push costs a CI round. A push that only deletes refs skips it.
 pushes=0
 while read -r _ sha _; do [ "$sha" = 0000000000000000000000000000000000000000 ] || pushes=1; done
 [ "$pushes" = 1 ] || exit 0
 BASE_SHA=$(git merge-base HEAD origin/main) || exit 0
 export BASE_SHA
-npm run --silent check:test-budget && npm run --silent check:test-additions
+npm run --silent check:test-additions

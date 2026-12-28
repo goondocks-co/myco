@@ -283,7 +283,7 @@ describe('many hooks in a repository still joining (G4d, with pending capture)',
     expect({ overlaps, joins, requested: requested(), pending: listPending({ mycoHome, now: Date.now() }) }).toEqual({ overlaps: 0, joins: 1, requested: [], pending: [] });
     const delivered = (rig.env.sqlite.query(`SELECT event_id FROM events WHERE kind = 'prompt'`).all() as Array<{ event_id: string }>).map((r) => r.event_id);
     expect(delivered.sort()).toEqual([...sent].sort());
-  }, 60_000);
+  });
 });
 
 describe('myco member auto-join', () => {

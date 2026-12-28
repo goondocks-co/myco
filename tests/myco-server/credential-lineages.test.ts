@@ -111,5 +111,5 @@ describe('credential lineage heads', () => {
       expect((await countOf(db, ADA, NOW + 2)).liveCredentials).toBe(2);
       await expect(authorizeTool(memberTool(db, during.tokenId, ADA, 'machine_3'), LIST, { op: 'list' }, 'myco_spores', 'list')).resolves.toMatchObject({ kind: 'authorized' });
     });
-  }, 120_000);
+  });
 });

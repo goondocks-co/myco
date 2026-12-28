@@ -123,7 +123,7 @@ increase. Replace plan and ceiling assertions with coverage of the reads and wri
 
 Parity scenarios belong in `tests/parity/scenarios/`, registered in `tests/parity/parity.test.ts`; standalone
 parity test files are not the CI entry. Use `ageRows` from the parity harness to age rows past a TTL.
-`npm run check:pr` runs all self-hosted parity shards when its selection reaches parity.
+`npm run check:pr` runs all self-hosted parity scenarios when its selection reaches parity.
 Run changed scenarios on Cloudflare as well when target behavior differs.
 
 Dashboard screens (`tests/ui-screens/`) run in CI and assert visible text. When changing or removing visible text,
@@ -140,12 +140,12 @@ Keep credentials out of output and copies. Keep real session identifiers and abs
 
 Keep edits within the assigned ownership scope. Coordinate shared operations before changing another area's
 module; new SQL still belongs in a file named for its operation, not its implementation lane.
-In `scripts/test-durations.json`, edit only weights belonging to your changes. Current weight and shard policy
-is in [CI](ci.md); run `node scripts/check-test-shards.ts` after test catalogue changes.
+`scripts/test-durations.json` only shares the test files out among the CI jobs. A new file needs no entry there; see
+[CI](ci.md).
 
 Run `npm run check:pr` once on the final commit and paste its whole final line in the report. It includes importing
-tests, generated consumers and the selected self-hosted parity shards. The Cloudflare parity target is CI-only
-in this command. Do not run whole test directories on top. Name any shard failure that passed alone,
+tests, generated consumers and self-hosted parity when it is selected. The Cloudflare parity target is CI-only
+in this command. Do not run whole test directories on top. Name any failure that passed when run alone,
 whether the change reaches it, checks not run and why, and CI-only coverage. The filesystem-fence-eintr and
 test-temp-fence checks can fail from worktrees under `~/.local/share`; distinguish a confirmed location-dependent
 failure from a change failure. Report the behavior asserted by each changed test and any unmet rule.

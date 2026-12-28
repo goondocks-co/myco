@@ -52,7 +52,7 @@ describe.each(['native', 'D1'])('%s embedding work journal', (target) => {
       expect((await reconcileEmbedding(context, 'p', NOW)).processed).toBe(1);
       expect(await hasEmbeddingWork(db, 'p', MODEL, NOW)).toBe(false);
     });
-  }, 30_000);
+  });
 
   test('source writes and journal invalidation commit or roll back together', async () => {
     await withEmbeddingStore(target, async (db) => {
@@ -70,5 +70,5 @@ describe.each(['native', 'D1'])('%s embedding work journal', (target) => {
       await db.prepare("UPDATE plans SET content='changed' WHERE project_id='p' AND plan_key='committed'").run();
       expect(await hasEmbeddingWork(db, 'p', MODEL, NOW)).toBe(true);
     });
-  }, 30_000);
+  });
 });

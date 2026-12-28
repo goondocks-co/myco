@@ -84,5 +84,5 @@ describe.each(['native', 'D1'])('%s embedding scheduling and switch authority', 
       expect(await readSwitch(db)).toMatchObject({ id: 'sw', state: 'building' });
       expect(await calibrationPending(db, 'p', SWITCHED, NOW)).toBe(true);
     });
-  }, 60_000);
+  });
 });

@@ -1,8 +1,8 @@
 # Test temp isolation
 
 Use `npm test -- <files>` for focused runs and `npm test` for the full suite.
-Watch, parity, Node, jsdom and the Windows CI contracts use the same runner.
-Screen tests use `run-test-command.mjs`, which shares its temp root, sandbox
+Parity, dashboard and the Windows CI contracts use the same runner.
+Screen tests use `run-test-command.ts`, which shares its temp root, sandbox
 home and exit gate. Bundle generation runs inside the Bun test runner's root.
 Set `PLAYWRIGHT_BROWSERS_PATH` to an installed browser directory for screen
 tests. CI installs and caches Chromium at `target/playwright-browsers` with
@@ -11,10 +11,6 @@ that explicit setting; browser lookup does not depend on the sandbox home.
 folder of its main checkout, so one installed browser serves every worktree.
 The retained `tests/setup/vitest.ts` is loaded by the Bun jsdom setup; there
 is no separate active Vitest runner in this checkout.
-CI shard discovery uses the command wrapper; parity manifests return on
-stdout through the Bun runner rather than writing into another run's root.
-Discovery reports stay in the audit's scratch directory and preserve the
-enclosing test runner's reports.
 
 The runner creates one `mt-*` root before starting any test runtime. Its
 preloads establish a fallback root before sandbox creation for direct test

@@ -512,7 +512,7 @@ describe('transcript fault/resume differential', () => {
           expect(importSnapshot(r.env.env.sqlite), `${kind} ${persistent} request ${index}`).toEqual(baseline);
         } finally { r.restore(); }
       }
-    }, 60_000);
+    });
   }
 
   it('stops, sending nothing, when the membership leaves the machine as the import runs', async () => {

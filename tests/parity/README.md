@@ -18,7 +18,8 @@ target starts `wrangler dev`, so leave it to CI, which runs every scenario on bo
 
 Write `scenarios/<feature>.ts` exporting a `ParityScenario` (`harness.ts`);
 `parity.test.ts` runs every scenario a file there exports, so there is no list
-to edit. Give it a weight under `parity` in `scripts/test-durations.json`. A
+to edit. A slow one can have a weight for each store under `parity` in
+`scripts/test-durations.json`, which shares the runs out among the CI jobs. A
 scenario receives a `ParityTarget`; a paired scenario receives two separately
 booted targets. `clients/capture.ts` supplies blobs, transcripts, real context answers and delivery,
 public publication readiness and claimed-card preparation. `withRecallSettings`

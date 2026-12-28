@@ -250,7 +250,7 @@ describe('waiting repositories in one folder', () => {
       expect([await leaf('capture.quiet_folders'), await r.report(41, around)]).toEqual([{}, { persisted: true }]);
       expect((await r.waiting()).alone).toEqual(['s1', 's41']);
     } finally { await r.close(); }
-  }, 60_000);
+  });
 
   it('tells a folder\'s name to the person the machine belongs to, and to no other caller', async () => {
     const r = await folderRig(), named = folder('unmistakable');
@@ -277,5 +277,5 @@ describe('waiting repositories in one folder', () => {
         accessKey: await toldOver(bearer((await issueExternalGrant(r.db, { projectId: 'proj_1' }, 'bot', PRINCIPAL.id, r.now)).key), machineReads),
       }).toEqual({ themselves: ['/api/uncaptured', '/api/machines/machine_2/settings'], theirMachine: ['/members/settings'], administrator: [], member: [], anothersMachine: [], sandbox: [], runner: [], accessKey: [] });
     } finally { await r.close(); }
-  }, 60_000);
+  });
 });

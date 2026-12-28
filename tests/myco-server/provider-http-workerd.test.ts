@@ -57,7 +57,7 @@ beforeAll(async () => {
   expect((await runtime.dispatchFetch('https://fixture.invalid/embedding')).status).toBe(503);
   expect(await writer.setLeaf('embedding.base_url', 'https://custom.invalid', 'operator', Date.now())).toMatchObject({ applied: false, refusal: { detail: expect.stringContaining('uses its own endpoint') } });
   await secrets.put('openrouter', 'synthetic-provider-key', 'operator', Date.now());
-}, 120_000);
+});
 afterAll(async () => {
   await runtime?.dispose();
   if (upstream?.listening) await new Promise<void>((resolve, reject) => upstream.close(error => error ? reject(error) : resolve()));

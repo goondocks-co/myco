@@ -413,7 +413,7 @@ echo '${JSON.stringify(identity)}'
     db.close();
     fs.rmSync(root, { recursive: true, force: true });
   }
-}, 60_000);
+});
 
 /** One server with a command to leave working, whatever stopped it. */
 function waysOut() {
@@ -461,7 +461,7 @@ function waysOut() {
 const wayOut = (name: string, run: (ways: ReturnType<typeof waysOut>) => Promise<void>) => it.skipIf(process.platform === 'win32')(`leaves a working command after ${name}`, async () => {
   const ways = waysOut();
   try { await run(ways); } finally { ways.end(); }
-}, 60_000);
+});
 
 wayOut('a lost answer', async ({ begin, unavailable }) => {
   const equal = begin('equal');

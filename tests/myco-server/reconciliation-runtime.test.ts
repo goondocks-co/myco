@@ -17,7 +17,7 @@ beforeAll(async () => {
         catch (error) { return Response.json({ error: String(error.stack) }, { status: 500 }); } } };` },
     { type: 'ESModule', path: 'vectors.js', contents: await built.outputs[0]!.text() },
   ], compatibilityDate: '2026-08-01', d1Databases: BINDINGS, resourcePersistencePath: await schemaD1Root(BINDINGS) }));
-}, 120_000);
+});
 
 afterAll(async () => { await mf?.dispose(); });
 
@@ -25,5 +25,5 @@ for (const [i, name] of RECONCILIATION_CASES.entries()) {
   it(`workerd D1: ${name}`, async () => {
     const response = await mf!.dispatchFetch(`http://reconcile/?db=${BINDINGS[i]}&case=${encodeURIComponent(name)}`);
     expect({ status: response.status, body: await response.json() }).toEqual({ status: 200, body: { passed: true } });
-  }, 60_000);
+  });
 }

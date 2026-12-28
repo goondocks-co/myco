@@ -886,6 +886,6 @@ describe('the budget a run is held to', () => {
         else process.env.PATH = previousPath;
         rmSync(scratch, { recursive: true, force: true });
       }
-    }, 15_000);
+    });
   }
 });
