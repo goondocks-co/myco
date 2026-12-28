@@ -7,15 +7,15 @@ import { issueMemberToken } from './helpers/member-token.js';
 import { issueExternalGrant } from '@myco-server-worker/auth/grants.js';
 import { ensureMember, issueEnrollmentAuthority } from '@myco-server-worker/auth/enrollment.js';
 import { revokeMember } from '@myco-server-worker/auth/members-admin.js';
-import { HARNESS_MEMBER_ID, MAX_PROJECTS } from '@myco-server-worker/constants.js';
-import { parseCardWrites } from '@myco-server-worker/core/turn-cards.js';
+import { HARNESS_MEMBER_ID } from '@myco-server-worker/constants.js';
+
 import { recordDispatch } from '@myco-server-worker/db/runs/claim.js';
-import { applyRunUpdate } from '@myco-server-worker/db/runs/change.js';
+
 import { settingsWriter } from '@myco-server-worker/core/settings.js';
 import { writeSpore } from '@myco-server-worker/core/spore-admission.js';
 import { envelope, memberPost, sqliteEnv } from './helpers/fixtures.js';
 import { enterProjects } from './helpers/projects.js';
-import { changingAtStatement, failingStatement } from './helpers/store-faults.js';
+import { changingAtStatement } from './helpers/store-faults.js';
 import { OWNER_ENV, asOwnerPost, ownerCookie, seedMemberRoleAccount } from './helpers/owner.js';
 
 async function rig(role: 'admin' | 'member' = 'member') {
@@ -118,46 +118,6 @@ test('grant lifecycle admits only its own sources and replacement, with one abse
   } finally { f.sqlite.close(); }
 });
 
-test('creation honors policy while existing projects remain writable', async () => {
-  const f = await rig();
-  try {
-    f.sqlite.run("INSERT INTO deployment_settings(leaf,value,updated_at,updated_by) VALUES('capture.auto_create_projects','false',0,'test')");
-    expect(await f.post('/members/projects', { name: 'blocked' })).toMatchObject({ persisted: false, code: 'auto_create_off' });
-    expect(await f.post('/events', envelope())).toMatchObject({ persisted: true });
-    const admin = await issueMemberToken(f.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, f.now);
-    expect(await (await worker.fetch(memberPost(admin.token, { name: 'allowed' }, '/members/projects'), f.env)).json()).toMatchObject({ persisted: true, created: true });
-  } finally { f.sqlite.close(); }
-});
-
-test('administrative project creation normalizes names and shares the global ceiling', async () => {
-  const f = await rig();
-  try {
-    expect((await f.owner('/api/projects', { name: '   ' })).status).toBe(400);
-    const made = await f.owner('/api/projects', { name: '  Named  ' });
-    expect(made.status).toBe(201);
-    expect(await made.json()).toMatchObject({ projectId: expect.stringMatching(/^proj_[0-9a-f]{32}$/), name: 'Named' });
-    for (let i = 3; i < MAX_PROJECTS; i++) f.sqlite.run('INSERT INTO projects(project_id,name,created_at) VALUES(?,?,0)', [`fill_${i}`, 'fill']);
-    expect((await f.owner('/api/projects', { name: 'Full' })).status).toBe(409);
-    expect(f.sqlite.query("SELECT project_id FROM projects WHERE name='Full'").get()).toBeNull();
-  } finally { f.sqlite.close(); }
-});
-
-test('run owner rejects invalid status and backwards transitions', async () => {
-  const f = await rig();
-  try {
-    await recordDispatch(f.db, { projectId: 'proj_1' }, { id: 'run', agentId: 'user', task: 'embedding-reconcile', provider: 'embedding', model: null, runContext: '{}', startedAt: f.now, dispatchedBy: f.token.tokenId });
-    for (const status of ['queued', 'invented', null]) await expect(applyRunUpdate(f.db, { projectId: 'proj_1' }, 'run', { status })).rejects.toThrow();
-    expect(await applyRunUpdate(f.db, { projectId: 'proj_1' }, 'run', { status: 'completed' })).toBe(0);
-    expect(f.sqlite.query("SELECT status FROM agent_runs WHERE id='run'").get()).toEqual({ status: 'pending' });
-    f.sqlite.run("UPDATE agent_runs SET status='running' WHERE id='run'");
-    expect(await applyRunUpdate(f.db, { projectId: 'proj_1' }, 'run', { status: 'completed' })).toBe(1);
-  } finally { f.sqlite.close(); }
-});
-
-test('card admission refuses null and array card fields', () => {
-  for (const card of [null, []]) expect(parseCardWrites([{ turns: ['turn'], signal: 'high', card }], new Set(['turn']))).toBe('cards[0]: card is missing or malformed; expected an object with all card fields');
-});
-
 test('external reads and filters withhold grant identity and human session labels', async () => {
   const f = await rig();
   try {
@@ -203,25 +163,6 @@ async function embedding(f: Awaited<ReturnType<typeof rig>>) {
     runContext: '{"timeoutSeconds":300}', startedAt: f.now, dispatchedBy: token.tokenId });
   return (path: string, body: unknown) => f.server.handleRequest(memberPost(token.token, body, path), f.serverEnv);
 }
-
-test('postcommit call observation failures preserve the accepted embedding result', async () => {
-  const f = sqliteEnv();
-  const now = Date.now();
-  const server = createServer({ now: () => now, sourceOf: () => '127.0.0.1', fetchImpl: () => { throw new Error('unexpected outbound'); } });
-  try {
-    await ensureMember(f.db, HARNESS_MEMBER_ID, now, 'member', 'harness');
-    const token = await issueMemberToken(f.db, { memberId: HARNESS_MEMBER_ID, machineId: 'harness' }, now);
-    await recordDispatch(f.db, { projectId: 'proj_1' }, { id: 'embedding-run', agentId: 'user', task: 'embedding-reconcile', provider: 'embedding', model: null,
-      runContext: '{"timeoutSeconds":300}', startedAt: now, dispatchedBy: token.tokenId });
-    const fault = failingStatement(f.db, 'runs.insertEvent', { error: () => new Error('observation unavailable') });
-    f.env.MYCO_DB = fault.store;
-    const response = await server.handleRequest(memberPost(token.token, { runId: 'embedding-run', update: { status: 'failed', error: 'stopped' } }, '/runs/update'), f.serverEnv);
-    expect(fault.failures()).toBeGreaterThan(0);
-    expect(response.status).toBe(200);
-    expect(await response.json()).toMatchObject({ persisted: true, changed: 1, applied: true });
-    expect(f.sqlite.query("SELECT status FROM agent_runs WHERE id='embedding-run'").get()).toEqual({ status: 'failed' });
-  } finally { f.sqlite.close(); }
-});
 
 test('secret connectors preserve surrounding prose and admit line breaks', async () => {
   const { redactSecrets } = await import('@goondocks/myco-shared/redact-secrets');

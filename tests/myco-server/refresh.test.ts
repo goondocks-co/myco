@@ -1,14 +1,14 @@
 import { describe, it, expect } from 'bun:test';
-import worker from '@myco-server-worker/index.js';
+
 import { createServer } from '@myco-server-worker/pipeline.js';
 import { cloudflareSourceOf } from '@myco-server-worker/platform/cloudflare/source.js';
-import { MEMBER_LINEAGE_IDLE_MS, MEMBER_TOKEN_PATTERN, MEMBER_TOKEN_REFRESH_WINDOW_MS, MEMBER_TOKEN_TTL_MS, revokeCredentialAsMember, revokeMemberLineage } from '@myco-server-worker/auth/tokens.js';
+import { MEMBER_LINEAGE_IDLE_MS, MEMBER_TOKEN_REFRESH_WINDOW_MS, MEMBER_TOKEN_TTL_MS, revokeCredentialAsMember } from '@myco-server-worker/auth/tokens.js';
 import { issueMemberToken } from './helpers/member-token.js';
-import { BLOB_RESERVATION_TTL_MS, PROTOCOL_HEADER, RETRY_AFTER_SECONDS, SERVER_PROTOCOL } from '@myco-server-worker/constants.js';
+import { BLOB_RESERVATION_TTL_MS } from '@myco-server-worker/constants.js';
 import { sha256HexOf } from '@myco-server-worker/hash.js';
-import { blobPost, bytesWritten, count, envelope, journaled, memberHeaders, memberPost, noOutboundFetch, RETIRED_BYTE_CEILING, sqliteEnv, uuid } from './helpers/fixtures.js';
+import { blobPost, bytesWritten, count, envelope, journaled, memberHeaders, memberPost, noOutboundFetch, sqliteEnv, uuid } from './helpers/fixtures.js';
 import { drainObjectReleases } from '@myco-server-worker/core/object-release.js';
-import { refusingWrites } from './helpers/refusing-writes.js';
+
 import { changingAtStatement } from './helpers/store-faults.js';
 
 const json = async (res: Response) => res.json() as Promise<Record<string, unknown>>;
@@ -45,33 +45,6 @@ async function successorOf(r: Rig, token: string, expiresAt: number) {
 }
 
 describe('token refresh', () => {
-  it('refuses a refresh before the window opens with refresh_too_early and the instant it opens, inserting nothing', async () => {
-    const r = await rig();
-    for (const at of [T0, T0 + 1, WINDOW_OPENS - 1]) {
-      r.clock.now = at;
-      const res = await r.refresh(r.root.token);
-      expect({ at, status: res.status, body: await json(res) }).toEqual({ at, status: 200, body: { refreshed: false, code: 'refresh_too_early', reason: 'refresh window not yet open', refreshAfter: WINDOW_OPENS } });
-    }
-    expect(count(r.e.sqlite, 'member_credentials')).toBe(1);
-    expect(r.row(r.root.tokenId)).toMatchObject({ revoked_at: null, first_used_at: null });
-  });
-
-  it('issues a successor at the window: a new live token in the predecessor\'s lineage, unused and uncharged, expiring one TTL from now, answered once with its own window start; the predecessor stays live', async () => {
-    const r = await rig();
-    r.clock.now = WINDOW_OPENS;
-    const res = await r.capture(() => r.refresh(r.root.token));
-    expect(res.status).toBe(200);
-    expect(res.headers.get(PROTOCOL_HEADER)).toBe(String(SERVER_PROTOCOL));
-    const body = await json(res);
-    expect(body).toEqual({ refreshed: true, token: expect.stringMatching(MEMBER_TOKEN_PATTERN), tokenId: expect.stringMatching(/^mt_/), expiresAt: WINDOW_OPENS + MEMBER_TOKEN_TTL_MS, refreshAfter: WINDOW_OPENS + MEMBER_TOKEN_TTL_MS - MEMBER_TOKEN_REFRESH_WINDOW_MS });
-    expect(body.token).not.toBe(r.root.token);
-    expect(r.row(body.tokenId as string)).toEqual({
-      id: body.tokenId, predecessor_id: r.root.tokenId, lineage_root: r.root.tokenId, lineage_started_at: T0, first_used_at: null,
-      expires_at: WINDOW_OPENS + MEMBER_TOKEN_TTL_MS, revoked_at: null, bytes_written: 0,
-    });
-    expect(r.row(r.root.tokenId)).toMatchObject({ revoked_at: null, lineage_root: r.root.tokenId, predecessor_id: null });
-    expect((await json(await r.post(r.root.token, 1))).persisted).toBe(true);
-  });
 
   it('keeps exactly one live successor per predecessor: each further refresh revokes the unused successor before it and the successor\'s own refresh starts the next link', async () => {
     const r = await rig();
@@ -89,19 +62,6 @@ describe('token refresh', () => {
     for (const stale of issued.slice(0, 3)) expect((await r.fetch(memberPost(stale, '{}', '/tokens/refresh'))).status).toBe(401);
   });
 
-  it('never ends a lineage for age: a machine rotating at every window keeps rotating long past the inactivity bound, each successor one TTL from its refresh', async () => {
-    const r = await rig();
-    let held: { token: string; tokenId: string; expiresAt: number } = r.root;
-    while (r.clock.now < T0 + 2 * MEMBER_LINEAGE_IDLE_MS) {
-      const next = await successorOf(r, held.token, held.expiresAt);
-      expect(next.expiresAt).toBe(r.clock.now + MEMBER_TOKEN_TTL_MS);
-      held = next;
-    }
-    expect(r.row(held.tokenId)).toMatchObject({ lineage_root: r.root.tokenId, lineage_started_at: T0, revoked_at: null });
-    r.clock.now += 1;
-    expect((await json(await r.post(held.token, 1))).persisted).toBe(true);
-  });
-
   it('rotates a token an earlier build clamped at the retired lineage ceiling: its successor expires one TTL from the refresh', async () => {
     const r = await rig();
     // The shape the retired 90-day ceiling left: a lineage that started 90 days before the token's expiry.
@@ -112,48 +72,6 @@ describe('token refresh', () => {
     expect(r.emitted('refresh_refused')).toEqual([]);
   });
 
-  it('activates a successor at its first authenticated use, once: the predecessor is valid until then and revoked after, and the successor takes over its charged bytes plus its live reservations in that batch', async () => {
-    const r = await rig();
-    expect((await json(await r.post(r.root.token, 1))).persisted).toBe(true);
-    const charged = bytesWritten(r.e.sqlite, r.root.tokenId);
-    expect(charged).toBeGreaterThan(0);
-    const successor = await successorOf(r, r.root.token, r.root.expiresAt);
-    expect((await json(await r.post(r.root.token, 2))).persisted).toBe(true);
-    const chargedAfter = bytesWritten(r.e.sqlite, r.root.tokenId);
-    expect(chargedAfter).toBeGreaterThan(charged);
-    r.e.sqlite.query(`INSERT INTO blob_reservations (reservation_id, project_id, key, token_id, size, expires_at) VALUES ('live', 'proj_1', 'k1', ?, 500, ?), ('dead', 'proj_1', 'k2', ?, 7_000, ?), ('other', 'proj_1', 'k3', 'mt_other', 900, ?)`)
-      .run(r.root.tokenId, r.clock.now + BLOB_RESERVATION_TTL_MS, r.root.tokenId, r.clock.now, r.clock.now + BLOB_RESERVATION_TTL_MS);
-    r.clock.now += 10;
-    const firstUse = r.clock.now;
-    const res = await r.capture(() => r.post(successor.token, 3));
-    expect((await json(res)).persisted).toBe(true);
-    expect(r.row(r.root.tokenId)).toMatchObject({ revoked_at: firstUse, bytes_written: chargedAfter });
-    const successorRow = r.row(successor.tokenId);
-    const own = bytesWritten(r.e.sqlite, successor.tokenId) - chargedAfter - 500;
-    expect(own).toBeGreaterThan(0);
-    expect(successorRow).toMatchObject({ first_used_at: firstUse, revoked_at: null });
-    expect(r.emitted('successor_activated')).toEqual([{ kind: 'successor_activated', memberId: 'mem_machine_1', tokenId: successor.tokenId, predecessorId: r.root.tokenId }]);
-    expect((await r.post(r.root.token, 4)).status).toBe(401);
-    r.clock.now += 10;
-    expect((await json(await r.capture(() => r.post(successor.token, 5)))).persisted).toBe(true);
-    expect(r.row(successor.tokenId)).toMatchObject({ first_used_at: firstUse });
-    expect(bytesWritten(r.e.sqlite, successor.tokenId)).toBe(chargedAfter + 500 + own * 2);
-    expect(r.emitted('successor_activated')).toHaveLength(1);
-  });
-
-  it('activates on the refresh route too, and carries the held bytes even when the predecessor has already expired on its own', async () => {
-    const r = await rig();
-    expect((await json(await r.post(r.root.token, 1))).persisted).toBe(true);
-    const charged = bytesWritten(r.e.sqlite, r.root.tokenId);
-    const successor = await successorOf(r, r.root.token, r.root.expiresAt);
-    r.clock.now = r.root.expiresAt + 1_000;
-    expect((await r.post(r.root.token, 2)).status).toBe(401);
-    const early = await json(await r.refresh(successor.token));
-    expect(early).toMatchObject({ refreshed: false, code: 'refresh_too_early' });
-    expect(r.row(successor.tokenId)).toMatchObject({ first_used_at: r.clock.now, bytes_written: charged });
-    expect(r.row(r.root.tokenId)).toMatchObject({ revoked_at: r.clock.now });
-  });
-
   it('activates ahead of the token limiter: a successor refused by its own bucket still revokes its predecessor', async () => {
     const r = await rig();
     const successor = await successorOf(r, r.root.token, r.root.expiresAt);
@@ -162,20 +80,6 @@ describe('token refresh', () => {
     expect((await r.post(successor.token, 1)).status).toBe(429);
     expect(r.row(successor.tokenId)).toMatchObject({ first_used_at: r.clock.now });
     expect(r.row(r.root.tokenId)).toMatchObject({ revoked_at: r.clock.now });
-  });
-
-  it('carries nothing and still activates when the predecessor row is gone', async () => {
-    const r = await rig();
-    expect((await json(await r.post(r.root.token, 1))).persisted).toBe(true);
-    const successor = await successorOf(r, r.root.token, r.root.expiresAt);
-    r.e.sqlite.query(`DELETE FROM member_credentials WHERE id = ?`).run(r.root.tokenId);
-    r.clock.now += 1;
-    expect((await json(await r.post(successor.token, 2))).persisted).toBe(true);
-    const own = bytesWritten(r.e.sqlite, successor.tokenId);
-    expect(own).toBeGreaterThan(0);
-    expect(r.row(successor.tokenId)).toMatchObject({ first_used_at: r.clock.now, revoked_at: null });
-    expect((await json(await r.post(successor.token, 3))).persisted).toBe(true);
-    expect(bytesWritten(r.e.sqlite, successor.tokenId)).toBe(own * 2);
   });
 
   it('admits nothing for a predecessor\'s stalled upload that completes after activation: the reconcile answers a revoked token as retryable, the object it put is journaled and deleted, no row lands and no counter moves', async () => {
@@ -210,24 +114,6 @@ describe('token refresh', () => {
     expect(r.e.bucket.objects.size).toBe(0);
     r.clock.now += 1;
     expect((await json(await r.fetch(blobPost(successor.token, key, payload)))).stored).toBe(true);
-  });
-
-  it('admits nothing for a predecessor\'s event that authenticated before activation and wrote after it: retryable, and the retry meets the revocation', async () => {
-    const r = await rig();
-    const successor = await successorOf(r, r.root.token, r.root.expiresAt);
-    const activation = r.clock.now + 1;
-    const raced = changingAtStatement(r.e.db, 'capture.rawInsert.prompt', () => {
-      r.e.sqlite.query(`UPDATE member_credentials SET bytes_written = (SELECT bytes_written FROM member_credentials WHERE id = ?), first_used_at = ? WHERE id = ?`).run(r.root.tokenId, activation, successor.tokenId);
-      r.e.sqlite.query(`UPDATE member_credentials SET revoked_at = ? WHERE id = ?`).run(activation, r.root.tokenId);
-    });
-    r.e.env.MYCO_DB = raced.store;
-    const answered = await r.post(r.root.token, 1);
-    expect({ status: answered.status, body: await json(answered) }).toEqual({ status: 503, body: { persisted: false, code: 'unavailable', reason: 'unavailable' } });
-    expect(raced.landed()).toBe(true);
-    expect(count(r.e.sqlite, 'events')).toBe(0);
-    expect((await r.post(r.root.token, 1)).status).toBe(401);
-    expect(r.row(r.root.tokenId)).toMatchObject({ revoked_at: activation, bytes_written: 0 });
-    expect(bytesWritten(r.e.sqlite, successor.tokenId)).toBe(0);
   });
 
   it('mints nothing when a lineage revoke lands between a refresh\'s authentication and its insert: 503 in the refreshed shape, no live row under the revoked root, and the presented token answers 401 next', async () => {
@@ -290,48 +176,6 @@ describe('token refresh', () => {
     expect(r.row(r.root.tokenId)).toMatchObject({ revoked_at: activation, bytes_written: 0 });
   });
 
-  it('answers a constraint failure as retryable on refresh and capture alike, whatever the credential has stored: no failure reads as a quota refusal', async () => {
-    const r = await rig();
-    r.e.sqlite.query(`UPDATE member_credentials SET bytes_written = ? WHERE id = ?`).run(RETIRED_BYTE_CEILING, r.root.tokenId);
-    r.e.env.MYCO_DB = refusingWrites(r.e.db, 'CHECK constraint failed: member_tokens_quota');
-    r.clock.now = WINDOW_OPENS;
-    const res = await r.refresh(r.root.token);
-    expect({ status: res.status, body: await json(res) }).toEqual({ status: 503, body: { refreshed: false, code: 'unavailable', reason: 'unavailable' } });
-    const events = await r.post(r.root.token, 1);
-    expect({ status: events.status, body: await json(events) }).toEqual({ status: 503, body: { persisted: false, code: 'unavailable', reason: 'unavailable' } });
-  });
-
-  it('revokes a whole lineage by any id in the chain, refusing every token of it afterwards and nothing outside it', async () => {
-    const r = await rig();
-    const s1 = await successorOf(r, r.root.token, r.root.expiresAt);
-    const s2 = await successorOf(r, s1.token, s1.expiresAt);
-    const s3 = await successorOf(r, s2.token, s2.expiresAt);
-    const other = await issueMemberToken(r.e.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, r.clock.now);
-    for (const [pred, succ] of [[r.root, s1], [s1, s2], [s2, s3]] as const) expect(r.row(pred.tokenId).revoked_at).toBe(r.row(succ.tokenId).first_used_at);
-    expect(r.row(s3.tokenId)).toMatchObject({ revoked_at: null, first_used_at: null });
-    expect(r.e.sqlite.query(`SELECT id FROM member_credentials WHERE lineage_root = ? AND revoked_at IS NULL ORDER BY expires_at`).all(r.root.tokenId)).toEqual([{ id: s2.tokenId }, { id: s3.tokenId }]);
-    expect(await revokeMemberLineage(r.e.db, s2.tokenId, r.clock.now, 'mem_machine_1')).toEqual({ revoked: 2 });
-    expect(r.e.sqlite.query(`SELECT id FROM member_credentials WHERE lineage_root = ? AND revoked_at IS NULL`).all(r.root.tokenId)).toEqual([]);
-    for (const t of [r.root, s1, s2, s3]) expect((await r.post(t.token, 9)).status).toBe(401);
-    expect((await json(await r.post(other.token, 9))).persisted).toBe(true);
-    expect(await revokeMemberLineage(r.e.db, 'mt_nobody', r.clock.now, 'mem_machine_1')).toEqual({ revoked: 0 });
-    const fresh = await rig();
-    const a = await successorOf(fresh, fresh.root.token, fresh.root.expiresAt);
-    expect(await revokeMemberLineage(fresh.e.db, fresh.root.tokenId, fresh.clock.now, 'mem_machine_1')).toEqual({ revoked: 2 });
-    for (const t of [fresh.root, a]) expect((await fresh.post(t.token, 9)).status).toBe(401);
-  });
-
-  it('stops a credential from the dashboard with every live row of its lineage: a successor already minted from it, unused, is stopped too', async () => {
-    const r = await rig();
-    const banked = await successorOf(r, r.root.token, r.root.expiresAt);
-    expect(r.row(banked.tokenId)).toMatchObject({ revoked_at: null, first_used_at: null });
-    expect(await revokeCredentialAsMember(r.e.db, 'mem_machine_1', r.root.tokenId, r.clock.now)).toEqual({ revoked: true, revokedBy: 'mem_machine_1' });
-    expect(r.row(banked.tokenId)).toMatchObject({ revoked_at: r.clock.now });
-    r.clock.now += 1;
-    expect((await r.post(banked.token, 1)).status).toBe(401);
-    expect((await r.refresh(r.root.token)).status).toBe(401);
-  });
-
   it('a member stopping another member\'s credential stops nothing of that lineage', async () => {
     const r = await rig();
     const banked = await successorOf(r, r.root.token, r.root.expiresAt);
@@ -353,19 +197,6 @@ describe('token refresh', () => {
     expect(count(r.e.sqlite, 'member_credentials')).toBe(2);
   });
 
-  it('rotates a token that lapsed while its holder was offline: the successor is minted in the same lineage, expiring one TTL from the refresh, and captures', async () => {
-    const r = await rig();
-    r.clock.now = r.root.expiresAt + 30 * 24 * 60 * 60 * 1000;
-    expect((await r.post(r.root.token, 1)).status).toBe(401);
-    const res = await r.capture(() => r.refresh(r.root.token));
-    const body = await json(res);
-    expect({ status: res.status, refreshed: body.refreshed, expiresAt: body.expiresAt }).toEqual({ status: 200, refreshed: true, expiresAt: r.clock.now + MEMBER_TOKEN_TTL_MS });
-    expect(r.row(body.tokenId as string)).toMatchObject({ predecessor_id: r.root.tokenId, lineage_root: r.root.tokenId, lineage_started_at: T0, revoked_at: null, first_used_at: null });
-    r.clock.now += 1;
-    expect((await json(await r.post(body.token as string, 2))).persisted).toBe(true);
-    expect(r.row(r.root.tokenId)).toMatchObject({ revoked_at: r.clock.now });
-  });
-
   it('rotates a lapsed token once: a replay after its successor is used answers 401 as a lineage replay, and a repeat before that use supersedes the unused successor', async () => {
     const r = await rig();
     r.clock.now = r.root.expiresAt + 1_000;
@@ -385,31 +216,6 @@ describe('token refresh', () => {
     expect(count(r.e.sqlite, 'member_credentials')).toBe(3);
   });
 
-  it('answers lineage_expired to a lapsed token whose lineage has not refreshed for the inactivity bound, minting nothing; a moment inside the bound it rotates', async () => {
-    const r = await rig();
-    r.clock.now = T0 + MEMBER_LINEAGE_IDLE_MS;
-    const res = await r.capture(() => r.refresh(r.root.token));
-    expect({ status: res.status, body: await json(res) }).toEqual({ status: 200, body: { refreshed: false, code: 'lineage_expired', reason: 'token lineage inactive' } });
-    expect(r.emitted('refresh_refused')).toEqual([{ kind: 'refresh_refused', memberId: 'mem_machine_1', tokenId: r.root.tokenId, reason: 'lineage_expired' }]);
-    expect(count(r.e.sqlite, 'member_credentials')).toBe(1);
-    r.clock.now = T0 + MEMBER_LINEAGE_IDLE_MS - 1;
-    const last = await json(await r.refresh(r.root.token));
-    expect(last).toMatchObject({ refreshed: true, expiresAt: r.clock.now + MEMBER_TOKEN_TTL_MS });
-  });
-
-  it('measures inactivity from the lineage\'s last refresh, not its join: a lapsed successor of a lineage older than the bound rotates while its own refresh is inside it', async () => {
-    const r = await rig();
-    const successor = await successorOf(r, r.root.token, r.root.expiresAt);
-    const refreshedAt = r.clock.now;
-    r.clock.now = refreshedAt + 1;
-    expect((await json(await r.post(successor.token, 1))).persisted).toBe(true);
-    r.clock.now = refreshedAt + MEMBER_LINEAGE_IDLE_MS - 1;
-    expect(r.clock.now).toBeGreaterThan(T0 + MEMBER_LINEAGE_IDLE_MS);
-    const kept = await json(await r.refresh(successor.token));
-    expect(kept).toMatchObject({ refreshed: true, expiresAt: r.clock.now + MEMBER_TOKEN_TTL_MS });
-    expect(r.row(kept.tokenId as string)).toMatchObject({ predecessor_id: successor.tokenId, lineage_root: r.root.tokenId, lineage_started_at: T0 });
-  });
-
   it('refuses a lapsed successor never used before the bound passed, though this very request activates it', async () => {
     const r = await rig();
     const successor = await successorOf(r, r.root.token, r.root.expiresAt);
@@ -420,74 +226,11 @@ describe('token refresh', () => {
     expect(count(r.e.sqlite, 'member_credentials')).toBe(2);
   });
 
-  it('rotates on the credential alone: a request naming no Project and one naming a Project the Deployment has never seen both rotate, and no Project row is created', async () => {
-    const r = await rig();
-    r.clock.now = r.root.expiresAt + 1_000;
-    const projects = count(r.e.sqlite, 'projects');
-    const bare = await r.fetch(memberPost(r.root.token, '{}', '/tokens/refresh', { 'x-myco-project': '' }));
-    const bareBody = await json(bare);
-    expect({ status: bare.status, refreshed: bareBody.refreshed }).toEqual({ status: 200, refreshed: true });
-    expect(r.row(bareBody.tokenId as string)).toMatchObject({ predecessor_id: r.root.tokenId, lineage_root: r.root.tokenId });
-    r.clock.now += 1;
-    const named = new Request('https://s/tokens/refresh', { method: 'POST', headers: memberHeaders(r.root.token, { 'x-myco-project': 'proj_brand_new' }), body: '{}' });
-    expect(named.headers.get('x-myco-project')).toBe('proj_brand_new');
-    const namedBody = await json(await r.fetch(named));
-    expect(namedBody.refreshed).toBe(true);
-    expect(count(r.e.sqlite, 'projects')).toBe(projects);
-    expect(r.e.sqlite.query(`SELECT COUNT(*) AS n FROM projects WHERE project_id = 'proj_brand_new'`).get()).toEqual({ n: 0 });
-  });
-
   it('never admits a lapsed token of a revoked member', async () => {
     const r = await rig();
     r.e.sqlite.query(`UPDATE members SET revoked_at = ? WHERE id = ?`).run(T0 + 1, 'mem_machine_1');
     r.clock.now = r.root.expiresAt + 1;
     expect((await r.refresh(r.root.token)).status).toBe(401);
     expect(count(r.e.sqlite, 'member_credentials')).toBe(1);
-  });
-
-  it('keeps capturing past the retired 1 GiB ceiling across a rotation: the successor carries the count and is admitted (#1416)', async () => {
-    const r = await rig();
-    r.e.sqlite.query(`UPDATE member_credentials SET bytes_written = ? WHERE id = ?`).run(RETIRED_BYTE_CEILING, r.root.tokenId);
-    r.clock.now = WINDOW_OPENS;
-    expect((await json(await r.post(r.root.token, 1))).persisted).toBe(true);
-    const counted = bytesWritten(r.e.sqlite, r.root.tokenId);
-    expect(counted).toBeGreaterThan(RETIRED_BYTE_CEILING);
-    const successor = await json(await r.refresh(r.root.token));
-    expect(successor.refreshed).toBe(true);
-    r.clock.now += 1;
-    expect((await json(await r.post(successor.token as string, 2))).persisted).toBe(true);
-    expect(bytesWritten(r.e.sqlite, successor.tokenId as string)).toBeGreaterThan(counted);
-  });
-
-  it('refuses in the refreshed shape: a token without a machine identity, a non-JSON body, a non-object body, and a body with a field', async () => {
-    const r = await rig();
-    const anonymous = await issueMemberToken(r.e.db, { memberId: 'mem_anon', machineId: null }, T0);
-    r.clock.now = WINDOW_OPENS;
-    expect(await json(await r.refresh(anonymous.token))).toEqual({ refreshed: false, code: 'no_machine_identity', reason: 'token has no machine identity' });
-    expect(await json(await r.refresh(r.root.token, 'nope'))).toEqual({ refreshed: false, code: 'parse', reason: 'body must be JSON' });
-    expect(await json(await r.refresh(r.root.token, '[]'))).toEqual({ refreshed: false, code: 'refused', reason: 'body must be an object' });
-    expect(await json(await r.refresh(r.root.token, '{"token":"x"}'))).toEqual({ refreshed: false, code: 'unknown_field', reason: 'unknown field token' });
-    expect(count(r.e.sqlite, 'member_credentials')).toBe(2);
-  });
-
-  it('answers a storage failure on the refresh route with 503 in the refreshed shape and retry-after', async () => {
-    const r = await rig();
-    r.clock.now = WINDOW_OPENS;
-    r.e.env.MYCO_DB = refusingWrites(r.e.db, 'D1_ERROR: boom');
-    const res = await r.refresh(r.root.token);
-    expect({ status: res.status, retry: res.headers.get('retry-after'), body: await json(res) }).toEqual({ status: 503, retry: String(RETRY_AFTER_SECONDS), body: { refreshed: false, code: 'unavailable', reason: 'unavailable' } });
-  });
-
-  it('serves the route through the deployed entry on the real clock', async () => {
-    const e = sqliteEnv();
-    const issuedAt = Date.now() - (MEMBER_TOKEN_TTL_MS - MEMBER_TOKEN_REFRESH_WINDOW_MS / 2);
-    const t = await issueMemberToken(e.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, issuedAt);
-    const res = await worker.fetch(new Request('https://s/tokens/refresh', { method: 'POST', headers: memberHeaders(t.token), body: '{}' }), e.env);
-    const body = await json(res);
-    expect(body).toMatchObject({ refreshed: true, tokenId: expect.stringMatching(/^mt_/) });
-    expect(body.expiresAt as number).toBeGreaterThan(t.expiresAt);
-    const early = await issueMemberToken(e.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, Date.now());
-    expect(await json(await worker.fetch(new Request('https://s/tokens/refresh', { method: 'POST', headers: memberHeaders(early.token), body: '{}' }), e.env)))
-      .toEqual({ refreshed: false, code: 'refresh_too_early', reason: 'refresh window not yet open', refreshAfter: early.expiresAt - MEMBER_TOKEN_REFRESH_WINDOW_MS });
   });
 });

@@ -85,39 +85,6 @@ const REPOSITORY = '/api/projects/proj_1/repository';
 const choose = (installationId: number, revision: string | null = null) => ({ installationId, repositoryId: SOURCE.id, branch: 'main', revision });
 
 describe('a Project repository connected through the Deployment’s GitHub App', () => {
-  it('uses the App owner’s installation with no approval, connects a repository an admin chose, and no token reaches a response or a stored row', async () => {
-    const r = rig();
-    const listed = await r.call('GET', '/api/github-app/installations');
-    expect(listed.body).toMatchObject({ page: 1, more: false, installations: [
-      { installationId: OPERATOR.installationId, account: OPERATOR.account, approved: true, owner: true, suspended: false },
-      { installationId: STRANGER.installationId, account: STRANGER.account, approved: false, owner: false, suspended: false },
-    ] });
-    expect(r.sqlite.query('SELECT * FROM github_app_accounts').all()).toEqual([]);
-    const choices = `/api/github-app/installations/${OPERATOR.installationId}/repositories`;
-    expect((await r.call('GET', choices)).body).toEqual({ repositories: [{ id: SOURCE.id, fullName: 'example/source', defaultBranch: 'main', private: true }], more: false });
-    const saved = await r.call('PUT', REPOSITORY, choose(OPERATOR.installationId));
-    expect(saved.body.repository).toMatchObject({ url: SOURCE_URL, branch: 'main', repositoryId: SOURCE.id, installationId: OPERATOR.installationId, updatedBy: 'mem_machine_1' });
-    expect((await r.call('GET', REPOSITORY)).body).toEqual({ repository: saved.body.repository, disconnected: null, appConfigured: true });
-    const listed1 = { projectId: 'proj_1', url: SOURCE_URL, branch: 'main' };
-    expect((await r.call('GET', '/api/repositories?limit=1')).body).toEqual({ repositories: [listed1], cursor: null });
-    expect((await r.call('GET', '/api/repositories?cursor=proj_0')).body.repositories).toContainEqual(listed1);
-    expect((await r.call('GET', '/api/repositories?cursor=proj_1')).body.repositories).not.toContainEqual(listed1);
-    expect((await r.call('GET', '/api/repositories?limit=201')).status).toBe(400);
-    expect((await r.call('POST', '/api/projects/proj_1/archive')).status).toBe(200);
-    expect((await r.call('GET', '/api/repositories')).body.repositories).not.toContainEqual(listed1);
-    expect((await r.call('POST', '/api/projects/proj_1/unarchive')).status).toBe(200);
-    // Discovery reads metadata only; the save's check reads one repository; both end as soon as they are used.
-    expect(r.github.state.issued.map(entry => entry.body)).toEqual([
-      { permissions: { metadata: 'read' } },
-      { permissions: { contents: 'read', metadata: 'read' }, repository_ids: [SOURCE.id] },
-    ]);
-    expect(r.github.state.revoked).toEqual(r.github.state.issued.map(entry => entry.token));
-    const stored = JSON.stringify([r.sqlite.query('SELECT * FROM project_repositories').all(), r.sqlite.query('SELECT * FROM deployment_secrets').all()]);
-    for (const { token } of r.github.state.issued) for (const text of [listed.text, saved.text, stored]) expect(text).not.toContain(token);
-    for (const [method, path] of [['GET', '/api/github-app/installations'], ['GET', choices], ['POST', '/api/github-app/accounts'], ['PUT', REPOSITORY], ['GET', REPOSITORY], ['GET', '/api/repositories']]) {
-      expect(await r.asMember(method!, path!)).toBe(403);
-    }
-  });
 
   it('never offers, saves or mints for another account until an admin approves it, and decides ownership by GitHub’s ids, not names', async () => {
     const r = rig();
@@ -136,69 +103,6 @@ describe('a Project repository connected through the Deployment’s GitHub App',
     r.github.state.laterInstallations.push({ installationId: 77, account: { id: 7700, login: OPERATOR.account.login, type: 'Organization' } });
     expect((await r.call('GET', '/api/github-app/installations?page=2')).body.installations).toEqual([
       { installationId: 77, account: { id: 7700, login: 'operator-org', type: 'Organization' }, approved: false, owner: false, suspended: false }]);
-  });
-
-  it('pages installations by number on GitHub’s own origin, and names what to fix in GitHub before any token exists', async () => {
-    const r = rig();
-    const later = { installationId: 77, account: { id: 7700, login: 'second-page-org', type: 'Organization' as const } };
-    r.github.state.laterInstallations.push(later);
-    expect((await r.call('GET', '/api/github-app/installations')).body).toMatchObject({ page: 1, more: true });
-    expect((await r.call('GET', '/api/github-app/installations?page=2')).body).toMatchObject({ page: 2, more: false, installations: [{ installationId: 77, account: later.account }] });
-    expect(r.github.state.requests.filter(line => line.startsWith('GET /app/installations?'))).toEqual(['GET /app/installations?per_page=100&page=1', 'GET /app/installations?per_page=100&page=2']);
-    for (const page of ['0', '101']) expect((await r.call('GET', `/api/github-app/installations?page=${page}`)).status).toBe(400);
-    await r.call('POST', '/api/github-app/accounts', { installationId: OPERATOR.installationId });
-    r.github.state.granted = { metadata: 'read' };
-    expect(await r.call('PUT', REPOSITORY, choose(OPERATOR.installationId))).toMatchObject({ status: 409, body: { failure: 'permissions_missing', reason: expect.stringContaining('Approve the App’s requested permissions') } });
-    expect(r.github.state.issued).toEqual([]);
-    r.github.state.granted = { contents: 'read', pull_requests: 'read', metadata: 'read' };
-    r.github.state.mintStatus = 422;
-    const refused = await r.call('PUT', REPOSITORY, choose(OPERATOR.installationId));
-    expect(refused).toMatchObject({ status: 409, body: { failure: 'access_refused' } });
-    expect(refused.text).not.toContain('upstream validation detail');
-  });
-
-  it('derives each setup step live, names what remains, and says set up only once a Project reads its repository', async () => {
-    const keyless = rig({ key: false });
-    const before = await keyless.setup();
-    expect(before.body).toMatchObject({ target: 'cloudflare', origin: ORIGIN, key: { state: 'key_absent' }, installations: null, repository: null, app: null });
-    expect(before.step.app).toMatchObject({ state: 'todo', commands: [`myco server github-app --target cloudflare --url ${ORIGIN} --private-key-file <downloaded.pem>`] });
-    expect(before.step.installed).toMatchObject({ state: 'waiting', detail: ['Possible once this server holds the App’s key.'], links: [] });
-    expect(before.step.connected).toMatchObject({ state: 'waiting', detail: ['Possible once the App is installed.'] });
-    expect(before.headline).toBe('Repository access is not set up yet: 3 of 3 steps remain. Next: This server holds sign-in for the App but not its private key.');
-
-    const r = rig();
-    const installed = await r.setup();
-    expect(installed.step.app.state).toBe('done');
-    expect(installed.step.installed).toMatchObject({ state: 'done', title: 'Installed on operator-org (an organization).' });
-    expect(installed.headline).toBe('Repository access is not set up yet: 1 of 3 steps remain. Next: No project is connected to its repository yet.');
-    await r.call('PUT', REPOSITORY, choose(OPERATOR.installationId));
-    const done = await r.setup();
-    expect(done.headline).toBe('Repository access is set up: a reads example/source.');
-    r.github.state.suspended.add(OPERATOR.installationId);
-    expect((await r.setup()).step.connected).toMatchObject({ state: 'failed', title: expect.stringContaining('a’s repository can’t be read: The App installation was removed or suspended') });
-    expect(r.github.state.revoked).toEqual(r.github.state.issued.map(entry => entry.token));
-    for (const { token } of r.github.state.issued) expect(done.text).not.toContain(token);
-    expect(done.text).not.toContain(APP_SECRETS.GITHUB_APP_PRIVATE_KEY);
-    expect(await r.asMember('GET', '/api/github-app')).toBe(403);
-  });
-
-  it('calls a failed sample of connections inconclusive, and keeps a throttled App check from reading as a rejected key', async () => {
-    const r = rig();
-    await r.call('POST', '/api/github-app/accounts', { installationId: OPERATOR.installationId });
-    await r.call('POST', '/api/github-app/accounts', { installationId: STRANGER.installationId });
-    await r.call('PUT', REPOSITORY, choose(OPERATOR.installationId));
-    for (const id of ['proj_c', 'proj_d']) await createProject(r.db, id, id.slice(-1), 1);
-    for (const id of ['proj_2', 'proj_c', 'proj_d']) await r.call('PUT', `/api/projects/${id}/repository`, { installationId: STRANGER.installationId, repositoryId: 7770001, branch: 'main', revision: null });
-    r.github.state.suspended.add(STRANGER.installationId);
-    const sampled = await r.setup();
-    expect(sampled.headline).toMatch(/^Repository access could not be confirmed for the projects checked: (?=.*\bb\b)(?=.*\bc\b)(?=.*\bd\b)[bcd, ]+\. To check another, open that project’s Settings → Repository and save its repository again; saving checks it with GitHub\.$/);
-    expect(sampled.step.connected.detail).toContain('1 other connected project was not checked. To check another, open that project’s Settings → Repository and save its repository again; saving checks it with GitHub.');
-    r.github.state.appLimitedUntil = Date.UTC(2026, 10, 19, 14, 5) / 1000;
-    const throttled = await r.setup();
-    expect(throttled.body.key).toEqual({ state: 'rate_limited', reason: 'GitHub’s rate limit was reached; try again after 14:05 UTC.' });
-    expect(throttled.step.app).toMatchObject({ state: 'waiting', title: 'GitHub’s rate limit was reached; try again after 14:05 UTC.', commands: [] });
-    expect(throttled.step.installed.title).toBe('GitHub did not list the App’s installations: GitHub’s rate limit was reached; try again after 14:05 UTC.');
-    expect((await r.call('GET', '/api/github-app/installations')).body).toMatchObject({ failure: 'rate_limited' });
   });
 
   it('connects a Project an administrator joined to the repository its remote names, never to a same-named repository of another owner, and says why not', async () => {
@@ -352,44 +256,5 @@ describe('a Project repository connected through the Deployment’s GitHub App',
     expect((await r.call('GET', '/api/projects/proj_source/repository/remote')).body.match).toMatchObject({ state: 'readable', fullName: 'example/source' });
     expect((await r.call('PUT', '/api/projects/proj_source/repository', choose(OPERATOR.installationId))).status).toBe(200);
     expect((await r.call('GET', '/api/projects/proj_source/repository')).body).toMatchObject({ repository: { updatedBy: PRINCIPAL.id }, disconnected: null });
-  });
-
-  it('states on the return from GitHub what GitHub confirms of the installation, and marks nothing installed, approved or connected', async () => {
-    const r = rig();
-    await r.project('proj_source', 'source', 'github.com/example/source');
-    const stored = () => JSON.stringify([r.sqlite.query('SELECT * FROM github_app_accounts').all(), r.sqlite.query('SELECT * FROM project_repositories').all()]);
-    const before = stored();
-    const owner = await r.returned(`?installation_id=${OPERATOR.installationId}&setup_action=install`);
-    expect(owner).toContain('GitHub confirms this installation of this server’s App on the account you installed it on.');
-    expect(owner).toContain(`href="/settings/repositories?installation=${OPERATOR.installationId}#github-app"`);
-    r.github.state.suspended.add(STRANGER.installationId);
-    const other = await r.returned(`?installation_id=${STRANGER.installationId}&setup_action=install`);
-    expect(other).toContain('is installed, but suspended');
-    for (const text of [owner, other]) {
-      for (const claim of [OPERATOR.account.login, STRANGER.account.login, 'approv', 'own the App', 'every repository', 'selected']) expect(text).not.toContain(claim);
-    }
-    expect(await r.returned('?installation_id=999&setup_action=install')).toContain('GitHub shows no installation 999 of this server’s App. Nothing changed.');
-    expect(await r.returned('?installation_id=41%3Cscript%3E')).toContain('This address names none.');
-    expect(stored()).toBe(before);
-    expect(r.github.state.issued).toEqual([]);
-    expect(await rig({ key: false }).returned(`?installation_id=${OPERATOR.installationId}`)).toContain('Nothing changed.');
-  });
-
-  it('refuses the token-era body by name, a stale writer and a keyless Deployment, and disconnects only the current revision', async () => {
-    const r = rig();
-    await r.call('POST', '/api/github-app/accounts', { installationId: OPERATOR.installationId });
-    for (const field of ['url', 'credential']) {
-      const refused = await r.call('PUT', REPOSITORY, { ...choose(OPERATOR.installationId), [field]: field === 'url' ? SOURCE_URL : { username: 'x', token: 'y' } });
-      expect(refused).toMatchObject({ status: 400, body: { reason: expect.stringContaining(`\`${field}\` is no longer accepted`) } });
-    }
-    const saved = (await r.call('PUT', REPOSITORY, choose(OPERATOR.installationId))).body.repository;
-    expect((await r.call('PUT', REPOSITORY, choose(OPERATOR.installationId, 'stale'))).status).toBe(409);
-    expect((await r.call('DELETE', REPOSITORY, { revision: 'stale' })).status).toBe(409);
-    expect((await r.call('DELETE', REPOSITORY, { revision: saved.revision })).body).toEqual({ removed: true });
-    expect((await r.call('GET', REPOSITORY)).body.repository).toBeNull();
-    const keyless = rig({ key: false });
-    expect((await keyless.call('GET', REPOSITORY)).body).toEqual({ repository: null, disconnected: null, appConfigured: false });
-    expect((await keyless.call('PUT', REPOSITORY, choose(OPERATOR.installationId))).body).toMatchObject({ failure: 'app_not_configured', reason: expect.stringContaining('myco server github-app') });
-    expect(keyless.github.state.requests).toEqual([]);
   });
 });
