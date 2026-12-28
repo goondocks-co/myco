@@ -1,3 +1,4 @@
+import { changingAtStatement } from './helpers/store-faults.js';
 import { afterEach, expect, it } from 'bun:test';
 import { nearSpores } from '@myco-server-worker/core/spore-near-matches.js';
 import { reconcileEmbedding } from '@myco-server-worker/core/embedding/reconcile.js';
@@ -52,6 +53,19 @@ it('falls back to a word search when the provider fails, and still answers a sav
   const { f, env } = await project(async () => { throw new Error('provider down'); });
   expect((await nearSpores(env, SCOPE, toSave(LINE), NOW)).map((match) => match.id)).toEqual(['shares']);
   expect(await nearSpores({ ...env, db: { ...f.db, prepare: () => { throw new Error('storage down'); } } as never }, SCOPE, toSave(LINE), NOW)).toEqual([]);
+});
+
+it('leaves a neighbour out when it is retired between finding it and reading it', async () => {
+  const f = sqliteEnv();
+  opened.push(f);
+  f.sqlite.run(`INSERT INTO agents(id,name,source,enabled,created_at) VALUES('a','agent','built-in',1,1)`);
+  f.sqlite.run(`INSERT INTO spores(project_id,id,agent_id,content,observation_type,created_at) VALUES('proj_1','candidate','a','Scheduler retries','gotcha',1)`);
+  expect((await nearSpores(f.serverEnv, { projectId: 'proj_1' }, toSave(LINE), NOW)).map((match) => match.id)).toEqual(['candidate']);
+  const retire = () => { f.sqlite.run(`UPDATE spores SET status = 'obsolete', revision = revision + 1 WHERE id = 'candidate'`); };
+  const byIds = changingAtStatement(f.db, 'spores.byIds', retire);
+  const withSource = changingAtStatement(byIds.store, 'spores.byIdsWithSource', retire);
+  expect(await nearSpores({ ...f.serverEnv, db: withSource.store }, { projectId: 'proj_1' }, toSave(LINE), NOW)).toEqual([]);
+  expect(byIds.landed() || withSource.landed()).toBe(true);
 });
 
 it('ranks the word search inside one Project\'s active spores by how many of the line\'s words each holds, never the saved one', async () => {

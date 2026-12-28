@@ -108,6 +108,18 @@ describe('a worker preparing its claimed source', () => {
     expect(await jsonBody(legacy)).toEqual({ error: 'unauthorized' });
   });
 
+  it('pins once, reuses the first commit, and refuses a reconnected source', async () => {
+    const r = await rig();
+    await r.claim();
+    const first = { ...SOURCE, commit: 'a'.repeat(40) };
+    expect(await r.prepare(first)).toEqual({ persisted: true, held: true, pin: first });
+    expect(await r.prepare({ ...SOURCE, commit: 'b'.repeat(40) })).toEqual({ persisted: true, held: true, pin: first });
+    expect(await r.prepare()).toMatchObject({ repository: { ...SOURCE, commit: first.commit } });
+    const connection = await r.repositories.describe('proj_1');
+    await r.repositories.save('proj_1', { installationId: connection!.installationId, repositoryId: connection!.repositoryId, branch: 'release', revision: connection!.revision }, 'mem_worker', r.now + 1);
+    expect(await r.prepare()).toEqual({ persisted: true, held: true, error: 'Repository connection changed. Start a new run.' });
+  });
+
   it('revokes a token it cannot hand out: the lease lapsed or the connection changed while GitHub answered', async () => {
     const r = await rig();
     await r.claim();

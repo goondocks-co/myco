@@ -5,6 +5,7 @@ import { blobObjectKey } from '@myco-server-worker/core/blob-objects.js';
 import { drainObjectReleases, releaseBlobs } from '@myco-server-worker/core/object-release.js';
 import { acquireRecoveryHold, releaseRecoveryHold } from '@myco-server-worker/db/recovery/holds.js';
 import {
+  assignRestoreGeneration,
   releaseAgedOrphans,
 } from '@myco-server-worker/db/storage/release-queue.js';
 import { freeOrphanedBlobs } from '@myco-server-worker/ingest/retention.js';
@@ -131,6 +132,17 @@ describe('ordered release queues', () => {
   const proofFor = (db: RelationalStore, key: string, generation: string) => db.prepare(`INSERT INTO registered_content_proofs(project_id,key,generation,source_kind,source_id,event_id,envelope_hash,session_id,digest,size,verified_at,durable)
     VALUES('proj_a',?,?,'document','source','event','hash','s','digest',1,1,1)`).bind(key, generation).run();
   const holder = (db: RelationalStore, key: string) => db.prepare("INSERT INTO retired_objects(project_id,session_id,blob_key,source_id,retired_at) VALUES('proj_a','s',?,'source',1)").bind(key).run();
+
+  it('a candidate held across a restore still reaches its renamed registration', async () => {
+    await withStore(async db => {
+      await register(db, { project: 'proj_a', key: 'kept', size: 1 }, GENERATION(1));
+      await db.batch(await recordCurrent(db, [{ projectId: 'proj_a', key: 'kept' }], NOW));
+      await assignRestoreGeneration(db, GENERATION(9));
+      await drain(db, objectStore().blobs, NOW + 1);
+      expect(await generationOf(db, 'kept')).toBeNull();
+      expect(await journalOf(db)).toEqual([]);
+    });
+  });
 
   it('a stale holder release cannot authorize the replacement upload of the same key', async () => {
     await withStore(async db => {

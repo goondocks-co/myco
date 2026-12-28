@@ -7,6 +7,26 @@ const fixture = () => { const f = searchFixture(); opened.push(f); return f; };
 const ids = (answer: { hits: { id: string }[] }) => answer.hits.map((hit) => hit.id);
 
 describe('a word search', () => {
+  it('finds every kind with its retrieve hint, keeps another Project out, and never counts its matches', async () => {
+    const f = fixture();
+    f.session('s1', { title: 'cobalt session' });
+    f.session('empty', { title: 'cobalt empty session', holds_content: 0 });
+    f.spore('sp1', 'cobalt NOT NEAR released in 1.4', { agent_line: 'cobalt cache eviction', created_at: 1000 });
+    f.plan('pl1', 'cobalt cache plan body', { created_at: 5000 });
+    f.card('s1', 't1', 'cobalt cache card text', { created_at: 9000 });
+    f.spore('other', 'cobalt elsewhere', {}, 'search-b');
+    const answer = await f.search('cobalt', { mode: 'fts' });
+    expect(answer.hits.map((hit) => `${hit.type}:${hit.id}`).sort()).toEqual(['card:t1', 'plan:pl1', 'session:s1', 'spore:sp1']);
+    expect(answer.hits.find((hit) => hit.type === 'spore')).toMatchObject({ observation_type: 'gotcha', retrieve: { tool: 'myco_spores', input: { op: 'get', id: 'sp1' } } });
+    expect(answer.hits.find((hit) => hit.type === 'card')).toMatchObject({ session_id: 's1', prompt_id: 't1', status: 'carded' });
+    expect(answer.hits.find(hit => hit.type === 'card')!.retrieve).toEqual({ tool: 'myco_sessions', input: { op: 'get', id: 's1' } });
+    expect(answer).toMatchObject({ mode: 'fts', partial: false, nextCursor: null, coverage: { state: 'ready', pendingBlobs: 0, horizon: null } });
+    expect(Object.keys(answer).sort()).toEqual(['asOf', 'coverage', 'hits', 'mode', 'nextCursor', 'partial', 'provider_unavailable']);
+    expect(ids(await f.search('cobalt cache', { mode: 'fts' }))).toEqual(['sp1', 'pl1', 't1']);
+    expect(ids(await f.search('NOT NEAR', { mode: 'fts' }))).toEqual(['sp1']);
+    expect(ids(await f.search('1.4', { mode: 'fts' }))).toEqual(['sp1']);
+  });
+
   it('labels current knowledge and explicitly requested history with source dates, agent lines and successors', async () => {
     const f = fixture();
     f.session('source', { started_at: 1000 });

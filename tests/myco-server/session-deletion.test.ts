@@ -25,6 +25,7 @@ import { memberAdmitted, membersAdmittedAmong } from '@myco-server-worker/db/raw
 import { registerBlob } from './helpers/d1.js';
 import { insertFixtureEvents, count, envelope, sqliteEnv, uuid } from './helpers/fixtures.js';
 import { drainSessionDeletions } from './helpers/session-deletion.js';
+import { changingAtStatement } from './helpers/store-faults.js';
 
 const NOW = BLOB_RESERVATION_TTL_MS + 1_000_000;
 const AGED = NOW - BLOB_RESERVATION_TTL_MS - 1;
@@ -177,8 +178,12 @@ describe('the deletion job', () => {
     const e = await rig();
     attach(e, 1, key(1));
     await accept(e);
-    expect(await acquireRecoveryHold(e.db, 'hold-1', NOW)).toBe(true);
     const before = count(e.sqlite, 'attachments') + count(e.sqlite, 'events');
+    // The hold opens after the step read the job and before its commit, and then stands for the next step.
+    const racing = changingAtStatement(e.serverEnv.db, 'deletion.proceeds', async () => {
+      expect(await acquireRecoveryHold(e.db, 'hold-1', NOW)).toBe(true);
+    });
+    expect((await advanceSessionDeletions(racing.store, NOW)).changed).toBe(0);
     expect((await advanceSessionDeletions(e.serverEnv.db, NOW)).changed).toBe(0);
     expect(count(e.sqlite, 'attachments') + count(e.sqlite, 'events')).toBe(before);
     expect(count(e.sqlite, 'blob_release_candidates')).toBe(0);

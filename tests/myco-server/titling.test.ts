@@ -2,7 +2,7 @@ import { wrappingKeyFromText } from '@myco-server-worker/platform/wrapping-key.j
 import { SERVER_VALUE, MASKED_SERVER_VALUE } from '../helpers/secret-corpus.js';
 import { backfillTitles } from '@myco-server-worker/core/titling.js';
 import { runStaleSweep } from '@myco-server-worker/core/jobs-run.js';
-import { DIRECT_TITLE_BUDGET_MS, DIRECT_TITLE_SETTLEMENT_MS, COMPLETION_ATTEMPTS } from '@myco-server-worker/core/completion/provider.js';
+import { CompletionUnavailable, DIRECT_TITLE_BUDGET_MS, DIRECT_TITLE_SETTLEMENT_MS, COMPLETION_ATTEMPTS } from '@myco-server-worker/core/completion/provider.js';
 import { TITLING_MAX_ATTEMPTS } from '@myco-server-worker/constants.js';
 import type { CompletionProvider } from '@myco-server-worker/core/completion/provider.js';
 import { singleTurnMaterial } from '@myco-server-worker/content/single-turn-material.js';
@@ -202,6 +202,30 @@ describe('direct session titles', () => {
     const spent = calls;
     await backfillTitles(h.env, NOW + 4 * OWNER_TITLING_WINDOW_MS, 'active'); await h.settle();
     expect(calls).toBe(spent);
+    h.sqlite.close();
+  });
+
+  it('gives back an attempt the provider failed, waits longer after each fault, and titles the session once the provider answers', async () => {
+    let down = true, calls = 0;
+    const h = direct(async () => {
+      calls++;
+      if (down) throw new CompletionUnavailable('timeout');
+      return { text: JSON.stringify(answer), usage: { input: 40, output: 10 } };
+    });
+    await h.convert();
+    const attempts = () => (h.sqlite.query('SELECT titling_attempts FROM sessions WHERE session_id=?').get('direct') as { titling_attempts: number }).titling_attempts;
+    const MINUTE = 60_000;
+    for (let tick = 0; tick < 40; tick++) { await backfillTitles(h.env, NOW + 10 + MINUTE * tick, 'active'); await h.settle(); }
+    // Forty minutes of outage: far more than three tries, each later than the last, and none of them spent.
+    expect(calls).toBeGreaterThan(TITLING_MAX_ATTEMPTS);
+    expect(calls).toBeLessThan(40 * MINUTE / OWNER_TITLING_WINDOW_MS);
+    expect(h.runRows().every(run => run.status === 'failed' && run.error === 'completion_timeout')).toBe(true);
+    expect(attempts()).toBe(0);
+    expect(h.row('direct')).toEqual(untouched);
+    down = false;
+    for (let tick = 40; tick < 130; tick++) { await backfillTitles(h.env, NOW + 10 + MINUTE * tick, 'active'); await h.settle(); }
+    expect(h.row('direct')).toMatchObject(answer);
+    expect(attempts()).toBe(0);
     h.sqlite.close();
   });
 

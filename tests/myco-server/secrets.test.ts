@@ -100,6 +100,17 @@ describe('deployment secrets', () => {
     expect(maskSecret('0123456789abcdefghijklmnopqrstuvwxyz')).toBe('01234567…wxyz');
   });
 
+  it('seals every write under a starting value of its own, the same value in the same slot included', async () => {
+    const r = rig();
+    const sealed = async () => {
+      await r.store.put('anthropic', ANTHROPIC, 'mem_1', 1_000);
+      return r.sqlite.query(`SELECT iv, ciphertext FROM deployment_secrets WHERE name='anthropic'`).get() as { iv: string; ciphertext: string };
+    };
+    const first = await sealed(), second = await sealed();
+    expect(second.iv).not.toBe(first.iv);
+    expect(second.ciphertext).not.toBe(first.ciphertext);
+  });
+
   it('reports a row it cannot open as configured-but-unreadable, and keeps describing the rest', async () => {
     // Under a rotated key, a corrupted iv, or a partly restored backup, one bad slot
     // must not fail the response — the page that tells an operator what to re-enter

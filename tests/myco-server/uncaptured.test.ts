@@ -8,6 +8,7 @@
  * Those that lie in one folder are asked about by it: how they are sorted into folders, the one choice that ends the
  * question for a folder, and who may read a folder's name.
  */
+import { MAX_PROJECTS } from '@myco-server-worker/constants.js';
 import { enterProjects } from './helpers/projects.js';
 import { describe, expect, it } from 'bun:test';
 import { issueExternalGrant } from '@myco-server-worker/auth/grants.js';
@@ -71,6 +72,16 @@ describe('a machine resolving a repository', () => {
     r.fixture.sqlite.run(`DELETE FROM deployment_settings WHERE leaf = 'capture.auto_create_projects'`);
     expect(await r.machine(r.member, '/members/projects/resolve', { rootKey: KEY_A, label: 'widget', remote: 'https://github.com/acme/widget.git' })).toMatchObject({ persisted: true, created: true });
     expect(r.fixture.sqlite.query(`SELECT COUNT(*) AS n FROM uncaptured_roots`).get()).toEqual({ n: 0 });
+  });
+
+  it('refuses a repository whose project is archived, and one past the Deployment\'s project limit', async () => {
+    const r = await rig();
+    const made = await r.machine(r.member, '/members/projects/resolve', { rootKey: KEY_A, label: 'old', remote: 'https://github.com/acme/old' });
+    r.fixture.sqlite.run(`UPDATE projects SET archived_at = 1 WHERE project_id = ?`, [made.projectId]);
+    expect(await r.machine(r.member, '/members/projects/resolve', { rootKey: KEY_A, label: 'old', remote: 'https://github.com/acme/old' })).toMatchObject({ persisted: false, code: 'archived' });
+    const live = (r.fixture.sqlite.query(`SELECT COUNT(*) AS n FROM projects WHERE archived_at IS NULL`).get() as { n: number }).n;
+    for (let i = live; i < MAX_PROJECTS; i += 1) r.fixture.sqlite.run(`INSERT INTO projects (project_id, name, created_at) VALUES (?, ?, 1)`, [`proj_fill_${i}`, `fill ${i}`]);
+    expect(await r.machine(r.member, '/members/projects/resolve', { rootKey: KEY_B, label: 'new', remote: 'https://github.com/acme/new' })).toMatchObject({ persisted: false, code: 'refused' });
   });
 });
 

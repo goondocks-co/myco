@@ -91,6 +91,19 @@ describe('each gate, by name, in order', () => {
   const decide = (f: ReturnType<typeof fixture>, last: number | null, schedule: TaskSchedule = SMOKE, state: 'active' | 'idle' | 'sleep' = 'sleep', now = NOW, project = 'proj_1') =>
     decideTask(f.env, project, last, 'canopy-map', schedule, state, leaves, now);
 
+  it('leaves a quiet Project, a cold one, and one without the capability alone', async () => {
+    const f = fixture();
+    expect(await decide(f, null)).toBe('quiet');
+    expect(await decide(f, NOW - 15 * DAY)).toBe('quiet');
+    expect(await decide(f, NOW - 10 * DAY, SMOKE, 'sleep', NOW, 'proj_1')).toBeNull();
+    expect(await decide(f, NOW - 10 * DAY, SMOKE, 'sleep', NOW, 'proj_1')).toBeNull();
+    const cold = { ...leaves, coldThresholdDays: 5 };
+    expect(await decideTask(f.env, 'proj_1', NOW - 10 * DAY, 'canopy-map', SMOKE, 'sleep', cold, NOW)).toBe('cold');
+    expect(await decideTask(f.env, 'proj_1', NOW - 10 * DAY, 'canopy-map', { ...SMOKE, runWhenCold: true }, 'sleep', cold, NOW)).toBeNull();
+    f.capability('proj_1', 'canopy', false);
+    expect(await decide(f, NOW - DAY)).toBe('capability_off');
+  });
+
   it('skips a task already live under the skip policy, waits out the interval, keeps to its states, honours a named precondition, and meets its ceiling once a day', async () => {
     const f = fixture();
     f.sqlite.run(`INSERT INTO agents (id, name, source, enabled, created_at) VALUES (?, 'a', 'built-in', 1, ?)`, [HARNESS_AGENT_ID, NOW]);

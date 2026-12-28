@@ -8,7 +8,7 @@ import { seededSqlite } from './helpers/d1.js';
 import { sqliteRelationalStore } from '@myco-server-worker/platform/bun/sqlite.js';
 import { listSporePage, type ListSporesOptions, type SporeInsert } from '@myco-server-worker/core/spores.js';
 import { consolidateSpores, resolveSpore } from '@myco-server-worker/db/spores/lifecycle.js';
-import { listSupersededSporeIds } from '@myco-server-worker/db/spores/edges.js';
+import { listSupersededSporeIds, listSupersedingSporeIds } from '@myco-server-worker/db/spores/edges.js';
 import { getSpore, insertSpore } from '@myco-server-worker/db/spores/records.js';
 import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
 import type { ProjectKey } from '@myco-server-worker/read/scope.js';
@@ -72,6 +72,19 @@ describe('resolution', () => {
     expect((sqlite.query(`SELECT COUNT(*) c FROM resolution_events`).get() as { c: number }).c).toBe(0);
   });
 
+  it('status guard refuses a terminal source even with its current revision', async () => {
+    const { db, sqlite } = store();
+    try {
+      await insertSpore(db, SCOPE, spore('sp1'));
+      for (const text of ['one', 'two', 'three']) await edit(db, 'sp1', text);
+      expect((await getSpore(db, SCOPE, 'sp1'))?.revision).toBe(3);
+      await resolveSpore(db, SCOPE, { status: 'superseded', event: event('re1', 'sp1'), now: NOW, expect: { revision: 3 } });
+      expect(await resolveSpore(db, SCOPE, { status: 'obsolete', event: { ...event('re2', 'sp1'), action: 'obsolete' }, now: NOW, expect: { revision: 4 } }))
+        .toEqual({ error: 'stale', status: 'superseded', revision: 4, reason: 'source is superseded at revision 4; expected active at revision 4' });
+      expect(sqlite.query('SELECT id FROM resolution_events').all()).toEqual([{ id: 're1' }]);
+    } finally { sqlite.close(); }
+  });
+
   it('revision guard refuses an active source edited since the read', async () => {
     const { db, sqlite } = store();
     try {
@@ -103,12 +116,13 @@ describe('resolution', () => {
     } finally { sqlite.close(); }
   });
 
-  it('names no predecessor from another Project, and none for a retirement that replaced nothing', async () => {
+  it('names no predecessor or successor from another Project, and none for a retirement that replaced nothing', async () => {
     const { db } = store();
     await insertSpore(db, SCOPE, spore('old'));
     await insertSpore(db, SCOPE, spore('new'));
     await resolveSpore(db, SCOPE, { status: 'superseded', event: event('re1', 'old', { newSporeId: 'new' }), now: NOW });
     expect(await listSupersededSporeIds(db, OTHER, 'new')).toEqual([]);
+    expect(await listSupersedingSporeIds(db, OTHER, 'old')).toEqual([]);
     await insertSpore(db, SCOPE, spore('gone'));
     await resolveSpore(db, SCOPE, { status: 'obsolete', event: event('re2', 'gone', { action: 'obsolete', newSporeId: null }), now: NOW });
     expect(await listSupersededSporeIds(db, SCOPE, 'gone')).toEqual([]);

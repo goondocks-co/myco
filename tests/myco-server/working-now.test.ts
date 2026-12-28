@@ -10,7 +10,7 @@ import { MAX_CLOCK_SKEW_MS } from '@myco-server-worker/constants.js';
 import { blobPost, envelope, publishFixtureDocuments, readFixtureRecords, memberHeaders, memberPost, recordingDeferred, sqliteEnv, uuid } from './helpers/fixtures.js';
 import { sha256HexOf, utf8 } from '@myco-server-worker/hash.js';
 import { OWNER_ENV, ownerCookie } from './helpers/owner.js';
-import { changingAtStatement, hangingStatement } from './helpers/store-faults.js';
+import { changingAtStatement, failingStatement, hangingStatement } from './helpers/store-faults.js';
 import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
 
 /** A store whose turn-stamp calls never finish. `landed` is true once that stamp was reached. The prompt answers before it. */
@@ -182,6 +182,37 @@ describe('a session working now', () => {
     expect(res).toBe(200);
     expect(deferred.pending).toHaveLength(1);
     expect(hanging.landed()).toBe(true);
+  });
+
+  it('answers the prompt whatever becomes of the stamp: a store that refuses it, or work that cannot be deferred', async () => {
+    const r = await rig();
+    const faults: Array<ReturnType<typeof failingStatement>> = [];
+    let store = r.e.env.MYCO_DB;
+    for (const name of ['sessions.startTurn', 'sessions.startTurnFromEvent']) {
+      const fault = failingStatement(store, name, { error: () => new Error('D1_ERROR: storage is unavailable') });
+      faults.push(fault);
+      store = fault.store;
+    }
+    const failing = { ...r.e.env, MYCO_DB: store };
+    const refusing = { ...recordingDeferred(), waitUntil: () => { throw new Error('no deferral here'); } };
+    const logged: string[] = [];
+    const log = console.log;
+    console.log = (...args: unknown[]) => { logged.push(args.map(String).join(' ')); };
+    try {
+      const refused = await r.prompt('sess_1', promptIdAt(r.now - 1_000), { env: failing });
+      expect(faults.reduce((n, fault) => n + fault.failures(), 0)).toBeGreaterThan(0);
+      expect({ status: refused.status, persisted: refused.body.persisted }).toEqual({ status: 200, persisted: true });
+      expect(r.workingSince('sess_1')).toBeNull();
+      const undeferred = await r.prompt('sess_1', promptIdAt(r.now - 1_000), { deferred: refusing });
+      expect({ status: undeferred.status, persisted: undeferred.body.persisted }).toEqual({ status: 200, persisted: true });
+    } finally {
+      console.log = log;
+    }
+    const unrecorded = logged.flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; } }).filter((event) => event.kind === 'turn_start_unrecorded');
+    expect(unrecorded).toEqual([
+      { kind: 'turn_start_unrecorded', projectId: 'proj_1', tokenId: expect.any(String), error: expect.any(String) },
+      { kind: 'turn_start_unrecorded', projectId: 'proj_1', tokenId: expect.any(String), error: expect.any(String) },
+    ]);
   });
 });
 

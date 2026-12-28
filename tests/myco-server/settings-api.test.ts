@@ -92,6 +92,13 @@ describe('settings API', () => {
     expect((await worker.fetch(await patch(e.db, '/api/settings/agent.tasks', { task: 'title-summary', tier: 'maximum' }), e.all)).status).toBe(400);
     expect((await worker.fetch(await put(e.db, '/api/settings/agent.tasks', { value: { 'title-summary': null } }), e.all)).status).toBe(400);
   });
+
+  it('refuses a member-tier leaf through the surface, not only in the core', async () => {
+    const e = env();
+    const res = await worker.fetch(await put(e.db, '/api/settings/capture.buffer_max_events', { value: 1 }), e.all);
+    expect({ status: res.status, body: await res.json() })
+      .toEqual({ status: 400, body: { applied: false, reason: 'not_deployment_tier', leaf: 'capture.buffer_max_events' } });
+  });
 });
 
 describe('provider credentials through the surface', () => {

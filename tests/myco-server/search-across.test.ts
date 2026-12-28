@@ -5,6 +5,7 @@
  * not a Project answers 404, as a Project's own search does. Each result carries its Project. A member who is not an
  * admin reads it, and the answer is always words alone.
  */
+import { reconcileSearchIndex } from '@myco-server-worker/core/search-index.js';
 import { afterEach, describe, expect, it } from 'bun:test';
 import { sqliteEnv } from './helpers/fixtures.js';
 import { registerBlob } from './helpers/d1.js';
@@ -55,6 +56,23 @@ describe('search across Projects', () => {
     expect(Object.keys(byProject).sort()).toEqual(['proj_1', 'proj_2']);
     expect(byProject.proj_2.release).toMatchObject({ state: 'released', confidence: 'high' });
     expect(byProject.proj_1.release).toBeUndefined();
+  });
+
+  it('matches spilled bodies only inside the Projects searched, and counts their backlog alone', async () => {
+    const h = harness();
+    await h.blob('proj_2', 'body-2', 'deepneedle in two');
+    await h.blob('proj_3', 'body-3', 'deepneedle archived');
+    h.plan('proj_2', 'pr_2', null, 'body-2');
+    h.plan('proj_3', 'pr_3', null, 'body-3');
+    h.archive('proj_3');
+    expect((await h.get('/api/search?q=deepneedle')).body.coverage.pendingBlobs).toBe(1);
+    expect((await h.get('/api/search?q=deepneedle&project=proj_1')).body.coverage.pendingBlobs).toBe(0);
+    // One body per pass.
+    while ((await reconcileSearchIndex(h.fixture.db, h.fixture.bucket, 1000)).changed > 0);
+    expect(await h.hits('/api/search?q=deepneedle')).toEqual(['proj_2/plan/pr_2']);
+    expect(await h.hits('/api/search?q=deepneedle&project=proj_1')).toEqual([]);
+    expect(await h.hits('/api/search?q=deepneedle&project=proj_3')).toEqual(['proj_3/plan/pr_3']);
+    expect((await h.get('/api/search?q=deepneedle')).body.coverage.pendingBlobs).toBe(0);
   });
 
   it('stops a member\'s walk at each kind of cursor once the Projects it covers change, though as many remain, and continues it when they are the same again', async () => {
