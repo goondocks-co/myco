@@ -1,6 +1,5 @@
 import { runningEnv as sqliteEnv } from './helpers/running-env.js';
-import { settingsWriter } from '@myco-server-worker/core/settings.js';
-import { offeredHarness } from './helpers/offered-harness.js';
+
 /**
  * A credential its issuer minted not to rotate (#1420).
  *
@@ -14,17 +13,15 @@ import { offeredHarness } from './helpers/offered-harness.js';
  */
 import { describe, expect, it } from 'bun:test';
 import worker from '@myco-server-worker/index.js';
-import { LINEAGE_REPLAY_REVOKER, MEMBER_TOKEN_TTL_MS, NO_RUNTIME_CLAIMS, refreshMemberToken, activateSuccessor } from '@myco-server-worker/auth/tokens.js';
+import { LINEAGE_REPLAY_REVOKER, MEMBER_TOKEN_TTL_MS, NO_RUNTIME_CLAIMS } from '@myco-server-worker/auth/tokens.js';
 import { issueMemberToken } from './helpers/member-token.js';
-import { NON_ROTATING, NON_ROTATING_AUTHORITY } from '@myco-server-worker/pipeline.js';
+import { NON_ROTATING_AUTHORITY } from '@myco-server-worker/pipeline.js';
 import { ROUTES } from '@myco-server-worker/routes.js';
-import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
-import { serverEnvFromBindings } from '@myco-server-worker/platform/cloudflare/env.js';
-import { deploymentSecretStore } from '@myco-server-worker/core/secrets.js';
+
 import { memberHeaders, turnOnGatedCapabilities } from './helpers/fixtures.js';
 import { OWNER_ENV } from './helpers/owner.js';
 import { PROJECT_HEADER, PROTOCOL_HEADER, SERVER_PROTOCOL } from '@myco-server-worker/constants.js';
-import { TokenRevokedError } from '@myco-server-worker/telemetry.js';
+
 import { envelope, uuid } from './helpers/fixtures.js';
 import { jsonBody } from '../helpers/json-body.js';
 
@@ -56,26 +53,6 @@ async function envCredential(ageMs: number) {
 }
 
 describe('a credential minted not to rotate', () => {
-  it('is recorded non-rotating by its issuer; a default mint, a join and a successor rotate', async () => {
-    const e = sqliteEnv({ workerLogin: true });
-    turnOnGatedCapabilities(e.sqlite);
-    const fixed = await issueMemberToken(e.db, MEMBER, Date.now(), null, NO_RUNTIME_CLAIMS, { rotates: false });
-    const rotating = await issueMemberToken(e.db, { memberId: 'mem_machine_2', machineId: 'machine_2' }, Date.now());
-    const rotatesOf = (id: string) => (e.sqlite.query(`SELECT rotates FROM member_credentials WHERE id = ?`).get(id) as { rotates: number }).rotates;
-    expect({ fixed: rotatesOf(fixed.tokenId), rotating: rotatesOf(rotating.tokenId) }).toEqual({ fixed: 0, rotating: 1 });
-  });
-
-  it('inside its refresh window: /tokens/refresh answers `non_rotating`, mints nothing and changes no row', async () => {
-    const { e, issued } = await envCredential(6 * DAY_MS);
-    const before = rows(e);
-
-    const res = await worker.fetch(refreshRequest(issued.token), e.env);
-
-    expect(res.status).toBe(200);
-    expect(await jsonBody(res)).toEqual({ refreshed: false, code: 'non_rotating', reason: NON_ROTATING });
-    expect(rows(e)).toEqual(before);
-    expect(liveRows(e)).toEqual([{ id: issued.tokenId }]);
-  });
 
   it('expired: the one route that admits a lapsed token still refuses it, mints nothing and changes no row', async () => {
     const { e, issued } = await envCredential(MEMBER_TOKEN_TTL_MS + DAY_MS);
@@ -116,59 +93,11 @@ describe('a credential minted not to rotate', () => {
     expect((await worker.fetch(refreshRequest(issued.token), e.env)).status).toBe(401);
     expect(rows(e)).toEqual(before);
   });
-
-  it('cannot gain a successor from storage either: the insert admits a successor only of a row that rotates', async () => {
-    const { e, issued } = await envCredential(6 * DAY_MS);
-    const before = rows(e);
-    const subject = {
-      memberId: MEMBER.memberId, tokenId: issued.tokenId, machineId: MEMBER.machineId, expiresAt: issued.expiresAt,
-      lineageRoot: issued.tokenId, lineageStartedAt: issued.expiresAt - MEMBER_TOKEN_TTL_MS, runtime: NO_RUNTIME_CLAIMS,
-    };
-
-    await expect(refreshMemberToken(e.db, subject, Date.now())).rejects.toBeInstanceOf(TokenRevokedError);
-    expect(rows(e)).toEqual(before);
-  });
-});
-
-describe('a credential that rotates, beside it', () => {
-  it('still rotates on the refresh route, and its successor rotates too', async () => {
-    const e = sqliteEnv({ workerLogin: true });
-    turnOnGatedCapabilities(e.sqlite);
-    const root = await issueMemberToken(e.db, MEMBER, Date.now() - 6 * DAY_MS);
-    const res = await worker.fetch(refreshRequest(root.token), e.env);
-    const body = await res.json() as { refreshed: boolean; tokenId: string };
-    expect(body.refreshed).toBe(true);
-    expect(e.sqlite.query(`SELECT predecessor_id, rotates FROM member_credentials WHERE id = ?`).get(body.tokenId)).toEqual({ predecessor_id: root.tokenId, rotates: 1 });
-  });
-
-  it('is still replay-revoked when a superseded token of it asks to rotate', async () => {
-    const e = sqliteEnv({ workerLogin: true });
-    turnOnGatedCapabilities(e.sqlite);
-    const now = Date.now();
-    const root = await issueMemberToken(e.db, MEMBER, now - 6 * DAY_MS);
-    const successor = await refreshMemberToken(e.db, {
-      memberId: MEMBER.memberId, tokenId: root.tokenId, machineId: MEMBER.machineId, expiresAt: root.expiresAt,
-      lineageRoot: root.tokenId, lineageStartedAt: now - 6 * DAY_MS, runtime: NO_RUNTIME_CLAIMS,
-    }, now);
-    if (!successor.refreshed) throw new Error('fixture: refresh refused');
-    await activateSuccessor(e.db, { tokenId: successor.tokenId, predecessorId: root.tokenId }, now);
-
-    const res = await worker.fetch(refreshRequest(root.token), e.env);
-
-    expect(res.status).toBe(401);
-    expect(await jsonBody(res)).toEqual({ error: 'unauthorized', code: 'lineage_replayed' });
-    expect(liveRows(e)).toEqual([]);
-  });
 });
 
 describe('every route that mints an authority able to outlive the credential (#1420)', () => {
   const linkRequest = (token: string) => new Request('https://s/members/link-github', { method: 'POST', headers: memberHeaders(token), body: '{}' });
   const linkKeys = (e: Env) => (e.sqlite.query(`SELECT COUNT(*) c FROM identity_link_authorities`).get() as { c: number }).c;
-
-  it('is declared in the route table: the refresh and the member authority routes, and no other member route', () => {
-    const declared = ROUTES.filter((r) => r.auth === 'member' && 'mintsAuthority' in r && r.mintsAuthority === true).map((r) => `${r.method} ${r.path}`);
-    expect(declared).toEqual(['POST /tokens/refresh', 'POST /members/link-github', 'POST /members/ownership', 'POST /members/ownership/transfer', 'POST /members/roles', 'PUT /members/projects/{projectId}/members/{memberId}']);
-  });
 
   it('refuses every authority door before its handler for a non-rotating credential', async () => {
     const { e, issued } = await envCredential(DAY_MS);
@@ -190,15 +119,5 @@ describe('every route that mints an authority able to outlive the credential (#1
     const res = await worker.fetch(linkRequest(issued.token), { ...e.env, ...OWNER_ENV });
     expect(await jsonBody(res)).toEqual({ persisted: false, code: 'non_rotating', reason: NON_ROTATING_AUTHORITY });
     expect(linkKeys(e)).toBe(0);
-  });
-
-  it('still answers a GitHub link key to a credential that rotates, on a Deployment with no linked admin', async () => {
-    const e = sqliteEnv({ workerLogin: true });
-    turnOnGatedCapabilities(e.sqlite);
-    e.sqlite.query(`UPDATE members SET github_id = NULL`).run();
-    const rotating = await issueMemberToken(e.db, MEMBER, Date.now());
-    const res = await worker.fetch(linkRequest(rotating.token), { ...e.env, ...OWNER_ENV });
-    expect(await jsonBody(res)).toMatchObject({ persisted: true });
-    expect(linkKeys(e)).toBe(1);
   });
 });

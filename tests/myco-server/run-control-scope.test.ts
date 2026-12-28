@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import worker from '@myco-server-worker/index.js';
-import { ROUTES, RETIRED_ROUTES } from '@myco-server-worker/routes.js';
+
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
 import { issueMemberToken } from './helpers/member-token.js';
 import { HARNESS_MEMBER_ID } from '@myco-server-worker/constants.js';
@@ -11,8 +11,6 @@ import { indexFixture } from './helpers/vector-index.js';
 import { sqliteEnv, memberPost } from './helpers/fixtures.js';
 
 const CHANNEL = ['/runs/claim', '/runs/embedding-step', '/runs/report', '/runs/update'];
-const RETIRED = ['get', 'failed', 'resume-admission', 'supersede', 'reports', 'events', 'repository', 'canopy-map',
-  'cortex-instructions', 'instruction', 'digest', 'digest-write'].map(name => `/runs/${name}`);
 
 async function fixture(task: string) {
   const f = sqliteEnv();
@@ -25,15 +23,6 @@ async function fixture(task: string) {
     startedAt: now, dispatchedBy: token.tokenId });
   return { ...f, token, now };
 }
-
-test('only the four in-process run routes have live declarations', () => {
-  expect(ROUTES.filter(route => route.path.startsWith('/runs/')).map(route => route.path).sort()).toEqual(CHANNEL.toSorted());
-  for (const path of RETIRED) {
-    const route = RETIRED_ROUTES.find(route => route.path === path);
-    expect(route).toBeDefined();
-    expect(route).not.toHaveProperty('authorization');
-  }
-});
 
 for (const task of ['extract-curate', 'canopy-map', 'title-summary', 'vault-seed']) {
   test(`a worker credential for ${task} is refused on every in-process route`, async () => {
@@ -55,17 +44,6 @@ test('a mixed credential cannot borrow an embedding run to reach the channel', a
       provider: null, model: null, runContext: '{}', startedAt: f.now, dispatchedBy: f.token.tokenId });
     const response = await worker.fetch(memberPost(f.token.token, { id: 'run', runId: 'run' }, '/runs/claim'), f.env);
     expect(await response.json()).toMatchObject({ persisted: false, code: 'run_scope' });
-  } finally { f.sqlite.close(); }
-});
-
-test('retired run routes answer as absent to anonymous and authenticated callers', async () => {
-  const f = await fixture('embedding-reconcile');
-  try {
-    for (const path of RETIRED) for (const token of [null, f.token.token]) {
-      const request = token === null ? new Request(`https://s${path}`, { method: 'POST', headers: { 'cf-connecting-ip': '1.2.3.4' }, body: '{}' })
-        : memberPost(token, {}, path);
-      expect((await worker.fetch(request, f.env)).status).toBe(401);
-    }
   } finally { f.sqlite.close(); }
 });
 

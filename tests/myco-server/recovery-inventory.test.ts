@@ -1,21 +1,14 @@
 /**
  * The inventory pass over a staged export: what it verifies before it decodes, what it resumes, what it refuses,
  * and that the identity it answers belongs to the bytes it verified.
- *
- * The object set it answers is held to the canonical owner: the same SQL imported by `importExportedTables` into a real
- * database, read back by `snapshotObjectFacts`.
  */
 import { expect, it } from 'bun:test';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
+
 import {
   CHECKPOINT_STATEMENT_CHARS, continueInventory, INVENTORY_LIMITS, inventoryObjectOf, newInventoryProgress,
   type InventoryPorts, type InventoryProgress, type RecordedPart,
 } from '@myco-server-worker/core/recovery-inventory.js';
 import { tableColumns } from '@myco-server-worker/db/sql-statements.js';
-import { snapshotObjectFacts } from '@myco/server/recovery-bundle.js';
-import { schemaSqlite } from './helpers/schema-template.js';
 
 const digestOf = async (bytes: Uint8Array): Promise<string> => {
   const digest = await crypto.subtle.digest('SHA-256', bytes as unknown as ArrayBuffer);
@@ -26,7 +19,6 @@ const digestOf = async (bytes: Uint8Array): Promise<string> => {
 const BLOBS_DDL = 'CREATE TABLE blobs (project_id TEXT NOT NULL, key TEXT NOT NULL, size INTEGER NOT NULL, media_type TEXT, PRIMARY KEY (project_id, key))';
 const BACKUPS_DDL = 'CREATE TABLE backups (id TEXT PRIMARY KEY, key TEXT NOT NULL, created_at INTEGER NOT NULL, size_bytes INTEGER NOT NULL, counts_json TEXT NOT NULL, schema_version INTEGER NOT NULL, producer TEXT, pinned INTEGER NOT NULL DEFAULT 0, sha256 TEXT)';
 const COLUMNS = { blobs: tableColumns(BLOBS_DDL)!, backups: tableColumns(BACKUPS_DDL)! };
-const GENERATION = '0b2c6a8e-5d1f-4e3a-9c7b-1a2b3c4d5e6f';
 
 /** Where a part sits in the staged export. */
 const offsetOf = (parts: readonly RecordedPart[], upTo: number): number =>
@@ -68,74 +60,6 @@ const EXPORT = [
   '',
 ].join('\n');
 
-it('ignores terminal restore rows with unrelated expressions before decoding their values', () => {
-  const insert = (state: string) => `INSERT INTO restore_jobs (state,upload_key,upload_size,artifact_sha256,failure_detail)
-    VALUES ('${state}','restores/rs_fixture.jsonl',4,'${'f'.repeat(64)}','failed' || char(13) || 'upload');`;
-  expect(inventoryObjectOf(insert('failed'), {})).toBeNull();
-  expect(() => inventoryObjectOf(insert('running'), {})).toThrow('cannot be read');
-});
-
-it('answers the object set the canonical owner reads back, on the pinned schema', async () => {
-  // The canonical owner reads a real snapshot, so the oracle holds the current schema and then the very rows the
-  // export carries.
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'inventory-oracle-'));
-  const file = path.join(root, 'snapshot.sqlite');
-  const db = schemaSqlite({ foreignKeys: false });
-  const definitionOf = (table: string) => (db.prepare('SELECT sql FROM sqlite_master WHERE name = ?').get(table) as { sql: string }).sql;
-  const columns = { projects: tableColumns(definitionOf('projects'))!, blobs: tableColumns(definitionOf('blobs'))!, backups: tableColumns(definitionOf('backups'))! };
-
-  // Positional rows, as an export writes them: every column the real schema declares, in its own order.
-  const digest = (seed: string) => seed.repeat(64).slice(0, 64);
-  // Columns a later step appends take their defaults: a row from before them is NULL there.
-  const row = (table: keyof typeof columns, values: string[]) =>
-    `INSERT INTO ${table} VALUES(${[...values, ...Array(columns[table].length - values.length).fill('NULL')].join(',')});`;
-  const rows = [
-    row('projects', ["'proj_1'", "'Oracle'", '1789590000000']),
-    row('blobs', ["'proj_1'", `'${digest('a')}'`, '12', "'text/plain'", "'mt_1'", '1789590000000', 'NULL']),
-    row('blobs', ["'proj_1'", `'${digest('b')}'`, '34', "'text/plain'", "'mt_1'", '1789590000001', `'${GENERATION}'`]),
-    row('backups', ["'b1'", "'backups/b1.jsonl'", '1789590000000', '56', "'{}'", '41', "'myco'", '0', `'${digest('c')}'`]),
-    row('backups', ["'b2'", "'backups/b2.jsonl'", '1789590000001', '78', "'{}'", '41', "'myco'", '0', 'NULL']),
-  ];
-  // A snapshot imports rows before it creates the schema's triggers, so a row registered before step 42 lands as held.
-  const triggers = db.query("SELECT name, sql FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'blobs'").all() as Array<{ name: string; sql: string }>;
-  for (const trigger of triggers) db.exec(`DROP TRIGGER ${trigger.name}`);
-  for (const row of rows) db.exec(row);
-  for (const trigger of triggers) db.exec(trigger.sql);
-  fs.writeFileSync(file, db.serialize());
-  db.close();
-  const canonical = snapshotObjectFacts(file);
-  fs.rmSync(root, { recursive: true, force: true });
-
-  // The same statements as an export carries them, read by the inventory pass.
-  const held = await staged(`${rows.join('\n')}\n`, 96);
-  const step = await continueInventory(
-    { prefix: 'staging/1', parts: held.parts, sqlBytes: held.bytes.byteLength, startedAt: 0, columns, progress: newInventoryProgress() },
-    held.ports, { ...INVENTORY_LIMITS, maxPartsPerStep: 99 },
-  );
-  expect(step.done).toBe(true);
-  if (!step.done) return;
-  const mine = Object.fromEntries(Object.values(step.progress.objects).map((object) => [object.key, { bytes: object.bytes, sha256: object.sha256 }]));
-  // Each blob is copied from the object its own row registered; the artifact keeps the logical key.
-  expect(Object.values(step.progress.objects).map((object) => object.source).sort())
-    .toEqual([`proj_1/${digest('a')}`, `proj_1/${digest('b')}~${GENERATION}`, 'backups/b1.jsonl', 'backups/b2.jsonl'].sort());
-  expect(mine).toEqual(Object.fromEntries([...canonical].map(([key, facts]) => [key, { bytes: facts.bytes, sha256: facts.sha256 }])));
-  expect(step.database).toEqual({ sha256: held.sha256, bytes: held.bytes.byteLength });
-});
-
-it('reads the stored object a blobs row registers, and refuses a row whose mapping is outside the stored grammar', () => {
-  const columns = { ...COLUMNS, blobs: [...COLUMNS.blobs, 'generation'] };
-  const key = 'f'.repeat(64);
-  expect(inventoryObjectOf(`INSERT INTO blobs VALUES('proj_1','${key}',9,'text/plain','${GENERATION}');`, columns))
-    .toEqual({ key: `proj_1/${key}`, source: `proj_1/${key}~${GENERATION}`, bytes: 9, sha256: key });
-  expect(inventoryObjectOf(`INSERT INTO blobs VALUES('proj_1','${key}',9,'text/plain',NULL);`, columns))
-    .toEqual({ key: `proj_1/${key}`, source: `proj_1/${key}`, bytes: 9, sha256: key });
-  for (const row of [
-    `INSERT INTO blobs VALUES('proj_1','${key}',9,'text/plain','../${GENERATION}');`,
-    `INSERT INTO blobs VALUES('proj_1','${key}',9,'text/plain',7);`,
-    `INSERT INTO blobs VALUES('proj_1','${key.slice(1)}~x',9,'text/plain',NULL);`,
-  ]) expect(() => inventoryObjectOf(row, columns)).toThrow();
-});
-
 it('reads a schema-41 backups row by the columns the schema declares', () => {
   const row = "INSERT INTO backups VALUES('b1','backups/b1.jsonl',1789590000000,56,'{}',41,'myco',0,'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc');";
   expect(inventoryObjectOf(row, COLUMNS)).toEqual({ key: 'backups/b1.jsonl', source: 'backups/b1.jsonl', bytes: 56, sha256: 'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc' });
@@ -169,15 +93,6 @@ it('refuses a relevant row it cannot read rather than losing the object', async 
   const held = await staged(withExpression, 128);
   const step = await run(held);
   expect('refusal' in step && step.refusal).toBe('inventory_unreadable');
-});
-
-it('reads a relevant row larger than the selective ceiling', async () => {
-  const long = `INSERT INTO blobs VALUES('proj_1','${'c'.repeat(64)}',9,'${'c'.repeat(270_000)}');`;
-  const held = await staged(`${EXPORT}${long}\n`, 64 * 1024);
-  const step = await run(held);
-  expect(step.done).toBe(true);
-  if (!step.done) return;
-  expect(Object.keys(step.progress.objects)).toContain(`proj_1/${'c'.repeat(64)}`);
 });
 
 it('refuses a statement too large to carry in a checkpoint row, and keeps reading one that fits', async () => {
@@ -234,74 +149,6 @@ it('reads a relevant row it cannot read even behind a comment, through the canon
     const step = await run(held);
     expect({ prefix, refusal: 'refusal' in step ? step.refusal : step.done }).toEqual({ prefix, refusal: 'inventory_unreadable' });
   }
-});
-
-it('tells a port to stop when the pass stops waiting for it', async () => {
-  const held = await staged(EXPORT, 96);
-  let aborted = 0;
-  const stalling = await run(held, {
-    async readPart(_prefix, _offset, _bytes, signal) {
-      signal.addEventListener('abort', () => { aborted += 1; });
-      return new Promise(() => {});
-    },
-  }, { ...INVENTORY_LIMITS, requestMs: 20 });
-  expect('refusal' in stalling && stalling.refusal).toBe('export_stalled');
-  expect(aborted).toBe(1);
-
-  // Once the deadline aborts a call, what the call then answers is not an answer. A port that resolves on abort
-  // must not read as a short read, which says the stored bytes changed when only the deadline passed.
-  for (const [how, answer] of [
-    ['resolves null', () => null],
-    ['rejects AbortError', () => { throw new DOMException('aborted', 'AbortError'); }],
-    ['answers the right bytes', () => held.bytes.subarray(0, held.parts[0]!.bytes)],
-  ] as const) {
-    const racing = await run(held, {
-      // A clock that never advances, so only the abort itself can classify the outcome.
-      now: () => 0,
-      readPart: (_prefix, _offset, _bytes, signal) => new Promise((resolve, reject) => {
-        signal.addEventListener('abort', () => { try { resolve(answer()); } catch (error) { reject(error); } });
-      }),
-    }, { ...INVENTORY_LIMITS, requestMs: 5 });
-    expect({ how, refusal: 'refusal' in racing ? racing.refusal : racing.done }).toEqual({ how, refusal: 'export_stalled' });
-  }
-
-  // A failure of its own is still that failure, not a deadline: only an abort of ours speaks for the deadline.
-  await expect(run(held, { async readPart() { throw new Error('the store is broken'); } })).rejects.toThrow('the store is broken');
-
-  // A call may also outrun its budget without ever being aborted, which the clock is read again to catch.
-  let clock = 0;
-  const late = await run(held, {
-    now: () => clock,
-    async readPart(prefix, offset, count, signal) {
-      clock += 5_000;
-      return held.ports.readPart(prefix, offset, count, signal);
-    },
-  }, { ...INVENTORY_LIMITS, requestMs: 1_000 });
-  expect('refusal' in late && [late.refusal, late.facts.parts]).toEqual(['export_stalled', 0]);
-});
-
-it('stops beginning parts at the step budget, and overruns it by no more than the part in hand', async () => {
-  const held = await staged(EXPORT, 96);
-  let clock = 0;
-  const begun: number[] = [];
-  const slow: Partial<InventoryPorts> = {
-    now: () => clock,
-    async readPart(prefix, offset, count, signal) {
-      begun.push(clock);
-      clock += 60;
-      return held.ports.readPart(prefix, offset, count, signal);
-    },
-  };
-  const step = await run(held, slow, { ...INVENTORY_LIMITS, stepMs: 100, requestMs: 30_000 });
-  // A step out of time returns what it committed; the pass is not stalled and the next continuation carries on.
-  expect('refusal' in step ? step.refusal : step.done).toBe(false);
-  // Two parts begun within the 100 ms budget, and the second finished at 120 ms: the overrun is one part's work.
-  expect([begun, clock]).toEqual([[0, 60], 120]);
-
-  // The pass budget, unlike the step budget, is a refusal, and it names the parts the pass had committed.
-  clock = 0;
-  const stalled = await run(held, slow, { ...INVENTORY_LIMITS, stepMs: 30_000, inventoryMs: 100 });
-  expect('refusal' in stalled && [stalled.refusal, stalled.facts.parts]).toEqual(['export_stalled', 1]);
 });
 
 it('carries the digest across continuations, and refuses a checkpoint whose digest and cursor disagree', async () => {

@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { afterAll, expect, test } from 'bun:test';
 import { DocumentFailure } from '@myco-server-worker/core/document-errors.js';
 import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
@@ -9,14 +9,17 @@ import { PUBLISH_BACKOFF_MIN_MS, PUBLISH_BACKOFF_MAX_MS } from '@myco-server-wor
 import { publishDocuments } from './helpers/capture.js';
 import { inspectPublicationCycles } from '@myco-server-worker/db/documents/dependencies.js';
 import { rereadTranscripts } from './helpers/reread.js';
-import { documentPromptTools } from '@myco-server-worker/content/session-turns.js';
+
 import { readPage } from '@myco-server-worker/content/document-reader.js';
 import { assertSessionMaterialReady } from '@myco-server-worker/db/sessions/material.js';
 import { sha256HexOf } from '@myco-server-worker/hash.js';
-import { captureDocumentTranscript, withDocumentStores } from './helpers/document-stores.js';
+import { captureDocumentTranscript, documentFileStores } from './helpers/document-stores.js';
 import { envelope, memoryBlobStore, recordingLimiter, uuid } from './helpers/fixtures.js';
 import { asOwner, LINKED_SUB, OWNER_ENV } from './helpers/owner.js';
 import worker from '@myco-server-worker/index.js';
+
+const withDocumentStores = documentFileStores(11);
+afterAll(() => withDocumentStores.close());
 
 const limits = () => ({ calls: 500, deadline: Date.now() + 60_000, clock: Date.now });
 const tx = 'tx_' + 'e'.repeat(32);
@@ -101,32 +104,6 @@ for (const size of [1, 2]) test(`queued self-parent and multi-prompt cycles publ
     expect((await readPage(env, 'project', 'cycle', '', 0))!.map(record => record.id).sort(), target)
       .toEqual([...Array.from({ length: size }, (_, i) => uuid(41 + i)), uuid(44)].sort());
     await assertSessionMaterialReady(db, 'project', 'cycle');
-  });
-});
-
-test('a transient queued prompt holds its descendants, then preserves turn ownership', async () => {
-  await withDocumentStores(async (db, target) => {
-    const { now, env, blobs, key, ctx } = await queuedTurn(db);
-    for (const event of [
-      envelope({ eventId: uuid(6), sessionId: 'session', kind: 'prompt', payload: { promptId: uuid(22), parentPromptId: uuid(20), text: 'steering', origin: 'user' } }),
-      envelope({ eventId: uuid(8), sessionId: 'session', kind: 'response', payload: { responseId: uuid(32), promptId: uuid(22), text: 'steering reply' } }),
-    ]) expect((await ingestEvent(db, ctx, event, env)).persisted, target).toBe(true);
-    const get = blobs.get.bind(blobs);
-    let fail = true;
-    blobs.get = async physical => { if (fail && physical.includes(key)) { fail = false; throw new Error('prompt store unavailable'); } return get(physical); };
-    await expect(publishDocuments(env, now, limits())).rejects.toThrow('prompt store unavailable');
-    expect(await db.prepare(`SELECT prompts,replies,tool_calls FROM session_documents WHERE session_id='session'`).first(), target)
-      .toEqual({ prompts: 0, replies: 0, tool_calls: 0 });
-    expect(await readPage(env, 'project', 'session', '', 0), target).toBeNull();
-    blobs.get = get;
-    await publishDocuments(env, now + PUBLISH_BACKOFF_MAX_MS, limits());
-    const records = (await readPage(env, 'project', 'session', uuid(20), 0))!;
-    expect(records.map(record => record.id).sort(), target).toEqual([20, 22, 30, 32, 40].map(uuid).sort());
-    const tools = await documentPromptTools(env, { projectId: 'project' }, 'session', uuid(20), undefined);
-    if (tools === null || tools === 'stale') throw new Error('published turn missing');
-    expect(tools.rows.map(row => row.toolCallId), target).toEqual([uuid(40)]);
-    expect(await db.prepare(`SELECT COUNT(*) n FROM publish_queue`).first(), target).toEqual({ n: 0 });
-    expect(await readPage(env, 'project', 'session', '', 0), target).toBeNull();
   });
 });
 

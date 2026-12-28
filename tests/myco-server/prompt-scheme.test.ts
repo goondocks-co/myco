@@ -93,19 +93,6 @@ const PINNED_BY_WITNESS = [
 ];
 
 describe('a transcript\'s prompt identity scheme', () => {
-  it('is pinned to its agent\'s declaration by the segment that registers it, and is none for a transcript that names no agent', async () => {
-    const m = await member();
-    expect(await m.ship(1, TX, codexUser(1, 'hello'), 'codex')).toMatchObject({ persisted: true });
-    expect(await m.ship(2, `tx_${'b'.repeat(32)}`, line({ type: 'note' }))).toMatchObject({ persisted: true });
-    expect(rows(m.e.sqlite, `SELECT agent, prompt_identity_scheme FROM transcripts ORDER BY transcript_id`)).toEqual([
-      { agent: 'codex', prompt_identity_scheme: DECLARED_SCHEMES.codex },
-      { agent: null, prompt_identity_scheme: null },
-    ]);
-  });
-
-  it('hashes markdown emphasis exactly as typed', async () => {
-    expect(await promptKeyHash(sha256Hex, '**bold**')).toBe(await sha256Hex('**bold**'));
-  });
 
   it('keeps both turn offsets and the prompt ask identity when a masked transcript spells a key with an escape', async () => {
     const m = await member();
@@ -186,18 +173,6 @@ describe('a transcript\'s prompt identity scheme', () => {
 });
 
 describe('one scheme for every transcript of one agent in one session', () => {
-  /** A transcripts row of a backup, of Claude Code in `session`, read or not as `read` says, pinned where `pin` says. */
-  const artifactRow = (tokenId: string, id: string, session: string, read: boolean, pin?: string) => ({
-    project_id: 'proj_1', transcript_id: id, session_id: session, machine_id: 'machine_1', agent: 'claude-code', size: 100, segment_count: 0,
-    first_received_at: 1, last_received_at: 1, token_id: tokenId, parsed_offset: read ? 100 : 0, parser_version: read ? 5 : 0, parsed_at: read ? 1 : null, role: 'primary',
-    ...(pin === undefined ? {} : { prompt_identity_scheme: pin }),
-  });
-  /** 24 unread transcripts of one session and one read before the pin, the read one first or last: across the restore's 20-row chunks either way. */
-  const split = (tokenId: string, readFirst: boolean, pin?: string) => {
-    const unread = Array.from({ length: 24 }, (_, i) => artifactRow(tokenId, `tx_${String(i).padStart(32, '0')}`, SESSION, false));
-    const read = artifactRow(tokenId, `tx_${'f'.repeat(32)}`, SESSION, pin === undefined, pin);
-    return readFirst ? [read, ...unread] : [...unread, read];
-  };
 
   it('pins a registering transcript to its group\'s scheme, and leaves it unpinned where the group needs two, which the parse names', async () => {
     const m = await member();

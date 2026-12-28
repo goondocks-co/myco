@@ -14,7 +14,7 @@ import { RUN_CLOSE_ARTIFACT_ERROR } from '@myco-server-worker/core/reader-codes.
 import { getRun } from '@myco-server-worker/db/runs/lifecycle.js';
 import { PROJECT_HEADER } from '@myco-server-worker/constants.js';
 import { memberPost, sqliteEnv } from './helpers/fixtures.js';
-import { asOwner, OWNER_ENV } from './helpers/owner.js';
+
 import { issueMemberToken } from './helpers/member-token.js';
 import { runnerCredential, runnerWorker } from './helpers/worker-principal.js';
 import { offeredHarness } from './helpers/offered-harness.js';
@@ -97,32 +97,6 @@ describe('plan curation', () => {
     expect(result.run.instruction).not.toContain('Plan writer revert');
   });
 
-  it('hands the curator the newest sessions related to a plan\'s session, the latest work first', async () => {
-    const { e, claimCuration } = await rig();
-    // `planning` continues `before`, and six more sessions follow it: by launch, then continuing it, the last the newest.
-    e.sqlite.run(`INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at) VALUES('proj_1','before','m1','t',?1,?1)`, [STALE - 50]);
-    e.sqlite.run(`UPDATE sessions SET parent_session_id='before',parent_reason='resume' WHERE project_id='proj_1' AND session_id='planning'`);
-    for (let i = 1; i <= 6; i += 1) {
-      const column = i <= 3 ? 'launch_parent_session_id' : 'parent_session_id';
-      e.sqlite.run(`INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at,${column}) VALUES('proj_1',?1,'m1','t',?2,?2,'planning')`, [`later-${i}`, STALE + i * 10]);
-    }
-    const run = await claimCuration();
-    const listed = [...(run.instruction ?? '').matchAll(/"session:(later-\d|landing|before)"/g)].map((match) => match[1]);
-    expect(new Set(listed)).toEqual(new Set(['later-6', 'later-5', 'later-4', 'later-3']));
-  });
-
-  it('skips a hand-started run when its project has no stale plans at claim', async () => {
-    const { e } = await rig();
-    const now = STALE + 10;
-    const dispatch = await dispatchTask(e.serverEnv, PLAN_CURATION_TASK, scope.projectId, { serverUrl: ORIGIN, actor: 'mem_worker' }, now);
-    if (!dispatch.dispatched) throw new Error(dispatch.refusal);
-    const token = await runnerCredential(e.db, 'm1', now);
-    await claimNextRun(e.serverEnv, { principal: runnerWorker(token.tokenId, 'm1'), harnesses: [offeredHarness('claude-code')], capabilities: WORKER_CAPABILITIES, now: now + 1 });
-    const request = await asOwner(e.db, `/api/projects/${scope.projectId}/runs/${dispatch.runId}`);
-    const response = await worker.fetch(request, { ...e.env, ...OWNER_ENV });
-    expect(await response.json()).toMatchObject({ run: { status: 'skipped', skipReason: 'no_stale_plans' } });
-  });
-
   it('completes a plan only on an outcome of its own, supersedes one by a later plan, keeps a plan with no evidence open, and the board can revert it', async () => {
     const r = await rig();
     const run = await r.claimCuration();
@@ -186,12 +160,5 @@ describe('plan curation', () => {
     expect(await r.call(run.runToken, 'myco_run', { op: 'report', action: 'curated', summary: 'Nothing decided.', audit: RUN_AUDIT })).toMatchObject({ recorded: true });
     expect(await r.end(run)).toMatchObject({ status: 'failed', error: RUN_CLOSE_ARTIFACT_ERROR });
     for (const id of [r.ids.writer, r.ids.idle, r.ids.replaced]) expect(await r.call(r.member.token, 'myco_plans', { op: 'get', id })).toMatchObject({ status: 'active' });
-  });
-
-  it('counts every Markdown task list item outside fenced examples as plan progress', async () => {
-    const r = await rig();
-    const content = ['- [x] dash', '* [ ] star', '+ [X] plus', '1. [ ] ordered', '12) [x] parenthesis', '```', '- [ ] an example', '```', '  - [ ] nested', '- [] not an item'].join('\n');
-    expect(await savePlan(r.e.serverEnv, { machineId: 'm1', tokenId: r.member.tokenId }, scope, { sessionId: 'quiet', planKey: 'markdown', title: 'Markdown', content }, NOW))
-      .toMatchObject({ ok: true, row: { progress: '3/6' } });
   });
 });

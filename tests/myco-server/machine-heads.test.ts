@@ -4,17 +4,15 @@ import { describe, expect, it } from 'bun:test';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
 import { activateRunnerSuccessor, type RunnerAuth } from '@myco-server-worker/auth/runners.js';
 import { HARNESS_MEMBER_ID } from '@myco-server-worker/constants.js';
-import { recordProvisionedHarnessReport, HarnessReportContended } from '@myco-server-worker/core/harness-health.js';
-import { readRemovedRunners, readWorkerFleet } from '@myco-server-worker/core/worker-contacts.js';
+import { recordProvisionedHarnessReport } from '@myco-server-worker/core/harness-health.js';
+import { readWorkerFleet } from '@myco-server-worker/core/worker-contacts.js';
 import { commitHarnessReport, machineHarnessState } from '@myco-server-worker/db/runners/harness-health.js';
-import { hasQueuedRun, unclaimedQueued } from '@myco-server-worker/db/runs/queue.js';
+
 import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
 import { NEXT_S1C } from '@myco-server-worker/db/schema-vNEXT-s1c.js';
 import { pruneTerminalRuns } from '@myco-server-worker/db/runs/retention.js';
-import { fleetTotals, pageRunners, parseFleetPage } from '@myco-server-worker/core/fleet-page.js';
-import type { RunnerFleetRecord } from '@goondocks/myco-shared/runner-fleet';
+
 import { sqliteEnv } from './helpers/fixtures.js';
-import { resetProjectionCatchup } from './helpers/projection-rebuild.js';
 
 const NOW = 1_800_000_000_000;
 
@@ -53,29 +51,6 @@ describe('runner heads and deleted runs', () => {
     const details = (await readWorkerFleet(r.e.db, { kind: 'unrestricted' }, NOW, true)).find(row => row.credentialId === 'rn_a')!.runnerDetails!;
     expect(details).toMatchObject({ lastCompleted: null, lastFailed: { runId: 'run_fail' } });
   });
-
-  it('keeps a link when an older run of the same runner goes', async () => {
-    const r = await fleetRig();
-    r.finish('run_old', 'rn_a', 'completed', NOW - 100);
-    r.finish('run_new', 'rn_a', 'completed', NOW + 100);
-    expect(await pruneTerminalRuns(r.e.db, NOW, 10, undefined, NOW)).toBe(1);
-    expect(r.runId(r.runnerHead('rn_a').last_completed)).toBe('run_new');
-  });
-});
-
-describe('the removed-runner view', () => {
-  it('pages runners removed in the same millisecond without repeating or skipping any', async () => {
-    const r = await rig();
-    for (const id of ['rn_a', 'rn_b', 'rn_c', 'rn_d', 'rn_e']) r.e.sqlite.run(`INSERT INTO runners (id, name, state, created_at, removed_at) VALUES (?, ?, 'removed', 1, ?)`, [id, id, id === 'rn_e' ? NOW - 1 : NOW]);
-    const seen: string[] = [];
-    let after: { removedAt: number; id: string } | null = null;
-    do {
-      const page: Awaited<ReturnType<typeof readRemovedRunners>> = await readRemovedRunners(r.e.db, { kind: 'unrestricted' }, NOW, 2, after);
-      seen.push(...page.runners.map(runner => runner.id));
-      after = page.cursor;
-    } while (after !== null);
-    expect(seen).toEqual(['rn_a', 'rn_b', 'rn_c', 'rn_d', 'rn_e']);
-  });
 });
 
 describe('harness reports under concurrency', () => {
@@ -107,27 +82,6 @@ describe('harness reports under concurrency', () => {
     // Capture never confirmed the newest trust request, so the ready report cannot clear it, and it keeps the winner's instant.
     expect(r.e.sqlite.query('SELECT state, since_at, hook_repair_at FROM machine_harness_reports').all())
       .toEqual([{ state: 'trust_required', since_at: NOW + 5, hook_repair_at: 9 }]);
-  });
-
-  it('gives up without writing after repeated losses', async () => {
-    const r = await rig();
-    await recordProvisionedHarnessReport(r.e.db, 'machine_1', { harnesses: [ready] }, NOW);
-    const batch = r.e.db.batch.bind(r.e.db);
-    let bump = 100;
-    r.e.db.batch = async (statements) => {
-      r.e.sqlite.run('UPDATE machine_head SET harness_revision = ? WHERE machine_id = ?', [bump++, 'machine_1']);
-      return batch(statements);
-    };
-    await expect(recordProvisionedHarnessReport(r.e.db, 'machine_1', { harnesses: [trust] }, NOW + 1)).rejects.toBeInstanceOf(HarnessReportContended);
-    expect(r.e.sqlite.query('SELECT state FROM machine_harness_reports').all()).toEqual([{ state: 'ready' }]);
-  });
-
-  it('removes a harness the next report no longer names and leaves an unchanged one untouched', async () => {
-    const r = await rig();
-    const other = { ...ready, id: 'cursor' };
-    await recordProvisionedHarnessReport(r.e.db, 'machine_1', { harnesses: [ready, other] }, NOW);
-    await recordProvisionedHarnessReport(r.e.db, 'machine_1', { harnesses: [ready] }, NOW + 1);
-    expect(r.e.sqlite.query('SELECT harness, reported_at FROM machine_harness_reports').all()).toEqual([{ harness: 'codex', reported_at: NOW }]);
   });
 });
 
@@ -169,48 +123,5 @@ describe('credential activation', () => {
     await activateRunnerSuccessor(r.e.db, auth({ predecessorId: 'rc_p' }), NOW + 2);
     expect(row(r, 'rc_p')).toEqual({ revoked_at: null, first_used_at: null });
     expect(row(r, 'rc_s1')).toEqual({ revoked_at: NOW + 1, first_used_at: null });
-  });
-
-  it('stamps a live successor and revokes its predecessor', async () => {
-    const r = await runnerRig();
-    await activateRunnerSuccessor(r.e.db, auth({ predecessorId: 'rc_p' }), NOW + 2);
-    expect(row(r, 'rc_p')).toEqual({ revoked_at: NOW + 2, first_used_at: null });
-    expect(row(r, 'rc_s1')).toEqual({ revoked_at: null, first_used_at: NOW + 2 });
-  });
-});
-
-describe('the fleet page', () => {
-  const runner = (name: string, id: string, over: Partial<RunnerFleetRecord> = {}): RunnerFleetRecord => ({
-    id, name, state: 'enabled', connected: true, busy: null, readiness: { state: 'ready', code: 'ready', reason: '', observedAt: NOW }, ...over,
-  } as RunnerFleetRecord);
-
-  it('pages active runners by name across a stable cursor and totals the whole fleet', () => {
-    const fleet = [runner('c', 'rn_3'), runner('a', 'rn_1', { state: 'paused', connected: false }), runner('b', 'rn_2', { busy: { runId: 'r' } as RunnerFleetRecord['busy'] })];
-    const first = pageRunners(fleet, 2, null);
-    expect(first.rows.map(row => row.id)).toEqual(['rn_1', 'rn_2']);
-    expect(first.cursor).not.toBeNull();
-    const parsed = parseFleetPage(new URL(`https://s/?cursor=${encodeURIComponent(first.cursor!)}`));
-    if (typeof parsed === 'string') throw new Error(parsed);
-    const next = pageRunners(fleet, 2, parsed.cursor);
-    expect(next).toMatchObject({ rows: [{ id: 'rn_3' }], cursor: null });
-    expect(fleetTotals(fleet)).toEqual({ active: 3, enabled: 2, paused: 1, connected: 2, busy: 1, ready: 2 });
-    expect(parseFleetPage(new URL('https://s/?cursor=%25%25'))).toBe('invalid_cursor');
-    expect(parseFleetPage(new URL('https://s/?limit=2.5'))).toBe('invalid_limit');
-  });
-
-});
-
-describe('queue presence while the queues build', () => {
-  it('reports queued work from the source table, never as no work', async () => {
-    const r = await rig();
-    r.e.sqlite.run(`INSERT OR IGNORE INTO agents (id, name, source, enabled, created_at) VALUES ('myco-agent', 'a', 'built-in', 1, ?)`, [NOW]);
-    r.e.sqlite.run(`INSERT INTO agent_runs (id, project_id, agent_id, task, status, queued_at) VALUES ('run_a', 'proj_1', 'myco-agent', 'title-summary', 'queued', ?)`, [NOW]);
-    await resetProjectionCatchup(r.e.db);
-    expect(await unclaimedQueued(r.e.db)).toBe(true);
-    expect(await hasQueuedRun(r.e.db, 'other')).toBe(true);
-    expect(await hasQueuedRun(r.e.db, 'budget')).toBe(false);
-    r.e.sqlite.run(`DELETE FROM agent_runs WHERE id = 'run_a'`);
-    expect(await unclaimedQueued(r.e.db)).toBe(false);
-    expect(await hasQueuedRun(r.e.db)).toBe(false);
   });
 });

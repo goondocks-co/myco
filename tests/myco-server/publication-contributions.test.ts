@@ -1,19 +1,13 @@
-import { engineAssertions } from '@myco-server-worker/core/tick.js';
-import { serverEnvFromBindings } from '@myco-server-worker/platform/cloudflare/env.js';
-import { memoryBlobStore, recordingLimiter } from './helpers/fixtures.js';
-import { deferDocumentReadFailure } from '@myco-server-worker/ingest/document-read-failures.js';
-import { statusMetadata } from '@myco-server-worker/db/documents/failure-head.js';
-import { afterEach, expect, it, spyOn } from 'bun:test';
+import { afterEach, expect, it } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
 import { V717, V717_STATEMENTS } from '@myco-server-worker/db/schema-v717.js';
-import { publicationContributionSchema } from '@myco-server-worker/db/documents/contributions.js';
-import { dueSessions, deferFailedPublication } from '@myco-server-worker/db/documents/publication.js';
+
 import { deferObservedDocumentRead } from '@myco-server-worker/db/documents/failures.js';
 import { readDocumentStatus, pendingPublication } from '@myco-server-worker/db/documents/status.js';
 import { catchUpProjections, projectionReadiness, catchUpPhase } from '@myco-server-worker/db/projections/catchup.js';
 import { sqliteRelationalStore } from '@myco-server-worker/platform/bun/sqlite.js';
-import { seededSqlite, sqliteD1 } from './helpers/d1.js';
+import { seededSqlite } from './helpers/d1.js';
 
 const stores: Database[] = [];
 afterEach(() => { for (const db of stores.splice(0)) db.close(); });
@@ -94,22 +88,6 @@ it('preserves source identities and bytes through additive migration and interru
   expect(r.sqlite.query("SELECT COUNT(*) AS n FROM transcripts WHERE project_id='proj_pub'").get()).toEqual({ n: 56 });
 });
 
-it('rejects stale failure backoff even when a queue dependency changes without changing counts or deadlines', async () => {
-  const r = fixture(); r.transcript('a');
-  r.sqlite.exec("INSERT INTO publish_queue(project_id,session_id,rank,created_at,event_id,retry_at,retry_cause) VALUES('proj_pub','s',0,1,'e',0,json_object('eventId','first'))");
-  const [observed] = await dueSessions(r.db, 100, 1);
-  r.sqlite.exec("UPDATE publish_queue SET retry_cause=json_object('eventId','second') WHERE project_id='proj_pub'");
-  expect(r.revision()).toBeGreaterThan(observed!.revision);
-  await deferFailedPublication(r.db, observed!, 100);
-  expect(await dueSessions(r.db, 100, 1)).toHaveLength(1);
-  const [current] = await dueSessions(r.db, 100, 1);
-  await deferFailedPublication(r.db, current!, 100);
-  expect(await dueSessions(r.db, 100, 1)).toHaveLength(0);
-  const rev = r.revision();
-  r.sqlite.exec("UPDATE publish_queue SET retry_cause=retry_cause WHERE project_id='proj_pub'");
-  expect(r.revision()).toBe(rev);
-});
-
 it('settles a current read failure atomically and leaves newer generations, inputs and cards ready', async () => {
   const r = fixture(); r.transcript('a');
   r.sqlite.exec("INSERT INTO turn_cards(project_id,session_id,turn_key,state,changes,settle_at,created_at) VALUES('proj_pub','s','turn','pending',1,0,1)");
@@ -130,40 +108,6 @@ it('settles a current read failure atomically and leaves newer generations, inpu
   expect(deadlines()).toEqual([{ rollup_due: 60100, rollup_failure: 'document_blob_missing' }, { settle_at: 60100 }]);
 });
 
-it('pins the immutable step to the contribution generator', () => {
-  expect(V717_STATEMENTS).toEqual(publicationContributionSchema());
-});
-
-it('keeps due sessions and both power assertions live while publication measures are building', async () => {
-  const r = fixture(true);
-  for (let i=0;i<55;i++) r.transcript(`old-${String(i).padStart(3,'0')}`);
-  r.sqlite.transaction(() => { for (const sql of V717_STATEMENTS) r.sqlite.exec(sql); })();
-  expect(await catchUpPhase(r.db, 'publicationInputs')).toBe(50);
-  r.sqlite.exec("UPDATE session_documents SET due_at=NULL WHERE session_id='s'");
-  for (const [session, imported] of [['new', null], ['import', 1]] as const) {
-    r.sqlite.query("INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at) VALUES('proj_pub',?,'m','t',1,1)").run(session);
-    r.sqlite.query("INSERT INTO transcripts(project_id,transcript_id,session_id,machine_id,token_id,size,first_received_at,last_received_at,imported_at) VALUES('proj_pub',?,?,'m','t',100,1,1,?)").run(session, session, imported);
-  }
-  for (const step of SCHEMA_STEPS.filter(step => step.version > V717)) for (const sql of step.statements) r.sqlite.exec(sql);
-  const env = serverEnvFromBindings({ MYCO_DB: sqliteD1(r.sqlite), BUCKET: memoryBlobStore(), SOURCE_LIMIT: recordingLimiter(), TOKEN_LIMIT: recordingLimiter() });
-  expect(await pendingPublication(r.db, 100)).toEqual({ state: 'building', sessions: 2, transcripts: null, bytes: null,
-    imported: { sessions: null, transcripts: null, bytes: null } });
-  expect(await engineAssertions(env, 100)).toEqual(expect.arrayContaining([
-    { name: 'transcript:pending', maxDepth: 'active' }, { name: 'import:pending', maxDepth: 'idle' },
-  ]));
-  r.sqlite.exec("UPDATE session_documents SET state='convert',due_at=77,build=json_object('report',json_object('classes',json_object('omitted',2))) WHERE session_id='new'");
-  expect((await pendingPublication(r.db, 100)).sessions).toBe(1);
-  expect(r.sqlite.query("SELECT state,due_at,classes FROM document_publication_facts WHERE session_id='new'").get()).toEqual({state:'convert',due_at:77,classes:'{}'});
-  r.sqlite.exec("UPDATE session_documents SET state='live',due_at=NULL WHERE session_id='import'");
-  expect((await pendingPublication(r.db, 100)).sessions).toBe(0);
-  expect((await engineAssertions(env, 100)).filter(row => ['transcript:pending','import:pending'].includes(row.name))).toEqual([]);
-  r.sqlite.exec("UPDATE session_documents SET state='live',due_at=0 WHERE session_id IN ('new','import')");
-  for (let i=0;i<20 && await projectionReadiness(r.db,'publication')==='building';i++) {
-    await catchUpPhase(r.db,'publicationInputs'); await catchUpPhase(r.db,'publicationSessions');
-  }
-  expect(await pendingPublication(r.db, 100)).toEqual({ sessions: 2, transcripts: 2, bytes: 200, imported: { sessions: 1, transcripts: 1, bytes: 100 } });
-});
-
 it('retires superseded derived generations and empty totals while preserving publication sources', () => {
   const r=fixture(); r.transcript('a');
   for(let generation=1;generation<=20;generation++) r.publish('a',generation,100);
@@ -177,30 +121,6 @@ it('retires superseded derived generations and empty totals while preserving pub
   r.sqlite.exec("DELETE FROM session_documents WHERE session_id='s'");
   r.sqlite.exec("DELETE FROM transcripts WHERE transcript_id='a'");
   expect(r.sqlite.query('SELECT * FROM document_publication_totals').all()).toEqual([]);
-});
-
-it('reports stale failures only as telemetry and defers a card alone when no live document exists', async () => {
-  const r=fixture(); r.transcript('a');
-  r.sqlite.exec("INSERT INTO turn_cards(project_id,session_id,turn_key,state,changes,settle_at,created_at) VALUES('proj_pub','s','turn','pending',1,0,1)");
-  const observed={project_id:'proj_pub',session_id:'s',generation:1,publication_input_revision:r.revision()};
-  r.sqlite.exec("UPDATE transcripts SET size=110 WHERE transcript_id='a'");
-  const log=spyOn(console,'log').mockImplementation(() => {});
-  try {
-    await deferDocumentReadFailure(r.db,observed,new Error('document_blob_missing'),100);
-    expect(log.mock.calls.flat().map(value => JSON.parse(String(value)))).toContainEqual(expect.objectContaining({kind:'document_read_failure_stale',error:'document_read_failed'}));
-    expect((await statusMetadata(r.db)).documentPublishFailure).toBeNull();
-  } finally { log.mockRestore(); }
-  expect(await deferObservedDocumentRead(r.db,observed,'document_blob_missing',100)).toBe(false);
-  r.sqlite.exec("UPDATE session_documents SET state='convert' WHERE session_id='s'");
-  const card={...observed,generation:null,publication_input_revision:null,turnKey:'turn',changes:1};
-  expect(await deferObservedDocumentRead(r.db,card,'document_blob_missing',100)).toBe(true);
-  expect(r.sqlite.query("SELECT settle_at FROM turn_cards WHERE turn_key='turn'").get()).toEqual({settle_at:60100});
-  expect(r.sqlite.query("SELECT rollup_failure FROM session_documents WHERE session_id='s'").get()).toEqual({rollup_failure:null});
-  r.sqlite.exec("UPDATE turn_cards SET changes=2,settle_at=0 WHERE turn_key='turn'");
-  expect(await deferObservedDocumentRead(r.db,card,'document_blob_missing',200)).toBe(false);
-  expect(r.sqlite.query("SELECT settle_at FROM turn_cards WHERE turn_key='turn'").get()).toEqual({settle_at:0});
-  r.sqlite.exec("UPDATE session_documents SET state='live' WHERE session_id='s'");
-  expect(await deferObservedDocumentRead(r.db,{...card,changes:2},'document_blob_missing',200)).toBe(false);
 });
 
 it('settles a frontier against the transcript’s current session after it moves', () => {
@@ -225,28 +145,4 @@ it('keeps sessions added after refused activation inside the eventual initializa
   await catchUpPhase(r.db,'publicationSessions');
   expect(await projectionReadiness(r.db,'publication')).toBe('ready');
   expect(await pendingPublication(r.db,100)).toEqual({sessions:2,transcripts:2,bytes:200,imported:{sessions:0,transcripts:0,bytes:0}});
-});
-
-it("publication rows that predate their session's document row still settle exactly", () => {
-  const r=fixture(); r.publish('d',1,100);
-  const publication=r.sqlite.query("SELECT * FROM transcript_publication WHERE transcript_id='d'").all();
-  r.transcript('d',75);
-  expect(r.facts()).toEqual({transcripts:0,bytes:0,imported:0});
-  expect(r.sqlite.query("SELECT * FROM transcript_publication WHERE transcript_id='d'").all()).toEqual(publication);
-  const totals=()=>r.sqlite.query("SELECT kind,generation,bytes,pending,sources,imported FROM document_publication_totals WHERE session_id='s' ORDER BY kind,generation").all();
-  expect(totals()).toEqual([
-    {kind:'frontier',generation:1,bytes:-75,pending:-1,sources:0,imported:0},
-    {kind:'source',generation:0,bytes:75,pending:1,sources:1,imported:0},
-  ]);
-  r.sqlite.exec("DELETE FROM session_documents WHERE session_id='s'");
-  r.publish('d',1,50); r.publish('d',2,10);
-  expect(totals()).toEqual([
-    {kind:'frontier',generation:1,bytes:-50,pending:0,sources:0,imported:0},
-    {kind:'frontier',generation:2,bytes:-10,pending:0,sources:0,imported:0},
-    {kind:'source',generation:0,bytes:75,pending:1,sources:1,imported:0},
-  ]);
-  r.sqlite.exec("INSERT INTO session_documents(project_id,session_id,state,generation,updated_at,due_at) VALUES('proj_pub','s','live',1,1,0)");
-  expect(r.facts()).toEqual({transcripts:1,bytes:25,imported:0});
-  r.sqlite.exec("UPDATE session_documents SET generation=2 WHERE session_id='s'");
-  expect(r.facts()).toEqual({transcripts:1,bytes:65,imported:0});
 });

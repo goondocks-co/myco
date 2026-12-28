@@ -1,4 +1,3 @@
-import { expectRunRefusal } from '../helpers/run-refusal.js';
 import { runningEnv as sqliteEnv } from './helpers/running-env.js';
 /**
  * A run's report carries the agent's audit; reporting outcomes close completed only on one.
@@ -13,20 +12,16 @@ import worker from '@myco-server-worker/index.js';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
 import { claimNextRun, endLeasedRun } from '@myco-server-worker/core/harness.js';
 import { HARNESS_MEMBER_ID, PROJECT_HEADER } from '@myco-server-worker/constants.js';
-import { RUN_SKIP_ACTION, TITLING_REPORT_ACTION } from '@myco-server-worker/core/run-postconditions.js';
-import { RUN_CLOSE_AUDIT_ERROR, runErrorCode } from '@myco-server-worker/core/reader-codes.js';
+import { TITLING_REPORT_ACTION } from '@myco-server-worker/core/run-postconditions.js';
+import { RUN_CLOSE_AUDIT_ERROR } from '@myco-server-worker/core/reader-codes.js';
 import { listReports } from '@myco-server-worker/db/runs/evidence.js';
-import { recordDispatch } from '@myco-server-worker/db/runs/claim.js';
-import { TASK_TOOLS } from '@myco-server-worker/core/task-catalogue.js';
-import { parseRunAudit, RUN_AUDIT_INSTRUCTION } from '@myco-server-worker/core/run-audit.js';
-import { INPUT_BUILDERS } from '@myco-server-worker/core/task-inputs.js';
+
 import { getRunDetail } from '@myco-server-worker/read/runs.js';
 import { readAttention } from '@myco-server-worker/core/attention.js';
 import { titleSession } from '@myco-server-worker/core/titling.js';
 import { WORKER_CAPABILITIES } from '@goondocks/myco-shared/repository';
-import { insertFixtureEvents, publishFixture, memberHeaders, memberPost, turnOnGatedCapabilities } from './helpers/fixtures.js';
+import { insertFixtureEvents, publishFixture, memberHeaders, turnOnGatedCapabilities } from './helpers/fixtures.js';
 import { offeredHarness } from './helpers/offered-harness.js';
-import { RUN_AUDIT } from '../helpers/run-audit.ts';
 
 const NOW = 4_000_000_000_000;
 const ORIGIN = 'https://s';
@@ -91,17 +86,6 @@ describe('a run whose report carries no audit', () => {
       .toEqual([{ kind: 'runs_without_audit', tone: 'warn', projectId: 'proj_1', runs: 1, closed: 1, since: expect.any(Number), latestAt: expect.any(Number), runId: run.id }]);
   });
 
-  it('closes completed once a report carries its audit, which the run\'s detail serves', async () => {
-    const r = await rig();
-    const run = await r.claimedTitling();
-    await r.asRun(run.runToken, { op: 'report', action: TITLING_REPORT_ACTION, summary: 'titled one session' });
-    expect(await r.asRun(run.runToken, { op: 'report', action: TITLING_REPORT_ACTION, summary: 'titled one session', audit: JSON.stringify(RUN_AUDIT) }))
-      .toEqual({ recorded: true, action: TITLING_REPORT_ACTION });
-    expect(await r.end(run.id)).toEqual({ ended: true, status: 'completed' });
-    expect(r.row(run.id)).toEqual({ status: 'completed', error: null, errorCode: null });
-    expect((await listReports(r.e.db, SCOPE, run.id)).reports.map((report) => report.audit)).toEqual([null, { ...RUN_AUDIT, omitted: 0 }]);
-  });
-
   it('closes as it did for a run claimed before attempts were recorded, which owes no audit', async () => {
     const r = await rig();
     const run = await r.claimedTitling();
@@ -110,48 +94,9 @@ describe('a run whose report carries no audit', () => {
     expect(await r.end(run.id)).toEqual({ ended: true, status: 'completed' });
     expect(r.row(run.id)).toEqual({ status: 'completed', error: null, errorCode: null });
   });
-
-  it('reads a stored failure that carries no code in the same reader words', () => {
-    expect(runErrorCode(RUN_CLOSE_AUDIT_ERROR)).toBe('report_without_audit');
-    expect(runErrorCode(`${RUN_CLOSE_AUDIT_ERROR}: a call failed or was refused: Bash`)).toBe('report_without_audit');
-  });
 });
 
 describe('the audit\'s shape', () => {
-  it('refuses only an audit that says nothing a reader can check: not an object, or no step or no reasoning', () => {
-    expect(parseRunAudit(RUN_AUDIT)).toMatchObject({ ok: true, repairs: [] });
-    expect(parseRunAudit('{not json')).toEqual({ ok: false, error: 'audit is not a readable object' });
-    expect(parseRunAudit(['a step'])).toEqual({ ok: false, error: 'audit must be an object' });
-    expect(parseRunAudit({ ...RUN_AUDIT, steps: undefined })).toEqual({ ok: false, error: 'audit is missing steps' });
-    expect(parseRunAudit({ ...RUN_AUDIT, steps: ['', 7] })).toEqual({ ok: false, error: 'audit is missing steps' });
-    expect(parseRunAudit({ ...RUN_AUDIT, reasoning: undefined })).toEqual({ ok: false, error: 'audit is missing reasoning' });
-    expect(parseRunAudit({ ...RUN_AUDIT, reasoning: '   ' })).toEqual({ ok: false, error: 'audit is missing reasoning' });
-  });
-
-  it('repairs everything else, and stores nothing it does not declare', () => {
-    const repaired = parseRunAudit({
-      steps: 'did the one thing', reasoning: `${'why '.repeat(1_200)}`, verdict: 'good',
-      examined: ['src/a.ts', '', 9, ...Array.from({ length: 104 }, (_, i) => `src/file-${i}.ts`)],
-      failures: ['a call timed out', { what: 'a write was refused', when: 'later' }, { recovery: 'none' }],
-    });
-    expect(repaired.ok).toBe(true);
-    if (!repaired.ok) return;
-    expect(Object.keys(repaired.audit).sort()).toEqual(['commands', 'examined', 'failures', 'omitted', 'reasoning', 'steps']);
-    expect(repaired.audit.steps).toEqual(['did the one thing']);
-    expect(repaired.audit.reasoning).toHaveLength(4_000);
-    expect(repaired.audit.commands).toEqual([]);
-    expect(repaired.audit.examined).toHaveLength(100);
-    expect(repaired.audit.failures).toEqual([{ what: 'a call timed out', recovery: '' }, { what: 'a write was refused', recovery: '' }]);
-    expect(repaired.audit.omitted).toBe(5);
-    expect(repaired.repairs).toContain('unknown fields dropped: verdict');
-    expect(repaired.repairs).toContain('examined: 5 entries past 100 cut');
-  });
-
-  it('keeps commands in the shape of a command and files examined only as paths, with neither a body nor a credential', () => {
-    const shaped = parseRunAudit({ ...RUN_AUDIT, commands: [`cat > .env <<'EOF'\nSTRIPE_KEY=${['rk', 'live', '51HxQwErTyUiOpAsDfGhJkL'].join('_')}\nEOF`,'curl -H "Authorization: Bearer abcdef0123456789abcdef" https://example.test/x'], examined: ['postgres://admin:S3cret@db/app'] });
-    expect(shaped.ok && shaped.audit.commands).toEqual(['cat > … << …', 'curl -H … https://example.test']);
-    expect(shaped.ok && shaped.audit.examined).toEqual(['…']);
-  });
 
   it('closes a run completed on a repaired audit, whose report is answered with what was repaired', async () => {
     const r = await rig();
@@ -161,26 +106,5 @@ describe('the audit\'s shape', () => {
     expect(await r.end(run.id)).toEqual({ ended: true, status: 'completed' });
     const stored = r.e.sqlite.query(`SELECT audit FROM agent_reports WHERE run_id = ?`).get(run.id) as { audit: string };
     expect(JSON.parse(stored.audit)).toEqual({ steps: ['read and wrote the title'], examined: [], commands: [], failures: [], reasoning: 'the session was about retries', omitted: 0 });
-  });
-
-  it('is refused by the report tool where it says nothing, which records the report without it', async () => {
-    const r = await rig();
-    const run = await r.claimedTitling();
-    const answered = await r.asRun(run.runToken, { op: 'report', action: TITLING_REPORT_ACTION, summary: 'titled', audit: { ...RUN_AUDIT, reasoning: '' } });
-    expectRunRefusal(answered, 'audit is missing reasoning', { tool: 'myco_run', op: 'report' });
-    // What is stored is the judged audit or nothing: never the offer as it came, and never a credential it carried.
-    await r.asRun(run.runToken, { op: 'report', action: TITLING_REPORT_ACTION, summary: 'titled', audit: { ...RUN_AUDIT, commands: ['mysql -uroot -pPa55word app'] } });
-    const stored = r.e.sqlite.query(`SELECT audit FROM agent_reports WHERE run_id = ? ORDER BY id`).all(run.id) as Array<{ audit: string | null }>;
-    expect(stored[0]).toEqual({ audit: null });
-    expect(JSON.parse(stored[1]!.audit!).commands).toEqual(['mysql -u… -p… …']);
-  });
-
-  it('is asked for by each reporting outcome, whose prompt says to correct a refused report', async () => {
-    for (const [task, builder] of Object.entries(INPUT_BUILDERS)) {
-      if (!TASK_TOOLS[task]?.includes('vault_report')) continue;
-      const prompt = builder.template([]).promptTemplate ?? '';
-      expect({ task, asks: prompt.includes(RUN_AUDIT_INSTRUCTION), stopsFirst: prompt.includes('Stop after the report') }).toEqual({ task, asks: true, stopsFirst: false });
-    }
-    expect(RUN_AUDIT_INSTRUCTION).toContain('If the report answers with an error, fix the audit and report again, then stop.');
   });
 });

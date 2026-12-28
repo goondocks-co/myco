@@ -16,9 +16,9 @@ import { HARNESS_MEMBER_ID, PROJECT_HEADER } from '@myco-server-worker/constants
 import { TITLING_REPORT_ACTION } from '@myco-server-worker/core/run-postconditions.js';
 import { titleSession } from '@myco-server-worker/core/titling.js';
 import { WORKER_CAPABILITIES } from '@goondocks/myco-shared/repository';
-import { insertFixtureEvents, publishFixture, memberHeaders, memberPost, turnOnGatedCapabilities } from './helpers/fixtures.js';
+import { insertFixtureEvents, publishFixture, memberHeaders, turnOnGatedCapabilities } from './helpers/fixtures.js';
 import { offeredHarness } from './helpers/offered-harness.js';
-import { OWNER_ENV } from './helpers/owner.js';
+
 import { RUN_AUDIT } from '../helpers/run-audit.ts';
 import { AWS_KEY_ID, AWS_SECRET, BARE_JWT, BASE64_SECRET, CORPUS, FREE_TEXT, GITHUB_PAT, GITLAB_PAT, OPENAI_KEY, SLACK_BOT, STRIPE_LIVE, UUID_KEY, type Leak, PROSE } from '../helpers/secret-corpus.ts';
 

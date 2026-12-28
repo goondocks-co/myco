@@ -1,6 +1,7 @@
 /** Who may delete a session: an administrator any, and a member one that is theirs alone. */
 import { describe, expect, it } from 'bun:test';
 import type { Database } from 'bun:sqlite';
+import { OWN_DELETIONS_MAX } from '@goondocks/myco-shared/session-deletion';
 import worker from '@myco-server-worker/index.js';
 import { advanceSessionDeletions } from '@myco-server-worker/db/sessions/deletion.js';
 import { EARLIER_PLANS_STEP } from '@myco-server-worker/db/schema-steps-plan-contributors.js';
@@ -194,17 +195,15 @@ describe('several sessions at once', () => {
     for (const session of ['second', 'mixed']) await r.send('me', session, 'session.start', { agent: 'claude-code', startedAt: r.now });
     await r.plan('me', 'mixed', '# mixed', uuid(51));
     await r.ask(LINKED_SUB, `${SESSION}/mixed/plans/${uuid(51)}/status`, { status: 'completed' });
+    const oversized = ['mine', ...Array.from({ length: OWN_DELETIONS_MAX }, (_, i) => `s${i}`)];
+    expect((await r.ask(MEMBER_SUB, OWN, { sessionIds: oversized })).status).toBe(400);
+    expect(count(r.sqlite, 'session_tombstones')).toBe(0);
+
     const sessionIds = ['mine', 'second', 'mixed', 'theirs', 'never-here'];
     const query = sessionIds.map(id => `session=${id}`).join('&');
     expect((await r.ask(MEMBER_SUB, `${OWN}?${query}`)).body).toEqual({ own: ['mine', 'second'], shared: 1, absent: 2, contents: { subagents: 0, plans: 1, attachments: 0, spores: 0 } });
     expect(await r.ask(MEMBER_SUB, OWN, { sessionIds })).toEqual({ status: 202, body: { deleted: 2, shared: 1, absent: 2 } });
     expect(await r.ask(LINKED_SUB, OWN, { sessionIds: ['mixed', 'theirs'] })).toEqual({ status: 202, body: { deleted: 1, shared: 1, absent: 0 } });
     expect(r.sqlite.query('SELECT session_id FROM session_tombstones ORDER BY session_id').all()).toEqual([{ session_id: 'mine' }, { session_id: 'second' }, { session_id: 'theirs' }]);
-  });
-
-  it('refuses a request that names none, or more than one request may, before deleting any', async () => {
-    const r = await rig();
-    for (const sessionIds of [[], [''], ['mine', ...Array.from({ length: 20 }, (_, i) => `s${i}`)]]) expect((await r.ask(MEMBER_SUB, OWN, { sessionIds })).status).toBe(400);
-    expect(count(r.sqlite, 'session_tombstones')).toBe(0);
   });
 });

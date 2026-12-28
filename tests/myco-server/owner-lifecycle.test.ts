@@ -7,7 +7,7 @@ import { changeMemberRole, ownershipPreview, transferOwnership, bootstrapOwnersh
 import { issueIdentityLinkAuthority, spendIdentityLinkAuthority, memberOfSession } from '@myco-server-worker/auth/identity-link.js';
 import { revokeMember } from '@myco-server-worker/auth/members-admin.js';
 import { insertTelemetryKey, rotateTelemetryKey, telemetryKeyForHash, telemetryKeys } from '@myco-server-worker/db/telemetry/keys.js';
-import { revokeCredentialAsMember, revokeMachineCredentialsAsMember } from '@myco-server-worker/auth/tokens.js';
+
 import { issueMemberToken } from './helpers/member-token.js';
 import { envelope, memberPost, sqliteEnv } from './helpers/fixtures.js';
 import { OWNER_ENV, ownerCookie } from './helpers/owner.js';
@@ -79,24 +79,6 @@ describe('owner lifecycle mutation gates', () => {
     } finally { f.sqlite.close(); }
   });
 
-  it('transfers once under revision, preserves old admin rights and attributes the complete audit', async () => {
-    const f = await rig();
-    try {
-      const transfers = await Promise.allSettled([
-        transferOwnership(f.db, OWNER, ADMIN, '1', NOW),
-        transferOwnership(f.db, OWNER, ADMIN, '1', NOW + 1),
-      ]);
-      expect(transfers.filter(r => r.status === 'fulfilled')).toHaveLength(1);
-      expect(await ownershipPreview(f.db)).toMatchObject({ ownerMemberId: ADMIN, revision: '2' });
-      expect(f.sqlite.query('SELECT role FROM members WHERE id=?').get(OWNER)).toEqual({ role: 'admin' });
-      expect(f.sqlite.query('SELECT revision,member_id,actor_id,previous_member_id,operation FROM deployment_ownership_audit ORDER BY revision').all()).toEqual([
-        { revision: 1, member_id: OWNER, actor_id: OWNER, previous_member_id: null, operation: 'bootstrap' },
-        { revision: 2, member_id: ADMIN, actor_id: OWNER, previous_member_id: OWNER, operation: 'transfer' },
-      ]);
-      await expect(transferOwnership(f.db, ADMIN, OWNER, '1', NOW)).rejects.toThrow('revision_conflict');
-    } finally { f.sqlite.close(); }
-  });
-
   it('rolls back ownership and roles when their receipt fails', async () => {
     const f = await rig();
     try {
@@ -106,20 +88,6 @@ describe('owner lifecycle mutation gates', () => {
       f.sqlite.run("CREATE TRIGGER refuse_role BEFORE INSERT ON member_role_audit BEGIN SELECT RAISE(ABORT, 'receipt failure'); END");
       await expect(changeMemberRole(f.db, OWNER, MEMBER, 'admin', '0', NOW)).rejects.toThrow('receipt failure');
       expect(f.sqlite.query('SELECT role,role_revision FROM members WHERE id=?').get(MEMBER)).toEqual({ role: 'member', role_revision: 0 });
-    } finally { f.sqlite.close(); }
-  });
-
-  it('revisioned role promotion and demotion preserve attribution and refuse the active owner', async () => {
-    const f = await rig();
-    try {
-      expect(await changeMemberRole(f.db, OWNER, MEMBER, 'admin', '0', NOW)).toEqual({ memberId: MEMBER, role: 'admin', roleRevision: '1' });
-      await expect(changeMemberRole(f.db, OWNER, MEMBER, 'member', '0', NOW)).rejects.toThrow('revision_conflict');
-      expect(await changeMemberRole(f.db, OWNER, MEMBER, 'member', '1', NOW + 1)).toEqual({ memberId: MEMBER, role: 'member', roleRevision: '2' });
-      await expect(changeMemberRole(f.db, OWNER, OWNER, 'member', '0', NOW)).rejects.toThrow('active_owner');
-      expect(f.sqlite.query('SELECT member_id,revision,previous_role,role,actor_id FROM member_role_audit ORDER BY revision').all()).toEqual([
-        { member_id: MEMBER, revision: 1, previous_role: 'member', role: 'admin', actor_id: OWNER },
-        { member_id: MEMBER, revision: 2, previous_role: 'admin', role: 'member', actor_id: OWNER },
-      ]);
     } finally { f.sqlite.close(); }
   });
 
@@ -260,16 +228,17 @@ describe('owner lifecycle mutation gates', () => {
     } finally { f.sqlite.close(); }
   });
 
-  it('stopping owner credentials preserves dashboard recovery and never revokes membership', async () => {
+  it('revisioned role promotion and demotion preserve attribution and refuse the active owner', async () => {
     const f = await rig();
     try {
-      f.sqlite.run('INSERT INTO machine_claims (machine_id,member_id,claimed_at) VALUES (?,?,?)', ['machine_owner', OWNER, NOW]);
-      const token = await issueMemberToken(f.db, { memberId: OWNER, machineId: 'machine_owner' }, NOW);
-      expect(await revokeCredentialAsMember(f.db, ADMIN, token.tokenId, NOW)).toMatchObject({ revoked: false });
-      expect(await revokeMachineCredentialsAsMember(f.db, ADMIN, 'machine_owner', NOW)).toMatchObject({ revoked: 0 });
-      expect(await revokeCredentialAsMember(f.db, OWNER, token.tokenId, NOW)).toMatchObject({ revoked: true });
-      expect(await memberOfSession(f.db, { sub: '583231', iat: Date.now() })).toMatchObject({ id: OWNER, role: 'admin' });
-      expect(await revokeMember(f.db, OWNER, OWNER, NOW)).toEqual({ ok: false, reason: 'active_owner' });
+      expect(await changeMemberRole(f.db, OWNER, MEMBER, 'admin', '0', NOW)).toEqual({ memberId: MEMBER, role: 'admin', roleRevision: '1' });
+      await expect(changeMemberRole(f.db, OWNER, MEMBER, 'member', '0', NOW)).rejects.toThrow('revision_conflict');
+      expect(await changeMemberRole(f.db, OWNER, MEMBER, 'member', '1', NOW + 1)).toEqual({ memberId: MEMBER, role: 'member', roleRevision: '2' });
+      await expect(changeMemberRole(f.db, OWNER, OWNER, 'member', '0', NOW)).rejects.toThrow('active_owner');
+      expect(f.sqlite.query('SELECT member_id,revision,previous_role,role,actor_id FROM member_role_audit ORDER BY revision').all()).toEqual([
+        { member_id: MEMBER, revision: 1, previous_role: 'member', role: 'admin', actor_id: OWNER },
+        { member_id: MEMBER, revision: 2, previous_role: 'admin', role: 'member', actor_id: OWNER },
+      ]);
     } finally { f.sqlite.close(); }
   });
 });

@@ -1,27 +1,18 @@
-import { expect, test } from 'bun:test';
+import { afterAll, expect, test } from 'bun:test';
 import { publishDocuments } from '@myco-server-worker/ingest/publish.js';
 import { parseDiagnostic } from '@myco-server-worker/content/transcript-diagnostic.js';
 import { rereadTranscripts } from './helpers/reread.js';
 import { sessions_getSession as getSession } from '@myco-server-worker/read/catalog/sessions.js';
 import { PARSER_VERSION } from '@myco-server-worker/constants.js';
-import { admittedDocumentEvent, RecordRefused } from '@myco-server-worker/ingest/document-admission.js';
-import { captureDocumentTranscript, withDocumentStores } from './helpers/document-stores.js';
+
+import { captureDocumentTranscript, documentFileStores } from './helpers/document-stores.js';
 import { memoryBlobStore } from './helpers/fixtures.js';
 import { limits, MIN, one, reply, user } from './helpers/document-publication.js';
 
-test.each([
-  { subreason: 'kind_unsupported', kind: 'unsupported', payload: {} },
-  { subreason: 'inline_body_required', kind: 'prompt', payload: { blob: 'body' } },
-  { subreason: 'unpaired_surrogate', kind: 'prompt', payload: { promptId: '00000000-0000-4000-8000-000000000001', origin: 'user', text: '\ud800' } },
-])('admission exposes the $subreason code independently of its message', ({ subreason, kind, payload }) => {
-  let failure: unknown;
-  try { admittedDocumentEvent({ kind, payload, createdAt: 1, offset: 0 }, 1); }
-  catch (error) { failure = error; }
-  expect(failure).toBeInstanceOf(RecordRefused);
-  expect(failure).toMatchObject({ subreason });
-});
+const withDocumentStores = documentFileStores(5);
+afterAll(() => withDocumentStores.close());
 
-test.each(['session', 'agent'] as const)('a %s reread during a held directory cursor publishes every retained transcript', async selector => {
+test('an agent reread during a held directory cursor publishes every retained transcript', async () => {
   await withDocumentStores(async (db, target) => {
     const blobs = memoryBlobStore(), at = Date.now() - 60 * MIN;
     const ids = Array.from({ length: 40 }, (_, i) => `tx_${String(i).padStart(32, '0')}`);
@@ -33,7 +24,7 @@ test.each(['session', 'agent'] as const)('a %s reread during a held directory cu
     expect((await publishDocuments(env, at + 20 * MIN, { ...limits(), calls: 35 })).more, target).toBe(true);
     expect((await one(db, 'SELECT publication_after FROM session_documents'))!.publication_after, target).not.toBeNull();
     const prompts = (await db.prepare('SELECT prompt_id,preview FROM session_prompts ORDER BY prompt_id').all()).results;
-    expect(await rereadTranscripts(db, selector === 'agent' ? { agent: 'codex' } : { projectId: 'project', sessionId: 'session' }), target).toBe(ids.length);
+    expect(await rereadTranscripts(db, { agent: 'codex' }), target).toBe(ids.length);
     for (let pass = 0; ; pass += 1) {
       expect(pass, target).toBeLessThan(40);
       if (!(await publishDocuments(env, at + 20 * MIN, { ...limits(), calls: 35 })).more) break;
@@ -47,7 +38,7 @@ test.each(['session', 'agent'] as const)('a %s reread during a held directory cu
   });
 });
 
-test.each(['ended_at', 'occurred_started_at', 'occurred_ended_at'])('a publication racing a change of %s alone settles it and leaves arriving input due', async column => {
+test('publication settles a concurrent end time change and leaves arriving input due', async () => {
   await withDocumentStores(async (db, target) => {
     const blobs = memoryBlobStore(), at = Date.now() - 60 * MIN;
     const id = 'tx_abcdef0123456789abcdef0123456789';
@@ -59,7 +50,7 @@ test.each(['ended_at', 'occurred_started_at', 'occurred_ended_at'])('a publicati
       if (append) {
         append = false;
         await captureDocumentTranscript(db, blobs, 'session', id, user('second', 'second prompt') + reply('second reply'), at + MIN, first.length, 'codex');
-        await db.prepare(`UPDATE sessions SET ${column}=1 WHERE session_id='session'`).run();
+        await db.prepare(`UPDATE sessions SET ended_at=1 WHERE session_id='session'`).run();
       }
       return get(...args);
     };

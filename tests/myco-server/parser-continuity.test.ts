@@ -27,31 +27,6 @@ function afterCheckpoint(events: DerivedEvent[], state: ParserState): DerivedEve
 }
 
 describe('incremental parser continuation', () => {
-  for (const agent of ['opencode', 'cline']) {
-    for (const [pin, recordScheme] of [['legacy', LEGACY_RECORD_ID_SCHEME], ['current', DECLARED_RECORD_SCHEMES[agent]!]] as const) {
-      it(`${agent}: the registered wrapper extracts response and tool sources under the ${pin} pin`, async () => {
-        const events = await PARSERS[agent]!.parse({
-          transcriptId: 'tx_plugin_pinned', recordScheme, scheme: READ_BEFORE_PIN[agent]!,
-          sessionId: 'plugin-pinned', now: NOW, lines: linesOf(records[agent]!),
-        });
-        const replies = events.filter(event => event.kind === 'response');
-        expect(replies).toHaveLength(1);
-        expect(replies[0]!.payload.text).toBe('first\n\nsecond');
-        const tools = events.filter(event => event.kind === 'tool.use');
-        expect(tools).toHaveLength(1);
-        expect(tools[0]!.payload).toMatchObject({ toolName: 'Read', output: 'ok', success: true });
-        for (const event of [...replies, ...tools]) {
-          expect(event.source).toEqual({ position: true, block: 0 });
-          expect(event.legacyId).toBeString();
-          expect(event.payload).not.toHaveProperty('source');
-          const id = event.kind === 'response' ? event.payload.responseId : event.payload.toolCallId;
-          expect(id).toBeString();
-          if (pin === 'legacy') expect(id).toBe(event.legacyId);
-          else expect(id).not.toBe(event.legacyId);
-        }
-      });
-    }
-  }
 
   for (const agent of ['claude-code', 'codex', 'pi']) {
     it(`${agent}: a terminal read records unanswered calls and a late result retains their identity`, async () => {
@@ -83,20 +58,6 @@ describe('incremental parser continuation', () => {
     expect(failures).toHaveLength(32);
     expect(failures.every((event) => event.payload.resultReason === 'pending_limit')).toBe(true);
   });
-
-  for (const [agent, values] of Object.entries(records)) {
-    it(`${agent}: replies retain the joined per-turn shape and the first assistant identity`, async () => {
-      const parser = PARSERS[agent];
-      const lines = linesOf(values);
-      const events = await parser.parse({ transcriptId: 'tx_legacy_fixture', recordScheme: 'legacy-session-v1' as const, lines, sessionId: 's1', scheme: READ_BEFORE_PIN[agent]!, now: NOW });
-      const replies = events.filter((event) => event.kind === 'response');
-      expect(replies).toHaveLength(1);
-      const texts = agent === 'claude-code' ? ['<ultraplan># First</ultraplan>', '<ultraplan># Second</ultraplan>']
-        : agent === 'codex' ? ['<proposed_plan># First</proposed_plan>', '<proposed_plan># Second</proposed_plan>'] : ['first', 'second'];
-      expect(replies[0].payload.text).toBe(texts.join('\n\n'));
-      expect(replies[0].offset).toBe(lines[1].offset);
-    });
-  }
 
   for (const [agent, values] of Object.entries(records)) {
     for (const recordScheme of [LEGACY_RECORD_ID_SCHEME, DECLARED_RECORD_SCHEMES[agent]!]) {

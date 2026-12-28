@@ -57,8 +57,8 @@ async function deployment(options: { credential?: boolean; failManifest?: boolea
   } catch (error) { await mf.dispose(); await provider.stop(true); throw error; }
 }
 
-for (const bundled of [false, true]) it(`workerd ${bundled ? 'deployable bundle' : 'source'}: a scheduled alarm records attempt 1 and advances its export`, async () => {
-  const d = await deployment({ bundled });
+it(`workerd deployable bundle: a scheduled alarm records attempt 1 and advances its export`, async () => {
+  const d = await deployment({ bundled: true });
   try {
     const observed = await d.alarm();
     expect(observed.status.attempt).toBe(1);

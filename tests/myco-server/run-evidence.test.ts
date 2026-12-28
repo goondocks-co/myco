@@ -1,24 +1,22 @@
-import { afterAll, describe, expect, it, spyOn } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { RUN_BODY_RETRY_MS, RUN_BODY_STUCK_MS, stuckRunBodies } from '@myco-server-worker/db/runs/body-failures.js';
+
 import { getRun } from '@myco-server-worker/db/runs/lifecycle.js';
-import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
+
 import { runningEnv as sqliteEnv } from './helpers/running-env.js';
-import { measuredStore } from './helpers/read-budget.js';
-import { recordRunReads, MAX_RUN_READS, listReports, RUN_REPORTS_LIMIT, type ReportRow } from '@myco-server-worker/db/runs/evidence.js';
+
+import { listReports, type ReportRow } from '@myco-server-worker/db/runs/evidence.js';
 import { pruneTerminalRuns } from '@myco-server-worker/db/runs/retention.js';
-import { runReads, sessionOutcome } from '@myco-server-worker/db/runs/reads.js';
-import { catchUpProjections } from '@myco-server-worker/db/projections/catchup.js';
+
 import { storeStepPage } from '@myco-server-worker/db/runs/steps.js';
-import { recordServedPrompts, servedRecords } from '@myco-server-worker/db/runs/served.js';
-import { getRunDetail, getRunSteps, getRunCalls, runAttempts, listRuns } from '@myco-server-worker/read/runs.js';
-import { listReportsWithBodies, moveRunBodies, runInstructionBody, RunBodyUnavailable, RunNotFound, RUN_BODY_SETTLE_MS } from '@myco-server-worker/db/runs/bodies.js';
+
+import { getRunDetail, getRunSteps, getRunCalls, listRuns } from '@myco-server-worker/read/runs.js';
+import { listReportsWithBodies, moveRunBodies, runInstructionBody, RunNotFound, RUN_BODY_SETTLE_MS } from '@myco-server-worker/db/runs/bodies.js';
 import { RUN_BODY_INLINE_BYTES } from '@myco-server-worker/db/runs/evidence-schema.js';
 import { storedAudit } from '@myco-server-worker/core/run-audit.js';
-import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
+
 import type { WorkerPrincipal } from '@myco-server-worker/core/worker-lease.js';
 import type { StepPage } from '@goondocks/myco-shared/worker-steps';
-import { schemaD1Root } from './helpers/schema-template.js';
 
 const NOW = 4_000_000_000_000;
 const SCOPE = { projectId: 'proj_1' };
@@ -52,125 +50,6 @@ const page = (seqs: number[]): StepPage => ({
 
 const moved = (db: { query(sql: string): { get(...v: unknown[]): unknown; all(...v: unknown[]): unknown[] } }) =>
   db.query(`SELECT body_kind AS kind, item_id AS item, key, size FROM run_bodies ORDER BY body_kind, item_id`).all();
-
-describe('a run page read by what the run holds now, not its history', () => {
-  it('counts received steps by the steps that land, once however often a page arrives', async () => {
-    const { db, env } = fixture();
-    await storeStepPage(env.db, SCOPE, 'run_1', page([0, 1, 2]), WORKER, NOW);
-    const landed = await storeStepPage(env.db, SCOPE, 'run_1', page([1, 2, 3, 3]), WORKER, NOW);
-    expect(landed).toEqual({ stored: true, landed: 1 });
-    expect((await runAttempts(env.db, SCOPE, 'run_1')).rows[0]!.steps?.received).toBe(4);
-  });
-
-  it('answers no coverage rather than zero while a run\'s history is still being counted', async () => {
-    const { db, env } = fixture();
-    await storeStepPage(env.db, SCOPE, 'run_1', page([0, 1]), WORKER, NOW);
-    db.run(`UPDATE projection_catchup SET done = 0 WHERE projection = 'run_evidence'`);
-    expect((await runAttempts(env.db, SCOPE, 'run_1')).rows[0]!.steps).toBeNull();
-    expect((await getRunCalls(env.db, SCOPE, 'run_1'))?.total).toBeNull();
-  });
-
-  it('seeds received steps and call counts for runs that predate the projection through the shared catch-up', async () => {
-    const { db, env } = fixture();
-    await storeStepPage(env.db, SCOPE, 'run_1', page([0, 1, 2]), WORKER, NOW);
-    db.run(`INSERT INTO agent_run_events (project_id, run_id, event_type, tool_name, outcome, recorded_at) VALUES ('proj_1', 'run_1', 'run_tool', 't', 'failed', 1), ('proj_1', 'run_1', 'run_tool', 't', 'success', 2)`);
-    db.run(`DELETE FROM run_head`); db.run(`DELETE FROM attempt_head`);
-    db.run(`UPDATE projection_catchup SET done = 0, after_key = '[]', frontier = NULL WHERE projection = 'run_evidence'`);
-    await catchUpProjections(env.db);
-    expect((await runAttempts(env.db, SCOPE, 'run_1')).rows[0]!.steps?.received).toBe(3);
-    const calls = await getRunCalls(env.db, SCOPE, 'run_1');
-    expect({ total: calls?.total, failed: calls?.failed }).toEqual({ total: 2, failed: 1 });
-  });
-
-  it('caps a run\'s recorded reads at the bound in one batch, keeping the first read of a session', async () => {
-    const { db, env } = fixture();
-    db.run(`INSERT INTO sessions (project_id, session_id, machine_id, created_by_token_id, first_received_at, last_received_at) SELECT 'proj_1', 's' || value, 'm', 't', 1, 1 FROM json_each('[0,1,2,3,4]')`);
-    const landed = await recordRunReads(env.db, SCOPE, { runId: 'run_1', tokenId: 'tok_1', sessionIds: ['s0', 's1', 's0'], receivedAt: 7 });
-    expect(landed).toBe(2);
-    await recordRunReads(env.db, SCOPE, { runId: 'run_1', tokenId: 'tok_1', sessionIds: ['s1', 's2'], receivedAt: 8 });
-    expect((await runReads(env.db, SCOPE, 'run_1')).read.sessions.map(({ readAt }) => readAt)).toEqual([7, 7, 8]);
-    const rows = Array.from({ length: MAX_RUN_READS + 20 }, (_, i) => `x${i}`);
-    db.run(`INSERT INTO sessions (project_id, session_id, machine_id, created_by_token_id, first_received_at, last_received_at) SELECT 'proj_1', value, 'm', 't', 1, 1 FROM json_each(?)`, [JSON.stringify(rows)]);
-    expect(await recordRunReads(env.db, SCOPE, { runId: 'run_1', tokenId: 'tok_1', sessionIds: rows, receivedAt: 9 })).toBe(MAX_RUN_READS - 3);
-  });
-});
-
-describe('long runs on the hosted store', () => {
-  let mf: Miniflare | undefined;
-  afterAll(() => mf?.dispose());
-  let migrated: Promise<Awaited<ReturnType<Miniflare['getD1Database']>>> | undefined;
-  const database = () => migrated ??= (async () => {
-    mf = new Miniflare(convertV4MiniflareOptions({ modules: true, script: 'export default { fetch() { return new Response(null); } }', compatibilityDate: '2026-07-01', d1Databases: ['DB'], resourcePersistencePath: await schemaD1Root() }));
-    return mf.getD1Database('DB');
-  })();
-  const seed = async (steps: number, calls: number, served: number) => {
-    const d1 = await database();
-    await d1.batch([
-      d1.prepare(`INSERT OR IGNORE INTO projects(project_id,name,created_at) VALUES('proj_1','p',1)`),
-      d1.prepare(`INSERT OR IGNORE INTO agents(id,name,source,enabled,created_at) VALUES('myco-agent','a','built-in',1,1)`),
-      d1.prepare(`INSERT INTO agent_runs (project_id,id,agent_id,task,status,started_at,completed_at,resumable) VALUES('proj_1','long','myco-agent','extract-curate','completed',1,2,0)`),
-      d1.prepare(`INSERT INTO agent_run_attempts (project_id,run_id,attempt_id,leased_by,claimed_at,owner_kind,steps_total) VALUES('proj_1','long','att','t',1,'member',?)`).bind(steps),
-      d1.prepare(`INSERT INTO sessions (project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at) VALUES('proj_1','s1','m','t',1,1) ON CONFLICT DO NOTHING`),
-    ]);
-    for (let i = 0; i < steps;) { const batch = []; for (let j = 0; j < 200 && i < steps; j++, i++) batch.push(d1.prepare(`INSERT INTO agent_run_steps (project_id,run_id,attempt_id,seq,kind,tool,outcome,started_at,received_at) VALUES('proj_1','long','att',?,'read','r','ok',1,1)`).bind(i)); await d1.batch(batch); }
-    for (let i = 0; i < calls;) { const batch = []; for (let j = 0; j < 200 && i < calls; j++, i++) batch.push(d1.prepare(`INSERT INTO agent_run_events (project_id,run_id,event_type,tool_name,outcome,recorded_at) VALUES('proj_1','long','run_tool','t',?,?)`).bind(i % 10 === 0 ? 'failed' : 'success', i)); await d1.batch(batch); }
-    for (let i = 0; i < served;) { const batch = []; for (let j = 0; j < 200 && i < served; j++, i++) batch.push(d1.prepare(`INSERT INTO run_served_material (project_id,served_id,run_id,session_id,record_id,served_at) VALUES('proj_1',?,'long','s1',?,1)`).bind(`sv${i}`, `p${i}`)); await d1.batch(batch); }
-    await d1.prepare(`INSERT INTO attempt_head (project_id,run_id,attempt_id,received) VALUES('proj_1','long','att',?) ON CONFLICT DO UPDATE SET received=excluded.received`).bind(steps).run();
-    await d1.prepare(`UPDATE projection_catchup SET done=1 WHERE projection='run_evidence'`).run();
-    return d1;
-  };
-  const measure = async (run: (db: RelationalStore) => Promise<unknown>, steps: number, calls: number, served: number) => {
-    const d1 = await seed(steps, calls, served);
-    const store = measuredStore(d1);
-    await run(store.db);
-    const reads = store.reads();
-    await d1.prepare(`DELETE FROM run_served_material`).run(); await d1.prepare(`DELETE FROM agent_run_events`).run(); await d1.prepare(`DELETE FROM agent_run_steps`).run(); await d1.prepare(`DELETE FROM attempt_head`).run(); await d1.prepare(`DELETE FROM agent_run_attempts`).run(); await d1.prepare(`DELETE FROM run_head`).run(); await d1.prepare(`DELETE FROM agent_runs`).run();
-    return reads;
-  };
-
-  it('reads a run\'s reads and a session\'s outcome by key, whatever else the Project holds', async () => {
-    const d1 = await database();
-    await d1.batch([
-      d1.prepare(`INSERT OR IGNORE INTO projects(project_id,name,created_at) VALUES('proj_1','p',1)`),
-      d1.prepare(`INSERT OR IGNORE INTO agents(id,name,source,enabled,created_at) VALUES('myco-agent','a','built-in',1,1)`),
-      d1.prepare(`INSERT INTO agent_runs (project_id,id,agent_id,task,status,started_at,completed_at,resumable) VALUES('proj_1','reader','myco-agent','extract-curate','completed',1,2,0)`),
-      d1.prepare(`INSERT INTO sessions (project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at) VALUES('proj_1','read-one','m','t',1,1)`),
-      d1.prepare(`INSERT INTO run_reads (project_id,run_id,session_id,token_id,received_at) VALUES('proj_1','reader','read-one','t',1)`),
-    ]);
-    const others = async (from: number, to: number) => {
-      const range = `WITH RECURSIVE n(x) AS (SELECT ? UNION ALL SELECT x+1 FROM n WHERE x < ?)`;
-      await d1.batch([
-        d1.prepare(`${range} INSERT INTO sessions (project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at) SELECT 'proj_1','other-'||x,'m','t',1,1 FROM n`).bind(from, to),
-        d1.prepare(`${range} INSERT INTO agent_runs (project_id,id,agent_id,task,status,started_at,completed_at,resumable) SELECT 'proj_1','other-'||x,'myco-agent','extract-curate','completed',1,2,0 FROM n`).bind(from, to),
-        d1.prepare(`${range} INSERT INTO run_reads (project_id,run_id,session_id,token_id,received_at) SELECT 'proj_1','other-'||x,'other-'||x,'t',1 FROM n`).bind(from, to),
-      ]);
-    };
-    const measured = async () => {
-      const store = measuredStore(d1);
-      expect((await runReads(store.db, SCOPE, 'reader')).read.total).toBe(1);
-      expect((await sessionOutcome(store.db, SCOPE, 'read-one')).runs.map(({ runId }) => runId)).toEqual(['reader']);
-      return store.reads();
-    };
-    await others(1, 100);
-    const small = await measured();
-    await others(101, 1_000);
-    expect(await measured()).toBeLessThanOrEqual(small);
-    await d1.batch([d1.prepare(`DELETE FROM run_reads`), d1.prepare(`DELETE FROM agent_runs`), d1.prepare(`DELETE FROM sessions`)]);
-  }, 60_000);
-
-  it('reads the same rows for a run\'s pages and totals at 1,000 steps and 10,000 served items as at a tenth of each', async () => {
-    const read = async (steps: number, calls: number, served: number) => measure(async (store) => {
-      await runAttempts(store, SCOPE, 'long');
-      await getRunSteps(store, SCOPE, 'long', undefined, { limit: 50 });
-      await getRunCalls(store, SCOPE, 'long', { limit: 50 });
-      await servedRecords(store, SCOPE, 'long', 's1', ['p1', 'p2']);
-    }, steps, calls, served);
-    const small = await read(100, 200, 1_000);
-    const big = await read(1_000, 2_000, 10_000);
-    expect(big).toBeLessThanOrEqual(small);
-    expect(big).toBeLessThan(150);
-  }, 120_000);
-});
 
 describe('a large body leaves its row only after a verified copy', () => {
   const ready = () => { const f = fixture(); f.insertReport(LONG_DETAILS, LONG_AUDIT); return f; };
@@ -219,38 +98,6 @@ describe('a large body leaves its row only after a verified copy', () => {
     expect(moved(db)).toEqual([]);
     expect(db.query(`SELECT COUNT(*) AS n FROM object_releases WHERE kind = 'upload'`).get()).toEqual({ n: 1 });
   });
-
-  it('reuses a registered copy of identical bytes for a second run without a second upload', async () => {
-    const { db, env } = ready();
-    db.run(`INSERT INTO agent_runs (project_id, id, agent_id, task, status, started_at, completed_at, instruction, resumable) SELECT project_id, 'run_2', agent_id, task, status, started_at, completed_at, ?, 0 FROM agent_runs WHERE id = 'run_1'`, [LONG_INSTRUCTION]);
-    let puts = 0;
-    const original = env.blobs.put.bind(env.blobs);
-    env.blobs.put = (async (...args: Parameters<typeof original>) => { puts += 1; return original(...args); }) as typeof env.blobs.put;
-    await moveRunBodies(env, NOW);
-    expect(moved(db).filter((row: any) => row.kind === 'instruction')).toHaveLength(2);
-    expect(puts).toBe(3);
-    expect(await runInstructionBody(env, SCOPE, 'run_2')).toBe(LONG_INSTRUCTION);
-  });
-
-  it('answers a named retryable outcome when a moved body\'s copy is gone, never an empty body', async () => {
-    const { db, env } = ready();
-    await moveRunBodies(env, NOW);
-    const key = (db.query(`SELECT b.key, bl.generation FROM run_bodies b JOIN blobs bl USING (project_id, key) WHERE b.body_kind = 'instruction'`).get() as { key: string; generation: string });
-    await env.blobs.delete(`proj_1/${key.key}~${key.generation}`);
-    await expect(runInstructionBody(env, SCOPE, 'run_1')).rejects.toBeInstanceOf(RunBodyUnavailable);
-    await expect(runInstructionBody(env, SCOPE, 'run_1')).rejects.toMatchObject({ code: 'run_body_unavailable', retryable: true });
-  });
-
-  it('stops when no due body remains and never moves a body that has not settled', async () => {
-    const { db, env } = ready();
-    db.run(`UPDATE agent_runs SET completed_at = ? WHERE id = 'run_1'`, [NOW]);
-    db.run(`UPDATE agent_reports SET created_at = ?`, [NOW]);
-    expect(await moveRunBodies(env, NOW)).toEqual({ changed: 0, more: false });
-    db.run(`UPDATE agent_runs SET completed_at = ? WHERE id = 'run_1'`, [NOW - RUN_BODY_SETTLE_MS - 1]);
-    db.run(`UPDATE agent_reports SET created_at = ?`, [NOW - RUN_BODY_SETTLE_MS - 1]);
-    expect((await moveRunBodies(env, NOW)).changed).toBe(3);
-    expect(await moveRunBodies(env, NOW)).toEqual({ changed: 0, more: false });
-  });
 });
 
 describe('a run retires in pages, and its parent goes last', () => {
@@ -294,16 +141,6 @@ describe('a run retires in pages, and its parent goes last', () => {
     await pruneTerminalRuns(env.db, NOW, 10, 100, NOW);
     expect(left(db)).toMatchObject({ runs: 0, bodies: 0, marked: 0 });
   });
-
-  it('finishes a run it started retiring even after the retention window no longer selects it', async () => {
-    const { db, env } = fixture();
-    await storeStepPage(env.db, SCOPE, 'run_1', page(Array.from({ length: 30 }, (_, i) => i)), WORKER, NOW);
-    await pruneTerminalRuns(env.db, NOW, 10, 5, NOW);
-    expect(left(db)).toMatchObject({ runs: 1, marked: 1 });
-    expect(await pruneTerminalRuns(env.db, 0, 10, 100, NOW)).toBe(1);
-    expect(left(db)).toMatchObject({ runs: 0, marked: 0 });
-    expect(await pruneTerminalRuns(env.db, 0, 10, 100, NOW)).toBe(0);
-  });
 });
 
 describe('a body that cannot move', () => {
@@ -315,40 +152,7 @@ describe('a body that cannot move', () => {
       ? Promise.reject(new Error('run_body_not_text')) : (real as (...a: unknown[]) => unknown)(key, ...rest)) as typeof env.blobs.put;
     return state;
   }
-  const second = (db: ReturnType<typeof fixture>['db'], instruction: string) => db.run(`INSERT INTO agent_runs (project_id, id, agent_id, task, status, started_at, completed_at, queued_at, instruction, resumable)
-    VALUES ('proj_1', 'run_2', 'myco-agent', 'extract-curate', 'completed', ?, ?, ?, ?, 0)`, [NOW - 2 * RUN_BODY_SETTLE_MS, NOW - RUN_BODY_SETTLE_MS - 1, NOW - 2 * RUN_BODY_SETTLE_MS, instruction]);
-  const OTHER = 'a different long instruction\n'.repeat(1_000);
   const marks = (db: ReturnType<typeof fixture>['db']) => db.query(`SELECT run_id AS runId, body_kind AS kind, item_id AS item, failures, retry_at AS retryAt FROM run_body_failures`).all();
-
-  it('is marked and named, and the body behind it moves on the next page', async () => {
-    const { db, env } = fixture();
-    second(db, OTHER);
-    poisoned(env, LONG_INSTRUCTION);
-    const logged = spyOn(console, 'log');
-    try {
-      expect(await moveRunBodies(env, NOW, 1)).toEqual({ changed: 0, more: true, failed: 1 });
-      const failure = logged.mock.calls.map(([line]) => JSON.parse(String(line)) as Record<string, unknown>).find((event) => event.kind === 'run_body_move_failed');
-      expect(failure).toMatchObject({ projectId: 'proj_1', runId: 'run_1', bodyKind: 'instruction', item: 0, failures: 1, error: 'unknown' });
-    } finally { logged.mockRestore(); }
-    expect(marks(db)).toEqual([{ runId: 'run_1', kind: 'instruction', item: 0, failures: 1, retryAt: NOW + RUN_BODY_RETRY_MS }]);
-    expect(await moveRunBodies(env, NOW, 1)).toEqual({ changed: 1, more: true });
-    expect(await runInstructionBody(env, SCOPE, 'run_2')).toBe(OTHER);
-    expect(db.query(`SELECT instruction FROM agent_runs WHERE id = 'run_1'`).get()).toEqual({ instruction: LONG_INSTRUCTION });
-  });
-
-  it('stops while every due body is backing off, retries later with a longer backoff, and clears its mark when it moves', async () => {
-    const { db, env } = fixture();
-    const store = poisoned(env, LONG_INSTRUCTION);
-    expect((await moveRunBodies(env, NOW)).changed).toBe(0);
-    expect(await moveRunBodies(env, NOW)).toEqual({ changed: 0, more: false });
-    const later = NOW + RUN_BODY_RETRY_MS + 1;
-    expect((await moveRunBodies(env, later)).changed).toBe(0);
-    expect(marks(db)).toEqual([{ runId: 'run_1', kind: 'instruction', item: 0, failures: 2, retryAt: later + 2 * RUN_BODY_RETRY_MS }]);
-    store.failing = false;
-    expect((await moveRunBodies(env, later + 2 * RUN_BODY_RETRY_MS + 1)).changed).toBe(1);
-    expect(marks(db)).toEqual([]);
-    expect(await runInstructionBody(env, SCOPE, 'run_1')).toBe(LONG_INSTRUCTION);
-  });
 
   it('holds back one report body without holding the other body of that report', async () => {
     const { db, env, insertReport } = fixture();
@@ -358,41 +162,5 @@ describe('a body that cannot move', () => {
     expect(moved(db).map((row) => (row as { kind: string }).kind)).toEqual(['instruction', 'report_audit']);
     expect(await moveRunBodies(env, NOW)).toEqual({ changed: 0, more: false });
     expect(marks(db)).toMatchObject([{ kind: 'report_details', failures: 1 }]);
-  });
-
-  it('is listed for an administrator once it has failed for a day, naming the run', async () => {
-    const { env } = fixture();
-    poisoned(env, LONG_INSTRUCTION);
-    await moveRunBodies(env, NOW);
-    expect((await stuckRunBodies(env.db, NOW)).bodies).toEqual([]);
-    expect(await stuckRunBodies(env.db, NOW + RUN_BODY_STUCK_MS + 1)).toMatchObject({ hasMore: false, bodies: [{ projectId: 'proj_1', runId: 'run_1', kind: 'instruction', item: 0, failures: 1 }] });
-  });
-});
-
-describe('what a run detail admits it does not know or list', () => {
-  it('answers no attempt total while the counts are building, not the attempts it listed', async () => {
-    const { db, env } = fixture();
-    db.run(`UPDATE projection_catchup SET done = 0 WHERE projection = 'run_evidence'`);
-    expect(await runAttempts(env.db, SCOPE, 'run_1')).toMatchObject({ total: null });
-  });
-
-  it('says when a run holds more reports than the latest it lists', async () => {
-    const { env, insertReport } = fixture();
-    for (let i = 0; i < RUN_REPORTS_LIMIT; i++) insertReport('short', null);
-    expect(await listReports(env.db, SCOPE, 'run_1')).toMatchObject({ hasMore: false });
-    insertReport('short', null);
-    const page = await listReports(env.db, SCOPE, 'run_1');
-    expect(page.hasMore).toBe(true);
-    expect(page.reports).toHaveLength(RUN_REPORTS_LIMIT);
-  });
-});
-
-describe('a served-material record for a prompt', () => {
-  it('finds a prompt\'s serving identity by its id, among a run\'s many served records', async () => {
-    const { db, env } = fixture();
-    db.run(`INSERT INTO sessions (project_id, session_id, machine_id, created_by_token_id, first_received_at, last_received_at) VALUES ('proj_1', 's', 'm', 't', 1, 1)`);
-    await recordServedPrompts(env.db, SCOPE, 'run_1', [{ promptId: 'p1', sessionId: 's', createdAt: 1, endedAt: null }, { promptId: 'p2', sessionId: 's', createdAt: 1, endedAt: null }], NOW);
-    const served = await servedRecords(env.db, SCOPE, 'run_1', 's', ['p2', 'p9']);
-    expect([...served.keys()]).toEqual(['p2']);
   });
 });

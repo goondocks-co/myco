@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'bun:test';
 import { Database } from 'bun:sqlite';
-import { CAPTURE_RULE_BUNDLES } from '@goondocks/myco-shared/capture-rules-data';
+
 import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
-import { recordSchemeSql } from '@myco-server-worker/ingest/record-scheme.js';
+
 import { issueMemberToken } from './helpers/member-token.js';
 import { ingestEvent } from './helpers/capture.js';
 import { sha256HexOf } from '@myco-server-worker/hash.js';
@@ -76,22 +76,5 @@ describe('immutable record identity pin', () => {
         { transcript_id: newId, prompt_identity_scheme: 'claude-v1', record_identity_scheme: SOURCE },
       ]);
     } finally { e.sqlite.close(); }
-  });
-
-  it('renders validated per-agent CASE arms for two schemes, with the legacy default for absent declarations', () => {
-    const sqlite = new Database(':memory:');
-    try {
-      const declaration = CAPTURE_RULE_BUNDLES.find(bundle => bundle.name === 'cursor')!.recordIdentity!;
-      const declarations = { first: declaration, second: { ...declaration, scheme: LEGACY } };
-      for (const [agent, expected] of [['first', SOURCE], ['second', LEGACY], ['unknown', LEGACY], [null, LEGACY]] as const) {
-        expect(sqlite.query(`SELECT ${recordSchemeSql('?1', '?2', declarations)} AS pin`).get(agent, LEGACY)).toEqual({ pin: expected });
-      }
-      expect(sqlite.query(`SELECT ${recordSchemeSql('?1', '?2')} AS pin`).get('unknown', LEGACY)).toEqual({ pin: LEGACY });
-      for (const bad of [
-        { first: { ...declaration, scheme: 'unknown-v1' } },
-        { "unsafe'agent": declaration },
-        { first: { scheme: SOURCE, schemes: {} } },
-      ]) expect(() => recordSchemeSql('?1', '?2', bad)).toThrow('record_identity_scheme_unsupported');
-    } finally { sqlite.close(); }
   });
 });

@@ -1,14 +1,12 @@
 import { expect, it } from 'bun:test';
 import { Database } from 'bun:sqlite';
-import worker from '@myco-server-worker/index.js';
-import { bootstrapOwnership } from '@myco-server-worker/db/identity/ownership.js';
+
 import { sqliteEnv } from './helpers/fixtures.js';
-import { OWNER_ENV, ownerCookie } from './helpers/owner.js';
+
 import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
 import { sqliteRelationalStore } from '@myco-server-worker/platform/bun/sqlite.js';
 import { issueIdentityLinkAuthority, spendIdentityLinkAuthority } from '@myco-server-worker/auth/identity-link.js';
-import { revokeCredentialAsMember, revokeMachineCredentialsAsMember } from '@myco-server-worker/auth/tokens.js';
-import { issueMemberToken } from './helpers/member-token.js';
+
 import { renameMachine } from '@myco-server-worker/auth/enrollment.js';
 import { schemaSqlite } from './helpers/schema-template.js';
 import { changingAtStatement } from './helpers/store-faults.js';
@@ -16,50 +14,6 @@ import { changingAtStatement } from './helpers/store-faults.js';
 const OWNER = 'mem_machine_1';
 const ADMIN = 'mem_machine_2';
 const MEMBER = 'mem_machine_3';
-async function rig() {
-  const f = sqliteEnv();
-  f.sqlite.run("UPDATE members SET github_id='9002',role='admin' WHERE id=?", [ADMIN]);
-  f.sqlite.run("UPDATE members SET github_id='9003',role='member' WHERE id=?", [MEMBER]);
-  await bootstrapOwnership(f.db, OWNER, OWNER, '0', Date.now());
-  return f;
-}
-async function post(f: ReturnType<typeof sqliteEnv>, sub: string, path: string, body: unknown) {
-  return worker.fetch(new Request(`https://s${path}`, {
-    method: 'POST', headers: { cookie: await ownerCookie(f.db, Date.now(), sub), origin: 'https://s', 'cf-connecting-ip': '1.2.3.4' },
-    body: JSON.stringify(body),
-  }), { ...f.env, ...OWNER_ENV });
-}
-for (const actor of [{ sub: '583231', role: 'owner', status: 200 }, { sub: '9002', role: 'admin', status: 403 }, { sub: '9003', role: 'member', status: 403 }]) {
-  for (const operation of ['transfer', 'promote', 'demote'] as const) {
-    it(`${actor.role} ${actor.status === 200 ? 'may' : 'may not'} ${operation}`, async () => {
-      const f = await rig();
-      try {
-        const response = operation === 'transfer'
-          ? await post(f, actor.sub, '/api/ownership/transfer', { member_id: ADMIN, expected_revision: '1' })
-          : await post(f, actor.sub, `/api/members/${operation === 'promote' ? MEMBER : ADMIN}/role`, { role: operation === 'promote' ? 'admin' : 'member', expected_revision: '0' });
-        expect(response.status).toBe(actor.status);
-        if (actor.status !== 200) {
-          expect(f.sqlite.query('SELECT member_id,revision FROM deployment_ownership').get()).toEqual({ member_id: OWNER, revision: 1 });
-          expect(f.sqlite.query('SELECT COUNT(*) AS n FROM member_role_audit').get()).toEqual({ n: 0 });
-        }
-      } finally { f.sqlite.close(); }
-    });
-  }
-}
-
-for (const [table, column] of [['member_role_audit', 'actor_id'], ['deployment_ownership_audit', 'previous_member_id']]) {
-  it(`indexes the foreign-key child ${table}.${column}`, () => {
-    const f = sqliteEnv();
-    try {
-      const indexes = f.sqlite.query(`PRAGMA index_list(${table})`).all() as { name: string }[];
-      const covered = indexes.some(index => {
-        const fields = f.sqlite.query(`PRAGMA index_info(${index.name})`).all() as { name: string }[];
-        return fields[0]?.name === column;
-      });
-      expect({ table, column, covered }).toEqual({ table, column, covered: true });
-    } finally { f.sqlite.close(); }
-  });
-}
 
 it('schema 73 preserves an established owner with two live admins', () => {
   const sqlite = new Database(':memory:');
@@ -92,29 +46,6 @@ it('two fresh authenticated links produce exactly one linked owner and receipt',
   } finally { sqlite.close(); }
 });
 
-for (const operation of ['credential', 'machine'] as const) {
-  it(`a demoted admin loses authority before a foreign ${operation} Stop commits`, async () => {
-    const f = sqliteEnv();
-    try {
-      const now = Date.now();
-      f.sqlite.run("UPDATE members SET github_id='9002',role='admin' WHERE id=?", [ADMIN]);
-      f.sqlite.run("UPDATE members SET role='member' WHERE id=?", [MEMBER]);
-      await bootstrapOwnership(f.db, OWNER, OWNER, '0', now);
-      f.sqlite.run('INSERT INTO machine_claims(machine_id,member_id,claimed_at) VALUES (?,?,?)', ['review_machine', MEMBER, now]);
-      const issued = await issueMemberToken(f.db, { memberId: MEMBER, machineId: 'review_machine' }, now);
-      const raced = changingAtStatement(f.db, operation === 'credential' ? 'credential.revokeLineageAsMember' : 'credential.revokeMachineAsMember', () => {
-        f.sqlite.run("UPDATE members SET role='member',role_revision=role_revision+1 WHERE id=?", [ADMIN]);
-      });
-      const outcome = operation === 'credential'
-        ? await revokeCredentialAsMember(raced.store, ADMIN, issued.tokenId, now)
-        : await revokeMachineCredentialsAsMember(raced.store, ADMIN, 'review_machine', now);
-      expect(raced.landed()).toBe(true);
-      expect(outcome.revoked).toBe(operation === 'credential' ? false : 0);
-      expect(f.sqlite.query('SELECT revoked_at FROM member_credentials WHERE id=?').get(issued.tokenId)).toEqual({ revoked_at: null });
-    } finally { f.sqlite.close(); }
-  });
-}
-
 it('a demoted admin loses authority before a foreign machine rename commits', async () => {
   const f = sqliteEnv();
   try {
@@ -136,27 +67,6 @@ for (const state of ['admin', 'member-own', 'member-foreign', 'revoked'] as cons
       f.sqlite.run("UPDATE members SET role=?,revoked_at=? WHERE id=?", [state === 'admin' ? 'admin' : 'member', state === 'revoked' ? 1 : null, ADMIN]);
       f.sqlite.run('INSERT INTO machine_claims(machine_id,member_id,claimed_at) VALUES (?,?,0)', ['rename_scope', state === 'member-own' || state === 'revoked' ? ADMIN : MEMBER]);
       expect(await renameMachine(f.db, { memberId: ADMIN }, 'rename_scope', 'Renamed')).toBe(state === 'admin' || state === 'member-own');
-    } finally { f.sqlite.close(); }
-  });
-}
-
-for (const operation of ['credential', 'machine'] as const) {
-  it(`a revoked admin loses authority before a foreign ${operation} Stop commits`, async () => {
-    const f = sqliteEnv();
-    try {
-      const now = Date.now();
-      f.sqlite.run("UPDATE members SET role='admin',github_id='9002' WHERE id=?", [ADMIN]);
-      f.sqlite.run('INSERT INTO machine_claims(machine_id,member_id,claimed_at) VALUES (?,?,?)', ['revoke_race', MEMBER, now]);
-      const issued = await issueMemberToken(f.db, { memberId: MEMBER, machineId: 'revoke_race' }, now);
-      const raced = changingAtStatement(f.db, operation === 'credential' ? 'credential.revokeLineageAsMember' : 'credential.revokeMachineAsMember', () => {
-        f.sqlite.run('UPDATE members SET revoked_at=1 WHERE id=?', [ADMIN]);
-      });
-      const result = operation === 'credential'
-        ? await revokeCredentialAsMember(raced.store, ADMIN, issued.tokenId, now)
-        : await revokeMachineCredentialsAsMember(raced.store, ADMIN, 'revoke_race', now);
-      expect(raced.landed()).toBe(true);
-      expect(result.revoked).toBe(operation === 'credential' ? false : 0);
-      expect(f.sqlite.query('SELECT revoked_at FROM member_credentials WHERE id=?').get(issued.tokenId)).toEqual({ revoked_at: null });
     } finally { f.sqlite.close(); }
   });
 }

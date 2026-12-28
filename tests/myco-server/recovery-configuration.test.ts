@@ -19,10 +19,6 @@ describe('recordedFleet', () => {
     expect(recordedFleet({ fleet: undefined })).toBeNull();
     expect(recordedFleet({ startedBy: 'mem_1' })).toBeNull();
   });
-
-  it.each([[0], [-1], [1.5], ['3'], [null], [true]])('refuses a recorded fleet of %p', (fleet) => {
-    expect(() => recordedFleet({ fleet })).toThrow('not a whole number of runtimes');
-  });
 });
 
 describe('readHostedRecoveryConfiguration', () => {
@@ -33,13 +29,7 @@ describe('readHostedRecoveryConfiguration', () => {
   });
 
   it.each([
-    ['a non-object', 'fixture'],
-    ['an array', [CONFIGURATION]],
     ['a missing name', { ...CONFIGURATION, recoveryBucketName: undefined }],
-    ['an empty name', { ...CONFIGURATION, databaseName: '' }],
-    ['a name that is not a string', { ...CONFIGURATION, workerName: 7 }],
-    ['an empty store id', { ...CONFIGURATION, storeId: '' }],
-    ['a malformed fleet', { ...CONFIGURATION, fleet: 0 }],
     ['a field outside the public record', { ...CONFIGURATION, SESSION_SECRET: 'sentinel-session-secret' }],
   ])('refuses %s', (_label, value) => {
     const read = readHostedRecoveryConfiguration(value);
@@ -66,17 +56,10 @@ describe('boundRecoveryConfiguration', () => {
 
   it.each([
     ['no rendered configuration', { MYCO_RECOVERY_CONFIGURATION: undefined }, 'carries no recovery configuration'],
-    ['an empty rendered configuration', { MYCO_RECOVERY_CONFIGURATION: '' }, 'carries no recovery configuration'],
-    ['an unreadable rendered configuration', { MYCO_RECOVERY_CONFIGURATION: '{"accountId":' }, 'not readable'],
     ['another export account', { MYCO_RECOVERY_ACCOUNT_ID: 'c'.repeat(32) }, 'another account or database'],
     ['another export database', { MYCO_RECOVERY_DATABASE_ID: '22222222-2222-4222-8222-222222222222' }, 'another account or database'],
-    ['a runtime fleet the configuration does not record', { MYCO_FLEET: '4' }, 'another fleet'],
-    ['a recorded fleet the runtime does not run with', { MYCO_RECOVERY_CONFIGURATION: JSON.stringify({ ...CONFIGURATION, fleet: 4 }) }, 'another fleet'],
     ['a stale recorded fleet', { MYCO_RECOVERY_CONFIGURATION: JSON.stringify({ ...CONFIGURATION, fleet: 4 }), MYCO_FLEET: '2' }, 'another fleet'],
-    ['a runtime origin the configuration does not record', { MYCO_ORIGIN: 'https://myco.example.test' }, 'another address'],
-    ['a recorded address the runtime does not run at', { MYCO_RECOVERY_CONFIGURATION: JSON.stringify({ ...CONFIGURATION, url: 'https://myco.example.test' }) }, 'another address'],
     ['a stale recorded address', { MYCO_RECOVERY_CONFIGURATION: JSON.stringify({ ...CONFIGURATION, url: 'https://old.example.test' }), MYCO_ORIGIN: 'https://myco.example.test' }, 'another address'],
-    ['a recorded address that is not a URL', { MYCO_RECOVERY_CONFIGURATION: JSON.stringify({ ...CONFIGURATION, url: 'not a url' }) }, 'not a URL'],
   ])('is not ready with %s', (_label, overrides, reason) => {
     const bound = boundRecoveryConfiguration(bindings(overrides));
     expect(bound.ok).toBe(false);

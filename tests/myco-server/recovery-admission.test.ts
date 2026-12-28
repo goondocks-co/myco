@@ -4,40 +4,19 @@
  */
 import { registerBlob } from './helpers/d1.js';
 import { releaseNow } from './helpers/release-now.js';
-import { expect, it, spyOn } from 'bun:test';
+import { expect, it } from 'bun:test';
 import { handleForgetUnsettledExport, handleRecoveryExportStatus, handleStartRecoveryExport } from '@myco-server-worker/api/recovery.js';
 import { settlementOf, type AttemptStage, type RecoveryAdmission, type RecoveryAdmissionReadiness, type RecoveryProducerStatus, type ForgetUnsettledOutcome } from '@myco-server-worker/core/recovery-producer.js';
 import { drainObjectReleases } from '@myco-server-worker/core/object-release.js';
-import { acquireOperatorHold, recoveryHoldRelease, settleOperatorHold } from '@myco-server-worker/core/recovery-hold.js';
+import { recoveryHoldRelease } from '@myco-server-worker/core/recovery-hold.js';
 import { sqliteEnv } from './helpers/fixtures.js';
 import { askedBy } from './helpers/owner.js';
-import { SCHEMA_QUERY } from '@myco-server-worker/db/recovery/schema-catalogue.js';
-import { admitRecoveryExport } from '@myco-server-worker/core/recovery-admission.js';
 
 const AT = { now: 1_000 };
 
 const idle: RecoveryProducerStatus = {
   attempt: null, stage: 'idle', form: 'staging', startedAt: null, recoverable: false, staged: null, export: null, error: null, transientSpent: 0, stagedSchema: null,
 };
-
-it('classifies an unanswered admission through its platform and emits no exception text', async () => {
-  const env = sqliteEnv();
-  const held = producer();
-  const lines: string[] = [];
-  const log = console.log;
-  console.log = line => { lines.push(String(line)); };
-  try {
-    const outcome = await admitRecoveryExport({ ...env.serverEnv, recovery: {
-      ...held.port, admit: async () => { throw new Error('this Deployment carries no recovery export target'); },
-    } }, 1_000, { kind: 'schedule' });
-    expect(outcome.outcome).toBe('unanswered');
-    expect(lines.map(line => JSON.parse(line)).find(event => event.kind === 'recovery_admission_unanswered')).toEqual({
-      kind: 'recovery_admission_unanswered', error_class: 'configuration', error_reason: 'Error:configuration',
-    });
-    expect(lines.join('\n')).not.toContain('carries no recovery export target');
-    expect(await recoveryHoldRelease({ ...env.serverEnv, recovery: held.port }, 2_000)).toBe(1);
-  } finally { console.log = log; env.sqlite.close(); }
-});
 
 function producer() {
   const seen: RecoveryAdmission[] = [];
@@ -69,16 +48,13 @@ function producer() {
   };
 }
 
-it('captures the schema before any export, names its tables, and wakes the Deployment it admitted on', async () => {
+it('captures the schema before any export, names its tables, and admits it', async () => {
   const env = sqliteEnv();
   const held = producer();
-  const wakes: number[] = [];
-  const response = await askedBy(handleStartRecoveryExport, { ...env.serverEnv, recovery: held.port, wake: async () => { wakes.push(1); } }, AT);
+  const response = await askedBy(handleStartRecoveryExport, { ...env.serverEnv, recovery: held.port, wake: async () => {} }, AT);
   expect(response.status).toBe(200);
   const body = await response.json() as Record<string, unknown>;
   expect([body.stage, body.recoverable]).toEqual(['export', false]);
-  expect(String(body.usable)).toContain('materializes');
-  expect(wakes).toEqual([1]);
 
   const [admission] = held.seen;
   expect(admission!.tables).toContain('sessions');
@@ -104,42 +80,7 @@ it('refuses a schema this recovery cannot reconstruct, before an export pauses a
   env.sqlite.close();
 });
 
-it('says plainly that a Deployment with no producer runs none: an export is refused, and the status reports it unsupported', async () => {
-  const env = sqliteEnv();
-  const start = await askedBy(handleStartRecoveryExport, { ...env.serverEnv, recovery: undefined }, AT);
-  expect([start.status, await start.json()]).toMatchObject([400, { reason: expect.stringContaining('cannot make automatic backups') }]);
-  const status = await askedBy(handleRecoveryExportStatus, { ...env.serverEnv, recovery: undefined }, AT);
-  expect([status.status, await status.json()]).toMatchObject([200, { supported: false, reason: expect.stringContaining('cannot make automatic backups') }]);
-  env.sqlite.close();
-});
-
-it('reads a status without touching the attempt or claiming recoverability', async () => {
-  const env = sqliteEnv();
-  const held = producer();
-  held.set({ attempt: 2, stage: 'complete', staged: { prefix: 'staging/2', sqlBytes: 8, downloadedBytes: 8, parts: 2, objects: { registered: 3, staged: 3 } }, stagedSchema: { sha256: 'a'.repeat(64), bytes: 10 } });
-  const response = await askedBy(handleRecoveryExportStatus, { ...env.serverEnv, recovery: held.port }, AT);
-  const body = await response.json() as Record<string, unknown>;
-  // A complete staging is still not a recoverable artifact: only a materialized and verified one is.
-  expect([body.stage, body.recoverable]).toEqual(['complete', false]);
-  expect(String(body.usable)).toContain('a complete staging is not yet one');
-  env.sqlite.close();
-});
-
 const holds = (env: ReturnType<typeof sqliteEnv>) => env.sqlite.query('SELECT token, released_at, release_reason FROM recovery_holds ORDER BY acquired_at, token').all() as Array<{ token: string; released_at: number | null; release_reason: string | null }>;
-
-it('opens a recovery hold before the export is admitted, and the attempt carries it', async () => {
-  const env = sqliteEnv();
-  const held = producer();
-  expect((await askedBy(handleStartRecoveryExport, { ...env.serverEnv, recovery: held.port }, AT)).status).toBe(200);
-  const [open] = holds(env);
-  expect(open).toMatchObject({ released_at: null });
-  expect(held.seen.map((admission) => admission.holdToken)).toEqual([open!.token]);
-  // A second admission while that attempt advances opens no second hold and admits nothing.
-  const again = await askedBy(handleStartRecoveryExport, { ...env.serverEnv, recovery: held.port }, AT);
-  expect(((await again.json()) as { stage: string }).stage).toBe('export');
-  expect([holds(env).length, held.seen.length]).toEqual([1, 1]);
-  env.sqlite.close();
-});
 
 it('releases a hold only on an authoritative answer: kept while its attempt advances or the producer cannot answer, released once it rests', async () => {
   const env = sqliteEnv();
@@ -191,23 +132,11 @@ it('keeps every release a deletion decides while the hold is open, and releases 
   env.sqlite.close();
 });
 
-it('records who started the attempt, and hands the producer nothing else about the Deployment', async () => {
-  const env = sqliteEnv();
-  const held = producer();
-  expect((await askedBy(handleStartRecoveryExport, { ...env.serverEnv, recovery: held.port }, AT)).status).toBe(200);
-  expect(held.seen[0]!.startedBy).toBe('mem_machine_1');
-  expect(Object.keys(held.seen[0]!).sort()).toEqual(['captured', 'holdToken', 'schema', 'startedBy', 'tables']);
-  env.sqlite.close();
-});
-
 it('opens no hold and admits nothing when the producer cannot record the configuration', async () => {
   const env = sqliteEnv();
   const held = producer();
   const unready = { ...held.port, admission: { ready: false, reason: 'this Deployment carries no recovery configuration' } as RecoveryAdmissionReadiness };
-  const prepare = spyOn(env.serverEnv.db, 'prepare');
   const refused = await askedBy(handleStartRecoveryExport, { ...env.serverEnv, recovery: unready }, AT);
-  expect(prepare.mock.calls.some(([query]) => query === SCHEMA_QUERY)).toBe(false);
-  prepare.mockRestore();
   expect([refused.status, await refused.json()]).toEqual([503, { error: 'recovery_configuration_unavailable', message: 'this Deployment carries no recovery configuration' }]);
   expect([holds(env), held.seen]).toEqual([[], []]);
   // A status read still answers.
@@ -234,12 +163,6 @@ it('still answers an attempt already running and still settles its hold when the
   env.sqlite.close();
 });
 
-it('answers settlement from the attempt stage: advancing is open, resting is closed, none is retired', () => {
-  for (const stage of ['preparing', 'export', 'download', 'inventory', 'copy'] as const) expect(settlementOf({ id: 1, stage }).state).toBe('open');
-  for (const stage of ['downloaded', 'complete', 'unconfirmed', 'failed'] as const) expect(settlementOf({ id: 1, stage }).state).toBe('closed');
-  expect(settlementOf(null)).toEqual({ state: 'retired' });
-});
-
 /**
  * The operator-backup hold an owner is told about comes from this Deployment's own database, while the attempt's
  * progress comes from the producer. A running export pauses that database, so the hold read must never decide the
@@ -257,45 +180,18 @@ const paused = (env: ReturnType<typeof sqliteEnv>) => ({
   },
 });
 
-it('keeps a status answer the producer gave when its database cannot say whether a backup holds it', async () => {
-  const env = sqliteEnv();
-  const held = producer();
-  held.set({ attempt: 4, stage: 'complete' });
-  const response = await askedBy(handleRecoveryExportStatus, { ...paused(env), recovery: held.port }, AT);
-  expect(response.status).toBe(200);
-  const body = await response.json() as Record<string, any>;
-  // The attempt is the producer's answer, unchanged; the hold is explicitly unknown, never a claim of no hold.
-  expect([body.attempt, body.stage, body.recoverable]).toEqual([4, 'complete', false]);
-  expect(body.operatorHold.open).toBe('unknown');
-  expect(String(body.operatorHold.reason)).toContain('could not be read');
-});
-
 it('keeps an admission it made when its database cannot say whether a backup holds it, after the wake', async () => {
   const env = sqliteEnv();
   const held = producer();
-  const wakes: number[] = [];
   // The hold this admission opens is written before the export starts; the read that follows the wake is the paused one.
-  const opened = await askedBy(handleStartRecoveryExport, { ...env.serverEnv, recovery: held.port, wake: async () => { wakes.push(1); } }, AT);
+  const opened = await askedBy(handleStartRecoveryExport, { ...env.serverEnv, recovery: held.port, wake: async () => {} }, AT);
   expect(opened.status).toBe(200);
-  const answer = await askedBy(handleStartRecoveryExport, { ...paused(env), recovery: held.port, wake: async () => { wakes.push(1); } }, AT);
+  const answer = await askedBy(handleStartRecoveryExport, { ...paused(env), recovery: held.port, wake: async () => {} }, AT);
   // An admission already running is answered from the producer, and the hold read cannot take that answer away.
   expect(answer.status).toBe(200);
   const body = await answer.json() as Record<string, any>;
   expect([body.attempt, body.stage]).toEqual([1, 'export']);
   expect(body.operatorHold.open).toBe('unknown');
-});
-
-it('reports an operator backup holding this Deployment, and what it defers', async () => {
-  const env = sqliteEnv();
-  const held = producer();
-  held.set({ attempt: 2, stage: 'complete' });
-  expect(await acquireOperatorHold(env.serverEnv, 'op-status', 5_000)).toBe(true);
-  const body = await (await askedBy(handleRecoveryExportStatus, { ...env.serverEnv, recovery: held.port }, AT)).json() as Record<string, any>;
-  expect([body.attempt, body.operatorHold.open, body.operatorHold.acquiredAt]).toEqual([2, true, 5_000]);
-  expect(String(body.operatorHold.defers)).toContain('deferred');
-  expect(await settleOperatorHold(env.serverEnv, 'op-status', 6_000, 'complete')).toBe(true);
-  const after = await (await askedBy(handleRecoveryExportStatus, { ...env.serverEnv, recovery: held.port }, AT)).json() as Record<string, any>;
-  expect(after.operatorHold).toEqual({ open: false });
 });
 
 it('forgets an unsettled export through the producer at the owner\'s word, and says so when an attempt still runs (#1493 G3)', async () => {

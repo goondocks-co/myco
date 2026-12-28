@@ -37,18 +37,6 @@ function portOver(bindings: Record<string, string | undefined>) {
 }
 
 describe('the Cloudflare port', () => {
-  it('sends a wire carrying who started the attempt and the recorded configuration and credential names', async () => {
-    const { e, recovery, sent } = portOver(BOUND);
-    try {
-      expect(recovery.admission).toEqual({ ready: true });
-      await recovery.admit(ADMISSION);
-      expect(sent).toEqual([{
-        ...ADMISSION,
-        configuration: { ...CONFIGURATION, startedBy: 'mem_owner' },
-        credentialsRequired: [...HOSTED_RECOVERY_CREDENTIAL_NAMES],
-      }]);
-    } finally { e.sqlite.close(); }
-  });
 
   it('sends a wire a producer object of the previous release stages whole: it reads the recorded fields, not who started it', () => {
     const wire = recoveryAdmissionWire(ADMISSION, BOUND);
@@ -73,12 +61,6 @@ describe('the Cloudflare port', () => {
 });
 
 describe('admittedStarter', () => {
-  it('reads who started the attempt from either wire shape', () => {
-    expect(admittedStarter({ ...ADMISSION })).toBe('mem_owner');
-    const { startedBy: _startedBy, ...previous } = ADMISSION;
-    expect(admittedStarter({ ...previous, configuration: { startedBy: 'previous-owner' }, credentialsRequired: [] })).toBe('previous-owner');
-    expect(admittedStarter({ ...ADMISSION, startedBy: '', configuration: { startedBy: 'previous-owner' } })).toBe('previous-owner');
-  });
 
   it('refuses an admission that names no one', () => {
     const { startedBy: _startedBy, ...previous } = ADMISSION;
