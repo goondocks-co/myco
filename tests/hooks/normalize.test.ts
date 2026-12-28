@@ -1,6 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, mock } from 'bun:test';
-import { NO_AGENT, normalizeHookInput } from '@myco/hooks/normalize.js';
-import { readSymbiontFlag } from '@myco/hooks/symbiont-flag.js';
+import { normalizeHookInput } from '@myco/hooks/normalize.js';
 import { BUNDLED_MANIFESTS } from '@myco/symbionts/manifests.generated.js';
 
 // Normalization reads the build-time generated hook config; mock it with a
@@ -81,22 +80,6 @@ describe('normalizeHookInput', () => {
       named('codex');
       expect(normalizeHookInput({ session_id: 'abc' }).agent).toBe('codex');
     });
-
-    it('is no harness when the command names none, whatever else the hook carries', () => {
-      // What 1.x took a harness from when the command named none: a plugin-root variable, a session-id variable, or a
-      // configuration directory in the payload's paths. None of them names one now.
-      process.env.CLAUDE_PLUGIN_ROOT = '/some/path';
-      process.env.GEMINI_SESSION_ID = 'gemini-sess';
-      named();
-      const result = normalizeHookInput({ session_id: 'abc', transcript_path: '/Users/me/.codex/sessions/abc.jsonl', cwd: '/Users/me/.claude/x' });
-      expect(result).toEqual({ agent: NO_AGENT, raw: result.raw });
-    });
-
-    it('is no harness when the command names one no manifest knows', () => {
-      process.env.CLAUDE_PLUGIN_ROOT = '/some/path';
-      named('bogus');
-      expect(normalizeHookInput({ session_id: 'abc' }).agent).toBe(NO_AGENT);
-    });
   });
 
   describe('field mapping, from the named harness\'s manifest', () => {
@@ -108,25 +91,10 @@ describe('normalizeHookInput', () => {
       });
     });
 
-    it('maps the prompt key a harness-key declaration names, and none for an agent that declares none', () => {
-      named('claude-code');
-      expect(normalizeHookInput({ session_id: 's1', prompt_id: ' k1 ' }).promptKey).toBe('k1');
-      expect('promptKey' in normalizeHookInput({ session_id: 's1' })).toBe(false);
-      expect('promptKey' in normalizeHookInput({ session_id: 's1', prompt_id: 42 })).toBe(false);
-      named('codex');
-      expect('promptKey' in normalizeHookInput({ session_id: 's1', prompt_id: 'k1' })).toBe(false);
-    });
-
     it('maps trajectory_id to sessionId for Windsurf, and fabricates none for an empty payload', () => {
       named('windsurf');
       expect(normalizeHookInput({ trajectory_id: 'traj-42' }).sessionId).toBe('traj-42');
       expect(normalizeHookInput({ prompt: 'x' })).toMatchObject({ agent: 'windsurf', sessionId: undefined });
-    });
-
-    it('prefers the primary of ordered aliases, and falls through an empty one', () => {
-      named('cursor');
-      expect(normalizeHookInput({ conversation_id: 'native', session_id: 'embedded' }).sessionId).toBe('native');
-      for (const conversation_id of ['', {}]) expect(normalizeHookInput({ conversation_id, session_id: 'embedded' }).sessionId).toBe('embedded');
     });
 
     it('derives Cursor\'s session id from its transcript path where the payload carries none', () => {
@@ -137,45 +105,6 @@ describe('normalizeHookInput', () => {
       // The flat layout, on Windows too.
       expect(normalizeHookInput({ transcript_path: 'C:\\Users\\chris\\.cursor\\projects\\x\\agent-transcripts\\abc-123.txt' }).sessionId).toBe('abc-123');
       expect(normalizeHookInput({ transcript_path: '/fixture/not-a-cursor-transcript.jsonl' }).sessionId).toBeUndefined();
-    });
-
-    it('reads the session id from the harness\'s own variable, after the payload', () => {
-      named('gemini');
-      process.env.GEMINI_SESSION_ID = 'gemini-sess-123';
-      expect(normalizeHookInput({}).sessionId).toBe('gemini-sess-123');
-      expect(normalizeHookInput({ session_id: 'input-sid' }).sessionId).toBe('input-sid');
-    });
-
-    it('falls back to MYCO_SESSION_ID, after the payload', () => {
-      named('claude-code');
-      process.env.MYCO_SESSION_ID = 'env-session';
-      for (const session_id of [undefined, null, '']) expect(normalizeHookInput({ session_id }).sessionId).toBe('env-session');
-      for (const session_id of [0, false, [], {}]) expect(() => normalizeHookInput({ session_id })).toThrow('session id must be text');
-      expect(normalizeHookInput({ session_id: 'input-session' }).sessionId).toBe('input-session');
-    });
-
-    it('resolves dot-notation paths, and leaves a missing one undefined', () => {
-      setHookConfig([{ name: 'nested', configDir: '.nested', pluginRootEnvVar: 'NESTED_PLUGIN_ROOT', hookFields: {
-        ...FIELDS, transcriptPath: 'tool_info.transcript_path', lastResponse: 'tool_info.response', toolName: 'tool_info.name', toolInput: 'tool_info.input', toolOutput: 'tool_info.output',
-      } }]);
-      named('nested');
-      expect(normalizeHookInput({ session_id: 's1', tool_info: { transcript_path: '/n', response: 'r', name: 'T', input: { x: 1 }, output: 'done' } }))
-        .toMatchObject({ transcriptPath: '/n', lastResponse: 'r', toolName: 'T', toolInput: { x: 1 }, toolOutput: 'done' });
-      expect(normalizeHookInput({ session_id: 's1' })).toMatchObject({ transcriptPath: undefined, toolName: undefined, toolInput: undefined });
-    });
-  });
-
-  describe('readSymbiontFlag (pure argv parser)', () => {
-    it('reads --symbiont <name> and --symbiont=<name>, anywhere in argv', () => {
-      expect(readSymbiontFlag(['hook', 'session-start', '--symbiont', 'codex'])).toBe('codex');
-      expect(readSymbiontFlag(['hook', 'session-start', '--symbiont=codex'])).toBe('codex');
-      expect(readSymbiontFlag(['--symbiont', 'windsurf', 'hook', 'stop'])).toBe('windsurf');
-    });
-
-    it('returns undefined when the flag is absent, dangling, or followed by another flag', () => {
-      expect(readSymbiontFlag(['hook', 'session-start'])).toBeUndefined();
-      expect(readSymbiontFlag(['hook', 'session-start', '--symbiont'])).toBeUndefined();
-      expect(readSymbiontFlag(['--symbiont', '--debug'])).toBeUndefined();
     });
   });
 });

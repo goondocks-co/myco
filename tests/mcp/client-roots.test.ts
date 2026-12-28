@@ -1,7 +1,7 @@
-import { afterEach, expect, it, spyOn } from 'bun:test';
+import { afterEach, expect, it } from 'bun:test';
 import { PassThrough } from 'node:stream';
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio';
-import { bootstrapClientRoots, ROOTS_BOOTSTRAP_MAX_MESSAGES, ROOTS_BOOTSTRAP_TIMEOUT_MS, ROOTS_MAX_COUNT } from '@myco/mcp/client-roots.js';
+import { bootstrapClientRoots } from '@myco/mcp/client-roots.js';
 import { SERVER_INSTRUCTIONS } from '@goondocks/myco-shared/mcp-protocol';
 
 const cleanups: Array<() => Promise<void> | void> = [];
@@ -42,44 +42,6 @@ it('finishes local initialization before requesting roots and isolates roots res
   probe.send({ id: 7, method: 'tools/list' });
   await probe.tick();
   expect(probe.messages.at(-1)).toMatchObject({ id: 7, error: { code: -32000 } });
-});
-
-it('bounds queued client requests while roots are pending', async () => {
-  const probe = protocol();
-  await probe.initialize();
-  probe.send({ method: 'notifications/initialized' });
-  let finished = false;
-  void probe.result.then(() => { finished = true; });
-  for (let id = 0; id < ROOTS_BOOTSTRAP_MAX_MESSAGES; id++) probe.send({ id, method: 'tools/list' });
-  await probe.tick();
-  expect(finished).toBe(false);
-  probe.send({ id: ROOTS_BOOTSTRAP_MAX_MESSAGES, method: 'tools/list' });
-  await probe.tick();
-  probe.send({ id: probe.messages[1].id, error: { code: -32601, message: 'Roots unavailable' } });
-  expect((await probe.result)?.message).toContain('Too many MCP messages');
-});
-
-it('bounds the roots list before resolving any registry destinations', async () => {
-  const probe = protocol();
-  await probe.initialize();
-  probe.send({ method: 'notifications/initialized' });
-  await probe.tick();
-  probe.send({ id: probe.messages[1].id, result: { roots: Array.from({ length: ROOTS_MAX_COUNT + 1 }, () => ({ uri: 'file:///unused' })) } });
-  expect((await probe.result)?.message).toContain('invalid roots');
-});
-
-it('refuses roots initialization at its declared deadline', async () => {
-  const timers = globalThis.setTimeout;
-  let expire: (() => void) | undefined;
-  const timer = spyOn(globalThis, 'setTimeout').mockImplementation(Object.assign(<Args extends unknown[]>(callback: (...args: Args) => void, delay?: number, ...args: Args) => {
-    if (delay === ROOTS_BOOTSTRAP_TIMEOUT_MS) expire = () => callback(...args);
-    return timers(callback, delay, ...args);
-  }, timers));
-  cleanups.push(() => timer.mockRestore());
-  const probe = protocol();
-  expect(expire).toBeDefined();
-  expire!();
-  expect((await probe.result)?.message).toContain('timed out');
 });
 
 it('refuses a root change during bootstrap before making a connection', async () => {

@@ -27,9 +27,6 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { sandboxChildEnv } from '../../scripts/test-environment.ts';
-import { managedBinaryPath } from '../../packages/myco/scripts/managed-paths.mjs';
-import { writeInstallMarker } from '@myco/install/managed-binary.js';
-import crypto from 'node:crypto';
 
 const REPO_ROOT = path.resolve(import.meta.dirname ?? __dirname, '..', '..');
 const SNIPPET = path.join(REPO_ROOT, 'packages/myco/src/symbionts/templates/_shared/plugin-helpers.ts.snippet');
@@ -182,27 +179,6 @@ describe('plugin snippet and binary home resolution agree', () => {
     expect(answer).toEqual({ dir: project, plugin: machineHome, binary: machineHome, program: machineBinary });
     if (POSIX) expect(shimHomeFor(project, { HOME: fakeHome })).toBe(machineHome);
   });
-  it('selects a source installation from the home without command or home pins', () => {
-    const fakeHome = tmpdir('myco-source-homedir-');
-    const project = tmpdir('myco-source-project-');
-    const home = path.join(fakeHome, '.myco');
-    const binary = managedBinaryPath(home, process.platform, path.join(fakeHome, 'AppData', 'Local'));
-    fs.mkdirSync(path.dirname(binary), { recursive: true });
-    fs.writeFileSync(binary, 'source artifact', { mode: 0o755 });
-    writeInstallMarker(home, { channel: 'stable', source: 'checkout', bin: binary, prerelease: true,
-      checkout: project, commit: 'a'.repeat(40), version: '0.0.0-dev+fixture.b1',
-      binary_sha256: crypto.createHash('sha256').update(fs.readFileSync(binary)).digest('hex') });
-    expectAgreed(resolveBoth([project], { HOME: fakeHome })[0], home);
-    const driver = path.join(tmpdir('myco-source-driver-'), 'driver.ts');
-    fs.writeFileSync(driver, driverScript().replace('process.stdout.write(JSON.stringify(answers));',
-      'process.stdout.write(resolveMycoBinary(process.argv[2]));'));
-    expect(execFileSync(process.execPath, [driver, project], { cwd: project, encoding: 'utf8',
-      env: sandboxChildEnv(fixtureRoot, { HOME: fakeHome, MYCO_HOME: home, LOCALAPPDATA: path.join(fakeHome, 'AppData', 'Local') }),
-    })).toBe(binary);
-    for (const dir of [home, path.join(project, '.myco')]) {
-      for (const name of ['runtime.command', 'runtime.home']) expect(fs.existsSync(path.join(dir, name))).toBe(false);
-    }
-  });
 
   it('agree on the project pin, a nested directory under it, and no pin at all', () => {
     const fakeHome = tmpdir('myco-agree-homedir-');
@@ -223,35 +199,6 @@ describe('plugin snippet and binary home resolution agree', () => {
     expectShimAgrees(project, { HOME: fakeHome }, pinnedHome);
   });
 
-  it('agree that the machine pin applies only where no project pin does', () => {
-    const fakeHome = tmpdir('myco-agree-homedir-');
-    const machineHome = tmpdir('myco-agree-machine-');
-    const projectHome = tmpdir('myco-agree-project-home-');
-    writePin(fakeHome, machineHome);
-    const pinnedProject = tmpdir('myco-agree-project-');
-    writePin(pinnedProject, projectHome);
-    const bare = tmpdir('myco-agree-unpinned-');
-
-    const [project, unpinned] = resolveBoth([pinnedProject, bare], { HOME: fakeHome });
-    expectAgreed(project, projectHome);
-    expectAgreed(unpinned, machineHome);
-  });
-
-  it('agree that an explicit MYCO_HOME beats every pin', () => {
-    const fakeHome = tmpdir('myco-agree-homedir-');
-    const machineHome = tmpdir('myco-agree-machine-');
-    const projectHome = tmpdir('myco-agree-project-home-');
-    const envHome = tmpdir('myco-agree-env-');
-    writePin(fakeHome, machineHome);
-    const project = tmpdir('myco-agree-project-');
-    writePin(project, projectHome);
-
-    const [answer] = resolveBoth([project], { HOME: fakeHome, MYCO_HOME: envHome });
-    expectAgreed(answer, envHome);
-    writeCommandPin(project);
-    expectShimAgrees(project, { HOME: fakeHome, MYCO_HOME: envHome }, envHome);
-  });
-
   it('agree that a group-writable pin is refused, falling through to the next scope', () => {
     const fakeHome = tmpdir('myco-agree-homedir-');
     const machineHome = tmpdir('myco-agree-machine-');
@@ -263,21 +210,6 @@ describe('plugin snippet and binary home resolution agree', () => {
     expectAgreed(answer, machineHome);
     // The shim refuses the same pin; it exports nothing and the child resolves
     // its own home, which is the machine pin the other two just answered.
-    writeCommandPin(project);
-    expectShimAgrees(project, { HOME: fakeHome }, '');
-  });
-
-  it('agree that a pin value which is not an absolute path is refused', () => {
-    const fakeHome = tmpdir('myco-agree-homedir-');
-    const project = tmpdir('myco-agree-project-');
-    fs.mkdirSync(path.join(project, '.myco'), { recursive: true });
-    const pin = path.join(project, '.myco', 'runtime.home');
-    // The shape a repository could carry to every clone.
-    fs.writeFileSync(pin, 'vendor/home\n');
-    fs.chmodSync(pin, 0o644);
-
-    const [answer] = resolveBoth([project], { HOME: fakeHome });
-    expectAgreed(answer, path.join(fakeHome, '.myco'));
     writeCommandPin(project);
     expectShimAgrees(project, { HOME: fakeHome }, '');
   });

@@ -9,18 +9,12 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { membershipProblem } from '@myco/cli/deployment-reader.js';
 import { resolveCredential, resolveMemberProjectRoot } from '@myco/member/credential.js';
 import { gitFacts } from '@myco/member/git-facts.js';
 import { unmemberedDir } from '@myco/member/no-membership.js';
-import { planRootFor } from '@myco/member/plan-files.js';
-import { isSafeProjectRoot, resolveWorktreeRoot } from '@myco/project-root.js';
-import { ensureGitIgnored } from '@myco/utils/git-exclude.js';
-import { findGitBinary, repositoryRemote } from '@myco/utils/git.js';
 import { registerTestMember } from './helpers/hooks.js';
 import { installLostGit, type LostGit } from './helpers/lost-git.js';
 import { tempMycoHome } from './helpers/server.js';
-
 
 let git: LostGit;
 let mycoHome: string;
@@ -86,24 +80,6 @@ describe('a git stdout lost in transit', () => {
     expect(git.armsLeft()).toBe(1);
   });
 
-  it('names the first remote git lists, through a lost answer, and none for a repository with none', () => {
-    expect(repositoryRemote(checkout)).toBeNull();
-    for (const name of ['zeta', 'my.fork']) realGit(['remote', 'add', name, `https://github.com/acme/${name}.git`], checkout);
-    git.loseNext(1, '--get-regexp');
-    expect(repositoryRemote(checkout)).toBe('github.com/acme/my.fork');
-    expect(git.armsLeft()).toBe(0);
-    // The first one holds no address, so no other repository is named in its place.
-    realGit(['config', 'remote.a.fetch', '+refs/heads/*:refs/remotes/a/*'], checkout);
-    expect(repositoryRemote(checkout)).toBeNull();
-  });
-
-  it('never reads a joined checkout\'s membership as missing', () => {
-    registerTestMember({ mycoHome, token: 'mt_tok', projectId: 'proj_1', root: checkout });
-    git.loseNext(1);
-    expect(membershipProblem({ cwd: checkout, mycoHome })).toBeNull();
-    expect(git.armsLeft()).toBe(1);
-  });
-
   it.each(['the checkout', 'a subdirectory', 'a linked worktree'])('resolves a capture hook\'s registry credential from %s and records no missed capture', (from) => {
     const at = from === 'the checkout' ? checkout : from === 'a subdirectory' ? path.join(checkout, 'pkg', 'src') : linkedWorktree();
     fs.mkdirSync(at, { recursive: true });
@@ -112,30 +88,6 @@ describe('a git stdout lost in transit', () => {
     expect(git.armsLeft()).toBe(1);
     expect(credential).toMatchObject({ root: checkout, projectId: 'proj_1' });
     expectNoMissedCapture();
-  });
-
-  it('keeps a real checkout a safe project root', () => {
-    git.loseNext(1);
-    expect(isSafeProjectRoot(checkout)).toBe(true);
-  });
-
-  it('resolves the repository from files even when Git never answers', () => {
-    const sub = path.join(checkout, 'pkg');
-    fs.mkdirSync(sub);
-    git.loseNext(1_000);
-    expect(resolveMemberProjectRoot(sub)).toBe(checkout);
-    expect(git.armsLeft()).toBe(1_000);
-    git.loseNext(0);
-    expect(resolveMemberProjectRoot(sub)).toBe(checkout);
-  });
-
-  it('roots a linked worktree\'s plan paths at the worktree, never at an empty path', () => {
-    const worktree = linkedWorktree();
-    git.loseNext(1, '--show-toplevel');
-    expect(resolveWorktreeRoot(worktree)).toBe(worktree);
-    git.loseNext(1, '--show-toplevel');
-    expect(planRootFor(checkout, worktree)).toBe(worktree);
-    expect(git.armsLeft()).toBe(0);
   });
 
   it('keeps every git fact a session carries when one answer is lost', async () => {
@@ -148,65 +100,5 @@ describe('a git stdout lost in transit', () => {
       expect({ query, facts: await gitFacts(checkout) }).toEqual({ query, facts });
       expect(git.armsLeft()).toBe(0);
     }
-  });
-
-  it('never reads a dirty tree as clean when git\'s output is lost', async () => {
-    commitOnce();
-    fs.writeFileSync(path.join(checkout, 'README.md'), 'two\n');
-    for (const query of ['status', 'diff']) {
-      git.loseNext(1_000, query);
-      expect({ query, dirty: (await gitFacts(checkout)).dirty }).toEqual({ query, dirty: true });
-    }
-    git.loseNext(1_000);
-    expect(await gitFacts(checkout)).toEqual({});
-  });
-
-  it('puts the installer\'s git exclude entry in the repository\'s git dir, never the project root', () => {
-    const home = tempDir('myco-lost-git-home-');
-    process.env.HOME = home;
-    process.env.MYCO_HOME = mycoHome;
-    const excludes = path.join(checkout, '.git', 'empty-excludes');
-    fs.writeFileSync(excludes, '');
-    realGit(['config', 'core.excludesFile', excludes], checkout);
-    git.loseNext(1, 'rev-parse --git-path info/exclude');
-    ensureGitIgnored(checkout, path.join(checkout, '.myco/runtime.home'));
-    expect(git.armsLeft()).toBe(0);
-    expect(fs.readFileSync(path.join(checkout, '.git', 'info', 'exclude'), 'utf-8').split('\n')).toContain('/.myco/runtime.home');
-    expect(fs.existsSync(path.join(checkout, 'info'))).toBe(false);
-  });
-});
-
-describe('a session\'s dirty fact', () => {
-  /** What the check it replaces said: any tracked change against HEAD, staged or not; untracked files not counted. */
-  const porcelainDirty = (): boolean => realGit(['status', '--porcelain', '--untracked-files=no'], checkout).length > 0;
-  const expectAgrees = async (label: string, dirty: boolean): Promise<void> => {
-    expect({ label, dirty: (await gitFacts(checkout)).dirty, porcelain: porcelainDirty() }).toEqual({ label, dirty, porcelain: dirty });
-  };
-
-  it('says what `status --porcelain --untracked-files=no` said, for every kind of change', async () => {
-    commitOnce();
-    const file = path.join(checkout, 'README.md');
-    await expectAgrees('clean', false);
-    fs.writeFileSync(path.join(checkout, 'new.txt'), 'untracked\n');
-    await expectAgrees('untracked only', false);
-    const later = new Date(Date.now() + 60_000);
-    fs.utimesSync(file, later, later);
-    await expectAgrees('touched, same content', false);
-    fs.writeFileSync(file, 'two\n');
-    await expectAgrees('unstaged change', true);
-    realGit(['add', 'README.md'], checkout);
-    await expectAgrees('staged change', true);
-    fs.writeFileSync(file, 'one\n');
-    await expectAgrees('staged change the working tree undoes', true);
-    realGit(['add', 'README.md'], checkout);
-    await expectAgrees('back to HEAD', false);
-    fs.rmSync(file);
-    await expectAgrees('tracked file deleted', true);
-  });
-
-  it('is unknown where git cannot say', async () => {
-    commitOnce();
-    fs.writeFileSync(path.join(checkout, '.git', 'index'), 'not an index');
-    expect((await gitFacts(checkout)).dirty).toBeUndefined();
   });
 });

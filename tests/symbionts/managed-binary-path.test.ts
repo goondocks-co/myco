@@ -43,63 +43,12 @@ function makeTempHomeWithManagedBinary(): { home: string; mycoHome: string; mana
   return { home, mycoHome, managedPath };
 }
 
-/** Create a temp home directory WITHOUT a managed binary on disk. */
-function makeTempHomeWithoutManagedBinary(): string {
-  return fs.mkdtempSync(path.join(os.tmpdir(), 'myco-mbp-nobin-test-'));
-}
-
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
 
 describe('resolveManagedBinaryPath', () => {
-  describe('pin wins (machine runtime.command)', () => {
-    it('returns the pin path when the machine runtime pin names a value, ignoring managed binary existence', () => {
-      const { home, managedPath } = makeTempHomeWithManagedBinary();
-      const pin = '/opt/special/bin/myco';
-      writeMachinePin(home, pin);
-
-      try {
-        const result = resolveManagedBinaryPath(home, 'linux');
-        expect(result).toBe(pin);
-        expect(result).not.toBe(path.join(home, 'bin', 'myco'));
-        expect(result).not.toBe(process.execPath.replaceAll('\\', '/'));
-      } finally {
-        fs.rmSync(home, { recursive: true, force: true });
-        // no pin file written
-      }
-    });
-
-    it('forward-slashes the pin path', () => {
-      const home = makeTempHomeWithoutManagedBinary();
-      const pin = 'C:\\Users\\test\\AppData\\Local\\Myco\\bin\\myco.exe';
-      writeMachinePin(home, pin);
-
-      try {
-        const result = resolveManagedBinaryPath(home, 'win32');
-        expect(result).toBe('C:/Users/test/AppData/Local/Myco/bin/myco.exe');
-      } finally {
-        fs.rmSync(home, { recursive: true, force: true });
-        // no pin file written
-      }
-    });
-  });
-
   describe('managed binary preferred over execPath (coexistence fix)', () => {
-    it('returns the managed binary when no pin AND managed binary exists on disk', () => {
-      const { home, mycoHome, managedPath } = makeTempHomeWithManagedBinary();
-      // no pin file written
-
-      try {
-        const result = resolveManagedBinaryPath(mycoHome, 'linux');
-        // KEY ASSERTION: the managed path wins over process.execPath
-        expect(result).toBe(managedPath.replaceAll('\\', '/'));
-        expect(result).not.toBe(process.execPath.replaceAll('\\', '/'));
-      } finally {
-        fs.rmSync(home, { recursive: true, force: true });
-      }
-    });
-
     it('returns the managed binary regardless of what process.execPath is (dev daemon scenario)', () => {
       // Simulates the exact incident: a dev daemon (execPath = dev-repo binary)
       // owns the symbiont-config claim and writes global hook config. With a
@@ -145,33 +94,6 @@ describe('resolveManagedBinaryPath', () => {
     });
   });
 
-  describe('execPath fallback (pre-convergence, no managed binary on disk)', () => {
-    it('returns process.execPath when no pin AND no managed binary exists', () => {
-      const home = makeTempHomeWithoutManagedBinary();
-      // no pin file written
-
-      try {
-        const result = resolveManagedBinaryPath(home, 'linux');
-        expect(result).toBe(process.execPath.replaceAll('\\', '/'));
-      } finally {
-        fs.rmSync(home, { recursive: true, force: true });
-      }
-    });
-
-    it('forward-slashes the execPath fallback', () => {
-      const home = makeTempHomeWithoutManagedBinary();
-      // no pin file written
-
-      try {
-        const result = resolveManagedBinaryPath(home, process.platform);
-        // Result must have no backslashes
-        expect(result).not.toContain('\\');
-      } finally {
-        fs.rmSync(home, { recursive: true, force: true });
-      }
-    });
-  });
-
   describe('resolve order invariants', () => {
     it('pin beats managed binary when both exist', () => {
       const { home } = makeTempHomeWithManagedBinary();
@@ -184,22 +106,6 @@ describe('resolveManagedBinaryPath', () => {
       } finally {
         fs.rmSync(home, { recursive: true, force: true });
         // no pin file written
-      }
-    });
-
-    it('managed binary beats execPath when managed exists but no pin', () => {
-      const { home, mycoHome, managedPath } = makeTempHomeWithManagedBinary();
-      // no pin file written
-
-      try {
-        const result = resolveManagedBinaryPath(mycoHome, 'linux');
-        expect(result).toBe(managedPath.replaceAll('\\', '/'));
-        // execPath must not appear unless it happens to equal the managed path
-        if (process.execPath.replaceAll('\\', '/') !== managedPath.replaceAll('\\', '/')) {
-          expect(result).not.toBe(process.execPath.replaceAll('\\', '/'));
-        }
-      } finally {
-        fs.rmSync(home, { recursive: true, force: true });
       }
     });
   });

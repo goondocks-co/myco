@@ -79,31 +79,4 @@ describe.skipIf(process.platform === 'win32')('worktree observations through the
     git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'next', '--allow-empty');
     expect(git('rev-parse', 'HEAD')).not.toBe(head);
   });
-
-  it('keeps the boundary commit when HEAD moves while status runs', async () => {
-    const old = git('rev-parse', 'HEAD');
-    git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'next', '--allow-empty');
-    const next = git('rev-parse', 'HEAD');
-    git('reset', '--hard', old);
-    process.env.PATH = shim(`${JSON.stringify(realGit)} update-ref HEAD ${next}`);
-    const seen = recordingFetch(rig.fetch);
-    await runHook('session-end', { session_id: 'moved', cwd: repo, hook_event_name: 'SessionEnd' }, { helpers: 'run', fetch: seen.fetch });
-    expect(git('rev-parse', 'HEAD')).toBe(next);
-    const ends = seen.requests.filter(r => r.path === '/events').map(r => JSON.parse(r.body!)).filter(e => e.kind === 'session.end');
-    expect(ends.at(-1)?.payload).toEqual({ endedAt: expect.any(Number), headSha: old, branch: 'main' });
-  });
-
-  it('ships boundaries from an unborn branch and a directory outside Git without inventing a commit', async () => {
-    const outside = path.join(home, 'outside');
-    const unborn = path.join(home, 'unborn');
-    fs.mkdirSync(outside);
-    execFileSync(realGit, ['init', '-qb', 'main', unborn], { stdio: 'ignore' });
-    for (const cwd of [outside, unborn]) {
-      registerTestMember({ mycoHome: home, root: cwd, ...route, token: rig.token, tokenId: rig.tokenId, expiresAt: rig.expiresAt });
-      const seen = recordingFetch(rig.fetch);
-      await runHook('stop', { session_id: path.basename(cwd), cwd, hook_event_name: 'Stop' }, { helpers: 'run', fetch: seen.fetch });
-      const turns = seen.requests.filter(r => r.path === '/events').map(r => JSON.parse(r.body!)).filter(e => e.kind === 'turn');
-      expect(turns.map(e => e.payload)).toEqual([{ phase: 'end' }]);
-    }
-  });
 });

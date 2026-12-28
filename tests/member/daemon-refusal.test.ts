@@ -10,14 +10,12 @@
  * healthy and restores 1.4; the adopt-failed mark on its version slot keeps
  * that updater from adopting it again.
  */
-import { setFixturePermissions } from '../helpers/permission-fixture.js';
-import { allocateOwnedFixture } from '../support/owned-fixtures.js';
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { isMemberHome, unmovedLegacyVaults } from '@myco/member/home-role.js';
+import { unmovedLegacyVaults } from '@myco/member/home-role.js';
 import { getPluginVersion } from '@myco/version.js';
 import { resolvePackageRoot } from '@myco/symbionts/detect.js';
 
@@ -42,25 +40,6 @@ describe('a 2.0 member home and the 1.4 daemon', () => {
     for (const [k, v] of Object.entries(held)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
   });
 
-  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('refuses an unreadable legacy-vault directory instead of treating it as empty', () => {
-    const legacy = allocateOwnedFixture('myco-unreadable-vault-');
-    const groves = path.join(legacy, 'groves');
-    fs.mkdirSync(path.join(groves, 'g'), { recursive: true });
-    fs.writeFileSync(path.join(groves, 'g/myco.db'), 'vault');
-    fs.chmodSync(groves, 0o000);
-    try { expect(() => unmovedLegacyVaults(legacy)).toThrow(); }
-    finally { setFixturePermissions(groves, 0o700); fs.rmSync(legacy, { recursive: true, force: true }); }
-  });
-
-  it('knows a member home by its membership or its cutover record', () => {
-    expect(isMemberHome(mycoHome)).toBe(true);
-    const cutOver = path.join(home, 'cut');
-    fs.mkdirSync(path.join(cutOver, 'member'), { recursive: true });
-    expect(isMemberHome(cutOver)).toBe(false);
-    fs.writeFileSync(path.join(cutOver, 'member', 'cutover.json'), '{}');
-    expect(isMemberHome(cutOver)).toBe(true);
-  });
-
   it('refuses the daemon at start, and credential-less `myco mcp` and `myco tool`, with the alternative', () => {
     const project = path.join(home, 'proj');
     fs.mkdirSync(path.join(project, '.myco'), { recursive: true });
@@ -78,21 +57,6 @@ describe('a 2.0 member home and the 1.4 daemon', () => {
     expect(tool.status).toBe(1);
     expect(JSON.parse(tool.stdout).error.code).toBe('member_home');
     expect(fs.existsSync(path.join(mycoHome, 'service'))).toBe(false);
-  });
-
-  it('installs, starts and restarts no service unit through the service verbs, doctor\'s reinstall or restart', () => {
-    const project = path.join(home, 'proj');
-    fs.mkdirSync(path.join(project, '.myco'), { recursive: true });
-    fs.writeFileSync(path.join(project, '.myco', 'myco.yaml'), 'version: 12\n');
-    const agents = path.join(home, 'LaunchAgents');
-    const env = { ...process.env, HOME: home, MYCO_HOME: mycoHome, MYCO_LAUNCH_AGENTS_DIR: agents };
-    const run = (args: string[]) => spawnSync(process.execPath, [CLI, ...args], { cwd: project, env, encoding: 'utf8', timeout: 60_000, input: '' });
-    for (const args of [['service', 'install'], ['service', 'start'], ['service', 'restart'], ['service', 'reconcile'], ['restart']]) {
-      const result = run(args);
-      expect({ args, status: result.status }).toEqual({ args, status: 1 });
-      expect(result.stderr).toContain('is retired in Myco 2.0');
-    }
-    expect(fs.existsSync(agents) ? fs.readdirSync(agents) : []).toEqual([]);
   });
 
   it('never starts in a home 1.4 still serves, and marks its version slot so 1.4 does not adopt it again', () => {

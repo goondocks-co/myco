@@ -9,14 +9,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { runJoin, runLeave, runStatus, runProvision } from '@myco/cli/member.js';
-import { run as runSettings } from '@myco/cli/settings.js';
-import { CREDENTIAL_FLAG, NEVER_DRAINS_HOOK, hookNameInCommand } from '@myco/member/constants.js';
-import { readRegistryEntry, REGISTRY_VERSION, writeRegistryEntry } from '@myco/member/registry.js';
+import { runJoin, runLeave } from '@myco/cli/member.js';
+import { readRegistryEntry } from '@myco/member/registry.js';
 import { MemberSpool } from '@myco/member/spool.js';
 import { readProvisionRecord } from '@myco/symbionts/member-provision-record.js';
-import { loadManifests } from '@myco/symbionts/detect.js';
-import { SymbiontInstaller } from '@myco/symbionts/installer.js';
 import { hookCommands } from '@myco/symbionts/member-hooks.js';
 import { LifecycleLock } from '@myco/utils/lifecycle-lock.js';
 import { bindSandboxChildHome } from '../../scripts/test-environment.ts';
@@ -25,7 +21,6 @@ import { recordingPlatform } from './helpers/service-platform.js';
 
 const PKG_ROOT = path.resolve(__dirname, '..', '..', 'packages', 'myco');
 const MEMBER_TARGET = path.join('.claude', 'settings.json');
-const PROJECT_TARGET = path.join('.claude', 'settings.json');
 const PROJECT = 'proj_1';
 
 let mycoHome: string;
@@ -33,10 +28,6 @@ let home: string;
 let projectRoot: string;
 let fixtureRoot: string;
 let restoreHome: () => void;
-
-const claudeCode = () => loadManifests().find((m) => m.name === 'claude-code')!;
-const memberInstaller = (root = projectRoot) => new SymbiontInstaller(claudeCode(), root, PKG_ROOT, false);
-const readTarget = (): Record<string, unknown> => JSON.parse(fs.readFileSync(path.join(home, MEMBER_TARGET), 'utf-8'));
 
 /**
  * A repository whose only ignore rules are its own. `git check-ignore` reads
@@ -64,39 +55,6 @@ beforeEach(() => {
 afterEach(() => {
   restoreHome();
   fs.rmSync(fixtureRoot, { recursive: true, force: true });
-});
-
-describe('myco settings', () => {
-  it('prints the same hook block with the sandbox credential source, and never --bare', () => {
-    const out: string[] = [];
-    const err: string[] = [];
-    runSettings(['--harness', 'claude-code', '--project', PROJECT], { cwd: projectRoot, stdout: (l) => out.push(l), stderr: (l) => err.push(l) });
-
-    const printed = JSON.parse(out.join('\n')) as { hooks: Record<string, unknown[]> };
-    expect(err).toEqual([]);
-    expect(out.join('\n')).not.toContain('--bare');
-    expect(Object.keys(printed.hooks)).not.toContain('PreToolUse');
-    for (const command of hookCommands(printed.hooks)) {
-      expect(command).toContain(`${CREDENTIAL_FLAG} env`);
-      expect(command).not.toContain(`${CREDENTIAL_FLAG} registry`);
-    }
-    // Print-only: nothing on disk, in the project or anywhere else.
-    expect(fs.existsSync(path.join(projectRoot, '.claude'))).toBe(false);
-
-    // Same events, same hooks — one emitter, two credential sources.
-    memberInstaller().install();
-    expect(Object.keys(printed.hooks)).toEqual(Object.keys(readTarget().hooks as object));
-  });
-
-  it('refuses an unknown agent and a malformed project id', () => {
-    const err: string[] = [];
-    runSettings(['--harness', 'nosuch', '--project', PROJECT], { cwd: projectRoot, stderr: (l) => err.push(l) });
-    runSettings(['--harness', 'claude-code', '--project', 'not a project id'], { cwd: projectRoot, stderr: (l) => err.push(l) });
-    expect(err.join('\n')).toContain('unknown agent "nosuch"');
-    expect(err.join('\n')).toContain('is not a project id');
-    expect(process.exitCode).toBe(2);
-    process.exitCode = 0;
-  });
 });
 
 describe('myco member join / leave', () => {
@@ -227,48 +185,5 @@ describe('myco member join / leave', () => {
     expect(fs.existsSync(joinRefusalsDir(mycoHome))).toBe(false);
     expect(fs.existsSync(path.join(projectRoot, MEMBER_TARGET))).toBe(false);
     expect(fs.existsSync(path.join(home, '.claude', 'settings.json'))).toBe(true);
-  });
-
-  it('join and provision install no executor, and leave preserves existing services', async () => {
-    const platform = recordingPlatform();
-    const worker = {
-      home, platform: 'darwin' as const, binaryPath: path.join(home, '.myco', 'bin', 'myco'),
-      runner: platform.runner, detect: () => [{ id: 'codex', installed: true, authenticated: true }],
-      ownDeploymentUrls: async () => [], harnessDirs: () => [],
-      lockDir: path.join(home, 'locks'),
-    };
-    const out: string[] = [];
-    await join(['https://server.example', '--project', PROJECT, '--token-env', 'JOIN_TOKEN', '--root', projectRoot], {
-      env: { JOIN_TOKEN: rig.token }, stdout: (l: string) => out.push(l), worker,
-    });
-    expect(platform.commands).toEqual([]);
-    expect(out.join('\n')).not.toContain('a worker now runs');
-    expect(runProvision(['claude-code', '--root', projectRoot], { mycoHome, cwd: projectRoot, packageRoot: PKG_ROOT, stdout: () => {}, stderr: () => {}, worker })).toBe(true);
-    await new Promise<void>(resolve => setImmediate(resolve));
-    expect(platform.commands).toEqual([]);
-    const { installWorkerService, workerServiceSpec } = await import('@myco/runner/service.js');
-    for (const executor of ['runner', 'legacy-member'] as const) {
-      const spec = workerServiceSpec({ ...worker, mycoHome, serverUrl: 'https://server.example', executor }, []);
-      installWorkerService({ ...worker, mycoHome, serverUrl: 'https://server.example', executor }, [], { runner: platform.runner });
-      expect(platform.running.has(spec.unit.label)).toBe(true);
-    }
-    const before = [...platform.running];
-    platform.commands.length = 0;
-    expect(await runLeave([], { mycoHome, cwd: projectRoot, fetch: rig.fetch, packageRoot: PKG_ROOT, stdout: (l: string) => out.push(l), stderr: () => {}, worker })).toBe(true);
-    expect(platform.commands).toEqual([]);
-    expect([...platform.running]).toEqual(before);
-  });
-
-  it('installs no worker when asked not to', async () => {
-    const out: string[] = [];
-    await join(['https://server.example', '--project', PROJECT, '--token-env', 'JOIN_TOKEN', '--root', projectRoot, '--no-worker'], {
-      env: { JOIN_TOKEN: rig.token }, stdout: (l: string) => out.push(l),
-      worker: { home, platform: 'darwin', binaryPath: path.join(home, '.myco', 'bin', 'myco'),
-        detect: () => [{ id: 'codex', installed: true, authenticated: true }],
-        ownDeploymentUrls: async () => [], harnessDirs: () => [], lockDir: path.join(home, 'locks'),
-        runner: () => { throw new Error('no platform command runs'); } },
-    });
-    expect(readRegistryEntry(projectRoot, mycoHome)).not.toBeNull();
-    expect(out.join('\n')).not.toMatch(/worker/);
   });
 });

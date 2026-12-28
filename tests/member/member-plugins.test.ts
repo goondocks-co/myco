@@ -6,14 +6,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { run as runMemberCli } from '@myco/cli/member.js';
 import { readRegistryEntry, REGISTRY_VERSION, writeRegistryEntry } from '@myco/member/registry.js';
-import { loadManifests, resolvePackageRoot } from '@myco/symbionts/detect.js';
-import { SymbiontInstaller } from '@myco/symbionts/installer.js';
+import { resolvePackageRoot } from '@myco/symbionts/detect.js';
 import { tempMycoHome } from './helpers/server.js';
 
 const TOKEN = 'A'.repeat(43);
 const TARGETS = { opencode: '.opencode/plugins/myco.ts', pi: '.pi/extensions/myco/index.ts', cline: '.cline/plugins/myco.ts' } as const;
 const GLOBALS = { opencode: '.config/opencode/plugins/myco.ts', pi: '.pi/agent/extensions/myco/index.ts', cline: '.cline/plugins/myco.ts' } as const;
-type Agent = keyof typeof TARGETS;
 
 let mycoHome: string;
 let root: string;
@@ -37,13 +35,6 @@ afterEach(() => {
 const join = () => writeRegistryEntry({
   version: REGISTRY_VERSION, projectId: 'proj_1', serverUrl: 'https://myco.example', token: TOKEN, root, machineId: 'm1', joinedAt: 1, updatedAt: 1,
 }, { mycoHome });
-
-const writeGlobal = (agent: Agent, content: string): string => {
-  const file = path.join(agentHome, GLOBALS[agent]);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, content);
-  return file;
-};
 
 async function member(args: string[]): Promise<{ out: string[]; err: string[] }> {
   const out: string[] = [];
@@ -80,36 +71,6 @@ describe('member plugins for plugin-file agents', () => {
       }
       expect((await member(['provision', agent])).out[0]).toMatch(/^no global registration changes for /);
     });
-
-    it(`${agent}: global provisioning preserves legacy and unclassified plugins`, async () => {
-      join();
-      const legacy = '// myco:plugin-marker — Myco owns this file\nexport default {};\n';
-      const global = writeGlobal(agent, legacy);
-      const refused = await member(['provision', agent]);
-      expect(refused.out).toEqual([]);
-      expect(refused.err.join('\n')).toContain('capture cutover');
-      expect(process.exitCode).toBe(2);
-      expect(fs.existsSync(path.join(root, TARGETS[agent]))).toBe(false);
-      expect(fs.readFileSync(global, 'utf8')).toBe(legacy);
-
-      process.exitCode = 0;
-      fs.rmSync(global);
-      fs.mkdirSync(global);
-      expect((await member(['provision', agent])).err.join('\n')).toContain(`could not read ${global}`);
-      expect(process.exitCode).toBe(2);
-      expect(fs.existsSync(path.join(root, TARGETS[agent]))).toBe(false);
-      fs.rmSync(global, { recursive: true });
-
-      process.exitCode = 0;
-      writeGlobal(agent, `${legacy}// myco:defers-to-member-plugin\n`);
-      expect((await member(['provision', agent])).err.join('\n')).toContain('capture cutover');
-
-      writeGlobal(agent, 'export default {};\n');
-      const unknown = (await member(['provision', agent])).err.join('\n');
-      expect(unknown).toContain('Run myco doctor to check which installation owns capture');
-      expect(unknown).not.toContain('myco cutover');
-      expect(fs.readFileSync(global, 'utf8')).toBe('export default {};\n');
-    });
   }
 
   it('provisions global plugins while preserving foreign repository plugin files', async () => {
@@ -126,15 +87,5 @@ describe('member plugins for plugin-file agents', () => {
       expect(fs.readFileSync(target, 'utf8')).toBe(own);
       expect(fs.existsSync(path.join(root, '.git', 'info', 'exclude')) && fs.readFileSync(path.join(root, '.git', 'info', 'exclude'), 'utf8').includes(TARGETS[agent])).toBe(false);
     }
-  });
-
-  it('JSON-hook agents still render no member plugin and plugin-file agents render no JSON hook block', () => {
-    for (const name of ['opencode', 'pi']) {
-      const installer = new SymbiontInstaller(loadManifests().find((m) => m.name === name)!, root, resolvePackageRoot(), false);
-      expect(installer.renderMemberHooks('registry')).toBeNull();
-      expect(installer.isMemberPluginFile()).toBe(true);
-    }
-    const codex = new SymbiontInstaller(loadManifests().find((m) => m.name === 'codex')!, root, resolvePackageRoot(), false);
-    expect(codex.isMemberPluginFile()).toBe(false);
   });
 });

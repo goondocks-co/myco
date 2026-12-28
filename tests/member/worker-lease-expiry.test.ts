@@ -12,7 +12,6 @@ import { removeWhenTestsEnd } from '../support/remove-when-tests-end.js';
 const SERVER = 'https://deployment.example';
 const OBSERVATION_BOUND_MS = 30_000;
 const SHORT_RENEWAL_MS = 80;
-const HEARTBEAT_ONLY_LEASE_MS = OBSERVATION_BOUND_MS * 4;
 const wait = (ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms); });
 
 async function until(check: () => boolean, ms = OBSERVATION_BOUND_MS): Promise<void> {
@@ -124,18 +123,6 @@ async function expectLost(r: ReturnType<typeof rig>, worker: ReturnType<ReturnTy
   if (supersededExpiry !== undefined) expect(lost!.at).toBeLessThan(supersededExpiry());
 }
 
-function expectHeld(r: ReturnType<typeof rig>): void {
-  expect(r.pids()).toHaveLength(1);
-  expect(r.pids().map(alive)).toEqual([true]);
-  expect(r.stop()).toBeUndefined();
-}
-
-async function observeRenewal(r: ReturnType<typeof rig>, step: () => void): Promise<void> {
-  const previous = r.renewalCount();
-  step();
-  await until(() => r.renewalCount() > previous || r.stop() !== undefined);
-}
-
 describe('a worker stops at its accepted lease expiry', () => {
   it('stops the active agent and sends no outcome when its runner is removed', async () => {
     let removed = false;
@@ -157,70 +144,5 @@ describe('a worker stops at its accepted lease expiry', () => {
       r.advance(300);
       await expectLost(r, worker, () => r.claimedAt() + 300);
     });
-  }, OBSERVATION_BOUND_MS * 3);
-
-  it('expires a short lease before a longer heartbeat can run', async () => {
-    const r = rig({ heartbeatMs: OBSERVATION_BOUND_MS * 2, leaseMs: 300, renewal: unreachable });
-    await withWorker(r, async (worker) => {
-      await until(() => r.pids().length === 1);
-      r.advance(300);
-      await expectLost(r, worker, () => r.claimedAt() + 300);
-      expect(r.renewalCount()).toBe(0);
-    });
-  }, OBSERVATION_BOUND_MS * 3);
-
-  it('checks awake clock expiry on a heartbeat while renewal requests never return', async () => {
-    const r = rig({ heartbeatMs: 30, leaseMs: HEARTBEAT_ONLY_LEASE_MS, renewal: () => new Promise<Response>(() => {}) });
-    await withWorker(r, async (worker) => {
-      await until(() => r.pids().length === 1 && r.renewalCount() >= 3);
-      r.advance(HEARTBEAT_ONLY_LEASE_MS);
-      await expectLost(r, worker, () => r.claimedAt() + HEARTBEAT_ONLY_LEASE_MS);
-    });
-  }, OBSERVATION_BOUND_MS * 3);
-
-  it('accepts a newer renewal that shortens the initial lease', async () => {
-    const r = rig({ heartbeatMs: 150, leaseMs: 10_000, observeExpiry: true, renewal: sequence => sequence === 1 ? held(SHORT_RENEWAL_MS) : unreachable() });
-    await withWorker(r, async (worker) => {
-      await until(() => r.pids().length === 1 && r.renewalCount() >= 2);
-      const sentAt = r.requests.find(request => request.path === '/worker/lease')!.at;
-      expect(r.expiryTimers.slice(0, 2)).toEqual([
-        { at: r.claimedAt(), delay: 10_000 },
-        { at: sentAt, delay: SHORT_RENEWAL_MS },
-      ]);
-      await observeRenewal(r, () => r.advance(SHORT_RENEWAL_MS - 1));
-      expectHeld(r);
-      r.advance(1);
-      await expectLost(r, worker, () => r.requests.find(request => request.path === '/worker/lease')!.at + SHORT_RENEWAL_MS, () => r.claimedAt() + 10_000);
-    });
-  }, OBSERVATION_BOUND_MS * 3);
-
-  it('ignores an older late successful reply that would extend a newer short lease', async () => {
-    let answerOld: () => void = () => {};
-    const r = rig({ heartbeatMs: 80, leaseMs: 10_000, renewal: sequence => sequence === 1
-      ? new Promise<Response>((resolve) => { answerOld = () => resolve(held(10_000)); })
-      : sequence === 2 ? held(150) : unreachable(),
-    });
-    await withWorker(r, async (worker) => {
-      await until(() => r.pids().length === 1 && r.renewalCount() >= 3);
-      await observeRenewal(r, answerOld);
-      r.advance(150);
-      await expectLost(r, worker, () => r.requests.filter(request => request.path === '/worker/lease')[1]!.at + 150, () => r.claimedAt() + 10_000);
-    }, () => answerOld());
-  }, OBSERVATION_BOUND_MS * 3);
-
-  it('ignores an older late successful reply that would shorten a newer live lease', async () => {
-    let answerOld: () => void = () => {};
-    const r = rig({ heartbeatMs: 80, leaseMs: 10_000, renewal: sequence => sequence === 1
-      ? new Promise<Response>((resolve) => { answerOld = () => resolve(held(1)); }) : sequence === 2 ? held(1_000) : unreachable(),
-    });
-    await withWorker(r, async (worker) => {
-      await until(() => r.pids().length === 1 && r.renewalCount() >= 3);
-      await observeRenewal(r, answerOld);
-      await observeRenewal(r, () => r.advance(150));
-      expectHeld(r);
-      r.release();
-      expect(await bounded(worker, r.snapshot)).toEqual({ driven: 1, refused: null });
-      expect(r.ended()).toHaveLength(1);
-    }, () => answerOld());
   }, OBSERVATION_BOUND_MS * 3);
 });

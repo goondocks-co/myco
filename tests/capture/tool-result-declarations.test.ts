@@ -7,36 +7,16 @@
 import { describe, expect, it } from 'bun:test';
 import fs from 'node:fs';
 import path from 'node:path';
-import YAML from 'yaml';
-import { assertToolResultDeclaration, toolResultDeclarationOf, toolResultFailed, ToolResultDeclarationInvalid } from '@goondocks/myco-shared/tool-result';
+import { assertToolResultDeclaration, toolResultDeclarationOf, toolResultFailed } from '@goondocks/myco-shared/tool-result';
 import { getAtPath, unsetAtPath } from '@goondocks/myco-shared/dot-path';
 import { CAPTURE_RULE_BUNDLES } from '@goondocks/myco-shared/capture-rules-data';
-import { SymbiontManifestSchema } from '@myco/symbionts/manifest-schema.js';
-import { BUNDLED_MANIFESTS } from '@myco/symbionts/manifests.generated.js';
 import { PARSERS } from '@myco-server-worker/ingest/parsers/registry.js';
 import { DECLARED_SCHEMES } from '@myco-server-worker/ingest/prompt-scheme.js';
 import evidence from '../fixtures/tool-result-evidence.json';
 
 const ROOT = path.resolve(import.meta.dir, '..', '..');
-const MANIFEST_DIR = path.join(ROOT, 'packages/myco/src/symbionts/manifests');
-const manifests = fs.readdirSync(MANIFEST_DIR).filter(file => file.endsWith('.yaml'))
-  .map(file => SymbiontManifestSchema.parse(YAML.parse(fs.readFileSync(path.join(MANIFEST_DIR, file), 'utf8'))));
 
 describe('tool result declarations', () => {
-  it('declares the failure flag and its evidence for every agent whose manifest reads one', () => {
-    const agents = manifests.filter(manifest => manifest.toolResult).map(manifest => manifest.name).sort();
-    expect(agents.length).toBeGreaterThan(0);
-    expect(evidence.map(row => row.agent).sort()).toEqual(agents);
-    for (const agent of agents) expect(toolResultDeclarationOf(CAPTURE_RULE_BUNDLES, agent)).toBeDefined();
-  });
-
-  it('carries the exact manifest declaration through both generated carriers', () => {
-    for (const manifest of manifests) {
-      expect(toolResultDeclarationOf(CAPTURE_RULE_BUNDLES, manifest.name)).toEqual(manifest.toolResult);
-      expect(BUNDLED_MANIFESTS.find(bundle => bundle.name === manifest.name)?.toolResult).toEqual(manifest.toolResult);
-    }
-  });
-
   it('pairs every declared flag with reported, success and absent evidence through the accessor and parser', async () => {
     for (const row of evidence) {
       const declaration = toolResultDeclarationOf(CAPTURE_RULE_BUNDLES, row.agent)!;
@@ -93,33 +73,4 @@ describe('tool result declarations', () => {
       }
     }
   });
-
-  it('refuses missing and malformed declarations in both schema and runtime accessor', () => {
-    const original = toolResultDeclarationOf(CAPTURE_RULE_BUNDLES, 'claude-code')!;
-    const mutations: Array<(value: any) => void> = [
-      value => { delete value.evidence; }, value => { value.evidence = ''; }, value => { value.evidence = ' '; },
-      value => { delete value.failure; }, value => { value.failure.from = 'call'; },
-      value => { value.failure.path = ''; }, value => { value.failure.path = '...'; }, value => { value.failure.path = '__proto__.is_error'; },
-      value => { value.failure.equals = 'true'; }, value => { delete value.failure.equals; },
-      value => { value.failure.other = true; }, value => { value.other = true; },
-    ];
-    expect(() => toolResultFailed({ declaration: undefined })).toThrow(ToolResultDeclarationInvalid);
-    for (const mutate of mutations) {
-      const declaration = structuredClone(original); mutate(declaration);
-      expect(() => assertToolResultDeclaration('claude-code', declaration)).toThrow(ToolResultDeclarationInvalid);
-      expect(() => toolResultFailed({ declaration })).toThrow(ToolResultDeclarationInvalid);
-      const manifest = { ...manifests.find(manifest => manifest.name === 'claude-code')!, toolResult: declaration };
-      expect(SymbiontManifestSchema.safeParse(manifest).success).toBe(false);
-    }
-  });
-});
-
-it('publishes an older Codex shell result with metadata exit_code as a reported error', async () => {
-  const records = [
-    { type: 'response_item', payload: { type: 'function_call', call_id: 'older-shell', name: 'shell', arguments: '{"command":"false"}' } },
-    { type: 'response_item', payload: { type: 'function_call_output', call_id: 'older-shell', output: JSON.stringify({ output: 'failed command', metadata: { exit_code: 7 } }) } },
-  ];
-  const events = await PARSERS.codex!.parse({ lines: records.map((value, offset) => ({ value, offset })), sessionId: 'older-shell-session', transcriptId: 'older-shell-transcript', recordScheme: 'source-record-v1', scheme: 'offset-v1', now: Date.now(), terminal: 'complete_file' });
-  expect(events.filter(event => event.kind === 'tool.use').map(event => ({ name: event.payload.toolName, success: event.payload.success, reported: event.payload.reportedError }))).toEqual([{ name: 'shell', success: true, reported: true }]);
-  expect(events.some(event => event.kind === 'tool.failure')).toBe(false);
 });

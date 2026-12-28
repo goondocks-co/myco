@@ -2,14 +2,11 @@ import { describe, expect, it, spyOn } from 'bun:test';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import { tmpdir } from 'node:os';
-import { basename, join, resolve } from 'node:path';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from '../support/fenced-fs.mjs';
-import fs from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import fs, { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, symlinkSync, utimesSync, writeFileSync } from '../support/fenced-fs.mjs';
 import { discardRunDir, writeRunDir } from '@myco/runner/mcp-config.js';
-import { beginRunProcess, recoverAbandonedRunDirectories, RUN_DIRECTORY_MANIFEST } from '@myco/runner/run-directory.js';
+import { beginRunProcess, recoverAbandonedRunDirectories, removeOwnedRunDirectoryEntry, RUN_DIRECTORY_MANIFEST } from '@myco/runner/run-directory.js';
 import { removeWhenTestsEnd } from '../support/remove-when-tests-end.js';
-import { runWorker } from '@myco/runner/loop.js';
-import { profileWorkerServer } from '../helpers/profile-worker-server.js';
 
 const CONNECTION = { serverUrl: 'https://deployment.example', projectId: 'project-test', runToken: 'synthetic-run-credential' };
 const root = () => removeWhenTestsEnd(mkdtempSync(join(tmpdir(), 'myco-recovery-')));
@@ -66,30 +63,6 @@ describe('run directory ownership and dead-worker recovery', () => {
       await kill(active.child);
     }
     expect(recoverAbandonedRunDirectories(runs).recovered).toBe(1);
-  });
-
-  it('retains the manifest when cleanup is interrupted and retries idempotently', async () => {
-    const base = root();
-    const runs = join(base, 'runs');
-    mkdirSync(runs);
-    const login = join(base, 'login.json');
-    writeFileSync(login, 'synthetic-login-target');
-    const abandoned = await worker(runs, login);
-    await kill(abandoned.child);
-    const original = fs.rmSync;
-    const failure = spyOn(fs, 'rmSync').mockImplementation((path, options) => {
-      if (String(path).endsWith('/codex')) throw new Error('interrupted cleanup');
-      return original(path, options);
-    });
-    try {
-      const refused: unknown[] = [];
-      expect(recoverAbandonedRunDirectories(runs, (_path, error) => refused.push(error)).preserved).toBe(1);
-      expect(refused).toHaveLength(1);
-    } finally { failure.mockRestore(); }
-    expect(existsSync(join(abandoned.scratchDir, RUN_DIRECTORY_MANIFEST))).toBe(true);
-    expect(recoverAbandonedRunDirectories(runs).recovered).toBe(1);
-    expect(recoverAbandonedRunDirectories(runs).recovered).toBe(0);
-    expect(readFileSync(login, 'utf8')).toBe('synthetic-login-target');
   });
 
   it('preserves unowned, malformed, foreign-machine, and symlinked directories', async () => {
@@ -162,89 +135,108 @@ describe('run directory ownership and dead-worker recovery', () => {
     }
     discardRunDir(run.scratchDir);
   });
+});
 
-  it('preserves dead-owner directories when process probes are uncertain', async () => {
-    const base = root();
-    const runs = join(base, 'runs');
-    mkdirSync(runs);
-    const login = join(base, 'login.json');
-    writeFileSync(login, 'synthetic-login-target');
-    const abandoned = await worker(runs, login);
-    const pid = abandoned.child.pid!;
-    await kill(abandoned.child);
-    const original = process.kill;
-    for (const code of ['EPERM', 'ENOSYS']) {
-      const probe = spyOn(process, 'kill').mockImplementation((target, signal) => {
-        if (target === pid && signal === 0) throw Object.assign(new Error('uncertain owner'), { code });
-        return original(target, signal);
-      });
-      try {
-        expect(recoverAbandonedRunDirectories(runs).recovered).toBe(0);
-        expect(existsSync(join(abandoned.scratchDir, 'codex', 'auth.json'))).toBe(true);
-      } finally { probe.mockRestore(); }
-    }
-    expect(recoverAbandonedRunDirectories(runs).recovered).toBe(1);
-  });
-
-  it('preserves an interrupted process launch after its worker dies', async () => {
-    const base = root();
-    const runs = join(base, 'runs');
-    mkdirSync(runs);
-    const login = join(base, 'login.json');
-    writeFileSync(login, 'synthetic-login-target');
-    const abandoned = await worker(runs, login);
-    const file = join(abandoned.scratchDir, RUN_DIRECTORY_MANIFEST);
-    const manifest = JSON.parse(readFileSync(file, 'utf8'));
-    writeFileSync(file, JSON.stringify({ ...manifest, pendingStarts: ['unfinished-launch'] }));
-    await kill(abandoned.child);
-    expect(recoverAbandonedRunDirectories(runs).recovered).toBe(0);
-    expect(existsSync(join(abandoned.scratchDir, 'codex', 'auth.json'))).toBe(true);
-  });
-
-  it('reclaims an abandoned allocation through the restarted worker startup before its first claim', async () => {
-    const base = root();
-    const runs = join(base, 'runs');
-    mkdirSync(runs);
-    const login = join(base, 'login.json');
-    writeFileSync(login, 'synthetic-login-target');
-    const abandoned = await worker(runs, login);
-    const active = await worker(runs, login);
-    await kill(abandoned.child);
-    const stop = new AbortController();
-    let claimed = false;
-    let abandonedPresentAtClaim = true;
-    let activePresentAtClaim = false;
-    const fetchImpl = profileWorkerServer((async () => {
-      claimed = true;
-      abandonedPresentAtClaim = existsSync(abandoned.scratchDir);
-      activePresentAtClaim = existsSync(join(active.scratchDir, 'codex', 'auth.json'));
-      stop.abort();
-      return Response.json({ claimed: false, reason: 'no_work' });
-    }) as unknown as typeof fetch);
+describe('credentials left in run directories', () => {
+  it.each(['symbolic', 'hard'])('leaves the login file a %s link leads to as it is where the link cannot be removed, and scrubs the rest', (kind) => {
+    const path = writeRunDir(root(), 'run_link_locked', CONNECTION).scratchDir;
+    const target = join(root(), 'auth.json');
+    writeFileSync(target, 'synthetic-login-target');
+    mkdirSync(join(path, 'codex-home'));
+    const link = join(path, 'codex-home', 'auth.json');
+    if (kind === 'hard') fs.linkSync(target, link); else symlinkSync(target, link);
+    writeFileSync(join(path, 'codex-home', 'config.toml'), 'synthetic-provider-credential');
+    const original = fs.unlinkSync;
+    const unlink = spyOn(fs, 'unlinkSync').mockImplementation((at) => {
+      if (String(at) === link) throw Object.assign(new Error('locked login link'), { code: 'EPERM' });
+      return original(at);
+    });
     try {
-      await runWorker({ serverUrl: CONNECTION.serverUrl, token: 'synthetic-member', lockDir: null, runRoot: runs,
-        only: [], pollIdleMs: 1, log: () => {}, fetchImpl, signal: stop.signal,
-      });
-      expect(claimed).toBe(true);
-      expect(abandonedPresentAtClaim).toBe(false);
-      expect(activePresentAtClaim).toBe(true);
-      expect(readFileSync(login, 'utf8')).toBe('synthetic-login-target');
-    } finally { stop.abort(); await kill(active.child); }
+      expect(() => discardRunDir(path)).toThrow('Run credential cleanup failed');
+      expect(readFileSync(target, 'utf8')).toBe('synthetic-login-target');
+      expect(existsSync(join(path, 'mcp.json'))).toBe(false);
+      expect(existsSync(join(path, 'codex-home', 'config.toml'))).toBe(false);
+    } finally { unlink.mockRestore(); }
+    discardRunDir(path);
   });
 
-  it('does not follow a directory symlink even when its target has a valid dead-owner manifest', async () => {
-    const base = root();
-    const runs = join(base, 'runs');
-    const outside = join(base, 'outside');
-    mkdirSync(runs);
-    mkdirSync(outside);
-    const login = join(base, 'login.json');
-    writeFileSync(login, 'synthetic-login-target');
-    const abandoned = await worker(outside, login);
-    await kill(abandoned.child);
-    symlinkSync(abandoned.scratchDir, join(runs, basename(abandoned.scratchDir)));
-    expect(recoverAbandonedRunDirectories(runs).recovered).toBe(0);
-    expect(readFileSync(join(abandoned.scratchDir, 'codex', 'auth.json'), 'utf8')).toBe('synthetic-provider-credential');
-    expect(readFileSync(login, 'utf8')).toBe('synthetic-login-target');
+  it('sweeps only old legacy credential files under the run root and preserves unknown contents and symlink targets', () => {
+    const runs = root();
+    const outside = root();
+    writeFileSync(join(outside, 'auth.json'), 'synthetic-login-target');
+    const old = join(runs, 'run_legacy');
+    const unknown = join(runs, 'run_unknown');
+    const young = join(runs, 'run_young');
+    const linkedHome = join(runs, 'run_linked_home');
+    const homeFiles = ['grok-build-home/auth.json', 'grok-build-home/config.toml', 'cursor-home/cli-config.json', 'cursor-home/acp-config.json'];
+    for (const path of [old, unknown, young]) {
+      mkdirSync(join(path, 'codex-home'), { recursive: true });
+      for (const file of homeFiles) {
+        mkdirSync(dirname(join(path, file)), { recursive: true });
+        writeFileSync(join(path, file), 'synthetic-provider-secret');
+      }
+      writeFileSync(join(path, 'mcp.json'), 'synthetic-run-secret');
+      writeFileSync(join(path, 'codex-home', 'config.toml'), 'synthetic-run-secret');
+      symlinkSync(join(outside, 'auth.json'), join(path, 'codex-home', 'auth.json'));
+    }
+    writeFileSync(join(unknown, 'keep.txt'), 'unknown-owned-content');
+    mkdirSync(linkedHome);
+    writeFileSync(join(linkedHome, 'mcp.json'), 'synthetic-run-secret');
+    symlinkSync(outside, join(linkedHome, 'codex-home'));
+    symlinkSync(outside, join(runs, 'linked'));
+    const past = new Date(Date.now() - 7 * 24 * 60 * 60 * 1_000);
+    for (const path of [old, unknown, linkedHome]) utimesSync(path, past, past);
+    recoverAbandonedRunDirectories(runs);
+    expect(existsSync(old)).toBe(false);
+    expect(readFileSync(join(unknown, 'keep.txt'), 'utf8')).toBe('unknown-owned-content');
+    expect(existsSync(join(unknown, 'mcp.json'))).toBe(false);
+    expect(existsSync(join(unknown, 'codex-home', 'config.toml'))).toBe(false);
+    expect(homeFiles.filter((file) => existsSync(join(unknown, file)))).toEqual([]);
+    expect(readFileSync(join(young, 'mcp.json'), 'utf8')).toBe('synthetic-run-secret');
+    expect(existsSync(join(linkedHome, 'mcp.json'))).toBe(false);
+    expect(readFileSync(join(outside, 'auth.json'), 'utf8')).toBe('synthetic-login-target');
   });
+
+  it('scrubs credentials before an unrelated directory-removal failure and retains retry ownership', () => {
+    const path = writeRunDir(root(), 'run_locked', CONNECTION).scratchDir;
+    mkdirSync(join(path, 'codex-home'));
+    writeFileSync(join(path, 'codex-home', 'config.toml'), 'synthetic-provider-secret');
+    writeFileSync(join(path, 'locked.txt'), 'locked-unknown-content');
+    const original = fs.rmSync;
+    let scrubbedBeforeFailure = false;
+    const removal = spyOn(fs, 'rmSync').mockImplementation((at, options) => {
+      if (String(at) === join(path, 'locked.txt')) {
+        scrubbedBeforeFailure = !existsSync(join(path, 'mcp.json')) && !existsSync(join(path, 'codex-home', 'config.toml'));
+        throw Object.assign(new Error('locked entry'), { code: 'EPERM' });
+      }
+      return original(at, options);
+    });
+    try {
+      expect(() => discardRunDir(path)).toThrow('Run directory cleanup failed');
+      expect(scrubbedBeforeFailure).toBe(true);
+      expect(existsSync(join(path, 'mcp.json'))).toBe(false);
+      expect(existsSync(join(path, 'codex-home', 'config.toml'))).toBe(false);
+      expect(existsSync(join(path, RUN_DIRECTORY_MANIFEST))).toBe(true);
+    } finally { removal.mockRestore(); }
+    discardRunDir(path);
+    expect(existsSync(path)).toBe(false);
+  });
+});
+
+it('removes only an owned direct child and refuses traversal, manifest deletion and foreign ownership', () => {
+  const path = writeRunDir(root(), 'run_entry_validation', CONNECTION).scratchDir;
+  const target = root();
+  writeFileSync(join(target, 'keep.txt'), 'outside-content');
+  symlinkSync(target, join(path, 'repo'));
+  try {
+    removeOwnedRunDirectoryEntry(path, 'repo');
+    expect(existsSync(join(path, 'repo'))).toBe(false);
+    expect(readFileSync(join(target, 'keep.txt'), 'utf8')).toBe('outside-content');
+    expect(readFileSync(join(path, 'mcp.json'), 'utf8')).toContain(CONNECTION.runToken);
+    for (const entry of ['', '.', '..', '../outside', 'repo/source.txt', 'repo\\source.txt', RUN_DIRECTORY_MANIFEST]) {
+      expect(() => removeOwnedRunDirectoryEntry(path, entry)).toThrow('Invalid run directory entry');
+    }
+    expect(() => removeOwnedRunDirectoryEntry(target, 'keep.txt')).toThrow('belongs to another owner');
+    expect(readFileSync(join(target, 'keep.txt'), 'utf8')).toBe('outside-content');
+  } finally { discardRunDir(path); }
 });

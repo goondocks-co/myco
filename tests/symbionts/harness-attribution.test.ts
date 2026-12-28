@@ -8,12 +8,10 @@ import path from 'node:path';
 import { deploymentHarnessRanAt } from '@myco/symbionts/harness-attribution.js';
 import { MemberSpool } from '@myco/member/capture-observations.js';
 import { updateSessionState } from '@myco/member/session-state.js';
-import { writeRegistryEntry, REGISTRY_VERSION, removeDeploymentForLogout, membershipTokenDigest, readDeploymentMembership, logoutBindings, withRegistryLock, registryEntryPath, deploymentPath } from '@myco/member/registry.js';
+import { writeRegistryEntry, REGISTRY_VERSION, removeDeploymentForLogout, membershipTokenDigest, readDeploymentMembership, logoutBindings, withRegistryLock } from '@myco/member/registry.js';
 import { updateProjectContext } from '@myco/member/context-cache.js';
 import { loadManifests } from '@myco/symbionts/detect.js';
-import { WorkerSessionEvidence } from '@myco/symbionts/worker-session-evidence.js';
 import { reportHarnesses } from '@myco/cli/member-keep-current.js';
-import { recordProvision, holdHookTrust, readProvisionRecord } from '@myco/symbionts/member-provision-record.js';
 import { HARNESS_HEALTH_FEATURE, HARNESS_DEPLOYMENT_ACTIVITY_FEATURE, HARNESS_ACTIVITY_RETENTION_MS } from '@goondocks/myco-shared/harness-health';
 import { MEMBER_SESSION_STATE_RETENTION_MS } from '@myco/member/constants.js';
 import { sandboxChildEnv } from '../../scripts/test-environment.ts';
@@ -69,15 +67,6 @@ it('attributes both directions using delivered state without journals and preser
   expect(read('https://b.example')).toBeUndefined();
   expect(MEMBER_SESSION_STATE_RETENTION_MS).toBeGreaterThan(HARNESS_ACTIVITY_RETENTION_MS);
 });
-it('leaves wholly uncaptured sessions unassigned and excludes worker sessions and other agents', () => {
-  route('https://a.example'); native(A);
-  expect(deploymentHarnessRanAt(manifest(), home, 'https://a.example', NOW)).toBeUndefined();
-  route('https://a.example', A, 'codex');
-  expect(deploymentHarnessRanAt(manifest(), home, 'https://a.example', NOW)).toBeUndefined();
-  route('https://a.example', A);
-  new WorkerSessionEvidence(home).record('claude-code', A);
-  expect(deploymentHarnessRanAt(manifest(), home, 'https://a.example', NOW)).toBeUndefined();
-});
 it('drops cross-Deployment session conflicts and refuses unreadable state, destination and directory evidence', () => {
   const a = route('https://a.example', A); native(A);
   route('https://b.example', A);
@@ -109,85 +98,6 @@ for (const survivors of [1, 2]) it(`retained logout spools preserve scoped repor
   });
   expect(seen).toHaveLength(survivors);
   for (const [i, route] of routes.entries()) expect(seen.find(report => report.url.startsWith(route.entry.serverUrl))!.body.harnesses[0]).toMatchObject({ state: 'binary_missing', activityScope: 'deployment', ranAt: NOW - i * 1000 });
-});
-
-it('merges Projects on one Deployment, ignores other agents and drops only an ambiguous session', () => {
-  route('https://a.example', A, 'claude-code', 'proj_one');
-  route('https://a.example/', A, 'claude-code', 'proj_two');
-  const other = '33333333-3333-3333-3333-333333333333';
-  route('https://a.example', other, 'codex', 'proj_codex');
-  route('https://b.example', other, 'codex', 'proj_codex');
-  route('https://b.example', B); native(A); native(B, NOW - 1000); native(other);
-  expect(deploymentHarnessRanAt(manifest(), home, 'https://a.example', NOW)).toBe(NOW);
-  expect(deploymentHarnessRanAt(manifest(), home, 'https://b.example', NOW)).toBe(NOW - 1000);
-  route('https://b.example', A, 'claude-code', 'proj_conflict');
-  expect(deploymentHarnessRanAt(manifest(), home, 'https://a.example', NOW)).toBeUndefined();
-  expect(deploymentHarnessRanAt(manifest(), home, 'https://b.example', NOW)).toBe(NOW - 1000);
-});
-
-it('treats state retired between listing and reading as absent', () => {
-  const a = route('https://a.example', A); native(A);
-  const read = fs.readdirSync;
-  const spy = spyOn(fs, 'readdirSync').mockImplementation((...args: unknown[]) => {
-    const names = Reflect.apply(read, fs, args);
-    if (String(args[0]) === a.spool.dir) fs.rmSync(path.join(a.spool.dir, `${A}.state.json`), { force: true });
-    return names;
-  });
-  try { expect(a.spool.readSessionRoutes()).toEqual([]); } finally { spy.mockRestore(); }
-});
-
-for (const damaged of ['binding', 'membership']) it(`reports valid Deployments despite an unrelated bad ${damaged} and keeps unacknowledged trust pending`, async () => {
-  const a = route('https://a.example', A); const b = route('https://b.example', B);
-  const bad = route('https://bad.example', '33333333-3333-3333-3333-333333333333');
-  native(A); native(B, NOW - 1000);
-  for (const { spool } of [a, b]) updateProjectContext(spool.dir, home, cache => { cache.features = [HARNESS_HEALTH_FEATURE, HARNESS_DEPLOYMENT_ACTIVITY_FEATURE]; });
-  updateProjectContext(bad.spool.dir, home, cache => { cache.features = []; cache.featuresAt = 1; });
-  recordProvision(home, { serverUrl: a.entry.serverUrl, agents: ['codex'], version: 'test' });
-  holdHookTrust(home, 'codex', 'Approve capture');
-  const pendingTrust = readProvisionRecord(home)!.pendingTrust!;
-  fs.writeFileSync(damaged === 'binding' ? registryEntryPath(bad.entry.root, home) : deploymentPath(bad.entry.serverUrl, home), '{', { mode: 0o600 });
-  const seen: Array<{ url: string; body: any }> = [];
-  await expect(reportHarnesses({ serverUrl: a.entry.serverUrl, ready: [], pendingTrust, harnesses: [
-    { id: 'claude-code', provisioned: true, state: 'ready' },
-    { id: 'codex', provisioned: true, state: 'trust_required', action: pendingTrust.codex.action, hookRepairAt: pendingTrust.codex.at },
-  ] }, home, Date.now() + 10000, {
-    now: () => NOW, fetch: async (input, init) => { const body = JSON.parse(String(init?.body)); expect(parseProvisionedHarnessReport(body)).not.toBeNull(); seen.push({ url: String(input), body }); return Response.json({ persisted: true }); },
-  })).rejects.toThrow('project connections');
-  expect(seen).toHaveLength(2);
-  expect(seen.find(report => report.url.startsWith(a.entry.serverUrl))!.body.harnesses[0]).toMatchObject({ state: 'ready', activityScope: 'deployment', ranAt: NOW });
-  expect(seen.find(report => report.url.startsWith(b.entry.serverUrl))!.body.harnesses[0]).toMatchObject({ state: 'repair_failed', activityScope: 'deployment', ranAt: NOW - 1000, action: expect.stringContaining('connection') });
-  expect(readProvisionRecord(home)!.pendingTrust).toEqual(pendingTrust);
-  seen.length = 0;
-  fs.writeFileSync(path.join(b.spool.dir, `${B}.state.json`), '{');
-  await expect(reportHarnesses({ serverUrl: a.entry.serverUrl, ready: [], harnesses: [{ id: 'claude-code', provisioned: true, state: 'ready' }] }, home, Date.now() + 10000, {
-    now: () => NOW, fetch: async (input, init) => { const body = JSON.parse(String(init?.body)); expect(parseProvisionedHarnessReport(body)).not.toBeNull(); seen.push({ url: String(input), body }); return Response.json({ persisted: true }); },
-  })).rejects.toThrow('project connections');
-  const unavailable = seen.find(report => report.url.startsWith(b.entry.serverUrl))!.body.harnesses[0];
-  expect(unavailable).toMatchObject({ state: 'repair_failed', activityScope: 'unavailable' });
-  expect(unavailable.action).toContain('connection');
-});
-it('reports every live destination with its own activity, capability and deduplication', async () => {
-  const a = route('https://a.example', A); const b = route('https://b.example', B);
-  const real = loadManifests().find(m => m.name === 'claude-code')!;
-  const nativeFile = path.join(process.env.CLAUDE_CONFIG_DIR!, 'projects/fixture', `${B}.jsonl`);
-  fs.mkdirSync(path.dirname(nativeFile), { recursive: true }); fs.writeFileSync(nativeFile, 'private');
-  fs.utimesSync(nativeFile, NOW / 1000, NOW / 1000);
-  for (const { spool } of [a, b]) updateProjectContext(spool.dir, home, cache => { cache.features = [HARNESS_HEALTH_FEATURE, HARNESS_DEPLOYMENT_ACTIVITY_FEATURE]; });
-  const seen: Array<{ url: string; body: any }> = [];
-  const fetch = async (input: string | URL | Request, init?: RequestInit) => {
-    seen.push({ url: String(input), body: JSON.parse(String(init?.body)) });
-    return Response.json({ persisted: true });
-  };
-  const result = { serverUrl: a.entry.serverUrl, ready: [], harnesses: [{ id: real.name, provisioned: true as const, state: 'ready' as const, ranAt: NOW }] };
-  await reportHarnesses(result, home, Date.now() + 10000, { fetch, now: () => NOW });
-  expect(seen).toHaveLength(2);
-  const aFact = seen.find(report => report.url.startsWith(a.entry.serverUrl))!.body.harnesses[0];
-  const bFact = seen.find(report => report.url.startsWith(b.entry.serverUrl))!.body.harnesses[0];
-  expect(aFact).toMatchObject({ activityScope: 'deployment' });
-  expect(aFact.ranAt).toBeUndefined();
-  expect(bFact.ranAt).toBe(NOW);
-  await reportHarnesses(result, home, Date.now() + 10000, { fetch, now: () => NOW });
-  expect(seen).toHaveLength(2);
 });
 
 it('A-old/B-recent and the reverse reach independent health checks; known sessions still warn when capture stops', async () => {

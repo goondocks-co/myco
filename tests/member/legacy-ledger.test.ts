@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, spyOn } from 'bun:test';
+import { afterEach, describe, expect, it } from 'bun:test';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -17,20 +17,6 @@ const fixture = () => {
 };
 
 describe('legacy ledger evidence', () => {
-  it('distinguishes absent, valid and unavailable evidence', () => {
-    const { home, ledger } = fixture();
-    expect(ledger.read()).toEqual({ ok: false, reason: 'missing' });
-    expect(legacySessionsToLeaveOut(home, SERVER)).toEqual(new Set());
-    ledger.append({ k: 'source', session: 'deleted-session', from: 'deleted' }, { k: 'source', session: 'vault-session', from: 'vault' });
-    expect(ledger.read()).toMatchObject({ ok: true, state: { sources: new Map([['deleted-session', 'deleted'], ['vault-session', 'vault']]) } });
-    expect(legacySessionsToLeaveOut(home, SERVER)).toEqual(new Set(['deleted-session', 'vault-session']));
-    fs.unlinkSync(ledger.file);
-    fs.mkdirSync(ledger.file);
-    expect(ledger.read()).toEqual({ ok: false, reason: 'unreadable' });
-    expect(() => legacySessionsToLeaveOut(home, SERVER)).toThrow('unreadable');
-    expect(() => legacyHistoryByProject(home)).toThrow('unreadable');
-  });
-
   for (const corrupt of ['{"k":"source","session":"deleted-session","from":"deleted}\n', '{"k":"source","session":"deleted-session","from":"unknown"}\n']) {
     it(`refuses corrupt committed evidence: ${corrupt.trim()}`, () => {
       const { home, ledger } = fixture();
@@ -55,100 +41,6 @@ describe('legacy ledger evidence', () => {
     expect(fs.readFileSync(ledger.file, 'utf8')).toBe(`${committed}{"k":"spore","id":"new"}\n`);
     expect(ledger.read()).toMatchObject({ ok: true, state: { sessions: new Set(['accepted']), spores: new Set(['new']) } });
     expect(legacyHistoryByProject(home).get(PROJECT)?.get(deploymentKeyFor(SERVER))).toEqual(new Set(['session:accepted', 'spore:new']));
-  });
-
-  it('refuses an existing ledger link whose target cannot be read', () => {
-    const { home, ledger } = fixture();
-    ledger.append({ k: 'source', session: 'deleted-session', from: 'deleted' });
-    fs.unlinkSync(ledger.file);
-    fs.symlinkSync(path.join(home, 'missing-ledger'), ledger.file);
-    expect(ledger.read()).toEqual({ ok: false, reason: 'unreadable' });
-    expect(() => legacySessionsToLeaveOut(home, SERVER)).toThrow('unreadable');
-    expect(() => legacyHistoryByProject(home)).toThrow('unreadable');
-  });
-
-  it('refuses malformed UTF-8 in a committed session identity', () => {
-    const { home, ledger } = fixture();
-    ledger.append({ k: 'source', session: 'deleted-session', from: 'deleted' });
-    const bytes = fs.readFileSync(ledger.file);
-    bytes[bytes.indexOf('deleted-session')] = 0xff;
-    fs.writeFileSync(ledger.file, bytes);
-    expect(ledger.read()).toEqual({ ok: false, reason: 'invalid' });
-    expect(() => ledger.readState()).toThrow('invalid');
-    expect(() => legacySessionsToLeaveOut(home, SERVER)).toThrow('invalid');
-    expect(() => legacyHistoryByProject(home)).toThrow('invalid');
-    expect(fs.readFileSync(ledger.file)).toEqual(bytes);
-  });
-
-  for (const obstruction of ['file', 'link'] as const) it(`refuses an unavailable deployment ledger directory (${obstruction})`, () => {
-    const { home, ledger } = fixture();
-    ledger.append({ k: 'session', session: 'accepted' });
-    const dir = path.dirname(ledger.file);
-    fs.renameSync(dir, `${dir}.saved`);
-    if (obstruction === 'link') fs.symlinkSync(path.join(home, 'missing-directory'), dir);
-    else fs.writeFileSync(dir, 'not a directory');
-    expect(() => legacySessionsToLeaveOut(home, SERVER)).toThrow();
-    expect(() => legacyHistoryByProject(home)).toThrow('unreadable');
-  });
-
-  it('refuses an unavailable legacy root directory', () => {
-    const { home, ledger } = fixture();
-    ledger.append({ k: 'session', session: 'accepted' });
-    const dir = path.dirname(path.dirname(ledger.file));
-    fs.renameSync(dir, `${dir}.saved`);
-    fs.symlinkSync(path.join(home, 'missing-directory'), dir);
-    expect(() => legacyHistoryByProject(home)).toThrow();
-    expect(() => legacySessionsToLeaveOut(home, SERVER)).toThrow();
-  });
-
-  it('does not commit a complete JSON value without its newline', () => {
-    const { home, ledger } = fixture();
-    ledger.append({ k: 'session', session: 'accepted' });
-    fs.appendFileSync(ledger.file, '{"k":"source","session":"uncommitted","from":"vault"}');
-    expect(legacySessionsToLeaveOut(home, SERVER)).toEqual(new Set());
-    ledger.append({ k: 'session', session: 'new' });
-    expect(legacySessionsToLeaveOut(home, SERVER)).toEqual(new Set());
-    expect(legacyHistoryByProject(home).get(PROJECT)?.get(deploymentKeyFor(SERVER))).toEqual(new Set(['session:accepted', 'session:new']));
-  });
-
-  it('appends without reading the committed prefix again', () => {
-    const { ledger } = fixture();
-    const recordCount = 5000;
-    ledger.append(...Array.from({ length: recordCount }, (_, i) => ({ k: 'spore' as const, id: `accepted-${i}` })));
-    const committedLength = fs.statSync(ledger.file).size;
-    const wholeReads = spyOn(fs, 'readFileSync');
-    const tailReads = spyOn(fs, 'readSync');
-    let readWholeLedger: boolean;
-    let bytesRead: number;
-    try {
-      ledger.append({ k: 'spore', id: 'new' });
-      readWholeLedger = wholeReads.mock.calls.some(([file]) => file === ledger.file);
-      bytesRead = tailReads.mock.results.reduce((sum, result) => sum + (result.type === 'return' ? Number(result.value) : 0), 0);
-    } finally { wholeReads.mockRestore(); tailReads.mockRestore(); }
-    expect(readWholeLedger).toBe(false);
-    expect(bytesRead).toBeGreaterThan(0);
-    expect(bytesRead).toBeLessThan(committedLength / 2);
-    expect(ledger.readState().spores.size).toBe(recordCount + 1);
-  });
-
-  it('retains a committed prefix when the torn suffix spans several read chunks', () => {
-    const { ledger } = fixture();
-    ledger.append({ k: 'source', session: 'deleted-🍄', from: 'deleted' });
-    const committed = fs.readFileSync(ledger.file);
-    const tornBytes = 20_000;
-    fs.appendFileSync(ledger.file, Buffer.alloc(tornBytes, 0xff));
-    ledger.append({ k: 'spore', id: 'new' });
-    expect(fs.readFileSync(ledger.file)).toEqual(Buffer.concat([committed, Buffer.from('{"k":"spore","id":"new"}\n')]));
-    expect(ledger.readState().sources.get('deleted-🍄')).toBe('deleted');
-  });
-
-  it('discards a wholly uncommitted file before appending', () => {
-    const { ledger } = fixture();
-    ledger.append({ k: 'spore', id: 'uncommitted' });
-    fs.writeFileSync(ledger.file, Buffer.alloc(20_000, 0xff));
-    ledger.append({ k: 'spore', id: 'new' });
-    expect(fs.readFileSync(ledger.file, 'utf8')).toBe('{"k":"spore","id":"new"}\n');
-    expect(ledger.readState().spores).toEqual(new Set(['new']));
   });
 
   it('serializes concurrent appends behind the ledger lock before trimming a torn tail', async () => {

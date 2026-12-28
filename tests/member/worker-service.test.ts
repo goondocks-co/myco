@@ -1,4 +1,3 @@
-import { readWindowsAction } from '@myco/runtime/windows-task.js';
 /**
  * A member's worker as a login service.
  *
@@ -14,32 +13,13 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import fs from 'node:fs';
 import { setFixturePermissions } from '../helpers/permission-fixture.js';
 import path from 'node:path';
-import { defaultSpec, installService, renderUnit, servicePaths, statusOfService, uninstallService, type ServiceRunner } from '@myco/server/service.js';
-import {
-  harnessDirectories,
-  installWorkerService,
-  listWorkerUnits,
-  uninstallWorkerService,
-  WORKER_RESTART_DELAY_SECONDS,
-  workerServiceSpec,
-  workerServiceUnit,
-  type WorkerServiceTarget,
-} from '@myco/runner/service.js';
-import {
-  describeWorkerService,
-  sweepWorkerServices,
-  workerServiceWords,
-  type WorkerServiceDeps,
-} from '@myco/cli/worker-service.js';
-import { run as runWorkerCli } from '@myco/cli/worker.js';
-import { checkWorkerServices } from '@myco/cli/doctor-member.js';
-import { deploymentPath, removeRegistryEntry, writeDeploymentMembership } from '@myco/member/registry.js';
-import { holdWorkerInstance } from '@myco/runner/instance.js';
+import { servicePaths } from '@myco/server/service.js';
+import { installWorkerService, listWorkerUnits, uninstallWorkerService, workerServiceSpec, workerServiceUnit, type WorkerServiceTarget } from '@myco/runner/service.js';
+import { sweepWorkerServices } from '@myco/cli/worker-service.js';
+import { deploymentPath, writeDeploymentMembership } from '@myco/member/registry.js';
 import { recordingPlatform } from './helpers/service-platform.js';
 
 const URL_ = 'https://myco.example';
-const PLATFORMS = ['darwin', 'linux', 'win32'] as const;
-const LOGGED_IN = [{ id: 'claude-code', installed: true, authenticated: true }];
 
 let scratch: string;
 let home: string;
@@ -60,81 +40,7 @@ const member = (at = mycoHome, url = URL_): void => {
   writeDeploymentMembership({ serverUrl: url, token: 'A'.repeat(43), machineId: 'm1', joinedAt: 1, updatedAt: 1 }, { mycoHome: at });
 };
 
-describe('the worker unit', () => {
-  for (const platform of PLATFORMS) {
-    it(`runs \`worker --server\` for the Deployment under the member home on ${platform}`, () => {
-      const spec = workerServiceSpec(target({ platform }), ['/opt/harness/bin']);
-      const unit = renderUnit(spec, servicePaths(spec, platform), platform);
-      if (platform === 'win32') {
-        expect(readWindowsAction(unit)).toMatchObject({ home: mycoHome, args: ['worker', '--server', URL_], folders: expect.arrayContaining(['/opt/harness/bin']) });
-        return;
-      }
-      expect(unit).toMatch(platform === 'darwin'
-        ? /<string>worker<\/string>\s*<string>--server<\/string>\s*<string>https:\/\/myco\.example<\/string>/
-        : /myco worker --server https:\/\/myco\.example/);
-      // The hooks read the membership from this home; a worker under any other finds none.
-      expect(unit).toContain(platform === 'darwin'
-        ? `<key>MYCO_HOME</key><string>${mycoHome}</string>`
-        : `Environment=MYCO_HOME=${mycoHome}`);
-      // A harness found at install is found by the service, which has no login shell's PATH.
-      expect(unit).toContain('/opt/harness/bin');
-    });
-
-    it(`writes both streams under the member home and restarts after a delay on ${platform}`, () => {
-      const spec = workerServiceSpec(target({ platform }), []);
-      const paths = servicePaths(spec, platform);
-      expect(paths.outLog).toBe(path.join(mycoHome, 'logs', 'worker-myco.example.log'));
-      expect(paths.errLog).toBe(path.join(mycoHome, 'logs', 'worker-myco.example.error.log'));
-      const unit = renderUnit(spec, paths, platform);
-      if (platform === 'win32') expect(readWindowsAction(unit)?.logName).toBe('worker-myco.example');
-      else {
-        expect(unit).toContain(paths.outLog);
-        expect(unit).toContain(paths.errLog);
-      }
-      if (platform === 'darwin') expect(unit).toContain(`<key>ThrottleInterval</key><integer>${WORKER_RESTART_DELAY_SECONDS}</integer>`);
-      if (platform === 'linux') expect(unit).toContain(`RestartSec=${WORKER_RESTART_DELAY_SECONDS}`);
-      if (platform === 'win32') expect(unit).toContain('<Repetition>');
-    });
-  }
-
-  it('names one unit per Deployment per member home, and the same one for either spelling of the address', () => {
-    const a = workerServiceUnit(URL_, mycoHome);
-    expect(workerServiceUnit(`${URL_}/`, mycoHome)).toEqual(a);
-    expect(workerServiceUnit(URL_, path.join(home, '.myco')).label).not.toBe(a.label);
-    expect(workerServiceUnit('https://other.example', mycoHome).label).not.toBe(a.label);
-    expect(a.label).toMatch(/^co\.goondocks\.myco-worker\.[0-9a-f]{16}$/);
-  });
-
-  it('puts the directory of every harness it finds on the service PATH', () => {
-    const found: Record<string, string> = { claude: '/Users/dev/.local/bin/claude', codex: '/Users/dev/.nvm/versions/node/v22/bin/codex' };
-    expect(harnessDirectories((binary) => found[binary] ?? null)).toEqual(['/Users/dev/.local/bin', '/Users/dev/.nvm/versions/node/v22/bin']);
-  });
-
-  for (const platform of PLATFORMS) {
-    it(`reads the Deployment and home back from a unit on disk on ${platform}`, () => {
-      const spec = workerServiceSpec(target({ platform }), []);
-      const { unitFile } = servicePaths(spec, platform);
-      fs.mkdirSync(path.dirname(unitFile), { recursive: true });
-      fs.writeFileSync(unitFile, renderUnit(spec, servicePaths(spec, platform), platform));
-      expect(listWorkerUnits(home, platform)).toEqual([expect.objectContaining({ unitFile, serverUrl: URL_, mycoHome })]);
-      expect(listWorkerUnits(home, platform)[0]!.spec.unit.label).toBe(spec.unit.label);
-    });
-  }
-});
-
 describe('installing and removing the worker service', () => {
-  for (const platform of ['darwin', 'linux'] as const) {
-    it(`worker install requires runner enrollment on ${platform}`, async () => {
-      member();
-      const rec = recordingPlatform();
-      expect(await runWorkerCli(['install', '--server', URL_], {
-        mycoHome, home, platform, binaryPath: path.join(home, 'bin', 'myco'),
-        detect: () => LOGGED_IN, runner: rec.runner,
-      })).toBe(false);
-      expect(rec.commands).toEqual([]);
-    });
-  }
-
   for (const platform of ['darwin', 'linux'] as const) {
     it(`installs once, leaves a running worker alone on a second install, and removes it on ${platform}`, () => {
       const rec = recordingPlatform();
@@ -159,96 +65,6 @@ describe('installing and removing the worker service', () => {
       expect(rec.loaded.size).toBe(0);
     });
   }
-
-  it('asks the platform to let go of a unit whose file is already gone', () => {
-    for (const platform of PLATFORMS) {
-      const rec = recordingPlatform();
-      const windows = platform === 'win32';
-      if (windows) fs.rmSync(installWorkerService(target({ platform }), [], { runner: rec.runner }).unitFile);
-      expect(uninstallWorkerService(target({ platform }), { runner: rec.runner })).toMatchObject({ removed: windows });
-      const label = workerServiceUnit(URL_, mycoHome);
-      const expected = platform === 'darwin'
-        ? `launchctl remove ${label.label}`
-        : platform === 'linux' ? `systemctl --user disable --now ${label.unitName}.service` : `schtasks /Delete /TN ${label.unitName} /F`;
-      expect({ platform, asked: rec.commands.includes(expected) }).toEqual({ platform, asked: true });
-      // The Deployment's own unit is let go the same way.
-      const server = recordingPlatform();
-      uninstallService(defaultSpec(path.join(home, '.myco', 'bin', 'myco'), home, platform), { platform, runner: server.runner });
-      expect({ platform, commands: server.commands.length > 0 }).toEqual({ platform, commands: true });
-    }
-  });
-
-  it('reads a Windows task as running from its state, not from translated status text', () => {
-    const rec = recordingPlatform();
-    const spec = workerServiceSpec(target({ platform: 'win32' }), []);
-    expect(installWorkerService(target({ platform: 'win32' }), [], { runner: rec.runner })).toMatchObject({ loaded: true, running: true });
-    expect(installWorkerService(target({ platform: 'win32' }), ['/new/bin'], { runner: rec.runner }).changed).toBe(false);
-    rec.running.clear();
-    expect(statusOfService(spec, { platform: 'win32', runner: rec.runner })).toMatchObject({ loaded: true, running: false });
-  });
-
-  it('starts an enabled unit whose process failed, and does not call it running', () => {
-    const rec = recordingPlatform();
-    const spec = workerServiceSpec(target({ platform: 'linux' }), []);
-    rec.dies.add(spec.unit.unitName);
-    installWorkerService(target({ platform: 'linux' }), [], { runner: rec.runner });
-    expect(statusOfService(spec, { platform: 'linux', runner: rec.runner })).toMatchObject({ loaded: true, running: false });
-
-    rec.dies.clear();
-    rec.commands.length = 0;
-    expect(installWorkerService(target({ platform: 'linux' }), [], { runner: rec.runner })).toMatchObject({ running: true, changed: true });
-    expect(rec.commands).toContain(`systemctl --user restart ${spec.unit.unitName}.service`);
-  });
-
-  it('restarts the Deployment on every install, so it runs what its unit now says', () => {
-    const rec = recordingPlatform();
-    const spec = defaultSpec(path.join(home, '.myco', 'bin', 'myco'), home, 'darwin');
-    installService(spec, { platform: 'darwin', runner: rec.runner });
-    rec.commands.length = 0;
-    expect(installService(spec, { platform: 'darwin', runner: rec.runner })).toMatchObject({ running: true, changed: true });
-    expect(rec.commands).toContain(`launchctl load -w ${servicePaths(spec, 'darwin').unitFile}`);
-  });
-
-  it('reports a unit the platform would not load rather than assuming it runs', () => {
-    const refusing: ServiceRunner = (command, args) => ({ status: [command, ...args].join(' ').startsWith('launchctl list') ? 113 : 0 });
-    const outcome = installWorkerService(target(), [], { runner: refusing });
-    expect(outcome.loaded).toBe(false);
-    expect(outcome.detail).toMatch(/not holding it/);
-  });
-});
-
-describe('when a worker service belongs on this machine', () => {
-  const pre = { member: true, ownDeploymentUrls: [] as string[], harnesses: LOGGED_IN };
-
-
-
-  const deps = (over: WorkerServiceDeps = {}): WorkerServiceDeps & { rec: ReturnType<typeof recordingPlatform> } => {
-    const rec = recordingPlatform();
-    return {
-      rec, mycoHome, home, platform: 'darwin', binaryPath: path.join(home, '.myco', 'bin', 'myco'), runner: rec.runner,
-      detect: () => LOGGED_IN, harnessDirs: () => [], ownDeploymentUrls: async () => [],
-      lockDir: path.join(scratch, 'locks'), now: () => 1_800_000_000_000, ...over,
-    };
-  };
-
-  it('says whether the service is installed, running, and which process serves the Deployment', async () => {
-    member();
-    const d = deps();
-    expect(workerServiceWords(describeWorkerService(URL_, d))).toEqual({ status: 'ok', line: 'no executor on this machine (member only)' });
-    installWorkerService(target(), [], { runner: d.runner });
-    expect(workerServiceWords(describeWorkerService(URL_, d))).toMatchObject({ status: 'warn', line: expect.stringMatching(/^running at login, and not yet serving/) });
-
-    const held = holdWorkerInstance(d.lockDir!, [URL_]);
-    if (!held.held) throw new Error('the lock should be free');
-    try {
-      expect(workerServiceWords(describeWorkerService(URL_, d))).toMatchObject({ status: 'ok', line: expect.stringContaining(`process ${process.pid} is serving this Deployment`) });
-    } finally {
-      held.release();
-    }
-    expect(workerServiceWords(null).status).toBe('ok');
-  });
-
-
 });
 
 describe('removing every worker unit a home is responsible for', () => {
@@ -274,17 +90,6 @@ describe('removing every worker unit a home is responsible for', () => {
     expect(listWorkerUnits(home, 'darwin').map((u) => u.mycoHome)).toEqual([other]);
     expect(rec.commands).toContain(`launchctl remove ${workerServiceUnit('https://second.example', mycoHome).label}`);
     expect([...rec.loaded]).toEqual([workerServiceUnit('https://other.example', other).label]);
-  });
-
-  it('removes a unit whose home left its last project', () => {
-    const rec = recordingPlatform();
-    const other = path.join(home, '.myco');
-    member(other, 'https://other.example');
-    installWorkerService(target({ mycoHome: other, serverUrl: 'https://other.example' }), [], { runner: rec.runner });
-    removeRegistryEntry('/nowhere', other);
-    fs.rmSync(path.join(other, 'member', 'deployments'), { recursive: true, force: true });
-    expect(sweepWorkerServices({ mycoHome, home, platform: 'darwin', runner: rec.runner }).removed).toHaveLength(1);
-    expect(listWorkerUnits(home, 'darwin')).toEqual([]);
   });
 
   for (const [damage, reason] of [

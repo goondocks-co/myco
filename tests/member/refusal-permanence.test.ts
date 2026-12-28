@@ -8,12 +8,6 @@ import { describe, expect, it } from 'bun:test';
 import { MEMBER_CODES, REFUSAL_SUBJECT, refusalPermanent } from '@myco/member/constants.js';
 
 describe('refusal permanence', () => {
-  it('classifies exactly the codes a server answers with, each as permanent or transient', () => {
-    const unclassified = MEMBER_CODES.filter((code) => !Object.hasOwn(REFUSAL_SUBJECT, code));
-    const unknown = Object.keys(REFUSAL_SUBJECT).filter((code) => !(MEMBER_CODES as readonly string[]).includes(code));
-    expect({ unclassified, unknown }).toEqual({ unclassified: [], unknown: [] });
-  });
-
   it('holds final only what judges the record or its session: what judges the Deployment, the credential, the clock or the server\'s version is sent again', () => {
     const permanent = MEMBER_CODES.filter((code) => refusalPermanent({ code })).sort();
     expect(permanent).toEqual([

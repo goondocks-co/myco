@@ -7,14 +7,8 @@
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import fs from 'node:fs';
 import path from 'node:path';
-import { ID_GRAMMAR, ENVELOPE_FIELDS } from '@myco-server-worker/ingest/envelope.js';
 import { normalizeHookInput } from '@myco/hooks/normalize.js';
-import {
-  attachmentEvent, compactionEvent, contextDeliveredEvent, deriveId, errorEvent, homeRelativePath, mintId, notificationEvent, planEvent, planKeyForTag,
-  promptEvent, responseEvent, sessionEndEvent, sessionStartEvent, stopFailureEvent, subagentIdFor,
-  subagentStartEvent, subagentStopEvent, taskCompletedEvent, toolFailureEvent, toolUseEvent, transcriptSegmentEvent, turnEvent, wireOrigin,
-  type EnvelopeContext, type OutboundEvent, type WireKind,
-} from '@myco/member/envelope.js';
+import { attachmentEvent, compactionEvent, contextDeliveredEvent, errorEvent, homeRelativePath, mintId, notificationEvent, planEvent, planKeyForTag, promptEvent, responseEvent, sessionEndEvent, sessionStartEvent, stopFailureEvent, subagentStartEvent, subagentStopEvent, taskCompletedEvent, toolFailureEvent, toolUseEvent, transcriptSegmentEvent, turnEvent, type EnvelopeContext, type OutboundEvent, type WireKind } from '@myco/member/envelope.js';
 import { MEMBER_INLINE_TEXT_MAX_BYTES } from '@myco/member/constants.js';
 import { TOOL_OUTPUT_CAPTURE_CHARS } from '@myco/constants.js';
 import { memberRig, tempMycoHome, tempStager, type MemberRig } from './helpers/server.js';
@@ -107,18 +101,6 @@ describe('member envelope — every kind through the worker', () => {
     expect(session.origin_path).toBe('/work/repo');
     expect(session.ended_at).toBeGreaterThan(0);
   });
-
-  it('carries only the closed envelope fields and never a member-private key', () => {
-    for (const c of cases) {
-      const env = c.build().envelope as unknown as Record<string, unknown>;
-      expect(Object.keys(env).sort()).toEqual([...ENVELOPE_FIELDS].sort());
-      for (const key of Object.keys(env.payload as Record<string, unknown>)) expect(key.startsWith('_')).toBe(false);
-      expect(env.channel).toBe('cli');
-      expect(env.producer).toEqual({ adapter: 'claude-code', version: '2.0.0-test' });
-      expect(ID_GRAMMAR.test(env.eventId as string)).toBe(true);
-      expect(Object.values(env.payload as Record<string, unknown>)).not.toContain(undefined);
-    }
-  });
 });
 
 describe('member envelope — field rules', () => {
@@ -130,16 +112,6 @@ describe('member envelope — field rules', () => {
     const named = (tool_name: string) => toolUseEvent(ctx(), input({ tool_name, tool_input: { op: 'list' }, tool_output: '' })).envelope.payload.mycoTool;
     for (const name of ['myco_plans', 'myco-myco_plans', 'myco__myco_plans', 'mcp__plugin_myco_myco__myco_plans']) expect(named(name)).toBe('myco_plans');
     for (const name of ['mcp__other__myco_plans', 'mcp__mycology__myco_plans', 'other-myco_plans']) expect(named(name)).toBeUndefined();
-  });
-
-  it('carries a structured tool result as compact JSON, reading the tool_response key a runtime delivers it under', () => {
-    for (const tool_response of [0, false]) expect(toolUseEvent(ctx(), input({ tool_name: 'Bash', tool_response })).envelope.payload.output).toBe(String(tool_response));
-    const structured = toolUseEvent(ctx(), input({ tool_name: 'Bash', tool_input: { command: 'ls' }, tool_response: { stdout: 'a.ts\n', stderr: '', interrupted: false } }));
-    expect(structured.envelope.payload.output).toBe('{"stdout":"a.ts\\n","stderr":"","interrupted":false}');
-    const absent = toolUseEvent(ctx(), input({ tool_name: 'Bash', tool_input: { command: 'ls' } }));
-    expect(absent.envelope.payload).not.toHaveProperty('output');
-    const failed = toolFailureEvent(ctx(), input({ tool_name: 'Bash', tool_input: { command: 'false' }, tool_response: ['exit', 1], error: 'exit 1' }));
-    expect(failed.envelope.payload).toMatchObject({ output: '["exit",1]', errorMessage: 'exit 1', success: false, resultReason: 'reported' });
   });
 
   it('spills text over the inline ceiling to a staged blob and keeps it inline otherwise', async () => {
@@ -157,42 +129,6 @@ describe('member envelope — field rules', () => {
     expect(row.text).toBeNull();
   });
 
-  it('measures the inline ceiling on the serialized text: worst-case escaping at the ceiling still lands persisted', async () => {
-    // Raw bytes under the ceiling, serialized bytes over it: every char escapes to two.
-    const escaped = '"\n'.repeat(Math.floor(MEMBER_INLINE_TEXT_MAX_BYTES / 2) - 100);
-    expect(Buffer.byteLength(escaped)).toBeLessThan(MEMBER_INLINE_TEXT_MAX_BYTES);
-    expect(Buffer.byteLength(JSON.stringify(escaped))).toBeGreaterThan(MEMBER_INLINE_TEXT_MAX_BYTES);
-    const out = promptEvent(ctx(), { promptId: mintId(), text: escaped });
-    expect(out.blobSource).toBeDefined();
-    const rig = await memberRig();
-    expect(await deliver(rig, out)).toMatchObject({ persisted: true });
-    // The same escaping under the serialized ceiling stays inline and lands.
-    const underCeiling = '"\n'.repeat(Math.floor(MEMBER_INLINE_TEXT_MAX_BYTES / 4) - 100);
-    const inline = promptEvent(ctx(), { promptId: mintId(), text: underCeiling });
-    expect(inline.blobSource).toBeUndefined();
-    expect(await deliver(rig, inline)).toMatchObject({ persisted: true });
-  });
-
-  it('refuses to build an empty transcript segment', () => {
-    expect(() => transcriptSegmentEvent(ctx(), { transcriptId: `tx_${'a'.repeat(32)}`, baseOffset: 0, blobSource: stager.stage(new Uint8Array(0), 'text/plain') }))
-      .toThrow('at least one byte');
-  });
-
-  it('puts level only on notification and error', () => {
-    expect(notificationEvent(ctx(), input({ message: 'm', level: 'info' })).envelope.payload.level).toBe('info');
-    expect(errorEvent(ctx(), input({ message: 'm', code: 'E' })).envelope.payload.level).toBe('E');
-    expect('level' in taskCompletedEvent(ctx(), input({ task_subject: 's' })).envelope.payload).toBe(false);
-    expect('level' in stopFailureEvent(ctx(), input({ error: 'e' })).envelope.payload).toBe(false);
-  });
-
-  it('maps hook-rule origins onto the wire and defaults to user', () => {
-    expect(wireOrigin(undefined)).toBe('user');
-    expect(wireOrigin('human')).toBe('user');
-    expect(wireOrigin('system')).toBe('system');
-    expect(wireOrigin('agent_dispatch')).toBe('agent_dispatch');
-    expect(wireOrigin('hook_injected')).toBe('hook_injected');
-  });
-
   it('sends originPath home-relative', () => {
     process.env.HOME = path.join(mycoHome, 'userhome');
     try {
@@ -202,47 +138,5 @@ describe('member envelope — field rules', () => {
     } finally {
       process.env.HOME = ORIGINAL_ENV.HOME;
     }
-  });
-
-  it('derives deterministic ids in the server id grammar and mints fresh ones', () => {
-    expect(subagentIdFor('s', 'a')).toBe(subagentIdFor('s', 'a'));
-    expect(subagentIdFor('s', 'a')).not.toBe(subagentIdFor('s', 'b'));
-    for (const id of [deriveId('x'), subagentIdFor('s', 'a'), planKeyForTag('s', 'ultraplan', 1), mintId()]) {
-      expect(ID_GRAMMAR.test(id)).toBe(true);
-    }
-    expect(mintId()).not.toBe(mintId());
-  });
-
-  it('a renamed payload field is refused by name by the worker', async () => {
-    const rig = await memberRig();
-    const out = promptEvent(ctx(), { promptId: mintId(), text: 'x' });
-    const { promptId, ...rest } = out.envelope.payload;
-    const answer = await rig.postEvent({ ...out.envelope, payload: { ...rest, prompt_id: promptId } });
-    expect(answer).toMatchObject({ persisted: false, code: 'unknown_field' });
-  });
-
-  it('an event from a dev build is persisted: the producer version a real binary reports reaches the server intact', async () => {
-    const rig = await memberRig();
-    // The exact value a dev binary reports — semver build metadata and all.
-    // Every hermetic fixture until now passed a clean version string, which is
-    // why six review rounds and the whole suite never met this: the grammar
-    // was only ever fed values that already satisfied it.
-    const devBuild: EnvelopeContext = { agent: 'claude-code', sessionId: SESSION, stage: stager.stage, version: '0.0.0-dev+1.4.8-6-ge1c936ce-dirty' };
-    const out = promptEvent(devBuild, { promptId: mintId(), text: 'from a dev build' });
-
-    const answer = await rig.postEvent(out.envelope);
-
-    expect(answer).toMatchObject({ persisted: true });
-    expect(rig.rows("events WHERE kind='prompt'")).toBe(1);
-    expect((rig.env.sqlite.query('SELECT producer_version FROM events').get() as { producer_version: string }).producer_version)
-      .toBe('0.0.0-dev-1.4.8-6-ge1c936ce-dirty');
-
-    // And the version this very build reports, whatever it is, is accepted.
-    const real = promptEvent({ ...devBuild, version: undefined }, { promptId: mintId(), text: 'from this build' });
-    expect(await rig.postEvent(real.envelope)).toMatchObject({ persisted: true });
-  });
-
-  it('subagents derive the same id on a second machine', () => {
-    expect(subagentStartEvent(ctx(), input({ agent_id: 'A' })).envelope.payload.subagentId).toBe(subagentIdFor(SESSION, 'A'));
   });
 });

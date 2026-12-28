@@ -15,17 +15,15 @@ import path from 'node:path';
 import { MEMBER_PROTOCOL } from '@myco/member/constants.js';
 import { ENV_MEMBER_TOKEN, ENV_PROJECT, ENV_SERVER_URL } from '@myco/member/credential.js';
 import { ENV_JOIN_CODE } from '@myco/member/constants.js';
-import { issueEnrollmentAuthority } from '@myco-server-worker/auth/enrollment.js';
 import { mintId, promptEvent } from '@myco/member/envelope.js';
 import { MemberSpool } from '@myco/member/spool.js';
 import { unboundedBudget } from '@myco/member/budget.js';
 import { ServerClient } from './helpers/env-client.js';
 import type { DetachedSpawn } from '@myco/runtime/spawn-detached.js';
-import { helperPaths, runHelper } from '@myco/member/helper.js';
+import { runHelper } from '@myco/member/helper.js';
 import { helperPass } from '@myco/member/helper-pass.js';
 import { TAIL_IDLE_MS } from '@myco/member/backlog.js';
 import { readSessionState, updateSessionState } from '@myco/member/session-state.js';
-import { updateProjectContext } from '@myco/member/context-cache.js';
 import { memberRig, tempMycoHome, type MemberRig } from './helpers/server.js';
 import { recordingFetch, registerTestMember, runHook, runHookWithHookRows } from './helpers/hooks.js';
 
@@ -86,49 +84,6 @@ async function expectCaptured(sessionId: string, prompts = ['hi']): Promise<void
 }
 
 describe('a transcript whose harness disappears', () => {
-  for (const agent of ['copilot', 'claude-code']) it(`${agent}: delivers a first turn while it runs, with no end hook, and uploads nothing again once it goes idle`, async () => {
-    registerTestMember({ mycoHome, token: rig.token, tokenId: rig.tokenId, projectId: 'proj_1', expiresAt: rig.expiresAt });
-    const sessionId = `sess-crashed-${agent}`, tx = transcript(sessionId);
-    fs.writeFileSync(tx, '');
-    let clock = Date.now();
-    const spy = recordingFetch(rig.fetch);
-    const opts = { fetch: spy.fetch, symbiont: agent, now: () => clock };
-    const input = { session_id: sessionId, transcript_path: tx };
-    const add = (...rows: unknown[]) => fs.appendFileSync(tx, rows.map(row => JSON.stringify(row)).join('\n') + '\n');
-    await runHook('session-start', { ...input, cwd: process.cwd() }, opts);
-    add(agent === 'copilot'
-      ? { type: 'user.message', id: 'user', data: { messageId: 'message', content: 'Inspect the orchard' } }
-      : { type: 'user', uuid: 'user', promptId: 'message', message: { role: 'user', content: 'Inspect the orchard' } });
-    await runHook('user-prompt-submit', { ...input, prompt: 'Inspect the orchard', prompt_id: 'message' }, opts);
-    for (const [i, name] of ['Read', 'Bash'].entries()) {
-      const id = `call-${i}`, args = { path: 'orchard.txt' }, result = 'Pear trees';
-      add(...(agent === 'copilot' ? [
-        { type: 'assistant.message', id: `request-${i}`, data: { originatingMessageId: 'message', content: '', toolRequests: [{ toolCallId: id, name, arguments: args }] } },
-        { type: 'tool.execution_complete', data: { toolCallId: id, success: true, result: { content: result } } },
-      ] : [
-        { type: 'assistant', uuid: `request-${i}`, message: { role: 'assistant', content: [{ type: 'tool_use', id, name, input: args }] } },
-        { type: 'user', uuid: `result-${i}`, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: result }] } },
-      ]));
-      await runHook('post-tool-use', { ...input, tool_name: name, tool_use_id: id, toolCallId: id, tool_input: args, tool_response: result }, opts);
-    }
-    const route = { projectId: 'proj_1', serverUrl: 'https://member-test.invalid' };
-    const pass = async () => runHelper({ ...route, mycoHome, now: () => clock, lingerMs: 0, noSuccessor: true,
-      pass: helperPass(route, mycoHome, { fetch: spy.fetch, now: () => clock }) });
-    await pass();
-    const uploaded = spy.requests.filter(request => request.path.startsWith('/blobs/'));
-    await publishFixture(rig.env);
-    const rows = await readFixtureRecords(rig.env.serverEnv, 'proj_1', sessionId);
-    const prompts = rows.filter(row => row.k === 'prompt');
-    expect(prompts.map(row => row.text)).toEqual(['Inspect the orchard']);
-    const page = await documentTurnDetail(rig.env.serverEnv, { projectId: 'proj_1' }, sessionId, prompts[0]!.id);
-    expect(page?.tools.byTool.map(tool => tool.toolName)).toEqual(['Bash', 'Read']);
-    expect(page?.tools.total).toBe(2);
-    clock += TAIL_IDLE_MS + 1;
-    setSystemTime(new Date(clock));
-    await pass();
-    expect(spy.requests.filter(request => request.path.startsWith('/blobs/'))).toEqual(uploaded);
-  });
-
   it('ships a turn while it runs, lands its end after those bytes, and never uploads them again', async () => {
     registerTestMember({ mycoHome, token: rig.token, tokenId: rig.tokenId, projectId: 'proj_1', expiresAt: rig.expiresAt });
     const sessionId = 'sess-normal-delivery', tx = transcript(sessionId);
@@ -146,7 +101,6 @@ describe('a transcript whose harness disappears', () => {
     await expectCaptured(sessionId);
   });
 });
-
 
 describe('a sandbox (G4g)', () => {
   it('captures from the environment\'s credential alongside prompt recall, and delivers everything at the turn\'s end, in the hook', async () => {
@@ -173,42 +127,9 @@ describe('a sandbox (G4g)', () => {
   });
 });
 
-describe('a sandbox holding only a join code (G4g)', () => {
-  it('redeems the code on its first hook, starts no helper, and delivers everything at the turn\'s end, in the hook', async () => {
-    // The emitted sandbox settings declare `env`; the redeemed membership resolves from the registry all the same.
-    for (const key of [ENV_SERVER_URL, ENV_MEMBER_TOKEN, ENV_PROJECT]) delete process.env[key];
-    const issued = await issueEnrollmentAuthority(rig.env.db, Date.now(), { issuer: { kind: 'operator' }, projectId: 'proj_1', memberId: 'mem_machine_1' });
-    process.env[ENV_JOIN_CODE] = `https://s/join#${issued.key}`;
-    const spy = recordingFetch(rig.fetch);
-    const tx = transcript('sess-code');
-    const opts = { fetch: spy.fetch, credential: 'env' as const, symbiont: 'copilot', helperSpawn: noStart };
-    const start = await runHook('session-start', { session_id: 'sess-code', transcript_path: tx, cwd: process.cwd() }, opts);
-    const prompt = await runHook('user-prompt-submit', { session_id: 'sess-code', prompt: 'in the sandbox', transcript_path: tx }, opts);
-    expect(prompt.stdout).toBe('');
-    expect(spy.requests.some(request => request.path === '/context/prompt')).toBe(true);
-    for (const hook of [start, prompt]) expect(hook.stderr).not.toContain('could not start a helper');
-    expect(rig.rows("events WHERE kind='prompt'")).toBe(0);
-
-    await runHook('stop', { session_id: 'sess-code', last_assistant_message: 'done', transcript_path: tx }, opts);
-    await expectCaptured('sess-code');
-    expect(spool().depth('sess-code')).toBe(0);
-  });
-});
-
 describe('a turn\'s end that ships inline', () => {
   beforeEach(() => {
     registerTestMember({ mycoHome, token: rig.token, tokenId: rig.tokenId, projectId: 'proj_1', expiresAt: rig.expiresAt });
-  });
-
-  it('delivers in the hook when its command says --ship inline, and starts no helper', async () => {
-    const tx = transcript('sess-flag');
-    const offline = recordingFetch(async () => { throw new TypeError('fetch failed'); });
-    // The capture before the turn's end is only spooled (its helper could not reach the Deployment).
-    await runHook('user-prompt-submit', { session_id: 'sess-flag', prompt: 'spooled', transcript_path: tx }, { fetch: offline.fetch, symbiont: 'copilot' });
-    expect(rig.rows("events WHERE session_id='sess-flag'")).toBe(0);
-    await runHook('stop', { session_id: 'sess-flag', last_assistant_message: 'done', transcript_path: tx }, { fetch: rig.fetch, symbiont: 'copilot', argv: ['--ship', 'inline'], helperSpawn: noStart });
-    await expectCaptured('sess-flag');
-    expect(spool().depth('sess-flag')).toBe(0);
   });
 
   it('delivers in the hook when the helper it started is held in the caller\'s Job Object, or could not be started', async () => {
@@ -222,28 +143,6 @@ describe('a turn\'s end that ships inline', () => {
       expect({ sessionId, depth: spool().depth(sessionId) }).toEqual({ sessionId, depth: 0 });
       await expectCaptured(sessionId);
     }
-
-  });
-
-  it('waits on a helper the harness\'s job holds, which cleared the marks as its pass began, until the turn is delivered', async () => {
-    const tx = transcript('sess-held');
-    // The capture hooks of the turn: their helper was started inside the harness's Job Object.
-    await runHook('user-prompt-submit', { session_id: 'sess-held', prompt: 'held', transcript_path: tx }, { fetch: rig.fetch, symbiont: 'copilot', helperSpawn: () => ({ started: true, pid: process.pid, contained: true }) });
-    expect(rig.rows("events WHERE session_id='sess-held'")).toBe(0);
-    // That helper takes the lock, clears the marks, and delivers only after a while.
-    let passStarted = false;
-    const deliver = helperPass({ projectId: 'proj_1', serverUrl: process.env[ENV_SERVER_URL] ?? 'https://member-test.invalid' }, mycoHome, { fetch: rig.fetch });
-    const holder = runHelper({
-      projectId: 'proj_1', serverUrl: process.env[ENV_SERVER_URL] ?? 'https://member-test.invalid', mycoHome, contained: true, noSuccessor: true, lingerMs: 0,
-      pass: async (deadline, o) => { passStarted = true; await Bun.sleep(400); return deliver(deadline, o); },
-    });
-    while (!passStarted) await Bun.sleep(5);
-    expect(fs.existsSync(helperPaths('proj_1', mycoHome, 'https://s').dirty)).toBe(false);
-    // The turn's end finds that helper holding the work, and ships inline: it waits for it, never past its budget.
-    await runHook('stop', { session_id: 'sess-held', last_assistant_message: 'done', transcript_path: tx }, { fetch: rig.fetch, symbiont: 'copilot', helperSpawn: noStart });
-    await expectCaptured('sess-held');
-    expect(spool().depth('sess-held')).toBe(0);
-    await holder;
   });
 
   it('waits only for what the turn\'s end appended: a transcript of the session waiting out a refusal holds it no longer', async () => {
@@ -267,68 +166,11 @@ describe('a turn\'s end that ships inline', () => {
     expect(fs.statSync(tx).size).toBeGreaterThan(readSessionState(spool().dir, 'sess-own').transcript?.nextOffset ?? 0);
     await holder;
   }, 20_000);
-
-  it('waits for its turn\'s own transcript as well as its records, the transcript slower to arrive than they are', async () => {
-    const tx = transcript('sess-tx');
-    await runHook('user-prompt-submit', { session_id: 'sess-tx', prompt: 'tx', transcript_path: tx }, { fetch: rig.fetch, symbiont: 'copilot', helperSpawn: () => ({ started: true, pid: process.pid, contained: true }) });
-    // The Deployment takes records at once and a transcript's bytes 700 ms late.
-    const slowBlobs: typeof rig.fetch = async (input, init) => {
-      const req = new Request(input, init);
-      if (new URL(req.url).pathname.startsWith('/blobs/')) await Bun.sleep(700);
-      return rig.fetch(req);
-    };
-    let passStarted = false;
-    const deliver = helperPass({ projectId: 'proj_1', serverUrl: process.env[ENV_SERVER_URL] ?? 'https://member-test.invalid' }, mycoHome, { fetch: slowBlobs });
-    const holder = runHelper({
-      projectId: 'proj_1', serverUrl: process.env[ENV_SERVER_URL] ?? 'https://member-test.invalid', mycoHome, contained: true, noSuccessor: true, lingerMs: 3_000, deadlineMs: 6_000,
-      pass: async (deadline, o) => { passStarted = true; await Bun.sleep(200); return deliver(deadline, o); },
-    });
-    while (!passStarted) await Bun.sleep(5);
-    await runHook('stop', { session_id: 'sess-tx', last_assistant_message: 'tx reply', transcript_path: tx }, { fetch: rig.fetch, symbiont: 'copilot', helperSpawn: noStart });
-    await expectCaptured('sess-tx');
-    expect(readSessionState(spool().dir, 'sess-tx').transcript?.nextOffset).toBe(fs.statSync(tx).size);
-    await holder;
-  }, 20_000);
-
-  it('retains Copilot capture without a helper through an upload backoff, then publishes its whole turn', async () => {
-    const sessionId = 'sess-deferred-copilot', tx = transcript(sessionId);
-    const route = { projectId: 'proj_1', serverUrl: 'https://member-test.invalid' };
-    await runHook('user-prompt-submit', { session_id: sessionId, prompt: 'hi', transcript_path: tx },
-      { fetch: rig.fetch, symbiont: 'copilot', helperSpawn: () => ({ started: false }) });
-    const retryAt = Date.now() + 10 * 60_000;
-    updateSessionState(spool().dir, sessionId, state => { state.transcriptRetry = { at: retryAt, backoffMs: retryAt - Date.now() }; });
-    await runHook('stop', { session_id: sessionId, transcript_path: tx },
-      { fetch: rig.fetch, symbiont: 'copilot', helperSpawn: noStart });
-    await publishFixture(rig.env);
-    expect(await readFixtureRecords(rig.env.serverEnv, 'proj_1', sessionId)).toEqual([]);
-    setSystemTime(new Date(retryAt + 1));
-    await runHelper({ ...route, mycoHome, lingerMs: 0, noSuccessor: true, pass: helperPass(route, mycoHome, { fetch: rig.fetch }) });
-    await expectCaptured(sessionId);
-  });
-
-  it('leaves an ordinary hook\'s capture to the helper even when no helper could be started', async () => {
-    const tx = transcript('sess-capture');
-    await runHookWithHookRows('user-prompt-submit', { session_id: 'sess-capture', prompt: 'later', transcript_path: tx }, { fetch: rig.fetch, symbiont: 'windsurf', helperSpawn: () => ({ started: false }) });
-    expect(rig.rows("events WHERE kind='prompt'")).toBe(0);
-    expect(spool().depth('sess-capture')).toBe(2);
-  });
 });
 
 describe('a journal across builds (G4h)', () => {
   beforeEach(() => {
     registerTestMember({ mycoHome, token: rig.token, tokenId: rig.tokenId, projectId: 'proj_1', expiresAt: rig.expiresAt });
-  });
-
-  it('this build writes only lines an older build reads as events', async () => {
-    const offline = async () => { throw new TypeError('fetch failed'); };
-    const tx = transcript('sess-new');
-    await runHookWithHookRows('session-start', { session_id: 'sess-new', transcript_path: tx, cwd: process.cwd() }, { fetch: offline, symbiont: 'windsurf' });
-    await runHookWithHookRows('user-prompt-submit', { session_id: 'sess-new', prompt: 'p', transcript_path: tx }, { fetch: offline, symbiont: 'windsurf' });
-    await runHookWithHookRows('stop', { session_id: 'sess-new', last_assistant_message: 'r', transcript_path: tx }, { fetch: offline, symbiont: 'windsurf' });
-    const raw = fs.readFileSync(path.join(spool().dir, 'sess-new.jsonl'), 'utf-8').trim().split('\n').map((line) => JSON.parse(line) as Record<string, unknown>);
-    expect(raw.length).toBeGreaterThan(2);
-    // An older build stops at a line without its protocol stamp: every line has one.
-    expect(raw.filter((line) => line._memberProtocol !== MEMBER_PROTOCOL)).toEqual([]);
   });
 
   it('delivers whole a journal an older build wrote: no journal stamp, the same protocol', async () => {

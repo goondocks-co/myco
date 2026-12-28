@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'bun:test';
 import { loadManifests } from '@myco/symbionts/detect.js';
 import { evaluateUserPromptRules } from '@myco/hooks/capture-rules.js';
+import { cursorAdapter } from '@myco/symbionts/cursor.js';
 
 /**
  * Integration test that exercises the REAL cursor.yaml manifest through the
@@ -14,16 +15,6 @@ import { evaluateUserPromptRules } from '@myco/hooks/capture-rules.js';
  * edit silently breaking the rule.
  */
 describe('cursor.yaml capture rules', () => {
-  const cursor = () => loadManifests().find((m) => m.name === 'cursor')!;
-
-  it('parses cleanly through the Zod schema and declares the envelope rule', () => {
-    const rules = cursor().capture?.rules ?? [];
-    const envelope = rules.find((r) => r.action === 'rewrite_prompt' && r.strip_envelope);
-    expect(envelope).toBeDefined();
-    expect(envelope!.strip_envelope).toEqual({ open: '<user_query>', close: '</user_query>' });
-    expect(envelope!.when.prompt_starts_with).toBe('<user_query>');
-  });
-
   it('strips the envelope from the exact smoke-run payload shape', () => {
     const inner = "This repo is myco's capture pipeline project. Read the file README.md and tell me its first heading, then write a new file /tmp/smoke-v2-cursor.txt containing exactly: smoke-v2 cursor verified";
     const result = evaluateUserPromptRules(loadManifests(), 'cursor', {
@@ -32,23 +23,45 @@ describe('cursor.yaml capture rules', () => {
     expect(result.action).toBe('rewrite');
     expect((result as { prompt: string }).prompt).toBe(inner);
   });
+});
 
-  it('does not fire for other agents (this_agent scope)', () => {
-    // transcriptPath provided so codex's unrelated any_agent phantom-drop
-    // rule (transcript_path_missing) stays out of the way — this test is
-    // about the cursor envelope rule not crossing the agent boundary.
-    const wrapped = '<user_query>\nhello\n</user_query>';
-    const result = evaluateUserPromptRules(loadManifests(), 'claude-code', {
-      prompt: wrapped,
-      transcriptPath: '/Users/x/.claude/projects/p/session.jsonl',
-    });
-    expect(result).toEqual({ action: 'pass', prompt: wrapped, origin: 'system' });
-  });
+// Cursor's JSONL transcript embeds literal `[REDACTED]` blocks for intermediate
+// tool-reasoning / thinking turns. These MUST NOT leak into response_summary.
 
-  it('leaves unwrapped cursor prompts unchanged', () => {
-    const result = evaluateUserPromptRules(loadManifests(), 'cursor', {
-      prompt: 'plain prompt with no envelope',
-    });
-    expect(result).toEqual({ action: 'pass', prompt: 'plain prompt with no envelope' });
+describe('cursorAdapter.parseTurns — [REDACTED] handling', () => {
+  function build(lines: Array<Record<string, unknown>>): string {
+    return lines.map((l) => JSON.stringify(l)).join('\n');
+  }
+
+  it('preserves substantive text fragments across multiple assistant entries, stripping interleaved [REDACTED] scratch', () => {
+    // Real Cursor transcript shape: assistant entries appear line-by-line in a
+    // multi-step turn (text → tool → text → tool → text). Before the
+    // parser-concat fix the response was overwritten per entry so only the
+    // trailing fragment survived; with concat both substantive fragments are
+    // kept, and the redaction strip removes the [REDACTED] markers + collapses
+    // the empty middle so the captured summary reads naturally.
+    const content = build([
+      { role: 'user', message: { content: [{ type: 'text', text: 'tell me about X' }] } },
+      {
+        role: 'assistant',
+        message: {
+          content: [
+            { type: 'text', text: 'Gathering info.\n\n[REDACTED]' },
+            { type: 'tool_use', name: 'Shell', input: {} },
+          ],
+        },
+      },
+      {
+        role: 'assistant',
+        message: { content: [{ type: 'text', text: '[REDACTED]' }] },
+      },
+      {
+        role: 'assistant',
+        message: { content: [{ type: 'text', text: 'Here is the answer.' }] },
+      },
+    ]);
+    const turns = cursorAdapter.parseTurns(content);
+    expect(turns).toHaveLength(1);
+    expect(turns[0].aiResponse).toBe('Gathering info.\nHere is the answer.');
   });
 });

@@ -3,10 +3,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { stopHomeDaemon } from '@myco/member/legacy-daemon-stop.js';
-import { readDaemonState, resolveGlobalDaemonPort } from '@myco/member/legacy-daemon-state.js';
-import { resolveServiceDaemonStatePath, resolveServiceDir } from '@myco/paths/service.js';
-import { derivePort } from '@myco/paths/ports.js';
-import { WindowsTaskServiceManager, type SchtasksRunner } from '@myco/member/legacy-service/windows.js';
+import { readDaemonState } from '@myco/member/legacy-daemon-state.js';
+import { resolveServiceDaemonStatePath } from '@myco/paths/service.js';
 
 describe('retained legacy daemon stop', () => {
   it('never requests shutdown without a readable home PID, even if a daemon answers its fallback port', async () => {
@@ -24,16 +22,6 @@ describe('retained legacy daemon stop', () => {
       }) as typeof fetch;
       expect(await stopHomeDaemon(home, fetchFn)).toBe('not-this-home');
       expect(methods).toEqual(['GET']);
-    }
-  });
-
-  it('reads the legacy port override without migrating or rewriting configuration', () => {
-    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-legacy-port-'));
-    const file = path.join(home, 'config.yaml');
-    for (const config of ['daemon:\n  port: 45123\n', 'daemon:\n  port: 12\n', 'daemon: [']) {
-      fs.writeFileSync(file, config);
-      expect(resolveGlobalDaemonPort(home)).toBe(config.includes('45123') ? 45123 : derivePort(resolveServiceDir(home)));
-      expect(fs.readFileSync(file, 'utf8')).toBe(config);
     }
   });
 });

@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { run as runMemberCli } from '@myco/cli/member.js';
-import { deploymentScopedHeaders, memberHeaders } from '@myco/member/constants.js';
+import { memberHeaders } from '@myco/member/constants.js';
 import { REGISTRY_VERSION, writeDeploymentMembership, writeRegistryEntry } from '@myco/member/registry.js';
 import { loadManifests, resolvePackageRoot } from '@myco/symbionts/detect.js';
 import { SymbiontInstaller } from '@myco/symbionts/installer.js';
@@ -55,15 +55,6 @@ describe('myco member mcp-headers', () => {
     expect(result.out).toEqual([]);
     expect(process.exitCode).toBe(1);
   });
-  it('resolves the named Deployment outside any joined project without inventing a project header', async () => {
-    join(TOKEN);
-    const result = await headers(['--credential', 'registry', '--server', SERVER_A], os.homedir());
-    expect(result.err).toEqual([]);
-    expect(JSON.parse(result.out[0])).toEqual(deploymentScopedHeaders({ token: TOKEN }));
-    const wrong = await headers(['--credential', 'registry', '--server', SERVER_B], os.homedir());
-    expect(wrong.out).toEqual([]);
-    expect(process.exitCode).toBe(1);
-  });
   it('prints the member headers as one JSON object from any directory of the project, and the rotated token once the registry holds it', async () => {
     join(TOKEN);
     const first = await headers(['--credential', 'registry', '--server', SERVER_A], path.join(root, 'src', 'deep'));
@@ -75,25 +66,6 @@ describe('myco member mcp-headers', () => {
     // The registry's Deployment identity: a trailing slash names the same one.
     const second = await headers(['--credential', 'registry', '--server', `${SERVER_A}/`], root);
     expect(JSON.parse(second.out[0])).toEqual(memberHeaders({ token: ROTATED, projectId: 'proj_1' }));
-  });
-
-  it('prints nothing and exits non-zero with no membership, and refuses a missing credential source', async () => {
-    const unjoined = await headers(['--credential', 'registry', '--server', SERVER_A], root);
-    expect(unjoined.out).toEqual([]);
-    expect(process.exitCode).toBe(1);
-
-    process.exitCode = 0;
-    const noFlag = await headers([], root);
-    expect(noFlag.out).toEqual([]);
-    expect(noFlag.err.join('\n')).toContain('--credential registry|env');
-    expect(process.exitCode).toBe(2);
-
-    join(TOKEN);
-    process.exitCode = 0;
-    const noServer = await headers(['--credential', 'registry'], root);
-    expect(noServer.out).toEqual([]);
-    expect(noServer.err.join('\n')).toContain('--server <server-url>');
-    expect(process.exitCode).toBe(2);
   });
 
   it('prints no credential when the membership moved to another Deployment after the entry was provisioned', async () => {

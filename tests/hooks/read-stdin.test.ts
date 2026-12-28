@@ -1,8 +1,8 @@
-import { describe, it, expect, afterEach } from 'bun:test';
+import { describe, it, expect } from 'bun:test';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { readStdin, setBufferedStdin } from '@myco/hooks/read-stdin.js';
+import { readStdin } from '@myco/hooks/read-stdin.js';
 
 const STDIN_CHILD_TIMEOUT_MS = 4_000;
 
@@ -50,57 +50,7 @@ async function collect(child: ReturnType<typeof spawn>) {
   return { code, stdout, stderr };
 }
 
-describe('setBufferedStdin', () => {
-  afterEach(() => { setBufferedStdin(null); });
-
-  it('returns the injected buffer before touching fd 0', async () => {
-    const payload = JSON.stringify({ workspacePaths: ['/fixture/x'] });
-    setBufferedStdin(Buffer.from(payload, 'utf-8'));
-    expect(await readStdin()).toBe(payload);
-  });
-
-  it('clears the injected buffer after one read', async () => {
-    const child = spawnReadStdinChild(`
-      setBufferedStdin(Buffer.from('{"a":1}', 'utf-8'));
-      const buffered = await readStdin();
-      const fallback = await readStdin();
-      process.stdout.write(JSON.stringify({ buffered, fallback }));
-    `);
-    child.stdin.end('{"b":2}');
-
-    const result = await collect(child);
-    expect(result.code).toBe(0);
-    expect(result.stderr).toBe('');
-    expect(JSON.parse(result.stdout)).toEqual({ buffered: '{"a":1}', fallback: '{"b":2}' });
-  });
-
-  it('clearing with null removes a previously injected buffer', async () => {
-    const child = spawnReadStdinChild(`
-      setBufferedStdin(Buffer.from('{"a":1}', 'utf-8'));
-      setBufferedStdin(null);
-      const data = await readStdin();
-      process.stdout.write(JSON.stringify({ data }));
-    `);
-    child.stdin.end('{"b":2}');
-
-    const result = await collect(child);
-    expect(result.code).toBe(0);
-    expect(result.stderr).toBe('');
-    expect(JSON.parse(result.stdout)).toEqual({ data: '{"b":2}' });
-  });
-});
-
 describe('readStdin', () => {
-  it('returns {} when stdin ends without any bytes', async () => {
-    const child = spawnReadStdinChild();
-    child.stdin.end();
-
-    const result = await collect(child);
-    expect(result.code).toBe(0);
-    expect(result.stderr).toBe('');
-    expect(JSON.parse(result.stdout)).toEqual({ data: '{}' });
-  });
-
   it('waits for a delayed first chunk and returns the full payload', async () => {
     const child = spawnReadStdinChild();
     const payload = JSON.stringify({

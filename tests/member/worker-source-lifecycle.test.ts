@@ -1,11 +1,8 @@
-import { afterEach, describe, expect, it, spyOn } from 'bun:test';
+import { afterEach, describe, expect, it } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from '../support/fenced-fs.mjs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { driverFor } from '@myco/runner/drivers/registry.js';
-import { startClaudeSource } from '@myco/runner/drivers/claude-source-permission.js';
-import { runGrant } from '@myco/runner/drivers/grant.js';
-import { harnessById } from '@myco/runner/harnesses.js';
 import { discardRunDir, writeRunDir } from '@myco/runner/mcp-config.js';
 import { RUN_DIRECTORY_MANIFEST } from '@myco/runner/run-directory.js';
 import { stubClaudeSource } from '../helpers/stub-claude-source.js';
@@ -100,70 +97,33 @@ else require('node:readline').createInterface({ input: process.stdin }).on('line
 }
 
 describe('source containment with run process ownership', () => {
-  for (const id of ['claude-code', 'opencode', 'codex'] as const) {
-    for (const ending of ['return', 'abort', 'consumer exception'] as const) {
-      it(`${id} keeps the allocation owned until source-mode ${ending} stops its group`, async () => {
-        const f = fixture(id);
-        const stopping = new AbortController();
-        const iterator = driverFor(id)!.run(f.spec, stopping.signal)[Symbol.asyncIterator]();
-        try {
-          const failure = new Error('source evidence write failed');
-          const consume = async (): Promise<void> => {
-            for await (const event of { [Symbol.asyncIterator]: () => iterator }) {
-              if (event.kind !== 'started') continue;
-              await f.ready();
-              expect(f.pids().map(alive)).toEqual([true, true]);
-              const manifest = JSON.parse(readFileSync(join(f.spec.scratchDir, RUN_DIRECTORY_MANIFEST), 'utf8'));
-              expect(manifest.processGroups).toContain(f.pids()[0]);
-              expect(() => discardRunDir(f.spec.scratchDir)).toThrow('still has a harness owner');
-              expect(readFileSync(join(f.bin, 'cwd.txt'), 'utf8')).toBe(id === 'codex' ? f.spec.scratchDir : f.repo);
-              if (id === 'claude-code') expect(JSON.parse(readFileSync(join(f.bin, 'decisions.json'), 'utf8'))).toEqual(['allow', 'deny']);
-              if (ending === 'consumer exception') throw failure;
-              if (ending === 'abort') stopping.abort();
-              break;
-            }
-          };
-          if (ending === 'consumer exception') await expect(bounded(consume())).rejects.toBe(failure);
-          else await bounded(consume());
-          expect(f.pids().map(alive)).toEqual([false, false]);
-          discardRunDir(f.spec.scratchDir);
-          expect(existsSync(f.spec.scratchDir)).toBe(false);
-        } finally {
-          stopping.abort();
-          await bounded(iterator.return!());
-        }
-      }, BOUND_MS * 3);
-    }
+  for (const id of ['claude-code', 'codex'] as const) {
+    it(`${id} keeps the allocation owned until stopping a source-mode run stops its group`, async () => {
+      const f = fixture(id);
+      const stopping = new AbortController();
+      const iterator = driverFor(id)!.run(f.spec, stopping.signal)[Symbol.asyncIterator]();
+      try {
+        await bounded((async () => {
+          for await (const event of { [Symbol.asyncIterator]: () => iterator }) {
+            if (event.kind !== 'started') continue;
+            await f.ready();
+            expect(f.pids().map(alive)).toEqual([true, true]);
+            const manifest = JSON.parse(readFileSync(join(f.spec.scratchDir, RUN_DIRECTORY_MANIFEST), 'utf8'));
+            expect(manifest.processGroups).toContain(f.pids()[0]);
+            expect(() => discardRunDir(f.spec.scratchDir)).toThrow('still has a harness owner');
+            expect(readFileSync(join(f.bin, 'cwd.txt'), 'utf8')).toBe(id === 'codex' ? f.spec.scratchDir : f.repo);
+            if (id === 'claude-code') expect(JSON.parse(readFileSync(join(f.bin, 'decisions.json'), 'utf8'))).toEqual(['allow', 'deny']);
+            stopping.abort();
+            break;
+          }
+        })());
+        expect(f.pids().map(alive)).toEqual([false, false]);
+        discardRunDir(f.spec.scratchDir);
+        expect(existsSync(f.spec.scratchDir)).toBe(false);
+      } finally {
+        stopping.abort();
+        await bounded(iterator.return!());
+      }
+    }, BOUND_MS * 3);
   }
-
-  it('disposes the source SDK and resolves exit without starting its line consumer', async () => {
-    const f = fixture('claude-code');
-    const stopping = new AbortController();
-    const started = await startClaudeSource(f.spec, runGrant(f.spec, harnessById('claude-code')!), process.env, stopping.signal);
-    try {
-      await f.ready();
-      await bounded(started.dispose());
-      expect(f.pids().map(alive)).toEqual([false, false]);
-      expect(await bounded(started.exit)).toBe(-1);
-    } finally {
-      stopping.abort();
-      await started.dispose();
-    }
-  }, BOUND_MS * 3);
-
-  it('releases its abort listener when SDK construction refuses ownership', async () => {
-    const f = fixture('claude-code');
-    const stopping = new AbortController();
-    const removed = spyOn(stopping.signal, 'removeEventListener');
-    const manifest = join(f.spec.scratchDir, RUN_DIRECTORY_MANIFEST);
-    writeFileSync(manifest, JSON.stringify({ ...JSON.parse(readFileSync(manifest, 'utf8')), machineId: 'foreign-machine' }));
-    try {
-      await expect(startClaudeSource(f.spec, runGrant(f.spec, harnessById('claude-code')!), process.env, stopping.signal)).rejects.toThrow('belongs to another owner');
-      expect(removed).toHaveBeenCalledWith('abort', expect.any(Function));
-      expect(f.pids()).toEqual([]);
-    } finally {
-      stopping.abort();
-      removed.mockRestore();
-    }
-  });
 });

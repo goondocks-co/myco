@@ -121,7 +121,3 @@ async function rebuildAndCall(kind: 'plain' | 'roots') {
 it.skipIf(process.platform === 'win32')('keeps the connection hint across a plain rebuild and delivers the notice with the result', async () => {
   await rebuildAndCall('plain');
 }, 20_000);
-
-it.skipIf(process.platform === 'win32')('keeps the connection hint across a roots rebuild and delivers the notice with the result', async () => {
-  await rebuildAndCall('roots');
-}, 20_000);

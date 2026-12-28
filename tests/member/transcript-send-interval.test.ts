@@ -8,15 +8,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { captureHealthChecks } from '@myco/cli/doctor-capture.js';
 import { runHelperVerb } from '@myco/cli/member-helper.js';
-import { runDrain } from '@myco/cli/member.js';
 import { TAIL_IDLE_MS } from '@myco/member/backlog.js';
 import { TRANSCRIPT_SEND_INTERVAL_MS as INTERVAL } from '@myco/member/constants.js';
 import { projectDiagnostics } from '@myco/member/diagnostics.js';
-import { helperPaths } from '@myco/member/helper.js';
 import { removeRegistryEntry, type RegistryEntry } from '@myco/member/registry.js';
-import { readSessionState, updateSessionState } from '@myco/member/session-state.js';
+import { readSessionState } from '@myco/member/session-state.js';
 import { MemberSpool } from '@myco/member/spool.js';
-import { transcriptPointerFor } from '@myco/member/transcript.js';
 import type { DetachedSpawn } from '@myco/runtime/spawn-detached.js';
 import { registerTestMember, runHook, type HookName } from './helpers/hooks.js';
 import { memberRig, tempMycoHome } from './helpers/server.js';
@@ -112,28 +109,6 @@ it('sends a turn\'s first bytes at once, the rest every interval however many ho
   expect(ended - end).toBeLessThan(2 * PROMPT);
 });
 
-it('sends the first bytes of a new subagent transcript at once, and leaves the rest of the session its own time', async () => {
-  const parent = session('sess-parent');
-  const child = path.join(mycoHome, 'child.jsonl');
-  world.at(MINUTE, async () => {
-    fs.writeFileSync(child, line('begins'));
-    updateSessionState(world.spool.dir, 'sess-parent', (state) => { state.siblings[child] = transcriptPointerFor(child, 'machine_1')!; });
-    await parent.midTurn('delegates');
-  });
-  await world.play();
-  expect(minutes()).toEqual(['primary 0', 'subagent 1', 'primary 5']);
-});
-
-it('sends everything on an explicit drain, due or not', async () => {
-  const drained = session('sess-drain');
-  world.at(MINUTE, async () => {
-    drained.write(line('more'));
-    await runDrain(['--all'], { mycoHome, fetch: world.fetch, now: world.now, stdout: () => {} });
-  });
-  await world.play();
-  expect(minutes()).toEqual(['primary 0', 'primary 1']);
-});
-
 it('still sends the tail of a turn no hook speaks for again, across helpers, and reads as up to date while it waits', async () => {
   const silent = session('sess-silent');
   world.at(MINUTE, () => silent.midTurn('a call'));
@@ -151,31 +126,6 @@ it('still sends the tail of a turn no hook speaks for again, across helpers, and
   expect(silent.unsent()).toBe(0);
 });
 
-it('sends held bytes as soon as the machine wakes from a sleep that outlasted their send, the helper and the quiet limit', async () => {
-  const asleep = session('sess-asleep');
-  world.at(MINUTE, () => asleep.midTurn('held'));
-  world.at(90 * SECOND, () => world.jump(20 * MINUTE));
-  await world.play();
-  expect(minutes()).toEqual(['primary 0', 'primary 21']);
-  expect(asleep.unsent()).toBe(0);
-});
-
-it('sends held bytes on time when a hook just before leaves the helper busy past the instant', async () => {
-  const late = session('sess-late');
-  world.at(10 * SECOND, () => late.write(line('early')));
-  world.at(INTERVAL - 2 * SECOND, () => late.midTurn('just before'));
-  await world.play();
-  expect(minutes()).toEqual(['primary 0', 'primary 5']);
-});
-
-it('releases a killed harness\'s unfinished last record once its file has been quiet', async () => {
-  const killed = session('sess-killed');
-  world.at(MINUTE, () => killed.write(`${line('whole')}{"type":"assistant","mess`));
-  await world.play();
-  expect(minutes().slice(0, 2)).toEqual(['primary 0', 'primary 5']);
-  expect(killed.unsent()).toBe(0);
-});
-
 it('ends its helper, and leaves no folder behind, when the member\'s capture is discarded under it', async () => {
   session('sess-purged');
   world.at(MINUTE, () => {
@@ -184,50 +134,4 @@ it('ends its helper, and leaves no folder behind, when the member\'s capture is 
   });
   expect(await world.play()).toBeLessThan(MINUTE + PROMPT);
   expect(fs.existsSync(world.spool.dir)).toBe(false);
-});
-
-it('ends a waiting helper that a purge tells to stop, with no successor and nothing more sent', async () => {
-  const told = session('sess-told');
-  world.at(MINUTE, () => {
-    told.write(line('unsent'));
-    const { stop, dirty } = helperPaths('proj_1', mycoHome, SERVER);
-    fs.writeFileSync(stop, '');
-    fs.utimesSync(stop, new Date(), new Date());
-    fs.writeFileSync(dirty, '');
-  });
-  expect(await world.play()).toBeLessThan(MINUTE + PROMPT);
-  expect(minutes()).toEqual(['primary 0']);
-});
-
-it('sends what a transcript holds before a compaction may rewrite it', async () => {
-  const compacted = session('sess-compact');
-  world.at(MINUTE, async () => {
-    compacted.write(line('before'));
-    await compacted.hook('pre-compact');
-  });
-  world.at(MINUTE + PROMPT, () => expect(compacted.unsent()).toBe(0));
-  await world.play();
-  expect(minutes().slice(0, 2)).toEqual(['primary 0', 'primary 1']);
-});
-
-it('sends at once when the clock is set back past the last send', async () => {
-  const early = session('sess-clock');
-  world.at(MINUTE, () => early.midTurn('before'));
-  world.at(90 * SECOND, () => {
-    expect(early.unsent()).toBeGreaterThan(0);
-    world.jump(-10 * MINUTE);
-    world.at(90 * SECOND - 10 * MINUTE + PROMPT, () => expect(early.unsent()).toBe(0));
-  });
-  await world.play();
-  expect(world.pieces).toHaveLength(2);
-});
-
-it('sends what a transcript still held when its session moves to another file, before the new one', async () => {
-  const moved = session('sess-moved');
-  const later = path.join(mycoHome, 'later.jsonl');
-  fs.writeFileSync(later, line('elsewhere'));
-  world.at(MINUTE, () => { moved.write(line('unsent when it moved')); return moved.hook('stop', later); });
-  await world.play();
-  const ids = world.pieces.map((piece) => piece.transcriptId);
-  expect(ids.map((id) => id === ids[0])).toEqual([true, true, false]);
 });

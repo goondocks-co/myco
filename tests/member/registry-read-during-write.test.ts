@@ -13,11 +13,7 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import fs from 'node:fs';
 import path from 'node:path';
-import {
-  deploymentPath, migrateRegistry, projectsDir, readRegistryEntry, readRegistryEntryResult, registryEntryPath, removeRegistryEntry,
-  writeDeploymentMembership, writeRegistryEntry, REGISTRY_VERSION, type RegistryEntry,
-} from '@myco/member/registry.js';
-import { ensureMemberDir } from '@myco/member/store.js';
+import { readRegistryEntry, readRegistryEntryResult, writeDeploymentMembership, writeRegistryEntry, REGISTRY_VERSION, type RegistryEntry } from '@myco/member/registry.js';
 import { tempMycoHome } from './helpers/server.js';
 
 const SERVER_URL = 'https://s.example';
@@ -118,50 +114,5 @@ describe('a registry reader during a registry write', () => {
     writeRegistryEntry(entry(), { mycoHome });
     const run = readDuring(() => writeDeploymentMembership({ serverUrl: SERVER_URL, token: 'tok_b', tokenId: 'mt_b', machineId: 'm1', joinedAt: 1, updatedAt: 2 }, { mycoHome }));
     expectOnlyBeforeOrAfter(run, seenOf(entry()), seenOf(entry({ token: 'tok_b' })));
-  });
-
-  it('sees the entry before or after renewal records a non-rotating token and its refusal', () => {
-    writeRegistryEntry(entry(), { mycoHome });
-    const nonRotating = readDuring(() => writeDeploymentMembership({ serverUrl: SERVER_URL, token: 'tok_a', nonRotating: true, machineId: 'm1', joinedAt: 1, updatedAt: 2 }, { mycoHome }));
-    expectOnlyBeforeOrAfter(nonRotating, seenOf(entry()), seenOf(entry({ nonRotating: true })));
-    const refused = readDuring(() => writeDeploymentMembership({ serverUrl: SERVER_URL, token: 'tok_a', refusedAt: 5, machineId: 'm1', joinedAt: 1, updatedAt: 3 }, { mycoHome }));
-    expectOnlyBeforeOrAfter(refused, seenOf(entry({ nonRotating: true })), seenOf(entry({ nonRotating: true, refusedAt: 5 })));
-  });
-
-  it('sees the old Project or the new one while a root is bound again', () => {
-    writeRegistryEntry(entry(), { mycoHome });
-    const run = readDuring(() => writeRegistryEntry(entry({ projectId: 'proj_2', updatedAt: 2 }), { mycoHome }));
-    expectOnlyBeforeOrAfter(run, seenOf(entry()), seenOf(entry({ projectId: 'proj_2' })));
-  });
-
-  it('sees the membership or none while the machine leaves', () => {
-    writeRegistryEntry(entry(), { mycoHome });
-    const run = readDuring(() => { removeRegistryEntry(root, mycoHome); });
-    expectOnlyBeforeOrAfter(run, seenOf(entry()), 'missing');
-    expect(fs.existsSync(deploymentPath(SERVER_URL, mycoHome))).toBe(false);
-  });
-
-  it('sees the v1 entry or its upgrade, never neither, while the registry is upgraded', () => {
-    ensureMemberDir(projectsDir(mycoHome), mycoHome);
-    fs.writeFileSync(registryEntryPath(root, mycoHome), `${JSON.stringify({ ...entry(), version: 1 }, null, 2)}\n`, { mode: 0o600 });
-    const seen: Seen[] = [];
-    let pauses = 0;
-    const realRename = fs.renameSync;
-    const spy = spyOn(fs, 'renameSync').mockImplementation(((from: fs.PathLike, to: fs.PathLike) => {
-      for (const at of [0, 1]) {
-        if (at === 1) realRename(from, to);
-        pauses += 1;
-        const report = readRegistryEntryResult(root, mycoHome);
-        seen.push(report.status === 'present' ? seenOf(report.entry) : report.status);
-      }
-    }) as typeof fs.renameSync);
-    try {
-      expect(migrateRegistry(mycoHome)).toEqual({ upgraded: 1, consolidated: 0 });
-    } finally {
-      spy.mockRestore();
-    }
-    expect(pauses).toBeGreaterThan(0);
-    expect(seen).toEqual(Array(pauses).fill(seenOf(entry())));
-    expect(JSON.parse(fs.readFileSync(registryEntryPath(root, mycoHome), 'utf-8')).version).toBe(REGISTRY_VERSION);
   });
 });

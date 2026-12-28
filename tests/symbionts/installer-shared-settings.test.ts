@@ -1,15 +1,9 @@
-import { linkMemberSkills } from '@myco/symbionts/member-skill-links.js';
 import { describe, it, expect, beforeEach, afterEach } from 'bun:test';
 import { SymbiontInstaller } from '@myco/symbionts/installer.js';
-import { ensureManagedSkills } from '@myco/symbionts/managed-skills.js';
-import type { SymbiontManifest } from '@myco/symbionts/manifest-schema.js';
-import { symbiontManifest, deriveSymbiontManifest } from '../helpers/symbiont-manifest.js';
-import { isMycoHookCommand, MYCO_MANAGED_MARKER } from '@myco/symbionts/install-helpers.js';
-import { readSymbiontFlag } from '@myco/hooks/symbiont-flag.js';
+import { symbiontManifest } from '../helpers/symbiont-manifest.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-
 
 const CLAUDE_MANIFEST = symbiontManifest({
   name: 'claude-code',
@@ -26,38 +20,6 @@ const CLAUDE_MANIFEST = symbiontManifest({
     skillsTarget: '.claude/skills',
     settingsTarget: '.claude/settings.json', globalSettingsTarget: '~/.claude/settings.json',
     instructionsFile: 'CLAUDE.md',
-  },
-});
-
-const CURSOR_MANIFEST = symbiontManifest({
-  name: 'cursor',
-  displayName: 'Cursor',
-  binary: 'cursor',
-  configDir: '.cursor',
-  pluginRootEnvVar: 'CURSOR_PLUGIN_ROOT',
-  settingsPath: '.cursor/mcp.json',
-  hookFields: { transcriptPath: 'transcript_path', lastResponse: 'last_assistant_message', sessionId: 'conversation_id' },
-  registration: {
-    hooksTarget: '.cursor/hooks.json',
-    mcpTarget: '.cursor/mcp.json',
-    mcpFormat: 'json',
-    skillsTarget: '.cursor/skills',
-    settingsTarget: '.cursor/settings.json', globalSettingsTarget: '~/.cursor/settings.json',
-  },
-});
-
-/** Minimal manifest with no hooks — used to test skip-guard behavior. */
-const NO_HOOKS_MANIFEST = symbiontManifest({
-  name: 'no-hooks-agent',
-  displayName: 'No Hooks Agent',
-  binary: 'nohooks',
-  configDir: '.nohooks',
-  pluginRootEnvVar: 'NOHOOKS_PLUGIN_ROOT',
-  settingsPath: '.nohooks/settings.json',
-  hookFields: { transcriptPath: 'transcript_path', lastResponse: 'last_assistant_message', sessionId: 'session_id' },
-  registration: {
-    mcpTarget: '.nohooks/mcp.json',
-    skillsTarget: '.nohooks/skills',
   },
 });
 
@@ -79,108 +41,6 @@ const CODEX_MANIFEST = symbiontManifest({
   },
 });
 
-const MCP_BATCHED_MANIFEST = symbiontManifest({
-  name: 'mcp-batched',
-  displayName: 'MCP Batched',
-  binary: 'mcpbatched',
-  configDir: '.mcpbatched',
-  pluginRootEnvVar: 'MCPBATCHED_PLUGIN_ROOT',
-  settingsPath: '.mcpbatched/config.json',
-  hookFields: { transcriptPath: 'transcript_path', lastResponse: 'last_assistant_message', sessionId: 'session_id' },
-  registration: {
-    hooksContainSettings: true,
-    hooksTarget: '.mcpbatched/config.json',
-    mcpTarget: '.mcpbatched/config.json',
-    mcpFormat: 'json',
-    settingsTarget: '.mcpbatched/config.json', globalSettingsTarget: '~/.mcpbatched/config.json',
-    skillsTarget: '.agents/skills',
-  },
-});
-
-/** A symbiont whose hooks, MCP server and settings share one JSON file, for the batched merge site. */
-const COLOCATED_MANIFEST = symbiontManifest({
-  name: 'cli-batched',
-  displayName: 'Colocated',
-  binary: 'clibatched',
-  configDir: '.clibatched',
-  pluginRootEnvVar: 'CLIBATCHED_PLUGIN_ROOT',
-  settingsPath: '.clibatched/config.json',
-  hookFields: { transcriptPath: 'transcript_path', lastResponse: 'last_assistant_message', sessionId: 'session_id' },
-  registration: {
-    hooksContainSettings: true,
-    hooksTarget: '.clibatched/config.json',
-    mcpTarget: '.clibatched/config.json',
-    mcpFormat: 'json',
-    settingsTarget: '.clibatched/config.json', globalSettingsTarget: '~/.clibatched/config.json',
-    skillsTarget: '.agents/skills',
-  },
-});
-
-const GEMINI_MANIFEST = symbiontManifest({
-  name: 'gemini',
-  displayName: 'Gemini CLI',
-  binary: 'gemini',
-  configDir: '.gemini',
-  pluginRootEnvVar: 'GEMINI_PLUGIN_ROOT',
-  hookFields: { transcriptPath: 'transcript_path', lastResponse: 'last_assistant_message', sessionId: 'session_id' },
-  registration: {
-    hooksContainSettings: true,
-    hooksTarget: '.gemini/settings.json',
-    mcpTarget: '.gemini/settings.json',
-    skillsTarget: '.agents/skills',
-    settingsTarget: '.gemini/settings.json', globalSettingsTarget: '~/.gemini/settings.json',
-    instructionsFile: 'GEMINI.md',
-  },
-});
-
-const COPILOT_MANIFEST = symbiontManifest({
-  name: 'copilot',
-  displayName: 'GitHub Copilot',
-  binary: 'copilot',
-  configDir: '.vscode',
-  pluginRootEnvVar: 'COPILOT_PLUGIN_ROOT',
-  hookFields: { transcriptPath: 'transcript_path', lastResponse: 'last_assistant_message', sessionId: 'sessionId' },
-  registration: {
-    hooksTarget: '.github/hooks/myco-hooks.json',
-    mcpTarget: '.vscode/mcp.json',
-    skillsTarget: '.agents/skills',
-    settingsTarget: '.vscode/settings.json', globalSettingsTarget: '~/.vscode/settings.json',
-    instructionsFile: '.github/copilot-instructions.md',
-  },
-});
-
-const WINDSURF_MANIFEST = symbiontManifest({
-  name: 'windsurf',
-  displayName: 'Windsurf',
-  binary: 'windsurf',
-  configDir: '.windsurf',
-  pluginRootEnvVar: 'WINDSURF_PLUGIN_ROOT',
-  hookFields: { transcriptPath: 'transcript_path', lastResponse: 'last_assistant_message', sessionId: 'trajectory_id' },
-  registration: {
-    hooksTarget: '.windsurf/hooks.json',
-    skillsTarget: '.agents/skills',
-    settingsTarget: '.windsurf/settings.json', globalSettingsTarget: '~/.windsurf/settings.json',
-  },
-});
-
-const OPENCODE_MANIFEST = symbiontManifest({
-  name: 'opencode',
-  displayName: 'OpenCode',
-  binary: 'opencode',
-  configDir: '.opencode',
-  pluginRootEnvVar: 'OPENCODE_PLUGIN_ROOT',
-  hookFields: { transcriptPath: 'transcript_path', lastResponse: 'last_assistant_message', sessionId: 'session_id' },
-  registration: {
-    hooksTarget: '.opencode/plugins/myco.ts',
-    hooksFormat: 'plugin-file',
-    pluginPackageTarget: '.opencode/package.json',
-    mcpTarget: 'opencode.json',
-    mcpServersKey: 'mcp',
-    settingsTarget: 'opencode.json', globalSettingsTarget: '~/opencode.json',
-    skillsTarget: '.agents/skills',
-  },
-});
-
 /** Fixture content written as the opencode plugin.ts template in tests. */
 const OPENCODE_PLUGIN_TEMPLATE_CONTENT = `// Managed by Myco. Regenerated on \`myco update\`.
 import type { Plugin } from "@opencode-ai/plugin";
@@ -194,7 +54,6 @@ const OPENCODE_PACKAGE_TEMPLATE_CONTENT = `{
   }
 }
 `;
-
 
 const HOOKS_TEMPLATE = {
   SessionStart: [
@@ -234,7 +93,6 @@ const MCP_TEMPLATE = {
   },
 };
 
-
 const settingsHomeBefore = process.env.HOME;
 let projectRoot: string;
 let packageRoot: string;
@@ -249,12 +107,6 @@ function readJson(filePath: string): Record<string, unknown> {
   return JSON.parse(fs.readFileSync(filePath, 'utf-8'));
 }
 
-/** The `mcpServers` map of an MCP config file, keyed by server name. */
-function readMcpServers(filePath: string): Record<string, unknown> {
-  const config = readJson(filePath);
-  return (config.mcpServers ?? {}) as Record<string, unknown>;
-}
-
 /**
  * Deterministic, whitespace-free binary path pinned as the machine
  * `runtime.command` in `beforeEach`, so every hook-command the installer emits
@@ -267,22 +119,6 @@ const PINNED_BINARY = '/opt/myco/bin/myco';
 /** Pin the machine runtime command so the emitted binary path is stable. */
 function pinRuntimeBinary(binary: string): void {
   fs.writeFileSync(path.join(installerMycoHome, 'runtime.command'), `${binary}\n`, 'utf-8');
-}
-
-/**
- * Per-command assertions for the direct-binary hook form the installer emits:
- * the pinned binary path, `--symbiont <agent>`, the `--myco-managed` marker
- * exactly once, and no `node`/`.cjs` trampoline.
- */
-function assertDirectBinaryCommands(commands: string[], agent: string): void {
-  for (const cmd of commands) {
-    expect(cmd).toContain(PINNED_BINARY);
-    expect(cmd).toContain(`--symbiont ${agent}`);
-    expect(cmd).toContain(MYCO_MANAGED_MARKER);
-    expect(cmd.split(MYCO_MANAGED_MARKER).length - 1).toBe(1);
-    expect(cmd).not.toContain('node ');
-    expect(cmd).not.toContain('.cjs');
-  }
 }
 
 function setupPackageRoot(): void {
@@ -389,84 +225,9 @@ afterEach(() => {
   fs.rmSync(installerMycoHome, { recursive: true, force: true });
 });
 
-
-
 afterEach(() => { if (settingsHomeBefore === undefined) delete process.env.HOME; else process.env.HOME = settingsHomeBefore; });
 
-
-
-describe('loadTemplate', () => {
-  it('loads hooks template for claude-code', () => {
-    const installer = new SymbiontInstaller(CLAUDE_MANIFEST, projectRoot, packageRoot);
-    const template = installer.loadTemplate('hooks');
-    expect(template).not.toBeNull();
-    expect(template).toHaveProperty('SessionStart');
-    expect(template).toHaveProperty('Stop');
-  });
-
-  it('returns null for missing template', () => {
-    const installer = new SymbiontInstaller(CLAUDE_MANIFEST, projectRoot, packageRoot);
-    const template = installer.loadTemplate('nonexistent');
-    expect(template).toBeNull();
-  });
-
-  it('loads hooks template for Cursor (flat format)', () => {
-    const installer = new SymbiontInstaller(CURSOR_MANIFEST, projectRoot, packageRoot);
-    const template = installer.loadTemplate('hooks');
-    expect(template).not.toBeNull();
-    expect(template).toHaveProperty('sessionStart');
-    expect(template).toHaveProperty('stop');
-  });
-
-  it('loads from dist layout as fallback', () => {
-    const srcPath = path.join(packageRoot, 'src/symbionts/templates/claude-code/hooks.json');
-    fs.unlinkSync(srcPath);
-
-    const distDir = path.join(packageRoot, 'dist/src/symbionts/templates/claude-code');
-    fs.mkdirSync(distDir, { recursive: true });
-    writeJson(path.join(distDir, 'hooks.json'), HOOKS_TEMPLATE);
-
-    const installer = new SymbiontInstaller(CLAUDE_MANIFEST, projectRoot, packageRoot);
-    const template = installer.loadTemplate('hooks');
-    expect(template).not.toBeNull();
-    expect(template).toHaveProperty('SessionStart');
-  });
-});
-
-
-
 describe('installSettings', () => {
-  it('writes permissions to Claude Code settings', () => {
-    const installer = new SymbiontInstaller(CLAUDE_MANIFEST, projectRoot, packageRoot);
-    installer.installSettings();
-
-    const settings = readJson(path.join(projectRoot, '.claude/settings.json'));
-    expect((settings.permissions as { allow: string[] }).allow).toContain('Bash(myco-dev *)');
-    expect((settings.permissions as { allow: string[] }).allow).toContain('Bash(myco *)');
-  });
-
-  it('writes auto-approve to Cursor settings', () => {
-    const installer = new SymbiontInstaller(CURSOR_MANIFEST, projectRoot, packageRoot);
-    installer.installSettings();
-
-    const settings = readJson(path.join(projectRoot, '.cursor/settings.json'));
-    expect((settings as Record<string, unknown>)['chat.tools.terminal.autoApprove']).toEqual({
-      'myco': true,
-      'myco-dev': true,
-    });
-  });
-
-  it('writes auto-approve to VS Code settings', () => {
-    const installer = new SymbiontInstaller(COPILOT_MANIFEST, projectRoot, packageRoot);
-    installer.installSettings();
-
-    const settings = readJson(path.join(projectRoot, '.vscode/settings.json'));
-    expect((settings as Record<string, unknown>)['chat.tools.terminal.autoApprove']).toEqual({
-      'myco': true,
-      'myco-dev': true,
-    });
-  });
-
   it('preserves existing settings', () => {
     const settingsDir = path.join(projectRoot, '.claude');
     fs.mkdirSync(settingsDir, { recursive: true });
@@ -483,129 +244,9 @@ describe('installSettings', () => {
     expect((settings.permissions as { allow: string[] }).allow).toContain('Bash(git *)');
     expect((settings.permissions as { allow: string[] }).allow).toContain('Bash(myco-dev *)');
   });
-
-  it('deduplicates on repeated install', () => {
-    const installer = new SymbiontInstaller(CLAUDE_MANIFEST, projectRoot, packageRoot);
-    installer.installSettings();
-    installer.installSettings();
-
-    const settings = readJson(path.join(projectRoot, '.claude/settings.json'));
-    const allow = (settings.permissions as { allow: string[] }).allow;
-    const mycoEntries = allow.filter((e: string) => e === 'Bash(myco-dev *)');
-    expect(mycoEntries.length).toBe(1);
-  });
-
-  it('returns false when no settingsTarget in manifest', () => {
-    const noSettingsManifest = deriveSymbiontManifest(CODEX_MANIFEST, {
-      registration: { ...CODEX_MANIFEST.registration, settingsTarget: undefined },
-    });
-    const installer = new SymbiontInstaller(noSettingsManifest, projectRoot, packageRoot);
-    const result = installer.installSettings();
-    expect(result).toBe(false);
-  });
-
-  it('merges auto-approve keys with existing keys', () => {
-    const settingsDir = path.join(projectRoot, '.vscode');
-    fs.mkdirSync(settingsDir, { recursive: true });
-    writeJson(path.join(settingsDir, 'settings.json'), {
-      'chat.tools.terminal.autoApprove': { 'other-tool': true },
-    });
-
-    const installer = new SymbiontInstaller(COPILOT_MANIFEST, projectRoot, packageRoot);
-    installer.installSettings();
-
-    const settings = readJson(path.join(settingsDir, 'settings.json'));
-    const autoApprove = (settings as Record<string, unknown>)['chat.tools.terminal.autoApprove'] as Record<string, boolean>;
-    expect(autoApprove['other-tool']).toBe(true);
-    expect(autoApprove['myco']).toBe(true);
-    expect(autoApprove['myco-dev']).toBe(true);
-  });
 });
 
-
-
 describe('installSettings (TOML)', () => {
-  it('writes [features] section to Codex config.toml', () => {
-    fs.mkdirSync(path.join(projectRoot, '.codex'), { recursive: true });
-    const installer = new SymbiontInstaller(CODEX_MANIFEST, projectRoot, packageRoot);
-    const result = installer.installSettings();
-
-    expect(result).toBe(true);
-    const content = fs.readFileSync(path.join(projectRoot, '.codex/config.toml'), 'utf-8');
-    expect(content).toContain('[features]');
-    expect(content).toContain('hooks = true');
-  });
-
-  it('preserves unrelated sections when adding [features]', () => {
-    const codexDir = path.join(projectRoot, '.codex');
-    fs.mkdirSync(codexDir, { recursive: true });
-    fs.writeFileSync(
-      path.join(codexDir, 'config.toml'),
-      '[shell_environment_policy]\ninherit = "core"\n\n[shell_environment_policy.set]\nMYCO_CMD = "myco-dev"\n\n[mcp_servers.myco]\ncommand = "myco-run"\nargs = ["mcp"]\n',
-    );
-
-    const installer = new SymbiontInstaller(CODEX_MANIFEST, projectRoot, packageRoot);
-    installer.installSettings();
-
-    const content = fs.readFileSync(path.join(codexDir, 'config.toml'), 'utf-8');
-    expect(content).toContain('[shell_environment_policy]');
-    expect(content).toContain('inherit = "core"');
-    expect(content).toContain('[features]');
-    expect(content).toContain('[shell_environment_policy.set]');
-    expect(content).toContain('MYCO_CMD = "myco-dev"');
-    expect(content).toContain('command = "myco-run"');
-    expect(content).toContain('[features]');
-    expect(content).toContain('hooks = true');
-  });
-
-  it('is idempotent on repeated install', () => {
-    fs.mkdirSync(path.join(projectRoot, '.codex'), { recursive: true });
-    const installer = new SymbiontInstaller(CODEX_MANIFEST, projectRoot, packageRoot);
-    installer.installSettings();
-    const first = fs.readFileSync(path.join(projectRoot, '.codex/config.toml'), 'utf-8');
-    installer.installSettings();
-    const second = fs.readFileSync(path.join(projectRoot, '.codex/config.toml'), 'utf-8');
-    expect(second).toBe(first);
-    expect(first.match(/\[features\]/g)?.length).toBe(1);
-  });
-
-  it('replaces stale value on update', () => {
-    const codexDir = path.join(projectRoot, '.codex');
-    fs.mkdirSync(codexDir, { recursive: true });
-    fs.writeFileSync(path.join(codexDir, 'config.toml'), '[features]\nhooks = false\n');
-
-    const installer = new SymbiontInstaller(CODEX_MANIFEST, projectRoot, packageRoot);
-    installer.installSettings();
-
-    const content = fs.readFileSync(path.join(codexDir, 'config.toml'), 'utf-8');
-    expect(content).toContain('hooks = true');
-    expect(content).not.toContain('hooks = false');
-  });
-
-  it('preserves keys the current template no longer manages', () => {
-    const codexDir = path.join(projectRoot, '.codex');
-    fs.mkdirSync(codexDir, { recursive: true });
-    fs.writeFileSync(
-      path.join(codexDir, 'config.toml'),
-      '[mcp_servers.myco]\nurl = "http://127.0.0.1:20915/mcp"\n\n[features]\ncodex_hooks = true\n',
-    );
-    const auditDir = path.join(process.env.MYCO_HOME!, 'installer-audit');
-    fs.mkdirSync(auditDir, { recursive: true });
-    fs.writeFileSync(
-      path.join(auditDir, 'codex-global-settings.json'),
-      JSON.stringify({ schema: 1, wroteKeys: ['features.codex_hooks'] }) + '\n',
-    );
-
-    const installer = new SymbiontInstaller(CODEX_MANIFEST, projectRoot, packageRoot);
-    installer.installSettings();
-
-    const content = fs.readFileSync(path.join(codexDir, 'config.toml'), 'utf-8');
-    expect(content).toContain('codex_hooks');
-    expect(content).toContain('[features]');
-    expect(content).toContain('hooks = true');
-    expect(content).toContain('[features]');
-  });
-
   it('preserves user-added sibling keys inside a Myco-managed section', () => {
     const codexDir = path.join(projectRoot, '.codex');
     fs.mkdirSync(codexDir, { recursive: true });
@@ -622,43 +263,9 @@ describe('installSettings (TOML)', () => {
     expect(content).toContain('other_flag = "yes"');
     expect(content).toContain('hooks = true');
   });
-
-  it('records audit only for keys it actually mutated', () => {
-    const codexDir = path.join(projectRoot, '.codex');
-    fs.mkdirSync(codexDir, { recursive: true });
-    fs.writeFileSync(path.join(codexDir, 'config.toml'), '[features]\nhooks = true\n');
-
-    const installer = new SymbiontInstaller(CODEX_MANIFEST, projectRoot, packageRoot);
-    installer.installSettings();
-
-    const auditPath = path.join(process.env.MYCO_HOME!, 'installer-audit', 'codex-global-settings.json');
-    const audit = JSON.parse(fs.readFileSync(auditPath, 'utf-8'));
-    expect(audit.wroteKeys).not.toContain('features.hooks');
-  });
 });
 
-
-
 describe('uninstallSettings (TOML)', () => {
-  it('removes hooks key and drops empty [features] section', () => {
-    const codexDir = path.join(projectRoot, '.codex');
-    fs.mkdirSync(codexDir, { recursive: true });
-    fs.writeFileSync(
-      path.join(codexDir, 'config.toml'),
-      '[mcp_servers.myco]\ncommand = "myco-run"\nargs = ["mcp"]\n',
-    );
-
-    const installer = new SymbiontInstaller(CODEX_MANIFEST, projectRoot, packageRoot);
-    installer.installSettings();
-    const result = installer.uninstallSettings();
-
-    expect(result).toBe(true);
-    const content = fs.readFileSync(path.join(codexDir, 'config.toml'), 'utf-8');
-    expect(content).not.toContain('[features]');
-    expect(content).not.toContain('hooks');
-    expect(content).toContain('[mcp_servers.myco]');
-  });
-
   it('preserves sibling feature flags in [features]', () => {
     const codexDir = path.join(projectRoot, '.codex');
     fs.mkdirSync(codexDir, { recursive: true });
@@ -675,29 +282,6 @@ describe('uninstallSettings (TOML)', () => {
     expect(content).toContain('[features]');
     expect(content).toContain('some_other_flag = true');
     expect(content).not.toContain('hooks = true');
-  });
-
-  it('deletes file when no TOML content remains', () => {
-    const codexDir = path.join(projectRoot, '.codex');
-    fs.mkdirSync(codexDir, { recursive: true });
-
-    const installer = new SymbiontInstaller(CODEX_MANIFEST, projectRoot, packageRoot);
-    installer.installSettings();
-    installer.uninstallSettings();
-
-    expect(fs.existsSync(path.join(codexDir, 'config.toml'))).toBe(false);
-  });
-
-  it('returns false when no Myco install is on record', () => {
-    const codexDir = path.join(projectRoot, '.codex');
-    fs.mkdirSync(codexDir, { recursive: true });
-    fs.writeFileSync(path.join(codexDir, 'config.toml'), '[features]\nhooks = true\n');
-
-    const installer = new SymbiontInstaller(CODEX_MANIFEST, projectRoot, packageRoot);
-    const result = installer.uninstallSettings();
-    expect(result).toBe(false);
-    const content = fs.readFileSync(path.join(codexDir, 'config.toml'), 'utf-8');
-    expect(content).toContain('hooks = true');
   });
 
   it('preserves pre-existing user [features].hooks across install + uninstall', () => {

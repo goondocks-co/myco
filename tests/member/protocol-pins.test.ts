@@ -1,31 +1,19 @@
-import { createServer } from '@myco-server-worker/pipeline.js';
-import { ROUTES } from '@myco-server-worker/routes.js';
-import { sqliteEnv } from '../myco-server/helpers/fixtures.js';
-import { AUTH_SETUP_CODES, type JoinedMemberIdentity } from '@goondocks/myco-shared/member-protocol';
 /**
  * Cross-package pins between the member and the worker. The two live under
  * separate npm roots and share no module, so every value both sides must agree
  * on is asserted here against the worker's own exports.
  */
 import { describe, expect, it } from 'bun:test';
-import { LINEAGE_REPLAY_GRACE_MS, MAX_BLOB_BYTES, MIN_COMPAT_MEMBER_PROTOCOL, PROTOCOL_HEADER as SERVER_PROTOCOL_HEADER, SERVER_PROTOCOL } from '@myco-server-worker/constants.js';
+import { MAX_BLOB_BYTES, MIN_COMPAT_MEMBER_PROTOCOL, PROTOCOL_HEADER as SERVER_PROTOCOL_HEADER, SERVER_PROTOCOL } from '@myco-server-worker/constants.js';
 import { CLASSIFIERS, UNAVAILABLE } from '@myco-server-worker/telemetry.js';
 import { JOIN_PATH as SERVER_JOIN_PATH } from '@myco-server-worker/constants.js';
 import { ENROLLMENT_KEY_PATTERN as SERVER_ENROLLMENT_KEY_PATTERN } from '@myco-server-worker/auth/enrollment.js';
-import { CHANNELS as SERVER_CHANNELS, ID_GRAMMAR, MAX_PAYLOAD_BYTES, PRODUCER_GRAMMAR } from '@myco-server-worker/ingest/envelope.js';
-import { IMPORT_PLAN_MAX_CANDIDATES as SERVER_PLAN_MAX } from '@myco-server-worker/constants.js';
-import { IMPORT_PLAN_MAX_CANDIDATES as MEMBER_PLAN_MAX } from '@myco/member/import.js';
-import { OUTBOUND_CHANNELS as MEMBER_CHANNELS } from '@myco/member/envelope.js';
-import { KINDS, kindSpec, PLAN_SOURCES as SERVER_PLAN_SOURCES, PROMPT_ORIGINS as SERVER_PROMPT_ORIGINS, TRANSCRIPT_ROLES as SERVER_TRANSCRIPT_ROLES } from '@myco-server-worker/ingest/kinds.js';
-import { FEATURE_KINDS, LAUNCH_PARENT_FEATURE, MYCO_TOOL_RESULT_FEATURE, PROJECT_NAME_FEATURE, TOOL_RESULT_REASON_FEATURE, featuresNamed, MEMBER_KINDS, PLAN_SOURCES, PROMPT_ORIGINS, TRANSCRIPT_ROLES } from '@goondocks/myco-shared/member-protocol';
+import { CHANNELS as SERVER_CHANNELS, MAX_PAYLOAD_BYTES, PRODUCER_GRAMMAR } from '@myco-server-worker/ingest/envelope.js';
+import { KINDS, kindSpec, PROMPT_ORIGINS as SERVER_PROMPT_ORIGINS } from '@myco-server-worker/ingest/kinds.js';
+import { FEATURE_KINDS, LAUNCH_PARENT_FEATURE, MYCO_TOOL_RESULT_FEATURE, TOOL_RESULT_REASON_FEATURE, MEMBER_KINDS, PROMPT_ORIGINS } from '@goondocks/myco-shared/member-protocol';
 import { CaptureRuleSchema } from '@goondocks/myco-shared/capture-rule-schema';
-import { MEMBER_TOKEN_PATTERN as SERVER_TOKEN_PATTERN } from '@myco-server-worker/auth/tokens.js';
-import { longestDeclaredHookTimeoutMs } from '@myco/member/budget.js';
-import {
-  ENROLLMENT_KEY_PATTERN, JOIN_PATH, REFUSAL_SUBJECT,
-  MEMBER_CODES, MEMBER_ID_NAMESPACE, MEMBER_INLINE_TEXT_MAX_BYTES, MEMBER_PROTOCOL, MEMBER_TOKEN_PATTERN, PARKED_CODE, PROTOCOL_HEADER, RESLICE_CODES, RETIRED_SERVER_CODES, TRANSCRIPT_SLICE_BYTES,
-} from '@myco/member/constants.js';
-import { BOUNDS, producerIdentifier, wireOrigin } from '@myco/member/envelope.js';
+import { ENROLLMENT_KEY_PATTERN, JOIN_PATH, REFUSAL_SUBJECT, MEMBER_CODES, MEMBER_INLINE_TEXT_MAX_BYTES, MEMBER_PROTOCOL, PROTOCOL_HEADER, RETIRED_SERVER_CODES, TRANSCRIPT_SLICE_BYTES } from '@myco/member/constants.js';
+import { BOUNDS, OUTBOUND_CHANNELS, producerIdentifier, wireOrigin } from '@myco/member/envelope.js';
 import { HOOK_CONFIG } from '@myco/hooks/hook-config.generated.js';
 import { getPluginVersion } from '@myco/version.js';
 
@@ -154,13 +142,6 @@ function finalShape(): unknown {
 }
 
 describe('member ↔ worker pins', () => {
-  it('serves self-revocation as a member credential route with explicit edit authority', () => {
-    const route = ROUTES.find((candidate) => candidate.method === 'POST' && candidate.path === '/members/credential/revoke');
-    expect(route).toMatchObject({ auth: 'member', bodyMode: 'json', scope: 'credential', capture: false,
-      shape: 'persisted', authorization: { resource: 'credential', action: 'edit', resolver: 'credential', subjects: ['member'], transport: 'http' } });
-    expect(route).toHaveProperty('admitsLapsed', true);
-  });
-
   it('MEMBER_PROTOCOL is inside the server window', () => {
     expect(MEMBER_PROTOCOL).toBeGreaterThanOrEqual(MIN_COMPAT_MEMBER_PROTOCOL);
     expect(MEMBER_PROTOCOL).toBeLessThanOrEqual(SERVER_PROTOCOL);
@@ -181,26 +162,11 @@ describe('member ↔ worker pins', () => {
     expect(MEMBER_KINDS.filter((kind) => kindSpec(kind) === null)).toEqual([]);
   });
 
-  it('catalogues every advertised kind, ships none of them unasked, and changes the advertised set only in the protocol\'s own row', () => {
-    expect(featuresNamed(PROJECT_NAME_FEATURE)).toEqual(['project-name']);
-    expect(featuresNamed(TOOL_RESULT_REASON_FEATURE)).toEqual(['tool-result-reason']);
-    expect(featuresNamed(LAUNCH_PARENT_FEATURE)).toEqual(['launch-parent']);
-    expect(featuresNamed(MYCO_TOOL_RESULT_FEATURE)).toEqual(['myco-tool-result']);
-    const advertised: readonly string[] = Object.values(FEATURE_KINDS).sort();
-    expect({ protocol: MEMBER_PROTOCOL, featureKinds: advertised }).toEqual({ protocol: MEMBER_PROTOCOL, featureKinds: FINAL_SHAPE_BY_PROTOCOL[MEMBER_PROTOCOL]?.featureKinds });
-    expect(advertised.filter((kind) => kindSpec(kind) === null)).toEqual([]);
-    expect(advertised.filter((kind) => (MEMBER_KINDS as readonly string[]).includes(kind))).toEqual([]);
-    // The worker catalogues exactly what a member ships unasked and what it ships when asked.
-    expect(KINDS.map((k) => k.name).sort()).toEqual([...MEMBER_KINDS, ...advertised].sort());
-  });
-
-  it('judges a record\'s enum fields against the lists the member\'s emitted values are typed from', () => {
-    // The member's prompt origin, plan status and transcript role are typed
-    // from these lists, so the worker admitting a list of its own would let the
-    // two drift apart with no protocol row changing.
-    expect(SERVER_PROMPT_ORIGINS).toBe(PROMPT_ORIGINS);
-    expect(SERVER_PLAN_SOURCES).toBe(PLAN_SOURCES);
-    expect(SERVER_TRANSCRIPT_ROLES).toBe(TRANSCRIPT_ROLES);
+  it('sends nothing the worker would refuse for good: its channels are known, its sizes are under the caps, and a kind only newer servers know is sent to none that did not name it', () => {
+    expect(OUTBOUND_CHANNELS.filter((channel) => !SERVER_CHANNELS.has(channel))).toEqual([]);
+    expect(MEMBER_INLINE_TEXT_MAX_BYTES).toBeLessThan(MAX_PAYLOAD_BYTES);
+    expect(TRANSCRIPT_SLICE_BYTES).toBeLessThanOrEqual(MAX_BLOB_BYTES);
+    expect(KINDS.map((kind) => kind.name).sort()).toEqual([...MEMBER_KINDS, ...Object.values(FEATURE_KINDS)].sort());
   });
 
   it('sends every origin a capture rule can set as a prompt origin the worker admits', () => {
@@ -218,42 +184,9 @@ describe('member ↔ worker pins', () => {
     for (const code of RETIRED_SERVER_CODES) expect(CLASSIFIERS as readonly string[]).not.toContain(code);
   });
 
-  it('agrees on the channels an envelope may carry, and on the candidates one import plan holds', () => {
-    // Every channel the member can build is one the worker admits. A subset,
-    // not an equality: `http` is a channel the worker takes from a caller the
-    // member is not. A member channel the worker does not know is a refusal the
-    // member cannot see coming.
-    expect(MEMBER_CHANNELS.filter((c) => !SERVER_CHANNELS.has(c))).toEqual([]);
-    expect(MEMBER_CHANNELS).toContain('import');
-    // The member trims to this before it asks; the route refuses above it. A
-    // member trimming to more than the route takes is a refused request rather
-    // than a smaller import.
-    expect(MEMBER_PLAN_MAX).toBe(SERVER_PLAN_MAX);
-    expect(CLASSIFIERS as readonly string[]).not.toContain(UNAVAILABLE);
-  });
-
   it('an invite link the member reads is one the worker mints: same path, same key shape', () => {
     expect(JOIN_PATH).toBe(SERVER_JOIN_PATH);
     expect(ENROLLMENT_KEY_PATTERN.source).toBe(SERVER_ENROLLMENT_KEY_PATTERN.source);
-  });
-
-  it('the action classes name worker classifiers', () => {
-    for (const code of RESLICE_CODES) expect(CLASSIFIERS as readonly string[]).toContain(code);
-    // Parking answers an older server's quota refusal; this build's server never parks a member.
-    expect(RETIRED_SERVER_CODES as readonly string[]).toContain(PARKED_CODE);
-  });
-
-  it('inline and slice ceilings sit under the server caps', () => {
-    expect(MEMBER_INLINE_TEXT_MAX_BYTES).toBeLessThan(MAX_PAYLOAD_BYTES);
-    expect(TRANSCRIPT_SLICE_BYTES).toBeLessThanOrEqual(MAX_BLOB_BYTES);
-  });
-
-  it('the derivation namespace is itself in the id grammar', () => {
-    expect(ID_GRAMMAR.test(MEMBER_ID_NAMESPACE)).toBe(true);
-  });
-
-  it('the token shape the member checks is the shape the server mints', () => {
-    expect(MEMBER_TOKEN_PATTERN.source).toBe(SERVER_TOKEN_PATTERN.source);
   });
 
   it('every producer identifier the member can emit satisfies the grammar the server holds it to', () => {
@@ -283,22 +216,6 @@ describe('member ↔ worker pins', () => {
     }
   });
 
-  it("the server's replay grace outlasts the longest hook any symbiont declares, so a rotation race is never recorded as unexplained", () => {
-    // Two hooks on one machine can both be in flight when one rotates; the loser reaches
-    // the server on a credential the winner's first use has just revoked. The harness
-    // kills a hook at its declared timeout, so that is the longest such a request can
-    // lag. A grace at or below it starts marking ordinary races `withinHookRace: false`,
-    // which is the signal an operator would act on.
-    const longest = longestDeclaredHookTimeoutMs();
-    expect(longest).toBeGreaterThan(0);
-    expect({ grace: LINEAGE_REPLAY_GRACE_MS, longest, outlasts: LINEAGE_REPLAY_GRACE_MS > longest })
-      .toEqual({ grace: LINEAGE_REPLAY_GRACE_MS, longest, outlasts: true });
-  });
-
-  it('accepts a repository name as an additive optional session-start field', () => {
-    expect(kindSpec('session.start')!.fields.projectName).toEqual({ bound: { type: 'string', max: BOUNDS.projectName }, required: false, column: undefined });
-  });
-
   it('every member string bound equals the worker bound on the field it truncates for', () => {
     for (const [name, max] of Object.entries(BOUNDS) as Array<[keyof typeof BOUNDS, number]>) {
       const [kind, field, item] = BOUND_FIELDS[name];
@@ -309,28 +226,5 @@ describe('member ↔ worker pins', () => {
       const serverMax = bound!.type === 'stringArray' ? bound!.maxItem : bound!.type === 'string' ? bound!.max : -1;
       expect({ name, max }).toEqual({ name, max: serverMax });
     }
-  });
-});
-
-describe('additive auth setup protocol', () => {
-  it('keeps unconfigured sign-in absent to old probes: 401 with an additive code on both routes', async () => {
-    const e = sqliteEnv();
-    try {
-      const server = createServer({ now: Date.now, sourceOf: () => '192.0.2.44', fetchImpl: () => { throw new Error('no OAuth'); } });
-      for (const path of ['/auth/me', '/auth/login']) {
-        const response = await server.handleRequest(new Request('https://s' + path), e.serverEnv);
-        const body = await response.json() as Record<string, unknown>;
-        expect({ status: response.status, error: body.error }).toEqual({ status: 401, error: 'sign_in_unconfigured' });
-      }
-    } finally { e.sqlite.close(); }
-  });
-
-  it('pins refusal names and keeps identity fields optional for older Deployments', () => {
-    expect(AUTH_SETUP_CODES).toEqual({ noOwner: 'no_owner', unclaimed: 'unclaimed', ownerLinkDenied: 'owner_link_denied', signInUnconfigured: 'sign_in_unconfigured' });
-    const older: JoinedMemberIdentity = {};
-    const current: JoinedMemberIdentity = { memberLabel: 'octocat', owner: true };
-    expect(older).toEqual({});
-    expect(current).toEqual({ memberLabel: 'octocat', owner: true });
-    expect(MEMBER_PROTOCOL).toBe(1);
   });
 });

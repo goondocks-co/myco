@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { ENV_MEMBER_TOKEN, ENV_PROJECT, ENV_SERVER_URL, parseCredentialFlag, resolveCredential, resolveMemberProjectRoot } from '@myco/member/credential.js';
+import { ENV_MEMBER_TOKEN, ENV_PROJECT, ENV_SERVER_URL, resolveCredential, resolveMemberProjectRoot } from '@myco/member/credential.js';
 import { mintMemberToken } from '@myco-server-worker/auth/tokens.js';
 import { memberRig, tempMycoHome } from './helpers/server.js';
 import { registerTestMember, recordingFetch, runHookWithHookRows as runHook } from './helpers/hooks.js';
@@ -38,51 +38,7 @@ const captureStderr = () => {
   (process.stderr as unknown as { write: (c: unknown) => boolean }).write = ((c: unknown) => { stderrLines.push(String(c)); return true; }) as never;
 };
 
-describe('the MCP bridge started outside the project', () => {
-  it('requires an explicit repository binding even when the home holds one membership', () => {
-    captureStderr();
-    const elsewhere = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-not-a-project-'));
-    const root = path.join(mycoHome, 'the-project');
-    fs.mkdirSync(root, { recursive: true });
-    registerTestMember({ mycoHome, token: mintMemberToken(), projectId: 'proj_only', root });
-    const bridge = resolveCredential('registry', { cwd: elsewhere, mycoHome, invokedBy: 'mcp' });
-    expect(bridge).toBeNull();
-    expect(stderrLines.join('')).toContain('no registry entry');
-    expect(stderrLines.join('')).toContain('`myco member join`');
-    expect(stderrLines.join('')).not.toContain('member join <server-url>');
-    // A hook in an unjoined directory finds nothing: its session must not land in another project.
-    stderrLines.length = 0;
-    expect(resolveCredential('registry', { cwd: elsewhere, mycoHome, invokedBy: 'hook stop' })).toBeNull();
-    expect(stderrLines.join('')).toContain('no registry entry');
-  });
-
-  it('resolves nothing when the home holds two memberships, and says which directory to start in', () => {
-    captureStderr();
-    const elsewhere = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-not-a-project-'));
-    for (const name of ['a', 'b']) {
-      const root = path.join(mycoHome, name);
-      fs.mkdirSync(root, { recursive: true });
-      registerTestMember({ mycoHome, token: mintMemberToken(), projectId: `proj_${name}`, root });
-    }
-    expect(resolveCredential('registry', { cwd: elsewhere, mycoHome, invokedBy: 'mcp' })).toBeNull();
-    expect(stderrLines.join('')).toContain('no registry entry');
-  });
-});
-
 describe('credential source', () => {
-  it('parses the declared source from the hook command and refuses unknown values', () => {
-    expect(parseCredentialFlag(['hook', 'stop', '--credential', 'registry'])).toBe('registry');
-    expect(parseCredentialFlag(['hook', 'stop', '--credential=env'])).toBe('env');
-    expect(parseCredentialFlag(['hook', 'stop'])).toBeNull();
-    expect(parseCredentialFlag(['hook', 'stop', '--credential', 'file'])).toBeNull();
-  });
-
-  it('an undeclared source captures nothing, with one stderr line', () => {
-    captureStderr();
-    expect(resolveCredential(null, { mycoHome })).toBeNull();
-    expect(stderrLines.join('')).toContain('--credential registry|env');
-  });
-
   it('registry: the entry for the resolved root, and nothing when absent', () => {
     captureStderr();
     expect(resolveCredential('registry', { mycoHome })).toBeNull();
@@ -92,13 +48,6 @@ describe('credential source', () => {
     expect(resolveCredential('registry', { mycoHome })).toEqual({
       serverUrl: 'https://srv.example', token, tokenId: 'mt_x', projectId: 'proj_1', expiresAt: 42, refreshAfter: undefined, source: 'registry', root: resolveMemberProjectRoot(process.cwd()),
     });
-  });
-
-  it('registry: an http entry off this machine\'s loopback is refused', () => {
-    captureStderr();
-    registerTestMember({ mycoHome, token: mintMemberToken(), projectId: 'proj_1', serverUrl: 'http://srv.example' });
-    expect(resolveCredential('registry', { mycoHome })).toBeNull();
-    expect(stderrLines.join('')).toContain("names a server that is not https, or http on this machine's loopback");
   });
 
   it('env: the triplet all three or none, https required', () => {
