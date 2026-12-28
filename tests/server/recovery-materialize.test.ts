@@ -63,6 +63,8 @@ it('refuses a missing object, an altered object and a mismatched inventory entry
     fs.writeFileSync(object, held);
     f.write({ ...f.manifest, objects: [{ key: `proj_1/${f.blobDigest}`, bytes: 4, sha256: f.blobDigest }, f.manifest.objects[1]!] });
     await expect(f.materialize(path.join(f.root, 'wrong-size'))).rejects.toThrow('different size than its snapshot');
+    f.write({ ...f.manifest, objects: [{ key: `proj_1/${f.blobDigest}`, bytes: 5, sha256: 'a'.repeat(64) }, f.manifest.objects[1]!] });
+    await expect(f.materialize(path.join(f.root, 'wrong-digest'))).rejects.toThrow('different digest than its snapshot');
     f.write({ ...f.manifest, objects: [f.manifest.objects[1]!] });
     await expect(f.materialize(path.join(f.root, 'missing-entry'))).rejects.toThrow('recovery object coverage does not match its database');
   } finally { f.cleanup(); }

@@ -246,6 +246,20 @@ it('gives every job back once when the stop fails part way, and goes on', async 
   }
 });
 
+it('releases its hold and leaves the jobs running when it cannot stop them, and stops them when it is run again', async () => {
+  const f = rig();
+  try {
+    const jobs = holdPulledJobs(f);
+    f.faults.stopFails = { at: 4, always: true };
+    await expect(updateCloudflareDeployment(f.options)).rejects.toThrow('It could not stop 4 running jobs, so the server takes writes again and the work goes on.');
+    expect({ claim: f.claim(), schema: f.schema(), ...jobs() }).toMatchObject({ claim: undefined, schema: START, job: WORKING, pulled: ['running'], curation: [2, 5], working: [3], history: [0] });
+    expect(f.lines.join()).not.toContain('stopped for this update');
+    f.faults.stopFails = undefined;
+    await updateCloudflareDeployment(f.options);
+    expect({ schema: f.schema(), ...jobs() }).toMatchObject({ schema: TARGET, job: RETURNED, pulled: ['skipped'], learning: [2, 20, 1, 10], curation: [1, 5] });
+  } finally { f.close(); }
+});
+
 it('waits for a live lease, retains acknowledged capture at the bookmark, and fences requests until the new Worker serves', async () => {
   const f = rig();
   try {

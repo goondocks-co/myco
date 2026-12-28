@@ -210,6 +210,32 @@ describe('a poll that does not say the export ended (#1455 F2)', () => {
         .toEqual({ asked: Array(D1_EXPORT_POLL_ATTEMPTS).fill('bm-1'), started: 1, record: 'bm-1' });
     });
   }
+
+  it('asks once after a record nothing has answered for past the margin, clears it when Cloudflare no longer answers for it, and starts one', async () => {
+    const api = provider(() => 'complete');
+    record({ bookmark: 'bm-gone', startedAt: clock - D1_EXPORT_CANCEL_MARGIN_MS - 5 * 60_000, lastPolledAt: clock - D1_EXPORT_CANCEL_MARGIN_MS });
+    const lines: string[] = [];
+    await run(api.fetch, { report: (line) => lines.push(line) });
+    expect(api.requests).toEqual(['bm-gone', null, 'bm-1']);
+    expect(lines.some((line) => line.includes('Cloudflare no longer runs it'))).toBe(true);
+  });
+
+  it('follows a record past the margin that Cloudflare still reports running, and starts nothing beside it', async () => {
+    const api = provider();
+    api.jobs.push({ bookmark: 'bm-live', state: 'active' });
+    record({ bookmark: 'bm-live', startedAt: clock - D1_EXPORT_CANCEL_MARGIN_MS - 5 * 60_000, lastPolledAt: clock - D1_EXPORT_CANCEL_MARGIN_MS });
+    await expect(run(api.fetch)).rejects.toBeInstanceOf(D1ExportUnfinished);
+    expect({ requests: api.requests, started: api.started(), record: recorded().bookmark }).toEqual({ requests: ['bm-live', 'bm-live'], started: 0, record: 'bm-live' });
+  });
+
+  it('judges a record stale by its last answer, never by its start (M5)', async () => {
+    const api = provider();
+    api.jobs.push({ bookmark: 'bm-long', state: 'active' });
+    // Started before the margin, answered for a minute ago: an export that may still run.
+    record({ bookmark: 'bm-long', startedAt: clock - D1_EXPORT_CANCEL_MARGIN_MS - 10 * 60_000, lastPolledAt: clock - 60_000 });
+    await expect(run(api.fetch)).rejects.toBeInstanceOf(D1ExportUnfinished);
+    expect({ requests: api.requests, record: recorded().bookmark }).toEqual({ requests: ['bm-long'], record: 'bm-long' });
+  });
 });
 
 describe('a record this machine cannot read (#1455 F4)', () => {
