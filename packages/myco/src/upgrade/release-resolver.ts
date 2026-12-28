@@ -41,7 +41,7 @@ const RELEASES_FETCH_TIMEOUT_MS = 10_000;
 /** Injectable dependencies (real implementations by default; tests override). */
 export interface MycoReleaseResolverDeps {
   /** Fetch the GitHub releases list (already token-aware via githubHeaders). */
-  fetchReleases: () => Promise<GitHubRelease[]>;
+  fetchReleases: ReadReleases;
   /** Resolve this machine's target triple (process.platform/arch by default). */
   targetTriple: () => ReturnType<typeof resolveTargetTriple>;
 }
@@ -52,7 +52,16 @@ export const MAX_RELEASE_PAGES = 100;
 export class ReleaseSourceUnavailable extends Error {}
 const unreachable = (cause: unknown) => new ReleaseSourceUnavailable(`Could not read the list of Myco releases: ${cause instanceof Error ? cause.message : String(cause)}`, { cause });
 
-export async function fetchMycoReleases(fetchFn: ReleaseFetch = globalThis.fetch): Promise<GitHubRelease[]> {
+/** Whether the releases read so far settle what is asked. */
+export type Enough = (found: GitHubRelease[]) => boolean;
+/** Reads the list of releases, all of it unless `enough` says earlier that it need not. */
+export type ReadReleases = (enough?: Enough) => Promise<GitHubRelease[]>;
+
+/**
+ * GitHub lists the newest first and allows an address 60 anonymous reads an hour, so a look stops at the page that settles it.
+ * Versions only rise from one release to the next, so a higher one would have to stand over a hundred releases back to be missed.
+ */
+export async function fetchMycoReleases(fetchFn: ReleaseFetch = globalThis.fetch, enough: Enough = () => false): Promise<GitHubRelease[]> {
   const releases: GitHubRelease[] = [];
   for (let page = 1; page <= MAX_RELEASE_PAGES; page++) {
     const url = mycoReleasesApiUrl() + (page === 1 ? '' : `&page=${page}`);
@@ -68,13 +77,13 @@ export async function fetchMycoReleases(fetchFn: ReleaseFetch = globalThis.fetch
     const batch = JSON.parse(body) as GitHubRelease[];
     if (!Array.isArray(batch)) throw new Error('GitHub releases response must be an array');
     releases.push(...batch);
-    if (batch.length < 100) return releases;
+    if (batch.length < 100 || enough(releases)) return releases;
   }
   throw new Error(`GitHub release discovery exceeded ${MAX_RELEASE_PAGES} pages`);
 }
 
 export const DEFAULT_RELEASE_RESOLVER_DEPS: MycoReleaseResolverDeps = {
-  fetchReleases: fetchMycoReleases,
+  fetchReleases: enough => fetchMycoReleases(undefined, enough),
   targetTriple: () => resolveTargetTriple(),
 };
 
@@ -92,8 +101,8 @@ export async function resolveMycoBinaryUpdateRefs(
   currentVersion: string = getPluginVersion(),
   bounds: readonly ServedBound[] = [],
 ): Promise<ReleaseRefs> {
-  const releases = await deps.fetchReleases();
   const triple = deps.targetTriple();
+  const releases = await deps.fetchReleases(found => chooseRelease(found, { channel, currentVersion, triple, bounds }).release !== null);
   const isV2 = isV2Version(currentVersion);
   const { release, ...held } = chooseRelease(releases, { channel, currentVersion, triple, bounds });
   if (!release) {

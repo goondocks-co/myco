@@ -2,7 +2,6 @@ import { selfExec } from '../runtime/self-exec.js';
 import { CLAIM_WAIT_MS } from '../server/cloudflare-maintenance.js';
 import { WORKER_UPDATE_RETRY_MS } from '../server/cloudflare-worker-update.js';
 import { D1_UPDATE_CEILING_MS } from '../server/cloudflare-migration-pacing.js';
-import { AUTOMATIC_UPDATE_INTERVAL_MS } from '../member/automatic-update-state.js';
 import { D1_STATEMENT_TIMEOUT_MS, VECTOR_FILTER_WAIT_MS, OPERATOR_NETWORK_RETRY_BUDGET_MS, peekDeploymentRecord, peekDeploymentRecordPath } from '../server/cloudflare.js';
 import { unsettledRequest } from '../server/cloudflare-update-receipt.js';
 import fs from 'node:fs';
@@ -16,8 +15,11 @@ const PREFLIGHT_AND_ACTIVATION_MS = 2 * OPERATOR_NETWORK_RETRY_BUDGET_MS;
 export const SERVER_PROGRAM_TIMEOUT_MS = PREFLIGHT_AND_ACTIVATION_MS + VECTOR_FILTER_WAIT_MS + CLAIM_WAIT_MS
   + D1_UPDATE_CEILING_MS + WORKER_UPDATE_RETRY_MS + SETTLEMENT_MS;
 
+/** How often the machine that updates a server looks for a new release, while it is in use. */
+const SERVER_LOOK_MS = 15 * 60_000;
+
 export function discoveryDue(binding: Binding, now = Date.now()) {
-  return !binding.checked || now < binding.checked || now - binding.checked >= AUTOMATIC_UPDATE_INTERVAL_MS;
+  return !binding.checked || now < binding.checked || now - binding.checked >= SERVER_LOOK_MS;
 }
 type Kick = 'helper' | 'daily' | 'hint' | 'contact' | 'recover';
 

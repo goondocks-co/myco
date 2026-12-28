@@ -16,6 +16,7 @@ import { acquireInstallationLease, installationWork, recoverInterruptedBinaryPub
 import { validInstallMarker } from '../install/marker-reader.js';
 import { placeExecutable, readyExecutable, type ProgramProbe } from '../install/place-binary.js';
 import { stageBinary, pruneVersions, createBinaryUpdateDeps, type StageBinaryDeps } from '../upgrade/apply-binary.js';
+import { MAX_RELEASE_PAGES } from '../upgrade/release-resolver.js';
 import { assetName, githubHeaders, mycoReleasesApiUrl, resolveAssetRefs, resolveTargetTriple, type AssetRefs, type GitHubRelease } from '../upgrade/release-assets.js';
 import { installService, legacyRunnerTask, type ServiceRunner, servicePathEnv, servicePaths, uninstallService, type ServiceOutcome, type ServiceSpec, type WindowsTaskBackup } from '../server/service.js';
 import { chooseRelease, type HeldRelease, type ReleaseRefs } from '../upgrade/release-choice.js';
@@ -35,13 +36,12 @@ const UPDATE_LOCK = '.update.lock';
 const UPDATE_OPERATION_LOCK = '.update-operation.lock';
 const UPDATE_CLEANUP_LOCK = '.update-cleanup.lock';
 export const UPDATE_HELPER_LOCK = '.update-helper.lock';
-const CHECK_MIN_MS = 6 * 60 * 60 * 1000;
-const CHECK_JITTER_MS = 4 * 60 * 60 * 1000;
+const CHECK_MIN_MS = 60 * 60 * 1000;
+const CHECK_JITTER_MS = 30 * 60 * 1000;
 /** How long a job goes on before an update asked for meanwhile is looked for again, where the releases could not be read. */
 const ASKED_RETRY_MS = 5 * 60 * 1000;
 const FAILURE_BACKOFF_MS = 60 * 60 * 1000;
 const MAX_FAILURE_BACKOFF_MS = 24 * 60 * 60 * 1000;
-const MAX_RELEASE_PAGES = 3;
 const PROBE_TIMEOUT_MS = 30_000;
 const TX_DEADLINE_MS = 3 * 60 * 1000;
 const GUARDIAN_RECOVERY_MS = 30_000;
@@ -552,9 +552,9 @@ async function releases(channel: ReleaseChannel, currentVersion: string, etag: s
     const batch = result.batch;
     if (!Array.isArray(batch)) throw new Error('GitHub releases response must be an array');
     all.push(...batch as GitHubRelease[]);
-    if (batch.length < 100) {
-      const eligible = targetVersion === undefined ? all : all.filter(release => release.tag_name === `myco/v${targetVersion}`);
-      const { release, ...held } = chooseRelease(eligible, { channel, currentVersion, triple, bounds });
+    const eligible = targetVersion === undefined ? all : all.filter(release => release.tag_name === `myco/v${targetVersion}`);
+    const { release, ...held } = chooseRelease(eligible, { channel, currentVersion, triple, bounds });
+    if (release !== null || batch.length < 100) {
       return { refs: release === null ? null : resolveAssetRefs(release, triple), etag: firstEtag, unchanged: false, ...held };
     }
   }

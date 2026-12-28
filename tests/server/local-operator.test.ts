@@ -712,7 +712,7 @@ it.skipIf(process.platform === 'win32')('Health leads the same machine there: on
   try {
     const m = await oneMachine();
     using sqlite = m.sqlite;
-    // The daily look is not due.
+    // The look it makes by itself is not due.
     bindingFile.write(m.home, { ...bindingFile.read(m.home)!, checked: Date.now() });
     const page = () => serverUpdates.serverUpdate(m.admin());
     await settingsWriter(m.admin().env.db).setLeaf('server.update.channel', 'beta', 'admin', Date.now());

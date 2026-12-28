@@ -11,9 +11,8 @@ import { afterRunnerUpdate, outsideRunnerUpdate, RUNNER_UPDATE_WAIT_MS } from '.
 import { systemRunner } from '../server/runner.js';
 import { readDeploymentMembership } from '../member/registry.js';
 import { confirm, type Ask } from '../setup/prompt.js';
-import { fetchMycoReleases } from './release-resolver.js';
 import type { GitHubRelease } from './release-assets.js';
-import { resolve, stage } from './server-release.js';
+import { readServerReleases, resolve, stage } from './server-release.js';
 import { discoveryDue, SERVER_PROGRAM_TIMEOUT_MS } from './operator-kick.js';
 import { acceptedUpdate, matchesBinding, observation, operatorAction, preflight, settleAttempt } from './server-program.js';
 import { operatorFor, stateFor, type Database, type Launch, type Operator, type OperatorOptions, type HostedOptions, type Opportunity } from './operator-target.js';
@@ -80,7 +79,7 @@ async function prepare(operator: Operator, db: Database, binding: Binding, optio
   const channel = serverChannel(live.servingRelease, row.configuredChannel);
   const due = discoveryDue(binding);
   if (!row.id && (mode === 'manual' || (mode === 'daily' && due) || row.lookAskedAt !== null)) {
-    releases ??= await (options.releases ?? fetchMycoReleases)();
+    releases ??= await readServerReleases(options, channel);
     const latest = resolve(releases, channel);
     await db.write(observeReleaseSql(row, latest?.targetVersion ?? null, Date.now()));
     await db.write(recordLookSql(row, latest?.targetVersion ?? null, Date.now()));

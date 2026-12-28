@@ -1,5 +1,5 @@
 import {
-  askChannelLookSql, askLookSql, lastLookSql, personRequest, personRequestSql, waitingLookSql,
+  askChannelLookSql, askLookSql, lastLookSql, NOT_NOW, personRequest, personRequestSql, waitingLookSql,
   type Observation, type ServerUpdateHint, type ServerUpdateState, type UpdateTarget,
 } from '@goondocks/myco-shared/server-update';
 import type { RelationalStore } from '../../core/adapters.js';
@@ -11,7 +11,7 @@ export const request = write<ReturnType<typeof personRequest>['values'], Receipt
   name: 'serverUpdates.request', sql: personRequestSql,
 });
 const cancel = write<[id: string, now: number, actor: string], Receipt>({
-  name: 'serverUpdates.cancel', sql: `UPDATE server_update_requests SET state='cancelled',cancelled_at=?2,cancelled_by=?3
+  name: 'serverUpdates.cancel', sql: `UPDATE server_update_requests SET state='cancelled',cancelled_at=?2,cancelled_by=?3,reason='${NOT_NOW}'
     WHERE id=?1 AND state='pending' RETURNING id`,
 });
 const cancelAutomatic = write<[now: number, actor: string, disable: number, channel: string | null]>({
@@ -54,7 +54,7 @@ const last = read<[], NonNullable<ServerUpdateState['lastRequest']>>({
   name: 'serverUpdates.last', sql: `SELECT id,protocol,release,channel,requested_at requestedAt,requested_by requestedBy,
     CASE WHEN requested_by IS NULL THEN policy_revision END policyRevision,
     state,accepted_at acceptedAt,cancelled_at cancelledAt,cancelled_by cancelledBy,
-    result,reason,next_step nextStep,reported_at reportedAt FROM server_update_requests ORDER BY rowid DESC LIMIT 1`,
+    result,CASE WHEN result IS NOT NULL THEN reason END reason,next_step nextStep,reported_at reportedAt FROM server_update_requests ORDER BY rowid DESC LIMIT 1`,
 });
 const jobsHeld = read<[now: number], { jobs: number }>({ name: 'serverUpdates.runningJobs', sql: `SELECT COUNT(*) AS jobs FROM agent_runs r WHERE ${heldRunSql('?1')}` });
 export async function readServerUpdates(db: RelationalStore, now: number) {

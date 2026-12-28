@@ -26,7 +26,7 @@ export function newerRelease({ newestRelease, release }: Pick<ServerUpdateState,
   return newestRelease === release ? null : newestRelease;
 }
 
-/** The machine looks once a day by itself, so a look older than two days says nothing of today. */
+/** The machine looks by itself while it is in use, so a look older than two days says nothing of today. */
 const LOOK_CURRENT_MS = 2 * 86_400_000;
 
 /** Whether the last look was made on the channel the server follows now. */
@@ -208,7 +208,7 @@ export function cancelWords(release: string, state: ServerUpdateState): string {
   if (state.manualUpdate !== undefined) return `${stopped} ${state.manualUpdate}`;
   if (newerRelease(state) !== release) return stopped;
   return `${stopped} ${state.automatic
-    ? 'This means not now: automatic updates are on, so the same release can be asked for again at the next daily check.'
+    ? 'This means not now: automatic updates are on, so the same release can be asked for again after a day.'
     : 'You can ask for it again while it is the newest release.'}`;
 }
 
@@ -216,6 +216,6 @@ export function cancelWords(release: string, state: ServerUpdateState): string {
 export function automaticNote(state: Pick<ServerUpdateState, 'manualUpdate' | 'operator'>): string {
   const off = 'Turning this off cancels an automatic update that is still waiting.';
   if (state.manualUpdate !== undefined) return `Automatic updates do not run on this server. ${off}`;
-  return `Asks for a newer release at the daily check.${state.operator === null ? ' They start once a machine keeps this server up to date.' : ''} ${off}`;
+  return `Asks for a newer release soon after it comes out.${state.operator === null ? ' They start once a machine keeps this server up to date.' : ''} ${off}`;
 }
 export const CHANNEL_NOTE = 'Which releases this server takes. Stable takes finished releases, beta adds betas, and alpha adds the earliest builds. Changing it cancels an automatic update that is still waiting, and asks the server’s machine to look for a release on the new channel.';

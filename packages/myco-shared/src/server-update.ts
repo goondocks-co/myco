@@ -256,6 +256,11 @@ export const askLookSql = `${ask}
 export const askChannelLookSql = `${ask} AND ?2 IS NOT (SELECT p.channel FROM server_update_policy p)
   ON CONFLICT(key) DO UPDATE SET value=excluded.value`;
 
+/** Marks a request that a person cancelled. A change of channel or machine cancels one too, and leaves no mark. */
+export const NOT_NOW = 'not_now';
+/** How long a release a person cancelled stays unasked for: the machine looks several times an hour, and "not now" outlasts that. */
+const NOT_NOW_MS = 24 * 60 * 60_000;
+
 export const operatorStatements = {
   request: personRequestSql,
   tables: "SELECT name FROM sqlite_master WHERE type='table' AND name='server_operator'",
@@ -281,7 +286,7 @@ export const operatorStatements = {
   automatic: `${insert}
       SELECT ?7,${SERVER_UPDATE_PROTOCOL},?6,?8,?9,NULL,${revision},'pending' FROM server_operator
       WHERE ${discovery} AND ${automatic} AND ${idle}
-      AND NOT coalesce((SELECT r.policy_revision=${revision} AND r.state='settled'
+      AND NOT coalesce((SELECT r.policy_revision=${revision} AND (r.state='settled' OR (r.reason='${NOT_NOW}' AND r.cancelled_at>?9-${NOT_NOW_MS}))
         FROM server_update_requests r WHERE r.release=?6 ORDER BY r.rowid DESC LIMIT 1),0) RETURNING id`,
   accept: `UPDATE server_update_requests SET state='accepted',attempt=?7,predecessor=?2,accepted_at=?8
       WHERE ${pending} AND protocol=${SERVER_UPDATE_PROTOCOL} AND server_update_requests.release=?9 AND server_update_requests.channel=?10

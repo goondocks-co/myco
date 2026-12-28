@@ -3,14 +3,18 @@ import { serverChannel, type ServerChannel, type UpdateReason } from '@goondocks
 import { RELEASE_POLICY } from '../../scripts/release-policy.mjs';
 import { operatorState, type Journal } from '../runtime/operator-state.js';
 import { stageBinary, DEFAULT_BINARY_UPDATE_DEPS, type StageBinaryDeps } from './apply-binary.js';
-import { fetchMycoReleases } from './release-resolver.js';
+import { fetchMycoReleases, type ReadReleases } from './release-resolver.js';
 import { assetName, pickRelease, resolveAssetRefs, resolveTargetTriple, type AssetRefs, type GitHubRelease } from './release-assets.js';
 
 export type ReleaseOptions = {
   mycoHome: string;
-  releases?: () => Promise<GitHubRelease[]>;
+  releases?: ReadReleases;
   binary?: StageBinaryDeps;
 };
+
+/** The releases of a server's channel, read until its newest one is among them, or the one named. */
+export const readServerReleases = (options: Pick<ReleaseOptions, 'releases'>, channel: ServerChannel, exact?: string) =>
+  (options.releases ?? (enough => fetchMycoReleases(undefined, enough)))(found => resolve(found, channel, exact) !== null);
 
 export function resolve(releases: GitHubRelease[], channel: ServerChannel, exact?: string) {
   const triple = resolveTargetTriple();
@@ -53,7 +57,9 @@ export async function stage(options: ReleaseOptions, attempt: Unstaged, releases
 async function stageRelease(home: string, attempt: Pick<Journal, 'target' | 'channel' | 'release'>,
   options: Pick<ReleaseOptions, 'releases' | 'binary'>, releases?: GitHubRelease[], refuse?: (reason: UpdateReason) => Promise<never>) {
   const { operatorHome, operatorProgram } = operatorState(attempt.target);
-  const refs = resolve(releases ?? await (options.releases ?? fetchMycoReleases)(), attempt.channel, attempt.release);
+  // A list read for the channel's newest release need not reach back to the one this attempt holds.
+  const refs = resolve(releases ?? [], attempt.channel, attempt.release)
+    ?? resolve(await readServerReleases(options, attempt.channel, attempt.release), attempt.channel, attempt.release);
   if (!refs || refs.targetVersion !== attempt.release) {
     if (refuse) return refuse('unavailable');
     throw new Error('Recovery needs the requested release on this machine.');

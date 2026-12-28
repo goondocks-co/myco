@@ -606,12 +606,12 @@ wayOut('an ended sign-in and a secret change', async ({ begin }) => {
   fs.writeFileSync(automatic.file('same-schema'), '');
   await operateServer(one, 'setup');
   automatic.run("INSERT INTO deployment_settings(leaf,value,updated_at,updated_by) VALUES('server.update.automatic','true',0,'x')");
-  const nextDay = async () => {
-    bindingFile.write(one.mycoHome, { ...bindingFile.read(one.mycoHome)!, checked: Date.now() - 25 * 3_600_000 });
+  const nextLook = async () => {
+    bindingFile.write(one.mycoHome, { ...bindingFile.read(one.mycoHome)!, checked: Date.now() - 16 * 60_000 });
     await operateServer(one, 'daily');
   };
   fs.writeFileSync(automatic.file('signed-out'), '');
-  await expect(nextDay()).rejects.toThrow('myco login ' + origin);
+  await expect(nextLook()).rejects.toThrow('myco login ' + origin);
   expect(automatic.serving()).toBe('2.0.0');
   expect(automatic.one("SELECT state||' '||result||' '||reason value FROM server_update_requests")).toBe('settled refused login_required');
   let asked = 0;
@@ -622,7 +622,7 @@ wayOut('an ended sign-in and a secret change', async ({ begin }) => {
   await operateServer(one, 'manual');
   expect(automatic.serving()).toBe(release);
   await rollbackServer({ ...one, versionId: old });
-  await nextDay();
+  await nextLook();
   expect(automatic.serving()).toBe('2.0.0');
 });
 

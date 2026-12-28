@@ -102,7 +102,7 @@ it('serializes the due check across overlapping project helpers', async () => {
   expect((await first)?.lastOutcome.kind).toBe('already-current');
 });
 
-it('off records one skip a day without network and doctor/status show how to turn it on', async () => {
+it('off records one skip an interval without network and doctor/status show how to turn it on', async () => {
   writeAutomaticUpdatePreference(home, false);
   let resolved = 0;
   let staged = 0;
@@ -129,7 +129,7 @@ it('off records one skip a day without network and doctor/status show how to tur
   expect(check.detail).not.toContain(new Date(first!.lastAttemptAt).toISOString());
 });
 
-it('a non-default home records one skip a day and never stages', async () => {
+it('a non-default home records one skip an interval and never stages', async () => {
   home = path.join(root, 'custom-home');
   writeRegistryEntry({ version: 2, projectId: 'proj_fixture', root, serverUrl: SERVER, token: 'A'.repeat(43), machineId: 'fixture', joinedAt: 1, updatedAt: 1 }, { mycoHome: home });
   let staged = 0;

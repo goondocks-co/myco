@@ -68,7 +68,7 @@ Check **Myco’s work** to see completed runs and why further work is waiting. S
 
 ## Update a runner
 
-Installed runner services check for eligible releases every six to ten hours. A runner that finds one finishes the job it has, updates, and only then takes another, so a full queue never holds an update back.
+Installed runner services check for eligible releases about once an hour, and at once when their server moves to a newer release. A runner that finds one finishes the job it has, updates, and only then takes another, so a full queue never holds an update back.
 
 To update at once, open the runner's machine from **Runners** and choose **Update … now** when an update is available, or **Check … for an update now** when none is known yet. A runner with a job hears this within about half a minute. If there is a newer release it can take, it stops the job, updates and starts again. If not, the job goes on, and the page says why once it has ended. The page names the job before you choose. A stopped job goes back to its place in the queue, and starts again by itself on any runner. The stop doesn't count toward the three interruptions after which Myco gives up on a job. **Myco's work** says that a machine's update stopped it. A runner on a release from before this finishes its job first, and the page says so.
 
