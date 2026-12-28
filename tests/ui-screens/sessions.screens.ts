@@ -548,8 +548,8 @@ test.describe('Sessions', () => {
         await expectListState(page, viewport, 'session-outcomes-empty');
         await tabs.getByRole('tab', { name: 'Spores' }).click();
         await expect(page).toHaveURL(/\?tab=spores$/);
-        await tabs.getByRole('tab', { name: 'Conversation' }).click();
-        await expect(page).toHaveURL(/\/sessions\/[^/?]+$/);
+        // Leaving the tab may cancel what it was still reading.
+        await watch.navigate(async () => { await tabs.getByRole('tab', { name: 'Conversation' }).click(); await expect(page).toHaveURL(/\/sessions\/[^/?]+$/); });
         expectQuiet(watch);
       } finally {
         await context.close();
