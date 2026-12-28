@@ -44,7 +44,7 @@ for(const budgetSource of ['current','pre-budget'] as const) {
       const db=new Database(f.paths.databasePath);
       try{await assertRecoveryBudget(db,budgetSource==='current',Date.now());}finally{db.close();}
     }finally{f.cleanup();}
-  }, 90_000);
+  });
 }
 
 for(const learningSource of ['paused','pre-pause'] as const) {
@@ -63,7 +63,7 @@ for(const learningSource of ['paused','pre-pause'] as const) {
           updated_at:123,updated_by:'owner'});
       } finally {restored.close();}
     } finally {f.cleanup();}
-  }, 90_000);
+  });
 }
 
 it('recovers hosted data, independently wrapped credentials and pinned artifacts into a fresh native volume', async () => {
@@ -129,7 +129,7 @@ it('a native recovery drops members naming stored pages it did not carry and cal
       expect(memberRows(db)).toEqual(before);
     } finally { db.close(); }
   } finally { f.cleanup(); }
-}, 120_000);
+});
 
 it('preserves a native snapshot and its vectors without resetting their ready receipts', async () => {
   const f = await fixture('local');
@@ -176,7 +176,7 @@ it('recovers a schema-41 artifact through the one migration applier, then starts
     await assertServedAfterStartup(f);
     expect(fs.readFileSync(path.join(f.artifact, 'myco.sqlite'))).toEqual(original);
   } finally { f.cleanup(); }
-}, 90_000);
+});
 
 it('refuses an unreadable wrapping key or corrupted artifact without publishing a destination', async () => {
   const f = await fixture();

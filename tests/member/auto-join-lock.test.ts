@@ -39,5 +39,5 @@ describe('a repository lock', () => {
     const answers = await Promise.all(racers.map(async (p) => { const text = await new Response(p.stdout).text(); await p.exited; return text; }));
     expect(answers.filter((a) => a === 'held')).toHaveLength(1);
     expect(answers.filter((a) => a === 'busy')).toHaveLength(5);
-  }, 20_000);
+  });
 });

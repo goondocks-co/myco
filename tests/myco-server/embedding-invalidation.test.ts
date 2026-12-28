@@ -29,5 +29,5 @@ describe.each(['native', 'D1'])('%s embedding invalidation paths', (target) => {
       await db.batch([db.prepare("UPDATE sessions SET summary=NULL WHERE project_id='p' AND session_id='s'")]);
       expect(await hasEmbeddingWork(db, 'p', 'm', NOW + 5)).toBe(true);
     });
-  }, 30_000);
+  });
 });

@@ -154,6 +154,6 @@ describe.skipIf(process.platform === 'win32')('a helper killed mid-request (G4b)
         await server.stop(true);
         for (const dir of scratchDirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
       }
-    }, 120_000);
+    });
   }
 });

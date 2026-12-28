@@ -46,7 +46,7 @@ it('leaves repository state clean throughout the member lifecycle with a non-def
   const ran = spawnSync(process.execPath, ['--tsconfig-override', path.join(repo, 'tsconfig.json'), path.join(repo, 'tests/fixtures/retirement/repository-lifecycle.ts')], { cwd: root, env, encoding: 'utf8', timeout: 60_000 });
   expect({ status: ran.status, stderr: ran.stderr, stdout: ran.stdout }).toMatchObject({ status: 0 });
   for (const step of ['join', 'provision', 'refresh', 'update', 'doctor', 'leave', 'logout']) expect(ran.stdout).toContain(`clean: ${step}`);
-}, 90_000);
+});
 
 it('reports leftover MCP, hook and plugin entries by file and name, preserving every byte', () => {
   const { root } = fixture();

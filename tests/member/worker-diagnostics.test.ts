@@ -104,7 +104,7 @@ describe('a worker driving a harness that fails', () => {
     expect(kept).not.toContain(credential);
     expect(kept).not.toContain(OPENAI_KEY);
     expect(statSync(diagnosticLogPath(join(scratch, 'diagnostics'))).mode & 0o777).toBe(0o600);
-  }, 20_000);
+  });
 });
 
 describe('first Claude Code login recovery', () => {
@@ -175,7 +175,7 @@ describe('first Claude Code login recovery', () => {
       expect(kept).not.toContain(OPENAI_KEY);
       expect(kept).not.toContain('tok_run');
       expect(kept).not.toContain('tok_worker');
-    }, 20_000);
+    });
   }
 });
 

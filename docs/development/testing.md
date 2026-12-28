@@ -25,6 +25,7 @@ scenario names one of them (`only`).
   itself only when its answers are the behaviour (a parser, a budget sum, a version order), with a small table of cases.
 - One test for a behaviour. If a walk already covers it, extend the walk. Do not add a second test one layer down.
 - Test what must never happen before what usually happens: the refusal, the interruption, the wrong person.
+- Give no test a time limit of its own: the default is 120 seconds. Name one only when the work needs longer.
 - One representative case. No matrix of every boundary, size, mode or platform.
 - A bug fix gets a test when the bug could hurt someone again and no existing test can be extended to catch it. A review
   finding gets the fix.

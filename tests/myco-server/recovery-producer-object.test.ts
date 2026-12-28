@@ -234,7 +234,7 @@ it('reclaims only a lapsed reservation from a closed operator hold before starti
     expect(seen).toMatch(/^producer:/);
     expect(await row()).toBeNull();
   } finally { mock.mockRestore(); sql.close(); await mf.dispose(); }
-}, 30_000);
+});
 
 it('answers an admission replayed with a carried token with its own attempt while open and after completion across a restart, staging nothing again', async () => {
   const sql = new Database(':memory:');
@@ -801,7 +801,7 @@ it('bounds a blocked post-save stop and lets a later clock tick settle the sched
     expect((await producer.status()).error).toBe('backup_disabled');
     expect(fixture.sqlite.query('SELECT token FROM recovery_holds WHERE released_at IS NULL').all()).toEqual([]);
   } finally { log.mockRestore(); sql.close(); }
-}, 30_000);
+});
 
 it('reports the wait on an unsettled export in its status, and asks once after an earlier attempt\'s stale export before starting another (#1484)', async () => {
   const sql = new Database(':memory:');

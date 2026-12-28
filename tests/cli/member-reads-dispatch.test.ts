@@ -126,7 +126,7 @@ describe('the dispatched read verbs in a fresh joined checkout', () => {
     expect(ran.stdout).toContain(`Deployment: ${SERVER_URL}  project: ${PROJECT}`);
     expect(ran.stdout).toContain('[spore] the quokka migration must run before the index rebuild');
     expect(legacyArtifacts(m)).toEqual([]);
-  }, 40_000);
+  });
 
   it('session latest and stats answer from the Deployment', async () => {
     const m = machine(true);
@@ -139,7 +139,7 @@ describe('the dispatched read verbs in a fresh joined checkout', () => {
     expect(stats.stdout).toContain(`Project:    ${PROJECT} (reads)`);
     expect(stats.stdout).toContain('Sessions:      0');
     expect(legacyArtifacts(m)).toEqual([]);
-  }, 40_000);
+  });
   it('a subdirectory of the joined root, and a worktree of the joined repository, reach the same Deployment', async () => {
     const m = machine(true);
     const sub = path.join(m.checkout, 'packages', 'deep');
@@ -155,7 +155,7 @@ describe('the dispatched read verbs in a fresh joined checkout', () => {
     expect(fromWorktree.stderr).toBe('');
     expect(fromWorktree.stdout).toContain(`Deployment: ${SERVER_URL}  project: ${PROJECT}`);
     expect(legacyArtifacts(m)).toEqual([]);
-  }, 40_000);
+  });
 
   it('a declared registry credential in a directory with no membership is refused, and records no missed capture', async () => {
     const m = machine(false);
@@ -164,7 +164,7 @@ describe('the dispatched read verbs in a fresh joined checkout', () => {
     expect(ran.stderr).toContain(`${m.checkout} holds no membership under ${m.home}`);
     expect(fs.existsSync(unmemberedDir(m.home))).toBe(false);
     expect(legacyArtifacts(m)).toEqual([]);
-  }, 40_000);
+  });
 
   it('an unjoined checkout refuses without creating a vault, including an unmoved home', async () => {
     const m = machine(false);
@@ -201,5 +201,5 @@ describe('the dispatched read verbs in a fresh joined checkout', () => {
     expect(migratedDoctor.stdout).toContain('moved by an earlier version');
     expect(migratedDoctor.stdout).toContain('confirm where each project went');
     expect(legacyArtifacts(m)).toEqual(before);
-  }, 40_000);
+  });
 });

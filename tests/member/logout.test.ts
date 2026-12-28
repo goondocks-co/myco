@@ -332,5 +332,5 @@ describe('Deployment-scoped logout', () => {
       await server.stop(true);
       rig.env.sqlite.close();
     }
-  }, 15000);
+  });
 });

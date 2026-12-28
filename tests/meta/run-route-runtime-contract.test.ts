@@ -26,4 +26,4 @@ test('both in-process executors send requests admitted by all four run-route val
   });
   try { expect((await refused.server.env.db.prepare('SELECT error_code FROM agent_runs').first())?.error_code).toBe('parse'); }
   finally { await refused.close(); }
-}, 30_000);
+});

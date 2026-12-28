@@ -258,6 +258,6 @@ describe('vault import fault/resume differential', () => {
           } finally { f.cleanup(); }
         }
       } finally { if (originalHome === undefined) delete process.env.HOME; else process.env.HOME = originalHome; }
-    }, 60_000);
+    });
   }
 });

@@ -97,7 +97,7 @@ describe('the hook entry', () => {
     expect({ exitCode: built.exitCode, stderr: built.stderr.toString().slice(0, 500) }).toEqual({ exitCode: 0, stderr: '' });
     expect(built.stdout.byteLength).toBeLessThan(HOOK_CHUNK_MAX_BYTES);
     expect(built.stdout.byteLength).toBeGreaterThan(10_000);
-  }, 60_000);
+  });
 });
 
 
@@ -152,5 +152,5 @@ describe('a verb other than a hook', () => {
       const reached = closure.modules.has(DAEMON_SERVER) ? pathToEntry(closure, DAEMON_SERVER).join(' -> ') : null;
       expect({ verb: path.relative(SRC, file), reached }).toEqual({ verb: path.relative(SRC, file), reached: null });
     }
-  }, 120_000);
+  });
 });

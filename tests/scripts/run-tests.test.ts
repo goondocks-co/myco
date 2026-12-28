@@ -44,7 +44,7 @@ test('one failing file fails the run, and the end of the output names it without
   expect(output.slice(output.lastIndexOf('FAILED '))).toMatch(/bad\.test\.ts[\s\S]*\(fail\) bad/);
   expect(output).toContain('1 files passed, 1 failed');
   expect(output).not.toContain('s3cr3tvalue123');
-}, 60_000);
+});
 
 test.skipIf(process.platform === 'win32').each([
   ['no test ran', 'console.error("Ran 0 tests across 1 file. [1.00ms]")'],
@@ -54,7 +54,7 @@ test.skipIf(process.platform === 'win32').each([
   const bun = path.join(dir, 'bun');
   fs.writeFileSync(bun, `#!/usr/bin/env node\nif (process.argv[2] === '--version') console.log('0.0.0'); else ${says};\n`, { mode: 0o755 });
   expect((await run([file('any.test.ts', '')], { MYCO_TEST_BUN: bun })).status).toBe(1);
-}, 60_000);
+});
 
 test('a lost connection runs the file once more; the same fault again fails it', async () => {
   const body = (always: boolean) => `test('connects', () => {
@@ -63,7 +63,7 @@ test('a lost connection runs the file once more; the same fault again fails it',
   });`;
   expect((await run([file('once.test.ts', body(false))])).status).toBe(0);
   expect((await run([file('always.test.ts', body(true))])).status).toBe(1);
-}, 60_000);
+});
 
 test('a file that never ends is stopped at its limit with what it started, and the others still run', async () => {
   const pids = path.join(dir, 'pids');
@@ -77,7 +77,7 @@ test('a file that never ends is stopped at its limit with what it started, and t
   expect(output).toMatch(/FAILED \S*stuck\.test\.ts \(still running after 6 s\)/);
   expect(output).toMatch(/passed [\d.]+ s {2}\S*good\.test\.ts/);
   for (const pid of fs.readFileSync(pids, 'utf8').split(' ').map(Number)) expect(alive(pid)).toBe(false);
-}, 60_000);
+});
 
 test.skipIf(process.platform === 'win32')('a stopped run ends the file it was running and leaves no temp folder', async () => {
   const pid = path.join(dir, 'pid');
@@ -87,7 +87,7 @@ test.skipIf(process.platform === 'win32')('a stopped run ends the file it was ru
   expect((await done).status).toBe(143);
   expect(alive(Number(fs.readFileSync(pid, 'utf8')))).toBe(false);
   expect(fs.readdirSync(temp)).toEqual([]);
-}, 60_000);
+});
 
 test('each file has a home of its own inside the run, and a temp folder left outside fails a CI run', async () => {
   const names = ['HOME', 'MYCO_HOME', 'MYCO_TEAM_HOME', 'CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'TMPDIR'];
@@ -101,11 +101,11 @@ test('each file has a home of its own inside the run, and a temp folder left out
 
   const leak = file('leak.test.ts', `test('leaks', () => { fs.mkdirSync(${JSON.stringify(path.join(temp, 'myco-left'))}); });`);
   expect((await run([leak], { MYCO_TEST_STRICT_TEMP: '1' })).status).toBe(1);
-}, 60_000);
+});
 
 test('the parts of a run cover every file once, whatever times were recorded', async () => {
   const files = ['a', 'b', 'c', 'd', 'e'].map((name) => file(`${name}.test.ts`, "test('runs', () => {});"));
   const parts = await Promise.all([1, 2].map((part) => run(files, { MYCO_TEST_SHARD: `${part}/2`, MYCO_TEST_REPORT_DIR: path.join(dir, `reports-${part}`) })));
   const ran = parts.flatMap(({ output }) => [...output.matchAll(/passed [\d.]+ s {2}\S*\/(\w)\.test\.ts/g)].map((match) => match[1]!));
   expect(ran.sort()).toEqual(['a', 'b', 'c', 'd', 'e']);
-}, 60_000);
+});

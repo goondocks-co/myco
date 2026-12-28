@@ -75,7 +75,7 @@ it('settles one same-run claim and preserves every admission fact on refusal on 
       expect((await db.prepare("SELECT run_id FROM agent_run_attempts WHERE run_id='waiting'").all()).results).toEqual([]);
     }
   } finally { f.sqlite.close(); await mf.dispose(); }
-}, 60_000);
+});
 
 it('shows the real wait after catch-up readies a run refused while the queue builds', async () => {
   const f = await budgetFixture();

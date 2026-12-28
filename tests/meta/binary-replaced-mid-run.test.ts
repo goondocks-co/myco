@@ -76,5 +76,5 @@ describe('a binary replaced while it runs', () => {
       if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
       await exited;
     }
-  }, 60_000);
+  });
 });

@@ -142,7 +142,7 @@ it.skipIf(process.platform === 'win32')('the service keeps its program through m
     await operateServer(options, 'recover');
     expect(results()).toEqual([failed, { ...held as object, state: 'settled', result: 'updated' }]);
   } finally { setPluginVersion(original); }
-}, 60_000);
+});
 
 it('a server outside the operator account explains and refuses unattended updates', async () => {
   const f = fixture();
@@ -228,7 +228,7 @@ it.skipIf(process.platform === 'win32')('a hand update restarts with the publish
       expect(stampedSchemaVersion(f.paths.databasePath, f.deps.native)).toBe(SERVER_SCHEMA_VERSION);
     }
   } finally { setPluginVersion(original); }
-}, 60_000);
+});
 
 for (const platform of ['darwin', 'win32'] as const) {
   it.skipIf(process.platform === 'win32')(`${platform} boots the new program if login interrupts the update after stop`, async () => {
@@ -611,7 +611,7 @@ it.skipIf(process.platform === 'win32').each(['pending', 'missing', 'different a
       }
     }
   } finally { setPluginVersion(original); }
-}, 60_000);
+});
 
 /** One machine that is a member, a runner and the operator of the server it runs, all on an alpha, with a beta published. */
 async function oneMachine() {
@@ -705,7 +705,7 @@ it.skipIf(process.platform === 'win32')('myco update leads one machine that is m
     await healthyLocal(m);
     expect([asked.length, await m.runs(), readRunnerUpdateState(m.home).lastResults?.[origin]?.result]).toEqual([4, { server: m.beta, program: m.beta }, 'updated']);
   } finally { for (const print of prints) print.mockRestore(); setPluginVersion(original); process.exitCode = 0; }
-}, 60_000);
+});
 
 it.skipIf(process.platform === 'win32')('Health leads the same machine there: one look for many asks, then Update now, and the runner follows', async () => {
   const original = getPluginVersion();
@@ -752,4 +752,4 @@ it.skipIf(process.platform === 'win32')('Health leads the same machine there: on
     await healthyLocal(m);
     expect(await m.runs()).toEqual({ server: m.beta, program: m.beta });
   } finally { setPluginVersion(original); }
-}, 60_000);
+});

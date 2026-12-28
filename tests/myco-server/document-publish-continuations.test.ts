@@ -135,7 +135,7 @@ test('a transcript whose segment object is absent waits it out, publishes the ot
       .toEqual({ published_offset: first.length + next.length, state: 'active', failure: null });
     expect(await counters(db, 'absent'), name).toMatchObject({ tool_calls: held + 2, due_at: null });
   });
-}, 60_000);
+});
 
 test('a publication stopped by an absent blob resumes, and one stopped for good stays stopped and shows on status', async () => {
   await withDocumentStores(async (db, name) => {
@@ -168,7 +168,7 @@ test('a publication stopped by an absent blob resumes, and one stopped for good 
     await db.prepare(V116_STATEMENTS.at(-1)!).run();
     expect((await counters(db, 'stopped'))!.due_at, name).toBe(0);
   });
-}, 60_000);
+});
 
 test('a publication whose cursor no held segment covers waits for those bytes, and what it held before them survives', async () => {
   await withDocumentStores(async (db, name) => {
@@ -208,7 +208,7 @@ test('a publication whose cursor no held segment covers waits for those bytes, a
     const turn = (await db.prepare(`SELECT prompt_id FROM session_prompts WHERE session_id='gap' AND preview='first'`).first<{ prompt_id: string }>())!.prompt_id;
     expect((await readPage({ db, blobs }, 'project', 'gap', turn, 0))!.map((record) => record.summary).filter(Boolean), name).toContain('must survive');
   });
-}, 60_000);
+});
 
 /** A Claude turn of `width` tools over many sealed chunks, then one line of results naming them all and three new calls, and one line after it. */
 async function wideResultLine(db: RelationalStore, blobs: ReturnType<typeof memoryBlobStore>, session: string, t0: number, width: number,
@@ -331,4 +331,4 @@ test('results that arrive during a partial turn close replace unanswered calls',
     expect(tools.filter((record) => record.success === 0).length, name).toBe(0);
     expect(tools.filter((record) => record.output_preview === 'real success').length, name).toBe(32);
   });
-}, 120_000);
+});

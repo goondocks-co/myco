@@ -62,7 +62,7 @@ describe('personal and work cutover destinations', () => {
     expect(result.ok).toBe(false);
     expect(result.err.join('\n')).toContain(says); expect(result.err.at(-1)).toContain('Nothing was changed.');
     expect(held(m.rig)).toEqual(projects); untouched(before);
-  }, 15_000);
+  });
 
   const unclear = 'It may have been created all the same';
   const stops: Record<string, { says: string[]; lands: boolean; answer: () => Response }> = {

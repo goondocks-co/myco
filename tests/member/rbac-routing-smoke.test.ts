@@ -212,7 +212,7 @@ it.skipIf(!fs.existsSync(BINARY) && !process.env.CI)('routes one machine and ide
     expect(text).toContain(`routing capture marker ${index}`);
     expect(text).not.toContain(`routing capture marker ${1 - index}`);
   }
-}, 120_000);
+});
 
 function change<T>(deployment: Deployment, apply: (db: Database) => T): T {
   const db = new Database(deployment.database);
@@ -254,7 +254,7 @@ it.skipIf(!fs.existsSync(BINARY) && !process.env.CI)('keeps its connection and w
   const drained = await cli(root, ['member', 'drain']);
   expect(drained.code, drained.err).toBe(0);
   expect([spool.depth(waiting), querySession(deployment.database, waiting)]).toEqual([0, 1]);
-}, 60_000);
+});
 
 it.skipIf(!fs.existsSync(BINARY) && !process.env.CI)('holds a missing Project while the other folder delivers through the compiled member', async () => {
   const deployment = await createDeployment(2);
@@ -270,4 +270,4 @@ it.skipIf(!fs.existsSync(BINARY) && !process.env.CI)('holds a missing Project wh
   expect(gone.spool.depth(SESSION)).toBe(1);
   expect(querySession(deployment.database)).toBe(1);
   expect(live.spool.depth(SESSION)).toBe(0);
-}, 60_000);
+});

@@ -107,7 +107,7 @@ describe('the lease a worker holds', () => {
       expect({ spawned: r.spawned(), ended: r.ended(), said: r.lines.some((l) => l.includes('lapsed before its harness started')) }, r.report())
         .toEqual({ spawned: 0, ended: [], said: true });
     } finally { r.release(); r.stopping.abort(); }
-  }, 20_000);
+  });
 
   it('gives up each renewal a Deployment never answers within one heartbeat, and keeps driving', async () => {
     const renewals: Array<{ at: number; abandonedAt: number | null }> = [];
@@ -130,7 +130,7 @@ describe('the lease a worker holds', () => {
       expect(r.ended().map((s) => s.body.status)).toEqual(['completed']);
       expect(r.lines.filter((l) => l.includes('cannot renew'))).toHaveLength(1);
     } finally { r.release(); r.stopping.abort(); }
-  }, 20_000);
+  });
 
   it('counts a renewal from when it was sent, so an answer held up past a sleep does not stretch the lease', async () => {
     let renewals = 0;
@@ -158,5 +158,5 @@ describe('the lease a worker holds', () => {
       expect(await outcome).toEqual({ driven: 1, refused: null });
       expect(r.ended()).toEqual([]);
     } finally { r.release(); r.stopping.abort(); }
-  }, 20_000);
+  });
 });

@@ -121,5 +121,5 @@ describe('many hooks kicking the helper at once (G4d)', () => {
       expect(spool.sessionIds()).toEqual([]);
       expect(fs.existsSync(helperPaths(projectId, mycoHome, `https://${projectId}.test`).dirty)).toBe(false);
     }
-  }, 120_000);
+  });
 });

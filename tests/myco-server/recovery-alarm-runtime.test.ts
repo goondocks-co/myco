@@ -68,7 +68,7 @@ it(`workerd deployable bundle: a scheduled alarm records attempt 1 and advances 
     expect(next.status.attempt).toBe(1);
     expect(next.status.export!.polls).toBeGreaterThan(0);
   } finally { await d.close(); }
-}, 60_000);
+});
 
 it('workerd: a missing export credential reports unavailable and repeated alarms open no holds or staging', async () => {
   const d = await deployment({ credential: false });
@@ -83,7 +83,7 @@ it('workerd: a missing export credential reports unavailable and repeated alarms
     expect((await d.db.prepare('SELECT token FROM recovery_holds').all()).results).toEqual([]);
     expect((await d.bucket.list()).objects).toEqual([]);
   } finally { await d.close(); }
-}, 60_000);
+});
 
 it('workerd: a failed staging publication reports a safe reason, releases its hold and waits its configured interval', async () => {
   const d = await deployment({ failManifest: true });
@@ -108,4 +108,4 @@ it('workerd: a failed staging publication reports a safe reason, releases its ho
     expect(telemetry).not.toContain('secret.invalid');
     expect(telemetry).not.toContain('local-fake-token');
   } finally { await d.close(); }
-}, 60_000);
+});

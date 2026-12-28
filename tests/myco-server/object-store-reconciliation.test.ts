@@ -61,7 +61,7 @@ describe('a store lists its keys in order', () => {
       expect(await reconcileStoredObjects({ db: db as never, blobs }, at)).toEqual({ released: 0, ownerless: 1, vectorPages: 1 });
       expect(await journaled(db as never)).toEqual([objectOf(11), pageOf(12)]);
     } finally { await mf.dispose(); }
-  }, 60_000);
+  });
 });
 
 describe('a walk over the object store', () => {

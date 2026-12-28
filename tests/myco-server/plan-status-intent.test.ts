@@ -33,4 +33,4 @@ it('a title-only save retains a concurrent administrator status, on native SQLit
       expect(explicit.ok && explicit.row.status).toBe('in_progress');
     }
   } finally { sqlite.close(); await mf.dispose(); }
-}, 120_000);
+});

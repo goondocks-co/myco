@@ -19,7 +19,7 @@ it('workerd deployable bundle streams a complete recovery and verifies its manif
     expect(reads).toHaveLength(status.staged!.parts);
     expect(reads.every(read => read.bytes <= SOURCE_READ_AHEAD_BYTES)).toBe(true);
   } finally { await fixture.close(); }
-}, 60_000);
+});
 
 it('workerd resumes an interrupted seventh part without rereading committed parts or duplicating objects', async () => {
   const part = 5 * 1024 * 1024;
@@ -51,7 +51,7 @@ it('workerd resumes an interrupted seventh part without rereading committed part
     const bucket = await fixture.bucket();
     expect((await bucket.list({ prefix: completed.staged!.prefix + '/objects/' })).objects).toHaveLength(1);
   } finally { await fixture.close(); }
-}, 90_000);
+});
 
 it('workerd fails a genuinely abandoned seventh upload and names it in the status and stall detail', async () => {
   const part = 5 * 1024 * 1024;
@@ -78,4 +78,4 @@ it('workerd fails a genuinely abandoned seventh upload and names it in the statu
       refusal: 'producer_stalled', operation: 'upload part 7', operationStartedAt: status.inFlight!.startedAt, idleMs: expect.any(Number),
     });
   } finally { await fixture.close(); }
-}, 90_000);
+});

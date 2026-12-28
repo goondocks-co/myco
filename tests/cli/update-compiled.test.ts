@@ -68,7 +68,7 @@ for (const mode of ['member', 'runner', 'both']) it(`compiled myco update --chec
   expect(hash(installed)).toBe(hash(release));
   if (mode !== 'runner') expect(JSON.parse(fs.readFileSync(path.join(env.MYCO_HOME!, 'member', 'provisioned.json'), 'utf8')).version).toBe(to);
   expect(JSON.parse(fs.readFileSync(path.join(env.MYCO_HOME!, 'install.json'), 'utf8')).channel).toBe('alpha');
-}, 60_000);
+});
 it('a busy compiled runner queues the update without staging, restarting or replacing its program', () => {
   const cwd = path.join(root, 'busy'); fs.mkdirSync(cwd);
   const [offered] = JSON.parse(fs.readFileSync(releases, 'utf8')) as Array<{ tag_name: string }>;

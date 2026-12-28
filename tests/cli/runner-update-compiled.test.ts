@@ -117,6 +117,6 @@ describe.skipIf(process.platform !== 'darwin')('compiled runner update workflow'
           await wait(10);
         }
       }
-    }, 30000);
+    });
   }
 });

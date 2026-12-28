@@ -25,7 +25,7 @@ const git = (...args: string[]) => fixture.git(...args);
 beforeAll(async () => {
   fixture = await gitRepositoryFixture();
   ({ home, repo, gitPath, first, second, url } = fixture);
-}, 20_000);
+});
 
 afterAll(async () => { await fixture?.dispose(); });
 

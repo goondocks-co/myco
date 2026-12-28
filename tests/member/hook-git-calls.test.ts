@@ -131,5 +131,5 @@ describe.skipIf(realGit === '')('the git a second hook in a repository starts', 
     expect(calls('session-start', 'SessionStart')).toEqual([]);
     expect(calls('user-prompt-submit', 'UserPromptSubmit')).toEqual([]);
     expect(calls('stop', 'Stop')).toEqual([]);
-  }, 120_000);
+  });
 });

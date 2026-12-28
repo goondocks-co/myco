@@ -338,7 +338,7 @@ jobs:
       - uses: ./.github/actions/ci-setup
       - name: Install dashboard test dependencies
         run: npm ci --prefix packages/myco-server/ui
-      # The library plus the amalgamation it was built from: the budget meter compiles against the source.
+      # The library a macOS or Linux Deployment carries, with the source it was built from.
       - name: Restore the Linux SQLite library
         id: libsqlite
         uses: actions/cache@v6

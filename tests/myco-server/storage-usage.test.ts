@@ -94,7 +94,7 @@ describe('ordered release queues', () => {
       expect(await journalOf(db)).toEqual([]);
       await expectExact(db, 'after the raced sweep');
     });
-  }, 120_000);
+  });
 
   it('refuses a registration newer than the age cutoff, and keeps an aged orphan through a hold', async () => {
     await withStore(async db => {
@@ -108,7 +108,7 @@ describe('ordered release queues', () => {
       await drain(db, objectStore().blobs, NOW + 2);
       expect(await generationOf(db, 'aged')).toBeNull();
     });
-  }, 120_000);
+  });
 
   it('a recorded candidate reaches only the generation it observed', async () => {
     await withStore(async db => {
@@ -126,7 +126,7 @@ describe('ordered release queues', () => {
       expect(await journalOf(db)).toEqual([]);
       expect((await db.prepare('SELECT COUNT(*) n FROM blob_release_candidates').first<{ n: number }>())!.n).toBe(0);
     });
-  }, 120_000);
+  });
 
   const LATER = NOW + BLOB_RESERVATION_TTL_MS + 1000;
   const proofFor = (db: RelationalStore, key: string, generation: string) => db.prepare(`INSERT INTO registered_content_proofs(project_id,key,generation,source_kind,source_id,event_id,envelope_hash,session_id,digest,size,verified_at,durable)
@@ -158,7 +158,7 @@ describe('ordered release queues', () => {
       expect(await generationOf(db, 'held')).toBe(GENERATION(2));
       expect((await db.prepare('SELECT COUNT(*) n FROM blob_release_candidates').first<{ n: number }>())!.n).toBe(0);
     });
-  }, 120_000);
+  });
 
   it('a holder releasing a blob inside the upload grace leaves it until the grace has passed, whoever registered it', async () => {
     await withStore(async db => {
@@ -174,7 +174,7 @@ describe('ordered release queues', () => {
       expect(await generationOf(db, 'young')).toBeNull();
       expect((await db.prepare('SELECT COUNT(*) n FROM blob_release_candidates').first<{ n: number }>())!.n).toBe(0);
     });
-  }, 120_000);
+  });
 
   it('a holder whose pass never registered its key cannot release a fresh upload of the same bytes', async () => {
     await withStore(async db => {
@@ -185,7 +185,7 @@ describe('ordered release queues', () => {
       expect(await generationOf(db, 'same')).toBe(GENERATION(3));
       expect(await journalOf(db)).toEqual([]);
     });
-  }, 120_000);
+  });
 
   it('releases only an unreferenced candidate, keeps a crash between journal and delete retryable, and never loses the row a live reference holds', async () => {
     await withStore(async db => {
@@ -208,5 +208,5 @@ describe('ordered release queues', () => {
       expect((await db.prepare(`SELECT COUNT(*) n FROM object_releases`).first<{ n: number }>())!.n).toBe(0);
       await expectExact(db, 'after the physical delete');
     });
-  }, 120_000);
+  });
 });

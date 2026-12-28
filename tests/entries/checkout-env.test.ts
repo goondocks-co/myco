@@ -112,4 +112,4 @@ globalThis.fetch = async (input, init) => {
     expect({status:admin.status, stderr:admin.stderr}).toEqual({status:0, stderr:''});
     expect(admin.stdout.split('\n').find(line => line.startsWith('ENV '))).toBe('ENV {}');
   } finally { fs.rmSync(root, { recursive:true, force:true }); }
-}, 60_000);
+});

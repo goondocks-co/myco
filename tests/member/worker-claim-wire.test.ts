@@ -155,7 +155,7 @@ describe('a worker on the real claim wire', () => {
     // claim and on the end, not only on the first call.
     expect(paths).toEqual(['/runners/contact', '/worker/claim', '/worker/end', '/worker/steps']);
     expect([...new Set(r.sent.map((s) => s.protocol))]).toEqual(['1']);
-  }, 30_000);
+  });
 
   it('rides out a Deployment restart: a 503 keeps it polling, and the next claim is taken', async () => {
     expect(stubProfileHarness()).toEqual(PROFILE_STUB_DETECTED);
@@ -178,13 +178,13 @@ describe('a worker on the real claim wire', () => {
     expect(paths.filter((path) => path !== '/worker/models')).toEqual(['/runners/contact', '/worker/claim', '/runners/contact', '/worker/claim', '/worker/end', '/worker/steps']);
     expect(attached.lines.filter((l) => l.includes('cannot reach'))).toHaveLength(1);
     expect(attached.lines.filter((l) => l.includes('again'))).toHaveLength(1);
-  }, 30_000);
+  });
 
   it('keeps a finished run\'s report across 503s and sends the same report until the Deployment takes it', async () => {
     const { r, time, attached, ends } = await endFaulted('run_kept', (n) => n <= 2 ? unavailableFor(5) : null);
     expect({ ends: ends.length, bodies: new Set(ends).size, waits: time.waits }).toEqual({ ends: 3, bodies: 1, waits: [5_000, 5_000] });
     expect({ row: r.runRow('run_kept'), said: attached.lines.filter((l) => l.startsWith('reported run_kept')) }).toEqual({ row: { status: 'failed', harness: PROFILE_STUB_HARNESS, error: RUN_CLOSE_ERROR }, said: ['reported run_kept as completed; the Deployment recorded it failed'] });
-  }, 30_000);
+  });
 
   it('lists its harness\'s models for a Deployment that stores them, and the next claim records what the requested alias resolves to', async () => {
     expect(stubProfileHarness()).toEqual(PROFILE_STUB_DETECTED);
@@ -216,5 +216,5 @@ describe('a worker on the real claim wire', () => {
     const identity = JSON.parse(stored.usage_data).identity as { primary: { model: string }; warnings?: string[] };
     expect({ model: identity.primary.model, mismatch: (identity.warnings ?? []).includes('model_mismatch') }).toEqual({ model: 'claude-sonnet-5-5', mismatch: false });
     r.e.sqlite.close();
-  }, 30_000);
+  });
 });

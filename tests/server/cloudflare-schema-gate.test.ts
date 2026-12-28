@@ -41,7 +41,7 @@ for(const failure of ['empty','error'])it(`publishes the Worker with a visible i
     }finally{restored.close();}
     expect(calls().filter(({args})=>args[0]==='d1'&&args[1]==='migrations')).toHaveLength(1);
   });
-}, 90_000);
+});
 
 for (const schema of ['', String(SERVER_SCHEMA_VERSION + 1)]) {
   it(`refuses unreadable or newer live schemas before requesting recovery or changing remote resources (${JSON.stringify(schema)})`, async () => {
@@ -51,7 +51,7 @@ for (const schema of ['', String(SERVER_SCHEMA_VERSION + 1)]) {
       expect(readDeploymentRecord(home)).toEqual(before);
       expect(calls().some(({ args }) => args.includes('time-travel') || args[0] === 'vectorize' || args[0] === 'deploy')).toBe(false);
     });
-  }, 60_000);
+  });
 }
 
 for (const mode of ['recorded', 'adopted', 'retry'] as const) {
@@ -68,7 +68,7 @@ for (const mode of ['recorded', 'adopted', 'retry'] as const) {
       const commands = calls().map(({ args }) => args.slice(0, 3).join(' '));
       expect(commands.indexOf('d1 migrations apply')).toBeGreaterThan(commands.indexOf('d1 time-travel info'));
     });
-  }, 60_000);
+  });
 }
 
 it('GATE: interrupted recovery imports and migration resumes record a bookmark before ledger or migration work', async () => {
@@ -121,7 +121,7 @@ it('GATE: interrupted recovery imports and migration resumes record a bookmark b
       finally { data.close(); }
     } finally { process.env.FAKE_RECORD = previous; }
   });
-}, 60_000);
+});
 
 for (const verb of ['update', 'create'] as const) {
   it(`GATE: a failed durable deployment-record write refuses migrations after obtaining the bookmark (${verb})`, async () => {
@@ -187,7 +187,7 @@ it('retains the recovery point and transition after activation', async () => {
     expect(reports.join('\n')).toContain('code depends on the new schema');
     expect(reports.join('\n')).not.toContain('Schema 83 rollback');
   });
-}, 60_000);
+});
 
 for (const [failure, overrides] of [
   ['failed', { bookmarkExit: 1 }],

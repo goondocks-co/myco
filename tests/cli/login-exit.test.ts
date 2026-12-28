@@ -168,5 +168,5 @@ for (const [operation, tty, stalled] of [['login', false, true], ['login', true,
       e.sqlite.close();
       fs.rmSync(home, { recursive: true, force: true });
     }
-  }, 30_000);
+  });
 }

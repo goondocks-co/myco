@@ -133,7 +133,7 @@ describe('the member tool surface over a real Deployment', () => {
     expect({ ready: /bridge ready/.test(bridgeStderr), upstreamErrors: bridgeStderr.split('\n').filter((l) => /upstream:/.test(l)) }).toEqual({ ready: true, upstreamErrors: [] });
 
     expect(credentials(databasePath)).toBe(1);
-  }, 60_000);
+  });
 });
 
 describe('the external read-only surface over a real Deployment', () => {
@@ -178,5 +178,5 @@ describe('the external read-only surface over a real Deployment', () => {
       await bot.close().catch(() => undefined);
       sqlite.close();
     }
-  }, 60_000);
+  });
 });

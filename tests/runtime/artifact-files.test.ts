@@ -86,7 +86,7 @@ it.skipIf(process.platform === 'win32')('installs, updates and prepares source o
   const f = fixture();
   try { fs.chmodSync(f.home,0o775); runEnvironment(f.root,f.home,f.temp); }
   finally { f.dispose(); }
-}, 30_000);
+});
 
 it.skipIf(process.platform === 'win32')('accepts raw symlinked home and temp paths for native cache and runner operations', () => {
   const f = fixture();
@@ -96,7 +96,7 @@ it.skipIf(process.platform === 'win32')('accepts raw symlinked home and temp pat
     fs.symlinkSync(f.home,home); fs.symlinkSync(f.temp,temp);
     runEnvironment(f.root,home,temp);
   } finally { f.dispose(); }
-}, 30_000);
+});
 
 it.skipIf(process.platform === 'win32')('refuses foreign-owned and symlink cache leaves before changing them', () => {
   const f=fixture();

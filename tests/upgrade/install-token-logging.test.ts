@@ -94,5 +94,5 @@ it('rejects child output leaks', () => assertTokenFree(token, [token]));
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
-  }, 40_000);
+  });
 });

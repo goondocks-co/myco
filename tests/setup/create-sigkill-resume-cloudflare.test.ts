@@ -7,6 +7,6 @@ describe('cloudflare create journeys across SIGKILL', () => {
   for (const boundary of ['partial-create', 'installed']) {
     it(`cloudflare: resumes after SIGKILL at ${boundary}`, async () => {
       await resumeCreateAfterSigkill('cloudflare', boundary, dirs.root, dirs.project);
-    }, 90_000);
+    });
   }
 });

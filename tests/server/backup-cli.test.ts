@@ -71,4 +71,4 @@ it('routes backup and restore flags to the selected retained target without invo
     // The one thing a backup writes to its source: the hold it took, released once its artifact completed.
     expect(holdRows(paths.databasePath)).toEqual([{ holder: 'operator', release_reason: 'complete', released_by: 'operator' }]);
   } finally { fixture.sqlite.close(); fs.rmSync(root, { recursive: true, force: true }); }
-}, 90_000);
+});

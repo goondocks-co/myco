@@ -159,7 +159,7 @@ describe('worker repository checkout over the Deployment wire', () => {
         e.sqlite.close();
         await source.dispose();
       }
-    }, 30_000);
+    });
   }
 });
 
@@ -218,4 +218,4 @@ for (const [arrival, words] of Object.entries(LATE_ANSWERS)) it(`revokes a check
     // A stopped run never reads its source: its preparation failed for its caller.
     if (cancelled) expect(e.sqlite.query("SELECT status FROM agent_runs WHERE id='run_seed'").get()).not.toEqual({ status: 'completed' });
   } finally { clearTimeout(safety); stopping.abort(); e.sqlite.close(); await rm(root, { recursive: true, force: true }); }
-}, 20_000);
+});

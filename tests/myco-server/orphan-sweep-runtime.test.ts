@@ -64,4 +64,4 @@ it('workerd D1/R2 sweeps all-held pages, a sparse orphan, and a late orphan behi
     expect((await db.prepare('SELECT key FROM blobs WHERE key=?').bind(key(0)).first())).toBeNull();
     expect((await db.prepare(`SELECT cursor_project,cursor_key FROM orphan_sweep_state WHERE id=1`).first())?.cursor_key).toBe(key(7));
   } finally { await mf.dispose(); }
-}, 120_000);
+});

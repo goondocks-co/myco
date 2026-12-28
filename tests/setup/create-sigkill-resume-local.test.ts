@@ -7,6 +7,6 @@ describe('local create journeys across SIGKILL', () => {
   for (const boundary of ['conversion', 'service']) {
     it(`local: resumes after SIGKILL at ${boundary}`, async () => {
       await resumeCreateAfterSigkill('local', boundary, dirs.root, dirs.project);
-    }, 90_000);
+    });
   }
 });

@@ -154,7 +154,7 @@ it.skipIf(process.platform === 'win32')('runs the emitted Claude and Codex comma
     expect(server.requests.filter(request => request.method === 'tools/call')).toHaveLength(4);
     expect(server.requests.every(request => request.authorization === `Bearer ${token}` && request.project === 'proj_shared')).toBe(true);
   }
-}, 15_000);
+});
 
 it.skipIf(process.platform === 'win32')('refuses absent context and a rebound destination before sending any tools to another Deployment', async () => {
   const a = fakeDeployment('work', WORK_TOKEN);
@@ -176,7 +176,7 @@ it.skipIf(process.platform === 'win32')('refuses absent context and a rebound de
   await expect(client.callTool({ name: 'myco_spores', arguments: { op: 'list', project: 'proj_shared' } })).rejects.toThrow(/connection changed/);
   expect(a.requests).toHaveLength(sent);
   expect(b.requests).toHaveLength(0);
-}, 10_000);
+});
 
 it.skipIf(process.platform === 'win32')('refuses a changed home pin before sending tools with the previous home credential', async () => {
   const a = fakeDeployment('work', WORK_TOKEN);
@@ -197,7 +197,7 @@ it.skipIf(process.platform === 'win32')('refuses a changed home pin before sendi
   await expect(client.callTool({ name: 'myco_plans', arguments: { op: 'list', project: 'proj_shared' } })).rejects.toThrow(/home changed/);
   expect(a.requests).toHaveLength(sent);
   expect(b.requests).toHaveLength(0);
-}, 10_000);
+});
 
 function rootsEntry(agent: string): { command: string; args: string[] } {
   const rendered = installer(agent).renderMemberMcp('registry')!.myco as any;
@@ -218,7 +218,7 @@ it.skipIf(process.platform === 'win32')('refuses conflicting, invalid or unavail
   }
   expect(a.requests).toHaveLength(0);
   expect(b.requests).toHaveLength(0);
-}, 10_000);
+});
 
 it.skipIf(process.platform === 'win32')('refuses an unreadable or orphaned membership and freezes the sole Deployment fallback', async () => {
   const a = fakeDeployment('work', WORK_TOKEN);
@@ -236,7 +236,7 @@ it.skipIf(process.platform === 'win32')('refuses an unreadable or orphaned membe
   fs.rmSync(deploymentPath(a.url, memberHome));
   await expect((async () => { const orphan = await connect(entry.command, entry.args, home); await orphan.listTools(); })()).rejects.toThrow();
   expect(a.requests).toHaveLength(sent);
-}, 10_000);
+});
 
 it('preserves foreign global roots entries and repository overrides during provisioning', () => {
   bind(work, 'https://work.example');

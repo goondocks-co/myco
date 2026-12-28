@@ -9,7 +9,6 @@ import { createLocalDeployment, DEFAULT_LOCAL_RECORD, peekLocalPaths, readLocalS
 import { inspectLocal, prepareLocal } from '@myco/server/local-lifecycle.js';
 import { fixture, native, plan, tree, installLocalLifecycle } from './fixtures/local-lifecycle.js';
 installLocalLifecycle();
-const INTERRUPTION_TIMEOUT_MS = 90_000;
 const CHILD_CHECKPOINT_TIMEOUT_MS = 60_000;
 
 describe('read-only native inspection', () => {
@@ -81,7 +80,7 @@ describe('sentinel-last resumable create', () => {
     if (step === 'record') expect(resumed).toEqual({ generated: [], applied: 0 });
     expect((await inspectLocal(childHome, f.deps)).creation).toBe('complete');
     for (const [key, value] of Object.entries(secrets)) expect(readLocalSecrets(childPaths)[key as keyof typeof secrets]).toBe(value);
-  }, INTERRUPTION_TIMEOUT_MS);
+  });
 
 });
 

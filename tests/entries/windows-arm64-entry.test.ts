@@ -67,4 +67,4 @@ it('prepares a hosted restore with the runtime SQLite, stopping at the first Clo
   expect(fs.readFileSync(log, 'utf8')).toBe('--version\nwhoami --json\n');
   const prepared = new Database(path.join(restore.home, '.myco', 'server', 'cloudflare', 'recovery.sqlite'), { readonly: true });
   expect(prepared.query("SELECT value FROM schema_meta WHERE key = 'version'").get()).toEqual({ value: String(SERVER_SCHEMA_VERSION) });
-}, 120_000);
+});

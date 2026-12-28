@@ -176,7 +176,7 @@ test('long-session routes keep exact rollups across sealed pages, late outcomes 
     for (let pass = 0; pass < 10; pass += 1) if (!(await publishDocuments(env, now + 1_800_003, limits())).more) break;
     expect(await get(''), target).toMatchObject({ filesEdited: 502, observedFilesEdited: 502, fileEdits: { state: 'unknown', observed: 502 } });
   });
-}, 60_000);
+});
 
 test('catch-up backs off broken documents and progresses past an active document', async () => {
   await withDocumentStores(async (db, target) => {
@@ -229,4 +229,4 @@ test('catch-up backs off broken documents and progresses past an active document
     expect((await db.prepare("SELECT settle_at FROM turn_cards WHERE session_id='b-broken' LIMIT 1").first<{ settle_at: number }>())!.settle_at, target)
       .toBeGreaterThan(now + 3_000_000);
   });
-}, 120_000);
+});
