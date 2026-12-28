@@ -27,7 +27,7 @@ state, so files need no grouping, and a new file needs no entry anywhere.
 npm test                                   # everything
 npm test -- tests/member                   # one folder or file
 npm test -- tests/member/helper.test.ts -t 'name of a test'
-MYCO_TEST_SHARD=1/7 npm test               # one part, as a CI job runs it
+MYCO_TEST_SHARD=1/8 npm test               # one part, as a CI job runs it
 MYCO_TEST_JOBS=1 npm test                  # one file at a time
 MYCO_PARITY_ONLY='budget' npm run test:parity
 ```

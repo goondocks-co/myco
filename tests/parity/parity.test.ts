@@ -31,9 +31,7 @@ if (!process.env.MYCO_PARITY) {
   test.skip('parity scenarios (run via npm run test:parity)', () => {});
 } else {
   const weights: Record<string, number> = durations.parity;
-  const plan = (shard: string | undefined) => selectShard(scenarios, parseShard(shard), (scenario) => weights[scenario.name] ?? DEFAULT_SCENARIO_DURATION_MS);
   const only = process.env.MYCO_PARITY_ONLY?.split(',').filter(Boolean);
-  const selected = plan(process.env.MYCO_PARITY_SHARD).filter((scenario) => only === undefined || only.some((part) => scenario.name.includes(part)));
   // A self-hosted scenario that queries vectors loads sqlite-vec, which needs an extension-enabled SQLite registered
   // before the first connection in this process opens; a no-op wherever the runtime's own library already loads
   // extensions. A host that has none fails only the scenarios that need one, and says why.
@@ -44,11 +42,15 @@ if (!process.env.MYCO_PARITY) {
     { name: 'selfhosted' as const, boot: (scenario?: ParityScenario) => bootSelfhosted({ stopRace: scenario?.dedicated?.stopRace === true, embeddingFixture:scenario?.dedicated?.selfhosted?.embeddingRuntime===true||scenario?.dedicated?.cloudflare?.embeddingFixture===true, latestSchemaUpgrade: scenario?.dedicated?.latestSchemaUpgrade === true }) },
     { name: 'cloudflare' as const, boot: (scenario?: ParityScenario) => bootCloudflare({ ...scenario?.dedicated?.cloudflare, stopRace: scenario?.dedicated?.stopRace, latestSchemaUpgrade: scenario?.dedicated?.latestSchemaUpgrade === true }) },
   ];
-  const shared = selected.filter((scenario) => scenario.dedicated === undefined);
-  const dedicated = selected.filter((scenario) => scenario.dedicated !== undefined);
-  for (const { name, boot } of boots.filter((entry) => process.env.MYCO_PARITY_TARGET === undefined || entry.name === process.env.MYCO_PARITY_TARGET)) {
-    const targetShared = shared.filter((scenario) => scenarioCoversTarget(scenario, name));
-    const targetDedicated = dedicated.filter((scenario) => scenarioCoversTarget(scenario, name));
+  // A part holds scenarios on a store, so the two runs of a long scenario can go to two parts.
+  const runs = boots.filter(({ name }) => process.env.MYCO_PARITY_TARGET === undefined || name === process.env.MYCO_PARITY_TARGET)
+    .flatMap(({ name }) => scenarios.filter((scenario) => scenarioCoversTarget(scenario, name)).map((scenario) => ({ name, scenario })));
+  const selected = selectShard(runs, parseShard(process.env.MYCO_PARITY_SHARD), ({ name, scenario }) => weights[`${name} ${scenario.name}`] ?? DEFAULT_SCENARIO_DURATION_MS)
+    .filter(({ scenario }) => only === undefined || only.some((part) => scenario.name.includes(part)));
+  for (const { name, boot } of boots) {
+    const chosen = selected.filter((run) => run.name === name).map(({ scenario }) => scenario);
+    const targetShared = chosen.filter((scenario) => scenario.dedicated === undefined);
+    const targetDedicated = chosen.filter((scenario) => scenario.dedicated !== undefined);
     if (targetShared.length > 0) {
       describe(`[${name}]`, () => {
         let target: ParityTarget | null = null;

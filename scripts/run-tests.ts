@@ -57,11 +57,11 @@ const recorded: Record<string, number> = JSON.parse(fs.readFileSync(path.join(RE
 const weight = (file: string) => recorded[file] ?? 1_000;
 interface Piece { name: string; file: string; env: NodeJS.ProcessEnv }
 const PARITY = 'tests/parity/parity.test.ts';
-/** The parity scenarios share one file, so their run is shared out by scenario: as many parts as run at once. */
+/** The parity scenarios share one file, so their run is shared out by scenario and store: as many parts as run at once. A shard takes every nth part, as the heaviest come first. */
 const parity = process.env.MYCO_PARITY !== undefined && files.length === 1 && files[0] === PARITY;
 const parts = parity && !process.env.MYCO_PARITY_ONLY ? jobs : 1;
 const queue: Piece[] = parity
-  ? Array.from({ length: parts }, (_, index) => `${(shard.index - 1) * parts + index + 1}/${shard.count * parts}`)
+  ? Array.from({ length: parts }, (_, index) => `${index * shard.count + shard.index}/${shard.count * parts}`)
     .map((part) => ({ name: parts * shard.count > 1 ? `${PARITY} ${part}` : PARITY, file: PARITY, env: { MYCO_PARITY_SHARD: part } }))
   : selectShard(files, shard, weight).sort((a, b) => weight(b) - weight(a)).map((file) => ({ name: file, file, env: {} }));
 

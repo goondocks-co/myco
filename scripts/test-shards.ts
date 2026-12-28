@@ -1,7 +1,8 @@
 
 export interface Shard { index: number; count: number }
 
-export const DEFAULT_TEST_TIMEOUT_MS: number = 30_000;
+/** Stops a test that hangs. Files share a machine, so a limit near a test's own time would fail on a busy one. */
+export const DEFAULT_TEST_TIMEOUT_MS: number = 120_000;
 const MAX_SHARDS = 256;
 /** Files that need the compiled binary: the build job runs them by name, and a whole run leaves them out. */
 export const BUILD_JOB_FILES: string[] = ['tests/member/rbac-routing-smoke.test.ts'];
