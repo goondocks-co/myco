@@ -237,6 +237,20 @@ describe('release is one transaction with the references it judges', () => {
     expect(count(e.sqlite, 'blobs')).toBe(0);
   });
 
+  it('keeps the bodies an event names once its own text is archived, until the event is deleted', async () => {
+    const e = sqliteEnv();
+    const t = await member(e);
+    const key = await sha256HexOf(bytes);
+    await capture(e, t.token);
+    e.sqlite.run(`INSERT INTO events (project_id, event_id, session_id, token_id, kind, channel, payload, envelope_hash, created_at, received_at, payload_format)
+      VALUES (?, 'e1', 's1', 't', 'tool.use', 'cli', ?, 'hash', 1, 1, 'inline')`, [P, JSON.stringify({ toolCallId: 'c1', blob: key })]);
+    e.sqlite.run(`UPDATE events SET payload = '{}', payload_format = 'archived'`);
+    expect(await release(e, key)).toEqual({ released: 0, deferred: 0 });
+    expect(registeredObject(e.sqlite, P, key)).not.toBeNull();
+    e.sqlite.run('DELETE FROM events');
+    expect((await release(e, key)).released).toBe(1);
+  });
+
   it('refuses a reference arriving after the release, through the admission every reference writer carries', async () => {
     const e = sqliteEnv();
     const t = await member(e);

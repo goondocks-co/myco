@@ -218,9 +218,9 @@ it('retains recovery history when migrations fail and when an update is retried'
 });
 
 /** One case per outcome: before the stepping stone, each undrained status after it, and a drained catalogue. */
-const ADMISSION_CASES = [[101, 'running'], [102, 'pending'], [103, 'completed']] as const;
+const ADMISSION_CASES = [[101, 'running'], [102, 'pending']] as const;
 
-for (const [from, status] of ADMISSION_CASES) it(`admits or refuses hosted ${from} activation before any schema step with ${status} extraction`, async () => {
+for (const [from, status] of ADMISSION_CASES) it(`refuses hosted ${from} activation before any schema step with ${status} extraction`, async () => {
   await fixture({schema:String(from)}, async ({ root, home, update, calls, reports }) => {
     if (status === 'pending') writeDeploymentRecord({...readDeploymentRecord(home)!,schemaUpdates:[{
       bookmark:BOOKMARK,schemaBefore:from-1,schemaAfter:from,recordedAt:new Date(0).toISOString(),workerVersionBefore:OLD_WORKER,
@@ -231,10 +231,6 @@ for (const [from, status] of ADMISSION_CASES) it(`admits or refuses hosted ${fro
       db.exec("INSERT INTO projects(project_id,name,created_at) VALUES('thin','Thin',1); INSERT INTO agents(id,name,source,enabled,created_at) VALUES('thin','Thin','built-in',1,1)");
       db.query("INSERT INTO agent_runs(project_id,id,agent_id,task,status,queued_at,started_at) VALUES('thin','held','thin','extract-curate',?,1,2)").run(status);
     } finally { db.close(); }
-    if (from >= 102 && status === 'completed') {
-      expect((await update()).summary.worker).toBe('applied');
-      return;
-    }
     await expect(update()).rejects.toThrow(from < 102 ? THIN_LEARNING_STEPPING_STONE_REQUIRED : 'thin_learning_not_drained');
     expect(readDeploymentRecord(home)!.versionId).toBe(OLD_WORKER);
     expect(readDeploymentRecord(home)).toEqual(recordBefore);

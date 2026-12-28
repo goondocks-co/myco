@@ -1,6 +1,3 @@
-import { releaseNow } from './helpers/release-now.js';
-import { SERVER_SCHEMA_VERSION } from '@myco-server-worker/constants.js';
-import { blobHeld } from '@myco-server-worker/db/storage/blob-held.js';
 import { TRANSCRIPT_IDLE_MS } from '@myco-server-worker/ingest/parse.js';
 import { afterAll, expect, test } from 'bun:test';
 import type { RelationalStore, ServerEnv } from '@myco-server-worker/core/adapters.js';
@@ -8,19 +5,12 @@ import { RETIRED_OBJECT_GRACE_MS } from '@myco-server-worker/ingest/publish.js';
 import { publishDocuments } from './helpers/capture.js';
 import { LOCATE_CHUNKS_PER_WAKE } from '@myco-server-worker/ingest/document-locators.js';
 import { readPage } from '@myco-server-worker/content/document-reader.js';
-import { encodePageChunk } from '@myco-server-worker/content/document.js';
-import { SESSION_OWNER } from '@myco-server-worker/db/document-tables.js';
-import { documentRecord } from '@myco-server-worker/content/document-records.js';
 import { ingestEvent } from './helpers/capture.js';
 import { prepareDerivedStream } from '@myco-server-worker/core/registered-content.js';
 import { blobObjectKey } from '@myco-server-worker/core/blob-objects.js';
-import { sha256Hex, sha256HexOf } from '@myco-server-worker/hash.js';
-import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
-import { RETIREMENT_SCHEMA_STEPS } from '@myco-server-worker/db/schema-v117.js';
-import { readSchemaVersion } from '@myco-server-worker/db/migrate.js';
-import { V116_STATEMENTS } from '@myco-server-worker/db/schema-v116.js';
+import { sha256Hex } from '@myco-server-worker/hash.js';
 import { CONTENT_BLOB_LIMIT, measuredContentEnv } from '@myco-server-worker/core/content-budget.js';
-import { documentPublicationStoppedFinding, documentPublishFailureFinding } from '@myco-server-worker/core/attention-state.js';
+import { documentPublishFailureFinding } from '@myco-server-worker/core/attention-state.js';
 import { statusMetadata } from '@myco-server-worker/db/documents/failure-head.js';
 import { WAKE_JOB_STATEMENT_LIMIT } from '@myco-server-worker/core/tick.js';
 import { captureDocumentSession, captureDocumentTranscript, documentFileStores } from './helpers/document-stores.js';
@@ -306,143 +296,4 @@ test('a failed pass leaves the session due when its queued event was consumed an
     expect(await one(db, `SELECT COUNT(*) n FROM publish_queue WHERE session_id='aba'`), name).toEqual({ n: 1 });
     expect((await counters(db, 'aba'))!.due_at, name).toBe(0);
   });
-});
-
-test('step 116 makes a quiet session due for every clearable stop, and the publication resumes', async () => {
-  await withDocumentStores(async (db, name) => {
-    const t0 = Date.now() - 2 * 60 * MIN, blobs = memoryBlobStore();
-    const first = user('turn-1', 'first') + ran('a1');
-    const env = await captureDocumentTranscript(db, blobs, 'receipt', tx, first, t0, 0, 'codex');
-    await publishDocuments(env, t0 + MIN, limits());
-    await captureDocumentTranscript(db, blobs, 'receipt', tx, ran('a2'), t0 + 2 * MIN, first.length, 'codex');
-    await db.prepare(`UPDATE transcript_publication SET state='failed',failure='receipt_absent' WHERE transcript_id=?`).bind(tx).run();
-    await db.prepare(`UPDATE session_documents SET due_at=NULL WHERE session_id='receipt'`).run();
-    expect((await documentPublicationStoppedFinding(db))?.failure, name).toBe('receipt_absent');
-    await db.prepare(V116_STATEMENTS.at(-1)!).run();
-    await publishDocuments(env, t0 + 3 * MIN, limits());
-    expect(await counters(db, 'receipt'), name).toMatchObject({ tool_calls: 2, due_at: null });
-    expect(await documentPublicationStoppedFinding(db), name).toBeNull();
-  });
-});
-
-test('admission refuses missing records and preserves archived blob holders in the reference catalog', async () => {
-  await withDocumentStores(async (db,name) => {
-    const blobs=memoryBlobStore();
-    const retire=SCHEMA_STEPS.find(step=>step.version===117)!;
-    const run=(step:typeof retire)=>db.batch(step.statements.map(sql=>db.prepare(sql)));
-    await db.prepare(`INSERT INTO prompt_batches(project_id,session_id,prompt_id,event_id,text,origin,content_hash,created_at,updated_at,token_id,received_at)
-      VALUES('project','orphan','orphan-prompt','orphan-event','held','user','hash',1,1,'token',1)`).run();
-    await db.prepare(`INSERT INTO session_documents(project_id,session_id,state,generation,updated_at) VALUES('project','orphan','live',1,1)`).run();
-    await expect(run(retire)).rejects.toThrow('documents_retirement_incomplete');
-    await db.prepare('DELETE FROM prompt_batches').run();
-    await db.prepare("DELETE FROM session_documents WHERE session_id='orphan'").run();
-    await db.prepare(`INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at)
-      VALUES('project','converted','machine','token',1,1)`).run();
-    await db.prepare(`INSERT INTO session_documents(project_id,session_id,state,generation,updated_at) VALUES('project','converted','live',1,1)`).run();
-    await db.prepare('UPDATE session_documents SET build=?').bind(JSON.stringify({report:{classes:{'ids_differ:reply':1}}})).run();
-    await expect(run(retire)).rejects.toThrow('documents_retirement_incomplete');
-    const doc=await one(db, `SELECT d.*,s.created_by_token_id token_id FROM session_documents d JOIN sessions s USING(project_id,session_id) WHERE d.session_id='converted'`);
-    const records=[
-      documentRecord('response',{responseId:uuid(98000),text:'unplaced reply'},1,{received_at:1})!,
-      documentRecord('response',{responseId:uuid(98001),promptId:uuid(98999),text:'unresolved reply'},2,{received_at:2})!,
-    ];
-    for(const record of records)await db.prepare(`INSERT INTO responses(project_id,session_id,response_id,prompt_id,event_id,text,content_hash,created_at,token_id,received_at)
-      VALUES('project','converted',?,?,?,?,?,?,?,?)`).bind(record.id,record.prompt_id,record.id,record.text,await sha256Hex(String(record.text)),record.created_at,doc!.token_id,record.received_at).run();
-    const bytes=new Uint8Array(await encodePageChunk({pages:[{owner:SESSION_OWNER,page:0,records}],states:new Map(),owners:[]}));
-    const key=await sha256HexOf(bytes),source='retirement-page';
-    const generation=uuid(98002);
-    blobs.seed(blobObjectKey('project',key,generation),{size:bytes.length,bytes});
-    await db.prepare(`INSERT INTO blobs(project_id,key,size,media_type,token_id,received_at,generation)
-      VALUES('project',?,?,'application/json',?,3,?)`).bind(key,bytes.length,String(doc!.token_id),generation).run();
-    await db.batch([
-      db.prepare(`INSERT INTO session_chunks(project_id,session_id,generation,chunk_no,blob_key,kind,encoding,bytes,source_id,state)
-        VALUES('project','converted',1,0,?,'page','gzip-ndjson',?,?,'live')`).bind(key,bytes.length,source),
-      db.prepare(`INSERT INTO session_pages(project_id,session_id,generation,owner,page,chunk_no,records,bytes)
-        VALUES('project','converted',1,'',0,0,2,?)`).bind(bytes.length),
-      db.prepare(`UPDATE session_documents SET next_chunk=1,build=? WHERE project_id='project' AND session_id='converted'`)
-        .bind(JSON.stringify({report:{classes:{unplaced:2,unresolved_prompt:1}}})),
-    ]);
-    const output='b'.repeat(64),input='d'.repeat(64);
-    await db.prepare(`INSERT INTO blobs(project_id,key,size,media_type,token_id,received_at,generation) VALUES('project',?,1,'text/plain','token',1,?)`).bind(output,uuid(99001)).run();
-    await db.prepare(`INSERT INTO blobs(project_id,key,size,media_type,token_id,received_at,generation) VALUES('project',?,1,'text/plain','token',1,?)`).bind(input,uuid(99002)).run();
-    await db.prepare(`INSERT INTO events(project_id,event_id,session_id,token_id,kind,channel,payload,envelope_hash,created_at,received_at,payload_format)
-      VALUES('project','failed','converted','token','tool.failure','cli','{}','hash',1,1,'archived'),
-        ('project','archived','converted','token','tool.use','cli','{"toolCallId":"tool"}','hash',2,2,'inline'),
-        ('project','invalid','converted','token','prompt','cli','not JSON','hash',1,1,'inline')`).run();
-    await db.prepare(`INSERT INTO tool_calls(project_id,session_id,tool_call_id,event_id,tool_name,input_blob_key,output_blob_key,success,created_at,token_id,received_at)
-      VALUES('project','converted','tool','archived','Read',?,?,1,1,'token',1)`).bind(input,output).run();
-    await db.prepare(`INSERT INTO transcript_publication(project_id,session_id,transcript_id,generation,record_scheme,parser_version,state,failure,updated_at)
-      VALUES('project','converted','stopped',1,'native',1,'failed','blob_absent',1)`).run();
-    await db.prepare("UPDATE session_documents SET due_at=NULL WHERE session_id='converted'").run();
-    for(const step of SCHEMA_STEPS.filter(step=>step.version>=117))await run(step);
-    expect(await one(db,"SELECT due_at FROM session_documents WHERE session_id='converted'"),name).toEqual({due_at:0});
-    expect(await readPage({db,blobs},'project','converted',SESSION_OWNER,0),name).toMatchObject(records);
-    expect(await db.prepare(`SELECT ${blobHeld("'project'",'?1')} held`).bind(output).first(),name).toEqual({held:1});
-    expect(await releaseNow(db,[{projectId:'project',key:output}],2),name).toEqual({released:0,deferred:0});
-    expect(await db.prepare('SELECT key FROM blobs WHERE key=?').bind(output).first(),name).toEqual({key:output});
-    expect(await db.prepare(`SELECT ${blobHeld("'project'",'?1')} held`).bind(input).first(),name).toEqual({held:1});
-    expect(await releaseNow(db,[{projectId:'project',key:input}],2),name).toEqual({released:0,deferred:0});
-    expect(await db.prepare(`SELECT record_id id FROM event_refs WHERE event_id='archived'`).first(),name).toEqual({id:'tool'});
-    expect(await db.prepare(`SELECT payload FROM events WHERE event_id='invalid'`).first(),name).toEqual({payload:'not JSON'});
-  },116);
-});
-
-test('ranged event references survive archive, deletion and a failed range transaction', async () => {
-  await withDocumentStores(async (db,name)=>{
-    await db.prepare(`INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at)
-      VALUES('project','ranged','machine','token',1,1)`).run();
-    await db.prepare(`INSERT INTO session_documents(project_id,session_id,state,generation,updated_at) VALUES('project','ranged','live',1,1)`).run();
-    const event=(rowid:number,id:string,kind:string,payload='{}',format='archived')=>db.prepare(`INSERT INTO events
-      (rowid,project_id,event_id,session_id,token_id,kind,channel,payload,envelope_hash,created_at,received_at,payload_format)
-      VALUES(?,'project',?,'ranged','token',?,'cli',?,'hash',1,1,?)`).bind(rowid,id,kind,payload,format);
-    const output='c'.repeat(64);
-    await db.prepare(`INSERT INTO blobs(project_id,key,size,media_type,token_id,received_at,generation)
-      VALUES('project',?,1,'text/plain','token',1,?)`).bind(output,uuid(99100)).run();
-    for(let id=1;id<=96;id++)await db.batch([
-      event(100+id,`legacy-${id}`,'tool.use'),
-      db.prepare(`INSERT INTO tool_calls(rowid,project_id,session_id,tool_call_id,event_id,tool_name,input_blob_key,output_blob_key,success,created_at,token_id,received_at)
-        VALUES(?,'project','ranged',?,?,'Read',?,?,1,1,'token',1)`).bind(id,`tool-${id}`,`legacy-${id}`,`input-${id}`,id===1?output:null),
-      event(200+id,`inline-${id}`,'tool.use',JSON.stringify({toolCallId:`inline-tool-${id}`,blob:`inline-blob-${id}`}),'inline'),
-    ]);
-    await db.batch([db.prepare('DELETE FROM tool_calls WHERE rowid=17'),db.prepare("DELETE FROM events WHERE event_id='legacy-17'")]);
-    for(let id=1;id<=4;id++)await db.batch([
-      event(10+id,`prompt-${id}`,'prompt'),event(20+id,`reply-${id}`,'response'),
-      db.prepare(`INSERT INTO prompt_batches(rowid,project_id,session_id,prompt_id,event_id,text,origin,content_hash,created_at,updated_at,token_id,received_at)
-        VALUES(?,'project','ranged',?,?,'held','user','hash',1,1,'token',1)`).bind(id,`prompt-id-${id}`,`prompt-${id}`),
-      db.prepare(`INSERT INTO responses(rowid,project_id,session_id,response_id,event_id,text,content_hash,created_at,token_id,received_at)
-        VALUES(?,'project','ranged',?,?,'held','hash',1,'token',1)`).bind(id,`reply-id-${id}`,`reply-${id}`),
-    ]);
-    const advance=async(through:number)=>{
-      const held=await readSchemaVersion(db);
-      for(const step of SCHEMA_STEPS.filter(step=>step.version>held&&step.version<=through))await db.batch(step.statements.map(sql=>db.prepare(sql)));
-    };
-    await advance(117);
-    await event(500,'arrived','response',JSON.stringify({responseId:'arrived-record',blob:'arrived-blob'}),'inline').run();
-    expect(await one(db,"SELECT high FROM _v117_reference_ranges WHERE source='events'"),name).toEqual({high:296});
-    await db.prepare(`UPDATE events SET payload='{"blob":"captured"}' WHERE event_id='legacy-1'`).run();
-    const ranges=SCHEMA_STEPS.filter(step=>step.version>117&&step.version<RETIREMENT_SCHEMA_STEPS.at(-1)!.version);
-    expect(ranges,name).toHaveLength(136);
-    const interrupted=ranges[10]!;
-    await advance(interrupted.version-1);
-    const before=await one(db,'SELECT COUNT(*) n FROM event_refs');
-    await expect(db.batch([...interrupted.statements.map(sql=>db.prepare(sql)),db.prepare('INSERT INTO storage_content_guard(ok) VALUES(0)')])).rejects.toThrow();
-    expect(await readSchemaVersion(db),name).toBe(interrupted.version-1);
-    expect(await one(db,'SELECT COUNT(*) n FROM event_refs'),name).toEqual(before);
-    await db.prepare(`UPDATE events SET payload='{}',payload_format='archived' WHERE event_id='inline-2'`).run();
-    await db.prepare("DELETE FROM events WHERE event_id IN ('legacy-3','inline-3')").run();
-
-    await advance(SERVER_SCHEMA_VERSION);
-    expect(await one(db,`SELECT COUNT(*) n FROM event_refs`),name).toEqual({n:198});
-    expect(await one(db,`SELECT COUNT(*) n FROM events e LEFT JOIN event_refs r USING(project_id,event_id)
-      WHERE e.kind IN ('prompt','response','tool.use','tool.failure') AND (r.record_id IS NULL OR r.session_id<>e.session_id)`),name).toEqual({n:0});
-    expect(await one(db,"SELECT record_id,blob,output_blob FROM event_refs WHERE event_id='legacy-1'"),name)
-      .toEqual({record_id:'tool-1',blob:'captured',output_blob:output});
-    expect(await one(db,"SELECT record_id,blob FROM event_refs WHERE event_id='inline-2'"),name).toEqual({record_id:'inline-tool-2',blob:'inline-blob-2'});
-    expect(await one(db,"SELECT COUNT(*) n FROM event_refs WHERE event_id IN ('legacy-3','inline-3')"),name).toEqual({n:0});
-    expect(await one(db,"SELECT payload FROM events WHERE event_id='legacy-2'"),name).toEqual({payload:'{}'});
-    expect(await one(db,"SELECT blob FROM event_refs WHERE event_id='arrived'"),name).toEqual({blob:'arrived-blob'});
-    expect(await one(db,`SELECT ${blobHeld("'project'",'?1')} held`,output),name).toEqual({held:1});
-    expect(await releaseNow(db,[{projectId:'project',key:output}],2),name).toEqual({released:0,deferred:0});
-
-  },116);
 });

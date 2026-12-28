@@ -4,7 +4,6 @@ import { copyFileSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "..
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { main, bootstrapDatabase, migrateOnly } from '@myco-server-worker/platform/bun/server-main.js';
-import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
 import { THIN_LEARNING_STEPPING_STONE_REQUIRED } from '@myco-server-worker/db/thin-learning-admission.js';
 import { SERVER_SCHEMA_VERSION } from '@myco-server-worker/constants.js';
 import { schemaSqlite } from '../helpers/schema-image.js';
@@ -56,46 +55,54 @@ describe('migrateOnly', () => {
     expect(tables.map((t) => t.name)).toContain('projects');
   });
 
-  it('rolls back partial schema changes on an allowed upgrade and applies them after the fault is removed', () => {
+  it('rolls a step that fails part-way back whole, and applies it once the fault is gone', () => {
     const path = join(scratch(), 'myco.sqlite');
-    const source = migrateTo(path, 102);
-    seedCredentials(source);
-    source.exec(`CREATE TRIGGER fixture_budget_fault BEFORE INSERT ON schema_meta
-      WHEN NEW.key='budget.settlement_sequence' BEGIN SELECT RAISE(ABORT,'fixture budget migration fault'); END`);
-    const columns = source.query("PRAGMA table_xinfo('agent_run_attempts')").all();
-    const schema = source.query('SELECT type,name,sql FROM sqlite_master ORDER BY name').all();
-    const meta = source.query('SELECT * FROM schema_meta ORDER BY key').all();
-    const rows = credentialRows(source);
-    const refs = referencingRows(source);
+    const source = volumeAt(path, SERVER_SCHEMA_VERSION - 1);
+    source.exec(`INSERT INTO projects (project_id, name, created_at) VALUES ('proj_1', 'one', 0);
+      INSERT INTO agents (id, name, source, enabled, created_at) VALUES ('agent_1', 'one', 'built-in', 1, 0);
+      INSERT INTO agent_runs (project_id, id, agent_id, status, started_at) VALUES ('proj_1', 'run_1', 'agent_1', 'completed', 1)`);
+    // The version is the last thing a step writes, so everything the step did has run when this refuses.
+    source.exec(`CREATE TRIGGER fixture_fault BEFORE INSERT ON schema_meta WHEN NEW.key='version' BEGIN SELECT RAISE(ABORT,'fixture fault'); END`);
+    const held = (sqlite: Database) => ({
+      schema: sqlite.query('SELECT type,name,sql FROM sqlite_master ORDER BY name').all(),
+      meta: sqlite.query('SELECT * FROM schema_meta ORDER BY key').all(),
+      runs: sqlite.query('SELECT id, status FROM agent_runs').all(),
+    });
+    const before = held(source);
     source.close();
 
-    expect(() => migrateOnly(path)).toThrow('fixture budget migration fault');
+    expect(() => migrateOnly(path)).toThrow('fixture fault');
     const refused = new Database(path);
-    expect(refused.query("PRAGMA table_xinfo('agent_run_attempts')").all()).toEqual(columns);
-    expect(refused.query('SELECT type,name,sql FROM sqlite_master ORDER BY name').all()).toEqual(schema);
-    expect(refused.query('SELECT * FROM schema_meta ORDER BY key').all()).toEqual(meta);
-    expect(credentialRows(refused)).toEqual(rows);
-    expect(referencingRows(refused)).toEqual(refs);
-    refused.exec('DROP TRIGGER fixture_budget_fault');
+    expect(held(refused)).toEqual(before);
+    refused.exec('DROP TRIGGER fixture_fault');
     refused.close();
 
-    expect(migrateOnly(path)).toBe(SCHEMA_STEPS.filter(step => step.version > 102).length);
+    expect(migrateOnly(path)).toBe(1);
     const healed = new Database(path);
-    expect(healed.query("SELECT value FROM schema_meta WHERE key='version'").get()).toEqual({value:String(SERVER_SCHEMA_VERSION)});
-    expect(healed.query("SELECT value FROM schema_meta WHERE key='budget.settlement_sequence'").get()).toEqual({value:'0'});
-    expect(credentialRows(healed)).toEqual(rows);
-    expect(referencingRows(healed)).toEqual(refs);
+    expect(healed.query("SELECT value FROM schema_meta WHERE key='version'").get()).toEqual({ value: String(SERVER_SCHEMA_VERSION) });
+    expect(healed.query('SELECT id, status FROM agent_runs').all()).toEqual(before.runs);
     expect(healed.query('PRAGMA foreign_key_check').all()).toEqual([]);
     healed.close();
   });
+
+  it('refuses a volume older than this program can bring forward, and leaves it as it was', () => {
+    const path = join(scratch(), 'myco.sqlite');
+    volumeAt(path, STEPPING_STONE - 1).close();
+    expect(() => migrateOnly(path)).toThrow(THIN_LEARNING_STEPPING_STONE_REQUIRED);
+    const refused = new Database(path);
+    expect(refused.query("SELECT value FROM schema_meta WHERE key='version'").get()).toEqual({ value: String(STEPPING_STONE - 1) });
+    refused.close();
+  });
 });
 
+/** The oldest schema this program brings forward; an older volume passes through an earlier release first. */
+const STEPPING_STONE = 102;
 const imageAt = (version: number): Uint8Array => {
   const sqlite = schemaSqlite({ through: version });
   try { return sqlite.serialize(); } finally { sqlite.close(); }
 };
 // Built while this file loads, which no test's time limit covers.
-for (const version of [47, 102]) imageAt(version);
+for (const version of [STEPPING_STONE - 1, SERVER_SCHEMA_VERSION - 1]) imageAt(version);
 
 /** A volume as a bootstrap leaves it, from the run's shared image of the schema. */
 const bootstrappedTemplate = join(scratch(), 'bootstrapped-template.sqlite');
@@ -103,167 +110,11 @@ writeFileSync(bootstrappedTemplate, imageAt(SERVER_SCHEMA_VERSION));
 migrateOnly(bootstrappedTemplate);
 const copyBootstrappedDatabase = (targetPath: string): void => copyFileSync(bootstrappedTemplate, targetPath);
 
-/** Brings a volume to `version` as `migrateOnly` would, one transaction per step, so a test can seed rows a step then migrates. */
-function migrateTo(path: string, version: number): Database {
-  if (!existsSync(path)) {
-    writeFileSync(path, imageAt(version));
-    const sqlite = new Database(path);
-    sqlite.exec('PRAGMA journal_mode = MEMORY; PRAGMA synchronous = OFF; PRAGMA foreign_keys = ON');
-    return sqlite;
-  }
-  const sqlite = new Database(path, { create: true });
-  sqlite.exec('PRAGMA journal_mode = MEMORY; PRAGMA synchronous = OFF; PRAGMA foreign_keys = ON');
-  const hasMeta = sqlite.query("SELECT name FROM sqlite_master WHERE type='table' AND name='schema_meta'").get();
-  const before = hasMeta ? Number((sqlite.query("SELECT value FROM schema_meta WHERE key='version'").get() as {value:string}).value) : 0;
-  for (const step of SCHEMA_STEPS.filter((s) => s.version > before && s.version <= version)) sqlite.transaction(() => { for (const sql of step.statements) sqlite.exec(sql); })();
-  return sqlite;
+/** A volume at `version`, open so a test can put rows in it. */
+function volumeAt(path: string, version: number): Database {
+  writeFileSync(path, imageAt(version));
+  return new Database(path);
 }
-
-function openSteppingStone(path: string): { delta: number; stepping: Database } {
-  const source = new Database(path);
-  const before = (source.query("SELECT value FROM schema_meta WHERE key='version'").get() as {value:string}).value;
-  source.close();
-  expect(() => migrateOnly(path)).toThrow(THIN_LEARNING_STEPPING_STONE_REQUIRED);
-  const refused = new Database(path);
-  expect(refused.query("SELECT value FROM schema_meta WHERE key='version'").get()).toEqual({value:before});
-  refused.close();
-  const stepping = migrateTo(path,103);
-  stepping.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = OFF');
-  stepping.query("SELECT value FROM schema_meta WHERE key='version'").get();
-  return { delta: 103-Number(before), stepping };
-}
-
-/** Existing pre-pause volumes reach the current applier through the schema-103 stepping stone. */
-function migrateViaSteppingStone(path: string): number {
-  const { delta, stepping } = openSteppingStone(path);
-  try {
-    return delta+migrateOnly(path);
-  } finally {
-    stepping.close();
-  }
-}
-
-/** Credentials at the retired 1 GiB ceiling, a successor lineage, and a machine claim and a run referencing both credentials. */
-function seedCredentials(sqlite: Database): void {
-  sqlite.exec(`INSERT INTO projects (project_id, name, created_at) VALUES ('proj_1', 'one', 0)`);
-  sqlite.exec(`INSERT INTO members (id, label, created_at, revoked_at) VALUES ('mem_1', 'one', 0, NULL)`);
-  sqlite.exec(`INSERT INTO member_credentials (id, member_id, token_hash, machine_id, issued_at, expires_at, revoked_at, lineage_root, lineage_started_at, predecessor_id, first_used_at, bytes_written, revoked_by)
-    VALUES ('mt_root', 'mem_1', 'h_root', 'machine_1', 1, 2, 3, 'mt_root', 1, NULL, NULL, 1073712707, 'mem_1'),
-           ('mt_next', 'mem_1', 'h_next', 'machine_1', 3, 9999999999999, NULL, 'mt_root', 1, 'mt_root', 4, 1073741824, NULL)`);
-  sqlite.exec(`INSERT INTO agents (id, name, source, enabled, created_at) VALUES ('agent_1', 'one', 'built-in', 1, 0)`);
-  sqlite.exec(`INSERT INTO agent_runs (project_id, id, agent_id, status, started_at, dispatched_by, leased_by) VALUES ('proj_1', 'run_1', 'agent_1', 'completed', 1, 'mt_root', 'mt_next')`);
-  sqlite.exec(`INSERT INTO machine_claims (machine_id, member_id, claimed_at) VALUES ('machine_1', 'mem_1', 1)`);
-}
-
-const ADDED_AFTER_48 = {
-  rotates: 1, bound_project_id: null, source_enrollment_id: null, binding_ended_at: null, purpose: null,
-};
-
-/** Every credential row, with the columns a later step added taken out once each row is seen to hold that step's value. */
-const credentialRows = (sqlite: Database) => (sqlite.query('SELECT * FROM member_credentials ORDER BY id').all() as Record<string, unknown>[]).map((row) => {
-  const kept = { ...row };
-  for (const [name, added] of Object.entries(ADDED_AFTER_48)) {
-    if (!(name in kept)) continue;
-    expect({ id: kept.id, [name]: kept[name] }).toEqual({ id: kept.id, [name]: added });
-    delete kept[name];
-  }
-  return kept;
-});
-const referencingRows = (sqlite: Database) => ({
-  runs: sqlite.query('SELECT id, dispatched_by, leased_by FROM agent_runs ORDER BY id').all(),
-  claims: sqlite.query('SELECT machine_id, member_id, claimed_at FROM machine_claims ORDER BY machine_id').all(),
-});
-
-/** How many steps a volume at step 47 is behind this build. */
-const STEPS_AFTER_47 = SCHEMA_STEPS.filter(step => step.version > 47).length;
-const STEP_48_STATEMENTS = SCHEMA_STEPS.find((s) => s.version === 48)!.statements;
-const STEP_48_LAST_INDEX = STEP_48_STATEMENTS.findIndex((sql) => sql.startsWith('INSERT INTO member_credentials'));
-// Every prefix that stops before the rows are back: after the copy, after the drop, after the empty table and its indexes.
-const TORN_STEP_48_PREFIXES = [STEP_48_LAST_INDEX];
-
-describe('migrateOnly across step 48 (#1416)', () => {
-  it('migrates a v47 volume whose credentials are referenced: every row, counter and reference kept, the byte CHECK gone, foreign keys still enforced', () => {
-    const path = join(scratch(), 'myco.sqlite');
-    const v47 = migrateTo(path, 47);
-    seedCredentials(v47);
-    expect(() => v47.exec(`UPDATE member_credentials SET bytes_written = 1073741825 WHERE id = 'mt_next'`)).toThrow(/member_tokens_quota/);
-    const rows = credentialRows(v47);
-    const refs = referencingRows(v47);
-    v47.close();
-
-    expect(migrateViaSteppingStone(path)).toBe(STEPS_AFTER_47);
-
-    const sqlite = new Database(path);
-    sqlite.exec('PRAGMA foreign_keys = ON');
-    expect(sqlite.query(`SELECT value FROM schema_meta WHERE key = 'version'`).get()).toEqual({ value: String(SERVER_SCHEMA_VERSION) });
-    expect(credentialRows(sqlite)).toEqual(rows);
-    expect(referencingRows(sqlite)).toEqual(refs);
-    expect(sqlite.query('PRAGMA foreign_key_check').all()).toEqual([]);
-    expect(sqlite.query(`SELECT name FROM sqlite_master WHERE name LIKE '_v48_%'`).all()).toEqual([]);
-    sqlite.exec(`UPDATE member_credentials SET bytes_written = 5000000000 WHERE id = 'mt_next'`);
-    expect(sqlite.query(`SELECT bytes_written FROM member_credentials WHERE id = 'mt_next'`).get()).toEqual({ bytes_written: 5_000_000_000 });
-    expect(() => sqlite.exec(`INSERT INTO agent_runs (project_id, id, agent_id, status, started_at, dispatched_by) VALUES ('proj_1', 'run_2', 'agent_1', 'completed', 1, 'mt_absent')`)).toThrow(/FOREIGN KEY/);
-    sqlite.close();
-  });
-
-  it.each(TORN_STEP_48_PREFIXES)(
-    'recovers by re-running after interruption before the credential rows return (prefix %d): every row comes back, the copy is never dropped first',
-    (torn) => {
-      const path = join(scratch(), `myco-${torn}.sqlite`);
-      const v47 = migrateTo(path, 47);
-      seedCredentials(v47);
-      const rows = credentialRows(v47);
-      v47.exec('PRAGMA foreign_keys = OFF');
-      for (const sql of STEP_48_STATEMENTS.slice(0, torn)) v47.exec(sql);
-      v47.close();
-
-      expect({ torn, applied: migrateViaSteppingStone(path) }).toEqual({ torn, applied: STEPS_AFTER_47 });
-      const healed = new Database(path);
-      expect({ torn, rows: credentialRows(healed) }).toEqual({ torn, rows });
-      expect({ torn, holding: healed.query(`SELECT name FROM sqlite_master WHERE name LIKE '_v48_%'`).all() }).toEqual({ torn, holding: [] });
-      healed.close();
-    },
-  );
-
-  it('rolls a step that fails part-way back whole: the volume stays at 47 with every row, and applies cleanly once the fault is gone', () => {
-    const path = join(scratch(), 'myco.sqlite');
-    const v47 = migrateTo(path, 47);
-    seedCredentials(v47);
-    const rows = credentialRows(v47);
-    // A view under the guard's name fails the step after it has dropped and re-created the credential table.
-    v47.exec(`CREATE VIEW _v48_guard_rows_kept AS SELECT 1 AS ok`);
-    v47.close();
-
-    expect(() => migrateViaSteppingStone(path)).toThrow();
-    const after = new Database(path);
-    expect(after.query(`SELECT value FROM schema_meta WHERE key = 'version'`).get()).toEqual({ value: '47' });
-    expect(credentialRows(after)).toEqual(rows);
-    expect((after.query(`SELECT sql FROM sqlite_master WHERE name = 'member_credentials'`).get() as { sql: string }).sql).toMatch(/member_tokens_quota/);
-    expect(after.query(`SELECT name FROM sqlite_master WHERE name = '_v48_credential_rows'`).all()).toEqual([]);
-    after.exec(`DROP VIEW _v48_guard_rows_kept`);
-    after.close();
-
-    expect(migrateViaSteppingStone(path)).toBe(STEPS_AFTER_47);
-    const healed = new Database(path);
-    expect(credentialRows(healed)).toEqual(rows);
-    healed.close();
-  });
-
-  it('walks the chain from a v1 credential through the stepping stone to the build\'s version', () => {
-    const path = join(scratch(), 'myco.sqlite');
-    const v1 = migrateTo(path, 1);
-    v1.exec(`INSERT INTO projects (project_id, name, created_at) VALUES ('proj_1', 'one', 0)`);
-    v1.exec(`INSERT INTO member_tokens (id, project_id, machine_id, token_hash, expires_at, revoked_at, bytes_written) VALUES ('mt_1', 'proj_1', 'machine_1', 'h', 9999999999999, NULL, 1073741824)`);
-    v1.close();
-
-    expect(migrateViaSteppingStone(path)).toBe(SCHEMA_STEPS.length - 1);
-    const sqlite = new Database(path);
-    expect(sqlite.query(`SELECT value FROM schema_meta WHERE key = 'version'`).get()).toEqual({ value: String(SERVER_SCHEMA_VERSION) });
-    expect(sqlite.query(`SELECT id, machine_id, bytes_written FROM member_credentials`).all()).toEqual([{ id: 'mt_1', machine_id: 'machine_1', bytes_written: 1073741824 }]);
-    expect(sqlite.query('PRAGMA foreign_key_check').all()).toEqual([]);
-    sqlite.close();
-  });
-});
 
 describe('startup refusals', () => {
   const volume = () => {

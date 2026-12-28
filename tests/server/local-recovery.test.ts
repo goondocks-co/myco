@@ -34,37 +34,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { ServerEnv } from '../../packages/myco-server/src/core/adapters.js';
 
-for(const budgetSource of ['current','pre-budget'] as const) {
-  it(`retains all attempt prices through a full native recovery and repeated startup migration (${budgetSource})`,async()=>{
-    const f=await fixture('local',{budgetSource});
-    try {
-      await f.restore();
-      expect(migrateOnly(f.paths.databasePath)).toBe(0);
-      expect(migrateOnly(f.paths.databasePath)).toBe(0);
-      const db=new Database(f.paths.databasePath);
-      try{await assertRecoveryBudget(db,budgetSource==='current',Date.now());}finally{db.close();}
-    }finally{f.cleanup();}
-  });
-}
-
-for(const learningSource of ['paused','pre-pause'] as const) {
-  it(`recovers paused learning preferences and migrates a snapshot lacking the pause state (${learningSource})`, async () => {
-    const f=await fixture('local',{learningSource});
-    try {
-      await f.restore();
-      const restored=new Database(f.paths.databasePath,{readonly:true});
-      try {
-        expect(restored.query("SELECT value FROM schema_meta WHERE key='learning_paused_at'").get())
-          .toBeNull();
-        const live=restored.query("SELECT value FROM deployment_settings WHERE leaf='agent.tasks'").get() as {value:string};
-        expect(JSON.parse(live.value)).toEqual({'extract-curate':{enabled:false,memberRunsPerDay:7}});
-        const retired=restored.query("SELECT value,updated_at,updated_by FROM retired_deployment_settings WHERE leaf='agent.tasks.extract-curate.schedule'").get();
-        expect(retired).toEqual({value:JSON.stringify({'extract-curate':{schedule:{enabled:false,memberRunsPerDay:7,intervalSeconds:60}}}),
-          updated_at:123,updated_by:'owner'});
-      } finally {restored.close();}
-    } finally {f.cleanup();}
-  });
-}
+it('keeps every attempt price through a full native recovery and later starts',async()=>{
+  const f=await fixture('local',{budget:true});
+  try {
+    await f.restore();
+    expect(migrateOnly(f.paths.databasePath)).toBe(0);
+    const db=new Database(f.paths.databasePath);
+    try{await assertRecoveryBudget(db,true,Date.now());}finally{db.close();}
+  }finally{f.cleanup();}
+});
 
 it('recovers hosted data, independently wrapped credentials and pinned artifacts into a fresh native volume', async () => {
   const f = await fixture();

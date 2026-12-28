@@ -105,7 +105,7 @@ test.skipIf(process.platform === 'win32')('a stopped run ends the file it was ru
   while (!fs.existsSync(pid) || fs.readFileSync(pid, 'utf8') === '') await Bun.sleep(50);
   child.kill('SIGTERM');
   expect((await done).status).toBe(143);
-  expect(alive(Number(fs.readFileSync(pid, 'utf8')))).toBe(false);
+  while (alive(Number(fs.readFileSync(pid, 'utf8')))) await Bun.sleep(50); // The kill is sent before the run ends, and takes a moment.
   expect(fs.readdirSync(temp)).toEqual([]);
 });
 
