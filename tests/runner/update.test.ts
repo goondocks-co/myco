@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { afterRunnerUpdate, outsideRunnerUpdate, createRunnerUpdateController, runnerUpdateStatePath, cleanupRunnerUpdateGuardian, readRunnerUpdateState, strictRunnerReleaseProbe, startedBeforeThisBoot, withRunnerUpdateState, type RunnerUpdateDeps } from '../../packages/myco/src/runner/update.js';
+import { afterRunnerUpdate, outsideRunnerUpdate, createRunnerUpdateController, runnerUpdateStatePath, cleanupRunnerUpdateGuardian, readRunnerUpdateState, strictRunnerReleaseProbe, startedBeforeThisBoot, runnerUpdateHealthReady, RUNNER_UPDATE_PROBATION_MS, withRunnerUpdateState, type RunnerUpdateDeps } from '../../packages/myco/src/runner/update.js';
 import { HELPER_INSTALLATION_WAIT_MS, runRunnerUpdateHelper } from '../../packages/myco/src/runner/update-helper.js';
 import { writeInstallMarker, versionBinaryPath } from '../../packages/myco/src/install/managed-binary.js';
 import { setUpdatePreferences } from '../../packages/myco/src/member/automatic-update-state.js';
@@ -1299,8 +1299,15 @@ it('holds a restart of the computer against no release on trial, and still refus
     f.controller.startup();
     return readRunnerUpdateState(f.home).transaction!;
   };
-  const after = startedAfter({ phase: 'probation', startAttempts: 2, startedPid: process.pid, startedBoot: { boot: 'an earlier boot', at: 1, when: 1 }, contactAt: 900_000, firstClaimAt: 900_000, withoutWork: { since: 1, reason: 'no work from its server' } });
-  expect([after.healthRefusal, after.contactAt, after.firstClaimAt, after.withoutWork]).toEqual([undefined, undefined, undefined, undefined]);
+  const after = startedAfter({ phase: 'probation', startAttempts: 2, startedPid: process.pid, startedBoot: { boot: 'an earlier boot', at: 1, when: 1 }, contactAt: 900_000, firstClaimAt: 900_000, completedClaimAt: 900_000, withoutWork: { since: 1, reason: 'no work from its server' } });
+  expect([after.healthRefusal, after.firstClaimAt, after.completedClaimAt, after.withoutWork]).toEqual([undefined, undefined, undefined, undefined]);
+  // It had reached its server: without a network after the restart, the trial still ends when its time is over, and not before.
+  expect([RUNNER_UPDATE_PROBATION_MS - 1, RUNNER_UPDATE_PROBATION_MS].map(later => runnerUpdateHealthReady(after, 1_000_000 + later))).toEqual([false, true]);
+  // A job done counts also when the clock went back meanwhile; a server that now gives no work starts the time again, and does not leave the trial without an end.
+  expect(runnerUpdateHealthReady({ ...after, completedClaimAt: 1 }, 1_000_000)).toBe(true);
+  f.advance();
+  f.controller.acknowledgeHealthy(false);
+  expect([0, 31_000].map(later => runnerUpdateHealthReady(readRunnerUpdateState(f.home).transaction!, 1_000_000 + RUNNER_UPDATE_PROBATION_MS + later))).toEqual([false, true]);
   expect(startedAfter({ startedPid: process.pid + 1 }).healthRefusal).toContain('repeatedly restarted');
 });
 
@@ -1322,6 +1329,11 @@ it('keeps probation and its open claim recoverable beyond the old guardian cap',
   f.advance();
   expect(await f.controller.idle()).toBe('continue');
   expect(f.recoveries()).toBe(2);
+  // Its outcome was never accepted: once the job is over, the trial's time ends it.
+  const ready = () => runnerUpdateHealthReady(readRunnerUpdateState(f.home).transaction!, 1_000_000 + RUNNER_UPDATE_PROBATION_MS);
+  expect(ready()).toBe(false);
+  f.controller.endClaim();
+  expect(ready()).toBe(true);
 });
 
 it('automatically restores an exhausted rollback after installation contention outlasts its wait window', async () => {

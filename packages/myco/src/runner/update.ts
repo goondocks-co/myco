@@ -155,7 +155,7 @@ function hasAuthenticatedContact(tx: RunnerUpdateTransaction): boolean {
 /** A runner whose server gives it no work has contact but is not healthy, unless a person chose to run ahead of it. */
 export function runnerUpdateHealthReady(tx: RunnerUpdateTransaction, at: number): boolean {
   return tx.healthRefusal === undefined && (tx.phase === 'healthy' || (tx.phase === 'probation' && finite(tx.contactAt)
-    && ((finite(tx.completedClaimAt) && tx.completedClaimAt >= tx.contactAt)
+    && (finite(tx.completedClaimAt)
       || (tx.firstClaimAt === undefined && at - tx.contactAt >= RUNNER_UPDATE_PROBATION_MS))));
 }
 function finishTaskRefresh(state: RunnerUpdateState, tx: RunnerUpdateTransaction): void {
@@ -167,9 +167,8 @@ export function finishRunnerUpdate(tx: RunnerUpdateTransaction, result: RunnerUp
   return withState(tx.home, state => {
     if (state.transaction?.id !== tx.id) return false;
     reason ??= state.transaction.withoutWork?.reason;
-    if (result === 'updated' && !tx.taskOnly && !runnerUpdateHealthReady(state.transaction, at)) {
-      throw new Error('runner update health changed before completion');
-    }
+    // A job that began, or an answer that came, since the caller looked: the trial goes on.
+    if (result === 'updated' && !tx.taskOnly && !runnerUpdateHealthReady(state.transaction, at)) return false;
     if (!tx.taskOnly || result !== 'updated') (state.lastResults ??= {})[tx.serverUrl] = {
       ...(tx.requestId ? { requestId: tx.requestId } : {}), ...(tx.attemptId ? { attemptId: tx.attemptId } : {}),
       fromVersion: tx.fromVersion, toVersion: tx.toVersion, result, ...(reason ? { reason } : {}), at,
@@ -674,6 +673,7 @@ export interface RunnerUpdateController {
   startup(): void;
   acknowledgeHealthy(takesWork?: boolean): void;
   recordClaim(completed?: boolean): void;
+  endClaim(): void;
   /** `serverBehind` is whether the server refused this release for being newer than itself. */
   recordHealthRefusal(reason: string, serverBehind?: boolean): void;
   recordRuntimeCapability(holder: { pid: number; startedAt: number }): void;
@@ -957,7 +957,9 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
       if (ownsTransaction(tx)) {
         if (startedBeforeThisBoot(tx)) {
           // The computer restarted, not the release: this start is held against nothing, and its trial begins again.
-          delete tx.contactAt; delete tx.firstClaimAt;
+          // The contact it made before stands, so a computer that comes up without its network still ends the trial.
+          if (hasAuthenticatedContact(tx)) tx.contactAt = now();
+          delete tx.firstClaimAt; delete tx.completedClaimAt;
           // A refusal already made keeps the reason it was made for.
           if (tx.healthRefusal === undefined) delete tx.withoutWork;
           if (tx.deadlineAt !== undefined) tx.deadlineAt = Math.max(tx.deadlineAt, now() + TX_DEADLINE_MS);
@@ -975,8 +977,14 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
         tx.phase = 'probation'; tx.startedPid = process.pid;
         if (takesWork) delete tx.withoutWork;
         else tx.withoutWork ??= { since: now(), reason: runnerAheadWords(state.servers?.[serverUrl]?.target ?? null) };
-        if (takesWork || tx.aheadOfServer) tx.contactAt ??= now();
-        else if (now() - tx.withoutWork!.since >= RUNNER_UPDATE_PROBATION_MS) tx.healthRefusal = tx.withoutWork!.reason;
+        // Contacts are made between jobs, so none is running now, also where its end could not be written.
+        delete tx.firstClaimAt;
+        if (takesWork || tx.aheadOfServer) tx.contactAt = Math.min(tx.contactAt ?? now(), now());
+        else {
+          // While its server gives no work the time starts again with every answer. It has a start all the same: a trial without one never ends.
+          tx.contactAt = now();
+          if (now() - tx.withoutWork!.since >= RUNNER_UPDATE_PROBATION_MS) tx.healthRefusal = tx.withoutWork!.reason;
+        }
         return tx.id;
       }
       return undefined;
@@ -990,6 +998,10 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
         if (completed) tx.completedClaimAt = now();
       }
     });
+  };
+  /** The job is over, whether or not the server took its outcome: the trial's time decides again. */
+  const endClaim = (): void => {
+    changeState(state => { if (ownsTransaction(state.transaction)) delete state.transaction.firstClaimAt; });
   };
   const recordHealthRefusal = (reason: string, serverBehind = false): void => {
     changeState(state => { const tx = state.transaction;
@@ -1404,7 +1416,7 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
     statusPayload: () => payload(inspectState(home).state),
     hasLiveDownload: () => liveDownload(inspectState(home).state) !== undefined,
     onContact: guard(onContact, () => undefined), underWay, available, asked: guard(asked, async () => false), startup: guard(startup, () => undefined),
-    acknowledgeHealthy: guard(acknowledgeHealthy, () => undefined), recordClaim: guard(recordClaim, () => undefined),
+    acknowledgeHealthy: guard(acknowledgeHealthy, () => undefined), recordClaim: guard(recordClaim, () => undefined), endClaim: guard(endClaim, () => undefined),
     recordHealthRefusal: guard(recordHealthRefusal, () => undefined), recordRuntimeCapability: guard(recordRuntimeCapability, () => undefined), queueManual, queueLocal,
     check, declined, follows,
     idle: async (handoff, signal) => {
