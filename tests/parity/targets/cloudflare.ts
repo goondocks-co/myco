@@ -1,10 +1,12 @@
 import { budgetMigration } from '@myco-server-worker/db/meta/budget-activation.js';
+import { Database } from 'bun:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { createRequire } from 'node:module';
 import {build as buildObservedWorker} from 'esbuild';
 import { renderMigrationFiles } from '@myco-server-worker/db/migrate.js';
+import { restampCopy } from '../../myco-server/helpers/schema-image.js';
 import { devSession } from './dev-session.ts';
 import { localD1File, migrationFilesOf, upgradeSplit } from '../schema-upgrade.ts';
 import { carryToPreviousSchema } from '../schema-carry.ts';
@@ -25,7 +27,11 @@ export const PARITY_TELEMETRY_ALIASES = ['./telemetry.js', '../telemetry.js', '.
 let session: ReturnType<typeof devSession> | undefined;
 export async function stopCloudflareRuntime(): Promise<void> {
   try { await session?.close(); }
-  finally { session = undefined; }
+  finally {
+    session = undefined;
+    if (migratedStore !== undefined) fs.rmSync(path.dirname(migratedStore), { recursive: true, force: true });
+    migratedStore = undefined;
+  }
 }
 
 // Every spawned process, killed at exit: a beforeAll timeout aborts the hook
@@ -70,24 +76,8 @@ export function entryConfig(config: string, main: string | undefined): string {
   return config.replace(pattern, `main = ${JSON.stringify(main)}`);
 }
 
-/** How many times a `d1 execute` refused by the file lock is asked again. */
-export const LOCKED_RETRIES = 5;
-/** The first backoff; each retry waits twice the last. */
-export const LOCKED_BACKOFF_MS = 100;
-const SQL_PROGRESS_INTERVAL_MS = 30_000;
-
-/**
- * How long to wait before asking again, or null to raise what the command said.
- *
- * The dev worker holds the local D1 file, and a `d1 execute` issued while it is
- * writing is refused rather than queued. Every other failure is the scenario's
- * to see at once.
- */
-export function lockedRetryWaitMs(said: string, attempt: number): number | null {
-  const locked = /database is locked|SQLITE_BUSY/i.test(said);
-  if (!locked || attempt >= LOCKED_RETRIES) return null;
-  return LOCKED_BACKOFF_MS * 2 ** attempt;
-}
+/** The local D1 store as Wrangler left it after applying every migration, for the boots that follow the first in this process. */
+let migratedStore: string | undefined;
 
 /** What a scenario that needs its own boot may change about the Worker it runs against. */
 export interface CloudflareBootOptions {
@@ -136,32 +126,16 @@ export async function bootCloudflare(options: CloudflareBootOptions = {}): Promi
   const configTail = `\n[alias]\n${aliases}\n[[secrets_store_secrets]]\nbinding = "SECRET_WRAP_KEY"\nstore_id = "${storeId}"\nsecret_name = "parity-wrap-key"\n`;
   fs.writeFileSync(configPath, config + configTail);
 
-  let completedSqlCommands = 0;
-  let lastSqlProgress = performance.now();
   const d1 = async (command: string, params: readonly unknown[] = []): Promise<string> => {
-    if (started) {
-      const reply = await runtime.command({ op: 'sql', tag, sql: command, params });
-      if (!reply.results) throw new Error('local D1 returned no SQL results');
-      return JSON.stringify(reply.results);
-    }
-    if (params.length > 0) throw new Error('bound SQL runs only against the live local D1');
-    const args = ['d1', 'execute', 'myco-server', '--local', '-c', configName, '--persist-to', persistDir, '--json', '--command', command];
-    for (let attempt = 0; ; attempt += 1) {
-      try {
-        const result = await wrangler(args);
-        completedSqlCommands += 1;
-        const now = performance.now();
-        if (now - lastSqlProgress >= SQL_PROGRESS_INTERVAL_MS) {
-          console.info(`cloudflare parity: ${completedSqlCommands} D1 commands completed`);
-          lastSqlProgress = now;
-        }
-        return result;
-      } catch (error) {
-        const wait = lockedRetryWaitMs((error as Error).message, attempt);
-        if (wait === null) throw error;
-        await Bun.sleep(wait);
-      }
-    }
+    const reply = await runtime.command({ op: 'sql', tag, sql: command, params });
+    if (!reply.results) throw new Error('local D1 returned no SQL results');
+    return JSON.stringify(reply.results);
+  };
+  /** The database file while no Worker holds it; Wrangler's own command takes seconds to start for each statement. */
+  const atRest = <T>(use: (store: Database) => T): T => {
+    if (started) throw new Error('the Worker holds the local D1 file');
+    const store = new Database(localD1File(persistDir));
+    try { return use(store); } finally { store.close(); }
   };
   const workerdSql = async (command: string): Promise<Record<string, unknown>[]> => {
     const output = JSON.parse(await d1(command)) as Array<{ results: Record<string, unknown>[] }>;
@@ -178,10 +152,22 @@ export async function bootCloudflare(options: CloudflareBootOptions = {}): Promi
   let started = false;
   const runtime = session ??= devSession(SERVER_DIR);
   try {
-    await wrangler(['secrets-store', 'secret', 'create', storeId, '--name', 'parity-wrap-key', '--scopes', 'workers', '--value', btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))), '-c', configName, '--persist-to', persistDir]);
-    const schemaFile=path.join(root,'fresh-schema.sql');
-    fs.writeFileSync(schemaFile,renderMigrationFiles().map(file=>file.sql).join('\n'));
-    await wrangler(['d1','execute','myco-server','--local','-c',configName,'--persist-to',persistDir,'--file',schemaFile]);
+    const secret = wrangler(['secrets-store', 'secret', 'create', storeId, '--name', 'parity-wrap-key', '--scopes', 'workers', '--value', btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))), '-c', configName, '--persist-to', persistDir]);
+    const store = path.join(persistDir, 'v3', 'd1');
+    const migrated = async (): Promise<void> => {
+      if (migratedStore === undefined) {
+        const schemaFile = path.join(root, 'fresh-schema.sql');
+        fs.writeFileSync(schemaFile, renderMigrationFiles().map((file) => file.sql).join('\n'));
+        await wrangler(['d1', 'execute', 'myco-server', '--local', '-c', configName, '--persist-to', persistDir, '--file', schemaFile]);
+        const kept = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'myco-parity-schema-')), 'd1');
+        fs.cpSync(store, kept, { recursive: true });
+        migratedStore = kept;
+        return;
+      }
+      fs.cpSync(migratedStore, store, { recursive: true });
+      atRest(restampCopy);
+    };
+    await Promise.all([secret, migrated()]);
     const databaseFile = localD1File(persistDir);
 
     const signIn = async (): Promise<string> => {
@@ -192,16 +178,17 @@ export async function bootCloudflare(options: CloudflareBootOptions = {}): Promi
       if (mintCode !== 0) throw new Error(`mint-local exited ${mintCode}: ${mintEnv}`);
       const token = /MYCO_MEMBER_TOKEN=(\S+)/.exec(mintEnv)?.[1];
       if (token === undefined) throw new Error('mint-local printed no token');
-      await d1(mintSql.split('\n').filter((l) => !l.startsWith('--')).join(' '));
+      atRest((store) => { store.exec(mintSql); });
       return token;
     };
     let token = await signIn();
-    await d1(`UPDATE members SET github_id='${GITHUB_SUB}' WHERE id='${MEMBER_ID}'`);
     // The Project every scenario works in exists from boot, as capture would have created it, so no scenario depends on
     // another having captured into it first.
-    await d1(`INSERT OR IGNORE INTO projects (project_id, name, created_at) VALUES ('${PROJECT_ID}', '${PROJECT_ID}', ${Date.now()})`);
-    const deploymentRows = JSON.parse(await d1("SELECT value FROM schema_meta WHERE key = 'deployment_id'")) as Array<{ results: Array<{ value: string }> }>;
-    const deploymentId = deploymentRows[0]?.results[0]?.value;
+    const deploymentId = atRest((store) => {
+      store.query('UPDATE members SET github_id = ? WHERE id = ?').run(GITHUB_SUB, MEMBER_ID);
+      store.query('INSERT OR IGNORE INTO projects (project_id, name, created_at) VALUES (?, ?, ?)').run(PROJECT_ID, PROJECT_ID, Date.now());
+      return (store.query("SELECT value FROM schema_meta WHERE key = 'deployment_id'").get() as { value?: string } | null)?.value;
+    });
     if (!deploymentId) throw new Error('Cloudflare parity target has no Deployment identity');
 
     const vars = {

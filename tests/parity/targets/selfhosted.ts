@@ -6,8 +6,8 @@ import { Database } from 'bun:sqlite';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { renderMigrationFiles } from '@myco-server-worker/db/migrate.js';
 import { issueMemberToken } from '../../myco-server/helpers/member-token.js';
+import { schemaSqlite } from '../../myco-server/helpers/schema-image.js';
 import { sha256Hex } from '@myco-server-worker/hash.js';
 import { sqliteRelationalStore } from '@myco-server-worker/platform/bun/sqlite.js';
 import { commit } from '@myco-server-worker/db/index.js';
@@ -23,14 +23,16 @@ import { upgradeNativeStore } from '../schema-carry.ts';
 import { diskBlobStore } from '@myco-server-worker/platform/bun/blobs.js';
 import { seedDeployment } from '../upgrade-seed/index.ts';
 
-/** The shipped self-hosted server, in-process: real entry, real migrations, a temp volume. */
+/** The shipped self-hosted server, in-process: real entry, the schema every migration leaves, a temp volume. */
 export async function bootSelfhosted(options: { stopRace?: boolean; embeddingFixture?:boolean; latestSchemaUpgrade?: boolean; uiAssets?: BunServerOptions['uiAssets'] } = {}): Promise<ParityTarget> {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-parity-'));
   const databasePath = path.join(root, 'myco.sqlite');
 
+  const copy = schemaSqlite();
+  fs.writeFileSync(databasePath, copy.serialize());
+  copy.close();
   const sqlite = new Database(databasePath);
   sqlite.exec('PRAGMA foreign_keys = ON');
-  for (const file of renderMigrationFiles()) sqlite.exec(file.sql);
   sqlite.query(`INSERT INTO members (id, label, created_at, revoked_at) VALUES (?, ?, 0, NULL)`).run(MEMBER_ID, 'parity');
   // The Project every scenario works in exists from boot, as capture would have created it, so no scenario depends on
   // another having captured into it first.

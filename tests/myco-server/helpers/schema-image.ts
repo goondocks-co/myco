@@ -1,11 +1,9 @@
 import { Database } from 'bun:sqlite';
-import { createHash } from 'node:crypto';
-import fs from 'node:fs';
-import path from 'node:path';
 import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
 import { LEDGER_ENABLED_AT } from '@myco-server-worker/db/schema-v95.js';
 import { GUARD_ENABLED_AT } from '@myco-server-worker/db/schema-v101.js';
 import { SERVED_PROMPTS_COUNTED_FROM } from '@myco-server-worker/db/runs/served-prompts.js';
+import { keepRunImage, runImage } from '../../helpers/run-image.js';
 import { DEPLOYMENT_ID_KEY } from './d1.js';
 
 /**
@@ -13,10 +11,8 @@ import { DEPLOYMENT_ID_KEY } from './d1.js';
  *
  * Replaying every schema step costs seconds per database, so a test that only needs the current schema gets a private
  * copy of a database that replayed them once: a deserialized image on native SQLite, and a copy of Miniflare's own D1
- * object file on D1, which Miniflare then opens through its real D1 path. The first process of a run to need a template
- * builds it and leaves it in the run's temp root for the run's later processes, under a name drawn from the
- * `SCHEMA_STEPS` it replayed, so a changed schema is a new template. Tests about migrations replay the steps they test
- * instead.
+ * object file on D1, which Miniflare then opens through its real D1 path. The run's later processes copy the template the
+ * first one built (`tests/helpers/run-image.ts`). Tests about migrations replay the steps they test instead.
  *
  * A replay leaves exactly four values that depend on when and where it ran: the Deployment's random id, the instants
  * the run ledger and its guard were enabled, and the instant the object store walk arms itself. Every copy draws those
@@ -41,27 +37,6 @@ const RESTAMP_SQL = [
 ];
 
 export const LATEST = SCHEMA_STEPS.at(-1)!.version;
-
-/** Names the schema the templates hold: the same steps give the same name in every process of a run. */
-const SCHEMA_KEY = createHash('sha256').update(JSON.stringify(SCHEMA_STEPS.map((step) => [step.version, step.statements]))).digest('hex').slice(0, 16);
-
-const runImagePath = (kind: string): string | null =>
-  process.env.MYCO_TEST_RUN_ROOT ? path.join(process.env.MYCO_TEST_RUN_ROOT, `myco-schema-${kind}-${SCHEMA_KEY}.sqlite`) : null;
-
-/** A template image an earlier process of this test run left in the run's temp root, or null. The root goes when the run ends. */
-export function runImage(kind: string): Uint8Array | null {
-  const file = runImagePath(kind);
-  try { return file === null ? null : fs.readFileSync(file); } catch { return null; }
-}
-
-/** Leaves a built template image for the later processes of this run, whole or not at all. */
-export function keepRunImage(kind: string, image: Uint8Array): Uint8Array {
-  const file = runImagePath(kind);
-  if (file === null) return image;
-  const partial = `${file}.${process.pid}.partial`;
-  try { fs.writeFileSync(partial, image); fs.renameSync(partial, file); } catch { fs.rmSync(partial, { force: true }); }
-  return image;
-}
 
 const versionImages = new Map<number, Uint8Array>();
 

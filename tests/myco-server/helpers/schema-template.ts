@@ -6,7 +6,8 @@ import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
 import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
 import { removeWhenTestsEnd } from '../../support/remove-when-tests-end.js';
-import { LATEST, keepRunImage, restampCopy, runImage } from './schema-image.js';
+import { keepRunImage, runImage } from '../../helpers/run-image.js';
+import { LATEST, restampCopy } from './schema-image.js';
 
 /** The D1 half of the schema templates `schema-image.ts` describes: a copy of Miniflare's own D1 object file, opened through its real D1 path. */
 export { RESTAMPED_CELLS, schemaSqlite } from './schema-image.js';
