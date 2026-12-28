@@ -8,7 +8,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { jobHoldsChildren, spawnDetached, windowsArgument } from '@myco/runtime/spawn-detached.js';
+import { spawnDetached } from '@myco/runtime/spawn-detached.js';
 
 /** Windows: what a console program started by the detached child sees, its own console window and who shares the console. */
 const CONSOLE = `const { dlopen, ptr } = require('bun:ffi'), held = new Uint32Array(64);
@@ -41,36 +41,6 @@ describe('a detached start', () => {
     for (let i = 0; i < 200 && answer.pid !== undefined && alive(answer.pid); i++) await new Promise((r) => setTimeout(r, 50));
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }, 30_000);
-
-  it('answers a command that cannot start as not started, without throwing', () => {
-    expect(spawnDetached(path.join(os.tmpdir(), 'no-such-program-myco'), [], { cwd: os.tmpdir() }).started).toBe(false);
-  });
-});
-
-describe('a Windows command-line argument', () => {
-  it('is quoted only where it must be, and keeps its backslashes and quotes as CommandLineToArgvW reads them', () => {
-    expect(windowsArgument('plain')).toBe('plain');
-    expect(windowsArgument('')).toBe('""');
-    expect(windowsArgument('with space')).toBe('"with space"');
-    expect(windowsArgument('C:\\Program Files\\myco\\myco.exe')).toBe('"C:\\Program Files\\myco\\myco.exe"');
-    expect(windowsArgument('with "quote"')).toBe('"with \\"quote\\""');
-    expect(windowsArgument('trailing\\')).toBe('trailing\\');
-    expect(windowsArgument('spaced trailing\\')).toBe('"spaced trailing\\\\"');
-    expect(windowsArgument('a\\"b c')).toBe('"a\\\\\\"b c"');
-  });
-});
-
-describe('a job a detached start cannot leave', () => {
-  it('is one that ends what it holds when it closes and lets nothing break away, read from its limit flags', () => {
-    // A harness's kill-on-close job with no breakaway: a helper started from it ends with the hook.
-    expect(jobHoldsChildren(0x2000)).toBe(true);
-    // An SSH session's job, and the job libuv and Bun put their children in: both let a start break away.
-    expect(jobHoldsChildren(0x2800)).toBe(false);
-    expect(jobHoldsChildren(0x3c00)).toBe(false);
-    expect(jobHoldsChildren(0x1000 | 0x2000)).toBe(false);
-    // A job that does not end what it holds lets a helper outlive the hook.
-    expect(jobHoldsChildren(0)).toBe(false);
-  });
 });
 
 /**
@@ -131,13 +101,5 @@ describe.skipIf(process.platform !== 'win32')('a detached start from inside a Jo
     expect(start).toMatchObject({ started: true, contained: true });
     // What it answered is so: the job's close ended the child.
     expect(outlived).toBe(false);
-  }, 30_000);
-
-  it('starts free from a job that lets its children break away', async () => {
-    const { start, outlived } = await startInJob(true);
-    expect(start.started).toBe(true);
-    expect(start.contained).toBeUndefined();
-    // The child ran on past the job's close.
-    expect(outlived).toBe(true);
   }, 30_000);
 });

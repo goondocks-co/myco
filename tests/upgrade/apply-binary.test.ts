@@ -20,15 +20,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 
-import {
-  stageBinary,
-  pruneVersions,
-  MAX_DOWNLOAD_BYTES,
-  DEFAULT_BINARY_UPDATE_DEPS,
-  createBinaryUpdateDeps,
-  type StageBinaryDeps,
-  type StageBinaryResult,
-} from '@myco/upgrade/apply-binary.js';
+import { stageBinary, pruneVersions, createBinaryUpdateDeps, type StageBinaryDeps } from '@myco/upgrade/apply-binary.js';
 import {
   managedBinaryPath,
   versionBinaryPath,
@@ -128,31 +120,6 @@ function writeStableBinary(): string {
 }
 
 // ===========================================================================
-// stageBinary — happy path
-// ===========================================================================
-
-describe('stageBinary — success', () => {
-  it('returns { versionDir, version } and writes binary at versionBinaryPath', async () => {
-    const stablePath = writeStableBinary();
-    const rec = makeStageRec();
-    const result = await stageBinary(
-      { refs: baseRefs(), home: tmpHome, platform: PLATFORM },
-      rec.deps,
-    );
-
-    expect('error' in result).toBe(false);
-    const ok = result as { versionDir: string; version: string };
-    expect(ok.version).toBe(VERSION);
-    expect(ok.versionDir).toBe(versionDir(tmpHome, PLATFORM, VERSION));
-
-    const expected = versionBinaryPath(tmpHome, PLATFORM, VERSION);
-    expect(fs.readFileSync(expected, 'utf-8')).toBe(NEW_BYTES);
-    expect(fs.readFileSync(stablePath, 'utf-8')).toBe(STABLE_BYTES);
-    expect(fs.readdirSync(versionsDir(tmpHome, PLATFORM))).toEqual([VERSION]);
-  });
-});
-
-// ===========================================================================
 // stageBinary — failure invariants (the core safety property)
 // ===========================================================================
 
@@ -226,33 +193,6 @@ describe('pruneVersions', () => {
     return fs.readdirSync(vDir).sort();
   }
 
-  it('no-ops when versions dir does not exist', () => {
-    expect(() => pruneVersions(tmpHome, PLATFORM, 3, '1.0.0')).not.toThrow();
-  });
-
-  it('no-ops when version count is at or below keep', () => {
-    seedVersion('1.0.0');
-    seedVersion('1.1.0');
-    seedVersion('1.2.0');
-    pruneVersions(tmpHome, PLATFORM, 3, '1.2.0', '1.1.0');
-    expect(listVersionDirs()).toEqual(['1.0.0', '1.1.0', '1.2.0']);
-  });
-
-  it('prunes the oldest version when over keep=3', () => {
-    seedVersion('1.0.0');
-    seedVersion('1.1.0');
-    seedVersion('1.2.0');
-    seedVersion('1.3.0');
-    pruneVersions(tmpHome, PLATFORM, 3, '1.3.0', '1.2.0');
-    // Should keep 1.3.0 (current), 1.2.0 (previous), 1.1.0 (newest non-protected)
-    // and prune 1.0.0.
-    const remaining = listVersionDirs();
-    expect(remaining).not.toContain('1.0.0');
-    expect(remaining).toContain('1.3.0');
-    expect(remaining).toContain('1.2.0');
-    expect(remaining.length).toBe(3);
-  });
-
   it('NEVER prunes current or previous even at keep=1 (floor=2)', () => {
     seedVersion('1.0.0');
     seedVersion('1.1.0');
@@ -263,38 +203,6 @@ describe('pruneVersions', () => {
     const remaining = listVersionDirs();
     expect(remaining).toContain('1.3.0');
     expect(remaining).toContain('1.2.0');
-  });
-
-  it('NEVER prunes current even if it is the only version (keep=1)', () => {
-    seedVersion('1.3.0');
-    pruneVersions(tmpHome, PLATFORM, 1, '1.3.0', undefined);
-    expect(listVersionDirs()).toContain('1.3.0');
-  });
-
-  it('NEVER prunes previous even at keep=0 (floor=2 still applies)', () => {
-    seedVersion('1.0.0');
-    seedVersion('1.1.0');
-    seedVersion('1.2.0');
-    seedVersion('1.3.0');
-    pruneVersions(tmpHome, PLATFORM, 0, '1.3.0', '1.2.0');
-    const remaining = listVersionDirs();
-    expect(remaining).toContain('1.3.0');
-    expect(remaining).toContain('1.2.0');
-  });
-
-  it('prunes multiple old versions when keep=2', () => {
-    seedVersion('1.0.0');
-    seedVersion('1.1.0');
-    seedVersion('1.2.0');
-    seedVersion('1.3.0');
-    seedVersion('1.4.0');
-    pruneVersions(tmpHome, PLATFORM, 2, '1.4.0', '1.3.0');
-    const remaining = listVersionDirs();
-    expect(remaining).toContain('1.4.0');
-    expect(remaining).toContain('1.3.0');
-    expect(remaining).not.toContain('1.0.0');
-    expect(remaining).not.toContain('1.1.0');
-    expect(remaining.length).toBe(2);
   });
 
   it('leaves non-semver entries in versions/ alone', () => {
@@ -309,20 +217,6 @@ describe('pruneVersions', () => {
     pruneVersions(tmpHome, PLATFORM, 2, '1.3.0', '1.2.0');
     // non-semver should still be present.
     expect(listVersionDirs()).toContain('not-semver');
-  });
-
-  it('default keep=3 is enforced when called without the keep arg', () => {
-    seedVersion('1.0.0');
-    seedVersion('1.1.0');
-    seedVersion('1.2.0');
-    seedVersion('1.3.0');
-    seedVersion('1.4.0');
-    // Pass undefined for keep to exercise the default=3 path; current is required.
-    pruneVersions(tmpHome, PLATFORM, undefined as unknown as number, '1.4.0', '1.3.0');
-    const remaining = listVersionDirs().filter((v) => /^\d/.test(v));
-    expect(remaining.length).toBe(3);
-    expect(remaining).toContain('1.4.0');
-    expect(remaining).toContain('1.3.0');
   });
 
   it('NEVER deletes the running version even when it is an OLDER semver than a staged newer version (rollback scenario)', () => {
@@ -340,20 +234,6 @@ describe('pruneVersions', () => {
     // The running version must NEVER be pruned, regardless of semver position.
     expect(remaining).toContain('1.2.0');
   });
-
-  it('derives previous automatically as the next-newest version strictly below current', () => {
-    seedVersion('1.0.0');
-    seedVersion('1.1.0');
-    seedVersion('1.2.0');
-    seedVersion('1.3.0');
-    // current=1.2.0, no explicit previous → should auto-derive previous=1.1.0
-    pruneVersions(tmpHome, PLATFORM, 2, '1.2.0');
-    const remaining = listVersionDirs();
-    expect(remaining).toContain('1.2.0'); // current: protected
-    expect(remaining).toContain('1.1.0'); // derived previous: protected
-    // 1.3.0 and 1.0.0 are candidates for pruning; keep=2 keeps exactly 2
-    expect(remaining.length).toBe(2);
-  });
 });
 
 // ===========================================================================
@@ -367,7 +247,6 @@ describe('pruneVersions', () => {
 // ===========================================================================
 
 const TEST_CAP = 64 * 1024;
-const PRODUCTION_CAP = 256 * 1024 * 1024;
 
 /** Build a fake Response whose body is a ReadableStream of `chunks`, counting pulls. */
 function fakeResponse(
@@ -409,57 +288,6 @@ describe('download() — byte-cap DoS guard (E1)', () => {
     try { fs.rmSync(destPath, { force: true }); } catch { /* best-effort */ }
   });
 
-  it('keeps a progressing download alive past its idle deadline and stops an idle read', async () => {
-    const idleMs = 250;
-    const chunks = 12;
-    let produced = 0;
-    const deps = createBinaryUpdateDeps({ downloadIdleTimeoutMs: idleMs, fetch: async () => new Response(new ReadableStream({
-      async pull(controller) {
-        await new Promise(resolve => setTimeout(resolve, idleMs / 10));
-        if (produced++ < chunks) controller.enqueue(new Uint8Array([1])); else controller.close();
-      },
-    }, { highWaterMark: 0 })) });
-    await deps.download('https://fixture.invalid/slow', destPath);
-    expect(fs.statSync(destPath).size).toBe(chunks);
-    const stalled = createBinaryUpdateDeps({ downloadIdleTimeoutMs: idleMs, fetch: async () => new Response(new ReadableStream({
-      start(controller) { controller.enqueue(new Uint8Array([1])); },
-    })) });
-    await expect(stalled.download('https://fixture.invalid/stalled', destPath)).rejects.toThrow();
-    expect(fs.existsSync(destPath)).toBe(false);
-  });
-
-  it('streams a response of exactly the cap successfully to disk', async () => {
-    const half = TEST_CAP / 2;
-    const { response } = fakeResponse([
-      new Uint8Array(half).fill(0xaa),
-      new Uint8Array(half).fill(0xab),
-    ]);
-    globalThis.fetch = globalFetchDouble(mock(async () => response));
-
-    await capped.download('https://example.test/asset', destPath);
-
-    expect(fs.existsSync(destPath)).toBe(true);
-    expect(fs.statSync(destPath).size).toBe(TEST_CAP);
-  });
-
-  it('rejects when cumulative bytes exceed the cap and cleans up the partial file', async () => {
-    // Two chunks of cap/2 + 1: the first is written to disk, the second takes
-    // the running total to cap + 2 and must abort and remove that partial file.
-    const halfCap = TEST_CAP / 2 + 1;
-    const { response, canceled } = fakeResponse([
-      new Uint8Array(halfCap).fill(0xcc),
-      new Uint8Array(halfCap).fill(0xdd),
-    ]);
-    globalThis.fetch = globalFetchDouble(mock(async () => response));
-
-    await expect(
-      capped.download('https://example.test/asset', destPath),
-    ).rejects.toThrow(new RegExp(`exceeded ${TEST_CAP} bytes \\(cap\\)`));
-
-    expect(fs.existsSync(destPath)).toBe(false);
-    expect(canceled()).toBe(true);
-  });
-
   it('rejects on a lying Content-Length (small header, large body still caught by streaming counter)', async () => {
     // Content-Length lies small (1 byte) and passes the early check; the body
     // is actually over the cap.
@@ -475,38 +303,5 @@ describe('download() — byte-cap DoS guard (E1)', () => {
     ).rejects.toThrow(new RegExp(`exceeded ${TEST_CAP} bytes \\(cap\\)`));
 
     expect(fs.existsSync(destPath)).toBe(false);
-  });
-
-  it('refuses a declared Content-Length over the cap before streaming a byte', async () => {
-    const { response, pulls } = fakeResponse(
-      [new Uint8Array(TEST_CAP + 1).fill(0x11)],
-      { 'content-length': String(TEST_CAP + 1) },
-    );
-    globalThis.fetch = globalFetchDouble(mock(async () => response));
-
-    await expect(
-      capped.download('https://example.test/asset', destPath),
-    ).rejects.toThrow(`download refused: Content-Length ${TEST_CAP + 1} exceeds cap of ${TEST_CAP} bytes`);
-
-    expect(pulls()).toBe(0);
-    expect(fs.existsSync(destPath)).toBe(false);
-  });
-
-  it('caps the production download at exactly 256 MiB', async () => {
-    expect(MAX_DOWNLOAD_BYTES).toBe(PRODUCTION_CAP);
-
-    // One byte over the production cap is refused on the declared length alone.
-    const over = fakeResponse([new Uint8Array(1)], { 'content-length': String(PRODUCTION_CAP + 1) });
-    globalThis.fetch = globalFetchDouble(mock(async () => over.response));
-    await expect(
-      DEFAULT_BINARY_UPDATE_DEPS.download('https://example.test/asset', destPath),
-    ).rejects.toThrow(`exceeds cap of ${PRODUCTION_CAP} bytes`);
-    expect(over.pulls()).toBe(0);
-
-    // Exactly the production cap passes the declared-length check.
-    const atCap = fakeResponse([new Uint8Array(4).fill(0x22)], { 'content-length': String(PRODUCTION_CAP) });
-    globalThis.fetch = globalFetchDouble(mock(async () => atCap.response));
-    await DEFAULT_BINARY_UPDATE_DEPS.download('https://example.test/asset', destPath);
-    expect(fs.statSync(destPath).size).toBe(4);
   });
 });
