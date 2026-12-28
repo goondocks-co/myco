@@ -33,7 +33,45 @@ env:
   MYCO_TEST_HEADROOM: ${{ inputs.enforce_test_headroom && 'enforce' || 'report' }}
 
 jobs:
+  # Have these very files passed this scope before? Then every job below is skipped, and `check` passes on that run.
+  # The nightly and a pull request always run.
+  tested-before:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      run: ${{ steps.look.outputs.run }}
+    steps:
+      - id: look
+        # No answer is no reason to stop: everything runs then.
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # `check` leaves the name. A full pass stands for a fast one, never the other way round. One from a fork is not
+        # taken: its author decides what the checks are there.
+        run: |
+          set -euo pipefail
+          TREE=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA" --jq .commit.tree.sha)
+          [ -n "$TREE" ]
+          SCOPES=full
+          if [ "$MYCO_TEST_SCOPE" = pr ]; then SCOPES='full pr'; fi
+          for SCOPE in $SCOPES; do
+            RUN=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=tested-$SCOPE-$TREE" --jq '[.artifacts[]
+              | select((.expired | not) and .workflow_run.head_repository_id == .workflow_run.repository_id)
+              | .workflow_run.id][0] // ""')
+            if [ -n "$RUN" ]; then
+              echo "run=$RUN" >> "$GITHUB_OUTPUT"
+              echo "These files passed the $SCOPE run $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$RUN" >> "$GITHUB_STEP_SUMMARY"
+              break
+            fi
+          done
+
   lint:
+    needs: tested-before
+    if: ${{ !cancelled() && needs.tested-before.outputs.run == '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -49,6 +87,8 @@ jobs:
           npm run build
 
   build:
+    needs: tested-before
+    if: ${{ !cancelled() && needs.tested-before.outputs.run == '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
@@ -105,6 +145,8 @@ jobs:
   # Mac). Every ceiling stays well under the 175 ms the unsplit binary takes on that hardware.
   hook-startup:
     name: hook startup (${{ matrix.target }})
+    needs: tested-before
+    if: ${{ !cancelled() && needs.tested-before.outputs.run == '' }}
     runs-on: ${{ matrix.os }}
     # Windows basis: 2x 46s build + >=1478s cancelled apt + 120s setup; 30m all legs is provisional.
     timeout-minutes: 30
@@ -303,6 +345,8 @@ jobs:
 
   tests:
     name: tests (${{ matrix.kind }}, ${{ matrix.shard }})
+    needs: tested-before
+    if: ${{ !cancelled() && needs.tested-before.outputs.run == '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 22
     strategy:
@@ -389,7 +433,8 @@ jobs:
   # Every parity scenario on both stores, in the full run.
   parity:
     name: parity (${{ matrix.shard }}/9)
-    if: ${{ inputs.full || contains(github.event.pull_request.labels.*.name, 'full-ci') }}
+    needs: tested-before
+    if: ${{ !cancelled() && needs.tested-before.outputs.run == '' && (inputs.full || contains(github.event.pull_request.labels.*.name, 'full-ci')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -418,7 +463,8 @@ jobs:
 
   # The critical capture and read flow on every store plus both populated schema upgrades, on each pull request.
   parity-smoke:
-    if: ${{ !(inputs.full || contains(github.event.pull_request.labels.*.name, 'full-ci')) }}
+    needs: tested-before
+    if: ${{ !cancelled() && needs.tested-before.outputs.run == '' && !(inputs.full || contains(github.event.pull_request.labels.*.name, 'full-ci')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -442,6 +488,8 @@ jobs:
           if-no-files-found: ignore
 
   ui-screens-scope:
+    needs: tested-before
+    if: ${{ !cancelled() && needs.tested-before.outputs.run == '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -524,7 +572,7 @@ jobs:
 
   check:
     if: always()
-    needs: [lint, build, tests, parity, parity-smoke, self-hosted-container, windows-native, windows-arm64, ui-screens-scope, ui-screens, hook-startup, hook-startup-windows, darwin-release-build, darwin-release-verify]
+    needs: [tested-before, lint, build, tests, parity, parity-smoke, self-hosted-container, windows-native, windows-arm64, ui-screens-scope, ui-screens, hook-startup, hook-startup-windows, darwin-release-build, darwin-release-verify]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -532,11 +580,29 @@ jobs:
         env:
           RESULTS: ${{ toJSON(needs) }}
           DARWIN_DISTRIBUTION_REQUIRED: ${{ needs.build.outputs.darwin_distribution_required }}
+          TESTED_BEFORE: ${{ needs.tested-before.outputs.run }}
         run: |
-          echo "$RESULTS" | jq -e --arg required "$DARWIN_DISTRIBUTION_REQUIRED" --arg scope "$MYCO_TEST_SCOPE" 'all(to_entries[]; .value.result == "success"
+          echo "$RESULTS" | jq -e --arg required "$DARWIN_DISTRIBUTION_REQUIRED" --arg scope "$MYCO_TEST_SCOPE" --arg before "$TESTED_BEFORE" 'del(."tested-before")
+            | if $before != "" then all(.[]; .result == "skipped") else all(to_entries[]; .value.result == "success"
             or ($required == "false" and (.key == "darwin-release-build" or .key == "darwin-release-verify") and .value.result == "skipped")
             or ($scope == "pr" and .key == "parity" and .value.result == "skipped")
-            or ($scope == "full" and .key == "parity-smoke" and .value.result == "skipped"))'
+            or ($scope == "full" and .key == "parity-smoke" and .value.result == "skipped")) end'
+      # Remembered by the files that were tested, which for a pull request are those its merge gives main.
+      - uses: actions/checkout@v7
+        if: needs.tested-before.outputs.run == ''
+      - id: tree
+        if: needs.tested-before.outputs.run == ''
+        run: |
+          echo "sha=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+          date -u > tested.txt
+      - uses: actions/upload-artifact@v7
+        if: needs.tested-before.outputs.run == ''
+        continue-on-error: true
+        with:
+          name: tested-${{ env.MYCO_TEST_SCOPE }}-${{ steps.tree.outputs.sha }}
+          path: tested.txt
+          retention-days: 14
+          overwrite: true
 
   # The self-hosted Deployment, on the platform it actually ships to.
   #
@@ -548,6 +614,8 @@ jobs:
   #
   # The server image builds for both supported architectures.
   self-hosted-container:
+    needs: tested-before
+    if: ${{ !cancelled() && needs.tested-before.outputs.run == '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -646,6 +714,8 @@ jobs:
           docker volume rm myco-ci-data 2>/dev/null || true
 
   windows-native:
+    needs: tested-before
+    if: ${{ !cancelled() && needs.tested-before.outputs.run == '' }}
     runs-on: windows-latest
     timeout-minutes: 15
     env:
