@@ -183,6 +183,20 @@ describe('one run in its panel', () => {
   });
 });
 
+it('shows the summary of a repository failure, never the worker’s own words, which can carry a credential', async () => {
+  const raw = 'worker stderr with a credential';
+  const summary = 'Git returned 403 while reading the branch';
+  server(routes({ who: MEMBER, detail: { [`/api/projects/${P}/runs/run_5e0b1c2d3f`]: () => Response.json(runDetail(mapRuns[0]!, {
+    reports: [], run: { errorCode: 'repository_unprepared', error: raw, repositoryFailure: { code: 'fetch_failed', summary } },
+  })) } }));
+  mount(`/p/${P}/work/runs/run_5e0b1c2d3f`);
+  const open = await panel();
+  await waitFor(() => expect(open.querySelector('[data-run-failure]')?.textContent).toContain('Myco couldn’t read the repository.'));
+  fireEvent.click(within(open.querySelector<HTMLElement>('[data-run-technical]')!).getByRole('button', { name: /Technical details/ }));
+  expect(open.textContent).toContain(summary);
+  expect(open.textContent).not.toContain(raw);
+});
+
 describe('reviewed run evidence', () => {
   async function openReviewed(over: Parameters<typeof runDetail>[1] = {}) {
     const answer = runDetail(mapRuns[1]!, over);

@@ -69,6 +69,14 @@ function mount(path: string) {
 const location = () => screen.getByTestId('location').textContent;
 
 describe('the dashboard shell', () => {
+  it('tells a signed-in account that no member is linked to it, and never shows it the dashboard', async () => {
+    server({ ...signedIn({ ...ME, member: null }) });
+    mount('/projects');
+    expect(await screen.findByText(/isn.t connected to a member yet/)).toBeTruthy();
+    expect(screen.queryByRole('navigation')).toBeNull();
+    expect(document.body.textContent).not.toContain('Alpha');
+  });
+
   it('serves the link page to a signed-in non-member: the confirm names the member the key was minted for, and the key is never sent until confirmed', async () => {
     const posts: unknown[] = [];
     let label = 'laptop';

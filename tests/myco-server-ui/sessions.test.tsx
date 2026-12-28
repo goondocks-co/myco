@@ -598,6 +598,17 @@ describe('the session reading page', () => {
     expect(within(groups[2]!).getByText('Download a diagram').getAttribute('href')).toBe('/api/projects/x/processed/attachment/a2');
   });
 
+  it('links an address a session reported only where the server vouches for its host', async () => {
+    const reported = (id: string, url: string, linked: boolean) => ({ id, kind: 'pr', artifactId: id, url, linked, reportedAt: NOW });
+    server(routes({ '/api/projects/x/sessions/s1/artifacts': () => Response.json({ rows: [
+      reported('1931', 'https://github.com/o/r/pull/1931', true), reported('7', 'https://elsewhere.example/7', false),
+    ], cursor: null }) }));
+    mount('/p/x/sessions/s1?tab=outcomes');
+    expect((await screen.findByRole('link', { name: 'https://github.com/o/r/pull/1931' })).getAttribute('href')).toBe('https://github.com/o/r/pull/1931');
+    expect(screen.getByText('https://elsewhere.example/7')).toBeTruthy();
+    expect(screen.queryByRole('link', { name: 'https://elsewhere.example/7' })).toBeNull();
+  });
+
   it('says a hosted server keeps what is deleted for a while, before a session is deleted', async () => {
     server(routes({ '/api/status': () => Response.json({ target: 'cloudflare' }) }));
     mount('/p/x/sessions/s1');
