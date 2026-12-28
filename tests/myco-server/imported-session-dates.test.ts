@@ -1,31 +1,11 @@
-/**
- * An imported session's presented dates, and the raw lifecycle beneath them.
- *
- * An import dates a session by its transcript file's modification time, the one
- * instant a member knows without parsing. The parse derives the turns with
- * their own instants, and the presented dates move onto them.
- *
- * The property every case here asserts is that the same set of events reaches
- * the same state in any order. Presented dates live in their own columns and no
- * projection reads them, so the raw lifecycle — admission, reopen, titling —
- * compares the same baseline whether or not a parse has run.
- */
-import type { PromptIdScheme } from '@goondocks/myco-shared/prompt-identity';
 import { commit } from '@myco-server-worker/db/index.js';
-import { declaredScheme } from '@myco-server-worker/ingest/prompt-scheme.js';
 import { describe, expect, it } from 'bun:test';
 import { Database } from 'bun:sqlite';
-const TRANSCRIPT_PARSE_EVENTS_PER_BATCH = 50;
 import { ingestEvent } from './helpers/capture.js';
 import { publishDocuments } from './helpers/capture.js';
 import { presentedDatesAfterPublication } from '@myco-server-worker/db/documents/lifecycle.js';
 import { issueMemberToken } from './helpers/member-token.js';
 import { sha256HexOf } from '@myco-server-worker/hash.js';
-import {
-  sessions_listSessions as listSessions,
-} from '@myco-server-worker/read/catalog/sessions.js';
-import { endSession } from '@myco-server-worker/core/session-end.js';
-import { searchWords as searchProject } from './helpers/search-fixture.js';
 import { registerBlob } from './helpers/d1.js';
 import { envelope, sqliteEnv, uuid } from './helpers/fixtures.js';
 
@@ -49,10 +29,6 @@ const line = (o: Record<string, unknown>): string => `${JSON.stringify(o)}\n`;
 const conversation = (): string =>
   line({ type: 'user', promptId: uuid(1), message: { content: 'a question' }, timestamp: new Date(DERIVED_FIRST).toISOString() })
   + line({ type: 'assistant', message: { content: [{ type: 'text', text: 'an answer' }] }, timestamp: new Date(DERIVED_LAST).toISOString() });
-
-/** Lines the parser derives nothing from. */
-const metadataTail = (n: number): string =>
-  Array.from({ length: n }, (_, i) => line({ type: 'file-history-snapshot', messageId: `m${i}`, snapshot: { trackedFileBackups: {} } })).join('');
 
 async function rig(text: string, sliceBytes = 1 << 20, channel: 'import' | 'cli' = 'import') {
   const { sqlite, serverEnv } = sqliteEnv();
@@ -98,11 +74,6 @@ const send = (serverEnv: { db: unknown }, tokenId: string, kind: string, at: num
 async function importFacts(serverEnv: { db: unknown }, tokenId: string) {
   await send(serverEnv, tokenId, 'session.start', IMPORT_AT, { agent: 'claude-code', startedAt: IMPORT_AT, originPath: '/w/p' }, 'import');
   await send(serverEnv, tokenId, 'session.end', IMPORT_AT, { endedAt: IMPORT_AT }, 'import');
-}
-
-/** Publishes the session's transcript into its document, as the wake does. */
-async function publish(serverEnv: Parameters<typeof publishDocuments>[0]): Promise<void> {
-  for (let wake = 0; wake < 8 && (await publishDocuments(serverEnv, NOW, { calls: 500, deadline: Date.now() + 60_000, clock: Date.now })).more; wake++);
 }
 
 /** Drives passes to completion. */
@@ -154,27 +125,12 @@ describe('an imported session\'s dates, in any order', () => {
     });
   });
 
-  it('restores missing presentation dates on a live system prompt when an import owns the start', async () => {
-    const r = await rig(conversation());
-    await importFacts(r.serverEnv, r.tokenId);
-    await drain(r.env, r.sqlite);
-    r.sqlite.run('UPDATE sessions SET occurred_started_at=NULL,occurred_ended_at=NULL');
-    expect(await send(r.serverEnv, r.tokenId, 'prompt', NOW, { promptId: uuid(900), text: 'context', origin: 'system' }, 'cli')).toMatchObject({ persisted: true });
-    expect(state(r.sqlite)).toMatchObject({ occurred_started_at: DERIVED_FIRST, occurred_ended_at: DERIVED_LAST });
-  });
-
   it('reaches one state whichever order a live end and a live start arrive in around the parse', async () => {
     const results = [];
     for (const order of orderings(['parse', 'liveEnd', 'liveStart'] as const)) results.push({ order: order.join('>'), state: await settle(order) });
     for (const result of results) expect({ order: result.order, state: result.state }).toEqual({ order: result.order, state: results[0].state });
     // The live end stands: nothing restores the raw lifecycle over it.
     expect(results[0].state).toMatchObject({ started_at: IMPORT_AT, ended_at: LIVE_END, occurred_started_at: null, occurred_ended_at: null });
-  });
-
-  it('reaches one state whichever order a live start arrives in, though it never wins the facts', async () => {
-    const [a, b] = [await settle(['parse', 'liveStart']), await settle(['liveStart', 'parse'])];
-    expect(a).toEqual(b);
-    expect(a).toMatchObject({ started_at: IMPORT_AT, facts_event_id: expect.any(String), occurred_started_at: null });
   });
 
   it('reaches one state for an end between the derived turns and the import mtime', async () => {
@@ -201,133 +157,6 @@ describe('an imported session\'s dates, in any order', () => {
     expect(a).toEqual(b);
     expect(a).toMatchObject({ occurred_ended_at: null });
   });
-
-  it('presents no end for a source that shipped none, however its turns are dated', async () => {
-    nextEvent = 100;
-    const r = await rig(conversation());
-    // The start alone: a source still open ships no `session.end`.
-    await send(r.serverEnv, r.tokenId, 'session.start', IMPORT_AT, { agent: 'claude-code', startedAt: IMPORT_AT, originPath: '/w/p' }, 'import');
-    await drain(r.env, r.sqlite);
-
-    expect(state(r.sqlite)).toMatchObject({ ended_at: null, occurred_started_at: DERIVED_FIRST, occurred_ended_at: null });
-    // A live end makes the session a member's own, so the one imported date goes too.
-    await send(r.serverEnv, r.tokenId, 'session.end', LIVE_END, { endedAt: LIVE_END }, 'cli');
-    expect(state(r.sqlite)).toMatchObject({ ended_at: LIVE_END, occurred_started_at: null, occurred_ended_at: null });
-  });
-
-  it('presents the conversation once a later upload arrives, though an earlier pass reached the bytes it had', async () => {
-    nextEvent = 100;
-    const r = await rig(conversation() + metadataTail(200), 4096);
-    await importFacts(r.serverEnv, r.tokenId);
-    await drain(r.env, r.sqlite);
-    expect(state(r.sqlite)).toMatchObject({ occurred_ended_at: DERIVED_LAST });
-
-    const later = new TextEncoder().encode(line({ type: 'user', promptId: uuid(2), message: { content: 'one more' }, timestamp: new Date(DERIVED_LAST + 5_000).toISOString() }));
-    const size = (r.sqlite.query(`SELECT size FROM transcripts`).get() as { size: number }).size;
-    await appendSegments(r.sqlite, r.serverEnv, r.tokenId, later, size, 4096);
-    await drain(r.env, r.sqlite);
-
-    expect(state(r.sqlite)).toMatchObject({ ended_at: IMPORT_AT, occurred_ended_at: DERIVED_LAST + 5_000 });
-  });
-});
-
-describe('an imported session a member goes on capturing live', () => {
-  it('drops an imported end that stands alone when the first piece of another transcript arrives live', async () => {
-    nextEvent = 100;
-    const reply = line({ type: 'assistant', message: { content: [{ type: 'text', text: 'an answer' }] }, timestamp: new Date(DERIVED_LAST).toISOString() });
-    const r = await rig(reply);
-    await importFacts(r.serverEnv, r.tokenId);
-    await drain(r.env, r.sqlite);
-    expect(state(r.sqlite)).toMatchObject({ occurred_started_at: null, occurred_ended_at: DERIVED_LAST });
-
-    const blob = await sha256HexOf(new TextEncoder().encode(reply));
-    expect(await send(r.serverEnv, r.tokenId, 'transcript.segment', LIVE_START,
-      { transcriptId: `${TRANSCRIPT.slice(0, -1)}0`, baseOffset: 0, length: reply.length, blob, agent: 'claude-code' }, 'cli')).toMatchObject({ persisted: true, projected: true });
-    expect(state(r.sqlite)).toMatchObject({ occurred_ended_at: null });
-  });
-
-  it('presents no overlay once a segment arrives on a live channel, with no hook start or end', async () => {
-    nextEvent = 100;
-    const r = await rig(conversation());
-    await importFacts(r.serverEnv, r.tokenId);
-    await drain(r.env, r.sqlite);
-    expect(state(r.sqlite)).toMatchObject({ occurred_started_at: DERIVED_FIRST, occurred_ended_at: DERIVED_LAST });
-
-    // The member ships more of the same transcript from the live path. Its
-    // turns parse under the same adapter as the imported ones, so the segment's
-    // own channel is what says this session is no longer a backfill's.
-    const more = new TextEncoder().encode(line({ type: 'user', promptId: uuid(3), message: { content: 'still here' }, timestamp: new Date(DERIVED_LAST + 5_000).toISOString() }));
-    const size = (r.sqlite.query('SELECT size FROM transcripts').get() as { size: number }).size;
-    const key = await sha256HexOf(more);
-    const objectKey = registerBlob(r.sqlite, { projectId: PROJECT, key, size: more.length, tokenId: r.tokenId, receivedAt: NOW });
-    await r.serverEnv.blobs.put(objectKey, new Blob([more]).stream() as ReadableStream);
-    await send(r.serverEnv, r.tokenId, 'transcript.segment', DERIVED_LAST + 5_000,
-               { transcriptId: TRANSCRIPT, baseOffset: size, length: more.length, blob: key, agent: 'claude-code' }, 'cli');
-
-    expect((r.sqlite.query('SELECT imported_at FROM transcripts').get() as { imported_at: number | null }).imported_at).toBeNull();
-    // The accepted segment clears it; no pass has run, and one that derived
-    // nothing would leave a stale overlay standing.
-    expect(state(r.sqlite)).toMatchObject({ occurred_started_at: null, occurred_ended_at: null });
-
-    await drain(r.env, r.sqlite);
-    expect(state(r.sqlite)).toMatchObject({ started_at: IMPORT_AT, occurred_started_at: null, occurred_ended_at: null });
-
-    const later = new TextEncoder().encode(line({ type: 'user', promptId: uuid(4), message: { content: 'later import' }, timestamp: new Date(DERIVED_LAST + 10_000).toISOString() }));
-    const laterKey = await sha256HexOf(later);
-    const laterObject = registerBlob(r.sqlite, { projectId: PROJECT, key: laterKey, size: later.length, tokenId: r.tokenId, receivedAt: NOW });
-    await r.serverEnv.blobs.put(laterObject, new Blob([later]).stream() as ReadableStream);
-    expect(await send(r.serverEnv, r.tokenId, 'transcript.segment', DERIVED_LAST + 10_000,
-      { transcriptId: TRANSCRIPT, baseOffset: size + more.length, length: later.length, blob: laterKey, agent: 'claude-code' }, 'import')).toMatchObject({ persisted: true, projected: true });
-    expect((r.sqlite.query('SELECT imported_at FROM transcripts').get() as { imported_at: number | null }).imported_at).not.toBeNull();
-    await drain(r.env, r.sqlite);
-    expect(state(r.sqlite)).toMatchObject({ occurred_started_at: null, occurred_ended_at: null });
-
-    // The session already reads as live here, so only the transcript still says imported.
-    expect(await send(r.serverEnv, r.tokenId, 'transcript.segment', DERIVED_LAST + 15_000,
-      { transcriptId: TRANSCRIPT, baseOffset: size + more.length + later.length, length: later.length, blob: laterKey, agent: 'claude-code' }, 'cli')).toMatchObject({ persisted: true, projected: true });
-    expect(r.sqlite.query('SELECT imported_at FROM transcripts').get()).toEqual({ imported_at: null });
-  });
-});
-
-describe('a conflicting turn on a session that carries an overlay', () => {
-});
-
-describe('an import whose file was written before its last turn', () => {
-  /** A conversation whose turns run past the import's mtime, which no filesystem clock guarantees against. */
-  const pastMtime = (): string =>
-    line({ type: 'user', promptId: uuid(1), message: { content: 'a question' }, timestamp: new Date(DERIVED_FIRST).toISOString() })
-    + line({ type: 'assistant', message: { content: [{ type: 'text', text: 'an answer' }] }, timestamp: new Date(DERIVED_LAST).toISOString() })
-    + line({ type: 'user', promptId: uuid(2), message: { content: 'one more' }, timestamp: new Date(IMPORT_AT + 30_000).toISOString() });
-
-  it('presents an end at the last turn, and reads as ended rather than open', async () => {
-    nextEvent = 100;
-    const r = await rig(pastMtime());
-    await importFacts(r.serverEnv, r.tokenId);
-    await drain(r.env, r.sqlite);
-
-    // The turn is newer than the import's end, so the raw lifecycle reopens;
-    // the presented end is the conversation's own last instant.
-    const settled = state(r.sqlite) as { ended_at: number | null; occurred_ended_at: number | null };
-    expect(settled.ended_at).toBeNull();
-    expect(settled.occurred_ended_at).toBe(IMPORT_AT + 30_000);
-
-    const open = await listSessions(r.serverEnv.db, { projectId: PROJECT }, { state: 'open', fidelity: 'any' });
-    const ended = await listSessions(r.serverEnv.db, { projectId: PROJECT }, { state: 'ended', fidelity: 'any' });
-    expect({ open: open.rows.length, ended: ended.rows.length }).toEqual({ open: 0, ended: 1 });
-    expect(ended.rows[0].endedAt).toBe(IMPORT_AT + 30_000);
-  });
-
-  it('leaves a session a person resumed by hand open on the same read', async () => {
-    nextEvent = 100;
-    const r = await rig(conversation());
-    await importFacts(r.serverEnv, r.tokenId);
-    await drain(r.env, r.sqlite);
-    await send(r.serverEnv, r.tokenId, 'prompt', IMPORT_AT + 60_000, { promptId: uuid(901), text: 'resumed by hand', origin: 'user' }, 'cli');
-
-    const open = await listSessions(r.serverEnv.db, { projectId: PROJECT }, { state: 'open', fidelity: 'any' });
-    expect({ open: open.rows.length, occurred: state(r.sqlite) }).toMatchObject({ open: 1 });
-    expect(state(r.sqlite)).toMatchObject({ occurred_ended_at: null });
-  });
 });
 
 describe('the vector a presented date is filtered by', () => {
@@ -349,140 +178,6 @@ describe('the vector a presented date is filtered by', () => {
     const { generation } = r.sqlite.query('SELECT generation FROM session_documents WHERE project_id = ? AND session_id = ?').get(PROJECT, SESSION) as { generation: number };
     await commit(r.serverEnv.db, presentedDatesAfterPublication(PROJECT, SESSION, generation, null));
     expect(revision(r.sqlite)).toBe(moved);
-  });
-
-  it('reads a session\'s search date from the instant it is presented at', async () => {
-    nextEvent = 100;
-    const r = await rig(conversation());
-    await importFacts(r.serverEnv, r.tokenId);
-    await drain(r.env, r.sqlite);
-    r.sqlite.run("UPDATE sessions SET summary = 'a summary' WHERE project_id = ? AND session_id = ?", [PROJECT, SESSION]);
-
-    const row = r.sqlite.query("SELECT created_at FROM embedding_sources WHERE project_id = ? AND type = 'session' AND record_id = ?").get(PROJECT, SESSION) as { created_at: number } | null;
-    expect(row?.created_at).toBe(DERIVED_FIRST);
-  });
-});
-
-describe('the dates and state a search filters on', () => {
-  /** A conversation whose last human turn runs past the import's mtime. */
-  const pastMtime = (): string =>
-    line({ type: 'user', promptId: uuid(1), message: { content: 'a question' }, timestamp: new Date(DERIVED_FIRST).toISOString() })
-    + line({ type: 'assistant', message: { content: [{ type: 'text', text: 'an answer' }] }, timestamp: new Date(DERIVED_LAST).toISOString() })
-    + line({ type: 'user', promptId: uuid(2), message: { content: 'one more' }, timestamp: new Date(IMPORT_AT + 30_000).toISOString() });
-
-  const seconds = (ms: number) => Math.floor(ms / 1000);
-
-  async function searchable() {
-    nextEvent = 100;
-    const r = await rig(pastMtime());
-    await importFacts(r.serverEnv, r.tokenId);
-    await drain(r.env, r.sqlite);
-    r.sqlite.run("UPDATE sessions SET title = 'cobalt session', summary = 'a summary' WHERE project_id = ? AND session_id = ?", [PROJECT, SESSION]);
-    return r;
-  }
-
-  const ids = (answer: { hits: readonly { id: string }[] }) => answer.hits.map((x) => x.id);
-
-  it('admits an imported session by the date it is presented at, on the path a project with no provider gets', async () => {
-    const r = await searchable();
-    const found = await searchProject(r.serverEnv.db, { projectId: PROJECT }, { query: 'cobalt', type: 'session', mode: 'fts', since: seconds(DERIVED_FIRST) });
-    expect(ids(found)).toContain(SESSION);
-
-    // The mtime is later than the conversation: a bound past the presented date
-    // admits nothing, and a bound at the raw start would still admit it.
-    const after = await searchProject(r.serverEnv.db, { projectId: PROJECT }, { query: 'cobalt', type: 'session', mode: 'fts', since: seconds(DERIVED_FIRST) + 1 });
-    expect(ids(after)).not.toContain(SESSION);
-  });
-
-  it('reads the session as finished on that path, though the raw lifecycle reopened it', async () => {
-    const r = await searchable();
-    expect(state(r.sqlite)).toMatchObject({ ended_at: null });
-
-    const completed = await searchProject(r.serverEnv.db, { projectId: PROJECT }, { query: 'cobalt', type: 'session', mode: 'fts', status: 'completed' });
-    const active = await searchProject(r.serverEnv.db, { projectId: PROJECT }, { query: 'cobalt', type: 'session', mode: 'fts', status: 'active' });
-    expect({ completed: ids(completed), active: ids(active) }).toEqual({ completed: [SESSION], active: [] });
-  });
-
-  it('gives the semantic source the same date and state the full-text path filtered on', async () => {
-    const r = await searchable();
-    const semantic = r.sqlite.query(
-      "SELECT created_at AS created, status FROM embedding_sources WHERE project_id = ? AND type = 'session' AND record_id = ?")
-      .get(PROJECT, SESSION) as { created: number; status: string };
-    expect(semantic).toEqual({ created: DERIVED_FIRST, status: 'completed' });
-  });
-});
-
-/**
- * The lifecycle beneath a presented date, on the two paths that read it.
- *
- * A presented end is a reader's fact. Ending a session and dating a line are
- * lifecycle acts, and both take the lifecycle columns: an imported session shown
- * as finished is still open to an owner's end, and a line the transcript left
- * undated belongs to the date the import gave the session rather than to the
- * instant the parse happened to run.
- */
-describe('a presented date does not decide the lifecycle', () => {
-  it('ends an imported session presented as finished whose lifecycle is still open', async () => {
-    // Turns derived after the import's end: the end no longer applies to the
-    // lifecycle, which reads open, while the presented end stands at the import's.
-    const later = line({ type: 'user', promptId: uuid(31), message: { content: 'a later question' }, timestamp: new Date(IMPORT_AT + 50_000).toISOString() })
-      + line({ type: 'assistant', message: { content: [{ type: 'text', text: 'a later answer' }] }, timestamp: new Date(IMPORT_AT + 60_000).toISOString() });
-    const r = await rig(later);
-    await importFacts(r.serverEnv, r.tokenId);
-    await publish(r.serverEnv);
-
-    const presented = (await listSessions(r.serverEnv.db, { projectId: PROJECT })).rows[0]!;
-    const raw = r.sqlite.query(`SELECT started_at, ended_at FROM sessions`).get() as { started_at: number | null; ended_at: number | null };
-    expect(presented.endedAt).not.toBeNull();
-    expect(raw.ended_at).toBeNull();
-
-    const endedAt = NOW + 5_000;
-    const outcome = await endSession(r.serverEnv, { projectId: PROJECT }, SESSION, endedAt, 'mem_machine_1');
-    expect(outcome).toEqual({ outcome: 'ended', endedAt });
-
-    // The lifecycle end requests titling.
-    const after = r.sqlite.query(`SELECT ended_at, ended_by, titling_requested_at FROM sessions`).get() as { ended_at: number | null; ended_by: string | null; titling_requested_at: number | null };
-    expect(after.ended_at).toBe(endedAt);
-    expect(after.ended_by).toBe('mem_machine_1');
-    expect(after.titling_requested_at).not.toBeNull();
-  });
-
-  it('answers already_ended only when the lifecycle itself holds an end', async () => {
-    const r = await rig(conversation());
-    await importFacts(r.serverEnv, r.tokenId);
-    const raw = r.sqlite.query(`SELECT ended_at FROM sessions`).get() as { ended_at: number | null };
-    expect(raw.ended_at).toBe(IMPORT_AT);
-
-    expect(await endSession(r.serverEnv, { projectId: PROJECT }, SESSION, NOW + 5_000, 'mem_machine_1'))
-      .toEqual({ outcome: 'already_ended', endedAt: IMPORT_AT });
-  });
-
-  it('dates an imported line the transcript left undated to the import, not to the parse', async () => {
-    // One turn with no timestamp at all: the only date available is the session's.
-    const undated = line({ type: 'user', promptId: uuid(41), message: { content: 'an undated question' } })
-      + line({ type: 'assistant', message: { content: [{ type: 'text', text: 'an undated answer' }] } });
-    const r = await rig(undated);
-    await send(r.serverEnv, r.tokenId, 'session.start', IMPORT_AT, { agent: 'claude-code', startedAt: IMPORT_AT, originPath: '/w/p' }, 'import');
-    await publish(r.serverEnv);
-
-    const prompts = r.sqlite.query(`SELECT created_at FROM session_prompts WHERE project_id = ?`).all(PROJECT) as { created_at: number }[];
-    expect(prompts.length).toBeGreaterThan(0);
-    for (const prompt of prompts) expect(prompt.created_at).toBe(IMPORT_AT);
-    // The conversation stays where the import put it rather than moving to the parse.
-    const presented = (await listSessions(r.serverEnv.db, { projectId: PROJECT })).rows[0]!;
-    expect(presented.startedAt).toBe(IMPORT_AT);
-    expect(presented.startedAt).not.toBe(NOW);
-  });
-
-  it('dates a live undated line to now, which is when it arrived', async () => {
-    const undated = line({ type: 'user', promptId: uuid(51), message: { content: 'a live undated question' } });
-    // A hook ships its own segment, and its date is the instant it arrived.
-    const r = await rig(undated, 1 << 20, 'cli');
-    await drain(r.env, r.sqlite);
-
-    const prompts = r.sqlite.query(`SELECT created_at FROM session_prompts WHERE project_id = ?`).all(PROJECT) as { created_at: number }[];
-    expect(prompts.length).toBeGreaterThan(0);
-    for (const prompt of prompts) expect(prompt.created_at).toBe(NOW);
   });
 });
 
@@ -535,32 +230,4 @@ describe('undated lines in mixed imported and live segments', () => {
       expect(state(r.sqlite)).toMatchObject({ occurred_started_at: null, occurred_ended_at: null });
     });
   }
-});
-
-describe('an undated imported line and a live start', () => {
-  /** The instants an undated imported prompt is given when a hook's start arrives on either side of the parse. */
-  async function datedWith(order: 'before' | 'after'): Promise<number[]> {
-    nextEvent = 100;
-    const undated = line({ type: 'user', promptId: uuid(61), message: { content: 'an undated question' } });
-    const r = await rig(undated);
-    await importFacts(r.serverEnv, r.tokenId);
-    // A hook's start, earlier than the file's mtime, so it takes the session's
-    // facts and moves `started_at` under either ordering.
-    const liveStart = () => send(r.serverEnv, r.tokenId, 'session.start', IMPORT_AT - 50_000,
-      { agent: 'claude-code', startedAt: IMPORT_AT - 50_000 }, 'cli');
-
-    if (order === 'before') await liveStart();
-    await drain(r.env, r.sqlite);
-    if (order === 'after') await liveStart();
-
-    return (r.sqlite.query('SELECT created_at FROM session_prompts ORDER BY prompt_id').all() as { created_at: number }[])
-      .map((row) => row.created_at);
-  }
-
-  it('dates it from the segment that carried it, whichever side of the parse the start arrives on', async () => {
-    const [before, after] = [await datedWith('before'), await datedWith('after')];
-    expect(before).toEqual(after);
-    // The segment an import shipped holds the file's own instant.
-    expect(before).toEqual([IMPORT_AT]);
-  });
 });

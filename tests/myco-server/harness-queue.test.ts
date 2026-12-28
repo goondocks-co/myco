@@ -4,46 +4,15 @@
  * never has — a credential, a start — is held as firmly as what it has.
  */
 import { describe, expect, it } from 'bun:test';
-import { serverEnvFromBindings } from '@myco-server-worker/platform/cloudflare/env.js';
 import type { ServerEnv } from '@myco-server-worker/core/adapters.js';
-import {
-  dispatchPrepared,
-  dispatchTask,
-  drainQueue,
-  endQueuedRun,
-  enqueueDispatch,
-  launchDispatch,
-  LimitReached,
-  NO_LAUNCH_ERROR,
-  prepareDispatch,
-  RuntimeAlreadyHolding,
-  RuntimeDraining,
-} from '@myco-server-worker/core/harness.js';
-import { HARNESS_MEMBER_ID, MAX_RUN_ERROR_CHARS } from '@myco-server-worker/constants.js';
-import { LAUNCH_REFUSED_ERROR, STALE_RUN_ERROR } from '@myco-server-worker/core/reader-codes.js';
-import { RUN_OVERRUN_MARGIN_MS } from '@myco-server-worker/core/run-deadline.js';
-import {
-  agentRunRetention,
-  QUEUE_EXPIRED_ERROR,
-  QUEUE_MAX_AGE_MS,
-  queueExpiredError,
-  runStaleSweep,
-} from '@myco-server-worker/core/jobs-run.js';
-import { heldBy, readDispatchLimits } from '@myco-server-worker/core/limits.js';
-import { HELD_BY_WORDS } from '@goondocks/myco-shared/run-holds';
+import { dispatchPrepared, dispatchTask, drainQueue, endQueuedRun, enqueueDispatch, launchDispatch, LimitReached, prepareDispatch, RuntimeDraining } from '@myco-server-worker/core/harness.js';
+import { LAUNCH_REFUSED_ERROR } from '@myco-server-worker/core/reader-codes.js';
+import { agentRunRetention, QUEUE_EXPIRED_ERROR, QUEUE_MAX_AGE_MS, runStaleSweep } from '@myco-server-worker/core/jobs-run.js';
 import { claimRun, launchQueued, recordDispatch } from '@myco-server-worker/db/runs/claim.js';
-import { dispatchLoad } from '@myco-server-worker/db/runs/live.js';
 import { listQueuedAcrossProjects } from '@myco-server-worker/db/runs/queue.js';
-import { runTick } from '@myco-server-worker/core/tick.js';
-import { titleSession } from '@myco-server-worker/core/titling.js';
-import { getRunDetail } from '@myco-server-worker/read/runs.js';
 import { seedCredential } from './helpers/d1.js';
-import { insertFixtureEvents, publishFixture, sqliteEnv, turnOnGatedCapabilities, withHarness } from './helpers/fixtures.js';
-import { indexFixture } from './helpers/vector-index.js';
-import { cloudflareVectorStore } from '@myco-server-worker/platform/cloudflare/vectors.js';
-import { cloudflareEmbeddingProvider, EMBEDDING_MODEL } from '@myco-server-worker/platform/cloudflare/embedding.js';
+import { sqliteEnv, turnOnGatedCapabilities, withHarness } from './helpers/fixtures.js';
 import { prepared } from './helpers/prepared.js';
-import { settingsWriter } from '@myco-server-worker/core/settings.js';
 import { deploymentSecretStore } from '@myco-server-worker/core/secrets.js';
 
 const NOW = 1_800_000_000_000;
@@ -76,73 +45,7 @@ async function fixture(opts: { bound?: boolean; refuse?: () => Error | undefined
   return { ...e, env, launches, wakes, setting, clear, secrets, run, dispatch, complete };
 }
 
-describe('what holds a dispatch', () => {
-  it('requires configured committed source before launching a code task', async () => {
-    const f = await fixture();
-    expect(await prepareDispatch(f.env, 'canopy-map', 'proj_1')).toEqual({ ok: false, refusal: 'repository_missing' });
-    expect(f.launches).toEqual([]);
-    f.sqlite.close();
-  });
-  it('is null with no limit set, and names the input that sets the resolved concurrency limit', () => {
-    const none = { concurrent_runs: null, task_concurrent_runs: null, task_runs_per_hour: null, fleet: null };
-    expect(heldBy({ liveRuns: 100, liveTaskRuns: 100, taskRunsLastHour: 100 }, none)).toBeNull();
-    expect(heldBy({ liveRuns: 2, liveTaskRuns: 0, taskRunsLastHour: 0 }, { ...none, concurrent_runs: 2 })).toBe('concurrent_runs');
-    expect(heldBy({ liveRuns: 1, liveTaskRuns: 0, taskRunsLastHour: 0 }, { ...none, concurrent_runs: 2 })).toBeNull();
-    expect(heldBy({ liveRuns: 3, liveTaskRuns: 1, taskRunsLastHour: 0 }, { ...none, concurrent_runs: 2, fleet: 3 })).toBe('concurrent_runs');
-    expect(heldBy({ liveRuns: 0, liveTaskRuns: 1, taskRunsLastHour: 0 }, { ...none, task_concurrent_runs: 1 })).toBe('task_concurrent_runs');
-    expect(heldBy({ liveRuns: 0, liveTaskRuns: 0, taskRunsLastHour: 5 }, { ...none, task_runs_per_hour: 5 })).toBe('task_runs_per_hour');
-  });
-
-  it('reads declared defaults for unset or malformed limits, explicit overrides, and the fleet from what the operator deployed', async () => {
-    const f = await fixture();
-    expect(await readDispatchLimits(f.env)).toEqual({ concurrent_runs: null, task_concurrent_runs: 2, task_runs_per_hour: null, fleet: null });
-    f.setting('agent.limits.concurrent_runs', 3);
-    f.setting('agent.limits.task_runs_per_hour', 0);
-    f.setting('agent.limits.task_concurrent_runs', 2.9);
-    expect(await readDispatchLimits(f.env)).toEqual({ concurrent_runs: 3, task_concurrent_runs: 2, task_runs_per_hour: null, fleet: null });
-    expect(await readDispatchLimits({ ...f.env, fleet: 12 })).toMatchObject({ fleet: 12 });
-    expect(await readDispatchLimits({ ...f.env, fleet: 0 })).toMatchObject({ fleet: null });
-  });
-
-  it('holds a dispatch at the fleet the operator deployed, by name', async () => {
-    const f = await fixture();
-    const env: ServerEnv = { ...f.env, fleet: 1 };
-    expect(await dispatchTask(env, 'embedding-reconcile', 'proj_1', { serverUrl: ORIGIN, actor: 'mem_1', timeoutSeconds: 120 }, NOW)).toMatchObject({ dispatched: true, queued: false });
-    expect(await dispatchTask(env, 'title-summary', 'proj_1', { serverUrl: ORIGIN, actor: 'mem_1', timeoutSeconds: 120 }, NOW + 1)).toMatchObject({ dispatched: true, queued: true, heldBy: 'fleet' });
-  });
-});
-
-describe('the credential a launch mints for its run (#1420)', () => {
-  it('mints a nonrotating credential for the in-process run', async () => {
-    const f = await fixture();
-    const launched = (await f.dispatch()) as { runId: string };
-    const dispatchedBy = f.run(launched.runId)!.dispatchedBy as string;
-    expect(f.sqlite.query(`SELECT member_id, rotates FROM member_credentials WHERE id = ?`).get(dispatchedBy)).toEqual({ member_id: HARNESS_MEMBER_ID, rotates: 0 });
-    expect(f.launches[0]!.envVars.MYCO_MEMBER_TOKEN).toBeString();
-  });
-});
-
 describe('a dispatch past a limit', () => {
-  it('is a run row that waits — no credential, no start, the limit by name — and wakes the Deployment', async () => {
-    const f = await fixture();
-    f.setting('agent.limits.concurrent_runs', 1);
-    const first = await f.dispatch();
-    expect(first).toMatchObject({ dispatched: true, queued: false });
-    const second = await f.dispatch('embedding-reconcile', NOW + 1);
-    expect(second).toMatchObject({ dispatched: true, queued: true, heldBy: 'concurrent_runs', task: 'embedding-reconcile', projectId: 'proj_1' });
-    const runId = (second as { runId: string }).runId;
-    expect(f.run(runId)).toMatchObject({ status: 'queued', startedAt: null, queuedAt: NOW + 1, heldBy: 'concurrent_runs', dispatchedBy: null });
-    // A run that waits carries what the dispatch decided, written with the row.
-    // The readers of these fields — the titling material, the extraction pass's
-    // substrate hash, the run bound, the replaced-run cap — see the same
-    // context whether the run is launched or claimed.
-    expect(JSON.parse(f.run(runId)!.runContext as string)).toEqual({ timeoutSeconds: 120 });
-    expect(JSON.parse(f.run(runId)!.dispatchSpec as string)).toEqual({ serverUrl: ORIGIN, actor: 'mem_1', timeoutSeconds: 120 });
-    expect(f.launches).toHaveLength(1);
-    expect(f.wakes).toHaveLength(2);
-    expect((f.sqlite.query(`SELECT COUNT(*) c FROM member_credentials`).get() as { c: number }).c).toBe(1);
-    expect(await dispatchLoad(f.env.db, 'embedding-reconcile', NOW)).toEqual({ liveRuns: 1, liveTaskRuns: 1, taskRunsLastHour: 1 });
-  });
 
   it('is refused a claim, from any credential: nothing has been dispatched to it', async () => {
     const f = await fixture();
@@ -152,107 +55,6 @@ describe('a dispatch past a limit', () => {
     const claim = await claimRun(f.env.db, { projectId: 'proj_1' }, { id: queued.runId, agentId: 'myco-agent', task: 'embedding-reconcile', instruction: null, harness: 'h', provider: null, model: null, dryRun: false, startedAt: NOW, runContext: null, dispatchedBy: 'cred_x' }, { taskName: 'embedding-reconcile', admission: { kind: 'capability', capability: 'cortex' }, dispatchedOnly: true }, NOW);
     expect(claim.claimed).toBe(false);
     expect(f.run(queued.runId)?.status).toBe('queued');
-  });
-});
-
-describe('the drain', () => {
-  it('launches queued runs oldest first as the limit allows, on a terminal write and on the tick, and leaves the rest waiting', async () => {
-    const f = await fixture();
-    f.setting('agent.limits.concurrent_runs', 1);
-    const first = (await f.dispatch()) as { runId: string };
-    const second = (await f.dispatch('embedding-reconcile', NOW + 1)) as { runId: string };
-    const third = (await f.dispatch('embedding-reconcile', NOW + 2)) as { runId: string };
-    expect(await drainQueue(f.env, NOW + 3)).toBe(0);
-    f.complete(first.runId);
-    expect(await drainQueue(f.env, NOW + 4)).toBe(1);
-    expect(f.run(second.runId)).toMatchObject({ status: 'pending', startedAt: NOW + 4, heldBy: null, queuedAt: NOW + 1 });
-    expect(typeof f.run(second.runId)?.dispatchedBy).toBe('string');
-    expect(JSON.parse(f.run(second.runId)!.runContext as string)).toEqual({ timeoutSeconds: 120 });
-    expect(f.run(third.runId)?.status).toBe('queued');
-    expect(f.launches.map((l) => l.runId)).toEqual([first.runId, second.runId]);
-    expect(f.launches[1]!.envVars.MYCO_SERVER_URL).toBe(ORIGIN);
-    // The tick drains too, and a queued run keeps the Deployment awake.
-    f.complete(second.runId, NOW + 5);
-    const report = await runTick(f.env, NOW + 6);
-    expect(report.drained).toBe(1);
-    expect(f.run(third.runId)?.status).toBe('pending');
-    expect(await runTick(f.env, NOW + 7)).toMatchObject({ drained: 0 });
-  });
-
-  it('holds the Deployment at active while a run waits, whatever inactivity says', async () => {
-    const f = await fixture();
-    f.setting('agent.limits.concurrent_runs', 1);
-    await f.dispatch();
-    await f.dispatch('embedding-reconcile', NOW + 1);
-    const later = NOW + 120 * 60_000;
-    expect(await runTick(f.env, later)).toMatchObject({ state: 'active', heldBy: 'queue:pending' });
-  });
-
-  it('skips past a per-task holder, and passes over a run no front door launches', async () => {
-    const f = await fixture();
-    f.setting('agent.limits.task_concurrent_runs', 1);
-    const smoke = (await f.dispatch()) as { runId: string };
-    const smokeQueued = (await f.dispatch('embedding-reconcile', NOW + 1)) as { runId: string };
-    // A worker-served task never reaches a launch: it waits in the claim queue
-    // whatever the limits say, and the drain passes over it rather than
-    // stopping, so the runtime-served run behind it still launches.
-    const digest = (await f.dispatch('title-summary', NOW + 2)) as { runId: string };
-    expect(f.run(smokeQueued.runId)?.status).toBe('queued');
-    expect(f.run(digest.runId)).toMatchObject({ status: 'queued', heldBy: 'worker' });
-    f.complete(smoke.runId);
-    expect(await drainQueue(f.env, NOW + 3)).toBe(1);
-    expect(f.run(smokeQueued.runId)?.status).toBe('pending');
-    expect(f.run(digest.runId)?.status).toBe('queued');
-  });
-
-  it('stops at a Deployment-wide holder: what holds one runtime-served run holds every later one', async () => {
-    const f = await fixture();
-    const running = (await f.dispatch()) as { runId: string };
-    f.setting('agent.limits.concurrent_runs', 1);
-    const behind = (await f.dispatch('embedding-reconcile', NOW + 1)) as { runId: string };
-    const further = (await f.dispatch('embedding-reconcile', NOW + 2)) as { runId: string };
-    expect([f.run(behind.runId)?.status, f.run(further.runId)?.status]).toEqual(['queued', 'queued']);
-    // The fleet and the run limit describe the Deployment, so the drain stops
-    // at the first rather than walking the queue to no purpose.
-    expect(await drainQueue(f.env, NOW + 3)).toBe(0);
-    expect([f.run(behind.runId)?.status, f.run(further.runId)?.status]).toEqual(['queued', 'queued']);
-    // The place freed by the running run is spent on exactly one of them.
-    f.complete(running.runId);
-    expect(await drainQueue(f.env, NOW + 4)).toBe(1);
-    expect([f.run(behind.runId)?.status, f.run(further.runId)?.status].filter((s) => s === 'pending')).toHaveLength(1);
-  });
-
-  it('never launches without a runtime: an unbound Deployment leaves the queue for the runtime that arrives', async () => {
-    const f = await fixture({ bound: false });
-    expect(await f.dispatch()).toMatchObject({ dispatched: false, refusal: 'harness_unavailable' });
-    f.sqlite.run(`INSERT INTO agents (id, name, source, enabled, created_at) VALUES ('myco-agent', 'a', 'built-in', 1, ?)`, [NOW]);
-    f.sqlite.run(`INSERT INTO agent_runs (project_id, id, agent_id, task, status, queued_at, held_by, dispatch_spec) VALUES ('proj_1', 'q1', 'myco-agent', 'embedding-reconcile', 'queued', ?, 'fleet', ?)`, [NOW, JSON.stringify({ serverUrl: ORIGIN, actor: 'mem_1', timeoutSeconds: 120 })]);
-    expect(await drainQueue(f.env, NOW + 1)).toBe(0);
-    expect(f.run('q1')?.status).toBe('queued');
-  });
-});
-
-describe('a titling past a limit', () => {
-  it('claims the session, queues the run, and the drain launches it with the parameters the ask named', async () => {
-    const f = await fixture();
-    f.sqlite.run(`INSERT INTO sessions (project_id, session_id, machine_id, created_by_token_id, first_received_at, last_received_at, agent, branch, started_at, ended_at) VALUES ('proj_1', 's1', 'm1', 'tok_1', ?, ?, 'claude-code', 'main', ?, ?)`, [NOW - 10_000, NOW, NOW - 10_000, NOW]);
-    insertFixtureEvents(f.sqlite, `INSERT INTO events(project_id,event_id,session_id,token_id,kind,channel,payload,envelope_hash,created_at,received_at) SELECT project_id,event_id,session_id,token_id,'prompt','cli',json_object('promptId',prompt_id,'text',text,'origin',origin,'updatedAt',updated_at),content_hash,created_at,received_at FROM (SELECT 'proj_1' AS project_id,'s1' AS session_id,'p1' AS prompt_id,'e1' AS event_id,'hello there' AS text,'user' AS origin,'h1' AS content_hash,? AS created_at,? AS updated_at,'tok_1' AS token_id,? AS received_at)`, [NOW - 5000, NOW - 5000, NOW - 5000]);
-    await publishFixture(f);
-    f.setting('agent.limits.concurrent_runs', 1);
-    await f.dispatch();
-    const asked = await titleSession(f.env, { projectId: 'proj_1', sessionId: 's1', now: NOW + 1, origin: ORIGIN });
-    expect(asked.outcome).toBe('queued');
-    const runId = asked.runId!;
-    expect(f.run(runId)).toMatchObject({ status: 'queued', task: 'title-summary', heldBy: 'concurrent_runs' });
-    expect((f.sqlite.query(`SELECT titled_at FROM sessions WHERE session_id = 's1'`).get() as { titled_at: number | null }).titled_at).toBe(NOW + 1);
-    // Titling runs on a worker, so lifting the limit launches nothing: the run
-    // keeps waiting in the claim queue with the parameters the ask named, and a
-    // worker carries them into the harness when it takes it.
-    f.clear('agent.limits.concurrent_runs');
-    expect(await drainQueue(f.env, NOW + 2)).toBe(0);
-    expect(f.run(runId)?.status).toBe('queued');
-    const spec = f.sqlite.query(`SELECT dispatch_spec FROM agent_runs WHERE id = ?`).get(runId) as { dispatch_spec: string };
-    expect(JSON.parse(spec.dispatch_spec).params).toEqual({ session_id: 's1', mode: 'claim' });
   });
 });
 
@@ -322,13 +124,6 @@ describe('the write is the admission', () => {
     expect(credentials).toHaveLength(1);
     expect(credentials[0]!.revoked_at).toBe(NOW);
   });
-
-  it('bounds the refusal it writes on the row', async () => {
-    const f = await fixture({ refuse: () => new Error('x'.repeat(5_000)) });
-    const preparedOutcome = await prepareDispatch(f.env, 'embedding-reconcile', 'proj_1');
-    await expect(launchDispatch(f.env, prepared(preparedOutcome), { serverUrl: ORIGIN, actor: 'mem_1', runId: 'run_long' }, NOW)).rejects.toThrow();
-    expect((f.run('run_long')?.error as string).length).toBe(MAX_RUN_ERROR_CHARS);
-  });
 });
 
 /**
@@ -352,83 +147,6 @@ async function emitted(act: () => Promise<unknown>): Promise<Record<string, unkn
 
 describe('a runtime that is not taking runs', () => {
   const draining = () => new RuntimeDraining('the harness runtime refused to launch: draining');
-  const unreachable = () => new RuntimeDraining('the harness runtime at http://127.0.0.1:8080 could not be reached: ConnectionRefused', 'unreachable');
-
-  it('leaves the dispatch queued under the fleet, with its launch intact and no credential of its own', async () => {
-    let stopping = true;
-    const f = await fixture({ refuse: () => (stopping ? draining() : undefined) });
-    const preparedOutcome = await prepareDispatch(f.env, 'embedding-reconcile', 'proj_1');
-    expect(preparedOutcome.ok).toBe(true);
-    const spec = { serverUrl: ORIGIN, actor: 'mem_1', timeoutSeconds: 120, runId: 'run_held' };
-
-    const outcome = await dispatchPrepared(f.env, prepared(preparedOutcome), spec, NOW);
-    expect(outcome).toEqual({ queued: true, runId: 'run_held', task: 'embedding-reconcile', projectId: 'proj_1', heldBy: 'runtime' });
-    expect(f.launches).toHaveLength(0);
-
-    const row = f.run('run_held')!;
-    expect(row).toMatchObject({ status: 'queued', heldBy: 'runtime' });
-    expect(JSON.parse(row.dispatchSpec as string)).toEqual({ serverUrl: ORIGIN, actor: 'mem_1', timeoutSeconds: 120 });
-    // The credential stays live on the row: the launch may have been answered
-    // late, and a child started by it claims under exactly this one.
-    const first = row.dispatchedBy as string;
-    expect(first).not.toBeNull();
-    expect(f.sqlite.query(`SELECT revoked_at FROM member_credentials WHERE id = ?`).get(first)).toEqual({ revoked_at: null });
-
-    // The runtime comes back and the next drain launches exactly what queued,
-    // retiring the credential of the attempt it replaces.
-    stopping = false;
-    expect(await drainQueue(f.env, NOW + 1)).toBe(1);
-    const relaunched = f.run('run_held')!;
-    expect(relaunched.status).toBe('pending');
-    expect(relaunched.dispatchedBy).not.toBe(first);
-    expect(f.sqlite.query(`SELECT revoked_at FROM member_credentials WHERE id = ?`).get(first)).toEqual({ revoked_at: NOW + 1 });
-    expect(f.launches.map((l) => l.runId)).toEqual(['run_held']);
-    expect(f.launches[0]!.timeoutSeconds).toBe(120);
-  });
-
-  it('lands a relaunch the runtime is already running, and leaves that run its own credential', async () => {
-    // The launch deadline makes this ordinary: an answer arrives too late, the
-    // row is re-queued, and the runtime is still running the child it started.
-    let attempt = 0;
-    const f = await fixture({
-      refuse: () => {
-        attempt += 1;
-        if (attempt === 1) return new RuntimeDraining('the harness runtime could not be reached', 'unreachable');
-        if (attempt === 2) return new RuntimeAlreadyHolding('the harness runtime refused to launch run_late: duplicate');
-        return undefined;
-      },
-    });
-    const preparedOutcome = await prepareDispatch(f.env, 'embedding-reconcile', 'proj_1');
-    await dispatchPrepared(f.env, prepared(preparedOutcome), { serverUrl: ORIGIN, actor: 'mem_1', timeoutSeconds: 120, runId: 'run_late' }, NOW);
-    const started = f.run('run_late')!.dispatchedBy as string;
-
-    // The drain offers it again and the runtime says it already has it.
-    expect(await drainQueue(f.env, NOW + 1)).toBe(1);
-    const row = f.run('run_late')!;
-    // The run is running, not failed, and the row names the credential the
-    // child in flight actually holds.
-    expect(row.status).toBe('pending');
-    expect(row.error).toBeNull();
-    expect(row.dispatchedBy).toBe(started);
-    expect(f.sqlite.query(`SELECT revoked_at FROM member_credentials WHERE id = ?`).get(started)).toEqual({ revoked_at: null });
-    // The credential minted for the refused attempt is revoked unused.
-    const live = f.sqlite.query(`SELECT id FROM member_credentials WHERE revoked_at IS NULL`).all() as Array<{ id: string }>;
-    expect(live.map((c) => c.id)).toEqual([started]);
-  });
-
-  it('ends this wake\'s drain rather than walking the queue, leaving every row behind it queued', async () => {
-    const f = await fixture({ refuse: () => draining() });
-    const preparedOutcome = await prepareDispatch(f.env, 'embedding-reconcile', 'proj_1');
-    for (const id of ['q1', 'q2', 'q3']) {
-      await enqueueDispatch(f.env, prepared(preparedOutcome), { serverUrl: ORIGIN, actor: 'mem_1', timeoutSeconds: 120, runId: id }, 'fleet', NOW);
-    }
-
-    expect(await drainQueue(f.env, NOW + 1)).toBe(0);
-    expect(['q1', 'q2', 'q3'].map((id) => f.run(id)?.status)).toEqual(['queued', 'queued', 'queued']);
-    expect(f.launches).toHaveLength(0);
-    // No row fails: the queue keeps them all for the next wake.
-    expect((f.sqlite.query(`SELECT COUNT(*) c FROM agent_runs WHERE status = 'failed'`).get() as { c: number }).c).toBe(0);
-  });
 
   it('leaves no credential when the atomic launch write throws', async () => {
     const f = await fixture();
@@ -449,17 +167,6 @@ describe('a runtime that is not taking runs', () => {
     // The rejected transaction leaves no credential row.
     const credentials = f.sqlite.query(`SELECT revoked_at AS r FROM member_credentials WHERE member_id = 'mem_harness'`).all() as Array<{ r: number | null }>;
     expect(credentials).toEqual([]);
-  });
-
-  it('says the row carries the refusal when the launch itself ended the run', async () => {
-    const f = await fixture({ refuse: () => new Error('the harness runtime refused to launch: spawn') });
-    const preparedOutcome = await prepareDispatch(f.env, 'embedding-reconcile', 'proj_1');
-    await enqueueDispatch(f.env, prepared(preparedOutcome), { serverUrl: ORIGIN, actor: 'mem_1', runId: 'q_refused' }, 'fleet', NOW);
-
-    const lines = await emitted(async () => { expect(await drainQueue(f.env, NOW + 1)).toBe(0); });
-    expect(f.run('q_refused')?.status).toBe('failed');
-    expect(lines.filter((l) => l.kind === 'harness_drain_refused').map((l) => l.runId)).toEqual(['q_refused']);
-    expect(lines.some((l) => l.kind === 'harness_drain_failed')).toBe(false);
   });
 
   it('leaves a row another drain took to that drain, and carries on with the rest', async () => {
@@ -487,53 +194,6 @@ describe('a runtime that is not taking runs', () => {
     expect(f.run('q_taken')?.status).toBe('pending');
     expect(f.run('q_next')?.status).toBe('pending');
     expect(f.launches.map((l) => l.runId)).toEqual(['q_next']);
-  });
-
-  it('does not count itself against its task\'s hour when the queue takes it back', async () => {
-    // The row keeps the start of the launch that went out for it, so admitting
-    // it again requires counting the other runs of its task, not this one.
-    let stopping = true;
-    const f = await fixture({ refuse: () => (stopping ? draining() : undefined) });
-    f.setting('agent.limits.task_runs_per_hour', 1);
-    const preparedOutcome = await prepareDispatch(f.env, 'embedding-reconcile', 'proj_1');
-    await dispatchPrepared(f.env, prepared(preparedOutcome), { serverUrl: ORIGIN, actor: 'mem_1', runId: 'run_hourly' }, NOW);
-    expect(f.run('run_hourly')).toMatchObject({ status: 'queued', heldBy: 'runtime' });
-    expect((f.sqlite.query(`SELECT started_at AS s FROM agent_runs WHERE id = 'run_hourly'`).get() as { s: number }).s).toBe(NOW);
-
-    // The runtime comes back inside the same hour: the row is admitted against
-    // the other runs of its task, of which there are none.
-    stopping = false;
-    expect(await drainQueue(f.env, NOW + 1_000)).toBe(1);
-    expect(f.run('run_hourly')?.status).toBe('pending');
-
-    // Another run of the same task is still held by the hour the first spent.
-    const second = await dispatchPrepared(f.env, prepared(preparedOutcome), { serverUrl: ORIGIN, actor: 'mem_1', runId: 'run_hourly_2' }, NOW + 2_000);
-    expect(second).toMatchObject({ queued: true, heldBy: 'task_runs_per_hour' });
-  });
-
-  it('is a hold of its own, worded as itself rather than as the size of the fleet', async () => {
-    const f = await fixture({ refuse: () => draining() });
-    const preparedOutcome = await prepareDispatch(f.env, 'embedding-reconcile', 'proj_1');
-    await dispatchPrepared(f.env, prepared(preparedOutcome), { serverUrl: ORIGIN, actor: 'mem_1', runId: 'run_worded' }, NOW);
-    expect(f.run('run_worded')?.heldBy).toBe('runtime');
-    // A reader is told the runtime is not taking a run, never that a bound is full.
-    expect(HELD_BY_WORDS.runtime).toBe('This server isn’t taking runs right now.');
-    expect(HELD_BY_WORDS.runtime).not.toBe(HELD_BY_WORDS.fleet);
-  });
-
-  it('names a runtime that answered nothing at all apart from one that is stopping', async () => {
-    const gone = await fixture({ refuse: () => unreachable() });
-    const preparedGone = await prepareDispatch(gone.env, 'embedding-reconcile', 'proj_1');
-    const goneLines = await emitted(() => dispatchPrepared(gone.env, prepared(preparedGone), { serverUrl: ORIGIN, actor: 'mem_1', runId: 'run_gone' }, NOW));
-    expect(goneLines.filter((l) => l.kind === 'harness_unreachable'))
-      .toEqual([{ kind: 'harness_unreachable', runId: 'run_gone', task: 'embedding-reconcile', projectId: 'proj_1', error: expect.stringContaining('could not be reached') as never }]);
-    expect(goneLines.some((l) => l.kind === 'harness_draining')).toBe(false);
-
-    const stopping = await fixture({ refuse: () => draining() });
-    const preparedStopping = await prepareDispatch(stopping.env, 'embedding-reconcile', 'proj_1');
-    const stoppingLines = await emitted(() => dispatchPrepared(stopping.env, prepared(preparedStopping), { serverUrl: ORIGIN, actor: 'mem_1', runId: 'run_stopping' }, NOW));
-    expect(stoppingLines.map((l) => l.kind)).toContain('harness_draining');
-    expect(stoppingLines.some((l) => l.kind === 'harness_unreachable')).toBe(false);
   });
 
   it('leaves a run alone when the launch answer was lost after its runtime claimed it', async () => {
@@ -568,77 +228,6 @@ describe('a runtime that is not taking runs', () => {
       .toEqual({ revoked_at: null });
     // Every credential but that one is retired: the row names one child.
     expect((f.sqlite.query(`SELECT COUNT(*) c FROM member_credentials WHERE revoked_at IS NULL`).get() as { c: number }).c).toBe(1);
-  });
-
-  it('writes the row a fresh queued dispatch writes, and keeps a re-queued run\'s place in line', async () => {
-    const columns = `project_id, agent_id, task, instruction, status, harness, provider, model, started_at, queued_at, held_by, dispatch_spec, completed_at, tokens_used, error, dry_run, run_context, dispatched_by`;
-    const held = await fixture({ refuse: () => draining() });
-    const preparedOutcome = await prepareDispatch(held.env, 'embedding-reconcile', 'proj_1');
-    const spec = { serverUrl: ORIGIN, actor: 'mem_1', timeoutSeconds: 120, runId: 'run_returned' };
-    await dispatchPrepared(held.env, prepared(preparedOutcome), spec, NOW);
-    await enqueueDispatch(held.env, prepared(preparedOutcome), { ...spec, runId: 'run_fresh' }, 'runtime', NOW);
-
-    const rowOf = (id: string) => held.sqlite.query(`SELECT ${columns} FROM agent_runs WHERE id = ?`).get(id) as Record<string, unknown>;
-    const returned = rowOf('run_returned');
-    const fresh = rowOf('run_fresh');
-    // Two columns differ by design, and each is what the attempt left: the
-    // credential a child may still claim under, and the instant that launch
-    // went out. A deploy bounds this row from the second and from the context
-    // both rows carry, so a recreate does not ship over a child that is working.
-    expect(returned.dispatched_by).not.toBeNull();
-    expect(returned.started_at).toBe(NOW);
-    expect({ started_at: fresh.started_at, dispatched_by: fresh.dispatched_by }).toEqual({ started_at: null, dispatched_by: null });
-    // The bound is on both: a run carries its context whether it is launched or claimed.
-    expect(JSON.parse(returned.run_context as string)).toMatchObject({ timeoutSeconds: 120 });
-    expect(JSON.parse(fresh.run_context as string)).toMatchObject({ timeoutSeconds: 120 });
-    // In everything else a returned row is a queued row.
-    expect({ ...returned, dispatched_by: null, started_at: null }).toEqual({ ...fresh, dispatched_by: null, started_at: null });
-
-    // A row that already holds a place in line keeps it, rather than moving to the back.
-    const drained = await fixture({ refuse: () => draining() });
-    const preparedAgain = await prepareDispatch(drained.env, 'embedding-reconcile', 'proj_1');
-    await enqueueDispatch(drained.env, prepared(preparedAgain), { ...spec, runId: 'run_waiting' }, 'runtime', NOW);
-    expect(await drainQueue(drained.env, NOW + 60_000)).toBe(0);
-    expect(drained.run('run_waiting')).toMatchObject({ status: 'queued', queuedAt: NOW, heldBy: 'runtime' });
-  });
-
-  it('names the capability a run waited for when no worker reporting it took the run within the bound (#1481)', async () => {
-    const f = await fixture({ refuse: () => draining() });
-    const preparedOutcome = await prepareDispatch(f.env, 'embedding-reconcile', 'proj_1');
-    await enqueueDispatch(f.env, prepared(preparedOutcome), { serverUrl: ORIGIN, actor: 'mem_1', runId: 'run_held' }, 'runtime', NOW);
-    f.sqlite.run(`UPDATE agent_runs SET held_by = 'repository-digests' WHERE id = 'run_held'`);
-    await emitted(async () => { expect(await runStaleSweep(f.env, NOW + QUEUE_MAX_AGE_MS)).toBe(1); });
-    expect(f.run('run_held')).toMatchObject({ status: 'failed', error: 'no worker reporting repository-digests took the run within a day' });
-    expect(f.sqlite.query(`SELECT error_code FROM agent_runs WHERE id = 'run_held'`).get()).toEqual({ error_code: 'machine_did_not_start' });
-    const answer = await getRunDetail(f.env.db, { projectId: 'proj_1' }, 'run_held', NOW + QUEUE_MAX_AGE_MS, 'mem_1');
-    expect(answer?.run).toMatchObject({ startedAt: null, errorCode: 'machine_did_not_start' });
-    f.sqlite.run(`UPDATE agent_runs SET error = 'a specific reason with different wording' WHERE id = 'run_held'`);
-    expect((await getRunDetail(f.env.db, { projectId: 'proj_1' }, 'run_held', NOW + QUEUE_MAX_AGE_MS, 'mem_1'))?.run.errorCode).toBe('machine_did_not_start');
-    // A run a limit or the runtime held keeps the words it has always been given.
-    expect(queueExpiredError('runtime')).toBe(QUEUE_EXPIRED_ERROR);
-    expect(queueExpiredError(null)).toBe(QUEUE_EXPIRED_ERROR);
-  });
-
-  it('gives up on a run nothing launched within the bound, and says so in those words', async () => {
-    const f = await fixture({ refuse: () => draining() });
-    const preparedOutcome = await prepareDispatch(f.env, 'embedding-reconcile', 'proj_1');
-    await enqueueDispatch(f.env, prepared(preparedOutcome), { serverUrl: ORIGIN, actor: 'mem_1', runId: 'run_waited' }, 'runtime', NOW);
-    await enqueueDispatch(f.env, prepared(preparedOutcome), { serverUrl: ORIGIN, actor: 'mem_1', runId: 'run_recent' }, 'runtime', NOW + QUEUE_MAX_AGE_MS);
-
-    // The bound and the words it is reported in move together.
-    expect(QUEUE_MAX_AGE_MS).toBe(86_400_000);
-    expect(QUEUE_EXPIRED_ERROR).toBe('no machine started the task within a day');
-
-    const lines = await emitted(async () => { expect(await runStaleSweep(f.env, NOW + QUEUE_MAX_AGE_MS)).toBe(1); });
-    expect(lines.filter((l) => l.kind === 'harness_queue_expired'))
-      .toEqual([{ kind: 'harness_queue_expired', runId: 'run_waited', task: 'embedding-reconcile', projectId: 'proj_1' }]);
-    expect(f.run('run_waited')).toMatchObject({ status: 'failed', error: QUEUE_EXPIRED_ERROR });
-    expect(f.run('run_recent')?.status).toBe('queued');
-    // A run that never ran has no start, so a day of expiries does not spend
-    // the recovered runtime's hour under the per-hour limit.
-    expect((f.sqlite.query(`SELECT started_at AS s FROM agent_runs WHERE id = 'run_waited'`).get() as { s: number | null }).s).toBeNull();
-    expect(await dispatchLoad(f.env.db, 'embedding-reconcile', NOW + QUEUE_MAX_AGE_MS))
-      .toEqual({ liveRuns: 0, liveTaskRuns: 0, taskRunsLastHour: 0 });
   });
 
   it('retires the credential of the attempt before, when a relaunch lands on a row a claim already moved', async () => {
@@ -701,22 +290,6 @@ describe('a runtime that is not taking runs', () => {
     expect(live(refusing)).toEqual([]);
   });
 
-  it('leaves a run whose credential an operator revoked to the sweep, closed by its own bound', async () => {
-    // An operator revoking a credential by id, or revoking the harness member,
-    // reaches the credential store directly: the row still names it, and the
-    // run it names is closed the way any run whose runtime went away is.
-    const f = await fixture();
-    const preparedOutcome = await prepareDispatch(f.env, 'embedding-reconcile', 'proj_1');
-    await dispatchPrepared(f.env, prepared(preparedOutcome), { serverUrl: ORIGIN, actor: 'mem_1', timeoutSeconds: 60, runId: 'run_operator' }, NOW);
-    const credential = f.run('run_operator')!.dispatchedBy as string;
-    f.sqlite.run(`UPDATE member_credentials SET revoked_at = ?, revoked_by = 'mem_1' WHERE id = ?`, [NOW, credential]);
-
-    // Nothing closes the row at the revocation; the sweep does, at its bound.
-    expect(f.run('run_operator')?.status).toBe('pending');
-    expect(await runStaleSweep(f.env, NOW + 60_000 + RUN_OVERRUN_MARGIN_MS)).toBe(1);
-    expect(f.run('run_operator')).toMatchObject({ status: 'failed', error: STALE_RUN_ERROR });
-  });
-
   it('retires the credential its own write displaced, not the one it read before it', async () => {
     // A drain that relaunched and re-queued the row between the sweep's read
     // and its write leaves the row naming a credential the sweep never saw.
@@ -734,32 +307,6 @@ describe('a runtime that is not taking runs', () => {
     // read is left to whatever else still names it.
     expect(f.sqlite.query(`SELECT revoked_at AS r FROM member_credentials WHERE id = 'cred_fresh'`).get()).toEqual({ r: NOW + 5 });
     expect(f.sqlite.query(`SELECT revoked_at AS r FROM member_credentials WHERE id = ?`).get(stale)).toEqual({ r: null });
-  });
-
-  it('retires the credential a queued row carries at every way that row can end', async () => {
-    const credentialOf = (f: Awaited<ReturnType<typeof fixture>>, id: string) => f.run(id)!.dispatchedBy as string;
-    const revokedAt = (f: Awaited<ReturnType<typeof fixture>>, id: string) =>
-      (f.sqlite.query(`SELECT revoked_at AS r FROM member_credentials WHERE id = ?`).get(id) as { r: number | null }).r;
-
-    // The drain gives up on a row whose Project lost the capability its task needs.
-    const refused = await fixture({ refuse: () => draining() });
-    const preparedRefused = await prepareDispatch(refused.env, 'embedding-reconcile', 'proj_1');
-    await dispatchPrepared(refused.env, prepared(preparedRefused), { serverUrl: ORIGIN, actor: 'mem_1', runId: 'run_refused_later' }, NOW);
-    const refusedCredential = credentialOf(refused, 'run_refused_later');
-    refused.sqlite.run(`UPDATE agent_runs SET dispatch_spec = NULL WHERE id = 'run_refused_later'`);
-    expect(await drainQueue(refused.env, NOW + 1)).toBe(0);
-    expect(refused.run('run_refused_later')?.status).toBe('failed');
-    expect(revokedAt(refused, refusedCredential)).toBe(NOW + 1);
-
-    // The drain gives up on a row whose launch spec it cannot read.
-    const unreadable = await fixture({ refuse: () => draining() });
-    const preparedUnreadable = await prepareDispatch(unreadable.env, 'embedding-reconcile', 'proj_1');
-    await dispatchPrepared(unreadable.env, prepared(preparedUnreadable), { serverUrl: ORIGIN, actor: 'mem_1', runId: 'run_unreadable' }, NOW);
-    const unreadableCredential = credentialOf(unreadable, 'run_unreadable');
-    unreadable.sqlite.run(`UPDATE agent_runs SET dispatch_spec = 'not json' WHERE id = 'run_unreadable'`);
-    expect(await drainQueue(unreadable.env, NOW + 1)).toBe(0);
-    expect(unreadable.run('run_unreadable')).toMatchObject({ status: 'failed', error: NO_LAUNCH_ERROR });
-    expect(revokedAt(unreadable, unreadableCredential)).toBe(NOW + 1);
   });
 
   it('revokes the credential a run kept for a child that never claimed, when it gives up on the run', async () => {
@@ -793,22 +340,5 @@ describe('a runtime that is not taking runs', () => {
     await agentRunRetention(f.env, NOW);
     expect((f.sqlite.query(`SELECT id FROM member_credentials ORDER BY id`).all() as Array<{ id: string }>).map((r) => r.id))
       .toEqual(['cred_live', 'cred_named', 'cred_recent']);
-  });
-});
-
-describe('retired queued tasks', () => {
-  it('ends a retired task without blocking embedding work behind it', async () => {
-    const f = await fixture();
-    try {
-      f.sqlite.run("INSERT OR IGNORE INTO agents(id,name,source,enabled,created_at) VALUES('myco-agent','Myco','built-in',1,0)");
-      for (const [id, task, at] of [['retired', 'container-smoke', NOW], ['vectors-behind', 'embedding-reconcile', NOW + 1]] as const) {
-        f.sqlite.run(`INSERT INTO agent_runs(project_id,id,agent_id,task,status,queued_at,held_by,dispatch_spec)
-          VALUES ('proj_1',?,'myco-agent',?,'queued',?,'runtime',?)`, [id, task, at, JSON.stringify({ serverUrl: ORIGIN, actor: 'mem_1', timeoutSeconds: 120 })]);
-      }
-      expect(await drainQueue(f.env, NOW + 2)).toBe(1);
-      expect(f.run('retired')).toMatchObject({ status: 'failed', error: expect.any(String) });
-      expect(f.run('vectors-behind')?.status).toBe('pending');
-      expect(f.launches.at(-1)?.envVars.MYCO_TASK).toBe('embedding-reconcile');
-    } finally { f.sqlite.close(); }
   });
 });

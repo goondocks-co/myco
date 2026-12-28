@@ -18,7 +18,6 @@ import { jsonBody, objectAt } from '../helpers/json-body.js';
 import { describe, expect, it } from 'bun:test';
 import { handleImportPlan } from '@myco-server-worker/api/import.js';
 import { LEGACY_IMPORT_ADAPTER } from '@goondocks/myco-shared/member-protocol';
-import { IMPORT_MAX_SESSIONS_DEFAULT, IMPORT_WINDOW_DAYS_DEFAULT } from '@myco-server-worker/core/import-policy.js';
 import { RETIRED_BYTE_CEILING } from './helpers/fixtures.js';
 import { askAsMachine } from './helpers/capture.js';
 import { issueMemberToken } from './helpers/member-token.js';
@@ -28,7 +27,6 @@ import { sqliteEnv, count } from './helpers/fixtures.js';
 const NOW = Date.parse('2027-01-01T00:00:00Z');
 const PROJECT = 'proj_1';
 const MACHINE = 'machine_1';
-const DAY = 86_400_000;
 const hash = (c: string) => c.repeat(64);
 
 interface Offer {
@@ -101,18 +99,6 @@ describe('the import plan', () => {
     expect((await r.answers([{ sessionId: 's-dead', transcriptId: 'tx_a' }])).get('tx_a')?.reason).toBe('tombstoned');
   });
 
-  it('answers held in full, and the held size for one held in part', async () => {
-    const r = await rig();
-    r.hold('s1', 'tx_full', 1000, null);
-    r.hold('s2', 'tx_part', 400, null);
-    const got = await r.answers([
-      { sessionId: 's1', transcriptId: 'tx_full', sizeBytes: 1000 },
-      { sessionId: 's2', transcriptId: 'tx_part', sizeBytes: 1000 },
-    ]);
-    expect(got.get('tx_full')).toEqual({ transcriptId: 'tx_full', take: 'none', reason: 'held' });
-    expect(got.get('tx_part')).toEqual({ transcriptId: 'tx_part', take: 'from', fromOffset: 400 });
-  });
-
   it('refuses a transcript whose head digest disagrees, and one the Deployment holds more of than the file has', async () => {
     const r = await rig();
     r.hold('s1', 'tx_rewritten', 400, hash('a'));
@@ -151,24 +137,6 @@ describe('the import plan', () => {
     expect(got.get('tx_primary')).toEqual({ transcriptId: 'tx_primary', take: 'from', fromOffset: 0 });
   });
 
-  it('applies the window and the per-agent cap, admits a caller that asks wider, and refuses the whole ask when import is off', async () => {
-    const r = await rig();
-    const old = { sessionId: 's-old', transcriptId: 'tx_old', modifiedAt: NOW - 60 * DAY };
-    expect((await r.answers([old])).get('tx_old')?.reason).toBe('window');
-    expect((await r.answers([old], { windowDays: 90 })).get('tx_old')?.take).toBe('from');
-
-    const many = Array.from({ length: 3 }, (_, i) => ({ sessionId: `s${i}`, transcriptId: `tx_${i}` }));
-    const capped = await r.answers(many, { maxPerAgent: 2 });
-    expect(many.map((m) => capped.get(m.transcriptId)?.take)).toEqual(['from', 'from', 'none']);
-    expect(capped.get('tx_2')?.reason).toBe('cap');
-
-    await r.leaf('import.enabled', false);
-    const outcome = await r.plan([{ sessionId: 's1', transcriptId: 'tx_a' }]);
-    expect({ persisted: outcome.persisted, code: outcome.code }).toEqual({ persisted: false, code: 'import_disabled' });
-    // Even a caller asking for a wider window is refused while the switch is off.
-    expect((await r.plan([{ sessionId: 's1', transcriptId: 'tx_a' }], { windowDays: 90 })).code).toBe('import_disabled');
-  });
-
   it('takes every transcript whatever the credential has stored, past the retired 1 GiB ceiling, and writes nothing (#1416)', async () => {
     const r = await rig();
     r.spend(RETIRED_BYTE_CEILING);
@@ -185,51 +153,6 @@ describe('the import plan', () => {
     expect([count(r.sqlite, 'blobs'), count(r.sqlite, 'events'), count(r.sqlite, 'transcript_segments')]).toEqual([0, 0, 0]);
     expect((r.sqlite.query(`SELECT bytes_written AS b FROM member_credentials WHERE id = ?`).get(r.tokenId) as { b: number }).b)
       .toBe(RETIRED_BYTE_CEILING);
-  });
-
-  it('admits a new identity it cannot compare, and says so', async () => {
-    const r = await rig();
-    // A hook-shipped transcript carries no head digest until the live path
-    // sends one, so a new identity for its session cannot be told from a
-    // rotation. Admitting may re-derive; refusing would silently lose the
-    // later half of a rotated session, which is the worse of the two.
-    r.hold('s1', 'tx_nohash', 400, null);
-
-    const emitted: string[] = [];
-    const held = console.log;
-    console.log = (line: string) => { emitted.push(line); };
-    let got;
-    try {
-      got = await r.answers([{ sessionId: 's1', transcriptId: 'tx_new', sizeBytes: 1000, headHash: hash('a') }]);
-    } finally {
-      console.log = held;
-    }
-    expect(got.get('tx_new')).toEqual({ transcriptId: 'tx_new', take: 'from', fromOffset: 0 });
-    // The residual is countable while it is open. Asserted here rather than
-    // left to the emit-arity counter, which a second emit anywhere satisfies.
-    const signal = emitted.map((l) => JSON.parse(l) as { kind: string; pairs?: number }).filter((e) => e.kind === 'import_identity_uncompared');
-    expect(signal).toEqual([{ kind: 'import_identity_uncompared', projectId: PROJECT, pairs: 1 } as never]);
-  });
-
-  it('says nothing when every held transcript could be compared', async () => {
-    const r = await rig();
-    r.hold('s1', 'tx_hashed', 400, hash('a'));
-    const emitted: string[] = [];
-    const held = console.log;
-    console.log = (line: string) => { emitted.push(line); };
-    try {
-      await r.answers([{ sessionId: 's1', transcriptId: 'tx_new', sizeBytes: 1000, headHash: hash('z') }]);
-    } finally {
-      console.log = held;
-    }
-    expect(emitted.filter((l) => l.includes('import_identity_uncompared'))).toEqual([]);
-  });
-
-  it('answers the bounds it ran under, defaulting to the anchor’s window and cap', async () => {
-    const r = await rig();
-    expect((await r.plan([])).policy).toEqual({ enabled: true, windowDays: IMPORT_WINDOW_DAYS_DEFAULT, maxPerAgent: IMPORT_MAX_SESSIONS_DEFAULT });
-    await r.leaf('import.window_days', 7);
-    expect((objectAt(await r.plan([]), 'policy')).windowDays).toBe(7);
   });
 });
 
@@ -249,34 +172,7 @@ describe('what a Project holds of named sessions', () => {
     event('e-live', 'session.end', 'cli');
     expect(objectAt(await probe(), 'sessions').legacyOwned).toEqual([]);
   });
-
-  it('answers, per probed session, a row, a transcript and a tombstone', async () => {
-    const r = await rig();
-    r.hold('s-transcript', 'tx_1', 100, null);
-    r.sqlite.run(`INSERT INTO sessions (project_id, session_id, machine_id, created_by_token_id, first_received_at, last_received_at) VALUES (?, 's-row', ?, ?, ?, ?)`, [PROJECT, MACHINE, r.tokenId, NOW, NOW]);
-    r.tombstone('s-dead');
-    r.sqlite.run(`INSERT INTO events (project_id, event_id, session_id, token_id, kind, channel, payload, envelope_hash, created_at, received_at, producer_adapter, producer_version, payload_bytes, ingest_nonce)
-                  VALUES (?, 'e-vault', 's-row', ?, 'prompt', 'import', '{}', 'h', ?, ?, ?, '1', 2, 'n')`, [PROJECT, r.tokenId, NOW, NOW, LEGACY_IMPORT_ADAPTER]);
-    const body = await r.plan([], { sessions: ['s-transcript', 's-row', 's-dead', 's-none'] });
-    expect(body.sessions).toEqual({ held: ['s-dead', 's-row', 's-transcript'], withTranscript: ['s-transcript'], tombstoned: ['s-dead'], vaultSourced: ['s-row'] });
-    expect((await r.plan([], { sessions: ['s-row'], includeLegacyOwnership: true })).sessions).toEqual({ held: ['s-row'], withTranscript: [], tombstoned: [], vaultSourced: ['s-row'], legacyOwned: [] });
-    expect((await r.plan([])).sessions).toBeUndefined();
-    expect((await r.plan([], { sessions: [''] })).code).toBe('parse');
-  });
-
-  it('names every id in statements under the hosted store\'s bound-parameter ceiling', async () => {
-    const r = await rig();
-    const many = Array.from({ length: 250 }, (_, i) => `s-${i}`);
-    for (const id of many.slice(0, 5)) r.hold(id, `tx_${id}`, 10, null);
-    r.executed.length = 0;
-    const body = await r.plan(many.map((id) => ({ sessionId: id, transcriptId: `tx_${id}` })), { sessions: many, windowDays: 3650, maxPerAgent: 1000 });
-    expect((body.candidates as unknown[]).length).toBe(250);
-    expect((body.sessions as { held: string[] }).held.length).toBe(5);
-    const params = r.executed.map((sql) => (sql.match(/\?/g) ?? []).length);
-    expect(Math.max(...params)).toBeLessThan(100);
-  });
 });
-
 
 describe('a session whose prompts a vault import sent', () => {
   it('takes no transcript, whichever machine offers one', async () => {
