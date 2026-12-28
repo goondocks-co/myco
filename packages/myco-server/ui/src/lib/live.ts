@@ -1,7 +1,6 @@
 /**
  * How fresh the dashboard's data is, decided in one place. Every query declares its freshness through `live(...)`
- * (or is the heartbeat), and this is the only file that sets a refresh interval; `tests/meta/dashboard-live-refresh.test.ts`
- * fails on a query that declares nothing and on an interval set anywhere else.
+ * (or is the heartbeat), and this is the only file that sets a refresh interval.
  *
  * - **The heartbeat** is the one read that refreshes by the clock: Myco's work now (`/api/work/now`), a bounded read
  *   whose rows-read ceilings are tested. It is read every `TICK_MS`, every `RUNNING_TICK_MS` while something runs,

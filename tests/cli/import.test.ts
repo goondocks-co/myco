@@ -44,6 +44,12 @@ describe('the import verb', () => {
     // False, and still nothing stamped on the process.
     expect({ bad, exitCode: process.exitCode }).toEqual({ bad: false, exitCode: before });
     expect(errors[0]).toContain('--days needs a whole number');
+
+    // A mistyped --dry-run must not import, and what followed it is not repeated.
+    const mistyped = await run(['--dry-rnu', 'a-private-value'], { stdout: (l) => errors.push(l), stderr: (l) => errors.push(l) });
+    expect(mistyped).toBe(false);
+    expect(errors.at(-1)).toContain('--dry-rnu');
+    expect(errors.join('\n')).not.toContain('a-private-value');
   });
 
   it('reports found and imported per agent, which is what makes a small store visible', () => {

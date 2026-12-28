@@ -196,7 +196,7 @@ test('the CI per-test command rejects an overrun from actual JUnit evidence', ()
     expect(timingOnly.status).not.toBe(0);
     fs.writeFileSync(path.join(reports, 'run.junit.xml'), xml.replace('time="97"', 'time="30"'));
     expect(run().status).toBe(0);
-    fs.writeFileSync(path.join(reports, 'run.junit.xml'), '<testsuite><testcase file="tests/meta/container-bun-pin.test.ts" name="unknown case" line="1" time="4000" /></testsuite>');
+    fs.writeFileSync(path.join(reports, 'run.junit.xml'), '<testsuite><testcase file="tests/meta/statement-prepare.test.ts" name="unknown case" line="1" time="4000" /></testsuite>');
     const unmeasured = run();
     expect(unmeasured.status).not.toBe(0);
     expect(unmeasured.stderr).toContain('matching its recorded name');

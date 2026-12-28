@@ -3,8 +3,7 @@
  * programs kept after an operator, and the extensions a bare word is read as a file by.
  *
  * They are data matched against what a run ran, never words a page says of its own: a word in them reaches a reader only
- * inside a command the run itself ran, as written. A module named `*-tables.ts` holds only such data, and the
- * dashboard's vocabulary gate skips it by that rule (`tests/meta/server-ui-vocabulary.test.ts`).
+ * inside a command the run itself ran, as written. A module named `*-tables.ts` holds only such data.
  */
 
 /** The programs whose first positional word is a subcommand a reader needs, each with the subcommands it is read as. */

@@ -7,15 +7,12 @@ new page follows. Each one has a gate.
 
 Controls and patterns come from `ui/src/design` (`Card`, `ListRow`, `HealthDot`, `StatusChip`, `ReadState`, …),
 imported through `ui/src/design/index.ts`. A missing primitive is added there, never inside a feature folder.
-Copy is in the reader's words. `tests/meta/server-ui-vocabulary.test.ts` and `server-reader-vocabulary.test.ts` hold
-every visible string to that.
+Copy is in the reader's words.
 
 ## Live data: one heartbeat, marks, and nothing else on a clock
 
 `ui/src/lib/live.ts` is the only place a refresh interval is set. Every query declares how fresh it must be by
 spreading `live(...)` into its options; `usePaged` takes the same declaration as its required `freshness` option.
-`tests/meta/dashboard-live-refresh.test.ts` parses the dashboard and refuses a query that declares nothing, so a new
-page cannot fall out of live data by omission.
 
 | Freshness | Use it for | What it costs |
 |---|---|---|

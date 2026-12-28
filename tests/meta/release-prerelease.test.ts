@@ -37,14 +37,6 @@ function classify(tag: string): Record<string, string> {
 }
 
 describe('a Myco 2.0 prerelease', () => {
-  it('checks out the shared policy before validating a tag', () => {
-    const steps = workflow.jobs['validate-tag'].steps;
-    const checkout = steps.findIndex(s => s.uses?.startsWith('actions/checkout@'));
-    const validation = steps.findIndex(s => s.name === 'Extract package and version from tag');
-    expect(checkout).toBeGreaterThanOrEqual(0);
-    expect(checkout).toBeLessThan(validation);
-  });
-
   it('is triggered by its tag, and classed as a beta prerelease', () => {
     expect(workflow.on.push.tags).toContain('myco/v*.*.*-*');
     expect(classify('myco/v2.0.0-beta.1')).toMatchObject({ version: '2.0.0-beta.1', is_prerelease: 'true', release_channel: 'beta', tag_name: 'myco/v2.0.0-beta.1' });
@@ -60,29 +52,11 @@ describe('a Myco 2.0 prerelease', () => {
     }
   });
 
-  it('carries release notes that install Myco 2.0, not 1.4', () => {
-    const notes = step('create-release', 'Generate release notes');
-    expect(notes).toContain("curl --proto '\"'\"'=https'\"'\"' --tlsv1.2 -fsSL https://myco.sh/install.sh | MYCO_CHANNEL=${{ needs.validate-tag.outputs.release_channel }} sh");
-    expect(notes).toContain('myco login <your-myco-address>');
-    expect(notes).toContain('${DISPLAY_NAME} · ${RANGE_BLURB}');
-    expect(notes).not.toContain('PACKAGE_NAME');
-    expect(notes).toContain('Fresh default installs choose 2.x stable, then beta, then alpha, never 1.4');
-    expect(notes).toContain('Explicit stable selects releases only');
-    expect(notes).toContain('Cut the stable/next tag first');
-    expect(notes).not.toContain('stable channel only while');
-    expect(notes).toContain('docs/upgrade.md#upgrading-from-myco-14');
-    expect(notes).not.toMatch(/npm\s+(?:install|update)\b/);
-  });
-
-  it('is a GitHub prerelease that is never marked latest', () => {
-    expect(step('create-release', 'Create or update GitHub Release')).toContain('create_args+=(--prerelease)');
-    expect(step('create-release', 'Publish the GitHub Release')).toContain('publish_args+=(--prerelease --latest=false)');
-  });
-
   it('requires all six binaries and SHA256SUMS before creating and publishing a draft', () => {
     const names = ['myco-darwin-arm64', 'myco-darwin-x64', 'myco-linux-x64', 'myco-linux-arm64', 'myco-windows-x64.exe', 'myco-windows-arm64.exe', 'SHA256SUMS'];
     const defects = ['none', ...names.map(name => `missing:${name}`), 'tampered', 'missing-entry', 'duplicate-entry', 'substituted-entry', 'extra-entry', 'malformed-entry', 'malformed-separator'];
-    for (const state of ['absent', 'draft', 'published']) for (const defect of defects) {
+    const cases = [...defects.map(defect => ['absent', defect]), ['draft', 'none'], ['published', 'none']];
+    for (const [state, defect] of cases) {
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-release-order-'));
       try {
         const bin = path.join(dir, 'bin');

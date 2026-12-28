@@ -248,8 +248,8 @@ export function canonicalRecordId<R>(hash: PromptIdHasher<R>, request: RecordIdR
 const underived = (request: never): never => { throw new Error(`no derivation for ${JSON.stringify(request)}`); };
 
 /**
- * The canonical id of one prompt under its scheme. The only prompt-id derivation: a `uuidv5`/`deriveId` of a prompt
- * anywhere else fails `tests/meta/prompt-identity-sources.test.ts`. A stamped id is the hook's own and is taken as it is.
+ * The canonical id of one prompt under its scheme. The only prompt-id derivation: never add a `uuidv5`/`deriveId` of a
+ * prompt anywhere else. A stamped id is the hook's own and is taken as it is.
  */
 export function canonicalPromptId<R>(hash: PromptIdHasher<R>, request: PromptIdRequest, observe?:(parts:readonly string[])=>void): R | string {
   hash=observedIdentity(hash,observe);

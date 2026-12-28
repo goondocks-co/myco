@@ -11,8 +11,7 @@ import { runStatus, type RunStatus } from '@goondocks/myco-shared/vocabulary';
  * answer. `stats` also reads the Deployment's health — schema and the transcript
  * retention window, and for an administrator the bytes this credential stored and
  * storage — from the member route `POST /members/status`, which no MCP tool serves. Nothing here opens a vault, a database or the local
- * daemon, and `tests/meta/boundaries/member-read-boundary.test.ts` holds the import
- * closure to that.
+ * daemon.
  *
  * Routing and the credential, its renewal included, are the member verbs'
  * shared reader's (`cli/deployment-reader.ts`).

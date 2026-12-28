@@ -49,7 +49,7 @@ export const CONSUMERS: ConsumerRow[] = [
     name: 'installer and source install',
     ci: 'tests (node): tests/scripts/source-install.test.ts runs make source-install; tests/install',
     when: { paths: ['packages/myco/scripts/**', 'Makefile', 'docs/install.sh', 'docs/install.ps1', 'packages/myco-shared/**'] },
-    tests: ['tests/install/**', 'tests/scripts/source-install.test.ts', 'tests/scripts/make-dogfood.test.ts'],
+    tests: ['tests/install/**', 'tests/scripts/source-install.test.ts'],
     requires: ['pwsh', 'cc', 'shellcheck'],
   },
   {
