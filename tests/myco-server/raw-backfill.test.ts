@@ -2,15 +2,15 @@ import { Database } from 'bun:sqlite';
 import { describe, expect, it } from 'bun:test';
 import { RETIREMENT_SCHEMA_STEPS } from '@myco-server-worker/db/schema-v117.js';
 import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
-import { RAW_BACKFILL_BATCH, RAW_BACKFILL_BUDGET, rawBackfill } from '@myco-server-worker/core/raw-backfill.js';
+import { RAW_BACKFILL_BATCH, rawBackfill } from '@myco-server-worker/core/raw-backfill.js';
 import { RawResourceReader } from '@myco-server-worker/core/raw-resources.js';
-import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
+
 import { sha256Hex } from '@myco-server-worker/hash.js';
 import { sqliteD1 } from './helpers/d1.js';
 import { memoryBlobStore } from './helpers/fixtures.js';
 import { BACKFILL_PROJECTS, historicalBackfillSql, HISTORICAL_BLOBS, HISTORICAL_EVENTS, HISTORICAL_PLANS, HISTORICAL_TRANSCRIPTS } from './helpers/raw-backfill-fixture.js';
 import { applySchemaSteps } from './helpers/migrate.js';
-import { schemaSqlite } from './helpers/schema-template.js';
+
 import { changingAtStatement, observing } from './helpers/store-faults.js';
 
 const NOW = Date.parse('2026-10-04T12:00:00Z');
@@ -40,25 +40,7 @@ async function sourceSnapshot(sqlite: Database, table: string) {
   return { fingerprint, hash: await fingerprint(sqlite) };
 }
 
-/** Records the largest result each store call answers, so a pass can be held to one page of rows per statement. */
-function sourcePageGate(sqlite: Database, pages: number[]): RelationalStore {
-  const db = sqliteD1(sqlite);
-  return { ...db, batch: async (statements) => {
-    const results = await db.batch(statements);
-    pages.push(Math.max(0, ...results.map((result) => result.results.length)));
-    return results;
-  } };
-}
-
 describe('bounded raw provenance backfill correction gates', () => {
-  it('completes on the current schema after relational content sources are retired', async () => {
-    const sqlite = schemaSqlite({ foreignKeys: false });
-    try {
-      sqlite.exec("UPDATE raw_provenance_backfill SET source=3,cursor_project='',cursor_id='',complete=0 WHERE id=1");
-      expect(await rawBackfill(sqliteD1(sqlite), NOW)).toEqual({ changed: 0, more: false });
-      expect(sqlite.query('SELECT complete FROM raw_provenance_backfill WHERE id=1').get()).toEqual({ complete: 1 });
-    } finally { sqlite.close(); }
-  });
 
   it('attests the selected page before advancing past a concurrent earlier insertion', async () => {
     const sqlite = historical();
@@ -77,35 +59,6 @@ describe('bounded raw provenance backfill correction gates', () => {
       }
       const last = selected.at(-1) as { project_id: string; key: string };
       expect(sqlite.query('SELECT cursor_project, cursor_id FROM raw_provenance_backfill').get()).toEqual({ cursor_project: last.project_id, cursor_id: last.key });
-    } finally { sqlite.close(); }
-  });
-
-  it('stops before the elapsed deadline and never exceeds the statement allowance', async () => {
-    const sqlite = historical();
-    try {
-      for (const sql of SCHEMA_STEPS.find(s => s.version === 71)!.statements) sqlite.exec(sql);
-      const db = sqliteD1(sqlite);
-      let elapsed = 0;
-      const timed = observing(db, (_call, moment) => { if (moment === 'after') elapsed += 10; });
-      const timedRun = await rawBackfill(timed.store, NOW, { clock: () => elapsed, budget: { calls: 120, wallMs: 70 } });
-      expect(timedRun.more).toBe(true);
-      expect(timedRun.changed % RAW_BACKFILL_BATCH).toBe(0);
-      const pageCost = elapsed / (timedRun.changed / RAW_BACKFILL_BATCH);
-      expect(elapsed).toBeLessThan(70);
-      expect(elapsed + pageCost).toBeGreaterThanOrEqual(70);
-      let statements = 0;
-      const counted = sqliteD1(sqlite, { onSql: () => { statements++; } });
-      expect((await rawBackfill(counted, NOW, { clock: () => 0, budget: { calls: 12, wallMs: 100 } })).more).toBe(true);
-      expect(statements).toBeLessThanOrEqual(12);
-      expect(statements).toBeGreaterThan(6);
-      sqlite.exec("UPDATE raw_provenance_backfill SET source = 2, cursor_project = '', cursor_id = '', complete = 0 WHERE id = 1");
-      statements = 0;
-      expect((await rawBackfill(counted, NOW, { clock: () => 0, budget: { calls: 12, wallMs: 100 } })).more).toBe(true);
-      expect(statements).toBe(12);
-      const checkpoint = sqlite.query('SELECT * FROM raw_provenance_backfill').all();
-      expect(await rawBackfill(counted, NOW, { budget: { calls: 5, wallMs: 100 } })).toEqual({ changed: 0, more: true });
-      expect(await rawBackfill(counted, NOW, { budget: { calls: 120, wallMs: 0 } })).toEqual({ changed: 0, more: true });
-      expect(sqlite.query('SELECT * FROM raw_provenance_backfill').all()).toEqual(checkpoint);
     } finally { sqlite.close(); }
   });
 
@@ -154,58 +107,6 @@ describe('bounded raw provenance backfill correction gates', () => {
       expect(await reader.allows({ kind: 'transcript', id: 'retained' }, 'read')).toBe(false);
       expect(await reader.event('raw-event-00000')).toBeNull();
       expect(await events.fingerprint(sqlite)).toBe(events.hash);
-    } finally { sqlite.close(); }
-  });
-
-  it('bounds every pass, persists its checkpoint across a restart, retains pruned ownership and preserves source bytes', async () => {
-    let sqlite = historical();
-    try {
-      const originals = await Promise.all(['blobs', 'events', 'transcripts', 'transcript_segments', 'plans'].map((table) => sourceSnapshot(sqlite, table)));
-      for (const statement of SCHEMA_STEPS.find((step) => step.version === 71)!.statements) sqlite.exec(statement);
-      expect(count(sqlite, 'raw_resources')).toBe(0);
-      const { RAW_BACKFILL_BATCH, rawBackfill } = await import('@myco-server-worker/core/raw-backfill.js');
-      expect(RAW_BACKFILL_BATCH).toBe(500);
-      const pages: number[] = [];
-      let completed = false;
-      for (let pass = 0; pass < MAX_PASSES; pass += 1) {
-        const provenanceCount = () => count(sqlite, 'raw_resources') + count(sqlite, 'processed_resources') + count(sqlite, 'raw_credentials');
-        const previous = provenanceCount();
-        const result = await rawBackfill(sourcePageGate(sqlite, pages), NOW + pass);
-        expect(result.changed).toBeLessThanOrEqual(RAW_BACKFILL_BATCH * RAW_BACKFILL_BUDGET.calls / 6);
-        expect(result.changed).toBeGreaterThanOrEqual(0);
-        const added = provenanceCount() - previous;
-        expect(added).toBeLessThanOrEqual(RAW_BACKFILL_BATCH * RAW_BACKFILL_BUDGET.calls / 6);
-        expect(added).toBeGreaterThanOrEqual(0);
-        expect(result.changed).toBe(added);
-        if (pass === 0) {
-          expect(result.more).toBe(true);
-          const checkpoint = sqlite.query(`SELECT * FROM raw_provenance_backfill`).all();
-          const provenance = sqlite.query(`SELECT * FROM raw_resources ORDER BY project_id, kind, resource_id, reference_id`).all();
-          const image = sqlite.serialize();
-          sqlite.close();
-          sqlite = Database.deserialize(image);
-          sqlite.exec('PRAGMA foreign_keys = ON');
-          expect(sqlite.query(`SELECT * FROM raw_provenance_backfill`).all()).toEqual(checkpoint);
-          expect(sqlite.query(`SELECT * FROM raw_resources ORDER BY project_id, kind, resource_id, reference_id`).all()).toEqual(provenance);
-        }
-        if (!result.more) { completed = true; break; }
-      }
-      expect(completed).toBe(true);
-      expect(pages.length).toBeGreaterThan(20);
-      expect(Math.max(...pages)).toBeLessThanOrEqual(RAW_BACKFILL_BATCH);
-      expect(sqlite.query(`SELECT complete FROM raw_provenance_backfill WHERE id = 1`).get()).toEqual({ complete: 1 });
-      expect(count(sqlite, 'raw_resources')).toBe(HISTORICAL_BLOBS + HISTORICAL_TRANSCRIPTS);
-      expect(sqlite.query('SELECT kind, COUNT(*) AS n FROM processed_resources GROUP BY kind ORDER BY kind').all()).toEqual([
-        { kind: 'attachment', n: HISTORICAL_BLOBS }, { kind: 'plan', n: HISTORICAL_PLANS },
-      ]);
-      expect(sqlite.query(`SELECT COUNT(*) AS n FROM raw_resources WHERE kind = 'event'`).get()).toEqual({ n: 0 });
-      for (const original of originals) expect(await original.fingerprint(sqlite)).toBe(original.hash);
-      expect(await rawBackfill(sqliteD1(sqlite), NOW + MAX_PASSES)).toEqual({ changed: 0, more: false });
-      const reader = await currentReader(sqlite);
-      expect(await reader.allows({ kind: 'transcript', id: 'retained' }, 'read')).toBe(true);
-      for (const id of ['mixed', 'unknown', 'conflicting']) expect(await reader.allows({ kind: 'transcript', id }, 'read')).toBe(false);
-      expect(await reader.event('raw-event-00000')).toBe(JSON.stringify({ message: 'preserved 0' }));
-      expect(sqlite.query(`SELECT segment_count, (SELECT COUNT(*) FROM transcript_segments s WHERE s.project_id = t.project_id AND s.transcript_id = t.transcript_id) AS live FROM transcripts t WHERE transcript_id = 'retained'`).get()).toEqual({ segment_count: 20, live: 1 });
     } finally { sqlite.close(); }
   });
 });

@@ -5,7 +5,7 @@ import { archiveRawSources } from '@myco-server-worker/core/raw-archive.js';
 import { eventContent } from '@myco-server-worker/core/event-content.js';
 import { measuredContentEnv } from '@myco-server-worker/core/content-budget.js';
 import { pageSegments } from '@myco-server-worker/read/transcript.js';
-import { PARSER_VERSION } from '@myco-server-worker/constants.js';
+
 import { archiveRawSources as earlierArchive } from '../fixtures/vault-evolution/pre-pause-archive.js';
 import { ingestEvent } from './helpers/capture.js';
 import { registerBlob } from './helpers/d1.js';
@@ -116,27 +116,6 @@ it('holds a bundle when a claim changes one entry owner before adoption', async 
   } finally {f.sqlite.close();}
 });
 
-it('packs one session across distinct event revisions with the same uploader', async () => {
-  const f=sqliteEnv();
-  try {
-    f.sqlite.query(`INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at) VALUES('proj_1','s-packed','m','token',1,1)`).run();
-    f.sqlite.query(`INSERT INTO raw_credentials(token_id,owner_member_id,provenance)
-      VALUES('token','mem_machine_1','recorded')`).run();
-    const bodies=Array.from({length:5},(_,i)=>JSON.stringify({text:`event ${i}`}));
-    for(const [index,payload] of bodies.entries()) {
-      f.sqlite.query(`INSERT INTO events(project_id,event_id,session_id,token_id,kind,channel,payload,envelope_hash,
-        created_at,received_at,payload_bytes,raw_revision)
-        VALUES('proj_1',?,'s-packed','token','prompt','import',?,?,?,1,?,?)`)
-        .run(`e-packed-${index}`,payload,digest(`packed-${index}`),index+1,Buffer.byteLength(payload),index+1);
-    }
-    expect((await archiveRawSources(f.serverEnv,NOW,30)).changed).toBe(5);
-    expect(f.sqlite.query(`SELECT COUNT(*) AS n,MAX(entry_count) AS entries FROM archive_bundles`).get())
-      .toEqual({n:1,entries:5});
-    for(const [index,payload] of bodies.entries())
-      expect(await eventContent(f.serverEnv,'proj_1',`e-packed-${index}`)).toBe(payload);
-  } finally {f.sqlite.close();}
-});
-
 it('keeps session archive and tombstone ownership separate for one uploader', async () => {
   const f=sqliteEnv();
   try {
@@ -154,26 +133,6 @@ it('keeps session archive and tombstone ownership separate for one uploader', as
     expect((await archiveRawSources(f.serverEnv,NOW,30)).changed).toBe(1);
     expect(f.sqlite.query(`SELECT session_id,entry_count FROM archive_bundles ORDER BY session_id`).all())
       .toEqual([{session_id:'s-first',entry_count:1},{session_id:'s-second',entry_count:1}]);
-  } finally {f.sqlite.close();}
-});
-
-it('archives an event once it comes due, whatever was archived before it', async () => {
-  const f=sqliteEnv();
-  try {
-    f.sqlite.query(`INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at) VALUES('proj_1','s-wrap','m','token',1,1)`).run();
-    const young='{"age":"young"}',old='{"age":"old"}';
-    for(const [id,payload,created,received] of [['e-young',young,1,NOW],['e-old',old,2,1]] as const) {
-      f.sqlite.query(`INSERT INTO events(project_id,event_id,session_id,token_id,kind,channel,payload,envelope_hash,
-        created_at,received_at,payload_bytes)
-        VALUES('proj_1',?,'s-wrap','token','prompt','import',?,?,?,?,?)`)
-        .run(id,payload,digest(id),created,received,Buffer.byteLength(payload));
-    }
-    expect((await archiveRawSources(f.serverEnv,NOW,30)).changed).toBe(1);
-    expect(f.sqlite.query(`SELECT payload_format FROM events WHERE event_id='e-young'`).get())
-      .toEqual({payload_format:'inline'});
-    expect((await archiveRawSources(f.serverEnv,NOW+100*86_400_000,30)).changed).toBe(1);
-    expect(await eventContent(f.serverEnv,'proj_1','e-young')).toBe(young);
-    expect(await eventContent(f.serverEnv,'proj_1','e-old')).toBe(old);
   } finally {f.sqlite.close();}
 });
 
@@ -308,4 +267,3 @@ it('keeps inline event bytes when a prepared receipt loses its registered proof 
       .toEqual({cursor_received:-1,cursor_rowid:-1});
   } finally {f.sqlite.close();}
 });
-

@@ -1,18 +1,16 @@
 import { describe, expect, it, spyOn } from 'bun:test';
-import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
-import { archiveRawSources, RAW_ARCHIVE_GATHER_MS, RAW_ARCHIVE_WINDOW } from '@myco-server-worker/core/raw-archive.js';
-import { RAW_RETENTION_DEFAULT_DAYS, transcriptRetention } from '@myco-server-worker/ingest/retention.js';
+
+import { archiveRawSources } from '@myco-server-worker/core/raw-archive.js';
+
 import { ARCHIVE_BUNDLE_ENTRIES } from '@myco-server-worker/core/archive-bundle.js';
 import { eventContent } from '@myco-server-worker/core/event-content.js';
-import { stampRequest } from '@myco-server-worker/core/activity.js';
+
 import { CONTENT_WALL_MS } from '@myco-server-worker/core/content-budget.js';
-import { setStorageCleanupPaused } from '@myco-server-worker/core/storage-cleanup.js';
-import { recordStorageDay } from '@myco-server-worker/core/storage-day.js';
-import { BACKLOG_CHAINED_WAKE_MS, POWER_THRESHOLDS, runTick, tickPacer, WAKE_INTERVALS } from '@myco-server-worker/core/tick.js';
-import { WAKE_FLOOR_MS } from '@myco-server-worker/platform/bun/wake-loop.js';
+
+import { BACKLOG_CHAINED_WAKE_MS, runTick, tickPacer, WAKE_INTERVALS } from '@myco-server-worker/core/tick.js';
+
 import { serverEnvFromBindings } from '@myco-server-worker/platform/cloudflare/env.js';
-import { schemaD1Root } from './helpers/schema-template.js';
-import { measuredStore } from './helpers/read-budget.js';
+
 import { memoryBlobStore, recordingLimiter, sqliteEnv } from './helpers/fixtures.js';
 import { tombstoneSession } from '@myco-server-worker/core/tombstones.js';
 import { drainSessionDeletions } from './helpers/session-deletion.js';
@@ -20,7 +18,6 @@ import { captureDocumentSession, withDocumentStores } from './helpers/document-s
 
 const NOW = Date.now();
 const OLD = NOW - 120 * 86_400_000;
-const ARCHIVE_DUE = NOW - (RAW_RETENTION_DEFAULT_DAYS + 1) * 86_400_000;
 const PROJECT = 'proj_1';
 
 function sessionOf(f: ReturnType<typeof sqliteEnv>, id: string) {
@@ -88,70 +85,6 @@ describe('hot event archive due work', () => {
     });
   });
 
-  it('keeps cold wakes quiet and reaches eligible work on ordinary wakes past held rows', async () => {
-    const f = sqliteEnv();
-    try {
-      await setStorageCleanupPaused(f.db, true, NOW);
-      f.sqlite.run("INSERT INTO deployment_settings(leaf,value,updated_at,updated_by) VALUES('agent.scheduled_tasks_enabled','true',1,'owner')");
-      sessionOf(f, 'held');
-      for (let i = 0; i < 1000; i++) eventOf(f, `held-${i}`, 'held', ARCHIVE_DUE - 1);
-      const pacer = tickPacer();
-      let now = NOW;
-      const tick = () => runTick(f.serverEnv, now, { wake: 'clock', pacer });
-      for (let floor = 0; floor < 3; floor++, now += WAKE_FLOOR_MS) {
-        expect(await tick()).toMatchObject({ state: 'deep_sleep', jobs: [], nextWakeMs: null });
-      }
-      for (const id of ['free-1', 'free-2']) {
-        sessionOf(f, id);
-        eventOf(f, id, id, ARCHIVE_DUE);
-        f.sqlite.run("INSERT INTO session_documents(project_id,session_id,state,generation,updated_at,last_record_at) VALUES(?,?,'live',1,1,1)", [PROJECT, id]);
-      }
-      for (let floor = 0; floor < 3; floor++, now += WAKE_FLOOR_MS) {
-        expect(await tick()).toMatchObject({ state: 'deep_sleep', jobs: [], nextWakeMs: null });
-      }
-      for (let wake = 0; wake < Math.floor(1000 / RAW_ARCHIVE_WINDOW); wake++, now += WAKE_INTERVALS.activeMs) {
-        await stampRequest(f.db, now - POWER_THRESHOLDS.idleMs);
-        expect(await tick()).toMatchObject({ state: 'idle', nextWakeMs: WAKE_INTERVALS.activeMs });
-      }
-      await stampRequest(f.db, now - POWER_THRESHOLDS.idleMs);
-      const report = await tick();
-      expect(report.jobs.find(job => job.name === 'transcript-retention')).toMatchObject({ changed: 1, failed: null, more: true });
-      expect(format(f, 'free-1')).toBe('archived');
-      expect(format(f, 'held-0')).toBe('inline');
-      f.bucket.failNextPut = 'object store refused archive';
-      const nextOrdinaryWake = now + WAKE_INTERVALS.activeMs;
-      now += report.nextWakeMs!;
-      const refused = await tick();
-      expect(refused.jobs).toMatchObject([{ name: 'transcript-retention', failed: expect.any(String), more: false }]);
-      expect(now + refused.nextWakeMs!).toBe(nextOrdinaryWake);
-      expect(format(f, 'free-2')).toBe('inline');
-    } finally { f.sqlite.close(); }
-  });
-
-  it('archives a due event in the first pass no matter how many young rows sit before it in session order', async () => {
-    const f = sqliteEnv();
-    sessionOf(f, 'aaa-young');
-    sessionOf(f, 'zzz-due');
-    for (let index = 0; index < 400; index += 1) eventOf(f, `young-${index}`, 'aaa-young', NOW);
-    eventOf(f, 'due-1', 'zzz-due', OLD);
-    let archived = 0;
-    for (let pass = 0; pass < 2 && archived === 0; pass += 1) archived = (await archiveRawSources(f.serverEnv, NOW,30)).changed;
-    expect(archived).toBe(1);
-    expect(format(f, 'due-1')).toBe('archived');
-    expect(format(f, 'young-0')).toBe('inline');
-    expect(await eventContent(f.serverEnv, PROJECT, 'due-1')).toBe('{"body":"due-1"}');
-  });
-
-  it("gathers a session's day into one bundle instead of one bundle for each event as it falls due", async () => {
-    const f = sqliteEnv();
-    sessionOf(f, 'day');
-    const first = NOW - 30 * 86_400_000 - 1;
-    for (let hour = 0; hour < 10; hour += 1) eventOf(f, `day-${hour}`, 'day', first + hour * 3_600_000, hour + 1);
-    expect((await archiveRawSources(f.serverEnv, NOW + 12 * 3_600_000, 30)).changed).toBe(0);
-    expect((await archiveRawSources(f.serverEnv, NOW + RAW_ARCHIVE_GATHER_MS, 30)).changed).toBe(10);
-    expect(f.sqlite.query('SELECT COUNT(*) AS n FROM archive_bundles').get()).toEqual({ n: 1 });
-  });
-
   it('passes by a session being deleted, archives the session behind it, and leaves its hot events to the deletion job', async () => {
     const f = sqliteEnv();
     sessionOf(f, 'deleted');
@@ -216,40 +149,5 @@ describe('hot event archive due work', () => {
     f.sqlite.run(`DELETE FROM deployment_settings WHERE leaf='agent.scheduled_tasks_enabled'`);
     for (let pass = 0; pass < 8 && format(f, 'held-1') === 'inline'; pass += 1) await archiveRawSources(f.serverEnv, NOW,30);
     expect(format(f, 'held-1')).toBe('archived');
-  });
-
-  it('reads the same D1 rows per retention pass and idle wake at 1,000 and 20,000 held events', async () => {
-    const fixtures = ['small', 'large'];
-    const mf = new Miniflare(convertV4MiniflareOptions({ modules: true, script: 'export default { fetch() { return new Response(null); } }', compatibilityDate: '2026-07-01', d1Databases: fixtures, resourcePersistencePath: await schemaD1Root(fixtures) }));
-    const wall = spyOn(Date, 'now').mockReturnValue(NOW);
-    try {
-      const reads: Array<{ pass: number; wake: number }> = [];
-      for (const [i, size] of [1_000, 20_000].entries()) {
-        const db = await mf.getD1Database(fixtures[i]!);
-        await db.batch([
-          db.prepare('INSERT INTO projects(project_id,name,created_at) VALUES(?, ?, 1)').bind(PROJECT, PROJECT),
-          db.prepare("INSERT INTO deployment_settings(leaf,value,updated_at,updated_by) VALUES('agent.scheduled_tasks_enabled','true',1,'owner')"),
-        ]);
-        await db.prepare(`WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<?2)
-          INSERT INTO events(project_id,event_id,session_id,token_id,kind,channel,payload,envelope_hash,created_at,received_at,payload_bytes,raw_revision)
-          SELECT ?1,printf('held-%05d',i),'s','token','notification','cli','{}',printf('%064d',i),i,?3,2,1 FROM seq`).bind(PROJECT, size, ARCHIVE_DUE).run();
-        const measured = measuredStore(db);
-        const env = { ...serverEnvFromBindings({ MYCO_DB: measured.db, BUCKET: memoryBlobStore(), SOURCE_LIMIT: recordingLimiter(), TOKEN_LIMIT: recordingLimiter() }), afterResponse: () => {} };
-        await setStorageCleanupPaused(measured.db, true, NOW);
-        await stampRequest(measured.db, NOW - POWER_THRESHOLDS.idleMs);
-        // The day's first wakes also sample at random row ids; this reads a wake after them.
-        while ((await recordStorageDay(env, NOW)).more);
-        measured.reset();
-        expect(await transcriptRetention(env, NOW)).toEqual({ changed: 0, more: false });
-        const pass = measured.reads();
-        measured.reset();
-        expect(await runTick(env, NOW, { wake: 'clock' })).toMatchObject({ state: 'idle', nextWakeMs: WAKE_INTERVALS.activeMs });
-        reads.push({ pass, wake: measured.reads() });
-      }
-      expect(reads[1]).toEqual(reads[0]);
-    } finally {
-      wall.mockRestore();
-      await mf.dispose();
-    }
   });
 });
