@@ -63,7 +63,6 @@ export const HEAVY_AND_SCALE_SUITES: string[] = [
   'tests/myco-server/spore-browse-cost.test.ts',
   'tests/myco-server/spore-lifecycle-cost.test.ts',
   'tests/myco-server/today-read-cost.test.ts',
-  'tests/myco-shared/run-text-cost.test.ts',
   'tests/scripts/run-bun-tests-guards.test.ts',
   'tests/server/cloudflare-backup-streaming.test.ts',
   'tests/server/cloudflare-claimed-update.test.ts',
