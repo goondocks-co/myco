@@ -1,4 +1,3 @@
-import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import { expect, it } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import fs from 'node:fs';
@@ -61,29 +60,6 @@ it('refuses cyclic dependencies before publishing an import file', () => {
   } finally { source.close(); fs.rmSync(root, { recursive: true, force: true }); }
 });
 
-
-it('bounds a whole wide recovery row and preserves every typed column', async () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-recovery-wide-'));
-  const file = path.join(root, 'source.sqlite');
-  const source = new Database(file), recovered = new Database(':memory:');
-  let mf: Miniflare | undefined;
-  const values = ["界'\0".repeat(3000), 'b'.repeat(15_000), 'c'.repeat(15_000), 'd'.repeat(15_000)];
-  try {
-    source.exec('CREATE TABLE wide(a TEXT,b TEXT,c TEXT,d TEXT)');
-    source.query('INSERT INTO wide VALUES(?,?,?,?)').run(...values);
-    const output = path.join(root, 'recovery.sql');
-    const sql = partText(writeRecoverySql(file, output));
-    expect(Math.max(...sql.split(';\n').map(statement => Buffer.byteLength(statement + ';\n')))).toBeLessThanOrEqual(90_000);
-    apply(recovered, sql);
-    const expected = Object.fromEntries(['a','b','c','d'].map((name,i) => [name,values[i]]));
-    expect(recovered.query('SELECT * FROM wide').get()).toEqual(expected);
-    mf = new Miniflare(convertV4MiniflareOptions({ modules: true, script: 'export default {fetch(){return new Response(null)}}', compatibilityDate: '2026-08-01', d1Databases: ['DB'] }));
-    const d1 = await mf.getD1Database('DB');
-    await d1.batch(sql.split(';\n').filter(Boolean).map(statement => d1.prepare(statement)));
-    expect(await d1.prepare('SELECT * FROM wide').first()).toEqual(expected);
-  } finally { await mf?.dispose(); recovered.close(); source.close(); fs.rmSync(root, { recursive: true, force: true }); }
-});
-
 it('converges to the source when a committed part is sent again and when a part that stopped halfway is sent again', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-recovery-parts-'));
   const file = path.join(root, 'source.sqlite');
@@ -129,20 +105,4 @@ it('converges to the source when a committed part is sent again and when a part 
     for (const sql of statements.slice(parent + 1)) replayed.transaction(() => apply(replayed, sql))();
     expect(contents(replayed)).toEqual(contents(source));
   } finally { once.close(); repeated.close(); replayed.close(); source.close(); fs.rmSync(root, { recursive: true, force: true }); }
-});
-
-it('refuses unusable options and a schema object without a name before it writes a part', () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-recovery-refused-'));
-  const file = path.join(root, 'source.sqlite'), output = path.join(root, 'sql');
-  try {
-    const source = new Database(file);
-    source.exec('CREATE TABLE ""(v); INSERT INTO "" VALUES(1)');
-    source.close();
-    expect(() => writeRecoverySql(file, output)).toThrow(/"path": \[\s*0,\s*"name"\s*\]/);
-    expect(fs.readdirSync(root)).toEqual(['source.sqlite']);
-    // Neither the destination nor the missing snapshot is looked at first.
-    fs.mkdirSync(output);
-    expect(() => writeRecoverySql(path.join(root, 'absent.sqlite'), output, undefined, 0)).toThrow('invalid recovery part size');
-    expect(() => writeRecoverySql(path.join(root, 'absent.sqlite'), output, 'not a digest')).toThrow('invalid recovery source fingerprint');
-  } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });

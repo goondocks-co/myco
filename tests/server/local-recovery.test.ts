@@ -202,7 +202,7 @@ it('carries a recorded fleet into the restored native record, leaves its network
   try {
     const lines: string[] = [];
     await f.restore((line) => lines.push(line));
-    // Only the fleet is carried; the network settings stay this Deployment's own defaults, as native restore published before.
+    // Restore carries the fleet and keeps the destination's network defaults.
     expect(readLocalRecord(f.paths)).toEqual({ port: 18901, sourceFrom: 'socket', fleet: 3 });
     expect(lines).toContain('Recorded fleet 3 carried to the restored Deployment.');
   } finally { f.cleanup(); }

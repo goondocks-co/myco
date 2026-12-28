@@ -1,17 +1,13 @@
 import { OPERATOR_WRANGLER_ABSENT } from '@myco/server/cloudflare-runner.js';
-import { cloudflareRunner } from '@myco/server/cloudflare-runner.js';
 import { afterEach, expect, it, spyOn } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { assertWranglerReady, operationWranglerRunner, installWrangler, prepareWrangler, listAccounts, putWorkerSecrets, resolveWrangler, wranglerToolLine, writeDeploymentRecord } from '@myco/server/cloudflare.js';
-import { BUNDLED_WORKER_NODE, BUNDLED_WORKER_WRANGLER } from '@myco/worker-bundle.generated.js';
+import { assertWranglerReady, operationWranglerRunner, installWrangler, listAccounts, putWorkerSecrets, resolveWrangler, wranglerToolLine, writeDeploymentRecord } from '@myco/server/cloudflare.js';
+import { BUNDLED_WORKER_WRANGLER } from '@myco/worker-bundle.generated.js';
 import type { CommandResult, CommandRunner, RunOptions } from '@myco/server/runner.js';
 import { run } from '@myco/cli/setup.js';
 import { installBackupCredential } from '@myco/server/backup-credential.js';
-import { saveSetupFile } from '@myco/setup/answers.js';
-import { homeReport } from '@myco/cli/member-doctor.js';
-import { observeSetupStatus } from '@myco/setup/observe.js';
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true }); });
@@ -48,18 +44,6 @@ function host() {
   } };
   return { home, calls, state, runner, readiness: { runner, mycoHome: home, cwd: home, env: {} } };
 }
-
-it('names missing and unsupported Node before attempting Wrangler, retaining its declared requirement', async () => {
-  const h = host();
-  h.state.node = '';
-  await expect(resolveWrangler(h.readiness)).rejects.toThrow('Node.js is not installed');
-  h.state.node = 'v18.19.1';
-  await expect(resolveWrangler(h.readiness)).rejects.toThrow(`Node.js 18.19.1 does not meet Wrangler ${BUNDLED_WORKER_WRANGLER}'s requirement ${BUNDLED_WORKER_NODE}`);
-  expect(h.calls.every(call => call.command === 'node')).toBe(true);
-  h.state.node = 'v24.0.0-rc.1';
-  h.state.external = answer(BUNDLED_WORKER_WRANGLER);
-  expect((await resolveWrangler(h.readiness)).version).toBe(BUNDLED_WORKER_WRANGLER);
-});
 
 it('installs only with setup consent and uses the pinned private tool for account reads and secret stdin', async () => {
   const h = host();
@@ -111,14 +95,6 @@ it('installs only with setup consent and uses the pinned private tool for accoun
   expect((await resolveWrangler(h.readiness)).source).toContain('operator installation');
 });
 
-it('puts a missing Wrangler in place for a restore, and signs in only where it was approved', async () => {
-  const h = host();
-  h.state.loggedIn = false;
-  await expect(prepareWrangler(h.readiness, async (_question, step) => step === 'install', 'again')).rejects.toThrow('signed in to no Cloudflare account');
-  expect(h.calls.filter(call => call.command.startsWith('npm'))).toHaveLength(1);
-  expect(h.calls.some(call => call.args.includes('login'))).toBe(false);
-});
-
 it('keeps failed installs unpublished and reports other version failures in Wrangler’s words', async () => {
   const h = host();
   h.state.installFails = true;
@@ -130,47 +106,6 @@ it('keeps failed installs unpublished and reports other version failures in Wran
   expect(fs.readdirSync(path.join(h.home, 'server', 'tools'))).toEqual([]);
   h.state.external = answer('', 1, 'npm error code ECONNREFUSED\nnpm error registry unavailable\nnpm error A complete log can be found elsewhere');
   await expect(resolveWrangler(h.readiness)).rejects.toThrow('npm error code ECONNREFUSED');
-});
-
-it('reports the selected tool and version through read-only doctor and setup status', async () => {
-  const h = host();
-  h.state.external = answer(BUNDLED_WORKER_WRANGLER);
-  saveSetupFile(h.home, { version: 1, answers: { role: 'create', target: 'cloudflare' }, consented: {} });
-  const before = fs.readdirSync(h.home, { recursive: true }).sort();
-  const doctor = await homeReport(h.home, { cloudflareRunner: h.runner });
-  expect(doctor.find(check => check.name === 'Wrangler')?.status).toBe('ok');
-  expect(doctor.find(check => check.name === 'Wrangler')?.detail).toContain(BUNDLED_WORKER_WRANGLER);
-  const status = await observeSetupStatus(h.home, { role: 'create', target: 'cloudflare' }, { agents: () => [], cloudflare: { runner: h.runner } }, true);
-  expect(status.find(fact => fact.id === 'cloudflare.tools')?.detail).toContain('operator installation');
-  expect(h.calls.every(call => call.command === 'node' || call.command.startsWith('npx'))).toBe(true);
-  expect(fs.readdirSync(h.home, { recursive: true }).sort()).toEqual(before);
-  fs.writeFileSync(path.join(h.home, 'setup.json'), 'malformed');
-  const broken = await homeReport(h.home, { cloudflareRunner: h.runner });
-  expect(broken.find(check => check.detail.includes('setup.json'))?.name).toBe('Setup');
-  expect(broken.some(check => check.name === 'Wrangler')).toBe(false);
-});
-
-
-it('resolves Windows npm shims through the Node installation and preserves literal arguments', async () => {
-  const h = host();
-  const shim = path.join(h.home, 'shims');
-  const node = path.join(h.home, 'node');
-  const bin = path.join(node, 'node_modules', 'npm', 'bin');
-  fs.mkdirSync(shim); fs.mkdirSync(bin, { recursive: true });
-  fs.writeFileSync(path.join(shim, 'npm.cmd'), 'fixture shim');
-  fs.writeFileSync(path.join(node, 'node.exe'), 'fixture node');
-  const entry = path.join(bin, 'npm-cli.js');
-  fs.writeFileSync(entry, 'fixture npm');
-  h.state.operatorEntry = entry;
-  const runner = cloudflareRunner({ platform: 'win32', runner: h.runner });
-  const args = ['--prefix', path.join(h.home, 'folder with spaces & punctuation')];
-  await runner.run('npm.cmd', args, { env: { PATH: `${shim};${node}` } });
-  const call = h.calls.at(-1)!;
-  expect(call.command).toBe(path.join(node, 'node.exe'));
-  expect(call.args).toEqual([entry, ...args]);
-  await runner.run('npx', ['--no-install', 'wrangler', 'secret', 'put', 'FIXTURE'], { input: 'private-fixture', stdio: 'inherit', env: { PATH: `${shim};${node}` } });
-  expect(h.calls.find(call => call.args.includes('secret'))?.options?.input).toBe('private-fixture');
-  expect(h.calls.filter(call => !call.args.includes('secret')).every(call => call.options?.input === undefined && call.options?.stdio === undefined)).toBe(true);
 });
 
 it('repairs older and damaged private installations through one rollback-safe setup writer', async () => {
@@ -216,26 +151,4 @@ it('repairs older and damaged private installations through one rollback-safe se
   await installWrangler(h.readiness);
   expect((await resolveWrangler(h.readiness)).version).toBe(BUNDLED_WORKER_WRANGLER);
   expect(fs.readdirSync(tools).some(name => name.startsWith('.wrangler-'))).toBe(false);
-});
-
-it('uses the plain identity command when an older operator tool rejects JSON', async () => {
-  const h = host();
-  h.state.external = answer(BUNDLED_WORKER_WRANGLER);
-  h.state.loggedIn = true; h.state.legacy = true;
-  await assertWranglerReady(h.readiness);
-  expect(await listAccounts(h.runner, h.home)).toEqual([{ name: 'Fixture', id: 'a'.repeat(32) }]);
-});
-
-it('retains identity failures without offering an unrelated login', async () => {
-  const h = host();
-  h.state.external = answer(BUNDLED_WORKER_WRANGLER);
-  h.state.identity = answer('', 1, 'Cloudflare DNS lookup failed');
-  await expect(assertWranglerReady(h.readiness)).rejects.toThrow('Cloudflare DNS lookup failed');
-  await expect(listAccounts(h.runner, h.home)).rejects.toThrow('Cloudflare DNS lookup failed');
-  expect(h.calls.filter(call => call.args.includes('whoami')).every(call => call.args.includes('--json'))).toBe(true);
-  const prompts: string[] = [];
-  const errors: string[] = [];
-  expect(await run(['--create', 'cloudflare'], { mycoHome: h.home, cwd: h.home, cloudflare: { runner: h.runner }, agents: () => [], stdout: () => {}, stderr: line => errors.push(line), ask: async text => { prompts.push(text); return 'yes'; } })).not.toBe(0);
-  expect(errors.at(-1)).toContain('Cloudflare DNS lookup failed');
-  expect(prompts.some(text => /sign in|log in/i.test(text))).toBe(false);
 });

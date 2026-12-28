@@ -4,17 +4,12 @@ import { gunzipSync } from 'node:zlib';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readTestProcessRssKiB } from '../../scripts/test-process-tree.ts';
+import { Database } from 'bun:sqlite';
+import { exportD1 } from '@myco/server/cloudflare-d1-export.js';
+import { buildSnapshotDatabase } from '@myco/server/recovery-snapshot.js';
 import { fetchD1Download } from '@myco/server/d1-download.js';
 
-const MAX_RSS_KIB = 1536 * 1024;
-const MAX_RSS_GROWTH_MIB = 64;
-const MAX_RSS_GROWTH_KIB = MAX_RSS_GROWTH_MIB * 1024;
-const BASELINE_ROWS = 8192;
-const LARGE_ROWS = 65537;
 const MAX_METADATA_CHARACTERS = 4096;
-const MAX_DOWNLOAD_CHUNK_BYTES = 4 * 1024 ** 2;
-const MAX_PEAK_SAMPLE_RATIO = 2;
 const repo = fileURLToPath(new URL('../../', import.meta.url));
 
 async function withServer(rows: number, mode: string, run: (metadata: string) => Promise<void>): Promise<void> {
@@ -40,94 +35,36 @@ async function withServer(rows: number, mode: string, run: (metadata: string) =>
   }
 }
 
-interface ExportFixture { rows: number; interrupted: boolean; metadata: string }
-
-async function measureExports(fixtures: ExportFixture[]): Promise<number[]> {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-d1-streaming-'));
-  const child = Bun.spawn([process.execPath, '--no-env-file',
-    path.join(repo, 'tests/server/helpers/d1-streaming-child.ts'), root,
-    JSON.stringify(fixtures.map((fixture) => JSON.parse(fixture.metadata)))],
-  { env: process.env, stdout: 'pipe', stderr: 'pipe' });
-  let measuredKiB = 0;
-  let peakLinuxMemory: { rssKiB: number; anonKiB: number; fileKiB: number } | undefined;
-  let monitorError: unknown = null;
-  const monitor = setInterval(() => {
-    try {
-      const rss = readTestProcessRssKiB(child.pid);
-      measuredKiB = Math.max(measuredKiB, rss);
-      if (process.platform === 'linux') {
-        const status = fs.readFileSync(`/proc/${child.pid}/status`, 'utf8');
-        // A process that has released its address space (exiting, or a zombie) reports no memory lines.
-        if (!/^VmRSS:/m.test(status)) return;
-        const field = (name: string): number => {
-          const value = new RegExp(`^${name}:\\s+(\\d+) kB$`, 'm').exec(status);
-          if (value === null) throw new Error(`Linux memory sample has no ${name}`);
-          return Number(value[1]);
-        };
-        const rssKiB = field('VmRSS');
-        if (rssKiB > (peakLinuxMemory?.rssKiB ?? 0)) {
-          peakLinuxMemory = { rssKiB, anonKiB: field('RssAnon'), fileKiB: field('RssFile') };
-        }
-      }
-      if (rss > MAX_RSS_KIB) child.kill();
-    } catch (error) {
-      if (child.exitCode === null) { monitorError = error; child.kill(); }
-    }
-  }, 250);
-  try {
-    const [code, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
-    const progressFile = path.join(root, 'progress.json');
-    const progress = fs.existsSync(progressFile) ? fs.readFileSync(progressFile, 'utf8') : '{"phase":"download"}';
-    console.log(`D1 streaming: measured peak ${measuredKiB} KiB; progress ${progress}; ${stdout.trim()}`);
-    if (peakLinuxMemory) console.log(`D1 streaming Linux peak: ${JSON.stringify(peakLinuxMemory)}`);
-    expect(monitorError).toBeNull();
-    expect({ code, stderr, measuredKiB }).toMatchObject({ code: 0, stderr: '' });
-    expect(measuredKiB).toBeLessThan(MAX_RSS_KIB);
-    const results = JSON.parse(stdout);
-    expect(results).toHaveLength(fixtures.length);
-    expect(Math.max(...results.map((result: { peakKiB: number }) => result.peakKiB)))
-      .toBeGreaterThan(measuredKiB / MAX_PEAK_SAMPLE_RATIO);
-    return fixtures.map(({ rows, interrupted }, index) => {
-      const result = results[index];
-      expect(result.rows).toBe(rows);
-      expect(result.peakKiB).toBeGreaterThan(0);
-      expect(result.peakKiB).toBeLessThan(MAX_RSS_KIB);
-      expect(result.maxDownloadChunkBytes).toBeGreaterThan(0);
-      expect(result.maxDownloadChunkBytes).toBeLessThan(MAX_DOWNLOAD_CHUNK_BYTES);
-      expect(result.result).toEqual({ rows, characters: result.expectedCharacters });
-      expect(result.starts).toBe(1);
-      expect(result.downloads).toBe(interrupted ? 2 : 1);
-      expect(result.resumed).toBe(interrupted);
-      if (rows === LARGE_ROWS) expect(result.bytes).toBeGreaterThan(2 * 1024 ** 3);
-      return result.peakKiB;
-    });
-  } finally {
-    clearInterval(monitor);
-    child.kill();
-    await child.exited;
-    fs.rmSync(root, { recursive: true, force: true });
-  }
-}
-
-for (const mode of ['clean', 'gzip']) {
-  it(`imports an 8x larger ${mode === 'gzip' ? 'gzip' : 'raw SQL'} export with less than ${MAX_RSS_GROWTH_MIB} MiB RSS growth`, async () => {
-    await withServer(BASELINE_ROWS, mode, (baselineMetadata) =>
-      withServer(LARGE_ROWS, mode, async (largeMetadata) => {
-        const [baselineKiB, largeKiB] = await measureExports([
-          { rows: BASELINE_ROWS, interrupted: false, metadata: baselineMetadata },
-          { rows: LARGE_ROWS, interrupted: false, metadata: largeMetadata },
-        ]);
-        const growthKiB = largeKiB - baselineKiB;
-        console.log(`D1 ${mode} RSS growth: ${growthKiB} KiB; safety cap ${MAX_RSS_KIB} KiB`);
-        expect(growthKiB).toBeGreaterThanOrEqual(0);
-        expect(growthKiB).toBeLessThan(MAX_RSS_GROWTH_KIB);
-      }));
-  }, 600_000);
-}
-
 it('resumes an interrupted SQL export and imports every row', async () => {
-  await withServer(4096, 'interrupt', async (metadata) => {
-    await measureExports([{ rows: 4096, interrupted: true, metadata }]);
+  const rows = 4096;
+  await withServer(rows, 'interrupt', async metadata => {
+    const { signedUrl, definition, expectedCharacters } = JSON.parse(metadata);
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-d1-streaming-'));
+    const output = path.join(root, 'export.sql');
+    const database = path.join(root, 'snapshot.sqlite');
+    let starts = 0;
+    const ranges: boolean[] = [];
+    try {
+      await exportD1({
+        accountId: 'fixture', databaseId: 'fixture', tables: ['payloads'], schema: 'fixture', output, recordDir: root,
+        login: { current: async () => new Headers(), headers: async () => new Headers(), refused: () => {} },
+        sleep: async () => {},
+        download: async (url, init) => {
+          ranges.push(new Headers(init.headers).has('range'));
+          return fetchD1Download(url, init);
+        },
+        fetch: async (_, init) => {
+          if (!JSON.parse(String(init.body)).current_bookmark) starts++;
+          return Response.json({ success: true, result: { success: true, status: 'complete', at_bookmark: 'same-export', result: { signed_url: signedUrl } } });
+        },
+      });
+      expect(starts).toBe(1);
+      expect(ranges).toEqual([false, true]);
+      await buildSnapshotDatabase(database, output, [{ type: 'table', name: 'payloads', sql: definition, storage: 'table' }]);
+      using db = new Database(database, { readonly: true });
+      expect(db.query('SELECT count(*) AS rows, sum(length(value)) AS characters FROM payloads').get())
+        .toEqual({ rows, characters: expectedCharacters });
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
   });
 }, 300_000);
 

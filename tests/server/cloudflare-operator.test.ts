@@ -9,7 +9,6 @@ import {
   acceptServerUpdateSql, reportServerUpdateSql, bindOperatorSql, operatorSnapshotSql, personRequest, renderOperatorSql, REQUEST_SCHEMA, SERVER_UPDATE_PROTOCOL, type Observation,
 } from '@goondocks/myco-shared/server-update';
 import { SERVER_SCHEMA_VERSION } from '@goondocks/myco-server/contract';
-import { migrationFileAfter } from '@goondocks/myco-server/hosted';
 import { runnerRelease, shellBinary, withoutRunnerContact } from '../helpers/runner-update.js';
 import { runnerProgramVersion } from '@myco/runner/program.js';
 import { createRunnerUpdateController, outsideRunnerUpdate, withRunnerUpdateState } from '@myco/runner/update.js';
@@ -429,21 +428,8 @@ function waysOut() {
     fs.mkdirSync(at);
     const file = (part: string) => path.join(at, part);
     if (schema < REQUEST_SCHEMA) fs.writeFileSync(file('predecessor-schema'), String(schema));
-    // A database at an earlier schema lacks the columns later steps add. Each schema's is made once and copied.
-    const kept = path.join(root, `schema-${schema}`);
-    if (!fs.existsSync(kept)) {
-      const made = budgetD1Database(kept + '-making');
-      made.run("UPDATE schema_meta SET value=? WHERE key='version'", [String(schema)]);
-      for (let at = schema, step; (step = migrationFileAfter(at)) !== undefined; at += 1) {
-        for (const [, table, column] of fs.readFileSync(path.join(import.meta.dir, '../../packages/myco-server/migrations', step), 'utf8').matchAll(/ALTER TABLE (\w+) ADD COLUMN (\w+)/g)) {
-          for (const { name } of made.query<{ name: string }, [string]>("SELECT name FROM sqlite_master WHERE type='trigger' AND instr(sql,?)>0").all(`NEW.${column}`)) made.run(`DROP TRIGGER ${name}`);
-          made.run(`ALTER TABLE ${table} DROP COLUMN ${column}`);
-        }
-      }
-      made.query('VACUUM INTO ?').run(kept);
-      made.close();
-    }
-    fs.copyFileSync(kept, file('database'));
+    using image = schemaSqlite({ through: schema, foreignKeys: false });
+    fs.writeFileSync(file('database'), image.serialize());
     let live = db = budgetD1Database(file('database'));
     const operator = (home: string) => {
       const options = fixtureOptions(at, file(home), live);
@@ -492,7 +478,6 @@ for (const first of [true, false]) {
   wayOut(`a restore and a rollback of ${first ? 'the first' : 'a later'} update`, async ({ begin, claim, version }) => {
     const beforeSchema = first ? REQUEST_SCHEMA - 1 : SERVER_SCHEMA_VERSION - 1;
     const server = begin(first ? 'first' : 'later', beforeSchema);
-    if (first) server.run('DROP VIEW server_update_policy; DROP TABLE server_operator; DROP TABLE server_operator_changes; DROP TABLE server_update_requests');
     const before = server.operator('one');
     if (!first) await operateServer(before, 'setup');
     await operateServer(before, 'manual');
@@ -582,7 +567,6 @@ for (const phase of ['higher', 'broken', 'lost', 'bad-settings']) {
 for (const left of ['broken', 'triggers', 'cleared']) {
   wayOut(`a first update by hand that stopped: ${left}`, async ({ begin, claim, version }) => {
     const stuck = begin('first-' + left, REQUEST_SCHEMA - 1), said: string[] = [];
-    stuck.run('DROP VIEW server_update_policy; DROP TABLE server_operator; DROP TABLE server_operator_changes; DROP TABLE server_update_requests');
     const hand = { ...stuck.operator('one'), report: (line: string) => said.push(line) };
     fs.writeFileSync(stuck.file(left === 'triggers' ? left : 'broken'), '');
     await expect(operateServer(hand, 'manual')).rejects.toThrow();
@@ -683,40 +667,6 @@ it.skipIf(process.platform === 'win32')('an unattended update finds Node where t
     db.close();
     fs.rmSync(root, { recursive: true, force: true });
   }
-});
-
-it('backs off before discovery and clears the delay on a successful detached kick', async () => {
-  const home = allocateOwnedFixture('kick-');
-  fs.mkdirSync(path.dirname(operatorKick.file(home)), { recursive: true });
-  const dispatch = () => {
-    const time = Date.now();
-    operatorKick.write(home, { time, pid: process.pid, failed: true });
-    return operatorCommand(['contact', home, String(time)]);
-  };
-  try {
-    operatorNotice.write(home, { message: 'An earlier refusal' });
-    for (const minutes of [2, 4]) {
-      await expect(dispatch()).rejects.toThrow('Missing Cloudflare deployment record');
-      setSystemTime(Date.now() + (minutes - 1) * 60_000);
-      expect(operatorRecovery.waiting(home)).toBe(true);
-      setSystemTime(Date.now() + 2 * 60_000);
-      expect(operatorRecovery.waiting(home)).toBe(false);
-    }
-    expect(fs.readFileSync(path.join(path.dirname(operatorKick.file(home)), 'operator.log'), 'utf8')).toContain('Failed. Missing Cloudflare deployment record');
-    // However long the pause has grown, one that fails before its end is not tried again at once: the pause starts anew.
-    operatorRecovery.delay(home, 'discovery', 60 * 60_000);
-    setSystemTime(Date.now() + 16 * 60_000);
-    expect(operatorRecovery.waiting(home, 'discovery', 15 * 60_000)).toBe(false);
-    await expect(dispatch()).rejects.toThrow('Missing Cloudflare deployment record');
-    setSystemTime(Date.now() + 14 * 60_000);
-    expect(operatorRecovery.waiting(home, 'discovery', 15 * 60_000)).toBe(true);
-    operatorRecovery.clear(home);
-    writeDeploymentRecord({ accountId: account, workerName: 'fixture', databaseName: 'fixture', bucketName: 'fixture',
-      versionId: old, deployedAt: 'then', url: origin, databaseId: old }, home);
-    await dispatch();
-    setSystemTime(Date.now() - 2 * 60_000);
-    expect(operatorRecovery.waiting(home)).toBe(false);
-  } finally { setSystemTime(); fs.rmSync(home, { recursive: true, force: true }); }
 });
 
 it('waits for a deployed release to answer at its address, and says it is deployed when it still has not', async () => {

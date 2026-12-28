@@ -154,9 +154,9 @@ it('re-infers after leaving the observed Deployment without signing back in or r
   expect(JSON.parse(lines[0]!).observations.filter((fact: { id: string }) => fact.id === 'journey')).toMatchObject([{ detail: 'join', deployment: SECOND }]);
 });
 
-for (const [bound, hasDefault] of [[FIRST, false], [SECOND, true]] as const) it(`uses the repository binding to ${bound} ${hasDefault ? 'ahead of the other default' : 'without a default'}`, async () => {
+for (const [bound, defaultUrl] of [[FIRST, undefined], [SECOND, FIRST]] as const) it(`uses the repository binding to ${bound} ${defaultUrl ? 'ahead of the other default' : 'without a default'}`, async () => {
   membership(FIRST); membership(SECOND);
-  if (hasDefault) recordDefaultDeployment(bound === FIRST ? SECOND : FIRST, { mycoHome: home });
+  if (defaultUrl) recordDefaultDeployment(defaultUrl, { mycoHome: home });
   const repo = path.join(scratch, 'repo');
   fs.mkdirSync(repo); execFileSync('git', ['init', '-q', repo]);
   writeRegistryEntry({ version: 2, root: repo, projectId: 'proj_bound', serverUrl: bound, token: 'x'.repeat(43), machineId: 'fixture', joinedAt: 1, updatedAt: 1 }, { mycoHome: home });
@@ -165,10 +165,11 @@ for (const [bound, hasDefault] of [[FIRST, false], [SECOND, true]] as const) it(
   expect(questions).toEqual([]);
   expect(errors).toEqual([]);
   expect(lines).toContain(`This repository sends to ${bound}; continuing.`);
+  expect(calls.length).toBeGreaterThan(0);
   expect(calls.every(url => url === bound)).toBe(true);
   expect(readSetupFile(home).answers.role).toBeUndefined();
   expect(readSetupFile(home).answers.makeDefault).toBeUndefined();
-  expect(readDefaultDeployment(home)?.serverUrl).toBe(hasDefault ? bound === FIRST ? SECOND : FIRST : undefined);
+  expect(readDefaultDeployment(home)?.serverUrl).toBe(defaultUrl);
 });
 
 for (const bound of [false, true]) it(`re-resolves an inferred repository after a ${bound ? 'bound' : 'unbound'} run`, async () => {

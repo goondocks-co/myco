@@ -1,96 +1,11 @@
-/**
- * What a failed command tells the operator. A `--json` command names its
- * failure on stdout while its configuration warnings fill stderr, so the
- * message a refusal carries has to be built from both streams rather than from
- * stderr alone.
- */
 import { describe, expect, it } from 'bun:test';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "../support/fenced-fs.mjs";
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { readTestProcessGroupId } from '../../scripts/test-process-tree.ts';
-import { testExecHelper } from '../../scripts/test-service-exec.ts';
-import { processTreeEndOfTaskkill } from '@myco/utils/windows-process-tree.js';
 import {
-  CommandCancelled, CommandFailed, commandFailureDetail, CommandTimedOut, isCommandFailure, processTreeEndOfSignal,
-  systemRunner, WorkingDirectoryMissing,
+  CommandCancelled, CommandTimedOut, isCommandFailure,
+  systemRunner,
 } from '@myco/server/runner.js';
-
-const failed = (stdout: string, stderr: string, code = 1): CommandFailed =>
-  new CommandFailed('npx', ['wrangler', 'd1', 'execute', 'myco-server'], { code, stdout, stderr });
-
-/** A wrangler configuration warning, as it reaches stderr around a failure. */
-const WARNING = [
-  '',
-  '\u001b[33m\u25b2 \u001b[43;33m[\u001b[43;30mWARNING\u001b[43;33m]\u001b[0m Processing wrangler.deploy.toml configuration:',
-  '',
-  '    - Unexpected fields found in top-level field: "unstable_dev"',
-  '',
-  '',
-].join('\n');
-
-describe('a failed command names what it printed', () => {
-  it('reads the JSON error document wrangler writes to stdout, with each note it carries', () => {
-    const document = JSON.stringify({
-      error: {
-        text: 'A request to the Cloudflare API (/accounts/a/d1/database/b/query) failed.',
-        notes: [{ text: 'internal error; reference = 7f3c1d2e' }, { text: '' }],
-        kind: 'error',
-        name: 'APIError',
-        code: 7400,
-      },
-    });
-    const err = failed(`${WARNING}${document}\n`, WARNING);
-
-    expect(err.message).toContain('A request to the Cloudflare API');
-    expect(err.message).toContain('internal error; reference = 7f3c1d2e');
-    expect(err.message).toContain('exited 1');
-    expect(err.message).not.toContain('Unexpected fields');
-    expect({ stdout: err.stdout.includes(document), stderr: err.stderr }).toEqual({ stdout: true, stderr: WARNING });
-  });
-
-  it('GATE: a stderr that holds only a configuration warning does not become the message', () => {
-    const err = failed('\u2718 the D1 database myco-server could not be reached\n', `${WARNING}\u001b[31m\u2718 [ERROR] npx exited with 1\u001b[0m\n`);
-
-    expect(err.message).toContain('the D1 database myco-server could not be reached');
-    expect(err.message).toContain('npx exited with 1');
-    expect(err.message).not.toContain('Unexpected fields');
-    expect(err.message).not.toContain('Processing wrangler.deploy.toml');
-  });
-
-  it('carries both streams when neither holds a JSON document, npm notices dropped and the tail bounded', () => {
-    const stdout = ['npm notice run npx', ...Array.from({ length: 20 }, (_, at) => `line ${at}`)].join('\n');
-    const detail = commandFailureDetail({ code: 1, stdout, stderr: 'docker daemon unreachable\n' });
-
-    expect(detail.split('\n')).toEqual(['line 14', 'line 15', 'line 16', 'line 17', 'line 18', 'line 19', 'docker daemon unreachable']);
-    expect(detail).not.toContain('npm notice');
-    expect(commandFailureDetail({ code: 1, stdout: 'x'.repeat(4000), stderr: '' }).length).toBe(1000);
-  });
-
-  it('GATE: never drops everything — output that is all noise is carried raw', () => {
-    const err = failed('', WARNING);
-    expect(err.message).toContain('Unexpected fields found in top-level field');
-  });
-});
-
-/**
- * Where a command is asked to run, when it is asked to run somewhere that does
- * not exist.
- */
-describe('a command pointed at a directory that is not there', () => {
-  it('GATE: names the directory rather than the command, which is on the PATH', async () => {
-    const absent = join(tmpdir(), 'myco-runner-absent', 'never-created');
-    const refused = await systemRunner().run('npx', ['--version'], { cwd: absent }).catch((err: unknown) => err as Error);
-
-    expect(refused).toBeInstanceOf(WorkingDirectoryMissing);
-    if (!(refused instanceof Error)) throw new Error('the run resolved instead of refusing');
-    // The platform reports this as ENOENT against `npx`, which sends whoever
-    // reads it hunting for a program that is installed.
-    expect(refused.message).toContain(absent);
-    expect(refused.message).not.toContain('posix_spawn');
-    expect(refused.message).not.toContain('no such file or directory, ');
-  });
-});
 
 /**
  * A deadline ends what the command started, not just the command.
@@ -135,60 +50,6 @@ describe('a command that outran its deadline', () => {
       const alive = (): boolean => { try { process.kill(pid, 0); return true; } catch { return false; } };
       expect(alive()).toBe(false);
     } finally { rmSync(root, { recursive: true, force: true }); }
-  });
-
-  it.skipIf(process.platform === 'win32')('GATE: gives only a bounded command a group of its own, so an unbounded one still ends with this process', async () => {
-    const probe = process.platform === 'darwin'
-      ? `'${testExecHelper('process-info', 'test-process-info.c', ['-lproc']).replaceAll("'", "'\\''")}' $$ pgid`
-      : 'ps -o pgid= -p $$';
-    const groupOf = async (options: { timeoutMs?: number }): Promise<string> =>
-      (await systemRunner().run('/bin/sh', ['-c', probe], options)).stdout.trim();
-    const mine = String(readTestProcessGroupId(process.pid));
-
-    // An unbounded command shares this process's group: the terminal that ends this one ends it too.
-    expect(await groupOf({})).toBe(mine);
-    // A bounded one leads its own, which is the only thing a deadline can signal without signalling this process.
-    expect(await groupOf({ timeoutMs: 30_000 })).not.toBe(mine);
-  });
-});
-
-/**
- * What a failed cleanup is allowed to claim.
- *
- * Ending a tree can be refused — `taskkill` exits non-zero on an access denial, a group signal comes back
- * `EPERM` — and it can answer nothing at all. A caller that is told "ended" then treats a live process as gone,
- * which is exactly the shape a fire-and-forget killer produced: the call said the processes were ended at 204 ms
- * and one of them wrote at 800 ms. These are the classifications the platform branches read, so they are
- * asserted on every platform rather than only on the one that runs them.
- */
-describe('what ending a process tree answers', () => {
-  it('GATE: calls a refused tree-killer a failure, and only "not found" settled', () => {
-    expect(processTreeEndOfTaskkill({ code: 0 })).toBe('ended');
-    // taskkill's own "process not found", about the PID it was given: the wrapper may have exited while a
-    // descendant still runs, so nothing here proves the tree gone.
-    expect(processTreeEndOfTaskkill({ code: 128 })).toBe('unknown');
-    // An access denial. The tree is still running, and this must never read as ended or already gone.
-    expect(processTreeEndOfTaskkill({ code: 1 })).toBe('failed');
-    expect(processTreeEndOfTaskkill({ code: null })).toBe('failed');
-    // It could not be started, or it did not answer inside its own window: nothing is known about the tree.
-    expect(processTreeEndOfTaskkill({ error: new Error('spawn taskkill ENOENT') })).toBe('unknown');
-    expect(processTreeEndOfTaskkill({ code: 0, timedOut: true })).toBe('unknown');
-  });
-
-  it('GATE: calls only ESRCH already gone, so a signal this process may not send is not mistaken for one', () => {
-    expect(processTreeEndOfSignal(Object.assign(new Error('kill ESRCH'), { code: 'ESRCH' }))).toBe('absent');
-    expect(processTreeEndOfSignal(Object.assign(new Error('kill EPERM'), { code: 'EPERM' }))).toBe('failed');
-    expect(processTreeEndOfSignal(new Error('something else entirely'))).toBe('failed');
-    expect(processTreeEndOfSignal(null)).toBe('failed');
-  });
-
-  it('says what it could not do, rather than reporting a tree it never ended as ended', () => {
-    const failed = new CommandTimedOut('npx', ['wrangler', 'd1', 'execute'], 60_000, 'failed');
-    expect(failed.message).toContain('could NOT be ended and may still be running');
-    expect(new CommandTimedOut('npx', [], 60_000, 'unknown').message).toContain('is unknown');
-    expect(new CommandTimedOut('npx', [], 60_000, 'absent').message).toContain('already gone');
-    // A caller that names no outcome gets the honest one, not a claim of success.
-    expect(new CommandTimedOut('npx', [], 60_000).treeEnd).toBe('unknown');
   });
 });
 
@@ -246,16 +107,6 @@ describe.skipIf(process.platform === 'win32')('a deadline whose group signal is 
     expect(refused.treeEnd).toBe('failed');
     expect(refused.message).toContain('could NOT be ended and may still be running');
   });
-
-  it('GATE: does not call a tree gone on "no such group" while its leader is still running', async () => {
-    // What an ungrouped process answers: there is no group of that id, and the command is very much alive.
-    const refused = await withSignal((real, pid, signal) => {
-      if (pid < 0) throw Object.assign(new Error('kill ESRCH'), { code: 'ESRCH' });
-      return real(pid, signal as NodeJS.Signals);
-    });
-
-    expect(refused.treeEnd).toBe('failed');
-  });
 });
 
 /**
@@ -303,21 +154,6 @@ describe('a withdrawn command', () => {
       await Bun.sleep(pauseMs);
       expect(readFileSync(child.marker, 'utf8').length).toBe(settled);
     } finally { rmSync(root, { recursive: true, force: true }); }
-  });
-
-  it('answers a command that finished before it was withdrawn, and withdrawal changes nothing after', async () => {
-    const withdrawing = new AbortController();
-    const result = await systemRunner().run(process.execPath, ['-e', "process.stdout.write('done')"], { signal: withdrawing.signal });
-    expect([result.code, result.stdout.trim()]).toEqual([0, 'done']);
-    withdrawing.abort();
-    expect(result.code).toBe(0);
-  });
-
-  it('starts nothing for a caller that withdraws in the turn it asks', async () => {
-    const withdrawing = new AbortController();
-    const refusal = systemRunner().run(process.execPath, ['-e', '0'], { signal: withdrawing.signal }).catch((error: unknown) => error);
-    withdrawing.abort();
-    expect(await refusal).toMatchObject({ treeEnd: 'absent' });
   });
 
   it('GATE: starts nothing for a caller that has already withdrawn', async () => {

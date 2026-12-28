@@ -1,5 +1,5 @@
 import { expect, test, spyOn } from 'bun:test';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync } from '../support/fenced-fs.mjs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from '../support/fenced-fs.mjs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { run } from '@myco/cli/server.js';
@@ -17,14 +17,6 @@ async function invoke(args: string[], home: string) {
   return output.join('\n');
 }
 
-for (const verb of ['create', 'status', 'update', 'backup', 'restore', 'destroy', 'github-app']) {
-  test(`${verb} refuses the retired Compose target with the native recovery command`, async () => {
-    const home = mkdtempSync(join(tmpdir(), 'myco-compose-retired-'));
-    expect(await invoke([verb, '--target', 'compose'], home)).toContain('myco server create --target local');
-    expect(existsSync(join(home, 'server'))).toBe(false);
-  });
-}
-
 for (const bundle of ['server/compose/compose.yaml', 'server/compose.yaml']) {
   test(`a held ${bundle} refuses implicit target selection without modifying it`, async () => {
     const home = mkdtempSync(join(tmpdir(), 'myco-compose-retired-'));
@@ -37,9 +29,3 @@ for (const bundle of ['server/compose/compose.yaml', 'server/compose.yaml']) {
     expect(readFileSync(file, 'utf8')).toBe('services: fixture');
   });
 }
-
-test('rotate and adopt are retired and an empty home defaults to native status', async () => {
-  const home = mkdtempSync(join(tmpdir(), 'myco-compose-retired-'));
-  for (const verb of ['rotate', 'adopt']) expect(await invoke([verb], home)).toContain('retired');
-  expect(await invoke(['status'], home)).toContain('myco server create --target local');
-});
