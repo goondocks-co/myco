@@ -100,5 +100,12 @@ describe('SystemdUserServiceManager', () => {
 
     expect(fs.existsSync(unitPath)).toBe(true);
     expect(runner.calls.some((call) => call.includes('disable'))).toBe(false);
+
+    // Nor is the unit removed while systemd still reports its process after the stop.
+    runner.exitOverrides.clear();
+    runner.exitAfterStop = false;
+    mgr = new SystemdUserServiceManager({ runner, unitDir, sleep: async () => {} });
+    await expect(mgr.uninstall(s.label)).rejects.toThrow(/timed out/i);
+    expect(fs.existsSync(unitPath)).toBe(true);
   });
 });

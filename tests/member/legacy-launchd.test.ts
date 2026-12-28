@@ -89,6 +89,14 @@ describe('LaunchdServiceManager', () => {
 
     expect(fs.existsSync(plistPath)).toBe(true);
     expect(runner.calls.some((call) => call[0] === 'print')).toBe(true);
+
+    // Nor is the plist removed while launchd still reports the job after its bootout.
+    runner.exitOverrides.clear();
+    runner.exitAfterBootout = false;
+    runner.printResponse = 'pid = 4321\n';
+    mgr = new LaunchdServiceManager({ runner, agentsDir, uid: 501, sleep: async () => {} });
+    await expect(mgr.uninstall(s.label)).rejects.toThrow(/timed out/i);
+    expect(fs.existsSync(plistPath)).toBe(true);
   });
 
   test('uninstall stops a live launchd job even when its plist is already absent', async () => {

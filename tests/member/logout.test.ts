@@ -220,6 +220,11 @@ describe('Deployment-scoped logout', () => {
     join(A);
     deps.fetch = async () => { throw new Error('offline'); };
     await expect(logoutDeployment(A, { mode: 'revoke' }, deps)).rejects.toThrow('could not be reached');
+    // An answer that does not say the credential was revoked is no revocation either.
+    for (const answer of [Response.json({}), Response.json({ code: 'not_found' }, { status: 404 }), new Response('', { status: 503 })]) {
+      deps.fetch = async () => answer.clone();
+      await expect(logoutDeployment(A, { mode: 'revoke' }, deps)).rejects.toThrow();
+    }
     expect(readDeploymentMembership(A, mycoHome)).not.toBeNull();
     const lines: string[] = [];
     expect(await logoutCli([A, '--local-only'], { ...deps, stdout: (s) => lines.push(s) })).toBe(true);

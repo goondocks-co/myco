@@ -72,6 +72,20 @@ describe('a second worker for the same Deployment', () => {
     expect(holdWorkerInstance(lockDir, [URL_]).held).toBe(true);
   });
 
+  it('claims nothing from an address that answers as another Deployment, or names none', async () => {
+    for (const deploymentId of ['dep-other', undefined]) {
+      let claims = 0;
+      const stopping = new AbortController();
+      const result = await runWorker(options({
+        signal: stopping.signal, deploymentId: 'dep-expected', fetchImpl: (async (input: RequestInfo | URL) => {
+          if (new URL(String(input)).pathname === '/runners/contact') return Response.json({ persisted: true, deploymentId }, { headers: { [FEATURES_HEADER]: EXECUTION_PROFILE_FEATURE } });
+          claims += 1; stopping.abort(); return idle();
+        }) as typeof fetch,
+      }));
+      expect({ refused: result.refused, claims }).toEqual({ refused: 'unauthorized', claims: 0 });
+    }
+  });
+
   it('two runners through different origins never claim together', async () => {
     const a = new AbortController(), b = new AbortController();
     const claims = [0, 0];

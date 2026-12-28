@@ -147,6 +147,10 @@ describe('where a repository stands', () => {
     expect(placeRepository({ root: inside, rootKey: rootKeyFor(inside, mycoHome) }, leaves)).toBe('eligible');
     expect(placeRepository({ root: outside, rootKey: rootKeyFor(outside, mycoHome) }, leaves)).toBe('outside_folders');
     expect(placeRepository({ root: outside, rootKey: rootKeyFor(outside, mycoHome) }, { ...leaves, connectRoots: { [rootKeyFor(outside, mycoHome)]: '' } })).toBe('connected');
+    // A clone follows its connected origin, unless its person dismissed it.
+    const clone = { root: outside, rootKey: rootKeyFor(outside, mycoHome) }, origin = { origin: { asked: true } };
+    expect(placeRepository(clone, leaves, origin)).toBe('connected');
+    expect(placeRepository(clone, { ...leaves, dismissedRoots: { [clone.rootKey]: 'x' } }, origin)).toBe('outside_folders');
     // A folder never asked about, by its path or its key, or a dismissal, ends the question wherever the repository lies.
     // Two dots may begin a folder's name.
     for (const root of [inside, outside, repository(path.join(base, '..staging'), 'widget', null)]) {

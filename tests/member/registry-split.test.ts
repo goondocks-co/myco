@@ -127,12 +127,22 @@ describe('registry split', () => {
     expect(readDeploymentMembership('https://s.example', mycoHome)!.token).toBe('newest');
   });
 
-  it('refuses a binding whose membership records a different Deployment, rather than sending its capture there', () => {
+  it('refuses a binding whose membership records a different Deployment, or that a newer Myco wrote, rather than sending its capture there', () => {
     const root = path.join(mycoHome, 'repo');
     writeRegistryEntry(entry(root), { mycoHome });
     const file = deploymentPath('https://s.example', mycoHome);
     const held = read(file);
     fs.writeFileSync(file, `${JSON.stringify({ ...held, serverUrl: 'https://elsewhere.example' }, null, 2)}\n`, { mode: 0o600 });
     expect(readRegistryEntry(root, mycoHome)).toBeNull();
+    // Nor is a connection or a sign-in a newer Myco wrote read as this one's, or rewritten.
+    fs.writeFileSync(file, JSON.stringify(held), { mode: 0o600 });
+    expect(readRegistryEntry(root, mycoHome)).not.toBeNull();
+    for (const at of [registryEntryPath(root, mycoHome), file]) {
+      const current = fs.readFileSync(at, 'utf8'), newer = JSON.stringify({ ...JSON.parse(current), version: 99 });
+      fs.writeFileSync(at, newer);
+      expect(readRegistryEntry(root, mycoHome)).toBeNull();
+      expect(fs.readFileSync(at, 'utf8')).toBe(newer);
+      fs.writeFileSync(at, current);
+    }
   });
 });

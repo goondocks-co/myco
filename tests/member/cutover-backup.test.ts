@@ -94,6 +94,13 @@ describe('cutover executable recovery', () => {
         }
         expect(fs.readFileSync(f.executable)).toEqual(fs.readFileSync(download.artifact));
         expect(fs.readFileSync(settings, 'utf8')).toBe('original agent settings');
+        if (state === 'saved' && shell === 'sh') {
+          // A saved program that changed since is not put back.
+          for (const entry of f.backup.all) if ('recovery' in entry && entry.recovery.kind === 'saved') write(entry.recovery.source, 'changed');
+          write(f.executable, 'in place');
+          expect(fences.map(fence => runShell('sh', ['-c', fence], { cwd: f.home, env: download.env }).status)).toContain(1);
+          expect(fs.readFileSync(f.executable, 'utf8')).toBe('in place');
+        }
         if (state === 'missing-latest') {
           const requests = fs.readFileSync(download.requests, 'utf8').trim().split('\n');
           expect(requests.filter(url => url.includes('/releases/tags/')).map(url => url.split('myco%2Fv')[1])).toEqual(['1.4.9', '1.4.8']);
