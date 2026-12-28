@@ -332,12 +332,11 @@ jobs:
       MYCO_TEST_SHARD: ${{ matrix.part }}/${{ strategy.job-total }}
     steps:
       - uses: actions/checkout@v7
-        # The recovery transforms test prepares a populated copy that starts where the last release tag left a Deployment.
-        with:
-          fetch-tags: true
+      # The recovery transforms test prepares a populated copy that starts where the last release tag left a Deployment.
+      - uses: ./.github/actions/last-release
       - uses: ./.github/actions/ci-setup
       - name: Install dashboard test dependencies
-        run: npm ci --prefix packages/myco-server/ui
+        run: npm ci --prefer-offline --no-audit --no-fund --prefix packages/myco-server/ui
       # The library a macOS or Linux Deployment carries, with the source it was built from.
       - name: Restore the Linux SQLite library
         id: libsqlite
@@ -370,9 +369,8 @@ jobs:
       MYCO_TEST_SHARD: ${{ matrix.part }}/${{ strategy.job-total }}
     steps:
       - uses: actions/checkout@v7
-        # The populated schema upgrade starts where the last release tag left a Deployment.
-        with:
-          fetch-tags: true
+      # The populated schema upgrade starts where the last release tag left a Deployment.
+      - uses: ./.github/actions/last-release
       - uses: ./.github/actions/ci-setup
       - run: npm run test:parity
       - uses: actions/upload-artifact@v7
@@ -410,7 +408,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/ci-setup
-      - run: npm ci --prefix packages/myco-server/ui
+      - run: npm ci --prefer-offline --no-audit --no-fund --prefix packages/myco-server/ui
       - name: Identify Playwright dependencies
         id: playwright-version
         run: echo "version=$(node -p "require('playwright/package.json').version")" >> "$GITHUB_OUTPUT"

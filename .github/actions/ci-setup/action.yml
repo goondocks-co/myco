@@ -13,5 +13,5 @@ runs:
     - uses: oven-sh/setup-bun@v2
       with:
         bun-version-file: .bun-version
-    - run: npm ci
+    - run: npm ci --prefer-offline --no-audit --no-fund
       shell: bash
