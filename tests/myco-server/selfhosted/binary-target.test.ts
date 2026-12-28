@@ -86,8 +86,11 @@ describe('the deployment a compiled binary runs', () => {
     const program = fileURLToPath(new URL('../helpers/carried-library-program.ts', import.meta.url));
     const ran = spawnSync(process.execPath, [program, databasePath, blobDir, carried.library, vec0Path()], { encoding: 'utf8', timeout: 60_000 });
     expect(ran.stderr).not.toContain('rror');
-    const source = /^#define SQLITE_SOURCE_ID +"([^"]+)"/m.exec(readFileSync(join(carried.source, 'sqlite3.h'), 'utf8'))![1]!;
-    expect(JSON.parse(ran.stdout)).toEqual({ health: 200, source, distance: 1 });
+    const served = JSON.parse(ran.stdout) as { health: number; source: string; distance: number };
+    expect({ health: served.health, distance: served.distance }).toEqual({ health: 200, distance: 1 });
+    // Bun takes another SQLite on macOS only; on Linux and Windows its own is linked in, and loads extensions already.
+    if (process.platform !== 'darwin') return;
+    expect(served.source).toBe(/^#define SQLITE_SOURCE_ID +"([^"]+)"/m.exec(readFileSync(join(carried.source, 'sqlite3.h'), 'utf8'))![1]!);
   });
 
   it('answers a deep route with the carried shell, refuses a traversal, and refuses a write to a path it does not own', async () => {
