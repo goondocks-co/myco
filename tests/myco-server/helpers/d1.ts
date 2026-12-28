@@ -2,6 +2,7 @@ import { Database } from 'bun:sqlite';
 import type { RelationalStore, PreparedStatement } from '@myco-server-worker/core/adapters.js';
 import { sqliteRelationalStore } from '@myco-server-worker/platform/bun/sqlite.js';
 import { renderMigrationFiles } from '@myco-server-worker/db/migrate.js';
+import { keepRunImage, runImage } from '../../helpers/run-image.js';
 import { registeredObjectKeySql } from '@myco-server-worker/db/storage/registered-object-key.js';
 
 /**
@@ -80,11 +81,11 @@ export function migrateAndSeed(sqlite: Database, options: { beforeStep42?: (sqli
   return sqlite;
 }
 
-/** This process's migrated and seeded database, serialized once and copied for each caller. */
+/** The migrated and seeded database, built once in a test run and copied for each caller. */
 let seededImage: Uint8Array | null = null;
 
 /**
- * A fresh in-memory database, migrated and seeded. Migrating takes seconds, so the chain runs once per process and each
+ * A fresh in-memory database, migrated and seeded. Migrating takes seconds, so the chain runs once per test run and each
  * caller gets an independent copy: the schema, the seed rows and `user_version`. `foreign_keys` is a setting of the
  * connection, so each copy turns it on again, and each draws a Deployment id of its own
  * (`tests/myco-server/seeded-copy.test.ts` holds a copy equal to a fresh migration in everything else). A caller that
@@ -92,7 +93,7 @@ let seededImage: Uint8Array | null = null;
  */
 export function seededSqlite(options: { beforeStep42?: (sqlite: Database) => void } = {}): Database {
   if (options.beforeStep42 !== undefined) return migrateAndSeed(new Database(':memory:'), options);
-  return seededCopy(seededImage ??= migrateAndSeed(new Database(':memory:')).serialize());
+  return seededCopy(seededImage ??= runImage('seeded') ?? keepRunImage('seeded', migrateAndSeed(new Database(':memory:')).serialize()));
 }
 
 /**

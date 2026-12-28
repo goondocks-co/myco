@@ -635,7 +635,6 @@
     "tests/myco-shared/record-identity.test.ts": 11,
     "tests/myco-shared/run-text.test.ts": 254,
     "tests/parity/acceptance/coverage.test.ts": 564,
-    "tests/parity/locked-retry.test.ts": 603,
     "tests/parity/parity.test.ts": 1055,
     "tests/parity/transport-load.test.ts": 546,
     "tests/plugins/marketplace.test.ts": 156,
