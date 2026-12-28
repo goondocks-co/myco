@@ -187,6 +187,23 @@ async function startedCheck() {
   return { handler, start, latest, record, settled: async () => { pending.release(); await handler.env.settle(); return latest(); } };
 }
 
+it('on the self-hosted target, close() waits for a handed-off check and records it before the store closes', async () => {
+  const pending = pendingIntegrity();
+  const { handler, databasePath } = await servedVolume(pending.port);
+  await handler.env.db.prepare(`INSERT OR REPLACE INTO deployment_settings (leaf, value, updated_at, updated_by) VALUES ('maintenance.auto_integrity_check', 'true', 0, 't'), ('maintenance.auto_integrity_check_interval_hours', '24', 0, 't')`).run();
+  expect(await runMaintenance(handler.env, 'integrity', 'schedule', 1_000 * HOUR)).toMatchObject({ outcome: 'started' });
+  let closed = false;
+  const closing = handler.close().then(() => { closed = true; });
+  await Bun.sleep(5);
+  expect(closed).toBe(false);
+  pending.release();
+  await closing;
+  const reopened = new Database(databasePath, { readonly: true });
+  const row = reopened.query(`SELECT value FROM schema_meta WHERE key = 'maintenance.integrity'`).get() as { value: string };
+  reopened.close();
+  expect(JSON.parse(row.value)).toMatchObject({ state: 'healthy', trigger: 'schedule' });
+});
+
 it('an administrator who loses the role while their check runs keeps its result, and can start no other', async () => {
   const { handler, start, latest, record, settled } = await startedCheck();
   await handler.env.db.prepare(`UPDATE members SET role = 'member' WHERE id = ?`).bind(PRINCIPAL.id).run();

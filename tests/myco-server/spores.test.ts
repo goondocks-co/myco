@@ -8,6 +8,7 @@ import { seededSqlite } from './helpers/d1.js';
 import { sqliteRelationalStore } from '@myco-server-worker/platform/bun/sqlite.js';
 import { listSporePage, type ListSporesOptions, type SporeInsert } from '@myco-server-worker/core/spores.js';
 import { consolidateSpores, resolveSpore } from '@myco-server-worker/db/spores/lifecycle.js';
+import { listSupersededSporeIds } from '@myco-server-worker/db/spores/edges.js';
 import { getSpore, insertSpore } from '@myco-server-worker/db/spores/records.js';
 import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
 import type { ProjectKey } from '@myco-server-worker/read/scope.js';
@@ -100,6 +101,17 @@ describe('resolution', () => {
       const merged = await consolidateSpores(db, SCOPE, { wisdom: spore('wisdom'), sources: [{ id: 'a', revision: 0 }, { id: 'b', revision: 1 }, { id: 'c', revision: 0 }], event: event, now: NOW });
       expect({ id: merged.wisdom?.id, consolidated: merged.consolidated }).toEqual({ id: 'wisdom', consolidated: 3 });
     } finally { sqlite.close(); }
+  });
+
+  it('names no predecessor from another Project, and none for a retirement that replaced nothing', async () => {
+    const { db } = store();
+    await insertSpore(db, SCOPE, spore('old'));
+    await insertSpore(db, SCOPE, spore('new'));
+    await resolveSpore(db, SCOPE, { status: 'superseded', event: event('re1', 'old', { newSporeId: 'new' }), now: NOW });
+    expect(await listSupersededSporeIds(db, OTHER, 'new')).toEqual([]);
+    await insertSpore(db, SCOPE, spore('gone'));
+    await resolveSpore(db, SCOPE, { status: 'obsolete', event: event('re2', 'gone', { action: 'obsolete', newSporeId: null }), now: NOW });
+    expect(await listSupersededSporeIds(db, SCOPE, 'gone')).toEqual([]);
   });
 });
 

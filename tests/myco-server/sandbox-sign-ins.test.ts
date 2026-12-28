@@ -129,6 +129,18 @@ describe('the end of a person’s standing in a Project', () => {
     expect((await r.spend(unspent.key, true)).body.code).toBe('enrollment_revoked');
   });
 
+  it('is asked at every request, whatever took it', async () => {
+    const r = await rig();
+    await changeMemberRole(r.db, OWNER, SPONSOR, 'admin', '0', NOW);
+    await r.leave(IN);
+    const sandbox = (await r.spend((await r.code()).key, true)).body;
+    expect((await r.list(sandbox.token))?.map(({ projectId }) => projectId)).toEqual([IN]);
+    r.sqlite.run("UPDATE members SET role='member' WHERE id=?", [SPONSOR]);
+    expect(r.held(sandbox.tokenId)).toMatchObject({ ended: 0 });
+    expect(await r.capture(sandbox)).not.toBe(true);
+    expect(await r.list(sandbox.token)).toEqual([]);
+  });
+
   it('refuses a write decided before it and committed after, which stores nothing', async () => {
     const r = await rig(), sandbox = (await r.spend((await r.code()).key, true)).body;
     const raced = changingAtStatement(r.db, 'capture.memberReceipt', () => r.leave(IN));

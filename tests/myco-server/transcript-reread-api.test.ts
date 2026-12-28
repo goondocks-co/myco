@@ -38,6 +38,18 @@ describe('POST /api/transcripts/reread', () => {
     expect(await progress.json()).toMatchObject({ job: { id: job.id, state: 'complete', walked: 1, rewound: 1 } });
   });
 
+  it('accepts one session\'s reread and rewinds only that session', async () => {
+    const e = sqliteEnv();
+    seed(e);
+    const accepted = await post(e, { projectId: 'proj_1', sessionId: 'another' });
+    expect(accepted.status).toBe(202);
+    await drainRereads(e.db);
+    expect(offset(e)).toEqual({ parsed_offset: 100 });
+    await post(e, { projectId: 'proj_1', sessionId: 's1' });
+    await drainRereads(e.db);
+    expect(offset(e)).toEqual({ parsed_offset: 40 });
+  });
+
   it('is refused without an owner session', async () => {
     const e = sqliteEnv();
     const res = await worker.fetch(new Request('https://s/api/transcripts/reread', { method: 'POST', headers: { 'cf-connecting-ip': '1.2.3.4', origin: 'https://s' }, body: '{"agent":"cursor"}' }), { ...e.env, ...OWNER_ENV });

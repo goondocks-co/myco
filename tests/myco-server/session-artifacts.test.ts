@@ -11,7 +11,7 @@ import worker from '@myco-server-worker/index.js';
 import { PROJECT_HEADER } from '@myco-server-worker/constants.js';
 import { issueMemberToken } from './helpers/member-token.js';
 import { tombstoneSession } from './helpers/session-deletion.js';
-import { ARTIFACT_ID_REASON, ARTIFACT_URL_REASON } from '@myco-server-worker/core/session-artifacts.js';
+import { ARTIFACT_ID_REASON, ARTIFACT_URL_REASON, reportSessionArtifact } from '@myco-server-worker/core/session-artifacts.js';
 import { envelope, memberHeaders, memberPost, sqliteEnv, uuid } from './helpers/fixtures.js';
 import { asOwner, OWNER_ENV } from './helpers/owner.js';
 
@@ -84,5 +84,18 @@ describe('myco_outcomes report', () => {
     }
     expect((await r.report(r.t1.token, { kind: 'commit' })).code).toBe('invalid_input');
     expect(r.rows()).toEqual([]);
+  });
+
+  it('writes nothing for a session deleted after admission, and goes with its session when that is deleted', async () => {
+    const r = await rig();
+    await r.start(r.t1.token, 's_mine');
+    await r.start(r.t1.token, 's_gone');
+    await tombstoneSession({ db: r.db }, { projectId: P }, 's_gone', 'test', r.now);
+    expect(await reportSessionArtifact(r.db, { projectId: P }, { sessionId: 's_gone', kind: 'tag', artifactId: 'v1', url: 'https://github.com/o/r/releases/tag/v1', author: 'mem_machine_1', reportedAt: 1 }))
+      .toEqual({ outcome: 'no_session' });
+    expect((await r.report(r.t1.token)).created).toBe(true);
+    await tombstoneSession({ db: r.db }, { projectId: P }, 's_mine', 'test', r.now);
+    expect(r.rows()).toEqual([]);
+    expect((await r.page('s_mine')).status).toBe(404);
   });
 });

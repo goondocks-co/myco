@@ -121,6 +121,20 @@ describe('archive-before-clear storage cleanup',()=>{
     }
   });
 
+  it('refuses a tombstone that arrives after body and receipt publication',async()=>{
+    const rig=sqliteEnv();
+    try{
+      const original=await oldEvent(rig);
+      const row=await cleanupCandidate(rig.db,{project_id:'proj_1',resource_kind:'event',resource_id:uuid(101)});
+      const archive=await prepareArchive(rig.serverEnv,'event',row!,now);
+      rig.sqlite.query('INSERT INTO session_tombstones(project_id,session_id,created_at,created_by) VALUES(?,?,?,?)')
+        .run('proj_1','sess_1',now,'mem_machine_1');
+      await expect(commit(rig.db, ...eventArchiveStatements(rig.db,row!,archive))).rejects.toThrow();
+      expect(rig.sqlite.query('SELECT payload,payload_format FROM events').get()).toEqual({payload:original,payload_format:'inline'});
+      expect(rig.sqlite.query('SELECT COUNT(*) AS n FROM archive_bundles').get()).toEqual({n:0});
+    }finally{rig.sqlite.close();}
+  });
+
   it('rejects same-size corrupted body and receipt read-backs before clear',async()=>{
     for(const fault of ['body','receipt'] as const){
       const rig=sqliteEnv();

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { heldTranscriptsFor, pageSegments } from '@myco-server-worker/read/transcript.js';
+import { heldTranscriptsFor, pageSegments, sessionsWithTranscript } from '@myco-server-worker/read/transcript.js';
 import { sqliteEnv } from './helpers/fixtures.js';
 
 type Env = ReturnType<typeof sqliteEnv>;
@@ -19,6 +19,13 @@ describe('import discovery', () => {
     const held = await heldTranscriptsFor(e.db, SCOPE, ['rotated'], ['tx-identity']);
     expect(held).toHaveLength(231);
     expect(held.filter(row => row.sessionId === 'rotated')).toHaveLength(230);
+  });
+
+  it('counts only one machine\'s transcripts when asked', async () => {
+    const e = sqliteEnv();
+    transcript(e, 'a', 's1', 'primary', 5, 'm1');
+    transcript(e, 'b', 's2', 'primary', 5, 'm2');
+    expect([...await sessionsWithTranscript(e.db, SCOPE, ['s1', 's2'], { machineId: 'm1', nonEmpty: true })]).toEqual(['s1']);
   });
 });
 

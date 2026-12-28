@@ -72,4 +72,10 @@ describe('task document repair', () => {
     expect((await r.w.leaves())['agent.tasks']).toEqual({ value: latest, updatedAt: 2, updatedBy: 'mem_sibling' });
     expect(rearmed).toEqual([]);
   });
+
+  it('keeps one Project\'s opt-out from disabling another', async () => {
+    const r = rig();
+    await r.w.setCapability('proj_1', 'canopy', false, 'mem_1', 1_000);
+    expect(await r.w.capabilityEnabled('proj_2', 'canopy')).toBe(true);
+  });
 });

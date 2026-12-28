@@ -117,6 +117,18 @@ describe('the dashboard', () => {
       .toEqual({ value: JSON.stringify({ [KEY_B]: 'proj_1' }) });
   });
 
+  it('connects a repository to a named project and binds its remote there, and refuses a remote another project holds', async () => {
+    const r = await seeded();
+    await r.holder();
+    r.fixture.sqlite.run(`UPDATE uncaptured_roots SET remote = 'ssh.github.com/Acme/Holder' WHERE root_key = ?`, [KEY_B]);
+    const bound = await r.dashboard('POST', `/api/uncaptured/machine_2/${KEY_B}/connect`, MEMBER_SUB, { projectId: 'proj_1' });
+    expect({ status: bound.status, error: bound.body.error }).toEqual({ status: 409, error: 'remote_bound' });
+    r.fixture.sqlite.run(`UPDATE uncaptured_roots SET remote = 'github.com/Acme/Members-Repo' WHERE root_key = ?`, [KEY_B]);
+    const named = await r.dashboard('POST', `/api/uncaptured/machine_2/${KEY_B}/connect`, MEMBER_SUB, { projectId: 'proj_1' });
+    expect(named.body).toEqual({ connected: true, machineId: 'machine_2', rootKey: KEY_B, projectId: 'proj_1' });
+    expect(r.fixture.sqlite.query(`SELECT project_id FROM project_remotes WHERE remote = 'github.com/acme/members-repo'`).get()).toEqual({ project_id: 'proj_1' });
+  });
+
   it('refuses to connect a repository whose remote an archived project holds, however it is asked, and keeps it waiting', async () => {
     const r = await seeded();
     await r.holder();
