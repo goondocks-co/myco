@@ -21,10 +21,9 @@ export function parseShard(value: string | undefined): Shard {
 export function selectShard<T>(items: T[], shard: Shard, weight: (item: T) => number = () => 1) {
   const loads = Array<number>(shard.count).fill(0);
   const assignments = new Map<number, number>();
-  items.map((item, index) => ({ index, weight: weight(item) }))
+  items.map((item, index) => ({ index, weight: Math.max(1, weight(item)) }))
     .sort((a, b) => b.weight - a.weight || a.index - b.index)
     .forEach(({ index, weight: duration }) => {
-      if (!Number.isFinite(duration) || duration <= 0) throw new Error('Shard weights must be positive and finite');
       const destination = loads.indexOf(Math.min(...loads));
       assignments.set(index, destination + 1);
       loads[destination] += duration;
