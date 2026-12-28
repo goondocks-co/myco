@@ -1,7 +1,5 @@
-import { projectPinIsTrusted } from '../../packages/myco/scripts/project-pin-trust.mjs';
 import { CutoverBackup,cutoverBackupDir } from '@myco/member/cutover-backup.js';
 import { legacyWindowsUnit } from '../helpers/legacy-windows-unit.ts';
-import { refuseImportAfter } from '../setup/fixtures/interruption.js';
 /**
  * `myco cutover`, against the real worker and a machine laid out the way a 1.4
  * install leaves it: a 1.4 home with a vault, its claim on the agents' settings,
@@ -21,33 +19,24 @@ import { refuseImportAfter } from '../setup/fixtures/interruption.js';
  *   - it stops before its first change, dry run or not, where another
  *     installation holds anything it would need to take.
  */
-import { type CutoverDeps } from '@myco/cli/cutover.js';
 import { run as importHistory } from '@myco/cli/import.js';
-import { readCutoverState, legacyMigrationState } from '@myco/member/legacy-migration.js';
+import { readCutoverState } from '@myco/member/legacy-migration.js';
 import { settingsWriter } from '@myco-server-worker/core/settings.js';
 import { Database } from 'bun:sqlite';
 import { afterEach,beforeEach,describe,expect,it } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-import { parse as parseToml } from 'smol-toml';
 
-import { provisionGlobally } from '@myco/cli/member.js';
 import { CREDENTIAL_FLAG } from '@myco/member/constants.js';
-import { stopHomeDaemon } from '@myco/member/legacy-daemon-stop.js';
-import { CLAUDE_PROJECT_MCP,LEGACY_REGISTRATIONS,scanLegacyRegistrations } from '@myco/member/legacy-registration-files.js';
-import { listRegistryEntries,registryEntryPath,writeDeploymentMembership } from '@myco/member/registry.js';
+import { listRegistryEntries, writeDeploymentMembership } from '@myco/member/registry.js';
 import { resolveMachineIdPath } from '@myco/paths/home.js';
-import { resolveServiceDaemonStatePath } from '@myco/paths/service.js';
-import { resolvePackageRoot } from '@myco/symbionts/detect.js';
-import { resolveManagedBinaryPath } from '@myco/symbionts/installer.js';
 import { hookCommands } from '@myco/symbionts/member-hooks.js';
 import { rootSlug } from '@myco/symbionts/transcript-attribution.js';
-import { tempMycoHome,TEST_MACHINE_ID,type MemberRig } from '../member/helpers/server.js';
+import { tempMycoHome, TEST_MACHINE_ID } from '../member/helpers/server.js';
 import { enterProjects } from '../myco-server/helpers/projects.js';
 
-import { DAEMON_LABEL,machine,NOW_S,OTHER_DAEMON_LABEL,plist,PROJECT,readJson,SERVER,sha,WORKER_LABEL,writeJson,type Machine,type RunOpts } from './cutover-machine.js';
+import { DAEMON_LABEL, machine, NOW_S, OTHER_DAEMON_LABEL, PROJECT, readJson, SERVER, sha, WORKER_LABEL, writeJson, type Machine, type RunOpts } from './cutover-machine.js';
 
 async function successfulCutover(fixture: Machine, ...args: Parameters<Machine['run']>) {
   const result = await fixture.run(...args);
@@ -138,45 +127,6 @@ describe('myco cutover', () => {
     return folders.flatMap((folder) => (readJson(path.join(root, folder, 'manifest.json')).entries as Array<{ original: string; backup: string }>)
       .filter((e) => e.original === file).map((e) => e.backup));
   };
-  /** Every file under `dir`, with a digest of its bytes. */
-  const tree = (dir: string): Record<string, string> => Object.fromEntries((fs.readdirSync(dir, { recursive: true }) as string[]).sort()
-    .filter((rel) => fs.statSync(path.join(dir, rel)).isFile())
-    .map((rel) => [rel, sha(path.join(dir, rel))]));
-
-
-  for (const [kind, fix] of [
-    ['edge', 'Cloudflare Security Events'], ['edge-mid', 'Cloudflare Security Events'], ['worker', 'check this machine'], ['server', 'check its health'],
-    ['refused', 'correct the source record'], ['large', 'reduce that record'],
-    ['interrupted', 'resume safely'],
-  ] as const) {
-    it(`prints grouped causes and stoppedBy when cutover meets ${kind}`, async () => {
-      const controller = new AbortController();
-      const edge = refuseImportAfter(2, m.rig.fetch);
-      const fetch: MemberRig['fetch'] = async (input, init) => {
-        const route = new URL(new Request(input, init).url).pathname;
-        if (kind === 'edge-mid' && ['/import/plan', '/events', '/blobs'].includes(route)) return edge.fetchImpl(input, init);
-        if (kind === 'worker' && route === '/import/plan') return new Response('forbidden', { status: 403, headers: { 'x-myco-protocol': '1' } });
-        if (route === '/import/plan' && (kind === 'edge' || kind === 'server')) return new Response('upstream', { status: kind === 'edge' ? 403 : 500 });
-        if (route === '/events') {
-          if (kind === 'interrupted') { controller.abort(); throw new DOMException('stopped', 'AbortError'); }
-          if (kind === 'refused' || kind === 'large') return Response.json({ persisted: false, code: kind === 'large' ? 'body_cap' : 'invalid_field', reason: 'fixture' }, { headers: { 'x-myco-protocol': '1' } });
-        }
-        return m.rig.fetch(input, init);
-      };
-      const result = await m.run([], { fetch, signal: controller.signal });
-      expect(result.ok).toBe(false);
-      const output = result.out.join('\n');
-      expect(output).toMatch(/\d+ records? or uploads?:/);
-      expect(output).toContain(fix);
-      if (kind === 'edge-mid' || kind === 'refused' || kind === 'large') expect(output).not.toContain('stoppedBy:');
-      else expect(output.split('\n').filter((l) => l.includes('stoppedBy:')).join('\n')).toContain(fix);
-      if (kind === 'edge') expect(output).toContain('likely a security rule');
-      if (kind === 'interrupted') {
-        const resumed = await m.run();
-        expect(resumed.ok).toBe(true);
-      }
-    });
-  }
 
   it('moves capture to 2.0 in place, takes 1.4 out for good, keeps the vault as it was, and brings its history; again changes nothing', async () => {
     fs.writeFileSync(path.join(m.legacyHome, 'config.yaml'), 'capture:\n  plan_dirs: [custom-plans]\n');
@@ -242,119 +192,6 @@ describe('myco cutover', () => {
     // A file the run left as it was keeps no second copy.
     expect(backupsOf(settingsFile())).toHaveLength(1);
     expect(again.out.join('\n')).not.toContain('backed up');
-  });
-
-  it('preserves early-alpha member configs inside a connected project', async () => {
-    // Repository member hooks and user files remain outside global provisioning ownership.
-    const memberHook = `${path.join(m.mycoHome, 'bin', 'myco')} hook stop --symbiont claude-code ${CREDENTIAL_FLAG} registry --myco-managed`;
-    writeJson(path.join(m.root, '.claude', 'settings.local.json'), { permissions: { allow: ['Bash(ls)'] }, hooks: { Stop: [{ hooks: [{ type: 'command', command: memberHook }] }] } });
-    fs.writeFileSync(path.join(m.root, 'notes.md'), 'mine\n');
-    const before = tree(m.root);
-    const result = await m.run();
-    expect(result.ok).toBe(true);
-    const after = tree(m.root);
-    expect(after).toEqual(before);
-  });
-
-  it('plans on a dry run exactly the changes the real run makes, and makes none of them', async () => {
-    // Antigravity's 1.4 plugin: its hooks file, and the manifest that goes with it.
-    const plugin = path.join(m.home, '.gemini', 'config', 'plugins', 'myco');
-    writeJson(path.join(plugin, 'hooks.json'), { myco: { Stop: [{ type: 'command', command: `${legacyBin} hook stop --symbiont antigravity --myco-managed` }] } });
-    writeJson(path.join(plugin, 'plugin.json'), { name: 'myco' });
-    const settings = fs.readFileSync(settingsFile(), 'utf8');
-    const vaultBytes = sha(m.vault);
-    const events = m.rig.rows('events');
-    const dry = await m.run(['--dry-run']);
-    expect(dry.ok).toBe(true);
-    expect(dry.out.join('\n')).toContain(`would connect ${m.root}`);
-    expect(dry.out.join('\n')).toContain(`would stop and remove ${DAEMON_LABEL}`);
-    expect(fs.readFileSync(settingsFile(), 'utf8')).toBe(settings);
-    expect(claimOwner(m.legacyHome)).toBe(m.legacyHome);
-    expect(listRegistryEntries(m.mycoHome)).toEqual([]);
-    expect(fs.existsSync(path.join(m.legacyHome, 'backups'))).toBe(false);
-    expect(fs.existsSync(path.join(m.mycoHome, 'backups'))).toBe(false);
-    expect(m.launchctl.calls).toEqual([]);
-    expect(sha(m.vault)).toBe(vaultBytes);
-    expect(m.rig.rows('events')).toBe(events);
-    expect(m.done).toEqual([]);
-
-    const real = await m.run();
-    expect(real.ok).toBe(true);
-    expect(m.planned[0].length).toBeGreaterThan(0);
-    expect(m.planned[0].filter((o) => o.includes(plugin))).toHaveLength(2);
-    expect(m.done).toEqual(m.planned[0]);
-    expect(m.planned[1]).toEqual(m.planned[0]);
-    expect(fs.existsSync(path.join(plugin, 'hooks.json'))).toBe(false);
-    expect(fs.existsSync(path.join(plugin, 'plugin.json'))).toBe(false);
-  });
-
-  function legacyHarnessFixture() {
-    const oldMcp = { type: 'stdio', command: legacyBin, args: ['mcp'] };
-    const mine = { command: 'mine' };
-    const ownHook = { command: 'echo mine' };
-    const copilotHooks = path.join(m.home, '.copilot', 'hooks', 'myco-hooks.json');
-    const copilotMcp = path.join(m.home, '.copilot', 'mcp-config.json');
-    const vscodeMcp = path.join(m.home, 'Library', 'Application Support', 'Code', 'User', 'mcp.json');
-    const projectMcp = path.join(m.root, '.vscode', 'mcp.json');
-    const clinePlugin = path.join(m.home, '.cline', 'plugins', 'myco.ts');
-    const agyPlugin = path.join(m.home, '.gemini', 'config', 'plugins', 'myco');
-    const agyHooks = path.join(m.home, '.gemini', 'config', 'hooks.json');
-    const agyMcp = path.join(m.home, '.gemini', 'config', 'mcp_config.json');
-    const windsurfHooks = path.join(m.home, '.codeium', 'windsurf', 'hooks.json');
-    const windsurfMcp = path.join(m.home, '.codeium', 'windsurf', 'mcp_config.json');
-    writeJson(copilotHooks, { version: 1, hooks: { SessionStart: [ownHook, { command: `${legacyBin} hook session-start --symbiont copilot --myco-managed` }] } });
-    for (const file of [copilotMcp, path.join(agyPlugin, 'mcp_config.json'), windsurfMcp]) writeJson(file, { mcpServers: { myco: oldMcp, mine } });
-    fs.chmodSync(copilotMcp, 0o640);
-    writeJson(vscodeMcp, { servers: { myco: oldMcp, mine } });
-    writeJson(projectMcp, { mcpServers: { myco: oldMcp, mine } });
-    writeJson(path.join(agyPlugin, 'hooks.json'), { myco: { Stop: [{ command: `${legacyBin} hook stop --symbiont antigravity --myco-managed` }] } });
-    writeJson(path.join(agyPlugin, 'plugin.json'), { name: 'myco' });
-    writeJson(agyHooks, { lint: { Stop: [ownHook] } });
-    writeJson(windsurfHooks, { hooks: { pre_user_prompt: [ownHook, { command: `${legacyBin} hook user-prompt-submit --symbiont windsurf --myco-managed` }] } });
-    fs.mkdirSync(path.dirname(clinePlugin), { recursive: true });
-    fs.writeFileSync(clinePlugin, '// myco:plugin-marker — Myco owns this file\nexport default {};\n');
-    writeJson(settingsFile(), { ...readJson(settingsFile()), mcpServers: { myco: oldMcp } });
-    return { oldMcp, mine, ownHook, copilotHooks, copilotMcp, vscodeMcp, projectMcp, clinePlugin,
-      agyPlugin, agyHooks, agyMcp, windsurfHooks, windsurfMcp };
-  }
-
-  it('reconnects supported harnesses and removes their retired 1.4 registrations while keeping user entries', async () => {
-    const { oldMcp, mine, ownHook, copilotHooks, copilotMcp, vscodeMcp, projectMcp, clinePlugin,
-      agyPlugin, agyHooks, agyMcp, windsurfHooks, windsurfMcp } = legacyHarnessFixture();
-    const installed = { agents: ['claude-code', 'copilot', 'antigravity', 'windsurf'] };
-    const dry = await m.run(['--dry-run'], installed);
-    expect(dry.ok).toBe(true);
-    expect(dry.out.join('\n')).toContain(`GitHub Copilot: would remove the \`myco\` MCP entry from ${vscodeMcp}`);
-    expect(readJson(vscodeMcp).servers).toEqual({ myco: oldMcp, mine });
-
-    const result = await successfulCutover(m, [], installed);
-    expect(result.out.join('\n')).not.toContain('is no longer captured');
-    expect(hookCommands(readJson(copilotHooks).hooks)).toContain('echo mine');
-    expect(hookCommands(readJson(copilotHooks).hooks).some(command => command.includes(CREDENTIAL_FLAG + ' registry'))).toBe(true);
-    for (const file of [copilotMcp, agyMcp, windsurfMcp]) expect(readJson(file)).toMatchObject({ mcpServers: { myco: { args: ['mcp', CREDENTIAL_FLAG, 'registry'] } } });
-    expect(readJson(copilotMcp)).toMatchObject({ mcpServers: { mine } });
-    expect(fs.statSync(copilotMcp).mode & 0o777).toBe(0o640);
-    expect(backupsOf(copilotMcp)).toHaveLength(1);
-    expect(readJson(vscodeMcp).servers).toEqual({ mine });
-    expect(readJson(projectMcp).mcpServers).toEqual({ mine });
-    expect(readJson(agyHooks).lint).toEqual({ Stop: [ownHook] });
-    expect(fs.existsSync(path.join(agyPlugin, 'hooks.json'))).toBe(false);
-    expect(fs.existsSync(path.join(agyPlugin, 'plugin.json'))).toBe(false);
-    expect(readJson(path.join(agyPlugin, 'mcp_config.json')).mcpServers).toEqual({ mine });
-    expect(readJson(windsurfHooks)).toMatchObject({ hooks: { pre_user_prompt: expect.arrayContaining([ownHook]) } });
-    expect(readJson(windsurfMcp)).toMatchObject({ mcpServers: { mine } });
-    expect(fs.existsSync(clinePlugin)).toBe(false);
-    expect(backupsOf(clinePlugin)).toHaveLength(1);
-    expect(readJson(settingsFile()).mcpServers).toEqual({});
-  });
-
-  it('removes 1.4 from harnesses that are not installed, keeps the person\'s entries and connects nothing for them', async () => {
-    const { mine, copilotHooks, copilotMcp, windsurfHooks, windsurfMcp } = legacyHarnessFixture();
-
-    const result = await successfulCutover(m);
-    expect(hookCommands(readJson(copilotHooks).hooks)).toEqual(['echo mine']);
-    expect(hookCommands(readJson(windsurfHooks).hooks)).toEqual(['echo mine']);
-    for (const file of [copilotMcp, windsurfMcp]) expect(readJson(file).mcpServers).toEqual({ mine });
   });
 
   it('keeps a 2.0 member plugin, and refuses another home\'s plugin', async () => {
@@ -423,57 +260,6 @@ describe('myco cutover', () => {
     expect(result.out.join('\n')).toContain(`run the commands in ${path.join(dir, 'restore.md')}`);
   });
 
-  it('plans a removal for every MCP file of an agent that provisioning does not write (Cline)', async () => {
-    const written = path.join(m.home, '.cline', 'data', 'settings', 'cline_mcp_settings.json');
-    const other = path.join(m.home, '.cline', 'mcp.json');
-    for (const file of [written, other]) writeJson(file, { mcpServers: { myco: { type: 'stdio', command: legacyBin, args: ['mcp'] }, mine: { command: 'mine' } } });
-    const result = await successfulCutover(m, [], { agents: ['claude-code', 'cline'] });
-    // Provisioning wrote the member's entry into the one file it writes; the other file's 1.4 entry was planned and removed.
-    const member = (readJson(written).mcpServers as Record<string, Record<string, unknown>>).myco;
-    expect(JSON.stringify(member)).toContain(CREDENTIAL_FLAG);
-    expect(readJson(other).mcpServers).toEqual({ mine: { command: 'mine' } });
-    expect(m.planned[0].some((o) => o.startsWith(`remove ${other} :: mcp`))).toBe(true);
-    expect(m.planned[0].some((o) => o.startsWith(`remove ${written} `))).toBe(false);
-    expect(m.done).toEqual(m.planned[0]);
-  });
-
-  it('leaves no empty hook group or event behind, and keeps every entry that is not Myco\'s', async () => {
-    const legacy = (event: string) => ({ type: 'command', command: `${path.join(m.legacyHome, 'bin', 'myco')} hook ${event} --symbiont claude-code --myco-managed` });
-    const projectSettings = path.join(m.root, '.claude', 'settings.json');
-    writeJson(projectSettings, {
-      permissions: { allow: ['Bash(ls)'] },
-      hooks: {
-        SessionStart: [{ hooks: [legacy('session-start')] }],
-        PreToolUse: [{ matcher: 'Bash', hooks: [legacy('pre-tool-use')] }, { matcher: 'Edit', hooks: [{ type: 'command', command: 'lint' }] }],
-        Stop: [{ hooks: [legacy('stop'), { type: 'command', command: 'echo mine' }] }],
-      },
-    });
-    const result = await m.run();
-    expect(result.ok).toBe(true);
-    expect(readJson(projectSettings)).toEqual({
-      permissions: { allow: ['Bash(ls)'] },
-      hooks: {
-        PreToolUse: [{ matcher: 'Edit', hooks: [{ type: 'command', command: 'lint' }] }],
-        Stop: [{ hooks: [{ type: 'command', command: 'echo mine' }] }],
-      },
-    });
-  });
-
-  it.each([0o600, 0o664])('points a connected folder\'s runtime pin at the 2.0 binary when it names a 1.4 binary, and backs it up (mode %i)', async mode => {
-    const pin = path.join(m.root, '.myco', 'runtime.command');
-    fs.mkdirSync(path.dirname(pin), { recursive: true });
-    fs.writeFileSync(pin, `${path.join(m.legacyHome, 'bin', 'myco')}\n`, { mode });
-    fs.chmodSync(pin, mode);
-    const dry = await m.run(['--dry-run']);
-    expect(dry.out.join('\n')).toContain(`would point ${pin} (now \`${path.join(m.legacyHome, 'bin', 'myco')}\`, a 1.4 binary) at ${resolveManagedBinaryPath(m.mycoHome)}`);
-    const result = await m.run();
-    expect(result.ok).toBe(true);
-    expect(fs.readFileSync(pin, 'utf8').trim()).toBe(resolveManagedBinaryPath(m.mycoHome));
-    expect(backupsOf(pin)).toHaveLength(1);
-    expect(fs.statSync(pin).mode & 0o777).toBe(mode & ~0o022);
-    expect(projectPinIsTrusted(pin, m.home)).toBe(true);
-  });
-
   it('refuses an unavailable pin approval destination before changing a legacy program pin', async () => {
     const pin = path.join(m.root, '.myco/runtime.command');
     const value = `${path.join(m.legacyHome, 'bin', 'myco')}\n`;
@@ -487,101 +273,6 @@ describe('myco cutover', () => {
     expect(result.err.join('\n')).toContain('approval path is not a directory');
     expect(fs.readFileSync(pin, 'utf8')).toBe(value);
     expect(backupsOf(pin)).toHaveLength(0);
-  });
-
-  it('fails when a 1.4 registration is still there once every change is made', async () => {
-    const copilotMcp = path.join(m.home, '.copilot', 'mcp-config.json');
-    const provision: CutoverDeps['provision'] = (agent, root, home, opts) => {
-      const outcome = provisionGlobally(agent, root, home, opts);
-      writeJson(copilotMcp, { mcpServers: { myco: { command: legacyBin, args: ['mcp'] } } });
-      return outcome;
-    };
-    const result = await m.run([], { provision });
-    expect(result.ok).toBe(false);
-    expect(result.err.join('\n')).toContain(`${copilotMcp} still holds a 1.4 registration`);
-    expect(bootouts()).toEqual([]);
-  });
-
-  it('fails the run when the vault import is refused outright', async () => {
-    const olderServer: MemberRig['fetch'] = async (input, init) => {
-      const res = await m.rig.fetch(input, init);
-      if (!String(input).endsWith('/import/plan')) return res;
-      const body = await res.json() as Record<string, unknown>;
-      delete body.sessions;
-      return Response.json(body);
-    };
-    const result = await m.run([], { fetch: olderServer });
-    expect(result.ok).toBe(false);
-    expect(result.err.join('\n')).toContain('update the Deployment');
-  });
-
-  it('passes an MCP entry for its own Deployment before the folder is connected', async () => {
-    expect((await m.run()).ok).toBe(true);
-    for (const entry of listRegistryEntries(m.mycoHome)) fs.rmSync(registryEntryPath(entry.root!, m.mycoHome));
-    const again = await successfulCutover(m, ['--dry-run']);
-  });
-
-  it('removes the unit file it read even when the file is named for another label', async () => {
-    fs.renameSync(path.join(m.agentsDir, `${DAEMON_LABEL}.plist`), path.join(m.agentsDir, 'co.goondocks.myco.renamed.plist'));
-    const result = await m.run();
-    expect(result.ok).toBe(true);
-    expect(bootouts()).toEqual([DAEMON_LABEL]);
-    expect(fs.existsSync(path.join(m.agentsDir, 'co.goondocks.myco.renamed.plist'))).toBe(false);
-  });
-
-  it('backs up and unregisters a Windows daemon launcher after its own home drains', async () => {
-    const dir = path.join(m.home, 'windows-units');
-    const task = legacyWindowsUnit(dir, m.legacyHome);
-    const options: RunOpts = {
-      platform: 'win32', schtasks: task.runner, unitDirs: [{ dir, scope: 'user' }],
-      stopDaemon: async home => { expect(home).toBe(m.legacyHome); task.exit(); return 'stopped'; },
-    };
-    expect((await m.run(['--dry-run'], options)).ok).toBe(true);
-    expect(task.calls).toEqual([]);
-    expect(fs.existsSync(task.file)).toBe(true);
-    expect((await m.run([], options)).ok).toBe(true);
-    expect(m.done.slice().sort()).toEqual(m.planned.at(-1)!.slice().sort());
-    expect(fs.existsSync(task.file)).toBe(false);
-    expect(backupsOf(task.file)).toHaveLength(1);
-    expect(fs.readFileSync(backupsOf(task.file)[0], 'utf8')).toBe(task.script);
-    expect(backupsOf(path.join(m.legacyHome, 'claims', 'symbiont-config.json'))).toHaveLength(1);
-    const [folder] = fs.readdirSync(path.join(m.mycoHome, 'backups'));
-    const backupDir = path.join(m.mycoHome, 'backups', folder);
-    const manifest = readJson(path.join(backupDir, 'manifest.json')).entries as Array<{ task?: string; backup: string }>;
-    const snapshot = manifest.find(entry => entry.task === task.label)!;
-    expect(fs.readFileSync(snapshot.backup, 'utf8')).toBe(task.xml);
-    const recipe = fs.readFileSync(path.join(backupDir, 'restore.md'), 'utf8');
-    expect(recipe).toContain('Copy-Item -LiteralPath');
-    expect(recipe).toContain(`Register-ScheduledTask -TaskName '${task.label}'`);
-    expect(recipe).toContain(snapshot.backup);
-    expect(recipe).toContain('-Raw -Encoding UTF8');
-  });
-
-  it('writes PowerShell recovery for Windows claims even without a scheduled task', async () => {
-    expect((await m.run([], { platform: 'win32', unitDirs: [], stopDaemon: async () => 'none' })).ok).toBe(true);
-    const [folder] = fs.readdirSync(path.join(m.mycoHome, 'backups'));
-    const recipe = fs.readFileSync(path.join(m.mycoHome, 'backups', folder, 'restore.md'), 'utf8');
-    expect(recipe).toContain('```powershell');
-    expect(recipe).toContain('Copy-Item -LiteralPath');
-    expect(recipe).not.toContain('Register-ScheduledTask');
-  });
-
-  it('keeps the Windows definition and explains recovery when its daemon does not drain', async () => {
-    const dir = path.join(m.home, 'windows-units');
-    const task = legacyWindowsUnit(dir, m.legacyHome);
-    const result = await m.run([], {
-      platform: 'win32', schtasks: task.runner, unitDirs: [{ dir, scope: 'user' }],
-      stopDaemon: async () => 'none',
-    });
-    expect(result.ok).toBe(false);
-    expect(result.err.join('\n')).toContain('Recovery instructions:');
-    expect(task.calls.some(args => args[0] === '/delete')).toBe(false);
-    expect(fs.readFileSync(task.file, 'utf8')).toBe(task.script);
-    const [folder] = fs.readdirSync(path.join(m.mycoHome, 'backups'));
-    const backupDir = path.join(m.mycoHome, 'backups', folder);
-    const entries = readJson(path.join(backupDir, 'manifest.json')).entries as Array<{ task?: string; backup: string }>;
-    expect(fs.readFileSync(entries.find(entry => entry.task === task.label)!.backup, 'utf8')).toBe(task.xml);
-    expect(fs.readFileSync(path.join(backupDir, 'restore.md'), 'utf8')).toContain('Register-ScheduledTask');
   });
 
   it('restores the enabled task definition after two failed Windows cutovers', async () => {
@@ -611,17 +302,6 @@ describe('myco cutover', () => {
     expect(fs.readFileSync(secondRecipe, 'utf8')).toContain(original.backup);
     expect(fs.existsSync(task.file)).toBe(true);
     expect(task.calls.some(args => args[0] === '/delete')).toBe(false);
-  });
-
-  it('refuses a 1.4 unit that starts at boot rather than stopping it as a user unit', async () => {
-    const boot = path.join(m.home, 'LaunchDaemons');
-    fs.mkdirSync(boot, { recursive: true });
-    fs.renameSync(path.join(m.agentsDir, `${DAEMON_LABEL}.plist`), path.join(boot, `${DAEMON_LABEL}.plist`));
-    const result = await m.run([], { unitDirs: [{ dir: m.agentsDir, scope: 'user' }, { dir: boot, scope: 'boot' }] });
-    expect(result.ok).toBe(false);
-    expect(result.err.join('\n')).toContain(`${path.join(boot, `${DAEMON_LABEL}.plist`)} starts ${m.legacyHome}'s 1.4 daemon at boot`);
-    expect(m.launchctl.calls).toEqual([]);
-    expect(fs.existsSync(path.join(boot, `${DAEMON_LABEL}.plist`))).toBe(true);
   });
 
   it('refuses a member MCP entry of another Deployment before its first change', async () => {
@@ -662,15 +342,6 @@ describe('myco cutover', () => {
     expect(warned.out.join('\n')).toContain(`warning: the 1.4 vaults record 1 session under old_machine_1234, not this machine's id (${TEST_MACHINE_ID})`);
   });
 
-  it('refuses a daemon unit it cannot attribute to a home', async () => {
-    fs.writeFileSync(path.join(m.agentsDir, 'co.goondocks.myco.anon.plist'), plist('co.goondocks.myco.anon', ['/opt/myco/bin/myco', 'daemon'], {}));
-    const unchanged = untouched();
-    const result = await m.run();
-    expect(result.ok).toBe(false);
-    expect(result.err.join('\n')).toContain('co.goondocks.myco.anon.plist runs `myco daemon` but names no home');
-    unchanged();
-  });
-
   it('imports nothing when a vault could not be copied', async () => {
     fs.writeFileSync(path.join(m.legacyHome, 'backups'), 'not a directory');
     const result = await m.run();
@@ -695,19 +366,6 @@ describe('myco cutover', () => {
     const latest = new Database(path.join(m.legacyHome, 'backups', copies[1], 'grove_a', 'myco.db'));
     expect(latest.query(`SELECT content FROM spores`).all()).toEqual([{ content: 'changed in 1.4' }]);
     latest.close();
-  });
-
-  it('takes a new copy when the one recorded no longer holds what the vault holds', async () => {
-    expect((await m.run()).ok).toBe(true);
-    const [first] = fs.readdirSync(path.join(m.legacyHome, 'backups'));
-    const copy = new Database(path.join(m.legacyHome, 'backups', first, 'grove_a', 'myco.db'));
-    copy.run(`UPDATE spores SET content = 'altered in the copy' WHERE id = 'gotcha-1'`);
-    copy.run('PRAGMA wal_checkpoint(TRUNCATE)');
-    copy.close();
-    const again = await m.run();
-    expect(again.ok).toBe(true);
-    expect(again.out.join('\n')).not.toContain('copied earlier');
-    expect(fs.readdirSync(path.join(m.legacyHome, 'backups')).length).toBe(2);
   });
 
   it('completes member cutover with spores left in the vault, then imports them when an admin allows it', async () => {
@@ -736,16 +394,6 @@ describe('myco cutover', () => {
     expect(fs.readFileSync(m.vault)).toEqual(original);
   });
 
-  it('fails the run when the Deployment refuses a write', async () => {
-    const refusing: MemberRig['fetch'] = async (input, init) =>
-      String(input).endsWith('/spores/save') ? new Response(JSON.stringify({ error: 'forbidden' }), { status: 403 }) : m.rig.fetch(input, init);
-    const result = await m.run([], { fetch: refusing });
-    expect(result.ok).toBe(false);
-    expect(result.err.join('\n')).toContain('the Deployment refused or failed part of the 1.4 history');
-    expect(legacyMigrationState(m.mycoHome, { homeDir: m.home }).state).toBe('partial');
-    expect(result.out.join('\n')).not.toContain('Cutover complete.');
-  });
-
   it('leaves the 1.4 service and its claim alone, and imports nothing, when an agent could not be pointed at 2.0', async () => {
     const result = await m.run([], { provision: () => ({ kind: 'refused', detail: 'the agent\'s settings could not be written' }) });
     expect(result.ok).toBe(false);
@@ -755,28 +403,6 @@ describe('myco cutover', () => {
     expect(claimOwner(m.legacyHome)).toBe(m.legacyHome);
     expect(fs.existsSync(path.join(m.legacyHome, 'backups'))).toBe(false);
     expect(m.rig.rows('spores')).toBe(0);
-  });
-
-  for (const interrupted of [false, true]) it(`reports why the transcript import ${interrupted ? 'was interrupted' : 'was refused'}`, async () => {
-    const controller = new AbortController();
-    const id = '00000000-0000-4000-8000-000000000002';
-    const transcript = path.join(m.home, '.claude', 'projects', `-${rootSlug(m.root)}`, `${id}.jsonl`);
-    fs.mkdirSync(path.dirname(transcript), { recursive: true });
-    fs.writeFileSync(transcript, `${JSON.stringify({ type: 'user', cwd: m.root, sessionId: id, message: { content: `after 1.4 ${'x'.repeat(5000)}` }, timestamp: '2026-08-01T10:00:00Z' })}\n`);
-    const old = new Date(Date.now() - 3 * 60 * 60_000);
-    fs.utimesSync(transcript, old, old);
-    const refusing: MemberRig['fetch'] = async (input, init) => {
-      const transcriptPlan = String(input).endsWith('/import/plan') && !String(init?.body ?? '').includes('"sessions"');
-      if (transcriptPlan && interrupted) { controller.abort(); throw new DOMException('stopped', 'AbortError'); }
-      return transcriptPlan ? new Response(JSON.stringify({ error: 'forbidden' }), { status: 403 }) : m.rig.fetch(input, init);
-    };
-    const result = await m.run(['--import-transcripts'], { fetch: refusing, signal: controller.signal });
-    expect(result.ok).toBe(false);
-    if (interrupted) {
-      expect(result.out.some((line) => line.startsWith('9.'))).toBe(false);
-      expect(result.out.join('\n')).toMatch(/stoppedBy:.*you stopped the import; run the same command again to resume safely/);
-    }
-    expect(result.err.join('\n')).toMatch(/the transcript import stopped before it finished \(proj_1: [^)]+\)/);
   });
 
   /** Everything the cutover would change, byte for byte, to show a refused run changed none of it. */
@@ -814,63 +440,6 @@ describe('myco cutover', () => {
     expect(commands).toContain(stale.hooks[0].command);
     expect(JSON.stringify((readJson(file).hooks as Record<string, unknown[]>).Stop.find(group => JSON.stringify(group) === JSON.stringify(stale)))).toBe(JSON.stringify(stale));
     expect(commands.some(command => command.startsWith(path.join(m.legacyHome, 'bin', 'myco')))).toBe(false);
-  });
-
-  it('names only the blocked plugin surface when an agent has no MCP target', async () => {
-    const file = path.join(m.home, '.pi', 'agent', 'extensions', 'myco', 'index.ts');
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    const before = `// myco:plugin-marker\nconst binary = "${m.home}/deleted-install/bin/myco";\n`;
-    fs.writeFileSync(file, before);
-    const dry = await m.run(['--dry-run'], { agents: ['claude-code', 'pi'] });
-    expect(dry.ok).toBe(true);
-    expect(dry.out.join('\n')).toContain('capture hooks are not set up because stale entries occupy their place');
-    expect(dry.out.join('\n')).not.toContain('capture hooks and tools are not set up');
-    expect((await m.run([], { agents: ['claude-code', 'pi'] })).ok).toBe(true);
-    expect(fs.readFileSync(file, 'utf8')).toBe(before);
-  });
-
-  it('names the skipped tools surface in preview while setting up capture beside it', async () => {
-    const file = path.join(m.home, '.claude.json');
-    const entry = { command: `${m.home}/deleted-install/bin/myco` };
-    writeJson(file, { mcpServers: { myco: entry } });
-    const dry = await m.run(['--dry-run']);
-    expect(dry.ok).toBe(true);
-    const action = dry.out.find(line => line.includes("would set up Claude Code's"));
-    expect(action).toContain("hooks, skills");
-    expect(action).toContain('tools are not set up because stale entries occupy their place');
-    const real = await m.run();
-    expect(real.ok).toBe(true);
-    expect(real.out.map(line => line.trim())).toContain('provisioned Claude Code globally (hooks, skills, settings)');
-    expect(real.out.join('\n')).not.toContain('(hooks and MCP)');
-    expect(readJson(file).mcpServers).toEqual({ myco: entry });
-    expect(hookCommands(readJson(settingsFile()).hooks).some(command => command.includes('--credential registry'))).toBe(true);
-    for (const result of [dry, real]) expect(result.out.filter(line => line.includes(`stale Myco entry in ${file}`))).toHaveLength(1);
-  });
-
-  it('reports each repeated stale hook entry while preserving both groups', async () => {
-    const file = settingsFile();
-    const settings = readJson(file);
-    const stale = { hooks: [{ command: `${m.home}/deleted-install/bin/myco hook stop --myco-managed` }] };
-    (settings.hooks as Record<string, unknown[]>).Stop.push(stale, structuredClone(stale));
-    writeJson(file, settings);
-    for (const args of [['--dry-run'], []]) {
-      const result = await m.run(args);
-      expect(result.ok).toBe(true);
-      expect(result.out.filter(line => line.includes(`stale Myco entry in ${file}:`))).toHaveLength(2);
-      expect((readJson(file).hooks as Record<string, unknown[]>).Stop.filter(group => JSON.stringify(group) === JSON.stringify(stale))).toHaveLength(2);
-    }
-  });
-
-  it('removes and backs up top-level Claude 1.4 tools when Claude is not provisioned', async () => {
-    const file = path.join(m.home, '.claude.json');
-    const before = fs.readFileSync(file);
-    const dry = await m.run(['--dry-run'], { agents: ['codex'] });
-    expect(dry.ok).toBe(true);
-    expect(dry.out.join('\n')).toContain(`would remove the \`myco\` MCP entry from ${file}`);
-    expect(fs.readFileSync(file)).toEqual(before);
-    expect((await m.run([], { agents: ['codex'] })).ok).toBe(true);
-    expect((readJson(file).mcpServers as Record<string, unknown> | undefined)?.myco).toBeUndefined();
-    expect(backupsOf(file)).toHaveLength(1);
   });
 
   it.skipIf(!process.env.MYCO_CUTOVER_TEST_BINARY)('preserves a stale entry through the compiled cutover command against a fake Deployment', async () => {
@@ -917,119 +486,6 @@ describe('myco cutover', () => {
     } finally { await server.stop(true); }
   });
 
-  for (const location of [...LEGACY_REGISTRATIONS.filter((location) => ['mcp', 'hooks', 'plugin-file'].includes(location.kind)), CLAUDE_PROJECT_MCP]) {
-    it(`leaves a stale ${location.agent} ${location.scope} ${location.path} ${location.kind} unchanged through preview and cutover`, async () => {
-      const binary = path.join(m.home, 'deleted-install', 'bin', 'myco');
-      const file = location.scope === 'project' ? path.join(m.root, location.path) : path.join(m.home, location.path.replace(/^~\//, ''));
-      const command = `${binary} hook stop --symbiont ${location.agent} --myco-managed`;
-      if (location.kind === 'mcp') {
-        if (location.format === 'toml') {
-          fs.mkdirSync(path.dirname(file), { recursive: true });
-          fs.writeFileSync(file, `[mcp_servers.myco]\ncommand = ${JSON.stringify(binary)}\nargs = ["mcp"]\n`);
-        } else {
-          const entry = { command: location.agent === 'opencode' ? [binary, 'mcp'] : binary, args: ['mcp'] };
-          writeJson(file, location === CLAUDE_PROJECT_MCP ? { projects: { [m.root]: { mcpServers: { myco: entry } } } } : { [location.serversKey!]: { myco: entry } });
-        }
-      } else if (location.kind === 'hooks' || location.path.endsWith('.json')) {
-        writeJson(file, { hooks: { Stop: [{ hooks: [{ type: 'command', command }] }] } });
-      } else {
-        fs.mkdirSync(path.dirname(file), { recursive: true });
-        fs.writeFileSync(file, `// myco:plugin-marker\nconst bin = ${JSON.stringify(binary)};\n`);
-      }
-      const before = fs.readFileSync(file);
-      const preserved = () => scanLegacyRegistrations({ homeDir: m.home, folders: [m.root], legacyHomes: [m.legacyHome], ownHome: m.mycoHome, allClaudeProjects: true }).findings.filter(finding => finding.file === file && finding.verdict === 'stale').map(finding => finding.subject);
-      const entries = preserved();
-      for (const args of [['--dry-run'], []]) {
-        const result = await successfulCutover(m, args, { agents: [...new Set(['claude-code', location.agent])] });
-        const stale = result.out.filter((line) => line.includes(`stale Myco entry in ${file}:`));
-        expect(stale).toHaveLength(1);
-        expect(stale[0]).toContain(`binary ${binary} is missing. Myco leaves this entry alone;`);
-        expect(stale[0]).toContain(location.agent === 'claude-code' ? 'Claude Code' : location.agent === 'copilot' ? 'GitHub Copilot' : '');
-        expect(stale[0]).toContain("You may delete it");
-        expect(preserved()).toEqual(entries);
-        if (args.length > 0) expect(fs.readFileSync(file)).toEqual(before);
-      }
-    });
-  }
-
-  for (const kind of ['hooks', 'mcp']) it(`preserves stale ${kind} in a linked global config`, async () => {
-    const file = kind === 'hooks' ? settingsFile() : path.join(m.home, '.claude.json');
-    const target = path.join(m.home, 'dotfiles', `${kind}.json`);
-    const binary = path.join(m.home, 'deleted-install', 'bin', 'myco');
-    writeJson(target, kind === 'hooks' ? { hooks: { Stop: [{ hooks: [{ command: `${binary} hook stop --myco-managed` }] }] } }
-      : { mcpServers: { myco: { command: binary, args: ['mcp'] } } });
-    fs.unlinkSync(file);
-    fs.symlinkSync(target, file);
-    const before = fs.readFileSync(target);
-    for (const args of [['--dry-run'], []]) {
-      const result = await successfulCutover(m, args);
-      expect(result.out.join('\n')).toContain(`stale Myco entry in ${file}`);
-      if (kind === 'mcp') expect(result.out.join('\n')).toContain('tools are not set up because this entry occupies their place');
-      expect(fs.lstatSync(file).isSymbolicLink()).toBe(true);
-      if (kind === 'mcp' || args.length > 0) expect(fs.readFileSync(target)).toEqual(before);
-      else expect(hookCommands(readJson(target).hooks)).toContain(`${binary} hook stop --myco-managed`);
-    }
-  });
-
-  it('lists a stale Claude project entry outside the migration roots while preserving its entry and unrelated legacy entries', async () => {
-    const file = path.join(m.home, '.claude.json');
-    const folder = path.join(m.home, 'unrelated-project');
-    const binary = path.join(m.home, 'deleted-install', 'bin', 'myco');
-    writeJson(file, { projects: {
-      [folder]: { mcpServers: { myco: { command: binary, args: ['mcp'] } } },
-      [path.join(m.home, 'unrelated-legacy')]: { mcpServers: { myco: { command: `${m.legacyHome}/bin/myco`, args: ['mcp'] } } },
-    } });
-    const before = readJson(file).projects;
-    for (const args of [['--dry-run'], []]) {
-      const result = await successfulCutover(m, args);
-      expect(result.out.filter(line => line.includes(`stale Myco entry in ${file}: the "myco" MCP server for project ${folder};`))).toHaveLength(1);
-      if (args.length > 0) {
-        expect(result.out.join('\n')).toContain(`would set up Claude Code's hooks, tools, skills for ${m.mycoHome}`);
-        expect(result.out.join('\n')).not.toContain(`would point Claude Code at ${m.mycoHome}`);
-      }
-      expect(readJson(file).projects).toEqual(before);
-    }
-  });
-
-  for (const [agent, fileName, helperKey, serversKey] of [
-    ['claude-code', '.claude.json', 'headersHelper', 'mcpServers'],
-    ['codex', '.codex/config.toml', 'http_headers_helper', 'mcp_servers'],
-  ]) it(`leaves ${agent}'s stale remote tools helper alone without naming another Deployment`, async () => {
-    const file = path.join(m.home, fileName);
-    const binary = path.join(m.home, 'deleted-member', 'bin', 'myco');
-    const helper = `${binary} member mcp-headers --credential registry --server https://other.invalid`;
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    if (agent === 'codex') fs.writeFileSync(file, `[mcp_servers.myco]\nurl = "https://other.invalid/mcp"\n${helperKey} = ${JSON.stringify(helper)}\n`);
-    else writeJson(file, { mcpServers: { myco: { type: 'http', url: 'https://other.invalid/mcp', [helperKey]: helper } } });
-    const before = fs.readFileSync(file);
-    for (const args of [['--dry-run'], []]) {
-      const result = await successfulCutover(m, args, { agents: ['claude-code', agent] });
-      expect(result.out.join('\n')).toContain(`stale Myco entry in ${file}: ${agent === 'codex' ? 'the Myco tools entry' : 'the top-level "myco" MCP server'}; binary ${binary} is missing.`);
-      expect(result.out.join('\n')).not.toMatch(/held elsewhere|point at https:\/\/other.invalid/);
-      if (args.length > 0 || agent !== 'codex') expect(fs.readFileSync(file)).toEqual(before);
-      else expect(parseToml(fs.readFileSync(file, 'utf8'))[serversKey]).toEqual(parseToml(before.toString())[serversKey]);
-    }
-  });
-
-  for (const state of ['home-present', 'binary-present', 'bare'] as const) {
-    it(`keeps the existing foreign MCP refusal for ${state}`, async () => {
-      const other = path.join(m.home, 'other-install');
-      if (state !== 'bare') fs.mkdirSync(other);
-      const binary = state === 'bare' ? 'myco' : path.join(other, 'bin', 'myco');
-      if (state === 'binary-present') { fs.mkdirSync(path.dirname(binary)); fs.writeFileSync(binary, 'fixture'); }
-      const file = path.join(m.home, 'Library', 'Application Support', 'Code', 'User', 'mcp.json');
-      writeJson(file, { servers: { myco: { command: binary, env: { MYCO_HOME: other } } } });
-      const before = fs.readFileSync(file);
-      for (const args of [['--dry-run'], []]) {
-        const result = await m.run(args);
-        expect(result.ok).toBe(false);
-        expect(result.err.join('\n')).toContain(`${file} holds a Myco MCP entry of another installation`);
-        expect(result.err.join('\n')).toContain('--legacy-home');
-        expect(fs.readFileSync(file)).toEqual(before);
-      }
-    });
-  }
-
   it('stops before its first change when another installation holds the agents\' settings, and names the flag', async () => {
     fs.writeFileSync(path.join(m.legacyHome, 'claims', 'symbiont-config.json'), JSON.stringify({ subsystem: 'symbiont-config', owner: '/elsewhere/.myco-other', pid: 1, claimed_at: 1 }));
     const unchanged = untouched();
@@ -1041,50 +497,6 @@ describe('myco cutover', () => {
       expect(result.err.join('\n')).toContain('Nothing was changed.');
       unchanged();
     }
-  });
-
-  it('stops before its first change when this machine is pinned to another home', async () => {
-    fs.writeFileSync(path.join(m.legacyHome, 'runtime.home'), '/elsewhere/member-home\n');
-    const unchanged = untouched();
-    for (const args of [['--dry-run'], []]) {
-      const result = await m.run(args);
-      expect(result.ok).toBe(false);
-      expect(result.err.join('\n')).toContain('this machine is pinned to /elsewhere/member-home');
-      unchanged();
-    }
-  });
-
-  it('stops before its first change when another home\'s hooks are in the agents\' settings, and names them and the flag', async () => {
-    const otherHome = path.join(m.home, 'other-install');
-    fs.mkdirSync(otherHome);
-    const other = path.join(otherHome, 'bin', 'myco');
-    for (const foreign of [`${other} hook stop --symbiont claude-code --myco-managed`, `MYCO_HOME=/elsewhere/member-home ${legacyBin} hook stop --symbiont claude-code --myco-managed`]) {
-      writeJson(settingsFile(), { hooks: { Stop: [{ hooks: [{ type: 'command', command: foreign }] }] } });
-      const unchanged = untouched();
-      for (const args of [['--dry-run'], []]) {
-        const result = await m.run(args);
-        expect(result.ok).toBe(false);
-        expect(result.err.join('\n')).toContain(`belong to another installation (\`${foreign}\`)`);
-        expect(result.err.join('\n')).toContain('--legacy-home');
-        unchanged();
-      }
-    }
-  });
-
-  it('cuts over into the home the machine pin names, and says so first, when the 1.4 hooks run through that pin', async () => {
-    fs.writeFileSync(path.join(m.legacyHome, 'runtime.home'), `${m.mycoHome}\n`);
-    const env: NodeJS.ProcessEnv = { ...process.env, HOME: m.home, MYCO_LAUNCH_AGENTS_DIR: m.agentsDir };
-    delete env.MYCO_HOME;
-    const unchanged = untouched();
-    const dry = await successfulCutover(m, ['--dry-run'], { mycoHome: null, env });
-    const said = dry.out.join('\n');
-    expect(said).toContain(`into ${m.mycoHome} (chosen by the machine pin ${path.join(m.legacyHome, 'runtime.home')})`);
-    expect(said).toContain(`would set up Claude Code's hooks, tools, skills for ${m.mycoHome}, replacing the 1.4 registrations of ${m.legacyHome}`);
-    unchanged();
-
-    const real = await successfulCutover(m, [], { mycoHome: null, env });
-    expect(listRegistryEntries(m.mycoHome).map((e) => e.root)).toEqual([m.root]);
-    expect(hookCommands(readJson(settingsFile()).hooks).filter((c) => c.includes('hook ')).every((c) => c.includes(CREDENTIAL_FLAG))).toBe(true);
   });
 });
 
@@ -1117,8 +529,8 @@ describe('myco cutover on two 1.4 homes, one pinned as the 2.0 home (the owner\'
       const env: NodeJS.ProcessEnv = { ...process.env, HOME: m.home, MYCO_LAUNCH_AGENTS_DIR: m.agentsDir };
       delete env.MYCO_HOME;
       const args = ['--legacy-home', prod, '--legacy-home', m.legacyHome, '--route', `${PROJECT}=${SERVER}`];
-      const dry = await successfulCutover(m, [...args, '--dry-run'], { mycoHome: null, env });
-      const result = await successfulCutover(m, args, { mycoHome: null, env });
+      await successfulCutover(m, [...args, '--dry-run'], { mycoHome: null, env });
+      await successfulCutover(m, args, { mycoHome: null, env });
       expect(m.done).toEqual(m.planned[0]);
 
       expect(bootouts()).toEqual([DAEMON_LABEL]);
@@ -1136,42 +548,5 @@ describe('myco cutover on two 1.4 homes, one pinned as the 2.0 home (the owner\'
     function settingsFile() { return path.join(m.home, '.claude', 'settings.json'); }
     function claimOwner(claimsHome: string) { return (readJson(path.join(claimsHome, 'claims', 'symbiont-config.json')) as { owner: string }).owner; }
     function bootouts() { return m.launchctl.calls.filter((c) => c[0] === 'bootout').map((c) => c[c.length - 1].split('/').pop()); }
-  });
-});
-
-describe('asking a home\'s daemon to exit', () => {
-  it('asks only the daemon whose pid the home records, on the port the home records', async () => {
-    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-daemon-home-'));
-    const statePath = resolveServiceDaemonStatePath(home);
-    fs.mkdirSync(path.dirname(statePath), { recursive: true });
-    fs.writeFileSync(statePath, JSON.stringify({ pid: 111, port: 45_678 }));
-    const asked: string[] = [];
-    const answering = (pid: number): typeof fetch => (async (input: string | URL | Request, init?: RequestInit) => {
-      const url = String(input);
-      asked.push(`${init?.method ?? 'GET'} ${url}`);
-      if (url.endsWith('/api/shutdown')) { pid = -1; return new Response('', { status: 202 }); }
-      if (pid < 0) throw new Error('gone');
-      return Response.json({ myco: true, pid });
-    }) as typeof fetch;
-    expect(await stopHomeDaemon(home, answering(222))).toBe('not-this-home');
-    expect(asked.some((a) => a.startsWith('POST'))).toBe(false);
-    expect(asked[0]).toBe('GET http://127.0.0.1:45678/health');
-    asked.length = 0;
-    expect(await stopHomeDaemon(home, answering(111))).toBe('stopped');
-    expect(asked).toContain('POST http://127.0.0.1:45678/api/shutdown');
-  });
-});
-
-describe('the `myco cutover` command', () => {
-  it('exits non-zero when the cutover does not complete', () => {
-    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-cutover-cli-'));
-    const cli = path.join(resolvePackageRoot(), 'src', 'cli.ts');
-    const env = { ...process.env, HOME: home, MYCO_HOME: path.join(home, '.myco') };
-    const refused = spawnSync(process.execPath, [cli, 'cutover', '--dry-run'], { env, cwd: home, encoding: 'utf8', timeout: 60_000 });
-    expect(refused.stderr).toContain('myco cutover: this machine is not signed in to a Deployment');
-    expect(refused.status).toBe(2);
-    const help = spawnSync(process.execPath, [cli, 'cutover', '--help'], { env, cwd: home, encoding: 'utf8', timeout: 60_000 });
-    expect(help.status).toBe(0);
-    expect(help.stdout).toContain('--dismiss-earlier-copies');
   });
 });

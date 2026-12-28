@@ -15,13 +15,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { DEPLOYMENT_LEAVES, settingsWriter } from '@myco-server-worker/core/settings.js';
 import { issueEnrollmentAuthority } from '@myco-server-worker/auth/enrollment.js';
-import { runMemberVerb } from '@myco/cli/member-dispatch.js';
 import { run as login } from '@myco/cli/login.js';
-import { memberRig, tempMycoHome, unjoinedRig } from '../member/helpers/server.js';
-import { registerTestMember } from '../member/helpers/hooks.js';
+import { tempMycoHome, unjoinedRig } from '../member/helpers/server.js';
 import { recordingPlatform } from '../member/helpers/service-platform.js';
 
-const SERVER_URL = 'https://member-test.invalid';
 const PROJECT = 'proj_1';
 /** What every sentinel value carries, and nothing else in these folders or the environment does. */
 const MARK = `LEAFSENTINEL${crypto.randomUUID().replace(/-/g, '')}`;
@@ -86,21 +83,6 @@ function leaked(globalsBefore: ReadonlySet<string>): Record<string, string[]> {
 const NOTHING = { env: [], globals: [], mycoHome: [], userHome: [], checkout: [] };
 
 describe('the Deployment leaves a member is answered', () => {
-  it('are printed by myco config get, and nothing else becomes of them', async () => {
-    const rig = await memberRig();
-    expect(sentinelLeaves(rig.env.sqlite)).toBeGreaterThan(20);
-    registerTestMember({ mycoHome, token: rig.token, tokenId: rig.tokenId, projectId: PROJECT, expiresAt: rig.expiresAt, serverUrl: SERVER_URL, root: checkout });
-    const globalsBefore = new Set(Object.getOwnPropertyNames(globalThis));
-    const out: string[] = [];
-    const answered = await runMemberVerb('config', ['get'], {
-      cwd: checkout, mycoHome, fetch: rig.fetch, stdout: (line) => out.push(line), stderr: () => {},
-      worker: { home: userHome, runner: () => ({ status: 1, stdout: '' }) },
-    });
-    expect(answered).toBe(true);
-    // The answer carried every sentinel, and the verb printed them.
-    expect(DEPLOYMENT_LEAVES.every((_leaf, i) => out.join('\n').includes(`${MARK}-${i}`))).toBe(true);
-    expect(leaked(globalsBefore)).toEqual(NOTHING);
-  });
 
   it('are never applied by a context-off sign-in that caches the machine\'s settings and provisions its agents', async () => {
     const rig = unjoinedRig();

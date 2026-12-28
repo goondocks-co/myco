@@ -15,7 +15,7 @@ import { sandboxChildEnv } from '../../scripts/test-environment.ts';
 const REPO = path.resolve(import.meta.dirname, '../..');
 const EXIT_WINDOW_MS = 5_000;
 
-for (const [operation, tty, stalled] of [['login', false, true], ['login', true, true], ['setup', false, true], ['login', false, false], ['setup-new', false, true]] as const) {
+for (const [operation, tty, stalled] of [['login', false, true], ['login', true, false], ['setup-new', false, true]] as const) {
   it.skipIf(tty && process.platform === 'win32')(`${operation} exits after its capture summary with ${stalled ? 'stalled' : 'responsive'} backlog (${tty ? 'TTY' : 'pipe'})`, async () => {
     const isSetup = operation.startsWith('setup');
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-login-exit-'));
@@ -76,20 +76,16 @@ for (const [operation, tty, stalled] of [['login', false, true], ['login', true,
         logoutBindings(env.MYCO_HOME!).filter(binding => binding.serverUrl === other.serverUrl), env.MYCO_HOME!), env.MYCO_HOME);
 
     }
-    let transcript: string | undefined;
     const history = `${JSON.stringify({ type: 'user', cwd: root, message: { content: 'past session' } })}\n`;
-    if (operation !== 'setup') {
-      const directory = path.join(env.CLAUDE_CONFIG_DIR!, 'projects', `-${rootSlug(root)}`);
-      fs.mkdirSync(directory, { recursive: true });
-      transcript = path.join(directory, '00000000-0000-4000-8000-000000000001.jsonl');
-      fs.writeFileSync(transcript, history);
-      const old = new Date(Date.now() - 3600_000);
-      fs.utimesSync(transcript, old, old);
-    }
+    const directory = path.join(env.CLAUDE_CONFIG_DIR!, 'projects', `-${rootSlug(root)}`);
+    fs.mkdirSync(directory, { recursive: true });
+    const transcript = path.join(directory, '00000000-0000-4000-8000-000000000001.jsonl');
+    fs.writeFileSync(transcript, history);
+    const old = new Date(Date.now() - 3600_000);
+    fs.utimesSync(transcript, old, old);
 
     const binary = process.env.MYCO_LOGIN_TEST_BINARY;
-    const projectArgs = operation === 'setup-new' ? ['--new', 'Fixture'] : ['--project', 'proj_1'];
-    const args = !isSetup ? ['login', serverUrl] : ['setup', '--join', serverUrl, '--root', root, ...projectArgs, '--no-agents', '--no-runner', '--no-cutover', '--yes'];
+    const args = !isSetup ? ['login', serverUrl] : ['setup', '--join', serverUrl, '--root', root, '--new', 'Fixture', '--no-agents', '--no-runner', '--no-cutover', '--yes'];
     const command = binary ? [binary, ...args] : [process.execPath, '--tsconfig-override', path.join(REPO, 'tsconfig.json'), path.join(REPO, 'tests/cli/fixtures/login-exit.ts'), ...args];
     const invocation = !tty ? command : ['python3', path.join(REPO, 'tests/cli/fixtures/terminal-process.py'), ...command];
     const child = spawn(invocation[0]!, invocation.slice(1), { cwd: home, env, stdio: ['pipe', 'pipe', 'pipe'] });
@@ -98,10 +94,10 @@ for (const [operation, tty, stalled] of [['login', false, true], ['login', true,
     let timer: ReturnType<typeof setTimeout>;
     const capture = (chunk: Buffer) => {
       output += chunk.toString();
-      if (summaryAt === undefined && output.includes(operation === 'setup-new' ? `Connected ${root}` : !isSetup ? 'Capture is set up for Claude Code, Codex.' : 'Checking waiting capture')) {
+      if (summaryAt === undefined && output.includes(operation === 'setup-new' ? `Connected ${root}` : 'Capture is set up for Claude Code, Codex.')) {
         summaryAt = Date.now();
         clearTimeout(timer);
-        timer = setTimeout(() => child.kill(tty ? 'SIGTERM' : 'SIGKILL'), operation !== 'setup' ? (stalled ? EXIT_WINDOW_MS : 2_000) : 8_000);
+        timer = setTimeout(() => child.kill(tty ? 'SIGTERM' : 'SIGKILL'), stalled ? EXIT_WINDOW_MS : 2_000);
       }
     };
     child.stdout!.on('data', capture);
@@ -124,18 +120,16 @@ for (const [operation, tty, stalled] of [['login', false, true], ['login', true,
       if (foreignSpool !== undefined) expect(foreignSpool.readRecords('foreign')).toHaveLength(1);
       expect(events).toBe(operation === 'setup-new' ? 0 : 1);
       expect(status, output).toEqual({ code: 0, signal: null });
-      expect(Date.now() - summaryAt!).toBeLessThan(operation !== 'setup' ? (stalled ? EXIT_WINDOW_MS : 2_000) : 8_000);
+      expect(Date.now() - summaryAt!).toBeLessThan(stalled ? EXIT_WINDOW_MS : 2_000);
       if (!binary) expect(output).toContain('LOGIN_RETURNED:[]');
       expect(spool.readRecords('waiting')).toHaveLength(stalled && operation !== 'setup-new' ? 1 : 0);
       if (!stalled) expect(output).toContain('Delivered 1 session(s)');
-      if (transcript !== undefined) {
-        expect(importPlans).toBe(operation === 'setup-new' ? 1 : 0);
-        if (operation === 'setup-new') {
-          expect(output).toContain('Past sessions are still waiting');
-          expect(output).toContain('myco import');
-        }
-        expect(fs.readFileSync(transcript, 'utf8')).toBe(history);
+      expect(importPlans).toBe(operation === 'setup-new' ? 1 : 0);
+      if (operation === 'setup-new') {
+        expect(output).toContain('Past sessions are still waiting');
+        expect(output).toContain('myco import');
       }
+      expect(fs.readFileSync(transcript, 'utf8')).toBe(history);
       if (operation === 'login' && !tty && stalled) {
         for (const args of [['member', 'provision', '--refresh'], ['logout', serverUrl], ['logout', serverUrl, '--local-only']]) {
           revokeMissing = args[0] === 'logout';

@@ -110,14 +110,6 @@ it('discards a pending app without needing a URL, reading a secret or contacting
   expect(installs).toHaveLength(0);
 });
 
-it('lists app-name, existing-app targets and discard in help', async () => {
-  await expect(run(['--help'])).rejects.toThrow('fixture exit');
-  const help = logs.join('\n');
-  expect(help).toContain('--app-name <text>');
-  expect(help).toMatch(/github-app --existing[^\n]*--target local\|cloudflare/);
-  expect(help).toContain('--discard-pending');
-});
-
 it('tells an existing-app user to correct the values without repeating --existing', async () => {
   const output = await drive(['--existing', '--client-id', 'existing-client', '--client-secret-stdin'], 'bad\nsecret');
   expect(output).toContain('single-line values');

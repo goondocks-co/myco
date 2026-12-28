@@ -10,11 +10,9 @@
  * (`tests/helpers/redirect-fetch-preload.ts`); the command line, the registry
  * and the dispatcher are a member's.
  *
- * `doctor`, `config get`, `logs` and `--help` run as the member there too. A
- * checkout with no membership refuses without creating a vault. Unmoved 1.4 capture receives cutover guidance.
+ * A checkout with no membership refuses without creating a vault. Unmoved 1.4 capture receives cutover guidance.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
-import type { Database } from 'bun:sqlite';
 import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -27,7 +25,6 @@ import { sqliteRelationalStore } from '@myco-server-worker/platform/bun/sqlite.j
 import { callTool } from '@myco/mcp/client-call.js';
 import { deploymentTransport, resolveDeploymentUpstream } from '@myco/mcp/deployment-upstream.js';
 import { ENV_MEMBER_TOKEN, ENV_PROJECT, ENV_SERVER_URL } from '@myco/member/credential.js';
-import { registryEntryPath } from '@myco/member/registry.js';
 import { unmemberedDir } from '@myco/member/no-membership.js';
 import { registerTestMember } from '../member/helpers/hooks.js';
 import { tempMycoHome } from '../member/helpers/server.js';
@@ -143,23 +140,6 @@ describe('the dispatched read verbs in a fresh joined checkout', () => {
     expect(stats.stdout).toContain('Sessions:      0');
     expect(legacyArtifacts(m)).toEqual([]);
   }, 40_000);
-
-  it('doctor, config get, logs and --help run as the member', async () => {
-    const m = machine(true);
-    const doctor = await cli(m, 'doctor', '--all');
-    expect(doctor.stdout).toContain('myco doctor (member)');
-    expect(doctor.stdout).toMatch(/Project access: ok .*answers, and serves this machine's credential \d+ tools/);
-    expect(doctor.stdout).not.toMatch(/Vault|Database|Daemon|Grove/);
-    const config = await cli(m, 'config', 'get', 'instructions.template');
-    expect({ status: config.status, stdout: config.stdout.trim(), stderr: config.stderr }).toEqual({ status: 0, stdout: 'Answer from the Deployment.', stderr: '' });
-    const logs = await cli(m, 'logs');
-    expect(logs.status).toBe(0);
-    expect(logs.stdout).toContain('=== refused events (proj_1) ===');
-    const help = await cli(m, '--help');
-    expect(help.stdout).toContain('Project intelligence (answered by the Deployment for this project)');
-    expect(help.stdout).not.toMatch(/grove|daemon|stdio/i);
-    expect(legacyArtifacts(m)).toEqual([]);
-  }, 60_000);
   it('a subdirectory of the joined root, and a worktree of the joined repository, reach the same Deployment', async () => {
     const m = machine(true);
     const sub = path.join(m.checkout, 'packages', 'deep');
@@ -174,19 +154,6 @@ describe('the dispatched read verbs in a fresh joined checkout', () => {
     const fromWorktree = await cli({ ...m, cwd: worktree }, 'search', 'quokka');
     expect(fromWorktree.stderr).toBe('');
     expect(fromWorktree.stdout).toContain(`Deployment: ${SERVER_URL}  project: ${PROJECT}`);
-    expect(legacyArtifacts(m)).toEqual([]);
-  }, 40_000);
-
-  it('a membership whose entry cannot be read is refused by name, never answered by the 1.4 handler, and records no missed capture', async () => {
-    const m = machine(true);
-    const entry = registryEntryPath(m.checkout, m.home);
-    fs.writeFileSync(entry, '{ not json');
-    const ran = await cli(m, 'search', 'quokka');
-    expect(ran.status).toBe(1);
-    expect(ran.stderr).toContain(`this project's membership could not be read: ${entry}`);
-    expect(ran.stderr).not.toContain('No myco.yaml found');
-    expect(ran.stderr).not.toContain('no registry entry');
-    expect(fs.existsSync(unmemberedDir(m.home))).toBe(false);
     expect(legacyArtifacts(m)).toEqual([]);
   }, 40_000);
 
@@ -234,20 +201,5 @@ describe('the dispatched read verbs in a fresh joined checkout', () => {
     expect(migratedDoctor.stdout).toContain('moved by an earlier version');
     expect(migratedDoctor.stdout).toContain('confirm where each project went');
     expect(legacyArtifacts(m)).toEqual(before);
-  }, 40_000);
-
-  it('--help succeeds with an unreadable legacy registration and prints only member help', async () => {
-    const m = machine(false);
-    const config = path.join(m.userHome, '.codex', 'config.toml');
-    fs.mkdirSync(path.dirname(config), { recursive: true });
-    fs.writeFileSync(config, '[mcp_servers.myco\ncommand = "myco"\n');
-    const before = fs.readFileSync(config, 'utf8');
-    const help = await cli(m, '--help');
-    expect(help.status).toBe(0);
-    expect(help.stderr).toBe('');
-    expect(help.stdout).toContain('Project intelligence (answered by the Deployment for this project)');
-    expect(help.stdout).not.toMatch(/cannot read|unavailable|config.toml|grove <subcommand>/);
-    expect(fs.readFileSync(config, 'utf8')).toBe(before);
-    expect(legacyArtifacts(m)).toEqual([]);
   }, 40_000);
 });

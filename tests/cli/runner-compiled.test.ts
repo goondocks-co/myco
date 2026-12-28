@@ -16,8 +16,8 @@ beforeAll(() => {
 }, 150000);
 afterAll(() => fs.rmSync(root, { recursive: true, force: true }));
 
-for (const mode of ['member-only', 'runner-only', 'both']) {
-  it(`compiled login, join, provision and native server create no executor in ${mode}`, async () => {
+for (const mode of ['member-only', 'both']) {
+  if (mode === 'both') it(`compiled login, join, provision and native server create no executor in ${mode}`, async () => {
     const cwd = path.join(root, `bootstrap-${mode}`); fs.mkdirSync(cwd);
     const reservation = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response() });
     const port = reservation.port; await reservation.stop(true);

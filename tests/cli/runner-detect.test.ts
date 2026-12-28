@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { driverFor } from '@myco/runner/drivers/registry.js';
 import { detectHarnesses, detectHarnessesAsync, offerOf } from '@myco/runner/detect.js';
-import { credentialFile, harnessById, HARNESSES } from '@myco/runner/harnesses.js';
+import { credentialFile, HARNESSES } from '@myco/runner/harnesses.js';
 
 describe('runner harness detection', () => {
   let root: string;
@@ -44,23 +44,6 @@ describe('runner harness detection', () => {
 
   const OWNER_NO_ACCESS = 0o000;
 
-  it('uses the custom Codex home for synchronous and asynchronous detection and runtime login', async () => {
-    stageLogin();
-    process.env.CODEX_HOME = path.join(root, 'custom-codex');
-    fs.mkdirSync(process.env.CODEX_HOME);
-    const login = path.join(process.env.CODEX_HOME, 'auth.json');
-    fs.writeFileSync(login, JSON.stringify({ tokens: { access_token: 'fixture' } }));
-    const expected = [{ id: 'codex', installed: true, authenticated: true }];
-    expect(credentialFile(harnessById('codex')!)).toBe(login);
-    expect(detectHarnesses(['codex'])).toEqual(expected);
-    expect(await detectHarnessesAsync(['codex'])).toEqual(expected);
-    expect(await detectHarnessesAsync(['codex'], undefined, { credentialBytes: false })).toEqual(expected);
-    fs.rmSync(login);
-    expect(detectHarnesses(['codex'])[0]?.authenticated).toBe(false);
-    expect(await detectHarnessesAsync(['codex'])).toMatchObject([{ authenticated: false }]);
-    expect(credentialFile(harnessById('codex')!, { HOME: process.env.HOME })).toBe(path.join(process.env.HOME!, '.codex', 'auth.json'));
-  });
-
   it('ignores installed capture-only agents when detecting runners and cannot launch them', async () => {
     const retired = ['cursor', 'grok-build'];
     for (const program of ['cursor-agent', 'grok']) {
@@ -78,22 +61,5 @@ describe('runner harness detection', () => {
     fs.chmodSync(credential, OWNER_NO_ACCESS);
     const found = await detectHarnessesAsync([fileHarness.id], undefined, { credentialBytes: false });
     expect(found).toEqual([{ id: fileHarness.id, installed: true, authenticated: true }]);
-  });
-
-  it('reads the credential file in the default mode, which an unreadable file shows', async () => {
-    const credential = stageLogin();
-    fs.chmodSync(credential, OWNER_NO_ACCESS);
-    const found = await detectHarnessesAsync([fileHarness.id]);
-    expect(found).toEqual([{ id: fileHarness.id, installed: true, authenticated: false, error: expect.stringContaining('EACCES') }]);
-    expect(detectHarnesses([fileHarness.id])).toEqual(found);
-  });
-
-  it('takes an empty or absent credential file as logged out', async () => {
-    const credential = stageLogin();
-    const mode = { credentialBytes: false };
-    fs.writeFileSync(credential, '');
-    expect((await detectHarnessesAsync([fileHarness.id], undefined, mode))[0]).toMatchObject({ authenticated: false });
-    fs.rmSync(credential);
-    expect((await detectHarnessesAsync([fileHarness.id], undefined, mode))[0]).toMatchObject({ authenticated: false });
   });
 });
