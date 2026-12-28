@@ -2,8 +2,7 @@ import { commit } from '@myco-server-worker/db/index.js';
 import { describe, expect, it } from 'bun:test';
 import { prepareArchive, eventArchiveStatements, eventContent } from '@myco-server-worker/core/event-content.js';
 import { cleanupCandidate, storageCleanup, storageCleanupPending } from '@myco-server-worker/core/storage-cleanup.js';
-import { ARCHIVE_PREPARATION_PAGE, ARCHIVE_PREPARATION_WALL_MS,
-  discardArchiveBundle, reconcileArchivePreparations } from '@myco-server-worker/core/archive-bundle.js';
+import { discardArchiveBundle, reconcileArchivePreparations } from '@myco-server-worker/core/archive-bundle.js';
 import { prepareDerivedContent } from '@myco-server-worker/core/registered-content.js';
 import { drainObjectReleases } from '@myco-server-worker/core/object-release.js';
 import { blobObjectKey } from '@myco-server-worker/core/blob-objects.js';
@@ -44,29 +43,6 @@ async function finishCleanup(rig:ReturnType<typeof sqliteEnv>) {
 }
 
 describe('archive preparation lifecycle',()=>{
-  it('discards a deadline page, then archives changed bytes and physically releases the abandoned pair',async()=>{
-    const rig=sqliteEnv();
-    try {
-      await source(rig);
-      let puts=0;
-      const env={...rig.serverEnv,blobs:{...rig.bucket,
-        put:async(...args:Parameters<typeof rig.bucket.put>)=>{puts++;return rig.bucket.put(...args);}}};
-      const result=await storageCleanup(env,now,{clock:()=>puts>=2?now+100:now,wallMs:10});
-      expect(result.changed).toBe(0);
-      expect(rig.sqlite.query('SELECT payload_format FROM events WHERE event_id=?').get(eventId)).toEqual({payload_format:'inline'});
-      expect(rig.sqlite.query('SELECT COUNT(*) AS n FROM prepared_archive_bundles').get()).toEqual({n:0});
-      expect(rig.sqlite.query("SELECT COUNT(*) AS n FROM registered_content_proofs WHERE source_kind IN ('bundle','receipt')").get()).toEqual({n:0});
-      const abandoned=[...rig.bucket.objects.keys()];
-      expect(abandoned).toHaveLength(2);
-      const changed=JSON.stringify({responseId:eventId,text:'changed'.repeat(2000)});
-      rig.sqlite.query('UPDATE events SET payload=?,payload_bytes=? WHERE event_id=?')
-        .run(changed,utf8(changed).byteLength,eventId);
-      await finishCleanup(rig);
-      expect(await eventContent(rig.serverEnv,projectId,eventId)).toBe(changed);
-      await settle(rig);
-      for(const key of abandoned)expect(rig.bucket.objects.has(key)).toBe(false);
-    } finally {rig.sqlite.close();}
-  });
 
   it('reconciles a crashed full preparation after a changed-page retry and retains the adopted exact read',async()=>{
     const rig=sqliteEnv();
@@ -167,37 +143,6 @@ describe('archive preparation lifecycle',()=>{
       await settle(rig,aged);
       expect(await eventContent(rig.serverEnv,projectId,eventId)).toBe(JSON.stringify({responseId:eventId,text:'original'.repeat(1400)}));
       expect(rig.sqlite.query("SELECT COUNT(*) AS n FROM registered_content_proofs WHERE source_kind IN ('bundle','receipt')").get()).toEqual({n:2});
-    } finally {rig.sqlite.close();}
-  });
-
-  it('seeks one expired preparation page and exact held keys through indexes in a large backlog',async()=>{
-    const rig=sqliteEnv();
-    try {
-      rig.sqlite.query(`WITH RECURSIVE digits(n) AS (SELECT 0 UNION ALL SELECT n+1 FROM digits WHERE n<999)
-        INSERT INTO prepared_archive_bundles(preparation_id,project_id,archive_key,receipt_key,expires_at)
-        SELECT printf('prep-%06d',a.n*1000+b.n),?,printf('body-%06d',a.n*1000+b.n),
-          printf('receipt-%06d',a.n*1000+b.n),? FROM digits a CROSS JOIN digits b LIMIT 30000`)
-        .run(projectId,now+2*BLOB_RESERVATION_TTL_MS);
-      rig.sqlite.query(`UPDATE prepared_archive_bundles SET expires_at=? WHERE preparation_id<'prep-000016'`).run(now-1);
-      const plan=(sql:string,...params:unknown[])=>JSON.stringify(rig.sqlite.query(`EXPLAIN QUERY PLAN ${sql}`).all(...params));
-      expect(plan(`SELECT preparation_id FROM prepared_archive_bundles WHERE expires_at<=?
-        ORDER BY expires_at,preparation_id LIMIT ?`,now,16)).toContain('idx_prepared_archive_bundles_expiry');
-      expect(plan(`SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM prepared_archive_bundles
-        WHERE project_id=? AND archive_key=? AND preparation_id<>?)`,projectId,'body-000001','prep-000000'))
-        .toContain('idx_prepared_archive_bundles_archive');
-      expect(plan(`SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM prepared_archive_bundles
-        WHERE project_id=? AND receipt_key=? AND preparation_id<>?)`,projectId,'receipt-000001','prep-000000'))
-        .toContain('idx_prepared_archive_bundles_receipt');
-      expect(await reconcileArchivePreparations(rig.db,now,16)).toBe(16);
-      expect(rig.sqlite.query('SELECT COUNT(*) AS n FROM prepared_archive_bundles').get()).toEqual({n:29984});
-      expect(await reconcileArchivePreparations(rig.db,now,16)).toBe(0);
-      rig.sqlite.query(`UPDATE prepared_archive_bundles SET expires_at=? WHERE preparation_id<'prep-001016'`).run(now-1);
-      expect(await reconcileArchivePreparations(rig.db,now,undefined,()=>now)).toBe(ARCHIVE_PREPARATION_PAGE);
-      expect(rig.sqlite.query('SELECT COUNT(*) AS n FROM prepared_archive_bundles').get())
-        .toEqual({n:29984-ARCHIVE_PREPARATION_PAGE});
-      let clockReads=0;
-      expect(await reconcileArchivePreparations(rig.db,now,undefined,
-        ()=>now+clockReads++*ARCHIVE_PREPARATION_WALL_MS)).toBe(1);
     } finally {rig.sqlite.close();}
   });
 

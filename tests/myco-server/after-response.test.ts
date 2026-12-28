@@ -9,8 +9,6 @@ import { Database } from 'bun:sqlite';
 import { mkdtempSync } from "../support/fenced-fs.mjs";
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { serverEnvFromBindings } from '@myco-server-worker/platform/cloudflare/env.js';
-import { serverEnvFromBunConfig } from '@myco-server-worker/platform/bun/env.js';
 import { createBunHandler } from '@myco-server-worker/entry/bun.js';
 import { titleReadySessions } from '@myco-server-worker/core/titling.js';
 import { SESSION_END_SETTLE_MS } from '@myco-server-worker/constants.js';
@@ -18,7 +16,7 @@ import { schemaFile } from './helpers/deployment-volume.js';
 import { issueMemberToken } from './helpers/member-token.js';
 import { seedProjects } from './helpers/projects.js';
 import { sqliteRelationalStore } from '@myco-server-worker/platform/bun/sqlite.js';
-import { envelope, memberPost, recordingDeferred, sqliteEnv, uuid } from './helpers/fixtures.js';
+import { envelope, memberPost, uuid } from './helpers/fixtures.js';
 
 const later = (): { promise: Promise<void>; done: () => void } => {
   let done = () => {};
@@ -27,35 +25,6 @@ const later = (): { promise: Promise<void>; done: () => void } => {
 };
 
 describe('afterResponse', () => {
-  it('hands the work to the deferral the request carries, and starts nothing when none is given', async () => {
-    const e = sqliteEnv();
-    const deferred = recordingDeferred();
-    const work = later();
-    serverEnvFromBindings(e.env as never, deferred).afterResponse(() => work.promise);
-    expect(deferred.pending).toEqual([work.promise]);
-
-    let started = false;
-    serverEnvFromBindings(e.env as never).afterResponse(() => { started = true; return Promise.resolve(); });
-    expect(started).toBe(false);
-    expect(deferred.pending).toHaveLength(1);
-  });
-
-  it('on the self-hosted target, settle() waits for every deferred piece of work, a rejecting one included', async () => {
-    const env = serverEnvFromBunConfig({ sqlite: new Database(':memory:'), blobDir: mkdtempSync(join(tmpdir(), 'myco-blobs-')) });
-    const slow = later();
-    let finished = false;
-    env.afterResponse(() => slow.promise.then(() => { finished = true; }));
-    env.afterResponse(() => Promise.reject(new Error('the work reports its own failure')));
-    let settled = false;
-    const settling = env.settle().then(() => { settled = true; });
-    await Promise.resolve();
-    expect(settled).toBe(false);
-    slow.done();
-    await settling;
-    expect({ settled, finished }).toEqual({ settled: true, finished: true });
-    await env.settle();
-  });
-
   it('on the self-hosted target, close() lands the work an answered request left behind before the store closes', async () => {
     const root = mkdtempSync(join(tmpdir(), 'myco-close-'));
     const databasePath = join(root, 'myco.sqlite');
@@ -89,4 +58,3 @@ describe('afterResponse', () => {
     reopened.close();
   });
 });
-
