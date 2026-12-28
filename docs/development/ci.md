@@ -1,5 +1,13 @@
 The CI workflow has two scopes, and the `check` job is the one required result of both.
 
+**Nothing is tested twice.** A passed run leaves an artifact named for its scope and for the git tree it tested; for a
+pull request that tree is the one its merge gives main. A push to main and a release tag look for that name first. When
+exactly these files have passed, every job is skipped and `check` passes. When they have not, or GitHub does not
+answer, everything runs. A full pass stands for a fast one, never the other way round. The nightly always runs: it
+catches what changes without a commit here, and it fills the caches on main that pull requests read.
+
+Label a release pull request `full-ci`. Its tag then publishes without running the tests again.
+
 **Every pull request and main push:** lint and types, the native build, 17 Node test shards, two DOM test shards,
 a parity smoke (`scripts/ci-scopes.ts`), a small UI smoke, a Windows smoke, hook startup checks and container checks.
 Pull requests that change `packages/myco-server/ui/` or `tests/ui-screens/` run every dashboard screen in two
@@ -15,14 +23,14 @@ charged at least the floor beside that budget. The ratio counts non-blank, non-c
 the runner budget by deleting or demoting tests, and for the ratio by deleting test code. Never raise the budget.
 
 **The full run** (nightly on main through `.github/workflows/nightly.yml`, a `full-ci` pull request label, or a release
-tag through `publish.yml`) adds the full Windows contract list, all nine parity shards, every dashboard screen, and
+tag through `publish.yml` whose files have not had one) adds the full Windows contract list, all nine parity shards, every dashboard screen, and
 the heavy and scale suites listed in `scripts/ci-scopes.ts`: nested `bun test` or binary processes, whole setup
 journeys, SIGKILL and resume, recovery and restore, D1 scale and cost, and native lifecycle suites that spawn a
 server. A pull request keeps one fast critical-flow test for each of those areas. In CI, parity beyond the smoke runs only
 in the full run.
 
 A nightly failure opens or updates the one issue titled "Nightly full CI is failing" with the failed jobs and commit.
-A release tag runs the full suite on its own commit and cannot publish unless it passes.
+A release tag cannot publish unless exactly its files passed the full suite, before or in its own run.
 
 Shard, job, hook-startup and hook-work budgets report as warnings on pull requests and main pushes, and fail only a
 full run from `nightly.yml` or a release. Those shard and job budgets are what may fail a run whose tests passed,
