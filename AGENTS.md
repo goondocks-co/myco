@@ -51,13 +51,11 @@ Myco captures project memory and serves it back through context injection, MCP t
 - Prefer explicit configuration and user choice over heuristic detection when both are viable.
 - Prototype generated content before building its plumbing. For any feature whose deliverable is generated content (a wiki, docs, reports, summaries, prompts), milestone 1 MUST be a cheap disposable prototype of the content itself — real sample output judged by a human. No format library, harness task, UI, or plan work for the feature until the content passes that judgment.
 - When in doubt, ask whether the rule belongs here or should live in Myco context instead.
-- Tests are a cost; the product is the value. Test lines MUST NOT outgrow product lines, and a change MUST NOT slow the pull request gate:
-  - One representative case per behavior. MUST NOT enumerate every boundary, call point, size, mode or variant (kill at every boundary, fail at every call, N sizes × M modes). Where a full matrix is justified, it runs only in the full run.
-  - Heavy tests run in the full run (nightly and release), listed in `scripts/ci-scopes.ts`, not on every pull request. Heavy means: nested `bun test` or binary processes, whole setup journeys, SIGKILL and resume, recovery and restore, D1 scale and cost, and parity beyond the smoke.
-  - `npm run check:test-budget` (in CI's build job) fails a change that raises the pull request plan's runner time above its budget, or that adds test lines and raises the repository's test-to-product line ratio while that ratio is above 1.0 (deleting product code alone never fails it). Make room by deleting or demoting tests, never by raising the budget.
-  - Nothing about tests may fail a run whose tests all passed, except the shard and job budgets that keep a job inside its time limit. Near-misses are reported, not failed.
-  - Answer a review finding with the fix. Add a test only for a critical-flow regression the fix could reintroduce, and delete any test whose behavior another test already covers.
-- Test behavior, not code. Assert what a caller, user or stored record observes: the response, the refusal, the persisted state, the rendered output. Never assert source text, file contents, call order, SQL or plan shape, or internal wiring. A test that breaks when the code is refactored without changing behavior is a defect. The one exception is an architecture gate that enforces an owner-decided boundary (source roles and import direction, one SQL layer, one settings writer, the hook seam, and the owner's security boundaries: member-bearer composition, member and document reads, daemon and supervisor start, auto-join locks); there the boundary is the behavior. A test that reads source text is an architecture gate and belongs in `tests/meta`, which `npm run check:pr` runs on every change. `npm run check:test-additions` (also in CI's build job) catches the common forms of these in the statements a change adds under `tests/`: a product table's `CREATE TABLE` run on a store, SQL or plan text in an assertion, exact or mechanism-named cost counts, product file paths, mocks of product modules, and black-box suites that import the worker or write rows; each refusal names the line and what to write instead. It reads only each statement's own text, so coupling through an alias, a helper or a variable is still a review item.
+- Tests are a cost; the product is the value. Read [what we test](docs/development/testing.md) before adding, changing or deleting a test:
+  - Keep a test only when someone who uses Myco would notice what it catches. Test behavior where it shows (the command, the hook, the route, the page), never source text, wording, call order, SQL or wiring. A test that breaks when code is refactored without changing behavior is a defect.
+  - One test per behavior and one representative case. Extend an existing walk before adding a test; delete a test when another one fails for the same break. Answer a review finding with the fix, not with a test.
+  - Test lines MUST NOT outgrow product lines, and a change MUST NOT slow the pull request gate. `npm run check:test-budget` and `npm run check:test-additions` refuse the common forms; make room by deleting tests, never by raising a budget.
+  - Heavy tests (nested test runs, whole setup journeys, kill and resume, recovery, D1 scale) run in the full run, listed in `scripts/ci-scopes.ts`.
 
 ## Quality Gates
 
@@ -69,7 +67,7 @@ Myco captures project memory and serves it back through context injection, MCP t
 - Before finishing a feature, smoke-test the changed behavior.
 - When changing an installed, generated, or user-facing surface, verify it through the real command or runtime path, not only through unit tests.
 - Use `make build-only` when you need the distributable build or when dogfooding member or server changes.
-- For code changes, add or update tests when behavior changes.
+- When behavior changes, change the test that covers it. Add one only where [what we test](docs/development/testing.md) calls for it.
 
 ## Global Install Architecture
 
@@ -148,7 +146,7 @@ Every shared resource below has exactly one sanctioned writer. Adding a second e
 - Wrap per-state-class writes in a helper that runs the invariant guard FIRST (e.g. `_writePerMachineFile(fn)` calls `_ensureGitignore()` before invoking `fn`).
 - Compute responses from a FRESH read of the resource, not by piggy-backing the response on the last write's return value (an empty batch must still return the live state).
 - When refactoring a function that had defensive try/catch or validation, audit each removed line for the question *"what input or filesystem state was this defending against?"* — the answer is almost always load-bearing, not cleanup.
-- Pin externally observable behavior with contract-diff regression tests: every (input → status, error code, response shape) tuple the old code honored must survive the refactor. Happy-path tests catch zero of these regressions
+- Keep what callers see: every status, error code and response shape the old code honored survives the refactor. Check the refusals too, not only the working case
 
 ## Update Safety
 
@@ -158,7 +156,6 @@ Every shared resource below has exactly one sanctioned writer. Adding a second e
 
 - **External agents** (Copilot code review, other non-members holding an access key): read with `myco_search`, and record what you found with `myco_spores_write` `op: "save"`, where you are offered it, citing the pull request you reviewed as `provenance_kind: "pr"` — see [docs/external-agents.md](docs/external-agents.md).
 - Use `@myco/*` path aliases for imports from `src/*`.
-- Mirror source tests at `tests/<module>.test.ts`.
 
 <!-- myco:managed:start -->
 ## Myco Managed Guidance
