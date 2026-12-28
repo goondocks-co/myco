@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { issueMemberToken } from './helpers/member-token.js';
+import { revokeCredentialAsMember } from '@myco-server-worker/auth/tokens.js';
 import worker from '@myco-server-worker/index.js';
 import { issueEnrollmentAuthority, revokeEnrollmentAuthority } from '@myco-server-worker/auth/enrollment.js';
 import { ENROLLMENT_RETENTION_MS } from '@myco-server-worker/db/identity/authority-retention.js';
@@ -80,10 +81,13 @@ describe('who administers membership', () => {
     const live = (id: string) => r.e.sqlite.query(`SELECT revoked_at FROM member_credentials WHERE id = ?`).get(id) as { revoked_at: number | null };
 
     expect(await json(await r.call(await r.asMember(`/api/credentials/${theirs.tokenId}/revoke`)))).toMatchObject({ revoked: false });
+    // The actor may have lost admin authority since the request was admitted.
+    expect((await revokeCredentialAsMember(r.e.db, 'mem_machine_2', theirs.tokenId, NOW)).revoked).toBe(false);
     expect(live(theirs.tokenId).revoked_at).toBe(null);
 
     expect(await json(await r.call(await r.asMember(`/api/credentials/${mine.tokenId}/revoke`)))).toMatchObject({ revoked: true });
     expect(live(mine.tokenId).revoked_at).not.toBe(null);
+    expect(live(theirs.tokenId).revoked_at).toBe(null);
 
     expect(await json(await r.call(await asOwnerPost(r.e.db, `/api/credentials/${theirs.tokenId}/revoke`)))).toMatchObject({ revoked: true });
     expect(live(theirs.tokenId).revoked_at).not.toBe(null);

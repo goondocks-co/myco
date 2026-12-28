@@ -2,7 +2,7 @@ import { PROJECT_HEADER } from '@myco-server-worker/constants.js';
 import { describe, it, expect } from 'bun:test';
 import worker from '@myco-server-worker/index.js';
 import { issueMemberToken } from './helpers/member-token.js';
-import { KINDS, kindSpec, promptReferenceFields } from '@myco-server-worker/ingest/kinds.js';
+import { KINDS, PROMPT_REFERENCE_COLUMNS, kindSpec, promptReferenceFields } from '@myco-server-worker/ingest/kinds.js';
 import { MAX_BLOB_BYTES, TRANSCRIPT_PARSE_ADAPTER } from '@myco-server-worker/constants.js';
 import { sha256HexOf, utf8 } from '@myco-server-worker/hash.js';
 import { blobPost, bytesWritten, count, envelope, memberPost, sqliteEnv, TEXT_MEDIA_TYPE, uuid } from './helpers/fixtures.js';
@@ -45,6 +45,56 @@ async function upload(env: ReturnType<typeof sqliteEnv>, token: string, bytes: U
 }
 
 describe('kind catalogue', () => {
+  it('stores every capture kind and acknowledges its projection', async () => {
+    expect(Object.keys(FIXTURES).sort()).toEqual(KINDS.map(kind => kind.name).sort());
+    const e = sqliteEnv();
+    const t = await member(e);
+    const bytes = utf8('screenshot-bytes');
+    const key = await upload(e, t.token, bytes, 'image/png');
+    const segBytes = utf8('{"line":1}\n');
+    const segKey = await upload(e, t.token, segBytes);
+    let n = 100;
+    for (const spec of KINDS) {
+      const fixture = FIXTURES[spec.name];
+      const payload = { ...fixture.payload };
+      if (spec.name === 'attachment') payload.blob = key;
+      if (spec.name === 'transcript.segment') { payload.blob = segKey; payload.length = segBytes.byteLength; }
+      const res = await worker.fetch(memberPost(t.token, envelope({ eventId: uuid(n++), kind: spec.name, createdAt: 1_000 + n, payload })), e.env);
+      const body = await json(res);
+      expect({ kind: spec.name, body }).toMatchObject({
+        kind: spec.name, body: { persisted: true, ...(fixture.table && { projected: true }) },
+      });
+    }
+    expect(count(e.sqlite, 'events')).toBe(KINDS.length);
+  });
+
+  it('refuses, for every kind with a blob-key field, a reference to an absent key, leaving no row and no charge', async () => {
+    const e = sqliteEnv();
+    const t = await member(e);
+    const absent = 'c'.repeat(64);
+    let n = 300;
+    const driven: string[] = [];
+    for (const spec of KINDS) {
+      const fields = Object.entries(spec.fields).filter(([, f]) => f.bound.type === 'blobKey').map(([field]) => field);
+      for (const field of fields) {
+        driven.push(`${spec.name}.${field}`);
+        const base = { ...FIXTURES[spec.name].payload };
+        for (const pair of [spec.exactlyOne, spec.atMostOne]) if (pair && pair[1] === field) delete base[pair[0]];
+        if (spec.name === 'transcript.segment') base.length = 9;
+        const extra = spec.name === 'transcript.segment' ? { transcript: { size: 0, segmentCount: 0 } } : {};
+        const missing = await json(await worker.fetch(memberPost(t.token, envelope({ eventId: uuid(n++), kind: spec.name, payload: { ...base, [field]: absent } })), e.env));
+        expect(missing).toMatchObject({ persisted: false, code: 'blob_absent', final: false, ...extra });
+      }
+    }
+    expect(driven.sort()).toEqual([
+      'attachment.blob', 'compaction.post.blob', 'compaction.pre.blob', 'plan.blob', 'prompt.blob',
+      'response.blob', 'tool.failure.blob', 'tool.failure.outputBlob', 'tool.use.blob', 'tool.use.outputBlob',
+      'transcript.segment.blob',
+    ]);
+    expect(count(e.sqlite, 'events')).toBe(0);
+    expect(bytesWritten(e.sqlite, t.tokenId)).toBe(0);
+  });
+
   it('refuses a payload whose keys come from the object prototype', async () => {
     const e = sqliteEnv();
     const t = await member(e);
@@ -219,7 +269,11 @@ describe('kind catalogue', () => {
     expect(count(e.sqlite, 'events')).toBe(1);
     expect(bytesWritten(e.sqlite, t3.tokenId)).toBe(0);
     for (const kind of KINDS) {
-      for (const field of promptReferenceFields(kind)) expect({ kind: kind.name, field, marked: kind.fields[field].references }).toEqual({ kind: kind.name, field, marked: 'prompt' });
+      for (const [field, spec] of Object.entries(kind.fields)) {
+        if (/prompt_?id$/i.test(field) || (spec.column && (PROMPT_REFERENCE_COLUMNS as readonly string[]).includes(spec.column))) {
+          expect(promptReferenceFields(kind)).toContain(field);
+        }
+      }
     }
     expect(promptReferenceFields(kindSpec('subagent.start')!)).toEqual(['parentPromptId']);
     expect(promptReferenceFields(kindSpec('prompt')!).sort()).toEqual(['parentPromptId', 'promptId']);

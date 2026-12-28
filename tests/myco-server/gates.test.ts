@@ -3,7 +3,9 @@ import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 import { jsonBody } from '../helpers/json-body.js';
 import { describe, it, expect } from 'bun:test';
 import { Database } from 'bun:sqlite';
-import { ROUTES, type Shape } from '@myco-server-worker/routes.js';
+import routeLedger from '../fixtures/server/route-ledger.json';
+import { readFileSync } from 'node:fs';
+import { grantRoutes, RETIRED_ROUTES, isOwnedPath, ROUTES, type Shape } from '@myco-server-worker/routes.js';
 import worker from '@myco-server-worker/index.js';
 import { createIngestThrottle } from './helpers/throttle.js';
 import { MEMBER_TOKEN_PATTERN, MEMBER_TOKEN_REFRESH_WINDOW_MS, MEMBER_TOKEN_TTL_MS, NO_RUNTIME_CLAIMS } from '@myco-server-worker/auth/tokens.js';
@@ -37,6 +39,28 @@ const storedRows = (sqlite: Database) => Object.fromEntries(
     .map(({ name }) => [name, sqlite.query(`SELECT * FROM "${name}"`).all()]));
 
 describe('gates', () => {
+  it('keeps every live and retired route in one reviewed ledger', () => {
+    expect([
+      ...ROUTES.map(r => `${r.auth === 'session' ? `session:${r.authority}` : r.auth} ${r.method} ${r.path}`),
+      ...RETIRED_ROUTES.map(r => `retired ${r.method} ${r.path}`),
+    ].sort()).toEqual(routeLedger);
+  });
+
+  it('admits an External Agent grant on exactly one route', () => {
+    expect(grantRoutes()).toEqual(['POST /mcp']);
+  });
+
+  it('routes every server path to the hosted Worker and applies its database migrations', () => {
+    const config = Bun.TOML.parse(readFileSync(new URL('../../packages/myco-server/wrangler.toml', import.meta.url), 'utf8')) as {
+      d1_databases: unknown[]; assets: { run_worker_first: string[] };
+    };
+    expect(config.d1_databases).toContainEqual(expect.objectContaining({ binding: 'MYCO_DB', migrations_dir: 'migrations' }));
+    const patterns = config.assets.run_worker_first;
+    for (const { path } of [...ROUTES, ...RETIRED_ROUTES]) {
+      expect({ path, owned: isOwnedPath(path, patterns) }).toEqual({ path, owned: true });
+    }
+  });
+
   it('refuses credential-free access to protected routes; public enrollment grants nothing without admitted evidence', async () => {
     for (const r of ROUTES.filter((x) => x.auth !== 'public' && x.auth !== 'enroll')) {
       const res = await worker.fetch(withSource(r.path, { method: r.method, body: r.method === 'GET' ? undefined : '{}' }), env());
