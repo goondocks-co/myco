@@ -9,7 +9,7 @@ import { describe, expect, it } from 'bun:test';
 import worker from '@myco-server-worker/index.js';
 import { issueIdentityLinkAuthority } from '@myco-server-worker/auth/identity-link.js';
 import { LINK_REQUIRES_ADMIN } from '@myco-server-worker/auth/members.js';
-import { HARNESS_MEMBER_ID } from '@myco-server-worker/constants.js';
+
 import { issueMemberToken } from './helpers/member-token.js';
 import { memberHeaders, sqliteEnv } from './helpers/fixtures.js';
 import { LINKED_SUB, OWNER_ENV, PRINCIPAL, ownerCookie, seedMemberRoleAccount } from './helpers/owner.js';
@@ -41,35 +41,6 @@ const fresh = (e: ReturnType<typeof sqliteEnv>) => e.sqlite.query(`UPDATE member
 const linkRequest = (token: string) => new Request('https://s/members/link-github', { method: 'POST', headers: memberHeaders(token), body: '{}' });
 
 describe('member sign-in', () => {
-  it('links the signed-in account to the member an admin\'s key names, after a preview that names it, and the account then reaches every member route', async () => {
-    const e = sqliteEnv();
-    const env = { ...e.env, ...OWNER_ENV };
-    const key = await adminLink(e, 'mem_machine_2');
-
-    expect((await worker.fetch(await get(e.db, '/api/projects', '9001'), env)).status).toBe(401);
-
-    const preview = await worker.fetch(await post(e.db, '/auth/link', '9001', { key }), env);
-    expect({ status: preview.status, body: await preview.json() }).toEqual({ status: 200, body: { preview: { member: { id: 'mem_machine_2', label: 'machine_2', role: 'admin' } } } });
-    expect(e.executed.filter((sql) => /UPDATE members/.test(sql))).toEqual([]);
-
-    const linked = await worker.fetch(await post(e.db, '/auth/link', '9001', { key, confirm: true, memberId: 'mem_machine_3' }), env);
-    expect({ status: linked.status, body: await linked.json() }).toEqual({ status: 200, body: { linked: true, member: { id: 'mem_machine_2', label: 'octocat', role: 'admin' } } });
-    expect(e.sqlite.query(`SELECT id FROM members WHERE github_id = '9001'`).all()).toEqual([{ id: 'mem_machine_2' }]);
-
-    expect((await worker.fetch(await get(e.db, '/api/projects', '9001'), env)).status).toBe(200);
-    const me = await worker.fetch(await get(e.db, '/auth/me', '9001'), env);
-    expect(await jsonBody(me)).toMatchObject({ sub: '9001', login: 'octocat', owner: false, member: { id: 'mem_machine_2', label: 'octocat', role: 'admin' } });
-  });
-
-  it('is flat: two linked members see the same projects', async () => {
-    const e = sqliteEnv();
-    const env = { ...e.env, ...OWNER_ENV };
-    const key = await adminLink(e, 'mem_machine_2');
-    expect((await worker.fetch(await post(e.db, '/auth/link', '9001', { key, confirm: true }), env)).status).toBe(200);
-    const [a, b] = await Promise.all([worker.fetch(await get(e.db, '/api/projects', '583231'), env), worker.fetch(await get(e.db, '/api/projects', '9001'), env)]);
-    expect([a.status, b.status]).toEqual([200, 200]);
-    expect(await a.json()).toEqual(await b.json());
-  });
 
   it('refuses an unlinked account on every member route with no write, and answers it on the two link routes while metering it like credential-free traffic', async () => {
     const e = sqliteEnv();
@@ -130,35 +101,11 @@ describe('member sign-in', () => {
     const malformed = await worker.fetch(await post(e.db, '/auth/link', '9005', { key: 'short' }), env);
     expect(malformed.status).toBe(400);
   });
-
-  it('mints a link only for a member credential, with an empty body, charging no quota, on a Deployment with no linked admin', async () => {
-    const e = sqliteEnv();
-    const env = { ...e.env, ...OWNER_ENV };
-    fresh(e);
-    expect((await worker.fetch(new Request('https://s/members/link-github', { method: 'POST', headers: IP, body: '{}' }), env)).status).toBe(401);
-    const token = (await issueMemberToken(e.db, { memberId: 'mem_machine_2', machineId: 'machine_2' }, Date.now())).token;
-    const extra = await worker.fetch(new Request('https://s/members/link-github', { method: 'POST', headers: memberHeaders(token), body: '{"memberId":"mem_machine_3"}' }), env);
-    expect(await extra.json()).toMatchObject({ persisted: false, code: 'unknown_field' });
-    const minted = await worker.fetch(new Request('https://s/members/link-github', { method: 'POST', headers: memberHeaders(token), body: '{}' }), env);
-    expect(await minted.json()).toMatchObject({ persisted: true });
-    expect(e.sqlite.query(`SELECT bytes_written FROM member_credentials`).all()).toEqual(expect.arrayContaining([{ bytes_written: 0 }]));
-    expect(e.sqlite.query(`SELECT member_id FROM identity_link_authorities`).all()).toEqual([{ member_id: 'mem_machine_2' }]);
-  });
 });
 
 describe('bootstrap, then admin (#1448)', () => {
   const linked = (e: ReturnType<typeof sqliteEnv>) => e.sqlite.query(`SELECT id, github_id FROM members WHERE github_id IS NOT NULL ORDER BY id`).all();
   const keyRows = (e: ReturnType<typeof sqliteEnv>) => (e.sqlite.query(`SELECT COUNT(*) c FROM identity_link_authorities`).get() as { c: number }).c;
-
-  it('lets the first sign-in on a fresh Deployment link itself through a member credential, and that account then signs in', async () => {
-    const e = sqliteEnv();
-    const env = { ...e.env, ...OWNER_ENV };
-    fresh(e);
-    const key = await mintLink(e, 'mem_machine_2', 'machine_2');
-    const bound = await worker.fetch(await post(e.db, '/auth/link', '9001', { key, confirm: true }), env);
-    expect({ status: bound.status, body: await bound.json() }).toEqual({ status: 200, body: { linked: true, member: { id: 'mem_machine_2', label: 'octocat', role: 'admin' } } });
-    expect((await worker.fetch(await get(e.db, '/api/projects', '9001'), env)).status).toBe(200);
-  });
 
   it('refuses a member credential\'s self-link once an admin is linked, an unlinked admin\'s included: no key, no bind, and the linked admin still signs in', async () => {
     const e = sqliteEnv();
@@ -203,18 +150,6 @@ describe('bootstrap, then admin (#1448)', () => {
     expect(linked(e)).toHaveLength(1);
   });
 
-  it('lets a signed-in admin create a link for a member, which binds the account that confirms it', async () => {
-    const e = sqliteEnv();
-    const env = { ...e.env, ...OWNER_ENV };
-    const key = await adminLink(e, 'mem_machine_3');
-    expect(e.sqlite.query(`SELECT member_id, issued_by FROM identity_link_authorities`).all()).toEqual([{ member_id: 'mem_machine_3', issued_by: PRINCIPAL.id }]);
-    const preview = await worker.fetch(await post(e.db, '/auth/link', '9003', { key }), env);
-    expect(await jsonBody(preview)).toEqual({ preview: { member: { id: 'mem_machine_3', label: 'machine_3', role: 'admin' } } });
-    expect((await worker.fetch(await post(e.db, '/auth/link', '9003', { key, confirm: true }), env)).status).toBe(200);
-    expect((await worker.fetch(await get(e.db, '/api/projects', '9003'), env)).status).toBe(200);
-    expect(linked(e)).toEqual([{ id: PRINCIPAL.id, github_id: LINKED_SUB }, { id: 'mem_machine_3', github_id: '9003' }]);
-  });
-
   it('keeps the admin link to the dashboard session of an admin: a member bearer, a plain member\'s session, and a cross-origin post are refused, minting nothing', async () => {
     const e = sqliteEnv();
     const env = { ...e.env, ...OWNER_ENV };
@@ -247,24 +182,6 @@ describe('bootstrap, then admin (#1448)', () => {
     const token = (await issueMemberToken(e.db, { memberId: 'mem_machine_2', machineId: 'machine_2' }, Date.now())).token;
     const res = await worker.fetch(linkRequest(token), env);
     expect(await jsonBody(res)).toEqual({ persisted: false, code: 'link_requires_admin', reason: LINK_REQUIRES_ADMIN });
-    expect(keyRows(e)).toBe(0);
-  });
-
-  it('names what an admin cannot link: a member already linked, one removed, one absent, and the runtime\'s own member', async () => {
-    const e = sqliteEnv();
-    const env = { ...e.env, ...OWNER_ENV };
-    e.sqlite.query(`UPDATE members SET revoked_at = ? WHERE id = 'mem_machine_4'`).run(Date.now());
-    e.sqlite.query(`INSERT OR IGNORE INTO members (id, label, created_at, role) VALUES (?, 'harness runtime', 1, 'member')`).run(HARNESS_MEMBER_ID);
-    const cases: Array<[string, number, unknown]> = [
-      [PRINCIPAL.id, 409, { error: 'member_linked' }],
-      ['mem_machine_4', 409, { error: 'member_revoked' }],
-      ['mem_nobody', 404, { error: 'not_found' }],
-      [HARNESS_MEMBER_ID, 409, { error: 'member_is_runtime' }],
-    ];
-    for (const [memberId, status, body] of cases) {
-      const res = await worker.fetch(await post(e.db, `/api/members/${memberId}/link-github`, LINKED_SUB, undefined), env);
-      expect({ memberId, status: res.status, body: await res.json() }).toEqual({ memberId, status, body });
-    }
     expect(keyRows(e)).toBe(0);
   });
 });

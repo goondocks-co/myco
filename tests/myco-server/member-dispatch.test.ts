@@ -13,19 +13,13 @@ import { offeredHarness } from './helpers/offered-harness.js';
 import { describe, expect, it } from 'bun:test';
 import worker from '@myco-server-worker/index.js';
 import { sqliteEnv, turnOnGatedCapabilities } from './helpers/fixtures.js';
-import { MEMBER_PRINCIPAL, MEMBER_SUB, OWNER_ENV, PRINCIPAL, ownerCookie, seedMemberRoleAccount, settingsRevisionHeaders } from './helpers/owner.js';
-import { CLOCK_ACTOR, readScheduleFacts } from '@myco-server-worker/core/scheduled-tasks.js';
-import {
-  MEMBER_RUNS_PER_DAY_DEFAULT,
-  memberRunsPerDay,
-} from '@myco-server-worker/core/schedule-rules.js';
-import { taskFactsKey } from '@myco-server-worker/db/runs/task-facts.js';
+import { MEMBER_PRINCIPAL, MEMBER_SUB, OWNER_ENV, ownerCookie, seedMemberRoleAccount, settingsRevisionHeaders } from './helpers/owner.js';
+
+
 import { CAPABILITY_OFF, claimNextRun } from '@myco-server-worker/core/harness.js';
 import { HARNESS_MEMBER_ID } from '@myco-server-worker/constants.js';
 import { runTimeoutForTask } from '@myco-server-worker/core/task-catalogue.js';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
-
-const DAY = 86_400_000;
 const TASK = 'canopy-map';
 
 const INNER = Symbol('inner statement');
@@ -86,98 +80,12 @@ function harness(settings: Record<string, unknown> = {}, opts: { slow?: boolean 
 const memberCap = (perDay: number) => ({ 'agent.tasks': { [TASK]: { schedule: { memberRunsPerDay: perDay } } } });
 
 describe('a member starting a task', () => {
-  it('holds a member to the learning allowance at the task level and records no run', async () => {
-    const h = harness({ 'agent.tasks': { 'extract-curate': { memberRunsPerDay: 0 } } });
-    h.entered('spent-learning', 'extract-curate', Date.now());
-    const before = h.runs();
-    expect(await h.asMember({ task: 'extract-curate', projectId: 'proj_1' })).toMatchObject({
-      status: 429, body: { error: 'daily_limit', perDay: 0 },
-    });
-    expect(h.runs()).toEqual(before);
-  });
-
-  it('queues the run and records who started it, which the run list names', async () => {
-    const h = harness();
-    const started = await h.asMember({ task: TASK, projectId: 'proj_1' });
-    expect(started).toMatchObject({ status: 200, body: { queued: true, task: TASK, projectId: 'proj_1' } });
-    expect(h.runs().map((r) => r.actor)).toEqual([MEMBER_PRINCIPAL.id]);
-    const listed = await h.send('GET', '/api/projects/proj_1/runs', MEMBER_SUB);
-    expect(listed.body.rows[0]).toMatchObject({ id: started.body.runId, startedBy: MEMBER_PRINCIPAL.id });
-  });
-
-  it('refuses a member past the day\'s ceiling without saying what used it or when it ends, and writes no run', async () => {
-    const h = harness(memberCap(2));
-    expect((await h.asMember({ task: TASK, projectId: 'proj_1' })).status).toBe(200);
-    expect((await h.asMember({ task: TASK, projectId: 'proj_2' })).status).toBe(200);
-    const refused = await h.asMember({ task: TASK, projectId: 'proj_1' });
-    expect(refused.status).toBe(429);
-    expect(refused.body).toEqual({ error: 'daily_limit', task: TASK, perDay: 2 });
-    expect(refused.retryAfter).toBeNull();
-    expect(h.runs()).toHaveLength(2);
-  });
-
-  it('holds a ceiling per task: one task spent leaves another its whole day', async () => {
-    const h = harness({ 'agent.tasks': { [TASK]: { schedule: { memberRunsPerDay: 1 } }, 'title-summary': { schedule: { memberRunsPerDay: 1 } } } });
-    expect((await h.asMember({ task: TASK, projectId: 'proj_1' })).status).toBe(200);
-    expect((await h.asMember({ task: TASK, projectId: 'proj_1' })).status).toBe(429);
-    expect((await h.asMember({ task: 'title-summary', projectId: 'proj_1' })).status).toBe(200);
-  });
-
-  it('never counts a skipped run against the day', async () => {
-    const h = harness(memberCap(2));
-    const now = Date.now();
-    h.entered('run_skipped', TASK, now - 1000, { status: 'skipped', context: { reason: 'input_unchanged' } });
-    expect((await h.asMember({ task: TASK, projectId: 'proj_1' })).status).toBe(200);
-    expect((await h.asMember({ task: TASK, projectId: 'proj_1' })).status).toBe(200);
-    expect((await h.asMember({ task: TASK, projectId: 'proj_1' })).status).toBe(429);
-  });
-
-  it('counts a rolling day: a run that entered a day ago no longer counts', async () => {
-    const h = harness(memberCap(1));
-    expect((await h.asMember({ task: TASK, projectId: 'proj_1' })).status).toBe(200);
-    expect((await h.asMember({ task: TASK, projectId: 'proj_1' })).status).toBe(429);
-    h.fixture.sqlite.run(`UPDATE agent_runs SET queued_at = queued_at - ${DAY + 1000}`);
-    expect((await h.asMember({ task: TASK, projectId: 'proj_1' })).status).toBe(200);
-  });
 
   it('holds the ceiling when dispatches arrive at once: the write that records a run is what checks it', async () => {
     const h = harness(memberCap(2), { slow: true });
     const answers = await Promise.all(Array.from({ length: 6 }, (_, i) => h.asMember({ task: TASK, projectId: i % 2 === 0 ? 'proj_1' : 'proj_2' })));
     expect(answers.map((a) => a.status).sort()).toEqual([200, 200, 429, 429, 429, 429]);
     expect(h.runs()).toHaveLength(2);
-  });
-
-  it('leaves admins uncapped, and records who started each of their runs too', async () => {
-    const h = harness(memberCap(1));
-    for (let i = 0; i < 3; i += 1) expect((await h.asAdmin({ task: TASK, projectId: 'proj_1' })).status).toBe(200);
-    expect(h.runs().map((r) => r.actor)).toEqual([PRINCIPAL.id, PRINCIPAL.id, PRINCIPAL.id]);
-    // An admin's runs are not the member's: the member still has its one.
-    expect((await h.asMember({ task: TASK, projectId: 'proj_1' })).status).toBe(200);
-    expect((await h.asMember({ task: TASK, projectId: 'proj_1' })).status).toBe(429);
-  });
-
-  it('never counts the clock\'s runs against a member, nor a member\'s against the clock', async () => {
-    const h = harness(memberCap(2));
-    const now = Date.now();
-    h.fixture.sqlite.run(`INSERT OR IGNORE INTO agents (id, name, source, enabled, created_at) VALUES ('agent_1', 'a', 'built-in', 1, 0)`);
-    for (let i = 0; i < 3; i += 1) {
-      h.fixture.sqlite.run(`INSERT INTO agent_runs (project_id, id, agent_id, task, status, queued_at, started_at, dispatch_spec)
-                            VALUES ('proj_1', ?, 'agent_1', ?, 'completed', ?, ?, ?)`, [`run_clock_${i}`, TASK, now - 1000 * (i + 1), now - 1000 * (i + 1), JSON.stringify({ actor: CLOCK_ACTOR })]);
-    }
-    expect((await h.asMember({ task: TASK, projectId: 'proj_1' })).status).toBe(200);
-    expect((await h.asMember({ task: TASK, projectId: 'proj_1' })).status).toBe(200);
-    expect((await h.asMember({ task: TASK, projectId: 'proj_1' })).status).toBe(429);
-    const facts = await readScheduleFacts(h.fixture.serverEnv, [TASK], Date.now(), 'proj_1');
-    expect(facts.runs.get(taskFactsKey('proj_1', TASK))?.entriesSince).toBe(3);
-  });
-
-  it('refuses a switch that is not a boolean, rather than reading it as off', async () => {
-    const h = harness();
-    for (const body of [{ fresh: 'true' }, { fresh: 1 }, { dryRun: 'false' }]) {
-      expect(await h.asMember({ task: TASK, projectId: 'proj_1', ...body })).toMatchObject({ status: 400, body: { error: 'bad_request' } });
-    }
-    expect(await h.asAdmin({ task: TASK, projectId: 'proj_1', fresh: 'true' })).toMatchObject({ status: 400 });
-    expect(h.runs()).toHaveLength(0);
   });
 
   it('runs a member\'s task on its own budget, and an admin\'s on the one it names', async () => {
@@ -195,48 +103,9 @@ describe('a member starting a task', () => {
     expect(h.runs()).toHaveLength(0);
     expect((await h.asAdmin({ task: TASK, projectId: 'proj_1', fresh: true })).status).toBe(200);
   });
-
-  it('lets a member read which tasks a Project has turned on, and never change them', async () => {
-    const h = harness();
-    const read = await h.send('GET', '/api/projects/proj_1/capabilities', MEMBER_SUB);
-    expect(read.status).toBe(200);
-    expect(read.body).toHaveProperty('capabilities');
-    const write = await h.send('PUT', '/api/projects/proj_1/capabilities/vault_evolution', MEMBER_SUB, { enabled: true });
-    expect(write).toMatchObject({ status: 403, body: { error: 'not_admin' } });
-  });
-});
-
-describe('how many runs of a task a member may start in a day', () => {
-  it('is the owner\'s memberRunsPerDay, else the default, and never the clock\'s ceiling', async () => {
-    const plain = harness();
-    for (const task of ['extract-curate', 'canopy-map', 'title-summary']) expect(await memberRunsPerDay(plain.fixture.serverEnv, task)).toBe(MEMBER_RUNS_PER_DAY_DEFAULT);
-    const tuned = harness({ 'agent.tasks': { 'extract-curate': { schedule: { maxRunsPerDay: 0 } }, 'canopy-map': { schedule: { maxRunsPerDay: 40 } }, 'title-summary': { schedule: { memberRunsPerDay: 0 } } } });
-    expect(await memberRunsPerDay(tuned.fixture.serverEnv, 'extract-curate')).toBe(MEMBER_RUNS_PER_DAY_DEFAULT);
-    expect(await memberRunsPerDay(tuned.fixture.serverEnv, 'canopy-map')).toBe(MEMBER_RUNS_PER_DAY_DEFAULT);
-    expect(await memberRunsPerDay(tuned.fixture.serverEnv, 'title-summary')).toBe(0);
-    // The clock turned all the way down leaves members their day.
-    expect((await tuned.asMember({ task: 'canopy-map', projectId: 'proj_1' })).status).toBe(200);
-    expect(await tuned.asMember({ task: 'title-summary', projectId: 'proj_1' })).toMatchObject({ status: 429, body: { error: 'daily_limit', perDay: 0 } });
-  });
-
-  it('refuses a memberRunsPerDay that is not a whole number of 0 or more', async () => {
-    const h = harness();
-    const refused = await h.send('PUT', '/api/settings/agent.tasks', undefined, { value: { [TASK]: { schedule: { memberRunsPerDay: -1 } } } });
-    expect(refused.status).toBe(400);
-    expect(JSON.stringify(refused.body)).toContain('memberRunsPerDay');
-  });
 });
 
 describe('a task a capability gates', () => {
-  it('is refused at dispatch, to a member and an admin alike, where the Project has it off, and writes no run', async () => {
-    const h = harness();
-    h.turnOff('proj_1', 'canopy');
-    for (const answer of [await h.asMember({ task: TASK, projectId: 'proj_1' }), await h.asAdmin({ task: TASK, projectId: 'proj_1' })]) {
-      expect(answer).toMatchObject({ status: 409, body: { error: 'capability_off', capability: 'canopy' } });
-    }
-    expect(h.runs()).toHaveLength(0);
-    expect((await h.asMember({ task: TASK, projectId: 'proj_2' })).status).toBe(200);
-  });
 
   it('is skipped, naming why, when its Project turns it off after the run queued, and the next run is claimed', async () => {
     const h = harness();

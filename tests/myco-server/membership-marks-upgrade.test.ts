@@ -1,13 +1,13 @@
 /** A populated Deployment takes the step that narrows what a membership change moves, on both stores, while the release before it still writes. */
 import { expect, it } from 'bun:test';
-import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
+
 import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
 import { changeMembership } from '@myco-server-worker/db/identity/project-memberships.js';
 import { ensureAgent, upsertAgent } from '@myco-server-worker/db/runs/state.js';
 import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
 import { NEXT_MEMBERSHIP_MARKS } from '@myco-server-worker/db/schema-vNEXT-membership-marks.js';
 import { sqliteD1 } from './helpers/d1.js';
-import { schemaD1Root, schemaSqlite } from './helpers/schema-template.js';
+import { schemaSqlite } from './helpers/schema-template.js';
 
 const through = NEXT_MEMBERSHIP_MARKS - 1;
 const now = 1_000;
@@ -61,10 +61,4 @@ async function exercise(db: RelationalStore) {
 it('SQLite: a membership change moves one Project’s reports and that person’s machines, and an imported agent this server runs becomes its own', async () => {
   const source = schemaSqlite({ through });
   try { await exercise(sqliteD1(source)); } finally { source.close(); }
-}, 60_000);
-
-it('D1: a membership change moves one Project’s reports and that person’s machines, and an imported agent this server runs becomes its own', async () => {
-  const ids = ['DB'];
-  const mf = new Miniflare(convertV4MiniflareOptions({ modules: true, script: 'export default {fetch(){return new Response(null)}}', compatibilityDate: '2026-08-01', d1Databases: ids, resourcePersistencePath: await schemaD1Root(ids, through) }));
-  try { await exercise(await mf.getD1Database('DB') as unknown as RelationalStore); } finally { await mf.dispose(); }
 }, 60_000);

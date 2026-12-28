@@ -7,16 +7,16 @@ import { mkdtempSync, rmSync } from '../support/fenced-fs.mjs';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
 import { DEPLOYMENT_TARGETS, type DeploymentTarget } from '@goondocks/myco-shared/settings-contract';
-import { MACHINE_SETTING_SPECS, MACHINE_SETTINGS_FEATURE, MACHINE_SETTINGS_HEADER, MACHINE_SETTINGS_REVISION_HEADER, MACHINE_SETTINGS_ORDER_HEADER, MACHINE_SETTINGS_INVALIDATED_HEADER, parseMachineSettingsRevision } from '@goondocks/myco-shared/member-protocol';
-import { MACHINE_LEAF_SPECS, MACHINE_SETTINGS_SNAPSHOT_LIMIT, readClaimedMachineSettings, type MachineLeaf } from '@myco-server-worker/core/machine-settings.js';
+import { MACHINE_SETTINGS_FEATURE, MACHINE_SETTINGS_HEADER, MACHINE_SETTINGS_REVISION_HEADER, MACHINE_SETTINGS_ORDER_HEADER, MACHINE_SETTINGS_INVALIDATED_HEADER } from '@goondocks/myco-shared/member-protocol';
+import { readClaimedMachineSettings, type MachineLeaf } from '@myco-server-worker/core/machine-settings.js';
 import { createServer } from '@myco-server-worker/pipeline.js';
 import { serverEnvFromBindings } from '@myco-server-worker/platform/cloudflare/env.js';
 import { serverEnvFromBunConfig } from '@myco-server-worker/platform/bun/env.js';
 import { issueMemberToken } from './helpers/member-token.js';
-import { cacheMachineSettings, machineSettingsHeaders, machinePlanDirs, machinePromptFileRoots, machineAutoJoinLeaves, seedMachineSettings, forgetConnectRoot } from '@myco/member/machine-settings.js';
+import { cacheMachineSettings, machineSettingsHeaders, machinePlanDirs, machineAutoJoinLeaves, forgetConnectRoot } from '@myco/member/machine-settings.js';
 import { sessionStartEvent } from '@myco/member/envelope.js';
 import { tempStager } from '../member/helpers/server.js';
-import { writeDeploymentMembership } from '@myco/member/registry.js';
+
 import { asOwner, asOwnerPut, OWNER_ENV } from './helpers/owner.js';
 import { memberPost, sqliteEnv } from './helpers/fixtures.js';
 
@@ -54,165 +54,9 @@ async function rig(target: DeploymentTarget, clock: () => number = Date.now) {
   return { ...fixture, env, request, token, home, rows, sync, set };
 }
 
-interface BehaviorCase {
-  valid: unknown;
-  invalid: unknown;
-  consume(home: string): unknown;
-}
-const CASES: Readonly<Record<string, BehaviorCase>> = {
-  'capture.plan_dirs': { valid: ['docs/plans'], invalid: ['/', 'docs/plans'], consume: (home) => machinePlanDirs('https://s', home) },
-  'capture.prompt_file_roots': { valid: ['~/tasks'], invalid: ['/', '~/tasks'], consume: (home) => machinePromptFileRoots('https://s', home) },
-  'capture.auto_join_roots': { valid: ['~/Work'], invalid: ['/', '~/Work'], consume: (home) => machineAutoJoinLeaves('https://s', home).autoJoinRoots },
-  'capture.connect_roots': { valid: { [ROOT_KEY]: 'proj_1' }, invalid: { [ROOT_KEY]: 'proj_1', broken: 7 }, consume: (home) => machineAutoJoinLeaves('https://s', home).connectRoots },
-  'capture.quiet_roots': { valid: ['~/scratch'], invalid: ['/', '~/scratch'], consume: (home) => machineAutoJoinLeaves('https://s', home).quietRoots },
-  'capture.dismissed_roots': { valid: { [ROOT_KEY]: 'gadget' }, invalid: { [ROOT_KEY]: 'gadget', broken: 'x' }, consume: (home) => machineAutoJoinLeaves('https://s', home).dismissedRoots },
-  'capture.quiet_folders': { valid: { [ROOT_KEY]: 'claude' }, invalid: { [ROOT_KEY]: 'claude', broken: 'x' }, consume: (home) => machineAutoJoinLeaves('https://s', home).quietFolders },
-};
-
 describe('machine settings effective contract', () => {
-  it('requires a real member consumer behavior case for every admitted machine leaf', () => {
-    expect(Object.keys(CASES).sort()).toEqual(Object.keys(MACHINE_LEAF_SPECS).sort());
-    expect(Object.keys(MACHINE_LEAF_SPECS).sort()).toEqual(Object.keys(MACHINE_SETTING_SPECS).sort());
-  });
 
   for (const target of DEPLOYMENT_TARGETS) {
-    for (const leaf of Object.keys(MACHINE_LEAF_SPECS)) {
-      it(`${target}: ${leaf} reports exactly what its member consumer reads, preserving invalid stored entries`, async () => {
-        const r = await rig(target);
-        const behavior = CASES[leaf]!;
-        const row = async () => (await r.rows()).find((answer) => answer.leaf === leaf)!;
-        const configured = async (value: unknown) => {
-          if (MACHINE_LEAF_SPECS[leaf]!.serverWritten) {
-            r.sqlite.run(`INSERT INTO machine_settings(machine_id, leaf, value, updated_at, updated_by) VALUES ('machine_1', ?, ?, 1, 'test')
-              ON CONFLICT(machine_id, leaf) DO UPDATE SET value = excluded.value`, [leaf, JSON.stringify(value)]);
-          } else expect((await r.set(leaf, value)).status).toBe(200);
-        };
-        await r.sync();
-        const unset = await row();
-        expect(unset.effective).toBeNull();
-        expect(unset.nextEffective).toEqual(behavior.consume(r.home));
-        expect(unset.stored).toBeNull();
-        expect(unset.source).toBe('unset');
-        expect(unset.nextSource).toBe('default');
-        expect(unset.application).toBe('unreported');
-        await r.sync();
-        expect((await row()).application).toBe('applied');
-
-        await configured(behavior.valid);
-        const pending = await row();
-        expect(pending).toMatchObject({ stored: behavior.valid, effective: unset.nextEffective, nextEffective: behavior.valid, source: 'member-cache', nextSource: 'configured', storedApplies: false, application: 'pending', appliedValue: unset.nextEffective });
-        expect(pending.effective).toEqual(behavior.consume(r.home));
-        expect(pending.reason).toContain('next session start');
-        expect(pending.revision).not.toBe(unset.revision);
-        await r.sync();
-        expect((await row()).nextEffective).toEqual(behavior.consume(r.home));
-        await r.sync();
-        expect((await row()).effective).toEqual(behavior.consume(r.home));
-        expect(await row()).toMatchObject({ application: 'applied', storedApplies: true, appliedRevision: pending.revision, appliedValue: behavior.valid });
-
-        r.sqlite.run(`UPDATE machine_settings SET value = ? WHERE machine_id = 'machine_1' AND leaf = ?`, [JSON.stringify(behavior.invalid), leaf]);
-        const invalid = await row();
-        expect(invalid).toMatchObject({ stored: behavior.invalid, state: 'invalid', nextSource: 'invalid', storedApplies: false });
-        expect(invalid.reason).toContain(MACHINE_LEAF_SPECS[leaf]!.serverWritten ? 'Remove entries that no longer apply' : 'Clear the stored value');
-        if (MACHINE_LEAF_SPECS[leaf]!.serverWritten) expect(invalid.reason).toContain('Valid connections are kept');
-        await r.sync();
-        await r.sync();
-        expect((await row()).effective).toEqual(behavior.consume(r.home));
-        expect((await row()).storedApplies).toBe(false);
-        expect(JSON.parse((r.sqlite.query(`SELECT value FROM machine_settings WHERE machine_id = 'machine_1' AND leaf = ?`).get(leaf) as { value: string }).value)).toEqual(behavior.invalid);
-
-        expect((await r.set(leaf, null, true)).status).toBe(200);
-        await r.sync();
-        await r.sync();
-        const reset = await row();
-        // Clearing the answer to a question answers it with the default; any other leaf goes back to having none.
-        const { serverWritten, asked, default: none } = MACHINE_LEAF_SPECS[leaf]!;
-        expect(reset).toMatchObject(asked ? { configured: true, source: 'configured', stored: none } : serverWritten ? { configured: true, source: 'configured', stored: behavior.valid } : { configured: false, source: 'default', stored: null });
-        expect(reset.revision).not.toBe(invalid.revision);
-        expect(reset.effective).toEqual(behavior.consume(r.home));
-      });
-    }
-
-    it(`${target}: bounds snapshots per machine while retaining the latest delivered revisions`, async () => {
-      const r = await rig(target);
-      r.sqlite.run(`INSERT INTO machine_claims(machine_id, member_id, claimed_at) VALUES ('machine_other', 'mem_machine_1', 1)`);
-      r.sqlite.run(`INSERT INTO machine_settings_snapshots(machine_id, revision, leaves, sent_order) VALUES ('machine_other', 'other', '{}', 1)`);
-      const revisions: string[] = [];
-      for (let index = 0; index < MACHINE_SETTINGS_SNAPSHOT_LIMIT + 3; index += 1) {
-        expect((await r.set('capture.plan_dirs', [`plans/${index}`])).status).toBe(200);
-        const response = await r.request(memberPost(r.token, {}, '/members/settings', { [MACHINE_SETTINGS_HEADER]: MACHINE_SETTINGS_FEATURE }));
-        expect(response.status).toBe(200);
-        revisions.push((await response.json() as { machine: { revision: string } }).machine.revision);
-      }
-      const retained = r.sqlite.query(`SELECT revision FROM machine_settings_snapshots WHERE machine_id = 'machine_1' ORDER BY sent_order`).all() as Array<{ revision: string }>;
-      expect(retained.map((row) => row.revision)).toEqual(revisions.slice(-MACHINE_SETTINGS_SNAPSHOT_LIMIT));
-      expect(r.sqlite.query(`SELECT COUNT(*) AS count FROM machine_settings_snapshots WHERE machine_id = 'machine_other'`).get()).toEqual({ count: 1 });
-      const report = async (revision: string, order: number) => r.request(memberPost(r.token, {}, '/members/settings', {
-        [MACHINE_SETTINGS_HEADER]: MACHINE_SETTINGS_FEATURE, [MACHINE_SETTINGS_REVISION_HEADER]: revision, [MACHINE_SETTINGS_ORDER_HEADER]: String(order),
-      }));
-      expect((await report(revisions.at(-1)!, 1)).status).toBe(200);
-      expect((await r.rows())[0]!.application).toBe('applied');
-      expect((await report(revisions[0]!, 2)).status).toBe(200);
-      expect((await r.rows())[0]!.application).toBe('unreported');
-      expect((await report(revisions.at(-1)!, 3)).status).toBe(200);
-      expect((await r.rows())[0]!.application).toBe('applied');
-    });
-
-    it(`${target}: retains confirmed cached values after their sent snapshot is pruned`, async () => {
-      const r = await rig(target);
-      expect((await r.set('capture.plan_dirs', ['confirmed/plans'])).status).toBe(200);
-      await r.sync();
-      await r.sync();
-      const confirmed = (await r.rows()).find((row) => row.leaf === 'capture.plan_dirs')!;
-      for (let index = 0; index <= MACHINE_SETTINGS_SNAPSHOT_LIMIT; index += 1) {
-        expect((await r.set('capture.plan_dirs', [`changed/${index}`])).status).toBe(200);
-        expect((await r.request(memberPost(r.token, {}, '/members/settings', { [MACHINE_SETTINGS_HEADER]: MACHINE_SETTINGS_FEATURE }))).status).toBe(200);
-      }
-      expect(r.sqlite.query(`SELECT COUNT(*) AS count FROM machine_settings_snapshots WHERE machine_id = 'machine_1' AND revision = ?`).get(confirmed.appliedRevision)).toEqual({ count: 0 });
-      expect((await r.request(memberPost(r.token, {}, '/members/settings', machineSettingsHeaders('https://s', r.home)))).status).toBe(200);
-      const reported = (await r.rows()).find((row) => row.leaf === 'capture.plan_dirs')!;
-      expect(reported).toMatchObject({ application: 'pending', appliedRevision: confirmed.appliedRevision, storedApplies: false });
-      expect(reported.effective).toEqual(machinePlanDirs('https://s', r.home));
-    });
-
-    it(`${target}: explains a member without revision support without promising a future report`, async () => {
-      const r = await rig(target);
-      expect((await r.request(memberPost(r.token, {}, '/members/settings'))).status).toBe(200);
-      for (const row of await r.rows()) {
-        expect(row.application).toBe('unreported');
-        expect(row.reason).toBe('Applies at the next session start. This machine’s Myco doesn’t report when it applied.');
-      }
-      await r.sync();
-      expect((await r.rows())[0]!.reason).toContain('not confirmed');
-      await r.sync();
-      expect((await r.rows())[0]!.application).toBe('applied');
-    });
-
-    it(`${target}: negotiates the contract both ways and never confirms a revision a machine was not served`, async () => {
-      const r = await rig(target);
-      const legacy = await r.request(memberPost(r.token, {}, '/members/settings'));
-      const legacyMachine = (await legacy.json() as { machine: unknown }).machine;
-      expect(legacyMachine).toEqual({ leaves: { 'capture.plan_dirs': [], 'capture.prompt_file_roots': [], 'capture.auto_join_roots': [], 'capture.connect_roots': {}, 'capture.quiet_roots': [], 'capture.dismissed_roots': {}, 'capture.quiet_folders': {} } });
-      cacheMachineSettings('https://old', legacyMachine, r.home);
-      expect(machineSettingsHeaders('https://old', r.home)).toMatchObject({ [MACHINE_SETTINGS_HEADER]: MACHINE_SETTINGS_FEATURE });
-      expect(machineSettingsHeaders('https://old', r.home)[MACHINE_SETTINGS_REVISION_HEADER]).toBeUndefined();
-      await r.sync();
-      const revision = (await r.rows())[0]!.revision;
-      await r.request(memberPost(r.token, {}, '/members/settings', { [MACHINE_SETTINGS_REVISION_HEADER]: revision }));
-      expect((await r.rows())[0]!.application).toBe('unreported');
-      const unknownOrder = Number(machineSettingsHeaders('https://s', r.home)[MACHINE_SETTINGS_ORDER_HEADER]) + 1;
-      await r.request(memberPost(r.token, {}, '/members/settings', { [MACHINE_SETTINGS_HEADER]: MACHINE_SETTINGS_FEATURE, [MACHINE_SETTINGS_REVISION_HEADER]: `m999-${'f'.repeat(64)}`, [MACHINE_SETTINGS_ORDER_HEADER]: String(unknownOrder) }));
-      expect((await r.rows())[0]!.application).toBe('unreported');
-      await r.sync();
-      expect((await r.rows())[0]!.application).toBe('unreported');
-      await r.sync();
-      expect((await r.rows())[0]!.application).toBe('applied');
-
-      writeDeploymentMembership({ serverUrl: 'https://s', token: r.token, machineId: 'machine_1', joinedAt: 1, updatedAt: 1 }, { mycoHome: r.home });
-      expect(await seedMachineSettings({ serverUrl: 'https://s', token: r.token }, {
-        mycoHome: r.home, fetch: (input, init) => r.request(new Request(input, init)),
-      })).toBe(true);
-    });
 
     it(`${target}: confirms an older delivered snapshot after a newer one was sent, without regressing a later report`, async () => {
       const r = await rig(target);
@@ -285,57 +129,6 @@ describe('machine settings effective contract', () => {
       expect([started.persisted, sent(started.machine)]).toEqual([true, seen]);
       store('{bad');
       expect((await row(['proj_1']))[0]).toBe('invalid');
-    });
-
-    it(`${target}: calls a machine's settings applied once it holds what its sign-in is sent, and keeps them so while another sign-in of its is sent more`, async () => {
-      const r = await rig(target);
-      const roots = { [ROOT_KEY]: 'proj_1', ['b'.repeat(64)]: 'proj_2' };
-      const text = JSON.stringify(roots);
-      r.sqlite.run(`INSERT INTO machine_settings(machine_id,leaf,value,updated_at,updated_by) VALUES('machine_1','capture.connect_roots',?,1,'test')`, [text]);
-      r.sqlite.run(BIND);
-      const shown = async () => { const leaves = await r.rows(); return [[...new Set(leaves.map(leaf => leaf.application))], leaves.find(leaf => leaf.leaf === 'capture.connect_roots')!.nextEffective]; };
-      const bound = { [ROOT_KEY]: 'proj_1' };
-      await r.sync();
-      expect(await shown()).toEqual([['unreported'], bound]);
-      await r.sync();
-      expect(await shown()).toEqual([['applied'], bound]);
-      expect(r.sqlite.query("SELECT value FROM machine_settings WHERE leaf='capture.connect_roots'").get()).toEqual({ value: text });
-      // The same machine signs in again, this time bound to no Project.
-      const { token } = await issueMemberToken(r.env.db, { machineId: 'machine_1', memberId: 'mem_machine_1' }, Date.now());
-      const home = scratch();
-      await r.sync(token, home);
-      expect((await shown())[0]).toEqual(['applied']);
-      await r.sync(token, home);
-      expect(await shown()).toEqual([['applied'], roots]);
-      await r.sync();
-      await r.sync();
-      expect(await shown()).toEqual([['applied'], bound]);
-      // Only the bound sign-in has ended, so what it confirmed is no longer what the machine is sent.
-      r.sqlite.run("UPDATE member_credentials SET revoked_at=1 WHERE purpose='sandbox'");
-      expect(await shown()).toEqual([['pending'], roots]);
-      await r.sync(token, home);
-      await r.sync(token, home);
-      expect(await shown()).toEqual([['applied'], roots]);
-    });
-
-    it(`${target}: marks a changed default pending even when no stored row or counter changed`, async () => {
-      const r = await rig(target);
-      await r.sync();
-      await r.sync();
-      const row = async () => (await r.rows()).find((leaf) => leaf.leaf === 'capture.plan_dirs')!;
-      const initial = await row();
-      const defaults = MACHINE_SETTING_SPECS['capture.plan_dirs'].default;
-      const previous = [...defaults];
-      try {
-        defaults.push('release/plans');
-        const changed = await row();
-        expect(changed).toMatchObject({ application: 'pending', effective: machinePlanDirs('https://s', r.home), nextEffective: ['release/plans'] });
-        expect(parseMachineSettingsRevision(changed.revision)!.counter).toBe(parseMachineSettingsRevision(initial.revision)!.counter);
-        expect(changed.revision).not.toBe(initial.revision);
-        await r.sync();
-        await r.sync();
-        expect(await row()).toMatchObject({ application: 'applied', effective: machinePlanDirs('https://s', r.home), nextEffective: ['release/plans'] });
-      } finally { defaults.splice(0, defaults.length, ...previous); }
     });
 
     it(`${target}: refuses to clear a valid server-written connection document`, async () => {

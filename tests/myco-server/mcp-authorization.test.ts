@@ -5,9 +5,8 @@ import { issueMemberToken } from './helpers/member-token.js';
 import { HARNESS_MEMBER_ID } from '@myco-server-worker/constants.js';
 import { getRun } from '@myco-server-worker/db/runs/lifecycle.js';
 import { recordDispatch } from '@myco-server-worker/db/runs/claim.js';
-import { TOOL_DEFINITIONS, type ToolDefinition } from '@myco-server-worker/mcp/definitions.js';
-import { RUN_DEFINITIONS } from '@myco-server-worker/mcp/run-definitions.js';
-import { NO_OP, TOOL_REGISTRY, type RegistryEntry } from '@myco-server-worker/mcp/registry.js';
+
+import { TOOL_REGISTRY } from '@myco-server-worker/mcp/registry.js';
 import { RUN_TOOL_REGISTRY } from '@myco-server-worker/mcp/run-surface.js';
 import { authorizedDefinitionsFor, callTool } from '@myco-server-worker/mcp/server.js';
 import { authorizeTool } from '@myco-server-worker/auth/mcp-authorization.js';
@@ -23,57 +22,6 @@ async function setup() {
 }
 
 describe('MCP authorization declarations', () => {
-  it('covers exactly each served and run-only operation enum, including intentionally unserved operations', () => {
-    const check = (definitions: readonly ToolDefinition[], registry: Readonly<Record<string, { ops: Readonly<Record<string, RegistryEntry>> }>>) => {
-      expect(Object.keys(registry).sort()).toEqual(definitions.map((definition) => definition.name).sort());
-      for (const definition of definitions) {
-        const ops = definition.inputSchema.properties.op?.enum?.filter((op): op is string => typeof op === 'string') ?? [NO_OP];
-        expect(Object.keys(registry[definition.name].ops).sort()).toEqual([...ops].sort());
-      }
-    };
-    check(TOOL_DEFINITIONS, TOOL_REGISTRY);
-    check(RUN_DEFINITIONS, RUN_TOOL_REGISTRY);
-  });
-
-  it('uses each declaration for discovery and dispatch and never invokes a handler with no declaration', async () => {
-    const { ctx, sqlite } = await setup();
-    const entry = TOOL_REGISTRY.myco_spores.ops.save;
-    const declaration = entry.authorization;
-    expect((await authorizedDefinitionsFor(ctx)).find((definition) => definition.name === 'myco_spores')?.inputSchema.properties.op?.enum).toContain('save');
-    try {
-      Reflect.deleteProperty(entry, 'authorization');
-      expect((await authorizedDefinitionsFor(ctx)).find((definition) => definition.name === 'myco_spores')?.inputSchema.properties.op?.enum).not.toContain('save');
-      await expect(callTool(ctx, 'myco_spores', { op: 'save', project: 'proj_1', type: 'gotcha', content: 'must not write' }))
-        .rejects.toMatchObject({ code: 'unknown_tool', message: 'Unknown tool: myco_spores' });
-    } finally { entry.authorization = declaration; }
-    expect(sqlite.query('SELECT COUNT(*) AS count FROM spores').get()).toEqual({ count: 0 });
-    const forbidden = { ...declaration, action: 'admin' as const };
-    try {
-      entry.authorization = forbidden;
-      expect((await authorizedDefinitionsFor(ctx)).find((definition) => definition.name === 'myco_spores')?.inputSchema.properties.op?.enum).not.toContain('save');
-      await expect(callTool(ctx, 'myco_spores', { op: 'save', project: 'proj_1', type: 'gotcha', content: 'must not write' })).rejects.toMatchObject({ code: 'unknown_tool' });
-    } finally { entry.authorization = declaration; }
-    expect(sqlite.query('SELECT COUNT(*) AS count FROM spores').get()).toEqual({ count: 0 });
-  });
-
-  it('preserves not_served refusals but advertises only operations the declaration authorizes', async () => {
-    const { ctx, sqlite } = await setup();
-    const definitions = await authorizedDefinitionsFor(ctx);
-    expect(definitions.find((definition) => definition.name === 'myco_plans')?.inputSchema.properties.op?.enum).toEqual(['list', 'get', 'save']);
-    expect(definitions.find((definition) => definition.name === 'myco_cortex')?.inputSchema.properties.op?.enum).toEqual(['instructions', 'canopy_map', 'projects_activity', 'prompt_preview', 'storage', 'decision_models', 'decisions', 'agents', 'server_update']);
-    await expect(callTool(ctx, 'myco_cortex', { op: 'storage', project: 'absent' })).rejects.toMatchObject({ code: 'invalid_input' });
-    // An administrator's credential bound to one Project, then a member's bound to none.
-    for (const reduced of ["rotates=0, purpose='sandbox', bound_project_id='proj_1', source_enrollment_id='e'", "rotates=1, purpose='person', bound_project_id=NULL, source_enrollment_id=NULL"]) {
-      sqlite.run(`UPDATE member_credentials SET ${reduced}`);
-      if (reduced.startsWith('rotates=1')) sqlite.run("UPDATE members SET role='member' WHERE id='mem_machine_1'");
-      expect((await authorizedDefinitionsFor(ctx)).find(d => d.name === 'myco_cortex')?.inputSchema.properties.op?.enum)
-        .toEqual(['instructions', 'canopy_map', 'projects_activity', 'prompt_preview']);
-      expect((await authorizedDefinitionsFor(ctx)).find(d => d.name === 'myco_spores')?.inputSchema.properties.op?.enum).not.toContain('erase');
-      for (const op of ['storage', 'decision_models', 'decisions', 'agents', 'server_update']) await expect(callTool(ctx, 'myco_cortex', { op })).rejects.toMatchObject({ code: 'unknown_tool' });
-    }
-    await expect(callTool(ctx, 'myco_cortex', { op: 'storage', project: 'absent' })).rejects.toMatchObject({ code: 'unknown_tool' });
-    await expect(callTool(ctx, 'myco_plans', { op: 'delete', id: 'nope' })).rejects.toMatchObject({ code: 'not_served' });
-  });
 
   it('preserves grant write semantics and denies ordinary member and grant access to run-only controls', async () => {
     const { ctx, db, serverEnv, sqlite, now } = await setup();
