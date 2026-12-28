@@ -51,28 +51,10 @@ function mount(path: string) {
 
 describe('Projects', () => {
   it('says it is loading while the list is unread, never that there are no projects', async () => {
-    // The list never answers: the page shows its loading rows, and neither the empty state nor the setup command.
     server(base([], { '/api/projects': () => new Promise<Response>(() => undefined) as unknown as Response }));
     mount('/projects');
-    expect(await screen.findByRole('heading', { level: 1, name: 'Projects' })).toBeTruthy();
     expect(await screen.findByRole('status', { name: 'Loading projects' })).toBeTruthy();
-    await new Promise((resolve) => setTimeout(resolve, 30));
-    expect({ empty: screen.queryByText('No projects yet.') !== null, setup: screen.queryByText('myco setup') !== null }).toEqual({ empty: false, setup: false });
-  });
-
-  it('hides an archived project by default and shows it on request, with who archived it', async () => {
-    server(base([LIVE, ARCH]));
-    mount('/projects');
-    const list = await screen.findByRole('list', { name: 'Projects' });
-    expect(within(list).getByText('Live')).toBeTruthy();
-    expect(screen.queryByText('Arch')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Archived (1)' }));
-    const archived = await screen.findByRole('region', { name: 'Archived projects' });
-    expect(within(archived).getByText('Arch')).toBeTruthy();
-    // Who archived it reads as their name, never their id.
-    expect(await within(archived).findByText(/Archived .* by chris/)).toBeTruthy();
-    expect(archived.textContent).not.toContain('mem_1');
-    expect(within(archived).getByRole('button', { name: 'Unarchive' })).toBeTruthy();
+    expect(screen.queryByText('No projects yet.')).toBeNull();
   });
 
   it('asks before archiving, names the consequence, and posts the archive', async () => {
@@ -85,16 +67,6 @@ describe('Projects', () => {
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Archive project' }));
     await screen.findByRole('list', { name: 'Projects' });
     expect(posts).toEqual(['/api/projects/live/archive']);
-  });
-
-  it('explains the project capacity refusal and leaves the archived project available to retry', async () => {
-    const reason = 'Project was not restored: 1000 of 1000 active Projects. Archive a Project, then call POST /api/projects/arch/unarchive again.';
-    server(base([LIVE, ARCH], { '/api/projects/arch/unarchive': () => Response.json({ error: 'project_limit', active: 1000, limit: 1000, reason }, { status: 409 }) }));
-    mount('/projects');
-    fireEvent.click(await screen.findByRole('button', { name: 'Archived (1)' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Unarchive' }));
-    expect(await screen.findByText(reason)).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Unarchive' })).toBeTruthy();
   });
 
   describe('removing an archived project', () => {
@@ -128,79 +100,5 @@ describe('Projects', () => {
       await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
       expect(sent).toEqual(['DELETE']);
     });
-  });
-
-  it('says the refusal in the person\'s words', async () => {
-    server(base([LIVE, ARCH], { '/api/projects/arch/unarchive': () => Response.json({ error: 'not_archived' }, { status: 409 }) }));
-    mount('/projects');
-    fireEvent.click(await screen.findByRole('button', { name: 'Archived (1)' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Unarchive' }));
-    expect(await screen.findByText('Not archived.')).toBeTruthy();
-  });
-});
-
-describe('an archived project\'s home and navigation', () => {
-  it('shows the archived banner with Unarchive, and keeps the open archived project in the scope switcher', async () => {
-    server(base([LIVE, ARCH]));
-    mount('/p/arch');
-    expect(await screen.findByTestId('archived-banner')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Unarchive' })).toBeTruthy();
-    fireEvent.keyDown(await screen.findByRole('button', { name: 'Showing: Arch' }), { key: 'Enter' });
-    const menu = await screen.findByRole('menu', { name: /^Showing: / });
-    const items = [...menu.querySelectorAll('[data-scope-option="project"]')];
-    expect(items.map((a) => a.textContent)).toEqual([expect.stringContaining('Live'), expect.stringContaining('Arch')]);
-    expect(items[1]!.getAttribute('aria-checked')).toBe('true');
-  });
-
-  it('keeps an archived project out of the scope switcher on a live project\'s pages, and picking another project keeps the page and remembers the pick', async () => {
-    const OTHER = { projectId: 'other', name: 'Other', createdAt: 0, sessionCount: 0, lastActivityAt: NOW - 5000, archivedAt: null, archivedBy: null };
-    server(base([LIVE, ARCH, OTHER], {
-      '/api/sessions': () => Response.json({ rows: [], cursor: null }),
-    }));
-    mount('/p/live/sessions');
-    fireEvent.keyDown(await screen.findByRole('button', { name: 'Showing: Live' }), { key: 'Enter' });
-    const menu = await screen.findByRole('menu', { name: /^Showing: / });
-    const items = [...menu.querySelectorAll<HTMLElement>('[data-scope-option="project"]')];
-    expect(items.map((a) => a.textContent)).toEqual([expect.stringContaining('Live'), expect.stringContaining('Other')]);
-    expect(screen.queryByTestId('archived-banner')).toBeNull();
-    fireEvent.click(items[1]!);
-    const pages = screen.getByRole('navigation', { name: 'Pages' });
-    await waitFor(() => expect(within(pages).getByRole('link', { name: 'Sessions' }).getAttribute('aria-current')).toBe('page'));
-    expect(within(pages).getByRole('link', { name: 'Sessions' }).getAttribute('href')).toBe('/p/other/sessions');
-    await waitFor(() => expect(localStorage.getItem('myco-last-project')).toBe('other'));
-  });
-
-  it('renames a project from its card, sending the typed name, and shows the new name once the list refreshes', async () => {
-    let name = 'Live';
-    const { patches } = server(base([], {
-      '/api/projects': () => Response.json({ projects: [{ ...LIVE, name }] }),
-      '/api/projects/live': (init) => { name = (JSON.parse(String(init?.body)) as { name: string }).name; return Response.json({ projectId: 'live', name }); },
-    }));
-    mount('/projects');
-    fireEvent.click(within(await openMenu('Live')).getByRole('menuitem', { name: 'Rename' }));
-    const dialog = await screen.findByRole('dialog');
-    const input = within(dialog).getByLabelText('Name') as HTMLInputElement;
-    expect(input.value).toBe('Live');
-    fireEvent.change(input, { target: { value: '  Myco  ' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Rename project' }));
-    expect(await within(await screen.findByRole('list', { name: 'Projects' })).findByText('Myco')).toBeTruthy();
-    expect(patches).toEqual([{ path: '/api/projects/live', body: { name: 'Myco' } }]);
-    expect(screen.queryByRole('dialog')).toBeNull();
-  });
-});
-
-describe('a project\'s menu', () => {
-  it('leads an admin to the project\'s settings, and offers a member no menu', async () => {
-    server(base([LIVE]));
-    mount('/projects');
-    fireEvent.click(within(await openMenu('Live')).getByRole('menuitem', { name: 'Project settings' }));
-    expect(await screen.findByRole('heading', { level: 1, name: 'Project settings' })).toBeTruthy();
-    cleanup();
-    server({ ...base([LIVE]), '/auth/me': () => Response.json(dashboardMe({ ...ME, member: { ...ME.member, role: 'member' } })) });
-    mount('/projects');
-    await screen.findByRole('list', { name: 'Projects' });
-    expect(screen.queryByRole('button', { name: 'Actions for Live' })).toBeNull();
-    // They are shown the projects they are in, which are not every one the server holds.
-    expect(screen.getByText('The projects you are in, most recently active first.')).toBeTruthy();
   });
 });

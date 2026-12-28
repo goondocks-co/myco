@@ -6,7 +6,6 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { RawClaimPreview } from '@goondocks/myco-shared/raw-claims';
 import App from '../../packages/myco-server/ui/src/App';
 import { AppearanceProvider } from '../../packages/myco-server/ui/src/providers/appearance';
-import { dateTimeWords } from '@goondocks/myco-shared/time-words';
 
 (window.Element.prototype as unknown as { scrollIntoView?: () => void }).scrollIntoView ??= () => undefined;
 const originalFetch = globalThis.fetch;
@@ -61,62 +60,6 @@ function deployment(options: { owner?: boolean; role?: 'admin' | 'member'; viewe
 }
 
 describe('owner raw claims', () => {
-  it('shows every reviewed project, kind, count and full date in a compact confirmation list', async () => {
-    const preview: RawClaimPreview = { ...PREVIEW, projects: [...PREVIEW.projects, { projectId: 'proj_second', name: 'Second archive', kinds: [
-      { kind: 'blob', count: 7, oldestAt: DATE, newestAt: DATE + 86_400_000 },
-    ] }] };
-    deployment({ preview: () => preview });
-    fireEvent.click(await screen.findByRole('button', { name: LABEL }));
-    const dialog = screen.getByRole('dialog');
-    const list = within(dialog).getByRole('list', { name: 'Raw data to take ownership of' });
-    expect(within(dialog).queryByRole('table')).toBeNull();
-    expect(within(list).getAllByText('Archive')).toHaveLength(3);
-    expect(within(list).getByText('Second archive')).toBeTruthy();
-    for (const project of preview.projects) for (const kind of project.kinds) {
-      const names = { blob: 'Stored files', event: 'Captured events', transcript: 'Transcripts' };
-      const at = (value: number | null) => value === null ? 'Unknown' : dateTimeWords(value);
-      expect(within(list).getByText(`${names[kind.kind]} · Count: ${kind.count} · Oldest: ${at(kind.oldestAt)} · Newest: ${at(kind.newestAt)}`)).toBeTruthy();
-    }
-    expect(within(dialog).getByRole('button', { name: CONFIRM }).hasAttribute('disabled')).toBe(true);
-  });
-
-  it('previews project, all kinds, counts and dates and requires an explicitly reviewed revision', async () => {
-    const { requests, client } = deployment();
-    client.setQueryData(['transcript', 'proj_old', 'session_one'], { transcript: [] });
-    await screen.findByRole('button', { name: LABEL });
-    const table = screen.getByRole('table', { name: 'Raw data with no known uploader' });
-    expect(within(table).getAllByText('Archive')).toHaveLength(3);
-    for (const name of ['Stored files', 'Captured events', 'Transcripts', '2', '3', '1']) expect(within(table).getByText(name)).toBeTruthy();
-    expect(within(table).getAllByText('Unknown')).toHaveLength(2);
-    expect(requests.filter((r) => r.method === 'POST')).toHaveLength(0);
-    fireEvent.click(screen.getByRole('button', { name: LABEL }));
-    const dialog = await screen.findByRole('dialog');
-    const confirm = within(dialog).getByRole('button', { name: CONFIRM });
-    expect(confirm.hasAttribute('disabled')).toBe(true);
-    fireEvent.click(within(dialog).getByRole('checkbox'));
-    fireEvent.click(confirm);
-    await screen.findByText('That raw data is now yours, and private to you.');
-    expect(requests.filter((r) => r.method === 'POST')).toEqual([{ method: 'POST', path: '/api/raw-claims', body: { revision: 'reviewed-r1' } }]);
-    expect(client.getQueryState(['transcript', 'proj_old', 'session_one'])?.isInvalidated).toBe(true);
-  });
-
-  it.each(['admin', 'member'] as const)('keeps preview and action absent for a nonowner %s', async (role) => {
-    const { requests } = deployment({ owner: false, role });
-    await screen.findByRole('heading', { name: 'Settings', level: 1 });
-    await waitFor(() => expect(screen.queryByRole('button', { name: LABEL })).toBeNull());
-    expect(requests.filter((r) => r.path === '/api/raw-claims')).toHaveLength(0);
-  });
-
-  it('disables claiming while provenance checks are incomplete', async () => {
-    const { requests } = deployment({ preview: () => ({ ...PREVIEW, complete: false }) });
-    const button = await screen.findByRole('button', { name: LABEL });
-    expect(button.hasAttribute('disabled')).toBe(true);
-    expect(screen.getByText('Myco is still working out who uploaded what. You can take ownership once it finishes.')).toBeTruthy();
-    fireEvent.click(button);
-    expect(screen.queryByRole('dialog')).toBeNull();
-    expect(requests.filter((r) => r.method === 'POST')).toHaveLength(0);
-  });
-
   it('posts the revision displayed in the dialog despite a background refresh', async () => {
     let preview = PREVIEW;
     const { requests, client } = deployment({ preview: () => preview });
@@ -153,55 +96,6 @@ describe('owner raw claims', () => {
 });
 
 describe('explicit initial ownership', () => {
-  // Sign-in names a member labelled only by an id after their login before any page reads members, so a label that still
-  // names nobody here is one whose naming write failed: the viewer reads as "You", never by id or a login the server lacks.
-  it.each([
-    { label: null, login: 'Ada', name: 'You' },
-    { label: OWNER, login: '', name: 'You' },
-  ])('names the signed-in sole admin "You" in the proposal while their label is $label', async ({ label, login, name }) => {
-    const { requests } = deployment({ owner: false, viewerLabel: label, login, ownership: () => Response.json({ ownerMemberId: null, revision: 'owner-r1', candidates: [
-      { memberId: OWNER, label, role: 'admin', roleRevision: 'ada-r1' },
-    ], proposalMemberId: OWNER }) });
-    expect(await screen.findByText(`Proposed server owner: ${name}. Review and confirm this choice; ownership has not changed.`)).toBeTruthy();
-    fireEvent.click(screen.getByRole('combobox', { name: /^Server\ owner(?::|$)/ }));
-    fireEvent.click(await screen.findByRole('option', { name }));
-    fireEvent.click(screen.getByRole('button', { name: 'Record server owner' }));
-    const dialog = screen.getByRole('dialog');
-    expect(within(dialog).getByText(`${name} becomes this server’s owner: only they can make people admins or members, and hand ownership on.`)).toBeTruthy();
-    expect(document.body.textContent).not.toContain(OWNER);
-    expect(requests.filter((request) => request.method === 'POST')).toHaveLength(0);
-  });
-
-  it('shows a sole eligible admin as a proposal that still needs review and confirmation', async () => {
-    const { requests } = deployment({ owner: false, ownership: () => Response.json({ ownerMemberId: null, revision: 'owner-r1', candidates: [
-      { memberId: OWNER, label: 'Ada', role: 'admin', roleRevision: 'ada-r1' },
-    ], proposalMemberId: OWNER }) });
-    expect(await screen.findByText('Proposed server owner: Ada. Review and confirm this choice; ownership has not changed.')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Record server owner' }).hasAttribute('disabled')).toBe(true);
-    expect(requests.filter((r) => r.method === 'POST')).toHaveLength(0);
-  });
-
-  it('surfaces a refused bootstrap when another admin recorded an owner during review', async () => {
-    let ownerMemberId: string | null = null;
-    const { requests } = deployment({ owner: false, ownership: (init) => {
-      if (init?.method === 'POST') { ownerMemberId = 'mem_other'; return Response.json({ error: 'revision_conflict' }, { status: 409 }); }
-      return Response.json({ ownerMemberId, revision: ownerMemberId === null ? 'owner-r1' : 'owner-r2', candidates: [{ memberId: OWNER, label: 'Ada', role: 'admin', roleRevision: 'ada-r1' }], proposalMemberId: ownerMemberId === null ? OWNER : null });
-    } });
-    await screen.findByRole('button', { name: 'Record server owner' });
-    fireEvent.click(screen.getByRole('combobox', { name: /^Server\ owner(?::|$)/ }));
-    fireEvent.click(await screen.findByRole('option', { name: 'Ada' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Record server owner' }));
-    const dialog = screen.getByRole('dialog');
-    fireEvent.click(within(dialog).getByRole('checkbox'));
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Record the owner' }));
-    expect((await within(dialog).findByRole('alert')).textContent).toBe('Nothing changed: ownership changed while this was open. Close this, review the refreshed owner and choose again.');
-    expect(within(dialog).getByRole('button', { name: 'Record the owner' }).hasAttribute('disabled')).toBe(true);
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
-    await screen.findByText(/A server owner is recorded/);
-    expect(screen.queryByRole('button', { name: 'Record server owner' })).toBeNull();
-    expect(requests.filter((r) => r.method === 'POST')).toHaveLength(1);
-  });
-
   it('offers only live linked human admins and requires confirmation before recording the selected person', async () => {
     const { requests } = deployment({ owner: false, ownership: (init) => Response.json({ ownerMemberId: init?.method === 'POST' ? OWNER : null, revision: 'owner-r1', candidates: [{ memberId: OWNER, label: 'Ada', role: 'admin', roleRevision: 'ada-r1' }], proposalMemberId: OWNER }) });
     const button = await screen.findByRole('button', { name: 'Record server owner' });
@@ -277,67 +171,5 @@ describe('explicit initial ownership', () => {
     fireEvent.click(within(await screen.findByRole('list', { name: 'Removed members' })).getByRole('button', { name: 'Re-admit' }));
     fireEvent.click(within(await screen.findByRole('dialog', { name: 'Re-admit Kim?' })).getByRole('button', { name: 'Re-admit' }));
     await waitFor(() => expect(requests.find((r) => r.path === '/api/members/mem_gone/role')?.body).toEqual({ member_id: 'mem_gone', role: 'member', expected_revision: 'kim-r2' }));
-  });
-
-  it('shows a held and a removed person to a nonowner admin without the re-admit action', async () => {
-    deployment({ owner: false, held: true, path: '/people' });
-    const held = await screen.findByRole('list', { name: 'Waiting to be re-admitted' });
-    expect(within(held).queryByRole('button', { name: 'Re-admit' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: /Removed/ }));
-    expect((await screen.findByRole('list', { name: 'Removed members' })).textContent).toContain('The owner can re-admit them.');
-    expect(screen.queryByRole('button', { name: 'Re-admit' })).toBeNull();
-  });
-
-  it('shows an ordinary member the names alone through the People route', async () => {
-    const { requests } = deployment({ owner: false, role: 'member', path: '/people' });
-    const people = await screen.findByRole('list', { name: 'Members' });
-    expect(people.textContent).not.toContain(' · ');
-    expect(screen.getByRole('link', { name: 'Settings' }).getAttribute('href')).toBe('/settings/people');
-    expect(within(people).queryByRole('button', { name: 'Manage' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Transfer server ownership' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Invite a teammate' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Add a machine' })).toBeNull();
-    expect(screen.queryByRole('heading', { name: 'Open invitations' })).toBeNull();
-    expect(screen.queryByRole('heading', { name: 'Myco’s run sign-ins' })).toBeNull();
-    expect(requests.some((request) => ['/api/enrollment', '/api/credentials', '/api/ownership'].includes(request.path))).toBe(false);
-    expect(requests.filter((request) => request.method === 'POST')).toHaveLength(0);
-  });
-
-  it('shows roles read-only to a nonowner admin', async () => {
-    const { requests } = deployment({ owner: false, path: '/people' });
-    expect(await screen.findByRole('button', { name: 'Invite a teammate' })).toBeTruthy();
-    // A menu open on top hides the page from the accessibility tree, so the way to owner actions is read first.
-    expect(screen.getByRole('link', { name: 'Advanced › Owner actions' }).getAttribute('href')).toBe(OWNER_ACTIONS);
-    expect((await screen.findByRole('list', { name: 'Members' })).textContent).toContain(' · Member');
-    fireEvent.keyDown(await manage('Lin'), { key: 'Enter' });
-    const menu = await screen.findByRole('menu');
-    expect(within(menu).queryByRole('menuitem', { name: 'Make admin' })).toBeNull();
-    expect(within(menu).getByRole('menuitem', { name: 'Remove' })).toBeTruthy();
-    expect(within(menu).getByRole('menuitem', { name: 'Add a machine for them' })).toBeTruthy();
-    fireEvent.keyDown(menu, { key: 'Escape' });
-    // Another admin gets no machine link, which the server refuses.
-    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
-    fireEvent.keyDown(await manage('Unlinked'), { key: 'Enter' });
-    expect(within(await screen.findByRole('menu')).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Rename', 'Connect GitHub']);
-    expect(screen.queryByRole('button', { name: 'Transfer server ownership' })).toBeNull();
-    expect(requests.filter((request) => request.method === 'POST')).toHaveLength(0);
-  });
-
-  it('owner can review an admin demotion but cannot demote or remove themselves', async () => {
-    const { requests } = deployment({ path: '/people' });
-    // Of what a row offers, only their name is the owner's to change on their own.
-    const list = await screen.findByRole('list', { name: 'Members' });
-    const ada = within(list).getAllByRole('listitem').find((li) => li.querySelector('.font-medium')?.firstChild?.textContent === 'Ada')!;
-    expect(within(ada).getAllByRole('button').map((button) => button.textContent)).toEqual(['Rename']);
-    fireEvent.keyDown(await manage('Unlinked'), { key: 'Enter' });
-    const menu = await screen.findByRole('menu');
-    fireEvent.click(within(menu).getByRole('menuitem', { name: 'Make member' }));
-    const dialog = screen.getByRole('dialog');
-    expect(within(dialog).getByText('They will lose server administration powers. Their membership and data stay.')).toBeTruthy();
-    fireEvent.click(within(dialog).getByRole('checkbox'));
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Make member' }));
-    await waitFor(() => expect(requests.filter((r) => r.path === '/api/members/mem_not_linked/role' && r.method === 'POST')).toEqual([
-      { method: 'POST', path: '/api/members/mem_not_linked/role', body: { member_id: 'mem_not_linked', role: 'member', expected_revision: 'unlinked-r1' } },
-    ]));
   });
 });

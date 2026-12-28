@@ -42,5 +42,3 @@ export const ROUTES: RouteObject[] = [
     }],
   },
 ];
-
-export { routePaths } from './declarations';

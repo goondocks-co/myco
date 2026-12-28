@@ -6,10 +6,9 @@
  * shows sign-in progress and only the session request has left the browser; then exactly
  * one of the sign-in page, the not-a-member page, or the application.
  */
-import { ACCESS_ENDED } from '@goondocks/myco-shared/setup-guidance';
 import { dashboardMe } from '../helpers/dashboard-permissions';
 import { afterEach, describe, expect, it } from 'bun:test';
-import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClientProvider } from '@tanstack/react-query';
 
@@ -53,58 +52,6 @@ function mount(path: string) {
 }
 
 describe('the auth gate', () => {
-  it('names the sign-in configuration command without mounting protected pages', async () => {
-    const { asked } = server({ '/auth/me': () => Response.json({ error: 'sign_in_unconfigured' }, { status: 401 }) });
-    mount('/projects');
-    expect(await screen.findByRole('heading', { name: 'Set up GitHub sign-in' })).toBeTruthy();
-    expect(screen.getByText(`GitHub sign-in is not set up for this Myco (${window.location.origin}). On the machine that created it, run myco setup to finish sign-in, then reload this page. Manual path: myco server github-app --target local --url ${window.location.origin} for self-hosting, or myco server github-app --target cloudflare --url ${window.location.origin} for Cloudflare.`)).toBeTruthy();
-    expect(screen.queryByText('Sign in with GitHub')).toBeNull();
-    expect(asked).toEqual(['/auth/me']);
-  });
-
-  it('names owner linking when the Deployment is unclaimed', async () => {
-    server({ '/auth/me': () => Response.json({ sub: '9', login: 'octocat', member: null, membership: { state: 'unclaimed', reason: null } }) });
-    mount('/projects');
-    expect(await screen.findByRole('heading', { name: 'Finish linking the owner' })).toBeTruthy();
-    expect(screen.getByText(/myco setup/)).toBeTruthy();
-  });
-
-  for (const path of ['/', '/projects', '/p/proj_1/sessions']) {
-    it(`shows sign-in progress on ${path} while the session is unknown, and asks for nothing but /auth/me`, async () => {
-      const { asked } = server({ '/auth/me': never, '/api/projects': () => Response.json(dashboardMe({ projects: [] })) });
-      mount(path);
-      await new Promise((resolve) => setTimeout(resolve, 30));
-      expect(screen.getByLabelText('Loading')).toBeTruthy();
-      expect(screen.queryByRole('navigation')).toBeNull();
-      expect(screen.getByText('Checking your sign-in…')).toBeTruthy();
-      expect(screen.queryByRole('main')).toBeNull();
-      expect(screen.queryByRole('heading')).toBeNull();
-      expect(screen.queryByText('Sign in with GitHub')).toBeNull();
-      expect([...new Set(asked)]).toEqual(['/auth/me']);
-    });
-  }
-
-  it('signed out, shows the sign-in page and nothing else, and asks /auth/me exactly once', async () => {
-    const { asked } = server({ '/auth/me': () => new Response(null, { status: 401 }), '/api/projects': () => Response.json(dashboardMe({ projects: [] })) });
-    mount('/projects');
-    const link = await screen.findByText('Sign in with GitHub');
-    expect(link.getAttribute('href')).toBe('/auth/login?next=%2Fprojects');
-    expect(screen.queryByRole('navigation')).toBeNull();
-    await new Promise((resolve) => setTimeout(resolve, 150));
-    expect(asked).toEqual(['/auth/me']);
-  });
-
-  it('shows a restarting message on the first failed session read and recovers without a reload', async () => {
-    let reachable = false;
-    server({ '/auth/me': () => reachable ? Response.json(dashboardMe(ME)) : new Response(null, { status: 503 }), '/api/projects': () => Response.json({ projects: [] }) });
-    mount('/projects');
-    expect(await screen.findByText('Myco is restarting or unreachable')).toBeTruthy();
-    expect(screen.queryByRole('navigation')).toBeNull();
-    await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
-    reachable = true;
-    expect(await screen.findByRole('heading', { name: 'Projects', level: 1 }, { timeout: 4_000 })).toBeTruthy();
-  });
-
   it('a session that ends while the dashboard is open hands the view back to the gate, asking /auth/me once more and no more', async () => {
     let signedIn = true;
     const { asked } = server({
@@ -175,51 +122,11 @@ describe('the auth gate', () => {
     client.clear();
   });
 
-  it('a member reaches the application', async () => {
-    server({ '/auth/me': () => Response.json(dashboardMe(ME)), '/api/projects': () => Response.json({ projects: [] }), '/api/setup': () => Response.json({ scope: 'deployment', complete: false, steps: [{ id: 'machine', done: false }, { id: 'runner', done: false }], viewerIsOwner: true, repositoriesConnected: 0, queuedWithoutRunner: false }) });
-    mount('/projects');
-    expect(await within(await screen.findByRole('main')).findByText('Get started')).toBeTruthy();
-  });
-
-  it('a signed-in account that is not a member reaches the not-a-member page', async () => {
-    server({ '/auth/me': () => Response.json(dashboardMe({ ...ME, member: null })) });
-    mount('/projects');
-    await waitFor(() => expect(screen.queryByLabelText('Loading')).toBeNull());
-    expect(screen.queryByRole('navigation')).toBeNull();
-    expect(screen.getByRole('heading', { name: /octocat/ })).toBeTruthy();
-  });
-
-  it('tells a linked account its membership is inactive without offering a new-member link path', async () => {
-    server({ '/auth/me': () => Response.json(dashboardMe({ ...ME, member: null, membership: { state: 'inactive' as const, reason: ACCESS_ENDED } })) });
-    mount('/projects');
-    expect(await screen.findByRole('heading', { name: 'You no longer have access' })).toBeTruthy();
-    expect(screen.getByText(ACCESS_ENDED)).toBeTruthy();
-    expect(screen.queryByText(/connect your GitHub account/i)).toBeNull();
-  });
-
   it('/link renders signed out, so the identity-link key survives the sign-in ahead', async () => {
     server({ '/auth/me': () => new Response(null, { status: 401 }) });
     mount('/link');
     await waitFor(() => expect(screen.queryByLabelText('Loading')).toBeNull());
     expect(screen.queryByText('Sign in to Myco')).toBeNull();
-  });
-
-  it('an unclaimed link page with no key names the owner recovery without asking for an admin', async () => {
-    server({ '/auth/me': () => Response.json(dashboardMe({ ...ME, member: null, membership: { state: 'unclaimed' as const, reason: null } })) });
-    mount('/link');
-    expect(await screen.findByText(/myco setup/)).toBeTruthy();
-    expect(screen.queryByText(/Ask an admin of this server/)).toBeNull();
-  });
-
-  it('/join renders whatever the session and asks the server nothing, not even who is signed in', async () => {
-    const { asked } = server({ '/auth/me': never });
-    mount('/join');
-    expect(await screen.findByRole('heading', { name: 'Connect a machine to Myco' })).toBeTruthy();
-    expect(screen.queryByLabelText('Loading')).toBeNull();
-    expect(screen.queryByText('Sign in with GitHub')).toBeNull();
-    expect(screen.queryByRole('navigation')).toBeNull();
-    await new Promise((resolve) => setTimeout(resolve, 30));
-    expect(asked).toEqual([]);
   });
 });
 

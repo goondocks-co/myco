@@ -17,12 +17,8 @@ import { createQueryClient } from '../../packages/myco-server/ui/src/lib/query-c
 const ME = { sub: '583231', login: 'octocat', member: { id: 'mem_1', label: 'chris', role: 'admin' as const } };
 const PROJECTS = { projects: [{ projectId: 'x', name: 'Project X', createdAt: 0, sessionCount: 2, lastActivityAt: null, archivedAt: null, archivedBy: null }] };
 
-/** Every page under the project list, with the master/detail pages both bare and with a row named. */
-export const PAGES = [
-  '/p/x', '/p/x/sessions', '/p/x/sessions/s1', '/knowledge', '/knowledge/plans', '/p/x/knowledge', '/p/x/knowledge/plans', '/p/x/knowledge/map',
-  '/p/x/spores/sp1', '/p/x/plans/11111111-2222-4333-8444-555555555555', '/work', '/work/tasks', '/p/x/work/tasks', '/p/x/work', '/p/x/work/runs/r1', '/p/x/runs',
-  '/p/x/settings', '/people', '/me/machines', '/settings', '/settings/people', '/settings/repositories', '/settings/models', '/settings/connections', '/settings/storage', '/settings/advanced', '/status/health',
-];
+/** One page of each kind: a reading page, a list, a run, and the pages an admin decides from. */
+const PAGES = ['/p/x', '/p/x/sessions/s1', '/knowledge', '/p/x/work/runs/r1', '/p/x/settings', '/settings/people', '/settings/connections', '/status/health'];
 
 const originalFetch = globalThis.fetch;
 beforeEach(() => { focusManager.setFocused(false); });

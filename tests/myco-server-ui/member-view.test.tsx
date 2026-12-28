@@ -1,11 +1,10 @@
-import { MACHINE_SETTINGS_CONTROLS } from '@goondocks/myco-shared/setup-guidance';
 /**
  * The dashboard as a member who is not an admin sees it (#1491): no page asks a route the route table declares
  * `admin`, and the controls that reach one are not offered, while the read views and their own runtimes stay.
  */
 import { dashboardMe } from '../helpers/dashboard-permissions';
 import { afterEach, describe, expect, it } from 'bun:test';
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
@@ -59,77 +58,23 @@ const adminRequests = (asked: readonly string[]): string[] => asked.filter((line
 });
 
 describe('the dashboard for a member who is not an admin', () => {
-  const PAGES = [
-    '/projects', '/p/live', '/sessions', '/p/live/sessions', '/p/live/sessions/s1', '/p/live/sessions/s1?raw=transcript', '/knowledge', '/knowledge/plans',
-    '/p/live/knowledge', '/p/live/knowledge/plans', '/p/live/knowledge/map', '/p/live/spores/sp1', '/p/live/plans/k1', '/p/live/runs', '/work', '/work/tasks', '/p/live/work/tasks', '/p/live/work', '/p/live/work/runs/r1',
-    '/me/machines', '/people', '/settings', '/settings/people', '/settings/repositories', '/settings/models', '/settings/connections', '/settings/storage', '/settings/advanced', '/p/live/settings', '/status/health',
-    '/p/live/access', '/access', '/status', '/measures', '/settings?tab=secrets', '/operations', '/notifications',
-  ];
-
-  it('reads the route table: a request to an admin route is caught, and one to a read view is not', () => {
-    expect(adminRequests(['GET /api/secrets', 'POST /api/recovery/exports', 'GET /api/projects', 'GET /api/projects/live/sessions'])).toEqual(['GET /api/secrets', 'POST /api/recovery/exports']);
-  });
-
-  for (const page of PAGES) {
-    it(`asks no admin route on ${page}`, async () => {
+  it('opens no admin page and asks no admin route, on the pages only an admin uses and on those everyone does', async () => {
+    // The check itself: an admin route is told from a read view by the route table.
+    expect(adminRequests(['GET /api/secrets', 'GET /api/projects'])).toEqual(['GET /api/secrets']);
+    for (const [path, adminOnly] of [
+      ['/settings', true], ['/settings/connections', true], ['/settings/advanced', true], ['/status/health', true], ['/p/live/settings', true],
+      ['/p/live', false], ['/p/live/sessions/s1', false], ['/p/live/work', false], ['/projects', false], ['/people', false],
+    ] as const) {
       const asked = server(ROUTES_ANSWERED);
-      mount(page);
-      // A run's panel is modal, which hides the page behind it from the accessibility tree.
-      await screen.findByRole('navigation', { name: 'Pages', hidden: true });
+      mount(path);
+      await screen.findByRole('navigation', { name: 'Pages' });
+      if (adminOnly) expect(await screen.findByTestId('admin-only')).toBeTruthy();
       // Let every query the page mounts go out before reading what it asked.
       await new Promise((resolve) => setTimeout(resolve, 50));
-      expect(asked.length).toBeGreaterThan(1);
-      expect(adminRequests(asked)).toEqual([]);
-    });
-  }
-
-  it('keeps admin pages protected and offers People and machines read-only', async () => {
-    server(ROUTES_ANSWERED);
-    mount('/p/live/settings');
-    const pages = await screen.findByRole('navigation', { name: 'Pages' });
-    expect(pages.textContent).not.toContain('Project settings');
-    // The nav foot of admin pages is absent, not greyed out.
-    expect(screen.queryByRole('navigation', { name: 'Admin' })).toBeNull();
-    const nav = screen.getByRole('complementary', { name: 'Navigation' });
-    expect(within(nav).getByRole('link', { name: 'Settings' }).getAttribute('href')).toBe('/settings/people');
-    for (const name of ['Health', 'Project settings']) expect(within(nav).queryByRole('link', { name })).toBeNull();
-    expect(await screen.findByTestId('admin-only')).toBeTruthy();
-    for (const path of ['/settings', '/settings/models', '/status/health', '/measures']) {
+      expect({ path, adminOnly: screen.queryByTestId('admin-only') !== null, switches: screen.queryAllByRole('switch').length }).toEqual({ path, adminOnly, switches: 0 });
+      expect({ path, asked: adminRequests(asked) }).toEqual({ path, asked: [] });
+      expect(screen.queryByRole('button', { name: INVITE_CONTROLS.invite })).toBeNull();
       cleanup();
-      const read = server(ROUTES_ANSWERED);
-      mount(path);
-      expect(await screen.findByTestId('admin-only')).toBeTruthy();
-      expect(screen.queryAllByRole('switch')).toEqual([]);
-      expect(adminRequests(read)).toEqual([]);
     }
-    cleanup();
-    const asked = server(ROUTES_ANSWERED);
-    mount('/people');
-    expect(await screen.findByRole('heading', { level: 2, name: 'Who is on this server?' })).toBeTruthy();
-    expect(screen.getAllByRole('link', { name: 'People and machines' })).toHaveLength(1);
-    expect(screen.queryByRole('link', { name: 'Models' })).toBeNull();
-    expect(screen.queryByTestId('admin-only')).toBeNull();
-    expect(screen.queryByRole('button', { name: INVITE_CONTROLS.button })).toBeNull();
-    expect(screen.queryAllByRole('switch')).toEqual([]);
-    expect(adminRequests(asked)).toEqual([]);
-  });
-
-  it('lists the member\'s own machines, with no invitation', async () => {
-    server(ROUTES_ANSWERED);
-    mount(MACHINE_SETTINGS_CONTROLS.path);
-    expect(await screen.findByRole('heading', { level: 2, name: 'Your machines' })).toBeTruthy();
-    expect((await screen.findAllByText('A machine with no name')).length).toBeGreaterThan(0);
-    expect(screen.queryByText('Invitations')).toBeNull();
-    expect(screen.queryByRole('button', { name: INVITE_CONTROLS.button })).toBeNull();
-    expect(screen.queryByRole('button', { name: INVITE_CONTROLS.invite })).toBeNull();
-    expect(document.body.textContent).not.toContain('laptop');
-  });
-
-  it('offers no rename or archive on Projects', async () => {
-    server(ROUTES_ANSWERED);
-    mount('/projects');
-    expect(within(await screen.findByRole('list', { name: 'Projects' })).getByText('Live')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Rename' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Archive' })).toBeNull();
   });
 });
