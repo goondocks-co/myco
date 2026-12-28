@@ -58,6 +58,14 @@ describe('myco_outcomes report', () => {
     expect(r.rows()).toMatchObject([{ artifact_id: MASKED_SERVER_VALUE, url: PR + '?label=' + MASKED_SERVER_VALUE }]);
   });
 
+  it('offers a reported address as a link only on github.com itself', async () => {
+    const r = await rig();
+    await r.start(r.t1.token, 's_mine');
+    for (const [artifact_id, url] of [['1', PR], ['2', 'https://github.com:444/o/r/pull/2'], ['3', 'https://github.com.example.com/o/r/pull/3']]) await r.report(r.t1.token, { artifact_id, url });
+    const { body } = await r.page('s_mine');
+    expect(Object.fromEntries(body.rows.map((row: { artifactId: string; linked: boolean }) => [row.artifactId, row.linked]))).toEqual({ 1: true, 2: false, 3: false });
+  });
+
   it('refuses a session the caller may not name — another machine\'s, another Project\'s, a deleted one or an unknown one — and stores nothing', async () => {
     const r = await rig();
     await r.start(r.t1.token, 's_mine');
