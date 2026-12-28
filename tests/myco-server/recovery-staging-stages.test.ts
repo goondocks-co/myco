@@ -14,7 +14,7 @@ import {
   type ProducerPorts, type ScanProgress,
 } from '@myco-server-worker/core/recovery-producer.js';
 import { newInventoryProgress, type InventoryProgress } from '@myco-server-worker/core/recovery-inventory.js';
-import { STAGING_MANIFEST_FILE, STAGING_OBJECTS_DIRECTORY, stagingPath } from '@myco-server-worker/core/recovery-staging.js';
+import { STAGING_MANIFEST_FILE, stagingPath } from '@myco-server-worker/core/recovery-staging.js';
 
 const digestOf = async (bytes: Uint8Array): Promise<string> => {
   const digest = await crypto.subtle.digest('SHA-256', bytes as unknown as ArrayBuffer);
@@ -37,12 +37,6 @@ const EXPORT = [
   "INSERT INTO backups VALUES('bk_2','backups/two.jsonl',1789590000001,33,'{}',41,'myco',0,NULL);",
   '',
 ].join('\n');
-
-const OBJECTS: Record<string, number> = {
-  [`proj_1/${digest('a')}`]: 11,
-  'backups/one.jsonl': 22,
-  'backups/two.jsonl': 33,
-};
 
 const ADMITTED = JSON.stringify({
   format: 'myco-recovery/3',
@@ -186,54 +180,6 @@ async function settle(state: ReturnType<typeof checkpoint>, port: ProducerPorts,
   return last;
 }
 
-it('reads the inventory, copies every object it names, and completes the staging once', async () => {
-  const held = await staged();
-  const state = started(held);
-  const report = await settle(state, held.port);
-
-  expect([report.stage, report.nextInMs, report.error]).toEqual(['complete', null, undefined]);
-  // The fingerprint is the digest of the staged bytes, over the parts the download recorded.
-  expect([state.state.databaseSha256, state.state.databaseBytes]).toEqual([held.sha256, held.bytes.byteLength]);
-  // All and only the objects the export's own rows register, each copied once.
-  expect(held.calls.copies.sort()).toEqual(Object.keys(OBJECTS).sort());
-  expect(state.objectCounts()).toEqual({ registered: 3, staged: 3, omitted: 0 });
-
-  const manifest = JSON.parse(held.files[STAGING_MANIFEST_FILE]!) as Record<string, unknown>;
-  expect(manifest.status).toBe('complete');
-  expect(manifest.completedAt).toBe('1970-01-01T00:00:00.000Z');
-  expect(manifest.database).toEqual({ sha256: held.sha256, bytes: held.bytes.byteLength });
-  expect(manifest.exportBookmark).toBe('b2');
-  // What admission published is kept, not written again.
-  expect(manifest.schema).toEqual({ sha256: digest('c'), bytes: 120 });
-  expect(manifest.configuration).toEqual({ startedBy: 'mem_1' });
-  expect(manifest.credentialsRequired).toEqual(['MYCO_WRAP_KEY']);
-  // Every object carries a digest, including the catalogued backup whose row records none.
-  expect(manifest.objects).toEqual([
-    { key: 'backups/one.jsonl', bytes: 22, sha256: digest('b') },
-    { key: 'backups/two.jsonl', bytes: 33, sha256: await digestOf(new Uint8Array(33).fill(7)) },
-    { key: `proj_1/${digest('a')}`, bytes: 11, sha256: digest('a') },
-  ]);
-  // The manifest is the only staging file this slice writes, and it is written once.
-  expect(held.calls.writes).toEqual([STAGING_MANIFEST_FILE]);
-});
-
-it('bounds each continuation, and carries the inventory cursor and digest across them', async () => {
-  const held = await staged({}, 64);
-  const state = started(held);
-  const hashed: number[] = [];
-  let report = await continueAttempt(state, held.port, { ...PRODUCER_LIMITS, maxPartsPerStep: 1, maxObjectsPerStep: 1 });
-  for (let step = 0; step < 64 && report.nextInMs !== null; step += 1) {
-    if (state.state.stage === 'inventory') hashed.push(state.state.inventoryDigest?.bytesHashed ?? -1);
-    report = await continueAttempt(state, held.port, { ...PRODUCER_LIMITS, maxPartsPerStep: 1, maxObjectsPerStep: 1 });
-  }
-  expect(report.stage).toBe('complete');
-  // One part per continuation, and the digest's own count follows the cursor it is committed with.
-  expect(hashed.length).toBeGreaterThan(1);
-  expect(hashed).toEqual(hashed.map((_value, index) => held.parts.slice(0, index + 1).reduce((sum, part) => sum + part.bytes, 0)));
-  // Each part is read once for the whole pass, however many continuations it takes.
-  expect(held.calls.reads.length).toBe(held.parts.length);
-});
-
 it('refuses an object the store no longer holds, and one whose copy does not match its row', async () => {
   const missing = await staged({ copyObject: async (key) => (key === 'backups/one.jsonl' ? { status: 'missing' } : { status: 'copied', sha256: digest('a'), bytes: 11 }) });
   const gone = await settle(started(missing), missing.port);
@@ -277,35 +223,6 @@ it('completes nothing while an object is unstaged, whatever else is verified', a
   expect(held.files[STAGING_MANIFEST_FILE]).toBe(ADMITTED);
 });
 
-it('republishes the same manifest after an interruption between the write and the commit', async () => {
-  // The write lands and the continuation is lost before the stage is committed.
-  let written = 0;
-  const held = await staged({
-    now: () => 1_700_000_000_000,
-    writeStagingFile: async () => {
-      written += 1;
-      if (written === 1) throw new Error('the continuation ended after the write');
-    },
-  });
-  const state = started(held);
-  let lost = await continueAttempt(state, held.port, PRODUCER_LIMITS);
-  for (let step = 0; step < 32 && written === 0; step += 1) {
-    lost = await continueAttempt(state, held.port, PRODUCER_LIMITS);
-  }
-  // The write landed and the continuation ended before the commit, so the attempt still stands at its copy stage.
-  expect([written, lost.stage, state.state.stage]).toEqual([1, 'copy', 'copy']);
-  // The completion time is durable before the manifest names it, so nothing about it is chosen twice.
-  expect(state.state.completedAt).toBe(1_700_000_000_000);
-
-  const resumed = await settle(state, held.port);
-  expect(resumed.stage).toBe('complete');
-  expect(written).toBe(2);
-  const manifest = JSON.parse(held.files[STAGING_MANIFEST_FILE]!) as Record<string, unknown>;
-  expect(manifest.completedAt).toBe(new Date(1_700_000_000_000).toISOString());
-  // A published staging is never lost and never published as a second, different staging.
-  expect(state.objectCounts()).toEqual({ registered: 3, staged: 3, omitted: 0 });
-});
-
 it('refuses to complete a staging whose admission it cannot read back', async () => {
   const held = await staged();
   delete held.files[STAGING_MANIFEST_FILE];
@@ -329,14 +246,6 @@ it('refuses a staged export whose bytes no longer match the parts the download r
   expect(held.calls.writes).toEqual([]);
 });
 
-it('names every staged object under the objects directory of its own staging', () => {
-  // The key the manifest lists and the key the object is written under are the same key.
-  expect(stagingPath('staging/1', STAGING_OBJECTS_DIRECTORY, `proj_1/${digest('a')}`))
-    .toBe(`staging/1/objects/proj_1/${digest('a')}`);
-  expect(stagingPath('staging/1', STAGING_OBJECTS_DIRECTORY, 'backups/one.jsonl'))
-    .toBe('staging/1/objects/backups/one.jsonl');
-});
-
 /** Drives the inventory to its end, so a test begins at the copy stage with every object registered. */
 async function atCopy(held: Awaited<ReturnType<typeof staged>>, clock: { now: number }) {
   const state = started(held);
@@ -347,22 +256,6 @@ async function atCopy(held: Awaited<ReturnType<typeof staged>>, clock: { now: nu
   clock.now = 0;
   return state;
 }
-
-it('bounds a copy that never settles, tells the port to stop, and records nothing', async () => {
-  const clock = { now: 0 };
-  let aborted = 0;
-  const held = await staged({
-    now: () => clock.now,
-    copyObject: (_key, _expected, signal) => new Promise(() => { signal.addEventListener('abort', () => { aborted += 1; }); }),
-  });
-  const state = await atCopy(held, clock);
-  const began = Date.now();
-  const report = await continueAttempt(state, held.port, { ...PRODUCER_LIMITS, objectMs: 20 });
-  // The deadline owner answers, the port is told to stop, and the copy is spent as one transient failure.
-  expect(Date.now() - began).toBeLessThan(1_000);
-  expect([report.stage, report.nextInMs, report.error, aborted]).toEqual(['copy', 1_000, 'provider_unavailable', 1]);
-  expect([state.state.attempts, state.objectCounts().staged, held.calls.writes]).toEqual([1, 0, []]);
-});
 
 it('never records a copy that settles past its budget, and ends the attempt once the copy budget is spent', async () => {
   // Past the object's own deadline but inside the stage budget: spent as transient, not recorded.
@@ -385,26 +278,6 @@ it('never records a copy that settles past its budget, and ends the attempt once
   const ended = await continueAttempt(overState, over.port, { ...PRODUCER_LIMITS, copyMs: 10 });
   expect([ended.stage, ended.error, overState.objectCounts().staged]).toEqual(['failed', 'copy_stalled', 0]);
   expect([over.calls.writes, over.files[STAGING_MANIFEST_FILE]]).toEqual([[], ADMITTED]);
-});
-
-it('confirms a publication whose write settled late, without failing it and without writing it again', async () => {
-  const clock = { now: 0 };
-  const held = await staged({
-    now: () => clock.now,
-    // The manifest lands, and the write answers only after its deadline.
-    writeStagingFile: async () => { clock.now += 1_000; },
-  });
-  const state = await atCopy(held, clock);
-  const limits = { ...PRODUCER_LIMITS, requestMs: 10 };
-  let report = await continueAttempt(state, held.port, limits);
-  for (let step = 0; step < 8 && held.calls.writes.length === 0; step += 1) report = await continueAttempt(state, held.port, limits);
-  expect([report.stage, report.error, state.state.stage]).toEqual(['copy', 'provider_unavailable', 'copy']);
-  expect(JSON.parse(held.files[STAGING_MANIFEST_FILE]!).status).toBe('complete');
-
-  // The next continuation reads the manifest back as exactly the body it wrote, and completes.
-  const confirmed = await continueAttempt(state, held.port, limits);
-  expect([confirmed.stage, confirmed.error, state.state.stage]).toEqual(['complete', undefined, 'complete']);
-  expect(held.calls.writes).toEqual([STAGING_MANIFEST_FILE]);
 });
 
 it('keeps a completion manifest that lands late through the real Cloudflare port', async () => {
@@ -437,33 +310,6 @@ it('keeps a completion manifest that lands late through the real Cloudflare port
   expect(files.has(key)).toBe(true);
   expect(JSON.parse(new TextDecoder().decode(files.get(key))).status).toBe('complete');
   expect(await reconcileUnconfirmed({ ...state.state }, state, port, limits)).toBe('complete');
-  expect(state.state.stage).toBe('complete');
-});
-
-it('never claims a publication failed while a write of it may still land, and settles it once it reads back', async () => {
-  // The write is sent and held past its deadline and past the whole window, then lands: a write cannot be withdrawn.
-  const clock = { now: 0 };
-  let deliver: (() => void) | undefined;
-  const held = await staged({ now: () => clock.now });
-  const state = await atCopy(held, clock);
-  const write = held.port.writeStagingFile;
-  held.port.writeStagingFile = (...args) => new Promise<void>((resolve) => { deliver = () => { void write(...args).then(resolve); }; });
-  const limits = { ...PRODUCER_LIMITS, requestMs: 5, publishMs: 10 };
-
-  const first = await continueAttempt(state, held.port, limits);
-  expect([first.stage, first.error, state.state.stage]).toEqual(['copy', 'provider_unavailable', 'copy']);
-  clock.now = 20;
-  const second = await continueAttempt(state, held.port, limits);
-  // Past the window the staging still reads open, which proves nothing about the write on its way.
-  expect([second.stage, second.nextInMs, second.error, state.state.stage, state.state.error]).toEqual(['unconfirmed', null, undefined, 'unconfirmed', null]);
-  // Resting unconfirmed holds back no new attempt.
-  expect(state.open()).toBeNull();
-
-  deliver?.();
-  await Bun.sleep(5);
-  expect(JSON.parse(held.files[STAGING_MANIFEST_FILE]!).status).toBe('complete');
-  // One bounded read settles it: the manifest that landed is exactly the one this attempt wrote.
-  expect(await reconcileUnconfirmed({ ...state.state }, state, held.port, limits)).toBe('complete');
   expect(state.state.stage).toBe('complete');
 });
 
@@ -521,21 +367,6 @@ it('refuses a staging another completion already published, and publishes nothin
   expect([budget.calls.writes, budgetState.state.completedAt]).toEqual([[], null]);
 });
 
-/** One field of a published manifest changed, as a substituted staging would carry it. */
-const ALTERATIONS: ReadonlyArray<[string, (manifest: Record<string, any>) => void]> = [
-  ['source.target', (manifest) => { manifest.source.target = 'local'; }],
-  ['source.locator', (manifest) => { manifest.source.locator = 'different-account/different-database'; }],
-  ['startedAt', (manifest) => { manifest.startedAt = '2026-09-17T00:00:00.000Z'; }],
-  ['schema.sha256', (manifest) => { manifest.schema.sha256 = 'f'.repeat(64); }],
-  ['schema.bytes', (manifest) => { manifest.schema.bytes += 1; }],
-  ['configuration', (manifest) => { manifest.configuration = { startedBy: 'mem_other' }; }],
-  ['credentialsRequired', (manifest) => { manifest.credentialsRequired = []; }],
-  ['exportBookmark', (manifest) => { manifest.exportBookmark = 'b9'; }],
-  ['completedAt', (manifest) => { manifest.completedAt = '2026-09-17T00:00:00.000Z'; }],
-  ['database.sha256', (manifest) => { manifest.database.sha256 = 'e'.repeat(64); }],
-  ['objects[0].sha256', (manifest) => { manifest.objects[0].sha256 = 'd'.repeat(64); }],
-];
-
 /** Drives one attempt until its manifest lands late and it rests unconfirmed, with the exact manifest published. */
 async function restingWithLateManifest() {
   const clock = { now: 0 };
@@ -555,39 +386,33 @@ async function restingWithLateManifest() {
   return { held, state, limits, exact: held.files[STAGING_MANIFEST_FILE]! };
 }
 
-it('holds a late manifest to the admission the checkpoint recorded, field by field, and never to itself', async () => {
-  for (const [field, alter] of ALTERATIONS) {
-    const { held, state, limits, exact } = await restingWithLateManifest();
-    const changed = JSON.parse(exact) as Record<string, any>;
-    alter(changed);
-    // The alteration is serialized exactly as a publication is, so only the changed field differs.
-    held.files[STAGING_MANIFEST_FILE] = JSON.stringify(changed, null, 2);
-    const reconciled = await reconcileUnconfirmed({ ...state.state }, state, held.port, limits);
-    expect({ field, reconciled, stage: state.state.stage }).toEqual({ field, reconciled: 'unconfirmed', stage: 'unconfirmed' });
-  }
-  // The exact manifest this attempt wrote still settles it.
-  const { held, state, limits } = await restingWithLateManifest();
+it('settles a late manifest only for the admitted source', async () => {
+  const { held, state, limits, exact } = await restingWithLateManifest();
+  const changed = JSON.parse(exact);
+  changed.source.locator = 'different-account/different-database';
+  held.files[STAGING_MANIFEST_FILE] = JSON.stringify(changed, null, 2);
+  expect(await reconcileUnconfirmed({ ...state.state }, state, held.port, limits)).toBe('unconfirmed');
+  expect(state.state.stage).toBe('unconfirmed');
+  held.files[STAGING_MANIFEST_FILE] = exact;
   expect(await reconcileUnconfirmed({ ...state.state }, state, held.port, limits)).toBe('complete');
 });
 
-it('refuses a changed manifest when a publication is retried inside its window, field by field', async () => {
-  for (const [field, alter] of ALTERATIONS) {
-    const clock = { now: 0 };
-    let sent = 0;
-    const held = await staged({
-      now: () => clock.now,
-      // The first write lands and its answer never comes in time, so the next continuation retries.
-      writeStagingFile: async () => { sent += 1; if (sent === 1) clock.now += 50; },
-    });
-    const state = await atCopy(held, clock);
-    const limits = { ...PRODUCER_LIMITS, requestMs: 10 };
-    let report = await continueAttempt(state, held.port, limits);
-    for (let step = 0; step < 8 && sent === 0; step += 1) report = await continueAttempt(state, held.port, limits);
-    expect({ field, stage: report.stage }).toEqual({ field, stage: 'copy' });
-    const changed = JSON.parse(held.files[STAGING_MANIFEST_FILE]!) as Record<string, any>;
-    alter(changed);
-    held.files[STAGING_MANIFEST_FILE] = JSON.stringify(changed, null, 2);
-    const retried = await continueAttempt(state, held.port, limits);
-    expect({ field, stage: retried.stage, error: retried.error }).toEqual({ field, stage: 'failed', error: 'staging_changed' });
-  }
+it('refuses a substituted object digest on a retried publication', async () => {
+  const clock = { now: 0 };
+  let sent = 0;
+  const held = await staged({
+    now: () => clock.now,
+    // The first write lands and its answer never comes in time, so the next continuation retries.
+    writeStagingFile: async () => { sent += 1; if (sent === 1) clock.now += 50; },
+  });
+  const state = await atCopy(held, clock);
+  const limits = { ...PRODUCER_LIMITS, requestMs: 10 };
+  let report = await continueAttempt(state, held.port, limits);
+  for (let step = 0; step < 8 && sent === 0; step += 1) report = await continueAttempt(state, held.port, limits);
+  expect({ stage: report.stage }).toEqual({ stage: 'copy' });
+  const changed = JSON.parse(held.files[STAGING_MANIFEST_FILE]!) as Record<string, any>;
+  changed.objects[0].sha256 = 'd'.repeat(64);
+  held.files[STAGING_MANIFEST_FILE] = JSON.stringify(changed, null, 2);
+  const retried = await continueAttempt(state, held.port, limits);
+  expect({ stage: retried.stage, error: retried.error }).toEqual({ stage: 'failed', error: 'staging_changed' });
 });

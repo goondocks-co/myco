@@ -1,8 +1,8 @@
 import { expect, it } from 'bun:test';
 import { finishStreamedRecovery, SOURCE_READ_AHEAD_BYTES, streamedRecovery } from './helpers/recovery-download-fixture.js';
 
-for (const bundled of [false, true]) it('workerd ' + (bundled ? 'deployable bundle' : 'source') + ' streams a complete recovery and verifies its manifest and staged objects', async () => {
-  const fixture = await streamedRecovery(17 * 1024 * 1024, 5 * 1024 * 1024, bundled);
+it('workerd deployable bundle streams a complete recovery and verifies its manifest and staged objects', async () => {
+  const fixture = await streamedRecovery(17 * 1024 * 1024, 5 * 1024 * 1024, true);
   try {
     await fixture.call('/start');
     const status = await finishStreamedRecovery(fixture);

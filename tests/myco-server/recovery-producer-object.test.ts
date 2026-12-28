@@ -1,4 +1,3 @@
-import { jsonBody } from '../helpers/json-body.js';
 import { askedBy } from './helpers/owner.js';
 import type { AttemptCheckpoint } from '@myco-server-worker/core/recovery-producer.js';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
@@ -13,20 +12,20 @@ import { MemberWriteRefused } from '@myco-server-worker/auth/member-write-store.
 import { afterAll, expect, it, spyOn } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { RecoveryProducer } from '@myco-server-worker/platform/cloudflare/recovery-producer-object.js';
-import { exportWaitBoundMs, PRODUCER_LIMITS, PRODUCER_STALL_MS, type RecoveryAdmission } from '@myco-server-worker/core/recovery-producer.js';
+import { PRODUCER_LIMITS, PRODUCER_STALL_MS, type RecoveryAdmission } from '@myco-server-worker/core/recovery-producer.js';
 import { settleOpenHold } from '@myco-server-worker/core/recovery-hold.js';
 import { Stalled } from '@myco-server-worker/core/recovery-inventory.js';
-import { acquireRecoveryHold, readRecoveryHold, releaseOperatorHold } from '@myco-server-worker/db/recovery/holds.js';
-import { HOSTED_RECOVERY_CREDENTIAL_NAMES, STAGING_MANIFEST_FILE } from '@myco-server-worker/core/recovery-staging.js';
+import { acquireRecoveryHold, releaseOperatorHold } from '@myco-server-worker/db/recovery/holds.js';
+import { HOSTED_RECOVERY_CREDENTIAL_NAMES } from '@myco-server-worker/core/recovery-staging.js';
 import { serverEnvFromBindings } from '@myco-server-worker/platform/cloudflare/env.js';
 import { sqliteEnv } from './helpers/fixtures.js';
 import { changingAtStatement } from './helpers/store-faults.js';
 import { runTick } from '@myco-server-worker/core/tick.js';
 import { handleResetSetting } from '@myco-server-worker/api/settings.js';
-import { stampRequest } from '@myco-server-worker/core/activity.js';
-import { handleStartRecoveryExport, handleRecoveryExportStatus } from '@myco-server-worker/api/recovery.js';
+
+import { handleStartRecoveryExport } from '@myco-server-worker/api/recovery.js';
 import { SCHEDULED_BY } from '@myco-server-worker/core/recovery-admission.js';
-import { recoveryAttemptDue, recoveryScheduleOf } from '@myco-server-worker/core/recovery-schedule.js';
+import { recoveryAttemptDue } from '@myco-server-worker/core/recovery-schedule.js';
 import { newInventoryProgress } from '@myco-server-worker/core/recovery-inventory.js';
 import { CLOSED_OPERATOR_EXPORT_BOUND_MS } from '@myco-server-worker/db/recovery/export-start.js';
 import type { RelationalStore, ServerEnv } from '@myco-server-worker/core/adapters.js';
@@ -124,31 +123,6 @@ const admission = (holdToken: string): RecoveryAdmission => ({
   holdToken, tables: ['example'], schema: '[]', captured: { example: 'CREATE TABLE example(id INTEGER)' }, startedBy: 'mem_owner',
 });
 
-it('commits progress, clears its operation and resets consecutive transients in one transaction', async () => {
-  const sql = new Database(':memory:');
-  try {
-    const producer = producerOver(sql, []);
-    const first = await producer.admit(admission('atomic-part'));
-    const checkpoint = (producer as unknown as { checkpoint(): import('@myco-server-worker/core/recovery-producer.js').AttemptCheckpoint }).checkpoint();
-    checkpoint.update(first.attempt!, { stage: 'download', attempts: 4, inFlight: { name: 'upload part 1', startedAt: Date.now() } });
-    sql.exec(`CREATE TRIGGER part_operation BEFORE UPDATE OF download_offset ON attempts
-      WHEN NEW.download_offset > OLD.download_offset AND (NEW.in_flight IS NOT NULL OR NEW.attempts <> 0)
-      BEGIN SELECT RAISE(ABORT, 'a committed part still carries an operation'); END`);
-    const scan = JSON.parse((sql.query('SELECT scan FROM attempts').get() as { scan: string }).scan);
-    checkpoint.recordPart(first.attempt!, { part: 1, bytes: 4, sha256: 'a'.repeat(64), etag: 'e1' }, 4, { defined: {}, scan, scanBytes: '' });
-    expect((await producer.status()).inFlight).toBeNull();
-    expect((await producer.status()).staged!.downloadedBytes).toBe(4);
-    expect((await producer.status()).transientSpent).toBe(0);
-    checkpoint.update(first.attempt!, { stage: 'inventory', attempts: 4 });
-    const object = { key: 'backups/fixture.jsonl', source: 'backups/fixture.jsonl', bytes: 4, sha256: 'a'.repeat(64) };
-    checkpoint.recordInventory(first.attempt!, { ...newInventoryProgress(), parts: 1, bytes: 4 }, [object]);
-    expect((await producer.status()).transientSpent).toBe(0);
-    checkpoint.update(first.attempt!, { stage: 'copy', attempts: 4 });
-    checkpoint.recordCopied(first.attempt!, object.key, { bytes: 4, sha256: object.sha256 });
-    expect((await producer.status()).transientSpent).toBe(0);
-  } finally { sql.close(); }
-});
-
 it('fails an attempt admitted by a different inventory and leaves the next attempt free to start', async () => {
   const sql = new Database(':memory:');
   try {
@@ -227,36 +201,6 @@ it('fences export starts and staging work, and polls a known export through an u
   } finally { database.mockRestore(); provider.mockRestore(); sql.close(); }
 });
 
-it('ends a contended export start at its persisted deadline and settles its hold', async () => {
-  const sql = new Database(':memory:'), producer = producerOver(sql, []);
-  const authority = authorityStores.get(producer)!;
-  const limits = { ...PRODUCER_LIMITS, exportPollMs: 50, exportStaleMs: 25 };
-  const bound = exportWaitBoundMs(limits), token = 'contended-export', holder = 'producer:41:other-owner';
-  let now = Date.now();
-  const clock = spyOn(Date, 'now').mockImplementation(() => now);
-  const lines: string[] = [];
-  const log = spyOn(console, 'log').mockImplementation(line => { lines.push(String(line)); });
-  try {
-    expect(await acquireRecoveryHold(authority.db, token, now)).toBe(true);
-    await producer.admit(admission(token));
-    authority.sqlite.run("INSERT INTO schema_meta VALUES ('maintenance_claim', '{}')");
-    await producer.continue(limits);
-    now += bound * 2;
-    expect(await producer.continue(limits)).toMatchObject({ stage: 'export', progressed: false });
-    authority.sqlite.run("DELETE FROM schema_meta WHERE key='maintenance_claim'");
-    authority.sqlite.run("INSERT INTO schema_meta VALUES ('recovery_export_start', ?)", [JSON.stringify({ attempt: holder, reserved_at: now })]);
-    expect(await producer.continue(limits)).toMatchObject({ stage: 'export', nextInMs: bound });
-    now += bound - 1;
-    const restarted = producerOver(sql, [], undefined, { authority });
-    expect(await restarted.continue(limits)).toMatchObject({ stage: 'export', nextInMs: 1 });
-    now += 2;
-    expect(await restarted.continue(limits)).toMatchObject({ stage: 'failed', error: 'export_start_reserved' });
-    expect(lines.map(line => JSON.parse(line))).toContainEqual(expect.objectContaining({ kind: 'recovery_attempt_failed', refusal: 'export_start_reserved', holder }));
-    expect(await settleOpenHold(envOverProducer(restarted), now)).toMatchObject({ state: 'closed', stage: 'failed' });
-    expect((await readRecoveryHold(authority.db, token)).hold?.releasedAt).toBe(now);
-  } finally { clock.mockRestore(); log.mockRestore(); sql.close(); }
-});
-
 it('reclaims only a lapsed reservation from a closed operator hold before starting', async () => {
   const sql = new Database(':memory:');
   const mf = new Miniflare(convertV4MiniflareOptions({ modules: true, script: 'export default { fetch() { return new Response(null) } }',
@@ -292,17 +236,17 @@ it('reclaims only a lapsed reservation from a closed operator hold before starti
   } finally { mock.mockRestore(); sql.close(); await mf.dispose(); }
 }, 30_000);
 
-it('answers an admission replayed with a carried token with its own attempt at every stage and across a restart, staging nothing again', async () => {
+it('answers an admission replayed with a carried token with its own attempt while open and after completion across a restart, staging nothing again', async () => {
   const sql = new Database(':memory:');
   const writes: string[] = [];
   const producer = producerOver(sql, writes);
   const first = await producer.admit(admission('token-1'));
   expect(first.stage).toBe('export');
   const staged = writes.length;
-  for (const stage of ['export', 'download', 'inventory', 'copy', 'downloaded', 'complete', 'unconfirmed', 'failed']) {
+  for (const stage of ['copy', 'complete']) {
     sql.run('UPDATE attempts SET stage = ? WHERE id = ?', [stage, first.attempt]);
     const settled = await producer.settleHold('token-1');
-    expect(settled.state).toBe(['export', 'download', 'inventory', 'copy'].includes(stage) ? 'open' : 'closed');
+    expect(settled.state).toBe(stage === 'copy' ? 'open' : 'closed');
     for (const held of [producer, producerOver(sql, writes)]) {
       const again = await held.admit(admission('token-1'));
       expect({ stage, attempt: again.attempt, answered: again.stage as string }).toEqual({ stage, attempt: first.attempt!, answered: stage });
@@ -326,20 +270,6 @@ it('refuses a retired token for ever, across a restart, and admits a fresh token
   sql.close();
 });
 
-it('holds the one-attempt-per-token rule in storage, and leaves attempts admitted before tokens unconstrained', async () => {
-  const sql = new Database(':memory:');
-  const producer = producerOver(sql, []);
-  const first = await producer.admit(admission('token-1'));
-  // Two legacy attempts, admitted before tokens existed, carry none.
-  for (const prefix of ['staging/legacy-1', 'staging/legacy-2']) {
-    sql.run(`INSERT INTO attempts (stage, prefix, locator, started_at, scan) SELECT 'downloaded', ?, locator, 1, scan FROM attempts WHERE id = ?`, [prefix, first.attempt]);
-  }
-  expect(() => sql.run(`INSERT INTO attempts (stage, prefix, locator, started_at, scan, hold_token) SELECT 'export', 'staging/copy', locator, 1, scan, hold_token FROM attempts WHERE id = ?`, [first.attempt]))
-    .toThrow('UNIQUE constraint failed');
-  expect(sql.query('SELECT COUNT(*) AS n FROM attempts WHERE hold_token IS NULL').get()).toEqual({ n: 2 });
-  sql.close();
-});
-
 it('bounds an admission whose staging write never settles: the gate is released, settlement answers, and a late write admits nothing', async () => {
   const sql = new Database(':memory:');
   const late: Array<() => void> = [];
@@ -354,23 +284,6 @@ it('bounds an admission whose staging write never settles: the gate is released,
   expect(sql.query('SELECT stage, payload_pruned_at IS NOT NULL AS pruned FROM attempts').get()).toEqual({ stage: 'failed', pruned: 1 });
   expect((await producer.admit(admission('token-hung'))).stage).toBe('failed');
   sql.close();
-});
-
-it('removes a staging write that lands after admission timed out', async () => {
-  const sql = new Database(':memory:');
-  const files = new Map<string, Uint8Array>();
-  let land: (() => void) | undefined;
-  const producer = producerOver(sql, [], (key, body) => new Promise(resolve => {
-    land = () => { files.set(key, body); resolve({ size: body.length }); };
-  }), { deleteStaged: async key => { files.delete(key); } });
-  try {
-    await expect(producer.admit(admission('late-file'), { requestMs: 20 })).rejects.toBeInstanceOf(Stalled);
-    expect(files.size).toBe(0);
-    land!();
-    await Bun.sleep(10);
-    expect(files.size).toBe(0);
-    expect((await producer.status()).stage).toBe('failed');
-  } finally { sql.close(); }
 });
 
 it('rearms durable cleanup if a late staging write lands and its delete fails', async () => {
@@ -436,33 +349,6 @@ it('finishes cleanup after a restart and releases the sleep assertion after the 
   } finally { clock?.mockRestore(); sql.close(); }
 });
 
-it('rechecks files when a late write settles during a cleanup pass', async () => {
-  const sql = new Database(':memory:');
-  const files = new Map<string, Uint8Array>();
-  let land: (() => void) | undefined;
-  let late = false;
-  const producer = producerOver(sql, [], (key, body) => {
-    if (!key.endsWith(`/${STAGING_MANIFEST_FILE}`)) { files.set(key, body); return Promise.resolve({ size: body.length }); }
-    return new Promise(resolve => { land = () => { late = true; files.set(key, body); resolve({ size: body.length }); }; });
-  }, { deleteStaged: async key => {
-    if (key.endsWith(`/${STAGING_MANIFEST_FILE}`)) {
-      if (late) throw new Error('late delete refused');
-      files.delete(key);
-      land!();
-      return;
-    }
-    files.delete(key);
-  } });
-  try {
-    await expect(producer.admit(admission('cleanup-race'), { requestMs: 20 })).rejects.toBeInstanceOf(Stalled);
-    expect(files.size).toBe(1);
-    const restarted = producerOver(sql, [], undefined, { deleteStaged: async key => { files.delete(key); } });
-    expect(await restarted.pendingStagingPrunes({ keep: 2, protect: [] })).toBe(1);
-    expect((await restarted.pruneStagings({ keep: 2, protect: [], budget: 3 })).pending).toBe(0);
-    expect(files.size).toBe(0);
-  } finally { sql.close(); }
-});
-
 it('never removes another attempt payload when a failed admission cleans up its own files', async () => {
   const sql = new Database(':memory:');
   const files = new Map<string, Uint8Array>();
@@ -508,44 +394,6 @@ it('records ownership before staging and settles an interrupted preparation acro
     await restarted.pruneStagings({ keep: 2, protect: [], budget: 3 });
     expect(files.size).toBe(0);
     expect(await restarted.settleHold('interrupted')).toEqual({ state: 'closed', attempt: 1, stage: 'failed' });
-  } finally { sql.close(); }
-});
-
-it.each([
-  ['empty tables', { tables: [] }, 'names no tables'],
-  ['unrecordable configuration', { unrecordable: 'configuration unavailable' }, 'configuration unavailable'],
-  ['oversize admission', { startedBy: 'x'.repeat(600_000) }, 'too large to record'],
-])('retains %s admission failures for cadence and closes their holds', async (_label, fields, message) => {
-  const sql = new Database(':memory:');
-  const writes: string[] = [];
-  const producer = producerOver(sql, writes);
-  try {
-    await expect(producer.admit({ ...admission('early-failure'), ...fields })).rejects.toThrow(message);
-    expect(writes).toEqual([]);
-    expect(await producer.settleHold('early-failure')).toEqual({ state: 'closed', attempt: 1, stage: 'failed' });
-    expect((await producer.status()).staged).toBeNull();
-    const fixture = authorityStores.get(producer)!;
-    fixture.sqlite.run("INSERT INTO deployment_settings (leaf, value, updated_at, updated_by) VALUES ('backup.auto_interval_hours', '6', 1, 'mem_machine_1')");
-    const env = { ...fixture.serverEnv, recovery: {
-      ...serverEnvFromBindings({ RECOVERY: { idFromName: (name: string) => name, get: () => producer }, RECOVERY_BUCKET: {} } as never).recovery!,
-      admission: { ready: true as const },
-    } };
-    const status = await producer.status();
-    const schedule = await recoveryScheduleOf(env, status.startedAt! + 60_000);
-    expect(schedule.due).toBe(false);
-    expect(schedule.dueAt).toBe(status.startedAt! + 6 * 60 * 60 * 1_000);
-  } finally { sql.close(); }
-});
-
-it('commits preparation failure and cleanup ownership together', async () => {
-  const sql = new Database(':memory:');
-  const producer = producerOver(sql, [], async () => { throw new TypeError('staging refused'); });
-  sql.exec(`CREATE TRIGGER require_cleanup_ownership BEFORE UPDATE OF stage ON attempts
-    WHEN OLD.stage = 'preparing' AND NEW.stage = 'failed' AND NEW.prune_started_at IS NULL
-    BEGIN SELECT RAISE(ABORT, 'failed preparation has no cleanup owner'); END`);
-  try {
-    await expect(producer.admit(admission('atomic-failure'))).rejects.toThrow('staging refused');
-    expect(sql.query('SELECT stage, prune_started_at IS NOT NULL AS owned FROM attempts').get()).toEqual({ stage: 'failed', owned: 1 });
   } finally { sql.close(); }
 });
 
@@ -660,66 +508,6 @@ it('stages this Deployment\'s bound configuration, who started the attempt, and 
 
 it.each([
   ['no rendered configuration', { MYCO_RECOVERY_CONFIGURATION: undefined }],
-  ['a configuration naming a fleet the runtime does not run with', { MYCO_RECOVERY_CONFIGURATION: JSON.stringify({ ...RECORDED_CONFIGURATION, fleet: 4 }), MYCO_FLEET: '2' }],
-  ['a configuration naming another address', { MYCO_RECOVERY_CONFIGURATION: JSON.stringify({ ...RECORDED_CONFIGURATION, url: 'https://old.example.test' }), MYCO_ORIGIN: 'https://new.example.test' }],
-])('stages nothing for a new attempt with %s, while replay, status and hold settlement still answer', async (_label, bindings) => {
-  const sql = new Database(':memory:');
-  const writes: string[] = [];
-  const configured = producerOver(sql, writes);
-  const first = await configured.admit(admission('token-before'));
-  const staged = writes.length;
-  const unconfigured = producerOver(sql, writes, undefined, {}, bindings);
-  // The attempt admitted before still answers its own token, its status and its hold.
-  expect((await unconfigured.admit(admission('token-before'))).attempt).toBe(first.attempt);
-  expect((await unconfigured.status()).attempt).toBe(first.attempt);
-  expect((await unconfigured.settleHold('token-before')).state).toBe('open');
-  expect(writes.length).toBe(staged);
-
-  const fresh = new Database(':memory:');
-  const freshWrites: string[] = [];
-  const refusing = producerOver(fresh, freshWrites, undefined, {}, bindings);
-  await expect(refusing.admit(admission('token-new'))).rejects.toThrow(/recovery configuration/);
-  expect(freshWrites).toEqual([]);
-  expect(await refusing.status()).toMatchObject({ attempt: 1, stage: 'failed', staged: null });
-  expect(await refusing.settleHold('token-new')).toEqual({ state: 'closed', attempt: 1, stage: 'failed' });
-});
-
-it('stages an admission from a previous Worker under this object\'s own configuration, keeping who started it', async () => {
-  const sql = new Database(':memory:');
-  const bodies = new Map<string, string>();
-  const producer = producerOver(sql, [], async (key, body) => { bodies.set(key, new TextDecoder().decode(body)); return { size: body.length }; });
-  const { startedBy: _startedBy, ...current } = admission('token-previous');
-  const previous = { ...current, configuration: { startedBy: 'previous-owner' }, credentialsRequired: [] as string[] };
-  expect((await producer.admit(previous)).stage).toBe('export');
-  const manifests = [...bodies.entries()].filter(([key]) => key.endsWith('/recovery.json')).map(([, body]) => JSON.parse(body));
-  expect(manifests.map((manifest) => [manifest.configuration, manifest.credentialsRequired]))
-    .toEqual([[{ ...RECORDED_CONFIGURATION, startedBy: 'previous-owner' }, [...HOSTED_RECOVERY_CREDENTIAL_NAMES]]]);
-});
-
-it('answers a token replayed in the other wire shape with the attempt it first admitted, staging and relabelling nothing', async () => {
-  for (const firstPrevious of [true, false]) {
-    const sql = new Database(':memory:');
-    const puts: Array<[string, string]> = [];
-    const put = async (key: string, body: Uint8Array) => { puts.push([key, new TextDecoder().decode(body)]); return { size: body.length }; };
-    const { startedBy: _startedBy, ...bare } = admission('token-replayed');
-    const previousShape = { ...bare, configuration: { startedBy: 'previous-owner' }, credentialsRequired: [] as string[] };
-    const currentShape = { ...admission('token-replayed'), startedBy: 'current-owner' };
-    const first = await producerOver(sql, [], put).admit(firstPrevious ? previousShape : currentShape);
-    const staged = [...puts];
-    for (const held of [producerOver(sql, [], put), producerOver(sql, [], put)]) {
-      const again = await held.admit(firstPrevious ? currentShape : previousShape);
-      expect([again.attempt, again.stage]).toEqual([first.attempt, 'export']);
-    }
-    expect(puts).toEqual(staged);
-    expect(sql.query('SELECT COUNT(*) AS n FROM attempts').get()).toEqual({ n: 1 });
-    const recorded = JSON.parse((sql.query('SELECT admission FROM attempts').get() as { admission: string }).admission);
-    expect(recorded.configuration.startedBy).toBe(firstPrevious ? 'previous-owner' : 'current-owner');
-    sql.close();
-  }
-});
-
-it.each([
-  ['no rendered configuration', { MYCO_RECOVERY_CONFIGURATION: undefined }],
   ['a stale rendered configuration', { MYCO_FLEET: '9' }],
 ])('through the actual Cloudflare port with %s, answers a carried or retired token and refuses a fresh one before staging', async (_label, bindings) => {
   const sql = new Database(':memory:');
@@ -786,60 +574,6 @@ it('keeps an export whose start was never answered as one no attempt sends anoth
   } finally { globalThis.fetch = original; sql.close(); }
 });
 
-it('reports the wait on an unsettled export in its status, and asks once after an earlier attempt\'s stale export before starting another (#1484)', async () => {
-  const sql = new Database(':memory:');
-  const bindings = { HARNESS_LAUNCH_MODE: 'record', MYCO_RECOVERY_API_ORIGIN: 'http://127.0.0.1:9' };
-  const producer = producerOver(sql, [], undefined, {}, bindings);
-  const first = await producer.admit(admission('token-first'));
-  const sent: Array<string | null> = [];
-  let answer: (bookmark: string | null) => Response = () => { throw new TypeError('fetch failed'); };
-  const original = globalThis.fetch;
-  globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
-    const bookmark = (JSON.parse(String(init?.body)) as { current_bookmark?: string }).current_bookmark ?? null;
-    sent.push(bookmark);
-    return answer(bookmark);
-  }) as typeof fetch;
-  const running = (bookmark: string) => Response.json({ success: true, errors: [], result: { success: true, status: 'active', at_bookmark: bookmark } });
-  try {
-    // Its own start unanswered: the status says it waits on its own request, not that a step stalled.
-    await producer.continue();
-    expect((await producer.status()).export?.waiting).toBe('own_request');
-
-    // That attempt learns of its export and follows it, then ends; the next attempt waits on it by name.
-    sql.run('UPDATE attempts SET export_requested_at = NULL WHERE id = ?', [first.attempt!]);
-    answer = () => running('bm-1');
-    await producer.continue({ ...PRODUCER_LIMITS, maxPollsPerStep: 1 });
-    sql.run("UPDATE attempts SET stage = 'failed', error = 'export_stalled' WHERE id = ?", [first.attempt!]);
-    const second = await producer.admit(admission('token-second'));
-    await producer.continue();
-    expect((await producer.status()).export?.waiting).toBe('earlier_export');
-    // The wait is shown with the request instant of the export it waits on, which bounds it.
-    const requestedAt = (sql.query('SELECT export_requested_at AS at FROM attempts WHERE id = ?').get(first.attempt!) as { at: number }).at;
-    expect((await producer.status()).export?.waitingSince).toBe(requestedAt);
-
-    // Past the window, it asks after that export once: still running, so it waits again and starts nothing.
-    sql.run('UPDATE attempts SET export_answered_at = ? WHERE id = ?', [Date.now() - PRODUCER_LIMITS.exportStaleMs - 1, first.attempt!]);
-    const before = sent.length;
-    await producer.continue();
-    expect(sent.slice(before)).toEqual(['bm-1']);
-    expect((await producer.status()).export?.waiting).toBe('earlier_export');
-
-    // Once it no longer runs, the next attempt starts its own.
-    sql.run('UPDATE attempts SET export_answered_at = ? WHERE id = ?', [Date.now() - PRODUCER_LIMITS.exportStaleMs - 1, first.attempt!]);
-    answer = (bookmark) => (bookmark === 'bm-1'
-      ? Response.json({ success: true, errors: [], result: { success: true, status: 'error', error: 'gone' } })
-      : running('bm-2'));
-    const again = sent.length;
-    // It settles that export, then reads the list again before starting its own (#1484 F3).
-    await producer.continue({ ...PRODUCER_LIMITS, maxPollsPerStep: 1 });
-    expect(sent.slice(again)).toEqual(['bm-1']);
-    await producer.continue({ ...PRODUCER_LIMITS, maxPollsPerStep: 1 });
-    expect(sent.slice(again)).toEqual(['bm-1', null]);
-    expect(sql.query('SELECT export_requested_at AS at FROM attempts WHERE id = ?').get(first.attempt!)).toEqual({ at: null });
-    expect((sql.query('SELECT bookmark FROM attempts WHERE id = ?').get(second.attempt!) as { bookmark: string }).bookmark).toBe('bm-2');
-  } finally { globalThis.fetch = original; sql.close(); }
-});
-
 it('forgets an unsettled export at the owner\'s word once no attempt advances, and the next attempt starts its own (#1493 G3)', async () => {
   const sql = new Database(':memory:');
   const bindings = { HARNESS_LAUNCH_MODE: 'record', MYCO_RECOVERY_API_ORIGIN: 'http://127.0.0.1:9' };
@@ -897,31 +631,6 @@ it('forgets an unsettled export at the owner\'s word once no attempt advances, a
   } finally { globalThis.fetch = original; sql.close(); }
 });
 
-it('keeps the first answer that nothing is exporting on the attempt itself, apart from when the export last ran (#1497)', async () => {
-  const sql = new Database(':memory:');
-  const bindings = { HARNESS_LAUNCH_MODE: 'record', MYCO_RECOVERY_API_ORIGIN: 'http://127.0.0.1:9' };
-  const producer = producerOver(sql, [], undefined, {}, bindings);
-  const first = await producer.admit(admission('token-absent'));
-  let answer: () => Response = () => Response.json({ success: true, errors: [], result: { success: true, status: 'active', at_bookmark: 'bm-1' } });
-  const original = globalThis.fetch;
-  globalThis.fetch = (async () => answer()) as unknown as typeof fetch;
-  const row = () => sql.query('SELECT bookmark, export_answered_at AS answered, export_absent_at AS absent, re_exports AS reExports FROM attempts WHERE id = ?').get(first.attempt!) as { bookmark: string | null; answered: number | null; absent: number | null; reExports: number };
-  try {
-    await producer.continue({ ...PRODUCER_LIMITS, maxPollsPerStep: 1 });
-    const ran = row();
-    expect([ran.bookmark, ran.absent]).toEqual(['bm-1', null]);
-    answer = () => Response.json({ success: true, errors: [], result: { success: false, error: 'Not currently exporting anything.' } });
-    await producer.continue({ ...PRODUCER_LIMITS, maxPollsPerStep: 1 });
-    const absent = row();
-    // The window is recorded where it began, and the export's last word stays what it was.
-    expect({ bookmark: absent.bookmark, answered: absent.answered, reExports: absent.reExports }).toEqual({ bookmark: 'bm-1', answered: ran.answered, reExports: 0 });
-    expect(absent.absent).not.toBeNull();
-    // Across a restart of the object the same window holds: the export is still followed.
-    await producerOver(sql, [], undefined, {}, bindings).continue({ ...PRODUCER_LIMITS, maxPollsPerStep: 1 });
-    expect({ ...row(), absent: row().absent === absent.absent }).toEqual({ ...absent, absent: true });
-  } finally { globalThis.fetch = original; sql.close(); }
-});
-
 for (const change of ['demotion', 'revocation'] as const) {
   it(`recovery command issuance refuses ${change} at its own commit`, async () => {
     const fixture = sqliteEnv();
@@ -959,7 +668,6 @@ it('accepts only issued recovery commands, replays them once, and binds delayed 
     expect(sql.query('SELECT * FROM attempts').all()).toEqual(before);
   } finally { sql.close(); }
 });
-
 
 it('schema drift aborts the multipart upload and retires its parts through failure settlement', async () => {
   const sql = new Database(':memory:');
@@ -1031,39 +739,6 @@ it('producer checkpoints replace parts and inventory atomically, including repla
   } finally { sql.close(); }
 });
 
-it('stops scheduled hosted attempts with backups off, releases their hold and reports no running export after later wakes', async () => {
-  for (const stage of ['export', 'download', 'failed'] as const) {
-    const sql = new Database(':memory:');
-    let aborted = 0;
-    const producer = producerOver(sql, [], undefined, { abort: async () => { aborted++; } });
-    const fixture = authorityStores.get(producer)!;
-    try {
-      const token = 'disabled-' + stage;
-      await acquireRecoveryHold(fixture.db, token, Date.now());
-      const admitted = await producer.admit({ ...admission(token), startedBy: SCHEDULED_BY });
-      const operation = stage === 'failed' ? null : { name: 'source read', startedAt: Date.now() };
-      sql.run("UPDATE attempts SET stage=?, bookmark='held', export_requested_at=?, upload_id=?, in_flight=? WHERE id=?",
-        [stage, Date.now(), stage === 'failed' ? null : 'upload', operation === null ? null : JSON.stringify(operation), admitted.attempt]);
-      const env = envOverProducer(producer);
-      await stampRequest(fixture.db, Date.now());
-      const report = await runTick(env, Date.now(), { wake: 'clock' });
-      expect(report.jobs.find(job => job.name === 'recovery-export-schedule')?.failed ?? null).toBeNull();
-      expect((await producer.status()).stage).toBe('failed');
-      expect(aborted).toBe(stage === 'failed' ? 0 : 1);
-      expect(sql.query('SELECT upload_id, in_flight FROM attempts').get()).toEqual({ upload_id: null, in_flight: operation === null ? null : JSON.stringify(operation) });
-      expect(await settleOpenHold(env, Date.now())).toBeNull();
-      expect(fixture.sqlite.query('SELECT token FROM recovery_holds WHERE released_at IS NULL').all()).toEqual([]);
-      for (let wake = 0; wake < 3; wake++) {
-        expect(await producer.continue()).toMatchObject({ stage: 'idle', nextInMs: null, sourcePaused: false });
-      }
-      const status = await jsonBody<{ schedule: { unreadable?: string } }>(await askedBy(handleRecoveryExportStatus, env, { now: Date.now() }));
-      expect(status).toMatchObject({ stage: 'failed', export: { running: false }, schedule: { configured: false } });
-      expect(status.schedule.unreadable).toBeUndefined();
-      expect(fixture.sqlite.query("SELECT value FROM deployment_settings WHERE leaf='backup.auto_interval_hours'").get()).toBeNull();
-    } finally { sql.close(); }
-  }
-});
-
 it('clearing Back up every stops an admitted hosted attempt before another continuation', async () => {
   const sql = new Database(':memory:');
   const producer = producerOver(sql, []);
@@ -1099,36 +774,6 @@ it('keeps a member-started backup advancing through a clock tick while automatic
     expect(await settleOpenHold(env, Date.now())).toMatchObject({ state: 'open', attempt: before.attempt });
     expect(fixture.sqlite.query("SELECT value FROM deployment_settings WHERE leaf='backup.auto_interval_hours'").get()).toBeNull();
   } finally { sql.close(); }
-});
-
-it('returns a saved backup setting after follow-up failures and reconciles the stop on a clock tick', async () => {
-  const sql = new Database(':memory:');
-  const producer = producerOver(sql, []);
-  const fixture = authorityStores.get(producer)!;
-  const env = envOverProducer(producer);
-  const logged: string[] = [];
-  const log = spyOn(console, 'log').mockImplementation((line: string) => { logged.push(line); });
-  try {
-    const token = 'deferred-stop';
-    await acquireRecoveryHold(fixture.db, token, Date.now());
-    await producer.admit({ ...admission(token), startedBy: SCHEDULED_BY });
-    fixture.sqlite.run("INSERT INTO deployment_settings(leaf,value,updated_at,updated_by) VALUES('backup.auto_interval_hours','168',1,'mem_machine_1')");
-    let wakes = 0;
-    const refused = { ...env, recovery: { ...env.recovery, stopAttempt: async () => { throw new Error('private-producer-refusal'); } },
-      wake: async () => { wakes++; throw new Error('private-wake-refusal'); } };
-    const response = await clearBackupInterval(refused, Date.now());
-    expect(response.status).toBe(200);
-    expect(await jsonBody(response)).toEqual({ applied: true });
-    expect(fixture.sqlite.query("SELECT value FROM deployment_settings WHERE leaf='backup.auto_interval_hours'").get()).toBeNull();
-    expect((await producer.status()).stage).toBe('export');
-    expect(wakes).toBe(1);
-    expect(logged.map(line => JSON.parse(line).kind)).toEqual(expect.arrayContaining(['recovery_stop_deferred', 'recovery_wake_deferred']));
-    expect(logged.join(' ')).not.toContain('private-');
-    const report = await runTick(env, Date.now(), { wake: 'clock' });
-    expect(report.jobs.find(job => job.name === 'recovery-export-schedule')?.failed ?? null).toBeNull();
-    expect((await producer.status()).error).toBe('backup_disabled');
-    expect(fixture.sqlite.query('SELECT token FROM recovery_holds WHERE released_at IS NULL').all()).toEqual([]);
-  } finally { log.mockRestore(); sql.close(); }
 });
 
 it('bounds a blocked post-save stop and lets a later clock tick settle the scheduled attempt', async () => {

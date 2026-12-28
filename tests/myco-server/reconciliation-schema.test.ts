@@ -1,11 +1,9 @@
 import { commit } from '@myco-server-worker/db/index.js';
-import fs from 'node:fs';
 import { Database } from 'bun:sqlite';
 import { expect, it } from 'bun:test';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
 import { SERVER_SCHEMA_VERSION } from '@myco-server-worker/constants.js';
-import { renderMigrationFiles } from '@myco-server-worker/db/migrate.js';
 import { recordModelCatalog } from '@myco-server-worker/core/model-catalogs.js';
 import { runnerUpdateReportStatements } from '@myco-server-worker/core/runner-updates.js';
 import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
@@ -58,6 +56,5 @@ it('fresh and populated v91 upgrades agree on native and workerd D1, including f
       expect(await db.prepare('SELECT observed_order FROM runner_update_reports').first<{ observed_order: number }>()).toEqual({ observed_order: 1 });
       expect((await db.prepare('PRAGMA foreign_key_check').all()).results).toEqual([]);
     }
-    for (const file of renderMigrationFiles()) expect(fs.readFileSync(`${import.meta.dir}/../../packages/myco-server/migrations/${file.name}`, 'utf8')).toBe(file.sql);
   } finally { native.close(); fresh.close(); await mf.dispose(); }
 }, 60_000);

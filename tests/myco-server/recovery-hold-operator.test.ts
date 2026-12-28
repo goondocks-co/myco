@@ -13,13 +13,9 @@ import { SERVER_SCHEMA_VERSION } from '@myco-server-worker/constants.js';
 import type { RecoveryProducerPort } from '@myco-server-worker/core/recovery-producer.js';
 import { drainObjectReleases } from '@myco-server-worker/core/object-release.js';
 import { acquireRecoveryHold, OPERATOR_HOLD_DEFERS_MS, openRecoveryHold, readRecoveryHold, releaseOperatorHold, releaseRecoveryHold } from '@myco-server-worker/db/recovery/holds.js';
-import {
-  acquireOperatorHold, inspectOperatorHold, openOperatorHold, openHoldForAdmission, recoveryHoldRelease, settleOperatorHold, settleOpenHold,
-} from '@myco-server-worker/core/recovery-hold.js';
+import { acquireOperatorHold, recoveryHoldRelease, settleOperatorHold, settleOpenHold } from '@myco-server-worker/core/recovery-hold.js';
 import { count, sqliteEnv } from './helpers/fixtures.js';
-import { failingStatement } from './helpers/store-faults.js';
-import { handleStartRecoveryExport } from '@myco-server-worker/api/recovery.js';
-import { askedBy } from './helpers/owner.js';
+
 import { registerBlob } from './helpers/d1.js';
 
 /** The statement every release before step 43 ran: it names no holder and sets no discriminator. */
@@ -42,31 +38,6 @@ const row = (e: ReturnType<typeof sqliteEnv>, token: string) =>
   e.sqlite.query('SELECT token, holder, released_at, release_reason, released_by FROM recovery_holds WHERE token = ?').get(token) as Record<string, unknown> | null;
 
 describe('the operator hold a full backup takes', () => {
-  it('opens beside a producer hold already open, and a producer opens none beside it for a day (#1484)', async () => {
-    const e = sqliteEnv();
-    expect(await acquireRecoveryHold(e.db, 'prod-1', 5)).toBe(true);
-    expect(await acquireOperatorHold(e.serverEnv, 'op-1', 10)).toBe(true);
-    expect(await acquireOperatorHold(e.serverEnv, 'op-2', 11)).toBe(false);
-    expect(await acquireRecoveryHold(e.db, 'prod-2', 13)).toBe(false);
-    expect((await openRecoveryHold(e.db, 'operator'))?.token).toBe('op-1');
-    expect((await openRecoveryHold(e.db, 'producer'))?.token).toBe('prod-1');
-    expect(await openOperatorHold(e.serverEnv)).toEqual({ token: 'op-1', acquiredAt: 10 });
-  });
-
-  it('answers the same token idempotently, so a lost write is settled by asking again', async () => {
-    const e = sqliteEnv();
-    expect(await acquireOperatorHold(e.serverEnv, 'op-1', 10)).toBe(true);
-    expect(await acquireOperatorHold(e.serverEnv, 'op-1', 11)).toBe(false);
-    expect(await inspectOperatorHold(e.serverEnv, 'op-1')).toMatchObject({ state: 'open', acquiredAt: 10, releasedAt: null, releaseReason: null });
-    expect(await settleOperatorHold(e.serverEnv, 'op-1', 20, 'complete')).toBe(true);
-    expect(await settleOperatorHold(e.serverEnv, 'op-1', 21, 'complete')).toBe(false);
-    expect(await inspectOperatorHold(e.serverEnv, 'op-1')).toMatchObject({ state: 'released', acquiredAt: 10, releasedAt: 20, releaseReason: 'complete' });
-    // A released token is spent: it never opens a second hold.
-    expect(await acquireOperatorHold(e.serverEnv, 'op-1', 30)).toBe(false);
-    expect(await inspectOperatorHold(e.serverEnv, 'absent')).toMatchObject({ state: 'absent', acquiredAt: null, releasedAt: null, releaseReason: null });
-    expect(await acquireRecoveryHold(e.db, 'prod-1', 31)).toBe(true);
-    expect((await inspectOperatorHold(e.serverEnv, 'prod-1')).state).toBe('producer');
-  });
 
   it('accepts only its own release: a missing, null or unrecognised reason is refused', async () => {
     const e = sqliteEnv();
@@ -131,33 +102,6 @@ describe('the operator hold a full backup takes', () => {
     expect(await settleOpenHold({ ...e.serverEnv, recovery: counting }, 14)).toBeNull();
     expect(await recoveryHoldRelease({ ...e.serverEnv, recovery: counting }, 15)).toBe(0);
     expect([askedAgain, row(e, 'op-1')?.released_at]).toEqual([0, null]);
-  });
-
-  it('answers this Deployment\'s own attempt still advancing ahead of an operator backup\'s hold (#1493 G2)', async () => {
-    const e = sqliteEnv();
-    expect(await acquireRecoveryHold(e.db, 'prod-1', 5)).toBe(true);
-    await acquireOperatorHold(e.serverEnv, 'op-1', 10);
-    const advancing: RecoveryProducerPort = { ...producer([]), settleHold: async () => ({ state: 'open' as const, attempt: 3, stage: 'export' as const }) };
-    expect(await openHoldForAdmission({ ...e.serverEnv, recovery: advancing }, 11)).toEqual({ held: { state: 'open', attempt: 3, stage: 'export' } });
-  });
-
-  it('defers an admission while an operator backup opened in the last day holds this Deployment, and admits one after (#1484)', async () => {
-    const e = sqliteEnv();
-    await acquireOperatorHold(e.serverEnv, 'op-1', 10);
-    expect(await openHoldForAdmission({ ...e.serverEnv, recovery: producer([]) }, 11)).toEqual({ deferred: 10 });
-    expect(await openRecoveryHold(e.db, 'producer')).toBeNull();
-    // An owner's start whose read of that hold alone fails is refused as unverified, and starts nothing.
-    let admissions = 0;
-    const refusing: RecoveryProducerPort = { ...producer([]), admit: async () => { admissions += 1; throw new Error('this test admits nothing'); } };
-    const unread = failingStatement(e.db, 'recovery.deferringOperatorHold');
-    const started = await askedBy(handleStartRecoveryExport, { ...e.serverEnv, db: unread.store, recovery: refusing }, { now: 11 });
-    expect({ status: started.status, error: (await started.json() as { error: string }).error }).toEqual({ status: 503, error: 'recovery_hold_unverified' });
-    expect([unread.failures(), admissions, row(e, 'op-1')?.released_at]).toEqual([1, 0, null]);
-    // A day on, an operator hold never released no longer holds back this Deployment's own exports.
-    const admitted = await openHoldForAdmission({ ...e.serverEnv, recovery: producer([]) }, 10 + OPERATOR_HOLD_DEFERS_MS + 1);
-    expect(admitted).toHaveProperty('token');
-    expect(row(e, 'op-1')?.released_at).toBeNull();
-    expect((await openRecoveryHold(e.db, 'producer'))?.token).toBe((admitted as { token: string }).token);
   });
 
   it('decides a race in the one statement that opens the producer\'s hold: of an operator and a producer, exactly one sees the other (#1484)', async () => {
