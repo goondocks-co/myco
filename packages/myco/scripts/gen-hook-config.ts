@@ -25,8 +25,7 @@ import type { CaptureRule } from '@goondocks/myco-shared/capture-rule-schema';
  * the installer / daemon / UI.
  *
  * The generator is importable: `renderHookConfigSources()` returns both
- * outputs as strings so `tests/meta/hook-config-generated-fresh.test.ts`
- * can regenerate in memory and compare against the committed files.
+ * outputs as strings.
  * Writing happens only when this file is the process entry.
  *
  * Run manually via: npx tsx packages/myco/scripts/gen-hook-config.ts
@@ -380,7 +379,7 @@ export function renderHookConfigSources(): HookConfigSources {
 // This file bakes the hook-relevant subset of every symbiont manifest into
 // a typed const so hooks don't pay for YAML I/O + Zod parsing on every
 // short-lived hook process. Keep it checked into git so tests don't need
-// a build step. tests/meta/hook-config-generated-fresh.test.ts fails when
+// a build step. CI's build job fails when
 // this file drifts from the manifests or hook templates.
 
 import type { PromptIdentityDeclaration } from '@goondocks/myco-shared/prompt-identity';

@@ -4,7 +4,7 @@
 // This file bakes the hook-relevant subset of every symbiont manifest into
 // a typed const so hooks don't pay for YAML I/O + Zod parsing on every
 // short-lived hook process. Keep it checked into git so tests don't need
-// a build step. tests/meta/hook-config-generated-fresh.test.ts fails when
+// a build step. CI's build job fails when
 // this file drifts from the manifests or hook templates.
 
 import type { PromptIdentityDeclaration } from '@goondocks/myco-shared/prompt-identity';

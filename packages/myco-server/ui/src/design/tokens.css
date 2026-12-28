@@ -6,8 +6,7 @@
  * token. The six accent themes in `themes.css` set only `--primary` and
  * `--on-primary`; state colours (ok, warn, bad) never change with the theme.
  *
- * `tests/meta/ui-token-contrast.test.ts` reads this file: every colour token is
- * defined in both modes, and the pairs it lists meet their WCAG ratio.
+ * Define every colour token in both modes, and keep text at its WCAG ratio.
  */
 
 /* Tailwind's default palette is off: every colour class names a token below. */

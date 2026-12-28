@@ -15,7 +15,7 @@ import type { HookMainOptions } from '../member/capture.js';
 
 type HookModule = { main: (opts: HookMainOptions) => Promise<void> };
 
-/** Every hook a harness can run, by the name its hook command carries. `tests/meta/hook-dispatch-coverage.test.ts` holds it to every name a template or the hook config uses. */
+/** Every hook a harness can run, by the name its hook command carries. Add every name a template or the hook config uses. */
 export const HOOK_DISPATCH = {
   'session-start': () => import('./session-start.js'),
   'session-end': () => import('./session-end.js'),

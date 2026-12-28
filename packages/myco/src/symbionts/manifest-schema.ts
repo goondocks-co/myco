@@ -597,8 +597,8 @@ const CapabilitiesSchema = z.object({
    * Declaring 'hook' where the transcript is also parsed writes each turn
    * twice: the hook's id is minted per invocation and the parse derives its
    * own, so the two never meet on the raw insert and only the projection key
-   * hides the second write. `tests/meta/parser-manifest-parity.test.ts` holds
-   * this equal to the presence of a server parser.
+   * hides the second write. Keep this
+   * equal to the presence of a server parser.
    */
   turnRowSource: z.enum(['hook', 'transcript']).default('hook'),
   /** Delegation starts use this producer where the transcript does not carry them. */
@@ -608,8 +608,7 @@ const CapabilitiesSchema = z.object({
    * declares it. `no_tool_results` names a format with no tool calls in it,
    * so a transcript-first symbiont with that fidelity still ships `tool.use`
    * and `tool.failure` from its post-tool-use hooks: silencing them would lose
-   * the rows rather than de-duplicate them. Held equal to the parser by
-   * `tests/meta/parser-manifest-parity.test.ts`.
+   * the rows rather than de-duplicate them. Keep it equal to the parser.
    */
   transcriptFidelity: z.enum(['full', 'no_tool_results']).default('full'),
   /**
