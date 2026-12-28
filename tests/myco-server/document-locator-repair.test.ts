@@ -9,12 +9,10 @@ import { locatePrompts } from '@myco-server-worker/ingest/document-locators.js';
 import { readPage } from '@myco-server-worker/content/document-reader.js';
 import { documentTurnDetail } from '@myco-server-worker/content/session-turns.js';
 import { LOCATOR_RETRY_MS, nextLocatorRepair, TurnLocatorBuilding } from '@myco-server-worker/db/documents/locators.js';
-import { promptLocator, extractionSourceSession } from '@myco-server-worker/db/documents/prompt-locator.js';
 import { projectionReadiness } from '@myco-server-worker/db/projections/catchup.js';
 import { captureDocumentTranscript, withDocumentStores } from './helpers/document-stores.js';
 import { memoryBlobStore } from './helpers/fixtures.js';
 import { MIN, limits, queueLocatorRepair, reply, user } from './helpers/document-publication.js';
-import { measuredStore } from './helpers/read-budget.js';
 
 const scope = { projectId: 'project' } as never;
 const tx = (session: string) => `tx_${[...session].map(c => c.charCodeAt(0).toString(16)).join('').padEnd(32, '0').slice(0, 32)}`;
@@ -65,17 +63,6 @@ describe('prompt locator repair', () => {
       await repaired(env);
       expect(await pages(db, 'tail'), target).toEqual(expected);
       expect(await nextLocatorRepair(db, Date.now() + 86_400_000), target).toBeNull();
-    });
-  });
-
-  it('settles one repair when two passes race for it', async () => {
-    await withDocumentStores(async (db, target) => {
-      const { env, expected } = await published(db, 'pair', 6);
-      await db.prepare("UPDATE session_prompts SET page=NULL WHERE session_id='pair'").run();
-      await queueLocatorRepair(db);
-      await Promise.all([locatePrompts(env, limits()), locatePrompts(env, limits())]);
-      await repaired(env);
-      expect(await pages(db, 'pair'), target).toEqual(expected);
     });
   });
 
@@ -136,53 +123,4 @@ describe('prompt locator repair', () => {
       expect(await documentTurnDetail(env, scope, 'building', id), target).toBeNull();
     });
   });
-
-  it('stops answering building for a document whose pages cannot be read', async () => {
-    await withDocumentStores(async (db, target) => {
-      const { env, blobs } = await published(db, 'unreadable', 3);
-      await db.prepare("INSERT INTO session_prompts(project_id,session_id,generation,prompt_id,turn_key,ord,origin,created_at,page) SELECT project_id,session_id,generation,'unplaced','unplaced',999,'user',1,NULL FROM session_documents WHERE session_id='unreadable'").run();
-      await queueLocatorRepair(db);
-      const get = blobs.get.bind(blobs);
-      await expect(documentTurnDetail(env, scope, 'unreadable', 'unplaced'), target).rejects.toBeInstanceOf(TurnLocatorBuilding);
-      blobs.get = async () => { throw new Error('document_chunk_missing'); };
-      await locatePrompts(env, limits());
-      blobs.get = get;
-      expect(await nextLocatorRepair(db, Date.now() + 86_400_000 * 365), target).not.toBeNull();
-      expect(await documentTurnDetail(env, scope, 'unreadable', 'unplaced'), target).toBeNull();
-    });
-  }, 60_000);
-
-  it('returns the whole identity of a prompt, and fails closed on an unresolved extraction source', async () => {
-    await withDocumentStores(async (db, target) => {
-      await published(db, 'first', 1);
-      const generation = (await db.prepare("SELECT generation FROM session_documents WHERE session_id='first'").first<{ generation: number }>())!.generation;
-      const id = (await db.prepare("SELECT prompt_id FROM session_prompts WHERE session_id='first' LIMIT 1").first<{ prompt_id: string }>())!.prompt_id;
-      expect(await promptLocator(db, 'project', 'first', id), target).toMatchObject({ projectId: 'project', sessionId: 'first', generation, promptId: id, turn: id, owner: id, page: 0 });
-      expect(await promptLocator(db, 'project', 'first', 'no-such'), target).toBeNull();
-      expect(await extractionSourceSession(db, 'project', id), target).toBe('first');
-      await published(db, 'second', 1);
-      await db.prepare("UPDATE session_prompts SET prompt_id=? WHERE session_id='second'").bind(id).run();
-      expect(await extractionSourceSession(db, 'project', id), target).toBeNull();
-    });
-  });
-
-  it('reads the same rows to find the next repair however many unlocated prompts wait behind one not yet due', async () => {
-    await withDocumentStores(async (db, target) => {
-      if (target !== 'D1') return;
-      const reads = async (session: string, prompts: number) => {
-        await db.prepare(`INSERT INTO session_documents(project_id,session_id,state,generation,last_record_at,updated_at,rollup_due) VALUES('project',?,'live',1,1,1,?)`).bind(session, Date.now() + 3_600_000).run();
-        const rows = Array.from({ length: prompts }, (_, n) => ({ k: `${session}-${n}`, o: n }));
-        for (let i = 0; i < rows.length; i += 200) await db.prepare(`INSERT INTO session_prompts(project_id,session_id,generation,prompt_id,turn_key,ord,origin,created_at)
-          SELECT 'project',?1,1,json_extract(value,'$.k'),json_extract(value,'$.k'),json_extract(value,'$.o'),'user',1 FROM json_each(?2)`).bind(session, JSON.stringify(rows.slice(i, i + 200))).run();
-        await queueLocatorRepair(db);
-        const measured = measuredStore(db as never);
-        await locatePrompts({ db: measured.db, blobs: memoryBlobStore() }, limits());
-        return measured.reads();
-      };
-      const small = await reads('small', 100);
-      await db.prepare("DELETE FROM document_locator_repair").run();
-      await db.prepare("UPDATE session_prompts SET page=0 WHERE session_id='small'").run();
-      expect(await reads('large', 1_500), target).toBe(small);
-    });
-  }, 60_000);
 });

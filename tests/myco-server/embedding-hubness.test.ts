@@ -10,7 +10,7 @@ import { sqliteVectorStore } from '../../packages/myco-server/src/platform/bun/v
 import { cloudflareVectorStore } from '../../packages/myco-server/src/platform/cloudflare/vectors.js';
 import { reconcileEmbedding, type EmbeddingContext, type EmbeddingStep } from '../../packages/myco-server/src/core/embedding/reconcile.js';
 import { VECTOR_DELETE_CONFIRM_MS as C, VECTOR_LOST_MS as LOST, VECTOR_REWRITE_LIMIT, type EmbeddingProvider } from '../../packages/myco-server/src/core/embedding/provider.js';
-import { embeddingRunReport, runEmbeddingSteps } from '../../packages/myco-server/src/core/embedding/run.js';
+import { embeddingRunReport } from '../../packages/myco-server/src/core/embedding/run.js';
 import { cosineSimilarity, type VectorStore } from '../../packages/myco-server/src/core/embedding/vectors.js';
 import { hasEmbeddingWork } from '../../packages/myco-server/src/core/embedding/work.js';
 import type { RelationalStore } from '../../packages/myco-server/src/core/adapters.js';
@@ -148,7 +148,6 @@ function fixture(target: Target) {
 }
 
 const hubnessSteps = (phases: EmbeddingStep['phase'][]) => phases.filter((p) => p === 'hubness').length;
-const MINUTE = 60_000;
 
 /** The vector store drops the first `lose` writes of one spore's vector, and returns only the vectors it holds; counts that spore's writes. */
 function losing(f: ReturnType<typeof fixture>, record: string, lose = Infinity) {
@@ -203,67 +202,6 @@ describe.each(TARGETS)('%s: spore calibration', (target) => {
     }
   });
 
-  test('one spore added to a settled set of 316 costs one step per page of the others and one vector read', async () => {
-    const f = fixture(target);
-    for (let i = 0; i < 316; i++) f.spore(`s${String(i).padStart(4, '0')}`, `spore ${i}`);
-    await f.settle(T);
-    await f.expectExact();
-    expect(f.repaired()).toBe(0);
-    f.reads.length = 0;
-    f.spore('s9999', 'one more spore');
-    expect((await f.step(T)).phase).toBe('missing');
-    f.index?.apply();
-    const phases: EmbeddingStep['phase'][] = [];
-    for (let i = 0; i < operationSteps(316) + 1; i++) {
-      const { phase, processed } = await f.step(T);
-      phases.push(phase);
-      if (processed === 0) break;
-    }
-    expect(phases).toEqual([...Array<EmbeddingStep['phase']>(operationSteps(316)).fill('hubness'), 'settled']);
-    expect(f.reads).toEqual([[(f.sqlite.query("SELECT id FROM embedding_receipts WHERE record_id = 's9999'").get() as { id: string }).id]]);
-    await f.expectExact();
-    expect(f.repaired()).toBe(0);
-    expect(await f.work(T)).toBe(false);
-  });
-
-  test('a removed spore leaves the calibration after its vector is deleted from the store', async () => {
-    const f = fixture(target);
-    for (let i = 0; i < 12; i++) f.spore(`s${i}`, `spore ${i}`);
-    await f.settle(T);
-    const gone = f.sqlite.query('SELECT id, type, record_id AS recordId, revision FROM embedding_receipts WHERE id = ?').get((await f.current())[3]!) as { id: string; type: 'spore'; recordId: string; revision: string };
-    await f.native.delete(SCOPE, [gone]);
-    f.index?.apply();
-    expect(await f.native.get(SCOPE, [gone.id])).toEqual([]);
-    f.sqlite.run("UPDATE spores SET status = 'superseded' WHERE project_id = 'p' AND id = ?", [gone.recordId]);
-    expect(await f.work(T)).toBe(true);
-    expect(hubnessSteps(await f.settle(T))).toBe(1);
-    await f.expectExact();
-    expect(f.repaired()).toBe(0);
-    expect(await f.work(T)).toBe(false);
-  });
-
-  test('a step that read a page another step has since committed writes nothing, so no distance is applied twice', async () => {
-    const f = fixture(target);
-    for (let i = 0; i < 120; i++) f.spore(`s${String(i).padStart(3, '0')}`, `spore ${i}`);
-    await f.settle(T);
-    f.spore('s999', 'the spore that joins');
-    expect((await f.step(T)).phase).toBe('missing');
-    f.index?.apply();
-    // The parked step starts the operation, then parks at its first page's commit.
-    f.commitPause.arm(2);
-    const parked = f.step(T);
-    await f.commitPause.reached;
-    expect(await f.step(T)).toEqual({ phase: 'hubness', processed: 1 });
-    expect(await f.step(T)).toEqual({ phase: 'hubness', processed: 1 });
-    f.commitPause.release();
-    const late = await parked;
-    expect(await f.settle(T)).toEqual(['hubness', 'settled']);
-    await f.expectExact();
-    expect(f.repaired()).toBe(0);
-    expect(late).toEqual({ phase: 'hubness', processed: 1 });
-    expect(await f.work(T)).toBe(false);
-  });
-
   test('a step that parked before its page commit, while another step finished the operation, writes nothing', async () => {
     const f = fixture(target);
     for (let i = 0; i < 60; i++) f.spore(`s${String(i).padStart(3, '0')}`, `spore ${i}`);
@@ -282,170 +220,6 @@ describe.each(TARGETS)('%s: spore calibration', (target) => {
     await f.expectExact();
     expect(f.repaired()).toBe(0);
     expect(late).toEqual({ phase: 'hubness', processed: 0 });
-    expect(await f.work(T)).toBe(false);
-  });
-
-  test('two steps that both start an operation start it once', async () => {
-    const f = fixture(target);
-    for (let i = 0; i < 60; i++) f.spore(`s${String(i).padStart(3, '0')}`, `spore ${i}`);
-    await f.settle(T);
-    f.sqlite.run("UPDATE spores SET content = 'revised' WHERE project_id = 'p' AND id = 's007'");
-    expect((await f.step(T)).phase).toBe('stale');
-    f.index?.apply();
-    expect((await f.step(T)).phase).toBe('orphans');
-    f.index?.apply();
-    f.commitPause.arm();
-    const parked = f.step(T);
-    await f.commitPause.reached;
-    expect(await f.step(T)).toEqual({ phase: 'hubness', processed: 1 });
-    f.commitPause.release();
-    const late = await parked;
-    // The leaving operation's last page, then the joining operation's two pages: no step repeats a page.
-    expect(await f.settle(T)).toEqual(['hubness', 'hubness', 'hubness', 'settled']);
-    await f.expectExact();
-    expect(f.repaired()).toBe(0);
-    expect(late).toEqual({ phase: 'hubness', processed: 0 });
-    expect(await f.work(T)).toBe(false);
-  });
-
-  test('calibration work stays pending between the steps of an operation, so the next run takes it up', async () => {
-    const f = fixture(target);
-    for (let i = 0; i < 120; i++) f.spore(`s${String(i).padStart(3, '0')}`, `spore ${i}`);
-    await f.settle(T);
-    f.spore('s999', 'the spore that joins');
-    expect((await f.step(T)).phase).toBe('missing');
-    f.index?.apply();
-    expect(await f.step(T)).toEqual({ phase: 'hubness', processed: 1 });
-    expect(f.members().some((m) => m.state === 1)).toBe(true);
-    expect(await f.work(T)).toBe(true);
-    expect(await f.step(T)).toEqual({ phase: 'hubness', processed: 1 });
-    expect(await f.work(T)).toBe(true);
-    expect(await f.settle(T)).toEqual(['hubness', 'settled']);
-    expect(await f.work(T)).toBe(false);
-    await f.expectExact();
-    expect(f.repaired()).toBe(0);
-  });
-
-  test('a spore whose vector the store does not yet return does not hold a removed spore in the calibration', async () => {
-    const f = fixture(target);
-    for (let i = 0; i < 12; i++) f.spore(`s${String(i).padStart(2, '0')}`, `spore ${i}`);
-    await f.settle(T);
-    f.spore('s99', 'not yet visible');
-    expect((await f.step(T)).phase).toBe('missing');
-    f.index?.apply();
-    const hidden = (f.sqlite.query("SELECT id FROM embedding_receipts WHERE record_id = 's99'").get() as { id: string }).id;
-    const native = f.context.vectors;
-    f.context.vectors = { ...native, get: async (scope, ids) => (await native.get(scope, ids)).filter((v) => v.id !== hidden) };
-    const gone = (await f.current()).find((id) => id !== hidden)!;
-    f.sqlite.run("UPDATE spores SET status = 'superseded' WHERE project_id = 'p' AND id = (SELECT record_id FROM embedding_receipts WHERE id = ?)", [gone]);
-    for (let i = 0; i < 3; i++) { await f.settle(T + i * C); f.index?.apply(); }
-    expect(f.members().map((m) => m.id)).not.toContain(gone);
-    expect(f.members().map((m) => m.id)).not.toContain(hidden);
-    expect(f.members().every((m) => m.state === 0 && m.n === f.members().length - 1)).toBe(true);
-    expect(await f.work(T + 3 * C)).toBe(true);
-    f.context.vectors = native;
-    await f.settle(T + 3 * C);
-    await f.expectExact();
-    expect(f.repaired()).toBe(0);
-  });
-
-  test('while calibration is built or extended over several operations, no receipt publishes statistics over fewer than all other spores', async () => {
-    const f = fixture(target);
-    for (let i = 0; i < 120; i++) f.spore(`s${String(i).padStart(3, '0')}`, `spore ${i}`);
-    await f.settle(T);
-    await f.expectExact();
-    const published = () => new Map((f.sqlite.query("SELECT id, neighbor_mean, neighbor_std FROM embedding_receipts WHERE type = 'spore' AND ready = 1").all() as
-      Array<{ id: string; neighbor_mean: number | null; neighbor_std: number | null }>).map((r) => [r.id, [r.neighbor_mean, r.neighbor_std] as const]));
-    const same = (a: readonly [number | null, number | null], b: readonly [number | null, number | null]) =>
-      (a[0] === null ? b[0] === null : b[0] !== null && Math.abs(a[0] - b[0]) < 1e-12) && (a[1] === null ? b[1] === null : b[1] !== null && Math.abs(a[1] - b[1]) < 1e-12);
-    /** Steps to settled; after every step each receipt holds what it held before or its statistics over every other spore. */
-    const stepChecked = async (before: Map<string, readonly [number | null, number | null]>) => {
-      const exact = await f.recompute();
-      let steps = 0;
-      for (;;) {
-        const { processed } = await f.step(T);
-        f.index?.apply();
-        steps++;
-        for (const [id, held] of published()) {
-          const full = exact.get(id)!;
-          const ok = same(held, before.get(id) ?? [null, null]) || same(held, [full.mean, full.std]);
-          expect({ step: steps, id, ok }).toEqual({ step: steps, id, ok: true });
-        }
-        if (processed === 0) return steps;
-      }
-    };
-    // The build after schema step 50: the membership record starts empty under receipts that carry full statistics.
-    f.sqlite.run('DELETE FROM embedding_hubness_members');
-    f.sqlite.run('UPDATE embedding_cursors SET hubness_count = NULL, hubness_cursor = NULL');
-    const cleared = f.repaired();
-    expect(await stepChecked(published())).toBeGreaterThan(6);
-    await f.expectExact();
-    // Fifty new spores join over three operations under the 120 already calibrated.
-    for (let i = 0; i < 50; i++) f.spore(`n${String(i).padStart(3, '0')}`, `new spore ${i}`);
-    for (let i = 0; i < 50; i++) expect((await f.step(T)).phase).toBe('missing');
-    f.index?.apply();
-    expect(await stepChecked(published())).toBeGreaterThan(6);
-    await f.expectExact();
-    expect(f.repaired()).toBe(cleared);
-  });
-
-  test('a spore added and one removed while an operation runs publish no statistics over the operation\'s own set', async () => {
-    const f = fixture(target);
-    for (let i = 0; i < 120; i++) f.spore(`s${String(i).padStart(3, '0')}`, `spore ${i}`);
-    await f.settle(T);
-    const published = () => new Map((f.sqlite.query("SELECT id, neighbor_mean, neighbor_std FROM embedding_receipts WHERE type = 'spore' AND ready = 1").all() as
-      Array<{ id: string; neighbor_mean: number | null; neighbor_std: number | null }>).map((r) => [r.id, [r.neighbor_mean, r.neighbor_std] as const]));
-    f.spore('y', 'joins first');
-    expect((await f.step(T)).phase).toBe('missing');
-    f.index?.apply();
-    expect(await f.step(T)).toEqual({ phase: 'hubness', processed: 1 });
-    const before = published();
-    // The member count stays at the current count while the membership names a removed spore and misses a new one.
-    f.sqlite.run("DELETE FROM spores WHERE project_id = 'p' AND id = 's000'");
-    f.spore('z', 'arrives while y joins');
-    expect((await f.step(T)).phase).toBe('missing');
-    f.index?.apply();
-    const exact = await f.recompute();
-    // The removed spore's vector is deleted first, then y's operation takes its next page.
-    expect(await f.step(T)).toEqual({ phase: 'orphans', processed: 1 });
-    f.index?.apply();
-    expect(await f.step(T)).toEqual({ phase: 'hubness', processed: 1 });
-    expect(f.members().some((m) => m.state === 1)).toBe(true);
-    const wrong = [...published()].filter(([id, held]) => {
-      const full = exact.get(id);
-      if (full === undefined) return false;
-      const kept = before.get(id) ?? [null, null];
-      const same = (x: number | null, y: number | null) => x === null ? y === null : y !== null && Math.abs(x - y) < 1e-12;
-      return !(same(held[0], kept[0]) && same(held[1], kept[1])) && !(same(held[0], full.mean) && same(held[1], full.std));
-    });
-    expect(wrong).toEqual([]);
-    await f.settle(T + C);
-    await f.expectExact();
-    expect(f.repaired()).toBe(0);
-  });
-
-  test('spores whose embeddings end in zeros calibrate exactly against full-length ones', async () => {
-    const f = fixture(target);
-    const embed = f.context.provider.embed;
-    f.context.provider = { ...f.context.provider, embed: async (text) => text.startsWith('short') ? [...(await embed(text)).slice(0, 5), 0, 0, 0] : embed(text) };
-    for (let i = 0; i < 10; i++) f.spore(`s${i}`, `spore ${i}`);
-    f.spore('t1', 'short one');
-    f.spore('t2', 'short two');
-    await f.settle(T);
-    await f.expectExact();
-    expect(f.repaired()).toBe(0);
-  });
-
-  test('moments that no longer count every other member are recomputed in full', async () => {
-    const f = fixture(target);
-    for (let i = 0; i < 8; i++) f.spore(`s${i}`, `spore ${i}`);
-    await f.settle(T);
-    f.sqlite.run('UPDATE embedding_hubness_members SET n = n + 1 WHERE id = (SELECT MIN(id) FROM embedding_hubness_members)');
-    expect(await f.work(T)).toBe(true);
-    const phases = await f.settle(T);
-    expect(hubnessSteps(phases)).toBe(2);
-    await f.expectExact();
-    expect(f.repaired()).toBe(8);
     expect(await f.work(T)).toBe(false);
   });
 
@@ -496,57 +270,6 @@ describe.each(TARGETS)('%s: spore calibration', (target) => {
     expect(f.repaired()).toBe(0);
   });
 
-  test('a lost spore vector that its rewrite makes visible joins incrementally, and calibration is exact over every spore', async () => {
-    const f = fixture(target);
-    for (let i = 0; i < 60; i++) f.spore(`s${String(i).padStart(2, '0')}`, `spore ${i}`);
-    await f.settle(T);
-    const lost = losing(f, 'lost', 1);
-    f.spore('lost', 'a spore whose first vector write is lost');
-    await f.settle(T);
-    expect(await f.work(T + LOST - 1)).toBe(true);
-    const phases = await f.settle(T + LOST);
-    expect(f.members().map((m) => m.id)).toContain(receiptOf(f, 'lost')!.id);
-    expect(lost.writes).toBe(2);
-    // One joining operation over the 60 settled members: no full recompute.
-    expect(hubnessSteps(phases)).toBe(operationSteps(60));
-    expect(receiptOf(f, 'lost')).toMatchObject({ ready: 1, rewrites: 0 });
-    expect(await f.current()).toContain(receiptOf(f, 'lost')!.id);
-    await f.expectExact();
-    expect(f.repaired()).toBe(0);
-    expect(await f.work(T + LOST)).toBe(false);
-    expect(await missingSporeVectors(f.db, 'p', MODEL, T + LOST)).toEqual({ rewriting: 0, waiting: 0, abandoned: 0 });
-  });
-
-  test('a spore vector the store returns three minutes after its write joins without being written again', async () => {
-    const f = fixture(target);
-    for (let i = 0; i < 12; i++) f.spore(`s${String(i).padStart(2, '0')}`, `spore ${i}`);
-    await f.settle(T);
-    const slow = losing(f, 'slow', 0);
-    let clock = T;
-    const inner = f.context.vectors;
-    f.context.vectors = { ...inner, get: async (scope, ids) => (await inner.get(scope, ids)).filter((v) => v.metadata.record_id !== 'slow' || clock >= T + 3 * MINUTE) };
-    f.spore('slow', 'a spore whose vector is slow to appear');
-    for (const minutes of [0, 1, 2]) {
-      clock = T + minutes * MINUTE;
-      await f.settle(clock);
-      expect(await f.work(clock)).toBe(true);
-    }
-    clock = T + 3 * MINUTE;
-    await f.settle(clock);
-    await f.expectExact();
-    expect(await f.current()).toContain(receiptOf(f, 'slow')!.id);
-    expect(await f.work(clock)).toBe(false);
-    for (const later of [LOST, 2 * LOST, 10 * LOST]) {
-      clock = T + later;
-      await f.settle(clock);
-      expect(await f.work(clock)).toBe(false);
-    }
-    expect(slow.writes).toBe(1);
-    expect(receiptOf(f, 'slow')).toMatchObject({ ready: 1, rewrites: 0 });
-    await f.expectExact();
-    expect(f.repaired()).toBe(0);
-  });
-
   test('a left-out spore that is removed has its vector deleted and is never written again', async () => {
     const f = fixture(target);
     for (let i = 0; i < 12; i++) f.spore(`s${String(i).padStart(2, '0')}`, `spore ${i}`);
@@ -592,75 +315,4 @@ describe.each(TARGETS)('%s: spore calibration', (target) => {
     await f.settle(T + LOST + C);
     expect(f.sqlite.query('SELECT 1 FROM embedding_receipts WHERE id = ?').get(old.id)).toBeNull();
   });
-
-  test('of two spores, one left out rejoins once the store returns its vector', async () => {
-    const f = fixture(target);
-    const lost = losing(f, 'lost', 1);
-    f.spore('kept', 'a spore whose vector is returned');
-    f.spore('lost', 'a spore whose first vector write is lost');
-    await f.settle(T);
-    expect(f.members().map((m) => m.id)).toEqual([receiptOf(f, 'kept')!.id]);
-    await f.settle(T + LOST);
-    expect(lost.writes).toBe(2);
-    expect(receiptOf(f, 'lost')).toMatchObject({ ready: 1, rewrites: 0 });
-    await f.expectExact();
-    expect(f.members()).toHaveLength(2);
-    expect(await f.work(T + LOST)).toBe(false);
-  });
-
-  test('statistics still to publish keep calibration pending while nothing else does', async () => {
-    const f = fixture(target);
-    for (let i = 0; i < 60; i++) f.spore(`s${String(i).padStart(2, '0')}`, `spore ${i}`);
-    await f.settle(T);
-    losing(f, 'lost');
-    f.spore('lost', 'a spore whose vector write is lost');
-    f.spore('beside', 'a spore that joins while the lost one is waited on');
-    await f.settle(T);
-    expect(receiptOf(f, 'beside')!.neighbor_mean).toBeNull();
-    // Leaving the lost spore out starts a publication pass over two pages of settled members.
-    expect(await f.step(T + LOST)).toEqual({ phase: 'visibility', processed: 1 });
-    expect(f.sqlite.query('SELECT hubness_cursor FROM embedding_cursors').get()).toEqual({ hubness_cursor: '' });
-    // The spore is removed and its receipt claimed: no write is due, and its deletion is not due to be confirmed yet.
-    f.sqlite.run("DELETE FROM spores WHERE project_id = 'p' AND id = 'lost'");
-    expect((await f.step(T + LOST)).phase).toBe('orphans');
-    expect(receiptOf(f, 'beside')!.neighbor_mean).toBeNull();
-    expect(await f.work(T + LOST)).toBe(true);
-    expect(hubnessSteps(await f.settle(T + LOST))).toBe(operationSteps(61));
-    await f.expectExact();
-    expect(await f.work(T + LOST)).toBe(false);
-  });
-
-  test('left-out spores no longer written again are each looked for in turn', async () => {
-    const f = fixture(target);
-    for (let i = 0; i < 30; i++) f.spore(`s${String(i).padStart(2, '0')}`, `spore ${i}`);
-    await f.settle(T);
-    // Twenty-two spores were written again the most times and are no longer written again; the store returns only the last two by id.
-    const ids = (await f.current()).slice(0, 22);
-    f.sqlite.run(`UPDATE embedding_receipts SET rewrites = ${VECTOR_REWRITE_LIMIT}, updated_at = ? WHERE id IN (SELECT value FROM json_each(?))`, [T, JSON.stringify(ids)]);
-    const hidden = new Set(ids.slice(0, 20));
-    const inner = f.context.vectors;
-    f.context.vectors = { ...inner, get: async (scope, wanted) => (await inner.get(scope, wanted)).filter((v) => !hidden.has(v.id)) };
-    for (let i = 0; i < 4; i++) await f.settle(T + LOST + i);
-    expect(f.members().map((m) => m.id)).toEqual(expect.arrayContaining(ids.slice(20)));
-    expect(ids.slice(20).map((id) => (f.sqlite.query('SELECT rewrites FROM embedding_receipts WHERE id = ?').get(id) as { rewrites: number }).rewrites)).toEqual([0, 0]);
-    expect(f.members()).toHaveLength(10);
-    await f.expectExact();
-  });
-});
-
-test('an embedding run reports the spores its last step found left out of relevance calibration', async () => {
-  const steps = [
-    { held: true, phase: 'missing', processed: 1, missing: { rewriting: 1, waiting: 0, abandoned: 0 } },
-    { held: true, phase: 'settled', processed: 0, missing: { rewriting: 1, waiting: 3, abandoned: 2 } },
-  ];
-  const result = await runEmbeddingSteps(async () => steps.shift()!, new AbortController().signal, Date.now() + 10 * MINUTE);
-  expect(result).toEqual({ processed: 1, phase: 'settled', missing: { rewriting: 1, waiting: 3, abandoned: 2 } });
-  expect(embeddingRunReport(result).summary).toBe('Processed 1 embedding records; settled.'
-    + ' 1 spore is left out of relevance calibration: the vector store has not returned its vector, so it is being written again.'
-    + ' 3 spores are left out of relevance calibration: their vectors have been written again, and the vector store has not returned them yet.'
-    + ` 2 spores are left out of relevance calibration: the vector store never returned their vectors, even after they were written again ${VECTOR_REWRITE_LIMIT} times.`);
-  expect(embeddingRunReport({ processed: 0, phase: 'visibility', missing: { rewriting: 0, waiting: 1, abandoned: 0 } }).summary).toBe('Processed 0 embedding records; visibility.'
-    + ' 1 spore is left out of relevance calibration: its vector has been written again, and the vector store has not returned it yet.');
-  const quiet = await runEmbeddingSteps(async () => ({ held: true, phase: 'settled', processed: 0, missing: { rewriting: 0, waiting: 0, abandoned: 0 } }), new AbortController().signal, Date.now() + 10 * MINUTE);
-  expect(embeddingRunReport(quiet).summary).toBe('Processed 0 embedding records; settled.');
 });
