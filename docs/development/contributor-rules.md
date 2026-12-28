@@ -112,7 +112,7 @@ Run `npm test -- tests/meta/table-declarations.test.ts` and `npm run typecheck:t
 
 ## Tests and dashboard
 
-`AGENTS.md` owns the test-behavior and budget rules; `npm run check:test-additions` enforces common violations.
+[What we test](testing.md) says which tests to write, keep and delete; `npm run check:test-additions` enforces common violations.
 A test that reads source text is an architecture gate and belongs in `tests/meta`, which `npm run check:pr` runs on every change.
 Use the real schema through shared helpers, real-client headers and prerequisites, and shared constants when
 testing a limit. Assert caller behavior rather than private helpers or mocked product modules. Replace obsolete

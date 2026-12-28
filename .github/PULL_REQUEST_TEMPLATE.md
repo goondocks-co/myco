@@ -24,6 +24,6 @@ make check
 ## Checklist
 
 - [ ] `make check` passes locally
-- [ ] Tests added or updated where behavior changed
+- [ ] Tests follow [what we test](https://github.com/goondocks-co/myco/blob/main/docs/development/testing.md); where tests are removed, the summary says what is no longer tested and which remaining test fails when each nearby protection is broken on purpose
 - [ ] Docs updated for user-visible changes
 - [ ] Meaningful limits and defaults use named constants
