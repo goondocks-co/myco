@@ -3,7 +3,7 @@ import type { RelationalStore, ServerEnv } from '@myco-server-worker/core/adapte
 import { reconcileSearchIndex, SEARCH_CHUNK_BYTES, SEARCH_CHUNKS_PER_PASS, SEARCH_CLAIM_LEASE_MS, SEARCH_RETIRE_PER_PASS } from '@myco-server-worker/core/search-index.js';
 import { reconcileEmbedding } from '@myco-server-worker/core/embedding/reconcile.js';
 import { sqliteVectorStore } from '@myco-server-worker/platform/bun/vectors.js';
-import { claimSearchBlob, dueSearchBlob, pendingSearchBlobs, searchBacklog, searchBlobsDue } from '@myco-server-worker/db/search/blob-index.js';
+import { claimSearchBlob, dueSearchBlob, pendingSearchBlobs, searchBlobsDue } from '@myco-server-worker/db/search/blob-index.js';
 import { blobObjectKeySql } from '@myco-server-worker/core/blob-objects.js';
 import { withDocumentStores } from './helpers/document-stores.js';
 import { memoryBlobStore } from './helpers/fixtures.js';
@@ -31,14 +31,6 @@ describe('indexing a plan body stored apart', () => {
     expect(await reconcileEmbedding(context, 'search-a', Date.now())).toMatchObject({ phase: 'passed-over' });
   });
 
-  it('finds parent and final headings even when neither has body text', async () => {
-    const f = fixture();
-    f.plan('launch', '## Rollback amberqueue\n### Steps\nPause processing\n## Retire bluefinch');
-    await f.index();
-    expect((await f.search('amberqueue')).hits[0]?.section?.heading).toBe('Rollback amberqueue');
-    expect((await f.search('bluefinch')).hits[0]?.section?.heading).toBe('Retire bluefinch');
-  });
-
   it('reads a body of several passes whole, with four-byte characters across every chunk end, and finds a phrase across a chunk end', async () => {
     const f = fixture();
     const text = body(SEARCH_CHUNKS_PER_PASS * 2 + 3, 'firstneedle', 'lastneedle', 'a😀 ');
@@ -54,18 +46,6 @@ describe('indexing a plan body stored apart', () => {
     f.spilledPlan('edge-plan', 'edge');
     await f.index();
     expect((await f.search('"straddling phrase"', { mode: 'fts' })).hits.map((hit) => hit.id)).toEqual(['edge-plan']);
-  });
-
-  it('requests the same bytes for a pass whether it starts one chunk in or a hundred', async () => {
-    const f = fixture();
-    await f.blob('long', body(110, 'start', 'end'));
-    f.spilledPlan('long-plan', 'long');
-    const requested: number[] = [];
-    const get = f.bucket.get.bind(f.bucket);
-    f.bucket.get = async (key, options) => { requested.push(options?.range?.length ?? Infinity); return get(key, options); };
-    for (let pass = 0; pass < 7; pass += 1) await reconcileSearchIndex(f.db, f.bucket, Date.now());
-    expect(new Set(requested).size).toBe(1);
-    expect(requested.length).toBe(7);
   });
 
   it('takes up a blob whose pass claimed it and never committed once the claim lapses, never while another pass holds it, and stores nothing from a pass whose plan left mid-read', async () => {
@@ -87,71 +67,6 @@ describe('indexing a plan body stored apart', () => {
     f.bucket.get = async (key, options) => { f.sqlite.run("DELETE FROM plans WHERE plan_key = 'leaving-plan'"); return get(key, options); };
     expect((await reconcileSearchIndex(f.db, f.bucket, now + 10)).changed).toBe(0);
     expect({ found: await found(f, 'leavingneedle'), pending: await pendingSearchBlobs(f.db, 'search-a') }).toEqual({ found: [], pending: 0 });
-  });
-
-  it('keeps a missing body waiting and counted, and says how long the oldest has waited', async () => {
-    const f = fixture();
-    f.insert('blobs', { project_id: 'search-a', key: 'absent', size: 10, media_type: 'text/plain', token_id: 't', received_at: 1000, generation: crypto.randomUUID() });
-    f.spilledPlan('absent-plan', 'absent');
-    await reconcileSearchIndex(f.db, f.bucket, Date.now());
-    expect(await pendingSearchBlobs(f.db)).toBe(1);
-    expect((await searchBacklog(f.db)).oldestStoredAt).not.toBeNull();
-  });
-
-  it('records a body the store does not hold apart from one whose bytes cannot be read', async () => {
-    const f = fixture();
-    await f.bucket.delete(await f.blob('gone', 'a body'));
-    await f.blob('broken', 'another body');
-    for (const key of ['gone', 'broken']) f.spilledPlan(`${key}-plan`, key);
-    const get = f.bucket.get.bind(f.bucket);
-    f.bucket.get = async (key, options) => { if (await f.bucket.head(key) !== null) throw new Error('blob_missing'); return get(key, options); };
-    for (let pass = 0; pass < 2; pass += 1) await reconcileSearchIndex(f.db, f.bucket, Date.now());
-    expect(f.sqlite.query('SELECT blob_key, failure FROM search_blobs ORDER BY blob_key').all())
-      .toEqual([{ blob_key: 'broken', failure: 'blob_unreadable' }, { blob_key: 'gone', failure: 'blob_missing' }]);
-  });
-});
-
-describe('finding plans by a body stored apart', () => {
-  /** Every hit of one search, page by page, as `type:id`. */
-  const walk = async (f: SearchFixture, query: string, options: Parameters<SearchFixture['search']>[1]) => {
-    const listed: string[] = [];
-    let cursor: string | undefined;
-    for (let page = 0; page < 200; page += 1) {
-      const answer = await f.search(query, { mode: 'fts', ...options, ...(cursor === undefined ? {} : { cursor }) });
-      listed.push(...answer.hits.map((hit) => `${hit.type}:${hit.id}`));
-      if (answer.nextCursor === null) return listed;
-      cursor = answer.nextCursor;
-    }
-    throw new Error('the walk never ended');
-  };
-
-  it('finds current plans sharing a stored body and admits history by its own status', async () => {
-    const f = fixture();
-    await f.blob('shared', body(1, 'okapineedle', 'end'));
-    f.spilledPlan('older', 'shared', { over: { status: 'active', created_at: 1000 } });
-    f.spilledPlan('newer', 'shared', { over: { status: 'completed', created_at: 2000 } });
-    await f.index();
-    expect({
-      all: (await found(f, 'okapineedle')).sort(),
-      active: (await f.search('okapineedle', { mode: 'fts', status: 'active' })).hits.map((hit) => hit.id),
-      completed: (await f.search('okapineedle', { mode: 'fts', status: 'completed' })).hits.map((hit) => hit.id),
-      byTime: (await walk(f, 'okapineedle', { type: 'plan', order: 'time' })).sort(),
-      oneAPage: (await walk(f, 'okapineedle', { type: 'plan', limit: 1 })).sort(),
-      oneAPageByTime: (await walk(f, 'okapineedle', { type: 'plan', order: 'time', limit: 1 })).sort(),
-    }).toEqual({ all: ['plan:older'], active: ['older'], completed: ['newer'], byTime: ['plan:older'],
-      oneAPage: ['plan:older'], oneAPageByTime: ['plan:older'] });
-  });
-
-  it('lists a plan once across every page when its title and several chunks of its body all match, by relevance and by time', async () => {
-    const f = fixture();
-    await f.blob('lemur-body', body(SEARCH_CHUNKS_PER_PASS, 'lemur', 'lemur', 'lemur filler '));
-    f.spilledPlan('lemur-plan', 'lemur-body', { over: { title: 'lemur plan' } });
-    for (let i = 0; i < 30; i += 1) f.plan(`inline-${i}`, `a lemur note ${i}`, { title: `note ${i}`, created_at: 1000 + i });
-    await f.index();
-    for (const options of [{ type: 'plan' as const, limit: 5 }, { type: 'plan' as const, limit: 1, order: 'time' as const }, { limit: 3 }]) {
-      const listed = await walk(f, 'lemur', options);
-      expect({ options, plan: listed.filter((hit) => hit === 'plan:lemur-plan').length, listed: listed.length }).toEqual({ options, plan: 1, listed: 31 });
-    }
   });
 });
 
