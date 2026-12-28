@@ -34,9 +34,8 @@ env:
 
 jobs:
   # Have these very files passed this scope before? Then every job below is skipped, and `check` passes on that run.
-  # The nightly and a pull request always run.
+  # The nightly and a pull request always run. The job itself is never skipped: a skip reaches every job after it.
   tested-before:
-    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 2
     permissions:
@@ -46,12 +45,13 @@ jobs:
       run: ${{ steps.look.outputs.run }}
     steps:
       - id: look
+        if: github.event_name == 'push'
         # No answer is no reason to stop: everything runs then.
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
-        # `check` leaves the name. A full pass stands for a fast one, never the other way round. One from a fork is not
-        # taken: its author decides what the checks are there.
+        # `check` leaves the name. A full pass stands for a fast one, never the other way round. Only a passed run of this
+        # repository's own CI or nightly counts; one from a fork does not: its author decides what the checks are there.
         run: |
           set -euo pipefail
           TREE=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA" --jq .commit.tree.sha)
@@ -59,9 +59,15 @@ jobs:
           SCOPES=full
           if [ "$MYCO_TEST_SCOPE" = pr ]; then SCOPES='full pr'; fi
           for SCOPE in $SCOPES; do
-            RUN=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=tested-$SCOPE-$TREE" --jq '[.artifacts[]
+            RUNS=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=tested-$SCOPE-$TREE" --jq '.artifacts[]
               | select((.expired | not) and .workflow_run.head_repository_id == .workflow_run.repository_id)
-              | .workflow_run.id][0] // ""')
+              | .workflow_run.id')
+            RUN=
+            for ID in $RUNS; do
+              RUN=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$ID" --jq 'select(.conclusion == "success"
+                and (.path == ".github/workflows/ci.yml" or .path == ".github/workflows/nightly.yml")) | .id')
+              if [ -n "$RUN" ]; then break; fi
+            done
             if [ -n "$RUN" ]; then
               echo "run=$RUN" >> "$GITHUB_OUTPUT"
               echo "These files passed the $SCOPE run $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$RUN" >> "$GITHUB_STEP_SUMMARY"
