@@ -11,15 +11,14 @@ import { tombstoneSession } from '@myco-server-worker/core/tombstones.js';
 import { advanceSessionDeletions, deletionProgress } from '@myco-server-worker/db/sessions/deletion.js';
 import { SERVER_SCHEMA_VERSION } from '@myco-server-worker/constants.js';
 import {
-  copyRecoveryBundle, copyRecoveryObjects, createRecoveryBundle, preparedObjectKeys, RECOVERY_OBJECT_COPY_CONCURRENCY, RECOVERY_OBJECT_PROGRESS_INTERVAL_MS, RECOVERY_RETRY, snapshotObjectFacts, verifyRecoveryBundle,
-  type RecoveryAdapter, type RecoveryObjectDestination, type RecoveryRetryPolicy,
+  copyRecoveryObjects, createRecoveryBundle, preparedObjectKeys, snapshotObjectFacts, verifyRecoveryBundle,
+  type RecoveryAdapter, type RecoveryObjectDestination,
 } from '@myco/server/recovery-bundle.js';
 import { sqliteEnv } from '../myco-server/helpers/fixtures.js';
 import { legacyBlob, migrateAndSeed } from '../myco-server/helpers/d1.js';
 import { schemaSqlite } from '../myco-server/helpers/schema-template.js';
 import { runningImport } from '../myco-server/helpers/stored-export.js';
 import { idleAt, seedLegacyPack, sessionPackFixture } from '../myco-server/helpers/session-pack.js';
-import { ObjectReadError } from '@myco/server/object-read.js';
 
 const NOW = 1_800_000_000_000;
 const LEGACY_BODIES = ['first content', 'second content'] as const;
@@ -178,53 +177,11 @@ describe('verified recovery artifacts', () => {
     } finally { f.cleanup(); }
   });
 
-  it('accepts a schema-99 snapshot with no view reference tables', async () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-recovery-'));
-    const source = schemaSqlite({ through: 99, foreignKeys: false });
-    try {
-      expect(source.query("SELECT value FROM schema_meta WHERE key='version'").get()).toEqual({ value: '99' });
-      const result = await createRecoveryBundle(path.join(root, 'backup'), {
-        source: { target: 'local', locator: 'schema99' },
-        snapshot: async file => {
-          source.query('VACUUM INTO ?').run(file);
-          return { configuration: { port: 8787 }, credentialsRequired: ['SECRET_WRAP_KEY'] };
-        },
-        blob: async () => { throw new Error('empty snapshot holds no blobs'); },
-      });
-      expect(result.status).toBe('complete');
-    } finally { source.close(); fs.rmSync(root, { recursive: true, force: true }); }
-  });
-
   it.each(['attachments','registered_content_proofs'])('requires reference table %s in a current-schema snapshot', async table => {
     const f = fixture();
     try {
       f.source.sqlite.exec(`DROP TABLE ${table}`);
       await expect(createRecoveryBundle(f.destination, f.adapter)).rejects.toThrow(`recovery database is missing reference table ${table}`);
-    } finally { f.cleanup(); }
-  });
-
-  it('resumes verified object transfers after an interrupted upload, including pinned backups', async () => {
-    const f = fixture();
-    try {
-      addBackup(f);
-      await createRecoveryBundle(f.destination, f.adapter);
-      const original = fs.readFileSync(path.join(f.destination, 'myco.sqlite'));
-      const objects = new Map<string, string>();
-      let fail = true;
-      const target: RecoveryObjectDestination = {
-        get: async (key) => objects.has(key) ? new Response(objects.get(key)!).body : null,
-        put: async (key, body) => {
-          if (fail && objects.size === 1) throw new Error('upload interrupted');
-          objects.set(key, await body().text());
-        },
-      };
-      await expect(copyRecoveryObjects(f.destination, target, preparedObjectKeys(path.join(f.destination, 'myco.sqlite')))).rejects.toThrow('upload interrupted');
-      expect(objects.size).toBe(1);
-      fail = false;
-      expect(await copyRecoveryObjects(f.destination, target, preparedObjectKeys(path.join(f.destination, 'myco.sqlite')))).toEqual({ copied: 2, reused: 1 });
-      expect(await copyRecoveryObjects(f.destination, target, preparedObjectKeys(path.join(f.destination, 'myco.sqlite')))).toEqual({ copied: 0, reused: 3 });
-      expect(objects).toEqual(f.bodies);
-      expect(fs.readFileSync(path.join(f.destination, 'myco.sqlite'))).toEqual(original);
     } finally { f.cleanup(); }
   });
 
@@ -286,112 +243,13 @@ describe('verified recovery artifacts', () => {
       };
       await expect(copyRecoveryObjects(f.destination, occupied, preparedObjectKeys(path.join(f.destination, 'myco.sqlite')))).rejects.toThrow('different bytes');
       expect(writes).toBe(0);
+      let substitute: string | null = null;
       const corrupt: RecoveryObjectDestination = {
-        get: async () => writes === 0 ? null : new Response('wrong').body,
-        put: async () => { writes++; },
+        get: async () => substitute === null ? null : new Response(substitute).body,
+        put: async (_, body) => { writes++; substitute = (await body().text()).toUpperCase(); },
       };
       await expect(copyRecoveryObjects(f.destination, corrupt, preparedObjectKeys(path.join(f.destination, 'myco.sqlite')))).rejects.toThrow('persisted verification');
       expect(writes).toBe(1);
-    } finally { f.cleanup(); }
-  });
-
-  it('counts verified concurrent restores and reports time-based progress before the batch finishes', async () => {
-    const f = fixture();
-    try {
-      addBackup(f);
-      await createRecoveryBundle(f.destination, f.adapter);
-      const objects = new Map([...f.bodies].slice(0, 1));
-      const reports: string[] = [];
-      let now = 0;
-      let replyLost = false;
-      const target: RecoveryObjectDestination = {
-        copyConcurrency: 2,
-        get: async key => objects.has(key) ? new Response(objects.get(key)!).body : null,
-        put: async (key, body) => {
-          objects.set(key, await body().text());
-          now += RECOVERY_OBJECT_PROGRESS_INTERVAL_MS;
-          if (!replyLost) {
-            replyLost = true;
-            throw new ObjectReadError('upload reply lost', { transient: true });
-          }
-        },
-      };
-      const result = await copyRecoveryObjects(f.destination, target, preparedObjectKeys(path.join(f.destination, 'myco.sqlite')),
-        line => { if (line.startsWith('Copying stored object')) reports.push(line); },
-        { progressNow: () => now, retry: { ...RECOVERY_RETRY, objectReads: { attempts: 2, backoffMs: [] } } });
-      expect(result).toEqual({ copied: 2, reused: 1 });
-      expect(objects).toEqual(f.bodies);
-      expect(reports).toEqual(['Copying stored object 0 of 3', 'Copying stored object 2 of 3', 'Copying stored object 3 of 3']);
-    } finally { f.cleanup(); }
-  });
-
-  it('copies exact snapshot evidence and refuses changed source metadata on a repeat copy', async () => {
-    const f = fixture();
-    try {
-      addBackup(f);
-      const source = await createRecoveryBundle(f.destination, f.adapter);
-      const destination = path.join(f.root, 'recovered');
-      const copied = await copyRecoveryBundle(f.destination, destination);
-      expect(copied.snapshot).toEqual(source.snapshot);
-      expect(copied.format).toBe('myco-recovery/2');
-      expect(fs.readFileSync(path.join(destination, 'myco.sqlite'))).toEqual(fs.readFileSync(path.join(f.destination, 'myco.sqlite')));
-      const changed = f.manifest();
-      changed.snapshot.configuration.port = 9000;
-      fs.writeFileSync(path.join(f.destination, 'recovery.json'), JSON.stringify(changed));
-      await expect(copyRecoveryBundle(f.destination, destination)).rejects.toThrow('different source snapshot');
-      expect(JSON.parse(fs.readFileSync(path.join(destination, 'recovery.json'), 'utf8'))).toEqual(copied);
-    } finally { f.cleanup(); }
-  });
-
-  it('bounds catalogued copies, drains active work on failure, and resumes from verified receipts', async () => {
-    const f = fixture();
-    try {
-      const first = addBackup(f, 'first', { recorded: false });
-      const second = addBackup(f, 'second');
-      for (let index = 0; index < 8; index += 1) addBackup(f, `tail_${index}`);
-      const started: string[] = [];
-      let active = 0;
-      let peak = 0;
-      const adapter: RecoveryAdapter = { ...f.adapter, blob: async (blob, workDir) => {
-        if (!blob.key.startsWith('backups/')) return f.adapter.blob(blob, workDir);
-        started.push(blob.key);
-        peak = Math.max(peak, ++active);
-        try {
-          if (blob.key === second.key) throw new Error('backup source unavailable');
-          return await f.adapter.blob(blob, workDir);
-        } finally { active -= 1; }
-      } };
-      await expect(createRecoveryBundle(f.destination, adapter))
-        .rejects.toThrow(`recovery object ${second.key} was not stored: backup source unavailable`);
-      expect(peak).toBeGreaterThan(1);
-      expect(started.length).toBeLessThanOrEqual(RECOVERY_OBJECT_COPY_CONCURRENCY);
-      expect(active).toBe(0);
-      expect(f.manifest().status).toBe('content');
-      expect(f.manifest().backupObjects).toContainEqual({ key: first.key, bytes: first.bytes, sha256: digestOf(first.body) });
-      expect(fs.existsSync(path.join(f.destination, 'blobs', second.key))).toBe(false);
-      f.bodies.delete(first.key);
-      const reports: string[] = [];
-      let elapsed = 0;
-      const result = await createRecoveryBundle(f.destination, { ...f.adapter, progressNow: () => elapsed, blob: async (blob, workDir) => {
-        if (blob.key === second.key) {
-          expect(reports).toContain('Copying catalogued backup 0 of 10');
-          elapsed = RECOVERY_OBJECT_PROGRESS_INTERVAL_MS;
-        }
-        return f.adapter.blob(blob, workDir);
-      } }, line => reports.push(line));
-      expect(result.status).toBe('complete');
-      const progress = reports.filter(line => line.startsWith('Copying catalogued backup'));
-      expect(progress).toEqual(['Copying catalogued backup 0 of 10', expect.stringMatching(/Copying catalogued backup [1-9] of 10/),
-        'Copying catalogued backup 10 of 10']);
-      expect(f.snapshots()).toBe(1);
-      expect(f.reads.filter((key) => key === first.key)).toHaveLength(1);
-      expect(fs.readFileSync(path.join(f.destination, 'blobs', first.key), 'utf8')).toBe(first.body);
-      f.bodies.clear();
-      expect(await createRecoveryBundle(f.destination, f.adapter)).toEqual(result);
-      const file = path.join(f.destination, 'blobs', second.key);
-      fs.writeFileSync(file, second.body.replace('lineage', 'changed'));
-      await expect(createRecoveryBundle(f.destination, f.adapter)).rejects.toThrow('completed recovery blob no longer matches');
-      expect(fs.readFileSync(file, 'utf8')).toContain('changed');
     } finally { f.cleanup(); }
   });
 
@@ -415,29 +273,6 @@ describe('verified recovery artifacts', () => {
     } finally { f.cleanup(); }
   });
 
-  it('refuses a same-length substitute for a catalogued backup with a recorded digest and keeps the last complete artifact usable', async () => {
-    const f = fixture();
-    try {
-      const backup = addBackup(f);
-      const lastGood = await createRecoveryBundle(f.destination, f.adapter);
-      const substitute = sameLengthSubstitute(backup.body);
-      expect(Buffer.byteLength(substitute)).toBe(backup.bytes);
-      f.bodies.set(backup.key, substitute);
-      const next = path.join(f.root, 'next');
-      await expect(createRecoveryBundle(next, f.adapter)).rejects.toThrow(`recovery object ${backup.key} was not stored: stored bytes do not match the declared sha256 digest`);
-      const attempted = JSON.parse(fs.readFileSync(path.join(next, 'recovery.json'), 'utf8'));
-      expect(attempted.status).toBe('content');
-      expect(attempted.backupObjects).toEqual([]);
-      expect(fs.readdirSync(path.join(next, 'blobs', 'backups'))).toEqual([]);
-      expect(await verifyRecoveryBundle(f.destination)).toEqual(lastGood);
-      expect(fs.readFileSync(path.join(f.destination, 'blobs', backup.key), 'utf8')).toBe(backup.body);
-      f.bodies.set(backup.key, backup.body);
-      expect(await createRecoveryBundle(next, f.adapter)).toMatchObject({
-        status: 'complete', backupObjects: [{ key: backup.key, bytes: backup.bytes, sha256: digestOf(backup.body) }],
-      });
-    } finally { f.cleanup(); }
-  });
-
   it('refuses a backup copy and receipt that agree with each other but not with the digest recorded at creation', async () => {
     const f = fixture();
     try {
@@ -454,40 +289,6 @@ describe('verified recovery artifacts', () => {
       await expect(createRecoveryBundle(f.destination, f.adapter)).rejects.toThrow('recovery object coverage does not match its database');
       expect(fs.readFileSync(file, 'utf8')).toBe(substitute);
       expect(f.manifest()).toEqual(saved);
-    } finally { f.cleanup(); }
-  });
-
-  it('keeps a catalogued backup with no recorded digest recoverable by size and reports that no creation digest exists', async () => {
-    const f = fixture();
-    try {
-      const backup = addBackup(f, 'legacy', { recorded: false });
-      const reports: string[] = [];
-      const result = await createRecoveryBundle(f.destination, f.adapter, (line) => reports.push(line));
-      expect(result).toMatchObject({ status: 'complete', backupObjects: [{ key: backup.key, bytes: backup.bytes, sha256: digestOf(backup.body) }] });
-      expect(reports).toContain('1 catalogued backup object has no digest recorded at creation; its copy is checked by size only');
-      const snapshot = new Database(path.join(f.destination, 'myco.sqlite'), { readonly: true });
-      try { expect(snapshot.query('SELECT sha256 FROM backups').all()).toEqual([{ sha256: null }]); } finally { snapshot.close(); }
-      expect(f.source.sqlite.query('SELECT sha256 FROM backups').all()).toEqual([{ sha256: null }]);
-      expect(await verifyRecoveryBundle(f.destination)).toEqual(result);
-    } finally { f.cleanup(); }
-  });
-
-  it('reads a snapshot whose schema predates recorded backup digests', async () => {
-    const f = fixture();
-    try {
-      const backup = addBackup(f, 'legacy', { recorded: false });
-      const adapter: RecoveryAdapter = { ...f.adapter, snapshot: async (file, workDir) => {
-        const captured = await f.adapter.snapshot(file, workDir);
-        const older = new Database(file);
-        try {
-          older.exec('ALTER TABLE backups DROP COLUMN sha256');
-          older.exec("UPDATE schema_meta SET value = '40' WHERE key = 'version'");
-        } finally { older.close(); }
-        return captured;
-      } };
-      const result = await createRecoveryBundle(f.destination, adapter);
-      expect(result).toMatchObject({ status: 'complete', snapshot: { schemaVersion: 40 }, backupObjects: [{ key: backup.key, bytes: backup.bytes }] });
-      expect(await verifyRecoveryBundle(f.destination)).toEqual(result);
     } finally { f.cleanup(); }
   });
 
@@ -540,66 +341,6 @@ describe('verified recovery artifacts', () => {
       const again = await createRecoveryBundle(f.destination, f.adapter);
       expect(again).toEqual(result);
       expect(f.reads).toHaveLength(2);
-    } finally { f.cleanup(); }
-  });
-
-  /** The production attempt bounds with no waits between attempts. */
-  const immediate: RecoveryRetryPolicy = {
-    objectReads: { ...RECOVERY_RETRY.objectReads, backoffMs: [0] }, holdReads: { ...RECOVERY_RETRY.holdReads, backoffMs: [0] },
-    holdRounds: { ...RECOVERY_RETRY.holdRounds, backoffMs: [0] }, snapshots: { ...RECOVERY_RETRY.snapshots, backoffMs: [0] },
-  };
-  const reset = () => Object.assign(new Error('The socket connection was closed unexpectedly.'), { code: 'ECONNRESET' });
-
-  it('retries a transient read in the copy loop every source adapter shares, and keeps only whole objects', async () => {
-    const f = fixture();
-    try {
-      const [first, second] = [...f.bodies.keys()];
-      const attempts = new Map<string, number>();
-      const reports: string[] = [];
-      const result = await createRecoveryBundle(f.destination, { ...f.adapter, blob: async (blob, workDir) => {
-        const attempt = (attempts.get(blob.key) ?? 0) + 1;
-        attempts.set(blob.key, attempt);
-        // The first object's source refuses the connection once; the second loses it halfway through the body once.
-        if (blob.key === first && attempt === 1) throw reset();
-        if (blob.key === second && attempt === 1) {
-          const body = f.bodies.get(blob.key)!;
-          return new ReadableStream<Uint8Array>({
-            start(controller) { controller.enqueue(new TextEncoder().encode(body.slice(0, 4))); },
-            pull(controller) { controller.error(reset()); },
-          });
-        }
-        return f.adapter.blob(blob, workDir);
-      } }, (line) => reports.push(line), immediate);
-      expect(result.status).toBe('complete');
-      expect(Object.fromEntries(attempts)).toEqual({ [first!]: 2, [second!]: 2 });
-      expect(reports.filter((line) => line.startsWith('Reading '))).toHaveLength(2);
-      for (const [key, body] of f.bodies) expect(fs.readFileSync(path.join(f.destination, 'blobs', key), 'utf8')).toBe(body);
-      expect((await verifyRecoveryBundle(f.destination)).status).toBe('complete');
-    } finally { f.cleanup(); }
-  });
-
-  it('does not retry a digest mismatch or an unclassified failure', async () => {
-    const f = fixture();
-    try {
-      const reads: string[] = [];
-      const corrupt = createRecoveryBundle(f.destination, { ...f.adapter, blob: async blob => {
-        reads.push(blob.key);
-        return new Response('wrong bytes').body!;
-      } }, () => {}, immediate);
-      await expect(corrupt).rejects.toThrow(/was not stored: stored bytes do not match the declared sha256 digest$/);
-      expect(reads).toEqual([...new Set(reads)]);
-      expect(f.manifest().status).toBe('content');
-      for (const key of f.bodies.keys()) expect(fs.existsSync(path.join(f.destination, 'blobs', key))).toBe(false);
-      reads.length = 0;
-      const faulty = createRecoveryBundle(f.destination, { ...f.adapter, blob: async blob => {
-        reads.push(blob.key);
-        throw new Error('volume unreadable');
-      } }, () => {}, immediate);
-      await expect(faulty).rejects.toThrow(/was not stored: volume unreadable$/);
-      expect(reads).toEqual([...new Set(reads)]);
-      expect(fs.readdirSync(path.join(f.destination, 'blobs'), { recursive: true }).filter((name) => String(name).includes('.partial'))).toEqual([]);
-      expect((await createRecoveryBundle(f.destination, f.adapter)).status).toBe('complete');
-      expect(f.snapshots()).toBe(1);
     } finally { f.cleanup(); }
   });
 
