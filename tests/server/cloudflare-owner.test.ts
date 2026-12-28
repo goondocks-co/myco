@@ -114,7 +114,7 @@ function hosted(options: { signedIn?: boolean | 'no-client-id'; installed?: bool
   const sqlite = deploymentDatabase();
   const api = d1Api(sqlite, options.api);
   const tool = wrangler(options.installed ?? true);
-  const setup = () => setupCloudflareOwner({ accountId: ACCOUNT, mycoHome: home, runner: tool.runner, fetch: api.fetch, signInFetch: signIn(options.signedIn ?? true) });
+  const setup = (accountId = ACCOUNT) => setupCloudflareOwner({ accountId, mycoHome: home, runner: tool.runner, fetch: api.fetch, signInFetch: signIn(options.signedIn ?? true) });
   return { sqlite, api, tool, setup, db: sqliteRelationalStore(sqlite) };
 }
 
@@ -123,6 +123,8 @@ const count = (sqlite: Database, table: string): number => (sqlite.query(`SELECT
 describe('setup-owner --target cloudflare', () => {
   it('records the administrator and mints the link its first GitHub sign-in confirms, over the D1 API alone', async () => {
     const { sqlite, setup, db, api } = hosted();
+    await expect(setup('b'.repeat(32))).rejects.toThrow(/account/);
+    expect(api.statements).toEqual([]);
     const first = await setup();
     expect(first.url.startsWith(`${ORIGIN}/link#`)).toBe(true);
     expect(sqlite.query('SELECT id, role, github_id FROM members').all()).toEqual([{ id: first.memberId, role: 'admin', github_id: null }]);
@@ -137,6 +139,13 @@ describe('setup-owner --target cloudflare', () => {
     expect(count(sqlite, 'members')).toBe(1);
     // Only the key's digest reached the Deployment.
     expect(api.statements.join('\n')).not.toContain(new URL(second.url).hash.slice(1));
+  });
+
+  it('refuses owner setup at another schema before making a member', async () => {
+    const { sqlite, setup } = hosted();
+    sqlite.query("UPDATE schema_meta SET value = '1' WHERE key = 'version'").run();
+    await expect(setup()).rejects.toThrow(/schema/);
+    expect(count(sqlite, 'members')).toBe(0);
   });
 
   it('refuses a Deployment that already has a member, writing nothing', async () => {

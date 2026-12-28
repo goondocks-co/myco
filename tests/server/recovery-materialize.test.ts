@@ -73,9 +73,13 @@ const title = (artifact: string): string => {
   try { return db.query<{ title: string }, []>("SELECT title FROM sessions WHERE session_id='s_materialize'").get()!.title; } finally { db.close(); }
 };
 
-it('refuses a completed staging whose inventory omits an object digest', async () => {
+it('refuses incomplete staging, unregistered objects and missing digests', async () => {
   const f = stagingFixture();
   try {
+    f.write({ ...f.manifest, status: 'open', completedAt: undefined });
+    await expect(f.materialize()).rejects.toThrow(/incomplete/);
+    f.write({ ...f.manifest, objects: [...f.manifest.objects, { key: 'unrelated', sha256: 'a'.repeat(64), bytes: 123 }] });
+    await expect(f.materialize()).rejects.toThrow(/unregistered/);
     f.write({ ...f.manifest, objects: [f.manifest.objects[0]!, { key: f.backupKey, bytes: f.backupBody.length }] });
     await expect(f.materialize()).rejects.toThrow();
     expect(fs.existsSync(path.join(f.destination, 'myco.sqlite'))).toBe(false);

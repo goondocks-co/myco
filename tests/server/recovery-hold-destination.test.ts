@@ -408,3 +408,15 @@ for (const { what, hold, refusal } of SNAPSHOT_HOLDS) {
     } finally { fs.rmSync(root, { recursive: true, force: true }); }
   });
 }
+
+it('refuses a source that answers its hold without naming a Deployment, rather than binding a placeholder', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-hold-unidentified-'));
+  try {
+    const source = syntheticSource({ identity: () => null });
+    const destination = path.join(root, 'artifact');
+    await expect(capture(source, destination, objectBytes)).rejects.toThrow('did not identify the Deployment');
+    expect(fs.existsSync(path.join(destination, '.recovery-hold-bound.json'))).toBe(false);
+    // The token it recorded is still the one live token, so the hold it opened can be given up by name.
+    expect([...source.holds.keys()]).toEqual([recorded(destination).token]);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});

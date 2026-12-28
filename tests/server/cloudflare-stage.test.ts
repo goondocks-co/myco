@@ -28,6 +28,9 @@ describe('the staged deploy directory', () => {
     writeFileSync(stale, 'export const old = 1;');
     expect(existsSync(stale)).toBe(true);
 
+    expect(() => stageCloudflareDeploy(record({ databaseId: undefined }), root)).toThrow(/databaseId/);
+    expect(existsSync(stale)).toBe(true);
+
     // A stale asset is served exactly as confidently as a current one.
     stageCloudflareDeploy(record(), root);
     expect(existsSync(stale)).toBe(false);

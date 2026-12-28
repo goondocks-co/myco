@@ -141,20 +141,24 @@ it('refuses a start that must migrate while a backup holds the volume, and migra
   } finally { finishBackup(); fs.rmSync(home, { recursive: true, force: true }); }
 });
 
-it('refuses a start whose volume changes between its shared and exclusive leases, before any migration', async () => {
-  const { home, paths } = volumeHome();
-  try {
-    // The identity a competing exclusive operation would change in the instant this start holds nothing: the read
-    // under the shared lease answers the original volume, the read under the exclusive lease a replacement.
-    let reads = 0;
-    const plan = migrating(paths, {
-      identity: () => { reads += 1; return volumeIdentity(paths.databasePath, () => (reads <= 1 ? 'original' : 'replacement')); },
-    });
-    await expect(new LocalVolume(paths).serve(plan)).rejects.toThrow('volume changed while this start took its migration lease');
-    expect(plan.migrations).toBe(0);
-    writeLocalRecord({ ...DEFAULT_LOCAL_RECORD, port: 9002 }, paths);
-    expect(readLocalRecord(paths).port).toBe(9002);
-  } finally { fs.rmSync(home, { recursive: true, force: true }); }
+it('refuses a volume replaced on either side of a startup migration', async () => {
+  for (const afterMigration of [false, true]) {
+    const { home, paths } = volumeHome();
+    try {
+      let observed = false;
+      const plan = migrating(paths, {
+        identity: () => {
+          const replaced = observed;
+          if (!afterMigration || plan.migrations > 0) observed = true;
+          return volumeIdentity(paths.databasePath, () => replaced ? 'replacement' : 'original');
+        },
+      });
+      await expect(new LocalVolume(paths).serve(plan)).rejects.toThrow(/volume changed/);
+      expect(plan.migrations).toBe(afterMigration ? 1 : 0);
+      writeLocalRecord({ ...DEFAULT_LOCAL_RECORD, port: 9002 }, paths);
+      expect(readLocalRecord(paths).port).toBe(9002);
+    } finally { fs.rmSync(home, { recursive: true, force: true }); }
+  }
 });
 
 it('refuses a volume still behind its binary after its own startup migration', async () => {

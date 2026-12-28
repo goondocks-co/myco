@@ -1,6 +1,7 @@
 import { expect, it } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { readFileSync } from "../support/fenced-fs.mjs";
+import { readLocalSecrets, writeLocalSecrets } from '@myco/server/local.js';
 import { setupLocalOwner } from '@myco/server/local-owner.js';
 
 import { sqliteRelationalStore } from '@myco-server-worker/platform/bun/sqlite.js';
@@ -19,6 +20,10 @@ function fixture() {
 it('retries one pending administrator and connects it through the ordinary identity-link authority', async () => {
   const paths = fixture();
   const secrets = readFileSync(paths.secretsFile, 'utf8');
+  const configured = readLocalSecrets(paths);
+  writeLocalSecrets({ ...configured, GITHUB_CLIENT_SECRET: '' }, paths);
+  await expect(setupLocalOwner(paths, native)).rejects.toThrow(/github-app/);
+  writeLocalSecrets(configured, paths);
   const first = await setupLocalOwner(paths, native);
   const second = await setupLocalOwner(paths, native);
   expect(second.memberId).toBe(first.memberId);

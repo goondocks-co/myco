@@ -73,3 +73,11 @@ it('streams registered objects, refusing a repeated key before it reads a later 
     expect(()=>snapshotObjectFacts(file)).toThrow(`duplicate object key: proj_1/${first}`);
   } finally {f.sqlite.close();fs.rmSync(dir,{recursive:true,force:true});}
 });
+
+it('verification, not the locator index, refuses an event that lost its envelope hash',()=>bundled(async(f,verify)=>{
+  await verify();
+  damageable(f.sqlite);
+  f.sqlite.exec(`CREATE TABLE damaged AS SELECT * FROM events; DROP TABLE events; ALTER TABLE damaged RENAME TO events;
+    UPDATE events SET envelope_hash=NULL WHERE bundle_id IS NOT NULL`);
+  await expect(verify()).rejects.toThrow('content_bundle_entry_invalid');
+}));

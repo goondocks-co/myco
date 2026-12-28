@@ -11,7 +11,7 @@ import { mkdtempSync, readFileSync, statSync, existsSync } from "../support/fenc
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import {
-  installSignInSecrets, isDeploymentUrl,
+  installSignInSecrets, isDeploymentUrl, manifestFor,
   registerGitHubApp, RegistrationRefused, resolveSignInTarget, verifySignIn, signInPendingPath,
 } from '@myco/server/github-app.js';
 import { deploymentRecordPath, putWorkerSecrets, writeDeploymentRecord, WranglerAbsent } from '@myco/server/cloudflare.js';
@@ -36,6 +36,11 @@ const ACCOUNT = 'b134c2135129c4800082e677fbffb286';
 const RECORD = { accountId: ACCOUNT, workerName: 'myco-server', databaseName: 'myco-server', bucketName: 'myco-server-blobs', versionId: null, deployedAt: '2026-08-29T00:00:00Z' };
 
 describe('the manifest', () => {
+
+  it('requests read-only repository access', () => {
+    const app = manifestFor({ url: URL_, name: 'Team sign-in', redirectUrl: 'http://127.0.0.1:4242/callback' });
+    expect(app.default_permissions).toEqual({ contents: 'read', pull_requests: 'read', metadata: 'read' });
+  });
 
   it('admits https, and plain http to a loopback literal only', () => {
     expect(isDeploymentUrl('https://myco.example.co')).toBe(true);

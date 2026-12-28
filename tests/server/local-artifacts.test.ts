@@ -289,7 +289,8 @@ it('GATE: stops calling an artifact available before it deletes anything of it, 
     expect(availabilityOf(statusOf(partial)).state).toBe('none');
 
     // The next pass carries on from the record alone, with no manifest left to read.
-    const second = await owner.pruneStagings({ keep: 1, protect: [], budget: 50 });
+    const second = await owner.pruneStagings({ keep: 0, protect: [], budget: 50 });
+    expect(fs.existsSync(path.join(d.root, '2000', 'recovery.json'))).toBe(true);
     expect([second.releasedStagings, second.pending]).toEqual([1, 0]);
     expect(fs.existsSync(path.join(d.root, '1000'))).toBe(false);
     expect(attempts(d.root).find((one) => one.startedAt === 1_000)!.record.released).toBe(true);
@@ -370,4 +371,16 @@ it('owes nothing for an operator hold that belongs to no artifact of its own', a
     await owner.pruneStagings({ ...policy, budget: 50 });
     expect(spawned.asked).toEqual([]);
   } finally { d.remove(); }
+});
+
+it('refuses to admit an artifact without a Deployment identity', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-artifacts-absent-'));
+  try {
+    const paths = resolveLocalPaths(path.join(home, 'home'));
+    const owner = artifacts({ paths, runner: runner(completes).runner, command: { path: 'myco', args: [] } });
+    expect(owner.admission.ready).toBe(false);
+    fs.mkdirSync(paths.root, { recursive: true });
+    fs.writeFileSync(paths.databasePath, '');
+    expect(owner.admission.ready).toBe(false);
+  } finally { fs.rmSync(home, { recursive: true, force: true }); }
 });
