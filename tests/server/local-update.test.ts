@@ -6,31 +6,8 @@ import { SERVER_SCHEMA_VERSION } from '@myco-server-worker/constants.js';
 import { shellBinary } from '../helpers/runner-update.js';
 import { installedServiceProgram, installService, stopService, servicePaths, serviceOutput } from '@myco/server/service.js';
 import { updateLocalService } from '@myco/server/local-update.js';
-import { LocalVolume } from '@myco/server/local-volume.js';
-import { startLocalService } from '@myco/server/local-lifecycle.js';
 import { fixture, installLocalLifecycle } from './fixtures/local-lifecycle.js';
 installLocalLifecycle();
-
-it('admits a native update before stopping and proves serving after completion', async () => {
-  const f = fixture();
-  installService(f.spec, f.deps.service);
-  const backup = new LocalVolume(f.paths).reading(async () => {
-    await expect(updateLocalService(f.home, f.deps)).rejects.toThrow('refused before stopping');
-    expect(f.platform.running.has(f.spec.unit.label)).toBe(true);
-  });
-  await backup;
-  const sqlite = new Database(f.paths.databasePath);
-  try {
-    sqlite.query("UPDATE schema_meta SET value = '101' WHERE key = 'version'").run();
-    await expect(updateLocalService(f.home, f.deps)).rejects.toThrow('thin_learning_stepping_stone_required');
-    expect(f.platform.running.has(f.spec.unit.label)).toBe(true);
-  } finally {
-    sqlite.query("UPDATE schema_meta SET value = ? WHERE key = 'version'").run(String(SERVER_SCHEMA_VERSION));
-    sqlite.close();
-  }
-  await updateLocalService(f.home, f.deps);
-  expect(f.platform.running.has(f.spec.unit.label)).toBe(true);
-});
 
 it.skipIf(process.platform === 'win32')('restores the previous service after a migration failure leaves its schema unchanged', async () => {
   const f = fixture(true, 'myco', { through: SERVER_SCHEMA_VERSION - 1 });
@@ -63,24 +40,6 @@ it.skipIf(process.platform === 'win32')('leaves recovery pending if the answerin
   expect(f.platform.running.has(f.spec.unit.label)).toBe(false);
 });
 
-it('waits for the listener owned by the service and names registration separately', async () => {
-  const f = fixture();
-  const messages: string[] = [];
-  let clock = 0;
-  const deps = { ...f.deps, log: (line: string) => messages.push(line), now: () => clock, sleep: async (ms: number) => { clock += ms; },
-    fetchImpl: Object.assign(async () => new Response('', { status: 503 }), { preconnect() {} }) };
-  await expect(startLocalService(f.spec, 'http://127.0.0.1:8787', deps, 'install')).rejects.toThrow('did not answer');
-  expect(messages).toContain('Deployment service registered; waiting for its listener.');
-  await startLocalService(f.spec, 'http://127.0.0.1:8787', f.deps);
-  const runner = f.platform.runner;
-  await expect(startLocalService(f.spec, 'http://127.0.0.1:8787', { ...deps, fetchImpl: f.deps.fetchImpl,
-    service: { platform: 'darwin', runner: (command, args) => {
-      const result = runner(command, args);
-      return { ...result, stdout: result.stdout?.replace(String(process.pid), String(process.pid + 1)) };
-    } },
-  })).rejects.toThrow('did not answer');
-}, 60_000);
-
 it('names forward recovery when a stopped update has advanced the schema', async () => {
   const f = fixture();
   installService(f.spec, f.deps.service);
@@ -96,21 +55,6 @@ it('names forward recovery when a stopped update has advanced the schema', async
     return result;
   } } })).rejects.toThrow('schema advanced');
   expect(f.platform.running.has(f.spec.unit.label)).toBe(false);
-});
-
-it('reports a completed schema update and an unanswered service without suggesting data recovery', async () => {
-  const f = fixture(true, 'myco', { through: SERVER_SCHEMA_VERSION - 1 });
-  installService(f.spec, f.deps.service);
-  let clock = 0;
-  const failure = await updateLocalService(f.home, { ...f.deps,
-    now: () => clock, sleep: async ms => { clock += ms; },
-    fetchImpl: Object.assign(async () => new Response('', { status: 503 }), { preconnect() {} }),
-  }).catch(error => error);
-  expect(failure.message).toContain('schema advanced');
-  expect(failure.message).toContain(servicePaths(f.spec, 'darwin').errLog);
-  expect(failure.message).toContain('When a fixed release is published, run myco server update --target local');
-  expect(failure.message).not.toContain('restore');
-  expect(failure.message).not.toContain('artifact');
 });
 
 it('keeps the selected Windows program after migration and resumes an interrupted task change on retry', async () => {

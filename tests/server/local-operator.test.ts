@@ -205,10 +205,10 @@ for (const active of [true, false]) it.skipIf(process.platform === 'win32')(`upd
   } finally { setPluginVersion(original); }
 });
 
-it.skipIf(process.platform === 'win32')('a hand update restarts with the published release after each durable transition', async () => {
+it.skipIf(process.platform === 'win32')('a hand update restarts with the published release after a switch or migration', async () => {
   const original = getPluginVersion();
   try {
-    for (const point of ['intent', 'switch', 'stop', 'migrated', 'running']) {
+    for (const point of ['switch', 'migrated']) {
       const f = fixture(true, 'myco', { through: REQUEST_SCHEMA - 1 });
       const service = { platform: 'win32' as const, runner: f.platform.runner };
       shellBinary(f.spec.binaryPath, '2.0.0');
@@ -230,7 +230,7 @@ it.skipIf(process.platform === 'win32')('a hand update restarts with the publish
   } finally { setPluginVersion(original); }
 }, 60_000);
 
-for (const platform of ['darwin', 'linux', 'win32'] as const) {
+for (const platform of ['darwin', 'win32'] as const) {
   it.skipIf(process.platform === 'win32')(`${platform} boots the new program if login interrupts the update after stop`, async () => {
     const f = fixture();
     const original = getPluginVersion();

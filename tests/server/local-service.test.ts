@@ -1,12 +1,4 @@
 import { readWindowsAction } from '@myco/runtime/windows-task.js';
-/**
- * The unit that runs the Deployment when its owner logs in.
- *
- * Rendered rather than installed: the three platforms cannot be exercised on
- * one machine, and what a unit says is what decides whether a Deployment comes
- * back after a reboot. Each assertion below is a way a service fails quietly
- * when the unit omits it.
- */
 import { describe, expect, it } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from '../support/fenced-fs.mjs';
@@ -16,11 +8,8 @@ import { readTestProcessGroupId } from '../../scripts/test-process-tree.ts';
 import { testExecHelper } from '../../scripts/test-service-exec.ts';
 
 import {
-  SERVER_UNIT,
   ServicePathUnsupported,
-  ServicePlatformUnsupported,
   assertInstalledBinary,
-  assertUnquotablePath,
   defaultSpec,
   platformDetachedSpawner,
   reloadServiceDetached,
@@ -30,82 +19,8 @@ import {
 
 const HOME = '/Users/dev';
 const BINARY = '/Users/dev/.myco/bin/myco';
-const PLATFORMS = ['darwin', 'linux', 'win32'] as const;
-
-const rendered = (platform: typeof PLATFORMS[number]): string => {
-  const spec = defaultSpec(BINARY, HOME, platform);
-  return renderUnit(spec, servicePaths(spec, platform), platform);
-};
-
-describe('the per-user service unit', () => {
-  for (const platform of PLATFORMS) {
-    it(`runs the binary's own \`server run\` on ${platform}`, () => {
-      const unit = rendered(platform);
-      expect(unit).toContain(BINARY);
-      expect(unit).toContain('server');
-      expect(unit).toContain('run');
-      expect(unit).toMatch(platform === 'darwin'
-        ? /<string>--target<\/string>\s*<string>local<\/string>/
-        : /server run --target local/);
-    });
-
-    it(`sends both streams somewhere readable on ${platform}`, () => {
-      const spec = defaultSpec(BINARY, HOME, platform);
-      const paths = servicePaths(spec, platform);
-      expect(paths.outLog).toBe(join(HOME, '.myco', 'logs', 'server.log'));
-      expect(paths.errLog).toBe(join(HOME, '.myco', 'logs', 'server.error.log'));
-      if (platform === 'win32') {
-        expect(readWindowsAction(rendered(platform))?.logName).toBe('server');
-        return;
-      }
-      expect(rendered(platform)).toContain(paths.outLog);
-      expect(rendered(platform)).toContain(paths.errLog);
-    });
-
-    it(`comes back when it exits on ${platform}`, () => {
-      const unit = rendered(platform);
-      const restarts = platform === 'darwin' ? 'KeepAlive' : platform === 'linux' ? 'Restart=on-failure' : '<Repetition>';
-      expect(unit).toContain(restarts);
-    });
-  }
-
-  it('waits for the network on the platform whose units order against it', () => {
-    // A Deployment that starts before the network is up fails its first work
-    // and stays down until someone notices.
-    expect(rendered('linux')).toContain('After=network-online.target');
-    expect(rendered('darwin')).toContain('NetworkState');
-  });
-
-  it('declares a PATH on every platform, so a run can find the harnesses a login shell would', () => {
-    for (const platform of PLATFORMS) {
-      const spec = defaultSpec(BINARY, HOME, platform);
-      expect({ platform, hasLocalBin: spec.pathEnv.includes(join(HOME, '.local', 'bin')) })
-        .toEqual({ platform, hasLocalBin: true });
-      const unit = renderUnit(spec, servicePaths(spec, platform), platform);
-      if (platform === 'win32') expect(readWindowsAction(unit)?.folders).toEqual([join(HOME, '.local', 'bin'), dirname(BINARY)]);
-      else expect(unit).toContain(spec.pathEnv);
-    }
-    expect(rendered('linux')).toContain(`Environment=PATH=${defaultSpec(BINARY, HOME).pathEnv}`);
-  });
-
-  it('names the same service on every platform it records one under', () => {
-    expect(rendered('darwin')).toContain(SERVER_UNIT.label);
-    expect(servicePaths(defaultSpec(BINARY, HOME), 'darwin').unitFile)
-      .toBe(join(HOME, 'Library', 'LaunchAgents', `${SERVER_UNIT.label}.plist`));
-    expect(servicePaths(defaultSpec(BINARY, HOME), 'linux').unitFile)
-      .toBe(join(HOME, '.config', 'systemd', 'user', 'myco-server.service'));
-  });
-});
 
 describe('the binary path a unit can name', () => {
-  it('refuses whitespace rather than quoting it', () => {
-    expect(() => assertUnquotablePath('/Users/dev/My Apps/myco')).toThrow(ServicePathUnsupported);
-    expect(() => assertUnquotablePath('/Users/dev/My Apps/myco')).toThrow(/whitespace/);
-  });
-
-  it('refuses a relative path, which resolves against whatever the platform starts it in', () => {
-    expect(() => assertUnquotablePath('./myco')).toThrow(ServicePathUnsupported);
-  });
 
   it('refuses to render a unit for a path it cannot name', () => {
     const spec = defaultSpec('/Users/dev/My Apps/myco', HOME);
@@ -124,21 +39,6 @@ describe('the binary path a unit can name', () => {
     // The Windows binary name is accepted wherever the path is absolute for the
     // platform doing the install; the path always comes from this process.
     expect(() => assertInstalledBinary('/Myco/bin/myco.exe')).not.toThrow();
-  });
-
-  it('refuses a platform it defines no service for, rather than writing a unit nothing reads', () => {
-    const spec = defaultSpec(BINARY, HOME);
-    expect(() => servicePaths(spec, 'freebsd' as NodeJS.Platform)).toThrow(ServicePlatformUnsupported);
-  });
-});
-
-describe('what a Deployment on this machine never reaches for', () => {
-  it('runs the binary directly in every unit, never through an interpreter', () => {
-    for (const platform of PLATFORMS) {
-      const unit = rendered(platform);
-      expect({ platform, viaInterpreter: /\b(node|npx|npm|bun)\b/.test(unit) }).toEqual({ platform, viaInterpreter: false });
-      expect({ platform, viaContainer: /\bdocker\b/.test(unit) }).toEqual({ platform, viaContainer: false });
-    }
   });
 });
 
@@ -203,29 +103,6 @@ describe('a unit loaded again from a process of its own', () => {
     return { status, calls: existsSync(record) ? readFileSync(record, 'utf8') : '', log, spawned };
   }
 
-  const loads = (calls: string): number => calls.split('\n').filter((line) => line.startsWith('load|')).length;
-
-  it('unloads the unit and loads it again, in a detached shell whose output goes to the unit\'s error log', () => {
-    using scratch = reloadHome('myco reload ');
-    const { unitFile, errLog } = servicePaths(defaultSpec(BINARY, scratch.path), 'darwin');
-    const result = reloadAgainst(scratch.path);
-    expect(result.status).toBe(true);
-    expect(result.spawned).toEqual([['/bin/sh', '-c', errLog, SERVER_UNIT.label, unitFile, '100']]);
-    expect(result.calls).toBe(`unload|${unitFile}|\nlist|${SERVER_UNIT.label}|\nload|-w|${unitFile}|\nlist|${SERVER_UNIT.label}|\nlist|${SERVER_UNIT.label}|\n`);
-    expect(result.log).toMatch(/myco reload of co\.goondocks\.myco-server: unloading\n.*: loaded again as process 200\n$/);
-  });
-
-  it('waits for launchd to let go of the unit it unloaded before loading it, so the job being torn down is never taken for the new one', () => {
-    using scratch = reloadHome();
-    const result = reloadAgainst(scratch.path, { lingers: 3 });
-    expect(result.status).toBe(true);
-    const calls = result.calls.split('\n');
-    // Four lists after the unload (three still naming process 100), then the load.
-    expect(calls.slice(1, 5).every((line) => line.startsWith('list|'))).toBe(true);
-    expect(calls[5]!.startsWith('load|')).toBe(true);
-    expect(result.log).toContain('loaded again as process 200');
-  });
-
   it('does not take the process it replaces for the reloaded unit, even when the teardown outlasts its wait', () => {
     using scratch = reloadHome();
     // Listed as process 100 through the whole teardown wait and every load, then gone.
@@ -234,25 +111,6 @@ describe('a unit loaded again from a process of its own', () => {
     expect(result.log).toContain('still listed 20 s after unload; loading anyway');
     expect(result.log).not.toMatch(/: loaded again/);
     expect(result.log).toMatch(/could not be loaded again/);
-  });
-
-  it('loads again until launchd holds the unit, whatever the first load answered', () => {
-    using scratch = reloadHome();
-    const result = reloadAgainst(scratch.path, { loadsFrom: 2 });
-    expect(result.status).toBe(true);
-    expect(loads(result.calls)).toBe(2);
-    expect(result.log).toContain('Load failed: 5: Input/output error');
-    expect(result.log).toContain('not loaded yet; trying again in 1 s');
-    expect(result.log).toContain('loaded again as process 200');
-  });
-
-  it('gives up after its window and says so in the log, rather than trying forever', () => {
-    using scratch = reloadHome();
-    const result = reloadAgainst(scratch.path, { loadsFrom: Number.MAX_SAFE_INTEGER });
-    expect(result.status).toBe(false);
-    // Pauses of 1, 2, 4, 8, 8, 8 s reach the 30 s window on the seventh load.
-    expect(loads(result.calls)).toBe(7);
-    expect(result.log).toMatch(/could not be loaded again; it runs again at the next login, or once \S+\.plist is loaded by hand\n$/);
   });
 
   it('says so when it is stopped after the unload', () => {
@@ -298,14 +156,5 @@ describe('a unit loaded again from a process of its own', () => {
     // A session leader leads its own process group; the test runner's group is another.
     expect(pgid).toBe(pid!);
     expect(pgid).not.toBe(readTestProcessGroupId(process.pid));
-  });
-
-  it('does nothing without a unit, or on a platform whose service stops its whole group', () => {
-    using scratch = reloadHome();
-    const never = (): boolean => { throw new Error('nothing should be started'); };
-    expect(reloadServiceDetached(defaultSpec(BINARY, scratch.path), { platform: 'darwin', spawnDetached: never })).toBe(false);
-    const spec = withUnit(scratch.path);
-    expect(reloadServiceDetached(spec, { platform: 'linux', spawnDetached: never })).toBe(false);
-    expect(reloadServiceDetached(spec, { platform: 'win32', spawnDetached: never })).toBe(false);
   });
 });

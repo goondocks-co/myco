@@ -1,20 +1,12 @@
-import { afterEach, describe, expect, it } from 'bun:test';
-import { spawn } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
-import { NESTED_BUN_TEST_TIMEOUT_ARGS, sandboxChildEnv } from '../../../scripts/test-environment.ts';
-import { Database } from 'bun:sqlite';
+import { afterEach } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createLocalDeployment, ensureLocalSecrets, DEFAULT_LOCAL_RECORD, peekLocalPaths, readLocalSecrets, writeLocalRecord, writeLocalSecrets, type LocalCreateStep } from '@myco/server/local.js';
-import { SERVER_SCHEMA_VERSION } from '@myco-server-worker/constants.js';
-import { inspectLocal, prepareLocal, recoverLocalOwnerLink, type LocalPreparePlan, type LocalPrepareDeps } from '@myco/server/local-lifecycle.js';
-import { localOwnerLinked, setupLocalOwner, waitForOwnerLink } from '@myco/server/local-owner.js';
+import { createLocalDeployment, ensureLocalSecrets, DEFAULT_LOCAL_RECORD, peekLocalPaths, readLocalSecrets, writeLocalRecord, writeLocalSecrets } from '@myco/server/local.js';
+import { type LocalPreparePlan, type LocalPrepareDeps } from '@myco/server/local-lifecycle.js';
 import { LocalVolume, volumeIdentity } from '@myco/server/local-volume.js';
-import { defaultSpec, installService, servicePaths, renderUnit } from '@myco/server/service.js';
+import { defaultSpec } from '@myco/server/service.js';
 import { nativeServicePlatform } from '../../helpers/native-service-platform.js';
-import { sqliteRelationalStore } from '@myco-server-worker/platform/bun/sqlite.js';
-import { spendIdentityLinkAuthority } from '@myco-server-worker/auth/identity-link.js';
 import { schemaSqlite } from '../../myco-server/helpers/schema-image.js';
 
 export const native = { library: null, vec0: null };
