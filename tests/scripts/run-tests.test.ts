@@ -56,19 +56,22 @@ test.skipIf(process.platform === 'win32').each([
   expect((await run([file('any.test.ts', '')], { MYCO_TEST_BUN: bun })).status).toBe(1);
 });
 
-test('a test named wrongly fails the run instead of being left out of it', async () => {
+test('a test named wrongly, or no worker to run it, fails the run instead of leaving it out', async () => {
   const { status, output } = await run([file('here.test.ts', "test('runs', () => {});"), path.join(dir, 'gone.test.ts')]);
   expect(status).toBe(1);
   expect(output).toContain('No such test');
+  expect((await run([file('here.test.ts', "test('runs', () => {});")], { MYCO_TEST_JOBS: '0' })).status).toBe(1);
 });
 
-test('a lost connection runs the file once more; the same fault again fails it', async () => {
-  const body = (always: boolean) => `test('connects', () => {
-    const seen = ${JSON.stringify(path.join(dir, `seen-${always}`))};
+test('a lost connection runs the file once more; the same fault again, or another error beside it, fails it', async () => {
+  const body = (always: boolean, beside = '') => `${beside}test('connects', () => {
+    const seen = ${JSON.stringify(path.join(dir, `seen-${always}${beside.length}`))};
     if (${always} || !fs.existsSync(seen)) { fs.writeFileSync(seen, ''); throw new TypeError('Unable to connect'); }
   });`;
   expect((await run([file('once.test.ts', body(false))])).status).toBe(0);
   expect((await run([file('always.test.ts', body(true))])).status).toBe(1);
+  const pageGone = `test('page', () => { if (!fs.existsSync(${JSON.stringify(path.join(dir, 'page'))})) { fs.writeFileSync(${JSON.stringify(path.join(dir, 'page'))}, ''); throw new Error('the page is gone'); } });\n`;
+  expect((await run([file('beside.test.ts', body(false, pageGone))])).status).toBe(1);
 });
 
 test('a file that never ends is stopped at its limit with what it started, and the others still run', async () => {
@@ -83,6 +86,17 @@ test('a file that never ends is stopped at its limit with what it started, and t
   expect(output).toMatch(/FAILED \S*stuck\.test\.ts \(still running after 6 s\)/);
   expect(output).toMatch(/passed [\d.]+ s {2}\S*good\.test\.ts/);
   for (const pid of fs.readFileSync(pids, 'utf8').split(' ').map(Number)) expect(alive(pid)).toBe(false);
+});
+
+test.skipIf(process.platform === 'win32')('a process a test left holding the output ends with its file', async () => {
+  const pid = path.join(dir, 'pid');
+  const left = file('left.test.ts', `test('leaves one', () => {
+    const child = spawn('sleep', ['300'], { stdio: 'inherit' });
+    child.unref();
+    fs.writeFileSync(${JSON.stringify(pid)}, String(child.pid));
+  });`);
+  expect((await run([left])).status).toBe(0);
+  expect(alive(Number(fs.readFileSync(pid, 'utf8')))).toBe(false);
 });
 
 test.skipIf(process.platform === 'win32')('a stopped run ends the file it was running and leaves no temp folder', async () => {

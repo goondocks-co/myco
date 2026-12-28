@@ -36,8 +36,13 @@ const { registerTestProcess, stopRegisteredTestProcesses, stopTestProcessGroup }
 const take = (name: string): string | undefined => { const value = process.env[name]; delete process.env[name]; return value; };
 const shard = parseShard(take('MYCO_TEST_SHARD'));
 const list = take('MYCO_TEST_FILE_LIST');
-const jobs = Number(take('MYCO_TEST_JOBS') ?? (process.env.CI ? os.availableParallelism() : Math.max(1, Math.min(4, Math.floor(os.availableParallelism() / 2)))));
-const FILE_LIMIT_MS = Number(take('MYCO_TEST_FILE_LIMIT_MS') ?? 600_000);
+const count = (name: string, otherwise: number): number => {
+  const value = take(name) ?? String(otherwise);
+  if (!/^[1-9]\d*$/.test(value)) throw new Error(`${name} must be a whole number above 0, not "${value}"`);
+  return Number(value);
+};
+const jobs = count('MYCO_TEST_JOBS', process.env.CI ? os.availableParallelism() : Math.max(1, Math.min(4, Math.floor(os.availableParallelism() / 2))));
+const FILE_LIMIT_MS = count('MYCO_TEST_FILE_LIMIT_MS', 600_000);
 const reports = path.resolve(take('MYCO_TEST_REPORT_DIR') ?? path.join(REPO, 'target/test-reports'));
 
 const isTest = (file: string) => /[._]test\.tsx?$/.test(file);
@@ -89,9 +94,11 @@ function sandbox(): NodeJS.ProcessEnv {
   return { ...process.env, MYCO_TEAM_LEGACY_HOMES: '', MYCO_TEST_PER_USER_LOCKS_ROOT: fs.mkdtempSync(path.join(run.root, 'locks-')) };
 }
 
-const running = new Map<ChildProcess, { name: string; since: number }>();
+/** Each running file, with the folder that names its process and no other file's: Windows ends the processes a folder names. */
+const running = new Map<ChildProcess, { name: string; since: number; own: string }>();
+const stop = (child: ChildProcess, own: string) => { if (child.pid) stopTestProcessGroup(child.pid, 'SIGKILL', own); };
 process.on('exit', () => finishTestTempRun(run, () => {
-  for (const child of running.keys()) if (child.pid) stopTestProcessGroup(child.pid, 'SIGKILL');
+  for (const [child, { own }] of running) stop(child, own);
   stopRegisteredTestProcesses(run.root);
 }));
 for (const [signal, number] of [['SIGINT', 2], ['SIGTERM', 15], ['SIGHUP', 1]] as const) process.on(signal, () => process.exit(128 + number));
@@ -102,14 +109,14 @@ function start({ name, file, env }: Piece): Promise<Result> {
   const preloads = [...(file.endsWith('.tsx') ? ['./tests/setup/jsdom.ts'] : []), './tests/setup/sandbox-preload.ts'];
   const child = spawn(bun, ['test', ...preloads.flatMap((preload) => ['--preload', preload]), '--timeout', String(DEFAULT_TEST_TIMEOUT_MS), ...options, `./${file}`],
     { cwd: REPO, env: { ...sandbox(), ...env }, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32' });
-  running.set(child, { name, since });
-  if (child.pid) registerTestProcess(child, run.root);
+  const own = fs.mkdtempSync(path.join(run.root, 'process-'));
+  running.set(child, { name, since, own });
+  if (child.pid) registerTestProcess(child, own);
   return new Promise((resolve) => {
     let output = '';
     let why = '';
     for (const stream of [child.stdout, child.stderr]) { stream.setEncoding('utf8'); stream.on('data', (text: string) => { output += text; }); }
-    const limit = setTimeout(() => { why = `still running after ${FILE_LIMIT_MS / 1000} s`; if (child.pid) stopTestProcessGroup(child.pid, 'SIGKILL'); }, FILE_LIMIT_MS);
-    // A process a test left behind can hold the output open after Bun has gone.
+    const limit = setTimeout(() => { why = `still running after ${FILE_LIMIT_MS / 1000} s`; stop(child, own); }, FILE_LIMIT_MS);
     const settle = (code: number | null) => {
       clearTimeout(limit);
       if (!running.delete(child)) return;
@@ -120,7 +127,11 @@ function start({ name, file, env }: Piece): Promise<Result> {
       resolve({ name, ms: Date.now() - since, passed: why === '', output, why });
     };
     child.on('error', (error) => { why = String(error); settle(1); });
-    child.on('exit', (code) => setTimeout(() => settle(code), 1_000).unref());
+    child.on('exit', (code) => {
+      // What a test left behind goes with its file. One that left the group can still hold the output open.
+      if (process.platform !== 'win32') stop(child, own);
+      setTimeout(() => { settle(code); child.stdout.destroy(); child.stderr.destroy(); }, 1_000).unref();
+    });
     child.on('close', settle);
   });
 }

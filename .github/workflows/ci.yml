@@ -21,6 +21,9 @@ concurrency:
 env:
   # A hook over its time limit is reported on pull requests and main pushes, and fails only the nightly and a release.
   MYCO_TIMING_GATES: ${{ inputs.enforce_timing && 'enforce' || 'report' }}
+  # A git connection that goes silent ends after this many seconds, and checkout tries again; git itself waits for ever.
+  GIT_HTTP_LOW_SPEED_LIMIT: 1000
+  GIT_HTTP_LOW_SPEED_TIME: 20
 
 jobs:
   # Have these very files passed before? Then every job below is skipped, and `check` passes on that run.

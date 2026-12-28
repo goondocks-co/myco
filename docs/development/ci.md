@@ -35,6 +35,7 @@ MYCO_PARITY_ONLY='budget' npm run test:parity
 A file passes when Bun ends with 0, says it ran a test, and reports no failure. A file still running after ten minutes is
 stopped and named. A file that fails only with a Miniflare proxy or devalue internal assertion, `TypeError: Unable to
 connect`, or D1 `Network connection lost` runs once more, and that second run is the result; the step summary names it.
+What a test leaves running is ended with its file.
 Any other failure is not retried. Failures are listed again at the end of the output, and each file's log and time are in
 `target/test-reports/`.
 
