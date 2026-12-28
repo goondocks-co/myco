@@ -42,6 +42,8 @@ describe('the operator hold a full backup takes', () => {
   it('accepts only its own release: a missing, null or unrecognised reason is refused', async () => {
     const e = sqliteEnv();
     await acquireOperatorHold(e.serverEnv, 'op-1', 10);
+    expect(await settleOperatorHold(e.serverEnv, 'stale', 20, 'complete')).toBe(false);
+    expect(row(e, 'op-1')?.released_at).toBeNull();
     const refused = [
       () => e.sqlite.run("UPDATE recovery_holds SET released_at = 20, released_by = 'operator' WHERE token = 'op-1'"),
       () => e.sqlite.run("UPDATE recovery_holds SET released_at = 20, released_by = 'operator', release_reason = NULL WHERE token = 'op-1'"),

@@ -2,7 +2,7 @@ import { describe, it, expect } from 'bun:test';
 
 import { createServer } from '@myco-server-worker/pipeline.js';
 import { cloudflareSourceOf } from '@myco-server-worker/platform/cloudflare/source.js';
-import { MEMBER_LINEAGE_IDLE_MS, MEMBER_TOKEN_REFRESH_WINDOW_MS, MEMBER_TOKEN_TTL_MS, revokeCredentialAsMember } from '@myco-server-worker/auth/tokens.js';
+import { MEMBER_LINEAGE_IDLE_MS, MEMBER_TOKEN_REFRESH_WINDOW_MS, MEMBER_TOKEN_TTL_MS, revokeCredentialAsMember, revokeMemberLineage } from '@myco-server-worker/auth/tokens.js';
 import { issueMemberToken } from './helpers/member-token.js';
 import { BLOB_RESERVATION_TTL_MS } from '@myco-server-worker/constants.js';
 import { sha256HexOf } from '@myco-server-worker/hash.js';
@@ -176,6 +176,15 @@ describe('token refresh', () => {
     expect(r.row(r.root.tokenId)).toMatchObject({ revoked_at: activation, bytes_written: 0 });
   });
 
+  it('revokes a whole lineage including a banked successor and leaves other sign-ins alone', async () => {
+    const r = await rig();
+    const next = await successorOf(r, r.root.token, r.root.expiresAt);
+    const other = await issueMemberToken(r.e.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, r.clock.now);
+    await revokeMemberLineage(r.e.db, r.root.tokenId, r.clock.now, 'mem_machine_1');
+    for (const credential of [r.root, next]) expect((await r.post(credential.token, 9)).status).toBe(401);
+    expect((await json(await r.post(other.token, 9))).persisted).toBe(true);
+  });
+
   it('a member stopping another member\'s credential stops nothing of that lineage', async () => {
     const r = await rig();
     const banked = await successorOf(r, r.root.token, r.root.expiresAt);
@@ -212,6 +221,7 @@ describe('token refresh', () => {
     r.clock.now += 1;
     const replay = await r.capture(() => r.refresh(r.root.token));
     expect(replay.status).toBe(401);
+    expect((await r.post(second.token as string, 3)).status).toBe(401);
     expect(r.emitted('lineage_replayed')).toMatchObject([{ tokenId: r.root.tokenId, successorId: second.tokenId }]);
     expect(count(r.e.sqlite, 'member_credentials')).toBe(3);
   });

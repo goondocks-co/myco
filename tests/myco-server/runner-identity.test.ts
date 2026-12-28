@@ -377,6 +377,17 @@ describe('Deployment isolation', () => {
 });
 
 describe('the guards that decide a runner\'s authority', () => {
+  it('refuses expired runner credentials on contact and claim but allows rotation', async () => {
+    const r = rig();
+    try {
+      const { token, runnerId } = await r.register();
+      r.e.sqlite.run('UPDATE runner_credentials SET expires_at = ? WHERE runner_id = ?', [r.now() - 1, runnerId]);
+      expect((await r.asRunner(token, '/runners/contact', {})).status).toBe(401);
+      expect((await r.asRunner(token, '/worker/claim', {})).status).toBe(401);
+      expect(await r.json(r.asRunner(token, '/runners/rotate', { candidate: bearer() }))).toMatchObject({ rotated: true });
+    } finally { r.e.sqlite.close(); }
+  });
+
   it('refuses one runner every operation on another runner\'s lease and attempt', async () => {
     const r = rig();
     try {
@@ -524,7 +535,7 @@ describe('runner update commands', () => {
     } finally { r.e.sqlite.close(); }
   });
 
-  it('replacement and fork recovery clear pending commands while preserving receipts', async () => {
+  it('recovery clears commands, keeps receipts and admits the original runner only on replacement', async () => {
     for (const mode of ['replacement', 'fork'] as const) {
       const r = rig();
       try {
@@ -536,6 +547,7 @@ describe('runner update commands', () => {
         expect(r.row('SELECT COUNT(*) AS n FROM runner_update_requests')).toEqual({ n: 0 });
         expect(r.row('SELECT COUNT(*) AS n FROM runner_update_reports')).toEqual({ n: 0 });
         expect(r.row('SELECT COUNT(*) AS n FROM runner_update_audit')).toEqual({ n: 1 });
+        expect((await r.asRunner(token, '/runners/contact', {})).status).toBe(mode === 'fork' ? 401 : 200);
       } finally { r.e.sqlite.close(); }
     }
   });

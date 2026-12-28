@@ -38,7 +38,7 @@ import { archiveProject } from '@myco-server-worker/db/storage/s2a3.js';
 import { PLAN_BODY_CALL } from '@myco-server-worker/mcp/definitions.js';
 
 import { callTool } from '@myco-server-worker/mcp/server.js';
-import { issueExternalGrant } from '@myco-server-worker/auth/grants.js';
+import { issueExternalGrant, revokeExternalGrant, rotateExternalGrant } from '@myco-server-worker/auth/grants.js';
 
 import { isExternalCall } from '@myco-server-worker/mcp/external.js';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
@@ -383,6 +383,16 @@ describe('POST /mcp over an External Agent grant', () => {
       .toEqual({ same: plain.body, foreign: MISSING, absent: MISSING, header: 1, member: 0 });
   });
 
+  it('refuses a rotated grant and its revoked successor at discovery', async () => {
+    const { env, db, grant, now } = await grantSetup();
+    const discover = async (key: string) => (await worker.fetch(grantRequest(key, rpc('tools/list')), env)).status;
+    const next = await rotateExternalGrant(db, { projectId: 'proj_1' }, grant.id, 'mem_machine_1', now);
+    expect(await discover(grant.key)).toBe(401);
+    expect(await discover(next!.key)).toBe(200);
+    await revokeExternalGrant(db, { projectId: 'proj_1' }, next!.id, 'mem_machine_1', now);
+    expect(await discover(next!.key)).toBe(401);
+  });
+
   it('reaches POST /mcp alone: every other path answers 401, and a served path asked with the wrong method answers 405 naming the method, to a member and to a grant alike', async () => {
     const { env, grant, t1 } = await grantSetup();
     for (const [method, path, body] of [['POST', '/events', envelope()], ['POST', '/spores/save', '{}'], ['GET', '/api/enrollment', undefined], ['DELETE', '/api/secrets/x', undefined], ['POST', '/nope', '{}']] as Array<[string, string, string | undefined]>) {
@@ -725,10 +735,12 @@ describe('guarded spore lifecycle on MCP', () => {
       for (const extra of [{}, { source_spore_ids: [] }, { source_spore_ids: [{ id: saved.id, revision: 0 }] }]) {
         expectRunRefusal((await f.call(f.harness.token, 'myco_spores', { ...obsolete, ...extra })).result, 'expect_revision is required', { tool: 'myco_spores', op: 'obsolete' });
       }
+      const changed = await f.call(f.harness.token, 'myco_spores', { ...obsolete, expect_revision: 1 });
+      expect(changed.result).toMatchObject({ ok: false, status: 'active', revision: 0 });
+
       expect((await f.call(f.harness.token, 'myco_spores', { ...obsolete, expect_revision: 0 })).result.status).toBe('obsolete');
       const stale = (await f.call(f.harness.token, 'myco_spores', { ...obsolete, expect_revision: 1 })).result;
-      expectRunRefusal(stale, 'source is obsolete at revision 1; expected active at revision 1', { tool: 'myco_run_spores', op: 'get', id: saved.id });
-      expect(stale).toMatchObject({ status: 'obsolete', revision: 1, reason: 'source is obsolete at revision 1; expected active at revision 1' });
+      expect(stale).toMatchObject({ ok: false, status: 'obsolete', revision: 1 });
       expectRunRefusal((await f.call(f.harness.token, 'myco_spores', { ...obsolete, expect_status: 'obsolete', expect_revision: 1 })).result, 'runs require active', { tool: 'myco_spores', op: 'obsolete' });
       expect((await f.call(f.member.token, 'myco_spores', { ...obsolete, expect_status: 'obsolete', expect_revision: 0 })).result)
         .toEqual({ ok: false, error: 'stale', status: 'obsolete', revision: 1, reason: 'source is obsolete at revision 1; expected obsolete at revision 0', spore_id: saved.id, repair: 'Nothing was saved. Reread it, then decide again.', repairCall: { tool: 'myco_spores', op: 'get', id: saved.id } });

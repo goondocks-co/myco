@@ -57,6 +57,18 @@ describe('owner lifecycle mutation gates', () => {
     }
   });
 
+  it('rejects revoked, unlinked and non-admin transfer targets without changing ownership', async () => {
+    const f = await rig();
+    try {
+      for (const state of ["revoked_at=1", "revoked_at=NULL,github_id=NULL", "github_id='9002',role='member'"]) {
+        f.sqlite.run(`UPDATE members SET ${state} WHERE id=?`, [ADMIN]);
+        await expect(transferOwnership(f.db, OWNER, ADMIN, '1', NOW)).rejects.toThrow('invalid_owner');
+        expect(await ownershipPreview(f.db)).toMatchObject({ ownerMemberId: OWNER, revision: '1' });
+      }
+      expect(f.sqlite.query('SELECT COUNT(*) AS n FROM deployment_ownership_audit').get()).toEqual({ n: 1 });
+    } finally { f.sqlite.close(); }
+  });
+
   it('retains the last linked administrator when the recorded owner requires account recovery', async () => {
     const f = await rig();
     try {

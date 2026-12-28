@@ -112,7 +112,7 @@ it('carries no credential in what a provider failure reports', async () => {
   } finally { globalThis.fetch = original; }
 });
 
-it('treats an answer that stopped mid-body as a request worth another attempt', async () => {
+it('rejects encoded ranges and provider refusals, and retries interrupted transfers', async () => {
   const original = globalThis.fetch;
   const cut = () => new ReadableStream<Uint8Array>({
     start(controller) { controller.enqueue(new Uint8Array([1, 2])); controller.error(new Error('the connection dropped')); },
@@ -128,7 +128,13 @@ it('treats an answer that stopped mid-body as a request worth another attempt', 
     await expect(cloudflareProducerPorts(target(), bucket(), source()).writePart('staging/1', 'u1', 1, range.bytes, range.length))
       .rejects.toBeInstanceOf(TransientProducerFailure);
 
-    // The same for the export request's own answer.
+    globalThis.fetch = (async () => new Response('data', {
+      status: 206, headers: { 'content-range': 'bytes 0-3/4', 'content-encoding': 'gzip' },
+    })) as unknown as typeof fetch;
+    const encoded = await cloudflareProducerPorts(target(), bucket(), source()).readRange('https://signed.example/one', 0, 4);
+    expect(encoded).toMatchObject({ status: 'error', failure: { cause: 'encoding' } });
+
+    // A dropped export response is retryable.
     globalThis.fetch = (async () => new Response(cut(), { status: 200, headers: { 'content-type': 'application/json' } })) as unknown as typeof fetch;
     const poll = await cloudflareProducerPorts(target(), bucket(), source()).pollExport(null);
     expect(poll).toEqual({ status: 'error', bookmark: null, failure: { cause: 'transport', status: null, transient: true } });
@@ -137,6 +143,11 @@ it('treats an answer that stopped mid-body as a request worth another attempt', 
     globalThis.fetch = (async () => new Response('<html>not json</html>', { status: 200 })) as unknown as typeof fetch;
     const malformed = await cloudflareProducerPorts(target(), bucket(), source()).pollExport(null);
     expect(malformed).toEqual({ status: 'error', bookmark: null, failure: { cause: 'provider', status: 200, transient: false } });
+
+    globalThis.fetch = (async () => Response.json({ success: true, result: { success: false, error: 'private detail' } })) as typeof fetch;
+    const refused = await cloudflareProducerPorts(target(), bucket(), source()).pollExport('b1');
+    expect(refused.status).toBe('error');
+    expect(JSON.stringify(refused)).not.toContain('private detail');
 
     // A request that never landed at all.
     globalThis.fetch = (async () => { throw new TypeError('network error'); }) as unknown as typeof fetch;
