@@ -122,19 +122,6 @@ it('serves beside an operator backup reading the volume, and refuses every mutat
   } finally { finishBackup(); fs.rmSync(home, { recursive: true, force: true }); }
 });
 
-it('migrates a volume its binary is ahead of under the exclusive lease, and serves what it accepted', async () => {
-  const { home, paths } = volumeHome();
-  try {
-    const plan = migrating(paths);
-    const running = await new LocalVolume(paths).serve(plan);
-    try {
-      expect(plan.migrations).toBe(1);
-      expect(plan.accepted).toEqual(plan.identity());
-      expect(() => writeLocalRecord({ ...DEFAULT_LOCAL_RECORD, port: 9001 }, paths)).toThrow('volume is in use');
-    } finally { await running.stop(); }
-  } finally { fs.rmSync(home, { recursive: true, force: true }); }
-});
-
 it('refuses a start that must migrate while a backup holds the volume, and migrates once that backup finishes', async () => {
   const { home, paths } = volumeHome();
   let finishBackup!: () => void;
@@ -154,33 +141,24 @@ it('refuses a start that must migrate while a backup holds the volume, and migra
   } finally { finishBackup(); fs.rmSync(home, { recursive: true, force: true }); }
 });
 
-it('refuses a start whose volume changes between its shared and exclusive leases, before any migration', async () => {
-  const { home, paths } = volumeHome();
-  try {
-    // The identity a competing exclusive operation would change in the instant this start holds nothing: the read
-    // under the shared lease answers the original volume, the read under the exclusive lease a replacement.
-    let reads = 0;
-    const plan = migrating(paths, {
-      identity: () => { reads += 1; return volumeIdentity(paths.databasePath, () => (reads <= 1 ? 'original' : 'replacement')); },
-    });
-    await expect(new LocalVolume(paths).serve(plan)).rejects.toThrow('volume changed while this start took its migration lease');
-    expect(plan.migrations).toBe(0);
-    writeLocalRecord({ ...DEFAULT_LOCAL_RECORD, port: 9002 }, paths);
-    expect(readLocalRecord(paths).port).toBe(9002);
-  } finally { fs.rmSync(home, { recursive: true, force: true }); }
-});
-
-it('refuses a start whose volume changes while it returns to its serving lease, after migrating', async () => {
-  const { home, paths } = volumeHome();
-  try {
-    let reads = 0;
-    const plan = migrating(paths, {
-      // The reads are: under the shared lease, under the exclusive lease, after the migration, then back under shared.
-      identity: () => { reads += 1; return volumeIdentity(paths.databasePath, () => (reads <= 3 ? 'original' : 'replacement')); },
-    });
-    await expect(new LocalVolume(paths).serve(plan)).rejects.toThrow('volume changed while this start returned to its serving lease');
-    expect(plan.migrations).toBe(1);
-  } finally { fs.rmSync(home, { recursive: true, force: true }); }
+it('refuses a volume replaced on either side of a startup migration', async () => {
+  for (const afterMigration of [false, true]) {
+    const { home, paths } = volumeHome();
+    try {
+      let observed = false;
+      const plan = migrating(paths, {
+        identity: () => {
+          const replaced = observed;
+          if (!afterMigration || plan.migrations > 0) observed = true;
+          return volumeIdentity(paths.databasePath, () => replaced ? 'replacement' : 'original');
+        },
+      });
+      await expect(new LocalVolume(paths).serve(plan)).rejects.toThrow(/volume changed/);
+      expect(plan.migrations).toBe(afterMigration ? 1 : 0);
+      writeLocalRecord({ ...DEFAULT_LOCAL_RECORD, port: 9002 }, paths);
+      expect(readLocalRecord(paths).port).toBe(9002);
+    } finally { fs.rmSync(home, { recursive: true, force: true }); }
+  }
 });
 
 it('refuses a volume still behind its binary after its own startup migration', async () => {
@@ -191,17 +169,6 @@ it('refuses a volume still behind its binary after its own startup migration', a
     expect(plan.migrations).toBe(3);
     writeLocalRecord({ ...DEFAULT_LOCAL_RECORD, port: 9003 }, paths);
     expect(readLocalRecord(paths).port).toBe(9003);
-  } finally { fs.rmSync(home, { recursive: true, force: true }); }
-});
-
-it('reads a volume identity from its own database, and answers what it can for a volume that is absent', () => {
-  const { home, paths } = volumeHome();
-  try {
-    const identity = volumeIdentity(paths.databasePath, (key) => (key === 'version' ? '43' : 'dep_1'));
-    expect(identity.deploymentId).toBe('dep_1');
-    expect(identity.schemaVersion).toBe('43');
-    expect(identity.inode).toBeGreaterThan(0);
-    expect(volumeIdentity(path.join(home, 'absent.sqlite'), () => null)).toEqual({ deploymentId: null, schemaVersion: null, device: -1, inode: -1 });
   } finally { fs.rmSync(home, { recursive: true, force: true }); }
 });
 

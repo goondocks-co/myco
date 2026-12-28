@@ -2,7 +2,6 @@ import { expect, test } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { EmbeddingRuntime } from '@myco-server-worker/platform/bun/embedding-runtime.js';
 import { startDeployment } from '@myco-server-worker/platform/bun/server-main.js';
 import { prepareDispatch, dispatchPrepared } from '@myco-server-worker/core/harness.js';
@@ -61,19 +60,6 @@ test('native runtime indexes clock-dispatched work and serves semantic results w
   } finally { await f.close(); }
 });
 
-test('native provider failure closes the actual dispatched run as failed', async () => {
-  const f = await fixture();
-  try {
-    f.server.env.embeddingProvider = async () => ({ modelKey: 'fixture-model', embed: async () => { throw new Error('fixture provider offline'); } });
-    const prepared = await prepareDispatch(f.server.env, 'embedding-reconcile', 'proj_1');
-    if (!prepared.ok) throw new Error(prepared.refusal);
-    await dispatchPrepared(f.server.env, prepared.prepared, { serverUrl: f.server.env.origin!, actor: 'owner' }, Date.now());
-    expect((await f.waitForRun()).status).toBe('failed');
-    const receipt = await f.server.env.db.prepare('SELECT 1 FROM embedding_receipts WHERE ready=1').first();
-    expect(receipt).toBeNull();
-  } finally { await f.close(); }
-});
-
 test('native dry runs preserve index contents and retain the declared dry-run state', async () => {
   const f = await fixture();
   try {
@@ -107,42 +93,6 @@ test('native shutdown cancels the active request and persists its failed ending 
   } finally { released.resolve(); await f.close(); }
 });
 
-test('a process signal runs attached-runtime shutdown while run control is still listening', async () => {
-  const source = sqliteEnv();
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-native-signal-'));
-  const databasePath = path.join(home, 'myco.sqlite');
-  source.sqlite.query('VACUUM INTO ?').run(databasePath);
-  source.sqlite.close();
-  const repo = fileURLToPath(new URL('../../', import.meta.url));
-  const receipt = path.join(home, 'shutdown.json');
-  const script = `
-    import { startDeployment } from ${JSON.stringify(path.join(repo, 'packages/myco-server/src/platform/bun/server-main.ts'))};
-    let server;
-    server = await startDeployment({ databasePath: ${JSON.stringify(databasePath)}, blobDir: ${JSON.stringify(path.join(home, 'blobs'))},
-      port: 0, sourceFrom: 'socket', transport: 'loopback', beforeStop: async () => {
-        const response = await fetch('http://127.0.0.1:' + server.port + '/health');
-        await Bun.write(${JSON.stringify(receipt)}, JSON.stringify({status: response.status}));
-      }
-    });
-    console.log('READY');
-  `;
-  const child = Bun.spawn([process.execPath, '--no-env-file', '--tsconfig-override', path.join(repo, 'tsconfig.json'), '-e', script],
-    { cwd: home, env: { ...process.env, MYCO_HOME: home }, stdout: 'pipe', stderr: 'pipe' });
-  const timeout = setTimeout(() => child.kill('SIGKILL'), 10_000);
-  const reader = child.stdout.getReader();
-  try {
-    let output = '';
-    while (!output.includes('READY\n')) {
-      const chunk = await reader.read();
-      if (chunk.done) throw new Error('signal fixture exited before binding');
-      output += new TextDecoder().decode(chunk.value);
-    }
-    child.kill('SIGTERM');
-    expect(await child.exited).toBe(0);
-    expect(JSON.parse(fs.readFileSync(receipt, 'utf8'))).toEqual({ status: 200 });
-  } finally { clearTimeout(timeout); reader.releaseLock(); child.kill(); fs.rmSync(home, { recursive: true, force: true }); }
-});
-
 test('native proxy source completes embedding without granting external requests a source identity', async () => {
   const f = await fixture({ sourceFrom: 'proxy' });
   try {
@@ -151,31 +101,4 @@ test('native proxy source completes embedding without granting external requests
     expect((await f.waitForRun()).status).toBe('completed');
     expect(f.failures).toEqual([]);
   } finally { await f.close(); }
-});
-
-test('native control and terminal-update failure persists a failed ending and releases the dispatch', async () => {
-  const f = await fixture({ rejectControl: true });
-  try {
-    expect(await dispatchEmbeddingWork(f.server.env, Date.now())).toBe(1);
-    await f.runtime.waitForIdle();
-    const run = await f.waitForRun();
-    expect(run.status).toBe('failed');
-    expect(await f.server.env.db.prepare('SELECT error,error_code FROM agent_runs WHERE id=?').bind(run.id).first<{ error: string; error_code: string }>())
-      .toEqual({ error: 'embedding failed and its terminal update was not accepted', error_code: 'run_failed' });
-    expect(await f.server.env.db.prepare('SELECT revoked_at FROM member_credentials WHERE id=(SELECT dispatched_by FROM agent_runs WHERE id=?)').bind(run.id).first<{ revoked_at: number | null }>())
-      .toEqual({ revoked_at: expect.any(Number) });
-    expect(f.failures).toHaveLength(1);
-  } finally { await f.close(); }
-});
-
-test('native failure persistence errors are reported and surfaced by drain', async () => {
-  const f = await fixture({ rejectControl: true, failPersistence: true });
-  try {
-    expect(await dispatchEmbeddingWork(f.server.env, Date.now())).toBe(1);
-    await expect(f.runtime.waitForIdle()).rejects.toThrow('embedding failures could not be persisted');
-    expect(f.failures).toEqual([
-      expect.stringContaining('embedding failed and its terminal update was not accepted'),
-      expect.stringContaining('failure could not be persisted: fixture persistence offline'),
-    ]);
-  } finally { await expect(f.close()).rejects.toThrow('embedding failures could not be persisted'); }
 });

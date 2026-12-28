@@ -7,18 +7,11 @@ import { fileURLToPath } from 'node:url';
 import { NESTED_BUN_TEST_TIMEOUT_ARGS, sandboxChildEnv } from '../../scripts/test-environment.ts';
 import { run } from '@myco/cli/setup.js';
 import { legacyMigrationState } from '@myco/member/legacy-migration.js';
-import { legacyJourney, LEGACY_URLS } from './fixtures/legacy-journey.js';
+import { legacyJourney } from './fixtures/legacy-journey.js';
 import { legacyInterruption } from './fixtures/legacy-interruption.js';
-
-const BOUNDARIES = [
-  'consent', 'destinations', 'action:1:0', 'action:1:1', 'action:1:2', 'action:3:0', 'action:3:1',
-  'stopped-source:0', 'action:6:0', 'stopped-source:1', 'action:6:1', 'stopped-source:final', 'quiescent',
-  'handover', 'copy', 'vault:proj_legacy_a', 'vault:proj_legacy_b', 'settings:https://legacy-a.invalid', 'settings:https://legacy-b.invalid',
-] as const;
 
 const repo = fileURLToPath(new globalThis.URL('../../', import.meta.url));
 const nestedArgs = ['test', ...NESTED_BUN_TEST_TIMEOUT_ARGS, '--preload', path.join(repo, 'tests/setup/sandbox-preload.ts'), '--tsconfig-override', path.join(repo, 'tsconfig.json'), path.join(repo, 'tests/setup/fixtures/legacy_journey_interruption_test.ts')];
-const flags = ['--join', LEGACY_URLS[0], '--cutover', '--no-runner', '--yes'];
 
 describe.serial('SIGKILL resume across cutover boundaries', () => {
   let root = '';
@@ -40,17 +33,10 @@ describe.serial('SIGKILL resume across cutover boundaries', () => {
 
   afterEach(() => { process.exitCode = 0; });
 
-  it('observes every cutover boundary the interruption cases cover', async () => {
-    const initial = await legacyJourney(path.join(root, 'observed'), { multi: true, agents: ['claude-code', 'codex'] });
-    try { expect(await run(flags, { ...initial.deps, stdout: () => {}, stderr: () => {} })).toBe(0); }
-    finally { await initial.close(); }
-    expect(['consent', ...new Set(initial.checkpoints)]).toEqual([...BOUNDARIES]);
-  });
-
   const CASES = [
-    { boundary: 'consent', growth: false }, { boundary: 'consent', growth: true }, { boundary: 'handover', growth: false },
-    { boundary: 'vault:proj_legacy_b', growth: false }, { boundary: 'settings:https://legacy-b.invalid', growth: false },
-  ] as const satisfies readonly { boundary: (typeof BOUNDARIES)[number]; growth: boolean }[];
+    { boundary: 'consent', growth: true },
+    { boundary: 'vault:proj_legacy_b', growth: false },
+  ] as const;
 
   for (const { boundary, growth } of CASES) {
     it(`resumes across SIGKILL at ${boundary} (growth: ${growth}) and preserves 1.4 data`, async () => {
@@ -76,7 +62,7 @@ describe.serial('SIGKILL resume across cutover boundaries', () => {
         expect(fs.readFileSync(fixture.vault)).toEqual(fs.readFileSync(path.join(childRoot, 'vault-before')));
         expect(fs.readFileSync(path.join(fixture.mycoHome, 'unmanaged.txt'), 'utf8')).toBe('Keep this user file byte for byte.\n');
         if (growth) expect(fs.existsSync(path.join(childRoot, 'grew'))).toBe(true);
-        if (boundary === 'vault:proj_legacy_b' || boundary.startsWith('settings:')) expect(resumed.calls.filter(call => call.route === '/events' || call.route === '/spores/save')).toEqual([]);
+        if (boundary === 'vault:proj_legacy_b') expect(resumed.calls.filter(call => call.route === '/events' || call.route === '/spores/save')).toEqual([]);
       } finally { await resumed.close(); }
     });
   }

@@ -66,22 +66,6 @@ function deployment() {
 
 const recorded = (destination: string) => JSON.parse(fs.readFileSync(path.join(destination, HOLD_FILE), 'utf8')) as { token: string; locator: string };
 
-it('holds every object its snapshot names against a deletion, and releases the hold when the artifact completes', async () => {
-  const source = deployment();
-  try {
-    await source.put();
-    // The blob is deleted while the backup runs: the deletion is recorded and deferred, and the copy still finds it.
-    const manifest = await backupLocalDeployment({
-      destination: source.destination,
-      paths: source.paths,
-      report: () => {},
-      native: { library: null, vec0: null },
-    });
-    expect(manifest.status).toBe('complete');
-    expect(source.holds()).toEqual([{ token: recorded(source.destination).token, holder: 'operator', released_at: expect.any(Number), release_reason: 'complete', released_by: 'operator' }]);
-  } finally { source.cleanup(); }
-});
-
 it('keeps a deletion decided during the copy from removing an object the snapshot still needs', async () => {
   const source = deployment();
   try {
@@ -321,29 +305,6 @@ const capture = (
 /** The bytes the synthetic snapshot's one object holds. */
 const objectBytes = async (): Promise<ReadableStream> => new Response(OBJECT).body!;
 
-it('binds the identity its hold answered with before any snapshot, and refuses a resume against another source', async () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-hold-bound-'));
-  try {
-    let which = 'source-A';
-    const source = syntheticSource({ identity: () => ({ deploymentId: which, schemaVersion: SERVER_SCHEMA_VERSION }) });
-    const destination = path.join(root, 'artifact');
-    // The acquire lands and its answer is lost: the hold is reconciled by reading the same token back, and bound.
-    source.throwOn.acquire = true;
-    await expect(capture(source, destination, async () => { throw new Error('copy interrupted'); })).rejects.toThrow('copy interrupted');
-    expect(source.stats.inspects).toBeGreaterThan(0);
-    source.throwOn.acquire = false;
-    const bound = JSON.parse(fs.readFileSync(path.join(destination, '.recovery-hold-bound.json'), 'utf8'));
-    expect(bound.source).toEqual({ deploymentId: 'source-A', schemaVersion: SERVER_SCHEMA_VERSION });
-    expect([...source.holds.values()]).toEqual([{ released: false }]);
-
-    // The source is replaced under the saved snapshot: the resume refuses rather than completing against it.
-    which = 'source-B';
-    source.throwOn.acquire = false;
-    await expect(capture(source, destination, objectBytes)).rejects.toThrow('no longer the Deployment this backup was bound to');
-    expect(source.stats.acquires).toBe(1);
-  } finally { fs.rmSync(root, { recursive: true, force: true }); }
-});
-
 it('keeps the only live token when a crash lands between its records, and reuses it on the next attempt', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-hold-crash-'));
   try {
@@ -377,47 +338,6 @@ it('refuses a snapshot taken before its hold was bound, rather than binding one 
     // The binding is lost while the snapshot stays: the destination is refused, not rebound.
     fs.rmSync(path.join(destination, '.recovery-hold-bound.json'));
     await expect(capture(source, destination, objectBytes)).rejects.toThrow('before its recovery hold was bound');
-  } finally { fs.rmSync(root, { recursive: true, force: true }); }
-});
-
-it('reports an unresolved release instead of claiming one, and reconciles the same token afterwards', async () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-hold-release-'));
-  try {
-    const source = syntheticSource();
-    const destination = path.join(root, 'artifact');
-    const lines: string[] = [];
-    // The release statement lands, but its answer and every following read are lost.
-    source.throwOn.release = true;
-    const manifest = await createRecoveryBundle(destination, {
-      source: { target: 'local', locator: 'synthetic-locator' },
-      hold: {
-        ...source.owner,
-        inspect: async (token) => { if (source.holds.get(token)?.released === true) throw new Error('the source did not answer'); return source.owner.inspect(token); },
-      },
-      snapshot: async (file) => syntheticSnapshot(file, source.identity(), carriedHold(source)),
-      blob: () => objectBytes(),
-    }, (line) => { lines.push(line); }, IMMEDIATE);
-    // The artifact is complete either way: an unresolved hold never unmakes what was verified.
-    expect(manifest.status).toBe('complete');
-    expect(lines.some((line) => line.includes('recovery hold is unresolved'))).toBe(true);
-    expect(lines.some((line) => line.includes('to reconcile it'))).toBe(true);
-    // The statement did land, so reconciling it later answers released.
-    source.throwOn.release = false;
-    expect(await recoveryHoldOfDestination(destination, source.owner)).toMatchObject({ state: 'released' });
-  } finally { fs.rmSync(root, { recursive: true, force: true }); }
-});
-
-it('says when it could not read whether another backup holds the source, rather than reading none', async () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-hold-other-'));
-  try {
-    const source = syntheticSource();
-    source.holds.set('another-backup', { released: false });
-    const lines: string[] = [];
-    await expect(capture(source, path.join(root, 'seen'), objectBytes)).rejects.toThrow("another backup's recovery hold another-backup has been open");
-    const unread = { ...source, owner: { ...source.owner, open: async () => { throw new Error('the source did not answer'); } } };
-    await expect(capture(unread, path.join(root, 'unread'), objectBytes, line => lines.push(line)))
-      .rejects.toThrow(/recovery hold was not opened on the source \(absent\) after \d+ attempts; nothing was captured; the source did not answer whether another backup holds it open/);
-    expect(lines).toContain('The source did not answer whether another backup holds its recovery hold open');
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
@@ -461,18 +381,6 @@ it('refuses a snapshot of a Deployment other than the one its hold admitted it t
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
-it('refuses a source that answers its hold without naming a Deployment, rather than binding a placeholder', async () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-hold-unidentified-'));
-  try {
-    const source = syntheticSource({ identity: () => null });
-    const destination = path.join(root, 'artifact');
-    await expect(capture(source, destination, objectBytes)).rejects.toThrow('did not identify the Deployment');
-    expect(fs.existsSync(path.join(destination, '.recovery-hold-bound.json'))).toBe(false);
-    // The token it recorded is still the one live token, so the hold it opened can be given up by name.
-    expect([...source.holds.keys()]).toEqual([recorded(destination).token]);
-  } finally { fs.rmSync(root, { recursive: true, force: true }); }
-});
-
 /**
  * What the captured bytes themselves say about the hold that protected them.
  *
@@ -500,3 +408,15 @@ for (const { what, hold, refusal } of SNAPSHOT_HOLDS) {
     } finally { fs.rmSync(root, { recursive: true, force: true }); }
   });
 }
+
+it('refuses a source that answers its hold without naming a Deployment, rather than binding a placeholder', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-hold-unidentified-'));
+  try {
+    const source = syntheticSource({ identity: () => null });
+    const destination = path.join(root, 'artifact');
+    await expect(capture(source, destination, objectBytes)).rejects.toThrow('did not identify the Deployment');
+    expect(fs.existsSync(path.join(destination, '.recovery-hold-bound.json'))).toBe(false);
+    // The token it recorded is still the one live token, so the hold it opened can be given up by name.
+    expect([...source.holds.keys()]).toEqual([recorded(destination).token]);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});

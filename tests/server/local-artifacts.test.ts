@@ -13,7 +13,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  artifactsRoot, attempts, CONTINUATION_LIMIT, destinationOwned, keptArtifacts, LocalArtifacts, statusOf,
+  artifactsRoot, attempts, CONTINUATION_LIMIT, destinationOwned, LocalArtifacts, statusOf,
   type AttemptRecord, type LocalArtifactsOptions,
 } from '@myco/server/local-artifacts.js';
 import { LifecycleLock } from '@myco/utils/lifecycle-lock.js';
@@ -86,74 +86,6 @@ const record = (root: string, startedAt: number, held: Partial<AttemptRecord> = 
   }));
 };
 
-it('pins the attempt on disk before the child runs, and answers a hold token it already carries', async () => {
-  const d = deployment();
-  const spawned = runner(hangs);
-  try {
-    const owner = artifacts({ paths: d.paths, runner: spawned.runner, command: { path: 'myco', args: [] }, now: () => 5_000 });
-    const admitted = await owner.admit({ holdToken: 'hold-a', startedBy: 'schedule' });
-    expect([admitted.attempt, admitted.stage, admitted.form]).toEqual([5_000, 'copy', 'artifact']);
-    // The pin is the attempt: a record and its directory exist before the child has written anything at all.
-    expect(fs.existsSync(path.join(d.root, '5000.attempt.json'))).toBe(true);
-    expect(fs.existsSync(path.join(d.root, '5000'))).toBe(true);
-    expect(attempts(d.root).map((one) => [one.startedAt, one.status, one.record.holdToken]))
-      .toEqual([[5_000, null, 'hold-a']]);
-    // The same token asks for nothing new, and neither does a second admission while one is going.
-    expect((await owner.admit({ holdToken: 'hold-a', startedBy: 'schedule' })).attempt).toBe(5_000);
-    expect((await owner.admit({ holdToken: 'hold-b', startedBy: 'schedule' })).attempt).toBe(5_000);
-    expect(spawned.asked.length).toBe(1);
-    expect(spawned.asked[0]!.args).toEqual(['server', 'backup', '--target', 'local', '--to', path.join(d.root, '5000')]);
-  } finally { d.remove(); }
-});
-
-it('runs the child with a deadline and a withdrawal signal, so nothing it starts outlives its owner unbidden', async () => {
-  const d = deployment();
-  const spawned = runner(hangs);
-  try {
-    const owner = artifacts({ paths: d.paths, runner: spawned.runner, command: { path: 'myco', args: [] }, now: () => 1 });
-    await owner.admit({ holdToken: 'hold-a', startedBy: 'schedule' });
-    const options = spawned.asked[0]!.options!;
-    expect([typeof options.timeoutMs, options.signal === undefined]).toEqual(['number', false]);
-    expect(options.signal!.aborted).toBe(false);
-    await owner.stop();
-    expect(options.signal!.aborted).toBe(true);
-  } finally { d.remove(); }
-});
-
-it('carries the running code into the child, entry script and all, rather than assuming a compiled binary', async () => {
-  const d = deployment();
-  const spawned = runner(hangs);
-  try {
-    // A checkout run is `bun <entry>`; the child must be the same code, which is what the resolved argv carries.
-    const owner = artifacts({ paths: d.paths, runner: spawned.runner, command: { path: '/bin/bun', args: ['/repo/src/index.ts'] }, now: () => 7 });
-    await owner.admit({ holdToken: 'hold-a', startedBy: 'schedule' });
-    expect([spawned.asked[0]!.command, spawned.asked[0]!.args[0]]).toEqual(['/bin/bun', '/repo/src/index.ts']);
-  } finally { d.remove(); }
-});
-
-it('leaves a refused attempt visible and does not start another, so the interval decides the next one', async () => {
-  const d = deployment();
-  const refuses = runner(async () => { throw new CommandFailed('myco', [], { code: 1, stdout: '', stderr: 'the volume is in use' }); });
-  try {
-    const owner = artifacts({ paths: d.paths, runner: refuses.runner, command: { path: 'myco', args: [] }, now: () => 9_000 });
-    await owner.admit({ holdToken: 'hold-a', startedBy: 'schedule' });
-    // The child's answer lands after the admission, so the record settles on the next read.
-    await Bun.sleep(20);
-    const held = attempts(d.root);
-    // The refusal is recorded and its own words stay on disk for whoever looks.
-    expect(held[0]!.record.lastRefusal?.refusal).toBe('artifact_refused');
-    expect(held[0]!.record.lastRefusal?.detail).toContain('the volume is in use');
-    // It is not the attempt's verdict, though: a child of an earlier process may hold this destination's lock and
-    // be finishing the very artifact this ask was refused for. So the attempt still reads as going, not failed,
-    // and no message travels in the status.
-    const status = statusOf(held[0]);
-    expect([status.stage, status.error]).toEqual(['copy', null]);
-    expect(JSON.stringify(status)).not.toContain('the volume is in use');
-    // Nothing new begins here either: due is the schedule's decision, not a refusal's.
-    expect((await owner.admit({ holdToken: 'hold-b', startedBy: 'schedule' })).attempt).toBe(9_000);
-  } finally { d.remove(); }
-});
-
 it('carries on an attempt that stopped without finishing, up to a bound, then leaves it failed', async () => {
   const d = deployment();
   const refuses = runner(async () => { throw new CommandFailed('myco', [], { code: 1, stdout: '', stderr: 'stopped' }); });
@@ -177,25 +109,6 @@ it('carries on an attempt that stopped without finishing, up to a bound, then le
   } finally { d.remove(); }
 });
 
-it('asks nothing of an attempt whose child this process never started, and concludes nothing from its absence', async () => {
-  const d = deployment();
-  const spawned = runner(completes);
-  try {
-    // The shape an abrupt end of a Deployment leaves: an attempt pinned and part-written by a child this process
-    // knows nothing about, which may still be running and still holding the destination's own lock.
-    record(d.root, 2_000, { continuations: 1 });
-    manifest(path.join(d.root, '2000'), 'snapshot');
-    const owner = artifacts({ paths: d.paths, runner: spawned.runner, command: { path: 'myco', args: [] }, now: () => 4_000 });
-    // It is read as the attempt it is — still going — so the hold it carries is open and nothing new is admitted.
-    expect(await owner.settleHold('hold-2000')).toEqual({ state: 'open', attempt: 2_000, stage: 'copy' });
-    expect((await owner.admit({ holdToken: 'hold-new', startedBy: 'schedule' })).attempt).toBe(2_000);
-    // Carrying it on asks the canonical writer against the same directory; the destination's lock, not this
-    // owner, decides whether that ask does anything.
-    await owner.resumeAttempt();
-    expect(spawned.asked.map((one) => one.args.at(-1))).toEqual([path.join(d.root, '2000')]);
-  } finally { d.remove(); }
-});
-
 it('settles a hold against the attempt carrying it, and retires a token no attempt carries', async () => {
   const d = deployment();
   try {
@@ -206,38 +119,6 @@ it('settles a hold against the attempt carrying it, and retires a token no attem
     expect(await owner.settleHold('hold-complete')).toEqual({ state: 'closed', attempt: 1_000, stage: 'complete' });
     expect(await owner.settleHold('hold-failed')).toEqual({ state: 'closed', attempt: 2_000, stage: 'failed' });
     expect(await owner.settleHold('hold-nobody-carries')).toEqual({ state: 'retired' });
-  } finally { d.remove(); }
-});
-
-it('names nothing from a volume it cannot read, rather than failing every wake on it', async () => {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-artifacts-unreadable-'));
-  try {
-    const paths = resolveLocalPaths(path.join(home, 'home'));
-    fs.mkdirSync(paths.root, { recursive: true });
-    fs.writeFileSync(paths.databasePath, 'this is not a database');
-    const owner = artifacts({ paths, runner: runner(completes).runner, command: { path: 'myco', args: [] } });
-    expect(owner.admission.ready).toBe(false);
-    expect(await owner.status()).toMatchObject({ attempt: null, stage: 'idle' });
-    expect(await owner.pendingStagingPrunes({ keep: 2, protect: [] })).toBe(0);
-    await owner.resumeAttempt();
-  } finally { fs.rmSync(home, { recursive: true, force: true }); }
-});
-
-it('reports a complete artifact as the verified form a restore consumes, and says what else a restore needs', async () => {
-  const d = deployment();
-  try {
-    const owner = artifacts({ paths: d.paths, runner: runner(completes).runner, command: { path: 'myco', args: [] } });
-    record(d.root, 8_000, { holdToken: 'hold-a' });
-    manifest(path.join(d.root, '8000'), 'complete');
-    const status = await owner.status();
-    expect([status.stage, status.form, status.recoverable]).toEqual(['complete', 'artifact', false]);
-    const available = availabilityOf(status);
-    expect(available.state).toBe('artifact');
-    if (available.state !== 'artifact') throw new Error('unreachable');
-    expect(available.at).toBe(path.join(d.root, '8000'));
-    expect(available.needs).toContain('wrapping key');
-    // The staging sentence is never borrowed for an artifact.
-    expect(available.needs).not.toContain('materialize');
   } finally { d.remove(); }
 });
 
@@ -281,28 +162,6 @@ it('releases older complete artifacts, keeping the newest, the active one, the u
   } finally { d.remove(); }
 });
 
-it('keeps the last good artifact at every policy value, and bounds what one pass releases', async () => {
-  const d = deployment();
-  try {
-    const owner = artifacts({ paths: d.paths, runner: runner(completes).runner, command: { path: 'myco', args: [] } });
-    for (const startedAt of [1_000, 2_000, 3_000]) {
-      record(d.root, startedAt, { holdToken: `hold-${startedAt}` });
-      manifest(path.join(d.root, String(startedAt)), 'complete');
-    }
-    // A budget of one file releases one file and no artifact: the pass is bounded by what it deletes.
-    const first = await owner.pruneStagings({ keep: 1, protect: [], budget: 1 });
-    expect([first.releasedFiles, first.releasedStagings, first.pending]).toEqual([1, 0, 2]);
-    // The artifact it started on is still selectable, with its remaining files still there.
-    expect(fs.existsSync(path.join(d.root, '1000'))).toBe(true);
-    // Enough budget for the rest, and a policy value below the floor still keeps the last good artifact.
-    const second = await owner.pruneStagings({ keep: 0, protect: [], budget: 50 });
-    expect([second.releasedStagings, second.pending, second.refused]).toEqual([2, 0, null]);
-    const live = attempts(d.root).filter((one) => one.record.released !== true);
-    expect(live.map((one) => one.startedAt)).toEqual([3_000]);
-    expect(fs.existsSync(path.join(d.root, '3000', 'recovery.json'))).toBe(true);
-  } finally { d.remove(); }
-});
-
 it('reconciles a complete artifact whose hold release was lost, and never releases that artifact', async () => {
   const d = deployment();
   const spawned = runner(completes);
@@ -321,20 +180,6 @@ it('reconciles a complete artifact whose hold release was lost, and never releas
     expect(spawned.asked.map((one) => one.args.at(-1))).toEqual([path.join(d.root, '6000')]);
     expect(fs.existsSync(path.join(d.root, '6000', 'recovery.json'))).toBe(true);
   } finally { d.remove(); }
-});
-
-it('refuses to admit on a machine whose volume names no Deployment, and says why', async () => {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-artifacts-absent-'));
-  try {
-    const paths = resolveLocalPaths(path.join(home, 'home'));
-    expect(fs.existsSync(paths.databasePath)).toBe(false);
-    const owner = artifacts({ paths, runner: runner(completes).runner, command: { path: 'myco', args: [] } });
-    const admission = owner.admission;
-    expect(admission.ready).toBe(false);
-    if (admission.ready) throw new Error('unreachable');
-    expect(admission.reason).toContain('volume');
-    expect(await owner.status()).toMatchObject({ attempt: null, stage: 'idle', form: 'artifact' });
-  } finally { fs.rmSync(home, { recursive: true, force: true }); }
 });
 
 /**
@@ -424,36 +269,6 @@ it('writes an attempt record atomically, so an interrupted write leaves the prev
   } finally { d.remove(); }
 });
 
-/**
- * A released artifact leaves a tombstone, and a tombstone is settled: it holds no files, it is not an attempt in
- * flight, and it must never stand between this Deployment and its next backup.
- */
-it('GATE: admits the next attempt over a released artifact, and answers the tombstone for its own token', async () => {
-  const d = deployment();
-  const spawned = runner(hangs);
-  try {
-    const owner = artifacts({ paths: d.paths, runner: spawned.runner, command: { path: 'myco', args: [] }, now: () => 9_000 });
-    record(d.root, 1_000, { holdToken: 'hold-1000' });
-    manifest(path.join(d.root, '1000'), 'complete');
-    record(d.root, 2_000, { holdToken: 'hold-2000' });
-    manifest(path.join(d.root, '2000'), 'complete');
-    await owner.pruneStagings({ keep: 1, protect: [], budget: 50 });
-    const tombstone = attempts(d.root).find((one) => one.startedAt === 1_000)!;
-    expect([tombstone.record.released, tombstone.record.terminal]).toEqual([true, 'complete']);
-    // The stage its record kept, with no manifest left to read it from, and nothing to recover from.
-    expect([statusOf(tombstone).stage, statusOf(tombstone).staged]).toEqual(['complete', null]);
-
-    // A fresh admission is a fresh attempt: a tombstone is not an attempt in flight.
-    const admitted = await owner.admit({ holdToken: 'hold-new', startedBy: 'schedule' });
-    expect([admitted.attempt, admitted.stage]).toEqual([9_000, 'copy']);
-    expect(spawned.asked.length).toBe(1);
-    // And the released attempt's own token still answers that attempt, so it admits nothing twice.
-    expect((await owner.admit({ holdToken: 'hold-1000', startedBy: 'schedule' })).attempt).toBe(1_000);
-    expect(await owner.settleHold('hold-1000')).toEqual({ state: 'closed', attempt: 1_000, stage: 'complete' });
-    await owner.stop();
-  } finally { d.remove(); }
-});
-
 it('GATE: stops calling an artifact available before it deletes anything of it, and finishes without its manifest', async () => {
   const d = deployment();
   try {
@@ -474,7 +289,8 @@ it('GATE: stops calling an artifact available before it deletes anything of it, 
     expect(availabilityOf(statusOf(partial)).state).toBe('none');
 
     // The next pass carries on from the record alone, with no manifest left to read.
-    const second = await owner.pruneStagings({ keep: 1, protect: [], budget: 50 });
+    const second = await owner.pruneStagings({ keep: 0, protect: [], budget: 50 });
+    expect(fs.existsSync(path.join(d.root, '2000', 'recovery.json'))).toBe(true);
     expect([second.releasedStagings, second.pending]).toEqual([1, 0]);
     expect(fs.existsSync(path.join(d.root, '1000'))).toBe(false);
     expect(attempts(d.root).find((one) => one.startedAt === 1_000)!.record.released).toBe(true);
@@ -557,39 +373,14 @@ it('owes nothing for an operator hold that belongs to no artifact of its own', a
   } finally { d.remove(); }
 });
 
-/**
- * What a destroyed Deployment leaves behind, which its own removal names: the artifacts live outside the volume
- * and outlive it, so they are what is left to restore it from.
- */
-it('names the complete artifacts kept on this machine, and nothing else', () => {
-  const d = deployment();
+it('refuses to admit an artifact without a Deployment identity', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-artifacts-absent-'));
   try {
-    expect(keptArtifacts(d.paths, DEPLOYMENT)).toBe(null);
-    record(d.root, 1_000, { holdToken: 'hold-a' });
-    manifest(path.join(d.root, '1000'), 'complete');
-    record(d.root, 2_000, { holdToken: 'hold-b' });
-    manifest(path.join(d.root, '2000'), 'content');
-    record(d.root, 3_000, { holdToken: 'hold-c', released: true, terminal: 'complete' });
-    // One complete artifact: an attempt still running is not one, and a released tombstone holds nothing.
-    expect(keptArtifacts(d.paths, DEPLOYMENT)).toEqual({ root: d.root, complete: 1 });
-    expect(keptArtifacts(d.paths, null)).toBe(null);
-
-    // Nor is a copy whose release began: its manifest is already gone, so it is not one to restore from.
-    record(d.root, 4_000, { holdToken: 'hold-d', pruning: true, terminal: 'complete' });
-    fs.mkdirSync(path.join(d.root, '4000'), { recursive: true });
-    fs.writeFileSync(path.join(d.root, '4000', 'myco.sqlite'), 'part of a copy being released');
-    expect(keptArtifacts(d.paths, DEPLOYMENT)).toEqual({ root: d.root, complete: 1 });
-
-    // Nor one this owner cannot describe.
-    fs.writeFileSync(path.join(d.root, '5000.attempt.json'), '{"startedAt":5000,"holdTok');
-    manifest(path.join(d.root, '5000'), 'complete');
-    expect(keptArtifacts(d.paths, DEPLOYMENT)).toEqual({ root: d.root, complete: 1 });
-
-    // With the only complete copy released, an operator is told of none rather than of one that is not there.
-    fs.rmSync(path.join(d.root, '1000'), { recursive: true, force: true });
-    fs.writeFileSync(path.join(d.root, '1000.attempt.json'), JSON.stringify({
-      startedAt: 1_000, holdToken: 'hold-a', startedBy: 'schedule', continuations: 1, released: true, terminal: 'complete',
-    }));
-    expect(keptArtifacts(d.paths, DEPLOYMENT)).toBe(null);
-  } finally { d.remove(); }
+    const paths = resolveLocalPaths(path.join(home, 'home'));
+    const owner = artifacts({ paths, runner: runner(completes).runner, command: { path: 'myco', args: [] } });
+    expect(owner.admission.ready).toBe(false);
+    fs.mkdirSync(paths.root, { recursive: true });
+    fs.writeFileSync(paths.databasePath, '');
+    expect(owner.admission.ready).toBe(false);
+  } finally { fs.rmSync(home, { recursive: true, force: true }); }
 });

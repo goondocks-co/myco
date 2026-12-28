@@ -1,26 +1,18 @@
 import { expect, it } from 'bun:test';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
 import { SERVER_SCHEMA_VERSION } from '@myco-server-worker/constants.js';
-import { deploymentRecordPath, readDeploymentRecord, writeDeploymentRecord, queryCloudflareDatabase } from '@myco/server/cloudflare.js';
-import { completeBudgetMigration } from '@myco-server-worker/db/meta/budget-activation.js';
+import { deploymentRecordPath, readDeploymentRecord, writeDeploymentRecord } from '@myco/server/cloudflare.js';
 import { readBudgetStatus } from '@myco-server-worker/db/runs/budget.js';
 import { sqliteRelationalStore } from '@myco-server-worker/platform/bun/sqlite.js';
 import { atomicWriteFileSync } from '@myco/utils/atomic-write.js';
 import { Database } from 'bun:sqlite';
 import { applyCloudflareSchema } from '@myco/server/cloudflare-schema.js';
 import { restoreCloudflareDatabase } from '@myco/server/cloudflare-recovery-database.js';
-import { THIN_LEARNING_STEPPING_STONE_REQUIRED, THIN_LEARNING_STEPPING_STONE_REMEDY } from '@myco-server-worker/db/thin-learning-admission.js';
+import { THIN_LEARNING_STEPPING_STONE_REQUIRED, THIN_LEARNING_STEPPING_STONE_REMEDY, THIN_LEARNING_UPGRADE_REMEDY } from '@myco-server-worker/db/thin-learning-admission.js';
 import { ACCOUNT, BOOKMARK, OLD_WORKER, copySchemaDatabase, fixture } from './fixtures/cloudflare-schema-update.js';
-
-it('reads the recorded Wrangler single-count JSON envelope',async()=>{
-  const answer=[{results:[{n:0}],success:true,meta:{duration:0}}];
-  const rows=await queryCloudflareDatabase({accountId:ACCOUNT,configDir:os.tmpdir(),databaseName:'fixture',
-    sql:'SELECT COUNT(*) AS n FROM agent_runs',timeoutMs:1000,
-    runner:{run:async()=>({code:0,stdout:JSON.stringify(answer),stderr:''})}});
-  expect(rows).toEqual([{n:0}]);
-});
+import { SCHEMA_STEPS } from '@myco-server-worker/db/schema.js';
+import { migrationFileName } from '@myco-server-worker/db/migrate.js';
+import fs from 'node:fs';
+import path from 'node:path';
 
 for(const failure of ['empty','error'])it(`publishes the Worker with a visible inactive budget after an unreadable ${failure} preflight and activates on retry`,async()=>{
   await fixture({budgetCountFailure:failure},async({root,home,state,update,calls,reports})=>{
@@ -78,27 +70,6 @@ for (const mode of ['recorded', 'adopted', 'retry'] as const) {
     });
   }, 60_000);
 }
-
-it('GATE: existing create refuses missing bookmarks', async () => {
-  await fixture({ bookmarkExit: 1 }, async ({ home, create, calls }) => {
-    const before = fs.readFileSync(deploymentRecordPath(home), 'utf8');
-    await expect(create()).rejects.toThrow('a current D1 Time Travel bookmark is required');
-    expect(fs.readFileSync(deploymentRecordPath(home), 'utf8')).toBe(before);
-    expect(calls().some(({ args }) => args[0] === 'vectorize' || args[0] === 'r2' || args[0] === 'secrets-store')).toBe(false);
-    expect(calls().some(({ args }) => args.includes('migrations') || args[0] === 'deploy')).toBe(false);
-    expect(readDeploymentRecord(home)!.schemaUpdates).toBeUndefined();
-  });
-});
-
-it('GATE: fresh empty provisioning needs no bookmark', async () => {
-  await fixture({ fresh: true, schema: '0', bookmarkExit: 1 }, async ({ home, create, calls }) => {
-    fs.rmSync(deploymentRecordPath(home));
-    await create();
-    expect(calls().some(({ args }) => args.includes('time-travel'))).toBe(false);
-    expect(calls().some(({ args }) => args.includes('migrations') && args.includes('--remote'))).toBe(true);
-    expect(readDeploymentRecord(home)!.schemaUpdates).toBeUndefined();
-  });
-});
 
 it('GATE: interrupted recovery imports and migration resumes record a bookmark before ledger or migration work', async () => {
   await fixture({}, async ({ root, home, runner, state, calls }) => {
@@ -162,35 +133,10 @@ for (const verb of ['update', 'create'] as const) {
   });
 }
 
-it('GATE: a first create interrupted before schema installation requires a bookmark on retry', async () => {
-  await fixture({ fresh: true, schema: '0', workerBefore: null, migrationExit: 1 }, async ({ home, state, create, calls }) => {
-    fs.rmSync(deploymentRecordPath(home));
-    await expect(create()).rejects.toThrow();
-    expect(readDeploymentRecord(home)!.schemaUpdates).toBeUndefined();
-    expect(calls().some(({ args }) => args.includes('time-travel'))).toBe(false);
-    const current = JSON.parse(fs.readFileSync(state, 'utf8'));
-    fs.writeFileSync(state, JSON.stringify({ ...current, fresh: false, empty: true, migrationExit: 0 }));
-    await create();
-    expect(readDeploymentRecord(home)!.schemaUpdates!.at(-1)).toMatchObject({ bookmark: BOOKMARK, schemaBefore: 0, schemaAfter: SERVER_SCHEMA_VERSION });
-  });
-}, 60_000);
-
 it('GATE: a fresh provisioning receipt cannot exempt a populated database', async () => {
   await fixture({ fresh: true, freshPopulated: true }, async ({ home, create, calls }) => {
     fs.rmSync(deploymentRecordPath(home));
     await expect(create()).rejects.toThrow('the destination is not empty');
-    expect(calls().some(({ args }) => args.includes('migrations'))).toBe(false);
-  });
-});
-
-it('GATE: asynchronous durable-write failures refuse migrations', async () => {
-  await fixture({}, async ({ root, home, runner, calls }) => {
-    await expect(applyCloudflareSchema({ accountId: ACCOUNT, mycoHome: home, configDir: root, runner,
-      record: readDeploymentRecord(home)!, persist: async () => {
-        await Promise.resolve();
-        throw new Error('fixture asynchronous durable write failed');
-      },
-    })).rejects.toThrow('could not durably record');
     expect(calls().some(({ args }) => args.includes('migrations'))).toBe(false);
   });
 });
@@ -201,26 +147,6 @@ it('GATE: a populated database stamped zero is refused rather than treated as em
     await expect(create()).rejects.toThrow('no valid schema version');
     expect(readDeploymentRecord(home)?.databaseId).toBe(OLD_WORKER);
     expect(calls().some(({ args }) => args.includes('migrations') || ((args[0] === 'vectorize' || args[0] === 'r2') && !args.includes('list')))).toBe(false);
-  });
-});
-
-for(const fault of ['stamps','catalogue'])it(`publishes the Worker without disabling an active governor after a ${fault} read failure`,async()=>{
-  await fixture({schema:String(SERVER_SCHEMA_VERSION),budgetReadFailure:fault},async({root,update,calls,reports})=>{
-    const file=path.join(root,'schema.sqlite');
-    const source=new Database(file);
-    let before:unknown[]=[];
-    try {
-      await completeBudgetMigration(sqliteRelationalStore(source),100);
-      before=source.query('SELECT key,value FROM schema_meta ORDER BY key').all();
-    }finally{source.close();}
-    expect((await update()).summary.worker).toBe('applied');
-    const db=new Database(file);
-    try {
-      expect(db.query('SELECT key,value FROM schema_meta ORDER BY key').all()).toEqual(before);
-      expect(await readBudgetStatus(sqliteRelationalStore(db),Date.now())).toMatchObject({active:true,reason:null});
-    }finally{db.close();}
-    expect(reports.join(' / ')).toContain('Budget governor state not verified:');
-    expect(reports.join(' / ')).not.toContain('Budget governor inactive:');
   });
 });
 
@@ -244,5 +170,107 @@ it('refuses hosted 94 before a concurrent old-Worker dispatch can prepare', asyn
     const db = new Database(live, { readonly: true });
     try { expect(db.query('SELECT * FROM agent_runs').all()).toEqual([]); }
     finally { db.close(); }
+  });
+});
+
+it('retains the recovery point and transition after activation', async () => {
+  await fixture({}, async ({ home, update, reports }) => {
+    await update();
+    const saved = readDeploymentRecord(home)!.schemaUpdates!;
+    expect(saved).toHaveLength(1);
+    expect(saved[0]).toMatchObject({ bookmark: BOOKMARK, schemaBefore: SERVER_SCHEMA_VERSION - 1,
+      schemaAfter: SERVER_SCHEMA_VERSION, workerVersionBefore: OLD_WORKER });
+    expect(Number.isFinite(Date.parse(saved[0]!.recordedAt))).toBe(true);
+    expect(reports.join('\n')).toContain(`--bookmark=${BOOKMARK}`);
+    expect(reports.join('\n')).toContain(`CLOUDFLARE_ACCOUNT_ID='${ACCOUNT}' npx --no-install wrangler d1 time-travel restore 'myco-server'`);
+    expect(reports.join('\n')).toContain(`--version='${OLD_WORKER}'`);
+    expect(reports.join('\n')).toContain('code depends on the new schema');
+    expect(reports.join('\n')).not.toContain('Schema 83 rollback');
+  });
+}, 60_000);
+
+for (const [failure, overrides] of [
+  ['failed', { bookmarkExit: 1 }],
+  ['invalid characters', { bookmarkOutput: JSON.stringify({ bookmark: `${BOOKMARK}; echo invalid` }) }],
+] as const) it(`GATE: ${failure} bookmarks leave deployment data and remote resources unchanged`, async () => {
+  await fixture(overrides, async ({ home, update, calls }) => {
+    const before = fs.readFileSync(deploymentRecordPath(home), 'utf8');
+    await expect(update()).rejects.toThrow('a current D1 Time Travel bookmark is required');
+    expect(fs.readFileSync(deploymentRecordPath(home), 'utf8')).toBe(before);
+    expect(calls().every(({ args }) => args[0] === '--version' || args[0] === 'whoami'
+      || (args[0] === 'deployments' && args[1] === 'list')
+      || (args[0] === 'd1' && ['execute', 'time-travel'].includes(args[1]!)))).toBe(true);
+  });
+});
+
+it('retains recovery history when migrations fail and when an update is retried', async () => {
+  await fixture({ migrationExit: 1 }, async ({ home, state, update, calls }) => {
+    const db = new Database(JSON.parse(fs.readFileSync(state, 'utf8')).schemaDatabase);
+    try { db.exec("DELETE FROM schema_meta WHERE key IN ('learning_paused_at','learning_resumed_at')"); }
+    finally { db.close(); }
+    await expect(update()).rejects.toThrow('exited 1');
+    expect(readDeploymentRecord(home)!.versionId).toBe(OLD_WORKER);
+    expect(readDeploymentRecord(home)!.schemaUpdates).toHaveLength(1);
+    await expect(update()).rejects.toThrow();
+    expect(readDeploymentRecord(home)!.schemaUpdates).toHaveLength(2);
+    expect(calls().some(({ args }) => args[0] === 'deploy')).toBe(false);
+  });
+});
+
+/** One case per outcome: before the stepping stone, each undrained status after it, and a drained catalogue. */
+const ADMISSION_CASES = [[101, 'running'], [102, 'pending'], [103, 'completed']] as const;
+
+for (const [from, status] of ADMISSION_CASES) it(`admits or refuses hosted ${from} activation before any schema step with ${status} extraction`, async () => {
+  await fixture({schema:String(from)}, async ({ root, home, update, calls, reports }) => {
+    if (status === 'pending') writeDeploymentRecord({...readDeploymentRecord(home)!,schemaUpdates:[{
+      bookmark:BOOKMARK,schemaBefore:from-1,schemaAfter:from,recordedAt:new Date(0).toISOString(),workerVersionBefore:OLD_WORKER,
+    }]},home);
+    const recordBefore = readDeploymentRecord(home)!;
+    const db = new Database(path.join(root, 'schema.sqlite'));
+    try {
+      db.exec("INSERT INTO projects(project_id,name,created_at) VALUES('thin','Thin',1); INSERT INTO agents(id,name,source,enabled,created_at) VALUES('thin','Thin','built-in',1,1)");
+      db.query("INSERT INTO agent_runs(project_id,id,agent_id,task,status,queued_at,started_at) VALUES('thin','held','thin','extract-curate',?,1,2)").run(status);
+    } finally { db.close(); }
+    if (from >= 102 && status === 'completed') {
+      expect((await update()).summary.worker).toBe('applied');
+      return;
+    }
+    await expect(update()).rejects.toThrow(from < 102 ? THIN_LEARNING_STEPPING_STONE_REQUIRED : 'thin_learning_not_drained');
+    expect(readDeploymentRecord(home)!.versionId).toBe(OLD_WORKER);
+    expect(readDeploymentRecord(home)).toEqual(recordBefore);
+    expect(readDeploymentRecord(home)!.schemaUpdates).toEqual(recordBefore.schemaUpdates);
+    expect(calls().some(({ args }) => args.includes('time-travel'))).toBe(false);
+    expect(calls().some(({ args }) => args[0] === 'deploy')).toBe(false);
+    expect(calls().some(({ args }) => args.includes('migrations'))).toBe(false);
+    expect(reports.filter(line => line === (from < 102 ? THIN_LEARNING_STEPPING_STONE_REMEDY : THIN_LEARNING_UPGRADE_REMEDY))).toHaveLength(1);
+    expect(reports.join('\n')).not.toMatch(/D1 Time Travel bookmark recorded|Database rollback:|Roll back the Worker|Schema 83 rollback|Confirm the restore prompt/);
+    const held = new Database(path.join(root, 'schema.sqlite'));
+    try {
+      expect(held.query("SELECT value FROM schema_meta WHERE key='version'").get()).toEqual({ value: String(from) });
+      expect(held.query("SELECT status FROM agent_runs WHERE id='held'").get()).toEqual({ status });
+    } finally { held.close(); }
+  });
+});
+
+const T = SERVER_SCHEMA_VERSION;
+it('after two stopped updates against one Worker, recommends the bookmark at the schema that Worker serves', async () => {
+  const second = '00000086-0000024c-00004c6d-8e61117bf38d7adb71b934ebbf891683';
+  const repeated = Array.from({ length: 5 }, () => ({ at: T - 1 }));
+  await fixture({ schema: String(T - 3), liveSchema: true, overloadAt: repeated }, async ({ home, state, update, reports }) => {
+    const file = migrationFileName(SCHEMA_STEPS.find((step) => step.version === T - 1)!);
+    await expect(update()).rejects.toThrow(`migration ${file} failed twice`);
+    const saved = JSON.parse(fs.readFileSync(state, 'utf8'));
+    fs.writeFileSync(state, JSON.stringify({ ...saved, schema: String(T - 2), expectedBookmark: second, bookmarkOutput: JSON.stringify({ bookmark: second }) }));
+    const firstRun = reports.length;
+    await expect(update()).rejects.toThrow(`migration ${file} failed twice`);
+    expect(readDeploymentRecord(home)!.schemaUpdates).toMatchObject([
+      { bookmark: BOOKMARK, schemaBefore: T - 3, workerVersionBefore: OLD_WORKER },
+      { bookmark: second, schemaBefore: T - 2, workerVersionBefore: OLD_WORKER },
+    ]);
+    const text = reports.slice(firstRun).join('\n');
+    expect(text).toContain(`It serves schema ${T - 3} only, so it refuses requests while the live schema is ${T - 2}.`);
+    expect(text).toContain(`To put the database back on schema ${T - 3}, which the old Worker serves, restore bookmark ${BOOKMARK}`);
+    expect(text).toContain(`This update's own recovery point, bookmark ${second}, returns the database to schema ${T - 2}, which the old Worker does not serve`);
+    expect(text).not.toContain(`schema ${T - 3}, which the old Worker serves, restore bookmark ${second}`);
   });
 });

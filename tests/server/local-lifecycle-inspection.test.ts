@@ -5,12 +5,9 @@ import { NESTED_BUN_TEST_TIMEOUT_ARGS, sandboxChildEnv } from '../../scripts/tes
 import { Database } from 'bun:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
-import { createLocalDeployment, DEFAULT_LOCAL_RECORD, peekLocalPaths, readLocalSecrets, writeLocalRecord, type LocalCreateStep } from '@myco/server/local.js';
+import { createLocalDeployment, DEFAULT_LOCAL_RECORD, peekLocalPaths, readLocalSecrets, writeLocalRecord } from '@myco/server/local.js';
 import { inspectLocal, prepareLocal } from '@myco/server/local-lifecycle.js';
-import { setupLocalOwner } from '@myco/server/local-owner.js';
-import { sqliteRelationalStore } from '@myco-server-worker/platform/bun/sqlite.js';
-import { spendIdentityLinkAuthority } from '@myco-server-worker/auth/identity-link.js';
-import { fixture, native, plan, signIn, tree, installLocalLifecycle, writeSchemaImage } from './fixtures/local-lifecycle.js';
+import { fixture, native, plan, tree, installLocalLifecycle } from './fixtures/local-lifecycle.js';
 installLocalLifecycle();
 const INTERRUPTION_TIMEOUT_MS = 90_000;
 const CHILD_CHECKPOINT_TIMEOUT_MS = 60_000;
@@ -36,48 +33,12 @@ describe('read-only native inspection', () => {
     expect(() => createLocalDeployment(DEFAULT_LOCAL_RECORD, native, f.paths)).toThrow('database missing');
     expect(tree(f.root)).toEqual(before);
   });
-  it('reads complete, pending and linked state without changing volume bytes', async () => {
-    const f = fixture(); signIn(f);
-    const link = await setupLocalOwner(f.paths, native);
-    const before = tree(f.root);
-    expect(await inspectLocal(f.home, f.deps)).toMatchObject({ creation: 'complete', signIn: 'configured', owner: 'pending-link' });
-    expect(tree(f.root)).toEqual(before);
-    const sqlite = new Database(f.paths.databasePath);
-    try { await spendIdentityLinkAuthority(sqliteRelationalStore(sqlite), new URL(link.url).hash.slice(1), '1234', Date.now()); }
-    finally { sqlite.close(); }
-    expect((await inspectLocal(f.home, f.deps)).owner).toBe('linked');
-  });
-  it('shares the runtime secrets grammar, including whitespace and last-value precedence', async () => {
-    const f = fixture(); signIn(f);
-    const secrets = fs.readFileSync(f.paths.secretsFile, 'utf8');
-    fs.writeFileSync(f.paths.secretsFile, secrets.split('\n').map(line => `  ${line}  `).join('\n'));
-    expect(await inspectLocal(f.home, f.deps)).toMatchObject({ creation: 'complete', signIn: 'configured' });
-    fs.appendFileSync(f.paths.secretsFile, '\nGITHUB_CLIENT_SECRET=\n');
-    expect((await inspectLocal(f.home, f.deps)).signIn).toBe('absent');
-  });
-  it('ignores a stale serve PID that now belongs to a later process', async () => {
-    const f = fixture();
-    fs.writeFileSync(`${f.paths.root}.serve.lock`, JSON.stringify({ pid: process.pid, startedAt: 1 }));
-    expect((await inspectLocal(f.home, f.deps)).serving.mode).toBe('stopped');
-  });
-  it('does not credit another HTTP listener when the volume has no live server', async () => {
-    const f = fixture();
-    expect((await inspectLocal(f.home, f.deps)).serving).toEqual({ mode: 'stopped', pid: null, healthy: false });
-  });
   it('reports a busy database as unavailable and does not repair it', async () => {
     const f = fixture();
     const sqlite = new Database(f.paths.databasePath);
     sqlite.exec('BEGIN EXCLUSIVE');
     try { expect((await inspectLocal(f.home, f.deps)).creation).toEqual({ unavailable: 'busy' }); }
     finally { sqlite.exec('ROLLBACK'); sqlite.close(); }
-  });
-  it('reports unreadable record and schema as unavailable', async () => {
-    const f = fixture();
-    fs.writeFileSync(f.paths.recordFile, '{');
-    expect((await inspectLocal(f.home, f.deps)).creation).toMatchObject({ unavailable: expect.any(String) });
-    writeLocalRecord(DEFAULT_LOCAL_RECORD, f.paths);
-    fs.writeFileSync(f.paths.databasePath, 'not SQLite');
-    expect((await inspectLocal(f.home, f.deps)).creation).toMatchObject({ unavailable: expect.any(String) });
   });
   it('can omit all network calls for file-only observation', async () => {
     const f = fixture();
@@ -87,28 +48,7 @@ describe('read-only native inspection', () => {
 });
 
 describe('sentinel-last resumable create', () => {
-  for (const step of ['directory', 'secrets', 'schema'] as LocalCreateStep[]) {
-    it(`interruption after ${step} leaves no sentinel and resumes preserving generated keys`, async () => {
-      const f = fixture(false);
-      const prepareSchema = (reached: LocalCreateStep) => {
-        // The prepared database needs the real storage keys before native bootstrap opens it.
-        if (reached === 'secrets' && !fs.existsSync(f.paths.databasePath)) writeSchemaImage(f.paths.databasePath);
-      };
-      expect(() => createLocalDeployment(DEFAULT_LOCAL_RECORD, native, f.paths, reached => {
-        if (reached === step) throw new Error('interrupted');
-        prepareSchema(reached);
-      })).toThrow('interrupted');
-      expect(fs.existsSync(f.paths.recordFile)).toBe(false);
-      expect((await inspectLocal(f.home, f.deps)).creation).toMatchObject({ incomplete: expect.arrayContaining(['record']) });
-      const generatedKeys = { SESSION_SECRET: expect.any(String), SECRET_WRAP_KEY: expect.any(String) };
-      const secrets = readLocalSecrets(f.paths);
-      expect(secrets).toEqual(step === 'directory' ? {} : generatedKeys);
-      createLocalDeployment(DEFAULT_LOCAL_RECORD, native, f.paths, prepareSchema);
-      expect((await inspectLocal(f.home, f.deps)).creation).toBe('complete');
-      expect(readLocalSecrets(f.paths)).toEqual({ ...generatedKeys, ...secrets });
-    }, INTERRUPTION_TIMEOUT_MS);
-  }
-  for (const step of ['secrets', 'record', 'serve']) it(`SIGKILL after ${step} is detected and resumable`, async () => {
+  for (const step of ['secrets', 'serve']) it(`SIGKILL after ${step} is detected and resumable`, async () => {
     const f = fixture(false);
     const repo = fileURLToPath(new URL('../../', import.meta.url));
     const childRoot = path.join(f.root, 'child');

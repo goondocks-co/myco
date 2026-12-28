@@ -10,7 +10,6 @@ import { createRecoveryBundle } from '@myco/server/recovery-bundle.js';
 import { restoreLocalDeployment } from '@myco/server/local-recovery.js';
 import { LOCAL_SECRET_NAMES, resolveLocalPaths } from '@myco/server/local.js';
 import { sqliteEnv } from '../../myco-server/helpers/fixtures.js';
-import { legacyBlob } from '../../myco-server/helpers/d1.js';
 import { configureSqliteLibrary } from '../../../packages/myco-server/src/platform/bun/sqlite-library.js';
 import { sqliteVectorStore } from '../../../packages/myco-server/src/platform/bun/vectors.js';
 import { deploymentSecretStore } from '../../../packages/myco-server/src/core/secrets.js';
@@ -28,7 +27,7 @@ import { migrateOnly, startDeployment } from '../../../packages/myco-server/src/
 import { getBlob } from '../../../packages/myco-server/src/read/blobs.js';
 import { publishTurnStatisticsFixtures } from '../../myco-server/helpers/turn-statistics-fixtures.js';
 import { SERVER_SCHEMA_VERSION } from '../../../packages/myco-server/src/constants.js';
-import { asSchema41, asHistoricalSchema } from '../legacy-recovery-fixture.js';
+import { LEGACY_TEXT, recoverySource, asSchema41, asHistoricalSchema } from '../legacy-recovery-fixture.js';
 import { seedRecoveryAuthority } from '../recovery-authority-fixture.js';
 import { V102_STATEMENTS } from '@myco-server-worker/db/schema-v102.js';
 import { seedRecoveryBudget } from '../budget-recovery-fixture.js';
@@ -73,12 +72,6 @@ export async function assertServedAfterStartup(f: Awaited<ReturnType<typeof fixt
 
 configureSqliteLibrary();
 
-export const LEGACY_TEXT = 'legacy blob body';
-export const legacyKey = createHash('sha256').update(LEGACY_TEXT).digest('hex');
-
-/** A source whose database held one blob registered before generations: seeded before step 42, as it was. */
-export const legacySource = () => sqliteEnv({ beforeStep42: (db) => legacyBlob(db, { projectId: 'proj_1', key: legacyKey, size: Buffer.byteLength(LEGACY_TEXT) }) });
-
 /** Two stored blobs as a source holds them: the one registered before generations, and one under its own generation. */
 export async function storedBlobs(source: ReturnType<typeof sqliteEnv>) {
   const held = [];
@@ -91,7 +84,6 @@ export async function storedBlobs(source: ReturnType<typeof sqliteEnv>) {
   }
   return held;
 }
-
 
 /** Spores embedded into the native store through the write path, and calibrated until a stored page holds members' vectors. */
 export async function seedSealedCalibration(source: ReturnType<typeof sqliteEnv>, modelKey: string) {
@@ -113,7 +105,7 @@ export async function seedSealedCalibration(source: ReturnType<typeof sqliteEnv>
 export async function fixture(target: 'local' | 'cloudflare' = 'cloudflare',
   { legacy = false, configuration = {} as Record<string, unknown>, turnStatistics = false, authority = false,
     learningSource = null as 'paused' | 'pre-pause' | null, budgetSource = null as 'current'|'pre-budget'|null, sealedCalibration = false, credentialConsumers = false } = {}) {
-  const source = legacySource();
+  const source = sqliteEnv({ sqlite: recoverySource() });
   const blobs = await storedBlobs(source);
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-native-recovery-'));
   const artifact = path.join(root, 'artifact');

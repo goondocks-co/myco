@@ -1,38 +1,31 @@
-import { afterEach, expect, it } from 'bun:test';
+import { expect, it } from 'bun:test';
 import { Database } from 'bun:sqlite';
-import { mkdtempSync, readFileSync, rmSync } from "../support/fenced-fs.mjs";
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { readFileSync } from "../support/fenced-fs.mjs";
+import { readLocalSecrets, writeLocalSecrets } from '@myco/server/local.js';
 import { setupLocalOwner } from '@myco/server/local-owner.js';
-import { createLocalDeployment, DEFAULT_LOCAL_RECORD, readLocalSecrets, resolveLocalPaths, writeLocalSecrets } from '@myco/server/local.js';
-import { LocalVolume, volumeIdentity, type VolumeStartup } from '@myco/server/local-volume.js';
 
-/** A start that needs no volume mutation: the shape a serving process takes its lease with. */
-const servingVolume = (paths: { databasePath: string }): VolumeStartup<{ stop(): Promise<void> }> => ({
-  pending: () => false,
-  startup: () => {},
-  identity: () => volumeIdentity(paths.databasePath, () => null),
-  start: async () => ({ stop: async () => {} }),
-});
 import { sqliteRelationalStore } from '@myco-server-worker/platform/bun/sqlite.js';
 import { previewIdentityLinkAuthority, spendIdentityLinkAuthority } from '@myco-server-worker/auth/identity-link.js';
 
-const homes: string[] = [];
-const native = { library: null, vec0: null };
-afterEach(() => { for (const home of homes.splice(0)) rmSync(home, { recursive: true, force: true }); });
+import { fixture as localFixture, installLocalLifecycle, native, signIn } from './fixtures/local-lifecycle.js';
+
+installLocalLifecycle();
 
 function fixture() {
-  const home = mkdtempSync(join(tmpdir(), 'myco-first-owner-'));
-  homes.push(home);
-  const paths = resolveLocalPaths(home);
-  createLocalDeployment(DEFAULT_LOCAL_RECORD, native, paths);
-  writeLocalSecrets({ ...readLocalSecrets(paths), GITHUB_CLIENT_ID: 'test-app', GITHUB_CLIENT_SECRET: 'test-secret' }, paths);
-  return paths;
+  const local = localFixture();
+  signIn(local);
+  return local.paths;
 }
 
 it('retries one pending administrator and connects it through the ordinary identity-link authority', async () => {
   const paths = fixture();
   const secrets = readFileSync(paths.secretsFile, 'utf8');
+  const configured = readLocalSecrets(paths);
+  writeLocalSecrets({ ...configured, GITHUB_CLIENT_SECRET: '' }, paths);
+  await expect(setupLocalOwner(paths, native)).rejects.toThrow(/github-app/);
+  const untouched = new Database(paths.databasePath, { readonly: true });
+  try { expect(untouched.query('SELECT COUNT(*) AS n FROM members').get()).toEqual({ n: 0 }); } finally { untouched.close(); }
+  writeLocalSecrets(configured, paths);
   const first = await setupLocalOwner(paths, native);
   const second = await setupLocalOwner(paths, native);
   expect(second.memberId).toBe(first.memberId);
@@ -73,16 +66,4 @@ it('rolls back a failed authority write so retry cannot strand an administrator'
     expect(result.memberId).toMatch(/^mem_/);
     expect(sqlite.query('SELECT COUNT(*) AS n FROM members').get()).toEqual({ n: 1 });
   } finally { sqlite.close(); }
-});
-
-it('refuses a serving volume and an incomplete sign-in configuration before making a member', async () => {
-  const paths = fixture();
-  const serving = await new LocalVolume(paths).serve(servingVolume(paths));
-  try { await expect(setupLocalOwner(paths, native)).rejects.toThrow(/volume is in use/); }
-  finally { await serving.stop(); }
-  writeLocalSecrets({ ...readLocalSecrets(paths), GITHUB_CLIENT_SECRET: '' }, paths);
-  await expect(setupLocalOwner(paths, native)).rejects.toThrow(/github-app/);
-  const sqlite = new Database(paths.databasePath);
-  try { expect(sqlite.query('SELECT COUNT(*) AS n FROM members').get()).toEqual({ n: 0 }); }
-  finally { sqlite.close(); }
 });

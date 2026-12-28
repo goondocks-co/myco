@@ -1,50 +1,15 @@
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
+import { materializeRecoveryStaging } from '@myco/server/recovery-materialize.js';
+import { stagingFixture } from './helpers/recovery-staging.js';
 import { Database } from 'bun:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
-import { copyRecoveryBundle, verifyRecoveryBundle } from '@myco/server/recovery-bundle.js';
-import { materializeRecoveryStaging } from '@myco/server/recovery-materialize.js';
-import { recoverySchemaObjects } from '@goondocks/myco-shared/recovery-schema-contract';
-import { SCHEMA_QUERY, exportedTables } from '@myco-server-worker/db/recovery/schema-catalogue.js';
-import { quote, stagingFixture as fixture } from './helpers/recovery-staging.js';
 
 describe('materializing a complete staging', () => {
-  let f: ReturnType<typeof fixture>;
-  let manifest: Awaited<ReturnType<typeof materializeRecoveryStaging>>;
-  beforeAll(async () => { f = fixture(); manifest = await f.materialize(); });
+  let f: ReturnType<typeof stagingFixture>;
+
+  beforeAll(async () => { f = stagingFixture(); await f.materialize(); });
   afterAll(() => f.cleanup());
-
-  it('preserves rows, schema and object bytes in the verified artifact', async () => {
-    expect(manifest.format).toBe('myco-recovery/2');
-    expect(manifest.status).toBe('complete');
-    expect(manifest.snapshot!.credentialsRequired).toEqual(['MYCO_WRAP_KEY']);
-    expect(manifest.snapshot!.configuration).toEqual({ accountId: 'fixture-account', databaseId: 'fixture-database' });
-    expect(new Uint8Array(fs.readFileSync(path.join(f.destination, 'blobs', 'proj_1', f.blobDigest)))).toEqual(f.bytes);
-    expect(fs.readFileSync(path.join(f.destination, 'blobs', f.backupKey), 'utf8')).toBe(f.backupBody);
-
-    // Content and schema, not only counts: every exported table matches the source row for row.
-    const recovered = new Database(path.join(f.destination, 'myco.sqlite'), { readonly: true });
-    try {
-      const schema = recoverySchemaObjects.parse(f.source.sqlite.query(SCHEMA_QUERY).all());
-      expect(recoverySchemaObjects.parse(recovered.query(SCHEMA_QUERY).all())).toEqual(schema);
-      for (const table of exportedTables(schema)) {
-        const rows = (db: Database) => JSON.stringify(db.query(`SELECT * FROM ${quote(table)}`).all());
-        expect(rows(recovered)).toBe(rows(f.source.sqlite));
-      }
-      expect(recovered.query('SELECT * FROM recovery_fixture').get()).toEqual({ id: 3, body: f.body, bytes: f.bytes });
-      expect(recovered.query("SELECT rowid FROM search_documents_fts WHERE search_documents_fts MATCH 'Recovered'").all()).toHaveLength(1);
-      expect(recovered.query('PRAGMA foreign_key_check').all()).toEqual([]);
-    } finally { recovered.close(); }
-
-    // The artifact stands on its own through the existing owner, and copies through it.
-    expect((await verifyRecoveryBundle(f.destination)).status).toBe('complete');
-    const copy = path.join(f.root, 'copy');
-    expect((await copyRecoveryBundle(f.destination, copy)).status).toBe('complete');
-    expect(fs.readFileSync(path.join(copy, 'blobs', f.backupKey), 'utf8')).toBe(f.backupBody);
-    // A sequence high-water mark survives, so new rows do not collide with recovered ones.
-    const resumed = new Database(path.join(copy, 'myco.sqlite'));
-    try { expect(resumed.query("INSERT INTO recovery_fixture(body) VALUES('next') RETURNING id").get()).toEqual({ id: 72 }); } finally { resumed.close(); }
-  });
 
   it('refuses an overlapping destination', async () => {
     await expect(f.materialize(path.join(f.staging, 'inside'))).rejects.toThrow('must not overlap');
@@ -57,14 +22,6 @@ describe('materializing a complete staging', () => {
       .rejects.toThrow('must be a directory, not a symlink');
   });
 
-  it('refuses a symlinked schema capture', async () => {
-    const staging = path.join(f.root, 'linked-schema');
-    fs.cpSync(f.staging, staging, { recursive: true });
-    fs.rmSync(path.join(staging, 'schema.json'));
-    fs.symlinkSync(path.join(f.root, 'elsewhere.json'), path.join(staging, 'schema.json'));
-    await expect(materializeRecoveryStaging({ staging, destination: path.join(f.root, 'from-schema') })).rejects.toThrow('must be a regular file');
-  });
-
   it('refuses a staging for another Deployment', async () => {
     f.write({ ...f.manifest, source: { target: 'cloudflare', locator: 'other-account/other-database/other-bucket' } });
     try { await expect(f.materialize()).rejects.toThrow('belongs to another Deployment'); }
@@ -72,24 +29,8 @@ describe('materializing a complete staging', () => {
   });
 });
 
-it('refuses a raw staging, an incomplete staging and a malformed inventory', async () => {
-  const f = fixture();
-  try {
-    await expect(verifyRecoveryBundle(f.staging)).rejects.toThrow('materialize it first');
-    f.write({ ...f.manifest, status: 'open', completedAt: undefined });
-    await expect(f.materialize()).rejects.toThrow('recovery staging is incomplete');
-    f.write({ ...f.manifest, objects: [...f.manifest.objects, f.manifest.objects[0]!] });
-    await expect(f.materialize()).rejects.toThrow('repeats an object key');
-    f.write({ ...f.manifest, objects: [{ key: `proj_1/${f.blobDigest}`, bytes: -1, sha256: f.blobDigest }] });
-    await expect(f.materialize()).rejects.toThrow();
-    f.write({ ...f.manifest, format: 'myco-recovery/2' });
-    await expect(f.materialize()).rejects.toThrow();
-    expect(fs.existsSync(path.join(f.destination, 'myco.sqlite'))).toBe(false);
-  } finally { f.cleanup(); }
-});
-
 it('refuses altered staged SQL, an altered schema capture and schema drift', async () => {
-  const f = fixture();
+  const f = stagingFixture();
   try {
     const sqlFile = path.join(f.staging, 'd1.sql');
     const held = fs.readFileSync(sqlFile, 'utf8');
@@ -111,7 +52,7 @@ it('refuses altered staged SQL, an altered schema capture and schema drift', asy
 });
 
 it('refuses a missing object, an altered object and a mismatched inventory entry', async () => {
-  const f = fixture();
+  const f = stagingFixture();
   try {
     const object = path.join(f.staging, 'objects', 'proj_1', f.blobDigest);
     const held = fs.readFileSync(object);
@@ -122,7 +63,101 @@ it('refuses a missing object, an altered object and a mismatched inventory entry
     fs.writeFileSync(object, held);
     f.write({ ...f.manifest, objects: [{ key: `proj_1/${f.blobDigest}`, bytes: 4, sha256: f.blobDigest }, f.manifest.objects[1]!] });
     await expect(f.materialize(path.join(f.root, 'wrong-size'))).rejects.toThrow('different size than its snapshot');
+    f.write({ ...f.manifest, objects: [{ key: `proj_1/${f.blobDigest}`, bytes: 5, sha256: 'a'.repeat(64) }, f.manifest.objects[1]!] });
+    await expect(f.materialize(path.join(f.root, 'wrong-digest'))).rejects.toThrow('different digest than its snapshot');
     f.write({ ...f.manifest, objects: [f.manifest.objects[1]!] });
     await expect(f.materialize(path.join(f.root, 'missing-entry'))).rejects.toThrow('recovery object coverage does not match its database');
+  } finally { f.cleanup(); }
+});
+
+const title = (artifact: string): string => {
+  const db = new Database(path.join(artifact, 'myco.sqlite'), { readonly: true });
+  try { return db.query<{ title: string }, []>("SELECT title FROM sessions WHERE session_id='s_materialize'").get()!.title; } finally { db.close(); }
+};
+
+it('refuses incomplete staging, unregistered objects and missing digests', async () => {
+  const f = stagingFixture();
+  try {
+    f.write({ ...f.manifest, status: 'open', completedAt: undefined });
+    await expect(f.materialize()).rejects.toThrow(/incomplete/);
+    f.write({ ...f.manifest, objects: [...f.manifest.objects, { key: 'unrelated', sha256: 'a'.repeat(64), bytes: 123 }] });
+    await expect(f.materialize()).rejects.toThrow(/unregistered/);
+    f.write({ ...f.manifest, objects: [f.manifest.objects[0]!, { key: f.backupKey, bytes: f.backupBody.length }] });
+    await expect(f.materialize()).rejects.toThrow();
+    expect(fs.existsSync(path.join(f.destination, 'myco.sqlite'))).toBe(false);
+  } finally { f.cleanup(); }
+});
+
+it('refuses a different snapshot of the same Deployment into a destination, and resumes an identical retry', async () => {
+  const f = stagingFixture();
+  try {
+    expect((await f.materialize()).status).toBe('complete');
+    expect((await f.materialize()).status).toBe('complete');
+    expect(title(f.destination)).toBe('Recovered 🌱 title');
+
+    const sql = path.join(f.staging, 'd1.sql');
+    fs.writeFileSync(sql, fs.readFileSync(sql, 'utf8').replace('Recovered 🌱 title', 'Fresh new title'));
+    f.write({ ...f.manifest, database: f.fingerprint(sql) });
+    await expect(f.materialize()).rejects.toThrow('holds a different snapshot of this Deployment');
+    expect(title(f.destination)).toBe('Recovered 🌱 title');
+
+    // The same refusal protects a destination an interrupted materialization left behind.
+    const second = stagingFixture();
+    try {
+      fs.mkdirSync(second.destination, { recursive: true });
+      fs.writeFileSync(path.join(second.destination, 'recovery.json'), fs.readFileSync(path.join(f.destination, 'recovery.json')));
+      await expect(second.materialize()).rejects.toThrow('holds a different snapshot of this Deployment');
+    } finally { second.cleanup(); }
+  } finally { f.cleanup(); }
+});
+
+it('binds the artifact to the configuration and inventory the staging recorded', async () => {
+  const f = stagingFixture();
+  try {
+    expect((await f.materialize()).status).toBe('complete');
+    for (const change of [
+      (manifest: Record<string, unknown>) => ({ ...manifest, configuration: { accountId: 'other-account' } }),
+      (manifest: Record<string, unknown>) => ({ ...manifest, credentialsRequired: ['OTHER_KEY'] }),
+      (manifest: Record<string, unknown>) => ({ ...manifest, exportBookmark: 'a-later-bookmark' }),
+    ]) {
+      f.write(change(f.manifest as unknown as Record<string, unknown>));
+      await expect(f.materialize()).rejects.toThrow('holds a different snapshot of this Deployment');
+    }
+  } finally { f.cleanup(); }
+});
+
+it('consumes only bytes it has held to a digest when the staging changes mid-materialization', async () => {
+  const f = stagingFixture();
+  try {
+    const sql = path.join(f.staging, 'd1.sql');
+    const manifest = await materializeRecoveryStaging({
+      staging: f.staging,
+      destination: f.destination,
+      report: (line) => {
+        if (line === 'Reconstructing the snapshot from the staged export') {
+          fs.writeFileSync(sql, fs.readFileSync(sql, 'utf8').replace('Recovered 🌱 title', 'Changed after hash'));
+        }
+      },
+    });
+    expect(manifest.status).toBe('complete');
+    expect(title(f.destination)).toBe('Recovered 🌱 title');
+  } finally { f.cleanup(); }
+});
+
+it('refuses a staged path whose parent directory is a symlink, and a destination aliased through one', async () => {
+  const f = stagingFixture();
+  try {
+    const objects = path.join(f.staging, 'objects', 'proj_1');
+    const outside = path.join(f.root, 'outside');
+    fs.renameSync(objects, outside);
+    fs.symlinkSync(outside, objects);
+    await expect(f.materialize()).rejects.toThrow('leaves the staging');
+    fs.rmSync(objects);
+    fs.renameSync(outside, objects);
+
+    const alias = path.join(f.root, 'alias');
+    fs.symlinkSync(f.staging, alias);
+    await expect(materializeRecoveryStaging({ staging: f.staging, destination: path.join(alias, 'inside') }))
+      .rejects.toThrow('must not overlap');
   } finally { f.cleanup(); }
 });

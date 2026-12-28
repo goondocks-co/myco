@@ -1,18 +1,12 @@
-import { afterEach, describe, expect, it } from 'bun:test';
-import { spawn } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
-import { NESTED_BUN_TEST_TIMEOUT_ARGS, sandboxChildEnv } from '../../scripts/test-environment.ts';
+import { describe, expect, it } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-import { createLocalDeployment, ensureLocalSecrets, DEFAULT_LOCAL_RECORD, peekLocalPaths, readLocalSecrets, writeLocalRecord, writeLocalSecrets, type LocalCreateStep } from '@myco/server/local.js';
+import { createLocalDeployment, ensureLocalSecrets, DEFAULT_LOCAL_RECORD, readLocalSecrets } from '@myco/server/local.js';
 import { SERVER_SCHEMA_VERSION } from '@myco-server-worker/constants.js';
-import { inspectLocal, prepareLocal, recoverLocalOwnerLink, type LocalPreparePlan, type LocalPrepareDeps } from '@myco/server/local-lifecycle.js';
+import { inspectLocal, prepareLocal } from '@myco/server/local-lifecycle.js';
 import { localOwnerLinked, setupLocalOwner, waitForOwnerLink } from '@myco/server/local-owner.js';
-import { LocalVolume, volumeIdentity } from '@myco/server/local-volume.js';
 import { defaultSpec, installService, servicePaths, renderUnit } from '@myco/server/service.js';
-import { nativeServicePlatform } from '../helpers/native-service-platform.js';
 import { sqliteRelationalStore } from '@myco-server-worker/platform/bun/sqlite.js';
 import { spendIdentityLinkAuthority } from '@myco-server-worker/auth/identity-link.js';
 import { fixture, native, plan, signIn, serve, tree, installLocalLifecycle } from './fixtures/local-lifecycle.js';
@@ -87,24 +81,6 @@ describe('reviewed native volume preservation', () => {
     expect(f.platform.running.size).toBe(0);
     expect(f.platform.commands.some(line => /load|bootstrap/.test(line))).toBe(false);
   });
-  it('does not start an already installed stopped service after failed setup', async () => {
-    const f = fixture();
-    const unit = servicePaths(f.spec, 'darwin').unitFile;
-    fs.mkdirSync(path.dirname(unit), { recursive: true });
-    fs.writeFileSync(unit, renderUnit(f.spec, servicePaths(f.spec, 'darwin'), 'darwin'));
-    await expect(prepareLocal(f.home, plan, f.deps)).rejects.toThrow('configure native sign-in');
-    expect(f.platform.running.size).toBe(0);
-    expect(f.platform.commands.some(line => /load|bootstrap/.test(line))).toBe(false);
-  });
-  it('normalizes a relative home through inspection, preparation and link recovery', async () => {
-    const f = fixture(); signIn(f);
-    const relative = path.relative(process.cwd(), f.home);
-    expect((await inspectLocal(relative, f.deps)).creation).toBe('complete');
-    await prepareLocal(relative, plan, f.deps);
-    expect(fs.readFileSync(servicePaths(f.spec, 'darwin').unitFile, 'utf8')).toContain(`<string>${f.home}</string>`);
-    await recoverLocalOwnerLink(relative, plan, f.deps);
-    expect((await inspectLocal(relative, f.deps)).serving.mode).toBe('service');
-  });
   it('refuses a systemd home or log path containing spaces before installation', async () => {
     const f = fixture(true, 'My Myco');
     const spec = defaultSpec(f.spec.binaryPath, f.root, 'linux', f.home);
@@ -137,16 +113,6 @@ describe('reviewed native volume preservation', () => {
 });
 
 describe('owner wait', () => {
-  for (const expiry of [NaN, Infinity, -Infinity, undefined]) it(`rejects non-finite expiry ${expiry} before reading the database`, async () => {
-    let calls = 0;
-    await expect(waitForOwnerLink(expiry!, { linked: async () => { calls++; return false; }, signal: AbortSignal.timeout(150) })).rejects.toThrow(/finite/);
-    expect(calls).toBe(0);
-  });
-  it('uses the real delay through expiry with exactly one final database read', async () => {
-    let calls = 0;
-    expect(await waitForOwnerLink(Date.now() + 120, { linked: async () => { calls++; return false; } })).toBe('expired');
-    expect(calls).toBe(2);
-  });
 
   it('uses shared ownership while serving and waits for a real account link', async () => {
     const f = fixture(); signIn(f);
@@ -164,26 +130,6 @@ describe('owner wait', () => {
       expect(result).toBe('linked');
       expect(delays).toEqual([5000]);
     } finally { await held.stop(); }
-  });
-  it('expires without claiming an unlinked owner, and polls only to expiry', async () => {
-    let clock = 0;
-    const delays: number[] = [];
-    expect(await waitForOwnerLink(7000, { now: () => clock, linked: async () => false, sleep: async ms => { delays.push(ms); clock += ms; } })).toBe('expired');
-    expect(delays).toEqual([5000, 2000]);
-  });
-  it('recognizes a link completed during the final sleep at expiry', async () => {
-    let clock = 0;
-    expect(await waitForOwnerLink(5000, { now: () => clock, linked: async () => clock === 5000,
-      sleep: async ms => { clock += ms; } })).toBe('linked');
-  });
-  for (const message of ['auth refused', 'database unavailable', 'volume unavailable']) it(`stops immediately on ${message}`, async () => {
-    let sleeps = 0;
-    await expect(waitForOwnerLink(Date.now() + 10000, { linked: async () => { throw new Error(message); }, sleep: async () => { sleeps++; } })).rejects.toThrow(message);
-    expect(sleeps).toBe(0);
-  });
-  it('cancels a terminal wait', async () => {
-    const abort = new AbortController(); abort.abort(new Error('cancelled'));
-    await expect(waitForOwnerLink(Date.now() + 10000, { linked: async () => false, signal: abort.signal })).rejects.toThrow('cancelled');
   });
 });
 

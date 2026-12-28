@@ -1,6 +1,21 @@
+import { createHash } from 'node:crypto';
+import { legacyBlob, seededCopy, seededSqlite } from '../myco-server/helpers/d1.js';
 import { Database } from 'bun:sqlite';
 import fs from 'node:fs';
 import { SCHEMA_STEPS } from '../../packages/myco-server/src/db/schema.js';
+
+export const LEGACY_TEXT = 'legacy blob body';
+let sourceImage: Uint8Array | undefined;
+
+/** Independent Deployments with one blob registered before generations existed. */
+export function recoverySource() {
+  if (!sourceImage) {
+    const key = createHash('sha256').update(LEGACY_TEXT).digest('hex');
+    using db = seededSqlite({ beforeStep42: source => legacyBlob(source, { projectId: 'proj_1', key, size: Buffer.byteLength(LEGACY_TEXT) }) });
+    sourceImage = db.serialize();
+  }
+  return seededCopy(sourceImage);
+}
 
 /** Copies the common persisted fields into the exact numbered historical schema. */
 export function asHistoricalSchema(file: string, version: number): void {

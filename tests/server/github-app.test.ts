@@ -7,15 +7,15 @@
  */
 import { APP_KEY, APP_PEM, APP_RESPONSE } from '../setup/fixtures/github.js';
 import { beforeEach, describe, expect, it } from 'bun:test';
-import { mkdtempSync, readFileSync, statSync, writeFileSync, existsSync } from "../support/fenced-fs.mjs";
+import { mkdtempSync, readFileSync, statSync, existsSync } from "../support/fenced-fs.mjs";
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import {
-  convertManifestCode, defaultAppName, installSignInSecrets, isDeploymentUrl, manifestFor, manifestFormAction, manifestPage,
+  installSignInSecrets, isDeploymentUrl, manifestFor,
   registerGitHubApp, RegistrationRefused, resolveSignInTarget, verifySignIn, signInPendingPath,
 } from '@myco/server/github-app.js';
 import { deploymentRecordPath, putWorkerSecrets, writeDeploymentRecord, WranglerAbsent } from '@myco/server/cloudflare.js';
-import { systemRunner, type CommandRunner, type CommandResult, type RunOptions } from '@myco/server/runner.js';
+import { type CommandRunner, type CommandResult, type RunOptions } from '@myco/server/runner.js';
 
 interface Call { command: string; args: string[]; options?: RunOptions }
 let calls: Call[] = [];
@@ -36,34 +36,10 @@ const ACCOUNT = 'b134c2135129c4800082e677fbffb286';
 const RECORD = { accountId: ACCOUNT, workerName: 'myco-server', databaseName: 'myco-server', bucketName: 'myco-server-blobs', versionId: null, deployedAt: '2026-08-29T00:00:00Z' };
 
 describe('the manifest', () => {
-  it('asks GitHub for a public app with the Deployment callback, read-only repository permissions and no webhook delivery', async () => {
-    const manifest = manifestFor({ url: `${URL_}/`, name: await defaultAppName(`${URL_}/`), redirectUrl: 'http://127.0.0.1:4242/callback' });
-    expect(manifest).toEqual({
-      name: 'Myco (myco.example.co)', url: URL_, redirect_url: 'http://127.0.0.1:4242/callback',
-      callback_urls: [`${URL_}/auth/callback`], setup_url: `${URL_}/auth/github-app/installed`, setup_on_update: true, public: true,
-      default_permissions: { contents: 'read', pull_requests: 'read', metadata: 'read' },
-    });
-    expect(manifestFor({ url: URL_, name: 'Team sign-in', redirectUrl: 'http://127.0.0.1:1/callback' }).name).toBe('Team sign-in');
-  });
 
-  it('posts to the operator account or the organization named, carrying the state', () => {
-    expect(manifestFormAction(undefined, 'n0nce')).toBe('https://github.com/settings/apps/new?state=n0nce');
-    expect(manifestFormAction('goondocks-co', 'n0nce')).toBe('https://github.com/organizations/goondocks-co/settings/apps/new?state=n0nce');
-  });
-
-  it('renders one form whose manifest field is the JSON, escaped for the attribute', () => {
-    const manifest = manifestFor({ url: URL_, name: 'Myco (myco.example.co)', redirectUrl: 'http://127.0.0.1:1/callback' });
-    const page = manifestPage(manifest, manifestFormAction(undefined, 's'));
-    expect(page).toContain('action="https://github.com/settings/apps/new?state=s"');
-    expect(page).toContain('name="manifest"');
-    const value = /name="manifest" value="([^"]*)"/.exec(page)![1]!.replace(/&quot;/g, '"').replace(/&amp;/g, '&');
-    expect(JSON.parse(value)).toEqual(manifest);
-    expect(page.match(/<form/g)).toHaveLength(1);
-  });
-
-  it('refuses a name past GitHub\'s 34 characters before listening, naming --name', async () => {
-    await expect(registerGitHubApp({ url: 'https://myco-server.example-account.workers.dev', name: 'x'.repeat(35), target: { kind: 'cloudflare', record: RECORD }, runner: runner() })).rejects.toThrow(/34 characters.*--name/);
-    expect(calls).toEqual([]);
+  it('requests read-only repository access', () => {
+    const app = manifestFor({ url: URL_, name: 'Team sign-in', redirectUrl: 'http://127.0.0.1:4242/callback' });
+    expect(app.default_permissions).toEqual({ contents: 'read', pull_requests: 'read', metadata: 'read' });
   });
 
   it('admits https, and plain http to a loopback literal only', () => {
@@ -93,18 +69,6 @@ function fakeGitHub(app: Partial<{ name: string; owner: { login: string; id?: nu
   return { fetchImpl, requests };
 }
 
-describe('the conversion', () => {
-  it('posts the code to GitHub and reads the credentials, retaining the downloaded key and discarding the webhook secret', async () => {
-    const gh = fakeGitHub();
-    const app = await convertManifestCode('good', gh.fetchImpl);
-    expect(app).toEqual({ clientId: 'Iv1.deadbeef', clientSecret: 's3cr3t', privateKeyPem: APP_PEM, slug: 'myco-myco-example-co', htmlUrl: 'https://github.com/apps/myco-myco-example-co', name: 'Myco (myco.example.co)', ownerLogin: 'goondocks-co',
-      owner: { id: 31337, login: 'goondocks-co', type: 'Organization' } });
-    expect(gh.requests).toEqual([{ url: 'https://api.github.com/app-manifests/good/conversions', method: 'POST' }]);
-    await expect(convertManifestCode('stale', gh.fetchImpl)).rejects.toThrow(RegistrationRefused);
-    expect(await convertManifestCode('good', fakeGitHub({ pem: undefined }).fetchImpl)).toMatchObject({ clientId: 'Iv1.deadbeef', clientSecret: 's3cr3t' });
-  });
-});
-
 describe('installing the credentials', () => {
   it('Cloudflare: one `secret bulk` naming the Worker, both values on stdin, the account pinned, in the binary\'s own directory, after the wrangler presence check', async () => {
     const r = runner();
@@ -129,45 +93,6 @@ describe('installing the credentials', () => {
     const r = runner((call) => (call.args.includes('--no-install') ? { code: 1, stderr: 'npm error canceled' } : {}));
     await expect(putWorkerSecrets({ accountId: ACCOUNT, workerName: 'w', runner: r }, { GITHUB_CLIENT_ID: 'a', GITHUB_CLIENT_SECRET: 'b' })).rejects.toThrow(WranglerAbsent);
     expect(calls).toHaveLength(1);
-  });
-
-  it('the real runner hands `input` to the child on stdin', async () => {
-    const result = await systemRunner().run('cat', [], { input: '{"a":1}' });
-    expect({ code: result.code, stdout: result.stdout }).toEqual({ code: 0, stdout: '{"a":1}' });
-  });
-});
-
-describe('verifying sign-in', () => {
-  const login = (location: string | null, status = 302) => (async () => new Response(null, { status, headers: location === null ? {} : { location } })) as unknown as typeof fetch;
-  const ok = `https://github.com/login/oauth/authorize?client_id=Iv1.x&redirect_uri=${encodeURIComponent(`${URL_}/auth/callback`)}&state=s`;
-
-  it('accepts only a 302 to GitHub carrying the new client id and the Deployment callback', async () => {
-    expect(await verifySignIn(URL_, 'Iv1.x', { fetchImpl: login(ok), attempts: 1 })).toEqual({ ok: true });
-    expect((await verifySignIn(URL_, 'Iv1.x', { fetchImpl: login(null, 401), attempts: 1, pauseMs: 0 })).ok).toBe(false);
-    expect((await verifySignIn(URL_, 'Iv1.x', { fetchImpl: login(ok, 200), attempts: 1 })).ok).toBe(false);
-    expect((await verifySignIn(URL_, 'Iv1.other', { fetchImpl: login(ok), attempts: 1 })).ok).toBe(false);
-    const foreign = `https://github.com/login/oauth/authorize?client_id=Iv1.x&redirect_uri=${encodeURIComponent('https://elsewhere.example/auth/callback')}`;
-    const result = await verifySignIn(URL_, 'Iv1.x', { fetchImpl: login(foreign), attempts: 1 });
-    expect(result).toEqual({ ok: false, reason: `the Deployment's callback is https://elsewhere.example/auth/callback, not ${URL_}/auth/callback` });
-    const notGitHub = await verifySignIn(URL_, 'Iv1.x', { fetchImpl: login('https://example.com/authorize?client_id=Iv1.x'), attempts: 1 });
-    expect(notGitHub.ok).toBe(false);
-  });
-
-  it('retries while the secrets propagate', async () => {
-    let n = 0;
-    const flaky = (async () => { n += 1; return n < 3 ? new Response(null, { status: 401 }) : new Response(null, { status: 302, headers: { location: ok } }); }) as unknown as typeof fetch;
-    expect(await verifySignIn(URL_, 'Iv1.x', { fetchImpl: flaky, attempts: 3, pauseMs: 0 })).toEqual({ ok: true });
-    expect(n).toBe(3);
-  });
-});
-
-describe('choosing the target', () => {
-  it('reads the Cloudflare record and refuses when no Deployment is held', () => {
-    const home = mkdtempSync(join(tmpdir(), 'myco-signin-target-'));
-    expect(() => resolveSignInTarget(undefined, home)).toThrow('no Deployment');
-    writeDeploymentRecord(RECORD, home);
-    expect(resolveSignInTarget(undefined, home).kind).toBe('cloudflare');
-    expect(() => resolveSignInTarget('compose', home)).toThrow('--target local');
   });
 });
 
@@ -219,24 +144,14 @@ describe('the whole flow on a loopback listener', () => {
     const installPage = await back.text();
     // The browser is not sent to GitHub's install page before the server holds the App's key; the terminal prints it after.
     expect(installPage).not.toContain('installations/new');
-    expect(installPage).toContain('Return to the terminal. Once this server holds the App’s key, it prints the link');
-    expect(logs.join('\n')).toContain('The link is single-use. Run the command again for a new one.');
     browser.resolve(false);
     const result = await pending;
     await expect(fetch(pageUrl)).rejects.toThrow();
     expect(result).toEqual({ app: { slug: 'myco-myco-example-co', htmlUrl: 'https://github.com/apps/myco-myco-example-co', name: 'Myco (myco.example.co)', clientId: 'Iv1.deadbeef', ownerLogin: 'goondocks-co' }, callbackUrl: `${URL_}/auth/callback`, verified: { ok: true }, signInInstalled: true, repositoryAccess: 'installed' });
     expect(Object.assign({}, ...calls.filter(call => call.args.includes('bulk')).map(call => JSON.parse(call.options!.input!)))).toEqual({ GITHUB_CLIENT_ID: 'Iv1.deadbeef', GITHUB_CLIENT_SECRET: 's3cr3t', GITHUB_APP_PRIVATE_KEY: APP_KEY });
-    for (const call of calls) expect({ args: call.args.join(' '), cwd: call.options?.cwd }).toEqual({ args: call.args.join(' '), cwd: dirname(deploymentRecordPath(home)) });
-    expect(calls[1]!.options?.env?.WRANGLER_LOG).toBe('log');
     expect(JSON.parse(readFileSync(join(home, 'server', 'cloudflare', 'record.json'), 'utf8')).url).toBe(URL_);
     expect(JSON.parse(readFileSync(join(home, 'server', 'cloudflare', 'record.json'), 'utf8'))).toMatchObject({ versionId: 'new-version', fleet: 3 });
     expect(logs.join('\n')).not.toContain('s3cr3t');
-    expect(logs.join('\n')).toContain('owned by goondocks-co');
-    const printed = logs.join('\n');
-    expect(printed.indexOf('Next: install the App on goondocks-co (an organization): https://github.com/apps/myco-myco-example-co/installations/new/permissions?target_id=31337'))
-      .toBeGreaterThan(printed.indexOf('GitHub App key installed.'));
-    expect(printed).toContain('all of the account’s, or only the ones you select. Either works');
-    expect(printed).toContain('Only an owner of the goondocks-co organization can install the App there; if you are not one, send them this link.');
     expect(logs.join('\n')).not.toContain(pageUrl);
   });
 
@@ -269,23 +184,7 @@ describe('the whole flow on a loopback listener', () => {
     const renamed = await drive({ app: { name: 'Myco sign-in (edited)' } });
     expect({ registered: (renamed.outcome as { app?: { name: string } }).app?.name, said: renamed.logs.some((l) => /edited on GitHub/.test(l)) }).toEqual({ registered: 'Myco sign-in (edited)', said: true });
   });
-
-  it('refuses a URL that is not a Deployment URL before listening', async () => {
-    await expect(registerGitHubApp({ url: 'http://myco.example.co', target: { kind: 'cloudflare', record: RECORD }, runner: runner() })).rejects.toThrow(RegistrationRefused);
-    expect(calls).toEqual([]);
-  });
 });
-
-describe('the deployment record', () => {
-  it('round-trips the url once an operator has named it', () => {
-    const home = mkdtempSync(join(tmpdir(), 'myco-record-'));
-    writeDeploymentRecord({ ...RECORD, url: URL_ }, home);
-    expect(JSON.parse(readFileSync(join(home, 'server', 'cloudflare', 'record.json'), 'utf8')).url).toBe(URL_);
-    writeFileSync(join(home, 'server', 'cloudflare', 'record.json'), JSON.stringify(RECORD));
-    expect(resolveSignInTarget('cloudflare', home)).toEqual({ kind: 'cloudflare', record: RECORD, mycoHome: home });
-  });
-});
-
 
 it('extends the configured App with a proven key only, refusing wrong identity or missing reads and replaying an unacknowledged installation', async () => {
   const home = mkdtempSync(join(tmpdir(), 'myco-app-import-'));

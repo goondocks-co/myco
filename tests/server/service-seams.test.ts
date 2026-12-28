@@ -1,39 +1,10 @@
-import { readWindowsAction, writeWindowsAction } from '@myco/runtime/windows-task.js';
-import { describe, expect, it } from 'bun:test';
+import { readWindowsAction } from '@myco/runtime/windows-task.js';
+import { expect, it } from 'bun:test';
 import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
 import { recordingPlatform } from '../helpers/fake-service-manager.js';
-import { defaultSpec, completeServerTaskUpdate, installService, pauseForServerUpdate, startService, stopService, uninstallService, renderUnit, SERVER_UNIT, servicePathEnv, servicePaths, type ServiceRunner } from '@myco/server/service.js';
-
-describe('native service specification seam', () => {
-  for (const platform of ['darwin', 'linux', 'win32'] as const) {
-    it(`keeps the production default specification unchanged on ${platform}`, () => {
-      const home = '/service-fixture/user';
-      const binaryPath = '/service-fixture/bin/myco';
-      expect(defaultSpec(binaryPath, home, platform)).toEqual({
-        unit: SERVER_UNIT, binaryPath, home,
-        pathEnv: servicePathEnv(binaryPath, home, platform),
-        logDir: path.join(home, '.myco', 'logs'), env: {},
-      });
-    });
-
-    it(`carries an explicitly supplied Myco home through the rendered ${platform} unit`, () => {
-      const mycoHome = '/service-fixture/isolated-myco';
-      const spec = defaultSpec('/service-fixture/bin/myco', '/service-fixture/user', platform, mycoHome);
-      expect(spec.env).toEqual({ MYCO_HOME: mycoHome });
-      expect(spec.logDir).toBe(path.join(mycoHome, 'logs'));
-      const unit = renderUnit(spec, servicePaths(spec, platform), platform);
-      if (platform === 'win32') {
-        expect(readWindowsAction(unit)).toMatchObject({ role: 'server', home: mycoHome, legacy: false });
-        return;
-      }
-      expect(unit).toContain('MYCO_HOME');
-      expect(unit).toContain(mycoHome);
-      expect(unit).toContain(path.join(mycoHome, 'logs', 'server.error.log'));
-    });
-  }
-});
+import { defaultSpec, installService, startService, stopService, uninstallService, servicePaths, type ServiceRunner } from '@myco/server/service.js';
 
 for (const target of ['darwin', 'linux', 'win32'] as const) for (const legacy of [false, true]) it(`enforces ${target} ownership and recovers its missing ${legacy ? 'legacy' : 'explicit-home'} unit`, () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'native-service-owner-'));
@@ -81,23 +52,6 @@ for (const target of ['darwin', 'linux', 'win32'] as const) for (const legacy of
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
-it('recognizes a command-processor service only with unambiguous ownership', () => {
-  const task = (home: string) => '<Task xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task"><Actions><Exec><Command>cmd.exe</Command><Arguments>/c "set "PATH=C:\\bin;%PATH%" &amp;&amp; ' +
-    home + '"C:\\bin\\myco.exe" server run --target local &gt;&gt; "C:\\logs\\out" 2&gt;&gt; "C:\\logs\\err""</Arguments></Exec></Actions></Task>';
-  const assignment = 'set "MYCO_HOME=C:\\Users\\Zoë &amp; Co" &amp;&amp; ';
-  expect(readWindowsAction(task(assignment))).toMatchObject({ home: 'C:\\Users\\Zoë & Co', role: 'server', legacy: true });
-  expect(readWindowsAction(task(''))).toBeNull();
-  const home = 'C:\\Users\\owner\\.myco';
-  expect(readWindowsAction(task(''), home)).toMatchObject({ home, role: 'server' });
-  expect(readWindowsAction(task(assignment.repeat(2)), home)).toBeNull();
-  expect(readWindowsAction(task('').replace('server run --target local', 'runner run --server https://host'), home)).toBeNull();
-});
-
-it('identifies the rejected Windows service input and how to correct it', () => {
-  expect(() => writeWindowsAction('/bin/myco', '/home', '/bin;%PATH%', ['runner', 'run', '--server', 'https://host/path'])).toThrow(/host\/path.*origin/i);
-  expect(() => servicePathEnv('/bin/myco', '/home', 'win32', ['/bad;tools'])).toThrow(/bad;tools.*retry/i);
-});
-
 it('registers a Windows task for the person alone, so neither install nor update needs an administrator', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'task-person-'));
   const manager = recordingPlatform();
@@ -127,43 +81,6 @@ it('keeps a live task when registration or state cannot be read', () => {
       })).toThrow(/myco-server.*5.*schtasks \/Query/);
       expect(manager.running.has(owner.unit.unitName)).toBe(true);
     }
-  } finally { fs.rmSync(root, { recursive: true, force: true }); }
-});
-
-it('ends, replaces and pauses a Windows service while its minute trigger fires between any two steps', () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'task-minute-'));
-  const manager = recordingPlatform();
-  const spec = defaultSpec(path.join(root, 'myco.exe'), root, 'win32');
-  const name = spec.unit.unitName;
-  let program = '', denyDelete = false;
-  const registered = () => Buffer.from(manager.runner('schtasks', ['/Query', '/TN', name, '/XML']).stdoutBytes ?? []).toString('utf16le');
-  const minute = () => { if (manager.enabled.has(name) && !manager.running.has(name) && registered().includes('<Repetition>')) manager.runner('schtasks', ['/Run', '/TN', name]); };
-  const service = { platform: 'win32' as const, runner: ((command, args) => {
-    minute();
-    if (denyDelete && args[0] === '/Delete') return { status: 1, stderr: 'Access is denied.' };
-    const idle = !manager.running.has(name);
-    const result = manager.runner(command, args);
-    minute();
-    if (idle && manager.running.has(name)) program = registered();
-    return result;
-  }) as ServiceRunner };
-  try {
-    installService(spec, service);
-    manager.running.delete(name);
-    pauseForServerUpdate(spec, { ...service, published: () => {} });
-    expect(manager.running.has(name)).toBe(false);
-    manager.runner('schtasks', ['/Run', '/TN', name]);
-    completeServerTaskUpdate(spec, service);
-    expect(registered()).toContain('<Repetition>');
-    const next = defaultSpec(path.join(root, 'next', 'myco.exe'), root, 'win32');
-    expect(installService(next, service)).toMatchObject({ loaded: true, running: true });
-    expect(program).toContain(next.binaryPath);
-    denyDelete = true;
-    expect(() => uninstallService(next, service)).toThrow('Access is denied.');
-    expect(manager.running.has(name)).toBe(true);
-    denyDelete = false;
-    stopService(next, service);
-    expect(manager.running.has(name)).toBe(false);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 

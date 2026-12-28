@@ -13,7 +13,10 @@ it.skipIf(process.platform === 'win32')('doctor and setup status discover instal
   const bin = path.join(root, 'bin');
   const prefix = path.join(root, 'operator');
   fs.mkdirSync(bin);
-  fs.symlinkSync(Bun.which('node')!, path.join(bin, 'node'));
+  // The subprocess fence needs the compiler on PATH before discovery runs with only Node and npm.
+  const node = Bun.spawnSync(['node', '-p', 'process.execPath']);
+  expect(node.exitCode).toBe(0);
+  fs.symlinkSync(node.stdout.toString().trim(), path.join(bin, 'node'));
   fs.symlinkSync(Bun.which('npm')!, path.join(bin, 'npm'));
   const env = { HOME: path.join(root, 'person'), MYCO_HOME: home, PATH: bin, TMPDIR: path.join(root, 'tmp'),
     CODEX_HOME: path.join(root, 'codex'), CLAUDE_CONFIG_DIR: path.join(root, 'claude'), XDG_CONFIG_HOME: path.join(root, 'config'), LOCALAPPDATA: path.join(root, 'appdata'),
@@ -38,7 +41,7 @@ it.skipIf(process.platform === 'win32')('doctor and setup status discover instal
     const local = path.join(home, 'node_modules', 'wrangler');
     fs.mkdirSync(local, { recursive: true });
     fs.writeFileSync(path.join(local, 'package.json'), 'malformed');
-    expect((await check()).doctor?.status).toBe('ok');
+    expect((await check()).doctor).toMatchObject({ status: 'ok' });
     const outside = path.join(root, 'outside.cjs');
     fs.writeFileSync(outside, `console.log(${JSON.stringify(BUNDLED_WORKER_WRANGLER)});`);
     fs.writeFileSync(path.join(local, 'package.json'), JSON.stringify({ name: 'wrangler', bin: path.relative(local, outside) }));
