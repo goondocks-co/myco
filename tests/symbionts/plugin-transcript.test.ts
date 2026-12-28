@@ -132,6 +132,15 @@ describe('one instance speaks for a session', () => {
     first.runMycoHook('/repo', 'opencode', 'ses_idle', 'user-prompt-submit', {});
     second.runMycoHook('/repo', 'opencode', 'ses_idle', 'user-prompt-submit', {});
     expect({ displaced: firstSpawns.length, holder: secondSpawns.length }).toEqual({ displaced: 1, holder: 1 });
+
+    // Nor does an instance that ends a session before it finds out give up the claim the other holds.
+    const later = claim.replace('ses_idle', 'ses_later');
+    expect(first.holdsSessionClaim('/repo', 'opencode', 'ses_later')).toBe(true);
+    fs.writeFileSync(later, `${instance} ${Date.now() - first.CLAIM_STALE_MS - 1000}`);
+    expect(second.holdsSessionClaim('/repo', 'opencode', 'ses_later')).toBe(true);
+    const held = fs.readFileSync(later, 'utf-8');
+    first.releaseSessionClaim('/repo', 'opencode', 'ses_later');
+    expect(fs.readFileSync(later, 'utf-8')).toBe(held);
   });
 });
 

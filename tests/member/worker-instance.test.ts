@@ -73,17 +73,17 @@ describe('a second worker for the same Deployment', () => {
   });
 
   it('claims nothing from an address that answers as another Deployment, or names none', async () => {
-    for (const deploymentId of ['dep-other', undefined]) {
-      let claims = 0;
+    const claimed: unknown[] = [];
+    for (const deploymentId of ['dep-expected', 'dep-other', undefined]) {
       const stopping = new AbortController();
-      const result = await runWorker(options({
-        signal: stopping.signal, deploymentId: 'dep-expected', fetchImpl: (async (input: RequestInfo | URL) => {
-          if (new URL(String(input)).pathname === '/runners/contact') return Response.json({ persisted: true, deploymentId }, { headers: { [FEATURES_HEADER]: EXECUTION_PROFILE_FEATURE } });
-          claims += 1; stopping.abort(); return idle();
-        }) as typeof fetch,
-      }));
-      expect({ refused: result.refused, claims }).toEqual({ refused: 'unauthorized', claims: 0 });
+      // Past the fake server `options` puts in front, which answers every contact by itself.
+      const result = await runWorker({ ...options({ signal: stopping.signal }), deploymentId: 'dep-expected', fetchImpl: (async (input: RequestInfo | URL) => {
+        if (new URL(String(input)).pathname === '/runners/contact') return Response.json({ persisted: true, deploymentId }, { headers: { [FEATURES_HEADER]: EXECUTION_PROFILE_FEATURE } });
+        claimed.push(deploymentId); stopping.abort(); return idle();
+      }) as typeof fetch });
+      expect(result.refused).toBe(deploymentId === 'dep-expected' ? null : 'unauthorized');
     }
+    expect(claimed).toEqual(['dep-expected']);
   });
 
   it('two runners through different origins never claim together', async () => {

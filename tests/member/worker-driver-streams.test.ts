@@ -735,10 +735,12 @@ describe('the agent-protocol driver answering what the agent asks of it', () => 
       // The agent reports this refused call failed as well; the other it never reports.
       agent.update({ sessionUpdate: 'tool_call_update', toolCallId: 'call_1', status: 'failed' });
       answers.push((await agent.ask(1, 'session/request_permission', permissionFor({ toolCallId: 'call_2', title: 'https://example.com', kind: 'fetch' })))?.result);
+      // A call the grant holds, asked for in another session: rejected, and nothing of this run's.
+      answers.push((await agent.ask(2, 'session/request_permission', { ...permissionFor({ toolCallId: 'call_3', title: 'myco_myco_run', kind: 'other' }), sessionId: 'sess_other' }))?.result);
     });
     const events = await collect(turnOver(channel, 'opencode', { ...runDir(), prompt: 'do it', credentialEnv: {} }, () => '', listed, ASKING));
     const rejected = { outcome: { outcome: 'selected', optionId: 'reject' } };
-    expect(answers).toEqual([rejected, rejected]);
+    expect(answers).toEqual([rejected, rejected, rejected]);
     expect(toolCalls(events)).toEqual([
       { kind: 'tool_call', name: 'execute', status: 'started' },
       { kind: 'tool_call', name: 'execute', status: 'error', refused: true },

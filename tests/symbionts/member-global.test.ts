@@ -7,6 +7,7 @@ import { parse as parseToml } from 'smol-toml';
 import { REGISTRY_VERSION, writeRegistryEntry } from '@myco/member/registry.js';
 import { loadManifests, resolvePackageRoot } from '@myco/symbionts/detect.js';
 import { SymbiontInstaller } from '@myco/symbionts/installer.js';
+import { claimSubsystem, releaseSubsystemClaim, resolveClaimsHome, SYMBIONT_CONFIG_SUBSYSTEM } from '@myco/member/subsystem-claim.js';
 import { tempMycoHome } from '../member/helpers/server.js';
 
 let root: string;
@@ -120,6 +121,14 @@ describe('global member installation', () => {
     expect(() => installer('codex').install()).toThrow(/Run myco doctor to check which installation owns capture/);
     expect(fs.readFileSync(target, 'utf8')).toBe(original);
     expect(fs.existsSync(path.join(home, '.codex', 'config.toml'))).toBe(false);
+  });
+
+  it('refuses agent settings another installation holds before writing any', () => {
+    claimSubsystem(SYMBIONT_CONFIG_SUBSYSTEM, 'peer', { claimsHome: resolveClaimsHome() });
+    try {
+      expect(() => installer('codex').install()).toThrow(/claimed by another installation/);
+      expect(fs.existsSync(path.join(home, '.codex'))).toBe(false);
+    } finally { releaseSubsystemClaim(SYMBIONT_CONFIG_SUBSYSTEM, 'peer', { claimsHome: resolveClaimsHome() }); }
   });
 });
 
