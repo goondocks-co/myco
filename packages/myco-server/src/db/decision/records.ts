@@ -22,8 +22,10 @@ export interface DecisionRecord { id: string; use: DecisionUse; provider: Decisi
 
 const add = write<[project: string, id: string, at: number, use: DecisionUse, provider: DecisionProvider, model: string, question: string | null, subject: string | null, items: string, acted: number]>({
   name: 'decision.addRecord',
-  sql: `INSERT INTO decision_records(project_id,id,decided_at,decision_use,provider,model,question,subject,items,acted) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)`,
+  sql: `INSERT INTO decision_records(project_id,id,decided_at,decision_use,provider,model,question,subject,items,acted)
+    SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10 WHERE EXISTS (SELECT 1 FROM projects WHERE project_id=?1 AND removed_at IS NULL)`,
 });
+/** A decision that is over only once its Project was removed is not kept. */
 export const addDecisionRecord = ({ projectId }: ProjectKey, { id, use, provider, model, question, subject, items, acted }: DecisionRecord, now: number) =>
   add.bind(projectId, id, now, use, provider, model, question, subject, JSON.stringify(items), acted ? 1 : 0);
 

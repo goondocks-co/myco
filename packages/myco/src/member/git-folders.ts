@@ -15,7 +15,8 @@ export interface FolderDecision {
   serverUrl?: string;
   projectId?: string;
 }
-type Noted = FolderDecision & { root: string };
+/** `movedAt` where the repository was moved to `root` after Myco noted it, and when that was met. */
+type Noted = FolderDecision & { root: string; movedAt?: number };
 
 export const gitFoldersPath = (mycoHome: string): string => path.join(memberRoot(mycoHome), 'git-folders.json');
 
@@ -64,8 +65,26 @@ export function noteDecision(root: string, decision: FolderDecision, mycoHome: s
   const id = gitFolderId(root), identity = canonicalRootIdentity(root);
   changeNoted(mycoHome, ({ folders: noted }) => {
     const ids = id !== null ? [id] : Object.keys(noted).filter((one) => noted[one]!.root === identity);
-    for (const one of ids) noted[one] = { root: identity, ...decision };
+    for (const one of ids) {
+      const movedAt = noted[one]?.root === identity ? noted[one]!.movedAt : undefined;
+      noted[one] = { root: identity, ...decision, ...(movedAt === undefined ? {} : { movedAt }) };
+    }
   });
+}
+
+/** Note that the repository at `root` was moved there. Caller holds the registry lock, and has noted what was decided for it. */
+export function noteMovedHere(root: string, now: number, mycoHome: string): void {
+  const id = gitFolderId(root);
+  changeNoted(mycoHome, ({ folders }) => { if (id !== null && folders[id] !== undefined) folders[id]!.movedAt = now; });
+}
+
+/** Whether what was kept for the folder at `root` since `at` is of a repository that was there before this one was moved in, or may be. */
+export function keptForAnother(root: string, at: number, mycoHome: string): boolean {
+  const id = gitFolderId(root), noted = id === null ? undefined : readNoted(mycoHome);
+  if (noted === undefined) return false;
+  if (noted === null) return true;
+  const here = noted.folders[id!];
+  return here?.movedAt !== undefined && here.root === canonicalRootIdentity(root) && at <= here.movedAt;
 }
 
 /** Whether the repositories connected or left before Myco noted any still have to be noted. */

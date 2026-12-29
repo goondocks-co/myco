@@ -40,6 +40,7 @@ import { recordedOwners, waitsForAnother, type Login, type Owner } from './sessi
 import { adoptPendingTranscript } from './transcript-routing.js';
 import { isRoutedSpoolNamespace } from './routing.js';
 import { rootKeyMatches, rootKeysFor } from './auto-join.js';
+import { keptForAnother } from './git-folders.js';
 
 export const PENDING_DIRNAME = 'pending';
 /** How long the Deployment answers that a repository does not join before its capture is discarded. */
@@ -509,7 +510,7 @@ export function listHeldJoins(opts: { mycoHome: string; now: number }): HeldJoin
           if (expirePath(dir, opts) || !pathIsAbsent(path.join(dir, ASSIGNMENT_MARKER_FILE))) return;
           const meta = readMeta(dir);
           if (meta?.serverUrl === undefined) return;
-          const connected = readRegistryEntryResult(meta.root, opts.mycoHome).status !== 'missing';
+          const connected = heldForConnected(meta, opts.mycoHome);
           const login = readDeploymentMembership(meta.serverUrl, opts.mycoHome);
           const clock = clockOf(meta, login?.memberId, login);
           if (clock.answeringSince !== undefined && !connected) return;
@@ -636,7 +637,7 @@ function expireHeld(dir: string, meta: PendingMeta, opts: { mycoHome: string; no
   const login = loginAt(meta.serverUrl, opts.mycoHome);
   const over = (clock: JoinClock): boolean => {
     const at = discardAfter(clock);
-    return at !== null && opts.now >= at && (clock.unaskedSince !== undefined || readRegistryEntryResult(meta.root, opts.mycoHome).status === 'missing');
+    return at !== null && opts.now >= at && (clock.unaskedSince !== undefined || !heldForConnected(meta, opts.mycoHome));
   };
   const own = clockOf(meta, login?.memberId, login);
   if (!over(meta) && !over(own)) {
@@ -869,13 +870,18 @@ export function observeHeldCapture(mycoHome: string, serverUrl?: string): { held
   return { held: [...held.values()].map(({ ids: _, ...one }) => one), unreadable };
 }
 
-function pendingNamesRoot(root: string, rootKey: string, meta: Pick<PendingMeta, 'root'>, dir: string, mycoHome: string,
+/** Whether the repository this was held for is connected, so that its project takes it: not one that was moved to its folder since. */
+const heldForConnected = (meta: PendingMeta, mycoHome: string): boolean =>
+  readRegistryEntryResult(meta.root, mycoHome).status !== 'missing' && !keptForAnother(meta.root, meta.createdAt, mycoHome);
+
+/** Whether what is held here is of the repository at `root`, and not of one that was there before it. */
+function pendingNamesRoot(root: string, rootKey: string, meta: Pick<PendingMeta, 'root'> & { createdAt?: number }, dir: string, mycoHome: string,
   identity = canonicalRootIdentity(root), keyMatches = rootKeyMatches(rootKey, root, mycoHome)): boolean {
   const matches = canonicalRootIdentity(meta.root) === identity;
   if ((matches && !rootKeyMatches(rootKey, meta.root, mycoHome)) || (!matches && keyMatches)) {
     throw new Error(`Pending capture identity unavailable; held capture kept for review: ${dir}`);
   }
-  return matches;
+  return matches && (meta.createdAt === undefined || !keptForAnother(root, meta.createdAt, mycoHome));
 }
 
 function readPendingRoot<T>(root: string | undefined, rootKey: string, dir: string, home: string, read: () => T): T | undefined {

@@ -15,11 +15,15 @@ const CHECK_IN_BUDGET = { connectTimeoutMs: 2_000, requestTimeoutMs: 2_000 };
 
 interface CheckInDeps { fetch?: FetchLike; now?: () => number }
 
-async function checkIn(held: DeploymentMembership, mycoHome: string, deps: CheckInDeps): Promise<void> {
+/** The sign-in to check in with, renewed where that is due; null where it is over. */
+async function renewed(held: DeploymentMembership, mycoHome: string, deps: CheckInDeps): Promise<DeploymentMembership | null> {
   const now = deps.now ?? Date.now;
-  if (loginOver(held, now())) return;
+  if (loginOver(held, now())) return null;
   // Agents renew a sign-in as they work; where none does, it would end while the machine still has something to say.
-  const login = refreshDue(held, now()) ? (await refreshMembership(held.serverUrl, { mycoHome, fetch: deps.fetch, now, budget: CHECK_IN_BUDGET })).membership : held;
+  return refreshDue(held, now()) ? (await refreshMembership(held.serverUrl, { mycoHome, fetch: deps.fetch, now, budget: CHECK_IN_BUDGET })).membership : held;
+}
+
+async function checkIn(login: DeploymentMembership | null, mycoHome: string, deps: CheckInDeps): Promise<void> {
   if (login === null) return;
   const ask = () => seedMachineSettings(login, { mycoHome, fetch: deps.fetch, budget: CHECK_IN_BUDGET });
   // A change the answer brought is applied by now, and the server waits to hear so.
@@ -28,7 +32,10 @@ async function checkIn(held: DeploymentMembership, mycoHome: string, deps: Check
 
 /** Check in with every server this machine is signed in to. One that does not answer hears it from the next agent or runner. */
 export async function checkInEverywhere(mycoHome: string, deps: CheckInDeps = {}): Promise<void> {
-  await Promise.all(listDeploymentMembershipsResult(mycoHome).memberships.map((login) => checkIn(login, mycoHome, deps)));
+  // A renewal holds the connections of all, so they go one after the other, before any asks.
+  const logins: Array<DeploymentMembership | null> = [];
+  for (const held of listDeploymentMembershipsResult(mycoHome).memberships) logins.push(await renewed(held, mycoHome, deps));
+  await Promise.all(logins.map((login) => checkIn(login, mycoHome, deps)));
 }
 
 /** A runner's check-in with its own server: at its first turn without work, then every {@link MACHINE_CHECK_IN_MS}. A machine that only runs jobs is signed in nowhere and has nothing to say. */
@@ -39,6 +46,6 @@ export function runnerCheckIn(serverUrl: string, mycoHome: string, deps: CheckIn
     if (now() < due) return;
     due = now() + MACHINE_CHECK_IN_MS;
     const login = readDeploymentMembership(serverUrl, mycoHome);
-    if (login !== null) await checkIn(login, mycoHome, deps);
+    if (login !== null) await checkIn(await renewed(login, mycoHome, deps), mycoHome, deps);
   };
 }

@@ -1,4 +1,4 @@
-import { noteDecision } from '../member/git-folders.js';
+import { gitFolderId, noteDecision } from '../member/git-folders.js';
 import { followMovedRepository } from '../member/moved-repository.js';
 import { retirement } from '../member/routing.js';
 /**
@@ -195,6 +195,7 @@ async function refreshJoinSettings(membership: DeploymentMembership, run: Attemp
 async function joinRepository(root: string, membership: DeploymentMembership, deps: AttemptRun): Promise<AutoJoinResult> {
   const { mycoHome, now } = deps;
   assertDeploymentTokenPair(membership, mycoHome);
+  const folder = gitFolderId(root);
   if (followMovedRepository(root, mycoHome, now()) === 'busy') return { root, result: 'busy' };
   const binding = readRegistryEntryResult(root, mycoHome, { upgrade: true });
   if (binding.status === 'unavailable') return { root, result: 'binding-unavailable' };
@@ -302,6 +303,8 @@ async function joinRepository(root: string, membership: DeploymentMembership, de
 
   // A connection written while this asked (`myco member join`, another attempt) is the one that stands.
   const committed = withRegistryLock(() => {
+    // Another repository is here now: the answer is not about it.
+    if (gitFolderId(root) !== folder) return { status: 'moved' as const };
     const held = readRegistryEntryResult(root, mycoHome);
     if (held.status !== 'missing') return held;
     if (isLeft(repo.rootKey, mycoHome) || retirement({ projectId, serverUrl }, mycoHome)) return { status: 'left' as const };
@@ -323,6 +326,7 @@ async function joinRepository(root: string, membership: DeploymentMembership, de
     writeRegistryEntry(written, { mycoHome, locked: true });
     return { status: 'written' as const, entry: written };
   }, mycoHome);
+  if (committed.status === 'moved') return { root, result: 'busy' };
   if (committed.status === 'left') return { root, result: 'left' };
   if (committed.status === 'unavailable') return { root, result: 'binding-unavailable' };
   if (committed.status === 'present') {
@@ -591,8 +595,8 @@ async function tryWaiting(join: WaitingJoin, login: DeploymentMembership | null,
   const { mycoHome, now } = run;
   if (login === null) return 'unasked';
   const connected = readRegistryEntryResult(join.root, mycoHome);
-  // Capture left behind in a connected repository is its project's to move, on that project's Deployment.
-  if (join.request === undefined && connected.status === 'present') return deploymentUrl(connected.entry.serverUrl) === deploymentUrl(join.serverUrl) ? 'left' : 'unasked';
+  // Capture left behind in a connected repository is its project's to move, on that project's Deployment. That of one that was there before is nobody's to ask about.
+  if (join.request === undefined && connected.status === 'present') return join.held?.connected !== false && deploymentUrl(connected.entry.serverUrl) === deploymentUrl(join.serverUrl) ? 'left' : 'unasked';
   const current = () => joinStanding(join.root, join.rootKey, login.serverUrl, mycoHome, now());
   let { standing, state } = current();
   if (join.request && standing === 'waiting' && canConnectOnDashboard(state)) {

@@ -4,12 +4,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { MACHINE_SETTINGS_FEATURE, MACHINE_UPDATE_HEADER } from '@goondocks/myco-shared/member-protocol';
 import { run as runMemberCli } from '@myco/cli/member.js';
-import { MACHINE_CHECK_IN_MS, runnerCheckIn } from '@myco/member/machine-check-in.js';
+import { checkInEverywhere, MACHINE_CHECK_IN_MS, runnerCheckIn } from '@myco/member/machine-check-in.js';
 import { readDeploymentMembership, writeDeploymentMembership } from '@myco/member/registry.js';
 import { effectiveUpdateChannel } from '@myco/upgrade/check-cache.js';
 import { getPluginVersion } from '@myco/version.js';
 
-const WEEK = 7 * 86_400_000, RENEWED = `mycomember_${'C'.repeat(43)}`;
+const WEEK = 7 * 86_400_000, RENEWED = `mycomember_${'C'.repeat(43)}`, RENEWED_TWO = `mycomember_${'D'.repeat(43)}`;
 const ONE = 'https://one.invalid', TWO = 'https://two.invalid';
 
 describe('a machine where no agent works', () => {
@@ -36,7 +36,7 @@ describe('a machine where no agent works', () => {
     if (url.origin === down) throw new Error('no route');
     if (url.pathname === '/tokens/refresh') {
       const at = Date.now();
-      return Response.json({ refreshed: true, token: RENEWED, tokenId: 'renewed', expiresAt: at + WEEK, refreshAfter: at + WEEK / 2 });
+      return Response.json({ refreshed: true, token: url.origin === ONE ? RENEWED : RENEWED_TWO, tokenId: `renewed-${url.host}`, expiresAt: at + WEEK, refreshAfter: at + WEEK / 2 });
     }
     tokens.push(new Headers(init?.headers).get('authorization')!);
     if (url.pathname !== '/members/settings') return Response.json({}, { status: 404 });
@@ -55,6 +55,12 @@ describe('a machine where no agent works', () => {
     reports = [];
     await refresh();
     expect(reports.map(({ server }) => server)).toEqual([TWO]);
+  });
+
+  it('renews every sign-in that is due before it asks', async () => {
+    for (const server of [ONE, TWO]) signIn(server, { refreshAfter: Date.now() - 1 });
+    await checkInEverywhere(home, { fetch });
+    expect([...new Set(tokens)].sort()).toEqual([`Bearer ${RENEWED}`, `Bearer ${RENEWED_TWO}`]);
   });
 
   it('takes a release channel chosen on the dashboard at its runner’s next check-in, and says so', async () => {

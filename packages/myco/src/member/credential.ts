@@ -16,7 +16,7 @@ import { CREDENTIAL_FLAG, CREDENTIAL_SOURCES, ENV_JOIN_CODE, MEMBER_TOKEN_PATTER
 import { recordMissingMembership } from './no-membership.js';
 import { JOIN_CODE_REFUSALS, parseJoinCode } from './join-code.js';
 import { deploymentUrl, readRegistryEntryResult, registryConflictWords, type RegistryEntry } from './registry.js';
-import { followMovedRepository, movedBusyWords } from './moved-repository.js';
+import { connectionAfterMove, followMovedRepository, movedBusyWords } from './moved-repository.js';
 import { admitMemberServerUrl, MEMBER_SERVER_URL_RULE } from './server-url.js';
 
 export { CREDENTIAL_FLAG, type CredentialSource };
@@ -125,12 +125,18 @@ export function resolveCredential(
   const root = resolveMemberProjectRoot(cwd);
   const mycoHome = opts.mycoHome ?? memberHomeFor(cwd, opts.env).home;
   const read = () => readRegistryEntryResult(root, mycoHome, { upgrade: opts.readOnly !== true });
+  let moved: RegistryEntry | null = null;
   if (opts.readOnly !== true && followMovedRepository(root, mycoHome, Date.now()) === 'busy') {
-    stderr(`${movedBusyWords(root, mycoHome)} — no capture this time`);
-    return null;
+    const standing = connectionAfterMove(root, mycoHome, Date.now());
+    if (standing === 'left') return null;
+    if (standing === null) {
+      stderr(`${movedBusyWords(root, mycoHome)} — no capture this time`);
+      return null;
+    }
+    moved = standing;
   }
   const lookup = read();
-  const entry = lookup.status === 'present' ? lookup.entry : null;
+  const entry = moved ?? (lookup.status === 'present' ? lookup.entry : null);
   if (source === 'env') return joinCodeCredential(env, entry, root, mycoHome);
   if (!entry) {
     if (lookup.status === 'missing' && opts.readOnly === true) return null;
