@@ -594,6 +594,40 @@ describe('a repository whose folder is renamed or moved', () => {
     expect(await untouched(moveTo(vault, 'cellar'), 'sess-2')).toBe(true);
   });
 
+  it('takes its own decision along where two repositories change places', async () => {
+    const swap = (one: string, two: string): void => { fs.renameSync(one, `${one}~`); fs.renameSync(two, one); fs.renameSync(`${one}~`, two); };
+    const at = (root: string) => readRegistryEntry(root, mycoHome)?.projectId ?? null;
+    const [diary, work, home, shed] = ['diary', 'work', 'home', 'shed'].map((name) => repository(repos(''), name, null)) as [string, string, string, string];
+    await member('leave', '--root', diary);
+    connect(work, 'proj_work');
+    connect(home, 'proj_home');
+    connect(shed, 'proj_shed');
+    swap(diary, work);
+    swap(home, shed);
+    // The kept-out one is where the connected one was, and the other way round: the opt-out holds in both folders.
+    expect(await untouched(work, 'sess-1')).toBe(true);
+    expect(() => memberTranscriptRoutingKey('registry', work, mycoHome, process.env)).toThrow('kept out');
+    expect(await untouched(diary, 'sess-2')).toBe(true);
+    // Each goes on to its own Project, whichever an agent works in first.
+    await prompt(home, 'sess-3');
+    expect(at(home)).toBe('proj_shed');
+    await prompt(shed, 'sess-4');
+    expect([at(home), at(shed)]).toEqual(['proj_shed', 'proj_home']);
+    expect(requested()).toEqual([]);
+  });
+
+  it('is noted once what was decided for it can be read again', async () => {
+    const root = repository(repos(''), 'diary', null), left = path.join(mycoHome, 'member', 'auto-join', 'left');
+    await member('leave', '--root', root);
+    fs.rmSync(path.join(mycoHome, 'member', 'git-folders.json'));
+    const mark = path.join(left, fs.readdirSync(left)[0]!), held = fs.readFileSync(mark, 'utf8');
+    fs.writeFileSync(mark, '{');
+    noteRepositoryFolders(mycoHome);
+    fs.writeFileSync(mark, held);
+    noteRepositoryFolders(mycoHome);
+    expect(await untouched(moveTo(root, 'journal'), 'sess-1')).toBe(true);
+  });
+
   it('is left where the folder it was in is left, or its server is signed out of, before it is met again', async () => {
     const home = repository(repos(''), 'home', null), shed = repository(repos(''), 'shed', null);
     connect(home);
@@ -638,15 +672,16 @@ describe('a repository whose folder is renamed or moved', () => {
     const root = repository(repos(''), 'diary', null), record = path.join(mycoHome, 'member', 'git-folders.json');
     await member('leave', '--root', root);
     const journal = moveTo(root, 'journal');
+    const other = repository(repos(''), 'other', null);
+    connect(other);
     const held = fs.readFileSync(record, 'utf8');
     fs.writeFileSync(record, '{');
     expect(await untouched(journal, 'sess-1')).toBe(true);
     for (const verb of ['join', 'leave']) expect(await member(verb, '--root', journal)).toContain(record);
     expect(() => memberTranscriptRoutingKey('registry', journal, mycoHome, process.env)).toThrow(record);
-    // Another repository's connection leaves the damaged record as it is.
-    const other = repository(repos(''), 'other', null);
+    // Nor can another one be left, or connected elsewhere: the record would still hold what was decided before.
+    expect(() => connect(other, 'proj_new')).toThrow(record);
     connect(other);
-    // Nor can that one be left: the record could still say it is connected once it is readable.
     expect(await member('leave', '--root', other)).toContain(record);
     expect(await logout([OTHER], { mycoHome, cwd: base, fetch: rig.fetch, stdout: () => {}, stderr: () => {} }).catch(() => false)).toBe(false);
     expect(readRegistryEntry(other, mycoHome)).toMatchObject({ projectId: 'proj_home' });

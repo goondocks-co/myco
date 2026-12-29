@@ -4,7 +4,7 @@ import { isAgentScratchDirectory } from '../utils/temporary-folders.js';
 import { pathWithin } from '../utils/path-within.js';
 import { defaultMembership } from './default-deployment.js';
 import { resolveCredential, resolveMemberProjectRoot, type CredentialSource } from './credential.js';
-import { rootKeyFor } from './auto-join.js';
+import { readOptOutStatus, rootKeyFor } from './auto-join.js';
 import { followMovedRepository, movedBusyWords } from './moved-repository.js';
 import { deploymentKeyFor, deploymentUrl, listDeploymentMembershipsResult, listRegistryEntriesResult, readRegistryEntryResult } from './registry.js';
 import { memberRoutingIdentity, pinMemberDestination, routingKey, sameRoutingIdentity, type MemberRoutingIdentity } from './routing.js';
@@ -28,9 +28,12 @@ export function memberTranscriptRoutingKey(source: CredentialSource, cwd: string
     const root = resolveMemberProjectRoot(cwd);
     if (source === 'registry' && followMovedRepository(root, mycoHome, Date.now()) === 'busy') throw new Error(`${movedBusyWords(root, mycoHome)}; transcript capture held`);
     const membership = source === 'registry' ? defaultMembership(mycoHome) : null;
-    if (readRegistryEntryResult(resolveMemberProjectRoot(cwd), mycoHome).status !== 'missing') throw new Error('Explicit Project binding is unavailable; transcript capture held');
+    if (readRegistryEntryResult(root, mycoHome).status !== 'missing') throw new Error('Explicit Project binding is unavailable; transcript capture held');
+    const kept = readOptOutStatus(rootKeyFor(root, mycoHome), mycoHome);
+    if (kept.status === 'unavailable') throw new Error(`${kept.message}; transcript capture held`);
+    if (kept.status === 'left') throw new Error(`${root} is kept out of Myco; transcript capture held`);
     if (membership === null) throw new Error('No explicit Project binding or default Deployment membership for transcript capture');
-    const rootKey = rootKeyFor(resolveMemberProjectRoot(cwd), mycoHome);
+    const rootKey = rootKeyFor(root, mycoHome);
     destination = { serverUrl: deploymentUrl(membership.serverUrl), projectId: null, rootKey };
     key = `${deploymentKeyFor(destination.serverUrl)}/~pending-${rootKey}`;
   }

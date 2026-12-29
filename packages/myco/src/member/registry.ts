@@ -711,6 +711,7 @@ export function writeRegistryEntry(entry: RegistryEntry, opts: { mycoHome?: stri
     const identity = canonicalRootIdentity(entry.root);
     const bound = rootBindingFiles(mycoHome);
     const before = endedConnections(bound.records.filter(record => record.identity === identity), mycoHome);
+    if (!before.some(held => held.projectId === entry.projectId && held.serverUrl === deploymentUrl(entry.serverUrl))) assertDecisionsReadable(mycoHome);
     const snapshot = opts.resolveConflict ? bound : null;
     const predecessors = snapshot === null ? [] : [
       ...snapshot.records.filter(record => record.identity === identity).map(record => record.file),

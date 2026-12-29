@@ -74,15 +74,15 @@ export function earlierDecisionsDue(mycoHome: string): boolean {
   return noted !== null && noted.earlier === undefined;
 }
 
-/** Note those repositories, once; what is noted of a folder already stands. Caller holds the registry lock. */
-export function noteEarlierDecisions(earlier: ReadonlyArray<{ root: string; decision: FolderDecision }>, mycoHome: string): void {
+/** Note those repositories, once `all` of them could be read; what is noted of a folder already stands. Caller holds the registry lock. */
+export function noteEarlierDecisions(earlier: ReadonlyArray<{ root: string; decision: FolderDecision }>, all: boolean, mycoHome: string): void {
   changeNoted(mycoHome, (record) => {
     const noted = record.folders;
     for (const { root, decision } of earlier) {
       const id = gitFolderId(root), identity = canonicalRootIdentity(root);
       if (id !== null && noted[id] === undefined && !Object.values(noted).some((one) => one.root === identity)) noted[id] = { root: identity, ...decision };
     }
-    record.earlier = true;
+    if (all) record.earlier = true;
   });
 }
 

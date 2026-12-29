@@ -125,15 +125,11 @@ export function resolveCredential(
   const root = resolveMemberProjectRoot(cwd);
   const mycoHome = opts.mycoHome ?? memberHomeFor(cwd, opts.env).home;
   const read = () => readRegistryEntryResult(root, mycoHome, { upgrade: opts.readOnly !== true });
-  let lookup = read();
-  if (lookup.status === 'missing' && opts.readOnly !== true) {
-    const moved = followMovedRepository(root, mycoHome, Date.now());
-    if (moved === 'followed') lookup = read();
-    if (moved === 'busy') {
-      stderr(`${movedBusyWords(root, mycoHome)} — no capture this time`);
-      return null;
-    }
+  if (opts.readOnly !== true && followMovedRepository(root, mycoHome, Date.now()) === 'busy') {
+    stderr(`${movedBusyWords(root, mycoHome)} — no capture this time`);
+    return null;
   }
+  const lookup = read();
   const entry = lookup.status === 'present' ? lookup.entry : null;
   if (source === 'env') return joinCodeCredential(env, entry, root, mycoHome);
   if (!entry) {
