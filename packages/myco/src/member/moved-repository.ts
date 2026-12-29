@@ -4,10 +4,10 @@
  */
 import { canonicalRootIdentity } from '../utils/git-files.js';
 import { clearLeft, listLeftRepositories, markLeft, readOptOutStatus, rootKeyFor } from './auto-join.js';
-import { decidedBeforeMove, gitFolderId, gitFoldersPath, noteDecision, noteEarlierDecisions, type FolderDecision } from './git-folders.js';
+import { decidedBeforeMove, earlierDecisionsDue, gitFolderId, gitFoldersPath, noteDecision, noteEarlierDecisions, type FolderDecision } from './git-folders.js';
 import {
   acquireRegistryLock, deploymentUrl, disconnectRootBindings, listRegistryEntriesResult, readDeploymentMembershipResult, readRegistryEntryResult, REGISTRY_VERSION,
-  withRegistryLock, writeRegistryEntry,
+  writeRegistryEntry,
 } from './registry.js';
 
 type LeftMark = Exclude<ReturnType<typeof listLeftRepositories>[number], { error: string }>;
@@ -17,12 +17,21 @@ const leftDecision = (mark: LeftMark): FolderDecision => ({
   ...(mark.serverUrl === undefined ? {} : { serverUrl: mark.serverUrl }), ...(mark.projectId === undefined ? {} : { projectId: mark.projectId }),
 });
 
-/** Notes what was decided for every connected and kept-out repository, for a machine that did so before Myco noted it. */
+/**
+ * Notes, once, what was decided for every connected and kept-out repository before Myco noted it. An update does so, and
+ * so does the first work after one. It never waits for the registry: a sign-in refresh holds it across its network call,
+ * and a hook asks here. Whoever comes next notes them.
+ */
 export function noteRepositoryFolders(mycoHome: string): void {
-  withRegistryLock(() => noteEarlierDecisions([
-    ...listRegistryEntriesResult(mycoHome).entries.map(({ root, serverUrl, projectId }) => ({ root, decision: { serverUrl, projectId } })),
-    ...leftMarks(mycoHome).flatMap((mark) => mark.root === undefined ? [] : [{ root: mark.root, decision: leftDecision(mark) }]),
-  ], mycoHome), mycoHome);
+  if (!earlierDecisionsDue(mycoHome)) return;
+  const lease = acquireRegistryLock(mycoHome);
+  if (!lease.acquired) return;
+  try {
+    noteEarlierDecisions([
+      ...listRegistryEntriesResult(mycoHome).entries.map(({ root, serverUrl, projectId }) => ({ root, decision: { serverUrl, projectId } })),
+      ...leftMarks(mycoHome).flatMap((mark) => mark.root === undefined ? [] : [{ root: mark.root, decision: leftDecision(mark) }]),
+    ], mycoHome);
+  } finally { lease.lock.release(); }
 }
 
 /**
@@ -32,6 +41,7 @@ export function noteRepositoryFolders(mycoHome: string): void {
  */
 export function followMovedRepository(root: string, mycoHome: string, now: number): 'followed' | 'busy' | 'none' {
   if (readRegistryEntryResult(root, mycoHome).status !== 'missing') return 'none';
+  try { noteRepositoryFolders(mycoHome); } catch { /* the next hook, helper or update notes them */ }
   const moved = decidedBeforeMove(root, mycoHome);
   if (moved === null) return 'none';
   if (moved === 'unavailable') return 'busy';

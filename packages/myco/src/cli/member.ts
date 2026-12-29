@@ -61,6 +61,7 @@ import { clearJoinRefusals } from '../member/join-code.js';
 import { refreshMemberCredential, type RefreshReport } from '../member/refresh.js';
 import { repairRefusedRenewals } from '../member/renewal-repair.js';
 import { onlyTheseRepositories } from './signed-in-servers.js';
+import { assertDecisionsReadable } from '../member/git-folders.js';
 import { followMovedRepository, movedBusyWords, noteRepositoryFolders } from '../member/moved-repository.js';
 import { RENEWAL_REPAIR_VERB } from '../member/refresh-setup.js';
 import { readRefusedHook, REFUSED_HOOK_KINDS, refusedHookAdvice, refusedHookWords } from '../member/refused-hooks.js';
@@ -1232,6 +1233,7 @@ export async function runLeave(args: readonly string[], deps: MemberCliDeps = {}
   const mycoHome = homeFor(deps, absent ? undefined : target);
   const root = absent ? target : connectionRoot(target, mycoHome);
   const reportOptions = { mycoHome, now: (deps.now ?? Date.now)(), fetch: deps.fetch };
+  try { assertDecisionsReadable(mycoHome); } catch (error) { return fail((error as Error).message); }
   if (!absent && followMovedRepository(root, mycoHome, reportOptions.now) === 'busy') return fail(movedBusyWords(root, mycoHome));
   const awaiting = purge || readRegistryEntryResult(root, mycoHome).status !== 'missing' ? undefined
     : foldersAwaitingProject(mycoHome).find(folder => rootKeysFor(root, mycoHome).includes(folder.key));

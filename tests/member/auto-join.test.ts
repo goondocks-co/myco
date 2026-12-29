@@ -19,7 +19,7 @@ import { cacheDeploymentFeatures } from '@myco/member/context-cache.js';
 import { cacheMachineSettings } from '@myco/member/machine-settings.js';
 import { readMissingMembership } from '@myco/member/no-membership.js';
 import { appendPending, expirePending, listPending, PENDING_MAX_RECORDS, PENDING_TTL_MS, pendingDir, pendingSpool, recordJoinEvidence } from '@myco/member/pending.js';
-import { readRegistryEntry, readDeploymentMembership, REGISTRY_VERSION, writeDeploymentMembership, writeRegistryEntry } from '@myco/member/registry.js';
+import { acquireRegistryLock, readRegistryEntry, readDeploymentMembership, REGISTRY_VERSION, writeDeploymentMembership, writeRegistryEntry } from '@myco/member/registry.js';
 import { MemberSpool } from '@myco/member/spool.js';
 import { mintId, promptEvent, sessionStartEvent } from '@myco/member/envelope.js';
 import { observeSetupStatus } from '@myco/setup/observe.js';
@@ -32,6 +32,7 @@ import { GIT_AT_TURN_END_FEATURE, REPOSITORY_HELD } from '@goondocks/myco-shared
 import { enterProjects } from '../myco-server/helpers/projects.js';
 import { autoJoinHold } from '@myco/member/auto-join-hook.js';
 import { noteRepositoryFolders } from '@myco/member/moved-repository.js';
+import { memberTranscriptRoutingKey } from '@myco/member/transcript-routing.js';
 import {  } from '@myco-server-worker/ingest/parse.js';
 import { run as runMemberCli } from '@myco/cli/member.js';
 import { run as logout } from '@myco/cli/logout.js';
@@ -606,6 +607,33 @@ describe('a repository whose folder is renamed or moved', () => {
     expect(await untouched(barn, 'sess-2')).toBe(true);
   });
 
+  it('is kept out where it was left before Myco noted any folder, and where its git folder is elsewhere', async () => {
+    const root = repository(repos(''), 'diary', null), apart = repos('apart');
+    execFileSync('git', ['init', '-q', '--separate-git-dir', path.join(base, 'apart.git'), apart]);
+    for (const one of [root, apart]) await member('leave', '--root', one);
+    fs.rmSync(path.join(mycoHome, 'member', 'git-folders.json'));
+    // Any work after the update notes them.
+    await prompt(repository(repos(''), 'other', null), 'sess-0');
+    const captured = listPending({ mycoHome, now: Date.now() }).length;
+    for (const [one, name] of [[root, 'journal'], [apart, 'aside']] as const) {
+      const moved = moveTo(one, name);
+      await prompt(moved, `sess-${name}`);
+      expect([requested().includes(moved), listPending({ mycoHome, now: Date.now() }).length]).toEqual([false, captured]);
+    }
+  });
+
+  it('does not hold up a hook while a sign-in refresh has the connections', async () => {
+    const root = repository(repos(''), 'diary', null);
+    await member('leave', '--root', root);
+    fs.rmSync(path.join(mycoHome, 'member', 'git-folders.json'));
+    const refresh = acquireRegistryLock(mycoHome);
+    if (!refresh.acquired) throw new Error('the registry is not free');
+    // It would wait here for good: this process holds what it would wait for.
+    try { noteRepositoryFolders(mycoHome); } finally { refresh.lock.release(); }
+    noteRepositoryFolders(mycoHome);
+    expect(await prompt(moveTo(root, 'journal'), 'sess-1').then(() => listPending({ mycoHome, now: Date.now() }).length)).toBe(0);
+  });
+
   it('is neither captured, joined nor left while what was decided for it cannot be read', async () => {
     const root = repository(repos(''), 'diary', null), record = path.join(mycoHome, 'member', 'git-folders.json');
     await member('leave', '--root', root);
@@ -614,8 +642,14 @@ describe('a repository whose folder is renamed or moved', () => {
     fs.writeFileSync(record, '{');
     expect(await untouched(journal, 'sess-1')).toBe(true);
     for (const verb of ['join', 'leave']) expect(await member(verb, '--root', journal)).toContain(record);
+    expect(() => memberTranscriptRoutingKey('registry', journal, mycoHome, process.env)).toThrow(record);
     // Another repository's connection leaves the damaged record as it is.
-    connect(repository(repos(''), 'other', null));
+    const other = repository(repos(''), 'other', null);
+    connect(other);
+    // Nor can that one be left: the record could still say it is connected once it is readable.
+    expect(await member('leave', '--root', other)).toContain(record);
+    expect(await logout([OTHER], { mycoHome, cwd: base, fetch: rig.fetch, stdout: () => {}, stderr: () => {} }).catch(() => false)).toBe(false);
+    expect(readRegistryEntry(other, mycoHome)).toMatchObject({ projectId: 'proj_home' });
     expect(fs.readFileSync(record, 'utf8')).toBe('{');
     fs.writeFileSync(record, held);
     expect(await untouched(journal, 'sess-2')).toBe(true);

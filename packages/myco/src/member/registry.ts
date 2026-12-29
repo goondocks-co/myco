@@ -23,7 +23,7 @@ import { DEPLOYMENTS_DIRNAME } from './capture-credentials.js';
  */
 import { markLeft, rootKeyFor } from './auto-join.js';
 import { noteConnected, noteDisconnected, type EndedConnection } from './left-behind.js';
-import { noteDecision, noteServerLeft } from './git-folders.js';
+import { assertDecisionsReadable, noteDecision, noteServerLeft } from './git-folders.js';
 import { pinLegacySpoolDestinationForProject } from './spool-migration-pin.js';
 import { clearJoinedProvisionLogouts } from './provision-record.js';
 import crypto from 'node:crypto';
@@ -1101,6 +1101,7 @@ export function logoutBindings(mycoHome: string): ProjectBinding[] {
 export function removeDeploymentForLogout(serverUrl: string, tokenDigest: string, snapshot: readonly ProjectBinding[], mycoHome: string, beforeRemove?: () => void, afterBindingsRemoved?: () => void, now: number = Date.now()): void {
   const membership = readDeploymentMembershipResult(serverUrl, mycoHome);
   if (membership.status === 'unavailable') throw new Error(`Could not read ${deploymentPath(serverUrl, mycoHome)}`);
+  assertDecisionsReadable(mycoHome);
   if (membership.status === 'present' && membershipTokenDigest(membership.membership) !== tokenDigest) {
     throw new Error('The membership changed during logout; retry logout for its current credential');
   }

@@ -5,6 +5,7 @@ import { pathWithin } from '../utils/path-within.js';
 import { defaultMembership } from './default-deployment.js';
 import { resolveCredential, resolveMemberProjectRoot, type CredentialSource } from './credential.js';
 import { rootKeyFor } from './auto-join.js';
+import { followMovedRepository, movedBusyWords } from './moved-repository.js';
 import { deploymentKeyFor, deploymentUrl, listDeploymentMembershipsResult, listRegistryEntriesResult, readRegistryEntryResult } from './registry.js';
 import { memberRoutingIdentity, pinMemberDestination, routingKey, sameRoutingIdentity, type MemberRoutingIdentity } from './routing.js';
 import { assertMemberPathContained, ensureMemberDir, ensurePrivateFile, memberRoot, readPrivateJson, writePrivateFileAtomic } from './store.js';
@@ -24,6 +25,8 @@ export function memberTranscriptRoutingKey(source: CredentialSource, cwd: string
     destination = memberRoutingIdentity(record);
     key = routingKey(record);
   } else {
+    const root = resolveMemberProjectRoot(cwd);
+    if (source === 'registry' && followMovedRepository(root, mycoHome, Date.now()) === 'busy') throw new Error(`${movedBusyWords(root, mycoHome)}; transcript capture held`);
     const membership = source === 'registry' ? defaultMembership(mycoHome) : null;
     if (readRegistryEntryResult(resolveMemberProjectRoot(cwd), mycoHome).status !== 'missing') throw new Error('Explicit Project binding is unavailable; transcript capture held');
     if (membership === null) throw new Error('No explicit Project binding or default Deployment membership for transcript capture');

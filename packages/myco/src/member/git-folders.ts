@@ -22,16 +22,20 @@ export const gitFoldersPath = (mycoHome: string): string => path.join(memberRoot
 const isNoted = (value: unknown): value is Noted => typeof value === 'object' && value !== null && typeof (value as Noted).root === 'string'
   && ((value as Noted).left !== undefined || typeof (value as Noted).serverUrl === 'string' && typeof (value as Noted).projectId === 'string');
 
-/** Every noted folder, or null where the record is there and cannot be trusted. */
-function readNoted(mycoHome: string): Record<string, Noted> | null {
-  const file = gitFoldersPath(mycoHome), read = readPrivateJson<Record<string, unknown>>(file);
-  if (!read.ok) return read.reason === 'missing' && pathIsAbsent(file) ? {} : null;
-  if (typeof read.value !== 'object' || read.value === null || Array.isArray(read.value)) return null;
-  return Object.values(read.value).every(isNoted) ? read.value as Record<string, Noted> : null;
+/** `earlier` once the repositories connected or left before Myco noted any are noted too. */
+interface NotedFolders { earlier?: true; folders: Record<string, Noted> }
+
+/** The record, or null where it is there and cannot be trusted. */
+function readNoted(mycoHome: string): NotedFolders | null {
+  const file = gitFoldersPath(mycoHome), read = readPrivateJson<Partial<NotedFolders> | null>(file);
+  if (!read.ok) return read.reason === 'missing' && pathIsAbsent(file) ? { folders: {} } : null;
+  const folders: unknown = read.value?.folders;
+  if (typeof folders !== 'object' || folders === null || Array.isArray(folders) || !Object.values(folders).every(isNoted)) return null;
+  return { ...(read.value!.earlier === true ? { earlier: true } : {}), folders: folders as Record<string, Noted> };
 }
 
 /** Write what `change` makes of the record. One that cannot be read is left as it is: it says what must not be captured. */
-function changeNoted(mycoHome: string, change: (noted: Record<string, Noted>) => void): void {
+function changeNoted(mycoHome: string, change: (noted: NotedFolders) => void): void {
   const noted = readNoted(mycoHome);
   if (noted === null) return;
   const before = JSON.stringify(noted);
@@ -39,10 +43,18 @@ function changeNoted(mycoHome: string, change: (noted: Record<string, Noted>) =>
   if (JSON.stringify(noted) !== before) writePrivateFileAtomic(gitFoldersPath(mycoHome), `${JSON.stringify(noted)}\n`);
 }
 
+/** Refuse a decision that could not be kept: the record would still hold the one before it. */
+export function assertDecisionsReadable(mycoHome: string): void {
+  if (readNoted(mycoHome) === null) throw new Error(`${gitFoldersPath(mycoHome)} cannot be read, so Myco cannot keep this decision for when the folder is moved. Make the file readable, or delete it if no repository was moved`);
+}
+
 /** What tells the git folder at `root` from every other; null where there is none, or its disk keeps no such facts. */
 export function gitFolderId(root: string): string | null {
   try {
-    const stat = fs.statSync(path.join(root, '.git'), { bigint: true });
+    const at = path.join(root, '.git');
+    // A submodule, or a repository made with `--separate-git-dir`, names its git folder in a file.
+    const named = fs.statSync(at).isFile() ? /^gitdir:\s*(.+?)\s*$/m.exec(fs.readFileSync(at, 'utf8'))?.[1] : undefined;
+    const stat = fs.statSync(named === undefined ? at : path.resolve(root, named), { bigint: true });
     return stat.isDirectory() && stat.ino > 0n && stat.birthtimeNs > 0n ? `${stat.ino}:${stat.birthtimeNs}` : null;
   } catch { return null; }
 }
@@ -50,26 +62,34 @@ export function gitFolderId(root: string): string | null {
 /** Note what was decided for the repository at `root`, or for the one that was there where none is now. Caller holds the registry lock. */
 export function noteDecision(root: string, decision: FolderDecision, mycoHome: string): void {
   const id = gitFolderId(root), identity = canonicalRootIdentity(root);
-  changeNoted(mycoHome, (noted) => {
+  changeNoted(mycoHome, ({ folders: noted }) => {
     const ids = id !== null ? [id] : Object.keys(noted).filter((one) => noted[one]!.root === identity);
     for (const one of ids) noted[one] = { root: identity, ...decision };
   });
 }
 
-/** Note the repositories connected or left before Myco noted any; what is noted of a folder already stands. Caller holds the registry lock. */
+/** Whether the repositories connected or left before Myco noted any still have to be noted. */
+export function earlierDecisionsDue(mycoHome: string): boolean {
+  const noted = readNoted(mycoHome);
+  return noted !== null && noted.earlier === undefined;
+}
+
+/** Note those repositories, once; what is noted of a folder already stands. Caller holds the registry lock. */
 export function noteEarlierDecisions(earlier: ReadonlyArray<{ root: string; decision: FolderDecision }>, mycoHome: string): void {
-  changeNoted(mycoHome, (noted) => {
+  changeNoted(mycoHome, (record) => {
+    const noted = record.folders;
     for (const { root, decision } of earlier) {
       const id = gitFolderId(root), identity = canonicalRootIdentity(root);
       if (id !== null && noted[id] === undefined && !Object.values(noted).some((one) => one.root === identity)) noted[id] = { root: identity, ...decision };
     }
+    record.earlier = true;
   });
 }
 
 /** Signing out of a server keeps out every repository that sent there, as it does the connected ones. Caller holds the registry lock. */
 export function noteServerLeft(isServer: (serverUrl: string) => boolean, mycoHome: string): void {
-  changeNoted(mycoHome, (noted) => {
-    for (const one of Object.values(noted)) if (one.left === undefined && isServer(one.serverUrl!)) one.left = { explicitJoinOnly: true };
+  changeNoted(mycoHome, ({ folders }) => {
+    for (const one of Object.values(folders)) if (one.left === undefined && isServer(one.serverUrl!)) one.left = { explicitJoinOnly: true };
   });
 }
 
@@ -79,6 +99,6 @@ export function decidedBeforeMove(root: string, mycoHome: string): Noted | 'unav
   if (id === null) return null;
   const noted = readNoted(mycoHome);
   if (noted === null) return 'unavailable';
-  const before = noted[id];
+  const before = noted.folders[id];
   return before === undefined || before.root === canonicalRootIdentity(root) || gitFolderId(before.root) === id ? null : before;
 }

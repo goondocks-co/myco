@@ -25,6 +25,7 @@ import { machineSettingsDelivery } from '../member/machine-settings-sync.js';
 import { retirement, routingEntry } from '../member/routing.js';
 import { MemberSpool } from '../member/spool.js';
 import { deadlineBudget } from '../member/budget.js';
+import { noteRepositoryFolders } from '../member/moved-repository.js';
 import { terminalText } from '../utils/terminal-text.js';
 
 export { helperPass } from '../member/helper-pass.js';
@@ -85,6 +86,7 @@ async function helperPasses(projectId: string, serverUrl: string | undefined, my
   const now = deps.now ?? Date.now;
   const started = now();
   kickOperator(mycoHome, 'recover');
+  try { noteRepositoryFolders(mycoHome); } catch { /* the next helper notes them */ }
   let contacted = false;
   const settings = serverUrl === undefined ? null : machineSettingsDelivery(serverUrl, mycoHome, deps.fetch ?? globalThis.fetch, now);
   const pass = deps.pass ?? (projectId === JOIN_BUCKET ? (await import('./member-auto-join.js')).joinPass(mycoHome, deps) : helperPass({ projectId, serverUrl: serverUrl! }, mycoHome, { ...deps, fetch: settings?.fetch ?? deps.fetch }));
