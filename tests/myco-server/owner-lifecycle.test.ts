@@ -7,7 +7,10 @@ import { changeMemberRole, ownershipPreview, transferOwnership, bootstrapOwnersh
 import { issueIdentityLinkAuthority, spendIdentityLinkAuthority, memberOfSession } from '@myco-server-worker/auth/identity-link.js';
 import { revokeMember } from '@myco-server-worker/auth/members-admin.js';
 import { insertTelemetryKey, rotateTelemetryKey, telemetryKeyForHash, telemetryKeys } from '@myco-server-worker/db/telemetry/keys.js';
-
+import { authenticateGrant, issueExternalGrant } from '@myco-server-worker/auth/grants.js';
+import { endMembership } from '@myco-server-worker/db/identity/project-memberships.js';
+import { sha256Hex } from '@myco-server-worker/hash.js';
+import { enterProjects, seedProjects } from './helpers/projects.js';
 import { issueMemberToken } from './helpers/member-token.js';
 import { envelope, memberPost, sqliteEnv } from './helpers/fixtures.js';
 import { OWNER_ENV, ownerCookie } from './helpers/owner.js';
@@ -87,6 +90,30 @@ describe('owner lifecycle mutation gates', () => {
       f.sqlite.run("CREATE TRIGGER refuse_role BEFORE INSERT ON member_role_audit BEGIN SELECT RAISE(ABORT, 'receipt failure'); END");
       await expect(changeMemberRole(f.db, OWNER, MEMBER, 'admin', '0', NOW)).rejects.toThrow('receipt failure');
       expect(f.sqlite.query('SELECT role,role_revision FROM members WHERE id=?').get(MEMBER)).toEqual({ role: 'member', role_revision: 0 });
+    } finally { f.sqlite.close(); }
+  });
+
+  it('ends the access keys a person made in every project they stop seeing, and no other key', async () => {
+    const f = await rig();
+    try {
+      await seedProjects(f.db, 'proj_in', 'proj_out');
+      f.sqlite.run('DELETE FROM project_memberships WHERE member_id=?', [ADMIN]);
+      const made = async (project: string, actor: string) => (await issueExternalGrant(f.db, { projectId: project }, 'bot', actor, NOW)).key;
+      const reads = async (...keys: string[]) => Promise.all(keys.map(async key => await authenticateGrant(f.db, await sha256Hex(key), NOW + 1) !== null));
+      await enterProjects(f.db, ADMIN, 'proj_in');
+      const [inside, outside, owners] = [await made('proj_in', ADMIN), await made('proj_out', ADMIN), await made('proj_out', OWNER)];
+      expect(await reads(inside, outside, owners)).toEqual([true, true, true]);
+      await changeMemberRole(f.db, OWNER, ADMIN, 'member', '0', NOW);
+      expect(await reads(inside, outside, owners), 'made a member').toEqual([true, false, true]);
+      const { startRevision } = f.sqlite.query('SELECT start_revision AS startRevision FROM project_memberships WHERE member_id=?').get(ADMIN) as { startRevision: number };
+      const { revision } = f.sqlite.query('SELECT membership_revision AS revision FROM members WHERE id=?').get(ADMIN) as { revision: number };
+      await endMembership(f.db, { memberId: ADMIN, projectId: 'proj_in', via: 'leave', actorId: ADMIN, revision, startRevision, now: NOW });
+      expect(await reads(inside, owners), 'left the project').toEqual([false, true]);
+      await changeMemberRole(f.db, OWNER, ADMIN, 'admin', '1', NOW);
+      const again = await made('proj_in', ADMIN);
+      expect(await reads(inside, again)).toEqual([false, true]);
+      expect(await revokeMember(f.db, ADMIN, OWNER, NOW)).toEqual({ ok: true });
+      expect(await reads(again, owners), 'removed from the server').toEqual([false, true]);
     } finally { f.sqlite.close(); }
   });
 

@@ -3,6 +3,7 @@ import { personMemberSql } from '../../auth/member-kind.js';
 import { removableAdministratorSql, deploymentOwnerSql } from './ownership-policy.js';
 import { write, type Bound } from '../index.js';
 import { endLiveTelemetryKeys } from '../telemetry/keys.js';
+import { endUnseenGrants } from './grants.js';
 
 /** Every follow-up matches rows only once the member row carries exactly this revocation. */
 const CARRIES_REVOCATION = 'EXISTS (SELECT 1 FROM members WHERE id=?1 AND revoked_at=?2 AND revoked_by=?3)';
@@ -43,7 +44,7 @@ const loginLabel = write<[member: string, now: number, actor: string, prefix: st
 
 /** The statements of one member revocation for the caller's `commitNamed`: the member row first, everything else keyed to that revocation. */
 export function memberRevocationWrites(memberId: string, actor: string, now: number): {
-  member: Bound<{ id: string }>; credentials: Bound; invitations: Bound; linkKeys: Bound; telemetryKeys: Bound[]; uncaptured: Bound; heldWork: Bound; loginLabel: Bound;
+  member: Bound<{ id: string }>; credentials: Bound; invitations: Bound; linkKeys: Bound; telemetryKeys: Bound[]; accessKeys: Bound; uncaptured: Bound; heldWork: Bound; loginLabel: Bound;
 } {
   const facts = [memberId, now, actor] as const;
   return {
@@ -52,6 +53,7 @@ export function memberRevocationWrites(memberId: string, actor: string, now: num
     invitations: invitations.bind(...facts),
     linkKeys: linkKeys.bind(...facts),
     telemetryKeys: endLiveTelemetryKeys(now, memberId),
+    accessKeys: endUnseenGrants(memberId, actor, now),
     uncaptured: uncaptured.bind(...facts),
     heldWork: heldWork.bind(...facts),
     loginLabel: loginLabel.bind(...facts, GITHUB_LOGIN_KEY_PREFIX),

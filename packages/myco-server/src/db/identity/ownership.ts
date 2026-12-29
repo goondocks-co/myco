@@ -5,6 +5,7 @@ import type { MemberRole } from '../../auth/roles.js';
 import type { RelationalStore } from '../../core/adapters.js';
 import { assertion, commitNamed, first, read, readSet, refused, refusalCode, write } from '../index.js';
 import { demotionEndings } from './binding-endings.js';
+import { endUnseenGrants } from './grants.js';
 import { heldMemberMoved } from './held-people.js';
 import { nobodyBeingPlaced, PLACEMENT_UNFINISHED } from './placement-guard.js';
 import { deploymentOwnerSql, linkedHumanAdminSql, removableAdministratorSql } from './ownership-policy.js';
@@ -127,7 +128,7 @@ export async function changeMemberRole(db: RelationalStore, actor: string, membe
     admitted: roleChangeAdmitted.bind(memberId, before.revoked_at, revision, before.role, actor, role),
     change: roleChange.bind(role, memberId, now),
     keys: before.revoked_at === null ? [] : endLiveTelemetryKeys(now, memberId),
-    ended: role === 'member' ? demotionEndings(memberId, actor, now) : [],
+    ended: role === 'member' ? [...demotionEndings(memberId, actor, now), endUnseenGrants(memberId, actor, now)] : [],
     audit: roleChangeAudit.bind(before.role, actor, now, memberId),
     held: heldMemberMoved(memberId),
   }));

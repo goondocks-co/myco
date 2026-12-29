@@ -1,4 +1,5 @@
 import type { RelationalStore } from '../../core/adapters.js';
+import { standingSql } from '../auth/visibility.js';
 import { commit, first, read, readSet, rows, write } from '../index.js';
 
 /** The agent row a grant writes under: its name when the grant has no label, and the source that marks it a grant's. */
@@ -27,6 +28,13 @@ const revokeEvery = write<[project: string, actor: string, now: number]>({ name:
   'UPDATE external_grants SET revoked_at = ?3, revoked_by = ?2 WHERE project_id = ?1 AND revoked_at IS NULL' });
 /** For the commit that removes a Project: none of its access keys works any more. */
 export const revokeEveryGrant = (project: string, actor: string, now: number) => revokeEvery.bind(project, actor, now);
+const endUnseen = write<[maker: string, actor: string, now: number]>({ name: 'externalGrants.endUnseen', sql:
+  `UPDATE external_grants SET revoked_at = ?3, revoked_by = ?2 WHERE created_by = ?1 AND revoked_at IS NULL AND NOT ${standingSql('?1', 'external_grants.project_id')}` });
+/**
+ * For a commit that takes a person's sight of a Project away, after it did: the access keys they made in every Project
+ * they can no longer see. Whoever made a key was shown it, so it would read on for them.
+ */
+export const endUnseenGrants = (maker: string, actor: string, now: number) => endUnseen.bind(maker, actor, now);
 const touch = write<[now: number, grant: string, before: number], { id: string }>({ name: 'externalGrants.touch', sql:
   'UPDATE external_grants SET last_used_at = ?1 WHERE id = ?2 AND revoked_at IS NULL AND (last_used_at IS NULL OR last_used_at < ?3) RETURNING id' });
 const expire = write<[now: number, actor: string, limit: number], { id: string }>({ name: 'externalGrants.expire', sql:
