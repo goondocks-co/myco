@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { runHelperVerb, type HelperVerbDeps } from '@myco/cli/member-helper.js';
-import { readAutomaticUpdate, AUTOMATIC_UPDATE_INTERVAL_MS, attemptAutomaticUpdate } from '@myco/member/automatic-update-state.js';
+import { readAutomaticUpdate, AUTOMATIC_UPDATE_INTERVAL_MS, attemptAutomaticUpdate, recordInstalledUpdate } from '@myco/member/automatic-update-state.js';
 import { binaryUpdatePath, type BinaryUpdateDeps } from '@myco/upgrade/guarded-binary.js';
 import { hasAdoptFailed } from '@myco/upgrade/adopt-failed.js';
 import { checkAutomaticUpdate } from '@myco/cli/doctor-member.js';
@@ -198,6 +198,15 @@ it('the doctor names the version installed since the last look', async () => {
   expect(checkAutomaticUpdate(home).detail).toEndWith(`up to date at ${FROM} (current)`);
   setPluginVersion(TO);
   expect(checkAutomaticUpdate(home)).toMatchObject({ status: 'ok', detail: expect.stringContaining(`${TO} is installed now`) });
+  // Whichever build runs the doctor, and also after an update that was rolled back.
+  setPluginVersion(FROM);
+  const restoreProcess = compiledProcess(live);
+  installedBinary(live, `echo ${TO}`);
+  try {
+    expect(checkAutomaticUpdate(home).detail).toContain(`${TO} is installed now`);
+    recordInstalledUpdate(home, { kind: 'rolled-back', version: FROM, reason: 'it did not start' });
+    expect(checkAutomaticUpdate(home)).toMatchObject({ status: 'warn', detail: expect.stringContaining(`${TO} is installed now`) });
+  } finally { restoreProcess(); }
 });
 
 it('restores an expired post-check without marking the release as broken', async () => {

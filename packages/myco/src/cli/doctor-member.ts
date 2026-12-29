@@ -457,15 +457,19 @@ export function checkAutomaticUpdate(mycoHome: string): DoctorCheck {
     return unreadableCheck(`could not read the last check: ${error instanceof Error ? error.message : String(error)}`);
   }
   const provision = state?.lastOutcome.kind === 'adopted' ? readProvisionRecord(mycoHome) : null;
-  let setupVersion = state?.lastOutcome.version;
-  if (state?.lastOutcome.kind === 'adopted' && selfExec().args.length === 0) {
+  const looked = state?.lastOutcome.version;
+  // What this home has installed, whichever build runs the doctor; a source run stands for its own.
+  let installed: string | undefined;
+  if (looked !== undefined && selfExec().args.length > 0) installed = getPluginVersion();
+  else if (looked !== undefined) {
     try {
       const live = installedBinaryPath(mycoHome);
-      if (fs.existsSync(live)) setupVersion = readBinaryVersion(live, LIVE_MEMBER_VERSION_TIMEOUT_MS);
+      if (fs.existsSync(live)) installed = readBinaryVersion(live, LIVE_MEMBER_VERSION_TIMEOUT_MS);
     } catch (error) {
       return unreadableCheck(`could not check the currently installed Myco version: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
+  const setupVersion = selfExec().args.length === 0 ? installed ?? looked : looked;
   const setupPending = provision !== null && provision.version !== setupVersion;
   const setupFailed = state?.lastOutcome.kind === 'adopted' && state.lastOutcome.reason !== undefined && provision?.version !== setupVersion;
   const refreshHint = '; agents still need refreshing. Run myco member provision --refresh';
@@ -476,8 +480,7 @@ export function checkAutomaticUpdate(mycoHome: string): DoctorCheck {
   const outcome = state?.lastOutcome.kind === 'adopted' && !setupFailed && state.lastOutcome.reason !== undefined
     ? { kind: 'adopted' as const, version: state.lastOutcome.version, reason: 'agent setup has since been checked; see individual agent status' } : state?.lastOutcome;
   // A runner's update, or one made by hand from a package, installs a version the last check does not know of.
-  const looked = state?.lastOutcome.version, running = getPluginVersion();
-  const since = looked === undefined || state?.lastOutcome.kind === 'rolled-back' || looked === running ? '' : `; ${running} is installed now`;
+  const since = installed === undefined || installed === looked ? '' : `; ${installed} is installed now`;
   return {
     name: 'Automatic update', fixable: false,
     status: state === null ? 'info' : setupFailed || setupPending || ['failed', 'rolled-back'].includes(state.lastOutcome.kind) ? 'warn' : 'ok',
