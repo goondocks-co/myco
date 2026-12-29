@@ -13,7 +13,8 @@ import { run as runMember, runProvision } from '@myco/cli/member.js';
 import { unboundedBudget } from '@myco/member/budget.js';
 import { refreshMembership } from '@myco/member/refresh.js';
 import { run } from '@myco/cli/update.js';
-import { readDeploymentMembership, writeDeploymentMembership, REGISTRY_VERSION, writeRegistryEntry } from '@myco/member/registry.js';
+import { projectsDir, readDeploymentMembership, writeDeploymentMembership, REGISTRY_VERSION, writeRegistryEntry } from '@myco/member/registry.js';
+import { PERSON_READS_ENV, repairMemberRenewals } from '@myco/member/refresh-setup.js';
 import { readProvisionRecord, recordProvision } from '@myco/symbionts/member-provision-record.js';
 import { claimSubsystem, readClaim, resolveClaimsHome, SYMBIONT_CONFIG_SUBSYSTEM } from '@myco/member/subsystem-claim.js';
 
@@ -98,6 +99,26 @@ describe('repairing refused renewals', () => {
     const said = await repair(['repair-renewals'], { terminal: true, fetch: async () => new Response(null, { status: 401 }) });
     expect(said.find((line) => line.includes(`not being delivered to ${held[1]}`))).toEndWith(' This is only about /work/diary.');
     expect(said.find((line) => line.includes(`not being delivered to ${held[0]}`))).toEndWith(' No repository here sends to it.');
+    // A connection that can't be read may be to either server, and neither line claims otherwise.
+    fs.writeFileSync(path.join(projectsDir(home), 'damaged.json'), '{', { mode: 0o600 });
+    const unsure = await repair(['repair-renewals'], { terminal: true, fetch: async () => new Response(null, { status: 401 }) });
+    expect(unsure.find((line) => line.includes(`not being delivered to ${held[1]}`))).toContain(' This is about /work/diary; some connections');
+    expect(unsure.join('\n')).not.toContain('No repository here sends to it.');
+  });
+
+  it('names those repositories through `myco update` too, for a person and not for an agent', async () => {
+    writeRegistryEntry({ version: REGISTRY_VERSION, projectId: 'proj_1', serverUrl: held[1]!, token: 'B'.repeat(43), root: '/work/diary', machineId: 'm1', joinedAt: 1, updatedAt: 1 }, { mycoHome: home });
+    for (const serverUrl of held) await refusedRenewal(serverUrl);
+    // What the installed release is handed when `myco update` runs it.
+    const binary = path.join(home, 'installed');
+    const handed = path.join(home, 'handed');
+    fs.writeFileSync(binary, ['#!/bin/sh', `echo $${PERSON_READS_ENV} > '${handed}'`, 'exit 0', ''].join('\n'), { mode: 0o755 });
+    for (const person of [true, false]) {
+      await repairMemberRenewals(binary, home, person);
+      const env = { MYCO_HOME: home, [PERSON_READS_ENV]: fs.readFileSync(handed, 'utf8').trim() };
+      const said = await repair(['repair-renewals'], { env, fetch: async () => new Response(null, { status: 401 }) });
+      expect(said.some((line) => line.includes('/work/diary'))).toBe(person);
+    }
   });
   for (const [change, next] of [['a membership due for ordinary renewal', { expiresAt: 1 }], ['a replay another build met', { refreshTerminal: true, refreshTerminalReason: 'replayed', refreshTerminalBy: 'another' }],
     ['an expiry another build met', { refreshTerminal: true, refreshTerminalReason: 'refused', refreshTerminalBy: 'another' }]] as const) it(`asks nothing of a Deployment that came to hold ${change} during the pass`, async () => {

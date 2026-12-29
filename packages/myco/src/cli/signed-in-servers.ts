@@ -7,18 +7,21 @@ import { count } from '@goondocks/myco-shared/count-words';
 import { folderWords } from '../symbionts/settings-folders.js';
 import { readDefaultDeployment } from '../member/default-deployment.js';
 import { deliveryNotice } from '../member/delivery-notice.js';
-import { deploymentUrl, listDeploymentMemberships, listRegistryEntries } from '../member/registry.js';
+import { deploymentUrl, listDeploymentMemberships, listRegistryEntriesResult } from '../member/registry.js';
 import { personReads } from './left-behind.js';
 
 type Reader = Parameters<typeof personReads>[0];
 
+const UNREAD = 'some connections on this computer can’t be read, so more may send here';
+
 /** How many repositories one server's line names before it counts the rest. */
 const NAMED_REPOSITORIES = 5;
 
-/** The connected repositories that send to a server, as a person reads their folders. */
-function repositoriesOn(serverUrl: string, mycoHome: string): string[] {
-  const server = deploymentUrl(serverUrl);
-  return listRegistryEntries(mycoHome).filter((entry) => deploymentUrl(entry.serverUrl) === server).map((entry) => folderWords(entry.displayRoot ?? entry.root)).sort();
+/** The connected repositories that send to a server, as a person reads their folders, and whether every record of one could be read. */
+function repositoriesOn(serverUrl: string, mycoHome: string): { folders: string[]; complete: boolean } {
+  const server = deploymentUrl(serverUrl), held = listRegistryEntriesResult(mycoHome);
+  const folders = held.entries.filter((entry) => deploymentUrl(entry.serverUrl) === server).map((entry) => folderWords(entry.displayRoot ?? entry.root)).sort();
+  return { folders, complete: held.readable && held.unavailableEntries === 0 && !held.conflicts?.length };
 }
 
 const named = (folders: readonly string[]): string => folders.length > NAMED_REPOSITORIES
@@ -30,10 +33,11 @@ export function signedInServerLines(mycoHome: string, now: number, reader: Reade
   if (memberships.length < 2) return [];
   const joined = readDefaultDeployment(mycoHome)?.serverUrl;
   return [`This computer is signed in to ${memberships.length} servers. Each repository sends to one of them:`, ...memberships.map((membership) => {
-    const server = deploymentUrl(membership.serverUrl), folders = repositoriesOn(server, mycoHome);
+    const server = deploymentUrl(membership.serverUrl), { folders, complete } = repositoriesOn(server, mycoHome);
     return `  ${server}: ${[
       ...(deliveryNotice(membership, now) === null ? [] : [`needs a new sign-in (\`myco login ${server}\`)`]),
-      folders.length === 0 ? 'no repository yet' : `${count(folders.length, 'repository', 'repositories')} (${named(folders)})`,
+      folders.length === 0 ? complete ? 'no repository yet' : 'no repository found' : `${count(folders.length, 'repository', 'repositories')} (${named(folders)})`,
+      ...(complete ? [] : [UNREAD]),
       ...(joined !== undefined && deploymentUrl(joined) === server ? ['new repositories join this one'] : []),
     ].join('; ')}`;
   })];
@@ -42,6 +46,7 @@ export function signedInServerLines(mycoHome: string, now: number, reader: Reade
 /** Which repositories a server that takes nothing is about, where this home is signed in to others too; else nothing. */
 export function onlyTheseRepositories(serverUrl: string, mycoHome: string, reader: Reader): string {
   if (!personReads(reader) || listDeploymentMemberships(mycoHome).length < 2) return '';
-  const folders = repositoriesOn(serverUrl, mycoHome);
+  const { folders, complete } = repositoriesOn(serverUrl, mycoHome);
+  if (!complete) return folders.length === 0 ? '' : ` This is about ${named(folders)}; ${UNREAD}.`;
   return folders.length === 0 ? ' No repository here sends to it.' : ` This is only about ${named(folders)}.`;
 }
