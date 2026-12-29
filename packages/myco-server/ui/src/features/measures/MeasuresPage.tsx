@@ -164,14 +164,6 @@ function ReadyMeasures({ report }: { report: KpiReport }) {
           unit="machine"
           noSample="No machine has been served context yet."
         />
-        <MeasureStat
-          label="Recall quality"
-          note="How closely what this release hands a prompt matches what should come back, over a fixed set of real prompts from past sessions. Scored before release; this server’s own traffic does not change it."
-          measure={report.recallQuality}
-          format={percent}
-          unit="prompt"
-          noSample="No recall score was recorded for this release."
-        />
       </div>
       <Card className="flex flex-col gap-s3" data-health-split="">
         <h3 className="t-h3 text-ink">Myco calls per prompt, by agent</h3>

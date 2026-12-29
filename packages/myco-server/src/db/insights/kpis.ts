@@ -1,6 +1,5 @@
 import type { RelationalStore } from '../../core/adapters.js';
 import { CAPTURE_RULE_BUNDLES } from '@goondocks/myco-shared/capture-rules-data';
-import { recallQuality, caseCount } from '../../evals/recall-baseline.js';
 import { read, readSet } from '../index.js';
 import { projectionPhases } from '../projections/catchup.js';
 import { kpiReadiness } from './kpi-catchup.js';
@@ -63,8 +62,6 @@ export interface KpiReport extends KpiMetadata {
   planReadsPerSession: Measure;
   /** Median milliseconds from lineage start to its first context receipt, delivered or not. The window selects lineage starts; negative waits are excluded. */
   firstInjectionMs: Measure;
-  /** Release recall score over its fixed evaluation cases; independent of the traffic window. */
-  recallQuality: Measure;
   /** Per-harness prompt naming counts; sampleSize counts claimed live prompts in the window. */
   promptIdentity: PromptIdentityCounts[];
 }
@@ -148,7 +145,6 @@ function formatKpis(rows: readonly Daily[], samples: readonly number[]): KpiMeas
       .map(row => ({ harness: row.harness, calls: row.calls, ...share(row.calls, row.prompts) }))
       .sort((a, b) => b.sampleSize - a.sampleSize || b.calls - a.calls || a.harness.localeCompare(b.harness)),
     firstInjectionMs: { value: median(samples), sampleSize: samples.length },
-    recallQuality: { value: recallQuality, sampleSize: caseCount },
     promptIdentity: rows.map(row => ({
       harness: row.harness, sampleSize: row.claimed, unrecognized: row.unrecognized, unmarked: row.unmarked,
       openerConflict: row.opener_conflict, contractViolation: row.contract_violation, reused: row.reused,

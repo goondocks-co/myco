@@ -68,8 +68,6 @@ export interface KpiReport extends KpiMetadata {
   planReadsPerSession: Measure;
   /** Median milliseconds from lineage start to its first context receipt, delivered or not. The window selects lineage starts; negative waits are excluded. */
   firstInjectionMs: Measure;
-  /** Release recall score over its fixed evaluation cases; independent of the traffic window. */
-  recallQuality: Measure;
   /** Per-harness prompt naming counts; sampleSize counts claimed live prompts in the window. */
   promptIdentity: PromptIdentityCounts[];
 }

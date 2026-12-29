@@ -117,11 +117,11 @@ The recall gold set (`scenarios/recall-gold.ts`, #1154) is the one today. It:
   stand-ins to the production Worker and its clock through `embedding/bindings.ts`, which would otherwise
   break the `provider_unavailable` assertions in `recall` and `search`;
 - holds each target's served blocks to
-  `packages/myco-server/src/evals/recall-baseline.ts`.
+  `recall/recall-baseline.json`.
 
 After an intended change to what prompts are served, record the baseline again
 with `MYCO_EVAL_RECORD=1 npm run test:parity`. Recording regenerates only the
-baseline, and the KPI page's Recall quality reads it.
+baseline.
 
 Recording compares against the previous record first, and prints every case as
 regressed, improved, or changed at the same score. It refuses to write

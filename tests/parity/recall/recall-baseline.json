@@ -1,12 +1,4 @@
-/**
- * The recall gold set baseline (#1154): what each front door served for every case, and the Recall quality it scores.
- *
- * Recorded, never edited: `MYCO_EVAL_RECORD=1 npm run test:parity` writes it, and the parity eval holds every release to it.
- */
-export const recallQuality = 0.4578;
-export const caseCount = 48;
-
-export const recallBaseline = {
+{
  "version": 1,
  "caseCount": 48,
  "recallQuality": 0.4578,
@@ -860,5 +852,4 @@ export const recallBaseline = {
    }
   }
  }
-};
-// end of recorded baseline
+}
