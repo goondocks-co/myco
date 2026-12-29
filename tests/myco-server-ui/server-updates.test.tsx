@@ -116,7 +116,8 @@ describe('Server updates on Health', () => {
       return times;
     };
     const away = { ...operator, lastSeenAt: NOW - 3 * 86_400_000 };
-    expect([await shown({}), await shown({ operator: away }), await shown({ operator: { ...operator, lastSeenAt: null } }), await shown({ operator: away, lookAskedAt: NOW - 60_000 })]).toEqual([0, 1, 1, 1]);
+    expect([await shown({}), await shown({ operator: away }), await shown({ operator: { ...operator, lastSeenAt: null } }), await shown({ operator: away, lookAskedAt: NOW - 60_000 }),
+      await shown({ operator: away, lastRequest: updateRequest(NOW, { state: 'accepted', acceptedAt: NOW - 2 * 86_400_000 }) })]).toEqual([0, 1, 1, 1, 1]);
   });
 
   it('says once that the server is updating, keeps every read it had whatever its retry rule, and asks for all of them with one probe', async () => {

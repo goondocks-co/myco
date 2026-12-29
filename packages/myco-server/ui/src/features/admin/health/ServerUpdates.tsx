@@ -40,10 +40,12 @@ function Updates({ state, now }: { state: ServerUpdateState; now: number }) {
   const machine = claim.data?.named === true ? claim.data.name : null;
   // Only a machine that was read can be said to have no name.
   const called = machine ?? (claim.data != null ? 'a machine with no name' : 'one machine');
+  const command = serverCommand('update', serverTarget(state.target)), names = { machine, now, member: () => '' };
+  const told = [waitingLookWords(state, names)?.command, state.lastRequest === null ? null : requestWords(state.lastRequest, state, names).command].includes(command);
   return (
     <RowCard label="Server updates">
       <Release state={state} machine={machine} now={now} />
-      <Operator operator={state.operator} command={serverCommand('update', serverTarget(state.target))} told={waitingLookWords(state, { machine, now })?.command != null} called={called} unread={claim.isError && claim.data === undefined ? () => void claim.refetch() : null} manual={state.manualUpdate !== undefined} now={now} />
+      <Operator operator={state.operator} command={command} told={told} called={called} unread={claim.isError && claim.data === undefined ? () => void claim.refetch() : null} manual={state.manualUpdate !== undefined} now={now} />
       <LastRequest state={state} machine={machine} now={now} />
       <OlderMachines release={state.release} />
       <Preferences state={state} />
@@ -83,7 +85,7 @@ function Release({ state, machine, now }: { state: ServerUpdateState; machine: s
 
 /** The machine that keeps the server up to date and when it was last in contact, or how to give the server one. */
 function Operator({ operator, command, told, called, unread, manual, now }: {
-  operator: ServerUpdateState['operator']; command: string; /** The command is already shown above. */ told: boolean; called: string; /** Reads its name again, once that read failed. */ unread: (() => void) | null; manual: boolean; now: number;
+  operator: ServerUpdateState['operator']; command: string; /** Another row already shows the command. */ told: boolean; called: string; /** Reads its name again, once that read failed. */ unread: (() => void) | null; manual: boolean; now: number;
 }) {
   if (operator === null) {
     return (
