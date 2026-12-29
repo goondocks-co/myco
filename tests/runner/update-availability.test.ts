@@ -95,13 +95,11 @@ describe('the list of releases', () => {
       if (!String(url).includes('page=2')) return new Headers(init?.headers).has('if-none-match') ? new Response(null, { status: 304 }) : Response.json(others, { headers: { etag: 'first' } });
       return Response.json(out ? [{ tag_name: `myco/v${to}`, prerelease: true, assets: [{ name: 'myco-darwin-arm64', browser_download_url: 'https://fixture.invalid/binary' }, { name: 'SHA256SUMS', browser_download_url: 'https://fixture.invalid/sums' }] }] : []);
     }) as typeof fetch });
-    f.controller.onContact({ release: to });
-    await f.controller.idle();
-    expect(readRunnerUpdateState(f.home).latestVersion).toBeNull();
+    // The runner's own look, hours apart: one a person asks for reads the whole list anyway.
+    expect(await turn(f, f.controller, { release: to })).toBe('continue');
     out = true;
-    f.time.now = readRunnerUpdateState(f.home).nextCheckAt;
-    await f.controller.idle();
-    expect(readRunnerUpdateState(f.home).latestVersion).toBe(to);
+    f.time.now += 86_400_000;
+    expect(await turn(f, f.controller, { release: to })).toBe('restart');
   });
 });
 

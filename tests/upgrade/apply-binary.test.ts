@@ -163,13 +163,6 @@ describe('stageBinary — failure invariants', () => {
     },
   ];
 
-  it('does not download the program while its checksums cannot be had', async () => {
-    const asked: string[] = [], { deps } = makeStageRec();
-    deps.download = async (url) => { asked.push(url); throw new Error('503'); };
-    expect(await stageBinary({ refs: baseRefs(), home: tmpHome, platform: PLATFORM }, deps)).toMatchObject({ error: expect.any(String) });
-    expect(asked).toEqual([baseRefs().sha256sumsUrl]);
-  });
-
   for (const { name, opts } of FAILURES) {
     it(`preserves the stable binary and clears staging when ${name}`, async () => {
       const stablePath = writeStableBinary();

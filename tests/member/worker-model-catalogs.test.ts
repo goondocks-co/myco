@@ -67,9 +67,9 @@ describe('reporting what was listed', () => {
 const alive = (pid: number): boolean => {
   try { process.kill(pid, 0); return true; } catch { return false; }
 };
-/** A pid a process wrote, once it has. */
+/** A pid a process wrote, once it has: the file is there, empty, a moment before the pid is, and pid 0 always looks alive. */
 async function pidIn(file: string): Promise<number> {
-  for (let i = 0; i < 100 && !existsSync(file); i += 1) await Bun.sleep(20);
+  for (let i = 0; i < 100 && !(existsSync(file) && Number(readFileSync(file, 'utf8')) > 0); i += 1) await Bun.sleep(20);
   return Number(readFileSync(file, 'utf8'));
 }
 

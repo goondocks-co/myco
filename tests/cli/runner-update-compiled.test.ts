@@ -39,6 +39,7 @@ describe.skipIf(process.platform !== 'darwin')('compiled runner update workflow'
       let finishDownload: (() => void) | undefined;
       let report: Record<string, unknown> | undefined;
       let requested = trigger === 'dashboard';
+      let summed = trigger !== 'cli', downloads = 0;
       const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: async (request): Promise<Response> => {
         const url = new URL(request.url);
         if (url.pathname === '/releases') {
@@ -48,6 +49,7 @@ describe.skipIf(process.platform !== 'darwin')('compiled runner update workflow'
         ] }], { headers: { etag: 'fixture' } });
         }
         if (url.pathname === '/binary') {
+          downloads++;
           if (interrupted) {
             return new Promise<Response>(resolve => {
               finishDownload = () => resolve(new Response('interrupted'));
@@ -56,12 +58,15 @@ describe.skipIf(process.platform !== 'darwin')('compiled runner update workflow'
           }
           return new Response(Bun.file(files[1]!));
         }
+        if (url.pathname === '/sums' && !summed) return new Response(null, { status: 503 });
         if (url.pathname === '/sums') return new Response(`${sum}  ${asset}\n`);
         if (url.pathname === '/auth/runner/start') return Response.json({ device_code: MYCO_TOKENS.registration.format('d'.repeat(43)), user_code: 'BCDF-2345', expires_in: 600, interval: 1 });
         if (url.pathname === '/auth/runner/poll') return Response.json({ registered: true, runnerId: 'runner_fixture', deploymentId: 'dep_fixture', name: 'mini' });
         if (url.pathname === '/runners/contact') {
           const body = await request.json() as { update?: Record<string, unknown> };
-          if (body.update?.lastResult) { report = body.update; requested = false; }
+          const result = (body.update?.lastResult as { result?: string } | undefined)?.result;
+          // The refusal this walk went through first is told until the update is.
+          if (result !== undefined && (trigger !== 'cli' || result === 'updated')) { report = body.update; requested = false; }
           return Response.json({ persisted: true, runner: { id: 'runner_fixture', deploymentId: 'dep_fixture', name: 'mini', state: 'enabled' },
             credential: { id: 'credential_fixture', expiresAt: Date.now() + 600000, refreshAfter: Date.now() + 500000 },
             updateRequest: requested ? { id: 'dashboard_fixture', requestedAt: Date.now() } : null,
@@ -84,6 +89,12 @@ describe.skipIf(process.platform !== 'darwin')('compiled runner update workflow'
         writeInstallMarker(env.MYCO_HOME!, { channel: 'alpha', source: 'curl', bin: path.join(cwd, 'wrong-destination') });
         expect(await invoke('register', serverUrl, '--name', 'mini')).toMatchObject({ code: 0 });
         expect(await invoke('install', '--server', serverUrl)).toMatchObject({ code: 0 });
+        if (trigger === 'cli') {
+          // Its checksums cannot be had yet, so the program is not downloaded.
+          expect(await invoke('update', '--server', serverUrl)).toMatchObject({ code: 1, stdout: expect.stringContaining(versions[1]) });
+          expect(downloads).toBe(0);
+          summed = true;
+        }
         const checked = await invoke('update', '--check');
         expect(checked.code).toBe(0); expect(checked.stdout).toContain(versions[1]);
         const updating = await invoke(...(trigger === 'now' || interrupted ? ['update', '--now'] : [trigger === 'cli' ? 'update' : 'run']), '--server', serverUrl);
