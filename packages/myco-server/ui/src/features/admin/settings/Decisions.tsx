@@ -48,7 +48,7 @@ export function todayWords(use: DecisionUse, today: SavedDecisions['today']): st
 function Decision({ decision }: { decision: SavedDecision }) {
   const [open, setOpen] = useState(false);
   const answer = useAnswerDecision();
-  const search = decision.use === 'search_order', about = aboutWords(decision), { session, prompt } = decision.about;
+  const search = decision.use === 'search_order', about = aboutWords(decision), { turn } = decision.about;
   const { question, likely } = ASKED[decision.use];
   const say = (verdict: 'right' | 'wrong') => answer.mutate({ id: decision.id, verdict: decision.verdict === verdict ? null : verdict, pick: null });
   return (
@@ -58,7 +58,7 @@ function Decision({ decision }: { decision: SavedDecision }) {
         <span className="t-small text-muted">{dateTimeWords(decision.at)}</span>
       </div>
       <span className="t-small text-muted">{outcomeWords(decision)}</span>
-      {session !== undefined && <span className="t-small"><ActionLink to={projectPath(decision.projectId, `/sessions/${encodeURIComponent(session)}${prompt ? `?turn=${encodeURIComponent(prompt)}` : ''}`)}>{prompt ? 'Open the turn →' : 'Open the session →'}</ActionLink></span>}
+      {turn !== undefined && <span className="t-small"><ActionLink to={projectPath(decision.projectId, `/sessions/${encodeURIComponent(turn.session)}?turn=${encodeURIComponent(turn.prompt)}`)}>Open the turn →</ActionLink></span>}
       <div role="group" aria-label={`${question} ${about}`} className="flex flex-wrap items-center gap-s2">
         <span className="t-small text-ink-2">{question}</span>
         {(['right', 'wrong'] as const).map((verdict) => (

@@ -391,7 +391,7 @@ test.describe('decision models with Jev held, as the owner', () => {
       { ...made, id: '00000000-0000-4000-8000-000000000001', use: 'search_order', acted: true, verdict: 'wrong', pick: 1, about: { spore: null, text: 'why does the outbox drain on a lease' },
         items: [item('a', 'Raise the outbox limit when the lease is lost.', 2, 0.91), item('b', 'Check the outbox lease before retrying.', 0, 0.42), item('c', 'Retry a delivery once.', 1, 0.08)] },
       { ...made, id: '00000000-0000-4000-8000-000000000002', use: 'same_lesson', acted: true, about: { spore: 's', text: 'Check the lease before you retry a delivery.' }, items: [item('b', 'Check the outbox lease before retrying.', 0, 0.77)] },
-      { ...made, id: '00000000-0000-4000-8000-000000000003', use: 'prompt_notes', acted: true, about: { spore: null, session: 'driven', prompt: 'p1', text: 'Find out why deliveries stall after a restart' },
+      { ...made, id: '00000000-0000-4000-8000-000000000003', use: 'prompt_notes', acted: true, about: { spore: null, turn: { session: 'driven', prompt: 'p1' }, text: 'Find out why deliveries stall after a restart' },
         items: [{ ...item('b', 'Check the outbox lease before retrying.', 3, 0.84), attached: true }, { ...item('c', 'Retry a delivery once.', 0, 0.31), attached: false }] },
     ],
     before: null, today: [{ use: 'prompt_notes', made: 9, acted: 3 }, { use: 'search_order', made: 12, acted: 5 }, { use: 'same_lesson', made: 4, acted: 1 }], agreement: [{ provider: 'jev', model: 'jev-1.16.0', right: 18, answered: 23 }],

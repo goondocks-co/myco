@@ -1089,7 +1089,7 @@ function contextMachine(db: RelationalStore, decision: Authorized, input: Sessio
     classifyError: env.platform?.classifyError,
     mask: () => captureMask(guarded),
     semantic: () => resolveSemanticSearch(guarded),
-    notes: promptNotes(guarded, { projectId: machine.projectId }, (record, at) => recordDecisionLater(later(), { projectId: machine.projectId }, record, at)),
+    notes: promptNotes(later(), { projectId: machine.projectId }, (record, at) => recordDecisionLater(later(), { projectId: machine.projectId }, record, at)),
     stoppedWork: dashboardAdmin(decision) ? () => stoppedWorkLine(guarded, now) : undefined,
     startTurnLater: (sessionId: string, promptId: string | null, askedAt: number | null) => noteTurnStarted(later(), { ...writer, now }, sessionId, promptId, askedAt),
     settings() {

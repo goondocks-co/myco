@@ -62,8 +62,8 @@ function savedDecisions(object: typeof z.object | typeof z.strictObject) {
     id: z.string(), projectId: z.string(), at: z.number(), use: z.enum(decisionUse.values), provider: z.enum(decisionProvider.values), model: z.string(),
     /** Whether it changed what came first, found a spore already there, or gave a prompt a note. */
     acted: z.boolean(),
-    /** A search's question, the spore being saved and its line now, or a prompt by its session and id and how it opens. */
-    about: object({ spore: z.nullable(z.string()), session: z.optional(z.string()), prompt: z.optional(z.nullable(z.string())), text: z.nullable(z.string()) }),
+    /** A search's question, the spore being saved and its line now, or how a prompt opens and the turn it is in, while that is held. */
+    about: object({ spore: z.nullable(z.string()), turn: z.optional(object({ session: z.string(), prompt: z.string() })), text: z.nullable(z.string()) }),
     items: z.array(item),
     verdict: z.nullable(z.enum(decisionVerdict.values)),
     /** For a wrong one, the place in `items` that should have come first, or -1 for none of them. */

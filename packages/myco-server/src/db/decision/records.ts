@@ -71,11 +71,11 @@ const titles = read<[wanted: string], { kind: string; project_id: string; id: st
     UNION ALL SELECT w.kind,w.project_id,w.id,w.doc,s.title FROM wanted w CROSS JOIN sessions s ON s.project_id=w.project_id AND s.session_id=w.id WHERE w.kind='session'`,
 });
 /** The prompts notes were chosen for, by what is held of them now; a deleted session's hold nothing. */
-const prompts = read<[wanted: string], { id: string; preview: string }>({
+const prompts = read<[wanted: string], { id: string; preview: string | null }>({
   name: 'decision.prompts',
   sql: `WITH wanted(id,project_id,session_id,prompt_id) AS (SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]'),json_extract(value,'$[2]'),json_extract(value,'$[3]') FROM json_each(?1))
     SELECT w.id,p.preview FROM wanted w CROSS JOIN session_prompts p ON p.project_id=w.project_id AND p.session_id=w.session_id
-      AND p.generation=${liveGenerationSql('w.project_id', 'w.session_id')} AND p.prompt_id=w.prompt_id WHERE p.preview IS NOT NULL AND ${notTombstonedSql('p')}`,
+      AND p.generation=${liveGenerationSql('w.project_id', 'w.session_id')} AND p.prompt_id=w.prompt_id WHERE ${notTombstonedSql('p')}`,
 });
 /** How much of a title a list shows. */
 const TITLE_CHARS = 200;
@@ -86,12 +86,12 @@ export async function listDecisions(db: RelationalStore, ask: Parameters<typeof 
     prompt: row.use === 'prompt_notes' ? JSON.parse(row.subject!) as [session: string, prompt: string | null] : null }));
   const wanted = page.flatMap((row) => [...(row.subject === null || row.prompt !== null ? [] : [['spore', row.project_id, row.subject, null]]), ...row.items.map((item) => [item.kind, row.project_id, item.id, item.doc ?? null])]);
   const [titled, asked] = await readSet(db, titles.bind(JSON.stringify(wanted)), prompts.bind(JSON.stringify(page.flatMap((row) => row.prompt === null ? [] : [[row.id, row.project_id, ...row.prompt]]))));
-  const previews = new Map(asked.map((row) => [row.id, row.preview]));
+  const live = new Map(asked.map((row) => [row.id, row.preview]));
   const found = new Map(titled.map((row) => [JSON.stringify([row.kind, row.project_id, row.id, row.doc]), row.title]));
   const titleOf = (kind: string, project: string, id: string, doc: number | null = null): string | null => found.get(JSON.stringify([kind, project, id, doc]))?.split('\n', 1)[0]!.slice(0, TITLE_CHARS) || null;
   return page.map((row) => ({
     id: row.id, projectId: row.project_id, at: row.decided_at, use: row.use, provider: row.provider, model: row.model, acted: row.acted === 1, verdict: row.verdict, pick: row.pick,
-    about: row.prompt !== null ? { spore: null, session: row.prompt[0], prompt: row.prompt[1], text: previews.get(row.id)?.slice(0, TITLE_CHARS) ?? null }
+    about: row.prompt !== null ? { spore: null, ...(live.has(row.id) ? { turn: { session: row.prompt[0], prompt: row.prompt[1]! } } : {}), text: live.get(row.id)?.slice(0, TITLE_CHARS) ?? null }
       : row.subject === null ? { spore: null, text: row.question } : { spore: row.subject, text: titleOf('spore', row.project_id, row.subject) },
     items: row.items.map(({ kind, id, doc, was, likely, attached }) => ({ kind, id, was, likely, ...(attached === undefined ? {} : { attached }), title: titleOf(kind, row.project_id, id, doc) })),
   }));

@@ -228,7 +228,7 @@ describe('the rendered context', () => {
 });
 
 /** A server where search finds eight notes and a plan, today's rule takes the nearest, and Jev finds each as likely to help as `likely` says of its line. */
-async function judging(likely: Record<string, number>, options: { key?: boolean; reply?: 'late' | 'refused'; clef?: boolean } = {}) {
+async function judging(likely: Record<string, number>, options: { key?: boolean; reply?: 'late' | 'refused' | 'late refusal'; clef?: boolean } = {}) {
   const f = searchFixture(), scope = { projectId: 'search-a' }, at = 4_000_000_000_000;
   const near = Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`note-${i}`, 0.95 - i * 0.05]));
   for (const id of Object.keys(near)) f.spore(id, `The outbox lease, part ${id}`, { agent_line: id });
@@ -238,25 +238,28 @@ async function judging(likely: Record<string, number>, options: { key?: boolean;
   f.session('driven', { started_at: 1 });
   f.session('started', { started_at: 1, launch_parent_session_id: 'driven' });
   f.session('unknown', {});
+  const answers = Promise.withResolvers<void>(), after: Promise<void>[] = [];
   const asked: string[][] = [], bodies = new Map<string, string>(), byClef: unknown[] = [];
   const env = { ...await byMeaning(f, near), wrappingKey: wrappingKeyFromText(async () => btoa('7'.repeat(32)), 'test'),
     ...(options.clef ? { includedDecisionModel: async (request: unknown) => { byClef.push(request); return {}; } } : {}),
+    afterResponse: (work: () => Promise<void>) => { after.push(work()); },
     outbound: async (_url: unknown, init: RequestInit) => {
       const { state, questions } = JSON.parse(String(init.body)) as { state: { notes: { line: string; body: string }[] }; questions: object };
       asked.push(state.notes.map(({ line }) => line));
       for (const { line, body } of state.notes) bodies.set(line, body);
-      if (options.reply === 'refused') return new Response('', { status: 500 });
-      if (options.reply === 'late') await new Promise((_, reject) => init.signal!.addEventListener('abort', () => reject(init.signal!.reason)));
+      if (options.reply?.startsWith('late')) await answers.promise;
+      if (options.reply === 'refused' || options.reply === 'late refusal') return new Response('', { status: 500 });
       return Response.json({ model: 'jev-1.16.0', usage: { input_tokens: 1 }, answers: Object.fromEntries(Object.keys(questions).map((id, i) => [id, { type: 'noul', noul: likely[state.notes[i]!.line] ?? 0.1 }])) });
     } } as unknown as ServerEnv;
   if (options.key !== false) await deploymentSecretStore(f.db, env.wrappingKey).put('typesafe', 'typesafe-test-key-0123456789abcdefghijkl', 'test', at);
   const semantic = async () => ({ provider: (await env.embeddingProvider!())!, vectors: env.vectors! });
   let prompts = 0;
   /** What the hook gives one prompt of a session: the notes named in the block, in order. */
-  const prompt = async (sessionId: string) => {
+  const prompt = async (sessionId: string, text = `renew the outbox lease ${prompts + 1}`) => {
+    prompts += 1;
     const kept: Promise<void>[] = [];
     const { parts, skipped } = await composePromptContext(f.db, scope, { injection: ON, planNudge: false } as Parameters<typeof composePromptContext>[2], true,
-      { sessionId, text: `renew the outbox lease ${prompts += 1}`, promptId: `p${prompts}`, now: at, admission: sessionWriteAdmission({ ...scope, machineId: 'm' }, sessionId) }, semantic, undefined, undefined,
+      { sessionId, text, promptId: `p${prompts}`, now: at, admission: sessionWriteAdmission({ ...scope, machineId: 'm' }, sessionId) }, semantic, undefined, undefined,
       promptNotes(env, scope, (record, now) => { kept.push(recordDecision(env, scope, record, now)); }));
     await Promise.all(kept);
     return { given: parts.flatMap((part) => part.kind === 'spores' ? [...part.sporeIds, ...part.planIds] : []), skipped };
@@ -265,7 +268,9 @@ async function judging(likely: Record<string, number>, options: { key?: boolean;
     const { tokenId } = await issueMemberToken(f.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, at);
     return (await callTool(asCaller(env, { kind: 'member', memberId: 'mem_machine_1', machineId: 'machine_1', tokenId }, { ...scope, now: at }), 'myco_cortex', { op: 'prompt_preview', prompt: 'renew the outbox lease' })).result as any;
   };
-  return { ...f, env, at, asked, bodies, byClef, prompt, preview, decisions: async () => (await settingsOperations.decisions({ env: { ...env, memberId: 'mem_machine_1' }, memberId: 'mem_machine_1', now: at } as Parameters<typeof settingsOperations.decisions>[0], { use: 'prompt_notes', before: null })).decisions };
+  /** Lets a late model answer, once the prompt has gone on without it. */
+  const answerNow = async () => { answers.resolve(); await Promise.all(after); };
+  return { ...f, env, at, asked, answerNow, bodies, byClef, prompt, preview, decisions: async () => (await settingsOperations.decisions({ env: { ...env, memberId: 'mem_machine_1' }, memberId: 'mem_machine_1', now: at } as Parameters<typeof settingsOperations.decisions>[0], { use: 'prompt_notes', before: null })).decisions };
 }
 
 describe('a decision model chooses where a person drives', () => {
@@ -274,16 +279,22 @@ describe('a decision model chooses where a person drives', () => {
     const preview = await s.preview();
     expect(await s.decisions()).toEqual([]);
     const first = await s.prompt('driven');
-    expect(first.given.sort()).toEqual(['note-6', 'the-plan']);
+    expect(first.given).toEqual(['note-6', 'the-plan']);
     // A plan is judged by how its text opens, also where that text is stored apart.
     expect(s.bodies.get('the-plan')).toBe('Renew the outbox lease by hand');
     expect(preview).toMatchObject({ chosen_by: 'decision_model', attached: [{ id: 'note-6' }, { id: 'the-plan' }], judged: [{ id: 'note-6', likely: 0.9, attached: true }, { id: 'the-plan', attached: true }, { id: 'note-4', likely: 0.72, attached: false }, ...Array(6).fill({ attached: false })] });
     expect((await s.prompt('driven')).given).toEqual(['note-4']);
     expect(s.asked.at(-1)).not.toContain('note-6');
     expect(await s.prompt('driven')).toMatchObject({ given: [], skipped: expect.arrayContaining(['spores:none_likely']) });
-    const kept = await s.decisions();
-    expect(kept.map(({ acted, about, items }) => [acted, about.session, about.prompt, items.filter(({ attached }) => attached).map(({ id }) => id)]).sort()).toEqual(
-      [[false, 'driven', 'p3', []], [true, 'driven', 'p1', ['note-6', 'the-plan']], [true, 'driven', 'p2', ['note-4']]]);
+    s.sqlite.run(`INSERT INTO session_documents(project_id,session_id,state,generation,updated_at) VALUES('search-a','driven','live',1,1)`);
+    for (const id of ['p1', 'p2', 'p3']) s.sqlite.run(`INSERT INTO session_prompts(project_id,session_id,generation,prompt_id,turn_key,ord,origin,created_at,preview,thread_label) VALUES('search-a','driven',1,?1,?1,1,'user',1,'opening of '||?1,'main')`, [id]);
+    expect((await s.decisions()).map(({ acted, about, items }) => [about.text, about.turn, acted, items.filter(({ attached }) => attached).map(({ id }) => id)]).sort()).toEqual([
+      ['opening of p1', { session: 'driven', prompt: 'p1' }, true, ['note-6', 'the-plan']],
+      ['opening of p2', { session: 'driven', prompt: 'p2' }, true, ['note-4']],
+      ['opening of p3', { session: 'driven', prompt: 'p3' }, false, []]]);
+    // A deleted session leaves nothing to read or open.
+    s.sqlite.run(`INSERT INTO session_tombstones(project_id,session_id,created_at,created_by) VALUES('search-a','driven',1,'owner')`);
+    expect((await s.decisions()).map((made) => made.about)).toEqual(Array(3).fill({ spore: null, text: null }));
   });
 
   it('leaves the choice by distance to a session another session started, one whose start is not stored, and a server where Jev does not answer in time', async () => {
@@ -291,12 +302,21 @@ describe('a decision model chooses where a person drives', () => {
     expect(byDistance.length).toBeGreaterThan(0);
     const s = await judging({ 'note-6': 0.9 });
     expect([(await s.prompt('started')).given, (await s.prompt('unknown')).given, s.asked]).toEqual([byDistance, byDistance, []]);
+    // Words a search refuses leave Jev nothing to judge.
+    expect([(await s.prompt('driven', '!!!! ???? !!!! ????')).given, s.asked]).toEqual([byDistance, []]);
     const refused = await judging({ 'note-6': 0.9 }, { reply: 'refused' });
     expect([(await refused.prompt('driven')).given, refused.asked.length]).toEqual([byDistance, 1]);
     const late = await judging({ 'note-6': 0.9 }, { reply: 'late' });
     expect([(await late.prompt('driven')).given, late.asked.length, await late.decisions()]).toEqual([byDistance, 1, []]);
     // Too late for a prompt is no fault: the same model still answers searches and saved notes.
+    await late.answerNow();
     expect((await readDecisionState(late.env, late.at)).answering).toBe('jev');
+    // One that fails in the end is held, so the next prompt does not wait for it.
+    const down = await judging({ 'note-6': 0.9 }, { reply: 'late refusal' });
+    await down.prompt('driven');
+    await down.answerNow();
+    await down.prompt('driven');
+    expect(down.asked.length).toBe(1);
     const clef = await judging({}, { key: false, clef: true });
     clef.sqlite.run(`INSERT INTO deployment_settings(leaf,value,updated_at,updated_by) VALUES('decisions.prompt_notes','true',1,'owner')`);
     expect([(await clef.prompt('driven')).given, clef.byClef]).toEqual([byDistance, []]);

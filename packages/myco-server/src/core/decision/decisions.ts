@@ -24,7 +24,7 @@ import { providerHttp } from '../provider-http.js';
 import { deploymentSecretStore, type SealedSnapshot } from '../secrets.js';
 import { DECISION_KEY, decisionHoldFor, DecisionUnavailable, type DecisionFailure } from './provider.js';
 import { decisionIsOn, decisionOrder } from './switches.js';
-import { DECISION_MODELS, DECISION_QUESTIONS, DECISION_THRESHOLDS, decisionInputTokens, decisionMeasured, decisionProbabilities, decisionRefusalOf, PreparedDecision, type DecisionAsk, type DecisionQuestion } from './questions.js';
+import { DECISION_MODELS, DECISION_QUESTIONS, DECISION_THRESHOLDS, decisionInputTokens, decisionMeasured, decisionProbabilities, decisionRefusalOf, PreparedDecision, type DecisionAsk } from './questions.js';
 
 export type DecisionEnv = Pick<ServerEnv, 'db' | 'wrappingKey' | 'outbound' | 'includedDecisionModel'>;
 
@@ -145,9 +145,8 @@ async function put(env: DecisionEnv, { sealed, providers }: Askable, ask: Decisi
   if (chosen === null) return { kind: 'unanswered', reason: 'no_provider', provider: null };
 
   const { provider, claimedUntil } = chosen;
-  const question: DecisionQuestion = DECISION_QUESTIONS[ask.use];
   const spec = DECISION_MODELS[provider.id];
-  const signal = AbortSignal.timeout(question.timeoutMs);
+  const signal = AbortSignal.timeout(DECISION_QUESTIONS[ask.use].timeoutMs);
   const spent: DecisionSpend = { requests: 0, items: 0, inputTokens: 0, costUsd: 0, unmeasured: 0 };
   const one = async (request: PreparedDecision): Promise<number[] | DecisionFailure> => {
     if (signal.aborted) return { kind: 'timeout' };
@@ -178,15 +177,13 @@ async function put(env: DecisionEnv, { sealed, providers }: Askable, ask: Decisi
     if (failures.length > 0) break;
   }
 
-  // A provider already held stays held until it answers in time, whatever the question.
-  const late = failures.some(({ kind }) => kind === 'timeout') && question.lateIsNoFault === true && claimedUntil === null;
-  const holds = failures.filter(({ kind }) => !late || kind !== 'timeout').map((failure) => decisionHoldFor(failure, provider.failures, now)).filter((hold) => hold !== null);
+  const holds = failures.map((failure) => decisionHoldFor(failure, provider.failures, now)).filter((hold) => hold !== null);
   const hold = holds.reduce<typeof holds[number] | null>((longest, next) => longest === null || next.retryAt > longest.retryAt ? next : longest, null);
   await commit(env.db,
     ...(spent.requests === 0 ? [] : [addDecisionSpend(now - now % HOUR_MS, ask.use, provider.id, spec.model, spent)]),
     ...(hold !== null ? [recordDecisionFailure.bind(provider.id, hold.reason, provider.generation, provider.failures + 1, now, hold.retryAt, DECISION_KEY.slot)] : []),
     ...(failures.length === 0 && claimedUntil !== null ? [clearDecisionHold.bind(provider.id, provider.generation, claimedUntil)] : []));
-  if (failures.length > 0) return { kind: 'unanswered', reason: hold === null && !late ? 'input_refused' : 'provider_failed', provider: provider.id };
+  if (failures.length > 0) return { kind: 'unanswered', reason: hold === null ? 'input_refused' : 'provider_failed', provider: provider.id };
   return { kind: 'answered', provider: provider.id, model: spec.model, subject: requests[0]!.subject, probabilities };
 }
 

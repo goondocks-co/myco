@@ -367,17 +367,14 @@ async function choosePromptItems(
   const once = embeddingOnce(semantic);
   const byDistance = chooseByDistance(db, scope, leaves, input, once, counts, timings);
   if (notes === undefined) return byDistance;
-  const [model, distance] = await Promise.all([notes.judge({ ...input, max: leaves.maxPerPrompt }, once, timings),
-    byDistance.then((choice) => ({ choice }), (error: unknown) => ({ error }))]);
-  if (model === null) {
-    if ('error' in distance) throw distance.error;
-    return distance.choice;
-  }
+  // Its failure counts only where it is the choice, and a judgement does not wait for it.
+  byDistance.catch(() => undefined);
+  const model = await notes.judge({ ...input, max: leaves.maxPerPrompt }, once, timings);
+  if (model === null) return byDistance;
   const served = itemsWithinBudget(model.chosen);
-  counts.notesJudged = model.notes.length;
-  counts.budgetKept = served.length;
-  if (served.length === 0) return { skipped: 'none_likely', counts, model };
-  return { skipped: null, counts, model, served, more: model.chosen.length > served.length, scores: new Map(),
+  const judged = { ...emptyInjectionCounts(), notesJudged: model.notes.length, budgetKept: served.length };
+  if (served.length === 0) return { skipped: 'none_likely', counts: judged, model };
+  return { skipped: null, counts: judged, model, served, more: model.chosen.length > served.length, scores: new Map(),
     planRows: model.plans.map((row) => ({ planKey: row.plan_key, title: row.title, sessionId: row.session_id, contentHash: row.content_hash })) };
 }
 

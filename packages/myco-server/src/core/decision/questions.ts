@@ -3,7 +3,7 @@ import type { ServerMask } from '../adapters.js';
 
 /** How much of a text is sent: its start, and its end where `tail` is above zero. */
 interface Clip { head: number; tail: number }
-export interface DecisionQuestion {
+interface DecisionQuestion {
   /** The question about the item named by `path`. */
   instructions: (path: string) => string;
   criteria: { true: string; false: string };
@@ -11,8 +11,6 @@ export interface DecisionQuestion {
   maxItems: number;
   /** How long the question may take, across all its requests. */
   timeoutMs: number;
-  /** Set where the limit is shorter than a sound provider can need: an answer too late for this question then holds the provider for no other. */
-  lateIsNoFault?: true;
   /** The text every item is judged against. */
   subject: { name: string; clip: Clip };
   /** An item is one text, or several named ones. */
@@ -28,9 +26,7 @@ export const DECISION_QUESTIONS = {
       false: 'The note is about the same project or a neighbouring topic but does not bear on what this prompt asks for, or the prompt does not say what the work is.',
     },
     maxItems: 10,
-    // Half of Jev's answers came within 150 ms and 95 in 100 within 470 ms; a prompt's own wait is 800 ms.
-    timeoutMs: 500,
-    lateIsNoFault: true,
+    timeoutMs: 10_000,
     subject: { name: 'prompt', clip: { head: 4000, tail: 2000 } },
     item: { one: 'note', many: 'notes', fields: { line: { head: 1000, tail: 0 }, body: { head: 3000, tail: 0 } } },
   },
