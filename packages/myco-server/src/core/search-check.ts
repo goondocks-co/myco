@@ -11,8 +11,8 @@ import type { SearchCheckAnswer, SearchCheckQuestion, SearchCheckTotals } from '
 import { SEARCH_QUERY_MAX_CHARS } from '@goondocks/myco-shared/search-types';
 import { modelReadiness } from '../db/embeddings/status.js';
 import {
-  askSearchCheck, dueSearchCheck, finishSearchCheck, putOffSearchCheck, readSearchCheck, recordSearchPlace, removeSearchQuestion, saveSearchQuestion, startSearchCheck,
-  unaskedQuestions, type CheckDay, type StoredCheck, type StoredQuestion,
+  askSearchCheck, claimSearchCheck, continueSearchCheck, dueSearchCheck, finishSearchCheck, readSearchCheck, recordSearchPlace, removeSearchQuestion, saveSearchQuestion,
+  unaskedQuestions, waitSearchCheck, type CheckDay, type StoredCheck, type StoredQuestion,
 } from '../db/search/questions.js';
 import type { ProjectKey } from '../read/scope.js';
 import type { RelationalStore, ServerEnv } from './adapters.js';
@@ -25,12 +25,10 @@ import { resolveSemanticSearch } from './semantic-search.js';
 import { dayOf } from './storage-day.js';
 
 const DAY_MS = 24 * 3_600_000;
-/** The questions one step looks for before the wake moves on. */
-const QUESTIONS_PER_STEP = 5;
+/** The questions one step looks for. Each can ask a decision model ten times, and Cloudflare's free plan allows fifty outside calls a wake. */
+const QUESTIONS_PER_STEP = 2;
 /** How long a check waits before it tries again, for search by meaning or past a fault. */
 export const SEARCH_CHECK_RETRY_MS = 10 * 60_000;
-/** A check not finished in this long starts over, so one day's totals never mix two days' places. */
-const CHECK_STALE_MS = DAY_MS;
 /** How long after a question is added the next check comes, so questions added together are asked together. */
 const ADDED_DELAY_MS = 2 * 60_000;
 
@@ -57,11 +55,12 @@ function standingOf(question: StoredQuestion, answer: CurrentAnswer | null): Sea
 const ORDER = { missed: 0, gone: 1, unchecked: 2, found: 3 } as const satisfies Record<SearchQuestionStanding, number>;
 
 function checkStanding(check: StoredCheck | null, questions: readonly StoredQuestion[]): SearchCheckAnswer['check'] {
-  if (check === null) return { state: 'idle', done: 0, since: null };
+  const next = check?.due_at ?? null;
+  if (check === null) return { state: 'idle', done: 0, since: null, next };
   const done = check.check_id === null ? 0 : questions.filter((question) => question.check_id === check.check_id).length;
-  if (check.waiting_since !== null) return { state: 'waiting', done, since: check.waiting_since };
-  if (check.check_id !== null) return { state: 'running', done, since: check.started_at };
-  return check.asked_at === null ? { state: 'idle', done, since: null } : { state: 'asked', done, since: check.asked_at };
+  if (check.waiting_since !== null) return { state: 'waiting', done, since: check.waiting_since, next };
+  if (check.check_id !== null) return { state: 'running', done, since: check.started_at, next };
+  return check.asked_at === null ? { state: 'idle', done, since: null, next } : { state: 'asked', done, since: check.asked_at, next };
 }
 
 export async function searchCheck(db: RelationalStore, key: ProjectKey): Promise<SearchCheckAnswer> {
@@ -112,7 +111,7 @@ export const removeQuestion = async (env: ServerEnv, key: ProjectKey, id: string
 /** Asks for a check now and wakes the server; the check runs in the upkeep registry. */
 export async function requestSearchCheck(env: ServerEnv, key: ProjectKey, now: number): Promise<{ requested: true; joined: boolean } | SearchCheckRefusal> {
   const asked = await askSearchCheck(env.db, key, now);
-  if (asked === null) return refuse('no_questions', 'Nothing was checked: this project has no questions yet. Add one first.');
+  if (asked === null) return refuse('no_questions', 'Nothing was checked: this project is archived or has no questions yet. Add one first.');
   await env.wake?.().catch(() => undefined);
   return { requested: true, joined: asked.joined };
 }
@@ -143,43 +142,40 @@ async function lookFor(env: ServerEnv, key: ProjectKey, question: string, answer
 
 /**
  * One step of the check that has been due longest: it looks for a few of its questions and keeps each place as it is
- * found, so a wake that ends part-way loses none. It waits, keeping what it has, while the Project cannot be searched by meaning.
+ * found, so a wake that ends part-way loses none. It waits, keeping what it has, while the Project cannot be searched by
+ * meaning. A check left over from an earlier day starts over, so one day's totals never mix two days' places.
  */
 export async function runSearchCheck(env: ServerEnv, now: number): Promise<{ changed: number; more: boolean }> {
   const due = await dueSearchCheck(env.db, now);
   if (due === null) return { changed: 0, more: false };
-  const key = { projectId: due.project_id };
-  try {
-    return await stepOf(env, key, now);
-  } catch (error) {
-    // Another Project's check is not held behind this one's fault.
-    await putOffSearchCheck(env.db, key.projectId, now + SEARCH_CHECK_RETRY_MS, null);
-    throw error;
-  }
-}
-
-async function stepOf(env: ServerEnv, key: ProjectKey, now: number): Promise<{ changed: number; more: boolean }> {
-  const { projectId } = key;
-  const wait = async (changed: number) => {
-    await putOffSearchCheck(env.db, projectId, now + SEARCH_CHECK_RETRY_MS, now);
+  const projectId = due.project_id, key = { projectId };
+  const today = Math.floor(now / DAY_MS) * DAY_MS;
+  const checkId = await claimSearchCheck(env.db, projectId, { id: crypto.randomUUID(), now, day: today, until: now + SEARCH_CHECK_RETRY_MS });
+  if (checkId === null) return { changed: 0, more: true };
+  let changed = 0;
+  const wait = async () => {
+    await waitSearchCheck(env.db, projectId, checkId, now);
     return { changed, more: true };
   };
-  const checkId = await startSearchCheck(env.db, projectId, { id: crypto.randomUUID(), now, stale: now - CHECK_STALE_MS });
-  if (checkId === null) return { changed: 0, more: true };
-  if (!await searchesByMeaning(env, projectId, now)) return wait(0);
+  if (!await searchesByMeaning(env, projectId, now)) return wait();
   const questions = await unaskedQuestions(env.db, projectId, checkId, QUESTIONS_PER_STEP);
   const answers = await currentAnswers(env.db, key, questions);
-  let changed = 0;
   for (const [at, question] of questions.entries()) {
     const held = remainingInvocationBudget(env.db);
-    if (changed > 0 && held !== null && held.statements < CONTENT_WAKE_JOB_RESERVE) return { changed, more: true };
+    if (changed > 0 && held !== null && held.statements < CONTENT_WAKE_JOB_RESERVE) break;
     const answer = answers[at]!;
-    const found: Found | null = answer === null ? { outcome: 'gone', place: null } : await lookFor(env, key, question.question, answer, now);
-    if (found === null) return wait(changed);
+    let found: Found | null;
+    try {
+      found = answer === null ? { outcome: 'gone', place: null } : await lookFor(env, key, question.question, answer, now);
+    } catch (error) {
+      // The check goes on without a question that cannot be asked. A wake with nothing left to write with leaves it to the next.
+      await recordSearchPlace(env.db, projectId, checkId, question, { outcome: null, place: null }, now).catch(() => undefined);
+      throw error;
+    }
+    if (found === null) return wait();
     await recordSearchPlace(env.db, projectId, checkId, question, found, now);
     changed += 1;
   }
-  const today = Math.floor(now / DAY_MS) * DAY_MS;
-  await finishSearchCheck(env.db, projectId, checkId, { day: dayOf(now), now, next: today + DAY_MS });
+  if (!await finishSearchCheck(env.db, projectId, checkId, { day: dayOf(now), now, next: today + DAY_MS })) await continueSearchCheck(env.db, projectId, checkId, now);
   return { changed, more: true };
 }

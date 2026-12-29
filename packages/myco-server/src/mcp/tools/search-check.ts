@@ -8,14 +8,14 @@ import { toolOperation } from '../operation.js';
 
 /** The call that puts each refusal right. */
 const NEXT: Partial<Record<SearchCheckRefusal['code'], string>> = {
-  invalid_question: 'myco_spores {"op":"retrieval_question_add","question":"<the question>","answer_type":"spore","answer_id":"<id>"}',
-  question_too_long: 'myco_spores {"op":"retrieval_question_add","question":"<a shorter question>","answer_type":"spore","answer_id":"<id>"}',
-  too_many_questions: 'myco_spores {"op":"retrieval_question_remove","question_id":"<an id from retrieval_check>"}',
-  answer_required: 'myco_spores {"op":"retrieval_question_add","question":"<the question>","answer_type":"spore","answer_id":"<id>"}',
-  answer_not_found: 'myco_search {"query":"<words the answer uses>"}',
-  section_required: 'myco_search {"query":"<words the section uses>","type":"plan"}, then repeat this with answer_section set to that hit\'s section heading',
-  question_not_found: 'myco_cortex {"op":"retrieval_check"}',
-  no_questions: 'myco_spores {"op":"retrieval_question_add","question":"<the question>","answer_type":"spore","answer_id":"<id>"}',
+  invalid_question: 'myco_spores {"project":"<project id>","op":"retrieval_question_add","question":"<the question>","answer_type":"spore","answer_id":"<id>"}',
+  question_too_long: 'myco_spores {"project":"<project id>","op":"retrieval_question_add","question":"<a shorter question>","answer_type":"spore","answer_id":"<id>"}',
+  too_many_questions: 'myco_spores {"project":"<project id>","op":"retrieval_question_remove","question_id":"<an id from retrieval_check>"}',
+  answer_required: 'myco_spores {"project":"<project id>","op":"retrieval_question_add","question":"<the question>","answer_type":"spore","answer_id":"<id>"}',
+  answer_not_found: 'myco_search {"project":"<project id>","query":"<words the answer uses>"}',
+  section_required: 'myco_search {"project":"<project id>","query":"<words the section uses>","type":"plan"}, then repeat this with answer_section set to that hit\'s section heading',
+  question_not_found: 'myco_cortex {"project":"<project id>","op":"retrieval_check"}',
+  no_questions: 'myco_spores {"project":"<project id>","op":"retrieval_question_add","question":"<the question>","answer_type":"spore","answer_id":"<id>"}',
 };
 const withNext = <Result extends object>(result: Result | SearchCheckRefusal): Result | SearchCheckRefusal => {
   if (!isRefusal(result)) return result;

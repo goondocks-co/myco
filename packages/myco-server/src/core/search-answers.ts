@@ -11,11 +11,15 @@ import { sporeLine } from './spore-line.js';
 /** What answers a question now. A null `section` is the whole note or plan. */
 export interface CurrentAnswer { kind: SearchAnswerKind; id: string; title: string; section: string | null }
 
+/** How many replacements in a row are followed. A longer line counts as ended, so one answer cannot spend a wake's whole budget. */
+const REPLACEMENTS_FOLLOWED = 20;
+
 /** Every record reached from `ids` through `next`, each read once, so records that replace each other end the walk. */
 async function reached<Row extends { id: string }>(ids: readonly string[], load: (ids: readonly string[]) => Promise<Row[]>, next: (rows: readonly Row[]) => Promise<Iterable<string>>): Promise<Map<string, Row>> {
   const held = new Map<string, Row>();
   const seen = new Set(ids);
-  for (let wanted = [...seen]; wanted.length > 0;) {
+  let wanted = [...seen];
+  for (let step = 0; step <= REPLACEMENTS_FOLLOWED && wanted.length > 0; step += 1) {
     const found = await load(wanted);
     for (const row of found) held.set(row.id, row);
     wanted = [...new Set(await next(found))].filter((id) => !seen.has(id));

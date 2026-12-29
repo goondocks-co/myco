@@ -33,6 +33,8 @@ function searchCheckAnswers<Other extends z.ZodMiniType = never>(other?: Other) 
         done: z.int(),
         /** When it was asked for, started or began to wait. */
         since: z.nullable(z.number()),
+        /** When it next goes on or starts; null where the project has no check to come. */
+        next: z.nullable(z.number()),
       }),
     }),
     added: object({ id: z.string() }),

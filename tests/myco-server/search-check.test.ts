@@ -33,7 +33,6 @@ it('follows an answer through every replacement, tells one that is gone from a m
   const asked: string[] = [];
   const t = await checked({ last: 0.9, other: 0.8 }, (f) => {
     for (const id of ['first', 'second', 'last', 'other', 'retired', 'unseen']) f.spore(id, `What ${id} says`);
-    for (let i = 0; i < 25; i += 1) f.spore(`crowd-${i}`, 'The crowded lease and its renewal');
     f.plan('guide', '## Repair\nDrain the queue.\n## Setup\nEnable journals.');
   });
   try {
@@ -97,5 +96,38 @@ it('waits while the project cannot be searched by meaning, records nothing by wo
     expect(await t.read()).toMatchObject({ result: null, check: { state: 'waiting' }, questions: [{ standing: 'unchecked', place: null }] });
     await t.settle(NOW + SEARCH_CHECK_RETRY_MS);
     expect(await t.read()).toMatchObject({ result: { first: 1 }, check: { state: 'idle' }, questions: [{ standing: 'found', place: 1 }] });
+  } finally { t.f.sqlite.close(); }
+});
+
+it('goes on past a question that cannot be asked, and counts it in no total', async () => {
+  const t = await checked({ answer: 0.9 }, (f) => f.spore('answer', 'Renew it'));
+  try {
+    for (let i = 0; i < 7; i += 1) await t.add(`Question number${i}`, 'answer');
+    await t.now();
+    const broken = 'Question number3';
+    const env = { ...t.env, embeddingProvider: async () => ({ modelKey: 'placed-fixture', embed: async (text: string) => { if (text === broken) throw new Error('refused'); return [1, 0]; } }) } as unknown as ServerEnv;
+    let failed = 0;
+    for (let wake = 0; wake < 6; wake += 1) await t.settle(NOW + wake * SEARCH_CHECK_RETRY_MS, env).catch(() => { failed += 1; });
+    expect(failed).toBe(1);
+    const { questions, result, check } = await t.read();
+    expect(result).toMatchObject({ asked: 6, first: 6 });
+    expect(questions.find((row) => row.question === broken)).toMatchObject({ standing: 'unchecked', place: null });
+    expect(check.state).toBe('idle');
+  } finally { t.f.sqlite.close(); }
+});
+
+it('starts over on a new day, and neither shows nor takes a check in an archived project', async () => {
+  const t = await checked({ answer: 0.9 }, (f) => f.spore('answer', 'Renew it'));
+  try {
+    for (let i = 0; i < 7; i += 1) await t.add(`Question number${i}`, 'answer');
+    await t.now();
+    await runSearchCheck(t.env, NOW);
+    const { done } = (await t.read()).check;
+    const tomorrow = NOW + 86_400_000;
+    await runSearchCheck(t.env, tomorrow);
+    expect((await t.read()).check).toMatchObject({ state: 'running', done });
+    t.f.sqlite.run(`UPDATE projects SET archived_at=1 WHERE project_id='${PROJECT}'`);
+    await expect(t.now(tomorrow)).rejects.toThrow('no_questions');
+    expect((await t.read()).check).toEqual({ state: 'idle', done: 0, since: null, next: null });
   } finally { t.f.sqlite.close(); }
 });

@@ -29,12 +29,14 @@ const NEWEST_DAY = 'SELECT MAX(day) FROM search_check_days WHERE project_id=?1';
 
 const questions = read<[project: string], StoredQuestion>({ name: 'searchCheck.questions',
   sql: `SELECT ${QUESTION} FROM search_questions WHERE project_id=?1 ORDER BY question` });
-const check = read<[project: string], StoredCheck>({ name: 'searchCheck.check', sql: `SELECT ${CHECK} FROM search_checks WHERE project_id=?1` });
+/** A Project takes work until it is archived; an archived one has no check to show, ask for or run. */
+const LIVE = 'EXISTS (SELECT 1 FROM projects p WHERE p.project_id=c.project_id AND p.archived_at IS NULL)';
+const check = read<[project: string], StoredCheck>({ name: 'searchCheck.check', sql: `SELECT ${CHECK} FROM search_checks c WHERE project_id=?1 AND ${LIVE}` });
 const newestDay = read<[project: string], CheckDay>({ name: 'searchCheck.newestDay',
   sql: `SELECT ${DAY} FROM search_check_days WHERE project_id=?1 ORDER BY day DESC LIMIT 1` });
-/** The newest day at least a week before the newest one, and less than two. */
+/** The newest day that asked anything, at least a week before the newest one and less than two. */
 const weekBefore = read<[project: string], CheckDay>({ name: 'searchCheck.weekBefore',
-  sql: `SELECT ${DAY} FROM search_check_days WHERE project_id=?1 AND day<=date((${NEWEST_DAY}),'-7 days') AND day>date((${NEWEST_DAY}),'-14 days') ORDER BY day DESC LIMIT 1` });
+  sql: `SELECT ${DAY} FROM search_check_days WHERE project_id=?1 AND day<=date((${NEWEST_DAY}),'-7 days') AND day>date((${NEWEST_DAY}),'-14 days') AND asked>0 ORDER BY day DESC LIMIT 1` });
 
 export async function readSearchCheck(db: RelationalStore, { projectId }: ProjectKey) {
   const [asked, [state], [newest], [week]] = await readSet(db, questions.bind(projectId), check.bind(projectId), newestDay.bind(projectId), weekBefore.bind(projectId));
@@ -70,15 +72,14 @@ export async function removeSearchQuestion(db: RelationalStore, { projectId }: P
 }
 
 const askNow = write<[project: string, now: number], { project_id: string }>({ name: 'searchCheck.askNow',
-  sql: 'UPDATE search_checks SET asked_at=COALESCE(asked_at,?2),due_at=MIN(due_at,?2) WHERE project_id=?1 RETURNING project_id' });
-/** Asks for a check now: `joined` where one was already asked for or under way, null where the Project keeps no question. */
+  sql: `UPDATE search_checks AS c SET asked_at=COALESCE(asked_at,?2),due_at=MIN(due_at,?2) WHERE project_id=?1 AND ${LIVE} RETURNING project_id` });
+/** Asks for a check now: `joined` where one was already asked for or under way, null where the Project keeps no question or is archived. */
 export async function askSearchCheck(db: RelationalStore, { projectId }: ProjectKey, now: number): Promise<{ joined: boolean } | null> {
   const [before, asked] = await commit(db, check.bind(projectId), askNow.bind(projectId, now));
   const [held] = before.results;
   return held === undefined || asked.results.length === 0 ? null : { joined: held.asked_at !== null || held.check_id !== null };
 }
 
-const LIVE = 'EXISTS (SELECT 1 FROM projects p WHERE p.project_id=c.project_id AND p.archived_at IS NULL)';
 const longestDue = read<[now: number], StoredCheck>({ name: 'searchCheck.longestDue',
   sql: `SELECT ${CHECK} FROM search_checks c WHERE due_at<=?1 AND ${LIVE} ORDER BY due_at,project_id LIMIT 1` });
 /** The check that has been due longest at `now`, in a Project that takes work. */
@@ -89,30 +90,38 @@ const askedAndDue = read<[now: number], { found: number }>({ name: 'searchCheck.
 /** Whether a check a person asked for, or one under way, can go on at `now`. One that waits for search by meaning holds nothing awake. */
 export const searchCheckAwaited = async (db: RelationalStore, now: number) => await first(db, askedAndDue.bind(now)) !== null;
 
-const start = write<[project: string, id: string, now: number, stale: number], { check_id: string }>({ name: 'searchCheck.start',
-  sql: `UPDATE search_checks SET check_id=CASE WHEN check_id IS NULL OR started_at<=?4 THEN ?2 ELSE check_id END,
-    started_at=CASE WHEN check_id IS NULL OR started_at<=?4 THEN ?3 ELSE started_at END WHERE project_id=?1 RETURNING check_id` });
-/** The id of the Project's check: the one under way, or `id` where there is none or it began before `stale`. */
-export const startSearchCheck = async (db: RelationalStore, projectId: string, { id, now, stale }: { id: string; now: number; stale: number }) =>
-  (await first(db, start.bind(projectId, id, now, stale)))?.check_id ?? null;
+const claim = write<[project: string, id: string, now: number, day: number, until: number], { check_id: string }>({ name: 'searchCheck.claim',
+  sql: `UPDATE search_checks SET due_at=?5,check_id=CASE WHEN check_id IS NULL OR started_at<?4 THEN ?2 ELSE check_id END,
+    started_at=CASE WHEN check_id IS NULL OR started_at<?4 THEN ?3 ELSE started_at END WHERE project_id=?1 AND due_at<=?3 RETURNING check_id` });
+/**
+ * Takes the Project's next step: the id of the check under way, or `id` where there is none or it began before `day`.
+ * The check is due again only at `until`, so a step that fails, however it fails, has already given way. Null where another took it.
+ */
+export const claimSearchCheck = async (db: RelationalStore, projectId: string, { id, now, day, until }: { id: string; now: number; day: number; until: number }) =>
+  (await first(db, claim.bind(projectId, id, now, day, until)))?.check_id ?? null;
+
+const goOn = write<[project: string, check: string, now: number]>({ name: 'searchCheck.goOn', sql: 'UPDATE search_checks SET due_at=?3 WHERE project_id=?1 AND check_id=?2' });
+/** Makes the check due at once, after a step that left questions to ask. */
+export const continueSearchCheck = (db: RelationalStore, projectId: string, checkId: string, now: number) => commit(db, goOn.bind(projectId, checkId, now));
 
 const unasked = read<[project: string, check: string, limit: number], StoredQuestion>({ name: 'searchCheck.unasked',
   sql: `SELECT ${QUESTION} FROM search_questions WHERE project_id=?1 AND check_id IS NOT ?2 ORDER BY id LIMIT ?3` });
 export const unaskedQuestions = (db: RelationalStore, projectId: string, checkId: string, limit: number) => rows(db, unasked.bind(projectId, checkId, limit));
 
-type PlaceSlots = [project: string, check: string, id: string, outcome: StoredOutcome, place: number | null, now: number, answer: string, section: string | null];
+type PlaceSlots = [project: string, check: string, id: string, outcome: StoredOutcome | null, place: number | null, now: number, kind: SearchAnswerKind, answer: string, section: string | null];
 const recordPlace = write<PlaceSlots>({ name: 'searchCheck.recordPlace',
-  sql: `UPDATE search_questions SET check_id=?2,outcome=?4,place=?5,checked_at=?6 WHERE project_id=?1 AND id=?3 AND answer_id=?7 AND answer_section IS ?8
+  sql: `UPDATE search_questions SET check_id=?2,outcome=?4,place=?5,checked_at=?6 WHERE project_id=?1 AND id=?3 AND answer_kind=?7 AND answer_id=?8 AND answer_section IS ?9
     AND EXISTS (SELECT 1 FROM search_checks WHERE project_id=?1 AND check_id=?2)` });
 const endWait = write<[project: string, check: string]>({ name: 'searchCheck.endWait',
   sql: 'UPDATE search_checks SET waiting_since=NULL WHERE project_id=?1 AND check_id=?2 AND waiting_since IS NOT NULL' });
-export const recordSearchPlace = (db: RelationalStore, projectId: string, checkId: string, { id, answer_id, answer_section }: StoredQuestion, found: { outcome: StoredOutcome; place: number | null }, now: number) =>
-  commit(db, recordPlace.bind(projectId, checkId, id, found.outcome, found.place, now, answer_id, answer_section), endWait.bind(projectId, checkId));
+/** Keeps where a question's answer came; no outcome is a question this check could not ask, which counts in no total. */
+export const recordSearchPlace = (db: RelationalStore, projectId: string, checkId: string, { id, answer_kind, answer_id, answer_section }: StoredQuestion, found: { outcome: StoredOutcome | null; place: number | null }, now: number) =>
+  commit(db, recordPlace.bind(projectId, checkId, id, found.outcome, found.place, now, answer_kind, answer_id, answer_section), endWait.bind(projectId, checkId));
 
-const wait = write<[project: string, until: number, since: number | null]>({ name: 'searchCheck.wait',
-  sql: 'UPDATE search_checks SET due_at=?2,waiting_since=CASE WHEN ?3 IS NULL THEN waiting_since ELSE COALESCE(waiting_since,?3) END WHERE project_id=?1' });
-/** Puts the Project's check off until `until`, keeping what it has measured; `since` marks it as waiting for search by meaning. */
-export const putOffSearchCheck = (db: RelationalStore, projectId: string, until: number, since: number | null) => commit(db, wait.bind(projectId, until, since));
+const wait = write<[project: string, check: string, now: number]>({ name: 'searchCheck.wait',
+  sql: 'UPDATE search_checks SET waiting_since=COALESCE(waiting_since,?3) WHERE project_id=?1 AND check_id=?2' });
+/** Marks the check as waiting for search by meaning, keeping what it has measured. */
+export const waitSearchCheck = (db: RelationalStore, projectId: string, checkId: string, now: number) => commit(db, wait.bind(projectId, checkId, now));
 
 const ALL_ASKED = `EXISTS (SELECT 1 FROM search_checks WHERE project_id=?1 AND check_id=?2)
   AND NOT EXISTS (SELECT 1 FROM search_questions WHERE project_id=?1 AND check_id IS NOT ?2)`;

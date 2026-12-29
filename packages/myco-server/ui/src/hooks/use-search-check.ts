@@ -2,17 +2,23 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { SearchAnswerKind } from '@goondocks/myco-shared/search-check';
 import type { SearchCheckAnswer } from '@goondocks/myco-shared/search-check-contract';
 import { deleteJson, fetchJson, postJson } from '../lib/api';
-import { live } from '../lib/live';
+import { live, MOVING_MS, QUICK_MS } from '../lib/live';
 
 const base = (projectId: string) => `/api/projects/${encodeURIComponent(projectId)}/search-check`;
 const key = (projectId: string) => ['search-check', projectId] as const;
 
-/** A project's kept questions with where search finds each answer; read again often only while a check a person can see is under way. */
+/** When the answer goes stale by time: at once while a check runs, else when the next one is due. */
+function staleAt({ state, next }: SearchCheckAnswer['check']): number | null {
+  if (state === 'asked' || state === 'running') return Date.now() + QUICK_MS;
+  return next === null ? null : Math.max(next, Date.now()) + MOVING_MS;
+}
+
+/** A project's kept questions with where search finds each answer. */
 export function useSearchCheck(projectId: string) {
   return useQuery({
     queryKey: key(projectId),
     queryFn: ({ signal }) => fetchJson<SearchCheckAnswer>(base(projectId), signal),
-    ...live<SearchCheckAnswer>({ whileMoving: (answer) => answer?.check.state === 'asked' || answer?.check.state === 'running', quick: true }),
+    ...live<SearchCheckAnswer>({ follows: ['knowledge'], until: (answer) => answer === undefined ? null : staleAt(answer.check) }),
   });
 }
 
