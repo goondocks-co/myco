@@ -87,6 +87,22 @@ describe('a runner and the release its server runs', () => {
   });
 });
 
+describe('the list of releases', () => {
+  it('is read again behind a first page that has not changed, where that page alone did not settle it', async () => {
+    const others = Array.from({ length: 100 }, (_, n) => ({ tag_name: `other/v1.0.${n}`, prerelease: false, assets: [] }));
+    let out = false;
+    const f = fixture('later-page', { fetch: (async (url, init) => {
+      if (!String(url).includes('page=2')) return new Headers(init?.headers).has('if-none-match') ? new Response(null, { status: 304 }) : Response.json(others, { headers: { etag: 'first' } });
+      return Response.json(out ? [{ tag_name: `myco/v${to}`, prerelease: true, assets: [{ name: 'myco-darwin-arm64', browser_download_url: 'https://fixture.invalid/binary' }, { name: 'SHA256SUMS', browser_download_url: 'https://fixture.invalid/sums' }] }] : []);
+    }) as typeof fetch });
+    // The runner's own look, hours apart: one a person asks for reads the whole list anyway.
+    expect(await turn(f, f.controller, { release: to })).toBe('continue');
+    out = true;
+    f.time.now += 86_400_000;
+    expect(await turn(f, f.controller, { release: to })).toBe('restart');
+  });
+});
+
 describe('runner update execution availability', () => {
 
   it('contacts during a trickling release, cleans up at the ceiling, retries later and hands off the completed release', async () => {
