@@ -73,7 +73,7 @@ export async function setAppearance(context: BrowserContext, mode: Mode): Promis
 export interface PageWatch {
   consoleErrors: string[];
   failedRequests: string[];
-  /** Correlates cancellations with a test action; the action must await its destination route. */
+  /** Correlates cancellations with a test action; the action must await its destination. A page left for one whose code still loads goes on asking after the address changed, so await what the destination shows. */
   navigate(action: () => Promise<unknown>): Promise<void>;
 }
 
@@ -84,9 +84,13 @@ export function watchPage(page: Page): PageWatch {
     failedRequests: [],
     async navigate(action) {
       if (actionEpoch !== undefined) throw new Error('navigation actions must not overlap');
-      actionEpoch = navigationEpoch;
+      const from = actionEpoch = navigationEpoch;
       try {
         await action();
+        // Asked after the address changed and cancelled before the action ended: the page that was left asked it.
+        if (navigationEpoch > from) for (const abort of pendingAborts.reverse()) {
+          if (abort.epoch === navigationEpoch && abort.failures === watch.failedRequests) watch.failedRequests.splice(abort.index, 1);
+        }
       } finally {
         actionEpoch = undefined;
         pendingAborts.length = 0;

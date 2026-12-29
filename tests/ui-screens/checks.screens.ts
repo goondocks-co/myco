@@ -194,6 +194,24 @@ test('watchPage retains a genuine abort when navigation cancels the same URL aga
   expect(watch.failedRequests).toEqual([`GET ${origin}/pending: net::ERR_ABORTED`]);
 });
 
+test('watchPage stays quiet when the page being left asks after the commit and is cancelled as its destination shows', async ({ page }) => {
+  const watch = watchPage(page);
+  await page.goto(origin);
+  await watch.navigate(async () => {
+    const failed = page.waitForEvent('requestfailed');
+    const started = page.waitForRequest(`${origin}/pending`);
+    await page.evaluate(`
+      history.pushState({}, '', '/destination');
+      window.leaving = new AbortController();
+      void fetch('/pending', { signal: window.leaving.signal }).catch(() => undefined);
+    `);
+    await started;
+    await page.evaluate('window.leaving.abort()');
+    expect((await failed).failure()?.errorText).toBe('net::ERR_ABORTED');
+  });
+  expectQuiet(watch);
+});
+
 test('watchPage reports an old request aborted after two navigation commits', async ({ page }) => {
   const watch = watchPage(page);
   const started = page.waitForRequest(`${origin}/pending`);

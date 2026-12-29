@@ -140,8 +140,8 @@ test('run task names link to their task card', async ({ browser }) => {
     await watch.navigate(async () => {
       await link.click();
       await expect(page).toHaveURL(/\/work\/tasks#canopy-map$/);
+      await expect(page.locator('article[data-task="canopy-map"]')).toBeInViewport();
     });
-    await expect(page.locator('article[data-task="canopy-map"]')).toBeInViewport();
     expectQuiet(watch);
   } finally { await context.close(); }
 });
