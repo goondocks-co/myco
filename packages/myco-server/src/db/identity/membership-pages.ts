@@ -15,6 +15,8 @@ export interface MembershipRow {
   via: typeof membershipStart.values[number];
   addedBy: string;
   addedAt: number;
+  /** Names this membership among all the person has had there: what ending it asks for. */
+  startRevision: number;
 }
 
 interface PairKey { memberId: string; projectId: string }
@@ -28,7 +30,7 @@ export function decodePair(cursor: string): PairKey | null {
 const encodePair = ({ memberId, projectId }: PairKey): string => `${memberId}:${projectId}`;
 
 const columns = `SELECT c.member_id AS memberId,m.revoked_at AS memberRevokedAt,
-    c.project_id AS projectId,p.name AS projectName,p.archived_at AS projectArchivedAt,c.via,c.added_by AS addedBy,c.added_at AS addedAt`;
+    c.project_id AS projectId,p.name AS projectName,p.archived_at AS projectArchivedAt,c.via,c.added_by AS addedBy,c.added_at AS addedAt,c.start_revision AS startRevision`;
 const beside = 'JOIN members m ON m.id=c.member_id JOIN projects p ON p.project_id=c.project_id';
 const everyone = read<[member: string, project: string, limit: number], MembershipRow>({
   name: 'membershipPage.all', sql: `${columns} FROM project_memberships c ${beside}

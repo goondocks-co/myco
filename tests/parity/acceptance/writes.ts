@@ -15,7 +15,7 @@ import { documentsPublished, MEMBER_ID, memberHeadersFor, waitFor, type ParityTa
 import { revisionHeaders } from '../settings-revision.ts';
 import type { Case } from './cases.ts';
 import type { Answer } from './compare.ts';
-import { confined, reportRepository, standing, toolNamed, type PersonaName } from './personas.ts';
+import { addTo, confined, reportRepository, standing, startIn, toolNamed, type PersonaName } from './personas.ts';
 import type { Ask, Asked } from './values.ts';
 import { agentTest, cardsOf, curationAnswer, inProject, mapOf, offer, posted, register, rootKey, session, set, settledSignIn, STATE_KEY, testsLogins, TITLES_ON_RUNNERS, type Task } from './worlds.ts';
 
@@ -189,6 +189,13 @@ const GIVEN: Record<string, Writing> = {
   'POST /api/projects/{projectId}/own-sessions/deletion': { needs: begun, ask: (_, { sessionId }) => ({ body: { sessionIds: [sessionId] } }) },
   ...alike(['POST /api/members/{memberId}/revoke', 'POST /api/members/{memberId}/link-github'], { needs: joined }),
   ...alike(['PUT /members/projects/{projectId}/members/{memberId}', 'PUT /api/projects/{projectId}/members/{memberId}'], { needs: linked }),
+  'DELETE /api/projects/{projectId}/members/{memberId}': {
+    needs: async asked => { const { memberId } = await linked(asked); await addTo(asked.target, memberId!, asked.project); return { memberId: memberId!, startRevision: String(await startIn(asked.target, memberId!, asked.project)) }; },
+    ask: (_, { startRevision, ...path }) => ({ path, body: { startRevision: Number(startRevision) } }) },
+  'DELETE /api/projects/{projectId}/membership': {
+    needs: async ({ target, persona, project }) => ({ startRevision: String(await startIn(target, persona.own.memberId, project)) }),
+    ask: (_, { startRevision }) => ({ body: { startRevision: Number(startRevision) } }),
+    undo: ({ target, persona, project }) => addTo(target, persona.own.memberId, project) },
   'POST /api/projects/{projectId}/members/{memberId}/held-work/dismiss': { needs: heldPerson },
   ...alike(['POST /api/projects/{projectId}/grants/{grantId}/rotate', 'POST /api/projects/{projectId}/grants/{grantId}/revoke'], { needs: grant }),
   ...alike(['POST /api/uncaptured/{machineId}/{rootKey}/dismiss', 'POST /api/uncaptured/{machineId}/{rootKey}/restore'], { needs: reported }),

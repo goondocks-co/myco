@@ -1,6 +1,6 @@
 /** Who is in which project on every page that shows it, against a server that keeps what it is told. */
 import { afterEach, expect, it } from 'bun:test';
-import { PROJECT_MEMBER_GONE, PROJECT_MEMBER_REFUSALS } from '@goondocks/myco-shared/vocabulary';
+import { PROJECT_EXIT_REFUSALS, PROJECT_MEMBER_GONE, PROJECT_MEMBER_REFUSALS } from '@goondocks/myco-shared/vocabulary';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -19,21 +19,22 @@ const originalFetch = globalThis.fetch;
 afterEach(() => { cleanup(); globalThis.fetch = originalFetch; });
 
 /** A server whose people are placed: Lin in Atlas and the archived Retired, the removed Olga in Atlas, and Sam, an admin, in none. */
-function deployment(phase = 'complete') {
-  const held = [[LIN, ATLAS], [LIN, RETIRED], [OLD, ATLAS]].map(([memberId, projectId]) => ({ memberId: memberId!, projectId: projectId!, via: 'upgrade', addedBy: 'mem_harness', addedAt: NOW - 3 * DAY }));
+function deployment(phase = 'complete', viewer: { id: string; label: string; role: 'admin' | 'member' } = { id: ADA, label: 'Ada', role: 'admin' }) {
+  const held = [[LIN, ATLAS], [LIN, RETIRED], [OLD, ATLAS]].map(([memberId, projectId]) => ({ memberId: memberId!, projectId: projectId!, via: 'upgrade', addedBy: 'mem_harness', addedAt: NOW - 3 * DAY, startRevision: 4 }));
   const answered = { refusal: null as Response | null, dismissedAt: null as number | null, sent: [] as string[], waiting: [] as { memberId: string; projectId: string }[] };
   const member = (id: string, label: string, role: string, over = {}) => ({ id, label, role, effectiveRole: id === ADA ? 'owner' : role, roleRevision: '1', linked: true, createdAt: 0, revokedAt: null, revokedBy: null, liveMachines: 1, projects: held.filter((row) => row.memberId === id).length, ...over });
   const rows = (keep: (row: typeof held[number]) => boolean) => ({ cursor: null, rows: held.filter(keep).map((row) => ({ ...row, projectName: NAMES[row.projectId], projectArchivedAt: row.projectId === RETIRED ? NOW : null, memberRevokedAt: row.memberId === OLD ? NOW : null })) });
   const facts = () => ({ generation: 2, people: 2, projects: 2, unresolved: 4, endedSignIns: 12, endedCodes: 1 });
   const unresolved: Record<string, object[]> = { sessions: [{ key: [ATLAS, 's 1'], projectId: ATLAS, projectName: 'Atlas' }], project_remotes: [{ key: ['github.com/acme/gadget'], projectId: null, projectName: null }] };
   const answers: Record<string, (url: URL) => unknown> = {
-    '/auth/me': () => dashboardMe({ sub: '1', login: 'ada', owner: true, member: { id: ADA, label: 'Ada', role: 'admin' } }),
+    '/auth/me': () => dashboardMe({ sub: '1', login: 'ada', owner: viewer.id === ADA, member: viewer }),
     '/api/setup': () => ({ scope: 'deployment', complete: true, completedAt: 1 }),
     '/api/projects': () => ({ projects: Object.entries(NAMES).map(([projectId, name]) => ({ projectId, name, createdAt: 0, sessionCount: 1, lastActivityAt: NOW, archivedAt: projectId === RETIRED ? NOW : null, archivedBy: null })) }),
     '/api/members': () => ({ members: [member(ADA, 'Ada', 'admin'), member(LIN, 'Lin', 'member'), member(SAM, 'Sam', 'admin'), member(OLD, 'Olga', 'admin', { revokedAt: NOW, awaitingAdmission: true })] }),
     '/api/placement': () => ({ ...facts(), phase, completedAt: NOW, unresolvedBySource: { sessions: 1, project_remotes: 1, member_credentials: 2, spores: 0 }, dismissedAt: answered.dismissedAt, dismissedBy: answered.dismissedAt && SAM }),
     '/api/placement/unresolved': (url) => ({ rows: unresolved[url.searchParams.get('source')!], cursor: null }),
     '/api/memberships': (url) => rows((row) => !url.searchParams.has('member') || row.memberId === url.searchParams.get('member')),
+    '/api/memberships/mine': () => rows((row) => row.memberId === viewer.id),
     [`/api/projects/${ATLAS}/members`]: () => rows((row) => row.projectId === ATLAS),
     [`/api/projects/${RETIRED}/members`]: () => rows((row) => row.projectId === RETIRED),
     '/api/attention': () => ({ items: phase === 'fresh' ? [{ kind: 'people_in_no_project', tone: 'warn', people: 1 }] : answered.dismissedAt === null ? [{ kind: 'people_placed', tone: 'warn', ...facts() }] : answered.waiting, unavailable: [] }),
@@ -47,10 +48,17 @@ function deployment(phase = 'complete') {
       answered.waiting = answered.waiting.filter((item) => item !== waits);
       return Response.json({});
     }
+    const exit = init?.method === 'DELETE' ? /^\/api\/projects\/([^/]+)\/member(?:ship|s\/([^/]+))$/.exec(url.pathname) : null;
+    if (exit !== null) {
+      answered.sent.push(`DELETE ${url.pathname} ${String(init?.body)}`);
+      if (answered.refusal !== null) return answered.refusal;
+      held.splice(held.findIndex((row) => row.projectId === exit[1] && row.memberId === (exit[2] ?? viewer.id)), 1);
+      return Response.json({ ended: {} });
+    }
     if (init?.method === 'PUT' || url.pathname === '/api/placement/dismiss' || url.pathname.endsWith('/role')) {
       answered.sent.push(`${url.pathname} ${String(init?.body)}`);
       if (answered.refusal !== null) return answered.refusal;
-      if (add) held.push({ memberId: add[2]!, projectId: add[1]!, via: 'add', addedBy: ADA, addedAt: NOW });
+      if (add) held.push({ memberId: add[2]!, projectId: add[1]!, via: 'add', addedBy: ADA, addedAt: NOW, startRevision: 5 });
       else answered.dismissedAt = NOW;
       return Response.json({});
     }
@@ -83,7 +91,7 @@ it('adds a person from their menu, keeping a refusal in the dialog, and counts t
   expect(screen.getByRole('link', { name: /Review who is in which project/ }).getAttribute('href')).toBe('/settings/people/projects');
   let dialog = await manage('Lin', 'Projects');
   expect(within(await within(dialog).findByRole('list', { name: 'Projects' })).getAllByRole('listitem').map((row) => row.textContent)).toEqual([
-    'AtlasPlaced by Myco from recorded work 3 days ago', 'Retired (archived)Placed by Myco from recorded work 3 days ago']);
+    'AtlasPlaced by Myco from recorded work 3 days agoRemove', 'Retired (archived)Placed by Myco from recorded work 3 days agoRemove']);
   press(dialog, 'Add to a project');
   dialog = await screen.findByRole('dialog', { name: 'Add to a project' });
   fireEvent.click(await within(dialog).findByRole('combobox', { name: /^Project/ }));
@@ -153,4 +161,66 @@ it('asks an admin about each person whose work is held, and adds or dismisses th
   fireEvent.click((await row('A teammate isn’t in Ledger, so their work there is held')).getByRole('button', { name: 'Dismiss' }));
   await waitFor(() => expect(screen.queryByText(/so their work there is held/)).toBeNull());
   expect(server.sent).toEqual([...Array(2).fill(`PUT /api/projects/${LEDGER}/members/${LIN}`), `POST /api/projects/${LEDGER}/members/${SAM}/held-work/dismiss`]);
+});
+
+it('takes a person out from the project’s people and from their own projects, saying what happens and keeping a refusal in the dialog', async () => {
+  const server = deployment();
+  mount(`/p/${ATLAS}/settings`);
+  const people = await screen.findByRole('group', { name: 'People' });
+  await within(people).findByText('Lin');
+  // Nobody is offered to take out a person the server already removed.
+  expect(within(people).getAllByRole('button').map((button) => button.getAttribute('aria-label') ?? button.textContent)).toEqual(['Remove Lin', 'Add a person']);
+  press(people, 'Remove Lin');
+  let dialog = await screen.findByRole('dialog', { name: 'Remove Lin from Atlas?' });
+  for (const said of [/stop seeing this project at once/, /machines stop sending/, /already sent stays/, /admin can add them again/]) expect(dialog.textContent).toMatch(said);
+  server.refusal = refused(409, 'revision_conflict');
+  press(dialog, 'Remove from project');
+  await waitFor(() => expect(within(dialog).getByRole('alert').textContent).toBe(PROJECT_EXIT_REFUSALS.revision_conflict));
+  server.refusal = null;
+  press(dialog, 'Remove from project');
+  await waitFor(() => expect(within(people).queryByText('Lin')).toBeNull());
+  expect(screen.queryByRole('dialog')).toBeNull();
+  cleanup();
+
+  mount('/settings/people');
+  dialog = await manage('Lin', 'Projects');
+  fireEvent.click(await within(dialog).findByRole('button', { name: 'Remove from Retired' }));
+  dialog = await screen.findByRole('dialog', { name: 'Remove Lin from Retired?' });
+  expect(dialog.textContent).toMatch(/once the project is unarchived/);
+  press(dialog, 'Remove from project');
+  await waitFor(() => expect(screen.getByRole('list', { name: 'Members' }).textContent).toContain('Lin · MemberSigns in with GitHub · 1 machine · in no project'));
+  expect(new Set(server.sent)).toEqual(new Set([ATLAS, RETIRED].map((project) => `DELETE /api/projects/${project}/members/${LIN} {"startRevision":4}`)));
+});
+
+it('says an admin taken out still sees the project', async () => {
+  const server = deployment();
+  mount('/settings/people');
+  let dialog = await manage('Sam', 'Projects');
+  press(dialog, 'Add to a project');
+  dialog = await screen.findByRole('dialog', { name: 'Add to a project' });
+  fireEvent.click(await within(dialog).findByRole('combobox', { name: /^Project/ }));
+  fireEvent.click(await screen.findByRole('option', { name: 'Atlas' }));
+  press(dialog, 'Add');
+  await waitFor(() => expect(server.sent).toHaveLength(1));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  dialog = await manage('Sam', 'Projects');
+  fireEvent.click(await within(dialog).findByRole('button', { name: 'Remove from Atlas' }));
+  dialog = await screen.findByRole('dialog', { name: 'Remove Sam from Atlas?' });
+  expect(dialog.textContent).toMatch(/They are an admin, so they still see this project/);
+  expect(dialog.textContent).not.toMatch(/stop seeing/);
+});
+
+it('lists a member their own projects and lets them leave one, with what to do first', async () => {
+  const server = deployment('complete', { id: LIN, label: 'Lin', role: 'member' });
+  mount('/settings/people');
+  const mine = await screen.findByRole('group', { name: 'Your projects' });
+  await within(mine).findByText('Atlas');
+  expect(within(mine).getAllByRole('button').map((button) => button.getAttribute('aria-label'))).toEqual(['Leave Atlas', 'Leave Retired']);
+  press(mine, 'Leave Atlas');
+  const dialog = await screen.findByRole('dialog', { name: 'Leave Atlas?' });
+  expect(dialog.textContent).toMatch(/You stop seeing this project at once.*To delete sessions that are only yours, do that first/);
+  expect(within(dialog).getByRole('link', { name: 'do that first' }).getAttribute('href')).toBe(`/p/${ATLAS}/sessions`);
+  press(dialog, 'Leave project');
+  await waitFor(() => expect(within(mine).queryByText('Atlas')).toBeNull());
+  expect(server.sent).toEqual([`DELETE /api/projects/${ATLAS}/membership {"startRevision":4}`]);
 });

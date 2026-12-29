@@ -77,7 +77,7 @@ Live members share capture and intelligence in the Projects they are in; admins 
 _Avoid_: Treating a joined member as an administrator or deriving authority from runtime location
 
 **Project Membership (2.0)**:
-A person's place in one Project, held by a live member who created it or was added to it by an admin. It opens that Project's shared intelligence to them, and nothing of any other Project. An admin sees every Project without one.
+A person's place in one Project, held by a live member who created it or was added to it by an admin, until they leave or an admin takes them out. It opens that Project's shared intelligence to them, and nothing of any other Project. An admin sees every Project without one.
 A person who names a repository that another Project holds is told it is held, never by which Project. An admin is told who and which Project.
 _Avoid_: Deployment-wide sharing, or telling a member the name, id or people of a Project they are not in
 

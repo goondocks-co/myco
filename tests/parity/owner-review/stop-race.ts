@@ -12,7 +12,7 @@ import type { PreparedStatement, RelationalStore } from '../../../packages/myco-
 
 const STOP_WRITE = /^UPDATE member_credentials SET revoked_at\s*=/i;
 
-/** A change no route makes yet, made on the serving store by the test that needs it. */
+/** A change made on the serving store by the test that needs it: where no route makes it, or in front of a write. */
 export type Standing =
   | { change: 'remove'; memberId: string; projectId: string }
   | { change: 'demote'; memberId: string }
@@ -23,7 +23,7 @@ export type Standing =
 async function changeStanding(db: RelationalStore, standing: Standing): Promise<void> {
   const now = Date.now();
   switch (standing.change) {
-    // Replaced by the route that removes a person from a Project, when that route lands.
+    // Stays: a person leaves a Project in front of a write only where the test puts it there.
     case 'remove': {
       const held = await db.prepare(`SELECT m.membership_revision AS revision, c.start_revision AS startRevision
         FROM members m JOIN project_memberships c ON c.member_id = m.id WHERE m.id = ?1 AND c.project_id = ?2`)

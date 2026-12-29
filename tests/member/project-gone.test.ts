@@ -1,4 +1,6 @@
 import { enterProjects } from '../myco-server/helpers/projects.js';
+import worker from '@myco-server-worker/index.js';
+import { MEMBER_SUB, OWNER_ENV, ownerCookie } from '../myco-server/helpers/owner.js';
 import { execFileSync } from 'node:child_process';
 import { afterEach, beforeEach, expect, it } from 'bun:test';
 import fs from 'node:fs';
@@ -119,6 +121,41 @@ it('connects the folder again and sends what it held once the person is added, a
   expect(readRegistryEntry(entry.root, home)).toMatchObject({ projectId, tokenId });
   expect(env.sqlite.query('SELECT session_id FROM sessions').all()).toEqual([{ session_id: session }]);
   expect(readRegistryEntry(left.root, home)).toBeNull();
+});
+
+it('stops sending once an administrator takes the person out, keeps what it had not sent, and sends it when they are added again', async () => {
+  const { env } = rig;
+  grant();
+  env.sqlite.run("UPDATE members SET role='member' WHERE id='mem_machine_1'");
+  await enterProjects(env.db, 'mem_machine_1', projectId);
+  expect((await drain()).acked).toBe(1);
+  const stored = () => env.sqlite.query('SELECT session_id,event_id FROM events ORDER BY event_id').all();
+  const sent = stored();
+  env.sqlite.run("UPDATE members SET github_id=?,role='admin' WHERE id='mem_machine_2'", [MEMBER_SUB]);
+  const change = async (method: string, body: object) => (await worker.fetch(new Request(`https://s/api/projects/${projectId}/members/mem_machine_1`, { method, body: JSON.stringify(body),
+    headers: { cookie: await ownerCookie(env.db, Date.now(), MEMBER_SUB), origin: 'https://s', 'content-type': 'application/json', 'cf-connecting-ip': '1.2.3.4' } }), { ...env.env, ...OWNER_ENV })).status;
+  expect(await change('DELETE', { startRevision: 1 })).toBe(200);
+
+  append(spool, 'sess_later');
+  const unsent = spool.readRecords('sess_later');
+  const later = () => spool.drainSession('sess_later', new ServerClient(entry, rig.fetch, { mycoHome: home }), unboundedBudget(), { force: true });
+  expect((await later()).endedBy).toBe('retired');
+  expect([readRegistryEntry(entry.root, home), spool.readRecords('sess_later'), stored()]).toEqual([null, unsent, sent]);
+
+  expect(await change('PUT', {})).toBe(200);
+  await runHook('user-prompt-submit', { ...input('sess_added'), hook_event_name: 'UserPromptSubmit', prompt: 'sample' },
+    { fetch: rig.fetch, helpers: 'run', now: () => Date.now() + 3 * 60_000 });
+  expect(readRegistryEntry(entry.root, home)).toMatchObject({ projectId });
+  expect(env.sqlite.query("SELECT session_id FROM sessions WHERE session_id='sess_later'").all()).toHaveLength(1);
+});
+
+it('stops sending from a sandbox whose sign-in ended with its Project, and tries nothing again', async () => {
+  rig.env.sqlite.run('UPDATE member_credentials SET bound_project_id=?, binding_ended_at=1 WHERE id=?', [projectId, rig.tokenId]);
+  const spy = recordingFetch(rig.fetch), kept = spool.readRecords(session);
+  expect((await drain(spool, entry, spy.fetch)).endedBy).toBe('retired');
+  const sent = spy.requests.length;
+  expect((await drain(spool, entry, spy.fetch)).endedBy).toBe('retired');
+  expect([spy.requests.length, spool.readRecords(session)]).toEqual([sent, kept]);
 });
 
 it('a late refusal cannot undo a fresh join with the same credential', async () => {

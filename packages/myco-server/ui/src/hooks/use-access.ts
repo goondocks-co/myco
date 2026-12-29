@@ -1,8 +1,8 @@
-import { identityLinkRefusal, PLACEMENT_CHANGED, PLACEMENT_UNFINISHED, PROJECT_MEMBER_GONE, PROJECT_MEMBER_REFUSALS, projectMemberRefusal, revokeMemberRefusal } from '@goondocks/myco-shared/vocabulary';
+import { identityLinkRefusal, PLACEMENT_CHANGED, PLACEMENT_UNFINISHED, PROJECT_EXIT_REFUSALS, PROJECT_MEMBER_GONE, PROJECT_MEMBER_REFUSALS, projectExitRefusal, projectMemberRefusal, revokeMemberRefusal } from '@goondocks/myco-shared/vocabulary';
 import { queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
-import { ApiError, fetchEveryPage, refusedWords, patchJson, postJson, putJson } from '../lib/api';
-import type { InvitationsAnswer, MemberRow, MembersAnswer, MintedInvitation, PersonRow, PlacementAnswer } from '../features/admin/wire';
+import { ApiError, deleteJson, fetchEveryPage, refusedWords, patchJson, postJson, putJson } from '../lib/api';
+import type { InvitationsAnswer, MemberRow, MembershipRow, MembersAnswer, MintedInvitation, PersonRow, PlacementAnswer } from '../features/admin/wire';
 import { useIdentityMutation, useIsAdmin } from './use-me';
 import { MACHINE_LIST_KEY } from '../features/admin/machines';
 import { live } from '../lib/live';
@@ -87,6 +87,11 @@ export function addRefusalText(err: unknown): string {
   return projectMemberRefusal.has(err.code) ? PROJECT_MEMBER_REFUSALS[err.code] : refusalText(err);
 }
 
+/** Why nobody was taken out of a project, in the server's words. */
+export function exitRefusalText(err: unknown): string {
+  return err instanceof ApiError && projectExitRefusal.has(err.code) ? PROJECT_EXIT_REFUSALS[err.code] : refusalText(err);
+}
+
 /** What to tell the person when the server accepted a stop and ended no sign-in. */
 export const NO_SIGN_IN_STOPPED = 'No sign-in was stopped. It may have ended, or you may no longer be allowed to stop it.';
 
@@ -113,6 +118,12 @@ export function useAccessActions() {
     addToProject: useMutation({
       mutationFn: ({ memberId, projectId }: { memberId: string; projectId: string }) => putJson<unknown>(`/api/projects/${encodeURIComponent(projectId)}/members/${encodeURIComponent(memberId)}`, {}),
       ...thenRead(() => refresh('members', 'memberships', 'projects', 'attention')),
+    }),
+    /** Ends the one membership the page read: the viewer leaves, or an administrator takes the person out. What the viewer may see is read again with it. */
+    endMembership: useIdentityMutation({
+      mutationFn: ({ membership: { projectId, memberId, startRevision }, own }: { membership: MembershipRow; own: boolean }) =>
+        deleteJson<unknown>(`/api/projects/${encodeURIComponent(projectId)}/${own ? 'membership' : `members/${encodeURIComponent(memberId)}`}`, {}, { startRevision }),
+      ...thenRead(() => refresh('members', 'memberships', 'projects', 'machines', 'credentials', 'invitations', 'attention')),
     }),
     dismissHeld: useMutation({
       mutationFn: ({ memberId, projectId }: { memberId: string; projectId: string }) =>

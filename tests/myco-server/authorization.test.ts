@@ -79,6 +79,7 @@ function approvedActions(actor: string, transport: Transport, kind: ResourceKind
     ...shared,
     ...(kind === 'project' && actor !== 'bound' ? ['create' as const] : []),
     ...(kind === 'session' && actor !== 'bound' ? ['delete' as const] : []),
+    ...(kind === 'member' && actor !== 'bound' ? ['leave' as const] : []),
     ...(kind === 'raw' ? ['append' as const] : []),
     ...(kind === 'run' ? ['dispatch' as const, 'cancel' as const] : []),
     ...(kind === 'runner' ? ['read' as const] : []),
@@ -181,6 +182,13 @@ describe('Deployment authorization policy', () => {
     expect([mine, theirs].map(session => authorize(SUBJECTS.member, 'delete', session!))).toEqual([true, false]);
     for (const subject of [{ ...SUBJECTS.member, tokenId: 'credential-a' }, { ...SUBJECTS.admin, tokenId: 'credential-a' }, { ...SUBJECTS.member, transport: 'mcp' as const }, BOUND])
       expect(authorize(subject, 'delete', mine!)).toBe(false);
+  });
+
+  it('only the person themselves leaves a Project, from the dashboard and through no credential or tool', () => {
+    const [mine, theirs] = [MEMBER, 'member-b'].map(ownerMemberId => ({ ...resource('member'), ownerMemberId }));
+    expect([SUBJECTS.member, SUBJECTS.owner].map(subject => [mine, theirs].map(person => authorize(subject!, 'leave', person!)))).toEqual([[true, false], [true, false]]);
+    for (const subject of [{ ...SUBJECTS.member, tokenId: 'credential-a' }, { ...SUBJECTS.admin, tokenId: 'credential-a' }, { ...SUBJECTS.member, transport: 'mcp' as const }, BOUND, { ...BOUND, tokenId: 'credential-a' }])
+      expect(authorize(subject, 'leave', mine!)).toBe(false);
   });
 
   it('run admission requires its credential, run, Project and authoritative attempt together', () => {

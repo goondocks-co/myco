@@ -3,7 +3,7 @@
  * for one its sender may not see is answered as for one that never was. A creation commits the Project, its address
  * and its creator's membership together.
  */
-import { describe, expect, it } from 'bun:test';
+import { describe, expect, it, setSystemTime } from 'bun:test';
 import { PROJECT_LIMIT_REACHED } from '@goondocks/myco-shared/vocabulary';
 import { commit } from '@myco-server-worker/db/index.js';
 import { pruneHeldPeople } from '@myco-server-worker/db/identity/held-people.js';
@@ -207,8 +207,8 @@ describe('a repository’s address', () => {
       return { status: answer.status, headers: [...answer.headers].filter(([name]) => name !== 'date'), body: await answer.text() };
     };
     const kept = () => r.rows('SELECT * FROM project_held_people'), aged = (ms: number) => r.sqlite.run('UPDATE project_held_people SET first_refused_at=first_refused_at-?1,last_refused_at=last_refused_at-?1', [ms]);
-    const call = async (person: typeof ADMIN | typeof MEMBER, path: string, method: string) => {
-      const answer = await worker.fetch(new Request(`https://s${path}`, { method, body: method === 'GET' ? undefined : '{}', headers: { cookie: await ownerCookie(r.db, Date.now(), person === ADMIN ? LINKED_SUB : MEMBER_SUB), origin: 'https://s', 'content-type': 'application/json', 'cf-connecting-ip': '1.2.3.4' } }), r.env);
+    const call = async (person: typeof ADMIN | typeof MEMBER, path: string, method: string, body: object = {}) => {
+      const answer = await worker.fetch(new Request(`https://s${path}`, { method, body: method === 'GET' ? undefined : JSON.stringify(body), headers: { cookie: await ownerCookie(r.db, Date.now(), person === ADMIN ? LINKED_SUB : MEMBER_SUB), origin: 'https://s', 'content-type': 'application/json', 'cf-connecting-ip': '1.2.3.4' } }), r.env);
       return { status: answer.status, body: await json(answer) };
     };
     const needs = async () => ((await call(ADMIN, '/api/attention', 'GET')).body.items as { kind: string }[]).filter(item => item.kind === 'person_held');
@@ -254,6 +254,20 @@ describe('a repository’s address', () => {
     expect((await call(ADMIN, PLACE, 'PUT')).status).toBe(200);
     expect([kept(), await needs()]).toEqual([[], []]);
     expect(JSON.parse((await refuse()).body)).toMatchObject({ persisted: true, projectId: 'proj_2' });
+
+    // Taken out on purpose, the person raises nothing for a week however often they work there, and does again after it.
+    const { startRevision } = ((await call(ADMIN, '/api/projects/proj_2/members', 'GET')).body.rows as { memberId: string; startRevision: number }[]).find(row => row.memberId === MEMBER)!;
+    expect((await call(ADMIN, PLACE, 'DELETE', { startRevision })).status).toBe(200);
+    r.sqlite.run('UPDATE member_credentials SET expires_at=expires_at+?', [30 * day]);
+    const now = Date.now();
+    try {
+      for (const [ms, items] of [[0, 0], [6 * day, 0], [7 * day + hour, 1]] as const) {
+        setSystemTime(now + ms);
+        await refuse();
+        expect({ ms, held: kept().length }).toEqual({ ms, held: items });
+      }
+    } finally { setSystemTime(); }
+    r.sqlite.run('DELETE FROM project_held_people');
     r.sqlite.run('INSERT INTO project_held_people(member_id,project_id,first_refused_at,last_refused_at) VALUES(?,?,?,?)', [MEMBER, 'proj_1', Date.now(), Date.now()]);
     expect([(await needs()).length, (await call(ADMIN, `/api/members/${MEMBER}/revoke`, 'POST')).status, kept()]).toEqual([1, 200, []]);
   });

@@ -3,6 +3,7 @@ import { personMemberSql } from '../../auth/member-kind.js';
 import type { RelationalStore } from '../../core/adapters.js';
 import { clampLimit, type Page } from '../../read/scope.js';
 import { commit, first, read, readSet, write } from '../index.js';
+import { inNoneMeantSql } from './held-people.js';
 
 const phase = membershipUpgradePhase.key;
 const source = membershipUpgradeSource.key;
@@ -36,14 +37,14 @@ function told(row: PlacementRow | null | undefined): PlacementSummary {
   if (!row) throw new Error('The placement record is missing');
   return { ...row, unresolvedBySource: JSON.parse(row.unresolvedBySource) as PlacementSummary['unresolvedBySource'] };
 }
-/** The members in no project on a server that never had anyone to place. They see no project, and only an administrator can change that. */
-const alone = read<[], { people: number }>({
+/** The members in no project on a server that never had anyone to place. They see no project, and only an administrator can change that. Someone who within the week left the last one they were in, or was taken out of it, while it was in use is meant to be in none. */
+const alone = read<[now: number], { people: number }>({
   name: 'placementReview.alone',
   sql: `SELECT COUNT(*) AS people FROM members m WHERE ${personMemberSql('m.id')} AND m.role='member' AND m.revoked_at IS NULL
-    AND NOT EXISTS (SELECT 1 FROM project_memberships c WHERE c.member_id=m.id)
+    AND NOT EXISTS (SELECT 1 FROM project_memberships c WHERE c.member_id=m.id) AND NOT ${inNoneMeantSql('m.id', '?1')}
     AND EXISTS (SELECT 1 FROM project_membership_upgrade u WHERE u.id=1 AND ${STANDS}='${phase.fresh}')`,
 });
-export const membersInNoProject = async (db: RelationalStore): Promise<number> => (await first(db, alone.bind()))!.people;
+export const membersInNoProject = async (db: RelationalStore, now: number): Promise<number> => (await first(db, alone.bind(now)))!.people;
 
 export const placementSummary = async (db: RelationalStore): Promise<PlacementSummary> => told(await first(db, summary.bind()));
 

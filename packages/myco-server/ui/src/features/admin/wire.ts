@@ -56,9 +56,11 @@ export interface MembershipRow {
   via: typeof membershipStart.values[number];
   addedBy: string;
   addedAt: number;
+  /** Names this membership among all the person has had there; ending it names it back. */
+  startRevision: number;
 }
 
-/** `GET /api/memberships` and `GET /api/projects/{p}/members`. */
+/** `GET /api/memberships`, `GET /api/memberships/mine` and `GET /api/projects/{p}/members`. */
 export interface MembershipsAnswer {
   rows: readonly MembershipRow[];
   cursor: string | null;

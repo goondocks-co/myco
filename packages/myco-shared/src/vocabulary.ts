@@ -99,6 +99,19 @@ export const PROJECT_MEMBER_REFUSALS: Readonly<Record<ProjectMemberRefusal, stri
 };
 /** The dashboard's words where the server answers only that something is not there: the project, the person or the viewer's own access. */
 export const PROJECT_MEMBER_GONE = 'Nothing was added. The project or the person is no longer here, or your own access changed. Try again.';
+/** Why nobody was taken out of a project, whether an administrator asked or the person themselves. */
+export const projectExitRefusal = vocabulary('bad_request', 'not_admin', 'not_found', 'member_revoked', 'member_is_runtime', 'member_changed', 'revision_conflict');
+export type ProjectExitRefusal = typeof projectExitRefusal.values[number];
+/** What the server and the dashboard each say of one. */
+export const PROJECT_EXIT_REFUSALS: Readonly<Record<ProjectExitRefusal, string>> = {
+  bad_request: 'Say which membership to end: send its startRevision, as the list of people or projects gives it, and nothing else.',
+  not_admin: 'Only an admin can take someone else out of a project. Nothing changed.',
+  not_found: 'Nothing changed. The project or the person is no longer here, or your own access changed. Close this and look again.',
+  member_revoked: 'This person was removed from the server, so they already see no project. Nothing changed.',
+  member_is_runtime: PROJECT_MEMBER_REFUSALS.member_is_runtime,
+  member_changed: 'This person’s role or access changed at the same moment. Nothing else changed. Close this and look again.',
+  revision_conflict: 'Who is in which project changed after you opened this. Nothing was ended. Close this and look again before you decide.',
+};
 /** Said to whoever dismisses a placement that is no longer the one that stands. */
 export const PLACEMENT_CHANGED = 'A new placement started. Review it before dismissing.';
 /** Said to whoever would make an administrator a plain member before everybody's projects are known. */

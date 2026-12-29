@@ -17,7 +17,10 @@ export function memberWriteStore(db: RelationalStore, memberId: string, authorit
   });
 }
 
-export class ProjectWriteRefused extends Error {}
+/** `stillVisible` says whether the caller could still see every Project the request named as the store refused. */
+export class ProjectWriteRefused extends Error {
+  constructor(readonly stillVisible: boolean) { super('Project not found'); }
+}
 export type DecisionRefusal = ProjectWriteRefused | ResourceWriteRefused | MemberWriteRefused | TokenRevokedError;
 
 export function decisionWriteStore(db: RelationalStore, evidence: ReturnType<typeof memberEvidence>,
@@ -25,8 +28,8 @@ export function decisionWriteStore(db: RelationalStore, evidence: ReturnType<typ
   return guardedStore(db, {
     before: () => evidence.before(clock),
     refusal(error) {
-      const member = refusalDetail(error, MEMBER_WRITE_REFUSED);
-      const denial = refused(error, PROJECT_WRITE_REFUSED) ? new ProjectWriteRefused('Project not found')
+      const member = refusalDetail(error, MEMBER_WRITE_REFUSED), project = refusalDetail(error, PROJECT_WRITE_REFUSED);
+      const denial = project !== null ? new ProjectWriteRefused(project === '1')
         : refused(error, RESOURCE_WRITE_REFUSED) ? new ResourceWriteRefused('Resource changed')
         : member !== null ? new MemberWriteRefused(member === '1')
         : evidence.id ? credentialRefusal(error, evidence.id) : null;

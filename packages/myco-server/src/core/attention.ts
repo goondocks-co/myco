@@ -314,8 +314,8 @@ const RULES: readonly Rule[] = [
   },
   {
     kind: 'people_in_no_project',
-    read: async (env) => {
-      const people = await membersInNoProject(env.db);
+    read: async (env, now) => {
+      const people = await membersInNoProject(env.db, now);
       return people === 0 ? [] : [{ kind: 'people_in_no_project', tone: 'warn', people }];
     },
   },

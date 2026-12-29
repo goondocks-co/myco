@@ -39,6 +39,8 @@ export interface MemberAuth {
   runtime: RuntimeClaims;
   /** Whether the issuer minted this credential to rotate. Set by the insert that minted the row; nothing the runtime sends changes it. */
   rotates: boolean;
+  /** Whether the one Project this credential was bound to has ended for its person, and with it all the credential may do. Never true of a person's machine. */
+  bindingEnded: boolean;
   machineSettings?: { revision: number; order: number; updateOrder: number; pending: boolean; supported: boolean };
 }
 
@@ -240,7 +242,7 @@ export async function authenticateServerMemberToken(
     expiresAt: row.expires_at, lineageRoot: row.lineage_root, lineageStartedAt: row.lineage_started_at,
     predecessorId: row.predecessor_id, firstUsedAt: row.first_used_at,
     runtime: { runtimeLabel: row.runtime_label, runtimeKind: row.runtime_kind },
-    rotates: row.rotates === 1,
+    rotates: row.rotates === 1, bindingEnded: row.binding_ended_at !== null,
     ...(row.machine_settings_revision === null ? {} : { machineSettings: {
       revision: row.machine_settings_revision, order: row.machine_settings_order ?? -1,
       updateOrder: row.machine_update_order ?? -1, pending: row.machine_update_pending === 1, supported: row.machine_settings_supported === 1,

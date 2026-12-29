@@ -100,9 +100,12 @@ describe('the end of a person’s standing in a Project', () => {
     await r.enter(IN);
     for (const ended of [sandbox, banked]) {
       expect(r.held(ended.tokenId)).toMatchObject({ ended: 1 });
-      expect(await r.capture(ended)).not.toBe(true);
-      expect(await r.list(ended.token)).toBeUndefined();
+      for (const path of ['/events', '/members/projects/list']) expect((await r.post(path, {}, ended.token)).body).toMatchObject({ persisted: false, code: 'no_project' });
+      expect((await r.post('/tokens/refresh', {}, ended.token)).body).toMatchObject({ refreshed: false, code: 'lineage_expired' });
     }
+    // The successor never came into use, so nothing ended the sign-in it was to follow.
+    expect(r.sqlite.query('SELECT first_used_at AS used FROM member_credentials WHERE id=?').get(banked.tokenId)).toEqual({ used: null });
+    expect(r.sqlite.query('SELECT revoked_at AS revoked FROM member_credentials WHERE id=?').get(sandbox.tokenId)).toEqual({ revoked: null });
     expect((await r.spend(unspent.key, true)).body).toMatchObject({ joined: false, code: 'enrollment_revoked' });
     expect(r.connected()).toEqual({ bbbbbbbbbbbbbbbb: OTHER });
     expect(await r.capture(elsewhere, OTHER)).toBe(true);
@@ -139,6 +142,17 @@ describe('the end of a person’s standing in a Project', () => {
     expect(r.held(sandbox.tokenId)).toMatchObject({ ended: 0 });
     expect(await r.capture(sandbox)).not.toBe(true);
     expect(await r.list(sandbox.token)).toEqual([]);
+  });
+
+  it('arriving as a successor is first used leaves that successor unused', async () => {
+    const r = await rig(), sandbox = (await r.spend((await r.code()).key, true)).body;
+    r.due(sandbox.tokenId);
+    const banked = (await r.post('/tokens/refresh', {}, sandbox.token)).body, raced = changingAtStatement(r.db, 'credential.stampFirstUse', () => r.leave(IN));
+    r.env.MYCO_DB = raced.store as never;
+    expect(await r.capture(banked)).not.toBe(true);
+    r.env.MYCO_DB = r.db as never;
+    expect(raced.landed()).toBe(true);
+    expect((await r.post('/tokens/refresh', {}, sandbox.token)).body).toMatchObject({ refreshed: false, code: 'lineage_expired' });
   });
 
   it('refuses a write decided before it and committed after, which stores nothing', async () => {

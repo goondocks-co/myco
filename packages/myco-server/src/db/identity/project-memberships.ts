@@ -127,6 +127,21 @@ export async function changeMembership(db: RelationalStore, change: Change): Pro
   return held;
 }
 
+/** One membership that has ended: which it was, how, by whom and when. */
+export interface EndedMembership { memberId: string; projectId: string; startRevision: number; via: typeof via.leave | typeof via.remove; endedBy: string; endedAt: number }
+const ended = read<[member: string, project: string, start: number], EndedMembership>({
+  name: 'membership.ended',
+  sql: `SELECT member_id AS memberId,project_id AS projectId,start_revision AS startRevision,via,actor_id AS endedBy,at AS endedAt
+    FROM project_membership_history WHERE member_id=?1 AND project_id=?2 AND start_revision=?3 AND kind='${kind.end}'`,
+});
+/** Ends the one membership `change` names and answers how it ended. The same request again answers the same. */
+export async function endMembership(db: RelationalStore, change: Extract<Change, { startRevision: number }>): Promise<EndedMembership> {
+  const results = await commit(db, ...membershipChange(change), ended.bind(change.memberId, change.projectId, change.startRevision));
+  const end = results.at(-1)?.results[0] as EndedMembership | undefined;
+  if (!end) throw new Error('A membership exit answered no end');
+  return end;
+}
+
 const endEvery = write<[project: string, actor: string, now: number]>({
   name: 'membership.endEvery',
   sql: `INSERT INTO project_membership_history(member_id,revision,project_id,kind,via,actor_id,at,start_revision)

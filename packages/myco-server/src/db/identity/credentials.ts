@@ -21,7 +21,7 @@ export const retireBankedWrite = (now: number, token: string): Bound => retireBa
 const stampFirstUse = write<[successor: string, predecessor: string, now: number], { id: string }>({
   name: 'credential.stampFirstUse',
   sql: `UPDATE member_credentials SET bytes_written=COALESCE(${carriedBytes('?2', '?3')},0),first_used_at=?3
-    WHERE id=?1 AND first_used_at IS NULL AND revoked_at IS NULL RETURNING id`,
+    WHERE id=?1 AND first_used_at IS NULL AND revoked_at IS NULL AND binding_ended_at IS NULL RETURNING id`,
 });
 /** The predecessor ends only with a successor this very commit activated: a replaced successor ends nothing. */
 const revokePredecessor = write<[successor: string, predecessor: string, now: number]>({

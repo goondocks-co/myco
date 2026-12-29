@@ -60,6 +60,7 @@ async function expectMemberPeople(page: Page): Promise<void> {
   await expect(directory.getByRole('button', { name: 'Manage' })).toHaveCount(0);
   for (const section of ['invitations', 'agents', 'credentials']) await expect(page.locator(`section#${section}`)).toHaveCount(0);
   await expect(page.getByRole('heading', { name: 'Your machines' })).toBeVisible();
+  await expect(page.locator('section#your-projects').getByRole('button', { name: /^Leave / }).first()).toBeVisible();
   await expect(page.getByRole('navigation', { name: 'Admin' })).toHaveCount(0);
   if (onFixture()) {
     await expect(page.getByRole('group', { name: 'Machines' }).getByText('Lin’s build box', { exact: true })).toBeVisible();

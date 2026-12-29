@@ -98,6 +98,8 @@ export const dashboardPolicies = {
   people: httpPolicy({ kind: 'server' }, 'member', 'admin', 'member'),
   roles: httpPolicy({ kind: 'server' }, 'member', 'owner', 'member'),
   placeMember: httpPolicy({ kind: 'path' }, 'member', 'place', 'member'),
+  leaveProject: httpPolicy({ kind: 'path' }, 'member', 'leave', 'member'),
+  ownMemberships: httpPolicy({ kind: 'self' }, 'directory', 'read', 'deployment'),
   placement: httpPolicy({ kind: 'server' }, 'member', 'admin', 'deployment'),
   projects: httpPolicy({ kind: 'path' }, 'settings', 'admin', 'project'),
   projectConnections: httpPolicy({ kind: 'path' }, 'secret', 'admin', 'project'),

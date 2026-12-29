@@ -1,4 +1,4 @@
-import { expect, it } from 'bun:test';
+import { expect, it, setSystemTime } from 'bun:test';
 import { PLACEMENT_CHANGED } from '@goondocks/myco-shared/vocabulary';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
 import { FOREIGN_LINEAGE_REVOKER } from '@myco-server-worker/constants.js';
@@ -84,6 +84,32 @@ it('needs an admin after a placement until the first of them dismisses that one,
   expect(await alone()).toEqual([{ kind: 'people_in_no_project', tone: 'warn', people: 2 }]);
   expect((await ask('mem_ada', 'projects/atlas/members/mem_lin', 'PUT', {})).status).toBe(200);
   expect(await alone()).toEqual([{ kind: 'people_in_no_project', tone: 'warn', people: 1 }]);
+  // Taken out of their only project, a person is in none on purpose, and an administrator is not asked about them for a week.
+  expect((await ask('mem_ada', 'projects/atlas/members/mem_lin', 'DELETE', { startRevision: 1 })).status).toBe(200);
+  expect(await alone()).toEqual([{ kind: 'people_in_no_project', tone: 'warn', people: 1 }]);
+  setSystemTime(Date.now() + 8 * 86_400_000);
+  try { expect(await alone()).toEqual([{ kind: 'people_in_no_project', tone: 'warn', people: 2 }]); } finally { setSystemTime(); }
+  // The end that left them in none decides: a Project removed or archived under them does not read as their own exit, whatever they left before.
+  const join = async (project: string) => (await ask('mem_ada', `projects/${project}/members/mem_lin`, 'PUT', {})).membership.startRevision as number;
+  const leave = async (project: string, startRevision: number) => expect((await ask('mem_lin', `projects/${project}/membership`, 'DELETE', { startRevision })).status).toBe(200);
+  const archive = async (project: string) => expect((await ask('mem_ada', `projects/${project}/archive`, 'POST', {})).status).toBe(200);
+  const remove = async (project: string) => expect((await ask('mem_ada', `projects/${project}`, 'DELETE')).status).toBe(200);
+  const people = async () => (await alone())[0].people;
+  sqlite.run("INSERT INTO projects(project_id,name,created_at) VALUES ('one','One',1),('two','Two',1),('three','Three',1)");
+  const [one, two] = [await join('one'), await join('two')];
+  await leave('one', one);
+  await archive('two');
+  await remove('two');
+  expect({ two, people: await people() }).toEqual({ two, people: 2 });
+  const three = await join('three');
+  await archive('three');
+  await leave('three', three);
+  expect(await people()).toBe(2);
+  await leave('one', await join('one'));
+  expect(await people()).toBe(1);
+  await archive('one');
+  await remove('one');
+  expect(await people()).toBe(1);
   sqlite.run("UPDATE project_membership_upgrade SET phase='pending' WHERE id=1");
   expect(await item()).toEqual([]);
   expect(await ask('mem_ada', 'placement/dismiss', 'POST', { generation: 0 })).toEqual({ status: 409, error: 'placement_changed', reason: PLACEMENT_CHANGED });

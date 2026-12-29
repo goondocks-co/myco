@@ -46,15 +46,17 @@ const actor = assertion<[member: string, role: string, revision: string, owner: 
     AND EXISTS (SELECT 1 FROM schema_meta WHERE key='deployment_id' AND value=?7)`,
 });
 
+const targeted = `json_each(?1) j LEFT JOIN projects p ON p.project_id=json_extract(j.value,'$.projectId')`;
+const unseen = `p.project_id IS NULL OR p.removed_at IS NOT NULL OR NOT (${visibleProjectSql('p.project_id', '?2', '?3', 'NULL', 'NULL', 'NULL')})`;
 const projects = assertion<[targets: string, member: string, token: string | null, membership: string, active: number]>({
   name: 'authz.projectWrites', refusal: PROJECT_WRITE_REFUSED,
+  // A membership that moved elsewhere can leave the caller every Project they named.
+  detail: `NOT EXISTS (SELECT 1 FROM ${targeted} WHERE ${unseen})`,
   when: `EXISTS (SELECT 1 FROM members WHERE id=?2 AND CAST(membership_revision AS TEXT)=?4)
-    AND NOT EXISTS (SELECT 1 FROM json_each(?1) j
-      LEFT JOIN projects p ON p.project_id=json_extract(j.value,'$.projectId')
+    AND NOT EXISTS (SELECT 1 FROM ${targeted}
       LEFT JOIN project_memberships pm ON pm.project_id=p.project_id AND pm.member_id=?2
-      WHERE p.project_id IS NULL OR p.removed_at IS NOT NULL OR pm.start_revision IS NOT json_extract(j.value,'$.startRevision')
-        OR (?5=1 AND p.archived_at IS NOT NULL)
-        OR NOT (${visibleProjectSql('p.project_id', '?2', '?3', 'NULL', 'NULL', 'NULL')}))`,
+      WHERE ${unseen} OR pm.start_revision IS NOT json_extract(j.value,'$.startRevision')
+        OR (?5=1 AND p.archived_at IS NOT NULL))`,
 });
 
 const resource = assertion<[member: string | null, role: string | null, revision: string | null, revoked: number | null,
