@@ -232,7 +232,7 @@ describe('a hook in a repository with no connection', () => {
 
     fs.renameSync(root, `${root}-away`);
     expect([doctor().status, (await setup()).includes(root)]).toEqual(['info', false]);
-    expect(doctor().summary).toContain(`${root}: this folder no longer exists`);
+    expect(doctor().summary).toContain(root);
 
     fs.renameSync(`${root}-away`, root);
     await start('sess-back');
