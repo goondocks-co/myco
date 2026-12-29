@@ -37,7 +37,7 @@ Agent setup runs after the binary step, including a skipped update or rollback. 
 
 ### Choose a release channel
 
-A machine follows one release channel: `myco update`, automatic updates and an installed runner all use it. To change it for good, open **Settings › People and machines**, choose **Manage** on your machine, and pick a **Release channel** under **Its updates**. The machine takes the change when it next checks its settings, during a coding session. Or run this on the machine, which changes it at once:
+A machine follows one release channel: `myco update`, automatic updates and an installed runner all use it. To change it for good, open **Settings › People and machines**, choose **Manage** on your machine, and pick a **Release channel** under **Its updates**. The machine takes the change when an agent next works there, or within about 15 minutes if it has a runner. Or run this on the machine, which changes it at once:
 
 ```bash
 myco config set update.channel beta
