@@ -187,7 +187,7 @@ function follow(root: string, mycoHome: string, now: number): 'followed' | 'busy
       if ('here' in standing) noteDecision(root, standing.here, mycoHome);
       else {
         markLeft(rootKeyFor(root, mycoHome), mycoHome, now, { locked: true, ...standing.left, repository: { root, serverUrl: decided.serverUrl, projectId: decided.projectId } });
-        if (vacant) clearLeft(rootKeyFor(before, mycoHome), mycoHome);
+        if (vacant || met === 'other') clearLeft(rootKeyFor(before, mycoHome), mycoHome);
       }
     }
     if (!returned && (vacant || met !== null)) leaveBehind(before, met, mycoHome, now);

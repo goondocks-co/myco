@@ -853,19 +853,22 @@ describe('another repository in the folder of a connected one', () => {
     expect([project(root), sentTo('sess-first'), sentTo('sess-diary'), sentTo('sess-notes')]).toEqual([TEST_PROJECT_ID, [TEST_PROJECT_ID], [], []]);
   });
 
-  it('is not connected when the Project of the one before is there again', async () => {
-    const root = repository(repos(), 'work', 'https://github.com/acme/work.git');
+  it.each([['was deleted', false], ['was moved', true]] as const)('is not connected when the Project of the one before, which %s, is there again', async (_, moved) => {
+    const root = repository(repos(), 'work', 'https://github.com/acme/work.git'), away = path.join(repos(), 'away');
     connect(root);
     markLeft(rootKeyFor(root, mycoHome), mycoHome, Date.now(), { explicitJoinOnly: true, projectGone: true, repository: { root, serverUrl: SERVER_URL, projectId: TEST_PROJECT_ID } });
     disconnectRootBindings(root, mycoHome);
-    fs.rmSync(root, { recursive: true });
+    if (moved) fs.renameSync(root, away); else fs.rmSync(root, { recursive: true });
     repository(repos(), 'work', 'https://github.com/me/diary.git');
+    if (moved) await prompt(away, 'sess-away');
     await joinPass(mycoHome, { fetch: rig.fetch, spawn })(Date.now() + 10_000, { force: false });
-    expect(project(root)).toBeNull();
+    expect([project(root), project(away)]).toEqual([null, moved ? TEST_PROJECT_ID : null]);
     await prompt(root, 'sess-new');
     await join(['--root', root]);
     expect([project(root) === TEST_PROJECT_ID, sentTo('sess-new')]).toEqual([false, [project(root)!]]);
   });
+
+
 
   it('is told apart by its remote, and a new clone of the same one goes on as before', async () => {
     const cases: Array<[string | null, string | null, boolean]> = [
