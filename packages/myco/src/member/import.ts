@@ -37,6 +37,7 @@ import { assertMemberTranscriptDestination, TranscriptDestinationError } from '.
  * server acknowledged.
  */
 import fs from 'node:fs';
+import { anotherUntil } from './git-folders.js';
 import { transcriptPlacer, type DirectoryMapping } from '../symbionts/transcript-attribution.js';
 import { enumerateTranscripts, manifestTranscriptDiscovery } from '../symbionts/transcript-discovery.js';
 import type { TranscriptDiscovery } from '../symbionts/manifest-schema.js';
@@ -286,6 +287,14 @@ export function collectCandidates(
     discovery?: TranscriptLayouts;
   } = {},
 ): CollectedCandidates {
+  const untils = new Map<string, number | null>();
+  /** Whether a transcript is of a repository that was in the folder before the one that is there now. */
+  const ofAnother = (root: string, filePath: string): boolean => {
+    if (!untils.has(root)) untils.set(root, anotherUntil(root, mycoHome));
+    const until = untils.get(root)!;
+    if (until === null) return false;
+    try { return fs.statSync(filePath).mtimeMs <= until; } catch { return true; }
+  };
   const place = transcriptPlacer(roots, { mappings: opts.mappings, repositoryRoots: opts.repositoryRoots });
   const out: CollectedCandidates = { candidates: [], found: {}, unattributable: 0, unbound: 0, unboundDirectories: {}, mappable: 0, active: 0, dropped: 0, excluded: 0 };
 
@@ -317,6 +326,7 @@ export function collectCandidates(
       }
       if (placed.kind === 'excluded') { out.dropped += 1; continue; }
       if (placed.kind === 'unknown') { out.unattributable += 1; continue; }
+      if (ofAnother(placed.root, discovered.filePath)) continue;
       const destination = opts.destinationForRoot?.(placed.root);
       if (destination !== undefined) {
         try { assertMemberTranscriptDestination(discovered.filePath, destination, mycoHome); }

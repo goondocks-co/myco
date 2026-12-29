@@ -64,6 +64,8 @@ The first sign-in asks which folders hold the repositories this machine captures
 
 Git repositories under those folders join the default Myco the first time an agent works in them. A repository joins the project that already holds its Git remote, or creates a project when none does. If that project is one you are not in, Myco says so: ask an administrator to add you. Their **Needs you** list says so too. Change **Folders it captures** on your machine's page (**Settings › People and machines**, **Manage**, **Change folders**) at any time. With no folder, each repository waits in **Needs you** until you connect it.
 
+A connection belongs to the repository, not only to its folder. It follows a repository you rename or move on the same disk, and a new clone in the same folder keeps it. A different repository made in that folder does not get it: it joins like any other. Myco tells the two apart by their Git remote, so for repositories without one, run `myco member leave` before you reuse the folder.
+
 To keep a repository under those folders to yourself, run `myco member leave` in it before an agent works there. Myco then captures nothing of it and tells the server nothing about it, until you run `myco member join` in it.
 
 For a repository elsewhere, run this inside it:

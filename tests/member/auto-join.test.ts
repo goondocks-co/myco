@@ -19,6 +19,7 @@ import { cacheDeploymentFeatures } from '@myco/member/context-cache.js';
 import { cacheMachineSettings } from '@myco/member/machine-settings.js';
 import { readMissingMembership } from '@myco/member/no-membership.js';
 import { appendPending, expirePending, listPending, PENDING_MAX_RECORDS, PENDING_TTL_MS, pendingDir, pendingSpool, recordJoinEvidence } from '@myco/member/pending.js';
+import { collectCandidates } from '@myco/member/import.js';
 import { acquireRegistryLock, readRegistryEntry, readDeploymentMembership, REGISTRY_VERSION, writeDeploymentMembership, writeRegistryEntry } from '@myco/member/registry.js';
 import { MemberSpool } from '@myco/member/spool.js';
 import { resolveCredential } from '@myco/member/credential.js';
@@ -752,5 +753,98 @@ describe('a repository whose folder is renamed or moved', () => {
     expect(fs.readFileSync(record, 'utf8')).toBe('{');
     fs.writeFileSync(record, held);
     expect(await untouched(journal, 'sess-2')).toBe(true);
+  });
+});
+
+describe('another repository in the folder of a connected one', () => {
+  const prompt = (root: string, sessionId: string) => runHook('user-prompt-submit', { session_id: sessionId, hook_event_name: 'UserPromptSubmit', prompt: 'hi', cwd: root, transcript_path: transcript(root, sessionId) },
+    { helpers: 'run', fetch: rig.fetch, helperSpawn: spawn });
+  const repos = () => path.join(base, 'Repos');
+  const connect = (root: string) => writeRegistryEntry({ version: REGISTRY_VERSION, projectId: TEST_PROJECT_ID, serverUrl: SERVER_URL, token: rig.token, tokenId: rig.tokenId, memberId: `mem_${TEST_MACHINE_ID}`, root, machineId: TEST_MACHINE_ID, joinedAt: 5, updatedAt: 5 }, { mycoHome });
+  /** A connected repository deleted, and one made in its folder. */
+  const replace = (remote: string | null, next: string | null): string => {
+    const root = repository(repos(), 'work', remote);
+    connect(root);
+    fs.rmSync(root, { recursive: true });
+    return repository(repos(), 'work', next);
+  };
+  const project = (root: string) => readRegistryEntry(root, mycoHome)?.projectId ?? null;
+  const sentTo = (sessionId: string) => (rig.env.sqlite.query('SELECT DISTINCT project_id FROM events WHERE session_id = ?').all(sessionId) as Array<{ project_id: string }>).map((row) => row.project_id);
+
+  it('sends nothing to its Project, also where a person had chosen it under "Needs you"', async () => {
+    const root = replace('https://github.com/acme/work.git', 'https://github.com/me/diary.git'), key = rootKeyFor(root, mycoHome), choice = { [key]: TEST_PROJECT_ID };
+    rig.env.sqlite.run(`INSERT INTO machine_settings (machine_id, leaf, value, updated_at, updated_by) VALUES (?, 'capture.connect_roots', ?, 1, ?)`, [TEST_MACHINE_ID, JSON.stringify(choice), `mem_${TEST_MACHINE_ID}`]);
+    cacheMachineSettings(SERVER_URL, { leaves: { 'capture.auto_join_roots': [repos()], 'capture.connect_roots': choice } }, mycoHome);
+    await prompt(root, 'sess-new');
+    expect([project(root), requested(), sentTo('sess-new')]).toEqual([null, [root], []]);
+    // Until the server has heard, it could still connect the folder to the old Project: the session stays held.
+    const away = await runAutoJoin(['--root', root], { mycoHome, fetch: async () => { throw new Error('offline'); }, spawn, stdout: () => {}, stderr: () => {} });
+    expect([away[0]!.result, project(root), listPending({ mycoHome, now: Date.now() }).length]).toEqual(['unreachable', null, 1]);
+    expect((await join(['--root', root]))[0]).toMatchObject({ result: 'joined', moved: 1 });
+    expect(project(root)).not.toBe(TEST_PROJECT_ID);
+    expect(sentTo('sess-new')).toEqual([project(root)!]);
+    expect((rig.env.sqlite.query(`SELECT value FROM machine_settings WHERE leaf = 'capture.connect_roots'`).get() as { value: string } | null)?.value ?? '{}').toBe('{}');
+  });
+
+  it('is told apart by its remote, and a new clone of the same one goes on as before', async () => {
+    const cases: Array<[string | null, string | null, boolean]> = [
+      ['https://github.com/acme/work.git', 'git@github.com:Acme/work', true],
+      ['https://github.com/acme/work.git', 'work-account:acme/work.git', true],
+      ['https://github.com/acme/work.git', 'https://github.com/me/work.git', false],
+      ['https://github.com/acme/work.git', null, false],
+      [null, 'https://github.com/acme/work.git', false],
+      // Nothing tells these two apart.
+      [null, null, true],
+    ];
+    for (const [before, after, kept] of cases) {
+      const root = replace(before, after);
+      await prompt(root, 'sess');
+      expect(project(root), `${before} then ${after}`).toBe(kept ? TEST_PROJECT_ID : null);
+      fs.rmSync(root, { recursive: true });
+    }
+  });
+
+  it('is known by the remote the repository had last, and stays connected where Myco never noted one', async () => {
+    const root = repository(repos(), 'work', 'https://github.com/acme/work.git'), notes = path.join(mycoHome, 'member', 'git-folders.json');
+    connect(root);
+    execFileSync('git', ['remote', 'set-url', 'origin', 'https://github.com/acme/renamed.git'], { cwd: root });
+    await prompt(root, 'sess-1');
+    fs.rmSync(root, { recursive: true });
+    repository(repos(), 'work', 'https://github.com/acme/renamed.git');
+    await prompt(root, 'sess-2');
+    expect(project(root)).toBe(TEST_PROJECT_ID);
+    // As noted by an earlier release.
+    fs.writeFileSync(notes, fs.readFileSync(notes, 'utf8').replaceAll(/,"remote":"[^"]*"/g, ''));
+    fs.rmSync(root, { recursive: true });
+    repository(repos(), 'work', 'https://github.com/me/diary.git');
+    await prompt(root, 'sess-3');
+    expect(project(root)).toBe(TEST_PROJECT_ID);
+  });
+
+  it('leaves the connection to the repository that was moved out of it', async () => {
+    const root = repository(repos(), 'work', 'https://github.com/acme/work.git');
+    connect(root);
+    const moved = path.join(repos(), 'work-old');
+    fs.renameSync(root, moved);
+    repository(repos(), 'work', 'https://github.com/me/diary.git');
+    await prompt(root, 'sess-new');
+    await prompt(moved, 'sess-old');
+    expect([project(root), project(moved)]).toEqual([null, TEST_PROJECT_ID]);
+  });
+
+  it('is never given the past sessions of the one before', async () => {
+    const root = replace('https://github.com/acme/work.git', 'https://github.com/me/diary.git'), store = fs.mkdtempSync(path.join(temporary, 'store-'));
+    const past = (name: string, at: number): void => {
+      const file = path.join(store, `${name}.jsonl`);
+      fs.writeFileSync(file, `${JSON.stringify({ type: 'user', cwd: root, sessionId: name, message: { role: 'user', content: name } })}\n`);
+      fs.utimesSync(file, at / 1000, at / 1000);
+    };
+    const now = Date.now();
+    past('before', now - 86_400_000);
+    await prompt(root, 'sess-new');
+    past('after', now + 60_000);
+    await join(['--root', root]);
+    const found = collectCandidates(['claude-code'], [root], TEST_MACHINE_ID, mycoHome, now + 86_400_000, { discovery: () => ({ roots: [store], patterns: ['{sessionId}.jsonl'], sessionIdPattern: '[a-z]+', transcriptCwdPath: 'cwd', retention: 'harness' }) });
+    expect(found.candidates.map((one) => path.basename(one.filePath, '.jsonl'))).toEqual(['after']);
   });
 });

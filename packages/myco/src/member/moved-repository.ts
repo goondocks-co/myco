@@ -1,12 +1,14 @@
 /**
  * A repository whose folder was renamed or moved keeps what was decided for it: one that is connected goes on sending to
- * the same Project on the same server, and one that was left or kept out stays out.
+ * the same Project on the same server, and one that was left or kept out stays out. Another repository made in the
+ * folder of a connected one never takes its connection over; a new clone of the same one does.
  */
 import { canonicalRootIdentity } from '../utils/git-files.js';
-import { clearLeft, listLeftRepositories, markLeft, readOptOutStatus, rootKeyFor } from './auto-join.js';
-import { decidedBeforeMove, earlierDecisionsDue, gitFolderId, gitFoldersPath, noteDecision, noteEarlierDecisions, noteMovedHere, type FolderDecision } from './git-folders.js';
+import { clearLeft, clearPendingImport, dropJoinRequest, forgetAutoJoinState, listLeftRepositories, markLeft, readOptOutStatus, rootKeyFor, rootKeysFor } from './auto-join.js';
+import { decidedBeforeMove, earlierDecisionsDue, foundAt, gitFolderId, gitFoldersPath, noteDecision, noteEarlierDecisions, noteMovedHere, noteReplaced, type FolderDecision } from './git-folders.js';
+import { forgetConnectRoot } from './machine-settings.js';
 import {
-  acquireRegistryLock, deploymentUrl, disconnectRootBindings, listRegistryEntriesResult, readDeploymentMembershipResult, readRegistryEntryResult, REGISTRY_VERSION,
+  acquireRegistryLock, deploymentUrl, disconnectRootBindings, listDeploymentMembershipsResult, listRegistryEntriesResult, readDeploymentMembershipResult, readRegistryEntryResult, REGISTRY_VERSION,
   writeRegistryEntry, type RegistryEntry,
 } from './registry.js';
 
@@ -69,12 +71,45 @@ export function connectionAfterMove(root: string, mycoHome: string, now: number)
   const decided = decidedBeforeMove(root, mycoHome);
   if (decided === 'unavailable') return null;
   if (decided === null) {
+    if (foundAt(root, mycoHome) === 'other') return null;
     // Brought along meanwhile.
     const entry = readRegistryEntryResult(root, mycoHome);
     return entry.status === 'present' ? entry.entry : null;
   }
   const standing = standingAfterMove(root, decided, gitFolderId(decided.root) === null, mycoHome, now);
   return standing === 'busy' ? null : 'entry' in standing ? standing.entry : 'left';
+}
+
+/**
+ * End the connection of the folder at `root` where another repository is there now: it joins as any other does, and what
+ * it does until then is held for it. Its servers hear of it before it joins one, since a choice made there names the folder.
+ */
+function meetReplaced(root: string, mycoHome: string, now: number): 'followed' | 'busy' | 'none' {
+  const missing = (): boolean => readRegistryEntryResult(root, mycoHome).status === 'missing';
+  const met = foundAt(root, mycoHome);
+  if (met === null || missing()) return 'none';
+  const lease = acquireRegistryLock(mycoHome);
+  if (!lease.acquired) return met === 'other' ? 'busy' : 'none';
+  try {
+    const found = foundAt(root, mycoHome), connected = readRegistryEntryResult(root, mycoHome);
+    if (found === null || connected.status === 'missing') return 'none';
+    if (connected.status !== 'present') return found === 'other' ? 'busy' : 'none';
+    if (found === 'same') {
+      noteDecision(root, { serverUrl: connected.entry.serverUrl, projectId: connected.entry.projectId }, mycoHome);
+      return 'none';
+    }
+    // What this same hook goes on to hold is of the new one.
+    noteReplaced(root, now - 1, mycoHome);
+    const servers = listDeploymentMembershipsResult(mycoHome).memberships;
+    for (const key of rootKeysFor(root, mycoHome)) {
+      dropJoinRequest(key, mycoHome);
+      clearPendingImport(key, mycoHome);
+      forgetAutoJoinState(key, mycoHome);
+      for (const { serverUrl } of servers) forgetConnectRoot(serverUrl, key, mycoHome);
+    }
+    disconnectRootBindings(root, mycoHome);
+    return 'followed';
+  } finally { lease.lock.release(); }
 }
 
 /**
@@ -89,7 +124,7 @@ export function followMovedRepository(root: string, mycoHome: string, now: numbe
     try { noteRepositoryFolders(mycoHome); } catch { /* the next hook, helper or update notes them */ }
   }
   const moved = decidedBeforeMove(root, mycoHome);
-  if (moved === null) return 'none';
+  if (moved === null) return meetReplaced(root, mycoHome, now);
   if (moved === 'unavailable') return readRegistryEntryResult(root, mycoHome).status === 'missing' ? 'busy' : 'none';
   const lease = acquireRegistryLock(mycoHome);
   if (!lease.acquired) return 'busy';
@@ -118,4 +153,5 @@ export function followMovedRepository(root: string, mycoHome: string, now: numbe
 /** Why nothing is done in a moved repository now, and what to do about it. */
 export const movedBusyWords = (root: string, mycoHome: string): string => decidedBeforeMove(root, mycoHome) === 'unavailable'
   ? `${gitFoldersPath(mycoHome)} cannot be read, so Myco cannot tell whether ${root} was kept out or connected elsewhere before it was moved. Make the file readable, or delete it if no repository was moved`
+  : foundAt(root, mycoHome) === 'other' ? `another repository is at ${root} now, and the connection of the one before cannot be ended right now. Try again`
   : `${root} was moved, and what was decided for it before cannot be read right now. Try again`;

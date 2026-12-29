@@ -3,10 +3,12 @@
  * renamed or moved on its disk keeps its file number and the instant it was made, so the repository is known again in
  * its new place and nothing is written into it. A copy or a new clone has a git folder of its own and is another
  * repository: what is decided for one never changes what was decided for the other, also where they shared a path.
+ * Its remote is kept too: a new clone where a connected repository was is the same one, and goes on as it did.
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { canonicalRootIdentity } from '../utils/git-files.js';
+import { normalizeRemote } from '@goondocks/myco-shared/member-protocol';
+import { canonicalRootIdentity, INCLUDE_CONFIG, locateRepo, UNUSUAL } from '../utils/git-files.js';
 import { memberRoot, pathIsAbsent, readPrivateJson, writePrivateFileAtomic } from './store.js';
 
 /** Kept out (`left`), or sending to a Project on a server. One kept out names the server it sent to before. */
@@ -15,8 +17,10 @@ export interface FolderDecision {
   serverUrl?: string;
   projectId?: string;
 }
-/** `movedAt` where the repository was moved to `root` after Myco noted it, and when that was met. */
-type Noted = FolderDecision & { root: string; movedAt?: number };
+/** `movedAt` where the repository came to `root` after another one was there, and when that was met. `remote` is null where it has none, and absent where that is not known. */
+type Noted = FolderDecision & { root: string; movedAt?: number; remote?: string | null };
+/** A connected folder that holds another repository since `at`, and the servers that were told so. */
+interface Replaced { at: number; told: string[] }
 
 export const gitFoldersPath = (mycoHome: string): string => path.join(memberRoot(mycoHome), 'git-folders.json');
 
@@ -24,7 +28,11 @@ const isNoted = (value: unknown): value is Noted => typeof value === 'object' &&
   && ((value as Noted).left !== undefined || typeof (value as Noted).serverUrl === 'string' && typeof (value as Noted).projectId === 'string');
 
 /** `earlier` once the repositories connected or left before Myco noted any are noted too. */
-interface NotedFolders { earlier?: true; folders: Record<string, Noted> }
+interface NotedFolders { earlier?: true; folders: Record<string, Noted>; replaced?: Record<string, Replaced> }
+/** How many git folders are kept for one path: on a disk that keeps no stable instant of creation, every change looks like another. */
+const NOTED_PER_ROOT = 8;
+
+const isReplaced = (value: unknown): value is Replaced => typeof value === 'object' && value !== null && Number.isFinite((value as Replaced).at) && Array.isArray((value as Replaced).told);
 
 /** The record, or null where it is there and cannot be trusted. */
 function readNoted(mycoHome: string): NotedFolders | null {
@@ -32,7 +40,9 @@ function readNoted(mycoHome: string): NotedFolders | null {
   if (!read.ok) return read.reason === 'missing' && pathIsAbsent(file) ? { folders: {} } : null;
   const folders: unknown = read.value?.folders;
   if (typeof folders !== 'object' || folders === null || Array.isArray(folders) || !Object.values(folders).every(isNoted)) return null;
-  return { ...(read.value!.earlier === true ? { earlier: true } : {}), folders: folders as Record<string, Noted> };
+  const replaced: unknown = read.value!.replaced;
+  if (replaced !== undefined && (typeof replaced !== 'object' || replaced === null || !Object.values(replaced).every(isReplaced))) return null;
+  return { ...(read.value!.earlier === true ? { earlier: true } : {}), folders: folders as Record<string, Noted>, ...(replaced === undefined ? {} : { replaced: replaced as Record<string, Replaced> }) };
 }
 
 /** Write what `change` makes of the record. One that cannot be read is left as it is: it says what must not be captured. */
@@ -60,15 +70,85 @@ export function gitFolderId(root: string): string | null {
   } catch { return null; }
 }
 
+/**
+ * The canonical name of the remote of the repository at `root`: `origin`, or its first. Null where it has none, and
+ * undefined where its own files do not say. Read without git, since every hook asks.
+ */
+function remoteOf(root: string): string | null | undefined {
+  const repo = locateRepo(root, {}, { layoutOnly: true });
+  if (repo === null || repo === UNUSUAL) return undefined;
+  let config: string;
+  try { config = fs.readFileSync(path.join(repo.layout.commonDir, 'config'), 'utf8'); } catch { return undefined; }
+  if (INCLUDE_CONFIG.test(config)) return undefined;
+  const urls = new Map<string, string>();
+  let remote: string | undefined;
+  for (const line of config.split(/\r?\n/)) {
+    const section = /^\s*\[([^\]]*)\]/.exec(line);
+    if (section !== null) remote = /^\s*remote\s+"(.*)"\s*$/i.exec(section[1]!)?.[1];
+    const url = remote === undefined ? null : /^\s*url\s*=\s*"?([^"#;]*?)"?\s*(?:[#;].*)?$/i.exec(section === null ? line : line.slice(section[0].length));
+    if (url !== null && !urls.has(remote!)) urls.set(remote!, url[1]!);
+  }
+  const url = urls.get('origin') ?? [...urls.values()][0];
+  if (url === undefined) return null;
+  return normalizeRemote(url)?.toLowerCase() ?? (path.isAbsolute(url) ? url : undefined);
+}
+
+/** Whether two remotes may name one repository. A host without a dot is a name from someone's own SSH or git settings, for any host. */
+function mayBeSame(one: string | null, other: string | null): boolean {
+  if (one === other || one === null || other === null) return one === other;
+  const [a, b] = [one, other].map((name) => ({ host: name.slice(0, name.indexOf('/')), path: name.slice(name.indexOf('/')) })) as [{ host: string; path: string }, { host: string; path: string }];
+  return a.path === b.path && a.host !== '' && b.host !== '' && !(a.host.includes('.') && b.host.includes('.'));
+}
+
+/**
+ * What is at `root`, where a connected repository was noted: `other` where it is certainly another repository, `same`
+ * where it is that one with something new to note (a new clone, or a changed remote), or may be. Null for nothing new.
+ */
+export function foundAt(root: string, mycoHome: string): 'same' | 'other' | null {
+  const id = gitFolderId(root), noted = id === null ? null : readNoted(mycoHome);
+  if (noted === null) return null;
+  const identity = canonicalRootIdentity(root), own = noted.folders[id!];
+  const last = own ?? Object.values(noted.folders).filter((one) => one.root === identity).at(-1);
+  if (last === undefined || last.left !== undefined || last.root !== identity) return null;
+  const remote = remoteOf(root);
+  if (own !== undefined) return remote === undefined || own.remote === remote ? null : 'same';
+  return remote === undefined || last.remote === undefined || mayBeSame(last.remote, remote) ? 'same' : 'other';
+}
+
+/** Note that another repository is at the connected `root` since `at`. Caller holds the registry lock, and ends the connection. */
+export function noteReplaced(root: string, at: number, mycoHome: string): void {
+  changeNoted(mycoHome, (noted) => { noted.replaced = { ...noted.replaced, [canonicalRootIdentity(root)]: { at, told: [] } }; });
+}
+
+/** Whether `serverUrl` still has to hear that another repository is at `root`: until then it may tell this machine to connect the one before. */
+export function replacedUntold(root: string, serverUrl: string, mycoHome: string): boolean {
+  const replaced = readNoted(mycoHome)?.replaced?.[canonicalRootIdentity(root)];
+  return replaced !== undefined && !replaced.told.includes(serverUrl);
+}
+
+/** Note that it heard. Caller holds the registry lock. */
+export function noteReplacedTold(root: string, serverUrl: string, mycoHome: string): void {
+  changeNoted(mycoHome, ({ replaced }) => {
+    const one = replaced?.[canonicalRootIdentity(root)];
+    if (one !== undefined && !one.told.includes(serverUrl)) one.told.push(serverUrl);
+  });
+}
+
 /** Note what was decided for the repository at `root`, or for the one that was there where none is now. Caller holds the registry lock. */
 export function noteDecision(root: string, decision: FolderDecision, mycoHome: string): void {
-  const id = gitFolderId(root), identity = canonicalRootIdentity(root);
-  changeNoted(mycoHome, ({ folders: noted }) => {
-    const ids = id !== null ? [id] : Object.keys(noted).filter((one) => noted[one]!.root === identity);
-    for (const one of ids) {
-      const movedAt = noted[one]?.root === identity ? noted[one]!.movedAt : undefined;
-      noted[one] = { root: identity, ...decision, ...(movedAt === undefined ? {} : { movedAt }) };
+  const id = gitFolderId(root), identity = canonicalRootIdentity(root), now = id === null ? undefined : remoteOf(root);
+  changeNoted(mycoHome, (record) => {
+    const noted = record.folders, here = Object.keys(noted).filter((one) => noted[one]!.root === identity);
+    for (const one of id !== null ? [id] : here) {
+      const movedAt = (noted[one]?.root === identity ? noted[one]!.movedAt : undefined) ?? record.replaced?.[identity]?.at;
+      const remote = now === undefined ? noted[one]?.remote : now;
+      // The one that is there now is the last of its path.
+      if (here.some((other) => other !== one)) delete noted[one];
+      noted[one] = { root: identity, ...decision, ...(movedAt === undefined ? {} : { movedAt }), ...(remote === undefined ? {} : { remote }) };
     }
+    for (const old of here.filter((one) => one !== id).slice(0, -NOTED_PER_ROOT)) delete noted[old];
+    // Connected again, whatever a server still holds for the folder changes nothing.
+    if (decision.left === undefined && record.replaced?.[identity] !== undefined) delete record.replaced[identity];
   });
 }
 
@@ -78,13 +158,19 @@ export function noteMovedHere(root: string, now: number, mycoHome: string): void
   changeNoted(mycoHome, ({ folders }) => { if (id !== null && folders[id] !== undefined) folders[id]!.movedAt = now; });
 }
 
-/** Whether what was kept for the folder at `root` since `at` is of a repository that was there before this one was moved in, or may be. */
-export function keptForAnother(root: string, at: number, mycoHome: string): boolean {
+/** Until when the folder at `root` held another repository, or may have: what is of that time is not of this one. Null where it held none. */
+export function anotherUntil(root: string, mycoHome: string): number | null {
   const id = gitFolderId(root), noted = id === null ? undefined : readNoted(mycoHome);
-  if (noted === undefined) return false;
-  if (noted === null) return true;
-  const here = noted.folders[id!];
-  return here?.movedAt !== undefined && here.root === canonicalRootIdentity(root) && at <= here.movedAt;
+  if (noted === undefined) return null;
+  if (noted === null) return Infinity;
+  const identity = canonicalRootIdentity(root), here = noted.folders[id!];
+  return noted.replaced?.[identity]?.at ?? (here?.root === identity ? here.movedAt : undefined) ?? null;
+}
+
+/** Whether what was kept for the folder at `root` since `at` is of a repository that was there before this one, or may be. */
+export function keptForAnother(root: string, at: number, mycoHome: string): boolean {
+  const until = anotherUntil(root, mycoHome);
+  return until !== null && at <= until;
 }
 
 /** Whether the repositories connected or left before Myco noted any still have to be noted. */
@@ -99,7 +185,10 @@ export function noteEarlierDecisions(earlier: ReadonlyArray<{ root: string; deci
     const noted = record.folders;
     for (const { root, decision } of earlier) {
       const id = gitFolderId(root), identity = canonicalRootIdentity(root);
-      if (id !== null && noted[id] === undefined && !Object.values(noted).some((one) => one.root === identity)) noted[id] = { root: identity, ...decision };
+      if (id !== null && noted[id] === undefined && !Object.values(noted).some((one) => one.root === identity)) {
+        const remote = remoteOf(root);
+        noted[id] = { root: identity, ...decision, ...(remote === undefined ? {} : { remote }) };
+      }
     }
     if (all) record.earlier = true;
   });
