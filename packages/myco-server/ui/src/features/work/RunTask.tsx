@@ -1,5 +1,6 @@
 import { dispatchRefusal, runStatus, type RunStatus } from '@goondocks/myco-shared/vocabulary';
 import { QUEUE_REASON_WORDS } from '@goondocks/myco-shared/runner-fleet';
+import { MAP_TASK } from '@goondocks/myco-shared/canopy';
 import { Fragment, useRef, useState } from 'react';
 import { Play } from 'lucide-react';
 import { capabilityOffWords, queuedRunSentence } from '@goondocks/myco-shared/run-holds';
@@ -84,8 +85,8 @@ export interface RunTaskConfirmProps {
  * started from: which project, when the page shows every one; what it will do
  * there; the agent and model it would run on, or what it would wait for; whether
  * there is anything for it to do; and what this week's runs of it spent. An
- * admin may start it fresh; a member never sees that choice, and reads how often
- * they may start it.
+ * admin may start the code map fresh, the one task that can read everything
+ * again; a member never sees that choice, and reads how often they may start it.
  */
 export function RunTaskConfirm(props: RunTaskConfirmProps) {
   if (props.task === null) return null;
@@ -166,7 +167,7 @@ function Confirm({ projectId, task, onOpenChange, admin, now, onStarted }: RunTa
                   : spend.spend ?? `No ${runs} finished this week, so there’s no recent spend to go by.`}
               </p>
             )}
-            {admin && (
+            {admin && task === MAP_TASK && (
               <div className="flex items-start justify-between gap-s4 t-small text-ink-2">
                 <span className="flex flex-col gap-s1">
                   <span className="font-medium text-ink">Start fresh</span>
