@@ -361,8 +361,8 @@ export function Invitations({ invitations, viewerId, nameOf, people }: Invitatio
               return (
                 <li key={invitation.id} className="flex items-center gap-s3 px-s4 py-s3" data-invitation="">
                   <div className="flex min-w-0 flex-1 flex-col gap-s1">
-                    <span className="t-body text-ink">{invitation.memberId === null ? invitation.name ?? 'A new teammate' : `A machine for ${forName(invitation.memberId)}`}</span>
-                    <span className="t-small text-muted">{by === null ? '' : `by ${by} · `}{invitationExpiry(invitation.expiresAt, now)}{invitation.memberId === null ? ` · ${invitedTo(invitation)}` : ''}</span>
+                    <span className="t-body text-ink break-words">{invitation.memberId === null ? invitation.name ?? 'A new teammate' : `A machine for ${forName(invitation.memberId)}`}</span>
+                    <span className="t-small text-muted break-words">{by === null ? '' : `by ${by} · `}{invitationExpiry(invitation.expiresAt, now)}{invitation.memberId === null ? ` · ${invitedTo(invitation)}` : ''}</span>
                   </div>
                   <MoreMenu label="More for this invitation" items={[{ label: 'Withdraw', tone: 'danger', onSelect: () => { setError(null); withdraw.reset(); setWithdrawing(invitation); } }]} />
                 </li>

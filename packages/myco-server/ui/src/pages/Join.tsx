@@ -39,7 +39,7 @@ function Offered({ read }: { read: Read }) {
   if (answer.for === 'machine') return <p className="t-body text-ink-2">It adds a machine for someone who is already a member here.</p>;
   return (
     <>
-      <p className="t-body text-ink" data-invited-projects="">{invitedProjectsWords(answer)}</p>
+      <p className="t-body text-ink break-words" data-invited-projects="">{invitedProjectsWords(answer)}</p>
       <section aria-labelledby="sharing-title" className="flex flex-col gap-s4 rounded-card border border-line bg-surface-1 p-s5">
         <h2 id="sharing-title" className="t-h3 text-ink">What you share by joining</h2>
         <SharingText text={answer.text} terms={answer.terms} />

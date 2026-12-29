@@ -1,4 +1,5 @@
 import { SHARING_TERMS_LEAF, type SharingAnswer } from '@goondocks/myco-shared/sharing';
+import type { MemberRole } from '../../auth/roles.js';
 import { assertion, read, refusalCode, type Bound } from '../index.js';
 import { storedLeafSql } from '../settings/admission.js';
 
@@ -24,8 +25,8 @@ export interface Offer {
   row: OfferRow;
   projects: readonly InvitedProject[];
   /** What is kept with the person who accepts it. */
-  shown: SharingAnswer & { projects: readonly string[] };
-  /** Stands for exactly `shown`. */
+  shown: SharingAnswer & { role: MemberRole; projects: readonly string[] };
+  /** Stands for exactly `shown`, on this one invitation. */
   accept: string;
 }
 

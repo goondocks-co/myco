@@ -45,7 +45,26 @@ describe('an invitation that names projects', () => {
     const person = (await r.get('/api/members')).members.find((member: Json) => member.id === joined.memberId);
     expect(person.acceptedAt).toBe(person.createdAt);
     const kept = r.e.sqlite.query('SELECT accepted FROM members WHERE id = ?').get(joined.memberId) as { accepted: string };
-    expect(JSON.parse(kept.accepted)).toEqual({ text: SHARING_TEXT, terms: null, projects: [name] });
+    expect(JSON.parse(kept.accepted)).toEqual({ role: 'member', text: SHARING_TEXT, terms: null, projects: [name] });
+  });
+
+  it('lets the person leave a project it put them in, and a new one joins them to it again', async () => {
+    const r = await rig();
+    const join = async (machineId: string) => {
+      const { body: invited } = await r.mint({ projects: ['proj_a', 'proj_b'] });
+      return { id: invited.id, answer: await r.post('/members/join', { key: invited.key, machineId, accepted: await acceptOf(r.e.db, invited.key) }) };
+    };
+    const { answer: first } = await join('machine_new');
+    r.e.sqlite.run("UPDATE members SET github_id = '770009' WHERE id = ?", [first.memberId]);
+    const left = await worker.fetch(new Request('https://s/api/projects/proj_a/membership', { method: 'DELETE', body: JSON.stringify({ startRevision: 1 }),
+      headers: { cookie: await ownerCookie(r.e.db, Date.now(), '770009'), 'cf-connecting-ip': '1.2.3.4', origin: 'https://s', 'content-type': 'application/json' } }), r.env);
+    expect({ status: left.status, still: r.memberships(first.memberId) }).toEqual({ status: 200, still: ['proj_b'] });
+    // Their computer stays theirs, so an invitation for someone new is not spent on it; on another computer it is good.
+    const same = await join('machine_new');
+    expect({ code: same.answer.code, unspent: r.unspent(same.id) }).toEqual({ code: 'identity_claimed', unspent: true });
+    const { answer: again } = await join('machine_other');
+    expect(again).toMatchObject({ joined: true });
+    expect(r.memberships(again.memberId)).toEqual(['proj_a', 'proj_b']);
   });
 
   it('gives a raced link to one machine, with one member and its memberships once', async () => {
@@ -64,6 +83,8 @@ describe('an invitation that names projects', () => {
     const refused = await Promise.all([{ projects: ['proj_c'] }, { projects: ['proj_nowhere'] }, { projects: ['proj_a'], role: 'admin' }, { projects: ['proj_a'], memberId: TEAMMATE },
       { projects: ['proj_a'], projectId: 'proj_a' }, { projects: 'proj_a' }].map(r.mint));
     expect(refused.map(answer => answer.status)).toEqual([409, 409, 400, 400, 400, 400]);
+    // The operator's own code puts nobody in a project, so it may name none.
+    await expect(issueEnrollmentAuthority(r.e.db, Date.now(), { issuer: { kind: 'operator' }, role: 'member', projects: ['proj_a'] })).rejects.toThrow();
   });
 
   it('opens nothing once whoever made it is no longer an administrator', async () => {
@@ -78,6 +99,16 @@ describe('an invitation that names projects', () => {
 });
 
 describe('what a new person accepts', () => {
+  it('stands for one invitation: no other is opened by it, one for an administrator least of all', async () => {
+    const r = await rig();
+    const [first, second, administrator] = await Promise.all([{ projects: ['proj_a'] }, { projects: ['proj_a'] }, { role: 'admin' }].map(async body => (await r.mint(body)).body));
+    const plain = (await r.mint({})).body;
+    for (const [shown, opened] of [[first, second], [plain, administrator]]) {
+      expect(await r.post('/members/join', { key: opened!.key, machineId: 'machine_new', accepted: await acceptOf(r.e.db, shown!.key) })).toMatchObject({ joined: false, code: 'sharing_changed' });
+      expect(r.unspent(opened!.id)).toBe(true);
+    }
+  });
+
   it('refuses to join without it, or once the terms or the projects changed, and leaves the invitation unspent', async () => {
     const r = await rig();
     const { body: invited } = await r.mint({ projects: ['proj_a', 'proj_b'] });
@@ -85,7 +116,8 @@ describe('what a new person accepts', () => {
     const none = await join();
     expect(none).toMatchObject({ joined: false, code: 'sharing_unaccepted' });
     expect(none.reason).toContain('myco update');
-    for (const change of [() => r.setTerms('  Ask Dana first.  '), () => r.setTerms('https://example.com/terms'), async () => { r.archive('proj_b'); }]) {
+    for (const change of [() => r.setTerms('  Ask Dana first.  '), () => r.setTerms('https://example.com/terms'),
+      async () => { r.e.sqlite.run("UPDATE projects SET name = 'Renamed' WHERE project_id = 'proj_a'"); }, async () => { r.archive('proj_b'); }]) {
       const before = await acceptOf(r.e.db, invited.key);
       await change();
       expect(await join(before)).toMatchObject({ joined: false, code: 'sharing_changed' });
@@ -96,13 +128,14 @@ describe('what a new person accepts', () => {
     expect(await join(now.accept)).toMatchObject({ joined: true });
   });
 
-  it('refuses a change that lands between the check and the join', async () => {
+  it('refuses a change that lands after the invitation was read and before the join commits', async () => {
     const r = await rig();
     const { body: invited } = await r.mint({ projects: ['proj_a', 'proj_b'] });
     const accepted = await acceptOf(r.e.db, invited.key);
     const batch = r.e.db.batch.bind(r.e.db);
     let raced = false;
-    const db = Object.assign(Object.create(r.e.db), { batch: (...args: Parameters<typeof batch>) => { if (!raced) { raced = true; r.archive('proj_b'); } return batch(...args); } });
+    const db = Object.assign(Object.create(r.e.db), { // The join commits its statements together; every read before it goes alone.
+      batch: (...args: Parameters<typeof batch>) => { if (args[0].length > 1 && !raced) { raced = true; r.archive('proj_b'); } return batch(...args); } });
     expect(await joinMember({ db, now: Date.now() }, { key: invited.key, machineId: 'machine_new', accepted })).toMatchObject({ joined: false, code: 'sharing_changed' });
     expect({ raced, unspent: r.unspent(invited.id) }).toEqual({ raced: true, unspent: true });
   });
@@ -117,11 +150,11 @@ describe('what a new person accepts', () => {
 
 describe('reading an invitation', () => {
   it('tells the holder of a key that opens nothing only which kind it is, as joining does', async () => {
-    const r = await rig(), now = Date.now(), operator = { issuer: { kind: 'operator' }, role: 'member', projects: ['proj_a'] } as const;
-    const used = await issueEnrollmentAuthority(r.e.db, now, operator), withdrawn = await issueEnrollmentAuthority(r.e.db, now, operator);
+    const r = await rig(), now = Date.now(), invite = { issuer: { kind: 'member', memberId: ADMIN }, role: 'member', projects: ['proj_a'] } as const;
+    const used = await issueEnrollmentAuthority(r.e.db, now, invite), withdrawn = await issueEnrollmentAuthority(r.e.db, now, invite);
     await r.post('/members/join', { key: used.key, machineId: 'machine_used', accepted: await acceptOf(r.e.db, used.key) });
     await revokeEnrollmentAuthority(r.e.db, withdrawn.id, now, ADMIN);
-    const expired = await issueEnrollmentAuthority(r.e.db, now - ENROLLMENT_TTL_MS * 2, operator);
+    const expired = await issueEnrollmentAuthority(r.e.db, now - ENROLLMENT_TTL_MS * 2, invite);
     const sandbox = await issueEnrollmentAuthority(r.e.db, now, { issuer: { kind: 'operator' }, projectId: 'proj_1', memberId: ADMIN });
     for (const [key, code] of [['n'.repeat(43), 'enrollment_unknown'], [used.key, 'enrollment_used'], [expired.key, 'enrollment_expired'], [withdrawn.key, 'enrollment_revoked'], [sandbox.key, 'enrollment_unknown']] as const) {
       const read = await r.post('/members/invitation', { key });
@@ -147,6 +180,8 @@ describe('a server’s own terms', () => {
     const asMember = async (path: string, init: RequestInit = {}) => worker.fetch(new Request(`https://s${path}`, { ...init, headers: { cookie: await ownerCookie(r.e.db, Date.now(), MEMBER_SUB), 'cf-connecting-ip': '1.2.3.4', origin: 'https://s', 'content-type': 'application/json' } }), r.env);
     expect(await r.setTerms('x'.repeat(SHARING_TERMS_MAX_CHARS + 1))).toBe(400);
     expect(await r.setTerms('😀'.repeat(SHARING_TERMS_MAX_CHARS / 2))).toBe(200);
+    for (const hidden of ['\u001b[31mred', 'red\u009b31m', 'shown\rhidden', 'https://trusted.example/\u202emoc.live', 'a\u2066b']) expect(await r.setTerms(hidden)).toBe(400);
+    expect(await r.setTerms('One:\r\n\tא\u200dtwo\n')).toBe(200);
     expect(await r.setTerms('Client work stays off this server.')).toBe(200);
     expect(await (await asMember('/api/sharing')).json()).toEqual({ text: SHARING_TEXT, terms: 'Client work stays off this server.' });
     expect((await asMember(`/api/settings/${SHARING_TERMS_LEAF}`, { method: 'PUT', body: JSON.stringify({ value: 'mine' }) })).status).toBe(403);

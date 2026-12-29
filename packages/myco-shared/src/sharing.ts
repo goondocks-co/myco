@@ -10,24 +10,26 @@ export const SHARING_TEXT: readonly SharingPart[] = [
   {
     title: 'What your computer sends',
     points: [
-      'For each repository connected to this server: your prompts, your agent’s replies, what its tools did, the full session transcript, images you attach, the start of text files your prompts name, and plans. Earlier sessions from that repository can be sent too.',
-      'For a repository it finds but has not connected: the folder’s name, the names of up to three folders around it, and its Git address, so it can be connected.',
-      'Myco hides the secrets it recognizes before sending. It can miss some.',
+      'For each repository connected to this server: your prompts, your agent’s replies, what its tools did, the full session transcript, images you attach, the start of text files your prompts name, plans, and the folder, branch and commit you worked in. Earlier sessions from that repository can be sent too.',
+      'For a repository it finds but has not connected: the folder’s name, the names of up to three folders around it, its Git address and which sessions are waiting, so it can be connected.',
+      'About the computer itself: its name, its operating system and which coding agents are set up on it.',
+      'Myco hides the secrets it recognizes in text before sending. It can miss some, and it does not look inside images.',
     ],
   },
   {
     title: 'Who can read it',
     points: [
-      'Everyone in the project and this server’s administrators: your conversations, their summaries and what Myco learned from them.',
+      'Everyone in the project and this server’s administrators: your conversations with their images, files and plans, their summaries, and what Myco learned from them.',
+      'This server’s administrators: your computers and the repositories they found.',
       'Only you, in Myco: your raw transcripts. Whoever runs the server controls where they are stored.',
-      'The AI services this server uses, and outside agents an administrator gives access to a project.',
+      'The computers that do Myco’s work for this server, the AI services it uses, and outside agents an administrator gives access to a project.',
     ],
   },
   {
     title: 'If you stop',
     points: [
       'Run `myco member leave` in a repository to stop sending it, or `myco logout <address>` to sign this computer out.',
-      'What you sent stays with the project. You can delete sessions that are only yours.',
+      'What you sent stays with the project. Before you leave a project, you can delete sessions that are only yours. What Myco already learned from them stays.',
     ],
   },
 ];
@@ -44,6 +46,9 @@ export interface SharingAnswer { text: readonly SharingPart[]; terms: string | n
 
 /** Where the holder of an invitation reads it without spending it: `{ key }` in the body. */
 export const INVITATION_PATH = '/members/invitation';
+
+/** The form of the value that accepts what an invitation shows. A person may type it, and a terminal prints it. */
+export const ACCEPT_VALUE = /^[0-9a-f]{1,64}$/;
 
 /** An open invitation. One for a new person carries what joining asks them to accept, and `accept` stands for exactly that. */
 export type InvitationOffer =
@@ -66,14 +71,14 @@ const isPart = (value: unknown): value is SharingPart => {
   return isText(title) && isTextList(points);
 };
 
-/** What a server answered of an invitation, with every control character taken out of its text; null for anything else. */
+/** What a server answered of an invitation, with every control character taken out of its text; null for anything else, a value to accept with of another form included. */
 export function invitationAnswer(body: unknown): InvitationOffer | InvitationRefused | null {
   const answer = (typeof body === 'object' && body !== null ? body : {}) as Record<string, unknown>;
   if (answer.open === false) return { open: false, code: terminalSafe(String(answer.code ?? 'refused')), reason: terminalSafe(String(answer.reason ?? 'the server gave no reason')) };
   if (answer.open !== true) return null;
   if (answer.for === 'machine') return { open: true, for: 'machine' };
   const { role, projects, text, terms, accept } = answer;
-  if (answer.for !== 'person' || (role !== 'admin' && role !== 'member') || !isTextList(projects) || !isText(accept)
+  if (answer.for !== 'person' || (role !== 'admin' && role !== 'member') || !isTextList(projects) || !isText(accept) || !ACCEPT_VALUE.test(accept)
     || !Array.isArray(text) || !text.every(isPart) || (terms !== null && !isText(terms))) return null;
   return {
     open: true, for: 'person', role, accept, projects: projects.map(name => terminalSafe(name)),

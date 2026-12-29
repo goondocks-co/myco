@@ -332,7 +332,9 @@ async function runSetup(args: readonly string[], deps: SetupDeps): Promise<numbe
     saveSetupFile(home, file);
     const operator = file.answers.role === 'create' ? await import('./server-operator.js') : undefined;
     if (file.answers.target === 'cloudflare') await operator?.setupOperator(home, undefined, deps, 'cloudflare');
-    await conductSetup(home, file, { ...deps, loginAddress: options.address, accept: options.accept }, { yes: options.yes, captureFolders: options.captureFolders, explicitJoin: options.answers.role === 'join', explicitLegacyPlacement: args.includes('--route') || args.includes('--skip'), explicitDefault: args.includes('--default'), explicitProject: args.includes('--project'), newProjectChanged });
+    await conductSetup(home, file, { ...deps, loginAddress: options.address, accept: options.accept,
+      // A link typed at the prompt is on no command to run again, and setup does not keep it.
+      again: args.includes('--join') ? undefined : 'run `myco setup --join <link>`' }, { yes: options.yes, captureFolders: options.captureFolders, explicitJoin: options.answers.role === 'join', explicitLegacyPlacement: args.includes('--route') || args.includes('--skip'), explicitDefault: args.includes('--default'), explicitProject: args.includes('--project'), newProjectChanged });
     if (operator && ((file.answers.target === 'cloudflare' && !options.yes) || (file.answers.target === 'local' && file.answers.serve === 'service'))) {
       try { await operator.setupOperator(home, options.yes ? undefined : ask, deps, file.answers.target); }
       catch (error) {

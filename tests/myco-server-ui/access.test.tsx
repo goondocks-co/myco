@@ -197,6 +197,29 @@ describe('invitations', () => {
     await waitFor(() => expect(posts.map((post) => post.path)).toEqual(['/api/enrollment/en_1/revoke', `/api/members/${LIN}/revoke`]));
   });
 
+  it('sends and names only the projects still offered once one that was picked is archived', async () => {
+    let gone = false;
+    const { posts } = accessServer({}, {
+      '/api/projects': () => Response.json({ projects: [project('proj_a', 'Apollo', gone ? NOW_MS : null), project('proj_b', 'Borealis')] }),
+      '/api/enrollment': (init) => {
+        if (init?.method !== 'POST') return Response.json({ invitations: [] });
+        if (!gone) { gone = true; return Response.json({ error: 'project_archived' }, { status: 409 }); }
+        return Response.json({ key: MYCO_TOKENS.invitation.format('k'.repeat(43)), id: 'en_1', expiresAt: NOW_MS + 3_600_000 }, { status: 201 });
+      },
+    });
+    mount(PEOPLE);
+    fireEvent.click(await screen.findByRole('button', { name: 'Invite a teammate' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(await within(dialog).findByRole('checkbox', { name: 'Apollo' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create invitation link' }));
+    await within(dialog).findByRole('alert');
+    await waitFor(() => expect(within(dialog).queryByRole('checkbox', { name: 'Apollo' })).toBeNull());
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: 'Borealis' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create invitation link' }));
+    await waitFor(() => expect(document.querySelector('[data-invite-projects]')!.textContent).toContain('Borealis'));
+    expect(posts.at(-1)).toMatchObject({ body: { projects: ['proj_b'] } });
+  });
+
   it('shows an administrator under Manage when a person accepted what joining shares', async () => {
     accessServer({}, { '/api/members': () => Response.json({ members: MEMBERS.members.map((member) => ({ ...member, acceptedAt: member.id === LIN ? NOW_MS : null })) }) });
     mount(PEOPLE);

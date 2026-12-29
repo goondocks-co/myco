@@ -72,7 +72,10 @@ function InviteBody({ target, people, onClose }: { target: InviteTarget; people:
   const [picked, setPicked] = useState<readonly string[]>(target.projectId === undefined ? [] : [target.projectId]);
   const projects = useProjects();
   const active = (projects.data?.projects ?? []).filter((project) => !isArchived(project));
-  const [minted, setMinted] = useState<{ key: string; expiresAt: number } | null>(null);
+  /** The picked projects still offered: one archived or removed since is neither sent nor named. */
+  const chosen = active.filter((project) => picked.includes(project.projectId));
+  const unread = picked.length > 0 && projects.data === undefined;
+  const [minted, setMinted] = useState<{ key: string; expiresAt: number; projects: readonly string[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const words = WORDS[target.kind];
   const forMember = target.kind === 'machine';
@@ -81,8 +84,8 @@ function InviteBody({ target, people, onClose }: { target: InviteTarget; people:
   const create = () => {
     setError(null);
     const ttlMinutes = Number(validity);
-    mint.mutate(forMember ? { memberId, ttlMinutes } : { ttlMinutes, ...(name.trim() === '' ? {} : { name: name.trim() }), ...(picked.length === 0 ? {} : { projects: [...picked] }) }, {
-      onSuccess: (answer) => setMinted({ key: answer.key, expiresAt: answer.expiresAt }),
+    mint.mutate(forMember ? { memberId, ttlMinutes } : { ttlMinutes, ...(name.trim() === '' ? {} : { name: name.trim() }), ...(chosen.length === 0 ? {} : { projects: chosen.map((project) => project.projectId) }) }, {
+      onSuccess: (answer) => setMinted({ key: answer.key, expiresAt: answer.expiresAt, projects: chosen.map((project) => project.name) }),
       onError: (err) => {
         const gone = err instanceof ApiError && err.code === projectMemberRefusal.key.project_archived;
         if (gone) void projects.refetch();
@@ -91,7 +94,6 @@ function InviteBody({ target, people, onClose }: { target: InviteTarget; people:
     });
   };
 
-  const seen = picked.map((id) => active.find((project) => project.projectId === id)?.name ?? 'the project you picked');
   if (minted !== null) {
     return (
       <DialogContent title={target.kind === 'invite' ? 'Invitation ready' : 'Link ready'} description={words.ready}>
@@ -101,7 +103,7 @@ function InviteBody({ target, people, onClose }: { target: InviteTarget; people:
           It works once, until {dateTimeWords(minted.expiresAt)}, and is shown only now. Anyone holding it can join, so send it only to them.
           {target.kind === 'invite' && ' Once they’ve joined, choose Connect GitHub on their row so they can sign in to this page too.'}
         </p>
-        {!forMember && <p className="t-small text-ink-2" data-invite-projects="">{seen.length === 0 ? NO_PROJECT : `When they join, they see ${seen.join(', ')}.`}</p>}
+        {!forMember && <p className="t-small text-ink-2 break-words" data-invite-projects="">{minted.projects.length === 0 ? NO_PROJECT : `When they join, they see ${minted.projects.join(', ')}.`}</p>}
         <DialogFooter>
           <Button variant="primary" onClick={onClose}>Done</Button>
         </DialogFooter>
@@ -111,7 +113,7 @@ function InviteBody({ target, people, onClose }: { target: InviteTarget; people:
 
   return (
     <DialogContent title={words.title} description={words.description}>
-      <form className="flex flex-col gap-s4" onSubmit={(event) => { event.preventDefault(); if (!mint.isPending && badName === null) create(); }}>
+      <form className="flex flex-col gap-s4" onSubmit={(event) => { event.preventDefault(); if (!mint.isPending && badName === null && !unread) create(); }}>
         {!forMember && (
           <label className="flex flex-col gap-s2">
             <span className="t-small font-medium text-ink-2">Their name</span>
@@ -136,7 +138,7 @@ function InviteBody({ target, people, onClose }: { target: InviteTarget; people:
                 </div>
               )}
             </ReadState>
-            {picked.length === 0 && <span className="t-small text-muted" role="status">{NO_PROJECT}</span>}
+            {!unread && chosen.length === 0 && <span className="t-small text-muted" role="status">{NO_PROJECT}</span>}
           </fieldset>
         )}
         {forMember && (
@@ -157,7 +159,7 @@ function InviteBody({ target, people, onClose }: { target: InviteTarget; people:
         {error !== null && <p role="alert" className="t-small text-bad">{error}</p>}
         <DialogFooter busy={mint.isPending}>
           <DialogCancel />
-          <Button type="submit" variant="primary" pending={mint.isPending} disabled={badName !== null || (forMember && memberId === '')}>{words.create}</Button>
+          <Button type="submit" variant="primary" pending={mint.isPending} disabled={badName !== null || (!forMember && unread) || (forMember && memberId === '')}>{words.create}</Button>
         </DialogFooter>
       </form>
     </DialogContent>

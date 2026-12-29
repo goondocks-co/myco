@@ -58,6 +58,8 @@ export interface SetupDeps extends ObserveDeps {
   github?: Pick<RegisterOptions, 'fetchImpl' | 'timeoutMs' | 'existing'>;
   openUrl?: RegisterOptions['openUrl'];
   loginAddress?: string;
+  /** How the person runs setup again with the same invite link; by default, the same command. */
+  again?: string;
   /** The value that accepts what joining with an invite link shares. */
   accept?: string;
   mycoHome?: string;
@@ -512,12 +514,14 @@ const STEPS: readonly SetupStep[] = [
       const credential = fact(ctx, 'machine.credential');
       if (fact(ctx, 'machine.signin')?.state === 'complete' && credential?.state !== 'incomplete') return;
       await consent(ctx, 'device', { url: answers.url, action: 'Sign this machine in' }, 'Sign this machine in through device approval?', ctx.explicitJoin || ctx.yes);
-      const ok = await (ctx.deps.login ?? login)([ctx.deps.loginAddress ?? answers.url, ...(ctx.deps.accept === undefined ? [] : [ACCEPT_FLAG, ctx.deps.accept])], {
-        ask: ctx.deps.ask, ...ctx.deps.loginDeps, mycoHome: ctx.home, cwd: answers.root, fetch: ctx.deps.fetch, provision: 'defer',
+      const address = ctx.deps.loginAddress ?? answers.url;
+      const ok = await (ctx.deps.login ?? login)([address, ...(ctx.deps.accept === undefined ? [] : [ACCEPT_FLAG, ctx.deps.accept])], {
+        ask: ctx.deps.ask, ...ctx.deps.loginDeps, mycoHome: ctx.home, cwd: answers.root, fetch: ctx.deps.fetch, provision: 'defer', again: ctx.deps.again,
         setupCapture: { connectsProject: answers.root !== undefined },
         stdout: ctx.out, stderr: ctx.deps.stderr, now: ctx.deps.now, sleep: ctx.deps.sleep,
       });
-      if (!ok) throw new Error('Sign-in did not finish; run myco setup again to resume.');
+      // Setup keeps no invite link, so running it again without one asks a browser instead: sign-in has said what goes on with the link.
+      if (!ok) throw new Error(address.includes('#') ? 'Sign-in did not finish.' : 'Sign-in did not finish; run myco setup again to resume.');
     },
   },
   {

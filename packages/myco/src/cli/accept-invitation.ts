@@ -6,7 +6,7 @@
  */
 import { invitedProjectsWords, SHARING_TERMS_TITLE, type InvitationOffer } from '@goondocks/myco-shared/sharing';
 import type { JoinCode } from '../member/join-code.js';
-import { readInvitation } from '../member/join-code.js';
+import { readInvitation, RUN_AGAIN } from '../member/join-code.js';
 import type { Ask } from '../setup/prompt.js';
 
 export const ACCEPT_FLAG = '--accept';
@@ -32,19 +32,22 @@ interface AcceptDeps {
   /** The value given with the flag. */
   accept?: string;
   out: (line: string) => void;
+  /** How the person runs this again with the same link. */
+  again?: string;
 }
 
 /** What joining sends as accepted, nothing for a link that asks nothing, or why the invitation is left unused. */
 export async function acceptInvitation(code: JoinCode, deps: AcceptDeps): Promise<{ accepted?: string } | { refused: string }> {
-  const read = await readInvitation(code, { fetch: deps.fetch });
+  const rerun = deps.again ?? RUN_AGAIN;
+  const read = await readInvitation(code, { fetch: deps.fetch, again: rerun });
   if (!read.ok) return { refused: `${read.reason} (${read.code})` };
   const { offer } = read;
   if (offer.for === 'machine') return {};
   if (deps.accept === offer.accept) return { accepted: offer.accept };
   for (const line of offerLines(code.serverUrl, offer)) deps.out(line);
-  const again = `run the same command again with ${ACCEPT_FLAG} ${offer.accept}`;
+  const again = `${rerun} with ${ACCEPT_FLAG} ${offer.accept}`;
   if (deps.accept !== undefined) return { refused: `what joining shares is not what ${ACCEPT_FLAG} ${deps.accept} accepted. ${UNUSED} Once the person joining has read the text above and accepts it, ${again}` };
   const answer = deps.ask === null ? null : await deps.ask(QUESTION);
   if (answer === null) return { refused: `nobody here could be asked. ${UNUSED} Show the text above to the person joining. Once they accept it, ${again}` };
-  return /^\s*(y|yes)\s*$/i.test(answer) ? { accepted: offer.accept } : { refused: `you did not accept. ${UNUSED} To join after all, run the same command again` };
+  return /^\s*(y|yes)\s*$/i.test(answer) ? { accepted: offer.accept } : { refused: `you did not accept. ${UNUSED} To join after all, ${rerun}` };
 }

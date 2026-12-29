@@ -65,7 +65,7 @@ Every member can run a task in a project. A member who is not an administrator c
 
 An administrator sets what Myco does in each project under **Project settings**:
 
-- **People.** Who is in the project and how each was added, with **Remove** beside each, **Leave** beside yourself, and **Add a person**. People outside a project can't see it, except administrators. An archived project takes nobody new until it is unarchived.
+- **People.** Who is in the project and how each was added, with **Remove** beside each, **Leave** beside yourself, **Add a person** for someone on this server, and **Invite someone new** for someone who is not. People outside a project can't see it, except administrators. An archived project takes nobody new until it is unarchived.
 - **What Myco does here.** Its switches are **Learning**, **Code map** and **Context for sessions**. They are described in [Configuration](configuration.md).
 - **Repository.** The repository Myco reads to build the code map and learn from the code.
 - **Access keys.** Keys for agents that are not members, such as a hosted code reviewer. See [External agents](external-agents.md).

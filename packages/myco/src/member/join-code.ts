@@ -173,17 +173,20 @@ async function askWithKey(
 const UNSERVED: ReadonlySet<number> = new Set([401, 404, 405]);
 const TOO_MANY = 429;
 
+/** How a person tries the same link once more, unless what runs this has its own command. */
+export const RUN_AGAIN = 'run the same command again';
+
 /** What an invitation offers, read without spending it. */
-export async function readInvitation(code: JoinCode, opts: { fetch?: typeof fetch; timeoutMs?: number } = {}): Promise<{ ok: true; offer: InvitationOffer } | Refused> {
+export async function readInvitation(code: JoinCode, opts: { fetch?: typeof fetch; timeoutMs?: number; again?: string } = {}): Promise<{ ok: true; offer: InvitationOffer } | Refused> {
+  const again = opts.again ?? RUN_AGAIN, unused = 'The invitation is still unused';
   const asked = await askWithKey(code, INVITATION_PATH, {}, opts);
-  if (!asked.ok) return asked;
+  if (!asked.ok) return asked.code === 'unreachable' ? { ...asked, reason: `${code.serverUrl} could not be reached: ${asked.reason}. Check the connection, then ${again}. ${unused}` } : asked;
   const read = invitationAnswer(asked.answer);
   if (read?.open === true) return { ok: true, offer: read };
   if (read !== null) return { ok: false, code: read.code, reason: read.reason };
-  const unused = 'The invitation is still unused';
-  if (asked.answer.open === undefined && UNSERVED.has(asked.status)) return { ok: false, code: 'server_outdated', reason: `${code.serverUrl} needs a newer Myco before this one can join it. Ask an administrator to update the server, then run the same command again. ${unused}` };
-  if (asked.status === TOO_MANY) return { ok: false, code: 'rate_limited', reason: `${code.serverUrl} was asked too often. Wait a minute, then run the same command again. ${unused}` };
-  return { ok: false, code: 'unreadable', reason: `${code.serverUrl} answered ${asked.status} and did not say what joining shares. Run the same command again in a minute. ${unused}` };
+  if (asked.answer.open === undefined && UNSERVED.has(asked.status)) return { ok: false, code: 'server_outdated', reason: `${code.serverUrl} needs a newer Myco before this one can join it. Ask an administrator to update the server, then ${again}. ${unused}` };
+  if (asked.status === TOO_MANY) return { ok: false, code: 'rate_limited', reason: `${code.serverUrl} was asked too often. Wait a minute, then ${again}. ${unused}` };
+  return { ok: false, code: 'unreadable', reason: `${code.serverUrl} answered ${asked.status} and did not say what joining shares. Wait a minute, then ${again}. ${unused}` };
 }
 
 export async function exchangeJoinCode(

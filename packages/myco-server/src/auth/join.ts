@@ -54,7 +54,7 @@ export async function joinMember({ db, now }: { db: RelationalStore; now: number
     const explained = await explainEnrollment(db, key, now, { forProject, memberId, device: kind === 'device' });
     return explained.admissible ? null : enrollmentRefused(explained.reason);
   };
-  const offer = kind === 'invitation' && invitation?.memberId === null ? await invitationOffer(db, keyHash) : null;
+  const offer = kind === 'invitation' && invitation?.memberId === null ? await invitationOffer(db, keyHash, invitation.role) : null;
   if (offer !== null && offer.accept !== accepted) {
     const { code, reason } = await keyRefused() ?? (accepted === undefined ? UNACCEPTED : CHANGED);
     return refuseJoin(code, reason);

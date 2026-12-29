@@ -85,7 +85,7 @@ export type LeafSpec =
   | { readonly type: 'pattern-list'; readonly maxItems: number; readonly maxChars: number }
   | { readonly type: 'embedding'; readonly leaf: EmbeddingSelectionLeaf }
   | { readonly type: 'markdown'; readonly maxBytes: number }
-  /** Plain text of at most `maxChars` characters, with no control character but newline and tab. */
+  /** Plain text of at most `maxChars` characters, with no control character but newline and tab, and none that changes its direction. */
   | { readonly type: 'text'; readonly maxChars: number }
   | { readonly type: 'task-overrides' }
   /**
@@ -183,6 +183,8 @@ const DEPLOYMENT_LEAF_SET = new Set(DEPLOYMENT_LEAVES);
 
 /** Any ASCII control character but newline and tab; a stored setting is text a person edits, not a control stream. */
 const CONTROL_CHARACTERS = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/;
+/** What a text shown to other people never carries: a control character but tab and newline, or one that changes the direction of what follows. */
+const UNSHOWN_CHARACTERS = /[^\P{Cc}\t\n\r]|\r(?!\n)|\p{Bidi_Control}/u;
 const isRecord = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
 
 /** The fields each retained task's consumers read. */
@@ -437,7 +439,7 @@ export function leafRuleViolation(spec: LeafSpec, value: unknown, previous?: unk
   if (spec.type === 'embedding') return embeddingPartViolation(spec.leaf, value);
   if (spec.type === 'text') {
     if (typeof value !== 'string') return 'expected text';
-    if (CONTROL_CHARACTERS.test(value)) return 'expected text without control characters';
+    if (UNSHOWN_CHARACTERS.test(value)) return 'expected text without control characters or characters that change its direction; tabs and new lines are fine';
     return value.length > spec.maxChars ? `expected at most ${spec.maxChars} characters, got ${value.length}` : null;
   }
   if (typeof value !== 'string') return 'expected Markdown text';

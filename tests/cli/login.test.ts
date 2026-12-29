@@ -157,7 +157,7 @@ describe('myco login', () => {
 
   /** An open invitation for a new person, and how many are still unused. */
   const invited = async (rig: ReturnType<typeof unjoinedRig>) => ({
-    link: `https://s/join#${(await issueEnrollmentAuthority(rig.env.db, Date.now(), { issuer: { kind: 'operator' }, role: 'member', projects: ['proj_1'] })).key}`,
+    link: `https://s/join#${(await issueEnrollmentAuthority(rig.env.db, Date.now(), { issuer: { kind: 'member', memberId: 'mem_machine_1' }, role: 'member', projects: ['proj_1'] })).key}`,
     unused: () => rig.rows('enrollment_authorities WHERE used_at IS NULL'),
   });
 
@@ -180,6 +180,10 @@ describe('myco login', () => {
     })) as typeof fetch;
     expect(await run([link], { ...deps(rig), fetch: hostile, ask: async () => 'n' })).toBe(false);
     expect([...out, ...err].join('\n')).not.toMatch(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u202e]/);
+    // Nor does a value to accept with that is not of its form: such an answer is not read at all.
+    const styled = ((input: RequestInfo | URL, init?: RequestInit) => rig.fetch(input as never, init).then(async response => Response.json({ ...await response.json() as object, accept: '\u001b[31mred' }))) as typeof fetch;
+    expect(await run([link], { ...deps(rig), fetch: styled, ask: undefined, terminal: false })).toBe(false);
+    expect([...out, ...err].join('\n')).not.toContain('\u001b');
     expect(await run([link], deps(rig))).toBe(true);
     expect(unused()).toBe(0);
   });

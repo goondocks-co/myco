@@ -1,4 +1,5 @@
 import { normalizeMemberServerAddress, MEMBER_SERVER_URL_RULE } from '../member/server-url.js';
+import { ACCEPT_VALUE } from '@goondocks/myco-shared/sharing';
 import { ACCEPT_FLAG, acceptInvitation } from './accept-invitation.js';
 import { personReads } from './left-behind.js';
 import { deviceLogin } from './device-login.js';
@@ -89,6 +90,8 @@ export interface LoginDeps {
   provision?: 'now' | 'defer';
   /** Set by guided setup, which settles the capture folders and says what they are itself. */
   setupCapture?: { connectsProject: boolean };
+  /** How the person runs this again with the same invite link; by default, the same command. */
+  again?: string;
   /** Whether a person reads the output; by default, whether it is a terminal no agent's session is known to have opened. */
   terminal?: boolean;
   /** Asks whether what joining shares is accepted, and which folders to capture; defaults to the terminal, which answers nothing where there is none. */
@@ -114,9 +117,6 @@ export interface LoginDeps {
   /** Where agent hooks are written from; defaults to the real package root. */
   packageRoot?: string;
 }
-
-/** The form of the value that accepts what joining shares. */
-const ACCEPT_VALUE = /^[0-9a-f]{1,64}$/;
 
 interface LoginArgs {
   url?: string;
@@ -215,7 +215,7 @@ export async function run(args: readonly string[], deps: LoginDeps = {}): Promis
   const machineId = deps.machineId ?? getMachineId();
   const runtimeLabel = runtimeLabelOf((deps.hostname ?? hostname)());
   if (parsed.accept !== undefined && !('key' in code)) return fail(`${ACCEPT_FLAG} goes with an invite link`);
-  const accepting = 'key' in code ? await acceptInvitation(code, { fetch: deps.fetch, ask: deps.ask ?? (personReads(deps) ? askOnTerminal : null), accept: parsed.accept, out }) : {};
+  const accepting = 'key' in code ? await acceptInvitation(code, { fetch: deps.fetch, ask: deps.ask ?? (personReads(deps) ? askOnTerminal : null), accept: parsed.accept, out, again: deps.again }) : {};
   if ('refused' in accepting) return fail(accepting.refused);
   const exchange = 'key' in code
     ? await exchangeJoinCode(code, { fetch: deps.fetch, machineId, runtimeKind: 'persistent', runtimeLabel, accepted: accepting.accepted })

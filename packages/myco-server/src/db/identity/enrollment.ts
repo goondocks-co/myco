@@ -26,7 +26,8 @@ export const enrollmentMint = write<[issuer: string | null, memberId: string | n
   sql: `INSERT INTO enrollment_authorities(id,key_hash,created_at,expires_at,used_at,used_by_runtime,revoked_at,created_by_member,member_id,role,project_id,purpose,invitee_name,invited_projects)
     SELECT candidate.id,?5,?6,?7,NULL,NULL,NULL,candidate.created_by_member,candidate.member_id,candidate.role,candidate.project_id,candidate.purpose,?10,?11
       FROM (SELECT ?1 AS created_by_member,?2 AS member_id,?3 AS role,?4 AS id,?8 AS project_id,?9 AS purpose) candidate
-     WHERE ${enrollmentAuthorityPredicate('candidate')} RETURNING id`,
+     WHERE ${enrollmentAuthorityPredicate('candidate')}
+       AND (?11 IS NULL OR (candidate.purpose='${enrollmentPurpose.key.invite}' AND candidate.member_id IS NULL AND candidate.role='member')) RETURNING id`,
 });
 
 const sandboxSponsor = read<[sponsor: string, project: string], { archived: number; standing: number }>({
