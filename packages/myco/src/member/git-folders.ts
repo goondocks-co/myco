@@ -64,7 +64,7 @@ function changeNoted(mycoHome: string, change: (noted: NotedFolders) => void): v
 }
 
 /** What to do about a record that cannot be read. */
-export const READABLE_AGAIN = 'Make the file readable, or delete it if no repository was moved';
+export const READABLE_AGAIN = 'Make the file readable, or delete it if no repository was moved or replaced';
 
 /** Refuse a decision that could not be kept: the record would still hold the one before it. */
 export function assertDecisionsReadable(mycoHome: string): void {

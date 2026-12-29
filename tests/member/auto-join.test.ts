@@ -890,6 +890,19 @@ describe('another repository in the folder of a connected one', () => {
     expect(['sess-held', 'sess-renamed', 'sess-cloned'].map(sentTo)).toEqual(Array(3).fill([project(root)!]));
   });
 
+  it('keeps what it holds where its remote is renamed before the one that was moved away is met', async () => {
+    const root = repository(repos(), 'work', 'https://github.com/acme/work.git'), away = path.join(repos(), 'away');
+    connect(root);
+    fs.renameSync(root, away);
+    repository(repos(), 'work', 'https://github.com/me/diary.git');
+    await prompt(root, 'sess-held');
+    execFileSync('git', ['remote', 'set-url', 'origin', 'https://github.com/me/journal.git'], { cwd: root });
+    await prompt(away, 'sess-away');
+    await prompt(root, 'sess-renamed');
+    await join(['--root', root]);
+    expect(['sess-away', 'sess-held', 'sess-renamed'].map(sentTo)).toEqual([[TEST_PROJECT_ID], [project(root)!], [project(root)!]]);
+  });
+
   it('is left alone, without the one that was moved away before', async () => {
     const root = repository(repos(), 'work', 'https://github.com/acme/work.git'), aside = path.join(base, 'aside');
     connect(root);

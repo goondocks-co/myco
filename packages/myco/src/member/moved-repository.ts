@@ -160,7 +160,7 @@ export function followMovedRepository(root: string, mycoHome: string, now: numbe
 /** What is left in the folder a repository was moved from: `met` of the one made there since, or null where it is empty. */
 function leaveBehind(before: string, met: ReturnType<typeof foundAt>, mycoHome: string, now: number): void {
   const connected = readRegistryEntryResult(before, mycoHome), entry = connected.status === 'present' ? connected.entry : null;
-  if (met === 'same') {
+  if (met === 'same' || met === 'first') {
     if (entry !== null) noteDecision(before, { serverUrl: entry.serverUrl, projectId: entry.projectId }, mycoHome);
     return;
   }
