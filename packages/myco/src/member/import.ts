@@ -50,6 +50,7 @@ import { resolveMemberProjectRoot } from './credential.js';
 import { sessionEndEvent, sessionStartEvent, type EnvelopeContext } from './envelope.js';
 import { deploymentUrl, listRegistryEntries, readRegistryEntryResult, type RegistryEntry } from './registry.js';
 import { heldRoutingEntry } from './routing.js';
+import { followMovedRepository } from './moved-repository.js';
 import { MemberSpool } from './capture-observations.js';
 import { legacySessionsToLeaveOut } from './legacy-ledger.js';
 import { readSessionState } from './session-state.js';
@@ -288,12 +289,15 @@ export function collectCandidates(
   } = {},
 ): CollectedCandidates {
   const untils = new Map<string, number | null>();
-  /** Whether a transcript is of a repository that was in the folder before the one that is there now. */
+  /** Whether a transcript was begun while another repository was in the folder. One continued since still tells of that one. */
   const ofAnother = (root: string, filePath: string): boolean => {
     if (!untils.has(root)) untils.set(root, anotherUntil(root, mycoHome));
     const until = untils.get(root)!;
     if (until === null) return false;
-    try { return fs.statSync(filePath).mtimeMs <= until; } catch { return true; }
+    try {
+      const { birthtimeMs, mtimeMs } = fs.statSync(filePath);
+      return (birthtimeMs > 0 ? Math.min(birthtimeMs, mtimeMs) : mtimeMs) <= until;
+    } catch { return true; }
   };
   const place = transcriptPlacer(roots, { mappings: opts.mappings, repositoryRoots: opts.repositoryRoots });
   const out: CollectedCandidates = { candidates: [], found: {}, unattributable: 0, unbound: 0, unboundDirectories: {}, mappable: 0, active: 0, dropped: 0, excluded: 0 };
@@ -367,7 +371,9 @@ export async function runImport(opts: ImportOptions, deps: ImportDeps): Promise<
   const observed = observedFetch(deps.fetch ?? globalThis.fetch, { signal: deps.signal, onRequest: () => tick() });
   const fetchImpl = paced(observed.fetch, deps.pace, deps.sleep ?? ((ms) => pause(ms, deps.signal)));
 
-  const entries = listRegistryEntries(mycoHome);
+  // A folder may hold another repository since the last hook there: its history is not for the Project it is still connected to.
+  const unsettled = new Set(listRegistryEntries(mycoHome).flatMap(({ root }) => followMovedRepository(root, mycoHome, Date.now()) === 'busy' ? [root] : []));
+  const entries = listRegistryEntries(mycoHome).filter(({ root }) => !unsettled.has(root));
   if (entries.length === 0) return refusedReport('no Deployment membership on this machine');
 
   // Which Deployment. Never the first entry: the registry is one file per

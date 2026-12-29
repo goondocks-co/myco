@@ -19,7 +19,7 @@ import { cacheDeploymentFeatures } from '@myco/member/context-cache.js';
 import { cacheMachineSettings } from '@myco/member/machine-settings.js';
 import { readMissingMembership } from '@myco/member/no-membership.js';
 import { appendPending, expirePending, listPending, PENDING_MAX_RECORDS, PENDING_TTL_MS, pendingDir, pendingSpool, recordJoinEvidence } from '@myco/member/pending.js';
-import { collectCandidates } from '@myco/member/import.js';
+import { collectCandidates, runImport } from '@myco/member/import.js';
 import { acquireRegistryLock, readRegistryEntry, readDeploymentMembership, REGISTRY_VERSION, writeDeploymentMembership, writeRegistryEntry } from '@myco/member/registry.js';
 import { MemberSpool } from '@myco/member/spool.js';
 import { resolveCredential } from '@myco/member/credential.js';
@@ -791,6 +791,7 @@ describe('another repository in the folder of a connected one', () => {
       ['https://github.com/acme/work.git', 'git@github.com:Acme/work', true],
       ['https://github.com/acme/work.git', 'work-account:acme/work.git', true],
       ['https://github.com/acme/work.git', 'https://github.com/me/work.git', false],
+      ['https://git.example.com/acme/Work.git', 'https://git.example.com/acme/work.git', false],
       ['https://github.com/acme/work.git', null, false],
       [null, 'https://github.com/acme/work.git', false],
       // Nothing tells these two apart.
@@ -840,6 +841,22 @@ describe('another repository in the folder of a connected one', () => {
     expect([project(root), project(moved)]).toEqual([null, TEST_PROJECT_ID]);
   });
 
+  it('is held and sent on its own where something of the one before is still held', async () => {
+    for (const elsewhere of [false, true]) {
+      const name = `work-${elsewhere}`, root = repository(repos(), name, 'https://github.com/acme/work.git');
+      await prompt(root, `sess-old-${elsewhere}`);
+      // A join that stopped before it moved what was held, or one by hand to another server.
+      if (elsewhere) writeRegistryEntry({ version: REGISTRY_VERSION, projectId: 'proj_home', serverUrl: 'https://other.invalid', token: 'T'.repeat(43), root, machineId: TEST_MACHINE_ID, joinedAt: 5, updatedAt: 5 }, { mycoHome });
+      else connect(root);
+      fs.rmSync(root, { recursive: true });
+      repository(repos(), name, `https://github.com/me/diary-${elsewhere}.git`);
+      await prompt(root, `sess-new-${elsewhere}`);
+      expect((await join(['--root', root]))[0]).toMatchObject({ result: 'joined', moved: 1 });
+      expect(sentTo(`sess-new-${elsewhere}`)).toEqual([project(root)!]);
+      expect(sentTo(`sess-old-${elsewhere}`)).not.toContain(project(root)!);
+    }
+  });
+
   it('is never given the past sessions of the one before', async () => {
     const root = replace('https://github.com/acme/work.git', 'https://github.com/me/diary.git'), store = fs.mkdtempSync(path.join(temporary, 'store-'));
     const past = (name: string, at: number): void => {
@@ -847,12 +864,22 @@ describe('another repository in the folder of a connected one', () => {
       fs.writeFileSync(file, `${JSON.stringify({ type: 'user', cwd: root, sessionId: name, message: { role: 'user', content: name } })}\n`);
       fs.utimesSync(file, at / 1000, at / 1000);
     };
-    const now = Date.now();
+    const now = Date.now(), discovery = () => ({ roots: [store], patterns: ['{sessionId}.jsonl'], sessionIdPattern: '[a-z]+', transcriptCwdPath: 'cwd', retention: 'harness' as const });
     past('before', now - 86_400_000);
+    past('resumed', now);
+    // Asked for before any hook met the new repository.
+    await runImport({ serverUrl: SERVER_URL }, { fetch: rig.fetch, cwd: root, mycoHome, machineId: TEST_MACHINE_ID, discovery });
+    expect([project(root), sentTo('before')]).toEqual([null, []]);
     await prompt(root, 'sess-new');
     past('after', now + 60_000);
+    // A conversation begun with the one before still tells of it, whenever it goes on.
+    past('resumed', now + 60_000);
     await join(['--root', root]);
-    const found = collectCandidates(['claude-code'], [root], TEST_MACHINE_ID, mycoHome, now + 86_400_000, { discovery: () => ({ roots: [store], patterns: ['{sessionId}.jsonl'], sessionIdPattern: '[a-z]+', transcriptCwdPath: 'cwd', retention: 'harness' }) });
-    expect(found.candidates.map((one) => path.basename(one.filePath, '.jsonl'))).toEqual(['after']);
+    const found = () => collectCandidates(['claude-code'], [root], TEST_MACHINE_ID, mycoHome, now + 86_400_000, { discovery }).candidates.map((one) => path.basename(one.filePath, '.jsonl'));
+    expect(found()).toEqual(['after']);
+    fs.rmSync(root, { recursive: true });
+    repository(repos(), 'work', 'https://github.com/me/diary.git');
+    await prompt(root, 'sess-newer');
+    expect([project(root) === null, found()]).toEqual([false, ['after']]);
   });
 });

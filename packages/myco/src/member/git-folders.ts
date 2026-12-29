@@ -90,14 +90,17 @@ function remoteOf(root: string): string | null | undefined {
   }
   const url = urls.get('origin') ?? [...urls.values()][0];
   if (url === undefined) return null;
-  return normalizeRemote(url)?.toLowerCase() ?? (path.isAbsolute(url) ? url : undefined);
+  const name = normalizeRemote(url);
+  if (name === null) return path.isAbsolute(url) ? url : undefined;
+  // GitHub takes any case for a name; another host may hold two repositories that differ in it.
+  return /^(?:ssh\.)?github\.com\//.test(name) ? name.replace(/^ssh\./, '').toLowerCase() : name;
 }
 
 /** Whether two remotes may name one repository. A host without a dot is a name from someone's own SSH or git settings, for any host. */
 function mayBeSame(one: string | null, other: string | null): boolean {
   if (one === other || one === null || other === null) return one === other;
   const [a, b] = [one, other].map((name) => ({ host: name.slice(0, name.indexOf('/')), path: name.slice(name.indexOf('/')) })) as [{ host: string; path: string }, { host: string; path: string }];
-  return a.path === b.path && a.host !== '' && b.host !== '' && !(a.host.includes('.') && b.host.includes('.'));
+  return a.path.toLowerCase() === b.path.toLowerCase() && a.host !== '' && b.host !== '' && !(a.host.includes('.') && b.host.includes('.'));
 }
 
 /**
@@ -140,7 +143,8 @@ export function noteDecision(root: string, decision: FolderDecision, mycoHome: s
   changeNoted(mycoHome, (record) => {
     const noted = record.folders, here = Object.keys(noted).filter((one) => noted[one]!.root === identity);
     for (const one of id !== null ? [id] : here) {
-      const movedAt = (noted[one]?.root === identity ? noted[one]!.movedAt : undefined) ?? record.replaced?.[identity]?.at;
+      // A new clone holds what the folder held before it as little as the one it replaces did.
+      const movedAt = (noted[one]?.root === identity ? noted[one]!.movedAt : undefined) ?? record.replaced?.[identity]?.at ?? noted[here.at(-1) ?? '']?.movedAt;
       const remote = now === undefined ? noted[one]?.remote : now;
       // The one that is there now is the last of its path.
       if (here.some((other) => other !== one)) delete noted[one];

@@ -39,7 +39,7 @@ import { admitMemberServerUrl } from './server-url.js';
 import { recordedOwners, waitsForAnother, type Login, type Owner } from './session-owner.js';
 import { adoptPendingTranscript } from './transcript-routing.js';
 import { isRoutedSpoolNamespace } from './routing.js';
-import { rootKeyMatches, rootKeysFor } from './auto-join.js';
+import { rootKeyFor, rootKeyMatches, rootKeysFor } from './auto-join.js';
 import { keptForAnother } from './git-folders.js';
 
 export const PENDING_DIRNAME = 'pending';
@@ -338,10 +338,27 @@ export function pendingSpool(repo: { root: string; rootKey: string; serverUrl?: 
   });
 }
 
+/**
+ * Set aside what is held here of a repository that was in the folder at `root` before the one that is there now. It gets
+ * the name and key of a folder that is gone, and ends as the capture of one does. The caller holds the pending lock.
+ */
+function setAsideForAnother(root: string, dir: string, mycoHome: string): boolean {
+  if (pathIsAbsent(path.join(dir, META_FILE))) return false;
+  const meta = readMeta(dir);
+  // A project's journal may still send blobs from here, by their path.
+  if (meta?.serverUrl === undefined || !keptForAnother(root, meta.createdAt, mycoHome) || liveReferencesPending(dir, mycoHome)) return false;
+  const gone = `${meta.root}~${(meta.generation ?? crypto.randomUUID()).slice(0, 8)}`, rootKey = rootKeyFor(gone, mycoHome);
+  const aside = pendingDir(rootKey, mycoHome, meta.serverUrl);
+  fs.renameSync(dir, aside);
+  writePrivateFileAtomic(path.join(aside, META_FILE), `${JSON.stringify({ ...meta, root: gone, rootKey })}\n`);
+  ensureMemberDir(dir, mycoHome);
+  return true;
+}
+
 function ensurePendingMeta(repo: { root: string; rootKey: string; serverUrl?: string }, opts: { mycoHome: string; now: number }): { dir: string; meta: PendingMeta } {
   const dir = pendingDir(repo.rootKey, opts.mycoHome, repo.serverUrl);
   ensureMemberDir(dir, opts.mycoHome);
-  const held = readPrivateJson<PendingMeta>(path.join(dir, META_FILE));
+  const held = setAsideForAnother(repo.root, dir, opts.mycoHome) ? { ok: false as const, reason: 'missing' as const } : readPrivateJson<PendingMeta>(path.join(dir, META_FILE));
   if (held.ok) {
     const meta = readMeta(dir);
     if (meta === null || canonicalRootIdentity(meta.root) !== canonicalRootIdentity(repo.root) || meta.rootKey !== repo.rootKey || meta.serverUrl !== (repo.serverUrl === undefined ? undefined : normalizedServerUrl(repo.serverUrl))) {

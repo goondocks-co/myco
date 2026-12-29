@@ -6,14 +6,15 @@
 import { canonicalRootIdentity } from '../utils/git-files.js';
 import { clearLeft, clearPendingImport, dropJoinRequest, forgetAutoJoinState, listLeftRepositories, markLeft, readOptOutStatus, rootKeyFor, rootKeysFor } from './auto-join.js';
 import { decidedBeforeMove, earlierDecisionsDue, foundAt, gitFolderId, gitFoldersPath, noteDecision, noteEarlierDecisions, noteMovedHere, noteReplaced, type FolderDecision } from './git-folders.js';
+import { flushHeldCapture } from './held.js';
 import { forgetConnectRoot } from './machine-settings.js';
 import {
   acquireRegistryLock, deploymentUrl, disconnectRootBindings, listDeploymentMembershipsResult, listRegistryEntriesResult, readDeploymentMembershipResult, readRegistryEntryResult, REGISTRY_VERSION,
   writeRegistryEntry, type RegistryEntry,
 } from './registry.js';
 
-/** How long a hook waits for another that writes the connections: long enough for a write, never for a sign-in refresh. */
-const WRITE_WAIT_MS = 100;
+/** How long a hook may move held capture for. */
+const HELD_MOVE_MS = 200;
 
 type LeftMark = Exclude<ReturnType<typeof listLeftRepositories>[number], { error: string }>;
 const leftMarks = (mycoHome: string): LeftMark[] => listLeftRepositories(mycoHome).filter((mark): mark is LeftMark => !('error' in mark));
@@ -91,7 +92,7 @@ function meetReplaced(root: string, mycoHome: string, now: number): 'followed' |
   const missing = (): boolean => readRegistryEntryResult(root, mycoHome).status === 'missing';
   const met = foundAt(root, mycoHome);
   if (met === null || missing()) return 'none';
-  const lease = acquireRegistryLock(mycoHome, met === 'other' ? WRITE_WAIT_MS : undefined);
+  const lease = acquireRegistryLock(mycoHome);
   if (!lease.acquired) return met === 'other' ? 'busy' : 'none';
   try {
     const found = foundAt(root, mycoHome), connected = readRegistryEntryResult(root, mycoHome);
@@ -101,6 +102,8 @@ function meetReplaced(root: string, mycoHome: string, now: number): 'followed' |
       noteDecision(root, { serverUrl: connected.entry.serverUrl, projectId: connected.entry.projectId }, mycoHome);
       return 'none';
     }
+    // What a join that stopped left held of the one before goes to its Project; the rest is set aside once the new one is held.
+    try { flushHeldCapture(root, connected.entry, { mycoHome, now, deadline: Date.now() + HELD_MOVE_MS }); } catch { /* set aside */ }
     // What this same hook goes on to hold is of the new one.
     noteReplaced(root, now - 1, mycoHome);
     const servers = listDeploymentMembershipsResult(mycoHome).memberships;
@@ -129,7 +132,7 @@ export function followMovedRepository(root: string, mycoHome: string, now: numbe
   const moved = decidedBeforeMove(root, mycoHome);
   if (moved === null) return meetReplaced(root, mycoHome, now);
   if (moved === 'unavailable') return readRegistryEntryResult(root, mycoHome).status === 'missing' ? 'busy' : 'none';
-  const lease = acquireRegistryLock(mycoHome, WRITE_WAIT_MS);
+  const lease = acquireRegistryLock(mycoHome);
   if (!lease.acquired) return 'busy';
   try {
     const decided = decidedBeforeMove(root, mycoHome);
