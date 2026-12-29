@@ -18,7 +18,8 @@ import { isDefaultMycoHome, resolveMycoHome } from '../paths/home.js';
 import { refreshMemberSetup, repairMemberRenewals } from '../member/refresh-setup.js';
 import { personReads } from './left-behind.js';
 import { refusedRenewals } from '../member/renewal-repair.js';
-import { readRunnerUpdateState } from '../runner/update.js';
+import { readRunnerUpdateState, recordServedRelease } from '../runner/update.js';
+import { compareReleaseVersions, releaseKey } from '../../scripts/release-policy.mjs';
 import { isMemberHome } from '../member/home-role.js';
 import { getPluginVersion } from '../version.js';
 import { olderThanServing } from '@goondocks/myco-shared/server-update-words';
@@ -84,6 +85,30 @@ export interface UpgradeDeps extends BinaryUpdateDeps, ServerFirstDeps {
   runRunner?: typeof import('./runner.js').run;
   runnerServiceInstalled?: (serverUrl: string, home: string) => boolean;
   automaticUpdateWaitMs?: number;
+  /** The release the server at `url` answers now; undefined where it does not say. */
+  serverRelease?: (url: string) => Promise<string | undefined>;
+}
+
+const SERVER_RELEASE_WAIT_MS = 3_000;
+async function releaseServed(url: string, deps: UpgradeDeps): Promise<string | undefined> {
+  try {
+    const release = await (deps.serverRelease ?? (async of => (await import('../server/cloudflare-operator.js')).operatorRelease(of, fetch, SERVER_RELEASE_WAIT_MS)))(url);
+    return release !== undefined && releaseKey(release) !== null ? release : undefined;
+  } catch { return undefined; }
+}
+
+/**
+ * Asks the servers that bound this machine what they run now: a runner learns that a server moved at its next contact
+ * only, and until then the release it remembers would hold an update back. An older answer changes nothing: just after
+ * an update a server may still give one.
+ */
+async function hearServers(home: string, bounds: ReturnType<typeof updateBounds>, deps: UpgradeDeps): Promise<void> {
+  await Promise.all(bounds.map(async ({ url }) => {
+    const now = await releaseServed(url, deps);
+    if (now === undefined) return;
+    // Another process may hold the state now. The runner's next contact records the same.
+    try { recordServedRelease(home, url, now, true); } catch { /* as above */ }
+  }));
 }
 
 function liveInstalledRunners(home: string, deps: UpgradeDeps) {
@@ -92,7 +117,7 @@ function liveInstalledRunners(home: string, deps: UpgradeDeps) {
 }
 
 /** Names the server update still to do on this machine; nothing where its server is known to run `installed` or newer. Null is a release still being chosen. */
-async function reportDeploymentUpdate(home: string, installed: string | null, trial = false): Promise<void> {
+async function reportDeploymentUpdate(home: string, installed: string | null, deps: UpgradeDeps, trial = false): Promise<void> {
   const [{ peekDeploymentRecord, peekDeploymentRecordPath }, { localDeploymentPresent, peekLocalPaths }] = await Promise.all([
     import('../server/cloudflare.js'), import('../server/local.js'),
   ]);
@@ -103,8 +128,11 @@ async function reportDeploymentUpdate(home: string, installed: string | null, tr
   if (existsSync(peekDeploymentRecordPath(home))) {
     const url = peekDeploymentRecord(home)?.url;
     // A record without a contact holds an update back, but proves nothing of what the server runs now.
-    const answered = url !== undefined && listRunnerRecordsResult(home).records.some(record => record.serverUrl === deploymentUrl(url) && record.lastContactAt !== undefined);
-    const serving = answered ? updateBounds(home, false, Date.now()).find(bound => bound.url === deploymentUrl(url))?.release ?? null : null;
+    const contacted = url !== undefined && listRunnerRecordsResult(home).records.some(record => record.serverUrl === deploymentUrl(url) && record.lastContactAt !== undefined);
+    const heard = contacted ? updateBounds(home, false, (deps.now ?? Date.now)()).find(bound => bound.url === deploymentUrl(url))?.release ?? null : null;
+    const answer = url === undefined || installed === null ? undefined : await releaseServed(url, deps);
+    // Just after an update a server may still answer the release before.
+    const serving = answer === undefined || (heard !== null && compareReleaseVersions(answer, heard) < 0) ? heard : answer;
     if (installed !== null && serving !== null && olderThanServing(installed, serving) !== null && olderThanServing(serving, installed) !== true) return;
     console.log(trial ? 'After the runner health check, run myco server update --target cloudflare.'
       : 'To update the Cloudflare server now, run myco server update --target cloudflare.');
@@ -277,6 +305,7 @@ export async function run(args: string[], deps: UpgradeDeps = {}): Promise<void>
 
   const aheadOfServer = parsed.has('--ahead-of-server');
   const bounds = () => updateBounds(home, aheadOfServer, (deps.now ?? Date.now)());
+  if (!source && !parsed.has('--skip-binary')) await hearServers(home, bounds(), deps);
   const leads = !isCheck && !source && !parsed.has('--skip-binary') && mayLead(home, bounds().map(({ url }) => url), deps);
   const step = leads ? await serverFirst(home, async () => {
     // A look that fails here is made again, and reported, by the update itself.
@@ -307,7 +336,7 @@ export async function run(args: string[], deps: UpgradeDeps = {}): Promise<void>
       console.log(memberHome()
         ? 'Agents refreshed: not yet (runner update pending). Agents this home set up refresh by themselves the next time one runs the new version. Next: myco runner status'
         : 'Agents refreshed: no (this home is not a member machine). Next: myco runner status');
-      if (!parsed.has('--skip-binary') && step !== 'updated') await reportDeploymentUpdate(home, state.transaction?.toVersion ?? null, !!state.transaction);
+      if (!parsed.has('--skip-binary') && step !== 'updated') await reportDeploymentUpdate(home, state.transaction?.toVersion ?? null, deps, !!state.transaction);
     } else await refresh();
     return;
   }
@@ -334,7 +363,7 @@ export async function run(args: string[], deps: UpgradeDeps = {}): Promise<void>
     if (replacingSource) console.log('Replacing this source build with the selected channel release.');
     const change = outcome.previousVersion === undefined ? `Installed ${outcome.version}` : `from ${outcome.previousVersion} to ${outcome.version}`;
     console.log(`Myco: ${change}${source ? ' (source build)' : ` on channel ${channel}`}.`);
-    if (step !== 'updated') await reportDeploymentUpdate(home, outcome.version);
+    if (step !== 'updated') await reportDeploymentUpdate(home, outcome.version, deps);
   } else if (replacingSource) {
     console.log(`Myco: kept source build ${outcome.version}; no eligible release on the '${channel}' channel (${outcome.reason}).`);
     console.log('Choose a release channel with `myco update --channel alpha`, `--channel beta` or `--channel stable`.');

@@ -9,7 +9,7 @@ import path from 'node:path';
 import { sleep } from '@myco/utils/sleep.js';
 import { spawnSync } from '@goondocks/myco-shared/child-process';
 import semver from 'semver';
-import { isDevelopmentVersion, releaseKey } from '../../scripts/release-policy.mjs';
+import { compareReleaseVersions, isDevelopmentVersion, releaseKey } from '../../scripts/release-policy.mjs';
 import { RELEASE_CHANNELS, type ReleaseChannel } from '../constants/update.js';
 import { readInstallMarker, versionBinaryPath, versionsDir, type InstallMarker } from '../install/managed-binary.js';
 import { acquireInstallationLease, installationWork, recoverInterruptedBinaryPublication, assertSourceAdoptionAllowed, validateSourceIntent } from '../install/adoption.js';
@@ -474,11 +474,11 @@ function writeState(home: string, state: RunnerUpdateState, publisher = atomicWr
   if (state.transaction?.failureReason !== undefined) state.transaction.failureReason = sanitizeRunnerUpdateReason(state.transaction.failureReason);
   publisher(file, `${JSON.stringify(state)}\n`, { mode: 0o600, durable: true });
 }
-/** The release a server runs, as the machine that just updated it knows it. Its runners follow at their next idle point, as they do once the server itself tells them. */
-export function recordServedRelease(home: string, url: string, release: string): void {
+/** The release a server runs, as the machine that just updated it knows it. Its runners follow at their next idle point, as they do once the server itself tells them. With `newerOnly` an older release than the one known by then changes nothing. */
+export function recordServedRelease(home: string, url: string, release: string, newerOnly = false): void {
   withState(home, state => {
-    const before = state.servers?.[url];
-    if (before?.release === release) return;
+    const before = state.servers?.[url], known = before?.release;
+    if (known === release || (newerOnly && known != null && releaseKey(known) !== null && compareReleaseVersions(release, known) < 0)) return;
     (state.servers ??= {})[url] = servedRelease({ release, target: before?.target }, before, release, true);
     state.nextCheckAt = 0;
   });
