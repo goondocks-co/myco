@@ -1,7 +1,5 @@
 import type { RelationalStore as kpis_import_RelationalStore } from "@myco-server-worker/core/adapters.js";
 import { CAPTURE_RULE_BUNDLES as kpis_import_CAPTURE_RULE_BUNDLES } from "@goondocks/myco-shared/capture-rules-data";
-import { recallQuality as kpis_import_recallQuality } from "@myco-server-worker/evals/recall-baseline.js";
-import { caseCount as kpis_import_caseCount } from "@myco-server-worker/evals/recall-baseline.js";
 import { placedPromptSql } from '@myco-server-worker/db/documents/live-generation.js';
 
 const kpis_PROMPTS = `(SELECT p.* FROM projects pr CROSS JOIN session_prompts p CROSS JOIN session_documents d
@@ -36,7 +34,6 @@ interface kpis_KpiReport {
   callsPerPromptByHarness: kpis_HarnessMeasure[];
   planReadsPerSession: kpis_Measure;
   firstInjectionMs: kpis_Measure;
-  recallQuality: kpis_Measure;
   promptIdentity: kpis_PromptIdentityCounts[];
 }
 
@@ -229,7 +226,6 @@ async function kpis_readKpis(db: kpis_import_RelationalStore, opts: { windowDays
     callsPerPromptByHarness: byHarness,
     planReadsPerSession: kpis_rate(planReads, sessions),
     firstInjectionMs: { value: kpis_median(firstInjections), sampleSize: firstInjections.length },
-    recallQuality: { value: kpis_import_recallQuality, sampleSize: kpis_import_caseCount },
     promptIdentity: identity,
   };
 }

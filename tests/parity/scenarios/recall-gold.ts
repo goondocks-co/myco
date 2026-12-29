@@ -86,8 +86,8 @@ export const recallGold: ParityScenario = {
       }
       if (comparison === null) throw new Error(`no recall baseline is recorded for ${door}; record one with MYCO_EVAL_RECORD=1 npm run test:parity`);
       expect({ target: door, regressions: comparison.regressions }).toEqual({ target: door, regressions: [] });
-      // Anything else that moved leaves the committed baseline, and the Recall quality it reports, describing another
-      // release: record it again, and the recording lists what changed.
+      // Anything else that moved leaves the committed baseline describing another release: record it
+      // again, and the recording lists what changed.
       expect({ target: door, staleBaseline: [...comparison.improvements, ...comparison.drift] }).toEqual({ target: door, staleBaseline: [] });
     } finally {
       stub?.stop();

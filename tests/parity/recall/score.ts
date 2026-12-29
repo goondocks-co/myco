@@ -17,8 +17,7 @@
  * when its graded score falls (an extra spore nobody listed still
  * dilutes the block). Any other change leaves the baseline describing a release
  * that no longer exists, so it fails too and asks for the baseline to be
- * recorded again: the committed baseline is always what this code serves,
- * which is what the Recall quality measure reports. Recording compares first,
+ * recorded again: the committed baseline is always what this code serves. Recording compares first,
  * and refuses to write a regression unless it is accepted by name.
  */
 export interface GoldCase {
@@ -103,7 +102,7 @@ export function mustNotRegressions(gold: readonly GoldCase[], cases: Record<stri
 export interface RecallBaseline {
   version: 1;
   caseCount: number;
-  /** The lower of the front doors' means: the figure the Recall quality measure shows. */
+  /** The lower of the front doors' means: the release's figure. */
   recallQuality: number;
   targets: Record<string, TargetBaseline>;
 }
