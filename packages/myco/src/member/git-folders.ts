@@ -23,15 +23,16 @@ export interface FolderDecision {
 /**
  * `movedAt` where the repository came to `root` after another one was there, and when that was met. `remote` is null where
  * it has none, and absent where that is not known. `within` tells the folder around its git folder from every other.
+ * `undecided` where it came to the folder of another one and nothing is decided for it yet.
  */
-type Noted = FolderDecision & { root: string; movedAt?: number; remote?: string | null; within?: string };
+type Noted = FolderDecision & { root: string; movedAt?: number; remote?: string | null; within?: string; undecided?: true };
 /** A folder that holds another repository since `at`, and what its key is made with since. */
 interface Replaced { at: number; key: string }
 
 export const gitFoldersPath = (mycoHome: string): string => path.join(memberRoot(mycoHome), 'git-folders.json');
 
 const isNoted = (value: unknown): value is Noted => typeof value === 'object' && value !== null && typeof (value as Noted).root === 'string'
-  && ((value as Noted).left !== undefined || typeof (value as Noted).serverUrl === 'string' && typeof (value as Noted).projectId === 'string');
+  && ((value as Noted).left !== undefined || (value as Noted).undecided === true || typeof (value as Noted).serverUrl === 'string' && typeof (value as Noted).projectId === 'string');
 
 /** `earlier` once the repositories connected or left before Myco noted any are noted too. */
 interface NotedFolders { earlier?: true; folders: Record<string, Noted>; replaced?: Record<string, Replaced> }
@@ -101,8 +102,13 @@ function remoteOf(root: string): string | null | undefined {
   for (const line of config.split(/\r?\n/)) {
     const section = /^\s*\[([^\]]*)\]/.exec(line);
     if (section !== null) remote = /^\s*remote\s+"(.*)"\s*$/i.exec(section[1]!)?.[1];
-    const url = remote === undefined ? null : /^\s*url\s*=\s*"?([^"#;]*?)"?\s*(?:[#;].*)?$/i.exec(section === null ? line : line.slice(section[0].length));
-    if (url !== null && !urls.has(remote!)) urls.set(remote!, url[1]!);
+    const url = remote === undefined ? null : /^\s*url\s*=\s*(.*)$/i.exec(section === null ? line : line.slice(section[0].length));
+    if (url === null || urls.has(remote!)) continue;
+    // Whole in quotes, or with none. Written in any other way it is not read here.
+    const [, quoted, plain] = /^(?:"((?:[^"\\]|\\\\)*)"|((?:[^"\\#;]|\\\\)*?))\s*(?:[#;].*)?$/.exec(url[1]!) ?? [];
+    const value = quoted ?? plain;
+    if (value === undefined) return undefined;
+    urls.set(remote!, value.replaceAll('\\\\', '\\'));
   }
   const url = urls.get('origin') ?? [...urls.values()][0];
   if (url === undefined) return null;
@@ -139,7 +145,13 @@ export function foundAt(root: string, mycoHome: string): 'same' | 'other' | null
 
 /** Note that another repository is at `root` since `at`: from here on the folder has a new key. Caller holds the registry lock. */
 export function noteReplaced(root: string, at: number, mycoHome: string): void {
-  changeNoted(mycoHome, (noted) => { noted.replaced = { ...noted.replaced, [canonicalRootIdentity(root)]: { at, key: crypto.randomUUID() } }; });
+  const id = gitFolderId(root), identity = canonicalRootIdentity(root), remote = remoteOf(root), within = directoryId(root);
+  changeNoted(mycoHome, (noted) => {
+    noted.replaced = { ...noted.replaced, [identity]: { at, key: crypto.randomUUID() } };
+    if (id === null) return;
+    delete noted.folders[id];
+    noted.folders[id] = { root: identity, undecided: true, ...(remote === undefined ? {} : { remote }), ...(within === null ? {} : { within }) };
+  });
 }
 
 /** What the key of the folder `identity` is made with beside its path, since another repository came there; null where none did. */
@@ -170,10 +182,9 @@ export function noteMovedHere(root: string, now: number, mycoHome: string): void
 
 /** Until when the folder at `root` held another repository, or may have: what is of that time is not of this one. Null where it held none. */
 export function anotherUntil(root: string, mycoHome: string): number | null {
-  const id = gitFolderId(root), noted = id === null ? undefined : readNoted(mycoHome);
-  if (noted === undefined) return null;
-  if (noted === null) return Infinity;
-  const identity = canonicalRootIdentity(root), here = noted.folders[id!];
+  const id = gitFolderId(root), noted = readNoted(mycoHome);
+  if (noted === null) return id === null ? null : Infinity;
+  const identity = canonicalRootIdentity(root), here = id === null ? undefined : noted.folders[id];
   const until = Math.max(noted.replaced?.[identity]?.at ?? 0, here?.root === identity ? here.movedAt ?? 0 : 0);
   return until === 0 ? null : until;
 }
@@ -208,7 +219,7 @@ export function noteEarlierDecisions(earlier: ReadonlyArray<{ root: string; deci
 /** Signing out of a server keeps out every repository that sent there, as it does the connected ones. Caller holds the registry lock. */
 export function noteServerLeft(isServer: (serverUrl: string) => boolean, mycoHome: string): void {
   changeNoted(mycoHome, ({ folders }) => {
-    for (const one of Object.values(folders)) if (one.left === undefined && isServer(one.serverUrl!)) one.left = { explicitJoinOnly: true };
+    for (const one of Object.values(folders)) if (one.left === undefined && one.serverUrl !== undefined && isServer(one.serverUrl)) one.left = { explicitJoinOnly: true };
   });
 }
 
@@ -222,7 +233,7 @@ export function decidedBeforeMove(root: string, mycoHome: string): Noted | 'unav
   const noted = readNoted(mycoHome);
   if (noted === null) return 'unavailable';
   const before = noted.folders[id];
-  if (before === undefined) return null;
+  if (before === undefined || before.undecided === true) return null;
   const identity = canonicalRootIdentity(root);
   if (before.root !== identity) return gitFolderId(before.root) === id ? null : before;
   const last = lastAt(noted, identity)!;

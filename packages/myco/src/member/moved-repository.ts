@@ -98,35 +98,31 @@ function endBefore(root: string, entry: RegistryEntry | null, mycoHome: string, 
   noteReplaced(root, now - 1, mycoHome);
 }
 
-/** Whether the folder at `root` is connected again once its Project is there again for this person. */
-function awaitsProject(root: string, mycoHome: string): boolean {
-  const left = leftAt(root, mycoHome);
-  return left !== null && left !== 'unavailable' && left.left?.projectGone === true;
-}
-
-/** End the connection of the folder at `root` where another repository is there now: it joins as any other does. */
+/** End what the folder at `root` holds of a repository that was there before the one there now, which joins as any other does. */
 function meetReplaced(root: string, mycoHome: string, now: number): 'followed' | 'busy' | 'none' {
-  const settled = (): boolean => readRegistryEntryResult(root, mycoHome).status === 'missing' && !awaitsProject(root, mycoHome);
+  const connection = () => readRegistryEntryResult(root, mycoHome);
   const met = foundAt(root, mycoHome);
-  if (met === null || settled()) return 'none';
+  if (met === null || (connection().status === 'missing' && (met === 'same' || gitFolderId(root) === null))) return 'none';
   const lease = acquireRegistryLock(mycoHome);
   if (!lease.acquired) return met === 'other' ? 'busy' : 'none';
   try {
-    const found = foundAt(root, mycoHome), connected = readRegistryEntryResult(root, mycoHome);
-    if (found === null || settled()) return 'none';
-    if (connected.status === 'missing') {
-      if (found === 'same') return 'none';
-      for (const key of rootKeysFor(root, mycoHome)) clearLeft(key, mycoHome);
-      endBefore(root, null, mycoHome, now);
-      return 'followed';
-    }
-    if (connected.status !== 'present') return found === 'other' ? 'busy' : 'none';
+    const found = foundAt(root, mycoHome), connected = connection();
+    if (found === null) return 'none';
+    if (connected.status === 'unavailable') return found === 'other' ? 'busy' : 'none';
+    const entry = connected.status === 'present' ? connected.entry : null;
     if (found === 'same') {
-      noteDecision(root, { serverUrl: connected.entry.serverUrl, projectId: connected.entry.projectId }, mycoHome);
+      if (entry !== null) noteDecision(root, { serverUrl: entry.serverUrl, projectId: entry.projectId }, mycoHome);
       return 'none';
     }
-    endBefore(root, connected.entry, mycoHome, now);
-    disconnectRootBindings(root, mycoHome);
+    const left = entry === null ? leftAt(root, mycoHome) : null;
+    if (left === 'unavailable') return 'busy';
+    if (left !== null) {
+      // One kept out by a person stays out. One that waits for its Project would be connected to it again.
+      if (left.left?.projectGone !== true) return 'none';
+      for (const key of rootKeysFor(root, mycoHome)) clearLeft(key, mycoHome);
+    }
+    endBefore(root, entry, mycoHome, now);
+    if (entry !== null) disconnectRootBindings(root, mycoHome);
     return 'followed';
   } finally { lease.lock.release(); }
 }
@@ -160,10 +156,14 @@ export function followMovedRepository(root: string, mycoHome: string, now: numbe
     }
     if ('entry' in standing) {
       // Asked before the note goes along with the repository: whether the one made in its old folder is another.
-      const there = vacant || foundAt(before, mycoHome) !== 'other' ? null : readRegistryEntryResult(before, mycoHome);
+      const met = vacant ? null : foundAt(before, mycoHome), there = met === null ? null : readRegistryEntryResult(before, mycoHome);
       if (there?.status === 'present') {
-        endBefore(before, there.entry, mycoHome, now);
-        disconnectRootBindings(before, mycoHome);
+        const { entry } = there;
+        if (met === 'same') noteDecision(before, { serverUrl: entry.serverUrl, projectId: entry.projectId }, mycoHome);
+        else {
+          endBefore(before, entry, mycoHome, now);
+          disconnectRootBindings(before, mycoHome);
+        }
       }
       writeRegistryEntry(standing.entry, { mycoHome, locked: true });
       if (vacant) disconnectRootBindings(before, mycoHome);

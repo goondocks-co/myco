@@ -809,6 +809,27 @@ describe('another repository in the folder of a connected one', () => {
     expect([project(root), sentTo('sess-new')]).toEqual([null, []]);
   });
 
+  it('shares nothing it holds with the next one there, also where that is the first one again', async () => {
+    const first = repository(repos(), 'work', 'https://github.com/acme/work.git'), away = path.join(repos(), 'away');
+    connect(first);
+    fs.renameSync(first, away);
+    const root = repository(repos(), 'work', 'https://github.com/me/diary.git');
+    await prompt(root, 'sess-diary');
+    fs.rmSync(root, { recursive: true });
+    repository(repos(), 'work', 'https://github.com/me/letters.git');
+    await prompt(root, 'sess-letters');
+    await join(['--root', root]);
+    expect([sentTo('sess-diary'), sentTo('sess-letters')]).toEqual([[], [project(root)!]]);
+    fs.rmSync(root, { recursive: true });
+    repository(repos(), 'work', 'https://github.com/me/notes.git');
+    await prompt(root, 'sess-notes');
+    fs.rmSync(root, { recursive: true });
+    fs.renameSync(away, first);
+    await prompt(root, 'sess-first');
+    await join(['--root', root]);
+    expect([project(root), sentTo('sess-first'), sentTo('sess-diary'), sentTo('sess-notes')]).toEqual([TEST_PROJECT_ID, [TEST_PROJECT_ID], [], []]);
+  });
+
   it('is not connected when the Project of the one before is there again', async () => {
     const root = repository(repos(), 'work', 'https://github.com/acme/work.git');
     connect(root);
@@ -830,6 +851,7 @@ describe('another repository in the folder of a connected one', () => {
       ['https://github.com/acme/work.git', 'https://github.com/me/work.git', false],
       ['https://git.example.com/acme/Work.git', 'https://git.example.com/acme/work.git', false],
       ['C:\\repos\\team\\work', 'C:\\repos\\private\\work', false],
+      ['https://git.example.com/team/work;shared.git', 'https://git.example.com/team/work;private.git', false],
       ['https://github.com/acme/work.git', null, false],
       [null, 'https://github.com/acme/work.git', false],
       // Nothing tells these two apart.
@@ -953,5 +975,8 @@ describe('another repository in the folder of a connected one', () => {
     repository(repos(), 'work', 'https://github.com/me/diary.git');
     await prompt(root, 'sess-newer');
     expect([project(root) === null, found()]).toEqual([false, ['after']]);
+    // Nor while the folder has no repository.
+    fs.rmSync(root, { recursive: true });
+    expect(found()).toEqual(['after']);
   });
 });
