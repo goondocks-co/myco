@@ -44,6 +44,7 @@ if (args[0] === 'prepare') {
     const request = new Request(input, init);
     const pathname = new URL(request.url).pathname;
     if (pathname === '/auth/device/start') return Response.json({ device_code: MYCO_TOKENS.device.format('d'.repeat(43)), user_code: 'BCDF-2345', expires_in: 600, interval: 1 });
+    if (pathname === '/members/invitation') return Response.json({ open: true, for: 'machine' });
     if (pathname === '/auth/device/poll' || pathname === '/members/join') return Response.json(answer);
     if (pathname === '/members/settings') return Response.json({ leaves: {} });
     return Response.json({ healthy: true, context: [], projectId: 'proj_fixture' });
