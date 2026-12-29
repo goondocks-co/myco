@@ -15,7 +15,7 @@ import { useMemberNames } from '../members';
 import type { LeafField } from '../settings/catalogue';
 import { LeafControl } from '../settings/LeafControl';
 import {
-  automaticNote, canAskToLook, cancelWords, CHANNEL_NOTE, LOOK_INSTALLS, newerRelease, OPERATOR, releaseName, releaseWords, requestWords, runningJobsWords, updateRefusal, upToDate, waitingLookWords,
+  automaticNote, canAskToLook, cancelWords, CHANNEL_NOTE, LOOK_INSTALLS, newerRelease, OPERATOR, outOfContact, releaseName, releaseWords, requestWords, runningJobsWords, updateRefusal, upToDate, waitingLookWords,
 } from './update-words';
 import type { ServerUpdateState } from './wire';
 
@@ -43,7 +43,7 @@ function Updates({ state, now }: { state: ServerUpdateState; now: number }) {
   return (
     <RowCard label="Server updates">
       <Release state={state} machine={machine} now={now} />
-      <Operator operator={state.operator} command={serverCommand('update', serverTarget(state.target))} called={called} unread={claim.isError && claim.data === undefined ? () => void claim.refetch() : null} manual={state.manualUpdate !== undefined} now={now} />
+      <Operator operator={state.operator} command={serverCommand('update', serverTarget(state.target))} told={waitingLookWords(state, { machine, now })?.command != null} called={called} unread={claim.isError && claim.data === undefined ? () => void claim.refetch() : null} manual={state.manualUpdate !== undefined} now={now} />
       <LastRequest state={state} machine={machine} now={now} />
       <OlderMachines release={state.release} />
       <Preferences state={state} />
@@ -82,8 +82,8 @@ function Release({ state, machine, now }: { state: ServerUpdateState; machine: s
 }
 
 /** The machine that keeps the server up to date and when it was last in contact, or how to give the server one. */
-function Operator({ operator, command, called, unread, manual, now }: {
-  operator: ServerUpdateState['operator']; command: string; called: string; /** Reads its name again, once that read failed. */ unread: (() => void) | null; manual: boolean; now: number;
+function Operator({ operator, command, told, called, unread, manual, now }: {
+  operator: ServerUpdateState['operator']; command: string; /** The command is already shown above. */ told: boolean; called: string; /** Reads its name again, once that read failed. */ unread: (() => void) | null; manual: boolean; now: number;
 }) {
   if (operator === null) {
     return (
@@ -91,9 +91,13 @@ function Operator({ operator, command, called, unread, manual, now }: {
         line={manual ? 'It is updated by hand.' : <CommandBlock command={command} caption="To give it one, run this on the machine that set this server up:" />} />
     );
   }
+  const seen = `${operator.lastSeenAt === null ? 'It has not been in contact yet.' : `Last in contact ${agoWords(operator.lastSeenAt, now)}.`}${unread === null ? '' : ' Its name couldn’t be read.'}`;
   return (
     <ListRow data="operator" name={<>Kept up to date by <Link to={machinePath(operator.machineId)}>{called}</Link></>}
-      line={`${operator.lastSeenAt === null ? 'It has not been in contact yet.' : `Last in contact ${agoWords(operator.lastSeenAt, now)}.`}${unread === null ? '' : ' Its name couldn’t be read.'}`}>
+      line={told || manual || !outOfContact(operator, now) ? seen : <div className="flex flex-col gap-s2">
+        <p>{seen}</p>
+        <CommandBlock command={command} caption="It looks for updates while an agent is used on it. To update the server now, run this there:" />
+      </div>}>
       {unread !== null && <Button size="sm" variant="ghost" onClick={unread}>Retry</Button>}
     </ListRow>
   );
