@@ -112,6 +112,23 @@ describe('decision models', () => {
     expect(standings(await s.state())).toEqual({ jev: 'removed', clef: 'answering' });
   });
 
+  it('holds a provider that refuses every text, asks the next, and never holds one that answers some', async () => {
+    let answers = false;
+    const s = server({ reply: (sent) => answers ? Response.json(answer(sent, 'jev-1.16.0')) : new Response('', { status: 400 }) });
+    await s.secrets.put('typesafe', KEY, 'test', NOW);
+    const put = async (at: number) => { const said = await askDecision(s.env, ask('one'), at); return said.kind === 'unanswered' ? said.reason : said.kind; };
+    answers = true;
+    expect(await put(NOW)).toBe('answered');
+    answers = false;
+    for (let i = 1; i <= 8; i += 1) expect(await put(NOW + i)).toBe('input_refused');
+    // The hour after, nothing is answered.
+    const later = NOW + HOUR;
+    for (let i = 1; i <= 4; i += 1) expect(await put(later + i)).toBe('input_refused');
+    expect(await put(later + 5)).toBe('provider_failed');
+    expect(standings(await s.state())).toEqual({ jev: 'failed', clef: 'answering' });
+    expect(await askDecision(s.env, ask('one'), later + 6)).toMatchObject({ kind: 'answered', provider: 'clef' });
+  });
+
   it('takes a wrong answer that names a later result or none, and refuses one that names the first', async () => {
     const f = sqliteEnv(), id = crypto.randomUUID();
     f.sqlite.run(`INSERT INTO decision_records(project_id,id,decided_at,decision_use,provider,model,question,items,acted) VALUES('proj_1',?,1,'search_order','jev','jev','q','[{},{}]',1)`, [id]);

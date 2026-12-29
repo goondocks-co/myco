@@ -22,6 +22,14 @@ const spendSince = read<[since: number], { use: DecisionUse; provider: DecisionP
 });
 export const decisionSpendSince = (db: RelationalStore, since: number) => rows(db, spendSince.bind(since));
 
+const unanswered = read<[hour: number, provider: DecisionProvider, model: string], { requests: number }>({
+  name: 'decision.unansweredThroughout',
+  sql: 'SELECT SUM(requests) AS requests FROM decision_hour WHERE hour=?1 AND provider=?2 AND model=?3 HAVING SUM(requests)=SUM(unmeasured)',
+});
+/** How many requests this model was sent in the hour, where it answered none of them; 0 where it answered any. */
+export const requestsNeverAnswered = async (db: RelationalStore, hour: number, provider: DecisionProvider, model: string): Promise<number> =>
+  (await rows(db, unanswered.bind(hour, provider, model)))[0]?.requests ?? 0;
+
 const expired = write<[before: number, limit: number], { gone: number }>({ name: 'decision.pruneHours', sql: `DELETE FROM decision_hour WHERE (hour,decision_use,provider,model) IN
   (SELECT hour,decision_use,provider,model FROM decision_hour WHERE hour<?1 ORDER BY hour LIMIT ?2) RETURNING 1 AS gone` });
 

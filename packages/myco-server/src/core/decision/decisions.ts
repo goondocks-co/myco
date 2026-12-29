@@ -11,7 +11,7 @@ import { DECISION_PROVIDER_WORDS, decisionHoldWords } from '@goondocks/myco-shar
 import { credentialKind } from '@goondocks/myco-shared/harness-providers';
 import { type DecisionHold, type DecisionProvider, type DecisionRefusal, type DecisionStanding, type DecisionUnanswered, type DecisionUse } from '@goondocks/myco-shared/vocabulary';
 import { addDecisionRecord, type DecisionRecord } from '../../db/decision/records.js';
-import { addDecisionSpend, decisionSpendSince, type DecisionSpend } from '../../db/decision/hours.js';
+import { addDecisionSpend, decisionSpendSince, requestsNeverAnswered, type DecisionSpend } from '../../db/decision/hours.js';
 import { claimDecisionRetry, clearDecisionHold, decisionHolds, recordDecisionFailure, type DecisionHoldRow } from '../../db/decision/holds.js';
 import { commit } from '../../db/index.js';
 import { HOUR_MS, RUN_HOUR_RETENTION_MS } from '../../db/runs/run-hours.js';
@@ -19,6 +19,7 @@ import type { ProjectKey } from '../../read/scope.js';
 import { classify, emit } from '../../telemetry.js';
 import type { ServerEnv } from '../adapters.js';
 import { retryAfterMs } from '../embedding/provider.js';
+import { backoff } from '../embedding/provider-failure.js';
 import { providerKeyVerdict } from '../provider-credentials.js';
 import { providerHttp } from '../provider-http.js';
 import { deploymentSecretStore, type SealedSnapshot } from '../secrets.js';
@@ -27,6 +28,9 @@ import { decisionIsOn, decisionOrder } from './switches.js';
 import { DECISION_MODELS, DECISION_QUESTIONS, DECISION_THRESHOLDS, decisionInputTokens, decisionMeasured, decisionProbabilities, decisionRefusalOf, PreparedDecision, type DecisionAsk } from './questions.js';
 
 export type DecisionEnv = Pick<ServerEnv, 'db' | 'wrappingKey' | 'outbound' | 'includedDecisionModel'>;
+
+/** A provider that refused a text this many times in an hour, and answered nothing in it, is taken to refuse every text. */
+const REFUSES_ALL_AFTER = 5;
 
 /** How long one question holds the turn to ask a held provider again. */
 const RETRY_CLAIM_MS = 60_000;
@@ -178,9 +182,13 @@ async function put(env: DecisionEnv, { sealed, providers }: Askable, ask: Decisi
   }
 
   const holds = failures.map((failure) => decisionHoldFor(failure, provider.failures, now)).filter((hold) => hold !== null);
+  const hour = now - now % HOUR_MS;
+  // One text can be refused where the next is fine, so a refusal alone holds nothing.
+  if (failures.length > 0 && holds.length === 0 && await requestsNeverAnswered(env.db, hour, provider.id, spec.model) + spent.requests >= REFUSES_ALL_AFTER)
+    holds.push({ reason: 'failed', retryAt: now + backoff(provider.failures) });
   const hold = holds.reduce<typeof holds[number] | null>((longest, next) => longest === null || next.retryAt > longest.retryAt ? next : longest, null);
   await commit(env.db,
-    ...(spent.requests === 0 ? [] : [addDecisionSpend(now - now % HOUR_MS, ask.use, provider.id, spec.model, spent)]),
+    ...(spent.requests === 0 ? [] : [addDecisionSpend(hour, ask.use, provider.id, spec.model, spent)]),
     ...(hold !== null ? [recordDecisionFailure.bind(provider.id, hold.reason, provider.generation, provider.failures + 1, now, hold.retryAt, DECISION_KEY.slot)] : []),
     ...(failures.length === 0 && claimedUntil !== null ? [clearDecisionHold.bind(provider.id, provider.generation, claimedUntil)] : []));
   if (failures.length > 0) return { kind: 'unanswered', reason: hold === null ? 'input_refused' : 'provider_failed', provider: provider.id };
