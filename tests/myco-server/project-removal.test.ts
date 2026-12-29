@@ -3,6 +3,7 @@ import { describe, expect, it } from 'bun:test';
 import worker from '@myco-server-worker/index.js';
 import { creationRefusal, projectIdNeverUsed } from '@myco-server-worker/db/storage/projects.js';
 import { commit } from '@myco-server-worker/db/index.js';
+import { addDecisionRecord } from '@myco-server-worker/db/decision/records.js';
 import { PROJECT_HEADER } from '@myco-server-worker/constants.js';
 import { envelope, memberPost, sqliteEnv, uuid } from './helpers/fixtures.js';
 import { issueMemberToken } from './helpers/member-token.js';
@@ -82,6 +83,8 @@ describe('removing a Project', () => {
     expect(r.sqlite.query('SELECT revoked_at IS NOT NULL AS ended FROM external_grants').all()).toEqual([{ ended: 1 }]);
     expect(r.sqlite.query('SELECT binding_ended_at IS NOT NULL AS ended FROM member_credentials WHERE id=?').get(bound.tokenId)).toEqual({ ended: 1 });
     expect(r.sqlite.query('SELECT 1 FROM canopy_maps').all()).toEqual([]);
+    // One still being decided when the Project went is not kept either.
+    await commit(r.db, addDecisionRecord({ projectId: 'proj_1' } as Parameters<typeof addDecisionRecord>[0], { id: 'd2', use: 'search_order', provider: 'jev', model: 'm', question: 'late', subject: null, items: [], acted: false }, 2));
     expect(r.sqlite.query('SELECT 1 FROM decision_records').all()).toEqual([]);
     // A machine that was told to connect the folder to the removed Project finds the next one by its address.
     const met = await r.member('/members/projects/resolve', { rootKey: root, label: 'widgets', remote: `https://${REMOTE}` }, 'proj_2');

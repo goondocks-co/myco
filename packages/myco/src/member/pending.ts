@@ -510,7 +510,7 @@ export function listHeldJoins(opts: { mycoHome: string; now: number }): HeldJoin
           if (expirePath(dir, opts) || !pathIsAbsent(path.join(dir, ASSIGNMENT_MARKER_FILE))) return;
           const meta = readMeta(dir);
           if (meta?.serverUrl === undefined) return;
-          const connected = readRegistryEntryResult(meta.root, opts.mycoHome).status !== 'missing';
+          const connected = heldForConnected(meta, opts.mycoHome);
           const login = readDeploymentMembership(meta.serverUrl, opts.mycoHome);
           const clock = clockOf(meta, login?.memberId, login);
           if (clock.answeringSince !== undefined && !connected) return;
@@ -637,7 +637,7 @@ function expireHeld(dir: string, meta: PendingMeta, opts: { mycoHome: string; no
   const login = loginAt(meta.serverUrl, opts.mycoHome);
   const over = (clock: JoinClock): boolean => {
     const at = discardAfter(clock);
-    return at !== null && opts.now >= at && (clock.unaskedSince !== undefined || readRegistryEntryResult(meta.root, opts.mycoHome).status === 'missing');
+    return at !== null && opts.now >= at && (clock.unaskedSince !== undefined || !heldForConnected(meta, opts.mycoHome));
   };
   const own = clockOf(meta, login?.memberId, login);
   if (!over(meta) && !over(own)) {
@@ -869,6 +869,10 @@ export function observeHeldCapture(mycoHome: string, serverUrl?: string): { held
   }
   return { held: [...held.values()].map(({ ids: _, ...one }) => one), unreadable };
 }
+
+/** Whether the repository this was held for is connected, so that its project takes it: not one that was moved to its folder since. */
+const heldForConnected = (meta: PendingMeta, mycoHome: string): boolean =>
+  readRegistryEntryResult(meta.root, mycoHome).status !== 'missing' && !keptForAnother(meta.root, meta.createdAt, mycoHome);
 
 /** Whether what is held here is of the repository at `root`, and not of one that was there before it. */
 function pendingNamesRoot(root: string, rootKey: string, meta: Pick<PendingMeta, 'root'> & { createdAt?: number }, dir: string, mycoHome: string,

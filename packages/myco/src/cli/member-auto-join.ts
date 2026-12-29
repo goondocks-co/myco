@@ -595,8 +595,8 @@ async function tryWaiting(join: WaitingJoin, login: DeploymentMembership | null,
   const { mycoHome, now } = run;
   if (login === null) return 'unasked';
   const connected = readRegistryEntryResult(join.root, mycoHome);
-  // Capture left behind in a connected repository is its project's to move, on that project's Deployment.
-  if (join.request === undefined && connected.status === 'present') return deploymentUrl(connected.entry.serverUrl) === deploymentUrl(join.serverUrl) ? 'left' : 'unasked';
+  // Capture left behind in a connected repository is its project's to move, on that project's Deployment. That of one that was there before is nobody's to ask about.
+  if (join.request === undefined && connected.status === 'present') return join.held?.connected !== false && deploymentUrl(connected.entry.serverUrl) === deploymentUrl(join.serverUrl) ? 'left' : 'unasked';
   const current = () => joinStanding(join.root, join.rootKey, login.serverUrl, mycoHome, now());
   let { standing, state } = current();
   if (join.request && standing === 'waiting' && canConnectOnDashboard(state)) {

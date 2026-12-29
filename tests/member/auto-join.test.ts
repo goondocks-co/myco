@@ -680,6 +680,11 @@ describe('a repository whose folder is renamed or moved', () => {
     await join(['--root', diary]);
     expect(listPending({ mycoHome, now: Date.now() })).toMatchObject([{ root: diary, sessions: 1 }]);
     expect(rig.env.sqlite.query(`SELECT session_id FROM events WHERE session_id = 'sess-diary'`).all()).toEqual([]);
+    // Nothing can ask about it any more, so it ends as other held capture does.
+    await joinPass(mycoHome, { fetch: rig.fetch, spawn })(Date.now() + 10_000, { force: false });
+    const [held] = listPending({ mycoHome, now: Date.now() });
+    expect(held!.discardAfter).toBeGreaterThan(Date.now());
+    expect(listPending({ mycoHome, now: held!.discardAfter! })).toEqual([]);
   });
 
   it('is captured while something else has the connections, and one kept out is not', async () => {
