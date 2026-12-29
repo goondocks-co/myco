@@ -178,8 +178,8 @@ export function PeopleList({ live, held, removed, viewerId, isOwner, ownerMember
         onOpenChange={(open) => { if (!open) setRemoving(null); }}
         title={self ? 'Remove yourself?' : `Remove ${removingName}?`}
         description={self
-          ? 'This is you. Your machines stop writing, your invitations are withdrawn, the telemetry keys you made stop working, and you can no longer sign in. Your history stays.'
-          : `Their machines stop writing at once, their open invitations are withdrawn,${removing?.role === 'admin' ? ' the telemetry keys they made stop working,' : ''} and they can no longer sign in. Their history stays. ${MEMBER_KEEPS_MACHINES}`}
+          ? 'This is you. Your machines stop writing, your invitations are withdrawn, the access keys and telemetry keys you made stop working, and you can no longer sign in. Your history stays.'
+          : `Their machines stop writing at once, their open invitations are withdrawn,${removing?.role === 'admin' ? ' the access keys and telemetry keys they made stop working,' : ''} and they can no longer sign in. Their history stays. ${MEMBER_KEEPS_MACHINES}`}
         confirmLabel={self ? 'Remove myself' : 'Remove from this server'}
         pending={actions.revokeMember.isPending}
         error={removeError}
@@ -202,7 +202,7 @@ export function PeopleList({ live, held, removed, viewerId, isOwner, ownerMember
         onOpenChange={(open) => { if (!open) { setRoleReview(null); setRoleConfirmed(false); setRoleError(null); setRoleStale(false); } }}
         title={roleReview?.role === 'admin' ? `Make ${roleReview === null ? '' : nameOfPerson(roleReview)} a member?` : `Make ${roleReview === null ? '' : nameOfPerson(roleReview)} an admin?`}
         description={roleReview?.role === 'admin'
-          ? 'They will lose server administration powers. Their membership and data stay.'
+          ? 'They will lose server administration powers. Their membership and data stay. Access keys they made for projects they are not in stop working.'
           : 'They will gain server administration powers. Only the owner can change roles or transfer ownership.'}
         confirmLabel={roleReview?.role === 'admin' ? 'Make member' : 'Make admin'}
         confirmDisabled={!roleConfirmed || roleStale}

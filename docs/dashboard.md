@@ -104,9 +104,9 @@ The server pages sit at the foot of the menu. Every member can open **Settings â
 - **Rename** changes the name everyone here sees for a person. Only the owner can change the owner's.
 - **Add a machine** makes the same kind of link for a member who is already here. Use it for a second machine of theirs, or one whose sign-in ended.
 - **Connect GitHub** links a member's GitHub account so they can open the dashboard.
-- **Remove** ends a member's access, and with it the telemetry keys they made. Their history stays, and their machines stay theirs. The server's owner can bring them back with **Re-admit** in the **Removed** list: they get back their role, projects and GitHub account, and sign in again in the browser and on each machine. Whatever sign-in, invitation, link or telemetry key ended with the removal stays ended.
+- **Remove** ends a member's access, and with it the access keys and telemetry keys they made. A service that used one needs a new key from another administrator. Their history stays, and their machines stay theirs. The server's owner can bring them back with **Re-admit** in the **Removed** list: they get back their role, projects and GitHub account, and sign in again in the browser and on each machine. Whatever sign-in, invitation, link or key ended with the removal stays ended.
 - **Projects** lists the projects a person is in and how each began, with **Remove** on each and **Add to a project**.
-- **Make member** takes administration away from an administrator. They keep the projects they are in and lose the others.
+- **Make member** takes administration away from an administrator. They keep the projects they are in and lose the others, and the access keys they made for those others stop working.
 
 **Manage** also shows when a person accepted what this server's machines share, if they were asked.
 

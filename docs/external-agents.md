@@ -128,7 +128,9 @@ it, months later, when the finding is all that survives.
 ## When something stops working
 
 An agent whose key has expired, or whose key you rotated or revoked, is refused
-outright. Check its status in **Project settings › Access keys**.
+outright. So is one whose key was made by an administrator who can no longer see
+the project: they were removed from the server, or made a member and are not in
+it. Check its status in **Project settings › Access keys**.
 Issue a new key and update the other service's secret.
 
 Nothing an expired key wrote is lost. The spores it recorded keep their

@@ -12,15 +12,16 @@ export const SHARING_TEXT: readonly SharingPart[] = [
     points: [
       'For each repository connected to this server: your prompts, your agent’s replies, what its tools did, the full session transcript, images you attach, the start of text files your prompts name, plans, and the folder, branch and commit you worked in. Earlier sessions from that repository can be sent too.',
       'For a repository it finds but has not connected: the folder’s name, the names of up to three folders around it, its Git address and how many sessions are waiting, so it can be connected.',
-      'About the computer itself: its name, its operating system and which coding agents are set up on it.',
+      'About the computer itself: its name, its operating system, its Myco version and settings, which coding agents are set up on it and when they last ran.',
       'Myco hides the secrets it recognizes in text before sending. It can miss some, and it does not look inside images.',
     ],
   },
   {
     title: 'Who can read it',
     points: [
-      'Everyone in the project and this server’s administrators: your conversations with their images, files and plans, their summaries, and what Myco learned from them.',
-      'This server’s administrators: your computers. The repositories they found but have not connected are listed to you alone.',
+      'Everyone in the project and this server’s administrators: your conversations with their images, files and plans, their summaries, what your agent’s tools did, and what Myco learned from them.',
+      'Everyone on this server: your name.',
+      'This server’s administrators: your computers, and that you worked in a repository of a project you are not in. Any other repository your computer found but has not connected is listed to you alone.',
       'Only you, in Myco: your raw transcripts. Whoever runs the server controls where they are stored.',
       'The computers that do Myco’s work for this server, the AI services it uses, and outside agents an administrator gives access to a project.',
     ],
@@ -29,7 +30,7 @@ export const SHARING_TEXT: readonly SharingPart[] = [
     title: 'If you stop',
     points: [
       'Run `myco member leave` in a repository to stop sending it, or `myco logout <address>` to sign this computer out.',
-      'What you sent stays with the project. Before you leave a project, you can delete sessions that are only yours. What Myco already learned from them stays.',
+      'What you sent stays with the project. You can delete sessions that are only yours on this server’s pages while you are in the project; afterwards, ask an administrator. What Myco already learned from them stays.',
     ],
   },
 ];
