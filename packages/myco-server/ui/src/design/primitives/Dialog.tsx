@@ -13,8 +13,9 @@ const DialogHold = createContext<{ close: () => void; busy: boolean; hold: () =>
 function openerTarget(): HTMLElement | null {
   const active = document.activeElement;
   if (!(active instanceof HTMLElement)) return null;
-  const menu = active.closest('[role="menu"]');
-  const trigger = document.getElementById(menu?.getAttribute('aria-labelledby') ?? '');
+  // A menu or a list is gone once the dialog is open: focus goes back to what opened it.
+  const from = active.closest('[role="menu"], [data-opener]');
+  const trigger = document.getElementById(from?.getAttribute('data-opener') ?? from?.getAttribute('aria-labelledby') ?? '');
   return trigger ?? active;
 }
 

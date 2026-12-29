@@ -1,5 +1,5 @@
 import { Check, ChevronDown, Search } from 'lucide-react';
-import { useDeferredValue, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { cn } from '../../lib/cn';
 import { fieldFrame, focusRing, overlaySurface } from '../lib/classes';
 
@@ -41,6 +41,31 @@ export function searchableSelectRank(option: SearchableSelectOption, rawQuery: s
   return null;
 }
 
+/** The room kept between the popup and its trigger, and between it and the edge of the window. */
+const POPUP_GAP = 4;
+/** The popup's height with a full list, and the least width it is given. */
+const POPUP_HEIGHT = 340;
+const POPUP_WIDTH = 224;
+const EDGE_GAP = 8;
+
+/**
+ * Lay the popup under its trigger, or over it where there is more room, within what is seen of the window: a phone's
+ * keyboard covers the rest of it.
+ */
+function placePopup(popup: HTMLElement, trigger: HTMLElement): void {
+  const box = trigger.getBoundingClientRect(), seen = window.visualViewport;
+  const top = (seen?.offsetTop ?? 0) + EDGE_GAP, bottom = (seen?.offsetTop ?? 0) + (seen?.height ?? window.innerHeight) - EDGE_GAP;
+  const left = (seen?.offsetLeft ?? 0) + EDGE_GAP, right = (seen?.offsetLeft ?? 0) + (seen?.width ?? window.innerWidth) - EDGE_GAP;
+  const from = Math.max(top, box.bottom + POPUP_GAP), to = Math.min(bottom, box.top - POPUP_GAP);
+  const under = bottom - from, over = to - top;
+  const below = under >= Math.min(POPUP_HEIGHT, over);
+  popup.style.width = `${box.width}px`;
+  popup.style.left = `${Math.max(left, Math.min(box.left, right - Math.max(box.width, POPUP_WIDTH)))}px`;
+  popup.style.top = below ? `${from}px` : 'auto';
+  popup.style.bottom = below ? 'auto' : `${window.innerHeight - to}px`;
+  popup.style.maxHeight = `${Math.min(POPUP_HEIGHT, below ? under : over)}px`;
+}
+
 export interface SearchableSelectProps {
   /** The field's accessible name. */
   label: string;
@@ -77,9 +102,11 @@ export function SearchableSelect({
   const [active, setActive] = useState(0);
   const deferredQuery = useDeferredValue(query);
   const rootRef = useRef<HTMLDivElement>(null);
+  const popupRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const baseId = useId();
+  const triggerId = id ?? `${baseId}-trigger`;
   const listboxId = `${baseId}-listbox`;
   const optionId = (index: number) => `${baseId}-option-${index}`;
 
@@ -97,6 +124,26 @@ export function SearchableSelect({
   const choice = selected?.label ?? (shown === label ? null : shown);
   const full = choice === null ? label : `${label}: ${choice}`;
   const name = full.toLowerCase().includes(shown.toLowerCase()) ? full : `${label}: ${shown}, ${choice}`;
+
+  // The popup lies on the page's top layer, so a dialog or a scrolling part around the field never cuts it off.
+  useLayoutEffect(() => {
+    const popup = popupRef.current, trigger = triggerRef.current;
+    if (!open || popup === null || trigger === null) return undefined;
+    popup.showPopover?.();
+    placePopup(popup, trigger);
+    const follow = (event: Event) => { if (!(event.target instanceof Node && popup.contains(event.target))) placePopup(popup, trigger); };
+    const seen = window.visualViewport;
+    window.addEventListener('resize', follow);
+    document.addEventListener('scroll', follow, true);
+    seen?.addEventListener('resize', follow);
+    seen?.addEventListener('scroll', follow);
+    return () => {
+      window.removeEventListener('resize', follow);
+      document.removeEventListener('scroll', follow, true);
+      seen?.removeEventListener('resize', follow);
+      seen?.removeEventListener('scroll', follow);
+    };
+  }, [open]);
 
   useEffect(() => {
     if (!open) { setQuery(''); return; }
@@ -141,7 +188,7 @@ export function SearchableSelect({
     <div ref={rootRef} className={cn('relative min-w-0', className)}>
       <button
         ref={triggerRef}
-        id={id}
+        id={triggerId}
         type="button"
         disabled={disabled}
         aria-haspopup="listbox"
@@ -156,8 +203,15 @@ export function SearchableSelect({
       </button>
 
       {open && (
-        <div className={cn(overlaySurface, 'absolute left-0 z-50 mt-s1 w-full min-w-[224px]')}>
-          <div className="relative border-b border-line p-s2">
+        <div
+          ref={popupRef}
+          popover="manual"
+          data-opener={triggerId}
+          // Focus went to something opened over the page, which the popup would lie on top of.
+          onBlur={(event) => { if (event.relatedTarget !== null && !rootRef.current?.contains(event.relatedTarget)) setOpen(false); }}
+          className={cn(overlaySurface, 'fixed inset-auto m-0 min-w-[224px] flex-col overflow-hidden p-0 open:flex')}
+        >
+          <div className="relative shrink-0 border-b border-line p-s2">
             <Search aria-hidden className="pointer-events-none absolute left-s4 top-1/2 size-s4 -translate-y-1/2 text-muted" />
             <input
               ref={searchRef}
@@ -175,7 +229,7 @@ export function SearchableSelect({
               className={cn(fieldFrame, focusRing, 'h-control-sm pl-s8')}
             />
           </div>
-          <ul id={listboxId} role="listbox" aria-label={label} className="max-h-[288px] overflow-y-auto p-s1">
+          <ul id={listboxId} role="listbox" aria-label={label} className="min-h-0 overflow-y-auto p-s1">
             {matches.length === 0 && <li role="presentation" className="px-s2 py-s3 t-small text-muted">{emptyMessage}</li>}
             {matches.map((option, index) => {
               const isSelected = option.value === value;
