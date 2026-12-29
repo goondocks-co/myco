@@ -24,6 +24,8 @@ import { recordUpdateCheck, effectiveUpdateChannel } from './check-cache.js';
 import { hasAdoptFailed, markAdoptFailed, clearAdoptFailed } from './adopt-failed.js';
 import { updateBudget, type UpdateDeadline } from '@myco/upgrade/update-budget.js';
 import type { ReleaseChannel } from '@myco/constants/update.js';
+import { PERSON_WAITS_MS } from '../runtime/operator-lock.js';
+import { sleep } from '../utils/sleep.js';
 
 export const BINARY_UPDATE_WAIT_MS = 250;
 export const BINARY_VERSION_TIMEOUT_MS = 30_000;
@@ -42,6 +44,8 @@ export type BinaryUpdateOutcome = (
 ) & { warnings?: string[]; retainedPrevious?: RetainedPrevious[] };
 
 export interface BinaryUpdateDeps extends UpdateDeadline {
+  /** How long a person's update waits for another one on this machine, and where it says that it does. */
+  turn?: { limitMs?: number; everyMs?: number; say?: (line: string) => void };
   resolveRefs?: (channel: ReleaseChannel) => Promise<AssetRefs | null>;
   fetchReleases?: ReadReleases;
   stageBinary?: typeof stageBinary;
@@ -175,6 +179,18 @@ function recordFailedVerification(home: string, platform: NodeJS.Platform, versi
   catch (error) { report.warnings.push(`Could not record the failed version ${version}: ${detail(error)}`); }
 }
 
+/** The installation's lease: the automatic check leaves it to another update, and a person's update waits its turn and says so. */
+async function takeInstallation(caller: 'manual' | 'automatic', home: string, remaining: () => number,
+  { limitMs = PERSON_WAITS_MS, everyMs = 500, say = console.log }: NonNullable<BinaryUpdateDeps['turn']> = {}): Promise<ReturnType<typeof acquireInstallationLease>> {
+  const until = performance.now() + (caller === 'manual' ? limitMs : 0);
+  for (let said = false; ; said = true) {
+    const lease = acquireInstallationLease(home, { wait: true, timeoutMs: () => Math.min(BINARY_UPDATE_WAIT_MS, remaining()), command: 'myco update binary' });
+    if (lease.acquired || performance.now() >= until) return lease;
+    if (!said) say('Another Myco update is running on this machine. This goes on when it ends.');
+    await sleep(everyMs);
+  }
+}
+
 async function performBinaryUpdate(
   caller: 'manual' | 'automatic',
   options: BinaryUpdateOptions,
@@ -194,8 +210,7 @@ async function performBinaryUpdate(
   let lease: ReturnType<typeof acquireInstallationLease> | undefined;
   try {
     if (options.source) validateSourceIntent(options.source.checkout, options.source.commit, runningVersion);
-    lease = acquireInstallationLease(home, { wait: true,
-      timeoutMs: () => Math.min(BINARY_UPDATE_WAIT_MS, budget.remaining()), command: 'myco update binary' });
+    lease = await takeInstallation(caller, home, budget.remaining, deps.turn);
     if (!lease.acquired) return { kind: caller === 'manual' ? 'failed' : 'skipped', reason: 'an update is running' };
     const runnerState = readRunnerUpdateState(home);
     if (runnerState.transaction !== undefined || runnerHandoffUnread(home, runnerState)) return {

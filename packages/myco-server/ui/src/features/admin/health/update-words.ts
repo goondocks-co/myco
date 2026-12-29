@@ -59,6 +59,9 @@ export function releaseWords(state: ServerUpdateState, names: Pick<RequestNames,
 export const canAskToLook = (state: ServerUpdateState): boolean =>
   state.operator !== null && state.manualUpdate === undefined && state.lookAskedAt === null;
 
+/** What a look does while automatic updates are on. */
+export const LOOK_INSTALLS = 'Automatic updates are on, so a look also installs what it finds.';
+
 /** A look that waits for the server's machine, with the command to run there where that machine may not get to it; null while none waits. */
 export function waitingLookWords(state: ServerUpdateState, { machine, now }: Pick<RequestNames, 'machine' | 'now'>): { detail: string; command: string | null } | null {
   const { lookAskedAt: asked, operator, release } = state;

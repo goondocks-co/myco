@@ -10,7 +10,7 @@ export class OperatorBusy extends Error {}
 const owners = new AsyncLocalStorage<{ path: string; active: boolean }>();
 
 /** How long a person's command waits for another one on this machine, such as its own look for a release. */
-const PERSON_WAITS_MS = 15 * 60_000;
+export const PERSON_WAITS_MS = 15 * 60_000;
 
 /** `withOperatorLock` for a command a person runs: it waits its turn, and says so. */
 export async function awaitOperatorLock<T>(mycoHome: string | undefined, target: 'local' | 'cloudflare', operation: () => Promise<T>,
