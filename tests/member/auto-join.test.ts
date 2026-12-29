@@ -788,6 +788,7 @@ describe('another repository in the folder of a connected one', () => {
       ['https://github.com/acme/work.git', 'work-account:acme/work.git', true],
       ['https://github.com/acme/work.git', 'https://github.com/me/work.git', false],
       ['https://git.example.com/acme/Work.git', 'https://git.example.com/acme/work.git', false],
+      ['C:\\repos\\team\\work', 'C:\\repos\\private\\work', false],
       ['https://github.com/acme/work.git', null, false],
       [null, 'https://github.com/acme/work.git', false],
       // Nothing tells these two apart.
@@ -893,7 +894,10 @@ describe('another repository in the folder of a connected one', () => {
     };
     const now = Date.now(), discovery = () => ({ roots: [store], patterns: ['{sessionId}.jsonl'], sessionIdPattern: '[a-z]+', transcriptCwdPath: 'cwd', retention: 'harness' as const });
     past('before', now - 86_400_000);
-    past('resumed', now);
+    past('resumed', now + 60_000);
+    // Begun before the folder is met again; not every disk lets a test say so.
+    // The one before was there for longer than an instant after its last conversation began.
+    await Bun.sleep(5);
     // Asked for before any hook met the new repository.
     await runImport({ serverUrl: SERVER_URL }, { fetch: rig.fetch, cwd: root, mycoHome, machineId: TEST_MACHINE_ID, discovery });
     expect([project(root), sentTo('before')]).toEqual([null, []]);

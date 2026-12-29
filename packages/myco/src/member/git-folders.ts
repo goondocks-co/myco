@@ -97,7 +97,8 @@ function remoteOf(root: string): string | null | undefined {
   const url = urls.get('origin') ?? [...urls.values()][0];
   if (url === undefined) return null;
   const name = normalizeRemote(url);
-  if (name === null) return path.isAbsolute(url) ? url : undefined;
+  // A folder, on Windows too. Led by a slash it has no host, so only the same folder is the same remote.
+  if (name === null) return path.win32.isAbsolute(url) ? `/${url}` : undefined;
   // GitHub takes any case for a name; another host may hold two repositories that differ in it.
   return /^(?:ssh\.)?github\.com\//.test(name) ? name.replace(/^ssh\./, '').toLowerCase() : name;
 }
