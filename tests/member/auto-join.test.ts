@@ -221,6 +221,25 @@ describe('a hook in a repository with no connection', () => {
     expect(second.stdout).not.toContain('not capturing');
     expect(spawned).toHaveLength(1);
   });
+
+  it('asks nothing of the reader about a folder that no longer exists, and sends what it held once the folder is back', async () => {
+    const root = repository(path.join(base, 'Repos'), 'widget', 'https://github.com/acme/widget.git');
+    const start = (sessionId: string) => runHook('session-start', { session_id: sessionId, hook_event_name: 'SessionStart', transcript_path: transcript(root, sessionId), cwd: root }, { helpers: 'run', fetch: rig.fetch, helperSpawn: spawn });
+    await start('sess-gone');
+    const doctor = () => captureHealthChecks(mycoHome, [], Date.now(), new Set())[0]!;
+    const setup = async () => renderSetupStatus(await observeSetupStatus(mycoHome, {})).join('\n');
+    expect([doctor().status, (await setup()).includes(root)]).toEqual(['warn', true]);
+
+    fs.renameSync(root, `${root}-away`);
+    expect([doctor().status, (await setup()).includes(root)]).toEqual(['info', false]);
+    expect(doctor().summary).toContain(root);
+
+    fs.renameSync(`${root}-away`, root);
+    await start('sess-back');
+    await joinPass(mycoHome, { fetch: rig.fetch, spawn })(Date.now() + 60_000, { force: false });
+    expect(rig.env.sqlite.query(`SELECT session_id AS id FROM sessions ORDER BY session_id`).all()).toEqual([{ id: 'sess-back' }, { id: 'sess-gone' }]);
+    expect(doctor().status).toBe('ok');
+  });
 });
 
 describe('many hooks in a repository still joining (G4d, with pending capture)', () => {
