@@ -55,7 +55,7 @@ describe('a run names the worker holding it', () => {
 
     const row = r.sqlite.query(`SELECT leased_runner_credential_id, lease_expires_at FROM agent_runs WHERE id = 'run_1'`).get() as Record<string, unknown>;
     expect(row).toMatchObject({ leased_runner_credential_id: r.runner.tokenId, lease_expires_at: null });
-    expect((await getRunDetail(r.db, SCOPE, 'run_1', Date.now(), 'mem_viewer'))?.run).toMatchObject({ leasedBy: null, leaseExpiresAt: null });
+    expect((await getRunDetail(r.db, SCOPE, 'run_1', 'mem_viewer'))?.run).toMatchObject({ leasedBy: null, leaseExpiresAt: null });
     // The sweep takes running rows only, so a terminal row keeping a lease would never be swept.
     expect(await lapsedLeases(r.db, LEASE_UNTIL + 1, 10)).toEqual([]);
   });

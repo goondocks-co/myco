@@ -131,7 +131,7 @@ export async function issueEnrollmentAuthority(
 export type EnrollmentRefusal = keyof typeof enrollmentCodes;
 
 /** An existing runtime member keeps its role. */
-export function ensureMemberWrite(db: RelationalStore, id: string, nowMs: number, role: MemberRole, label = id): Bound {
+export function ensureMemberWrite(id: string, nowMs: number, role: MemberRole, label = id): Bound {
   return memberIdentityInsert.bind(id, label, nowMs, role);
 }
 

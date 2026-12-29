@@ -97,7 +97,7 @@ import { VNEXT_S2C_STEPS } from './schema-vNEXT-s2c.js';
 import { VNEXT_S6B_STEPS } from './schema-vNEXT-s6b.js';
 import { VNEXT_S2D_STEPS } from './schema-vNEXT-s2d.js';
 import { VNEXT_S4B2_STEPS } from './schema-vNEXT-s4b2.js';
-import { NEXT_S1C, VNEXT_S1C_STEPS } from './schema-vNEXT-s1c.js';
+import { VNEXT_S1C_STEPS } from './schema-vNEXT-s1c.js';
 import { VNEXT_S2C2_STEPS } from './schema-vNEXT-s2c2.js';
 import { VNEXT_S2E_STEPS } from './schema-vNEXT-s2e.js';
 import { V717, V717_RETIRES, V717_STATEMENTS, V717_REACHES } from './schema-v717.js';

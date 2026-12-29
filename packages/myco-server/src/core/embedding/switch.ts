@@ -21,7 +21,7 @@ import { heldPartitions, judgeEmbeddingChoice, observedSettingsGuard, revisionCo
 import { resolveSemanticSearch } from '../semantic-search.js';
 import { deploymentLatestTaskRun } from '../../db/runs/claim.js';
 import { sessions_listProjects as listProjects } from '../../read/catalog/sessions.js';
-import { EMBEDDING_TEXT_CHARS, EmbeddingUnavailable, embeddingDiagnostic, inputRefusal, type EmbeddingProvider } from './provider.js';
+import { EMBEDDING_TEXT_CHARS, inputRefusal, type EmbeddingProvider } from './provider.js';
 import { ANY_MODEL } from './reconcile.js';
 import {
   type PassedOverSource,
@@ -32,7 +32,6 @@ import {
 import { modelProgress } from '../../db/embeddings/status.js';
 import { EMBEDDING_SELECTION_LEAVES, SWITCH_REFUSAL, heldPartition, resolveEmbedding, selectionChangeRefusal, type EmbeddingSelection, type StoredEmbedding } from './policy.js';
 import { calibrationPending } from './hubness.js';
-import { VECTOR_DIMENSIONS } from './vectors.js';
 import { EMBEDDING_TASK } from './task.js';
 import { deleteSwitch, insertSwitch, pauseSwitch, readSwitch, resumeSwitch, waitSwitch, type EmbeddingSwitch } from './switch-store.js';
 

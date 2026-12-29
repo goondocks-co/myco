@@ -52,7 +52,7 @@ import { heldPartition } from './embedding/policy.js';
 import { type RunErrorCode, LAUNCH_REFUSED_ERROR } from './reader-codes.js';
 import { prepareWorkerEnd } from './worker-end.js';
 import type { WorkerUsage, ExecutionIdentity } from '@goondocks/myco-shared/worker-usage';
-import { REPOSITORY_PREPARATION_TIMEOUT_MS, REQUIRED_REPOSITORY_TASKS, REPOSITORY_TASKS, capabilitiesRequiredBy, type RepositoryCheckoutSpec, type RepositoryFailure } from '@goondocks/myco-shared/repository';
+import { REPOSITORY_PREPARATION_TIMEOUT_MS, REQUIRED_REPOSITORY_TASKS, REPOSITORY_TASKS, capabilitiesRequiredBy, type RepositoryCheckoutSpec } from '@goondocks/myco-shared/repository';
 import { repositoryReady } from './repositories.js';
 /**
  * The one dispatcher: every agent task a Deployment runs goes through here,
@@ -81,7 +81,7 @@ import {
   type HeldBy, CAPABILITY_HOLDS, type CapabilityHold,
 } from '@goondocks/myco-shared/run-holds';
 import type { ServerEnv } from './adapters.js';
-import { ensureMember, ensureMemberWrite as ensureMemberStatement } from '../auth/enrollment.js';
+import { ensureMemberWrite as ensureMemberStatement } from '../auth/enrollment.js';
 import { mintWrite, NO_RUNTIME_CLAIMS, revokeCredentialOfMember } from '../auth/tokens.js';
 import { retireEndedAttemptCredentialWrite } from '../db/identity/member-credential-retirement.js';
 import { type ProjectCapability, observedSettingsGuard } from './settings.js';
@@ -100,7 +100,6 @@ import { deploymentTaskEntriesSince } from '../db/runs/claim.js';
 import { lapsedLeases, renewRunLeaseExpiry, settleLapsedLease } from '../db/runs/leases.js';
 import { runRemainingMs, getRun } from '../db/runs/lifecycle.js';
 import { applyRunUpdate, runUpdateStatement } from '../db/runs/change.js';
-import { ensureAgent } from '../db/runs/state.js';
 import { recordDispatch, launchQueued, recordQueued, hasLiveTaskRun, restoreDispatchCredential, returnToQueue, skipQueued, queuedRunSessionDeleted, RUN_SESSION_TOMBSTONED, NO_LIMITS } from '../db/runs/claim.js';
 import { dispatchLoad } from '../db/runs/live.js';
 import { INPUT_UNCHANGED } from '../db/schedule-entry.js';
@@ -375,7 +374,7 @@ export async function dispatchPrepared(env: ServerEnv, prepared: PreparedDispatc
  * launches. Wakes the Deployment so the drain follows as capacity returns.
  */
 export async function enqueueDispatch(env: ServerEnv, prepared: PreparedDispatch, spec: LaunchSpec, held: HeldBy, now: number, options: { singleFlight?: boolean; ceiling?: ActorCeiling; actor?: MemberWriteActor } = {}): Promise<Queued> {
-  const setup = [ensureAgentStatement(env.db, { id: HARNESS_AGENT_ID, name: HARNESS_AGENT_ID, provider: prepared.providerType, model: prepared.model, enabled: true }, now)];
+  const setup = [ensureAgentStatement({ id: HARNESS_AGENT_ID, name: HARNESS_AGENT_ID, provider: prepared.providerType, model: prepared.model, enabled: true }, now)];
   const runId = spec.runId ?? `${RUN_ID_PREFIX}${crypto.randomUUID()}`;
   const stored = storedSpecOf(spec);
   const scope = { projectId: prepared.projectId };
@@ -534,8 +533,6 @@ export async function drainQueue(env: ServerEnv, now: number): Promise<number> {
   return launched;
 }
 
-const record = (value: unknown): Record<string, unknown> => (value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {});
-
 /** Whether the bound runtime accepts this task. */
 export function hasTaskRuntime(env: ServerEnv, task: string): boolean {
   return env.harnessLaunch !== undefined && (env.harnessTasks === undefined || env.harnessTasks.includes(task));
@@ -597,11 +594,11 @@ async function ceilingHolds(db: ServerEnv['db'], ceiling: ActorCeiling | undefin
 export async function launchDispatch(env: ServerEnv, prepared: PreparedDispatch, spec: LaunchSpec, now: number, options: { limits?: DispatchLimits; singleFlight?: boolean; ceiling?: ActorCeiling; actor?: MemberWriteActor } = {}): Promise<Launched> {
   if (!hasTaskRuntime(env, prepared.task) || env.harnessLaunch === undefined) throw new Error('harness runtime unbound after preparation');
   const timeoutSeconds = spec.timeoutSeconds ?? DEFAULT_DISPATCH_TIMEOUT_SECONDS;
-  const mint = await mintWrite(env.db, { memberId: HARNESS_MEMBER_ID, machineId: HARNESS_MACHINE_ID }, now, { purpose: credentialPurpose.key.run }, NO_RUNTIME_CLAIMS, { rotates: false });
+  const mint = await mintWrite({ memberId: HARNESS_MEMBER_ID, machineId: HARNESS_MACHINE_ID }, now, { purpose: credentialPurpose.key.run }, NO_RUNTIME_CLAIMS, { rotates: false });
   const minted = mint.issued;
   const setup = [
-    ensureMemberStatement(env.db, HARNESS_MEMBER_ID, now, 'member', 'harness runtime'),
-    ensureAgentStatement(env.db, { id: HARNESS_AGENT_ID, name: HARNESS_AGENT_ID, provider: prepared.providerType, model: prepared.model, enabled: true }, now),
+    ensureMemberStatement(HARNESS_MEMBER_ID, now, 'member', 'harness runtime'),
+    ensureAgentStatement({ id: HARNESS_AGENT_ID, name: HARNESS_AGENT_ID, provider: prepared.providerType, model: prepared.model, enabled: true }, now),
     mint.statement,
   ];
 
@@ -1017,7 +1014,7 @@ export async function claimNextRun(
     settingsGuard:policy.revisions, entry: chosen.entry,
     ...(built !== null && !built.unchanged ? { input: built.input } : {}),
     ...(pulledRetry === null || retryInput === null ? {} : {
-      queuedStageWrites: (attemptId: string) => pulledRetry.stage.claimed?.(env.db, pulledRetry.item, retryInput,
+      queuedStageWrites: (attemptId: string) => pulledRetry.stage.claimed?.(pulledRetry.item, retryInput,
         { runId: candidate.id, dispatchedBy: attemptId }, worker.now) ?? [],
     }),
   });
@@ -1117,7 +1114,7 @@ async function pullAtClaim(
     const claimed = await claimPulledRun(env, { projectId: item.projectId, id: runId, task: stage.task, subject: item.subject, key: item.key, input,
       assertions: [...selection.assertions,queuedPriority(queues,limits,worker.now)],
       claimed: (dispatchedBy: string) => [
-        ...(stage.claimed?.(env.db, item, input, { runId, dispatchedBy }, worker.now) ?? []),
+        ...(stage.claimed?.(item, input, { runId, dispatchedBy }, worker.now) ?? []),
         clearPulledBudgetHolds({ levels: pulledStages().map(stage => stage.level), level: stage.level, now: worker.now,
           projectId: item.projectId, runId, attemptId: dispatchedBy }),
       ] }, {
@@ -1148,7 +1145,7 @@ export async function renewLease(env: Pick<ServerEnv, 'db'>, worker: { principal
   const { principal } = worker;
   if (run.attemptId === undefined) return { held: false, expiresAt };
   const now = worker.clock?.() ?? worker.now;
-  const contact = runnerContactWrite(env.db, { runnerId: principal.runnerId, now }, run, principal);
+  const contact = runnerContactWrite({ runnerId: principal.runnerId, now }, run, principal);
   const stored = await renewRunLeaseExpiry(env.db, { projectId: run.projectId }, run.runId, principal, expiresAt, now, run.attemptId, contact);
   return { held: stored !== null, expiresAt: stored ?? expiresAt };
 }

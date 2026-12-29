@@ -1,5 +1,5 @@
 import type { RelationalStore } from '../../core/adapters.js';
-import { assertion, commit, read, readSet, write } from '../index.js';
+import { assertion, read, readSet, write } from '../index.js';
 import { PROJECT_ID_GRAMMAR } from '../project-id.js';
 import type { CatchupFamily } from '../projections/family.js';
 

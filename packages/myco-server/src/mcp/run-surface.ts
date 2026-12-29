@@ -24,7 +24,6 @@ import { acceptedActions } from '../core/run-postconditions.js';
  *
  * A view over the registries: nothing here resolves an op or dispatches a call.
  */
-import { RUN_TOOLS, NO_OP } from '../core/tool-catalogue.js';
 import {
   ALWAYS_ALLOWED,
   isRunCall,

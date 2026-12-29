@@ -27,7 +27,7 @@ import { TURN_QUIET_MS } from '../db/schema-v110.js';
 import { turnInput } from '../content/turn-material.js';
 import { leadFactsChange } from '../content/lead-facts.js';
 import { sha256Hex, sha256HexOf, utf8 } from '../hash.js';
-import { DOCUMENT_PREVIEW_CHARS, SESSION_PATHS_LIMIT } from '../db/document-tables.js';
+import { DOCUMENT_PREVIEW_CHARS } from '../db/document-tables.js';
 import { BODY_ENCODING, encodePageChunk, PAGE_ENCODING, type DocRecord, type Page } from '../content/document.js';
 import { SESSION_OWNER } from '../db/document-tables.js';
 import { readPageChunk, type ChunkRow } from '../content/document-reader.js';

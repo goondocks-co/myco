@@ -59,7 +59,7 @@ export interface TaskStartPreview {
 }
 
 /** The workers behind credentials and runners, each named as `viewerId` may see it: a runner by its own name. */
-async function startWorkers(db: RelationalStore, reports: ReadonlyArray<{ credentialId: string; machineId: string | null }>, viewerId: string, now: number, fleet: readonly WorkerFleetRow[]): Promise<Map<string, StartWorker>> {
+async function startWorkers(db: RelationalStore, reports: ReadonlyArray<{ credentialId: string; machineId: string | null }>, viewerId: string, fleet: readonly WorkerFleetRow[]): Promise<Map<string, StartWorker>> {
   if (reports.length === 0) return new Map();
   const ids = reports.map((report) => report.credentialId);
   const [owners, ownNames] = await Promise.all([
@@ -94,7 +94,7 @@ export async function readTaskStartPreview(env: ServerEnv, admitted: AdmittedPro
   ]);
   const reports = availableRunners(fleet);
   const { executions, heldBy } = await previewFleet(env, task, fleet, settings, false, selection);
-  const workers = await startWorkers(env.db, reports, viewerId, now, fleet);
+  const workers = await startWorkers(env.db, reports, viewerId, fleet);
   const condition = declaredSchedule === null || leaves === null ? undefined : scheduleFor(task, declaredSchedule, leaves.overrides).preCondition;
   const check = condition === undefined ? undefined : declared(PRE_CONDITIONS, condition);
   const readiness = condition === undefined || check === undefined ? null : { condition, met: await check({ db: env.db, projectId, now }) };

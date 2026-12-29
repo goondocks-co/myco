@@ -4,7 +4,7 @@ import { writeCanopyMap, canopyMapWrittenBy } from '@myco-server-worker/core/can
 import { readCanopyMap } from '@myco-server-worker/read/canopy.js';
 import { getRun } from '@myco-server-worker/db/runs/lifecycle.js';
 import { pinMapSourceForRun, pinRepositoryForRun } from '@myco-server-worker/db/runs/preparation.js';
-import { connectRepository, githubFixture, SOURCE_URL, UNSIGNED_APP, withApp } from './helpers/github-app.js';
+import { connectRepository, githubFixture, SOURCE_URL, withApp } from './helpers/github-app.js';
 import { sqliteEnv } from './helpers/fixtures.js';
 import { seedCredential } from './helpers/d1.js';
 

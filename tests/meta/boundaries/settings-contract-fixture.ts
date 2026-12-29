@@ -160,12 +160,6 @@ const extractionDecision = async (r: Rig, lastEntryAt: number | null) => {
   return decideTask(r.env, 'proj_1', NOW - 3_600_000, 'title-summary',
     scheduleFor('title-summary', { intervalSeconds: 3600, runIn: ['idle', 'sleep'], overlap: 'skip', maxRunsPerDay: 12 }, leaves.overrides), 'idle', leaves, NOW, facts);
 };
-/** Runs the clock dispatched at this wake; each is removed again so the next read starts from the same state. */
-async function dispatched(r: Rig): Promise<number> {
-  const report = await runScheduledTasks(r.env, 'idle', NOW, ORIGIN);
-  r.sqlite.run(`DELETE FROM agent_runs`);
-  return report.dispatched;
-}
 /** Whether the titling convergence takes an open session that has been quiet for an hour; the session and every run are removed again. */
 async function titlesQuietSession(r: Rig): Promise<number> {
   const quietSince = NOW - 3_600_000;

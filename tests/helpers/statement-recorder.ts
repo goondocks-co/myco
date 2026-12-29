@@ -20,8 +20,6 @@ export type PreparationOrigin = {kind:'module';capture?:unknown;callers?:readonl
  nonSql?:boolean;
 };
 
-const callers=new AsyncLocalStorage<readonly string[]>();
-
 export interface RecordedStatement extends StatementFrame {
   statementId: string;
   sql: string;
@@ -85,7 +83,7 @@ export function statementRecorder(db: RelationalStore, options: {
   const originals = new WeakMap<PreparedStatement, Held>();
   const originalKey = Symbol('recorded-statement');
   const isMarked = (statement: PreparedStatement): statement is PreparedStatement & {[originalKey]: Held} => originalKey in statement;
-  const frame = (sql: string): StatementFrame => {
+  const frame = (): StatementFrame => {
     const supplied = options.context?.()??nativeSpans.getStore();
     return supplied??{operation:'unclassified',phase:'unclassified'};
   };
@@ -114,7 +112,7 @@ export function statementRecorder(db: RelationalStore, options: {
     } finally { if(options.after)await options.after(entry); }
   })());
   const observe = (held: Held): PreparedStatement => {
-    const {statement,sql,binds,statementId,frame}=held;
+    const {statement,sql,statementId,frame}=held;
     const wrapped = {
       ...(options.accounting === 'native' ? statement : {}),
       [originalKey]: held,
@@ -137,7 +135,7 @@ export function statementRecorder(db: RelationalStore, options: {
   };
   const recorded: RelationalStore = {
     prepare: (sql: string) => {
-      const current=frame(sql), statementId='statement-'+String(++sequence);
+      const current=frame(), statementId='statement-'+String(++sequence);
       const event: StatementEvent={...current,kind:'prepare',statementId,sql,binds:[]};
       emitEvent(event);
       try {

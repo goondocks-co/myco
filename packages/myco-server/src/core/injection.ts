@@ -11,8 +11,6 @@ import { readSet } from '../db/index.js';
  */
 import type { RelationalStore } from './adapters.js';
 import type { AskProtocol, PromptScopeReason } from '@goondocks/myco-shared/prompt-identity';
-import { settingTexts } from './settings.js';
-import { type SporeRow } from './spores.js';
 import { listSporesByIds } from '../db/spores/records.js';
 import { plans_getPlan as getPlan, type plans_ProjectPlanSummary as PlanRow } from '../read/catalog/plans.js';
 import type { ProjectKey } from '../read/scope.js';
@@ -185,11 +183,6 @@ export function injectionLeaves(leaves: Record<string, unknown>): InjectionLeave
     maxPerPrompt: Math.min(Math.max(asked, 0), MAX_PER_PROMPT_CEILING),
   };
 }
-
-const parse = (value: string | undefined): unknown => {
-  if (value === undefined) return undefined;
-  try { return JSON.parse(value); } catch { return undefined; }
-};
 
 /** One line of an item's text: whitespace folded, cut at the cap the budget derives. */
 export function oneLine(text: string): string {

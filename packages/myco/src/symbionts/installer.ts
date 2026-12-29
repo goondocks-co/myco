@@ -18,7 +18,7 @@ import { atomicWriteFileSync } from '../utils/atomic-write.js';
 import { readProvisionRecord, readProvisionRecordStrict, recordProvision } from '@myco/symbionts/member-provision-record.js';
 import { getPluginVersion } from '@myco/version.js';
 import { assertSafeProjectRoot } from '../project-root.js';
-import { removeTomlTable, findTomlSectionEnd, buildTomlMcpSection, upsertTomlSectionKeys, removeTomlSectionKeys, readTomlSectionKey, readTomlSectionKeyLine } from './toml-helpers.js';
+import { removeTomlTable, buildTomlMcpSection, upsertTomlSectionKeys, removeTomlSectionKeys, readTomlSectionKey, readTomlSectionKeyLine } from './toml-helpers.js';
 import { deepMergeSettingsWithAudit, emptyJsonAudit, removeAuditedSettings, type JsonSettingsAudit, type SettingsFileAudit } from './settings-merge.js';
 import { retiredHookSettings, RetiredHookSettingsParseError, type RetiredSettingsConflict } from './retired-hook-settings.js';
 import { readJsonFile, writeJsonFile, writeOrDeleteJsonFile } from './json-helpers.js';
@@ -1156,7 +1156,6 @@ export class SymbiontInstaller {
   }
 
   private claimHeldByLegacyHome(): boolean {
-    const memberHome = this.memberHomeDir();
     const claim = readClaim(SYMBIONT_CONFIG_SUBSYSTEM, resolveClaimsHome());
     return claim !== null && this.legacyHomes.includes(path.resolve(claim.owner));
   }

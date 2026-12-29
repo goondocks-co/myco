@@ -54,7 +54,7 @@ import { readSharing } from './sharing.js';
 import { autoCreateProjects } from '../db/storage/projects.js';
 import { keepsEmbeddingWhileIdle } from './embedding/jobs.js';
 import { embeddingResolution, type EmbeddingPlatform } from './embedding/configured-provider.js';
-import { SWITCH_REFUSAL, resolveEmbedding, selectionChangeRefusal, tooLargeRefusal, type HeldPartition } from './embedding/policy.js';
+import { SWITCH_REFUSAL, resolveEmbedding, selectionChangeRefusal, tooLargeRefusal } from './embedding/policy.js';
 import { DECISION_SWITCHES, decisionOrder, decisionSwitches, FIRST_DECISION_MODEL, type SwitchedDecision } from './decision/switches.js';
 import { embeddingSwitchStatus } from './embedding/switch.js';
 import { VECTOR_DIMENSIONS } from './embedding/vectors.js';

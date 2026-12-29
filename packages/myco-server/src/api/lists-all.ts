@@ -8,7 +8,7 @@
 import { nameOwnMachines, ownMachineNames } from '../read/capture.js';
 import { dashboardPolicies } from '../auth/http-authorization.js';
 import { projectSetRead } from '../auth/operation-handler.js';
-import { badRequest, instantParam, ok } from './scope.js';
+import { badRequest, instantParam } from './scope.js';
 import { paging, sessionFilters } from './sessions.js';
 import {
   sessions_listSessionSummariesAcross as listSessionSummariesAcross,

@@ -68,7 +68,7 @@ describe('a step page', () => {
     expect(await r.send(r.first.token, 'run_1', page!)).toEqual({ persisted: true, stored: true, landed: 3 });
     expect(await r.send(r.first.token, 'run_1', page!)).toEqual({ persisted: true, stored: true, landed: 0 });
     expect(r.stored('run_1', run.attemptId)).toEqual(steps(3));
-    const detail = await getRunDetail(r.e.db, SCOPE, 'run_1', NOW + 2, 'mem_worker');
+    const detail = await getRunDetail(r.e.db, SCOPE, 'run_1', 'mem_worker');
     expect(detail?.attempts).toEqual([{ attemptId: run.attemptId, claimedAt: NOW + 1, executor: { kind: 'runner', runnerId: r.first.principal.runnerId, name: 'm1' }, steps: { total: 3, received: 3, overflow: 0, unrecognized: UNRECOGNIZED }, waitedFor: 'worker', waitedSince: NOW, runnerVersion: null, agentVersion: '2.1.3', harness: 'claude-code' }]);
     expect(detail?.steps).toEqual({ attemptId: run.attemptId, rows: steps(3), cursor: null });
   });
@@ -124,7 +124,7 @@ describe('a run another attempt took', () => {
     expect(r.runRow('run_1')).toEqual(ended);
     expect(r.stored('run_1', a.attemptId)).toEqual(steps(3));
     expect(r.stored('run_1', b.attemptId)).toEqual(steps(2, NOW + 5));
-    const detail = await getRunDetail(r.e.db, SCOPE, 'run_1', NOW, 'mem_worker');
+    const detail = await getRunDetail(r.e.db, SCOPE, 'run_1', 'mem_worker');
     expect(detail?.attempts.map((attempt) => [attempt.attemptId, attempt.steps?.total, attempt.steps?.overflow])).toEqual([[a.attemptId, 3, 1], [b.attemptId, 2, 0]]);
     expect(detail?.steps?.attemptId).toBe(b.attemptId);
     expect((await getRunSteps(r.e.db, SCOPE, 'run_1', a.attemptId))?.rows).toEqual(steps(3));

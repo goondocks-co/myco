@@ -29,7 +29,6 @@ export interface DeletionProgress {
 
 const FINAL_PHASE = 'verify';
 const PHASE_ORDER = [...DELETION_PHASES.map(phase => phase.name), FINAL_PHASE] as const;
-const NEXT_PHASE = new Map(PHASE_ORDER.map((name, index) => [name, PHASE_ORDER[index + 1] ?? FINAL_PHASE]));
 const firstPhase = PHASE_ORDER[0]!;
 const phaseIndex = (name: string): number => Math.max(PHASE_ORDER.indexOf(name), 0);
 
@@ -142,7 +141,7 @@ const deletionTombstoned = read<[project: string, session: string], { present: n
   'SELECT 1 AS present FROM session_tombstones WHERE project_id=?1 AND session_id=?2' });
 
 /** A deletion job's progress, or null when the Project never deleted this session. A session deleted before jobs existed answers complete, with nothing counted. */
-export async function deletionProgress(db: RelationalStore, projectId: string, sessionId: string, now: number): Promise<DeletionProgress | null> {
+export async function deletionProgress(db: RelationalStore, projectId: string, sessionId: string): Promise<DeletionProgress | null> {
   const [row] = await rows(db, statusRead.bind(projectId, sessionId));
   if (row !== undefined) return progressOf(row);
   const [tombstone] = await rows(db, deletionTombstoned.bind(projectId, sessionId));

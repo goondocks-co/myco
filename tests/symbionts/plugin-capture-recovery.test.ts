@@ -50,10 +50,6 @@ async function parse(text: string, agent: string, options: { endedAt?: number; s
   sqlite.run(`INSERT INTO transcript_segments (project_id, transcript_id, base_offset, length, blob_key, event_id, created_at, received_at, token_id)
     VALUES ('proj_1', 'tx_recovery', 0, ?, ?, 'segment', ?, ?, ?)`, [bytes.length, key, NOW, NOW, tokenId]);
   if (options.endedAt !== undefined) sqlite.run("UPDATE sessions SET ended_at=? WHERE session_id=?", [options.endedAt, sessionId]);
-  const target = { recordScheme: 'legacy-session-v1' as const,
-    projectId: 'proj_1', transcriptId: 'tx_recovery', sessionId, machineId: 'machine_1',
-    tokenId, agent, size: bytes.length, parsedOffset: 0, fidelity: null, openPromptId: null, promptIdentityStale: false, scheme: declaredScheme(agent), imported: false,
-  };
   const diagnostics: unknown[] = [];
   const log = console.log;
   let report;

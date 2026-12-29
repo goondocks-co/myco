@@ -41,7 +41,7 @@ describe('credential activation', () => {
     expect(await activateSuccessor(db, { tokenId: replaced.tokenId, predecessorId: predecessor.tokenId }, predecessor.expiresAt + 2)).toBe(false);
     expect(sqlite.query('SELECT revoked_at FROM member_credentials WHERE id=?').get(predecessor.tokenId)).toEqual({ revoked_at: null });
     expect(sqlite.query('SELECT first_used_at FROM member_credentials WHERE id=?').get(replaced.tokenId)).toEqual({ first_used_at: null });
-    expect(await detectLineageReplay(db, await sha256Hex(MYCO_TOKENS.member.digestInput(predecessor.token)), predecessor.expiresAt + 3)).toBeNull();
+    expect(await detectLineageReplay(db, await sha256Hex(MYCO_TOKENS.member.digestInput(predecessor.token)))).toBeNull();
   });
 
   it('activates a successor once: a repeat changes nothing more', async () => {

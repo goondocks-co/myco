@@ -21,10 +21,10 @@ import { isInstructionOrigin } from '../../read/extraction-origins.js';
  * message outside any turn the window has read names no prompt.
  */
 import { toolResultDeclarationOf, toolResultFailed, toolResultReportedError } from '@goondocks/myco-shared/tool-result';
-import { sha256Hex, uuidv5 } from '../../hash.js';
+import { sha256Hex } from '../../hash.js';
 import { evaluatePromptRules, promptEnvelope } from '@goondocks/myco-shared/capture-rules';
 import { CAPTURE_RULE_BUNDLES } from '@goondocks/myco-shared/capture-rules-data';
-import { canonicalPromptId, promptKeyHash, type PromptIdScheme, type TurnSubmission } from '@goondocks/myco-shared/prompt-identity';
+import { promptKeyHash, type PromptIdScheme, type TurnSubmission } from '@goondocks/myco-shared/prompt-identity';
 import { completedTool } from './completed-tools.js';
 import {
   promptIdentity, callForResult, recordId, recordSource, optionalRecordSource, promptIdAtOffset, parserContinuation, blocksOf, isBlock, lineTime, plansInText, pastedPlansInPrompt, str, TOOL_OUTPUT_PREVIEW_CHARS,
@@ -46,8 +46,6 @@ function codexText(content: unknown): string {
     .filter((t) => t !== '')
     .join('\n\n');
 }
-
-const promptIdAt = (sessionId: string, offset: number): Promise<string> => promptIdAtOffset('codex-prompt', sessionId, offset);
 
 /** The turn a `turn_context` or `task_started` record opens, or undefined for any other line. */
 function turnOpened(value: Record<string, unknown>): string | undefined {

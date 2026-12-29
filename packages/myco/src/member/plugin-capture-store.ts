@@ -266,7 +266,7 @@ export function createPluginCaptureStore(options: PluginCaptureOptions) {
     return true;
   }
 
-  function releaseSessionClaim(directory: string, agent: string, sessionId: string): void {
+  function releaseSessionClaim(agent: string, sessionId: string): void {
     for (const [key, claimPath] of heldClaimPaths) {
       if (!claimPath.endsWith(`/${agent}-${sessionId}.lock`) && !claimPath.endsWith(`\\${agent}-${sessionId}.lock`)) continue;
       try {

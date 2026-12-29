@@ -127,7 +127,7 @@ function memberTokenInsert(
   return { statement, expiresAt };
 }
 
-export async function mintWrite(db: RelationalStore, member: {memberId:string;machineId:string|null}, nowMs:number,
+export async function mintWrite(member: {memberId:string;machineId:string|null}, nowMs:number,
   issue:CredentialIssue, runtime:RuntimeClaims, options:MintOptions = {}): Promise<{statement:Bound<{ id: string },'write'>;issued:IssuedMemberToken}> {
   const kind = member.memberId === HARNESS_MEMBER_ID ? 'run' : 'member';
   const token = mintMemberToken(kind);
@@ -184,7 +184,7 @@ export async function refreshMemberToken(db: RelationalStore, subject: RefreshSu
   // caller sends is how a device silently loses its binding and reverts to whoever
   // first authenticated it; carrying the row forward is what keeps a refresh a
   // continuation of one runtime rather than a fresh claim about which runtime it is.
-  const successor = await mintWrite(db, { memberId: subject.memberId, machineId: subject.machineId }, nowMs,
+  const successor = await mintWrite({ memberId: subject.memberId, machineId: subject.machineId }, nowMs,
     { succeeds: { predecessorId: subject.tokenId, lineageRoot: subject.lineageRoot, lineageStartedAt: subject.lineageStartedAt } }, subject.runtime);
   let inserted: { id: string } | undefined;
   try {
@@ -287,7 +287,7 @@ interface LineageReplay {
  * The read runs only after authentication has already failed, so the admission
  * path stays one statement.
  */
-export async function detectLineageReplay(db: RelationalStore, digest: string, nowMs: number): Promise<LineageReplay | null> {
+export async function detectLineageReplay(db: RelationalStore, digest: string): Promise<LineageReplay | null> {
   const row = await replayedCredentialRow(db, digest);
   if (row === null || row.member_id === HARNESS_MEMBER_ID) return null;
   return {

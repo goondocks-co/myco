@@ -59,8 +59,8 @@ if (args.includes('--grant')) {
   // A credential every holder shares never carries the Deployment's authority: its member is created a plain member, the
   // insert lands only while that member is one, and the guard after it fails the applied SQL by name when it did not —
   // a member that already administers the Deployment is never downgraded, and never handed one.
-  await prepareClaimCompanion(db, ensureMemberWrite(db, memberId, now, nonRotating ? 'member' : 'admin')).run();
-  const { statement, issued } = await mintWrite(db, { memberId, machineId }, now, { purpose: credentialPurpose.key.person }, NO_RUNTIME_CLAIMS, nonRotating
+  await prepareClaimCompanion(db, ensureMemberWrite(memberId, now, nonRotating ? 'member' : 'admin')).run();
+  const { statement, issued } = await mintWrite({ memberId, machineId }, now, { purpose: credentialPurpose.key.person }, NO_RUNTIME_CLAIMS, nonRotating
     ? { rotates: false, claim: { write: nonAdminCredential, values: [memberId] } }
     : {});
   await prepareClaimCompanion(db, statement).run();

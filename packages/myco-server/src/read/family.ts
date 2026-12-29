@@ -1,7 +1,7 @@
 import type { familyRefusal } from '@goondocks/myco-shared/vocabulary';
 import type { RelationalStore } from '../core/adapters.js';
 import type {
-  FamilyChainEnd, FamilyChild, FamilyRelation, FamilySession, RelatedSession, SessionFamily,
+  FamilyChainEnd, FamilyChild, FamilyRelation, FamilySession, SessionFamily,
 } from '@goondocks/myco-shared/session-family';
 import { fromBase64, toBase64Url } from '../base64.js';
 import { binaryOrder, type MaskedSource, type ProjectKey } from './scope.js';

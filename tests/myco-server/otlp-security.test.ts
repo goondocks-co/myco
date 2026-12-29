@@ -3,7 +3,7 @@ import { KEY_DAYS } from '@goondocks/myco-shared/key-lifetime';
 import { AWS_KEY_ID } from '../helpers/secret-corpus.js';
 import { expect, it } from 'bun:test';
 import { telemetryFixture as fixture } from './helpers/telemetry-fixture.js';
-import { TELEMETRY_NOW as NOW, telemetryAttribute, telemetryBatch, telemetrySpan, telemetryTrace, telemetryId } from './helpers/telemetry.js';
+import { TELEMETRY_NOW as NOW, telemetryAttribute, telemetryBatch, telemetrySpan } from './helpers/telemetry.js';
 import {
   TELEMETRY_BODY_BYTES,
   TELEMETRY_REQUESTS_PER_KEY,

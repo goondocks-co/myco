@@ -20,8 +20,8 @@ const MCP_KEYS = ['mcpServers', 'servers', 'mcp', 'mcp_servers'] as const;
 
 /** Parse JSON with comments and trailing commas, preserving quoted content. */
 function parseJsonc(raw: string): unknown {
-  const uncommented = raw.replace(/("(?:\\.|[^"\\])*")|\/\/[^\r\n]*|\/\*[\s\S]*?\*\//g, (match, quoted: string | undefined) => quoted ?? ' ');
-  return JSON.parse(uncommented.replace(/("(?:\\.|[^"\\])*")|,\s*(?=[}\]])/g, (match, quoted: string | undefined) => quoted ?? ''));
+  const uncommented = raw.replace(/("(?:\\.|[^"\\])*")|\/\/[^\r\n]*|\/\*[\s\S]*?\*\//g, (_match, quoted: string | undefined) => quoted ?? ' ');
+  return JSON.parse(uncommented.replace(/("(?:\\.|[^"\\])*")|,\s*(?=[}\]])/g, (_match, quoted: string | undefined) => quoted ?? ''));
 }
 
 /** Git confirms unusual layouts without keeping a member verdict. */

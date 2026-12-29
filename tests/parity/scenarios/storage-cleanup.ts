@@ -1,11 +1,10 @@
 type PageLocator = { generation: number; owner: string; page: number; revision?: string };
 import { expect } from 'bun:test';
 import { sha256HexOf } from '@myco-server-worker/hash.js';
-import { ageRows, expectPersisted, lit, memberHeadersFor, type ParityScenario, type ParityTarget } from '../harness.ts';
+import { expectPersisted, lit, memberHeadersFor, type ParityScenario, type ParityTarget } from '../harness.ts';
 
 import { linkedMember } from '../clients/runs.ts';
 import { putSetting, untilPublished } from '../clients/requests.ts';
-const DAY_MS = 86_400_000;
 
 /** The production HTTP entries and their own stores retain the same observable content after archival. */
 export const storageCleanupParity: ParityScenario = {

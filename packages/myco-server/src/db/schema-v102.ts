@@ -1,4 +1,4 @@
-import { reaching, type Reach, changing } from './schema-step.js';
+import { type Reach, changing } from './schema-step.js';
 
 const archiveLeaf = 'agent.tasks.extract-curate.schedule';
 const schedule = '$."extract-curate".schedule';

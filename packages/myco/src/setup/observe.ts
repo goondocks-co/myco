@@ -1,6 +1,5 @@
 import { captureHealthChecks, joiningCapture } from '@myco/cli/doctor-capture.js';
 import fs from 'node:fs';
-import path from 'node:path';
 import { readDefaultDeployment } from '@myco/member/default-deployment.js';
 import { legacyProjectDestination, legacyHookCapture } from '@myco/member/legacy-migration.js';
 import { observeLegacyMigration, legacyConfirmationObserver } from '@myco/cli/cutover.js';

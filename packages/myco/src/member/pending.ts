@@ -34,7 +34,7 @@ import { isProjectId } from './constants.js';
 import { CaptureLossLedger, recordSessionLoss } from './capture-loss.js';
 import { HELD_CAPTURE_TTL_MS } from '@goondocks/myco-shared/member-protocol';
 import { LifecycleLock, withFileLockSync } from '../utils/lifecycle-lock.js';
-import { assertMemberPathContained, ensureMemberDir, ensurePrivateFile, memberRoot, pathIsAbsent, readPrivateJson, writePrivateFileAtomic, reportSkippedPrivateFile } from './store.js';
+import { assertMemberPathContained, ensureMemberDir, memberRoot, pathIsAbsent, readPrivateJson, writePrivateFileAtomic, reportSkippedPrivateFile } from './store.js';
 import { admitMemberServerUrl } from './server-url.js';
 import { recordedOwners, waitsForAnother, type Login, type Owner } from './session-owner.js';
 import { adoptPendingTranscript } from './transcript-routing.js';

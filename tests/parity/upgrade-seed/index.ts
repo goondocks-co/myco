@@ -1,5 +1,5 @@
 import { joinMember } from '../clients/identity.ts';
-import { event, mcp, mcpRefusal, owner, untilPublished } from '../clients/requests.ts';
+import { event, mcpRefusal, owner, untilPublished } from '../clients/requests.ts';
 import { seedCuration } from './curation.ts';
 import { observeKnowledge, seedKnowledge, type KnowledgeSeed } from './knowledge.ts';
 import { seedLearning } from './learning.ts';

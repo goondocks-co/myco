@@ -2,13 +2,11 @@ import { expect } from 'bun:test';
 import { PROJECT_HEADER, PROTOCOL_HEADER, SERVER_PROTOCOL } from '@myco-server-worker/constants.js';
 import { WORKER_CAPABILITIES } from '@goondocks/myco-shared/repository';
 import { offeredHarness } from '../../myco-server/helpers/offered-harness.ts';
-import { ageRows, lit, memberHeadersFor, type ParityScenario, type ParityTarget } from '../harness.ts';
-import { assignRole, browser, client, deviceMachine, person, runnerBearer, selectOwner, stopMember, type Person } from '../clients/identity.ts';
-import { allowWorkerClaims } from '../clients/requests.ts';
+import { ageRows, lit, type ParityScenario, type ParityTarget } from '../harness.ts';
+import { assignRole, browser, client, person, runnerBearer, selectOwner, stopMember, type Person } from '../clients/identity.ts';
 import { askTitle, captureSession, runDetail } from '../clients/runs.ts';
 
 const ADMIN_SUB = '168911';
-const DAY_MS = 24 * 60 * 60 * 1000;
 /** How long ago a stale contact was last seen. */
 const PARK_MS = 3_600_000;
 

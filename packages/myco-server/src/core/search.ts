@@ -13,7 +13,7 @@ import { plansOfDocuments, reachProjects, oldestWindows, searchIndexReadiness } 
 import { heldWindow, storeWindow } from '../db/search/result-windows.js';
 import {
   decodeCursor, docIdRange, documentKinds, encodeCursor, recordMs, searchBinding, searchRequest, refuseSearch, windowExpression,
-  type DocumentKind, type SearchCursor, type SearchRequest,
+  type DocumentKind, type SearchRequest,
 } from './search-query.js';
 import { entryKey, knowledgeFirst, matchingPlanDocuments, rankWindow, type KindWindow, type RankedEntry, type RankedWindow } from './search-ranking.js';
 import { pageOfHits, SEARCH_PAGE_BATCH, type PageInput } from './search-hits.js';

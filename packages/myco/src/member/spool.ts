@@ -31,7 +31,7 @@ import { GIT_ENRICHMENT_CAP_MS, INLINE_GIT_STATUS_CAP_MS, endGitHead, observedGi
 import { BOUNDS, type BlobSource, type BlobStager, type MemberEnvelope, type OutboundEvent } from './envelope.js';
 import { rejoinHint } from './delivery-notice.js';
 import {
-  bufferLockPath, deferAfterRefusal, readSessionState, readSessionStateResult, readSessionStateResultUnlocked, readSessionStateUnlocked, recordMigrationSettledUnlocked, retireSessionFiles, retryWaiting, sessionOwner, sessionStatePath, updateSessionState,
+  bufferLockPath, deferAfterRefusal, readSessionState, readSessionStateResultUnlocked, readSessionStateUnlocked, recordMigrationSettledUnlocked, retireSessionFiles, retryWaiting, sessionOwner, sessionStatePath, updateSessionState,
   writeSessionStateUnlocked, type SessionState, type SessionStateRead,
 } from './session-state.js';
 import { assertMemberPathContained, ensureMemberDir, ensurePrivateFile, memberRoot, pathIsAbsent, readPrivateJson, reportSkippedPrivateFile, writePrivateFileAtomic } from './store.js';

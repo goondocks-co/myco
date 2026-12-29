@@ -34,7 +34,7 @@ import { leftBehindLines, replacedLines } from './left-behind.js';
 import { forgetAbsentRepository, keepOut, optOut, reportRepositoryLeft, settleConnection } from './member-auto-join.js';
 import { repositoryFolder } from './home-observations.js';
 import { commandLine } from '@goondocks/myco-shared/shell-command';
-import { defaultMembership, readDefaultDeployment } from '../member/default-deployment.js';
+import { readDefaultDeployment } from '../member/default-deployment.js';
 import { selectedDeploymentMembership } from '../member/token-pairing.js';
 import { heldCaptureWords } from '../member/server-hold.js';
 import type { DetachedSpawn } from '../runtime/spawn-detached.js';
@@ -50,11 +50,11 @@ import { readInstallation } from '@myco/install/installation.js';
 import { checkInstallation, checkAutomaticUpdate, checkMemberMcpResolution, formatCheck, type DoctorCheck } from './doctor-member.js';
 import { getMachineId } from '../machine-id.js';
 import { isSafeProjectRoot } from '../project-root.js';
-import { MYCO_HOME_ENV, RUNTIME_HOME_FILENAME, defaultMycoHome, expandHome, readHomePin, resolveMycoHome, resolveMycoHomeWithSource, type ResolvedMycoHome } from '../paths/home.js';
+import { MYCO_HOME_ENV, RUNTIME_HOME_FILENAME, defaultMycoHome, expandHome, readHomePin, resolveMycoHomeWithSource, type ResolvedMycoHome } from '../paths/home.js';
 import { FORGET_SETTINGS_FOLDER_FLAG, SETTINGS_FOLDER_FLAG } from './flags.js';
 import { memberHomeFor, pinnedElsewhere, pinnedElsewhereRefusal, pinnedHomeLine, pinnedHomeRefusal } from '../member/home-for-folder.js';
 import { deadlineBudget, unboundedBudget, type HookBudget } from '../member/budget.js';
-import { CONNECT_TIMEOUT_CAP_MS, CREDENTIAL_FLAG, CREDENTIAL_SOURCES, deploymentScopedHeaders, isProjectId, memberHeaders, MEMBER_TOKEN_REFRESH_WINDOW_MS, SERVER_FLAG } from '../member/constants.js';
+import { CREDENTIAL_FLAG, CREDENTIAL_SOURCES, deploymentScopedHeaders, isProjectId, memberHeaders, MEMBER_TOKEN_REFRESH_WINDOW_MS, SERVER_FLAG } from '../member/constants.js';
 import { adviseEnvironmentUpgrade, connectionRoot, isMemberTokenShape, parseCredentialFlag, resolveCredential, resolveMemberProjectRoot } from '../member/credential.js';
 import { admitMemberServerUrl, memberServerDialUrl, MEMBER_SERVER_URL_RULE } from '../member/server-url.js';
 import { clearJoinRefusals } from '../member/join-code.js';
@@ -63,7 +63,7 @@ import { repairRefusedRenewals } from '../member/renewal-repair.js';
 import { RENEWAL_REPAIR_VERB } from '../member/refresh-setup.js';
 import { readRefusedHook, REFUSED_HOOK_KINDS, refusedHookAdvice, refusedHookWords } from '../member/refused-hooks.js';
 import { clearMissingMembership, listMissingMembershipsResult, pruneMissingMemberships, readMissingMembership, readMissingMembershipResult, type MissingMembershipRecord } from '../member/no-membership.js';
-import { deploymentUrl, membershipForUse, upgradeMemberTokens, listDeploymentMemberships, listRegistryEntries, listRegistryEntriesResult, readDeploymentMembership, readDeploymentMembershipResult, readRegistryEntry, readRegistryEntryResult, removeRegistryEntry, withRegistryLock, REGISTRY_VERSION, registryConflictWords, type RegistryConflict, type RegistryEntry } from '../member/registry.js';
+import { deploymentUrl, membershipForUse, upgradeMemberTokens, listDeploymentMemberships, listRegistryEntriesResult, readDeploymentMembership, readDeploymentMembershipResult, readRegistryEntry, readRegistryEntryResult, removeRegistryEntry, withRegistryLock, REGISTRY_VERSION, registryConflictWords, type RegistryConflict, type RegistryEntry } from '../member/registry.js';
 import { applySpoolRetention } from '../member/retention.js';
 import { removeHelperFolder } from '../member/helper.js';
 import { assignLegacySpoolDestination, listLegacySpools } from '../member/spool-migration.js';
@@ -1595,7 +1595,7 @@ export async function runExport(args: readonly string[], deps: MemberCliDeps = {
   const mycoHome = homeFor(deps);
   const { root, all, entries, heldDestinations, ...registry } = registrySelection(args, deps);
   const { records: missedCapture, ...missedCaptureStore } = missedCaptureSelection(root, all, deps);
-  const { checkBinaryVersionSkew, checkRuntimePin, checkMemberMcpResolution } = await import('./doctor-member.js');
+  const { checkBinaryVersionSkew, checkRuntimePin } = await import('./doctor-member.js');
   const toFacts = (check: DoctorCheck, checkRoot: string | null = null) => ({
     name: check.name, status: check.status, reason: check.reason ?? null, symbiont: check.symbiont ?? null,
     scope: check.scope ?? null, root: check.root ?? (check.scope === 'global' ? null : checkRoot), fixable: check.fixable, fixId: check.fixId ?? null,

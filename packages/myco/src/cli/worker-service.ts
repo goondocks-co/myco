@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { resolveHomeDir, resolveMycoHome } from '../paths/home.js';
 import { isDefaultMycoHome } from '@myco/paths/home.js';
-import { deploymentUrl, listDeploymentMemberships, readDeploymentMembership, readDeploymentMembershipResult } from '../member/registry.js';
+import { deploymentUrl, listDeploymentMemberships, readDeploymentMembershipResult } from '../member/registry.js';
 import { type DetectedHarness, type locate } from '../runner/detect.js';
 import {
   listWorkerUnits,

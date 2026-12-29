@@ -71,8 +71,8 @@ export const handleProjectRuns = projectRead(dashboardPolicies.runs, query => {
   const subject = subjectParam(query, task, since, until);
   if (subject instanceof Response) return subject;
   return { ...page, status, task, since, until, order, subject } as const;
-}, ({ db, key, now, memberId, admin, fleetWaits }) => async filters => {
-  const answer = await listRuns(db, key, now, memberId, { ...filters, includeSignIn: admin });
+}, ({ db, key, memberId, admin, fleetWaits }) => async filters => {
+  const answer = await listRuns(db, key, memberId, { ...filters, includeSignIn: admin });
   const waits = await fleetWaits(answer.rows.filter(row => row.status === runStatus.key.queued).map(row => row.task));
   return { ...answer, rows: answer.rows.map(row => row.status === runStatus.key.queued ? { ...row, fleetWait: waits.get(row.task) } : row) };
 });
@@ -88,8 +88,8 @@ export const handleProjectRun = projectRead(dashboardPolicies.runs, query => {
   const calls = paging({ searchParams });
   if (calls instanceof Response) return calls;
   return { runId, calls };
-}, ({ db, key, now, memberId, admin, fleetWaits, canCancel: projectsCancel, content }) => async ({ runId, calls }) => {
-  const detail = await getRunDetail(db, key, runId, now, memberId, { ...calls, includeSignIn: admin });
+}, ({ db, key, memberId, admin, fleetWaits, canCancel: projectsCancel, content }) => async ({ runId, calls }) => {
+  const detail = await getRunDetail(db, key, runId, memberId, { ...calls, includeSignIn: admin });
   if (detail === null) return notFound();
   const canCancel = projectsCancel(runId, detail.run.startedBy);
   const waits = await fleetWaits(detail.run.status === runStatus.key.queued ? [detail.run.task] : []);

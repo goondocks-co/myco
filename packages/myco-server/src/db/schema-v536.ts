@@ -1,4 +1,4 @@
-import { reaching, type Reach, changing } from './schema-step.js';
+import { type Reach, changing } from './schema-step.js';
 const active = (row: 'OLD' | 'NEW'): string => `(${row}.failure IS NULL)`;
 
 /** Queued waits retain their cause; status counts only active rows. */

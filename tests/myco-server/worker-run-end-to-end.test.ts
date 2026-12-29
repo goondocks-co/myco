@@ -263,7 +263,7 @@ describe('the record of what a run called', () => {
       .toEqual(['myco_run_sessions success', 'myco_run success']);
 
     // The same record is what a person opening the run reads.
-    const detail = await getRunDetail(r.e.db, { projectId: 'proj_1' }, run.id, Date.now(), 'mem_viewer');
+    const detail = await getRunDetail(r.e.db, { projectId: 'proj_1' }, run.id, 'mem_viewer');
     expect(detail?.toolCalls.map((c) => `${c.tool} ${c.op ?? ''}`))
       .toEqual(['myco_run_sessions material', 'myco_run report']);
   });

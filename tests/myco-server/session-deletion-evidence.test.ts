@@ -8,7 +8,7 @@ import { advanceSessionDeletions, deletionProgress } from '@myco-server-worker/d
 import { refused } from '@myco-server-worker/db/index.js';
 import { expect, spyOn, test } from 'bun:test';
 import { registerBlob } from './helpers/d1.js';
-import { drainSessionDeletions, tombstoneSession } from './helpers/session-deletion.js';
+import { drainSessionDeletions } from './helpers/session-deletion.js';
 import { drainObjectReleases } from '@myco-server-worker/core/object-release.js';
 import { captureDocumentSession, withDocumentStores } from './helpers/document-stores.js';
 import { count, sqliteEnv, uuid } from './helpers/fixtures.js';
@@ -62,7 +62,7 @@ test('erases session evidence and unlinks retained history', async () => {
     };
     await acceptSessionDeletion(e.serverEnv, SCOPE, S, 'owner', NOW);
     await drainSessionDeletions(e.serverEnv, NOW);
-    expect({ ...countEvidence(), ...await deletionProgress(e.db, SCOPE.projectId, S, NOW) }).toMatchObject({ ...expected, state: 'complete' });
+    expect({ ...countEvidence(), ...await deletionProgress(e.db, SCOPE.projectId, S) }).toMatchObject({ ...expected, state: 'complete' });
     expect(e.sqlite.query('SELECT id FROM transcript_reread_jobs').all()).toEqual([{ id: shared.id }]);
     e.sqlite.run(`INSERT INTO agent_runs(project_id,id,agent_id,status,run_context)
       VALUES('proj_1','late-run','deletion-test','running',?)`, [JSON.stringify({ session_id: S, execution: 'direct' })]);
@@ -151,11 +151,11 @@ test('the tombstone refuses queued work and deletion clears run payloads while a
         if ((await advanceSessionDeletions(e.db, now, undefined, undefined, e.serverEnv.blobs)).failed === 1) break;
       }
       expect(held('plans-inline').instruction).toBe(prompt([keptMaterial]));
-      expect(await deletionProgress(e.db, scope.projectId, dead, now)).toMatchObject({ state: 'running', failure: expect.any(Object) });
+      expect(await deletionProgress(e.db, scope.projectId, dead)).toMatchObject({ state: 'running', failure: expect.any(Object) });
     } finally { interrupted.mockRestore(); }
 
     await drainSessionDeletions(e.serverEnv, now);
-    expect(await deletionProgress(e.db, scope.projectId, dead, now)).toMatchObject({ state: 'complete' });
+    expect(await deletionProgress(e.db, scope.projectId, dead)).toMatchObject({ state: 'complete' });
     expect(held('active')).toMatchObject({ status: 'running', instruction: null, context: '{}', session_ref: null });
     expect(held('neighbor')).toMatchObject({ instruction: 'live instruction', context: JSON.stringify({ session_id: live }), session_ref: null });
     expect(held('same-id')).toMatchObject({ instruction: 'different project instruction', context: ctx, session_ref: dead });

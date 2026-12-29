@@ -26,10 +26,9 @@ import { prepareLocal, recoverLocalOwnerLink, LOCAL_SCHEMA_BEHIND, type LocalPre
 import { localOwnerLinked, waitForOwnerLink, type LocalOwnerLink } from '@myco/server/local-owner.js';
 import { carriedNative } from '@myco/server/local-run.js';
 import { requireNativeDeps } from '@myco/runtime/native-deps.js';
-import { runOrThrow } from '@myco/server/runner.js';
 import { readRunnerRecord } from '@myco/runner/runner-registry.js';
 import { newRepositoriesJoin, readDefaultDeployment, recordDefaultDeployment } from '@myco/member/default-deployment.js';
-import { deploymentUrl, listDeploymentMembershipsResult, listRegistryEntriesResult } from '@myco/member/registry.js';
+import { listDeploymentMembershipsResult, listRegistryEntriesResult } from '@myco/member/registry.js';
 import { GITHUB_ORG_NAME, hasObservedSetupJourney, planFingerprint, readablePlan, saveSetupFile, setupCloudflareUrl, type SetupFile, type SetupPlan } from '@myco/setup/answers.js';
 import { noAgentHere, observeSetup, type Observation, type ObserveDeps } from '@myco/setup/observe.js';
 import { askOnTerminal, askRequired, confirm, type Ask } from '@myco/setup/prompt.js';

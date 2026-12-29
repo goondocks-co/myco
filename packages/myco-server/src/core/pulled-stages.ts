@@ -52,7 +52,7 @@ export interface PulledStage {
   /** The run's input for the item, or null when it offers nothing to do. */
   build(env: ServerEnv, item: PulledItem, now: number): Promise<ClaimedInput | null>;
   /** What the claim's batch adds for the item; each statement holds its own condition on the run row the batch wrote. */
-  claimed?(db: RelationalStore, item: PulledItem, input: ClaimedInput, run: { runId: string; dispatchedBy: string }, now: number): Bound[];
+  claimed?(item: PulledItem, input: ClaimedInput, run: { runId: string; dispatchedBy: string }, now: number): Bound[];
 }
 
 /** The production stages in strict claim priority. */

@@ -172,7 +172,7 @@ type DeviceAsk = { userCode: string };
 const UNKNOWN_CODE: DeviceRefused = { refused: 'invalid_user_code', status: 404 };
 
 /** The dashboard sees requesting metadata and the request's subject — a membership or a runner and its name — never a device secret or digest. */
-export async function previewDevice({ env, memberId, role, now, visitor }: Administrator, { userCode }: DeviceAsk) {
+export async function previewDevice({ env, memberId, now, visitor }: Administrator, { userCode }: DeviceAsk) {
   const row = await deviceRequest(env.db, userCode);
   if (row === null) return UNKNOWN_CODE;
   if (row.expires_at <= now) return { refused: 'expired_token' } satisfies DeviceRefused;

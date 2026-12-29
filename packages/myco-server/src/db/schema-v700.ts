@@ -1,4 +1,4 @@
-import { reaching, type Reach, changing } from './schema-step.js';
+import { type Reach, changing } from './schema-step.js';
 /** A cluster's first claim owns its daily allowance independently of later attempts. */
 export const V700_STATEMENTS: readonly string[] = [
   'ALTER TABLE spore_curation_work ADD COLUMN first_started_at INTEGER',

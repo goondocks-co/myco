@@ -9,7 +9,7 @@ import type { ProjectKey } from '../read/scope.js';
 import { readCanopyMap } from '../read/canopy.js';
 import { capturedSinceMapPass } from '../db/canopy/map.js';
 import { sha256Hex } from '../hash.js';
-import { mapSourcePinOfRun, pinMapRepositoryForRun, pinMapSourceForRun, repositoryPinOfRun } from '../db/runs/preparation.js';
+import { mapSourcePinOfRun, pinMapRepositoryForRun, repositoryPinOfRun } from '../db/runs/preparation.js';
 import { type RunLease } from '../db/runs/leases.js';
 import { type RunRow } from '../db/runs/lifecycle.js';
 import type { Bound } from '../db/index.js';

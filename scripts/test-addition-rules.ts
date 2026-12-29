@@ -253,7 +253,7 @@ export function isTestFile(file: string): boolean {
 }
 
 /** Whether `file` is a product code file to check for test knobs. */
-export function isProductFile(file: string): boolean {
+function isProductFile(file: string): boolean {
   return PRODUCT_ROOT.test(file) && CODE_FILE.test(file) && !file.includes('.generated.');
 }
 

@@ -412,7 +412,7 @@ try {
     }
     if (changed.some((file) => /^packages\/(?:myco-server|myco-shared)\//.test(file)
       || file === CARRIER || /(?:^|\/)(?:package\.json|npm-shrinkwrap\.json|package-lock\.json)$/.test(file)
-      || file === 'tsconfig.json' || file === 'packages/myco/scripts/gen-ui-assets.ts')) {
+      || file === 'tsconfig.base.json' || file === 'tsconfig.json' || file === 'packages/myco/scripts/gen-ui-assets.ts')) {
       await check('dashboard bundle', BUNDLE_STEP, bundleFix, () => dashboard(copy));
     }
     await check(`generated files (${steps.length} build steps)`, 'build: Dev binary identifies the clean commit and generators preserve the checkout',

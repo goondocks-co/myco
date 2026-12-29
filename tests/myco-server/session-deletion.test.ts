@@ -51,7 +51,7 @@ const attach = (e: Rig, n: number, key: string, session = S, at = AGED) => {
 const key = (n: number) => n.toString(16).padStart(64, 'c');
 const accept = (e: Rig, now = NOW) => tombstoneSession(e.serverEnv, SCOPE, S, 'mem_machine_1', now, 'asked');
 const job = (e: Rig) => e.sqlite.query('SELECT state,phase,removed FROM session_deletion_jobs').get() as { state: string; phase: string; removed: number };
-const stateOf = (e: Rig) => deletionProgress(e.serverEnv.db, 'proj_1', S, NOW);
+const stateOf = (e: Rig) => deletionProgress(e.serverEnv.db, 'proj_1', S);
 
 describe('accepting a deletion', () => {
   it('commits the tombstone and a job at once, and hides the session from reads while the job has not run', async () => {
@@ -254,7 +254,7 @@ describe('a job that cannot step', () => {
     const state = (session: string) => e.sqlite.query('SELECT state,failure FROM session_deletion_jobs WHERE session_id=?').get(session) as { state: string; failure: string | null };
     expect(state('younger').state).toBe('complete');
     expect(state(S)).toMatchObject({ state: 'running' });
-    expect((await deletionProgress(e.serverEnv.db, 'proj_1', S, NOW + 1))!.failure?.errorClass).toEqual(expect.any(String));
+    expect((await deletionProgress(e.serverEnv.db, 'proj_1', S))!.failure?.errorClass).toEqual(expect.any(String));
     expect(await JOB_IMPLEMENTATIONS['session-deletion']!(e.serverEnv, NOW + 2, 'active')).toMatchObject({ more: false, failure: { code: 'session_deletion_failed' } });
     e.sqlite.run('DROP TRIGGER boom');
     await drainSessionDeletions(e.serverEnv, NOW + 2);

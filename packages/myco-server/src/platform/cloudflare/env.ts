@@ -14,7 +14,7 @@ import { configuredCompletionProvider } from '../../core/completion/configured-p
  */
 import { d1StoreMaintenance } from './store-maintenance.js';
 import type {
-  BlobFailureClassifier, BlobStore, ErrorClassifier, JobBudget, OwnerBindings,
+  BlobStore, ErrorClassifier, JobBudget, OwnerBindings,
   PlatformDescriptor, RateLimiter, RelationalStore, ServerEnv,
 } from '../../core/adapters.js';
 import { cloudflareSourceOf } from './source.js';

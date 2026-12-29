@@ -57,6 +57,7 @@ FROM --platform=$BUILDPLATFORM node:22-slim AS ui
 WORKDIR /build/packages/myco-server/ui
 COPY packages/myco-server/ui/package.json packages/myco-server/ui/package-lock.json ./
 RUN npm ci --no-audit --no-fund
+COPY tsconfig.base.json /build/tsconfig.base.json
 COPY packages/myco-server/ui ./
 COPY packages/myco-shared/src /build/packages/myco-shared/src
 RUN npx vite build

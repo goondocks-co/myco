@@ -1,4 +1,4 @@
-import { retiring, type Retirement, reaching, type Reach, changing } from './schema-step.js';
+import { retiring, type Retirement, type Reach, changing } from './schema-step.js';
 /** Knowledge curation carries no repository file inventory or per-member anchor facts. */
 export const V709_STATEMENTS: readonly string[] = [
   'DROP TRIGGER IF EXISTS curation_inventory_map_move',

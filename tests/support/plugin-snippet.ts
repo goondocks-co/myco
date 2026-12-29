@@ -67,7 +67,7 @@ export function snippetModule(
     transcriptPathFor: (d: string, a: string, s: string) => string;
     appendTranscriptLine: (d: string, a: string, s: string, r: Record<string, unknown>) => "committed" | "refused" | "failed";
     holdsSessionClaim: (d: string, a: string, s: string) => boolean;
-    releaseSessionClaim: (d: string, a: string, s: string) => void;
+    releaseSessionClaim: (a: string, s: string) => void;
     runMycoHook: (d: string, a: string, s: string, v: string, p: Record<string, unknown>) => unknown;
     retainPendingCapture: (d: string, a: string, s: string, r: Record<string, unknown>) => "committed" | "refused" | "failed";
     withClaimGate: <T>(path: string, denied: T, operation: () => T) => T;

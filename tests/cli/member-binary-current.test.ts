@@ -21,7 +21,7 @@ import { getPluginVersion, setPluginVersion } from '@myco/version.js';
 import { recordingPlatform } from '../member/helpers/service-platform.js';
 import { bindSandboxChildHome } from '../../scripts/test-environment.ts';
 
-const { bindingFile, operatorKick, operatorRecovery } = operatorState('cloudflare');
+operatorState('cloudflare');
 
 const SERVER = 'https://fixture.invalid';
 const FROM = '2.0.0-alpha.2';

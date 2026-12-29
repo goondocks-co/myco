@@ -1068,7 +1068,7 @@ function createPluginCaptureStore(options: PluginCaptureOptions) {
     return true;
   }
 
-  function releaseSessionClaim(directory: string, agent: string, sessionId: string): void {
+  function releaseSessionClaim(agent: string, sessionId: string): void {
     for (const [key, claimPath] of heldClaimPaths) {
       if (!claimPath.endsWith(`/${agent}-${sessionId}.lock`) && !claimPath.endsWith(`\\${agent}-${sessionId}.lock`)) continue;
       try {
@@ -1855,7 +1855,7 @@ function endSession(directory: string, sessionId: string): void {
     transcript_path: transcriptPathFor(directory, AGENT, sessionId),
     cwd: directory,
   });
-  releaseSessionClaim(directory, AGENT, sessionId);
+  releaseSessionClaim(AGENT, sessionId);
 }
 
 export const MycoPlugin = async ({

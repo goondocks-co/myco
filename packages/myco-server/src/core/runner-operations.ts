@@ -53,7 +53,7 @@ export const runnerOperations = {
   async contact({ db, runnerId, credentialId, expiresAt, deploymentId, serving, now }: RunnerCaller, { machineId, os, version, readiness, update: sent }: RunnerReport) {
     const update = sent === undefined ? null : parseRunnerUpdateReport(sent, ({ field, disposition }) =>
       emit({ kind: 'runner_update_metadata', reason: 'invalid_field', runnerId, field, disposition }));
-    await commit(db, runnerContactWrite(db, { runnerId, machineId, os, version, now }),
+    await commit(db, runnerContactWrite({ runnerId, machineId, os, version, now }),
       ...(readiness === null ? [] : [runnerObservation(runnerId, readiness, now)]),
       ...(update === null ? [] : await runnerUpdateReportStatements(runnerId, update)));
     const runner = await readRunner(db, runnerId);
@@ -97,7 +97,7 @@ export async function claimWork(env: ServerEnv, { runnerId, credentialId, now }:
   const principal: WorkerPrincipal = { kind: 'runner', runnerId, credentialId, machineId: null };
   const signedOut = harnesses.filter(offer => !runnerOwnSignInReady(offer)).map(offer => offer.id);
   // Profile resolution consumes the offers admitted by this claim.
-  await commit(env.db, runnerContactWrite(env.db, { runnerId, offers: harnesses, capabilities, now }), ...(signedOut.length === 0 ? [] : [reportedSignOuts(runnerId, signedOut)]));
+  await commit(env.db, runnerContactWrite({ runnerId, offers: harnesses, capabilities, now }), ...(signedOut.length === 0 ? [] : [reportedSignOuts(runnerId, signedOut)]));
   const removed = await goneSignIns(env.db, signIns);
   const answer = removed.length === 0 ? {} : { removedLogins: removed };
   const asking = { runnerId, harnesses, capabilities, now };
@@ -109,7 +109,7 @@ export async function claimWork(env: ServerEnv, { runnerId, credentialId, now }:
     // Jobs that already failed on an entry never try it again themselves, so a test does.
     const recheck = outcome.reason === 'no_harness' && await askForRecheck(env, asking, await queuedTries(env.db)) ? await claimTest(env, asking) : null;
     if (recheck !== null) return { claimed: true as const, ...recheck, ...answer };
-    await commit(env.db, runnerContactWrite(env.db, { runnerId, reason: outcome.reason, now }));
+    await commit(env.db, runnerContactWrite({ runnerId, reason: outcome.reason, now }));
   }
   return { ...outcome, ...answer };
 }

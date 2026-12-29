@@ -42,7 +42,7 @@ async function rig(harness = 'claude-code') {
     }), e.serverEnv);
     return response.json();
   };
-  const detail = () => getRunDetail(e.db, scope, 'run_usage', Date.now(), 'mem_viewer');
+  const detail = () => getRunDetail(e.db, scope, 'run_usage', 'mem_viewer');
   return { e, token, claimed, claim, end, detail, advance: (value: number) => { now = value; } };
 }
 

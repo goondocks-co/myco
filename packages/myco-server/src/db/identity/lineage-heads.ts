@@ -60,7 +60,6 @@ export const LINEAGE_HEAD_CATCHUP = {
 
 /** The step's frozen text: the heads, their triggers and the catch-up phase. Pinned to the step so the triggers keep the reconcile the catch-up runs. */
 export function lineageHeadSchemaStatements(): string[] {
-  const root = (row: 'NEW' | 'OLD') => `(SELECT ${row}.lineage_root AS lineage_root)`;
   return [
     `CREATE TABLE IF NOT EXISTS credential_lineages(lineage_root TEXT PRIMARY KEY,member_id TEXT NOT NULL,machine_id TEXT,started_at INTEGER NOT NULL,
       current_id TEXT,banked_id TEXT,live_tokens INTEGER NOT NULL,banked_tokens INTEGER NOT NULL,live_until INTEGER NOT NULL) WITHOUT ROWID`,

@@ -1,6 +1,6 @@
 import type { ContentLimit } from '@goondocks/myco-shared/vocabulary';
 import { CodedFailure } from './document-errors.js';
-import type { BlobStore, PreparedStatement, RelationalStore, ServerEnv } from './adapters.js';
+import type { BlobStore, PreparedStatement, RelationalStore } from './adapters.js';
 
 interface ContentUsage {
   statements: number;

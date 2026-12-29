@@ -25,7 +25,7 @@
  * Nothing else is in the grant.
  */
 import { realpathSync } from 'node:fs';
-import { isAbsolute, relative, resolve, sep } from 'node:path';
+import { resolve } from 'node:path';
 import type { MycoCallNames } from '../harnesses.js';
 import { mycoToolNamed } from './acp-myco.js';
 import { grantsCall, SERVER_GRANT, SHELL_TOOL, type RunGrant } from './grant.js';

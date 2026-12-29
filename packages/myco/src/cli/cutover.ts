@@ -67,7 +67,7 @@ import { attributeLegacyUnits, stopUnit, unitDirectories } from '@myco/member/le
 import type { SchtasksRunner } from '@myco/member/legacy-service/windows.js';
 import type { LaunchctlRunner } from '@myco/member/legacy-service/launchd.js';
 import { detectMachineInstalledSymbionts, loadManifests } from '../symbionts/detect.js';
-import { removeLegacyRegistrations, rewriteKeepingMode, scanLegacyRegistrations, type LegacyFinding } from '../symbionts/legacy-registrations.js';
+import { removeLegacyRegistrations, scanLegacyRegistrations, type LegacyFinding } from '../symbionts/legacy-registrations.js';
 import { staleRegistrationWords, staleRegistrationSurface } from '@myco/member/legacy-registration-files.js';
 import { pinMachineHome, previewGlobalProvision, provisionGlobally, type ProvisionOutcome } from './member.js';
 import { legacyPolicySummary, legacyReportLines, reportLines, STOPPED_WORDS, transcriptImportComplete } from './import.js';

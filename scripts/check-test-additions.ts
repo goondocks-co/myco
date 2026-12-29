@@ -8,7 +8,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { checkedFile, isProductFile, isTestFile, PRODUCT_ROOT, statementFindings } from './test-addition-rules.ts';
+import { checkedFile, isTestFile, PRODUCT_ROOT, statementFindings } from './test-addition-rules.ts';
 
 const MIGRATIONS_DIR = 'packages/myco-server/migrations';
 /** A statement longer than this is checked in pieces, so one unbalanced line cannot swallow a file. */

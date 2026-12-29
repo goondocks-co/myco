@@ -63,7 +63,7 @@ export async function joinMember({ db, now }: { db: RelationalStore; now: number
   // A sandbox key that names no code is refused by the admission, so what it would have been issued as is never stored.
   const issue: CredentialIssue = kind === 'sandbox' && invitation?.projectId ? { purpose: credentialPurpose.key.sandbox, projectId: invitation.projectId, enrollmentId: invitation.id }
     : { purpose: credentialPurpose.key.person };
-  const { statement: credential, issued } = await mintWrite(db, { memberId, machineId }, now, issue, { runtimeLabel, runtimeKind });
+  const { statement: credential, issued } = await mintWrite({ memberId, machineId }, now, issue, { runtimeLabel, runtimeKind });
   const { admitted, member, claim, spend } = joinWrites({ keyHash, now, memberId, machineId, kind, runtimeLabel, offer });
 
   let identityRow: { role?: unknown; memberLabel?: string | null; owner?: number } | undefined;

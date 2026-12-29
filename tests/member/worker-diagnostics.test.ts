@@ -10,10 +10,8 @@ import { describe, expect, it } from 'bun:test';
 import { chmodSync, existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from '../support/fenced-fs.mjs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { classifyDiagnostic, harnessStoppedError, shapeRunError, type RunDiagnosticCode } from '@goondocks/myco-shared/run-text';
 import { runWorker } from '@myco/runner/loop.js';
 import { diagnosticLogPath, keepDiagnostic, maskedDetail } from '@myco/runner/diagnostic-log.js';
-import type { RunEvent } from '@myco/runner/events.js';
 import { profileWorkerServer } from '../helpers/profile-worker-server.js';
 import { STUB_PROFILE } from '../helpers/stub-profile-harness.ts';
 import { removeWhenTestsEnd } from '../support/remove-when-tests-end.js';
@@ -44,15 +42,6 @@ function stub(name: string, recorded: NativeCase): string {
   ].join('\n'), { mode: 0o755 });
   chmodSync(join(dir, name), 0o755);
   return dir;
-}
-
-/** What a run's record carries of a harness that ended so: the worker's coded error, and the Deployment's re-check of it. */
-function recorded(harness: string, events: readonly RunEvent[]): { code: RunDiagnosticCode; error: string; stored: string } {
-  const last = events.at(-1)!;
-  if (last.kind !== 'ended' || last.stop !== 'error') throw new Error(`the harness ended ${JSON.stringify(last)}`);
-  const diagnostic = classifyDiagnostic(harness, last);
-  const error = harnessStoppedError('error', diagnostic);
-  return { code: diagnostic.code, error, stored: shapeRunError(error, harness)! };
 }
 
 async function withPath<T>(dir: string, fn: () => Promise<T>): Promise<T> {

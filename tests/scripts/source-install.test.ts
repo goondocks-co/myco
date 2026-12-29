@@ -17,7 +17,7 @@ function fixture() {
   const env = sandboxChildEnv(root, { HOME: home, LOCALAPPDATA: path.join(home, 'AppData/Local'), ALLOW_WORKTREE_INSTALL: '' });
   const run = (cmd: string, args: string[], cwd = checkout, overrides = {}) => spawnSync(cmd, args, { cwd, env: { ...env, ...overrides }, encoding: 'utf8' });
   expect(run('git', ['init', '-q']).status).toBe(0);
-  for (const file of ['tsconfig.json', 'scripts/source-install.ts']) {
+  for (const file of ['tsconfig.base.json', 'tsconfig.json', 'scripts/source-install.ts']) {
     fs.mkdirSync(path.dirname(path.join(checkout, file)), { recursive: true });
     fs.copyFileSync(path.join(repo, file), path.join(checkout, file));
   }

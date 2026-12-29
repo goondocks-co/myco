@@ -32,7 +32,7 @@ import { canStartRequest, clippedRequestBudget, type HookBudget } from './budget
 import { refusalPermanent, SEND_FLOOR_BYTES, TRANSCRIPT_HEAD_HASH_BYTES, TRANSCRIPT_SLICE_BYTES, type MemberCode } from './constants.js';
 import {
   attachmentEvent, blobKeyOf, deriveId, planEvent, planKeyForTag, promptEvent, transcriptSegmentEvent, TEXT_MEDIA_TYPE,
-  type EnvelopeContext, type OutboundEvent, type TranscriptRole,
+  type EnvelopeContext, type OutboundEvent,
 } from './envelope.js';
 import { clearRefusalRetry, deferAfterRefusal, readSessionState, updateSessionState, type SessionState, type TranscriptPointer } from './session-state.js';
 import type { MemberSpool } from './spool.js';

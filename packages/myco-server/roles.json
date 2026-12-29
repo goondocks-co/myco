@@ -273,11 +273,6 @@
       "read/catalog/embedding.ts"
     ],
     [
-      "core/jobs-run.ts",
-      "core/tick.ts",
-      "ingest/publish.ts"
-    ],
-    [
       "core/raw-archive.ts",
       "ingest/retention.ts"
     ],

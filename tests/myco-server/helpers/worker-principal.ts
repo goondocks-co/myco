@@ -28,5 +28,5 @@ export async function reportRunnerContact(db: RelationalStore, report: {
   credentialId: string; machineId: string; offers?: readonly ReportedHarness[];
   capabilities?: readonly string[]; reason?: ContactOutcome; now: number;
 }) {
-  await commit(db, runnerContactWrite(db, { runnerId: runnerWorker(report.credentialId, report.machineId).runnerId, ...report }));
+  await commit(db, runnerContactWrite({ runnerId: runnerWorker(report.credentialId, report.machineId).runnerId, ...report }));
 }

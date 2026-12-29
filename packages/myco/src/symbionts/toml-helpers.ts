@@ -7,7 +7,7 @@ const TOML_SECTION_RE = /^\[([^\]]+)\]/;
  * Includes the named section's subtables and leaves trailing comments and
  * whitespace with the following table, or at the end of the file.
  */
-export function findTomlSectionEnd(
+function findTomlSectionEnd(
   raw: string,
   searchStart: number,
   sectionName: string,

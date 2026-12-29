@@ -398,7 +398,7 @@ export function phasesOf(raw: string | null): PhaseRow[] | null {
  * A project's runs, newest first (or, windowed, oldest first), one page at a time; `status` and `task` narrow the set before the cursor applies.
  * Each row carries what it came to, read for the page in one more round trip, and its machine's name as of `nowMs`.
  */
-export async function listRuns(db: RelationalStore, scope: ProjectKey, nowMs: number, viewerId: string, opts: RunFilters = {}): Promise<Page<RunPageRow>> {
+export async function listRuns(db: RelationalStore, scope: ProjectKey, viewerId: string, opts: RunFilters = {}): Promise<Page<RunPageRow>> {
   const windowed = opts.since !== undefined || opts.until !== undefined;
   const limit = clampLimit(opts.limit);
   const cursor = opts.cursor === undefined ? undefined : decodeCursor(opts.cursor);
@@ -568,7 +568,7 @@ export async function getRunSteps(db: RelationalStore, scope: ProjectKey, runId:
 }
 
 /** One run inside the scope with its phases and the calls it made, its machine named as of `nowMs`, or null — including when the run exists under another project. */
-export async function getRunDetail(db: RelationalStore, scope: ProjectKey, runId: string, nowMs: number, viewerId: string, calls: { limit?: number; cursor?: string; includeSignIn?: boolean } = {}): Promise<RunDetail | null> {
+export async function getRunDetail(db: RelationalStore, scope: ProjectKey, runId: string, viewerId: string, calls: { limit?: number; cursor?: string; includeSignIn?: boolean } = {}): Promise<RunDetail | null> {
   const [row, ownNames] = await Promise.all([runDetailRow(db, scope, runId), ownMachineNames(db, viewerId)]);
   if (row === null) return null;
   const waits = row.status === runStatus.key.queued ? await currentQueuedWaits(db, scope, [runId]) : null;

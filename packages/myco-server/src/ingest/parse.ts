@@ -163,12 +163,7 @@ function turnOf(event: DerivedEvent): string | null {
 }
 
 /** Stop this transcript where it stands and keep its recorded rows. */
-async function stop(db: RelationalStore, target: ParseTarget, classifier: ParseFailure, now: number, refused?: {
-    eventKind: string;
-    refusal: Classifier;
-} | {
-    constraint_detail: string;
-}, diagnostic: ParseDiagnostic = { branch: classifier === 'parse' ? 'no_progress' : classifier, offset: target.parsedOffset, lineKind: 'unknown' }): Promise<void> {
+async function stop(target: ParseTarget, classifier: ParseFailure, now: number, diagnostic: ParseDiagnostic = { branch: classifier === 'parse' ? 'no_progress' : classifier, offset: target.parsedOffset, lineKind: 'unknown' }): Promise<void> {
     return target.persistence.stop(classifier, now, diagnostic);
 }
 
@@ -177,7 +172,7 @@ async function stop(db: RelationalStore, target: ParseTarget, classifier: ParseF
  * read. A segment that lands while the pass runs has already grown it past
  * that size, so the transcript stays queued.
  */
-async function awaitBytes(db: RelationalStore, target: ParseTarget, now: number): Promise<void> {
+async function awaitBytes(target: ParseTarget, now: number): Promise<void> {
     return target.persistence.awaitBytes(now);
 }
 
@@ -232,18 +227,9 @@ function datedByPosition(lines: readonly ParsedLine[], held: readonly HeldSegmen
     });
 }
 
-/**
- * Move a cursor no held segment covers to the first byte that is still held,
- * or to the end when none is. The bytes between are gone and nothing can read
- * them; stopping would leave the transcript unable to take the segments that
- * arrive after it. A header those bytes held is recorded as absent, so the
- * pass after this one reads on without it.
- */
-async function skipUnheld(db: RelationalStore, target: ParseTarget, parser: NonNullable<ReturnType<typeof parserFor>>, nextHeld: number | null, recoveringHeader: boolean, now: number, calls: number): Promise<PassReport> {
-    {
-        await target.persistence.stop('blob_absent', now);
-        return { derived: 0, calls: calls + 1, nextOffset: null, failure: 'blob_absent' };
-    }
+async function stopUnheld(target: ParseTarget, now: number, calls: number): Promise<PassReport> {
+    await target.persistence.stop('blob_absent', now);
+    return { derived: 0, calls: calls + 1, nextOffset: null, failure: 'blob_absent' };
 }
 
 /** The bytes of one segment from `from` on, by the stored object its registered blob names, or null when nothing registers or stores them. */
@@ -320,12 +306,12 @@ export async function parseOnce(env: Pick<ServerEnv, 'db' | 'blobs'>, target: Pa
     if (scheme === null && !await publicationPinsReady(env.db)) return { derived: 0, calls: 1, nextOffset: null, failure: null };
     if (scheme === null || !parser.schemes.includes(scheme)) {
         const branch = scheme === null && declaredScheme(target.agent) !== null ? 'scheme_conflict' : 'scheme_unread';
-        await stop(env.db, target, 'parse', now, undefined, { branch, offset: target.parsedOffset, lineKind: 'unknown' });
+        await stop(target, 'parse', now, { branch, offset: target.parsedOffset, lineKind: 'unknown' });
         return { derived: 0, calls: scheme === null ? 2 : 1, nextOffset: null, failure: 'parse' };
     }
     const recordScheme = target.recordScheme;
     if (!isRecordIdScheme(recordScheme)) {
-        await stop(env.db, target, 'parse', now, undefined, { branch: 'record_identity_scheme_unsupported', offset: target.parsedOffset, lineKind: 'unknown' });
+        await stop(target, 'parse', now, { branch: 'record_identity_scheme_unsupported', offset: target.parsedOffset, lineKind: 'unknown' });
         return { derived: 0, calls: 1, nextOffset: null, failure: 'parse' };
     }
     // `calls` counts what THIS pass spends; the caller adds its own selection.
@@ -350,7 +336,7 @@ export async function parseOnce(env: Pick<ServerEnv, 'db' | 'blobs'>, target: Pa
     }
     const taken = segmentsToRead(segments.map((s) => ({ baseOffset: s.base_offset, length: s.length, blobKey: s.blob_key, objectKey: s.object_key, createdAt: s.created_at })), readOffset, Number.POSITIVE_INFINITY, TRANSCRIPT_PARSE_SEGMENTS_PER_READ);
     if (taken.length === 0 && !terminalOnly)
-        return skipUnheld(env.db, target, parser, segments[0]?.base_offset ?? null, recoveringHeader, now, calls);
+        return stopUnheld(target, now, calls);
     const windowBytes = VIEW_PARSE_BYTES_PER_READ;
     let chunks: Uint8Array[] = [];
     let unreadBytes = 0;
@@ -363,7 +349,7 @@ export async function parseOnce(env: Pick<ServerEnv, 'db' | 'blobs'>, target: Pa
         const bytes = await segmentBytes(env, segment.objectKey, from - segment.baseOffset);
         calls += 1;
         if (bytes === null) {
-            await stop(env.db, target, 'blob_absent', now);
+            await stop(target, 'blob_absent', now);
             return { derived: 0, calls: calls + 1, nextOffset: null, failure: 'blob_absent' };
         }
         let unread = bytes.subarray(Math.max(0, readOffset - from));
@@ -381,7 +367,7 @@ export async function parseOnce(env: Pick<ServerEnv, 'db' | 'blobs'>, target: Pa
         const partialSegment = unread.length < bytes.length - Math.max(0, readOffset - from);
         unreadBytes += unread.length;
         if (unreadBytes > TRANSCRIPT_PARSE_RECORD_BYTES) {
-            await stop(env.db, target, 'record_too_large', now);
+            await stop(target, 'record_too_large', now);
             return { derived: 0, calls: calls + 1, nextOffset: null, failure: 'record_too_large' };
         }
         chunks.push(unread);
@@ -402,7 +388,7 @@ export async function parseOnce(env: Pick<ServerEnv, 'db' | 'blobs'>, target: Pa
     let split: ReturnType<typeof splitCompleteLines> | null = splitCompleteLines(joined, readOffset, mask);
     const { malformedOffsets } = split;
     if (malformedOffsets.length > TRANSCRIPT_PARSE_MALFORMED_LIMIT) {
-        await stop(env.db, target, 'parse', now, undefined, { branch: 'malformed_lines', offset: malformedOffsets[0]!, lineKind: 'unknown' });
+        await stop(target, 'parse', now, { branch: 'malformed_lines', offset: malformedOffsets[0]!, lineKind: 'unknown' });
         return { derived: 0, calls: calls + 1, nextOffset: null, failure: 'parse' };
     }
     if (malformedOffsets.length > 0)
@@ -419,11 +405,11 @@ export async function parseOnce(env: Pick<ServerEnv, 'db' | 'blobs'>, target: Pa
     split = null;
     if (windowEnd === readOffset && !terminalOnly && truncatedAt === null) {
         if (readChunks === TRANSCRIPT_PARSE_SEGMENTS_PER_READ && heldEnd < target.size) {
-            await stop(env.db, target, 'record_too_large', now);
+            await stop(target, 'record_too_large', now);
             return { derived: 0, calls: calls + 1, nextOffset: null, failure: 'record_too_large' };
         }
         // Everything past the cursor is one record still being written.
-        await awaitBytes(env.db, target, now);
+        await awaitBytes(target, now);
         return { derived: 0, calls: calls + 1, nextOffset: null, failure: AWAITING_BYTES };
     }
     // The turn open where this window begins, as the pass that stopped here
@@ -494,7 +480,7 @@ export async function parseOnce(env: Pick<ServerEnv, 'db' | 'blobs'>, target: Pa
     try { return await derive(); }
     catch (error) {
       if (!(error instanceof RecordIdentityError)) throw error;
-      await stop(env.db, target, 'parse', now, undefined, { branch: error.code, offset: target.parsedOffset, lineKind: 'unknown' });
+      await stop(target, 'parse', now, { branch: error.code, offset: target.parsedOffset, lineKind: 'unknown' });
       calls += 1;
       return null;
     }
@@ -534,7 +520,7 @@ export async function parseOnce(env: Pick<ServerEnv, 'db' | 'blobs'>, target: Pa
     const used=await target.persistence.publish({events:derivation.parsed,toolPrompts:derivation.input.toolPrompts!,state:derivation.state,metadata:transcriptMeta,to:windowEnd,lines:lines.length,segmentLines:closing?target.segmentLines??null:segmentLinesAt(windowEnd,held),openPromptId:toPrompt,now,fidelity:parser.fidelity,warning:derivation.warning,setAside:derivation.setAside});
     if (used !== null) {
       if (windowEnd === truncatedAt) {
-        await stop(env.db, target, 'parse', now, undefined, {
+        await stop(target, 'parse', now, {
           branch: 'malformed_lines', subreason: 'incomplete_tail', offset: truncatedAt, lineKind: 'unknown',
         });
         return { derived: derivation.parsed.length, calls: calls + used + 1, nextOffset: windowEnd, failure: 'parse' };

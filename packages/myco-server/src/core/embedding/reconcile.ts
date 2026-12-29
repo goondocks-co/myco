@@ -20,7 +20,7 @@ import {
 export const ANY_MODEL = '';
 import type { BlobStore, RelationalStore } from '../adapters.js';
 import { VECTOR_WRITE_TIMEOUT_MS, inputRefusal, type EmbeddingProvider } from './provider.js';
-import { VECTOR_TYPES, vectorId, type VectorMetadata, type VectorStore, type VectorType } from './vectors.js';
+import { VECTOR_TYPES, vectorId, type VectorMetadata, type VectorStore } from './vectors.js';
 import type { embedding_EmbeddingSource as EmbeddingSource } from '../../read/catalog/embedding.js';
 import { reconcileHubness } from './hubness.js';
 import { RECEIPT } from './receipt-state.js';

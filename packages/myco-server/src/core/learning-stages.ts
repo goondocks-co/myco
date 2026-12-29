@@ -27,7 +27,6 @@ import { TURN_CARD_PROMPT } from './turn-card-prompt.js';
 import {
   buildLearningAssignment,
   claimLearningWrites as claimLearningStatements,
-  type LearningAssignment,
 } from './learning-sessions.js';
 import { LEARNING_TOOL } from './tool-catalogue.js';
 /** A card run's assignment: the turns it cards, each with the change count its write is guarded by. */
@@ -113,7 +112,7 @@ function learningStage(level: number): PulledStage {
       return row === null ? null : { projectId, subject: learningSubject(row.sessionId), key: row.sessionId, observed: row.observed };
     },
     build: (env, item, now) => buildLearningInput(env.db, item.projectId, item.key, now),
-    claimed: (db, item, _input, run, now) => claimLearningStatements(item.projectId, item.key, now, run),
+    claimed: (item, _input, run, now) => claimLearningStatements(item.projectId, item.key, now, run),
   };
 }
 
@@ -129,7 +128,7 @@ function cardStage(level: number): PulledStage {
       return row === null ? null : { projectId, subject: cardSubject(row.sessionId), key: row.sessionId, observed: row.observed };
     },
     build: (env, item, now) => buildCardInput(env, item.projectId, item.key, now),
-    claimed: (db, item, input, run, now) => claimCardsStatements(item.projectId, item.key,
+    claimed: (item, input, run, now) => claimCardsStatements(item.projectId, item.key,
       ((input.context?.assignment as CardAssignment | undefined)?.turns ?? []).map((turn) => turn.turnKey), now, run),
   };
 }

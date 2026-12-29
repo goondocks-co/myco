@@ -9,12 +9,12 @@ import { d1OperatorStore } from './d1-operator-store.js';
 
 
 /** Read under shared volume ownership, including while the native Deployment serves. */
-export async function withLocalDiagnosticStore<T>(paths:LocalDeploymentPaths,read:(db:RelationalStore)=>Promise<T>,native?:NativeSqlite):Promise<T>{
+async function withLocalDiagnosticStore<T>(paths:LocalDeploymentPaths,read:(db:RelationalStore)=>Promise<T>,native?:NativeSqlite):Promise<T>{
   return new LocalVolume(paths).reading(() => withNativeStore(paths.databasePath, { mode: 'read', native }, read));
 }
 
 /** Read the hosted Deployment through its recorded database and the operator's existing login. */
-export async function withCloudflareDiagnosticStore<T>(options:LifecycleOptions & {fetch?:CloudflareFetch},read:(db:RelationalStore)=>Promise<T>):Promise<T>{
+async function withCloudflareDiagnosticStore<T>(options:LifecycleOptions & {fetch?:CloudflareFetch},read:(db:RelationalStore)=>Promise<T>):Promise<T>{
   const record = readDeploymentRecord(options.mycoHome);
   if (!record?.databaseId || record.accountId !== options.accountId) throw new Error('the selected Deployment has no matching recorded database');
   const login = operatorLogin({ ...options, configDir: peekCommandDir(options.mycoHome) });

@@ -218,7 +218,7 @@ export function resolveBinary(
   const facts = gatherFacts(scope, env);
 
   const done = (path_: string, source: ResolvedBinary['source'], args: string[] = []): ResolvedBinary => {
-    trace(env, `${policy}: ${source} -> ${path_}`);
+    trace(`${policy}: ${source} -> ${path_}`);
     return { path: path_, source, args, facts };
   };
 
@@ -262,7 +262,7 @@ export function resolveBinary(
   }
 }
 
-function trace(env: ResolutionEnv, message: string): void {
+function trace(message: string): void {
   if (process.env.MYCO_DEBUG_REDIRECT !== '1') return;
   warn(`resolve: ${message}`);
 }

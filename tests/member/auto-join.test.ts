@@ -333,7 +333,7 @@ describe('myco member auto-join', () => {
 });
 
 describe('held capture reaches the project however the repository is connected', () => {
-  const tx = (root: string, sessionId: string, lines: unknown[]): string => {
+  const tx = (sessionId: string, lines: unknown[]): string => {
     const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'myco-auto-join-tx-')), `${sessionId}.jsonl`);
     fs.writeFileSync(file, lines.map((l) => JSON.stringify(l)).join('\n') + '\n');
     return file;
@@ -346,7 +346,7 @@ describe('held capture reaches the project however the repository is connected',
     execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'held', '--allow-empty'], { cwd: root });
     const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
     fs.writeFileSync(path.join(root, 'pending.txt'), 'pending');
-    const file = tx(root, 'sess-t', [
+    const file = tx('sess-t', [
       { type: 'user', cwd: root, promptId: 'p1', uuid: 'u1', timestamp: '2026-01-01T00:00:00Z', message: { role: 'user', content: 'held prompt' } },
       { type: 'assistant', uuid: 'a1', timestamp: '2026-01-01T00:00:01Z', message: { role: 'assistant', content: [{ type: 'text', text: 'held reply' }], stop_reason: 'end_turn' } },
     ]);

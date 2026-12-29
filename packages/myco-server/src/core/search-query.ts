@@ -174,7 +174,7 @@ const ID_CHARS = String(Number.MAX_SAFE_INTEGER).length + 1;
 const CURSOR_MAX_CHARS = Math.ceil(((2 * SEARCH_MAX_LIMIT + 8) * ID_CHARS + 256 + SEARCH_QUERY_MAX_CHARS * 2) * 4 / 3);
 
 /** Where a page ends: after a document listed by time, after page one of a ranking, or at a place in a stored ranking. */
-export type SearchCursor =
+type SearchCursor =
   | { o: 't'; b: string; a: number; k?: number; q?: string[] }
   | { o: 'r'; b: string; f: Partial<Record<DocumentKind, number>>; l: [number, number][]; q?: string[] }
   | { o: 'w'; b: string; s: string; r: number; n: number; q?: string[] };
