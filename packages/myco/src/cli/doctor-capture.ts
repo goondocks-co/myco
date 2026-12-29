@@ -7,6 +7,7 @@ import { TAIL_IDLE_MS } from '@myco/member/backlog.js';
 import { HELPER_DEADLINE_MS, HELPER_LINGER_MS } from '@myco/member/helper.js';
 import { lossesToldTo } from '@myco/member/capture-loss.js';
 import { REFUSED_LOG_FILE } from '@myco/member/spool.js';
+import { pathIsAbsent } from '@myco/member/store.js';
 import { deploymentUrl, readRegistryEntryResult } from '@myco/member/registry.js';
 import { CaptureLossLedger } from '@myco/member/capture-observations.js';
 import { REFUSED_HOOK_KINDS, readRefusedHook, refusedHookAdvice } from '@myco/member/refused-hooks.js';
@@ -93,7 +94,7 @@ function keptWords(discardAfter: number | null, full: string | null, now: number
     .filter(line => line !== null).join(' ') || null;
 }
 
-interface JoiningRow { root: string; detail: string; sessions: number; discardAfter: number | null; full: boolean; nextAt: number; /** Why it waits, around what is said of how long it is kept and when it is next tried. */ why: (kept: string | null, nextAt: number) => string }
+interface JoiningRow { root: string; /** Its folder no longer exists: told, and nothing the reader has to act on. */ gone: boolean; detail: string; sessions: number; discardAfter: number | null; full: boolean; nextAt: number; /** Why it waits, around what is said of how long it is kept and when it is next tried. */ why: (kept: string | null, nextAt: number) => string }
 
 const sessionsWait = (sessions: number): string => `${sessions} ${sessions === 1 ? 'session waits' : 'sessions wait'} on this machine in`;
 const soonest = (rows: readonly JoiningRow[]): number | null => rows.reduce<number | null>((first, { discardAfter }) => discardAfter === null ? first : Math.min(first ?? Infinity, discardAfter), null);
@@ -108,7 +109,9 @@ export function joiningCapture(home: string, now: number, url?: string): { rows:
     // Nobody is told again of a repository they asked never to hear about.
     if (rootKeys.some(rootKey => !askedAbout({ root, rootKey }, leaves, home))) return [];
     const binding = readRegistryEntryResult(root, home);
+    const gone = pathIsAbsent(root);
     const why = (kept: string | null, nextAt: number): string => {
+      if (gone) return ['this folder no longer exists, so nothing sends what it holds. If you put it back, the next agent activity there does.', kept].filter(Boolean).join(' ');
       const until = kept ?? 'Capture stays here until the server answers.';
       return binding.status === 'present' ? deploymentUrl(binding.entry.serverUrl) === serverUrl ? 'this repository is connected, and the next agent activity there sends what was held.'
         : `this repository sends to ${binding.entry.serverUrl}, and this was held for ${serverUrl}. ${until}`
@@ -118,7 +121,7 @@ export function joiningCapture(home: string, now: number, url?: string): { rows:
           ?? `Myco could not connect this repository on ${serverUrl}${state.detail ? `: ${state.detail.replace(/\.$/, '')}` : ''}. Run \`myco member join\` in it to see why. ${until}`;
     };
     const nextAt = state === undefined ? now : attemptDueAt(state, now);
-    return [{ root, sessions, discardAfter, full, nextAt, why, detail: `${sessionsWait(sessions)} ${root}: ${why(keptWords(discardAfter, full ? 'there' : null, now), nextAt)}` }];
+    return [{ root, gone, sessions, discardAfter, full, nextAt, why, detail: `${sessionsWait(sessions)} ${root}: ${why(keptWords(discardAfter, full ? 'there' : null, now), nextAt)}` }];
   });
   return { rows: rows.sort((a, b) => (a.discardAfter ?? Number.MAX_SAFE_INTEGER) - (b.discardAfter ?? Number.MAX_SAFE_INTEGER)), unreadable };
 }
@@ -270,7 +273,7 @@ export function captureHealthChecks(home: string, entries: readonly RegistryEntr
   const drain = drainCommands.size ? ` Run ${[...drainCommands].join('; ')}.` : '';
   const progress = sessions > 0 ? `${sessions} ${sessions === 1 ? 'session' : 'sessions'} in progress${lastDeliveryAt ? `; last delivery ${observationInstant(lastDeliveryAt)}` : ''}. Capture continues on agent activity.` : 'nothing waiting to deliver.';
   return [
-    { name: 'Capture waiting', status: stuck > 0 || held.length > 0 || !readable ? 'warn' : 'ok', fixable: false,
+    { name: 'Capture waiting', status: stuck > 0 || held.length > joiningRows.filter(({ gone }) => gone).length || !readable ? 'warn' : held.length > 0 ? 'info' : 'ok', fixable: false,
       ...(held.length > 1 ? { lines: { short: reasons, all: held } } : {}),
       detail: `${[...(waiting === null ? [] : [`${waiting}.`]), ...(held.length > 1 ? [HELD_BELOW] : held)].join(' ')}${locations.length ? ` Repositories or Projects: ${locations.join(', ')}.` : ''}${errors.length ? ` ${errors.join('; ')}.` : ''}${drain}`,
       summary: [...(held.length > 1 ? [HELD_BELOW] : held), ...(held.length > 0 && readable && stuck === 0 ? [] : [!readable ? `${waiting}. Capture could not be checked in ${attentionLocations.join(', ')}.${errors.length ? ` ${errors.join('; ')}.` : ''}${drain}` : stuck > 0 ? `${stuck} ${stuck === 1 ? 'session needs' : 'sessions need'} delivery in ${attentionLocations.join(', ')}.${drain}` : progress])].join(' ') },

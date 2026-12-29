@@ -228,13 +228,15 @@ export async function observeSetup(home: string, answers: SetupAnswers, deps: Ob
       if (!listing.readable || listing.unavailableEntries > 0) throw new Error('Repository routes could not all be read; capture backlog is unknown.');
       const entries = listing.entries.filter((entry) => deploymentUrl(entry.serverUrl) === url);
       const joining = joiningCapture(home, (deps.now ?? Date.now)(), url);
-      for (const { root, detail } of joining.rows) {
+      // A folder that no longer exists is nothing to set up.
+      const here = joining.rows.filter(({ gone }) => !gone);
+      for (const { root, detail } of here) {
         add('machine.backlog', 'incomplete', detail, root, true, { joining: true, needsAttention: true, attentionDetail: detail });
       }
       for (const { dir, reason } of joining.unreadable) {
         add('machine.backlog', 'unavailable', `Capture held in ${dir} could not be read: ${reason}`, dir, true, { joining: true, needsAttention: true });
       }
-      if (!entries.length && !joining.rows.length && !joining.unreadable.length) add('machine.backlog', 'complete', 'No repository capture backlog for this Deployment.', url, true);
+      if (!entries.length && !here.length && !joining.unreadable.length) add('machine.backlog', 'complete', 'No repository capture backlog for this Deployment.', url, true);
       for (const entry of entries) {
         const now = (deps.now ?? Date.now)();
         const reachable = new Set(!deps.checkRemote || facts.some(fact => fact.id === 'deployment.health' && fact.state === 'complete') ? [url] : []);
