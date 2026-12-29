@@ -111,12 +111,18 @@ it('goes by the release a server answers now, not the older one its runner heard
   expect(await update(from, async () => to)).toEqual([to, to]);
   expect(await update(from, async () => { throw new Error('offline'); })).toEqual([from, from]);
   expect(await update(to, async () => from)).toEqual([to, to]);
+  // The runner hears the newer release while an answer from before it is on its way.
+  expect(await update('2.0.0-alpha.1', async () => { withRunnerUpdateState(home, state => { state.servers![url]!.release = to; }); return from; })).toEqual([to, to]);
 });
 
 it('names the server update still to do only where the server does not already run the installed release', async () => {
   const to = '2.0.0-alpha.3', url = 'https://cloud.invalid', next = 'To update the Cloudflare server now';
   writeDeploymentRecord({ accountId: 'a'.repeat(32), workerName: 'w', databaseName: 'd', bucketName: 'b', versionId: null, deployedAt: '2026-10-10T00:00:00Z', url }, home);
-  for (const [serving, told] of [[to, false], ['2.0.0-alpha.2', true], [undefined, true]] as const) {
+  for (const [serving, told, heard] of [[to, false], ['2.0.0-alpha.2', true], [undefined, true], ['2.0.0-alpha.2', false, to], [undefined, false, to]] as const) {
+    if (heard !== undefined) {
+      await withRunnerLock(url, lock => publishRunnerRecord(lock, { version: RUNNER_RECORD_VERSION, serverUrl: url, runnerId: 'one', name: 'mini', token: newRunnerBearer(), lastContactAt: Date.now() }), home);
+      withRunnerUpdateState(home, state => { state.servers = { [url]: { release: heard, schema: 1 } }; });
+    }
     installedBinary('2.0.0-alpha.2');
     output.length = 0;
     await run([], { home, currentVersion: '2.0.0-alpha.2', isMemberHome: () => false, runnerServiceInstalled: () => false, serverRelease: async () => serving,

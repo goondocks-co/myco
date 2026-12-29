@@ -23,7 +23,8 @@ import { compareReleaseVersions, releaseKey } from '../../scripts/release-policy
 import { isMemberHome } from '../member/home-role.js';
 import { getPluginVersion } from '../version.js';
 import { olderThanServing } from '@goondocks/myco-shared/server-update-words';
-import { listRunnerRecords, isLiveRunner } from '../runner/runner-registry.js';
+import { deploymentUrl } from '../member/registry.js';
+import { listRunnerRecords, listRunnerRecordsResult, isLiveRunner } from '../runner/runner-registry.js';
 import { recordUpdateCheck, effectiveUpdateChannel } from '../upgrade/check-cache.js';
 import { workerServiceInstalled } from '../runner/service.js';
 import { executorServiceTarget } from './worker-service.js';
@@ -102,11 +103,11 @@ async function releaseServed(url: string, deps: UpgradeDeps): Promise<string | u
  * an update a server may still give one.
  */
 async function hearServers(home: string, bounds: ReturnType<typeof updateBounds>, deps: UpgradeDeps): Promise<void> {
-  await Promise.all(bounds.map(async ({ url, release }) => {
+  await Promise.all(bounds.map(async ({ url }) => {
     const now = await releaseServed(url, deps);
-    if (now === undefined || (release !== null && compareReleaseVersions(now, release) <= 0)) return;
+    if (now === undefined) return;
     // Another process may hold the state now. The runner's next contact records the same.
-    try { recordServedRelease(home, url, now); } catch { /* as above */ }
+    try { recordServedRelease(home, url, now, true); } catch { /* as above */ }
   }));
 }
 
@@ -126,7 +127,12 @@ async function reportDeploymentUpdate(home: string, installed: string | null, de
   }
   if (existsSync(peekDeploymentRecordPath(home))) {
     const url = peekDeploymentRecord(home)?.url;
-    const serving = url === undefined || installed === null ? null : await releaseServed(url, deps) ?? null;
+    // A record without a contact holds an update back, but proves nothing of what the server runs now.
+    const contacted = url !== undefined && listRunnerRecordsResult(home).records.some(record => record.serverUrl === deploymentUrl(url) && record.lastContactAt !== undefined);
+    const heard = contacted ? updateBounds(home, false, (deps.now ?? Date.now)()).find(bound => bound.url === deploymentUrl(url))?.release ?? null : null;
+    const answer = url === undefined || installed === null ? undefined : await releaseServed(url, deps);
+    // Just after an update a server may still answer the release before.
+    const serving = answer === undefined || (heard !== null && compareReleaseVersions(answer, heard) < 0) ? heard : answer;
     if (installed !== null && serving !== null && olderThanServing(installed, serving) !== null && olderThanServing(serving, installed) !== true) return;
     console.log(trial ? 'After the runner health check, run myco server update --target cloudflare.'
       : 'To update the Cloudflare server now, run myco server update --target cloudflare.');
