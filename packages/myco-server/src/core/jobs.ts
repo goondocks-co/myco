@@ -54,6 +54,7 @@ export type TickWake = 'clock' | 'request';
 export const EVENT_PAGE_REWRITE_JOB = 'event-page-rewrite';
 export const RAW_RETENTION_JOB = 'transcript-retention';
 export const STORAGE_DAY_JOB = 'storage-day';
+export const SEARCH_CHECK_JOB = 'search-check';
 export const SESSION_PACK_JOB = 'session-pack';
 export const RETIRED_RECORDS_JOB = 'retired-records';
 
@@ -105,7 +106,7 @@ export const SERVER_JOBS: readonly ServerJob[] = [
     runsThrough: 'sleep',
     converges: 'no terminal, non-resumable agent run outlives the retention window, and its turns and reports go with it; a live or resumable run is never pruned; prompt answer diagnostics are kept for 30 days; expired context reservations are pruned',
   },
-  { name: 'run-hour-retention', affects: 'cleanup', runsThrough: 'sleep', converges: 'no hourly run count, finished-run fact, runner check-in or wait count on the Runs page outlives its 31-day window' },
+  { name: 'run-hour-retention', affects: 'cleanup', runsThrough: 'sleep', converges: 'no hourly run count, finished-run fact, runner check-in or wait count on the Runs page outlives its 31-day window, and no daily total of a search check its 90 days' },
   {
     name: 'run-body-move',
     affects: 'cleanup',
@@ -251,6 +252,7 @@ export const SERVER_JOBS: readonly ServerJob[] = [
     runsThrough: 'idle',
     converges: 'old event ranges below the raw retention window plus grace are rewritten in place in ascending rowid order, returning space to the database while preserving every row and rowid; an open recovery hold or a held raw retention policy pauses the walk',
   },
+  { name: SEARCH_CHECK_JOB, affects: 'search', runsThrough: 'idle', onWorkWake: true, converges: 'every project that keeps questions for its search has had each one asked through that search once a day, and again when someone asked; a few questions a wake, each place kept as it is found, waiting while the project cannot be searched by meaning' },
   { name: STORAGE_DAY_JOB, affects: 'figures', runsThrough: 'sleep', converges: 'each day the server is awake has one row with the size its database had, and the newest row whose sample is whole has what held the space; each wake samples a few more tables and keeps them, a step that failed is tried again the same day, and a day whose sample is whole is left alone' },
 ];
 

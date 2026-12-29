@@ -544,6 +544,9 @@ const commandPolicies = {
   removeRepository: dashboardPolicies.projectConnections,
   saveReleaseTracking: dashboardPolicies.projectConnections,
   requestReleaseCheck: dashboardPolicies.projectConnections,
+  addSearchQuestion: dashboardPolicies.searchQuestions,
+  removeSearchQuestion: dashboardPolicies.searchQuestions,
+  requestSearchCheck: dashboardPolicies.searchQuestions,
 } as const satisfies Record<ProjectCommand, ProjectDeclaration>;
 
 const commands: { readonly [N in ProjectCommand]: (actor: ProjectActor, input: CommandInput<N>) => Promise<CommandResult<N>> } = projectCommands;
@@ -552,7 +555,7 @@ const commands: { readonly [N in ProjectCommand]: (actor: ProjectActor, input: C
 const COMMAND_FIELDS = [
   'name', 'label', 'expires_in_days', 'reason', 'status', 'revision', 'value', 'reset', 'enabled', 'agent', 'sessionId', 'sessionIds',
   'installationId', 'repositoryId', 'branch', 'url', 'username', 'credential', 'githubRepo',
-  'productionRefs', 'integrationRefs', 'packageMap', 'includeUnknown', 'maxLookups',
+  'productionRefs', 'integrationRefs', 'packageMap', 'includeUnknown', 'maxLookups', 'question', 'answer',
 ] as const;
 
 /** `form` tells an object body from other JSON and from text that is not JSON. A field the body leaves out is absent. */

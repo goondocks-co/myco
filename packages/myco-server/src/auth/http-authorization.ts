@@ -111,6 +111,7 @@ export const dashboardPolicies = {
   grants: httpPolicy({ kind: 'path' }, 'grant', 'admin', 'project'),
   sessionDelete: httpPolicy({ kind: 'path' }, 'session', 'delete', 'session'),
   ownSessionsDelete: httpPolicy({ kind: 'path' }, 'session', 'delete', 'project'),
+  searchQuestions: httpPolicy({ kind: 'path' }, 'spore', 'edit', 'project'),
   sporeErase: httpPolicy({ kind: 'path' }, 'spore', 'erase', 'project'),
   backups: httpPolicy({ kind: 'server' }, 'backup', 'admin', 'deployment'),
   machines: httpPolicy({ kind: 'self' }, 'machine', 'edit', 'machine'),

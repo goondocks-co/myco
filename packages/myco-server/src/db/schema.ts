@@ -52,6 +52,7 @@ import { REMOVED_PROJECTS_STEP } from './schema-steps-removed-projects.js';
 import { INVITED_NAMES_STEP } from './schema-steps-invited-names.js';
 import { INVITED_PROJECTS_STEP } from './schema-steps-invited-projects.js';
 import { RETIRE_BACKUP_RETENTION_STEP } from './schema-steps-retire-backup-retention.js';
+import { SEARCH_CHECK_STEP } from './schema-steps-search-check.js';
 import { DECISION_USES_STEP } from './schema-steps-decision-uses.js';
 import { CAPTURE_FOLDERS_STEP } from './schema-steps-capture-folders.js';
 import { RUNNER_MACHINE_STEPS } from './schema-steps-runner-machine.js';
@@ -2557,6 +2558,7 @@ export const SCHEMA_STEPS: readonly SchemaStep[] = [
   stamp(INVITED_NAMES_STEP),
   stamp(INVITED_PROJECTS_STEP),
   stamp(RETIRE_BACKUP_RETENTION_STEP),
+  stamp(SEARCH_CHECK_STEP),
 ];
 
 /** Every statement of every step, in application order. */

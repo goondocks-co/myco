@@ -4,7 +4,7 @@ import { useProjects } from '../hooks/use-projects';
 import { isArchived, type ProjectSummary } from '../lib/api';
 import { chooseProject, readChosenProject } from '../lib/project-memory';
 import {
-  allProjectsSuffix, clearProjectHref, CODE_MAP_SUFFIX, keptFilters, listHref, pageSuffix, PROJECT_SETTINGS_SUFFIX, projectOf, PROJECTS_PATH, scopeChosenBy, switchProjectHref,
+  allProjectsSuffix, clearProjectHref, CODE_MAP_SUFFIX, keptFilters, listHref, pageSuffix, PROJECT_SETTINGS_SUFFIX, SEARCH_CHECK_SUFFIX, projectOf, PROJECTS_PATH, scopeChosenBy, switchProjectHref,
   underProject,
 } from './nav';
 
@@ -39,6 +39,7 @@ export function useListHref(): (suffix: string) => string {
 /** Why a page with no all-projects form offers only projects, by the page it is. */
 const ONE_PROJECT_REASONS: Readonly<Record<string, string>> = {
   [CODE_MAP_SUFFIX]: 'The code map is drawn for one project at a time.',
+  [SEARCH_CHECK_SUFFIX]: 'Search is checked for one project at a time.',
   [PROJECT_SETTINGS_SUFFIX]: 'These settings belong to one project.',
 };
 const RECORD_REASON = 'This page belongs to one project.';

@@ -45,6 +45,7 @@ import { handleProvisionedHarnessReport } from './api/harness-health.js';
 import { handleDiagnostics } from './api/diagnostics.js';
 import { answerDecisionOperation, compareDecisionsOperation, decisionsOperation, decisionStateOperation } from './api/decision-models.js';
 import { projectSearchOperation, acrossSearchOperation } from './api/search.js';
+import { handleAddSearchQuestion, handlePlanAnswerSections, handleRemoveSearchQuestion, handleRequestSearchCheck, handleSearchCheck } from './api/search-check.js';
 import { handleWake } from './api/wake.js';
 import { handleStorageCleanup,handleSetStorageCleanup } from './api/storage-cleanup.js';
 import { handleMaintenanceStatus, handleRunMaintenance } from './api/maintenance.js';
@@ -162,6 +163,11 @@ const ROUTE_DECLARATIONS = [
   { authorization: handleCancelRun.declaration, method: 'POST', path: '/api/projects/{projectId}/runs/{runId}/cancel', pattern: new RegExp(`^/api/projects/(?<projectId>${PROJECT_ID_SEGMENT})/runs/(?<runId>${ID_SEGMENT})/cancel$`), auth: 'session', authority: 'member', handler: handleCancelRun },
   { authorization: handleProjectMap.declaration, method: 'GET', path: '/api/projects/{projectId}/canopy-map', pattern: new RegExp(`^/api/projects/(?<projectId>${PROJECT_ID_SEGMENT})/canopy-map$`), auth: 'session', authority: 'member', handler: handleProjectMap },
   { authorization: projectSearchOperation.declaration, method: 'GET', path: '/api/projects/{projectId}/search', pattern: new RegExp(`^/api/projects/(?<projectId>${PROJECT_ID_SEGMENT})/search$`), auth: 'session', authority: 'member', handler: projectSearchOperation },
+  { authorization: handleSearchCheck.declaration, method: 'GET', path: '/api/projects/{projectId}/search-check', pattern: new RegExp(`^/api/projects/(?<projectId>${PROJECT_ID_SEGMENT})/search-check$`), auth: 'session', authority: 'member', handler: handleSearchCheck },
+  { authorization: handleRequestSearchCheck.declaration, method: 'POST', path: '/api/projects/{projectId}/search-check', pattern: new RegExp(`^/api/projects/(?<projectId>${PROJECT_ID_SEGMENT})/search-check$`), auth: 'session', authority: 'member', handler: handleRequestSearchCheck },
+  { authorization: handleAddSearchQuestion.declaration, method: 'POST', path: '/api/projects/{projectId}/search-check/questions', pattern: new RegExp(`^/api/projects/(?<projectId>${PROJECT_ID_SEGMENT})/search-check/questions$`), auth: 'session', authority: 'member', handler: handleAddSearchQuestion },
+  { authorization: handleRemoveSearchQuestion.declaration, method: 'DELETE', path: '/api/projects/{projectId}/search-check/questions/{id}', pattern: new RegExp(`^/api/projects/(?<projectId>${PROJECT_ID_SEGMENT})/search-check/questions/(?<id>${ID_SEGMENT})$`), auth: 'session', authority: 'member', handler: handleRemoveSearchQuestion },
+  { authorization: handlePlanAnswerSections.declaration, method: 'GET', path: '/api/projects/{projectId}/search-check/plans/{planKey}', pattern: new RegExp(`^/api/projects/(?<projectId>${PROJECT_ID_SEGMENT})/search-check/plans/(?<planKey>${ID_SEGMENT})$`), auth: 'session', authority: 'member', handler: handlePlanAnswerSections },
   { authorization: health.declaration, method: 'GET', path: '/health', auth: 'public', bodyMode: 'none', handler: health },
   { authorization: handleHarnessDispatch.declaration, method: 'POST', path: '/api/harness/dispatch', auth: 'session', authority: 'member', handler: handleHarnessDispatch },
   { authorization: handleWake.declaration, method: 'POST', path: '/api/wake', auth: 'session', authority: 'admin', handler: handleWake },

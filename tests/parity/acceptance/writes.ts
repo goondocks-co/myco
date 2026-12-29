@@ -55,6 +55,12 @@ const revised = (asked: Asked, path: string, body: unknown): Promise<Ask> => rev
 /** A note saved in the Project, for a request that retires, replaces or erases one. */
 const note = async (asked: Asked): Promise<string> => String((await mcp(asked.persona.name === 'run' ? in_(asked) : by(asked), toolNamed(asked.persona, 'myco_spores', 'save'), { op: 'save', type: 'gotcha', content: `A note ${crypto.randomUUID()} to act on`, agent_line: 'When a note is acted on, read it again.' })).id);
 const noted = async (asked: Asked): Promise<Needed> => ({ sporeId: await note(asked) });
+/** A question search should answer, with the note that answers it, for a request that keeps one. */
+const asking = async (asked: Asked): Promise<Needed & { sporeId: string; question: string }> => ({ sporeId: await note(asked), question: `What does the walk ${crypto.randomUUID()} hold` });
+const kept = async (asked: Asked): Promise<Needed> => {
+  const { question, sporeId } = await asking(asked);
+  return { id: String((await posted(asked.target, `${project(asked)}/search-check/questions`, { question, answer: { kind: 'spore', id: sporeId } })).id) };
+};
 /** A session with one prompt, for a request that ends, titles or deletes one. */
 async function prompted(asked: Asked, target = in_(asked)): Promise<Needed & { sessionId: string }> {
   const held = await session(target, 'Act on this session', Date.now() - 7_200_000);
@@ -353,6 +359,9 @@ const GIVEN: Record<string, Writing> = {
   'POST /api/projects/{projectId}/spores/{sporeId}/retire': { needs: noted, ask: (_, path) => ({ path, body: { revision: 0, reason } }) },
   'POST /api/projects/{projectId}/spores/{sporeId}/restore': { needs: async asked => { const held = await noted(asked); await posted(asked.target, `${project(asked)}/spores/${held.sporeId}/retire`, { revision: 0, reason }); return held; }, ask: (_, path) => ({ path, body: { revision: 1 } }) },
   'POST /api/projects/{projectId}/spores/{sporeId}/erase': { needs: noted, ask: (_, path) => ({ path, body: { revision: 0 } }) },
+  'POST /api/projects/{projectId}/search-check': { needs: kept },
+  'POST /api/projects/{projectId}/search-check/questions': { needs: asking, ask: (_, { question, sporeId }) => ({ body: { question, answer: { kind: 'spore', id: sporeId } } }) },
+  'DELETE /api/projects/{projectId}/search-check/questions/{id}': { needs: kept },
 
   'POST /api/github-app/accounts': { ask: () => ({ body: { installationId: PARITY_OPERATOR.installationId } }) },
   'DELETE /api/github-app/accounts/{accountId}': { undo: ({ target }) => posted(target, '/api/github-app/accounts', { installationId: PARITY_OPERATOR.installationId }) },
@@ -391,6 +400,9 @@ const GIVEN: Record<string, Writing> = {
   'myco_spores consolidate': { needs: async asked => ({ one: await note(asked), two: await note(asked) }), ask: (asked, { one, two }) => ({ args: { ...assigned(asked), source_spore_ids: [{ id: one, revision: 0 }, { id: two, revision: 0 }], consolidated_content: 'Two notes as one.', agent_line: LINE, observation_type: 'gotcha', reason } }) },
   'myco_spores obsolete': { needs: noted, ask: (asked, { sporeId }) => ({ args: { ...assigned(asked), id: sporeId, expect_revision: 0, expect_status: 'active', provenance_kind: 'commit', provenance_ref: 'abcdef1', reason } }) },
   'myco_spores erase': { needs: noted, ask: (_, { sporeId }) => ({ args: { id: sporeId, expect_revision: 0 } }) },
+  'myco_spores retrieval_check_now': { needs: kept, ask: () => ({ args: {} }) },
+  'myco_spores retrieval_question_add': { needs: asked => asking(asked), ask: (_, { question, sporeId }) => ({ args: { question, answer_type: 'spore', answer_id: sporeId } }) },
+  'myco_spores retrieval_question_remove': { needs: kept, ask: (_, { id }) => ({ args: { question_id: id } }) },
   'myco_outcomes report': { needs: begun, ask: (_, { sessionId }) => ({ args: { session_id: sessionId, kind: 'tag', artifact_id: `v-${crypto.randomUUID()}`, url: 'https://example.test/tag' } }) },
   'myco_run state_set': { needs: told('extract-curate', 'myco_run', { op: 'state_get', key: STATE_KEY }, 'version'), ask: (_, { version }) => ({ args: { key: STATE_KEY, value: 'walked', version } }) },
   'myco_run_sessions title': { needs: told('title-summary', 'myco_run_sessions', { op: 'material' }), ask: () => ({ args: { title: 'A walked title', summary: 'A walked summary.' } }) },

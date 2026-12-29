@@ -34,11 +34,16 @@ A session's page has the conversation turn by turn, with the tool calls inside e
 
 To verify a decision, search for a term such as “webhook” and open its note. Under **Where it came from**, choose **Open the session** when a source session is available. Check what failed, who proposed the fix and whether the assumptions still hold.
 
-**Knowledge** is what the project knows, in three parts:
+**Knowledge** is what the project knows, in four parts:
 
 - **Spores.** The decisions, gotchas, discoveries, trade-offs and fixes Myco has learned, newest first. Narrow them by kind or by project. Each spore has its own page, with where it came from and what it replaced.
 - **Plans.** The plans your agents wrote, on a board by status: in progress, open, done and abandoned. Each plan links to the session that wrote it.
 - **Code map.** The project's map of where things live in its code. Select one project to read its map.
+- **Search check.** Whether search finds the answers it should, for one project. You keep questions you know the answer to; Myco asks its own search each of them once a day and shows how many of the answers it finds, how many of those first, and whether that is better or worse than a week before. The questions search misses come first.
+
+To add a question to the search check, choose **Add a question**, type it as you would ask it, and pick the right result. When the right one is not there, search for it with other words; the question stays as you typed it. A spore's page and a plan's page offer the same under **Add a question it should answer**. A project keeps up to 200 questions, and everyone in the project can read, add and remove them and choose **Check now**.
+
+When a spore that answers a question is replaced, the question follows the replacement. When it is retired with nothing in its place, or a plan's section is gone, the question says that its answer is gone and offers picking another. While the project can't be searched by meaning, the check waits and says so.
 
 ### Myco's work
 

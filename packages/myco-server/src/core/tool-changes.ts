@@ -11,6 +11,7 @@ import { sessions_sessionHeldByMachine as sessionHeldByMachine } from '../read/c
 import type { ServerEnv } from './adapters.js';
 import { changePlanStatus, savePlan, type SavePlanInput } from './plans.js';
 import type { PreparationStore } from './registered-content.js';
+import { addSearchQuestion, removeQuestion, requestSearchCheck, type QuestionAsk } from './search-check.js';
 import { reportSessionArtifact, type ArtifactReport } from './session-artifacts.js';
 import { writeSpore } from './spore-admission.js';
 import { answerSporeErase } from './spore-erase.js';
@@ -54,6 +55,9 @@ export const toolChanges = {
   supersedeSpore: sporeEdit('supersede'),
   consolidateSpores: sporeEdit('consolidate'),
   obsoleteSpore: sporeEdit('obsolete'),
+  addSearchQuestion: ({ env, key, now }: ToolWriter) => ({ add: (ask: QuestionAsk) => addSearchQuestion(env, key, ask, now) }),
+  removeSearchQuestion: ({ env, key }: ToolWriter) => ({ remove: (id: string) => removeQuestion(env, key, id) }),
+  requestSearchCheck: ({ env, key, now }: ToolWriter) => ({ request: () => requestSearchCheck(env, key, now) }),
   eraseSpore(writer: ToolWriter) {
     const { env, key, now } = writer, { memberId } = memberOf(writer);
     return { erase: (target: { id: string; revision: number }) => answerSporeErase({ env, ...key, ...target, memberId, now }) };

@@ -11,6 +11,7 @@ import { KNOWLEDGE_SUFFIX, projectPath, runPath } from '../../routes/nav';
 import { PageScope, useListHref } from '../../routes/scope';
 import type { SporeArticleAnswer } from './wire';
 import { useMemberNames } from '../admin/members';
+import { AddQuestionFrom } from './SearchQuestionDialog';
 import { ErasedNote, SporeErase } from './SporeErase';
 import { RetiredNote, SporeStatusControl, useRestoredWords } from './SporeRetirement';
 import { dayHeading, DEFAULT_SPORE_STATUS, IMPORTED_AUTHOR_WORDS, RETIRED_SPORE_STATUS, sporeAuthor, sporeDate, sporeHeadline, sporeStateWord, sporeStatusTone, sporeTags, sporeTypeWord } from './words';
@@ -117,6 +118,7 @@ function Article({ answer, projectId, projectName, now }: { answer: SporeArticle
             {current && restored !== null && <FactRow term="Restored">{restored}</FactRow>}
             {spore.filePath !== null && spore.filePath.trim() !== '' && <FactRow term="File" mono>{spore.filePath}</FactRow>}
           </FactsPanel>
+          {current && <AddQuestionFrom projectId={projectId} from={{ kind: 'spore', id: spore.id, title: headline.text }} />}
         </aside>
       </div>
     </article>

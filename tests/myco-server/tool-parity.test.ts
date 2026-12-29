@@ -4,7 +4,7 @@ import { isRunTool, isWriteOp, PROJECT_PIVOT, RUN_TOOLS, SERVED_TOOLS, WRITE_OPS
 import { TOOL_DEFINITIONS } from '@myco-server-worker/mcp/definitions.js';
 import { EXTERNAL_PROJECT_DESCRIPTION, EXTERNAL_TOOL_ALLOWLIST, EXTERNAL_TOOLS, externalDefinitions, externalTool, isExternalOffer } from '@myco-server-worker/mcp/external.js';
 import { NO_OP, TOOL_REGISTRY } from '@myco-server-worker/mcp/registry.js';
-import { ALWAYS_ALLOWED, RUN_TOOL_REGISTRY, runAllowlist } from '@myco-server-worker/mcp/run-surface.js';
+import { ALWAYS_ALLOWED, RUN_TOOL_REGISTRY, runAllowlist, runDefinitions } from '@myco-server-worker/mcp/run-surface.js';
 import { RUN_DEFINITIONS } from '@myco-server-worker/mcp/run-definitions.js';
 import { TASK_TOOLS } from '@myco-server-worker/core/task-catalogue.js';
 
@@ -57,11 +57,19 @@ describe('tool parity', () => {
         .toEqual({ tool: d.name, declared: true, pivot: EXTERNAL_PROJECT_DESCRIPTION });
       // Every definition, served or member-side, carries the schema this reads.
       const rest = (def: { annotations?: object; inputSchema: { required?: readonly string[]; properties: Record<string, unknown> } }): object => {
-        const { op: _op, [EXCEPTED]: _pivot, ...properties } = def.inputSchema.properties;
+        const { op: _op, [EXCEPTED]: _pivot, question: _question, answer_type: _type, answer_id: _id, answer_section: _section, question_id: _kept, ...properties } = def.inputSchema.properties;
         return { ...def, ...(tool === 'myco_spores' ? { name: tool, description: null, inputRepair: null } : {}), annotations: { ...def.annotations, readOnlyHint: null, destructiveHint: null }, inputSchema: { ...def.inputSchema, required: tool === 'myco_spores' ? null : def.inputSchema.required, properties } };
       };
       expect({ tool: String(d.name), rest: rest(d) }).toEqual({ tool: String(d.name), rest: rest(served.get(tool)!) });
     }
+  });
+
+  it('says to every caller that guidance is read without writing, and which spore tool writes', () => {
+    const hints = (defs: readonly { name: string; annotations?: object }[]) => Object.fromEntries(defs.filter(({ name }) => /^myco_(cortex|spores)/.test(name)).map((d) => [d.name, d.annotations]));
+    const reads = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }, writes = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false };
+    expect(hints(TOOL_DEFINITIONS)).toEqual({ myco_cortex: reads, myco_spores: { ...writes, destructiveHint: true } });
+    expect(hints(externalDefinitions())).toEqual({ myco_cortex: reads, myco_spores: { ...writes, readOnlyHint: true }, myco_spores_write: writes });
+    expect(hints(runDefinitions(runAllowlist(TASK_TOOLS['extract-curate'], { dryRun: false })))).toEqual({ myco_spores: writes });
   });
 
   it('gives a run none of a member\'s own surface, and a dry run every read but no write', () => {

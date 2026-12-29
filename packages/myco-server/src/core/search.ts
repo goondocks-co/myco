@@ -21,8 +21,8 @@ import { selectSearchWords } from './search-words.js';
 import { resolveSemanticSearch } from './semantic-search.js';
 import { sessionQuietBefore } from './session-quiet.js';
 
-/** Who continues a search: a stored ranking answers only the reader that stored it. */
-type SearchReader = string;
+/** Who continues a search: a stored ranking answers only the reader that stored it. Null is the search check, which nobody continues or judges: nothing of its searches is kept. */
+type SearchReader = string | null;
 
 /** Both front doors ask for the same ranking. A fused continuation uses its held order and never embeds again. */
 export async function searchDeployment(env: ServerEnv, scope: ProjectKey, request: SearchRequest, reader: SearchReader, now = Date.now()) {
@@ -119,7 +119,7 @@ async function wordSearchPage(search: WordSearch): Promise<WordAnswer | SearchRe
         else {
           walk.fused = search.fused = true;
           const fused = { ...window, ...result };
-          await bestFirst(env, input(fused.scores), fused, search.meaning.query, now);
+          await bestFirst(env, input(fused.scores), fused, { question: search.meaning.query, now, kept: reader !== null });
           knowledgeFirst(fused);
           return continueWindow(walk, { search_id: `fused-${crypto.randomUUID()}`, round: 0, asof: now, ...fused }, 0);
         }
@@ -129,7 +129,7 @@ async function wordSearchPage(search: WordSearch): Promise<WordAnswer | SearchRe
       }
     }
     // A search across Projects is words alone, as its page says: no text leaves for a model, and there is no one Project to list a decision under.
-    const moved = surface === 'project' && request.mode !== 'fts' && !request.explicitMatchAll && await bestFirst(env, input(window.scores), window, request.query, now);
+    const moved = surface === 'project' && request.mode !== 'fts' && !request.explicitMatchAll && await bestFirst(env, input(window.scores), window, { question: request.query, now, kept: reader !== null });
     if (request.sections) knowledgeFirst(window);
     // Only a stored ranking keeps a decision model's order for the pages after this one.
     if (moved) return continueWindow(walk, { search_id: crypto.randomUUID(), round: 0, asof: now, entries: window.entries, kinds: window.kinds, scores: window.scores }, 0);
@@ -200,7 +200,7 @@ async function continueWindow(walk: Walk, state: WindowState, from: number, opti
   const { env, reader, binding, now, coverage } = walk;
   const page = await pageOfHits(walk.input(state.scores), state.entries, from);
   if (options.olderWhenEmpty === true && page.hits.length === 0 && page.next >= state.entries.length) return olderWindow(walk, state);
-  const more = page.next < state.entries.length || anyPartial(state.kinds);
+  const more = reader !== null && (page.next < state.entries.length || anyPartial(state.kinds));
   if (more && state.stored !== true) {
     await storeWindow(env.db, {
       search_id: state.search_id, reader, binding, asof: state.asof, expires_at: now + SEARCH_WINDOW_TTL_MS, round: state.round,
