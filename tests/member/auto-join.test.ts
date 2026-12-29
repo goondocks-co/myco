@@ -472,9 +472,9 @@ describe('the pending spool', () => {
     appendPending({ ...repo, serverUrl: 'https://other.invalid' }, 'sess-other', many.slice(0, 1), undefined, { login: {}, mycoHome, now });
     next = (await pass() as HelperPassResult).nextLook?.();
     expect(captureHealthChecks(mycoHome, [], now, new Set())[0]).toMatchObject({ name: 'Capture waiting', status: 'warn',
-      summary: expect.stringContaining(`1 session waits on this machine in ${root}: ${SERVER_URL} has no room left in its database. Nothing is lost`), detail: expect.stringMatching(/^1 session waits/) });
+      lines: { short: expect.arrayContaining([expect.stringContaining(`1 session waits on this machine in ${root}: ${SERVER_URL} has no room left in its database. Nothing is lost`)]) } });
     // Overdue, it is started by the folder's next hook: no drain reaches a folder with no Project.
-    expect(captureHealthChecks(mycoHome, [], next! + 1, new Set())[0]!.summary).toContain('the next agent activity there starts it.');
+    expect(captureHealthChecks(mycoHome, [], next! + 1, new Set())[0]!.lines!.short.join('\n')).toContain('the next agent activity there starts it.');
     const status: string[] = [];
     await runMemberCli(['status', '--all'], { mycoHome, stdout: (l) => status.push(l), stderr: () => {} });
     expect(status.find((line) => line.startsWith(`not joined: ${root}`))).toContain('has no room left in its database; tried again by itself');

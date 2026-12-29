@@ -184,6 +184,22 @@ describe('owner consent', () => {
     expect(server.commands.filter(command => /\b(create|deploy)\b/.test(command))).toEqual([]);
   });
 
+  it('takes the Cloudflare account by its number in the list', async () => {
+    const server = ownerDeployment(root, home, 'cloudflare');
+    closers.push(server.close);
+    const second = 'b'.repeat(32);
+    const runner = { run: async (...args: Parameters<typeof server.runner.run>) => {
+      const answer = await server.runner.run(...args);
+      return args[1].includes('whoami') ? { ...answer, stdout: JSON.stringify({ ...JSON.parse(answer.stdout), accounts: [{ id: ACCOUNT, name: 'One' }, { id: second, name: 'Two' }] }) } : answer;
+    } };
+    const deps = { ...base(), ...server.deps, cloudflare: { ...server.deps.cloudflare, runner } };
+    const choose = (answer: string) => run(['--create', 'cloudflare'], { ...deps, ask: async question => question.includes('Two') ? answer : null });
+    await choose('3');
+    expect(readSetupFile(home).answers.accountId).toBeUndefined();
+    await choose('2');
+    expect(readSetupFile(home).answers.accountId).toBe(second);
+  });
+
   for (const identity of ['account', 'step name'] as const) it(`requires fresh consent for a changed ${identity} before any record with --yes and no TTY`, async () => {
     const server = ownerDeployment(root, home, 'cloudflare');
     closers.push(server.close);

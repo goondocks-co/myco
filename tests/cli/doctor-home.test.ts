@@ -11,6 +11,10 @@ import { runDrain, runProvision } from '@myco/cli/member.js';
 import { MemberSpool } from '@myco/member/spool.js';
 import { CaptureLossLedger } from '@myco/member/capture-loss.js';
 import { promptEvent, mintId } from '@myco/member/envelope.js';
+import { NO_AGENT_HERE } from '@myco/cli/doctor-output.js';
+import { newRunnerBearer, publishRunnerRecord, RUNNER_RECORD_VERSION, withRunnerLock } from '@myco/runner/runner-registry.js';
+import { rootKeyFor } from '@myco/member/auto-join.js';
+import { appendPending, recordJoinEvidence } from '@myco/member/pending.js';
 import { updateSessionState } from '@myco/member/session-state.js';
 import { formatCheck } from '@myco/cli/doctor-member.js';
 import { recordDefaultDeployment } from '@myco/member/default-deployment.js';
@@ -112,6 +116,37 @@ describe('home doctor', () => {
     expect((await output(['--all'])).text).toContain('2 sessions waiting (1 with events, 2 with transcripts); oldest activity 3 minutes ago');
     expect(result.text).toContain('myco member drain');
     expect((await output(['--all'])).text).toContain('proj_repo_1 (2 connected repositories:');
+  });
+
+  it('says once why many folders hold capture, soonest to be discarded first, and names each folder with --all', async () => {
+    join(personal);
+    const day = 86400_000;
+    const roots = [3, 1, 2, 4, 5].map((age) => {
+      const root = path.join(scratch, `short-lived-${age}`);
+      fs.mkdirSync(root, { recursive: true });
+      const event = promptEvent({ stage: unexpectedBlob, agent: 'claude-code', sessionId: `s${age}`, now: () => now - age * day }, { promptId: mintId(), text: 'held' });
+      appendPending({ root, rootKey: rootKeyFor(root, home), serverUrl: personal }, `s${age}`, [event], undefined, { login: {}, mycoHome: home, now: now - age * day });
+      recordJoinEvidence([rootKeyFor(root, home)], personal, 'answered', null, { mycoHome: home, now: now - age * day });
+      return { age, root };
+    }).sort((a, b) => b.age - a.age).map(({ root }) => root);
+    const naming = (lines: string[]) => lines.filter(line => roots.some(root => line.includes(root)));
+    const short = naming((await output()).lines);
+    expect(short).toHaveLength(1);
+    expect(short[0]).toContain('5 sessions');
+    expect(short[0]).toContain('5 folders');
+    expect(roots.filter(root => short[0]!.includes(root))).toEqual(roots.slice(0, 3));
+    expect(naming((await output(['--all'])).lines).map(line => roots.findIndex(root => line.includes(root)))).toEqual([0, 1, 2, 3, 4]);
+  });
+
+  it('says in the default report that no agent is ready for this machine\'s runner, until one is', async () => {
+    join(personal);
+    const record = (offered: string[]) => withRunnerLock(personal, lock => publishRunnerRecord(lock, { version: RUNNER_RECORD_VERSION, serverUrl: personal, deploymentId: 'dep_one', runnerId: 'runner_one',
+      name: 'one', token: newRunnerBearer(), lastOffer: { offered, withheld: [], observedAt: now } }), home);
+    const told = async () => (await output()).lines.filter(line => line.includes(NO_AGENT_HERE)).length;
+    await record([]);
+    expect(await told()).toBe(1);
+    await record(['claude-code']);
+    expect(await told()).toBe(0);
   });
 
   it('names an unreadable capture loss file in the default report', async () => {

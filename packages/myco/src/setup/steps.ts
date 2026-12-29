@@ -366,12 +366,14 @@ const CREATE_STEPS: readonly SetupStep[] = [
       answers.accountId ??= peekDeploymentRecord(ctx.home)?.accountId;
       if (!answers.accountId) {
         const accounts = await listAccounts(selected, ctx.home);
+        if (accounts.length === 0) throw new Error('This Cloudflare login reaches no account. Sign in with one that does, then run myco setup again.');
         if (accounts.length === 1) answers.accountId = accounts[0].id;
         else {
-          accounts.forEach(account => ctx.out(`${account.name}: ${account.id}`));
-          const id = await askRequired(ctx.ask, 'Which Cloudflare account id?', '--account-id <id>');
-          if (!accounts.some(account => account.id === id)) throw new Error('Choose a listed Cloudflare account with --account-id <id>.');
-          answers.accountId = id;
+          const listed = accounts.map((account, index) => `${index + 1}) ${account.name} (${account.id})`);
+          const answer = (await askRequired(ctx.ask, `Which Cloudflare account should it use?\n${listed.join('\n')}`, '--account-id <id>')).trim();
+          const chosen = accounts.find((account, index) => account.id === answer || String(index + 1) === answer);
+          if (chosen === undefined) throw new Error(`Choose a number from 1 to ${accounts.length}, or pass --account-id <id>.`);
+          answers.accountId = chosen.id;
         }
       }
       saveSetupFile(ctx.home, ctx.file);

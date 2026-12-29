@@ -62,6 +62,8 @@ export function waitingMemberChecks(home: string, now: number): DoctorCheck[] {
 
 const DOCTOR_TRANSCRIPT_IDLE_MS = TITLING_IDLE_CLOSE_MINUTES_DEFAULT * 60_000;
 const UNCONNECTED_FOLDER_PREVIEW_LIMIT = 3;
+/** What stands for several held places, each on a line of its own under it. */
+const HELD_BELOW = 'Some capture waits on this machine:';
 const DELIVERY_GRACE_MS = HELPER_DEADLINE_MS + HELPER_LINGER_MS;
 
 type HeldPlace = { serverUrl: string; hold: ServerHold; nextAt: number };
@@ -82,28 +84,59 @@ class HeldCapture {
   }
 }
 
-/** What this machine holds for repositories with no Project yet, one line each, and what of it could not be read. No drain reaches it. */
-export function joiningCapture(home: string, now: number, url?: string): { rows: Array<{ root: string; detail: string }>; unreadable: Array<{ dir: string; reason: string }> } {
+/** Until when held capture is kept, and where it no longer grows: `full` says where. `of` names what is held, where it is several folders'. */
+function keptWords(discardAfter: number | null, full: string | null, now: number, of = ''): string | null {
+  const until = discardAfter === null ? null : now >= discardAfter
+    ? `${of || 'Its'} time ended at ${new Date(discardAfter).toISOString()}: Myco can discard this capture now.`
+    : `${of ? `${of} is held` : 'Held'} until ${new Date(discardAfter).toISOString()} unless connected sooner.`;
+  return [until, full !== null ? `Nothing new is held ${full}: this machine has the ${PENDING_MAX_RECORDS} events it keeps for a repository waiting to be connected.` : null]
+    .filter(line => line !== null).join(' ') || null;
+}
+
+interface JoiningRow { root: string; detail: string; sessions: number; discardAfter: number | null; full: boolean; nextAt: number; /** Why it waits, around what is said of how long it is kept and when it is next tried. */ why: (kept: string | null, nextAt: number) => string }
+
+const sessionsWait = (sessions: number): string => `${sessions} ${sessions === 1 ? 'session waits' : 'sessions wait'} on this machine in`;
+const soonest = (rows: readonly JoiningRow[]): number | null => rows.reduce<number | null>((first, { discardAfter }) => discardAfter === null ? first : Math.min(first ?? Infinity, discardAfter), null);
+
+/** What this machine holds for repositories with no Project yet, the first to be discarded first, and what of it could not be read. No drain reaches it. */
+export function joiningCapture(home: string, now: number, url?: string): { rows: JoiningRow[]; unreadable: Array<{ dir: string; reason: string }> } {
   const { held, unreadable } = observeHeldCapture(home, url);
   const states = held.length === 0 ? [] : listAutoJoinStates(home).filter(state => !askedAsAnother(state, home));
-  const rows = held.flatMap(({ root, serverUrl, rootKeys, sessions, discardAfter, full }) => {
+  const rows = held.flatMap(({ root, serverUrl, rootKeys, sessions, discardAfter, full }): JoiningRow[] => {
     const state = states.find(one => deploymentUrl(one.serverUrl) === serverUrl && rootKeys.includes(one.rootKey));
     const leaves = machineAutoJoinLeaves(serverUrl, home);
     // Nobody is told again of a repository they asked never to hear about.
     if (rootKeys.some(rootKey => !askedAbout({ root, rootKey }, leaves, home))) return [];
-    const kept = [discardAfter === null ? null : now >= discardAfter ? `Its time ended at ${new Date(discardAfter).toISOString()}: Myco can discard this capture now.` : `Held until ${new Date(discardAfter).toISOString()} unless connected sooner.`,
-      full ? `Nothing new is held there: this machine has the ${PENDING_MAX_RECORDS} events it keeps for a repository waiting to be connected.` : null].filter(line => line !== null).join(' ') || null;
-    const until = kept ?? 'Capture stays here until the server answers.';
     const binding = readRegistryEntryResult(root, home);
-    const reason = binding.status === 'present' ? deploymentUrl(binding.entry.serverUrl) === serverUrl ? 'this repository is connected, and the next agent activity there sends what was held.'
-      : `this repository sends to ${binding.entry.serverUrl}, and this was held for ${serverUrl}. ${until}`
-      : state === undefined || state.outcome === 'joined' ? `Myco has not asked ${serverUrl} about this repository yet; the next agent activity there does. ${until}`
-      : serverHold.has(state.hold) ? heldCaptureWords({ serverUrl, hold: state.hold, nextAt: attemptDueAt(state, now), joining: { kept } }, now)
-      : connectionNotice(state, leaves.autoJoinRoots, until)
-        ?? `Myco could not connect this repository on ${serverUrl}${state.detail ? `: ${state.detail.replace(/\.$/, '')}` : ''}. Run \`myco member join\` in it to see why. ${until}`;
-    return [{ root, detail: `${sessions} ${sessions === 1 ? 'session waits' : 'sessions wait'} on this machine in ${root}: ${reason}` }];
+    const why = (kept: string | null, nextAt: number): string => {
+      const until = kept ?? 'Capture stays here until the server answers.';
+      return binding.status === 'present' ? deploymentUrl(binding.entry.serverUrl) === serverUrl ? 'this repository is connected, and the next agent activity there sends what was held.'
+        : `this repository sends to ${binding.entry.serverUrl}, and this was held for ${serverUrl}. ${until}`
+        : state === undefined || state.outcome === 'joined' ? `Myco has not asked ${serverUrl} about this repository yet; the next agent activity there does. ${until}`
+        : serverHold.has(state.hold) ? heldCaptureWords({ serverUrl, hold: state.hold, nextAt, joining: { kept } }, now)
+        : connectionNotice(state, leaves.autoJoinRoots, until)
+          ?? `Myco could not connect this repository on ${serverUrl}${state.detail ? `: ${state.detail.replace(/\.$/, '')}` : ''}. Run \`myco member join\` in it to see why. ${until}`;
+    };
+    const nextAt = state === undefined ? now : attemptDueAt(state, now);
+    return [{ root, sessions, discardAfter, full, nextAt, why, detail: `${sessionsWait(sessions)} ${root}: ${why(keptWords(discardAfter, full ? 'there' : null, now), nextAt)}` }];
   });
-  return { rows, unreadable };
+  return { rows: rows.sort((a, b) => (a.discardAfter ?? Number.MAX_SAFE_INTEGER) - (b.discardAfter ?? Number.MAX_SAFE_INTEGER)), unreadable };
+}
+
+/** One line for each reason capture waits, however many folders it holds back. */
+function joiningReasons(rows: readonly JoiningRow[], now: number): string[] {
+  const reasons = new Map<string, JoiningRow[]>();
+  for (const row of rows) {
+    const reason = row.why(null, now);
+    reasons.set(reason, [...(reasons.get(reason) ?? []), row]);
+  }
+  return [...reasons.values()].map(same => {
+    if (same.length === 1) return same[0]!.detail;
+    const examples = same.slice(0, UNCONNECTED_FOLDER_PREVIEW_LIMIT).map(({ root }) => root).join(', ');
+    const full = same.filter(one => one.full).length;
+    const kept = keptWords(soonest(same), full === 0 ? null : `in ${full} of these folders`, now, 'The oldest of it');
+    return `${sessionsWait(same.reduce((sum, { sessions }) => sum + sessions, 0))} ${same.length} folders (${same.length > UNCONNECTED_FOLDER_PREVIEW_LIMIT ? 'such as ' : ''}${examples}). For each: ${same[0]!.why(kept, Math.min(...same.map(({ nextAt }) => nextAt)))}`;
+  });
 }
 
 /** Machine capture spans retained destinations as well as connected repositories. */
@@ -188,16 +221,19 @@ export function captureHealthChecks(home: string, entries: readonly RegistryEntr
     }
   }
   const held = holds.words(now);
+  let joiningRows: JoiningRow[] = [];
   if (options.destinations === undefined) {
     try {
       const joining = joiningCapture(home, now);
-      for (const row of joining.rows) held.push(row.detail);
+      joiningRows = joining.rows;
       for (const { dir, reason } of joining.unreadable) { readable = false; errors.push(`${dir} (${reason})`); }
     } catch (error) {
       readable = false;
       errors.push(`capture held for repositories still joining (${error instanceof Error ? error.message : String(error)})`);
     }
   }
+  const reasons = [...held, ...joiningReasons(joiningRows, now)];
+  held.push(...joiningRows.map(({ detail }) => detail));
   const age = Number.isFinite(oldest) ? `${count(Math.max(0, Math.floor((now - oldest) / 60_000)), 'minute')} ago` : 'unknown';
   const waiting = sessions === 0 && readable ? held.length === 0 ? 'nothing waiting to deliver' : null
     : `${readable ? '' : 'at least '}${sessions} ${sessions === 1 ? 'session' : 'sessions'} waiting (${eventSessions} with events, ${transcriptSessions} with transcripts); oldest activity ${age}${readable ? '' : '; some capture could not be checked'}`;
@@ -235,8 +271,9 @@ export function captureHealthChecks(home: string, entries: readonly RegistryEntr
   const progress = sessions > 0 ? `${sessions} ${sessions === 1 ? 'session' : 'sessions'} in progress${lastDeliveryAt ? `; last delivery ${observationInstant(lastDeliveryAt)}` : ''}. Capture continues on agent activity.` : 'nothing waiting to deliver.';
   return [
     { name: 'Capture waiting', status: stuck > 0 || held.length > 0 || !readable ? 'warn' : 'ok', fixable: false,
-      detail: `${[...(waiting === null ? [] : [`${waiting}.`]), ...held].join(' ')}${locations.length ? ` Repositories or Projects: ${locations.join(', ')}.` : ''}${errors.length ? ` ${errors.join('; ')}.` : ''}${drain}`,
-      summary: [...held, ...(held.length > 0 && readable && stuck === 0 ? [] : [!readable ? `${waiting}. Capture could not be checked in ${attentionLocations.join(', ')}.${errors.length ? ` ${errors.join('; ')}.` : ''}${drain}` : stuck > 0 ? `${stuck} ${stuck === 1 ? 'session needs' : 'sessions need'} delivery in ${attentionLocations.join(', ')}.${drain}` : progress])].join(' ') },
+      ...(held.length > 1 ? { lines: { short: reasons, all: held } } : {}),
+      detail: `${[...(waiting === null ? [] : [`${waiting}.`]), ...(held.length > 1 ? [HELD_BELOW] : held)].join(' ')}${locations.length ? ` Repositories or Projects: ${locations.join(', ')}.` : ''}${errors.length ? ` ${errors.join('; ')}.` : ''}${drain}`,
+      summary: [...(held.length > 1 ? [HELD_BELOW] : held), ...(held.length > 0 && readable && stuck === 0 ? [] : [!readable ? `${waiting}. Capture could not be checked in ${attentionLocations.join(', ')}.${errors.length ? ` ${errors.join('; ')}.` : ''}${drain}` : stuck > 0 ? `${stuck} ${stuck === 1 ? 'session needs' : 'sessions need'} delivery in ${attentionLocations.join(', ')}.${drain}` : progress])].join(' ') },
     { name: 'Unconnected folders', status: 'info', fixable: false, detailOnly: true, detail: outsideNote },
     { name: 'Capture losses', status: kinds.length || refusalWords.length || !lossesReadable ? 'warn' : 'ok', fixable: false,
       detail: `${lossWords}.${undated ? ` Historical note: ${undated} earlier losses have no dates; they do not indicate a current problem.` : ''}${lossLocations.length ? ` Affected repositories or Projects: ${[...new Set(lossLocations)].join(', ')}.` : ''} Refusal counts use the retained delivery log; one delivery may also have a recorded payload loss. Local logs: ${home}/logs/helper.log and each destination's refused.jsonl.${lossErrors.length ? ` ${lossErrors.join('; ')}.` : ''} ${advice}`.trim(),

@@ -53,7 +53,7 @@ export function budgetSummaryLine(status: BudgetStatus, words: (task: string) =>
   const tooSmall=held.filter(head=>head.reason==='budget_too_small'&&head.requiredUsd!==null);
   const waiting=held.length-tooSmall.length;
   const unpriced=status.unconfirmed?.count??0;
-  return [`Spent ${usd(status.automaticUsd+(status.manualUsd??0))} of the ${usd(status.dailyUsd)} work budget in the last 24 hours.`,
+  return [`Spent ${usd(status.automaticUsd+(status.manualUsd??0))} of the ${usd(status.dailyUsd)} work budget in the last 24 hours${(status.liveUsd??0)>0?`, with about ${usd(status.liveUsd!)} of it estimated for runs still going`:''}.`,
     ...(unpriced>0?[`${unpriced} ${unpriced===1?'run':'runs'} reported no cost, counted as about ${usd(status.unconfirmed!.estimatedUsd)}.`]:[]),
     ...(waiting>0?[`${waiting} ${waiting===1?'task is':'tasks are'} waiting for room in the budget.`]:[]),
     ...tooSmall.map(head=>`${words(head.task).replace(/^./,first=>first.toUpperCase())} needs a budget of at least ${budgetNeeded(head.requiredUsd!)} to run.`)].join(' ');

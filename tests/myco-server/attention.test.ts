@@ -55,6 +55,19 @@ describe('Needs you', () => {
     expect(await get(MEMBER_SUB)).toMatchObject({ status: 403, body: { error: 'not_admin' } });
   });
 
+  it('asks for a repository by itself only where the project has a remote, and always where a person turned the code map on', async () => {
+    const { sqlite, read } = harness();
+    const asked = async () => (await read()).items.filter((item) => item.kind === 'repository_missing').map((item) => (item as { projectId: string }).projectId);
+    sqlite.run("INSERT INTO deployment_settings(leaf,value,updated_at,updated_by) VALUES('agent.scheduled_tasks_enabled','true',1,'owner')");
+    expect(await asked()).toEqual([]);
+    sqlite.run("INSERT INTO project_remotes (remote, project_id, first_seen_at, bound_by) VALUES ('github.com/example/one', 'proj_1', 0, 'mem_1')");
+    expect(await asked()).toEqual(['proj_1']);
+    sqlite.run('DELETE FROM project_remotes');
+    sqlite.run("INSERT INTO project_capabilities(project_id,capability,enabled,updated_at,updated_by) VALUES('proj_1','canopy',1,1,'owner')");
+    expect(await asked()).toEqual(['proj_1']);
+    sqlite.close();
+  });
+
   it('only exposes bounded stop diagnostics from the latest failure', async () => {
     const { sqlite, read, publication } = harness();
     sqlite.run(`INSERT INTO transcripts (project_id, transcript_id, session_id, machine_id, size,

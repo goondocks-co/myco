@@ -44,6 +44,8 @@ export interface DoctorCheck {
   detail: string;
   /** Compact outcome for the default report. */
   summary?: string;
+  /** Several findings of one check, each on a line of its own: those of the default report, and those of the detailed one. */
+  lines?: { short: readonly string[]; all: readonly string[] };
   /** Informational observations shown only in the detailed report. */
   detailOnly?: boolean;
   /** Agents whose global tools configuration this check verified. */
