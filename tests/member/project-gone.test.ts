@@ -149,6 +149,15 @@ it('stops sending once an administrator takes the person out, keeps what it had 
   expect(env.sqlite.query("SELECT session_id FROM sessions WHERE session_id='sess_later'").all()).toHaveLength(1);
 });
 
+it('stops sending from a sandbox whose sign-in ended with its Project, and tries nothing again', async () => {
+  rig.env.sqlite.run('UPDATE member_credentials SET bound_project_id=?, binding_ended_at=1 WHERE id=?', [projectId, rig.tokenId]);
+  const spy = recordingFetch(rig.fetch), kept = spool.readRecords(session);
+  expect((await drain(spool, entry, spy.fetch)).endedBy).toBe('retired');
+  const sent = spy.requests.length;
+  expect((await drain(spool, entry, spy.fetch)).endedBy).toBe('retired');
+  expect([spy.requests.length, spool.readRecords(session)]).toEqual([sent, kept]);
+});
+
 it('a late refusal cannot undo a fresh join with the same credential', async () => {
   append(spool, 'sess_other');
   await drain(spool, entry, async (url, init) => {

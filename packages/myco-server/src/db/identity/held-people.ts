@@ -1,4 +1,4 @@
-import { membershipKind } from '@goondocks/myco-shared/vocabulary';
+import { membershipVia } from '@goondocks/myco-shared/vocabulary';
 import { personMemberSql } from '../../auth/member-kind.js';
 import type { RelationalStore } from '../../core/adapters.js';
 import { standingSql } from '../auth/visibility.js';
@@ -15,9 +15,17 @@ const HELD_RECORD_INTERVAL_MS = HOUR_MS;
 const HELD_SHOWN_MS = 7 * 24 * HOUR_MS + HELD_RECORD_INTERVAL_MS;
 /** How long after a person left a Project or was taken out of it being outside it is what was meant, and nothing to ask an administrator about. */
 const EXIT_MEANT_MS = 7 * 24 * HOUR_MS;
-/** Whether `member` left a Project that still stands, or was taken out of it, within `EXIT_MEANT_MS` of `now`: the one `project` names, or any. */
-export const exitMeantSql = (member: string, now: string, project?: string): string => `EXISTS (SELECT 1 FROM project_membership_history e JOIN projects ep ON ep.project_id=e.project_id
-      WHERE e.member_id=${member} AND e.kind='${membershipKind.key.end}' AND e.at>${now}-${EXIT_MEANT_MS} AND ep.removed_at IS NULL${project === undefined ? '' : ` AND e.project_id=${project}`})`;
+/** Whether the latest entry of the history `e` among `entries` is an exit younger than `EXIT_MEANT_MS`, and `also` holds of it. */
+const latestMeantSql = (entries: string, now: string, also = ''): string => `COALESCE((SELECT e.via IN ('${membershipVia.key.leave}','${membershipVia.key.remove}') AND e.at>${now}-${EXIT_MEANT_MS}${also}
+      FROM project_membership_history e WHERE ${entries} ORDER BY e.revision DESC LIMIT 1),0)`;
+/** Whether `member`, who is outside `project`, is outside it on purpose. */
+const outsideMeantSql = (member: string, project: string, now: string): string => latestMeantSql(`e.member_id=${member} AND e.project_id=${project}`, now);
+/**
+ * Whether `member`, who is in no Project, is in none on purpose: the last to end was a Project in use, and they left it or
+ * were taken out. The removal of a Project ends its memberships as an exit does, and only an archived one is removed.
+ */
+export const inNoneMeantSql = (member: string, now: string): string => latestMeantSql(`e.member_id=${member}`, now,
+  ' AND NOT EXISTS (SELECT 1 FROM projects ep WHERE ep.project_id=e.project_id AND ep.archived_at<=e.at)');
 /** The most people one read names. */
 const HELD_LISTED = 50;
 
@@ -29,7 +37,7 @@ const record = write<[member: string, project: string | null, now: number, remot
   sql: `INSERT INTO project_held_people AS h(member_id,project_id,first_refused_at,last_refused_at)
     SELECT m.id,p.project_id,?3,?3 FROM members m JOIN projects p ON p.project_id=COALESCE(?2,(SELECT project_id FROM project_remotes WHERE remote=?4))
     WHERE m.id=?1 AND ${personMemberSql('m.id')} AND m.revoked_at IS NULL AND p.archived_at IS NULL AND NOT ${standingSql('m.id', 'p.project_id')}
-      AND NOT ${exitMeantSql('m.id', '?3', 'p.project_id')}
+      AND NOT ${outsideMeantSql('m.id', 'p.project_id', '?3')}
     ON CONFLICT(member_id,project_id) DO UPDATE SET last_refused_at=excluded.last_refused_at,
       first_refused_at=IIF(excluded.last_refused_at-h.last_refused_at>=${HELD_SHOWN_MS},excluded.first_refused_at,h.first_refused_at),
       dismissed_at=IIF(excluded.last_refused_at-h.last_refused_at>=${HELD_SHOWN_MS},NULL,h.dismissed_at),

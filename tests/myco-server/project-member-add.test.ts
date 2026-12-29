@@ -151,6 +151,8 @@ describe('ending a membership', () => {
     const box = await sandbox('mem_lin', 'project');
     expect((await as('mem_lin', 'GET', 'projects/project/sessions')).status).toBe(200);
     expect(await box('project')).toMatchObject({ persisted: true });
+    const gone = await box('never');
+    expect(gone).toMatchObject({ status: 200, persisted: false, code: 'no_project' });
 
     const ended = await as('mem_ada', 'DELETE', removal('project', 'mem_lin'), { startRevision: 1 });
     expect(ended).toEqual({ status: 200, ended: { memberId: 'mem_lin', projectId: 'project', startRevision: 1, via: 'remove', endedBy: 'mem_ada', endedAt: expect.any(Number) } });
@@ -161,9 +163,7 @@ describe('ending a membership', () => {
       expect((await as('mem_lin', method, path, body)).status).toBe(404);
     }
     expect(await as('mem_lin', 'GET', 'memberships/mine')).toEqual({ status: 200, rows: [], cursor: null });
-    const refused = await box('project');
-    expect(refused).toMatchObject({ persisted: false });
-    expect(refused).toEqual(await box('never'));
+    for (const named of ['project', 'other', 'never']) expect(await box(named)).toEqual(gone);
 
     // An old page, once the person is in it again, ends nothing.
     await dashboard('mem_bea', 'mem_lin');
@@ -217,6 +217,7 @@ describe('ending a membership', () => {
       [() => role('mem_ada', 'member'), () => role('mem_ada', 'admin'), notAdmin],
       [() => role('mem_pat', 'admin'), () => role('mem_pat', 'member'), kept('member_changed')],
       [() => dashboard('mem_bea', 'mem_pat', 'other'), () => undefined, kept('revision_conflict')],
+      [() => dashboard('mem_bea', 'mem_ada', 'other'), () => undefined, kept('revision_conflict')],
     ] as const) {
       expect(await as('mem_ada', 'DELETE', removal('project', 'mem_pat'), { startRevision: 1 }, racing(change))).toMatchObject(answer);
       await undo();
@@ -226,5 +227,11 @@ describe('ending a membership', () => {
     expect(await history('mem_pat')).toEqual([receipt('project', 'mem_ada'), receipt('other', 'mem_bea'), end('remove', 'mem_bea')]);
     expect(await as('mem_lin', 'DELETE', 'projects/project/membership', { startRevision: 1 }, racing(() => as('mem_ada', 'DELETE', removal('project', 'mem_lin'), { startRevision: 1 })))).toEqual(absent);
     expect(await history('mem_lin')).toEqual([receipt('project', 'mem_ada'), end('remove', 'mem_ada')]);
+    // Added elsewhere as they leave, a person still sees the project and is told to look again; the project removed, nobody does.
+    await dashboard('mem_ada', 'mem_lin');
+    const leave = { startRevision: 3 };
+    expect(await as('mem_lin', 'DELETE', 'projects/project/membership', leave, racing(() => dashboard('mem_ada', 'mem_lin', 'other')))).toEqual(kept('revision_conflict'));
+    expect(await as('mem_ada', 'DELETE', removal('project', 'mem_lin'), leave, racing(() => sql("UPDATE projects SET archived_at=1,removed_at=1 WHERE project_id='project'")))).toEqual(absent);
+    expect((await history('mem_lin')).slice(2)).toEqual([receipt('project', 'mem_ada'), receipt('other', 'mem_ada')]);
   }), 120_000);
 });

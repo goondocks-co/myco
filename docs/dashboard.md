@@ -65,7 +65,7 @@ Every member can run a task in a project. A member who is not an administrator c
 
 An administrator sets what Myco does in each project under **Project settings**:
 
-- **People.** Who is in the project and how each was added, with **Add a person**. People outside a project can't see it, except administrators. An archived project takes nobody new until it is unarchived.
+- **People.** Who is in the project and how each was added, with **Remove** beside each, **Leave** beside yourself, and **Add a person**. People outside a project can't see it, except administrators. An archived project takes nobody new until it is unarchived.
 - **What Myco does here.** Its switches are **Learning**, **Code map** and **Context for sessions**. They are described in [Configuration](configuration.md).
 - **Repository.** The repository Myco reads to build the code map and learn from the code.
 - **Access keys.** Keys for agents that are not members, such as a hosted code reviewer. See [External agents](external-agents.md).
@@ -110,7 +110,7 @@ The server pages sit at the foot of the menu. Every member can open **Settings �
 
 **Review who is in which project** lists the people in no project and each person's projects. **Add to a project** puts a person in an active project. On a server that people worked on before projects had members, Myco placed each person in the projects their recorded work names, and the review also lists the records it couldn't match to anyone. That review waits under **Needs you** until an administrator dismisses it, and the page stays here afterwards. On any other server, **Needs you** says when someone is in no project.
 
-**Remove**, there or beside a person in **Project settings › People**, takes them out of one project, an archived one too. They stop seeing it at once and their machines stop sending to it; what they had not sent stays on the machine, and what they sent stays in the project. An administrator can add them again. An administrator who is taken out still sees the project, and their machines can still send to it, because of their role. Taking someone out is not turned into a reminder to add them: **Needs you** says nothing about it for a week, even if they go on working in that repository.
+**Remove**, there or beside a person in **Project settings › People**, takes them out of one project, an archived one too. They stop seeing it at once and their machines stop sending to it; what they had not sent stays on the machine, and what they sent stays in the project. An administrator can add them again. An administrator who leaves or is taken out still sees the project, and their machines can still send to it, because of their role. Sandboxes signed in to that project stop all the same, and their telemetry keys stop counting there. Taking someone out is not turned into a reminder to add them: **Needs you** says nothing about it for a week, even if they go on working in that repository.
 
 Everyone finds **Your projects** on the same page, with **Leave** on each one. Leaving does the same as being removed. To delete sessions that are only yours, do that before you leave: afterwards only an administrator can.
 

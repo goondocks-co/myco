@@ -123,7 +123,7 @@ export function useAccessActions() {
     endMembership: useIdentityMutation({
       mutationFn: ({ membership: { projectId, memberId, startRevision }, own }: { membership: MembershipRow; own: boolean }) =>
         deleteJson<unknown>(`/api/projects/${encodeURIComponent(projectId)}/${own ? 'membership' : `members/${encodeURIComponent(memberId)}`}`, {}, { startRevision }),
-      ...thenRead(() => refresh('members', 'memberships', 'projects', 'machines', 'credentials', 'attention')),
+      ...thenRead(() => refresh('members', 'memberships', 'projects', 'machines', 'credentials', 'invitations', 'attention')),
     }),
     dismissHeld: useMutation({
       mutationFn: ({ memberId, projectId }: { memberId: string; projectId: string }) =>

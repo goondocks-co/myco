@@ -184,6 +184,13 @@ describe('Deployment authorization policy', () => {
       expect(authorize(subject, 'delete', mine!)).toBe(false);
   });
 
+  it('only the person themselves leaves a Project, from the dashboard and through no credential or tool', () => {
+    const [mine, theirs] = [MEMBER, 'member-b'].map(ownerMemberId => ({ ...resource('member'), ownerMemberId }));
+    expect([SUBJECTS.member, SUBJECTS.owner].map(subject => [mine, theirs].map(person => authorize(subject!, 'leave', person!)))).toEqual([[true, false], [true, false]]);
+    for (const subject of [{ ...SUBJECTS.member, tokenId: 'credential-a' }, { ...SUBJECTS.admin, tokenId: 'credential-a' }, { ...SUBJECTS.member, transport: 'mcp' as const }, BOUND, { ...BOUND, tokenId: 'credential-a' }])
+      expect(authorize(subject, 'leave', mine!)).toBe(false);
+  });
+
   it('run admission requires its credential, run, Project and authoritative attempt together', () => {
     const subject = SUBJECTS.run;
     for (const kind of ['run', 'processed', 'spore'] as const) {

@@ -13,6 +13,7 @@ import { EnrollmentAuthorizationError, issueEnrollmentAuthority, listInvitations
 import { ADMIN_IDENTITY_LINK_TTL_MS, issueIdentityLinkAuthority } from './identity-link.js';
 import { isSystemMember } from './member-kind.js';
 import { ResourceWriteRefused } from './member-write-refusal.js';
+import { ProjectWriteRefused } from './member-write-store.js';
 import { renameMember } from '../db/identity/member-naming.js';
 import { everyMember, listMembers, revokeMember, type MemberRow } from './members-admin.js';
 import type { MemberRole } from './roles.js';
@@ -58,6 +59,7 @@ const exiting = (via: 'leave' | 'remove') => async ({ env, memberId, now, target
     ended = await endMembership(env.db, { via, actorId: memberId, memberId: person.id, projectId, revision: person.membershipRevision, startRevision, now });
   } catch (error) {
     if (error instanceof ResourceWriteRefused) return { refused: exit.member_changed };
+    if (error instanceof ProjectWriteRefused) return { refused: error.stillVisible ? exit.revision_conflict : exit.not_found };
     const refused = membershipRefusedAs(error);
     const told = refused === null ? undefined : EXIT_REFUSED[refused];
     if (told === undefined) throw error;

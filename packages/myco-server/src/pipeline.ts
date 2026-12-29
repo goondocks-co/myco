@@ -205,6 +205,8 @@ const unsupportedProtocol = () =>
   Response.json({ error: 'protocol_version_unsupported', server_protocol: SERVER_PROTOCOL, min_compat_member_protocol: MIN_COMPAT_MEMBER_PROTOCOL }, { status: 409 });
 const NO_MACHINE_IDENTITY = 'token has no machine identity';
 const NO_PROJECT = 'project header required';
+/** What a sandbox's sign-in is told when it asks to be renewed after its one Project ended for its person. Every other route answers it as for a Project that is not there, on which a machine stops sending. */
+const BINDING_ENDED = 'this sign-in was for one Project and ended with it';
 const RETIRED_MEMBER_WORKER = 'Workers that sign in as a member are retired. Register a runner with myco runner register <host>.';
 /** What a member who does not administer the Deployment is told on an administrator route. */
 const NOT_ADMIN = 'this route serves an administrator of the Deployment';
@@ -454,7 +456,7 @@ export function createServer(deps: ServerDeps) {
           if (!isOperationHandler(handler, matched.route.authorization)) return forbiddenToMember();
           const response = await handler.invoke(authorization, { env, now, origin: url.origin, params: matched.params, searchParams: url.searchParams, body, form: decoded.form,
             ifMatch: bounded.headers.get('if-match') ?? undefined, visitor: { source, sub: session.sub, login: session.login } }, deps.now, refused);
-          if (writeRefused && (response.status < 400 || writeRefused instanceof ProjectWriteRefused)) throw writeRefused;
+          if (writeRefused && (response.status < 400 || (writeRefused instanceof ProjectWriteRefused && !writeRefused.stillVisible))) throw writeRefused;
           return response;
         } catch (error) {
           if (error instanceof ProjectWriteRefused) return sessionRefusal(deny('no_project'));
@@ -646,6 +648,7 @@ export function createServer(deps: ServerDeps) {
     if (!matched) return wrongMethod(request.method, url.pathname, (r) => r.auth === 'member') ?? unauthorized();
     const { route, params } = matched;
     if (route.auth !== 'member') return unauthorized();
+    if (auth.bindingEnded) return asksToRotate(route) ? refuse(auth, route, BINDING_ENDED, 'lineage_expired') : refuse(auth, route, deny('no_project').message, 'no_project');
     // Run control resolves its dispatch principal before member Project resolution.
     if (route.legacyRunRoute === true) {
       if (auth.memberId !== HARNESS_MEMBER_ID) return refuse(auth, route, RUN_SCOPE, 'run_scope');

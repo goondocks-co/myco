@@ -18,7 +18,7 @@ export function YourProjects({ id }: { id: string }) {
     <AdminSection id={id} title="Your projects" description={admin ? 'The projects you are in. As an admin you see the others too.' : 'The projects you are in. You see no others.'}>
       <RowCard label="Your projects">
         <ReadState data={projects.data} pending={projects.isPending} error={projects.error} onRetry={() => void projects.refetch()} label="your projects">
-          {({ rows }) => rows.length === 0 ? <p className="px-s4 py-s4 t-small text-muted">You are in no project. An admin can add you to one.</p> : rows.map((row) => (
+          {({ rows }) => rows.length === 0 ? <p className="px-s4 py-s4 t-small text-muted">{admin ? 'You are in no project. As an admin you see every project all the same, and can add yourself under Project settings › People.' : 'You are in no project. An admin can add you to one.'}</p> : rows.map((row) => (
             <ListRow key={row.projectId} data="own-project" name={<ItemLink to={projectPath(row.projectId)} lines={1}>{projectWords(row)}</ItemLink>} line={addedWords(row, nameOf, Date.now())}>
               <Button aria-label={`Leave ${row.projectName ?? 'this project'}`} onClick={() => setLeaving(row)}>Leave</Button>
             </ListRow>
