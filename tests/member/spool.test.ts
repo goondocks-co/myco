@@ -74,6 +74,12 @@ describe('member spool', () => {
     expect(journal).toContain('output');
     expect(captureLeaks(journal)).toEqual([]);
 
+    // A drawing is text under an image's label. A picture is sent as it is.
+    const stagedAs = (bytes: Uint8Array, mediaType: string) => fs.readFileSync(spool.stagerFor('sess-image')(bytes, mediaType).path);
+    expect(captureLeaks(stagedAs(Buffer.from(`<svg>${CAPTURE_SAMPLE}</svg>`), 'image/svg+xml').toString())).toEqual([]);
+    const picture = Buffer.concat([Buffer.from([0x89]), Buffer.from(CAPTURE_SAMPLE)]);
+    expect(stagedAs(picture, 'image/png')).toEqual(picture);
+
     const { fetch, requests } = recordingFetch(rig.fetch);
     const result = await spool.drainSession('sess-wire', clientFor(rig, fetch), unboundedBudget());
     expect(result).toMatchObject({ acked: 1, refused: 0, remaining: 0, endedBy: 'drained' });
