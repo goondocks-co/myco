@@ -1,7 +1,7 @@
 import { count } from '@goondocks/myco-shared/count-words';
 import { LEGACY_TRANSCRIPTS_NOT_IMPORTED } from './legacy-capture.js';
 import { captureHealthChecks, retiredCaptureChecks, waitingMemberChecks } from './doctor-capture.js';
-import { doctorOutput, EARLIER_SERVER } from './doctor-output.js';
+import { doctorOutput, EARLIER_SERVER, NO_AGENT_HERE } from './doctor-output.js';
 import { doctorDeploymentRequest, doctorDeploymentFailure, doctorDeploymentHealth } from '@myco/cli/doctor-deployment.js';
 import { managedMemberHarnesses, memberProvisionTarget, memberHarnessStatus } from '@myco/cli/member.js';
 /** Home diagnostics and the current repository's Deployment checks. No repairs are performed. */
@@ -436,6 +436,7 @@ export async function homeReport(home: string, deps: MemberDoctorDeps = {}): Pro
       checks.push(row('Runner service', 'warn', `${record.serverUrl}: unavailable: ${error instanceof Error ? error.message : String(error)}. Run \`myco runner doctor --server ${record.serverUrl}\``));
     }
     checks.push(row('Runner offer', record.lastOffer ? 'ok' : 'not-checked', `${record.serverUrl}: ${record.lastOffer ? `offered ${record.lastOffer.offered.join(', ') || 'none'}; withheld ${record.lastOffer.withheld.join(', ') || 'none'}; observed ${iso(record.lastOffer.observedAt)}` : 'unknown (no acknowledged service offer); run `myco runner status` after starting the runner'}.`));
+    if (isLiveRunner(record) && record.lastOffer?.offered.length === 0) checks.push(row(NO_AGENT_HERE, 'info', `${record.serverUrl}: no coding agent is signed in on this machine, so its runner works only with a login kept in Settings → Agents.`));
   }
   const migration = legacyMigrationState(home);
   const earlier = await leftBehindLines(home, deps);

@@ -59,6 +59,7 @@ function project(f: Fixture, id: string, n: number) {
   run("INSERT INTO agents(id,name,source,enabled,created_at) VALUES('eg_'||?1,?1,'grant',1,1)", id);
   run("INSERT INTO agents(id,name,source,enabled,created_at) VALUES('im_'||?1,?1,'imported',1,1)", id);
   run("INSERT INTO spores(project_id,id,agent_id,observation_type,status,content,created_at) VALUES(?1,?1||'im','im_'||?1,'type-'||?1,'active','x',1)", id);
+  run("INSERT INTO project_remotes(remote,project_id,first_seen_at,bound_by) VALUES('github.com/example/'||?1,?1,1,'mem_machine_1')", id);
   run("INSERT INTO external_grants(id,project_id,label,key_hash,created_by,created_at) VALUES('eg_'||?1,?1,?1,?1,'mem_machine_1',1)", id);
   for (let i = 0; i < n; i++) {
     run(`INSERT INTO sessions(holds_content,project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at,agent,started_at,last_live_received_at)

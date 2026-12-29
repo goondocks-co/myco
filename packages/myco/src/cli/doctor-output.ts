@@ -5,7 +5,9 @@ import type { DoctorCheck, DoctorReason } from './doctor-member.js';
 /** What a repository left on a server it sent to before. */
 export const EARLIER_SERVER = 'Earlier server';
 /** Checks the default output says in full, each on a line of its own, whatever their status. */
-const SAID_ALONE = ['Capture waiting', 'Capture losses', 'Retired Project', EARLIER_SERVER];
+/** A runner on a machine where no agent is signed in. */
+export const NO_AGENT_HERE = 'Runner without an agent';
+const SAID_ALONE = ['Capture waiting', 'Capture losses', 'Retired Project', NO_AGENT_HERE, EARLIER_SERVER];
 
 const attention = (check: DoctorCheck): boolean => check.status === 'warn' || check.status === 'fail';
 const label = (check: DoctorCheck): string => check.status === 'fail' ? 'FAIL' : check.status === 'warn' ? 'WARN' : check.status === 'not-checked' ? 'not checked' : check.status;
@@ -52,6 +54,7 @@ export function doctorOutput(checks: readonly DoctorCheck[], options: { all: boo
       const details = oneLine(check.detail) === summary ? [] : [oneLine(check.detail)];
       if (check.configPath !== undefined) details.push(`folder: ${oneLine(check.folder ?? '')}; config: ${oneLine(check.configPath)}; context: ${check.context}; Myco home: ${oneLine(check.memberHome ?? '')} (${check.homeSource})`);
       if (details.length > 0) lines.push(`    ${details.join('; ')}`);
+      lines.push(...(check.lines?.all ?? []).map(line => `    ${oneLine(line)}`));
     }
   } else {
     const healthy = visible.filter(check => !attention(check));
@@ -68,7 +71,10 @@ export function doctorOutput(checks: readonly DoctorCheck[], options: { all: boo
       const name = names[check.name] ?? check.name;
       groups.set(name, [...(groups.get(name) ?? []), check]);
     }
-    for (const check of visible.filter(check => SAID_ALONE.includes(check.name))) lines.push(`  ${attention(check) ? label(check) + ' ' : ''}${check.name}: ${oneLine(shortDetail(check))}`);
+    for (const check of visible.filter(check => SAID_ALONE.includes(check.name))) {
+      lines.push(`  ${attention(check) ? label(check) + ' ' : ''}${check.name}: ${oneLine(shortDetail(check))}`);
+      lines.push(...(check.lines?.short ?? []).map(line => `    ${oneLine(line)}`));
+    }
     const problemAreas = new Set(visible.filter(attention).map(check => names[check.name] ?? check.name));
     for (const check of visible.filter(check => attention(check) && !SAID_ALONE.includes(check.name))) lines.push(`  ${label(check)} ${names[check.name] ?? check.name}: ${oneLine(shortDetail(check))}`);
     const singleAreas: string[] = [];
