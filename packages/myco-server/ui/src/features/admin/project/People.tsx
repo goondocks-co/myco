@@ -31,7 +31,7 @@ function InProject({ projectId }: { projectId: string }) {
   return (
     <AdminSection id={PROJECT_SETTINGS_ANCHORS.people} title="People" description="Who is in this project, and how each came to be in it. People outside it can’t see it, except admins.">
       <RowCard label="People">
-        <ReadState data={members.isPending ? undefined : people.data} pending={people.isPending || members.isPending} error={people.error} onRetry={() => void people.refetch()} label="the people in this project">
+        <ReadState data={members.data === undefined ? undefined : people.data} pending={people.isPending || members.isPending} error={people.error ?? members.error} onRetry={() => { void people.refetch(); void members.refetch(); }} label="the people in this project">
           {({ rows }) => rows.length === 0 ? <p className="px-s4 py-s4 t-small text-muted">Nobody is in this project yet.</p> : rows.map((row) => (
             <ListRow key={row.memberId} data="project-person" name={nameOf(row.memberId) ?? 'A teammate'}
               line={`${addedWords(row, nameOf, Date.now())}${row.memberRevokedAt === null ? '' : ' · removed from this server'}`}>
