@@ -48,15 +48,21 @@ const POPUP_HEIGHT = 340;
 const POPUP_WIDTH = 224;
 const EDGE_GAP = 8;
 
-/** Lay the popup under its trigger, or over it where there is more room, no taller than the window leaves. */
+/**
+ * Lay the popup under its trigger, or over it where there is more room, within what is seen of the window: a phone's
+ * keyboard covers the rest of it.
+ */
 function placePopup(popup: HTMLElement, trigger: HTMLElement): void {
-  const box = trigger.getBoundingClientRect();
-  const under = window.innerHeight - box.bottom - POPUP_GAP - EDGE_GAP, over = box.top - POPUP_GAP - EDGE_GAP;
+  const box = trigger.getBoundingClientRect(), seen = window.visualViewport;
+  const top = (seen?.offsetTop ?? 0) + EDGE_GAP, bottom = (seen?.offsetTop ?? 0) + (seen?.height ?? window.innerHeight) - EDGE_GAP;
+  const left = (seen?.offsetLeft ?? 0) + EDGE_GAP, right = (seen?.offsetLeft ?? 0) + (seen?.width ?? window.innerWidth) - EDGE_GAP;
+  const from = Math.max(top, box.bottom + POPUP_GAP), to = Math.min(bottom, box.top - POPUP_GAP);
+  const under = bottom - from, over = to - top;
   const below = under >= Math.min(POPUP_HEIGHT, over);
   popup.style.width = `${box.width}px`;
-  popup.style.left = `${Math.max(EDGE_GAP, Math.min(box.left, window.innerWidth - Math.max(box.width, POPUP_WIDTH) - EDGE_GAP))}px`;
-  popup.style.top = below ? `${box.bottom + POPUP_GAP}px` : 'auto';
-  popup.style.bottom = below ? 'auto' : `${window.innerHeight - box.top + POPUP_GAP}px`;
+  popup.style.left = `${Math.max(left, Math.min(box.left, right - Math.max(box.width, POPUP_WIDTH)))}px`;
+  popup.style.top = below ? `${from}px` : 'auto';
+  popup.style.bottom = below ? 'auto' : `${window.innerHeight - to}px`;
   popup.style.maxHeight = `${Math.min(POPUP_HEIGHT, below ? under : over)}px`;
 }
 
@@ -100,6 +106,7 @@ export function SearchableSelect({
   const triggerRef = useRef<HTMLButtonElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const baseId = useId();
+  const triggerId = id ?? `${baseId}-trigger`;
   const listboxId = `${baseId}-listbox`;
   const optionId = (index: number) => `${baseId}-option-${index}`;
 
@@ -125,9 +132,17 @@ export function SearchableSelect({
     popup.showPopover?.();
     placePopup(popup, trigger);
     const follow = (event: Event) => { if (!(event.target instanceof Node && popup.contains(event.target))) placePopup(popup, trigger); };
+    const seen = window.visualViewport;
     window.addEventListener('resize', follow);
     document.addEventListener('scroll', follow, true);
-    return () => { window.removeEventListener('resize', follow); document.removeEventListener('scroll', follow, true); };
+    seen?.addEventListener('resize', follow);
+    seen?.addEventListener('scroll', follow);
+    return () => {
+      window.removeEventListener('resize', follow);
+      document.removeEventListener('scroll', follow, true);
+      seen?.removeEventListener('resize', follow);
+      seen?.removeEventListener('scroll', follow);
+    };
   }, [open]);
 
   useEffect(() => {
@@ -173,7 +188,7 @@ export function SearchableSelect({
     <div ref={rootRef} className={cn('relative min-w-0', className)}>
       <button
         ref={triggerRef}
-        id={id}
+        id={triggerId}
         type="button"
         disabled={disabled}
         aria-haspopup="listbox"
@@ -188,7 +203,14 @@ export function SearchableSelect({
       </button>
 
       {open && (
-        <div ref={popupRef} popover="manual" className={cn(overlaySurface, 'fixed inset-auto m-0 min-w-[224px] flex-col overflow-hidden p-0 open:flex')}>
+        <div
+          ref={popupRef}
+          popover="manual"
+          data-opener={triggerId}
+          // Focus went to something opened over the page, which the popup would lie on top of.
+          onBlur={(event) => { if (event.relatedTarget !== null && !rootRef.current?.contains(event.relatedTarget)) setOpen(false); }}
+          className={cn(overlaySurface, 'fixed inset-auto m-0 min-w-[224px] flex-col overflow-hidden p-0 open:flex')}
+        >
           <div className="relative shrink-0 border-b border-line p-s2">
             <Search aria-hidden className="pointer-events-none absolute left-s4 top-1/2 size-s4 -translate-y-1/2 text-muted" />
             <input

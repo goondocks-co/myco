@@ -203,6 +203,24 @@ test.describe('layers inside layers', () => {
           const [edge, row] = [await holder.boundingBox(), await last.boundingBox()];
           expect(row!.y).toBeGreaterThan(edge!.y + edge!.height);
           await last.hover({ timeout: 2_000 });
+          // It stays above a phone's keyboard, which covers a part of the window.
+          await page.evaluate(() => {
+            const seen = window.visualViewport!, half = window.innerHeight / 2;
+            Object.defineProperty(seen, 'height', { configurable: true, get: () => half });
+            seen.dispatchEvent(new Event('resize'));
+          });
+          const [popup, half] = [await holder.locator('[popover]').boundingBox(), page.viewportSize()!.height / 2];
+          expect([popup!.y >= 0, popup!.y + popup!.height <= half, popup!.height > 60]).toEqual([true, true, true]);
+          await page.evaluate(() => { delete (window.visualViewport as { height?: number }).height; });
+          // Search opened over the list closes it, and hands focus back to the select.
+          await page.keyboard.press('ControlOrMeta+k');
+          await expect(search).toBeVisible();
+          await expect(page.getByRole('listbox', { name: 'Project' })).toHaveCount(0);
+          await page.keyboard.press('Escape');
+          await expect(search).toHaveCount(0);
+          await expect(select).toBeFocused();
+          await select.click();
+          await expect(field).toBeFocused();
           await page.keyboard.press('Escape');
           await expect(holder.getByRole('listbox')).toHaveCount(0);
           await expect(holder).toBeVisible();
