@@ -229,8 +229,9 @@ probe() {
 
   _watchdog=$!
   if wait "$_probe"; then _ok=0; else _ok=1; fi
-  kill "$_watchdog" 2>/dev/null || true
-  wait "$_watchdog" 2>/dev/null || true
+  # KILL: a shell that has just started still has the traps of this one, and loses a TERM sent then.
+  kill -9 "$_watchdog" 2>/dev/null || true
+  { wait "$_watchdog"; } 2>/dev/null || true
   PROBE_OUT="$(cat "$_probe_file")"
   rm -f "$_probe_file"
   return "$_ok"
@@ -251,7 +252,7 @@ run_bounded() {
   _run_watchdog=$!
   # The shell's own "Terminated"/"Killed" line for a stopped job is not the command's output.
   if { wait "$_run"; } 2>/dev/null; then _run_ok=0; else _run_ok=1; fi
-  kill "$_run_watchdog" 2>/dev/null || true
+  kill -9 "$_run_watchdog" 2>/dev/null || true
   { wait "$_run_watchdog"; } 2>/dev/null || true
   RUN_OUT="$(cat "$_run_file")"
   if [ -f "${_run_file}.timed-out" ]; then RUN_TIMED_OUT=1; fi
