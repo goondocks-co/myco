@@ -29,7 +29,7 @@ type Noted = FolderDecision & { root: string; movedAt?: number; remote?: string 
  * A folder that holds another repository since `at`, and what its key is made with since. `undecided` is the one that is
  * there while nothing is decided for it. It is noted with the folder, not with its git folder: it says whose that key is.
  */
-interface Replaced { at: number; key: string; undecided?: Pick<Noted, 'remote' | 'within'> & { id: string } }
+interface Replaced { at: number; key: string; undecided?: Facts & { id: string } }
 
 export const gitFoldersPath = (mycoHome: string): string => path.join(memberRoot(mycoHome), 'git-folders.json');
 
@@ -84,8 +84,12 @@ export function gitFolderId(root: string): string | null {
   } catch { return null; }
 }
 
-/** What is noted of the repository at `root` to tell another one in its folder. What is not known is not written. */
-const factsOf = (root: string): Pick<Noted, 'remote' | 'within'> => ({ remote: remoteOf(root), within: directoryId(root) ?? undefined });
+type Facts = Pick<Noted, 'remote' | 'within'>;
+/** What is noted of the repository at `root` to tell another one in its folder. A remote that is not known now stays as it `was`. */
+function factsOf(root: string, was?: Facts): Facts {
+  const remote = remoteOf(root);
+  return { remote: remote === undefined ? was?.remote : remote, within: directoryId(root) ?? undefined };
+}
 
 /** What tells the folder at `dir` from every other; null as above. */
 function directoryId(dir: string): string | null {
@@ -96,7 +100,7 @@ function directoryId(dir: string): string | null {
 }
 
 /**
- * The canonical name of the remote of the repository at `root`: `origin`, or its first. Null where it has none, and
+ * The canonical name of the remote of the repository at `root`: `origin`, or its first by name, as git lists them. Null where it has none, and
  * undefined where its own files do not say. Read without git, since every hook asks.
  */
 function remoteOf(root: string): string | null | undefined {
@@ -104,7 +108,8 @@ function remoteOf(root: string): string | null | undefined {
   if (repo === null || repo === UNUSUAL) return undefined;
   let config: string;
   try { config = fs.readFileSync(path.join(repo.layout.commonDir, 'config'), 'utf8'); } catch { return undefined; }
-  if (INCLUDE_CONFIG.test(config)) return undefined;
+  // Its remotes may be written elsewhere too, or stand for other addresses.
+  if (INCLUDE_CONFIG.test(config) || /^\s*\[url\b/im.test(config)) return undefined;
   const urls = new Map<string, string>();
   let remote: string | undefined;
   for (const line of config.split(/\r?\n/)) {
@@ -118,7 +123,7 @@ function remoteOf(root: string): string | null | undefined {
     if (value === undefined) return undefined;
     urls.set(remote!, value.replaceAll('\\\\', '\\'));
   }
-  const url = urls.get('origin') ?? [...urls.values()][0];
+  const url = urls.get('origin') ?? urls.get([...urls.keys()].sort()[0]!);
   if (url === undefined) return null;
   const name = normalizeRemote(url);
   // A folder, on Windows too. Led by a slash it has no host, so only the same folder is the same remote.
@@ -146,7 +151,7 @@ function mayBeSame(one: string | null, other: string | null): boolean {
 /**
  * What is at `root`, where a connected repository was noted: `other` where it is certainly another repository, `same`
  * where it is that one with something new to note (a new clone, or a changed remote), or may be, and `first` where it is
- * the first one in a folder that another was moved from. Null for nothing new.
+ * one that nothing is decided for in a folder that held another. Null for nothing new.
  */
 export function foundAt(root: string, mycoHome: string): 'same' | 'other' | 'first' | null {
   const id = gitFolderId(root), noted = readNoted(mycoHome);
@@ -160,8 +165,10 @@ export function foundAt(root: string, mycoHome: string): 'same' | 'other' | 'fir
   // The folder was made again, and has no repository yet.
   if (id === null) return last.within !== undefined && pathIsAbsent(path.join(root, '.git')) && ![null, last.within].includes(directoryId(root)) ? 'other' : null;
   const remote = remoteOf(root);
-  if (met === undefined ? own !== undefined && own === latest : met.id === id) return remote === undefined || last.remote === remote ? null : 'same';
-  return remote === undefined || last.remote === undefined || mayBeSame(last.remote, remote) ? 'same' : 'other';
+  // With nothing decided for it, what is new of it is noted as of the first one.
+  const same = met === undefined ? 'same' : 'first';
+  if (met === undefined ? own !== undefined && own === latest : met.id === id) return remote === undefined || last.remote === remote ? null : same;
+  return remote === undefined || last.remote === undefined || mayBeSame(last.remote, remote) ? same : 'other';
 }
 
 /** Note that another repository is at `root` since `at`: from here on the folder has a new key. Caller holds the registry lock. */
@@ -172,10 +179,11 @@ export function noteReplaced(root: string, at: number, mycoHome: string): void {
 
 /** Note the repository at `root` before anything is decided for it, so that the next one there is told from it. Caller holds the registry lock. */
 export function noteUndecided(root: string, mycoHome: string): void {
-  const id = gitFolderId(root), identity = canonicalRootIdentity(root), facts = factsOf(root);
+  const id = gitFolderId(root), identity = canonicalRootIdentity(root);
   if (id !== null) changeNoted(mycoHome, ({ folders, replaced }) => {
     delete folders[id];
-    if (replaced?.[identity] !== undefined) replaced[identity].undecided = { id, ...facts };
+    const here = replaced?.[identity];
+    if (here !== undefined) here.undecided = { id, ...factsOf(root, here.undecided) };
   });
 }
 
@@ -184,16 +192,18 @@ export const replacedKey = (identity: string, mycoHome: string): string | null =
 
 /** Note what was decided for the repository at `root`, or for the one that was there where none is now. Caller holds the registry lock. */
 export function noteDecision(root: string, decision: FolderDecision, mycoHome: string): void {
-  const id = gitFolderId(root), identity = canonicalRootIdentity(root), facts = id === null ? undefined : factsOf(root);
+  const id = gitFolderId(root), identity = canonicalRootIdentity(root);
   changeNoted(mycoHome, (record) => {
     const noted = record.folders, replaced = record.replaced?.[identity], met = replaced?.undecided;
     delete replaced?.undecided;
-    const here = Object.keys(noted).filter((one) => noted[one]!.root === identity);
-    for (const one of id !== null ? [id] : met === undefined ? here : [met.id]) {
-      const was: Partial<Noted> | undefined = met?.id === one ? { root: identity, ...met } : noted[one], movedAt = was?.root === identity ? was.movedAt : undefined;
+    const here = Object.keys(noted).filter((one) => noted[one]!.root === identity), movedAt = lastAt(record, identity)?.movedAt;
+    // With no repository there, it is decided for the last one that was: those before it are elsewhere.
+    const one = id ?? met?.id ?? here.at(-1);
+    if (one !== undefined) {
+      const was: Facts | undefined = met?.id === one ? met : noted[one];
       // The one that is there now is the last of its path.
-      if (here.some((other) => other !== one)) delete noted[one];
-      noted[one] = { root: identity, ...decision, movedAt, remote: facts?.remote === undefined ? was?.remote : facts.remote, within: facts === undefined ? was?.within : facts.within };
+      delete noted[one];
+      noted[one] = { root: identity, ...decision, movedAt, ...(id === null ? { remote: was?.remote, within: was?.within } : factsOf(root, was)) };
     }
     for (const old of here.filter((one) => one !== id).slice(0, -NOTED_PER_ROOT)) delete noted[old];
   });
@@ -209,8 +219,8 @@ export function noteMovedHere(root: string, now: number, mycoHome: string): void
 export function anotherUntil(root: string, mycoHome: string): number | null {
   const id = gitFolderId(root), noted = readNoted(mycoHome);
   if (noted === null) return id === null ? null : Infinity;
-  const identity = canonicalRootIdentity(root), here = id === null ? undefined : noted.folders[id];
-  const until = Math.max(noted.replaced?.[identity]?.at ?? 0, here?.root === identity ? here.movedAt ?? 0 : 0);
+  const identity = canonicalRootIdentity(root);
+  const until = Math.max(noted.replaced?.[identity]?.at ?? 0, lastAt(noted, identity)?.movedAt ?? 0);
   return until === 0 ? null : until;
 }
 
