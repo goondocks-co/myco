@@ -293,6 +293,7 @@ const CASES: Readonly<Record<string, BehaviorCase>> = {
   'storage.plan': {
     consumer: at('core/storage-report.ts', readStorage), notOn: ['bun'], value: () => 'paid', invalid: () => 'enterprise', observe: async (r) => (await readStorage(r.env, NOW)).limit,
   },
+  'decisions.prompt_notes': { value: () => true, invalid: () => 0, observe: async r => (await decisionSwitches(r.env)).prompt_notes },
   'decisions.search_order': { value: () => true, invalid: () => 0, observe: async r => (await decisionSwitches(r.env)).search_order },
   'decisions.first_model': { value: () => 'clef', invalid: () => 'other', observe: async r => (await decisionOrder(r.env))[0] },
   'decisions.same_lesson': { value: () => true, invalid: () => 0, observe: async r => (await decisionSwitches(r.env)).same_lesson },

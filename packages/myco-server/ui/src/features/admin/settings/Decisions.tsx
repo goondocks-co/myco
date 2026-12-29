@@ -3,9 +3,10 @@ import type { SavedDecision, SavedDecisions } from '@goondocks/myco-shared/decis
 import { DECISION_PROVIDER_WORDS, DECISION_TESTS } from '@goondocks/myco-shared/decision-words';
 import { dateTimeWords } from '@goondocks/myco-shared/time-words';
 import type { DecisionUse } from '@goondocks/myco-shared/vocabulary';
-import { Button, EmptyState, ErrorState, FilterPills, LoadingState, Progress, Select, ShowMore } from '../../../design';
+import { ActionLink, Button, EmptyState, ErrorState, FilterPills, LoadingState, Progress, Select, ShowMore } from '../../../design';
 import { useAnswerDecision, useDecisionModels, useDecisions } from '../../../hooks/use-settings';
 import { formatCount } from '../../../lib/format';
+import { projectPath } from '../../../routes/nav';
 import { AdminSection, RowCard } from '../AdminFrame';
 import { FIRST_DECISION_MODEL, groupsOf } from './catalogue';
 import { DecisionModels } from './DecisionModels';
@@ -17,17 +18,29 @@ const ENOUGH_ANSWERS = 20;
 const GONE = 'A record that is no longer here';
 const titleOf = (item: SavedDecision['items'][number]): string => item.title ?? (item.kind === 'card' ? 'A turn in a session' : GONE);
 const percent = (likely: number): string => `${Math.round(likely * 100)}%`;
-const isSearch = (decision: SavedDecision): boolean => decision.use === 'search_order';
+/** What a person is asked of each decision, and what its percentages are of. */
+const ASKED: Readonly<Record<DecisionUse, { question: string; likely: string }>> = {
+  prompt_notes: { question: 'Is this right?', likely: 'the note helps with this prompt' },
+  search_order: { question: 'Is the first result right?', likely: 'the result answers the search' },
+  same_lesson: { question: 'Is this right?', likely: 'the two notes say the same thing' },
+};
+/** What the decision was about, by name. */
+const aboutWords = ({ use, about }: SavedDecision): string => about.text ?? (use === 'prompt_notes' ? 'A prompt in a session' : GONE);
 
 /** What one decision did, in a line. */
 export function outcomeWords(decision: SavedDecision): string {
-  if (!isSearch(decision)) return decision.acted ? 'Saved note. Called a repeat of one already there.' : 'Saved note. Nothing there already said it.';
+  if (decision.use === 'prompt_notes') {
+    const given = decision.items.filter((item) => item.attached === true).length, judged = formatCount(decision.items.length, 'note');
+    return given === 0 ? `Prompt. ${judged} checked, none given.` : `Prompt. ${judged} checked, ${given} given.`;
+  }
+  if (decision.use === 'same_lesson') return decision.acted ? 'Saved note. Called a repeat of one already there.' : 'Saved note. Nothing there already said it.';
   return decision.acted ? `Search. Moved a result from place ${decision.items[0]!.was + 1} to first.` : 'Search. Left the first result where it was.';
 }
 
 /** What was made and what came of it over the last day, for one decision. */
 export function todayWords(use: DecisionUse, today: SavedDecisions['today']): string {
   const { made = 0, acted = 0 } = today.find((row) => row.use === use) ?? {};
+  if (use === 'prompt_notes') return made === 0 ? 'No prompt was checked in the last 24 hours.' : `In the last 24 hours: ${formatCount(made, 'prompt')} checked, ${acted} given a note.`;
   if (use === 'search_order') return made === 0 ? 'No search was checked in the last 24 hours.' : `In the last 24 hours: ${formatCount(made, 'search', 'searches')} checked, the first result changed in ${acted}.`;
   return made === 0 ? 'No saved note was checked in the last 24 hours.' : `In the last 24 hours: ${formatCount(made, 'saved note')} checked, ${acted} called a repeat.`;
 }
@@ -35,8 +48,8 @@ export function todayWords(use: DecisionUse, today: SavedDecisions['today']): st
 function Decision({ decision }: { decision: SavedDecision }) {
   const [open, setOpen] = useState(false);
   const answer = useAnswerDecision();
-  const search = isSearch(decision), about = decision.about.text ?? GONE;
-  const question = search ? 'Is the first result right?' : 'Is this right?';
+  const search = decision.use === 'search_order', about = aboutWords(decision), { session, prompt } = decision.about;
+  const { question, likely } = ASKED[decision.use];
   const say = (verdict: 'right' | 'wrong') => answer.mutate({ id: decision.id, verdict: decision.verdict === verdict ? null : verdict, pick: null });
   return (
     <li className="flex flex-col gap-s2 px-s4 py-s4" data-decision={decision.use}>
@@ -45,6 +58,7 @@ function Decision({ decision }: { decision: SavedDecision }) {
         <span className="t-small text-muted">{dateTimeWords(decision.at)}</span>
       </div>
       <span className="t-small text-muted">{outcomeWords(decision)}</span>
+      {session !== undefined && <span className="t-small"><ActionLink to={projectPath(decision.projectId, `/sessions/${encodeURIComponent(session)}${prompt ? `?turn=${encodeURIComponent(prompt)}` : ''}`)}>{prompt ? 'Open the turn →' : 'Open the session →'}</ActionLink></span>}
       <div role="group" aria-label={`${question} ${about}`} className="flex flex-wrap items-center gap-s2">
         <span className="t-small text-ink-2">{question}</span>
         {(['right', 'wrong'] as const).map((verdict) => (
@@ -68,19 +82,19 @@ function Decision({ decision }: { decision: SavedDecision }) {
           <ol className="flex flex-col gap-s1 t-small text-ink-2">
             {decision.items.map((item, place) => (
               <li key={`${item.kind} ${item.id} ${item.was}`} className="flex items-baseline justify-between gap-s4">
-                <span className="min-w-0 [overflow-wrap:anywhere]">{search ? `${place + 1}. ` : ''}{titleOf(item)}{search && item.was !== place ? ` (was ${item.was + 1})` : ''}</span>
+                <span className="min-w-0 [overflow-wrap:anywhere]">{search ? `${place + 1}. ` : ''}{titleOf(item)}{search && item.was !== place ? ` (was ${item.was + 1})` : ''}{item.attached === true ? ' (given)' : ''}</span>
                 <span className="tabular-nums">{percent(item.likely)}</span>
               </li>
             ))}
           </ol>
-          <p className="t-small text-muted">The percentage is how likely the model found it that {search ? 'the result answers the search' : 'the two notes say the same thing'}. Judged by {DECISION_PROVIDER_WORDS[decision.provider].label}, {decision.model}.</p>
+          <p className="t-small text-muted">The percentage is how likely the model found it that {likely}. Judged by {DECISION_PROVIDER_WORDS[decision.provider].label}, {decision.model}.</p>
         </div>
       )}
     </li>
   );
 }
 
-const SHOWN = [{ value: '', label: 'All' }, { value: 'search_order', label: 'Searches' }, { value: 'same_lesson', label: 'Saved notes' }] as const;
+const SHOWN = [{ value: '', label: 'All' }, { value: 'prompt_notes', label: 'Prompts' }, { value: 'search_order', label: 'Searches' }, { value: 'same_lesson', label: 'Saved notes' }] as const;
 
 function Decided() {
   const [use, setUse] = useState<'' | DecisionUse>('');
@@ -130,7 +144,7 @@ export function Decisions({ rows }: { rows: ReadonlyMap<string, LeafRow> }) {
       <AdminSection id={group.id} title={group.label} description={group.note}>
         <RowCard label={group.label}>
           {group.leaves.map((field) => {
-            const use = field.leaf.slice('decisions.'.length) as keyof typeof DECISION_TESTS;
+            const use = field.leaf.slice('decisions.'.length) as DecisionUse;
             return (
               <div key={field.leaf}>
                 <LeafControl field={field} row={rows.get(field.leaf)} />

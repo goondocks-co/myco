@@ -90,7 +90,7 @@ export const handlePromptContext = contextOperation(async (machine, request) => 
   const [leaves, capabilityOn] = await recallPolicy(machine);
   const served = await composePromptContext(db, { projectId }, leaves, capabilityOn, {
     sessionId, text: (await machine.mask())(text), now, admission, agent: body.agent, ...naming,
-  }, machine.semantic, machine.classifyError, machine.timings);
+  }, machine.semantic, machine.classifyError, machine.timings, machine.notes);
   return served.refusal !== undefined ? machine.refuse(served.refusal) : Response.json({ persisted: true, ...served });
 });
 

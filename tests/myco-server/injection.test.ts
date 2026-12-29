@@ -16,6 +16,17 @@ import { insertSpore } from '@myco-server-worker/db/spores/records.js';
 import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
 import type { ProjectKey } from '@myco-server-worker/read/scope.js';
 import { semanticRecall } from './helpers/semantic-recall.js';
+import { composePromptContext } from '@myco-server-worker/core/recall.js';
+import { promptNotes } from '@myco-server-worker/core/prompt-notes.js';
+import { readDecisionState, recordDecision } from '@myco-server-worker/core/decision/decisions.js';
+import { deploymentSecretStore } from '@myco-server-worker/core/secrets.js';
+import { settingsOperations } from '@myco-server-worker/core/settings-operations.js';
+import { wrappingKeyFromText } from '@myco-server-worker/platform/wrapping-key.js';
+import { callTool } from '@myco-server-worker/mcp/server.js';
+import type { ServerEnv } from '@myco-server-worker/core/adapters.js';
+import { asCaller } from './helpers/capture.js';
+import { issueMemberToken } from './helpers/member-token.js';
+import { byMeaning, searchFixture } from './helpers/search-fixture.js';
 import { catchUpPhase } from '@myco-server-worker/db/projections/catchup.js';
 /** The admission a write by this rig's machine carries; a session no machine holds yet is writable. */
 const admit = (projectId: string, sessionId: string) => sessionWriteAdmission({ projectId, machineId: 'machine_1' }, sessionId);
@@ -213,5 +224,81 @@ describe('the rendered context', () => {
     expect(lines).toBe(served.items.length);
     expect(estimateTokens(served.context)).toBeLessThanOrEqual(INJECTION_BUDGET_TOKENS);
     expect(JSON.parse(rows(sqlite)[0]!.spore_ids as string)).toEqual(served.items.map((i) => i.id));
+  });
+});
+
+/** A server where search finds eight notes and a plan, today's rule takes the nearest, and Jev finds each as likely to help as `likely` says of its line. */
+async function judging(likely: Record<string, number>, options: { key?: boolean; reply?: 'late' | 'refused'; clef?: boolean } = {}) {
+  const f = searchFixture(), scope = { projectId: 'search-a' }, at = 4_000_000_000_000;
+  const near = Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`note-${i}`, 0.95 - i * 0.05]));
+  for (const id of Object.keys(near)) f.spore(id, `The outbox lease, part ${id}`, { agent_line: id });
+  await f.blob('b', 'Renew the outbox lease by hand');
+  f.spilledPlan('the-plan', 'b', { over: { title: 'the-plan' } });
+  await f.index();
+  f.session('driven', { started_at: 1 });
+  f.session('started', { started_at: 1, launch_parent_session_id: 'driven' });
+  f.session('unknown', {});
+  const asked: string[][] = [], bodies = new Map<string, string>(), byClef: unknown[] = [];
+  const env = { ...await byMeaning(f, near), wrappingKey: wrappingKeyFromText(async () => btoa('7'.repeat(32)), 'test'),
+    ...(options.clef ? { includedDecisionModel: async (request: unknown) => { byClef.push(request); return {}; } } : {}),
+    outbound: async (_url: unknown, init: RequestInit) => {
+      const { state, questions } = JSON.parse(String(init.body)) as { state: { notes: { line: string; body: string }[] }; questions: object };
+      asked.push(state.notes.map(({ line }) => line));
+      for (const { line, body } of state.notes) bodies.set(line, body);
+      if (options.reply === 'refused') return new Response('', { status: 500 });
+      if (options.reply === 'late') await new Promise((_, reject) => init.signal!.addEventListener('abort', () => reject(init.signal!.reason)));
+      return Response.json({ model: 'jev-1.16.0', usage: { input_tokens: 1 }, answers: Object.fromEntries(Object.keys(questions).map((id, i) => [id, { type: 'noul', noul: likely[state.notes[i]!.line] ?? 0.1 }])) });
+    } } as unknown as ServerEnv;
+  if (options.key !== false) await deploymentSecretStore(f.db, env.wrappingKey).put('typesafe', 'typesafe-test-key-0123456789abcdefghijkl', 'test', at);
+  const semantic = async () => ({ provider: (await env.embeddingProvider!())!, vectors: env.vectors! });
+  let prompts = 0;
+  /** What the hook gives one prompt of a session: the notes named in the block, in order. */
+  const prompt = async (sessionId: string) => {
+    const kept: Promise<void>[] = [];
+    const { parts, skipped } = await composePromptContext(f.db, scope, { injection: ON, planNudge: false } as Parameters<typeof composePromptContext>[2], true,
+      { sessionId, text: `renew the outbox lease ${prompts += 1}`, promptId: `p${prompts}`, now: at, admission: sessionWriteAdmission({ ...scope, machineId: 'm' }, sessionId) }, semantic, undefined, undefined,
+      promptNotes(env, scope, (record, now) => { kept.push(recordDecision(env, scope, record, now)); }));
+    await Promise.all(kept);
+    return { given: parts.flatMap((part) => part.kind === 'spores' ? [...part.sporeIds, ...part.planIds] : []), skipped };
+  };
+  const preview = async () => {
+    const { tokenId } = await issueMemberToken(f.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, at);
+    return (await callTool(asCaller(env, { kind: 'member', memberId: 'mem_machine_1', machineId: 'machine_1', tokenId }, { ...scope, now: at }), 'myco_cortex', { op: 'prompt_preview', prompt: 'renew the outbox lease' })).result as any;
+  };
+  return { ...f, env, at, asked, bodies, byClef, prompt, preview, decisions: async () => (await settingsOperations.decisions({ env: { ...env, memberId: 'mem_machine_1' }, memberId: 'mem_machine_1', now: at } as Parameters<typeof settingsOperations.decisions>[0], { use: 'prompt_notes', before: null })).decisions };
+}
+
+describe('a decision model chooses where a person drives', () => {
+  it('attaches the two likeliest and nothing else, never one the session was given, keeps what it judged, and previews the same', async () => {
+    const s = await judging({ 'note-6': 0.9, 'the-plan': 0.8, 'note-4': 0.72, 'note-1': 0.69 });
+    const preview = await s.preview();
+    expect(await s.decisions()).toEqual([]);
+    const first = await s.prompt('driven');
+    expect(first.given.sort()).toEqual(['note-6', 'the-plan']);
+    // A plan is judged by how its text opens, also where that text is stored apart.
+    expect(s.bodies.get('the-plan')).toBe('Renew the outbox lease by hand');
+    expect(preview).toMatchObject({ chosen_by: 'decision_model', attached: [{ id: 'note-6' }, { id: 'the-plan' }], judged: [{ id: 'note-6', likely: 0.9, attached: true }, { id: 'the-plan', attached: true }, { id: 'note-4', likely: 0.72, attached: false }, ...Array(6).fill({ attached: false })] });
+    expect((await s.prompt('driven')).given).toEqual(['note-4']);
+    expect(s.asked.at(-1)).not.toContain('note-6');
+    expect(await s.prompt('driven')).toMatchObject({ given: [], skipped: expect.arrayContaining(['spores:none_likely']) });
+    const kept = await s.decisions();
+    expect(kept.map(({ acted, about, items }) => [acted, about.session, about.prompt, items.filter(({ attached }) => attached).map(({ id }) => id)]).sort()).toEqual(
+      [[false, 'driven', 'p3', []], [true, 'driven', 'p1', ['note-6', 'the-plan']], [true, 'driven', 'p2', ['note-4']]]);
+  });
+
+  it('leaves the choice by distance to a session another session started, one whose start is not stored, and a server where Jev does not answer in time', async () => {
+    const byDistance = (await (await judging({}, { key: false })).prompt('driven')).given;
+    expect(byDistance.length).toBeGreaterThan(0);
+    const s = await judging({ 'note-6': 0.9 });
+    expect([(await s.prompt('started')).given, (await s.prompt('unknown')).given, s.asked]).toEqual([byDistance, byDistance, []]);
+    const refused = await judging({ 'note-6': 0.9 }, { reply: 'refused' });
+    expect([(await refused.prompt('driven')).given, refused.asked.length]).toEqual([byDistance, 1]);
+    const late = await judging({ 'note-6': 0.9 }, { reply: 'late' });
+    expect([(await late.prompt('driven')).given, late.asked.length, await late.decisions()]).toEqual([byDistance, 1, []]);
+    // Too late for a prompt is no fault: the same model still answers searches and saved notes.
+    expect((await readDecisionState(late.env, late.at)).answering).toBe('jev');
+    const clef = await judging({}, { key: false, clef: true });
+    clef.sqlite.run(`INSERT INTO deployment_settings(leaf,value,updated_at,updated_by) VALUES('decisions.prompt_notes','true',1,'owner')`);
+    expect([(await clef.prompt('driven')).given, clef.byClef]).toEqual([byDistance, []]);
   });
 });

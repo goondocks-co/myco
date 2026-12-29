@@ -100,11 +100,12 @@ function tooFewCalibrated(calibrated: number): { calibrated: number; minimum: nu
 }
 
 /**
- * What the prompt hook would attach in this Project for `prompt`: the items in order with the score each was chosen by,
+ * What the prompt hook would attach in this Project for `prompt`: who chose, the items in order with how likely or how
+ * near each was,
  * the scored spores left out nearest the cut and why, the block's text and how long the selection took. The prompt is
  * masked first, as the hook's is. Nothing is reserved or recorded as delivered.
  */
-export async function handleCortexPromptPreview(input: ToolInput, { db, key, now, maskText, semantic }: Pick<ToolReader, 'db' | 'key' | 'now' | 'maskText' | 'semantic'>): Promise<unknown> {
+export async function handleCortexPromptPreview(input: ToolInput, { db, key, now, maskText, semantic, notes }: Pick<ToolReader, 'db' | 'key' | 'now' | 'maskText' | 'semantic' | 'notes'>): Promise<unknown> {
   const prompt = input.prompt;
   if (typeof prompt !== 'string' || prompt.length === 0)
     return failure(`Not previewed: op "prompt_preview" needs prompt, the text of one prompt of at most ${PROMPT_PREVIEW_MAX_CHARS} characters. Next call: myco_cortex ${JSON.stringify(PROMPT_PREVIEW_EXAMPLE)}`);
@@ -114,12 +115,14 @@ export async function handleCortexPromptPreview(input: ToolInput, { db, key, now
   const masked = await maskText(prompt);
   const timings = new ContextTimings();
   const started = performance.now();
-  const preview = await previewPromptItems(db, key, leaves.injection, capabilityOn, { prompt: masked, now }, semantic, timings);
+  const preview = await previewPromptItems(db, key, leaves.injection, capabilityOn, { prompt: masked, now }, semantic, timings, notes);
   const tookMs = round(performance.now() - started);
   return {
     project_id: key.projectId,
     recorded: false,
     skipped: preview.skipped,
+    chosen_by: preview.chosenBy,
+    ...(preview.judged === null ? {} : { judged: preview.judged.map(({ item, likely }) => ({ kind: item.kind, id: item.id, line: item.text, likely: round(likely), attached: preview.attached.some(({ kind, id }) => kind === item.kind && id === item.id) })) }),
     attached: preview.attached.map((item, index) => ({ rank: index + 1, kind: item.kind, id: item.id, label: item.label, line: item.text,
       ...(item.score === null ? {} : { mutual_proximity: round(item.score.mp), similarity: round(item.score.similarity) }) })),
     left_out: preview.leftOut.map((item) => ({ id: item.id, reason: item.reason, mutual_proximity: round(item.mp), similarity: round(item.similarity) })),

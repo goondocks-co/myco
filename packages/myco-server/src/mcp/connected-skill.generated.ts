@@ -155,8 +155,8 @@ export const CONNECTED_SKILL = {
     },
     {
       "path": "references/tools.md",
-      "size": 8448,
-      "digest": "sha256:cdcc56e004b08ece0308e7f04efbf795c8d8586384425f045473ed976188611c",
+      "size": 8680,
+      "digest": "sha256:c98384eabe3c8970c30d19fae27d84eceb6667f392fa1a759b8dcad11a9f2655",
       "lines": [
         "# The Myco tool surface",
         "",
@@ -189,7 +189,7 @@ export const CONNECTED_SKILL = {
         "",
         "`instructions` is the one to reach for. It is also how you learn the project id to pass as `project` on a write.",
         "",
-        "`prompt_preview` takes `prompt` (up to 16,384 characters) and runs the selection the prompt hook runs, with no session and nothing recorded as delivered. It answers the attached items in order, each with the score it was chosen by, the spores left out nearest the cut and the rule that stopped each, the block's text, and `skipped` naming the gate that closed when nothing was attached. `too_few_calibrated` means spores matched but the project has too few calibrated spores for any to attach yet; `too_few_calibrated` in the answer gives the count and the minimum. Use it to check why a prompt did or did not bring back a spore.",
+        "`prompt_preview` takes `prompt` (up to 16,384 characters) and runs the selection the prompt hook runs, with no session and nothing recorded as delivered. `chosen_by` says who chose. `decision_model`: a model judged the first ten notes and plans search finds, as it does in a session a person drives, and `judged` gives how likely each is to help; at most two are attached, often none. `distance`: each attached item carries the score it was chosen by, and `left_out` names the spores nearest the cut and the rule that stopped each. The answer also holds the block's text, and `skipped` naming why nothing was attached. `too_few_calibrated` means spores matched but the project has too few calibrated spores for any to attach yet; `too_few_calibrated` in the answer gives the count and the minimum. Use it to check why a prompt did or did not bring back a spore.",
         "",
         "## myco_spores",
         "",

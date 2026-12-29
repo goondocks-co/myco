@@ -4,7 +4,7 @@ import {
 } from '@goondocks/myco-shared/search-types';
 import { fuseWindow } from './search-fusion.js';
 import { bestFirst } from './search-order.js';
-import type { ServerEnv } from './adapters.js';
+import type { RelationalStore, ServerEnv } from './adapters.js';
 import type { AdmittedProjects, ProjectKey } from '../read/scope.js';
 import { type embedding_SemanticSearch as SemanticSearch } from '../read/catalog/embedding.js';
 import { EmbeddingUnavailable } from './embedding/provider.js';
@@ -16,7 +16,7 @@ import {
   type DocumentKind, type SearchRequest,
 } from './search-query.js';
 import { entryKey, knowledgeFirst, matchingPlanDocuments, rankWindow, type KindWindow, type RankedEntry, type RankedWindow } from './search-ranking.js';
-import { pageOfHits, SEARCH_PAGE_BATCH, type PageInput } from './search-hits.js';
+import { admittedEntries, pageOfHits, SEARCH_PAGE_BATCH, type PageInput } from './search-hits.js';
 import { selectSearchWords } from './search-words.js';
 import { resolveSemanticSearch } from './semantic-search.js';
 import { sessionQuietBefore } from './session-quiet.js';
@@ -263,6 +263,25 @@ async function oldestOwners(walk: Walk, kinds: readonly DocumentKind[], ids: rea
     const owned = (plans.get(id) ?? []).filter((plan) => oldest.get(plan) === id).map((plan) => ({ id, plans: [plan] }));
     return owned.sort((x, y) => entryKey(x)[1] - entryKey(y)[1]);
   });
+}
+
+/**
+ * The notes and plans one Project's search ranks for `query`, by words and meaning together, best first and each named
+ * once: only current notes and live plans, in the search's own order, before any decision model's. None where the words
+ * are ones a search refuses.
+ */
+export async function rankedKnowledge(db: RelationalStore, { projectId }: ProjectKey, semantic: SemanticSearch, query: string): Promise<{ kind: 'spore' | 'plan'; id: string }[]> {
+  const request = searchRequest({ query }), projects = [projectId];
+  if (isRefusal(request) || await selectSearchWords(db, projects, request, { probe: true })) return [];
+  const { high } = docIdRange(request.filters);
+  const window = await rankWindow(db, projects, request, { highs: Object.fromEntries(documentKinds(request).map((kind) => [kind, high])) });
+  // Only a session's state is read at the quiet instant, and no session is named here.
+  const input: PageInput = { db, projects, request, scores: null, quietBefore: 0 };
+  const fused = await fuseWindow(input, semantic, query, window);
+  const entries = (typeof fused === 'string' ? window : fused).entries.slice(0, SEARCH_PAGE_BATCH);
+  const admitted = await admittedEntries(input, entries);
+  const named = entries.flatMap((entry) => admitted(entry)).map(({ doc }) => ({ kind: doc.kind === 'spore' ? 'spore' as const : 'plan' as const, id: doc.id }));
+  return [...new Map(named.map((row) => [`${row.kind} ${row.id}`, row])).values()];
 }
 
 class InvalidNearMatchSearch extends Error {

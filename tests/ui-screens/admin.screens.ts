@@ -381,8 +381,8 @@ test.describe('decision models with Jev held, as the owner', () => {
       { id: 'clef', ...DECISION_PROVIDER_WORDS.clef, model: 'clef', standing: 'answering', hold: null },
     ],
     thresholds: [{ use: 'same_lesson', provider: 'jev', model: 'jev-1.16.0', itemsPerRequest: 5, requestsAtOnce: 2, threshold: 0.5, inUse: true },
-      { use: 'prompt_notes', provider: 'clef', model: 'clef', itemsPerRequest: 1, requestsAtOnce: 10, threshold: 0.8, inUse: false }],
-    spend: { since, rows: [{ use: 'prompt_notes', provider: 'clef', model: 'clef', requests: 20, items: 20, inputTokens: 30_000, costUsd: 0.0072, unmeasured: 0 }] },
+      { use: 'prompt_notes', provider: 'jev', model: 'jev-1.16.0', itemsPerRequest: 10, requestsAtOnce: 1, threshold: 0.7, inUse: true }],
+    spend: { since, rows: [{ use: 'search_order', provider: 'clef', model: 'clef', requests: 20, items: 20, inputTokens: 30_000, costUsd: 0.0072, unmeasured: 0 }] },
   };
   const made = { projectId: 'proj_1', at: since, provider: 'jev', model: 'jev-1.16.0', verdict: null, pick: null } as const;
   const item = (id: string, title: string, was: number, likely: number) => ({ kind: 'spore' as const, id, title, was, likely });
@@ -391,8 +391,10 @@ test.describe('decision models with Jev held, as the owner', () => {
       { ...made, id: '00000000-0000-4000-8000-000000000001', use: 'search_order', acted: true, verdict: 'wrong', pick: 1, about: { spore: null, text: 'why does the outbox drain on a lease' },
         items: [item('a', 'Raise the outbox limit when the lease is lost.', 2, 0.91), item('b', 'Check the outbox lease before retrying.', 0, 0.42), item('c', 'Retry a delivery once.', 1, 0.08)] },
       { ...made, id: '00000000-0000-4000-8000-000000000002', use: 'same_lesson', acted: true, about: { spore: 's', text: 'Check the lease before you retry a delivery.' }, items: [item('b', 'Check the outbox lease before retrying.', 0, 0.77)] },
+      { ...made, id: '00000000-0000-4000-8000-000000000003', use: 'prompt_notes', acted: true, about: { spore: null, session: 'driven', prompt: 'p1', text: 'Find out why deliveries stall after a restart' },
+        items: [{ ...item('b', 'Check the outbox lease before retrying.', 3, 0.84), attached: true }, { ...item('c', 'Retry a delivery once.', 0, 0.31), attached: false }] },
     ],
-    before: null, today: [{ use: 'search_order', made: 12, acted: 5 }, { use: 'same_lesson', made: 4, acted: 1 }], agreement: [{ provider: 'jev', model: 'jev-1.16.0', right: 18, answered: 23 }],
+    before: null, today: [{ use: 'prompt_notes', made: 9, acted: 3 }, { use: 'search_order', made: 12, acted: 5 }, { use: 'same_lesson', made: 4, acted: 1 }], agreement: [{ provider: 'jev', model: 'jev-1.16.0', right: 18, answered: 23 }],
   };
 
   for (const { viewport, mode } of SHOT_MATRIX) {
@@ -405,8 +407,9 @@ test.describe('decision models with Jev held, as the owner', () => {
       try {
         const decided = page.locator('#decided');
         await expect(decided).toContainText('Search. Moved a result from place 3 to first.');
-        await decided.getByRole('button', { name: 'Show why' }).first().click();
+        for (let row = 0; row < DECIDED.decisions.length; row += 1) await decided.getByRole('button', { name: 'Show why' }).first().click();
         await expect(decided).toContainText('91%');
+        await expect(decided).toContainText('Check the outbox lease before retrying. (given)84%');
         const section = page.locator('#decision-models');
         await expect(section.getByRole('button', { name: 'Move first: Clef on Workers AI' })).toBeVisible();
         await expect(section.locator('[data-setting="decision-answering"]')).toContainText(STATE.why);
@@ -414,7 +417,7 @@ test.describe('decision models with Jev held, as the owner', () => {
         await expect(section.locator('[data-setting-status="decision-jev"]')).toContainText('it refused the stored key');
         await expect(section.locator('[data-setting="decision-jev"]')).toContainText('the start of each of the first 20 results');
         await expect(section.locator('[data-setting="decision-thresholds"]')).toContainText('A saved note that is already there: 0.5 with jev-1.16.0, 5 in one request, 2 requests at once');
-        await expect(section.locator('[data-setting="decision-thresholds"]')).toContainText('0.8 with clef, 1 in one request, 10 requests at once. Not used yet');
+        await expect(section.locator('[data-setting="decision-thresholds"]')).toContainText('Notes for a prompt: 0.7 with jev-1.16.0, 10 in one request');
         await expect(section.locator('[data-setting="decision-spend"]')).toContainText('$0.0072 for 20 asked');
         await section.getByRole('button', { name: 'Replace TypeSafe key' }).click();
         await expect(page.getByRole('dialog', { name: 'Replace the TypeSafe key' })).toBeVisible();

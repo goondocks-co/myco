@@ -15,13 +15,12 @@ import { asOwnerPut, OWNER_ENV } from './helpers/owner.js';
 const KEY = 'typesafe-test-key-0123456789abcdefghijkl';
 const NOW = 1_800_000_000_000;
 const HOUR = 3_600_000;
-const note = (body: string) => ({ line: 'A note', body });
-const ask = (text: string, count = 1) => ({ use: 'prompt_notes' as const, subject: text, items: Array.from({ length: count }, (_item, index) => note(`${index}: ${text}`)) });
+const ask = (text: string, count = 1) => ({ use: 'search_order' as const, subject: text, items: Array.from({ length: count }, (_item, index) => `${index}: ${text}`) });
 
 interface Sent { model: string; state: Record<string, any>; questions: Record<string, { instructions: string }> }
 /** Scores each item by the number its body starts with, so an answer shows the order it came back in. */
 const answer = (sent: Sent, model?: string) => ({ ...(model === undefined ? {} : { model }), usage: { input_tokens: 1000, output_tokens: 1 },
-  answers: Object.fromEntries(Object.keys(sent.questions).map((id, index) => [id, { type: 'noul', noul: (parseInt((sent.state.notes?.[index] ?? sent.state.note).body, 10) + 1) / 100 }])) });
+  answers: Object.fromEntries(Object.keys(sent.questions).map((id, index) => [id, { type: 'noul', noul: (parseInt(sent.state.passages?.[index] ?? sent.state.passage, 10) + 1) / 100 }])) });
 
 /** A server whose TypeSafe address answers `reply`, on Cloudflare with the included model or self-hosted without one. */
 function server({ included = true, reply = (sent: Sent): Response => Response.json(answer(sent, 'jev-1.16.0')), clef = (sent: Sent): unknown => answer(sent) } = {}) {
@@ -44,18 +43,18 @@ const standings = (state: Awaited<ReturnType<ReturnType<typeof server>['state']>
 describe('decision models', () => {
   it('asks Jev ten items in one request with the stored key, every text masked, and shows the key nowhere', async () => {
     const s = server();
-    const off = { search_order: false, same_lesson: false };
+    const off = { prompt_notes: false, search_order: false, same_lesson: false };
     expect(await decisionSwitches(s.env)).toEqual(off);
     await s.secrets.put('typesafe', KEY, 'test', NOW);
-    expect(await decisionSwitches(s.env)).toEqual({ search_order: true, same_lesson: true });
+    expect(await decisionSwitches(s.env)).toEqual({ prompt_notes: true, search_order: true, same_lesson: true });
     const result = await askDecision(s.env, ask(`${CAPTURE_TEXT}\n${KEY}`, 10), NOW);
     expect(result).toMatchObject({ kind: 'answered', provider: 'jev', model: 'jev-1.16.0', probabilities: Array.from({ length: 10 }, (_item, index) => (index + 1) / 100) });
     expect(s.typesafe.map(({ url, key, body }) => [url, key, body.model, Object.keys(body.questions).length])).toEqual([
       ['https://api.typesafe.ai/v1/systemone', `Bearer ${KEY}`, 'jev-1.16.0', 10]]);
     const [{ body }] = s.typesafe as [typeof s.typesafe[number]];
     const masked = `${MASKED_TEXT}\n${'*'.repeat(KEY.length)}`;
-    expect(body.state.prompt).toBe(masked);
-    expect(body.state.notes[0].body).toBe(`0: ${masked}`.slice(0, 3000));
+    expect(body.state.question).toBe(masked.slice(0, 512));
+    expect(body.state.passages[0]).toBe(`0: ${masked}`.slice(0, 2500));
     const state = await s.state();
     expect(standings(state)).toEqual({ jev: 'answering', clef: 'next' });
     expect(JSON.stringify(state)).not.toContain(KEY);
@@ -75,7 +74,7 @@ describe('decision models', () => {
     await s.secrets.put('typesafe', `${KEY}-replaced`, 'test', NOW + 2);
     expect((await s.state()).answering).toBe('jev');
     await askDecision(s.env, ask(`three ${KEY}-replaced`), NOW + 3);
-    expect(s.typesafe.at(-1)).toMatchObject({ key: `Bearer ${KEY}-replaced`, body: { state: { prompt: `three ${'*'.repeat(`${KEY}-replaced`.length)}` } } });
+    expect(s.typesafe.at(-1)).toMatchObject({ key: `Bearer ${KEY}-replaced`, body: { state: { question: `three ${'*'.repeat(`${KEY}-replaced`.length)}` } } });
     refuses = false;
     expect(await askDecision(s.env, ask('four'), NOW + 3 + HOUR)).toMatchObject({ kind: 'answered', provider: 'jev' });
     expect(standings(await s.state())).toEqual({ jev: 'answering', clef: 'next' });
@@ -90,6 +89,7 @@ describe('decision models', () => {
       [() => { throw new Error('no capacity'); }, { inputTokens: 0, unmeasured: 1 }],
     ] as const) {
       const s = server({ clef: reply });
+      s.sqlite.run(`INSERT INTO deployment_settings(leaf,value,updated_at,updated_by) VALUES('decisions.search_order','true',1,'owner')`);
       expect(await askDecision(s.env, ask('one'), NOW)).toEqual({ kind: 'unanswered', reason: 'provider_failed', provider: 'clef' });
       expect((await s.state()).spend.rows).toMatchObject([{ requests: 1, items: 1, ...used }]);
     }

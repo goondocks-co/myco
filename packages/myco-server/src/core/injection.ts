@@ -25,6 +25,7 @@ import type { ContextTimings, ContextTimingStage } from './context-timing.js';
 import { settledAll } from './settled.js';
 import type { SessionWriteAdmission } from '../ingest/projections.js';
 import { type DeliveredNaming } from '../ingest/prompt-scheme.js';
+import type { JudgedNotes, PromptNotes } from './prompt-notes.js';
 
 /** A prompt shorter than this carries too little to serve against. */
 export const MIN_PROMPT_CHARS = 10;
@@ -103,7 +104,7 @@ export interface InjectionLeaves {
 }
 
 /** Why the selector served nothing. Null means it served what it selected. */
-export type InjectionSkip = 'capability' | 'disabled' | 'short_prompt' | 'zero_max' | 'repeat' | 'duplicate_prompt' | 'unwritable' | 'empty'
+export type InjectionSkip = 'capability' | 'disabled' | 'short_prompt' | 'zero_max' | 'repeat' | 'duplicate_prompt' | 'unwritable' | 'empty' | 'none_likely'
   | 'too_few_calibrated' | 'no_semantic' | 'provider_unavailable';
 
 /** Counts at each selector stage, including matches rejected by the receipt join or metadata post-filter. */
@@ -116,6 +117,8 @@ export interface InjectionCounts {
   planRawMatches: number; planJoined: number; planHits: number;
   planUnserved: number; planEligible: number; planCalibrationFailed: number; planCalibrated: number; planScored: number; planProbable: number; planSeparated: number;
   planRelevant: number; planHydrated: number; budgetKept: number;
+  /** The notes a decision model judged, where it chose. */
+  notesJudged: number;
 }
 
 export const emptyInjectionCounts = (): InjectionCounts => ({
@@ -123,7 +126,7 @@ export const emptyInjectionCounts = (): InjectionCounts => ({
   sporeRawMatches: 0, sporeJoined: 0, sporeHits: 0, sporeRelevant: 0, sporeHydrated: 0,
   sporeCalibrated: 0, sporeScored: 0, sporeProbable: 0, sporeSeparated: 0,
   planRawMatches: 0, planJoined: 0, planHits: 0, planUnserved: 0, planEligible: 0, planCalibrationFailed: 0, planCalibrated: 0,
-  planScored: 0, planProbable: 0, planSeparated: 0, planRelevant: 0, planHydrated: 0, budgetKept: 0,
+  planScored: 0, planProbable: 0, planSeparated: 0, planRelevant: 0, planHydrated: 0, budgetKept: 0, notesJudged: 0,
 });
 
 interface InjectionSelection {
@@ -205,7 +208,11 @@ export interface InjectionItem {
 }
 
 const itemLine = (item: InjectionItem): string => `\n- [${item.id}] (${item.label}) ${oneLine(item.text)}`;
-const isLivePlan = (plan: { status: string }): boolean => currentPlan(plan.status);
+export const isLivePlan = (plan: { status: string }): boolean => currentPlan(plan.status);
+export const sporeItem = (row: { id: string; observationType: string; agentLine: string | null; content: string }): InjectionItem =>
+  ({ kind: 'spore', id: row.id, label: row.observationType, text: row.agentLine ?? row.content });
+export const planItem = (row: Pick<PlanRow, 'planKey' | 'status' | 'title'>): InjectionItem =>
+  ({ kind: 'plan', id: row.planKey, label: `plan: ${row.status}`, text: row.title ?? row.planKey });
 
 /**
  * The items that fit, in the order given.
@@ -251,7 +258,8 @@ export function renderInjectionContext(items: readonly InjectionItem[], more: bo
  * so a caller reports which gate closed rather than an empty answer that could
  * mean any of them.
  *
- * Two pools feed one budget. Spores rank by Mutual Proximity over the semantic
+ * A decision model's judgement of the notes search ranks first is the choice where there is one (`prompt-notes.ts`).
+ * Everywhere else two pools feed one budget. Spores rank by Mutual Proximity over the semantic
  * candidates; live plans require a calibrated pool of at least five embedded
  * plans of any status within the same model.
  * Live plans occupy up to two of the guaranteed item places after the leading
@@ -269,11 +277,18 @@ export async function selectSporesForPrompt(
   input: { sessionId: string; promptHash: string; prompt: string; now: number; admission: SessionWriteAdmission } & Partial<AskNaming>,
   resolveSemantic?: () => Promise<SemanticSearch | null>,
   timings?: ContextTimings,
+  notes?: PromptNotes,
 ): Promise<InjectionSelection> {
-  const choice = await choosePromptItems(db, scope, leaves, capabilityOn, input, resolveSemantic, timings);
+  const choice = await choosePromptItems(db, scope, leaves, capabilityOn, input, resolveSemantic, timings, notes);
   const { counts } = choice;
   const nothing = (skipped: InjectionSkip): InjectionSelection => ({ items: [], context: '', skipped, counts });
-  if (choice.skipped !== null) return nothing(choice.skipped);
+  const keep = (attached: readonly InjectionItem[]) => {
+    if (choice.model !== undefined) notes?.keep?.(choice.model, { sessionId: input.sessionId, promptId: input.promptId ?? null, attached }, input.now);
+  };
+  if (choice.skipped !== null) {
+    keep([]);
+    return nothing(choice.skipped);
+  }
   const { served, planRows } = choice;
 
   const idsOf = (kind: InjectionItem['kind']): string[] => served.filter((i) => i.kind === kind).map((i) => i.id);
@@ -293,6 +308,7 @@ export async function selectSporesForPrompt(
     return nothing(named.length === 0 ? 'repeat' : 'duplicate_prompt');
   }
 
+  keep(served);
   return { items: served, context: renderInjectionContext(served, choice.more), skipped: null, counts, receiptId };
 }
 
@@ -312,20 +328,22 @@ interface Judgement {
  * What a prompt's text selects before anything is recorded: the gate that closed, or the items that fit and what they
  * were chosen from. A selection that scored candidates and kept none keeps how it judged them.
  */
-type PromptChoice = { skipped: InjectionSkip; counts: InjectionCounts; judged?: Judgement } | ({
+type PromptChoice = { /** The decision model's judgement, where it made the choice. */ model?: JudgedNotes } & ({ skipped: InjectionSkip; counts: InjectionCounts; judged?: Judgement } | {
   skipped: null; counts: InjectionCounts;
   /** The items that fit the budget, in the order they render. */
   served: InjectionItem[];
   /** The pool held more than the budget served. */
   more: boolean;
-  planRows: PlanRow[];
-  /** Each selected spore's and plan's score, by id. */
+  planRows: Omit<PlanRow, 'status'>[];
+  /** Each selected spore's and plan's score, by id; none where a decision model chose. */
   scores: Map<string, ItemScore>;
-} & Judgement);
+  judged?: Judgement;
+});
 
 /**
- * The selection one prompt's text makes: the gates, the semantic candidates, the spore and plan selection, hydration and
- * the budget. A session excludes what it was already served; with none, nothing is excluded. Nothing is written.
+ * The selection one prompt's text makes: the gates, then a decision model's choice where it makes one, else the choice by
+ * distance. Both are worked out side by side, so having no judgement costs no more time. A session excludes what it was
+ * already served; with none, nothing is excluded. Nothing is written.
  */
 async function choosePromptItems(
   db: RelationalStore,
@@ -335,6 +353,7 @@ async function choosePromptItems(
   input: { sessionId: string | null; prompt: string; now: number },
   resolveSemantic?: () => Promise<SemanticSearch | null>,
   timings?: ContextTimings,
+  notes?: PromptNotes,
 ): Promise<PromptChoice> {
   const counts = emptyInjectionCounts();
   const nothing = (skipped: InjectionSkip): PromptChoice => ({ skipped, counts });
@@ -345,6 +364,45 @@ async function choosePromptItems(
 
   const semantic = await duringInjection('embed', counts, async () => resolveSemantic?.(), timings, 'embed');
   if (semantic == null) return nothing('no_semantic');
+  const once = embeddingOnce(semantic);
+  const byDistance = chooseByDistance(db, scope, leaves, input, once, counts, timings);
+  if (notes === undefined) return byDistance;
+  const [model, distance] = await Promise.all([notes.judge({ ...input, max: leaves.maxPerPrompt }, once, timings),
+    byDistance.then((choice) => ({ choice }), (error: unknown) => ({ error }))]);
+  if (model === null) {
+    if ('error' in distance) throw distance.error;
+    return distance.choice;
+  }
+  const served = itemsWithinBudget(model.chosen);
+  counts.notesJudged = model.notes.length;
+  counts.budgetKept = served.length;
+  if (served.length === 0) return { skipped: 'none_likely', counts, model };
+  return { skipped: null, counts, model, served, more: model.chosen.length > served.length, scores: new Map(),
+    planRows: model.plans.map((row) => ({ planKey: row.plan_key, title: row.title, sessionId: row.session_id, contentHash: row.content_hash })) };
+}
+
+/** The same search, asking its model for each text once. */
+function embeddingOnce(semantic: SemanticSearch): SemanticSearch {
+  const held = new Map<string, Promise<number[]>>();
+  const embed = (text: string): Promise<number[]> => {
+    const asked = held.get(text) ?? semantic.provider.embed(text);
+    held.set(text, asked);
+    return asked;
+  };
+  return { vectors: semantic.vectors, provider: { modelKey: semantic.provider.modelKey, embed } };
+}
+
+/** The choice by distance: the semantic candidates, the spore and plan selection, hydration and the budget. */
+async function chooseByDistance(
+  db: RelationalStore,
+  scope: ProjectKey,
+  leaves: InjectionLeaves,
+  input: { sessionId: string | null; prompt: string; now: number },
+  semantic: SemanticSearch,
+  counts: InjectionCounts,
+  timings?: ContextTimings,
+): Promise<PromptChoice> {
+  const nothing = (skipped: InjectionSkip): PromptChoice => ({ skipped, counts });
   let values: number[];
   try { values = await duringInjection('embed', counts, () => semantic.provider.embed(input.prompt), timings, 'embed'); }
   catch (error) { if (error instanceof InjectionFailure && error.cause instanceof EmbeddingUnavailable) return nothing('provider_unavailable'); throw error; }
@@ -389,7 +447,7 @@ async function choosePromptItems(
   const bySpore = new Map(hydrated.filter((s) => s.status === 'active').map((s) => [s.id, s]));
   const sporeItems: InjectionItem[] = relevant.flatMap((s) => {
     const row = bySpore.get(s.id);
-    return row === undefined ? [] : [{ kind: 'spore' as const, id: row.id, label: row.observationType, text: row.agentLine ?? row.content }];
+    return row === undefined ? [] : [sporeItem(row)];
   });
   counts.sporeHydrated = sporeItems.length;
 
@@ -413,7 +471,7 @@ async function choosePromptItems(
   counts.planRelevant = planCandidates.length;
   const planRows = await duringInjection('hydrate_plans', counts, () => settledAll(planCandidates.map((h) => getPlan(db, scope, h.id, { summary: true }))), timings, 'hydrate');
   const livePlans = planRows.filter((row): row is PlanRow => row !== null && isLivePlan(row));
-  const planItems: InjectionItem[] = livePlans.map((row) => ({ kind: 'plan' as const, id: row.planKey, label: `plan: ${row.status}`, text: row.title ?? row.planKey }));
+  const planItems: InjectionItem[] = livePlans.map(planItem);
   counts.planHydrated = planItems.length;
 
   const leadingSpores = Math.max(0, INJECTION_MIN_ITEMS - planItems.length);
@@ -424,7 +482,7 @@ async function choosePromptItems(
   if (served.length === 0) return { skipped: counts.sporeHits > 0 && counts.sporeCalibrated < SPORE_MIN_CALIBRATION ? 'too_few_calibrated' : 'empty', counts, judged };
   const similarity = new Map([...sporeHits, ...planHits].map((h) => [h.record_id, h.score]));
   const scores = new Map([...relevant, ...planCandidates].map((s) => [s.id, { mp: s.mp, similarity: similarity.get(s.id) ?? 0 }]));
-  return { skipped: null, counts, served, more: ordered.length > served.length, planRows: livePlans, scores, ...judged };
+  return { skipped: null, counts, served, more: ordered.length > served.length, planRows: livePlans, scores, judged };
 }
 
 /** The most candidates a preview names as left out near the cut. */
@@ -436,8 +494,12 @@ export type LeftOutReason = 'over_budget' | 'not_current' | 'over_max_per_prompt
 /** What a preview answers: the gate that closed or the items in order with their scores, the spores left out nearest the cut and the block's text. */
 export interface PromptPreview {
   skipped: InjectionSkip | null;
+  /** Who chose; null where a gate closed before anything was. */
+  chosenBy: 'decision_model' | 'distance' | null;
   attached: Array<InjectionItem & { score: ItemScore | null }>;
   leftOut: Array<{ id: string; reason: LeftOutReason; mp: number; similarity: number }>;
+  /** The notes a decision model judged, likeliest first, where it made the choice; null where the distances did. */
+  judged: JudgedNotes['notes'] | null;
   /** The probability and separation an attached spore reached; null where nothing was scored or no spore was probable. */
   cut: { probability: number; separation: number | null } | null;
   context: string;
@@ -456,18 +518,21 @@ export async function previewPromptItems(
   input: { prompt: string; now: number },
   resolveSemantic?: () => Promise<SemanticSearch | null>,
   timings?: ContextTimings,
+  notes?: PromptNotes,
 ): Promise<PromptPreview> {
-  const choice = await choosePromptItems(db, scope, leaves, capabilityOn, { ...input, sessionId: null }, resolveSemantic, timings);
+  const choice = await choosePromptItems(db, scope, leaves, capabilityOn, { ...input, sessionId: null }, resolveSemantic, timings, notes);
   const served = choice.skipped === null ? choice.served : [];
-  const judged = choice.skipped === null ? choice : choice.judged;
+  const { judged } = choice;
   const scoring = judged?.scoring ?? null;
   const attachedIds = new Set(served.map((item) => item.id));
   const leftOut = judged === undefined || scoring === null ? [] : scoring.scored.filter((s) => !attachedIds.has(s.id)).slice(0, PREVIEW_NEAR_CUT)
     .map((s) => ({ id: s.id, mp: s.mp, similarity: s.similarity, reason: leftOutReason(s, judged, scoring) }));
   return {
     skipped: choice.skipped,
+    chosenBy: choice.model !== undefined ? 'decision_model' : judged !== undefined ? 'distance' : null,
     attached: choice.skipped === null ? served.map((item) => ({ ...item, score: choice.scores.get(item.id) ?? null })) : [],
     leftOut,
+    judged: choice.model?.notes ?? null,
     cut: scoring === null ? null : { probability: scoring.probability, separation: Number.isFinite(scoring.separation) ? scoring.separation : null },
     context: choice.skipped === null ? renderInjectionContext(served, choice.more) : '',
     counts: choice.counts,

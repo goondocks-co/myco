@@ -3,7 +3,7 @@ import type { ServerMask } from '../adapters.js';
 
 /** How much of a text is sent: its start, and its end where `tail` is above zero. */
 interface Clip { head: number; tail: number }
-interface DecisionQuestion {
+export interface DecisionQuestion {
   /** The question about the item named by `path`. */
   instructions: (path: string) => string;
   criteria: { true: string; false: string };
@@ -11,6 +11,8 @@ interface DecisionQuestion {
   maxItems: number;
   /** How long the question may take, across all its requests. */
   timeoutMs: number;
+  /** Set where the limit is shorter than a sound provider can need: an answer too late for this question then holds the provider for no other. */
+  lateIsNoFault?: true;
   /** The text every item is judged against. */
   subject: { name: string; clip: Clip };
   /** An item is one text, or several named ones. */
@@ -26,7 +28,9 @@ export const DECISION_QUESTIONS = {
       false: 'The note is about the same project or a neighbouring topic but does not bear on what this prompt asks for, or the prompt does not say what the work is.',
     },
     maxItems: 10,
-    timeoutMs: 10_000,
+    // Half of Jev's answers came within 150 ms and 95 in 100 within 470 ms; a prompt's own wait is 800 ms.
+    timeoutMs: 500,
+    lateIsNoFault: true,
     subject: { name: 'prompt', clip: { head: 4000, tail: 2000 } },
     item: { one: 'note', many: 'notes', fields: { line: { head: 1000, tail: 0 }, body: { head: 3000, tail: 0 } } },
   },
@@ -100,15 +104,17 @@ export const DECISION_MODELS: Readonly<Record<DecisionProvider, DecisionModel>> 
   },
 };
 
-/** The probability at which a question counts as yes, each measured with the model and request shape above. A use that only orders its items has none. */
+/** The probability at which a question counts as yes, each measured with the model and request shape above. A use that only orders its items has none; where a use has limits, a provider without one is not asked it. */
 const YES_AT: Readonly<Partial<Record<DecisionUse, Readonly<Partial<Record<DecisionProvider, number>>>>>> = {
-  prompt_notes: { clef: 0.8 },
+  prompt_notes: { jev: 0.7 },
   same_lesson: { jev: 0.5, clef: 0.3 },
 };
 /** The uses something in this release acts on. */
-const IN_USE: ReadonlySet<DecisionUse> = new Set<DecisionUse>(['search_order', 'same_lesson']);
+const IN_USE: ReadonlySet<DecisionUse> = new Set<DecisionUse>(['prompt_notes', 'search_order', 'same_lesson']);
 
 export const decisionThreshold = (use: DecisionUse, provider: DecisionProvider): number | undefined => YES_AT[use]?.[provider];
+/** Whether a provider's answer to this question can be acted on. */
+export const decisionMeasured = (use: DecisionUse, provider: DecisionProvider): boolean => YES_AT[use] === undefined || decisionThreshold(use, provider) !== undefined;
 
 export const DECISION_THRESHOLDS = decisionUse.values.flatMap((use) => decisionProvider.values.flatMap((provider) => {
   const threshold = decisionThreshold(use, provider), { model, shape } = DECISION_MODELS[provider];

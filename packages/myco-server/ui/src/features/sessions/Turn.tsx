@@ -399,7 +399,7 @@ function Contribution({ label }: { label: string }) {
 const SKIP_WORDS: Record<string, string> = {
   capability: 'Project context is turned off', notification: 'This prompt is a task notification', repeat: 'Context already prepared',
   'spores:disabled': 'Spore suggestions are turned off', 'spores:short_prompt': 'Prompt too short to match',
-  'spores:empty': 'No relevant memories found', 'spores:too_few_calibrated': 'Too few memories yet to judge relevance', 'spores:repeat': 'Relevant memories already served',
+  'spores:empty': 'No relevant memories found', 'spores:none_likely': 'No note was likely to help with this prompt', 'spores:too_few_calibrated': 'Too few memories yet to judge relevance', 'spores:repeat': 'Relevant memories already served',
   'spores:zero_max': 'Memory limit is zero', 'spores:capability': 'Project context is turned off',
   'spores:no_semantic': 'Memory search is not configured', 'spores:provider_unavailable': 'Memory search is unavailable',
   'plan-nudge:off': 'Plan reminder is turned off', 'plan-nudge:no_intent': 'No planning request',
@@ -432,6 +432,7 @@ function selectionWords(answer: PromptAnswer): string | null {
   const matches = (selection.sporeRawMatches ?? 0) + (selection.planRawMatches ?? 0);
   const relevant = (selection.sporeRelevant ?? 0) + (selection.planUnserved ?? 0);
   const served = selection.budgetKept ?? 0;
+  if ((selection.notesJudged ?? 0) > 0) return `${count(selection.notesJudged!, 'note')} judged, ${served === 0 ? 'none' : served} selected`;
   if (matches === 0) return null;
   if (answer.failures.length > 0) return count(matches, 'match', 'matches') + ', lookup incomplete';
   if (relevant === 0) return count(matches, 'match', 'matches') + ', none relevant enough';

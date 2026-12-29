@@ -36,6 +36,7 @@ import { rows } from '../db/index.js';
  */
 import type { CaptureMask, ErrorClassifier, RelationalStore } from './adapters.js';
 import type { ContextTimings } from './context-timing.js';
+import type { PromptNotes } from './prompt-notes.js';
 import { INJECTION_LEAVES, InjectionFailure, emptyInjectionCounts, injectionLeaves, selectSporesForPrompt, type AskNaming, type InjectionCounts, type InjectionLeaves, type InjectionSkip } from './injection.js';
 import type { embedding_SemanticSearch as SemanticSearch } from '../read/catalog/embedding.js';
 import { INSTRUCTIONS_TEMPLATE_LEAF, settingTexts } from './settings.js';
@@ -346,6 +347,7 @@ export async function composePromptContext(
   resolveSemantic?: () => Promise<SemanticSearch | null>,
   classifyError?: ErrorClassifier,
   timings?: ContextTimings,
+  notes?: PromptNotes,
 ): Promise<PromptContext> {
   const naming: AskNaming = { promptId: input.promptId ?? null, scopeReason: input.scopeReason ?? null, askProtocol: input.askProtocol ?? 'legacy', askedAt: input.askedAt ?? null };
   const identity = { projectId: scope.projectId, sessionId: input.sessionId, promptId: naming.promptId };
@@ -369,7 +371,7 @@ export async function composePromptContext(
       prompt: input.text,
       now: input.now,
       admission: input.admission,
-    }, resolveSemantic, timings).catch((error: unknown) => {
+    }, resolveSemantic, timings, notes).catch((error: unknown) => {
       if (error instanceof InjectionFailure) counts = error.counts;
       throw error;
     });

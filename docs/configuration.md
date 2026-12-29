@@ -39,14 +39,15 @@ An entry reads **Not tried yet** until it has been tested or has done a job. A l
 
 ### Decisions
 
-Myco makes some small judgments with a decision model: a small, fast model that answers a yes-or-no question about a text. Two are made this way, each with its own switch. Until you choose, both are on only where a **TypeSafe key** is stored.
+Myco makes some small judgments with a decision model: a small, fast model that answers a yes-or-no question about a text. Three are made this way, each with its own switch. Until you choose, each is on only where a **TypeSafe key** is stored.
 
+- **Choose the notes a prompt gets**: when a person writes a prompt, Myco checks the first ten notes and plans search finds for it, and gives the agent up to two that will help, or none. Only Jev is asked. Where it can't answer in time, and in a session that another session started, notes are picked by closeness.
 - **Put the best search result first**: when you or an agent searches, Myco checks the first 20 results (10 when Clef is asked) and moves up the ones that answer the question. A search across every project matches words only and is not checked.
 - **Spot a note that is already there**: when an agent saves a note, Myco says which of the closest notes already says the same thing. It never changes or removes a note.
 
 Under each switch is what it did in the last 24 hours, and how it did when it was tested.
 
-**What Myco decided** lists each decision for 14 days. **Show why** gives the results or notes it compared and how likely the model found each. Call a decision **Right** or **Wrong**; for a search you called wrong, choose which result should have been first. Choosing the same answer again takes it back. The decisions you answer are kept as tests until then. They stay on your server, and an answer never changes a note or a search by itself.
+**What Myco decided** lists each decision for 14 days. **Show why** gives the results or notes it compared, how likely the model found each and, for a prompt, which it was given. Call a decision **Right** or **Wrong**; for a search you called wrong, choose which result should have been first. Choosing the same answer again takes it back. The decisions you answer are kept as tests until then. They stay on your server, and an answer never changes a note or a search by itself.
 
 **What your answers show** says how often you called each model's decisions right, once you have answered 20.
 

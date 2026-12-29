@@ -2,7 +2,7 @@ import type { RelationalStore } from '../../core/adapters.js';
 import { registeredObjectKeySql } from '../storage/registered-object-key.js';
 import { processedResourceProofSql } from '../processed-resources.js';
 import { notTombstonedSql } from '../session-read-model.js';
-import { first, read, write } from '../index.js';
+import { first, read, rows, write } from '../index.js';
 import { PAST_PLAN_STATUSES, supersededColumnsSql } from './resolution.js';
 
 /** One plan in full: its body, the object key of a body spilled to a blob once its processing is proven, and its stored progress. */
@@ -73,3 +73,13 @@ const SET_STATUS = write<[status: string, by: string, now: number, project: stri
 export async function writePlanStatus(db: RelationalStore, edit: { projectId: string; planKey: string; status: string; by: string; now: number }): Promise<boolean> {
   return (await first(db, SET_STATUS.bind(edit.status, edit.by, edit.now, edit.projectId, edit.planKey))) !== null;
 }
+
+/** What a plan is and how its text opens; a body stored apart opens with the first chunk search holds of it. */
+export interface PlanOpeningRow { plan_key: string; title: string | null; status: string; session_id: string; content_hash: string | null; opening: string | null }
+const OPENINGS = read<[project: string, plans: string, chars: number], PlanOpeningRow>({ name: 'planDetail.openings',
+  sql: `SELECT p.plan_key,p.title,p.status,p.session_id,p.content_hash,substr(COALESCE(p.content,(SELECT d.body FROM search_blob_refs r
+      CROSS JOIN search_documents d ON d.project_id=r.project_id AND d.kind='chunk' AND d.source_key=json_array(r.blob_key,0)
+      WHERE r.project_id=p.project_id AND r.plan_key=p.plan_key AND r.blob_key=p.blob_key)),1,?3) AS opening
+    FROM json_each(?2) j CROSS JOIN plans p ON p.project_id=?1 AND p.plan_key=j.value WHERE ${SHOWN}` });
+export const planOpenings = (db: RelationalStore, projectId: string, planKeys: readonly string[], chars: number): Promise<PlanOpeningRow[]> =>
+  rows(db, OPENINGS.bind(projectId, JSON.stringify(planKeys), chars));
