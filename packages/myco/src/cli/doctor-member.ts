@@ -475,10 +475,13 @@ export function checkAutomaticUpdate(mycoHome: string): DoctorCheck {
   };
   const outcome = state?.lastOutcome.kind === 'adopted' && !setupFailed && state.lastOutcome.reason !== undefined
     ? { kind: 'adopted' as const, version: state.lastOutcome.version, reason: 'agent setup has since been checked; see individual agent status' } : state?.lastOutcome;
+  // A runner's update, or one made by hand from a package, installs a version the last check does not know of.
+  const looked = state?.lastOutcome.version, running = getPluginVersion();
+  const since = looked === undefined || state?.lastOutcome.kind === 'rolled-back' || looked === running ? '' : `; ${running} is installed now`;
   return {
     name: 'Automatic update', fixable: false,
     status: state === null ? 'info' : setupFailed || setupPending || ['failed', 'rolled-back'].includes(state.lastOutcome.kind) ? 'warn' : 'ok',
     detail: state === null ? 'not checked yet; the next helper pass with enough time checks for an update'
-      : `${new Date(state.lastAttemptAt).toISOString()}: ${automaticUpdateWords(outcome ?? state.lastOutcome)}${setupPending ? refreshHint : ''}`,
+      : `${new Date(state.lastAttemptAt).toISOString()}: ${automaticUpdateWords(outcome ?? state.lastOutcome)}${since}${setupPending ? refreshHint : ''}`,
   };
 }

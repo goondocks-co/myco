@@ -40,7 +40,7 @@ export const upToDate = (state: ServerUpdateState, now: number): boolean =>
 
 /** When the server's machine last looked for a release, on which channel, and what it found. */
 function lookedWords(state: ServerUpdateState, { machine, now }: Pick<RequestNames, 'machine' | 'now'>): string {
-  const look = state.lastLook, who = sentence(machine ?? OPERATOR);
+  const look = state.lastLook, who = machine ?? sentence(OPERATOR);
   if (state.operator === null) return 'No machine looks for newer releases.';
   if (look == null) return `When ${machine ?? OPERATOR} last looked for a newer release isn’t known.`;
   if (!onChannel(state)) return `${who} last looked ${agoWords(look.at, now)}, on the ${String(look.channel)} channel. What is out on this one isn’t known yet.`;

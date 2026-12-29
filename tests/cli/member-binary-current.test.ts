@@ -192,6 +192,14 @@ it.each([false, true])('an adopted version refreshes in the same pass; peer clai
   if (peer) expect(fs.readFileSync(config, 'utf8')).toBe(before);
 });
 
+it('the doctor names the version installed since the last look', async () => {
+  await attemptAutomaticUpdate(home, now, async () => ({ kind: 'already-current', version: FROM, reason: 'current' }), async () => {});
+  setPluginVersion(FROM);
+  expect(checkAutomaticUpdate(home).detail).toEndWith(`up to date at ${FROM} (current)`);
+  setPluginVersion(TO);
+  expect(checkAutomaticUpdate(home)).toMatchObject({ status: 'ok', detail: expect.stringContaining(`${TO} is installed now`) });
+});
+
 it('restores an expired post-check without marking the release as broken', async () => {
   const stage = path.join(root, 'deadline-release');
   fs.mkdirSync(stage);
