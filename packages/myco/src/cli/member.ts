@@ -60,6 +60,7 @@ import { admitMemberServerUrl, memberServerDialUrl, MEMBER_SERVER_URL_RULE } fro
 import { clearJoinRefusals } from '../member/join-code.js';
 import { refreshMemberCredential, type RefreshReport } from '../member/refresh.js';
 import { repairRefusedRenewals } from '../member/renewal-repair.js';
+import { onlyTheseRepositories } from './signed-in-servers.js';
 import { RENEWAL_REPAIR_VERB } from '../member/refresh-setup.js';
 import { readRefusedHook, REFUSED_HOOK_KINDS, refusedHookAdvice, refusedHookWords } from '../member/refused-hooks.js';
 import { clearMissingMembership, listMissingMembershipsResult, pruneMissingMemberships, readMissingMembership, readMissingMembershipResult, type MissingMembershipRecord } from '../member/no-membership.js';
@@ -1900,7 +1901,7 @@ export function runMcpHeaders(args: readonly string[], deps: MemberCliDeps = {})
 async function repairRenewals(mycoHome: string, deadline: number, deps: MemberCliDeps): Promise<void> {
   const out = deps.stdout ?? console.log;
   const { notices, unchecked } = await repairRefusedRenewals(mycoHome, { fetch: deps.fetch, now: deps.now ?? Date.now, budget: deadlineBudget(deadline) });
-  for (const notice of notices) out(notice);
+  for (const { serverUrl, notice } of notices) out(`${notice}${onlyTheseRepositories(serverUrl, mycoHome, deps)}`);
   for (const serverUrl of unchecked) out(`Token renewal for ${serverUrl} could not be checked this time. Run \`myco update\` again to check it.`);
 }
 

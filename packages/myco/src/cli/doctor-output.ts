@@ -38,13 +38,13 @@ function shortDetail(check: DoctorCheck): string {
 }
 
 /** Details retain every check; the default lists attention and healthy totals by kind. */
-export function doctorOutput(checks: readonly DoctorCheck[], options: { all: boolean }): string[] {
+export function doctorOutput(checks: readonly DoctorCheck[], options: { all: boolean; /** Lines on the servers this home is signed in to, where there are several. */ servers?: readonly string[] }): string[] {
   const visible = checks.filter(check => check.name !== 'Capture backlog' && !check.detailOnly);
   const shown = options.all ? checks : visible;
   const failed = shown.filter(check => check.status === 'fail').length;
   const warned = shown.filter(check => check.status === 'warn').length;
   const unchecked = checks.filter(check => check.status === 'not-checked').length;
-  const lines = [`myco doctor (member): ${failed + warned === 0 ? 'nothing needs attention' : `${failed + warned} ${failed + warned === 1 ? 'check needs' : 'checks need'} attention (${failed} failed, ${warned} ${warned === 1 ? 'warning' : 'warnings'})`}`];
+  const lines = [`myco doctor (member): ${failed + warned === 0 ? 'nothing needs attention' : `${failed + warned} ${failed + warned === 1 ? 'check needs' : 'checks need'} attention (${failed} failed, ${warned} ${warned === 1 ? 'warning' : 'warnings'})`}`, ...(options.servers ?? []).map(line => `  ${oneLine(line)}`)];
   if (options.all) {
     for (const check of checks) {
       const summary = oneLine(shortDetail(check));

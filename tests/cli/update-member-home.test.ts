@@ -13,7 +13,7 @@ import { run as runMember, runProvision } from '@myco/cli/member.js';
 import { unboundedBudget } from '@myco/member/budget.js';
 import { refreshMembership } from '@myco/member/refresh.js';
 import { run } from '@myco/cli/update.js';
-import { readDeploymentMembership, writeDeploymentMembership } from '@myco/member/registry.js';
+import { readDeploymentMembership, writeDeploymentMembership, REGISTRY_VERSION, writeRegistryEntry } from '@myco/member/registry.js';
 import { readProvisionRecord, recordProvision } from '@myco/symbionts/member-provision-record.js';
 import { claimSubsystem, readClaim, resolveClaimsHome, SYMBIONT_CONFIG_SUBSYSTEM } from '@myco/member/subsystem-claim.js';
 
@@ -92,6 +92,13 @@ describe('repairing refused renewals', () => {
   const recovered = () => held.filter(serverUrl => readDeploymentMembership(serverUrl, home)?.token === SUCCESSOR);
   beforeEach(async () => { member(held[1]!); for (const serverUrl of held) await refusedRenewal(serverUrl); });
 
+  it('says which repositories a server that refuses this machine is about, where it is signed in to others', async () => {
+    writeRegistryEntry({ version: REGISTRY_VERSION, projectId: 'proj_1', serverUrl: held[1]!, token: 'B'.repeat(43), root: '/work/diary', machineId: 'm1', joinedAt: 1, updatedAt: 1 }, { mycoHome: home });
+    for (const serverUrl of held) await refusedRenewal(serverUrl);
+    const said = await repair(['repair-renewals'], { terminal: true, fetch: async () => new Response(null, { status: 401 }) });
+    expect(said.find((line) => line.includes(`not being delivered to ${held[1]}`))).toEndWith(' This is only about /work/diary.');
+    expect(said.find((line) => line.includes(`not being delivered to ${held[0]}`))).toEndWith(' No repository here sends to it.');
+  });
   for (const [change, next] of [['a membership due for ordinary renewal', { expiresAt: 1 }], ['a replay another build met', { refreshTerminal: true, refreshTerminalReason: 'replayed', refreshTerminalBy: 'another' }],
     ['an expiry another build met', { refreshTerminal: true, refreshTerminalReason: 'refused', refreshTerminalBy: 'another' }]] as const) it(`asks nothing of a Deployment that came to hold ${change} during the pass`, async () => {
     await repair(['repair-renewals'], { fetch: async (input, init) => {

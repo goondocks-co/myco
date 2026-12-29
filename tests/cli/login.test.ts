@@ -107,8 +107,11 @@ describe('myco login', () => {
 
     // A new default says how to move it, and a login that is lost moves it to no other server.
     out.length = 0;
-    expect(await run([await link('u'), '--default'], cli)).toBe(true);
+    expect(await run([await link('u'), '--default'], { ...cli, terminal: true })).toBe(true);
     expect(out.join('\n')).toContain('still sends its sessions to https://s. To send them to https://u instead, run `myco member join https://u` in it.');
+    // Signed in to several, the person is told each one: who sends there, and which one new repositories join.
+    expect(out.slice(-3)).toEqual(['This computer is signed in to 2 servers. Each repository sends to one of them:',
+      `  https://s: 1 repository (${fs.realpathSync(root)})`, '  https://u: no repository yet; new repositories join this one']);
     fs.rmSync(deploymentPath('https://s', home));
     const sentToS = /sent its sessions to https:\/\/s.*`myco login https:\/\/s` first.*`myco member join https:\/\/u`/;
     expect(await joins()).toBeUndefined();
