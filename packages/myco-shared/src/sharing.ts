@@ -11,7 +11,7 @@ export const SHARING_TEXT: readonly SharingPart[] = [
     title: 'What your computer sends',
     points: [
       'For each repository connected to this server: your prompts, your agent’s replies, what its tools did, the full session transcript, images you attach, the start of text files your prompts name, plans, and the folder, branch and commit you worked in. Earlier sessions from that repository can be sent too.',
-      'For a repository it finds but has not connected: the folder’s name, the names of up to three folders around it, its Git address and which sessions are waiting, so it can be connected.',
+      'For a repository it finds but has not connected: the folder’s name, the names of up to three folders around it, its Git address and how many sessions are waiting, so it can be connected.',
       'About the computer itself: its name, its operating system and which coding agents are set up on it.',
       'Myco hides the secrets it recognizes in text before sending. It can miss some, and it does not look inside images.',
     ],
@@ -20,7 +20,7 @@ export const SHARING_TEXT: readonly SharingPart[] = [
     title: 'Who can read it',
     points: [
       'Everyone in the project and this server’s administrators: your conversations with their images, files and plans, their summaries, and what Myco learned from them.',
-      'This server’s administrators: your computers and the repositories they found.',
+      'This server’s administrators: your computers. The repositories they found but have not connected are listed to you alone.',
       'Only you, in Myco: your raw transcripts. Whoever runs the server controls where they are stored.',
       'The computers that do Myco’s work for this server, the AI services it uses, and outside agents an administrator gives access to a project.',
     ],
