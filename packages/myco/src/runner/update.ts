@@ -558,7 +558,8 @@ async function releases(channel: ReleaseChannel, currentVersion: string, etag: s
     const eligible = targetVersion === undefined ? all : all.filter(release => release.tag_name === `myco/v${targetVersion}`);
     const { release, ...held } = chooseRelease(eligible, { channel, currentVersion, triple, bounds });
     if (release !== null || batch.length < 100) {
-      return { refs: release === null ? null : resolveAssetRefs(release, triple), etag: firstEtag, unchanged: false, ...held };
+      // An unchanged first page says nothing of a later one.
+      return { refs: release === null ? null : resolveAssetRefs(release, triple), etag: page === 1 ? firstEtag : undefined, unchanged: false, ...held };
     }
   }
   throw new Error(`GitHub release discovery exceeded ${MAX_RELEASE_PAGES} pages`);

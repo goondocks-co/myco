@@ -473,6 +473,6 @@ async function updateRunnerIdle(serverUrl: string, checkOnly: boolean, deps: Run
   // An earlier update's result says nothing of this one.
   const receipt = status.lastResult?.requestId === request ? status.lastResult : undefined;
   summary('runner update result', undefined, receipt === undefined ? status.currentVersion : undefined);
-  out(receipt === undefined ? 'Update check deferred; check runner status for the next check.' : `${receipt.result}: ${receipt.fromVersion} → ${receipt.toVersion}${receipt.reason === undefined ? '' : ` (${receipt.reason})`}`);
+  out(receipt === undefined ? 'Not updated yet: Myco is still busy with this installation. Run the same command again in a minute.' : `${receipt.result}: ${receipt.fromVersion} → ${receipt.toVersion}${receipt.reason === undefined ? '' : ` (${receipt.reason})`}`);
   return receipt?.result === 'no_update' || receipt?.result === 'updated';
 }

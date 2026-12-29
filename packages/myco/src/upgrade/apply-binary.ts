@@ -246,7 +246,7 @@ export async function stageBinary(
 
   // --- 1 + 2: download and VERIFY, all BEFORE creating versions/<v>/ ---
   try {
-    await deps.download(refs.assetUrl, tempPath, undefined, params.signal);
+    // The sums come first: without them the program is not worth downloading.
     await deps.download(refs.sha256sumsUrl, tempSums, undefined, params.signal);
 
     const sumsText = fs.readFileSync(tempSums, 'utf-8');
@@ -260,6 +260,7 @@ export async function stageBinary(
       };
     }
 
+    await deps.download(refs.assetUrl, tempPath, undefined, params.signal);
     const actual = await deps.computeSha256(tempPath);
     params.signal?.throwIfAborted();
     if (actual.toLowerCase() !== expected.toLowerCase()) {
