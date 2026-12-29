@@ -72,6 +72,7 @@ describe('removing a Project', () => {
     const bound = await issueMemberToken(r.db, { memberId: 'mem_machine_2', machineId: 'machine_2' }, Date.now());
     r.sqlite.run("UPDATE member_credentials SET rotates=0,purpose='sandbox',bound_project_id='proj_1',source_enrollment_id='e' WHERE id=?", [bound.tokenId]);
     await r.ask('POST', `${PROJECT}/grants`, { label: 'reviewer' });
+    r.sqlite.run(`INSERT INTO decision_records(id,project_id,decided_at,decision_use,provider,model,question,items,acted) VALUES('d1','proj_1',1,'search_order','jev','m','typed by a person','[]',1)`);
     r.sqlite.run(`INSERT INTO canopy_maps(project_id,revision,artifact,input_hash,repository_url,repository_branch,repository_commit,source_run_id,generated_at)
       VALUES('proj_1','r','map','h','https://${REMOTE}','main','c','run',1)`);
     await r.archive();
@@ -81,6 +82,7 @@ describe('removing a Project', () => {
     expect(r.sqlite.query('SELECT revoked_at IS NOT NULL AS ended FROM external_grants').all()).toEqual([{ ended: 1 }]);
     expect(r.sqlite.query('SELECT binding_ended_at IS NOT NULL AS ended FROM member_credentials WHERE id=?').get(bound.tokenId)).toEqual({ ended: 1 });
     expect(r.sqlite.query('SELECT 1 FROM canopy_maps').all()).toEqual([]);
+    expect(r.sqlite.query('SELECT 1 FROM decision_records').all()).toEqual([]);
     // A machine that was told to connect the folder to the removed Project finds the next one by its address.
     const met = await r.member('/members/projects/resolve', { rootKey: root, label: 'widgets', remote: `https://${REMOTE}` }, 'proj_2');
     expect(met.projectId).toBeString();

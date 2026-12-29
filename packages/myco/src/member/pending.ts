@@ -40,6 +40,7 @@ import { recordedOwners, waitsForAnother, type Login, type Owner } from './sessi
 import { adoptPendingTranscript } from './transcript-routing.js';
 import { isRoutedSpoolNamespace } from './routing.js';
 import { rootKeyMatches, rootKeysFor } from './auto-join.js';
+import { keptForAnother } from './git-folders.js';
 
 export const PENDING_DIRNAME = 'pending';
 /** How long the Deployment answers that a repository does not join before its capture is discarded. */
@@ -869,13 +870,14 @@ export function observeHeldCapture(mycoHome: string, serverUrl?: string): { held
   return { held: [...held.values()].map(({ ids: _, ...one }) => one), unreadable };
 }
 
-function pendingNamesRoot(root: string, rootKey: string, meta: Pick<PendingMeta, 'root'>, dir: string, mycoHome: string,
+/** Whether what is held here is of the repository at `root`, and not of one that was there before it. */
+function pendingNamesRoot(root: string, rootKey: string, meta: Pick<PendingMeta, 'root'> & { createdAt?: number }, dir: string, mycoHome: string,
   identity = canonicalRootIdentity(root), keyMatches = rootKeyMatches(rootKey, root, mycoHome)): boolean {
   const matches = canonicalRootIdentity(meta.root) === identity;
   if ((matches && !rootKeyMatches(rootKey, meta.root, mycoHome)) || (!matches && keyMatches)) {
     throw new Error(`Pending capture identity unavailable; held capture kept for review: ${dir}`);
   }
-  return matches;
+  return matches && (meta.createdAt === undefined || !keptForAnother(root, meta.createdAt, mycoHome));
 }
 
 function readPendingRoot<T>(root: string | undefined, rootKey: string, dir: string, home: string, read: () => T): T | undefined {

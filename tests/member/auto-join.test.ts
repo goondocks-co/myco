@@ -21,6 +21,7 @@ import { readMissingMembership } from '@myco/member/no-membership.js';
 import { appendPending, expirePending, listPending, PENDING_MAX_RECORDS, PENDING_TTL_MS, pendingDir, pendingSpool, recordJoinEvidence } from '@myco/member/pending.js';
 import { acquireRegistryLock, readRegistryEntry, readDeploymentMembership, REGISTRY_VERSION, writeDeploymentMembership, writeRegistryEntry } from '@myco/member/registry.js';
 import { MemberSpool } from '@myco/member/spool.js';
+import { resolveCredential } from '@myco/member/credential.js';
 import { mintId, promptEvent, sessionStartEvent } from '@myco/member/envelope.js';
 import { observeSetupStatus } from '@myco/setup/observe.js';
 import { renderSetupStatus } from '@myco/cli/setup-status.js';
@@ -36,7 +37,7 @@ import { memberTranscriptRoutingKey } from '@myco/member/transcript-routing.js';
 import {  } from '@myco-server-worker/ingest/parse.js';
 import { run as runMemberCli } from '@myco/cli/member.js';
 import { run as logout } from '@myco/cli/logout.js';
-import { memberRig, tempMycoHome, TEST_MACHINE_ID, type MemberRig } from './helpers/server.js';
+import { memberRig, tempMycoHome, TEST_MACHINE_ID, TEST_PROJECT_ID, type MemberRig } from './helpers/server.js';
 import { recordingFetch, runHelperHere, runHookWithHookRows as runHook } from './helpers/hooks.js';
 
 const SERVER_URL = 'https://member-test.invalid';
@@ -666,6 +667,59 @@ describe('a repository whose folder is renamed or moved', () => {
     try { noteRepositoryFolders(mycoHome); } finally { refresh.lock.release(); }
     noteRepositoryFolders(mycoHome);
     expect(await prompt(moveTo(root, 'journal'), 'sess-1').then(() => listPending({ mycoHome, now: Date.now() }).length)).toBe(0);
+  });
+
+  it('is not given what was held for the repository that was at its new place', async () => {
+    const work = repository(repos(''), 'work', null), diary = repository(repos(''), 'diary', null);
+    writeRegistryEntry({ version: REGISTRY_VERSION, projectId: TEST_PROJECT_ID, serverUrl: SERVER_URL, token: rig.token, tokenId: rig.tokenId, memberId: `mem_${TEST_MACHINE_ID}`, root: work, machineId: TEST_MACHINE_ID, joinedAt: 5, updatedAt: 5 }, { mycoHome });
+    await prompt(diary, 'sess-diary');
+    expect(listPending({ mycoHome, now: Date.now() })).toHaveLength(1);
+    moveTo(diary, 'elsewhere');
+    await prompt(moveTo(work, 'diary'), 'sess-work');
+    expect(readRegistryEntry(diary, mycoHome)).toMatchObject({ projectId: TEST_PROJECT_ID });
+    await join(['--root', diary]);
+    expect(listPending({ mycoHome, now: Date.now() })).toMatchObject([{ root: diary, sessions: 1 }]);
+    expect(rig.env.sqlite.query(`SELECT session_id FROM events WHERE session_id = 'sess-diary'`).all()).toEqual([]);
+  });
+
+  it('is captured while something else has the connections, and one kept out is not', async () => {
+    const home = repository(repos(''), 'home', null), diary = repository(repos(''), 'diary', null);
+    connect(home);
+    await member('leave', '--root', diary);
+    const house = moveTo(home, 'house'), journal = moveTo(diary, 'journal');
+    const refresh = acquireRegistryLock(mycoHome);
+    if (!refresh.acquired) throw new Error('the registry is not free');
+    try {
+      expect(resolveCredential('registry', { cwd: house, mycoHome })).toMatchObject({ serverUrl: OTHER, projectId: 'proj_home', root: house });
+      expect(resolveCredential('registry', { cwd: journal, mycoHome })).toBeNull();
+    } finally { refresh.lock.release(); }
+    expect(await untouched(journal, 'sess-1')).toBe(true);
+  });
+
+  it('is not connected by the answer to a join asked for the repository that was there before', async () => {
+    const work = repository(repos(''), 'work', 'https://github.com/acme/work.git'), diary = repository(repos(''), 'diary', null);
+    await member('leave', '--root', diary);
+    const direct = rig.fetch;
+    let swapped = false;
+    rig = { ...rig, fetch: (async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+      const answer = await direct(input, init);
+      if (!swapped && String(input instanceof Request ? input.url : input).includes('resolve')) { swapped = true; moveTo(work, 'elsewhere'); moveTo(diary, 'work'); }
+      return answer;
+    }) as typeof rig.fetch };
+    await join(['--root', work]);
+    expect(swapped).toBe(true);
+    expect(readRegistryEntry(work, mycoHome)).toBeNull();
+    expect(await untouched(work, 'sess-1')).toBe(true);
+  });
+
+  it('is kept out where it was left by a release that noted no folder', async () => {
+    const root = repository(repos(''), 'diary', null), record = path.join(mycoHome, 'member', 'git-folders.json');
+    connect(root);
+    connect(repository(repos(''), 'other', null));
+    const noted = fs.readFileSync(record, 'utf8');
+    await member('leave', '--root', root);
+    fs.writeFileSync(record, noted);
+    expect(await untouched(moveTo(root, 'journal'), 'sess-1')).toBe(true);
   });
 
   it('is neither captured, joined nor left while what was decided for it cannot be read', async () => {
