@@ -114,9 +114,18 @@ function remoteOf(root: string): string | null | undefined {
   if (url === undefined) return null;
   const name = normalizeRemote(url);
   // A folder, on Windows too. Led by a slash it has no host, so only the same folder is the same remote.
-  if (name === null) return path.win32.isAbsolute(url) ? `/${url}` : undefined;
-  // GitHub takes any case for a name; another host may hold two repositories that differ in it.
-  return /^(?:ssh\.)?github\.com\//.test(name) ? name.replace(/^ssh\./, '').toLowerCase() : name;
+  if (name === null) return path.win32.isAbsolute(url) || /^(?:file:|\.{1,2}[\\/])/i.test(url) ? `/${url}` : undefined;
+  return sameName(name);
+}
+
+/** The hosts that take any case for a name. Another one may hold two repositories that differ in it. */
+const ANY_CASE = /^(?:github\.com|gitlab\.com|bitbucket\.org|dev\.azure\.com)\//i;
+
+/** One name for the addresses a host has for one repository: over SSH, and with parts that only its web addresses hold. */
+function sameName(name: string): string {
+  const one = name.replace(/^ssh\.(?=github\.com\/)/i, '').replace(/^altssh\.(?=gitlab\.com\/|bitbucket\.org\/)/i, '')
+    .replace(/^ssh\.dev\.azure\.com\/v3\//i, 'dev.azure.com/').replace(/^(dev\.azure\.com\/.*\/)_git\//i, '$1').replace(/^([^/]+\/)scm\//, '$1');
+  return ANY_CASE.test(one) ? one.toLowerCase() : one;
 }
 
 /** Whether two remotes may name one repository. A host without a dot is a name from someone's own SSH or git settings, for any host. */

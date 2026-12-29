@@ -12,6 +12,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { anotherUntil } from '@myco/member/git-folders.js';
 import { JOIN_BUCKET, listJoinRequests, markLeft, markSweepDone, placeRepository, askedAbout, notCapturedNotice, readAutoJoinState, rootKeyFor, silentRepository } from '@myco/member/auto-join.js';
 import type { DetachedSpawn } from '@myco/runtime/spawn-detached.js';
 import { recordDefaultDeployment } from '@myco/member/default-deployment.js';
@@ -796,6 +797,28 @@ describe('another repository in the folder of a connected one', () => {
     }
   });
 
+  it('gets nothing of one that was moved on before it was made', async () => {
+    const root = repository(repos(), 'work', 'https://github.com/acme/work.git'), key = rootKeyFor(root, mycoHome);
+    connect(root);
+    fs.renameSync(root, path.join(repos(), 'away'));
+    await prompt(path.join(repos(), 'away'), 'sess-away');
+    repository(repos(), 'work', 'https://github.com/me/diary.git');
+    // Neither the choice made for its folder nor the history told there.
+    expect([rootKeyFor(root, mycoHome) === key, anotherUntil(root, mycoHome) !== null]).toEqual([false, true]);
+  });
+
+  it('sends nothing to its Project where that one was moved to a folder that is kept out', async () => {
+    const vault = repository(repos(), 'vault', null), root = repository(repos(), 'work', 'https://github.com/acme/work.git');
+    connect(root);
+    markLeft(rootKeyFor(vault, mycoHome), mycoHome, Date.now(), { explicitJoinOnly: true, repository: { root: vault } });
+    fs.rmSync(vault, { recursive: true });
+    fs.renameSync(root, vault);
+    repository(repos(), 'work', 'https://github.com/me/diary.git');
+    await prompt(vault, 'sess-vault');
+    await prompt(root, 'sess-new');
+    expect([project(vault), project(root), sentTo('sess-vault'), sentTo('sess-new')]).toEqual([null, null, [], []]);
+  });
+
   it('sends nothing to its Project before it is a repository, and git taken out of a folder ends nothing', async () => {
     // Away from this checkout, which a folder without git in it would be taken for a part of.
     const root = repository(fs.mkdtempSync(path.join(os.tmpdir(), 'myco-auto-join-away-')), 'work', 'https://github.com/acme/work.git');
@@ -852,6 +875,10 @@ describe('another repository in the folder of a connected one', () => {
       ['https://git.example.com/acme/Work.git', 'https://git.example.com/acme/work.git', false],
       ['C:\\repos\\team\\work', 'C:\\repos\\private\\work', false],
       ['https://git.example.com/team/work;shared.git', 'https://git.example.com/team/work;private.git', false],
+      ['https://github.com/acme/work.git', 'file:///srv/work.git', false],
+      ['file:///srv/acme/work.git', 'file:///srv/me/work.git', false],
+      ['https://dev.azure.com/org/proj/_git/repo', 'git@ssh.dev.azure.com:v3/org/proj/repo', true],
+      ['https://git.example.com/scm/proj/repo.git', 'ssh://git@git.example.com:7999/proj/repo.git', true],
       ['https://github.com/acme/work.git', null, false],
       [null, 'https://github.com/acme/work.git', false],
       // Nothing tells these two apart.
