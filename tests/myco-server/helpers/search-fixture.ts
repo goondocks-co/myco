@@ -4,6 +4,8 @@ import type { RelationalStore, ServerEnv } from '@myco-server-worker/core/adapte
 import { searchRequest } from '@myco-server-worker/core/search-query.js';
 import type { AdmittedProjects, ProjectKey } from '@myco-server-worker/read/scope.js';
 import { searchAcross as across, searchDeployment as project } from '@myco-server-worker/core/search.js';
+import { vectorId, vectorMatches } from '@myco-server-worker/core/embedding/vectors.js';
+import { type embedding_EmbeddingSource as EmbeddingSource } from '@myco-server-worker/read/catalog/embedding.js';
 import { reconcileSearchIndex } from '@myco-server-worker/core/search-index.js';
 import { searchBlobsDue } from '@myco-server-worker/db/search/blob-index.js';
 import { registerBlob } from './d1.js';
@@ -76,6 +78,29 @@ export function searchFixture(projects: readonly string[] = ['search-a', 'search
 }
 
 export type SearchFixture = ReturnType<typeof searchFixture>;
+
+/** A Deployment whose provider finds each spore named in `scores` at that similarity by meaning, whatever is asked, and nothing else. */
+export async function byMeaning(f: SearchFixture, scores: Record<string, number>) {
+  const partition = { projectId: 'search-a', modelKey: 'placed-fixture' };
+  f.sqlite.run(`INSERT INTO embedding_models(project_id,model_key,active,complete) VALUES('search-a','placed-fixture',1,1)`);
+  const sources = (await f.db.prepare(`SELECT * FROM embedding_sources WHERE project_id = ? AND type = 'spore'`).bind(partition.projectId).all<EmbeddingSource>()).results;
+  const scored = await Promise.all(sources.filter((source) => source.record_id in scores).map(async (source) => {
+    const id = await vectorId(partition, source.type, source.record_id, source.revision);
+    await f.db.prepare(`INSERT INTO embedding_receipts(project_id, model_key, id, type, record_id, revision, ready, updated_at, neighbor_mean, neighbor_std)
+      VALUES (?, ?, ?, ?, ?, ?, 1, 0, 0.5, 0.1)`).bind(partition.projectId, partition.modelKey, id, source.type, source.record_id, source.revision).run();
+    return { id, source, score: scores[source.record_id]! };
+  }));
+  const semantic = {
+    provider: { modelKey: partition.modelKey, embed: async () => [1, 0] },
+    vectors: {
+      query: async (_asked: unknown, options: { topK: number; minScore?: number; filters?: Parameters<typeof vectorMatches>[1] }) => scored
+        .filter((s) => vectorMatches(s.source, options.filters) && s.score >= (options.minScore ?? -1)).sort((a, b) => b.score - a.score).slice(0, options.topK).map(({ id, score }) => ({ id, score })),
+      get: async () => [], upsert: async () => { throw new Error('read-only'); }, delete: async () => { throw new Error('read-only'); },
+    },
+  };
+  const env = { ...f.serverEnv, vectors: semantic.vectors, embeddingProvider: async () => semantic.provider } as unknown as ServerEnv;
+  return env;
+}
 
 /** A word search of one Project as a member asks it, over a store alone: no semantic provider, no stored bodies. */
 export const searchWords = (db: RelationalStore, scope: { projectId: string }, options: SearchOptions) =>

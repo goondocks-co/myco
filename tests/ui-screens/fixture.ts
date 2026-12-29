@@ -195,6 +195,15 @@ const SPORES: Array<{ project: ProjectKey; session: number; type: (typeof SPORE_
 export const SUPERSEDED: ReadonlyArray<{ old: number; by: number }> = [{ old: 10, by: 11 }];
 
 
+/** The Myco project's search questions, by the place in SPORES of what answers each: one found first, one further down, one missed, one whose answer is gone and one not checked yet. */
+export const SEARCH_QUESTIONS = [
+  { spore: 0, question: 'Why does the code map list files in a different order on the hosted server?', outcome: 'found', place: 1 },
+  { spore: 10, question: 'How should a test pick a free port?', outcome: 'found', place: 4 },
+  { spore: 5, question: 'Where does the search box on a list page come from, and why do they all look alike?', outcome: 'missed', place: null },
+  { spore: null, question: 'What do we do when a phone edits a note offline?', outcome: 'gone', place: null },
+  { spore: 9, question: 'What has to pass before a map change merges?', outcome: null, place: null },
+] as const;
+
 /** The session whose reading page shows what came of it: runs that read it, wrote from it and titled it, and one with no record. */
 export const OUTCOME_SESSION = 6;
 
@@ -535,6 +544,10 @@ export async function seedThroughServer(ctx: SeedContext): Promise<SeededFixture
   };
   const original=await curationTool({op:'save',type:'gotcha',agent_line:'When curation combines distinct situations, keep their original guidance.',content:'Original guidance for the curation undo screen.'});
   await curationTool({op:'consolidate',observation_type:'wisdom',source_spore_ids:[{id:original.id,revision:0}],consolidated_content:'Combined guidance for the curation undo screen.',agent_line:'When reviewing combined guidance, check its original situations.'});
+  for (const { spore, question } of SEARCH_QUESTIONS) {
+    await expectOk(await fetch(`${url}/api/projects/${idOf('myco')}/search-check/questions`, { method: 'POST', headers: ownerHeaders, body: JSON.stringify({ question, answer: { kind: 'spore', id: sporeIds[spore === 10 ? 11 : spore ?? 0] } }) }), 'keep a search question');
+  }
+  seedSearchCheck(ctx.databasePath, sporeIds, now);
   const runs = seedRuns(ctx.databasePath, now, sporeIds, sessionIds);
   seedReleaseState(ctx.databasePath, sessionIds, now);
   seedUnappliedSettings(ctx.databasePath, now);
@@ -547,6 +560,21 @@ export async function seedThroughServer(ctx: SeedContext): Promise<SeededFixture
     plans: PLANS.length,
     runs,
   };
+}
+
+/** What the check found two hours ago and a week before that, as the upkeep step records it: the fixture's server has no search by meaning to measure with. */
+function seedSearchCheck(databasePath: string, sporeIds: string[], now: number): void {
+  const sqlite = new Database(databasePath);
+  try {
+    const at = now - 2 * 3_600_000;
+    for (const { spore, question, outcome, place } of SEARCH_QUESTIONS) {
+      sqlite.query('UPDATE search_questions SET answer_id = ?, outcome = ?, place = ?, checked_at = ? WHERE project_id = ? AND question = ?')
+        .run(spore === null ? 'spore-no-longer-here' : sporeIds[spore]!, outcome, place, outcome === null ? null : at, idOf('myco'), question);
+    }
+    sqlite.query('UPDATE search_checks SET due_at = ? WHERE project_id = ?').run(now + DAY, idOf('myco'));
+    const day = sqlite.query('INSERT INTO search_check_days (project_id, day, measured_at, asked, in_first, in_three, in_twenty, gone) VALUES (?, ?, ?, 3, ?, ?, ?, ?)');
+    for (const [measuredAt, first, three, twenty, gone] of [[at, 1, 1, 2, 1], [at - 7 * DAY, 0, 1, 2, 0]] as const) day.run(idOf('myco'), new Date(measuredAt).toISOString().slice(0, 10), measuredAt, first, three, twenty, gone);
+  } finally { sqlite.close(); }
 }
 
 /** The search the fixture's Ollama models are partitioned under. */

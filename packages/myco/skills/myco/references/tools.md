@@ -20,6 +20,7 @@ The preview is for choosing. Fetch the hit in full with the tool that owns it.
 | `canopy_map` | the repository map |
 | `projects_activity` | which projects are still active |
 | `prompt_preview` | what memory one prompt would attach, and why |
+| `retrieval_check` | whether search finds the answers it should: the project's kept questions, what search misses first, with the newest totals and those of a week before; `myco_spores` keeps and removes the questions and asks for a check |
 | `storage` | administrators only: how full the server's database is, what holds the space, and when it would reach its limit |
 | `decisions` | for an admin, the newest decisions Myco made with a decision model, and whether a person called each right or wrong |
 | `decision_models` | for an admin, which decision model answers yes-or-no questions, why, and what text each one is sent |
@@ -41,8 +42,13 @@ The preview is for choosing. Fetch the hit in full with the tool that owns it.
 | `consolidate` | merge related spores into a wisdom note |
 | `obsolete` | retire contradicted knowledge or a feature dropped by decision |
 | `erase` | administrators only, when a person asks because a spore holds a secret: clear its words for good and retire it if it is current; needs `id` and `expect_revision`, and answers where the text can still be |
+| `retrieval_check_now` | asks for a check of the kept questions now, or joins the one under way; `myco_cortex` `retrieval_check` gives the result |
+| `retrieval_question_add` | keeps a question with the spore or plan section that should answer it |
+| `retrieval_question_remove` | removes a kept question, by `question_id` |
 
 Writes need `project`. Pass the current `session_id` when there is one; member spore writes are accepted without it. Explicit PR/commit provenance is optional for members. `save` and `consolidate` also need an actionable `agent_line` of at most 158 characters: the situation in plain words, then the guidance. A line carrying a file path, flag or code symbol is refused; keep those in `content`. `type` names the kind of observation — `gotcha`, `decision` and the rest of the vocabulary the schema lists.
+
+`retrieval_question_add` takes `question` (up to 512 characters, as a person would type it), `answer_type` (`spore` or `plan`), `answer_id`, and `answer_section` with the heading for a plan that has any. Use it when a search did not bring back a note you know answers the question. The question is asked with the next check, which runs daily; `myco_cortex` `retrieval_check` then gives its `standing`: `found` with its `place`, `missed`, `gone` when its answer was retired with nothing in its place, or `unchecked`. Adding a question again gives it the new answer. These three writes need `project`.
 
 An external agent with a per-project access key reaches `list` and `get` here, and `save` and `supersede` through `myco_spores_write`, and nothing else. It supersedes only spores it saved itself; for any other the answer is `spore_id not found`. Its writes are attributed to the key rather than to a person.
 

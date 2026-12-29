@@ -14,7 +14,7 @@
  */
 import { expect, test, type Page } from '@playwright/test';
 import {
-  expectAxeClean, expectFits, pagesNav, expectNoRawIds, expectQuiet, openPage, shoot, SHOT_MATRIX, type PageWatch, type ViewportName,
+  baseUrl, expectAxeClean, expectFits, pagesNav, expectNoRawIds, expectQuiet, openPage, shoot, SHOT_MATRIX, type PageWatch, type ViewportName,
 } from './checks.ts';
 import { SCREENS_ENV, screensEnv } from './env.ts';
 
@@ -32,10 +32,9 @@ const REPLACING_LINE = 'Bind every test server to port 0 and read its port back 
 const PLAN_TITLE = 'Myco’s work as outcomes';
 const PLAN_SESSION = 'Work outcomes counted per task';
 
-function fixtureProject(): { projectId: string; name: string } {
-  const projects = JSON.parse(screensEnv('projects')) as Array<{ projectId: string; name: string }>;
-  return projects[0]!;
-}
+const fixtureProjects = () => JSON.parse(screensEnv('projects')) as Array<{ projectId: string; name: string }>;
+const fixtureProject = () => fixtureProjects()[0]!;
+const namedProject = (name: string) => fixtureProjects().find((project) => project.name === name)!;
 
 /** Opens Knowledge across every project from the nav, the way a reader does from a page that names no project. */
 async function openKnowledge(page: Page, viewport: ViewportName): Promise<void> {
@@ -256,6 +255,44 @@ test.describe('Knowledge', () => {
         await expect(page.getByRole('navigation', { name: 'Knowledge sections' }).getByRole('link', { name: 'Code map' })).toHaveAttribute('aria-current', 'page');
         await expect(page.getByTestId('repository-map')).toBeInViewport();
         await settle(page, 'code-map', viewport, mode);
+        expectQuiet(watch);
+      } finally {
+        await context.close();
+      }
+    });
+
+    test(`search check ${viewport} ${mode}`, async ({ browser }) => {
+      test.skip(!onFixture(), 'the questions are the fixture’s');
+      const checkOf = (project: { projectId: string }) => `/p/${encodeURIComponent(project.projectId)}/knowledge/check`;
+      const { context, page, watch } = await openPage(browser, { path: checkOf(fixtureProject()), viewport, mode, cookie: screensEnv('memberCookie') });
+      try {
+        const rows = page.locator('[data-search-row]');
+        // What search misses comes first; an answer that was replaced leads to its replacement.
+        await expect(rows.first()).toHaveAttribute('data-search-row', 'missed');
+        await expect(rows.filter({ hasText: 'pick a free port' }).getByRole('link')).toHaveText(REPLACING_LINE);
+        await settle(page, 'search-check', viewport, mode);
+
+        await watch.navigate(() => page.goto(baseUrl() + checkOf(namedProject('Ledger service'))).then(() => undefined));
+        const question = `Why is the close report slow, asked at ${viewport} in ${mode}?`;
+        await page.getByRole('button', { name: 'Add a question' }).click();
+        const dialog = page.getByRole('dialog');
+        await dialog.getByRole('textbox').fill(question);
+        await expect(dialog.locator('[data-search-answers]')).toBeVisible();
+        await shoot(page, 'search-check-pick', viewport, mode);
+        await dialog.getByRole('button', { name: 'The right one is not here' }).click();
+        await dialog.getByRole('searchbox').fill('covering index');
+        await dialog.getByRole('radio').first().click();
+        await expectFits(page, viewport);
+        await expectAxeClean(page, ['[role="dialog"]']);
+        await shoot(page, 'search-check-add', viewport, mode);
+        await dialog.getByRole('button', { name: 'Add question' }).click();
+        await expect(dialog).toHaveCount(0);
+        await expect(rows.filter({ hasText: question }).getByRole('link')).toBeVisible();
+
+        await watch.navigate(() => page.goto(baseUrl() + checkOf(namedProject('Recipes'))).then(() => undefined));
+        await expect(page.getByRole('button', { name: 'Add a question' })).toBeInViewport();
+        await expect(rows).toHaveCount(0);
+        await settle(page, 'search-check-empty', viewport, mode);
         expectQuiet(watch);
       } finally {
         await context.close();

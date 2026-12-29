@@ -19,7 +19,8 @@ export function placedByModel(likely: readonly number[]): number[] {
 }
 
 /** Puts first the results most likely to answer the question, and says whether that moved any. With no answer from a decision model the order stays as it was. */
-export async function bestFirst(env: DecisionEnv, input: PageInput, window: Pick<RankedWindow, 'entries' | 'scores'>, question: string, now: number): Promise<boolean> {
+export async function bestFirst(env: DecisionEnv, input: PageInput, window: Pick<RankedWindow, 'entries' | 'scores'>,
+  { question, now, kept }: { question: string; now: number; /** Whether the decision is listed for people to judge. */ kept: boolean }): Promise<boolean> {
   const first = window.entries.slice(0, DECISION_QUESTIONS.search_order.maxItems), [projectId, another] = input.projects;
   // A decision is listed under the one Project it was made in, so nothing is asked across several.
   if (projectId === undefined || another !== undefined) return false;
@@ -40,6 +41,7 @@ export async function bestFirst(env: DecisionEnv, input: PageInput, window: Pick
     window.scores.set(entry.id, scores[index]!);
   });
   const moved = ordered.some(({ was }, index) => was !== index);
+  if (!kept) return moved;
   const record = { id: crypto.randomUUID(), use: 'search_order', provider: answer.provider, model: answer.model, question: answer.subject, subject: null,
     items: ordered.map(({ passage, was, likely }) => ({ ...passage.record, was, likely })), acted: ordered[0]!.was !== 0 } as const;
   await recordDecision(env, { projectId }, record, now);

@@ -11,6 +11,7 @@ import { connectByPerson } from './github-app-connect.js';
 import { changePlanStatus } from './plans.js';
 import { releaseProvenance, type ReleaseProvenanceWrite } from './release-provenance.js';
 import { projectRepositories, type RepositoryConnectionWrite } from './repositories.js';
+import { addSearchQuestion, removeQuestion, requestSearchCheck, type QuestionAsk } from './search-check.js';
 import { endSession } from './session-end.js';
 import { writerFor } from './settings-writer.js';
 import { SPORE_ERASED, writeSpore } from './spore-admission.js';
@@ -152,6 +153,10 @@ export const projectCommands = {
     await env.wake?.().catch(() => undefined);
     return tracking.describe(projectId);
   },
+
+  addSearchQuestion: ({ env, scope, now }: ProjectActor, ask: QuestionAsk) => addSearchQuestion(env, projectKey(scope), ask, now),
+  removeSearchQuestion: ({ env, scope }: ProjectActor, id: string) => removeQuestion(env, projectKey(scope), id),
+  requestSearchCheck: ({ env, scope, now }: ProjectActor) => requestSearchCheck(env, projectKey(scope), now),
 
   eraseSpore: ({ env, scope, memberId, now }: ProjectActor, target: { id: string; revision: number }) =>
     answerSporeErase({ env, ...projectKey(scope), ...target, memberId, now }),

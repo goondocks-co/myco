@@ -1,4 +1,4 @@
-import { planStatus } from '@goondocks/myco-shared/member-protocol';
+import { defaultSearchPlan, planStatus } from '@goondocks/myco-shared/member-protocol';
 import { useEffect, useState } from 'react';
 import { ActionLink, Breadcrumbs, Button, Card, CopyButton, ErrorState, FactRow, FactsPanel, LoadingState, Progress, Select, StatusChip, TypeChip } from '../../design';
 import { planPagePath, usePlan } from '../../hooks/use-knowledge';
@@ -13,6 +13,7 @@ import { KNOWLEDGE_SUFFIX, PLANS_SUFFIX, projectPath } from '../../routes/nav';
 import { PageScope, useListHref } from '../../routes/scope';
 import { useMemberNames } from '../admin/members';
 import { TextOrBlob } from '../sessions/StoredText';
+import { AddQuestionFrom } from './SearchQuestionDialog';
 import type { PlanFields } from './wire';
 import { PLAN_COLUMNS, planStateWord, planStatusTone, planStatusWord, planTitle, progressParts, progressWords, supersedingTitle } from './words';
 import { agoWords, dateTimeWords } from '@goondocks/myco-shared/time-words';
@@ -99,6 +100,7 @@ function Reading({ plan, projectId, projectName, now }: { plan: PlanFields; proj
               </FactRow>
             )}
           </FactsPanel>
+          {defaultSearchPlan(plan.status) && <AddQuestionFrom projectId={projectId} from={{ kind: 'plan', id: plan.planKey, title: planTitle(plan) }} />}
         </aside>
       </div>
     </article>

@@ -417,6 +417,7 @@
     "tests/myco-server/scripts.test.ts": 2500,
     "tests/myco-server/search-across.test.ts": 2100,
     "tests/myco-server/search-blob-index.test.ts": 4400,
+    "tests/myco-server/search-check.test.ts": 6000,
     "tests/myco-server/search-documents.test.ts": 15100,
     "tests/myco-server/search-fusion.test.ts": 1900,
     "tests/myco-server/search-operation.test.ts": 2400,

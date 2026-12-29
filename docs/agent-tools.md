@@ -13,11 +13,11 @@ Try asking your agent, “Search Myco for payment retries. Open the source sessi
 | Tool | Operations | What it is for |
 |---|---|---|
 | `myco_search` | Search | Find sessions, spores, plans and conversation cards. Use `myco_skills` for skills. Results carry stable IDs and retrieval hints. |
-| `myco_cortex` | `instructions`, `canopy_map`, `projects_activity`, `prompt_preview`, `storage`, `server_update`, `decision_models`, `decisions`, `agents` | Read standing guidance and the project ID, read the repository's code map, see project activity, preview what memory a prompt would attach and why, or, for an administrator, see how full the server's database is, which release it runs and whether a newer one was seen, which decision model answers and why, what Myco decided with one, or which agents and logins do Myco's work and what stops each. |
+| `myco_cortex` | `instructions`, `canopy_map`, `projects_activity`, `prompt_preview`, `retrieval_check`, `storage`, `server_update`, `decision_models`, `decisions`, `agents` | Read standing guidance and the project ID, read the repository's code map, see project activity, preview what memory a prompt would attach and why, see which of the project's kept questions search answers, or, for an administrator, see how full the server's database is, which release it runs and whether a newer one was seen, which decision model answers and why, what Myco decided with one, or which agents and logins do Myco's work and what stops each. |
 | `myco_plans` | `list`, `get`, `save` | Read and maintain plans. |
 | `myco_sessions` | `list`, `get` | Revisit captured sessions. |
 | `myco_skills` | `list`, `get` | Find the skills shipped with Myco and where their bodies are installed. An access key can read the Myco skill itself. |
-| `myco_spores` | `list`, `get`, `save`, `supersede`, `consolidate`, `obsolete`, `erase` | Record durable knowledge, retire or replace stale findings, and, for an administrator, [erase a spore that holds a secret](secret-in-myco.md). |
+| `myco_spores` | `list`, `get`, `save`, `supersede`, `consolidate`, `obsolete`, `erase`, `retrieval_check_now`, `retrieval_question_add`, `retrieval_question_remove` | Record durable knowledge, retire or replace stale findings, keep or remove a question search should answer, ask for a check of those questions now, and, for an administrator, [erase a spore that holds a secret](secret-in-myco.md). |
 | `myco_agent` | `runs`, `run` | Read Myco's task run history and details. |
 | `myco_outcomes` | `list`, `report` | Record each pull request, issue, tag, release or deploy you created in this session, and read what a session recorded. |
 

@@ -46,7 +46,7 @@ import { releaseRun } from './release.js';
 import { reconcileSearchIndex } from './search-index.js';
 import { searchBlobsDue } from '../db/search/blob-index.js';
 import { compactEventPages } from './event-page-rewrite.js';
-import { EVENT_PAGE_REWRITE_JOB, jobDispatchesAt, RAW_RETENTION_JOB, RETIRED_RECORDS_JOB, SCHEDULE_JOB, SESSION_PACK_JOB, STORAGE_DAY_JOB, STAGING_RETENTION_JOB, TELEMETRY_JOB } from './jobs.js';
+import { EVENT_PAGE_REWRITE_JOB, jobDispatchesAt, RAW_RETENTION_JOB, RETIRED_RECORDS_JOB, SCHEDULE_JOB, SEARCH_CHECK_JOB, SESSION_PACK_JOB, STORAGE_DAY_JOB, STAGING_RETENTION_JOB, TELEMETRY_JOB } from './jobs.js';
 import { runEmbeddingJob } from './embedding/jobs.js';
 import { reclaimFinishedAuthorities } from '../db/identity/authority-retention.js';
 import { retireSessionPacks } from './session-pack.js';
@@ -62,6 +62,7 @@ import { attemptAdvancing, recoveryScheduleOf, stopDisabledRecovery } from './re
 import { PRUNE_FILE_BUDGET, stagingPrunePolicy } from './staging-retention.js';
 import { backfillTitles, titleReadySessions } from './titling.js';
 import { reconcileReleaseProvenance } from './release-provenance.js';
+import { runSearchCheck } from './search-check.js';
 import { recordStorageDay } from './storage-day.js';
 import { MAINTENANCE_JOB, runMaintenance, type MaintenanceCheck } from './store-maintenance.js';
 import { CAPABILITY_HOLDS } from '@goondocks/myco-shared/run-holds';
@@ -347,5 +348,6 @@ export const JOB_IMPLEMENTATIONS: Readonly<Record<string, JobRun>> = {
   // #1151 — worker mode
   'worker-lease-sweep': (env, now) => expireLeases(env, now),
   'release-provenance-reconcile': reconcileReleaseProvenance,
+  [SEARCH_CHECK_JOB]: runSearchCheck,
   [STORAGE_DAY_JOB]: recordStorageDay,
 };

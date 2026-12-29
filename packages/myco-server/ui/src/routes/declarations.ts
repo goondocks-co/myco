@@ -1,6 +1,7 @@
 export const KNOWLEDGE_SUFFIX = '/knowledge';
 export const PLANS_SUFFIX = '/knowledge/plans';
 export const CODE_MAP_SUFFIX = '/knowledge/map';
+export const SEARCH_CHECK_SUFFIX = '/knowledge/check';
 export const SPORE_SUFFIX = '/spores';
 export const PLAN_SUFFIX = '/plans';
 export const SESSIONS_SUFFIX = '/sessions';
@@ -58,6 +59,7 @@ export const knowledgeRoutesPaths = {
   projectSpores: `/p/:projectId${KNOWLEDGE_SUFFIX}`,
   projectPlans: `/p/:projectId${PLANS_SUFFIX}`,
   map: '/p/:projectId/knowledge/map',
+  check: `/p/:projectId${SEARCH_CHECK_SUFFIX}`,
   spore: '/p/:projectId/spores/:sporeId',
   plan: '/p/:projectId/plans/:planKey',
 } as const;

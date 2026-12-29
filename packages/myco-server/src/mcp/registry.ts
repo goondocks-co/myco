@@ -26,6 +26,7 @@ import { handleSkills } from './tools/skills.js';
 import { sporeEraseTool } from './tools/spore-erase.js';
 import { handleSporeChange, handleSpores } from './tools/spores.js';
 import { searchToolOperation } from './tools/search.js';
+import { retrievalCheckNowTool, retrievalCheckTool, retrievalQuestionAddTool, retrievalQuestionRemoveTool } from './tools/search-check.js';
 import { handleOutcomeReport, handleOutcomes } from './tools/outcomes.js';
 import type { ToolInput } from './validate.js';
 import type { AuthorizationDeclaration, Action, ResourceKind, SubjectKind } from '../auth/authorization.js';
@@ -82,6 +83,7 @@ export const TOOL_REGISTRY: Record<ServedTool, ToolEntry> = {
       instructions: reads(handleCortexInstructions, ['member', 'grant']),
       canopy_map: reads(handleCortexCanopyMap, ['member']),
       prompt_preview: reads(handleCortexPromptPreview, ['member']),
+      retrieval_check: reads(retrievalCheckTool, ['member']),
       projects_activity: operated(projectsTool(toolPolicy({ kind: 'set', selector: 'mine' }, 'directory', 'read', ['member']), projectsActivity)),
       server_update: summary('serverUpdate', serverUpdateContract),
       storage: summary('storage', storageContract),
@@ -105,6 +107,9 @@ export const TOOL_REGISTRY: Record<ServedTool, ToolEntry> = {
       consolidate: change('consolidateSpores', handleSporeChange, 'spore', 'edit', ['consolidated_content', 'type', 'observation_type', 'agent_line', 'tags', 'reason'], ['member', 'run']),
       obsolete: change('obsoleteSpore', handleSporeChange, 'spore', 'edit', ['reason'], ['member', 'run']),
       erase: change('eraseSpore', sporeEraseTool, 'spore', 'erase', [], ['member']),
+      retrieval_check_now: change('requestSearchCheck', retrievalCheckNowTool, 'spore', 'edit', [], ['member']),
+      retrieval_question_add: change('addSearchQuestion', retrievalQuestionAddTool, 'spore', 'edit', ['question', 'answer_section'], ['member']),
+      retrieval_question_remove: change('removeSearchQuestion', retrievalQuestionRemoveTool, 'spore', 'edit', [], ['member']),
     },
   },
   myco_outcomes: { defaultOp: 'list', ops: { list: reads(handleOutcomes, ['member']), report: change('reportOutcome', handleOutcomeReport, 'processed', 'capture', ['artifact_id', 'url'], ['member']) } },

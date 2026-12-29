@@ -2,6 +2,7 @@ import { DECISION_PAGE } from '@goondocks/myco-shared/decision-contract';
 import { defaultSearchPlan, planStatus } from '@goondocks/myco-shared/member-protocol';
 import { decisionProvider, decisionStanding } from '@goondocks/myco-shared/vocabulary';
 import { searchContract } from '@goondocks/myco-shared/search-contract';
+import { SEARCH_CHECK_PLACES, SEARCH_QUESTION_LIMIT, searchAnswerKind, searchQuestionStanding } from '@goondocks/myco-shared/search-check';
 import { TURN_PAGES } from '../content/session-pages.js';
 import { TURN_COLLECTIONS } from '../content/session-turns.js';
 import { FAMILY_CHAIN_DEPTH, FAMILY_COLLECTION, FAMILY_PAGE_MAX } from '../read/family.js';
@@ -82,16 +83,20 @@ export interface ToolDefinition {
   annotations?: ToolAnnotations;
   /** The ops that destroy what they name, on a tool whose other ops do not: its destructive hint holds only where one of these is offered. */
   destructiveOps?: readonly string[];
+  /** The arguments one op alone takes: a surface that does not offer the op does not list them. */
+  argumentsOf?: Readonly<Record<string, readonly string[]>>;
   cortex?: { guidance: string; priority?: number };
 }
 
-/** The definition as a surface that answers only `ops` offers it: its `op` enum and its destructive hint narrowed to them. */
+/** The definition as a surface that answers only `ops` offers it: its `op` enum, its destructive hint and the arguments of one op alone narrowed to them. */
 export function offeringOps(definition: ToolDefinition, ops: readonly string[]): ToolDefinition {
-  const { annotations, destructiveOps, inputSchema } = definition;
+  const { annotations, destructiveOps, argumentsOf = {}, inputSchema } = definition;
+  const unoffered = new Set(Object.entries(argumentsOf).flatMap(([op, names]) => ops.includes(op) ? [] : names));
+  const properties = Object.fromEntries(Object.entries(inputSchema.properties).filter(([name]) => !unoffered.has(name)));
   return {
     ...definition,
     ...(annotations === undefined || destructiveOps === undefined ? {} : { annotations: { ...annotations, destructiveHint: destructiveOps.some((op) => ops.includes(op)) } }),
-    inputSchema: { ...inputSchema, properties: { ...inputSchema.properties, op: { ...inputSchema.properties.op!, enum: [...ops] } } },
+    inputSchema: { ...inputSchema, properties: { ...properties, op: { ...inputSchema.properties.op!, enum: [...ops] } } },
   };
 }
 
@@ -223,7 +228,7 @@ const definitions: readonly ServedToolDefinition[] = [
   },
   {
     "name": "myco_cortex",
-    "description": `Retrieve project intelligence. op: "instructions" (default) returns the Deployment's session-start instructions and this project's id. op: "projects_activity" returns each project's last activity and active flag. op: "canopy_map" returns the project's repository map as markdown and the repository commit it describes. op: "prompt_preview" answers what prompt-time memory would attach in this project for one prompt's text, by the selection the prompt hook runs, with no session and nothing recorded as delivered: attached (each item in order, with the mutual_proximity and similarity it was chosen by), left_out (at most ${PREVIEW_NEAR_CUT} scored spores nearest the cut, each with the rule that stopped it), cut, context (the block's text), skipped (the gate that closed, or null), counts at each selection stage, and took_ms. It requires prompt, 1 to ${PROMPT_PREVIEW_MAX_CHARS} characters; a prompt under ${MIN_PROMPT_CHARS} characters answers skipped "short_prompt". Spores matched but fewer than ${SPORE_MIN_CALIBRATION} of them calibrated answers skipped "too_few_calibrated" with too_few_calibrated naming the calibrated count and the minimum; skipped "empty" means nothing reached the cut. op: "storage", for an administrator's own sign-in, returns how full this server's database is: its size and limit in bytes, its growth a day, when it would reach the limit at that rate, and an estimate of what holds the space by kind of record and by project; a figure the server cannot know says unknown and why. op: "server_update", for an administrator, returns the serving release, channel, automatic policy and revision, newest release seen, when its machine last looked for one, whether a look is waiting, operator, last request and how many jobs are running. op: "decision_models", for an administrator's own sign-in, returns which decision model this server asks short yes-or-no questions and why: answering (${decisionProvider.values.join(' or ')}, or null), askedAgain (a held provider the next question asks once, or null), why, providers (each with its standing: ${decisionStanding.values.join(', ')}; its hold; and what text it is sent), thresholds, and spend over the kept hours. op: "decisions", for an administrator's own sign-in, returns the newest ${DECISION_PAGE} decisions Myco made with one: what each was about, the records it compared with how likely each was, whether it changed anything, and whether a person called it right or wrong; then what was decided in the last day and how often each model was called right. A person answers them on the dashboard under Settings → Decisions. op: "agents", for an administrator's own sign-in, returns who does Myco's own work: the ordered list of agents and logins with its revision, each login by name and kind and never its value, how each entry stands on each runner (ready, untested, cannot or unknown, with the reason and its fix), the kinds of work that wait there, and what moved to a later entry or stopped; the list is changed on the dashboard under Settings → Agents. Example: {"op":"prompt_preview","prompt":"How do we retry a stalled delivery?"}`,
+    "description": `Retrieve project intelligence. op: "instructions" (default) returns the Deployment's session-start instructions and this project's id. op: "projects_activity" returns each project's last activity and active flag. op: "canopy_map" returns the project's repository map as markdown and the repository commit it describes. op: "prompt_preview" answers what prompt-time memory would attach in this project for one prompt's text, by the selection the prompt hook runs, with no session and nothing recorded as delivered: attached (each item in order, with the mutual_proximity and similarity it was chosen by), left_out (at most ${PREVIEW_NEAR_CUT} scored spores nearest the cut, each with the rule that stopped it), cut, context (the block's text), skipped (the gate that closed, or null), counts at each selection stage, and took_ms. It requires prompt, 1 to ${PROMPT_PREVIEW_MAX_CHARS} characters; a prompt under ${MIN_PROMPT_CHARS} characters answers skipped "short_prompt". Spores matched but fewer than ${SPORE_MIN_CALIBRATION} of them calibrated answers skipped "too_few_calibrated" with too_few_calibrated naming the calibrated count and the minimum; skipped "empty" means nothing reached the cut. op: "retrieval_check" returns whether this project's search finds the answers it should: the questions the project keeps, those whose answer was not found first, each with its answer, its standing (${searchQuestionStanding.values.join(', ')}) and its place among notes and plan sections, up to ${SEARCH_CHECK_PLACES}; result, the totals of the newest check; weekAgo, the same a week before with the trend, by the share found, then the share found first; and check, what the check is doing now. Myco asks the questions once a day through the search myco_search uses. To ask for a check now, or keep or remove a question, use myco_spores op "retrieval_check_now", "retrieval_question_add" and "retrieval_question_remove". op: "storage", for an administrator's own sign-in, returns how full this server's database is: its size and limit in bytes, its growth a day, when it would reach the limit at that rate, and an estimate of what holds the space by kind of record and by project; a figure the server cannot know says unknown and why. op: "server_update", for an administrator, returns the serving release, channel, automatic policy and revision, newest release seen, when its machine last looked for one, whether a look is waiting, operator, last request and how many jobs are running. op: "decision_models", for an administrator's own sign-in, returns which decision model this server asks short yes-or-no questions and why: answering (${decisionProvider.values.join(' or ')}, or null), askedAgain (a held provider the next question asks once, or null), why, providers (each with its standing: ${decisionStanding.values.join(', ')}; its hold; and what text it is sent), thresholds, and spend over the kept hours. op: "decisions", for an administrator's own sign-in, returns the newest ${DECISION_PAGE} decisions Myco made with one: what each was about, the records it compared with how likely each was, whether it changed anything, and whether a person called it right or wrong; then what was decided in the last day and how often each model was called right. A person answers them on the dashboard under Settings → Decisions. op: "agents", for an administrator's own sign-in, returns who does Myco's own work: the ordered list of agents and logins with its revision, each login by name and kind and never its value, how each entry stands on each runner (ready, untested, cannot or unknown, with the reason and its fix), the kinds of work that wait there, and what moved to a later entry or stopped; the list is changed on the dashboard under Settings → Agents. Example: {"op":"prompt_preview","prompt":"How do we retry a stalled delivery?"}`,
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -231,7 +236,7 @@ const definitions: readonly ServedToolDefinition[] = [
       "openWorldHint": false
     },
     "cortex": {
-      "guidance": "Read standing guidance and the project id with instructions, orient in the repository with canopy_map, and see project activity with projects_activity. Use prompt_preview to see what memory a prompt would attach and why. Use server_update to read the server’s update state, storage to see how full the server's database is, decision_models to see which decision model answers and why, decisions to see what Myco decided with one, and agents to see which agent and login do Myco's own work, what moved and what waits. Use myco_search for targeted recall.",
+      "guidance": "Read standing guidance and the project id with instructions, orient in the repository with canopy_map, and see project activity with projects_activity. Use prompt_preview to see what memory a prompt would attach and why. Use retrieval_check to see which of the project’s kept questions search answers and which it misses. Use server_update to read the server’s update state, storage to see how full the server's database is, decision_models to see which decision model answers and why, decisions to see what Myco decided with one, and agents to see which agent and login do Myco's own work, what moved and what waits. Use myco_search for targeted recall.",
       "priority": 10
     },
     "inputSchema": {
@@ -248,6 +253,7 @@ const definitions: readonly ServedToolDefinition[] = [
             "maintenance_summary",
             "projects_activity",
             "prompt_preview",
+            "retrieval_check",
             "storage",
             "decision_models",
             "decisions",
@@ -465,8 +471,9 @@ const definitions: readonly ServedToolDefinition[] = [
     },
     "name": "myco_spores",
     destructiveOps: ['erase'],
+    argumentsOf: { retrieval_question_add: ['question', 'answer_type', 'answer_id', 'answer_section'], retrieval_question_remove: ['question_id'] },
     inputRepair: 'Correct the named argument and call myco_spores again with the required fields for that op.',
-    "description": `Manage durable knowledge spores. op: \"list\" returns one page of spores, newest first, by status, type or agent, with has_more and the cursor of the next page; a list by status and type alone also carries total. origin (\"curated\" or \"saved\") and min_sources (1 or ${MAX_MIN_SOURCES}) narrow it by how spores came to be, with status and type, and carry total: {\"op\":\"list\",\"origin\":\"curated\",\"min_sources\":2}. Each listed spore carries embedded (1 when its current text holds a vector search by meaning can find, else 0), origin (\"curated\" when a consolidation wrote it from other spores, else \"saved\"), sources (how many spores it was written from) and superseded_by (what replaced it; empty while it is current). To find spores by what they say, call myco_search with type \"spore\". op: \"get\" retrieves one spore by id. op: \"save\" records a new decision, gotcha, bug fix, discovery, or trade-off. A save answers near_matches, the closest active spores, each with its id, revision, observation_type and agent_line, and same_lesson when a decision model compared the two: read one marked true first, and when it does hold the same lesson, supersede it with the new id; when none does, the save is complete. op: \"supersede\" marks an old spore as replaced by a newer one. op: \"consolidate\" merges related spores into one comprehensive wisdom note. op: \"obsolete\" retires a spore that is no longer relevant with no replacement (e.g. a dropped feature); requires a reason. op: \"erase\" is for an administrator, when a person asks for it because a spore holds a secret: it clears the spore's text, one line, context, tags, file path, properties and content hash for good, with the reasons in its own history and what a curation decision kept of its text, and removes it from search. It does not change the explanation of a curation decision it took part in or the reasons recorded about other spores: these can quote it, with secrets Myco recognises masked, so a secret that is a plain word can remain; erase the spores that came from that decision too. A curation it took part in can no longer be undone, and restoring a backup made before the erase can bring the text back. It keeps its id, type, author, source, creation date and links, and an active spore becomes obsolete. An erased spore takes no further change. It requires id and expect_revision from a get, and answers not_erased: what can still hold the text, the ids of the spores and session it can name (more is true when the spores merged from it or written to replace it are more than it names) and how to remove it there. Save and consolidate require agent_line, normalized to one nonempty line of at most ${AGENT_LINE_MAX_CHARS} characters and carrying no code notation; its field says how to write one. ${AGENT_LINE_NOTATION_RULES} Member writes require project. Pass the current session_id when there is one; writes are accepted without it. Optional PR/commit provenance uses provenance_kind and provenance_ref. Member save example: {"op":"save","project":"<project id>","session_id":"<current session id>","type":"gotcha","content":"Delivery requires the outbox lease.","agent_line":"When delivery stalls, check the outbox lease before retrying."}`,
+    "description": `Manage durable knowledge spores. op: \"list\" returns one page of spores, newest first, by status, type or agent, with has_more and the cursor of the next page; a list by status and type alone also carries total. origin (\"curated\" or \"saved\") and min_sources (1 or ${MAX_MIN_SOURCES}) narrow it by how spores came to be, with status and type, and carry total: {\"op\":\"list\",\"origin\":\"curated\",\"min_sources\":2}. Each listed spore carries embedded (1 when its current text holds a vector search by meaning can find, else 0), origin (\"curated\" when a consolidation wrote it from other spores, else \"saved\"), sources (how many spores it was written from) and superseded_by (what replaced it; empty while it is current). To find spores by what they say, call myco_search with type \"spore\". op: \"get\" retrieves one spore by id. op: \"save\" records a new decision, gotcha, bug fix, discovery, or trade-off. A save answers near_matches, the closest active spores, each with its id, revision, observation_type and agent_line, and same_lesson when a decision model compared the two: read one marked true first, and when it does hold the same lesson, supersede it with the new id; when none does, the save is complete. op: \"supersede\" marks an old spore as replaced by a newer one. op: \"consolidate\" merges related spores into one comprehensive wisdom note. op: \"obsolete\" retires a spore that is no longer relevant with no replacement (e.g. a dropped feature); requires a reason. op: \"erase\" is for an administrator, when a person asks for it because a spore holds a secret: it clears the spore's text, one line, context, tags, file path, properties and content hash for good, with the reasons in its own history and what a curation decision kept of its text, and removes it from search. It does not change the explanation of a curation decision it took part in or the reasons recorded about other spores: these can quote it, with secrets Myco recognises masked, so a secret that is a plain word can remain; erase the spores that came from that decision too. A curation it took part in can no longer be undone, and restoring a backup made before the erase can bring the text back. It keeps its id, type, author, source, creation date and links, and an active spore becomes obsolete. An erased spore takes no further change. It requires id and expect_revision from a get, and answers not_erased: what can still hold the text, the ids of the spores and session it can name (more is true when the spores merged from it or written to replace it are more than it names) and how to remove it there. Save and consolidate require agent_line, normalized to one nonempty line of at most ${AGENT_LINE_MAX_CHARS} characters and carrying no code notation; its field says how to write one. ${AGENT_LINE_NOTATION_RULES} op: "retrieval_question_add" keeps a question this project's search should answer, with the spore or plan section that answers it: question, 1 to ${SEARCH_QUERY_MAX_CHARS} characters, answer_type, answer_id, and answer_section for a plan that has headings. Adding a question already kept gives it the new answer; a project keeps up to ${SEARCH_QUESTION_LIMIT}. op: "retrieval_question_remove" removes one by question_id. op: "retrieval_check_now" asks for the check of these questions now, or joins the one under way. Read the questions and the result with myco_cortex op "retrieval_check". Member writes require project. Pass the current session_id when there is one; writes are accepted without it. Optional PR/commit provenance uses provenance_kind and provenance_ref. Member save example: {"op":"save","project":"<project id>","session_id":"<current session id>","type":"gotcha","content":"Delivery requires the outbox lease.","agent_line":"When delivery stalls, check the outbox lease before retrying."}`,
     "annotations": {
       "readOnlyHint": false,
       "destructiveHint": true,
@@ -474,7 +481,7 @@ const definitions: readonly ServedToolDefinition[] = [
       "openWorldHint": false
     },
     "cortex": {
-      "guidance": "Use op: \"save\" to capture durable decisions, gotchas, discoveries, or bug fixes. Use op: \"get\" for full spore content by id. Retire stale knowledge yourself rather than leaving it for the Myco agent: op: \"supersede\" when a newer spore replaces it, op: \"consolidate\" to merge several into one wisdom note, and op: \"obsolete\" (with a reason) when it is simply no longer relevant and has no replacement.",
+      "guidance": "Use op: \"save\" to capture durable decisions, gotchas, discoveries, or bug fixes. Use op: \"get\" for full spore content by id. Retire stale knowledge yourself rather than leaving it for the Myco agent: op: \"supersede\" when a newer spore replaces it, op: \"consolidate\" to merge several into one wisdom note, and op: \"obsolete\" (with a reason) when it is simply no longer relevant and has no replacement. When search missed a note you know answers a question, keep the question with op: \"retrieval_question_add\".",
       "priority": 90
     },
     "inputSchema": {
@@ -489,7 +496,10 @@ const definitions: readonly ServedToolDefinition[] = [
             "supersede",
             "consolidate",
             "obsolete",
-            "erase"
+            "erase",
+            "retrieval_check_now",
+            "retrieval_question_add",
+            "retrieval_question_remove"
           ],
           "description": "Operation (default: \"list\")"
         },
@@ -611,6 +621,32 @@ const definitions: readonly ServedToolDefinition[] = [
         "provenance_ref": {
           "type": "string",
           "description": "The pull request URL for provenance_kind: \"pr\", or the commit sha for \"commit\". Give with provenance_kind."
+        },
+        "question": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": SEARCH_QUERY_MAX_CHARS,
+          "description": `For op: "retrieval_question_add": the question as a person would type it, 1 to ${SEARCH_QUERY_MAX_CHARS} characters.`
+        },
+        "answer_type": {
+          "type": "string",
+          "enum": [...searchAnswerKind.values],
+          "description": "For op: \"retrieval_question_add\": what answers the question."
+        },
+        "answer_id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "For op: \"retrieval_question_add\": the id of the spore or plan, as myco_search returns it."
+        },
+        "answer_section": {
+          "type": "string",
+          "minLength": 1,
+          "description": "For op: \"retrieval_question_add\" with a plan that has headings: the section's heading, as myco_search returns it in section.heading."
+        },
+        "question_id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "For op: \"retrieval_question_remove\": the question's id, as retrieval_check returns it."
         },
         [PROJECT_PIVOT]: {
           "type": "string",

@@ -16,7 +16,7 @@ it('masks every text an agent can write through a tool, so a new field cannot st
   const references: Record<string, string[]> = {
     myco_plans: ['id', 'session', 'session_id', 'plan_key', 'status', 'prompt_id', 'cursor'],
     myco_spores: ['id', 'status', 'agent_id', 'origin', 'cursor', 'old_spore_id', 'new_spore_id', 'expect_status',
-      'source_spore_ids', 'session_id', 'prompt_id', 'provenance_kind'],
+      'source_spore_ids', 'session_id', 'prompt_id', 'provenance_kind', 'answer_type', 'answer_id', 'question_id'],
     myco_outcomes: ['kind', 'session_id', 'cursor'],
     myco_run: ['action', 'version'],
     myco_run_curation: ['keep'],
@@ -25,10 +25,12 @@ it('masks every text an agent can write through a tool, so a new field cannot st
     myco_run_learning: ['turn_key', 'cursor', 'revision'],
   };
   // Each schema covers all its operations. Exclude only the inputs specific to a sibling.
-  const sporeBody = ['content', 'consolidated_content', 'type', 'observation_type', 'agent_line', 'tags', 'provenance_ref'];
+  const sporeBody = ['content', 'consolidated_content', 'type', 'observation_type', 'agent_line', 'tags', 'provenance_ref'], question = ['question', 'answer_section'];
   const siblings: Record<string, string[]> = {
-    'myco_spores.save': ['consolidated_content', 'reason'], 'myco_spores.consolidate': ['content', 'provenance_ref'],
-    'myco_spores.supersede': sporeBody, 'myco_spores.obsolete': sporeBody, 'myco_spores.erase': [...sporeBody, 'reason'],
+    'myco_spores.save': ['consolidated_content', 'reason', ...question], 'myco_spores.consolidate': ['content', 'provenance_ref', ...question],
+    'myco_spores.supersede': [...sporeBody, ...question], 'myco_spores.obsolete': [...sporeBody, ...question],
+    ...Object.fromEntries(['erase', 'retrieval_check_now', 'retrieval_question_remove'].map(op => ['myco_spores.' + op, [...sporeBody, 'reason', ...question]])),
+    'myco_spores.retrieval_question_add': [...sporeBody, 'reason'],
     'myco_run.report': ['key', 'value'], 'myco_run.state_set': ['summary', 'details', 'audit'],
     'myco_cortex.server_update': ['prompt'], 'myco_cortex.storage': ['prompt'], 'myco_cortex.decision_models': ['prompt'], 'myco_cortex.decisions': ['prompt'], 'myco_cortex.agents': ['prompt'],
   };

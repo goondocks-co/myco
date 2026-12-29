@@ -40,6 +40,9 @@ const repository = forget('repository', 'project_repositories');
 const disconnect = forget('disconnect', 'project_repository_disconnects');
 const heldPeople = forget('heldPeople', 'project_held_people');
 const codeMap = forget('codeMap', 'canopy_maps');
+const searchQuestions = forget('searchQuestions', 'search_questions');
+const searchChecks = forget('searchChecks', 'search_checks');
+const searchCheckDays = forget('searchCheckDays', 'search_check_days');
 
 /** What a Project still holds that would keep it, archived or not, and what would stay stored; null where there is none. */
 export async function removalStanding(db: RelationalStore, projectId: string): Promise<ProjectRemovalStanding | null> {
@@ -60,13 +63,13 @@ async function refusal(db: RelationalStore, projectId: string): Promise<RemovalO
 
 /**
  * Removes an archived Project that holds nothing any more, in one commit with the check. Everything that still names it
- * ends with it: who is in it, its access keys, the sign-ins and machine connections bound to it, its repository's address
- * and its code map. Its id stays used, so nothing reaches another Project by it. Answers what keeps it where it is not empty.
+ * ends with it: who is in it, its access keys, the sign-ins and machine connections bound to it, its repository's address,
+ * its code map and the questions its search is checked with. Its id stays used, so nothing reaches another Project by it. Answers what keeps it where it is not empty.
  */
 export async function removeProject(db: RelationalStore, projectId: string, actor: string, now: number): Promise<RemovalOutcome> {
   try {
     await commit(db, removable.bind(projectId),
-      ...[remotes, repository, disconnect, heldPeople, codeMap].map(statement => statement.bind(projectId)),
+      ...[remotes, repository, disconnect, heldPeople, codeMap, searchQuestions, searchChecks, searchCheckDays].map(statement => statement.bind(projectId)),
       ...endEveryMembership(projectId, actor, now), ...removalEndings(projectId, actor, now), revokeEveryGrant(projectId, actor, now),
       remove.bind(projectId, now, actor));
     return 'removed';
