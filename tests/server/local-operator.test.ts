@@ -674,9 +674,9 @@ it.skipIf(process.platform === 'win32')('myco update leads one machine that is m
     const m = await oneMachine();
     using sqlite = m.sqlite;
     await settingsWriter(m.admin().env.db).setLeaf('server.update.channel', 'beta', 'admin', Date.now());
-    const update = async (args: string[], answer?: string | (() => Promise<string>), updateServer: typeof m.updateServer = m.updateServer) => {
+    const update = async (args: string[], answer?: string | (() => Promise<string>), updateServer: typeof m.updateServer = m.updateServer, currentVersion = m.alpha) => {
       said.length = 0;
-      await updateMachine(args, { home: m.home, currentVersion: m.alpha, fetchReleases: m.assets.releases, runnerServiceInstalled: () => true, isMemberHome: () => false, updateServer,
+      await updateMachine(args, { home: m.home, currentVersion, fetchReleases: m.assets.releases, runnerServiceInstalled: () => true, isMemberHome: () => false, updateServer,
         ...(answer === undefined ? {} : { ask: async (question: string) => { asked.push(question); return typeof answer === 'string' ? answer : answer(); } }),
         runRunner: (args, deps) => runner(args, { ...deps, ...m.deps }) });
       const code = process.exitCode;
@@ -691,6 +691,9 @@ it.skipIf(process.platform === 'win32')('myco update leads one machine that is m
       text: 'The server update did not finish: offline\nThis machine stays as it is. Next: myco server update --target local, then myco update.' });
     for (const args of [['9.9.9'], [m.beta, '--channel', 'stable']]) expect((await update(args, 'y')).text, 'no server goes first for a release that is not one to install').toContain(
       `there is no release ${args[0]} for this machine on the ${args[2] ?? 'alpha'} channel`);
+    shellBinary(m.binaryPath, '2.0.0-beta.2');
+    expect(await update([m.beta], 'y', undefined, '2.0.0-beta.2'), 'nor for one older than what this machine has').toMatchObject({ code: 1, text: expect.stringMatching(/older than 2\.0\.0-beta\.2, which is installed\)\nMyco: from 2\.0\.0-beta\.2 to 2\.0\.0-beta\.2 /) });
+    shellBinary(m.binaryPath, m.alpha);
     // While the question stands, this home becomes the operator of another server at the same address.
     const own = sqlite.query("SELECT value FROM schema_meta WHERE key='deployment_id'").get() as { value: string };
     const become = async (id: string) => { sqlite.run("UPDATE schema_meta SET value=? WHERE key='deployment_id'", [id]); fs.rmSync(bindingFile.file(m.home)); await m.setup(); return 'y'; };
