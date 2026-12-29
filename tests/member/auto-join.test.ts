@@ -12,14 +12,15 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { JOIN_BUCKET, listJoinRequests, markSweepDone, placeRepository, askedAbout, notCapturedNotice, readAutoJoinState, rootKeyFor, silentRepository } from '@myco/member/auto-join.js';
+import { JOIN_BUCKET, listJoinRequests, markLeft, markSweepDone, placeRepository, askedAbout, notCapturedNotice, readAutoJoinState, rootKeyFor, silentRepository } from '@myco/member/auto-join.js';
 import type { DetachedSpawn } from '@myco/runtime/spawn-detached.js';
 import { recordDefaultDeployment } from '@myco/member/default-deployment.js';
 import { cacheDeploymentFeatures } from '@myco/member/context-cache.js';
 import { cacheMachineSettings } from '@myco/member/machine-settings.js';
 import { readMissingMembership } from '@myco/member/no-membership.js';
 import { appendPending, expirePending, listPending, PENDING_MAX_RECORDS, PENDING_TTL_MS, pendingDir, pendingSpool, recordJoinEvidence } from '@myco/member/pending.js';
-import { acquireRegistryLock, readRegistryEntry, readDeploymentMembership, REGISTRY_VERSION, writeDeploymentMembership, writeRegistryEntry } from '@myco/member/registry.js';
+import { collectCandidates, runImport } from '@myco/member/import.js';
+import { acquireRegistryLock, disconnectRootBindings, readRegistryEntry, readDeploymentMembership, REGISTRY_VERSION, writeDeploymentMembership, writeRegistryEntry } from '@myco/member/registry.js';
 import { MemberSpool } from '@myco/member/spool.js';
 import { resolveCredential } from '@myco/member/credential.js';
 import { mintId, promptEvent, sessionStartEvent } from '@myco/member/envelope.js';
@@ -752,5 +753,388 @@ describe('a repository whose folder is renamed or moved', () => {
     expect(fs.readFileSync(record, 'utf8')).toBe('{');
     fs.writeFileSync(record, held);
     expect(await untouched(journal, 'sess-2')).toBe(true);
+  });
+});
+
+describe('another repository in the folder of a connected one', () => {
+  const prompt = (root: string, sessionId: string) => runHook('user-prompt-submit', { session_id: sessionId, hook_event_name: 'UserPromptSubmit', prompt: 'hi', cwd: root, transcript_path: transcript(root, sessionId) },
+    { helpers: 'run', fetch: rig.fetch, helperSpawn: spawn });
+  const repos = () => path.join(base, 'Repos');
+  const connect = (root: string) => writeRegistryEntry({ version: REGISTRY_VERSION, projectId: TEST_PROJECT_ID, serverUrl: SERVER_URL, token: rig.token, tokenId: rig.tokenId, memberId: `mem_${TEST_MACHINE_ID}`, root, machineId: TEST_MACHINE_ID, joinedAt: 5, updatedAt: 5 }, { mycoHome });
+  /** A connected repository deleted, and one made in its folder. */
+  const replace = (remote: string | null, next: string | null): string => {
+    const root = repository(repos(), 'work', remote);
+    connect(root);
+    fs.rmSync(root, { recursive: true });
+    return repository(repos(), 'work', next);
+  };
+  const project = (root: string) => readRegistryEntry(root, mycoHome)?.projectId ?? null;
+  const sentTo = (sessionId: string) => (rig.env.sqlite.query('SELECT DISTINCT project_id FROM events WHERE session_id = ?').all(sessionId) as Array<{ project_id: string }>).map((row) => row.project_id);
+
+  it('sends nothing to its Project, also where a person had chosen it under "Needs you"', async () => {
+    const root = replace('https://github.com/acme/work.git', 'https://github.com/me/diary.git'), key = rootKeyFor(root, mycoHome), choice = { [key]: TEST_PROJECT_ID };
+    rig.env.sqlite.run(`INSERT INTO machine_settings (machine_id, leaf, value, updated_at, updated_by) VALUES (?, 'capture.connect_roots', ?, 1, ?)`, [TEST_MACHINE_ID, JSON.stringify(choice), `mem_${TEST_MACHINE_ID}`]);
+    cacheMachineSettings(SERVER_URL, { leaves: { 'capture.auto_join_roots': [repos()], 'capture.connect_roots': choice } }, mycoHome);
+    await prompt(root, 'sess-new');
+    expect([project(root), requested(), sentTo('sess-new')]).toEqual([null, [root], []]);
+    expect((await join(['--root', root]))[0]).toMatchObject({ result: 'joined', moved: 1 });
+    expect(project(root)).not.toBe(TEST_PROJECT_ID);
+    expect(sentTo('sess-new')).toEqual([project(root)!]);
+  });
+
+  it('sends nothing to its Project where that one was moved and is met first', async () => {
+    for (const [name, remote, kept] of [['diary', 'https://github.com/me/diary.git', false], ['clone', 'https://github.com/acme/work.git', true]] as const) {
+      const root = repository(repos(), 'work', 'https://github.com/acme/work.git'), away = path.join(repos(), `work-${name}`);
+      connect(root);
+      fs.renameSync(root, away);
+      repository(repos(), 'work', remote);
+      await prompt(away, `sess-away-${name}`);
+      await prompt(root, `sess-${name}`);
+      expect([project(away), project(root), sentTo(`sess-${name}`)]).toEqual([TEST_PROJECT_ID, kept ? TEST_PROJECT_ID : null, kept ? [TEST_PROJECT_ID] : []]);
+      fs.rmSync(root, { recursive: true });
+      disconnectRootBindings(root, mycoHome);
+    }
+  });
+
+  it('gets nothing of one that was moved on before it was made, nor does the one after it', async () => {
+    const root = repository(repos(), 'work', 'https://github.com/acme/work.git'), away = path.join(repos(), 'away'), choice = { [rootKeyFor(root, mycoHome)]: TEST_PROJECT_ID };
+    connect(root);
+    rig.env.sqlite.run(`INSERT INTO machine_settings (machine_id, leaf, value, updated_at, updated_by) VALUES (?, 'capture.connect_roots', ?, 1, ?)`, [TEST_MACHINE_ID, JSON.stringify(choice), `mem_${TEST_MACHINE_ID}`]);
+    cacheMachineSettings(SERVER_URL, { leaves: { 'capture.auto_join_roots': [repos()], 'capture.connect_roots': choice } }, mycoHome);
+    fs.renameSync(root, away);
+    await prompt(away, 'sess-away');
+    repository(repos(), 'work', 'https://github.com/me/diary.git');
+    await prompt(root, 'sess-diary');
+    fs.rmSync(root, { recursive: true });
+    repository(repos(), 'work', 'https://github.com/me/letters.git');
+    await prompt(root, 'sess-letters');
+    await join(['--root', root]);
+    expect([project(away), project(root) === TEST_PROJECT_ID, sentTo('sess-letters'), sentTo('sess-diary')]).toEqual([TEST_PROJECT_ID, false, [project(root)!], []]);
+  });
+
+
+  it('sends nothing to its Project where that one was moved to a folder that is kept out', async () => {
+    const vault = repository(repos(), 'vault', null), root = repository(repos(), 'work', 'https://github.com/acme/work.git');
+    connect(root);
+    markLeft(rootKeyFor(vault, mycoHome), mycoHome, Date.now(), { explicitJoinOnly: true, repository: { root: vault } });
+    fs.rmSync(vault, { recursive: true });
+    fs.renameSync(root, vault);
+    repository(repos(), 'work', 'https://github.com/me/diary.git');
+    await prompt(vault, 'sess-vault');
+    await prompt(root, 'sess-new');
+    expect([project(vault), project(root), sentTo('sess-vault'), sentTo('sess-new')]).toEqual([null, null, [], []]);
+  });
+
+  it('sends nothing to its Project before it is a repository, and git taken out of a folder ends nothing', async () => {
+    // Away from this checkout, which a folder without git in it would be taken for a part of.
+    const root = repository(fs.mkdtempSync(path.join(os.tmpdir(), 'myco-auto-join-away-')), 'work', 'https://github.com/acme/work.git');
+    connect(root);
+    fs.rmSync(path.join(root, '.git'), { recursive: true });
+    await prompt(root, 'sess-same');
+    expect(project(root)).toBe(TEST_PROJECT_ID);
+    fs.rmSync(root, { recursive: true });
+    fs.mkdirSync(root);
+    await prompt(root, 'sess-new');
+    expect([project(root), sentTo('sess-new')]).toEqual([null, []]);
+  });
+
+  it('shares nothing it holds with the next one there, also where that is the first one again', async () => {
+    const first = repository(repos(), 'work', 'https://github.com/acme/work.git'), away = path.join(repos(), 'away');
+    connect(first);
+    fs.renameSync(first, away);
+    const root = repository(repos(), 'work', 'https://github.com/me/diary.git');
+    await prompt(root, 'sess-diary');
+    fs.rmSync(root, { recursive: true });
+    repository(repos(), 'work', 'https://github.com/me/letters.git');
+    await prompt(root, 'sess-letters');
+    await join(['--root', root]);
+    expect([sentTo('sess-diary'), sentTo('sess-letters')]).toEqual([[], [project(root)!]]);
+    fs.rmSync(root, { recursive: true });
+    repository(repos(), 'work', 'https://github.com/me/notes.git');
+    await prompt(root, 'sess-notes');
+    fs.rmSync(root, { recursive: true });
+    fs.renameSync(away, first);
+    await prompt(root, 'sess-first');
+    await join(['--root', root]);
+    expect([project(root), sentTo('sess-first'), sentTo('sess-diary'), sentTo('sess-notes')]).toEqual([TEST_PROJECT_ID, [TEST_PROJECT_ID], [], []]);
+  });
+
+  it('sends nothing to the Project of another folder it is moved into before it joins, nor to the next one in its own', async () => {
+    const first = repository(repos(), 'work', 'https://github.com/acme/work.git'), away = path.join(repos(), 'away');
+    connect(first);
+    fs.renameSync(first, away);
+    await prompt(away, 'sess-away');
+    repository(repos(), 'work', 'https://github.com/me/diary.git');
+    const other = repository(repos(), 'other', 'https://github.com/acme/other.git');
+    await prompt(first, 'sess-held');
+    connect(other);
+    fs.rmSync(other, { recursive: true });
+    fs.renameSync(first, other);
+    await prompt(other, 'sess-moved');
+    expect([project(other), sentTo('sess-moved')]).toEqual([null, []]);
+    repository(repos(), 'work', 'https://github.com/me/letters.git');
+    await prompt(first, 'sess-letters');
+    await join(['--root', first]);
+    expect([sentTo('sess-letters'), sentTo('sess-held')]).toEqual([[project(first)!], []]);
+  });
+
+  it('delivers what it held where its remote is renamed and it is cloned again before it joins', async () => {
+    const root = replace('https://github.com/acme/work.git', 'https://github.com/me/diary.git');
+    await prompt(root, 'sess-held');
+    execFileSync('git', ['remote', 'set-url', 'origin', 'https://github.com/me/journal.git'], { cwd: root });
+    await prompt(root, 'sess-renamed');
+    fs.rmSync(root, { recursive: true });
+    repository(repos(), 'work', 'https://github.com/me/journal.git');
+    await prompt(root, 'sess-cloned');
+    await join(['--root', root]);
+    expect(['sess-held', 'sess-renamed', 'sess-cloned'].map(sentTo)).toEqual(Array(3).fill([project(root)!]));
+  });
+
+  it('keeps what it holds where its remote is renamed before the one that was moved away is met', async () => {
+    const root = repository(repos(), 'work', 'https://github.com/acme/work.git'), away = path.join(repos(), 'away');
+    connect(root);
+    fs.renameSync(root, away);
+    repository(repos(), 'work', 'https://github.com/me/diary.git');
+    await prompt(root, 'sess-held');
+    execFileSync('git', ['remote', 'set-url', 'origin', 'https://github.com/me/journal.git'], { cwd: root });
+    await prompt(away, 'sess-away');
+    await prompt(root, 'sess-renamed');
+    await join(['--root', root]);
+    expect(['sess-away', 'sess-held', 'sess-renamed'].map(sentTo)).toEqual([[TEST_PROJECT_ID], [project(root)!], [project(root)!]]);
+  });
+
+  it('is left alone, without the one that was moved away before', async () => {
+    const root = repository(repos(), 'work', 'https://github.com/acme/work.git'), aside = path.join(base, 'aside');
+    connect(root);
+    fs.renameSync(root, aside);
+    connect(repository(repos(), 'work', 'https://github.com/me/diary.git'));
+    fs.rmSync(path.join(root, '.git'), { recursive: true });
+    await runMemberCli(['leave', '--root', root], { mycoHome, cwd: base, fetch: rig.fetch, stdout: () => {}, stderr: () => {} });
+    repository(repos(), 'work', 'https://github.com/me/letters.git');
+    fs.renameSync(aside, path.join(repos(), 'back'));
+    await prompt(path.join(repos(), 'back'), 'sess-back');
+    expect(project(path.join(repos(), 'back'))).toBe(TEST_PROJECT_ID);
+  });
+
+  it('keeps apart what three of them hold that take turns in one folder, wherever each one joins', async () => {
+    const root = repository(repos(), 'work', 'https://github.com/acme/work.git'), aside = path.join(base, 'Aside'), other = path.join(repos(), 'other');
+    connect(root);
+    fs.mkdirSync(aside);
+    fs.renameSync(root, path.join(repos(), 'away'));
+    await prompt(path.join(repos(), 'away'), 'sess-away');
+    repository(repos(), 'work', 'https://github.com/me/diary.git');
+    await prompt(root, 'sess-diary');
+    fs.renameSync(root, path.join(aside, 'diary'));
+    repository(repos(), 'work', 'https://github.com/me/letters.git');
+    await prompt(root, 'sess-letters');
+    // The one that was put aside is met elsewhere, and joins there.
+    fs.renameSync(path.join(aside, 'diary'), other);
+    await prompt(other, 'sess-other');
+    await join(['--root', other]);
+    await join(['--root', root]);
+    expect(sentTo('sess-letters')).toEqual([project(root)!]);
+    // Back in its first folder, with the third one connected there meanwhile.
+    fs.renameSync(root, path.join(aside, 'letters'));
+    repository(repos(), 'work', 'https://github.com/me/notes.git');
+    await prompt(root, 'sess-notes');
+    fs.renameSync(root, path.join(aside, 'notes'));
+    fs.renameSync(path.join(aside, 'letters'), root);
+    await prompt(root, 'sess-letters-2');
+    fs.renameSync(root, path.join(aside, 'letters'));
+    fs.renameSync(path.join(aside, 'notes'), root);
+    await prompt(root, 'sess-notes-2');
+    expect([sentTo('sess-diary'), sentTo('sess-other'), sentTo('sess-letters-2'), sentTo('sess-notes'), sentTo('sess-notes-2')])
+      .toEqual([[], [project(other)!], sentTo('sess-letters'), [], []]);
+  });
+
+  it.each([['was deleted', false], ['was moved', true]] as const)('is not connected when the Project of the one before, which %s, is there again', async (_, moved) => {
+    const root = repository(repos(), 'work', 'https://github.com/acme/work.git'), away = path.join(repos(), 'away');
+    connect(root);
+    markLeft(rootKeyFor(root, mycoHome), mycoHome, Date.now(), { explicitJoinOnly: true, projectGone: true, repository: { root, serverUrl: SERVER_URL, projectId: TEST_PROJECT_ID } });
+    disconnectRootBindings(root, mycoHome);
+    if (moved) fs.renameSync(root, away); else fs.rmSync(root, { recursive: true });
+    repository(repos(), 'work', 'https://github.com/me/diary.git');
+    if (moved) await prompt(away, 'sess-away');
+    await joinPass(mycoHome, { fetch: rig.fetch, spawn })(Date.now() + 10_000, { force: false });
+    expect([project(root), project(away)]).toEqual([null, moved ? TEST_PROJECT_ID : null]);
+    await prompt(root, 'sess-new');
+    await join(['--root', root]);
+    expect([project(root) === TEST_PROJECT_ID, sentTo('sess-new')]).toEqual([false, [project(root)!]]);
+  });
+
+  it('is told apart by its remote, and a new clone of the same one goes on as before', async () => {
+    const cases: Array<[string | null, string | null, boolean]> = [
+      ['https://github.com/acme/work.git', 'git@github.com:Acme/work', true],
+      ['https://github.com/acme/work.git', 'work-account:acme/work.git', true],
+      ['https://github.com/acme/work.git', 'https://github.com/me/work.git', false],
+      ['https://git.example.com/acme/Work.git', 'https://git.example.com/acme/work.git', false],
+      ['C:\\repos\\team\\work', 'C:\\repos\\private\\work', false],
+      ['https://git.example.com/team/work;shared.git', 'https://git.example.com/team/work;private.git', false],
+      ['https://github.com/acme/work.git', 'file:///srv/work.git', false],
+      ['file:///srv/acme/work.git', 'file:///srv/me/work.git', false],
+      ['https://dev.azure.com/org/proj/_git/repo', 'git@ssh.dev.azure.com:v3/org/proj/repo', true],
+      ['https://git.example.com/scm/team/work.git', 'https://git.example.com/team/work.git', false],
+      ['https://github.com/acme/work.git', null, false],
+      [null, 'https://github.com/acme/work.git', false],
+      // Nothing tells these two apart.
+      [null, null, true],
+    ];
+    for (const [before, after, kept] of cases) {
+      const root = replace(before, after);
+      await prompt(root, 'sess');
+      expect(project(root), `${before} then ${after}`).toBe(kept ? TEST_PROJECT_ID : null);
+      fs.rmSync(root, { recursive: true });
+    }
+    // Without an `origin`, the one a join goes by: the first by name.
+    const team = replace('https://github.com/acme/work.git', null);
+    for (const [name, url] of [['z-mine', 'https://github.com/acme/work.git'], ['a-other', 'https://github.com/me/work.git']] as const) execFileSync('git', ['remote', 'add', name, url], { cwd: team });
+    await prompt(team, 'sess');
+    expect(project(team)).toBeNull();
+    fs.rmSync(team, { recursive: true });
+    // Git reads this older way to write a remote too.
+    const root = replace(null, null), config = path.join(root, '.git', 'config');
+    fs.appendFileSync(config, '[remote.origin]\n\turl = https://github.com/me/work.git\n');
+    expect(execFileSync('git', ['remote', 'get-url', 'origin'], { cwd: root, encoding: 'utf8' }).trim()).toBe('https://github.com/me/work.git');
+    await prompt(root, 'sess');
+    expect(project(root)).toBeNull();
+  });
+
+  it('is known by the remote the repository had last, and stays connected where Myco never noted one', async () => {
+    const root = repository(repos(), 'work', 'https://github.com/acme/work.git'), notes = path.join(mycoHome, 'member', 'git-folders.json');
+    connect(root);
+    execFileSync('git', ['remote', 'set-url', 'origin', 'https://github.com/acme/renamed.git'], { cwd: root });
+    await prompt(root, 'sess-1');
+    fs.rmSync(root, { recursive: true });
+    repository(repos(), 'work', 'https://github.com/acme/renamed.git');
+    await prompt(root, 'sess-2');
+    expect(project(root)).toBe(TEST_PROJECT_ID);
+    // As noted by an earlier release.
+    fs.writeFileSync(notes, fs.readFileSync(notes, 'utf8').replaceAll(/,"remote":"[^"]*"/g, ''));
+    fs.rmSync(root, { recursive: true });
+    repository(repos(), 'work', 'https://github.com/me/diary.git');
+    await prompt(root, 'sess-3');
+    expect(project(root)).toBe(TEST_PROJECT_ID);
+  });
+
+  it('is not captured for the one before while something else has the connections', async () => {
+    const root = replace('https://github.com/acme/work.git', 'https://github.com/me/diary.git'), refresh = acquireRegistryLock(mycoHome);
+    if (!refresh.acquired) throw new Error('the registry is not free');
+    try { expect(resolveCredential('registry', { cwd: root, mycoHome })).toBeNull(); } finally { refresh.lock.release(); }
+    await prompt(root, 'sess-new');
+    expect([project(root), requested(), sentTo('sess-new')]).toEqual([null, [root], []]);
+  });
+
+  it('leaves the connection to the repository that was moved out of it', async () => {
+    const root = repository(repos(), 'work', 'https://github.com/acme/work.git');
+    connect(root);
+    const moved = path.join(repos(), 'work-old');
+    fs.renameSync(root, moved);
+    repository(repos(), 'work', 'https://github.com/me/diary.git');
+    await prompt(root, 'sess-new');
+    await prompt(moved, 'sess-old');
+    expect([project(root), project(moved)]).toEqual([null, TEST_PROJECT_ID]);
+  });
+
+  it('takes the connection of the one before no further once that one is back', async () => {
+    const root = repository(repos(), 'work', 'https://github.com/acme/work.git'), aside = path.join(repos(), 'aside');
+    connect(root);
+    await prompt(root, 'sess-1');
+    fs.renameSync(root, aside);
+    repository(repos(), 'work', 'https://github.com/me/diary.git');
+    await prompt(root, 'sess-2');
+    await join(['--root', root]);
+    const diary = project(root)!;
+    fs.rmSync(root, { recursive: true });
+    // Nothing ran in it while it was away.
+    fs.renameSync(aside, root);
+    await prompt(root, 'sess-3');
+    expect([project(root), sentTo('sess-2')]).toEqual([TEST_PROJECT_ID, [diary]]);
+  });
+
+  it('is held and sent on its own where something of the one before is still held', async () => {
+    for (const elsewhere of [false, true]) {
+      const name = `work-${elsewhere}`, root = repository(repos(), name, 'https://github.com/acme/work.git');
+      await prompt(root, `sess-old-${elsewhere}`);
+      // A join that stopped before it moved what was held, or one by hand to another server.
+      if (elsewhere) writeRegistryEntry({ version: REGISTRY_VERSION, projectId: 'proj_home', serverUrl: 'https://other.invalid', token: 'T'.repeat(43), root, machineId: TEST_MACHINE_ID, joinedAt: 5, updatedAt: 5 }, { mycoHome });
+      else connect(root);
+      fs.rmSync(root, { recursive: true });
+      repository(repos(), name, `https://github.com/me/diary-${elsewhere}.git`);
+      await prompt(root, `sess-new-${elsewhere}`);
+      expect((await join(['--root', root]))[0]).toMatchObject({ result: 'joined', moved: 1 });
+      expect(sentTo(`sess-new-${elsewhere}`)).toEqual([project(root)!]);
+      expect(sentTo(`sess-old-${elsewhere}`)).not.toContain(project(root)!);
+      // Nothing can be asked about what is left of the one before, so it ends as the capture of a folder that is gone.
+      await joinPass(mycoHome, { fetch: rig.fetch, spawn })(Date.now() + 20_000, { force: false });
+      expect(listPending({ mycoHome, now: Date.now() }).map((one) => one.discardAfter !== null)).toEqual(elsewhere ? [true] : []);
+    }
+  });
+
+  it('leaves the helper nothing to ask about the one before, also where this one does not join', async () => {
+    const root = repository(repos(), 'work', 'https://github.com/acme/work.git');
+    await prompt(root, 'sess-old');
+    writeRegistryEntry({ version: REGISTRY_VERSION, projectId: 'proj_home', serverUrl: 'https://other.invalid', token: 'T'.repeat(43), root, machineId: TEST_MACHINE_ID, joinedAt: 5, updatedAt: 5 }, { mycoHome });
+    fs.rmSync(root, { recursive: true });
+    repository(repos(), 'work', 'https://github.com/me/diary.git');
+    captureFolders([path.join(base, 'Elsewhere')]);
+    await prompt(root, 'sess-new');
+    const pass = await joinPass(mycoHome, { fetch: rig.fetch, spawn })(Date.now() + 20_000, { force: false }) as { nextLook: () => number | undefined };
+    expect([listPending({ mycoHome, now: Date.now() }).map((one) => one.discardAfter !== null), pass.nextLook()]).toEqual([[true, true], undefined]);
+  });
+
+  it('leaves its past sessions to nobody where a connected one is moved into its folder, cloned again or not', async () => {
+    const shed = repository(repos(), 'shed', null), work = repository(repos(), 'work', 'https://github.com/acme/work.git'), store = fs.mkdtempSync(path.join(temporary, 'store-'));
+    fs.writeFileSync(path.join(store, 'before.jsonl'), `${JSON.stringify({ type: 'user', cwd: shed, sessionId: 'before', message: { role: 'user', content: 'before' } })}\n`);
+    connect(work);
+    await Bun.sleep(5);
+    fs.rmSync(shed, { recursive: true });
+    fs.renameSync(work, shed);
+    await prompt(shed, 'sess-moved');
+    const found = () => collectCandidates(['claude-code'], [shed], TEST_MACHINE_ID, mycoHome, Date.now() + 86_400_000,
+      { discovery: () => ({ roots: [store], patterns: ['{sessionId}.jsonl'], sessionIdPattern: '[a-z]+', transcriptCwdPath: 'cwd', retention: 'harness' as const }) }).candidates.length;
+    expect([project(shed), found()]).toEqual([TEST_PROJECT_ID, 0]);
+    fs.rmSync(path.join(shed, '.git'), { recursive: true });
+    expect(found()).toBe(0);
+    fs.rmSync(shed, { recursive: true });
+    repository(repos(), 'shed', 'https://github.com/acme/work.git');
+    expect(found()).toBe(0);
+    await prompt(shed, 'sess-cloned');
+    expect([project(shed), found()]).toEqual([TEST_PROJECT_ID, 0]);
+  });
+
+  it.each([['was deleted', false], ['was moved and used there first', true]] as const)('is never given the past sessions of the one before, which %s', async (_, moved) => {
+    const root = path.join(repos(), 'work'), away = path.join(repos(), 'away');
+    connect(repository(repos(), 'work', 'https://github.com/acme/work.git'));
+    const store = fs.mkdtempSync(path.join(temporary, 'store-'));
+    const past = (name: string, at: number): void => {
+      const file = path.join(store, `${name}.jsonl`);
+      fs.writeFileSync(file, `${JSON.stringify({ type: 'user', cwd: root, sessionId: name, message: { role: 'user', content: name } })}\n`);
+      fs.utimesSync(file, at / 1000, at / 1000);
+    };
+    const now = Date.now(), discovery = () => ({ roots: [store], patterns: ['{sessionId}.jsonl'], sessionIdPattern: '[a-z]+', transcriptCwdPath: 'cwd', retention: 'harness' as const });
+    past('before', now - 86_400_000);
+    past('resumed', now + 60_000);
+    // Begun before the folder is met again; not every disk lets a test say so.
+    // The one before was there for longer than an instant after its last conversation began.
+    await Bun.sleep(5);
+    if (moved) { fs.renameSync(root, away); await prompt(away, 'sess-away'); } else fs.rmSync(root, { recursive: true });
+    repository(repos(), 'work', 'https://github.com/me/diary.git');
+    // Asked for before any hook met the new repository.
+    await runImport({ serverUrl: SERVER_URL }, { fetch: rig.fetch, cwd: root, mycoHome, machineId: TEST_MACHINE_ID, discovery });
+    expect([project(root), sentTo('before')]).toEqual([null, []]);
+    await prompt(root, 'sess-new');
+    past('after', now + 60_000);
+    // A conversation begun with the one before still tells of it, whenever it goes on.
+    past('resumed', now + 60_000);
+    await join(['--root', root]);
+    const found = () => collectCandidates(['claude-code'], [root], TEST_MACHINE_ID, mycoHome, now + 86_400_000, { discovery }).candidates.map((one) => path.basename(one.filePath, '.jsonl'));
+    expect(found()).toEqual(['after']);
+    fs.rmSync(root, { recursive: true });
+    repository(repos(), 'work', 'https://github.com/me/diary.git');
+    await prompt(root, 'sess-newer');
+    expect([project(root) === null, found()]).toEqual([false, ['after']]);
+    // Nor while the folder has no repository.
+    fs.rmSync(root, { recursive: true });
+    expect(found()).toEqual(['after']);
   });
 });

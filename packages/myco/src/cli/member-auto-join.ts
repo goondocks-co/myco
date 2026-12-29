@@ -1,4 +1,4 @@
-import { gitFolderId, noteDecision } from '../member/git-folders.js';
+import { foundAt, gitFolderId, noteDecision } from '../member/git-folders.js';
 import { followMovedRepository } from '../member/moved-repository.js';
 import { retirement } from '../member/routing.js';
 /**
@@ -516,7 +516,8 @@ async function reconnectFolder(folder: FolderAwaitingProject, run: AttemptRun, e
     const entry = withRegistryLock(() => {
       const awaits = foldersAwaitingProject(mycoHome).some(mark => mark.key === folder.key && mark.projectId === folder.projectId && mark.serverUrl === folder.serverUrl);
       const membership = readDeploymentMembership(folder.serverUrl, mycoHome);
-      if (!awaits || membership === null || readRegistryEntryResult(folder.root, mycoHome).status !== 'missing') return null;
+      if (!awaits || membership === null || readRegistryEntryResult(folder.root, mycoHome).status !== 'missing'
+        || foundAt(folder.root, mycoHome) === 'other') return null;
       const written: RegistryEntry = { ...membership, version: REGISTRY_VERSION, projectId: folder.projectId, serverUrl: folder.serverUrl, root: folder.root,
         machineId: membership.machineId ?? getMachineId(), joinedAt: now(), updatedAt: now() };
       connectProject(written, { mycoHome, locked: true });
@@ -593,7 +594,7 @@ function waitingJoins(mycoHome: string, now: number): WaitingJoin[] {
 /** Try one waiting join as `login` where it is due: whether the Deployment was asked, another process has it (`busy`), it is not this pass's to make (`left`), or nothing could ask. */
 async function tryWaiting(join: WaitingJoin, login: DeploymentMembership | null, run: AttemptRun, err: (line: string) => void): Promise<'asked' | 'busy' | 'left' | 'unasked'> {
   const { mycoHome, now } = run;
-  if (login === null) return 'unasked';
+  if (login === null || (join.request === undefined && join.held?.before === true)) return 'unasked';
   const connected = readRegistryEntryResult(join.root, mycoHome);
   // Capture left behind in a connected repository is its project's to move, on that project's Deployment. That of one that was there before is nobody's to ask about.
   if (join.request === undefined && connected.status === 'present') return join.held?.connected !== false && deploymentUrl(connected.entry.serverUrl) === deploymentUrl(join.serverUrl) ? 'left' : 'unasked';

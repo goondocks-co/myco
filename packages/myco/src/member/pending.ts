@@ -493,6 +493,8 @@ export interface HeldJoin {
   unasked: boolean;
   /** The repository is connected, and this was left behind. */
   connected: boolean;
+  /** Of a repository that was in the folder before the one there now: nothing can be asked about it. */
+  before: boolean;
 }
 
 /** The repositories whose held capture still waits on their join, oldest first; expired capture is discarded on the way. */
@@ -516,7 +518,7 @@ export function listHeldJoins(opts: { mycoHome: string; now: number }): HeldJoin
           if (clock.answeringSince !== undefined && !connected) return;
           // Whoever's capture waits, the folder's join is asked for as the member signed in now.
           if (sessionsIn(heldSpool(dir, meta.serverUrl, opts.mycoHome)).length === 0) return;
-          waiting.push({ root: meta.root, rootKey, serverUrl: meta.serverUrl, at: meta.createdAt, unasked: clock.unaskedSince !== undefined && clock.unaskedUnder === login?.tokenId, connected });
+          waiting.push({ root: meta.root, rootKey, serverUrl: meta.serverUrl, at: meta.createdAt, unasked: clock.unaskedSince !== undefined && clock.unaskedUnder === login?.tokenId, connected, before: keptForAnother(meta.root, meta.createdAt, opts.mycoHome) });
         });
       } catch (error) { reportSkippedPrivateFile('held capture', dir, { reason: 'unavailable', detail: error instanceof Error ? error.message : String(error) }); }
     }
@@ -878,10 +880,11 @@ const heldForConnected = (meta: PendingMeta, mycoHome: string): boolean =>
 function pendingNamesRoot(root: string, rootKey: string, meta: Pick<PendingMeta, 'root'> & { createdAt?: number }, dir: string, mycoHome: string,
   identity = canonicalRootIdentity(root), keyMatches = rootKeyMatches(rootKey, root, mycoHome)): boolean {
   const matches = canonicalRootIdentity(meta.root) === identity;
+  if (matches && meta.createdAt !== undefined && keptForAnother(root, meta.createdAt, mycoHome)) return false;
   if ((matches && !rootKeyMatches(rootKey, meta.root, mycoHome)) || (!matches && keyMatches)) {
     throw new Error(`Pending capture identity unavailable; held capture kept for review: ${dir}`);
   }
-  return matches && (meta.createdAt === undefined || !keptForAnother(root, meta.createdAt, mycoHome));
+  return matches;
 }
 
 function readPendingRoot<T>(root: string | undefined, rootKey: string, dir: string, home: string, read: () => T): T | undefined {

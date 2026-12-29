@@ -1,14 +1,26 @@
 /**
  * A repository whose folder was renamed or moved keeps what was decided for it: one that is connected goes on sending to
- * the same Project on the same server, and one that was left or kept out stays out.
+ * the same Project on the same server, and one that was left or kept out stays out. Another repository made in the
+ * folder of a connected one never takes its connection over; a new clone of the same one does.
  */
 import { canonicalRootIdentity } from '../utils/git-files.js';
-import { clearLeft, listLeftRepositories, markLeft, readOptOutStatus, rootKeyFor } from './auto-join.js';
-import { decidedBeforeMove, earlierDecisionsDue, gitFolderId, gitFoldersPath, noteDecision, noteEarlierDecisions, noteMovedHere, type FolderDecision } from './git-folders.js';
+import { withFileLockSync } from '../utils/lifecycle-lock.js';
+import { clearLeft, clearPendingImport, dropJoinRequest, forgetAutoJoinState, listLeftRepositories, markLeft, readOptOutStatus, rootKeyFor, rootKeysFor } from './auto-join.js';
+import { decidedBeforeMove, earlierDecisionsDue, foundAt, gitFolderId, gitFoldersPath, READABLE_AGAIN, noteDecision, noteEarlierDecisions, noteMovedHere, noteReplaced, noteUndecided, type FolderDecision } from './git-folders.js';
+import { flushHeldCapture } from './held.js';
 import {
   acquireRegistryLock, deploymentUrl, disconnectRootBindings, listRegistryEntriesResult, readDeploymentMembershipResult, readRegistryEntryResult, REGISTRY_VERSION,
   writeRegistryEntry, type RegistryEntry,
 } from './registry.js';
+
+/**
+ * One hook at a time meets a moved or replaced repository, so that others which start with it wait for what it finds
+ * instead of finding the connections held. Nothing under it waits for the registry or a network.
+ */
+const oneAtATime = <T>(mycoHome: string, meet: () => T): T => withFileLockSync(`${gitFoldersPath(mycoHome)}.lock`, meet);
+
+/** How long a hook may move held capture for. */
+const HELD_MOVE_MS = 200;
 
 type LeftMark = Exclude<ReturnType<typeof listLeftRepositories>[number], { error: string }>;
 const leftMarks = (mycoHome: string): LeftMark[] => listLeftRepositories(mycoHome).filter((mark): mark is LeftMark => !('error' in mark));
@@ -69,12 +81,63 @@ export function connectionAfterMove(root: string, mycoHome: string, now: number)
   const decided = decidedBeforeMove(root, mycoHome);
   if (decided === 'unavailable') return null;
   if (decided === null) {
+    if (foundAt(root, mycoHome) === 'other') return null;
     // Brought along meanwhile.
     const entry = readRegistryEntryResult(root, mycoHome);
     return entry.status === 'present' ? entry.entry : null;
   }
   const standing = standingAfterMove(root, decided, gitFolderId(decided.root) === null, mycoHome, now);
   return standing === 'busy' ? null : 'entry' in standing ? standing.entry : 'left';
+}
+
+/**
+ * Part the folder at `root` from the repository that was there before, connected as `entry`. What a join that stopped left
+ * held of it goes to its Project. The rest stays under the folder's key of that time, which nothing asks about any more,
+ * and what this same hook goes on to hold is of the one there now. The change is noted last: whoever comes in between, or
+ * after a stop, still finds it to be made.
+ */
+function endBefore(root: string, entry: RegistryEntry | null, mycoHome: string, now: number): void {
+  try { if (entry !== null) flushHeldCapture(root, entry, { mycoHome, now, deadline: Date.now() + HELD_MOVE_MS }); } catch { /* it ends unsent, as that of a folder that is gone */ }
+  const keys = rootKeysFor(root, mycoHome);
+  if (entry !== null) disconnectRootBindings(root, mycoHome);
+  for (const key of keys) {
+    dropJoinRequest(key, mycoHome);
+    clearPendingImport(key, mycoHome);
+    forgetAutoJoinState(key, mycoHome);
+  }
+  noteReplaced(root, now - 1, mycoHome);
+}
+
+/** End what the folder at `root` holds of a repository that was there before the one there now, which joins as any other does. */
+function meetReplaced(root: string, mycoHome: string, now: number): 'followed' | 'busy' | 'none' {
+  const met = foundAt(root, mycoHome);
+  if (met === null || (readRegistryEntryResult(root, mycoHome).status === 'missing' && (met === 'same' || gitFolderId(root) === null))) return 'none';
+  return oneAtATime(mycoHome, () => endReplaced(root, mycoHome, now));
+}
+
+function endReplaced(root: string, mycoHome: string, now: number): 'followed' | 'busy' | 'none' {
+  const lease = acquireRegistryLock(mycoHome);
+  if (!lease.acquired) return foundAt(root, mycoHome) === 'other' ? 'busy' : 'none';
+  try {
+    const found = foundAt(root, mycoHome), connected = readRegistryEntryResult(root, mycoHome);
+    if (found === null) return 'none';
+    if (connected.status === 'unavailable') return found === 'other' ? 'busy' : 'none';
+    const entry = connected.status === 'present' ? connected.entry : null;
+    if (found === 'first' && entry === null) noteUndecided(root, mycoHome);
+    if (found !== 'other') {
+      if (entry !== null) noteDecision(root, { serverUrl: entry.serverUrl, projectId: entry.projectId }, mycoHome);
+      return 'none';
+    }
+    const left = entry === null ? leftAt(root, mycoHome) : null;
+    if (left === 'unavailable') return 'busy';
+    if (left !== null) {
+      // One kept out by a person stays out. One that waits for its Project would be connected to it again.
+      if (left.left?.projectGone !== true) return 'none';
+      for (const key of rootKeysFor(root, mycoHome)) clearLeft(key, mycoHome);
+    }
+    endBefore(root, entry, mycoHome, now);
+    return 'followed';
+  } finally { lease.lock.release(); }
 }
 
 /**
@@ -89,27 +152,46 @@ export function followMovedRepository(root: string, mycoHome: string, now: numbe
     try { noteRepositoryFolders(mycoHome); } catch { /* the next hook, helper or update notes them */ }
   }
   const moved = decidedBeforeMove(root, mycoHome);
-  if (moved === null) return 'none';
+  if (moved === null) return meetReplaced(root, mycoHome, now);
   if (moved === 'unavailable') return readRegistryEntryResult(root, mycoHome).status === 'missing' ? 'busy' : 'none';
+  return oneAtATime(mycoHome, () => follow(root, mycoHome, now));
+}
+
+/** What is left in the folder a repository was moved from: `met` of the one made there since, or null where it is empty. */
+function leaveBehind(before: string, met: ReturnType<typeof foundAt>, mycoHome: string, now: number): void {
+  const connected = readRegistryEntryResult(before, mycoHome), entry = connected.status === 'present' ? connected.entry : null;
+  if (met === 'same' || met === 'first') {
+    if (entry !== null) noteDecision(before, { serverUrl: entry.serverUrl, projectId: entry.projectId }, mycoHome);
+    return;
+  }
+  endBefore(before, entry, mycoHome, now);
+}
+
+function follow(root: string, mycoHome: string, now: number): 'followed' | 'busy' | 'none' {
   const lease = acquireRegistryLock(mycoHome);
-  if (!lease.acquired) return 'busy';
+  if (!lease.acquired) return decidedBeforeMove(root, mycoHome) === null ? 'none' : 'busy';
   try {
     const decided = decidedBeforeMove(root, mycoHome);
     if (decided === null) return 'none';
     if (decided === 'unavailable') return 'busy';
     const before = decided.root, vacant = gitFolderId(before) === null, standing = standingAfterMove(root, decided, vacant, mycoHome, now);
     if (standing === 'busy') return 'busy';
+    const returned = canonicalRootIdentity(before) === canonicalRootIdentity(root);
+    // Asked before the note goes along with the repository.
+    const met = vacant || returned ? null : foundAt(before, mycoHome);
+    // It is back where it was, and another was there meanwhile.
+    if (returned && !('here' in standing)) leaveBehind(root, null, mycoHome, now);
     if ('entry' in standing) {
       writeRegistryEntry(standing.entry, { mycoHome, locked: true });
-      if (vacant) disconnectRootBindings(before, mycoHome);
     } else {
       if (readRegistryEntryResult(root, mycoHome).status !== 'missing') disconnectRootBindings(root, mycoHome);
       if ('here' in standing) noteDecision(root, standing.here, mycoHome);
       else {
         markLeft(rootKeyFor(root, mycoHome), mycoHome, now, { locked: true, ...standing.left, repository: { root, serverUrl: decided.serverUrl, projectId: decided.projectId } });
-        if (vacant) clearLeft(rootKeyFor(before, mycoHome), mycoHome);
+        if (vacant || met === 'other') clearLeft(rootKeyFor(before, mycoHome), mycoHome);
       }
     }
+    if (!returned && (vacant || met !== null)) leaveBehind(before, met, mycoHome, now);
     noteMovedHere(root, now, mycoHome);
     return 'followed';
   } finally { lease.lock.release(); }
@@ -117,5 +199,6 @@ export function followMovedRepository(root: string, mycoHome: string, now: numbe
 
 /** Why nothing is done in a moved repository now, and what to do about it. */
 export const movedBusyWords = (root: string, mycoHome: string): string => decidedBeforeMove(root, mycoHome) === 'unavailable'
-  ? `${gitFoldersPath(mycoHome)} cannot be read, so Myco cannot tell whether ${root} was kept out or connected elsewhere before it was moved. Make the file readable, or delete it if no repository was moved`
+  ? `${gitFoldersPath(mycoHome)} cannot be read, so Myco cannot tell whether ${root} was kept out or connected elsewhere before it was moved. ${READABLE_AGAIN}`
+  : foundAt(root, mycoHome) === 'other' ? `another repository is at ${root} now, and the one before it cannot be disconnected right now. Try again`
   : `${root} was moved, and what was decided for it before cannot be read right now. Try again`;

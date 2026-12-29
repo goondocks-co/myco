@@ -37,6 +37,7 @@ import { assertMemberTranscriptDestination, TranscriptDestinationError } from '.
  * server acknowledged.
  */
 import fs from 'node:fs';
+import { anotherUntil } from './git-folders.js';
 import { transcriptPlacer, type DirectoryMapping } from '../symbionts/transcript-attribution.js';
 import { enumerateTranscripts, manifestTranscriptDiscovery } from '../symbionts/transcript-discovery.js';
 import type { TranscriptDiscovery } from '../symbionts/manifest-schema.js';
@@ -49,6 +50,7 @@ import { resolveMemberProjectRoot } from './credential.js';
 import { sessionEndEvent, sessionStartEvent, type EnvelopeContext } from './envelope.js';
 import { deploymentUrl, listRegistryEntries, readRegistryEntryResult, type RegistryEntry } from './registry.js';
 import { heldRoutingEntry } from './routing.js';
+import { followMovedRepository } from './moved-repository.js';
 import { MemberSpool } from './capture-observations.js';
 import { legacySessionsToLeaveOut } from './legacy-ledger.js';
 import { readSessionState } from './session-state.js';
@@ -216,9 +218,9 @@ function agentsWithStores(only: string | undefined): string[] {
 }
 
 /** The Project bindings this Deployment holds on this machine, by project root. */
-function bindingsFor(serverUrl: string, mycoHome: string): Map<string, RegistryEntry> {
+function bindingsFor(serverUrl: string, entries: readonly RegistryEntry[]): Map<string, RegistryEntry> {
   const bound = new Map<string, RegistryEntry>();
-  for (const entry of listRegistryEntries(mycoHome)) {
+  for (const entry of entries) {
     if (deploymentUrl(entry.serverUrl) !== deploymentUrl(serverUrl)) continue;
     if (entry.root === undefined) continue;
     bound.set(entry.root, entry);
@@ -286,6 +288,17 @@ export function collectCandidates(
     discovery?: TranscriptLayouts;
   } = {},
 ): CollectedCandidates {
+  const untils = new Map<string, number | null>();
+  /** Whether a transcript was begun while another repository was in the folder. One continued since still tells of that one. */
+  const ofAnother = (root: string, filePath: string): boolean => {
+    if (!untils.has(root)) untils.set(root, anotherUntil(root, mycoHome));
+    const until = untils.get(root)!;
+    if (until === null) return false;
+    try {
+      const { birthtimeMs, mtimeMs } = fs.statSync(filePath);
+      return (birthtimeMs > 0 ? Math.min(birthtimeMs, mtimeMs) : mtimeMs) <= until;
+    } catch { return true; }
+  };
   const place = transcriptPlacer(roots, { mappings: opts.mappings, repositoryRoots: opts.repositoryRoots });
   const out: CollectedCandidates = { candidates: [], found: {}, unattributable: 0, unbound: 0, unboundDirectories: {}, mappable: 0, active: 0, dropped: 0, excluded: 0 };
 
@@ -317,6 +330,7 @@ export function collectCandidates(
       }
       if (placed.kind === 'excluded') { out.dropped += 1; continue; }
       if (placed.kind === 'unknown') { out.unattributable += 1; continue; }
+      if (ofAnother(placed.root, discovered.filePath)) continue;
       const destination = opts.destinationForRoot?.(placed.root);
       if (destination !== undefined) {
         try { assertMemberTranscriptDestination(discovered.filePath, destination, mycoHome); }
@@ -357,7 +371,9 @@ export async function runImport(opts: ImportOptions, deps: ImportDeps): Promise<
   const observed = observedFetch(deps.fetch ?? globalThis.fetch, { signal: deps.signal, onRequest: () => tick() });
   const fetchImpl = paced(observed.fetch, deps.pace, deps.sleep ?? ((ms) => pause(ms, deps.signal)));
 
-  const entries = listRegistryEntries(mycoHome);
+  // A folder may hold another repository since the last hook there: its history is not for the Project it is still connected to.
+  const unsettled = new Set(listRegistryEntries(mycoHome).flatMap(({ root }) => followMovedRepository(root, mycoHome, Date.now()) === 'busy' ? [root] : []));
+  const entries = listRegistryEntries(mycoHome).filter(({ root }) => !unsettled.has(root));
   if (entries.length === 0) return refusedReport('no Deployment membership on this machine');
 
   // Which Deployment. Never the first entry: the registry is one file per
@@ -370,7 +386,7 @@ export async function runImport(opts: ImportOptions, deps: ImportDeps): Promise<
   if (opts.serverUrl === undefined && lookup.status === 'unavailable') return refusedReport('the explicit Project binding is unavailable; restore its Deployment membership');
   const named = opts.serverUrl ?? (lookup.status === 'present' ? lookup.entry.serverUrl : defaultMembership(mycoHome)?.serverUrl ?? null);
   if (named === null) return refusedReport(`this machine belongs to ${deployments.length} Deployments; name one with --server`);
-  const bound = bindingsFor(named, mycoHome);
+  const bound = bindingsFor(named, entries);
   if (bound.size === 0) return refusedReport(`no project on this machine is bound to ${named}`);
 
   const agents = agentsWithStores(opts.agent);

@@ -34,7 +34,7 @@ import { HOOK_CONFIG } from '../hooks/hook-config.generated.js';
 import { movedSettingsFolders } from './settings-folder-paths.js';
 import { repositoryRemote } from '@myco/utils/git.js';
 import { keptRepositoryName } from './git-facts.js';
-import { assertDecisionsReadable, noteDecision } from './git-folders.js';
+import { assertDecisionsReadable, noteDecision, replacedKey } from './git-folders.js';
 import { LifecycleLock, type LockHandle } from '../utils/lifecycle-lock.js';
 import { assertMemberPathContained, ensureMemberDir, memberRoot, pathIsAbsent, readPrivateJson, reportSkippedPrivateFile, writePrivateFileAtomic } from './store.js';
 import { PENDING_MAX_RECORDS, type HeldEnd } from './pending.js';
@@ -280,14 +280,19 @@ const rootContextKey = (rootKey: string, mycoHome: string): string => `${path.re
 const saltedRootKey = (root: string, mycoHome: string, salt = machineSalt(mycoHome)): string => crypto.createHash('sha256').update(`${salt}\0${root}`).digest('hex').slice(0, 32);
 
 function rootKeyContext(root: string, mycoHome: string): RootKeyContext {
-  const identity = canonicalRootIdentity(root);
-  const salt = machineSalt(mycoHome), key = saltedRootKey(identity, mycoHome, salt);
+  const identity = canonicalRootIdentity(root), replaced = replacedKey(identity, mycoHome), salt = machineSalt(mycoHome);
+  // Another repository came to this folder: nothing kept under a key of the one before is this one's.
+  if (replaced !== null) {
+    const own = saltedRootKey(`${identity}\0${replaced}`, mycoHome, salt);
+    return { home: path.resolve(mycoHome), identity, key: own, keys: new Set([own]) };
+  }
+  const key = saltedRootKey(identity, mycoHome, salt);
   return { home: path.resolve(mycoHome), identity, key, keys: new Set([key, saltedRootKey(real(root), mycoHome, salt), saltedRootKey(real(canonicalPath(root)), mycoHome, salt)]) };
 }
 
 function rememberRootKey(root: string, mycoHome: string, persistedKey?: string): RootKeyContext {
   const context = rootKeyContext(root, mycoHome);
-  for (const known of rootKeyContexts.values()) if (known.home === context.home && known.identity === context.identity) for (const key of known.keys) context.keys.add(key);
+  for (const known of rootKeyContexts.values()) if (known.home === context.home && known.identity === context.identity && known.key === context.key) for (const key of known.keys) context.keys.add(key);
   for (const key of context.keys) {
     const owner = rootKeyContexts.get(rootContextKey(key, mycoHome));
     if (owner !== undefined && owner.identity !== context.identity) context.keys.delete(key);
