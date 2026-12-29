@@ -6,7 +6,7 @@ import { isSystemMember } from './member-kind.js';
 
 export const SUBJECT_KINDS = ['public', 'account', 'enrollment', 'member', 'run', 'grant', 'runner', 'runner-registration', 'internal', 'telemetry'] as const;
 export type SubjectKind = typeof SUBJECT_KINDS[number];
-export const ACTIONS = ['read', 'enumerate', 'append', 'bootstrap', 'edit', 'erase', 'delete', 'status', 'admin', 'admin.read', 'owner', 'place', 'enroll.self', 'claimant.read', 'claimant.edit', 'cancel', 'execute', 'capture', 'dispatch', 'create', 'protocol', 'claim', 'lease', 'never'] as const;
+export const ACTIONS = ['read', 'enumerate', 'append', 'bootstrap', 'edit', 'erase', 'delete', 'status', 'admin', 'admin.read', 'owner', 'place', 'leave', 'enroll.self', 'claimant.read', 'claimant.edit', 'cancel', 'execute', 'capture', 'dispatch', 'create', 'protocol', 'claim', 'lease', 'never'] as const;
 export type Action = typeof ACTIONS[number];
 export const RESOURCE_KINDS = ['protocol', 'settings', 'secret', 'directory', 'member', 'credential', 'machine', 'machine-settings', 'project', 'processed', 'session', 'plan', 'spore', 'raw', 'raw-index', 'run', 'grant', 'enrollment', 'backup', 'queue', 'runner', 'telemetry'] as const;
 export type ResourceKind = typeof RESOURCE_KINDS[number];
@@ -85,7 +85,7 @@ export const RESOURCE_RESOLVERS = {
 
 export const RESOURCE_ACTIONS = {
   telemetry: ['append'], protocol: ['protocol', 'never'], settings: ['read', 'admin', 'admin.read'], secret: ['admin'],
-  directory: ['read'], member: ['admin', 'admin.read', 'owner', 'place', 'bootstrap'], credential: ['read', 'edit', 'admin'],
+  directory: ['read'], member: ['admin', 'admin.read', 'owner', 'place', 'leave', 'bootstrap'], credential: ['read', 'edit', 'admin'],
   machine: ['read', 'edit', 'capture'], 'machine-settings': ['claimant.read', 'claimant.edit', 'capture'],
   project: ['read', 'create', 'admin'], processed: ['read', 'admin', 'capture'], session: ['delete'],
   plan: ['read', 'edit', 'status', 'capture'], spore: ['read', 'edit', 'erase', 'admin'], raw: ['read', 'enumerate', 'append', 'owner'], 'raw-index': ['enumerate'],
@@ -168,6 +168,8 @@ export function authorize(subject: AuthorizationSubject, action: Action, resourc
   if (action === 'admin') return subject.transport === 'http' && admin && (resource.protectedOwner !== true || subject.role === 'owner');
   // Placing a person in a Project is any administrator's, whoever the person is.
   if (action === 'place') return subject.transport === 'http' && admin;
+  // Leaving is only ever the person's own act, signed in to the dashboard: agents hold their person's credentials and change nobody's Projects.
+  if (action === 'leave') return subject.transport === 'http' && !subject.tokenId && unbound && resource.ownerMemberId === subject.memberId;
   // Erasing a spore's words cannot be undone: it is an administrator's, from the dashboard or a tool; no key, no run and no bound credential holds it.
   if (action === 'erase') return admin;
   // A session is an administrator's to delete, or the member's whose alone it is, signed in to the dashboard: no credential and no tool holds it.

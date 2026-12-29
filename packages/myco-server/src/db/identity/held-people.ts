@@ -1,3 +1,4 @@
+import { membershipKind } from '@goondocks/myco-shared/vocabulary';
 import { personMemberSql } from '../../auth/member-kind.js';
 import type { RelationalStore } from '../../core/adapters.js';
 import { standingSql } from '../auth/visibility.js';
@@ -12,6 +13,11 @@ const HELD_RECORD_INTERVAL_MS = HOUR_MS;
  * one went unrecorded. A refusal later than that starts anew, undismissed.
  */
 const HELD_SHOWN_MS = 7 * 24 * HOUR_MS + HELD_RECORD_INTERVAL_MS;
+/** How long after a person left a Project or was taken out of it being outside it is what was meant, and nothing to ask an administrator about. */
+const EXIT_MEANT_MS = 7 * 24 * HOUR_MS;
+/** Whether `member` left a Project that still stands, or was taken out of it, within `EXIT_MEANT_MS` of `now`: the one `project` names, or any. */
+export const exitMeantSql = (member: string, now: string, project?: string): string => `EXISTS (SELECT 1 FROM project_membership_history e JOIN projects ep ON ep.project_id=e.project_id
+      WHERE e.member_id=${member} AND e.kind='${membershipKind.key.end}' AND e.at>${now}-${EXIT_MEANT_MS} AND ep.removed_at IS NULL${project === undefined ? '' : ` AND e.project_id=${project}`})`;
 /** The most people one read names. */
 const HELD_LISTED = 50;
 
@@ -23,13 +29,14 @@ const record = write<[member: string, project: string | null, now: number, remot
   sql: `INSERT INTO project_held_people AS h(member_id,project_id,first_refused_at,last_refused_at)
     SELECT m.id,p.project_id,?3,?3 FROM members m JOIN projects p ON p.project_id=COALESCE(?2,(SELECT project_id FROM project_remotes WHERE remote=?4))
     WHERE m.id=?1 AND ${personMemberSql('m.id')} AND m.revoked_at IS NULL AND p.archived_at IS NULL AND NOT ${standingSql('m.id', 'p.project_id')}
+      AND NOT ${exitMeantSql('m.id', '?3', 'p.project_id')}
     ON CONFLICT(member_id,project_id) DO UPDATE SET last_refused_at=excluded.last_refused_at,
       first_refused_at=IIF(excluded.last_refused_at-h.last_refused_at>=${HELD_SHOWN_MS},excluded.first_refused_at,h.first_refused_at),
       dismissed_at=IIF(excluded.last_refused_at-h.last_refused_at>=${HELD_SHOWN_MS},NULL,h.dismissed_at),
       dismissed_by=IIF(excluded.last_refused_at-h.last_refused_at>=${HELD_SHOWN_MS},NULL,h.dismissed_by)
     WHERE excluded.last_refused_at-h.last_refused_at>=${HELD_RECORD_INTERVAL_MS}`,
 });
-/** Records that a person's machine was refused a repository of a Project they are not in. */
+/** Records that a person's machine was refused a repository of a Project they are not in, unless they were taken out of it or left within `EXIT_MEANT_MS`. */
 export const recordHeldPerson = async (db: RelationalStore, memberId: string, held: HeldRepository, now: number): Promise<void> => {
   await commit(db, 'projectId' in held ? record.bind(memberId, held.projectId, now, null) : record.bind(memberId, null, now, projectRemoteName(held.remote)));
 };

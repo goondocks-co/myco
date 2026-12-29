@@ -23,6 +23,10 @@ export function useMemberships(of: { memberId: string } | { projectId: string } 
   return useQuery({ queryKey: ['memberships', path], queryFn: ({ signal }) => fetchEveryPage<MembershipsAnswer>(path, 'rows', signal), enabled: of !== null, ...live('still') });
 }
 
+/** The projects the viewer is in, whoever they are. */
+export const useOwnMemberships = () =>
+  useQuery({ queryKey: ['memberships', 'mine'], queryFn: ({ signal }) => fetchEveryPage<MembershipsAnswer>('/api/memberships/mine', 'rows', signal), ...live('still') });
+
 const HOW: Readonly<Record<MembershipRow['via'], string>> = {
   create: 'Created it', invite: 'Invited', add: 'Added', request: 'Asked to join', upgrade: 'Placed by Myco from recorded work',
 };

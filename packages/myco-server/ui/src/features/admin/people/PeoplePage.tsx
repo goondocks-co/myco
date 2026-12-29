@@ -13,8 +13,9 @@ import { useMe } from '../../../hooks/use-me';
 import { usePaged } from '../../../hooks/use-paged';
 import { ApiError } from '../../../lib/api';
 import { memberName } from '../members';
-import type { CredentialRow, InvitationRow, MemberRow, PersonRow } from '../wire';
+import type { CredentialRow, InvitationRow, MemberRow, MembershipRow, PersonRow } from '../wire';
 import { AddToProjectDialog, type AddTarget } from './AddToProjectDialog';
+import { EndMembershipDialog } from './EndMembershipDialog';
 import { RenamePersonDialog, type RenameTarget } from './RenameDialog';
 import { PersonProjectsDialog, ProjectsLine } from './PersonProjects';
 import { mayAddMachineFor } from './may-add-machine';
@@ -104,6 +105,7 @@ export function PeopleList({ live, held, removed, viewerId, isOwner, ownerMember
   const placed = usePlaced();
   const [viewing, setViewing] = useState<MemberRow | null>(null);
   const [adding, setAdding] = useState<AddTarget | null>(null);
+  const [ending, setEnding] = useState<MembershipRow | null>(null);
   const [renaming, setRenaming] = useState<RenameTarget | null>(null);
   const self = removing !== null && removing.id === viewerId;
   const removingName = removing === null ? '' : nameOfPerson(removing);
@@ -191,7 +193,8 @@ export function PeopleList({ live, held, removed, viewerId, isOwner, ownerMember
         }}
       />
       <RenamePersonDialog target={renaming} onClose={() => setRenaming(null)} />
-      <PersonProjectsDialog member={viewing} name={viewing === null ? '' : nameOfPerson(viewing)} onClose={() => setViewing(null)} onAdd={(memberId) => { setViewing(null); setAdding({ memberId }); }} />
+      <PersonProjectsDialog member={viewing} name={viewing === null ? '' : nameOfPerson(viewing)} onClose={() => setViewing(null)} onAdd={(memberId) => { setViewing(null); setAdding({ memberId }); }} onRemove={(row) => { setViewing(null); setEnding(row); }} />
+      <EndMembershipDialog membership={ending} onClose={() => setEnding(null)} />
       <AddToProjectDialog target={adding} onClose={() => setAdding(null)} />
       <ConnectGithubDialog member={linking} name={linking === null ? '' : nameOfPerson(linking)} onClose={() => setLinking(null)} />
       <ConfirmDialog

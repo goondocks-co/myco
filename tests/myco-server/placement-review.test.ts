@@ -1,4 +1,4 @@
-import { expect, it } from 'bun:test';
+import { expect, it, setSystemTime } from 'bun:test';
 import { PLACEMENT_CHANGED } from '@goondocks/myco-shared/vocabulary';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
 import { FOREIGN_LINEAGE_REVOKER } from '@myco-server-worker/constants.js';
@@ -84,6 +84,11 @@ it('needs an admin after a placement until the first of them dismisses that one,
   expect(await alone()).toEqual([{ kind: 'people_in_no_project', tone: 'warn', people: 2 }]);
   expect((await ask('mem_ada', 'projects/atlas/members/mem_lin', 'PUT', {})).status).toBe(200);
   expect(await alone()).toEqual([{ kind: 'people_in_no_project', tone: 'warn', people: 1 }]);
+  // Taken out of their only project, a person is in none on purpose, and an administrator is not asked about them for a week.
+  expect((await ask('mem_ada', 'projects/atlas/members/mem_lin', 'DELETE', { startRevision: 1 })).status).toBe(200);
+  expect(await alone()).toEqual([{ kind: 'people_in_no_project', tone: 'warn', people: 1 }]);
+  setSystemTime(Date.now() + 8 * 86_400_000);
+  try { expect(await alone()).toEqual([{ kind: 'people_in_no_project', tone: 'warn', people: 2 }]); } finally { setSystemTime(); }
   sqlite.run("UPDATE project_membership_upgrade SET phase='pending' WHERE id=1");
   expect(await item()).toEqual([]);
   expect(await ask('mem_ada', 'placement/dismiss', 'POST', { generation: 0 })).toEqual({ status: 409, error: 'placement_changed', reason: PLACEMENT_CHANGED });

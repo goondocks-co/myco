@@ -6,6 +6,7 @@ import { RUN_TOOL_MAP } from '@myco-server-worker/mcp/run-allowlist.js';
 import { blob, transcript } from '../clients/capture.ts';
 import { asMember } from '../clients/runs.ts';
 import { assignRole, client, person } from '../clients/identity.ts';
+import { owner } from '../clients/requests.ts';
 import { documentsPublished, MEMBER_ID, memberHeadersFor, type ParityTarget } from '../harness.ts';
 import type { Standing } from '../owner-review/stop-race.ts';
 import { actionsOf, type Case } from './cases.ts';
@@ -76,7 +77,12 @@ async function signedIn(target: ParityTarget, session: Record<string, string>, m
 const tokensOf = (signed: readonly SignedIn[]): string[] => signed.map(({ token }) => token);
 
 export const standing = (target: ParityTarget, change: Standing): Promise<void> => posted(target, '/__parity/standing', change);
-export const removeFrom = (target: ParityTarget, memberId: string, projectId: string) => standing(target, { change: 'remove', memberId, projectId });
+/** Where a person's membership of a Project began, as an administrator's page of its people names it. */
+export const startIn = async (target: ParityTarget, memberId: string, projectId: string): Promise<number> =>
+  (await owner(target, `/api/projects/${projectId}/members?limit=200`)).body.rows.find((row: { memberId: string }) => row.memberId === memberId).startRevision;
+/** An administrator takes a person out of a Project. */
+export const removeFrom = async (target: ParityTarget, memberId: string, projectId: string): Promise<void> =>
+  posted(target, `/api/projects/${projectId}/members/${memberId}`, { startRevision: await startIn(target, memberId, projectId) }, 200, 'DELETE');
 export const addTo = (target: ParityTarget, memberId: string, projectId: string): Promise<void> => posted(target, `/api/projects/${projectId}/members/${memberId}`, {}, 200, 'PUT');
 
 let accounts = 0;

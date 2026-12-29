@@ -16,12 +16,13 @@ import { peopleOf, useMemberNames } from '../members';
 import { InviteDialog, type InviteTarget } from '../people/InviteDialog';
 import { Invitations, PeopleList, PeopleNames, personName } from '../people/PeoplePage';
 import { isPlaced, usePlacement } from '../people/placement';
+import { YourProjects } from '../people/YourProjects';
 import { mayAddMachineFor } from '../people/may-add-machine';
 
 /** Where People and machines' sign-in list sits, where an older link to Sign-in and access lands. */
 export const SIGN_IN_ANCHOR = 'sign-in';
 /** Where each part of People and machines sits on its page. */
-export const PEOPLE_ANCHORS = { signIn: SIGN_IN_ANCHOR, invitations: 'invitations', machines: 'machines' } as const;
+export const PEOPLE_ANCHORS = { signIn: SIGN_IN_ANCHOR, invitations: 'invitations', projects: 'your-projects', machines: 'machines' } as const;
 const OWNER_ACTIONS = `${SETTINGS_SECTIONS.find((section) => section.id === 'advanced')!.to}#owner-actions`;
 const VERDICT_TONE: Readonly<Record<string, Tone>> = { ok: 'ok', warn: 'warn', bad: 'bad' };
 
@@ -167,7 +168,7 @@ function Machines({ onAdd, addsOwn }: { onAdd: (() => void) | null; addsOwn: boo
 
 /**
  * People and machines: the machines that write here or run Myco's work, each leading to what manages it, and who is
- * on the server; to an admin, who can sign in and as what and the open invitations.
+ * on the server, and the viewer's own projects; to an admin, who can sign in and as what and the open invitations.
  */
 export function PeopleAndMachines() {
   const me = useMe();
@@ -190,6 +191,7 @@ export function PeopleAndMachines() {
           <Invitations invitations={invitations} viewerId={viewerId} nameOf={nameOf} people={all} />
         </AdminSection>
       )}
+      <YourProjects id={PEOPLE_ANCHORS.projects} />
       <Machines onAdd={choices.length === 0 ? null : () => setInvite({ kind: 'machine' })} addsOwn={isOwner} />
       {isAdmin && (
         <p className="t-small text-muted" data-owner-actions="">

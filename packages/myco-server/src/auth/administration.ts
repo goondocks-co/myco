@@ -1,4 +1,4 @@
-import { membershipRefusal, membershipVia, projectMemberRefusal, type ProjectMemberRefusal } from '@goondocks/myco-shared/vocabulary';
+import { membershipRefusal, membershipVia, projectExitRefusal, projectMemberRefusal, type ProjectExitRefusal, type ProjectMemberRefusal } from '@goondocks/myco-shared/vocabulary';
 import type { ServerEnv } from '../core/adapters.js';
 import { ownershipOperations } from '../core/ownership-operations.js';
 import { peoplePage, type PersonRow } from '../db/identity/access-pages.js';
@@ -6,7 +6,7 @@ import { membershipPage } from '../db/identity/membership-pages.js';
 import { dismissPlacement, placementSummary, unresolvedPage, type PlacementSource } from '../db/identity/placement-review.js';
 import { dismissHeldPerson } from '../db/identity/held-people.js';
 import { sandboxRefusal } from '../db/identity/enrollment.js';
-import { changeMembership, membershipRefusedAs } from '../db/identity/project-memberships.js';
+import { changeMembership, endMembership, membershipRefusedAs } from '../db/identity/project-memberships.js';
 import { emit } from '../telemetry.js';
 import { approveDevice, denyDevice, previewDevice } from './device.js';
 import { EnrollmentAuthorizationError, issueEnrollmentAuthority, listInvitations, revokeEnrollmentAuthority } from './enrollment.js';
@@ -40,6 +40,32 @@ export interface Administrator {
 }
 
 const refusal = projectMemberRefusal.key;
+
+const exit = projectExitRefusal.key;
+/** What each refusal of an exit by the membership itself is told as. The others are of a start and refuse no exit. */
+const EXIT_REFUSED: Partial<Record<typeof membershipRefusal.values[number], ProjectExitRefusal>> = {
+  not_admin: exit.not_admin, self_only: exit.not_admin, target_not_live_person: exit.member_revoked, project_missing: exit.not_found,
+  stale_revision: exit.revision_conflict, wrong_start_revision: exit.revision_conflict, membership_counter_mismatch: exit.revision_conflict,
+};
+/** Ends the membership of the person the decision admitted that began at `startRevision`, and never a later one. */
+const exiting = (via: 'leave' | 'remove') => async ({ env, memberId, now, target, projectId }: Administrator, { startRevision }: { startRevision: number }) => {
+  const person = target();
+  if (projectId === null) throw new Error('Expected an admission to one Project');
+  if (isSystemMember(person.id)) return { refused: exit.member_is_runtime };
+  if (person.revoked) return { refused: exit.member_revoked };
+  let ended;
+  try {
+    ended = await endMembership(env.db, { via, actorId: memberId, memberId: person.id, projectId, revision: person.membershipRevision, startRevision, now });
+  } catch (error) {
+    if (error instanceof ResourceWriteRefused) return { refused: exit.member_changed };
+    const refused = membershipRefusedAs(error);
+    const told = refused === null ? undefined : EXIT_REFUSED[refused];
+    if (told === undefined) throw error;
+    return { refused: told };
+  }
+  if (ended.endedAt === now) emit({ kind: 'project_member_ended', via, memberId: person.id, projectId, actor: memberId });
+  return { ended };
+};
 
 interface PageAsk { limit?: number; cursor?: string }
 
@@ -88,6 +114,10 @@ export const administrationOperations = {
     if (written) emit({ kind: 'project_member_added', memberId: person.id, projectId, actor: memberId });
     return { membership };
   },
+  /** An administrator takes a person out of a Project. */
+  removeProjectMember: exiting(membershipVia.key.remove),
+  /** A person leaves a Project themselves. */
+  leaveProject: exiting(membershipVia.key.leave),
   /** Dismisses the held work of one person in one Project, whether or not any is recorded. */
   async dismissHeldPerson({ env, memberId, now, target, projectId }: Administrator) {
     if (projectId === null) throw new Error('Expected an admission to one Project');
@@ -95,6 +125,8 @@ export const administrationOperations = {
     return { dismissed: true };
   },
   memberships: ({ env }: Administrator, { memberId, ...ask }: { memberId?: string } & Parameters<typeof membershipPage>[2]) => membershipPage(env.db, { memberId }, ask),
+  /** The Projects the person who asks is in, archived ones too. */
+  ownMemberships: ({ env, memberId }: Administrator, ask: Parameters<typeof membershipPage>[2]) => membershipPage(env.db, { memberId }, ask),
   projectMembers({ env, projectId }: Administrator, ask: Parameters<typeof membershipPage>[2]) {
     if (projectId === null) throw new Error('Expected an admission to one Project');
     return membershipPage(env.db, { projectId }, ask);

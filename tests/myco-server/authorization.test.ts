@@ -79,6 +79,7 @@ function approvedActions(actor: string, transport: Transport, kind: ResourceKind
     ...shared,
     ...(kind === 'project' && actor !== 'bound' ? ['create' as const] : []),
     ...(kind === 'session' && actor !== 'bound' ? ['delete' as const] : []),
+    ...(kind === 'member' && actor !== 'bound' ? ['leave' as const] : []),
     ...(kind === 'raw' ? ['append' as const] : []),
     ...(kind === 'run' ? ['dispatch' as const, 'cancel' as const] : []),
     ...(kind === 'runner' ? ['read' as const] : []),
