@@ -64,6 +64,7 @@ import { onlyTheseRepositories } from './signed-in-servers.js';
 import { assertDecisionsReadable } from '../member/git-folders.js';
 import { followMovedRepository, movedBusyWords, noteRepositoryFolders } from '../member/moved-repository.js';
 import { RENEWAL_REPAIR_VERB } from '../member/refresh-setup.js';
+import { checkInEverywhere } from '../member/machine-check-in.js';
 import { readRefusedHook, REFUSED_HOOK_KINDS, refusedHookAdvice, refusedHookWords } from '../member/refused-hooks.js';
 import { clearMissingMembership, listMissingMembershipsResult, pruneMissingMemberships, readMissingMembership, readMissingMembershipResult, type MissingMembershipRecord } from '../member/no-membership.js';
 import { deploymentUrl, membershipForUse, upgradeMemberTokens, listDeploymentMemberships, listRegistryEntriesResult, readDeploymentMembership, readDeploymentMembershipResult, readRegistryEntry, readRegistryEntryResult, removeRegistryEntry, withRegistryLock, REGISTRY_VERSION, registryConflictWords, type RegistryConflict, type RegistryEntry } from '../member/registry.js';
@@ -2092,7 +2093,9 @@ export const MEMBER_COMMANDS: Record<string, MemberCommandRegistration> = {
         deadline = (deps.now ?? Date.now)() + HARNESS_REPORT_WINDOW_MS;
         if (refresh) await repairRenewals(refresh.home, deadline, deps);
       }
-      if (refresh) await reportHarnesses(refresh.result, refresh.home, deadline, deps);
+      if (!refresh) return;
+      await checkInEverywhere(refresh.home, { fetch: deps.fetch, now: deps.now });
+      await reportHarnesses(refresh.result, refresh.home, deadline, deps);
     },
   },
   [RENEWAL_REPAIR_VERB]: {

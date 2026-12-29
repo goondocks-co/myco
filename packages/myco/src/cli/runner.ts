@@ -1,4 +1,5 @@
 import { kickOperator } from '../upgrade/operator-kick.js';
+import { runnerCheckIn } from '../member/machine-check-in.js';
 /**
  * `myco runner` — register this machine as a runner of a Deployment and drive
  * the Deployment's queued runs on its harnesses.
@@ -150,6 +151,7 @@ async function runVerb(args: readonly string[], deps: RunnerRunDeps): Promise<bo
   const hearServerUpdate = (body: Record<string, unknown>) => {
     if (body.serverUpdatePending === true || body.serverLookAsked === true) kickOperator(mycoHome, 'hint', serverUrl, deps.spawnOperator);
   };
+  const checkIn = runnerCheckIn(serverUrl, mycoHome, { fetch: deps.fetch, now: deps.now });
   const outcome = await runWorker({
     serverUrl,
     clock: deps.now,
@@ -190,6 +192,8 @@ async function runVerb(args: readonly string[], deps: RunnerRunDeps): Promise<bo
     onIdle: async signal => {
       const holder = workerHolder(instanceLockDir, serverUrl);
       if (holder !== null) updater.recordRuntimeCapability(holder);
+      // Before the look for an update: a release channel chosen on the dashboard decides what it finds.
+      try { await checkIn(); } catch (error) { log(`could not check in for this machine: ${error instanceof Error ? error.message : String(error)}`); }
       const outcome = await updater.idle(undefined, signal);
       return outcome === 'continue' ? undefined : outcome;
     },
