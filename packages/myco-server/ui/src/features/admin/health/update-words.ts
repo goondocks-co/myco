@@ -29,6 +29,10 @@ export function newerRelease({ newestRelease, release }: Pick<ServerUpdateState,
 /** The machine looks by itself while it is in use, so a look older than two days says nothing of today. */
 const LOOK_CURRENT_MS = 2 * 86_400_000;
 
+/** Whether the server's machine has been out of contact so long that it doesn't look by itself now. */
+export const outOfContact = ({ lastSeenAt }: NonNullable<ServerUpdateState['operator']>, now: number): boolean =>
+  lastSeenAt === null || now - lastSeenAt > LOOK_CURRENT_MS;
+
 /** Whether the last look was made on the channel the server follows now. */
 const onChannel = ({ channel, lastLook }: Pick<ServerUpdateState, 'channel' | 'lastLook'>): boolean =>
   lastLook != null && typeof channel === 'string' && lastLook.channel === channel;

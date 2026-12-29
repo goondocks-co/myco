@@ -107,6 +107,19 @@ describe('Server updates on Health', () => {
     expect(within(updates).queryByRole('button', { name: 'Update now' })).toBeNull();
   });
 
+  it('gives the command to run once the server’s machine has been out of contact for days, and once only', async () => {
+    const operator = serverUpdate(NOW).operator!, command = 'myco server update --target cloudflare';
+    const shown = async (over: Partial<ServerUpdateState>) => {
+      health(() => serverUpdate(NOW, over), () => new Response(null, { status: 404 }));
+      const times = (await part()).textContent!.split(command).length - 1;
+      cleanup();
+      return times;
+    };
+    const away = { ...operator, lastSeenAt: NOW - 3 * 86_400_000 };
+    expect([await shown({}), await shown({ operator: away }), await shown({ operator: { ...operator, lastSeenAt: null } }), await shown({ operator: away, lookAskedAt: NOW - 60_000 }),
+      await shown({ operator: away, lastRequest: updateRequest(NOW, { state: 'accepted', acceptedAt: NOW - 2 * 86_400_000 }) })]).toEqual([0, 1, 1, 1, 1]);
+  });
+
   it('says once that the server is updating, keeps every read it had whatever its retry rule, and asks for all of them with one probe', async () => {
     let held: (() => Response) | null = null;
     const { client, asked } = health(() => serverUpdate(NOW), () => new Response(null, { status: 404 }), () => held?.() ?? null);
