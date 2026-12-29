@@ -6,7 +6,7 @@
 import { canonicalRootIdentity } from '../utils/git-files.js';
 import { withFileLockSync } from '../utils/lifecycle-lock.js';
 import { clearLeft, clearPendingImport, dropJoinRequest, forgetAutoJoinState, listLeftRepositories, markLeft, readOptOutStatus, rootKeyFor, rootKeysFor } from './auto-join.js';
-import { decidedBeforeMove, earlierDecisionsDue, foundAt, gitFolderId, gitFoldersPath, noteDecision, noteEarlierDecisions, noteMovedHere, noteReplaced, type FolderDecision } from './git-folders.js';
+import { decidedBeforeMove, earlierDecisionsDue, foundAt, gitFolderId, gitFoldersPath, noteDecision, noteEarlierDecisions, noteMovedHere, noteReplaced, noteUndecided, type FolderDecision } from './git-folders.js';
 import { flushHeldCapture } from './held.js';
 import {
   acquireRegistryLock, deploymentUrl, disconnectRootBindings, listRegistryEntriesResult, readDeploymentMembershipResult, readRegistryEntryResult, REGISTRY_VERSION,
@@ -123,7 +123,8 @@ function endReplaced(root: string, mycoHome: string, now: number): 'followed' | 
     if (found === null) return 'none';
     if (connected.status === 'unavailable') return found === 'other' ? 'busy' : 'none';
     const entry = connected.status === 'present' ? connected.entry : null;
-    if (found === 'same') {
+    if (found === 'first' && entry === null) noteUndecided(root, mycoHome);
+    if (found !== 'other') {
       if (entry !== null) noteDecision(root, { serverUrl: entry.serverUrl, projectId: entry.projectId }, mycoHome);
       return 'none';
     }
@@ -157,7 +158,7 @@ export function followMovedRepository(root: string, mycoHome: string, now: numbe
 }
 
 /** What is left in the folder a repository was moved from: `met` of the one made there since, or null where it is empty. */
-function leaveBehind(before: string, met: 'same' | 'other' | null, mycoHome: string, now: number): void {
+function leaveBehind(before: string, met: ReturnType<typeof foundAt>, mycoHome: string, now: number): void {
   const connected = readRegistryEntryResult(before, mycoHome), entry = connected.status === 'present' ? connected.entry : null;
   if (met === 'same') {
     if (entry !== null) noteDecision(before, { serverUrl: entry.serverUrl, projectId: entry.projectId }, mycoHome);

@@ -121,10 +121,10 @@ function remoteOf(root: string): string | null | undefined {
 /** The hosts that take any case for a name. Another one may hold two repositories that differ in it. */
 const ANY_CASE = /^(?:github\.com|gitlab\.com|bitbucket\.org|dev\.azure\.com)\//i;
 
-/** One name for the addresses a host has for one repository: over SSH, and with parts that only its web addresses hold. */
+/** One name for the addresses a known host has for one repository. What the paths of any other mean is not known here. */
 function sameName(name: string): string {
   const one = name.replace(/^ssh\.(?=github\.com\/)/i, '').replace(/^altssh\.(?=gitlab\.com\/|bitbucket\.org\/)/i, '')
-    .replace(/^ssh\.dev\.azure\.com\/v3\//i, 'dev.azure.com/').replace(/^(dev\.azure\.com\/.*\/)_git\//i, '$1').replace(/^([^/]+\/)scm\//, '$1');
+    .replace(/^ssh\.dev\.azure\.com\/v3\//i, 'dev.azure.com/').replace(/^(dev\.azure\.com\/.*\/)_git\//i, '$1');
   return ANY_CASE.test(one) ? one.toLowerCase() : one;
 }
 
@@ -137,14 +137,16 @@ function mayBeSame(one: string | null, other: string | null): boolean {
 
 /**
  * What is at `root`, where a connected repository was noted: `other` where it is certainly another repository, `same`
- * where it is that one with something new to note (a new clone, or a changed remote), or may be. Null for nothing new.
+ * where it is that one with something new to note (a new clone, or a changed remote), or may be, and `first` where it is
+ * the first one in a folder that another was moved from. Null for nothing new.
  */
-export function foundAt(root: string, mycoHome: string): 'same' | 'other' | null {
+export function foundAt(root: string, mycoHome: string): 'same' | 'other' | 'first' | null {
   const id = gitFolderId(root), noted = readNoted(mycoHome);
   if (noted === null) return null;
   const identity = canonicalRootIdentity(root), own = id === null ? undefined : noted.folders[id];
   const last = own ?? lastAt(noted, identity);
-  if (last === undefined || (last.left !== undefined && last.left.projectGone !== true) || last.root !== identity) return null;
+  if (last === undefined) return id !== null && noted.replaced?.[identity] !== undefined ? 'first' : null;
+  if ((last.left !== undefined && last.left.projectGone !== true) || last.root !== identity) return null;
   // The folder was made again, and has no repository yet.
   if (id === null) return last.within !== undefined && pathIsAbsent(path.join(root, '.git')) && ![null, last.within].includes(directoryId(root)) ? 'other' : null;
   const remote = remoteOf(root);
@@ -154,12 +156,16 @@ export function foundAt(root: string, mycoHome: string): 'same' | 'other' | null
 
 /** Note that another repository is at `root` since `at`: from here on the folder has a new key. Caller holds the registry lock. */
 export function noteReplaced(root: string, at: number, mycoHome: string): void {
-  const id = gitFolderId(root), identity = canonicalRootIdentity(root), remote = remoteOf(root), within = directoryId(root);
-  changeNoted(mycoHome, (noted) => {
-    noted.replaced = { ...noted.replaced, [identity]: { at, key: crypto.randomUUID() } };
-    if (id === null) return;
-    delete noted.folders[id];
-    noted.folders[id] = { root: identity, undecided: true, ...(remote === undefined ? {} : { remote }), ...(within === null ? {} : { within }) };
+  changeNoted(mycoHome, (noted) => { noted.replaced = { ...noted.replaced, [canonicalRootIdentity(root)]: { at, key: crypto.randomUUID() } }; });
+  noteUndecided(root, mycoHome);
+}
+
+/** Note the repository at `root` before anything is decided for it, so that the next one there is told from it. Caller holds the registry lock. */
+export function noteUndecided(root: string, mycoHome: string): void {
+  const id = gitFolderId(root), remote = remoteOf(root), within = directoryId(root);
+  if (id !== null) changeNoted(mycoHome, ({ folders }) => {
+    delete folders[id];
+    folders[id] = { root: canonicalRootIdentity(root), undecided: true, ...(remote === undefined ? {} : { remote }), ...(within === null ? {} : { within }) };
   });
 }
 

@@ -12,7 +12,6 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { anotherUntil } from '@myco/member/git-folders.js';
 import { JOIN_BUCKET, listJoinRequests, markLeft, markSweepDone, placeRepository, askedAbout, notCapturedNotice, readAutoJoinState, rootKeyFor, silentRepository } from '@myco/member/auto-join.js';
 import type { DetachedSpawn } from '@myco/runtime/spawn-detached.js';
 import { recordDefaultDeployment } from '@myco/member/default-deployment.js';
@@ -797,15 +796,22 @@ describe('another repository in the folder of a connected one', () => {
     }
   });
 
-  it('gets nothing of one that was moved on before it was made', async () => {
-    const root = repository(repos(), 'work', 'https://github.com/acme/work.git'), key = rootKeyFor(root, mycoHome);
+  it('gets nothing of one that was moved on before it was made, nor does the one after it', async () => {
+    const root = repository(repos(), 'work', 'https://github.com/acme/work.git'), away = path.join(repos(), 'away'), choice = { [rootKeyFor(root, mycoHome)]: TEST_PROJECT_ID };
     connect(root);
-    fs.renameSync(root, path.join(repos(), 'away'));
-    await prompt(path.join(repos(), 'away'), 'sess-away');
+    rig.env.sqlite.run(`INSERT INTO machine_settings (machine_id, leaf, value, updated_at, updated_by) VALUES (?, 'capture.connect_roots', ?, 1, ?)`, [TEST_MACHINE_ID, JSON.stringify(choice), `mem_${TEST_MACHINE_ID}`]);
+    cacheMachineSettings(SERVER_URL, { leaves: { 'capture.auto_join_roots': [repos()], 'capture.connect_roots': choice } }, mycoHome);
+    fs.renameSync(root, away);
+    await prompt(away, 'sess-away');
     repository(repos(), 'work', 'https://github.com/me/diary.git');
-    // Neither the choice made for its folder nor the history told there.
-    expect([rootKeyFor(root, mycoHome) === key, anotherUntil(root, mycoHome) !== null]).toEqual([false, true]);
+    await prompt(root, 'sess-diary');
+    fs.rmSync(root, { recursive: true });
+    repository(repos(), 'work', 'https://github.com/me/letters.git');
+    await prompt(root, 'sess-letters');
+    await join(['--root', root]);
+    expect([project(away), project(root) === TEST_PROJECT_ID, sentTo('sess-letters'), sentTo('sess-diary')]).toEqual([TEST_PROJECT_ID, false, [project(root)!], []]);
   });
+
 
   it('sends nothing to its Project where that one was moved to a folder that is kept out', async () => {
     const vault = repository(repos(), 'vault', null), root = repository(repos(), 'work', 'https://github.com/acme/work.git');
@@ -881,7 +887,7 @@ describe('another repository in the folder of a connected one', () => {
       ['https://github.com/acme/work.git', 'file:///srv/work.git', false],
       ['file:///srv/acme/work.git', 'file:///srv/me/work.git', false],
       ['https://dev.azure.com/org/proj/_git/repo', 'git@ssh.dev.azure.com:v3/org/proj/repo', true],
-      ['https://git.example.com/scm/proj/repo.git', 'ssh://git@git.example.com:7999/proj/repo.git', true],
+      ['https://git.example.com/scm/team/work.git', 'https://git.example.com/team/work.git', false],
       ['https://github.com/acme/work.git', null, false],
       [null, 'https://github.com/acme/work.git', false],
       // Nothing tells these two apart.
@@ -978,8 +984,10 @@ describe('another repository in the folder of a connected one', () => {
     expect([listPending({ mycoHome, now: Date.now() }).map((one) => one.discardAfter !== null), pass.nextLook()]).toEqual([[true, true], undefined]);
   });
 
-  it('is never given the past sessions of the one before', async () => {
-    const root = replace('https://github.com/acme/work.git', 'https://github.com/me/diary.git'), store = fs.mkdtempSync(path.join(temporary, 'store-'));
+  it.each([['was deleted', false], ['was moved and used there first', true]] as const)('is never given the past sessions of the one before, which %s', async (_, moved) => {
+    const root = path.join(repos(), 'work'), away = path.join(repos(), 'away');
+    connect(repository(repos(), 'work', 'https://github.com/acme/work.git'));
+    const store = fs.mkdtempSync(path.join(temporary, 'store-'));
     const past = (name: string, at: number): void => {
       const file = path.join(store, `${name}.jsonl`);
       fs.writeFileSync(file, `${JSON.stringify({ type: 'user', cwd: root, sessionId: name, message: { role: 'user', content: name } })}\n`);
@@ -991,6 +999,8 @@ describe('another repository in the folder of a connected one', () => {
     // Begun before the folder is met again; not every disk lets a test say so.
     // The one before was there for longer than an instant after its last conversation began.
     await Bun.sleep(5);
+    if (moved) { fs.renameSync(root, away); await prompt(away, 'sess-away'); } else fs.rmSync(root, { recursive: true });
+    repository(repos(), 'work', 'https://github.com/me/diary.git');
     // Asked for before any hook met the new repository.
     await runImport({ serverUrl: SERVER_URL }, { fetch: rig.fetch, cwd: root, mycoHome, machineId: TEST_MACHINE_ID, discovery });
     expect([project(root), sentTo('before')]).toEqual([null, []]);
