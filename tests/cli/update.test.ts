@@ -14,6 +14,7 @@ import { operatorState } from '@myco/runtime/operator-state.js';
 import { newRunnerBearer, publishRunnerRecord, withRunnerLock, RUNNER_RECORD_VERSION } from '@myco/runner/runner-registry.js';
 import { bindSandboxChildHome } from '../../scripts/test-environment.ts';
 import { DEFAULT_LOCAL_RECORD, peekLocalPaths, writeLocalRecord } from '@myco/server/local.js';
+import { writeDeploymentRecord } from '@myco/server/cloudflare.js';
 
 /** The files of a release for one kind of machine: a test that names a machine gives its files, one that doesn't gives those of the machine that runs it. */
 const releaseFiles = (triple = resolveTargetTriple()) => [assetName(triple), 'SHA256SUMS'].map(name => ({ name, browser_download_url: `https://fixture.invalid/${name}` }));
@@ -55,6 +56,13 @@ const installedBinary = (version: string) => {
   fs.mkdirSync(path.dirname(binary), { recursive: true });
   fs.writeFileSync(binary, version);
 };
+/** A release that is downloaded and unpacked. */
+const staged = (version: string) => async () => {
+  const versionDir = path.join(home, 'staged');
+  fs.mkdirSync(versionDir, { recursive: true });
+  fs.writeFileSync(path.join(versionDir, process.platform === 'win32' ? 'myco.exe' : 'myco'), version);
+  return { version, versionDir };
+};
 const refs = (version: string) => ({ targetVersion: version, assetName: 'myco-darwin-arm64', assetUrl: 'fixture', sha256sumsUrl: 'sums' });
 it('says which server moved and which still waits where the second of two is declined or fails', async () => {
   const [from, to, cloud, local] = ['2.0.0-alpha.2', '2.0.0-alpha.3', 'https://cloud.invalid', 'http://127.0.0.1:8787'];
@@ -78,6 +86,7 @@ it('says which server moved and which still waits where the second of two is dec
     const asked: string[] = [];
     await run([], { home, currentVersion: from, isMemberHome: () => false, runnerServiceInstalled: () => false, stageBinary: forbidden, placeBinary: forbidden, probeVersion: file => fs.readFileSync(file, 'utf8'),
       fetchReleases: async () => [{ tag_name: `myco/v${to}`, prerelease: true, assets: releaseFiles() }],
+      serverRelease: async () => undefined,
       ask: async question => { asked.push(question); return asked.length === 1 ? 'y' : answer; },
       updateServer: async (_home, { target }) => { if (target === 'local') throw new Error('offline'); return to; } });
     expect(asked).toEqual([expect.stringContaining(cloud), expect.stringContaining(local)]);
@@ -88,6 +97,36 @@ it('says which server moved and which still waits where the second of two is dec
     process.exitCode = 0;
   }
 });
+it('goes by the release a server answers now, not the older one its runner heard last, and never by an older answer', async () => {
+  const [from, to, url] = ['2.0.0-alpha.2', '2.0.0-alpha.3', 'https://cloud.invalid'];
+  await withRunnerLock(url, lock => publishRunnerRecord(lock, { version: RUNNER_RECORD_VERSION, serverUrl: url, runnerId: 'one', name: 'mini', token: newRunnerBearer() }), home);
+  const update = async (heard: string, answers: () => Promise<string | undefined>) => {
+    installedBinary(from);
+    withRunnerUpdateState(home, state => { state.servers = { [url]: { release: heard, schema: 1 } }; });
+    await run([], { home, currentVersion: from, isMemberHome: () => false, runnerServiceInstalled: () => false, serverRelease: answers,
+      fetchReleases: async () => [{ tag_name: `myco/v${to}`, prerelease: true, assets: releaseFiles() }], placeBinary: place([]),
+      stageBinary: staged(to), probeVersion: file => fs.readFileSync(file, 'utf8') });
+    return [fs.readFileSync(path.join(home, 'bin', 'myco'), 'utf8'), readRunnerUpdateState(home).servers![url]!.release];
+  };
+  expect(await update(from, async () => to)).toEqual([to, to]);
+  expect(await update(from, async () => { throw new Error('offline'); })).toEqual([from, from]);
+  expect(await update(to, async () => from)).toEqual([to, to]);
+});
+
+it('names the server update still to do only where the server does not already run the installed release', async () => {
+  const to = '2.0.0-alpha.3', url = 'https://cloud.invalid', next = 'To update the Cloudflare server now';
+  writeDeploymentRecord({ accountId: 'a'.repeat(32), workerName: 'w', databaseName: 'd', bucketName: 'b', versionId: null, deployedAt: '2026-10-10T00:00:00Z', url }, home);
+  for (const [serving, told] of [[to, false], ['2.0.0-alpha.2', true], [undefined, true]] as const) {
+    installedBinary('2.0.0-alpha.2');
+    output.length = 0;
+    await run([], { home, currentVersion: '2.0.0-alpha.2', isMemberHome: () => false, runnerServiceInstalled: () => false, serverRelease: async () => serving,
+      resolveRefs: async () => refs(to), placeBinary: place([]),
+      stageBinary: staged(to), probeVersion: file => fs.readFileSync(file, 'utf8') });
+    expect(output.join('\n')).toContain(`to ${to}`);
+    expect(output.join('\n').includes(next), String(serving)).toBe(told);
+  }
+});
+
 it('never stages an older channel-selected target', async () => {
   let staged = false;
   await run(['--channel', 'alpha'], {
