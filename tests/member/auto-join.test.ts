@@ -859,6 +859,25 @@ describe('another repository in the folder of a connected one', () => {
     expect([project(root), sentTo('sess-first'), sentTo('sess-diary'), sentTo('sess-notes')]).toEqual([TEST_PROJECT_ID, [TEST_PROJECT_ID], [], []]);
   });
 
+  it('sends nothing to the Project of another folder it is moved into before it joins, nor to the next one in its own', async () => {
+    const first = repository(repos(), 'work', 'https://github.com/acme/work.git'), away = path.join(repos(), 'away');
+    connect(first);
+    fs.renameSync(first, away);
+    await prompt(away, 'sess-away');
+    repository(repos(), 'work', 'https://github.com/me/diary.git');
+    const other = repository(repos(), 'other', 'https://github.com/acme/other.git');
+    await prompt(first, 'sess-held');
+    connect(other);
+    fs.rmSync(other, { recursive: true });
+    fs.renameSync(first, other);
+    await prompt(other, 'sess-moved');
+    expect([project(other), sentTo('sess-moved')]).toEqual([null, []]);
+    repository(repos(), 'work', 'https://github.com/me/letters.git');
+    await prompt(first, 'sess-letters');
+    await join(['--root', first]);
+    expect([sentTo('sess-letters'), sentTo('sess-held')]).toEqual([[project(first)!], []]);
+  });
+
   it.each([['was deleted', false], ['was moved', true]] as const)('is not connected when the Project of the one before, which %s, is there again', async (_, moved) => {
     const root = repository(repos(), 'work', 'https://github.com/acme/work.git'), away = path.join(repos(), 'away');
     connect(root);

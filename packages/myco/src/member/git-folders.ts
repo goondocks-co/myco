@@ -143,7 +143,9 @@ function mayBeSame(one: string | null, other: string | null): boolean {
 export function foundAt(root: string, mycoHome: string): 'same' | 'other' | 'first' | null {
   const id = gitFolderId(root), noted = readNoted(mycoHome);
   if (noted === null) return null;
-  const identity = canonicalRootIdentity(root), own = id === null ? undefined : noted.folders[id];
+  const identity = canonicalRootIdentity(root), noteOfIt = id === null ? undefined : noted.folders[id];
+  // One that nothing was decided for before it was moved here is met as any other that comes to this folder.
+  const own = noteOfIt?.undecided === true && noteOfIt.root !== identity ? undefined : noteOfIt;
   const last = own ?? lastAt(noted, identity);
   if (last === undefined) return id !== null && noted.replaced?.[identity] !== undefined ? 'first' : null;
   if ((last.left !== undefined && last.left.projectGone !== true) || last.root !== identity) return null;
@@ -162,10 +164,13 @@ export function noteReplaced(root: string, at: number, mycoHome: string): void {
 
 /** Note the repository at `root` before anything is decided for it, so that the next one there is told from it. Caller holds the registry lock. */
 export function noteUndecided(root: string, mycoHome: string): void {
-  const id = gitFolderId(root), remote = remoteOf(root), within = directoryId(root);
-  if (id !== null) changeNoted(mycoHome, ({ folders }) => {
+  const id = gitFolderId(root), identity = canonicalRootIdentity(root), remote = remoteOf(root), within = directoryId(root);
+  if (id !== null) changeNoted(mycoHome, (noted) => {
+    const { folders } = noted, from = folders[id]?.root;
+    // What it left held in the folder it came from is not of the next one there.
+    if (from !== undefined && from !== identity) noted.replaced = { ...noted.replaced, [from]: { at: Date.now(), key: crypto.randomUUID() } };
     delete folders[id];
-    folders[id] = { root: canonicalRootIdentity(root), undecided: true, ...(remote === undefined ? {} : { remote }), ...(within === null ? {} : { within }) };
+    folders[id] = { root: identity, undecided: true, ...(remote === undefined ? {} : { remote }), ...(within === null ? {} : { within }) };
   });
 }
 
