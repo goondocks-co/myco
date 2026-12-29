@@ -350,8 +350,10 @@ jobs:
       - if: steps.libsqlite.outputs.cache-hit != 'true'
         run: bash packages/myco/scripts/build-libsqlite3-target.sh linux-x64
       - run: npm test
+      # What is uploaded after tests is for reading later: a job does not fail because GitHub could not store it.
       - uses: actions/upload-artifact@v7
         if: always()
+        continue-on-error: true
         with:
           name: test-reports-${{ matrix.part }}
           path: target/test-reports/
@@ -378,12 +380,14 @@ jobs:
       - run: npm run test:parity
       - uses: actions/upload-artifact@v7
         if: always()
+        continue-on-error: true
         with:
           name: parity-reports-${{ matrix.part }}
           path: target/test-reports/
           if-no-files-found: error
       - if: always()
         uses: actions/upload-artifact@v7
+        continue-on-error: true
         with:
           name: parity-wrangler-logs-${{ matrix.part }}
           path: packages/myco-server/.wrangler/parity-dev-*.log
@@ -432,6 +436,7 @@ jobs:
       - run: npm run test:screens -- --shard="${{ matrix.part }}/${{ strategy.job-total }}"
       - uses: actions/upload-artifact@v7
         if: always()
+        continue-on-error: true
         with:
           name: ui-screens-${{ matrix.part }}
           path: target/ui-screens/
