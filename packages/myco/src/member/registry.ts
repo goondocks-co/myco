@@ -23,6 +23,7 @@ import { DEPLOYMENTS_DIRNAME } from './capture-credentials.js';
  */
 import { markLeft, rootKeyFor } from './auto-join.js';
 import { noteConnected, noteDisconnected, type EndedConnection } from './left-behind.js';
+import { noteGitFolders } from './git-folders.js';
 import { pinLegacySpoolDestinationForProject } from './spool-migration-pin.js';
 import { clearJoinedProvisionLogouts } from './provision-record.js';
 import crypto from 'node:crypto';
@@ -742,6 +743,7 @@ export function writeRegistryEntry(entry: RegistryEntry, opts: { mycoHome?: stri
       else writePrivateFileAtomic(predecessor, JSON.stringify({ ...binding, version: REGISTRY_VERSION, root: displayRoot, displayRoot: undefined }) + '\n');
     }
     certifyCanonicalRegistry(mycoHome);
+    noteGitFolders([entry.root], mycoHome);
     return noteConnected(identity, deploymentUrl(entry.serverUrl), before, mycoHome);
   };
   return opts.locked ? write() : withRegistryLock(write, mycoHome);

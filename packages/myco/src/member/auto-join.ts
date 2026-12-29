@@ -34,6 +34,7 @@ import { HOOK_CONFIG } from '../hooks/hook-config.generated.js';
 import { movedSettingsFolders } from './settings-folder-paths.js';
 import { repositoryRemote } from '@myco/utils/git.js';
 import { keptRepositoryName } from './git-facts.js';
+import { noteGitFolders } from './git-folders.js';
 import { LifecycleLock, type LockHandle } from '../utils/lifecycle-lock.js';
 import { assertMemberPathContained, ensureMemberDir, memberRoot, pathIsAbsent, readPrivateJson, reportSkippedPrivateFile, writePrivateFileAtomic } from './store.js';
 import { PENDING_MAX_RECORDS, type HeldEnd } from './pending.js';
@@ -943,6 +944,7 @@ export function markLeft(rootKey: string, mycoHome: string, now: number, opts: {
     const before = held.ok ? held.value.repository : undefined;
     const repository = opts.repository && { ...opts.repository, serverUrl: opts.repository.serverUrl ?? before?.serverUrl };
     writePrivateFileAtomic(file, `${JSON.stringify({ at: now, repository: repository ?? before, ...(explicitJoinOnly ? { explicitJoinOnly: true } : {}), ...(opts.projectGone ? { projectGone: true } : {}) })}\n`);
+    if (opts.repository !== undefined) noteGitFolders([opts.repository.root], mycoHome);
   };
   if (opts.locked) mark();
   else withRegistryLock(mark, mycoHome);

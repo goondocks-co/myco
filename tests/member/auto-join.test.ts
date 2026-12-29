@@ -31,6 +31,7 @@ import { kickHelper, runHelper, type HelperPass, type HelperPassResult } from '@
 import { GIT_AT_TURN_END_FEATURE, REPOSITORY_HELD } from '@goondocks/myco-shared/member-protocol';
 import { enterProjects } from '../myco-server/helpers/projects.js';
 import { autoJoinHold } from '@myco/member/auto-join-hook.js';
+import { noteRepositoryFolders } from '@myco/member/moved-repository.js';
 import {  } from '@myco-server-worker/ingest/parse.js';
 import { run as runMemberCli } from '@myco/cli/member.js';
 import { memberRig, tempMycoHome, TEST_MACHINE_ID, type MemberRig } from './helpers/server.js';
@@ -518,5 +519,41 @@ describe('the pending spool', () => {
     await member(['drain', '--all']);
     expect(new Set(sent.filter((line) => line.endsWith('of-first')))).toEqual(new Set(['first sent of-first']));
     expect(waitingMemberChecks(mycoHome, Date.now())).toEqual([]);
+  });
+});
+
+describe('a repository whose folder is renamed or moved', () => {
+  const prompt = (root: string, sessionId: string) => runHook('user-prompt-submit', { session_id: sessionId, hook_event_name: 'UserPromptSubmit', prompt: 'hi', cwd: root, transcript_path: transcript(root, sessionId) },
+    { helpers: 'run', fetch: rig.fetch, helperSpawn: spawn });
+  const moveTo = (root: string, name: string): string => { const next = path.join(base, 'Repos', name); fs.renameSync(root, next); return next; };
+
+  it('stays kept out, also when it is moved again, and a copy of it is another repository', async () => {
+    const root = repository(path.join(base, 'Repos'), 'diary', null);
+    await runMemberCli(['leave', '--root', root], { mycoHome, cwd: root, fetch: rig.fetch, stdout: () => {}, stderr: () => {} });
+    const journal = moveTo(root, 'journal');
+    // A new clone under the old name stays out as well.
+    repository(path.join(base, 'Repos'), 'diary', null);
+    await prompt(journal, 'sess-1');
+    await prompt(root, 'sess-1b');
+    const notes = moveTo(journal, 'notes');
+    await prompt(notes, 'sess-2');
+    expect([requested(), listPending({ mycoHome, now: Date.now() })]).toEqual([[], []]);
+    const copy = path.join(base, 'Repos', 'copy');
+    fs.cpSync(notes, copy, { recursive: true });
+    await prompt(copy, 'sess-3');
+    expect(requested()).toEqual([copy]);
+  });
+
+  it('goes on sending to the server and the Project it was connected to, also one connected before Myco noted its folder', async () => {
+    const OTHER = 'https://other.invalid';
+    const root = repository(path.join(base, 'Repos'), 'home', null);
+    writeRegistryEntry({ version: REGISTRY_VERSION, projectId: 'proj_home', serverUrl: OTHER, token: 'T'.repeat(43), root, machineId: TEST_MACHINE_ID, joinedAt: 5, updatedAt: 5 }, { mycoHome });
+    fs.rmSync(path.join(mycoHome, 'member', 'git-folders.json'));
+    noteRepositoryFolders(mycoHome);
+    const moved = moveTo(root, 'house');
+    await prompt(moved, 'sess-1');
+    expect(requested()).toEqual([]);
+    expect(readRegistryEntry(moved, mycoHome)).toMatchObject({ serverUrl: OTHER, projectId: 'proj_home', joinedAt: 5 });
+    expect(readRegistryEntry(root, mycoHome)).toBeNull();
   });
 });

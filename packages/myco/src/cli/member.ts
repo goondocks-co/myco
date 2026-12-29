@@ -61,6 +61,7 @@ import { clearJoinRefusals } from '../member/join-code.js';
 import { refreshMemberCredential, type RefreshReport } from '../member/refresh.js';
 import { repairRefusedRenewals } from '../member/renewal-repair.js';
 import { onlyTheseRepositories } from './signed-in-servers.js';
+import { followMovedRepository, noteRepositoryFolders } from '../member/moved-repository.js';
 import { RENEWAL_REPAIR_VERB } from '../member/refresh-setup.js';
 import { readRefusedHook, REFUSED_HOOK_KINDS, refusedHookAdvice, refusedHookWords } from '../member/refused-hooks.js';
 import { clearMissingMembership, listMissingMembershipsResult, pruneMissingMemberships, readMissingMembership, readMissingMembershipResult, type MissingMembershipRecord } from '../member/no-membership.js';
@@ -382,6 +383,7 @@ async function connectFolder(
   const mycoHome = chosen.home;
   const root = connectionRoot(target, mycoHome);
   if (!isSafeProjectRoot(root)) return fail(`${root} is not a project directory; run this inside the repository to connect`);
+  followMovedRepository(root, mycoHome, now());
   const kept = parsed.serverUrl === undefined ? repositoryDeployment(root, mycoHome) : undefined;
   const joins = () => listDeploymentMemberships(mycoHome).map(membership => `\`myco member join ${deploymentUrl(membership.serverUrl)}\``);
   if (kept === null) return fail(`${root} has a connection that cannot be used, so Myco does not guess which server it belongs to. Name it: ${joins().join(' or ') || '`myco member join <address>`, after `myco login <address>`'}`);
@@ -1027,6 +1029,7 @@ export function runProvision(args: readonly string[], deps: MemberCliDeps = {}, 
     let upgraded = true;
     try { upgradeMemberTokens(mycoHome); }
     catch (error) { upgraded = fail(error instanceof Error ? error.message : String(error)); }
+    noteRepositoryFolders(mycoHome);
     refreshed?.(null, mycoHome);
     const checked = withMemberRepair(mycoHome, 'myco member provision --refresh', () => {
       const record = readProvisionRecord(mycoHome);
@@ -1228,6 +1231,7 @@ export async function runLeave(args: readonly string[], deps: MemberCliDeps = {}
   const mycoHome = homeFor(deps, absent ? undefined : target);
   const root = absent ? target : connectionRoot(target, mycoHome);
   const reportOptions = { mycoHome, now: (deps.now ?? Date.now)(), fetch: deps.fetch };
+  if (!absent) followMovedRepository(root, mycoHome, reportOptions.now);
   const awaiting = purge || readRegistryEntryResult(root, mycoHome).status !== 'missing' ? undefined
     : foldersAwaitingProject(mycoHome).find(folder => rootKeysFor(root, mycoHome).includes(folder.key));
   if (awaiting !== undefined) {
