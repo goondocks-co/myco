@@ -24,7 +24,7 @@ import { providerHttp } from '../provider-http.js';
 import { deploymentSecretStore, type SealedSnapshot } from '../secrets.js';
 import { DECISION_KEY, decisionHoldFor, DecisionUnavailable, type DecisionFailure } from './provider.js';
 import { decisionIsOn, decisionOrder } from './switches.js';
-import { DECISION_MODELS, DECISION_QUESTIONS, DECISION_THRESHOLDS, decisionInputTokens, decisionProbabilities, decisionRefusalOf, PreparedDecision, type DecisionAsk } from './questions.js';
+import { DECISION_MODELS, DECISION_QUESTIONS, DECISION_THRESHOLDS, decisionInputTokens, decisionMeasured, decisionProbabilities, decisionRefusalOf, PreparedDecision, type DecisionAsk } from './questions.js';
 
 export type DecisionEnv = Pick<ServerEnv, 'db' | 'wrappingKey' | 'outbound' | 'includedDecisionModel'>;
 
@@ -109,14 +109,39 @@ const failureOf = (error: unknown, signal: AbortSignal): DecisionFailure =>
 const pages = <T>(items: readonly T[], size: number): T[][] =>
   Array.from({ length: Math.ceil(items.length / size) }, (_page, index) => items.slice(index * size, (index + 1) * size));
 
+/** Who one question may be put to, by one reading of its switch, the stored keys and the holds. */
+type Askable = { sealed: Exclude<SealedSnapshot, { kind: 'unreadable' }>; providers: Candidate[] };
+
+/** The providers whose answer to this question can be acted on, the first that can answer first; or why it is not asked. */
+async function askable(env: DecisionEnv, use: DecisionUse, only?: DecisionProvider): Promise<Askable | DecisionUnanswered> {
+  if (only === undefined && !await decisionIsOn(env, use)) return 'switched_off';
+  const { sealed, providers } = await candidates(env);
+  if (sealed.kind === 'unreadable') return 'store_unreadable';
+  const asked = providers.filter(({ id }) => only === undefined ? decisionMeasured(use, id) : id === only);
+  const next = asked.some(({ standing }) => standing === 'answering') ? undefined : asked.find(({ standing }) => standing === 'next');
+  return { sealed, providers: asked.map((provider) => provider === next ? { ...provider, standing: 'answering' } : provider) };
+}
+
 /** Asks one named question about each item. Every text is masked here, whoever calls. `only` asks that provider and no other, whether or not the decision is switched on. */
 export async function askDecision<U extends DecisionUse>(env: DecisionEnv, ask: DecisionAsk<U>, now: number, only?: DecisionProvider): Promise<DecisionAnswer> {
   const refusal = decisionRefusalOf(ask);
   if (refusal !== null) return { kind: 'refused', reason: refusal };
-  if (only === undefined && !await decisionIsOn(env, ask.use)) return { kind: 'unanswered', reason: 'switched_off', provider: null };
-  const { sealed, providers } = await candidates(env);
-  if (sealed.kind === 'unreadable') return { kind: 'unanswered', reason: 'store_unreadable', provider: null };
-  const chosen = await choose(env, only === undefined ? providers : providers.filter(({ id }) => id === only).map((provider) => provider.standing === 'next' ? { ...provider, standing: 'answering' } : provider), now);
+  const from = await askable(env, ask.use, only);
+  return typeof from === 'string' ? { kind: 'unanswered', reason: from, provider: null } : put(env, from, ask, now);
+}
+
+/** Asks this question by the one reading that found a provider for it, or null where none would answer now: a caller whose question costs work to prepare asks this first. */
+export async function readyToAsk<U extends DecisionUse>(env: DecisionEnv, use: U, now: number): Promise<((ask: DecisionAsk<U>) => Promise<DecisionAnswer>) | null> {
+  const from = await askable(env, use);
+  if (typeof from === 'string' || inTurn(from.providers, now).length === 0) return null;
+  return async (ask) => {
+    const refusal = decisionRefusalOf(ask);
+    return refusal !== null ? { kind: 'refused', reason: refusal } : put(env, from, ask, now);
+  };
+}
+
+async function put(env: DecisionEnv, { sealed, providers }: Askable, ask: DecisionAsk, now: number): Promise<DecisionAnswer> {
+  const chosen = await choose(env, providers, now);
   if (chosen === null) return { kind: 'unanswered', reason: 'no_provider', provider: null };
 
   const { provider, claimedUntil } = chosen;
@@ -199,5 +224,13 @@ export async function heldDecisionProviders(env: DecisionEnv): Promise<Array<Non
 /** Keeps what was decided, for Settings to show. What it was decided for stands without it, so a failure to keep it is reported and goes no further. */
 export async function recordDecision(env: Pick<DecisionEnv, 'db'>, scope: ProjectKey, record: DecisionRecord, now: number): Promise<void> {
   await commit(env.db, addDecisionRecord(scope, record, now))
-    .catch((error) => emit({ kind: 'decision_record_failed', projectId: scope.projectId, use: record.use, error_class: classify(error) }));
+    .catch((error) => unrecorded(scope, record, error));
+}
+
+const unrecorded = ({ projectId }: ProjectKey, { use }: DecisionRecord, error: unknown) => emit({ kind: 'decision_record_failed', projectId, use, error_class: classify(error) });
+
+/** The same once the answer has gone out, for a decision a person or an agent waits on. */
+export function recordDecisionLater(env: Pick<ServerEnv, 'db' | 'afterResponse'>, scope: ProjectKey, record: DecisionRecord, now: number): void {
+  try { env.afterResponse(() => recordDecision(env, scope, record, now)); }
+  catch (error) { unrecorded(scope, record, error); }
 }

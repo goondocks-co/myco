@@ -199,6 +199,7 @@ export const LEAF_GROUPS: readonly LeafGroup[] = [
     label: 'What Myco decides',
     note: 'Small judgments Myco makes with a decision model. Until you choose, each is on only where a TypeSafe key is stored.',
     leaves: [
+      { leaf: 'decisions.prompt_notes', label: 'Choose the notes a prompt gets', kind: 'toggle', resettable: true, note: 'When a person writes a prompt, Myco checks the first ten notes and plans search finds for it, and gives the agent up to two that will help, or none. Off picks notes by closeness alone, as in a session that another session started.' },
       { leaf: 'decisions.search_order', label: 'Put the best search result first', kind: 'toggle', resettable: true, note: 'When you or an agent searches, Myco checks the first 20 results and moves up the ones that answer the question. Off keeps the usual order.' },
       { leaf: 'decisions.same_lesson', label: 'Spot a note that is already there', kind: 'toggle', resettable: true, note: 'When an agent saves a note, Myco tells it which of the closest notes already says the same thing. Off shows the closest notes alone.' },
     ],
@@ -207,7 +208,7 @@ export const LEAF_GROUPS: readonly LeafGroup[] = [
     id: 'decision-order',
     section: 'decisions',
     label: 'Which decision model is asked first',
-    note: 'The other is asked when it can’t answer.',
+    note: 'The other is asked when it can’t answer. Only Jev is asked about the notes for a prompt.',
     leaves: [{ leaf: FIRST_DECISION_MODEL, label: 'Asked first', kind: 'select', options: decisionProvider.values, resettable: true }],
   },
   {

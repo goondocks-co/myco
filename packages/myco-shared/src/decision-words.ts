@@ -27,8 +27,12 @@ export const DECISION_USE_WORDS: Readonly<Record<DecisionUse, string>> = {
   same_lesson: 'A saved note that is already there',
 };
 
-/** How each decision did when it was tested with the model and request it uses, 25 December 2026. */
-export const DECISION_TESTS: Readonly<Record<'search_order' | 'same_lesson', Readonly<Record<DecisionProvider, string>>>> = {
+/** How each decision did when it was tested with the model and request it uses, December 2026. */
+export const DECISION_TESTS: Readonly<Record<DecisionUse, Readonly<Record<DecisionProvider, string>>>> = {
+  prompt_notes: {
+    jev: 'Tested on 60 real prompts: it gave 39 notes and 67% were directly useful, against 146 notes and 13% by closeness alone.',
+    clef: 'Only Jev by TypeSafe is asked about this. Where it can’t answer, notes are picked by closeness.',
+  },
   search_order: {
     jev: 'Tested on 113 real questions: the right note came first 62 times, against 49 in the usual order.',
     clef: 'Tested on 113 real questions: the right note came first 56 times, against 49 in the usual order.',
@@ -39,13 +43,13 @@ export const DECISION_TESTS: Readonly<Record<'search_order' | 'same_lesson', Rea
   },
 };
 
-const sent = (results: number): string => `For a search: its words, and the start of each of the first ${results} results. For a saved note: the start of that note and of the closest ones already there. Stored keys and recognised secrets are masked first.`;
+const sent = (results: number, prompt = ''): string => `${prompt}For a search: its words, and the start of each of the first ${results} results. For a saved note: the start of that note and of the closest ones already there. Stored keys and recognised secrets are masked first.`;
 
 /** What leaves the server, and to whom, when each provider answers. */
 export const DECISION_PROVIDER_WORDS: Readonly<Record<DecisionProvider, { label: string; sends: string }>> = {
   jev: {
     label: 'Jev by TypeSafe',
-    sends: `What a question sends goes to TypeSafe at api.typesafe.ai, outside this server. ${sent(20)}`,
+    sends: `What a question sends goes to TypeSafe at api.typesafe.ai, outside this server. ${sent(20, 'For a prompt a person writes: the prompt, and the start of each of the ten notes and plans search finds for it. ')}`,
   },
   clef: {
     label: 'Clef on Workers AI',

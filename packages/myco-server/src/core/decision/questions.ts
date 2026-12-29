@@ -100,15 +100,17 @@ export const DECISION_MODELS: Readonly<Record<DecisionProvider, DecisionModel>> 
   },
 };
 
-/** The probability at which a question counts as yes, each measured with the model and request shape above. A use that only orders its items has none. */
+/** The probability at which a question counts as yes, each measured with the model and request shape above. A use that only orders its items has none; where a use has limits, a provider without one is not asked it. */
 const YES_AT: Readonly<Partial<Record<DecisionUse, Readonly<Partial<Record<DecisionProvider, number>>>>>> = {
-  prompt_notes: { clef: 0.8 },
+  prompt_notes: { jev: 0.7 },
   same_lesson: { jev: 0.5, clef: 0.3 },
 };
 /** The uses something in this release acts on. */
-const IN_USE: ReadonlySet<DecisionUse> = new Set<DecisionUse>(['search_order', 'same_lesson']);
+const IN_USE: ReadonlySet<DecisionUse> = new Set<DecisionUse>(['prompt_notes', 'search_order', 'same_lesson']);
 
 export const decisionThreshold = (use: DecisionUse, provider: DecisionProvider): number | undefined => YES_AT[use]?.[provider];
+/** Whether a provider's answer to this question can be acted on. */
+export const decisionMeasured = (use: DecisionUse, provider: DecisionProvider): boolean => YES_AT[use] === undefined || decisionThreshold(use, provider) !== undefined;
 
 export const DECISION_THRESHOLDS = decisionUse.values.flatMap((use) => decisionProvider.values.flatMap((provider) => {
   const threshold = decisionThreshold(use, provider), { model, shape } = DECISION_MODELS[provider];

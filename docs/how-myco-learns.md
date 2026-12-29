@@ -30,9 +30,11 @@ Keyword and vector search find both. With decision ranking enabled, Myco asks a 
 
 The same models tell an agent that saves a note when one already there says the same thing. Myco never changes or removes a note because of it.
 
-**With a TypeSafe key stored,** both start on and Jev is asked first. **Without one,** both start off; on Cloudflare you can turn them on and Clef answers, and a self-hosted server needs the key. You can turn either off, or choose which model is asked first. The model that answers is sent the search or note and what it is compared with, with recognized secrets masked first: Jev runs at TypeSafe, Clef in your own Cloudflare account.
+Jev also chooses which notes a prompt gets. In our test of 60 prompts, 67% of the notes it chose were directly useful, against 13% of those picked by closeness alone. Clef did not do well enough at this and is not asked.
 
-Searches across every project match words only and are not ranked this way. Automatic context at the start of a session or during a turn has separate controls. [Settings › Decisions](configuration.md#decisions) has the switches, and shows what Myco decided and why.
+**With a TypeSafe key stored,** all three start on and Jev is asked first. **Without one,** all start off; on Cloudflare you can turn on the first two and Clef answers, and a self-hosted server needs the key. You can turn any of them off, or choose which model is asked first. The model that answers is sent the search, note or prompt and what it is compared with, with recognized secrets masked first: Jev runs at TypeSafe, Clef in your own Cloudflare account.
+
+Searches across every project match words only and are not ranked this way. Automatic context at the start of a session has separate controls. [Settings › Decisions](configuration.md#decisions) has the switches, and shows what Myco decided and why.
 
 ## Where the work runs
 
@@ -76,6 +78,6 @@ Any member can start these tasks without enabling the schedule. The project swit
 
 [Agent support varies](agents.md#what-agents-receive). **At session start**, a supported agent can receive the project id and the server's session-start instructions, when **Context for sessions** and the corresponding injection setting are on. Myco ships a standard text that tells the agent what Myco is and when to search and save; an administrator can replace it under **Settings › Advanced › What sessions are given**. It is shared across the server's projects.
 
-**During a turn**, relevant spores and plans can be served within a small shared budget. Myco tracks what that session has already received. A planning prompt can also receive a reminder to save the plan. The controls are under **Settings › Advanced › What sessions are given**.
+**During a turn**, relevant spores and plans can be served within a small shared budget. Where a person writes the prompt and Jev is set up, it chooses at most two, often none; otherwise closeness to the prompt chooses. Myco tracks what that session has already received. A planning prompt can also receive a reminder to save the plan. The controls are under **Settings › Advanced › What sessions are given**.
 
 **Through MCP**, an agent can search project knowledge, read sessions, plans and spores, save findings and plans, and ask for the code map. See [Agent tools](agent-tools.md).

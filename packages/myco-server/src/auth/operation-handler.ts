@@ -39,6 +39,8 @@ import { credentialOperations, ownResources, type CredentialActor, type OwnActor
 import { RawResourceReader, type TranscriptOptions } from '../core/raw-resources.js';
 import { searchAcross, searchDeployment } from '../core/search.js';
 import { resolveSemanticSearch } from '../core/semantic-search.js';
+import { promptNotes } from '../core/prompt-notes.js';
+import { recordDecisionLater } from '../core/decision/decisions.js';
 import type { SearchRequest } from '../core/search-query.js';
 import { captureMask, maskWrite, openCaptureMask } from '../core/capture-mask.js';
 import { toolChanges, type ToolChange, type ToolChangeName, type ToolWriter } from '../core/tool-changes.js';
@@ -342,6 +344,8 @@ function toolReader(db: RelationalStore, { scope, subject }: Authorized, transpo
     /** The member whose own machines are shown by name; an access key has none. */
     viewer: subject.memberId ?? reader,
     semantic: () => resolveSemanticSearch({ ...transport.env, db }),
+    /** Judges a previewed prompt's notes and keeps no record of it. */
+    notes: promptNotes({ ...transport.env, db }, toolProject(scope)),
     /** Refuses while a stored key cannot be opened, as the prompt hook does. */
     maskText: async (text: string) => (await captureMask({ ...transport.env, db }))(text),
   });
@@ -1085,6 +1089,7 @@ function contextMachine(db: RelationalStore, decision: Authorized, input: Sessio
     classifyError: env.platform?.classifyError,
     mask: () => captureMask(guarded),
     semantic: () => resolveSemanticSearch(guarded),
+    notes: promptNotes(later(), { projectId: machine.projectId }, (record, at) => recordDecisionLater(later(), { projectId: machine.projectId }, record, at)),
     stoppedWork: dashboardAdmin(decision) ? () => stoppedWorkLine(guarded, now) : undefined,
     startTurnLater: (sessionId: string, promptId: string | null, askedAt: number | null) => noteTurnStarted(later(), { ...writer, now }, sessionId, promptId, askedAt),
     settings() {

@@ -1,7 +1,7 @@
 /** Request-local durations exposed by the context routes. */
-export type ContextTimingStage = 'embed' | 'vector' | 'candidate' | 'hydrate';
+export type ContextTimingStage = 'embed' | 'vector' | 'candidate' | 'hydrate' | 'search' | 'judge';
 
-const STAGES: readonly ContextTimingStage[] = ['embed', 'vector', 'candidate', 'hydrate'];
+const STAGES: readonly ContextTimingStage[] = ['embed', 'vector', 'candidate', 'hydrate', 'search', 'judge'];
 const duration = (milliseconds: number): string => Math.max(0, milliseconds).toFixed(3);
 
 export class ContextTimings {

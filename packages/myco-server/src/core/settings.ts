@@ -129,6 +129,7 @@ export const DEPLOYMENT_LEAF_SPECS: Readonly<Record<string, LeafSpec>> = {
   // means on; an admin turns it off to keep project creation with admins.
   'capture.auto_create_projects': BOOLEAN_SPEC,
   'decisions.first_model': { type: 'decision-provider' },
+  'decisions.prompt_notes': BOOLEAN_SPEC,
   'decisions.same_lesson': BOOLEAN_SPEC,
   'decisions.search_order': BOOLEAN_SPEC,
   'backup.recovery.keep_stagings': { type: 'integer', min: 1, max: 30 },
