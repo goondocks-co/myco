@@ -179,7 +179,7 @@ export function PeopleList({ live, held, removed, viewerId, isOwner, ownerMember
         title={self ? 'Remove yourself?' : `Remove ${removingName}?`}
         description={self
           ? 'This is you. Your machines stop writing, your invitations are withdrawn, the access keys and telemetry keys you made stop working, and you can no longer sign in. Your history stays.'
-          : `Their machines stop writing at once, their open invitations are withdrawn,${removing?.role === 'admin' ? ' the access keys and telemetry keys they made stop working,' : ''} and they can no longer sign in. Their history stays. ${MEMBER_KEEPS_MACHINES}`}
+          : `Their machines stop writing at once, their open invitations are withdrawn, any access keys and telemetry keys they made stop working, and they can no longer sign in. Their history stays. ${MEMBER_KEEPS_MACHINES}`}
         confirmLabel={self ? 'Remove myself' : 'Remove from this server'}
         pending={actions.revokeMember.isPending}
         error={removeError}
