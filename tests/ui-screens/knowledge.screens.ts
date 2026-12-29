@@ -14,7 +14,7 @@
  */
 import { expect, test, type Page } from '@playwright/test';
 import {
-  baseUrl, expectAxeClean, expectFits, pagesNav, expectNoRawIds, expectQuiet, openPage, shoot, SHOT_MATRIX, type PageWatch, type ViewportName,
+  baseUrl, expectAxeClean, expectFits, pagesNav, expectNoRawIds, expectQuiet, openPage, shoot, SHOT_MATRIX, type ViewportName,
 } from './checks.ts';
 import { SCREENS_ENV, screensEnv } from './env.ts';
 
@@ -88,18 +88,14 @@ async function expectStream(page: Page, viewport: ViewportName): Promise<void> {
 }
 
 /** Opens the replaced spore from the stream: the status filter first, then its card. */
-async function openReplacedSpore(page: Page, watch: PageWatch): Promise<void> {
+async function openReplacedSpore(page: Page): Promise<void> {
   await page.getByRole('combobox', { name: /^Status(?::|$)/ }).click();
-  await watch.navigate(async () => {
-    await page.getByRole('option', { name: 'Replaced' }).click();
-    await expect(page).toHaveURL(/status=superseded/);
-  });
+  await page.getByRole('option', { name: 'Replaced' }).click();
+  await expect(page).toHaveURL(/status=superseded/);
   const card = cards(page).filter({ hasText: REPLACED_LINE });
   await expect(card).toContainText('Replaced');
-  await watch.navigate(async () => {
-    await card.getByRole('link').click();
-    await expect(page.getByRole('heading', { level: 1 })).toHaveText(REPLACED_LINE);
-  });
+  await card.getByRole('link').click();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(REPLACED_LINE);
 }
 
 async function expectArticle(page: Page, viewport: ViewportName): Promise<void> {
@@ -177,7 +173,7 @@ test.describe('Knowledge', () => {
     test(`spore stream ${role} ${viewport} ${mode}`, async ({ browser }) => {
       const { context, page, watch } = await openPage(browser, { path: '/projects', viewport, mode, cookie: screensEnv(cookie) });
       try {
-        await watch.navigate(() => openKnowledge(page, viewport));
+        await openKnowledge(page, viewport);
         await expectStream(page, viewport);
         await settle(page, `knowledge-${role}`, viewport, mode);
         expectQuiet(watch);
@@ -190,8 +186,8 @@ test.describe('Knowledge', () => {
       test.skip(!onFixture(), 'the spore is the fixture’s');
       const { context, page, watch } = await openPage(browser, { path: '/projects', viewport, mode, cookie: screensEnv(cookie) });
       try {
-        await watch.navigate(() => openKnowledge(page, viewport));
-        await openReplacedSpore(page, watch);
+        await openKnowledge(page, viewport);
+        await openReplacedSpore(page);
         // The article is a link of its own: loaded directly, it reads the same.
         await page.reload();
         await expect(page.getByRole('heading', { level: 1 })).toHaveText(REPLACED_LINE);
@@ -215,11 +211,9 @@ test.describe('Knowledge', () => {
     test(`plans board ${role} ${viewport} ${mode}`, async ({ browser }) => {
       const { context, page, watch } = await openPage(browser, { path: '/projects', viewport, mode, cookie: screensEnv(cookie) });
       try {
-        await watch.navigate(() => openKnowledge(page, viewport));
-        await watch.navigate(async () => {
-          await page.getByRole('navigation', { name: 'Knowledge sections' }).getByRole('link', { name: 'Plans' }).click();
-          await expect(page).toHaveURL(/\/knowledge\/plans$/);
-        });
+        await openKnowledge(page, viewport);
+        await page.getByRole('navigation', { name: 'Knowledge sections' }).getByRole('link', { name: 'Plans' }).click();
+        await expect(page).toHaveURL(/\/knowledge\/plans$/);
         await expectBoard(page, viewport);
         await settle(page, `plans-${role}`, viewport, mode);
         expectQuiet(watch);
@@ -232,10 +226,8 @@ test.describe('Knowledge', () => {
       test.skip(!onFixture(), 'the plan is the fixture’s');
       const { context, page, watch } = await openPage(browser, { path: '/knowledge/plans', viewport, mode, cookie: screensEnv(cookie) });
       try {
-        await watch.navigate(async () => {
-          await column(page, 'in_progress').getByRole('link', { name: PLAN_TITLE, exact: true }).click();
-          await expect(page).toHaveURL(/\/plans\/[0-9a-f-]+$/);
-        });
+        await column(page, 'in_progress').getByRole('link', { name: PLAN_TITLE, exact: true }).click();
+        await expect(page).toHaveURL(/\/plans\/[0-9a-f-]+$/);
         await expectPlanPage(page, viewport);
         await settle(page, `plan-${role}`, viewport, mode);
         expectQuiet(watch);
@@ -272,7 +264,7 @@ test.describe('Knowledge', () => {
         await expect(rows.filter({ hasText: 'pick a free port' }).getByRole('link')).toHaveText(REPLACING_LINE);
         await settle(page, 'search-check', viewport, mode);
 
-        await watch.navigate(() => page.goto(baseUrl() + checkOf(namedProject('Ledger service'))).then(() => undefined));
+        await page.goto(baseUrl() + checkOf(namedProject('Ledger service')));
         const question = `Why is the close report slow, asked at ${viewport} in ${mode}?`;
         await page.getByRole('button', { name: 'Add a question' }).click();
         const dialog = page.getByRole('dialog');
@@ -289,7 +281,7 @@ test.describe('Knowledge', () => {
         await expect(dialog).toHaveCount(0);
         await expect(rows.filter({ hasText: question }).getByRole('link')).toBeVisible();
 
-        await watch.navigate(() => page.goto(baseUrl() + checkOf(namedProject('Recipes'))).then(() => undefined));
+        await page.goto(baseUrl() + checkOf(namedProject('Recipes')));
         await expect(page.getByRole('button', { name: 'Add a question' })).toBeInViewport();
         await expect(rows).toHaveCount(0);
         await settle(page, 'search-check-empty', viewport, mode);

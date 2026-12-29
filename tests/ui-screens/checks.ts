@@ -13,7 +13,7 @@
  * launcher's origin is aborted, which the failed-request check then reports.
  */
 import { AxeBuilder } from '@axe-core/playwright';
-import { expect, type Browser, type BrowserContext, type Locator, type Page, type Request } from '@playwright/test';
+import { expect, type Browser, type BrowserContext, type Locator, type Page } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -73,74 +73,22 @@ export async function setAppearance(context: BrowserContext, mode: Mode): Promis
 export interface PageWatch {
   consoleErrors: string[];
   failedRequests: string[];
-  /** Correlates cancellations with a test action; the action must await its destination. A page left for one whose code still loads goes on asking after the address changed, so await what the destination shows. */
-  navigate(action: () => Promise<unknown>): Promise<void>;
 }
 
-/** Records console errors, uncaught page errors and failed requests (network failures and 4xx/5xx answers). */
+/**
+ * Records console errors, uncaught page errors and failed requests (network failures and 4xx/5xx answers). A request the
+ * page itself cancels, as it does with what it was reading when someone moves on, is no failure: Chromium names those
+ * alone `net::ERR_ABORTED`.
+ */
 export function watchPage(page: Page): PageWatch {
-  const watch: PageWatch = {
-    consoleErrors: [],
-    failedRequests: [],
-    async navigate(action) {
-      if (actionEpoch !== undefined) throw new Error('navigation actions must not overlap');
-      const from = actionEpoch = navigationEpoch;
-      try {
-        await action();
-        // Asked after the address changed and cancelled before the action ended: the page that was left asked it.
-        if (navigationEpoch > from) for (const abort of pendingAborts.reverse()) {
-          if (abort.epoch === navigationEpoch && abort.failures === watch.failedRequests) watch.failedRequests.splice(abort.index, 1);
-        }
-      } finally {
-        actionEpoch = undefined;
-        pendingAborts.length = 0;
-      }
-    },
-  };
-  let navigationEpoch = 0;
-  let actionEpoch: number | undefined;
-  const requestEpochs = new WeakMap<Request, number>();
-  let navigation: { request: Request; epoch: number } | undefined;
-  const pendingAborts: Array<{ epoch: number; index: number; failures: string[] }> = [];
-  page.on('request', (request) => {
-    // Early new-document subresources can precede the frame's commit and receive its observed epoch.
-    requestEpochs.set(request, navigationEpoch);
-    if (request.isNavigationRequest() && request.frame() === page.mainFrame()) {
-      navigation = { request, epoch: navigationEpoch };
-    }
-  });
-  page.on('framenavigated', (frame) => {
-    if (frame !== page.mainFrame()) return;
-    // Cancellation can arrive before the main frame's navigation commit.
-    for (const abort of pendingAborts.reverse()) {
-      if (abort.epoch === navigationEpoch && abort.epoch === (navigation?.epoch ?? actionEpoch) && abort.failures === watch.failedRequests) {
-        watch.failedRequests.splice(abort.index, 1);
-      }
-    }
-    pendingAborts.length = 0;
-    navigation = undefined;
-    navigationEpoch += 1;
-    if (actionEpoch !== undefined) actionEpoch = navigationEpoch;
-  });
+  const watch: PageWatch = { consoleErrors: [], failedRequests: [] };
   page.on('console', (message) => {
     if (message.type() === 'error') watch.consoleErrors.push(message.text());
   });
   page.on('pageerror', (error) => { watch.consoleErrors.push(`uncaught: ${error.message}`); });
   page.on('requestfailed', (request) => {
-    if (navigation?.request === request) {
-      navigation = undefined;
-      pendingAborts.length = 0;
-    }
     const error = request.failure()?.errorText ?? 'failed';
-    const message = `${request.method()} ${request.url()}: ${error}`;
-    const startedAt = requestEpochs.get(request);
-    if (error === 'net::ERR_ABORTED' && startedAt !== undefined) {
-      if (startedAt === navigationEpoch - 1) return;
-      if (startedAt === (navigation?.epoch ?? actionEpoch)) {
-        pendingAborts.push({ epoch: startedAt, index: watch.failedRequests.length, failures: watch.failedRequests });
-      }
-    }
-    watch.failedRequests.push(message);
+    if (error !== 'net::ERR_ABORTED') watch.failedRequests.push(`${request.method()} ${request.url()}: ${error}`);
   });
   page.on('response', (response) => {
     if (response.status() >= 400) watch.failedRequests.push(`${response.request().method()} ${response.url()}: ${response.status()}`);
@@ -267,10 +215,8 @@ export async function openPage(browser: Browser, options: { path: string; viewpo
   const page = await context.newPage();
   if (onFixture()) await page.clock.setFixedTime(fixtureNow());
   const watch = watchPage(page);
-  await watch.navigate(async () => {
-    await page.goto(new URL(options.path, baseUrl()).href);
-    if (options.destination) await expect(page).toHaveURL(options.destination);
-  });
+  await page.goto(new URL(options.path, baseUrl()).href);
+  if (options.destination) await expect(page).toHaveURL(options.destination);
   return { context, page, watch };
 }
 

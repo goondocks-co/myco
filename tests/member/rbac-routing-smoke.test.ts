@@ -30,7 +30,7 @@ const BINARY = process.env.MYCO_RBAC_SMOKE_BINARY
   ?? path.resolve(`packages/myco-${process.platform}-${process.arch}/bin/${process.platform === 'win32' ? 'myco.exe' : 'myco'}`);
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'myco-rbac-routing-'));
 const userHome = path.join(scratch, 'home');
-const mycoHome = path.join(scratch, 'myco-home');
+let mycoHome = path.join(scratch, 'myco-home');
 const codeHome = path.join(scratch, 'codex');
 const claudeHome = path.join(scratch, 'claude');
 const tmp = path.join(scratch, 'tmp');
@@ -214,6 +214,12 @@ it.skipIf(!fs.existsSync(BINARY) && !process.env.CI)('routes one machine and ide
   }
 });
 
+/** A home no helper of an earlier test runs in: one that ends wakes every project with work to send. */
+function ownHome(name: string): void {
+  mycoHome = path.join(scratch, name);
+  fs.mkdirSync(mycoHome);
+  fs.writeFileSync(path.join(mycoHome, 'machine_id'), 'machine_routing_same');
+}
 function change<T>(deployment: Deployment, apply: (db: Database) => T): T {
   const db = new Database(deployment.database);
   try { db.run('PRAGMA foreign_keys = OFF'); return apply(db); } finally { db.close(); }
@@ -235,6 +241,7 @@ async function connect(deployment: Deployment, projectId: string, folder = proje
 }
 
 it.skipIf(!fs.existsSync(BINARY) && !process.env.CI)('keeps its connection and what it holds when an update ends its sign-in, and sends it after the next one', async () => {
+  ownHome('home-ended');
   const deployment = await createDeployment(3), waiting = 'sess_waiting';
   const { root, spool, join } = await connect(deployment, PROJECT, 'repo-ended');
   expect((await cli(root, ['member', 'drain'])).code).toBe(0);
@@ -257,6 +264,7 @@ it.skipIf(!fs.existsSync(BINARY) && !process.env.CI)('keeps its connection and w
 });
 
 it.skipIf(!fs.existsSync(BINARY) && !process.env.CI)('holds a missing Project while the other folder delivers through the compiled member', async () => {
+  ownHome('home-missing');
   const deployment = await createDeployment(2);
   change(deployment, db => db.run("INSERT INTO projects (project_id, name, created_at) VALUES ('proj_missing', 'missing', 0)"));
   const gone = await connect(deployment, 'proj_missing');
