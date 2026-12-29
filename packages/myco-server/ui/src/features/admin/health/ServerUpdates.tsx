@@ -15,7 +15,7 @@ import { useMemberNames } from '../members';
 import type { LeafField } from '../settings/catalogue';
 import { LeafControl } from '../settings/LeafControl';
 import {
-  automaticNote, canAskToLook, cancelWords, CHANNEL_NOTE, newerRelease, OPERATOR, releaseName, releaseWords, requestWords, runningJobsWords, updateRefusal, upToDate, waitingLookWords,
+  automaticNote, canAskToLook, cancelWords, CHANNEL_NOTE, LOOK_INSTALLS, newerRelease, OPERATOR, releaseName, releaseWords, requestWords, runningJobsWords, updateRefusal, upToDate, waitingLookWords,
 } from './update-words';
 import type { ServerUpdateState } from './wire';
 
@@ -55,7 +55,7 @@ function Updates({ state, now }: { state: ServerUpdateState; now: number }) {
 function Release({ state, machine, now }: { state: ServerUpdateState; machine: string | null; now: number }) {
   const { request, look } = useServerUpdateActions();
   const waiting = waitingLookWords(state, { machine, now });
-  const newer = newerRelease(state);
+  const newer = newerRelease(state), mayLook = canAskToLook(state) && !updateOpen(state);
   const { channel, manualUpdate } = state;
   const target = newer !== null && !updateOpen(state) && manualUpdate === undefined && state.operator !== null && typeof channel === 'string' ? { release: newer, channel } : null;
   const jobs = target === null ? null : runningJobsWords(state);
@@ -68,13 +68,14 @@ function Release({ state, machine, now }: { state: ServerUpdateState; machine: s
         {waiting !== null && <p data-look="waiting">{waiting.detail}</p>}
         {waiting !== null && waiting.command !== null && <CommandBlock command={waiting.command} caption={`To look now, run this on ${machine ?? OPERATOR}. It installs what it finds:`} />}
         {manualUpdate !== undefined && <p>{manualUpdate}</p>}
+        {mayLook && state.automatic && <p data-look="installs">{LOOK_INSTALLS}</p>}
         {jobs !== null && <p data-running-jobs="">{jobs}</p>}
         {request.error !== null && <p role="alert" className="text-bad">{updateRefusal(request.error, state)}</p>}
         {look.error !== null && <p role="alert" className="text-bad">{updateRefusal(look.error, state)}</p>}
       </div>}
     >
       {newer !== null ? <StatusChip tone="warn">Update available</StatusChip> : upToDate(state, now) ? <StatusChip tone="ok">Up to date</StatusChip> : null}
-      {canAskToLook(state) && !updateOpen(state) && <Button size="sm" pending={look.isPending} onClick={() => look.mutate()}>Look for a new release</Button>}
+      {mayLook && <Button size="sm" pending={look.isPending} onClick={() => look.mutate()}>Look for a new release</Button>}
       {target !== null && <Button size="sm" variant="primary" pending={request.isPending} onClick={() => request.mutate(target)}>Update now</Button>}
     </ListRow>
   );

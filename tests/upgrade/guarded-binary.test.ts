@@ -140,7 +140,7 @@ for (const platform of ['linux', 'win32'] as const) it(`preserves an earlier bac
   expect(fs.readFileSync(previous, 'utf8')).toBe('earlier backup');
 });
 
-it('excludes a manual custom-home update while the default home updates the same executable', async () => {
+it('a person’s update waits for another one of the same executable, says so once, and gives up at its limit', async () => {
   const customHome = path.join(root, 'custom');
   writeInstallMarker(customHome, { bin: live, source: 'curl', channel: 'alpha' });
   let entered!: () => void;
@@ -155,7 +155,15 @@ it('excludes a manual custom-home update while the default home updates the same
   const first = updateBinary('automatic', {}, deps);
   await enteredStage;
   try {
-    expect(await updateBinary('manual', {}, { ...deps, home: customHome })).toEqual({ kind: 'failed', reason: 'an update is running' });
+    const said: string[] = [];
+    const turn = { everyMs: 5, say: (line: string) => { said.push(line); unblock(); } };
+    expect(await updateBinary('automatic', {}, { ...deps, turn })).toEqual({ kind: 'skipped', reason: 'an update is running' });
+    expect(said).toHaveLength(0);
+    expect(await updateBinary('manual', {}, { ...deps, home: customHome, turn: { ...turn, limitMs: 1 } })).toEqual({ kind: 'failed', reason: 'an update is running' });
+    expect(stages).toBe(1);
+    // The one it waited for has installed the release, so nothing is left to do.
+    expect(await updateBinary('manual', {}, { ...deps, home: customHome, turn })).toMatchObject({ kind: 'already-current', version: to });
+    expect(said).toHaveLength(1);
     expect(stages).toBe(1);
   } finally { unblock(); await first; }
 });
