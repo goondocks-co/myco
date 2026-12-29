@@ -14,6 +14,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DEPLOYMENT_LEAVES, settingsWriter } from '@myco-server-worker/core/settings.js';
+import { acceptsJoining } from '../helpers/accepting.js';
 import { issueEnrollmentAuthority } from '@myco-server-worker/auth/enrollment.js';
 import { run as login } from '@myco/cli/login.js';
 import { tempMycoHome, unjoinedRig } from '../member/helpers/server.js';
@@ -92,7 +93,7 @@ describe('the Deployment leaves a member is answered', () => {
     const platform = recordingPlatform();
     const globalsBefore = new Set(Object.getOwnPropertyNames(globalThis));
     const ok = await login([`https://s/join#${issued.key}`, '--root', checkout], {
-      fetch: rig.fetch as typeof fetch, mycoHome, machineId: 'machine_leaves', stdout: () => {}, stderr: () => {},
+      fetch: rig.fetch as typeof fetch, mycoHome, machineId: 'machine_leaves', ask: acceptsJoining, stdout: () => {}, stderr: () => {},
       agents: () => ['claude-code', 'codex', 'opencode'],
       worker: {
         home: userHome, platform: 'darwin' as const, binaryPath: path.join(userHome, '.myco', 'bin', 'myco'),

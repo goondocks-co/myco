@@ -146,7 +146,7 @@ async function expectConnections(page: Page): Promise<void> {
 /** People and machines: who can sign in, open invitations, and every machine leading to its page. */
 async function expectPeopleSection(page: Page): Promise<void> {
   await expectSection(page, 'People and machines', 'Who can sign in?');
-  for (const name of ['Open invitations', 'Machines']) await expect(page.getByRole('heading', { level: 2, name })).toBeVisible();
+  for (const name of ['Open invitations', 'Machines', 'What this server’s machines share']) await expect(page.getByRole('heading', { level: 2, name, exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: INVITE_CONTROLS.invite })).toBeVisible();
   await expect(page.getByRole('button', { name: INVITE_CONTROLS.button })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Advanced › Owner actions' })).toBeVisible();
@@ -426,6 +426,27 @@ test.describe('decision models with Jev held, as the owner', () => {
         await expectAxeClean(page);
         expectQuiet(watch);
         await shoot(page, 'admin-decision-models', viewport, mode);
+      } finally {
+        await context.close();
+      }
+    });
+  }
+});
+
+test.describe('inviting someone new to a project, as the owner', () => {
+  for (const { viewport, mode } of SHOT_MATRIX) {
+    test(`invite to a project ${viewport} ${mode}`, async ({ browser }) => {
+      const { projectId, name } = fixtureProject();
+      const { context, page, watch } = await openPage(browser, { path: `/p/${projectId}/settings`, viewport, mode, cookie: screensEnv('ownerCookie') });
+      try {
+        await page.getByRole('button', { name: 'Invite someone new' }).click();
+        const dialog = page.getByRole('dialog', { name: 'Invite a teammate' });
+        await expect(dialog.getByRole('checkbox', { name, exact: true })).toBeChecked();
+        await expect(dialog.getByRole('button', { name: 'Create invitation link' })).toBeInViewport();
+        await expectFits(page, viewport);
+        await expectAxeClean(page);
+        expectQuiet(watch);
+        await shoot(page, 'invite-to-project', viewport, mode);
       } finally {
         await context.close();
       }

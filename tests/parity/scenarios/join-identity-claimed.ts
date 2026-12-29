@@ -4,8 +4,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { rejoinHint } from '@goondocks/myco-shared/member-protocol';
 import { run as login } from '@myco/cli/login.js';
+import { acceptsJoining } from '../../helpers/accepting.js';
 import { type ParityScenario, type ParityTarget } from '../harness.ts';
-import { members as people, stopMember } from '../clients/identity.ts';
+import { members as people, redeem, stopMember } from '../clients/identity.ts';
 
 /**
  * A join refused because the machine identity belongs to another member writes nothing, on both targets (#1209):
@@ -23,10 +24,7 @@ export const joinIdentityClaimed: ParityScenario = {
       expect(res.status).toBe(201);
       return await res.json() as { key: string; id: string };
     };
-    const joinAs = async (key: string, machineId: string) =>
-      (await fetch(`${target.url}/members/join`, {
-        method: 'POST', headers: { 'content-type': 'application/json', 'cf-connecting-ip': '1.2.3.4' }, body: JSON.stringify({ key, machineId }),
-      })).json() as Promise<{ joined: boolean; code?: string; memberId?: string }>;
+    const joinAs = async (key: string, machineId: string) => (await redeem(target, key, machineId)).body as { joined: boolean; code?: string; memberId?: string };
     const members = async () => (await people(target)).length;
     // An invitation stays open while the owner's invitation list still holds it.
     const open = async (id: string) => {
@@ -51,7 +49,7 @@ export const joinIdentityClaimed: ParityScenario = {
       // The same refusal through `myco login`, which names the one remedy and writes nothing either.
       const err: string[] = [];
       const signedIn = await login([`${target.url}/join#${contested.key}`], {
-        mycoHome: home, cwd: home, machineId: held, stdout: () => {}, stderr: (line) => { err.push(line); },
+        mycoHome: home, cwd: home, machineId: held, ask: acceptsJoining, stdout: () => {}, stderr: (line) => { err.push(line); },
         fetch: ((input: RequestInfo | URL, init?: RequestInit) =>
           fetch(input, { ...init, headers: { ...Object.fromEntries(new Headers(init?.headers)), 'cf-connecting-ip': '1.2.3.4' } })) as typeof fetch,
       });

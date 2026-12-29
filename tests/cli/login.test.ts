@@ -11,7 +11,10 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { acceptsJoining } from '../helpers/accepting.js';
 import { issueEnrollmentAuthority } from '@myco-server-worker/auth/enrollment.js';
+import { settingsWriter } from '@myco-server-worker/core/settings.js';
+import { SHARING_TEXT } from '@goondocks/myco-shared/sharing';
 import { run } from '@myco/cli/login.js';
 import { run as logout } from '@myco/cli/logout.js';
 import { runJoin, run as runMemberCli } from '@myco/cli/member.js';
@@ -54,6 +57,7 @@ describe('myco login', () => {
     fetch: rig.fetch as typeof fetch,
     mycoHome: home,
     machineId: 'machine_person',
+    ask: acceptsJoining,
     stdout: (l: string) => out.push(l),
     stderr: (l: string) => err.push(l),
     worker,
@@ -85,7 +89,7 @@ describe('myco login', () => {
     const { rig, link } = severalDeployments();
     execFileSync('git', ['remote', 'add', 'origin', 'https://github.com/a-person/diary.git'], { cwd: root });
     const asked: string[] = [];
-    const cli = { ...deps(rig), cwd: root, agents: () => [], ask: async (question: string) => { asked.push(question); return null; } };
+    const cli = { ...deps(rig), cwd: root, agents: () => [], ask: async (question: string) => { const answer = await acceptsJoining(question); if (answer === null) asked.push(question); return answer; } };
     const joins = async (...args: string[]) => { out.length = 0; err.length = 0; await runJoin(args, cli); process.exitCode = 0; return readRegistryEntry(root, home)?.serverUrl; };
     expect(await run([await link('s')], cli)).toBe(true);
     expect(await joins('--new')).toBe('https://s');
@@ -144,11 +148,66 @@ describe('myco login', () => {
     const waits = `Once an administrator adds you, what is kept is sent the next time an agent works in ${root}.`;
     out.length = 0;
     expect(await signIn(held.memberId)).toContain(waits);
-    expect(out.join('\n')).not.toContain('No project yet');
+    expect(out.join('\n')).not.toContain('No repository connected yet');
     expect(await logout(['https://s', '--local-only'], { mycoHome: home, stdout: () => {}, stderr: () => {} })).toBe(true);
     const after = await signIn(held.memberId);
     expect(after).toContain(waits);
     expect(after).toContain(`${other}: disconnected until you run \`myco member join\` there, which also sends what was kept.`);
+  });
+
+  /** An open invitation for a new person, and how many are still unused. */
+  const invited = async (rig: ReturnType<typeof unjoinedRig>) => ({
+    link: `https://s/join#${(await issueEnrollmentAuthority(rig.env.db, Date.now(), { issuer: { kind: 'operator' }, role: 'member', projects: ['proj_1'] })).key}`,
+    unused: () => rig.rows('enrollment_authorities WHERE used_at IS NULL'),
+  });
+
+  it('shows what joining shares, with nothing in it a terminal acts on, and joins only on a yes', async () => {
+    const rig = unjoinedRig(), { link, unused } = await invited(rig);
+    const setTerms = async (value: string) => settingsWriter(rig.env.db).setLeaf('sharing.terms', value, 'test', Date.now());
+    await setTerms('Client work stays off this server.');
+    for (const answer of ['n', '', null]) {
+      expect(await run([link], { ...deps(rig), ask: async () => answer })).toBe(false);
+      expect({ unused: unused(), home: readDeploymentMembership('https://s', home) }).toEqual({ unused: 1, home: null });
+      expect(err.join('\n')).toContain('still unused');
+    }
+    const shown = out.join('\n');
+    for (const line of [...SHARING_TEXT.flatMap(part => part.points), 'Client work stays off this server.']) expect(shown).toContain(line);
+    // A name or terms that carry an escape reach the terminal without it.
+    out.length = 0;
+    const hostile = ((input: RequestInfo | URL, init?: RequestInit) => rig.fetch(input as never, init).then(async response => {
+      const body = await response.json() as Record<string, unknown>;
+      return Response.json(Array.isArray(body.projects) ? { ...body, projects: ['a\u001b[2Jb\r\u202ec'], terms: 'x\u001b]0;y\u0007\nz' } : body);
+    })) as typeof fetch;
+    expect(await run([link], { ...deps(rig), fetch: hostile, ask: async () => 'n' })).toBe(false);
+    expect([...out, ...err].join('\n')).not.toMatch(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u202e]/);
+    expect(await run([link], deps(rig))).toBe(true);
+    expect(unused()).toBe(0);
+  });
+
+  it('joins where nobody can be asked only with the value it printed, while that text still stands', async () => {
+    const rig = unjoinedRig(), { link, unused } = await invited(rig);
+    const cli = { ...deps(rig), ask: undefined, terminal: false };
+    const value = () => /--accept ([0-9a-f]+)$/.exec(err.at(-1)!)![1]!;
+    expect(await run([link], cli)).toBe(false);
+    const first = value();
+    await settingsWriter(rig.env.db).setLeaf('sharing.terms', 'Ask first.', 'test', Date.now());
+    out.length = 0;
+    expect(await run([link, '--accept', first], cli)).toBe(false);
+    expect(out.join('\n')).toContain('Ask first.');
+    expect({ unused: unused(), changed: value() !== first }).toEqual({ unused: 1, changed: true });
+    expect(await run([link, '--accept', value()], cli)).toBe(true);
+  });
+
+  it('says an older server needs updating, and spends nothing', async () => {
+    const rig = unjoinedRig(), { link, unused } = await invited(rig);
+    // A server without the request answers it as any address it does not serve.
+    const older = ((input: RequestInfo | URL, init?: RequestInit) => {
+      const { pathname } = new URL(new Request(input, init).url);
+      return rig.fetch((pathname === '/members/invitation' ? 'https://s/members/no-such-route' : input) as never, init);
+    }) as typeof fetch;
+    expect(await run([link], { ...deps(rig), fetch: older })).toBe(false);
+    expect(err.join('\n')).toContain('administrator to update the server');
+    expect(unused()).toBe(1);
   });
 
   it('refuses an unknown option and a second link, and never quotes what it was given', async () => {

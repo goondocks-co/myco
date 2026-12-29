@@ -1,6 +1,6 @@
 import { MYCO_TOKENS, invitationToken, ENROLLMENT_KEY_PATTERN } from '@goondocks/myco-shared/secret-shapes';
 import { enrollmentPurpose } from '@goondocks/myco-shared/vocabulary';
-import type { enrollmentCodes } from '@goondocks/myco-shared/member-protocol';
+import { enrollmentCodes } from '@goondocks/myco-shared/member-protocol';
 import type { Bound } from '../db/index.js';
 import { first, rows } from '../db/index.js';
 import { machineRename, memberIdentityInsert, enrollmentExplanation, enrollmentMint, enrollmentRevoke, enrollmentTargetRead } from '../db/identity/enrollment.js';
@@ -22,6 +22,7 @@ import { sha256Hex } from '../hash.js';
 import { memberWriteOutcome } from './member-write-refusal.js';
 import { asMemberRole, type MemberRole } from './roles.js';
 import { invitationPage } from '../db/identity/access-pages.js';
+import type { InvitedProject } from '../db/identity/invitation-offer.js';
 import type { Page } from '../read/scope.js';
 
 type EnrollmentIssuer = { kind: 'member'; memberId: string } | { kind: 'operator' };
@@ -72,7 +73,7 @@ const purposes = enrollmentPurpose.key;
  * starts with; a sandbox code names the one Project it signs in to and the person who sponsors it, and grants no role.
  */
 type EnrollmentGrant =
-  | { purpose: typeof purposes.invite | typeof purposes.device | typeof purposes.bootstrap; role: MemberRole; memberId?: string | null; name?: string }
+  | { purpose: typeof purposes.invite | typeof purposes.device | typeof purposes.bootstrap; role: MemberRole; memberId?: string | null; name?: string; projects?: readonly string[] }
   | { purpose: typeof purposes.sandbox; projectId: string; sponsorId: string };
 /** The role column of a code that grants none. */
 const NO_GRANT: MemberRole = 'member';
@@ -97,11 +98,12 @@ export function enrollmentMintWrite(
   grant: EnrollmentGrant,
 ): { write: Bound<{ id: string }, 'write'>; expiresAt: number } {
   const expiresAt = nowMs + ttlMs;
-  const { memberId, role, projectId, name } = grant.purpose === purposes.sandbox
+  const { memberId, role, projectId, name, projects = [] } = grant.purpose === purposes.sandbox
     ? { memberId: grant.sponsorId, role: NO_GRANT, projectId: grant.projectId, name: undefined }
-    : { memberId: grant.memberId ?? null, role: grant.role, projectId: null, name: grant.name };
+    : { memberId: grant.memberId ?? null, role: grant.role, projectId: null, name: grant.name, projects: grant.projects };
   return {
-    write: enrollmentMint.bind(enrollmentIssuerMember(issuer), memberId, role, id, keyHash, nowMs, expiresAt, projectId, grant.purpose, name ?? null),
+    write: enrollmentMint.bind(enrollmentIssuerMember(issuer), memberId, role, id, keyHash, nowMs, expiresAt, projectId, grant.purpose, name ?? null,
+      projects.length === 0 ? null : JSON.stringify([...new Set(projects)])),
     expiresAt,
   };
 }
@@ -109,14 +111,14 @@ export function enrollmentMintWrite(
 /** Sole enrollment minter. Stores the digest and returns the raw key once. A code without a Project admits a person, at `role` when they are new; one with a Project admits a sandbox of `memberId`. The stored write itself refuses an issuer who may not grant it. */
 export async function issueEnrollmentAuthority(
   db: RelationalStore, nowMs: number,
-  options: { issuer: EnrollmentIssuer; ttlMs?: number } & ({ role: MemberRole; memberId?: string | null; name?: string; projectId?: undefined } | { projectId: string; memberId: string }),
+  options: { issuer: EnrollmentIssuer; ttlMs?: number } & ({ role: MemberRole; memberId?: string | null; name?: string; projects?: readonly string[]; projectId?: undefined } | { projectId: string; memberId: string }),
 ): Promise<IssuedEnrollmentAuthority> {
   const createdByMember = enrollmentIssuerMember(options.issuer);
   const issuer: EnrollmentIssuer = createdByMember === null ? { kind: 'operator' } : { kind: 'member', memberId: createdByMember };
   const { key, hash } = await newEnrollmentKey(options.projectId);
   const id = `${ENROLLMENT_ID_PREFIX}${toBase64Url(crypto.getRandomValues(new Uint8Array(ENROLLMENT_ID_BYTES)))}`;
   const grant: EnrollmentGrant = options.projectId !== undefined ? { purpose: purposes.sandbox, projectId: options.projectId, sponsorId: options.memberId }
-    : { purpose: createdByMember === null ? purposes.bootstrap : purposes.invite, role: options.role, memberId: options.memberId, name: options.name };
+    : { purpose: createdByMember === null ? purposes.bootstrap : purposes.invite, role: options.role, memberId: options.memberId, name: options.name, projects: options.projects };
   const mint = enrollmentMintWrite(nowMs, options.ttlMs ?? ENROLLMENT_TTL_MS, issuer, hash, id, grant);
   const outcome = await memberWriteOutcome(() => rows(db, mint.write));
   if (!outcome.admitted) throw new EnrollmentAuthorizationError(outcome.resourceChanged);
@@ -143,6 +145,28 @@ export async function enrollmentTarget(db: RelationalStore, keyHash: string, kin
 
 /** Why a key could not be spent, or that nothing about the key refuses it. */
 type SpendRefusal = { admissible: false; reason: EnrollmentRefusal } | { admissible: true };
+
+/** What each refusal says to whoever holds the key: it completes a sentence, and says what to do next. */
+const REFUSED_WORDS: Record<EnrollmentRefusal, string> = {
+  unknown: 'this server does not know this link or code: it may be incomplete, or an update may have ended it; ask an administrator for a new one',
+  already_used: 'this link or code has already been used; ask an administrator for a new one',
+  expired: 'this link or code has expired; ask an administrator for a new one',
+  revoked: 'this link or code was withdrawn; ask an administrator for a new one',
+  no_project: 'this link signs in a person, not a sandbox; ask an administrator for a sandbox link',
+};
+const SANDBOX_ONLY = 'this link is for a sandbox: set it there as MYCO_JOIN_CODE; to sign in this computer, ask an administrator for an invitation';
+
+interface KeyRefused { code: typeof enrollmentCodes[EnrollmentRefusal]; reason: string }
+/** What whoever presents a key is told of a refusal. */
+export const enrollmentRefused = (reason: EnrollmentRefusal): KeyRefused => ({ code: enrollmentCodes[reason], reason: REFUSED_WORDS[reason] });
+
+/** A presented key's kind, or why its form alone is refused for what it is presented for. */
+export function presentedKey(key: string, { device = false, forProject = false }: { device?: boolean; forProject?: boolean } = {}): { kind: NonNullable<ReturnType<typeof enrollmentKind>> } | { refused: KeyRefused } {
+  const kind = enrollmentKind(key, device);
+  if (!kind) return { refused: enrollmentRefused('unknown') };
+  if (forProject && kind !== 'sandbox') return { refused: enrollmentRefused('no_project') };
+  return !forProject && kind === 'sandbox' ? { refused: { code: enrollmentCodes.unknown, reason: SANDBOX_ONLY } } : { kind };
+}
 
 /** Describes enrollment refusals in wire precedence order after a transaction admits no credential. */
 export async function explainEnrollment(
@@ -177,6 +201,8 @@ export interface InvitationRow {
   expiresAt: number;
   /** What the administrator calls the new member it is for, or null where they gave no name. */
   name: string | null;
+  /** The active projects a new person is put in on joining. */
+  projects: InvitedProject[];
   /** What the invitation grants a new member, or null for a sandbox, which is granted nothing. */
   role: MemberRole | null;
   /** The Project a sandbox joining on this invitation binds to, or null for a person joining the Deployment. */
@@ -195,6 +221,7 @@ export async function listInvitations(db: RelationalStore, nowMs: number, opts: 
       createdAt: r.created_at,
       expiresAt: r.expires_at,
       name: r.invitee_name,
+      projects: JSON.parse(r.invited) as InvitedProject[],
       role: r.project_id === null ? asMemberRole(r.role) ?? 'member' : null,
       projectId: r.project_id,
     })),

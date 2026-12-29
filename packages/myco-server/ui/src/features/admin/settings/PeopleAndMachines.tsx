@@ -18,6 +18,7 @@ import { Invitations, PeopleList, PeopleNames, personName } from '../people/Peop
 import { isPlaced, usePlacement } from '../people/placement';
 import { YourProjects } from '../people/YourProjects';
 import { mayAddMachineFor } from '../people/may-add-machine';
+import { Sharing } from './Sharing';
 
 /** Where People and machines' sign-in list sits, where an older link to Sign-in and access lands. */
 export const SIGN_IN_ANCHOR = 'sign-in';
@@ -49,7 +50,7 @@ function WhoCanSignIn({ onInvite, onAddMachine }: { onInvite: () => void; onAddM
           ownerMemberId={people.find((member) => member.effectiveRole === 'owner')?.id ?? null}
           nameOf={nameOf}
           onAddMachine={onAddMachine}
-          footer={<AddRow words="A teammate joins from a link you send. Once they have, connect their GitHub account so they can sign in here too."><Button variant="primary" onClick={onInvite}>{INVITE_CONTROLS.invite}</Button></AddRow>}
+          footer={<AddRow words="A teammate joins from a link you send, which can put them in projects. Once they have, connect their GitHub account so they can sign in here too."><Button variant="primary" onClick={onInvite}>{INVITE_CONTROLS.invite}</Button></AddRow>}
         />
       )}
       {placement.isError && <ErrorState error={placement.error} onRetry={() => void placement.refetch()}><p>Couldn’t read who is in which project.</p></ErrorState>}
@@ -193,6 +194,7 @@ export function PeopleAndMachines() {
       )}
       <YourProjects id={PEOPLE_ANCHORS.projects} />
       <Machines onAdd={choices.length === 0 ? null : () => setInvite({ kind: 'machine' })} addsOwn={isOwner} />
+      <Sharing />
       {isAdmin && (
         <p className="t-small text-muted" data-owner-actions="">
           Handing on ownership, and taking ownership of raw data with no known uploader, are under <Link to={OWNER_ACTIONS}>Advanced › Owner actions</Link>.

@@ -145,7 +145,7 @@ describe('members and invitations', () => {
 
     const listed = await worker.fetch(await asOwner(e.db, '/api/enrollment'), env);
     const { invitations } = await jsonBody<{ invitations: InvitationRow[] }>(listed);
-    expect(invitations).toEqual([{ id: body.id, memberId: 'mem_machine_2', createdBy: PRINCIPAL.id, createdAt: expect.any(Number), expiresAt: body.expiresAt, name: null, role: 'member', projectId: null }]);
+    expect(invitations).toEqual([{ id: body.id, memberId: 'mem_machine_2', createdBy: PRINCIPAL.id, createdAt: expect.any(Number), expiresAt: body.expiresAt, name: null, role: 'member', projectId: null, projects: [] }]);
 
     const revoked = await worker.fetch(await asOwnerPost(e.db, `/api/enrollment/${body.id}/revoke`), env);
     expect(await jsonBody(revoked)).toEqual({ revoked: true, revokedBy: PRINCIPAL.id });

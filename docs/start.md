@@ -4,7 +4,7 @@ Myco brings the reasoning behind code changes into the next coding session or re
 
 ## I have an invitation or dashboard access
 
-[Join a team](quickstart.md). Install Myco, sign in and check that a new session appears on **Today**. Ask an administrator to add you to the right projects.
+[Join a team](quickstart.md). An invitation shows which projects you join and [what your computer will share](access.md#what-you-accept-when-you-join), and asks before you join. Install Myco, sign in and check that a new session appears on **Today**. If a project is missing, ask an administrator to add you to it.
 
 ## I want my own server
 

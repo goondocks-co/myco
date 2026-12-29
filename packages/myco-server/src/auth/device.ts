@@ -9,6 +9,7 @@ import { sha256Hex } from '../hash.js';
 import { badRequest } from '../api/scope.js';
 import type { Bound } from '../db/index.js';
 import { enrollmentMintWrite } from './enrollment.js';
+import { readInvitation } from './invitation-offer.js';
 import { commitNamed, refused } from '../db/index.js';
 import { DEVICE_DECISION_REFUSED, DEVICE_MACHINE_CLAIMED, deviceDecisionWrites } from '../db/identity/device-decision.js';
 import {
@@ -142,6 +143,7 @@ export const enrollmentOperations = {
   startDevice: (machine: EnrollingMachine, device: DeviceMachine) => startDeviceRequest(machine, { ...device, runner: null }),
   pollDevice,
   join: (machine: EnrollingMachine, invitation: JoinRequest) => joinMember(machine, invitation),
+  readInvitation,
   startRunner, pollRunner,
 };
 

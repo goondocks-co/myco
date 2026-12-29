@@ -1,6 +1,7 @@
 import { retiredRunnerHarness, retiredRunnerHoldWords } from '@goondocks/myco-shared/runner-fleet';
 import { RELEASE_CHANNELS } from '@goondocks/myco-shared/member-protocol';
 import { decisionProvider, storagePlan, type settingsRefusal } from '@goondocks/myco-shared/vocabulary';
+import { SHARING_TERMS_LEAF, SHARING_TERMS_MAX_CHARS } from '@goondocks/myco-shared/sharing';
 import { completionEndpointRefusal } from './completion/endpoint.js';
 import { COMPLETION_MODEL_CHARS, COMPLETION_BASE_URL_CHARS } from './completion/provider.js';
 import { observedSettingsAssertion } from '../db/meta/settings-observation.js';
@@ -84,6 +85,8 @@ export type LeafSpec =
   | { readonly type: 'pattern-list'; readonly maxItems: number; readonly maxChars: number }
   | { readonly type: 'embedding'; readonly leaf: EmbeddingSelectionLeaf }
   | { readonly type: 'markdown'; readonly maxBytes: number }
+  /** Plain text of at most `maxChars` characters, with no control character but newline and tab. */
+  | { readonly type: 'text'; readonly maxChars: number }
   | { readonly type: 'task-overrides' }
   /**
    * A list of paths, without control characters: plan folders, each absolute, `~/`, or relative to wherever it is
@@ -158,6 +161,7 @@ export const DEPLOYMENT_LEAF_SPECS: Readonly<Record<string, LeafSpec>> = {
   // An explicit legacy zero holds raw archival; finite writes use the canonical leaf.
   'retention.transcripts': { type: 'integer', min: 0, max: 3650 },
   'retention.raw_days': { type: 'integer', min: 1, max: 3650 },
+  [SHARING_TERMS_LEAF]: { type: 'text', maxChars: SHARING_TERMS_MAX_CHARS },
   'storage.plan': { type: 'storage-plan', target: 'cloudflare' },
 };
 
@@ -431,6 +435,11 @@ export function leafRuleViolation(spec: LeafSpec, value: unknown, previous?: unk
   if (spec.type === 'root-labels') return rootLabelsViolation(spec, value);
   if (spec.type === 'pattern-list') return patternListViolation(spec, value);
   if (spec.type === 'embedding') return embeddingPartViolation(spec.leaf, value);
+  if (spec.type === 'text') {
+    if (typeof value !== 'string') return 'expected text';
+    if (CONTROL_CHARACTERS.test(value)) return 'expected text without control characters';
+    return value.length > spec.maxChars ? `expected at most ${spec.maxChars} characters, got ${value.length}` : null;
+  }
   if (typeof value !== 'string') return 'expected Markdown text';
   if (CONTROL_CHARACTERS.test(value)) return 'expected Markdown text without control characters';
   const bytes = new TextEncoder().encode(value).length;
@@ -644,7 +653,7 @@ async function leafValues(db: RelationalStore, leaves: readonly string[]): Promi
 const SELF_JUDGED: ReadonlySet<string> = new Set(['task-overrides', 'embedding']);
 
 /** Why a stored leaf's text is unusable, or null when it holds its rule. */
-function storedLeafViolation(leaf: string, text: string): string | null {
+export function storedLeafViolation(leaf: string, text: string): string | null {
   const spec = DEPLOYMENT_LEAF_SPECS[leaf];
   if (spec === undefined) return 'not a Deployment leaf';
   let value: unknown;

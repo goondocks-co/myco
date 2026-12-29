@@ -47,15 +47,19 @@ export async function enterProjects(target: IdentityTarget, memberId: string, ..
   for (const projectId of projectIds) expect((await owner(target, `/api/projects/${projectId}/members/${memberId}`, { method: 'PUT', body: '{}' })).status).toBe(200);
 }
 
-/** A member the owner invited, joined from a fresh machine and added to the Projects of `within`; an admin invitation needs a selected owner. */
+/** Joins with an invitation as a person who accepts what it shows them, from a machine that reads it first. */
+export async function redeem(target: Pick<ParityTarget, 'url'>, key: string, machineId: string, runtime: { runtimeLabel?: string; runtimeKind?: string } = {}, request?: (request: Request) => Promise<Response>): Promise<Answer> {
+  const read = await client(target, '/members/invitation', { key }, undefined, request);
+  return client(target, '/members/join', { key, machineId, accepted: read.body.accept, ...runtime }, undefined, request);
+}
+
+/** A member the owner invited to the Projects of `within`, joined from a fresh machine; an admin invitation names none and needs a selected owner. */
 export async function joinMember(target: IdentityTarget, options: { role?: 'admin' | 'member'; machineId?: string; runtimeLabel?: string; runtimeKind?: string; within?: readonly string[] } = {}): Promise<Omit<Person, 'sub' | 'session'>> {
-  const invite = await owner(target, '/api/enrollment', { method: 'POST', body: JSON.stringify({ role: options.role ?? 'member' }) });
+  const { role = 'member', machineId = `machine_${crypto.randomUUID()}`, within = [], ...runtime } = options;
+  const invite = await owner(target, '/api/enrollment', { method: 'POST', body: JSON.stringify({ role, ...(within.length > 0 && { projects: within }) }) });
   expect(invite.status).toBe(201);
-  const machineId = options.machineId ?? `machine_${crypto.randomUUID()}`;
-  const { role: _role, machineId: _machine, within = [], ...runtime } = options;
-  const joined = await client(target, '/members/join', { key: invite.body.key, machineId, ...runtime });
+  const joined = await redeem(target, invite.body.key, machineId, runtime);
   expect({ status: joined.status, joined: joined.body.joined, code: joined.body.code }).toEqual({ status: 200, joined: true, code: undefined });
-  await enterProjects(target, String(joined.body.memberId), ...within);
   return { id: String(joined.body.memberId), token: String(joined.body.token), tokenId: String(joined.body.tokenId), machineId };
 }
 

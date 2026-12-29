@@ -10,6 +10,7 @@ import { embeddingSwitchStatus, passedOverForHealth } from './embedding/switch.j
 import { fleetTotals, pageRunners, type FleetPage } from './fleet-page.js';
 import { readModelCatalogs } from './model-catalogs.js';
 import { readSetup } from './setup.js';
+import { readSharing } from './sharing.js';
 import { retiredRunnerHarnessNotices } from '@goondocks/myco-shared/runner-fleet';
 import { parseOffers, readRemovedRunners } from './worker-contacts.js';
 
@@ -36,6 +37,8 @@ export const deploymentSummaries = {
   setup: ({ env, memberId, owner, admin, admitted, now }: SummaryViewer) =>
     readSetup(env, { memberId, owner, admitted, machines: admin ? { all: true } : { all: false, memberId }, now }),
   kpis: ({ env, now }: SummaryViewer, { window }: { window: KpiWindow }) => readKpis(env.db, { window, now }),
+  /** What this server's machines share, for everyone on it. */
+  sharing: ({ env }: SummaryViewer) => readSharing(env.db),
   presence: async (_viewer: SummaryViewer) => ({ present: true }),
   /** One page of the active runners, with totals over them all, and to an administrator the server's queue. */
   async fleet({ env, admin, admitted, now }: SummaryViewer, { limit, cursor }: FleetPage) {

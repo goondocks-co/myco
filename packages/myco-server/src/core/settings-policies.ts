@@ -49,6 +49,8 @@ import { cadenceOf, MAINTENANCE_CHECKS, MAINTENANCE_SETTINGS } from './store-mai
 import { STORAGE_PLAN_SETTING, knownStoragePlan } from './storage-report.js';
 import { importPolicy, sporeImportEnabled } from './import-policy.js';
 import { RAW_RETENTION_DEFAULT_DAYS, transcriptRetentionFact } from '../ingest/retention.js';
+import { SHARING_TERMS_LEAF } from '@goondocks/myco-shared/sharing';
+import { readSharing } from './sharing.js';
 import { autoCreateProjects } from '../db/storage/projects.js';
 import { keepsEmbeddingWhileIdle } from './embedding/jobs.js';
 import { embeddingResolution, type EmbeddingPlatform } from './embedding/configured-provider.js';
@@ -261,6 +263,13 @@ const capture: SettingPolicy = {
   },
 };
 
+const sharing: SettingPolicy = {
+  id: 'sharing',
+  owners: ['core/sharing.ts'],
+  leaves: [SHARING_TERMS_LEAF],
+  resolve: async env => ({ [SHARING_TERMS_LEAF]: { effective: (await readSharing(env.db)).terms } }),
+};
+
 const decisions: SettingPolicy = {
   id: 'decisions',
   owners: ['core/decision/switches.ts'],
@@ -384,7 +393,7 @@ export const SETTING_POLICIES: readonly SettingPolicy[] = [
     const policy = await serverUpdatePolicy(env.db);
     return { [SERVER_AUTOMATIC]: { effective: policy.automatic }, [SERVER_CHANNEL]: { effective: policy.channel } };
   } },
-  scheduling, titling, limits, context, codeMap, releases, records, backups, maintenance, storage, capture, decisions, singleTurn, embedding, taskOverrides,
+  scheduling, titling, limits, context, codeMap, releases, records, backups, maintenance, storage, capture, sharing, decisions, singleTurn, embedding, taskOverrides,
 ];
 
 /** The live leaves: every Deployment leaf not retired. */

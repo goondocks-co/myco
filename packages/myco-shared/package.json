@@ -156,6 +156,8 @@
       "types": "./dist/dot-path.d.ts"
     },
     "./myco-activity": { "import": "./dist/myco-activity.js", "types": "./dist/myco-activity.d.ts" },
+    "./sharing": { "import": "./dist/sharing.js", "types": "./dist/sharing.d.ts" },
+    "./terminal-safe": { "import": "./dist/terminal-safe.js", "types": "./dist/terminal-safe.d.ts" },
     "./project-removal": { "import": "./dist/project-removal.js", "types": "./dist/project-removal.d.ts" },
     "./session-deletion": { "import": "./dist/session-deletion.js", "types": "./dist/session-deletion.d.ts" },
     "./session-family": { "import": "./dist/session-family.js", "types": "./dist/session-family.d.ts" },

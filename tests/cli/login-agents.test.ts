@@ -10,6 +10,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { acceptsJoining } from '../helpers/accepting.js';
 import { issueEnrollmentAuthority } from '@myco-server-worker/auth/enrollment.js';
 import { run } from '@myco/cli/login.js';
 import { runProvision } from '@myco/cli/member.js';
@@ -49,7 +50,7 @@ describe('myco login sets up the agents on this machine', () => {
 
   const platform = recordingPlatform();
   const deps = (rig: ReturnType<typeof unjoinedRig>, extra: Record<string, unknown> = {}) => ({
-    fetch: rig.fetch as typeof fetch, mycoHome: home, machineId: 'machine_person', cwd: root,
+    fetch: rig.fetch as typeof fetch, mycoHome: home, machineId: 'machine_person', cwd: root, ask: acceptsJoining,
     stdout: (l: string) => out.push(l), stderr: (l: string) => err.push(l),
     worker: {
       home, platform: 'darwin' as const, binaryPath: path.join(home, 'bin', 'myco'), detect: () => [], harnessDirs: () => [],

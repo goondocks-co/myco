@@ -466,7 +466,7 @@ export async function seedThroughServer(ctx: SeedContext): Promise<SeededFixture
   }), 'mint an access key');
 
   // Two open invitations, minted the way an admin mints them: one for a new teammate, one to add a machine for Lin.
-  await expectOk(await fetch(`${url}/api/enrollment`, { method: 'POST', headers: ownerHeaders, body: JSON.stringify({ ttlMinutes: 1440 }) }), 'invite a teammate');
+  await expectOk(await fetch(`${url}/api/enrollment`, { method: 'POST', headers: ownerHeaders, body: JSON.stringify({ ttlMinutes: 1440, projects: [idOf('myco'), idOf('atlas-web')] }) }), 'invite a teammate');
   await expectOk(await fetch(`${url}/api/enrollment`, { method: 'POST', headers: ownerHeaders, body: JSON.stringify({ memberId: READER.id, ttlMinutes: 60 }) }), 'add a machine for Lin');
   // Learning and the code map are switched on where Myco's runs are, so a member can start either from Myco's work.
   for (const capability of ['vault_evolution', 'canopy']) {

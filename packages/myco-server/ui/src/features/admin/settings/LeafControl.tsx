@@ -27,7 +27,7 @@ function valueWords(field: LeafField, value: unknown): string {
 /** The effective value a blank override leaves in use. */
 function emptyText(field: LeafField, row: LeafRow | undefined): string {
   if (row === undefined || row.state === 'unknown') return 'Not known';
-  if (row.effective === null && field.unset !== undefined) return 'Choose one';
+  if (row.effective === null && field.unset !== undefined && field.kind === 'select') return 'Choose one';
   if (row.effective === null) return field.unlimited === true ? 'No limit' : 'Not set';
   return valueWords({ ...field, unit: undefined }, row.effective);
 }

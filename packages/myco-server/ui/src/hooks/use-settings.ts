@@ -1,5 +1,6 @@
 import { receiveDecisionState } from '@goondocks/myco-shared/decision-words';
 import type { DecisionComparison, SavedDecisions } from '@goondocks/myco-shared/decision-contract';
+import { SHARING_TERMS_LEAF } from '@goondocks/myco-shared/sharing';
 import { settingsWriteRefusal, type DecisionProvider, type DecisionUse, type DecisionVerdict } from '@goondocks/myco-shared/vocabulary';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, deleteJson, fetchJson, patchJson, postJson, putJson, refusedWords } from '../lib/api';
@@ -150,7 +151,7 @@ export function detailedRefusalText(err: unknown): string {
 /** One mutation per settings act. A mutation that carries a secret keeps no copy once it has answered. */
 /** The other reads one setting's value changes. */
 const readsMovedBy = (leaf: string): string[] => leaf.startsWith('decisions.') ? ['decision-models'] : leaf === 'storage.plan' ? ['storage', 'attention', 'setup-progress']
-  : leaf.startsWith('server.update.') ? [SERVER_UPDATE_KEY[0]] : [];
+  : leaf === SHARING_TERMS_LEAF ? ['sharing'] : leaf.startsWith('server.update.') ? [SERVER_UPDATE_KEY[0]] : [];
 
 export function useSettingsActions() {
   const client = useQueryClient();

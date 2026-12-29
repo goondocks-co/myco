@@ -4,7 +4,7 @@ import { signSession, SESSION_COOKIE } from '@myco-server-worker/auth/owner/cook
 import { sha256Hex, sha256HexOf, utf8 } from '@myco-server-worker/hash.js';
 import { blobFields, KINDS } from '@myco-server-worker/ingest/kinds.js';
 import { documentsPublished, expectPersisted, lit, memberHeadersFor, SESSION_SECRET, type ParityScenario, type ParityTarget } from '../harness.ts';
-import { browser, person, selectOwner, stopMember } from '../clients/identity.ts';
+import { browser, person, redeem, selectOwner, stopMember } from '../clients/identity.ts';
 import { rawFixtureActors, seedSiblingTranscript, seedUnattributedRaw, type RawActors, type RawViewer, unlinkAccount } from '../owner-review/historical-authority.ts';
 
 type RequestFetch = (request: Request) => Promise<Response>;
@@ -291,7 +291,7 @@ export async function assertRawPrivacy(target: ParityTarget, requestFetch: Reque
   };
   const invite = await send('/api/enrollment', owned, { role: 'member' });
   expect(invite.status).toBe(201);
-  const rejoined = await send('/members/join', { 'content-type': 'application/json', 'cf-connecting-ip': '1.2.3.4' }, { key: invite.body.key, machineId: 'machine_raw_rejoined' });
+  const rejoined = await redeem(target, invite.body.key, 'machine_raw_rejoined', {}, requestFetch);
   expect(rejoined.body).toMatchObject({ joined: true });
   const link = await send(`/api/members/${rejoined.body.memberId}/link-github`, owned, {});
   expect(link.status).toBe(201);

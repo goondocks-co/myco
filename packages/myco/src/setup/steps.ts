@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { cutoverWillCreate, SETUP_CREATE_GUIDANCE } from '@goondocks/myco-shared/setup-guidance';
+import { ACCEPT_FLAG } from '@myco/cli/accept-invitation.js';
 import { run as login, type LoginDeps } from '@myco/cli/login.js';
 import type { SignInHistory } from '@myco/cli/signin-capture.js';
 import { runJoin, runDrain, provisionDetectedAgents, detectedProvisionLines, recordNoAgents, type MemberCliDeps } from '@myco/cli/member.js';
@@ -57,6 +58,8 @@ export interface SetupDeps extends ObserveDeps {
   github?: Pick<RegisterOptions, 'fetchImpl' | 'timeoutMs' | 'existing'>;
   openUrl?: RegisterOptions['openUrl'];
   loginAddress?: string;
+  /** The value that accepts what joining with an invite link shares. */
+  accept?: string;
   mycoHome?: string;
   cwd?: string;
   ask?: Ask;
@@ -509,8 +512,8 @@ const STEPS: readonly SetupStep[] = [
       const credential = fact(ctx, 'machine.credential');
       if (fact(ctx, 'machine.signin')?.state === 'complete' && credential?.state !== 'incomplete') return;
       await consent(ctx, 'device', { url: answers.url, action: 'Sign this machine in' }, 'Sign this machine in through device approval?', ctx.explicitJoin || ctx.yes);
-      const ok = await (ctx.deps.login ?? login)([ctx.deps.loginAddress ?? answers.url], {
-        ...ctx.deps.loginDeps, mycoHome: ctx.home, cwd: answers.root, fetch: ctx.deps.fetch, provision: 'defer',
+      const ok = await (ctx.deps.login ?? login)([ctx.deps.loginAddress ?? answers.url, ...(ctx.deps.accept === undefined ? [] : [ACCEPT_FLAG, ctx.deps.accept])], {
+        ask: ctx.deps.ask, ...ctx.deps.loginDeps, mycoHome: ctx.home, cwd: answers.root, fetch: ctx.deps.fetch, provision: 'defer',
         setupCapture: { connectsProject: answers.root !== undefined },
         stdout: ctx.out, stderr: ctx.deps.stderr, now: ctx.deps.now, sleep: ctx.deps.sleep,
       });

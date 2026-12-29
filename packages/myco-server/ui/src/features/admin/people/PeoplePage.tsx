@@ -257,6 +257,7 @@ function PersonItem({ member, viewerId, placed, actions }: { member: MemberRow; 
   const nameOfPerson = usePersonName();
   const name = nameOfPerson(member);
   const role = ROLE_WORDS[member.effectiveRole ?? member.role];
+  const accepted = typeof member.acceptedAt === 'number' ? `Accepted what this server’s machines share on ${dateTimeWords(member.acceptedAt)}` : undefined;
   return (
     <li className="flex flex-col gap-s3 px-s4 py-s4 sm:flex-row sm:items-start sm:justify-between sm:gap-s6" data-person="" data-list-row="person">
       <div className="flex min-w-0 items-start gap-s3">
@@ -269,8 +270,8 @@ function PersonItem({ member, viewerId, placed, actions }: { member: MemberRow; 
           <span className="t-small text-muted">{personLine(member, placed)}</span>
         </div>
       </div>
-      {actions.length === 1 && <div className="shrink-0"><Button onClick={actions[0]!.onSelect}>{actions[0]!.label}</Button></div>}
-      {actions.length > 1 && <div className="shrink-0"><ActionMenu label="Manage" items={actions} /></div>}
+      {actions.length === 1 && accepted === undefined && <div className="shrink-0"><Button onClick={actions[0]!.onSelect}>{actions[0]!.label}</Button></div>}
+      {(actions.length > 1 || accepted !== undefined) && <div className="shrink-0"><ActionMenu label="Manage" note={accepted} items={actions} /></div>}
     </li>
   );
 }
@@ -323,6 +324,10 @@ function ConnectGithubDialog({ member, name, onClose }: { member: MemberRow | nu
   );
 }
 
+/** Which projects an open invitation puts a new person in. */
+const invitedTo = ({ role, projects }: InvitationRow): string =>
+  role === 'admin' ? 'as an admin, who sees every project' : projects.length === 0 ? 'to no project yet' : `to ${projects.map((project) => project.name).join(', ')}`;
+
 interface InvitationsProps {
   invitations: ReturnType<typeof useInvitations>;
   viewerId: string | null;
@@ -357,7 +362,7 @@ export function Invitations({ invitations, viewerId, nameOf, people }: Invitatio
                 <li key={invitation.id} className="flex items-center gap-s3 px-s4 py-s3" data-invitation="">
                   <div className="flex min-w-0 flex-1 flex-col gap-s1">
                     <span className="t-body text-ink">{invitation.memberId === null ? invitation.name ?? 'A new teammate' : `A machine for ${forName(invitation.memberId)}`}</span>
-                    <span className="t-small text-muted">{by === null ? '' : `by ${by} · `}{invitationExpiry(invitation.expiresAt, now)}</span>
+                    <span className="t-small text-muted">{by === null ? '' : `by ${by} · `}{invitationExpiry(invitation.expiresAt, now)}{invitation.memberId === null ? ` · ${invitedTo(invitation)}` : ''}</span>
                   </div>
                   <MoreMenu label="More for this invitation" items={[{ label: 'Withdraw', tone: 'danger', onSelect: () => { setError(null); withdraw.reset(); setWithdrawing(invitation); } }]} />
                 </li>

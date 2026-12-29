@@ -23,6 +23,7 @@ import { asOwner, asOwnerPut, OWNER_ENV } from './helpers/owner.js';
  */
 const LEAVES: ReadonlyArray<[leaf: string, value: unknown]> = [
   ['instructions.template', '# House rules\n\nRead the ledger first.'],
+  ['sharing.terms', 'Client work stays off this server.'],
   ['retention.raw_days', 30],
   ['import.enabled', true],
   ['import.window_days', 45],

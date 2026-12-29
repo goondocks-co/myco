@@ -1,4 +1,6 @@
 import { normalizeMemberServerAddress, MEMBER_SERVER_URL_RULE } from '../member/server-url.js';
+import { ACCEPT_FLAG, acceptInvitation } from './accept-invitation.js';
+import { personReads } from './left-behind.js';
 import { deviceLogin } from './device-login.js';
 import { CAPTURE_FOLDER_FLAG, captureFoldersWords, flaggedFolders, NO_CAPTURE_FOLDERS_FLAG, settleCaptureFolders } from '../setup/capture-folders.js';
 import { askOnTerminal, type Ask } from '../setup/prompt.js';
@@ -41,9 +43,10 @@ An invite link still works:
 
   myco login https://myco.example.com/join#<key>
 
-An invite link signs this machine in to the Deployment. It works once and
-expires. If yours is refused, ask for a fresh one. The dashboard creates
-Deployment invitations; use myco member join to connect a specific project.
+An invite link makes you a member and signs this machine in. This command first
+shows which projects you join and what your computer will send, and asks. Answer
+no and the link stays unused. A link works once and expires. If yours is refused,
+ask for a fresh one. A link for another machine of yours asks nothing.
 
 Options:
   --root <dir>   Sign in to the Myco home this folder uses. Defaults to the
@@ -58,6 +61,11 @@ Options:
                  setting, which the dashboard shows and changes.
   --no-capture-folders
                  Capture no repository by itself, without being asked.
+
+  --accept <value>
+                 Accept what joining shares, where nobody can be asked. Run the
+                 command without it first: it prints the text and the value. If
+                 you are an agent, show the person the text and let them decide.
 
 Every agent installed on this machine (Claude Code, Codex, Cursor, Grok Build, OpenCode, ...)
 is set up to capture. An agent whose settings belong to another Myco
@@ -81,7 +89,9 @@ export interface LoginDeps {
   provision?: 'now' | 'defer';
   /** Set by guided setup, which settles the capture folders and says what they are itself. */
   setupCapture?: { connectsProject: boolean };
-  /** Asks which folders to capture; defaults to the terminal, which answers nothing where there is none. */
+  /** Whether a person reads the output; by default, whether it is a terminal no agent's session is known to have opened. */
+  terminal?: boolean;
+  /** Asks whether what joining shares is accepted, and which folders to capture; defaults to the terminal, which answers nothing where there is none. */
   ask?: Ask;
   fetch?: typeof fetch;
   now?: () => number;
@@ -105,12 +115,16 @@ export interface LoginDeps {
   packageRoot?: string;
 }
 
+/** The form of the value that accepts what joining shares. */
+const ACCEPT_VALUE = /^[0-9a-f]{1,64}$/;
+
 interface LoginArgs {
   url?: string;
   root?: string;
   noAgents?: boolean;
   makeDefault?: boolean;
   folders?: string[];
+  accept?: string;
   error?: string;
 }
 
@@ -126,6 +140,10 @@ function parseArgs(args: readonly string[]): LoginArgs {
       const next = args[++i];
       if (next === undefined || next.startsWith('--')) refuse('--root needs a value');
       else parsed.root = next;
+    } else if (arg === ACCEPT_FLAG) {
+      const next = args[++i];
+      if (next === undefined || !ACCEPT_VALUE.test(next)) refuse(`${ACCEPT_FLAG} needs the value this command printed with the text`);
+      else parsed.accept = next;
     } else if (arg === '--no-agents') {
       parsed.noAgents = true;
     } else if (arg === '--default') {
@@ -196,8 +214,11 @@ export async function run(args: readonly string[], deps: LoginDeps = {}): Promis
   if (recovery) return fail(recovery);
   const machineId = deps.machineId ?? getMachineId();
   const runtimeLabel = runtimeLabelOf((deps.hostname ?? hostname)());
+  if (parsed.accept !== undefined && !('key' in code)) return fail(`${ACCEPT_FLAG} goes with an invite link`);
+  const accepting = 'key' in code ? await acceptInvitation(code, { fetch: deps.fetch, ask: deps.ask ?? (personReads(deps) ? askOnTerminal : null), accept: parsed.accept, out }) : {};
+  if ('refused' in accepting) return fail(accepting.refused);
   const exchange = 'key' in code
-    ? await exchangeJoinCode(code, { fetch: deps.fetch, machineId, runtimeKind: 'persistent', runtimeLabel })
+    ? await exchangeJoinCode(code, { fetch: deps.fetch, machineId, runtimeKind: 'persistent', runtimeLabel, accepted: accepting.accepted })
     : await deviceLogin(code.serverUrl, { machineId, machineName: machineNameOf((deps.hostname ?? hostname)()), os: (deps.os ?? platform)() },
       { fetch: deps.fetch, stdout: out, sleep: deps.sleep, clock: deps.clock });
   if (!exchange.ok) {
@@ -219,7 +240,7 @@ export async function run(args: readonly string[], deps: LoginDeps = {}): Promis
   const entries = listRegistryEntries(mycoHome).filter((entry) => deploymentUrl(entry.serverUrl) === deploymentUrl(code.serverUrl));
   if (entries.length === 0 && !deps.setupCapture?.connectsProject) {
     const here = readRegistryEntry(resolveMemberProjectRoot(folder), mycoHome), join = `\`myco member join${isDefault && here === null ? '' : ` ${deploymentUrl(code.serverUrl)}`}\``;
-    out(here === null ? `  No project yet. Connect a repository with ${join} inside it.`
+    out(here === null ? `  No repository connected yet. Connect one with ${join} inside it.`
       : `  ${here.root} still sends its sessions to ${deploymentUrl(here.serverUrl)}. To send them to ${deploymentUrl(code.serverUrl)} instead, run ${join} in it.`);
   }
   const held = readDefaultDeployment(mycoHome);

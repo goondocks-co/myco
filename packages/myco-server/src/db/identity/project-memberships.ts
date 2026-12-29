@@ -47,7 +47,7 @@ type Request = [pairs: string, via: MembershipVia, actor: string, start: number 
 const admitted = assertion<Request>({
   name: 'membership.admitted',
   sql: `${input} SELECT min(CASE
-    WHEN ?2 IN ('${via.add}','${via.remove}') AND NOT EXISTS (
+    WHEN ?2 IN ('${via.add}','${via.remove}','${via.invite}') AND NOT EXISTS (
       SELECT 1 FROM members actor WHERE actor.id=?3 AND ${personMemberSql('actor.id')}
       AND actor.revoked_at IS NULL AND actor.role='admin') THEN ${abortSql(refusalCode(reason.not_admin))}
     WHEN ?2 IN ('${via.create}','${via.leave}') AND ?3 IS NOT r.member_id THEN ${abortSql(refusalCode(reason.self_only))}
@@ -55,7 +55,7 @@ const admitted = assertion<Request>({
       (?2='${via.upgrade}' AND m.revoked_by IS '${FOREIGN_LINEAGE_REVOKER}' AND m.revoked_at IS r.hold)) OR NOT (${personMemberSql('m.id')})
       THEN ${abortSql(refusalCode(reason.target_not_live_person))}
     WHEN p.project_id IS NULL AND ?2<>'${via.create}' THEN ${abortSql(refusalCode(reason.project_missing))}
-    WHEN p.archived_at IS NOT NULL AND ?2 IN ('${via.add}','${via.create}') THEN ${abortSql(refusalCode(reason.project_archived))}
+    WHEN p.archived_at IS NOT NULL AND ?2 IN ('${via.add}','${via.create}','${via.invite}') THEN ${abortSql(refusalCode(reason.project_archived))}
     WHEN ${satisfied} THEN 1
     WHEN m.membership_revision IS NOT r.held THEN ${abortSql(refusalCode(reason.stale_revision), 'm.membership_revision')}
     WHEN ?4 IS NOT NULL AND NOT EXISTS (SELECT 1 FROM project_memberships c WHERE ${pair('c')} AND c.start_revision=?4)
@@ -110,6 +110,7 @@ const state = read<[pairs: string], MembershipState>({
 });
 
 type Placement = Action<typeof via.upgrade> & { pairs: readonly ProvenPair[] };
+type Invited = Action<typeof via.invite> & { pairs: readonly Pair[]; actorId: string };
 
 /** Compose the change and its resulting state with the caller's other writes in one commit. */
 export function membershipChange(change: Change) {
@@ -118,6 +119,10 @@ export function membershipChange(change: Change) {
     default: throw new Error('Invalid membership change');
   }
 }
+
+/** For the commit that adds a person: they are put in every Project their invitation names, by whoever made it. */
+export const invitedMemberships = ({ memberId, projectIds, actorId, now }: { memberId: string; projectIds: readonly string[]; actorId: string; now: number }): readonly Bound[] =>
+  projectIds.length === 0 ? [] : compose({ via: via.invite, actorId, now, pairs: projectIds.map(projectId => ({ memberId, projectId, revision: 0 })) });
 
 /** Commits one change and answers the pair as it then stands. */
 export async function changeMembership(db: RelationalStore, change: Change): Promise<MembershipState> {
@@ -166,10 +171,10 @@ function membershipUpgrade(pairs: readonly ProvenPair[], now: number) {
   return compose({ via: via.upgrade, pairs, now });
 }
 
-function compose(change: Change | Placement) {
+function compose(change: Change | Placement | Invited) {
   const creation = change.via === via.create
     ? [newProject.bind(change.projectId, change.memberId), ...requireProjectCreation(change, change.actorId)] : [];
-  const pairs = JSON.stringify(change.via === via.upgrade ? change.pairs
+  const pairs = JSON.stringify('pairs' in change ? change.pairs
     : [{ memberId: change.memberId, projectId: change.projectId, revision: change.revision }]);
   const actor = change.via === via.upgrade ? UPGRADE_ACTOR : change.actorId;
   const exit = change.via === via.remove || change.via === via.leave;

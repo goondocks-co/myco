@@ -111,7 +111,7 @@ for (const [operation, tty, stalled] of [['login', false, true], ['login', true,
       expect(output).toContain('Signed in to');
       if (!isSetup) expect(output).toContain('Capture is set up for Claude Code, Codex.');
       else {
-        expect(output).not.toContain('No project yet');
+        expect(output).not.toContain('No repository connected yet');
         expect(output.match(/Checking waiting capture/g)).toHaveLength(1);
       }
       if (operation === 'setup-new') expect(output).toContain(`Connected ${root} to project Fixture`);

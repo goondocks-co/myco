@@ -1,7 +1,10 @@
 import { useState } from 'react';
 import { INVITE_CONTROLS } from '@goondocks/myco-shared/member-protocol';
-import { Button, CommandBlock, Dialog, DialogCancel, DialogContent, DialogFooter, Input, Select } from '../../../design';
+import { projectMemberRefusal } from '@goondocks/myco-shared/vocabulary';
+import { Button, CommandBlock, Dialog, DialogCancel, DialogContent, DialogFooter, Input, ReadState, Select } from '../../../design';
 import { refusalText, useAccessActions } from '../../../hooks/use-access';
+import { useProjects } from '../../../hooks/use-projects';
+import { ApiError, isArchived } from '../../../lib/api';
 import { dateTimeWords } from '@goondocks/myco-shared/time-words';
 import { nameProblem } from './rename';
 import { DEFAULT_VALIDITY, joinLink, loginCommand, VALIDITY_OPTIONS } from './words';
@@ -13,6 +16,8 @@ export interface InviteTarget {
   kind: InviteKind;
   /** For a machine: the member picked when the dialog opens. */
   memberId?: string;
+  /** For a new member: the project picked when the dialog opens. */
+  projectId?: string;
 }
 
 export interface InviteDialogProps {
@@ -27,8 +32,8 @@ export interface InviteDialogProps {
 const WORDS: Record<InviteKind, { title: string; description: string; ready: string; caption: string; create: string }> = {
   invite: {
     title: INVITE_CONTROLS.invite,
-    description: 'You make a one-time link and send it to your teammate. On the machine where they use their coding agents, they run myco login with it. That machine joins this server, and they become a member. Then add them to a project: until you do, they see none.',
-    ready: 'Send this link to your teammate. Opening it shows them how to install Myco and the command below, which they run on the machine where they use their coding agents. That machine then joins this server, and they become a member. Then add them to a project: until you do, they see none.',
+    description: 'You make a one-time link and send it to your teammate. On the machine where they use their coding agents, they run myco login with it. It shows them what their computer will share and asks before they join.',
+    ready: 'Send this link to your teammate. Opening it shows them how to install Myco and the command below, which they run on the machine where they use their coding agents. Once they accept what it shares, that machine joins this server and they become a member.',
     caption: 'They run, on that machine:',
     create: 'Create invitation link',
   },
@@ -41,15 +46,20 @@ const WORDS: Record<InviteKind, { title: string; description: string; ready: str
   },
 };
 
+/** Said where a picked project stopped taking people while the dialog was open. */
+const PROJECT_GONE = 'A project you picked was archived or removed, so no link was made. Pick the projects again.';
+/** Said where an invitation names no project. */
+const NO_PROJECT = 'With no project picked, they see none until you add them to one.';
+
 /**
  * Invite a teammate, or add a machine for a member: pick how long the link
- * works (and, for a machine, whose it is), then the exact command to run with
+ * works (and which projects they join or, for a machine, whose it is), then the exact command to run with
  * it. The key is shown this once and kept only in the dialog's own state.
  */
 export function InviteDialog({ target, onClose, people }: InviteDialogProps) {
   return (
     <Dialog open={target !== null} onOpenChange={(open) => { if (!open) onClose(); }}>
-      {target !== null && <InviteBody key={`${target.kind}:${target.memberId ?? ''}`} target={target} people={people} onClose={onClose} />}
+      {target !== null && <InviteBody key={`${target.kind}:${target.memberId ?? target.projectId ?? ''}`} target={target} people={people} onClose={onClose} />}
     </Dialog>
   );
 }
@@ -59,6 +69,9 @@ function InviteBody({ target, people, onClose }: { target: InviteTarget; people:
   const [validity, setValidity] = useState<string>(DEFAULT_VALIDITY);
   const [memberId, setMemberId] = useState<string>(target.memberId ?? people[0]?.id ?? '');
   const [name, setName] = useState('');
+  const [picked, setPicked] = useState<readonly string[]>(target.projectId === undefined ? [] : [target.projectId]);
+  const projects = useProjects();
+  const active = (projects.data?.projects ?? []).filter((project) => !isArchived(project));
   const [minted, setMinted] = useState<{ key: string; expiresAt: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const words = WORDS[target.kind];
@@ -68,12 +81,17 @@ function InviteBody({ target, people, onClose }: { target: InviteTarget; people:
   const create = () => {
     setError(null);
     const ttlMinutes = Number(validity);
-    mint.mutate(forMember ? { memberId, ttlMinutes } : { ttlMinutes, ...(name.trim() === '' ? {} : { name: name.trim() }) }, {
+    mint.mutate(forMember ? { memberId, ttlMinutes } : { ttlMinutes, ...(name.trim() === '' ? {} : { name: name.trim() }), ...(picked.length === 0 ? {} : { projects: [...picked] }) }, {
       onSuccess: (answer) => setMinted({ key: answer.key, expiresAt: answer.expiresAt }),
-      onError: (err) => setError(refusalText(err)),
+      onError: (err) => {
+        const gone = err instanceof ApiError && err.code === projectMemberRefusal.key.project_archived;
+        if (gone) void projects.refetch();
+        setError(gone ? PROJECT_GONE : refusalText(err));
+      },
     });
   };
 
+  const seen = picked.map((id) => active.find((project) => project.projectId === id)?.name ?? 'the project you picked');
   if (minted !== null) {
     return (
       <DialogContent title={target.kind === 'invite' ? 'Invitation ready' : 'Link ready'} description={words.ready}>
@@ -83,6 +101,7 @@ function InviteBody({ target, people, onClose }: { target: InviteTarget; people:
           It works once, until {dateTimeWords(minted.expiresAt)}, and is shown only now. Anyone holding it can join, so send it only to them.
           {target.kind === 'invite' && ' Once they’ve joined, choose Connect GitHub on their row so they can sign in to this page too.'}
         </p>
+        {!forMember && <p className="t-small text-ink-2" data-invite-projects="">{seen.length === 0 ? NO_PROJECT : `When they join, they see ${seen.join(', ')}.`}</p>}
         <DialogFooter>
           <Button variant="primary" onClick={onClose}>Done</Button>
         </DialogFooter>
@@ -100,6 +119,25 @@ function InviteBody({ target, people, onClose }: { target: InviteTarget; people:
             <span className="t-small text-muted">Everyone on this server sees it. Without one, they are “A teammate” until their GitHub account is connected.</span>
             {badName !== null && <span role="alert" className="t-small text-bad">{badName}</span>}
           </label>
+        )}
+        {!forMember && (
+          <fieldset className="flex flex-col gap-s2">
+            <legend className="mb-s2 t-small font-medium text-ink-2">Projects they join</legend>
+            <ReadState data={projects.data} pending={projects.isPending} error={projects.error} onRetry={() => void projects.refetch()} label="the projects">
+              {() => active.length === 0 ? null : (
+                <div className="flex max-h-[180px] flex-col gap-s2 overflow-y-auto rounded-control border border-line p-s3">
+                  {active.map(({ projectId, name: called }) => (
+                    <label key={projectId} className="flex min-h-tap shrink-0 items-center gap-s2 t-small text-ink">
+                      <Input type="checkbox" className="size-s4 shrink-0 px-0" checked={picked.includes(projectId)}
+                        onChange={(event) => setPicked(event.target.checked ? [...picked, projectId] : picked.filter((id) => id !== projectId))} />
+                      <span className="min-w-0 break-words">{called}</span>
+                    </label>
+                  ))}
+                </div>
+              )}
+            </ReadState>
+            {picked.length === 0 && <span className="t-small text-muted" role="status">{NO_PROJECT}</span>}
+          </fieldset>
         )}
         {forMember && (
           <div className="flex flex-col gap-s2">

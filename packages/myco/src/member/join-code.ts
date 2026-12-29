@@ -1,5 +1,7 @@
 import { connectProject } from './project-gone.js';
 import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
+import { INVITATION_PATH, invitationAnswer, type InvitationOffer } from '@goondocks/myco-shared/sharing';
+import { terminalSafe } from '@goondocks/myco-shared/terminal-safe';
 import { joinRefusal } from '@goondocks/myco-shared/member-protocol';
 import type { JoinedMemberIdentity } from '@goondocks/myco-shared/member-protocol';
 /**
@@ -109,7 +111,7 @@ export const JOIN_CODE_REFUSALS: Record<JoinCodeRefusal, string> = {
 
 export type ExchangeResult =
   | { ok: true; answer: JoinAnswer }
-  | { ok: false; code: string; reason: string };
+  | Refused;
 
 /**
  * Spend the code at the Deployment, once.
@@ -138,44 +140,67 @@ export function runtimeLabelOf(hostname: string): string | undefined {
 /** What this computer is called wherever it asks to be let in: its runtime label, else its host name as it is. */
 export const machineNameOf = (hostname: string): string => runtimeLabelOf(hostname) ?? hostname;
 
-export async function exchangeJoinCode(
-  code: JoinCode,
-  opts: { fetch?: typeof fetch; machineId?: string; runtimeKind?: string; runtimeLabel?: string; forProject?: boolean; timeoutMs?: number } = {},
-): Promise<ExchangeResult> {
-  const fetchImpl = opts.fetch ?? globalThis.fetch;
+interface Refused { ok: false; code: string; reason: string }
+
+/**
+ * One request an invitation makes before anybody is signed in. The key travels in the body alone. An answer that is no
+ * JSON object came from something in front of the Deployment, such as a proxy.
+ */
+async function askWithKey(
+  code: JoinCode, route: string, fields: Record<string, unknown>, opts: { fetch?: typeof fetch; timeoutMs?: number },
+): Promise<{ ok: true; status: number; answer: Record<string, unknown> } | Refused> {
   let response: Response;
   try {
-    response = await credentialFetch(fetchImpl, memberServerDialUrl(`${code.serverUrl}/members/join`), {
+    response = await credentialFetch(opts.fetch ?? globalThis.fetch, memberServerDialUrl(`${code.serverUrl}${route}`), {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       // A hook is killed at its harness timeout. An exchange without a deadline of its
       // own outlives the process that started it, and the key it spent is unrecorded.
       signal: opts.timeoutMs === undefined ? undefined : AbortSignal.timeout(opts.timeoutMs),
-      body: JSON.stringify({
-        key: code.key,
-        machineId: opts.machineId ?? getMachineId(),
-        runtimeKind: opts.runtimeKind,
-        runtimeLabel: opts.runtimeLabel,
-        forProject: opts.forProject === true ? true : undefined,
-      }),
+      body: JSON.stringify({ key: code.key, ...fields }),
     });
   } catch (error) {
     return { ok: false, code: error instanceof CredentialRedirectError ? error.code : 'unreachable', reason: (error as Error).message };
   }
-
-  let body: unknown;
-  try {
-    body = await response.json();
-  } catch {
-    body = undefined;
-  }
-  // A front that is not the Deployment — a proxy's refusal, an empty body — answers no object.
+  const body: unknown = await response.json().catch(() => undefined);
   if (typeof body !== 'object' || body === null || Array.isArray(body)) {
     return { ok: false, code: 'unreadable', reason: `the Deployment answered ${response.status} with no JSON object` };
   }
-  const answer = body as Record<string, unknown>;
+  return { ok: true, status: response.status, answer: body as Record<string, unknown> };
+}
+
+/** The statuses a Deployment answers a request it does not serve with. */
+const UNSERVED: ReadonlySet<number> = new Set([401, 404, 405]);
+const TOO_MANY = 429;
+
+/** What an invitation offers, read without spending it. */
+export async function readInvitation(code: JoinCode, opts: { fetch?: typeof fetch; timeoutMs?: number } = {}): Promise<{ ok: true; offer: InvitationOffer } | Refused> {
+  const asked = await askWithKey(code, INVITATION_PATH, {}, opts);
+  if (!asked.ok) return asked;
+  const read = invitationAnswer(asked.answer);
+  if (read?.open === true) return { ok: true, offer: read };
+  if (read !== null) return { ok: false, code: read.code, reason: read.reason };
+  const unused = 'The invitation is still unused';
+  if (asked.answer.open === undefined && UNSERVED.has(asked.status)) return { ok: false, code: 'server_outdated', reason: `${code.serverUrl} needs a newer Myco before this one can join it. Ask an administrator to update the server, then run the same command again. ${unused}` };
+  if (asked.status === TOO_MANY) return { ok: false, code: 'rate_limited', reason: `${code.serverUrl} was asked too often. Wait a minute, then run the same command again. ${unused}` };
+  return { ok: false, code: 'unreadable', reason: `${code.serverUrl} answered ${asked.status} and did not say what joining shares. Run the same command again in a minute. ${unused}` };
+}
+
+export async function exchangeJoinCode(
+  code: JoinCode,
+  opts: { fetch?: typeof fetch; machineId?: string; runtimeKind?: string; runtimeLabel?: string; forProject?: boolean; accepted?: string; timeoutMs?: number } = {},
+): Promise<ExchangeResult> {
+  const asked = await askWithKey(code, '/members/join', {
+    machineId: opts.machineId ?? getMachineId(),
+    runtimeKind: opts.runtimeKind,
+    runtimeLabel: opts.runtimeLabel,
+    forProject: opts.forProject === true ? true : undefined,
+    accepted: opts.accepted,
+  }, opts);
+  if (!asked.ok) return asked;
+  const { answer, status } = asked;
   if (answer.joined !== true) {
-    return { ok: false, code: String(answer.code ?? 'refused'), reason: String(answer.reason ?? `the Deployment answered ${response.status}`) };
+    return { ok: false, code: terminalSafe(String(answer.code ?? 'refused')), reason: terminalSafe(String(answer.reason ?? `the Deployment answered ${status}`)) };
   }
   if (typeof answer.token !== 'string' || !MYCO_TOKENS.member.pattern.test(answer.token)) {
     return { ok: false, code: 'unreadable', reason: 'the Deployment returned an invalid member credential' };
@@ -184,9 +209,9 @@ export async function exchangeJoinCode(
     ok: true,
     answer: {
       memberId: answeredMember(answer.memberId), token: String(answer.token), tokenId: String(answer.tokenId),
-      expiresAt: Number(answer.expiresAt), role: String(answer.role),
+      expiresAt: Number(answer.expiresAt), role: terminalSafe(String(answer.role)),
       projectId: typeof answer.projectId === 'string' ? answer.projectId : null,
-      ...(typeof answer.memberLabel === 'string' || answer.memberLabel === null ? { memberLabel: answer.memberLabel } : {}),
+      ...(typeof answer.memberLabel === 'string' || answer.memberLabel === null ? { memberLabel: answer.memberLabel === null ? null : terminalSafe(answer.memberLabel) } : {}),
       ...(typeof answer.owner === 'boolean' ? { owner: answer.owner } : {}),
     },
   };
@@ -329,7 +354,7 @@ function settled(code: JoinCode, mycoHome: string, root: string | undefined): bo
 /** The Deployment's refusals a retry of the same code, from the same identity, cannot turn into a membership. */
 const terminalJoinRefusal = joinRefusal.select({
   identity_claimed: true, enrollment_unknown: true, enrollment_used: true, enrollment_expired: true,
-  enrollment_revoked: true, enrollment_no_project: false,
+  enrollment_revoked: true, enrollment_no_project: false, sharing_unaccepted: false, sharing_changed: false,
 });
 
 /** A refusal recorded so later hooks do not dial the Deployment with the same code again. */

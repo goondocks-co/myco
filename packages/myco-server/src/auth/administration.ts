@@ -5,8 +5,10 @@ import { peoplePage, type PersonRow } from '../db/identity/access-pages.js';
 import { membershipPage } from '../db/identity/membership-pages.js';
 import { dismissPlacement, placementSummary, unresolvedPage, type PlacementSource } from '../db/identity/placement-review.js';
 import { dismissHeldPerson } from '../db/identity/held-people.js';
+import { rows } from '../db/index.js';
 import { sandboxRefusal } from '../db/identity/enrollment.js';
 import { changeMembership, endMembership, membershipRefusedAs } from '../db/identity/project-memberships.js';
+import { inactiveAmong } from '../db/identity/invitation-offer.js';
 import { emit } from '../telemetry.js';
 import { approveDevice, denyDevice, previewDevice } from './device.js';
 import { EnrollmentAuthorizationError, issueEnrollmentAuthority, listInvitations, revokeEnrollmentAuthority } from './enrollment.js';
@@ -138,15 +140,18 @@ export const administrationOperations = {
   dismissPlacement: ({ env, memberId, now }: Administrator, { generation }: { generation: number }) => dismissPlacement(env.db, generation, memberId, now),
   invitations: ({ env, now }: Administrator, ask: PageAsk) => listInvitations(env.db, now, ask),
   /** A code for a person, or with a Project for a sandbox there, sponsored by the person named or by the administrator who asks. */
-  async invite({ env, memberId, now, recipient, projectId }: Administrator, { role, ttlMs, name }: { role?: MemberRole; ttlMs: number; name?: string }) {
+  async invite({ env, memberId, now, recipient, projectId }: Administrator, { role, ttlMs, name, projects = [] }: { role?: MemberRole; ttlMs: number; name?: string; projects?: readonly string[] }) {
     if (projectId !== null && role !== undefined) return { refused: 'sandbox_takes_no_role' as const };
     if (name !== undefined && (projectId !== null || recipient !== null)) return { refused: 'name_is_for_a_new_member' as const };
+    if (projects.length > 0 && (projectId !== null || recipient !== null)) return { refused: 'projects_are_for_a_new_member' as const };
+    if (projects.length > 0 && role === 'admin') return { refused: 'admin_sees_every_project' as const };
+    if (projects.length > 0 && (await rows(env.db, inactiveAmong.bind(JSON.stringify(projects)))).length > 0) return { refused: projectMemberRefusal.key.project_archived };
     const issuer = { kind: 'member' as const, memberId };
     const invited = recipient?.id ?? (projectId === null ? null : memberId);
     const granted = projectId === null ? role ?? 'member' : null;
     try {
       const issued = await issueEnrollmentAuthority(env.db, now, projectId === null || invited === null
-        ? { role: granted ?? 'member', ttlMs, issuer, memberId: invited, name } : { ttlMs, issuer, memberId: invited, projectId });
+        ? { role: granted ?? 'member', ttlMs, issuer, memberId: invited, name, projects } : { ttlMs, issuer, memberId: invited, projectId });
       emit({ kind: 'invitation_issued', invitationId: issued.id, memberId: invited, createdBy: memberId });
       return { key: issued.key, id: issued.id, expiresAt: issued.expiresAt, role: granted, projectId };
     } catch (error) {

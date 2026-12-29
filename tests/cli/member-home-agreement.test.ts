@@ -11,6 +11,7 @@ import { trustProjectPin } from '@myco/paths/pin-trust.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { acceptsJoining } from '../helpers/accepting.js';
 import { issueEnrollmentAuthority } from '@myco-server-worker/auth/enrollment.js';
 import { run as login } from '@myco/cli/login.js';
 import { runJoin } from '@myco/cli/member.js';
@@ -69,7 +70,7 @@ describe('the home a pinned repository uses', () => {
     const rig = unjoinedRig();
     const elsewhere: string[] = [];
     const fetch = serving(rig, elsewhere);
-    expect(await login([await invite(rig), '--no-agents'], { fetch, machineId: 'machine_person', cwd: repo, ...io })).toBe(true);
+    expect(await login([await invite(rig), '--no-agents'], { fetch, machineId: 'machine_person', ask: acceptsJoining, cwd: repo, ...io })).toBe(true);
     expect(out.join('\n')).toContain(`Using ${pinnedHome}: ${repo} is pinned to it by ${pinPath}.`);
     expect(listDeploymentMemberships(pinnedHome).map((m) => m.serverUrl)).toEqual(['https://s']);
     expect(fs.existsSync(path.join(userHome, '.myco', 'member'))).toBe(false);
@@ -90,7 +91,7 @@ describe('the home a pinned repository uses', () => {
     const fetch = serving(rig, elsewhere);
     const free = path.join(base, 'free');
     fs.mkdirSync(free);
-    expect(await login([await invite(rig), '--no-agents'], { fetch, machineId: 'machine_person', cwd: free, ...io })).toBe(true);
+    expect(await login([await invite(rig), '--no-agents'], { fetch, machineId: 'machine_person', ask: acceptsJoining, cwd: free, ...io })).toBe(true);
     expect(listDeploymentMemberships(path.join(userHome, '.myco')).map((m) => m.serverUrl)).toEqual(['https://s']);
     // The pinned home belongs to another installation, signed in to another Deployment.
     writeDeploymentMembership({ serverUrl: 'https://other.example', token: 'B'.repeat(43), machineId: 'm_other', joinedAt: 1, updatedAt: 1 } as never, { mycoHome: pinnedHome });
@@ -108,12 +109,12 @@ describe('the home a pinned repository uses', () => {
     const fetch = serving(rig, elsewhere);
     // Run from the pinned repository for a folder no pin covers: the folder's own home, this machine's.
     const free = gitRepo(path.join(base, 'free'));
-    expect(await login([await invite(rig), '--root', free, '--no-agents'], { fetch, machineId: 'machine_person', cwd: repo, ...io })).toBe(true);
+    expect(await login([await invite(rig), '--root', free, '--no-agents'], { fetch, machineId: 'machine_person', ask: acceptsJoining, cwd: repo, ...io })).toBe(true);
     expect([path.join(userHome, '.myco'), pinnedHome].map(home => listDeploymentMemberships(home).length)).toEqual([1, 0]);
     // Run from a free folder for the pinned repository: the pinned home, said so.
     out = [];
     const second = unjoinedRig();
-    expect(await login([await invite(second), '--root', repo, '--no-agents'], { fetch: serving(second, elsewhere), machineId: 'machine_person', cwd: free, ...io })).toBe(true);
+    expect(await login([await invite(second), '--root', repo, '--no-agents'], { fetch: serving(second, elsewhere), machineId: 'machine_person', ask: acceptsJoining, cwd: free, ...io })).toBe(true);
     expect(listDeploymentMemberships(pinnedHome)).toHaveLength(1);
     expect(out.join('\n')).toContain(`Using ${pinnedHome}: ${repo} is pinned to it by ${pinPath}.`);
     expect(elsewhere).toEqual([]);

@@ -19,6 +19,7 @@ import { renderSetupStatus } from '@myco/cli/setup-status.js';
 import { setupChecks } from '@myco/cli/member-doctor.js';
 import { askCreateTarget, conductSetup, type SetupDeps } from '@myco/setup/steps.js';
 import { askOnTerminal, askRequired } from '@myco/setup/prompt.js';
+import { ACCEPT_FLAG } from './accept-invitation.js';
 import { CAPTURE_FOLDER_FLAG, flaggedFolders, NO_CAPTURE_FOLDERS_FLAG } from '@myco/setup/capture-folders.js';
 import { APP_NAME_MAX } from '@goondocks/myco-shared/github-app-setup';
 import { parseArgs as parseCutoverArgs } from '@myco/cli/cutover.js';
@@ -39,6 +40,8 @@ Use myco cutover --dry-run for the manual migration path.
   --port <n>                   Local port (default: 8787)
   --serve service|terminal      Start at login, or run in a separate terminal
   --join <host-or-invite-link>   Sign this machine in, then connect a project
+  --accept <value>              Accept what an invite link shares, where nobody can be
+                                asked; the first run prints the text and the value
   --project <id|name> | --new [name]   Choose or create the project
   --root <dir>                  Repository to connect (default: current repository)
   --default | --keep-default    Choose the default for new repositories
@@ -68,6 +71,8 @@ interface Options {
   /** Saved as the machine's setting by this run and never kept as an answer: the dashboard changes it afterwards. */
   captureFolders?: string[];
   address?: string;
+  /** The value that accepts what joining with an invite link shares. */
+  accept?: string;
   status: boolean;
   json: boolean;
   checkRemote: boolean;
@@ -102,6 +107,7 @@ export function parseSetupOptions(args: readonly string[]): Options {
         options.address = address;
         break;
       }
+      case ACCEPT_FLAG: options.accept = value(); break;
       case '--project': options.answers.project = value(); break;
       case '--root': options.answers.root = path.resolve(value()); break;
       case '--runner-name': {
@@ -326,7 +332,7 @@ async function runSetup(args: readonly string[], deps: SetupDeps): Promise<numbe
     saveSetupFile(home, file);
     const operator = file.answers.role === 'create' ? await import('./server-operator.js') : undefined;
     if (file.answers.target === 'cloudflare') await operator?.setupOperator(home, undefined, deps, 'cloudflare');
-    await conductSetup(home, file, { ...deps, loginAddress: options.address }, { yes: options.yes, captureFolders: options.captureFolders, explicitJoin: options.answers.role === 'join', explicitLegacyPlacement: args.includes('--route') || args.includes('--skip'), explicitDefault: args.includes('--default'), explicitProject: args.includes('--project'), newProjectChanged });
+    await conductSetup(home, file, { ...deps, loginAddress: options.address, accept: options.accept }, { yes: options.yes, captureFolders: options.captureFolders, explicitJoin: options.answers.role === 'join', explicitLegacyPlacement: args.includes('--route') || args.includes('--skip'), explicitDefault: args.includes('--default'), explicitProject: args.includes('--project'), newProjectChanged });
     if (operator && ((file.answers.target === 'cloudflare' && !options.yes) || (file.answers.target === 'local' && file.answers.serve === 'service'))) {
       try { await operator.setupOperator(home, options.yes ? undefined : ask, deps, file.answers.target); }
       catch (error) {

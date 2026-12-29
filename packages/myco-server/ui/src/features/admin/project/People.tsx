@@ -10,6 +10,7 @@ import { useMemberNames } from '../members';
 import type { MembershipRow } from '../wire';
 import { AddToProjectDialog } from '../people/AddToProjectDialog';
 import { EndMembershipDialog } from '../people/EndMembershipDialog';
+import { InviteDialog } from '../people/InviteDialog';
 import { addedWords, isPlaced, useMemberships, usePlacement } from '../people/placement';
 
 /** The people in one project: how and when each was added, taking one out, and adding another. Nothing is shown while people wait to be placed. */
@@ -28,6 +29,7 @@ function InProject({ projectId }: { projectId: string }) {
   const viewerId = useMe().data?.member?.id;
   const [adding, setAdding] = useState(false);
   const [ending, setEnding] = useState<MembershipRow | null>(null);
+  const [inviting, setInviting] = useState(false);
   return (
     <AdminSection id={PROJECT_SETTINGS_ANCHORS.people} title="People" description="Who is in this project, and how each came to be in it. People outside it can’t see it, except admins.">
       <RowCard label="People">
@@ -39,11 +41,13 @@ function InProject({ projectId }: { projectId: string }) {
             </ListRow>
           ))}
         </ReadState>
-        <AddRow words={archived ? 'Unarchive this project to add people.' : 'An admin can add anyone who is on this server.'}>
+        <AddRow words={archived ? 'Unarchive this project to add people.' : 'An admin can add anyone who is on this server, or invite someone who is not.'}>
+          <Button className="mr-s2" disabled={archived} onClick={() => setInviting(true)}>Invite someone new</Button>
           <Button variant="primary" disabled={archived} onClick={() => setAdding(true)}>Add a person</Button>
         </AddRow>
       </RowCard>
       <EndMembershipDialog membership={ending} onClose={() => setEnding(null)} />
+      <InviteDialog target={inviting ? { kind: 'invite', projectId } : null} onClose={() => setInviting(false)} people={[]} />
       <AddToProjectDialog target={adding ? { projectId } : null} onClose={() => setAdding(false)} />
     </AdminSection>
   );

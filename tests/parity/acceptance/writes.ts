@@ -310,7 +310,11 @@ const GIVEN: Record<string, Writing> = {
   'POST /worker/models': { ask: ({ now }) => ({ body: { catalog: { observedOrder: 1, harness: 'opencode', source: { kind: 'command', command: 'opencode models' }, signIn: 'worker-login', fetchedAt: now, models: [{ id: 'openai/gpt-6', label: 'GPT-6', provider: 'openai' }] } } }) },
   'POST /mcp': { ask: () => ({ body: { jsonrpc: '2.0', id: 1, method: 'tools/list' } }) },
 
-  'POST /members/join': { needs: ({ target }) => posted(target, '/api/enrollment', { role: 'member' }, 201), ask: (_, { key }) => ({ body: { key, machineId: `machine_${crypto.randomUUID()}` } }) },
+  'POST /members/invitation': { needs: ({ target }) => posted(target, '/api/enrollment', { role: 'member' }, 201), ask: (_, { key }) => ({ body: { key } }) },
+  'POST /members/join': {
+    needs: async ({ target }) => { const { key } = await posted(target, '/api/enrollment', { role: 'member' }, 201); return { key, accepted: (await posted(target, '/members/invitation', { key }, 200)).accept }; },
+    ask: (_, held) => ({ body: { ...held, machineId: `machine_${crypto.randomUUID()}` } }),
+  },
   'POST /members/link-github': { needs: unlinked, undo: relinked, refuses: { member: 'link_requires_admin', 'bound credential': 'link_requires_admin' } },
   'POST /members/projects': { makes: true, ask: () => ({ body: { name: `made-${crypto.randomUUID()}` } }), refuses: { 'bound credential': 'not_admin' } },
   // A confined persona names the address of the Project it is about, which joins its own and no other. Anyone else meets a repository no Project holds.

@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { recordingPlatform } from '../member/helpers/service-platform.js';
+import { acceptsJoining } from '../helpers/accepting.js';
 import { issueEnrollmentAuthority } from '@myco-server-worker/auth/enrollment.js';
 import { run as login } from '@myco/cli/login.js';
 import { run as runDoctor } from '@myco/cli/member-doctor.js';
@@ -50,7 +51,7 @@ describe('myco member join inside a repository', () => {
   const signedIn = async () => {
     const rig = unjoinedRig();
     const key = (await issueEnrollmentAuthority(rig.env.db, Date.now(), { issuer: { kind: 'operator' }, role: 'member' })).key;
-    expect(await login([`https://s/join#${key}`, '--no-agents'], { fetch: rig.fetch as typeof fetch, mycoHome: home, machineId: 'machine_person', cwd: repos, stdout: () => {}, stderr: () => {}, worker: { home, runner: recordingPlatform().runner } })).toBe(true);
+    expect(await login([`https://s/join#${key}`, '--no-agents'], { fetch: rig.fetch as typeof fetch, mycoHome: home, machineId: 'machine_person', ask: acceptsJoining, cwd: repos, stdout: () => {}, stderr: () => {}, worker: { home, runner: recordingPlatform().runner } })).toBe(true);
     return rig;
   };
   const deps = (rig: ReturnType<typeof unjoinedRig>, cwd: string, extra: Record<string, unknown> = {}) => ({
@@ -103,7 +104,7 @@ describe('myco member join inside a repository', () => {
       }) as typeof fetch;
       const key = (await issueEnrollmentAuthority(there.env.db, Date.now(), { issuer: { kind: 'operator' }, role: 'member' })).key;
       const terminal = { ...deps(here, repos), fetch: both, terminal: true };
-      expect(await login([`${WORK}/join#${key}`, '--no-agents'], { fetch: both, mycoHome: home, machineId: 'machine_person', cwd: repos, stdout: () => {}, stderr: () => {}, worker: terminal.worker })).toBe(true);
+      expect(await login([`${WORK}/join#${key}`, '--no-agents'], { fetch: both, mycoHome: home, machineId: 'machine_person', ask: acceptsJoining, cwd: repos, stdout: () => {}, stderr: () => {}, worker: terminal.worker })).toBe(true);
       const dir = repo('billing-service');
       const at = { ...terminal, cwd: dir };
       const { projectId } = (await runJoin([WORK, '--new'], at))!;
