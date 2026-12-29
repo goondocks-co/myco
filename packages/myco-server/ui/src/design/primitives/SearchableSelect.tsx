@@ -1,5 +1,5 @@
 import { Check, ChevronDown, Search } from 'lucide-react';
-import { useDeferredValue, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { cn } from '../../lib/cn';
 import { fieldFrame, focusRing, overlaySurface } from '../lib/classes';
 
@@ -41,6 +41,25 @@ export function searchableSelectRank(option: SearchableSelectOption, rawQuery: s
   return null;
 }
 
+/** The room kept between the popup and its trigger, and between it and the edge of the window. */
+const POPUP_GAP = 4;
+/** The popup's height with a full list, and the least width it is given. */
+const POPUP_HEIGHT = 340;
+const POPUP_WIDTH = 224;
+const EDGE_GAP = 8;
+
+/** Lay the popup under its trigger, or over it where there is more room, no taller than the window leaves. */
+function placePopup(popup: HTMLElement, trigger: HTMLElement): void {
+  const box = trigger.getBoundingClientRect();
+  const under = window.innerHeight - box.bottom - POPUP_GAP - EDGE_GAP, over = box.top - POPUP_GAP - EDGE_GAP;
+  const below = under >= Math.min(POPUP_HEIGHT, over);
+  popup.style.width = `${box.width}px`;
+  popup.style.left = `${Math.max(EDGE_GAP, Math.min(box.left, window.innerWidth - Math.max(box.width, POPUP_WIDTH) - EDGE_GAP))}px`;
+  popup.style.top = below ? `${box.bottom + POPUP_GAP}px` : 'auto';
+  popup.style.bottom = below ? 'auto' : `${window.innerHeight - box.top + POPUP_GAP}px`;
+  popup.style.maxHeight = `${Math.min(POPUP_HEIGHT, below ? under : over)}px`;
+}
+
 export interface SearchableSelectProps {
   /** The field's accessible name. */
   label: string;
@@ -77,6 +96,7 @@ export function SearchableSelect({
   const [active, setActive] = useState(0);
   const deferredQuery = useDeferredValue(query);
   const rootRef = useRef<HTMLDivElement>(null);
+  const popupRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const baseId = useId();
@@ -97,6 +117,18 @@ export function SearchableSelect({
   const choice = selected?.label ?? (shown === label ? null : shown);
   const full = choice === null ? label : `${label}: ${choice}`;
   const name = full.toLowerCase().includes(shown.toLowerCase()) ? full : `${label}: ${shown}, ${choice}`;
+
+  // The popup lies on the page's top layer, so a dialog or a scrolling part around the field never cuts it off.
+  useLayoutEffect(() => {
+    const popup = popupRef.current, trigger = triggerRef.current;
+    if (!open || popup === null || trigger === null) return undefined;
+    popup.showPopover?.();
+    placePopup(popup, trigger);
+    const follow = (event: Event) => { if (!(event.target instanceof Node && popup.contains(event.target))) placePopup(popup, trigger); };
+    window.addEventListener('resize', follow);
+    document.addEventListener('scroll', follow, true);
+    return () => { window.removeEventListener('resize', follow); document.removeEventListener('scroll', follow, true); };
+  }, [open]);
 
   useEffect(() => {
     if (!open) { setQuery(''); return; }
@@ -156,8 +188,8 @@ export function SearchableSelect({
       </button>
 
       {open && (
-        <div className={cn(overlaySurface, 'absolute left-0 z-50 mt-s1 w-full min-w-[224px]')}>
-          <div className="relative border-b border-line p-s2">
+        <div ref={popupRef} popover="manual" className={cn(overlaySurface, 'fixed inset-auto m-0 min-w-[224px] flex-col overflow-hidden p-0 open:flex')}>
+          <div className="relative shrink-0 border-b border-line p-s2">
             <Search aria-hidden className="pointer-events-none absolute left-s4 top-1/2 size-s4 -translate-y-1/2 text-muted" />
             <input
               ref={searchRef}
@@ -175,7 +207,7 @@ export function SearchableSelect({
               className={cn(fieldFrame, focusRing, 'h-control-sm pl-s8')}
             />
           </div>
-          <ul id={listboxId} role="listbox" aria-label={label} className="max-h-[288px] overflow-y-auto p-s1">
+          <ul id={listboxId} role="listbox" aria-label={label} className="min-h-0 overflow-y-auto p-s1">
             {matches.length === 0 && <li role="presentation" className="px-s2 py-s3 t-small text-muted">{emptyMessage}</li>}
             {matches.map((option, index) => {
               const isSelected = option.value === value;

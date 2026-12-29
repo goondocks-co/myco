@@ -198,6 +198,11 @@ test.describe('layers inside layers', () => {
           await select.click();
           const field = holder.getByRole('combobox', { name: 'Search project' });
           await expect(field).toBeFocused();
+          // The whole list can be seen and used, past the edge of the dialog it opens in.
+          const last = holder.getByRole('option').nth(6);
+          const [edge, row] = [await holder.boundingBox(), await last.boundingBox()];
+          expect(row!.y).toBeGreaterThan(edge!.y + edge!.height);
+          await last.hover({ timeout: 2_000 });
           await page.keyboard.press('Escape');
           await expect(holder.getByRole('listbox')).toHaveCount(0);
           await expect(holder).toBeVisible();
