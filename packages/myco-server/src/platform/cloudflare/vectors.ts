@@ -40,10 +40,8 @@ export function cloudflareVectorStore(index: VectorIndex): VectorStore {
     async get(scope, ids) {
       if (ids.length === 0) return [];
       const namespace = await vectorNamespace(scope);
-      const vectors: Awaited<ReturnType<VectorIndex['getByIds']>> = [];
-      for (let offset = 0; offset < ids.length; offset += VECTOR_READ_BATCH_SIZE) {
-        vectors.push(...await index.getByIds(ids.slice(offset, offset + VECTOR_READ_BATCH_SIZE)));
-      }
+      const batches = Array.from({ length: Math.ceil(ids.length / VECTOR_READ_BATCH_SIZE) }, (_, i) => ids.slice(i * VECTOR_READ_BATCH_SIZE, (i + 1) * VECTOR_READ_BATCH_SIZE));
+      const vectors = (await Promise.all(batches.map((batch) => index.getByIds(batch)))).flat();
       return vectors.filter((v) => v.namespace === namespace)
         .map((v): StoredVector => {
           if (v.metadata === undefined) throw new Error('stored vector has no source metadata');

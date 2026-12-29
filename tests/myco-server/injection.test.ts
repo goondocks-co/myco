@@ -228,7 +228,7 @@ describe('the rendered context', () => {
 });
 
 /** A server where search finds eight notes and a plan, today's rule takes the nearest, and Jev finds each as likely to help as `likely` says of its line. */
-async function judging(likely: Record<string, number>, options: { key?: boolean; reply?: 'late' | 'refused' | 'late refusal'; clef?: boolean } = {}) {
+async function judging(likely: Record<string, number>, options: { key?: boolean; reply?: 'late' | 'refused' | 'late refusal'; slowServer?: boolean; clef?: boolean } = {}) {
   const f = searchFixture(), scope = { projectId: 'search-a' }, at = 4_000_000_000_000;
   const near = Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`note-${i}`, 0.95 - i * 0.05]));
   for (const id of Object.keys(near)) f.spore(id, `The outbox lease, part ${id}`, { agent_line: id });
@@ -247,10 +247,16 @@ async function judging(likely: Record<string, number>, options: { key?: boolean;
       const { state, questions } = JSON.parse(String(init.body)) as { state: { notes: { line: string; body: string }[] }; questions: object };
       asked.push(state.notes.map(({ line }) => line));
       for (const { line, body } of state.notes) bodies.set(line, body);
+      if (options.slowServer) await Bun.sleep(1_600);
       if (options.reply?.startsWith('late')) await answers.promise;
       if (options.reply === 'refused' || options.reply === 'late refusal') return new Response('', { status: 500 });
       return Response.json({ model: 'jev-1.16.0', usage: { input_tokens: 1 }, answers: Object.fromEntries(Object.keys(questions).map((id, i) => [id, { type: 'noul', noul: likely[state.notes[i]!.line] ?? 0.1 }])) });
     } } as unknown as ServerEnv;
+  if (options.slowServer) {
+    // Only the choice by distance looks plans up without a least score, and here that takes longer than a prompt waits on a quick server.
+    const { query } = env.vectors!;
+    env.vectors!.query = async (partition, asked) => { if (asked.filters?.type === 'plan' && asked.minScore === undefined) await Bun.sleep(1_350); return query(partition, asked); };
+  }
   if (options.key !== false) await deploymentSecretStore(f.db, env.wrappingKey).put('typesafe', 'typesafe-test-key-0123456789abcdefghijkl', 'test', at);
   const semantic = async () => ({ provider: (await env.embeddingProvider!())!, vectors: env.vectors! });
   let prompts = 0;
@@ -295,6 +301,11 @@ describe('a decision model chooses where a person drives', () => {
     // A deleted session leaves nothing to read or open.
     s.sqlite.run(`INSERT INTO session_tombstones(project_id,session_id,created_at,created_by) VALUES('search-a','driven',1,'owner')`);
     expect((await s.decisions()).map((made) => made.about)).toEqual(Array(3).fill({ spore: null, text: null }));
+  });
+
+  it('chooses on a slow server too, where the choice by distance takes long as well', async () => {
+    const s = await judging({ 'note-6': 0.9 }, { slowServer: true });
+    expect((await s.prompt('driven')).given).toEqual(['note-6']);
   });
 
   it('leaves the choice by distance to a session another session started, one whose start is not stored, and a server where Jev does not answer in time', async () => {

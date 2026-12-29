@@ -23,8 +23,13 @@ import { rankedKnowledge } from './search.js';
 
 /** The most notes a decision model's choice attaches, as it was tested. */
 const MAX_JUDGED_NOTES = 2;
-/** How long a prompt waits for the whole choice. The search takes about 150 ms, half of Jev's answers came within 150 ms and 95 in 100 within 470 ms; the member's hook waits 800 ms, its own trip included. */
-const CHOICE_WAIT_MS = 650;
+/** How long a prompt waits for the whole choice where the one by distance is ready: the hook of an agent that takes no late answer waits 1.5 s, its trip included. */
+const CHOICE_WAIT_MS = 1_200;
+/**
+ * How much longer it waits once a choice by distance that took more than that is ready. The model behind the vectors or
+ * the index is slow then, a second or more for each, and most agents take the answer with their next tool call.
+ */
+const SLOW_CHOICE_WAIT_MS = 1_000;
 /** How much of a note's text is read to judge it: more than is sent, so a secret across the cut is recognised first. */
 const NOTE_SOURCE_CHARS = 8_000;
 
@@ -41,8 +46,12 @@ export interface JudgedNotes {
 }
 
 export interface PromptNotes {
-  /** The choice for one prompt, which is final however little it holds; null where the choice is not a decision model's to make, search found nothing to judge, or none answered in time. */
-  judge(input: { sessionId: string | null; prompt: string; now: number; max: number }, semantic: SemanticSearch, timings?: ContextTimings): Promise<JudgedNotes | null>;
+  /**
+   * The choice for one prompt, which is final however little it holds; null where the choice is not a decision model's to
+   * make, search found nothing to judge or none answered, and `late` where it was not ready in time. `otherwise` is the
+   * choice made without it, which decides how long this one is waited for.
+   */
+  judge(input: { sessionId: string | null; prompt: string; now: number; max: number }, semantic: SemanticSearch, otherwise: Promise<unknown>, timings?: ContextTimings): Promise<JudgedNotes | 'late' | null>;
   /** Keeps a judgement for people to call right or wrong; absent where nothing is kept. */
   keep?(judged: JudgedNotes, prompt: { sessionId: string; promptId: string | null; attached: readonly InjectionItem[] }, now: number): void;
 }
@@ -50,15 +59,19 @@ export interface PromptNotes {
 /** The prompt as a search takes it: on one line, from its start. */
 const queryOf = (prompt: string): string => prompt.replace(/[\s\p{Cc}]+/gu, ' ').trim().slice(0, SEARCH_QUERY_MAX_CHARS);
 
-/** What `work` answers within `ms`, else null. The deadline is the platform's own signal. */
-async function within<T>(work: Promise<T>, ms: number): Promise<T | null> {
-  const deadline = AbortSignal.timeout(ms);
-  let onDeadline: (() => void) | undefined;
-  const expired = new Promise<null>((resolve) => {
-    onDeadline = () => resolve(null);
-    deadline.addEventListener('abort', onDeadline);
-  });
-  try { return await Promise.race([work, expired]); } finally { deadline.removeEventListener('abort', onDeadline!); }
+/** Resolves after `ms`, by the platform's own signal. */
+const after = (ms: number): Promise<void> => new Promise((resolve) => { AbortSignal.timeout(ms).addEventListener('abort', () => resolve(), { once: true }); });
+
+/** What `work` answers in the time a prompt waits for it, else `late`. */
+function inTime<T>(work: Promise<T>, otherwise: Promise<unknown>): Promise<T | 'late'> {
+  let ready = false;
+  const other = otherwise.catch(() => undefined).then(() => { ready = true; });
+  const late = async (): Promise<'late'> => {
+    await after(CHOICE_WAIT_MS);
+    if (!ready) { await other; await after(SLOW_CHOICE_WAIT_MS); }
+    return 'late';
+  };
+  return Promise.race([work, late()]);
 }
 
 /** `record` stores what was judged; without it nothing is kept. */
@@ -68,8 +81,7 @@ export function promptNotes(env: DecisionEnv & Pick<ServerEnv, 'afterResponse'>,
     if (!(error instanceof EmbeddingUnavailable)) emit({ kind: 'prompt_notes_unjudged', projectId: scope.projectId, error: classify(error) });
     return null;
   };
-  const judge: PromptNotes['judge'] = async ({ sessionId, prompt, now, max }, semantic, timings) => {
-    const startedAt = performance.now();
+  const judge = async ({ sessionId, prompt, now, max }: Parameters<PromptNotes['judge']>[0], semantic: SemanticSearch, waiting: () => boolean, timings?: ContextTimings): Promise<JudgedNotes | null> => {
     const timed = async <T>(stage: ContextTimingStage, work: () => Promise<T>): Promise<T> => {
       const startedAt = performance.now();
       try { return await work(); } finally { timings?.record(stage, performance.now() - startedAt); }
@@ -96,7 +108,7 @@ export function promptNotes(env: DecisionEnv & Pick<ServerEnv, 'afterResponse'>,
       const items = named.flatMap(({ kind, id }) => found.get(`${kind} ${id}`) ?? []).filter(({ line, body }) => `${line}${body}`.trim() !== '');
       return { items, plans };
     });
-    if (items.length === 0 || performance.now() - startedAt >= CHOICE_WAIT_MS) return null;
+    if (items.length === 0 || !waiting()) return null;
 
     // The question runs on past the prompt's wait, so its model is held, or let back in, by how it really answers.
     const asked = ask({ use: 'prompt_notes', subject: prompt, items: items.map(({ line, body }) => ({ line, body: body.slice(0, NOTE_SOURCE_CHARS) })) }).catch(unjudged);
@@ -109,7 +121,10 @@ export function promptNotes(env: DecisionEnv & Pick<ServerEnv, 'afterResponse'>,
       chosen: notes.filter(({ likely }) => likely >= yes).slice(0, Math.min(MAX_JUDGED_NOTES, max)).map(({ item }) => item) };
   };
   return {
-    judge: (...asked) => within(judge(...asked).catch(unjudged), CHOICE_WAIT_MS),
+    judge: async (input, semantic, otherwise, timings) => {
+      let waiting = true;
+      try { return await inTime(judge(input, semantic, () => waiting, timings).catch(unjudged), otherwise); } finally { waiting = false; }
+    },
     // Each note judged, how likely it was and whether it was attached, under the prompt's own names and none of its text.
     keep: record && (({ by, notes }, { sessionId, promptId, attached }, now) => {
       record({ id: crypto.randomUUID(), use: 'prompt_notes', ...by, question: null, subject: JSON.stringify([sessionId, promptId]), acted: attached.length > 0,
