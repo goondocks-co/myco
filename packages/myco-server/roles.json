@@ -179,6 +179,7 @@
         "db/schema-vNEXT-plan-contributors.ts",
         "db/schema-vNEXT-invited-names.ts",
         "db/schema-vNEXT-invited-projects.ts",
+        "db/schema-vNEXT-retire-backup-retention.ts",
         "db/schema-vNEXT-removed-projects.ts",
         "db/schema-vNEXT-decision-uses.ts",
         "db/schema-vNEXT-attention.ts",

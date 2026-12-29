@@ -800,8 +800,6 @@ Disposition here is about the **data class**, and separately about **migration**
 | `object_store_reconciliation` | NEW | Core, W, C | Blk | Destination-local resumable position of the walk over the object store that finds objects no row, upload or intent owns. Reset on full recovery. |
 | `object_releases` | KEEP | Core, W, C | Blk | The journal of stored objects nothing registers, by physical key, kept until a store delete is acknowledged; the clock-owned drain is its only consumer; cleared on restore | #1316 |
 | `blob_release_candidates` | KEEP | Core, W, C | Blk | Blobs a deletion may have freed, recorded in the transaction that removed the rows naming them and judged again with no recovery hold open | #1316 |
-| `backup_week_heads` | NEW | Core, W, C | Blk | The newest unpinned export of each occupied week, maintained with the rows it reads and built once through the shared catch-up. Derived. | #2101 |
-| `backup_retention_state` | NEW | Core, W, C | Blk | The generation triggers move when a stored export changes; no job reads it. Derived. | #2101 |
 | `backup_release_candidates` | KEEP | Core, W, C | Blk | Stored exports an earlier server had chosen to release; nothing decides them, so the exports stay; cleared on restore | #1316 |
 | `recovery_holds` | KEEP | Core, W | Blk | The hold a hosted recovery export opens before admission, released only on the producer's authoritative answer; at most one open; cleared on restore | #1316 |
 | `recovery_forget_commands` | NEW | Core, W | Blk | Schema step 74 records recovery-forget commands only while their actor holds live admin authority. Each command names the export attempt and its forgettable timestamp; the producer consumes it idempotently for that target | #1675 |
