@@ -821,6 +821,14 @@ describe('another repository in the folder of a connected one', () => {
     expect(project(root)).toBe(TEST_PROJECT_ID);
   });
 
+  it('is not captured for the one before while something else has the connections', async () => {
+    const root = replace('https://github.com/acme/work.git', 'https://github.com/me/diary.git'), refresh = acquireRegistryLock(mycoHome);
+    if (!refresh.acquired) throw new Error('the registry is not free');
+    try { expect(resolveCredential('registry', { cwd: root, mycoHome })).toBeNull(); } finally { refresh.lock.release(); }
+    await prompt(root, 'sess-new');
+    expect([project(root), requested(), sentTo('sess-new')]).toEqual([null, [root], []]);
+  });
+
   it('leaves the connection to the repository that was moved out of it', async () => {
     const root = repository(repos(), 'work', 'https://github.com/acme/work.git');
     connect(root);

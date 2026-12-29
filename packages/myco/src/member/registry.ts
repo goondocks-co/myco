@@ -684,10 +684,10 @@ export function withRegistryLock<T>(fn: () => T, mycoHome: string = resolveMycoH
   return withFileLockSync(registryLockPath(mycoHome), fn);
 }
 
-/** Take the registry lock without blocking; the refresh path holds it across its dial. */
-export function acquireRegistryLock(mycoHome: string = resolveMycoHome()): AcquireResult {
+/** Take the registry lock without blocking, or waiting `timeoutMs` at most; the refresh path holds it across its dial. */
+export function acquireRegistryLock(mycoHome: string = resolveMycoHome(), timeoutMs?: number): AcquireResult {
   prepareRegistryDir(mycoHome);
-  return LifecycleLock.acquire(registryLockPath(mycoHome), { command: 'myco member registry' });
+  return LifecycleLock.acquire(registryLockPath(mycoHome), { command: 'myco member registry', ...(timeoutMs === undefined ? {} : { wait: true, timeoutMs }) });
 }
 
 /**

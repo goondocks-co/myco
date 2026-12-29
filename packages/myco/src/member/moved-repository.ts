@@ -12,6 +12,9 @@ import {
   writeRegistryEntry, type RegistryEntry,
 } from './registry.js';
 
+/** How long a hook waits for another that writes the connections: long enough for a write, never for a sign-in refresh. */
+const WRITE_WAIT_MS = 100;
+
 type LeftMark = Exclude<ReturnType<typeof listLeftRepositories>[number], { error: string }>;
 const leftMarks = (mycoHome: string): LeftMark[] => listLeftRepositories(mycoHome).filter((mark): mark is LeftMark => !('error' in mark));
 const leftDecision = (mark: LeftMark): FolderDecision => ({
@@ -88,7 +91,7 @@ function meetReplaced(root: string, mycoHome: string, now: number): 'followed' |
   const missing = (): boolean => readRegistryEntryResult(root, mycoHome).status === 'missing';
   const met = foundAt(root, mycoHome);
   if (met === null || missing()) return 'none';
-  const lease = acquireRegistryLock(mycoHome);
+  const lease = acquireRegistryLock(mycoHome, met === 'other' ? WRITE_WAIT_MS : undefined);
   if (!lease.acquired) return met === 'other' ? 'busy' : 'none';
   try {
     const found = foundAt(root, mycoHome), connected = readRegistryEntryResult(root, mycoHome);
@@ -126,7 +129,7 @@ export function followMovedRepository(root: string, mycoHome: string, now: numbe
   const moved = decidedBeforeMove(root, mycoHome);
   if (moved === null) return meetReplaced(root, mycoHome, now);
   if (moved === 'unavailable') return readRegistryEntryResult(root, mycoHome).status === 'missing' ? 'busy' : 'none';
-  const lease = acquireRegistryLock(mycoHome);
+  const lease = acquireRegistryLock(mycoHome, WRITE_WAIT_MS);
   if (!lease.acquired) return 'busy';
   try {
     const decided = decidedBeforeMove(root, mycoHome);
