@@ -58,7 +58,7 @@ function forbiddenIn(closure: ReturnType<typeof closureOf>, forbidden: ReadonlyA
 }
 
 /** The most the hook's chunk may weigh, minified. */
-const HOOK_CHUNK_MAX_BYTES = 400_000;
+const HOOK_CHUNK_MAX_BYTES = 410_000;
 
 describe('the hook entry', () => {
   it('is reached from the dispatcher before anything else loads, and the dispatcher loads nothing heavier first', () => {

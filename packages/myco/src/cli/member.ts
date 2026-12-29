@@ -1029,7 +1029,8 @@ export function runProvision(args: readonly string[], deps: MemberCliDeps = {}, 
     let upgraded = true;
     try { upgradeMemberTokens(mycoHome); }
     catch (error) { upgraded = fail(error instanceof Error ? error.message : String(error)); }
-    noteRepositoryFolders(mycoHome);
+    // Damaged records are the refresh's to report; noting where repositories are stops nothing.
+    try { noteRepositoryFolders(mycoHome); } catch (error) { err(`myco member provision: could not note where the repositories are: ${error instanceof Error ? error.message : String(error)}`); }
     refreshed?.(null, mycoHome);
     const checked = withMemberRepair(mycoHome, 'myco member provision --refresh', () => {
       const record = readProvisionRecord(mycoHome);

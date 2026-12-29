@@ -5,11 +5,11 @@
 import { canonicalRootIdentity } from '../utils/git-files.js';
 import { clearLeft, listLeftRepositories, markLeft, rootKeyFor } from './auto-join.js';
 import { gitFolderId, movedFrom, noteGitFolders } from './git-folders.js';
-import { acquireRegistryLock, disconnectRootBindings, listRegistryEntries, readRegistryEntryResult, withRegistryLock, writeRegistryEntry } from './registry.js';
+import { acquireRegistryLock, disconnectRootBindings, listRegistryEntriesResult, readRegistryEntryResult, withRegistryLock, writeRegistryEntry } from './registry.js';
 
 /** Notes where every connected and kept-out repository is, for a machine that connected them before Myco noted it. */
 export function noteRepositoryFolders(mycoHome: string): void {
-  const roots = [...listRegistryEntries(mycoHome).map((entry) => entry.root),
+  const roots = [...listRegistryEntriesResult(mycoHome).entries.map((entry) => entry.root),
     ...listLeftRepositories(mycoHome).flatMap((mark) => 'error' in mark || mark.root === undefined ? [] : [mark.root])];
   if (roots.length > 0) withRegistryLock(() => noteGitFolders(roots, mycoHome, { unnoted: true }), mycoHome);
 }
