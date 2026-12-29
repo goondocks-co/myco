@@ -3,21 +3,25 @@
  * agent's capture carries both. An update ends with it, and a runner repeats it while it has no work.
  */
 import { machineSettingsReportPending, seedMachineSettings } from './machine-settings.js';
-import { loginOver } from './refresh.js';
+import { loginOver, refreshDue, refreshMembership } from './refresh.js';
 import { listDeploymentMembershipsResult, readDeploymentMembership, type DeploymentMembership } from './registry.js';
 import type { FetchLike } from './transport.js';
 
 /** How often a runner without work checks in for its machine. */
 export const MACHINE_CHECK_IN_MS = 15 * 60 * 1000;
 
-/** What an update waits for one server: a slow one must not take the time the others' reports have. */
-const CHECK_IN_TIMEOUT_MS = 2_000;
+/** What each request waits: an update ends with the check-in, and one slow server must not hold it up. */
+const CHECK_IN_BUDGET = { connectTimeoutMs: 2_000, requestTimeoutMs: 2_000 };
 
 interface CheckInDeps { fetch?: FetchLike; now?: () => number }
 
-async function checkIn(login: DeploymentMembership, mycoHome: string, deps: CheckInDeps): Promise<void> {
-  if (loginOver(login, (deps.now ?? Date.now)())) return;
-  const ask = () => seedMachineSettings(login, { mycoHome, fetch: deps.fetch, budget: { connectTimeoutMs: CHECK_IN_TIMEOUT_MS, requestTimeoutMs: CHECK_IN_TIMEOUT_MS } });
+async function checkIn(held: DeploymentMembership, mycoHome: string, deps: CheckInDeps): Promise<void> {
+  const now = deps.now ?? Date.now;
+  if (loginOver(held, now())) return;
+  // Agents renew a sign-in as they work; where none does, it would end while the machine still has something to say.
+  const login = refreshDue(held, now()) ? (await refreshMembership(held.serverUrl, { mycoHome, fetch: deps.fetch, now, budget: CHECK_IN_BUDGET })).membership : held;
+  if (login === null) return;
+  const ask = () => seedMachineSettings(login, { mycoHome, fetch: deps.fetch, budget: CHECK_IN_BUDGET });
   // A change the answer brought is applied by now, and the server waits to hear so.
   if (await ask() && machineSettingsReportPending(login.serverUrl, mycoHome)) await ask();
 }
