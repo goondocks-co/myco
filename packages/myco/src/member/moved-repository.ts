@@ -93,11 +93,14 @@ export function connectionAfterMove(root: string, mycoHome: string, now: number)
 /**
  * Part the folder at `root` from the repository that was there before, connected as `entry`. What a join that stopped left
  * held of it goes to its Project. The rest stays under the folder's key of that time, which nothing asks about any more,
- * and what this same hook goes on to hold is of the one there now.
+ * and what this same hook goes on to hold is of the one there now. The change is noted last: whoever comes in between, or
+ * after a stop, still finds it to be made.
  */
 function endBefore(root: string, entry: RegistryEntry | null, mycoHome: string, now: number): void {
   try { if (entry !== null) flushHeldCapture(root, entry, { mycoHome, now, deadline: Date.now() + HELD_MOVE_MS }); } catch { /* it ends unsent, as that of a folder that is gone */ }
-  for (const key of rootKeysFor(root, mycoHome)) {
+  const keys = rootKeysFor(root, mycoHome);
+  if (entry !== null) disconnectRootBindings(root, mycoHome);
+  for (const key of keys) {
     dropJoinRequest(key, mycoHome);
     clearPendingImport(key, mycoHome);
     forgetAutoJoinState(key, mycoHome);
@@ -132,7 +135,6 @@ function endReplaced(root: string, mycoHome: string, now: number): 'followed' | 
       for (const key of rootKeysFor(root, mycoHome)) clearLeft(key, mycoHome);
     }
     endBefore(root, entry, mycoHome, now);
-    if (entry !== null) disconnectRootBindings(root, mycoHome);
     return 'followed';
   } finally { lease.lock.release(); }
 }
@@ -162,7 +164,6 @@ function leaveBehind(before: string, met: 'same' | 'other' | null, mycoHome: str
     return;
   }
   endBefore(before, entry, mycoHome, now);
-  if (entry !== null) disconnectRootBindings(before, mycoHome);
 }
 
 function follow(root: string, mycoHome: string, now: number): 'followed' | 'busy' | 'none' {
