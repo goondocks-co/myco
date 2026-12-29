@@ -79,6 +79,9 @@ export function gitFolderId(root: string): string | null {
   } catch { return null; }
 }
 
+/** What is noted of the repository at `root` to tell another one in its folder. What is not known is not written. */
+const factsOf = (root: string): Pick<Noted, 'remote' | 'within'> => ({ remote: remoteOf(root), within: directoryId(root) ?? undefined });
+
 /** What tells the folder at `dir` from every other; null as above. */
 function directoryId(dir: string): string | null {
   try {
@@ -164,13 +167,13 @@ export function noteReplaced(root: string, at: number, mycoHome: string): void {
 
 /** Note the repository at `root` before anything is decided for it, so that the next one there is told from it. Caller holds the registry lock. */
 export function noteUndecided(root: string, mycoHome: string): void {
-  const id = gitFolderId(root), identity = canonicalRootIdentity(root), remote = remoteOf(root), within = directoryId(root);
+  const id = gitFolderId(root), identity = canonicalRootIdentity(root), facts = factsOf(root);
   if (id !== null) changeNoted(mycoHome, (noted) => {
     const { folders } = noted, from = folders[id]?.root;
     // What it left held in the folder it came from is not of the next one there.
     if (from !== undefined && from !== identity) noted.replaced = { ...noted.replaced, [from]: { at: Date.now(), key: crypto.randomUUID() } };
     delete folders[id];
-    folders[id] = { root: identity, undecided: true, ...(remote === undefined ? {} : { remote }), ...(within === null ? {} : { within }) };
+    folders[id] = { root: identity, undecided: true, ...facts };
   });
 }
 
@@ -179,16 +182,14 @@ export const replacedKey = (identity: string, mycoHome: string): string | null =
 
 /** Note what was decided for the repository at `root`, or for the one that was there where none is now. Caller holds the registry lock. */
 export function noteDecision(root: string, decision: FolderDecision, mycoHome: string): void {
-  const id = gitFolderId(root), identity = canonicalRootIdentity(root), now = id === null ? undefined : remoteOf(root), around = id === null ? null : directoryId(root);
+  const id = gitFolderId(root), identity = canonicalRootIdentity(root), facts = id === null ? undefined : factsOf(root);
   changeNoted(mycoHome, (record) => {
     const noted = record.folders, here = Object.keys(noted).filter((one) => noted[one]!.root === identity);
     for (const one of id !== null ? [id] : here) {
-      const movedAt = noted[one]?.root === identity ? noted[one]!.movedAt : undefined;
-      const remote = now === undefined ? noted[one]?.remote : now;
-      const within = id === null ? noted[one]?.within : around;
+      const was = noted[one], movedAt = was?.root === identity ? was.movedAt : undefined;
       // The one that is there now is the last of its path.
       if (here.some((other) => other !== one)) delete noted[one];
-      noted[one] = { root: identity, ...decision, ...(movedAt === undefined ? {} : { movedAt }), ...(remote === undefined ? {} : { remote }), ...(typeof within === 'string' ? { within } : {}) };
+      noted[one] = { root: identity, ...decision, movedAt, remote: facts?.remote === undefined ? was?.remote : facts.remote, within: facts === undefined ? was?.within : facts.within };
     }
     for (const old of here.filter((one) => one !== id).slice(0, -NOTED_PER_ROOT)) delete noted[old];
   });
@@ -228,8 +229,7 @@ export function noteEarlierDecisions(earlier: ReadonlyArray<{ root: string; deci
     for (const { root, decision } of earlier) {
       const id = gitFolderId(root), identity = canonicalRootIdentity(root);
       if (id !== null && noted[id] === undefined && !Object.values(noted).some((one) => one.root === identity)) {
-        const remote = remoteOf(root), around = directoryId(root);
-        noted[id] = { root: identity, ...decision, ...(remote === undefined ? {} : { remote }), ...(around === null ? {} : { within: around }) };
+        noted[id] = { root: identity, ...decision, ...factsOf(root) };
       }
     }
     if (all) record.earlier = true;
