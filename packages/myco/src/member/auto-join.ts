@@ -34,6 +34,7 @@ import { HOOK_CONFIG } from '../hooks/hook-config.generated.js';
 import { movedSettingsFolders } from './settings-folder-paths.js';
 import { repositoryRemote } from '@myco/utils/git.js';
 import { keptRepositoryName } from './git-facts.js';
+import { assertDecisionsReadable, noteDecision } from './git-folders.js';
 import { LifecycleLock, type LockHandle } from '../utils/lifecycle-lock.js';
 import { assertMemberPathContained, ensureMemberDir, memberRoot, pathIsAbsent, readPrivateJson, reportSkippedPrivateFile, writePrivateFileAtomic } from './store.js';
 import { PENDING_MAX_RECORDS, type HeldEnd } from './pending.js';
@@ -928,6 +929,7 @@ const leftPath = (rootKey: string, mycoHome: string): string => path.join(autoJo
  */
 export function markLeft(rootKey: string, mycoHome: string, now: number, opts: { explicitJoinOnly?: true; projectGone?: true; locked?: true; repository?: LeftRepository } = {}): void {
   const mark = (): void => {
+    if (!opts.projectGone) assertDecisionsReadable(mycoHome);
     const file = leftPath(rootKey, mycoHome);
     const held = readPrivateJson<{ explicitJoinOnly?: true; repository?: LeftRepository }>(file);
     if (!held.ok && !(held.reason === 'missing' && pathIsAbsent(file))) throw new Error('Could not read the repository opt-out; it was left in place');
@@ -943,6 +945,8 @@ export function markLeft(rootKey: string, mycoHome: string, now: number, opts: {
     const before = held.ok ? held.value.repository : undefined;
     const repository = opts.repository && { ...opts.repository, serverUrl: opts.repository.serverUrl ?? before?.serverUrl };
     writePrivateFileAtomic(file, `${JSON.stringify({ at: now, repository: repository ?? before, ...(explicitJoinOnly ? { explicitJoinOnly: true } : {}), ...(opts.projectGone ? { projectGone: true } : {}) })}\n`);
+    const kept = repository ?? before;
+    if (kept !== undefined) noteDecision(kept.root, { left: { ...(explicitJoinOnly ? { explicitJoinOnly: true } : {}), ...(opts.projectGone ? { projectGone: true } : {}) }, serverUrl: kept.serverUrl, projectId: kept.projectId }, mycoHome);
   };
   if (opts.locked) mark();
   else withRegistryLock(mark, mycoHome);

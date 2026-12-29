@@ -1,3 +1,5 @@
+import { noteDecision } from '../member/git-folders.js';
+import { followMovedRepository } from '../member/moved-repository.js';
 import { retirement } from '../member/routing.js';
 /**
  * Joining a repository with no connection of its own to the machine's default Deployment (#1547), or saying why it
@@ -193,6 +195,7 @@ async function refreshJoinSettings(membership: DeploymentMembership, run: Attemp
 async function joinRepository(root: string, membership: DeploymentMembership, deps: AttemptRun): Promise<AutoJoinResult> {
   const { mycoHome, now } = deps;
   assertDeploymentTokenPair(membership, mycoHome);
+  if (followMovedRepository(root, mycoHome, now()) === 'busy') return { root, result: 'busy' };
   const binding = readRegistryEntryResult(root, mycoHome, { upgrade: true });
   if (binding.status === 'unavailable') return { root, result: 'binding-unavailable' };
   if (binding.status === 'present') {
@@ -714,6 +717,8 @@ function forgetRepositoryAutoJoin(root: string, keys: readonly string[], servers
 export function forgetAbsentRepository(root: string, identity: string, keys: readonly string[], servers: readonly string[], mycoHome: string): void {
   forgetRepositoryAutoJoin(root, keys, servers, mycoHome, identity);
   for (const key of keys) clearLeft(key, mycoHome);
+  // The folder may be gone because it was moved: the repository was left all the same.
+  noteDecision(root, { left: {}, serverUrl: servers[0] }, mycoHome);
 }
 
 interface RepositoryReportOptions {

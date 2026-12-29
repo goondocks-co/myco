@@ -7,6 +7,7 @@ import { CONNECT_TIMEOUT_CAP_MS } from './constants.js';
 import { normalizeMemberServerAddress } from './server-url.js';
 import { routeMissing, ServerClient } from './transport.js';
 import { isLeft, rootKeyFor } from './auto-join.js';
+import { assertDecisionsReadable } from './git-folders.js';
 import { pendingRoot } from './pending.js';
 import {
   deploymentKeyFor, deploymentUrl, listDeploymentMembershipsResult, logoutBindings, membershipTokenDigest,
@@ -180,6 +181,8 @@ export async function logoutDeployment(input: string, opts: { mode: 'revoke' | '
   try {
     let journal = withRegistryLock(() => {
       const saved = readJournal(serverUrl, mycoHome);
+      // Refused before the server ends the credential: what it kept out could not be kept here.
+      if (saved?.phase !== 'local' && saved?.phase !== 'config') assertDecisionsReadable(mycoHome);
       const held = readDeploymentMembershipResult(serverUrl, mycoHome);
       const replaced = held.status === 'present' && saved !== null && membershipTokenDigest(held.membership) !== saved.tokenDigest;
       if (saved !== null && !replaced && (saved.phase !== 'done' || held.status === 'missing')) return saved;

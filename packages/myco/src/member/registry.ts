@@ -23,6 +23,7 @@ import { DEPLOYMENTS_DIRNAME } from './capture-credentials.js';
  */
 import { markLeft, rootKeyFor } from './auto-join.js';
 import { noteConnected, noteDisconnected, type EndedConnection } from './left-behind.js';
+import { assertDecisionsReadable, noteDecision, noteServerLeft } from './git-folders.js';
 import { pinLegacySpoolDestinationForProject } from './spool-migration-pin.js';
 import { clearJoinedProvisionLogouts } from './provision-record.js';
 import crypto from 'node:crypto';
@@ -710,6 +711,7 @@ export function writeRegistryEntry(entry: RegistryEntry, opts: { mycoHome?: stri
     const identity = canonicalRootIdentity(entry.root);
     const bound = rootBindingFiles(mycoHome);
     const before = endedConnections(bound.records.filter(record => record.identity === identity), mycoHome);
+    if (!before.some(held => held.projectId === entry.projectId && held.serverUrl === deploymentUrl(entry.serverUrl))) assertDecisionsReadable(mycoHome);
     const snapshot = opts.resolveConflict ? bound : null;
     const predecessors = snapshot === null ? [] : [
       ...snapshot.records.filter(record => record.identity === identity).map(record => record.file),
@@ -742,6 +744,7 @@ export function writeRegistryEntry(entry: RegistryEntry, opts: { mycoHome?: stri
       else writePrivateFileAtomic(predecessor, JSON.stringify({ ...binding, version: REGISTRY_VERSION, root: displayRoot, displayRoot: undefined }) + '\n');
     }
     certifyCanonicalRegistry(mycoHome);
+    noteDecision(entry.root, { serverUrl: entry.serverUrl, projectId: entry.projectId }, mycoHome);
     return noteConnected(identity, deploymentUrl(entry.serverUrl), before, mycoHome);
   };
   return opts.locked ? write() : withRegistryLock(write, mycoHome);
@@ -1099,6 +1102,7 @@ export function logoutBindings(mycoHome: string): ProjectBinding[] {
 export function removeDeploymentForLogout(serverUrl: string, tokenDigest: string, snapshot: readonly ProjectBinding[], mycoHome: string, beforeRemove?: () => void, afterBindingsRemoved?: () => void, now: number = Date.now()): void {
   const membership = readDeploymentMembershipResult(serverUrl, mycoHome);
   if (membership.status === 'unavailable') throw new Error(`Could not read ${deploymentPath(serverUrl, mycoHome)}`);
+  assertDecisionsReadable(mycoHome);
   if (membership.status === 'present' && membershipTokenDigest(membership.membership) !== tokenDigest) {
     throw new Error('The membership changed during logout; retry logout for its current credential');
   }
@@ -1111,6 +1115,7 @@ export function removeDeploymentForLogout(serverUrl: string, tokenDigest: string
   for (const binding of bindings) pinLegacySpoolDestinationForProject(binding.projectId, mycoHome);
   beforeRemove?.();
   for (const binding of bindings) markLeft(rootKeyFor(binding.root, mycoHome), mycoHome, now, { explicitJoinOnly: true, locked: true, repository: { root: binding.displayRoot ?? binding.root, serverUrl } });
+  noteServerLeft((other) => deploymentUrl(other) === deploymentUrl(serverUrl), mycoHome);
   for (const binding of bindings) disconnectRootBindings(binding.root, mycoHome, serverUrl);
   certifyCanonicalRegistry(mycoHome);
   afterBindingsRemoved?.();
