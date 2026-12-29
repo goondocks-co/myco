@@ -119,6 +119,8 @@ export interface InjectionCounts {
   planRelevant: number; planHydrated: number; budgetKept: number;
   /** The notes a decision model judged, where it chose. */
   notesJudged: number;
+  /** 1 where a decision model was to choose and was not ready in time. */
+  notesLate: number;
 }
 
 export const emptyInjectionCounts = (): InjectionCounts => ({
@@ -126,7 +128,7 @@ export const emptyInjectionCounts = (): InjectionCounts => ({
   sporeRawMatches: 0, sporeJoined: 0, sporeHits: 0, sporeRelevant: 0, sporeHydrated: 0,
   sporeCalibrated: 0, sporeScored: 0, sporeProbable: 0, sporeSeparated: 0,
   planRawMatches: 0, planJoined: 0, planHits: 0, planUnserved: 0, planEligible: 0, planCalibrationFailed: 0, planCalibrated: 0,
-  planScored: 0, planProbable: 0, planSeparated: 0, planRelevant: 0, planHydrated: 0, budgetKept: 0, notesJudged: 0,
+  planScored: 0, planProbable: 0, planSeparated: 0, planRelevant: 0, planHydrated: 0, budgetKept: 0, notesJudged: 0, notesLate: 0,
 });
 
 interface InjectionSelection {
@@ -342,7 +344,7 @@ type PromptChoice = { /** The decision model's judgement, where it made the choi
 
 /**
  * The selection one prompt's text makes: the gates, then a decision model's choice where it makes one, else the choice by
- * distance. Both are worked out side by side, so having no judgement costs no more time. A session excludes what it was
+ * distance. Both are worked out side by side, so having no judgement costs little more time. A session excludes what it was
  * already served; with none, nothing is excluded. Nothing is written.
  */
 async function choosePromptItems(
@@ -369,8 +371,9 @@ async function choosePromptItems(
   if (notes === undefined) return byDistance;
   // Its failure counts only where it is the choice, and a judgement does not wait for it.
   byDistance.catch(() => undefined);
-  const model = await notes.judge({ ...input, max: leaves.maxPerPrompt }, once, timings);
-  if (model === null) return byDistance;
+  const model = await notes.judge({ ...input, max: leaves.maxPerPrompt }, once, byDistance, timings);
+  if (model === 'late') counts.notesLate = 1;
+  if (model === 'late' || model === null) return byDistance;
   const served = itemsWithinBudget(model.chosen);
   const judged = { ...emptyInjectionCounts(), notesJudged: model.notes.length, budgetKept: served.length };
   if (served.length === 0) return { skipped: 'none_likely', counts: judged, model };
