@@ -436,7 +436,7 @@ export async function homeReport(home: string, deps: MemberDoctorDeps = {}): Pro
       checks.push(row('Runner service', 'warn', `${record.serverUrl}: unavailable: ${error instanceof Error ? error.message : String(error)}. Run \`myco runner doctor --server ${record.serverUrl}\``));
     }
     checks.push(row('Runner offer', record.lastOffer ? 'ok' : 'not-checked', `${record.serverUrl}: ${record.lastOffer ? `offered ${record.lastOffer.offered.join(', ') || 'none'}; withheld ${record.lastOffer.withheld.join(', ') || 'none'}; observed ${iso(record.lastOffer.observedAt)}` : 'unknown (no acknowledged service offer); run `myco runner status` after starting the runner'}.`));
-    if (isLiveRunner(record) && record.lastOffer?.offered.length === 0) checks.push(row(NO_AGENT_HERE, 'info', `${record.serverUrl}: no coding agent is signed in on this machine, so its runner works only with a login kept in Settings → Agents.`));
+    if (isLiveRunner(record) && record.lastOffer?.offered.length === 0) checks.push(row(NO_AGENT_HERE, 'info', `${record.serverUrl}: its runner found no coding agent ready to use on this machine at its last check. Run \`myco runner doctor --server ${record.serverUrl}\` to see why. It can still work with a login kept in Settings → Agents.`));
   }
   const migration = legacyMigrationState(home);
   const earlier = await leftBehindLines(home, deps);

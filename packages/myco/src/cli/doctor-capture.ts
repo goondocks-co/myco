@@ -84,12 +84,12 @@ class HeldCapture {
   }
 }
 
-/** Until when capture held for a repository is kept, and whether it still grows. `of` names what is held, where it is several folders'. */
-function keptWords(discardAfter: number | null, full: boolean, now: number, of = ''): string | null {
+/** Until when held capture is kept, and where it no longer grows: `full` says where. `of` names what is held, where it is several folders'. */
+function keptWords(discardAfter: number | null, full: string | null, now: number, of = ''): string | null {
   const until = discardAfter === null ? null : now >= discardAfter
     ? `${of || 'Its'} time ended at ${new Date(discardAfter).toISOString()}: Myco can discard this capture now.`
     : `${of ? `${of} is held` : 'Held'} until ${new Date(discardAfter).toISOString()} unless connected sooner.`;
-  return [until, full ? `Nothing new is held there: this machine has the ${PENDING_MAX_RECORDS} events it keeps for a repository waiting to be connected.` : null]
+  return [until, full !== null ? `Nothing new is held ${full}: this machine has the ${PENDING_MAX_RECORDS} events it keeps for a repository waiting to be connected.` : null]
     .filter(line => line !== null).join(' ') || null;
 }
 
@@ -118,7 +118,7 @@ export function joiningCapture(home: string, now: number, url?: string): { rows:
           ?? `Myco could not connect this repository on ${serverUrl}${state.detail ? `: ${state.detail.replace(/\.$/, '')}` : ''}. Run \`myco member join\` in it to see why. ${until}`;
     };
     const nextAt = state === undefined ? now : attemptDueAt(state, now);
-    return [{ root, sessions, discardAfter, full, nextAt, why, detail: `${sessionsWait(sessions)} ${root}: ${why(keptWords(discardAfter, full, now), nextAt)}` }];
+    return [{ root, sessions, discardAfter, full, nextAt, why, detail: `${sessionsWait(sessions)} ${root}: ${why(keptWords(discardAfter, full ? 'there' : null, now), nextAt)}` }];
   });
   return { rows: rows.sort((a, b) => (a.discardAfter ?? Number.MAX_SAFE_INTEGER) - (b.discardAfter ?? Number.MAX_SAFE_INTEGER)), unreadable };
 }
@@ -133,7 +133,8 @@ function joiningReasons(rows: readonly JoiningRow[], now: number): string[] {
   return [...reasons.values()].map(same => {
     if (same.length === 1) return same[0]!.detail;
     const examples = same.slice(0, UNCONNECTED_FOLDER_PREVIEW_LIMIT).map(({ root }) => root).join(', ');
-    const kept = keptWords(soonest(same), same.some(({ full }) => full), now, 'The oldest of it');
+    const full = same.filter(one => one.full).length;
+    const kept = keptWords(soonest(same), full === 0 ? null : `in ${full} of these folders`, now, 'The oldest of it');
     return `${sessionsWait(same.reduce((sum, { sessions }) => sum + sessions, 0))} ${same.length} folders (${same.length > UNCONNECTED_FOLDER_PREVIEW_LIMIT ? 'such as ' : ''}${examples}). For each: ${same[0]!.why(kept, Math.min(...same.map(({ nextAt }) => nextAt)))}`;
   });
 }

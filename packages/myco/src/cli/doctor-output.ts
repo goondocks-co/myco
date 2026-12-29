@@ -5,7 +5,7 @@ import type { DoctorCheck, DoctorReason } from './doctor-member.js';
 /** What a repository left on a server it sent to before. */
 export const EARLIER_SERVER = 'Earlier server';
 /** Checks the default output says in full, each on a line of its own, whatever their status. */
-/** A runner on a machine where no agent is signed in. */
+/** A runner on a machine where no agent is ready to use. */
 export const NO_AGENT_HERE = 'Runner without an agent';
 const SAID_ALONE = ['Capture waiting', 'Capture losses', 'Retired Project', NO_AGENT_HERE, EARLIER_SERVER];
 

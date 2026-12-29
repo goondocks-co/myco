@@ -138,7 +138,7 @@ describe('home doctor', () => {
     expect(naming((await output(['--all'])).lines).map(line => roots.findIndex(root => line.includes(root)))).toEqual([0, 1, 2, 3, 4]);
   });
 
-  it('says in the default report that no agent is signed in for this machine\'s runner, until one is', async () => {
+  it('says in the default report that no agent is ready for this machine\'s runner, until one is', async () => {
     join(personal);
     const record = (offered: string[]) => withRunnerLock(personal, lock => publishRunnerRecord(lock, { version: RUNNER_RECORD_VERSION, serverUrl: personal, deploymentId: 'dep_one', runnerId: 'runner_one',
       name: 'one', token: newRunnerBearer(), lastOffer: { offered, withheld: [], observedAt: now } }), home);
