@@ -23,16 +23,18 @@ export interface FolderDecision {
 /**
  * `movedAt` where the repository came to `root` after another one was there, and when that was met. `remote` is null where
  * it has none, and absent where that is not known. `within` tells the folder around its git folder from every other.
- * `undecided` where it came to the folder of another one and nothing is decided for it yet.
  */
-type Noted = FolderDecision & { root: string; movedAt?: number; remote?: string | null; within?: string; undecided?: true };
-/** A folder that holds another repository since `at`, and what its key is made with since. */
-interface Replaced { at: number; key: string }
+type Noted = FolderDecision & { root: string; movedAt?: number; remote?: string | null; within?: string };
+/**
+ * A folder that holds another repository since `at`, and what its key is made with since. `undecided` is the one that is
+ * there while nothing is decided for it. It is noted with the folder, not with its git folder: it says whose that key is.
+ */
+interface Replaced { at: number; key: string; undecided?: Pick<Noted, 'remote' | 'within'> & { id: string } }
 
 export const gitFoldersPath = (mycoHome: string): string => path.join(memberRoot(mycoHome), 'git-folders.json');
 
 const isNoted = (value: unknown): value is Noted => typeof value === 'object' && value !== null && typeof (value as Noted).root === 'string'
-  && ((value as Noted).left !== undefined || (value as Noted).undecided === true || typeof (value as Noted).serverUrl === 'string' && typeof (value as Noted).projectId === 'string');
+  && ((value as Noted).left !== undefined || typeof (value as Noted).serverUrl === 'string' && typeof (value as Noted).projectId === 'string');
 
 /** `earlier` once the repositories connected or left before Myco noted any are noted too. */
 interface NotedFolders { earlier?: true; folders: Record<string, Noted>; replaced?: Record<string, Replaced> }
@@ -61,9 +63,12 @@ function changeNoted(mycoHome: string, change: (noted: NotedFolders) => void): v
   if (JSON.stringify(noted) !== before) writePrivateFileAtomic(gitFoldersPath(mycoHome), `${JSON.stringify(noted)}\n`);
 }
 
+/** What to do about a record that cannot be read. */
+export const READABLE_AGAIN = 'Make the file readable, or delete it if no repository was moved';
+
 /** Refuse a decision that could not be kept: the record would still hold the one before it. */
 export function assertDecisionsReadable(mycoHome: string): void {
-  if (readNoted(mycoHome) === null) throw new Error(`${gitFoldersPath(mycoHome)} cannot be read, so Myco cannot keep this decision for when the folder is moved. Make the file readable, or delete it if no repository was moved`);
+  if (readNoted(mycoHome) === null) throw new Error(`${gitFoldersPath(mycoHome)} cannot be read, so Myco cannot keep this decision for when the folder is moved. ${READABLE_AGAIN}`);
 }
 
 /** The repository that was decided about last in the folder `identity`. */
@@ -104,7 +109,7 @@ function remoteOf(root: string): string | null | undefined {
   let remote: string | undefined;
   for (const line of config.split(/\r?\n/)) {
     const section = /^\s*\[([^\]]*)\]/.exec(line);
-    if (section !== null) remote = /^\s*remote\s+"(.*)"\s*$/i.exec(section[1]!)?.[1];
+    if (section !== null) remote = /^\s*remote(?:\s+"|\.)(.*?)"?\s*$/i.exec(section[1]!)?.[1];
     const url = remote === undefined ? null : /^\s*url\s*=\s*(.*)$/i.exec(section === null ? line : line.slice(section[0].length));
     if (url === null || urls.has(remote!)) continue;
     // Whole in quotes, or with none. Written in any other way it is not read here.
@@ -146,16 +151,16 @@ function mayBeSame(one: string | null, other: string | null): boolean {
 export function foundAt(root: string, mycoHome: string): 'same' | 'other' | 'first' | null {
   const id = gitFolderId(root), noted = readNoted(mycoHome);
   if (noted === null) return null;
-  const identity = canonicalRootIdentity(root), noteOfIt = id === null ? undefined : noted.folders[id];
-  // One that nothing was decided for before it was moved here is met as any other that comes to this folder.
-  const own = noteOfIt?.undecided === true && noteOfIt.root !== identity ? undefined : noteOfIt;
-  const last = own ?? lastAt(noted, identity);
-  if (last === undefined) return id !== null && noted.replaced?.[identity] !== undefined ? 'first' : null;
-  if ((last.left !== undefined && last.left.projectGone !== true) || last.root !== identity) return null;
+  const identity = canonicalRootIdentity(root), replaced = noted.replaced?.[identity];
+  const met = replaced?.undecided, own = id === null ? undefined : noted.folders[id], latest = lastAt(noted, identity), last = met ?? own ?? latest;
+  // One that was decided about in another folder is followed from there.
+  if (own !== undefined && own.root !== identity) return null;
+  if (last === undefined) return id !== null && replaced !== undefined ? 'first' : null;
+  if (met === undefined && (last as Noted).left !== undefined && (last as Noted).left!.projectGone !== true) return null;
   // The folder was made again, and has no repository yet.
   if (id === null) return last.within !== undefined && pathIsAbsent(path.join(root, '.git')) && ![null, last.within].includes(directoryId(root)) ? 'other' : null;
   const remote = remoteOf(root);
-  if (own !== undefined && own === lastAt(noted, identity)) return remote === undefined || own.remote === remote ? null : 'same';
+  if (met === undefined ? own !== undefined && own === latest : met.id === id) return remote === undefined || last.remote === remote ? null : 'same';
   return remote === undefined || last.remote === undefined || mayBeSame(last.remote, remote) ? 'same' : 'other';
 }
 
@@ -168,12 +173,9 @@ export function noteReplaced(root: string, at: number, mycoHome: string): void {
 /** Note the repository at `root` before anything is decided for it, so that the next one there is told from it. Caller holds the registry lock. */
 export function noteUndecided(root: string, mycoHome: string): void {
   const id = gitFolderId(root), identity = canonicalRootIdentity(root), facts = factsOf(root);
-  if (id !== null) changeNoted(mycoHome, (noted) => {
-    const { folders } = noted, from = folders[id]?.root;
-    // What it left held in the folder it came from is not of the next one there.
-    if (from !== undefined && from !== identity) noted.replaced = { ...noted.replaced, [from]: { at: Date.now(), key: crypto.randomUUID() } };
+  if (id !== null) changeNoted(mycoHome, ({ folders, replaced }) => {
     delete folders[id];
-    folders[id] = { root: identity, undecided: true, ...facts };
+    if (replaced?.[identity] !== undefined) replaced[identity].undecided = { id, ...facts };
   });
 }
 
@@ -184,9 +186,11 @@ export const replacedKey = (identity: string, mycoHome: string): string | null =
 export function noteDecision(root: string, decision: FolderDecision, mycoHome: string): void {
   const id = gitFolderId(root), identity = canonicalRootIdentity(root), facts = id === null ? undefined : factsOf(root);
   changeNoted(mycoHome, (record) => {
-    const noted = record.folders, here = Object.keys(noted).filter((one) => noted[one]!.root === identity);
-    for (const one of id !== null ? [id] : here) {
-      const was = noted[one], movedAt = was?.root === identity ? was.movedAt : undefined;
+    const noted = record.folders, replaced = record.replaced?.[identity], met = replaced?.undecided;
+    delete replaced?.undecided;
+    const here = Object.keys(noted).filter((one) => noted[one]!.root === identity);
+    for (const one of id !== null ? [id] : met === undefined ? here : [met.id]) {
+      const was: Partial<Noted> | undefined = met?.id === one ? { root: identity, ...met } : noted[one], movedAt = was?.root === identity ? was.movedAt : undefined;
       // The one that is there now is the last of its path.
       if (here.some((other) => other !== one)) delete noted[one];
       noted[one] = { root: identity, ...decision, movedAt, remote: facts?.remote === undefined ? was?.remote : facts.remote, within: facts === undefined ? was?.within : facts.within };
@@ -253,9 +257,10 @@ export function decidedBeforeMove(root: string, mycoHome: string): Noted | 'unav
   const noted = readNoted(mycoHome);
   if (noted === null) return 'unavailable';
   const before = noted.folders[id];
-  if (before === undefined || before.undecided === true) return null;
+  if (before === undefined) return null;
   const identity = canonicalRootIdentity(root);
   if (before.root !== identity) return gitFolderId(before.root) === id ? null : before;
+  if (noted.replaced?.[identity]?.undecided !== undefined) return before;
   const last = lastAt(noted, identity)!;
   return last.serverUrl === before.serverUrl && last.projectId === before.projectId && isDeepStrictEqual(last.left, before.left) ? null : before;
 }

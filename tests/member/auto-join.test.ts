@@ -878,6 +878,37 @@ describe('another repository in the folder of a connected one', () => {
     expect([sentTo('sess-letters'), sentTo('sess-held')]).toEqual([[project(first)!], []]);
   });
 
+  it('keeps apart what three of them hold that take turns in one folder, wherever each one joins', async () => {
+    const root = repository(repos(), 'work', 'https://github.com/acme/work.git'), aside = path.join(base, 'Aside'), other = path.join(repos(), 'other');
+    connect(root);
+    fs.mkdirSync(aside);
+    fs.renameSync(root, path.join(repos(), 'away'));
+    await prompt(path.join(repos(), 'away'), 'sess-away');
+    repository(repos(), 'work', 'https://github.com/me/diary.git');
+    await prompt(root, 'sess-diary');
+    fs.renameSync(root, path.join(aside, 'diary'));
+    repository(repos(), 'work', 'https://github.com/me/letters.git');
+    await prompt(root, 'sess-letters');
+    // The one that was put aside is met elsewhere, and joins there.
+    fs.renameSync(path.join(aside, 'diary'), other);
+    await prompt(other, 'sess-other');
+    await join(['--root', other]);
+    await join(['--root', root]);
+    expect(sentTo('sess-letters')).toEqual([project(root)!]);
+    // Back in its first folder, with the third one connected there meanwhile.
+    fs.renameSync(root, path.join(aside, 'letters'));
+    repository(repos(), 'work', 'https://github.com/me/notes.git');
+    await prompt(root, 'sess-notes');
+    fs.renameSync(root, path.join(aside, 'notes'));
+    fs.renameSync(path.join(aside, 'letters'), root);
+    await prompt(root, 'sess-letters-2');
+    fs.renameSync(root, path.join(aside, 'letters'));
+    fs.renameSync(path.join(aside, 'notes'), root);
+    await prompt(root, 'sess-notes-2');
+    expect([sentTo('sess-diary'), sentTo('sess-other'), sentTo('sess-letters-2'), sentTo('sess-notes'), sentTo('sess-notes-2')])
+      .toEqual([[], [project(other)!], sentTo('sess-letters'), [], []]);
+  });
+
   it.each([['was deleted', false], ['was moved', true]] as const)('is not connected when the Project of the one before, which %s, is there again', async (_, moved) => {
     const root = repository(repos(), 'work', 'https://github.com/acme/work.git'), away = path.join(repos(), 'away');
     connect(root);
@@ -892,8 +923,6 @@ describe('another repository in the folder of a connected one', () => {
     await join(['--root', root]);
     expect([project(root) === TEST_PROJECT_ID, sentTo('sess-new')]).toEqual([false, [project(root)!]]);
   });
-
-
 
   it('is told apart by its remote, and a new clone of the same one goes on as before', async () => {
     const cases: Array<[string | null, string | null, boolean]> = [
@@ -918,6 +947,12 @@ describe('another repository in the folder of a connected one', () => {
       expect(project(root), `${before} then ${after}`).toBe(kept ? TEST_PROJECT_ID : null);
       fs.rmSync(root, { recursive: true });
     }
+    // Git reads this older way to write a remote too.
+    const root = replace(null, null), config = path.join(root, '.git', 'config');
+    fs.appendFileSync(config, '[remote.origin]\n\turl = https://github.com/me/work.git\n');
+    expect(execFileSync('git', ['remote', 'get-url', 'origin'], { cwd: root, encoding: 'utf8' }).trim()).toBe('https://github.com/me/work.git');
+    await prompt(root, 'sess');
+    expect(project(root)).toBeNull();
   });
 
   it('is known by the remote the repository had last, and stays connected where Myco never noted one', async () => {

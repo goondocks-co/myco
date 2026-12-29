@@ -6,7 +6,7 @@
 import { canonicalRootIdentity } from '../utils/git-files.js';
 import { withFileLockSync } from '../utils/lifecycle-lock.js';
 import { clearLeft, clearPendingImport, dropJoinRequest, forgetAutoJoinState, listLeftRepositories, markLeft, readOptOutStatus, rootKeyFor, rootKeysFor } from './auto-join.js';
-import { decidedBeforeMove, earlierDecisionsDue, foundAt, gitFolderId, gitFoldersPath, noteDecision, noteEarlierDecisions, noteMovedHere, noteReplaced, noteUndecided, type FolderDecision } from './git-folders.js';
+import { decidedBeforeMove, earlierDecisionsDue, foundAt, gitFolderId, gitFoldersPath, READABLE_AGAIN, noteDecision, noteEarlierDecisions, noteMovedHere, noteReplaced, noteUndecided, type FolderDecision } from './git-folders.js';
 import { flushHeldCapture } from './held.js';
 import {
   acquireRegistryLock, deploymentUrl, disconnectRootBindings, listRegistryEntriesResult, readDeploymentMembershipResult, readRegistryEntryResult, REGISTRY_VERSION,
@@ -199,6 +199,6 @@ function follow(root: string, mycoHome: string, now: number): 'followed' | 'busy
 
 /** Why nothing is done in a moved repository now, and what to do about it. */
 export const movedBusyWords = (root: string, mycoHome: string): string => decidedBeforeMove(root, mycoHome) === 'unavailable'
-  ? `${gitFoldersPath(mycoHome)} cannot be read, so Myco cannot tell whether ${root} was kept out or connected elsewhere before it was moved. Make the file readable, or delete it if no repository was moved`
-  : foundAt(root, mycoHome) === 'other' ? `another repository is at ${root} now, and the connection of the one before cannot be ended right now. Try again`
+  ? `${gitFoldersPath(mycoHome)} cannot be read, so Myco cannot tell whether ${root} was kept out or connected elsewhere before it was moved. ${READABLE_AGAIN}`
+  : foundAt(root, mycoHome) === 'other' ? `another repository is at ${root} now, and the one before it cannot be disconnected right now. Try again`
   : `${root} was moved, and what was decided for it before cannot be read right now. Try again`;
