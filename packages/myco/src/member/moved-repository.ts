@@ -3,43 +3,71 @@
  * the same Project on the same server, and one that was left or kept out stays out.
  */
 import { canonicalRootIdentity } from '../utils/git-files.js';
-import { clearLeft, listLeftRepositories, markLeft, rootKeyFor } from './auto-join.js';
-import { gitFolderId, movedFrom, noteGitFolders } from './git-folders.js';
-import { acquireRegistryLock, disconnectRootBindings, listRegistryEntriesResult, readRegistryEntryResult, withRegistryLock, writeRegistryEntry } from './registry.js';
+import { clearLeft, listLeftRepositories, markLeft, readOptOutStatus, rootKeyFor } from './auto-join.js';
+import { decidedBeforeMove, gitFolderId, gitFoldersPath, noteDecision, noteEarlierDecisions, type FolderDecision } from './git-folders.js';
+import {
+  acquireRegistryLock, deploymentUrl, disconnectRootBindings, listRegistryEntriesResult, readDeploymentMembershipResult, readRegistryEntryResult, REGISTRY_VERSION,
+  withRegistryLock, writeRegistryEntry,
+} from './registry.js';
 
-/** Notes where every connected and kept-out repository is, for a machine that connected them before Myco noted it. */
+type LeftMark = Exclude<ReturnType<typeof listLeftRepositories>[number], { error: string }>;
+const leftMarks = (mycoHome: string): LeftMark[] => listLeftRepositories(mycoHome).filter((mark): mark is LeftMark => !('error' in mark));
+const leftDecision = (mark: LeftMark): FolderDecision => ({
+  left: { ...(mark.explicitJoinOnly ? { explicitJoinOnly: true } : {}), ...(mark.projectGone ? { projectGone: true } : {}) },
+  ...(mark.serverUrl === undefined ? {} : { serverUrl: mark.serverUrl }), ...(mark.projectId === undefined ? {} : { projectId: mark.projectId }),
+});
+
+/** Notes what was decided for every connected and kept-out repository, for a machine that did so before Myco noted it. */
 export function noteRepositoryFolders(mycoHome: string): void {
-  const roots = [...listRegistryEntriesResult(mycoHome).entries.map((entry) => entry.root),
-    ...listLeftRepositories(mycoHome).flatMap((mark) => 'error' in mark || mark.root === undefined ? [] : [mark.root])];
-  if (roots.length > 0) withRegistryLock(() => noteGitFolders(roots, mycoHome, { unnoted: true }), mycoHome);
+  withRegistryLock(() => noteEarlierDecisions([
+    ...listRegistryEntriesResult(mycoHome).entries.map(({ root, serverUrl, projectId }) => ({ root, decision: { serverUrl, projectId } })),
+    ...leftMarks(mycoHome).flatMap((mark) => mark.root === undefined ? [] : [{ root: mark.root, decision: leftDecision(mark) }]),
+  ], mycoHome), mycoHome);
 }
 
 /**
- * Bring what was decided for a repository to the folder it was moved to. `busy` where it was moved and that cannot be
- * read, or the registry is held: nothing may be captured there until what was decided for it is known. A folder that holds a decision of its own
- * keeps it, and the old folder keeps its decision too where another repository is there now.
+ * Bring what was decided for a repository to the folder it was moved to. `busy` where it was moved, or may have been, and
+ * that cannot be read now: nothing may be captured, joined or left there until it can. A folder with a decision of its
+ * own keeps it, and the old folder keeps its own too where another repository is there now.
  */
 export function followMovedRepository(root: string, mycoHome: string, now: number): 'followed' | 'busy' | 'none' {
-  if (movedFrom(root, mycoHome) === null) return 'none';
+  if (readRegistryEntryResult(root, mycoHome).status !== 'missing') return 'none';
+  const moved = decidedBeforeMove(root, mycoHome);
+  if (moved === null) return 'none';
+  if (moved === 'unavailable') return 'busy';
   const lease = acquireRegistryLock(mycoHome);
   if (!lease.acquired) return 'busy';
   try {
-    const before = movedFrom(root, mycoHome);
-    if (before === null || readRegistryEntryResult(root, mycoHome).status !== 'missing') return 'none';
-    const connected = readRegistryEntryResult(before, mycoHome);
-    if (connected.status === 'unavailable') return 'busy';
-    const marks = listLeftRepositories(mycoHome);
-    const left = marks.find((mark) => !('error' in mark) && mark.root !== undefined && canonicalRootIdentity(mark.root) === before);
-    const vacant = gitFolderId(before) === null;
-    if (connected.status === 'present') {
-      writeRegistryEntry({ ...connected.entry, root, displayRoot: undefined }, { mycoHome, locked: true });
-      if (vacant) disconnectRootBindings(before, mycoHome);
-    } else if (left !== undefined && !('error' in left)) {
-      markLeft(rootKeyFor(root, mycoHome), mycoHome, now, { locked: true, ...(left.explicitJoinOnly ? { explicitJoinOnly: true } : {}), ...(left.projectGone ? { projectGone: true } : {}),
-        repository: { root, serverUrl: left.serverUrl, projectId: left.projectId } });
+    if (readRegistryEntryResult(root, mycoHome).status !== 'missing') return 'none';
+    const decided = decidedBeforeMove(root, mycoHome);
+    if (decided === null) return 'none';
+    if (decided === 'unavailable') return 'busy';
+    const key = rootKeyFor(root, mycoHome), own = readOptOutStatus(key, mycoHome).status;
+    if (own === 'unavailable') return 'busy';
+    if (own === 'left') {
+      const identity = canonicalRootIdentity(root), mark = leftMarks(mycoHome).find((one) => one.root !== undefined && canonicalRootIdentity(one.root) === identity);
+      noteDecision(root, mark === undefined ? { left: { explicitJoinOnly: true } } : leftDecision(mark), mycoHome);
+      return 'none';
+    }
+    const { root: before, left, serverUrl, projectId } = decided, vacant = gitFolderId(before) === null;
+    const keepOut = (kept: NonNullable<FolderDecision['left']>): void => {
+      markLeft(key, mycoHome, now, { locked: true, ...kept, repository: { root, serverUrl, projectId } });
       if (vacant) clearLeft(rootKeyFor(before, mycoHome), mycoHome);
-    } else return marks.some((mark) => 'error' in mark) ? 'busy' : 'none';
-    noteGitFolders([root], mycoHome);
+    };
+    if (left !== undefined) { keepOut(left); return 'followed'; }
+    const there = readRegistryEntryResult(before, mycoHome), login = readDeploymentMembershipResult(serverUrl!, mycoHome);
+    if (login.status === 'unavailable' || (vacant && there.status === 'unavailable')) return 'busy';
+    // Signed out of the server it sent to: as for every other repository of that server, only a join connects it again.
+    if (login.status !== 'present') { keepOut({ explicitJoinOnly: true }); return 'followed'; }
+    const same = there.status === 'present' && there.entry.projectId === projectId && deploymentUrl(there.entry.serverUrl) === deploymentUrl(serverUrl!) ? there.entry : null;
+    writeRegistryEntry(same === null ? { ...login.membership, version: REGISTRY_VERSION, projectId: projectId!, root, joinedAt: now, updatedAt: now }
+      : { ...same, root, displayRoot: undefined }, { mycoHome, locked: true });
+    if (vacant) disconnectRootBindings(before, mycoHome);
     return 'followed';
   } finally { lease.lock.release(); }
 }
+
+/** Why nothing is done in a moved repository now, and what to do about it. */
+export const movedBusyWords = (root: string, mycoHome: string): string => decidedBeforeMove(root, mycoHome) === 'unavailable'
+  ? `${gitFoldersPath(mycoHome)} cannot be read, so Myco cannot tell whether ${root} was kept out or connected elsewhere before it was moved. Make the file readable, or delete it if no repository was moved`
+  : `${root} was moved, and what was decided for it before cannot be read right now. Try again`;

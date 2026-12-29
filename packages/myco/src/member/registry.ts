@@ -23,7 +23,7 @@ import { DEPLOYMENTS_DIRNAME } from './capture-credentials.js';
  */
 import { markLeft, rootKeyFor } from './auto-join.js';
 import { noteConnected, noteDisconnected, type EndedConnection } from './left-behind.js';
-import { noteGitFolders } from './git-folders.js';
+import { noteDecision, noteServerLeft } from './git-folders.js';
 import { pinLegacySpoolDestinationForProject } from './spool-migration-pin.js';
 import { clearJoinedProvisionLogouts } from './provision-record.js';
 import crypto from 'node:crypto';
@@ -743,7 +743,7 @@ export function writeRegistryEntry(entry: RegistryEntry, opts: { mycoHome?: stri
       else writePrivateFileAtomic(predecessor, JSON.stringify({ ...binding, version: REGISTRY_VERSION, root: displayRoot, displayRoot: undefined }) + '\n');
     }
     certifyCanonicalRegistry(mycoHome);
-    noteGitFolders([entry.root], mycoHome);
+    noteDecision(entry.root, { serverUrl: entry.serverUrl, projectId: entry.projectId }, mycoHome);
     return noteConnected(identity, deploymentUrl(entry.serverUrl), before, mycoHome);
   };
   return opts.locked ? write() : withRegistryLock(write, mycoHome);
@@ -1113,6 +1113,7 @@ export function removeDeploymentForLogout(serverUrl: string, tokenDigest: string
   for (const binding of bindings) pinLegacySpoolDestinationForProject(binding.projectId, mycoHome);
   beforeRemove?.();
   for (const binding of bindings) markLeft(rootKeyFor(binding.root, mycoHome), mycoHome, now, { explicitJoinOnly: true, locked: true, repository: { root: binding.displayRoot ?? binding.root, serverUrl } });
+  noteServerLeft((other) => deploymentUrl(other) === deploymentUrl(serverUrl), mycoHome);
   for (const binding of bindings) disconnectRootBindings(binding.root, mycoHome, serverUrl);
   certifyCanonicalRegistry(mycoHome);
   afterBindingsRemoved?.();

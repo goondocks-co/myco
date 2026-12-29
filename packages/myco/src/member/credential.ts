@@ -16,7 +16,7 @@ import { CREDENTIAL_FLAG, CREDENTIAL_SOURCES, ENV_JOIN_CODE, MEMBER_TOKEN_PATTER
 import { recordMissingMembership } from './no-membership.js';
 import { JOIN_CODE_REFUSALS, parseJoinCode } from './join-code.js';
 import { deploymentUrl, readRegistryEntryResult, registryConflictWords, type RegistryEntry } from './registry.js';
-import { followMovedRepository } from './moved-repository.js';
+import { followMovedRepository, movedBusyWords } from './moved-repository.js';
 import { admitMemberServerUrl, MEMBER_SERVER_URL_RULE } from './server-url.js';
 
 export { CREDENTIAL_FLAG, type CredentialSource };
@@ -130,7 +130,7 @@ export function resolveCredential(
     const moved = followMovedRepository(root, mycoHome, Date.now());
     if (moved === 'followed') lookup = read();
     if (moved === 'busy') {
-      stderr(`${root} was moved, and what was decided for it cannot be read right now — no capture this time`);
+      stderr(`${movedBusyWords(root, mycoHome)} — no capture this time`);
       return null;
     }
   }

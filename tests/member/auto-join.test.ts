@@ -34,6 +34,7 @@ import { autoJoinHold } from '@myco/member/auto-join-hook.js';
 import { noteRepositoryFolders } from '@myco/member/moved-repository.js';
 import {  } from '@myco-server-worker/ingest/parse.js';
 import { run as runMemberCli } from '@myco/cli/member.js';
+import { run as logout } from '@myco/cli/logout.js';
 import { memberRig, tempMycoHome, TEST_MACHINE_ID, type MemberRig } from './helpers/server.js';
 import { recordingFetch, runHelperHere, runHookWithHookRows as runHook } from './helpers/hooks.js';
 
@@ -555,5 +556,68 @@ describe('a repository whose folder is renamed or moved', () => {
     expect(requested()).toEqual([]);
     expect(readRegistryEntry(moved, mycoHome)).toMatchObject({ serverUrl: OTHER, projectId: 'proj_home', joinedAt: 5 });
     expect(readRegistryEntry(root, mycoHome)).toBeNull();
+  });
+
+  const OTHER = 'https://other.invalid';
+  const connect = (root: string, projectId = 'proj_home') => writeRegistryEntry({ version: REGISTRY_VERSION, projectId, serverUrl: OTHER, token: 'T'.repeat(43), root, machineId: TEST_MACHINE_ID, joinedAt: 5, updatedAt: 5 }, { mycoHome });
+  const member = async (...args: string[]): Promise<string> => {
+    const lines: string[] = [], say = (line: string) => { lines.push(line); };
+    const prior = process.exitCode;
+    try { await runMemberCli(args, { mycoHome, cwd: base, fetch: rig.fetch, stdout: say, stderr: say }); } finally { process.exitCode = prior ?? 0; }
+    return lines.join('\n');
+  };
+  /** Whether a hook at `root` captures nothing, asks for no join and leaves it unconnected. */
+  const untouched = async (root: string, sessionId: string): Promise<boolean> => {
+    await prompt(root, sessionId);
+    return !requested().includes(root) && listPending({ mycoHome, now: Date.now() }).length === 0 && readRegistryEntry(root, mycoHome) === null;
+  };
+  const repos = (name: string) => path.join(base, 'Repos', name);
+
+  it('is kept out whatever is decided for another repository at its old place', async () => {
+    const root = repository(repos(''), 'diary', null);
+    await member('leave', '--root', root);
+    const journal = moveTo(root, 'journal');
+    repository(repos(''), 'diary', null);
+    connect(root);
+    expect((await join(['--root', journal]))[0]).toMatchObject({ result: 'left' });
+    expect(await untouched(journal, 'sess-1')).toBe(true);
+    expect(readRegistryEntry(root, mycoHome)).toMatchObject({ projectId: 'proj_home' });
+  });
+
+  it('stays out in a folder that was kept out, and after the next move', async () => {
+    const vault = repository(repos(''), 'vault', null), work = repository(repos(''), 'work', null);
+    await member('leave', '--root', vault);
+    connect(work);
+    moveTo(vault, 'elsewhere');
+    expect(await untouched(moveTo(work, 'vault'), 'sess-1')).toBe(true);
+    expect(await untouched(moveTo(vault, 'cellar'), 'sess-2')).toBe(true);
+  });
+
+  it('is left where the folder it was in is left, or its server is signed out of, before it is met again', async () => {
+    const home = repository(repos(''), 'home', null), shed = repository(repos(''), 'shed', null);
+    connect(home);
+    connect(shed, 'proj_shed');
+    const house = moveTo(home, 'house'), barn = moveTo(shed, 'barn');
+    await member('leave', '--root', home);
+    expect(await untouched(house, 'sess-1')).toBe(true);
+    expect(await logout([OTHER], { mycoHome, cwd: base, fetch: rig.fetch, stdout: () => {}, stderr: () => {} })).toBe(true);
+    expect(readDeploymentMembership(OTHER, mycoHome)).toBeNull();
+    writeDeploymentMembership({ serverUrl: OTHER, token: 'U'.repeat(43), machineId: TEST_MACHINE_ID, joinedAt: 6, updatedAt: 6 }, { mycoHome });
+    expect(await untouched(barn, 'sess-2')).toBe(true);
+  });
+
+  it('is neither captured, joined nor left while what was decided for it cannot be read', async () => {
+    const root = repository(repos(''), 'diary', null), record = path.join(mycoHome, 'member', 'git-folders.json');
+    await member('leave', '--root', root);
+    const journal = moveTo(root, 'journal');
+    const held = fs.readFileSync(record, 'utf8');
+    fs.writeFileSync(record, '{');
+    expect(await untouched(journal, 'sess-1')).toBe(true);
+    for (const verb of ['join', 'leave']) expect(await member(verb, '--root', journal)).toContain(record);
+    // Another repository's connection leaves the damaged record as it is.
+    connect(repository(repos(''), 'other', null));
+    expect(fs.readFileSync(record, 'utf8')).toBe('{');
+    fs.writeFileSync(record, held);
+    expect(await untouched(journal, 'sess-2')).toBe(true);
   });
 });
