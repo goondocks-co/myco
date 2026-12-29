@@ -78,6 +78,6 @@ Any member can start these tasks without enabling the schedule. The project swit
 
 [Agent support varies](agents.md#what-agents-receive). **At session start**, a supported agent can receive the project id and the server's session-start instructions, when **Context for sessions** and the corresponding injection setting are on. Myco ships a standard text that tells the agent what Myco is and when to search and save; an administrator can replace it under **Settings › Advanced › What sessions are given**. It is shared across the server's projects.
 
-**During a turn**, relevant spores and plans can be served within a small shared budget. Where a person writes the prompt and Jev is set up, it chooses at most two, often none; otherwise closeness to the prompt chooses. Myco tracks what that session has already received. A planning prompt can also receive a reminder to save the plan. The controls are under **Settings › Advanced › What sessions are given**.
+**During a turn**, relevant spores and plans can be served within a small shared budget. Where Jev is set up it chooses at most two, often none. Without it, and in a session that another session started, closeness to the prompt chooses. Myco tracks what that session has already received. A planning prompt can also receive a reminder to save the plan. The controls are under **Settings › Advanced › What sessions are given**.
 
 **Through MCP**, an agent can search project knowledge, read sessions, plans and spores, save findings and plans, and ask for the code map. See [Agent tools](agent-tools.md).
