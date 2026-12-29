@@ -25,6 +25,7 @@ import { foldersAwaitingProject, listLeftRepositories } from '../member/auto-joi
 import { keptCaptureNext } from '../member/project-gone.js';
 import type { DetachedSpawn } from '../runtime/spawn-detached.js';
 import { deploymentUrl, listRegistryEntries, readRegistryEntry } from '../member/registry.js';
+import { signedInServerLines } from './signed-in-servers.js';
 import { detectedProvisionLines, provisionDetectedAgents, recordNoAgents, MemberRepairBusyError } from './member.js';
 import { legacyMigrationState } from '@myco/member/legacy-migration.js';
 import { legacyCaptureGuidance } from '@myco/cli/legacy-capture.js';
@@ -270,6 +271,7 @@ export async function run(args: readonly string[], deps: LoginDeps = {}): Promis
   const now = deps.now ?? Date.now;
   if (heldJoinsWait({ mycoHome, now: now() })) kickHelper({ projectId: JOIN_BUCKET, mycoHome, spawn: deps.spawn, now });
   if (deps.setupCapture) return true;
+  for (const line of signedInServerLines(mycoHome, now(), deps)) out(line);
   for (const line of disconnectedLines(code.serverUrl, mycoHome)) err(`  ${line}`);
   if (entries.length === 0) return true;
   await withSignInCapture({ fetch: deps.fetch, now, stdout: out }, async capture => {

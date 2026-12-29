@@ -11,6 +11,7 @@ import type { RequestBudget } from '../member/budget.js';
 import { forgetLeftBehind, leftBehind, leftBehindPath, type EndedConnection } from '../member/left-behind.js';
 import { readDeploymentIdentity } from '../member/legacy-confirmation.js';
 import { acquireRegistryLock, readDeploymentMembership, readRegistryEntryResult } from '../member/registry.js';
+import { PERSON_READS_ENV } from '../member/refresh-setup.js';
 import { memberRoutingIdentity } from '../member/routing.js';
 import { MemberSpool } from '../member/capture-observations.js';
 import { ServerClient, type FetchLike } from '../member/transport.js';
@@ -24,13 +25,13 @@ const DISMISS = 'myco cutover --dismiss-earlier-copies';
 export interface LeftBehindDeps {
   fetch?: FetchLike;
   env?: NodeJS.ProcessEnv;
-  /** Whether a person reads the output; by default, whether it is a terminal no agent's session is known to have opened. */
+  /** Whether a person reads the output; by default, whether it is a terminal no agent's session is known to have opened, or is shown on one by `myco update`. */
   terminal?: boolean;
 }
 
 /** Whether a person reads the output: a terminal, and not one an agent's session is known to have opened. */
 export const personReads = (deps: Pick<LeftBehindDeps, 'terminal' | 'env'>): boolean =>
-  deps.terminal ?? (process.stdout.isTTY === true && !startedByHookHost(deps.env ?? process.env));
+  deps.terminal ?? ((process.stdout.isTTY === true || (deps.env ?? process.env)[PERSON_READS_ENV] === '1') && !startedByHookHost(deps.env ?? process.env));
 
 /** What one earlier server and project still holds. */
 interface Remaining {

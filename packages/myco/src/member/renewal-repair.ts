@@ -21,7 +21,7 @@ export function refusedRenewals(mycoHome: string): DeploymentMembership[] {
 
 export interface RenewalRepairReport {
   /** What the person must do, for each membership that still cannot renew: the refusal stood, or became final. */
-  notices: string[];
+  notices: Array<{ serverUrl: string; notice: string }>;
   /** Deployments that gave no answer: the budget was spent, the registry was held, or the request did not land. */
   unchecked: string[];
 }
@@ -37,7 +37,7 @@ export async function repairRefusedRenewals(mycoHome: string, opts: { fetch?: Fe
     if (membership === null) continue;
     if (renewalRefused(membership) && status !== 'unauthorized') { report.unchecked.push(serverUrl); continue; }
     const notice = deliveryNotice(membership, opts.now());
-    if (notice !== null) report.notices.push(notice);
+    if (notice !== null) report.notices.push({ serverUrl, notice });
   }
   return report;
 }

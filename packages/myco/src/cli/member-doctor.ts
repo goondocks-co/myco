@@ -37,6 +37,7 @@ import { checkInstallation, checkAutomaticUpdate, checkMemberMcpResolution, chec
 import { envOf, homeOf, membershipProblem, openDeployment, rootOf, type MemberVerbDeps } from './deployment-reader.js';
 import type { WorkerServiceDeps } from './worker-service.js';
 import { readDefaultDeployment } from '../member/default-deployment.js';
+import { signedInServerLines } from './signed-in-servers.js';
 import { autoJoinIdentityIssues, listLeftRepositories, pendingImportHolds } from '../member/auto-join.js';
 import { pathIsAbsent } from '../member/store.js';
 import { listRunnerRecords, isLiveRunner } from '../runner/runner-registry.js';
@@ -486,7 +487,7 @@ export async function run(args: readonly string[], source: CredentialSource, dep
     ...projectChecks,
   ];
 
-  for (const line of doctorOutput(checks, { all: flags.includes('--all') })) out(line);
+  for (const line of doctorOutput(checks, { all: flags.includes('--all'), servers: signedInServerLines(homeOf(deps), (deps.now ?? Date.now)(), deps) })) out(line);
   if (notice !== null) out(notice);
   return !checks.some(check => check.status === 'fail');
 }

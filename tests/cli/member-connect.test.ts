@@ -146,7 +146,9 @@ describe('myco member join inside a repository', () => {
       remove('sent-0');
       expect(await status(at)).toEqual([`earlier:    ${dir} sent to ${WORK} before. 2 of your sessions are still there. ${NEXT}`]);
       remove('sent-1');
-      expect(await doctor(at)).toEqual([`  Earlier server: ${dir} sent to ${WORK} before. 1 of your sessions is still there. ${NEXT}`]);
+      // Signed in to both, a person's doctor lists each server too.
+      const signedIn = `  ${WORK}: no repository yet`;
+      expect(await doctor(at)).toEqual([signedIn, `  Earlier server: ${dir} sent to ${WORK} before. 1 of your sessions is still there. ${NEXT}`]);
       // Joining the same server again replaces nothing, so there is nothing new to say.
       out.length = 0;
       await runJoin(['https://s', '--project', readRegistryEntry(dir, home)!.projectId], at);
@@ -154,7 +156,7 @@ describe('myco member join inside a repository', () => {
       remove('sent-2');
       expect(await status(at)).toEqual([]);
       requests.length = 0;
-      expect([await status(at), await doctor(at)]).toEqual([[], []]);
+      expect([await status(at), await doctor(at)]).toEqual([[], [signedIn]]);
       expect(requests.filter(({ path }) => path === OWN_SESSION_COUNT_PATH)).toEqual([]);
     });
 
