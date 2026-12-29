@@ -9,7 +9,7 @@ import { hookVerdict, pluginVerdict, legacyRegistrationAt as at, type LegacyFind
 export { type LegacyLocationKind, type LegacyLocation, LEGACY_REGISTRATIONS, CLAUDE_PROJECT_MCP, type LegacyTarget, legacyTargets, type LegacyFinding, type LegacyScan, hookVerdict, pluginVerdict, type ScanOptions, scanLegacyRegistrations, mcpVerdict, type Verdict } from '@myco/member/legacy-registration-files.js';
 
 /** Write `content` over `file` atomically, keeping the file's mode. */
-export function rewriteKeepingMode(file: string, content: string): void {
+function rewriteKeepingMode(file: string, content: string): void {
   const mode = fs.statSync(file).mode & 0o7777;
   atomicWriteFileSync(file, content, { mode });
 }

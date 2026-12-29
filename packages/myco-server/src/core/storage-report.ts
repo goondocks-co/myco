@@ -9,9 +9,9 @@
  */
 import type { StorageAnswer, StorageFigure, StorageNotice, StorageSummary } from '@goondocks/myco-shared/storage-contract';
 import {
-  STORAGE_GROWTH_DAYS, STORAGE_GROWTH_MIN_DAYS, STORAGE_NOTICE_DAYS, STORAGE_PLAN_LIMITS, STORAGE_PROJECTS_NAMED,
+  STORAGE_GROWTH_DAYS, STORAGE_GROWTH_MIN_DAYS, STORAGE_NOTICE_DAYS, STORAGE_PLAN_LIMITS,
 } from '@goondocks/myco-shared/storage-terms';
-import { storageKind, storagePlan, storageUnknown, type StorageKind, type StoragePlan, type StorageUnknown } from '@goondocks/myco-shared/vocabulary';
+import { storageKind, storagePlan, type StorageKind, type StoragePlan, type StorageUnknown } from '@goondocks/myco-shared/vocabulary';
 import { sizeDaysBetween, type SizeDay } from '../db/maintenance/size-days.js';
 import { projectNames } from '../db/storage/project-names.js';
 import { MAX_BODY_BYTES } from '../ingest/body.js';

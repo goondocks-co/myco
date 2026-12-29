@@ -319,5 +319,5 @@ export const handleTombstoneSession = projectCommand('deleteSession', ({ params,
 
 /** A deletion job's progress: 404 unless the Project has deleted this session. */
 export const handleSessionDeletion = projectRead(dashboardPolicies.projects, sessionParam,
-  ({ db, key, now }) => sessionId => deletionProgress(db, key.projectId, sessionId, now),
+  ({ db, key }) => sessionId => deletionProgress(db, key.projectId, sessionId),
   deletion => deletion === null ? notFound() : ok({ deletion }));

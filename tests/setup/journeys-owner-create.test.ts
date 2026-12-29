@@ -20,7 +20,7 @@ import fs from 'node:fs';
 
 const OWNER_JOURNEY_TIMEOUT_MS = 60_000;
 
-const { bindingFile } = operatorState('cloudflare');
+const { } = operatorState('cloudflare');
 let root: string;
 let home: string;
 let project: string;

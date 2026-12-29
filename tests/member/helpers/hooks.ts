@@ -6,7 +6,6 @@
 import { spawnSync } from 'node:child_process';
 import { setBufferedStdin } from '@myco/hooks/read-stdin.js';
 import { HOOK_DISPATCH, type HookName } from '@myco/hooks/entry.js';
-import type { HookMainOptions } from '@myco/member/capture.js';
 import type { CredentialSource } from '@myco/member/credential.js';
 import { resolveMemberProjectRoot } from '@myco/member/credential.js';
 import { writeRegistryEntry, REGISTRY_VERSION, type RegistryEntry } from '@myco/member/registry.js';

@@ -19,7 +19,6 @@ import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { LifecycleLock } from '@myco/utils/lifecycle-lock.js';
 import { moveFileReplaceWriteThrough } from '@myco/utils/windows-atomic-replace.js';
-import { isProcessAlive, waitForProcessExit } from '@goondocks/myco-shared';
 const LOCK_HOLDER_CHILD_MODE = 'lock-holder-child';
 const TASK_LABEL_PREFIX = 'Myco-CI-Native-';
 const CHILD_TIMEOUT_MS = 15_000;
@@ -32,21 +31,6 @@ interface ContractScope {
   executable: string;
   scratch: string;
   taskLabel: string;
-}
-
-interface ChildProof {
-  executable: string;
-  argv: string[];
-  pid: number;
-}
-
-interface TaskCleanupManager {
-  uninstall(taskLabel: string): Promise<void>;
-  isInstalled(taskLabel: string): Promise<boolean>;
-}
-
-interface TaskCleanupRunner {
-  run(args: string[]): Promise<{ stdout: string; exitCode: number }>;
 }
 
 function assertAbsoluteWindowsPath(value: string, label: string): string {
@@ -76,10 +60,6 @@ export function assertWindowsNativeContractScope(scope: ContractScope): void {
   }
 }
 
-function windowsPathEqual(left: string, right: string): boolean {
-  return path.win32.resolve(left).toLowerCase() === path.win32.resolve(right).toLowerCase();
-}
-
 function assertCondition(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
 }
@@ -91,30 +71,6 @@ function spawnSelf(args: string[], env: NodeJS.ProcessEnv = process.env): ChildP
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,
   });
-}
-
-function spawnCapturedProcess(
-  executable: string,
-  args: string[],
-  cwd: string,
-): {
-  child: ChildProcess;
-  output: () => { stdout: string; stderr: string };
-} {
-  const child = spawn(executable, args, {
-    cwd,
-    env: process.env,
-    stdio: ['ignore', 'pipe', 'pipe'],
-    windowsHide: true,
-  });
-  let stdout = '';
-  let stderr = '';
-  child.stdout?.on('data', (chunk: Buffer) => { stdout += chunk.toString('utf8'); });
-  child.stderr?.on('data', (chunk: Buffer) => { stderr += chunk.toString('utf8'); });
-  return {
-    child,
-    output: () => ({ stdout, stderr }),
-  };
 }
 
 function waitForExit(child: ChildProcess, timeoutMs = CHILD_TIMEOUT_MS): Promise<void> {
@@ -132,19 +88,6 @@ function waitForExit(child: ChildProcess, timeoutMs = CHILD_TIMEOUT_MS): Promise
       resolve();
     });
   });
-}
-
-async function runJsonChild(args: string[], env: NodeJS.ProcessEnv): Promise<unknown> {
-  const child = spawnSelf(args, env);
-  let stdout = '';
-  let stderr = '';
-  child.stdout?.on('data', (chunk: Buffer) => { stdout += chunk.toString('utf8'); });
-  child.stderr?.on('data', (chunk: Buffer) => { stderr += chunk.toString('utf8'); });
-  await waitForExit(child);
-  if (child.exitCode !== 0) {
-    throw new Error(`child ${args[0] ?? 'unknown'} exited ${child.exitCode}: ${stderr}`);
-  }
-  return JSON.parse(stdout);
 }
 
 async function waitForReady(child: ChildProcess): Promise<void> {
@@ -201,51 +144,10 @@ function proveLongUnicodeReplacement(scratch: string): void {
   assertCondition(!fs.existsSync(namespacedSource), 'MoveFileExW replacement left the source behind');
 }
 
-function divergentChildEnvironment(scratch: string, name: string): NodeJS.ProcessEnv {
-  const poison = path.win32.join(scratch, `environment-${name}`);
-  const temp = path.win32.join(poison, 'Temp');
-  fs.mkdirSync(path.win32.toNamespacedPath(temp), { recursive: true });
-  const env: NodeJS.ProcessEnv = {
-    ...process.env,
-    HOME: path.win32.join(poison, 'Home'),
-    USERPROFILE: path.win32.join(poison, 'UserProfile'),
-    LOCALAPPDATA: path.win32.join(poison, 'LocalAppData'),
-    MYCO_HOME: path.win32.join(poison, 'MycoHome'),
-    TEMP: temp,
-    TMP: temp,
-  };
-  delete env.MYCO_LAUNCH_AGENTS_DIR;
-  return env;
-}
-
 async function forceTerminate(child: ChildProcess): Promise<void> {
   if (child.exitCode !== null || child.signalCode !== null) return;
   const exited = waitForExit(child);
   assertCondition(child.kill('SIGKILL'), `failed to force-terminate lock holder ${child.pid ?? 'unknown'}`);
-  await exited;
-}
-
-async function forceTerminateProcessTree(child: ChildProcess): Promise<void> {
-  if (child.exitCode !== null || child.signalCode !== null) return;
-  assertCondition(child.pid !== undefined, 'direct launcher probe has no process id');
-  const exited = waitForExit(child);
-  const taskkill = spawn('taskkill.exe', [
-    '/PID',
-    String(child.pid),
-    '/T',
-    '/F',
-  ], {
-    stdio: ['ignore', 'pipe', 'pipe'],
-    windowsHide: true,
-  });
-  let stderr = '';
-  taskkill.stderr?.on('data', (chunk: Buffer) => { stderr += chunk.toString('utf8'); });
-  await waitForExit(taskkill);
-  if (taskkill.exitCode !== 0
-    && child.exitCode === null
-    && child.signalCode === null) {
-    throw new Error(`taskkill failed for direct launcher ${child.pid}: ${stderr}`);
-  }
   await exited;
 }
 

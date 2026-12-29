@@ -17,7 +17,7 @@ import { validInstallMarker } from '../install/marker-reader.js';
 import { placeExecutable, readyExecutable, type ProgramProbe } from '../install/place-binary.js';
 import { stageBinary, pruneVersions, createBinaryUpdateDeps, type StageBinaryDeps } from '../upgrade/apply-binary.js';
 import { MAX_RELEASE_PAGES } from '../upgrade/release-resolver.js';
-import { assetName, githubHeaders, mycoReleasesApiUrl, resolveAssetRefs, resolveTargetTriple, type AssetRefs, type GitHubRelease } from '../upgrade/release-assets.js';
+import { githubHeaders, mycoReleasesApiUrl, resolveAssetRefs, resolveTargetTriple, type AssetRefs, type GitHubRelease } from '../upgrade/release-assets.js';
 import { installService, legacyRunnerTask, type ServiceRunner, servicePathEnv, servicePaths, uninstallService, type ServiceOutcome, type ServiceSpec, type WindowsTaskBackup } from '../server/service.js';
 import { chooseRelease, type HeldRelease, type ReleaseRefs } from '../upgrade/release-choice.js';
 import { heldReleaseWords, servedBounds, servedRelease, tooNewFor, type ServedBound, type ServedReleases } from './served-release.js';

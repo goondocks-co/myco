@@ -22,7 +22,7 @@ import { LOCAL_OWNER_NEXT } from '@goondocks/myco-shared/setup-guidance';
  */
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { GITHUB_APP_PERMISSIONS, githubAppAccess, ownerOf, type GitHubAppIdentity, type GitHubAppOwner } from '@goondocks/myco-shared/github-app';
-import { APP_NAME_MAX, defaultAppName as appNameFor, GITHUB_APP_INSTALLED_PATH, GITHUB_APP_SETUP_PATH, githubAppPages, INSTALL_WORDS, keyImportCommand, ownerWords } from '@goondocks/myco-shared/github-app-setup';
+import { APP_NAME_MAX, defaultAppName as appNameFor, GITHUB_APP_INSTALLED_PATH, GITHUB_APP_SETUP_PATH, INSTALL_WORDS, keyImportCommand, ownerWords } from '@goondocks/myco-shared/github-app-setup';
 import { installStep, keyImportStep, normalizeAppKey, proveAppKey } from './github-app-key.js';
 import { randomBytes } from 'node:crypto';
 import { hostname } from 'node:os';

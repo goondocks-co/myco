@@ -15,7 +15,7 @@ import type { ObjectSchema } from '@goondocks/myco-shared/contract';
 import { agentsListContract } from '@goondocks/myco-shared/agents-list-contract';
 import { decisionContract, savedDecisionsContract } from '@goondocks/myco-shared/decision-contract';
 import { storageContract } from '@goondocks/myco-shared/storage-contract';
-import { NO_OP, SERVED_TOOLS, UNSERVED_OPS, type ServedTool } from '../core/tool-catalogue.js';
+import { NO_OP, UNSERVED_OPS, type ServedTool } from '../core/tool-catalogue.js';
 import { administratorTool, projectChange, projectsTool, projectTool, type ToolOperation } from '../auth/operation-handler.js';
 import type { ToolChangeName } from '../core/tool-changes.js';
 import { handleAgent } from './tools/agent.js';

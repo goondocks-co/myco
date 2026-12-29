@@ -1,7 +1,7 @@
-import { isCompactionOrdinal, type SessionContextRequest } from '@goondocks/myco-shared/recall';
+import { isCompactionOrdinal } from '@goondocks/myco-shared/recall';
 import { HOOK_CONFIG } from '../hooks/hook-config.generated.js';
 import type { HookRun } from './capture.js';
-import { readSessionState, type SessionState } from './session-state.js';
+import { type SessionState } from './session-state.js';
 
 /**
  * Whether this session-start is the one a harness fires after compacting the

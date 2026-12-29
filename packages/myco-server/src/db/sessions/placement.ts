@@ -1,6 +1,6 @@
 import type { RelationalStore } from '../../core/adapters.js';
 import { jsonKeys } from '../ddl.js';
-import { read, readSet, write, type Bound } from '../index.js';
+import { read, readSet, write } from '../index.js';
 import type { CatchupFamily } from '../projections/family.js';
 import {
   CONTEXT_PLACEMENT_ANSWER_PHASE,

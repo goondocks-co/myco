@@ -32,7 +32,7 @@ const FIXTURES: Record<string, { payload: Record<string, unknown>; table: string
   error: { payload: { message: 'bad', data: { stack: 's' } }, table: null },
 };
 
-async function member(env: ReturnType<typeof sqliteEnv>, project = 'proj_1', machine = 'machine_1') {
+async function member(env: ReturnType<typeof sqliteEnv>, machine = 'machine_1') {
   return issueMemberToken(env.db, { memberId: `mem_${machine}`, machineId: machine }, Date.now());
 }
 
@@ -139,8 +139,8 @@ describe('kind catalogue', () => {
   it('refuses cross-project and unverified member references, and admits the same event after that member verifies an upload', async () => {
     const e = sqliteEnv();
     const t1 = await member(e);
-    const t3 = await member(e, 'proj_1', 'machine_3');
-    const t2 = await member(e, 'proj_2', 'machine_2');
+    const t3 = await member(e, 'machine_3');
+    const t2 = await member(e, 'machine_2');
     const key = await upload(e, t1.token, utf8('shared'), 'image/png');
     const shared = envelope({ eventId: uuid(50), sessionId: 'sess_3', kind: 'attachment', payload: { attachmentId: uuid(51), blob: key } });
     expect(await json(await worker.fetch(memberPost(t3.token, shared), e.env))).toEqual({ persisted: false, code: 'blob_absent', final: false, reason: `blob not present: ${key}` });
@@ -190,7 +190,7 @@ describe('kind catalogue', () => {
     expect(await json(await worker.fetch(memberPost(t.token, newer), e.env))).toEqual({ persisted: true, projected: true });
     expect(row()).toEqual({ prompt_id: uuid(91), updated_by: null, status: 'completed', content: 'two', event_id: uuid(95), updated_at: 3_000 });
     // A prompt another machine captured is refused as a plan's origin.
-    const t3 = await member(e, 'proj_1', 'machine_3');
+    const t3 = await member(e, 'machine_3');
     const foreign = envelope({ eventId: uuid(96), sessionId: 'sess_3', createdAt: 4_000, kind: 'plan', payload: { planKey: uuid(93), promptId: uuid(91), content: 'three' } });
     expect(await json(await worker.fetch(memberPost(t3.token, foreign), e.env))).toEqual({ persisted: false, code: 'identity_mismatch', final: true, reason: 'machine identity mismatch' });
   });
@@ -198,7 +198,7 @@ describe('kind catalogue', () => {
   it('binds continued rows to the first inserter\'s machine: another machine\'s token is refused on the session and the transcript, storing nothing — and updates a plan, a Project-shared row, keeping the first machine and recording its own credential', async () => {
     const e = sqliteEnv();
     const t1 = await member(e);
-    const t3 = await member(e, 'proj_1', 'machine_3');
+    const t3 = await member(e, 'machine_3');
     await worker.fetch(memberPost(t1.token, envelope({ eventId: uuid(80), kind: 'session.start', payload: { agent: 'claude-code' } })), e.env);
     const foreign = envelope({ eventId: uuid(81), kind: 'session.start', payload: { agent: 'codex' } });
     expect(await json(await worker.fetch(memberPost(t3.token, foreign), e.env))).toEqual({ persisted: false, code: 'identity_mismatch', final: true, reason: 'machine identity mismatch' });
@@ -247,7 +247,7 @@ describe('kind catalogue', () => {
   it('binds referenced prompts to the machine that owns their session: another machine\'s token cannot merge, time, join to, or parent onto them, and sees no oracle', async () => {
     const e = sqliteEnv();
     const t1 = await member(e);
-    const t3 = await member(e, 'proj_1', 'machine_3');
+    const t3 = await member(e, 'machine_3');
     const promptId = uuid(400);
     const own = envelope({ eventId: uuid(401), createdAt: 1_000, payload: { promptId, text: 'secret', origin: 'user' } });
     expect(await json(await worker.fetch(memberPost(t1.token, own), e.env))).toEqual({ persisted: true, projected: true });

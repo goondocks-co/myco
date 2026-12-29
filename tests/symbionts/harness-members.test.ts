@@ -160,6 +160,3 @@ it('keeps shared skills when a peer configuration cannot be inspected', async ()
   await memberCli(['provision', '--remove', 'copilot'], deps);
   expect(fs.existsSync(path.join(home, '.agents/skills/myco/SKILL.md'))).toBe(true);
 });
-
-const provision = (...args: string[]) => memberCli(['provision', ...args, '--server', 'https://myco.example'],
-  { cwd: scratch, mycoHome, env: {}, stdout: () => {}, stderr: () => {} });

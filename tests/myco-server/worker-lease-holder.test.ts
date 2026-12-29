@@ -115,7 +115,7 @@ describe('a renewal or an end is for the attempt it names', () => {
       r.e.sqlite.run('UPDATE agent_runs SET lease_expires_at=?', [now]);
       await commit(r.e.db, ...releaseRunsLapsedInUpdate(now));
     }
-    const read = async () => (await listRuns(r.e.db, SCOPE, now, 'mem_viewer')).rows[0]!;
+    const read = async () => (await listRuns(r.e.db, SCOPE, 'mem_viewer')).rows[0]!;
     const note = update === 'server' ? 'Stopped for a server update. The work starts again by itself.' : 'Stopped to update the machine it ran on. The work starts again by itself.';
     expect({ run: await read(), jobs: await running() }).toMatchObject({ run: { status: 'queued', failed: false, worker: null, stoppedNote: note }, jobs: 0 });
     expect(await r.route(mac, '/worker/lease', named)).toMatchObject({ held: false });

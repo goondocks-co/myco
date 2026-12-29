@@ -36,7 +36,7 @@ import { BUDGET_WINDOW_MS } from '../core/budget-policy.js';
 import { enabledCapabilities, type ProjectCapability } from '../core/settings.js';
 import { capabilityOf } from '../core/worker-selection.js';
 import { scheduleFor, scheduleLeaves, type ScheduleLeaves } from '../core/schedule-rules.js';
-import { decideTask, LATER_WAKE_SKIPS, readScheduleFacts, type ScheduleSkip } from '../core/schedule-decision.js';
+import { decideTask, LATER_WAKE_SKIPS, type ScheduleSkip } from '../core/schedule-decision.js';
 import { repositoryWorkerAvailable } from '../core/fleet-execution.js';
 import { repositoryFailureStreaks } from '../db/runs/repository-failures.js';
 import { projectsLastActivity } from '../db/sessions/statistics.js';

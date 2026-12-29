@@ -7,7 +7,7 @@ import { dispatchTask, claimNextRun } from '@myco-server-worker/core/harness.js'
 import { prepareWorkerRepository } from '@myco-server-worker/core/worker-repository.js';
 import { MAX_MAP_CONTENT_AGE_MS } from '@myco-server-worker/core/canopy-carry-forward.js';
 import { writeCanopyMap } from '@myco-server-worker/core/canopy.js';
-import { connectRepository, githubFixture, SOURCE_URL, UNSIGNED_APP, withApp } from './helpers/github-app.js';
+import { connectRepository, githubFixture, SOURCE_URL, withApp } from './helpers/github-app.js';
 import { applyRunUpdate } from '@myco-server-worker/db/runs/change.js';
 import { completeBudgetMigration } from '@myco-server-worker/db/meta/budget-activation.js';
 import { getRun } from '@myco-server-worker/db/runs/lifecycle.js';

@@ -171,7 +171,7 @@ describe('verified recovery artifacts', () => {
       expect([...snapshotObjectFacts(file, line => reports.push(line)).values()]).toContainEqual(expect.objectContaining({ sha256: part.blob_key }));
       expect(reports).toEqual([]);
       for (let wake = 0; wake < 10 && (await advanceSessionDeletions(f.source.db, now)).more; wake++) { /* drain */ }
-      expect(await deletionProgress(f.source.db, key.project_id, key.session_id, now)).toMatchObject({ state: 'complete', failure: null });
+      expect(await deletionProgress(f.source.db, key.project_id, key.session_id)).toMatchObject({ state: 'complete', failure: null });
       expect(f.source.sqlite.query('SELECT pack_id FROM session_packs').get()).toBeNull();
       expect(f.source.sqlite.query("SELECT key FROM registered_content_proofs WHERE source_kind='session-pack'").get()).toBeNull();
     } finally { f.cleanup(); }

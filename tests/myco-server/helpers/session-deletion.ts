@@ -17,6 +17,6 @@ export async function tombstoneSession(env: Pick<ServerEnv, 'db'> & Partial<Pick
   const accepted = await acceptSessionDeletion(env, scope, sessionId, by, nowMs, reason);
   if (accepted === null) return { applied: false, removed: 0, blobsFreed: 0, blobsLeft: 0 };
   await drainSessionDeletions(env, nowMs);
-  const finished = await deletionProgress(env.db, scope.projectId, sessionId, nowMs);
+  const finished = await deletionProgress(env.db, scope.projectId, sessionId);
   return { applied: true, removed: finished?.removed ?? 0, blobsFreed: finished?.blobsReleased ?? 0, blobsLeft: 0 };
 }

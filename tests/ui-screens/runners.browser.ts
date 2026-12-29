@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { renderMigrationFiles } from '@myco-server-worker/db/migrate.js';
 import { signSession, SESSION_COOKIE } from '@myco-server-worker/auth/owner/cookie.js';
 import { serve } from '@myco-server-worker/entry/bun.js';
-import { seedIdentities, OWNER, READER, MACHINES } from './fixture.ts';
+import { seedIdentities, OWNER, READER } from './fixture.ts';
 import { offeredHarness } from '../myco-server/helpers/offered-harness.ts';
 import { smallTapTargets } from './checks.ts';
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');

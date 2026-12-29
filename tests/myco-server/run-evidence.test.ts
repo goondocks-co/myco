@@ -89,7 +89,7 @@ describe('a large body leaves its row only after a verified copy', () => {
   it('keeps the row when the store does not return the bytes it was given', async () => {
     const { db, env } = fixture();
     const original = env.blobs.put.bind(env.blobs);
-    env.blobs.put = (async (key, value, options) => {
+    env.blobs.put = (async (key, _value, options) => {
       await original(key, new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode('other')); c.close(); } }), { ...options, size: 5, sha256: undefined });
       return { key, size: options?.size ?? 0, durable: true } as never;
     }) as typeof env.blobs.put;
@@ -122,9 +122,9 @@ describe('a run retires in pages, and its parent goes last', () => {
     await moveRunBodies(env, NOW);
     await pruneTerminalRuns(env.db, NOW, 10, 5, NOW);
     expect(db.query(`SELECT COUNT(*) AS n FROM agent_runs`).get()).toEqual({ n: 1 });
-    expect((await listRuns(env.db, SCOPE, NOW, 'viewer', { limit: 10 })).rows).toHaveLength(0);
+    expect((await listRuns(env.db, SCOPE, 'viewer', { limit: 10 })).rows).toHaveLength(0);
     expect(await getRun(env.db, SCOPE, 'run_1')).toBeNull();
-    expect(await getRunDetail(env.db, SCOPE, 'run_1', NOW, 'viewer')).toBeNull();
+    expect(await getRunDetail(env.db, SCOPE, 'run_1', 'viewer')).toBeNull();
     expect(await getRunSteps(env.db, SCOPE, 'run_1', undefined)).toBeNull();
     expect(await getRunCalls(env.db, SCOPE, 'run_1')).toBeNull();
     await expect(runInstructionBody(env, SCOPE, 'run_1')).rejects.toBeInstanceOf(RunNotFound);

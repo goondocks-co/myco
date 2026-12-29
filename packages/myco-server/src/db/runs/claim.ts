@@ -205,7 +205,7 @@ export async function getRunningRunForTask(db: RelationalStore, scope: ProjectKe
   return rows[0] ?? null;
 }
 
-export function ensureAgentWrite(db: RelationalStore, agent: AgentIdentity, now: number): Bound {
+export function ensureAgentWrite(agent: AgentIdentity, now: number): Bound {
   return agentIdentityWrite.bind(agent.id, agent.name, agent.provider, agent.model, agent.enabled ? 1 : 0, now, now);
 }
 
@@ -312,7 +312,7 @@ function runnerClaimGate(worker: WorkerPrincipal, now: number): { sql: string; p
 }
 
 export function claimedInputWrite(
-  db: RelationalStore, scope: ProjectKey, runId: string, dispatchedBy: string, input: ClaimedInput,
+  scope: ProjectKey, runId: string, dispatchedBy: string, input: ClaimedInput,
 ): Bound {
   return claimInputWrite.bind(input.instruction, JSON.stringify({ ...input.context, input_hash: input.inputHash, counts: input.counts, checkout: input.repository ?? null, preparationTimeoutMs: input.repository === undefined ? 0 : REPOSITORY_PREPARATION_TIMEOUT_MS }), scope.projectId, runId, dispatchedBy);
 }
@@ -453,7 +453,7 @@ const skippedRunWrite = write<readonly unknown[], { id: string }>({ name: 'runs.
        SELECT ?, ?, ?, ?, '${runStatus.key.skipped}', 0, ?, ?, ?
         WHERE NOT EXISTS (SELECT 1 FROM agent_runs WHERE project_id = ? AND id = ?)` });
 
-export function ensureAgentStatement(...args: Parameters<typeof ensureAgentWrite>): PreparedStatement { return prepareBound(args[0], ensureAgentWrite(...args)); }
+export function ensureAgentStatement(db: RelationalStore, ...args: Parameters<typeof ensureAgentWrite>): PreparedStatement { return prepareBound(db, ensureAgentWrite(...args)); }
 
 /**
  * Runs last in a claim's batch: the run is this attempt's, on this runner's lease, with the credential minted for it. A claim

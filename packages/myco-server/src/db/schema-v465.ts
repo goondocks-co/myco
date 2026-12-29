@@ -1,4 +1,4 @@
-import { reaching, type Reach, changing } from './schema-step.js';
+import { type Reach, changing } from './schema-step.js';
 /** Structured card fields are independent of searchable authored text. */
 export const V465_STATEMENTS = ['ALTER TABLE turn_cards ADD COLUMN fields TEXT'] as const;
 

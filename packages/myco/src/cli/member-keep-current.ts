@@ -180,7 +180,7 @@ export function keepCurrent(mycoHome: string, deps: { binaryFound?: (binary: str
         result.harnesses.push(waitingForLogout ? fact : scopedHarnessFact(fact, manifest, mycoHome, record.serverUrl, Date.now()));
       }
       if (result.harnesses.length === 0 || result.harnesses.some(fact => fact.state === 'ready' || fact.state === 'trust_required' || fact.state === 'held_elsewhere')) {
-        updateProvisionRecord(mycoHome, current => current === null || current.version === getPluginVersion() ? undefined : { ...current, version: getPluginVersion(), at: Date.now() }, { strict: true });
+        updateProvisionRecord(mycoHome, current => current === null || current.version === getPluginVersion() ? undefined : { ...current, version: getPluginVersion(), at: Date.now() });
       }
       rememberState(mycoHome, result, retiredSettingsProblems);
       return result;

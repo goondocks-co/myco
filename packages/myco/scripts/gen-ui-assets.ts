@@ -206,6 +206,7 @@ const INPUTS = [
   path.join(REPO_ROOT, 'packages/myco-server/package.json'),
   path.join(REPO_ROOT, 'package-lock.json'),
   path.join(REPO_ROOT, 'scripts/ensure-deps.ts'),
+  path.join(REPO_ROOT, 'tsconfig.base.json'),
   path.join(REPO_ROOT, 'tsconfig.json'),
   fileURLToPath(import.meta.url),
 ];

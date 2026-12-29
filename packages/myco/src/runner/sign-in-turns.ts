@@ -31,7 +31,7 @@ import { atomicWriteFileSync } from '../utils/atomic-write.js';
 import { LifecycleLock } from '../utils/lifecycle-lock.js';
 import { bootIdentity, ofThisBoot, processBirth } from '../utils/process-birth.js';
 import { sleep } from '../utils/sleep.js';
-import { endGroup, groupAlive, standing, stillOurs, witnessingStarts, type StartedAgent, type StartWitness } from './process-group.js';
+import { endGroup, standing, stillOurs, witnessingStarts, type StartedAgent, type StartWitness } from './process-group.js';
 
 /** The folder of these turns inside the machine's worker locks, apart from the locks that name a serving worker. */
 export const SIGN_IN_TURNS_DIRNAME = 'sign-ins';

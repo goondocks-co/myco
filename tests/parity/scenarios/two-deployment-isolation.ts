@@ -11,7 +11,7 @@ import { TOOL_REGISTRY } from '@myco-server-worker/mcp/registry.js';
 import { RUN_TOOL_REGISTRY } from '@myco-server-worker/mcp/run-surface.js';
 import { matchRoute, ROUTES, type Route } from '@myco-server-worker/routes.js';
 import { lit, MACHINE_ID, MEMBER_ID, SESSION_SECRET, memberHeadersFor, type ParityScenario, type ParityTarget } from '../harness.ts';
-import { browser, credentials, selectOwner } from '../clients/identity.ts';
+import { credentials, selectOwner } from '../clients/identity.ts';
 import { linkedMember, dispatch, takeRun, repository, runDetail } from '../clients/runs.ts';
 import { allowWorkerClaims, owner, putCapability, putSetting } from '../clients/requests.ts';
 import { transplantSecret } from '../historical-storage/sealed-secret.ts';

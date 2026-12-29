@@ -26,17 +26,6 @@ export const STORAGE_TABLES: readonly TableDeclaration[] = [
     sessionDeletion: { kind: 'none' },
   },
   {
-    table: 'backup_retention_state', owner: 'db/storage', key: ['slot'],
-    nature: 'local', scope: { kind: 'deployment' },
-    sessionDeletion: { kind: 'none' },
-  },
-  {
-    table: 'backup_week_heads', owner: 'db/storage', key: ['week'],
-    nature: 'derived', scope: { kind: 'deployment' },
-    derivation: { inputs: ['backups'], by: { kind: 'catchup', projection: 'backup_week_heads' } },
-    sessionDeletion: { kind: 'none' },
-  },
-  {
     table: 'backups', owner: 'db/storage', key: ['id'],
     nature: 'local', scope: { kind: 'deployment' },
     sessionDeletion: { kind: 'none' },

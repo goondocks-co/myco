@@ -184,7 +184,7 @@ export function resolveEmbedding(stored: StoredEmbedding, target: DeploymentTarg
 }
 
 /** One model whose vectors the index holds. */
-export interface HeldPartition { modelKey: string; label: string; dimensions: number | null }
+interface HeldPartition { modelKey: string; label: string; dimensions: number | null }
 
 export function heldPartition(modelKey: string): HeldPartition {
   const named = partitionModel(modelKey);

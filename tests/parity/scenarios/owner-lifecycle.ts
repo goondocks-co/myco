@@ -1,6 +1,6 @@
 import { expect } from 'bun:test';
 import { MACHINE_ID, MEMBER_ID, memberHeadersFor, type ParityScenario, type ParityTarget } from '../harness.ts';
-import { accountSession, browser, credentials, linkAccount, memberView, members, person, selectOwner, type Person } from '../clients/identity.ts';
+import { browser, credentials, memberView, members, person, type Person } from '../clients/identity.ts';
 
 interface OwnershipPreview {
   ownerMemberId: string | null;

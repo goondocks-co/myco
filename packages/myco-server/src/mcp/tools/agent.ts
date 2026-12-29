@@ -14,13 +14,13 @@ import type { ToolInput } from '../validate.js';
 
 const str = (v: unknown): string | undefined => (typeof v === 'string' && v.length > 0 ? v : undefined);
 
-export async function handleAgent(input: ToolInput, { db, key, now, viewer, content }: Pick<ToolReader, 'db' | 'key' | 'now' | 'viewer' | 'content'>): Promise<unknown> {
+export async function handleAgent(input: ToolInput, { db, key, viewer, content }: Pick<ToolReader, 'db' | 'key' | 'viewer' | 'content'>): Promise<unknown> {
   const op = input.op ?? 'runs';
 
   if (op === 'run') {
     const id = str(input.id);
     if (id === undefined) return { ok: false, op, error: 'id is required for op: run' };
-    const detail = await getRunDetail(db, key, id, now, viewer);
+    const detail = await getRunDetail(db, key, id, viewer);
     if (detail === null) return { ok: false, op, error: 'run not found' };
     try {
       const [instruction, reports, refusals] = await Promise.all([
@@ -43,6 +43,6 @@ export async function handleAgent(input: ToolInput, { db, key, now, viewer, cont
 
   const cursor = str(input.cursor);
   if (cursor !== undefined && decodeCursor(cursor) === null) return { ...failure('Invalid cursor; call myco_agent with op runs and no cursor to start again.'), op };
-  const page = await listRuns(db, key, now, viewer, { cursor, task: str(input.task), agentId: str(input.agent_id), limit: typeof input.limit === 'number' ? input.limit : 50 });
+  const page = await listRuns(db, key, viewer, { cursor, task: str(input.task), agentId: str(input.agent_id), limit: typeof input.limit === 'number' ? input.limit : 50 });
   return { ok: true, op, data: { runs: snake(page.rows), cursor: page.cursor } };
 }

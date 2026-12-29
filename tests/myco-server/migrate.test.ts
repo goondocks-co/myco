@@ -18,7 +18,7 @@ const shape = (sqlite: Database) =>
 const version = (sqlite: Database) => (sqlite.query(`SELECT value FROM schema_meta WHERE key='version'`).get() as any).value;
 const fresh = () => { const s = new Database(':memory:'); s.exec('PRAGMA foreign_keys = ON'); return s; };
 
-it('converges from a populated v1 database and leaves an already-current database unchanged', async () => {
+it('converges from v1 and the previous step and leaves a current database unchanged', async () => {
   const current = schemaSqlite(), fromV1 = fresh();
   try {
     expect(await applySchemaSteps(sqliteD1(current))).toEqual([]);
@@ -26,6 +26,9 @@ it('converges from a populated v1 database and leaves an already-current databas
     fromV1.query("INSERT INTO projects(project_id,name,created_at) VALUES('proj_1','one',0)").run();
     fromV1.query("INSERT INTO member_tokens(id,project_id,machine_id,token_hash,expires_at,revoked_at,bytes_written) VALUES('mt_1','proj_1','m','h',1,NULL,0)").run();
     await applySchemaSteps(sqliteD1(fromV1));
+    using previous = schemaSqlite({ through: SERVER_SCHEMA_VERSION - 1 });
+    await applySchemaSteps(sqliteD1(previous));
+    expect(shape(previous)).toEqual(shape(current));
     expect(shape(fromV1)).toEqual(shape(current));
     expect(version(fromV1)).toBe(String(SERVER_SCHEMA_VERSION));
     expect(fromV1.query('SELECT project_id,name FROM projects').all()).toEqual([{ project_id: 'proj_1', name: 'one' }]);

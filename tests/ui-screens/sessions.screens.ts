@@ -405,7 +405,6 @@ test.describe('Sessions', () => {
       try {
         await watch.navigate(() => openTable(page, viewport));
         await watch.navigate(() => openSession(page));
-        const sessionUrl = page.url();
         const tabs = page.getByRole('tablist', { name: 'What the session holds' });
         await tabs.getByRole('tab', { name: 'Agent activity' }).click();
         await expect(page).toHaveURL(/\?tab=activity$/);

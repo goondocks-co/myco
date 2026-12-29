@@ -37,7 +37,6 @@ import { bundleContentEnv } from '../core/archive-bundle.js';
 import { eventContent } from '../core/event-content.js';
 import { emit } from '../telemetry.js';
 import { sha256Hex } from '../hash.js';
-import { BACKLOG_CHAINED_WAKE_MS } from '../core/tick.js';
 import { type DocRecord } from '../content/document.js';
 import { addSetAside, setAsideCounts, type SetAsideCounts } from '../content/transcript-diagnostic.js';
 import { documentRecord } from '../content/document-records.js';
@@ -343,7 +342,7 @@ class SessionPublication {
     await this.publishQueued(queued);
     const placed = this.batch.writer.changed || this.continuationChanged || this.consumed.length > 0 || this.failedQueued.length > 0 || this.batch.writer.sealing().length > 0;
     if (leads && this.full && !placed) throw new DocumentFailure('document_pass_unaffordable');
-    const written = await this.batch.commit(this.batch.writer.changed || this.continuationChanged, 'live', this.now, (version) =>
+    await this.batch.commit(this.batch.writer.changed || this.continuationChanged, 'live', this.now, (version) =>
       liveGenerationHolderGuard(this.projectId, this.sessionId, doc.generation, version.key, version.sourceId), (versions) => this.frontier(versions));
     const fault = this.publications.find((publication) => publication.fault !== undefined)?.fault
       ?? this.failedQueued.find(row => row.error !== undefined)?.code;

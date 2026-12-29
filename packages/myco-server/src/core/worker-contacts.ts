@@ -10,7 +10,7 @@ import { lastContactAt, recentCapabilityRows, recentReportRows, retireWorkerCont
 import { fleetRows, removedRunnerRows, type RunnerFleetRow } from '../db/runners/fleet-rows.js';
 import type { AdmittedProjects } from '../read/scope.js';
 import { heldRun, runnerDisplay, type RunnerFleetRecord, type FleetRun, type RunnerAvailability } from '@goondocks/myco-shared/runner-fleet';
-import { MODEL_CATALOG_FRESH_MS, parseModelCatalog } from '@goondocks/myco-shared/execution-profile';
+import { MODEL_CATALOG_FRESH_MS } from '@goondocks/myco-shared/execution-profile';
 import { retiredRunnerHarness, retiredRunnerHarnessNotices } from '@goondocks/myco-shared/runner-fleet';
 import type { JudgedWork } from './agent-standing.js';
 import { runnerList, type AgentLists } from './agent-list.js';
@@ -143,7 +143,6 @@ function parseCapabilities(raw: unknown): string[] | null {
  * holds it.
  */
 export function runnerContactWrite(
-  db: RelationalStore,
   contact: { runnerId: string; machineId?: string | null; os?: string | null; version?: string | null; offers?: readonly ReportedHarness[]; capabilities?: readonly string[]; reason?: ContactOutcome; now: number },
   lease?: { projectId: string; runId: string; attemptId?: string },
   worker?: LeaseHolder,

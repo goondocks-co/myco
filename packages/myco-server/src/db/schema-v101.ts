@@ -1,4 +1,4 @@
-import { reaching, type Reach, changing } from './schema-step.js';
+import { type Reach, changing } from './schema-step.js';
 /** Dispatch boundary for revision-guarded spore resolution. */
 export const GUARD_ENABLED_AT = 'guard_enabled_at';
 

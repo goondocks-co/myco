@@ -13,10 +13,7 @@
  * A dispatch limit and a per-day ceiling answer differently, and the difference
  * is the point: a limit QUEUES, a ceiling REFUSES (`ceilingSkipId`).
  */
-import { repositoryFailureRead, type RepositoryFailureStreak } from '../db/runs/repository-failures.js';
 import { RUN_ID_PREFIX } from '../constants.js';
-import { REQUIRED_REPOSITORY_TASKS } from '@goondocks/myco-shared/repository';
-import { repositoryReady } from './repositories.js';
 import type { ServerEnv } from './adapters.js';
 import { AlreadyRunning, DispatchAdmissionRefused, dispatchPrepared, HARNESS_AGENT_ID, prepareDispatch, repositoryWorkerAvailable, type LaunchSpec } from './harness.js';
 import { buildTaskInput, inputBuilderFor } from './task-inputs.js';
@@ -24,13 +21,9 @@ import type { PowerState } from './power.js';
 import { ensureAgent } from '../db/runs/state.js';
 import { INPUT_UNCHANGED } from '../db/schedule-entry.js';
 import { recordSkipped } from '../db/runs/claim.js';
-import { taskFactsKey, taskRunFacts, type TaskRunFacts } from '../db/runs/task-facts.js';
-import { type ProjectCapability } from './settings.js';
-import { enabledCapabilitiesRead } from '../db/settings/admission.js';
-import { readSet } from '../db/index.js';
+import { taskFactsKey } from '../db/runs/task-facts.js';
 import { type TaskSchedule } from './jobs.js';
-import { declared } from './declared.js';
-import { admissionForTask, runTimeoutForTask } from './task-catalogue.js';
+import { runTimeoutForTask } from './task-catalogue.js';
 import { sessions_listProjects as listProjects } from '../read/catalog/sessions.js';
 import { classify, emit } from '../telemetry.js';
 import { schedulerState } from './scheduler-state.js';
@@ -43,9 +36,6 @@ export const decideTask = (env: ServerEnv, projectId: string, lastReceivedAt: nu
   leaves: Parameters<typeof decide>[6], now: number, facts?: ScheduleFacts, workerAvailable = (name: string) => repositoryWorkerAvailable(env, name, now),
   passOver?: ReadonlySet<ScheduleSkip>): Promise<ScheduleSkip | null> => decide(env, projectId, lastReceivedAt, task, schedule, state, leaves, now, facts, workerAvailable, passOver);
 import {
-  ACCELERATORS,
-  effectiveIntervalSeconds,
-  PRE_CONDITIONS,
   scheduledTasks,
   scheduleLeaves,
   type ScheduleLeaves,
@@ -186,7 +176,7 @@ export async function runScheduledTasks(env: ServerEnv, state: PowerState, now: 
         try {
           // A skip-overlap task's write refuses beside another live run of it: two wakes deciding at once write one row.
           const budget = runTimeoutForTask(task);
-          const outcome = await dispatchPrepared(env, prepared.prepared, {
+          await dispatchPrepared(env, prepared.prepared, {
             serverUrl, actor: CLOCK_ACTOR, ...input, ...(budget === null ? {} : { timeoutSeconds: budget }),
           }, now, { singleFlight: schedule.overlap === 'skip' });
           report.dispatched += 1;

@@ -1,7 +1,7 @@
 import { UNSIGNED_APP } from './github-app.js';
 import { MAX_PAYLOAD_BYTES } from '@myco-server-worker/ingest/envelope.js';
 import { type CardFields } from '@goondocks/myco-shared/turn-card';
-import { expect, it } from 'bun:test';
+import { expect } from 'bun:test';
 import type { RelationalStore, SecretWrappingKey } from '@myco-server-worker/core/adapters.js';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
 import { issueMemberToken } from './member-token.js';

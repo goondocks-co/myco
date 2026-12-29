@@ -29,7 +29,7 @@
  * Git command is granted, and a source run reads through its file tools.
  */
 import nodeFs from 'node:fs';
-const { accessSync, constants, mkdirSync, realpathSync, statSync, writeFileSync } = nodeFs;
+const { mkdirSync, realpathSync, writeFileSync } = nodeFs;
 import { delimiter, dirname, join } from 'node:path';
 import { isProgram } from '../../utils/is-program.js';
 import { execFileSync } from '@goondocks/myco-shared/child-process';

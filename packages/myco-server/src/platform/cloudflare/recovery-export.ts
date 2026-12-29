@@ -5,7 +5,7 @@
  * come from the Deployment's own bindings.
  */
 import type {
-  AttemptPart, ExportAnswer, PortFailure, ProducerPorts, RangeAnswer,
+  AttemptPart, PortFailure, ProducerPorts, RangeAnswer,
 } from '../../core/recovery-producer.js';
 import { PRODUCER_LIMITS, stagedSqlKey, TransientProducerFailure, type RecoveryAdmission } from '../../core/recovery-producer.js';
 import { readHostedRecoveryConfiguration, HOSTED_RECOVERY_CREDENTIAL_NAMES, STAGING_OBJECTS_DIRECTORY, stagingPath, type HostedRecoveryConfiguration } from '../../core/recovery-staging.js';

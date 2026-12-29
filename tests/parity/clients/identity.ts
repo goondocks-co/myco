@@ -64,7 +64,7 @@ export async function joinMember(target: IdentityTarget, options: { role?: 'admi
 }
 
 /** Links the GitHub account `sub` to a member as an admin does: the admin issues a key, the account confirms it signed in. */
-export async function linkAccount(target: IdentityTarget, memberId: string, sub: string, issuer = target.ownerHeaders(), login = 'parity'): Promise<Record<string, string>> {
+async function linkAccount(target: IdentityTarget, memberId: string, sub: string, issuer = target.ownerHeaders(), login = 'parity'): Promise<Record<string, string>> {
   const issued = await browser(target, `/api/members/${memberId}/link-github`, issuer, {});
   expect(issued.status).toBe(201);
   const session = await accountSession(target, sub, login);

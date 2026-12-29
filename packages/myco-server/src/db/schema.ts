@@ -51,6 +51,7 @@ import { EARLIER_PLANS_STEP, PLAN_CONTRIBUTORS_STEP } from './schema-steps-plan-
 import { REMOVED_PROJECTS_STEP } from './schema-steps-removed-projects.js';
 import { INVITED_NAMES_STEP } from './schema-steps-invited-names.js';
 import { INVITED_PROJECTS_STEP } from './schema-steps-invited-projects.js';
+import { RETIRE_BACKUP_RETENTION_STEP } from './schema-steps-retire-backup-retention.js';
 import { DECISION_USES_STEP } from './schema-steps-decision-uses.js';
 import { CAPTURE_FOLDERS_STEP } from './schema-steps-capture-folders.js';
 import { RUNNER_MACHINE_STEPS } from './schema-steps-runner-machine.js';
@@ -97,7 +98,7 @@ import { VNEXT_S2C_STEPS } from './schema-vNEXT-s2c.js';
 import { VNEXT_S6B_STEPS } from './schema-vNEXT-s6b.js';
 import { VNEXT_S2D_STEPS } from './schema-vNEXT-s2d.js';
 import { VNEXT_S4B2_STEPS } from './schema-vNEXT-s4b2.js';
-import { NEXT_S1C, VNEXT_S1C_STEPS } from './schema-vNEXT-s1c.js';
+import { VNEXT_S1C_STEPS } from './schema-vNEXT-s1c.js';
 import { VNEXT_S2C2_STEPS } from './schema-vNEXT-s2c2.js';
 import { VNEXT_S2E_STEPS } from './schema-vNEXT-s2e.js';
 import { V717, V717_RETIRES, V717_STATEMENTS, V717_REACHES } from './schema-v717.js';
@@ -2555,6 +2556,7 @@ export const SCHEMA_STEPS: readonly SchemaStep[] = [
   stamp(REMOVED_PROJECTS_STEP),
   stamp(INVITED_NAMES_STEP),
   stamp(INVITED_PROJECTS_STEP),
+  stamp(RETIRE_BACKUP_RETENTION_STEP),
 ];
 
 /** Every statement of every step, in application order. */

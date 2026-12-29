@@ -7,7 +7,7 @@ import { spentUsdSql, projectSpendSql, spendReadySql } from './admission.js';
 import { queueHeadSeek } from './queue.js';
 import { IN_FLIGHT_RUN_STATUSES } from '../run-statuses.js';
 import { curationDailyLimitSql, CURATION_DAILY_LIMIT_MAX } from '../../core/settings.js';
-import { capabilityOnSql, projectAcceptsWorkSql, effectiveBudgetSql, learningEnabledSql } from '../../db/settings/admission.js';
+import { capabilityOnSql, projectAcceptsWorkSql, effectiveBudgetSql } from '../../db/settings/admission.js';
 import { BUDGET_WINDOW_MS, seedForStage, reserveForStage } from '../../core/budget-policy.js';
 import { admissionForTask, CURATION_TASK, EXTRACTION_TASK } from '../../core/task-catalogue.js';
 import { CARD_TASK } from '@goondocks/myco-shared/turn-card';

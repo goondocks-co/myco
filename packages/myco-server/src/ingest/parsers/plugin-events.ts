@@ -20,8 +20,6 @@
 import { PROMPT_ORIGINS } from '@goondocks/myco-shared/member-protocol';
 import { CAPTURE_RULE_BUNDLES } from '@goondocks/myco-shared/capture-rules-data';
 import { toolResultDeclarationOf, toolResultFailed } from '@goondocks/myco-shared/tool-result';
-import { canonicalPromptId } from '@goondocks/myco-shared/prompt-identity';
-import { uuidv5 } from '../../hash.js';
 import {
   recordedPromptLabel, promptIdentity, parserContinuation, recordId, recordSource, legacyRecordId, lineTime, plansInText, str, TOOL_OUTPUT_PREVIEW_CHARS,
   type DerivedEvent, type Fidelity, type ParsedLine, type ParserInput, type TranscriptParser,

@@ -1,4 +1,3 @@
-import { parseSystemdCommand } from '@myco/member/unit-parsers.js';
 export { parseSystemdCommand } from '@myco/member/unit-parsers.js';
 import fs from 'node:fs';
 import os from 'node:os';

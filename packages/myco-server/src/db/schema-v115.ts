@@ -1,4 +1,4 @@
-import { retiring, type Retirement, reaching, type Reach, changing } from './schema-step.js';
+import { retiring, type Retirement, type Reach, changing } from './schema-step.js';
 import { TURN_QUIET_MS } from './schema-v110.js';
 
 /** The `schema-v110` triggers that derived card and learning state from the legacy content tables and the views. */

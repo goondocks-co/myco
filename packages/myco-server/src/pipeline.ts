@@ -530,7 +530,7 @@ export function createServer(deps: ServerDeps) {
       // lineage: every live row of it is revoked, the second holder's included — while the
       // presented row's issue falls inside the idle window. One issued earlier, from a backup or
       // a log, is refused like any other and ends nothing.
-      const replay = await detectLineageReplay(env.db, digest, now);
+      const replay = await detectLineageReplay(env.db, digest);
       const rotating = replay !== null && asksToRotate(matched?.route) && replay.issuedAt + MEMBER_LINEAGE_IDLE_MS > now;
       if (replay !== null) {
         const revoked = rotating ? (await revokeMemberLineage(env.db, replay.tokenId, now, LINEAGE_REPLAY_REVOKER)).revoked : 0;

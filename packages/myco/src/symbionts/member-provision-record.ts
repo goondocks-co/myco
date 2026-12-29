@@ -42,7 +42,7 @@ export function reconcileProvisionAgents(mycoHome: string, provision: Pick<Provi
       discoverAgents: before?.discoverAgents,
       ...retainedProvisionMetadata(before, agents),
     };
-  }, { strict: true });
+  });
 }
 
 type FolderLists = Record<string, string[]> | undefined;

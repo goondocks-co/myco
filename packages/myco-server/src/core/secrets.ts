@@ -7,7 +7,6 @@ import { recordDecisionKeyRemoval } from '../db/decision/holds.js';
 import { DECISION_KEY } from './decision/provider.js';
 import { credentialEnvFor, credentialKind, type HarnessCredentialKind } from '@goondocks/myco-shared/harness-providers';
 import type { CaptureMask, RelationalStore, SecretWrappingKey, ServerMask } from './adapters.js';
-import { emit } from '../telemetry.js';
 import { fromBase64, toBase64 } from '../base64.js';
 
 export { releaseHeldSecrets } from '../db/settings/secret-writes.js';

@@ -2,7 +2,7 @@ import { captureMask, maskFields } from './capture-mask.js';
 import { admitAgentLine, agentLineNotation, agentLineTaskState } from './agent-line.js';
 import { OPTIONAL_TEXT_BOUNDS, MAX_SPORE_ID_CHARS, MAX_SPORE_TAG_CHARS, MAX_FILE_PATH_CHARS, PROVENANCE_REF_MAX, COMMIT_REF_MIN_CHARS, COMMIT_REF_MAX_CHARS } from './spore-input-contract.js';
 import { runRefusal } from './run-tool-contract.js';
-import { SPORE_STATUSES, MAX_SPORE_CONTENT_BYTES, type ResolutionAction, type SporeProvenance, type SporeStatus } from './spores.js';
+import { SPORE_STATUSES, type ResolutionAction, type SporeProvenance, type SporeStatus } from './spores.js';
 import { consolidateSpores, resolveSpore, restoreSpore, type ResolveOutcome, type SporeExpectation } from '../db/spores/lifecycle.js';
 import { eraseSpore, type EraseOutcome } from '../db/spores/erase.js';
 import { importRefused, getSpore, insertSpore, repairImportedSporeSource } from '../db/spores/records.js';

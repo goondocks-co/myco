@@ -1,5 +1,5 @@
-import { MYCO_LAUNCHER_SUBSTRINGS, MYCO_MANAGED_MARKER, hasMycoManagedMarker, containsMycoLauncherReference } from '@myco/member/registration-ownership.js';
-export { MYCO_LAUNCHER_SUBSTRINGS, MYCO_MANAGED_MARKER, hasMycoManagedMarker, containsMycoLauncherReference } from '@myco/member/registration-ownership.js';
+import { hasMycoManagedMarker, containsMycoLauncherReference } from '@myco/member/registration-ownership.js';
+export { MYCO_MANAGED_MARKER, hasMycoManagedMarker, containsMycoLauncherReference } from '@myco/member/registration-ownership.js';
 import fs from 'node:fs';
 import path from 'node:path';
 

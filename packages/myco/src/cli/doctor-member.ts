@@ -14,7 +14,7 @@ import { getPluginVersion } from '@myco/version.js';
 import { fileURLToPath } from 'node:url';
 import { exportedServerUrl } from '@myco/member/diagnostics.js';
 import { resolveProjectRoot } from '@myco/project-root.js';
-import { resolveMycoHome, resolveMycoHomeWithSource, defaultMycoHome, readMachineHomePin, type MycoHomeSource } from '@myco/paths/home.js';
+import { resolveMycoHomeWithSource, defaultMycoHome, readMachineHomePin, type MycoHomeSource } from '@myco/paths/home.js';
 import { readRegistryEntry, readRegistryEntryResult, deploymentUrl } from '@myco/member/registry.js';
 import { soleDeploymentMembership } from '@myco/member/token-pairing.js';
 import { loadManifests } from '@myco/symbionts/detect.js';

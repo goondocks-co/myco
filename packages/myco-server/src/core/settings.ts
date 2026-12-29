@@ -9,13 +9,13 @@ import { rows, type Bound } from '../db/index.js';
 import { CURATION_DAILY_LIMIT_SETTING, type QuickJobsChoiceBody } from '@goondocks/myco-shared/settings-contract';
 import { BUDGET_LEAF, BUDGET_DEFAULT_USD, BUDGET_MINIMUM_USD } from './budget-policy.js';
 import { persistSettings, readEveryLeaf, readLeafValues, readSettingStates, readProjectEditor, projectCurationLimitSql, readCurationLimit, settingRevisions, observedRevisionPredicate, type SettingState } from '../db/settings/leaves.js';
-import { DEFAULT_OFF_CAPABILITIES, enabledCapabilitiesRead, projectWorkEnabled, readCapabilities, readCapabilityOn, readRetiredCapabilities, type EnabledCapability } from '../db/settings/admission.js';
+import { DEFAULT_OFF_CAPABILITIES, enabledCapabilitiesRead, readCapabilities, readCapabilityOn, readRetiredCapabilities, type EnabledCapability } from '../db/settings/admission.js';
 import type { EmbeddingSwitch } from './embedding/switch-store.js';
 import type { RelationalStore } from './adapters.js';
 import { folderRule, repositoryLabelRefusal, PROJECT_ID_PATTERN, ROOT_KEY_PATTERN } from '@goondocks/myco-shared/member-protocol';
 import { SERVER_AUTOMATIC, SERVER_CHANNEL, INSTRUCTIONS_TEMPLATE_MAX_BYTES, IMPORT_MAX_SESSIONS_MAX, IMPORT_WINDOW_DAYS_MAX } from '../constants.js';
 import { PROFILE_HARNESSES, REASONING_TIERS, isReasoningTier, modelRefusal, type ReasoningTier } from '@goondocks/myco-shared/execution-profile';
-import { TASK_EXECUTION_PROFILES, admissionForTask, isCurationPreview, OUTCOME_TASKS, RETAINED_TASKS, TITLING_TASK, EXTRACTION_TASK } from './task-catalogue.js';
+import { TASK_EXECUTION_PROFILES, OUTCOME_TASKS, RETAINED_TASKS, TITLING_TASK, EXTRACTION_TASK } from './task-catalogue.js';
 import { TASK_SCHEDULE } from './jobs.js';
 import { EMBEDDING_CATALOGUE, QUICK_JOBS_PROVIDERS, isEmbeddingProvider, quickJobsProvider, type DeploymentTarget } from '@goondocks/myco-shared/settings-contract';
 import {
@@ -23,7 +23,7 @@ import {
   type EmbeddingSelection, type EmbeddingSelectionLeaf, type StoredEmbedding,
 } from './embedding/policy.js';
 import { readSwitch } from './embedding/switch-store.js';
-import { SWITCH_STANDS_SQL, heldModels } from '../db/embeddings/switch.js';
+import { heldModels } from '../db/embeddings/switch.js';
 import { DEFAULT_SESSION_INSTRUCTIONS } from './session-instructions.js';
 
 /**

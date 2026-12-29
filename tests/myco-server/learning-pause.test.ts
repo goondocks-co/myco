@@ -5,7 +5,7 @@ import { runnerCredential, runnerWorker } from './helpers/worker-principal.js';
 import { offeredHarness } from './helpers/offered-harness.js';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
 import { issueMemberToken } from './helpers/member-token.js';
-import { claimNextRun, expireLeases } from '@myco-server-worker/core/harness.js';
+import { expireLeases } from '@myco-server-worker/core/harness.js';
 import { claimQueuedRun } from '@myco-server-worker/core/worker-claim.js';
 import { nextClaimable } from '@myco-server-worker/db/runs/queue.js';
 import { HARNESS_MEMBER_ID, WORKER_LEASE_MS } from '@myco-server-worker/constants.js';

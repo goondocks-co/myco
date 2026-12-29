@@ -63,10 +63,10 @@ import type { ProjectCursor } from '../db/runs/now.js';
 import type { ObjectSchema } from '@goondocks/myco-shared/contract';
 import type { RelationalStore, ServerEnv } from '../core/adapters.js';
 import type { DecisionRefusal } from './member-write-store.js';
-import { badRequest, objectBody, ok, type BodyForm, type DecodedBody } from '../api/scope.js';
+import { objectBody, ok, type BodyForm, type DecodedBody } from '../api/scope.js';
 import type { HeldRun } from '../db/runs/lifecycle.js';
 import { emit, refusal, type Refusal } from '../telemetry.js';
-import { controlAdmission, namedLease, namedRunner, runnerCaller, admittedAccount, admittedFor, admittedStore, admittedTelemetryKey, changeAdmission, runAdmission, toolProject, unrestrictedAdmission, protocolAdmission, type ProtocolAdmission, bootstrapAdmission, dashboardProject, administrationAdmission, captureAdmission, dashboardProjects, exchangeAdmission, creationAdmission, lookupDestination, machineAdmission, maintenanceAdmission, ownAdmission, placementAdmission, admittedProjects, callerProjects, projectKey, projectsAction, summaryViewer, validOperation, type AuthorizationDeclaration, type Authorized, type ProjectSet, type ReadScope } from './authorization.js';
+import { controlAdmission, namedLease, namedRunner, runnerCaller, admittedAccount, admittedFor, admittedStore, admittedTelemetryKey, changeAdmission, runAdmission, toolProject, unrestrictedAdmission, protocolAdmission, type ProtocolAdmission, bootstrapAdmission, dashboardProject, administrationAdmission, captureAdmission, dashboardProjects, exchangeAdmission, creationAdmission, lookupDestination, machineAdmission, maintenanceAdmission, ownAdmission, placementAdmission, admittedProjects, callerProjects, projectKey, projectsAction, summaryViewer, validOperation, type AuthorizationDeclaration, type Authorized } from './authorization.js';
 
 type MemberDeclaration = AuthorizationDeclaration & { transport: 'http' };
 const issuer = Symbol();
@@ -1073,7 +1073,7 @@ export function sporeOperation(serve: (machine: SporeMachine, body: DecodedBody)
 function contextMachine(db: RelationalStore, decision: Authorized, input: SessionInput, clock: () => number) {
   const { env, credential, timings } = input;
   const machine = projectMachine(db, decision, input);
-  const { projectId, machineId, memberId, now } = machine;
+  const { memberId, now } = machine;
   const { writer } = machineAdmission(decision);
   const guarded = { ...env, db };
   const later = () => ({ ...env, db: admittedStore(decision, clock) });

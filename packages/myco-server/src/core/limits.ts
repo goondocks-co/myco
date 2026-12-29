@@ -11,7 +11,7 @@
  * it is refused and reconsidered at the next wake (`scheduled-tasks.ts`).
  */
 import type { RelationalStore } from './adapters.js';
-import { HELD_BY_WORDS, type HeldBy } from '@goondocks/myco-shared/run-holds';
+import { type HeldBy } from '@goondocks/myco-shared/run-holds';
 
 import { settingTexts } from './settings.js';
 

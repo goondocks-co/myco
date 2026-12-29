@@ -42,7 +42,7 @@ async function measure(db: D1Database, session: string, events: number) {
   await advanceSessionDeletions(measured.db as never, NOW, 1);
   const stepReads = measured.reads();
   measured.reset();
-  await deletionProgress(measured.db as never, 'proj_1', session, NOW);
+  await deletionProgress(measured.db as never, 'proj_1', session);
   const progressReads = measured.reads();
   return { stepReads, progressReads, referenceReads, ownReads };
 }

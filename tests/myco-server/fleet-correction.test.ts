@@ -20,12 +20,12 @@ describe('fleet corrections', () => {
       const db = sqliteD1(sqlite);
       runner(sqlite, 'rn_history');
       const old = NOW - WORKER_CONTACT_RETENTION_MS - 1;
-      await commit(db, runnerContactWrite(db, { runnerId: 'rn_history', offers: OFFER, now: old }));
+      await commit(db, runnerContactWrite({ runnerId: 'rn_history', offers: OFFER, now: old }));
       sqlite.query(`DELETE FROM runner_contacts WHERE runner_id = 'rn_history'`).run();
       expect((await readWorkerFleet(db, { kind: 'unrestricted' }, NOW))[0]?.runnerDetails).toMatchObject({ display: 'Offline', lastSeenAt: old, awaitingReplacement: false });
       sqlite.query(`UPDATE runners SET registration_id = 'replacement_request' WHERE id = 'rn_history'`).run();
       expect((await readWorkerFleet(db, { kind: 'unrestricted' }, NOW))[0]?.runnerDetails).toMatchObject({ display: 'Offline', lastSeenAt: old, awaitingReplacement: true });
-      await commit(db, runnerContactWrite(db, { runnerId: 'rn_history', offers: OFFER, now: NOW }));
+      await commit(db, runnerContactWrite({ runnerId: 'rn_history', offers: OFFER, now: NOW }));
       expect((await readWorkerFleet(db, { kind: 'unrestricted' }, NOW))[0]?.runnerDetails).toMatchObject({ display: 'Online', lastSeenAt: NOW, awaitingReplacement: false });
     } finally { sqlite.close(); }
   });

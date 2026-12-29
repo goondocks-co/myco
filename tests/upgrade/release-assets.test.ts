@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'bun:test';
-import { resolveMycoVersions, resolveTargetTriple, resolveAssetRefs, assetName, pickRelease, parseSha256Sum, type GitHubRelease } from '@myco/upgrade/release-assets';
+import { resolveMycoVersions, resolveTargetTriple, resolveAssetRefs, pickRelease, parseSha256Sum, type GitHubRelease } from '@myco/upgrade/release-assets';
 
 describe('resolveTargetTriple and assetName', () => {
 

@@ -71,7 +71,7 @@ export const STRANGER: Pick<FixtureMember, 'githubSub' | 'login'> = { githubSub:
  * the shape a machine's id takes (`<login>_<8 hex>`). `key` is how the seed data
  * below refers to each; the pages never show the id.
  */
-export const MACHINES = [
+const MACHINES = [
   { key: 'studio', id: MACHINE_IDS.studio, member: OWNER, label: 'Ada’s studio Mac' },
   { key: 'buildbox', id: MACHINE_IDS.buildbox, member: READER, label: 'Lin’s build box' },
 ] as const;
@@ -501,7 +501,7 @@ export async function seedThroughServer(ctx: SeedContext): Promise<SeededFixture
     });
     return expectOk(res, `resolve ${repository.label}`);
   };
-  const [archived, closed] = REFUSED_REPOSITORIES;
+  const [archived] = REFUSED_REPOSITORIES;
   // One clone of old-site joins its project, an admin archives that project, and the next clone is turned away.
   const joined = await resolve(archived.machine, { ...archived, rootKey: 'd4e5f60718293a4b' });
   if (joined.persisted !== true) throw new Error(`resolve old-site: ${JSON.stringify(joined)}`);

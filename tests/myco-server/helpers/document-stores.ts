@@ -10,9 +10,6 @@ import { issueMemberToken } from './member-token.js';
 import { envelope, uuid,recordingLimiter } from './fixtures.js';
 import {serverEnvFromBindings} from '@myco-server-worker/platform/cloudflare/env.js';
 import { schemaD1Root, schemaSqlite } from './schema-template.js';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
 
 const storeTargets=new WeakMap<RelationalStore,DocumentTarget>();
 

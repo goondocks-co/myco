@@ -1,4 +1,4 @@
-import { reaching, type Reach, changing } from './schema-step.js';
+import { type Reach, changing } from './schema-step.js';
 const retiredLeaf = 'cortex.canopy.refresh.background_enabled';
 
 /** Preserve the map refresh switch's stored value and attribution before removal. */

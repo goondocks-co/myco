@@ -35,7 +35,7 @@ import {
   resolveLocalPaths,
   type LocalDeploymentRecord,
 } from '../server/local.js';
-import { withLocalDiagnosticStore,withCloudflareDiagnosticStore,localUnplacedContextRecords, cloudflareUnplacedContextRecords, hookPlacementStatusLine } from '../server/hook-placement-status.js';
+import { localUnplacedContextRecords, cloudflareUnplacedContextRecords, hookPlacementStatusLine } from '../server/hook-placement-status.js';
 import { localServiceSpec, startLocalService, type LocalLifecycleDeps } from '../server/local-lifecycle.js';
 import { keptArtifacts } from '../server/local-artifacts.js';
 import { carriedNative, carriedNativeIfAny, runLocalDeployment } from '../server/local-run.js';

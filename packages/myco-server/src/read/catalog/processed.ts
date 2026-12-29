@@ -23,4 +23,4 @@ async function processed_processedField(env: Pick<processed_import_ServerEnv, 'd
   return row;
 }
 
-export { type processed_ProcessedBodyKind, type processed_ProcessedTextKind, processed_isProcessedBodyKind, processed_processedField };
+export { type processed_ProcessedTextKind, processed_isProcessedBodyKind, processed_processedField };

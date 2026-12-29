@@ -9,7 +9,7 @@ export async function issueMemberToken(
   lineage: { predecessorId: string; lineageRoot: string; lineageStartedAt: number } | null = null, runtime: RuntimeClaims = NO_RUNTIME_CLAIMS,
   options: { rotates?: boolean } = {},
 ): Promise<{ token: string; tokenId: string; expiresAt: number }> {
-  const { statement, issued } = await mintWrite(db, member, nowMs,
+  const { statement, issued } = await mintWrite(member, nowMs,
     lineage === null ? { purpose: member.memberId === HARNESS_MEMBER_ID ? 'run' : 'person' } : { succeeds: lineage }, runtime, options);
   await prepareBound(db, statement).run();
   return issued;

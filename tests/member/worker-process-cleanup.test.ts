@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync, rmSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { driverFor } from '@myco/runner/drivers/registry.js';
-import { HARNESSES, offerable } from '@myco/runner/harnesses.js';
+import { HARNESSES } from '@myco/runner/harnesses.js';
 import { STOP_GRACE_MS } from '@myco/runner/process-group.js';
 import type { RunEvent } from '@myco/runner/events.js';
 import { processAlive } from '../support/process-alive.js';

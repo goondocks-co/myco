@@ -52,7 +52,7 @@ describe('served extraction coverage', () => {
       const first = await f.capture('session', 200);
       const tie = await f.capture('session', 200);
       const r = await f.run();
-      const [served] = await r.serve([first, tie]);
+      const [] = await r.serve([first, tie]);
       expect(await r.complete([first])).toEqual({ completed: true, covered: 1 });
       const hole = await f.capture('session', 100);
       const next = await f.run();
@@ -69,11 +69,11 @@ describe('served extraction coverage', () => {
     const f = await fixture();
     try {
       const a = await f.capture('session', 1);
-      const b = await f.capture('session', 2);
+      await f.capture('session', 2);
       const r = await f.run();
       const other = await f.run();
-      const [first] = await r.serve([a]);
-      const [second] = await other.serve([a]);
+      const [] = await r.serve([a]);
+      const [] = await other.serve([a]);
       await r.complete([a]);
       await other.complete([a]);
       expect(() => f.sqlite.run('UPDATE extraction_acks SET acknowledged_at=2')).toThrow('extraction acknowledgements are immutable');
@@ -89,7 +89,7 @@ describe('served extraction coverage', () => {
       const first = await f.run();
       const second = await f.run();
       for (const r of [first, second]) {
-        const [item] = await r.serve([row]);
+        const [] = await r.serve([row]);
         await r.complete([row]);
       }
       f.sqlite.run('DELETE FROM agent_runs WHERE id=?', [first.id]);

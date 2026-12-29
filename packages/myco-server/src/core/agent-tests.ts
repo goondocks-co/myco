@@ -228,5 +228,5 @@ export async function reportAgentTest(env: Pick<ServerEnv, 'db'>, runnerId: stri
   return { held: await reportTest(env.db, testId, runnerId, { done: report.done, state: report.state, approve, problem: failed?.problem ?? null,
     endsAt: now + WORKER_LEASE_MS, costUsd: !running && !report.done.includes('login') ? 0 : null }, now,
     // A runner does nothing else while it tests, so an accepted report is its contact.
-    [runnerContactWrite(env.db, { runnerId, now }), ...settled]) };
+    [runnerContactWrite({ runnerId, now }), ...settled]) };
 }

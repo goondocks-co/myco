@@ -143,7 +143,7 @@ describe('one instance speaks for a session', () => {
     fs.writeFileSync(later, `${instance} ${Date.now() - first.CLAIM_STALE_MS - 1000}`);
     expect(second.holdsSessionClaim('/repo', 'opencode', 'ses_later')).toBe(true);
     const held = fs.readFileSync(later, 'utf-8');
-    first.releaseSessionClaim('/repo', 'opencode', 'ses_later');
+    first.releaseSessionClaim('opencode', 'ses_later');
     expect(fs.readFileSync(later, 'utf-8')).toBe(held);
   });
 });

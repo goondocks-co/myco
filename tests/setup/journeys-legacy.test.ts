@@ -25,12 +25,11 @@ import { fakeFetch, freshJourney, snapshot } from './fixtures/journey-harness.js
 
 let root: string;
 let home: string;
-let project: string;
 let lines: string[];
 let errors: string[];
 const closers: (() => void | Promise<void>)[] = [];
 beforeEach(() => {
-  ({ root, home, project, lines, errors } = freshJourney());
+  ({ root, home, lines, errors } = freshJourney());
 });
 afterEach(async () => {
   for (const close of closers.splice(0)) await close();

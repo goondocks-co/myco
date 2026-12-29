@@ -71,9 +71,9 @@ async function everyRow(db: RelationalStore): Promise<Record<string, string[]>> 
 /** A run the Deployment dispatched to a runtime of its own, recorded as a dispatch records it, with the credential its launch would carry. */
 async function dispatched(db: RelationalStore, { projectId, task }: { projectId: string; task: string }): Promise<{ runId: string; token: string }> {
   const now = Date.now(), runId = `run_${crypto.randomUUID()}`;
-  const mint = await mintWrite(db, { memberId: HARNESS_MEMBER_ID, machineId: 'harness' }, now, { purpose: 'run' }, NO_RUNTIME_CLAIMS, { rotates: false });
+  const mint = await mintWrite({ memberId: HARNESS_MEMBER_ID, machineId: 'harness' }, now, { purpose: 'run' }, NO_RUNTIME_CLAIMS, { rotates: false });
   const recorded = await recordDispatch(db, { projectId }, { id: runId, agentId: HARNESS_AGENT_ID, task, provider: 'ollama', model: null, runContext: null, dispatchedBy: mint.issued.tokenId, startedAt: now },
-    { limits: NO_LIMITS, now, setup: [ensureMemberWrite(db, HARNESS_MEMBER_ID, now, 'member', 'harness runtime'), ensureAgentWrite(db, { id: HARNESS_AGENT_ID, name: HARNESS_AGENT_ID, provider: 'ollama', model: null, enabled: true }, now), mint.statement] });
+    { limits: NO_LIMITS, now, setup: [ensureMemberWrite(HARNESS_MEMBER_ID, now, 'member', 'harness runtime'), ensureAgentWrite({ id: HARNESS_AGENT_ID, name: HARNESS_AGENT_ID, provider: 'ollama', model: null, enabled: true }, now), mint.statement] });
   if (!recorded) throw new Error(`no ${task} run was recorded`);
   return { runId, token: mint.issued.token };
 }

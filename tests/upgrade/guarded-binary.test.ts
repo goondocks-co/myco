@@ -6,9 +6,8 @@ import path from 'node:path';
 import { updateBinary, type BinaryUpdateDeps } from '@myco/upgrade/guarded-binary.js';
 import { hasAdoptFailed } from '@myco/upgrade/adopt-failed.js';
 import { placeExecutable } from '@myco/install/place-binary.js';
-import { writeAutomaticUpdatePreference, writeInstallMarker, versionDir } from '@myco/install/managed-binary.js';
+import { writeAutomaticUpdatePreference, writeInstallMarker } from '@myco/install/managed-binary.js';
 import { LifecycleLock } from '@myco/utils/lifecycle-lock.js';
-import { assetName } from '@myco/upgrade/release-assets.js';
 import { bindSandboxChildHome, sandboxChildEnv } from '../../scripts/test-environment.ts';
 
 const from = '2.0.0-alpha.2';

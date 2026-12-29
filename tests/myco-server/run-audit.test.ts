@@ -77,7 +77,7 @@ describe('a run whose report carries no audit', () => {
     expect(await r.end(run.id)).toEqual({ ended: true, status: 'failed' });
     expect(r.row(run.id)).toEqual({ status: 'failed', error: RUN_CLOSE_AUDIT_ERROR, errorCode: 'report_without_audit' });
     expect(r.e.sqlite.query(`SELECT title FROM sessions WHERE session_id = 's1'`).get()).toEqual({ title: 'Add a retry to the runner' });
-    const detail = await getRunDetail(r.e.db, SCOPE, run.id, NOW + 10, 'mem_worker');
+    const detail = await getRunDetail(r.e.db, SCOPE, run.id, 'mem_worker');
     expect(detail?.run).toMatchObject({ errorCode: 'report_without_audit', result: 'failed_with_output' });
     expect(detail?.outcomeEvidence).toMatchObject({ hasReport: true, hasAudit: false, artifactPresent: true });
     // The rate is said where an administrator looks: the runs that ended without it, of the runs that owed it.

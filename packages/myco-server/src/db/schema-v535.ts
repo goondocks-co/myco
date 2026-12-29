@@ -1,4 +1,4 @@
-import { reaching, type Reach, changing } from './schema-step.js';
+import { type Reach, changing } from './schema-step.js';
 /** Publication retains terminal event holds and schedules transient retries independently. */
 export const V535_STATEMENTS: readonly string[] = [
   'ALTER TABLE publish_queue ADD COLUMN failure TEXT',

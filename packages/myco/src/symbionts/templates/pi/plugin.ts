@@ -1068,7 +1068,7 @@ function createPluginCaptureStore(options: PluginCaptureOptions) {
     return true;
   }
 
-  function releaseSessionClaim(directory: string, agent: string, sessionId: string): void {
+  function releaseSessionClaim(agent: string, sessionId: string): void {
     for (const [key, claimPath] of heldClaimPaths) {
       if (!claimPath.endsWith(`/${agent}-${sessionId}.lock`) && !claimPath.endsWith(`\\${agent}-${sessionId}.lock`)) continue;
       try {
@@ -2048,7 +2048,7 @@ export default function (pi: any) {
       cwd: session.cwd,
     });
     // A session resumed in a new Pi process takes the session at once.
-    releaseSessionClaim(session.cwd, AGENT, session.sessionId);
+    releaseSessionClaim(AGENT, session.sessionId);
   });
 
   pi.on("session_before_compact", async (_event: unknown, ctx: PiContext) => {

@@ -231,7 +231,7 @@ function curationStage(estimateKey?: string): PulledStage {
       return row === null ? null : { projectId, subject: curationSubject(projectId, row.cluster_key), key: row.cluster_key, observed: row.due_at };
     },
     build: (env, item) => buildCurationInput(env, item.projectId, item.key),
-    claimed: (db, item, input, run, now) => [curationClaimWrite.bind(now, input.counts!.material_bytes!, now, ...LEARNING_BACKOFF_MS, run.runId, item.projectId, item.key, item.projectId, run.runId, run.dispatchedBy),
+    claimed: (item, input, run, now) => [curationClaimWrite.bind(now, input.counts!.material_bytes!, now, ...LEARNING_BACKOFF_MS, run.runId, item.projectId, item.key, item.projectId, run.runId, run.dispatchedBy),
       curationDirtyWrite.bind(item.projectId, item.projectId, item.key, run.runId),
     ],
   };

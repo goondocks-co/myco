@@ -146,10 +146,10 @@ function writeProvisionRecord(mycoHome: string, record: Omit<ProvisionRecord, 'a
 
 type ProvisionUpdate = Omit<ProvisionRecord, 'at'> & { at?: number };
 
-export function updateProvisionRecord(mycoHome: string, update: (record: ProvisionRecord | null) => ProvisionUpdate, opts?: { strict?: boolean }): ProvisionRecord;
-export function updateProvisionRecord(mycoHome: string, update: (record: ProvisionRecord | null) => ProvisionUpdate | null | undefined, opts?: { strict?: boolean }): ProvisionRecord | null;
+export function updateProvisionRecord(mycoHome: string, update: (record: ProvisionRecord | null) => ProvisionUpdate): ProvisionRecord;
+export function updateProvisionRecord(mycoHome: string, update: (record: ProvisionRecord | null) => ProvisionUpdate | null | undefined): ProvisionRecord | null;
 /** Apply fresh record changes, deletion or no change under the record lease. */
-export function updateProvisionRecord(mycoHome: string, update: (record: ProvisionRecord | null) => ProvisionUpdate | null | undefined, opts: { strict?: boolean } = {}): ProvisionRecord | null {
+export function updateProvisionRecord(mycoHome: string, update: (record: ProvisionRecord | null) => ProvisionUpdate | null | undefined): ProvisionRecord | null {
   return withProvisionLock(mycoHome, () => {
     const before = readProvisionRecordStrict(mycoHome);
     const next = update(before);

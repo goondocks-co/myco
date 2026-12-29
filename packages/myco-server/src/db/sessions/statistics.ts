@@ -1,6 +1,6 @@
 import type { RelationalStore } from '../../core/adapters.js';
 import { jsonKeys } from '../ddl.js';
-import { read, readSet, write, type Bound } from '../index.js';
+import { read, readSet, write } from '../index.js';
 import { planStatusTotals } from '../plans/counts.js';
 import type { CatchupFamily } from '../projections/family.js';
 import { latestListedSessionReceipt } from './last-receipt.js';

@@ -1,5 +1,5 @@
 /** File-only ownership signals shared by observation and installation. */
-export const MYCO_LAUNCHER_SUBSTRINGS = [
+const MYCO_LAUNCHER_SUBSTRINGS = [
   '.agents/myco-run.cjs',
   '.agents/myco-hook.cjs',
   '.myco/launcher.cjs',

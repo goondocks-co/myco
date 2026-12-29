@@ -1,4 +1,3 @@
-import { expect } from 'bun:test';
 import { PROTOCOL_HEADER, SERVER_PROTOCOL } from '@myco-server-worker/constants.js';
 import type { ParityTarget } from '../harness.ts';
 import { owner } from '../clients/requests.ts';

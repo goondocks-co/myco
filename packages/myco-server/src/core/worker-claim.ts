@@ -50,15 +50,15 @@ async function claimWorkerRun(env: Pick<ServerEnv,'db'|'fleet'|'wrappingKey'|'se
   const capability=capabilityOf(candidate.task);
   const admission: WriteAdmission = {limits:await readDispatchLimits(env),now:claim.now,...(capability===null?{}:{capability}),
     budget:{...price,reserveUsd:reserveForStage(candidate.task),active:(await budgetActivation(db)).active},settingsGuard:claim.settingsGuard};
-  const mint=await mintWrite(db,{memberId:HARNESS_MEMBER_ID,machineId:'harness'},claim.now,{purpose:credentialPurpose.key.run},NO_RUNTIME_CLAIMS,{rotates:false,claim:workerCredentialGate(form,claim,admission)});
+  const mint=await mintWrite({memberId:HARNESS_MEMBER_ID,machineId:'harness'},claim.now,{purpose:credentialPurpose.key.run},NO_RUNTIME_CLAIMS,{rotates:false,claim:workerCredentialGate(form,claim,admission)});
   const dispatchedBy=mint.issued.tokenId;
-  const setup=[ensureMemberWrite(db,HARNESS_MEMBER_ID,claim.now,'member','harness runtime'),
-    ensureAgentWrite(db,{id:'myco-agent',name:'myco-agent',provider:claim.harness,model:null,enabled:true},claim.now),mint.statement] as const;
+  const setup=[ensureMemberWrite(HARNESS_MEMBER_ID,claim.now,'member','harness runtime'),
+    ensureAgentWrite({id:'myco-agent',name:'myco-agent',provider:claim.harness,model:null,enabled:true},claim.now),mint.statement] as const;
   const lease = { projectId: candidate.projectId, runId: candidate.id, attemptId: dispatchedBy };
-  const contact = runnerContactWrite(db, { runnerId: claim.worker.runnerId, reason: 'claimed', now: claim.now }, lease, claim.worker);
+  const contact = runnerContactWrite({ runnerId: claim.worker.runnerId, reason: 'claimed', now: claim.now }, lease, claim.worker);
   const claimStatement = workerClaimWrite(form,claim,admission,dispatchedBy);
   const row = await commitWorkerClaim(db, setup, claimStatement, [recordAttemptStatement({ projectId: candidate.projectId }, { runId: candidate.id, attemptId: dispatchedBy, worker: claim.worker, now: claim.now, price: admission.budget, agentVersion: claim.agentVersion ?? null }),
-    ...(claim.input === undefined ? [] : [claimedInputWrite(db, { projectId: candidate.projectId }, candidate.id, dispatchedBy, claim.input)]),
+    ...(claim.input === undefined ? [] : [claimedInputWrite({ projectId: candidate.projectId }, candidate.id, dispatchedBy, claim.input)]),
     ...(form.kind === 'pulled' ? form.pull.claimed?.(dispatchedBy) ?? [] : claim.queuedStageWrites?.(dispatchedBy) ?? []),
     reserveRecheck(dispatchedBy, claimedLogin(claim), claim.now),
     contact,
