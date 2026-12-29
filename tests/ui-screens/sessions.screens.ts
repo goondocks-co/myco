@@ -191,7 +191,7 @@ test.describe('Sessions', () => {
     test(`sessions table ${role} ${viewport} ${mode}`, async ({ browser }) => {
       const { context, page, watch } = await openPage(browser, { path: '/projects', viewport, mode, cookie: screensEnv(cookie) });
       try {
-        await watch.navigate(() => openTable(page, viewport));
+        await openTable(page, viewport);
         await expectTable(page, viewport);
         await page.waitForLoadState('networkidle');
         await expectFits(page, viewport);
@@ -208,8 +208,8 @@ test.describe('Sessions', () => {
       test.skip(!onFixture(), 'the session is the fixture’s');
       const { context, page, watch } = await openPage(browser, { path: '/projects', viewport, mode, cookie: screensEnv(cookie) });
       try {
-        await watch.navigate(() => openTable(page, viewport));
-        await watch.navigate(() => openSession(page));
+        await openTable(page, viewport);
+        await openSession(page);
         // The reading page is a link of its own: loaded directly, it reads the same.
         await page.reload();
         await expect(page.getByRole('heading', { level: 1 })).toHaveText(OUTCOME_TITLE);
@@ -275,15 +275,11 @@ test.describe('Sessions', () => {
       // Filtering is the server's: an agent the project has no sessions from empties the table, and Clear brings it back.
       await page.getByRole('button', { name: /^Agent: / }).click();
       await page.getByRole('combobox', { name: 'Search agent' }).fill('Cursor');
-      await watch.navigate(async () => {
-        await page.getByRole('option', { name: 'Cursor' }).click();
-        await expect(page).toHaveURL(/\?agent=cursor$/);
-      });
+      await page.getByRole('option', { name: 'Cursor' }).click();
+      await expect(page).toHaveURL(/\?agent=cursor$/);
       await expect(rows(page, 'desktop')).toHaveCount(1);
-      await watch.navigate(async () => {
-        await page.getByRole('button', { name: 'Clear search and filters' }).click();
-        await expect(page).toHaveURL(new RegExp(`/p/${project.projectId}/sessions$`));
-      });
+      await page.getByRole('button', { name: 'Clear search and filters' }).click();
+      await expect(page).toHaveURL(new RegExp(`/p/${project.projectId}/sessions$`));
       await expect(rows(page, 'desktop').first()).toBeVisible();
       await page.waitForLoadState('networkidle');
       await expectFits(page, 'desktop');
@@ -310,8 +306,8 @@ test.describe('Sessions', () => {
       test.skip(!onFixture(), 'the sessions are the fixture’s');
       const { context, page, watch } = await openPage(browser, { path: '/projects', viewport, mode: 'light', cookie: screensEnv('ownerCookie') });
       try {
-        await watch.navigate(() => openTable(page, viewport));
-        await watch.navigate(() => openSession(page));
+        await openTable(page, viewport);
+        await openSession(page);
         const tabs = page.getByRole('tablist', { name: 'What the session holds' });
         await expect(tabs.getByRole('tab')).toHaveText(['Conversation', 'Agent activity', 'Outcomes', /^Spores/, /^Plans/, 'Files', 'Family']);
 
@@ -348,17 +344,13 @@ test.describe('Sessions', () => {
 
         // A spore's row opens the spore.
         await tabs.getByRole('tab', { name: 'Spores' }).click();
-        await watch.navigate(async () => {
-          await spores.filter({ hasText: 'Fix' }).getByRole('link').click();
-          await expect(page).toHaveURL(/\/spores\/[^/?]+$/);
-        });
+        await spores.filter({ hasText: 'Fix' }).getByRole('link').click();
+        await expect(page).toHaveURL(/\/spores\/[^/?]+$/);
         await expect(page.getByText('A test that reserves a fixed port races the server’s ephemeral fallback', { exact: false }).first()).toBeVisible();
 
         // Plans: a session that wrote one lists it with its status words, filters by status and title, and opens it.
-        await watch.navigate(async () => {
-          await page.goto(new URL('/sessions', page.url()).href);
-          await expect(page.getByRole('heading', { level: 1, name: 'Sessions' })).toBeVisible();
-        });
+        await page.goto(new URL('/sessions', page.url()).href);
+        await expect(page.getByRole('heading', { level: 1, name: 'Sessions' })).toBeVisible();
         await openSession(page, PLAN_SESSION_TITLE);
         await tabs.getByRole('tab', { name: 'Plans' }).click();
         const plans = page.getByRole('list', { name: 'Plans' }).getByRole('listitem');
@@ -379,10 +371,8 @@ test.describe('Sessions', () => {
         await expect(plans).toHaveCount(1);
         await expectListState(page, viewport, 'session-plans-filtered');
 
-        await watch.navigate(async () => {
-          await plans.first().getByRole('link').click();
-          await expect(page).toHaveURL(/\/plans\/[^/?]+$/);
-        });
+        await plans.first().getByRole('link').click();
+        await expect(page).toHaveURL(/\/plans\/[^/?]+$/);
         await expect(page.getByRole('heading', { level: 1 })).toHaveText('One filter bar on every list page');
         expectQuiet(watch);
       } finally {
@@ -403,8 +393,8 @@ test.describe('Sessions', () => {
         await shoot(page, name, viewport, 'light', process.env.MYCO_ACTIVITY_SHOTS_DIR);
       };
       try {
-        await watch.navigate(() => openTable(page, viewport));
-        await watch.navigate(() => openSession(page));
+        await openTable(page, viewport);
+        await openSession(page);
         const tabs = page.getByRole('tablist', { name: 'What the session holds' });
         await tabs.getByRole('tab', { name: 'Agent activity' }).click();
         await expect(page).toHaveURL(/\?tab=activity$/);
@@ -416,10 +406,8 @@ test.describe('Sessions', () => {
         await expect(page.getByRole('combobox')).toHaveCount(0);
         await capture('session-activity-children');
 
-        await watch.navigate(async () => {
-          await events.filter({ hasText: 'Port allocation reviewed' }).getByRole('link').click();
-          await expect(page).toHaveURL(/\/sessions\/[^/?]+$/);
-        });
+        await events.filter({ hasText: 'Port allocation reviewed' }).getByRole('link').click();
+        await expect(page).toHaveURL(/\/sessions\/[^/?]+$/);
         await expect(page.getByRole('heading', { level: 1 })).toHaveText('Port allocation reviewed');
 
         await page.goto(new URL('/sessions', page.url()).href);
@@ -451,8 +439,8 @@ test.describe('Sessions', () => {
         await shoot(page, name, viewport, 'light');
       };
       try {
-        await watch.navigate(() => openTable(page, viewport));
-        await watch.navigate(() => openSession(page));
+        await openTable(page, viewport);
+        await openSession(page);
         // Its lead was never captured here: the one marker, under the heading and in the facts, with no link.
         await expect(page.locator('[data-started-by]')).toHaveText('Started by a session not in this Project');
         await expect(page.locator('[data-started-by]').getByRole('link')).toHaveCount(0);
@@ -475,10 +463,8 @@ test.describe('Sessions', () => {
         if (viewport === 'phone') await expect(track).toBeHidden(); else await expect(track).toBeVisible();
         await capture('session-family');
 
-        await watch.navigate(async () => {
-          await lineage.getByRole('link', { name: 'Port allocation reviewed' }).click();
-          await expect(page).toHaveURL(/\/sessions\/[^/?]+$/);
-        });
+        await lineage.getByRole('link', { name: 'Port allocation reviewed' }).click();
+        await expect(page).toHaveURL(/\/sessions\/[^/?]+$/);
         await expect(page.getByRole('heading', { level: 1 })).toHaveText('Port allocation reviewed');
         await expect(tabs.getByRole('tab', { name: 'Conversation' })).toHaveAttribute('aria-selected', 'true');
         await expect((await openAbout(page)).locator('[data-facts]').getByRole('link', { name: OUTCOME_TITLE })).toBeVisible();
@@ -500,15 +486,13 @@ test.describe('Sessions', () => {
       test.skip(!onFixture(), 'the sessions are the fixture’s');
       const { context, page, watch } = await openPage(browser, { path: '/projects', viewport, mode: 'light', cookie: screensEnv('ownerCookie') });
       const reopen = async (title: string) => {
-        await watch.navigate(async () => {
-          await page.goto(new URL('/sessions', page.url()).href);
-          await expect(page.getByRole('heading', { level: 1, name: 'Sessions' })).toBeVisible();
-        });
+        await page.goto(new URL('/sessions', page.url()).href);
+        await expect(page.getByRole('heading', { level: 1, name: 'Sessions' })).toBeVisible();
         await openSession(page, title);
       };
       try {
-        await watch.navigate(() => openTable(page, viewport));
-        await watch.navigate(() => openSession(page));
+        await openTable(page, viewport);
+        await openSession(page);
         const tabs = page.getByRole('tablist', { name: 'What the session holds' });
 
         // The commits it started and ended on, with the release check on the end commit it classified.
@@ -547,8 +531,7 @@ test.describe('Sessions', () => {
         await expectListState(page, viewport, 'session-outcomes-empty');
         await tabs.getByRole('tab', { name: 'Spores' }).click();
         await expect(page).toHaveURL(/\?tab=spores$/);
-        // Leaving the tab may cancel what it was still reading.
-        await watch.navigate(async () => { await tabs.getByRole('tab', { name: 'Conversation' }).click(); await expect(page).toHaveURL(/\/sessions\/[^/?]+$/); });
+        await tabs.getByRole('tab', { name: 'Conversation' }).click(); await expect(page).toHaveURL(/\/sessions\/[^/?]+$/);
         expectQuiet(watch);
       } finally {
         await context.close();
@@ -561,8 +544,8 @@ test.describe('Sessions', () => {
       test.skip(!onFixture(), 'the session is the fixture’s');
       const { context, page, watch } = await openPage(browser, { path: '/projects', viewport, mode: 'light', cookie: screensEnv('ownerCookie') });
       try {
-        await watch.navigate(() => openTable(page, viewport));
-        await watch.navigate(() => openSession(page));
+        await openTable(page, viewport);
+        await openSession(page);
         const box = page.getByRole('searchbox', { name: 'Search this session' });
         await expect(box).toBeVisible();
 
@@ -598,8 +581,8 @@ test.describe('Sessions', () => {
     test.skip(!onFixture(), 'the session is the fixture’s');
     const { context, page, watch } = await openPage(browser, { path: '/projects', viewport: 'desktop', mode: 'light', cookie: screensEnv('ownerCookie') });
     try {
-      await watch.navigate(() => openTable(page, 'desktop'));
-      await watch.navigate(() => openSession(page));
+      await openTable(page, 'desktop');
+      await openSession(page);
       const turn = await page.locator('[data-turn-row]').last().getAttribute('data-turn-row');
       await page.setViewportSize({ width: 1280, height: 420 });
       await page.goto(`${page.url().split('?')[0]}?turn=${turn}`);
