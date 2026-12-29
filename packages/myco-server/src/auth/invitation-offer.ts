@@ -17,7 +17,7 @@ export async function invitationOffer(db: RelationalStore, keyHash: string, role
   if (row === null) return null;
   const projects = JSON.parse(row.projects) as InvitedProject[];
   const shown = { role, text: SHARING_TEXT, terms: sharingTermsOf(row.terms), projects: projects.map(project => project.name) };
-  return { row, projects, shown, accept: (await sha256Hex(JSON.stringify([keyHash, shown.role, shown.text, shown.terms, shown.projects]))).slice(0, ACCEPT_CHARS) };
+  return { row, projects, shown, accept: (await sha256Hex(JSON.stringify([keyHash, shown.role, shown.text, shown.terms, projects]))).slice(0, ACCEPT_CHARS) };
 }
 
 /** Reads an invitation for whoever holds its key, and spends nothing. A key that opens nothing is told why, as joining would say it, and no more. */

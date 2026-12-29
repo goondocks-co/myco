@@ -176,10 +176,11 @@ describe('myco login', () => {
     out.length = 0;
     const hostile = ((input: RequestInfo | URL, init?: RequestInit) => rig.fetch(input as never, init).then(async response => {
       const body = await response.json() as Record<string, unknown>;
-      return Response.json(Array.isArray(body.projects) ? { ...body, projects: ['a\u001b[2Jb\r\u202ec'], terms: 'x\u001b]0;y\u0007\nz' } : body);
+      return Response.json(Array.isArray(body.projects) ? { ...body, projects: ['a\u001b[2Jb\r\u202ec'], terms: 'x\u001b]0;y\u0007\nz 👩\u200d💻' } : body);
     })) as typeof fetch;
     expect(await run([link], { ...deps(rig), fetch: hostile, ask: async () => 'n' })).toBe(false);
     expect([...out, ...err].join('\n')).not.toMatch(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u202e]/);
+    expect(out.join('\n')).toContain('z 👩\u200d💻');
     // Nor does a value to accept with that is not of its form: such an answer is not read at all.
     const styled = ((input: RequestInfo | URL, init?: RequestInit) => rig.fetch(input as never, init).then(async response => Response.json({ ...await response.json() as object, accept: '\u001b[31mred' }))) as typeof fetch;
     expect(await run([link], { ...deps(rig), fetch: styled, ask: undefined, terminal: false })).toBe(false);

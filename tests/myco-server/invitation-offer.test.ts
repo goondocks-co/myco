@@ -117,7 +117,9 @@ describe('what a new person accepts', () => {
     expect(none).toMatchObject({ joined: false, code: 'sharing_unaccepted' });
     expect(none.reason).toContain('myco update');
     for (const change of [() => r.setTerms('  Ask Dana first.  '), () => r.setTerms('https://example.com/terms'),
-      async () => { r.e.sqlite.run("UPDATE projects SET name = 'Renamed' WHERE project_id = 'proj_a'"); }, async () => { r.archive('proj_b'); }]) {
+      async () => { r.e.sqlite.run("UPDATE projects SET name = 'Renamed' WHERE project_id = 'proj_a'"); }, async () => { r.archive('proj_b'); },
+      // Another project of the same name in its place reads the same and is not the same.
+      async () => { r.archive('proj_a'); r.e.sqlite.run("UPDATE projects SET name = 'Renamed', archived_at = NULL WHERE project_id = 'proj_b'"); }]) {
       const before = await acceptOf(r.e.db, invited.key);
       await change();
       expect(await join(before)).toMatchObject({ joined: false, code: 'sharing_changed' });

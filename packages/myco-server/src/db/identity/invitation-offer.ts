@@ -26,7 +26,7 @@ export interface Offer {
   projects: readonly InvitedProject[];
   /** What is kept with the person who accepts it. */
   shown: SharingAnswer & { role: MemberRole; projects: readonly string[] };
-  /** Stands for exactly `shown`, on this one invitation. */
+  /** Stands for exactly `shown` and the Projects behind its names, on this one invitation: two Projects may share a name. */
   accept: string;
 }
 
