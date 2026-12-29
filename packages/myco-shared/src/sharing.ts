@@ -10,27 +10,26 @@ export const SHARING_TEXT: readonly SharingPart[] = [
   {
     title: 'What your computer sends',
     points: [
-      'For each repository connected to this server: your prompts, your agent’s replies, what its tools did, the full session transcript, images you attach, the start of text files your prompts name, plans, and the folder, branch and commit you worked in. Earlier sessions from that repository can be sent too.',
-      'For a repository it finds but has not connected: the folder’s name, the names of up to three folders around it, its Git address and how many sessions are waiting, so it can be connected.',
-      'About the computer itself: its name, its operating system, its Myco version and settings, which coding agents are set up on it and when they last ran.',
-      'Myco hides the secrets it recognizes in text before sending. It can miss some, and it does not look inside images.',
+      'From connected repositories: your prompts, replies, tool activity, transcripts, attached images, text files your prompts name, plans, and the folder, branch and commit. Earlier sessions can be included.',
+      'From other repositories it finds: folder names, the Git address and how many sessions are waiting.',
+      'About the computer: its name, system, Myco version and settings, and when its coding agents ran.',
+      'Myco hides secrets it recognizes in text. It can miss some, and it does not check images.',
     ],
   },
   {
     title: 'Who can read it',
     points: [
-      'Everyone in the project and this server’s administrators: your conversations with their images, files and plans, their summaries, what your agent’s tools did, and what Myco learned from them.',
-      'Everyone on this server: your name.',
-      'This server’s administrators: your computers, and that you worked in a repository of a project you are not in. Any other repository your computer found but has not connected is listed to you alone.',
-      'Only you, in Myco: your raw transcripts. Whoever runs the server controls where they are stored.',
-      'The computers that do Myco’s work for this server, the AI services it uses, and outside agents an administrator gives access to a project.',
+      'People in the project and administrators: your sessions, and what Myco learned from them.',
+      'Administrators also see your computers, and when you work in a project you are not in.',
+      'Myco shows raw transcripts only to you, but whoever runs the server can reach the stored files.',
+      'The AI services, computers and outside agents this server works with.',
     ],
   },
   {
     title: 'If you stop',
     points: [
-      'Run `myco member leave` in a repository to stop sending it, or `myco logout <address>` to sign this computer out.',
-      'What you sent stays with the project. You can delete sessions that are only yours on this server’s pages while you are in the project; afterwards, ask an administrator. What Myco already learned from them stays.',
+      '`myco member leave` stops a repository. `myco logout <address>` signs this computer out.',
+      'What you sent stays. Delete sessions that are only yours before you leave a project, or ask an administrator afterwards. What Myco learned stays.',
     ],
   },
 ];
