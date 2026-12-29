@@ -180,7 +180,11 @@ describe('a member of a loopback http native Deployment', () => {
   it('registry: joins with `myco login`, captures a session, and answers search and stats', async () => {
     const m = machine();
     const invite = await invitation(false);
-    const login = await cli(m, ['login', invite.code]);
+    // Nobody can be asked: the command shows what joining shares and joins only with the value it printed.
+    const shown = await cli(m, ['login', invite.code]);
+    expect({ signedIn: shown.status === 0, joined: query('SELECT used_at FROM enrollment_authorities WHERE used_at IS NOT NULL') }).toEqual({ signedIn: false, joined: null });
+    const accept = /--accept ([0-9a-f]+)/.exec(shown.stderr)![1]!;
+    const login = await cli(m, ['login', invite.code, '--accept', accept]);
     expect(login.status).toBe(0);
     const db = new Database(databasePath);
     try { await enterProjects(sqliteRelationalStore(db), readDeploymentMembership(loopback, m.home)!.memberId!, PROJECT); } finally { db.close(); }

@@ -16,7 +16,7 @@ export const REFUSAL_SUBJECT = {
   link_requires_admin: 'deployment',
   quota: 'credential', no_machine_identity: 'credential', refresh_too_early: 'credential', lineage_expired: 'credential', non_rotating: 'credential',
   enrollment_unknown: 'credential', enrollment_used: 'credential', enrollment_expired: 'credential', enrollment_revoked: 'credential',
-  identity_claimed: 'credential', enrollment_no_project: 'credential', run_scope: 'credential', no_run: 'credential',
+  identity_claimed: 'credential', enrollment_no_project: 'credential', sharing_unaccepted: 'credential', sharing_changed: 'credential', run_scope: 'credential', no_run: 'credential',
   project_mismatch: 'credential', not_admin: 'credential',
   clock_skew: 'clock',
   record_identity_scheme_unsupported: 'server-version',

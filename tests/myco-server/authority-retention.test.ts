@@ -13,6 +13,7 @@ import type { ServerEnv } from '@myco-server-worker/core/adapters.js';
 import { catchUpProjections } from '@myco-server-worker/db/projections/catchup.js';
 import { ENROLLMENT_RETENTION_MS, IDENTITY_LINK_RETENTION_MS, reclaimFinishedAuthorities } from '@myco-server-worker/db/identity/authority-retention.js';
 import { sqliteRelationalStore } from '@myco-server-worker/platform/bun/sqlite.js';
+import { acceptOf } from '../helpers/accepting.js';
 import { seededSqlite } from './helpers/d1.js';
 
 const NOW = 1_800_000_000_000;
@@ -33,7 +34,7 @@ async function link(db: ServerEnv['db'], memberId: string, now: number, ttlMs?: 
   return issued;
 }
 const joined = async (env: ServerEnv, key: string, now: number, machineId: string) =>
-  await joinMember({ db: env.db, now }, { key, machineId }) as { joined: boolean; code?: string };
+  await joinMember({ db: env.db, now }, { key, machineId, accepted: await acceptOf(env.db, key, now) }) as { joined: boolean; code?: string };
 
 describe('authority deadlines', () => {
   it('reclaims at exactly its deadline, one bounded page at a time, and never a live authority', async () => {

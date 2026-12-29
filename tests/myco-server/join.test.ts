@@ -4,6 +4,7 @@ import { ENROLLMENT_TTL_MS, issueEnrollmentAuthority, revokeEnrollmentAuthority 
 import { joinMember } from '@myco-server-worker/auth/join.js';
 import { revokeMember } from '@myco-server-worker/auth/members-admin.js';
 import { MACHINE_IDENTITY_NOTE } from '@goondocks/myco-shared/member-protocol';
+import { acceptOf } from '../helpers/accepting.js';
 import { sqliteEnv } from './helpers/fixtures.js';
 import { createIngestThrottle } from './helpers/throttle.js';
 
@@ -24,7 +25,8 @@ const rig = async (opts: { sourceLimit?: number } = {}) => {
   const seededMembers = members();
   return {
     e, now, members, seededMembers,
-    join: (body: unknown) => worker.fetch(joinRequest(body), e.env),
+    /** Joins as a person who accepts what their invitation shows. */
+    join: async (body: { key: string; machineId: string; accepted?: string }) => worker.fetch(joinRequest({ accepted: await acceptOf(e.db, body.key), ...body }), e.env),
     key: (options: { role?: 'admin' | 'member'; memberId?: string | null; ttlMs?: number; issuer?: Parameters<typeof issueEnrollmentAuthority>[2]['issuer'] } = {}) => issueEnrollmentAuthority(e.db, now, { issuer: { kind: 'operator' }, role: 'member', ...options }),
     credential: (id: string) => e.sqlite.query(`SELECT member_id, machine_id, runtime_label, runtime_kind, predecessor_id, bytes_written FROM member_credentials WHERE id = ?`).get(id) as Record<string, unknown>,
   };
@@ -171,7 +173,7 @@ describe('a refused join leaves no trace', () => {
     const target = stage === 'credential' ? "member_credentials WHEN NEW.machine_id = 'fresh_machine'" : "schema_meta WHEN NEW.key = 'last_request_at'";
     r.e.sqlite.exec(`CREATE TRIGGER fail_join_write BEFORE INSERT ON ${target}
       BEGIN SELECT RAISE(ABORT, 'storage fault'); END`);
-    await expect(joinMember({ db: r.e.db, now: r.now }, { key: key.key, machineId: 'fresh_machine' })).rejects.toThrow('storage fault');
+    await expect(joinMember({ db: r.e.db, now: r.now }, { key: key.key, machineId: 'fresh_machine', accepted: await acceptOf(r.e.db, key.key) })).rejects.toThrow('storage fault');
     expect(counts(r.e)).toEqual(before);
     expect(unspent(r.e)).toBe(1);
     expect(r.e.sqlite.query("SELECT value FROM schema_meta WHERE key = 'last_request_at'").get()).toBeNull();

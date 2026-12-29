@@ -3,6 +3,7 @@ import { createServer } from '@myco-server-worker/pipeline.js';
 import { memberSubject } from '@myco-server-worker/auth/authorization.js';
 import { EnrollmentAuthorizationError, issueEnrollmentAuthority } from '@myco-server-worker/auth/enrollment.js';
 import { HARNESS_MEMBER_ID, PROTOCOL_HEADER, SERVER_PROTOCOL } from '@myco-server-worker/constants.js';
+import { acceptOf } from '../helpers/accepting.js';
 import { sqliteEnv } from './helpers/fixtures.js';
 import { OWNER_ENV, ownerCookie } from './helpers/owner.js';
 import { changingAt, counting } from './helpers/store-faults.js';
@@ -33,7 +34,7 @@ function rig() {
     ...(target === 'new' ? {} : { memberId: MEMBERS[target].id }),
     ...(requestedRole === 'omitted' ? {} : { role: requestedRole }),
   }, await ownerCookie(e.db, NOW, MEMBERS[issuer].github));
-  const join = (key: string, machineId: string) => call('/members/join', { key, machineId });
+  const join = async (key: string, machineId: string) => call('/members/join', { key, machineId, accepted: await acceptOf(e.db, key, NOW) });
   const count = (table: 'enrollment_authorities' | 'member_credentials' | 'machine_claims') =>
     (e.sqlite.query(`SELECT COUNT(*) AS count FROM ${table}`).get() as { count: number }).count;
   const counts = () => ({ invitations: count('enrollment_authorities'), credentials: count('member_credentials'), claims: count('machine_claims') });

@@ -2,11 +2,12 @@ import { HOSTED_BACKUP_PAUSE_NOTICE } from '@goondocks/myco-shared/backup-words'
 import { STORAGE_PLAN_LIMITS } from '@goondocks/myco-shared/storage-terms';
 import { JOB_SIZES } from '@goondocks/myco-shared/execution-profile';
 import { decisionProvider, storagePlan } from '@goondocks/myco-shared/vocabulary';
+import { SHARING_TERMS_LEAF, SHARING_TERMS_MAX_CHARS } from '@goondocks/myco-shared/sharing';
 import { QUICK_JOBS_PROVIDERS } from '@goondocks/myco-shared/settings-contract';
 
 /**
  * Every Deployment setting the dashboard edits, grouped for the page and placed
- * on Agents, on Titles and search, or in one of the groups folded under Advanced.
+ * on Agents, on Titles and search, on People and machines, or in one of the groups folded under Advanced.
  *
  * The server stores any JSON under a leaf; the shape a person can enter comes
  * from here. A gate holds the editable fields equal to the server's admitted leaves, so a leaf
@@ -208,6 +209,16 @@ export const LEAF_GROUPS: readonly LeafGroup[] = [
     label: 'Which decision model is asked first',
     note: 'The other is asked when it can’t answer.',
     leaves: [{ leaf: FIRST_DECISION_MODEL, label: 'Asked first', kind: 'select', options: decisionProvider.values, resettable: true }],
+  },
+  {
+    id: 'sharing',
+    section: 'people',
+    label: 'What this server’s machines share',
+    note: 'A new person reads this before they join, and joins only once they accept it.',
+    leaves: [
+      { leaf: SHARING_TERMS_LEAF, label: 'This server’s own terms', kind: 'textarea', maxLength: SHARING_TERMS_MAX_CHARS, resettable: true, unset: 'None, so nothing is shown for them.',
+        note: 'Text or a link, up to 2,000 characters, shown under the list above to everyone here and to each new person. A change asks nobody who already joined again.' },
+    ],
   },
   {
     id: 'import',

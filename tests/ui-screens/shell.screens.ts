@@ -15,6 +15,7 @@ import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
  * The Projects page is still shot inside the shell; the admin pages have their own checks.
  */
 import { expect, test, type Page } from '@playwright/test';
+import { INVITATION_PATH, SHARING_TEXT, type InvitationOffer } from '@goondocks/myco-shared/sharing';
 import {
   expectAxeClean, expectFits, expectNoRawIds, expectQuiet, expectUniformSearch, filterBarMetrics, openPage, shoot, SHOT_MATRIX,
 } from './checks.ts';
@@ -274,9 +275,12 @@ test.describe('dashboard shell', () => {
   for (const { viewport, mode } of SHOT_MATRIX) {
     test(`/join hands over the command without a sign-in ${viewport} ${mode}`, async ({ browser }) => {
       const key = MYCO_TOKENS.invitation.format('k'.repeat(43));
-      const { context, page, watch } = await openPage(browser, { path: `/join#${key}`, viewport, mode });
+      const offer: InvitationOffer = { open: true, for: 'person', role: 'member', projects: ['myco', 'collagen'], text: SHARING_TEXT, terms: 'Keep client work off this server.', accept: 'a'.repeat(16) };
+      const { context, page, watch } = await openPage(browser, { path: `/join#${key}`, viewport, mode, routes: async (stubbed) => { await stubbed.route(`**${INVITATION_PATH}`, (route) => route.fulfill({ json: offer })); } });
       try {
         await expect(page.getByRole('heading', { name: 'Connect a machine to Myco' })).toBeInViewport();
+        await expect(page.locator('[data-invited-projects]')).toContainText('myco');
+        await expect(page.getByRole('heading', { name: SHARING_TEXT[0]!.title })).toBeVisible();
         await expect(page.getByText(`myco login ${new URL(page.url()).origin}/join#${key}`)).toBeVisible();
         // Installing Myco, for either system, and then the command that needs it.
         await expect(page.getByRole('button', { name: 'Copy' })).toHaveCount(3);

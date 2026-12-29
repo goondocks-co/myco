@@ -36,7 +36,9 @@ export const enrollmentCodes = {
   unknown: 'enrollment_unknown', already_used: 'enrollment_used', expired: 'enrollment_expired',
   revoked: 'enrollment_revoked', no_project: 'enrollment_no_project',
 } as const;
-export const joinRefusal = vocabulary(...Object.values(enrollmentCodes), 'identity_claimed');
+/** Why a new person did not join: nothing was accepted, or what was accepted is no longer what this server shows. */
+export const sharingCodes = { unaccepted: 'sharing_unaccepted', changed: 'sharing_changed' } as const;
+export const joinRefusal = vocabulary(...Object.values(enrollmentCodes), 'identity_claimed', ...Object.values(sharingCodes));
 
 /** How long a member can spend a GitHub identity link. */
 export const IDENTITY_LINK_TTL_MS = 15 * 60 * 1000;

@@ -169,7 +169,7 @@ it('takes a person out from the project’s people and from their own projects, 
   const people = await screen.findByRole('group', { name: 'People' });
   await within(people).findByText('Lin');
   // Nobody is offered to take out a person the server already removed.
-  expect(within(people).getAllByRole('button').map((button) => button.getAttribute('aria-label') ?? button.textContent)).toEqual(['Remove Lin', 'Add a person']);
+  expect(within(people).getAllByRole('button').map((button) => button.getAttribute('aria-label') ?? button.textContent).filter((name) => name?.startsWith('Remove'))).toEqual(['Remove Lin']);
   press(people, 'Remove Lin');
   let dialog = await screen.findByRole('dialog', { name: 'Remove Lin from Atlas?' });
   for (const said of [/stop seeing this project at once/, /machines stop sending/, /already sent stays/, /admin can add them again/]) expect(dialog.textContent).toMatch(said);

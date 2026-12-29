@@ -132,7 +132,7 @@ export function useAccessActions() {
     }),
     dismissPlacement: useMutation({ mutationFn: (generation: number) => postJson<PlacementAnswer>('/api/placement/dismiss', { generation }), ...thenRead(() => refresh('placement', 'attention')) }),
     // A minted key lives only in the page's own state: the mutation keeps no copy once it has answered.
-    mintInvitation: useMutation({ gcTime: 0, mutationFn: (body: { memberId?: string; name?: string; ttlMinutes: number }) => postJson<MintedInvitation>('/api/enrollment', body), onSuccess: () => { void refresh('invitations'); } }),
+    mintInvitation: useMutation({ gcTime: 0, mutationFn: (body: { memberId?: string; name?: string; projects?: string[]; ttlMinutes: number }) => postJson<MintedInvitation>('/api/enrollment', body), onSuccess: () => { void refresh('invitations'); } }),
     // The link's key lives only in the page's own state, as an invitation's does.
     linkGithub: useMutation({ gcTime: 0, mutationFn: (memberId: string) => postJson<{ key: string; expiresAt: number }>(`/api/members/${encodeURIComponent(memberId)}/link-github`) }),
     revokeInvitation: useMutation({ mutationFn: (id: string) => postJson<{ revoked: boolean }>(`/api/enrollment/${encodeURIComponent(id)}/revoke`), onSuccess: () => refresh('invitations') }),

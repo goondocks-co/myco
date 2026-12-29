@@ -96,6 +96,8 @@
       "@goondocks/myco-shared/project-removal": ["./packages/myco-shared/src/project-removal.ts"],
       "@goondocks/myco-shared/session-deletion": ["./packages/myco-shared/src/session-deletion.ts"],
       "@goondocks/myco-shared/session-family": ["./packages/myco-shared/src/session-family.ts"],
+      "@goondocks/myco-shared/sharing": ["./packages/myco-shared/src/sharing.ts"],
+      "@goondocks/myco-shared/terminal-safe": ["./packages/myco-shared/src/terminal-safe.ts"],
       "@goondocks/myco-shared/member-protocol": ["./packages/myco-shared/src/member-protocol.ts"],
       "@goondocks/myco-shared/refusal-subject": ["./packages/myco-shared/src/refusal-subject.ts"],
       "@goondocks/myco-shared/vocabulary": ["./packages/myco-shared/src/vocabulary.ts"],

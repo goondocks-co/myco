@@ -130,3 +130,6 @@ export const rootDocumentsRead = (machine: string, member: string) => rootDocume
 /** Their stored text by leaf, or null where the member does not claim the machine. */
 export const rootDocumentsOf = (rows: ReadonlyArray<{ leaf: string | null; value: string | null }>): ReadonlyMap<string, string> | null =>
   rows.length === 0 ? null : new Map(rows.flatMap(({ leaf, value }) => leaf === null || value === null ? [] : [[leaf, value] as const]));
+
+/** A leaf's stored text, for a statement that reads it beside its own rows; NULL where none is stored. */
+export const storedLeafSql = (leaf: string): string => `(SELECT value FROM deployment_settings WHERE leaf = ${leaf})`;

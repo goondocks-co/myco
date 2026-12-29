@@ -78,12 +78,14 @@ export interface ActionMenuProps {
   /** The trigger's words, as in "Run a task". */
   label: string;
   items: readonly ActionMenuItem[];
+  /** A fact about what the menu acts on, above its actions. */
+  note?: string;
   icon?: ReactNode;
   align?: 'start' | 'end';
 }
 
 /** A labelled button that opens a list of actions, each with a line saying what it will do or why it waits. */
-export function ActionMenu({ label, items, icon, align = 'end' }: ActionMenuProps) {
+export function ActionMenu({ label, items, note, icon, align = 'end' }: ActionMenuProps) {
   return (
     <Menu.Root>
       <Menu.Trigger asChild>
@@ -94,6 +96,7 @@ export function ActionMenu({ label, items, icon, align = 'end' }: ActionMenuProp
       </Menu.Trigger>
       <Menu.Portal>
         <Menu.Content align={align} sideOffset={4} className={cn(overlaySurface, 'z-50 w-[min(320px,calc(100vw-var(--s-8)))] p-s1')}>
+          {note !== undefined && <Menu.Label className="px-s3 py-s2 t-meta text-muted">{note}</Menu.Label>}
           {items.map((item) => (
             <Menu.Item
               key={item.label}

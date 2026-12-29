@@ -446,7 +446,7 @@ async function connectFolder(
       project = matches[0];
       chosenHere = true;
     } else {
-      const lines = [`Projects on ${deploymentUrl(serverUrl)}:`, ...projects.map((p, n) => `  ${n + 1}) ${p.name} (${p.projectId}, ${p.sessionCount} session${p.sessionCount === 1 ? '' : 's'})`)];
+      const lines = [projects.length === 0 ? `You are in no project on ${deploymentUrl(serverUrl)} yet. An administrator can add you to one, or you can create one.` : `Projects on ${deploymentUrl(serverUrl)}:`, ...projects.map((p, n) => `  ${n + 1}) ${p.name} (${p.projectId}, ${p.sessionCount} session${p.sessionCount === 1 ? '' : 's'})`)];
       const answer = await (deps.ask ?? askOnTerminal)([...lines, `  n) a new project named "${defaultProjectName}"`, `Connect ${root} to which? `].join('\n'));
       if (answer === null) {
         for (const line of lines) out(line);

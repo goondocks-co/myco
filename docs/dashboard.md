@@ -65,7 +65,7 @@ Every member can run a task in a project. A member who is not an administrator c
 
 An administrator sets what Myco does in each project under **Project settings**:
 
-- **People.** Who is in the project and how each was added, with **Remove** beside each, **Leave** beside yourself, and **Add a person**. People outside a project can't see it, except administrators. An archived project takes nobody new until it is unarchived.
+- **People.** Who is in the project and how each was added, with **Remove** beside each, **Leave** beside yourself, **Add a person** for someone on this server, and **Invite someone new** for someone who is not. People outside a project can't see it, except administrators. An archived project takes nobody new until it is unarchived.
 - **What Myco does here.** Its switches are **Learning**, **Code map** and **Context for sessions**. They are described in [Configuration](configuration.md).
 - **Repository.** The repository Myco reads to build the code map and learn from the code.
 - **Access keys.** Keys for agents that are not members, such as a hosted code reviewer. See [External agents](external-agents.md).
@@ -100,13 +100,17 @@ The server pages sit at the foot of the menu. Every member can open **Settings �
 
 **Settings › People and machines** lists the server's members, the invitations still open, and every machine. A person's **Manage** holds what you may do to them:
 
-- **Invite a teammate** makes a one-time link for someone new. It is good for an hour or a day. Give their name with it, and that is what everyone here sees from the moment they join. Opened in a browser, it gives your teammate the install command and the exact `myco login` command to run; the list here drops it once it is used. Then add them to a project: until you do, they see none.
+- **Invite a teammate** makes a one-time link for someone new. It is good for an hour or a day. Give their name with it, and that is what everyone here sees from the moment they join. Pick the projects they join, too: with none picked, they see none until you add them to one. Opened in a browser, the link shows your teammate those projects and what their computer will share, then the install command and the exact `myco login` command to run. That command asks them to accept before they join. The list here names an invitation's projects and drops it once it is used. **Project settings › People** has the same dialog under **Invite someone new**, with that project picked.
 - **Rename** changes the name everyone here sees for a person. Only the owner can change the owner's.
 - **Add a machine** makes the same kind of link for a member who is already here. Use it for a second machine of theirs, or one whose sign-in ended.
 - **Connect GitHub** links a member's GitHub account so they can open the dashboard.
 - **Remove** ends a member's access, and with it the telemetry keys they made. Their history stays, and their machines stay theirs. The server's owner can bring them back with **Re-admit** in the **Removed** list: they get back their role, projects and GitHub account, and sign in again in the browser and on each machine. Whatever sign-in, invitation, link or telemetry key ended with the removal stays ended.
 - **Projects** lists the projects a person is in and how each began, with **Remove** on each and **Add to a project**.
 - **Make member** takes administration away from an administrator. They keep the projects they are in and lose the others.
+
+**Manage** also shows when a person accepted what this server's machines share, if they were asked.
+
+**What this server's machines share** is the text a new person accepts, for everyone here to read. An administrator can add **This server's own terms** under it: text or a link, up to 2,000 characters. A change asks nobody who already joined again; an invitation still open shows the new terms.
 
 **Review who is in which project** lists the people in no project and each person's projects. **Add to a project** puts a person in an active project. On a server that people worked on before projects had members, Myco placed each person in the projects their recorded work names, and the review also lists the records it couldn't match to anyone. That review waits under **Needs you** until an administrator dismisses it, and the page stays here afterwards. On any other server, **Needs you** says when someone is in no project.
 

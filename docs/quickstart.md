@@ -28,9 +28,9 @@ Joining and capture need no Node.js. Both installers select an available 2.x rel
 
 ### If you are new to the team
 
-Ask an administrator to open **Settings › People and machines**, choose **Invite a teammate**, and send you the one-time link it shows. Open it: the page gives the install command above and the login command to run on this machine. An invitation expires and works once; ask for a fresh one if it is refused.
+Ask an administrator to open **Settings › People and machines**, choose **Invite a teammate**, and send you the one-time link it shows. Open it: the page shows which projects you join and what your computer will share, then the install command above and the login command to run on this machine. The login command shows the same text and asks before you join. Answer no and nothing is sent, and the link stays unused. An invitation expires and works once; ask for a fresh one if it is refused.
 
-Ask them to add you to the projects you work on, too. You see only the projects you are in. You can still connect a repository no project holds yet: that makes a new project with you in it.
+Tell them which projects you work on, so the invitation can name them. You see only the projects you are in; an administrator can add you to more later. You can still connect a repository no project holds yet: that makes a new project with you in it.
 
 After you join, ask an administrator to choose **Connect GitHub** for your entry on **Settings › People and machines** and send you the connection link. Open it in a browser and connect your GitHub account for dashboard access. Then open the dashboard at your Myco's address.
 

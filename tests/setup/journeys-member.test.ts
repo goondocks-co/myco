@@ -28,6 +28,8 @@ import { createBunHandler, type BunHandler } from '@myco-server-worker/entry/bun
 import { createServer } from '@myco-server-worker/pipeline.js';
 import { sqliteEnv } from '../myco-server/helpers/fixtures.js';
 import { seededSqlite, sqliteD1 } from '../myco-server/helpers/d1.js';
+import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
+import { issueEnrollmentAuthority } from '@myco-server-worker/auth/enrollment.js';
 import { enterProjects } from '../myco-server/helpers/projects.js';
 import { SESSION_SECRET } from '../myco-server/helpers/owner.js';
 import { OAUTH_STATE_COOKIE } from '@myco-server-worker/auth/owner/github.js';
@@ -79,6 +81,7 @@ async function deployment(target: 'native' | 'd1-adapter', projectIds: readonly 
   };
   let handler: BunHandler | undefined;
   let handle: (request: Request) => Promise<Response>;
+  let db: RelationalStore | undefined;
   const secrets = { GITHUB_CLIENT_ID: SETUP_APP.clientId, GITHUB_CLIENT_SECRET: SETUP_APP.clientSecret, SESSION_SECRET };
   if (target === 'native') {
     const sqlite = seededSqlite();
@@ -90,6 +93,7 @@ async function deployment(target: 'native' | 'd1-adapter', projectIds: readonly 
     handle = handler.fetch;
   } else {
     const fixture = sqliteEnv();
+    db = fixture.db;
     await populate(fixture.sqlite);
     closers.push(() => fixture.sqlite.close());
     const server = createServer({ now: Date.now, sourceOf: () => '192.0.2.30', fetchImpl: github.fetchImpl });
@@ -115,7 +119,7 @@ async function deployment(target: 'native' | 'd1-adapter', projectIds: readonly 
     }
     return response;
   });
-  return { fetchImpl, calls, github };
+  return { fetchImpl, calls, github, db };
 }
 
 describe('teammate journey (c)', () => {
@@ -242,6 +246,23 @@ describe('teammate journey (c)', () => {
     expect(lines.join('\n')).toContain(`\`myco member join ${URL}\` in it`);
     expect({ code: await run([...args, '--root', project, '--project', 'proj_1'], deps), errors }).toEqual({ code: 0, errors: [] });
     expect(readRegistryEntry(project, home)?.projectId).toBe('proj_1');
+  });
+
+  it('goes on with an invite link only as sign-in says, whether the link was given or typed', async () => {
+    const server = await deployment('d1-adapter');
+    const { key } = await issueEnrollmentAuthority(server.db!, Date.now(), { issuer: { kind: 'operator' }, role: 'member' });
+    const link = `${URL}/join#${key}`, deps: SetupDeps = { ...base(), fetch: server.fetchImpl, loginDeps: { machineId: 'invited-machine' } };
+    // Setup keeps no link, so every command it says to run carries one.
+    const commands = () => errors.splice(0).join('\n').match(/myco setup(?= )[^`;.:]*/g) ?? [];
+    const typed = ['2', link, 'n'];
+    expect(await run(['--no-agents', '--no-runner'], { ...deps, ask: async () => typed.shift() ?? null })).toBe(2);
+    expect({ typed, commands: commands() }).toEqual({ typed: [], commands: ['myco setup --join <link>'] });
+    const args = ['--join', link, '--no-agents', '--no-runner', '--yes'];
+    expect(await run(args, deps)).toBe(2);
+    const accept = /--accept ([0-9a-f]+)/.exec(errors.join('\n'))![1]!;
+    expect(commands()).toEqual([]);
+    await run([...args, '--accept', accept], deps);
+    expect(readDeploymentMembership(URL, home)).not.toBeNull();
   });
 
   it('resumes provisioning and project connection after sign-in was interrupted', async () => {

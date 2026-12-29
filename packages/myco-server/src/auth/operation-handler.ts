@@ -197,7 +197,7 @@ export type EnrollmentOperation = AdmittedOperation<MemberDeclaration, Enrollmen
 type EnrollmentName = keyof typeof enrollmentOperations;
 const enrollments: { readonly [N in EnrollmentName]: (machine: EnrollingMachine, input: AskOf<typeof enrollmentOperations, N>) => Promise<ResultOf<typeof enrollmentOperations, N>> } = enrollmentOperations;
 const enrollmentPolicies = {
-  startDevice: entryPolicies.enrollment, pollDevice: entryPolicies.enrollment, join: entryPolicies.enrollment,
+  startDevice: entryPolicies.enrollment, pollDevice: entryPolicies.enrollment, join: entryPolicies.enrollment, readInvitation: entryPolicies.enrollment,
   startRunner: entryPolicies.registration, pollRunner: entryPolicies.registration,
 } as const satisfies Record<EnrollmentName, MemberDeclaration>;
 
@@ -719,6 +719,7 @@ const summaryPolicies = {
   setup: dashboardPolicies.setup,
   kpis: dashboardPolicies.measures,
   presence: dashboardPolicies.ownFacts,
+  sharing: dashboardPolicies.ownFacts,
   fleet: dashboardPolicies.fleet,
   removedRunners: dashboardPolicies.fleet,
   runnerRuns: dashboardPolicies.fleet,

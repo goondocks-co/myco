@@ -66,6 +66,9 @@ const ALLOWLIST: readonly string[] = [
   'packages/myco-shared/src/dot-path.ts',
   'packages/myco-shared/src/member-protocol.ts',
   'packages/myco-shared/src/refusal-subject.ts',
+  // What joining shares and how an invitation is read, and text made safe to print: words and pure functions.
+  'packages/myco-shared/src/sharing.ts',
+  'packages/myco-shared/src/terminal-safe.ts',
   'packages/myco-shared/src/myco-activity.ts',
   'packages/myco-shared/src/search-types.ts',
   // The identity vocabulary and pure registry shared by the member and Deployment.

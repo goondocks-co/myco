@@ -6,6 +6,7 @@ import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
  */
 import { dashboardMe } from '../helpers/dashboard-permissions';
 import { afterEach, describe, expect, it } from 'bun:test';
+import { dateTimeWords } from '@goondocks/myco-shared/time-words';
 import { MACHINE_SETTINGS_CONTROLS } from '@goondocks/myco-shared/setup-guidance';
 import { INVITE_CONTROLS, MEMBER_KEEPS_MACHINES, rejoinHint } from '@goondocks/myco-shared/member-protocol';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -28,6 +29,7 @@ const MEMBERS = { members: [
   { id: LIN, label: 'Lin', role: 'member', linked: false, createdAt: 0, revokedAt: null, revokedBy: null, liveCredentials: 0, liveMachines: 0 },
 ] };
 const NOW_MS = Date.now();
+const project = (projectId: string, name: string, archivedAt: number | null = null) => ({ projectId, name, createdAt: 0, archivedAt });
 
 const originalFetch = globalThis.fetch;
 afterEach(() => { cleanup(); globalThis.fetch = originalFetch; });
@@ -115,15 +117,22 @@ async function openRemove(): Promise<HTMLElement> {
 }
 
 describe('invitations', () => {
-  it('invites a teammate and shows the exact `myco login` command once', async () => {
+  it('invites a teammate to the projects picked and shows the exact `myco login` command once', async () => {
     const made = Promise.withResolvers<Response>();
     const { posts } = accessServer({}, {
+      '/api/projects': () => Response.json({ projects: [project('proj_a', 'Apollo'), project('proj_b', 'Borealis'), project('proj_old', 'Cassini', NOW_MS)] }),
       '/api/enrollment': (init) => init?.method === 'POST' ? made.promise : Response.json({ invitations: [] }),
     });
     mount(PEOPLE);
     fireEvent.click(await screen.findByRole('button', { name: INVITE_CONTROLS.invite }));
     let dialog = await screen.findByRole('dialog', { name: INVITE_CONTROLS.invite });
     fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: ' Lin Ortega ' } });
+    const apollo = await within(dialog).findByRole('checkbox', { name: 'Apollo' });
+    expect(within(dialog).queryByRole('checkbox', { name: 'Cassini' })).toBeNull();
+    // With none picked, the dialog says what that means.
+    expect(within(dialog).getByRole('status').textContent).toMatch(/see none/);
+    fireEvent.click(apollo);
+    expect(within(dialog).queryByRole('status')).toBeNull();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Create invitation link' }));
     await waitFor(() => expect(posts).toHaveLength(1));
     fireEvent.keyDown(dialog, { key: 'Escape' });
@@ -132,7 +141,8 @@ describe('invitations', () => {
     // What the admin sends, then what the teammate runs with it.
     expect([...dialog.querySelectorAll('code')].map((code) => code.textContent)).toEqual([`${window.location.origin}/join#${MYCO_TOKENS.invitation.format('k'.repeat(43))}`, `myco login ${window.location.origin}/join#${MYCO_TOKENS.invitation.format('k'.repeat(43))}`]);
     expect(dialog.textContent).toMatch(/shown only now/);
-    expect(posts).toEqual([{ path: '/api/enrollment', body: { ttlMinutes: 60, name: 'Lin Ortega' } }]);
+    expect(posts).toEqual([{ path: '/api/enrollment', body: { ttlMinutes: 60, name: 'Lin Ortega', projects: ['proj_a'] } }]);
+    expect(dialog.querySelector('[data-invite-projects]')!.textContent).toContain('Apollo');
     fireEvent.keyDown(dialog, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     fireEvent.click(screen.getByRole('button', { name: INVITE_CONTROLS.invite }));
@@ -167,11 +177,12 @@ describe('invitations', () => {
 
   it('removes a person and withdraws an invitation only once each is confirmed', async () => {
     const { posts } = accessServer({}, {
-      '/api/enrollment': () => Response.json({ invitations: [{ id: 'en_1', memberId: null, createdBy: ADA, createdAt: NOW_MS, expiresAt: NOW_MS + 3_600_000, role: 'member', projectId: null }] }),
+      '/api/enrollment': () => Response.json({ invitations: [{ id: 'en_1', memberId: null, createdBy: ADA, createdAt: NOW_MS, expiresAt: NOW_MS + 3_600_000, role: 'member', projectId: null, projects: [{ projectId: 'proj_a', name: 'Apollo' }] }] }),
       '/api/enrollment/en_1/revoke': () => Response.json({ revoked: true }),
       [`/api/members/${LIN}/revoke`]: () => Response.json({ revoked: true }),
     });
     mount(PEOPLE);
+    expect((await screen.findByRole('list', { name: 'Invitations' })).textContent).toContain('Apollo');
     fireEvent.click(within(await menuOf(await screen.findByRole('button', { name: 'More for this invitation' }))).getByRole('menuitem', { name: 'Withdraw' }));
     let dialog = await screen.findByRole('dialog', { name: 'Withdraw this invitation?' });
     expect(posts).toEqual([]);
@@ -184,6 +195,35 @@ describe('invitations', () => {
     expect(posts).toHaveLength(1);
     fireEvent.click(within(dialog).getByRole('button', { name: /^Remove/ }));
     await waitFor(() => expect(posts.map((post) => post.path)).toEqual(['/api/enrollment/en_1/revoke', `/api/members/${LIN}/revoke`]));
+  });
+
+  it('sends and names only the projects still offered once one that was picked is archived', async () => {
+    let gone = false;
+    const { posts } = accessServer({}, {
+      '/api/projects': () => Response.json({ projects: [project('proj_a', 'Apollo', gone ? NOW_MS : null), project('proj_b', 'Borealis')] }),
+      '/api/enrollment': (init) => {
+        if (init?.method !== 'POST') return Response.json({ invitations: [] });
+        if (!gone) { gone = true; return Response.json({ error: 'project_archived' }, { status: 409 }); }
+        return Response.json({ key: MYCO_TOKENS.invitation.format('k'.repeat(43)), id: 'en_1', expiresAt: NOW_MS + 3_600_000 }, { status: 201 });
+      },
+    });
+    mount(PEOPLE);
+    fireEvent.click(await screen.findByRole('button', { name: 'Invite a teammate' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(await within(dialog).findByRole('checkbox', { name: 'Apollo' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create invitation link' }));
+    await within(dialog).findByRole('alert');
+    await waitFor(() => expect(within(dialog).queryByRole('checkbox', { name: 'Apollo' })).toBeNull());
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: 'Borealis' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create invitation link' }));
+    await waitFor(() => expect(document.querySelector('[data-invite-projects]')!.textContent).toContain('Borealis'));
+    expect(posts.at(-1)).toMatchObject({ body: { projects: ['proj_b'] } });
+  });
+
+  it('shows an administrator under Manage when a person accepted what joining shares', async () => {
+    accessServer({}, { '/api/members': () => Response.json({ members: MEMBERS.members.map((member) => ({ ...member, acceptedAt: member.id === LIN ? NOW_MS : null })) }) });
+    mount(PEOPLE);
+    expect((await personMenu('Lin')).textContent).toContain(dateTimeWords(NOW_MS));
   });
 
   it('shows the one-time link that connects a person’s GitHub account once, and never to whoever is picked next', async () => {

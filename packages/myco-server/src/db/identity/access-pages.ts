@@ -5,6 +5,7 @@ import type { Page } from '../../read/scope.js';
 import { clampLimit, decodeCursor, page } from '../../read/scope.js';
 import { memberLive } from '../liveness.js';
 import { read, readSet } from '../index.js';
+import { invitedProjectsSql } from './invitation-offer.js';
 import { lineageHeadsReady } from './lineage-heads.js';
 
 /** A runtime count is `null` while heads build. */
@@ -20,13 +21,14 @@ export interface MemberPageRow {
   created_at: number;
   revoked_at: number | null;
   revoked_by: string | null;
+  accepted_at: number | null;
   live_lineages: number;
   live_machines: number;
   projects: number;
 }
 
 const LIVE_HEADS = `FROM credential_lineages l INDEXED BY idx_credential_lineages_member_live WHERE l.member_id=m.id AND l.live_tokens>0 AND l.live_until>?1`;
-const memberColumns = `m.id,m.label,m.role,m.role_revision,${deploymentOwnerSql('m.id')} AS owner,m.github_id IS NOT NULL AS linked,m.created_at,m.revoked_at,m.revoked_by,
+const memberColumns = `m.id,m.label,m.role,m.role_revision,${deploymentOwnerSql('m.id')} AS owner,m.github_id IS NOT NULL AS linked,m.created_at,m.revoked_at,m.revoked_by,m.accepted_at,
   CASE WHEN m.revoked_at IS NULL THEN (SELECT COUNT(*) ${LIVE_HEADS}) ELSE 0 END AS live_lineages,
   CASE WHEN m.revoked_at IS NULL THEN (SELECT COUNT(DISTINCT l.machine_id) ${LIVE_HEADS}) ELSE 0 END AS live_machines,
   (SELECT COUNT(*) FROM project_memberships c WHERE c.member_id=m.id) AS projects`;
@@ -75,13 +77,15 @@ interface InvitationPageRow {
   role: string;
   project_id: string | null;
   invitee_name: string | null;
+  /** The active projects it names, as JSON. */
+  invited: string;
 }
 
 const OPEN_INVITATIONS = `FROM enrollment_authorities INDEXED BY idx_enrollment_authorities_open WHERE used_at IS NULL AND revoked_at IS NULL AND expires_at>?1
   AND (member_id IS NULL OR ${memberLive('enrollment_authorities.member_id')})
   AND (created_by_member IS NULL OR ${memberLive('enrollment_authorities.created_by_member')})
   AND ${enrollmentAuthorityPredicate('enrollment_authorities')}`;
-const INVITATION_COLUMNS = 'id,member_id,created_by_member,created_at,expires_at,role,project_id,invitee_name';
+const INVITATION_COLUMNS = `id,member_id,created_by_member,created_at,expires_at,role,project_id,invitee_name,${invitedProjectsSql('enrollment_authorities')} AS invited`;
 const invitationsFirst = read<[now: number, limit: number], InvitationPageRow>({
   name: 'invitationPage.first', sql: `SELECT ${INVITATION_COLUMNS} ${OPEN_INVITATIONS} ORDER BY created_at DESC,id DESC LIMIT ?2`,
 });

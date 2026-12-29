@@ -31,6 +31,7 @@ import { agentRunRetention, JOB_IMPLEMENTATIONS } from '@myco-server-worker/core
 import { recoveryScheduleOf } from '@myco-server-worker/core/recovery-schedule.js';
 import { maintenanceDue } from '@myco-server-worker/core/store-maintenance.js';
 import { readStorage } from '@myco-server-worker/core/storage-report.js';
+import { readSharing } from '@myco-server-worker/core/sharing.js';
 import { sporeImportEnabled } from '@myco-server-worker/core/import-policy.js';
 import { handleImportPlan } from '@myco-server-worker/api/import.js';
 import { importPolicy } from '@myco-server-worker/core/import-policy.js';
@@ -301,6 +302,7 @@ const CASES: Readonly<Record<string, BehaviorCase>> = {
   'decisions.search_order': { value: () => true, invalid: () => 0, observe: async r => (await decisionSwitches(r.env)).search_order },
   'decisions.first_model': { value: () => 'clef', invalid: () => 'other', observe: async r => (await decisionOrder(r.env))[0] },
   'decisions.same_lesson': { value: () => true, invalid: () => 0, observe: async r => (await decisionSwitches(r.env)).same_lesson },
+  'sharing.terms': { value: () => 'Client work stays off this server.', invalid: () => 'a\u0001b', observe: async r => (await readSharing(r.env.db)).terms },
   'capture.auto_create_projects': {
     consumer: at('db/storage/projects.ts', projectCreationAllowed), value: () => false, invalid: () => 0, observe: (r) => first(r.env.db, projectCreationAllowed(MEMBER_PRINCIPAL.id)),
   },

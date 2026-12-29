@@ -5,6 +5,7 @@ import worker from '@myco-server-worker/index.js';
 import { issueEnrollmentAuthority, revokeEnrollmentAuthority } from '@myco-server-worker/auth/enrollment.js';
 import { ENROLLMENT_RETENTION_MS } from '@myco-server-worker/db/identity/authority-retention.js';
 import { inviteExpiry } from '@myco-server-worker/core/jobs-run.js';
+import { acceptOf } from '../helpers/accepting.js';
 import { sqliteEnv } from './helpers/fixtures.js';
 import { OWNER_ENV, asOwnerPost, ownerCookie, MEMBER_SUB, PRINCIPAL, seedMemberRoleAccount } from './helpers/owner.js';
 
@@ -24,11 +25,12 @@ function rig() {
       headers: { cookie: await ownerCookie(e.db, NOW, MEMBER_SUB), 'cf-connecting-ip': '1.2.3.4', origin: 'https://s', 'content-type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
-  const join = (body: unknown) =>
+  /** Joins as a person who accepts what their invitation shows. */
+  const join = async (body: { key: string; [field: string]: unknown }) =>
     call(new Request('https://s/members/join', {
       method: 'POST',
       headers: { 'cf-connecting-ip': '1.2.3.4', 'content-type': 'application/json' },
-      body: JSON.stringify(body),
+      body: JSON.stringify({ accepted: await acceptOf(e.db, body.key), ...body }),
     }));
   const authorities = () => (e.sqlite.query(`SELECT id FROM enrollment_authorities ORDER BY id`).all() as Array<{ id: string }>).map((r) => r.id);
   return { e, env, call, asMember, join, authorities };

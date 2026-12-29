@@ -40,7 +40,7 @@ The Windows x64 installer selects 2.x releases too, but the 2.0 Windows path rem
 
 ### The invitation is refused or the machine's sign-in ended
 
-An invitation works once. `enrollment_used`, `enrollment_expired` and `enrollment_revoked` mean you need a fresh one; `enrollment_unknown` can also mean an incomplete link, or one issued before a server update that ended it. For an unreachable server, restore connectivity or correct its address first.
+An invitation works once. `enrollment_used`, `enrollment_expired` and `enrollment_revoked` mean you need a fresh one; `enrollment_unknown` can also mean an incomplete link, or one issued before a server update that ended it. `sharing_unaccepted` means this Myco is too old to show what joining shares: run `myco update`, then the same command again. `sharing_changed` means that text, the server's terms or the projects changed after you read them: run the command again. `server_outdated` means the server needs an update from its administrator first. These three leave the invitation unused. For an unreachable server, restore connectivity or correct its address first.
 
 Ask an administrator to use **Settings › People and machines › Add a machine**, with **For** set to your existing member, then run the login command it shows. If you already sign in to the dashboard, you can instead run `myco login <address>` and approve the machine in your browser.
 

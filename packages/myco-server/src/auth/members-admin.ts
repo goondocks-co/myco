@@ -40,6 +40,8 @@ export interface MemberRow {
   /** Whether a GitHub account is connected. The account itself is never listed. */
   linked: boolean;
   createdAt: number;
+  /** When they accepted what joining shares, or null where they joined without being asked. */
+  acceptedAt: number | null;
   revokedAt: number | null;
   revokedBy: string | null;
   /** Whether an import from another Deployment brought this member in held, rather than a person removing them. The owner re-admits either by assigning a role. */
@@ -65,6 +67,7 @@ function memberRowOf(r: MemberPageRow, now: number, countsReady: boolean): Membe
     roleRevision: String(r.role_revision),
     linked: r.linked === 1,
     createdAt: r.created_at,
+    acceptedAt: r.accepted_at,
     revokedAt: r.revoked_at,
     revokedBy: r.revoked_by,
     awaitingAdmission: r.revoked_at !== null && r.revoked_by === FOREIGN_LINEAGE_REVOKER,

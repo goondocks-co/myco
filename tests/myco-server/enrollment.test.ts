@@ -11,6 +11,7 @@ import { sha256Hex } from '@myco-server-worker/hash.js';
 import type { ServerEnv } from '@myco-server-worker/core/adapters.js';
 import { ENROLLMENT_KEY_PATTERN, issueEnrollmentAuthority, revokeEnrollmentAuthority } from '@myco-server-worker/auth/enrollment.js';
 import { joinMember } from '@myco-server-worker/auth/join.js';
+import { acceptOf } from '../helpers/accepting.js';
 import { schemaSqlite } from './helpers/schema-template.js';
 
 function store() {
@@ -21,7 +22,7 @@ const NOW = 1_700_000_000_000;
 
 /** Exchanges a key through the one join that spends it, answering what the wire carries. */
 async function joined(db: ServerEnv['db'], key: string, now: number, machineId: string): Promise<{ joined: boolean; code?: string }> {
-  return joinMember({ db, now }, { key, machineId });
+  return joinMember({ db, now }, { key, machineId, accepted: await acceptOf(db, key, now) });
 }
 
 describe('enrollment authorities', () => {

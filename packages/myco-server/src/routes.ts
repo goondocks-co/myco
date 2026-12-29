@@ -69,7 +69,7 @@ import {
 } from './api/runs.js';
 import {
   handleCredentialActivity, handleCredentials, handleInvitations, handleIssueMemberLink, handleMembers, handleMintInvitation, handleRenameMember,
-  handleRevokeCredential, handleRevokeInvitation, handleRevokeMember,
+  handleRevokeCredential, handleRevokeInvitation, handleRevokeMember, handleSharing,
 } from './api/access.js';
 import { handleAddProjectMember, handleLeaveProject, handleOwnMemberships, handleRemoveProjectMember, handleDismissHeldPerson, handleCredentialAddProjectMember, handleDismissPlacement, handleMemberships, handlePlacement, handleProjectMembers, handleUnresolvedPlacements } from './api/memberships.js';
 import { handleGrants, handleMintGrant, handleRevokeGrant, handleRotateGrant } from './api/grants.js';
@@ -83,7 +83,7 @@ import { handlePresence, handleWork, handleWorkNow } from './api/work.js';
 import { handleAttention } from './api/attention.js';
 import { storageOperation } from './api/storage-report.js';
 import { MAX_BLOB_BYTES, MEMBER_ID_SEGMENT } from './constants.js';
-import { handleJoin } from './api/join.js';
+import { handleJoin, handleReadInvitation } from './api/join.js';
 import { handleRefresh } from './auth/refresh.js';
 import { handleMemberCredentialRevoke } from './api/credential-revoke.js';
 import { handleHarnessDispatch } from './api/harness.js';
@@ -216,6 +216,7 @@ const ROUTE_DECLARATIONS = [
   { authorization: handleWorkerRepository.declaration, method: 'POST', path: '/worker/repository', maxBodyBytes: MAX_REPOSITORY_REQUEST_BYTES, auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, scope: 'deployment', deployment: handleWorkerRepository },
   { authorization: handleWorkerModels.declaration, method: 'POST', path: '/worker/models', auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, scope: 'deployment', deployment: handleWorkerModels },
   { authorization: handleMcp.declaration, method: 'POST', path: '/mcp', auth: 'member', bodyMode: 'json', shape: 'answered', capture: false, protocol: handleMcp },
+  { authorization: handleReadInvitation.declaration, method: 'POST', path: '/members/invitation', auth: 'enroll', handler: handleReadInvitation },
   { authorization: handleJoin.declaration, method: 'POST', path: '/members/join', auth: 'enroll', handler: handleJoin },
   { authorization: handleLinkGithub.declaration, method: 'POST', path: '/members/link-github', auth: 'member', bodyMode: 'json', shape: 'persisted', capture: false, scope: 'credential', mintsAuthority: true, credential: handleLinkGithub },
   // Deployment Settings as a member's CLI reads them: Deployment-wide, so no Project is read or created; writes stay on the dashboard's admin routes.
@@ -349,6 +350,7 @@ const ROUTE_DECLARATIONS = [
   { authorization: handleWorkNow.declaration, method: 'GET', path: '/api/work/now', auth: 'session', authority: 'member', handler: handleWorkNow },
   { authorization: handleRunHours.declaration, method: 'GET', path: '/api/runs/hours', auth: 'session', authority: 'member', handler: handleRunHours },
   { authorization: handleFinishedRuns.declaration, method: 'GET', path: '/api/runs/finished', auth: 'session', authority: 'member', handler: handleFinishedRuns },
+  { authorization: handleSharing.declaration, method: 'GET', path: '/api/sharing', auth: 'session', authority: 'member', handler: handleSharing },
   { authorization: handlePresence.declaration, method: 'GET', path: '/api/presence', auth: 'session', authority: 'member', handler: handlePresence },
   { authorization: handleAttention.declaration, method: 'GET', path: '/api/attention', auth: 'session', authority: 'admin', handler: handleAttention },
   { authorization: handleGitHubApp.declaration, method: 'GET', path: '/api/github-app', auth: 'session', authority: 'admin', handler: handleGitHubApp },

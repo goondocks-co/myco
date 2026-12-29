@@ -103,11 +103,10 @@ async function uploads(target: ParityTarget, token: string, name: string): Promi
   return { blobKey: await blob(mine, new TextEncoder().encode(`an upload by ${name}`)), transcriptSession };
 }
 
-/** A person in the Project, with a browser, a machine and a repository it reported. */
+/** A person who joined from an invitation to the Project, with a browser, a machine and a repository it reported. */
 async function someone(target: ParityTarget, name: 'administrator' | 'member' | 'removed member', role: 'admin' | 'member'): Promise<Persona> {
-  const { id, session, machineId, token, tokenId } = await person(target, account(), { login: name.replace(' ', '-') });
+  const { id, session, machineId, token, tokenId } = await person(target, account(), { login: name.replace(' ', '-'), within: [target.projectId] });
   if (role === 'admin') expect((await assignRole(target, id, 'admin')).status).toBe(200);
-  await addTo(target, id, target.projectId);
   return { name, kinds: ['member', 'account'], standing: role, session, spare: () => signIn(target, session), bearer: bearing([token, ...tokensOf(await signedIn(target, session, machineId))]),
     own: { memberId: id, machineId, tokenId, ...await reportRepository(target, token), ...await uploads(target, token, name) } };
 }

@@ -26,6 +26,8 @@ export interface MemberRow extends PersonRow {
   /** Whether a GitHub account is connected. */
   linked: boolean;
   createdAt: number;
+  /** When they accepted what joining shares; null where they joined without being asked. */
+  acceptedAt: number | null;
   revokedAt: number | null;
   revokedBy: string | null;
   /** Brought in held by a restore from another server: listed apart from those removed here, unable to sign in until the owner re-admits them. */
@@ -106,6 +108,8 @@ export interface InvitationRow {
   createdBy: string | null;
   createdAt: number;
   expiresAt: number;
+  /** The active projects a new member is put in on joining. */
+  projects: ReadonlyArray<{ projectId: string; name: string }>;
   /** The role a new member joins with, or null for a sandbox, which is given none. */
   role: 'admin' | 'member' | null;
 }
