@@ -218,9 +218,9 @@ function agentsWithStores(only: string | undefined): string[] {
 }
 
 /** The Project bindings this Deployment holds on this machine, by project root. */
-function bindingsFor(serverUrl: string, mycoHome: string): Map<string, RegistryEntry> {
+function bindingsFor(serverUrl: string, entries: readonly RegistryEntry[]): Map<string, RegistryEntry> {
   const bound = new Map<string, RegistryEntry>();
-  for (const entry of listRegistryEntries(mycoHome)) {
+  for (const entry of entries) {
     if (deploymentUrl(entry.serverUrl) !== deploymentUrl(serverUrl)) continue;
     if (entry.root === undefined) continue;
     bound.set(entry.root, entry);
@@ -386,7 +386,7 @@ export async function runImport(opts: ImportOptions, deps: ImportDeps): Promise<
   if (opts.serverUrl === undefined && lookup.status === 'unavailable') return refusedReport('the explicit Project binding is unavailable; restore its Deployment membership');
   const named = opts.serverUrl ?? (lookup.status === 'present' ? lookup.entry.serverUrl : defaultMembership(mycoHome)?.serverUrl ?? null);
   if (named === null) return refusedReport(`this machine belongs to ${deployments.length} Deployments; name one with --server`);
-  const bound = bindingsFor(named, mycoHome);
+  const bound = bindingsFor(named, entries);
   if (bound.size === 0) return refusedReport(`no project on this machine is bound to ${named}`);
 
   const agents = agentsWithStores(opts.agent);

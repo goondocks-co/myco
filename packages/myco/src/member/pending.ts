@@ -39,7 +39,7 @@ import { admitMemberServerUrl } from './server-url.js';
 import { recordedOwners, waitsForAnother, type Login, type Owner } from './session-owner.js';
 import { adoptPendingTranscript } from './transcript-routing.js';
 import { isRoutedSpoolNamespace } from './routing.js';
-import { rootKeyFor, rootKeyMatches, rootKeysFor } from './auto-join.js';
+import { rootKeyMatches, rootKeysFor } from './auto-join.js';
 import { keptForAnother } from './git-folders.js';
 
 export const PENDING_DIRNAME = 'pending';
@@ -338,27 +338,10 @@ export function pendingSpool(repo: { root: string; rootKey: string; serverUrl?: 
   });
 }
 
-/**
- * Set aside what is held here of a repository that was in the folder at `root` before the one that is there now. It gets
- * the name and key of a folder that is gone, and ends as the capture of one does. The caller holds the pending lock.
- */
-function setAsideForAnother(root: string, dir: string, mycoHome: string): boolean {
-  if (pathIsAbsent(path.join(dir, META_FILE))) return false;
-  const meta = readMeta(dir);
-  // A project's journal may still send blobs from here, by their path.
-  if (meta?.serverUrl === undefined || !keptForAnother(root, meta.createdAt, mycoHome) || liveReferencesPending(dir, mycoHome)) return false;
-  const gone = `${meta.root}~${(meta.generation ?? crypto.randomUUID()).slice(0, 8)}`, rootKey = rootKeyFor(gone, mycoHome);
-  const aside = pendingDir(rootKey, mycoHome, meta.serverUrl);
-  fs.renameSync(dir, aside);
-  writePrivateFileAtomic(path.join(aside, META_FILE), `${JSON.stringify({ ...meta, root: gone, rootKey })}\n`);
-  ensureMemberDir(dir, mycoHome);
-  return true;
-}
-
 function ensurePendingMeta(repo: { root: string; rootKey: string; serverUrl?: string }, opts: { mycoHome: string; now: number }): { dir: string; meta: PendingMeta } {
   const dir = pendingDir(repo.rootKey, opts.mycoHome, repo.serverUrl);
   ensureMemberDir(dir, opts.mycoHome);
-  const held = setAsideForAnother(repo.root, dir, opts.mycoHome) ? { ok: false as const, reason: 'missing' as const } : readPrivateJson<PendingMeta>(path.join(dir, META_FILE));
+  const held = readPrivateJson<PendingMeta>(path.join(dir, META_FILE));
   if (held.ok) {
     const meta = readMeta(dir);
     if (meta === null || canonicalRootIdentity(meta.root) !== canonicalRootIdentity(repo.root) || meta.rootKey !== repo.rootKey || meta.serverUrl !== (repo.serverUrl === undefined ? undefined : normalizedServerUrl(repo.serverUrl))) {
@@ -510,6 +493,8 @@ export interface HeldJoin {
   unasked: boolean;
   /** The repository is connected, and this was left behind. */
   connected: boolean;
+  /** Of a repository that was in the folder before the one there now: nothing can be asked about it. */
+  before: boolean;
 }
 
 /** The repositories whose held capture still waits on their join, oldest first; expired capture is discarded on the way. */
@@ -533,7 +518,7 @@ export function listHeldJoins(opts: { mycoHome: string; now: number }): HeldJoin
           if (clock.answeringSince !== undefined && !connected) return;
           // Whoever's capture waits, the folder's join is asked for as the member signed in now.
           if (sessionsIn(heldSpool(dir, meta.serverUrl, opts.mycoHome)).length === 0) return;
-          waiting.push({ root: meta.root, rootKey, serverUrl: meta.serverUrl, at: meta.createdAt, unasked: clock.unaskedSince !== undefined && clock.unaskedUnder === login?.tokenId, connected });
+          waiting.push({ root: meta.root, rootKey, serverUrl: meta.serverUrl, at: meta.createdAt, unasked: clock.unaskedSince !== undefined && clock.unaskedUnder === login?.tokenId, connected, before: keptForAnother(meta.root, meta.createdAt, opts.mycoHome) });
         });
       } catch (error) { reportSkippedPrivateFile('held capture', dir, { reason: 'unavailable', detail: error instanceof Error ? error.message : String(error) }); }
     }
@@ -895,10 +880,11 @@ const heldForConnected = (meta: PendingMeta, mycoHome: string): boolean =>
 function pendingNamesRoot(root: string, rootKey: string, meta: Pick<PendingMeta, 'root'> & { createdAt?: number }, dir: string, mycoHome: string,
   identity = canonicalRootIdentity(root), keyMatches = rootKeyMatches(rootKey, root, mycoHome)): boolean {
   const matches = canonicalRootIdentity(meta.root) === identity;
+  if (matches && meta.createdAt !== undefined && keptForAnother(root, meta.createdAt, mycoHome)) return false;
   if ((matches && !rootKeyMatches(rootKey, meta.root, mycoHome)) || (!matches && keyMatches)) {
     throw new Error(`Pending capture identity unavailable; held capture kept for review: ${dir}`);
   }
-  return matches && (meta.createdAt === undefined || !keptForAnother(root, meta.createdAt, mycoHome));
+  return matches;
 }
 
 function readPendingRoot<T>(root: string | undefined, rootKey: string, dir: string, home: string, read: () => T): T | undefined {

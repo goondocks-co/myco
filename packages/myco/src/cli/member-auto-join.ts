@@ -1,4 +1,4 @@
-import { gitFolderId, noteDecision, noteReplacedTold, replacedUntold } from '../member/git-folders.js';
+import { gitFolderId, noteDecision } from '../member/git-folders.js';
 import { followMovedRepository } from '../member/moved-repository.js';
 import { retirement } from '../member/routing.js';
 /**
@@ -216,18 +216,6 @@ async function joinRepository(root: string, membership: DeploymentMembership, de
   const repo: Repository = repositoryAt(root, mycoHome);
   const previous = readAutoJoinState(repo.rootKey, mycoHome, membership.serverUrl);
 
-  const server = deploymentUrl(membership.serverUrl);
-  if (replacedUntold(root, server, mycoHome)) {
-    // What this server was told of the folder is of the repository that was there before: it ends before this one is asked about.
-    const keys = rootKeysFor(root, mycoHome);
-    try { await reportRepositoryLeft(server, keys, { mycoHome, now: now(), fetch: deps.fetch }); }
-    catch (error) { return { root, result: 'unreachable', reason: error instanceof Error ? error.message : String(error) }; }
-    withRegistryLock(() => {
-      for (const key of keys) forgetConnectRoot(server, key, mycoHome);
-      noteReplacedTold(root, server, mycoHome);
-    }, mycoHome);
-    deps.refreshed?.delete(membership.serverUrl);
-  }
   await refreshJoinSettings(membership, deps);
   const leaves = autoJoinLeavesFor(repo.rootKey, membership.serverUrl, mycoHome);
   const connectTo = Object.prototype.hasOwnProperty.call(leaves.connectRoots, repo.rootKey) ? leaves.connectRoots[repo.rootKey]! : null;
@@ -605,7 +593,7 @@ function waitingJoins(mycoHome: string, now: number): WaitingJoin[] {
 /** Try one waiting join as `login` where it is due: whether the Deployment was asked, another process has it (`busy`), it is not this pass's to make (`left`), or nothing could ask. */
 async function tryWaiting(join: WaitingJoin, login: DeploymentMembership | null, run: AttemptRun, err: (line: string) => void): Promise<'asked' | 'busy' | 'left' | 'unasked'> {
   const { mycoHome, now } = run;
-  if (login === null) return 'unasked';
+  if (login === null || (join.request === undefined && join.held?.before === true)) return 'unasked';
   const connected = readRegistryEntryResult(join.root, mycoHome);
   // Capture left behind in a connected repository is its project's to move, on that project's Deployment. That of one that was there before is nobody's to ask about.
   if (join.request === undefined && connected.status === 'present') return join.held?.connected !== false && deploymentUrl(connected.entry.serverUrl) === deploymentUrl(join.serverUrl) ? 'left' : 'unasked';

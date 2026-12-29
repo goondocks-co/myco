@@ -777,13 +777,9 @@ describe('another repository in the folder of a connected one', () => {
     cacheMachineSettings(SERVER_URL, { leaves: { 'capture.auto_join_roots': [repos()], 'capture.connect_roots': choice } }, mycoHome);
     await prompt(root, 'sess-new');
     expect([project(root), requested(), sentTo('sess-new')]).toEqual([null, [root], []]);
-    // Until the server has heard, it could still connect the folder to the old Project: the session stays held.
-    const away = await runAutoJoin(['--root', root], { mycoHome, fetch: async () => { throw new Error('offline'); }, spawn, stdout: () => {}, stderr: () => {} });
-    expect([away[0]!.result, project(root), listPending({ mycoHome, now: Date.now() }).length]).toEqual(['unreachable', null, 1]);
     expect((await join(['--root', root]))[0]).toMatchObject({ result: 'joined', moved: 1 });
     expect(project(root)).not.toBe(TEST_PROJECT_ID);
     expect(sentTo('sess-new')).toEqual([project(root)!]);
-    expect((rig.env.sqlite.query(`SELECT value FROM machine_settings WHERE leaf = 'capture.connect_roots'`).get() as { value: string } | null)?.value ?? '{}').toBe('{}');
   });
 
   it('is told apart by its remote, and a new clone of the same one goes on as before', async () => {
@@ -841,6 +837,22 @@ describe('another repository in the folder of a connected one', () => {
     expect([project(root), project(moved)]).toEqual([null, TEST_PROJECT_ID]);
   });
 
+  it('takes the connection of the one before no further once that one is back', async () => {
+    const root = repository(repos(), 'work', 'https://github.com/acme/work.git'), aside = path.join(repos(), 'aside');
+    connect(root);
+    await prompt(root, 'sess-1');
+    fs.renameSync(root, aside);
+    repository(repos(), 'work', 'https://github.com/me/diary.git');
+    await prompt(root, 'sess-2');
+    await join(['--root', root]);
+    const diary = project(root)!;
+    fs.rmSync(root, { recursive: true });
+    // Nothing ran in it while it was away.
+    fs.renameSync(aside, root);
+    await prompt(root, 'sess-3');
+    expect([project(root), sentTo('sess-2')]).toEqual([TEST_PROJECT_ID, [diary]]);
+  });
+
   it('is held and sent on its own where something of the one before is still held', async () => {
     for (const elsewhere of [false, true]) {
       const name = `work-${elsewhere}`, root = repository(repos(), name, 'https://github.com/acme/work.git');
@@ -854,7 +866,22 @@ describe('another repository in the folder of a connected one', () => {
       expect((await join(['--root', root]))[0]).toMatchObject({ result: 'joined', moved: 1 });
       expect(sentTo(`sess-new-${elsewhere}`)).toEqual([project(root)!]);
       expect(sentTo(`sess-old-${elsewhere}`)).not.toContain(project(root)!);
+      // Nothing can be asked about what is left of the one before, so it ends as the capture of a folder that is gone.
+      await joinPass(mycoHome, { fetch: rig.fetch, spawn })(Date.now() + 20_000, { force: false });
+      expect(listPending({ mycoHome, now: Date.now() }).map((one) => one.discardAfter !== null)).toEqual(elsewhere ? [true] : []);
     }
+  });
+
+  it('leaves the helper nothing to ask about the one before, also where this one does not join', async () => {
+    const root = repository(repos(), 'work', 'https://github.com/acme/work.git');
+    await prompt(root, 'sess-old');
+    writeRegistryEntry({ version: REGISTRY_VERSION, projectId: 'proj_home', serverUrl: 'https://other.invalid', token: 'T'.repeat(43), root, machineId: TEST_MACHINE_ID, joinedAt: 5, updatedAt: 5 }, { mycoHome });
+    fs.rmSync(root, { recursive: true });
+    repository(repos(), 'work', 'https://github.com/me/diary.git');
+    captureFolders([path.join(base, 'Elsewhere')]);
+    await prompt(root, 'sess-new');
+    const pass = await joinPass(mycoHome, { fetch: rig.fetch, spawn })(Date.now() + 20_000, { force: false }) as { nextLook: () => number | undefined };
+    expect([listPending({ mycoHome, now: Date.now() }).map((one) => one.discardAfter !== null), pass.nextLook()]).toEqual([[true, true], undefined]);
   });
 
   it('is never given the past sessions of the one before', async () => {

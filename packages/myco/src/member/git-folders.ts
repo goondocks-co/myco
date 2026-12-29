@@ -3,10 +3,13 @@
  * renamed or moved on its disk keeps its file number and the instant it was made, so the repository is known again in
  * its new place and nothing is written into it. A copy or a new clone has a git folder of its own and is another
  * repository: what is decided for one never changes what was decided for the other, also where they shared a path.
- * Its remote is kept too: a new clone where a connected repository was is the same one, and goes on as it did.
+ * Its remote is kept too: a new clone where a connected repository was is the same one, and goes on as it did. Where it
+ * is another one, the folder gets a new key, so nothing kept for the one before is ever taken for this one's.
  */
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { normalizeRemote } from '@goondocks/myco-shared/member-protocol';
 import { canonicalRootIdentity, INCLUDE_CONFIG, locateRepo, UNUSUAL } from '../utils/git-files.js';
 import { memberRoot, pathIsAbsent, readPrivateJson, writePrivateFileAtomic } from './store.js';
@@ -19,8 +22,8 @@ export interface FolderDecision {
 }
 /** `movedAt` where the repository came to `root` after another one was there, and when that was met. `remote` is null where it has none, and absent where that is not known. */
 type Noted = FolderDecision & { root: string; movedAt?: number; remote?: string | null };
-/** A connected folder that holds another repository since `at`, and the servers that were told so. */
-interface Replaced { at: number; told: string[] }
+/** A folder that holds another repository since `at`, and what its key is made with since. */
+interface Replaced { at: number; key: string }
 
 export const gitFoldersPath = (mycoHome: string): string => path.join(memberRoot(mycoHome), 'git-folders.json');
 
@@ -32,7 +35,7 @@ interface NotedFolders { earlier?: true; folders: Record<string, Noted>; replace
 /** How many git folders are kept for one path: on a disk that keeps no stable instant of creation, every change looks like another. */
 const NOTED_PER_ROOT = 8;
 
-const isReplaced = (value: unknown): value is Replaced => typeof value === 'object' && value !== null && Number.isFinite((value as Replaced).at) && Array.isArray((value as Replaced).told);
+const isReplaced = (value: unknown): value is Replaced => typeof value === 'object' && value !== null && Number.isFinite((value as Replaced).at) && typeof (value as Replaced).key === 'string';
 
 /** The record, or null where it is there and cannot be trusted. */
 function readNoted(mycoHome: string): NotedFolders | null {
@@ -58,6 +61,9 @@ function changeNoted(mycoHome: string, change: (noted: NotedFolders) => void): v
 export function assertDecisionsReadable(mycoHome: string): void {
   if (readNoted(mycoHome) === null) throw new Error(`${gitFoldersPath(mycoHome)} cannot be read, so Myco cannot keep this decision for when the folder is moved. Make the file readable, or delete it if no repository was moved`);
 }
+
+/** The repository that was decided about last in the folder `identity`. */
+const lastAt = ({ folders }: NotedFolders, identity: string): Noted | undefined => Object.values(folders).filter((one) => one.root === identity).at(-1);
 
 /** What tells the git folder at `root` from every other; null where there is none, or its disk keeps no such facts. */
 export function gitFolderId(root: string): string | null {
@@ -111,31 +117,20 @@ export function foundAt(root: string, mycoHome: string): 'same' | 'other' | null
   const id = gitFolderId(root), noted = id === null ? null : readNoted(mycoHome);
   if (noted === null) return null;
   const identity = canonicalRootIdentity(root), own = noted.folders[id!];
-  const last = own ?? Object.values(noted.folders).filter((one) => one.root === identity).at(-1);
+  const last = own ?? lastAt(noted, identity);
   if (last === undefined || last.left !== undefined || last.root !== identity) return null;
   const remote = remoteOf(root);
-  if (own !== undefined) return remote === undefined || own.remote === remote ? null : 'same';
+  if (own !== undefined && own === lastAt(noted, identity)) return remote === undefined || own.remote === remote ? null : 'same';
   return remote === undefined || last.remote === undefined || mayBeSame(last.remote, remote) ? 'same' : 'other';
 }
 
-/** Note that another repository is at the connected `root` since `at`. Caller holds the registry lock, and ends the connection. */
+/** Note that another repository is at `root` since `at`: from here on the folder has a new key. Caller holds the registry lock. */
 export function noteReplaced(root: string, at: number, mycoHome: string): void {
-  changeNoted(mycoHome, (noted) => { noted.replaced = { ...noted.replaced, [canonicalRootIdentity(root)]: { at, told: [] } }; });
+  changeNoted(mycoHome, (noted) => { noted.replaced = { ...noted.replaced, [canonicalRootIdentity(root)]: { at, key: crypto.randomUUID() } }; });
 }
 
-/** Whether `serverUrl` still has to hear that another repository is at `root`: until then it may tell this machine to connect the one before. */
-export function replacedUntold(root: string, serverUrl: string, mycoHome: string): boolean {
-  const replaced = readNoted(mycoHome)?.replaced?.[canonicalRootIdentity(root)];
-  return replaced !== undefined && !replaced.told.includes(serverUrl);
-}
-
-/** Note that it heard. Caller holds the registry lock. */
-export function noteReplacedTold(root: string, serverUrl: string, mycoHome: string): void {
-  changeNoted(mycoHome, ({ replaced }) => {
-    const one = replaced?.[canonicalRootIdentity(root)];
-    if (one !== undefined && !one.told.includes(serverUrl)) one.told.push(serverUrl);
-  });
-}
+/** What the key of the folder `identity` is made with beside its path, since another repository came there; null where none did. */
+export const replacedKey = (identity: string, mycoHome: string): string | null => readNoted(mycoHome)?.replaced?.[identity]?.key ?? null;
 
 /** Note what was decided for the repository at `root`, or for the one that was there where none is now. Caller holds the registry lock. */
 export function noteDecision(root: string, decision: FolderDecision, mycoHome: string): void {
@@ -143,16 +138,13 @@ export function noteDecision(root: string, decision: FolderDecision, mycoHome: s
   changeNoted(mycoHome, (record) => {
     const noted = record.folders, here = Object.keys(noted).filter((one) => noted[one]!.root === identity);
     for (const one of id !== null ? [id] : here) {
-      // A new clone holds what the folder held before it as little as the one it replaces did.
-      const movedAt = (noted[one]?.root === identity ? noted[one]!.movedAt : undefined) ?? record.replaced?.[identity]?.at ?? noted[here.at(-1) ?? '']?.movedAt;
+      const movedAt = noted[one]?.root === identity ? noted[one]!.movedAt : undefined;
       const remote = now === undefined ? noted[one]?.remote : now;
       // The one that is there now is the last of its path.
       if (here.some((other) => other !== one)) delete noted[one];
       noted[one] = { root: identity, ...decision, ...(movedAt === undefined ? {} : { movedAt }), ...(remote === undefined ? {} : { remote }) };
     }
     for (const old of here.filter((one) => one !== id).slice(0, -NOTED_PER_ROOT)) delete noted[old];
-    // Connected again, whatever a server still holds for the folder changes nothing.
-    if (decision.left === undefined && record.replaced?.[identity] !== undefined) delete record.replaced[identity];
   });
 }
 
@@ -168,7 +160,8 @@ export function anotherUntil(root: string, mycoHome: string): number | null {
   if (noted === undefined) return null;
   if (noted === null) return Infinity;
   const identity = canonicalRootIdentity(root), here = noted.folders[id!];
-  return noted.replaced?.[identity]?.at ?? (here?.root === identity ? here.movedAt : undefined) ?? null;
+  const until = Math.max(noted.replaced?.[identity]?.at ?? 0, here?.root === identity ? here.movedAt ?? 0 : 0);
+  return until === 0 ? null : until;
 }
 
 /** Whether what was kept for the folder at `root` since `at` is of a repository that was there before this one, or may be. */
@@ -205,12 +198,19 @@ export function noteServerLeft(isServer: (serverUrl: string) => boolean, mycoHom
   });
 }
 
-/** What was decided for the repository at `root` in the folder it was moved here from; null where it was not moved. */
+/**
+ * What was decided for the repository at `root` in the folder it was moved here from, or in this one before another was
+ * connected or kept out here meanwhile; null where neither is so.
+ */
 export function decidedBeforeMove(root: string, mycoHome: string): Noted | 'unavailable' | null {
   const id = gitFolderId(root);
   if (id === null) return null;
   const noted = readNoted(mycoHome);
   if (noted === null) return 'unavailable';
   const before = noted.folders[id];
-  return before === undefined || before.root === canonicalRootIdentity(root) || gitFolderId(before.root) === id ? null : before;
+  if (before === undefined) return null;
+  const identity = canonicalRootIdentity(root);
+  if (before.root !== identity) return gitFolderId(before.root) === id ? null : before;
+  const last = lastAt(noted, identity)!;
+  return last.serverUrl === before.serverUrl && last.projectId === before.projectId && isDeepStrictEqual(last.left, before.left) ? null : before;
 }
