@@ -306,14 +306,16 @@ export async function run(args: string[], deps: UpgradeDeps = {}): Promise<void>
   const aheadOfServer = parsed.has('--ahead-of-server');
   const bounds = () => updateBounds(home, aheadOfServer, (deps.now ?? Date.now)());
   if (!source && !parsed.has('--skip-binary')) await hearServers(home, bounds(), deps);
-  const leads = !isCheck && !source && !parsed.has('--skip-binary') && mayLead(home, bounds().map(({ url }) => url), deps);
+  const runners = liveInstalledRunners(home, deps);
+  // A machine with a runner takes no older release, so no server is changed for one.
+  const older = runners.length > 0 && targetVersionArg !== null && semver.lt(targetVersionArg, currentVersion);
+  const leads = !isCheck && !source && !older && !parsed.has('--skip-binary') && mayLead(home, bounds().map(({ url }) => url), deps);
   const step = leads ? await serverFirst(home, async () => {
     // A look that fails here is made again, and reported, by the update itself.
     try { return (await resolveUpdateRelease(targetVersionArg, channel, { ...deps, currentVersion }, bounds())).held; } catch { return undefined; }
   }, deps) : 'none';
   if (step === 'stay') return;
 
-  const runners = liveInstalledRunners(home, deps);
   const replacingSource = !source && readInstallMarker(home)?.source === 'checkout';
   if (runners.length > 0) {
     const summaries = new Set<string>();
