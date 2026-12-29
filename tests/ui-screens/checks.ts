@@ -213,6 +213,12 @@ export async function openPage(browser: Browser, options: { path: string; viewpo
   await options.routes?.(context);
   await setAppearance(context, options.mode);
   const page = await context.newPage();
+  // The page goes on asking while a test ends: a fixed answer that is still being made then fails nothing.
+  const close = context.close.bind(context);
+  context.close = async (how) => {
+    for (const routed of [context, ...context.pages()]) await routed.unrouteAll({ behavior: 'ignoreErrors' });
+    await close(how);
+  };
   if (onFixture()) await page.clock.setFixedTime(fixtureNow());
   const watch = watchPage(page);
   await page.goto(new URL(options.path, baseUrl()).href);
