@@ -677,13 +677,18 @@ describe('a repository whose folder is renamed or moved', () => {
     const held = fs.readFileSync(record, 'utf8');
     fs.writeFileSync(record, '{');
     expect(await untouched(journal, 'sess-1')).toBe(true);
+    const told = recordingFetch(rig.fetch);
+    rig = { ...rig, fetch: told.fetch };
     for (const verb of ['join', 'leave']) expect(await member(verb, '--root', journal)).toContain(record);
+    expect(await member('join', OTHER, '--new', '--root', journal)).toContain(record);
     expect(() => memberTranscriptRoutingKey('registry', journal, mycoHome, process.env)).toThrow(record);
     // Nor can another one be left, or connected elsewhere: the record would still hold what was decided before.
     expect(() => connect(other, 'proj_new')).toThrow(record);
     connect(other);
     expect(await member('leave', '--root', other)).toContain(record);
     expect(await logout([OTHER], { mycoHome, cwd: base, fetch: rig.fetch, stdout: () => {}, stderr: () => {} }).catch(() => false)).toBe(false);
+    // Refused before any server was told: the sign-in still works.
+    expect(told.requests).toEqual([]);
     expect(readRegistryEntry(other, mycoHome)).toMatchObject({ projectId: 'proj_home' });
     expect(fs.readFileSync(record, 'utf8')).toBe('{');
     fs.writeFileSync(record, held);

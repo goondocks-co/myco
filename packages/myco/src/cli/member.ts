@@ -305,6 +305,7 @@ export async function runJoin(args: readonly string[], deps: MemberCliDeps = {})
   // The root this join is ABOUT resolves the home, so `--root <dir>` cannot
   // record a membership in one home and pin the project to another.
   const mycoHome = homeFor(deps, root);
+  try { assertDecisionsReadable(mycoHome); } catch (error) { return fail((error as Error).message); }
   const client = new ServerClient({ serverUrl: parsed.serverUrl, token, projectId: parsed.project }, deps.fetch ?? globalThis.fetch, { mycoHome });
   if (!await client.health(unboundedBudget())) return fail(`${parsed.serverUrl} did not answer`);
 
@@ -384,6 +385,7 @@ async function connectFolder(
   const mycoHome = chosen.home;
   const root = connectionRoot(target, mycoHome);
   if (!isSafeProjectRoot(root)) return fail(`${root} is not a project directory; run this inside the repository to connect`);
+  try { assertDecisionsReadable(mycoHome); } catch (error) { return fail((error as Error).message); }
   if (followMovedRepository(root, mycoHome, now()) === 'busy' && parsed.serverUrl === undefined) return fail(`${movedBusyWords(root, mycoHome)}, or name the server to use: \`myco member join <address>\``);
   const kept = parsed.serverUrl === undefined ? repositoryDeployment(root, mycoHome) : undefined;
   const joins = () => listDeploymentMemberships(mycoHome).map(membership => `\`myco member join ${deploymentUrl(membership.serverUrl)}\``);
