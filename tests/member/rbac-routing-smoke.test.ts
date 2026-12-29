@@ -262,11 +262,13 @@ it.skipIf(!fs.existsSync(BINARY) && !process.env.CI)('holds a missing Project wh
   const gone = await connect(deployment, 'proj_missing');
   const live = await connect(deployment, PROJECT);
   change(deployment, db => db.run("DELETE FROM projects WHERE project_id = 'proj_missing'"));
+  const said: string[] = [];
   for (const { root } of [gone, live]) {
     const drained = await cli(root, ['member', 'drain']);
     expect(drained.code, drained.err).toBe(0);
+    said.push(drained.out);
   }
-  expect(readRegistryEntry(gone.root, mycoHome)).toBeNull();
+  expect(readRegistryEntry(gone.root, mycoHome), said.join('')).toBeNull();
   expect(gone.spool.depth(SESSION)).toBe(1);
   expect(querySession(deployment.database)).toBe(1);
   expect(live.spool.depth(SESSION)).toBe(0);
