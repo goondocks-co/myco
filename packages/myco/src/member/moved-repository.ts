@@ -98,16 +98,28 @@ function endBefore(root: string, entry: RegistryEntry | null, mycoHome: string, 
   noteReplaced(root, now - 1, mycoHome);
 }
 
+/** Whether the folder at `root` is connected again once its Project is there again for this person. */
+function awaitsProject(root: string, mycoHome: string): boolean {
+  const left = leftAt(root, mycoHome);
+  return left !== null && left !== 'unavailable' && left.left?.projectGone === true;
+}
+
 /** End the connection of the folder at `root` where another repository is there now: it joins as any other does. */
 function meetReplaced(root: string, mycoHome: string, now: number): 'followed' | 'busy' | 'none' {
-  const missing = (): boolean => readRegistryEntryResult(root, mycoHome).status === 'missing';
+  const settled = (): boolean => readRegistryEntryResult(root, mycoHome).status === 'missing' && !awaitsProject(root, mycoHome);
   const met = foundAt(root, mycoHome);
-  if (met === null || missing()) return 'none';
+  if (met === null || settled()) return 'none';
   const lease = acquireRegistryLock(mycoHome);
   if (!lease.acquired) return met === 'other' ? 'busy' : 'none';
   try {
     const found = foundAt(root, mycoHome), connected = readRegistryEntryResult(root, mycoHome);
-    if (found === null || connected.status === 'missing') return 'none';
+    if (found === null || settled()) return 'none';
+    if (connected.status === 'missing') {
+      if (found === 'same') return 'none';
+      for (const key of rootKeysFor(root, mycoHome)) clearLeft(key, mycoHome);
+      endBefore(root, null, mycoHome, now);
+      return 'followed';
+    }
     if (connected.status !== 'present') return found === 'other' ? 'busy' : 'none';
     if (found === 'same') {
       noteDecision(root, { serverUrl: connected.entry.serverUrl, projectId: connected.entry.projectId }, mycoHome);
@@ -147,6 +159,12 @@ export function followMovedRepository(root: string, mycoHome: string, now: numbe
       endBefore(root, there.status === 'present' ? there.entry : null, mycoHome, now);
     }
     if ('entry' in standing) {
+      // Asked before the note goes along with the repository: whether the one made in its old folder is another.
+      const there = vacant || foundAt(before, mycoHome) !== 'other' ? null : readRegistryEntryResult(before, mycoHome);
+      if (there?.status === 'present') {
+        endBefore(before, there.entry, mycoHome, now);
+        disconnectRootBindings(before, mycoHome);
+      }
       writeRegistryEntry(standing.entry, { mycoHome, locked: true });
       if (vacant) disconnectRootBindings(before, mycoHome);
     } else {

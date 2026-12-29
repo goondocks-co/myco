@@ -1,4 +1,4 @@
-import { gitFolderId, noteDecision } from '../member/git-folders.js';
+import { foundAt, gitFolderId, noteDecision } from '../member/git-folders.js';
 import { followMovedRepository } from '../member/moved-repository.js';
 import { retirement } from '../member/routing.js';
 /**
@@ -516,7 +516,8 @@ async function reconnectFolder(folder: FolderAwaitingProject, run: AttemptRun, e
     const entry = withRegistryLock(() => {
       const awaits = foldersAwaitingProject(mycoHome).some(mark => mark.key === folder.key && mark.projectId === folder.projectId && mark.serverUrl === folder.serverUrl);
       const membership = readDeploymentMembership(folder.serverUrl, mycoHome);
-      if (!awaits || membership === null || readRegistryEntryResult(folder.root, mycoHome).status !== 'missing') return null;
+      if (!awaits || membership === null || readRegistryEntryResult(folder.root, mycoHome).status !== 'missing'
+        || foundAt(folder.root, mycoHome) === 'other') return null;
       const written: RegistryEntry = { ...membership, version: REGISTRY_VERSION, projectId: folder.projectId, serverUrl: folder.serverUrl, root: folder.root,
         machineId: membership.machineId ?? getMachineId(), joinedAt: now(), updatedAt: now() };
       connectProject(written, { mycoHome, locked: true });

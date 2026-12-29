@@ -12,7 +12,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { JOIN_BUCKET, listJoinRequests, markSweepDone, placeRepository, askedAbout, notCapturedNotice, readAutoJoinState, rootKeyFor, silentRepository } from '@myco/member/auto-join.js';
+import { JOIN_BUCKET, listJoinRequests, markLeft, markSweepDone, placeRepository, askedAbout, notCapturedNotice, readAutoJoinState, rootKeyFor, silentRepository } from '@myco/member/auto-join.js';
 import type { DetachedSpawn } from '@myco/runtime/spawn-detached.js';
 import { recordDefaultDeployment } from '@myco/member/default-deployment.js';
 import { cacheDeploymentFeatures } from '@myco/member/context-cache.js';
@@ -20,7 +20,7 @@ import { cacheMachineSettings } from '@myco/member/machine-settings.js';
 import { readMissingMembership } from '@myco/member/no-membership.js';
 import { appendPending, expirePending, listPending, PENDING_MAX_RECORDS, PENDING_TTL_MS, pendingDir, pendingSpool, recordJoinEvidence } from '@myco/member/pending.js';
 import { collectCandidates, runImport } from '@myco/member/import.js';
-import { acquireRegistryLock, readRegistryEntry, readDeploymentMembership, REGISTRY_VERSION, writeDeploymentMembership, writeRegistryEntry } from '@myco/member/registry.js';
+import { acquireRegistryLock, disconnectRootBindings, readRegistryEntry, readDeploymentMembership, REGISTRY_VERSION, writeDeploymentMembership, writeRegistryEntry } from '@myco/member/registry.js';
 import { MemberSpool } from '@myco/member/spool.js';
 import { resolveCredential } from '@myco/member/credential.js';
 import { mintId, promptEvent, sessionStartEvent } from '@myco/member/envelope.js';
@@ -780,6 +780,47 @@ describe('another repository in the folder of a connected one', () => {
     expect((await join(['--root', root]))[0]).toMatchObject({ result: 'joined', moved: 1 });
     expect(project(root)).not.toBe(TEST_PROJECT_ID);
     expect(sentTo('sess-new')).toEqual([project(root)!]);
+  });
+
+  it('sends nothing to its Project where that one was moved and is met first', async () => {
+    for (const [name, remote, kept] of [['diary', 'https://github.com/me/diary.git', false], ['clone', 'https://github.com/acme/work.git', true]] as const) {
+      const root = repository(repos(), 'work', 'https://github.com/acme/work.git'), away = path.join(repos(), `work-${name}`);
+      connect(root);
+      fs.renameSync(root, away);
+      repository(repos(), 'work', remote);
+      await prompt(away, `sess-away-${name}`);
+      await prompt(root, `sess-${name}`);
+      expect([project(away), project(root), sentTo(`sess-${name}`)]).toEqual([TEST_PROJECT_ID, kept ? TEST_PROJECT_ID : null, kept ? [TEST_PROJECT_ID] : []]);
+      fs.rmSync(root, { recursive: true });
+      disconnectRootBindings(root, mycoHome);
+    }
+  });
+
+  it('sends nothing to its Project before it is a repository, and git taken out of a folder ends nothing', async () => {
+    // Away from this checkout, which a folder without git in it would be taken for a part of.
+    const root = repository(fs.mkdtempSync(path.join(os.tmpdir(), 'myco-auto-join-away-')), 'work', 'https://github.com/acme/work.git');
+    connect(root);
+    fs.rmSync(path.join(root, '.git'), { recursive: true });
+    await prompt(root, 'sess-same');
+    expect(project(root)).toBe(TEST_PROJECT_ID);
+    fs.rmSync(root, { recursive: true });
+    fs.mkdirSync(root);
+    await prompt(root, 'sess-new');
+    expect([project(root), sentTo('sess-new')]).toEqual([null, []]);
+  });
+
+  it('is not connected when the Project of the one before is there again', async () => {
+    const root = repository(repos(), 'work', 'https://github.com/acme/work.git');
+    connect(root);
+    markLeft(rootKeyFor(root, mycoHome), mycoHome, Date.now(), { explicitJoinOnly: true, projectGone: true, repository: { root, serverUrl: SERVER_URL, projectId: TEST_PROJECT_ID } });
+    disconnectRootBindings(root, mycoHome);
+    fs.rmSync(root, { recursive: true });
+    repository(repos(), 'work', 'https://github.com/me/diary.git');
+    await joinPass(mycoHome, { fetch: rig.fetch, spawn })(Date.now() + 10_000, { force: false });
+    expect(project(root)).toBeNull();
+    await prompt(root, 'sess-new');
+    await join(['--root', root]);
+    expect([project(root) === TEST_PROJECT_ID, sentTo('sess-new')]).toEqual([false, [project(root)!]]);
   });
 
   it('is told apart by its remote, and a new clone of the same one goes on as before', async () => {
