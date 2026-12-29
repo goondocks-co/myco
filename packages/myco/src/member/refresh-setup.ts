@@ -13,7 +13,7 @@ function runInstalled(binary: string, home: string, args: readonly string[], tim
     cwd: home, env: { ...process.env, MYCO_HOME: home, [PERSON_READS_ENV]: person ? '1' : undefined }, encoding: 'utf8', timeout: Math.min(MEMBER_REFRESH_TIMEOUT_MS, timeoutMs),
   });
   for (const line of (ran.stdout ?? '').split('\n').filter(line => line.trim() !== '')) console.log(`  ${line}`);
-  if (ran.error || ran.status !== 0) throw new Error(ran.error?.message ?? ran.stderr?.trim().split('\n')[0] ?? `refresh exited ${ran.status}`);
+  if (ran.error || ran.status !== 0) throw new Error(ran.error?.message ?? (ran.stderr?.trim().split('\n')[0] || (ran.stdout?.trim() ? 'the lines above say why' : `it ended with ${ran.status ?? ran.signal}`)));
 }
 
 export async function refreshMemberSetup(binary: string, home: string, timeoutMs = MEMBER_REFRESH_TIMEOUT_MS, person = false): Promise<void> {

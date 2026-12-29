@@ -40,6 +40,7 @@ describe('an update in words', () => {
     ]);
     for (const lastLook of [null, undefined]) expect(said({ lastLook })).toEqual([`${follows}When Studio last looked for a newer release isn’t known.`, false]);
     expect(said({ channel: 'beta', newestRelease: null })).toEqual(['It follows the beta channel. Studio last looked 3 h ago, on the alpha channel. What is out on this one isn’t known yet.', false]);
+    expect(releaseWords(receive(serverUpdate(NOW, { lastLook: look })), { ...names, machine: 'studio-mini' })).toContain('. studio-mini looked 3 min ago');
     expect(said({ operator: null, newestRelease: null, lastLook: null })).toEqual([`${follows}No machine looks for newer releases.`, false]);
     expect(said({ lastLook: { ...look, at: NOW - 3 * 86_400_000 } })[1], 'a look of days ago').toBe(false);
   });
