@@ -107,6 +107,14 @@ it('takes one decision of two people who decide at once, and starts nothing that
   expect(g.sqlite.query("SELECT COUNT(*) AS n FROM agent_runs WHERE status IN ('queued','running','pending')").get()).toEqual({ n: 0 });
 });
 
+it('starts nothing while it cannot be read whether the approved repair still runs', async () => {
+  const { env, sqlite, decide } = deployment();
+  await decide('approve');
+  env.MYCO_DB = failingStatement(env.MYCO_DB, 'runs.statuses').store as never;
+  expect((await decide('approve')).status).toBe(503);
+  expect(sqlite.query("SELECT COUNT(*) AS n FROM agent_runs WHERE status IN ('queued','running','pending')").get()).toEqual({ n: 1 });
+});
+
 it('asks again when a repair never said that it started', async () => {
   const { sqlite, ask, signal, decide } = deployment();
   await decide('approve');
@@ -124,14 +132,14 @@ it('tells what was left alone again when it is a new occurrence, or worse', () =
   expect({
     asLeft: worse('outcome_failed', failing, {}), oneMoreFails: worse('outcome_failed', failing, { failures: 8, since: 40, subjects: 2 }),
     anotherFails: worse('outcome_failed', failing, { since: 40 }), oneOfTwoRecovered: worse('outcome_failed', { ...failing, subjects: 2 }, { since: 60, subjects: 1 }), failsSinceThen: worse('outcome_failed', { ...failing, subjects: 2 }, { since: 120, subjects: 1 }),
-    repositoryStill: worse('repository_preparation_failed', { failures: 2, code: 'checkout_failed', okAt: 10 }, {}), repositoryWorkedBetween: worse('repository_preparation_failed', { failures: 2, code: 'checkout_failed', okAt: 10 }, { okAt: 110 }),
+    repositoryStill: worse('repository_preparation_failed', { failures: 2, code: 'checkout_failed', okAt: 10 }, { failures: 8 }), repositoryWorkedBetween: worse('repository_preparation_failed', { failures: 2, code: 'checkout_failed', okAt: 10 }, { okAt: 110 }),
     repositoryOtherReason: worse('repository_preparation_failed', { failures: 2, code: 'checkout_failed', okAt: 10 }, { code: 'access_refused' }),
     samePeople: worse('people_in_no_project', { people: 1, memberIds: ['a'] }, {}), somebodyElse: worse('people_in_no_project', { people: 1, memberIds: ['a'] }, { memberIds: ['b'] }),
-    budgetAsLeft: worse('budget_holds_work', { dailyUsd: 5, requiredUsd: 6 }, {}), budgetRaisedTooLittle: worse('budget_holds_work', { dailyUsd: 5, requiredUsd: 6 }, { dailyUsd: 10, requiredUsd: 12 }),
+    budgetAsLeft: worse('budget_holds_work', { requiredUsd: 6, budgetRevision: 1 }, {}), needsMore: worse('budget_holds_work', { requiredUsd: 6, budgetRevision: 1 }, { requiredUsd: 12 }), budgetRaisedAndPutBack: worse('budget_holds_work', { requiredUsd: 6, budgetRevision: 1 }, { budgetRevision: 3 }),
     sameUpdate: worse('server_update', { outcome: 'failed', requestId: 'one' }, {}), nextUpdate: worse('server_update', { outcome: 'failed', requestId: 'one' }, { requestId: 'two' }),
   }).toEqual({
     asLeft: false, oneMoreFails: true, anotherFails: true, oneOfTwoRecovered: false, failsSinceThen: true, repositoryStill: false, repositoryWorkedBetween: true, repositoryOtherReason: true,
-    samePeople: false, somebodyElse: true, budgetAsLeft: false, budgetRaisedTooLittle: true, sameUpdate: false, nextUpdate: true,
+    samePeople: false, somebodyElse: true, budgetAsLeft: false, needsMore: true, budgetRaisedAndPutBack: true, sameUpdate: false, nextUpdate: true,
   });
 });
 

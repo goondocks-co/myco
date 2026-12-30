@@ -5,6 +5,7 @@ import { SERVER_SCHEMA_VERSION } from '../../../constants.js';
 import { jobAreaOf } from '../../jobs.js';
 import { SERVER_RELEASE } from '../../server-release.js';
 import { operatorTarget } from '../../server-updates.js';
+import { retriesFailed } from '../../../db/server-updates/requests.js';
 import { STORED_FILES, STORED_FILES_NOTICED } from '../../stored-files.js';
 import { REPAIR_CHANCE_MS, type Declared } from '../contract.js';
 import { updateAgain } from '../repairs.js';
@@ -43,7 +44,7 @@ export const SERVER_SIGNALS: Declared<'setup_incomplete' | 'schema_mismatch' | '
   /**
    * The newest update asked for, when it failed, waits for recovery or was accepted so long ago that it may be stuck. A
    * failure is past once the server runs a newer release than it named; running the very release proves nothing, since
-   * an update of the same release can fail too.
+   * an update of the same release can fail too. While the update that failed is tried again, it is under repair.
    */
   server_update: {
     about: ['release'], keeps: ['outcome', 'requestId'],
@@ -51,10 +52,12 @@ export const SERVER_SIGNALS: Declared<'setup_incomplete' | 'schema_mismatch' | '
       const { lastRequest: last, operator } = await serverUpdates();
       if (last === null) return [];
       const outcome = last.result === 'recovery_needed' ? last.result : possiblyStuck(last, now) ? 'stuck'
-        : last.result === 'failed' && olderThanServing(last.release, SERVER_RELEASE) !== true ? last.result : null;
+        : last.result === 'failed' && olderThanServing(last.release, SERVER_RELEASE) !== true ? last.result
+        : last.result === null && last.state !== 'cancelled' && await retriesFailed(env.db, last.id) ? 'retrying' : null;
       return outcome === null ? [] : [{ requestId: last.id, release: last.release, outcome, target: operatorTarget(env), byMachine: operator !== null && env.canUpdateServer?.() !== false }];
     },
-    affects: null, tone: ({ outcome }) => outcome === 'stuck' ? 'warn' : 'bad',
+    affects: null, tone: ({ outcome }) => outcome === 'stuck' || outcome === 'retrying' ? 'warn' : 'bad',
+    repair: { goesOn: ({ outcome }) => outcome === 'retrying' },
     step: 'finish_update',
     // One part way needs the machine's own recovery, and one that may be stuck still holds the only place.
     approve: { offered: ({ outcome, byMachine }) => outcome === 'failed' && byMachine, run: updateAgain },

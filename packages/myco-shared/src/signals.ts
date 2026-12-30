@@ -68,7 +68,7 @@ export interface SignalFacts {
     /** Whether it runs again by itself. */
     scheduled: boolean;
   };
-  server_update: { requestId: string; release: string; outcome: 'failed' | 'recovery_needed' | 'stuck'; target: OperatorTarget | null; /** Whether a machine takes update requests for this server. */ byMachine: boolean };
+  server_update: { requestId: string; release: string; outcome: 'failed' | 'retrying' | 'recovery_needed' | 'stuck'; target: OperatorTarget | null; /** Whether a machine takes update requests for this server. */ byMachine: boolean };
   storage_filling: StorageNotice;
   outcome_failed: {
     projectId: string; outcome: OutcomeKind; task: string; failures: number; since: number; latestAt: number; runId: string; reason: string;
@@ -111,7 +111,7 @@ export interface SignalFacts {
   /** The daily budget is spent, so automatic work waits until earlier spending leaves the window. */
   budget_reached: { spentUsd: number; dailyUsd: number };
   /** The next run of a task that the budget holds: until it has room, or for good where one run needs more than all of it. */
-  budget_holds_work: { task: string; reason: 'budget' | 'budget_too_small'; requiredUsd: number | null; dailyUsd: number };
+  budget_holds_work: { task: string; reason: 'budget' | 'budget_too_small'; requiredUsd: number | null; dailyUsd: number; /** Which setting of the budget holds it. */ budgetRevision: number };
   access_key_expiring: { grantId: string; projectId: string; label: string | null; expiresAt: number };
   member_naming_failed: { members: Array<{ memberId: string; errorClass: string; failures: number; lastFailedAt: number }>; hasMore: boolean };
   people_placed: { generation: number; people: number; projects: number; unresolved: number; endedSignIns: number; endedCodes: number };

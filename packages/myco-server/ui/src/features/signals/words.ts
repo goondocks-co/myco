@@ -98,7 +98,7 @@ export function signalWords(item: Signal, now: number, projectName: (projectId: 
     case 'server_update':
       return {
         title: UPDATE_OUTCOMES[item.outcome][0],
-        detail: `The update to ${item.release} ${UPDATE_OUTCOMES[item.outcome][1]}.${item.choices?.includes('approve') ? '' : ` Run ${serverCommand('update', serverTarget(item.target))} on the machine that keeps this server up to date.`}`,
+        detail: `The update to ${item.release} ${UPDATE_OUTCOMES[item.outcome][1]}.${item.outcome === 'retrying' || item.choices?.includes('approve') ? '' : ` Run ${serverCommand('update', serverTarget(item.target))} on the machine that keeps this server up to date.`}`,
         action: { label: 'See the update, on Health', to: SERVER_UPDATES_ADDRESS },
       };
     case 'storage_filling':
@@ -303,6 +303,7 @@ export function signalWords(item: Signal, now: number, projectName: (projectId: 
 /** A server update that did not go through, by what became of it: its title, and the rest of the sentence that names its release. */
 const UPDATE_OUTCOMES: Readonly<Record<Signal<'server_update'>['outcome'], readonly [title: string, became: string]>> = {
   failed: ['The last server update failed', 'didn’t finish'],
+  retrying: ['The server update that failed is tried again', 'didn’t finish the first time, and was asked for again'],
   recovery_needed: ['A server update needs recovery', 'stopped part way'],
   stuck: ['A server update may be stuck', 'started, and nothing has been heard of it since'],
 };

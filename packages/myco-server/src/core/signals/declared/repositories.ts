@@ -3,20 +3,21 @@ import { projectRepositoryNeeded, repositoriesNeeded } from '../../../read/repos
 import { repositoryFailuresRetrying } from '../../outcome-retry.js';
 import { capabilityOf } from '../../worker-selection.js';
 import { repositoriesNotPrepared as notPreparedIn } from '../../repository-failures.js';
-import { failsMore, type Declared } from '../contract.js';
+import type { Declared } from '../contract.js';
 import { startTask } from '../repairs.js';
 
 /** Repositories Myco reads code from. */
 export const REPOSITORY_SIGNALS: Declared<'repository_preparation_failed' | 'repository_missing'> = {
   repository_preparation_failed: {
-    about: ['projectId', 'task'], keeps: ['failures', 'code'],
+    about: ['projectId', 'task'], keeps: ['code'],
     check: async ({ env, now, repositoriesNotPrepared }) => repositoryFailuresRetrying(env, await repositoriesNotPrepared(), now),
     checkProject: async ({ env, now }, { projectId }) => repositoryFailuresRetrying(env, await notPreparedIn(env, projectId), now),
     affects: 'learning', tone: 'warn',
     repair: { goesOn: ({ retrying }) => retrying },
     step: 'try_again',
     approve: { run: startTask },
-    leave: { worse: ({ failures, code, okAt }, was, leftAt) => okAt > leftAt || code !== was.code || failsMore(failures, was.failures!) },
+    // Its schedule tries again for as long as it fails, so more of the same failure is what was left.
+    leave: { worse: ({ code, okAt }, was, leftAt) => okAt > leftAt || code !== was.code },
     turnsOff: ({ task }) => capabilityOf(task),
   },
   repository_missing: {

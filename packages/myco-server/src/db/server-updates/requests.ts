@@ -60,6 +60,11 @@ const outcomes = read<[ids: string], Pick<NonNullable<ServerUpdateState['lastReq
   name: 'serverUpdates.outcomes', sql: 'SELECT id,state,result,accepted_at AS acceptedAt FROM server_update_requests WHERE id IN (SELECT value FROM json_each(?1))' });
 /** How far each of these requests has come. */
 export const requestOutcomes = (db: RelationalStore, ids: readonly string[]) => rows(db, outcomes.bind(JSON.stringify(ids)));
+const failedBefore = read<[id: string], { failed: number }>({
+  name: 'serverUpdates.failedBefore', sql: `SELECT b.result='failed' AND b.release=r.release AS failed FROM server_update_requests r
+    JOIN server_update_requests b ON b.rowid=(SELECT MAX(rowid) FROM server_update_requests WHERE rowid<r.rowid) WHERE r.id=?1` });
+/** Whether this request asks again for the release whose update failed just before it. */
+export const retriesFailed = async (db: RelationalStore, id: string): Promise<boolean> => (await first(db, failedBefore.bind(id)))?.failed === 1;
 const jobsHeld = read<[now: number], { jobs: number }>({ name: 'serverUpdates.runningJobs', sql: `SELECT COUNT(*) AS jobs FROM agent_runs r WHERE ${heldRunSql('?1')}` });
 export async function readServerUpdates(db: RelationalStore, now: number) {
   const [[bound], [latest], [running]] = await readSet(db, operator.bind(), last.bind(), jobsHeld.bind(now));

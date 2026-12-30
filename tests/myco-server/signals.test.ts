@@ -195,6 +195,21 @@ describe('Signals', () => {
     sqlite.close();
   });
 
+  it('keeps a failed update open, under repair, while it is asked for again', async () => {
+    const { sqlite, read } = harness();
+    const asked = (id: string, release: string) => sqlite.run(`INSERT INTO server_update_requests(id,protocol,release,channel,requested_at,requested_by,policy_revision,state) VALUES(?,1,?,'stable',?,'mem_1',0,'pending')`, [id, release, NOW]);
+    const told = async () => (await read()).items.map(({ kind, standing, ...facts }) => [kind, standing, 'outcome' in facts && facts.outcome]);
+    asked('one', '99.0.0');
+    sqlite.run(`UPDATE server_update_requests SET state='settled',attempt='at_1',predecessor='2.0.0',accepted_at=?1,result='failed',reason='It stopped.',next_step='Ask again.',reported_at=?1`, [NOW]);
+    expect(await told()).toEqual([['server_update', 'needs_person', 'failed']]);
+    asked('two', '99.0.0');
+    expect(await told()).toEqual([['server_update', 'repairing', 'retrying']]);
+    sqlite.run("DELETE FROM server_update_requests WHERE id='two'");
+    asked('three', '99.0.1');
+    expect(await told()).toEqual([]);
+    sqlite.close();
+  });
+
   it('only exposes bounded stop diagnostics from the latest failure', async () => {
     const { sqlite, read, publication } = harness();
     sqlite.run(`INSERT INTO transcripts (project_id, transcript_id, session_id, machine_id, size,

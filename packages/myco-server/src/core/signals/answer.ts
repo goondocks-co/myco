@@ -38,10 +38,14 @@ export function openSignal<K extends SignalKind>(kind: K, facts: SignalFacts[K],
 type Found = { [K in SignalKind]: { kind: K; key: string; facts: SignalFacts[K] } }[SignalKind];
 const foundOf = <K extends SignalKind>(kind: K, facts: SignalFacts[K]): Found => ({ kind, key: keyOf(SIGNALS[kind], facts), facts }) as unknown as Found;
 
-/** Each open signal with the decision it follows. A decision that cannot be read hides nothing: its signal is told as if there were none. */
-async function told(env: ServerEnv, found: readonly Found[], now: number): Promise<Signal[]> {
-  const rows = (await latestDecisions(env.db, found).catch(() => [])).filter(({ undoneAt }) => undoneAt === null);
-  const outcomes = await outcomesOf(env, rows, now).catch(() => null);
+/**
+ * Each open signal with the decision it follows. To a reader, a decision that cannot be read hides nothing: its signal is
+ * told as if there were none. Where the answer admits a decision, `sure` has that read fail instead, so nothing starts twice.
+ */
+async function told(env: ServerEnv, found: readonly Found[], now: number, sure = false): Promise<Signal[]> {
+  const orElse = <T>(read: Promise<T>, instead: T): Promise<T> => sure ? read : read.catch(() => instead);
+  const rows = (await orElse(latestDecisions(env.db, found), [])).filter(({ undoneAt }) => undoneAt === null);
+  const outcomes = await orElse<Awaited<ReturnType<typeof outcomesOf>> | null>(outcomesOf(env, rows, now), null);
   const decided = new Map(rows.map(({ id, kind, key, choice, facts, at }) => [`${kind}:${key}`,
     { choice, at, was: facts, ...(choice === 'approve' ? { outcome: outcomes?.get(id) ?? 'unknown' as const } : {}) }]));
   return found.map(({ kind, key, facts }) => openSignal(kind, facts as never, now, decided.get(`${kind}:${key}`)) as unknown as Signal);
@@ -59,10 +63,10 @@ async function open(env: ServerEnv, check: <K extends SignalKind>(declared: Sign
   };
 }
 
-/** What is open of one kind, each with the facts it was told from. */
+/** What is open of one kind, each with the facts it was told from, for a decision to be admitted by. */
 export async function openOf<K extends SignalKind>(env: ServerEnv, kind: K, now: number): Promise<Array<{ facts: SignalFacts[K]; signal: Signal<K> }>> {
   const facts = await SIGNALS[kind].check(signalReads(env, now)) as SignalFacts[K][];
-  const signals = await told(env, facts.map((of) => foundOf(kind, of)), now);
+  const signals = await told(env, facts.map((of) => foundOf(kind, of)), now, true);
   return facts.map((of, i) => ({ facts: of, signal: signals[i] as unknown as Signal<K> }));
 }
 
