@@ -7,7 +7,7 @@ export const REPOSITORY_SIGNALS: Declared<'repository_preparation_failed' | 'rep
   repository_preparation_failed: {
     check: async ({ env, now, repositoriesNotPrepared }) => repositoryFailuresRetrying(env, await repositoriesNotPrepared(), now),
     affects: 'learning', tone: 'warn',
-    repairing: ({ retrying }) => retrying,
+    repair: { tried: ({ retrying, failures }) => retrying ? { tries: failures, since: null } : null, limit: 'owner' },
     step: 'try_again',
   },
   repository_missing: {

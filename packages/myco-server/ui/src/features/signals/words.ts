@@ -16,8 +16,8 @@ import { harnessLabel } from '../../lib/harness';
 import { memberLabel } from '../../lib/member-name';
 import { quickJobsHoldWords } from '../../lib/quick-jobs-hold';
 import {
-  AGENTS_ADDRESS, BACKUP_SCHEDULE_ADDRESS, BACKUPS_ADDRESS, CHECK_SCHEDULE_ADDRESS, DECISION_MODELS_ADDRESS, PLACEMENT_PATH, PROJECT_SETTINGS_ANCHORS,
-  PROJECT_SETTINGS_SUFFIX, projectPath, projectRepositoryPath, RUNNERS_PATH, runPath, SERVER_UPDATES_ADDRESS, STORAGE_ADDRESS, STORED_KEYS_ADDRESS, UPKEEP_ADDRESS,
+  AGENTS_ADDRESS, BACKUP_SCHEDULE_ADDRESS, BACKUPS_ADDRESS, CHECK_SCHEDULE_ADDRESS, DECISION_MODELS_ADDRESS, DIAGNOSTICS_ADDRESS, PLACEMENT_PATH, PROJECT_SETTINGS_ANCHORS,
+  PROJECT_SETTINGS_SUFFIX, projectPath, projectRepositoryPath, RUNNERS_PATH, runPath, SEARCH_MODEL_ADDRESS, SERVER_UPDATES_ADDRESS, STORAGE_ADDRESS, STORED_KEYS_ADDRESS, UPKEEP_ADDRESS,
 } from '../../routes/nav';
 import { CHECK_TITLES, failedAttemptWords, findingWords, outcomeWords } from '../admin/health/words';
 import { capitalized, causeSentence, count, listed, sinceWords, when, whenWithTime } from '../today/words';
@@ -53,6 +53,9 @@ export const unknownItem = (item: Signal): boolean => !Object.hasOwn(SIGNAL_CHEC
 const UNKNOWN_ITEM_WORDS: NeedsYouWords = { title: 'Myco needs attention. Refresh this page to see what it is.', detail: '', action: null };
 
 type TookOver = Signal<'agent_took_over'>;
+
+/** Whether Myco's own repair of it did not work and is handed to a person. */
+const handedOver = (item: Signal): boolean => item.standing === 'needs_person';
 
 /** Whether what is left for a person is to start the work again. */
 const asksToTryAgain = (item: Signal): boolean => item.standing === 'needs_person' && item.step === 'try_again';
@@ -132,8 +135,8 @@ export function signalWords(item: Signal, now: number, projectName: (projectId: 
       const { title, meaning, action } = JOB_AREA_WORDS[item.area];
       return {
         title,
-        detail: `${meaning} The server has tried ${item.failures} times since ${clockOrDay(item.since, now)} and keeps trying. If this stays, report it with: ${item.jobs.join(', ')} (${item.reason}).`,
-        action,
+        detail: `${meaning} The server has tried ${item.failures} times since ${clockOrDay(item.since, now)}${handedOver(item) ? ` without success. Report it with: ${item.jobs.join(', ')} (${item.reason}). The diagnostics file on Health has the rest` : ' and tries again by itself'}.`,
+        action: action ?? (handedOver(item) ? { label: 'Open diagnostics, on Health', to: DIAGNOSTICS_ADDRESS } : null),
       };
     }
     case 'stored_files_failing':
@@ -150,7 +153,7 @@ export function signalWords(item: Signal, now: number, projectName: (projectId: 
         detail: item.pendingBlobs > 0
           ? `${count(item.pendingBlobs, 'item')} ${item.pendingBlobs === 1 ? 'is' : 'are'} waiting to be searchable${since === null ? '' : ` since ${clockOrDay(since, now)}`}. Search still answers; new work takes longer to appear.`
           : `Its updates have failed${since === null ? '' : ` since ${clockOrDay(since, now)}`}. Search still answers; new work takes longer to appear.`,
-        action: { label: 'See search upkeep', to: UPKEEP_ADDRESS },
+        action: handedOver(item) ? { label: 'Check the search model', to: SEARCH_MODEL_ADDRESS } : { label: 'See search upkeep', to: UPKEEP_ADDRESS },
       };
     }
     case 'transcripts_stopped':
@@ -253,7 +256,7 @@ export function signalWords(item: Signal, now: number, projectName: (projectId: 
       const meanwhile = item.answering === null ? 'No decision model answers until then.' : `${DECISION_PROVIDER_WORDS[item.answering].label} answers meanwhile.`;
       return {
         title: `${label} is held`,
-        detail: `Myco stopped asking it because ${decisionHoldWords(item.reason)}. ${meanwhile} ${item.needsKey ? 'Store a TypeSafe API key to use it again.' : 'Myco tries it again by itself.'}`,
+        detail: `Myco stopped asking it because ${decisionHoldWords(item.reason)}. ${meanwhile} ${item.needsKey ? 'Store a TypeSafe API key to use it again.' : handedOver(item) ? 'It hasn’t worked for a day. Check the service it runs on.' : 'Myco tries it again by itself.'}`,
         action: { label: 'Open Decision models', to: DECISION_MODELS_ADDRESS },
       };
     }

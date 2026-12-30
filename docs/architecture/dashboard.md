@@ -103,13 +103,19 @@ open and how each stands, `GET /api/signals` answers them, and every view reads 
 
 | Part | Where | What it does |
 |---|---|---|
-| Declaration | `src/core/signals/declared/<area>.ts` | Reads whether the signal is open, and says what it affects, whether Myco repairs it and which step ends it otherwise |
+| Declaration | `src/core/signals/declared/<area>.ts` | Reads whether the signal is open, and says what it affects, how long Myco repairs it by itself and which step ends it otherwise |
 | Standing | `src/core/signals/standing.ts` | The one place that decides how an open signal stands |
 | Answer | `src/core/signals/answer.ts` | Runs every check, and names the ones that could not be read |
 | Words | `ui/src/features/signals/words.ts` | What each signal says and where its step is taken; decides nothing |
 
 To add one: name its facts in `SignalFacts` (`@goondocks/myco-shared/signals`), declare it in its area, and give it words.
 The types refuse a kind that lacks any of the three. Open signals are read from current state and never stored.
+
+A repair is run, spaced and counted by the part of Myco that owns it. The declaration says only how far it has come
+(`tried`) and its `limit`: a number of tries, a time since the first, `owner` where the repair stops by itself, or `never`
+where nobody could do anything about it. Past its limit the signal needs a person, even where the repair goes on, and it
+clears by itself if that works after all. An answer says when time alone changes it (`readAgainAt`), so an open page reads
+it again then.
 
 Repositories a machine does not capture yet are a member's own, so they have their own read, `GET /api/uncaptured`.
 `core/waiting-folders.ts` decides which of them need a person: Needs you asks for those alone, and a machine's page for all.

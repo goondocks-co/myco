@@ -2,6 +2,7 @@
  * The latest outcome of each store check, one row per check. A check is the only way to name a row, so no caller can
  * reach any other key, and every decision reads a RETURNING row or an in-batch assertion. A running record carries the
  * last finished outcome as `previous` until its own run finishes, so a finding stays readable while it is checked again.
+ * A run that stopped before its end is counted with those in a row before it.
  */
 import type { RelationalStore } from '../../core/adapters.js';
 import type { MaintenanceCheck, MaintenanceOutcome, MaintenanceRecords } from '../../core/store-maintenance.js';
@@ -29,7 +30,9 @@ const held = assertion<[key: string, runId: string, at: number]>({
 });
 const replace = write<[record: string, key: string, runId: string], { key: string }>({
   name: 'maintenance.replaceOwnOutcome',
-  sql: `UPDATE schema_meta SET value=?1 WHERE key=?2 AND json_extract(value,'$.runId')=?3 RETURNING key`,
+  sql: `UPDATE schema_meta SET value=CASE WHEN json_extract(?1,'$.state')<>'failed' THEN ?1 ELSE json_set(?1,'$.unfinished',1+
+      CASE WHEN json_extract(value,'$.previous.state')='failed' THEN COALESCE(json_extract(value,'$.previous.unfinished'),1) ELSE 0 END) END
+    WHERE key=?2 AND json_extract(value,'$.runId')=?3 RETURNING key`,
 });
 const checkpoint = write<[record: string, key: string, runId: string], { key: string }>({
   name: 'maintenance.checkpointOwnOutcome',

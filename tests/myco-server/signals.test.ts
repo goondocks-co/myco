@@ -13,6 +13,7 @@ import worker from '@myco-server-worker/index.js';
 import { loginFailed } from '@goondocks/myco-shared/run-holds';
 import type { SignalFacts, SignalKind } from '@goondocks/myco-shared/signals';
 import { readSignals } from '@myco-server-worker/core/signals/answer.js';
+import { REPAIR_CHANCE_MS } from '@myco-server-worker/core/signals/contract.js';
 import { SIGNALS } from '@myco-server-worker/core/signals/registry.js';
 import { standingOf } from '@myco-server-worker/core/signals/standing.js';
 import { PARSER_VERSION } from '@myco-server-worker/constants.js';
@@ -60,9 +61,10 @@ describe('Signals', () => {
   });
 
   it('asks a person only for what Myco cannot put right by itself, and only where there is a step to take', () => {
-    const standing = <K extends SignalKind>(kind: K, facts: Partial<SignalFacts[K]>): unknown => standingOf(SIGNALS[kind] as never, facts as never);
+    const standing = <K extends SignalKind>(kind: K, facts: Partial<SignalFacts[K]>): unknown => standingOf(SIGNALS[kind] as never, facts as never, NOW);
     const asks = (step: string) => ({ standing: 'needs_person', step });
-    const check = (facts: Partial<SignalFacts['store_check']>) => standing('store_check', { scheduled: true, rerunning: false, ...facts });
+    const check = (facts: Partial<SignalFacts['store_check']>) => standing('store_check', { scheduled: true, rerunning: false, unfinished: 1, ...facts });
+    const longAgo = NOW - REPAIR_CHANCE_MS;
     expect({
       retrying: standing('outcome_failed', { retrying: true, startable: true }),
       triesSpent: standing('outcome_failed', { retrying: false, startable: true }),
@@ -70,18 +72,23 @@ describe('Signals', () => {
       usageLimit: standing('agent_took_over', { reason: loginFailed('claude-code', null, 'usage_limit') }),
       signedOut: standing('agent_took_over', { reason: 'agent_signed_out:claude-code' }),
       refusedKey: standing('decision_provider_held', { needsKey: true }),
-      providerDown: standing('decision_provider_held', { needsKey: false }),
+      providerDown: standing('decision_provider_held', { needsKey: false, since: NOW }),
+      providerDownForLong: standing('decision_provider_held', { needsKey: false, since: longAgo }),
       finding: check({ state: 'findings' }),
       unfinishedAndDueAgain: check({ state: 'failed' }),
       unfinishedAndNeverDue: check({ state: 'failed', scheduled: false }),
-      jobFailing: standing('job_failing', {}),
+      unfinishedTimeAndAgain: check({ state: 'failed', unfinished: 3 }),
+      searchBehind: standing('search_index_behind', { pendingSince: NOW, failingSince: null }),
+      searchBehindForLong: standing('search_index_behind', { pendingSince: NOW, failingSince: longAgo }),
+      runTextWaiting: standing('run_body_stuck', { bodies: [{ failures: 40, since: 0 } as never] }),
       peoplePlaced: standing('people_placed', {}),
     }).toEqual({
       retrying: { standing: 'repairing' }, triesSpent: asks('try_again'), notStartableByHand: asks('look_at_run'),
       usageLimit: { standing: 'noted' }, signedOut: asks('choose_agents'),
-      refusedKey: asks('replace_key'), providerDown: { standing: 'repairing' },
+      refusedKey: asks('replace_key'), providerDown: { standing: 'repairing' }, providerDownForLong: asks('choose_decision_model'),
       finding: asks('run_store_check'), unfinishedAndDueAgain: { standing: 'repairing' }, unfinishedAndNeverDue: asks('run_store_check'),
-      jobFailing: { standing: 'repairing' }, peoplePlaced: { standing: 'noted' },
+      unfinishedTimeAndAgain: asks('run_store_check'), searchBehind: { standing: 'repairing' }, searchBehindForLong: asks('look_at_search'),
+      runTextWaiting: { standing: 'repairing' }, peoplePlaced: { standing: 'noted' },
     });
   });
 
@@ -95,6 +102,18 @@ describe('Signals', () => {
     sqlite.run('DELETE FROM project_remotes');
     sqlite.run("INSERT INTO project_capabilities(project_id,capability,enabled,updated_at,updated_by) VALUES('proj_1','canopy',1,1,'owner')");
     expect(await asked()).toEqual(['proj_1']);
+    sqlite.close();
+  });
+
+  it('hands a job of the server to a person once it has failed for a day, tells an open page when, and lets it go once it works', async () => {
+    const { sqlite, read } = harness();
+    const failing = async (now: number) => { const { items, readAgainAt } = await read(now); return { standing: items.find((item) => item.kind === 'job_failing')?.standing, readAgainAt }; };
+    sqlite.run(`INSERT INTO job_failures(job,failures,first_failed_at,last_failed_at,reason) VALUES('spore-curation',9,?,?,'transient')`, [NOW - HOUR, NOW]);
+    const handedOver = NOW - HOUR + REPAIR_CHANCE_MS;
+    expect(await failing(NOW)).toEqual({ standing: 'repairing', readAgainAt: handedOver });
+    expect(await failing(handedOver)).toEqual({ standing: 'needs_person', readAgainAt: undefined });
+    sqlite.run('DELETE FROM job_failures');
+    expect(await failing(handedOver)).toEqual({ standing: undefined, readAgainAt: undefined });
     sqlite.close();
   });
 

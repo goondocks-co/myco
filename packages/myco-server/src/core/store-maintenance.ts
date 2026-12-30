@@ -158,6 +158,8 @@ export interface MaintenanceOutcome {
   measurements: StoreMeasurement[];
   /** The power state the wake resolved, for a scheduled run. */
   powerState: PowerState | null;
+  /** Runs in a row, this one the last, that stopped before their end. */
+  unfinished?: number;
   /** On a running record: the last finished outcome of this check, which this run has not yet replaced. */
   previous?: MaintenanceOutcome | null;
 }

@@ -159,6 +159,21 @@ it('on a platform-limited store, a run inside its bound refuses another, and pas
   expect(latest?.runId).toBe(fresh.outcome === 'ran' ? fresh.record.runId : '');
 });
 
+it('asks a person about a check that runs by itself only once it has stopped before its end three times in a row', async () => {
+  const { env, setLeaf } = coreEnv(releasedPort());
+  setLeaf('maintenance.auto_optimize', true);
+  setLeaf('maintenance.auto_optimize_interval_hours', 24);
+  let hours = 1_000;
+  const ran = async (run: StoreMaintenancePort['run']) => {
+    const now = (hours += 25) * HOUR, storeMaintenance = { ...releasedPort(), exclusivity: D1_LIKE, run };
+    await runMaintenance({ ...env, storeMaintenance }, 'optimize', 'schedule', now, { clock: () => now });
+    return (await readSignals({ ...env, storeMaintenance }, now)).items.find((item) => item.kind === 'store_check')?.standing;
+  };
+  const stops = async () => { throw new Error('stopped'); };
+  const ends = async () => ({ findings: [], measurements: [] });
+  expect([await ran(stops), await ran(stops), await ran(stops), await ran(ends), await ran(stops)]).toEqual(['repairing', 'repairing', 'needs_person', undefined, 'repairing']);
+});
+
 it('asks a person about a problem a check found before it stopped, and tells an open page as the check starts and ends', async () => {
   const { env, setLeaf } = coreEnv(releasedPort());
   setLeaf('maintenance.auto_integrity_check', true);

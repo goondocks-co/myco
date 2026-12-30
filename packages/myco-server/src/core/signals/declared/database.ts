@@ -5,10 +5,13 @@ import { searchBacklog } from '../../../db/search/blob-index.js';
 import { readUpkeep } from '../../../read/work.js';
 import { storageNotice } from '../../storage-report.js';
 import { maintenanceStatus, type MaintenanceCheckStatus } from '../../store-maintenance.js';
-import type { Declared } from '../contract.js';
+import { REPAIR_CHANCE_MS, type Declared } from '../contract.js';
 
 /** How long text may wait for the search index, or its updates keep failing, before the index counts as behind. */
 export const SEARCH_BEHIND_MS = 30 * 60_000;
+
+/** How often in a row a check that runs by itself may stop before its end until a person is asked. */
+const CHECK_TRIES = 3;
 
 /**
  * The last finished run of a store check, when it found a problem or did not finish. One that stopped after it found
@@ -20,7 +23,7 @@ function unsettled({ check, support, cadence, running, latest }: MaintenanceChec
   const { trigger, startedAt, finishedAt, errorClass, findingCodes, progress } = last;
   const findingCode = findingCodes?.[0] ?? null;
   return [{ check, state: findingCode === null ? last.state : 'findings', trigger, startedAt, finishedAt, errorClass, findingCode, ...(progress === undefined ? {} : { progress }),
-    rerunning: running, scheduled: support.supported && cadence.state === 'on' }];
+    unfinished: last.unfinished ?? 1, rerunning: running, scheduled: support.supported && cadence.state === 'on' }];
 }
 
 /** The database: its backups, its checks, its room and what waits to be written to it. */
@@ -51,7 +54,10 @@ export const DATABASE_SIGNALS: Declared<'backup_overdue' | 'backup_failed' | 'st
     check: async ({ env, now }) => (await maintenanceStatus(env, now)).flatMap(unsettled),
     affects: 'database', tone: ({ state }) => state === 'findings' ? 'bad' : 'warn',
     // A check that did not finish runs again at its next interval; what one found stands until a person has looked.
-    repairing: ({ state, scheduled, rerunning }) => state === 'failed' && (scheduled || rerunning),
+    repair: {
+      tried: ({ state, scheduled, rerunning, unfinished, startedAt }) => state === 'failed' && (scheduled || rerunning) ? { tries: unfinished, since: startedAt } : null,
+      limit: { tries: CHECK_TRIES },
+    },
     step: 'run_store_check',
   },
   storage_filling: {
@@ -72,7 +78,11 @@ export const DATABASE_SIGNALS: Declared<'backup_overdue' | 'backup_failed' | 'st
         failedUpdates: upkeep.unrecovered?.runs ?? 0, failingSince: upkeep.unrecovered?.since ?? null, lastSuccessAt: upkeep.lastSuccessAt }] : [];
     },
     affects: 'database', tone: 'warn',
-    repairing: () => true,
+    repair: {
+      tried: ({ failedUpdates, pendingSince, failingSince }) => ({ tries: failedUpdates, since: Math.min(pendingSince ?? Infinity, failingSince ?? Infinity) }),
+      limit: { ms: REPAIR_CHANCE_MS },
+    },
+    step: 'look_at_search',
   },
   run_body_stuck: {
     async check({ env, now }) {
@@ -80,6 +90,7 @@ export const DATABASE_SIGNALS: Declared<'backup_overdue' | 'backup_failed' | 'st
       return page.bodies.length === 0 ? [] : [page];
     },
     affects: 'database', tone: 'warn',
-    repairing: () => true,
+    // The text is safe on its row. Each move is tried again, ever more seldom, until it works or the run retires.
+    repair: { tried: ({ bodies }) => ({ tries: bodies[0]!.failures, since: bodies[0]!.since }), limit: 'never' },
   },
 };

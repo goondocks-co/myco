@@ -38,7 +38,7 @@ export const LEARNING_SIGNALS: Declared<'outcome_failed' | 'runs_without_audit'>
       });
     },
     affects: 'learning', tone: 'bad',
-    repairing: ({ retrying }) => retrying,
+    repair: { tried: ({ retrying, failures, since }) => retrying ? { tries: failures, since } : null, limit: 'owner' },
     step: ({ startable }) => startable ? 'try_again' : 'look_at_run',
   },
   /** Runs that ended without the agent's account of its steps, with how many ended in all, so the rate is read where it is said. */

@@ -4,7 +4,7 @@ import { OUTCOME_LOOKBACK_MS } from '../../../constants.js';
 import { unreadableSecrets } from '../../capture-mask.js';
 import { quickJobsHold } from '../../completion/configured-provider.js';
 import { heldDecisionProviders } from '../../decision/decisions.js';
-import type { Declared } from '../contract.js';
+import { REPAIR_CHANCE_MS, type Declared } from '../contract.js';
 
 /** How far ahead an access key's expiry is announced. */
 export const ACCESS_KEY_NOTICE_MS = 7 * 24 * 60 * 60_000;
@@ -34,8 +34,8 @@ export const KEY_SIGNALS: Declared<'unreadable_secrets' | 'quick_jobs_held' | 'd
       .filter(({ reason, since }) => reason !== 'removed' || since === null || now - since <= OUTCOME_LOOKBACK_MS)
       .map(({ provider, reason, answering, since }) => ({ provider, reason, answering, since, needsKey: keyDecisionHold(reason) })),
     affects: null, tone: 'warn',
-    repairing: ({ needsKey }) => !needsKey,
-    step: 'replace_key',
+    repair: { tried: ({ needsKey, since }) => needsKey ? null : { tries: null, since }, limit: { ms: REPAIR_CHANCE_MS } },
+    step: ({ needsKey }) => needsKey ? 'replace_key' : 'choose_decision_model',
   },
   access_key_expiring: {
     check: async ({ env, now }) => (await grantsExpiringBy(env.db, now, now + ACCESS_KEY_NOTICE_MS))

@@ -19,11 +19,11 @@ export type HealthLine = 'sessions' | 'learning' | 'runners' | 'budget' | 'datab
 export type SignalStep =
   | 'connect_repository' | 'try_again' | 'look_at_run' | 'open_backups' | 'make_room' | 'run_store_check' | 'finish_update'
   | 'match_versions' | 'restore_file_storage' | 'provide_runner' | 'choose_agents' | 'replace_key' | 'renew_access_key'
-  | 'add_to_project' | 'repair_harness' | 'check_hooks';
+  | 'add_to_project' | 'repair_harness' | 'check_hooks' | 'look_at_search' | 'choose_decision_model' | 'report_fault';
 
 /**
  * How an open signal stands: a person has a step to take, Myco is repairing it, or it is told and there is nothing to
- * do. Only a signal with a step can need a person.
+ * do. Only a signal with a step can need a person. A repair that does not work within its limit becomes that step.
  */
 export type SignalStanding = { standing: 'needs_person'; step: SignalStep } | { standing: 'repairing' } | { standing: 'noted' };
 
@@ -46,6 +46,8 @@ export interface SignalFacts {
     state: 'findings' | 'failed';
     trigger: 'schedule' | 'owner'; startedAt: number; finishedAt: number | null; errorClass: string | null; findingCode: string | null;
     progress?: { completedTables: number; totalTables: number };
+    /** Runs in a row that did not reach their end. */
+    unfinished: number;
     /** A new run of it is under way, which has not settled this one. */
     rerunning: boolean;
     /** Whether it runs again by itself. */
