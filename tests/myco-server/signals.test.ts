@@ -79,7 +79,8 @@ describe('Signals', () => {
       unfinishedAndNeverDue: check({ state: 'failed', scheduled: false }),
       unfinishedTimeAndAgain: check({ state: 'failed', unfinished: 3 }),
       searchBehind: standing('search_index_behind', { pendingSince: NOW, failingSince: null }),
-      searchBehindForLong: standing('search_index_behind', { pendingSince: NOW, failingSince: longAgo }),
+      searchBehindForLong: standing('search_index_behind', { pendingSince: NOW, failingSince: longAgo, failedUpdates: 2 }),
+      textWaitingForLong: standing('search_index_behind', { pendingSince: longAgo, failingSince: null, failedUpdates: 0 }),
       runTextWaiting: standing('run_body_stuck', { bodies: [{ failures: 40, since: 0 } as never] }),
       peoplePlaced: standing('people_placed', {}),
     }).toEqual({
@@ -87,7 +88,7 @@ describe('Signals', () => {
       usageLimit: { standing: 'noted' }, signedOut: asks('choose_agents'),
       refusedKey: asks('replace_key'), providerDown: { standing: 'repairing' }, providerDownForLong: asks('choose_decision_model'),
       finding: asks('run_store_check'), unfinishedAndDueAgain: { standing: 'repairing' }, unfinishedAndNeverDue: asks('run_store_check'),
-      unfinishedTimeAndAgain: asks('run_store_check'), searchBehind: { standing: 'repairing' }, searchBehindForLong: asks('look_at_search'),
+      unfinishedTimeAndAgain: asks('run_store_check'), searchBehind: { standing: 'repairing' }, searchBehindForLong: asks('look_at_search'), textWaitingForLong: asks('report_fault'),
       runTextWaiting: { standing: 'repairing' }, peoplePlaced: { standing: 'noted' },
     });
   });

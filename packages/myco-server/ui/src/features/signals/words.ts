@@ -54,6 +54,9 @@ const UNKNOWN_ITEM_WORDS: NeedsYouWords = { title: 'Myco needs attention. Refres
 
 type TookOver = Signal<'agent_took_over'>;
 
+/** Where the file to attach to a report is made. */
+const OPEN_DIAGNOSTICS: NeedsYouWords['action'] = { label: 'Open diagnostics, on Health', to: DIAGNOSTICS_ADDRESS };
+
 /** Whether Myco's own repair of it did not work and is handed to a person. */
 const handedOver = (item: Signal): boolean => item.standing === 'needs_person';
 
@@ -136,7 +139,7 @@ export function signalWords(item: Signal, now: number, projectName: (projectId: 
       return {
         title,
         detail: `${meaning} The server has tried ${item.failures} times since ${clockOrDay(item.since, now)}${handedOver(item) ? ` without success. Report it with: ${item.jobs.join(', ')} (${item.reason}). The diagnostics file on Health has the rest` : ' and tries again by itself'}.`,
-        action: action ?? (handedOver(item) ? { label: 'Open diagnostics, on Health', to: DIAGNOSTICS_ADDRESS } : null),
+        action: action ?? (handedOver(item) ? OPEN_DIAGNOSTICS : null),
       };
     }
     case 'stored_files_failing':
@@ -153,7 +156,8 @@ export function signalWords(item: Signal, now: number, projectName: (projectId: 
         detail: item.pendingBlobs > 0
           ? `${count(item.pendingBlobs, 'item')} ${item.pendingBlobs === 1 ? 'is' : 'are'} waiting to be searchable${since === null ? '' : ` since ${clockOrDay(since, now)}`}. Search still answers; new work takes longer to appear.`
           : `Its updates have failed${since === null ? '' : ` since ${clockOrDay(since, now)}`}. Search still answers; new work takes longer to appear.`,
-        action: handedOver(item) ? { label: 'Check the search model', to: SEARCH_MODEL_ADDRESS } : { label: 'See search upkeep', to: UPKEEP_ADDRESS },
+        action: !handedOver(item) ? { label: 'See search upkeep', to: UPKEEP_ADDRESS }
+          : item.failedUpdates > 0 ? { label: 'Check the search model', to: SEARCH_MODEL_ADDRESS } : OPEN_DIAGNOSTICS,
       };
     }
     case 'transcripts_stopped':

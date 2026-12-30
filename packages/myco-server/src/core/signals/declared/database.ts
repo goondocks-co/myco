@@ -87,7 +87,8 @@ export const DATABASE_SIGNALS: Declared<'backup_overdue' | 'backup_failed' | 'st
       tried: ({ failedUpdates, pendingSince, failingSince }) => ({ tries: failedUpdates, since: Math.min(pendingSince ?? Infinity, failingSince ?? Infinity) }),
       limit: { ms: REPAIR_CHANCE_MS },
     },
-    step: 'look_at_search',
+    // Only failed updates ask the search model; text that waits without one never reached it.
+    step: ({ failedUpdates }) => failedUpdates > 0 ? 'look_at_search' : 'report_fault',
   },
   run_body_stuck: {
     async check({ env, now }) {
