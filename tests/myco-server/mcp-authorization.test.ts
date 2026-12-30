@@ -31,7 +31,7 @@ describe('MCP authorization declarations', () => {
     const { result } = await as('admin');
     expect(result).toEqual(await readSignals(serverEnv, now));
     expect(result).toMatchObject({ items: [{ kind: 'job_failing', standing: 'needs_person', step: 'report_fault' }] });
-    await expect(as('member')).rejects.toThrow();
+    await expect(as('member')).rejects.toMatchObject({ code: 'unknown_tool' });
   });
 
   it('preserves grant write semantics and denies ordinary member and grant access to run-only controls', async () => {

@@ -201,15 +201,17 @@ describe('home doctor', () => {
         return Response.json({ jsonrpc: '2.0', id: body.id, result: body.method === 'initialize' ? { protocolVersion: '2025-03-26', capabilities: { tools: {} }, serverInfo: { name: 'fixture', version: '1' } }
           : body.method === 'tools/list' ? { tools: [] } : answer });
       };
-      const checks = await projectReport('registry', { ...deps, cwd: root, renew: false, fetch });
-      return checks.filter(check => check.name === 'Server health').map(({ status, detail }) => ({ status, detail }));
+      deps = { ...deps, cwd: root, fetch };
+      return (await output(['--all'])).lines.filter(line => line.includes('Server health'));
     };
     const told = (items: object[], unavailable: object[] = []) => ({ content: [{ type: 'text', text: '{}' }], structuredContent: { result: { items, unavailable, storage: null } } });
     expect(await health(told([{ kind: 'backup_overdue', tone: 'warn', affects: 'database', standing: 'needs_person' }, { kind: 'search_index_behind', tone: 'warn', affects: 'database', standing: 'repairing' }])))
-      .toEqual([{ status: 'warn', detail: expect.stringContaining('automatic backups') }]);
-    expect(await health(told([{ kind: 'search_index_behind', tone: 'warn', affects: 'database', standing: 'repairing' }]))).toMatchObject([{ status: 'ok' }]);
-    expect(await health(told([], [{ kind: 'store_check', affects: 'database' }]))).toMatchObject([{ status: 'not-checked' }]);
-    expect(await health({ isError: true, content: [{ type: 'text', text: 'unknown tool' }] })).toEqual([]);
+      .toEqual([expect.stringMatching(/WARN .*automatic backups/)]);
+    expect(await health(told([{ kind: 'search_index_behind', tone: 'warn', affects: 'database', standing: 'repairing' }]))).toEqual([expect.stringMatching(/: ok /)]);
+    expect(await health(told([], [{ kind: 'store_check', affects: 'database' }]))).toEqual([expect.stringMatching(/: not checked /i)]);
+    const refused = (code: string) => { const refusal = { ok: false, code, error: code }; return { isError: true, content: [{ type: 'text', text: JSON.stringify(refusal) }], structuredContent: refusal }; };
+    expect(await health(refused('invalid_input'))).toEqual([]);
+    expect(await health(refused('tool_call_failed'))).toEqual([expect.stringMatching(/: not checked /i)]);
   });
 
   it('reports membership and local credential state without a project, checking only public server health', async () => {

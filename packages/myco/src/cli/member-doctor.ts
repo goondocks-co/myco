@@ -270,11 +270,17 @@ function settingsFolderNotes(agents: readonly string[], mycoHome: string, record
   });
 }
 
+/** How a server says these are not for this caller: the operation is an administrator's, or newer than the server. */
+const SIGNALS_NOT_SERVED: readonly unknown[] = ['unknown_tool', 'invalid_input'];
+
 /** What an administrator is told of the server itself: whether anything there needs a person. Anyone else, and an older server, is told nothing. */
 async function serverSignals(deployment: DeploymentHandle): Promise<DoctorCheck[]> {
-  const read = await deployment.call('myco_cortex', { op: 'signals' }).catch(() => null);
-  const answer = read?.ok ? signalsContract.answer.safeParse(read.value) : null;
-  if (!answer?.success) return [];
+  const read = await doctorDeploymentRequest(() => deployment.call('myco_cortex', { op: 'signals' }));
+  const refusal = read.ok ? (read.value as { code?: unknown } | null)?.code : read.error.code;
+  if (SIGNALS_NOT_SERVED.includes(refusal)) return [];
+  if (!read.ok) return [row('Server health', 'not-checked', doctorDeploymentFailure(deployment.serverUrl, read, 'what on the server needs a person'))];
+  const answer = signalsContract.answer.safeParse(read.value);
+  if (!answer.success) return [row('Server health', 'not-checked', `${deployment.serverUrl} answered in a form this version of Myco cannot read. Run \`myco open\` and see Health.`)];
   const { items, unavailable } = answer.data;
   const named = (kinds: readonly string[]): string => [...new Set(kinds.map(kind => SIGNAL_CHECKS[kind as SignalKind] ?? 'something newer than this version of Myco'))].join(', ');
   const needs = items.filter(item => item.standing === 'needs_person').map(item => item.kind);
