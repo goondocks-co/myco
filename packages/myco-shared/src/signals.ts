@@ -18,7 +18,7 @@ export type HealthLine = 'sessions' | 'learning' | 'runners' | 'budget' | 'datab
 /** What a person can do to end a signal. */
 export type SignalStep =
   | 'connect_repository' | 'try_again' | 'look_at_run' | 'open_backups' | 'make_room' | 'run_store_check' | 'finish_update'
-  | 'match_versions' | 'restore_file_storage' | 'provide_runner' | 'choose_agents' | 'replace_key' | 'renew_access_key'
+  | 'match_versions' | 'restore_file_storage' | 'provide_runner' | 'choose_agents' | 'choose_quick_jobs' | 'replace_key' | 'renew_access_key'
   | 'add_to_project' | 'repair_harness' | 'check_hooks' | 'look_at_search' | 'choose_decision_model' | 'report_fault';
 
 /**
@@ -63,7 +63,8 @@ export interface SignalFacts {
     interruptionMachine?: string | null; interruptionCode?: string;
   };
   runs_without_audit: { projectId: string; runs: number; closed: number; since: number; latestAt: number; runId: string };
-  search_index_behind: { pendingBlobs: number; pendingSince: number | null; failedUpdates: number; failingSince: number | null; lastSuccessAt: number | null };
+  /** `count` texts that wait to be indexed, or updates in a row that failed. */
+  search_index_behind: { cause: 'text_waiting' | 'updates_failing'; count: number; since: number };
   transcripts_stopped: {
     projectId: string; transcripts: number; latestAt: number | null; reasons: Record<string, number>;
     latestDiagnostic?: {
@@ -91,8 +92,8 @@ export interface SignalFacts {
   people_in_no_project: { people: number };
   person_held: { memberId: string; memberLabel: string | null; projectId: string; projectName: string; since: number; latestAt: number };
   run_body_stuck: { bodies: Array<{ projectId: string; runId: string; kind: string; item: number; failures: number; error: string; since: number }>; hasMore: boolean };
-  /** One for each thing a person notices, whatever number of the server's own jobs behind it fail. */
-  job_failing: { area: JobArea; jobs: string[]; reason: string; failures: number; since: number; latestAt: number };
+  /** One for each thing a person notices, with each of the server's own jobs behind it that fails, the longest failing first. */
+  job_failing: { area: JobArea; jobs: Array<{ job: string; reason: string; failures: number; since: number; latestAt: number }> };
   stored_files_failing: { target: DeploymentTarget; reason: string; since: number; latestAt: number };
   schema_mismatch: { expected: number; found: number | null; target: OperatorTarget | null };
   unreadable_secrets: { slots: string[]; paused: string; action: string };
@@ -118,7 +119,7 @@ export interface SignalsAnswer {
   unavailable: Array<{ kind: SignalKind; affects: HealthLine | null }>;
   /** The database against its limit, from the same read as its signal; null when it could not be read, or for one project. */
   storage: StorageSummary | null;
-  /** When a signal may open by time alone, with nothing stored to announce it. */
+  /** When to read again although nothing announced a change: a signal may open, clear or change its standing by time alone. */
   readAgainAt?: number;
 }
 

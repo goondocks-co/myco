@@ -26,7 +26,7 @@ import type { ServerEnv } from './adapters.js';
 import type { PowerState } from './power.js';
 import { storedSettings } from './settings.js';
 import { claimMaintenanceOutcome, maintenanceOutcomeText, maintenanceRecords } from '../db/maintenance/outcomes.js';
-import { boundFindings, type BoundedFindings } from '../db/maintenance/findings.js';
+import { boundFindings, MAX_FINDINGS, type BoundedFindings } from '../db/maintenance/findings.js';
 import { IntegrityWalkInterrupted } from '../db/maintenance/store-checks.js';
 import { readDeploymentStorageUsage } from '../db/storage/usage.js';
 import { classify, emit } from '../telemetry.js';
@@ -160,7 +160,7 @@ export interface MaintenanceOutcome {
   powerState: PowerState | null;
   /** Runs in a row, this one the last, that stopped before their end. */
   unfinished?: number;
-  /** On a running record: the last finished outcome of this check, which this run has not yet replaced. */
+  /** On a running record, the last finished outcome of this check, which this run has not yet replaced; on a failed one, what was found before it and still stands. */
   previous?: MaintenanceOutcome | null;
 }
 
@@ -399,16 +399,22 @@ export interface MaintenanceCheckStatus {
   dueAt: number | null;
   running: boolean;
   latest: MaintenanceOutcome | null;
+  /** What still stands: the last run that ended, or what earlier ones and one under way found and none has settled. */
+  standing: MaintenanceOutcome | null;
 }
 
 /**
- * The last run of a check that has ended, or null. One the server stopped with ended without recording it: it did not
- * finish, unless what an earlier run found still stands. The next run's claim keeps the same of it.
+ * What the last run of a check that has ended says, or null. Only a run that reached its end settles what an earlier one
+ * found, so a finding stands past a run that stopped. One the server stopped with ended without recording it: it did not
+ * finish. The next run's claim keeps the same of both.
  */
-export function lastEnded({ running, latest }: Pick<MaintenanceCheckStatus, 'running' | 'latest'>): MaintenanceOutcome | null {
-  if (latest?.state !== 'running') return latest;
+function lastEnded(running: boolean, latest: MaintenanceOutcome | null): MaintenanceOutcome | null {
+  if (latest === null || (latest.state !== 'running' && latest.state !== 'failed')) return latest;
   const { previous = null, ...run } = latest;
-  if (running || (previous !== null && previous.findings.length > 0 && run.findings.length === 0)) return previous === null ? null : maintenanceWordsCodes(previous);
+  if (previous !== null && previous.findings.length > 0) return maintenanceWordsCodes({ ...previous, findings: [...new Set([...previous.findings, ...run.findings])].slice(0, MAX_FINDINGS) });
+  if (latest.state === 'failed') return run;
+  if (running && run.findings.length > 0) return { ...run, state: 'findings' };
+  if (running) return previous === null ? null : maintenanceWordsCodes(previous);
   return { ...run, state: 'failed', errorClass: 'interrupted', unfinished: 1 + (previous?.state === 'failed' ? previous.unfinished ?? 1 : 0) };
 }
 
@@ -419,9 +425,10 @@ export async function maintenanceStatus(env: ServerEnv, now: number): Promise<Ma
     const support: CheckSupport = port?.support[check] ?? { supported: false, reason: 'this server cannot run store checks' };
     const cadence = await cadenceOf(env, check);
     const latest = await latestOutcome(env, check);
+    const running = port !== undefined && checkRunning(port, latest, check, now);
     return {
-      check, support: support.supported ? support : { ...support, reasonCode: 'check_unsupported' }, cadence, latest,
-      running: port !== undefined && checkRunning(port, latest, check, now),
+      check, support: support.supported ? support : { ...support, reasonCode: 'check_unsupported' }, cadence, latest, running,
+      standing: lastEnded(running, latest),
       dueAt: support.supported ? dueAt(cadence, latest, now) : null,
     };
   }));

@@ -21,8 +21,8 @@ const record = write<[failed: string, now: number]>({ name: 'maintenance.recordJ
     SELECT json_extract(value, '$.job'), 1, ?2, ?2, substr(json_extract(value, '$.reason'), 1, ${REASON_CHARS}) FROM json_each(?1) WHERE true
     ON CONFLICT (job) DO UPDATE SET failures = failures + 1, last_failed_at = MAX(last_failed_at, excluded.last_failed_at),
       reason = CASE WHEN excluded.last_failed_at >= last_failed_at THEN excluded.reason ELSE reason END` });
-const NEW_RUN = 'excluded.last_failed_at > last_failed_at + ?5';
-const recordSpaced = write<[job: string, now: number, reason: string, apartMs: number, joinsWithinMs: number | null]>({ name: 'maintenance.recordSpacedFailure',
+const NEW_RUN = '(failures < ?6 AND excluded.last_failed_at > last_failed_at + ?5)';
+const recordSpaced = write<[job: string, now: number, reason: string, apartMs: number, joinsWithinMs: number | null, noticed: number]>({ name: 'maintenance.recordSpacedFailure',
   sql: `INSERT INTO job_failures (job, failures, first_failed_at, last_failed_at, reason) VALUES (?1, 1, ?2, ?2, substr(?3, 1, ${REASON_CHARS}))
     ON CONFLICT (job) DO UPDATE SET failures = CASE WHEN ${NEW_RUN} THEN 1 ELSE failures + 1 END,
       first_failed_at = CASE WHEN ${NEW_RUN} THEN excluded.first_failed_at ELSE first_failed_at END, last_failed_at = excluded.last_failed_at, reason = excluded.reason
@@ -35,10 +35,11 @@ export const jobFailures = (db: RelationalStore): Promise<JobFailureRow[]> => ro
 
 /**
  * Counts a failure that many requests may meet at once: one within `apartMs` of the last one counted changes nothing.
- * One later than `joinsWithinMs` after it starts the count again; with null it always continues the count.
+ * One later than `joinsWithinMs` after it starts the count again; with null it always continues the count. A count that
+ * has reached `noticed` has been told of, so only `settleJobFailures` ends it, however long the gap.
  */
-export async function recordSpacedFailure(db: RelationalStore, failure: { job: string; reason: string }, now: number, spacing: { apartMs: number; joinsWithinMs: number | null }): Promise<void> {
-  await commit(db, recordSpaced.bind(failure.job, now, failure.reason, spacing.apartMs, spacing.joinsWithinMs));
+export async function recordSpacedFailure(db: RelationalStore, failure: { job: string; reason: string }, now: number, spacing: { apartMs: number; joinsWithinMs: number | null; noticed: number }): Promise<void> {
+  await commit(db, recordSpaced.bind(failure.job, now, failure.reason, spacing.apartMs, spacing.joinsWithinMs, spacing.noticed));
 }
 
 /**

@@ -138,7 +138,7 @@ describe('run-stale-sweep', () => {
     expect(await items(NOW + 120_000)).toEqual([]);
     await runTick(broken, last);
     expect(kept()).toEqual([{ job: 'agent-run-retention', failures: 4, first_failed_at: NOW, last_failed_at: last, reason: 'Error:unknown' }]);
-    expect(await items(last)).toEqual([{ kind: 'job_failing', tone: 'warn', affects: 'database', standing: 'repairing', area: 'cleanup', jobs: ['agent-run-retention'], reason: 'Error:unknown', failures: 4, since: NOW, latestAt: last }]);
+    expect(await items(last)).toEqual([{ kind: 'job_failing', tone: 'warn', affects: 'database', standing: 'repairing', area: 'cleanup', jobs: [{ job: 'agent-run-retention', reason: 'Error:unknown', failures: 4, since: NOW, latestAt: last }] }]);
     await runTick(f.env, last + 60_000);
     expect({ kept: kept(), items: await items(last + 60_000) }).toEqual({ kept: [], items: [] });
   });

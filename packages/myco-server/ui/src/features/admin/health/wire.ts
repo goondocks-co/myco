@@ -138,6 +138,8 @@ export interface CheckStatus {
   dueAt: number | null;
   running: boolean;
   latest: MaintenanceOutcome | null;
+  /** What still stands: the last run that ended, or an earlier one whose finding no later run has settled. */
+  standing: MaintenanceOutcome | null;
 }
 
 /** `GET /api/maintenance`. */

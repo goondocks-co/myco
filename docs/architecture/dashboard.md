@@ -112,11 +112,11 @@ To add one: name its facts in `SignalFacts` (`@goondocks/myco-shared/signals`), 
 The types refuse a kind that lacks any of the three. Open signals are read from current state and never stored.
 An administrator's agent reads the same answer with `myco_cortex` op `signals`, and `myco doctor` names what needs a person.
 
-A repair is run, spaced and counted by the part of Myco that owns it. The declaration says only how far it has come
-(`tried`) and its `limit`: a number of tries, a time since the first, `owner` where the repair stops by itself, or `never`
-where nobody could do anything about it. Past its limit the signal needs a person, even where the repair goes on, and it
-clears by itself if that works after all. An answer says when time alone changes it (`readAgainAt`), so an open page reads
-it again then.
+A repair is run, spaced and counted by the part of Myco that owns it. The declaration says only how far it has come and when
+it is handed over: after a number of tries (`tries`, `upTo`), after a time since the first (`since`, `lastsMs`), or never
+while it goes on (`goesOn`). Past that the signal needs a person, even where the repair goes on, and it clears by itself if
+that works after all. The types refuse a repair that is handed over without a step. Time alone can open, clear or hand over
+a signal, so every answer says when an open page reads it again (`readAgainAt`).
 
 Repositories a machine does not capture yet are a member's own, so they have their own read, `GET /api/uncaptured`.
 `core/waiting-folders.ts` decides which of them need a person: Needs you asks for those alone, and a machine's page for all.

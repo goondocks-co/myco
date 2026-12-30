@@ -151,7 +151,7 @@ describe('Health', () => {
       ['a transcript that stopped being read', {}, open(openSignal('transcripts_stopped', { projectId: MYCO, transcripts: 1, latestAt: NOW, reasons: {} }, NOW)), { sessions: 'attention' }],
       ['a full database', {}, open(openSignal('storage_filling', { sizeBytes: 500_000_000, limitBytes: 500_000_000, reachesAt: null }, NOW)), { database: 'no' }],
       ['files that cannot be stored', {}, open(openSignal('stored_files_failing', { target: 'bun', reason: 'ENOSPC', since: NOW - 60_000, latestAt: NOW }, NOW)), { sessions: 'no', database: 'attention' }],
-      ['a job that reads conversations and keeps failing', {}, open(openSignal('job_failing', { area: 'conversations', jobs: ['transcript-parse'], reason: 'Error:unknown', failures: 9, since: NOW, latestAt: NOW }, NOW)), { sessions: 'repairing' }],
+      ['a job that reads conversations and keeps failing', {}, open(openSignal('job_failing', { area: 'conversations', jobs: [{ job: 'transcript-parse', reason: 'Error:unknown', failures: 9, since: NOW, latestAt: NOW }] }, NOW)), { sessions: 'repairing' }],
       ['learning counts still building', { learning: { ...STATUS.learning, state: 'building' } } as Partial<StatusResponse>, {}, { learning: 'unknown' }],
       ['a backlog waiting for its schedule, nothing running', {}, work({ running: [], waiting: [{ key: 'b', what: 'Learning', why: 'It starts when the server next checks.' }] }), {}],
       ['due learning no machine has taken', {}, work({ running: [], needsYou: [{ key: `unclaimed:${MYCO}:extract-curate`, what: 'Learning has waited 3 h with no machine taking it', why: 'x' }] }), { learning: 'attention' }],

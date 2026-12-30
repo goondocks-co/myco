@@ -63,7 +63,3 @@ const endings = read<[keys: string], { projectId: string; runId: string; code: s
 export async function interruptedEndings(db: RelationalStore, keys: readonly { projectId: string; runId: string }[]) {
   return keys.length === 0 ? [] : rows(db, endings.bind(JSON.stringify(keys)));
 }
-
-/** A completed attempt resolves interruptions of that same canonical subject. */
-export const subjectCompletionAt = (row: string): string => `COALESCE((SELECT started_at FROM agent_runs c INDEXED BY idx_run_subject_completed
-  WHERE c.project_id=${row}.project_id AND c.task=${row}.task AND c.subject=${row}.subject AND c.status='${runStatus.key.completed}' ORDER BY c.started_at DESC LIMIT 1),0)`;

@@ -13,7 +13,7 @@ export const PEOPLE_SIGNALS: Declared<'member_naming_failed' | 'people_placed' |
     },
     affects: null, tone: 'warn',
     // Each sign-in saves the name again.
-    repair: { tried: ({ members }) => ({ tries: members[0]!.failures, since: null }), limit: 'never' },
+    repair: { goesOn: () => true },
   },
   /** The server placed people in projects and no administrator has said that is reviewed. */
   people_placed: {
