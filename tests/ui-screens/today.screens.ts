@@ -72,10 +72,10 @@ async function expectFixtureDay(page: Page): Promise<void> {
  * Capture lists the machine that sent last agent by agent, and the other machines in one line: every machine to an
  * admin, and a member's own alone to a member. A machine is named to the member it belongs to alone.
  */
-async function expectCapture(page: Page, viewport: ViewportName, role: 'admin' | 'member'): Promise<void> {
+async function expectCapture(page: Page, role: 'admin' | 'member'): Promise<void> {
   const capture = page.locator('[data-capture]');
-  if (viewport === 'desktop') await expect(capture).toBeInViewport();
-  else await capture.scrollIntoViewIfNeeded();
+  // What needs a person stands above it, however long.
+  await capture.scrollIntoViewIfNeeded();
   await expect(capture).toBeVisible();
   if (!onFixture()) return;
   if (role === 'member') {
@@ -91,59 +91,39 @@ async function expectCapture(page: Page, viewport: ViewportName, role: 'admin' |
 }
 
 /**
- * The fixture's repositories the viewer's own machines are not capturing yet. They are one line of "Needs you", a count
+ * The fixture's repositories the viewer's own machines are not capturing yet and that need them. Ada's one stands by
+ * itself, an administrator too being asked only about their own machines. Lin's are one line of "Needs you", a count
  * with no names, whose Review lists each; it is closed again before returning.
  */
-async function expectWaitingRepositories(within: Locator, role: 'admin' | 'member', shot?: { viewport: ViewportName; mode: 'light' | 'dark' }): Promise<void> {
+async function expectWaitingRepositories(within: Locator, role: 'admin' | 'member'): Promise<void> {
+  if (role === 'admin') {
+    const gadget = within.locator('[data-repository]');
+    await expect(gadget).toHaveCount(1);
+    await expect(gadget).toHaveAttribute('data-needs-you-item', 'warn');
+    await expect(gadget).toContainText('gadget isn’t being captured yet');
+    await expect(gadget).toContainText('It’s outside the folders Ada’s studio Mac captures.');
+    await expect(gadget).toContainText('4 sessions on Ada’s studio Mac so far, most recently 25 min ago.');
+    return;
+  }
   const group = within.locator('[data-repositories]');
-  await expect(group).toHaveAttribute('data-needs-you-item', role === 'admin' ? 'warn' : 'bad');
-  await expect(group).toContainText(role === 'admin' ? '2 repositories aren’t being captured yet' : '7 repositories aren’t being captured yet');
-  if (role === 'member') await expect(group).toContainText('Work in 2 of them isn’t being kept.');
-  await expect(group).not.toContainText(role === 'admin' ? 'gadget' : 'field-notes');
+  await expect(group).toHaveAttribute('data-needs-you-item', 'bad');
+  await expect(group).toContainText('3 repositories aren’t being captured yet');
+  await expect(group).toContainText('Work in 1 of them isn’t being kept.');
+  await expect(group).not.toContainText('sketches');
   await group.getByRole('button', { name: 'Review' }).click();
   const review = within.page().getByRole('dialog', { name: /repositories aren’t being captured yet/ });
   const rows = review.locator('[data-repository]');
-  await expect(rows).toHaveCount(role === 'admin' ? 2 : 3);
-  if (role === 'admin') await expectOwnersRepositories(review);
-  else await expectMembersRepositories(review);
-  await expect(review).not.toContainText(/uncaptured/i);
-  if (shot !== undefined) await shoot(within.page(), 'today-remoteless', shot.viewport, shot.mode);
-  await within.page().keyboard.press('Escape');
-  await expect(review).toHaveCount(0);
-}
-
-/** Ada's two, and none of Lin's: an administrator too is asked only about their own machines. */
-async function expectOwnersRepositories(review: Locator): Promise<void> {
-  const gadget = review.locator('[data-repository]').filter({ hasText: 'gadget isn’t being captured yet' });
-  await expect(gadget).toHaveAttribute('data-needs-you-item', 'warn');
-  await expect(gadget).toContainText('It’s outside the folders Ada’s studio Mac captures.');
-  await expect(gadget).toContainText('4 sessions on Ada’s studio Mac so far, most recently 25 min ago.');
-  await expect(review).not.toContainText('field-notes');
-}
-
-async function expectMembersRepositories(review: Locator): Promise<void> {
-  const rows = review.locator('[data-repository]');
-  // The four with no git remote are one item, which opens to each and where it lies.
-  const group = review.locator('[data-remoteless]');
-  await expect(group).toContainText('4 folders with no git remote on Lin’s build box');
-  await expect(group.getByRole('button', { name: 'Dismiss all 4' })).toBeVisible();
-  await group.getByRole('button', { name: 'Show them' }).click();
-  await expect(group.getByRole('button', { name: 'Never ask about claude' })).toBeVisible();
-  await expect(rows).toHaveCount(7);
-  await expect(rows.filter({ hasText: '…/claude/s1' })).toHaveCount(1);
+  await expect(rows).toHaveCount(3);
   // An archived project holds old-site: nothing connects it until an admin restores the project.
   const oldSite = rows.filter({ hasText: 'old-site isn’t being captured yet' });
   await expect(oldSite).toContainText('The project it belongs to is archived. An admin can restore it from Projects.');
   await expect(oldSite.getByRole('button', { name: /^Connect/ })).toHaveCount(0);
   await expect(oldSite.getByRole('link', { name: 'Open Projects →' })).toHaveCount(0);
   await expect(rows.filter({ hasText: 'prototype isn’t being captured yet' })).toContainText('No project holds it yet, and only an admin can start a new one.');
-  await expect(group).toHaveAttribute('data-needs-you-item', 'bad');
-  const notes = group.locator('[data-repository]').filter({ hasText: 'field-notes' });
-  await expect(notes).toContainText('Lin’s build box has kept all it can');
   await expect(rows.filter({ hasText: 'sketches isn’t being captured yet' })).toContainText('Work there older than 7 days wasn’t kept.');
-  await expect(notes.getByRole('button', { name: 'Connect field-notes' })).toBeVisible();
-  await expect(notes.getByRole('button', { name: 'Dismiss' })).toBeVisible();
-  await expect(review).not.toContainText('gadget');
+  await expect(review).not.toContainText(/uncaptured|gadget/i);
+  await within.page().keyboard.press('Escape');
+  await expect(review).toHaveCount(0);
 }
 
 test.describe('Today', () => {
@@ -194,12 +174,12 @@ test.describe('Today', () => {
           const needsYou = page.locator('[data-needs-you]');
           if (viewport === 'phone') await needsYou.getByRole('button', { name: /1 thing needs you/ }).click();
           await expect(needsYou.locator('[data-needs-you-item]')).toHaveCount(1);
-          await expectWaitingRepositories(needsYou, role, { viewport, mode });
+          await expectWaitingRepositories(needsYou, role);
           await expect(needsYou).not.toContainText('code map');
           if (viewport === 'phone') await needsYou.getByRole('button', { name: /1 thing needs you/ }).click();
         }
 
-        await expectCapture(page, viewport, role);
+        await expectCapture(page, role);
         await page.waitForLoadState('networkidle');
         await expectFits(page, viewport);
         await expectNoRawIds(page);
@@ -235,12 +215,11 @@ test.describe('Today', () => {
     });
   }
 
-  /** Today as the owner with the repositories Myco isn't capturing yet opened to each, Ada's `gadget` in view. */
+  /** Today as the owner with the repository Myco isn't capturing yet, Ada's `gadget`, in view. */
   async function openRepositories(page: Page, viewport: ViewportName): Promise<Locator> {
     const needsYou = page.locator('[data-needs-you]');
     if (viewport === 'phone') await needsYou.getByRole('button', { name: /things need you/ }).click();
-    await needsYou.locator('[data-repositories]').getByRole('button', { name: 'Review' }).click();
-    const gadget = page.getByRole('dialog').locator('[data-repository]').filter({ hasText: 'gadget isn’t being captured yet' });
+    const gadget = needsYou.locator('[data-repository]').filter({ hasText: 'gadget isn’t being captured yet' });
     await gadget.scrollIntoViewIfNeeded();
     return gadget;
   }

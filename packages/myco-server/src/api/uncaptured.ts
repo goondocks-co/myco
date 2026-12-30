@@ -86,9 +86,10 @@ export interface UncapturedAnswer {
 
 /**
  * `GET /api/uncaptured`: the repositories the caller's own machines could not capture, the most recently missed first,
- * and the folders that hold many of them. No one, an administrator neither, reads another member's.
+ * and the folders that hold many of them; with `?standing=needs_person`, those a person is asked about alone. No one, an
+ * administrator neither, reads another member's.
  */
-export const handleListUncaptured = ownResource('uncaptured', ({ searchParams }) => ({ cursor: searchParams.get('cursor') ?? undefined }), result => {
+export const handleListUncaptured = ownResource('uncaptured', ({ searchParams }) => ({ cursor: searchParams.get('cursor') ?? undefined, standing: searchParams.get('standing') ?? undefined }), result => {
   if (result.refused !== undefined) return badRequest(result.refused);
   const losing = (roots: readonly { held: string }[]): number => roots.filter(root => root.held !== 'held').length;
   const held = result.groups.map(group => ({ ...group, holds: new Set(group.roots.map(root => root.rootKey)) }));

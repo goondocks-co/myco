@@ -18,13 +18,17 @@ function listOf({ pages }: InfiniteData<UncapturedAnswer, string | null>): Uncap
 
 /**
  * The repositories the viewer's own machines are not capturing yet, page by page. Only a machine's member can connect or
- * dismiss one, so every viewer asks and an admin reads no one else's.
+ * dismiss one, so every viewer asks and an admin reads no one else's. `needsPerson` asks for those Needs you lists; without
+ * it, a machine's page reads every one.
  */
-export function useUncaptured({ enabled }: { enabled: boolean }) {
+export function useUncaptured({ enabled, needsPerson = false }: { enabled: boolean; needsPerson?: boolean }) {
   return useInfiniteQuery({
-    queryKey: ['uncaptured'],
+    queryKey: needsPerson ? ['uncaptured', 'needs_person'] : ['uncaptured', 'all'],
     initialPageParam: null as string | null,
-    queryFn: ({ pageParam, signal }) => fetchJson<UncapturedAnswer>(`/api/uncaptured${pageParam === null ? '' : `?cursor=${encodeURIComponent(pageParam)}`}`, signal),
+    queryFn: ({ pageParam, signal }) => {
+      const asked = new URLSearchParams({ ...(needsPerson ? { standing: 'needs_person' } : {}), ...(pageParam === null ? {} : { cursor: pageParam }) });
+      return fetchJson<UncapturedAnswer>(`/api/uncaptured${asked.size === 0 ? '' : `?${asked}`}`, signal);
+    },
     getNextPageParam: (last) => last.cursor ?? undefined,
     select: listOf,
     enabled,

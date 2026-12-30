@@ -110,3 +110,6 @@ open and how each stands, `GET /api/signals` answers them, and every view reads 
 
 To add one: name its facts in `SignalFacts` (`@goondocks/myco-shared/signals`), declare it in its area, and give it words.
 The types refuse a kind that lacks any of the three. Open signals are read from current state and never stored.
+
+Repositories a machine does not capture yet are a member's own, so they have their own read, `GET /api/uncaptured`.
+`core/waiting-folders.ts` decides which of them need a person: Needs you asks for those alone, and a machine's page for all.

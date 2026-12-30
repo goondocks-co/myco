@@ -16,6 +16,12 @@ export interface WaitingGroup {
   roots: readonly WaitingRoot[];
 }
 
+/**
+ * Whether a waiting repository needs a person, or is only noted on its machine's page. One with a git remote is somebody's
+ * project; a folder without one is as often a scratch copy, and nothing tells which project it would belong to.
+ */
+export const needsPerson = ({ remote }: Pick<WaitingRoot, 'remote'>): boolean => remote !== null;
+
 const ordered = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 const placeOf = (root: WaitingRoot, key: string): number => root.folders.findIndex(folder => folder.key === key);
 

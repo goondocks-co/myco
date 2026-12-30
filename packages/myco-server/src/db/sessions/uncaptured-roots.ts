@@ -110,13 +110,14 @@ const isAfter = (root: UncapturedRoot, key: UncapturedKey): boolean => root.last
 
 /**
  * One page of the repositories a member's own machines in contact at `now` hold, the most recently missed first, ties held
- * apart by machine and root so a page boundary never skips or repeats one; and `waiting`, all of them. A page is cut
+ * apart by machine and root so a page boundary never skips or repeats one; and `waiting`, all of them. With `only`, both
+ * hold just the repositories it keeps. A page is cut
  * from the whole list because what it says of the folders is told over the whole list.
  */
-export async function listUncaptured(db: RelationalStore, { memberId, admitted, now }: UncapturedReader, opts: { cursor?: string } = {}): Promise<Page<UncapturedRoot> & { waiting: UncapturedRoot[] }> {
+export async function listUncaptured(db: RelationalStore, { memberId, admitted, now }: UncapturedReader, opts: { cursor?: string; only?: (root: UncapturedRoot) => boolean } = {}): Promise<Page<UncapturedRoot> & { waiting: UncapturedRoot[] }> {
   const key = opts.cursor === undefined ? null : decodeUncapturedCursor(opts.cursor);
   if (opts.cursor !== undefined && key === null) return { rows: [], cursor: null, waiting: [] };
-  const waiting = (await rows(db, bindAdmitted(ownWaiting, admitted, { member: memberId, now }))).map(toRoot);
+  const waiting = (await rows(db, bindAdmitted(ownWaiting, admitted, { member: memberId, now }))).map(toRoot).filter(opts.only ?? (() => true));
   const left = key === null ? waiting : waiting.filter(root => isAfter(root, key));
   const page = left.slice(0, UNCAPTURED_PAGE_LIMIT);
   return { rows: page, cursor: left.length > page.length ? encodeCursor(page.at(-1)!) : null, waiting };

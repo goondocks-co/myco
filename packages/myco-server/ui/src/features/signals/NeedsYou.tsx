@@ -2,14 +2,14 @@ import { RunTaskConfirm } from '../work/RunTask';
 import { useState, type ReactNode } from 'react';
 import { ActionLink, Button, Card, Disclosure, HealthDot, errorWords, Skeleton, ReadState } from '../../design';
 import { settingsRefusalText, useCapabilities, useSettingsActions } from '../../hooks/use-settings';
-import { ConnectDialog, connectedWords, loneRepositories, RemotelessGroup, remotelessGroups, remotelessOf, remotelessTitle, RepositoryGroup, RepositoryItem, repositoriesTitle, type ConnectTarget, type RestOfWaiting } from '../today/Repositories';
+import { ConnectDialog, connectedWords, RepositoryGroup, RepositoryItem, repositoriesTitle, type ConnectTarget, type RestOfWaiting } from '../today/Repositories';
 import { addRefusalText, refusalText, useAccessActions } from '../../hooks/use-access';
 import { useTaskDescriptions } from '../../hooks/use-tasks';
 import type { AgentsList } from '@goondocks/myco-shared/agents-list';
 import { takenOverLogin } from '../admin/agents/words';
 import { CAPABILITY_WORDS } from '../admin/project/Capabilities';
 import type { Signal, SignalsAnswer, SignalTone } from '@goondocks/myco-shared/signals';
-import type { UncapturedGroup, UncapturedList, UncapturedRemoteless, UncapturedRootItem } from '../today/wire';
+import type { UncapturedGroup, UncapturedList, UncapturedRootItem } from '../today/wire';
 import { listed, repositoryWords } from '../today/words';
 import { SIGNAL_CHECKS, signalWords, type Decline, type NeedsYouWords } from './words';
 
@@ -94,11 +94,10 @@ function TurnOff({ label, projectId, capability, done }: { label: string; projec
   </>;
 }
 
-/** The repositories a viewer's machines, or as an admin any machine, are not capturing yet. */
+/** The repositories a viewer's own machines are not capturing yet and that need them. */
 export interface RepositoriesRead {
   items: UncapturedRootItem[] | undefined;
   groups: UncapturedGroup[] | undefined;
-  remoteless: UncapturedRemoteless[] | undefined;
   waiting: UncapturedList['waiting'] | undefined;
   pending: boolean;
   error: unknown;
@@ -151,19 +150,16 @@ function rowsOf({ admin, answer, repositories, agents, now, projectName }: Needs
     const key = `${named}:${nth}`;
     return { key, tone: item.tone, title: words.title, render: () => <NeedsYouItem key={key} tone={item.tone} words={words} /> };
   });
-  return [...signals, ...waitingRows({ items: repositories.items ?? [], groups: repositories.groups ?? [], remoteless: repositories.remoteless ?? [], waiting: repositories.waiting ?? { repositories: 0, losing: 0 } }, repositories.rest, now, admin)];
+  return [...signals, ...waitingRows({ items: repositories.items ?? [], groups: repositories.groups ?? [], remoteless: [], waiting: repositories.waiting ?? { repositories: 0, losing: 0 } }, repositories.rest, now, admin)];
 }
 
-/** One repository, or one machine's folders with no git remote, is its own line; more are one line that opens to each, so a machine with many never floods the list. */
+/** One repository is its own line; more are one line that opens to each, so a machine with many never floods the list. */
 function waitingRows(waiting: UncapturedList, rest: RestOfWaiting, now: number, admin: boolean): Row[] {
   const tone = waiting.waiting.losing > 0 ? 'bad' : 'warn';
-  const [group, ...groups] = remotelessGroups(waiting), [alone, ...others] = loneRepositories(waiting);
-  if (group === undefined && alone === undefined) return [];
-  if (group === undefined && others.length === 0 && !rest.hasMore) {
-    return [{ key: 'repository', tone, title: repositoryWords(alone!, now).title, render: (connect) => <RepositoryItem key="repository" item={alone!} now={now} admin={admin} onConnect={connect} /> }];
-  }
-  if (group !== undefined && groups.length === 0 && group.repositories === waiting.waiting.repositories) {
-    return [{ key: 'remoteless', tone, title: remotelessTitle(group), render: (connect) => <RemotelessGroup key="remoteless" group={group} {...remotelessOf(waiting, group)} rest={rest} now={now} onConnect={connect} /> }];
+  const [alone, ...others] = waiting.items;
+  if (alone === undefined) return [];
+  if (others.length === 0 && !rest.hasMore) {
+    return [{ key: 'repository', tone, title: repositoryWords(alone, now).title, render: (connect) => <RepositoryItem key="repository" item={alone} now={now} admin={admin} onConnect={connect} /> }];
   }
   return [{ key: 'repositories', tone, title: repositoriesTitle(waiting), render: (connect) => <RepositoryGroup key="repositories" waiting={waiting} rest={rest} now={now} admin={admin} onConnect={connect} /> }];
 }

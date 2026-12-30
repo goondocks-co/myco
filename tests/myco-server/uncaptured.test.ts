@@ -103,6 +103,10 @@ describe('the dashboard', () => {
     })]);
     const admins = await r.dashboard('GET', '/api/uncaptured', undefined);
     expect(admins.body.items.map((i: { label: string; machineName: string | null }) => [i.label, i.machineName])).toEqual([['admins-repo', 'machine_1-laptop']]);
+    // A folder with no git remote waits on its machine's page, and asks nobody.
+    expect((await r.dashboard('GET', '/api/uncaptured?standing=needs_person', undefined)).body).toMatchObject({ items: [], waiting: { repositories: 0 } });
+    expect((await r.dashboard('GET', '/api/uncaptured?standing=needs_person', MEMBER_SUB)).body.items).toEqual(mine.body.items);
+    expect((await r.dashboard('GET', '/api/uncaptured?standing=noted', MEMBER_SUB)).status).toBe(400);
   });
 
   it('lets a member connect their own machine\'s repository and no other member\'s, and forgets it once connected', async () => {

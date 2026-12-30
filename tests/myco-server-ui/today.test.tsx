@@ -19,6 +19,7 @@ import { memberLabel } from '../../packages/myco-server/ui/src/lib/member-name';
 import type { CaptureRow, TodaySession, TodaySpore, UncapturedGroup, UncapturedRemoteless, UncapturedRootItem, WorkAnswer, WorkRun } from '../../packages/myco-server/ui/src/features/today/wire';
 import { openSignal } from '@myco-server-worker/core/signals/answer.js';
 import type { SignalsAnswer } from '@goondocks/myco-shared/signals';
+import { machineRows } from './machine-fixtures';
 import { RAW_ID } from '../helpers/raw-ids';
 
 // jsdom lays nothing out, so it has no scrollIntoView; Radix's select calls it as it opens.
@@ -122,6 +123,7 @@ const waitingOn = (items: UncapturedRootItem[] = []) => ({ items, groups: [] as 
 /** Three folders of Ada's with no git remote, asked about as one, and the folder that holds them. */
 const CLAUDE: UncapturedGroup = { machineId: 'mt_studio_machine', machineName: 'Ada’s studio Mac', folder: { key: 'f01de5', name: 'claude' }, within: null, rootKey: 'e1', repositories: 3, losing: 0, withoutRemote: 3 };
 const REMOTELESS: UncapturedRemoteless = { machineId: 'mt_studio_machine', machineName: 'Ada’s studio Mac', rootKey: 'e1', repositories: 3, losing: 0 };
+const STUDIO_SIGN_IN = { id: 'mt_studio', memberId: ADMIN.member.id, machineId: 'mt_studio_machine', runtimeLabel: 'Ada’s studio Mac', expiresAt: NOW + 24 * HOUR, revokedAt: null, revokedBy: null, bytesWritten: 0, lineageRoot: 'mt_studio', lineageStartedAt: NOW, firstUsedAt: null, live: true, purpose: 'person' as const };
 const IN_CLAUDE = ['s1', 's2', 's3'].map((label, index) => repository({ label, remote: null, reason: 'no_remote', place: 'work/claude', rootKey: `e${index + 1}`, groups: [CLAUDE.folder.key], within: label === 's1' ? 'claude' : null }));
 
 /** Capture as Ada reads it: her own machine by its name, and Lin's, whose name is served to Lin alone, as Lin's. */
@@ -227,7 +229,7 @@ describe('Today', () => {
   it('lists a repository Myco isn\'t capturing yet beside the rest, with why, what its machine keeps, and a way to connect it', async () => {
     screenWidth(1280);
     const posts: { path: string; body: unknown }[] = [];
-    let waiting = [repository(), repository({ machineId: 'mt_buildbox_mach', machineName: null, rootKey: 'ffeeddccbbaa9988', label: 'notes', remote: null, reason: 'no_remote', held: 'full', misses: 1, lastSeenAt: NOW - 20 * MINUTE })];
+    let waiting = [repository(), repository({ machineId: 'mt_buildbox_mach', machineName: null, rootKey: 'ffeeddccbbaa9988', label: 'notes', remote: 'github.com/acme/notes', held: 'full', misses: 1, lastSeenAt: NOW - 20 * MINUTE })];
     server({
       ...day(),
       '/api/uncaptured': () => Response.json(waitingOn(waiting)),
@@ -253,7 +255,7 @@ describe('Today', () => {
     expect(widget!.textContent).toContain('kept on Ada’s studio Mac for 7 days');
     expect(widget!.textContent).toContain('3 sessions on Ada’s studio Mac so far, most recently 2 h ago.');
     expect(notes!.getAttribute('data-needs-you-item')).toBe('bad');
-    expect(notes!.textContent).toContain('It has no git remote');
+    expect(notes!.textContent).toContain('It’s outside the folders your machine captures.');
     expect(notes!.textContent).toContain('Your machine has kept all it can; newer work there isn’t being kept.');
     expect(review.textContent).not.toMatch(RAW_ID);
     expect(review.textContent).not.toMatch(/uncaptured/i);
@@ -304,13 +306,16 @@ describe('Today', () => {
     expect(bodies).toEqual([{ folder: 'scratch' }, { folder: '~/scratch' }]);
   });
 
-  it('asks about the folders with no git remote once, shows where each lies when asked, and ends them with one choice', async () => {
+  it('lists the folders with no git remote as one on their machine’s page, shows where each lies when asked, and ends them with one choice', async () => {
     screenWidth(1280);
+    const [studio] = machineRows([STUDIO_SIGN_IN]);
     const bodies: unknown[] = [];
     let answer = { ...waitingOn(IN_CLAUDE), groups: [CLAUDE], remoteless: [REMOTELESS] }, refuse = true;
     server({
       ...day(),
       '/api/uncaptured': () => Response.json(answer),
+      '/api/machines/mt_studio_machine': () => Response.json({ machine: studio, contactFacts: 'ready' }),
+      '/api/machines/mt_studio_machine/settings': () => Response.json({ machineId: studio!.machineId, leaves: [] }),
       '/api/uncaptured/mt_studio_machine/e1/dismiss': (_url, init) => {
         bodies.push(JSON.parse(String(init?.body)));
         if (refuse) { refuse = false; return Response.json({ error: 'bad_request', reason: 'words the dashboard never matches' }, { status: 400 }); }
@@ -318,10 +323,9 @@ describe('Today', () => {
         return Response.json({ dismissed: true, machineId: 'mt_studio_machine', rootKey: 'e1', folder: null });
       },
     });
-    mount('/');
+    mount('/settings/people/machines/mt_studio_machine');
     const row = await present('[data-remoteless]');
     expect(row.textContent).toContain('3 folders with no git remote on Ada’s studio Mac');
-    expect(within(row.closest('[data-needs-you]') as HTMLElement).getByText('4')).toBeTruthy();
     expect(row.querySelector('[data-repository]')).toBeNull();
     fireEvent.click(within(row).getByRole('button', { name: 'Show them' }));
     expect([...row.querySelectorAll('[data-repository] p:first-child')].map((title) => title.textContent)).toEqual(['s1 in claude', 's2', 's3']);

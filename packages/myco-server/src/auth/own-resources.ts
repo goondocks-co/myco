@@ -53,7 +53,7 @@ export const ownResources = {
     return found === null ? null : { ...found, machine: withStop(actor, found.machine) };
   },
   /** The repositories the member's own machines could not capture: an administrator's are theirs alone too, as only a machine's member can act on one. */
-  uncaptured: ({ env, memberId, now, admitted }: OwnActor, ask: { cursor?: string }) => uncapturedRepositories({ db: env.db, memberId, now, admitted }, ask),
+  uncaptured: ({ env, memberId, now, admitted }: OwnActor, ask: { cursor?: string; standing?: string }) => uncapturedRepositories({ db: env.db, memberId, now, admitted }, ask),
   machineActivity: ({ env, target, machines, admitted }: OwnActor, ask: PageAsk) => machineActivity(env.db, target(), machines, admitted, ask),
   stopMachine: ({ env, memberId, target, now }: OwnActor) => revokeMachineCredentialsAsMember(env.db, memberId, target(), now),
   /** The name the machine took, or null when it is no longer this member's to name. */
