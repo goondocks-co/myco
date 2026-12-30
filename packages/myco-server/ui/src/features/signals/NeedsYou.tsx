@@ -38,7 +38,7 @@ export interface RepositoriesRead {
 export interface NeedsYouProps {
   /** The list's heading; "Needs you" where none is given. */
   title?: string;
-  /** Whether the viewer is asked about the server's own health: an admin is, any other member is not. */
+  /** Whether the viewer is asked about the whole server: an admin is, any other member about their own machines. */
   admin: boolean;
   answer: SignalsAnswer | undefined;
   pending: boolean;
@@ -98,7 +98,7 @@ function waitingRows(waiting: UncapturedList, rest: RestOfWaiting, now: number, 
 function Unchecked({ props }: { props: NeedsYouProps }) {
   const names = [...new Set((props.answer?.unavailable ?? []).map(({ kind }) => SIGNAL_CHECKS[kind] ?? 'something newer than this page'))];
   if (props.repositories.error) names.push('repositories');
-  const checking = [...(props.admin && props.pending ? ['the server’s own checks'] : []), ...(props.repositories.pending ? ['repositories'] : [])];
+  const checking = [...(props.pending ? [props.admin ? 'the server’s own checks' : 'your machines'] : []), ...(props.repositories.pending ? ['repositories'] : [])];
   return <>
     {names.length > 0 && <p className="t-small text-muted">Couldn’t check {listed(names)} just now.</p>}
     {checking.length > 0 && <p role="status" className="t-small text-muted">Still checking {listed(checking)}…</p>}
@@ -139,24 +139,23 @@ function Connected({ words }: { words: string | null }) {
 }
 
 /**
- * Whether nothing the viewer is shown has been read yet: a member is never asked about the server's own health. Once
- * any read answers, its rows show and the rest are named as still being checked, so the list and the count beside
- * Health always say the same.
+ * Whether nothing has been read yet. Once any read answers, its rows show and the rest are named as still being checked,
+ * so the list and the count beside Health always say the same.
  */
-const waiting = ({ admin, pending, repositories }: NeedsYouProps): boolean => repositories.pending && (!admin || pending);
+const waiting = ({ pending, repositories }: NeedsYouProps): boolean => repositories.pending && pending;
 
 /**
- * Whether there is anything to show the viewer at all: an admin always has the panel; a member their repositories, or
- * that they could not be read, so a failed read is never taken for all clear.
+ * Whether there is anything to show the viewer at all: an admin always has the panel; a member what needs them, or that
+ * it could not be read, so a failed read is never taken for all clear.
  */
 function shown(props: NeedsYouProps, rows: readonly Row[], connectedLine: string | null): boolean {
-  return props.admin || rows.length > 0 || connectedLine !== null || Boolean(props.repositories.error);
+  return props.admin || rows.length > 0 || connectedLine !== null || Boolean(props.error) || Boolean(props.repositories.error);
 }
 
 /** Failed refreshes retain the last checked facts while naming every unread source. */
 function ReadChecks({ props }: { props: NeedsYouProps }) {
   return <>
-    {props.admin && Boolean(props.error) && <ReadState data={props.answer} pending={false} error={props.error} onRetry={props.onRetry} label="what needs you">{() => null}</ReadState>}
+    {Boolean(props.error) && <ReadState data={props.answer} pending={false} error={props.error} onRetry={props.onRetry} label="what needs you">{() => null}</ReadState>}
     {Boolean(props.repositories.error) && <ReadState data={props.repositories.items} pending={false} error={props.repositories.error} onRetry={props.onRetry} label="repositories">{() => null}</ReadState>}
     <Unchecked props={props} />
     {(props.answer?.unavailable.length ?? 0) > 0 && <Button size="sm" variant="ghost" onClick={props.onRetry}>Retry</Button>}
@@ -164,8 +163,8 @@ function ReadChecks({ props }: { props: NeedsYouProps }) {
 }
 
 function EmptyChecks({ props, connected, dialog, phone = false }: { props: NeedsYouProps; connected: string | null; dialog: ReactNode; phone?: boolean }) {
-  const reading = (props.admin && props.pending) || props.repositories.pending;
-  const incomplete = (props.admin && Boolean(props.error)) || Boolean(props.repositories.error) || (props.answer?.unavailable.length ?? 0) > 0;
+  const reading = props.pending || props.repositories.pending;
+  const incomplete = Boolean(props.error) || Boolean(props.repositories.error) || (props.answer?.unavailable.length ?? 0) > 0;
   const heading = incomplete ? 'Some checks could not be read' : reading ? 'Still checking' : 'Nothing needs you';
   return <Card data-needs-you="" className={phone ? 'flex flex-col gap-s2 px-s4 py-s3' : 'flex flex-col gap-s2'}>
     <div className="flex items-center gap-s3">
@@ -193,7 +192,7 @@ export function NeedsYouPanel(props: NeedsYouProps) {
   const rows = rowsOf(props);
   if (!shown(props, rows, connecting.done)) return null;
   const dialog = <ConnectDialog item={connecting.target} projects={projects} onClose={connecting.close} onConnected={connecting.connected} />;
-  if (admin && answer === undefined && rows.length === 0) {
+  if (answer === undefined && error !== null && rows.length === 0) {
     return <Card data-needs-you=""><Failed error={error} onRetry={onRetry} /></Card>;
   }
   if (rows.length === 0) return <EmptyChecks props={props} connected={connecting.done} dialog={dialog} />;
@@ -217,13 +216,13 @@ export function NeedsYouPanel(props: NeedsYouProps) {
 
 /** "Needs you" on a phone: one line at the top of the page that opens to the items. */
 export function NeedsYouSummary(props: NeedsYouProps) {
-  const { admin, answer, error, onRetry, projects } = props;
+  const { answer, error, onRetry, projects } = props;
   const connecting = useConnecting();
   if (waiting(props)) return null;
   const rows = rowsOf(props);
   if (!shown(props, rows, connecting.done)) return null;
   const dialog = <ConnectDialog item={connecting.target} projects={projects} onClose={connecting.close} onConnected={connecting.connected} />;
-  if (admin && answer === undefined && rows.length === 0) return <Card data-needs-you=""><Failed error={error} onRetry={onRetry} /></Card>;
+  if (answer === undefined && error !== null && rows.length === 0) return <Card data-needs-you=""><Failed error={error} onRetry={onRetry} /></Card>;
   if (rows.length === 0) return <EmptyChecks props={props} connected={connecting.done} dialog={dialog} phone />;
 
   const worst = rows.some((row) => row.tone === 'bad') ? 'bad' : 'warn';

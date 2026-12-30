@@ -19,9 +19,9 @@ import { choicesOf, standingOf, type Decided } from './standing.js';
 const keyOf = <K extends SignalKind>(declared: SignalDeclaration<K>, facts: SignalFacts[K]): string => JSON.stringify(declared.about.map((name) => facts[name] ?? null));
 
 /** One open signal as it is told: its facts, how bad it is, what it affects, how it stands and what a person may decide of it. */
-export function openSignal<K extends SignalKind>(kind: K, facts: SignalFacts[K], now: number, decided?: Decided<K>): Signal<K> {
+export function openSignal<K extends SignalKind>(kind: K, facts: SignalFacts[K], now: number, decided?: Decided<K>, reader?: string): Signal<K> {
   const declared: SignalDeclaration<K> = SIGNALS[kind];
-  const standing = standingOf(declared, facts, now, decided);
+  const standing = standingOf(declared, facts, now, decided, reader);
   const choices = standing.standing === 'needs_person' ? choicesOf(declared, facts) : [];
   return {
     kind, key: keyOf(declared, facts), ...facts, tone: typeof declared.tone === 'function' ? declared.tone(facts) : declared.tone,
@@ -42,42 +42,51 @@ const foundOf = <K extends SignalKind>(kind: K, facts: SignalFacts[K]): Found =>
  * Each open signal with the decision it follows. To a reader, a decision that cannot be read hides nothing: its signal is
  * told as if there were none. Where the answer admits a decision, `sure` has that read fail instead, so nothing starts twice.
  */
-async function told(env: ServerEnv, found: readonly Found[], now: number, sure = false): Promise<Signal[]> {
+async function told(env: ServerEnv, found: readonly Found[], now: number, reader: string | undefined, sure = false): Promise<Signal[]> {
   const orElse = <T>(read: Promise<T>, instead: T): Promise<T> => sure ? read : read.catch(() => instead);
   const rows = (await orElse(latestDecisions(env.db, found), [])).filter(({ undoneAt }) => undoneAt === null);
   const outcomes = await orElse<Awaited<ReturnType<typeof outcomesOf>> | null>(outcomesOf(env, rows, now), null);
   const decided = new Map(rows.map(({ id, kind, key, choice, facts, at }) => [`${kind}:${key}`,
     { choice, at, was: facts, ...(choice === 'approve' ? { outcome: outcomes?.get(id) ?? 'unknown' as const } : {}) }]));
-  return found.map(({ kind, key, facts }) => openSignal(kind, facts as never, now, decided.get(`${kind}:${key}`)) as unknown as Signal);
+  return found.map(({ kind, key, facts }) => openSignal(kind, facts as never, now, decided.get(`${kind}:${key}`), reader) as unknown as Signal);
 }
 
 /** What each kind's own check finds, told in one order; a kind without that check has nothing open. */
-async function open(env: ServerEnv, check: <K extends SignalKind>(declared: SignalDeclaration<K>) => Promise<SignalFacts[K][]> | undefined, now: number): Promise<Pick<SignalsAnswer, 'items' | 'unavailable' | 'readAgainAt'>> {
+async function open(env: ServerEnv, check: <K extends SignalKind>(declared: SignalDeclaration<K>) => Promise<SignalFacts[K][]> | undefined, now: number, reader: string | undefined, kinds = SIGNAL_KINDS): Promise<Pick<SignalsAnswer, 'items' | 'unavailable' | 'readAgainAt'>> {
   const checked = async <K extends SignalKind>(kind: K) => (await check<K>(SIGNALS[kind]) ?? []).map((facts) => foundOf(kind, facts));
-  const settled = await Promise.allSettled(SIGNAL_KINDS.map((kind) => checked(kind)));
-  const items = await told(env, settled.flatMap((read) => read.status === 'fulfilled' ? read.value : []), now);
+  const settled = await Promise.allSettled(kinds.map((kind) => checked(kind)));
+  const items = await told(env, settled.flatMap((read) => read.status === 'fulfilled' ? read.value : []), now, reader);
   return {
     items,
-    unavailable: SIGNAL_KINDS.flatMap((kind, i) => settled[i]!.status === 'rejected' ? [{ kind, affects: SIGNALS[kind].affects }] : []),
+    unavailable: kinds.flatMap((kind, i) => settled[i]!.status === 'rejected' ? [{ kind, affects: SIGNALS[kind].affects }] : []),
     readAgainAt: readAgainAt(items.flatMap(({ decision }) => decision?.outcome ?? []), now),
   };
 }
 
 /** What is open of one kind, each with the facts it was told from, for a decision to be admitted by. */
-export async function openOf<K extends SignalKind>(env: ServerEnv, kind: K, now: number): Promise<Array<{ facts: SignalFacts[K]; signal: Signal<K> }>> {
+export async function openOf<K extends SignalKind>(env: ServerEnv, kind: K, now: number, reader: string): Promise<Array<{ facts: SignalFacts[K]; signal: Signal<K> }>> {
   const facts = await SIGNALS[kind].check(signalReads(env, now)) as SignalFacts[K][];
-  const signals = await told(env, facts.map((of) => foundOf(kind, of)), now, true);
+  const signals = await told(env, facts.map((of) => foundOf(kind, of)), now, reader, true);
   return facts.map((of, i) => ({ facts: of, signal: signals[i] as unknown as Signal<K> }));
 }
 
-/** Every signal open on this Deployment. */
-export async function readSignals(env: ServerEnv, now: number): Promise<SignalsAnswer> {
+/** Every signal open on this Deployment, as the administrator who reads them is asked about them. */
+export async function readSignals(env: ServerEnv, now: number, reader?: string): Promise<SignalsAnswer> {
   const reads = signalReads(env, now);
-  return { ...await open(env, (declared) => declared.check(reads), now), storage: await reads.storage().then(storageSummary, () => null) };
+  return { ...await open(env, (declared) => declared.check(reads), now, reader), storage: await reads.storage().then(storageSummary, () => null) };
 }
 
 /** What is open for one Project, of the kinds its own pages tell of. */
-export async function readProjectSignals(env: ServerEnv, scope: ProjectKey, now: number): Promise<SignalsAnswer> {
+export async function readProjectSignals(env: ServerEnv, scope: ProjectKey, now: number, reader: string): Promise<SignalsAnswer> {
   const reads = signalReads(env, now);
-  return { ...await open(env, (declared) => declared.checkProject?.(reads, scope), now), storage: null };
+  return { ...await open(env, (declared) => declared.checkProject?.(reads, scope), now, reader), storage: null };
+}
+
+/** The kinds that can be a person's own. */
+export const OWNED_KINDS = SIGNAL_KINDS.filter((kind) => SIGNALS[kind].whose !== undefined);
+/** What is open on one person's own machines, and nothing of anyone else's. */
+export async function readOwnSignals(env: ServerEnv, memberId: string, now: number): Promise<SignalsAnswer> {
+  const reads = signalReads(env, now);
+  const own = async <K extends SignalKind>({ check, whose }: SignalDeclaration<K>) => (await check(reads)).filter((facts) => whose!(facts) === memberId);
+  return { ...await open(env, own, now, memberId, OWNED_KINDS), storage: null };
 }

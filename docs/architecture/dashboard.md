@@ -115,7 +115,11 @@ The types refuse a kind that lacks any of the three. A declaration also says whe
 altogether (`stops`), which is what makes a Health line answer No, and may say what is open for one Project
 (`checkProject`), which that Project’s own pages then show. Open signals are read from current state and never stored.
 Its `about` names the facts that tell one signal of a kind from another, and that name is its key.
-An administrator's agent reads the same answer with `myco_cortex` op `signals`, and `myco doctor` names what needs a person.
+A person's agent reads the same answer with `myco_cortex` op `signals`, and `myco doctor` names what needs them.
+
+A signal about somebody's machine is that person's (`whose`): only they are asked about it and only they decide, at
+`GET /api/signals/mine` and `POST /api/machines/{machineId}/signals/decisions`. An administrator is told of it on Health.
+Every other signal is the administrators'.
 
 A repair is run, spaced and counted by the part of Myco that owns it. The declaration says only how far it has come and when
 it is handed over: after a number of tries (`tries`, `upTo`), after a time since the first (`since`, `lastsMs`), or never

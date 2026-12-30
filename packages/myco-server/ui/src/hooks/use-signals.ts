@@ -1,29 +1,29 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { DecisionEntry, DecisionsAnswer, SignalChoice, SignalKind, SignalsAnswer } from '@goondocks/myco-shared/signals';
+import type { DecisionEntry, DecisionsAnswer, Signal, SignalChoice, SignalsAnswer } from '@goondocks/myco-shared/signals';
 import { ApiError, fetchJson, postJson } from '../lib/api';
 import { live } from '../lib/live';
 import { thenRead } from '../lib/query-client';
 import { SERVER_UPDATE_KEY } from './use-server-update';
 import { refusalText } from './use-access';
 
-/**
- * The open signals of the server, or of one project's repository. The route is an admin's, so the read waits, unasked,
- * until `enabled` says the viewer is one.
- */
-export function useSignals({ enabled, projectId }: { enabled: boolean; projectId?: string }) {
+/** Whose signals: the server's, one project's repository's, or those of the viewer's own machines. */
+export type SignalsOf = 'server' | 'mine' | { projectId: string };
+
+const address = (of: SignalsOf): string => of === 'server' ? '/api/signals' : of === 'mine' ? '/api/signals/mine' : `/api/signals?project=${encodeURIComponent(of.projectId)}`;
+
+/** The open signals. Only an admin may read those of the server or a project, so that read waits, unasked, until `enabled` says the viewer is one. */
+export function useSignals({ enabled, of = 'server' }: { enabled: boolean; of?: SignalsOf }) {
   return useQuery({
-    queryKey: projectId === undefined ? ['signals'] : ['signals', 'project', projectId],
-    queryFn: ({ signal }) => fetchJson<SignalsAnswer>(projectId === undefined ? '/api/signals' : `/api/signals?project=${encodeURIComponent(projectId)}`, signal),
+    queryKey: typeof of === 'string' ? ['signals', of] : ['signals', 'project', of.projectId],
+    queryFn: ({ signal }) => fetchJson<SignalsAnswer>(address(of), signal),
     enabled,
     ...live<SignalsAnswer>({ follows: ['runs', 'sessions', 'fleet', 'attention', 'recovery', 'updates'], until: (answer) => answer?.readAgainAt ?? null }),
   });
 }
 
-const DECISIONS = ['signals', 'decisions'];
-
-/** What people decided of signals, and what came of it. */
-export const useSignalDecisions = () => useQuery({
-  queryKey: DECISIONS, queryFn: ({ signal }) => fetchJson<DecisionsAnswer>('/api/signals/decisions', signal),
+/** What people decided of the server's signals, or the viewer of their own machines', and what came of it. */
+export const useSignalDecisions = (of: 'server' | 'mine') => useQuery({
+  queryKey: ['signals', of, 'decisions'], queryFn: ({ signal }) => fetchJson<DecisionsAnswer>(`${address(of)}/decisions`, signal),
   ...live<DecisionsAnswer>({ follows: ['runs', 'attention', 'updates'], until: (answer) => answer?.readAgainAt ?? null }),
 });
 
@@ -33,12 +33,17 @@ const useRefresh = () => {
   return () => Promise.all(['signals', 'capabilities', 'work', 'members', 'memberships', 'maintenance', SERVER_UPDATE_KEY[0]].map((key) => client.invalidateQueries({ queryKey: [key] })));
 };
 
+/** Where a decision is taken: with the machine it is about, whose person alone decides, or else with the server's. */
+const decisionsOf = (machineId: string | undefined): string => machineId === undefined ? '/api/signals/decisions' : `/api/machines/${encodeURIComponent(machineId)}/signals/decisions`;
+
+const ofProject = (projectId: string | null): string => projectId === null ? '' : `?project=${encodeURIComponent(projectId)}`;
+
 /** Decides about one open signal. One of a single project names it, since the server admits that project for it. */
 export function useDecideSignal() {
   const refresh = useRefresh();
   return useMutation({
-    mutationFn: ({ projectId, ...decision }: { kind: SignalKind; key: string; choice: SignalChoice; projectId: string | undefined }) =>
-      postJson<{ id: string }>(`/api/signals/decisions${projectId === undefined ? '' : `?project=${encodeURIComponent(projectId)}`}`, decision),
+    mutationFn: ({ item, choice }: { item: Signal; choice: SignalChoice }) =>
+      postJson<{ id: string }>(`${decisionsOf('machineId' in item ? item.machineId : undefined)}${ofProject('projectId' in item ? item.projectId : null)}`, { kind: item.kind, key: item.key, choice }),
     ...thenRead(refresh),
   });
 }
@@ -46,7 +51,7 @@ export function useDecideSignal() {
 export function useUndoDecision() {
   const refresh = useRefresh();
   return useMutation({
-    mutationFn: ({ id, projectId }: DecisionEntry) => postJson<{ id: string }>(`/api/signals/decisions/${encodeURIComponent(id)}/undo${projectId === null ? '' : `?project=${encodeURIComponent(projectId)}`}`),
+    mutationFn: ({ id, projectId, facts: { machineId } }: DecisionEntry) => postJson<{ id: string }>(`${decisionsOf(typeof machineId === 'string' ? machineId : undefined)}/${encodeURIComponent(id)}/undo${ofProject(projectId)}`),
     ...thenRead(refresh),
   });
 }

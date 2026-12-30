@@ -3,7 +3,7 @@ import { ownDeletionPreview, sessionDeletionOffer } from '../core/tombstones.js'
 import { removalStanding } from '../db/storage/project-removal.js';
 import { projectCommands, type CommandInput, type CommandResult, type ProjectActor, type ProjectCommand } from '../core/project-commands.js';
 import { deploymentOperations, type DeploymentActor } from '../core/deployment-operations.js';
-import { readSignals } from '../core/signals/answer.js';
+import { readOwnSignals, readSignals } from '../core/signals/answer.js';
 import { recoveryAdministration } from '../core/recovery-administration.js';
 import { repositoryAdministration } from '../core/repository-administration.js';
 import { stoppedWorkLine } from '../core/agent-signals.js';
@@ -385,9 +385,18 @@ export function runTool<const N extends RunPortName>(name: N, declaration: Autho
 
 /** What an administrator's tool answers of the server itself: the reads the dashboard's own operations make. */
 const administratorReads = { serverUpdate: serverAdministration.serverUpdate, storage: serverAdministration.storage, decisionState: settingsOperations.decisionState,
-  decisions: (administrator: Parameters<typeof settingsOperations.decisions>[0]) => settingsOperations.decisions(administrator, { use: null, before: null }), agents: agentsAdministration.agents,
-  signals: ({ env, now }: Pick<DeploymentActor, 'env' | 'now'>) => readSignals(env, now) };
+  decisions: (administrator: Parameters<typeof settingsOperations.decisions>[0]) => settingsOperations.decisions(administrator, { use: null, before: null }), agents: agentsAdministration.agents };
 type AdministratorRead = keyof typeof administratorReads;
+
+/** What needs the member who asks: for an administrator what is open on the server, for anyone else on their own machines. Its call names a Project the caller may see, which the answer is not about. */
+export function signalsTool(declaration: AuthorizationDeclaration & { transport: 'mcp'; action: 'read'; source: { kind: 'server'; selector: 'requireTenancy' } }, schemas: ToolSchemas): ToolOperation {
+  return new AdmittedOperation(issuer, declaration, async (decision, { env, now }, clock) => {
+    const { subject: { memberId } } = decision;
+    if (!memberId) throw new Error('Expected a member admission');
+    const guarded = { ...env, db: admittedStore(decision, clock) };
+    return dashboardAdmin(decision) ? readSignals(guarded, now, memberId) : readOwnSignals(guarded, memberId, now);
+  }, 'signals', schemas);
+}
 
 /** One of those reads for an administrator. Its call still names a Project the caller may see, which the answer is not about. */
 export function administratorTool(name: AdministratorRead, declaration: AuthorizationDeclaration & { transport: 'mcp'; action: 'admin.read'; source: { kind: 'server'; selector: 'requireTenancy' } },
@@ -789,6 +798,10 @@ const ownPolicies = {
   machines: dashboardPolicies.machineList,
   machine: dashboardPolicies.machineList,
   uncaptured: dashboardPolicies.machineList,
+  signals: dashboardPolicies.machineList,
+  signalDecisions: dashboardPolicies.machineList,
+  decideSignal: dashboardPolicies.machineSettings,
+  undoDecision: dashboardPolicies.machineSettings,
   machineActivity: dashboardPolicies.machineRead,
   stopMachine: dashboardPolicies.machineStop,
   renameMachine: dashboardPolicies.machines,
@@ -801,6 +814,8 @@ const resources: { readonly [N in OwnResource]: (actor: OwnActor, input: OwnInpu
 interface OwnQuery extends Pick<CommandRequest, 'form' | 'fields'> {
   searchParams: URLSearchParams;
   leaf: string;
+  /** The record of the machine's that the path names, where it names one. */
+  id: string;
   /** Named only where the operation searches the member's scope for it. A machine the decision resolved never arrives here. */
   machineId: string;
 }
@@ -813,12 +828,12 @@ export function ownResource<const N extends OwnResource>(
   return memberOperation<(typeof ownPolicies)[N]>(policy, async (db, decision, _memberId, transport) => {
     const { memberId, target, tokenId, projects } = ownAdmission(decision);
     if (tokenId) throw new Error('Expected a dashboard admission');
-    const { form, fields, params: { leaf } } = commandRequest(transport);
-    const input = decode({ form, fields, leaf, searchParams: unselected(transport.searchParams), machineId: policy.resolver === 'deployment' ? transport.params.machineId ?? '' : '' });
+    const { form, fields, params: { leaf, id } } = commandRequest(transport);
+    const input = decode({ form, fields, leaf, id, searchParams: unselected(transport.searchParams), machineId: policy.resolver === 'deployment' ? transport.params.machineId ?? '' : '' });
     if (input instanceof Response) return input;
     const { subject } = decision;
     return present(await run({
-      env: { ...transport.env, db }, memberId, now: transport.now, admitted: admittedProjects(projects),
+      env: { ...transport.env, db }, memberId, origin: transport.origin, now: transport.now, admitted: admittedProjects(projects),
       machines: dashboardAdmin(decision) ? { all: true } : { all: false, memberId },
       credentials: () => credentialListScope(subject),
       target() {

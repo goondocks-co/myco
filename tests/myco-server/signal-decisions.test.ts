@@ -8,10 +8,15 @@ import type { SignalDeclaration } from '@myco-server-worker/core/signals/contrac
 import { SIGNALS } from '@myco-server-worker/core/signals/registry.js';
 import { settingsWriter } from '@myco-server-worker/core/settings.js';
 import worker from '@myco-server-worker/index.js';
+import { callTool } from '@myco-server-worker/mcp/server.js';
 import { sqliteEnv, turnOnGatedCapabilities } from './helpers/fixtures.js';
+import { asCaller } from './helpers/capture.js';
 import { storedConnection, UNSIGNED_APP } from './helpers/github-app.js';
 import { OWNER_ENV, ownerCookie } from './helpers/owner.js';
+import { enterProjects } from './helpers/projects.js';
 import { changingAtStatement, failingStatement } from './helpers/store-faults.js';
+import { issueMemberToken } from './helpers/member-token.js';
+import { recordProvisionedHarnessReport } from '@myco-server-worker/core/harness-health.js';
 
 const HOUR = 3_600_000, ADMIN = '9002', MEMBER = '9003', SEED = 'vault-seed', OF = '?project=proj_1';
 const open: Array<ReturnType<typeof sqliteEnv>> = [];
@@ -202,4 +207,33 @@ it('tells every signal as if nobody had decided while decisions cannot be read',
   await f.decide('leave');
   f.env.MYCO_DB = failingStatement(f.env.MYCO_DB, 'signalDecisions.standing').store as never;
   expect(await f.signal()).toMatchObject({ standing: 'needs_person' });
+});
+
+it('asks a person alone about their own machine, and only tells an administrator of it', async () => {
+  const f = deployment(), [LIN, MACHINE] = ['mem_machine_3', 'machine_3'], now = Date.now();
+  f.sqlite.run("INSERT INTO machine_claims(machine_id,member_id,claimed_at,label) VALUES(?,?,?,'Lin laptop')", [MACHINE!, LIN!, now]);
+  const { tokenId } = await issueMemberToken(f.db, { memberId: LIN!, machineId: MACHINE! }, now);
+  const broken = (id: string) => ({ id, provisioned: true as const, state: 'binary_missing' as const, action: 'Run myco setup.' });
+  await recordProvisionedHarnessReport(f.db, MACHINE!, { harnesses: [broken('codex')] }, now);
+  const standing = async (path: string, sub: string) => ((await f.ask(path, undefined, sub)).body as SignalsAnswer).items.filter((item) => item.kind === 'harness_needs_repair').map((item) => item.standing);
+  const mine = (body: object, sub: string, machine = MACHINE) => f.ask(`/api/machines/${machine}/signals/decisions`, body, sub);
+  const leave = { kind: 'harness_needs_repair', key: JSON.stringify([MACHINE, 'codex']), choice: 'leave' };
+
+  expect([await standing('/api/signals/mine', MEMBER), await standing('/api/signals', ADMIN), await standing('/api/signals/mine', ADMIN)]).toEqual([['needs_person'], ['noted'], []]);
+  expect(((await f.ask('/api/signals/mine', undefined, MEMBER)).body as SignalsAnswer).items).toHaveLength(1);
+  // An agent of theirs is told the same.
+  await enterProjects(f.db, LIN!, 'proj_1');
+  const tool = await callTool(asCaller(f.serverEnv, { kind: 'member', memberId: LIN!, machineId: MACHINE!, tokenId }, { projectId: 'proj_1', now }), 'myco_cortex', { op: 'signals' });
+  expect(tool.result).toMatchObject({ items: [{ kind: 'harness_needs_repair', standing: 'needs_person' }], storage: null });
+
+  // Nobody else decides about it, by either way in, and the person decides nothing else by theirs.
+  expect([(await mine(leave, ADMIN)).status, (await f.ask('/api/signals/decisions', leave)).body.refused, (await f.ask('/api/signals/decisions', leave, MEMBER)).status]).toEqual([404, 'not_open', 403]);
+  expect((await mine({ kind: 'outcome_failed', key: (await f.signal())!.key, choice: 'leave' }, MEMBER)).body.refused).toBe('not_open');
+
+  const left = await mine(leave, MEMBER);
+  expect([left.status, await standing('/api/signals/mine', MEMBER)]).toEqual([200, ['noted']]);
+  expect([((await f.ask('/api/signals/mine/decisions', undefined, MEMBER)).body as DecisionsAnswer).decisions.map(({ id }) => id), await f.decided()]).toEqual([[left.body.id], []]);
+  expect((await f.ask(`/api/signals/decisions/${left.body.id}/undo`, {})).body.refused).toBe('not_open');
+  expect((await f.ask(`/api/machines/${MACHINE}/signals/decisions/${left.body.id}/undo`, {}, MEMBER)).status).toBe(200);
+  expect(await standing('/api/signals/mine', MEMBER)).toEqual(['needs_person']);
 });

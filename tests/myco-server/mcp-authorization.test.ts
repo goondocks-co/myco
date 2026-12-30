@@ -14,6 +14,7 @@ import { readSignals } from '@myco-server-worker/core/signals/answer.js';
 import { REPAIR_CHANCE_MS } from '@myco-server-worker/core/signals/contract.js';
 import { asCaller } from './helpers/capture.js';
 import { sqliteEnv } from './helpers/fixtures.js';
+import { enterProjects } from './helpers/projects.js';
 
 async function setup() {
   const e = sqliteEnv();
@@ -24,14 +25,15 @@ async function setup() {
 }
 
 describe('MCP authorization declarations', () => {
-  it('tells an administrator’s tool what the dashboard is told of the server, and no other member', async () => {
-    const { ctx, serverEnv, sqlite, now } = await setup();
+  it('tells an administrator’s tool what the dashboard is told of the server, and any other member nothing of it', async () => {
+    const { ctx, db, serverEnv, sqlite, now } = await setup();
     sqlite.run(`INSERT INTO job_failures(job,failures,first_failed_at,last_failed_at,reason) VALUES('spore-curation',9,?,?,'transient')`, [now - 2 * REPAIR_CHANCE_MS, now]);
+    await enterProjects(db, 'mem_machine_1', 'proj_1');
     const as = (role: string) => { sqlite.run('UPDATE members SET role=? WHERE id=?', [role, 'mem_machine_1']); return callTool(ctx, 'myco_cortex', { op: 'signals' }); };
     const { result } = await as('admin');
-    expect(result).toEqual(await readSignals(serverEnv, now));
+    expect(result).toEqual(await readSignals(serverEnv, now, 'mem_machine_1'));
     expect(result).toMatchObject({ items: [{ kind: 'job_failing', standing: 'needs_person', step: 'report_fault' }] });
-    await expect(as('member')).rejects.toMatchObject({ code: 'unknown_tool' });
+    expect((await as('member')).result).toMatchObject({ items: [], unavailable: [], storage: null });
   });
 
   it('preserves grant write semantics and denies ordinary member and grant access to run-only controls', async () => {

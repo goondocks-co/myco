@@ -3,9 +3,12 @@
  * stands. `/api/signals/decisions` lists what people decided of them, and takes a decision or takes one back; a decision
  * about a signal of one project names it in `?project=`. Admin only, by the route's declared authority: every one is about
  * the Deployment's own operation.
+ *
+ * `GET /api/signals/mine` and `/api/signals/mine/decisions` answer the same of the reader's own machines, for every member;
+ * `POST /api/machines/{machineId}/signals/decisions` decides about one, by the person whose machine it is alone.
  */
 import { SIGNAL_CHECKS, SIGNAL_CHOICES, type SignalChoice, type SignalKind } from '@goondocks/myco-shared/signals';
-import { deploymentOperation } from '../auth/operation-handler.js';
+import { deploymentOperation, ownResource, type CommandRequest } from '../auth/operation-handler.js';
 import { badRequest, ok } from './scope.js';
 
 export const handleSignals = deploymentOperation('signals', () => undefined, ok);
@@ -16,7 +19,13 @@ const isChoice = (value: unknown): value is SignalChoice => (SIGNAL_CHOICES as r
 /** A decision the signal no longer allows is refused as a conflict: what the person saw is not what stands. */
 const settled = (answer: { id: string } | { refused: string; message: string }): Response => Response.json(answer, { status: 'refused' in answer ? 409 : 200 });
 
-export const handleDecideSignal = deploymentOperation('decideSignal', ({ fields: { kind, key, choice } }) =>
-  isKind(kind) && typeof key === 'string' && isChoice(choice) ? { kind, key, choice } : badRequest('name a signal by its `kind` and `key`, and one `choice`'), settled);
+const decision = ({ kind, key, choice }: CommandRequest['fields']) =>
+  isKind(kind) && typeof key === 'string' && isChoice(choice) ? { kind, key, choice } : badRequest('name a signal by its `kind` and `key`, and one `choice`');
 
+export const handleDecideSignal = deploymentOperation('decideSignal', ({ fields }) => decision(fields), settled);
 export const handleUndoDecision = deploymentOperation('undoDecision', ({ params: { id } }) => ({ id }), settled);
+
+export const handleOwnSignals = ownResource('signals', () => undefined);
+export const handleOwnSignalDecisions = ownResource('signalDecisions', () => undefined);
+export const handleDecideOwnSignal = ownResource('decideSignal', ({ fields }) => decision(fields), settled);
+export const handleUndoOwnDecision = ownResource('undoDecision', ({ id }) => ({ id }), settled);

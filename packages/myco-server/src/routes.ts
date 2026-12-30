@@ -80,7 +80,7 @@ import { handleKpis } from './api/kpis.js';
 import { handlePlansAcross, handleSessionsAcross, handleSporesAcross } from './api/lists-all.js';
 import { handleTaskDescriptions, handleTaskNames, handleTaskStartPreview } from './api/task-descriptions.js';
 import { handlePresence, handleWork, handleWorkNow } from './api/work.js';
-import { handleDecideSignal, handleSignalDecisions, handleSignals, handleUndoDecision } from './api/signals.js';
+import { handleDecideOwnSignal, handleDecideSignal, handleOwnSignalDecisions, handleOwnSignals, handleSignalDecisions, handleSignals, handleUndoDecision, handleUndoOwnDecision } from './api/signals.js';
 import { storageOperation } from './api/storage-report.js';
 import { MAX_BLOB_BYTES, MEMBER_ID_SEGMENT } from './constants.js';
 import { handleJoin, handleReadInvitation } from './api/join.js';
@@ -360,6 +360,10 @@ const ROUTE_DECLARATIONS = [
   { authorization: handleSignalDecisions.declaration, method: 'GET', path: '/api/signals/decisions', auth: 'session', authority: 'admin', handler: handleSignalDecisions },
   { authorization: handleDecideSignal.declaration, method: 'POST', path: '/api/signals/decisions', auth: 'session', authority: 'admin', handler: handleDecideSignal },
   { authorization: handleUndoDecision.declaration, method: 'POST', path: '/api/signals/decisions/{id}/undo', pattern: new RegExp(`^/api/signals/decisions/(?<id>${ID_SEGMENT})/undo$`), auth: 'session', authority: 'admin', handler: handleUndoDecision },
+  { authorization: handleOwnSignals.declaration, method: 'GET', path: '/api/signals/mine', auth: 'session', authority: 'member', handler: handleOwnSignals },
+  { authorization: handleOwnSignalDecisions.declaration, method: 'GET', path: '/api/signals/mine/decisions', auth: 'session', authority: 'member', handler: handleOwnSignalDecisions },
+  { authorization: handleDecideOwnSignal.declaration, method: 'POST', path: '/api/machines/{machineId}/signals/decisions', pattern: /^\/api\/machines\/(?<machineId>[A-Za-z0-9._-]{1,64})\/signals\/decisions$/, auth: 'session', authority: 'member', handler: handleDecideOwnSignal },
+  { authorization: handleUndoOwnDecision.declaration, method: 'POST', path: '/api/machines/{machineId}/signals/decisions/{id}/undo', pattern: new RegExp(`^/api/machines/(?<machineId>[A-Za-z0-9._-]{1,64})/signals/decisions/(?<id>${ID_SEGMENT})/undo$`), auth: 'session', authority: 'member', handler: handleUndoOwnDecision },
   { authorization: handleGitHubApp.declaration, method: 'GET', path: '/api/github-app', auth: 'session', authority: 'admin', handler: handleGitHubApp },
   { authorization: handleGitHubAppInstallations.declaration, method: 'GET', path: '/api/github-app/installations', auth: 'session', authority: 'admin', handler: handleGitHubAppInstallations },
   { authorization: handleProjectRepositories.declaration, method: 'GET', path: '/api/repositories', auth: 'session', authority: 'admin', handler: handleProjectRepositories },

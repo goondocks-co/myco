@@ -19,6 +19,7 @@ import { memberLabel } from '../../packages/myco-server/ui/src/lib/member-name';
 import type { CaptureRow, TodaySession, TodaySpore, UncapturedGroup, UncapturedRemoteless, UncapturedRootItem, WorkAnswer, WorkRun } from '../../packages/myco-server/ui/src/features/today/wire';
 import { openSignal } from '@myco-server-worker/core/signals/answer.js';
 import type { SignalsAnswer } from '@goondocks/myco-shared/signals';
+import { noWords } from '../../packages/myco-server/ui/src/features/signals/decision-words';
 import { machineRows } from './machine-fixtures';
 import { RAW_ID } from '../helpers/raw-ids';
 
@@ -169,6 +170,7 @@ const day = (over: Partial<Record<'sessions' | 'spores' | 'work' | 'signals' | '
   '/api/spores': () => Response.json(over.spores ?? { spores: SPORES, total: SPORES.length, maxPage: 200 }),
   '/api/work': () => Response.json(over.work ?? WORK),
   '/api/signals': () => Response.json(over.signals ?? SIGNALS),
+  '/api/signals/mine': () => Response.json({ items: [], unavailable: [] }),
   '/api/uncaptured': () => Response.json({ ...waitingOn((over.uncaptured as { items?: UncapturedRootItem[] } | undefined)?.items), ...over.uncaptured as object }),
   '/api/status': () => Response.json(over.status ?? { capture: CAPTURE, unavailable: [], projects: [], workers: { available: true, workersBusy: 0, runsQueued: 0, recentWithinMs: 0, fleet: [] } }),
   '/api/maintenance': () => Response.json({ checks: [] }),
@@ -358,6 +360,24 @@ describe('dashboard honesty gates', () => {
     await screen.findAllByRole('alert');
     expect(document.querySelector('[data-timeline]')?.textContent ?? document.body.textContent).not.toContain('Nothing happened');
     expect(screen.getAllByRole('button', { name: 'Retry' }).length).toBeGreaterThan(0);
+  });
+
+  it('asks a member about their own machine alone, and sends what they decide to that machine', async () => {
+    screenWidth(1280);
+    const broken = openSignal('harness_needs_repair', { memberId: MEMBER.member.id, machineId: 'mt_buildbox_mach', machineName: 'Build box', harness: 'codex', state: 'binary_missing', action: 'Run myco setup.', since: NOW - HOUR }, NOW);
+    let items = [broken];
+    const decided: unknown[] = [];
+    const asked = server({ ...day({}, MEMBER),
+      '/api/signals/mine': () => Response.json({ items, unavailable: [] }),
+      '/api/machines/mt_buildbox_mach/signals/decisions': (_url, init) => { decided.push(JSON.parse(String(init!.body))); items = []; return Response.json({ id: 'd1' }); },
+    });
+    mount('/');
+    const panel = within(await present('[data-needs-you]')), leave = noWords(broken)[0]!;
+    fireEvent.click(await panel.findByRole('button', { name: 'No, thanks' }));
+    fireEvent.click(panel.getByRole('button', { name: leave.label }));
+    await waitFor(() => expect(document.querySelector('[data-needs-you]')).toBeNull());
+    expect(decided).toEqual([{ kind: broken.kind, key: broken.key, choice: 'leave' }]);
+    expect(asked.map(({ pathname }) => pathname)).not.toContain('/api/signals');
   });
 
   it('a failed refresh labels retained capture and attention on desktop and phone', async () => {

@@ -137,7 +137,7 @@ export async function provisionedHarnessSignals(db: RelationalStore, now: number
   const [rawReports, rawSessions, machineSessions, claims] = await harnessSignalRows(db, now - MACHINE_ACTIVE_MS, now);
   const reports = factsByMachine(rawReports);
   const sessions = rawSessions.filter((row): row is typeof row & { at: number } => row.at !== null);
-  const machineNames = new Map(claims.map((row) => [row.machine_id, row.label]));
+  const claimed = new Map(claims.map((row) => [row.machine_id, row]));
   const captured = new Map(sessions.map((row) => [`${row.machine_id}\0${row.agent}`, row.at]));
   const trustSince = reports.flatMap((report) => report.harnesses.filter((harness) => harness.state === 'trust_required').map((harness) => harness.sinceAt));
   const oldestTrust = trustSince.reduce((oldest, at) => Math.min(oldest, at), Infinity);
@@ -152,7 +152,8 @@ export async function provisionedHarnessSignals(db: RelationalStore, now: number
   const found: HarnessSignals = { needsRepair: [], captureSilent: [] };
   for (const report of reports) {
     for (const harness of report.harnesses) {
-      const base = { machineId: report.machineId, machineName: machineNames.get(report.machineId) ?? null, harness: harness.id };
+      const claim = claimed.get(report.machineId);
+      const base = { memberId: claim?.member_id ?? null, machineId: report.machineId, machineName: claim?.label ?? null, harness: harness.id };
       const lastCapturedAt = captured.get(`${report.machineId}\0${harness.id}`) ?? null;
       const trustConfirmed = harness.state === 'trust_required' && (confirmedTrust.get(`${report.machineId}\0${harness.id}`) ?? 0) > harness.sinceAt;
       if (!captureConfigured(harness.state) && !trustConfirmed) {

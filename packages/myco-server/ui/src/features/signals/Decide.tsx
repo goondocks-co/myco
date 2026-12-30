@@ -23,7 +23,7 @@ export function Decide({ item, step, setting, now }: { item: Signal; step: Setti
   const answers = noWords(item);
   const again = askedAgainWords(item, now);
   const chosen = decide.isPending ? decide.variables.choice : null;
-  const choose = (choice: 'approve' | 'leave' | 'turn_off') => decide.mutate({ kind: item.kind, key: item.key, choice, projectId: 'projectId' in item ? item.projectId : undefined });
+  const choose = (choice: 'approve' | 'leave' | 'turn_off') => decide.mutate({ item, choice });
   const refused = decide.error === null ? null : <p role="alert" className="t-small text-bad">{decisionRefusalText(decide.error)}</p>;
 
   if (declining) {

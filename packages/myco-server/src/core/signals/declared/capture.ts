@@ -24,16 +24,18 @@ export const CAPTURE_SIGNALS: Declared<'transcripts_stopped' | 'records_set_asid
     affects: 'sessions', tone: 'info',
   },
   harness_needs_repair: {
-    about: ['machineId', 'harness'], keeps: ['machineName', 'state', 'since'],
+    about: ['machineId', 'harness'], keeps: ['memberId', 'machineName', 'state', 'since'],
     check: async ({ harnesses }) => (await harnesses()).needsRepair,
     affects: 'sessions', tone: 'bad',
+    whose: ({ memberId }) => memberId,
     step: 'repair_harness',
     leave: { worse: ({ state, since }, was) => state !== was.state || since > was.since! },
   },
   harness_capture_silent: {
-    about: ['machineId', 'harness'], keeps: ['machineName', 'lastCapturedAt'],
+    about: ['machineId', 'harness'], keeps: ['memberId', 'machineName', 'lastCapturedAt'],
     check: async ({ harnesses }) => (await harnesses()).captureSilent,
     affects: 'sessions', tone: 'warn',
+    whose: ({ memberId }) => memberId,
     step: 'check_hooks',
     // It captured again since, and then stopped again.
     leave: { worse: ({ lastCapturedAt }, was) => lastCapturedAt > was.lastCapturedAt! },
