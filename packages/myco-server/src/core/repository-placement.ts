@@ -17,7 +17,7 @@ import type { AdmittedProjects } from '../read/scope.js';
 import { emit } from '../telemetry.js';
 import type { RelationalStore } from './adapters.js';
 import { connectMachineRoot, disconnectMachineRoot, dismissMachineRoots, quietMachineFolder, restoreMachineFolder, restoreMachineRoot, type RootDocuments } from './machine-settings.js';
-import { folderAround, remotelessGroups, sharedNames, tellingFolder, waitingGroups } from './waiting-folders.js';
+import { needsPerson, folderAround, remotelessGroups, sharedNames, tellingFolder, waitingGroups } from './waiting-folders.js';
 import { createOrJoinProject, createProjectWith, type Creator } from './project-creation.js';
 
 /** What one decision read of a repository, each fact apart from the others. */
@@ -231,11 +231,13 @@ export const repositoryReports = {
 
 /**
  * One page of the repositories the machines in scope could not capture, with the viewer's own machines named, and the
- * folders that hold many of them. Both are counted over every one that waits, so each page says the same of them.
+ * folders that hold many of them. Both are counted over every one that waits, so each page says the same of them. With
+ * `standing`, only those that need a person are among them.
  */
-export async function uncapturedRepositories({ db, memberId, now, admitted }: Member & { admitted: AdmittedProjects }, { cursor }: { cursor?: string }) {
+export async function uncapturedRepositories({ db, memberId, now, admitted }: Member & { admitted: AdmittedProjects }, { cursor, standing }: { cursor?: string; standing?: string }) {
+  if (standing !== undefined && standing !== 'needs_person') return { refused: 'unknown standing: leave it out for every waiting repository, or ask for needs_person.' };
   if (cursor !== undefined && decodeUncapturedCursor(cursor) === null) return { refused: UNCAPTURED_CURSOR_REFUSAL };
-  const { waiting, ...page } = await listUncaptured(db, { memberId, admitted, now }, { cursor });
+  const { waiting, ...page } = await listUncaptured(db, { memberId, admitted, now }, { cursor, ...(standing === undefined ? {} : { only: needsPerson }) });
   const groups = waitingGroups(waiting);
   const remoteless = remotelessGroups(waiting);
   const names = await ownMachineNames(db, memberId, [...new Set([...page.rows, ...groups, ...remoteless].map(row => row.machineId))]);

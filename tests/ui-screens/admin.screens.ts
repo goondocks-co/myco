@@ -484,6 +484,16 @@ test.describe('People and machines and the admin pages, as a member', () => {
         await expectMachine(page, 'Lin’s build box', 'Capturing', [WORK, CAPTURE, CURRENT, STOP]);
         await expect(page.getByRole('switch', { name: 'lin-buildbox runs Myco’s work' })).toBeDisabled();
         await expect(page.getByRole('button', { name: 'Change folders' })).toBeVisible();
+        const folders = page.locator('[data-remoteless]');
+        await expect(folders).toContainText('4 folders with no git remote on Lin’s build box');
+        await expect(folders.getByRole('button', { name: 'Dismiss all 4' })).toBeVisible();
+        await folders.getByRole('button', { name: 'Show them' }).click();
+        await expect(folders.getByRole('button', { name: 'Never ask about claude' })).toBeVisible();
+        await expect(folders.locator('[data-repository]')).toHaveCount(4);
+        await expect(folders.locator('[data-repository]').filter({ hasText: '…/claude/s1' })).toHaveCount(1);
+        const notes = folders.locator('[data-repository]').filter({ hasText: 'field-notes' });
+        await expect(notes).toContainText('Lin’s build box has kept all it can');
+        await expect(notes.getByRole('button', { name: 'Connect field-notes' })).toBeVisible();
         await page.waitForLoadState('networkidle');
         await expectFits(page, viewport);
         await expectNoRawIds(page);

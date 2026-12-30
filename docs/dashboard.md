@@ -22,7 +22,7 @@ Today, Sessions, Knowledge and Myco's work each show one project, or every proje
 
 **Today** shows what happened today: the sessions your agents captured, and what Myco made of them, in a timeline. Earlier days are a click away.
 
-Beside the timeline, **Capture** shows which agents have sent sessions lately, and from which machines. An administrator also sees **Needs you**: anything on the server that is waiting for an administrator. When someone works in a repository of a project they are not in, it names the person and the project, and offers **Add to project** and **Dismiss**; their machine keeps that work for up to 7 days, and only up to a limit. Repositories Myco does not capture yet are listed there; folders with no Git remote are one item for each machine, dismissed together or left out by the folder above them.
+Beside the timeline, **Capture** shows which agents have sent sessions lately, and from which machines. An administrator also sees **Needs you**: anything on the server that is waiting for an administrator. When someone works in a repository of a project they are not in, it names the person and the project, and offers **Add to project** and **Dismiss**; their machine keeps that work for up to 7 days, and only up to a limit. Repositories Myco does not capture yet are listed there. A folder with no Git remote is not: it waits on its machine's page, under **Settings › People and machines**, where you connect it, dismiss them all together or leave out the folder above them.
 
 ### Sessions
 

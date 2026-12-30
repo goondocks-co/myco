@@ -145,10 +145,10 @@ function MoreWaiting({ rest, shown, total }: { rest: RestOfWaiting; shown: numbe
 }
 
 /** The machines asked about their folders with no git remote as one: those where two or more wait. */
-export const remotelessGroups = ({ remoteless }: Pick<Waiting, 'remoteless'>): UncapturedRemoteless[] => remoteless.filter(({ repositories }) => repositories > 1);
+const remotelessGroups = ({ remoteless }: Pick<Waiting, 'remoteless'>): UncapturedRemoteless[] => remoteless.filter(({ repositories }) => repositories > 1);
 
 /** The repositories asked about one by one: each with a git remote, and a folder with none that waits alone on its machine. */
-export function loneRepositories(waiting: Pick<Waiting, 'items' | 'remoteless'>): UncapturedRootItem[] {
+function loneRepositories(waiting: Pick<Waiting, 'items' | 'remoteless'>): UncapturedRootItem[] {
   const grouped = new Set(remotelessGroups(waiting).map(({ machineId }) => machineId));
   return waiting.items.filter((item) => item.remote !== null || !grouped.has(item.machineId));
 }
@@ -164,7 +164,7 @@ function losingWords(losing: number, of: number): string {
 export const repositoriesTitle = ({ waiting }: UncapturedList): string => `${count(waiting.repositories, 'repository', 'repositories')} aren’t being captured yet`;
 
 /** The title of a machine's folders with no git remote. */
-export const remotelessTitle = (group: UncapturedRemoteless): string => `${count(group.repositories, 'folder')} with no git remote on ${repositoryMachine(group)}`;
+const remotelessTitle = (group: UncapturedRemoteless): string => `${count(group.repositories, 'folder')} with no git remote on ${repositoryMachine(group)}`;
 
 /** A refused choice of a folder in words, by what the server answered, never by its own words. */
 function folderRefusalWords(error: unknown): string {
@@ -208,19 +208,18 @@ function RemotelessRow({ item, now, onConnect }: { item: UncapturedRootItem; now
 }
 
 /**
- * The folders with no git remote on one machine, as one thing that needs the viewer: dismiss them all, or show them to
- * act on each, or on a folder that holds many of them. `rest` is those not read yet, where nothing around it reads them.
+ * The folders with no git remote on one machine, noted together on its page: dismiss them all, or show them to act on
+ * each, or on a folder that holds many of them.
  */
-export function RemotelessGroup({ group, folders, items, rest, now, onConnect }: {
-  group: UncapturedRemoteless; folders: readonly UncapturedGroup[]; items: readonly UncapturedRootItem[]; rest?: RestOfWaiting; now: number; onConnect: (item: UncapturedRootItem) => void;
+function RemotelessGroup({ group, folders, items, now, onConnect }: {
+  group: UncapturedRemoteless; folders: readonly UncapturedGroup[]; items: readonly UncapturedRootItem[]; now: number; onConnect: (item: UncapturedRootItem) => void;
 }) {
   const dismiss = useDismissUncaptured();
   const [open, setOpen] = useState(false);
   const title = useId();
-  const tone = group.losing > 0 ? 'bad' : 'warn';
   return (
-    <li className="flex gap-s3 border-t border-line pt-s3 first:border-t-0 first:pt-0" data-needs-you-item={tone} data-remoteless="">
-      <span className="flex h-lh shrink-0 items-center t-body"><HealthDot tone={tone} label={TONE_LABEL[tone]} /></span>
+    <li className="flex gap-s3 border-t border-line pt-s3 first:border-t-0 first:pt-0" data-remoteless="">
+      <span className="flex h-lh shrink-0 items-center t-body"><HealthDot tone="faint" label="Worth knowing" /></span>
       <div className="flex min-w-0 flex-1 flex-col gap-s2">
         <p id={title} className="t-body font-medium text-ink break-words">{remotelessTitle(group)}</p>
         <p className="t-small text-muted">{losingWords(group.losing, group.repositories)}Myco can’t tell which project they belong to, so none is captured. Work there is held for {HELD_CAPTURE_TTL_DAYS} days and then discarded.</p>
@@ -239,8 +238,6 @@ export function RemotelessGroup({ group, folders, items, rest, now, onConnect }:
           <ul className="flex flex-col gap-s2" aria-labelledby={title}>
             {items.map((item) => <RemotelessRow key={item.rootKey} item={item} now={now} onConnect={onConnect} />)}
           </ul>
-          {rest !== undefined && <MoreWaiting rest={rest} shown={items.length} total={group.repositories} />}
-          {rest?.hasMore !== true && items.length < group.repositories && <p className="t-small text-muted">{items.length === 0 ? 'These are older than the ones listed here.' : `These are the ${items.length} most recent.`} The machine’s page lists every one.</p>}
         </>}
       </div>
     </li>
@@ -248,7 +245,7 @@ export function RemotelessGroup({ group, folders, items, rest, now, onConnect }:
 }
 
 /** What a machine's group of folders with no git remote shows: the ones read so far, and the folders that hold many of them. */
-export const remotelessOf = (waiting: Waiting, { machineId }: UncapturedRemoteless): { items: UncapturedRootItem[]; folders: UncapturedGroup[] } => ({
+const remotelessOf = (waiting: Waiting, { machineId }: UncapturedRemoteless): { items: UncapturedRootItem[]; folders: UncapturedGroup[] } => ({
   items: waiting.items.filter((item) => item.machineId === machineId && item.remote === null),
   folders: waiting.groups.filter((group) => group.machineId === machineId && group.withoutRemote > 0),
 });

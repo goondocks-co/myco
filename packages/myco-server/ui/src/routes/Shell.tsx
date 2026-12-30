@@ -171,7 +171,7 @@ function ShellSidebar({ pages, admin, account, onSearch }: ShellSidebarProps) {
  */
 function NeedsYouCount() {
   const signals = useSignals({ enabled: true });
-  const repositories = useUncaptured({ enabled: true });
+  const repositories = useUncaptured({ enabled: true, needsPerson: true });
   const count = needsYouCount(signals.data, repositories.data?.items);
   if (count === 0) return null;
   return (

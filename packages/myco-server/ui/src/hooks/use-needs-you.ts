@@ -9,7 +9,7 @@ import { useUncaptured } from './use-uncaptured';
 
 /**
  * What "Needs you" reads: for an admin, the server's signals; for every viewer, the repositories their machines
- * are not capturing yet, with the projects one can be connected to.
+ * are not capturing yet that need them, with the projects one can be connected to.
  */
 export function useNeedsYou({ now, projectName }: { now: number; projectName: (projectId: string) => string | null }): NeedsYouProps {
   const me = useMe();
@@ -18,7 +18,7 @@ export function useNeedsYou({ now, projectName }: { now: number; projectName: (p
   const signalsQuery = useSignals({ enabled: admin });
   const signals = useHeldRead(signalsQuery);
   const agents = useAgentsList({ enabled: admin && signals.data?.items.some((item) => item.kind === 'agent_took_over') === true });
-  const repositoriesQuery = useUncaptured({ enabled: signedIn });
+  const repositoriesQuery = useUncaptured({ enabled: signedIn, needsPerson: true });
   const repositories = useHeldRead(repositoriesQuery);
   const projects = useProjects();
   return {
@@ -31,7 +31,7 @@ export function useNeedsYou({ now, projectName }: { now: number; projectName: (p
       if (admin) void signalsQuery.refetch();
       if (signedIn) void repositoriesQuery.refetch();
     },
-    repositories: { items: repositories.data?.items, groups: repositories.data?.groups, remoteless: repositories.data?.remoteless, waiting: repositories.data?.waiting, pending: signedIn && repositories.pending,
+    repositories: { items: repositories.data?.items, groups: repositories.data?.groups, waiting: repositories.data?.waiting, pending: signedIn && repositories.pending,
       error: repositoriesQuery.isFetchNextPageError ? null : repositories.error,
       rest: {
         hasMore: repositoriesQuery.hasNextPage, pending: repositoriesQuery.isFetchingNextPage, error: repositoriesQuery.isFetchNextPageError ? repositoriesQuery.error : null,
