@@ -60,7 +60,7 @@ export const ownResources = {
   uncaptured: ({ env, memberId, now, admitted }: OwnActor, ask: { cursor?: string; standing?: string }) => uncapturedRepositories({ db: env.db, memberId, now, admitted }, ask),
   /** What is not as it should be on the member's own machines, what they decided about it, and deciding it: an administrator's are theirs alone here too. */
   signals: ({ env, memberId, now }: OwnActor) => readOwnSignals(env, memberId, now),
-  signalDecisions: ({ env, memberId, now }: OwnActor) => readDecisions(env, null, now, { memberId }),
+  signalDecisions: ({ env, memberId, now, target }: OwnActor) => readDecisions(env, null, now, { memberId, machineId: target() }),
   decideSignal: ({ env, memberId, origin, now, target }: OwnActor, asked: Parameters<typeof decide>[1]) => decide({ env, scope: null, memberId, origin, now }, asked, { machineId: target() }),
   undoDecision: ({ env, memberId, origin, now, target }: OwnActor, { id }: { id: string }) => undo({ env, scope: null, memberId, origin, now }, id, { machineId: target() }),
   machineActivity: ({ env, target, machines, admitted }: OwnActor, ask: PageAsk) => machineActivity(env.db, target(), machines, admitted, ask),

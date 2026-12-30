@@ -6,7 +6,7 @@
  */
 import type { Signal, SignalFacts, SignalKind, SignalsAnswer } from '@goondocks/myco-shared/signals';
 import { latestDecisions } from '../../db/signals/decisions.js';
-import type { ProjectKey } from '../../read/scope.js';
+import type { MachineScope, ProjectKey } from '../../read/scope.js';
 import type { ServerEnv } from '../adapters.js';
 import { storageSummary } from '../storage-report.js';
 import type { SignalDeclaration } from './contract.js';
@@ -65,7 +65,8 @@ async function open(env: ServerEnv, check: <K extends SignalKind>(declared: Sign
 
 /** What is open of one kind, each with the facts it was told from, for a decision to be admitted by. */
 export async function openOf<K extends SignalKind>(env: ServerEnv, kind: K, now: number, reader: string): Promise<Array<{ facts: SignalFacts[K]; signal: Signal<K> }>> {
-  const facts = await SIGNALS[kind].check(signalReads(env, now)) as SignalFacts[K][];
+  const machines: MachineScope = OWNED_KINDS.includes(kind) ? { all: false, memberId: reader } : { all: true };
+  const facts = await SIGNALS[kind].check(signalReads(env, now, machines)) as SignalFacts[K][];
   const signals = await told(env, facts.map((of) => foundOf(kind, of)), now, reader, true);
   return facts.map((of, i) => ({ facts: of, signal: signals[i] as unknown as Signal<K> }));
 }
@@ -86,7 +87,7 @@ export async function readProjectSignals(env: ServerEnv, scope: ProjectKey, now:
 export const OWNED_KINDS = SIGNAL_KINDS.filter((kind) => SIGNALS[kind].whose !== undefined);
 /** What is open on one person's own machines, and nothing of anyone else's. */
 export async function readOwnSignals(env: ServerEnv, memberId: string, now: number): Promise<SignalsAnswer> {
-  const reads = signalReads(env, now);
+  const reads = signalReads(env, now, { all: false, memberId });
   const own = async <K extends SignalKind>({ check, whose }: SignalDeclaration<K>) => (await check(reads)).filter((facts) => whose!(facts) === memberId);
   return { ...await open(env, own, now, memberId, OWNED_KINDS), storage: null };
 }

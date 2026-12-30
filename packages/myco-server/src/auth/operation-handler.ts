@@ -513,7 +513,7 @@ function setBindings(db: RelationalStore, decision: Authorized, { env, now }: Se
     db, named, admitted, readable, memberId, now, admin,
     search: (request: SearchRequest) => searchAcross({ ...env, db }, admitted, request, `member:${memberId}`, now),
     taskDescriptions: () => readTaskDescriptions({ ...env, db }, admitted),
-    workNow: (cursor: ProjectCursor | null) => readWorkNow({ ...env, db }, admitted, readable, now, admin, cursor, decision.subject.role),
+    workNow: (cursor: ProjectCursor | null) => readWorkNow({ ...env, db }, admitted, readable, now, admin, cursor, decision.subject.role, memberId),
   };
 }
 
@@ -799,7 +799,7 @@ const ownPolicies = {
   machine: dashboardPolicies.machineList,
   uncaptured: dashboardPolicies.machineList,
   signals: dashboardPolicies.machineList,
-  signalDecisions: dashboardPolicies.machineList,
+  signalDecisions: dashboardPolicies.machineSettingsRead,
   decideSignal: dashboardPolicies.machineSettings,
   undoDecision: dashboardPolicies.machineSettings,
   machineActivity: dashboardPolicies.machineRead,

@@ -29,18 +29,18 @@ const standing = read<[signals: string], Stored>({ name: 'signalDecisions.standi
 export const latestDecisions = async (db: RelationalStore, signals: ReadonlyArray<{ kind: SignalKind; key: string }>): Promise<DecisionRow[]> =>
   signals.length === 0 ? [] : (await rows(db, standing.bind(JSON.stringify(signals.map(({ kind, key }) => [kind, key]))))).map(decoded);
 
-const newest = read<[own: string, person: string | null, project: string | null, limit: number], Stored & { byLabel: string | null; last: number }>({ name: 'signalDecisions.newest', sql: `SELECT ${COLUMNS},m.label AS byLabel,
+const newest = read<[own: string, person: string | null, project: string | null, limit: number, machine: string | null], Stored & { byLabel: string | null; last: number }>({ name: 'signalDecisions.newest', sql: `SELECT ${COLUMNS},m.label AS byLabel,
     d.undone_at IS NULL AND NOT EXISTS (SELECT 1 FROM signal_decisions n WHERE n.kind=d.kind AND n.signal_key=d.signal_key AND (n.decided_at,n.id)>(d.decided_at,d.id)) AS last
   FROM signal_decisions d LEFT JOIN members m ON m.id=d.decided_by
-  WHERE IIF(?2 IS NULL,d.kind NOT IN (SELECT value FROM json_each(?1)),d.decided_by=?2 AND d.kind IN (SELECT value FROM json_each(?1))) AND (?3 IS NULL OR d.project_id=?3)
+  WHERE IIF(?2 IS NULL,d.kind NOT IN (SELECT value FROM json_each(?1)),d.decided_by=?2 AND json_extract(d.facts,'$.machineId')=?5 AND d.kind IN (SELECT value FROM json_each(?1))) AND (?3 IS NULL OR d.project_id=?3)
   ORDER BY d.decided_at DESC,d.id DESC LIMIT ?4` });
 /**
- * The newest decisions, each with who made it and whether it is the one its signal still follows: those `person` made about
- * their own machines, which are signals of the kinds in `own`, or with no person those about everything else, of one
- * Project where one is named.
+ * The newest decisions, each with who made it and whether it is the one its signal still follows: those the member of
+ * `machine` made about it, which are signals of the kinds in `own`, or with no machine those about everything else, of
+ * one Project where one is named.
  */
-export const newestDecisions = async (db: RelationalStore, { own, person, projectId }: { own: readonly SignalKind[]; person: string | null; projectId: string | null }, limit: number): Promise<Array<DecisionRow & { byLabel: string | null; follows: boolean }>> =>
-  (await rows(db, newest.bind(JSON.stringify(own), person, projectId, limit))).map(({ byLabel, last, ...row }) => ({ ...decoded(row), byLabel, follows: last === 1 }));
+export const newestDecisions = async (db: RelationalStore, { own, machine, projectId }: { own: readonly SignalKind[]; machine: { memberId: string; machineId: string } | null; projectId: string | null }, limit: number): Promise<Array<DecisionRow & { byLabel: string | null; follows: boolean }>> =>
+  (await rows(db, newest.bind(JSON.stringify(own), machine?.memberId ?? null, projectId, limit, machine?.machineId ?? null))).map(({ byLabel, last, ...row }) => ({ ...decoded(row), byLabel, follows: last === 1 }));
 
 const one = read<[id: string], Stored>({ name: 'signalDecisions.one', sql: `SELECT ${COLUMNS} FROM signal_decisions d WHERE d.id=?1` });
 export async function decisionById(db: RelationalStore, id: string): Promise<DecisionRow | null> {

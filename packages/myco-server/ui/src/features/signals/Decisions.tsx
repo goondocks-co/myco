@@ -9,8 +9,8 @@ import { cameOf, decidedAbout } from './decision-words';
  * administrators, or with `machineId` those of one of the viewer's own machines. Nothing where nothing was decided yet.
  */
 export function Decisions({ signals, projectName, now, machineId }: { machineId?: string; signals?: SignalsAnswer; projectName: (projectId: string) => string | null; now: number }) {
-  const query = useSignalDecisions(machineId === undefined ? 'server' : 'mine');
-  const listed = query.data?.decisions.filter(({ facts }) => machineId === undefined || facts.machineId === machineId);
+  const query = useSignalDecisions(machineId);
+  const listed = query.data?.decisions;
   const mine = useSignals({ enabled: machineId !== undefined, of: 'mine' });
   const undo = useUndoDecision();
   if (listed?.length === 0 || (query.isPending && query.error === null)) return null;

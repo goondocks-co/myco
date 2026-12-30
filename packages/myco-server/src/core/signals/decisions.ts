@@ -105,9 +105,9 @@ export async function undo(by: Decider, id: string, own: DecidesFor = null): Pro
   return await undoDecision(env.db, id, memberId, now) ? { id } : NOT_OPEN;
 }
 
-/** The newest decisions the administrators made, of every signal or one Project's, or those one person made about their own machines, each with what came of it. */
-export async function readDecisions(env: ServerEnv, scope: ReadScope | null, now: number, own: { memberId: string } | null = null): Promise<DecisionsAnswer> {
-  const decisions = await newestDecisions(env.db, { own: OWNED_KINDS, person: own?.memberId ?? null, projectId: admittedProject(scope) }, DECISIONS_LISTED);
+/** The newest decisions the administrators made, of every signal or one Project's, or those a person made about one machine of theirs, each with what came of it. */
+export async function readDecisions(env: ServerEnv, scope: ReadScope | null, now: number, machine: { memberId: string; machineId: string } | null = null): Promise<DecisionsAnswer> {
+  const decisions = await newestDecisions(env.db, { own: OWNED_KINDS, machine, projectId: admittedProject(scope) }, DECISIONS_LISTED);
   const outcomes = await outcomesOf(env, decisions, now);
   return { readAgainAt: readAgainAt(outcomes.values(), now), decisions: decisions.map(({ id, kind, key, projectId, facts, choice, at, byLabel, undoneAt, follows }) => ({
     id, kind, key, projectId, facts, choice, at, by: byLabel, undone: undoneAt !== null, latest: follows, canUndo: follows && choice !== 'approve',

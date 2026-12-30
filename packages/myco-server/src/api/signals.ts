@@ -4,8 +4,9 @@
  * about a signal of one project names it in `?project=`. Admin only, by the route's declared authority: every one is about
  * the Deployment's own operation.
  *
- * `GET /api/signals/mine` and `/api/signals/mine/decisions` answer the same of the reader's own machines, for every member;
- * `POST /api/machines/{machineId}/signals/decisions` decides about one, by the person whose machine it is alone.
+ * `GET /api/signals/mine` answers the same of the reader's own machines, for every member.
+ * `/api/machines/{machineId}/signals/decisions` lists what was decided about one and decides, for the person whose machine
+ * it is alone.
  */
 import { SIGNAL_CHECKS, SIGNAL_CHOICES, type SignalChoice, type SignalKind } from '@goondocks/myco-shared/signals';
 import { deploymentOperation, ownResource, type CommandRequest } from '../auth/operation-handler.js';

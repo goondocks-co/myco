@@ -17,13 +17,16 @@ export function useSignals({ enabled, of = 'server' }: { enabled: boolean; of?: 
     queryKey: typeof of === 'string' ? ['signals', of] : ['signals', 'project', of.projectId],
     queryFn: ({ signal }) => fetchJson<SignalsAnswer>(address(of), signal),
     enabled,
-    ...live<SignalsAnswer>({ follows: ['runs', 'sessions', 'fleet', 'attention', 'recovery', 'updates'], until: (answer) => answer?.readAgainAt ?? null }),
+    ...live<SignalsAnswer>({ follows: ['runs', 'sessions', 'fleet', 'attention', 'recovery', 'updates', 'mine'], until: (answer) => answer?.readAgainAt ?? null }),
   });
 }
 
-/** What people decided of the server's signals, or the viewer of their own machines', and what came of it. */
-export const useSignalDecisions = (of: 'server' | 'mine') => useQuery({
-  queryKey: ['signals', of, 'decisions'], queryFn: ({ signal }) => fetchJson<DecisionsAnswer>(`${address(of)}/decisions`, signal),
+/** Where a decision is taken and listed: with the machine it is about, whose person alone decides, or else with the server's. */
+const decisionsOf = (machineId: string | undefined): string => machineId === undefined ? '/api/signals/decisions' : `/api/machines/${encodeURIComponent(machineId)}/signals/decisions`;
+
+/** What people decided of the server's signals, or the viewer of those of their machine, and what came of it. */
+export const useSignalDecisions = (machineId?: string) => useQuery({
+  queryKey: ['signals', 'decisions', ...(machineId === undefined ? [] : [machineId])], queryFn: ({ signal }) => fetchJson<DecisionsAnswer>(decisionsOf(machineId), signal),
   ...live<DecisionsAnswer>({ follows: ['runs', 'attention', 'updates'], until: (answer) => answer?.readAgainAt ?? null }),
 });
 
@@ -32,9 +35,6 @@ const useRefresh = () => {
   const client = useQueryClient();
   return () => Promise.all(['signals', 'capabilities', 'work', 'members', 'memberships', 'maintenance', SERVER_UPDATE_KEY[0]].map((key) => client.invalidateQueries({ queryKey: [key] })));
 };
-
-/** Where a decision is taken: with the machine it is about, whose person alone decides, or else with the server's. */
-const decisionsOf = (machineId: string | undefined): string => machineId === undefined ? '/api/signals/decisions' : `/api/machines/${encodeURIComponent(machineId)}/signals/decisions`;
 
 const ofProject = (projectId: string | null): string => projectId === null ? '' : `?project=${encodeURIComponent(projectId)}`;
 

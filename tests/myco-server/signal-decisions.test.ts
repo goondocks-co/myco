@@ -148,6 +148,19 @@ it('tells what was left alone again when it is a new occurrence, or worse', () =
   });
 });
 
+it('tells an open page of a person when a machine of theirs reports, and nothing of another’s', async () => {
+  const f = deployment(), now = Date.now();
+  for (const n of [2, 3]) f.sqlite.run('INSERT INTO machine_claims(machine_id,member_id,claimed_at) VALUES(?,?,?)', [`machine_${n}`, `mem_machine_${n}`, now]);
+  const marks = async () => { const { mine, ...rest } = (await f.ask('/api/work/now', undefined, MEMBER)).body.marks; return { mine, rest }; };
+  const report = (machine: string) => recordProvisionedHarnessReport(f.db, machine, { harnesses: [{ id: 'codex', provisioned: true, state: 'binary_missing', action: 'Run myco setup.' }] }, now);
+  const before = await marks();
+  await report('machine_2');
+  expect(await marks()).toEqual(before);
+  await report('machine_3');
+  const after = await marks();
+  expect([after.mine === before.mine, after.rest]).toEqual([false, before.rest]);
+});
+
 it('turns the work off for its project, and on again when that is taken back', async () => {
   const { db, ask, signal, decide, decided } = deployment();
   const on = async () => (await ask('/api/projects/proj_1/capabilities')).body.capabilities.vault_evolution;
@@ -232,7 +245,11 @@ it('asks a person alone about their own machine, and only tells an administrator
 
   const left = await mine(leave, MEMBER);
   expect([left.status, await standing('/api/signals/mine', MEMBER)]).toEqual([200, ['noted']]);
-  expect([((await f.ask('/api/signals/mine/decisions', undefined, MEMBER)).body as DecisionsAnswer).decisions.map(({ id }) => id), await f.decided()]).toEqual([[left.body.id], []]);
+  expect([((await f.ask(`/api/machines/${MACHINE}/signals/decisions`, undefined, MEMBER)).body as DecisionsAnswer).decisions.map(({ id }) => id), await f.decided()]).toEqual([[left.body.id], []]);
+  // However many they made since about another machine of theirs.
+  for (let i = 0; i < 25; i += 1) f.sqlite.run("INSERT INTO signal_decisions(id,kind,signal_key,facts,choice,decided_at,decided_by) VALUES(?1,'harness_needs_repair',?1,'{\"machineId\":\"other\"}','leave',?2,?3)", [`other_${i}`, now + HOUR, LIN!]);
+  expect(((await f.ask(`/api/machines/${MACHINE}/signals/decisions`, undefined, MEMBER)).body as DecisionsAnswer).decisions.map(({ id }) => id)).toEqual([left.body.id]);
+  expect((await f.ask(`/api/machines/${MACHINE}/signals/decisions`)).status).toBe(404);
   expect((await f.ask(`/api/signals/decisions/${left.body.id}/undo`, {})).body.refused).toBe('not_open');
   expect((await f.ask(`/api/machines/${MACHINE}/signals/decisions/${left.body.id}/undo`, {}, MEMBER)).status).toBe(200);
   expect(await standing('/api/signals/mine', MEMBER)).toEqual(['needs_person']);
