@@ -133,6 +133,10 @@ export async function changeMembership(db: RelationalStore, change: Change): Pro
   return held;
 }
 
+const revisionOf = read<[member: string], { revision: number }>({ name: 'membership.revisionOf', sql: 'SELECT membership_revision AS revision FROM members WHERE id=?1 AND revoked_at IS NULL' });
+/** The revision a change of this person's Projects is made against; null for one who is no longer a member. */
+export const membershipRevisionOf = async (db: RelationalStore, memberId: string): Promise<number | null> => (await first(db, revisionOf.bind(memberId)))?.revision ?? null;
+
 /** One membership that has ended: which it was, how, by whom and when. */
 export interface EndedMembership { memberId: string; projectId: string; startRevision: number; via: typeof via.leave | typeof via.remove; endedBy: string; endedAt: number }
 const ended = read<[member: string, project: string, start: number], EndedMembership>({

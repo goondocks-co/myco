@@ -123,6 +123,7 @@ async function heldPerson({ target, held }: Asked): Promise<Needed> {
   await waitFor(() => owner(target, '/api/signals'), ({ body }) => body.items.some((item: { memberId?: string }) => item.memberId === memberId));
   return { memberId };
 }
+const leaveHeld = (memberId: string, projectId: string) => ({ kind: 'person_held', key: JSON.stringify([memberId, projectId]), choice: 'leave' });
 /** A repository the sender's own machine reported. */
 async function reported({ target, persona }: Asked): Promise<Needed> {
   const { machineId, token } = await persona.spare!();
@@ -202,7 +203,11 @@ const GIVEN: Record<string, Writing> = {
     needs: async ({ target, persona, project }) => ({ startRevision: String(await startIn(target, persona.own.memberId, project)) }),
     ask: (_, { startRevision }) => ({ body: { startRevision: Number(startRevision) } }),
     undo: ({ target, persona, project }) => addTo(target, persona.own.memberId, project) },
-  'POST /api/projects/{projectId}/members/{memberId}/held-work/dismiss': { needs: heldPerson },
+  'POST /api/signals/decisions': { needs: heldPerson, ask: ({ project: projectId }, { memberId }) => ({ query: { project: projectId }, body: leaveHeld(memberId!, projectId) }) },
+  'POST /api/signals/decisions/{id}/undo': { needs: async asked => {
+    const { memberId } = await heldPerson(asked);
+    return { id: String((await posted(asked.target, `/api/signals/decisions?project=${asked.project}`, leaveHeld(memberId!, asked.project))).id) };
+  }, ask: ({ project: projectId }, path) => ({ path, query: { project: projectId } }) },
   ...alike(['POST /api/projects/{projectId}/grants/{grantId}/rotate', 'POST /api/projects/{projectId}/grants/{grantId}/revoke'], { needs: grant }),
   ...alike(['POST /api/uncaptured/{machineId}/{rootKey}/dismiss', 'POST /api/uncaptured/{machineId}/{rootKey}/restore'], { needs: reported }),
   ...alike(['POST /api/credentials/{id}/revoke', 'POST /api/machines/{machineId}/stop'], { needs: spared }),

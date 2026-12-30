@@ -70,15 +70,6 @@ export const heldProjectMoved = (projectId: string): Bound => projectMoved.bind(
 /** For the commit that names a person or changes their role: an open page that names them for held work reads again. */
 export const heldMemberMoved = (memberId: string): Bound => memberMoved.bind(memberId);
 
-const dismiss = write<[member: string, project: string, now: number, actor: string]>({
-  name: 'heldPeople.dismiss',
-  sql: 'UPDATE project_held_people SET dismissed_at=?3,dismissed_by=?4 WHERE member_id=?1 AND project_id=?2 AND dismissed_at IS NULL',
-});
-/** Dismisses one person's held work in one Project. The first to say so stays. */
-export const dismissHeldPerson = async (db: RelationalStore, memberId: string, projectId: string, actor: string, now: number): Promise<void> => {
-  await commit(db, dismiss.bind(memberId, projectId, now, actor));
-};
-
 const joined = write<[pairs: string]>({
   name: 'heldPeople.joined',
   sql: `DELETE FROM project_held_people WHERE (member_id,project_id) IN

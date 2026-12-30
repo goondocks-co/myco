@@ -19,6 +19,9 @@ export interface RepositoryFailureStreak {
   failures: number;
   retryAt: number;
   latestAt: number;
+  code: RepositoryFailure['code'];
+  /** When its work last succeeded or its settings last changed, which ends any earlier streak. */
+  okAt: number;
   task: string;
   backoff: boolean;
 }
@@ -71,7 +74,7 @@ function streaks(rows: readonly Evidence[]): RepositoryFailureStreak[] {
       failure ??= reason;
       failures++;
     }
-    return latest === undefined || failure === null || failures < 2 ? [] : [{ projectId, runId: latest.id, failure, failures, latestAt: latest.at, task: latest.task, backoff: SETTINGS_FAILURES.has(failure.code),
+    return latest === undefined || failure === null || failures < 2 ? [] : [{ projectId, runId: latest.id, failure, code: failure.code, failures, latestAt: latest.at, okAt: Math.max(successAt, settingsAt), task: latest.task, backoff: SETTINGS_FAILURES.has(failure.code),
       retryAt: latest.at + Math.min(RETRY_MAX_MS, RETRY_BASE_MS * (SETTINGS_FAILURES.has(failure.code) ? 2 ** (failures - 1) : 1)) }];
   });
 }

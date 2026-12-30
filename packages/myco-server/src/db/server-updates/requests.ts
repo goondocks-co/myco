@@ -3,7 +3,7 @@ import {
   type Observation, type ServerUpdateHint, type ServerUpdateState, type UpdateTarget,
 } from '@goondocks/myco-shared/server-update';
 import type { RelationalStore } from '../../core/adapters.js';
-import { first, read, readSet, write } from '../index.js';
+import { first, read, readSet, rows, write } from '../index.js';
 import { heldRunSql } from '../run-statuses.js';
 
 type Receipt = { id: string };
@@ -56,6 +56,10 @@ const last = read<[], NonNullable<ServerUpdateState['lastRequest']>>({
     state,accepted_at acceptedAt,cancelled_at cancelledAt,cancelled_by cancelledBy,
     result,CASE WHEN result IS NOT NULL THEN reason END reason,next_step nextStep,reported_at reportedAt FROM server_update_requests ORDER BY rowid DESC LIMIT 1`,
 });
+const outcomes = read<[ids: string], Pick<NonNullable<ServerUpdateState['lastRequest']>, 'id' | 'state' | 'result' | 'acceptedAt'>>({
+  name: 'serverUpdates.outcomes', sql: 'SELECT id,state,result,accepted_at AS acceptedAt FROM server_update_requests WHERE id IN (SELECT value FROM json_each(?1))' });
+/** How far each of these requests has come. */
+export const requestOutcomes = (db: RelationalStore, ids: readonly string[]) => rows(db, outcomes.bind(JSON.stringify(ids)));
 const jobsHeld = read<[now: number], { jobs: number }>({ name: 'serverUpdates.runningJobs', sql: `SELECT COUNT(*) AS jobs FROM agent_runs r WHERE ${heldRunSql('?1')}` });
 export async function readServerUpdates(db: RelationalStore, now: number) {
   const [[bound], [latest], [running]] = await readSet(db, operator.bind(), last.bind(), jobsHeld.bind(now));

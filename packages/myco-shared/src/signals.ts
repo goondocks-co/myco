@@ -27,6 +27,18 @@ export type SignalStep =
  */
 export type SignalStanding = { standing: 'needs_person'; step: SignalStep } | { standing: 'repairing' } | { standing: 'noted' };
 
+/**
+ * What a person may decide of a signal that needs them: have Myco repair it, leave it as it is, or turn off, for its
+ * Project, the work that raises it. The server says which of these a signal offers.
+ */
+export const SIGNAL_CHOICES = ['approve', 'leave', 'turn_off'] as const;
+export type SignalChoice = typeof SIGNAL_CHOICES[number];
+/** How a repair a person approved went; `unknown` where its owner no longer knows it. */
+export type RepairState = 'running' | 'worked' | 'failed' | 'unknown';
+
+/** The decision a signal follows, or followed until it got worse. */
+export interface SignalDecision { choice: SignalChoice; at: number; outcome?: RepairState }
+
 export type OutcomeKind = 'learn' | 'title' | 'map' | 'seed' | 'card' | 'spore-curation' | 'plan-curation';
 
 /** The facts of each kind of signal: what its words need, and what its standing is decided from. */
@@ -35,6 +47,9 @@ export interface SignalFacts {
     projectId: string; runId: string; failure: RepositoryFailure; failures: number;
     /** When it is next due; null while Myco starts no work by itself. */
     retryAt: number | null;
+    code: RepositoryFailure['code'];
+    /** When its work last succeeded or its settings last changed. */
+    okAt: number;
     latestAt: number; task: string; backoff: boolean; retrying: boolean;
   };
   repository_missing: { projectId: string; codeMap?: boolean };
@@ -53,10 +68,12 @@ export interface SignalFacts {
     /** Whether it runs again by itself. */
     scheduled: boolean;
   };
-  server_update: { release: string; outcome: 'failed' | 'recovery_needed' | 'stuck'; target: OperatorTarget | null };
+  server_update: { requestId: string; release: string; outcome: 'failed' | 'recovery_needed' | 'stuck'; target: OperatorTarget | null; /** Whether a machine takes update requests for this server. */ byMachine: boolean };
   storage_filling: StorageNotice;
   outcome_failed: {
     projectId: string; outcome: OutcomeKind; task: string; failures: number; since: number; latestAt: number; runId: string; reason: string;
+    /** How many of the task's subjects fail: sessions, groups of notes, or the Project itself. */
+    subjects: number;
     retrying: boolean;
     /** Whether a person may start this task by hand. */
     startable: boolean;
@@ -96,7 +113,7 @@ export interface SignalFacts {
   access_key_expiring: { grantId: string; projectId: string; label: string | null; expiresAt: number };
   member_naming_failed: { members: Array<{ memberId: string; errorClass: string; failures: number; lastFailedAt: number }>; hasMore: boolean };
   people_placed: { generation: number; people: number; projects: number; unresolved: number; endedSignIns: number; endedCodes: number };
-  people_in_no_project: { people: number };
+  people_in_no_project: { people: number; /** Who they are, the first hundred of them. */ memberIds: string[] };
   person_held: { memberId: string; memberLabel: string | null; projectId: string; projectName: string; since: number; latestAt: number };
   run_body_stuck: { bodies: Array<{ projectId: string; runId: string; kind: string; item: number; failures: number; error: string; since: number }>; hasMore: boolean };
   /** One for each thing a person notices, with each of the server's own jobs behind it that fails, the longest failing first. */
@@ -118,7 +135,17 @@ export type SignalTone = 'info' | 'warn' | 'bad';
 
 /** One open signal, of any kind or of the kinds named. `stops` says that what it affects does not work at all while it is open. */
 export type Signal<K extends SignalKind = SignalKind> = {
-  [P in K]: { kind: P; tone: SignalTone; affects: HealthLine | null; stops?: true } & SignalStanding & SignalFacts[P]
+  [P in K]: {
+    kind: P;
+    /** Tells it from every other open signal of its kind, and names it to `POST /api/signals/decisions`. */
+    key: string;
+    tone: SignalTone; affects: HealthLine | null; stops?: true;
+    /** What a person may decide of it now; absent where there is only a step to take, or none. */
+    choices?: SignalChoice[];
+    /** The capability `turn_off` turns off. */
+    turnsOff?: string;
+    decision?: SignalDecision;
+  } & SignalStanding & SignalFacts[P]
 }[K];
 
 /** `GET /api/signals`. */
@@ -131,6 +158,22 @@ export interface SignalsAnswer {
   /** When to read again although nothing announced a change: a signal may open, clear or change its standing by time alone. */
   readAgainAt?: number;
 }
+
+/** One decision, with only the facts that name its signal, as they were. */
+export interface DecisionEntry {
+  id: string; kind: SignalKind; key: string; facts: Record<string, unknown>; choice: SignalChoice; at: number;
+  /** The project its signal is of; null for one of the server or a machine. */
+  projectId: string | null;
+  /** Who decided; null where their name is not known. */
+  by: string | null;
+  /** How the repair went, for one that was approved. */
+  outcome?: RepairState;
+  /** Whether it is the newest one about its signal. */
+  latest: boolean;
+  undone: boolean; canUndo: boolean;
+}
+/** `GET /api/signals/decisions`: the newest decisions, the latest first. */
+export interface DecisionsAnswer { decisions: DecisionEntry[] }
 
 /** What each check reads, for the line naming the checks that could not be read. It names every kind this reader knows. */
 export const SIGNAL_CHECKS: Readonly<Record<SignalKind, string>> = {

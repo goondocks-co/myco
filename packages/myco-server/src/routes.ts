@@ -71,7 +71,7 @@ import {
   handleCredentialActivity, handleCredentials, handleInvitations, handleIssueMemberLink, handleMembers, handleMintInvitation, handleRenameMember,
   handleRevokeCredential, handleRevokeInvitation, handleRevokeMember, handleSharing,
 } from './api/access.js';
-import { handleAddProjectMember, handleLeaveProject, handleOwnMemberships, handleRemoveProjectMember, handleDismissHeldPerson, handleCredentialAddProjectMember, handleDismissPlacement, handleMemberships, handlePlacement, handleProjectMembers, handleUnresolvedPlacements } from './api/memberships.js';
+import { handleAddProjectMember, handleLeaveProject, handleOwnMemberships, handleRemoveProjectMember, handleCredentialAddProjectMember, handleDismissPlacement, handleMemberships, handlePlacement, handleProjectMembers, handleUnresolvedPlacements } from './api/memberships.js';
 import { handleGrants, handleMintGrant, handleRevokeGrant, handleRotateGrant } from './api/grants.js';
 import { CHILD_SEGMENTS, handleSessionDeletion, handleEndSession, handleProjectActivity, handleProjectSessions, handleSession, handleSessionChildren, handleSessionCommits, handleSessionArtifacts, handleSessionFamily, handleSessionTurn, handleSessionTurnToolCalls, handleSessionFiles, handleSessionTurns, handleSetPlanStatus, handleTitleSession, handleTombstoneSession, handleTranscript } from './api/sessions.js';
 import { handleProjectRun, handleProjectRunCalls, handleProjectRunSteps, handleProjectRuns } from './api/agent-runs.js';
@@ -80,7 +80,7 @@ import { handleKpis } from './api/kpis.js';
 import { handlePlansAcross, handleSessionsAcross, handleSporesAcross } from './api/lists-all.js';
 import { handleTaskDescriptions, handleTaskNames, handleTaskStartPreview } from './api/task-descriptions.js';
 import { handlePresence, handleWork, handleWorkNow } from './api/work.js';
-import { handleSignals } from './api/signals.js';
+import { handleDecideSignal, handleSignalDecisions, handleSignals, handleUndoDecision } from './api/signals.js';
 import { storageOperation } from './api/storage-report.js';
 import { MAX_BLOB_BYTES, MEMBER_ID_SEGMENT } from './constants.js';
 import { handleJoin, handleReadInvitation } from './api/join.js';
@@ -249,7 +249,6 @@ const ROUTE_DECLARATIONS = [
   { authorization: handleRemoveProjectMember.declaration, method: 'DELETE', path: '/api/projects/{projectId}/members/{memberId}', pattern: new RegExp(`^/api/projects/(?<projectId>${PROJECT_ID_SEGMENT})/members/(?<memberId>${MEMBER_ID_SEGMENT})$`), auth: 'session', authority: 'admin', handler: handleRemoveProjectMember },
   { authorization: handleLeaveProject.declaration, method: 'DELETE', path: '/api/projects/{projectId}/membership', pattern: new RegExp(`^/api/projects/(?<projectId>${PROJECT_ID_SEGMENT})/membership$`), auth: 'session', authority: 'member', handler: handleLeaveProject },
   { authorization: handleOwnMemberships.declaration, method: 'GET', path: '/api/memberships/mine', auth: 'session', authority: 'member', handler: handleOwnMemberships },
-  { authorization: handleDismissHeldPerson.declaration, method: 'POST', path: '/api/projects/{projectId}/members/{memberId}/held-work/dismiss', pattern: new RegExp(`^/api/projects/(?<projectId>${PROJECT_ID_SEGMENT})/members/(?<memberId>${MEMBER_ID_SEGMENT})/held-work/dismiss$`), auth: 'session', authority: 'admin', handler: handleDismissHeldPerson },
   { authorization: handleProjectMembers.declaration, method: 'GET', path: '/api/projects/{projectId}/members', pattern: new RegExp(`^/api/projects/(?<projectId>${PROJECT_ID_SEGMENT})/members$`), auth: 'session', authority: 'admin', handler: handleProjectMembers },
   { authorization: handleMemberships.declaration, method: 'GET', path: '/api/memberships', auth: 'session', authority: 'admin', handler: handleMemberships },
   { authorization: handlePlacement.declaration, method: 'GET', path: '/api/placement', auth: 'session', authority: 'admin', handler: handlePlacement },
@@ -358,6 +357,9 @@ const ROUTE_DECLARATIONS = [
   { authorization: handleSharing.declaration, method: 'GET', path: '/api/sharing', auth: 'session', authority: 'member', handler: handleSharing },
   { authorization: handlePresence.declaration, method: 'GET', path: '/api/presence', auth: 'session', authority: 'member', handler: handlePresence },
   { authorization: handleSignals.declaration, method: 'GET', path: '/api/signals', auth: 'session', authority: 'admin', handler: handleSignals },
+  { authorization: handleSignalDecisions.declaration, method: 'GET', path: '/api/signals/decisions', auth: 'session', authority: 'admin', handler: handleSignalDecisions },
+  { authorization: handleDecideSignal.declaration, method: 'POST', path: '/api/signals/decisions', auth: 'session', authority: 'admin', handler: handleDecideSignal },
+  { authorization: handleUndoDecision.declaration, method: 'POST', path: '/api/signals/decisions/{id}/undo', pattern: new RegExp(`^/api/signals/decisions/(?<id>${ID_SEGMENT})/undo$`), auth: 'session', authority: 'admin', handler: handleUndoDecision },
   { authorization: handleGitHubApp.declaration, method: 'GET', path: '/api/github-app', auth: 'session', authority: 'admin', handler: handleGitHubApp },
   { authorization: handleGitHubAppInstallations.declaration, method: 'GET', path: '/api/github-app/installations', auth: 'session', authority: 'admin', handler: handleGitHubAppInstallations },
   { authorization: handleProjectRepositories.declaration, method: 'GET', path: '/api/repositories', auth: 'session', authority: 'admin', handler: handleProjectRepositories },

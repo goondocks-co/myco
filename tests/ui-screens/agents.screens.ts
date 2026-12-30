@@ -149,7 +149,7 @@ for (const viewport of VIEWS) {
 
 /** Work that moved to a login billed for use, as the list and the server's own item say it. */
 const movedToBilled = (): AgentsServer => agentsServer('ended', { now: fixtureNow(), logins: [{}, { kind: 'api-key', name: 'OpenAI API key', pays: 'use' }] });
-const TOOK_OVER = { kind: 'agent_took_over', tone: 'warn', affects: 'runners', standing: 'needs_person', step: 'choose_agents', runnerId: 'rn_homelab', runnerName: 'homelab-mini', from: 'claude-code', to: 'codex', fromLogin: 'Team subscription', toLogin: 'OpenAI API key',
+const TOOK_OVER = { kind: 'agent_took_over', key: '["rn_homelab","claude-code","codex"]', tone: 'warn', affects: 'runners', standing: 'needs_person', step: 'choose_agents', choices: ['leave'], runnerId: 'rn_homelab', runnerName: 'homelab-mini', from: 'claude-code', to: 'codex', fromLogin: 'Team subscription', toLogin: 'OpenAI API key',
   reason: 'agent_signed_out:claude-code', words: 'Claude Code’s login has ended.', runs: 3, tasks: ['extract-curate', 'turn-cards'], payer: 'own' };
 
 for (const viewport of VIEWS) {

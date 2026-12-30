@@ -152,7 +152,7 @@ describe('one server product, two deployment targets', () => {
         };
         const said = async () => (await readSignals(env, Date.now())).items.filter(({ kind }) => kind === 'stored_files_failing');
         const wake = async (after: number) => { setSystemTime(new Date(start + after)); await runTick(env, start + after); return said(); };
-        const outage = (since: number, latestAt: number) => [{ kind: 'stored_files_failing' as const, tone: 'bad' as const, affects: 'sessions' as const, stops: true as const, standing: 'needs_person' as const, step: 'restore_file_storage' as const, target: name, reason: expect.any(String), since: start + since, latestAt: start + latestAt }];
+        const outage = (since: number, latestAt: number) => [{ kind: 'stored_files_failing' as const, key: '[]', tone: 'bad' as const, affects: 'sessions' as const, stops: true as const, standing: 'needs_person' as const, step: 'restore_file_storage' as const, target: name, reason: expect.any(String), since: start + since, latestAt: start + latestAt }];
         works(false);
         expect([await upload(0), await upload(SECOND), await upload(59 * SECOND)]).toEqual([503, 503, 503]);
         expect(await said()).toEqual([]);

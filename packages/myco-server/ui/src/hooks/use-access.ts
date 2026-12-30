@@ -125,11 +125,6 @@ export function useAccessActions() {
         deleteJson<unknown>(`/api/projects/${encodeURIComponent(projectId)}/${own ? 'membership' : `members/${encodeURIComponent(memberId)}`}`, {}, { startRevision }),
       ...thenRead(() => refresh('members', 'memberships', 'projects', 'machines', 'credentials', 'invitations', 'signals')),
     }),
-    dismissHeld: useMutation({
-      mutationFn: ({ memberId, projectId }: { memberId: string; projectId: string }) =>
-        postJson<{ dismissed: boolean }>(`/api/projects/${encodeURIComponent(projectId)}/members/${encodeURIComponent(memberId)}/held-work/dismiss`, {}),
-      ...thenRead(() => refresh('signals')),
-    }),
     dismissPlacement: useMutation({ mutationFn: (generation: number) => postJson<PlacementAnswer>('/api/placement/dismiss', { generation }), ...thenRead(() => refresh('placement', 'signals')) }),
     // A minted key lives only in the page's own state: the mutation keeps no copy once it has answered.
     mintInvitation: useMutation({ gcTime: 0, mutationFn: (body: { memberId?: string; name?: string; projects?: string[]; ttlMinutes: number }) => postJson<MintedInvitation>('/api/enrollment', body), onSuccess: () => { void refresh('invitations'); } }),

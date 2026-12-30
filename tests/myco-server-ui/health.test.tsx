@@ -1,4 +1,5 @@
 import { verdictOf, wellLines, type HealthFacts, type LineState, type WellLine } from '../../packages/myco-server/ui/src/features/admin/health/verdict';
+import { approveWords, noWords } from '../../packages/myco-server/ui/src/features/signals/decision-words';
 import { openSignal } from '@myco-server-worker/core/signals/answer.js';
 import type { StatusResponse } from '../../packages/myco-server/ui/src/lib/api';
 /**
@@ -211,31 +212,52 @@ describe('Health', () => {
     expect([...well.querySelectorAll('[data-well-state="failed"]')]).toHaveLength(5);
   });
 
-  it('turns off, for the item’s project alone, the switch that gates it: an untouched code map, and the switch a failing task runs under', async () => {
-    const puts: Array<{ path: string; body: unknown; match: string | null }> = [];
-    const put = (capability: string): Route => (init) => {
-      puts.push({ path: capability, body: JSON.parse(String(init!.body)), match: new Headers(init!.headers).get('if-match') });
-      return Response.json({ applied: true });
-    };
-    server(routes({
-      '/api/signals': () => Response.json({ items: [
-        openSignal('repository_missing', { projectId: MYCO, codeMap: true }, NOW),
-        openSignal('outcome_failed', { projectId: MYCO, outcome: 'learn', task: 'curate-spores', failures: 2, since: NOW - HOUR, latestAt: NOW, runId: 'run_c19f7a0e55', reason: 'The agent reported an error and stopped.', retrying: false, startable: false }, NOW),
-      ], unavailable: [] }),
-      '/api/tasks': () => Response.json({ tasks: [{ task: 'extract-curate', capability: 'vault_evolution' }, { task: 'curate-spores', capability: 'spore_curation' }] }),
-      [`/api/projects/${MYCO}/capabilities`]: () => Response.json({ capabilities: { canopy: true, vault_evolution: true, spore_curation: true, cortex: true }, settings: { 'curation.daily_cluster_limit': 3 }, revisions: {}, capabilityRevisions: {} }),
-      [`/api/projects/${MYCO}/capabilities/canopy`]: put('canopy'),
-      [`/api/projects/${MYCO}/capabilities/spore_curation`]: put('spore_curation'),
-    }));
+  it('sends what a person decides about an item, once they have read what will happen, and lists earlier decisions to take back', async () => {
+    const failing = (decided?: Parameters<typeof openSignal<'outcome_failed'>>[3]) => openSignal('outcome_failed', { projectId: MYCO, outcome: 'learn', task: 'curate-plans', failures: 2, since: NOW - HOUR, latestAt: NOW, runId: 'run_c19f7a0e55', reason: 'It stopped.', retrying: false, startable: true }, NOW, decided);
+    const facts = { projectId: MYCO, task: 'curate-plans', failures: 2, since: NOW - HOUR };
+    const earlier = { id: 'd1', kind: 'outcome_failed', key: failing().key, projectId: MYCO, facts, choice: 'leave', at: NOW - HOUR, by: 'Lin', latest: true, undone: false, canUndo: true };
+    const [leave, off] = noWords(failing()), yes = approveWords(failing())!;
+    const sent: Array<{ to: string; body: unknown }> = [];
+    let item = failing(), refusal: Response | null = null;
+    const originals = routes({
+      '/api/signals': () => Response.json({ items: [item], unavailable: [] }),
+      '/api/signals/decisions/d1/undo': (init) => { sent.push({ to: 'undo', body: init?.method }); return Response.json({ id: 'd1' }); },
+      '/api/signals/decisions': (init) => {
+        if (init?.method !== 'POST') return Response.json({ decisions: [earlier] });
+        sent.push({ to: 'decide', body: JSON.parse(String(init.body)) });
+        if (refusal !== null) return refusal;
+        item = failing({ choice: 'approve', outcome: 'running', was: facts, at: NOW });
+        return Response.json({ id: 'd2' });
+      },
+    });
+    const { asked } = server(originals);
     mount();
     const needsYou = await screen.findByRole('region', { name: 'What needs you' });
-    for (const [label, done] of [['Turn the code map off', 'The code map is off for Myco.'], ['Turn curate overlapping spores off here', 'Curate overlapping spores is off for Myco.']] as const) {
-      const off = await within(needsYou).findByRole('button', { name: label });
-      await waitFor(() => expect(off.hasAttribute('disabled')).toBe(false));
-      fireEvent.click(off);
-      expect(await within(needsYou).findByText(done)).toBeTruthy();
-    }
-    expect(puts).toEqual([{ path: 'canopy', body: { enabled: false }, match: '0' }, { path: 'spore_curation', body: { enabled: false }, match: '0' }]);
+    const press = async (name: string) => fireEvent.click(await within(needsYou).findByRole('button', { name }));
+    const decided = (choice: string) => ({ to: 'decide', body: { kind: 'outcome_failed', key: item.key, choice } });
+
+    // A no is chosen, not taken: what each comes to is said first, and the server's own reason when it can't be done.
+    refusal = Response.json({ refused: 'not_open', message: 'This is no longer open.' }, { status: 409 });
+    await press('No, thanks');
+    expect(sent).toEqual([]);
+    for (const { means } of [leave!, off!]) expect(within(needsYou).getByText(means)).toBeTruthy();
+    await press(leave!.label);
+    expect((await within(needsYou).findByRole('alert')).textContent).toBe('This is no longer open.');
+    await press(off!.label);
+    await press('Go back');
+    refusal = null;
+    expect(within(needsYou).getByText(yes.will)).toBeTruthy();
+    await press(yes.label);
+    await within(needsYou).findByText(/once Myco has checked that it worked/);
+    expect(within(needsYou).queryByRole('button', { name: yes.label })).toBeNull();
+    expect(sent).toEqual([decided('leave'), decided('turn_off'), decided('approve')]);
+
+    const decisions = document.querySelector<HTMLElement>('[data-decisions]')!;
+    expect(decisions.textContent).toContain('Lin');
+    fireEvent.click(within(decisions).getByRole('button', { name: 'Undo' }));
+    await waitFor(() => expect(sent.at(-1)).toEqual({ to: 'undo', body: 'POST' }));
+    // Each names the project its signal is of, which the server admits it under.
+    expect(asked.filter((request) => request.startsWith('POST /api/signals/decisions')).every((request) => request.endsWith(`?project=${MYCO}`))).toBe(true);
   });
 
   it('keeps an item read before when a refresh fails, and says it could not be read again, with a retry', async () => {

@@ -24,6 +24,7 @@ import { SEARCH_TABLES } from './search/table-declarations.js';
 import { SESSIONS_TABLES } from './sessions/table-declarations.js';
 import { SERVER_UPDATE_TABLES } from './server-updates/table-declarations.js';
 import { SETTINGS_TABLES } from './settings/table-declarations.js';
+import { SIGNALS_TABLES } from './signals/table-declarations.js';
 import { SPORES_TABLES } from './spores/table-declarations.js';
 import { STORAGE_TABLES } from './storage/table-declarations.js';
 import { TELEMETRY_TABLES } from './telemetry/table-declarations.js';
@@ -56,6 +57,7 @@ export const TABLE_DECLARATIONS: readonly TableDeclaration[] = [
   ...SESSIONS_TABLES,
   ...SERVER_UPDATE_TABLES,
   ...SETTINGS_TABLES,
+  ...SIGNALS_TABLES,
   ...SPORES_TABLES,
   ...STORAGE_TABLES,
   ...TELEMETRY_TABLES,

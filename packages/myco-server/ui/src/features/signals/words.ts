@@ -29,22 +29,12 @@ const DAY = 24 * 60 * 60_000;
 
 /** The words of one "Needs you" item. `projectName` names a Project by id, or null when the dashboard does not know it. */
 export interface NeedsYouWords {
-  retryTask?: { projectId: string; task: string };
   title: string;
   detail: string;
   action: { label: string; to: string } | null;
-  /** The person to add to a project, or whose held work to dismiss, here. */
-  held?: { memberId: string; projectId: string };
-  /** The way to say no to it, where the product has one: a place to change what raises it, or a capability to turn off for a project. */
-  decline?: Decline;
+  /** A place to change what raises it, where there is one. */
+  setting?: { label: string; to: string };
 }
-
-/**
- * Saying no to an item: a link to the setting that raises it; turning a named capability off for one project, here; or
- * turning off, for one project, whichever capability gates a failing task, named for that capability once it is read.
- */
-export type Decline = { label: string; to: string } | { label: string; turnOff: { projectId: string; capability: string; done: string } }
-  | { turnOffTask: { projectId: string; task: string; projectName: string } };
 
 /** A project's switches for what Myco does there. */
 const capabilitiesOf = (projectId: string): string => `${projectPath(projectId, PROJECT_SETTINGS_SUFFIX)}#${PROJECT_SETTINGS_ANCHORS.capabilities}`;
@@ -62,9 +52,6 @@ const OPEN_DIAGNOSTICS: NeedsYouWords['action'] = { label: 'Open diagnostics, on
 /** Whether Myco's own repair of it did not work and is handed to a person. */
 const handedOver = (item: Signal): boolean => item.standing === 'needs_person';
 
-/** Whether what is left for a person is to start the work again. */
-const asksToTryAgain = (item: Signal): boolean => item.standing === 'needs_person' && item.step === 'try_again';
-
 /** One item in words. `loginWords` says what a login that took over is, where the reader knows. */
 export function signalWords(item: Signal, now: number, projectName: (projectId: string) => string | null, loginWords: (item: TookOver) => string | null = () => null): NeedsYouWords {
   const inProject = (projectId: string) => {
@@ -75,11 +62,9 @@ export function signalWords(item: Signal, now: number, projectName: (projectId: 
   switch (item.kind) {
     case 'repository_preparation_failed':
       return {
-        ...(asksToTryAgain(item) ? { retryTask: { projectId: item.projectId, task: item.task } } : {}),
         title: `Repository preparation keeps failing in ${projectName(item.projectId) ?? 'a project'}`,
         detail: `${runErrorWords('repository_unprepared', null, item.failure)}${item.backoff && item.retryAt !== null ? ' Scheduled retries are slowed down.' : ''}${!item.backoff && !item.retrying || item.retryAt === null ? '' : item.retryAt > now ? ` Next retry in ${retryIn(item.retryAt, now)}.` : ' Another retry is due.'}`,
         action: { label: 'See the last attempt', to: runPath(item.projectId, item.runId) },
-        decline: { label: 'Open this project’s switches', to: capabilitiesOf(item.projectId) },
       };
     case 'repository_missing':
       return repositoryNeededWords(item.projectId, projectName(item.projectId), item.codeMap);
@@ -89,14 +74,14 @@ export function signalWords(item: Signal, now: number, projectName: (projectId: 
         title: item.lastBackupAt === null ? 'No backup has completed yet' : `Last backup was ${agoWords(item.lastBackupAt, now)}`,
         detail: `Backups are set to run ${everyHours(item.intervalHours)}${item.lastBackupAt === null ? '.' : `; none has completed since ${dayWords(item.lastBackupAt, now)}.`}`,
         action: { label: 'Open backups', to: BACKUPS_ADDRESS },
-        decline: { label: 'Change how often it runs', to: BACKUP_SCHEDULE_ADDRESS },
+        setting: { label: 'Change how often it runs', to: BACKUP_SCHEDULE_ADDRESS },
       };
     case 'backup_failed':
       return {
         title: 'The last automatic backup failed',
         detail: failedAttemptWords(item, item.form),
         action: { label: 'See why, in Backups', to: BACKUPS_ADDRESS },
-        decline: { label: 'Change how often it runs', to: BACKUP_SCHEDULE_ADDRESS },
+        setting: { label: 'Change how often it runs', to: BACKUP_SCHEDULE_ADDRESS },
       };
     case 'store_check': {
       const title = CHECK_TITLES[item.check];
@@ -106,14 +91,14 @@ export function signalWords(item: Signal, now: number, projectName: (projectId: 
         detail: item.state === 'findings'
           ? `${findingWords(item.findingCode ?? undefined)} Found ${dateTimeWords(item.finishedAt ?? item.startedAt)}; what it found is listed under Upkeep.${rerun}`
           : `${outcomeWords(item, false)}${rerun}`,
-        action: { label: 'See what it found, and run it again', to: UPKEEP_ADDRESS },
-        decline: { label: 'Change when it runs', to: CHECK_SCHEDULE_ADDRESS },
+        action: { label: 'See what it found', to: UPKEEP_ADDRESS },
+        setting: { label: 'Change when it runs', to: CHECK_SCHEDULE_ADDRESS },
       };
     }
     case 'server_update':
       return {
         title: UPDATE_OUTCOMES[item.outcome][0],
-        detail: `The update to ${item.release} ${UPDATE_OUTCOMES[item.outcome][1]}. Run ${serverCommand('update', serverTarget(item.target))} on the machine that keeps this server up to date.`,
+        detail: `The update to ${item.release} ${UPDATE_OUTCOMES[item.outcome][1]}.${item.choices?.includes('approve') ? '' : ` Run ${serverCommand('update', serverTarget(item.target))} on the machine that keeps this server up to date.`}`,
         action: { label: 'See the update, on Health', to: SERVER_UPDATES_ADDRESS },
       };
     case 'storage_filling':
@@ -126,9 +111,7 @@ export function signalWords(item: Signal, now: number, projectName: (projectId: 
       return {
         title: item.failures === 1 ? `${taskDoing(kindWords(item.outcome))} failed` : `${count(item.failures, runNoun(item.outcome), runNoun(item.outcome, 2))} failed`,
         detail: item.interruptionMachine !== undefined ? `${inProject(item.projectId)} ${failingWhy(item)}` : `${inProject(item.projectId)} ${failingWhy(item)} The first failure was ${when(item.since, now)}.`,
-        ...(asksToTryAgain(item) ? { retryTask: { projectId: item.projectId, task: item.task } } : {}),
         action: { label: 'See the last attempt', to: runPath(item.projectId, item.runId) },
-        decline: { turnOffTask: { projectId: item.projectId, task: item.task, projectName: projectName(item.projectId) ?? 'this project' } },
       };
     case 'runs_without_audit':
       return {
@@ -263,7 +246,7 @@ export function signalWords(item: Signal, now: number, projectName: (projectId: 
       return {
         title: `${memberLabel({ id: item.memberId, label: item.memberLabel }) ?? 'A teammate'} isn’t in ${item.projectName}, so their work there is held`,
         detail: `Held ${sinceWords(item.since, now)}. Their machine keeps it for up to ${HELD_CAPTURE_TTL_DAYS} days, and only up to a limit. Once you add them, it arrives as they work there, within about an hour, or at once when they run myco member join in the folder.`,
-        action: null, held: { memberId: item.memberId, projectId: item.projectId },
+        action: null,
       };
     case 'unreadable_secrets':
       return {
@@ -436,9 +419,7 @@ export function repositoryNeededWords(projectId: string, name: string | null, co
     title: codeMap ? `Connect ${name ?? 'this project'}’s repository so Myco can map its code` : `Connect ${name ?? 'this project'}’s repository so Myco can run its code tasks`,
     detail: codeMap ? 'Code map is turned on, but it cannot run until a repository is connected.' : 'Code tasks are turned on, but they cannot run until a repository is connected.',
     action: { label: 'Connect repository', to: projectRepositoryPath(projectId, true) },
-    decline: codeMap
-      ? { label: 'Turn the code map off', turnOff: { projectId, capability: 'canopy', done: `The code map is off for ${name ?? 'this project'}.` } }
-      : { label: 'Turn its code tasks off', to: capabilitiesOf(projectId) },
+    ...(codeMap ? {} : { setting: { label: 'Turn its code tasks off', to: capabilitiesOf(projectId) } }),
   };
 }
 

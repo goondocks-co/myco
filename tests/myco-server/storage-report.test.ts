@@ -38,7 +38,7 @@ it('dates the limit from the size now at the recorded growth, and says it is rea
   s.plan('free');
   expect(await readStorage(s.env, NOW)).toMatchObject({ limit: known(500 * MB), reachesLimit: { state: 'estimated', at: NOW + 30 * DAY },
     dailyRows: { read: { limit: known(5 * MB), used: unknown('usage_not_readable') }, written: { limit: known(100_000) } } });
-  const filling = { kind: 'storage_filling' as const, tone: 'warn' as const, affects: 'database' as const, standing: 'needs_person' as const, step: 'make_room' as const, limitBytes: 500 * MB };
+  const filling = { kind: 'storage_filling' as const, key: '[]', tone: 'warn' as const, affects: 'database' as const, standing: 'needs_person' as const, step: 'make_room' as const, limitBytes: 500 * MB };
   expect(await s.notices()).toEqual([{ ...filling, sizeBytes: 380 * MB, reachesAt: NOW + 30 * DAY }]);
   s.reports.size = 376 * MB;
   expect(await s.notices()).toEqual([]);

@@ -83,7 +83,7 @@ describe('a run whose report carries no audit', () => {
     // The rate is said where an administrator looks: the runs that ended without it, of the runs that owed it.
     const open = await readSignals(r.e.serverEnv, NOW + 10);
     expect(open.items.filter((item) => item.kind === 'runs_without_audit'))
-      .toEqual([{ kind: 'runs_without_audit', tone: 'info', affects: 'learning', standing: 'noted', projectId: 'proj_1', runs: 1, closed: 1, since: expect.any(Number), latestAt: expect.any(Number), runId: run.id }]);
+      .toEqual([{ kind: 'runs_without_audit', key: '["proj_1"]', tone: 'info', affects: 'learning', standing: 'noted', projectId: 'proj_1', runs: 1, closed: 1, since: expect.any(Number), latestAt: expect.any(Number), runId: run.id }]);
   });
 
   it('closes as it did for a run claimed before attempts were recorded, which owes no audit', async () => {

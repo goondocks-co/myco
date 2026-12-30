@@ -262,14 +262,14 @@ describe('Signals', () => {
     // Not configured: nothing is owed.
     expect(await kinds(NOW, producer('idle', null))).toEqual([]);
     sqlite.run(`INSERT INTO deployment_settings (leaf, value, updated_at, updated_by) VALUES ('backup.auto_interval_hours', '24', 1, 'mem_machine_1')`);
-    expect((await read(NOW, producer('idle', null))).items).toEqual([{ kind: 'backup_overdue', ...overdue, lastBackupAt: null, intervalHours: 24 }]);
+    expect((await read(NOW, producer('idle', null))).items).toEqual([{ kind: 'backup_overdue', key: '[]', ...overdue, lastBackupAt: null, intervalHours: 24 }]);
     expect(await kinds(NOW, producer('complete', NOW - 30 * HOUR))).toEqual([]);
-    expect((await read(NOW, producer('complete', NOW - 49 * HOUR))).items).toEqual([{ kind: 'backup_overdue', ...overdue, lastBackupAt: NOW - 49 * HOUR, intervalHours: 24 }]);
+    expect((await read(NOW, producer('complete', NOW - 49 * HOUR))).items).toEqual([{ kind: 'backup_overdue', key: '[]', ...overdue, lastBackupAt: NOW - 49 * HOUR, intervalHours: 24 }]);
     sqlite.run(`INSERT INTO backups (id, key, created_at, size_bytes, counts_json, schema_version, producer) VALUES ('bk_1', 'backups/bk_1', ?, 1, '{}', 57, 'mem_machine_1')`, [NOW - 10 * HOUR]);
     // An export an earlier server stored is no backup.
-    expect((await read(NOW, producer('idle', null))).items).toEqual([{ kind: 'backup_overdue', ...overdue, lastBackupAt: null, intervalHours: 24 }]);
+    expect((await read(NOW, producer('idle', null))).items).toEqual([{ kind: 'backup_overdue', key: '[]', ...overdue, lastBackupAt: null, intervalHours: 24 }]);
     // A failed attempt is told of once, as the failure it is.
-    expect((await read(NOW, producer('failed', NOW - HOUR))).items).toEqual([{ kind: 'backup_failed', ...overdue, tone: 'bad', attempt: 1, form: 'staging', startedAt: NOW - HOUR, failure: 'export_failed' }]);
+    expect((await read(NOW, producer('failed', NOW - HOUR))).items).toEqual([{ kind: 'backup_failed', key: '[]', ...overdue, tone: 'bad', attempt: 1, form: 'staging', startedAt: NOW - HOUR, failure: 'export_failed' }]);
     // Whether backups are on can't be read: the failure still counts, and what is overdue is not known.
     const { store } = failingStatement(fixture.serverEnv.db, 'settings.leafValues');
     expect(await read(NOW, { ...producer('failed', NOW - HOUR), db: store })).toMatchObject({ items: expect.arrayContaining([expect.objectContaining({ kind: 'backup_failed' })]), unavailable: expect.arrayContaining([{ kind: 'backup_overdue', affects: 'database' }]) });

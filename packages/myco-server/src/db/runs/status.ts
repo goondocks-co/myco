@@ -1,6 +1,6 @@
 import { runStatus } from '@goondocks/myco-shared/vocabulary';
 import type { RelationalStore } from '../../core/adapters.js';
-import { read, readSet } from '../index.js';
+import { read, readSet, rows } from '../index.js';
 import { RUN_ADMISSION_READY_SQL } from './live.js';
 
 const liveness = read<[number], { workersBusy: number; runsQueued: number; ready: number }>({
@@ -20,3 +20,8 @@ export async function workerLiveness(db: RelationalStore, now: number): Promise<
   if (row.ready !== 1) return { state: 'building', workersBusy: null, runsQueued: null };
   return { workersBusy: row.workersBusy, runsQueued: row.runsQueued };
 }
+
+const statuses = read<[runs: string], { ref: string; status: string }>({ name: 'runs.statuses', sql: `SELECT j.value AS ref,r.status FROM json_each(?1) j
+  JOIN agent_runs r ON r.project_id=substr(j.value,1,instr(j.value,'/')-1) AND r.id=substr(j.value,instr(j.value,'/')+1)` });
+/** The status of each of these runs, named `<project>/<run>`; one that is no longer kept is left out. */
+export const runStatuses = (db: RelationalStore, runs: readonly string[]) => rows(db, statuses.bind(JSON.stringify(runs)));

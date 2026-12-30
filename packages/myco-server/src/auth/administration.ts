@@ -4,7 +4,6 @@ import { ownershipOperations } from '../core/ownership-operations.js';
 import { peoplePage, type PersonRow } from '../db/identity/access-pages.js';
 import { membershipPage } from '../db/identity/membership-pages.js';
 import { dismissPlacement, placementSummary, unresolvedPage, type PlacementSource } from '../db/identity/placement-review.js';
-import { dismissHeldPerson } from '../db/identity/held-people.js';
 import { rows } from '../db/index.js';
 import { sandboxRefusal } from '../db/identity/enrollment.js';
 import { changeMembership, endMembership, membershipRefusedAs } from '../db/identity/project-memberships.js';
@@ -97,7 +96,7 @@ export const administrationOperations = {
     return { key: issued.key, expiresAt: issued.expiresAt };
   },
   /** The membership the request leaves the person with, whether this request added them or found them there. */
-  async addProjectMember({ env, memberId, now, target, projectId }: Administrator) {
+  async addProjectMember({ env, memberId, now, target, projectId }: Pick<Administrator, 'env' | 'memberId' | 'now' | 'target' | 'projectId'>) {
     const refuse = (code: ProjectMemberRefusal) => ({ refused: code });
     const person = target();
     if (projectId === null) throw new Error('Expected an admission to one Project');
@@ -112,6 +111,7 @@ export const administrationOperations = {
       const refused = membershipRefusedAs(error);
       if (refused === membershipRefusal.key.project_archived) return refuse(refusal.project_archived);
       if (refused === membershipRefusal.key.stale_revision) return refuse(refusal.revision_conflict);
+      if (refused === membershipRefusal.key.target_not_live_person) return refuse(refusal.member_revoked);
       throw error;
     }
     const written = membership.startRevision === revision + 1 && membership.addedBy === memberId && membership.addedAt === now;
@@ -122,12 +122,6 @@ export const administrationOperations = {
   removeProjectMember: exiting(membershipVia.key.remove),
   /** A person leaves a Project themselves. */
   leaveProject: exiting(membershipVia.key.leave),
-  /** Dismisses the held work of one person in one Project, whether or not any is recorded. */
-  async dismissHeldPerson({ env, memberId, now, target, projectId }: Administrator) {
-    if (projectId === null) throw new Error('Expected an admission to one Project');
-    await dismissHeldPerson(env.db, target().id, projectId, memberId, now);
-    return { dismissed: true };
-  },
   memberships: ({ env }: Administrator, { memberId, ...ask }: { memberId?: string } & Parameters<typeof membershipPage>[2]) => membershipPage(env.db, { memberId }, ask),
   /** The Projects the person who asks is in, archived ones too. */
   ownMemberships: ({ env, memberId }: Administrator, ask: Parameters<typeof membershipPage>[2]) => membershipPage(env.db, { memberId }, ask),

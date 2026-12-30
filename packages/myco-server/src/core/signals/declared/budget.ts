@@ -6,6 +6,7 @@ import type { Declared } from '../contract.js';
 export const BUDGET_SIGNALS: Declared<'budget_reached' | 'budget_holds_work'> = {
   /** People chose the limit, and work goes on by itself as earlier spending leaves the window. */
   budget_reached: {
+    about: [],
     async check({ env, now, work }) {
       const { active, state, automaticUsd, manualUsd, dailyUsd } = await readBudgetStatus(env.db, now, await work.budget());
       if (!active || state === 'building' || automaticUsd === null) return [];
@@ -15,6 +16,7 @@ export const BUDGET_SIGNALS: Declared<'budget_reached' | 'budget_holds_work'> = 
     affects: 'budget', tone: 'warn',
   },
   budget_holds_work: {
+    about: ['task', 'reason'], keeps: ['dailyUsd', 'requiredUsd'],
     async check({ work }) {
       const { active, dailyUsd, ...holds } = await work.budget();
       const held = active ? budgetHeld(holds) : [];
@@ -28,5 +30,6 @@ export const BUDGET_SIGNALS: Declared<'budget_reached' | 'budget_holds_work'> = 
     },
     affects: 'budget', tone: ({ reason }) => reason === 'budget_too_small' ? 'warn' : 'info',
     step: ({ reason }) => reason === 'budget_too_small' ? 'raise_budget' : null,
+    leave: { worse: ({ dailyUsd, requiredUsd }, was) => dailyUsd < was.dailyUsd! || (requiredUsd ?? 0) > (was.requiredUsd ?? 0) },
   },
 };
