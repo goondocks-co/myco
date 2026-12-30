@@ -103,6 +103,8 @@ export interface SignalFacts {
     runs: number; tasks: string[]; payer: RunnerSignInSource | null;
     /** The names of the login that can't work and of the one that took over: the same agent can hold both. */
     fromLogin: string; toLogin: string;
+    /** The entries of the agents list the work moved between. */
+    fromEntry: string; toEntry: string;
   };
   /** A login Myco's work uses is about to end, or has. */
   login_ending: { loginId: string; login: string; agents: string[]; endsAt: number; within: 'month' | 'week' | 'ended' };
@@ -173,7 +175,11 @@ export interface DecisionEntry {
   undone: boolean; canUndo: boolean;
 }
 /** `GET /api/signals/decisions`: the newest decisions, the latest first. */
-export interface DecisionsAnswer { decisions: DecisionEntry[] }
+export interface DecisionsAnswer {
+  decisions: DecisionEntry[];
+  /** When to read it again although nothing stored changed. A server of an earlier release does not say. */
+  readAgainAt?: number;
+}
 
 /** What each check reads, for the line naming the checks that could not be read. It names every kind this reader knows. */
 export const SIGNAL_CHECKS: Readonly<Record<SignalKind, string>> = {

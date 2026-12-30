@@ -103,6 +103,7 @@ export async function persistSettings(db: RelationalStore, change: AdmittedSetti
   if (change.embeddingEmpty !== undefined) statements.push(noSwitch.bind(), embedding.bind(change.embeddingEmpty ? 1 : 0));
   const end = switchCompletion === undefined ? null : switchCompletionParams(switchCompletion.sw, switchCompletion.now);
   if (end !== null) statements.push(completion.bind(...end));
+  statements.push(...change.beside ?? []);
   for (const part of change.parts) {
     if (change.capability) statements.push(capabilityPut.bind(change.project!, part.leaf, part.value === true ? 1 : 0, change.now, change.actor));
     else if (change.project !== undefined) statements.push(projectPut.bind(change.project, part.leaf, JSON.stringify(part.value), change.now, change.actor));

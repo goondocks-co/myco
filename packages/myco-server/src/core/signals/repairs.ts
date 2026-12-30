@@ -6,8 +6,9 @@
 import { MAP_TASK } from '@goondocks/myco-shared/canopy';
 import type { RepairState, SignalFacts } from '@goondocks/myco-shared/signals';
 import { administrationOperations } from '../../auth/administration.js';
-import type { ReadScope } from '../../auth/authorization.js';
+import { projectKey, type ReadScope } from '../../auth/authorization.js';
 import { membershipRevisionOf } from '../../db/identity/project-memberships.js';
+import { learnedSession } from '../../db/learning/manual.js';
 import { runStatuses } from '../../db/runs/status.js';
 import { requestOutcomes, readServerUpdates } from '../../db/server-updates/requests.js';
 import { STARTING, type DecisionRow } from '../../db/signals/decisions.js';
@@ -30,10 +31,11 @@ export type Started = { ref: string | null } | { refused: string };
 const NOTHING_NEW = 'Nothing has changed since it last ran, so there is nothing to run.';
 const CHANGED = 'Something changed meanwhile, so nothing was done. Look at it again.';
 
-/** Starts a task again in the Project the signal is of. */
-export async function startTask({ env, scope, memberId, origin, now }: Decider, { task = MAP_TASK }: { task?: string }): Promise<Started> {
+/** Starts a task again in the Project the signal is of, for the session the run `runId` was to learn from where it was one's. */
+export async function startTask({ env, scope, memberId, origin, now }: Decider, { task = MAP_TASK, runId }: { task?: string; runId?: string }): Promise<Started> {
   if (scope === null) return { refused: CHANGED };
-  const result = await dispatchForMember(env, scope, { actor: { memberId, authority: 'admin' }, origin, now, fresh: false }, { task, dryRun: false });
+  const session = runId === undefined ? null : await learnedSession(env.db, projectKey(scope).projectId, runId);
+  const result = await dispatchForMember(env, scope, { actor: { memberId, authority: 'admin' }, origin, now, fresh: false }, { task, dryRun: false, ...(session === null ? {} : { session }) });
   if (result.kind === 'started') return 'runId' in result.answer ? { ref: `run:${result.answer.projectId}/${result.answer.runId}` } : { refused: CHANGED };
   if (result.kind === 'refused') return { refused: DISPATCH_REFUSAL_MESSAGE[result.refusal] };
   if (result.kind === 'unchanged') return { refused: NOTHING_NEW };
@@ -90,3 +92,8 @@ export async function outcomesOf(env: ServerEnv, decisions: ReadonlyArray<Pick<D
   const states = await repairStates(env, approved.flatMap(({ ref }) => ref === null || ref === STARTING ? [] : [ref]), now);
   return new Map(approved.map(({ id, ref, at }) => [id, ref === null ? 'worked' : ref === STARTING ? now - at < STARTS_WITHIN_MS ? 'running' : 'unknown' : states.get(ref)!]));
 }
+
+/** How soon an open page reads its answer again although nothing stored announced a change: many signals open, clear or are handed over by time alone. */
+const READ_AGAIN_MS = 10 * 60_000;
+/** When it reads again an answer that tells of these repairs: one that stopped without a word is found out by time too. */
+export const readAgainAt = (outcomes: Iterable<RepairState>, now: number): number => now + ([...outcomes].includes('running') ? STARTS_WITHIN_MS : READ_AGAIN_MS);

@@ -1,7 +1,7 @@
 /** What people decided of the signals that needed them, and which of it still holds. */
 import type { SignalChoice, SignalKind } from '@goondocks/myco-shared/signals';
 import type { RelationalStore } from '../../core/adapters.js';
-import { commit, first, read, rows, write } from '../index.js';
+import { assertion, commit, first, read, refusalCode, refused, rows, write, type Bound } from '../index.js';
 
 export interface DecisionRow {
   id: string; projectId: string | null; kind: SignalKind; key: string;
@@ -15,7 +15,7 @@ export interface DecisionRow {
   ref: string | null;
   at: number; by: string; undoneAt: number | null;
 }
-/** The reference of a decision whose effect has not answered yet. */
+/** The reference of a decision whose repair has not answered yet. */
 export const STARTING = 'starting';
 type Stored = Omit<DecisionRow, 'facts'> & { facts: string };
 
@@ -46,20 +46,31 @@ const LATEST = '(SELECT id FROM signal_decisions WHERE kind=?3 AND signal_key=?4
 const keep = write<[id: string, project: string | null, kind: string, key: string, facts: string, choice: string, ref: string | null, at: number, by: string, after: string | null], { id: string }>({ name: 'signalDecisions.keep',
   sql: `INSERT INTO signal_decisions(id,project_id,kind,signal_key,facts,choice,ref,decided_at,decided_by)
     SELECT ?1,?2,?3,?4,?5,?6,?7,MAX(?8,COALESCE((SELECT decided_at+1 FROM signal_decisions WHERE id=?10),?8)),?9 WHERE ${LATEST} IS ?10 RETURNING id` });
+type NewDecision = Omit<DecisionRow, 'undoneAt'>;
+const kept = ({ id, projectId, kind, key, facts, choice, ref, at, by }: NewDecision, after: string | null) =>
+  keep.bind(id, projectId, kind, key, JSON.stringify(facts), choice, ref, at, by, after);
 /** Keeps a decision about a signal whose newest one is `after`, or which has none; false where somebody else decided meanwhile, and nothing is kept. */
-export async function keepDecision(db: RelationalStore, { id, projectId, kind, key, facts, choice, ref, at, by }: Omit<DecisionRow, 'undoneAt'>, after: string | null): Promise<boolean> {
-  const [kept] = await commit(db, keep.bind(id, projectId, kind, key, JSON.stringify(facts), choice, ref, at, by, after));
-  return kept.results.length > 0;
+export async function keepDecision(db: RelationalStore, decision: NewDecision, after: string | null): Promise<boolean> {
+  const [row] = await commit(db, kept(decision, after));
+  return row.results.length > 0;
 }
+
+const DECIDED_MEANWHILE = refusalCode('signal_decided_meanwhile');
+/** Whether a change was refused because somebody else decided about its signal meanwhile. */
+export const decidedMeanwhile = (error: unknown): boolean => refused(error, DECIDED_MEANWHILE);
+const isKept = assertion<[id: string]>({ name: 'signalDecisions.isKept', refusal: DECIDED_MEANWHILE, when: 'EXISTS (SELECT 1 FROM signal_decisions WHERE id=?1)' });
+/** Keeps a decision in the same commit as the change it makes, which stands or falls with it. */
+export const keptWith = (decision: NewDecision, after: string | null): Bound[] => [kept(decision, after), isKept.bind(decision.id)];
 
 const settle = write<[id: string, ref: string | null]>({ name: 'signalDecisions.settle', sql: `UPDATE signal_decisions SET ref=?2 WHERE id=?1 AND ref='${STARTING}'` });
 /** Records what the decision did, once it is done. */
 export const settleDecision = async (db: RelationalStore, id: string, ref: string | null): Promise<void> => { await commit(db, settle.bind(id, ref)); };
 
-const drop = write<[id: string, ref: string]>({ name: 'signalDecisions.drop', sql: 'DELETE FROM signal_decisions WHERE id=?1 AND ref=?2' });
-/** Forgets a decision whose effect was refused, so nothing came of it. */
-export const dropDecision = async (db: RelationalStore, id: string, ref: string): Promise<void> => { await commit(db, drop.bind(id, ref)); };
+const drop = write<[id: string]>({ name: 'signalDecisions.drop', sql: `DELETE FROM signal_decisions WHERE id=?1 AND ref='${STARTING}'` });
+/** Forgets a decision whose repair was refused, so nothing came of it. */
+export const dropDecision = async (db: RelationalStore, id: string): Promise<void> => { await commit(db, drop.bind(id)); };
 
+const isUndone = assertion<[id: string, at: number, by: string]>({ name: 'signalDecisions.isUndone', refusal: DECIDED_MEANWHILE, when: 'EXISTS (SELECT 1 FROM signal_decisions WHERE id=?1 AND undone_at=?2 AND undone_by=?3)' });
 const undo = write<[id: string, at: number, by: string], { id: string }>({ name: 'signalDecisions.undo', sql: `UPDATE signal_decisions AS d SET undone_at=?2,undone_by=?3
   WHERE d.id=?1 AND d.undone_at IS NULL AND NOT EXISTS (SELECT 1 FROM signal_decisions n WHERE n.kind=d.kind AND n.signal_key=d.signal_key AND (n.decided_at,n.id)>(d.decided_at,d.id)) RETURNING id` });
 /** Takes a decision back; false where somebody else already has, or has decided again since. */
@@ -67,3 +78,5 @@ export async function undoDecision(db: RelationalStore, id: string, by: string, 
   const [undone] = await commit(db, undo.bind(id, at, by));
   return undone.results.length > 0;
 }
+/** Takes a decision back in the same commit as the change that reverses it. */
+export const undoneWith = (id: string, by: string, at: number): Bound[] => [undo.bind(id, at, by), isUndone.bind(id, at, by)];

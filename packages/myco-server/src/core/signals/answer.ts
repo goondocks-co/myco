@@ -12,14 +12,8 @@ import { storageSummary } from '../storage-report.js';
 import type { SignalDeclaration } from './contract.js';
 import { signalReads } from './reads.js';
 import { SIGNAL_KINDS, SIGNALS } from './registry.js';
-import { outcomesOf } from './repairs.js';
+import { outcomesOf, readAgainAt } from './repairs.js';
 import { choicesOf, standingOf, type Decided } from './standing.js';
-
-/**
- * How soon an open page reads an answer again although nothing stored announced a change. Many signals open, clear or are
- * handed over by time alone, so no check has to say when.
- */
-const READ_AGAIN_MS = 10 * 60_000;
 
 /** The name of an open signal among those of its kind, from the facts its declaration says it is about. */
 const keyOf = <K extends SignalKind>(declared: SignalDeclaration<K>, facts: SignalFacts[K]): string => JSON.stringify(declared.about.map((name) => facts[name] ?? null));
@@ -57,10 +51,11 @@ async function told(env: ServerEnv, found: readonly Found[], now: number): Promi
 async function open(env: ServerEnv, check: <K extends SignalKind>(declared: SignalDeclaration<K>) => Promise<SignalFacts[K][]> | undefined, now: number): Promise<Pick<SignalsAnswer, 'items' | 'unavailable' | 'readAgainAt'>> {
   const checked = async <K extends SignalKind>(kind: K) => (await check<K>(SIGNALS[kind]) ?? []).map((facts) => foundOf(kind, facts));
   const settled = await Promise.allSettled(SIGNAL_KINDS.map((kind) => checked(kind)));
+  const items = await told(env, settled.flatMap((read) => read.status === 'fulfilled' ? read.value : []), now);
   return {
-    items: await told(env, settled.flatMap((read) => read.status === 'fulfilled' ? read.value : []), now),
+    items,
     unavailable: SIGNAL_KINDS.flatMap((kind, i) => settled[i]!.status === 'rejected' ? [{ kind, affects: SIGNALS[kind].affects }] : []),
-    readAgainAt: now + READ_AGAIN_MS,
+    readAgainAt: readAgainAt(items.flatMap(({ decision }) => decision?.outcome ?? []), now),
   };
 }
 

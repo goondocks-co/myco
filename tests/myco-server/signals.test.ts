@@ -14,7 +14,7 @@ import { MEMBER_SUB, OWNER_ENV, ownerCookie, seedMemberRoleAccount } from './hel
 import worker from '@myco-server-worker/index.js';
 import { loginFailed } from '@goondocks/myco-shared/run-holds';
 import type { SignalFacts, SignalKind } from '@goondocks/myco-shared/signals';
-import { readSignals } from '@myco-server-worker/core/signals/answer.js';
+import { openSignal, readSignals } from '@myco-server-worker/core/signals/answer.js';
 import { REPAIR_CHANCE_MS } from '@myco-server-worker/core/signals/contract.js';
 import { SIGNALS } from '@myco-server-worker/core/signals/registry.js';
 import { standingOf } from '@myco-server-worker/core/signals/standing.js';
@@ -61,6 +61,13 @@ describe('Signals', () => {
     };
     expect(await get()).toMatchObject({ status: 200, body: { items: [], unavailable: [] } });
     expect(await get(MEMBER_SUB)).toMatchObject({ status: 403, body: { error: 'not_admin' } });
+  });
+
+  it('tells two open signals of a kind apart, also where their logins have one name', () => {
+    const key = <K extends SignalKind>(kind: K, facts: Partial<SignalFacts[K]>) => openSignal(kind, facts as never, NOW).key;
+    const moved = (toEntry: string) => key('agent_took_over', { runnerId: 'rn_1', from: 'codex', fromLogin: 'Work', fromEntry: 'one', to: 'codex', toLogin: 'Work', toEntry, reason: 'usage_limit:codex' });
+    expect(new Set([moved('two'), moved('three')]).size).toBe(2);
+    expect(new Set([['turn-cards'], ['extract-curate']].map((tasks) => key('agent_work_stopped', { tasks }))).size).toBe(2);
   });
 
   it('asks a person only for what Myco cannot put right by itself, and only where there is a step to take', () => {

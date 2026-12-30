@@ -13,7 +13,7 @@ type ProjectName = (projectId: string) => string | null;
 export interface ApproveWords { label: string; will: string; doing: string }
 
 const named = (id: string, label: string | null): string => memberLabel({ id, label }) ?? 'them';
-export const APPROVE: { [K in SignalKind]?: (item: Signal<K>) => ApproveWords } = {
+const APPROVE: { [K in SignalKind]?: (item: Signal<K>) => ApproveWords } = {
   outcome_failed: () => ({ label: 'Try again', will: 'Trying again starts it once more, and counts toward the work budget.', doing: 'Trying it again' }),
   repository_preparation_failed: () => ({ label: 'Try again', will: 'Trying again prepares the repository and does the work that needs it. It counts toward the work budget.', doing: 'Trying it again' }),
   store_check: () => ({ label: 'Check again', will: 'Checking again runs it from the start.', doing: 'Checking the database again' }),
@@ -45,7 +45,7 @@ export function askedAgainWords({ decision }: Signal, now: number): string | nul
 
 /** The facts a decision kept, as they are read back: whatever is missing is an empty text. */
 interface Kept { text: (name: string) => string; project: string }
-export const ABOUT: { [K in SignalKind]?: (kept: Kept) => string } = {
+const ABOUT: { [K in SignalKind]?: (kept: Kept) => string } = {
   outcome_failed: ({ text, project }) => `${capitalized(taskWords(text('task')).doing)} in ${project}`,
   repository_preparation_failed: ({ project }) => `Preparing the repository of ${project}`,
   repository_missing: ({ project }) => `A repository for ${project}`,

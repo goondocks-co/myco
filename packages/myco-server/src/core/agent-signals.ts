@@ -68,7 +68,7 @@ async function tookOverItems(env: ServerEnv, runners: readonly WorkerFleetRow[],
       const key = JSON.stringify([move.from.id, move.to.id, move.reason]);
       const known = joined.get(key);
       if (known === undefined) joined.set(key, { runnerId: row.runner!.id, runnerName: row.runner!.name,
-        from: move.from.agent, to: move.to.agent, reason: move.reason, words: move.words, since: move.since, runs: move.runs, tasks: [move.task], payer: signInSource(move.to.login), fromLogin: move.from.login.name, toLogin: move.to.login.name });
+        from: move.from.agent, to: move.to.agent, reason: move.reason, words: move.words, since: move.since, runs: move.runs, tasks: [move.task], payer: signInSource(move.to.login), fromLogin: move.from.login.name, toLogin: move.to.login.name, fromEntry: move.from.id, toEntry: move.to.id });
       else { known.tasks.push(move.task); known.runs += move.runs; known.since = known.since === null || move.since === null ? null : Math.min(known.since, move.since); }
     }
     items.push(...joined.values());

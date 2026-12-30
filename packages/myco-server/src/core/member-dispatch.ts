@@ -44,6 +44,8 @@ export interface MemberDispatch {
   timeoutSeconds?: number;
   dryRun: boolean;
   group?: string;
+  /** The session a learning run is for, where the server itself names one. */
+  session?: string;
   continuation?: unknown;
 }
 
@@ -51,7 +53,7 @@ export interface MemberDispatch {
 export async function dispatchForMember(env: ServerEnv, scope: ReadScope,
   ctx: Viewer & { origin: string; fresh: boolean }, request: MemberDispatch) {
   const { projectId } = projectKey(scope);
-  const { task, dryRun, group } = request;
+  const { task, dryRun, group, session } = request;
   const { actor, now, fresh } = ctx;
   const admin = actor.authority === 'admin';
   // An admin's bound, else the task's own budget, else the flat default. A member runs a task on its own budget.
@@ -61,7 +63,7 @@ export async function dispatchForMember(env: ServerEnv, scope: ReadScope,
   // Only the tasks the launch seam serves need one attached. A worker-served task queues whether or not a worker is.
   if (env.harnessLaunch === undefined && RUNTIME_SERVED_TASKS.includes(task)) return { kind: 'unavailable' } as const;
   if (task === CURATION_TASK && !admin) return { kind: 'curation_admin', dryRun } as const;
-  const params = task === CURATION_TASK && group !== undefined ? { group } : undefined;
+  const params: Record<string, string> | undefined = task === CURATION_TASK && group !== undefined ? { group } : session !== undefined ? { session_id: session } : undefined;
   const prepared = await prepareDispatch(env, task, projectId, { curationPreview: dryRun && admin });
   if (!prepared.ok) return { kind: 'refused', refusal: prepared.refusal, capability: prepared.capability } as const;
   if (task === CURATION_TASK && !dryRun) return { kind: 'preview_only' } as const;

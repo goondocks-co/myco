@@ -45,14 +45,14 @@ export const RUNNER_SIGNALS: Declared<'runs_held_for_capability' | 'work_untaken
     step: ({ reason }) => SHOULD_BE_TAKEN.has(reason) ? 'report_fault' : NEEDS_A_RUNNER.has(reason) ? 'provide_runner' : reason === 'server_behind' ? 'match_versions' : 'choose_agents',
   },
   agent_work_stopped: {
-    about: [],
+    about: ['tasks'],
     check: async ({ agents }) => (await agents()).stopped,
     affects: 'runners', tone: 'bad',
     step: 'choose_agents',
   },
   /** Work goes on with a later agent. A usage limit ends by itself and the work moves back; any other reason stays until a person has fixed it. */
   agent_took_over: {
-    about: ['runnerId', 'from', 'fromLogin', 'to', 'toLogin', 'reason'], keeps: ['since'],
+    about: ['runnerId', 'fromEntry', 'toEntry', 'reason'], keeps: ['from', 'to', 'since'],
     check: async ({ agents }) => (await agents()).tookOver,
     affects: 'runners', tone: ({ reason }) => limitReached(reason) ? 'info' : 'warn',
     step: ({ reason }) => limitReached(reason) ? null : 'choose_agents',

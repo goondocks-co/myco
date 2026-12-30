@@ -108,10 +108,12 @@ it('takes one decision of two people who decide at once, and starts nothing that
 });
 
 it('asks again when a repair never said that it started', async () => {
-  const { sqlite, signal, decide } = deployment();
+  const { sqlite, ask, signal, decide } = deployment();
   await decide('approve');
   sqlite.run("UPDATE signal_decisions SET ref='starting'");
   expect(await signal()).toMatchObject({ standing: 'repairing' });
+  // Nothing stored changes when it is given up, so a page that shows it reads again by then.
+  for (const path of ['/api/signals', '/api/signals/decisions']) expect((await ask(path)).body.readAgainAt).toBeLessThan(Date.now() + 90_000);
   sqlite.run('UPDATE signal_decisions SET decided_at=decided_at-120000');
   expect(await signal()).toMatchObject({ standing: 'needs_person', decision: { outcome: 'unknown' } });
 });
@@ -161,13 +163,30 @@ it('keeps the record and the switch together when the store fails between them',
   };
   const undo = async () => f.ask(`/api/signals/decisions/${(await f.decided())[0]!.id}/undo${OF}`, {});
 
-  // The switch was never turned: its signal still asks, and the record can be taken back.
-  expect([await failingAt('settings.capabilityPut', () => f.decide('turn_off')), await on(), (await f.signal())?.standing]).toEqual([503, true, 'needs_person']);
-  expect([(await undo()).status, await on()]).toEqual([200, true]);
-  // It was turned on again and the record of that failed: asking once more finishes it.
+  for (const statement of ['settings.capabilityPut', 'signalDecisions.keep']) {
+    expect([await failingAt(statement, () => f.decide('turn_off')), await on(), (await f.signal())?.standing, await f.decided()]).toEqual([503, true, 'needs_person', []]);
+  }
   expect((await f.decide('turn_off')).status).toBe(200);
-  expect([await failingAt('signalDecisions.undo', undo), await on()]).toEqual([503, true]);
-  expect([(await undo()).status, (await f.decided())[0]!.undone]).toEqual([200, true]);
+  for (const statement of ['settings.capabilityPut', 'signalDecisions.undo']) {
+    expect([await failingAt(statement, undo), await on(), (await f.decided())[0]!.undone]).toEqual([503, false, false]);
+  }
+  expect([(await undo()).status, await on(), (await f.decided())[0]!.undone]).toEqual([200, true, true]);
+});
+
+it('turns nothing off for the later of two people who decide at once', async () => {
+  const f = deployment(), store = f.env.MYCO_DB;
+  const meanwhile = changingAtStatement(store as never, 'signalDecisions.keep', async () => { f.env.MYCO_DB = store; await f.decide('leave'); });
+  f.env.MYCO_DB = meanwhile.store as never;
+  const late = await f.decide('turn_off');
+  expect([meanwhile.landed(), late.body.refused, (await f.ask('/api/projects/proj_1/capabilities')).body.capabilities.vault_evolution]).toEqual([true, 'not_open', true]);
+  expect(await f.decided()).toMatchObject([{ choice: 'leave' }]);
+});
+
+it('learns again from the session whose run failed', async () => {
+  const f = deployment();
+  f.sqlite.run("INSERT INTO agent_runs(project_id,id,agent_id,task,status,started_at,completed_at,error,subject) VALUES('proj_1','run_9','myco-agent','extract-curate','failed',?,?,'it stopped','session:the-one')", [Date.now() - HOUR, Date.now() - HOUR + 1]);
+  expect(await f.ask(`/api/signals/decisions${OF}`, { kind: 'outcome_failed', key: '["proj_1","extract-curate"]', choice: 'approve' })).toMatchObject({ status: 200 });
+  expect(f.sqlite.query("SELECT json_extract(dispatch_spec,'$.params.session_id') AS session FROM agent_runs WHERE task='extract-curate' AND status<>'failed'").all()).toEqual([{ session: 'the-one' }]);
 });
 
 it('tells every signal as if nobody had decided while decisions cannot be read', async () => {

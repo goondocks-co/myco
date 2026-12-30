@@ -12,7 +12,7 @@ import { refusalText } from './use-access';
  */
 export function useSignals({ enabled, projectId }: { enabled: boolean; projectId?: string }) {
   return useQuery({
-    queryKey: projectId === undefined ? ['signals'] : ['signals', projectId],
+    queryKey: projectId === undefined ? ['signals'] : ['signals', 'project', projectId],
     queryFn: ({ signal }) => fetchJson<SignalsAnswer>(projectId === undefined ? '/api/signals' : `/api/signals?project=${encodeURIComponent(projectId)}`, signal),
     enabled,
     ...live<SignalsAnswer>({ follows: ['runs', 'sessions', 'fleet', 'attention', 'recovery', 'updates'], until: (answer) => answer?.readAgainAt ?? null }),
@@ -24,7 +24,7 @@ const DECISIONS = ['signals', 'decisions'];
 /** What people decided of signals, and what came of it. */
 export const useSignalDecisions = () => useQuery({
   queryKey: DECISIONS, queryFn: ({ signal }) => fetchJson<DecisionsAnswer>('/api/signals/decisions', signal),
-  ...live<DecisionsAnswer>({ follows: ['runs', 'attention', 'updates'] }),
+  ...live<DecisionsAnswer>({ follows: ['runs', 'attention', 'updates'], until: (answer) => answer?.readAgainAt ?? null }),
 });
 
 /** What a decision can move: the signals, and whatever the repair or the switch it stands for changed. */
