@@ -3,12 +3,16 @@
  * how it is checked, what it affects, how bad it is, how long Myco repairs it by itself and which step ends it otherwise.
  * `standing.ts` decides from that how it stands, `registry.ts` holds every declaration, and `answer.ts` reads them all.
  *
+ * What a person may decide of it is declared here too: a repair Myco does on a yes (`approve`), leaving it until it gets
+ * worse (`leave`), and turning its work off (`turnsOff`). `decisions.ts` does and keeps what they decide.
+ *
  * To add a signal: name its facts in `SignalFacts` (`@goondocks/myco-shared/signals`), declare it here in its area, and
  * give it words in the dashboard's `features/signals`. The types refuse a kind that lacks any of the three.
  */
 import type { HealthLine, SignalFacts, SignalKind, SignalStep, SignalTone } from '@goondocks/myco-shared/signals';
 import type { ProjectKey } from '../../read/scope.js';
 import type { SignalReads } from './reads.js';
+import type { Decider, Started } from './repairs.js';
 
 /**
  * Myco's own repair of a signal, with when it is handed to a person although it may go on. The part that owns the repair
@@ -33,7 +37,29 @@ type Step<K extends SignalKind> = SignalStep | ((facts: SignalFacts[K]) => Signa
 /** What ends a signal. One without a repair or a step is only told; a repair that is handed over names the step it is handed over for. */
 export type SignalEnds<K extends SignalKind> = { repair?: OwnRepair<K>; step?: Step<K> } | { repair: HandedOverRepair<K>; step: Step<K> };
 
-export type SignalDeclaration<K extends SignalKind> = SignalEnds<K> & {
+/** Whether failures in a row grew enough since a person left them alone to tell of them again: at least twice as many, and three more. */
+export const failsMore = (failures: number, was: number): boolean => failures >= Math.max(2 * was, was + 3);
+
+type FactOf<K extends SignalKind> = keyof SignalFacts[K] & string;
+
+/** What a person may decide of a signal that needs them. */
+export interface SignalChoices<K extends SignalKind> {
+  /** The facts that tell it from another open one of its kind; none where there can only be one. */
+  about: ReadonlyArray<FactOf<K>>;
+  /** The other facts a decision keeps, for `worse` and `turnsOff` to read. */
+  keeps?: ReadonlyArray<FactOf<K>>;
+  /** What Myco does on a yes. It is offered where `offered` says so, and always where it is not said. */
+  approve?: { offered?(facts: SignalFacts[K]): boolean; run(by: Decider, facts: SignalFacts[K]): Promise<Started> };
+  /**
+   * It may be left as it is. It is told again once `worse` says so, from its facts now, the ones the decision kept and when
+   * that was made: it grew, or it ended in between and this is a new occurrence.
+   */
+  leave?: { worse(facts: SignalFacts[K], was: Partial<SignalFacts[K]>, leftAt: number): boolean };
+  /** The switch of its Project that turns off the work it comes from; null where none does. It reads only facts a decision keeps, so that taking the decision back finds the same one. */
+  turnsOff?(facts: SignalFacts[K]): string | null;
+}
+
+export type SignalDeclaration<K extends SignalKind> = SignalEnds<K> & SignalChoices<K> & {
   /** Every open signal of this kind, read from current state: one whose cause is gone is not among them. */
   check(read: SignalReads): Promise<SignalFacts[K][]>;
   /** The line of Health it bears on, or null where it is told elsewhere. */

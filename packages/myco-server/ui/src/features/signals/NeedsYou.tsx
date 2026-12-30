@@ -1,97 +1,28 @@
-import { RunTaskConfirm } from '../work/RunTask';
 import { useState, type ReactNode } from 'react';
-import { ActionLink, Button, Card, Disclosure, HealthDot, errorWords, Skeleton, ReadState } from '../../design';
-import { settingsRefusalText, useCapabilities, useSettingsActions } from '../../hooks/use-settings';
+import { Button, Card, Disclosure, HealthDot, errorWords, Skeleton, ReadState } from '../../design';
 import { ConnectDialog, connectedWords, RepositoryGroup, RepositoryItem, repositoriesTitle, type ConnectTarget, type RestOfWaiting } from '../today/Repositories';
-import { addRefusalText, refusalText, useAccessActions } from '../../hooks/use-access';
-import { useTaskDescriptions } from '../../hooks/use-tasks';
 import type { AgentsList } from '@goondocks/myco-shared/agents-list';
 import { takenOverLogin } from '../admin/agents/words';
-import { CAPABILITY_WORDS } from '../admin/project/Capabilities';
 import { SIGNAL_CHECKS, type Signal, type SignalsAnswer, type SignalTone } from '@goondocks/myco-shared/signals';
 import type { UncapturedGroup, UncapturedList, UncapturedRootItem } from '../today/wire';
 import { listed, repositoryWords } from '../today/words';
-import { signalWords, type Decline, type NeedsYouWords } from './words';
+import { Decide, underWay } from './Decide';
+import { signalWords, type NeedsYouWords } from './words';
 
 const TONE_LABEL = { info: 'Worth knowing', warn: 'Needs attention', bad: 'Failing' } as const;
 
-/** One thing that needs an administrator: a dot, the problem in one line, the detail in one more, and one way to act. */
-export function NeedsYouItem({ tone, words }: { tone: SignalTone; words: NeedsYouWords }) {
-  const [retrying, setRetrying] = useState(false);
+/** One signal: a dot, the problem in one line, the detail in one more, and what the viewer can do about it. */
+export function NeedsYouItem({ item, words, now }: { item: Signal; words: NeedsYouWords; now: number }) {
   return (
-    <li className="flex gap-s3 border-t border-line pt-s3 first:border-t-0 first:pt-0" data-needs-you-item={tone}>
-      <span className="flex h-lh shrink-0 items-center t-body"><HealthDot tone={tone === 'info' ? 'faint' : tone} label={TONE_LABEL[tone]} /></span>
+    <li className="flex gap-s3 border-t border-line pt-s3 first:border-t-0 first:pt-0" data-needs-you-item={item.tone}>
+      <span className="flex h-lh shrink-0 items-center t-body"><HealthDot tone={item.tone === 'info' ? 'faint' : item.tone} label={TONE_LABEL[item.tone]} /></span>
       <div className="flex min-w-0 flex-col gap-s1">
         <p className="t-body font-medium text-ink">{words.title}</p>
         {words.detail !== '' && <p className="t-small text-muted">{words.detail}</p>}
-        {words.retryTask !== undefined && <>
-          <Button size="sm" onClick={() => setRetrying(true)}>Try now</Button>
-          <RunTaskConfirm projectId={words.retryTask.projectId} task={retrying ? words.retryTask.task : null} admin now={Date.now()} onOpenChange={setRetrying}
-            onStarted={() => { setRetrying(false); }} />
-        </>}
-        {words.held !== undefined && <HeldPerson {...words.held} />}
-        {(words.action !== null || words.decline !== undefined) && <div className="flex flex-wrap items-center gap-x-s4 gap-y-s1">
-          {words.action !== null && (
-            <ActionLink to={words.action.to}>
-              {words.action.label} →
-            </ActionLink>
-          )}
-          {words.decline !== undefined && <DeclineControl decline={words.decline} />}
-        </div>}
+        <Decide item={item} step={words.action} setting={words.setting} now={now} />
       </div>
     </li>
   );
-}
-
-/** Adds a person to the project their work is held for, or dismisses it; either way the item leaves once the list is read again. */
-function HeldPerson(held: { memberId: string; projectId: string }) {
-  const { addToProject, dismissHeld } = useAccessActions();
-  const busy = addToProject.isPending || dismissHeld.isPending;
-  const refused = addToProject.error !== null ? addRefusalText(addToProject.error) : dismissHeld.error !== null ? refusalText(dismissHeld.error) : null;
-  return <>
-    <div className="flex flex-wrap items-center gap-x-s4 gap-y-s1">
-      <Button size="sm" disabled={busy} pending={addToProject.isPending} onClick={() => { dismissHeld.reset(); addToProject.mutate(held); }}>Add to project</Button>
-      <Button size="sm" variant="ghost" disabled={busy} pending={dismissHeld.isPending} onClick={() => { addToProject.reset(); dismissHeld.mutate(held); }}>Dismiss</Button>
-    </div>
-    {refused !== null && <p role="alert" className="t-small text-bad">{refused}</p>}
-  </>;
-}
-
-/** The way to say no to an item: a link to the setting that raises it, or a capability turned off for its project here. */
-function DeclineControl({ decline }: { decline: Decline }) {
-  if ('to' in decline) return <ActionLink to={decline.to}>{decline.label} →</ActionLink>;
-  if ('turnOff' in decline) return <TurnOff label={decline.label} {...decline.turnOff} />;
-  return <TurnOffTask {...decline.turnOffTask} />;
-}
-
-/** Turns off, for one project, the capability that gates a failing task, named for that capability; nothing for a task none gates. */
-function TurnOffTask({ projectId, task, projectName }: { projectId: string; task: string; projectName: string }) {
-  const tasks = useTaskDescriptions(null);
-  const capability = tasks.data?.tasks.find((entry) => entry.task === task)?.capability ?? null;
-  if (tasks.isError) return <p role="alert" className="t-small text-muted">Couldn’t read which switch runs this here.</p>;
-  if (capability === null) return null;
-  const words = (CAPABILITY_WORDS[capability]?.label ?? capability).toLowerCase();
-  return <TurnOff label={`Turn ${words} off here`} projectId={projectId} capability={capability} done={`${words.charAt(0).toUpperCase()}${words.slice(1)} is off for ${projectName}.`} />;
-}
-
-/**
- * Turns one capability off for one project. Its revision is the one this page read, and zero for a switch never
- * changed, as the project's own settings save it; a failed read or a refusal says so.
- */
-function TurnOff({ label, projectId, capability, done }: { label: string; projectId: string; capability: string; done: string }) {
-  const caps = useCapabilities(projectId);
-  const actions = useSettingsActions();
-  const [error, setError] = useState<string | null>(null);
-  if (actions.setCapability.isSuccess) return <p role="status" className="t-small text-muted">{done}</p>;
-  if (caps.isError) return <p role="alert" className="t-small text-muted">Couldn’t read this project’s switches: {settingsRefusalText(caps.error)}</p>;
-  const revision = caps.data === undefined ? undefined : caps.data.capabilityRevisions[capability] ?? 0;
-  return <>
-    <Button size="sm" variant="ghost" disabled={revision === undefined} pending={actions.setCapability.isPending}
-      onClick={() => { setError(null); actions.setCapability.mutate({ projectId, capability, enabled: false, revision: revision! }, { onError: (err) => setError(settingsRefusalText(err)) }); }}>
-      {label}
-    </Button>
-    {error !== null && <p role="alert" className="t-small text-bad">{error}</p>}
-  </>;
 }
 
 /** The repositories a viewer's own machines are not capturing yet and that need them. */
@@ -139,20 +70,15 @@ export const needsPerson = (answer: SignalsAnswer | undefined): Signal[] => (ans
 export const needsYouCount = (answer: SignalsAnswer | undefined, repositories: readonly UncapturedRootItem[] | undefined): number =>
   needsPerson(answer).length + ((repositories?.length ?? 0) > 0 ? 1 : 0);
 
-/** The facts that tell two open signals of one kind apart. */
-const NAMING_FACTS = ['projectId', 'memberId', 'machineId', 'runnerId', 'loginId', 'grantId', 'harness', 'task', 'check', 'cause', 'area', 'reason'] as const;
+/** The signals shown in the list: the ones with a step for a person, and those whose repair a person approved and Myco is doing. */
+export const listedSignals = (answer: SignalsAnswer | undefined): Signal[] => (answer?.items ?? []).filter((item) => item.standing === 'needs_person' || underWay(item));
 
 function rowsOf({ admin, answer, repositories, agents, now, projectName }: NeedsYouProps): Row[] {
-  const seen = new Map<string, number>();
-  const signals = needsPerson(answer).map((item): Row => {
+  const signals = listedSignals(answer).map((item): Row => {
     const words = signalWords(item, now, projectName, (moved) => takenOverLogin(agents, moved));
-    // An item keeps its row, and what was done on it, when another leaves the list: its kind and what it is about name it.
-    const facts = item as Partial<Record<(typeof NAMING_FACTS)[number], unknown>>;
-    const named = [item.kind, ...NAMING_FACTS.map((fact) => facts[fact] ?? '')].join(':');
-    const nth = seen.get(named) ?? 0;
-    seen.set(named, nth + 1);
-    const key = `${named}:${nth}`;
-    return { key, tone: item.tone, title: words.title, render: () => <NeedsYouItem key={key} tone={item.tone} words={words} /> };
+    // An item keeps its row, and what was done on it, when another leaves the list.
+    const key = `${item.kind}:${item.key}`;
+    return { key, tone: item.tone, title: words.title, render: () => <NeedsYouItem key={key} item={item} words={words} now={now} /> };
   });
   return [...signals, ...waitingRows({ items: repositories.items ?? [], groups: repositories.groups ?? [], remoteless: [], waiting: repositories.waiting ?? { repositories: 0, losing: 0 } }, repositories.rest, now, admin)];
 }
@@ -272,11 +198,12 @@ export function NeedsYouPanel(props: NeedsYouProps) {
   }
   if (rows.length === 0) return <EmptyChecks props={props} connected={connecting.done} dialog={dialog} />;
 
+  const needed = needsYouCount(answer, props.repositories.items);
   return (
     <Card className="flex flex-col gap-s3" data-needs-you="">
       <div className="flex items-baseline gap-s2">
-        <h2 className="t-h2 text-ink">{props.title ?? 'Needs you'}</h2>
-        <span className="t-small text-muted">{needsYouCount(props.answer, props.repositories.items)}</span>
+        <h2 className="t-h2 text-ink">{props.title ?? (needed === 0 ? 'Myco is on it' : 'Needs you')}</h2>
+        {needed > 0 && <span className="t-small text-muted">{needed}</span>}
       </div>
       <ReadChecks props={props} />
       <Connected words={connecting.done} />
@@ -301,6 +228,7 @@ export function NeedsYouSummary(props: NeedsYouProps) {
 
   const worst = rows.some((row) => row.tone === 'bad') ? 'bad' : 'warn';
   const first = rows[0]!;
+  const needed = needsYouCount(answer, props.repositories.items);
   return (
     <Card className="px-s4 py-s3" data-needs-you="">
       <ReadChecks props={props} />
@@ -309,7 +237,7 @@ export function NeedsYouSummary(props: NeedsYouProps) {
           <span className="flex min-w-0 items-center gap-s3 text-left">
             <HealthDot tone={worst} label={TONE_LABEL[worst]} />
             <span className="flex min-w-0 flex-col">
-              <span className="t-body font-medium text-ink">{rows.length === 1 ? '1 thing needs you' : `${rows.length} things need you`}</span>
+              <span className="t-body font-medium text-ink">{needed === 0 ? 'Myco is on it' : needed === 1 ? '1 thing needs you' : `${needed} things need you`}</span>
               <span className="t-small font-normal text-muted">{first.title}{rows.length > 1 ? `, and ${rows.length - 1} more` : ''}</span>
             </span>
           </span>

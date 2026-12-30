@@ -18,6 +18,7 @@ import {
   latestOutcome, maintenanceDue, maintenanceStatus, runMaintenance,
   type Exclusivity, type MaintenanceCheck, type MaintenanceOutcome, type PortResult, type StoreMaintenancePort,
 } from '@myco-server-worker/core/store-maintenance.js';
+import { outcomesOf } from '@myco-server-worker/core/signals/repairs.js';
 import { readSignals } from '@myco-server-worker/core/signals/answer.js';
 import { todayMarks } from '@myco-server-worker/db/meta/marks.js';
 import { IntegrityWalkInterrupted } from '@myco-server-worker/db/maintenance/store-checks.js';
@@ -157,6 +158,16 @@ it('on a platform-limited store, a run inside its bound refuses another, and pas
   expect(await stale).toMatchObject({ outcome: 'ran', recorded: false });
   const latest = await latestOutcome(env, 'optimize');
   expect(latest?.runId).toBe(fresh.outcome === 'ran' ? fresh.record.runId : '');
+});
+
+it('says how a check a person approved went: under way, worked, found something, or stopped before its end', async () => {
+  const { env, setRecord } = coreEnv(releasedPort(D1_LIKE)), now = 1_000 * HOUR;
+  const wentAs = async (record: Partial<MaintenanceOutcome>) => {
+    setRecord('integrity', { runId: 'check_1', startedAt: now - HOUR, ...record });
+    return (await outcomesOf(env, [{ id: 'd1', choice: 'approve', ref: 'check:integrity/check_1', at: now - HOUR }], now)).get('d1');
+  };
+  expect([await wentAs({ state: 'running', claimExpiresAt: now + 1 }), await wentAs({ state: 'healthy' }), await wentAs({ state: 'findings' }), await wentAs({ state: 'running', claimExpiresAt: now - 1 })])
+    .toEqual(['running', 'worked', 'failed', 'failed']);
 });
 
 it('asks a person about a check that runs by itself only once it has stopped before its end three times in a row', async () => {

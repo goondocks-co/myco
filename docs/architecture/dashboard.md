@@ -105,13 +105,16 @@ open and how each stands, `GET /api/signals` answers them, and every view reads 
 |---|---|---|
 | Declaration | `src/core/signals/declared/<area>.ts` | Reads whether the signal is open, and says what it affects, how long Myco repairs it by itself and which step ends it otherwise |
 | Standing | `src/core/signals/standing.ts` | The one place that decides how an open signal stands |
+| Repairs | `src/core/signals/repairs.ts` | What Myco can do once a person says yes, each by asking the part that owns the work, and how each went |
+| Decisions | `src/core/signals/decisions.ts` | Where a person says yes or no to a signal, and the record of it |
 | Answer | `src/core/signals/answer.ts` | Runs every check, and names the ones that could not be read |
-| Words | `ui/src/features/signals/words.ts` | What each signal says and where its step is taken; decides nothing |
+| Words | `ui/src/features/signals/words.ts`, `decision-words.ts` | What each signal says, where its step is taken and what each choice does; decides nothing |
 
 To add one: name its facts in `SignalFacts` (`@goondocks/myco-shared/signals`), declare it in its area, and give it words.
 The types refuse a kind that lacks any of the three. A declaration also says whether what it affects stops working
 altogether (`stops`), which is what makes a Health line answer No, and may say what is open for one Project
 (`checkProject`), which that Project’s own pages then show. Open signals are read from current state and never stored.
+Its `about` names the facts that tell one signal of a kind from another, and that name is its key.
 An administrator's agent reads the same answer with `myco_cortex` op `signals`, and `myco doctor` names what needs a person.
 
 A repair is run, spaced and counted by the part of Myco that owns it. The declaration says only how far it has come and when
@@ -119,6 +122,27 @@ it is handed over: after a number of tries (`tries`, `upTo`), after a time since
 while it goes on (`goesOn`). Past that the signal needs a person, even where the repair goes on, and it clears by itself if
 that works after all. The types refuse a repair that is handed over without a step. Time alone can open, clear or hand over
 a signal, so every answer says when an open page reads it again (`readAgainAt`).
+
+A person answers a signal that needs them in one of four ways. The declaration says which it offers, and the server refuses
+any other:
+
+- **approve**: Myco does the repair (`approve`). What it will do is said before the yes. While it runs the signal is
+  repairing, and if it fails the signal needs a person again and says so. Only the signal's own check clears it.
+- **do**: the step is the person's own, by its link. Nothing is recorded; the signal clears when its check passes.
+- **leave**: it is noted, and asks again only when `worse` says so: it got worse than when it was left, or it ended since and
+  this is a new occurrence.
+- **turn off**: the capability that raises it is turned off for its Project (`turnsOff`).
+
+`POST /api/signals/decisions` takes a decision and `GET /api/signals/decisions` answers the newest with what came of each;
+Health shows them. A decision about a signal of a Project is taken, and taken back, under that Project in `?project=`. It is
+kept before its effect starts and only as the next one about its signal, so of two people who decide at once one does, and
+nothing is started that is not on record. Whether a repair still runs is read from the part that owns it, so one that
+stopped part way asks again.
+
+The newest no can be taken back, and turns work on again only while its switch is as the decision left it; a yes cannot,
+since what it started has run. A repair a person approves is one
+Myco may not do by itself: it spends beyond the ordinary, changes who has access, overwrites something, or undoes what
+someone chose.
 
 Nothing else may ask a person for something the server needs. A Project’s work page lists that Project’s own stuck runs, and
 sets apart the ones Myco tries again by itself; it says nothing about logins, runners or the budget, which are signals.

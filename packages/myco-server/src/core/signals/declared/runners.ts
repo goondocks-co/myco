@@ -21,6 +21,7 @@ const limitReached = (reason: string): boolean => loginHoldFailure(reason) === '
 /** Machines that run Myco's work, and the agents they run it with. */
 export const RUNNER_SIGNALS: Declared<'runs_held_for_capability' | 'work_untaken' | 'agent_work_stopped' | 'agent_took_over'> = {
   runs_held_for_capability: {
+    about: ['capability'],
     check: async ({ env, now }) => (await capabilityHolds(env.db, CAPABILITY_HOLDS, now - CAPABILITY_HOLD_MS))
       .map(({ capability, runs, since }) => ({ capability, runs, since })),
     affects: 'runners', tone: 'warn',
@@ -28,6 +29,7 @@ export const RUNNER_SIGNALS: Declared<'runs_held_for_capability' | 'work_untaken
   },
   /** Work that is due and no machine takes, queued or not. Where no agent can run it, that signal says so instead. */
   work_untaken: {
+    about: ['reason'],
     async check({ env, work, agents }) {
       const stopped = new Set((await agents()).stopped.flatMap(({ tasks }) => tasks));
       const waiting = (await untakenWork(env, await activeProjects(env.db), work)).filter(({ task, reason }) => !PASSES_BY_ITSELF.has(reason) && !stopped.has(task));
@@ -43,14 +45,17 @@ export const RUNNER_SIGNALS: Declared<'runs_held_for_capability' | 'work_untaken
     step: ({ reason }) => SHOULD_BE_TAKEN.has(reason) ? 'report_fault' : NEEDS_A_RUNNER.has(reason) ? 'provide_runner' : reason === 'server_behind' ? 'match_versions' : 'choose_agents',
   },
   agent_work_stopped: {
+    about: ['tasks'],
     check: async ({ agents }) => (await agents()).stopped,
     affects: 'runners', tone: 'bad',
     step: 'choose_agents',
   },
   /** Work goes on with a later agent. A usage limit ends by itself and the work moves back; any other reason stays until a person has fixed it. */
   agent_took_over: {
+    about: ['runnerId', 'fromEntry', 'toEntry', 'reason'], keeps: ['from', 'to', 'since'],
     check: async ({ agents }) => (await agents()).tookOver,
     affects: 'runners', tone: ({ reason }) => limitReached(reason) ? 'info' : 'warn',
     step: ({ reason }) => limitReached(reason) ? null : 'choose_agents',
+    leave: { worse: ({ since }, was) => since !== null && (was.since == null || since > was.since) },
   },
 };

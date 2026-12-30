@@ -36,7 +36,7 @@ export const repositories: ParityScenario = {
     for (const capability of ['canopy', 'vault_evolution']) expect((await putCapability(target, capability, false)).status).toBe(200);
     expect(await needed()).toEqual([]);
     expect((await putCapability(target, 'canopy', true)).status).toBe(200);
-    expect(await needed()).toEqual([{ kind: 'repository_missing', tone: 'warn', affects: null, standing: 'needs_person', step: 'connect_repository', projectId: target.projectId }]);
+    expect(await needed()).toEqual([{ kind: 'repository_missing', key: JSON.stringify([target.projectId]), tone: 'warn', affects: null, standing: 'needs_person', step: 'connect_repository', projectId: target.projectId, choices: ['turn_off'], turnsOff: 'canopy' }]);
     expect(await owner('GET')).toMatchObject({ status: 200, body: { repository: null, appConfigured: true } });
     try {
       // The token-era body is refused by name.

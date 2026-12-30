@@ -76,7 +76,7 @@ describe('records read and not shown', () => {
     expect(await viewer.json()).not.toHaveProperty('setAside');
     const answer = await readSignals(e.serverEnv as never, NOW);
     expect(answer.items.filter(item => item.kind === 'records_set_aside')).toEqual([
-      { kind: 'records_set_aside', tone: 'info', affects: 'sessions', standing: 'noted', sessions: 1, invalidJsonRecords: 2, newest: [{ projectId: 'proj_1', sessionId: SESSION, title: null }] },
+      { kind: 'records_set_aside', key: '[]', tone: 'info', affects: 'sessions', standing: 'noted', sessions: 1, invalidJsonRecords: 2, newest: [{ projectId: 'proj_1', sessionId: SESSION, title: null }] },
     ]);
   });
 

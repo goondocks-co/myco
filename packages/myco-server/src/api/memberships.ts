@@ -42,7 +42,6 @@ const ended = (result: { ended: object } | { refused: ProjectExitRefusal }): Res
 export const handleRemoveProjectMember = administration('removeProjectMember', whichMembership, ended);
 export const handleLeaveProject = administration('leaveProject', whichMembership, ended);
 
-export const handleDismissHeldPerson = administration('dismissHeldPerson', unstated(dashboard));
 
 const MALFORMED = 'malformed cursor';
 interface Asked { searchParams: URLSearchParams }

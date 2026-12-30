@@ -198,7 +198,7 @@ describe('a repository’s address', () => {
     }
   });
 
-  it('refused to a person needs an administrator until the person is added or it is dismissed, and changes nothing the person is told', async () => {
+  it('refused to a person needs an administrator until the person is added or it is left alone, and changes nothing the person is told', async () => {
     const r = await rig(), day = 86_400_000, hour = 3_600_000;
     r.sqlite.run("INSERT INTO project_remotes(remote,project_id,first_seen_at) VALUES(?,'proj_2',1)", [ADDRESS]);
     const refuse = async (env: object = r.env) => {
@@ -206,13 +206,16 @@ describe('a repository’s address', () => {
       await Promise.all(r.deferred.pending.splice(0));
       return { status: answer.status, headers: [...answer.headers].filter(([name]) => name !== 'date'), body: await answer.text() };
     };
-    const kept = () => r.rows('SELECT * FROM project_held_people'), aged = (ms: number) => r.sqlite.run('UPDATE project_held_people SET first_refused_at=first_refused_at-?1,last_refused_at=last_refused_at-?1', [ms]);
+    const kept = () => r.rows('SELECT * FROM project_held_people'), aged = (ms: number) => {
+      r.sqlite.run('UPDATE project_held_people SET first_refused_at=first_refused_at-?1,last_refused_at=last_refused_at-?1', [ms]);
+      r.sqlite.run("UPDATE signal_decisions SET decided_at=decided_at-?1,facts=json_set(facts,'$.since',json_extract(facts,'$.since')-?1)", [ms]);
+    };
     const call = async (person: typeof ADMIN | typeof MEMBER, path: string, method: string, body: object = {}) => {
       const answer = await worker.fetch(new Request(`https://s${path}`, { method, body: method === 'GET' ? undefined : JSON.stringify(body), headers: { cookie: await ownerCookie(r.db, Date.now(), person === ADMIN ? LINKED_SUB : MEMBER_SUB), origin: 'https://s', 'content-type': 'application/json', 'cf-connecting-ip': '1.2.3.4' } }), r.env);
       return { status: answer.status, body: await json(answer) };
     };
-    const needs = async () => ((await call(ADMIN, '/api/signals', 'GET')).body.items as { kind: string }[]).filter(item => item.kind === 'person_held');
-    const PLACE = `/api/projects/proj_2/members/${MEMBER}`, DISMISS = `${PLACE}/held-work/dismiss`;
+    const needs = async () => ((await call(ADMIN, '/api/signals', 'GET')).body.items as { kind: string; standing: string }[]).filter(item => item.kind === 'person_held' && item.standing === 'needs_person');
+    const PLACE = `/api/projects/proj_2/members/${MEMBER}`, DECIDE = '/api/signals/decisions?project=proj_2', LEAVE = { kind: 'person_held', key: JSON.stringify([MEMBER, 'proj_2']), choice: 'leave' };
 
     // A server that cannot write the record answers as one that did, and so does each later refusal.
     r.sqlite.run("CREATE TRIGGER unwritable BEFORE INSERT ON project_held_people BEGIN SELECT RAISE(ABORT,'unwritable'); END");
@@ -221,7 +224,7 @@ describe('a repository’s address', () => {
     r.sqlite.run('DROP TRIGGER unwritable');
     expect(await refuse()).toEqual(answered);
     const [first] = kept();
-    expect(await needs()).toEqual([{ kind: 'person_held', tone: 'warn', affects: null, standing: 'needs_person', step: 'add_to_project', memberId: MEMBER, memberLabel: expect.anything(), projectId: 'proj_2', projectName: expect.any(String), since: first!.first_refused_at, latestAt: first!.last_refused_at }] as never);
+    expect(await needs()).toEqual([{ kind: 'person_held', key: LEAVE.key, tone: 'warn', affects: null, standing: 'needs_person', step: 'add_to_project', choices: ['approve', 'leave'], memberId: MEMBER, memberLabel: expect.anything(), projectId: 'proj_2', projectName: expect.any(String), since: first!.first_refused_at, latestAt: first!.last_refused_at }] as never);
     expect(await refuse()).toEqual(answered);
     expect(kept()).toEqual([first!]);
     aged(2 * 3_600_000);
@@ -229,14 +232,13 @@ describe('a repository’s address', () => {
     expect(kept()).toMatchObject([{ first_refused_at: Number(first!.first_refused_at) - 2 * 3_600_000, last_refused_at: expect.any(Number) }]);
     expect(Number(kept()[0]!.last_refused_at)).toBeGreaterThanOrEqual(Number(first!.last_refused_at));
 
-    // A member neither reads it nor dismisses it, and nothing they may read moves with it.
-    expect([(await call(MEMBER, '/api/signals', 'GET')).status, (await call(MEMBER, DISMISS, 'POST')).status, (await needs()).length]).toEqual([403, 403, 1]);
+    // A member neither reads it nor decides about it, and nothing they may read moves with it.
+    expect([(await call(MEMBER, '/api/signals', 'GET')).status, (await call(MEMBER, DECIDE, 'POST', LEAVE)).status, (await needs()).length]).toEqual([403, 403, 1]);
 
-    // Dismissed, it stays away while the refusals go on, and comes back only after a week without one.
-    expect(await call(ADMIN, DISMISS, 'POST')).toEqual({ status: 200, body: { dismissed: true } });
+    // Left alone, it stays away while the refusals go on, and comes back only after a week without one.
+    expect((await call(ADMIN, DECIDE, 'POST', LEAVE)).status).toBe(200);
     aged(6 * day);
     expect([await refuse(), await needs()]).toEqual([answered, []]);
-    expect(kept()).toMatchObject([{ dismissed_by: ADMIN }]);
     aged(7 * day + hour);
     expect([await refuse(), (await needs()).length]).toEqual([answered, 1]);
     // A refusal within the hour after the one written is not written, so the week counts from the end of that hour.

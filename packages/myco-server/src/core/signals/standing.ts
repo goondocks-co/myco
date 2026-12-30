@@ -1,5 +1,8 @@
-import type { SignalFacts, SignalKind, SignalStanding } from '@goondocks/myco-shared/signals';
-import type { SignalEnds } from './contract.js';
+import type { RepairState, SignalChoice, SignalFacts, SignalKind, SignalStanding } from '@goondocks/myco-shared/signals';
+import type { SignalChoices, SignalEnds } from './contract.js';
+
+/** The newest decision about a signal, unless it was taken back: when it was made, the facts it kept, and how the repair went where it was a yes. */
+export interface Decided<K extends SignalKind> { choice: SignalChoice; at: number; outcome?: RepairState; was: Partial<SignalFacts[K]> }
 
 /** Whether Myco's own repair still has its chance. */
 function repairing<K extends SignalKind>(repair: NonNullable<SignalEnds<K>['repair']>, facts: SignalFacts[K], now: number): boolean {
@@ -8,9 +11,24 @@ function repairing<K extends SignalKind>(repair: NonNullable<SignalEnds<K>['repa
   return held !== null && ('upTo' in repair ? held < repair.upTo : now < held + repair.lastsMs);
 }
 
-/** How one open signal stands: Myco's own repair goes before a person's step until it has had its chance, and one with neither is only told. */
-export function standingOf<K extends SignalKind>({ repair, step }: SignalEnds<K>, facts: SignalFacts[K], now: number): SignalStanding {
+/**
+ * How one open signal stands. What a person decided goes first: a repair they approved is under way, and what they left
+ * is only told until it got worse. Then Myco's own repair, until it has had its chance; then a person's step. One with
+ * neither is only told.
+ */
+export function standingOf<K extends SignalKind>({ repair, step, leave }: SignalEnds<K> & Partial<SignalChoices<K>>, facts: SignalFacts[K], now: number, decided?: Decided<K>): SignalStanding {
+  if (decided?.choice === 'approve' && decided.outcome === 'running') return { standing: 'repairing' };
+  if (decided?.choice === 'leave' && leave !== undefined && !leave.worse(facts, decided.was, decided.at)) return { standing: 'noted' };
   if (repair !== undefined && repairing(repair, facts, now)) return { standing: 'repairing' };
   const taken = typeof step === 'function' ? step(facts) : step ?? null;
   return taken === null ? { standing: 'noted' } : { standing: 'needs_person', step: taken };
+}
+
+/** What a person may decide of a signal that needs them. */
+export function choicesOf<K extends SignalKind>({ approve, leave, turnsOff }: SignalChoices<K>, facts: SignalFacts[K]): SignalChoice[] {
+  return [
+    ...(approve !== undefined && approve.offered?.(facts) !== false ? ['approve' as const] : []),
+    ...(leave === undefined ? [] : ['leave' as const]),
+    ...(turnsOff?.(facts) == null ? [] : ['turn_off' as const]),
+  ];
 }

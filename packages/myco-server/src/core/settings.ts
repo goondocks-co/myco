@@ -493,6 +493,8 @@ export interface AdmittedSettingsChange {
   readonly project?: string;
   readonly capability?: true;
   readonly embeddingEmpty?: boolean;
+  /** Another part's own statements, committed with the change or not at all. Their refusals are the caller's to read. */
+  readonly beside?: readonly Bound[];
   /** Admits the change only while this machine and member hold the server with this binding fingerprint. */
   readonly operator?: { machineId: string; memberId: string; fingerprint: string };
 }
@@ -569,8 +571,8 @@ export interface SettingsWriter {
   setTaskSwitch(task: string, enabled: boolean, actor: string, nowMs: number, expectedRevision?: number): Promise<SettingsResult>;
   /** Change one task tier in the live task overrides document. */
   setTaskTier(task: string, tier: ReasoningTier | null, actor: string, nowMs: number, expectedRevision?: number): Promise<SettingsResult>;
-  /** Admit or withdraw a Project's capability. */
-  setCapability(projectId: string, capability: string, enabled: boolean, actor: string, nowMs: number, expectedRevision?: number): Promise<SettingsResult>;
+  /** Admit or withdraw a Project's capability, together with the statements `beside` it. */
+  setCapability(projectId: string, capability: string, enabled: boolean, actor: string, nowMs: number, expectedRevision?: number, beside?: readonly Bound[]): Promise<SettingsResult>;
   /** Every stored Deployment leaf. Absent leaves are not defaulted here; a reader layers these over its own defaults. */
   leaves(): Promise<Record<string, LeafRecord>>;
   /** Whether a live Project has this capability on; an absent row is on and an explicit zero is off. */
@@ -1020,7 +1022,7 @@ export function settingsWriter(
       });
     },
 
-    async setCapability(projectId, capability, enabled, actor, nowMs, expectedRevision) {
+    async setCapability(projectId, capability, enabled, actor, nowMs, expectedRevision, beside) {
       if (!(PROJECT_CAPABILITIES as readonly string[]).includes(capability)) {
         return { applied: false, refusal: { reason: 'unknown_capability', capability } };
       }
@@ -1030,7 +1032,7 @@ export function settingsWriter(
       }
       const revisions = await settingRevisions(db, `capability:${projectId}`);
       return apply(leaf, { project: projectId, capability: true, parts: [{ leaf: capability, value: enabled }],
-        expected: { [capability]: expectedRevision ?? revisions[capability] ?? 0 }, actor, now: nowMs });
+        expected: { [capability]: expectedRevision ?? revisions[capability] ?? 0 }, actor, now: nowMs, beside });
     },
 
     async leaves() {

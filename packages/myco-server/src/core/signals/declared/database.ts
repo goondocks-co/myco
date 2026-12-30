@@ -6,6 +6,7 @@ import { readUpkeep } from '../../../read/work.js';
 import { storageNotice } from '../../storage-report.js';
 import { maintenanceStatus, type MaintenanceCheckStatus } from '../../store-maintenance.js';
 import { REPAIR_CHANCE_MS, type Declared } from '../contract.js';
+import { runCheck } from '../repairs.js';
 
 /** How long text may wait for the search index, or its updates keep failing, before the index counts as behind. */
 export const SEARCH_BEHIND_MS = 30 * 60_000;
@@ -26,6 +27,7 @@ function unsettled({ check, support, cadence, running, standing: last }: Mainten
 export const DATABASE_SIGNALS: Declared<'backup_overdue' | 'backup_failed' | 'store_check' | 'storage_filling' | 'search_index_behind' | 'run_body_stuck'> = {
   /** None has completed within twice the interval. A failed attempt says so with its own signal. */
   backup_overdue: {
+    about: [],
     async check({ now, backupHours, backup }) {
       const intervalHours = await backupHours();
       if (intervalHours === null) return [];
@@ -39,6 +41,7 @@ export const DATABASE_SIGNALS: Declared<'backup_overdue' | 'backup_failed' | 'st
   },
   /** The last automatic backup's terminal stage, never a refusal it is still retrying. It counts too where whether backups are on can't be read. */
   backup_failed: {
+    about: [],
     async check({ backupHours, backup }) {
       if (await backupHours().catch(() => undefined) === null) return [];
       const last = await backup();
@@ -50,13 +53,16 @@ export const DATABASE_SIGNALS: Declared<'backup_overdue' | 'backup_failed' | 'st
     step: 'open_backups',
   },
   store_check: {
+    about: ['check'],
     check: async ({ env, now }) => (await maintenanceStatus(env, now)).flatMap(unsettled),
     affects: 'database', tone: ({ state }) => state === 'findings' ? 'bad' : 'warn',
     // A check that did not finish runs again at its next interval; what one found stands until a person has looked.
     repair: { tries: ({ state, scheduled, rerunning, unfinished }) => state === 'failed' && (scheduled || rerunning) ? unfinished : null, upTo: CHECK_TRIES },
     step: 'run_store_check',
+    approve: { offered: ({ rerunning }) => !rerunning, run: runCheck },
   },
   storage_filling: {
+    about: [],
     async check({ now, storage }) {
       const notice = storageNotice(await storage(), now);
       return notice === null ? [] : [notice];
@@ -66,6 +72,7 @@ export const DATABASE_SIGNALS: Declared<'backup_overdue' | 'backup_failed' | 'st
   },
   /** Text that waits to be indexed, and updates of search by meaning that fail: each has its own cause, so each is its own signal. */
   search_index_behind: {
+    about: ['cause'],
     async check({ env, now }) {
       const backlog = await searchBacklog(env.db);
       const upkeep = await readUpkeep(env.db, { kind: 'unrestricted' }, now - OUTCOME_LOOKBACK_MS, now);
@@ -82,6 +89,7 @@ export const DATABASE_SIGNALS: Declared<'backup_overdue' | 'backup_failed' | 'st
     step: ({ cause }) => cause === 'updates_failing' ? 'look_at_search' : 'report_fault',
   },
   run_body_stuck: {
+    about: [],
     async check({ env, now }) {
       const page = await stuckRunBodies(env.db, now);
       return page.bodies.length === 0 ? [] : [page];

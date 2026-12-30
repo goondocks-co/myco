@@ -3,6 +3,7 @@ import { ownDeletionPreview, sessionDeletionOffer } from '../core/tombstones.js'
 import { removalStanding } from '../db/storage/project-removal.js';
 import { projectCommands, type CommandInput, type CommandResult, type ProjectActor, type ProjectCommand } from '../core/project-commands.js';
 import { deploymentOperations, type DeploymentActor } from '../core/deployment-operations.js';
+import { readSignals } from '../core/signals/answer.js';
 import { recoveryAdministration } from '../core/recovery-administration.js';
 import { repositoryAdministration } from '../core/repository-administration.js';
 import { stoppedWorkLine } from '../core/agent-signals.js';
@@ -385,7 +386,7 @@ export function runTool<const N extends RunPortName>(name: N, declaration: Autho
 /** What an administrator's tool answers of the server itself: the reads the dashboard's own operations make. */
 const administratorReads = { serverUpdate: serverAdministration.serverUpdate, storage: serverAdministration.storage, decisionState: settingsOperations.decisionState,
   decisions: (administrator: Parameters<typeof settingsOperations.decisions>[0]) => settingsOperations.decisions(administrator, { use: null, before: null }), agents: agentsAdministration.agents,
-  signals: (administrator: Omit<DeploymentActor, 'scope'>) => deploymentOperations.signals({ ...administrator, scope: null }) };
+  signals: ({ env, now }: Pick<DeploymentActor, 'env' | 'now'>) => readSignals(env, now) };
 type AdministratorRead = keyof typeof administratorReads;
 
 /** One of those reads for an administrator. Its call still names a Project the caller may see, which the answer is not about. */
@@ -560,7 +561,7 @@ const commands: { readonly [N in ProjectCommand]: (actor: ProjectActor, input: C
 const COMMAND_FIELDS = [
   'name', 'label', 'expires_in_days', 'reason', 'status', 'revision', 'value', 'reset', 'enabled', 'agent', 'sessionId', 'sessionIds',
   'installationId', 'repositoryId', 'branch', 'url', 'username', 'credential', 'githubRepo',
-  'productionRefs', 'integrationRefs', 'packageMap', 'includeUnknown', 'maxLookups', 'question', 'answer',
+  'productionRefs', 'integrationRefs', 'packageMap', 'includeUnknown', 'maxLookups', 'question', 'answer', 'kind', 'key', 'choice',
 ] as const;
 
 /** `form` tells an object body from other JSON and from text that is not JSON. A field the body leaves out is absent. */
@@ -617,6 +618,9 @@ type DeploymentResult<N extends DeploymentOperation> = Awaited<ReturnType<Deploy
 
 const deploymentPolicies = {
   signals: dashboardPolicies.signals,
+  decisions: dashboardPolicies.signals,
+  decideSignal: dashboardPolicies.signals,
+  undoDecision: dashboardPolicies.signals,
   setLeaf: dashboardPolicies.setting,
   reread: dashboardPolicies.reread,
 } as const satisfies Record<DeploymentOperation, MemberDeclaration>;
@@ -632,11 +636,11 @@ export function deploymentOperation<const N extends DeploymentOperation>(
 ) {
   const run = operations[name];
   return memberOperation<(typeof deploymentPolicies)[N]>(deploymentPolicies[name], async (db, decision, memberId, transport) => {
-    if (decision.scope.kind === 'server') unrestrictedAdmission(decision);
+    const maintenance = decision.scope.kind === 'server' ? maintenanceAdmission(decision).maintenance : undefined;
     const scope = decision.scope.kind === 'server' ? null : dashboardProject(decision).scope;
     const input = decode(commandRequest(transport), scope === null ? 'deployment' : 'project');
     if (input instanceof Response) return input;
-    return answered(() => run({ env: { ...transport.env, db }, scope, memberId, now: transport.now }, input), present, refuse);
+    return answered(() => run({ env: { ...transport.env, db }, scope, memberId, origin: transport.origin, now: transport.now, maintenance }, input), present, refuse);
   }, answerSchema);
 }
 
@@ -874,7 +878,6 @@ const administrationPolicies = {
   addProjectMember: dashboardPolicies.placeMember,
   removeProjectMember: dashboardPolicies.placeMember,
   leaveProject: dashboardPolicies.leaveProject,
-  dismissHeldPerson: dashboardPolicies.placeMember,
   memberships: dashboardPolicies.placement,
   ownMemberships: dashboardPolicies.ownMemberships,
   projectMembers: dashboardPolicies.projects,

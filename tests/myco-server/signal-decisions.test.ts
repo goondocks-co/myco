@@ -1,0 +1,205 @@
+/**
+ * What a person decides of a signal that needs them (`/api/signals/decisions`): a yes starts Myco's repair and the signal
+ * follows it, a no leaves it until it gets worse or turns its work off, and a no can be taken back.
+ */
+import { afterEach, expect, it } from 'bun:test';
+import type { DecisionsAnswer, Signal, SignalFacts, SignalKind, SignalsAnswer } from '@goondocks/myco-shared/signals';
+import type { SignalDeclaration } from '@myco-server-worker/core/signals/contract.js';
+import { SIGNALS } from '@myco-server-worker/core/signals/registry.js';
+import { settingsWriter } from '@myco-server-worker/core/settings.js';
+import worker from '@myco-server-worker/index.js';
+import { sqliteEnv, turnOnGatedCapabilities } from './helpers/fixtures.js';
+import { storedConnection, UNSIGNED_APP } from './helpers/github-app.js';
+import { OWNER_ENV, ownerCookie } from './helpers/owner.js';
+import { changingAtStatement, failingStatement } from './helpers/store-faults.js';
+
+const HOUR = 3_600_000, ADMIN = '9002', MEMBER = '9003', SEED = 'vault-seed', OF = '?project=proj_1';
+const open: Array<ReturnType<typeof sqliteEnv>> = [];
+afterEach(() => { for (const f of open.splice(0)) f.sqlite.close(); });
+
+/** A server where seeding failed twice in `proj_1`, which only a person starts again. */
+function deployment() {
+  const f = sqliteEnv({ workerLogin: true });
+  open.push(f);
+  for (const [id, role, account] of [['mem_machine_2', 'admin', ADMIN], ['mem_machine_3', 'member', MEMBER]]) f.sqlite.run('UPDATE members SET role=?,github_id=? WHERE id=?', [role!, account!, id!]);
+  turnOnGatedCapabilities(f.sqlite);
+  f.sqlite.run(...storedConnection('proj_1'));
+  f.sqlite.run("INSERT OR IGNORE INTO agents(id,name,source,enabled,created_at) VALUES('myco-agent','a','built-in',1,1)");
+  const fails = (id: string, at: number) => f.sqlite.run("INSERT INTO agent_runs(project_id,id,agent_id,task,status,started_at,completed_at,error) VALUES('proj_1',?,'myco-agent',?,'failed',?,?,'it stopped')", [id, SEED, at, at + 1]);
+  const ask = async (path: string, body?: object, sub = ADMIN) => {
+    const answer = await worker.fetch(new Request(`https://s${path}`, { method: body === undefined ? 'GET' : 'POST', body: body === undefined ? undefined : JSON.stringify(body),
+      headers: { cookie: await ownerCookie(f.db, Date.now(), sub), origin: 'https://s', 'content-type': 'application/json', 'cf-connecting-ip': '1.2.3.4' } }),
+    { ...f.env, ...OWNER_ENV, ...UNSIGNED_APP, HARNESS_LAUNCH_MODE: 'record' } as never);
+    return { status: answer.status, body: await answer.json() as any };
+  };
+  const signal = async () => ((await ask('/api/signals')).body as SignalsAnswer).items.find((item) => item.kind === 'outcome_failed') as Signal<'outcome_failed'> | undefined;
+  const decide = async (choice: string, { project = '?project=proj_1', sub = ADMIN } = {}) => ask(`/api/signals/decisions${project}`, { kind: 'outcome_failed', key: (await signal())?.key ?? '["proj_1","vault-seed"]', choice }, sub);
+  const decided = async () => ((await ask('/api/signals/decisions')).body as DecisionsAnswer).decisions;
+  fails('run_1', Date.now() - 2 * HOUR);
+  fails('run_2', Date.now() - HOUR);
+  return { ...f, fails, ask, signal, decide, decided };
+}
+
+it('starts the repair a person approves once, follows it, and asks again when it failed', async () => {
+  const { sqlite, signal, decide, decided } = deployment();
+  expect(await signal()).toMatchObject({ standing: 'needs_person', choices: ['approve', 'leave', 'turn_off'], turnsOff: 'vault_evolution' });
+  // The project it is of has to be the one the request was admitted to, and only an administrator decides.
+  expect([(await decide('approve', { project: '' })).body.refused, (await decide('approve', { project: '?project=proj_2' })).body.refused, (await decide('approve', { sub: MEMBER })).status]).toEqual(['not_open', 'not_open', 403]);
+  expect(await decided()).toEqual([]);
+
+  const ended = (status: string) => sqlite.run("UPDATE agent_runs SET status=?1,started_at=?2,completed_at=?2+1,error=IIF(?1='failed','again',NULL) WHERE status IN ('queued','running','pending')", [status, Date.now()]);
+  expect(await decide('approve')).toMatchObject({ status: 200 });
+  expect(await signal()).toMatchObject({ standing: 'repairing', decision: { choice: 'approve', outcome: 'running' } });
+  expect((await decide('approve')).body.refused).toBe('not_offered');
+  expect(sqlite.query("SELECT COUNT(*) AS n FROM agent_runs WHERE status IN ('queued','running','pending')").get()).toEqual({ n: 1 });
+
+  ended('failed');
+  expect(await signal()).toMatchObject({ standing: 'needs_person', failures: 3, decision: { choice: 'approve', outcome: 'failed' } });
+  expect((await decide('approve')).status).toBe(200);
+  ended('completed');
+  expect(await signal()).toBeUndefined();
+  const all = await decided();
+  expect(all).toMatchObject([{ outcome: 'worked', canUndo: false }, { outcome: 'failed', canUndo: false }]);
+  // A decision names its signal and carries nothing a run said.
+  expect(Object.keys(all[0]!.facts).sort()).toEqual(['failures', 'projectId', 'since', 'subjects', 'task']);
+});
+
+it('leaves a signal alone until it gets worse, or until the no is taken back', async () => {
+  const { fails, ask, signal, decide, decided } = deployment();
+  const left = await decide('leave');
+  expect(await signal()).toMatchObject({ standing: 'noted' });
+  expect((await signal())!.choices).toBeUndefined();
+  fails('run_3', Date.now() - HOUR / 2);
+  expect((await signal())!.standing).toBe('noted');
+  // It is taken back under its own project, once.
+  const undo = (project: string) => ask(`/api/signals/decisions/${left.body.id}/undo${project}`, {});
+  expect([(await undo('')).body.refused, (await undo('?project=proj_2')).body.refused, (await undo(OF)).status]).toEqual(['not_open', 'not_open', 200]);
+  expect(await signal()).toMatchObject({ standing: 'needs_person' });
+  expect((await undo(OF)).body.refused).toBe('not_open');
+
+  await decide('leave');
+  for (const id of ['run_4', 'run_5']) fails(id, Date.now() - HOUR / 4);
+  expect((await signal())!.standing).toBe('noted');
+  fails('run_6', Date.now() - HOUR / 5);
+  expect(await signal()).toMatchObject({ standing: 'needs_person', decision: { choice: 'leave' } });
+  expect(await decided()).toMatchObject([{ choice: 'leave', undone: false, canUndo: true }, { choice: 'leave', undone: true, canUndo: false }]);
+  expect((await ask('/api/signals/decisions?project=proj_2')).body.decisions).toEqual([]);
+
+  // An earlier no does not come back once a later one is taken back.
+  const again = await decide('leave');
+  await ask(`/api/signals/decisions/${again.body.id}/undo${OF}`, {});
+  expect((await signal())!.standing).toBe('needs_person');
+});
+
+it('takes one decision of two people who decide at once, and starts nothing that is not on record', async () => {
+  const f = deployment(), store = f.env.MYCO_DB, running = () => f.sqlite.query("SELECT COUNT(*) AS n FROM agent_runs WHERE status IN ('queued','running','pending')").get();
+  // Another administrator's decision lands between this one's reading of the signal and its record.
+  let other: Awaited<ReturnType<typeof f.decide>> | undefined;
+  const meanwhile = changingAtStatement(store as never, 'signalDecisions.keep', async () => { f.env.MYCO_DB = store; other = await f.decide('leave'); });
+  f.env.MYCO_DB = meanwhile.store as never;
+  const late = await f.decide('approve');
+  expect([meanwhile.landed(), other?.status, late.body.refused, running()]).toEqual([true, 200, 'not_open', { n: 0 }]);
+  expect(await f.decided()).toMatchObject([{ choice: 'leave' }]);
+
+  const g = deployment();
+  g.env.MYCO_DB = failingStatement(g.env.MYCO_DB, 'signalDecisions.keep').store as never;
+  expect((await g.decide('approve')).status).toBe(503);
+  expect(g.sqlite.query("SELECT COUNT(*) AS n FROM agent_runs WHERE status IN ('queued','running','pending')").get()).toEqual({ n: 0 });
+});
+
+it('starts nothing while it cannot be read whether the approved repair still runs', async () => {
+  const { env, sqlite, decide } = deployment();
+  await decide('approve');
+  env.MYCO_DB = failingStatement(env.MYCO_DB, 'runs.statuses').store as never;
+  expect((await decide('approve')).status).toBe(503);
+  expect(sqlite.query("SELECT COUNT(*) AS n FROM agent_runs WHERE status IN ('queued','running','pending')").get()).toEqual({ n: 1 });
+});
+
+it('asks again when a repair never said that it started', async () => {
+  const { sqlite, ask, signal, decide } = deployment();
+  await decide('approve');
+  sqlite.run("UPDATE signal_decisions SET ref='starting'");
+  expect(await signal()).toMatchObject({ standing: 'repairing' });
+  // Nothing stored changes when it is given up, so a page that shows it reads again by then.
+  for (const path of ['/api/signals', '/api/signals/decisions']) expect((await ask(path)).body.readAgainAt).toBeLessThan(Date.now() + 90_000);
+  sqlite.run('UPDATE signal_decisions SET decided_at=decided_at-120000');
+  expect(await signal()).toMatchObject({ standing: 'needs_person', decision: { outcome: 'unknown' } });
+});
+
+it('tells what was left alone again when it is a new occurrence, or worse', () => {
+  const worse = <K extends SignalKind>(kind: K, was: Partial<SignalFacts[K]>, now: Partial<SignalFacts[K]>) => (SIGNALS[kind] as SignalDeclaration<K>).leave!.worse({ ...was, ...now } as never, was, 100);
+  const failing = { failures: 5, since: 50, subjects: 1 };
+  expect({
+    asLeft: worse('outcome_failed', failing, {}), oneMoreFails: worse('outcome_failed', failing, { failures: 8, since: 40, subjects: 2 }),
+    anotherFails: worse('outcome_failed', failing, { since: 40 }), oneOfTwoRecovered: worse('outcome_failed', { ...failing, subjects: 2 }, { since: 60, subjects: 1 }), failsSinceThen: worse('outcome_failed', { ...failing, subjects: 2 }, { since: 120, subjects: 1 }),
+    repositoryStill: worse('repository_preparation_failed', { failures: 2, code: 'checkout_failed', okAt: 10 }, { failures: 8 }), repositoryWorkedBetween: worse('repository_preparation_failed', { failures: 2, code: 'checkout_failed', okAt: 10 }, { okAt: 110 }),
+    repositoryOtherReason: worse('repository_preparation_failed', { failures: 2, code: 'checkout_failed', okAt: 10 }, { code: 'access_refused' }),
+    samePeople: worse('people_in_no_project', { people: 1, memberIds: ['a'] }, {}), somebodyElse: worse('people_in_no_project', { people: 1, memberIds: ['a'] }, { memberIds: ['b'] }),
+    budgetAsLeft: worse('budget_holds_work', { requiredUsd: 6, budgetRevision: 1 }, {}), needsMore: worse('budget_holds_work', { requiredUsd: 6, budgetRevision: 1 }, { requiredUsd: 12 }), budgetRaisedAndPutBack: worse('budget_holds_work', { requiredUsd: 6, budgetRevision: 1 }, { budgetRevision: 3 }),
+    sameUpdate: worse('server_update', { outcome: 'failed', requestId: 'one' }, {}), nextUpdate: worse('server_update', { outcome: 'failed', requestId: 'one' }, { requestId: 'two' }),
+  }).toEqual({
+    asLeft: false, oneMoreFails: true, anotherFails: true, oneOfTwoRecovered: false, failsSinceThen: true, repositoryStill: false, repositoryWorkedBetween: true, repositoryOtherReason: true,
+    samePeople: false, somebodyElse: true, budgetAsLeft: false, needsMore: true, budgetRaisedAndPutBack: true, sameUpdate: false, nextUpdate: true,
+  });
+});
+
+it('turns the work off for its project, and on again when that is taken back', async () => {
+  const { db, ask, signal, decide, decided } = deployment();
+  const on = async () => (await ask('/api/projects/proj_1/capabilities')).body.capabilities.vault_evolution;
+  await decide('turn_off');
+  expect([await on(), await signal()]).toEqual([false, undefined]);
+  const [{ id }] = await decided() as [DecisionsAnswer['decisions'][number]];
+  await ask(`/api/signals/decisions/${id}/undo${OF}`, {});
+  expect([await on(), (await signal())?.standing]).toEqual([true, 'needs_person']);
+
+  // A switch somebody set since stays as they left it.
+  const off = await decide('turn_off'), set = (enabled: boolean) => settingsWriter(db).setCapability('proj_1', 'vault_evolution', enabled, 'mem_machine_2', Date.now());
+  await set(true);
+  await set(false);
+  expect((await ask(`/api/signals/decisions/${off.body.id}/undo${OF}`, {})).body.refused).toBe('not_done');
+  expect(await on()).toBe(false);
+});
+
+it('keeps the record and the switch together when the store fails between them', async () => {
+  const f = deployment(), store = f.env.MYCO_DB;
+  const on = async () => (await f.ask('/api/projects/proj_1/capabilities')).body.capabilities.vault_evolution;
+  const failingAt = async (statement: string, act: () => Promise<{ status: number }>) => {
+    f.env.MYCO_DB = failingStatement(store, statement).store as never;
+    const { status } = await act();
+    f.env.MYCO_DB = store;
+    return status;
+  };
+  const undo = async () => f.ask(`/api/signals/decisions/${(await f.decided())[0]!.id}/undo${OF}`, {});
+
+  for (const statement of ['settings.capabilityPut', 'signalDecisions.keep']) {
+    expect([await failingAt(statement, () => f.decide('turn_off')), await on(), (await f.signal())?.standing, await f.decided()]).toEqual([503, true, 'needs_person', []]);
+  }
+  expect((await f.decide('turn_off')).status).toBe(200);
+  for (const statement of ['settings.capabilityPut', 'signalDecisions.undo']) {
+    expect([await failingAt(statement, undo), await on(), (await f.decided())[0]!.undone]).toEqual([503, false, false]);
+  }
+  expect([(await undo()).status, await on(), (await f.decided())[0]!.undone]).toEqual([200, true, true]);
+});
+
+it('turns nothing off for the later of two people who decide at once', async () => {
+  const f = deployment(), store = f.env.MYCO_DB;
+  const meanwhile = changingAtStatement(store as never, 'signalDecisions.keep', async () => { f.env.MYCO_DB = store; await f.decide('leave'); });
+  f.env.MYCO_DB = meanwhile.store as never;
+  const late = await f.decide('turn_off');
+  expect([meanwhile.landed(), late.body.refused, (await f.ask('/api/projects/proj_1/capabilities')).body.capabilities.vault_evolution]).toEqual([true, 'not_open', true]);
+  expect(await f.decided()).toMatchObject([{ choice: 'leave' }]);
+});
+
+it('learns again from the session whose run failed', async () => {
+  const f = deployment();
+  f.sqlite.run("INSERT INTO agent_runs(project_id,id,agent_id,task,status,started_at,completed_at,error,subject) VALUES('proj_1','run_9','myco-agent','extract-curate','failed',?,?,'it stopped','session:the-one')", [Date.now() - HOUR, Date.now() - HOUR + 1]);
+  expect(await f.ask(`/api/signals/decisions${OF}`, { kind: 'outcome_failed', key: '["proj_1","extract-curate"]', choice: 'approve' })).toMatchObject({ status: 200 });
+  expect(f.sqlite.query("SELECT json_extract(dispatch_spec,'$.params.session_id') AS session FROM agent_runs WHERE task='extract-curate' AND status<>'failed'").all()).toEqual([{ session: 'the-one' }]);
+});
+
+it('tells every signal as if nobody had decided while decisions cannot be read', async () => {
+  const f = deployment();
+  await f.decide('leave');
+  f.env.MYCO_DB = failingStatement(f.env.MYCO_DB, 'signalDecisions.standing').store as never;
+  expect(await f.signal()).toMatchObject({ standing: 'needs_person' });
+});

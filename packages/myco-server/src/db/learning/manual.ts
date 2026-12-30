@@ -29,3 +29,10 @@ const pending = read<[project: string, run: string], { pending: number }>({ name
 export async function manualLearningNeedsCards(db: RelationalStore, project: string, run: string): Promise<boolean> {
   return (await first(db, pending.bind(project, run)))?.pending === 1;
 }
+
+const learned = read<[project: string, run: string], { sessionId: string | null }>({ name: 'learningManual.learnedSession',
+  sql: `SELECT CASE WHEN r.subject LIKE 'session:%' THEN substr(r.subject,9) ELSE ${MANUAL_LEARNING_SESSION} END AS sessionId
+    FROM agent_runs r WHERE r.project_id=?1 AND r.id=?2 AND r.task='${EXTRACTION_TASK}'` });
+/** The session a learning run was for, or null where it is no such run or none was named. */
+export const learnedSession = async (db: RelationalStore, project: string, run: string): Promise<string | null> =>
+  (await first(db, learned.bind(project, run)))?.sessionId ?? null;

@@ -9,6 +9,7 @@ import { useStatus } from '../../../hooks/use-status';
 import { useNow } from '../../../hooks/use-today';
 import { cn } from '../../../lib/cn';
 import { BACKUPS_ADDRESS, HEALTH_ANCHORS, MEASURES_PATH, STORAGE_ADDRESS, UPKEEP_ADDRESS, WORK_SUFFIX } from '../../../routes/nav';
+import { Decisions } from '../../signals/Decisions';
 import { NeedsYouPanel } from '../../signals/NeedsYou';
 import { AdminPage, useAnchorScroll } from '../AdminFrame';
 import { ServerUpdates } from './ServerUpdates';
@@ -54,6 +55,7 @@ export function HealthPage() {
       <section id={HEALTH_ANCHORS.needsYou} aria-label="What needs you" className="scroll-mt-s6">
         <NeedsYouPanel {...needsYou} title="What needs you" />
       </section>
+      <Decisions signals={signals.data} projectName={projectName} now={now} />
       <div className="flex flex-col gap-s2">
         <Card id={HEALTH_ANCHORS.diagnostics} className="flex scroll-mt-s6 flex-wrap items-start justify-between gap-s3" data-testid="diagnostics">
           <div className="flex min-w-0 flex-[1_1_18rem] flex-col gap-s1">

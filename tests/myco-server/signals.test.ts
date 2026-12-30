@@ -14,7 +14,7 @@ import { MEMBER_SUB, OWNER_ENV, ownerCookie, seedMemberRoleAccount } from './hel
 import worker from '@myco-server-worker/index.js';
 import { loginFailed } from '@goondocks/myco-shared/run-holds';
 import type { SignalFacts, SignalKind } from '@goondocks/myco-shared/signals';
-import { readSignals } from '@myco-server-worker/core/signals/answer.js';
+import { openSignal, readSignals } from '@myco-server-worker/core/signals/answer.js';
 import { REPAIR_CHANCE_MS } from '@myco-server-worker/core/signals/contract.js';
 import { SIGNALS } from '@myco-server-worker/core/signals/registry.js';
 import { standingOf } from '@myco-server-worker/core/signals/standing.js';
@@ -61,6 +61,13 @@ describe('Signals', () => {
     };
     expect(await get()).toMatchObject({ status: 200, body: { items: [], unavailable: [] } });
     expect(await get(MEMBER_SUB)).toMatchObject({ status: 403, body: { error: 'not_admin' } });
+  });
+
+  it('tells two open signals of a kind apart, also where their logins have one name', () => {
+    const key = <K extends SignalKind>(kind: K, facts: Partial<SignalFacts[K]>) => openSignal(kind, facts as never, NOW).key;
+    const moved = (toEntry: string) => key('agent_took_over', { runnerId: 'rn_1', from: 'codex', fromLogin: 'Work', fromEntry: 'one', to: 'codex', toLogin: 'Work', toEntry, reason: 'usage_limit:codex' });
+    expect(new Set([moved('two'), moved('three')]).size).toBe(2);
+    expect(new Set([['turn-cards'], ['extract-curate']].map((tasks) => key('agent_work_stopped', { tasks }))).size).toBe(2);
   });
 
   it('asks a person only for what Myco cannot put right by itself, and only where there is a step to take', () => {
@@ -188,6 +195,21 @@ describe('Signals', () => {
     sqlite.close();
   });
 
+  it('keeps a failed update open, under repair, while it is asked for again', async () => {
+    const { sqlite, read } = harness();
+    const asked = (id: string, release: string) => sqlite.run(`INSERT INTO server_update_requests(id,protocol,release,channel,requested_at,requested_by,policy_revision,state) VALUES(?,1,?,'stable',?,'mem_1',0,'pending')`, [id, release, NOW]);
+    const told = async () => (await read()).items.map(({ kind, standing, ...facts }) => [kind, standing, 'outcome' in facts && facts.outcome]);
+    asked('one', '99.0.0');
+    sqlite.run(`UPDATE server_update_requests SET state='settled',attempt='at_1',predecessor='2.0.0',accepted_at=?1,result='failed',reason='It stopped.',next_step='Ask again.',reported_at=?1`, [NOW]);
+    expect(await told()).toEqual([['server_update', 'needs_person', 'failed']]);
+    asked('two', '99.0.0');
+    expect(await told()).toEqual([['server_update', 'repairing', 'retrying']]);
+    sqlite.run("DELETE FROM server_update_requests WHERE id='two'");
+    asked('three', '99.0.1');
+    expect(await told()).toEqual([]);
+    sqlite.close();
+  });
+
   it('only exposes bounded stop diagnostics from the latest failure', async () => {
     const { sqlite, read, publication } = harness();
     sqlite.run(`INSERT INTO transcripts (project_id, transcript_id, session_id, machine_id, size,
@@ -262,14 +284,14 @@ describe('Signals', () => {
     // Not configured: nothing is owed.
     expect(await kinds(NOW, producer('idle', null))).toEqual([]);
     sqlite.run(`INSERT INTO deployment_settings (leaf, value, updated_at, updated_by) VALUES ('backup.auto_interval_hours', '24', 1, 'mem_machine_1')`);
-    expect((await read(NOW, producer('idle', null))).items).toEqual([{ kind: 'backup_overdue', ...overdue, lastBackupAt: null, intervalHours: 24 }]);
+    expect((await read(NOW, producer('idle', null))).items).toEqual([{ kind: 'backup_overdue', key: '[]', ...overdue, lastBackupAt: null, intervalHours: 24 }]);
     expect(await kinds(NOW, producer('complete', NOW - 30 * HOUR))).toEqual([]);
-    expect((await read(NOW, producer('complete', NOW - 49 * HOUR))).items).toEqual([{ kind: 'backup_overdue', ...overdue, lastBackupAt: NOW - 49 * HOUR, intervalHours: 24 }]);
+    expect((await read(NOW, producer('complete', NOW - 49 * HOUR))).items).toEqual([{ kind: 'backup_overdue', key: '[]', ...overdue, lastBackupAt: NOW - 49 * HOUR, intervalHours: 24 }]);
     sqlite.run(`INSERT INTO backups (id, key, created_at, size_bytes, counts_json, schema_version, producer) VALUES ('bk_1', 'backups/bk_1', ?, 1, '{}', 57, 'mem_machine_1')`, [NOW - 10 * HOUR]);
     // An export an earlier server stored is no backup.
-    expect((await read(NOW, producer('idle', null))).items).toEqual([{ kind: 'backup_overdue', ...overdue, lastBackupAt: null, intervalHours: 24 }]);
+    expect((await read(NOW, producer('idle', null))).items).toEqual([{ kind: 'backup_overdue', key: '[]', ...overdue, lastBackupAt: null, intervalHours: 24 }]);
     // A failed attempt is told of once, as the failure it is.
-    expect((await read(NOW, producer('failed', NOW - HOUR))).items).toEqual([{ kind: 'backup_failed', ...overdue, tone: 'bad', attempt: 1, form: 'staging', startedAt: NOW - HOUR, failure: 'export_failed' }]);
+    expect((await read(NOW, producer('failed', NOW - HOUR))).items).toEqual([{ kind: 'backup_failed', key: '[]', ...overdue, tone: 'bad', attempt: 1, form: 'staging', startedAt: NOW - HOUR, failure: 'export_failed' }]);
     // Whether backups are on can't be read: the failure still counts, and what is overdue is not known.
     const { store } = failingStatement(fixture.serverEnv.db, 'settings.leafValues');
     expect(await read(NOW, { ...producer('failed', NOW - HOUR), db: store })).toMatchObject({ items: expect.arrayContaining([expect.objectContaining({ kind: 'backup_failed' })]), unavailable: expect.arrayContaining([{ kind: 'backup_overdue', affects: 'database' }]) });
