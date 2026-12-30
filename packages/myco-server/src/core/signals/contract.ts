@@ -12,6 +12,8 @@ import type { SignalReads } from './reads.js';
 export interface SignalDeclaration<K extends SignalKind> {
   /** Every open signal of this kind, read from current state: one whose cause is gone is not among them. */
   check(read: SignalReads): Promise<SignalFacts[K][]>;
+  /** When one may open by time alone, with nothing stored to announce it: an open page reads the signals again then. */
+  opensAt?(read: SignalReads): Promise<number | null>;
   /** The line of Health it bears on, or null where it is told elsewhere. */
   affects: HealthLine | null;
   /** The line one signal bears on, where that depends on its facts; `affects` then says it for a check that could not be read. */

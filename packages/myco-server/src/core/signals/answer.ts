@@ -30,10 +30,13 @@ export async function readSignals(env: ServerEnv, now: number): Promise<SignalsA
   const reads = signalReads(env, now);
   const checked = async <K extends SignalKind>(kind: K) => (await SIGNALS[kind].check(reads)).map((facts) => openSignal(kind, facts));
   const settled = await Promise.allSettled(SIGNAL_KINDS.map((kind) => checked(kind)));
+  const opening = await Promise.all(SIGNAL_KINDS.map((kind) => SIGNALS[kind].opensAt?.(reads).catch(() => null) ?? null));
+  const readAgainAt = Math.min(...opening.filter((at) => at !== null));
   return {
     items: settled.flatMap((read) => read.status === 'fulfilled' ? read.value : []),
     unavailable: SIGNAL_KINDS.flatMap((kind, i) => settled[i]!.status === 'rejected' ? [{ kind, affects: SIGNALS[kind].affects }] : []),
     storage: await reads.storage().then(storageSummary, () => null),
+    ...(readAgainAt === Infinity ? {} : { readAgainAt }),
   };
 }
 

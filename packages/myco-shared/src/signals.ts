@@ -116,4 +116,6 @@ export interface SignalsAnswer {
   unavailable: Array<{ kind: SignalKind; affects: HealthLine | null }>;
   /** The database against its limit, from the same read as its signal; null when it could not be read, or for one project. */
   storage: StorageSummary | null;
+  /** When a signal may open by time alone, with nothing stored to announce it. */
+  readAgainAt?: number;
 }

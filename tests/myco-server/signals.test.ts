@@ -98,6 +98,17 @@ describe('Signals', () => {
     sqlite.close();
   });
 
+  it('says when an accepted update counts as stuck, so an open page reads again then', async () => {
+    const { sqlite, read } = harness();
+    sqlite.run(`INSERT INTO server_update_requests(id,protocol,release,channel,requested_at,requested_by,policy_revision,state,attempt,predecessor,accepted_at) VALUES('up',1,'2.0.1','stable',?1,'mem_1',0,'accepted','at_1','2.0.0',?1)`, [NOW]);
+    const { items, readAgainAt } = await read(NOW + MINUTE);
+    expect(items).toEqual([]);
+    const then = await read(readAgainAt);
+    expect(then.items).toEqual([expect.objectContaining({ kind: 'server_update', outcome: 'stuck' })]);
+    expect(then).not.toHaveProperty('readAgainAt');
+    sqlite.close();
+  });
+
   it('only exposes bounded stop diagnostics from the latest failure', async () => {
     const { sqlite, read, publication } = harness();
     sqlite.run(`INSERT INTO transcripts (project_id, transcript_id, session_id, machine_id, size,

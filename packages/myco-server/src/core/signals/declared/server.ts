@@ -1,8 +1,7 @@
-import { olderThanServing, possiblyStuck } from '@goondocks/myco-shared/server-update-words';
+import { olderThanServing, possiblyStuck, UPDATE_OVERDUE_MS } from '@goondocks/myco-shared/server-update-words';
 import type { SignalFacts } from '@goondocks/myco-shared/signals';
 import { jobArea } from '@goondocks/myco-shared/vocabulary';
 import { SERVER_SCHEMA_VERSION } from '../../../constants.js';
-import { readServerUpdates } from '../../../db/server-updates/requests.js';
 import { jobAreaOf } from '../../jobs.js';
 import { SERVER_RELEASE } from '../../server-release.js';
 import { operatorTarget } from '../../server-updates.js';
@@ -35,12 +34,17 @@ export const SERVER_SIGNALS: Declared<'schema_mismatch' | 'server_update' | 'job
    * an update of the same release can fail too.
    */
   server_update: {
-    async check({ env, now }) {
-      const last = (await readServerUpdates(env.db, now)).lastRequest;
+    async check({ env, now, serverUpdates }) {
+      const last = (await serverUpdates()).lastRequest;
       if (last === null) return [];
       const outcome = last.result === 'recovery_needed' ? last.result : possiblyStuck(last, now) ? 'stuck'
         : last.result === 'failed' && olderThanServing(last.release, SERVER_RELEASE) !== true ? last.result : null;
       return outcome === null ? [] : [{ release: last.release, outcome, target: operatorTarget(env) }];
+    },
+    async opensAt({ now, serverUpdates }) {
+      const last = (await serverUpdates()).lastRequest;
+      const overdue = last?.state === 'accepted' && last.result === null && last.acceptedAt !== null ? last.acceptedAt + UPDATE_OVERDUE_MS + 1 : null;
+      return overdue !== null && overdue > now ? overdue : null;
     },
     affects: null, tone: ({ outcome }) => outcome === 'stuck' ? 'warn' : 'bad',
     step: 'finish_update',

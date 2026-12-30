@@ -6,6 +6,7 @@
 import type { RelationalStore } from '../../core/adapters.js';
 import type { MaintenanceCheck, MaintenanceOutcome, MaintenanceRecords } from '../../core/store-maintenance.js';
 import { assertion, commit, read, readSet, write } from '../index.js';
+import { moveAttentionForCheck } from '../meta/marks.js';
 
 const OUTCOME_KEY: Readonly<Record<MaintenanceCheck, string>> = { optimize: 'maintenance.optimize', integrity: 'maintenance.integrity' };
 
@@ -52,7 +53,8 @@ interface MaintenanceClaim {
 
 /** Writes a new run's record unless a holder or the cadence blocks it. Answers whether this run holds the record. */
 export async function claimMaintenanceOutcome(db: RelationalStore, record: MaintenanceOutcome, gate: MaintenanceClaim): Promise<boolean> {
-  const [claimed] = await commit(db, claim.bind(OUTCOME_KEY[record.check], JSON.stringify(record), gate.bounded ? 1 : 0, gate.claimedAt, gate.notBefore));
+  const key = OUTCOME_KEY[record.check];
+  const [claimed] = await commit(db, claim.bind(key, JSON.stringify(record), gate.bounded ? 1 : 0, gate.claimedAt, gate.notBefore), moveAttentionForCheck.bind(key, record.runId));
   return claimed.results.length === 1;
 }
 
@@ -64,7 +66,8 @@ export async function recordMaintenanceProgress(db: RelationalStore, record: Mai
 
 /** Records a finished run, only over the record that run created. Answers whether it landed. */
 export async function completeMaintenanceOutcome(db: RelationalStore, record: MaintenanceOutcome): Promise<boolean> {
-  const [replaced] = await commit(db, replace.bind(JSON.stringify(record), OUTCOME_KEY[record.check], record.runId));
+  const key = OUTCOME_KEY[record.check];
+  const [replaced] = await commit(db, replace.bind(JSON.stringify(record), key, record.runId), moveAttentionForCheck.bind(key, record.runId));
   return replaced.results.length === 1;
 }
 

@@ -1,5 +1,6 @@
 /** The reads the checks share within one answer: each is made once, when the first check asks for it. */
 import type { StorageAnswer } from '@goondocks/myco-shared/storage-contract';
+import { readServerUpdates } from '../../db/server-updates/requests.js';
 import { statusMetadata, type StatusMetadata } from '../../db/documents/failure-head.js';
 import { jobFailures, type JobFailureRow } from '../../db/maintenance/job-failures.js';
 import type { ServerEnv } from '../adapters.js';
@@ -19,6 +20,7 @@ export interface SignalReads {
   now: number;
   harnesses(): Promise<HarnessSignals>;
   metadata(): Promise<StatusMetadata>;
+  serverUpdates(): ReturnType<typeof readServerUpdates>;
   repositoriesNotPrepared(): Promise<RepositoryNotPrepared[]>;
   storage(): Promise<StorageAnswer>;
   jobFailures(): Promise<JobFailureRow[]>;
@@ -37,6 +39,7 @@ export function signalReads(env: ServerEnv, now: number): SignalReads {
     env, now,
     harnesses: once(() => provisionedHarnessSignals(env.db, now)),
     metadata: once(() => statusMetadata(env.db)),
+    serverUpdates: once(() => readServerUpdates(env.db, now)),
     repositoriesNotPrepared: once(() => repositoriesNotPrepared(env)),
     storage: once(() => readStorage(env, now)),
     jobFailures: once(() => jobFailures(env.db)),

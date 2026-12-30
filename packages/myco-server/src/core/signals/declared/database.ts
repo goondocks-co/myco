@@ -10,12 +10,16 @@ import type { Declared } from '../contract.js';
 /** How long text may wait for the search index, or its updates keep failing, before the index counts as behind. */
 export const SEARCH_BEHIND_MS = 30 * 60_000;
 
-/** The last finished run of a store check, when it found a problem or did not finish. A new run of it settles nothing until it ends. */
+/**
+ * The last finished run of a store check, when it found a problem or did not finish. One that stopped after it found
+ * something found a problem. A new run of it settles nothing until it ends.
+ */
 function unsettled({ check, support, cadence, running, latest }: MaintenanceCheckStatus): SignalFacts['store_check'][] {
   const last = running ? latest?.previous : latest;
   if (last == null || (last.state !== 'findings' && last.state !== 'failed')) return [];
-  const { state, trigger, startedAt, finishedAt, errorClass, findingCodes, progress } = last;
-  return [{ check, state, trigger, startedAt, finishedAt, errorClass, findingCode: findingCodes?.[0] ?? null, ...(progress === undefined ? {} : { progress }),
+  const { trigger, startedAt, finishedAt, errorClass, findingCodes, progress } = last;
+  const findingCode = findingCodes?.[0] ?? null;
+  return [{ check, state: findingCode === null ? last.state : 'findings', trigger, startedAt, finishedAt, errorClass, findingCode, ...(progress === undefined ? {} : { progress }),
     rerunning: running, scheduled: support.supported && cadence.state === 'on' }];
 }
 

@@ -12,6 +12,6 @@ export function useSignals({ enabled, projectId }: { enabled: boolean; projectId
     queryKey: projectId === undefined ? ['signals'] : ['signals', projectId],
     queryFn: ({ signal }) => fetchJson<SignalsAnswer>(projectId === undefined ? '/api/signals' : `/api/signals?project=${encodeURIComponent(projectId)}`, signal),
     enabled,
-    ...live<SignalsAnswer>({ follows: ['runs', 'sessions', 'fleet', 'attention', 'recovery', 'updates'] }),
+    ...live<SignalsAnswer>({ follows: ['runs', 'sessions', 'fleet', 'attention', 'recovery', 'updates'], until: (answer) => answer?.readAgainAt ?? null }),
   });
 }
