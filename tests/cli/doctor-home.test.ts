@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { run as setup } from '@myco/cli/setup.js';
-import { homeReport, projectReport, refusedHookChecks, useHomeDoctor, type MemberDoctorDeps } from '@myco/cli/member-doctor.js';
+import { homeReport, refusedHookChecks, useHomeDoctor, type MemberDoctorDeps } from '@myco/cli/member-doctor.js';
 import { runMemberVerb } from '@myco/cli/member-dispatch.js';
 import { helpText, MEMBER_USAGE } from '@myco/cli/help.js';
 import { runDrain, runProvision } from '@myco/cli/member.js';
