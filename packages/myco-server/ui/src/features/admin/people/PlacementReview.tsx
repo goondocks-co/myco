@@ -6,7 +6,8 @@ import { ActionLink, Breadcrumbs, Button, Card, Disclosure, EmptyState, ErrorSta
 import { refusalText, useAccessActions, useManagedMembers } from '../../../hooks/use-access';
 import { usePaged } from '../../../hooks/use-paged';
 import { machinePath, MACHINES_ADDRESS, PEOPLE_SETTINGS_PATH, PLAN_SUFFIX, projectPath, SESSIONS_SUFFIX, SETTINGS_PATH, SPORE_SUFFIX } from '../../../routes/nav';
-import { count, placedWords, placementDetail } from '../../today/words';
+import { placedWords, placementDetail } from '../../signals/words';
+import { count } from '../../today/words';
 import { AdminPage, AdminSection, ListRow, RowCard } from '../AdminFrame';
 import { peopleOf, useMemberNames } from '../members';
 import type { MembershipRow, PlacementAnswer, PlacementSource, UnresolvedRow } from '../wire';

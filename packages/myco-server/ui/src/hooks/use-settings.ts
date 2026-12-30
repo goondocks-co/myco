@@ -150,7 +150,7 @@ export function detailedRefusalText(err: unknown): string {
 
 /** One mutation per settings act. A mutation that carries a secret keeps no copy once it has answered. */
 /** The other reads one setting's value changes. */
-const readsMovedBy = (leaf: string): string[] => leaf.startsWith('decisions.') ? ['decision-models'] : leaf === 'storage.plan' ? ['storage', 'attention', 'setup-progress']
+const readsMovedBy = (leaf: string): string[] => leaf.startsWith('decisions.') ? ['decision-models'] : leaf === 'storage.plan' ? ['storage', 'signals', 'setup-progress']
   : leaf === SHARING_TERMS_LEAF ? ['sharing'] : leaf.startsWith('server.update.') ? [SERVER_UPDATE_KEY[0]] : [];
 
 export function useSettingsActions() {
@@ -258,7 +258,7 @@ export function useSettingsActions() {
       mutationFn: (v: { projectId: string; capability: string; enabled: boolean; revision: number }) =>
         putJson<{ applied: true }>(`/api/projects/${encodeURIComponent(v.projectId)}/capabilities/${encodeURIComponent(v.capability)}`, { enabled: v.enabled }, { 'if-match': String(v.revision) }),
       onError: onConflict,
-      onSuccess: () => refresh('capabilities', 'tasks', 'attention', 'setup-progress'),
+      onSuccess: () => refresh('capabilities', 'tasks', 'signals', 'setup-progress'),
     }),
   };
 }
@@ -275,7 +275,7 @@ const repositoryPath = (projectId: string) => `/api/projects/${encodeURIComponen
 /** Everything that reads a Project's repository connection, read again once it changes. */
 const refreshRepository = (client: ReturnType<typeof useQueryClient>, projectId: string) => Promise.all([
   client.invalidateQueries({ queryKey: ['repository', projectId] }),
-  ...['attention', 'setup-progress', 'task-start', 'project-repositories'].map(key => client.invalidateQueries({ queryKey: [key] })),
+  ...['signals', 'setup-progress', 'task-start', 'project-repositories'].map(key => client.invalidateQueries({ queryKey: [key] })),
 ]);
 
 export function useRepositoryActions(projectId: string) {
@@ -312,7 +312,7 @@ export function useRepositoryRemote(projectId: string, enabled: boolean) {
 
 /** Everything a new repository connection changes. */
 const refreshConnections = (client: ReturnType<typeof useQueryClient>) => Promise.all([client.invalidateQueries({ queryKey: [GITHUB_APP_KEY] }), client.invalidateQueries({ queryKey: ['repository'] }),
-  ...['attention', 'setup-progress', 'task-start', 'project-repositories'].map(key => client.invalidateQueries({ queryKey: [key] }))]);
+  ...['signals', 'setup-progress', 'task-start', 'project-repositories'].map(key => client.invalidateQueries({ queryKey: [key] }))]);
 
 /**
  * One pass over the Projects an administrator joined, after `after`, connecting each to the one repository its remotes

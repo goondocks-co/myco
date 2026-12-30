@@ -1,21 +1,19 @@
-import type { StorageNotice, StorageSummary } from '@goondocks/myco-shared/storage-contract';
-import type { connectRefusal, DecisionHold, DecisionProvider, JobArea } from '@goondocks/myco-shared/vocabulary';
+import type { OutcomeKind } from '@goondocks/myco-shared/signals';
+import type { connectRefusal } from '@goondocks/myco-shared/vocabulary';
 import { type UncapturedReason } from '@goondocks/myco-shared/member-protocol';
-import type { RunPayer, RunnerSignInSource } from '@goondocks/myco-shared/runner-fleet';
-import type { PassedAgent } from '@goondocks/myco-shared/agent-work';
+import type { RunPayer } from '@goondocks/myco-shared/runner-fleet';
+import type { RepositoryFailure } from '@goondocks/myco-shared/repository';
 import type { ExecutionProfile } from '@goondocks/myco-shared/execution-profile';
 import type { RecordedIdentity, CostProvenance } from '@goondocks/myco-shared/worker-usage';
-import type { RepositoryFailure } from '@goondocks/myco-shared/repository';
-import type { DeploymentTarget, QuickJobsHold } from '@goondocks/myco-shared/settings-contract';
 
 export type { CaptureRow, MachineHarnessHealth } from '../../lib/api';
 
 /**
- * The shapes Today reads off the wire: `/api/work`, `/api/attention`,
+ * The shapes Today reads off the wire: `/api/work`,
  * `/api/uncaptured` and its connect, the `capture` rows of `/api/status`, and
  * the fields it reads of a session and a spore listed across Projects.
  *
- * The server's own declarations (`read/work.ts`, `core/attention.ts`,
+ * The server's own declarations (`read/work.ts`,
  * `read/capture.ts`, `read/catalog/sessions.ts`, `core/spores.ts`) pull in the server's
  * runtime modules, which this dashboard's build does not carry, so the shapes
  * are declared here and held to the server's by
@@ -23,7 +21,7 @@ export type { CaptureRow, MachineHarnessHealth } from '../../lib/api';
  */
 
 /** What an outcome task produces. */
-export type OutcomeKind = 'learn' | 'title' | 'map' | 'seed' | 'card' | 'spore-curation' | 'plan-curation';
+export type { OutcomeKind };
 
 export type Range = readonly [number, number] | null;
 
@@ -104,57 +102,6 @@ export interface WorkAnswer {
   /** Each Project's current code map, whatever the window. */
   maps: WorkMap[];
   upkeep: Upkeep;
-}
-
-/** One thing an administrator should act on: a kind, a tone and the numbers its words need. */
-export type AttentionItem =
-  | { kind: 'repository_preparation_failed'; tone: 'warn'; projectId: string; runId: string; failure: RepositoryFailure; failures: number; /** When it is next due; null while Myco starts no work by itself. */ retryAt: number | null; latestAt: number; task: string; backoff: boolean; retrying: boolean }
-  | { kind: 'repository_missing'; tone: 'warn'; projectId: string; codeMap?: boolean }
-  | { kind: 'backup_overdue'; tone: 'warn'; lastBackupAt: number | null; intervalHours: number }
-  | ({ kind: 'storage_filling'; tone: 'warn' | 'bad' } & StorageNotice)
-  | { kind: 'outcome_failed'; tone: 'bad'; projectId: string; outcome: OutcomeKind; task: string; failures: number; since: number; latestAt: number; runId: string; reason: string; retrying: boolean; interruptionMachine?: string | null; interruptionCode?: string }
-  | { kind: 'runs_without_audit'; tone: 'warn'; projectId: string; runs: number; closed: number; since: number; latestAt: number; runId: string }
-  | { kind: 'search_index_behind'; tone: 'warn'; pendingBlobs: number; pendingSince: number | null; failedUpdates: number; failingSince: number | null; lastSuccessAt: number | null }
-  | { kind: 'transcripts_stopped'; tone: 'warn'; projectId: string; transcripts: number; latestAt: number | null; reasons: Record<string, number>; latestDiagnostic?: {
-    branch: 'foreign_session_record' | 'malformed_lines' | 'event_not_stored' | 'no_progress' | 'event_refused' | 'blob_absent' | 'record_too_large' | 'scheme_unread' | 'scheme_conflict' | 'record_kind_undeclared' | 'record_source_invalid' | 'record_identity_scheme_unsupported';
-    subreason?: 'kind_unsupported' | 'inline_body_required' | 'unpaired_surrogate' | 'payload_invalid' | 'incomplete_tail';
-    offset: number;
-    lineKind: string;
-  } }
-  | { kind: 'records_set_aside'; tone: 'warn'; sessions: number; invalidJsonRecords: number; newest: Array<{ projectId: string; sessionId: string; title: string | null }> }
-  | { kind: 'runs_held_for_capability'; tone: 'warn'; capability: string; runs: number; since: number }
-  | { kind: 'no_worker'; tone: 'bad'; runs: number; since: number | null; lastContactAt: number | null }
-  | { kind: 'agent_work_stopped'; tone: 'bad'; tasks: string[]; runs: number; since: number; runners: Array<{ id: string; name: string; passed: PassedAgent[] }> }
-  | { kind: 'agent_took_over'; tone: 'warn'; runnerId: string; runnerName: string; from: string; to: string; reason: string; words: string; since: number | null; runs: number; tasks: string[]; payer: RunnerSignInSource | null;
-    /** The names of the login that can't work and of the one that took over: the same agent can hold both. */
-    fromLogin: string; toLogin: string }
-  | { kind: 'access_key_expiring'; tone: 'warn'; grantId: string; projectId: string; label: string | null; expiresAt: number }
-  | { kind: 'run_body_stuck'; tone: 'warn'; bodies: Array<{ projectId: string; runId: string; kind: string; item: number; failures: number; error: string; since: number }>; hasMore: boolean }
-  | { kind: 'member_naming_failed'; tone: 'warn'; members: Array<{ memberId: string; errorClass: string; failures: number; lastFailedAt: number }>; hasMore: boolean }
-  | { kind: 'people_placed'; tone: 'warn'; generation: number; people: number; projects: number; unresolved: number; endedSignIns: number; endedCodes: number }
-  | { kind: 'people_in_no_project'; tone: 'warn'; people: number }
-  | { kind: 'person_held'; tone: 'warn'; memberId: string; memberLabel: string | null; projectId: string; projectName: string; since: number; latestAt: number }
-  | { kind: 'job_failing'; tone: 'warn'; affects: JobArea; jobs: string[]; reason: string; failures: number; since: number; latestAt: number }
-  | { kind: 'stored_files_failing'; tone: 'bad'; /** What this server runs on. */ target: DeploymentTarget; reason: string; since: number; latestAt: number }
-  | { kind: 'schema_mismatch'; tone: 'bad'; expected: number; found: number | null }
-  | { kind: 'unreadable_secrets'; tone: 'bad'; slots: string[]; paused: string; action: string }
-  | { kind: 'quick_jobs_held'; tone: 'warn'; hold: QuickJobsHold }
-  | { kind: 'decision_provider_held'; tone: 'warn'; provider: DecisionProvider; reason: DecisionHold; answering: DecisionProvider | null; since: number | null; needsKey: boolean }
-  | { kind: 'harness_needs_repair'; tone: 'bad'; machineId: string; machineName: string | null; harness: string; state: 'binary_missing' | 'unwritable' | 'trust_required' | 'repair_failed'; action: string; since: number }
-  | { kind: 'harness_capture_silent'; tone: 'warn'; machineId: string; machineName: string | null; harness: string; lastCapturedAt: number; lastMachineActivityAt: number };
-
-export type AttentionKind = AttentionItem['kind'];
-
-/** Whether Myco tries an item again by itself: it belongs with Myco's work as stuck or failing, not in "Needs you". */
-export const retrying = (item: AttentionItem): boolean => 'retrying' in item && item.retrying === true;
-
-/** `GET /api/attention`. */
-export interface AttentionAnswer {
-  items: AttentionItem[];
-  /** The rules whose facts could not be read, so their absence from `items` says nothing. */
-  unavailable: AttentionKind[];
-  /** The database against its limit, from the same read as its item; null when it could not be read, or for one project. */
-  storage: StorageSummary | null;
 }
 
 /** Why a member's machine is not capturing a repository: outside its folders, no remote, or refused by the server. */

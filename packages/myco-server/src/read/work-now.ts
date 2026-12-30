@@ -43,7 +43,7 @@ import { projectsLastActivity } from '../db/sessions/statistics.js';
 import { TASK_SCHEDULE } from '../core/jobs.js';
 import { ADVANCING_STAGES, type RecoveryProducerStatus } from '../core/recovery-producer.js';
 import { within } from '../core/recovery-inventory.js';
-import { OUTCOME_LOOKBACK_MS } from '../core/attention-state.js';
+import { OUTCOME_LOOKBACK_MS } from '../constants.js';
 import { once } from '../core/once.js';
 import { viewerScope, type ViewerRole } from '../core/viewer-scope.js';
 

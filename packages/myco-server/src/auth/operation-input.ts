@@ -116,7 +116,7 @@ export function selectorsOf(declaration: AuthorizationDeclaration, principal: Pr
       return ids.length ? { ...selectors, selection: { ids } } : selectors;
     }
     case 'oneOrServer': {
-      if (source.selector === 'attention') {
+      if (source.selector === 'signals') {
         const ids = query?.getAll('project') ?? [];
         if (ids.length > 1) return deny('malformed', 'name one project');
         return ids.length ? one(ids[0]!) : selectors;

@@ -9,7 +9,7 @@ import { ingestEvent } from './helpers/capture.js';
 import { SESSION_END_SETTLE_MS } from '@myco-server-worker/constants.js';
 import { TRANSCRIPT_IDLE_MS } from '@myco-server-worker/ingest/parse.js';
 import { listTranscripts } from '@myco-server-worker/read/transcript.js';
-import { readAttention } from '@myco-server-worker/core/attention.js';
+import { readSignals } from '@myco-server-worker/core/signals/answer.js';
 import { sha256HexOf, utf8 } from '@myco-server-worker/hash.js';
 import { registerBlob } from './helpers/d1.js';
 import { asOwner, MEMBER_SUB, OWNER_ENV, ownerCookie, seedMemberRoleAccount } from './helpers/owner.js';
@@ -74,9 +74,9 @@ describe('records read and not shown', () => {
     }), env);
     expect(viewer.status).toBe(200);
     expect(await viewer.json()).not.toHaveProperty('setAside');
-    const answer = await readAttention(e.serverEnv as never, NOW);
+    const answer = await readSignals(e.serverEnv as never, NOW);
     expect(answer.items.filter(item => item.kind === 'records_set_aside')).toEqual([
-      { kind: 'records_set_aside', tone: 'warn', sessions: 1, invalidJsonRecords: 2, newest: [{ projectId: 'proj_1', sessionId: SESSION, title: null }] },
+      { kind: 'records_set_aside', tone: 'info', affects: 'sessions', standing: 'noted', sessions: 1, invalidJsonRecords: 2, newest: [{ projectId: 'proj_1', sessionId: SESSION, title: null }] },
     ]);
   });
 
@@ -91,7 +91,7 @@ describe('records read and not shown', () => {
     const settledAt = endedAt + SESSION_END_SETTLE_MS;
     await publishFixtureDocuments(e.serverEnv, settledAt);
     expect(await transcript()).toMatchObject([{ parsedOffset: utf8(prompt).length, parseError: 'parse' }]);
-    expect((await readAttention(e.serverEnv, settledAt)).items).toContainEqual(expect.objectContaining({
+    expect((await readSignals(e.serverEnv, settledAt)).items).toContainEqual(expect.objectContaining({
       kind: 'transcripts_stopped', transcripts: 1,
       latestDiagnostic: { branch: 'malformed_lines', subreason: 'incomplete_tail', offset: utf8(prompt).length, lineKind: 'unknown' },
     }));

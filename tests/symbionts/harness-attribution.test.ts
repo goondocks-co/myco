@@ -1,5 +1,5 @@
 import { memberRig } from '../member/helpers/server.js';
-import { readAttention } from '@myco-server-worker/core/attention.js';
+import { readSignals } from '@myco-server-worker/core/signals/answer.js';
 import { parseProvisionedHarnessReport } from '@myco-server-worker/core/harness-health.js';
 import { beforeEach, afterEach, expect, it, spyOn } from 'bun:test';
 import fs from 'node:fs';
@@ -118,7 +118,7 @@ it('A-old/B-recent and the reverse reach independent health checks; known sessio
     await reportHarnesses({ serverUrl: routes[0].entry.serverUrl, ready: [], harnesses: [{ id: 'claude-code', provisioned: true, state: 'ready' }] }, home, Date.now() + 10000, {
       now: () => NOW, fetch: async (input, init) => rigs[String(input).startsWith(routes[0].entry.serverUrl) ? 0 : 1].fetch(input, init),
     });
-    return Promise.all(rigs.map(async r => (await readAttention(r.env.serverEnv, NOW)).items.filter(item => item.kind === 'harness_capture_silent')));
+    return Promise.all(rigs.map(async r => (await readSignals(r.env.serverEnv, NOW)).items.filter(item => item.kind === 'harness_capture_silent')));
   };
   file(A, NOW - 2 * 86400000); file(B, NOW);
   const first = await report(); expect(first[0]).toEqual([]); expect(first[1]).toHaveLength(1);

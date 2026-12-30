@@ -2,24 +2,25 @@ import { RunTaskConfirm } from '../work/RunTask';
 import { useState, type ReactNode } from 'react';
 import { ActionLink, Button, Card, Disclosure, HealthDot, errorWords, Skeleton, ReadState } from '../../design';
 import { settingsRefusalText, useCapabilities, useSettingsActions } from '../../hooks/use-settings';
-import { ConnectDialog, connectedWords, loneRepositories, RemotelessGroup, remotelessGroups, remotelessOf, remotelessTitle, RepositoryGroup, RepositoryItem, repositoriesTitle, type ConnectTarget, type RestOfWaiting } from './Repositories';
-import { needsItems, serverItemKey, serverItemWords, type ServerItemsRead } from './server-items';
+import { ConnectDialog, connectedWords, loneRepositories, RemotelessGroup, remotelessGroups, remotelessOf, remotelessTitle, RepositoryGroup, RepositoryItem, repositoriesTitle, type ConnectTarget, type RestOfWaiting } from '../today/Repositories';
 import { addRefusalText, refusalText, useAccessActions } from '../../hooks/use-access';
 import { useTaskDescriptions } from '../../hooks/use-tasks';
 import type { AgentsList } from '@goondocks/myco-shared/agents-list';
 import { takenOverLogin } from '../admin/agents/words';
 import { CAPABILITY_WORDS } from '../admin/project/Capabilities';
-import { retrying, type AttentionAnswer, type AttentionItem, type UncapturedGroup, type UncapturedList, type UncapturedRemoteless, type UncapturedRootItem } from './wire';
-import { ATTENTION_CHECKS, attentionWords, listed, unknownItem, repositoryWords, type Decline, type NeedsYouWords } from './words';
+import type { Signal, SignalsAnswer, SignalTone } from '@goondocks/myco-shared/signals';
+import type { UncapturedGroup, UncapturedList, UncapturedRemoteless, UncapturedRootItem } from '../today/wire';
+import { listed, repositoryWords } from '../today/words';
+import { SIGNAL_CHECKS, signalWords, type Decline, type NeedsYouWords } from './words';
 
-const TONE_LABEL = { warn: 'Needs attention', bad: 'Failing' } as const;
+const TONE_LABEL = { info: 'Worth knowing', warn: 'Needs attention', bad: 'Failing' } as const;
 
 /** One thing that needs an administrator: a dot, the problem in one line, the detail in one more, and one way to act. */
-export function NeedsYouItem({ tone, words }: { tone: AttentionItem['tone']; words: NeedsYouWords }) {
+export function NeedsYouItem({ tone, words }: { tone: SignalTone; words: NeedsYouWords }) {
   const [retrying, setRetrying] = useState(false);
   return (
     <li className="flex gap-s3 border-t border-line pt-s3 first:border-t-0 first:pt-0" data-needs-you-item={tone}>
-      <span className="flex h-lh shrink-0 items-center t-body"><HealthDot tone={tone} label={TONE_LABEL[tone]} /></span>
+      <span className="flex h-lh shrink-0 items-center t-body"><HealthDot tone={tone === 'info' ? 'faint' : tone} label={TONE_LABEL[tone]} /></span>
       <div className="flex min-w-0 flex-col gap-s1">
         <p className="t-body font-medium text-ink">{words.title}</p>
         {words.detail !== '' && <p className="t-small text-muted">{words.detail}</p>}
@@ -59,18 +60,8 @@ function HeldPerson(held: { memberId: string; projectId: string }) {
 /** The way to say no to an item: a link to the setting that raises it, or a capability turned off for its project here. */
 function DeclineControl({ decline }: { decline: Decline }) {
   if ('to' in decline) return <ActionLink to={decline.to}>{decline.label} →</ActionLink>;
-  if ('dismiss' in decline) return <Dismiss generation={decline.dismiss} />;
   if ('turnOff' in decline) return <TurnOff label={decline.label} {...decline.turnOff} />;
   return <TurnOffTask {...decline.turnOffTask} />;
-}
-
-/** Says one placement of people in projects is reviewed; its item leaves once the list is read again. */
-function Dismiss({ generation }: { generation: number }) {
-  const { dismissPlacement } = useAccessActions();
-  return <>
-    <Button size="sm" variant="ghost" pending={dismissPlacement.isPending} onClick={() => dismissPlacement.mutate(generation)}>Dismiss</Button>
-    {dismissPlacement.error !== null && <p role="alert" className="t-small text-bad">{refusalText(dismissPlacement.error)}</p>}
-  </>;
 }
 
 /** Turns off, for one project, the capability that gates a failing task, named for that capability; nothing for a task none gates. */
@@ -119,13 +110,11 @@ export interface NeedsYouProps {
   title?: string;
   /** Whether the viewer is asked about the server's own health: an admin is, any other member is not. */
   admin: boolean;
-  answer: AttentionAnswer | undefined;
+  answer: SignalsAnswer | undefined;
   pending: boolean;
   error: unknown;
   onRetry: () => void;
   repositories: RepositoriesRead;
-  /** What the dashboard reads beside the attention answer: store checks, automatic backups and server updates; an admin's alone. */
-  server: ServerItemsRead;
   /** Who does Myco's work, read only while an item says it moved, for what the login is. */
   agents: AgentsList | undefined;
   /** The projects a repository can be connected to. */
@@ -136,40 +125,33 @@ export interface NeedsYouProps {
 
 interface Row {
   key: string;
-  tone: AttentionItem['tone'];
+  tone: SignalTone;
   title: string;
   render: (connect: (item: UncapturedRootItem) => void) => ReactNode;
 }
 
+/** The signals a person has a step to take for; the server says which. */
+export const needsPerson = (answer: SignalsAnswer | undefined): Signal[] => (answer?.items ?? []).filter((item) => item.standing === 'needs_person');
+
 /**
- * How many things need the viewer: each attention item, each item read beside it, and the repositories their machines
- * are not capturing as one. The Needs you list and the count beside Health in the nav both say this number.
+ * How many things need the viewer: each signal with a step for them, and the repositories their machines are not
+ * capturing as one. The Needs you list and the count beside Health in the nav both say this number.
  */
-export function needsYouCount(answer: AttentionAnswer | undefined, repositories: readonly UncapturedRootItem[] | undefined, server: ServerItemsRead['items'] = []): number {
-  const items = needsItems(needsPerson(answer), server);
-  return items.attention.length + items.server.length + ((repositories?.length ?? 0) > 0 ? 1 : 0);
-}
+export const needsYouCount = (answer: SignalsAnswer | undefined, repositories: readonly UncapturedRootItem[] | undefined): number =>
+  needsPerson(answer).length + ((repositories?.length ?? 0) > 0 ? 1 : 0);
 
-/** The attention items a person must act on: those Myco still tries again by itself are Myco's work, stuck or failing. One this page does not know is always shown. */
-export const needsPerson = (answer: AttentionAnswer | undefined): AttentionItem[] => (answer?.items ?? []).filter((item) => !retrying(item) || unknownItem(item));
-
-function rowsOf({ admin, answer, repositories, server, agents, now, projectName }: NeedsYouProps): Row[] {
-  const items = needsItems(needsPerson(answer), server.items);
+function rowsOf({ admin, answer, repositories, agents, now, projectName }: NeedsYouProps): Row[] {
   const seen = new Map<string, number>();
-  const attention = items.attention.map((item): Row => {
-    const words = attentionWords(item, now, projectName, (moved) => takenOverLogin(agents, moved));
-    // An item keeps its row, and what was done on it, when another leaves the list: its kind, project, person and task, or what it affects, name it.
-    const named = `${item.kind}:${'projectId' in item ? item.projectId : ''}:${'memberId' in item ? item.memberId : ''}${'task' in item ? item.task : ''}${'affects' in item ? item.affects : ''}`;
+  const signals = needsPerson(answer).map((item): Row => {
+    const words = signalWords(item, now, projectName, (moved) => takenOverLogin(agents, moved));
+    // An item keeps its row, and what was done on it, when another leaves the list: its kind, project, person and task, or its check, name it.
+    const named = `${item.kind}:${'projectId' in item ? item.projectId : ''}:${'memberId' in item ? item.memberId : ''}${'task' in item ? item.task : ''}${'check' in item ? item.check : ''}`;
     const nth = seen.get(named) ?? 0;
     seen.set(named, nth + 1);
     const key = `${named}:${nth}`;
     return { key, tone: item.tone, title: words.title, render: () => <NeedsYouItem key={key} tone={item.tone} words={words} /> };
   });
-  const read = items.server.map((item): Row => {
-    const words = serverItemWords(item);
-    return { key: serverItemKey(item), tone: item.tone, title: words.title, render: () => <NeedsYouItem key={serverItemKey(item)} tone={item.tone} words={words} /> };
-  });
-  return [...attention, ...read, ...waitingRows({ items: repositories.items ?? [], groups: repositories.groups ?? [], remoteless: repositories.remoteless ?? [], waiting: repositories.waiting ?? { repositories: 0, losing: 0 } }, repositories.rest, now, admin)];
+  return [...signals, ...waitingRows({ items: repositories.items ?? [], groups: repositories.groups ?? [], remoteless: repositories.remoteless ?? [], waiting: repositories.waiting ?? { repositories: 0, losing: 0 } }, repositories.rest, now, admin)];
 }
 
 /** One repository, or one machine's folders with no git remote, is its own line; more are one line that opens to each, so a machine with many never floods the list. */
@@ -188,9 +170,9 @@ function waitingRows(waiting: UncapturedList, rest: RestOfWaiting, now: number, 
 
 /** What could not be read, and what is still being read, in quiet lines, so a short list is never taken for all clear. */
 function Unchecked({ props }: { props: NeedsYouProps }) {
-  const names = [...new Set([...(props.answer?.unavailable ?? []).map((kind) => ATTENTION_CHECKS[kind] ?? 'something newer than this page'), ...props.server.unchecked])];
+  const names = [...new Set((props.answer?.unavailable ?? []).map(({ kind }) => SIGNAL_CHECKS[kind] ?? 'something newer than this page'))];
   if (props.repositories.error) names.push('repositories');
-  const checking = [...(props.admin && props.pending ? ['the server’s own checks'] : []), ...(props.admin ? props.server.checking : []), ...(props.repositories.pending ? ['repositories'] : [])];
+  const checking = [...(props.admin && props.pending ? ['the server’s own checks'] : []), ...(props.repositories.pending ? ['repositories'] : [])];
   return <>
     {names.length > 0 && <p className="t-small text-muted">Couldn’t check {listed(names)} just now.</p>}
     {checking.length > 0 && <p role="status" className="t-small text-muted">Still checking {listed(checking)}…</p>}
@@ -235,8 +217,7 @@ function Connected({ words }: { words: string | null }) {
  * any read answers, its rows show and the rest are named as still being checked, so the list and the count beside
  * Health always say the same.
  */
-const waiting = ({ admin, pending, repositories, server }: NeedsYouProps): boolean =>
-  repositories.pending && (!admin || (pending && server.items.length === 0));
+const waiting = ({ admin, pending, repositories }: NeedsYouProps): boolean => repositories.pending && (!admin || pending);
 
 /**
  * Whether there is anything to show the viewer at all: an admin always has the panel; a member their repositories, or
@@ -252,13 +233,13 @@ function ReadChecks({ props }: { props: NeedsYouProps }) {
     {props.admin && Boolean(props.error) && <ReadState data={props.answer} pending={false} error={props.error} onRetry={props.onRetry} label="what needs you">{() => null}</ReadState>}
     {Boolean(props.repositories.error) && <ReadState data={props.repositories.items} pending={false} error={props.repositories.error} onRetry={props.onRetry} label="repositories">{() => null}</ReadState>}
     <Unchecked props={props} />
-    {((props.answer?.unavailable.length ?? 0) > 0 || props.server.unchecked.length > 0) && <Button size="sm" variant="ghost" onClick={props.onRetry}>Retry</Button>}
+    {(props.answer?.unavailable.length ?? 0) > 0 && <Button size="sm" variant="ghost" onClick={props.onRetry}>Retry</Button>}
   </>;
 }
 
 function EmptyChecks({ props, connected, dialog, phone = false }: { props: NeedsYouProps; connected: string | null; dialog: ReactNode; phone?: boolean }) {
-  const reading = (props.admin && (props.pending || props.server.checking.length > 0)) || props.repositories.pending;
-  const incomplete = (props.admin && Boolean(props.error)) || Boolean(props.repositories.error) || (props.answer?.unavailable.length ?? 0) > 0 || props.server.unchecked.length > 0;
+  const reading = (props.admin && props.pending) || props.repositories.pending;
+  const incomplete = (props.admin && Boolean(props.error)) || Boolean(props.repositories.error) || (props.answer?.unavailable.length ?? 0) > 0;
   const heading = incomplete ? 'Some checks could not be read' : reading ? 'Still checking' : 'Nothing needs you';
   return <Card data-needs-you="" className={phone ? 'flex flex-col gap-s2 px-s4 py-s3' : 'flex flex-col gap-s2'}>
     <div className="flex items-center gap-s3">
@@ -295,7 +276,7 @@ export function NeedsYouPanel(props: NeedsYouProps) {
     <Card className="flex flex-col gap-s3" data-needs-you="">
       <div className="flex items-baseline gap-s2">
         <h2 className="t-h2 text-ink">{props.title ?? 'Needs you'}</h2>
-        <span className="t-small text-muted">{needsYouCount(props.answer, props.repositories.items, props.server.items)}</span>
+        <span className="t-small text-muted">{needsYouCount(props.answer, props.repositories.items)}</span>
       </div>
       <ReadChecks props={props} />
       <Connected words={connecting.done} />

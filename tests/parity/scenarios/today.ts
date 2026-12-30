@@ -42,10 +42,10 @@ export const today: ParityScenario = {
     expect(work.body.upkeep).toMatchObject({ task: 'embedding-reconcile' });
     const status = await read('/api/status'); expect(status.status).toBe(200);
     expect(status.body.capture.some((row: any) => row.projectId === target.projectId && row.agent === 'claude-code' && row.machineId === joined.machineId)).toBe(true);
-    expect(await read('/api/attention')).toMatchObject({ status: 403, body: { error: 'not_admin' } });
-    const needs = await owner(target, '/api/attention'); expect(needs.status).toBe(200);
+    expect(await read('/api/signals')).toMatchObject({ status: 403, body: { error: 'not_admin' } });
+    const needs = await owner(target, '/api/signals'); expect(needs.status).toBe(200);
     expect(Array.isArray(needs.body.items)).toBe(true);
-    expect(needs.body.unavailable.filter((kind: string) => kind !== 'backup_overdue')).toEqual([]);
+    expect(needs.body.unavailable.filter(({ kind }: { kind: string }) => kind !== 'backup_overdue' && kind !== 'backup_failed')).toEqual([]);
     expect(needs.body.items.filter((item: any) => item.kind === 'schema_mismatch')).toEqual([]);
     await dispatch(target, 'vault-seed', { fresh: true });
     expect((await read(`/api/work?project=${target.projectId}`)).body.summary.find((row: any) => row.kind === 'seed')).toMatchObject({ runs: { queued: 1 }, failure: null });

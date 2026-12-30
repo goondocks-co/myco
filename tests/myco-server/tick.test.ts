@@ -15,7 +15,8 @@ import {
 import { STALE_RUN_ERROR } from '@myco-server-worker/core/reader-codes.js';
 import { SERVER_JOBS, SESSION_PACK_JOB, TELEMETRY_JOB } from '@myco-server-worker/core/jobs.js';
 import { POWER_THRESHOLDS, runTick, tickPacer, WAKE_INTERVALS } from '@myco-server-worker/core/tick.js';
-import { JOB_FAILING_MS, readAttention } from '@myco-server-worker/core/attention.js';
+import { readSignals } from '@myco-server-worker/core/signals/answer.js';
+import { JOB_FAILING_MS } from '@myco-server-worker/core/signals/declared/server.js';
 import { seedCredential } from './helpers/d1.js';
 import { sqliteEnv } from './helpers/fixtures.js';
 import { changingAtStatement, failingStatement } from './helpers/store-faults.js';
@@ -131,13 +132,13 @@ describe('run-stale-sweep', () => {
     f.seedSession('s1', NOW - POWER_THRESHOLDS.sleepMs);
     const broken: ServerEnv = { ...f.env, db: failingStatement(f.env.db, 'runs.retireEligible', { error: () => new Error('nope: the words of a session') }).store };
     const kept = () => f.sqlite.query('SELECT * FROM job_failures').all();
-    const items = async (now: number) => (await readAttention(f.env, now)).items.filter((item) => item.kind === 'job_failing');
+    const items = async (now: number) => (await readSignals(f.env, now)).items.filter((item) => item.kind === 'job_failing');
     const last = NOW + JOB_FAILING_MS;
     for (const at of [NOW, NOW + 60_000, NOW + 120_000]) await runTick(broken, at);
     expect(await items(NOW + 120_000)).toEqual([]);
     await runTick(broken, last);
     expect(kept()).toEqual([{ job: 'agent-run-retention', failures: 4, first_failed_at: NOW, last_failed_at: last, reason: 'Error:unknown' }]);
-    expect(await items(last)).toEqual([{ kind: 'job_failing', tone: 'warn', affects: 'cleanup', jobs: ['agent-run-retention'], reason: 'Error:unknown', failures: 4, since: NOW, latestAt: last }]);
+    expect(await items(last)).toEqual([{ kind: 'job_failing', tone: 'warn', affects: 'database', standing: 'repairing', area: 'cleanup', jobs: ['agent-run-retention'], reason: 'Error:unknown', failures: 4, since: NOW, latestAt: last }]);
     await runTick(f.env, last + 60_000);
     expect({ kept: kept(), items: await items(last + 60_000) }).toEqual({ kept: [], items: [] });
   });

@@ -8,7 +8,7 @@ import { RUNNERS_KEY } from './use-fleet';
 
 const AGENTS_KEY = ['agents-list'] as const;
 /** The reads that say who does the work, or what a login is used for, beside the list itself. */
-const MOVED_BY_LIST = [AGENTS_KEY, RUNNERS_KEY, ['attention'], ['settings'], ['secrets'], ['tasks']] as const;
+const MOVED_BY_LIST = [AGENTS_KEY, RUNNERS_KEY, ['signals'], ['settings'], ['secrets'], ['tasks']] as const;
 
 /** Who does Myco's work, in order, with every login and how each entry stands on each runner: `GET /api/agents`, administrators only. */
 export function useAgentsList(options: { enabled?: boolean } = {}) {

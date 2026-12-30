@@ -1,6 +1,6 @@
 import { inFlightRun, liveRun, runStatus } from '@goondocks/myco-shared/vocabulary';
 import { BudgetLine } from './BudgetLine';
-import { RepositoryNotice } from '../today/RepositoryNotice';
+import { RepositoryNotice } from '../signals/RepositoryNotice';
 import { WorkTabs } from './WorkTabs';
 import { PageHeader } from '../admin/AdminFrame';
 import { Fragment, useState, type ReactNode } from 'react';

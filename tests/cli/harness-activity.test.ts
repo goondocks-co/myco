@@ -10,13 +10,13 @@ import { harnessRanAt, reportHarnesses, keepCurrent } from '@myco/cli/member-kee
 import { WorkerSessionEvidence } from '@myco/symbionts/worker-session-evidence.js';
 import { withWorkerActivity } from '@myco/runner/drivers/worker-activity.js';
 import { provisionGlobally } from '@myco/cli/member.js';
-import { attentionWords } from '../../packages/myco-server/ui/src/features/today/words.js';
+import { signalWords } from '../../packages/myco-server/ui/src/features/signals/words.js';
 import { HARNESS_DEPLOYMENT_ACTIVITY_FEATURE, HARNESS_HEALTH_FEATURE } from '@goondocks/myco-shared/harness-health';
 import { REGISTRY_VERSION, writeRegistryEntry } from '@myco/member/registry.js';
 import { updateSessionState } from '@myco/member/session-state.js';
 import { updateProjectContext } from '@myco/member/context-cache.js';
 import { spoolDirFor, MemberSpool } from '@myco/member/spool.js';
-import { readAttention } from '@myco-server-worker/core/attention.js';
+import { readSignals } from '@myco-server-worker/core/signals/answer.js';
 import { memberRig } from '../member/helpers/server.js';
 
 const USER = '11111111-1111-1111-1111-111111111111';
@@ -226,7 +226,7 @@ it('worker records and model-listing database writes stay quiet through the real
   const report = async () => {
     const ranAt = harnessRanAt(manifest, mycoHome);
     await reportHarnesses({ serverUrl: entry.serverUrl, ready: ['OpenCode'], harnesses: [{ id: 'opencode', provisioned: true, state: 'ready', ...(ranAt === undefined ? {} : { ranAt }) }] }, mycoHome, Date.now() + 30_000, { entry, fetch: rig.fetch });
-    return (await readAttention(rig.env.serverEnv, NOW)).items.filter((item) => item.kind === 'harness_capture_silent');
+    return (await readSignals(rig.env.serverEnv, NOW)).items.filter((item) => item.kind === 'harness_capture_silent');
   };
   expect(await report()).toEqual([]);
   session(db, USER, NOW);
@@ -248,9 +248,9 @@ it('unreadable OpenCode activity reaches Health as cannot tell, and recovery res
   const result = keepCurrent(mycoHome, { binaryFound: () => true })!;
   expect(result.harnesses).toContainEqual(expect.objectContaining({ id: 'opencode', state: 'repair_failed', action: "Can't tell whether OpenCode ran for this Deployment; run myco doctor to check session access and capture routing" }));
   await reportHarnesses(result, mycoHome, Date.now() + 30_000, { entry, fetch: rig.fetch });
-  const health = await readAttention(rig.env.serverEnv, NOW);
+  const health = await readSignals(rig.env.serverEnv, NOW);
   const item = health.items.find((item) => item.kind === 'harness_needs_repair' && item.harness === 'opencode')!;
-  expect(attentionWords(item, NOW, () => null).detail).toContain("Can't tell whether OpenCode ran");
+  expect(signalWords(item, NOW, () => null).detail).toContain("Can't tell whether OpenCode ran");
   expect(health.items.some((item) => item.kind === 'harness_capture_silent')).toBe(false);
   const db = sessionStore();
   try {
@@ -258,6 +258,6 @@ it('unreadable OpenCode activity reaches Health as cannot tell, and recovery res
     const recovered = keepCurrent(mycoHome, { binaryFound: () => true })!;
     expect(recovered.harnesses).toContainEqual(expect.objectContaining({ id: 'opencode', state: 'ready', ranAt: NOW }));
     await reportHarnesses(recovered, mycoHome, Date.now() + 30_000, { entry, fetch: rig.fetch });
-    expect((await readAttention(rig.env.serverEnv, NOW)).items).toContainEqual(expect.objectContaining({ kind: 'harness_capture_silent', harness: 'opencode' }));
+    expect((await readSignals(rig.env.serverEnv, NOW)).items).toContainEqual(expect.objectContaining({ kind: 'harness_capture_silent', harness: 'opencode' }));
   } finally { db.close(); }
 });

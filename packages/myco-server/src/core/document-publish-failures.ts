@@ -1,10 +1,8 @@
 import { commit } from '../db/index.js';
 import { documentPassFailure, publicationFailureHead } from '../db/documents/failure-head.js';
+import { OUTCOME_LOOKBACK_MS } from '../constants.js';
 import type { RelationalStore } from './adapters.js';
 import { MAX_ID_CHARS, PROJECT_ID_MAX_LENGTH } from '@goondocks/myco-shared/member-protocol';
-
-/** The inactivity window for recent attention evidence. */
-export const OUTCOME_LOOKBACK_MS = 7 * 24 * 60 * 60 * 1000;
 
 /** The latest session whose document pass failed, and the failure's server code. */
 interface DocumentPublishFailureSample {

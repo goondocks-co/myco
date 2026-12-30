@@ -5,7 +5,7 @@
  */
 import type { UpdateConflict, UpdateReason } from '@goondocks/myco-shared/server-update';
 import type { OperatorTarget } from '@goondocks/myco-shared/github-app-setup';
-import { olderThanServing, serverCommand, serverTarget, UPDATE_OVERDUE_MS } from '@goondocks/myco-shared/server-update-words';
+import { olderThanServing, possiblyStuck, serverCommand, serverTarget, UPDATE_OVERDUE_MS } from '@goondocks/myco-shared/server-update-words';
 import { agoWords } from '@goondocks/myco-shared/time-words';
 import { errorWords, type Tone } from '../../../design';
 import { ApiError } from '../../../lib/api';
@@ -131,10 +131,6 @@ export interface RequestWords { answer: string; tone: Tone; title: string; detai
 /** Who the words name: the machine that updates the server and when it was last in contact, and a member by id. */
 export interface RequestNames { machine: string | null; now: number; member: (id: string) => string }
 type RequestState = Pick<ServerUpdateState, 'channel' | 'manualUpdate' | 'operator' | 'target'>;
-
-/** Whether an update was accepted so long ago, with no result, that it may be stuck: its machine may have stopped before it began. */
-export const possiblyStuck = ({ state, result, acceptedAt }: ServerUpdateRequest, now: number): boolean =>
-  state === 'accepted' && result === null && acceptedAt !== null && now - acceptedAt > UPDATE_OVERDUE_MS;
 
 /** Whether a waiting request names a channel the server no longer follows, so the machine will refuse it. */
 const offChannel = (request: ServerUpdateRequest, { channel }: Pick<ServerUpdateState, 'channel'>): boolean =>

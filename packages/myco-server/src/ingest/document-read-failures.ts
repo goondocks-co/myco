@@ -1,6 +1,6 @@
 import { CodedFailure } from '../core/document-errors.js';
 import type { ServerEnv } from '../core/adapters.js';
-import { recordDocumentPublishFailure } from '../core/attention-state.js';
+import { recordDocumentPublishFailure } from '../core/document-publish-failures.js';
 import { emit, failureTelemetry } from '../telemetry.js';
 
 import { deferObservedDocumentRead, type DocumentReadObservation } from '../db/documents/failures.js';

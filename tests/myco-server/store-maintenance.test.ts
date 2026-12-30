@@ -18,6 +18,9 @@ import {
   latestOutcome, maintenanceDue, runMaintenance,
   type Exclusivity, type MaintenanceCheck, type MaintenanceOutcome, type PortResult, type StoreMaintenancePort,
 } from '@myco-server-worker/core/store-maintenance.js';
+import { readSignals } from '@myco-server-worker/core/signals/answer.js';
+import { todayMarks } from '@myco-server-worker/db/meta/marks.js';
+import { IntegrityWalkInterrupted } from '@myco-server-worker/db/maintenance/store-checks.js';
 import type { ServerEnv } from '@myco-server-worker/core/adapters.js';
 import { createBunHandler } from '@myco-server-worker/entry/bun.js';
 
@@ -154,6 +157,23 @@ it('on a platform-limited store, a run inside its bound refuses another, and pas
   expect(await stale).toMatchObject({ outcome: 'ran', recorded: false });
   const latest = await latestOutcome(env, 'optimize');
   expect(latest?.runId).toBe(fresh.outcome === 'ran' ? fresh.record.runId : '');
+});
+
+it('asks a person about a problem a check found before it stopped, and tells an open page as the check starts and ends', async () => {
+  const { env, setLeaf } = coreEnv(releasedPort());
+  setLeaf('maintenance.auto_integrity_check', true);
+  setLeaf('maintenance.auto_integrity_check_interval_hours', 24);
+  const mark = async () => (await todayMarks(env.db, { kind: 'unrestricted' })).attention;
+  const seen = [await mark()];
+  const port = { ...pendingIntegrity().port, run: async () => {
+    seen.push(await mark());
+    throw new IntegrityWalkInterrupted({ findings: ['row 1 missing from index a'], findingsOmitted: 0 }, new Error('stopped'));
+  } } satisfies StoreMaintenancePort;
+  await runMaintenance({ ...env, storeMaintenance: { ...port, exclusivity: D1_LIKE } }, 'integrity', 'schedule', 1_000 * HOUR, { clock: () => 1_000 * HOUR });
+  seen.push(await mark());
+  expect(new Set(seen).size).toBe(3);
+  expect((await readSignals({ ...env, storeMaintenance: port }, 1_000 * HOUR)).items.filter((item) => item.kind === 'store_check'))
+    .toEqual([expect.objectContaining({ state: 'findings', scheduled: true, standing: 'needs_person' })]);
 });
 
 /** The same for the integrity check, on the serving-owner exclusivity the self-hosted port declares. */

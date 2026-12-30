@@ -117,20 +117,20 @@ export function useAccessActions() {
     }),
     addToProject: useMutation({
       mutationFn: ({ memberId, projectId }: { memberId: string; projectId: string }) => putJson<unknown>(`/api/projects/${encodeURIComponent(projectId)}/members/${encodeURIComponent(memberId)}`, {}),
-      ...thenRead(() => refresh('members', 'memberships', 'projects', 'attention')),
+      ...thenRead(() => refresh('members', 'memberships', 'projects', 'signals')),
     }),
     /** Ends the one membership the page read: the viewer leaves, or an administrator takes the person out. What the viewer may see is read again with it. */
     endMembership: useIdentityMutation({
       mutationFn: ({ membership: { projectId, memberId, startRevision }, own }: { membership: MembershipRow; own: boolean }) =>
         deleteJson<unknown>(`/api/projects/${encodeURIComponent(projectId)}/${own ? 'membership' : `members/${encodeURIComponent(memberId)}`}`, {}, { startRevision }),
-      ...thenRead(() => refresh('members', 'memberships', 'projects', 'machines', 'credentials', 'invitations', 'attention')),
+      ...thenRead(() => refresh('members', 'memberships', 'projects', 'machines', 'credentials', 'invitations', 'signals')),
     }),
     dismissHeld: useMutation({
       mutationFn: ({ memberId, projectId }: { memberId: string; projectId: string }) =>
         postJson<{ dismissed: boolean }>(`/api/projects/${encodeURIComponent(projectId)}/members/${encodeURIComponent(memberId)}/held-work/dismiss`, {}),
-      ...thenRead(() => refresh('attention')),
+      ...thenRead(() => refresh('signals')),
     }),
-    dismissPlacement: useMutation({ mutationFn: (generation: number) => postJson<PlacementAnswer>('/api/placement/dismiss', { generation }), ...thenRead(() => refresh('placement', 'attention')) }),
+    dismissPlacement: useMutation({ mutationFn: (generation: number) => postJson<PlacementAnswer>('/api/placement/dismiss', { generation }), ...thenRead(() => refresh('placement', 'signals')) }),
     // A minted key lives only in the page's own state: the mutation keeps no copy once it has answered.
     mintInvitation: useMutation({ gcTime: 0, mutationFn: (body: { memberId?: string; name?: string; projects?: string[]; ttlMinutes: number }) => postJson<MintedInvitation>('/api/enrollment', body), onSuccess: () => { void refresh('invitations'); } }),
     // The link's key lives only in the page's own state, as an invitation's does.
@@ -163,7 +163,7 @@ export function useAccessActions() {
     /** Renames a person, then refreshes every read that names them. */
     renameMember: useMutation({
       mutationFn: ({ memberId, name }: { memberId: string; name: string }) => patchJson<{ memberId: string; name: string }>(`/api/members/${encodeURIComponent(memberId)}`, { name }),
-      onSuccess: () => refresh('members', 'attention', 'me', ...MACHINE_NAME_READS),
+      onSuccess: () => refresh('members', 'signals', 'me', ...MACHINE_NAME_READS),
     }),
     /**
      * Renames a machine, then refreshes every read that names it: the machine

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import type { ServerEnv } from '@myco-server-worker/core/adapters.js';
-import { readAttention } from '@myco-server-worker/core/attention.js';
+import { readSignals } from '@myco-server-worker/core/signals/answer.js';
 import { runTick } from '@myco-server-worker/core/tick.js';
 import { createServer } from '@myco-server-worker/pipeline.js';
 import { serverEnvFromBindings } from '@myco-server-worker/platform/cloudflare/env.js';
@@ -150,9 +150,9 @@ describe('one server product, two deployment targets', () => {
           const bytes = utf8(`${text} for ${name}`);
           return (await server.handleRequest(blobPost(token, await sha256HexOf(bytes), bytes), env)).status;
         };
-        const said = async () => (await readAttention(env, Date.now())).items.filter(({ kind }) => kind === 'stored_files_failing');
+        const said = async () => (await readSignals(env, Date.now())).items.filter(({ kind }) => kind === 'stored_files_failing');
         const wake = async (after: number) => { setSystemTime(new Date(start + after)); await runTick(env, start + after); return said(); };
-        const outage = (since: number, latestAt: number) => [{ kind: 'stored_files_failing' as const, tone: 'bad' as const, target: name, reason: expect.any(String), since: start + since, latestAt: start + latestAt }];
+        const outage = (since: number, latestAt: number) => [{ kind: 'stored_files_failing' as const, tone: 'bad' as const, affects: 'sessions' as const, standing: 'needs_person' as const, step: 'restore_file_storage' as const, target: name, reason: expect.any(String), since: start + since, latestAt: start + latestAt }];
         works(false);
         expect([await upload(0), await upload(SECOND), await upload(59 * SECOND)]).toEqual([503, 503, 503]);
         expect(await said()).toEqual([]);

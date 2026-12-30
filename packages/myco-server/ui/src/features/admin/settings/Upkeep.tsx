@@ -148,7 +148,7 @@ function CheckRow({ status }: { status: CheckStatus }) {
   const queries = useQueryClient();
   const run = useMutation({
     mutationFn: () => postJson<MaintenanceOutcome>(`/api/maintenance/${status.check}/run`),
-    onSettled: () => { void queries.invalidateQueries({ queryKey: ['maintenance'] }); },
+    onSettled: () => { for (const key of ['maintenance', 'signals']) void queries.invalidateQueries({ queryKey: [key] }); },
   });
   const latest = status.latest;
   const busy = run.isPending || status.running;

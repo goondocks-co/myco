@@ -1,0 +1,46 @@
+import { keyDecisionHold } from '@goondocks/myco-shared/vocabulary';
+import { grantsExpiringBy } from '../../../auth/grants.js';
+import { OUTCOME_LOOKBACK_MS } from '../../../constants.js';
+import { unreadableSecrets } from '../../capture-mask.js';
+import { quickJobsHold } from '../../completion/configured-provider.js';
+import { heldDecisionProviders } from '../../decision/decisions.js';
+import type { Declared } from '../contract.js';
+
+/** How far ahead an access key's expiry is announced. */
+export const ACCESS_KEY_NOTICE_MS = 7 * 24 * 60 * 60_000;
+
+/** Stored keys and the providers they reach. */
+export const KEY_SIGNALS: Declared<'unreadable_secrets' | 'quick_jobs_held' | 'decision_provider_held' | 'access_key_expiring'> = {
+  unreadable_secrets: {
+    async check({ env }) {
+      const found = await unreadableSecrets(env);
+      return found === null ? [] : [{ slots: found.slots, paused: found.paused, action: found.action }];
+    },
+    affects: 'sessions', tone: 'bad',
+    step: 'replace_key',
+  },
+  /** The chosen bundled provider is not one Myco offers, or its key cannot answer. */
+  quick_jobs_held: {
+    async check({ env }) {
+      const hold = await quickJobsHold(env.db, env.wrappingKey, env.platform.name);
+      return hold === null ? [] : [{ hold }];
+    },
+    affects: null, tone: 'warn',
+    step: 'replace_key',
+  },
+  /** Held for a key a person changes, or for a cause Myco asks about again by itself. A removed key is told of for a while only. */
+  decision_provider_held: {
+    check: async ({ env, now }) => (await heldDecisionProviders(env))
+      .filter(({ reason, since }) => reason !== 'removed' || since === null || now - since <= OUTCOME_LOOKBACK_MS)
+      .map(({ provider, reason, answering, since }) => ({ provider, reason, answering, since, needsKey: keyDecisionHold(reason) })),
+    affects: null, tone: 'warn',
+    repairing: ({ needsKey }) => !needsKey,
+    step: 'replace_key',
+  },
+  access_key_expiring: {
+    check: async ({ env, now }) => (await grantsExpiringBy(env.db, now, now + ACCESS_KEY_NOTICE_MS))
+      .map(({ id, projectId, label, expiresAt }) => ({ grantId: id, projectId, label, expiresAt })),
+    affects: null, tone: 'warn',
+    step: 'renew_access_key',
+  },
+};

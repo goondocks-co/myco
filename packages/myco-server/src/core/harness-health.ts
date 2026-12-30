@@ -1,4 +1,5 @@
 import type { RelationalStore } from './adapters.js';
+import type { SignalFacts } from '@goondocks/myco-shared/signals';
 import type { MachineScope } from '../read/scope.js';
 import {
   HARNESS_HEALTH_STATES, MAX_HARNESS_ACTION_CHARS, MAX_HARNESS_ID_CHARS, MAX_PROVISIONED_HARNESSES, MAX_HARNESS_DEPLOYMENT_CHARS,
@@ -8,7 +9,7 @@ import {
 import { ranSinceHookRepair } from '@goondocks/myco-shared/hook-trust';
 import {
   commitHarnessReport,
-  harnessAttentionRows,
+  harnessSignalRows,
   harnessHealthRows,
   machineHarnessCaptureSince,
   machineHarnessState,
@@ -128,13 +129,12 @@ const HOUR_MS = 60 * 60_000;
 /** Machine activity must be recent enough to distinguish a quiet harness from an idle machine. */
 export const MACHINE_ACTIVE_MS = HOUR_MS;
 
-export type HarnessAttentionFact =
-  | { kind: 'harness_needs_repair'; machineId: string; machineName: string | null; harness: string; state: Exclude<ProvisionedHarnessFact['state'], 'ready' | 'held_elsewhere'>; action: string; since: number }
-  | { kind: 'harness_capture_silent'; machineId: string; machineName: string | null; harness: string; lastCapturedAt: number; lastMachineActivityAt: number };
+/** Harnesses a machine reports as not working, and harnesses that run on a machine without their sessions arriving. */
+export interface HarnessSignals { needsRepair: SignalFacts['harness_needs_repair'][]; captureSilent: SignalFacts['harness_capture_silent'][] }
 
 /** Combine the current provisioned state of machines in contact with this Deployment with Deployment-owned capture times. */
-export async function provisionedHarnessAttention(db: RelationalStore, now: number): Promise<HarnessAttentionFact[]> {
-  const [rawReports, rawSessions, machineSessions, claims] = await harnessAttentionRows(db, now - MACHINE_ACTIVE_MS, now);
+export async function provisionedHarnessSignals(db: RelationalStore, now: number): Promise<HarnessSignals> {
+  const [rawReports, rawSessions, machineSessions, claims] = await harnessSignalRows(db, now - MACHINE_ACTIVE_MS, now);
   const reports = factsByMachine(rawReports);
   const sessions = rawSessions.filter((row): row is typeof row & { at: number } => row.at !== null);
   const machineNames = new Map(claims.map((row) => [row.machine_id, row.label]));
@@ -149,7 +149,7 @@ export async function provisionedHarnessAttention(db: RelationalStore, now: numb
       if (harness.activityScope === 'deployment' && harness.ranAt !== undefined) machineActivity.set(report.machineId, Math.max(machineActivity.get(report.machineId) ?? 0, harness.ranAt));
     }
   }
-  const facts: HarnessAttentionFact[] = [];
+  const found: HarnessSignals = { needsRepair: [], captureSilent: [] };
   for (const report of reports) {
     for (const harness of report.harnesses) {
       const base = { machineId: report.machineId, machineName: machineNames.get(report.machineId) ?? null, harness: harness.id };
@@ -157,18 +157,18 @@ export async function provisionedHarnessAttention(db: RelationalStore, now: numb
       const trustConfirmed = harness.state === 'trust_required' && (confirmedTrust.get(`${report.machineId}\0${harness.id}`) ?? 0) > harness.sinceAt;
       if (!captureConfigured(harness.state) && !trustConfirmed) {
         if (harness.state === 'trust_required' && !ranSinceHookRepair(harness)) continue;
-        facts.push({ ...base, kind: 'harness_needs_repair', state: harness.state, action: harness.action!, since: harness.sinceAt });
+        found.needsRepair.push({ ...base, state: harness.state, action: harness.action!, since: harness.sinceAt });
         continue;
       }
       const lastMachineActivityAt = machineActivity.get(report.machineId) ?? null;
       if (harness.activityScope === 'deployment' && harness.ranAt !== undefined && lastCapturedAt !== null && lastMachineActivityAt !== null
         && now - lastCapturedAt > HARNESS_SILENT_MS && now - lastMachineActivityAt <= MACHINE_ACTIVE_MS
         && harness.ranAt > lastCapturedAt + HARNESS_RUN_CAPTURE_MARGIN_MS) {
-        facts.push({ ...base, kind: 'harness_capture_silent', lastCapturedAt, lastMachineActivityAt });
+        found.captureSilent.push({ ...base, lastCapturedAt, lastMachineActivityAt });
       }
     }
   }
-  return facts;
+  return found;
 }
 
 /** Current harness wiring of the machines in scope, named by its claimed machine. Where its tools go is told to the machine's own member alone. */

@@ -19,6 +19,10 @@ const revisions = read<[], { kind: string; revision: number }>({ name: 'meta.cha
 /** Moves the mark of the releases machines report, so a heartbeat tells of one without reading any machine. */
 export const moveMachines = write<[]>({ name: 'meta.moveMachines', sql: "INSERT INTO change_marks(kind,revision) VALUES('machines',1) ON CONFLICT(kind) DO UPDATE SET revision=revision+1" });
 
+/** The mark of the server's own notices, for a write that no table's trigger announces: moved where run `?2` holds the store check outcome at `?1`. */
+export const moveAttentionForCheck = write<[key: string, runId: string]>({ name: 'meta.moveAttentionForCheck',
+  sql: "UPDATE change_marks SET revision=revision+1 WHERE kind='attention' AND EXISTS(SELECT 1 FROM schema_meta WHERE key=?1 AND json_extract(value,'$.runId')=?2)" });
+
 interface AdmittedMarks { runs: number; plans: number; documents: number; unlearned: number; revision: number; dirty: number; pending: number; ready: number; projects: string }
 /**
  * The same from the admitted Projects' own counters, one row of each per Project, so a change anywhere else moves

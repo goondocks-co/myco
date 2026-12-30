@@ -95,22 +95,27 @@ export function cadenceWords(schedule: RecoverySchedule, now: number): string {
 /** What this Deployment's producer produces, which every sentence below reads before naming a result. */
 export type RecoveryForm = RecoveryProducerStatus['form'];
 
-/**
- * What the last attempt did, or that none has run. Numbered attempts are named
- * by their number; an attempt that is a whole artifact is named by when it
- * started, which is what identifies it on disk.
- */
+/** Numbered attempts are named by their number; an attempt that is a whole artifact is named by when it started, which is what identifies it on disk. */
+const attemptName = (attempt: number | null, form: RecoveryForm): string => form === 'artifact' ? 'The last attempt' : `Attempt ${attempt}`;
+
+/** An attempt that failed, and why. */
+export function failedAttemptWords({ attempt, startedAt, failure }: { attempt: number | null; startedAt: number | null; failure: string | null }, form: RecoveryForm): string {
+  const why = failure === null ? '' : `: ${producerRefusal.has(failure) ? PRODUCER_FAILURE_WORDS[failure] : 'the operator log names why'}`;
+  return `${attemptName(attempt, form)}${startedAt === null ? '' : `, started ${dateTimeWords(startedAt)},`} failed${why}.`;
+}
+
+/** What the last attempt did, or that none has run. */
 export function latestWords(schedule: RecoverySchedule, form: RecoveryForm = 'staging'): string {
   const latest = schedule.latest;
   if (latest === null) return 'No attempt has run yet.';
-  const which = form === 'artifact' ? 'The last attempt' : `Attempt ${latest.attempt}`;
+  const which = attemptName(latest.attempt, form);
   const when = latest.startedAt === null ? '' : `, started ${dateTimeWords(latest.startedAt)},`;
   // A waiting attempt is still advancing: what it waits on, and for how long, is what an owner reads.
   const since = latest.waitingSince == null ? '' : ` (requested ${agoWords(latest.waitingSince)})`;
   if (latest.waiting === 'earlier_export') return `${which}${when} is waiting for an earlier export to end before it starts its own${since}.`;
   if (latest.waiting === 'own_request') return `${which}${when} is waiting to learn whether the export it asked for started${since}.`;
   // A refusal is the attempt's outcome only once it failed; an advancing attempt's is a transient it spent.
-  if (latest.stage === 'failed') return `${which}${when} failed${latest.failure === null ? '' : `: ${producerRefusal.has(latest.failure) ? PRODUCER_FAILURE_WORDS[latest.failure] : 'the operator log names why'}`}.`;
+  if (latest.stage === 'failed') return failedAttemptWords(latest, form);
   if (latest.stage === 'complete') {
     return form === 'artifact' ? `${which}${when} wrote a complete artifact.` : `${which}${when} staged everything it named.`;
   }
@@ -211,15 +216,17 @@ export function checkCadenceWords(cadence: Cadence): string {
   return 'Automatic runs are not set up. Turn them on and choose an interval under Store check schedule, below.';
 }
 
+interface CheckCoverage { completedTables: number; totalTables: number }
+
 /** How far an unfinished check got, in tables; empty when its target counts none. The rest were not checked. */
-function coverageWords(progress: MaintenanceOutcome['progress'], finished: boolean): string {
+function coverageWords(progress: CheckCoverage | undefined, finished: boolean): string {
   if (progress === undefined) return '';
   const checked = ` Checked ${progress.completedTables} of ${progress.totalTables} tables`;
   return finished ? `${checked}; the rest were not checked.` : `${checked}.`;
 }
 
 /** A `running` record is live only while the server reports the check running; otherwise its run ended without recording an outcome. */
-export function outcomeWords(outcome: MaintenanceOutcome, running: boolean): string {
+export function outcomeWords(outcome: Pick<MaintenanceOutcome, 'state' | 'trigger' | 'startedAt' | 'finishedAt' | 'errorClass'> & { progress?: CheckCoverage }, running: boolean): string {
   const when = dateTimeWords(outcome.finishedAt ?? outcome.startedAt);
   const by = outcome.trigger === 'owner' ? 'run by hand' : 'scheduled';
   if (outcome.state === 'running') {

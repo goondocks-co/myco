@@ -49,7 +49,7 @@ describe('raw capture privacy regression gate', () => {
       expect(await readFixtureRecords(e.serverEnv, 'proj_1')).toEqual([]);
       const finding = expect.objectContaining({ kind: 'unreadable_secrets', slots: ['openai'], paused: expect.stringMatching(/^Capture, .*saves, prompt memory, run reports/), action: expect.stringContaining('Settings → Connections') });
       expect(await read('status')).toMatchObject({ findings: expect.arrayContaining([finding]) });
-      expect(await read('attention')).toMatchObject({ items: expect.arrayContaining([finding]) });
+      expect(await read('signals')).toMatchObject({ items: expect.arrayContaining([finding]) });
       expect(await read('projects/proj_1/search?q=cobalt&mode=semantic')).toMatchObject({ mode: 'fts', provider_unavailable: true });
       expect(await e.serverEnv.completionProvider?.()).toMatchObject({ held: { reason: 'unreadable' } });
       // The family still opens; a label that cannot be masked is withheld.

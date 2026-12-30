@@ -149,7 +149,7 @@ for (const viewport of VIEWS) {
 
 /** Work that moved to a login billed for use, as the list and the server's own item say it. */
 const movedToBilled = (): AgentsServer => agentsServer('ended', { now: fixtureNow(), logins: [{}, { kind: 'api-key', name: 'OpenAI API key', pays: 'use' }] });
-const TOOK_OVER = { kind: 'agent_took_over', tone: 'warn', runnerId: 'rn_homelab', runnerName: 'homelab-mini', from: 'claude-code', to: 'codex', fromLogin: 'Team subscription', toLogin: 'OpenAI API key',
+const TOOK_OVER = { kind: 'agent_took_over', tone: 'warn', affects: 'runners', standing: 'needs_person', step: 'choose_agents', runnerId: 'rn_homelab', runnerName: 'homelab-mini', from: 'claude-code', to: 'codex', fromLogin: 'Team subscription', toLogin: 'OpenAI API key',
   reason: 'agent_signed_out:claude-code', words: 'Claude Code’s login has ended.', runs: 3, tasks: ['extract-curate', 'turn-cards'], payer: 'own' };
 
 for (const viewport of VIEWS) {
@@ -158,7 +158,7 @@ for (const viewport of VIEWS) {
       test(`work that moved to a billed login, on ${name} · ${viewport} · ${mode}`, async ({ browser }) => {
         const opened = await openPage(browser, { path: at, viewport, mode, cookie: screensEnv('ownerCookie'), routes: async (context) => {
           await answerWith(context, movedToBilled());
-          await context.route('**/api/attention', (route) => route.fulfill({ json: { unavailable: [], items: [{ ...TOOK_OVER, since: fixtureNow() - 20 * 60_000 }] } }));
+          await context.route('**/api/signals', (route) => route.fulfill({ json: { unavailable: [], items: [{ ...TOOK_OVER, since: fixtureNow() - 20 * 60_000 }] } }));
         } });
         const { page } = opened;
         try {

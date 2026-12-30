@@ -232,6 +232,7 @@
       "import": "./dist/task-words.js",
       "types": "./dist/task-words.d.ts"
     },
+    "./signals": { "import": "./dist/signals.js", "types": "./dist/signals.d.ts" },
     "./agent-work": {
       "import": "./dist/agent-work.js",
       "types": "./dist/agent-work.d.ts"

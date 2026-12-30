@@ -10,7 +10,7 @@ import { prepareDerivedStream } from '@myco-server-worker/core/registered-conten
 import { blobObjectKey } from '@myco-server-worker/core/blob-objects.js';
 import { sha256Hex } from '@myco-server-worker/hash.js';
 import { CONTENT_BLOB_LIMIT, measuredContentEnv } from '@myco-server-worker/core/content-budget.js';
-import { documentPublishFailureFinding } from '@myco-server-worker/core/attention-state.js';
+import { documentPublishFailureFinding } from '@myco-server-worker/core/document-publish-failures.js';
 import { statusMetadata } from '@myco-server-worker/db/documents/failure-head.js';
 import { WAKE_JOB_STATEMENT_LIMIT } from '@myco-server-worker/core/tick.js';
 import { captureDocumentSession, captureDocumentTranscript, documentFileStores } from './helpers/document-stores.js';

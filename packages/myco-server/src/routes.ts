@@ -80,7 +80,7 @@ import { handleKpis } from './api/kpis.js';
 import { handlePlansAcross, handleSessionsAcross, handleSporesAcross } from './api/lists-all.js';
 import { handleTaskDescriptions, handleTaskNames, handleTaskStartPreview } from './api/task-descriptions.js';
 import { handlePresence, handleWork, handleWorkNow } from './api/work.js';
-import { handleAttention } from './api/attention.js';
+import { handleSignals } from './api/signals.js';
 import { storageOperation } from './api/storage-report.js';
 import { MAX_BLOB_BYTES, MEMBER_ID_SEGMENT } from './constants.js';
 import { handleJoin, handleReadInvitation } from './api/join.js';
@@ -357,7 +357,7 @@ const ROUTE_DECLARATIONS = [
   { authorization: handleFinishedRuns.declaration, method: 'GET', path: '/api/runs/finished', auth: 'session', authority: 'member', handler: handleFinishedRuns },
   { authorization: handleSharing.declaration, method: 'GET', path: '/api/sharing', auth: 'session', authority: 'member', handler: handleSharing },
   { authorization: handlePresence.declaration, method: 'GET', path: '/api/presence', auth: 'session', authority: 'member', handler: handlePresence },
-  { authorization: handleAttention.declaration, method: 'GET', path: '/api/attention', auth: 'session', authority: 'admin', handler: handleAttention },
+  { authorization: handleSignals.declaration, method: 'GET', path: '/api/signals', auth: 'session', authority: 'admin', handler: handleSignals },
   { authorization: handleGitHubApp.declaration, method: 'GET', path: '/api/github-app', auth: 'session', authority: 'admin', handler: handleGitHubApp },
   { authorization: handleGitHubAppInstallations.declaration, method: 'GET', path: '/api/github-app/installations', auth: 'session', authority: 'admin', handler: handleGitHubAppInstallations },
   { authorization: handleProjectRepositories.declaration, method: 'GET', path: '/api/repositories', auth: 'session', authority: 'admin', handler: handleProjectRepositories },

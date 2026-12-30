@@ -25,7 +25,7 @@ export const harnessDeploymentActivity: ParityScenario = {
         body: JSON.stringify({ harnesses: [{ id: 'codex', provisioned: true, state: 'ready', ...(scope ? { activityScope: 'deployment' } : {}), ...(active ? { ranAt: now } : {}) }] }),
       });
       expect(response.status).toBe(200); await response.arrayBuffer();
-      const health = await fetch(`${target.url}/api/attention`, { headers: target.ownerHeaders() });
+      const health = await fetch(`${target.url}/api/signals`, { headers: target.ownerHeaders() });
       expect(health.status).toBe(200);
       const body = await health.json() as { items: Array<{ kind: string; harness?: string }> };
       return body.items.filter(item => item.kind === 'harness_capture_silent' && item.harness === 'codex');
@@ -34,7 +34,7 @@ export const harnessDeploymentActivity: ParityScenario = {
     expect(await report(true, true)).toHaveLength(1);
     expect(await report(true, false)).toEqual([]);
     const repairs = async () => {
-      const response = await fetch(`${target.url}/api/attention`, { headers: target.ownerHeaders() });
+      const response = await fetch(`${target.url}/api/signals`, { headers: target.ownerHeaders() });
       expect(response.status).toBe(200);
       const body = await response.json() as { items: Array<{ kind: string; harness?: string }> };
       return body.items.filter(item => item.kind === 'harness_needs_repair' && item.harness === 'codex');

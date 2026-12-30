@@ -55,7 +55,7 @@ export const placementIntent = vocabulary('machineResolve', 'joinCreate', 'dashb
 export type AuthorizationSource =
   | { kind: 'path'; parameter?: 'keyId' } | { kind: 'query' } | { kind: 'own' } | { kind: 'none' }
   | { kind: 'body'; operation: 'dispatch' | 'enrollment' | 'lookup' }
-  | { kind: 'oneOrServer'; selector: 'attention' | 'reread' | 'setting' }
+  | { kind: 'oneOrServer'; selector: 'signals' | 'reread' | 'setting' }
   | { kind: 'set'; selector: 'namedOrMine' | 'mine' }
   | { kind: 'header' }
   | { kind: 'argumentThenHeader' }
@@ -102,7 +102,7 @@ function validSource(source: AuthorizationSource): boolean {
   switch (source.kind) {
     case 'path': return source.parameter === undefined || source.parameter === 'keyId';
     case 'body': return ['dispatch', 'enrollment', 'lookup'].includes(source.operation);
-    case 'oneOrServer': return ['attention', 'reread', 'setting'].includes(source.selector);
+    case 'oneOrServer': return ['signals', 'reread', 'setting'].includes(source.selector);
     case 'set': return source.selector === 'namedOrMine' || source.selector === 'mine';
     case 'place': return Object.hasOwn(placementIntent.key, source.intent);
     case 'server': return source.selector === undefined || source.selector === 'forbidProject' || source.selector === 'requireTenancy';

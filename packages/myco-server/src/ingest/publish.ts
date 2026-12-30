@@ -52,7 +52,7 @@ import {
   recordDependenciesStatement, releasedDependents, wakeDependentsStatement,
 } from '../db/documents/dependencies.js';
 import { dueSessions, deferFailedPublication, settlePublication, publicationGuard, PUBLISH_BACKOFF_MIN_MS, PUBLISH_BACKOFF_MAX_MS, type DueSession } from '../db/documents/publication.js';
-import { recordDocumentPublishFailure } from '../core/attention-state.js';
+import { recordDocumentPublishFailure } from '../core/document-publish-failures.js';
 import { settleCards } from './card-settle.js';
 import { namedFailure } from './document-read-failures.js';
 import { locatePrompts } from './document-locators.js';

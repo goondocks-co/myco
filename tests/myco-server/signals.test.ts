@@ -1,8 +1,8 @@
 /**
- * Needs you (`/api/attention`): what an administrator should act on.
+ * The open signals (`/api/signals`): what is not as it should be, and whether a person has a step to take for it.
  *
- * Only an administrator reads it. Every rule reads the state a problem is in, so a failure something later recovered
- * from is never an item: the search index counts only when it is actually behind, a failed outcome only while no later
+ * Only an administrator reads them. Every check reads the state a problem is in, so a failure something later recovered
+ * from is never told: the search index counts only when it is actually behind, a failed outcome only while no later
  * run of its task completed, and a learning run that failed having saved spores is not a failed outcome.
  */
 import { describe, expect, it, spyOn } from 'bun:test';
@@ -10,7 +10,11 @@ import { tryNameMemberFromLogin, revokeMember } from '@myco-server-worker/auth/m
 import { sqliteEnv } from './helpers/fixtures.js';
 import { MEMBER_SUB, OWNER_ENV, ownerCookie, seedMemberRoleAccount } from './helpers/owner.js';
 import worker from '@myco-server-worker/index.js';
-import { readAttention } from '@myco-server-worker/core/attention.js';
+import { loginFailed } from '@goondocks/myco-shared/run-holds';
+import type { SignalFacts, SignalKind } from '@goondocks/myco-shared/signals';
+import { readSignals } from '@myco-server-worker/core/signals/answer.js';
+import { SIGNALS } from '@myco-server-worker/core/signals/registry.js';
+import { standingOf } from '@myco-server-worker/core/signals/standing.js';
 import { PARSER_VERSION } from '@myco-server-worker/constants.js';
 const PARSE_STOP_GENERATION=2;
 
@@ -38,21 +42,47 @@ function harness() {
       json_extract(t.parser_context,'$.mycoParserFailure') FROM transcripts t JOIN session_documents d ON d.project_id=t.project_id AND d.session_id=t.session_id
     WHERE t.parse_error IS NOT NULL AND t.parser_context IS NOT NULL
     ON CONFLICT(project_id,transcript_id,generation) DO UPDATE SET diagnostic=excluded.diagnostic`);
-  const read = (now = NOW, over: Record<string, unknown> = {}) => readAttention({ ...fixture.serverEnv, ...over } as never, now);
+  const read = (now = NOW, over: Record<string, unknown> = {}) => readSignals({ ...fixture.serverEnv, ...over } as never, now);
   const kinds = async (now = NOW, over: Record<string, unknown> = {}) => (await read(now, over)).items.map((i) => i.kind);
   return { fixture, env, sqlite, run, spore, read, kinds, publication };
 }
 
-describe('Needs you', () => {
+describe('Signals', () => {
   it('answers an administrator and refuses a member who is not one', async () => {
     const { env, sqlite, fixture } = harness();
     seedMemberRoleAccount(sqlite);
     const get = async (sub?: string) => {
-      const res = await worker.fetch(new Request('https://s/api/attention', { headers: { cookie: await ownerCookie(fixture.db, Date.now(), sub), 'cf-connecting-ip': '1.2.3.4' } }), env);
+      const res = await worker.fetch(new Request('https://s/api/signals', { headers: { cookie: await ownerCookie(fixture.db, Date.now(), sub), 'cf-connecting-ip': '1.2.3.4' } }), env);
       return { status: res.status, body: await res.json() as Record<string, unknown> };
     };
     expect(await get()).toMatchObject({ status: 200, body: { items: [], unavailable: [] } });
     expect(await get(MEMBER_SUB)).toMatchObject({ status: 403, body: { error: 'not_admin' } });
+  });
+
+  it('asks a person only for what Myco cannot put right by itself, and only where there is a step to take', () => {
+    const standing = <K extends SignalKind>(kind: K, facts: Partial<SignalFacts[K]>): unknown => standingOf(SIGNALS[kind] as never, facts as never);
+    const asks = (step: string) => ({ standing: 'needs_person', step });
+    const check = (facts: Partial<SignalFacts['store_check']>) => standing('store_check', { scheduled: true, rerunning: false, ...facts });
+    expect({
+      retrying: standing('outcome_failed', { retrying: true, startable: true }),
+      triesSpent: standing('outcome_failed', { retrying: false, startable: true }),
+      notStartableByHand: standing('outcome_failed', { retrying: false, startable: false }),
+      usageLimit: standing('agent_took_over', { reason: loginFailed('claude-code', null, 'usage_limit') }),
+      signedOut: standing('agent_took_over', { reason: 'agent_signed_out:claude-code' }),
+      refusedKey: standing('decision_provider_held', { needsKey: true }),
+      providerDown: standing('decision_provider_held', { needsKey: false }),
+      finding: check({ state: 'findings' }),
+      unfinishedAndDueAgain: check({ state: 'failed' }),
+      unfinishedAndNeverDue: check({ state: 'failed', scheduled: false }),
+      jobFailing: standing('job_failing', {}),
+      peoplePlaced: standing('people_placed', {}),
+    }).toEqual({
+      retrying: { standing: 'repairing' }, triesSpent: asks('try_again'), notStartableByHand: asks('look_at_run'),
+      usageLimit: { standing: 'noted' }, signedOut: asks('choose_agents'),
+      refusedKey: asks('replace_key'), providerDown: { standing: 'repairing' },
+      finding: asks('run_store_check'), unfinishedAndDueAgain: { standing: 'repairing' }, unfinishedAndNeverDue: asks('run_store_check'),
+      jobFailing: { standing: 'repairing' }, peoplePlaced: { standing: 'noted' },
+    });
   });
 
   it('asks for a repository by itself only where the project has a remote, and always where a person turned the code map on', async () => {
@@ -65,6 +95,17 @@ describe('Needs you', () => {
     sqlite.run('DELETE FROM project_remotes');
     sqlite.run("INSERT INTO project_capabilities(project_id,capability,enabled,updated_at,updated_by) VALUES('proj_1','canopy',1,1,'owner')");
     expect(await asked()).toEqual(['proj_1']);
+    sqlite.close();
+  });
+
+  it('says when an accepted update counts as stuck, so an open page reads again then', async () => {
+    const { sqlite, read } = harness();
+    sqlite.run(`INSERT INTO server_update_requests(id,protocol,release,channel,requested_at,requested_by,policy_revision,state,attempt,predecessor,accepted_at) VALUES('up',1,'2.0.1','stable',?1,'mem_1',0,'accepted','at_1','2.0.0',?1)`, [NOW]);
+    const { items, readAgainAt } = await read(NOW + MINUTE);
+    expect(items).toEqual([]);
+    const then = await read(readAgainAt);
+    expect(then.items).toEqual([expect.objectContaining({ kind: 'server_update', outcome: 'stuck' })]);
+    expect(then).not.toHaveProperty('readAgainAt');
     sqlite.close();
   });
 
@@ -137,17 +178,20 @@ describe('Needs you', () => {
 
   it('names a backup older than twice its interval, or none while backups are configured, and says when the producer cannot be read', async () => {
     const { sqlite, read, kinds } = harness();
-    const producer = (stage: string, startedAt: number | null) => ({ recovery: { status: async () => ({ attempt: 1, stage, startedAt }) } });
+    const producer = (stage: string, startedAt: number | null) => ({ recovery: { status: async () => ({ attempt: 1, stage, startedAt, form: 'staging', error: stage === 'failed' ? 'export_failed' : null }) } });
+    const overdue = { tone: 'warn', affects: 'database', standing: 'needs_person', step: 'open_backups' } as const;
     // Not configured: nothing is owed.
     expect(await kinds(NOW, producer('idle', null))).toEqual([]);
     sqlite.run(`INSERT INTO deployment_settings (leaf, value, updated_at, updated_by) VALUES ('backup.auto_interval_hours', '24', 1, 'mem_machine_1')`);
-    expect((await read(NOW, producer('idle', null))).items).toEqual([{ kind: 'backup_overdue', tone: 'warn', lastBackupAt: null, intervalHours: 24 }]);
+    expect((await read(NOW, producer('idle', null))).items).toEqual([{ kind: 'backup_overdue', ...overdue, lastBackupAt: null, intervalHours: 24 }]);
     expect(await kinds(NOW, producer('complete', NOW - 30 * HOUR))).toEqual([]);
-    expect((await read(NOW, producer('complete', NOW - 49 * HOUR))).items).toEqual([{ kind: 'backup_overdue', tone: 'warn', lastBackupAt: NOW - 49 * HOUR, intervalHours: 24 }]);
+    expect((await read(NOW, producer('complete', NOW - 49 * HOUR))).items).toEqual([{ kind: 'backup_overdue', ...overdue, lastBackupAt: NOW - 49 * HOUR, intervalHours: 24 }]);
     sqlite.run(`INSERT INTO backups (id, key, created_at, size_bytes, counts_json, schema_version, producer) VALUES ('bk_1', 'backups/bk_1', ?, 1, '{}', 57, 'mem_machine_1')`, [NOW - 10 * HOUR]);
     // An export an earlier server stored is no backup.
-    expect((await read(NOW, producer('failed', NOW - HOUR))).items).toEqual([{ kind: 'backup_overdue', tone: 'warn', lastBackupAt: null, intervalHours: 24 }]);
+    expect((await read(NOW, producer('idle', null))).items).toEqual([{ kind: 'backup_overdue', ...overdue, lastBackupAt: null, intervalHours: 24 }]);
+    // A failed attempt is told of once, as the failure it is.
+    expect((await read(NOW, producer('failed', NOW - HOUR))).items).toEqual([{ kind: 'backup_failed', ...overdue, tone: 'bad', attempt: 1, form: 'staging', startedAt: NOW - HOUR, failure: 'export_failed' }]);
     const unreadable = await read(NOW, { recovery: { status: async () => { throw new Error('paused'); } } });
-    expect(unreadable).toMatchObject({ items: [], unavailable: ['backup_overdue'] });
+    expect(unreadable).toMatchObject({ items: [], unavailable: [{ kind: 'backup_overdue', affects: 'database' }, { kind: 'backup_failed', affects: 'database' }] });
   });
 });

@@ -12,7 +12,7 @@ import { transcriptRetentionFact } from '../ingest/retention.js';
 import { databaseReadStatus, schemaVersion } from '../read/meta.js';
 import { statusMetadata } from '../db/documents/failure-head.js';
 import { emit, readFailureTelemetry } from '../telemetry.js';
-import { documentPublicationStoppedFinding, documentPublishFailureFinding } from './attention-state.js';
+import { documentPublicationStoppedFinding, documentPublishFailureFinding } from './document-publish-failures.js';
 import { sessions_listProjects as listProjects } from '../read/catalog/sessions.js';
 import type { AdmittedProjects, MachineScope } from '../read/scope.js';
 import { readFleetProjection } from '../db/runs/fleet.js';

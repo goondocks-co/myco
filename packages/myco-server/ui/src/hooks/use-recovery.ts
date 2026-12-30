@@ -10,10 +10,9 @@ export type { LatestAttempt, RecoveryAvailability, RecoverySchedule, RecoverySta
  * producer answers `supported: false` with its schedule; any failed read is
  * an error the page names.
  */
-export function useRecovery({ enabled = true }: { enabled?: boolean } = {}) {
+export function useRecovery() {
   return useQuery({
     queryKey: ['recovery', 'exports'],
-    enabled,
     queryFn: ({ signal }) => fetchJson<RecoveryStatus>('/api/recovery/exports', signal),
     retry: false,
     ...live({ follows: ['recovery'] }),

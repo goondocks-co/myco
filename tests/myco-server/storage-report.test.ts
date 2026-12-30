@@ -1,7 +1,7 @@
 /** How full the database is, and the date it reaches its limit at the growth recorded. */
 import { expect, it } from 'bun:test';
 import type { ServerEnv } from '@myco-server-worker/core/adapters.js';
-import { readAttention } from '@myco-server-worker/core/attention.js';
+import { readSignals } from '@myco-server-worker/core/signals/answer.js';
 import { readStorage } from '@myco-server-worker/core/storage-report.js';
 import type { StoreMeasurement } from '@myco-server-worker/core/store-maintenance.js';
 import type { StorageUnknown } from '@goondocks/myco-shared/vocabulary';
@@ -26,7 +26,7 @@ function server(size: number, limitedBy: 'plan' | 'disk' = 'plan', room?: number
   const day = (ago: number, bytes: number) => sqlite.run('INSERT INTO store_size_days (day, measured_at, size_bytes) VALUES (?, ?, ?)',
     [new Date(NOW - ago * DAY).toISOString().slice(0, 10), NOW - ago * DAY, bytes]);
   const plan = (value: string) => sqlite.run(`INSERT OR REPLACE INTO deployment_settings (leaf, value, updated_at, updated_by) VALUES ('storage.plan', ?, 0, 't')`, [JSON.stringify(value)]);
-  const notices = async (at = NOW) => (await readAttention(env, at)).items.filter((item) => item.kind === 'storage_filling');
+  const notices = async (at = NOW) => (await readSignals(env, at)).items.filter((item) => item.kind === 'storage_filling');
   return { sqlite, env, reports, day, plan, notices };
 }
 
@@ -38,7 +38,7 @@ it('dates the limit from the size now at the recorded growth, and says it is rea
   s.plan('free');
   expect(await readStorage(s.env, NOW)).toMatchObject({ limit: known(500 * MB), reachesLimit: { state: 'estimated', at: NOW + 30 * DAY },
     dailyRows: { read: { limit: known(5 * MB), used: unknown('usage_not_readable') }, written: { limit: known(100_000) } } });
-  const filling = { kind: 'storage_filling' as const, tone: 'warn' as const, limitBytes: 500 * MB };
+  const filling = { kind: 'storage_filling' as const, tone: 'warn' as const, affects: 'database' as const, standing: 'needs_person' as const, step: 'make_room' as const, limitBytes: 500 * MB };
   expect(await s.notices()).toEqual([{ ...filling, sizeBytes: 380 * MB, reachesAt: NOW + 30 * DAY }]);
   s.reports.size = 376 * MB;
   expect(await s.notices()).toEqual([]);
