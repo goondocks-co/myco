@@ -149,7 +149,8 @@ const waiting = ({ pending, repositories }: NeedsYouProps): boolean => repositor
  * it could not be read, so a failed read is never taken for all clear.
  */
 function shown(props: NeedsYouProps, rows: readonly Row[], connectedLine: string | null): boolean {
-  return props.admin || rows.length > 0 || connectedLine !== null || Boolean(props.error) || Boolean(props.repositories.error);
+  return props.admin || rows.length > 0 || connectedLine !== null || Boolean(props.error) || Boolean(props.repositories.error)
+    || (props.answer?.unavailable.length ?? 0) > 0;
 }
 
 /** Failed refreshes retain the last checked facts while naming every unread source. */

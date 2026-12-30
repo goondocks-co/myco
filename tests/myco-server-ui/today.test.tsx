@@ -380,6 +380,34 @@ describe('dashboard honesty gates', () => {
     expect(asked.map(({ pathname }) => pathname)).not.toContain('/api/signals');
   });
 
+  it('says that a machine could not be checked, to its member on Today and on its own page, until it could', async () => {
+    screenWidth(1280);
+    const [studio] = machineRows([STUDIO_SIGN_IN]);
+    let unavailable: SignalsAnswer['unavailable'] = [{ kind: 'harness_needs_repair', affects: 'sessions' }];
+    const answer = () => Response.json({ items: [], unavailable });
+    server({ ...day({}, MEMBER), '/api/signals/mine': answer });
+    mount('/');
+    const panel = within(await present('[data-needs-you]'));
+    unavailable = [];
+    fireEvent.click(await panel.findByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(document.querySelector('[data-needs-you]')).toBeNull());
+    cleanup();
+    client.clear();
+
+    unavailable = [{ kind: 'harness_needs_repair', affects: 'sessions' }];
+    const harnesses = [{ machineId: studio!.machineId, machineName: 'studio', id: 'codex', provisioned: true, state: 'binary_missing', action: 'Run myco setup.' }];
+    server({ ...day({ status: { capture: CAPTURE, harnesses, unavailable: [], projects: [], workers: { available: true, workersBusy: 0, runsQueued: 0, recentWithinMs: 0, fleet: [] } } }), '/api/signals': answer,
+      '/api/machines/mt_studio_machine': () => Response.json({ machine: studio, contactFacts: 'ready' }),
+      '/api/machines/mt_studio_machine/settings': () => Response.json({ machineId: studio!.machineId, leaves: [] }) });
+    mount('/settings/people/machines/mt_studio_machine');
+    const agents = within(await present('[data-setting="machine-agents"]'));
+    const again = await agents.findByRole('button', { name: 'Check again' });
+    expect(agents.queryByText('All set up')).toBeNull();
+    unavailable = [];
+    fireEvent.click(again);
+    await agents.findByText('All set up');
+  });
+
   it('a failed refresh labels retained capture and attention on desktop and phone', async () => {
     for (const width of [1280, 390]) {
     screenWidth(width);
