@@ -209,6 +209,7 @@ describe('home doctor', () => {
       .toEqual([expect.stringMatching(/WARN .*automatic backups/)]);
     expect(await health(told([{ kind: 'search_index_behind', tone: 'warn', affects: 'database', standing: 'repairing' }]))).toEqual([expect.stringMatching(/: ok /)]);
     expect(await health(told([], [{ kind: 'store_check', affects: 'database' }]))).toEqual([expect.stringMatching(/: not checked /i)]);
+    expect(await health(told([{ kind: 'store_check', tone: 'warn', affects: 'database', standing: 'something_newer' }]))).toEqual([expect.stringMatching(/: not checked /i)]);
     const refused = (code: string) => { const refusal = { ok: false, code, error: code }; return { isError: true, content: [{ type: 'text', text: JSON.stringify(refusal) }], structuredContent: refusal }; };
     expect(await health(refused('invalid_input'))).toEqual([]);
     expect(await health(refused('tool_call_failed'))).toEqual([expect.stringMatching(/: not checked /i)]);

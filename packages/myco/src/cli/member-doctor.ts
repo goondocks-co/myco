@@ -284,9 +284,11 @@ async function serverSignals(deployment: DeploymentHandle): Promise<DoctorCheck[
   const { items, unavailable } = answer.data;
   const named = (kinds: readonly string[]): string => [...new Set(kinds.map(kind => SIGNAL_CHECKS[kind as SignalKind] ?? 'something newer than this version of Myco'))].join(', ');
   const needs = items.filter(item => item.standing === 'needs_person').map(item => item.kind);
-  const unread = unavailable.length === 0 ? '' : ` Not checked: ${named(unavailable.map(({ kind }) => kind))}.`;
+  // A standing newer than this version is not known to be harmless.
+  const unclear = [...unavailable, ...items.filter(item => !['needs_person', 'repairing', 'noted'].includes(item.standing))].map(({ kind }) => kind);
+  const unread = unclear.length === 0 ? '' : ` Not checked: ${named(unclear)}.`;
   return [needs.length === 0
-    ? row('Server health', unavailable.length === 0 ? 'ok' : 'not-checked', `${unavailable.length === 0 ? 'nothing on the server needs you.' : 'not everything could be checked.'}${unread}`)
+    ? row('Server health', unclear.length === 0 ? 'ok' : 'not-checked', `${unclear.length === 0 ? 'nothing on the server needs you.' : 'not everything could be checked.'}${unread}`)
     : row('Server health', 'warn', `${count(needs.length, 'thing')} on the server ${needs.length === 1 ? 'needs' : 'need'} you: ${named(needs)}. Run \`myco open\` and see Health.${unread}`)];
 }
 
