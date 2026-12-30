@@ -301,13 +301,18 @@ interface TickOptions { serverUrl?: string; wake?: TickWake; pacer?: TickPacer; 
 export async function runTick(env: ServerEnv, now: number, options: TickOptions = {}): Promise<TickReport> {
   const outcomes = wakeOutcomes();
   const from = Date.now();
-  const report = await tickOnce(env, now, options, outcomes);
-  const elapsed = Date.now() - from;
-  if (elapsed >= SLOW_WAKE_MS) {
-    emit({ kind: 'slow_wake', state: report.state, drain_only: report.drainOnly, elapsed_ms: elapsed, steps_ms: outcomes.spent.reduce((sum, { ms }) => sum + ms, 0),
-      longest: outcomes.spent.sort((a, b) => b.ms - a.ms).slice(0, SLOW_WAKE_JOBS) });
+  let report: TickReport | undefined;
+  try {
+    report = await tickOnce(env, now, options, outcomes);
+    return report;
+  } finally {
+    const elapsed = Date.now() - from;
+    if (elapsed >= SLOW_WAKE_MS) {
+      emit({ kind: 'slow_wake', ...(report === undefined ? {} : { state: report.state, drain_only: report.drainOnly }),
+        elapsed_ms: elapsed, steps_ms: outcomes.spent.reduce((sum, { ms }) => sum + ms, 0),
+        longest: outcomes.spent.sort((a, b) => b.ms - a.ms).slice(0, SLOW_WAKE_JOBS) });
+    }
   }
-  return report;
 }
 
 async function tickOnce(env: ServerEnv, now: number, options: TickOptions, outcomes: WakeOutcomes): Promise<TickReport> {
