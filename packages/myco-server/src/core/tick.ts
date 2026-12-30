@@ -126,9 +126,21 @@ interface WakeOutcomes {
   /** The ones that worked, or had nothing to do. */
   worked: Set<string>;
   failed: { job: string; reason: string }[];
+  /** How long each took, in milliseconds. */
+  spent: { job: string; ms: number }[];
 }
 
-const wakeOutcomes = (): WakeOutcomes => ({ worked: new Set(), failed: [] });
+const wakeOutcomes = (): WakeOutcomes => ({ worked: new Set(), failed: [], spent: [] });
+
+/** A wake at least this long names what it spent its time on. */
+export const SLOW_WAKE_MS = 5_000;
+const SLOW_WAKE_JOBS = 3;
+
+/** Runs `work` as `job` and notes how long it took, also when it fails. */
+async function timed<T>(outcomes: WakeOutcomes, job: string, work: () => Promise<T>): Promise<T> {
+  const from = Date.now();
+  try { return await work(); } finally { outcomes.spent.push({ job, ms: Date.now() - from }); }
+}
 
 /** Notes a failure by a code or a class, never by the error's own text. */
 function noteFailure(env: ServerEnv, outcomes: WakeOutcomes, job: string, error: unknown): void {
@@ -197,7 +209,7 @@ async function runJobs(env: ServerEnv, now: number, state: PowerState, options: 
           ...(continueAfterMs === undefined ? {} : { continueAfterMs }) });
         continue;
       }
-      const answered = await run(measured.env, now, state, { drainOnly });
+      const answered = await timed(outcomes, name, async () => run(measured.env, now, state, { drainOnly }));
       const { changed, more, continueAfterMs, failure }: JobOutcome = typeof answered === 'number' ? { changed: answered, more: false } : answered;
       const failed = failure === undefined ? null : failJob(env, outcomes, { job: name, state }, failure);
       reports.push({ name, changed, failed, more, ...(continueAfterMs === undefined ? {} : { continueAfterMs }) });
@@ -215,7 +227,7 @@ async function runJobs(env: ServerEnv, now: number, state: PowerState, options: 
 /** The queue's drain after the jobs: capacity the jobs freed is spent at once. */
 async function drainAfterJobs(env: ServerEnv, now: number, state: PowerState, outcomes: WakeOutcomes): Promise<number> {
   try {
-    const drained = await drainQueue(env, now);
+    const drained = await timed(outcomes, DRAIN_STEP, () => drainQueue(env, now));
     outcomes.worked.add(DRAIN_STEP);
     return drained;
   } catch (err) {
@@ -280,13 +292,31 @@ function continuationDelay(now: number, cadence: number, drainAt: Record<string,
   return Math.max(0, Math.min(cadence, ...due.map((at) => at - now)));
 }
 
+interface TickOptions { serverUrl?: string; wake?: TickWake; pacer?: TickPacer; workRequested?: boolean }
+
 /**
  * `wake` names which wake this tick is: a target's own clock passes `'clock'`; a tick an owner requests is `'request'`.
  * A clock also passes its `pacer`, which this tick reads to decide whether it drains only, and updates.
  */
-export async function runTick(env: ServerEnv, now: number, options: { serverUrl?: string; wake?: TickWake; pacer?: TickPacer; workRequested?: boolean } = {}): Promise<TickReport> {
-  const pacer = options.pacer;
+export async function runTick(env: ServerEnv, now: number, options: TickOptions = {}): Promise<TickReport> {
   const outcomes = wakeOutcomes();
+  const from = Date.now();
+  let report: TickReport | undefined;
+  try {
+    report = await tickOnce(env, now, options, outcomes);
+    return report;
+  } finally {
+    const elapsed = Date.now() - from;
+    if (elapsed >= SLOW_WAKE_MS) {
+      emit({ kind: 'slow_wake', ...(report === undefined ? {} : { state: report.state, drain_only: report.drainOnly }),
+        elapsed_ms: elapsed, steps_ms: outcomes.spent.reduce((sum, { ms }) => sum + ms, 0),
+        longest: outcomes.spent.sort((a, b) => b.ms - a.ms).slice(0, SLOW_WAKE_JOBS) });
+    }
+  }
+}
+
+async function tickOnce(env: ServerEnv, now: number, options: TickOptions, outcomes: WakeOutcomes): Promise<TickReport> {
+  const pacer = options.pacer;
   const telemetry = await telemetryWork(env.db);
   const failuresBefore = await failuresHeld(env);
   if (drainOnlyAt(pacer, now) && !(pacer.heldBy === EMBEDDING_SWEEP_ASSERTION && await embeddingKeepsAwake(env, now))) {
@@ -331,7 +361,7 @@ export async function runTick(env: ServerEnv, now: number, options: { serverUrl?
     if (serverUrl === null) emit({ kind: 'schedule_skipped', state: resolved.state, skip: 'no_origin' });
     else {
       try {
-        scheduled = await runScheduledTasks(env, resolved.state, now, serverUrl);
+        scheduled = await timed(outcomes, SCHEDULE_STEP, () => runScheduledTasks(env, resolved.state, now, serverUrl));
         if (scheduled.failed === undefined) outcomes.worked.add(SCHEDULE_STEP);
         else noteFailure(env, outcomes, SCHEDULE_STEP, new JobFailure('schedule_project_failed'));
       } catch (err) {
