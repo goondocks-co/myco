@@ -3,7 +3,7 @@ import { OBJECT_PUT_IN_FLIGHT_MS } from '../../constants.js';
 import { VECTOR_LOST_MS, VECTOR_REWRITE_LIMIT } from '../../core/embedding/provider.js';
 import { HUBNESS_MEMBER as MEMBER, RECEIPT } from '../../core/embedding/receipt-state.js';
 import { CURRENT_EMBEDDING_SOURCES } from '../embedding-sources.js';
-import { commit, read, readSet, write, type BindValue, type Bound } from '../index.js';
+import { commit, pickedRows, read, readSet, write, type BindValue, type Bound } from '../index.js';
 import { VECTOR_PAGE, reclaimDue, sealDue } from './vector-pages.js';
 import { changed, jsonKeys, trigger, type Trigger } from '../ddl.js';
 import type { CatchupFamily } from '../projections/family.js';
@@ -412,8 +412,8 @@ const settleJoiners = write<[string, string, string]>({ name: 'calibration.settl
 const retireLeavers = write<[string, string, string]>({ name: 'calibration.retireLeavers',
   sql: `DELETE FROM embedding_hubness_members WHERE project_id=?1 AND model_key=?2 AND state=${MEMBER.leaving} AND ${holds('?1', '?3')}` });
 const dropModelPage = write<[string, string, number, string]>({ name: 'calibration.dropModelPage',
-  sql: `DELETE FROM embedding_hubness_members WHERE (project_id,model_key,id) IN
-    (SELECT project_id,model_key,id FROM embedding_hubness_members WHERE project_id=?1 AND model_key=?2 ORDER BY id LIMIT ?3) AND ${holds('?1', '?4')}` });
+  sql: `DELETE FROM embedding_hubness_members WHERE ${pickedRows('embedding_hubness_members', ['project_id', 'model_key', 'id'],
+    'SELECT project_id,model_key,id FROM embedding_hubness_members WHERE project_id=?1 AND model_key=?2 ORDER BY id LIMIT ?3')} AND ${holds('?1', '?4')}` });
 const carry = write<[string, string, string, string]>({ name: 'calibration.carryMoments',
   sql: `WITH ${CARRIED} UPDATE embedding_hubness_members SET n=v.n,mean=v.mean,m2=v.m2 FROM v
     WHERE embedding_hubness_members.project_id=?2 AND embedding_hubness_members.model_key=?3 AND embedding_hubness_members.id=v.id AND ${holds('?2', '?4')}` });

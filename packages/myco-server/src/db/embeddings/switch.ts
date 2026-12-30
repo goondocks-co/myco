@@ -161,14 +161,15 @@ export async function switchEstimate(db: RelationalStore, prefixChars: number): 
 /**
  * Every model whose vectors the search index holds: a model with any receipt not yet confirmed deleted, in any
  * Project. One primary-key seek per Project and model held there; no receipt is read beyond the first of each model.
+ * The walk starts below every key, so its first step is that seek too and never a sort of a Project's receipts.
  */
 const held = read<[], { model_key: string }>({ name: 'embedding.heldModels',
   sql: `WITH RECURSIVE held(project_id,model_key) AS (
-      SELECT p.project_id,(SELECT r.model_key FROM embedding_receipts r WHERE r.project_id=p.project_id ORDER BY r.model_key LIMIT 1) FROM projects p
+      SELECT project_id,'' FROM projects
       UNION ALL
       SELECT h.project_id,(SELECT r.model_key FROM embedding_receipts r WHERE r.project_id=h.project_id AND r.model_key>h.model_key ORDER BY r.model_key LIMIT 1)
         FROM held h WHERE h.model_key IS NOT NULL)
-    SELECT DISTINCT model_key FROM held WHERE model_key IS NOT NULL ORDER BY model_key` });
+    SELECT DISTINCT model_key FROM held WHERE model_key<>'' ORDER BY model_key` });
 
 export async function heldModels(db: RelationalStore): Promise<string[]> {
   const [rows] = await readSet(db, held.bind());

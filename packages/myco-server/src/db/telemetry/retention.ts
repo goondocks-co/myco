@@ -1,7 +1,7 @@
 import { retireEmptyKeys } from './keys.js';
 import type { RelationalStore } from '../../core/adapters.js';
 import { TELEMETRY_DAY_MS, TELEMETRY_HOUR_MS, TELEMETRY_RETENTION_MS } from '../../core/telemetry-policy.js';
-import { commit, read, rows, write } from '../index.js';
+import { commit, pickedRows, read, rows, write } from '../index.js';
 import { retireTelemetryPartitions } from './partitions.js';
 
 const expiredSpans = (before: string, limit: string) =>
@@ -12,15 +12,15 @@ const expiredCounts = (hour: string, limit: string) =>
   `SELECT key_id,hour FROM telemetry_counts WHERE hour<${hour} ORDER BY hour,key_id LIMIT ${limit}`;
 const spans = write<[before: number, limit: number], { span_id: string }>({
   name: 'telemetryRetention.spans',
-  sql: `DELETE FROM telemetry_spans WHERE (key_id,trace_id,span_id) IN(${expiredSpans('?1', '?2')}) RETURNING span_id`,
+  sql: `DELETE FROM telemetry_spans WHERE ${pickedRows('telemetry_spans', ['key_id', 'trace_id', 'span_id'], expiredSpans('?1', '?2'))} RETURNING span_id`,
 });
 const traces = write<[limit: number]>({
   name: 'telemetryRetention.traces',
-  sql: `DELETE FROM telemetry_traces WHERE (key_id,trace_id) IN(${emptyTraces('?1')})`,
+  sql: `DELETE FROM telemetry_traces WHERE ${pickedRows('telemetry_traces', ['key_id', 'trace_id'], emptyTraces('?1'))}`,
 });
 const counts = write<[hour: number, limit: number]>({
   name: 'telemetryRetention.counts',
-  sql: `DELETE FROM telemetry_counts WHERE (key_id,hour) IN(${expiredCounts('?1', '?2')})`,
+  sql: `DELETE FROM telemetry_counts WHERE ${pickedRows('telemetry_counts', ['key_id', 'hour'], expiredCounts('?1', '?2'))}`,
 });
 export async function pruneTelemetry(db: RelationalStore, now: number, limit: number): Promise<number> {
   const [removed] = await commit(

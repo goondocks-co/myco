@@ -1,7 +1,7 @@
 import type { RelationalStore } from '../../core/adapters.js';
 import { DocumentFailure } from '../../core/document-errors.js';
 import { emit } from '../../telemetry.js';
-import { commit, read, readSet, write, type Bound } from '../index.js';
+import { commit, pickedRows, read, readSet, write, type Bound } from '../index.js';
 import { jsonKeys } from '../ddl.js';
 import type { CatchupFamily } from '../projections/family.js';
 
@@ -103,10 +103,10 @@ const recordDeps = write<[string, string, number, string]>({ name: 'publication.
   SELECT ?1,?2,json_extract(value,'$.e'),json_extract(value,'$.r'),json_extract(value,'$.c'),json_extract(value,'$.k'),json_extract(value,'$.p'),json_extract(value,'$.h'),
     CASE json_extract(value,'$.k') WHEN 'prompt' THEN ?3 END FROM json_each(?4) WHERE true
   ON CONFLICT(project_id,child_event_id,prerequisite_kind,prerequisite_id) DO UPDATE SET holder_event_id=excluded.holder_event_id,outcome='waiting',inspect_due=excluded.inspect_due,inspect_after=NULL,inspect_hops=0` });
-const wake = write<[string, string, string]>({ name: 'publication.wakeDependents', sql: `DELETE FROM publication_dependencies WHERE (project_id,child_event_id,prerequisite_kind,prerequisite_id) IN (
-    SELECT d.project_id,d.child_event_id,d.prerequisite_kind,d.prerequisite_id FROM json_each(?3) j CROSS JOIN publication_dependencies d
+const wake = write<[string, string, string]>({ name: 'publication.wakeDependents', sql: `DELETE FROM publication_dependencies WHERE ${pickedRows('publication_dependencies', ['project_id', 'child_event_id', 'prerequisite_kind', 'prerequisite_id'],
+    `SELECT d.project_id,d.child_event_id,d.prerequisite_kind,d.prerequisite_id FROM json_each(?3) j CROSS JOIN publication_dependencies d
       ON d.project_id=?1 AND d.session_id=?2 AND d.holder_event_id=j.value
-    ORDER BY d.holder_event_id,d.child_created_at,d.child_event_id LIMIT ${DEPENDENCY_WAKE_PAGE})` });
+    ORDER BY d.holder_event_id,d.child_created_at,d.child_event_id LIMIT ${DEPENDENCY_WAKE_PAGE}`)}` });
 const continueWake = write<[string, string, string]>({ name: 'publication.continueWake', sql: `UPDATE session_documents SET
   publication_wake=CASE WHEN EXISTS(SELECT 1 FROM json_each(?3) j CROSS JOIN publication_dependencies d ON d.project_id=?1 AND d.session_id=?2 AND d.holder_event_id=j.value) THEN ?3 END,
   due_at=CASE WHEN EXISTS(SELECT 1 FROM json_each(?3) j CROSS JOIN publication_dependencies d ON d.project_id=?1 AND d.session_id=?2 AND d.holder_event_id=j.value) THEN 0 ELSE due_at END

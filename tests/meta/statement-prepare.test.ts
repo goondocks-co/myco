@@ -84,3 +84,9 @@ it('every registered statement prepares against the final schema', async () => {
   expect(stale).toEqual([]);
   expect(Object.keys(NEEDS_OPERATOR_INDEX).filter(name => !definedStatements().has(name))).toEqual([]);
 });
+
+it('a write that picks a page of its own table names the rows through pickedRows', async () => {
+  for (const file of modules(DB)) await import(file);
+  const ownPage = /^\s*(?:DELETE\s+FROM|UPDATE)\s+(\w+)\s[^]*?\(\w+(?:,\s*\w+)+\)\s+IN\s*\(\s*SELECT\s+[\w.,\s]+?\s+FROM\s+\1\b[^()]*\bLIMIT\b/i;
+  expect([...definedStatements()].filter(([, sql]) => ownPage.test(sql)).map(([name]) => name)).toEqual([]);
+});

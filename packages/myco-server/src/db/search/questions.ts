@@ -8,7 +8,7 @@
 import { SEARCH_CHECK_NEAR, SEARCH_QUESTION_LIMIT, type SearchAnswerKind } from '@goondocks/myco-shared/search-check';
 import type { RelationalStore } from '../../core/adapters.js';
 import type { ProjectKey } from '../../read/scope.js';
-import { commit, first, read, readSet, rows, write } from '../index.js';
+import { commit, first, pickedRows, read, readSet, rows, write } from '../index.js';
 
 const DAY_MS = 24 * 3_600_000;
 export const SEARCH_CHECK_DAY_RETENTION_MS = 90 * DAY_MS;
@@ -140,6 +140,7 @@ export async function finishSearchCheck(db: RelationalStore, projectId: string, 
 }
 
 const prune = write<[before: string, limit: number], { gone: number }>({ name: 'searchCheck.pruneDays',
-  sql: 'DELETE FROM search_check_days WHERE (project_id,day) IN (SELECT project_id,day FROM search_check_days WHERE day<?1 ORDER BY day LIMIT ?2) RETURNING 1 AS gone' });
+  sql: `DELETE FROM search_check_days WHERE ${pickedRows('search_check_days', ['project_id', 'day'],
+    'SELECT project_id,day FROM search_check_days WHERE day<?1 ORDER BY day LIMIT ?2')} RETURNING 1 AS gone` });
 /** Up to `limit` days past their retention at `now`, oldest first. */
 export const pruneSearchCheckDays = (now: number, limit: number) => prune.bind(new Date(now - SEARCH_CHECK_DAY_RETENTION_MS).toISOString().slice(0, 10), limit);

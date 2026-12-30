@@ -2,7 +2,7 @@ import { membershipVia } from '@goondocks/myco-shared/vocabulary';
 import { personMemberSql } from '../../auth/member-kind.js';
 import type { RelationalStore } from '../../core/adapters.js';
 import { standingSql } from '../auth/visibility.js';
-import { commit, read, rows, write, type Bound } from '../index.js';
+import { commit, pickedRows, read, rows, write, type Bound } from '../index.js';
 import { projectRemoteName } from '../storage/project-remote-name.js';
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -89,8 +89,8 @@ export const endHeldPairs = (pairs: string): Bound => joined.bind(pairs);
 
 const prune = write<[before: number, batch: number]>({
   name: 'heldPeople.prune',
-  sql: `DELETE FROM project_held_people WHERE (member_id,project_id) IN
-    (SELECT member_id,project_id FROM project_held_people WHERE last_refused_at<=?1 ORDER BY last_refused_at LIMIT ?2)`,
+  sql: `DELETE FROM project_held_people WHERE ${pickedRows('project_held_people', ['member_id', 'project_id'],
+    'SELECT member_id,project_id FROM project_held_people WHERE last_refused_at<=?1 ORDER BY last_refused_at LIMIT ?2')}`,
 });
 /** Forgets people not refused for `HELD_SHOWN_MS`, at most `batch` of them, longest ago first. */
 export const pruneHeldPeople = async (db: RelationalStore, now: number, batch: number): Promise<void> => {
