@@ -211,7 +211,10 @@ it('keeps asking about a problem a check found until one reaches its end without
   const finds = async () => ({ findings: ['row 1 missing from index a'], measurements: [] });
   const stops = async () => { throw new Error('stopped'); };
   const ends = async () => ({ findings: [], measurements: [] });
-  expect([await ran(finds), await ran(stops), await ran(stops), await ran(ends)]).toEqual([['needs_person', 1], ['needs_person', 1], ['needs_person', 1], [undefined, 0]]);
+  // One that stops after it found another problem settles neither.
+  const findsAndStops = async () => { throw new IntegrityWalkInterrupted({ findings: ['row 2 missing from index b'], findingsOmitted: 0 }, new Error('stopped')); };
+  expect([await ran(finds), await ran(stops), await ran(findsAndStops), await ran(stops), await ran(ends)])
+    .toEqual([['needs_person', 1], ['needs_person', 1], ['needs_person', 2], ['needs_person', 2], [undefined, 0]]);
 });
 
 it('asks a person about a problem a check found before it stopped, and tells an open page as the check starts and ends', async () => {
@@ -220,15 +223,20 @@ it('asks a person about a problem a check found before it stopped, and tells an 
   setLeaf('maintenance.auto_integrity_check_interval_hours', 24);
   const mark = async () => (await todayMarks(env.db, { kind: 'unrestricted' })).attention;
   const seen = [await mark()];
-  const port = { ...pendingIntegrity().port, run: async () => {
+  const found = { findings: ['row 1 missing from index a'], findingsOmitted: 0 };
+  const told = async (storeMaintenance: StoreMaintenancePort) => (await readSignals({ ...env, storeMaintenance }, 1_000 * HOUR)).items.filter((item) => item.kind === 'store_check');
+  let underWay: unknown;
+  const port = { ...pendingIntegrity().port, run: async (_check, progress) => {
     seen.push(await mark());
-    throw new IntegrityWalkInterrupted({ findings: ['row 1 missing from index a'], findingsOmitted: 0 }, new Error('stopped'));
+    await progress!({ completedTables: 1, totalTables: 2, completedStatements: 1, totalStatements: 2, remainingBatches: 1 }, found);
+    underWay = await told({ ...pendingIntegrity().port, exclusivity: D1_LIKE });
+    throw new IntegrityWalkInterrupted(found, new Error('stopped'));
   } } satisfies StoreMaintenancePort;
   await runMaintenance({ ...env, storeMaintenance: { ...port, exclusivity: D1_LIKE } }, 'integrity', 'schedule', 1_000 * HOUR, { clock: () => 1_000 * HOUR });
   seen.push(await mark());
   expect(new Set(seen).size).toBe(3);
-  expect((await readSignals({ ...env, storeMaintenance: port }, 1_000 * HOUR)).items.filter((item) => item.kind === 'store_check'))
-    .toEqual([expect.objectContaining({ state: 'findings', scheduled: true, standing: 'needs_person' })]);
+  expect(underWay).toEqual([expect.objectContaining({ state: 'findings', rerunning: true, standing: 'needs_person' })]);
+  expect(await told(port)).toEqual([expect.objectContaining({ state: 'findings', scheduled: true, standing: 'needs_person' })]);
 });
 
 /** The same for the integrity check, on the serving-owner exclusivity the self-hosted port declares. */

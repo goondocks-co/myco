@@ -15,7 +15,6 @@ import { loginFailed } from '@goondocks/myco-shared/run-holds';
 import type { SignalFacts, SignalKind } from '@goondocks/myco-shared/signals';
 import { readSignals } from '@myco-server-worker/core/signals/answer.js';
 import { REPAIR_CHANCE_MS } from '@myco-server-worker/core/signals/contract.js';
-import { failingTasks } from '@myco-server-worker/core/signals/declared/learning.js';
 import { SIGNALS } from '@myco-server-worker/core/signals/registry.js';
 import { standingOf } from '@myco-server-worker/core/signals/standing.js';
 import { PARSER_VERSION } from '@myco-server-worker/constants.js';
@@ -97,14 +96,6 @@ describe('Signals', () => {
       quickJobsKey: asks('replace_key'), quickJobsProvider: asks('choose_quick_jobs'),
       runTextWaiting: { standing: 'repairing' }, peoplePlaced: { standing: 'noted' },
     });
-  });
-
-  it('tells of the work Myco stopped trying, whatever else of the same task it still tries again', () => {
-    const failed = (latestRunId: string, latestAt: number, failures: number, task = 'turn-cards') => ({ projectId: 'proj_1', task, kind: 'card' as const, failures, since: latestAt - HOUR, latestAt, latestRunId });
-    const told = (retried: string[]) => failingTasks([failed('stopped', NOW, 1), failed('again', NOW + MINUTE, 4)], new Set(retried.map((id) => `proj_1/${id}`)))
-      .map(({ latestRunId, failures, retrying, since }) => ({ latestRunId, failures, retrying, since }));
-    expect(told(['again'])).toEqual([{ latestRunId: 'stopped', failures: 1, retrying: false, since: NOW - HOUR }]);
-    expect(told(['again', 'stopped'])).toEqual([{ latestRunId: 'again', failures: 5, retrying: true, since: NOW - HOUR }]);
   });
 
   it('asks for a repository by itself only where the project has a remote, and always where a person turned the code map on', async () => {

@@ -26,7 +26,7 @@ import type { ServerEnv } from './adapters.js';
 import type { PowerState } from './power.js';
 import { storedSettings } from './settings.js';
 import { claimMaintenanceOutcome, maintenanceOutcomeText, maintenanceRecords } from '../db/maintenance/outcomes.js';
-import { boundFindings, type BoundedFindings } from '../db/maintenance/findings.js';
+import { boundFindings, MAX_FINDINGS, type BoundedFindings } from '../db/maintenance/findings.js';
 import { IntegrityWalkInterrupted } from '../db/maintenance/store-checks.js';
 import { readDeploymentStorageUsage } from '../db/storage/usage.js';
 import { classify, emit } from '../telemetry.js';
@@ -399,7 +399,7 @@ export interface MaintenanceCheckStatus {
   dueAt: number | null;
   running: boolean;
   latest: MaintenanceOutcome | null;
-  /** What still stands: the last run that ended, or an earlier one whose finding no later run has settled. */
+  /** What still stands: the last run that ended, or what earlier ones and one under way found and none has settled. */
   standing: MaintenanceOutcome | null;
 }
 
@@ -411,8 +411,9 @@ export interface MaintenanceCheckStatus {
 function lastEnded(running: boolean, latest: MaintenanceOutcome | null): MaintenanceOutcome | null {
   if (latest === null || (latest.state !== 'running' && latest.state !== 'failed')) return latest;
   const { previous = null, ...run } = latest;
-  if (previous !== null && previous.findings.length > 0 && run.findings.length === 0) return maintenanceWordsCodes(previous);
+  if (previous !== null && previous.findings.length > 0) return maintenanceWordsCodes({ ...previous, findings: [...new Set([...previous.findings, ...run.findings])].slice(0, MAX_FINDINGS) });
   if (latest.state === 'failed') return run;
+  if (running && run.findings.length > 0) return { ...run, state: 'findings' };
   if (running) return previous === null ? null : maintenanceWordsCodes(previous);
   return { ...run, state: 'failed', errorClass: 'interrupted', unfinished: 1 + (previous?.state === 'failed' ? previous.unfinished ?? 1 : 0) };
 }

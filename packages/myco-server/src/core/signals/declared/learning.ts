@@ -18,7 +18,7 @@ type Failing = Awaited<ReturnType<typeof failingOutcomes>>[number];
  * What to tell of each task that fails in a Project, over every subject that fails there: the ones Myco no longer takes
  * again by itself where there are any, or else all of them.
  */
-export function failingTasks(failures: readonly Failing[], retried: ReadonlySet<string>): Array<Failing & { retrying: boolean }> {
+function failingTasks(failures: readonly Failing[], retried: ReadonlySet<string>): Array<Failing & { retrying: boolean }> {
   const retrying = (failure: Failing) => retried.has(`${failure.projectId}/${failure.latestRunId}`);
   const tasks = new Map<string, Failing[]>();
   for (const failure of failures) tasks.set(`${failure.projectId}/${failure.task}`, [...tasks.get(`${failure.projectId}/${failure.task}`) ?? [], failure]);

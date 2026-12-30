@@ -1,11 +1,15 @@
+import { runStatus } from '@goondocks/myco-shared/vocabulary';
 import { RETENTION_SQL } from '../run-statuses.js';
 import type { RelationalStore } from '../../core/adapters.js';
 import { BLOB_RESERVATION_TTL_MS } from '../../constants.js';
 import { emit } from '../../telemetry.js';
 import { commit, read, readSet, write } from '../index.js';
 import { RUN_RETIREMENT_ORDER } from '../table-declarations.js';
+import { subjectCanRetry } from './interruptions.js';
 
-const TERMINAL = `status IN (${RETENTION_SQL}) AND resumable = 0`;
+/** A failure whose subject no claim takes again is all that tells of it, so it stays until that subject is settled. */
+const STILL_TOLD = `status='${runStatus.key.failed}' AND subject IS NOT NULL AND NOT (${subjectCanRetry('agent_runs.project_id', 'agent_runs.task', 'agent_runs.subject')})`;
+const TERMINAL = `status IN (${RETENTION_SQL}) AND resumable = 0 AND NOT (${STILL_TOLD})`;
 export const RETENTION_CANDIDATES_SQL = `SELECT project_id AS projectId, id FROM agent_runs
   WHERE ${TERMINAL} AND COALESCE(completed_at, started_at) < ?1
   ORDER BY COALESCE(completed_at, started_at) ASC, id ASC LIMIT ?2`;

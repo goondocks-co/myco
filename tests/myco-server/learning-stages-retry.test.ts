@@ -18,6 +18,7 @@ import { WORKER_CAPABILITIES } from '@goondocks/myco-shared/repository';
 import { offeredHarness } from './helpers/offered-harness.js';
 import { RUN_AUDIT } from '../helpers/run-audit.ts';
 import { settingsWriter } from '@myco-server-worker/core/settings.js';
+import { pruneTerminalRuns } from '@myco-server-worker/db/runs/retention.js';
 import { getRun } from '@myco-server-worker/db/runs/lifecycle.js';
 import { LEARNING_STAGES, buildHandStartLearning } from '@myco-server-worker/core/learning-stages.js';
 import { NOW, HOUR, DAY, capture, publish, EMPTY_CARD, cardWorker, cardRun, learningRun, plainTurns } from './helpers/learning-stages.ts';
@@ -241,11 +242,26 @@ for (const kind of ['cards', 'learning'] as const) it(`bounds consecutive ${kind
     // Time does not settle it: Myco never takes it again by itself.
     expect(await told(at + 30 * DAY)).toMatchObject([{ runId: claim.id, standing: 'needs_person' }]);
 
+    if (kind === 'cards') {
+      // Another session's cards fail and are tried again: the ones Myco stopped trying are still what is told.
+      await capture(db, 'other', [{ id: uuid(901), text: 'Fix another session', at }], 'project', at);
+      at += DAY;
+      await publish(db, at, prepared.bindings.BUCKET);
+      const other = await poll(at);
+      if (!other.claimed) throw new Error('the other session was not claimed');
+      await endLeasedRun(env, { principal, now: at + 1 }, { projectId: 'project', runId: other.run.id, attemptId: other.run.attemptId, status: 'failed', error: 'the worker reported a failure' });
+      at += 2;
+      expect(await told(at)).toMatchObject([{ runId: claim.id, failures: 1, standing: 'needs_person' }]);
+    }
+
     const finished = await readFinishedRuns(db, { kind: 'named', projectIds: ['project'] }, { since: NOW, until: at, filters: { outcome: 'interrupted' }, limit: 20 });
     expect(finished.rows.map(row => row.runId).sort()).toEqual([...(priorInterruption === null ? [] : [priorInterruption]), ...updated, ...ids.slice(0, 2)].sort());
     expect(finished.rows.every(row => row.interruptionMachine === 'Build Mac')).toBe(true);
     const stopped = await readFinishedRuns(db, { kind: 'named', projectIds: ['project'] }, { since: NOW, until: at, filters: { outcome: 'failed', cause: 'run_interrupted_repeated' }, limit: 20 });
     expect(stopped.rows.map(row => row.runId)).toEqual([ids.at(-1)!]);
+    // Old runs are cleared; the one that tells of stopped work stays until that work is settled.
+    expect(await pruneTerminalRuns(db, at + 1, 100)).toBeGreaterThan(0);
+    expect(await told(at)).toMatchObject([{ runId: claim.id, standing: 'needs_person' }]);
     expect(await dispatchTask(env, 'extract-curate', 'project', { serverUrl: 'https://myco.test', actor: 'mem_worker', params: { session_id: 'long' } }, at)).toMatchObject({ dispatched: true });
     const started = await poll(at + 1);
     if (!started.claimed) throw new Error('manual recovery not claimed');
