@@ -38,7 +38,7 @@ async function rig() {
     }
     return found;
   };
-  const item = async () => (await ask('mem_ada', 'attention')).items.filter((held: { kind: string }) => held.kind === 'people_placed');
+  const item = async () => (await ask('mem_ada', 'signals')).items.filter((held: { kind: string }) => held.kind === 'people_placed');
   return { db, env, sqlite, ask, every, item };
 }
 const pairs = (rows: Row[]) => rows.map(row => `${row.memberId} ${row.projectId}`);
@@ -77,18 +77,18 @@ it('tells any admin who a placement put where and what it could not match, each 
   }
 });
 
-it('needs an admin after a placement until the first of them dismisses that one, and again after the next', async () => {
+it('tells an admin of a placement until the first of them dismisses that one, and again after the next', async () => {
   const { db, sqlite, ask, every, item } = await rig();
   expect(await item()).toEqual([]);
-  const alone = async () => (await ask('mem_ada', 'attention')).items.filter((held: { kind: string }) => held.kind === 'people_in_no_project');
-  expect(await alone()).toEqual([{ kind: 'people_in_no_project', tone: 'warn', people: 2 }]);
+  const alone = async () => (await ask('mem_ada', 'signals')).items.filter((held: { kind: string }) => held.kind === 'people_in_no_project');
+  expect(await alone()).toEqual([expect.objectContaining({ kind: 'people_in_no_project', people: 2 })]);
   expect((await ask('mem_ada', 'projects/atlas/members/mem_lin', 'PUT', {})).status).toBe(200);
-  expect(await alone()).toEqual([{ kind: 'people_in_no_project', tone: 'warn', people: 1 }]);
+  expect(await alone()).toEqual([expect.objectContaining({ kind: 'people_in_no_project', people: 1 })]);
   // Taken out of their only project, a person is in none on purpose, and an administrator is not asked about them for a week.
   expect((await ask('mem_ada', 'projects/atlas/members/mem_lin', 'DELETE', { startRevision: 1 })).status).toBe(200);
-  expect(await alone()).toEqual([{ kind: 'people_in_no_project', tone: 'warn', people: 1 }]);
+  expect(await alone()).toEqual([expect.objectContaining({ kind: 'people_in_no_project', people: 1 })]);
   setSystemTime(Date.now() + 8 * 86_400_000);
-  try { expect(await alone()).toEqual([{ kind: 'people_in_no_project', tone: 'warn', people: 2 }]); } finally { setSystemTime(); }
+  try { expect(await alone()).toEqual([expect.objectContaining({ kind: 'people_in_no_project', people: 2 })]); } finally { setSystemTime(); }
   // The end that left them in none decides: a Project removed or archived under them does not read as their own exit, whatever they left before.
   const join = async (project: string) => (await ask('mem_ada', `projects/${project}/members/mem_lin`, 'PUT', {})).membership.startRevision as number;
   const leave = async (project: string, startRevision: number) => expect((await ask('mem_lin', `projects/${project}/membership`, 'DELETE', { startRevision })).status).toBe(200);
@@ -115,7 +115,7 @@ it('needs an admin after a placement until the first of them dismisses that one,
   expect(await ask('mem_ada', 'placement/dismiss', 'POST', { generation: 0 })).toEqual({ status: 409, error: 'placement_changed', reason: PLACEMENT_CHANGED });
   expect(await ask('mem_ada', 'placement')).toMatchObject({ phase: 'pending', dismissedAt: null });
   await placePeople(db, Date.now());
-  expect(await item()).toEqual([{ kind: 'people_placed', tone: 'warn', generation: 1, people: 2, projects: 2, unresolved: 4, endedSignIns: 1, endedCodes: 0 }]);
+  expect(await item()).toMatchObject([{ standing: 'noted', generation: 1, people: 2, projects: 2, unresolved: 4, endedSignIns: 1, endedCodes: 0 }]);
 
   expect(await ask('mem_lin', 'placement/dismiss', 'POST', { generation: 1 })).toMatchObject({ status: 403 });
   for (const generation of [undefined, '1']) expect(await ask('mem_bea', 'placement/dismiss', 'POST', { generation })).toMatchObject({ status: 400 });

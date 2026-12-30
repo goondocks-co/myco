@@ -42,7 +42,7 @@ function serve(detail: unknown, extra: Record<string, Endpoint> = {}): URL[] {
     '/auth/me': () => Response.json(dashboardMe(ADMIN)),
     '/api/projects': () => Response.json(PROJECTS),
     '/api/members': () => Response.json(MEMBERS),
-    '/api/attention': () => Response.json({ items: [], unavailable: [] }),
+    '/api/signals': () => Response.json({ items: [], unavailable: [] }),
     '/api/tasks': () => Response.json({ tasks: TASK_DESCRIPTIONS }),
     '/api/tasks/names': () => Response.json({ tasks: TASK_DESCRIPTIONS.map(({ task, name }) => ({ task, name })) }),
     '/api/work': () => Response.json(WEEK_WORK),

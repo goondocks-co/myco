@@ -201,9 +201,9 @@ describe('a worker reporting repository preparation failure', () => {
     r.e.sqlite.run("UPDATE agent_runs SET task='canopy-map',dispatch_spec=? WHERE id='run_seed'", [JSON.stringify({ actor: 'clock' })]);
     r.e.sqlite.run(`INSERT INTO agent_runs(project_id,id,agent_id,task,status,started_at,completed_at,error,error_code,run_context,dispatch_spec)
       SELECT project_id,'second-source-attempt',agent_id,task,status,started_at+1,completed_at+1,error,error_code,run_context,dispatch_spec FROM agent_runs WHERE id='run_seed'`);
-    const attention = async () => jsonBody(await worker.fetch(new Request('https://s/api/attention?project=proj_1', { headers }), env)) as Promise<any>;
+    const attention = async () => jsonBody(await worker.fetch(new Request('https://s/api/signals?project=proj_1', { headers }), env)) as Promise<any>;
     expect((await attention()).items).toMatchObject([{ kind: 'repository_preparation_failed', projectId: 'proj_1', task: 'canopy-map', failures: 2 }]);
-    const global = await jsonBody(await worker.fetch(new Request('https://s/api/attention', { headers }), env)) as any;
+    const global = await jsonBody(await worker.fetch(new Request('https://s/api/signals', { headers }), env)) as any;
     expect(global.items.filter((item: any) => item.projectId === 'proj_1')).toMatchObject([{ kind: 'repository_preparation_failed' }]);
     const connection = await r.repositories.describe('proj_1');
     await r.repositories.save('proj_1', { installationId: connection!.installationId, repositoryId: connection!.repositoryId, branch: 'fixed', revision: connection!.revision }, 'mem_worker', r.now + 2000);

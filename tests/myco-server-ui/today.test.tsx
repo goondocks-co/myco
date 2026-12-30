@@ -16,7 +16,9 @@ import App from '../../packages/myco-server/ui/src/App';
 import { AppearanceProvider } from '../../packages/myco-server/ui/src/providers/appearance';
 import { forgetProject } from '../../packages/myco-server/ui/src/lib/project-memory';
 import { memberLabel } from '../../packages/myco-server/ui/src/lib/member-name';
-import type { AttentionAnswer, CaptureRow, TodaySession, TodaySpore, UncapturedGroup, UncapturedRemoteless, UncapturedRootItem, WorkAnswer, WorkRun } from '../../packages/myco-server/ui/src/features/today/wire';
+import type { CaptureRow, TodaySession, TodaySpore, UncapturedGroup, UncapturedRemoteless, UncapturedRootItem, WorkAnswer, WorkRun } from '../../packages/myco-server/ui/src/features/today/wire';
+import { openSignal } from '@myco-server-worker/core/signals/answer.js';
+import type { SignalsAnswer } from '@goondocks/myco-shared/signals';
 import { RAW_ID } from '../helpers/raw-ids';
 
 // jsdom lays nothing out, so it has no scrollIntoView; Radix's select calls it as it opens.
@@ -99,11 +101,11 @@ const WORK: WorkAnswer = {
   upkeep: { task: 'embedding-reconcile', lastSuccessAt: NOW - 80 * MINUTE, failedInWindow: 1, unrecovered: null },
 };
 
-const ATTENTION: AttentionAnswer = {
+const SIGNALS: SignalsAnswer = {
   items: [
-    { kind: 'backup_overdue', tone: 'warn', lastBackupAt: NOW - 28 * 24 * HOUR, intervalHours: 24 },
-    { kind: 'outcome_failed', tone: 'bad', projectId: P_MYCO, outcome: 'map', task: 'canopy-map', failures: 3, since: NOW - 8 * HOUR, latestAt: NOW - 8 * HOUR, runId: 'run_c19f7a0e55', reason: 'The agent reported an error and stopped.', retrying: false },
-    { kind: 'access_key_expiring', tone: 'warn', grantId: 'eg_1', projectId: P_GONE, label: null, expiresAt: NOW + 3 * 24 * HOUR },
+    openSignal('backup_overdue', { lastBackupAt: NOW - 28 * 24 * HOUR, intervalHours: 24 }),
+    openSignal('outcome_failed', { projectId: P_MYCO, outcome: 'map', task: 'canopy-map', failures: 3, since: NOW - 8 * HOUR, latestAt: NOW - 8 * HOUR, runId: 'run_c19f7a0e55', reason: 'The agent reported an error and stopped.', retrying: false, startable: true }),
+    openSignal('access_key_expiring', { grantId: 'eg_1', projectId: P_GONE, label: null, expiresAt: NOW + 3 * 24 * HOUR }),
   ],
   unavailable: [],
   storage: null,
@@ -157,14 +159,14 @@ function server(routes: Routes): URL[] {
   return asked;
 }
 
-const day = (over: Partial<Record<'sessions' | 'spores' | 'work' | 'attention' | 'status' | 'uncaptured', unknown>> = {}, who: unknown = ADMIN): Routes => ({
+const day = (over: Partial<Record<'sessions' | 'spores' | 'work' | 'signals' | 'status' | 'uncaptured', unknown>> = {}, who: unknown = ADMIN): Routes => ({
   '/auth/me': () => Response.json(dashboardMe(who)),
   '/api/setup': () => Response.json({ scope: 'deployment', complete: true, completedAt: 1 }),
   '/api/projects': () => Response.json({ projects: PROJECTS }),
   '/api/sessions': () => Response.json(over.sessions ?? { rows: SESSIONS, cursor: null }),
   '/api/spores': () => Response.json(over.spores ?? { spores: SPORES, total: SPORES.length, maxPage: 200 }),
   '/api/work': () => Response.json(over.work ?? WORK),
-  '/api/attention': () => Response.json(over.attention ?? ATTENTION),
+  '/api/signals': () => Response.json(over.signals ?? SIGNALS),
   '/api/uncaptured': () => Response.json({ ...waitingOn((over.uncaptured as { items?: UncapturedRootItem[] } | undefined)?.items), ...over.uncaptured as object }),
   '/api/status': () => Response.json(over.status ?? { capture: CAPTURE, unavailable: [], projects: [], workers: { available: true, workersBusy: 0, runsQueued: 0, recentWithinMs: 0, fleet: [] } }),
   '/api/maintenance': () => Response.json({ checks: [] }),
@@ -358,9 +360,9 @@ describe('dashboard honesty gates', () => {
     for (const width of [1280, 390]) {
     screenWidth(width);
     let failed = false;
-    server({ ...day({ attention: { items: [], unavailable: [] } }),
+    server({ ...day({ signals: { items: [], unavailable: [] } }),
       '/api/status': () => failed ? Response.json({ error: 'unavailable' }, { status: 503 }) : Response.json({ capture: CAPTURE, unavailable: [] }),
-      '/api/attention': () => failed ? Response.json({ error: 'unavailable' }, { status: 503 }) : Response.json({ items: [], unavailable: [] }),
+      '/api/signals': () => failed ? Response.json({ error: 'unavailable' }, { status: 503 }) : Response.json({ items: [], unavailable: [] }),
     });
     mount('/');
     await screen.findAllByRole('heading', { name: 'Nothing needs you' });

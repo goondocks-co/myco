@@ -8,7 +8,8 @@ import {
   parseProvisionedHarnessReport,
   recordProvisionedHarnessReport,
   provisionedHarnessHealth } from '@myco-server-worker/core/harness-health.js';
-import { readAttention, type AttentionItem } from '@myco-server-worker/core/attention.js';
+import type { Signal } from '@goondocks/myco-shared/signals';
+import { readSignals } from '@myco-server-worker/core/signals/answer.js';
 import { memberPost, sqliteEnv } from './helpers/fixtures.js';
 
 let clock: { mockRestore(): void } | undefined;
@@ -35,8 +36,8 @@ async function rig(onSql?: (sql: string) => void) {
     const res = await worker.fetch(memberPost(token, body, PATH), fixture.env);
     return { status: res.status, body: await res.json() as Record<string, unknown>, features: res.headers.get('x-myco-features') };
   };
-  const attention = async (now = NOW) => (await readAttention(fixture.serverEnv, now)).items
-    .filter((item): item is Extract<AttentionItem, { kind: 'harness_needs_repair' | 'harness_capture_silent' }> => item.kind === 'harness_needs_repair' || item.kind === 'harness_capture_silent');
+  const attention = async (now = NOW) => (await readSignals(fixture.serverEnv, now)).items
+    .filter((item): item is Signal<'harness_needs_repair' | 'harness_capture_silent'> => item.kind === 'harness_needs_repair' || item.kind === 'harness_capture_silent');
   const session = (machine: string, id: string, agent: string, at: number, channel: 'cli' | 'import' = 'cli', createdAt = at) => {
     fixture.sqlite.run(`INSERT INTO sessions (project_id, session_id, machine_id, created_by_token_id, first_received_at, last_received_at, agent, last_live_received_at,last_trust_start_at)
       VALUES ('proj_1', ?, ?, 'mt_test', ?, ?, ?, ?,?)`, [id, machine, at, at, agent, channel === 'import' ? null : at,channel === 'import' ? null : Math.min(at,createdAt)]);

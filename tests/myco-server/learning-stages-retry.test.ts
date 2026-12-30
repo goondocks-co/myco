@@ -1,4 +1,4 @@
-import { readAttention } from '@myco-server-worker/core/attention.js';
+import { readSignals } from '@myco-server-worker/core/signals/answer.js';
 import { readFinishedRuns } from '@myco-server-worker/read/run-hours.js';
 import { catchUpProjections } from '@myco-server-worker/db/projections/catchup.js';
 import { runStaleSweep } from '@myco-server-worker/core/jobs-run.js';
@@ -228,7 +228,7 @@ for (const kind of ['cards', 'learning'] as const) it(`bounds consecutive ${kind
       await db.prepare('UPDATE agent_runs SET lease_expires_at=? WHERE id=?').bind(at, claim.id).run();
       expect(await expireLeases(env, at + 1)).toBe(1);
       expect((await getRun(db, { projectId: 'project' }, claim.id))?.status).toBe(attempt < 3 ? 'skipped' : 'failed');
-      const notices = (await readAttention(env, at + 1)).items.filter(item => item.kind === 'outcome_failed' && item.runId === claim.id);
+      const notices = (await readSignals(env, at + 1)).items.filter(item => item.kind === 'outcome_failed' && item.runId === claim.id);
       expect(notices).toMatchObject(attempt < 3 ? [] : [{ projectId: 'project', task: claim.task, interruptionMachine: 'Build Mac' }]);
       at += DAY;
       if (attempt < 3) { const next = await poll(at); if (!next.claimed) throw new Error('retry not claimed'); claim = next.run; }
@@ -236,7 +236,7 @@ for (const kind of ['cards', 'learning'] as const) it(`bounds consecutive ${kind
     expect(await poll(at)).toMatchObject({ claimed: false });
     await db.prepare(`INSERT INTO agent_runs(project_id,id,agent_id,task,status,started_at,completed_at,subject)
       SELECT project_id,'other-session-completed',agent_id,task,'completed',?,?, 'session:other' FROM agent_runs WHERE id=?`).bind(at, at, claim.id).run();
-    expect((await readAttention(env, at)).items.filter(item => item.kind === 'outcome_failed')).toMatchObject([{ runId: claim.id }]);
+    expect((await readSignals(env, at)).items.filter(item => item.kind === 'outcome_failed')).toMatchObject([{ runId: claim.id }]);
 
     const finished = await readFinishedRuns(db, { kind: 'named', projectIds: ['project'] }, { since: NOW, until: at, filters: { outcome: 'interrupted' }, limit: 20 });
     expect(finished.rows.map(row => row.runId).sort()).toEqual([...(priorInterruption === null ? [] : [priorInterruption]), ...updated, ...ids.slice(0, 2)].sort());
@@ -262,7 +262,7 @@ for (const kind of ['cards', 'learning'] as const) it(`bounds consecutive ${kind
     else expect(await call('myco_run_learning', { op: 'complete', handoff: 'No lasting lessons.' })).toMatchObject({ completed: true });
     await call('myco_run', { op: 'report', action: kind === 'cards' ? CARD_REPORT_ACTION : 'extract', summary: 'completed', audit: RUN_AUDIT });
     expect(await endLeasedRun(env, { principal, now: at + 2 }, { projectId: 'project', runId: manual.run.id, attemptId: manual.run.attemptId, status: 'completed' })).toMatchObject({ ended: true, status: 'completed' });
-    expect((await readAttention(env, at + 2)).items.filter(item => item.kind === 'outcome_failed')).toEqual([]);
+    expect((await readSignals(env, at + 2)).items.filter(item => item.kind === 'outcome_failed')).toEqual([]);
     await capture(db, 'long', [{ id: uuid(999), text: 'New work after recovery', replies: ['Done.'], at: at + 3 }], 'project', at + 3);
     at += DAY;
     await publish(db, at + 3, prepared.bindings.BUCKET);
@@ -281,7 +281,7 @@ for (const kind of ['cards', 'learning'] as const) it(`bounds consecutive ${kind
     await db.prepare('UPDATE agent_runs SET lease_expires_at=? WHERE id=?').bind(at + 7, active.id).run();
     await expireLeases(env, at + 7);
     expect((await getRun(db, { projectId: 'project' }, active.id))?.status).toBe('skipped');
-    expect((await readAttention(env, at + 7)).items.filter(item => item.kind === 'outcome_failed')).toEqual([]);
+    expect((await readSignals(env, at + 7)).items.filter(item => item.kind === 'outcome_failed')).toEqual([]);
 
   });
 });

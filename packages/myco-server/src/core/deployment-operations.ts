@@ -2,7 +2,7 @@ import { projectKey, type ReadScope } from '../auth/authorization.js';
 import { requestReread } from '../db/documents/reread.js';
 import { emit } from '../telemetry.js';
 import type { ServerEnv } from './adapters.js';
-import { readAttention, readProjectAttention } from './attention.js';
+import { readProjectSignals, readSignals } from './signals/answer.js';
 import { writerFor } from './settings-writer.js';
 
 /** The administrator a dashboard operation acts for, and the admitted Project when the request names one. */
@@ -15,7 +15,7 @@ export interface DeploymentActor {
 
 /** Operations a request points at the Deployment or at the one Project the decision admitted. No caller names the Project again. */
 export const deploymentOperations = {
-  attention: ({ env, scope, now }: DeploymentActor) => scope === null ? readAttention(env, now) : readProjectAttention(env, projectKey(scope), now),
+  signals: ({ env, scope, now }: DeploymentActor) => scope === null ? readSignals(env, now) : readProjectSignals(env, projectKey(scope), now),
 
   setLeaf({ env, scope, memberId, now }: DeploymentActor, { leaf, value, revision }: { leaf: string; value: unknown; revision: number }) {
     const writer = writerFor(env);

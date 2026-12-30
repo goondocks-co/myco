@@ -120,7 +120,7 @@ const grant = async (asked: Asked): Promise<Needed> => ({ grantId: (await posted
 async function heldPerson({ target, held }: Asked): Promise<Needed> {
   const { id: memberId, token } = await joinMember(target);
   expect((await client(target, '/members/projects/resolve', { rootKey: rootKey(), label: 'held', remote: `https://${held.remote.includes('/') ? held.remote : `github.com/parity/${held.remote}`}` }, token)).body).toMatchObject({ code: 'repository_held' });
-  await waitFor(() => owner(target, '/api/attention'), ({ body }) => body.items.some((item: { memberId?: string }) => item.memberId === memberId));
+  await waitFor(() => owner(target, '/api/signals'), ({ body }) => body.items.some((item: { memberId?: string }) => item.memberId === memberId));
   return { memberId };
 }
 /** A repository the sender's own machine reported. */

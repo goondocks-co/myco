@@ -78,10 +78,10 @@ export const uncaptured: ParityScenario = {
 
       // The other member's machine is refused the project's repository, told nothing of whose it is; an administrator is asked, and adding them ends it.
       const resolve = () => machine(memberHeadersFor(other.token, target.projectId), '/members/projects/resolve', { rootKey: keyOf(9), label: 'theirs', remote });
-      const asked = async () => ((await browser(target, '/api/attention', target.ownerHeaders())).body.items as Array<Record<string, unknown>>).filter((item) => item.memberId === other.id);
+      const asked = async () => ((await browser(target, '/api/signals', target.ownerHeaders())).body.items as Array<Record<string, unknown>>).filter((item) => item.memberId === other.id);
       expect(await resolve()).toEqual({ persisted: false, code: REPOSITORY_HELD_CODE, reason: REPOSITORY_HELD });
       expect(await waitFor(asked, (items) => items.length > 0)).toEqual([expect.objectContaining({ kind: 'person_held', projectId: created, projectName: `auto-join-${now}` })]);
-      expect((await fetch(`${target.url}/api/attention`, { headers: asOther })).status).toBe(403);
+      expect((await fetch(`${target.url}/api/signals`, { headers: asOther })).status).toBe(403);
       await enterProjects(target, other.id, created);
       expect(await asked()).toEqual([]);
       expect(await resolve()).toMatchObject({ persisted: true, projectId: created, created: false });

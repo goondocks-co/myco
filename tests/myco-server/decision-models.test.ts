@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { decisionContract } from '@goondocks/myco-shared/decision-contract';
 import type { OutboundFetch, ServerEnv } from '@myco-server-worker/core/adapters.js';
-import { readAttention } from '@myco-server-worker/core/attention.js';
+import { readSignals } from '@myco-server-worker/core/signals/answer.js';
 import { askDecision, readDecisionState } from '@myco-server-worker/core/decision/decisions.js';
 import { decisionSwitches } from '@myco-server-worker/core/decision/switches.js';
 import { deploymentSecretStore } from '@myco-server-worker/core/secrets.js';
@@ -68,7 +68,7 @@ describe('decision models', () => {
     expect(await askDecision(s.env, ask('one'), NOW)).toEqual({ kind: 'unanswered', reason: 'provider_failed', provider: 'jev' });
     expect(s.binding).toEqual([]);
     expect(await s.state()).toMatchObject({ answering: 'clef', why: expect.stringContaining('refused the stored key'), providers: [{ id: 'jev', standing: 'held', hold: { reason: 'refused', since: NOW, retryAt: NOW + HOUR } }, { id: 'clef' }] });
-    expect((await readAttention(s.env, NOW)).items).toContainEqual({ kind: 'decision_provider_held', tone: 'warn', provider: 'jev', reason: 'refused', answering: 'clef', since: NOW, needsKey: true });
+    expect((await readSignals(s.env, NOW)).items).toContainEqual({ kind: 'decision_provider_held', tone: 'warn', affects: null, standing: 'needs_person', step: 'replace_key', provider: 'jev', reason: 'refused', answering: 'clef', since: NOW, needsKey: true });
     expect(await askDecision(s.env, ask('two'), NOW + 1)).toMatchObject({ kind: 'answered', provider: 'clef' });
     expect(s.typesafe).toHaveLength(1);
     await s.secrets.put('typesafe', `${KEY}-replaced`, 'test', NOW + 2);

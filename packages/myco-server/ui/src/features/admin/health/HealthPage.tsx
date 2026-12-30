@@ -1,16 +1,15 @@
 import { ActionLink, buttonVariants, Card, Link } from '../../../design';
-import { useAttention } from '../../../hooks/use-attention';
 import { useAgentsList } from '../../../hooks/use-agents';
 import { useHeldRead, type HeldRead } from '../../../hooks/use-held-read';
 import { useWorkNow } from '../../../hooks/use-live';
 import { useNeedsYou } from '../../../hooks/use-needs-you';
 import { useProjects } from '../../../hooks/use-projects';
+import { useSignals } from '../../../hooks/use-signals';
 import { useStatus } from '../../../hooks/use-status';
 import { useNow } from '../../../hooks/use-today';
 import { cn } from '../../../lib/cn';
 import { BACKUPS_ADDRESS, HEALTH_ANCHORS, MEASURES_PATH, STORAGE_ADDRESS, UPKEEP_ADDRESS, WORK_SUFFIX } from '../../../routes/nav';
-import { NeedsYouPanel } from '../../today/NeedsYou';
-import { needsItems } from '../../today/server-items';
+import { NeedsYouPanel } from '../../signals/NeedsYou';
 import { AdminPage, useAnchorScroll } from '../AdminFrame';
 import { ServerUpdates } from './ServerUpdates';
 import { ServerWell } from './ServerWell';
@@ -29,19 +28,18 @@ export function HealthPage() {
   const names = new Map((projects.data?.projects ?? []).map((p) => [p.projectId, p.name]));
   const projectName = (projectId: string): string | null => names.get(projectId) ?? null;
   const needsYou = useNeedsYou({ now, projectName });
-  const attentionQuery = useAttention({ enabled: true });
+  const signalsQuery = useSignals({ enabled: true });
   const workQuery = useWorkNow(null);
   const agentsQuery = useAgentsList();
-  const attention = useHeldRead(attentionQuery);
+  const signals = useHeldRead(signalsQuery);
   const work = useHeldRead(workQuery);
   const agents = useHeldRead(agentsQuery);
   const read = <T,>(held: HeldRead<T>) => ({ data: held.data, failed: held.error !== null, pending: held.pending });
   const facts: HealthFacts = {
-    now, projectName, status: read(status), attention: read(attention), work: read(work), agents: read(agents),
-    server: needsItems((attention.data?.items ?? []), needsYou.server.items).server, unchecked: needsYou.server.unchecked, checking: needsYou.server.checking,
+    now, projectName, status: read(status), signals: read(signals), work: read(work), agents: read(agents),
   };
   useAnchorScroll(!status.pending && !needsYou.pending);
-  const retry = () => { void statusQuery.refetch(); void attentionQuery.refetch(); void workQuery.refetch(); void agentsQuery.refetch(); needsYou.onRetry(); };
+  const retry = () => { void statusQuery.refetch(); void workQuery.refetch(); void agentsQuery.refetch(); needsYou.onRetry(); };
 
   return (
     <AdminPage

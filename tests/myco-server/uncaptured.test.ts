@@ -260,7 +260,7 @@ describe('waiting repositories in one folder', () => {
       await r.choose(9, { folderKey: folder('unmistakable-too').key });
       const bound = await issueMemberToken(r.db, { memberId: MEMBER_PRINCIPAL.id, machineId: 'machine_box' }, r.now);
       await r.db.prepare("UPDATE member_credentials SET rotates=0,purpose='sandbox',bound_project_id='proj_1',source_enrollment_id='e' WHERE id=?").bind(bound.tokenId).run();
-      const reads = ['/api/uncaptured', '/api/uncaptured?cursor=x', '/api/machines', '/api/machines/machine_2/settings', '/api/attention', '/api/status'];
+      const reads = ['/api/uncaptured', '/api/uncaptured?cursor=x', '/api/machines', '/api/machines/machine_2/settings', '/api/signals', '/api/status'];
       const toldOver = async (send: (path: string) => Promise<{ body: object }>, paths = reads) =>
         (await Promise.all(paths.map(async (path) => JSON.stringify((await send(path)).body).includes('unmistakable') ? [path] : []))).flat();
       const bearer = (token: string) => (path: string) => r.ask(path === '/members/settings' ? memberPost(token, {}, path) : new Request(`https://s${path}`, { headers: memberHeaders(token) }));

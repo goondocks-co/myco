@@ -31,7 +31,7 @@ the shell, for the page's scope: the project in the path, or every project. It i
 - `knowledge` moves when a spore is written, edited, retired or deleted (the per-project spore revision the spore triggers keep in `spore_curation_changes`, one row per project) or a plan changes.
 - `recovery` moves when a backup attempt starts, advances or settles (the producer status the heartbeat already reads for the backup wait).
 - `fleet` moves when a runner comes, goes, pauses, takes a run or reports another release. For an administrator it also moves when any machine reports another release, through one revision the report itself advances, so the heartbeat reads no machine for it.
-- `attention` moves when one of the server's own notices appears or clears.
+- `attention` moves when a signal no other mark covers appears or clears.
 - `updates` moves when a server update is asked for, moves or ends, a look for a release is asked for or made, a release is seen, or the channel or automatic switch changes, and at most every ten minutes for the operator machine's contact. An administrator's alone, as `recovery` and `attention` are.
 
 When a mark moves, `LiveRefresh` invalidates only the open queries that follow it.
@@ -90,3 +90,23 @@ reads fewer than it covers, `projects` says so and the panel offers each project
 The dashboard renders it with one component, `features/now/WorkNow.tsx`. It appears at the top of Myco's work for a
 project or every project. The UI never decides why something waits. It prints
 `why`. A new reason is added in `read/work-now.ts`, next to the fact that decides it.
+
+## Signals
+
+A signal is something about the server that is not as it should be, or that is worth knowing. The server decides which are
+open and how each stands, `GET /api/signals` answers them, and every view reads that one answer:
+
+- **needs a person**: a person has a step to take, and the signal names it. Only these are in **Needs you** and in the count
+  beside Health.
+- **repairing**: Myco is putting it right by itself. Health says so on the line it affects.
+- **noted**: nobody has a step to take. It is said where it belongs, on its Health line or on the page it concerns.
+
+| Part | Where | What it does |
+|---|---|---|
+| Declaration | `src/core/signals/declared/<area>.ts` | Reads whether the signal is open, and says what it affects, whether Myco repairs it and which step ends it otherwise |
+| Standing | `src/core/signals/standing.ts` | The one place that decides how an open signal stands |
+| Answer | `src/core/signals/answer.ts` | Runs every check, and names the ones that could not be read |
+| Words | `ui/src/features/signals/words.ts` | What each signal says and where its step is taken; decides nothing |
+
+To add one: name its facts in `SignalFacts` (`@goondocks/myco-shared/signals`), declare it in its area, and give it words.
+The types refuse a kind that lacks any of the three. Open signals are read from current state and never stored.

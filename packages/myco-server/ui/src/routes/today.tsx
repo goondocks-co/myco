@@ -7,7 +7,7 @@ import { Navigate, Outlet, useLocation, useSearchParams } from 'react-router-dom
 import { ActionLink, COMPACT_QUERY, EmptyState, ErrorState, LoadingState, PHONE_QUERY, Skeleton, StatusChip } from '../design';
 import { ArchivedNotice } from '../features/today/ArchivedNotice';
 import { CapturePanel } from '../features/today/CapturePanel';
-import { NeedsYouPanel, NeedsYouSummary, type NeedsYouProps } from '../features/today/NeedsYou';
+import { NeedsYouPanel, NeedsYouSummary, type NeedsYouProps } from '../features/signals/NeedsYou';
 import { Lede, ledeParts, UpkeepLine } from '../features/today/Summary';
 import { PageScope } from './scope';
 import { hasRunOutput, sporesWritten, type SessionEntry, type TimelineEntry, type WorkEntry } from '../features/today/timeline';

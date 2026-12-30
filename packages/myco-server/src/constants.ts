@@ -20,6 +20,8 @@ export const DOCUMENT_CHUNK_BYTES = 1_048_576;
 
 /** The member identity every dispatched runtime authenticates as; durable so attribution survives across runs. */
 export const HARNESS_MEMBER_ID = 'mem_harness';
+/** How long a failure nothing later recovered is still told of. */
+export const OUTCOME_LOOKBACK_MS = 7 * 24 * 60 * 60 * 1000;
 /** The namespace of Deployment-minted agent run identities. */
 export const RUN_ID_PREFIX = 'run_';
 

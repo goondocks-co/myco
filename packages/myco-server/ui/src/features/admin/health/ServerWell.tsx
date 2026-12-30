@@ -3,8 +3,8 @@ import { HEALTH_ANCHORS } from '../../../routes/nav';
 import { AdminSection } from '../AdminFrame';
 import { unreadLines, verdictOf, wellLines, type HealthFacts, type LineState, type Verdict, type WellLine } from './verdict';
 
-const CHIP_TONE: Readonly<Record<LineState, Tone>> = { yes: 'ok', attention: 'warn', no: 'bad', unknown: 'neutral', failed: 'warn', pending: 'neutral' };
-const VERDICT_TONE: Readonly<Record<Verdict, HealthTone>> = { Yes: 'ok', 'Needs attention': 'warn', No: 'bad', Checking: 'faint' };
+const CHIP_TONE: Readonly<Record<LineState, Tone>> = { yes: 'ok', attention: 'warn', no: 'bad', repairing: 'neutral', unknown: 'neutral', failed: 'warn', pending: 'neutral' };
+const VERDICT_TONE: Readonly<Record<Verdict, HealthTone>> = { Yes: 'ok', 'Needs attention': 'warn', No: 'bad', Repairing: 'faint', Checking: 'faint' };
 
 /** One line: what it asks, what its answer rests on, and its answer. */
 function Line({ line }: { line: WellLine }) {

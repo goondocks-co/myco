@@ -65,7 +65,7 @@ function health(state: () => ServerUpdateState, post: (path: string, body: unkno
     if (pathname === '/api/server/update') return Response.json(state());
     if (pathname === '/api/work/now') return Response.json({ observedAt: NOW, release: state().release, scope: 'deployment', unavailable: [], running: [], waiting: [], needsYou: [], runningTotal: 0, runningHasMore: false,
       projects: { read: 0, total: 0, hasMore: false, cursor: null }, marks: { runs: 'r', sessions: 's', knowledge: 'k', recovery: 'b', fleet: 'f', attention: 'a', updates: JSON.stringify(state().lastRequest) } });
-    if (pathname === '/api/recovery/exports') return Response.json({ supported: false, reason: 'no producer here', schedule: { configured: false, latest: null } });
+    if (pathname === '/api/signals') return Response.json({ items: [], unavailable: [], storage: null });
     if (pathname === '/api/projects') return Response.json({ projects: [] });
     if (pathname === '/api/machines') return Response.json({ machines: [], cursor: null });
     if (pathname === '/api/runners') return Response.json({ observedAt: NOW, runners: [], cursor: null });
@@ -120,12 +120,12 @@ describe('Server updates on Health', () => {
       await shown({ operator: away, lastRequest: updateRequest(NOW, { state: 'accepted', acceptedAt: NOW - 2 * 86_400_000 }) })]).toEqual([0, 1, 1, 1, 1]);
   });
 
-  it('says once that the server is updating, keeps every read it had whatever its retry rule, and asks for all of them with one probe', async () => {
+  it('says once that the server is updating, keeps every read it had, and asks for all of them with one probe', async () => {
     let held: (() => Response) | null = null;
     const { client, asked } = health(() => serverUpdate(NOW), () => new Response(null, { status: 404 }), () => held?.() ?? null);
     const updates = await part();
-    const backups = () => client.getQueryState(['recovery', 'exports']);
-    await waitFor(() => expect(backups()?.status).toBe('success'));
+    const signals = () => client.getQueryState(['signals']);
+    await waitFor(() => expect(signals()?.status).toBe('success'));
     held = UPDATING;
     asked.length = 0;
     void client.refetchQueries({ type: 'active' });
@@ -133,11 +133,11 @@ describe('Server updates on Health', () => {
     await waitFor(() => expect(asked.filter((line) => line === 'GET /auth/me').length).toBeGreaterThan(2), { timeout: 4_000 });
     expect(screen.getAllByText('The server is updating')).toHaveLength(1);
     expect(updates.textContent).toContain('This server runs 2.0.0-alpha.44');
-    for (const path of ['/api/recovery/exports', '/api/server/update', '/api/work/now']) expect(asked.filter((line) => line === `GET ${path}`)).toHaveLength(1);
-    expect(backups()).toMatchObject({ status: 'success', error: null });
+    for (const path of ['/api/signals', '/api/server/update', '/api/work/now']) expect(asked.filter((line) => line === `GET ${path}`)).toHaveLength(1);
+    expect(signals()).toMatchObject({ status: 'success', error: null });
     held = null;
     await waitFor(() => expect(screen.queryByText('The server is updating')).toBeNull(), { timeout: 4_000 });
-    await waitFor(() => expect(backups()).toMatchObject({ status: 'success', error: null, fetchStatus: 'idle' }));
+    await waitFor(() => expect(signals()).toMatchObject({ status: 'success', error: null, fetchStatus: 'idle' }));
     // A 503 that does not say so is a fault, shown as itself.
     held = () => Response.json({ error: 'unavailable' }, { status: 503 });
     await client.refetchQueries({ queryKey: ['server-update'] });
@@ -149,19 +149,19 @@ describe('Server updates on Health', () => {
     let held: (() => Response) | null = null;
     const { asked } = health(() => serverUpdate(NOW, { newestRelease: '2.0.0-alpha.45' }), () => Response.json({ id: 'up_1' }), () => held?.() ?? null);
     const updates = await part();
-    await waitFor(() => expect(asked).toContain('GET /api/recovery/exports'));
+    await waitFor(() => expect(asked).toContain('GET /api/signals'));
     held = UPDATING;
     asked.length = 0;
     fireEvent.click(within(updates).getByRole('button', { name: 'Update now' }));
     await within(updates).findByText('That wasn’t saved. You can try it again.');
     expect(within(updates).getByRole('button', { name: 'Update now' }).getAttribute('aria-busy')).not.toBe('true');
     expect(screen.getByText('The server is updating').closest('[role=status]')!.textContent).toContain('myco server update --target local');
-    expect(asked).not.toContain('GET /api/recovery/exports');
+    expect(asked).not.toContain('GET /api/signals');
     held = null;
     await waitFor(() => expect(screen.queryByText('The server is updating')).toBeNull(), { timeout: 4_000 });
     expect(asked.filter((line) => line.startsWith('POST'))).toEqual(['POST /api/server/update']);
     // A read the update never met is read again too, though the same release still answers.
-    await waitFor(() => expect(asked).toContain('GET /api/recovery/exports'));
+    await waitFor(() => expect(asked).toContain('GET /api/signals'));
   });
 
   it('shows a one-time key and finishes a saved change when an update starts during their refresh', async () => {

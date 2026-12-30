@@ -2,7 +2,7 @@
  * Today's wire shapes, as the dashboard declares them, match the server's.
  *
  * The dashboard cannot import the server's declarations of `/api/work`,
- * `/api/attention`, `/api/uncaptured`, capture recency and the lists across Projects: they sit in
+ * `/api/uncaptured`, capture recency and the lists across Projects: they sit in
  * modules whose runtime imports its build does not carry. So it declares them
  * in `features/today/wire.ts`, and this file holds the two to each other. The
  * assertions are types: `npm run typecheck:tests` fails when a shape drifts.
@@ -17,7 +17,6 @@ import type {
   OutcomeKind,
 } from '../../../packages/myco-server/src/read/work.ts';
 import type { RunResult } from '../../../packages/myco-server/src/db/runs/run-output';
-import type { AttentionAnswer, AttentionItem } from '../../../packages/myco-server/src/core/attention.ts';
 import type { CaptureRow } from '../../../packages/myco-server/src/read/capture.ts';
 import type { ConnectAnswer, ConnectRefusal, ConnectRefusalCode, ConnectRequest, UncapturedAnswer, UncapturedRootItem } from '../../../packages/myco-server/src/api/uncaptured.ts';
 import type { HeldState, UncapturedReason } from '../../../packages/myco-shared/src/member-protocol.ts';
@@ -40,8 +39,6 @@ export const SAME: [
   Same<Ui.WorkRun, WorkRun>,
   Same<Ui.Upkeep, Upkeep>,
   Same<Ui.WorkAnswer, WorkAnswer>,
-  Same<Ui.AttentionItem, AttentionItem>,
-  Same<Ui.AttentionAnswer, AttentionAnswer>,
   Same<Ui.CaptureRow, CaptureRow>,
   Same<Ui.UncapturedReason, UncapturedReason>,
   Same<Ui.HeldState, HeldState>,
@@ -51,7 +48,7 @@ export const SAME: [
   Same<Ui.ConnectAnswer, ConnectAnswer>,
   Same<Ui.ConnectRefusalCode, ConnectRefusalCode>,
   Same<Ui.ConnectRefusal, ConnectRefusal>,
-] = [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true];
+] = [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true];
 
 /** `GET /api/sessions`: the page the read across Projects answers, as the handler sends it. */
 type SessionsAnswer = Awaited<ReturnType<typeof listSessionSummariesAcross>>;

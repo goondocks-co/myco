@@ -1,5 +1,5 @@
 import { verdictOf, wellLines, type HealthFacts, type LineState, type WellLine } from '../../packages/myco-server/ui/src/features/admin/health/verdict';
-import { storeCheckItems } from '../../packages/myco-server/ui/src/features/today/server-items';
+import { openSignal } from '@myco-server-worker/core/signals/answer.js';
 import type { StatusResponse } from '../../packages/myco-server/ui/src/lib/api';
 /**
  * Health as two questions: whether the server is well, as one verdict over five lines, and what needs an admin, each
@@ -10,6 +10,7 @@ import { agentsServer } from '../helpers/agents-list';
 import { dashboardMe } from '../helpers/dashboard-permissions';
 import { serverUpdate } from '../helpers/server-update';
 import { hostedStorage, ROOMY_STORAGE } from '../helpers/storage-answer';
+import type { Signal } from '@goondocks/myco-shared/signals';
 import { afterEach, describe, expect, it } from 'bun:test';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
@@ -62,7 +63,7 @@ const routes = (over: Record<string, Route> = {}): Record<string, Route> => ({
   '/auth/me': () => Response.json(dashboardMe(ADMIN)),
   '/api/projects': () => Response.json(PROJECTS),
   '/api/status': () => Response.json(STATUS),
-  '/api/attention': () => Response.json({ items: [{ kind: 'backup_overdue', tone: 'warn', lastBackupAt: LAST_BACKUP, intervalHours: 24 }], unavailable: [] }),
+  '/api/signals': () => Response.json({ items: [openSignal('backup_overdue', { lastBackupAt: LAST_BACKUP, intervalHours: 24 })], unavailable: [] }),
   '/api/credentials': () => Response.json({ rows: [credential(STUDIO_CREDENTIAL, 'ada_5a2d54af', 'Ada’s studio Mac'), credential(BUSY_CREDENTIAL, 'lin_9e8f7a6b', 'Lin’s build box', 'mem_Hn5-pC0dJfA9sE_u')], cursor: null }),
   '/api/machines': () => Response.json({ machines: [
     { machineId: 'ada_5a2d54af', name: 'Ada’s studio Mac', live: true, canStop: true, stopReason: null, member: { id: ADMIN.member.id, label: 'Ada', revoked: false }, claimedAt: NOW - 86_400_000, credentialCount: 1, liveCredentialCount: 1, bytesWritten: 0, firstSeenAt: NOW - 86_400_000, standing: 'allowed', stoppedBy: null, capture: [], lastCaptureAt: null },
@@ -121,12 +122,11 @@ const PAGED = { projects: { read: 25, total: 40, hasMore: true } };
 const agents = (situation: 'working' | 'stopped' = 'working') => agentsServer(situation, { now: NOW, runners: [{ id: 'homelab-mini', name: 'homelab-mini' }, { id: 'studio', name: 'studio' }] }).list();
 /** A read that answered and has not failed since. */
 const READ = { failed: false, pending: false };
-const QUIET = { '/api/attention': () => Response.json({ items: [], unavailable: [], storage: ROOMY_STORAGE }) };
 /** The lines Health reads from `STATUS` changed by `over`, with every other fact well unless `facts` says otherwise. */
 const linesOf = (over: Partial<StatusResponse> = {}, facts: Partial<HealthFacts> = {}): WellLine[] => wellLines({
-  now: NOW, projectName: (id) => (id === MYCO ? 'Myco' : null), server: [], unchecked: [], checking: [],
+  now: NOW, projectName: (id) => (id === MYCO ? 'Myco' : null),
   status: { data: { ...STATUS, ...over } as unknown as StatusResponse, ...READ },
-  attention: { data: { items: [], unavailable: [], storage: ROOMY_STORAGE }, ...READ },
+  signals: { data: { items: [], unavailable: [], storage: ROOMY_STORAGE }, ...READ },
   work: { data: WORK, ...READ }, agents: { data: agents(), ...READ }, ...facts,
 });
 const stateOf = (lines: readonly WellLine[]): Record<string, LineState> => Object.fromEntries(lines.map((line) => [line.key, line.state]));
@@ -142,16 +142,16 @@ describe('Health', () => {
 
   it('reads each line to the worst of its facts, failures Myco retries and items that need you included', () => {
     expect(stateOf(linesOf())).toEqual({ sessions: 'yes', learning: 'yes', runners: 'yes', budget: 'yes', database: 'yes' });
-    const attention = (...items: unknown[]): Partial<HealthFacts> => ({ attention: { data: { items, unavailable: [], storage: ROOMY_STORAGE } as never, ...READ } });
-    const finding = { runId: 'c', trigger: 'schedule', state: 'findings', startedAt: NOW, finishedAt: NOW, errorClass: null, findings: ['x'], findingsOmitted: 0, measurements: [] } as const;
+    const open = (...items: Signal[]): Partial<HealthFacts> => ({ signals: { data: { items, unavailable: [], storage: ROOMY_STORAGE }, ...READ } });
+    const ended = { check: 'integrity', trigger: 'schedule', startedAt: NOW, finishedAt: NOW, errorClass: null, findingCode: null, rerunning: false, scheduled: true } as const;
     const work = (data: unknown): Partial<HealthFacts> => ({ work: { data: { ...WORK, ...(data as object) } as never, ...READ } });
     const cases: Array<[string, Partial<StatusResponse>, Partial<HealthFacts>, Record<string, LineState>]> = [
       ['nothing from a person lately', { capture: [STATUS.capture[1]!] } as Partial<StatusResponse>, {}, { sessions: 'unknown' }],
       ['the last receipt two days old', { capture: [{ ...STATUS.capture[0]!, lastEventAt: NOW - 2 * 86_400_000 }] } as Partial<StatusResponse>, {}, { sessions: 'unknown' }],
-      ['a transcript that stopped being read', {}, attention({ kind: 'transcripts_stopped', tone: 'warn', projectId: MYCO, transcripts: 1, latestAt: NOW, reasons: {} }), { sessions: 'attention' }],
-      ['a full database', {}, attention({ kind: 'storage_filling', tone: 'bad', sizeBytes: 500_000_000, limitBytes: 500_000_000, reachesAt: null }), { database: 'no' }],
-      ['files that cannot be stored', {}, attention({ kind: 'stored_files_failing', tone: 'bad', target: 'bun', reason: 'ENOSPC', since: NOW - 60_000, latestAt: NOW }), { sessions: 'no', database: 'attention' }],
-      ['a job that reads conversations and keeps failing', {}, attention({ kind: 'job_failing', tone: 'warn', affects: 'conversations', jobs: ['transcript-parse'], reason: 'Error:unknown', failures: 9, since: NOW, latestAt: NOW }), { sessions: 'attention' }],
+      ['a transcript that stopped being read', {}, open(openSignal('transcripts_stopped', { projectId: MYCO, transcripts: 1, latestAt: NOW, reasons: {} })), { sessions: 'attention' }],
+      ['a full database', {}, open(openSignal('storage_filling', { sizeBytes: 500_000_000, limitBytes: 500_000_000, reachesAt: null })), { database: 'no' }],
+      ['files that cannot be stored', {}, open(openSignal('stored_files_failing', { target: 'bun', reason: 'ENOSPC', since: NOW - 60_000, latestAt: NOW })), { sessions: 'no', database: 'attention' }],
+      ['a job that reads conversations and keeps failing', {}, open(openSignal('job_failing', { area: 'conversations', jobs: ['transcript-parse'], reason: 'Error:unknown', failures: 9, since: NOW, latestAt: NOW })), { sessions: 'repairing' }],
       ['learning counts still building', { learning: { ...STATUS.learning, state: 'building' } } as Partial<StatusResponse>, {}, { learning: 'unknown' }],
       ['a backlog waiting for its schedule, nothing running', {}, work({ running: [], waiting: [{ key: 'b', what: 'Learning', why: 'It starts when the server next checks.' }] }), {}],
       ['due learning no machine has taken', {}, work({ running: [], needsYou: [{ key: `unclaimed:${MYCO}:extract-curate`, what: 'Learning has waited 3 h with no machine taking it', why: 'x' }] }), { learning: 'attention' }],
@@ -161,12 +161,11 @@ describe('Health', () => {
       ['nothing ready or queued long in the Projects this page could not check', { learning: { ...STATUS.learning, readyProjects: 0 } } as Partial<StatusResponse>, work(PAGED), {}],
       ['what Myco is doing only partly read', {}, work({ running: [], unavailable: ['waiting'] }), { learning: 'unknown' }],
       ['what Myco is doing not answered yet', {}, { work: { data: undefined, failed: false, pending: true } }, { learning: 'pending' }],
-      ['what needs you not answered yet', {}, { attention: { data: undefined, failed: false, pending: true } }, { sessions: 'pending', learning: 'pending', runners: 'pending', database: 'pending' }],
-      ['what needs you read before a refresh that failed', {}, { attention: { data: { items: [], unavailable: [], storage: ROOMY_STORAGE }, failed: true, pending: false } }, { sessions: 'unknown', learning: 'unknown', runners: 'unknown', database: 'unknown' }],
-      ['the store checks not answered yet', {}, { checking: ['store checks'] }, { database: 'pending' }],
+      ['what needs you not answered yet', {}, { signals: { data: undefined, failed: false, pending: true } }, { sessions: 'pending', learning: 'pending', runners: 'pending', database: 'pending' }],
+      ['what needs you read before a refresh that failed', {}, { signals: { data: { items: [], unavailable: [], storage: ROOMY_STORAGE }, failed: true, pending: false } }, { sessions: 'unknown', learning: 'unknown', runners: 'unknown', database: 'unknown' }],
       ['no runner set up, and nothing said to wait for one', { workers: { ...STATUS.workers, fleet: [] } } as unknown as Partial<StatusResponse>, {}, {}],
       ['which agent runners can use read before a refresh that failed', {}, { agents: { data: agents(), failed: true, pending: false } }, { runners: 'unknown' }],
-      ['a learning failure Myco is retrying', {}, attention({ kind: 'outcome_failed', tone: 'bad', projectId: MYCO, outcome: 'learn', task: 'extract-curate', failures: 3, since: NOW, latestAt: NOW, runId: 'r', reason: 'The agent reported an error and stopped.', retrying: true }), { learning: 'attention' }],
+      ['a learning failure Myco is retrying', {}, open(openSignal('outcome_failed', { projectId: MYCO, outcome: 'learn', task: 'extract-curate', failures: 3, since: NOW, latestAt: NOW, runId: 'r', reason: 'The agent reported an error and stopped.', retrying: true, startable: true })), { learning: 'repairing' }],
       ['no runner online', { workers: { ...STATUS.workers, fleet: [runner('studio', 'Offline')] } } as unknown as Partial<StatusResponse>, {}, { runners: 'no' }],
       ['an online runner with no agent it can use', {}, { agents: { data: agents('stopped'), ...READ } }, { runners: 'no' }],
       ['work waiting on a rejected key', { workers: { ...STATUS.workers, queue: { ...STATUS.workers.queue, reasons: [{ reason: 'invalid_key', count: 2 }] } } } as unknown as Partial<StatusResponse>, {}, { runners: 'attention' }],
@@ -178,10 +177,12 @@ describe('Health', () => {
       ['a task held for the budget', { budget: { ...STATUS.budget, heldHeads: [{ projectId: MYCO, runId: 'r', task: 'extract-curate', reason: 'budget_too_small', requiredUsd: 25, quotedAt: NOW }] } } as Partial<StatusResponse>, {}, { budget: 'attention' }],
       ['learning that needs more than the budget, before a run was made for it', { budget: { ...STATUS.budget, refused: { task: 'extract-curate', reason: 'budget_too_small', requiredUsd: 25, quotedAt: NOW } } } as Partial<StatusResponse>, {}, { budget: 'attention' }],
       ['the database not answering', { database: { readable: false } }, {}, { database: 'no' }],
-      ['a size limit nobody stated', {}, { attention: { data: { items: [], unavailable: [], storage: hostedStorage(NOW) }, ...READ } }, {}],
+      ['a size limit nobody stated', {}, { signals: { data: { items: [], unavailable: [], storage: hostedStorage(NOW) }, ...READ } }, {}],
       ['no storage reported', { capabilities: [] }, {}, { database: 'unknown' }],
-      ['the store checks unread', {}, { unchecked: ['store checks'] }, { database: 'unknown' }],
-      ['an integrity finding', {}, { server: storeCheckItems({ checks: [{ check: 'integrity', support: { supported: true, label: 'x' }, cadence: { state: 'off' }, dueAt: null, running: false, latest: finding }] }) }, { database: 'attention' }],
+      ['the store checks unread', {}, { signals: { data: { items: [], unavailable: [{ kind: 'store_check', affects: 'database' }], storage: ROOMY_STORAGE }, ...READ } }, { database: 'unknown' }],
+      ['an integrity finding', {}, open(openSignal('store_check', { ...ended, state: 'findings' })), { database: 'attention' }],
+      ['a check that did not finish and runs again by itself', {}, open(openSignal('store_check', { ...ended, state: 'failed' })), { database: 'repairing' }],
+      ['records one session could not show in full', {}, open(openSignal('records_set_aside', { sessions: 1, invalidJsonRecords: 0, newest: [] })), {}],
       ['failed reads', { unavailable: ['capture', 'learning', 'workers', 'budget', 'schema'] }, {}, { sessions: 'failed', learning: 'failed', runners: 'failed', budget: 'failed', database: 'failed' }],
     ];
     for (const [name, over, facts, changed] of cases) {
@@ -195,7 +196,7 @@ describe('Health', () => {
     const withStates = (...states: LineState[]) => lines.map((line, index) => ({ ...line, state: states[index] ?? 'yes' }));
     for (const [states, verdict] of [
       [[], 'Yes'], [['attention'], 'Needs attention'], [['unknown'], 'Needs attention'], [['failed'], 'Needs attention'],
-      [['yes', 'no'], 'No'], [['attention', 'no', 'failed'], 'No'], [['pending'], 'Checking'], [['pending', 'attention'], 'Needs attention'], [['pending', 'no'], 'No'],
+      [['yes', 'no'], 'No'], [['attention', 'no', 'failed'], 'No'], [['pending'], 'Checking'], [['repairing', 'pending'], 'Repairing'], [['repairing', 'attention'], 'Needs attention'], [['pending', 'attention'], 'Needs attention'], [['pending', 'no'], 'No'],
     ] as const) expect({ states, verdict: verdictOf(withStates(...states)).verdict }).toEqual({ states, verdict });
     expect(verdictOf(withStates('yes', 'yes', 'no', 'attention')).sentence).toBe('Not working: somewhere to run (1 of 2 can work). Needs a look: within budget (yes).');
   });
@@ -221,9 +222,9 @@ describe('Health', () => {
       return Response.json({ applied: true });
     };
     server(routes({
-      '/api/attention': () => Response.json({ items: [
-        { kind: 'repository_missing', tone: 'warn', projectId: MYCO, codeMap: true },
-        { kind: 'outcome_failed', tone: 'bad', projectId: MYCO, outcome: 'learn', task: 'curate-spores', failures: 2, since: NOW - HOUR, latestAt: NOW, runId: 'run_c19f7a0e55', reason: 'The agent reported an error and stopped.', retrying: false },
+      '/api/signals': () => Response.json({ items: [
+        openSignal('repository_missing', { projectId: MYCO, codeMap: true }),
+        openSignal('outcome_failed', { projectId: MYCO, outcome: 'learn', task: 'curate-spores', failures: 2, since: NOW - HOUR, latestAt: NOW, runId: 'run_c19f7a0e55', reason: 'The agent reported an error and stopped.', retrying: false, startable: false }),
       ], unavailable: [] }),
       '/api/tasks': () => Response.json({ tasks: [{ task: 'extract-curate', capability: 'vault_evolution' }, { task: 'curate-spores', capability: 'spore_curation' }] }),
       [`/api/projects/${MYCO}/capabilities`]: () => Response.json({ capabilities: { canopy: true, vault_evolution: true, spore_curation: true, cortex: true }, settings: { 'curation.daily_cluster_limit': 3 }, revisions: {}, capabilityRevisions: {} }),
@@ -241,20 +242,19 @@ describe('Health', () => {
     expect(puts).toEqual([{ path: 'canopy', body: { enabled: false }, match: '0' }, { path: 'spore_curation', body: { enabled: false }, match: '0' }]);
   });
 
-  it('keeps an item read before when a refresh fails, and says the check could not be read, with a retry', async () => {
+  it('keeps an item read before when a refresh fails, and says it could not be read again, with a retry', async () => {
     let fail = false;
-    const finding = { runId: 'c1', trigger: 'schedule', state: 'findings', startedAt: NOW, finishedAt: NOW, errorClass: null, findings: ['x'], findingCodes: ['store_problem'], findingsOmitted: 0, measurements: [] };
-    server(routes({ ...QUIET, '/api/maintenance': () => (fail ? Response.json({ error: 'unavailable' }, { status: 503 })
-      : Response.json({ checks: [{ check: 'integrity', support: { supported: true, label: 'x' }, cadence: { state: 'off' }, dueAt: null, running: false, latest: finding }] })) }));
+    const finding = openSignal('store_check', { check: 'integrity', state: 'findings', trigger: 'schedule', startedAt: NOW, finishedAt: NOW, errorClass: null, findingCode: 'store_problem', rerunning: false, scheduled: false });
+    server(routes({ '/api/signals': () => (fail ? Response.json({ error: 'unavailable' }, { status: 503 }) : Response.json({ items: [finding], unavailable: [], storage: ROOMY_STORAGE })) }));
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     mount('/status/health', client);
     const needsYou = await screen.findByRole('region', { name: 'What needs you' });
     await within(needsYou).findByText('Integrity check found a problem');
     fail = true;
-    await client.refetchQueries({ queryKey: ['maintenance'] });
-    await waitFor(() => expect(needsYou.textContent).toContain('Couldn’t check store checks just now.'));
+    await client.refetchQueries({ queryKey: ['signals'] });
+    await within(needsYou).findByText('Showing the last successful what needs you read. Couldn’t refresh it.');
     expect(within(needsYou).getByText('Integrity check found a problem')).toBeTruthy();
     expect(within(needsYou).getByRole('button', { name: 'Retry' })).toBeTruthy();
-    expect(document.querySelector('[data-well-line="database"]')!.textContent).toContain('Couldn’t check store checks just now.');
+    expect(document.querySelector('[data-well-line="database"]')!.textContent).toContain('Couldn’t refresh what needs you just now');
   });
 });

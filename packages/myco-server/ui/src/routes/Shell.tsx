@@ -8,14 +8,12 @@ import {
 import { Search as SearchPanel } from '../features/search/Search';
 import { ServerUpdatingNotice } from '../components/server-updating';
 import { useSignOut } from '../components/sign-out';
-import { useAttention } from '../hooks/use-attention';
+import { useSignals } from '../hooks/use-signals';
 import { useUncaptured } from '../hooks/use-uncaptured';
-import { needsYouCount } from '../features/today/NeedsYou';
-import { useServerItems } from '../hooks/use-needs-you';
+import { needsYouCount } from '../features/signals/NeedsYou';
 import { LiveRefresh } from '../hooks/use-live';
 import { useIsAdmin, useMe } from '../hooks/use-me';
 import { useProjects } from '../hooks/use-projects';
-import { useNow } from '../hooks/use-today';
 import { chooseProject, readLastProject, rememberProject } from '../lib/project-memory';
 import { memberDisplayName } from '../lib/member-name';
 import { NotAMember } from '../pages/NotAMember';
@@ -172,10 +170,9 @@ function ShellSidebar({ pages, admin, account, onSearch }: ShellSidebarProps) {
  * answer is unread or empty. Only an admin's nav renders it, so a member's browser never asks.
  */
 function NeedsYouCount() {
-  const attention = useAttention({ enabled: true });
+  const signals = useSignals({ enabled: true });
   const repositories = useUncaptured({ enabled: true });
-  const server = useServerItems({ enabled: true, now: useNow() });
-  const count = needsYouCount(attention.data, repositories.data?.items, server.items);
+  const count = needsYouCount(signals.data, repositories.data?.items);
   if (count === 0) return null;
   return (
     <>

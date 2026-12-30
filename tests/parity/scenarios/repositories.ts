@@ -27,16 +27,16 @@ export const repositories: ParityScenario = {
     ]) expect(await dispatch(task!, projectId!)).toEqual({ status: 400, body: { error, message } });
     expect(await dispatch('canopy-map', 'proj_absent_refusal')).toEqual({ status: 404, body: { error: 'not_found' } });
     const needed = async () => {
-      const response = await fetch(target.url + '/api/attention', { headers: target.ownerHeaders() });
+      const response = await fetch(target.url + '/api/signals', { headers: target.ownerHeaders() });
       expect(response.status).toBe(200);
-      const body = await response.json() as { items: Array<{ kind: string; tone: string; projectId?: string }>; unavailable: string[] };
-      expect(body.unavailable).not.toContain('repository_missing');
+      const body = await response.json() as { items: Array<Record<string, unknown>>; unavailable: Array<{ kind: string }> };
+      expect(body.unavailable.map(({ kind }) => kind)).not.toContain('repository_missing');
       return body.items.filter(item => item.kind === 'repository_missing' && item.projectId === target.projectId);
     };
     for (const capability of ['canopy', 'vault_evolution']) expect((await putCapability(target, capability, false)).status).toBe(200);
     expect(await needed()).toEqual([]);
     expect((await putCapability(target, 'canopy', true)).status).toBe(200);
-    expect(await needed()).toEqual([{ kind: 'repository_missing', tone: 'warn', projectId: target.projectId }]);
+    expect(await needed()).toEqual([{ kind: 'repository_missing', tone: 'warn', affects: null, standing: 'needs_person', step: 'connect_repository', projectId: target.projectId }]);
     expect(await owner('GET')).toMatchObject({ status: 200, body: { repository: null, appConfigured: true } });
     try {
       // The token-era body is refused by name.

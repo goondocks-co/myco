@@ -1,4 +1,5 @@
 /** Who is in which project on every page that shows it, against a server that keeps what it is told. */
+import { openSignal } from '@myco-server-worker/core/signals/answer.js';
 import { afterEach, expect, it } from 'bun:test';
 import { PROJECT_EXIT_REFUSALS, PROJECT_MEMBER_GONE, PROJECT_MEMBER_REFUSALS } from '@goondocks/myco-shared/vocabulary';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -37,7 +38,7 @@ function deployment(phase = 'complete', viewer: { id: string; label: string; rol
     '/api/memberships/mine': () => rows((row) => row.memberId === viewer.id),
     [`/api/projects/${ATLAS}/members`]: () => rows((row) => row.projectId === ATLAS),
     [`/api/projects/${RETIRED}/members`]: () => rows((row) => row.projectId === RETIRED),
-    '/api/attention': () => ({ items: phase === 'fresh' ? [{ kind: 'people_in_no_project', tone: 'warn', people: 1 }] : answered.dismissedAt === null ? [{ kind: 'people_placed', tone: 'warn', ...facts() }] : answered.waiting, unavailable: [] }),
+    '/api/signals': () => ({ items: phase === 'fresh' ? [openSignal('people_in_no_project', { people: 1 })] : answered.dismissedAt === null ? [openSignal('people_placed', facts())] : answered.waiting, unavailable: [] }),
   };
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(input instanceof Request ? input.url : String(input), 'https://s'), add = /^\/api\/projects\/([^/]+)\/members\/([^/]+)$/.exec(url.pathname);
@@ -145,7 +146,7 @@ it('reviews a placement: who is in none, who was placed where, what was not matc
 it('asks an admin about each person whose work is held, and adds or dismisses them there', async () => {
   const server = deployment();
   server.dismissedAt = NOW;
-  const item = (memberId: string, memberLabel: string | null) => ({ kind: 'person_held', tone: 'warn', memberId, memberLabel, projectId: LEDGER, projectName: 'Ledger', since: NOW - DAY, latestAt: NOW });
+  const item = (memberId: string, memberLabel: string | null) => openSignal('person_held', { memberId, memberLabel, projectId: LEDGER, projectName: 'Ledger', since: NOW - DAY, latestAt: NOW });
   server.waiting = [item(LIN, 'Lin'), item(SAM, SAM)];
   mount('/');
   const row = async (title: string) => within((await screen.findByText(title)).closest('li')!);

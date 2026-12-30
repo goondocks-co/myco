@@ -3,7 +3,7 @@
  * keeps to its interval, its ceiling and its Project's hold.
  */
 import { describe, expect, it } from 'bun:test';
-import { readAttention } from '@myco-server-worker/core/attention.js';
+import { readSignals } from '@myco-server-worker/core/signals/answer.js';
 import { UNSIGNED_APP } from './helpers/github-app.js';
 import type { ServerEnv } from '@myco-server-worker/core/adapters.js';
 import { changingAtStatement } from './helpers/store-faults.js';
@@ -151,7 +151,7 @@ it('slows repeated repository failures for only their Project and clears the not
        VALUES('proj_1',?,'myco-agent','canopy-map',?,?,?,?,?,?,?)`,
       [id,status,at,at+1000,status === 'failed' ? 'the worker failed while driving the run (repository_unprepared)' : null,
         status === 'failed' ? 'repository_unprepared' : null,JSON.stringify({repositoryFailureCode:code}),JSON.stringify({actor:'clock'})]);
-    const notices = async () => (await readAttention(f.env, NOW)).items.filter(item => item.kind === 'repository_preparation_failed');
+    const notices = async () => (await readSignals(f.env, NOW)).items.filter(item => item.kind === 'repository_preparation_failed');
     ended('first', 'failed', NOW - 10_000);
     expect(await notices()).toEqual([]);
     ended('second', 'failed', NOW - 5000);

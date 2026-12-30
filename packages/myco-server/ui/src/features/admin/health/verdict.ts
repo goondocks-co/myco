@@ -1,14 +1,14 @@
 /**
  * "Is the server well?": five lines, and one verdict that follows from them. Each line weighs every fact that bears on
- * it, from the status read, from what needs you (including failures Myco keeps retrying) and from what Myco is doing
- * now, and takes the worst of them, so a line's answer, its words and the verdict always agree.
+ * it, from the status read, from the open signals and from what Myco is doing now, and takes the worst of them, so a
+ * line's answer, its words and the verdict always agree.
  *
- * A fact is one of: Yes; a known impairment (needs attention); a known outage (No); not known (unread, still
- * counting, nothing recent to go on, or read before a refresh that failed); or still being read. The verdict is No
- * when any line is No; Needs attention when no line is No and any line needs attention or is not known; Checking when
- * nothing is wrong so far and a read a line rests on has not answered yet; Yes only when every line is Yes. Optional
- * adoption, an access key nearing expiry, a member's name that failed to save and one offline runner while another can
- * work stay in "What needs you".
+ * A fact is one of: Yes; a known impairment (needs attention); a known outage (No); something Myco is putting right by
+ * itself (Repairing); not known (unread, still counting, nothing recent to go on, or read before a refresh that failed);
+ * or still being read. The verdict is No when any line is No; Needs attention when no line is No and any line needs
+ * attention or is not known; Repairing when nothing else is wrong; Checking when nothing is wrong so far and a read a
+ * line rests on has not answered yet; Yes only when every line is Yes. The server says which line a signal bears on and
+ * how it stands. A signal on no line, and one offline runner while another can work, lower none.
  */
 import { QUEUE_REASON_WORDS } from '@goondocks/myco-shared/runner-fleet';
 import { agoWords } from '@goondocks/myco-shared/time-words';
@@ -19,23 +19,20 @@ import { budgetHeld, budgetNeeded } from '@goondocks/myco-shared/budget-status';
 import { budgetCountWords } from '../agents/WhenItWorks';
 import type { StatusResponse } from '../../../lib/api';
 import type { AgentsList } from '@goondocks/myco-shared/agents-list';
-import type { JobArea } from '@goondocks/myco-shared/vocabulary';
+import type { HealthLine, Signal, SignalsAnswer } from '@goondocks/myco-shared/signals';
 import type { WorkNowAnswer } from '../../now/wire';
-import type { AttentionAnswer, AttentionItem, AttentionKind } from '../../today/wire';
-import { attentionWords, count, failingWhy, listed, MYCO_MEMBER_ID, setAsideMalformedWords, setAsideSessionPath } from '../../today/words';
+import { failingWhy, setAsideMalformedWords, setAsideSessionPath, signalWords } from '../../signals/words';
+import { count, listed, MYCO_MEMBER_ID } from '../../today/words';
 import { cleanSessionText, UNTITLED_SESSION_LABEL } from '../../../lib/session-text';
-import { SERVER_READS, serverItemWords, type ServerItem, type ServerReadName } from '../../today/server-items';
 import { kindOf } from '../../work/words';
 import { taskWords } from '@goondocks/myco-shared/task-words';
 import { agedOutWords, backlogWords, capabilityWords, lastLearningWords, whenLabel } from './words';
 
-/** How one line stands: Yes, a known impairment, a known outage, or not known (unread, counting, or no recent evidence). */
-export type LineState = 'yes' | 'attention' | 'no' | 'unknown' | 'failed' | 'pending';
-
-export type LineKey = 'sessions' | 'learning' | 'runners' | 'budget' | 'database';
+/** How one line stands: Yes, a known impairment, a known outage, being repaired by Myco, or not known (unread, counting, or no recent evidence). */
+export type LineState = 'yes' | 'attention' | 'no' | 'repairing' | 'unknown' | 'failed' | 'pending';
 
 export interface WellLine {
-  key: LineKey;
+  key: HealthLine;
   label: string;
   state: LineState;
   /** The line's answer in a word or two: Yes, or what is wrong. */
@@ -52,9 +49,9 @@ export interface WellLine {
   links?: ReadonlyArray<{ label: string; to: string }>;
 }
 
-export type Verdict = 'Yes' | 'Needs attention' | 'No' | 'Checking';
+export type Verdict = 'Yes' | 'Needs attention' | 'No' | 'Repairing' | 'Checking';
 
-const LABELS: Readonly<Record<LineKey, string>> = {
+const LABELS: Readonly<Record<HealthLine, string>> = {
   sessions: 'Sessions arriving',
   learning: 'Learning from them',
   runners: 'Somewhere to run',
@@ -65,17 +62,19 @@ const LABELS: Readonly<Record<LineKey, string>> = {
 /** Capture is recent while its newest receipt is this young; older, the line says it has been quiet. */
 export const CAPTURE_RECENT_MS = 24 * 3_600_000;
 
+/** The answer a line gives for what Myco is putting right by itself. */
+const REPAIRING = 'Repairing';
 /** The answer a line gives for an item that needs you; the verdict's sentence names the line alone for it. */
 const NEEDS_A_LOOK = 'Needs a look';
 
 /** One fact on a line: how it stands, its short answer, its words, and the pages it names. */
 interface Fact { state: LineState; answer: string; words: string; links?: WellLine['links'] }
 
-const RANK: Readonly<Record<LineState, number>> = { yes: 0, pending: 1, unknown: 2, failed: 2, attention: 3, no: 4 };
+const RANK: Readonly<Record<LineState, number>> = { yes: 0, pending: 1, repairing: 2, unknown: 3, failed: 3, attention: 4, no: 5 };
 const fact = (state: LineState, answer: string, words: string): Fact => ({ state, answer, words });
 
 /** A line from its facts: the worst of them gives its state and answer, and every fact's words are said. */
-function lineOf(key: LineKey, facts: readonly Fact[], extra: Partial<WellLine> = {}): WellLine {
+function lineOf(key: HealthLine, facts: readonly Fact[], extra: Partial<WellLine> = {}): WellLine {
   const worst = facts.reduce((a, b) => (RANK[b.state] > RANK[a.state] ? b : a));
   const links = facts.flatMap((f) => f.links ?? []);
   return { key, label: LABELS[key], state: worst.state, answer: worst.answer, detail: facts.map((f) => f.words).filter(Boolean).join(' '), ...(links.length === 0 ? {} : { links }), ...extra };
@@ -97,55 +96,33 @@ export interface HealthFacts {
   now: number;
   projectName: (projectId: string) => string | null;
   status: Read<StatusResponse>;
-  attention: Read<AttentionAnswer>;
-  /** Store checks, automatic backups and the server's updates, an overdue backup already merged into a failed one. */
-  server: readonly ServerItem[];
-  /** The reads of those items that failed; an item read before them stays in `server`. */
-  unchecked: readonly ServerReadName[];
-  /** The reads of those items that have not answered yet. */
-  checking: readonly ServerReadName[];
+  signals: Read<SignalsAnswer>;
   work: Read<WorkNowAnswer>;
   agents: Read<AgentsList>;
 }
 
-/** The line each attention kind lowers; a kind not named here, or one this page does not know, stays in "What needs you" alone. */
-const KIND_LINE: Readonly<Partial<Record<AttentionKind, LineKey>>> = {
-  unreadable_secrets: 'sessions', transcripts_stopped: 'sessions', records_set_aside: 'sessions', harness_capture_silent: 'sessions', harness_needs_repair: 'sessions',
-  stored_files_failing: 'sessions',
-  outcome_failed: 'learning', runs_without_audit: 'learning', repository_preparation_failed: 'learning',
-  no_worker: 'runners', runs_held_for_capability: 'runners', agent_work_stopped: 'runners', agent_took_over: 'runners',
-  job_failing: 'database', run_body_stuck: 'database', search_index_behind: 'database', backup_overdue: 'database', storage_filling: 'database',
-};
+/** One open signal as a fact on its line. One that is only worth knowing is said there and lowers nothing. */
+function signalFact(item: Signal, now: number, projectName: HealthFacts['projectName']): Fact {
+  const words = signalWords(item, now, projectName);
+  if (item.kind === 'unreadable_secrets') return fact('no', words.title, words.detail);
+  if (item.kind === 'stored_files_failing') return fact('no', 'Can’t be stored', `${words.title}. ${words.detail}`);
+  if (item.kind === 'no_worker') return fact('no', 'Nothing running work', `${words.title}.`);
+  if (item.kind === 'storage_filling' && item.reachesAt === null) return fact('no', 'Full', `${words.title}. ${words.detail}`);
+  if (item.standing === 'repairing') return fact('repairing', REPAIRING, `${words.title}. ${words.detail}`);
+  if (item.kind === 'records_set_aside') return { ...fact('yes', 'Yes', `${words.title}. ${setAsideMalformedWords(item.invalidJsonRecords)}`.trimEnd()), links: setAsideLinks(item) };
+  if (item.standing === 'noted') return fact(item.tone === 'info' ? 'yes' : 'attention', item.tone === 'info' ? 'Yes' : NEEDS_A_LOOK, `${words.title}. ${words.detail}`);
+  return fact('attention', NEEDS_A_LOOK, `${words.title}.`);
+}
 
-/** The line a failing job lowers, by what it affects. */
-const JOB_LINE: Readonly<Record<JobArea, LineKey>> = {
-  conversations: 'sessions', titles: 'learning', learning: 'learning', releases: 'learning', work: 'runners',
-  search: 'database', figures: 'database', cleanup: 'database', deletion: 'database', access: 'database', backups: 'database', checks: 'database',
-};
-const lineOfItem = (item: AttentionItem): LineKey | undefined => item.kind === 'job_failing' ? JOB_LINE[item.affects] : KIND_LINE[item.kind];
-
-/** What the attention read says about one line: each item on it, retrying or not, and its checks that could not be read. */
-function attentionFacts(key: LineKey, { attention, server, now, projectName }: HealthFacts): Fact[] {
-  if (attention.data === undefined) return readFacts(attention, 'what needs you');
-  const backupFailed = server.some((item) => item.kind === 'backup_failed');
-  const items = attention.data.items.filter((item) => lineOfItem(item) === key && !(backupFailed && item.kind === 'backup_overdue'));
-  const unread = attention.data.unavailable.filter((kind) => KIND_LINE[kind] === key);
+/** What the open signals say about one line, and whether a check that bears on it could not be read. */
+function signalFacts(key: HealthLine, { signals, now, projectName }: HealthFacts): Fact[] {
+  if (signals.data === undefined) return readFacts(signals, 'what needs you');
+  const items = signals.data.items.filter((item) => item.affects === key);
   return [
     ...failingTaskFacts(items.filter((item) => item.kind === 'outcome_failed'), projectName),
-    ...items.filter((item) => item.kind !== 'outcome_failed').map((item: AttentionItem) => {
-      const words = attentionWords(item, now, projectName);
-      if (item.kind === 'unreadable_secrets') return fact('no', words.title, words.detail);
-      if (item.kind === 'stored_files_failing') return fact('no', 'Can’t be stored', `${words.title}. ${words.detail}`);
-      if (item.kind === 'no_worker') return fact('no', 'Nothing running work', `${words.title}.`);
-      if (item.kind === 'storage_filling' && item.reachesAt === null) return fact('no', 'Full', `${words.title}. ${words.detail}`);
-      if (item.kind === 'records_set_aside') return {
-        ...fact('attention', NEEDS_A_LOOK, `${words.title}. ${setAsideMalformedWords(item.invalidJsonRecords)}`.trimEnd()),
-        links: setAsideLinks(item),
-      };
-      return fact('attention', NEEDS_A_LOOK, `${words.title}.`);
-    }),
-    ...(unread.length === 0 ? [] : [fact('unknown', 'Couldn’t check', 'Not every check on it could be read.')]),
-    ...readFacts(attention, 'what needs you'),
+    ...items.filter((item) => item.kind !== 'outcome_failed').map((item: Signal) => signalFact(item, now, projectName)),
+    ...(signals.data.unavailable.some(({ affects }) => affects === key) ? [fact('unknown', 'Couldn’t check', 'Not every check on it could be read.')] : []),
+    ...readFacts(signals, 'what needs you'),
   ];
 }
 
@@ -153,7 +130,7 @@ function attentionFacts(key: LineKey, { attention, server, now, projectName }: H
 const PROJECTS_NAMED = 3;
 
 /** One fact for each task that fails: how often, in which projects, why its latest run failed, and that run. */
-function failingTaskFacts(items: ReadonlyArray<Extract<AttentionItem, { kind: 'outcome_failed' }>>, projectName: HealthFacts['projectName']): Fact[] {
+function failingTaskFacts(items: ReadonlyArray<Signal<'outcome_failed'>>, projectName: HealthFacts['projectName']): Fact[] {
   return [...new Set(items.map((item) => item.task))].map((task) => {
     const failing = items.filter((item) => item.task === task);
     const latest = failing.reduce((a, b) => (b.latestAt > a.latestAt ? b : a));
@@ -162,31 +139,14 @@ function failingTaskFacts(items: ReadonlyArray<Extract<AttentionItem, { kind: 'o
     const where = named.length <= PROJECTS_NAMED ? named : [...named.slice(0, PROJECTS_NAMED - 1), `${named.length - PROJECTS_NAMED + 1} other projects`];
     const { doing, run } = taskWords(task);
     const words = `${count(failures, ...run)} failed in ${listed(where)}, and none has worked there since. The latest: ${failingWhy(latest)}`;
-    return { ...fact('attention', NEEDS_A_LOOK, words), links: [{ label: `Latest failed run of ${doing}`, to: runPath(latest.projectId, latest.runId) }] };
+    const repairing = failing.every((item) => item.standing === 'repairing');
+    return { ...fact(repairing ? 'repairing' : 'attention', repairing ? REPAIRING : NEEDS_A_LOOK, `${words}${repairing ? ' Myco tries again by itself.' : ''}`), links: [{ label: `Latest failed run of ${doing}`, to: runPath(latest.projectId, latest.runId) }] };
   });
 }
 
 /** The sessions a set-aside item names, newest first, each by its title and opened at its transcript's facts. */
-function setAsideLinks(item: Extract<AttentionItem, { kind: 'records_set_aside' }>): WellLine['links'] {
+function setAsideLinks(item: Signal<'records_set_aside'>): WellLine['links'] {
   return item.newest.map((session) => ({ label: cleanSessionText(session.title, null) ?? UNTITLED_SESSION_LABEL, to: setAsideSessionPath(session) }));
-}
-
-/** The reads of store checks and automatic backups bear on the database line. */
-const UNCHECKED_ON_DATABASE: readonly ServerReadName[] = [SERVER_READS.storeChecks, SERVER_READS.backups];
-
-/**
- * What the store checks and automatic backups say about the database, and which of their reads failed. A server update
- * stays in What needs you.
- */
-function serverFacts({ server, unchecked, checking }: HealthFacts): Fact[] {
-  const found = server.filter((item) => item.kind !== 'server_update').map((item) => fact('attention', NEEDS_A_LOOK, `${serverItemWords(item).title}.`));
-  const unread = unchecked.filter((name) => UNCHECKED_ON_DATABASE.includes(name));
-  const reading = checking.filter((name) => UNCHECKED_ON_DATABASE.includes(name) && !unread.includes(name));
-  return [
-    ...found,
-    ...(unread.length === 0 ? [] : [fact('unknown', 'Couldn’t check', `Couldn’t check ${unread.join(' or ')} just now.`)]),
-    ...(reading.length === 0 ? [] : [fact('pending', 'Checking', `Still checking ${reading.join(' and ')}.`)]),
-  ];
 }
 
 /** A failed refresh keeps what was read, and says so. */
@@ -312,7 +272,7 @@ function budgetFacts(status: StatusResponse): Fact[] {
 }
 
 /** Whether the database answers at the expected version, and what storage this server reports set up; stored files are not read back. */
-function databaseFacts(status: StatusResponse, { attention }: HealthFacts): { facts: Fact[]; rows?: WellLine['rows'] } {
+function databaseFacts(status: StatusResponse, { signals }: HealthFacts): { facts: Fact[]; rows?: WellLine['rows'] } {
   if (status.database?.readable === false) return { facts: [fact('no', 'Not answering', 'The database did not answer the read check.')] };
   if (missing(status, 'schema')) return { facts: [fact('failed', 'Couldn’t read', 'Couldn’t read the database version just now.')] };
   const schema = status.schema;
@@ -329,7 +289,7 @@ function databaseFacts(status: StatusResponse, { attention }: HealthFacts): { fa
   else if (notSetUp.length > 0) {
     facts.push(fact('attention', 'Not all set up', 'Not everything this server runs itself is set up:'));
     rows = status.capabilities.map((capability) => ({ label: capabilityWords(capability), ready: capability.present }));
-  } else if (attention.data?.items.some((item) => item.kind === 'stored_files_failing')) facts.push(fact('attention', NEEDS_A_LOOK, 'It can’t write its stored files; Sessions arriving says more.'));
+  } else if (signals.data?.items.some((item) => item.kind === 'stored_files_failing')) facts.push(fact('attention', NEEDS_A_LOOK, 'It can’t write its stored files; Sessions arriving says more.'));
   else facts.push(fact('yes', 'Yes', 'Its storage is set up; stored files are not read back here.'));
   if (status.target === 'cloudflare') facts.push(fact('yes', 'Yes', 'Cloudflare can put the database back to a recent point; Backups says how.'));
   return { facts, ...(rows === undefined ? {} : { rows }) };
@@ -339,8 +299,8 @@ function databaseFacts(status: StatusResponse, { attention }: HealthFacts): { fa
  * How full the database is, from the read its item in "What needs you" comes from. A size or limit nobody knows is not
  * known here either, with its reason; a read that failed is already among the checks that could not be read.
  */
-function storageFacts({ attention }: HealthFacts): Fact[] {
-  const storage = attention.data?.storage ?? null;
+function storageFacts({ signals }: HealthFacts): Fact[] {
+  const storage = signals.data?.storage ?? null;
   if (storage === null) return [];
   const { size, limit } = storage;
   if (size.state === 'known' && limit.state === 'known') return [fact('yes', 'Yes', storageSentence(storage))];
@@ -367,24 +327,28 @@ export function wellLines(facts: HealthFacts): WellLine[] {
   const runners = runnersFacts(status, facts);
   const database = databaseFacts(status, facts);
   return [
-    lineOf('sessions', [sessionsFact(status, facts), ...attentionFacts('sessions', facts), ...stale]),
-    lineOf('learning', [learningFact(status, facts), ...(facts.work.data !== undefined && facts.work.failed ? readFacts(facts.work, 'what Myco is doing') : []), ...attentionFacts('learning', facts), ...stale], restingOf(status, facts.work)),
-    lineOf('runners', [...runners.facts, ...attentionFacts('runners', facts), ...stale], runners.counts === undefined ? {} : { runners: runners.counts }),
+    lineOf('sessions', [sessionsFact(status, facts), ...signalFacts('sessions', facts), ...stale]),
+    lineOf('learning', [learningFact(status, facts), ...(facts.work.data !== undefined && facts.work.failed ? readFacts(facts.work, 'what Myco is doing') : []), ...signalFacts('learning', facts), ...stale], restingOf(status, facts.work)),
+    lineOf('runners', [...runners.facts, ...signalFacts('runners', facts), ...stale], runners.counts === undefined ? {} : { runners: runners.counts }),
     lineOf('budget', [...budgetFacts(status), ...stale]),
-    lineOf('database', [...database.facts, ...storageFacts(facts), ...attentionFacts('database', facts), ...serverFacts(facts), ...stale], database.rows === undefined ? {} : { rows: database.rows }),
+    lineOf('database', [...database.facts, ...storageFacts(facts), ...signalFacts('database', facts), ...stale], database.rows === undefined ? {} : { rows: database.rows }),
   ];
 }
 
 /** Every line, when the status read has no answer: each says it could not be read. */
 export function unreadLines(): WellLine[] {
-  return (Object.keys(LABELS) as LineKey[]).map((key) => lineOf(key, [fact('failed', 'Couldn’t read', 'Couldn’t read this server’s status just now.')]));
+  return (Object.keys(LABELS) as HealthLine[]).map((key) => lineOf(key, [fact('failed', 'Couldn’t read', 'Couldn’t read this server’s status just now.')]));
 }
 
 /** The verdict the lines give, by the rule this module states, with one sentence saying why. */
 export function verdictOf(lines: readonly WellLine[]): { verdict: Verdict; sentence: string } {
   const no = lines.filter((entry) => entry.state === 'no');
   const pending = lines.filter((entry) => entry.state === 'pending');
-  const unsure = lines.filter((entry) => entry.state !== 'yes' && entry.state !== 'no' && entry.state !== 'pending');
+  const repairing = lines.filter((entry) => entry.state === 'repairing');
+  const unsure = lines.filter((entry) => entry.state === 'attention' || entry.state === 'unknown' || entry.state === 'failed');
+  if (no.length === 0 && unsure.length === 0 && repairing.length > 0) {
+    return { verdict: REPAIRING, sentence: `Myco is putting this right by itself: ${repairing.map((entry) => entry.label.toLowerCase()).join(', ')}. There is nothing for you to do.` };
+  }
   if (no.length === 0 && unsure.length === 0 && pending.length > 0) {
     return { verdict: 'Checking', sentence: `Nothing wrong so far. Still checking: ${pending.map((entry) => entry.label.toLowerCase()).join(', ')}.` };
   }

@@ -5,7 +5,7 @@ import { projectCommands, type CommandInput, type CommandResult, type ProjectAct
 import { deploymentOperations, type DeploymentActor } from '../core/deployment-operations.js';
 import { recoveryAdministration } from '../core/recovery-administration.js';
 import { repositoryAdministration } from '../core/repository-administration.js';
-import { stoppedWorkLine } from '../core/agent-attention.js';
+import { stoppedWorkLine } from '../core/agent-signals.js';
 import { agentsAdministration } from '../core/agents-administration.js';
 import { serverAdministration, type MaintenanceAdministrator } from '../core/server-administration.js';
 import { servedAs } from '../core/server-updates.js';
@@ -615,7 +615,7 @@ type DeploymentInput<N extends DeploymentOperation> = Parameters<DeploymentOpera
 type DeploymentResult<N extends DeploymentOperation> = Awaited<ReturnType<DeploymentOperations[N]>>;
 
 const deploymentPolicies = {
-  attention: dashboardPolicies.attention,
+  signals: dashboardPolicies.signals,
   setLeaf: dashboardPolicies.setting,
   reread: dashboardPolicies.reread,
 } as const satisfies Record<DeploymentOperation, MemberDeclaration>;

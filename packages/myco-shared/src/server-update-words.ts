@@ -47,6 +47,10 @@ export const stoppedJobsWords = (count: number): string => count === 1
  */
 export const UPDATE_OVERDUE_MS = 15 * 60_000;
 
+/** Whether an update was accepted so long ago, with no result, that it may be stuck: its machine may have stopped before it began. */
+export const possiblyStuck = ({ state, result, acceptedAt }: { state: unknown; result: unknown; acceptedAt: number | null }, now: number): boolean =>
+  state === 'accepted' && result === null && acceptedAt !== null && now - acceptedAt > UPDATE_OVERDUE_MS;
+
 export const servingRelease = (version: string) => isDevelopmentVersion(version) ? 'source' : version;
 
 /** Whether a release a machine reported is older than the serving one, or null where either names no release to compare. */

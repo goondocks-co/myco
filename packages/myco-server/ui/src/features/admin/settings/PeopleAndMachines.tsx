@@ -5,6 +5,7 @@ import { ActionLink, Button, Disclosure, ErrorState, Link, LoadingState, ShowMor
 import { useInvitations, useManagedMembers, useMembers } from '../../../hooks/use-access';
 import { permissionOf, useMe } from '../../../hooks/use-me';
 import { useRunnerPages } from '../../../hooks/use-fleet';
+import { useSignals } from '../../../hooks/use-signals';
 import { useStatus } from '../../../hooks/use-status';
 import type { RunnerRow } from '../../../lib/api';
 import { harnessLabel } from '../../../lib/harness';
@@ -12,6 +13,7 @@ import { machinePath, PLACEMENT_PATH, runnerMachinePath, SETTINGS_SECTIONS } fro
 import { AddRow, AdminSection, ListRow, RowCard } from '../AdminFrame';
 import { releaseAge, reportedReleases, runnersByMachine, useMachines, type Machine } from '../machines';
 import { machineVerdict } from '../machine/words';
+import { signalWords } from '../../signals/words';
 import { peopleOf, useMemberNames } from '../members';
 import { InviteDialog, type InviteTarget } from '../people/InviteDialog';
 import { Invitations, PeopleList, PeopleNames, personName } from '../people/PeoplePage';
@@ -53,10 +55,19 @@ function WhoCanSignIn({ onInvite, onAddMachine }: { onInvite: () => void; onAddM
           footer={<AddRow words="A teammate joins from a link you send, which can put them in projects. Once they have, connect their GitHub account so they can sign in here too."><Button variant="primary" onClick={onInvite}>{INVITE_CONTROLS.invite}</Button></AddRow>}
         />
       )}
+      <UnsavedNames />
       {placement.isError && <ErrorState error={placement.error} onRetry={() => void placement.refetch()}><p>Couldn’t read who is in which project.</p></ErrorState>}
       {isPlaced(placement.data) && <ActionLink to={PLACEMENT_PATH}>Review who is in which project →</ActionLink>}
     </AdminSection>
   );
+}
+
+/** Names Myco could not save at sign-in, which it tries again by itself. */
+function UnsavedNames() {
+  const unsaved = useSignals({ enabled: true }).data?.items.find((item) => item.kind === 'member_naming_failed');
+  if (unsaved === undefined) return null;
+  const { title, detail } = signalWords(unsaved, Date.now(), () => null);
+  return <p className="max-w-measure t-small text-muted">{title}. {detail}</p>;
 }
 
 /** "Who is on this server?": the same list as a member reads it, by name. */

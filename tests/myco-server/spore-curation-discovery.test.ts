@@ -1,6 +1,6 @@
 import { offerCurationCluster } from '@myco-server-worker/db/spores/curation-discovery.js';
 import { readCurationWork, commitCurationClose } from '@myco-server-worker/db/spores/curation-work.js';
-import { readAttention } from '@myco-server-worker/core/attention.js';
+import { readSignals } from '@myco-server-worker/core/signals/answer.js';
 import { expect, test } from 'bun:test';
 import { curationFixture as fixture, keepAnswer, scope } from './helpers/curation.js';
 import { discoverSporeClusters, curationAssignment } from '@myco-server-worker/core/spore-curation.js';
@@ -30,7 +30,7 @@ test('three interrupted attempts close a poison group and release seeds for a ne
       const now = f.now + attempt * 8 * 3_600_000, run = await claimed(f, now);
       f.sqlite.run('UPDATE agent_runs SET lease_expires_at=? WHERE id=?', [now + 1, run.id]);
       await expireLeases(f.env, now + 1);
-      expect((await readAttention(f.env, now + 1)).items.filter(item => item.kind === 'outcome_failed')).toMatchObject(attempt < 2 ? [] : [{ task: 'curate-spores', runId: run.id }]);
+      expect((await readSignals(f.env, now + 1)).items.filter(item => item.kind === 'outcome_failed')).toMatchObject(attempt < 2 ? [] : [{ task: 'curate-spores', runId: run.id }]);
       await discoverSporeClusters(f.env, now + 2);
     }
     expect(f.sqlite.query('SELECT decision,reason FROM spore_curation_work').get()).toEqual({ decision: 'failed', reason: 'Curation stopped after 3 attempts without a decision' });

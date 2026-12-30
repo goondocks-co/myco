@@ -17,7 +17,7 @@ import { RUN_CLOSE_AUDIT_ERROR } from '@myco-server-worker/core/reader-codes.js'
 import { listReports } from '@myco-server-worker/db/runs/evidence.js';
 
 import { getRunDetail } from '@myco-server-worker/read/runs.js';
-import { readAttention } from '@myco-server-worker/core/attention.js';
+import { readSignals } from '@myco-server-worker/core/signals/answer.js';
 import { titleSession } from '@myco-server-worker/core/titling.js';
 import { WORKER_CAPABILITIES } from '@goondocks/myco-shared/repository';
 import { insertFixtureEvents, publishFixture, memberHeaders, turnOnGatedCapabilities } from './helpers/fixtures.js';
@@ -81,9 +81,9 @@ describe('a run whose report carries no audit', () => {
     expect(detail?.run).toMatchObject({ errorCode: 'report_without_audit', result: 'failed_with_output' });
     expect(detail?.outcomeEvidence).toMatchObject({ hasReport: true, hasAudit: false, artifactPresent: true });
     // The rate is said where an administrator looks: the runs that ended without it, of the runs that owed it.
-    const attention = await readAttention(r.e.serverEnv, NOW + 10);
-    expect(attention.items.filter((item) => item.kind === 'runs_without_audit'))
-      .toEqual([{ kind: 'runs_without_audit', tone: 'warn', projectId: 'proj_1', runs: 1, closed: 1, since: expect.any(Number), latestAt: expect.any(Number), runId: run.id }]);
+    const open = await readSignals(r.e.serverEnv, NOW + 10);
+    expect(open.items.filter((item) => item.kind === 'runs_without_audit'))
+      .toEqual([{ kind: 'runs_without_audit', tone: 'info', affects: 'learning', standing: 'noted', projectId: 'proj_1', runs: 1, closed: 1, since: expect.any(Number), latestAt: expect.any(Number), runId: run.id }]);
   });
 
   it('closes as it did for a run claimed before attempts were recorded, which owes no audit', async () => {

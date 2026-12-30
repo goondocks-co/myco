@@ -26,9 +26,9 @@ export const kpiDeliveries: ParityScenario = {
       const unplaced = await kpis();
       expect(unplaced.deliveries).toEqual({ placed: before.deliveries.placed, unplaced: before.deliveries.unplaced + 3 });
       expect(unplaced.promptsServed).toBe(before.promptsServed);
-      const attention = await owner(target, '/api/attention');
+      const attention = await owner(target, '/api/signals');
       expect(attention.status).toBe(200);
-      expect(attention.body.unavailable).not.toContain('prompt_references');
+      expect(attention.body.unavailable.map((item: any) => item.kind)).not.toContain('prompt_references');
       expect(attention.body.items.map((item: any) => item.kind)).not.toContain('prompt_references');
       await event(target, sessions[0]!, 'prompt', { promptId: selection, text, origin: 'user' });
       await event(target, 'placement-other', 'prompt', { promptId: cross, text, origin: 'user' });

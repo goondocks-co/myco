@@ -143,7 +143,7 @@ const claimedMachineNamesRead = read<[], ClaimedMachineName>({ name: 'runners.cl
 const ownMachineNamesRead = read<[member: string], ClaimedMachineName>({ name: 'runners.ownClaimedMachineNames', sql: `SELECT mc.machine_id, ${machineNameSql('mc')} AS label, mc.member_id FROM machine_claims mc WHERE mc.member_id=?1` });
 
 /** Harnesses reported by machines in contact at `now`, each pair's latest live capture, machine capture since `since`, and names, in one snapshot. */
-export async function harnessAttentionRows(db: RelationalStore, since: number, now: number) {
+export async function harnessSignalRows(db: RelationalStore, since: number, now: number) {
   return readSet(db, contactedRowsRead.bind(now), latestHarnessCaptureRead.bind(), recentMachineCaptureRead.bind(since),
     claimedMachineNamesRead.bind());
 }

@@ -68,7 +68,7 @@ export const canopy: ParityScenario = {
       const work = await owner(`/api/work?project=${target.projectId}&since=${now - 1000}&until=${Date.now() + 10_000}`);
       expect(work.timeline.find((run: { id: string }) => run.id === first.runId)).toMatchObject({ status: 'completed', failure: null });
       expect(await end(first.runId, lateError)).toMatchObject({ ended: false });
-      const attention = await owner('/api/attention');
+      const attention = await owner('/api/signals');
       expect(attention.items.filter((item: { kind: string; runId?: string }) => item.kind === 'outcome_failed' && item.runId === first.runId)).toEqual([]);
       expect(detail.run).toMatchObject({ status: 'completed', leaseExpiresAt: null });
 
