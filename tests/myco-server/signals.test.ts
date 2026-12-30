@@ -18,6 +18,7 @@ import { readSignals } from '@myco-server-worker/core/signals/answer.js';
 import { REPAIR_CHANCE_MS } from '@myco-server-worker/core/signals/contract.js';
 import { SIGNALS } from '@myco-server-worker/core/signals/registry.js';
 import { standingOf } from '@myco-server-worker/core/signals/standing.js';
+import { completeBudgetMigration } from '@myco-server-worker/db/meta/budget-activation.js';
 import { PARSER_VERSION } from '@myco-server-worker/constants.js';
 const PARSE_STOP_GENERATION=2;
 
@@ -113,12 +114,32 @@ describe('Signals', () => {
     });
   });
 
+  it('asks for a budget that lets every run it holds go', async () => {
+    const { fixture, sqlite, read } = harness();
+    await completeBudgetMigration(fixture.db, NOW);
+    for (const [project, usd] of [['proj_1', 400], ['proj_2', 250]] as const) {
+      sqlite.run('INSERT OR IGNORE INTO projects(project_id,name,created_at) VALUES(?1,?1,1)', [project]);
+      sqlite.run(`INSERT INTO agent_runs(project_id,id,agent_id,task,status,origin,queued_at,held_by,run_context)
+        VALUES(?1,?2,'agent_1','extract-curate','queued','automatic',?3,'budget',json_object('budgetEstimateUsd',?4))`, [project, `held_${usd}`, NOW, usd]);
+    }
+    expect((await read()).items.filter(({ kind }) => kind === 'budget_holds_work')).toMatchObject([{ reason: 'budget_too_small', requiredUsd: 400 }]);
+    sqlite.close();
+  });
+
   it('tells of work no machine takes once it has waited, of a login before it ends and of a part that is not set up, each with its step', async () => {
-    const { fixture, sqlite, run, read } = harness();
+    const { fixture, sqlite, run, read, kinds } = harness();
     const told = async (now = NOW, over = {}): Promise<unknown[]> => (await read(now, over)).items.map(({ kind, affects, stops = false, ...item }) => ({ kind, affects, stops, step: 'step' in item ? item.step : null }));
     run('proj_1', 'learn', 'extract-curate', 'queued', NOW);
     expect(await told(NOW + 29 * MINUTE)).toEqual([]);
     expect(await told(NOW + 31 * MINUTE)).toEqual([{ kind: 'work_untaken', affects: 'runners', stops: true, step: 'provide_runner' }]);
+    // So is work no machine may take until somebody signs in, and work of a Project behind many busier ones.
+    sqlite.run("UPDATE agent_runs SET held_by='agent_signed_out:claude-code' WHERE id='learn'");
+    for (let i = 0; i < 30; i += 1) {
+      sqlite.run('INSERT INTO projects(project_id,name,created_at) VALUES(?1,?1,?2)', [`busier_${i}`, NOW]);
+      run(`busier_${i}`, `running_${i}`, 'canopy-map', 'running', NOW);
+    }
+    expect((await kinds(NOW + 31 * MINUTE)).filter((kind) => kind === 'work_untaken')).toHaveLength(1);
+    sqlite.run("DELETE FROM agent_runs WHERE id<>'learn'");
     sqlite.run("UPDATE projects SET archived_at=1 WHERE project_id='proj_1'");
     expect(await told(NOW + 31 * MINUTE)).toEqual([]);
 

@@ -331,14 +331,14 @@ interface FailingOutcome {
 }
 
 /**
- * The outcome tasks of `tasks` failing in any Project that accepts capture, one entry for each subject that fails: runs
+ * The outcome tasks of `tasks` failing in any Project that accepts capture, or in those of `projects`, one entry for each subject that fails: runs
  * that failed having produced nothing, and that no completed run of the same task in the same Project started after. A
  * failed run that saved its output is not a failed outcome, and a failure a later run recovered from is not a failure at
  * all, except for a subject Myco stopped trying after repeated interruptions, which only its own completion settles.
  */
-export async function failingOutcomes(db: RelationalStore, tasks: readonly string[]): Promise<FailingOutcome[]> {
+export async function failingOutcomes(db: RelationalStore, tasks: readonly string[], projects?: readonly string[]): Promise<FailingOutcome[]> {
   if (tasks.length === 0) return [];
-  return (await failingRows(db, tasks)).map((row) => ({
+  return (await failingRows(db, tasks, projects)).map((row) => ({
     projectId: String(row.project_id),
     task: String(row.task),
     kind: kindOf(row.task),

@@ -4,9 +4,8 @@ import { queuedWorkExists } from '../db/runs/queue.js';
 import { admissionReady } from '../db/runs/live.js';
 import { todayProjects, todayRunning, todayQueued, type ProjectCursor } from '../db/runs/now.js';
 import type { AdmittedProjects } from './scope.js';
-import { failureReasons, unresolvedFailures } from '../db/runs/outcomes.js';
-import { WORK_TASKS } from '../db/runs/run-output.js';
-import { failuresRetrying } from '../core/outcome-retry.js';
+import { failureReasons } from '../db/runs/outcomes.js';
+import { failingWork } from './failing-work.js';
 import { untakenWork } from './untaken-work.js';
 import { todaySchedules, curationDispositions } from '../db/learning/curation-now.js';
 import { todayMarks, type ChangeMarks } from '../db/meta/marks.js';
@@ -327,9 +326,8 @@ const pulledWhy = (reason: QueueReason): string => ['ready', 'unavailable', 'no_
 async function readNeeds(env: ServerEnv, projects: readonly string[], failingGroups: readonly FailingGroup[], reader: HoldReader): Promise<NowNeed[]> {
   const { now, includeSignIn } = reader;
   const untaken = await untakenWork(env, projects, reader);
-  const pairs = projects.flatMap((projectId) => WORK_TASKS.map((task) => ({ projectId, task })));
-  const failing = (await unresolvedFailures(env.db, pairs, now - OUTCOME_LOOKBACK_MS)).filter(failure =>
-    !(failure.task === CURATION_TASK && failingGroups.some(group => group.projectId === failure.projectId)));
+  const failing = (await failingWork(env, now, projects)).map(({ latestRunId: runId, ...failure }) => ({ ...failure, runId })).filter(failure =>
+    failure.latestAt >= now - OUTCOME_LOOKBACK_MS && !(failure.task === CURATION_TASK && failingGroups.some(group => group.projectId === failure.projectId)));
   const curation = failing.filter((f) => f.task === CURATION_TASK);
   const dispositions = await curationDispositions(env.db, curation);
   const stopped = new Map<string, string>();
@@ -339,7 +337,6 @@ async function readNeeds(env: ServerEnv, projects: readonly string[], failingGro
     if (SETTLED_DECISIONS.includes(String(group.decision))) failing.splice(failing.indexOf(f), 1);
     else stopped.set(f.runId, String(group.reason ?? ''));
   });
-  const retried = await failuresRetrying(env, failing, now);
   const groups = failingGroups.filter(({ group }) => group.run_id !== null);
   const reasons = await failureReasons(env.db, [...failing, ...groups.map(({ projectId, group }) => ({ projectId, runId: String(group.run_id) }))], includeSignIn);
   const refusal = (raw: unknown): string | null => {
@@ -347,19 +344,19 @@ async function readNeeds(env: ServerEnv, projects: readonly string[], failingGro
     try { const error = (JSON.parse(raw) as { error?: unknown }).error; return typeof error === 'string' && error.trim() !== '' ? error.trim() : null; } catch { return null; }
   };
   const reason = (projectId: string, runId: string) => reasons.get(`${projectId}\u0000${runId}`) ?? 'Myco didn’t record why.';
-  const atLeast = (n: number, more = false) => (more ? `at least ${n} times` : n === 1 ? 'once' : n === 2 ? 'twice' : `${n} times`);
+  const times = (n: number) => (n === 1 ? 'once' : n === 2 ? 'twice' : `${n} times`);
   return [
     ...failingGroups.map(({ projectId, group }): NowNeed => ({
       key: `curation-group:${projectId}:${String(group.cluster_key)}`, projectId, retrying: true,
-      what: `A curation group failed ${atLeast(Number(group.failures))}`,
+      what: `A curation group failed ${times(Number(group.failures))}`,
       why: refusal(group.write_refusal) ?? (group.run_id === null ? 'Myco didn’t record why.' : reason(projectId, String(group.run_id))),
       at: now, runId: str(group.run_id), retryAt: num(group.due_at),
     })),
     ...failing.map((f): NowNeed => ({
-      key: `failed:${f.projectId}:${f.task}`, projectId: f.projectId, retrying: !stopped.has(f.runId) && retried.has(`${f.projectId}/${f.runId}`),
+      key: `failed:${f.projectId}:${f.task}`, projectId: f.projectId, retrying: !stopped.has(f.runId) && f.retrying,
       what: stopped.has(f.runId) ? 'Curation stopped on a group without a decision'
-        : `${taskDoing(taskWords(f.task))} failed ${f.failures === 1 ? 'on its latest run' : `${atLeast(f.failures, f.hasMore)} in a row`}`,
-      why: stopped.get(f.runId) || reason(f.projectId, f.runId), at: f.at, runId: f.runId, retryAt: null,
+        : `${taskDoing(taskWords(f.task))} failed ${f.failures === 1 ? 'on its latest run' : `${times(f.failures)} in a row`}`,
+      why: stopped.get(f.runId) || reason(f.projectId, f.runId), at: f.latestAt, runId: f.runId, retryAt: null,
     })),
     ...untaken.map((due): NowNeed => ({
       key: `${due.queued === null ? 'pulled' : 'unclaimed'}:${due.projectId}:${due.task}`, projectId: due.projectId, retrying: false,

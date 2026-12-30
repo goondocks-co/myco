@@ -18,7 +18,13 @@ export const BUDGET_SIGNALS: Declared<'budget_reached' | 'budget_holds_work'> = 
     async check({ work }) {
       const { active, dailyUsd, ...holds } = await work.budget();
       const held = active ? budgetHeld(holds) : [];
-      return [...new Map(held.map(({ task, reason, requiredUsd }) => [`${task}:${reason}`, { task, reason, requiredUsd, dailyUsd }])).values()];
+      // One for each task and reason, with the most any of its runs needs, so a budget raised to it lets them all go.
+      const most = new Map<string, typeof held[number]>();
+      for (const hold of held) {
+        const key = `${hold.task}:${hold.reason}`, known = most.get(key);
+        if (known === undefined || (hold.requiredUsd ?? 0) > (known.requiredUsd ?? 0)) most.set(key, hold);
+      }
+      return [...most.values()].map(({ task, reason, requiredUsd }) => ({ task, reason, requiredUsd, dailyUsd }));
     },
     affects: 'budget', tone: ({ reason }) => reason === 'budget_too_small' ? 'warn' : 'info',
     step: ({ reason }) => reason === 'budget_too_small' ? 'raise_budget' : null,

@@ -1,7 +1,6 @@
 import { CAPABILITY_HOLDS, loginHoldFailure } from '@goondocks/myco-shared/run-holds';
 import type { QueueReason } from '@goondocks/myco-shared/runner-fleet';
-import { OUTCOME_LOOKBACK_MS } from '../../../constants.js';
-import { todayProjects } from '../../../db/runs/now.js';
+import { activeProjects } from '../../../db/runs/now.js';
 import { untakenWork } from '../../../read/untaken-work.js';
 import { capabilityHolds } from '../../../read/work.js';
 import { lastWorkerContactAt } from '../../worker-contacts.js';
@@ -29,10 +28,9 @@ export const RUNNER_SIGNALS: Declared<'runs_held_for_capability' | 'work_untaken
   },
   /** Work that is due and no machine takes, queued or not. Where no agent can run it, that signal says so instead. */
   work_untaken: {
-    async check({ env, now, work, agents }) {
-      const { read } = await todayProjects(env.db, { kind: 'unrestricted' }, now - OUTCOME_LOOKBACK_MS);
+    async check({ env, work, agents }) {
       const stopped = new Set((await agents()).stopped.flatMap(({ tasks }) => tasks));
-      const waiting = (await untakenWork(env, read, work)).filter(({ task, reason }) => !PASSES_BY_ITSELF.has(reason) && !stopped.has(task));
+      const waiting = (await untakenWork(env, await activeProjects(env.db), work)).filter(({ task, reason }) => !PASSES_BY_ITSELF.has(reason) && !stopped.has(task));
       if (waiting.length === 0) return [];
       const lastContactAt = await lastWorkerContactAt(env.db);
       return [...new Set(waiting.map(({ reason }) => reason))].map((reason) => {

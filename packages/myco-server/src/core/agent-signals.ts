@@ -12,12 +12,11 @@
 import { AGENT_WORK_TASKS } from '@goondocks/myco-shared/agent-work';
 import { AGENTS_PLACE } from '@goondocks/myco-shared/run-holds';
 import type { SignalFacts } from '@goondocks/myco-shared/signals';
-import { OUTCOME_LOOKBACK_MS } from '../constants.js';
 import type { ServerEnv } from './adapters.js';
 import { readWorkerFleet, type WorkerFleetRow } from './worker-contacts.js';
 import { applyFleetStanding, fleetSelectionContext } from '../db/runs/fleet.js';
 import { queuedTaskWaits } from '../db/runs/unclaimed.js';
-import { todayProjects } from '../db/runs/now.js';
+import { activeProjects } from '../db/runs/now.js';
 import { readPulledWaiting } from '../read/pulled-waiting.js';
 import { signInSource } from './agent-list.js';
 import { runnerMoves } from './agent-moves.js';
@@ -34,7 +33,7 @@ export interface AgentSignals { stopped: AgentWorkStopped[]; tookOver: AgentTook
 async function waitingWork(env: ServerEnv, now: number, cutoff: number): Promise<Map<string, { runs: number; since: number }>> {
   const waits = new Map<string, { runs: number; since: number }>();
   for (const wait of await queuedTaskWaits(env.db, automaticWork(true), cutoff)) waits.set(wait.task, { runs: wait.runs, since: wait.since });
-  const projects = (await todayProjects(env.db, { kind: 'unrestricted' }, now - OUTCOME_LOOKBACK_MS)).read;
+  const projects = await activeProjects(env.db);
   for (const pulled of await readPulledWaiting(env, { projects, now, cutoff })) {
     if (!AGENT_WORK_TASKS.includes(pulled.task)) continue;
     const known = waits.get(pulled.task);

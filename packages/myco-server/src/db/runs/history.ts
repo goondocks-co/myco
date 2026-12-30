@@ -214,13 +214,14 @@ const unsettled = (project: string, task: string): string => {
  * is a subject's own. A failure stands until work settles it, however long ago it was. Only a task its Project accepts
  * now is told: turning a feature off leaves its earlier failures with nothing to act on.
  */
-const failing = read<[string], Row>({ name: 'runs.failingOutcomes', sql: `SELECT project_id,task,run,at,failures,since FROM (
+const failing = read<[tasks: string, projects: string | null], Row>({ name: 'runs.failingOutcomes', sql: `SELECT project_id,task,run,at,failures,since FROM (
     SELECT r.project_id,r.task,r.id AS run,${FAILING_AT} AS at,COUNT(*) OVER subject AS failures,MIN(${FAILING_AT}) OVER subject AS since,
       ROW_NUMBER() OVER (PARTITION BY r.project_id,r.task,r.subject ORDER BY ${FAILING_AT} DESC,r.id DESC) AS place
     FROM projects p CROSS JOIN json_each(?1) t CROSS JOIN agent_runs r
-    WHERE r.project_id=p.project_id AND r.id IN (${unsettled('p.project_id', 't.value')}) AND r.dry_run=0 AND ${rowTaskAcceptedSql('r.project_id', 'r.task')} AND NOT ${producedSql('r')}
+    WHERE (?2 IS NULL OR p.project_id IN (SELECT value FROM json_each(?2))) AND r.project_id=p.project_id AND r.id IN (${unsettled('p.project_id', 't.value')}) AND r.dry_run=0 AND ${rowTaskAcceptedSql('r.project_id', 'r.task')} AND NOT ${producedSql('r')}
     WINDOW subject AS (PARTITION BY r.project_id,r.task,r.subject)) WHERE place=1 ORDER BY at DESC,run DESC` });
-export const failingRows = async (db: RelationalStore, tasks: readonly string[]): Promise<Row[]> => (await readSet(db, failing.bind(JSON.stringify(tasks))))[0];
+export const failingRows = async (db: RelationalStore, tasks: readonly string[], projects?: readonly string[]): Promise<Row[]> =>
+  (await readSet(db, failing.bind(JSON.stringify(tasks), projects === undefined ? null : JSON.stringify(projects))))[0];
 
 const audits = read<[string, string, number], Row>({ name: 'runs.auditFailures', sql: `SELECT r.project_id,COUNT(*) AS closed,SUM(r.error_code=?1) AS runs,
     MIN(CASE WHEN r.error_code=?1 THEN r.completed_at END) AS since,MAX(CASE WHEN r.error_code=?1 THEN r.completed_at END) AS latest_at,
