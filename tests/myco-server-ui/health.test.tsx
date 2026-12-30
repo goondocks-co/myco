@@ -143,7 +143,7 @@ describe('Health', () => {
   it('reads each line to the worst of its facts, failures Myco retries and items that need you included', () => {
     expect(stateOf(linesOf())).toEqual({ sessions: 'yes', learning: 'yes', runners: 'yes', budget: 'yes', database: 'yes' });
     const open = (...items: Signal[]): Partial<HealthFacts> => ({ signals: { data: { items, unavailable: [], storage: ROOMY_STORAGE }, ...READ } });
-    const ended = { check: 'integrity', trigger: 'schedule', startedAt: NOW, finishedAt: NOW, errorClass: null, findingCode: null, rerunning: false, scheduled: true } as const;
+    const ended = { check: 'integrity', trigger: 'schedule', startedAt: NOW, finishedAt: NOW, errorClass: null, findingCode: null, unfinished: 1, rerunning: false, scheduled: true } as const;
     const work = (data: unknown): Partial<HealthFacts> => ({ work: { data: { ...WORK, ...(data as object) } as never, ...READ } });
     const cases: Array<[string, Partial<StatusResponse>, Partial<HealthFacts>, Record<string, LineState>]> = [
       ['nothing from a person lately', { capture: [STATUS.capture[1]!] } as Partial<StatusResponse>, {}, { sessions: 'unknown' }],
@@ -244,7 +244,7 @@ describe('Health', () => {
 
   it('keeps an item read before when a refresh fails, and says it could not be read again, with a retry', async () => {
     let fail = false;
-    const finding = openSignal('store_check', { check: 'integrity', state: 'findings', trigger: 'schedule', startedAt: NOW, finishedAt: NOW, errorClass: null, findingCode: 'store_problem', rerunning: false, scheduled: false }, NOW);
+    const finding = openSignal('store_check', { check: 'integrity', state: 'findings', trigger: 'schedule', startedAt: NOW, finishedAt: NOW, errorClass: null, findingCode: 'store_problem', unfinished: 1, rerunning: false, scheduled: false }, NOW);
     server(routes({ '/api/signals': () => (fail ? Response.json({ error: 'unavailable' }, { status: 503 }) : Response.json({ items: [finding], unavailable: [], storage: ROOMY_STORAGE })) }));
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     mount('/status/health', client);

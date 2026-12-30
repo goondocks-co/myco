@@ -174,6 +174,30 @@ it('asks a person about a check that runs by itself only once it has stopped bef
   expect([await ran(stops), await ran(stops), await ran(stops), await ran(ends), await ran(stops)]).toEqual(['repairing', 'repairing', 'needs_person', undefined, 'repairing']);
 });
 
+it('counts a check the server stopped with as one that did not end, both once its claim runs out and once the next begins', async () => {
+  const { env, setLeaf } = coreEnv(releasedPort());
+  setLeaf('maintenance.auto_optimize', true);
+  setLeaf('maintenance.auto_optimize_interval_hours', 24);
+  let now = 1_000 * HOUR;
+  const told = async (at: number, storeMaintenance: StoreMaintenancePort) => {
+    const { items, readAgainAt } = await readSignals({ ...env, storeMaintenance }, at);
+    const item = items.find((each) => each.kind === 'store_check');
+    return { unfinished: item?.unfinished, rerunning: item?.rerunning, standing: item?.standing, again: readAgainAt !== undefined };
+  };
+  const cutOff = async (): Promise<unknown[]> => {
+    now += 25 * HOUR;
+    const at = now, begun = Promise.withResolvers<void>();
+    const storeMaintenance = { ...releasedPort(), exclusivity: D1_LIKE, run: () => { begun.resolve(); return new Promise<never>(() => {}); } };
+    void runMaintenance({ ...env, storeMaintenance }, 'optimize', 'schedule', at, { clock: () => at });
+    await begun.promise;
+    return [await told(at, storeMaintenance), await told(at + HOUR, storeMaintenance)];
+  };
+  const ended = (unfinished: number, standing: string) => ({ unfinished, rerunning: false, standing, again: false });
+  expect(await cutOff()).toEqual([{ unfinished: undefined, rerunning: undefined, standing: undefined, again: true }, ended(1, 'repairing')]);
+  expect(await cutOff()).toEqual([{ ...ended(1, 'repairing'), rerunning: true, again: true }, ended(2, 'repairing')]);
+  expect(await cutOff()).toEqual([{ ...ended(2, 'repairing'), rerunning: true, again: true }, ended(3, 'needs_person')]);
+});
+
 it('asks a person about a problem a check found before it stopped, and tells an open page as the check starts and ends', async () => {
   const { env, setLeaf } = coreEnv(releasedPort());
   setLeaf('maintenance.auto_integrity_check', true);

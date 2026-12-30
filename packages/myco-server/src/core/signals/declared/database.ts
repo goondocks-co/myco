@@ -4,7 +4,7 @@ import { stuckRunBodies } from '../../../db/runs/body-failures.js';
 import { searchBacklog } from '../../../db/search/blob-index.js';
 import { readUpkeep } from '../../../read/work.js';
 import { storageNotice } from '../../storage-report.js';
-import { maintenanceStatus, type MaintenanceCheckStatus } from '../../store-maintenance.js';
+import { lastEnded, maintenanceStatus, type MaintenanceCheckStatus } from '../../store-maintenance.js';
 import { REPAIR_CHANCE_MS, type Declared } from '../contract.js';
 
 /** How long text may wait for the search index, or its updates keep failing, before the index counts as behind. */
@@ -17,8 +17,8 @@ const CHECK_TRIES = 3;
  * The last finished run of a store check, when it found a problem or did not finish. One that stopped after it found
  * something found a problem. A new run of it settles nothing until it ends.
  */
-function unsettled({ check, support, cadence, running, latest }: MaintenanceCheckStatus): SignalFacts['store_check'][] {
-  const last = running ? latest?.previous : latest;
+function unsettled(status: MaintenanceCheckStatus): SignalFacts['store_check'][] {
+  const { check, support, cadence, running } = status, last = lastEnded(status);
   if (last == null || (last.state !== 'findings' && last.state !== 'failed')) return [];
   const { trigger, startedAt, finishedAt, errorClass, findingCodes, progress } = last;
   const findingCode = findingCodes?.[0] ?? null;
@@ -52,6 +52,11 @@ export const DATABASE_SIGNALS: Declared<'backup_overdue' | 'backup_failed' | 'st
   },
   store_check: {
     check: async ({ env, now }) => (await maintenanceStatus(env, now)).flatMap(unsettled),
+    // A run the server stopped with is known by its claim running out.
+    async opensAt({ env, now }) {
+      const ends = (await maintenanceStatus(env, now)).flatMap(({ running, latest }) => running && latest?.claimExpiresAt != null ? [latest.claimExpiresAt + 1] : []);
+      return ends.length === 0 ? null : Math.min(...ends);
+    },
     affects: 'database', tone: ({ state }) => state === 'findings' ? 'bad' : 'warn',
     // A check that did not finish runs again at its next interval; what one found stands until a person has looked.
     repair: {

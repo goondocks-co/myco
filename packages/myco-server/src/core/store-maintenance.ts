@@ -401,6 +401,17 @@ export interface MaintenanceCheckStatus {
   latest: MaintenanceOutcome | null;
 }
 
+/**
+ * The last run of a check that has ended, or null. One the server stopped with ended without recording it: it did not
+ * finish, unless what an earlier run found still stands. The next run's claim keeps the same of it.
+ */
+export function lastEnded({ running, latest }: Pick<MaintenanceCheckStatus, 'running' | 'latest'>): MaintenanceOutcome | null {
+  if (latest?.state !== 'running') return latest;
+  const { previous = null, ...run } = latest;
+  if (running || (previous !== null && previous.findings.length > 0 && run.findings.length === 0)) return previous === null ? null : maintenanceWordsCodes(previous);
+  return { ...run, state: 'failed', errorClass: 'interrupted', unfinished: 1 + (previous?.state === 'failed' ? previous.unfinished ?? 1 : 0) };
+}
+
 /** Every check's support, cadence and latest outcome, read fresh. */
 export async function maintenanceStatus(env: ServerEnv, now: number): Promise<MaintenanceCheckStatus[]> {
   const port = env.storeMaintenance;
