@@ -55,7 +55,7 @@ export function HealthPage() {
         <NeedsYouPanel {...needsYou} title="What needs you" />
       </section>
       <div className="flex flex-col gap-s2">
-        <Card className="flex flex-wrap items-start justify-between gap-s3" data-testid="diagnostics">
+        <Card id={HEALTH_ANCHORS.diagnostics} className="flex scroll-mt-s6 flex-wrap items-start justify-between gap-s3" data-testid="diagnostics">
           <div className="flex min-w-0 flex-[1_1_18rem] flex-col gap-s1">
             <h2 className="t-body font-medium text-ink">Something wrong that isn’t listed?</h2>
             <p className="max-w-measure t-small text-muted">

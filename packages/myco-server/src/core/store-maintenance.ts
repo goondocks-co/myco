@@ -158,6 +158,8 @@ export interface MaintenanceOutcome {
   measurements: StoreMeasurement[];
   /** The power state the wake resolved, for a scheduled run. */
   powerState: PowerState | null;
+  /** Runs in a row, this one the last, that stopped before their end. */
+  unfinished?: number;
   /** On a running record: the last finished outcome of this check, which this run has not yet replaced. */
   previous?: MaintenanceOutcome | null;
 }
@@ -397,6 +399,17 @@ export interface MaintenanceCheckStatus {
   dueAt: number | null;
   running: boolean;
   latest: MaintenanceOutcome | null;
+}
+
+/**
+ * The last run of a check that has ended, or null. One the server stopped with ended without recording it: it did not
+ * finish, unless what an earlier run found still stands. The next run's claim keeps the same of it.
+ */
+export function lastEnded({ running, latest }: Pick<MaintenanceCheckStatus, 'running' | 'latest'>): MaintenanceOutcome | null {
+  if (latest?.state !== 'running') return latest;
+  const { previous = null, ...run } = latest;
+  if (running || (previous !== null && previous.findings.length > 0 && run.findings.length === 0)) return previous === null ? null : maintenanceWordsCodes(previous);
+  return { ...run, state: 'failed', errorClass: 'interrupted', unfinished: 1 + (previous?.state === 'failed' ? previous.unfinished ?? 1 : 0) };
 }
 
 /** Every check's support, cadence and latest outcome, read fresh. */

@@ -104,9 +104,9 @@ const WORK: WorkAnswer = {
 
 const SIGNALS: SignalsAnswer = {
   items: [
-    openSignal('backup_overdue', { lastBackupAt: NOW - 28 * 24 * HOUR, intervalHours: 24 }),
-    openSignal('outcome_failed', { projectId: P_MYCO, outcome: 'map', task: 'canopy-map', failures: 3, since: NOW - 8 * HOUR, latestAt: NOW - 8 * HOUR, runId: 'run_c19f7a0e55', reason: 'The agent reported an error and stopped.', retrying: false, startable: true }),
-    openSignal('access_key_expiring', { grantId: 'eg_1', projectId: P_GONE, label: null, expiresAt: NOW + 3 * 24 * HOUR }),
+    openSignal('backup_overdue', { lastBackupAt: NOW - 28 * 24 * HOUR, intervalHours: 24 }, NOW),
+    openSignal('outcome_failed', { projectId: P_MYCO, outcome: 'map', task: 'canopy-map', failures: 3, since: NOW - 8 * HOUR, latestAt: NOW - 8 * HOUR, runId: 'run_c19f7a0e55', reason: 'The agent reported an error and stopped.', retrying: false, startable: true }, NOW),
+    openSignal('access_key_expiring', { grantId: 'eg_1', projectId: P_GONE, label: null, expiresAt: NOW + 3 * 24 * HOUR }, NOW),
   ],
   unavailable: [],
   storage: null,

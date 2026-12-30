@@ -6,7 +6,7 @@ import { jobAreaOf } from '../../jobs.js';
 import { SERVER_RELEASE } from '../../server-release.js';
 import { operatorTarget } from '../../server-updates.js';
 import { STORED_FILES, STORED_FILES_NOTICED } from '../../stored-files.js';
-import type { Declared } from '../contract.js';
+import { REPAIR_CHANCE_MS, type Declared } from '../contract.js';
 
 /** A job's failures in a row, and the time they span, before it is told of: one bad minute clears itself. */
 export const JOB_FAILURES_NOTICED = 3;
@@ -61,7 +61,8 @@ export const SERVER_SIGNALS: Declared<'schema_mismatch' | 'server_update' | 'job
     },
     affects: 'database', affectsBy: ({ area }) => JOB_LINE[area], tone: 'warn',
     // The clock runs every job again at its next wake, for as long as it fails.
-    repairing: () => true,
+    repair: { tried: ({ failures, since }) => ({ tries: failures, since }), limit: { ms: REPAIR_CHANCE_MS } },
+    step: 'report_fault',
   },
   stored_files_failing: {
     check: async ({ env, jobFailures }) => (await jobFailures()).filter((row) => row.job === STORED_FILES && row.failures >= STORED_FILES_NOTICED)

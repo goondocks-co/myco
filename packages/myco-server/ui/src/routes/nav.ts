@@ -93,8 +93,11 @@ export const HEALTH_ANCHORS = {
   needsYou: 'needs-you',
   status: 'status',
   updates: 'updates',
+  diagnostics: 'diagnostics',
 } as const;
 /** Which release this server runs, what keeps it up to date and what the last update did, on Health. */
+/** The file that describes the server, to attach to a report. */
+export const DIAGNOSTICS_ADDRESS = `${HEALTH_PATH}#${HEALTH_ANCHORS.diagnostics}`;
 export const SERVER_UPDATES_ADDRESS = `${HEALTH_PATH}#${HEALTH_ANCHORS.updates}`;
 
 export type SettingsSectionId = (typeof SETTINGS_SECTIONS)[number]['id'];
@@ -130,6 +133,8 @@ export const STORAGE_ADDRESS = SETTINGS_SECTIONS.find((section) => section.id ==
 const STORED_KEYS_ANCHOR = 'credentials';
 /** Every login and key, under Settings › Connections. */
 export const STORED_KEYS_ADDRESS = `${SETTINGS_SECTIONS.find((section) => section.id === 'connections')!.to}#${STORED_KEYS_ANCHOR}`;
+/** The provider and model that make text searchable. */
+export const SEARCH_MODEL_ADDRESS = `${SETTINGS_SECTIONS.find((section) => section.id === 'models')!.to}#embedding`;
 /** Who answers quick jobs, under Settings › Titles and search. */
 export const QUICK_JOBS_ADDRESS = `${SETTINGS_SECTIONS.find((section) => section.id === 'models')!.to}#single-turn`;
 /** Which decision model answers, under Settings › Decisions. */

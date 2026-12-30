@@ -205,6 +205,7 @@ const FAILURE_WORDS: Record<string, string> = {
   db: 'the store refused the check',
   constraint: 'the store refused the check',
   schema: 'the store is not at the schema this server expects',
+  interrupted: 'the server stopped while it ran',
 };
 
 export const measurementName = (name: string): string => MEASUREMENT_WORDS[name] ?? name;
