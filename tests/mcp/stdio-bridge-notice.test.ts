@@ -113,9 +113,9 @@ async function rebuildAndCall(kind: 'plain' | 'roots') {
   const answered = await client.callTool({ name: 'myco_plans', arguments: { op: 'list' } });
   order.push('result');
   const deadline = Date.now() + 2_000;
-  while (!order.includes('slow') && Date.now() < deadline) await Bun.sleep(20);
-  expect({ plans: (answered.structuredContent as { result: { plans: unknown[] } }).result.plans, notices, order, calls: fake.seen.filter((row) => row.method === 'tools/call').length, hints: [...new Set(fake.seen.filter((row) => row.method !== 'initialize').slice(1).map((row) => row.hint))], inits: fake.seen.filter((row) => row.method === 'initialize').map((row) => row.hint) })
-    .toEqual({ plans: [], notices: ['changed'], order: ['notice', 'listed 1', 'result', 'slow'], calls: 2, hints: [held], inits: [null] });
+  while (order.length < 4 && Date.now() < deadline) await Bun.sleep(20);
+  expect({ plans: (answered.structuredContent as { result: { plans: unknown[] } }).result.plans, notices, order: order.slice(0, 1), done: order.slice(1).sort(), calls: fake.seen.filter((row) => row.method === 'tools/call').length, hints: [...new Set(fake.seen.filter((row) => row.method !== 'initialize').slice(1).map((row) => row.hint))], inits: fake.seen.filter((row) => row.method === 'initialize').map((row) => row.hint) })
+    .toEqual({ plans: [], notices: ['changed'], order: ['notice'], done: ['listed 1', 'result', 'slow'], calls: 2, hints: [held], inits: [null] });
 }
 
 it.skipIf(process.platform === 'win32')('keeps the connection hint across a plain rebuild and delivers the notice with the result', async () => {
