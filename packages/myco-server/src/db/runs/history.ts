@@ -1,6 +1,7 @@
 import { FINISHED_SQL, IN_FLIGHT_RUN_STATUSES, LIVE_RUN_STATUSES } from '../run-statuses.js';
 import { runStatus } from '@goondocks/myco-shared/vocabulary';
-import { STOPPED_FOR_UPDATE, subjectCompletionAt } from './interruptions.js';
+import { MAX_CONSECUTIVE_INTERRUPTION_ATTEMPTS } from '@goondocks/myco-shared/run-control';
+import { STOPPED_FOR_UPDATE } from './interruptions.js';
 import { queuedAgainSql } from './queue-stay.js';
 /**
  * Run history reads: Work summaries over supported UTC windows from the maintained rollups, keyset run timelines, the
@@ -195,30 +196,31 @@ export async function upkeepRows(db: RelationalStore, admitted: AdmittedProjects
 const FAILING_AT = 'COALESCE(r.started_at,r.queued_at,r.completed_at)';
 const VISIBLE = `r.project_id IN (SELECT project_id FROM projects WHERE archived_at IS NULL)`;
 /**
- * The ids of one Project's failed runs of the tasks `task` holds to, whose failing instant is at or after ?2: started runs by their start
- * through the task index, and runs that failed before starting by their queue or completion instant through the
- * unstarted-failure index.
+ * The ids of one Project's failed runs of one task that nothing has settled: those after the task's last completed run
+ * there, started ones by their start and those that failed before starting by their queue or completion instant; and, for
+ * each subject no claim takes again after repeated interruptions, its latest, which only that subject's own completion
+ * settles.
  */
-const failedSince = (project: string, task: string): string => [
-  ['idx_agent_runs_task', 'f.started_at>=?2'],
-  ['idx_agent_runs_failed_unstarted', 'f.started_at IS NULL AND COALESCE(f.queued_at,f.completed_at)>=?2'],
-].map(([index, since]) => `SELECT f.id FROM agent_runs f INDEXED BY ${index}
-    WHERE f.project_id=${project} AND f.task ${task} AND f.status='${runStatus.key.failed}' AND ${countsAsFailure('f')} AND ${since}`).join(' UNION ALL ');
+const unsettled = (project: string, task: string): string => {
+  const failed = (index: string, range: string) => `SELECT f.id FROM agent_runs f INDEXED BY ${index}
+    WHERE f.project_id=${project} AND f.task=${task} AND f.status='${runStatus.key.failed}' AND ${countsAsFailure('f')} AND ${range}`;
+  return `${failed('idx_agent_runs_task', `f.started_at>${failureThreshold(project, task)}`)}
+    UNION ALL ${failed('idx_agent_runs_failed_unstarted', `f.started_at IS NULL AND COALESCE(f.queued_at,f.completed_at)>${failureThreshold(project, task)}`)}
+    UNION ALL SELECT (${failed('idx_agent_runs_task', 'f.subject=i.subject')} ORDER BY f.started_at DESC LIMIT 1) FROM run_subject_interruptions i
+      WHERE i.project_id=${project} AND i.task=${task} AND i.interruptions>=${MAX_CONSECUTIVE_INTERRUPTION_ATTEMPTS}`;
+};
 /**
- * A failed outcome is a failure since the lookback that produced nothing, after the task's last completed run there.
- * The latest such failure is also the latest failure that produced nothing at all, since any later one is in the window.
- * Only a task its Project accepts now is told: turning a feature off leaves its earlier failures with nothing to act on.
- * That is asked of the failures found, not of every Project and task.
+ * Each failed outcome by the subject that failed, its latest failure standing for it: whether Myco takes the work again
+ * is a subject's own. A failure stands until work settles it, however long ago it was. Only a task its Project accepts
+ * now is told: turning a feature off leaves its earlier failures with nothing to act on.
  */
-const unresolvedOutcome = (row: string): string => `COALESCE(${row}.started_at,${row}.queued_at,${row}.completed_at)>CASE WHEN ${row}.error_code='run_interrupted_repeated' THEN ${subjectCompletionAt(row)} ELSE ${failureThreshold(`${row}.project_id`, `${row}.task`)} END`;
-const failing = read<[string, number], Row>({ name: 'runs.failingOutcomes', sql: `SELECT r.project_id,r.task,COUNT(*) AS failures,MIN(${FAILING_AT}) AS since,MAX(${FAILING_AT}) AS latest_at,
-    (SELECT l.id FROM agent_runs l WHERE l.project_id=r.project_id AND l.id IN (${failedSince('r.project_id', '=r.task')}) AND NOT ${producedSql('l')} AND ${unresolvedOutcome('l')}
-      ORDER BY COALESCE(l.started_at,l.queued_at,l.completed_at) DESC,l.id DESC LIMIT 1) AS latest_run
-  FROM projects p CROSS JOIN agent_runs r
-  WHERE r.project_id=p.project_id AND r.id IN (${failedSince('p.project_id', 'IN (SELECT value FROM json_each(?1))')}) AND r.dry_run=0 AND ${rowTaskAcceptedSql('r.project_id', 'r.task')} AND ${unresolvedOutcome('r')}
-    AND NOT ${producedSql('r')}
-  GROUP BY r.project_id,r.task ORDER BY latest_at DESC` });
-export const failingRows = async (db: RelationalStore, tasks: readonly string[], lookbackFrom: number): Promise<Row[]> => (await readSet(db, failing.bind(JSON.stringify(tasks), lookbackFrom)))[0];
+const failing = read<[string], Row>({ name: 'runs.failingOutcomes', sql: `SELECT project_id,task,run,at,failures,since FROM (
+    SELECT r.project_id,r.task,r.id AS run,${FAILING_AT} AS at,COUNT(*) OVER subject AS failures,MIN(${FAILING_AT}) OVER subject AS since,
+      ROW_NUMBER() OVER (PARTITION BY r.project_id,r.task,r.subject ORDER BY ${FAILING_AT} DESC,r.id DESC) AS place
+    FROM projects p CROSS JOIN json_each(?1) t CROSS JOIN agent_runs r
+    WHERE r.project_id=p.project_id AND r.id IN (${unsettled('p.project_id', 't.value')}) AND r.dry_run=0 AND ${rowTaskAcceptedSql('r.project_id', 'r.task')} AND NOT ${producedSql('r')}
+    WINDOW subject AS (PARTITION BY r.project_id,r.task,r.subject)) WHERE place=1 ORDER BY at DESC,run DESC` });
+export const failingRows = async (db: RelationalStore, tasks: readonly string[]): Promise<Row[]> => (await readSet(db, failing.bind(JSON.stringify(tasks))))[0];
 
 const audits = read<[string, string, number], Row>({ name: 'runs.auditFailures', sql: `SELECT r.project_id,COUNT(*) AS closed,SUM(r.error_code=?1) AS runs,
     MIN(CASE WHEN r.error_code=?1 THEN r.completed_at END) AS since,MAX(CASE WHEN r.error_code=?1 THEN r.completed_at END) AS latest_at,

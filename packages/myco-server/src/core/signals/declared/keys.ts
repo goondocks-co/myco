@@ -26,7 +26,7 @@ export const KEY_SIGNALS: Declared<'unreadable_secrets' | 'quick_jobs_held' | 'd
       return hold === null ? [] : [{ hold }];
     },
     affects: null, tone: 'warn',
-    step: 'replace_key',
+    step: ({ hold }) => hold.reason === 'not_offered' ? 'choose_quick_jobs' : 'replace_key',
   },
   /** Held for a key a person changes, or for a cause Myco asks about again by itself. A removed key is told of for a while only. */
   decision_provider_held: {
@@ -34,7 +34,7 @@ export const KEY_SIGNALS: Declared<'unreadable_secrets' | 'quick_jobs_held' | 'd
       .filter(({ reason, since }) => reason !== 'removed' || since === null || now - since <= OUTCOME_LOOKBACK_MS)
       .map(({ provider, reason, answering, since }) => ({ provider, reason, answering, since, needsKey: keyDecisionHold(reason) })),
     affects: null, tone: 'warn',
-    repair: { tried: ({ needsKey, since }) => needsKey ? null : { tries: null, since }, limit: { ms: REPAIR_CHANCE_MS } },
+    repair: { since: ({ needsKey, since }) => needsKey ? null : since, lastsMs: REPAIR_CHANCE_MS },
     step: ({ needsKey }) => needsKey ? 'replace_key' : 'choose_decision_model',
   },
   access_key_expiring: {

@@ -123,7 +123,7 @@ export function signalWords(item: Signal, now: number, projectName: (projectId: 
     case 'outcome_failed':
       return {
         title: item.failures === 1 ? `${taskDoing(kindWords(item.outcome))} failed` : `${count(item.failures, runNoun(item.outcome), runNoun(item.outcome, 2))} failed`,
-        detail: item.interruptionMachine !== undefined ? `${inProject(item.projectId)} ${failingWhy(item)}` : `${inProject(item.projectId)} ${failingWhy(item)} Nothing has succeeded since the first failure ${when(item.since, now)}.`,
+        detail: item.interruptionMachine !== undefined ? `${inProject(item.projectId)} ${failingWhy(item)}` : `${inProject(item.projectId)} ${failingWhy(item)} The first failure was ${when(item.since, now)}.`,
         ...(asksToTryAgain(item) ? { retryTask: { projectId: item.projectId, task: item.task } } : {}),
         action: { label: 'See the last attempt', to: runPath(item.projectId, item.runId) },
         decline: { turnOffTask: { projectId: item.projectId, task: item.task, projectName: projectName(item.projectId) ?? 'this project' } },
@@ -136,9 +136,10 @@ export function signalWords(item: Signal, now: number, projectName: (projectId: 
       };
     case 'job_failing': {
       const { title, meaning, action } = JOB_AREA_WORDS[item.area];
+      const longest = item.jobs[0]!;
       return {
         title,
-        detail: `${meaning} The server has tried ${item.failures} times since ${clockOrDay(item.since, now)}${handedOver(item) ? ` without success. Report it with: ${item.jobs.join(', ')} (${item.reason}). The diagnostics file on Health has the rest` : ' and tries again by itself'}.`,
+        detail: `${meaning} The server has tried ${longest.failures} times since ${clockOrDay(longest.since, now)}${handedOver(item) ? ` without success. Report it with: ${item.jobs.map(({ job, reason }) => `${job} (${reason})`).join(', ')}. The diagnostics file on Health has the rest` : ' and tries again by itself'}.`,
         action: action ?? (handedOver(item) ? OPEN_DIAGNOSTICS : null),
       };
     }
@@ -149,17 +150,13 @@ export function signalWords(item: Signal, now: number, projectName: (projectId: 
           item.target === 'cloudflare' ? 'In Cloudflare, check that this server’s R2 bucket exists and that R2 is working.' : 'Check that the disk this server keeps its data on is there, has free space and can be written to.'} The error was ${item.reason}.`,
         action: null,
       };
-    case 'search_index_behind': {
-      const since = item.pendingSince ?? item.failingSince;
+    case 'search_index_behind':
       return {
-        title: 'Search is falling behind',
-        detail: item.pendingBlobs > 0
-          ? `${count(item.pendingBlobs, 'item')} ${item.pendingBlobs === 1 ? 'is' : 'are'} waiting to be searchable${since === null ? '' : ` since ${clockOrDay(since, now)}`}. Search still answers; new work takes longer to appear.`
-          : `Its updates have failed${since === null ? '' : ` since ${clockOrDay(since, now)}`}. Search still answers; new work takes longer to appear.`,
+        title: item.cause === 'text_waiting' ? 'Search is falling behind' : 'Search by meaning isn’t being updated',
+        detail: `${item.cause === 'text_waiting' ? `${count(item.count, 'item')} ${item.count === 1 ? 'is' : 'are'} waiting to be searchable` : 'Its updates have failed'} since ${clockOrDay(item.since, now)}. Search still answers; new work takes longer to appear.`,
         action: !handedOver(item) ? { label: 'See search upkeep', to: UPKEEP_ADDRESS }
-          : item.failedUpdates > 0 ? { label: 'Check the search model', to: SEARCH_MODEL_ADDRESS } : OPEN_DIAGNOSTICS,
+          : item.cause === 'updates_failing' ? { label: 'Check the search model', to: SEARCH_MODEL_ADDRESS } : OPEN_DIAGNOSTICS,
       };
-    }
     case 'transcripts_stopped':
       return {
         title: `${count(item.transcripts, 'transcript')} couldn’t be read`,

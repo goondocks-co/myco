@@ -25,8 +25,10 @@ export interface SignalReads {
   storage(): Promise<StorageAnswer>;
   jobFailures(): Promise<JobFailureRow[]>;
   agents(): Promise<AgentSignals>;
-  /** The interval automatic backups run at and what the producer's last attempt did; null where none are set to run. */
-  backups(): Promise<{ intervalHours: number; status: RecoveryProducerStatus } | null>;
+  /** The hours between automatic backups; null where none are set to run. */
+  backupHours(): Promise<number | null>;
+  /** What the last automatic backup came to; null where this server makes none. */
+  backup(): Promise<RecoveryProducerStatus | null>;
 }
 
 function once<T>(read: () => Promise<T>): () => Promise<T> {
@@ -44,11 +46,10 @@ export function signalReads(env: ServerEnv, now: number): SignalReads {
     storage: once(() => readStorage(env, now)),
     jobFailures: once(() => jobFailures(env.db)),
     agents: once(() => readAgentSignals(env, now)),
-    backups: once(async () => {
+    backupHours: once(async () => env.recovery === undefined ? null : scheduledIntervalHours(env)),
+    backup: once(async () => {
       const { recovery } = env;
-      if (recovery === undefined) return null;
-      const intervalHours = await scheduledIntervalHours(env);
-      return intervalHours === null ? null : { intervalHours, status: await within(() => recovery.status(), PRODUCER_STATUS_MS, Date.now) };
+      return recovery === undefined ? null : within(() => recovery.status(), PRODUCER_STATUS_MS, Date.now);
     }),
   };
 }

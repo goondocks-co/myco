@@ -2,6 +2,7 @@
  * The latest outcome of each store check, one row per check. A check is the only way to name a row, so no caller can
  * reach any other key, and every decision reads a RETURNING row or an in-batch assertion. A running record carries the
  * last finished outcome as `previous` until its own run finishes, so a finding stays readable while it is checked again.
+ * A failed run that found nothing keeps it too: only a run that reached its end says a problem is gone.
  * A run that stopped before its end is counted with those in a row before it. One the server stopped with, so nothing
  * recorded its end, is a failed one once the next run takes its place, unless what was found before it still stands.
  */
@@ -13,11 +14,13 @@ import { moveAttentionForCheck } from '../meta/marks.js';
 const OUTCOME_KEY: Readonly<Record<MaintenanceCheck, string>> = { optimize: 'maintenance.optimize', integrity: 'maintenance.integrity' };
 
 const stored = read<[key: string], { value: string }>({ name: 'maintenance.outcome', sql: 'SELECT value FROM schema_meta WHERE key=?1' });
+/** Whether what a run before it found still stands: `run` did not reach its end and found nothing itself. */
+const foundBefore = (run: string): string => `(json_extract(${run},'$.state') IN ('running','failed') AND json_array_length(${run},'$.findings')=0 AND json_array_length(value,'$.previous.findings')>0)`;
 /** How many runs in a row had stopped before the end when the record `value` was begun. */
 const STOPPED_BEFORE = `CASE WHEN json_extract(value,'$.previous.state')='failed' THEN COALESCE(json_extract(value,'$.previous.unfinished'),1) ELSE 0 END`;
 /** What the record `value` leaves behind when a new run takes its place; `lastEnded` reads the same of one no run has replaced. */
-const LEFT = `CASE WHEN json_extract(value,'$.state')<>'running' THEN json_remove(value,'$.previous')
-      WHEN json_array_length(value,'$.previous.findings')>0 AND json_array_length(value,'$.findings')=0 THEN json_extract(value,'$.previous')
+const LEFT = `CASE WHEN ${foundBefore('value')} THEN json_extract(value,'$.previous')
+      WHEN json_extract(value,'$.state')<>'running' THEN json_remove(value,'$.previous')
       ELSE json_set(json_remove(value,'$.previous'),'$.state','failed','$.errorClass','interrupted','$.unfinished',1+${STOPPED_BEFORE}) END`;
 const claim = write<[key: string, record: string, bounded: number, claimedAt: number, notBefore: number | null], { value: string }>({
   name: 'maintenance.claimOutcome',
@@ -36,7 +39,8 @@ const held = assertion<[key: string, runId: string, at: number]>({
 });
 const replace = write<[record: string, key: string, runId: string], { key: string }>({
   name: 'maintenance.replaceOwnOutcome',
-  sql: `UPDATE schema_meta SET value=CASE WHEN json_extract(?1,'$.state')<>'failed' THEN ?1 ELSE json_set(?1,'$.unfinished',1+${STOPPED_BEFORE}) END
+  sql: `UPDATE schema_meta SET value=CASE WHEN json_extract(?1,'$.state')<>'failed' THEN ?1
+      WHEN ${foundBefore('?1')} THEN json_set(?1,'$.previous',json(json_extract(value,'$.previous'))) ELSE json_set(?1,'$.unfinished',1+${STOPPED_BEFORE}) END
     WHERE key=?2 AND json_extract(value,'$.runId')=?3 RETURNING key`,
 });
 const checkpoint = write<[record: string, key: string, runId: string], { key: string }>({

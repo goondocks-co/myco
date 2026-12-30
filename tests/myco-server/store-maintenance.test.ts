@@ -15,7 +15,7 @@ import { sqliteEnv } from './helpers/fixtures.js';
 import { OWNER_ENV, PRINCIPAL, ownerCookie } from './helpers/owner.js';
 import { sqliteStoreMaintenance, checkIntegrityOffThread } from '@myco-server-worker/platform/bun/store-maintenance.js';
 import {
-  latestOutcome, maintenanceDue, runMaintenance,
+  latestOutcome, maintenanceDue, maintenanceStatus, runMaintenance,
   type Exclusivity, type MaintenanceCheck, type MaintenanceOutcome, type PortResult, type StoreMaintenancePort,
 } from '@myco-server-worker/core/store-maintenance.js';
 import { readSignals } from '@myco-server-worker/core/signals/answer.js';
@@ -180,9 +180,8 @@ it('counts a check the server stopped with as one that did not end, both once it
   setLeaf('maintenance.auto_optimize_interval_hours', 24);
   let now = 1_000 * HOUR;
   const told = async (at: number, storeMaintenance: StoreMaintenancePort) => {
-    const { items, readAgainAt } = await readSignals({ ...env, storeMaintenance }, at);
-    const item = items.find((each) => each.kind === 'store_check');
-    return { unfinished: item?.unfinished, rerunning: item?.rerunning, standing: item?.standing, again: readAgainAt !== undefined };
+    const item = (await readSignals({ ...env, storeMaintenance }, at)).items.find((each) => each.kind === 'store_check');
+    return { unfinished: item?.unfinished, rerunning: item?.rerunning, standing: item?.standing };
   };
   const cutOff = async (): Promise<unknown[]> => {
     now += 25 * HOUR;
@@ -192,10 +191,27 @@ it('counts a check the server stopped with as one that did not end, both once it
     await begun.promise;
     return [await told(at, storeMaintenance), await told(at + HOUR, storeMaintenance)];
   };
-  const ended = (unfinished: number, standing: string) => ({ unfinished, rerunning: false, standing, again: false });
-  expect(await cutOff()).toEqual([{ unfinished: undefined, rerunning: undefined, standing: undefined, again: true }, ended(1, 'repairing')]);
-  expect(await cutOff()).toEqual([{ ...ended(1, 'repairing'), rerunning: true, again: true }, ended(2, 'repairing')]);
-  expect(await cutOff()).toEqual([{ ...ended(2, 'repairing'), rerunning: true, again: true }, ended(3, 'needs_person')]);
+  const ended = (unfinished: number, standing: string) => ({ unfinished, rerunning: false, standing });
+  expect(await cutOff()).toEqual([{ unfinished: undefined, rerunning: undefined, standing: undefined }, ended(1, 'repairing')]);
+  expect(await cutOff()).toEqual([{ ...ended(1, 'repairing'), rerunning: true }, ended(2, 'repairing')]);
+  expect(await cutOff()).toEqual([{ ...ended(2, 'repairing'), rerunning: true }, ended(3, 'needs_person')]);
+});
+
+it('keeps asking about a problem a check found until one reaches its end without it, however often the next ones stop', async () => {
+  const { env, setLeaf } = coreEnv(releasedPort());
+  setLeaf('maintenance.auto_integrity_check', true);
+  setLeaf('maintenance.auto_integrity_check_interval_hours', 24);
+  let hours = 1_000;
+  const ran = async (run: StoreMaintenancePort['run']) => {
+    const now = (hours += 25) * HOUR, storeMaintenance = { ...pendingIntegrity().port, exclusivity: D1_LIKE, run };
+    await runMaintenance({ ...env, storeMaintenance }, 'integrity', 'schedule', now, { clock: () => now });
+    const status = (await maintenanceStatus({ ...env, storeMaintenance }, now)).find(({ check }) => check === 'integrity')!;
+    return [(await readSignals({ ...env, storeMaintenance }, now)).items.find((item) => item.kind === 'store_check')?.standing, status.standing?.findings.length];
+  };
+  const finds = async () => ({ findings: ['row 1 missing from index a'], measurements: [] });
+  const stops = async () => { throw new Error('stopped'); };
+  const ends = async () => ({ findings: [], measurements: [] });
+  expect([await ran(finds), await ran(stops), await ran(stops), await ran(ends)]).toEqual([['needs_person', 1], ['needs_person', 1], ['needs_person', 1], [undefined, 0]]);
 });
 
 it('asks a person about a problem a check found before it stopped, and tells an open page as the check starts and ends', async () => {

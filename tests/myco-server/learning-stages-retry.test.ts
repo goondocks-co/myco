@@ -236,7 +236,10 @@ for (const kind of ['cards', 'learning'] as const) it(`bounds consecutive ${kind
     expect(await poll(at)).toMatchObject({ claimed: false });
     await db.prepare(`INSERT INTO agent_runs(project_id,id,agent_id,task,status,started_at,completed_at,subject)
       SELECT project_id,'other-session-completed',agent_id,task,'completed',?,?, 'session:other' FROM agent_runs WHERE id=?`).bind(at, at, claim.id).run();
-    expect((await readSignals(env, at)).items.filter(item => item.kind === 'outcome_failed')).toMatchObject([{ runId: claim.id }]);
+    const told = async (now: number) => (await readSignals(env, now)).items.filter(item => item.kind === 'outcome_failed');
+    expect(await told(at)).toMatchObject([{ runId: claim.id }]);
+    // Time does not settle it: Myco never takes it again by itself.
+    expect(await told(at + 30 * DAY)).toMatchObject([{ runId: claim.id, standing: 'needs_person' }]);
 
     const finished = await readFinishedRuns(db, { kind: 'named', projectIds: ['project'] }, { since: NOW, until: at, filters: { outcome: 'interrupted' }, limit: 20 });
     expect(finished.rows.map(row => row.runId).sort()).toEqual([...(priorInterruption === null ? [] : [priorInterruption]), ...updated, ...ids.slice(0, 2)].sort());

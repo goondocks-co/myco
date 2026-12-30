@@ -1,4 +1,4 @@
-import { olderThanServing, possiblyStuck, UPDATE_OVERDUE_MS } from '@goondocks/myco-shared/server-update-words';
+import { olderThanServing, possiblyStuck } from '@goondocks/myco-shared/server-update-words';
 import type { SignalFacts } from '@goondocks/myco-shared/signals';
 import { jobArea } from '@goondocks/myco-shared/vocabulary';
 import { SERVER_SCHEMA_VERSION } from '../../../constants.js';
@@ -41,11 +41,6 @@ export const SERVER_SIGNALS: Declared<'schema_mismatch' | 'server_update' | 'job
         : last.result === 'failed' && olderThanServing(last.release, SERVER_RELEASE) !== true ? last.result : null;
       return outcome === null ? [] : [{ release: last.release, outcome, target: operatorTarget(env) }];
     },
-    async opensAt({ now, serverUpdates }) {
-      const last = (await serverUpdates()).lastRequest;
-      const overdue = last?.state === 'accepted' && last.result === null && last.acceptedAt !== null ? last.acceptedAt + UPDATE_OVERDUE_MS + 1 : null;
-      return overdue !== null && overdue > now ? overdue : null;
-    },
     affects: null, tone: ({ outcome }) => outcome === 'stuck' ? 'warn' : 'bad',
     step: 'finish_update',
   },
@@ -53,15 +48,13 @@ export const SERVER_SIGNALS: Declared<'schema_mismatch' | 'server_update' | 'job
     async check({ jobFailures }) {
       const failing = (await jobFailures()).filter((row) => row.failures >= JOB_FAILURES_NOTICED && row.latestAt - row.since >= JOB_FAILING_MS);
       return jobArea.values.flatMap((area) => {
-        const rows = failing.filter(({ job }) => jobAreaOf(job) === area).sort((a, b) => b.latestAt - a.latestAt || b.failures - a.failures);
-        const [latest] = rows;
-        return latest === undefined ? [] : [{ area, jobs: rows.map(({ job }) => job), reason: latest.reason,
-          failures: Math.max(...rows.map(({ failures }) => failures)), since: Math.min(...rows.map(({ since }) => since)), latestAt: latest.latestAt }];
+        const jobs = failing.filter(({ job }) => jobAreaOf(job) === area).sort((a, b) => a.since - b.since);
+        return jobs.length === 0 ? [] : [{ area, jobs }];
       });
     },
     affects: 'database', affectsBy: ({ area }) => JOB_LINE[area], tone: 'warn',
     // The clock runs every job again at its next wake, for as long as it fails.
-    repair: { tried: ({ failures, since }) => ({ tries: failures, since }), limit: { ms: REPAIR_CHANCE_MS } },
+    repair: { since: ({ jobs }) => jobs[0]!.since, lastsMs: REPAIR_CHANCE_MS },
     step: 'report_fault',
   },
   stored_files_failing: {

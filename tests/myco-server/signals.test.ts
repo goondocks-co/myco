@@ -8,12 +8,14 @@
 import { describe, expect, it, spyOn } from 'bun:test';
 import { tryNameMemberFromLogin, revokeMember } from '@myco-server-worker/auth/members-admin.js';
 import { sqliteEnv } from './helpers/fixtures.js';
+import { failingStatement } from './helpers/store-faults.js';
 import { MEMBER_SUB, OWNER_ENV, ownerCookie, seedMemberRoleAccount } from './helpers/owner.js';
 import worker from '@myco-server-worker/index.js';
 import { loginFailed } from '@goondocks/myco-shared/run-holds';
 import type { SignalFacts, SignalKind } from '@goondocks/myco-shared/signals';
 import { readSignals } from '@myco-server-worker/core/signals/answer.js';
 import { REPAIR_CHANCE_MS } from '@myco-server-worker/core/signals/contract.js';
+import { failingTasks } from '@myco-server-worker/core/signals/declared/learning.js';
 import { SIGNALS } from '@myco-server-worker/core/signals/registry.js';
 import { standingOf } from '@myco-server-worker/core/signals/standing.js';
 import { PARSER_VERSION } from '@myco-server-worker/constants.js';
@@ -78,9 +80,12 @@ describe('Signals', () => {
       unfinishedAndDueAgain: check({ state: 'failed' }),
       unfinishedAndNeverDue: check({ state: 'failed', scheduled: false }),
       unfinishedTimeAndAgain: check({ state: 'failed', unfinished: 3 }),
-      searchBehind: standing('search_index_behind', { pendingSince: NOW, failingSince: null }),
-      searchBehindForLong: standing('search_index_behind', { pendingSince: NOW, failingSince: longAgo, failedUpdates: 2 }),
-      textWaitingForLong: standing('search_index_behind', { pendingSince: longAgo, failingSince: null, failedUpdates: 0 }),
+      searchBehind: standing('search_index_behind', { cause: 'updates_failing', since: NOW }),
+      searchBehindForLong: standing('search_index_behind', { cause: 'updates_failing', since: longAgo }),
+      textWaitingForLong: standing('search_index_behind', { cause: 'text_waiting', since: longAgo }),
+      oneJobOfTwoForLong: standing('job_failing', { jobs: [{ since: longAgo } as never, { since: NOW } as never] }),
+      quickJobsKey: standing('quick_jobs_held', { hold: { reason: 'none' } as never }),
+      quickJobsProvider: standing('quick_jobs_held', { hold: { reason: 'not_offered' } as never }),
       runTextWaiting: standing('run_body_stuck', { bodies: [{ failures: 40, since: 0 } as never] }),
       peoplePlaced: standing('people_placed', {}),
     }).toEqual({
@@ -88,9 +93,18 @@ describe('Signals', () => {
       usageLimit: { standing: 'noted' }, signedOut: asks('choose_agents'),
       refusedKey: asks('replace_key'), providerDown: { standing: 'repairing' }, providerDownForLong: asks('choose_decision_model'),
       finding: asks('run_store_check'), unfinishedAndDueAgain: { standing: 'repairing' }, unfinishedAndNeverDue: asks('run_store_check'),
-      unfinishedTimeAndAgain: asks('run_store_check'), searchBehind: { standing: 'repairing' }, searchBehindForLong: asks('look_at_search'), textWaitingForLong: asks('report_fault'),
+      unfinishedTimeAndAgain: asks('run_store_check'), searchBehind: { standing: 'repairing' }, searchBehindForLong: asks('look_at_search'), textWaitingForLong: asks('report_fault'), oneJobOfTwoForLong: asks('report_fault'),
+      quickJobsKey: asks('replace_key'), quickJobsProvider: asks('choose_quick_jobs'),
       runTextWaiting: { standing: 'repairing' }, peoplePlaced: { standing: 'noted' },
     });
+  });
+
+  it('tells of the work Myco stopped trying, whatever else of the same task it still tries again', () => {
+    const failed = (latestRunId: string, latestAt: number, failures: number, task = 'turn-cards') => ({ projectId: 'proj_1', task, kind: 'card' as const, failures, since: latestAt - HOUR, latestAt, latestRunId });
+    const told = (retried: string[]) => failingTasks([failed('stopped', NOW, 1), failed('again', NOW + MINUTE, 4)], new Set(retried.map((id) => `proj_1/${id}`)))
+      .map(({ latestRunId, failures, retrying, since }) => ({ latestRunId, failures, retrying, since }));
+    expect(told(['again'])).toEqual([{ latestRunId: 'stopped', failures: 1, retrying: false, since: NOW - HOUR }]);
+    expect(told(['again', 'stopped'])).toEqual([{ latestRunId: 'again', failures: 5, retrying: true, since: NOW - HOUR }]);
   });
 
   it('asks for a repository by itself only where the project has a remote, and always where a person turned the code map on', async () => {
@@ -106,26 +120,24 @@ describe('Signals', () => {
     sqlite.close();
   });
 
-  it('hands a job of the server to a person once it has failed for a day, tells an open page when, and lets it go once it works', async () => {
+  it('hands a job of the server to a person once it has failed for a day, and lets it go once it works', async () => {
     const { sqlite, read } = harness();
-    const failing = async (now: number) => { const { items, readAgainAt } = await read(now); return { standing: items.find((item) => item.kind === 'job_failing')?.standing, readAgainAt }; };
+    const failing = async (now: number) => (await read(now)).items.find((item) => item.kind === 'job_failing')?.standing;
     sqlite.run(`INSERT INTO job_failures(job,failures,first_failed_at,last_failed_at,reason) VALUES('spore-curation',9,?,?,'transient')`, [NOW - HOUR, NOW]);
     const handedOver = NOW - HOUR + REPAIR_CHANCE_MS;
-    expect(await failing(NOW)).toEqual({ standing: 'repairing', readAgainAt: handedOver });
-    expect(await failing(handedOver)).toEqual({ standing: 'needs_person', readAgainAt: undefined });
+    expect([await failing(handedOver - 1), await failing(handedOver)]).toEqual(['repairing', 'needs_person']);
     sqlite.run('DELETE FROM job_failures');
-    expect(await failing(handedOver)).toEqual({ standing: undefined, readAgainAt: undefined });
+    expect(await failing(handedOver)).toBeUndefined();
     sqlite.close();
   });
 
-  it('says when an accepted update counts as stuck, so an open page reads again then', async () => {
+  it('counts an accepted update as stuck by time alone, and has an open page read again although nothing announces it', async () => {
     const { sqlite, read } = harness();
     sqlite.run(`INSERT INTO server_update_requests(id,protocol,release,channel,requested_at,requested_by,policy_revision,state,attempt,predecessor,accepted_at) VALUES('up',1,'2.0.1','stable',?1,'mem_1',0,'accepted','at_1','2.0.0',?1)`, [NOW]);
     const { items, readAgainAt } = await read(NOW + MINUTE);
     expect(items).toEqual([]);
-    const then = await read(readAgainAt);
-    expect(then.items).toEqual([expect.objectContaining({ kind: 'server_update', outcome: 'stuck' })]);
-    expect(then).not.toHaveProperty('readAgainAt');
+    expect(readAgainAt! - NOW).toBeWithin(MINUTE, HOUR);
+    expect((await read(NOW + 24 * HOUR)).items).toEqual([expect.objectContaining({ kind: 'server_update', outcome: 'stuck' })]);
     sqlite.close();
   });
 
@@ -197,7 +209,7 @@ describe('Signals', () => {
   });
 
   it('names a backup older than twice its interval, or none while backups are configured, and says when the producer cannot be read', async () => {
-    const { sqlite, read, kinds } = harness();
+    const { fixture, sqlite, read, kinds } = harness();
     const producer = (stage: string, startedAt: number | null) => ({ recovery: { status: async () => ({ attempt: 1, stage, startedAt, form: 'staging', error: stage === 'failed' ? 'export_failed' : null }) } });
     const overdue = { tone: 'warn', affects: 'database', standing: 'needs_person', step: 'open_backups' } as const;
     // Not configured: nothing is owed.
@@ -211,6 +223,9 @@ describe('Signals', () => {
     expect((await read(NOW, producer('idle', null))).items).toEqual([{ kind: 'backup_overdue', ...overdue, lastBackupAt: null, intervalHours: 24 }]);
     // A failed attempt is told of once, as the failure it is.
     expect((await read(NOW, producer('failed', NOW - HOUR))).items).toEqual([{ kind: 'backup_failed', ...overdue, tone: 'bad', attempt: 1, form: 'staging', startedAt: NOW - HOUR, failure: 'export_failed' }]);
+    // Whether backups are on can't be read: the failure still counts, and what is overdue is not known.
+    const { store } = failingStatement(fixture.serverEnv.db, 'settings.leafValues');
+    expect(await read(NOW, { ...producer('failed', NOW - HOUR), db: store })).toMatchObject({ items: expect.arrayContaining([expect.objectContaining({ kind: 'backup_failed' })]), unavailable: expect.arrayContaining([{ kind: 'backup_overdue', affects: 'database' }]) });
     const unreadable = await read(NOW, { recovery: { status: async () => { throw new Error('paused'); } } });
     expect(unreadable).toMatchObject({ items: [], unavailable: [{ kind: 'backup_overdue', affects: 'database' }, { kind: 'backup_failed', affects: 'database' }] });
   });

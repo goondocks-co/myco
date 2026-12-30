@@ -319,7 +319,7 @@ export function defaultWorkWindow(now: number): { since: number; until: number }
   return { since: until - DEFAULT_WORK_WINDOW_DAYS * DAY_MS, until };
 }
 
-/** An outcome task that is failing in a Project: its runs that failed having produced nothing after the task last completed there. */
+/** What fails of an outcome task in a Project for one subject: its runs that failed having produced nothing, with no work since that settles them. */
 interface FailingOutcome {
   projectId: string;
   task: string;
@@ -331,20 +331,21 @@ interface FailingOutcome {
 }
 
 /**
- * The outcome tasks of `tasks` failing in any Project that accepts capture: runs that failed within the lookback having
- * produced nothing, and that no completed run of the same task in the same Project started after. A failed run that
- * saved its output is not a failed outcome, and a failure a later run recovered from is not a failure at all.
+ * The outcome tasks of `tasks` failing in any Project that accepts capture, one entry for each subject that fails: runs
+ * that failed having produced nothing, and that no completed run of the same task in the same Project started after. A
+ * failed run that saved its output is not a failed outcome, and a failure a later run recovered from is not a failure at
+ * all, except for a subject Myco stopped trying after repeated interruptions, which only its own completion settles.
  */
-export async function failingOutcomes(db: RelationalStore, tasks: readonly string[], lookbackFrom: number): Promise<FailingOutcome[]> {
+export async function failingOutcomes(db: RelationalStore, tasks: readonly string[]): Promise<FailingOutcome[]> {
   if (tasks.length === 0) return [];
-  return (await failingRows(db, tasks, lookbackFrom)).map((row) => ({
+  return (await failingRows(db, tasks)).map((row) => ({
     projectId: String(row.project_id),
     task: String(row.task),
     kind: kindOf(row.task),
     failures: num(row.failures),
     since: num(row.since),
-    latestAt: num(row.latest_at),
-    latestRunId: String(row.latest_run),
+    latestAt: num(row.at),
+    latestRunId: String(row.run),
   }));
 }
 

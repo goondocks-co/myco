@@ -151,6 +151,8 @@ function CheckRow({ status }: { status: CheckStatus }) {
     onSettled: () => { for (const key of ['maintenance', 'signals']) void queries.invalidateQueries({ queryKey: [key] }); },
   });
   const latest = status.latest;
+  // A run that did not finish settles nothing: what an earlier one found is still listed.
+  const found = status.standing ?? latest;
   const busy = run.isPending || status.running;
   return (
     <div className="flex flex-col gap-s2 py-s3 first:pt-0 last:pb-0" data-testid={`maintenance-${status.check}`}>
@@ -168,13 +170,13 @@ function CheckRow({ status }: { status: CheckStatus }) {
           <p className="t-small text-ink-2" data-testid={`maintenance-${status.check}-outcome`}>
             {latest === null ? (status.running ? 'Running…' : 'Never run.') : outcomeWords(latest, status.running)}
           </p>
-          {latest !== null && latest.findings.length > 0 && (
+          {found !== null && found.findings.length > 0 && (
             <div className="flex flex-col gap-s1">
-              <p className="t-small text-ink-2">{findingWords(latest.findingCodes?.[0])}</p>
+              <p className="t-small text-ink-2">{findingWords(found.findingCodes?.[0])}</p>
               <Disclosure summary="Findings">
                 <ul className="flex list-disc flex-col gap-s1 pl-s5 t-mono text-ink-2">
-                  {groupedFindings(latest.findings).map(({ text, count }) => <li key={text}>{text}{count > 1 ? ` (${count} findings)` : ''}</li>)}
-                  {latest.findingsOmitted > 0 && <li>…and {latest.findingsOmitted} more not kept</li>}
+                  {groupedFindings(found.findings).map(({ text, count }) => <li key={text}>{text}{count > 1 ? ` (${count} findings)` : ''}</li>)}
+                  {found.findingsOmitted > 0 && <li>…and {found.findingsOmitted} more not kept</li>}
                 </ul>
               </Disclosure>
             </div>

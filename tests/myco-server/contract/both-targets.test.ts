@@ -182,6 +182,9 @@ describe('one server product, two deployment targets', () => {
         const unread = new Response('five!').body!;
         await expect(env.blobs.put(`proj_1/${'b'.repeat(64)}`, unread, { size: 5 })).rejects.toThrow();
         expect(unread.locked, 'a store that fails before it reads leaves the body as it was').toBe(false);
+        // Once told of, it stands until storing works, however long the next failure takes and whether or not a wake came between.
+        expect(await upload(9 * HOUR + 40 * MINUTE, 'later')).toBe(503);
+        expect(await said()).toEqual(outage(9 * HOUR, 9 * HOUR + 40 * MINUTE));
         works(true);
         expect(await wake(10 * HOUR)).toEqual([]);
 

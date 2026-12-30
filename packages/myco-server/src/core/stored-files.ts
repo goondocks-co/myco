@@ -65,7 +65,7 @@ export function countFailedWrites(store: BlobStore, { db, platform }: Pick<Serve
       } catch (error) {
         if (!sent.broken() && classifyBlobStore(error, platform.classifyBlobFailure) !== 'digest') {
           // A check is made only while the trouble is on record, so its failure is that trouble still, however long after.
-          const spacing = { apartMs: COUNTED_APART_MS, joinsWithinMs: key === STORING_CHECK_KEY ? null : QUIET_SINCE_COUNTED_MS };
+          const spacing = { apartMs: COUNTED_APART_MS, joinsWithinMs: key === STORING_CHECK_KEY ? null : QUIET_SINCE_COUNTED_MS, noticed: STORED_FILES_NOTICED };
           try { await recordSpacedFailure(db, { job: STORED_FILES, reason: reasonOf(error, platform) }, clock(), spacing); }
           catch (unrecorded) { emit({ kind: 'job_failures_unrecorded', ...failureTelemetry(unrecorded, platform.classifyError) }); }
         }
