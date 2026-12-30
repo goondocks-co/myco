@@ -28,6 +28,7 @@
       "@goondocks/myco-shared/spore-erase-contract": ["./packages/myco-shared/src/spore-erase-contract.ts"],
       "@goondocks/myco-shared/spore-erase-words": ["./packages/myco-shared/src/spore-erase-words.ts"],
       "@goondocks/myco-shared/agents-list-contract": ["./packages/myco-shared/src/agents-list-contract.ts"],
+      "@goondocks/myco-shared/signals-contract": ["./packages/myco-shared/src/signals-contract.ts"],
       "@goondocks/myco-shared/decision-contract": ["./packages/myco-shared/src/decision-contract.ts"],
       "@goondocks/myco-shared/decision-words": ["./packages/myco-shared/src/decision-words.ts"],
       "@goondocks/myco-shared/search-contract": ["./packages/myco-shared/src/search-contract.ts"],

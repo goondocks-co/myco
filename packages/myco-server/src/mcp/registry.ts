@@ -13,6 +13,7 @@ import { serverUpdateContract } from '@goondocks/myco-shared/server-update';
  */
 import type { ObjectSchema } from '@goondocks/myco-shared/contract';
 import { agentsListContract } from '@goondocks/myco-shared/agents-list-contract';
+import { signalsContract } from '@goondocks/myco-shared/signals-contract';
 import { decisionContract, savedDecisionsContract } from '@goondocks/myco-shared/decision-contract';
 import { storageContract } from '@goondocks/myco-shared/storage-contract';
 import { NO_OP, UNSERVED_OPS, type ServedTool } from '../core/tool-catalogue.js';
@@ -88,6 +89,7 @@ export const TOOL_REGISTRY: Record<ServedTool, ToolEntry> = {
       server_update: summary('serverUpdate', serverUpdateContract),
       storage: summary('storage', storageContract),
       agents: summary('agents', agentsListContract),
+      signals: summary('signals', signalsContract),
       decision_models: summary('decisionState', decisionContract),
       decisions: summary('decisions', { options: decisionContract.options, answer: savedDecisionsContract }),
       ...notServed('myco_cortex'),

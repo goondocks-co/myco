@@ -8,10 +8,10 @@ import { useTaskDescriptions } from '../../hooks/use-tasks';
 import type { AgentsList } from '@goondocks/myco-shared/agents-list';
 import { takenOverLogin } from '../admin/agents/words';
 import { CAPABILITY_WORDS } from '../admin/project/Capabilities';
-import type { Signal, SignalsAnswer, SignalTone } from '@goondocks/myco-shared/signals';
+import { SIGNAL_CHECKS, type Signal, type SignalsAnswer, type SignalTone } from '@goondocks/myco-shared/signals';
 import type { UncapturedGroup, UncapturedList, UncapturedRootItem } from '../today/wire';
 import { listed, repositoryWords } from '../today/words';
-import { SIGNAL_CHECKS, signalWords, type Decline, type NeedsYouWords } from './words';
+import { signalWords, type Decline, type NeedsYouWords } from './words';
 
 const TONE_LABEL = { info: 'Worth knowing', warn: 'Needs attention', bad: 'Failing' } as const;
 

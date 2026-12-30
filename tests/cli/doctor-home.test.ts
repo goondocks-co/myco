@@ -190,6 +190,31 @@ describe('home doctor', () => {
     expect((await output(['--all'])).text).toContain(`Affected repositories or Projects: ${root}`);
   });
 
+  it('tells an administrator what on the server needs them, and says nothing where the server does not answer that', async () => {
+    const root = path.join(scratch, 'repos', 'homelab');
+    join(personal, root);
+    const health = async (answer: object) => {
+      const fetch = async (_url: unknown, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body ?? '{}')) as { id?: number; method?: string };
+        if (init?.method !== 'POST') return new Response(null, { status: 405 });
+        if (body.id === undefined) return new Response(null, { status: 202 });
+        return Response.json({ jsonrpc: '2.0', id: body.id, result: body.method === 'initialize' ? { protocolVersion: '2025-03-26', capabilities: { tools: {} }, serverInfo: { name: 'fixture', version: '1' } }
+          : body.method === 'tools/list' ? { tools: [] } : answer });
+      };
+      deps = { ...deps, cwd: root, fetch };
+      return (await output(['--all'])).lines.filter(line => line.includes('Server health'));
+    };
+    const told = (items: object[], unavailable: object[] = []) => ({ content: [{ type: 'text', text: '{}' }], structuredContent: { result: { items, unavailable, storage: null } } });
+    expect(await health(told([{ kind: 'backup_overdue', tone: 'warn', affects: 'database', standing: 'needs_person' }, { kind: 'search_index_behind', tone: 'warn', affects: 'database', standing: 'repairing' }])))
+      .toEqual([expect.stringMatching(/WARN .*automatic backups/)]);
+    expect(await health(told([{ kind: 'search_index_behind', tone: 'warn', affects: 'database', standing: 'repairing' }]))).toEqual([expect.stringMatching(/: ok /)]);
+    expect(await health(told([], [{ kind: 'store_check', affects: 'database' }]))).toEqual([expect.stringMatching(/: not checked /i)]);
+    expect(await health(told([{ kind: 'store_check', tone: 'warn', affects: 'database', standing: 'something_newer' }]))).toEqual([expect.stringMatching(/: not checked /i)]);
+    const refused = (code: string) => { const refusal = { ok: false, code, error: code }; return { isError: true, content: [{ type: 'text', text: JSON.stringify(refusal) }], structuredContent: refusal }; };
+    expect(await health(refused('invalid_input'))).toEqual([]);
+    expect(await health(refused('tool_call_failed'))).toEqual([expect.stringMatching(/: not checked /i)]);
+  });
+
   it('reports membership and local credential state without a project, checking only public server health', async () => {
     join(personal);
     recordDefaultDeployment(personal, { mycoHome: home });

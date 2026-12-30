@@ -11,6 +11,8 @@ import path from 'node:path';
 import os from 'node:os';
 import { harnessToolsElsewhere } from '@goondocks/myco-shared/setup-guidance';
 import { commandLine } from '@goondocks/myco-shared/shell-command';
+import { SIGNAL_CHECKS, type SignalKind } from '@goondocks/myco-shared/signals';
+import { signalsContract } from '@goondocks/myco-shared/signals-contract';
 import { DOCTOR_SIGN_IN, DOCTOR_REFUSED_HOOK_REPAIR } from '@goondocks/myco-shared/setup-guidance';
 import { withoutCredentialFlag } from '../mcp/deployment-upstream.js';
 import type { CredentialSource } from '../member/constants.js';
@@ -34,7 +36,7 @@ import { excludedVariableFolder, folderOriginWords, folderWords, harnessSettings
 import { FORGET_SETTINGS_FOLDER_FLAG, SETTINGS_FOLDER_FLAG } from './flags.js';
 import { getPluginVersion } from '../version.js';
 import { checkInstallation, checkAutomaticUpdate, checkMemberMcpResolution, checkWorkerServices, type DoctorCheck } from './doctor-member.js';
-import { envOf, homeOf, membershipProblem, openDeployment, rootOf, type MemberVerbDeps } from './deployment-reader.js';
+import { envOf, homeOf, membershipProblem, openDeployment, rootOf, type DeploymentHandle, type MemberVerbDeps } from './deployment-reader.js';
 import type { WorkerServiceDeps } from './worker-service.js';
 import { readDefaultDeployment } from '../member/default-deployment.js';
 import { signedInServerLines } from './signed-in-servers.js';
@@ -268,6 +270,28 @@ function settingsFolderNotes(agents: readonly string[], mycoHome: string, record
   });
 }
 
+/** How a server says these are not for this caller: the operation is an administrator's, or newer than the server. */
+const SIGNALS_NOT_SERVED: readonly unknown[] = ['unknown_tool', 'invalid_input'];
+
+/** What an administrator is told of the server itself: whether anything there needs a person. Anyone else, and an older server, is told nothing. */
+async function serverSignals(deployment: DeploymentHandle): Promise<DoctorCheck[]> {
+  const read = await doctorDeploymentRequest(() => deployment.call('myco_cortex', { op: 'signals' }));
+  const refusal = read.ok ? (read.value as { code?: unknown } | null)?.code : read.error.code;
+  if (SIGNALS_NOT_SERVED.includes(refusal)) return [];
+  if (!read.ok) return [row('Server health', 'not-checked', doctorDeploymentFailure(deployment.serverUrl, read, 'what on the server needs a person'))];
+  const answer = signalsContract.answer.safeParse(read.value);
+  if (!answer.success) return [row('Server health', 'not-checked', `${deployment.serverUrl} answered in a form this version of Myco cannot read. Run \`myco open\` and see Health.`)];
+  const { items, unavailable } = answer.data;
+  const named = (kinds: readonly string[]): string => [...new Set(kinds.map(kind => SIGNAL_CHECKS[kind as SignalKind] ?? 'something newer than this version of Myco'))].join(', ');
+  const needs = items.filter(item => item.standing === 'needs_person').map(item => item.kind);
+  // A standing newer than this version is not known to be harmless.
+  const unclear = [...unavailable, ...items.filter(item => !['needs_person', 'repairing', 'noted'].includes(item.standing))].map(({ kind }) => kind);
+  const unread = unclear.length === 0 ? '' : ` Not checked: ${named(unclear)}.`;
+  return [needs.length === 0
+    ? row('Server health', unclear.length === 0 ? 'ok' : 'not-checked', `${unclear.length === 0 ? 'nothing on the server needs you.' : 'not everything could be checked.'}${unread}`)
+    : row('Server health', 'warn', `${count(needs.length, 'thing')} on the server ${needs.length === 1 ? 'needs' : 'need'} you: ${named(needs)}. Run \`myco open\` and see Health.${unread}`)];
+}
+
 /** The Deployment and capture checks scoped to one repository. */
 export async function projectReport(source: CredentialSource, deps: MemberDoctorDeps = {}): Promise<DoctorCheck[]> {
   const root = rootOf(deps);
@@ -287,6 +311,7 @@ export async function projectReport(source: CredentialSource, deps: MemberDoctor
     checks.push(tools.ok
       ? row('Project access', 'ok', `${deployment.serverUrl} answers, and serves this machine's credential ${count(tools.value.length, 'tool')}.`)
       : row('Project access', 'fail', doctorDeploymentFailure(deployment.serverUrl, tools, "this machine's tool list")));
+    if (tools.ok) checks.push(...await serverSignals(deployment));
   }
 
   // Read after the Deployment was asked: its read renews a credential whose window is open.
