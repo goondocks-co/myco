@@ -7,6 +7,7 @@
  * give it words in the dashboard's `features/signals`. The types refuse a kind that lacks any of the three.
  */
 import type { HealthLine, SignalFacts, SignalKind, SignalStep, SignalTone } from '@goondocks/myco-shared/signals';
+import type { ProjectKey } from '../../read/scope.js';
 import type { SignalReads } from './reads.js';
 
 /**
@@ -40,6 +41,10 @@ export type SignalDeclaration<K extends SignalKind> = SignalEnds<K> & {
   /** The line one signal bears on, where that depends on its facts; `affects` then says it for a check that could not be read. */
   affectsBy?(facts: SignalFacts[K]): HealthLine;
   tone: SignalTone | ((facts: SignalFacts[K]) => SignalTone);
+  /** Whether what it affects does not work at all while it is open; false where not said. */
+  stops?: true | ((facts: SignalFacts[K]) => boolean);
+  /** What is open of it for one Project, where that Project's own pages tell of it too. */
+  checkProject?(read: SignalReads, scope: ProjectKey): Promise<SignalFacts[K][]>;
 };
 
 /** One declaration for each of the kinds named. */

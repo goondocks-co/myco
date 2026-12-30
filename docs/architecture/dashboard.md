@@ -83,9 +83,9 @@ reads fewer than it covers, `projects` says so and the panel offers each project
   (`holdSentence`), the fleet's current wait (`fleetWaits`, the rule the queue and claim decide by), learning's status
   line (`learningStatusLine`, also shown on Health's “Learning from them” line), the curation daily limit, the code map's schedule, the rolling
   budget, and a backup holding the database.
-- **Needs you:** failures with the failing run's own refusal text, a failing curation group with when Myco tries
-  again, and a runner that cannot sign in. An item clears when a later run of the same task succeeds, the group is
-  decided, or the runner's readiness changes.
+- **Stuck or failing:** failures with the failing run's own refusal text, a failing curation group with when Myco tries
+  again, and due work no machine takes. What Myco tries again by itself is marked `retrying` and shown apart. An item
+  clears when a later run of the same task succeeds, the group is decided, or a machine takes the work.
 
 The dashboard renders it with one component, `features/now/WorkNow.tsx`. It appears at the top of Myco's work for a
 project or every project. The UI never decides why something waits. It prints
@@ -109,7 +109,9 @@ open and how each stands, `GET /api/signals` answers them, and every view reads 
 | Words | `ui/src/features/signals/words.ts` | What each signal says and where its step is taken; decides nothing |
 
 To add one: name its facts in `SignalFacts` (`@goondocks/myco-shared/signals`), declare it in its area, and give it words.
-The types refuse a kind that lacks any of the three. Open signals are read from current state and never stored.
+The types refuse a kind that lacks any of the three. A declaration also says whether what it affects stops working
+altogether (`stops`), which is what makes a Health line answer No, and may say what is open for one Project
+(`checkProject`), which that Project’s own pages then show. Open signals are read from current state and never stored.
 An administrator's agent reads the same answer with `myco_cortex` op `signals`, and `myco doctor` names what needs a person.
 
 A repair is run, spaced and counted by the part of Myco that owns it. The declaration says only how far it has come and when
@@ -117,6 +119,9 @@ it is handed over: after a number of tries (`tries`, `upTo`), after a time since
 while it goes on (`goesOn`). Past that the signal needs a person, even where the repair goes on, and it clears by itself if
 that works after all. The types refuse a repair that is handed over without a step. Time alone can open, clear or hand over
 a signal, so every answer says when an open page reads it again (`readAgainAt`).
+
+Nothing else may ask a person for something the server needs. A Project’s work page lists that Project’s own stuck runs, and
+sets apart the ones Myco tries again by itself; it says nothing about logins, runners or the budget, which are signals.
 
 Repositories a machine does not capture yet are a member's own, so they have their own read, `GET /api/uncaptured`.
 `core/waiting-folders.ts` decides which of them need a person: Needs you asks for those alone, and a machine's page for all.

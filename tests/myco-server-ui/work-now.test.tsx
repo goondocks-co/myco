@@ -26,7 +26,7 @@ const ANSWER: WorkNowAnswer = {
     { key: 'learning', projectId: null, what: 'Learn from sessions', count: 3, why: 'Waiting for a runner that can sign in.', since: null, nextAt: null },
     { key: `curation:${MYCO}`, projectId: MYCO, what: 'Curation', count: null, why: 'Paused: 10 of 10 curation runs in the last 24 hours. The next starts as the earliest leaves that window.', since: null, nextAt: NOW + 2 * 3_600_000 },
   ],
-  needsYou: [{ key: `curation-group:${MYCO}:k`, projectId: MYCO, what: 'A curation group failed twice', why: 'agent_line was 171 characters; the limit is 158.',
+  needsYou: [{ key: `curation-group:${MYCO}:k`, projectId: MYCO, retrying: true, what: 'A curation group failed twice', why: 'agent_line was 171 characters; the limit is 158.',
     at: NOW, runId: 'run_failed', retryAt: NOW + 3_600_000 }],
 };
 
@@ -39,6 +39,13 @@ function wrap(client: QueryClient) {
 }
 
 describe('Myco’s work now', () => {
+  it('counts what Myco tries again by itself apart from what is stuck', () => {
+    const stuck = { ...ANSWER.needsYou[0]!, key: 'failed', what: 'Code map failed', retrying: false, retryAt: null };
+    render(<WorkNow answer={{ ...ANSWER, needsYou: [...ANSWER.needsYou, stuck] }} pending={false} error={null} onRetry={() => {}} now={NOW} projectName={() => null} />, { wrapper: wrap(new QueryClient()) });
+    expect([...document.querySelectorAll('[data-now-part="needsYou"]')].map((part) => part.querySelectorAll('[data-now-need]').length)).toEqual([1, 1]);
+    expect(within(screen.getByLabelText('Stuck or failing').closest('[data-now-part]') as HTMLElement).getByText('Code map failed')).toBeTruthy();
+  });
+
   it('says each part is empty, and names a part the server could not read without hiding the others', () => {
     render(<WorkNow answer={{ ...ANSWER, running: [], runningTotal: 0, needsYou: [], unavailable: ['needsYou'] }} pending={false} error={null} onRetry={() => {}} now={NOW} projectName={() => null} />, { wrapper: wrap(new QueryClient()) });
     expect(screen.getByText('Nothing is running right now.')).toBeTruthy();

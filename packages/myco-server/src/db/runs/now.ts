@@ -5,7 +5,7 @@ import type { RelationalStore } from '../../core/adapters.js';
 import { unresolvedFailureRows } from './outcomes.js';
 import { WORK_TASKS } from './run-output.js';
 import { RUN_TOOL_EVENT } from './evidence.js';
-import { readSet } from '../index.js';
+import { read, readSet } from '../index.js';
 import type { AdmittedProjects, ProjectKey } from '../../read/scope.js';
 import { admittedPageSql, admittedStatement, bindAdmitted } from '../auth/admitted-page.js';
 import { slottedRead } from '../slotted-read.js';
@@ -36,6 +36,12 @@ export async function todayProjects(db: RelationalStore, admitted: AdmittedProje
   const hasMore = rows.length > NOW_PROJECTS_MAX;
   return { read: page.map(row => row.project_id), total: total[0]!.n, hasMore,
     cursor: hasMore && last ? { priority: last.priority, activity: last.activity, projectId: last.project_id } : null };
+}
+const active = read<[], { project_id: string }>({ name: 'runs.activeProjects', sql: 'SELECT project_id FROM projects WHERE archived_at IS NULL ORDER BY project_id' });
+/** Every Project that is not archived, for a question about the whole server. */
+export async function activeProjects(db: RelationalStore): Promise<string[]> {
+  const [rows] = await readSet(db, active.bind());
+  return rows.map(({ project_id }) => project_id);
 }
 /**
  * The runs running now, oldest queued first: each admitted Project's own first runs along its live index, merged by

@@ -61,7 +61,7 @@ export const DATABASE_SIGNALS: Declared<'backup_overdue' | 'backup_failed' | 'st
       const notice = storageNotice(await storage(), now);
       return notice === null ? [] : [notice];
     },
-    affects: 'database', tone: ({ reachesAt }) => reachesAt === null ? 'bad' : 'warn',
+    affects: 'database', tone: ({ reachesAt }) => reachesAt === null ? 'bad' : 'warn', stops: ({ reachesAt }) => reachesAt === null,
     step: 'make_room',
   },
   /** Text that waits to be indexed, and updates of search by meaning that fail: each has its own cause, so each is its own signal. */

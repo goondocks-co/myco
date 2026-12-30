@@ -139,12 +139,16 @@ export const needsPerson = (answer: SignalsAnswer | undefined): Signal[] => (ans
 export const needsYouCount = (answer: SignalsAnswer | undefined, repositories: readonly UncapturedRootItem[] | undefined): number =>
   needsPerson(answer).length + ((repositories?.length ?? 0) > 0 ? 1 : 0);
 
+/** The facts that tell two open signals of one kind apart. */
+const NAMING_FACTS = ['projectId', 'memberId', 'machineId', 'runnerId', 'loginId', 'grantId', 'harness', 'task', 'check', 'cause', 'area', 'reason'] as const;
+
 function rowsOf({ admin, answer, repositories, agents, now, projectName }: NeedsYouProps): Row[] {
   const seen = new Map<string, number>();
   const signals = needsPerson(answer).map((item): Row => {
     const words = signalWords(item, now, projectName, (moved) => takenOverLogin(agents, moved));
-    // An item keeps its row, and what was done on it, when another leaves the list: its kind, project, person and task, or its check, name it.
-    const named = `${item.kind}:${'projectId' in item ? item.projectId : ''}:${'memberId' in item ? item.memberId : ''}${'task' in item ? item.task : ''}${'check' in item ? item.check : ''}`;
+    // An item keeps its row, and what was done on it, when another leaves the list: its kind and what it is about name it.
+    const facts = item as Partial<Record<(typeof NAMING_FACTS)[number], unknown>>;
+    const named = [item.kind, ...NAMING_FACTS.map((fact) => facts[fact] ?? '')].join(':');
     const nth = seen.get(named) ?? 0;
     seen.set(named, nth + 1);
     const key = `${named}:${nth}`;

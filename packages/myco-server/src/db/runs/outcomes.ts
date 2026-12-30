@@ -8,9 +8,6 @@ import { read, readSet } from '../index.js';
 import { rowTaskAcceptedSql } from './task-acceptance.js';
 import { runErrorCode, runErrorReason, visibleRunErrorCode } from '../../core/reader-codes.js';
 
-const FAILURE_STREAK_SHOWN = 5;
-interface OutcomePair { projectId: string; task: string }
-
 /** When the task's latest completed run started; a failure before it is recovered. */
 export const failureThreshold = (projectId: string, task: string) => `COALESCE((SELECT s.started_at FROM agent_runs s INDEXED BY idx_agent_runs_task
     WHERE s.project_id=${projectId} AND s.task=${task} AND s.status='${runStatus.key.completed}' AND s.dry_run=0 ORDER BY s.started_at DESC LIMIT 1),-1)`;
@@ -25,33 +22,20 @@ export const countsAsFailure = (run: string, handedOn = failureHandedOn(run)): s
 /** Failed starts and failed queued admissions both remain unresolved until a later run starts and completes. */
 export const unresolvedFailure = (run: string, threshold: string, handedOn = failureHandedOn(run)) => `(${run}.dry_run=0 AND ${countsAsFailure(run, handedOn)} AND (${startedAfter(run, threshold)} OR (${admissionAfter(run, threshold)})))`;
 /**
- * A task's failures since the instant `since` with no completed run after them, while its Project accepts the task:
+ * One row or more where a task has failures since the instant `since` with no completed run after them, while its Project accepts the task:
  * turning a feature off leaves its earlier failures with nothing to act on. That is asked once, where there is a
  * failure to ask it of, and decides the key the failures are sought by: a task turned off seeks none.
  */
 export function unresolvedFailureRows(projectId: string, task: string, since: string): string {
   const threshold = failureThreshold(projectId, task);
-  const branch = (range: string, order: string) => {
+  const branch = (range: string) => {
     const failed = (key: string) => `FROM agent_runs r INDEXED BY idx_agent_runs_task
     WHERE r.project_id=${projectId} AND r.task=${key} AND r.status='${runStatus.key.failed}' AND r.dry_run=0 AND ${range}`;
-    return `SELECT r.id,COALESCE(r.completed_at,r.started_at) AS at,COALESCE(r.started_at,r.completed_at) AS failed_at
-    ${failed(`CASE WHEN EXISTS(SELECT 1 ${failed(task)}) THEN CASE WHEN ${rowTaskAcceptedSql(projectId, task)} THEN ${task} END END`)}
-    AND ${countsAsFailure('r')} AND NOT ${producedSql('r')} ORDER BY ${order} DESC LIMIT ${FAILURE_STREAK_SHOWN + 1}`;
+    return `SELECT 1 ${failed(`CASE WHEN EXISTS(SELECT 1 ${failed(task)}) THEN CASE WHEN ${rowTaskAcceptedSql(projectId, task)} THEN ${task} END END`)}
+    AND ${countsAsFailure('r')} AND NOT ${producedSql('r')}`;
   };
-  return `SELECT * FROM (${branch(`${startedAfter('r', threshold)} AND r.started_at>=${since}`, 'r.started_at')})
-    UNION ALL SELECT * FROM (${branch(`${admissionAfter('r', threshold)} AND COALESCE(r.queued_at,r.completed_at)>=${since}`, 'r.completed_at')})`;
-}
-const unresolved = read<[project: string, task: string, since: number], { id: string; at: number }>({
-  name: 'runs.unresolvedFailures', sql: `SELECT id,at FROM (${unresolvedFailureRows('?1', '?2', '?3')})
-    ORDER BY failed_at DESC,id LIMIT ${FAILURE_STREAK_SHOWN + 1}`,
-});
-export async function unresolvedFailures(db: RelationalStore, pairs: readonly OutcomePair[], since: number) {
-  const answers = await readSet(db, ...pairs.map(pair => unresolved.bind(pair.projectId, pair.task, since)));
-  return pairs.flatMap((pair, i) => {
-    const rows = answers[i]!;
-    const latest = rows[0];
-    return latest ? [{ ...pair, runId: latest.id, at: latest.at, failures: Math.min(rows.length, FAILURE_STREAK_SHOWN), hasMore: rows.length > FAILURE_STREAK_SHOWN }] : [];
-  });
+  return `${branch(`${startedAfter('r', threshold)} AND r.started_at>=${since}`)}
+    UNION ALL ${branch(`${admissionAfter('r', threshold)} AND COALESCE(r.queued_at,r.completed_at)>=${since}`)}`;
 }
 const reasons = read<[string], { projectId: string; runId: string; harness: string | null; error_code: string | null; error: string | null; reason: string | null; refusal: string | null; fallbackRunId: string | null }>({
   name: 'runs.failureReasons', sql: `SELECT r.project_id AS projectId,r.id AS runId,r.harness,r.error_code,r.error,${contextValue(FAILURE_REASON_KEY)} AS reason,${contextValue('fallbackRunId')} AS fallbackRunId,

@@ -28,8 +28,8 @@ import { sessions_listProjects as listProjects } from '../read/catalog/sessions.
 import { classify, emit } from '../telemetry.js';
 import { schedulerState } from './scheduler-state.js';
 import type { SkipReason } from '@goondocks/myco-shared/run-control';
-import { CLOCK_ACTOR, decideTask as decide, LATER_WAKE_SKIPS, readScheduleFacts, type ScheduleFacts, type ScheduleSkip } from './schedule-decision.js';
-export { CLOCK_ACTOR, readScheduleFacts };
+import { CLOCK_ACTOR, decideTask as decide, readScheduleFacts, type ScheduleFacts, type ScheduleSkip } from './schedule-decision.js';
+export { CLOCK_ACTOR };
 
 /** The clock's decision: `schedule-decision.ts`'s rule, asking the fleet the dispatcher uses where the wake names no check of its own. */
 export const decideTask = (env: ServerEnv, projectId: string, lastReceivedAt: number | null, task: string, schedule: TaskSchedule, state: PowerState,
@@ -38,7 +38,6 @@ export const decideTask = (env: ServerEnv, projectId: string, lastReceivedAt: nu
 import {
   scheduledTasks,
   scheduleLeaves,
-  type ScheduleLeaves,
 } from './schedule-rules.js';
 
 const DAY_MS = 86_400_000;
@@ -89,18 +88,6 @@ const ceilingSkipId = (projectId: string, task: string, filledAt: number | null)
 async function recordClockSkip(env: ServerEnv, projectId: string, task: string, reason: SkipReason, id: string, now: number): Promise<void> {
   await ensureAgent(env.db, { id: HARNESS_AGENT_ID, name: HARNESS_AGENT_ID, provider: null, model: null, enabled: true }, now);
   await recordSkipped(env.db, { projectId }, { id, agentId: HARNESS_AGENT_ID, task, reason, at: now });
-}
-
-/** Who a scheduled run is attributed to: the Deployment's own clock. */
-/** Why the clock left a task alone this wake; a ceiling met is recorded on a run row, the rest are told. */
-/**
- * Whether a later wake takes `task` in the Project by itself: scheduling is on, the schedule can dispatch at all (some
- * power state, a positive daily ceiling), and `decideTask` admits it once the `LATER_WAKE_SKIPS` waits are passed over.
- */
-export async function laterWakeTakes(env: ServerEnv, projectId: string, lastReceivedAt: number | null, task: string, schedule: TaskSchedule, leaves: Pick<ScheduleLeaves, 'enabled' | 'activeWindowDays' | 'coldThresholdDays'>, now: number, facts: ScheduleFacts): Promise<boolean> {
-  // A schedule no wake can ever dispatch is closed whatever this wake's skip says first: no power state, no daily run.
-  if (!leaves.enabled || schedule.runIn.length === 0 || schedule.maxRunsPerDay === 0) return false;
-  return await decideTask(env, projectId, lastReceivedAt, task, schedule, schedule.runIn[0]!, leaves, now, facts, undefined, LATER_WAKE_SKIPS) === null;
 }
 
 export interface ScheduleReport {

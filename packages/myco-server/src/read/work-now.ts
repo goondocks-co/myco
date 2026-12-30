@@ -4,10 +4,9 @@ import { queuedWorkExists } from '../db/runs/queue.js';
 import { admissionReady } from '../db/runs/live.js';
 import { todayProjects, todayRunning, todayQueued, type ProjectCursor } from '../db/runs/now.js';
 import type { AdmittedProjects } from './scope.js';
-import { failureReasons, unresolvedFailures } from '../db/runs/outcomes.js';
-import { WORK_TASKS } from '../db/runs/run-output.js';
-import { unclaimedDue } from '../db/runs/unclaimed.js';
-import { readPulledWaiting } from './pulled-waiting.js';
+import { failureReasons } from '../db/runs/outcomes.js';
+import { failingWork } from './failing-work.js';
+import { untakenWork } from './untaken-work.js';
 import { todaySchedules, curationDispositions } from '../db/learning/curation-now.js';
 import { todayMarks, type ChangeMarks } from '../db/meta/marks.js';
 import { serverUpdateChanges } from '../db/server-updates/requests.js';
@@ -30,7 +29,6 @@ import {
   applyFleetStanding,
   fleetSelectionContext,
 } from '../db/runs/fleet.js';
-import { loginNeeds } from './login-needs.js';
 import { learningStatusLine, readLearningStatus } from '../core/learning-sessions.js';
 import { BUDGET_WINDOW_MS } from '../core/budget-policy.js';
 import { enabledCapabilities, type ProjectCapability } from '../core/settings.js';
@@ -94,7 +92,8 @@ interface NowWaiting {
 
 /** A failure or a stuck item, with the server's own reason and the run to open. */
 interface NowNeed {
-  information?: true;
+  /** Myco tries it again by itself, so nobody has to do anything yet. */
+  retrying: boolean;
   key: string;
   projectId: string | null;
   what: string;
@@ -316,25 +315,19 @@ async function readHolds(env: ServerEnv, projectId: string | null, live: Readonl
   return waiting;
 }
 
-/** How long due work may wait with no machine taking it before it needs someone. */
-export const UNCLAIMED_WAIT_MS = 30 * 60_000;
 const MINUTE_MS = 60_000;
 /** A wait as a reader says it: minutes under two hours, else hours. */
 const waitedWords = (ms: number): string => ms < 120 * MINUTE_MS ? count(Math.floor(ms / MINUTE_MS), 'minute') : count(Math.floor(ms / (60 * MINUTE_MS)), 'hour');
 
 /** Why work no job was made for yet still waits: what keeps the machines from it, else where to look. */
-const pulledWhy = (reason: QueueReason | undefined): string => reason === undefined || ['ready', 'unavailable', 'no_runner'].includes(reason)
+const pulledWhy = (reason: QueueReason): string => ['ready', 'unavailable', 'no_runner'].includes(reason)
   ? 'Open Runners to check that a machine is available and signed in to a coding agent.' : queuedRunSentence('worker', reason);
 
-async function readNeeds(env: ServerEnv, projects: readonly string[], failingGroups: readonly FailingGroup[], fleet: readonly WorkerFleetRow[], reader: HoldReader): Promise<NowNeed[]> {
-  const { now, includeSignIn, selection, waits: waitsOf } = reader;
-  const lists = includeSignIn ? (await selection.judged()).lists : null;
-  const unclaimed = await unclaimedDue(env.db, projects, now - UNCLAIMED_WAIT_MS);
-  const pulled = await readPulledWaiting(env, { projects, now, cutoff: now - UNCLAIMED_WAIT_MS }, reader);
-  const waits = await waitsOf([...unclaimed, ...pulled].map((due) => due.task));
-  const pairs = projects.flatMap((projectId) => WORK_TASKS.map((task) => ({ projectId, task })));
-  const failing = (await unresolvedFailures(env.db, pairs, now - OUTCOME_LOOKBACK_MS)).filter(failure =>
-    !(failure.task === CURATION_TASK && failingGroups.some(group => group.projectId === failure.projectId)));
+async function readNeeds(env: ServerEnv, projects: readonly string[], failingGroups: readonly FailingGroup[], reader: HoldReader): Promise<NowNeed[]> {
+  const { now, includeSignIn } = reader;
+  const untaken = await untakenWork(env, projects, reader);
+  const failing = (await failingWork(env, now, projects)).map(({ latestRunId: runId, ...failure }) => ({ ...failure, runId })).filter(failure =>
+    failure.latestAt >= now - OUTCOME_LOOKBACK_MS && !(failure.task === CURATION_TASK && failingGroups.some(group => group.projectId === failure.projectId)));
   const curation = failing.filter((f) => f.task === CURATION_TASK);
   const dispositions = await curationDispositions(env.db, curation);
   const stopped = new Map<string, string>();
@@ -351,41 +344,25 @@ async function readNeeds(env: ServerEnv, projects: readonly string[], failingGro
     try { const error = (JSON.parse(raw) as { error?: unknown }).error; return typeof error === 'string' && error.trim() !== '' ? error.trim() : null; } catch { return null; }
   };
   const reason = (projectId: string, runId: string) => reasons.get(`${projectId}\u0000${runId}`) ?? 'Myco didn’t record why.';
-  const atLeast = (n: number, more = false) => (more ? `at least ${n} times` : n === 1 ? 'once' : n === 2 ? 'twice' : `${n} times`);
+  const times = (n: number) => (n === 1 ? 'once' : n === 2 ? 'twice' : `${n} times`);
   return [
     ...failingGroups.map(({ projectId, group }): NowNeed => ({
-      key: `curation-group:${projectId}:${String(group.cluster_key)}`, projectId,
-      what: `A curation group failed ${atLeast(Number(group.failures))}`,
+      key: `curation-group:${projectId}:${String(group.cluster_key)}`, projectId, retrying: true,
+      what: `A curation group failed ${times(Number(group.failures))}`,
       why: refusal(group.write_refusal) ?? (group.run_id === null ? 'Myco didn’t record why.' : reason(projectId, String(group.run_id))),
       at: now, runId: str(group.run_id), retryAt: num(group.due_at),
     })),
     ...failing.map((f): NowNeed => ({
-      key: `failed:${f.projectId}:${f.task}`, projectId: f.projectId,
+      key: `failed:${f.projectId}:${f.task}`, projectId: f.projectId, retrying: !stopped.has(f.runId) && f.retrying,
       what: stopped.has(f.runId) ? 'Curation stopped on a group without a decision'
-        : `${taskDoing(taskWords(f.task))} failed ${f.failures === 1 ? 'on its latest run' : `${atLeast(f.failures, f.hasMore)} in a row`}`,
-      why: stopped.get(f.runId) || reason(f.projectId, f.runId), at: f.at, runId: f.runId, retryAt: null,
+        : `${taskDoing(taskWords(f.task))} failed ${f.failures === 1 ? 'on its latest run' : `${times(f.failures)} in a row`}`,
+      why: stopped.get(f.runId) || reason(f.projectId, f.runId), at: f.latestAt, runId: f.runId, retryAt: null,
     })),
-    // Which runner can't sign in, and which login failed, is an administrator's to know.
-    ...(includeSignIn ? fleet : []).flatMap((row): NowNeed[] => {
-      const runner = row.runnerDetails;
-      const code = runner?.readiness.code;
-      if (runner === undefined || row.runner?.state !== 'enabled') return [];
-      if (code !== 'not_signed_in') return [];
-      return [{ key: `sign-in:${row.runner.id}`, projectId: null, what: `${row.runner.name} can’t sign in to a coding agent`,
-        why: runner.readiness.reason, at: runner.readiness.observedAt ?? now, runId: null, retryAt: null }];
-    }),
-    ...(lists === null ? [] : loginNeeds(lists, fleet, now)).map((need): NowNeed => ({ ...need, projectId: null, runId: null, retryAt: null })),
-    ...unclaimed.map((due): NowNeed => ({
-      key: `unclaimed:${due.project_id}:${due.task}`, projectId: due.project_id,
+    ...untaken.map((due): NowNeed => ({
+      key: `${due.queued === null ? 'pulled' : 'unclaimed'}:${due.projectId}:${due.task}`, projectId: due.projectId, retrying: false,
       what: `${taskName(due.task)} has waited ${waitedWords(now - due.since)} with no machine taking it`,
-      why: `${due.runs === 1 ? 'One run is' : `${due.runs} runs are`} due. ${queuedRunSentence('worker', waits.get(due.task)?.reason)}`,
-      at: due.since, runId: due.run_id, retryAt: null,
-    })),
-    ...pulled.map((due): NowNeed => ({
-      key: `pulled:${due.projectId}:${due.task}`, projectId: due.projectId,
-      what: `${taskName(due.task)} has waited ${waitedWords(now - due.since)} with no machine taking it`,
-      why: pulledWhy(waits.get(due.task)?.reason),
-      at: due.since, runId: null, retryAt: null,
+      why: due.queued === null ? pulledWhy(due.reason) : `${due.queued.runs === 1 ? 'One run is' : `${due.queued.runs} runs are`} due. ${queuedRunSentence('worker', due.reason)}`,
+      at: due.since, runId: due.queued?.oldestRunId ?? null, retryAt: null,
     })),
   ];
 }
@@ -425,7 +402,7 @@ export async function readWorkNow(env: ServerEnv, admitted: AdmittedProjects, re
     settle('waiting', () => readScheduled(env, projects.read, only !== null, live, reader), { waiting: [], failingGroups: [] as FailingGroup[] }),
     admin ? settle('waiting', () => readHolds(env, only, live, reader, recovery), [] as NowWaiting[]) : [],
   ]);
-  const needsYou = await settle('needsYou', () => readNeeds(env, projects.read, scheduled.failingGroups, fleet, reader), [] as NowNeed[]);
+  const needsYou = await settle('needsYou', () => readNeeds(env, projects.read, scheduled.failingGroups, reader), [] as NowNeed[]);
   const waiting = [...holds, ...queued, ...scheduled.waiting];
   return {
     observedAt: now, release: SERVER_RELEASE, scope: only === null ? 'deployment' : 'project', viewerScope: marks.projects && await viewerScope(role, marks.projects), running, waiting, needsYou, unavailable,

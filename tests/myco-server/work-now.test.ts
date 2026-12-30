@@ -35,7 +35,7 @@ function harness() {
 }
 
 describe('Myco’s work now', () => {
-  it('says a runner can’t sign in, and names a failure by its own refusal until a later run succeeds', async () => {
+  it('names a failure by its own refusal until a later run succeeds', async () => {
     const h = harness();
     h.sqlite.run(`INSERT INTO runner_contacts(runner_id,offers,capabilities,last_reason,last_seen_at,updated_at) VALUES('rn_mini',?,?,'no_harness',?,?)`,
       [JSON.stringify([{ ...offeredHarness('claude-code'), authenticated: false }]), JSON.stringify(WORKER_CAPABILITIES), NOW, NOW]);
@@ -45,12 +45,11 @@ describe('Myco’s work now', () => {
     const needs = (await h.read()).needsYou;
     expect(needs.find((item) => item.key === 'failed:proj_1:extract-curate')).toEqual({
       key: 'failed:proj_1:extract-curate', projectId: 'proj_1', what: 'Learning from sessions failed twice in a row',
-      why: 'agent_line was 171 characters; the limit is 158.', at: NOW - HOUR + 1000, runId: 'learn_2', retryAt: null,
+      why: 'agent_line was 171 characters; the limit is 158.', at: NOW - HOUR, runId: 'learn_2', retryAt: null, retrying: false,
     });
-    expect(needs.find((item) => item.key === 'sign-in:rn_mini')).toMatchObject({ projectId: null, what: 'homelab-mini can’t sign in to a coding agent' });
 
     h.run('proj_1', 'learn_3', 'extract-curate', 'completed', NOW - MINUTE);
-    expect((await h.read()).needsYou.map((item) => item.key)).toEqual(['sign-in:rn_mini']);
+    expect((await h.read()).needsYou).toEqual([]);
 
     // Turn summaries count like any other work, with the stored reason in words; a run a member cancelled needs nobody.
     h.run('proj_1', 'cards_1', 'turn-cards', 'failed', NOW - HOUR, { error: 'the run ended without its report: a call failed or was refused: Bash (refused)' });
@@ -68,6 +67,21 @@ describe('Myco’s work now', () => {
     h.sqlite.run('DELETE FROM project_capabilities');
     h.sqlite.run("UPDATE agent_runs SET started_at=?1,queued_at=?1 WHERE id='cards_1'", [NOW - 8 * 24 * HOUR]);
     expect([await failing(), await first()]).toEqual([[], 'proj_2']);
+  });
+
+  it('tells of a session Myco stopped trying, also where it goes on with a later one', async () => {
+    const h = harness();
+    for (const [id, at] of [['stopped', NOW - 2 * HOUR], ['again', NOW - HOUR]] as const) {
+      h.run('proj_1', `learn_${id}`, 'extract-curate', 'failed', at);
+      h.sqlite.run('UPDATE agent_runs SET subject=?1 WHERE id=?2', [`session:${id}`, `learn_${id}`]);
+    }
+    h.sqlite.run("INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at) VALUES('proj_1','again','m1','tok_1',?1,?1)", [NOW - HOUR]);
+    h.sqlite.run("INSERT INTO learning_sessions(project_id,session_id,init_state,source_activity_at,quiet_at,eligible_at) VALUES('proj_1','again','ready',?1,?1,?1)", [NOW - HOUR]);
+    h.sqlite.run("INSERT INTO deployment_settings(leaf,value,updated_at,updated_by) VALUES('agent.scheduled_tasks_enabled','true',1,'owner')");
+    const failed = async () => (await h.read()).needsYou.filter((item) => item.key.startsWith('failed:'));
+    expect(await failed()).toMatchObject([{ runId: 'learn_stopped', retrying: false }]);
+    h.sqlite.run("DELETE FROM agent_runs WHERE id='learn_stopped'");
+    expect(await failed()).toMatchObject([{ runId: 'learn_again', retrying: true }]);
   });
 
   it('says the budget holds automatic work from the governor’s own holds, and why a run can never fit', async () => {
@@ -106,8 +120,8 @@ describe('Myco’s work now', () => {
       // A member's answer does not depend on what only an administrator's reads, even when that cannot be read.
       const recovery = { status: admin ? backup : async () => { throw new Error('no answer'); } };
       const answer = await readWorkNow({ ...h.fixture.serverEnv, recovery } as never, projectIds === undefined ? everything : { kind: 'named', projectIds }, everything, NOW, admin);
-      expect({ admin, projectIds, unavailable: answer.unavailable, marks: Object.keys(answer.marks).sort(), server: [...answer.waiting, ...answer.needsYou].map(item => item.key).filter(key => /^(backup|budget|learning|sign-in|fallback)/.test(key)).sort() }).toEqual({
-        admin, projectIds, unavailable: [], marks: ['fleet', 'knowledge', 'runs', 'sessions', ...(admin ? ['attention', 'recovery', 'updates'] : [])].sort(), server: admin ? ['backup', 'budget', 'learning', 'sign-in:rn_mini'] : [],
+      expect({ admin, projectIds, unavailable: answer.unavailable, marks: Object.keys(answer.marks).sort(), server: [...answer.waiting, ...answer.needsYou].map(item => item.key).filter(key => /^(backup|budget|learning|fallback)/.test(key)).sort() }).toEqual({
+        admin, projectIds, unavailable: [], marks: ['fleet', 'knowledge', 'runs', 'sessions', ...(admin ? ['attention', 'recovery', 'updates'] : [])].sort(), server: admin ? ['backup', 'budget', 'learning'] : [],
       });
     }
   });
