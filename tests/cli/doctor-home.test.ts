@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { run as setup } from '@myco/cli/setup.js';
-import { homeReport, refusedHookChecks, useHomeDoctor, type MemberDoctorDeps } from '@myco/cli/member-doctor.js';
+import { homeReport, projectReport, refusedHookChecks, useHomeDoctor, type MemberDoctorDeps } from '@myco/cli/member-doctor.js';
 import { runMemberVerb } from '@myco/cli/member-dispatch.js';
 import { helpText, MEMBER_USAGE } from '@myco/cli/help.js';
 import { runDrain, runProvision } from '@myco/cli/member.js';
@@ -188,6 +188,28 @@ describe('home doctor', () => {
     expect(result.text).toContain('clear after 7 UTC days');
     expect(result.text).not.toContain('myco member provision --refresh');
     expect((await output(['--all'])).text).toContain(`Affected repositories or Projects: ${root}`);
+  });
+
+  it('tells an administrator what on the server needs them, and says nothing where the server does not answer that', async () => {
+    const root = path.join(scratch, 'repos', 'homelab');
+    join(personal, root);
+    const health = async (answer: object) => {
+      const fetch = async (_url: unknown, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body ?? '{}')) as { id?: number; method?: string };
+        if (init?.method !== 'POST') return new Response(null, { status: 405 });
+        if (body.id === undefined) return new Response(null, { status: 202 });
+        return Response.json({ jsonrpc: '2.0', id: body.id, result: body.method === 'initialize' ? { protocolVersion: '2025-03-26', capabilities: { tools: {} }, serverInfo: { name: 'fixture', version: '1' } }
+          : body.method === 'tools/list' ? { tools: [] } : answer });
+      };
+      const checks = await projectReport('registry', { ...deps, cwd: root, renew: false, fetch });
+      return checks.filter(check => check.name === 'Server health').map(({ status, detail }) => ({ status, detail }));
+    };
+    const told = (items: object[], unavailable: object[] = []) => ({ content: [{ type: 'text', text: '{}' }], structuredContent: { result: { items, unavailable, storage: null } } });
+    expect(await health(told([{ kind: 'backup_overdue', tone: 'warn', affects: 'database', standing: 'needs_person' }, { kind: 'search_index_behind', tone: 'warn', affects: 'database', standing: 'repairing' }])))
+      .toEqual([{ status: 'warn', detail: expect.stringContaining('automatic backups') }]);
+    expect(await health(told([{ kind: 'search_index_behind', tone: 'warn', affects: 'database', standing: 'repairing' }]))).toMatchObject([{ status: 'ok' }]);
+    expect(await health(told([], [{ kind: 'store_check', affects: 'database' }]))).toMatchObject([{ status: 'not-checked' }]);
+    expect(await health({ isError: true, content: [{ type: 'text', text: 'unknown tool' }] })).toEqual([]);
   });
 
   it('reports membership and local credential state without a project, checking only public server health', async () => {

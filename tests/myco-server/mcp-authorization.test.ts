@@ -10,6 +10,8 @@ import { TOOL_REGISTRY } from '@myco-server-worker/mcp/registry.js';
 import { RUN_TOOL_REGISTRY } from '@myco-server-worker/mcp/run-surface.js';
 import { authorizedDefinitionsFor, callTool } from '@myco-server-worker/mcp/server.js';
 import { authorizeTool } from '@myco-server-worker/auth/mcp-authorization.js';
+import { readSignals } from '@myco-server-worker/core/signals/answer.js';
+import { REPAIR_CHANCE_MS } from '@myco-server-worker/core/signals/contract.js';
 import { asCaller } from './helpers/capture.js';
 import { sqliteEnv } from './helpers/fixtures.js';
 
@@ -22,6 +24,15 @@ async function setup() {
 }
 
 describe('MCP authorization declarations', () => {
+  it('tells an administrator’s tool what the dashboard is told of the server, and no other member', async () => {
+    const { ctx, serverEnv, sqlite, now } = await setup();
+    sqlite.run(`INSERT INTO job_failures(job,failures,first_failed_at,last_failed_at,reason) VALUES('spore-curation',9,?,?,'transient')`, [now - 2 * REPAIR_CHANCE_MS, now]);
+    const as = (role: string) => { sqlite.run('UPDATE members SET role=? WHERE id=?', [role, 'mem_machine_1']); return callTool(ctx, 'myco_cortex', { op: 'signals' }); };
+    const { result } = await as('admin');
+    expect(result).toEqual(await readSignals(serverEnv, now));
+    expect(result).toMatchObject({ items: [{ kind: 'job_failing', standing: 'needs_person', step: 'report_fault' }] });
+    await expect(as('member')).rejects.toThrow();
+  });
 
   it('preserves grant write semantics and denies ordinary member and grant access to run-only controls', async () => {
     const { ctx, db, serverEnv, sqlite, now } = await setup();
@@ -38,7 +49,7 @@ describe('MCP authorization declarations', () => {
     // So is the writer: a save under that context is the grant's.
     await callTool({ ...scoped, principal: ctx.principal }, 'myco_spores', { op: 'save', type: 'gotcha', content: 'c', agent_line: 'When saving, name the writer.', provenance_kind: 'commit', provenance_ref: 'abc1234' });
     expect(sqlite.query('SELECT author FROM spores').all()).toEqual([{ author: grant.id }]);
-    for (const op of ['storage', 'decision_models', 'decisions', 'agents', 'server_update']) await expect(callTool(scoped, 'myco_cortex', { op })).rejects.toMatchObject({ code: 'unknown_tool' });
+    for (const op of ['storage', 'decision_models', 'decisions', 'agents', 'signals', 'server_update']) await expect(callTool(scoped, 'myco_cortex', { op })).rejects.toMatchObject({ code: 'unknown_tool' });
     for (const principal of [ctx, scoped]) {
       await expect(callTool(principal, 'myco_run', { op: 'report' })).rejects.toMatchObject({ code: 'unknown_tool' });
       expect((await authorizedDefinitionsFor(principal)).some((definition) => definition.name.startsWith('myco_run'))).toBe(false);
@@ -59,7 +70,7 @@ describe('MCP authorization declarations', () => {
     const run = speaking();
     const declaration = RUN_TOOL_REGISTRY.myco_run.ops.report.authorization;
     await expect(authorizeTool(run, declaration, {}, 'myco_run', 'report')).resolves.toMatchObject({ kind: 'authorized' });
-    for (const op of ['storage', 'decision_models', 'decisions', 'agents', 'server_update']) await expect(callTool(run, 'myco_cortex', { op })).rejects.toMatchObject({ code: 'unknown_tool' });
+    for (const op of ['storage', 'decision_models', 'decisions', 'agents', 'signals', 'server_update']) await expect(callTool(run, 'myco_cortex', { op })).rejects.toMatchObject({ code: 'unknown_tool' });
     for (const other of [speaking({ id: 'other-run' }), speaking({}, ctx.principal.kind === 'member' ? ctx.principal.tokenId : ''), speaking({ resumedAt: now + 1 }), speaking({ startedAt: null })])
       await expect(authorizeTool(other, declaration, {}, 'myco_run', 'report')).rejects.toMatchObject({ code: 'unknown_tool' });
     await expect(authorizeTool({ ...run, projectId: 'proj_2' }, declaration, {}, 'myco_run', 'report')).rejects.toMatchObject({ code: 'invalid_input' });

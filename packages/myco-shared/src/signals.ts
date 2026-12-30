@@ -121,3 +121,37 @@ export interface SignalsAnswer {
   /** When a signal may open by time alone, with nothing stored to announce it. */
   readAgainAt?: number;
 }
+
+/** What each check reads, for the line naming the checks that could not be read. It names every kind this reader knows. */
+export const SIGNAL_CHECKS: Readonly<Record<SignalKind, string>> = {
+  repository_missing: 'project repositories',
+  repository_preparation_failed: 'repository preparation',
+  backup_overdue: 'automatic backups',
+  backup_failed: 'automatic backups',
+  store_check: 'store checks',
+  server_update: 'server updates',
+  storage_filling: 'how full the database is',
+  job_failing: 'the server’s own jobs',
+  stored_files_failing: 'stored files',
+  outcome_failed: 'Myco’s work',
+  runs_without_audit: 'agents’ accounts of their work',
+  search_index_behind: 'search',
+  transcripts_stopped: 'transcripts',
+  records_set_aside: 'records set aside',
+  runs_held_for_capability: 'waiting tasks',
+  no_worker: 'machines',
+  agent_work_stopped: 'agents on runners',
+  agent_took_over: 'agents on runners',
+  access_key_expiring: 'access keys',
+  member_naming_failed: 'member names',
+  run_body_stuck: 'saved run text',
+  people_placed: 'who is in which project',
+  people_in_no_project: 'people in no project',
+  person_held: 'work held for people outside a project',
+  schema_mismatch: 'the database',
+  unreadable_secrets: 'stored keys',
+  quick_jobs_held: 'quick jobs',
+  decision_provider_held: 'decision models',
+  harness_needs_repair: 'installed agents',
+  harness_capture_silent: 'agent capture',
+};

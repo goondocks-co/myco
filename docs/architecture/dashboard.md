@@ -110,6 +110,7 @@ open and how each stands, `GET /api/signals` answers them, and every view reads 
 
 To add one: name its facts in `SignalFacts` (`@goondocks/myco-shared/signals`), declare it in its area, and give it words.
 The types refuse a kind that lacks any of the three. Open signals are read from current state and never stored.
+An administrator's agent reads the same answer with `myco_cortex` op `signals`, and `myco doctor` names what needs a person.
 
 A repair is run, spaced and counted by the part of Myco that owns it. The declaration says only how far it has come
 (`tried`) and its `limit`: a number of tries, a time since the first, `owner` where the repair stops by itself, or `never`
