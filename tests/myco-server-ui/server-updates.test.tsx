@@ -120,6 +120,17 @@ describe('Server updates on Health', () => {
       await shown({ operator: away, lastRequest: updateRequest(NOW, { state: 'accepted', acceptedAt: NOW - 2 * 86_400_000 }) })]).toEqual([0, 1, 1, 1, 1]);
   });
 
+  it('offers neither a look nor an update where the server’s machine leaves requests, and gives the command once', async () => {
+    const operator = { ...serverUpdate(NOW).operator!, picksUp: false }, command = 'myco server update --target cloudflare';
+    for (const over of [{ newestRelease: '2.0.0-alpha.45' }, { lookAskedAt: NOW - 60_000 }, { lastRequest: updateRequest(NOW) }]) {
+      health(() => serverUpdate(NOW, { operator, ...over }), () => new Response(null, { status: 404 }));
+      const updates = await part();
+      expect(updates.textContent!.split(command)).toHaveLength(2);
+      for (const name of ['Look for a new release', 'Update now']) expect(within(updates).queryByRole('button', { name })).toBeNull();
+      cleanup();
+    }
+  });
+
   it('says once that the server is updating, keeps every read it had, and asks for all of them with one probe', async () => {
     let held: (() => Response) | null = null;
     const { client, asked } = health(() => serverUpdate(NOW), () => new Response(null, { status: 404 }), () => held?.() ?? null);

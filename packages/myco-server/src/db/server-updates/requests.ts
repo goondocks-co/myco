@@ -43,7 +43,7 @@ export const cancelServerUpdate = (db: RelationalStore, actor: string, now: numb
 export const memberRelease = (alias: string): string => `json_extract(${alias}.settings_cached_values,'$."$updates".release')`;
 
 type LastLook = NonNullable<ServerUpdateState['lastLook']>;
-const operator = read<[], NonNullable<ServerUpdateState['operator']> & { newestRelease: string | null; look: string | null; lookAskedAt: number | null }>({
+const operator = read<[], Omit<NonNullable<ServerUpdateState['operator']>, 'picksUp'> & { newestRelease: string | null; look: string | null; lookAskedAt: number | null }>({
   name: 'serverUpdates.operator', sql: `SELECT o.machine_id machineId,o.member_id memberId,o.bound_at boundAt,
     o.last_seen_at lastSeenAt,o.newest_release newestRelease,
     ${lastLookSql('o.generation')} look,${waitingLookSql} lookAskedAt,
@@ -71,8 +71,8 @@ export async function readServerUpdates(db: RelationalStore, now: number) {
   const answer = { lastRequest: latest ?? null, runningJobs: running!.jobs };
   if (!bound) return { newestRelease: null, operator: null, lastLook: null, lookAskedAt: null, ...answer };
   const { newestRelease, look, lookAskedAt, ...binding } = bound;
-  const { at, channel, release } = look === null ? {} as Partial<LastLook> : JSON.parse(look) as LastLook;
-  return { newestRelease, operator: binding, lastLook: at === undefined ? null : { at, channel: channel!, release: release ?? null }, lookAskedAt, ...answer };
+  const { at, channel, release, picksUp } = look === null ? {} as Partial<LastLook & { picksUp: number }> : JSON.parse(look) as LastLook & { picksUp?: number };
+  return { newestRelease, operator: { ...binding, picksUp: picksUp === undefined ? null : picksUp === 1 }, lastLook: at === undefined ? null : { at, channel: channel!, release: release ?? null }, lookAskedAt, ...answer };
 }
 
 /** The operator's last contact counts by this step, so a page showing it is read again now and then, not at every contact. */

@@ -15,7 +15,7 @@ import { useMemberNames } from '../members';
 import type { LeafField } from '../settings/catalogue';
 import { LeafControl } from '../settings/LeafControl';
 import {
-  automaticNote, canAskToLook, cancelWords, CHANNEL_NOTE, LOOK_INSTALLS, newerRelease, OPERATOR, outOfContact, releaseName, releaseWords, requestWords, runningJobsWords, updateRefusal, upToDate, waitingLookWords,
+  automaticNote, canAskToLook, cancelWords, CHANNEL_NOTE, leavesRequests, LOOK_INSTALLS, newerRelease, OPERATOR, outOfContact, releaseName, releaseWords, requestWords, runningJobsWords, updateRefusal, upToDate, waitingLookWords,
 } from './update-words';
 import type { ServerUpdateState } from './wire';
 
@@ -59,7 +59,7 @@ function Release({ state, machine, now }: { state: ServerUpdateState; machine: s
   const waiting = waitingLookWords(state, { machine, now });
   const newer = newerRelease(state), mayLook = canAskToLook(state) && !updateOpen(state);
   const { channel, manualUpdate } = state;
-  const target = newer !== null && !updateOpen(state) && manualUpdate === undefined && state.operator !== null && typeof channel === 'string' ? { release: newer, channel } : null;
+  const target = newer !== null && !updateOpen(state) && manualUpdate === undefined && state.operator !== null && !leavesRequests(state) && typeof channel === 'string' ? { release: newer, channel } : null;
   const jobs = target === null ? null : runningJobsWords(state);
   return (
     <ListRow
@@ -93,12 +93,14 @@ function Operator({ operator, command, told, called, unread, manual, now }: {
         line={manual ? 'It is updated by hand.' : <CommandBlock command={command} caption="To give it one, run this on the machine that set this server up:" />} />
     );
   }
+  const leaves = leavesRequests({ operator });
   const seen = `${operator.lastSeenAt === null ? 'It has not been in contact yet.' : `Last in contact ${agoWords(operator.lastSeenAt, now)}.`}${unread === null ? '' : ' Its name couldn’t be read.'}`;
   return (
     <ListRow data="operator" name={<>Kept up to date by <Link to={machinePath(operator.machineId)}>{called}</Link></>}
-      line={told || manual || !outOfContact(operator, now) ? seen : <div className="flex flex-col gap-s2">
+      line={told || manual || !(leaves || outOfContact(operator, now)) ? seen : <div className="flex flex-col gap-s2">
         <p>{seen}</p>
-        <CommandBlock command={command} caption="It looks for updates while an agent is used on it. To update the server now, run this there:" />
+        <CommandBlock command={command} caption={leaves ? 'It doesn’t pick up requests made here. Run this there to update the server. It then asks whether to pick them up from now on:'
+          : 'It looks for updates while an agent is used on it. To update the server now, run this there:'} />
       </div>}>
       {unread !== null && <Button size="sm" variant="ghost" onClick={unread}>Retry</Button>}
     </ListRow>

@@ -59,9 +59,13 @@ export function releaseWords(state: ServerUpdateState, names: Pick<RequestNames,
     .filter((part) => part !== null).join(' ');
 }
 
-/** Whether the server's machine can be asked to look now: one is bound, nothing it was asked is still open, and the server says when it was asked. */
+/** Whether the server's machine said that it leaves what is asked here until someone runs the command there. */
+export const leavesRequests = ({ operator }: Pick<ServerUpdateState, 'operator'>): boolean => operator?.picksUp === false;
+const LEAVES_REQUESTS = 'That machine doesn’t pick up requests by itself. Run the command below there.';
+
+/** Whether the server's machine can be asked to look now: one is bound that picks requests up, nothing it was asked is still open, and the server says when it was asked. */
 export const canAskToLook = (state: ServerUpdateState): boolean =>
-  state.operator !== null && state.manualUpdate === undefined && state.lookAskedAt === null;
+  state.operator !== null && !leavesRequests(state) && state.manualUpdate === undefined && state.lookAskedAt === null;
 
 /** What a look does while automatic updates are on. */
 export const LOOK_INSTALLS = 'Automatic updates are on, so a look also installs what it finds.';
@@ -73,6 +77,7 @@ export function waitingLookWords(state: ServerUpdateState, { machine, now }: Pic
   const who = machine ?? OPERATOR, command = serverCommand('update', serverTarget(state.target));
   const waits = `A look for a new release was asked for ${agoWords(asked, now)} and waits for ${who}.`;
   if (state.lastRequest?.state === 'pending' || state.lastRequest?.state === 'accepted') return { detail: `${waits} It comes after the update that is open.`, command: null };
+  if (leavesRequests(state)) return { detail: `${waits} ${LEAVES_REQUESTS}`, command };
   // A machine on an older Myco than the server's may not know what a look is.
   if (operator.memberRelease === null || olderThanServing(operator.memberRelease, release) === true) {
     return { detail: `${waits} ${operator.memberRelease === null ? 'It has not said which Myco it runs' : `It runs Myco ${operator.memberRelease}, older than this server`}, so it may not look by itself.`, command };
@@ -142,6 +147,7 @@ function waitingWords(request: ServerUpdateRequest, server: RequestState, { mach
   const seen = server.operator?.lastSeenAt ?? null;
   const waits = `Waiting for ${machine ?? OPERATOR}, ${seen === null ? 'not seen yet' : `last seen ${agoWords(seen, now)}`}.`;
   if (offChannel(request, server)) return `${waits} It will refuse this request: the release was asked for on the ${String(request.channel)} channel, and the server now follows ${String(server.channel)}. Cancel it.`;
+  if (leavesRequests(server)) return `${waits} ${LEAVES_REQUESTS}`;
   return `${waits} That machine checks the request when it is next in contact, and finishes any update of its own first.`;
 }
 
@@ -154,7 +160,8 @@ export function requestWords(request: ServerUpdateRequest, server: RequestState,
   const words = (answer: string, tone: Tone, title: string, detail: string, command: string | null = null): RequestWords =>
     ({ answer, tone, title, detail: [detail, asked].filter((part) => part !== '').join(' '), command });
   const settled = (at: number | null): string => (at === null ? '' : ` ${agoWords(at, now)}`);
-  if (state === 'pending') return words('Waiting', offChannel(request, server) ? 'warn' : 'neutral', `Update to ${release}`, waitingWords(request, server, names));
+  if (state === 'pending') return words('Waiting', offChannel(request, server) ? 'warn' : 'neutral', `Update to ${release}`, waitingWords(request, server, names),
+    leavesRequests(server) && server.manualUpdate === undefined && !offChannel(request, server) ? update : null);
   if (state === 'cancelled') {
     return words('Cancelled', 'neutral', `Update to ${release}`,
       `${request.cancelledBy === null ? 'Cancelled' : `${sentence(member(request.cancelledBy))} cancelled it`}${settled(request.cancelledAt)}. Nothing was changed.`);
@@ -219,6 +226,6 @@ export function cancelWords(release: string, state: ServerUpdateState): string {
 export function automaticNote(state: Pick<ServerUpdateState, 'manualUpdate' | 'operator'>): string {
   const off = 'Turning this off cancels an automatic update that is still waiting.';
   if (state.manualUpdate !== undefined) return `Automatic updates do not run on this server. ${off}`;
-  return `Asks for a newer release soon after it comes out.${state.operator === null ? ' They start once a machine keeps this server up to date.' : ''} ${off}`;
+  return `Asks for a newer release soon after it comes out.${state.operator === null ? ' They start once a machine keeps this server up to date.' : leavesRequests(state) ? ' They start once that machine picks up requests.' : ''} ${off}`;
 }
 export const CHANNEL_NOTE = 'Which releases this server takes. Stable takes finished releases, beta adds betas, and alpha adds the earliest builds. Changing it cancels an automatic update that is still waiting, and asks the server’s machine to look for a release on the new channel.';
