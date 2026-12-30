@@ -18,7 +18,7 @@ import { runStatus } from '@goondocks/myco-shared/vocabulary';
  */
 import { PROJECT_ID_GRAMMAR } from '../project-id.js';
 import { trigger, type Trigger } from '../ddl.js';
-import { write, type Bound } from '../index.js';
+import { pickedRows, write, type Bound } from '../index.js';
 import { admittedStatement, bindAdmitted } from '../auth/admitted-page.js';
 import type { AdmittedProjects } from '../../read/scope.js';
 import { SQL_NOW_MS } from '../../core/run-deadline.js';
@@ -90,8 +90,8 @@ export function waitHourReads(admitted: AdmittedProjects, since: number, until: 
   return [bindAdmitted(ended, admitted, { since, until }), bindAdmitted(stillWaiting, admitted)];
 }
 
-const expired = write<[before: number, limit: number], { gone: number }>({ name: 'waitHours.prune', sql: `DELETE FROM run_wait_hour WHERE (${KEY}) IN
-  (SELECT ${KEY} FROM run_wait_hour WHERE left_hour<?1 ORDER BY left_hour LIMIT ?2) RETURNING 1 AS gone` });
+const expired = write<[before: number, limit: number], { gone: number }>({ name: 'waitHours.prune', sql: `DELETE FROM run_wait_hour WHERE ${pickedRows('run_wait_hour', KEY.split(','),
+  `SELECT ${KEY} FROM run_wait_hour WHERE left_hour<?1 ORDER BY left_hour LIMIT ?2`)} RETURNING 1 AS gone` });
 
 /** Up to `limit` wait counts of stays that ended before the whole hour `boundary`, oldest first. */
 export const pruneWaitHours = (boundary: number, limit: number) => expired.bind(boundary, limit);

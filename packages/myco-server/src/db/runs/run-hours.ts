@@ -14,7 +14,7 @@ import { isInterruptedRunSql, isStoppedForUpdateSql } from './interruptions.js';
  *
  * A value a run never recorded (no task, runner, agent or error code) is stored as '' and read as "none recorded".
  */
-import { write } from '../index.js';
+import { pickedRows, write } from '../index.js';
 import { PROJECT_ID_GRAMMAR } from '../project-id.js';
 import { jsonKeys, trigger, type Trigger } from '../ddl.js';
 import type { CatchupFamily } from '../projections/family.js';
@@ -114,10 +114,10 @@ export function runHourSchemaStatements(): string[] {
   ];
 }
 
-const expiredFacts = write<[before: number, limit: number], { gone: number }>({ name: 'runHours.pruneFacts', sql: `DELETE FROM run_finished WHERE (project_id,run_id) IN
-  (SELECT project_id,run_id FROM run_finished INDEXED BY idx_run_finished_at WHERE at<?1 ORDER BY at LIMIT ?2) RETURNING 1 AS gone` });
-const expiredHours = write<[before: number, limit: number], { gone: number }>({ name: 'runHours.pruneHours', sql: `DELETE FROM run_hour WHERE (${BUCKET.join(',')}) IN
-  (SELECT ${BUCKET.join(',')} FROM run_hour WHERE hour<?1 ORDER BY hour LIMIT ?2) RETURNING 1 AS gone` });
+const expiredFacts = write<[before: number, limit: number], { gone: number }>({ name: 'runHours.pruneFacts', sql: `DELETE FROM run_finished WHERE ${pickedRows('run_finished', ['project_id', 'run_id'],
+  'SELECT project_id,run_id FROM run_finished INDEXED BY idx_run_finished_at WHERE at<?1 ORDER BY at LIMIT ?2')} RETURNING 1 AS gone` });
+const expiredHours = write<[before: number, limit: number], { gone: number }>({ name: 'runHours.pruneHours', sql: `DELETE FROM run_hour WHERE ${pickedRows('run_hour', BUCKET,
+  `SELECT ${BUCKET.join(',')} FROM run_hour WHERE hour<?1 ORDER BY hour LIMIT ?2`)} RETURNING 1 AS gone` });
 
 /** Up to `limit` facts and up to `limit` hour rows from before the whole hour `boundary`, oldest first. */
 export const pruneRunHourStatements = (boundary: number, limit: number) => [expiredFacts.bind(boundary, limit), expiredHours.bind(boundary, limit)] as const;

@@ -84,3 +84,24 @@ it('every registered statement prepares against the final schema', async () => {
   expect(stale).toEqual([]);
   expect(Object.keys(NEEDS_OPERATOR_INDEX).filter(name => !definedStatements().has(name))).toEqual([]);
 });
+
+/** The text of the parenthesis opened just before `start`, without what is nested in it. */
+const ownText = (sql: string, start: number): string => {
+  let depth = 1, text = '';
+  for (let at = start; at < sql.length && depth > 0; at++) {
+    if (sql[at] === '(') depth++;
+    else if (sql[at] === ')') depth--;
+    else if (depth === 1) text += sql[at];
+  }
+  return text;
+};
+
+it('a write that picks a page of its own table names the rows through pickedRows', async () => {
+  for (const file of modules(DB)) await import(file);
+  const unkeyed = [...definedStatements()].filter(([, sql]) => {
+    const write = /^\s*(?:DELETE\s+FROM|UPDATE)\s+(\w+)\s[^]*?\(\w+(?:,\s*\w+)+\)\s+IN\s*\(/i.exec(sql);
+    const page = write === null ? '' : ownText(sql, write[0].length);
+    return /\bLIMIT\b/i.test(page) && new RegExp(`\\b(?:FROM|JOIN)\\s+${write![1]}\\b`, 'i').test(page);
+  }).map(([name]) => name);
+  expect(unkeyed).toEqual([]);
+});

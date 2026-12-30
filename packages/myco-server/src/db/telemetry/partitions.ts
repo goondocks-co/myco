@@ -1,5 +1,5 @@
 import type { RelationalStore } from '../../core/adapters.js';
-import { commit, write } from '../index.js';
+import { commit, pickedRows, write } from '../index.js';
 
 const selection = (slots: { key?: string; limit: string }) => {
   return `SELECT d.trace_id,d.key_id,d.session_id FROM telemetry_trace_keys q JOIN telemetry_dependency_ids d
@@ -14,8 +14,8 @@ const empty = (slots: {
  AND NOT EXISTS(SELECT 1 FROM telemetry_dependency_ids d WHERE d.trace_id=q.trace_id AND d.key_id=q.key_id)
  ORDER BY q.key_id,q.trace_id LIMIT ${slots.limit}`;
 const statements = (slots: { key?: string; limit: string }) => ({
-  ids: `DELETE FROM telemetry_dependency_ids WHERE (trace_id,key_id,session_id) IN(${selection(slots)})`,
-  partitions: `DELETE FROM telemetry_trace_keys WHERE (trace_id,key_id) IN(${empty(slots)})`,
+  ids: `DELETE FROM telemetry_dependency_ids WHERE ${pickedRows('telemetry_dependency_ids', ['trace_id', 'key_id', 'session_id'], selection(slots))}`,
+  partitions: `DELETE FROM telemetry_trace_keys WHERE ${pickedRows('telemetry_trace_keys', ['trace_id', 'key_id'], empty(slots))}`,
 });
 const all = statements({ limit: '?1' }),
   one = statements({ key: '?1', limit: '?2' });

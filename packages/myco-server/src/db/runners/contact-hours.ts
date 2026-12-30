@@ -8,7 +8,7 @@
  * run-hour retention a bounded page at a time. History starts when this table did: there is nothing to count from before.
  */
 import { trigger, type Trigger } from '../ddl.js';
-import { read, write, type Bound } from '../index.js';
+import { pickedRows, read, write, type Bound } from '../index.js';
 import { HOUR_MS } from '../runs/run-hours.js';
 
 const hourOf = (instant: string) => `CAST(${instant}/${HOUR_MS} AS INTEGER)*${HOUR_MS}`;
@@ -44,8 +44,8 @@ export function contactHourReads(since: number, until: number): [Bound<ContactHo
   return [window.bind(since, until), earliest.bind()];
 }
 
-const expired = write<[before: number, limit: number], { gone: number }>({ name: 'contactHours.prune', sql: `DELETE FROM runner_contact_hour WHERE (hour,runner_id) IN
-  (SELECT hour,runner_id FROM runner_contact_hour WHERE hour<?1 ORDER BY hour LIMIT ?2) RETURNING 1 AS gone` });
+const expired = write<[before: number, limit: number], { gone: number }>({ name: 'contactHours.prune', sql: `DELETE FROM runner_contact_hour WHERE ${pickedRows('runner_contact_hour', ['hour', 'runner_id'],
+  'SELECT hour,runner_id FROM runner_contact_hour WHERE hour<?1 ORDER BY hour LIMIT ?2')} RETURNING 1 AS gone` });
 
 /** Up to `limit` check-in hours from before the whole hour `boundary`, oldest first. */
 export const pruneContactHours = (boundary: number, limit: number) => expired.bind(boundary, limit);

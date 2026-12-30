@@ -1,6 +1,6 @@
 import type { DecisionProvider, DecisionUse } from '@goondocks/myco-shared/vocabulary';
 import type { RelationalStore } from '../../core/adapters.js';
-import { read, rows, write } from '../index.js';
+import { pickedRows, read, rows, write } from '../index.js';
 
 const addHour = write<[hour: number, use: DecisionUse, provider: DecisionProvider, model: string, requests: number, items: number, inputTokens: number, costUsd: number, unmeasured: number]>({
   name: 'decision.addHour',
@@ -30,8 +30,8 @@ const unanswered = read<[hour: number, provider: DecisionProvider, model: string
 export const requestsNeverAnswered = async (db: RelationalStore, hour: number, provider: DecisionProvider, model: string): Promise<number> =>
   (await rows(db, unanswered.bind(hour, provider, model)))[0]?.requests ?? 0;
 
-const expired = write<[before: number, limit: number], { gone: number }>({ name: 'decision.pruneHours', sql: `DELETE FROM decision_hour WHERE (hour,decision_use,provider,model) IN
-  (SELECT hour,decision_use,provider,model FROM decision_hour WHERE hour<?1 ORDER BY hour LIMIT ?2) RETURNING 1 AS gone` });
+const expired = write<[before: number, limit: number], { gone: number }>({ name: 'decision.pruneHours', sql: `DELETE FROM decision_hour WHERE ${pickedRows('decision_hour', ['hour', 'decision_use', 'provider', 'model'],
+  'SELECT hour,decision_use,provider,model FROM decision_hour WHERE hour<?1 ORDER BY hour LIMIT ?2')} RETURNING 1 AS gone` });
 
 /** Up to `limit` hour rows from before the whole hour `boundary`, oldest first. */
 export const pruneDecisionHours = (boundary: number, limit: number) => expired.bind(boundary, limit);
