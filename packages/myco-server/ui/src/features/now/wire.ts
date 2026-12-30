@@ -27,7 +27,8 @@ export interface NowWaiting {
 }
 
 export interface NowNeed {
-  information?: true;
+  /** Myco tries it again by itself, so nobody has to do anything yet. */
+  retrying: boolean;
   key: string;
   projectId: string | null;
   what: string;

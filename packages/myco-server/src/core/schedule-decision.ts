@@ -116,3 +116,13 @@ export async function decideTask(env: ServerEnv, projectId: string, lastReceived
   }
   return null;
 }
+
+/**
+ * Whether a later wake takes `task` in the Project by itself: scheduling is on, the schedule can dispatch at all (some
+ * power state, a positive daily ceiling), and `decideTask` admits it once the `LATER_WAKE_SKIPS` waits are passed over.
+ */
+export async function laterWakeTakes(env: ServerEnv, projectId: string, lastReceivedAt: number | null, task: string, schedule: TaskSchedule, leaves: Pick<ScheduleLeaves, 'enabled' | 'activeWindowDays' | 'coldThresholdDays'>, now: number, facts: ScheduleFacts, workerAvailable: (name: string) => Promise<boolean>): Promise<boolean> {
+  // A schedule no wake can ever dispatch is closed whatever this wake's skip says first: no power state, no daily run.
+  if (!leaves.enabled || schedule.runIn.length === 0 || schedule.maxRunsPerDay === 0) return false;
+  return await decideTask(env, projectId, lastReceivedAt, task, schedule, schedule.runIn[0]!, leaves, now, facts, workerAvailable, LATER_WAKE_SKIPS) === null;
+}

@@ -7,19 +7,17 @@
  * itself (Repairing); not known (unread, still counting, nothing recent to go on, or read before a refresh that failed);
  * or still being read. The verdict is No when any line is No; Needs attention when no line is No and any line needs
  * attention or is not known; Repairing when nothing else is wrong; Checking when nothing is wrong so far and a read a
- * line rests on has not answered yet; Yes only when every line is Yes. The server says which line a signal bears on and
- * how it stands. A signal on no line, and one offline runner while another can work, lower none.
+ * line rests on has not answered yet; Yes only when every line is Yes. The server says which line a signal bears on, how it
+ * stands and whether that line’s part stops working, so nothing here judges a signal. A signal on no line, and one offline runner while another can work, lower none.
  */
-import { QUEUE_REASON_WORDS } from '@goondocks/myco-shared/runner-fleet';
 import { agoWords } from '@goondocks/myco-shared/time-words';
 import { CARD_TASK } from '@goondocks/myco-shared/turn-card';
 import { runPath, STORAGE_ADDRESS } from '../../../routes/nav';
 import { storageSentence, unknownWords } from '../settings/storage-words';
-import { budgetHeld, budgetNeeded } from '@goondocks/myco-shared/budget-status';
 import { budgetCountWords } from '../agents/WhenItWorks';
 import type { StatusResponse } from '../../../lib/api';
 import type { AgentsList } from '@goondocks/myco-shared/agents-list';
-import type { HealthLine, Signal, SignalsAnswer } from '@goondocks/myco-shared/signals';
+import type { HealthLine, Signal, SignalKind, SignalsAnswer } from '@goondocks/myco-shared/signals';
 import type { WorkNowAnswer } from '../../now/wire';
 import { failingWhy, setAsideMalformedWords, setAsideSessionPath, signalWords } from '../../signals/words';
 import { count, listed, MYCO_MEMBER_ID } from '../../today/words';
@@ -101,13 +99,15 @@ export interface HealthFacts {
   agents: Read<AgentsList>;
 }
 
+/** What a line says while a signal means that it doesn’t work at all. */
+const STOPPED_ANSWER: Partial<Record<SignalKind, string>> = {
+  unreadable_secrets: 'Can’t be read', stored_files_failing: 'Can’t be stored', work_untaken: 'Nothing running work', storage_filling: 'Full', schema_mismatch: 'Wrong version',
+};
+
 /** One open signal as a fact on its line. One that is only worth knowing is said there and lowers nothing. */
 function signalFact(item: Signal, now: number, projectName: HealthFacts['projectName']): Fact {
   const words = signalWords(item, now, projectName);
-  if (item.kind === 'unreadable_secrets') return fact('no', words.title, words.detail);
-  if (item.kind === 'stored_files_failing') return fact('no', 'Can’t be stored', `${words.title}. ${words.detail}`);
-  if (item.kind === 'no_worker') return fact('no', 'Nothing running work', `${words.title}.`);
-  if (item.kind === 'storage_filling' && item.reachesAt === null) return fact('no', 'Full', `${words.title}. ${words.detail}`);
+  if (item.stops) return fact('no', STOPPED_ANSWER[item.kind] ?? 'Not working', `${words.title}. ${words.detail}`);
   if (item.standing === 'repairing') return fact('repairing', REPAIRING, `${words.title}. ${words.detail}`);
   if (item.kind === 'records_set_aside') return { ...fact('yes', 'Yes', `${words.title}. ${setAsideMalformedWords(item.invalidJsonRecords)}`.trimEnd()), links: setAsideLinks(item) };
   if (item.standing === 'noted') return fact(item.tone === 'info' ? 'yes' : 'attention', item.tone === 'info' ? 'Yes' : NEEDS_A_LOOK, `${words.title}. ${words.detail}`);
@@ -167,18 +167,6 @@ function sessionsFact(status: StatusResponse, { now, projectName }: HealthFacts)
   return now - newest.lastEventAt <= CAPTURE_RECENT_MS ? fact('yes', 'Yes', receipt) : fact('unknown', 'Quiet', `Quiet since then. ${receipt}`);
 }
 
-/** The keys Myco's work gives due work no machine has taken, queued or not: `<kind>:<project>:<task>`. */
-const UNTAKEN_KEYS = ['unclaimed:', 'pulled:'];
-
-/** How long work waits for a machine before Myco's work names it as untaken. */
-const UNTAKEN_MS = 30 * 60_000;
-/** Whether work may be untaken in a Project `useWorkNow` did not read: the server's own counts have learning ready in some Project, or a queued run that old. */
-function mayBeUntakenElsewhere({ learning, workers }: StatusResponse, now: number): boolean {
-  const queue = workers?.queue;
-  const queuedLong = queue === undefined || queue.count === null || (queue.oldestAt !== null && now - queue.oldestAt >= UNTAKEN_MS);
-  return learning?.readyProjects !== 0 || queuedLong;
-}
-
 /** Whether a run now is processing sessions: learning, turn summaries or titles. */
 const processesSessions = (task: string): boolean => {
   const kind = kindOf(task);
@@ -209,10 +197,6 @@ function learningNowFact(status: StatusResponse, { now, work }: HealthFacts): Fa
     ? fact('unknown', 'Unknown', `${said} Whether learning is moving couldn’t be read.`)
     : fact('pending', 'Checking', `${said} Still checking whether learning is moving.`);
   if (work.data.unavailable.length > 0) return fact('unknown', 'Unknown', `${said} Not all of what Myco is doing could be read, so whether learning is moving is not known.`);
-  const stuck = work.data.needsYou.filter((need) => UNTAKEN_KEYS.some((kind) => need.key.startsWith(kind)) && processesSessions(need.key.slice(need.key.lastIndexOf(':') + 1)));
-  if (stuck.length > 0) return fact('attention', 'Stuck', `${said} ${stuck.map((need) => `${need.what}.`).join(' ')}`);
-  const { read, total, hasMore } = work.data.projects;
-  if (hasMore && mayBeUntakenElsewhere(status, now)) return fact('unknown', 'Unknown', `${said} Only ${read} of ${total} projects could be checked, so whether learning is stuck in another is not known.`);
   const running = work.data.running.filter((run) => processesSessions(run.task));
   if (running.length > 0) return fact('yes', 'Catching up', `${said} Running now: ${[...new Set(running.map((run) => taskWords(run.task).doing))].join(', ')}.`);
   if (learning.held === true) return fact('yes', 'Waiting', said);
@@ -238,18 +222,12 @@ function runnersFacts(status: StatusResponse, { now, agents }: HealthFacts): { f
       : ONLINE.has(runner.display) ? `${runner.name} is online but has no agent it can use for learning`
       : `${runner.name} is ${runner.display.toLowerCase()}${runner.lastSeenAt === null ? '' : `, last seen ${agoWords(runner.lastSeenAt, now)}`}`)).join('. ');
   const answer = `${working.length} of ${runners.length} can work`;
-  const facts: Fact[] = [working.length === 0 && updating.length > 0 ? fact('yes', 'Updating', `${each}.`) : working.length === 0 ? fact('no', answer, `${each}. Nothing can run Myco’s work until one can.`) : fact('yes', answer, `${each}.`)];
+  const facts: Fact[] = [working.length === 0 && updating.length > 0 ? fact('yes', 'Updating', `${each}.`) : working.length === 0 ? fact('unknown', answer, `${each}. Work that comes due waits until one can.`) : fact('yes', answer, `${each}.`)];
   facts.push(...readFacts(agents, 'which agent each runner can use for learning'));
-  const queue = status.workers.queue;
-  if (queue === undefined || queue.state === 'building' || queue.count === null) facts.push(fact('unknown', 'Unknown', 'Whether runs are waiting couldn’t be read.'));
-  else {
-    const blocked = queue.reasons.filter(({ reason, count }) => reason !== 'ready' && reason !== 'capacity' && reason !== 'updating' && (count ?? 1) > 0);
-    if (blocked.length > 0) facts.push(fact('attention', 'Runs held', blocked.map(({ reason }) => QUEUE_REASON_WORDS[reason]).join(' ')));
-  }
   return { facts, counts: { working: working.length, updating: updating.length, total: runners.length } };
 }
 
-/** What counts against the daily budget now, in the words Settings › Agents uses; reached or holding a task, Myco waits for room. */
+/** What counts against the daily budget now, in the words Settings › Agents uses. What it holds back is told by its signals. */
 function budgetFacts(status: StatusResponse): Fact[] {
   if (missing(status, 'budget')) return [fact('failed', 'Couldn’t read', 'Couldn’t read what counts against the budget just now.')];
   const budget = status.budget;
@@ -257,42 +235,22 @@ function budgetFacts(status: StatusResponse): Fact[] {
   if (budget === undefined) return [fact('unknown', 'Unknown', words)];
   if (!budget.active) return [fact('yes', 'Not applied', words)];
   if (budget.state === 'building' || budget.automaticUsd === null) return [fact('unknown', 'Measuring', words)];
-  const spent = budget.automaticUsd + (budget.manualUsd ?? 0);
-  const limit = `The budget is $${budget.dailyUsd.toFixed(2)} for any 24 hours`;
-  const held = budgetHeld(budget);
-  // Room coming back starts nothing that needs more than the whole budget.
-  const waits = held.some((work) => work.reason === 'budget_too_small') ? '' : '; Myco waits until it has room again';
-  const facts = [spent >= budget.dailyUsd ? fact('attention', 'Reached', `${words} ${limit}${waits}.`) : fact('yes', 'Yes', `${words} ${limit}.`)];
-  for (const head of held) {
-    facts.push(fact('attention', 'Holding work', head.reason === 'budget_too_small'
-      ? `Held: ${taskWords(head.task).doing} needs a budget of at least ${budgetNeeded(head.requiredUsd!)} to start.`
-      : `Held: ${taskWords(head.task).doing} waits for room in the budget.`));
-  }
-  return facts;
+  return [fact('yes', 'Yes', `${words} The budget is $${budget.dailyUsd.toFixed(2)} for any 24 hours.`)];
 }
 
-/** Whether the database answers at the expected version, and what storage this server reports set up; stored files are not read back. */
+/** Whether the database answers, and what this server runs itself while a part of it is not set up. What is wrong with either is told by its signals. */
 function databaseFacts(status: StatusResponse, { signals }: HealthFacts): { facts: Fact[]; rows?: WellLine['rows'] } {
   if (status.database?.readable === false) return { facts: [fact('no', 'Not answering', 'The database did not answer the read check.')] };
   if (missing(status, 'schema')) return { facts: [fact('failed', 'Couldn’t read', 'Couldn’t read the database version just now.')] };
-  const schema = status.schema;
-  if (!schema.matches) {
-    return { facts: [fact('no', 'Wrong version', schema.found === null ? 'The database version could not be read.'
-      : `The database holds version ${schema.found}; this server expects ${schema.expected}. Some pages may fail until they match.`)] };
-  }
-  const facts = [status.database === undefined
-    ? fact('unknown', 'Unknown', `At the version this server expects (${schema.expected}); whether it answers reads is unknown.`)
-    : fact('yes', 'Yes', `Answering, at the version this server expects (${schema.expected}).`)];
-  const notSetUp = status.capabilities.filter((capability) => !capability.present);
-  let rows: WellLine['rows'];
+  const open = new Set(signals.data?.items.map((item) => item.kind));
+  const facts: Fact[] = [];
+  if (status.schema.matches) facts.push(status.database === undefined
+    ? fact('unknown', 'Unknown', `At the version this server expects (${status.schema.expected}); whether it answers reads is unknown.`)
+    : fact('yes', 'Yes', `Answering, at the version this server expects (${status.schema.expected}).`));
   if (status.capabilities.length === 0) facts.push(fact('unknown', 'Storage unknown', 'This server reports no storage set-up.'));
-  else if (notSetUp.length > 0) {
-    facts.push(fact('attention', 'Not all set up', 'Not everything this server runs itself is set up:'));
-    rows = status.capabilities.map((capability) => ({ label: capabilityWords(capability), ready: capability.present }));
-  } else if (signals.data?.items.some((item) => item.kind === 'stored_files_failing')) facts.push(fact('attention', NEEDS_A_LOOK, 'It can’t write its stored files; Sessions arriving says more.'));
-  else facts.push(fact('yes', 'Yes', 'Its storage is set up; stored files are not read back here.'));
+  else if (!open.has('setup_incomplete') && !open.has('stored_files_failing')) facts.push(fact('yes', 'Yes', 'Its storage is set up; stored files are not read back here.'));
   if (status.target === 'cloudflare') facts.push(fact('yes', 'Yes', 'Cloudflare can put the database back to a recent point; Backups says how.'));
-  return { facts, ...(rows === undefined ? {} : { rows }) };
+  return { facts, ...(open.has('setup_incomplete') ? { rows: status.capabilities.map((capability) => ({ label: capabilityWords(capability), ready: capability.present })) } : {}) };
 }
 
 /**
@@ -330,7 +288,7 @@ export function wellLines(facts: HealthFacts): WellLine[] {
     lineOf('sessions', [sessionsFact(status, facts), ...signalFacts('sessions', facts), ...stale]),
     lineOf('learning', [learningFact(status, facts), ...(facts.work.data !== undefined && facts.work.failed ? readFacts(facts.work, 'what Myco is doing') : []), ...signalFacts('learning', facts), ...stale], restingOf(status, facts.work)),
     lineOf('runners', [...runners.facts, ...signalFacts('runners', facts), ...stale], runners.counts === undefined ? {} : { runners: runners.counts }),
-    lineOf('budget', [...budgetFacts(status), ...stale]),
+    lineOf('budget', [...budgetFacts(status), ...signalFacts('budget', facts), ...stale]),
     lineOf('database', [...database.facts, ...storageFacts(facts), ...signalFacts('database', facts), ...stale], database.rows === undefined ? {} : { rows: database.rows }),
   ];
 }

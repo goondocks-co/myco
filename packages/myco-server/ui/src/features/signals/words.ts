@@ -5,7 +5,9 @@
 import { DECISION_PROVIDER_WORDS, decisionHoldWords } from '@goondocks/myco-shared/decision-words';
 import { HELD_CAPTURE_TTL_DAYS } from '@goondocks/myco-shared/member-protocol';
 import { REPOSITORY_CHECKOUT_CAPABILITY, REPOSITORY_DIGESTS_CAPABILITY } from '@goondocks/myco-shared/repository';
+import { budgetNeeded } from '@goondocks/myco-shared/budget-status';
 import { interruptionWords } from '@goondocks/myco-shared/run-control';
+import { QUEUE_REASON_WORDS } from '@goondocks/myco-shared/runner-fleet';
 import { serverCommand, serverTarget } from '@goondocks/myco-shared/server-update-words';
 import { SIGNAL_CHECKS, type Signal } from '@goondocks/myco-shared/signals';
 import { taskDoing, taskWords } from '@goondocks/myco-shared/task-words';
@@ -16,10 +18,10 @@ import { harnessLabel } from '../../lib/harness';
 import { memberLabel } from '../../lib/member-name';
 import { quickJobsHoldWords } from '../../lib/quick-jobs-hold';
 import {
-  AGENTS_ADDRESS, BACKUP_SCHEDULE_ADDRESS, BACKUPS_ADDRESS, CHECK_SCHEDULE_ADDRESS, DECISION_MODELS_ADDRESS, DIAGNOSTICS_ADDRESS, PLACEMENT_PATH, PROJECT_SETTINGS_ANCHORS,
+  AGENTS_ADDRESS, BACKUP_SCHEDULE_ADDRESS, BACKUPS_ADDRESS, CHECK_SCHEDULE_ADDRESS, DECISION_MODELS_ADDRESS, DIAGNOSTICS_ADDRESS, HEALTH_PATH, PLACEMENT_PATH, PROJECT_SETTINGS_ANCHORS,
   PROJECT_SETTINGS_SUFFIX, projectPath, projectRepositoryPath, RUNNERS_PATH, runPath, SEARCH_MODEL_ADDRESS, SERVER_UPDATES_ADDRESS, STORAGE_ADDRESS, STORED_KEYS_ADDRESS, UPKEEP_ADDRESS,
 } from '../../routes/nav';
-import { CHECK_TITLES, failedAttemptWords, findingWords, outcomeWords } from '../admin/health/words';
+import { capabilityWords, CHECK_TITLES, failedAttemptWords, findingWords, outcomeWords } from '../admin/health/words';
 import { capitalized, causeSentence, count, listed, sinceWords, when, whenWithTime } from '../today/words';
 import { kindWords, runErrorWords, runNoun } from '../work/words';
 
@@ -178,12 +180,37 @@ export function signalWords(item: Signal, now: number, projectName: (projectId: 
         detail: `${HOLD_WORDS[item.capability] ?? 'No machine heard from lately can run them.'} Waiting since ${clockOrDay(item.since, now)}.`,
         action: { label: 'Open Runners', to: RUNNERS_PATH },
       };
-    case 'no_worker':
+    case 'work_untaken': {
+      const waiting = `${capitalized(listed(item.tasks.map((task) => taskWords(task).doing)))} ${item.tasks.length === 1 ? 'has' : 'have'} waited since ${clockOrDay(item.since, now)}${item.projects === 1 ? '' : ` in ${item.projects} projects`}.`;
       return {
-        title: 'No machine is running Myco’s work',
-        detail: `${count(item.runs, 'task')} ${item.runs === 1 ? 'is' : 'are'} waiting${item.since === null ? '' : ` since ${clockOrDay(item.since, now)}`}. ${item.lastContactAt === null ? 'No machine has checked in yet.' : `A machine last checked in ${agoWords(item.lastContactAt, now)}.`}`,
-        action: { label: 'Open Runners', to: RUNNERS_PATH },
+        title: item.reason === 'no_runner' ? 'No machine is running Myco’s work' : 'Myco’s work is waiting for a machine',
+        detail: `${waiting} ${item.reason !== 'no_runner' ? QUEUE_REASON_WORDS[item.reason] : item.lastContactAt === null ? 'No machine has checked in yet.' : `A machine last checked in ${agoWords(item.lastContactAt, now)}.`}`,
+        action: item.standing === 'needs_person' && item.step === 'choose_agents' ? { label: 'Open Agents', to: AGENTS_ADDRESS }
+          : item.standing === 'needs_person' && item.step === 'report_fault' ? OPEN_DIAGNOSTICS : { label: 'Open Runners', to: RUNNERS_PATH },
       };
+    }
+    case 'login_ending':
+      return {
+        title: `${item.login} ${item.within === 'ended' ? 'has ended' : `ends ${inDays(item.endsAt, now)}`}`,
+        detail: `${listed(item.agents.map(harnessLabel))} ${item.agents.length === 1 ? 'uses' : 'use'} it for Myco’s work. ${item.within === 'ended' ? 'Give it a new one.' : 'Give it a new one before then, so the work goes on.'}`,
+        action: { label: 'Open Agents', to: AGENTS_ADDRESS },
+      };
+    case 'budget_reached':
+      return {
+        title: 'The work budget is used up for now',
+        detail: `$${item.spentUsd.toFixed(2)} of $${item.dailyUsd.toFixed(2)} is spent in the last 24 hours. Automatic work goes on as earlier spending leaves that window.`,
+        action: { label: 'Open Agents', to: AGENTS_ADDRESS },
+      };
+    case 'budget_holds_work': {
+      const { doing } = taskWords(item.task);
+      return item.reason === 'budget_too_small'
+        ? {
+          title: `The work budget is too small for ${doing}`,
+          detail: `One run needs a daily budget of at least ${budgetNeeded(item.requiredUsd!)}, and it is $${item.dailyUsd.toFixed(2)}, so waiting doesn’t help.`,
+          action: { label: 'Change the budget', to: AGENTS_ADDRESS },
+        }
+        : { title: `${capitalized(doing)} waits for room in the budget`, detail: 'It starts as earlier spending leaves the last 24 hours.', action: null };
+    }
     case 'agent_work_stopped': {
       const reasons = item.runners.map((runner) => runner.passed.map((candidate) => candidate.words).join(' ') || `No agent this server uses can run on ${runner.name}.`);
       return {
@@ -261,6 +288,12 @@ export function signalWords(item: Signal, now: number, projectName: (projectId: 
         action: { label: 'Open Decision models', to: DECISION_MODELS_ADDRESS },
       };
     }
+    case 'setup_incomplete':
+      return {
+        title: 'Not everything this server runs itself is set up',
+        detail: `Missing: ${listed(item.missing.map((capability) => capabilityWords({ capability, label: capability })))}.`,
+        action: { label: 'Open Health', to: HEALTH_PATH },
+      };
     case 'schema_mismatch':
       return {
         title: 'The server and its database disagree',

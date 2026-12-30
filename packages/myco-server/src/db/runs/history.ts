@@ -236,10 +236,6 @@ const holds = read<[number, string], Row>({ name: 'runs.capabilityHolds', sql: `
   WHERE r.status='${runStatus.key.queued}' AND r.queued_at<=?1 AND r.held_by IN (SELECT value FROM json_each(?2)) AND ${VISIBLE} GROUP BY held_by ORDER BY held_by` });
 export const holdRows = async (db: RelationalStore, capabilities: readonly string[], queuedBefore: number): Promise<Row[]> => (await readSet(db, holds.bind(queuedBefore, JSON.stringify(capabilities))))[0];
 
-const awaiting = read<[string], Row>({ name: 'runs.awaitingWorker', sql: `SELECT COUNT(*) AS runs,MIN(queued_at) AS since FROM agent_runs r
-  WHERE r.status='${runStatus.key.queued}' AND r.dispatched_by IS NULL AND r.task IS NOT NULL AND r.task NOT IN (SELECT value FROM json_each(?1)) AND ${VISIBLE}` });
-export const awaitingRow = async (db: RelationalStore, runtimeServed: readonly string[]): Promise<Row> => (await readSet(db, awaiting.bind(JSON.stringify(runtimeServed))))[0][0] ?? {};
-
 /** The run list's filters; a set filter narrows a page before its cursor applies. */
 /** A windowed page reads newest first, or oldest first to find the runs nearest after an instant. */
 export type RunListOrder = 'newest' | 'oldest';

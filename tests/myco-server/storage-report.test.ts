@@ -48,7 +48,7 @@ it('dates the limit from the size now at the recorded growth, and says it is rea
   // A store at its limit stops at its last whole page, short of the limit itself.
   s.reports.size = 500 * MB - 2048;
   expect((await readStorage(s.env, NOW)).reachesLimit).toEqual({ state: 'reached' });
-  expect(await s.notices()).toEqual([{ ...filling, tone: 'bad', sizeBytes: 500 * MB - 2048, reachesAt: null }]);
+  expect(await s.notices()).toEqual([{ ...filling, tone: 'bad', stops: true, sizeBytes: 500 * MB - 2048, reachesAt: null }]);
   s.plan('paid');
   const paid = await readStorage(s.env, NOW);
   expect(paid.limit).toEqual(known(10_000 * MB));

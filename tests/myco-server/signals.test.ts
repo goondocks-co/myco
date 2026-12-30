@@ -8,6 +8,7 @@
 import { describe, expect, it, spyOn } from 'bun:test';
 import { tryNameMemberFromLogin, revokeMember } from '@myco-server-worker/auth/members-admin.js';
 import { sqliteEnv } from './helpers/fixtures.js';
+import { setAgents } from './helpers/agents-list.js';
 import { failingStatement } from './helpers/store-faults.js';
 import { MEMBER_SUB, OWNER_ENV, ownerCookie, seedMemberRoleAccount } from './helpers/owner.js';
 import worker from '@myco-server-worker/index.js';
@@ -87,6 +88,16 @@ describe('Signals', () => {
       quickJobsProvider: standing('quick_jobs_held', { hold: { reason: 'not_offered' } as never }),
       runTextWaiting: standing('run_body_stuck', { bodies: [{ failures: 40, since: 0 } as never] }),
       peoplePlaced: standing('people_placed', {}),
+      noMachine: standing('work_untaken', { reason: 'no_runner', since: NOW }),
+      machineBehindServer: standing('work_untaken', { reason: 'server_behind', since: NOW }),
+      agentSignedOut: standing('work_untaken', { reason: 'not_signed_in', since: NOW }),
+      dueForAMachine: standing('work_untaken', { reason: 'ready', since: NOW }),
+      dueForAMachineForLong: standing('work_untaken', { reason: 'ready', since: longAgo }),
+      budgetSpent: standing('budget_reached', {}),
+      noRoomInBudget: standing('budget_holds_work', { reason: 'budget' }),
+      budgetTooSmall: standing('budget_holds_work', { reason: 'budget_too_small' }),
+      loginEndsInAMonth: standing('login_ending', { within: 'month' }),
+      loginEndsInAWeek: standing('login_ending', { within: 'week' }),
     }).toEqual({
       retrying: { standing: 'repairing' }, triesSpent: asks('try_again'), notStartableByHand: asks('look_at_run'),
       usageLimit: { standing: 'noted' }, signedOut: asks('choose_agents'),
@@ -95,7 +106,31 @@ describe('Signals', () => {
       unfinishedTimeAndAgain: asks('run_store_check'), searchBehind: { standing: 'repairing' }, searchBehindForLong: asks('look_at_search'), textWaitingForLong: asks('report_fault'), oneJobOfTwoForLong: asks('report_fault'),
       quickJobsKey: asks('replace_key'), quickJobsProvider: asks('choose_quick_jobs'),
       runTextWaiting: { standing: 'repairing' }, peoplePlaced: { standing: 'noted' },
+      noMachine: asks('provide_runner'), machineBehindServer: asks('match_versions'), agentSignedOut: asks('choose_agents'),
+      dueForAMachine: { standing: 'repairing' }, dueForAMachineForLong: asks('report_fault'),
+      budgetSpent: { standing: 'noted' }, noRoomInBudget: { standing: 'noted' }, budgetTooSmall: asks('raise_budget'),
+      loginEndsInAMonth: { standing: 'noted' }, loginEndsInAWeek: asks('renew_login'),
     });
+  });
+
+  it('tells of work no machine takes once it has waited, of a login before it ends and of a part that is not set up, each with its step', async () => {
+    const { fixture, sqlite, run, read } = harness();
+    const told = async (now = NOW, over = {}): Promise<unknown[]> => (await read(now, over)).items.map(({ kind, affects, stops = false, ...item }) => ({ kind, affects, stops, step: 'step' in item ? item.step : null }));
+    run('proj_1', 'learn', 'extract-curate', 'queued', NOW);
+    expect(await told(NOW + 29 * MINUTE)).toEqual([]);
+    expect(await told(NOW + 31 * MINUTE)).toEqual([{ kind: 'work_untaken', affects: 'runners', stops: true, step: 'provide_runner' }]);
+    sqlite.run("UPDATE projects SET archived_at=1 WHERE project_id='proj_1'");
+    expect(await told(NOW + 31 * MINUTE)).toEqual([]);
+
+    await setAgents(fixture.db, [{ agent: 'claude-code' }], NOW);
+    sqlite.run('UPDATE logins SET ends_at=?', [NOW + 20 * 24 * HOUR]);
+    const login = { kind: 'login_ending', affects: 'runners', stops: false };
+    expect([await told(NOW - 15 * 24 * HOUR), await told(NOW), await told(NOW + 14 * 24 * HOUR), await told(NOW + 21 * 24 * HOUR)])
+      .toEqual([[], [{ ...login, step: null }], [{ ...login, step: 'renew_login' }], [{ ...login, step: 'renew_login' }]]);
+
+    const platform = { ...fixture.serverEnv.platform, capabilities: () => [{ capability: 'blob-store', present: false, operatorNames: ['BUCKET'] }, { capability: 'harness-runtime', present: false, operatorNames: [] }] };
+    expect((await read(NOW, { platform })).items).toContainEqual(expect.objectContaining({ kind: 'setup_incomplete', missing: ['blob-store'], step: 'finish_setup' }));
+    sqlite.close();
   });
 
   it('asks for a repository by itself only where the project has a remote, and always where a person turned the code map on', async () => {

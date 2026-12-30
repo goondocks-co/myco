@@ -7,7 +7,7 @@
 import type { PassedAgent } from './agent-work.js';
 import type { OperatorTarget } from './github-app-setup.js';
 import type { RepositoryFailure } from './repository.js';
-import type { RunnerSignInSource } from './runner-fleet.js';
+import type { QueueReason, RunnerSignInSource } from './runner-fleet.js';
 import type { DeploymentTarget, QuickJobsHold } from './settings-contract.js';
 import type { StorageNotice, StorageSummary } from './storage-contract.js';
 import type { DecisionHold, DecisionProvider, JobArea } from './vocabulary.js';
@@ -18,7 +18,7 @@ export type HealthLine = 'sessions' | 'learning' | 'runners' | 'budget' | 'datab
 /** What a person can do to end a signal. */
 export type SignalStep =
   | 'connect_repository' | 'try_again' | 'look_at_run' | 'open_backups' | 'make_room' | 'run_store_check' | 'finish_update'
-  | 'match_versions' | 'restore_file_storage' | 'provide_runner' | 'choose_agents' | 'choose_quick_jobs' | 'replace_key' | 'renew_access_key'
+  | 'finish_setup' | 'match_versions' | 'restore_file_storage' | 'provide_runner' | 'choose_agents' | 'choose_quick_jobs' | 'replace_key' | 'renew_access_key' | 'renew_login' | 'raise_budget'
   | 'add_to_project' | 'repair_harness' | 'check_hooks' | 'look_at_search' | 'choose_decision_model' | 'report_fault';
 
 /**
@@ -76,7 +76,8 @@ export interface SignalFacts {
   };
   records_set_aside: { sessions: number; invalidJsonRecords: number; newest: Array<{ projectId: string; sessionId: string; title: string | null }> };
   runs_held_for_capability: { capability: string; runs: number; since: number };
-  no_worker: { runs: number; since: number | null; lastContactAt: number | null };
+  /** Automatic or hand-started work that no machine has taken for a while, together where the same thing keeps the machines from it. */
+  work_untaken: { reason: QueueReason; tasks: string[]; projects: number; since: number; lastContactAt: number | null };
   agent_work_stopped: { tasks: string[]; runs: number; since: number; runners: Array<{ id: string; name: string; passed: PassedAgent[] }> };
   agent_took_over: {
     runnerId: string; runnerName: string; from: string; to: string; reason: string; words: string;
@@ -86,6 +87,12 @@ export interface SignalFacts {
     /** The names of the login that can't work and of the one that took over: the same agent can hold both. */
     fromLogin: string; toLogin: string;
   };
+  /** A login Myco's work uses is about to end, or has. */
+  login_ending: { loginId: string; login: string; agents: string[]; endsAt: number; within: 'month' | 'week' | 'ended' };
+  /** The daily budget is spent, so automatic work waits until earlier spending leaves the window. */
+  budget_reached: { spentUsd: number; dailyUsd: number };
+  /** The next run of a task that the budget holds: until it has room, or for good where one run needs more than all of it. */
+  budget_holds_work: { task: string; reason: 'budget' | 'budget_too_small'; requiredUsd: number | null; dailyUsd: number };
   access_key_expiring: { grantId: string; projectId: string; label: string | null; expiresAt: number };
   member_naming_failed: { members: Array<{ memberId: string; errorClass: string; failures: number; lastFailedAt: number }>; hasMore: boolean };
   people_placed: { generation: number; people: number; projects: number; unresolved: number; endedSignIns: number; endedCodes: number };
@@ -95,6 +102,8 @@ export interface SignalFacts {
   /** One for each thing a person notices, with each of the server's own jobs behind it that fails, the longest failing first. */
   job_failing: { area: JobArea; jobs: Array<{ job: string; reason: string; failures: number; since: number; latestAt: number }> };
   stored_files_failing: { target: DeploymentTarget; reason: string; since: number; latestAt: number };
+  /** Parts of this server that its operator has not set up, by their capability. */
+  setup_incomplete: { missing: string[] };
   schema_mismatch: { expected: number; found: number | null; target: OperatorTarget | null };
   unreadable_secrets: { slots: string[]; paused: string; action: string };
   quick_jobs_held: { hold: QuickJobsHold };
@@ -107,9 +116,9 @@ export type SignalKind = keyof SignalFacts;
 /** How bad it is while it is open: only worth knowing, something is not as it should be, or something does not work. */
 export type SignalTone = 'info' | 'warn' | 'bad';
 
-/** One open signal, of any kind or of the kinds named. */
+/** One open signal, of any kind or of the kinds named. `stops` says that what it affects does not work at all while it is open. */
 export type Signal<K extends SignalKind = SignalKind> = {
-  [P in K]: { kind: P; tone: SignalTone; affects: HealthLine | null } & SignalStanding & SignalFacts[P]
+  [P in K]: { kind: P; tone: SignalTone; affects: HealthLine | null; stops?: true } & SignalStanding & SignalFacts[P]
 }[K];
 
 /** `GET /api/signals`. */
@@ -140,15 +149,19 @@ export const SIGNAL_CHECKS: Readonly<Record<SignalKind, string>> = {
   transcripts_stopped: 'transcripts',
   records_set_aside: 'records set aside',
   runs_held_for_capability: 'waiting tasks',
-  no_worker: 'machines',
+  work_untaken: 'machines',
   agent_work_stopped: 'agents on runners',
   agent_took_over: 'agents on runners',
+  login_ending: 'logins',
+  budget_reached: 'the work budget',
+  budget_holds_work: 'the work budget',
   access_key_expiring: 'access keys',
   member_naming_failed: 'member names',
   run_body_stuck: 'saved run text',
   people_placed: 'who is in which project',
   people_in_no_project: 'people in no project',
   person_held: 'work held for people outside a project',
+  setup_incomplete: 'the server’s own parts',
   schema_mismatch: 'the database',
   unreadable_secrets: 'stored keys',
   quick_jobs_held: 'quick jobs',

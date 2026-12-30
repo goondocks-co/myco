@@ -8,11 +8,8 @@ import { UNSIGNED_APP } from './helpers/github-app.js';
 import type { ServerEnv } from '@myco-server-worker/core/adapters.js';
 import { changingAtStatement } from './helpers/store-faults.js';
 import { HARNESS_AGENT_ID } from '@myco-server-worker/core/harness.js';
-import {
-  decideTask as decide,
-  readScheduleFacts,
-  runScheduledTasks as runClock,
-} from '@myco-server-worker/core/scheduled-tasks.js';
+import { decideTask as decide, runScheduledTasks as runClock } from '@myco-server-worker/core/scheduled-tasks.js';
+import { readScheduleFacts } from '@myco-server-worker/core/schedule-decision.js';
 import { type TaskSchedule } from '@myco-server-worker/core/jobs.js';
 import { runTick } from '@myco-server-worker/core/tick.js';
 import { offeredHarness } from './helpers/offered-harness.js';

@@ -9,7 +9,8 @@ import { taskAcceptedSql } from '../db/runs/task-acceptance.js';
 import { subjectsRetrying, type RetryTerm } from '../db/runs/outcome-retry.js';
 import { PULLED_STAGES } from './pulled-stages.js';
 import { scheduleLeaves, scheduledTasks } from './schedule-rules.js';
-import { laterWakeTakes, readScheduleFacts } from './scheduled-tasks.js';
+import { repositoryWorkerAvailable } from './fleet-execution.js';
+import { laterWakeTakes, readScheduleFacts } from './schedule-decision.js';
 import { sessions_listProjects as listProjects } from '../read/catalog/sessions.js';
 
 /** Each pulled stage that can say whether it takes a failed subject again, as one term of the batched read. */
@@ -28,7 +29,7 @@ export async function failuresRetrying(env: ServerEnv, failures: readonly { proj
   const facts = await readScheduleFacts(env, [...new Set(scheduled.map((failure) => failure.task))], now, [...new Set(scheduled.map((failure) => failure.projectId))]);
   const activity = new Map((await listProjects(env.db, { kind: 'unrestricted' })).map((project) => [project.projectId, project.lastActivityAt]));
   for (const failure of scheduled) {
-    if (await laterWakeTakes(env, failure.projectId, activity.get(failure.projectId) ?? null, failure.task, schedules.get(failure.task)!, leaves, now, facts)) retrying.add(`${failure.projectId}/${failure.runId}`);
+    if (await laterWakeTakes(env, failure.projectId, activity.get(failure.projectId) ?? null, failure.task, schedules.get(failure.task)!, leaves, now, facts, (name) => repositoryWorkerAvailable(env, name, now))) retrying.add(`${failure.projectId}/${failure.runId}`);
   }
   return retrying;
 }

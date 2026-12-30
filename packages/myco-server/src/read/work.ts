@@ -24,7 +24,7 @@ import type { RecordedIdentity, CostProvenance } from '@goondocks/myco-shared/wo
  * and how many have failed after that success. A failure a later success followed is a retry, not a failure.
  */
 import { runErrorCode, runErrorReason, visibleRunErrorCode, type RunErrorCode } from '../core/reader-codes.js';
-import { auditRows, awaitingRow, currentMaps, failingRows, holdRows, supportedUtcWindow, upkeepRows, workHistoryReady, workSummary, workTimeline, WORK_TIMELINE_PAGE, DAY_MS, type TimelineCursor, type UtcWindow } from '../db/runs/history.js';
+import { auditRows, currentMaps, failingRows, holdRows, supportedUtcWindow, upkeepRows, workHistoryReady, workSummary, workTimeline, WORK_TIMELINE_PAGE, DAY_MS, type TimelineCursor, type UtcWindow } from '../db/runs/history.js';
 import type { RelationalStore } from '../core/adapters.js';
 import { MAP_TASK } from '@goondocks/myco-shared/canopy';
 import { EXTRACTION_TASK, SEEDING_TASK, TITLING_TASK } from '../core/task-catalogue.js';
@@ -377,12 +377,6 @@ const AUDIT_CODE: RunErrorCode = 'report_without_audit';
 export async function capabilityHolds(db: RelationalStore, capabilities: readonly string[], queuedBefore: number): Promise<{ capability: string; runs: number; since: number }[]> {
   if (capabilities.length === 0) return [];
   return (await holdRows(db, capabilities, queuedBefore)).map((row) => ({ capability: String(row.held_by), runs: num(row.runs), since: num(row.since) }));
-}
-
-/** Queued runs of Projects that accept capture that a worker would take, the tasks a runtime serves itself excepted, and the oldest of them. */
-export async function runsAwaitingWorker(db: RelationalStore, runtimeServed: readonly string[]): Promise<{ runs: number; since: number | null }> {
-  const row = await awaitingRow(db, runtimeServed);
-  return { runs: num(row.runs), since: orNull(row.since) };
 }
 
 function paymentOf(row: Record<string, unknown>, includeSignIn: boolean) {

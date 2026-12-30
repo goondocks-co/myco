@@ -19,13 +19,22 @@ const JOB_LINE = {
 } as const satisfies Record<SignalFacts['job_failing']['area'], unknown>;
 
 /** The server itself: its version, its own jobs and the files it stores. */
-export const SERVER_SIGNALS: Declared<'schema_mismatch' | 'server_update' | 'job_failing' | 'stored_files_failing'> = {
+export const SERVER_SIGNALS: Declared<'setup_incomplete' | 'schema_mismatch' | 'server_update' | 'job_failing' | 'stored_files_failing'> = {
+  setup_incomplete: {
+    async check({ env }) {
+      // A part that names nothing an operator sets is not theirs to set up; what waits for it is told by its own signal.
+      const missing = env.platform.capabilities().filter(({ present, operatorNames }) => !present && operatorNames.length > 0).map(({ capability }) => capability);
+      return missing.length === 0 ? [] : [{ missing }];
+    },
+    affects: 'database', tone: 'warn',
+    step: 'finish_setup',
+  },
   schema_mismatch: {
     async check({ env, metadata }) {
       const found = (await metadata()).version;
       return found === SERVER_SCHEMA_VERSION ? [] : [{ expected: SERVER_SCHEMA_VERSION, found, target: operatorTarget(env) }];
     },
-    affects: null, tone: 'bad',
+    affects: 'database', tone: 'bad', stops: true,
     step: 'match_versions',
   },
   /**
@@ -60,7 +69,7 @@ export const SERVER_SIGNALS: Declared<'schema_mismatch' | 'server_update' | 'job
   stored_files_failing: {
     check: async ({ env, jobFailures }) => (await jobFailures()).filter((row) => row.job === STORED_FILES && row.failures >= STORED_FILES_NOTICED)
       .map(({ reason, since, latestAt }) => ({ target: env.platform.name, reason, since, latestAt })),
-    affects: 'sessions', tone: 'bad',
+    affects: 'sessions', tone: 'bad', stops: true,
     step: 'restore_file_storage',
   },
 };
