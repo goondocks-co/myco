@@ -1,10 +1,10 @@
+const film = document.querySelector('.film');
+const updateRecording = film && setupTour(film);
 const appearance = document.querySelector('.appearance select');
-const video = document.querySelector('.player video');
-const updateTour = video && setupTour(video);
 function reflectAppearance() {
   appearance.value = document.documentElement.dataset.theme || 'system';
   appearance.title = 'Appearance · ' + appearance.selectedOptions[0].text;
-  updateTour?.();
+  updateRecording?.();
 }
 reflectAppearance();
 appearance.closest('label').hidden = false;
@@ -88,17 +88,19 @@ if (demo) {
   change.addEventListener('click', () => select(topic, !second));
 }
 
-const retry = document.querySelector('.retry');
-if (retry) {
+const pull = document.querySelector('.pull');
+if (pull) {
+  const retry = pull.querySelector('.retry');
   const toggle = retry.querySelector('button');
-  const [first, repeat, total] = retry.querySelectorAll('strong');
-  const sign = document.querySelector('.pull .check b');
+  const repeat = retry.querySelector('[data-repeat]');
+  const total = retry.querySelector('[data-total]');
+  const sign = pull.querySelector('.check b');
   const amount = 24;
-  first.textContent = '$' + amount;
+  retry.querySelector('[data-first]').textContent = '$' + amount;
   function showRetry(keep) {
     toggle.setAttribute('aria-checked', String(keep));
     sign.textContent = keep ? '+' : '−';
-    repeat.textContent = keep ? 'Skipped' : first.textContent;
+    repeat.textContent = keep ? 'Skipped' : '$' + amount;
     total.textContent = '$' + (keep ? amount : amount * 2);
   }
   showRetry(false);
@@ -106,12 +108,14 @@ if (retry) {
   toggle.addEventListener('click', () => showRetry(toggle.getAttribute('aria-checked') === 'false'));
 }
 
-function setupTour(video) {
-  const [dark, light] = video.querySelectorAll('source');
+function setupTour(film) {
+  const video = film.querySelector('video');
+  const dark = video.querySelector('source[media]');
+  const light = video.querySelector('source:not([media])');
   const systemDark = matchMedia(dark.media);
   const supported = video.canPlayType('video/mp4; codecs="avc1.640028"');
-  const still = video.nextElementSibling;
-  const chapters = document.querySelector('.chapters');
+  const still = film.querySelector('.player img');
+  const chapters = film.querySelector('.chapters');
   const buttons = chapters.querySelectorAll('button');
   const scenes = [
     { start: 0, image: 'found', alt: 'Knowledge search results for webhook' },
@@ -139,10 +143,12 @@ function setupTour(video) {
     const mode = document.documentElement.dataset.theme ?? (systemDark.matches ? 'dark' : 'light');
     const recording = mode === 'dark' ? dark.src : light.src;
     if (video.src === recording) return;
-    const position = video.currentTime;
+    const position = video.hidden ? scenes[activeScene].start : video.currentTime;
     const playing = !video.paused;
     video.src = recording;
-    if (!supported || video.hidden) return showStill(activeScene);
+    if (!supported) return showStill(activeScene);
+    video.hidden = false;
+    still.hidden = true;
     video.poster = new URL('myco-dashboard.png', recording);
     if (position > 0) {
       video.preload = 'auto';

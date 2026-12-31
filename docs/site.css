@@ -49,7 +49,7 @@
 }
 .band {
   --paper: light-dark(#e3eee4, var(--pine));
-  --ink: light-dark(var(--pine), #f7f1e3);
+  color: light-dark(var(--pine), var(--ink));
   --soft: light-dark(#3c574c, #c4d5ca);
   --line: light-dark(#afc7b7, #537469);
   --rust: light-dark(#9d3518, #ffab7f);
@@ -339,10 +339,6 @@
   gap: 22px;
   flex-wrap: wrap;
 }
-.tourlinks .teaser:hover {
-  color: var(--rust);
-  text-decoration: underline;
-}
 .query {
   border-block: 1px solid var(--line);
   padding: 26px 0;
@@ -587,14 +583,14 @@
   color: var(--result);
   font: 550 18px/1.6 var(--mono);
 }
-.retry output span:first-child strong {
+.retry output [data-first] {
   color: var(--ink);
 }
-.retry output span:nth-child(3) {
+.retry output span:has([data-repeat]) {
   min-width: 7ch;
   text-align: center;
 }
-.retry output span:last-child {
+.retry output span:has([data-total]) {
   text-align: right;
 }
 @media (max-width: 900px) {

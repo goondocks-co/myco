@@ -89,7 +89,7 @@ ${slug ? '<link rel="stylesheet" href="/docs.css">' : ''}
         <path class="dark" d="M18 11A8 8 0 1 1 9 2a7 7 0 0 0 9 9Z"/>
         <path d="m26 8 4 4 4-4"/>
       </svg>
-      <select aria-label="Appearance">
+      <select aria-label="Appearance" autocomplete="off">
         <option value="system">System</option>
         <option value="light">Light</option>
         <option value="dark">Dark</option>
