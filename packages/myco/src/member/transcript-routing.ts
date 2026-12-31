@@ -87,8 +87,9 @@ export function assertMemberTranscriptDestination(file: string, route: MemberRou
   if (!matches || parts[0] !== deploymentKeyFor(pinned.serverUrl)) throw new TranscriptDestinationError('mismatch', 'Plugin transcript does not match the capture destination; held locally');
   if (pinned.projectId === null && route.projectId !== '') {
     const adoption = readPrivateJson<MemberRoutingIdentity>(path.join(scope, ADOPTION_FILE));
-    if (!adoption.ok) throw new TranscriptDestinationError('held', 'Pending plugin transcript has no matching Project adoption; held locally');
-    if (!sameRoutingIdentity(adoption.value, route)) throw new TranscriptDestinationError('mismatch', 'Pending plugin transcript has no matching Project adoption; held locally');
+    if (!adoption.ok || !sameRoutingIdentity(adoption.value, route)) {
+      throw new TranscriptDestinationError(adoption.ok ? 'mismatch' : 'held', 'Pending plugin transcript has no matching Project adoption; held locally');
+    }
   }
 }
 

@@ -148,7 +148,17 @@ function reportUnavailable(what: string, file: string, error: unknown): void {
   reportSkippedPrivateFile(what, file, { reason: 'unavailable', detail: error instanceof Error ? error.message : String(error) });
 }
 
-export const writeMeta = (dir: string, meta: PendingMeta): void => writePrivateFileAtomic(path.join(dir, META_FILE), `${JSON.stringify(meta)}\n`);
+const writeRecord = (file: string, value: object): void => writePrivateFileAtomic(file, `${JSON.stringify(value)}\n`);
+
+export const writeMeta = (dir: string, meta: PendingMeta): void => writeRecord(path.join(dir, META_FILE), meta);
+
+function notADirectory(dir: string): never {
+  throw new Error(`Pending capture directory unavailable: ${dir}`);
+}
+
+function invalid(what: string, file: string): never {
+  throw new Error(`${what} invalid: ${file}`);
+}
 
 /** What a file kept beside held capture holds; undefined where there is none. One that cannot be read is never taken for absent. */
 function readRecord<T>(what: string, file: string): T | null | undefined {
@@ -162,14 +172,13 @@ function readMeta(dir: string): PendingMeta | null {
   const file = path.join(dir, META_FILE);
   const value = readRecord<PendingMeta>('Pending capture metadata', file);
   if (value === undefined) return null;
-  const invalid = (): never => { throw new Error(`Pending capture metadata invalid: ${file}`); };
-  if (value === null || typeof value.root !== 'string' || !ROOT_KEY.test(value.rootKey) || typeof value.createdAt !== 'number') return invalid();
+  if (value === null || typeof value.root !== 'string' || !ROOT_KEY.test(value.rootKey) || typeof value.createdAt !== 'number') return invalid('Pending capture metadata', file);
   if (value.version === 1 && value.serverUrl === undefined && path.basename(dir) === value.rootKey && path.basename(path.dirname(dir)) === PENDING_DIRNAME) return value;
-  if (value.version !== META_VERSION || typeof value.serverUrl !== 'string') return invalid();
+  if (value.version !== META_VERSION || typeof value.serverUrl !== 'string') return invalid('Pending capture metadata', file);
   const valid = path.basename(dir) === value.rootKey && path.basename(path.dirname(dir)) === deploymentKeyFor(value.serverUrl)
     && path.basename(path.dirname(path.dirname(dir))) === PENDING_DIRNAME
     && value.serverUrl === normalizedServerUrl(value.serverUrl);
-  return valid ? value : invalid();
+  return valid ? value : invalid('Pending capture metadata', file);
 }
 
 function readDirectory(dir: string): string[] | null {
@@ -190,9 +199,9 @@ function readLegacyAssignment(file: string): LegacyAssignment | null {
   const value = readRecord<LegacyAssignment>('Legacy pending assignment', file);
   if (value === undefined) return null;
   if (value === null || !ROOT_KEY.test(value.rootKey) || typeof value.at !== 'number'
-    || typeof value.serverUrl !== 'string' || typeof value.projectId !== 'string') throw new Error(`Legacy pending assignment invalid: ${file}`);
+    || typeof value.serverUrl !== 'string' || typeof value.projectId !== 'string') invalid('Legacy pending assignment', file);
   const route = memberRoutingIdentity(value);
-  if (route.serverUrl !== value.serverUrl) throw new Error(`Legacy pending assignment invalid: ${file}`);
+  if (route.serverUrl !== value.serverUrl) invalid('Legacy pending assignment', file);
   return value;
 }
 
@@ -210,11 +219,8 @@ export function readHeldEnd(rootKey: string, mycoHome: string, serverUrl?: strin
   const file = endedPath(rootKey, mycoHome, serverUrl);
   const value = readRecord<HeldEnd>('Pending capture end', file);
   if (value === undefined) return null;
-  if (value?.held !== 'full' && value?.held !== 'expired') throw new Error(`Pending capture end invalid: ${file}`);
-  if (value.rootKey !== rootKey || typeof value.root !== 'string' || typeof value.at !== 'number') throw new Error(`Pending capture end invalid: ${file}`);
-  if (serverUrl === undefined) {
-    if (value.version !== 1 || value.serverUrl !== undefined) throw new Error(`Pending capture end invalid: ${file}`);
-  } else if (value.version !== META_VERSION || value.serverUrl !== normalizedServerUrl(serverUrl)) throw new Error(`Pending capture end invalid: ${file}`);
+  if (value === null || (value.held !== 'full' && value.held !== 'expired') || value.rootKey !== rootKey || typeof value.root !== 'string' || typeof value.at !== 'number'
+    || value.version !== (serverUrl === undefined ? 1 : META_VERSION) || value.serverUrl !== (serverUrl === undefined ? undefined : normalizedServerUrl(serverUrl))) return invalid('Pending capture end', file);
   if (value.memberId !== undefined && waitsForAnother(value.memberId, loginAt(value.serverUrl, mycoHome))) return null;
   return value;
 }
@@ -226,7 +232,7 @@ function recordHeldEnd(repo: { root: string; rootKey: string; serverUrl?: string
   ensureMemberDir(path.dirname(file), mycoHome);
   const end: HeldEnd = { version: repo.serverUrl === undefined ? 1 : META_VERSION, root: repo.root, rootKey: repo.rootKey,
     ...(repo.serverUrl === undefined ? {} : { serverUrl: normalizedServerUrl(repo.serverUrl) }), held, at: now, ...(memberId === undefined ? {} : { memberId }) };
-  writePrivateFileAtomic(file, `${JSON.stringify(end)}\n`);
+  writeRecord(file, end);
 }
 
 function clearHeldEnd(rootKey: string, mycoHome: string, serverUrl?: string): void {
@@ -258,7 +264,7 @@ function pendingLocations(mycoHome: string, ended = false, forRoot?: string, unr
     const directory = path.join(root, name);
     const parent = readPendingRoot(forRoot, name, directory, mycoHome, () => {
       const entry = lstatEntry(directory);
-      if (entry !== null && !entry.isDirectory()) throw new Error('Pending capture directory unavailable: ' + directory);
+      if (entry !== null && !entry.isDirectory()) notADirectory(directory);
       return entry;
     });
     if (parent == null) continue;
@@ -277,7 +283,7 @@ function pendingLocations(mycoHome: string, ended = false, forRoot?: string, unr
       if (!ended) {
         const entry = readPendingRoot(forRoot, rootKey, file, mycoHome, () => {
           const current = lstatEntry(file);
-          if (current !== null && !current.isDirectory()) throw new Error('Pending capture directory unavailable: ' + file);
+          if (current !== null && !current.isDirectory()) notADirectory(file);
           return current;
         });
         if (entry == null) continue;
@@ -320,7 +326,7 @@ function pendingPathsFor(rootKey: string, mycoHome: string): string[] {
   const add = (dir: string): void => {
     const entry = lstatEntry(dir);
     if (entry === null) return;
-    if (!entry.isDirectory()) throw new Error(`Pending capture directory unavailable: ${dir}`);
+    if (!entry.isDirectory()) notADirectory(dir);
     dirs.push(dir);
   };
   add(path.join(root, rootKey));
@@ -328,7 +334,7 @@ function pendingPathsFor(rootKey: string, mycoHome: string): string[] {
     const parent = path.join(root, name);
     const entry = lstatEntry(parent);
     if (entry === null) continue;
-    if (!entry.isDirectory()) throw new Error(`Pending capture directory unavailable: ${parent}`);
+    if (!entry.isDirectory()) notADirectory(parent);
     add(path.join(parent, rootKey));
   }
   return [...new Set(dirs)];
@@ -420,14 +426,14 @@ export function assignLegacyPending(
         const pinned: PendingMeta = { version: META_VERSION, root: meta.root, rootKey, serverUrl: identity.serverUrl, createdAt: meta.createdAt };
         writeMeta(temporary, pinned);
         const marker: LegacyAssignment = { ...identity, rootKey, at: opts.now };
-        writePrivateFileAtomic(path.join(temporary, ASSIGNMENT_MARKER_FILE), `${JSON.stringify(marker)}\n`);
+        writeRecord(path.join(temporary, ASSIGNMENT_MARKER_FILE), marker);
         fs.renameSync(temporary, destination);
       } finally {
         fs.rmSync(temporary, { recursive: true, force: true });
       }
     }
     const assigned: LegacyAssignment = { ...identity, rootKey, at: opts.now };
-    writePrivateFileAtomic(receiptFile, `${JSON.stringify(assigned)}\n`);
+    writeRecord(receiptFile, assigned);
     return true;
   });
 }
@@ -521,6 +527,9 @@ export interface HeldJoin {
 /** The remote of the one repository held capture came from; null where there is none, or more than one. */
 export const noted = ({ from }: PendingMeta): string | null => from === undefined || from === 'mixed' ? null : from.remote ?? null;
 
+/** Whether the folder held capture came from is gone, and its remote still tells its Project. */
+const isGone = (meta: PendingMeta): boolean => noted(meta) !== null && pathIsAbsent(meta.root);
+
 /** The repositories whose held capture still waits on their join, oldest first; expired capture is discarded on the way. */
 export function listHeldJoins(opts: { mycoHome: string; now: number }): HeldJoin[] {
   const root = pendingRoot(opts.mycoHome);
@@ -540,7 +549,7 @@ export function listHeldJoins(opts: { mycoHome: string; now: number }): HeldJoin
           const login = readDeploymentMembership(meta.serverUrl, opts.mycoHome);
           const clock = clockOf(meta, login?.memberId, login);
           const before = keptForAnother(meta.root, meta.createdAt, opts.mycoHome);
-          const gone = login !== null && !connected && !before && noted(meta) !== null && pathIsAbsent(meta.root);
+          const gone = login !== null && !connected && !before && isGone(meta);
           if (clock.answeringSince !== undefined && !connected && !gone) return;
           // Whoever's capture waits, the folder's join is asked for as the member signed in now.
           if (sessionsIn(heldSpool(dir, meta.serverUrl, opts.mycoHome)).length === 0) return;
@@ -649,7 +658,8 @@ function expirePath(dir: string, opts: { mycoHome: string; now: number }): boole
   if (path.dirname(dir) === pendingRoot(opts.mycoHome)) return false;
   if (readLegacyAssignment(path.join(dir, ASSIGNMENT_MARKER_FILE)) !== null) return false;
   const meta = readMeta(dir);
-  if (meta !== null) return expireHeld(dir, meta, opts);
+  // What was answered while its folder was there ends nothing before its remote was asked about.
+  if (meta !== null) return !(meta.answeringSince !== undefined && meta.looked === undefined && isGone(meta)) && expireHeld(dir, meta, opts);
   if (hasPendingCaptureAt(dir, opts.mycoHome)) return false;
   const entries = readDirectory(dir);
   if (entries === null) return false;
@@ -764,7 +774,7 @@ export function discardPending(rootKey: string, mycoHome: string): void {
       const parent = path.join(root, name);
       const entry = lstatEntry(parent);
       if (entry === null) continue;
-      if (!entry.isDirectory()) throw new Error(`Pending capture directory unavailable: ${parent}`);
+      if (!entry.isDirectory()) notADirectory(parent);
       const file = path.join(parent, `${rootKey}.ended.json`);
       assertMemberPathContained(file, mycoHome);
       fs.rmSync(file, { force: true });
@@ -936,7 +946,7 @@ export function withPendingForRoot<T>(root: string, serverUrl: string, mycoHome:
       assertMemberPathContained(dir, mycoHome);
       const entry = lstatEntry(dir);
       if (entry === null) return [];
-      if (!entry.isDirectory()) throw new Error('Pending capture directory unavailable: ' + dir);
+      if (!entry.isDirectory()) notADirectory(dir);
       taken = locked ? LifecycleLock.acquire(path.join(pendingRoot(mycoHome), '.' + rootKey + '.lock'), { command: 'myco member held migration' }) : null;
       if (taken !== null && !taken.acquired) return [];
       meta = pendingMetaWithCapture(dir, mycoHome);
@@ -1002,7 +1012,7 @@ function heldKeysForRoot(root: string, serverUrl: string, home: string): string[
     const dir = pendingDir(key, home, serverUrl);
     try {
       assertMemberPathContained(dir, home);
-      if (!fs.lstatSync(dir).isDirectory()) throw new Error('Pending capture directory unavailable');
+      if (!fs.lstatSync(dir).isDirectory()) notADirectory(dir);
       const metaFile = path.join(dir, META_FILE);
       const before = lstatEntry(metaFile) === null ? filesystemWitnesses([], [], [dir]) : filesystemWitnesses([], [metaFile]);
       witnesses.push(...before);

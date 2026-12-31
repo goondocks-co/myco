@@ -189,10 +189,10 @@ export async function settleConnection(entry: RegistryEntry, opts: { mycoHome: s
   return moved;
 }
 
-/** What an attempt runs with: `importNow` brings the past sessions in the attempt (by hand); the helper queues them. */
 /** Why nothing is decided of a repository until the Deployment says which folders this machine captures. */
 const FOLDERS_UNREAD = 'this machine’s capture folders have not been read';
 
+/** What an attempt runs with: `importNow` brings the past sessions in the attempt (by hand); the helper queues them. */
 type AttemptRun = MemberCliDeps & { mycoHome: string; now: () => number; importNow: boolean; idle?: true; refreshed?: Set<string>;
   /** The Project holding each remote, asked for once in a pass. */
   holders?: Map<string, DeploymentOutcome<HeldProject | null>> };

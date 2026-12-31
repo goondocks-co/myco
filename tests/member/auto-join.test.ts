@@ -461,12 +461,12 @@ describe('a clone outside the folders the machine captures', () => {
     expect([sessions(), held()]).toEqual([['sess-a', 'sess-b'].map((id) => ({ id, project: 'proj_1' })), []]);
   });
 
-  it('still sends what was held for a folder that was answered before it went, past the time an answer keeps it', async () => {
+  it.each(['a pass', 'no pass'])('still sends what was held for a folder that was answered before it went, past the time an answer keeps it, with %s between', async (between) => {
     const root = clone();
     await start(root, 'sess-a');
     await pass();
     fs.rmSync(root, { recursive: true });
-    await pass();
+    if (between === 'a pass') await pass();
     holds();
     await pass(Date.now() + PENDING_TTL_MS + 60_000);
     expect([sessions(), held()]).toEqual([[{ id: 'sess-a', project: 'proj_1' }], []]);
