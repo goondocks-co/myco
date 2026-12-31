@@ -20,7 +20,7 @@ import { rawBackfillPending } from '../db/raw/backfill.js';
  */
 import type { ServerEnv, ErrorClass } from './adapters.js';
 import { EVENT_PAGE_REWRITE_CONTINUE_MS } from './event-page-rewrite.js';
-import { DRAIN_STEP, EVENT_PAGE_REWRITE_JOB, jobAreaOf, jobsDueAt, RAW_RETENTION_JOB, SCHEDULE_STEP, SESSION_PACK_JOB, type TickWake } from './jobs.js';
+import { DRAIN_STEP, EVENT_PAGE_REWRITE_JOB, isHousekeeping, jobAreaOf, jobsDueAt, RAW_RETENTION_JOB, SCHEDULE_STEP, SESSION_PACK_JOB, type TickWake } from './jobs.js';
 import { JOB_IMPLEMENTATIONS, type JobOutcome } from './jobs-run.js';
 import { DEFAULT_DISPATCH_TIMEOUT_SECONDS, RUN_OVERRUN_MARGIN_MS } from './run-deadline.js';
 import { nextWakeDelayMs, resolvePowerState, type PowerAssertion, type PowerState, type PowerThresholds, type WakeIntervals } from './power.js';
@@ -65,7 +65,8 @@ export const CHAINED_WAKE_MS = 2_000;
 export const BACKLOG_CHAINED_WAKE_MS = 250;
 export const WAKE_JOB_STATEMENT_LIMIT = 800;
 export const WAKE_JOB_BLOB_LIMIT = 240;
-const PACK_RETIREMENT_ASSERTION = 'session-pack:retirement';
+/** How long housekeeping that found nothing to do rests on a clock's full wakes. */
+export const HOUSEKEEPING_REST_MS = 10 * 60_000;
 const ARCHIVE_JOBS = new Set(['storage-content-cleanup', RAW_RETENTION_JOB]);
 /** A missed archive gets a bounded run of fresh wakes before capture resumes ordinary admission. */
 const RAW_ARCHIVE_RESERVED_WAKES = 4;
@@ -93,7 +94,8 @@ export interface TickReport {
  * holding it there, and which jobs left work. A chained wake inside the cadence of the last full wake runs only the jobs
  * that left work (a backlog draining in back-to-back passes), and everything else waits for the next full wake, which
  * comes at the cadence as it would with no backlog at all. The sweeps, the leases, recovery, the schedule and every
- * other job therefore run no later than they would on a quiet Deployment. It is held in memory: a clock that loses it
+ * other job therefore run no later than they would on a quiet Deployment. Housekeeping that found nothing to do is the
+ * exception: it rests for `HOUSEKEEPING_REST_MS`. It is held in memory: a clock that loses it
  * runs every job on its next wake.
  */
 export interface TickPacer {
@@ -105,6 +107,8 @@ export interface TickPacer {
   draining: string[];
   /** The earliest continuation for each draining job. */
   drainAt?: Record<string, number>;
+  /** Until when each housekeeping job that found nothing to do is left out of full wakes. */
+  restUntil?: Record<string, number>;
   /** Dedicated archive wakes left after an ordinary wake denied the job a budget. */
   rawArchiveTurns?: number;
 }
@@ -237,46 +241,62 @@ async function drainAfterJobs(env: ServerEnv, now: number, state: PowerState, ou
   }
 }
 
+/** One assertion, while its condition holds. */
+const when = async (name: string, maxDepth: PowerState, holds: () => Promise<boolean>): Promise<PowerAssertion | null> =>
+  await holds() ? { name, maxDepth } : null;
+
+async function embeddingAssertion(env: ServerEnv, now: number): Promise<PowerAssertion | null> {
+  if (await embeddingKeepsAwake(env, now)) return { name: 'embedding:pending', maxDepth: 'idle' };
+  return when(EMBEDDING_SWEEP_ASSERTION, 'sleep', () => embeddingSweepPending(env, now));
+}
+
 /** What the engine itself asserts about the Deployment's depth: a run inside its bound keeps it no deeper than idle. A run past its bound holds nothing — its runtime is gone, and the sweep is what it needs. One existence read, whatever the count. */
 export async function engineAssertions(env: ServerEnv, now: number, telemetry?: TelemetryWork): Promise<PowerAssertion[]> {
-  const [inside, queued,budgetQueued] = await Promise.all([hasRunInsideBound(env.db, now, DEFAULT_DISPATCH_TIMEOUT_SECONDS, RUN_OVERRUN_MARGIN_MS), hasQueuedRun(env.db,'other'),hasQueuedRun(env.db,'budget')]);
-  const assertions: PowerAssertion[] = [];
-  if (isTelemetryWorkDue(telemetry ?? await telemetryWork(env.db), now)) assertions.push({ name: 'telemetry:due', maxDepth: 'sleep' });
-  if (await estimateRefreshDue(env.db,now)) assertions.push({name:'estimate:due',maxDepth:'sleep'});
-  if (await deviceReclamationPending(env.db, now)) assertions.push({ name: 'device:pending', maxDepth: 'sleep' });
-  if (await storageCleanupPending(env.db)) assertions.push({ name: 'storage-cleanup:pending', maxDepth: 'idle' });
-  if (await packRetirementPending(env.db)) assertions.push({ name: PACK_RETIREMENT_ASSERTION, maxDepth: 'sleep' });
-  if (await retiredRecordsPending(env.db)) assertions.push({ name: 'retired-records:pending', maxDepth: 'sleep' });
-  if (await rawBackfillPending(env.db)) assertions.push({ name: 'raw-provenance:pending', maxDepth: 'sleep' });
-  if (await searchBlobsDue(env.db, now)) assertions.push({ name: 'search:pending', maxDepth: 'active' });
-  if (await searchCheckAwaited(env.db, now)) assertions.push({ name: 'search-check:asked', maxDepth: 'idle' });
-  const backlog = await pendingPublication(env.db, now);
-  if (backlog.sessions > 0 && (backlog.state === 'building' || backlog.sessions > backlog.imported.sessions)) assertions.push({ name: 'transcript:pending', maxDepth: 'active' });
-  if (backlog.sessions > 0 && (backlog.state === 'building' || backlog.imported.sessions > 0)) assertions.push({ name: 'import:pending', maxDepth: 'idle' });
-  if (await embeddingKeepsAwake(env, now)) assertions.push({ name: 'embedding:pending', maxDepth: 'idle' });
-  else if (await embeddingSweepPending(env, now)) assertions.push({ name: EMBEDDING_SWEEP_ASSERTION, maxDepth: 'sleep' });
-  // Requested work that waits keeps the Deployment awake until it runs.
-  if (queued) assertions.push({ name: 'queue:pending', maxDepth: 'active' });
-  if (budgetQueued) assertions.push({ name: 'queue:budget', maxDepth: 'sleep' });
-  if (inside) assertions.push({ name: 'run:live', maxDepth: 'idle' });
-  // A configured backup that is due keeps the Deployment no deeper than sleep, where the job that admits it
-  // runs. An inactive Deployment therefore still takes its due attempt, and deep sleep still runs nothing.
-  if (await recoveryAttemptDue(env, now)) assertions.push({ name: 'recovery:due', maxDepth: 'sleep' });
-  // Staged payloads waiting to be released keep it there too, until the last of them has gone.
-  if (await stagingPruneDue(env)) assertions.push({ name: 'recovery:prune', maxDepth: 'sleep' });
-  // So does a producer hold nothing has settled: it defers deletion until the job that settles it runs.
-  if (await holdSettlementDue(env)) assertions.push({ name: 'recovery:hold', maxDepth: 'sleep' });
-  // A due store check holds it there as well, and stops holding once a run claims it: a run that fails consumes
-  // its interval as one that succeeds does, so a check that cannot succeed never keeps the Deployment awake. A
-  // maintenance record that cannot be read asserts nothing and is reported by name; every other job still runs,
-  // and the check's own job meets the same fault when its depth runs it.
-  try {
-    if (await anyMaintenanceDue(env, now)) assertions.push({ name: 'maintenance:due', maxDepth: 'sleep' });
-  } catch (err) {
-    emit({ kind: 'maintenance_due_failed', error_class: classify(err, env.platform?.classifyError) });
-  }
-  return assertions;
+  const backlog = pendingPublication(env.db, now);
+  const held = await Promise.all<PowerAssertion | null>([
+    when('telemetry:due', 'sleep', async () => isTelemetryWorkDue(telemetry ?? await telemetryWork(env.db), now)),
+    when('estimate:due', 'sleep', () => estimateRefreshDue(env.db, now)),
+    when('device:pending', 'sleep', () => deviceReclamationPending(env.db, now)),
+    when('storage-cleanup:pending', 'idle', () => storageCleanupPending(env.db)),
+    when('session-pack:retirement', 'sleep', () => packRetirementPending(env.db)),
+    when('retired-records:pending', 'sleep', () => retiredRecordsPending(env.db)),
+    when('raw-provenance:pending', 'sleep', () => rawBackfillPending(env.db)),
+    when('search:pending', 'active', () => searchBlobsDue(env.db, now)),
+    when('search-check:asked', 'idle', () => searchCheckAwaited(env.db, now)),
+    when('transcript:pending', 'active', async () => {
+      const { sessions, state, imported } = await backlog;
+      return sessions > 0 && (state === 'building' || sessions > imported.sessions);
+    }),
+    when('import:pending', 'idle', async () => {
+      const { sessions, state, imported } = await backlog;
+      return sessions > 0 && (state === 'building' || imported.sessions > 0);
+    }),
+    embeddingAssertion(env, now),
+    // Requested work that waits keeps the Deployment awake until it runs.
+    when('queue:pending', 'active', () => hasQueuedRun(env.db, 'other')),
+    when('queue:budget', 'sleep', () => hasQueuedRun(env.db, 'budget')),
+    when('run:live', 'idle', () => hasRunInsideBound(env.db, now, DEFAULT_DISPATCH_TIMEOUT_SECONDS, RUN_OVERRUN_MARGIN_MS)),
+    // A configured backup that is due keeps the Deployment no deeper than sleep, where the job that admits it
+    // runs. An inactive Deployment therefore still takes its due attempt, and deep sleep still runs nothing.
+    when('recovery:due', 'sleep', () => recoveryAttemptDue(env, now)),
+    // Staged payloads waiting to be released keep it there too, until the last of them has gone.
+    when('recovery:prune', 'sleep', () => stagingPruneDue(env)),
+    // So does a producer hold nothing has settled: it defers deletion until the job that settles it runs.
+    when('recovery:hold', 'sleep', () => holdSettlementDue(env)),
+    // A due store check holds it there as well, and stops holding once a run claims it: a run that fails consumes
+    // its interval as one that succeeds does, so a check that cannot succeed never keeps the Deployment awake. A
+    // maintenance record that cannot be read asserts nothing and is reported by name; every other job still runs,
+    // and the check's own job meets the same fault when its depth runs it.
+    when('maintenance:due', 'sleep', async () => {
+      try { return await anyMaintenanceDue(env, now); }
+      catch (err) { emit({ kind: 'maintenance_due_failed', error_class: classify(err, env.platform?.classifyError) }); return false; }
+    }),
+  ]);
+  return held.filter((assertion) => assertion !== null);
 }
+
+/** Housekeeping that worked and found nothing rests; one that changed, left or failed something runs on the next full wake. */
+const restsAfter = ({ name, changed, failed, more }: JobReport): boolean => isHousekeeping(name) && changed === 0 && failed === null && !more;
 
 function continuedJobs(now: number, reports: readonly JobReport[], retained: readonly string[] = [], previous: Record<string, number> = {}) {
   const drainAt = Object.fromEntries([
@@ -345,11 +365,15 @@ async function tickOnce(env: ServerEnv, now: number, options: TickOptions, outco
   }
   const last = await lastActivityAt(env.db);
   const idleMs = last === null ? null : Math.max(0, now - last);
-  const assertions = await engineAssertions(env, now, telemetry);
-  const resolved = resolvePowerState(idleMs ?? Number.POSITIVE_INFINITY, POWER_THRESHOLDS, assertions);
-  const retiringPacks = assertions.some(({ name }) => name === PACK_RETIREMENT_ASSERTION);
-  const jobsDue = jobsDueAt(resolved.state, options.wake ?? 'request')
-    .map(job => job.name).filter(name => name !== SESSION_PACK_JOB || retiringPacks);
+  const depth = (assertions: PowerAssertion[]) => resolvePowerState(idleMs ?? Number.POSITIVE_INFINITY, POWER_THRESHOLDS, assertions);
+  // Recent activity alone keeps the Deployment active, whatever is asserted.
+  const natural = depth([]);
+  const [resolved, retiringPacks] = await Promise.all([
+    natural.state === 'active' ? natural : engineAssertions(env, now, telemetry).then(depth),
+    packRetirementPending(env.db),
+  ]);
+  const due = jobsDueAt(resolved.state, options.wake ?? 'request').filter(({ name }) => name !== SESSION_PACK_JOB || retiringPacks);
+  const jobsDue = due.filter(({ name }) => (pacer?.restUntil?.[name] ?? 0) <= now).map(({ name }) => name);
   const { jobs, rawArchiveDeferred } = await runJobs(env, now, resolved.state, { jobs: jobsDue, telemetry, outcomes });
   if (!retiringPacks) outcomes.worked.add(SESSION_PACK_JOB);
 
@@ -382,6 +406,7 @@ async function tickOnce(env: ServerEnv, now: number, options: TickOptions, outco
   const nextWakeMs = cadence === null ? null : continuationDelay(now, cadence, continuation.drainAt, rawArchiveTurns);
   const backlog = await pendingPublication(env.db, now);
   if (pacer !== undefined) Object.assign(pacer, { fullAt: now, state: resolved.state, heldBy: resolved.heldBy,
-    idleMs, rawArchiveTurns, ...continuation });
+    idleMs, rawArchiveTurns, ...continuation,
+    restUntil: { ...pacer.restUntil, ...Object.fromEntries(jobs.filter(restsAfter).map(({ name }) => [name, now + HOUSEKEEPING_REST_MS])) } });
   return { state: resolved.state, heldBy: resolved.heldBy, drained, scheduled, idleMs, jobs, nextWakeMs, backlog, drainOnly: false };
 }

@@ -46,6 +46,11 @@ interface ServerJob {
   wake?: 'clock';
   /** Capture nudges may run this job inside the ordinary maintenance cadence. */
   onWorkWake?: true;
+  /**
+   * Nobody waits for this job, and its report says whether it changed or left anything. Once it finds nothing to do, a
+   * clock leaves it out of full wakes for a while. A job that walks on without reporting it is not housekeeping.
+   */
+  housekeeping?: true;
 }
 
 /** Which wake a tick is: the target's own clock, or one an owner asked for. */
@@ -99,18 +104,20 @@ export const SERVER_JOBS: readonly ServerJob[] = [
   { name: 'estimate-refresh', affects: 'figures', runsThrough: 'sleep', converges: 'each priced stage and execution profile has its own recent cost and exposure sample' },
   { name: 'learning-source-repair', affects: 'learning', runsThrough: 'sleep', onWorkWake: true, converges: 'every card and learning row with published source material has source activity independent of retry clocks, repaired in bounded pages' },
   { name: 'learning-deadlines', affects: 'learning', runsThrough: 'sleep', onWorkWake: true, converges: 'every session whose card or learning deadline has passed is ready, and every session with work past its source freshness window is aged, in bounded pages' },
-  { name: 'raw-provenance-backfill', affects: 'cleanup', runsThrough: 'sleep', converges: 'every historical raw reference and processed field has immutable provenance, through bounded checkpointed pages' },
+  { name: 'raw-provenance-backfill', affects: 'cleanup', runsThrough: 'sleep', housekeeping: true, converges: 'every historical raw reference and processed field has immutable provenance, through bounded checkpointed pages' },
   {
     name: 'agent-run-retention',
     affects: 'cleanup',
     runsThrough: 'sleep',
+    housekeeping: true,
     converges: 'no terminal, non-resumable agent run outlives the retention window, and its turns and reports go with it; a live or resumable run is never pruned; prompt answer diagnostics are kept for 30 days; expired context reservations are pruned',
   },
-  { name: 'run-hour-retention', affects: 'cleanup', runsThrough: 'sleep', converges: 'no hourly run count, finished-run fact, runner check-in or wait count on the Runs page outlives its 31-day window, and no daily total of a search check its 90 days' },
+  { name: 'run-hour-retention', affects: 'cleanup', runsThrough: 'sleep', housekeeping: true, converges: 'no hourly run count, finished-run fact, runner check-in or wait count on the Runs page outlives its 31-day window, and no daily total of a search check its 90 days' },
   {
     name: 'run-body-move',
     affects: 'cleanup',
     runsThrough: 'sleep',
+    housekeeping: true,
     converges: 'every settled large run instruction and report body lives in a verified immutable blob with its inline copy cleared by a fenced commit; a body with no verified copy stays on its row, is retried with backoff without holding the bodies behind it, and is shown to an administrator once it has failed for a day',
   },
   {
@@ -123,6 +130,7 @@ export const SERVER_JOBS: readonly ServerJob[] = [
     name: 'grant-expiry',
     affects: 'access',
     runsThrough: 'sleep',
+    housekeeping: true,
     converges: 'no External Agent grant past its expiry is left live: each is ended at the instant it expired and named as expired, and every row, agent and attribution survives',
   },
   { name: 'search-index', affects: 'search', runsThrough: 'idle', onWorkWake: true, converges: 'every referenced text blob has a complete full-text index' },
@@ -132,6 +140,7 @@ export const SERVER_JOBS: readonly ServerJob[] = [
     name: 'invite-expiry',
     affects: 'access',
     runsThrough: 'sleep',
+    housekeeping: true,
     converges: 'expired undecided device requests are reclaimed; finished enrollment and identity link authorities, link receipts and decided requests obey retention; no sealed credential is kept under a name no slot admits; decision audits and live authorities remain',
   },
   { name: 'publication-dependency-inspection', affects: 'conversations', runsThrough: 'idle', onWorkWake: true, converges: 'every queued publication prompt dependency is inspected for a cycle through bounded checkpointed walks; a cycle reports and frees its child, and a long graph stays pending rather than silently complete' },
@@ -175,6 +184,7 @@ export const SERVER_JOBS: readonly ServerJob[] = [
     name: STAGING_RETENTION_JOB,
     affects: 'backups',
     runsThrough: 'sleep',
+    housekeeping: true,
     wake: 'clock',
     converges: 'a Deployment keeps the newest complete stagings its "Full recovery copies to keep" setting names and the newest failed one, and holds the staged payload of no other settled attempt: every file of each released staging is gone from the staging store, and each attempt keeps a tombstone carrying its hold token, its start and its refusal so a settled token still admits nothing and the cadence still reads its own history. Nothing advancing, nothing resting unconfirmed, nothing downloaded-only and nothing carrying a hold this Deployment holds open is ever released, and a store that refuses a delete leaves the staging and its cursors for the next pass',
   },
@@ -197,6 +207,7 @@ export const SERVER_JOBS: readonly ServerJob[] = [
     name: 'database-optimize',
     affects: 'checks',
     runsThrough: 'sleep',
+    housekeeping: true,
     wake: 'clock',
     converges: 'a Deployment whose owner turned automatic optimize on at an interval has had the store\'s query-planner statistics refreshed by its own target\'s optimize at least once per interval since the last run started, and the outcome of the latest run is recorded under its run id; a check this target does not support, one that is not configured, and one still running runs nothing',
   },
@@ -204,6 +215,7 @@ export const SERVER_JOBS: readonly ServerJob[] = [
     name: 'database-integrity-check',
     affects: 'checks',
     runsThrough: 'sleep',
+    housekeeping: true,
     wake: 'clock',
     converges: 'a Deployment whose owner turned automatic integrity checking on at an interval has had its store checked by its own target\'s integrity and foreign key checks at least once per interval since the last run started, and the findings or the named failure of the latest run are recorded under its run id; a check this target does not support, one that is not configured, and one still running runs nothing',
   },
@@ -237,6 +249,7 @@ export const SERVER_JOBS: readonly ServerJob[] = [
     name: RETIRED_RECORDS_JOB,
     affects: 'cleanup',
     runsThrough: 'sleep',
+    housekeeping: true,
     converges: 'every transcript piece an earlier server archived is again its one transcript_segments row, no proof of a retired session view remains, and the objects only those records held go through the release queue',
   },
   // Release provenance
@@ -250,6 +263,7 @@ export const SERVER_JOBS: readonly ServerJob[] = [
     name: EVENT_PAGE_REWRITE_JOB,
     affects: 'cleanup',
     runsThrough: 'idle',
+    housekeeping: true,
     converges: 'old event ranges below the raw retention window plus grace are rewritten in place in ascending rowid order, returning space to the database while preserving every row and rowid; an open recovery hold or a held raw retention policy pauses the walk',
   },
   { name: SEARCH_CHECK_JOB, affects: 'search', runsThrough: 'idle', onWorkWake: true, converges: 'every project that keeps questions for its search has had each one asked through that search once a day, and again when someone asked; a few questions a wake, each place kept as it is found, waiting while the project cannot be searched by meaning' },
@@ -294,6 +308,8 @@ export function jobDispatchesAt(jobName: string, state: PowerState): boolean {
   const job = JOB_BY_NAME.get(jobName);
   return job !== undefined && POWER_STATE_DEPTH[state] <= POWER_STATE_DEPTH[job.dispatchThrough ?? job.runsThrough];
 }
+
+export const isHousekeeping = (jobName: string): boolean => JOB_BY_NAME.get(jobName)?.housekeeping === true;
 
 /** Every job due at this state on this wake, in declaration order. A job that names its wake runs on that wake alone. */
 export function jobsDueAt(state: PowerState, wake: TickWake): readonly ServerJob[] {
