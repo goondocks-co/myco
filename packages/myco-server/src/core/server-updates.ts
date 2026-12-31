@@ -36,6 +36,24 @@ const byHand = async (env: ServerEnv, requested: string): Promise<UpdateConflict
   nextStep: targetedStep(SERVER_UPDATE_STEPS.manual_update, operatorTarget(env)),
 });
 
+/** Asks for an update to `target`, under `id` where the server itself names the request. */
+export async function requestUpdate({ env, memberId, now }: ServerAdministrator, target: UpdateTarget, id?: string) {
+  if (env.canUpdateServer?.() === false) return byHand(env, target.release);
+  const held = await observeOperator(env.db);
+  if (!held) return conflict('no_operator', SERVER_RELEASE, target.release, (await serverUpdatePolicy(env.db)).channel);
+  const serving = held.servingRelease;
+  const channel = serverChannel(serving, held.configuredChannel);
+  const refuse = (cause: UpdateConflict['cause']) => conflict(cause, serving, target.release, channel);
+  if (SERVER_RELEASE !== 'source' && serving !== SERVER_RELEASE) return refuse('serving_mismatch');
+  if (target.channel !== channel) return refuse('wrong_channel');
+  const eligibility = updateEligibility(target.release, serving, channel);
+  if (eligibility !== 'newer' && eligibility !== 'equal') return refuse(eligibility);
+  const receipt = await requestServerUpdate(env.db, memberId, now, target, held, id);
+  if (receipt) return receipt;
+  const state = (await readServerUpdates(env.db, now)).lastRequest?.state;
+  return refuse(state === 'pending' || state === 'accepted' ? 'request_open' : 'observation_changed');
+}
+
 export const serverUpdates = {
   async serverUpdate({ env, now }: ServerAdministrator): Promise<ServerUpdateState> {
     const snapshot = await settingsSnapshot(env.db);
@@ -56,22 +74,7 @@ export const serverUpdates = {
     if (env.canUpdateServer?.() === false) return byHand(env, SERVER_RELEASE);
     return await askLook(env.db, now) ?? conflict('no_operator', SERVER_RELEASE, SERVER_RELEASE, (await serverUpdatePolicy(env.db)).channel);
   },
-  async requestUpdate({ env, memberId, now }: ServerAdministrator, target: UpdateTarget) {
-    if (env.canUpdateServer?.() === false) return byHand(env, target.release);
-    const held = await observeOperator(env.db);
-    if (!held) return conflict('no_operator', SERVER_RELEASE, target.release, (await serverUpdatePolicy(env.db)).channel);
-    const serving = held.servingRelease;
-    const channel = serverChannel(serving, held.configuredChannel);
-    const refuse = (cause: UpdateConflict['cause']) => conflict(cause, serving, target.release, channel);
-    if (SERVER_RELEASE !== 'source' && serving !== SERVER_RELEASE) return refuse('serving_mismatch');
-    if (target.channel !== channel) return refuse('wrong_channel');
-    const eligibility = updateEligibility(target.release, serving, channel);
-    if (eligibility !== 'newer' && eligibility !== 'equal') return refuse(eligibility);
-    const receipt = await requestServerUpdate(env.db, memberId, now, target, held);
-    if (receipt) return receipt;
-    const state = (await readServerUpdates(env.db, now)).lastRequest?.state;
-    return refuse(state === 'pending' || state === 'accepted' ? 'request_open' : 'observation_changed');
-  },
+  requestUpdate: (administrator: ServerAdministrator, target: UpdateTarget) => requestUpdate(administrator, target),
   async cancelUpdate({ env, memberId, now }: ServerAdministrator, id: string) {
     return await cancelServerUpdate(env.db, memberId, now, id)
       ?? conflict('not_pending', SERVER_RELEASE, id, (await serverUpdatePolicy(env.db)).channel);

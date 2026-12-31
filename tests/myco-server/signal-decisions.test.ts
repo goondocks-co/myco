@@ -132,15 +132,44 @@ it('starts nothing while it cannot be read whether the approved repair still run
   expect(sqlite.query("SELECT COUNT(*) AS n FROM agent_runs WHERE status IN ('queued','running','pending')").get()).toEqual({ n: 1 });
 });
 
-it('asks again when a repair never said that it started', async () => {
-  const { sqlite, ask, signal, decide } = deployment();
-  await decide('approve');
-  sqlite.run("UPDATE signal_decisions SET ref='starting'");
-  expect(await signal()).toMatchObject({ standing: 'repairing' });
+it('follows a repair whose start went unanswered, and asks again where nothing was started', async () => {
+  const minutesLater = (f: ReturnType<typeof deployment>) => f.sqlite.run('UPDATE signal_decisions SET decided_at=decided_at-120000');
+  const interrupted = async (when: 'before' | 'after') => {
+    const f = deployment(), store = f.env.MYCO_DB;
+    f.env.MYCO_DB = failingStatement(store, 'runs.queueRecordWrite', { when }).store as never;
+    expect((await f.decide('approve')).status).toBe(503);
+    f.env.MYCO_DB = store;
+    expect(await f.signal()).toMatchObject({ standing: 'repairing' });
+    return f;
+  };
+  const started = await interrupted('after');
+  minutesLater(started);
+  expect(await started.signal()).toMatchObject({ standing: 'repairing', decision: { outcome: 'running' } });
+  expect((await started.decide('approve')).body.refused).toBe('not_offered');
+  expect(started.sqlite.query("SELECT COUNT(*) AS n FROM agent_runs WHERE status='queued'").get()).toEqual({ n: 1 });
+
+  const nothing = await interrupted('before');
   // Nothing stored changes when it is given up, so a page that shows it reads again by then.
-  for (const path of ['/api/signals', '/api/signals/decisions']) expect((await ask(path)).body.readAgainAt).toBeLessThan(Date.now() + 90_000);
-  sqlite.run('UPDATE signal_decisions SET decided_at=decided_at-120000');
-  expect(await signal()).toMatchObject({ standing: 'needs_person', decision: { outcome: 'unknown' } });
+  for (const path of ['/api/signals', '/api/signals/decisions']) expect((await nothing.ask(path)).body.readAgainAt).toBeLessThan(Date.now() + 90_000);
+  minutesLater(nothing);
+  expect(await nothing.signal()).toMatchObject({ standing: 'needs_person', decision: { outcome: 'unknown' } });
+});
+
+it('follows the store check and the update a person approved', async () => {
+  const f = deployment(), now = Date.now();
+  f.sqlite.run('INSERT OR REPLACE INTO schema_meta(key,value) VALUES(?,?)', ['maintenance.optimize', JSON.stringify({ runId: 'old', check: 'optimize', trigger: 'owner', state: 'failed', startedAt: now - HOUR, claimExpiresAt: null,
+    holder: null, finishedAt: now - HOUR, errorClass: 'db', findings: [], findingsOmitted: 0, measurements: [], powerState: null })]);
+  f.sqlite.run("INSERT INTO server_operator(id,machine_id,member_id,bound_at,generation,fingerprint,serving_version,serving_release) VALUES(1,'machine_a','mem_a',0,'first','proof_a','v1','2.0.0')");
+  f.sqlite.run(`INSERT INTO server_update_requests(id,protocol,release,channel,requested_at,policy_revision,state,attempt,predecessor,accepted_at,result,reason,next_step)
+    VALUES('u1',1,'99.0.0','stable',1,0,'settled','a1','v1',1,'failed','it stopped','Try again.')`);
+  for (const kind of ['store_check', 'server_update']) {
+    const shown = ((await f.ask('/api/signals')).body as SignalsAnswer).items.find((item) => item.kind === kind)!;
+    expect(await f.ask('/api/signals/decisions', { kind, key: shown.key, seen: shown.seen, choice: 'approve' })).toMatchObject({ status: 200 });
+  }
+  // By then, one whose repair cannot be found reads as unknown.
+  f.sqlite.run('UPDATE signal_decisions SET decided_at=decided_at-120000');
+  const outcomes = Object.fromEntries((await f.decided()).map(({ facts, outcome }) => ['check' in facts ? 'check' : 'update', outcome]));
+  expect(outcomes).toEqual({ check: 'worked', update: 'running' });
 });
 
 it('tells what was left alone again when it is a new occurrence, or worse', () => {

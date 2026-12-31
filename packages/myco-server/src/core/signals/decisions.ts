@@ -51,8 +51,8 @@ const mayDecide = <K extends SignalKind>({ whose }: SignalDeclaration<K>, facts:
 
 /**
  * Takes one decision about what the person was told (`seen`), while it is the next one about its signal: of two people who decide at once one does and the other
- * is told. Turning work off is one commit with its record. A repair is recorded before it starts, so nothing is ever
- * started that is not on record.
+ * is told. Turning work off is one commit with its record. A repair is recorded before it starts, with the reference it
+ * will have, so nothing is ever started that is not on record and followed.
  */
 export async function decide<K extends SignalKind>(by: Decider, { kind, key, seen, choice }: { kind: K; key: string; seen: string; choice: SignalChoice }, own: DecidesFor = null): Promise<{ id: string } | Refusal> {
   const { env, env: { db }, memberId, now } = by, declared: SignalDeclaration<K> = SIGNALS[kind];
@@ -72,14 +72,15 @@ export async function decide<K extends SignalKind>(by: Decider, { kind, key, see
     if (written === null) return DECIDED;
     return written.applied ? { id } : { refused: 'not_done', message: 'The switch changed meanwhile, so nothing was done. Look at it again.' };
   }
-  if (!await keepDecision(db, row(choice === 'approve' ? STARTING : null), after)) return DECIDED;
-  if (choice === 'leave') return { id };
-  const done = await declared.approve!.run(by, facts);
-  if ('refused' in done) {
+  if (choice === 'leave') return await keepDecision(db, row(null), after) ? { id } : DECIDED;
+  const { repair } = declared.approve!, ref = repair.ref?.(facts, id);
+  if (!await keepDecision(db, row(ref ?? STARTING), after)) return DECIDED;
+  const not = await repair.run(by, facts, id);
+  if (not !== null) {
     await dropDecision(db, id);
-    return { refused: 'not_done', message: done.refused };
+    return { refused: 'not_done', message: not.refused };
   }
-  await settleDecision(db, id, done.ref);
+  if (ref === undefined) await settleDecision(db, id);
   return { id };
 }
 

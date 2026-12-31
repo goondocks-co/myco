@@ -9,13 +9,13 @@ export interface DecisionRow {
   facts: Record<string, unknown>;
   choice: SignalChoice;
   /**
-   * What the decision did: the repair a yes started, by which its owner says how it went, or the revision a switch was left
-   * at. `STARTING` until that is known, and null where there is nothing to look up.
+   * What the decision did: the repair a yes starts, by which its owner says how it went, or the revision a switch was left
+   * at. Null where there is nothing to look up, and `STARTING` while such a repair is not done yet.
    */
   ref: string | null;
   at: number; by: string; undoneAt: number | null;
 }
-/** The reference of a decision whose repair has not answered yet. */
+/** The reference of a decision whose repair nobody answers for, until it is done. */
 export const STARTING = 'starting';
 type Stored = Omit<DecisionRow, 'facts'> & { facts: string };
 
@@ -68,11 +68,11 @@ const isKept = assertion<[id: string]>({ name: 'signalDecisions.isKept', refusal
 /** Keeps a decision in the same commit as the change it makes, which stands or falls with it. */
 export const keptWith = (decision: NewDecision, after: string | null): Bound[] => [kept(decision, after), isKept.bind(decision.id)];
 
-const settle = write<[id: string, ref: string | null]>({ name: 'signalDecisions.settle', sql: `UPDATE signal_decisions SET ref=?2 WHERE id=?1 AND ref='${STARTING}'` });
-/** Records what the decision did, once it is done. */
-export const settleDecision = async (db: RelationalStore, id: string, ref: string | null): Promise<void> => { await commit(db, settle.bind(id, ref)); };
+const settle = write<[id: string]>({ name: 'signalDecisions.settle', sql: `UPDATE signal_decisions SET ref=NULL WHERE id=?1 AND ref='${STARTING}'` });
+/** Records that a repair nobody answers for is done. */
+export const settleDecision = async (db: RelationalStore, id: string): Promise<void> => { await commit(db, settle.bind(id)); };
 
-const drop = write<[id: string]>({ name: 'signalDecisions.drop', sql: `DELETE FROM signal_decisions WHERE id=?1 AND ref='${STARTING}'` });
+const drop = write<[id: string]>({ name: 'signalDecisions.drop', sql: 'DELETE FROM signal_decisions WHERE id=?1' });
 /** Forgets a decision whose repair was refused, so nothing came of it. */
 export const dropDecision = async (db: RelationalStore, id: string): Promise<void> => { await commit(db, drop.bind(id)); };
 

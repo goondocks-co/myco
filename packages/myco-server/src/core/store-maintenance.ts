@@ -336,7 +336,7 @@ async function finishRun(env: ServerEnv, port: StoreMaintenancePort, records: Ma
  */
 export async function runMaintenance(
   env: ServerEnv, check: MaintenanceCheck, trigger: MaintenanceTrigger, now: number,
-  options: { powerState?: PowerState; clock?: () => number; records?: MaintenanceRecords } = {},
+  options: { powerState?: PowerState; clock?: () => number; records?: MaintenanceRecords; runId?: string } = {},
 ): Promise<RunAnswer> {
   const port = env.storeMaintenance;
   if (port === undefined) return { outcome: 'refused', refusal: 'unsupported', reason: 'this server cannot run store checks' };
@@ -360,7 +360,7 @@ export async function runMaintenance(
     const records = options.records ?? maintenanceRecords(env.db);
     const claimedAt = clock();
     const record: MaintenanceOutcome = {
-      runId: crypto.randomUUID(), check, trigger, state: 'running', startedAt: now,
+      runId: options.runId ?? crypto.randomUUID(), check, trigger, state: 'running', startedAt: now,
       claimExpiresAt: exclusivity.kind === 'platform-limit'
         ? claimedAt + (exclusivity.statements[check] + RECORD_STATEMENTS[check] + CLAIM_STATEMENTS + MAINTENANCE_COMPLETION_STATEMENTS) * exclusivity.statementLimitMs
         : null,

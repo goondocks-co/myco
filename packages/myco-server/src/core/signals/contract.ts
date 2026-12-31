@@ -12,7 +12,7 @@
 import type { HealthLine, SignalFacts, SignalKind, SignalStep, SignalTone } from '@goondocks/myco-shared/signals';
 import type { ProjectKey } from '../../read/scope.js';
 import type { SignalReads } from './reads.js';
-import type { Decider, Started } from './repairs.js';
+import type { Repair } from './repairs.js';
 
 /**
  * Myco's own repair of a signal, with when it is handed to a person although it may go on. The part that owns the repair
@@ -49,7 +49,7 @@ export interface SignalChoices<K extends SignalKind> {
   /** The other facts a decision keeps, for `worse` and `turnsOff` to read. A decision is refused once one of them changed, so whatever tells a new occurrence belongs here. */
   keeps?: ReadonlyArray<FactOf<K>>;
   /** What Myco does on a yes. It is offered where `offered` says so, and always where it is not said. */
-  approve?: { offered?(facts: SignalFacts[K]): boolean; run(by: Decider, facts: SignalFacts[K]): Promise<Started> };
+  approve?: { offered?(facts: SignalFacts[K]): boolean; repair: Repair<SignalFacts[K]> };
   /**
    * It may be left as it is. It is told again once `worse` says so, from its facts now, the ones the decision kept and when
    * that was made: it grew, or it ended in between and this is a new occurrence.
