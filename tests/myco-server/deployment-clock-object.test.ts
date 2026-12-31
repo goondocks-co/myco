@@ -7,7 +7,8 @@
  */
 import { expect, it } from 'bun:test';
 import { DeploymentClock } from '@myco-server-worker/platform/cloudflare/deployment-clock.js';
-import { type TickReport } from '@myco-server-worker/core/tick.js';
+import { WAKE_INTERVALS, type TickReport } from '@myco-server-worker/core/tick.js';
+import { sqliteEnv } from './helpers/fixtures.js';
 
 /** The alarm and waitUntil a Durable Object is given, held where a test can read them. */
 function state() {
@@ -99,4 +100,46 @@ it('holds a tick during an export without reading the database, then resumes onc
   exporting = false;
   expect(await clock.wake()).toMatchObject({ ticked: true });
   expect({ ticks, reads }).toEqual({ ticks: 1, reads: 0 });
+});
+
+it('keeps its cadence while the platform discards the object between wakes, and runs everything after a failure or an update', async () => {
+  const held = state(), fixture = sqliteEnv(), realNow = Date.now;
+  let now = realNow(), fails = false;
+  /** One alarm on an object the platform has just built again: whether it ran every job due. */
+  const alarm = async () => {
+    let full: boolean | undefined;
+    class RebuiltClock extends DeploymentClock {
+      protected override clockEnv() { return fixture.serverEnv; }
+      protected override async tick(at: number): Promise<TickReport> {
+        if (fails) throw new Error('fixture tick failure');
+        const report = await super.tick(at);
+        full = !report.drainOnly;
+        return report;
+      }
+    }
+    const clock = new RebuiltClock(held.ctx as never, {} as never);
+    Object.assign(clock, { ctx: held.ctx, env: {} });
+    await clock.alarm();
+    return full;
+  };
+  Date.now = () => now;
+  try {
+    fixture.sqlite.run("INSERT OR REPLACE INTO schema_meta(key,value) VALUES('last_request_at',?)", [String(now)]);
+    expect(await alarm()).toBe(true);
+    now += WAKE_INTERVALS.activeMs / 2;
+    expect(await alarm()).toBe(false);
+    now += WAKE_INTERVALS.activeMs / 2;
+    expect(await alarm()).toBe(true);
+
+    now += 1_000;
+    fails = true;
+    expect(await alarm()).toBeUndefined();
+    fails = false;
+    now = held.alarm()!;
+    expect(await alarm()).toBe(true);
+
+    now += 1_000;
+    await held.ctx.storage.put('tick-pacer', { ...await held.ctx.storage.get<object>('tick-pacer'), release: 'another' });
+    expect(await alarm()).toBe(true);
+  } finally { Date.now = realNow; fixture.sqlite.close(); }
 });

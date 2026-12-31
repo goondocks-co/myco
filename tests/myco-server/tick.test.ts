@@ -165,6 +165,15 @@ describe('a clock\'s chained wakes (#1510)', () => {
     expect(pacer.fullAt).toBe(NOW);
   });
 
+  it('goes to rest while a deleted session still says that it is due', async () => {
+    const f = fixture();
+    f.seedSession('gone', NOW - DAY);
+    f.sqlite.run("INSERT INTO session_documents(project_id,session_id,state,generation,updated_at,due_at) VALUES('proj_1','gone','live',1,1,0)");
+    f.sqlite.run("INSERT INTO session_tombstones(project_id,session_id,created_at,created_by) VALUES('proj_1','gone',1,'mem_1')");
+    await runTick(f.env, NOW, { wake: 'clock' });
+    expect(await runTick(f.env, NOW + WAKE_INTERVALS.activeMs, { wake: 'clock' })).toMatchObject({ state: 'deep_sleep', heldBy: null });
+  });
+
   it('leaves housekeeping that found nothing to do out for a while, and runs it on every full wake while it changes something', async () => {
     const f = fixture();
     f.seedSession('s1', NOW - 60_000);

@@ -5,10 +5,12 @@ export interface DueSession { project_id: string; session_id: string; revision: 
 export const PUBLISH_BACKOFF_MIN_MS = 60_000;
 export const PUBLISH_BACKOFF_MAX_MS = 30 * 60_000;
 
+/** Rows `q` of `document_due` a pass takes: the first arguments are the capture class and now. A deleted session's is never taken. */
+export const DUE_SESSION = `q.imported=?1 AND q.due_at<=?2
+    AND NOT EXISTS (SELECT 1 FROM session_tombstones t WHERE (t.project_id,t.session_id)=(q.project_id,q.session_id))`;
 const due = read<[number, number, number], DueSession>({ name: 'publication.dueSessions', sql: `SELECT q.project_id,q.session_id,d.publication_input_revision AS revision,q.due_at
   FROM document_due q CROSS JOIN session_documents d ON (d.project_id,d.session_id)=(q.project_id,q.session_id)
-  WHERE q.imported=?1 AND q.due_at<=?2
-    AND NOT EXISTS (SELECT 1 FROM session_tombstones t WHERE (t.project_id,t.session_id)=(q.project_id,q.session_id))
+  WHERE ${DUE_SESSION}
   ORDER BY q.due_at,q.project_id,q.session_id LIMIT ?3` });
 const defer = write<[string, string, number, number]>({ name: 'publication.deferUnchangedInput', sql: `UPDATE session_documents
   SET due_at=?3+MIN(MAX(?3-updated_at,${PUBLISH_BACKOFF_MIN_MS}),${PUBLISH_BACKOFF_MAX_MS})
