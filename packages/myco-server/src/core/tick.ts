@@ -344,11 +344,12 @@ async function tickOnce(env: ServerEnv, now: number, options: TickOptions, outco
   const pacer = options.pacer;
   const telemetry = await telemetryWork(env.db);
   const failuresBefore = await failuresHeld(env);
+  // A wake that was asked for runs the jobs a request can be for at any depth, since a request can leave no activity.
+  const requested = options.workRequested ? jobsDueAt('active', options.wake ?? 'clock').filter(job => job.onWorkWake).map(job => job.name) : [];
   // Work arrived at a clock at rest: its next full wake comes at the active cadence, and sets the depth anew.
   if (options.workRequested && pacer?.state === 'sleep') pacer.state = 'active';
   if (drainOnlyAt(pacer, now) && !(pacer.heldBy === EMBEDDING_SWEEP_ASSERTION && await embeddingKeepsAwake(env, now))) {
     const workState = options.workRequested ? 'active' : pacer.state;
-    const requested = options.workRequested ? jobsDueAt(workState, options.wake ?? 'clock').filter(job => job.onWorkWake).map(job => job.name) : [];
     const due = [...new Set([...pacer.draining.filter((name) => (pacer.drainAt?.[name] ?? 0) <= now), ...requested])];
     const turnsLeft = pacer.rawArchiveTurns ?? 0;
     const archiveTurn = turnsLeft > 0 && due.includes(RAW_RETENTION_JOB);
@@ -376,13 +377,11 @@ async function tickOnce(env: ServerEnv, now: number, options: TickOptions, outco
   // Recent activity alone keeps the Deployment active, whatever is asserted.
   const natural = depth([]);
   const [resolved, retiringPacks] = await Promise.all([
-    natural.state === 'active' ? natural : engineAssertions(env, now, telemetry)
-      // A request for work brings the server up to where every job a request can be for runs, activity or not.
-      .then((held) => depth(options.workRequested ? [...held, { name: 'work:requested', maxDepth: 'idle' }] : held)),
+    natural.state === 'active' ? natural : engineAssertions(env, now, telemetry).then(depth),
     packRetirementPending(env.db),
   ]);
   const due = jobsDueAt(resolved.state, options.wake ?? 'request').filter(({ name }) => name !== SESSION_PACK_JOB || retiringPacks);
-  const jobsDue = due.filter(({ name }) => (pacer?.restUntil?.[name] ?? 0) <= now).map(({ name }) => name);
+  const jobsDue = [...new Set([...due.filter(({ name }) => (pacer?.restUntil?.[name] ?? 0) <= now).map(({ name }) => name), ...requested])];
   const { jobs, rawArchiveDeferred } = await runJobs(env, now, resolved.state, { jobs: jobsDue, telemetry, outcomes });
   if (!retiringPacks) outcomes.worked.add(SESSION_PACK_JOB);
 
