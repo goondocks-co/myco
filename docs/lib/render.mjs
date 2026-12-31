@@ -12,7 +12,10 @@ async function buildMd() {
   // (markdown-it's linkify treats .md, .sh, .ts, .io, etc. as valid TLDs).
   md.linkify.set({ fuzzyLink: false, fuzzyEmail: false, fuzzyIP: false });
   md.use(anchor, { tabIndex: false });
-  md.use(await Shiki({ theme: 'vesper' }));
+  md.use(await Shiki({
+    themes: { light: 'github-light', dark: 'vesper' },
+    defaultColor: 'light-dark()',
+  }));
   return md;
 }
 
