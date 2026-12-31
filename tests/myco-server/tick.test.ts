@@ -14,7 +14,7 @@ import {
 } from '@myco-server-worker/core/jobs-run.js';
 import { STALE_RUN_ERROR } from '@myco-server-worker/core/reader-codes.js';
 import { SERVER_JOBS, SESSION_PACK_JOB, TELEMETRY_JOB } from '@myco-server-worker/core/jobs.js';
-import { POWER_THRESHOLDS, runTick, tickPacer, WAKE_INTERVALS } from '@myco-server-worker/core/tick.js';
+import { HOUSEKEEPING_REST_MS, POWER_THRESHOLDS, runTick, tickPacer, WAKE_INTERVALS } from '@myco-server-worker/core/tick.js';
 import { readSignals } from '@myco-server-worker/core/signals/answer.js';
 import { JOB_FAILING_MS } from '@myco-server-worker/core/signals/declared/server.js';
 import { seedCredential } from './helpers/d1.js';
@@ -163,5 +163,22 @@ describe('a clock\'s chained wakes (#1510)', () => {
     expect(report.jobs.map((j) => j.name)).toContain('run-stale-sweep');
     expect(f.runRow('run_stale')!.status).toBe('failed');
     expect(pacer.fullAt).toBe(NOW);
+  });
+
+  it('leaves housekeeping that found nothing to do out for a while, and runs it on every full wake while it changes something', async () => {
+    const f = fixture();
+    f.seedSession('s1', NOW - 60_000);
+    f.seedRun({ id: 'run_old', completedAt: NOW - 400 * DAY });
+    const pacer = tickPacer();
+    const ran = async (now: number) => {
+      const names = (await runTick(f.env, now, { wake: 'clock', pacer })).jobs.map((job) => job.name);
+      return { retention: names.includes('agent-run-retention'), sweep: names.includes('run-stale-sweep') };
+    };
+    const minute = WAKE_INTERVALS.activeMs;
+    expect(await ran(NOW)).toEqual({ retention: true, sweep: true });
+    expect(f.runRow('run_old')).toBeNull();
+    expect(await ran(NOW + minute)).toEqual({ retention: true, sweep: true });
+    expect(await ran(NOW + 2 * minute)).toEqual({ retention: false, sweep: true });
+    expect(await ran(NOW + minute + HOUSEKEEPING_REST_MS)).toEqual({ retention: true, sweep: true });
   });
 });
