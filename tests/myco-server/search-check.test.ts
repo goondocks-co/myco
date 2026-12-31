@@ -99,6 +99,20 @@ it('waits while the project cannot be searched by meaning, records nothing by wo
   } finally { t.f.sqlite.close(); }
 });
 
+it('takes a check a person asked for before another project’s daily one, however long that has been due', async () => {
+  const t = await checked({ answer: 0.9 }, (f) => f.spore('answer', 'Renew the lease'));
+  try {
+    t.f.sqlite.run("INSERT INTO search_questions(project_id,id,question,answer_kind,answer_id,created_at) VALUES('search-b','q','What is due','spore','none',1)");
+    t.f.sqlite.run("INSERT INTO search_checks(project_id,due_at) VALUES('search-b',?)", [NOW - 3_600_000]);
+    await t.add('Renew the lease', 'answer');
+    await t.now();
+    await runSearchCheck(t.env, NOW);
+    expect(await t.read()).toMatchObject({ result: { first: 1 }, check: { state: 'idle' } });
+    await runSearchCheck(t.env, NOW);
+    expect(t.f.sqlite.query("SELECT started_at FROM search_checks WHERE project_id='search-b'").get()).toEqual({ started_at: NOW });
+  } finally { t.f.sqlite.close(); }
+});
+
 it('goes on past a question that cannot be asked, and counts it in no total', async () => {
   const t = await checked({ answer: 0.9 }, (f) => f.spore('answer', 'Renew it'));
   try {

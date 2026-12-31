@@ -81,6 +81,20 @@ it('decides about nothing but what the person was shown', async () => {
   expect((await decide('leave')).status).toBe(200);
 });
 
+it('starts no second repository repair from a page that has not seen the first one fail', async () => {
+  const { db, sqlite, ask } = deployment();
+  const fails = (id: string, at: number) => sqlite.run(`INSERT INTO agent_runs(project_id,id,agent_id,task,status,started_at,completed_at,error,error_code,run_context,dispatch_spec)
+    VALUES('proj_1',?,'myco-agent','canopy-map','failed',?,?,'the worker failed while driving the run (repository_unprepared)','repository_unprepared','{"repositoryFailureCode":"access_refused"}','{"actor":"clock"}')`, [id, at, at + 1]);
+  await settingsWriter(db).setLeaf('agent.scheduled_tasks_enabled', false, 'operator', Date.now());
+  fails('map_1', Date.now() - 2 * HOUR);
+  fails('map_2', Date.now() - HOUR);
+  const shown = ((await ask('/api/signals')).body as SignalsAnswer).items.find((item) => item.kind === 'repository_preparation_failed')!;
+  fails('map_3', Date.now() - 1_000);
+  const approve = await ask(`/api/signals/decisions${OF}`, { kind: shown.kind, key: shown.key, seen: shown.seen, choice: 'approve' });
+  expect(approve.body.refused).toBe('changed');
+  expect(sqlite.query("SELECT COUNT(*) AS n FROM agent_runs WHERE status IN ('queued','running','pending')").get()).toEqual({ n: 0 });
+});
+
 it('leaves a signal alone until it gets worse, or until the no is taken back', async () => {
   const { fails, ask, signal, decide, decided } = deployment();
   const left = await decide('leave');
