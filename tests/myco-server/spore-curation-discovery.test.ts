@@ -65,3 +65,21 @@ test('daily allowance admits first attempts while an existing group may retry be
     expect((await keep(f)).sort()).toEqual(['c', 'd']);
   } finally { f.sqlite.close(); }
 });
+
+test('a note that found no group rests for a day, and is searched at once when its vector changes', async () => {
+  const f = await fixture();
+  try {
+    await f.enable(); await f.add('alone'); await f.add('later', [0, 1], f.now + 1);
+    const minute = 60_000, revisit = () => f.sqlite.run('UPDATE spore_curation_changes SET revision=revision+1,dirty=1,pending_at=0');
+    const searched = async (now: number) => {
+      revisit(); f.visits.length = 0;
+      for (let wake = 0; wake < 3; wake++) await discoverSporeClusters(f.env, now);
+      return [...f.visits];
+    };
+    expect(await searched(f.now + minute)).toEqual(['alone', 'later']);
+    expect(await searched(f.now + 2 * minute)).toEqual([]);
+    f.sqlite.run("UPDATE embedding_receipts SET updated_at=? WHERE record_id='alone'", [f.now + 3 * minute]);
+    expect(await searched(f.now + 4 * minute)).toEqual(['alone']);
+    expect(await searched(f.now + 25 * 3_600_000)).toEqual(['alone', 'later']);
+  } finally { f.sqlite.close(); }
+});

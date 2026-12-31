@@ -117,17 +117,22 @@ export async function readCurationSeeds(db: RelationalStore, project: string, cu
   return recent.length === limit ? recent : [...recent, ...await page(cursor.history_at, cursor.history_id, limit - recent.length, cursor.priority_at)];
 }
 
-interface CurationSeedState { id: string; acked: number | null; receipt_id: string | null; updated_at: number | null; neighbor_mean: number | null; neighbor_std: number | null }
+export interface CurationSeedState {
+  id: string; acked: number | null; receipt_id: string | null; updated_at: number | null; neighbor_mean: number | null; neighbor_std: number | null;
+  /** The revision last searched without finding a group, and when. */
+  alone_revision: number | null; alone_at: number | null;
+}
 const seedStates = read<[project: string, modelKey: string, seeds: string], CurationSeedState>({
   name: 'curationDiscovery.seedStates',
   sql: `SELECT seed.value AS id,(SELECT a.revision FROM spore_curation_receipts a WHERE a.project_id=?1 AND a.spore_id=seed.value) AS acked,
-      r.id AS receipt_id,r.updated_at,r.neighbor_mean,r.neighbor_std
+      r.id AS receipt_id,r.updated_at,r.neighbor_mean,r.neighbor_std,k.revision AS alone_revision,k.considered_at AS alone_at
     FROM json_each(?3) seed
+    LEFT JOIN spore_curation_considerations k ON k.project_id=?1 AND k.spore_id=seed.value AND k.outcome='no_group'
     LEFT JOIN embedding_versions v ON v.project_id=?1 AND v.type='spore' AND v.record_id=seed.value
     LEFT JOIN embedding_receipts r INDEXED BY idx_embedding_receipts_source ON r.project_id=v.project_id AND r.model_key=?2 AND r.type=v.type AND r.record_id=v.record_id AND r.revision=v.revision AND r.ready=1`,
 });
 
-/** Each seed's curation receipt and ready vector, keyed by seed. */
+/** Each seed's curation receipt, ready vector and last search without a group, keyed by seed. */
 export async function readCurationSeedStates(db: RelationalStore, project: string, modelKey: string, seeds: readonly string[]): Promise<Map<string, CurationSeedState>> {
   if (seeds.length === 0) return new Map();
   return new Map((await rows(db, seedStates.bind(project, modelKey, JSON.stringify(seeds)))).map(state => [state.id, state]));
