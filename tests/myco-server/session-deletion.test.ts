@@ -11,6 +11,7 @@ import { tombstoneSession } from '@myco-server-worker/core/tombstones.js';
 import { advanceSessionDeletions, deletionProgress } from '@myco-server-worker/db/sessions/deletion.js';
 import { DELETION_PAGE } from '@myco-server-worker/db/sessions/deletion-phases.js';
 import { JOB_IMPLEMENTATIONS } from '@myco-server-worker/core/jobs-run.js';
+import { runTick, WAKE_INTERVALS } from '@myco-server-worker/core/tick.js';
 import { blobOnlyInDeletedSessions } from '@myco-server-worker/db/raw/resources.js';
 import { credentialEvents } from '@myco-server-worker/db/credentials/activity.js';
 import { machineActivity } from '@myco-server-worker/read/machines.js';
@@ -174,7 +175,7 @@ describe('the deletion job', () => {
     expect([count(e.sqlite, 'attachments'), count(e.sqlite, 'blobs')]).toEqual([0, 0]);
   });
 
-  it('pauses on a recovery hold, deleting nothing and recording nothing, and finishes once the hold is released', async () => {
+  it('pauses on a recovery hold, deleting nothing and recording nothing, and finishes once the hold is released, though nobody uses the server', async () => {
     const e = await rig();
     attach(e, 1, key(1));
     await accept(e);
@@ -189,7 +190,8 @@ describe('the deletion job', () => {
     expect(count(e.sqlite, 'blob_release_candidates')).toBe(0);
     expect((await stateOf(e))!.pausedBy).toBe('recovery_hold');
     expect(await releaseRecoveryHold(e.db, 'hold-1', NOW + 1, 'closed')).toBe(true);
-    await drainSessionDeletions(e.serverEnv, NOW + 1);
+    let now = NOW + 86_400_000;
+    while ((await runTick(e.serverEnv, now, { wake: 'clock' })).state !== 'deep_sleep') now += WAKE_INTERVALS.sleepMs;
     expect(job(e).state).toBe('complete');
     expect(count(e.sqlite, 'blobs')).toBe(0);
     expect((await stateOf(e))!.pausedBy).toBeNull();
