@@ -81,6 +81,6 @@ export function captureFoldersWords(serverUrl: string, mycoHome: string): string
   const { foldersKnown, autoJoinRoots } = machineAutoJoinLeaves(serverUrl, mycoHome);
   if (!foldersKnown) return `The folders this machine captures by itself could not be read from ${serverUrl}. Until they are, each repository waits, or run \`myco member join\` inside it.`;
   return autoJoinRoots.length > 0
-    ? `A git repository under ${autoJoinRoots.join(', ')} is captured by itself the first time an agent works in it. To keep one out, run \`myco member leave\` in it first.`
-    : `This machine captures no repository by itself: each waits in Needs you until you connect it, or run \`myco member join\` inside it. To name folders it should capture, ${CHANGE}.`;
+    ? `A git repository under ${autoJoinRoots.join(', ')} is captured by itself the first time an agent works in it, and so is a clone of a repository with a Project you are in, wherever it is. To keep one out, run \`myco member leave\` in it first.`
+    : `This machine captures a repository by itself only where you are in its Project. Any other waits in Needs you until you connect it, or run \`myco member join\` inside it. To name folders it should capture, ${CHANGE}.`;
 }

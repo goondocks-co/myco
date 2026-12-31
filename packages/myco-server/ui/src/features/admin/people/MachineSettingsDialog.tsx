@@ -59,8 +59,8 @@ const FIELDS: readonly FolderField[] = [
   {
     leaf: AUTO_JOIN_ROOTS_LEAF,
     title: 'Folders it captures',
-    note: 'A repository in one of these folders is captured as soon as an agent works in it, in the project that holds its remote or a new one. A repository anywhere else waits in Needs you until it’s connected.',
-    none: 'None: every repository waits in Needs you until it’s connected.',
+    note: 'A repository in one of these folders is captured as soon as an agent works in it, in the project that holds its remote or a new one. Anywhere else, a repository is captured only when you’re in the project that holds its remote. Any other waits in Needs you until it’s connected.',
+    none: 'None: a repository waits in Needs you until it’s connected, unless you’re in the project that holds its remote.',
     addLabel: 'Folder to capture',
     placeholder: '~/code',
     refusal: captureFolderRefusal,

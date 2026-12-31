@@ -40,7 +40,7 @@ import { recordedOwners, waitsForAnother, type Login, type Owner } from './sessi
 import { adoptPendingTranscript } from './transcript-routing.js';
 import { isRoutedSpoolNamespace } from './routing.js';
 import { rootKeyMatches, rootKeysFor } from './auto-join.js';
-import { keptForAnother } from './git-folders.js';
+import { keptForAnother, sameRemote, type HeldFrom } from './git-folders.js';
 
 export const PENDING_DIRNAME = 'pending';
 /** How long the Deployment answers that a repository does not join before its capture is discarded. */
@@ -52,6 +52,8 @@ export const PENDING_MAX_RECORDS = 2000;
 const META_FILE = 'pending.json';
 const ASSIGNMENT_FILE = 'assignment.json';
 const ASSIGNMENT_MARKER_FILE = 'legacy-assignment.json';
+/** How long after its Project was asked for the capture of a folder that is gone is asked about again. */
+const GONE_LOOK_MS = 6 * 60 * 60 * 1000;
 /** The least a member's running join clock is written down for. */
 const CLOCK_STEP_MS = 60 * 60 * 1000;
 const META_VERSION = 2;
@@ -65,10 +67,17 @@ export interface PendingMeta extends JoinClock {
   rootKey: string;
   serverUrl?: string;
   createdAt: number;
+  /** The repository everything held came from, or `mixed` once the folder held capture of more than one: whose Project it is, is then not known. */
+  from?: HeldFrom | 'mixed';
+  /** When its Project was last asked for with its folder gone, and the token it was asked under. */
+  looked?: { at: number; under?: string };
   generation?: string;
   /** The clocks of the sessions that name a member, by member; those on the record itself are for the sessions that name nobody. */
   members?: Record<string, JoinClock>;
 }
+
+/** A repository whose capture is held, and what its hook read of it as it began: the folder may be gone, or another's, by the time it appends. */
+export interface HeldRepository { root: string; rootKey: string; serverUrl?: string; from?: HeldFrom }
 
 /** What asking for a repository's join has come to, for one member's sessions or for those that name nobody. */
 interface JoinClock {
@@ -134,22 +143,42 @@ export function pendingDir(rootKey: string, mycoHome: string = resolveMycoHome()
     : path.join(pendingRoot(mycoHome), deploymentKeyFor(normalizedServerUrl(serverUrl)), rootKey);
 }
 
+/** Say that something held could not be read or written, and go on without it. */
+function reportUnavailable(what: string, file: string, error: unknown): void {
+  reportSkippedPrivateFile(what, file, { reason: 'unavailable', detail: error instanceof Error ? error.message : String(error) });
+}
+
+const writeRecord = (file: string, value: object): void => writePrivateFileAtomic(file, `${JSON.stringify(value)}\n`);
+
+export const writeMeta = (dir: string, meta: PendingMeta): void => writeRecord(path.join(dir, META_FILE), meta);
+
+function notADirectory(dir: string): never {
+  throw new Error(`Pending capture directory unavailable: ${dir}`);
+}
+
+function invalid(what: string, file: string): never {
+  throw new Error(`${what} invalid: ${file}`);
+}
+
+/** What a file kept beside held capture holds; undefined where there is none. One that cannot be read is never taken for absent. */
+function readRecord<T>(what: string, file: string): T | null | undefined {
+  const read = readPrivateJson<T>(file);
+  if (read.ok) return read.value;
+  if (read.reason === 'missing') return undefined;
+  throw new Error(`${what} unavailable (${read.reason}${read.detail ? `: ${read.detail}` : ''}): ${file}`);
+}
+
 function readMeta(dir: string): PendingMeta | null {
   const file = path.join(dir, META_FILE);
-  const read = readPrivateJson<PendingMeta>(file);
-  if (!read.ok) {
-    if (read.reason === 'missing') return null;
-    throw new Error(`Pending capture metadata unavailable (${read.reason}${read.detail ? `: ${read.detail}` : ''}): ${file}`);
-  }
-  const value = read.value;
-  const invalid = (): never => { throw new Error(`Pending capture metadata invalid: ${file}`); };
-  if (value === null || typeof value.root !== 'string' || !ROOT_KEY.test(value.rootKey) || typeof value.createdAt !== 'number') return invalid();
+  const value = readRecord<PendingMeta>('Pending capture metadata', file);
+  if (value === undefined) return null;
+  if (value === null || typeof value.root !== 'string' || !ROOT_KEY.test(value.rootKey) || typeof value.createdAt !== 'number') return invalid('Pending capture metadata', file);
   if (value.version === 1 && value.serverUrl === undefined && path.basename(dir) === value.rootKey && path.basename(path.dirname(dir)) === PENDING_DIRNAME) return value;
-  if (value.version !== META_VERSION || typeof value.serverUrl !== 'string') return invalid();
+  if (value.version !== META_VERSION || typeof value.serverUrl !== 'string') return invalid('Pending capture metadata', file);
   const valid = path.basename(dir) === value.rootKey && path.basename(path.dirname(dir)) === deploymentKeyFor(value.serverUrl)
     && path.basename(path.dirname(path.dirname(dir))) === PENDING_DIRNAME
     && value.serverUrl === normalizedServerUrl(value.serverUrl);
-  return valid ? value : invalid();
+  return valid ? value : invalid('Pending capture metadata', file);
 }
 
 function readDirectory(dir: string): string[] | null {
@@ -167,16 +196,12 @@ function lstatEntry(file: string): fs.Stats | null {
 }
 
 function readLegacyAssignment(file: string): LegacyAssignment | null {
-  const read = readPrivateJson<LegacyAssignment>(file);
-  if (!read.ok) {
-    if (read.reason === 'missing') return null;
-    throw new Error(`Legacy pending assignment unavailable (${read.reason}${read.detail ? `: ${read.detail}` : ''}): ${file}`);
-  }
-  const value = read.value;
+  const value = readRecord<LegacyAssignment>('Legacy pending assignment', file);
+  if (value === undefined) return null;
   if (value === null || !ROOT_KEY.test(value.rootKey) || typeof value.at !== 'number'
-    || typeof value.serverUrl !== 'string' || typeof value.projectId !== 'string') throw new Error(`Legacy pending assignment invalid: ${file}`);
+    || typeof value.serverUrl !== 'string' || typeof value.projectId !== 'string') invalid('Legacy pending assignment', file);
   const route = memberRoutingIdentity(value);
-  if (route.serverUrl !== value.serverUrl) throw new Error(`Legacy pending assignment invalid: ${file}`);
+  if (route.serverUrl !== value.serverUrl) invalid('Legacy pending assignment', file);
   return value;
 }
 
@@ -192,17 +217,10 @@ const endedPath = (rootKey: string, mycoHome: string, serverUrl?: string): strin
 /** Where the held capture of a repository ended for the login in use, or null while it is held or was never held. */
 export function readHeldEnd(rootKey: string, mycoHome: string, serverUrl?: string): HeldEnd | null {
   const file = endedPath(rootKey, mycoHome, serverUrl);
-  const read = readPrivateJson<HeldEnd>(file);
-  if (!read.ok) {
-    if (read.reason === 'missing') return null;
-    throw new Error(`Pending capture end unavailable (${read.reason}${read.detail ? `: ${read.detail}` : ''}): ${file}`);
-  }
-  const value = read.value;
-  if (value?.held !== 'full' && value?.held !== 'expired') throw new Error(`Pending capture end invalid: ${file}`);
-  if (value.rootKey !== rootKey || typeof value.root !== 'string' || typeof value.at !== 'number') throw new Error(`Pending capture end invalid: ${file}`);
-  if (serverUrl === undefined) {
-    if (value.version !== 1 || value.serverUrl !== undefined) throw new Error(`Pending capture end invalid: ${file}`);
-  } else if (value.version !== META_VERSION || value.serverUrl !== normalizedServerUrl(serverUrl)) throw new Error(`Pending capture end invalid: ${file}`);
+  const value = readRecord<HeldEnd>('Pending capture end', file);
+  if (value === undefined) return null;
+  if (value === null || (value.held !== 'full' && value.held !== 'expired') || value.rootKey !== rootKey || typeof value.root !== 'string' || typeof value.at !== 'number'
+    || value.version !== (serverUrl === undefined ? 1 : META_VERSION) || value.serverUrl !== (serverUrl === undefined ? undefined : normalizedServerUrl(serverUrl))) return invalid('Pending capture end', file);
   if (value.memberId !== undefined && waitsForAnother(value.memberId, loginAt(value.serverUrl, mycoHome))) return null;
   return value;
 }
@@ -214,7 +232,7 @@ function recordHeldEnd(repo: { root: string; rootKey: string; serverUrl?: string
   ensureMemberDir(path.dirname(file), mycoHome);
   const end: HeldEnd = { version: repo.serverUrl === undefined ? 1 : META_VERSION, root: repo.root, rootKey: repo.rootKey,
     ...(repo.serverUrl === undefined ? {} : { serverUrl: normalizedServerUrl(repo.serverUrl) }), held, at: now, ...(memberId === undefined ? {} : { memberId }) };
-  writePrivateFileAtomic(file, `${JSON.stringify(end)}\n`);
+  writeRecord(file, end);
 }
 
 function clearHeldEnd(rootKey: string, mycoHome: string, serverUrl?: string): void {
@@ -246,7 +264,7 @@ function pendingLocations(mycoHome: string, ended = false, forRoot?: string, unr
     const directory = path.join(root, name);
     const parent = readPendingRoot(forRoot, name, directory, mycoHome, () => {
       const entry = lstatEntry(directory);
-      if (entry !== null && !entry.isDirectory()) throw new Error('Pending capture directory unavailable: ' + directory);
+      if (entry !== null && !entry.isDirectory()) notADirectory(directory);
       return entry;
     });
     if (parent == null) continue;
@@ -265,7 +283,7 @@ function pendingLocations(mycoHome: string, ended = false, forRoot?: string, unr
       if (!ended) {
         const entry = readPendingRoot(forRoot, rootKey, file, mycoHome, () => {
           const current = lstatEntry(file);
-          if (current !== null && !current.isDirectory()) throw new Error('Pending capture directory unavailable: ' + file);
+          if (current !== null && !current.isDirectory()) notADirectory(file);
           return current;
         });
         if (entry == null) continue;
@@ -308,7 +326,7 @@ function pendingPathsFor(rootKey: string, mycoHome: string): string[] {
   const add = (dir: string): void => {
     const entry = lstatEntry(dir);
     if (entry === null) return;
-    if (!entry.isDirectory()) throw new Error(`Pending capture directory unavailable: ${dir}`);
+    if (!entry.isDirectory()) notADirectory(dir);
     dirs.push(dir);
   };
   add(path.join(root, rootKey));
@@ -316,7 +334,7 @@ function pendingPathsFor(rootKey: string, mycoHome: string): string[] {
     const parent = path.join(root, name);
     const entry = lstatEntry(parent);
     if (entry === null) continue;
-    if (!entry.isDirectory()) throw new Error(`Pending capture directory unavailable: ${parent}`);
+    if (!entry.isDirectory()) notADirectory(parent);
     add(path.join(parent, rootKey));
   }
   return [...new Set(dirs)];
@@ -326,7 +344,7 @@ function pendingPathsFor(rootKey: string, mycoHome: string): string[] {
  * The spool a repository's capture waits in, for a hook signed in as `login` to stage blobs and read session state
  * through; null where that member's capture is past the record cap, which is asked once for the whole hook. Nothing is written here: `appendPending` writes, under the repository's lock.
  */
-export function pendingSpool(repo: { root: string; rootKey: string; serverUrl?: string }, opts: { mycoHome: string; now: number; login: Login }): MemberSpool | null {
+export function pendingSpool(repo: HeldRepository, opts: { mycoHome: string; now: number; login: Login }): MemberSpool | null {
   // Stage and append use the same pinned destination even if the default changes between them.
   return withPendingLock(repo.rootKey, opts.mycoHome, () => {
     expireOne(repo.rootKey, { ...opts, serverUrl: repo.serverUrl });
@@ -338,7 +356,12 @@ export function pendingSpool(repo: { root: string; rootKey: string; serverUrl?: 
   });
 }
 
-function ensurePendingMeta(repo: { root: string; rootKey: string; serverUrl?: string }, opts: { mycoHome: string; now: number }): { dir: string; meta: PendingMeta } {
+/** What all of it is from, once capture `from` one more hook is held with what `was`. Another git folder is the same repository only where both name one remote. */
+function heldTogether(was: PendingMeta['from'], from: HeldFrom | undefined): PendingMeta['from'] {
+  return !from || !was || was === 'mixed' ? was : was.id === from.id && was.id !== null || sameRemote(was.remote, from.remote) ? from : 'mixed';
+}
+
+function ensurePendingMeta(repo: HeldRepository, opts: { mycoHome: string; now: number }): { dir: string; meta: PendingMeta } {
   const dir = pendingDir(repo.rootKey, opts.mycoHome, repo.serverUrl);
   ensureMemberDir(dir, opts.mycoHome);
   const held = readPrivateJson<PendingMeta>(path.join(dir, META_FILE));
@@ -349,13 +372,15 @@ function ensurePendingMeta(repo: { root: string; rootKey: string; serverUrl?: st
     }
     // One member's capture ended while another's stayed: this hook's is held again.
     if (readHeldEnd(repo.rootKey, opts.mycoHome, repo.serverUrl)?.held === 'expired') clearHeldEnd(repo.rootKey, opts.mycoHome, repo.serverUrl);
+    const from = heldTogether(meta.from, repo.from);
+    if (!isDeepStrictEqual(from, meta.from)) writeMeta(dir, { ...meta, from });
     return { dir, meta };
   }
   if (held.reason !== 'missing') throw new Error('Pending capture metadata is unreadable');
   const meta: PendingMeta = { version: repo.serverUrl === undefined ? 1 : META_VERSION, root: repo.root, rootKey: repo.rootKey,
-    ...(repo.serverUrl === undefined ? {} : { serverUrl: normalizedServerUrl(repo.serverUrl) }), createdAt: opts.now,
+    ...(repo.serverUrl === undefined ? {} : { serverUrl: normalizedServerUrl(repo.serverUrl) }), createdAt: opts.now, from: repo.from,
     generation: crypto.randomUUID() };
-  writePrivateFileAtomic(path.join(dir, META_FILE), `${JSON.stringify(meta)}\n`);
+  writeMeta(dir, meta);
   clearHeldEnd(repo.rootKey, opts.mycoHome, repo.serverUrl);
   return { dir, meta };
 }
@@ -399,16 +424,16 @@ export function assignLegacyPending(
       try {
         fs.cpSync(source, temporary, { recursive: true, force: false, errorOnExist: true });
         const pinned: PendingMeta = { version: META_VERSION, root: meta.root, rootKey, serverUrl: identity.serverUrl, createdAt: meta.createdAt };
-        writePrivateFileAtomic(path.join(temporary, META_FILE), `${JSON.stringify(pinned)}\n`);
+        writeMeta(temporary, pinned);
         const marker: LegacyAssignment = { ...identity, rootKey, at: opts.now };
-        writePrivateFileAtomic(path.join(temporary, ASSIGNMENT_MARKER_FILE), `${JSON.stringify(marker)}\n`);
+        writeRecord(path.join(temporary, ASSIGNMENT_MARKER_FILE), marker);
         fs.renameSync(temporary, destination);
       } finally {
         fs.rmSync(temporary, { recursive: true, force: true });
       }
     }
     const assigned: LegacyAssignment = { ...identity, rootKey, at: opts.now };
-    writePrivateFileAtomic(receiptFile, `${JSON.stringify(assigned)}\n`);
+    writeRecord(receiptFile, assigned);
     return true;
   });
 }
@@ -477,9 +502,9 @@ export function recordJoinEvidence(rootKeys: readonly string[], serverUrl: strin
         const { answeringSince, answeredMs, unaskedSince, unaskedUnder, members, ...rest } = meta;
         const next: PendingMeta = { ...rest, ...clockAfter(meta, evidence, asker?.tokenId, opts.now),
           ...(asker?.memberId === undefined ? { members } : { members: { ...members, [asker.memberId]: clockAfter(clockOf(meta, asker.memberId, asker), evidence, asker.tokenId, opts.now) } }) };
-        if (!isDeepStrictEqual(next, meta)) writePrivateFileAtomic(path.join(dir, META_FILE), `${JSON.stringify(next)}\n`);
+        if (!isDeepStrictEqual(next, meta)) writeMeta(dir, next);
       });
-    } catch (error) { reportSkippedPrivateFile('held capture', dir, { reason: 'unavailable', detail: error instanceof Error ? error.message : String(error) }); }
+    } catch (error) { reportUnavailable('held capture', dir, error); }
   }
 }
 
@@ -495,7 +520,15 @@ export interface HeldJoin {
   connected: boolean;
   /** Of a repository that was in the folder before the one there now: nothing can be asked about it. */
   before: boolean;
+  /** Its folder is gone, and the remote noted with it still tells its Project. */
+  gone: boolean;
 }
+
+/** The remote of the one repository held capture came from; null where there is none, or more than one. */
+export const noted = ({ from }: PendingMeta): string | null => from === undefined || from === 'mixed' ? null : from.remote ?? null;
+
+/** Whether the folder held capture came from is gone, and its remote still tells its Project. */
+const isGone = (meta: PendingMeta): boolean => noted(meta) !== null && pathIsAbsent(meta.root);
 
 /** The repositories whose held capture still waits on their join, oldest first; expired capture is discarded on the way. */
 export function listHeldJoins(opts: { mycoHome: string; now: number }): HeldJoin[] {
@@ -504,7 +537,7 @@ export function listHeldJoins(opts: { mycoHome: string; now: number }): HeldJoin
   for (const parent of (readDirectory(root) ?? []).filter((name) => DEPLOYMENT_KEY.test(name)).map((name) => path.join(root, name))) {
     let keys: string[] = [];
     try { keys = (readDirectory(parent) ?? []).filter((name) => ROOT_KEY.test(name)); }
-    catch (error) { reportSkippedPrivateFile('held capture', parent, { reason: 'unavailable', detail: error instanceof Error ? error.message : String(error) }); }
+    catch (error) { reportUnavailable('held capture', parent, error); }
     for (const rootKey of keys) {
       const dir = path.join(parent, rootKey);
       try {
@@ -515,12 +548,15 @@ export function listHeldJoins(opts: { mycoHome: string; now: number }): HeldJoin
           const connected = heldForConnected(meta, opts.mycoHome);
           const login = readDeploymentMembership(meta.serverUrl, opts.mycoHome);
           const clock = clockOf(meta, login?.memberId, login);
-          if (clock.answeringSince !== undefined && !connected) return;
+          const before = keptForAnother(meta.root, meta.createdAt, opts.mycoHome);
+          const gone = login !== null && !connected && !before && isGone(meta);
+          if (clock.answeringSince !== undefined && !connected && !gone) return;
           // Whoever's capture waits, the folder's join is asked for as the member signed in now.
           if (sessionsIn(heldSpool(dir, meta.serverUrl, opts.mycoHome)).length === 0) return;
-          waiting.push({ root: meta.root, rootKey, serverUrl: meta.serverUrl, at: meta.createdAt, unasked: clock.unaskedSince !== undefined && clock.unaskedUnder === login?.tokenId, connected, before: keptForAnother(meta.root, meta.createdAt, opts.mycoHome) });
+          waiting.push({ root: meta.root, rootKey, serverUrl: meta.serverUrl, at: meta.createdAt, unasked: gone ? meta.looked !== undefined && meta.looked.under === login?.tokenId && opts.now - meta.looked.at < GONE_LOOK_MS
+            : clock.unaskedSince !== undefined && clock.unaskedUnder === login?.tokenId, gone, connected, before });
         });
-      } catch (error) { reportSkippedPrivateFile('held capture', dir, { reason: 'unavailable', detail: error instanceof Error ? error.message : String(error) }); }
+      } catch (error) { reportUnavailable('held capture', dir, error); }
     }
   }
   return waiting.sort((a, b) => a.at - b.at);
@@ -583,7 +619,7 @@ function appendJoined(repo: { root: string; rootKey: string; serverUrl?: string 
  * began under, whoever has signed in since; the hook was let in by `pendingSpool`. Where the capture lands.
  */
 export function appendPending(
-  repo: { root: string; rootKey: string; serverUrl?: string }, sessionId: string, events: SessionEvents, record: ((state: SessionState) => void) | undefined,
+  repo: HeldRepository, sessionId: string, events: SessionEvents, record: ((state: SessionState) => void) | undefined,
   opts: { mycoHome: string; now: number; login: Login; afterAppend?: (destination: MemberSpool) => void },
 ): 'pending' | 'project' {
   const write = (spool: MemberSpool) => {
@@ -622,7 +658,8 @@ function expirePath(dir: string, opts: { mycoHome: string; now: number }): boole
   if (path.dirname(dir) === pendingRoot(opts.mycoHome)) return false;
   if (readLegacyAssignment(path.join(dir, ASSIGNMENT_MARKER_FILE)) !== null) return false;
   const meta = readMeta(dir);
-  if (meta !== null) return expireHeld(dir, meta, opts);
+  // What was answered while its folder was there ends nothing: with it gone, its remote is asked about first.
+  if (meta !== null) return !(meta.answeringSince !== undefined && isGone(meta)) && expireHeld(dir, meta, opts);
   if (hasPendingCaptureAt(dir, opts.mycoHome)) return false;
   const entries = readDirectory(dir);
   if (entries === null) return false;
@@ -646,7 +683,7 @@ function expireHeld(dir: string, meta: PendingMeta, opts: { mycoHome: string; no
     // What a member's clock has run is written down while they are here to run it, so only the last of it is lost if someone else signs in.
     if (login?.memberId !== undefined && own.answeringSince !== undefined && opts.now - own.answeringSince >= CLOCK_STEP_MS) {
       const counted = { ...own, answeredMs: (own.answeredMs ?? 0) + opts.now - own.answeringSince, answeringSince: opts.now };
-      writePrivateFileAtomic(path.join(dir, META_FILE), `${JSON.stringify({ ...meta, members: { ...meta.members, [login.memberId]: counted } })}\n`);
+      writeMeta(dir, { ...meta, members: { ...meta.members, [login.memberId]: counted } });
     }
     return false;
   }
@@ -664,7 +701,7 @@ function expireHeld(dir: string, meta: PendingMeta, opts: { mycoHome: string; no
     const { answeringSince, answeredMs, unaskedSince, unaskedUnder, members, ...rest } = meta;
     const others = Object.fromEntries(Object.entries(members ?? {}).filter(([memberId, clock]) => memberId !== login?.memberId || !over(clock)));
     const kept: PendingMeta = { ...rest, ...(over(meta) ? {} : { answeringSince, answeredMs, unaskedSince, unaskedUnder }), members: others };
-    writePrivateFileAtomic(path.join(dir, META_FILE), `${JSON.stringify(kept)}\n`);
+    writeMeta(dir, kept);
   }
   recordHeldEnd(meta, 'expired', { memberId: login?.memberId }, opts.mycoHome, opts.now);
   return true;
@@ -672,7 +709,7 @@ function expireHeld(dir: string, meta: PendingMeta, opts: { mycoHome: string; no
 
 /** Every place capture is held for a server; `discard` removes the sessions `over` holds of, and answers how many. */
 export function heldPlaces(mycoHome: string): Array<{ serverUrl: string; spool: MemberSpool; sessions: () => string[]; discard: (over: (memberId: Owner) => boolean) => number }> {
-  const skipped = (dir: string, error: unknown): void => reportSkippedPrivateFile('held capture', dir, { reason: 'unavailable', detail: error instanceof Error ? error.message : String(error) });
+  const skipped = (dir: string, error: unknown): void => reportUnavailable('held capture', dir, error);
   return pendingLocations(mycoHome, false, undefined, skipped).flatMap(({ rootKey, serverUrl, dir }) => {
     if (serverUrl === undefined) return [];
     const spool = heldSpool(dir, serverUrl, mycoHome, { initialize: false, createReadLocks: false });
@@ -737,7 +774,7 @@ export function discardPending(rootKey: string, mycoHome: string): void {
       const parent = path.join(root, name);
       const entry = lstatEntry(parent);
       if (entry === null) continue;
-      if (!entry.isDirectory()) throw new Error(`Pending capture directory unavailable: ${parent}`);
+      if (!entry.isDirectory()) notADirectory(parent);
       const file = path.join(parent, `${rootKey}.ended.json`);
       assertMemberPathContained(file, mycoHome);
       fs.rmSync(file, { force: true });
@@ -893,10 +930,10 @@ function readPendingRoot<T>(root: string | undefined, rootKey: string, dir: stri
 
 function reportPendingRootFailure(root: string | undefined, rootKey: string, meta: Pick<PendingMeta, 'root'> | null, dir: string, home: string, error: unknown): void {
   if (root === undefined || rootKeyMatches(rootKey, root, home) || (meta !== null && rootIdentityMayMatch(meta.root, canonicalRootIdentity(root), root))) throw error;
-  reportSkippedPrivateFile('held capture', dir, { reason: 'unavailable', detail: error instanceof Error ? error.message : String(error) });
+  reportUnavailable('held capture', dir, error);
 }
 
-function withPendingForRoot<T>(root: string, serverUrl: string, mycoHome: string, fn: (rootKey: string, dir: string) => T, locked = true, keys?: readonly string[]): T[] {
+export function withPendingForRoot<T>(root: string, serverUrl: string, mycoHome: string, fn: (rootKey: string, dir: string, meta: PendingMeta) => T, locked = true, keys?: readonly string[]): T[] {
   const server = normalizedServerUrl(serverUrl);
   const parent = path.join(pendingRoot(mycoHome), deploymentKeyFor(server));
   assertMemberPathContained(parent, mycoHome);
@@ -909,13 +946,13 @@ function withPendingForRoot<T>(root: string, serverUrl: string, mycoHome: string
       assertMemberPathContained(dir, mycoHome);
       const entry = lstatEntry(dir);
       if (entry === null) return [];
-      if (!entry.isDirectory()) throw new Error('Pending capture directory unavailable: ' + dir);
+      if (!entry.isDirectory()) notADirectory(dir);
       taken = locked ? LifecycleLock.acquire(path.join(pendingRoot(mycoHome), '.' + rootKey + '.lock'), { command: 'myco member held migration' }) : null;
       if (taken !== null && !taken.acquired) return [];
       meta = pendingMetaWithCapture(dir, mycoHome);
       if (meta === null) return [];
       if (meta.serverUrl !== server) throw new Error('Pending capture destination mismatch: ' + dir);
-      return pendingNamesRoot(root, rootKey, meta, dir, mycoHome) ? [fn(rootKey, dir)] : [];
+      return pendingNamesRoot(root, rootKey, meta, dir, mycoHome) ? [fn(rootKey, dir, meta)] : [];
     } catch (error) {
       reportPendingRootFailure(root, rootKey, meta, dir, mycoHome, error);
       return [];
@@ -975,7 +1012,7 @@ function heldKeysForRoot(root: string, serverUrl: string, home: string): string[
     const dir = pendingDir(key, home, serverUrl);
     try {
       assertMemberPathContained(dir, home);
-      if (!fs.lstatSync(dir).isDirectory()) throw new Error('Pending capture directory unavailable');
+      if (!fs.lstatSync(dir).isDirectory()) notADirectory(dir);
       const metaFile = path.join(dir, META_FILE);
       const before = lstatEntry(metaFile) === null ? filesystemWitnesses([], [], [dir]) : filesystemWitnesses([], [metaFile]);
       witnesses.push(...before);
@@ -983,7 +1020,7 @@ function heldKeysForRoot(root: string, serverUrl: string, home: string): string[
       if (meta !== null && meta.serverUrl === serverUrl) metas.push(meta);
     } catch (error) {
       complete = false;
-      reportSkippedPrivateFile('held identity', dir, { reason: 'unavailable', detail: error instanceof Error ? error.message : String(error) });
+      reportUnavailable('held identity', dir, error);
     }
   }
   for (const meta of metas) {
@@ -994,7 +1031,7 @@ function heldKeysForRoot(root: string, serverUrl: string, home: string): string[
       aliases[target] = [...(aliases[target] ?? []), meta.rootKey];
     } catch (error) {
       complete = false;
-      reportSkippedPrivateFile('held topology', meta.root, { reason: 'unavailable', detail: error instanceof Error ? error.message : String(error) });
+      reportUnavailable('held topology', meta.root, error);
     }
   }
   if (complete && pendingDirectoryStamp(parent) === stamp && filesystemWitnessesCurrent(witnesses)) {
@@ -1002,7 +1039,7 @@ function heldKeysForRoot(root: string, serverUrl: string, home: string): string[
       ensureMemberDir(path.dirname(proofFile), home);
       writePrivateFileAtomic(proofFile, JSON.stringify({ version: 1, stamp, aliases, witnesses }));
     } catch (error) {
-      reportSkippedPrivateFile('held identity cache', proofFile, { reason: 'unavailable', detail: error instanceof Error ? error.message : String(error) });
+      reportUnavailable('held identity cache', proofFile, error);
     }
   }
   return [...new Set([...keys, ...(aliases[identity] ?? [])])];
@@ -1034,7 +1071,7 @@ export function flushPending(rootKey: string, into: MemberSpool, opts: { mycoHom
 }
 
 /** The move itself; the caller holds the repository's pending lock. */
-function moveHeld(rootKey: string, into: MemberSpool, opts: { mycoHome: string; now: number; deadline?: number }): number {
+export function moveHeld(rootKey: string, into: MemberSpool, opts: { mycoHome: string; now: number; deadline?: number }): number {
   const route = into.routing;
   if (route === null) throw new Error('Pending capture requires a destination');
   const dir = pendingDir(rootKey, opts.mycoHome, route.serverUrl);

@@ -276,7 +276,7 @@ describe('machines', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save folders' }));
     await waitFor(() => expect(puts).toEqual([{ path: '/api/machines/ada_5a2d54af/settings/capture.auto_join_roots', body: { value: ['~/work'] } }]));
     fireEvent.click(within(captured).getByRole('button', { name: 'Remove ~/work' }));
-    expect(within(captured).getByText('None: every repository waits in Needs you until it’s connected.')).toBeTruthy();
+    expect(within(captured).getByText(/^None: a repository waits in Needs you/)).toBeTruthy();
   });
 
   it('keeps a list\'s unsaved folders when its save is refused, says so on that list, and saves the other', async () => {

@@ -15,7 +15,8 @@ import { kickHelper } from './helper.js';
 import type { DetachedSpawn } from '../runtime/spawn-detached.js';
 import type { CredentialRecord } from './credential.js';
 import { defaultMembership } from './default-deployment.js';
-import { pendingSpool, readHeldEnd } from './pending.js';
+import { heldFrom } from './git-folders.js';
+import { pendingSpool, readHeldEnd, type HeldRepository } from './pending.js';
 import { withRegistryLock, deploymentUrl, readRegistryEntryResult } from './registry.js';
 import { waitsForAnother } from './session-owner.js';
 import { MemberSpool } from './spool.js';
@@ -23,7 +24,7 @@ import { MemberSpool } from './spool.js';
 /** What a hook holds in a repository with no connection: the pending spool and the credential it is built under, and what to tell the person. */
 export interface AutoJoinHold {
   /** The repository the hook is in. */
-  repo: { root: string; rootKey: string; serverUrl: string };
+  repo: HeldRepository & { serverUrl: string };
   /** The pending spool, read and staged through, or null where the repository spools nothing: outside the folders, or past the cap. */
   spool: MemberSpool | null;
   /** The default Deployment's membership, as the record a pending run is built under. It names no project. */
@@ -114,7 +115,7 @@ export function autoJoinHold(opts: {
   if (silentRepository(opts.root, { mycoHome: opts.mycoHome, env: opts.env })) return null;
   const rootKey = rootKeyFor(opts.root, opts.mycoHome);
   const hold = (notice: string | null): AutoJoinHold => {
-    const repo = { root: opts.root, rootKey, serverUrl };
+    const repo = { root: opts.root, rootKey, serverUrl, from: heldFrom(opts.root) };
     return {
       repo, spool: pendingSpool(repo, { mycoHome: opts.mycoHome, now: opts.now, login: { memberId: membership.memberId } }),
       credential: { serverUrl, token: membership.token, tokenId: membership.tokenId, memberId: membership.memberId, projectId: '', source: 'registry', root: opts.root },

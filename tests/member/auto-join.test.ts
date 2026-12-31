@@ -356,6 +356,209 @@ describe('myco member auto-join', () => {
   });
 });
 
+describe('a clone outside the folders the machine captures', () => {
+  const REMOTE = 'https://github.com/acme/widget.git';
+  const clone = (name = 'work') => repository(path.join(base, 'tasks', name), 'work', REMOTE);
+  const start = (root: string, session: string) => runHook('session-start', { session_id: session, hook_event_name: 'SessionStart', transcript_path: transcript(root, session), cwd: root }, { helpers: 'run', fetch: rig.fetch, helperSpawn: spawn });
+  const pass = (at = Date.now()) => joinPass(mycoHome, { fetch: rig.fetch, spawn, now: () => at })(at + 60_000, { force: false });
+  const later = () => Date.now() + 7 * 60 * 60_000;
+  const sessions = () => rig.env.sqlite.query('SELECT session_id AS id, project_id AS project FROM sessions ORDER BY session_id').all();
+  const held = () => listPending({ mycoHome, now: Date.now() }).map((p) => p.sessions);
+  const holds = () => rig.env.sqlite.run("INSERT INTO project_remotes(remote,project_id,first_seen_at) VALUES('github.com/acme/widget','proj_1',1)");
+  const setting = (leaf: string, value: unknown) => {
+    rig.env.sqlite.run('INSERT OR REPLACE INTO machine_settings (machine_id, leaf, value, updated_at, updated_by) VALUES (?, ?, ?, 1, ?)', [TEST_MACHINE_ID, leaf, JSON.stringify(value), `mem_${TEST_MACHINE_ID}`]);
+  };
+
+  it.each(['there', 'gone'])('sends its session to the Project that holds its remote, with its folder %s by the time it is asked', async (folder) => {
+    holds();
+    const root = clone();
+    await start(root, 'sess-a');
+    if (folder === 'gone') fs.rmSync(root, { recursive: true });
+    await pass();
+    expect([sessions(), held(), uncaptured()]).toEqual([[{ id: 'sess-a', project: 'proj_1' }], [], []]);
+    expect(readRegistryEntry(root, mycoHome)?.projectId).toBe(folder === 'there' ? 'proj_1' : undefined);
+  });
+
+  it.each(['there', 'gone'])('creates no Project where none holds its remote, and keeps what it holds, with its folder %s', async (folder) => {
+    const root = clone();
+    await start(root, 'sess-a');
+    if (folder === 'gone') fs.rmSync(root, { recursive: true });
+    await pass();
+    expect([sessions(), held(), rig.env.sqlite.query("SELECT COUNT(*) AS n FROM project_remotes WHERE remote='github.com/acme/widget'").get()]).toEqual([[], [1], { n: 0 }]);
+  });
+
+  it.each(['there', 'gone'])('sends nothing to a Project its person is not in until they are added, with its folder %s', async (folder) => {
+    holds();
+    rig.env.sqlite.run(`UPDATE members SET role='member' WHERE id='mem_${TEST_MACHINE_ID}'`);
+    const root = clone();
+    await start(root, 'sess-a');
+    if (folder === 'gone') fs.rmSync(root, { recursive: true });
+    await pass();
+    expect([sessions(), held()]).toEqual([[], [1]]);
+    await enterProjects(rig.env.db, `mem_${TEST_MACHINE_ID}`, 'proj_1');
+    if (folder === 'there') await join(['--root', root]); else await pass(later());
+    expect([sessions(), held()]).toEqual([[{ id: 'sess-a', project: 'proj_1' }], []]);
+  });
+
+  it.each([['there', 'dismissed'], ['gone', 'dismissed'], ['there', 'never asked about'], ['gone', 'never asked about'], ['gone', 'left'], ['gone', 'connected to another Project']])('sends nothing with its folder %s and %s', async (folder, choice) => {
+    holds();
+    const root = clone();
+    const key = rootKeyFor(root, mycoHome);
+    await start(root, 'sess-a');
+    if (choice === 'dismissed') setting('capture.dismissed_roots', { [key]: 'work' });
+    else if (choice === 'never asked about') setting('capture.quiet_roots', [path.join(base, 'tasks')]);
+    else if (choice === 'left') markLeft(key, mycoHome, Date.now());
+    else {
+      rig.env.sqlite.run("INSERT INTO projects(project_id,name,created_at) VALUES('proj_other','other',1)");
+      setting('capture.connect_roots', { [key]: 'proj_other' });
+    }
+    if (folder === 'gone') fs.rmSync(root, { recursive: true });
+    await pass();
+    expect([sessions(), held()]).toEqual([[], [1]]);
+  });
+
+  it('asks once for many folders of one repository, and again after a Deployment that could not answer', async () => {
+    holds();
+    const roots = ['one', 'two', 'three'].map(clone);
+    for (const [n, root] of roots.entries()) await start(root, `sess-${n}`);
+    for (const root of roots) fs.rmSync(root, { recursive: true });
+    const looked: string[] = [];
+    let down = true;
+    const fetch: typeof rig.fetch = async (input, init) => {
+      if (!String(input).endsWith('/members/projects/by-remote')) return rig.fetch(input, init);
+      looked.push(String(input));
+      return down ? new Response('unavailable', { status: 503 }) : rig.fetch(input, init);
+    };
+    const now = Date.now(), after = now + 60 * 60_000;
+    await joinPass(mycoHome, { fetch, spawn, now: () => now })(now + 60_000, { force: false });
+    expect([looked.length, sessions(), held()]).toEqual([1, [], [1, 1, 1]]);
+    down = false;
+    await joinPass(mycoHome, { fetch, spawn, now: () => after })(after + 60_000, { force: false });
+    expect([looked.length, sessions()]).toEqual([2, [0, 1, 2].map((n) => ({ id: `sess-${n}`, project: 'proj_1' }))]);
+  });
+
+  it.each(['there', 'gone'])('sends nothing by itself of a folder that held one repository after another, with the last one %s', async (folder) => {
+    holds();
+    const root = repository(path.join(base, 'tasks', 'work'), 'work', 'https://github.com/acme/secret.git');
+    await start(root, 'sess-a');
+    fs.rmSync(root, { recursive: true });
+    clone();
+    await start(root, 'sess-b');
+    if (folder === 'gone') fs.rmSync(root, { recursive: true });
+    await pass();
+    expect([sessions(), held(), uncaptured().map((row) => row.reason)]).toEqual([[], [2], folder === 'there' ? ['outside_folders'] : []]);
+  });
+
+  it('sends the sessions of one clone after another of the same repository in one folder, however its address is written', async () => {
+    holds();
+    const root = repository(path.join(base, 'tasks', 'work'), 'work', 'git@github.com:Acme/Widget.git');
+    await start(root, 'sess-a');
+    fs.rmSync(root, { recursive: true });
+    clone();
+    await start(root, 'sess-b');
+    fs.rmSync(root, { recursive: true });
+    await pass();
+    expect([sessions(), held()]).toEqual([['sess-a', 'sess-b'].map((id) => ({ id, project: 'proj_1' })), []]);
+  });
+
+  it.each(['a pass', 'no pass'])('still sends what was held for a folder that was answered before it went, past the time an answer keeps it, with %s between', async (between) => {
+    const root = clone();
+    await start(root, 'sess-a');
+    await pass();
+    fs.rmSync(root, { recursive: true });
+    if (between === 'a pass') await pass();
+    holds();
+    await pass(Date.now() + PENDING_TTL_MS + 60_000);
+    expect([sessions(), held()]).toEqual([[{ id: 'sess-a', project: 'proj_1' }], []]);
+  });
+
+  it('sends what a hook appends after its folder went and the rest was sent', async () => {
+    holds();
+    const root = clone();
+    await start(root, 'sess-a');
+    const hold = autoJoinHold({ root, hookName: 'stop', agent: 'claude-code', sessionId: 'sess-a', mycoHome, now: Date.now(), later: () => {}, spawn });
+    if (hold === null || hold === 'left' || hold.spool === null) throw new Error('the repository held nothing');
+    const event = sessionStartEvent({ agent: 'claude-code', sessionId: 'sess-late', stage: hold.spool.stagerFor('sess-late') }, { startedAt: Date.now(), originPath: root });
+    fs.rmSync(root, { recursive: true });
+    await pass();
+    appendPending(hold.repo, 'sess-late', [event], undefined, { login: { memberId: `mem_${TEST_MACHINE_ID}` }, mycoHome, now: Date.now() });
+    await pass();
+    expect([sessions(), held()]).toEqual([['sess-a', 'sess-late'].map((id) => ({ id, project: 'proj_1' })), []]);
+  });
+
+  it.each(['dismissed', 'connected to another Project'])('does not join by its remote a clone that is %s while its Project is asked for', async (choice) => {
+    holds();
+    const root = clone();
+    await start(root, 'sess-a');
+    const key = rootKeyFor(root, mycoHome);
+    const leaves = { 'capture.auto_join_roots': [path.join(base, 'Repos')], 'capture.connect_roots': choice === 'dismissed' ? {} : { [key]: 'proj_other' }, 'capture.dismissed_roots': choice === 'dismissed' ? { [key]: 'work' } : {} };
+    const fetch: typeof rig.fetch = async (input, init) => {
+      if (String(input).endsWith('/members/projects/by-remote')) cacheMachineSettings(SERVER_URL, { leaves }, mycoHome);
+      return rig.fetch(input, init);
+    };
+    await joinPass(mycoHome, { fetch, spawn })(Date.now() + 60_000, { force: false });
+    expect([readRegistryEntry(root, mycoHome), sessions(), held()]).toEqual([null, [], [1]]);
+  });
+
+  it('leaves to its person what an earlier release held, which does not say where it came from', async () => {
+    holds();
+    const root = clone();
+    await start(root, 'sess-a');
+    const file = path.join(pendingDir(rootKeyFor(root, mycoHome), mycoHome, SERVER_URL), 'pending.json');
+    const { from: _from, ...earlier } = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown>;
+    fs.writeFileSync(file, JSON.stringify(earlier), { mode: 0o600 });
+    await pass();
+    expect([sessions(), held(), uncaptured().map((row) => row.reason)]).toEqual([[], [1], ['outside_folders']]);
+  });
+
+  it('joins a folder that comes back while its Project is asked for', async () => {
+    holds();
+    const root = clone();
+    await start(root, 'sess-a');
+    fs.rmSync(root, { recursive: true });
+    const fetch: typeof rig.fetch = async (input, init) => {
+      if (String(input).endsWith('/members/projects/by-remote') && !fs.existsSync(root)) clone();
+      return rig.fetch(input, init);
+    };
+    await joinPass(mycoHome, { fetch, spawn })(Date.now() + 60_000, { force: false });
+    expect([sessions(), held()]).toEqual([[], [1]]);
+    await pass(Date.now() + 60_000);
+    expect([sessions(), held(), readRegistryEntry(root, mycoHome)?.projectId]).toEqual([[{ id: 'sess-a', project: 'proj_1' }], [], 'proj_1']);
+  });
+
+  it('finds the Project of a host that tells names apart by case', async () => {
+    rig.env.sqlite.run("INSERT INTO project_remotes(remote,project_id,first_seen_at) VALUES('gitlab.com/Acme/Widget','proj_1',1)");
+    const root = repository(path.join(base, 'tasks'), 'work', 'https://gitlab.com/Acme/Widget.git');
+    await start(root, 'sess-a');
+    fs.rmSync(root, { recursive: true });
+    await pass();
+    expect([sessions(), held()]).toEqual([[{ id: 'sess-a', project: 'proj_1' }], []]);
+  });
+
+  it('reports a clone for "Needs you" on a Deployment that cannot say which Project holds a remote', async () => {
+    holds();
+    const root = clone();
+    await start(root, 'sess-a');
+    const fetch: typeof rig.fetch = async (input, init) => {
+      if (!String(input).endsWith('/members/projects/by-remote')) return rig.fetch(input, init);
+      return rig.fetch(String(input).replace('by-remote', 'no-such-route'), init);
+    };
+    await joinPass(mycoHome, { fetch, spawn })(Date.now() + 60_000, { force: false });
+    expect([sessions(), held(), uncaptured().map((row) => row.reason)]).toEqual([[], [1], ['outside_folders']]);
+  });
+
+  it('goes by the remote its repository had last', async () => {
+    holds();
+    const root = clone();
+    await start(root, 'sess-a');
+    execFileSync('git', ['remote', 'set-url', 'origin', 'https://github.com/acme/other.git'], { cwd: root });
+    await start(root, 'sess-b');
+    fs.rmSync(root, { recursive: true });
+    await pass();
+    expect([sessions(), held()]).toEqual([[], [2]]);
+  });
+});
+
 describe('held capture reaches the project however the repository is connected', () => {
   const tx = (sessionId: string, lines: unknown[]): string => {
     const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'myco-auto-join-tx-')), `${sessionId}.jsonl`);

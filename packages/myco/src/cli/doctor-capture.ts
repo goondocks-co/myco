@@ -20,6 +20,7 @@ import type { RegistryEntry } from '@myco/member/registry.js';
 import { keptCaptureNext } from '@myco/member/project-gone.js';
 import { askedAbout, askedAsAnother, attemptDueAt, connectionNotice, listAutoJoinStates } from '@myco/member/auto-join.js';
 import { machineAutoJoinLeaves } from '@myco/member/machine-settings.js';
+import { heldRemote } from '@myco/member/held-remote.js';
 import { observeHeldCapture, PENDING_MAX_RECORDS } from '@myco/member/pending.js';
 import { heldCaptureWords, serverHold, type ServerHold } from '@myco/member/server-hold.js';
 import { namedSessions, untoldOwnerLines, waitingMemberLines } from '@myco/member/waiting-members.js';
@@ -111,7 +112,11 @@ export function joiningCapture(home: string, now: number, url?: string): { rows:
     const binding = readRegistryEntryResult(root, home);
     const gone = pathIsAbsent(root);
     const why = (kept: string | null, nextAt: number): string => {
-      if (gone) return ['this folder no longer exists, so nothing sends what it holds. If you put it back, the next agent activity there does.', kept].filter(Boolean).join(' ');
+      const known = heldRemote(root, serverUrl, home);
+      const held = known !== null && serverHold.has(state?.hold);
+      if (gone && !held) return [known === null
+        ? 'this folder no longer exists, so nothing sends what it holds. If you put it back, the next agent activity there does.'
+        : `this folder no longer exists. Myco sends what it holds while you are in the Project that has ${known}${rootKeys.some(key => (leaves.connectRoots[key] ?? '') !== '') ? ', if that is the one you chose for this folder' : ''}.`, kept].filter(Boolean).join(' ');
       const until = kept ?? 'Capture stays here until the server answers.';
       return binding.status === 'present' ? deploymentUrl(binding.entry.serverUrl) === serverUrl ? 'this repository is connected, and the next agent activity there sends what was held.'
         : `this repository sends to ${binding.entry.serverUrl}, and this was held for ${serverUrl}. ${until}`

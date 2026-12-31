@@ -215,9 +215,9 @@ describe('teammate journey (c)', () => {
     expect(platform.commands).toEqual([]);
     expect(server.calls.filter((route) => route === '/auth/device/start')).toHaveLength(1);
     // Nobody could answer at that sign-in, so nothing is captured by itself until a run is told, or asks and is answered, once.
-    expect(lines.join('\n')).toContain('captures no repository by itself');
+    expect(lines.join('\n')).toContain('by itself only where you are in its Project');
     const asked: string[] = [];
-    for (const [flags, words] of [[['--yes'], 'captures no repository by itself'], [[], 'under ~/code is captured by itself'], [['--capture-folder', '/srv/repos'], 'under /srv/repos is captured by itself'], [[], 'under /srv/repos is captured by itself']] as const) {
+    for (const [flags, words] of [[['--yes'], 'by itself only where you are in its Project'], [[], 'under ~/code is captured by itself'], [['--capture-folder', '/srv/repos'], 'under /srv/repos is captured by itself'], [[], 'under /srv/repos is captured by itself']] as const) {
       lines = [];
       expect(await run([...flags], { ...deps, ask: async question => { asked.push(question); return '~/code'; } })).toBe(0);
       expect(lines.join('\n')).toContain(words);
