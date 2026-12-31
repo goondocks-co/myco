@@ -274,6 +274,10 @@ export function readDeploymentMembership(serverUrl: string, mycoHome: string = r
   return read.value;
 }
 
+/** What a membership and an entry both hold of the sign-in. */
+export const signInOf = ({ token, tokenId, memberId, expiresAt, refreshAfter, routeMissingNoticedAt, refreshTerminal, refreshTerminalBy, refreshTerminalReason, refreshRetries, nonRotating, refusedAt }: DeploymentMembership | RegistryEntry) =>
+  ({ token, tokenId, memberId, expiresAt, refreshAfter, routeMissingNoticedAt, refreshTerminal, refreshTerminalBy, refreshTerminalReason, refreshRetries, nonRotating, refusedAt });
+
 /** A binding and its membership as one record; null when the membership is gone, which is a machine that has not joined this Deployment. */
 function compose(binding: ProjectBinding, mycoHome: string, identity: string, queriedRoot?: string): RegistryEntry | null {
   const display = binding.displayRoot ?? binding.root;
@@ -289,18 +293,7 @@ function compose(binding: ProjectBinding, mycoHome: string, identity: string, qu
     version: REGISTRY_VERSION,
     projectId: binding.projectId,
     serverUrl: membership.serverUrl,
-    token: membership.token,
-    tokenId: membership.tokenId,
-    memberId: membership.memberId,
-    expiresAt: membership.expiresAt,
-    refreshAfter: membership.refreshAfter,
-    routeMissingNoticedAt: membership.routeMissingNoticedAt,
-    refreshTerminal: membership.refreshTerminal,
-    refreshTerminalBy: membership.refreshTerminalBy,
-    refreshTerminalReason: membership.refreshTerminalReason,
-    refreshRetries: membership.refreshRetries,
-    nonRotating: membership.nonRotating,
-    refusedAt: membership.refusedAt,
+    ...signInOf(membership),
     root: displayMatches ? display : binding.root,
     ...(!displayMatches ? { displayRoot: display } : {}),
     machineId: membership.machineId,
@@ -316,18 +309,7 @@ function decompose(entry: RegistryEntry): { membership: DeploymentMembership; bi
     membership: {
       version: REGISTRY_VERSION,
       serverUrl: entry.serverUrl,
-      token: entry.token,
-      tokenId: entry.tokenId,
-      memberId: entry.memberId,
-      expiresAt: entry.expiresAt,
-      refreshAfter: entry.refreshAfter,
-      routeMissingNoticedAt: entry.routeMissingNoticedAt,
-      refreshTerminal: entry.refreshTerminal,
-      refreshTerminalBy: entry.refreshTerminalBy,
-      refreshTerminalReason: entry.refreshTerminalReason,
-      refreshRetries: entry.refreshRetries,
-      nonRotating: entry.nonRotating,
-      refusedAt: entry.refusedAt,
+      ...signInOf(entry),
       machineId: entry.machineId,
       joinedAt: entry.joinedAt,
       updatedAt: entry.updatedAt,

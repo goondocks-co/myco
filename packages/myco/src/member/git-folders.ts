@@ -12,6 +12,7 @@ import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { normalizeRemote } from '@goondocks/myco-shared/member-protocol';
 import { canonicalRootIdentity, INCLUDE_CONFIG, locateRepo, UNUSUAL } from '../utils/git-files.js';
+import { withFileLockSync } from '../utils/lifecycle-lock.js';
 import { memberRoot, pathIsAbsent, readPrivateJson, writePrivateFileAtomic } from './store.js';
 
 /** Kept out (`left`), or sending to a Project on a server. One kept out names the server it sent to before. */
@@ -54,13 +55,18 @@ function readNoted(mycoHome: string): NotedFolders | null {
   return { ...(read.value!.facts === true ? { facts: true } : {}), folders: folders as Record<string, Noted>, ...(replaced === undefined ? {} : { replaced: replaced as Record<string, Replaced> }) };
 }
 
-/** Write what `change` makes of the record. One that cannot be read is left as it is: it says what must not be captured. */
+/**
+ * Write what `change` makes of the record, one change at a time, also of a hook that does without the registry lock. One
+ * that cannot be read is left as it is: it says what must not be captured.
+ */
 function changeNoted(mycoHome: string, change: (noted: NotedFolders) => void): void {
-  const noted = readNoted(mycoHome);
-  if (noted === null) return;
-  const before = JSON.stringify(noted);
-  change(noted);
-  if (JSON.stringify(noted) !== before) writePrivateFileAtomic(gitFoldersPath(mycoHome), `${JSON.stringify(noted)}\n`);
+  withFileLockSync(`${gitFoldersPath(mycoHome)}.write`, () => {
+    const noted = readNoted(mycoHome);
+    if (noted === null) return;
+    const before = JSON.stringify(noted);
+    change(noted);
+    if (JSON.stringify(noted) !== before) writePrivateFileAtomic(gitFoldersPath(mycoHome), `${JSON.stringify(noted)}\n`);
+  });
 }
 
 /** What to do about a record that cannot be read. */
@@ -99,13 +105,13 @@ function directoryId(dir: string): string | null {
   } catch { return null; }
 }
 
-/** The repository at `root` as held capture notes it: its git folder, and its remote as a Project holds it. */
-export interface HeldFrom { id: string | null; remote?: string }
+/** The repository at `root` as held capture notes it: its git folder, and its remote as a Project holds it. Null where it has none, absent where that is not known. */
+export interface HeldFrom { id: string | null; remote?: string | null }
 
-/** What to note of the repository at `root`. A remote that names a folder, or that its files do not say, is none. */
+/** What to note of the repository at `root`. A remote that names a folder, or that its files do not say, is not known. */
 export function heldFrom(root: string): HeldFrom {
   const remote = remoteAt(root);
-  return { id: gitFolderId(root), ...(remote && !remote.startsWith('/') ? { remote } : {}) };
+  return { id: gitFolderId(root), ...(remote === undefined || remote?.startsWith('/') ? {} : { remote }) };
 }
 
 /** The remote of the repository at `root` by the one name its host's addresses share, to tell repositories apart; as `remoteAt` where there is none. */
@@ -157,13 +163,50 @@ function sameName(name: string): string {
 }
 
 /** Whether two noted remotes name one repository on a host that takes any case, or more than one address, for it. */
-export const sameRemote = (one: string | undefined, other: string | undefined): boolean => one !== undefined && other !== undefined && sameName(one) === sameName(other);
+export const sameRemote = (one: string | null | undefined, other: string | null | undefined): boolean => !!one && !!other && sameName(one) === sameName(other);
+
+/** Whether `from` is another repository than the one at `root` now. */
+export function fromAnother(from: HeldFrom | undefined, root: string): boolean {
+  const id = gitFolderId(root);
+  return !!from && id !== null && another(from, id, remoteOf(root));
+}
+
+/**
+ * Whether `from` is another repository than the one of git folder `id` and `remote`. One with a changed remote is not,
+ * nor is a new clone. Where their remotes do not tell, as with none, a git folder with another file number is another
+ * repository: not every disk keeps the instant one was made.
+ */
+function another(from: HeldFrom, id: string, remote: string | null | undefined): boolean {
+  if (id === from.id) return false;
+  const was = from.remote && sameName(from.remote);
+  return remote !== undefined && was !== undefined && (remote || was) ? !mayBeSame(was, remote) : from.id !== null && !id.startsWith(from.id.replace(/\d*$/, ''));
+}
+
+/** What was decided for the repository whose git folder is `id`, wherever it is now; null where nothing was. */
+export function decisionOf(id: string, mycoHome: string): FolderDecision | 'unavailable' | null {
+  const noted = readNoted(mycoHome);
+  return noted === null ? 'unavailable' : noted.folders[id] ?? null;
+}
+
+/**
+ * Whether what is held `from` a repository goes to the Project: where that was decided for the repository itself, or,
+ * with nothing decided for it, for one that may be the same. Also where nothing says, but not while the record cannot be read.
+ */
+export function sendsTo(from: HeldFrom | undefined, projectId: string, mycoHome: string): boolean {
+  const folders = readNoted(mycoHome)?.folders;
+  if (!from || !folders) return !from;
+  const sends = (one: Noted): boolean => !one.left && one.projectId === projectId;
+  const own = folders[from.id!];
+  if (own) return sends(own);
+  const there = Object.entries(folders).filter(([, one]) => sends(one));
+  return !there[0] || there.some(([id, one]) => !another(from, id, one.remote));
+}
 
 /** Whether two remotes may name one repository. A host without a dot is a name from someone's own SSH or git settings, for any host. */
 function mayBeSame(one: string | null, other: string | null): boolean {
   if (one === other || one === null || other === null) return one === other;
-  const [a, b] = [one, other].map((name) => ({ host: name.slice(0, name.indexOf('/')), path: name.slice(name.indexOf('/')) })) as [{ host: string; path: string }, { host: string; path: string }];
-  return a.path.toLowerCase() === b.path.toLowerCase() && a.host !== '' && b.host !== '' && !(a.host.includes('.') && b.host.includes('.'));
+  const a = one.indexOf('/'), b = other.indexOf('/');
+  return a > 0 && b > 0 && one.slice(a).toLowerCase() === other.slice(b).toLowerCase() && !(one.slice(0, a).includes('.') && other.slice(0, b).includes('.'));
 }
 
 /**

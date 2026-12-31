@@ -1,13 +1,14 @@
 /**
  * A repository whose folder was renamed or moved keeps what was decided for it: one that is connected goes on sending to
  * the same Project on the same server, and one that was left or kept out stays out. Another repository made in the
- * folder of a connected one never takes its connection over; a new clone of the same one does.
+ * folder of a connected one never takes its connection over, nor what was held for one that waits; a new clone of the same one does.
  */
 import { canonicalRootIdentity } from '../utils/git-files.js';
 import { withFileLockSync } from '../utils/lifecycle-lock.js';
 import { clearLeft, clearPendingImport, dropJoinRequest, forgetAutoJoinState, listLeftRepositories, markLeft, readOptOutStatus, rootKeyFor, rootKeysFor } from './auto-join.js';
 import { decidedBeforeMove, earlierDecisionsDue, foundAt, gitFolderId, gitFoldersPath, READABLE_AGAIN, noteDecision, noteEarlierDecisions, noteMovedHere, noteReplaced, noteUndecided, type FolderDecision } from './git-folders.js';
 import { flushHeldCapture } from './held.js';
+import { heldForEarlier } from './pending.js';
 import {
   acquireRegistryLock, deploymentUrl, disconnectRootBindings, listRegistryEntriesResult, readDeploymentMembershipResult, readRegistryEntryResult, REGISTRY_VERSION,
   writeRegistryEntry, type RegistryEntry,
@@ -108,20 +109,24 @@ function endBefore(root: string, entry: RegistryEntry | null, mycoHome: string, 
   noteReplaced(root, now - 1, mycoHome);
 }
 
+/** What is at `root`, also told from what is held for it where nothing was decided yet. */
+const metAt = (root: string, mycoHome: string): ReturnType<typeof foundAt> =>
+  readRegistryEntryResult(root, mycoHome).status === 'missing' && heldForEarlier(root, mycoHome) ? 'other' : foundAt(root, mycoHome);
+
 /** End what the folder at `root` holds of a repository that was there before the one there now, which joins as any other does. */
 function meetReplaced(root: string, mycoHome: string, now: number): 'followed' | 'busy' | 'none' {
-  const met = foundAt(root, mycoHome);
+  const met = metAt(root, mycoHome);
   if (met === null || (readRegistryEntryResult(root, mycoHome).status === 'missing' && (met === 'same' || gitFolderId(root) === null))) return 'none';
   return oneAtATime(mycoHome, () => endReplaced(root, mycoHome, now));
 }
 
 function endReplaced(root: string, mycoHome: string, now: number): 'followed' | 'busy' | 'none' {
-  const lease = acquireRegistryLock(mycoHome);
-  if (!lease.acquired) return foundAt(root, mycoHome) === 'other' ? 'busy' : 'none';
+  // With nothing connected there is nothing to disconnect, so what works there is held apart also while the connections are in use.
+  const lease = acquireRegistryLock(mycoHome), { acquired } = lease;
   try {
-    const found = foundAt(root, mycoHome), connected = readRegistryEntryResult(root, mycoHome);
+    const found = metAt(root, mycoHome), connected = readRegistryEntryResult(root, mycoHome);
     if (found === null) return 'none';
-    if (connected.status === 'unavailable') return found === 'other' ? 'busy' : 'none';
+    if (connected.status === 'unavailable' || !acquired && (found !== 'other' || connected.status === 'present')) return found === 'other' ? 'busy' : 'none';
     const entry = connected.status === 'present' ? connected.entry : null;
     if (found === 'first' && entry === null) noteUndecided(root, mycoHome);
     if (found !== 'other') {
@@ -129,7 +134,7 @@ function endReplaced(root: string, mycoHome: string, now: number): 'followed' | 
       return 'none';
     }
     const left = entry === null ? leftAt(root, mycoHome) : null;
-    if (left === 'unavailable') return 'busy';
+    if (left === 'unavailable' || left !== null && !acquired) return 'busy';
     if (left !== null) {
       // One kept out by a person stays out. One that waits for its Project would be connected to it again.
       if (left.left?.projectGone !== true) return 'none';
@@ -137,7 +142,7 @@ function endReplaced(root: string, mycoHome: string, now: number): 'followed' | 
     }
     endBefore(root, entry, mycoHome, now);
     return 'followed';
-  } finally { lease.lock.release(); }
+  } finally { if (lease.acquired) lease.lock.release(); }
 }
 
 /**
@@ -200,5 +205,4 @@ function follow(root: string, mycoHome: string, now: number): 'followed' | 'busy
 /** Why nothing is done in a moved repository now, and what to do about it. */
 export const movedBusyWords = (root: string, mycoHome: string): string => decidedBeforeMove(root, mycoHome) === 'unavailable'
   ? `${gitFoldersPath(mycoHome)} cannot be read, so Myco cannot tell whether ${root} was kept out or connected elsewhere before it was moved. ${READABLE_AGAIN}`
-  : foundAt(root, mycoHome) === 'other' ? `another repository is at ${root} now, and the one before it cannot be disconnected right now. Try again`
-  : `${root} was moved, and what was decided for it before cannot be read right now. Try again`;
+  : `${root} was moved or replaced, and Myco's connections are in use. Try again`;
