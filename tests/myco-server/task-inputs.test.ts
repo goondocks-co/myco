@@ -65,7 +65,7 @@ async function rig(options: { curation?: boolean } = {}) {
       id, agentId: 'myco-agent', sessionId: null, observationType: 'decision', content: 'When delivery stalls, retain queued capture.',
       agentLine: 'When delivery stalls, retain queued capture.', createdAt: NOW, context: null, filePath: null, tags: null, contentHash: null, properties: null, author: null,
     });
-    await offerCurationCluster(e.db, 'proj_1', CURATION_GROUP, members, NOW);
+    await offerCurationCluster(e.db, 'proj_1', { key: CURATION_GROUP, members }, NOW);
   }
   return { e, queued, row, credentials, claim, endedSession };
 }

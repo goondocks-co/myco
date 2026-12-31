@@ -180,10 +180,18 @@ const offerOwners = write<[project: string, key: string, members: string]>({
     WHERE EXISTS (SELECT 1 FROM spore_curation_work WHERE project_id=?1 AND cluster_key=?2 AND decision IS NULL AND due_at IS NOT NULL)`,
 });
 
+const wakeLeftOut = write<[project: string, spores: string]>({
+  name: 'curationDiscovery.wakeLeftOut',
+  sql: "DELETE FROM spore_curation_considerations WHERE project_id=?1 AND outcome='no_group' AND spore_id IN (SELECT value FROM json_each(?2))",
+});
+
+interface OfferedCluster { key: string; members: readonly CurationSeedMember[]; /** Close notes the group had no room for: the next walk searches them again. */ leftOut?: readonly string[] }
+
 /** Records a new assignment and its exclusive ownership in one commit; false when a member moved on or another group owns one. */
-export async function offerCurationCluster(db: RelationalStore, project: string, key: string, members: readonly CurationSeedMember[], now: number): Promise<boolean> {
+export async function offerCurationCluster(db: RelationalStore, project: string, { key, members, leftOut = [] }: OfferedCluster, now: number): Promise<boolean> {
   const encoded = JSON.stringify(members);
-  const committed = await commitNamed(db, { work: offerWork.bind(project, key, encoded, now), owners: offerOwners.bind(project, key, encoded), considered: curationConsiderationWrite({ project, members, outcome: 'offered', at: now }) });
+  const committed = await commitNamed(db, { work: offerWork.bind(project, key, encoded, now), owners: offerOwners.bind(project, key, encoded), considered: curationConsiderationWrite({ project, members, outcome: 'offered', at: now }),
+    leftOut: leftOut.length === 0 ? [] : [wakeLeftOut.bind(project, JSON.stringify(leftOut))] });
   return committed.work.results.length === 1;
 }
 

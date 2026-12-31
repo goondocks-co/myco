@@ -39,7 +39,7 @@ export const CURATION_SEED_CAP = 8;
 export const CURATION_SEEDS_PER_TICK = 8;
 /** How many seeds one wake reads; those already settled cost no search. */
 export const CURATION_SEED_PAGE = 48;
-/** How long a seed that found no group rests, so that a note left out of a full group is still searched again. */
+/** How long a seed that found no group rests before a walk searches it again; one a full group had no room for does not rest. */
 export const CURATION_SEED_REST_MS = 24 * 3_600_000;
 const CURATION_NEIGHBORS = 48;
 
@@ -78,7 +78,8 @@ export async function selectCurationGroup(env: ServerEnv, { projectId: id, now, 
     projectId: string; now: number; semantic: NonNullable<Awaited<ReturnType<typeof resolveSemanticSearch>>>;
     cursor: Parameters<typeof readCurationSeeds>[2]; seeds: Awaited<ReturnType<typeof readCurationSeeds>>;
     consider: (options: Parameters<typeof recordCurationConsidered>[1]) => Promise<unknown>;
-    offer: (members: SeedMember[]) => Promise<boolean>;
+    /** `leftOut` are the close notes the group had no room for. */
+    offer: (members: SeedMember[], leftOut: readonly string[]) => Promise<boolean>;
     pending?: 'defer' | 'skip';
   }) {
   const { db } = env;
@@ -129,7 +130,7 @@ export async function selectCurationGroup(env: ServerEnv, { projectId: id, now, 
       .filter(hit=>hit.record_id!==closest.id);
     const candidates=(await currentNeighbours(db,id,hits)).sort(neighbourOrder);
     const members: SeedMember[]=[{id:seed.id,revision:seed.revision,closeness:closest.closeness},closest,...candidates.slice(0,CURATION_SEED_CAP-2)].map(({id,revision,closeness})=>({id,revision,closeness}));
-    if(await offer(members)) {found=members;break;}
+    if(await offer(members,candidates.slice(CURATION_SEED_CAP-2).map(({id})=>id))) {found=members;break;}
   }
   return { found, last, deferredAt, visited, pendingSeeds };
 }
@@ -164,7 +165,7 @@ export async function discoverSporeClusters(env: ServerEnv, now: number): Promis
   const seeds = await readCurationSeeds(db, id, cursor, CURATION_SEED_PAGE);
   const { found, last, deferredAt, visited } = await selectCurationGroup(env, { projectId: id, now, semantic, cursor, seeds,
     consider: options => recordCurationConsidered(db, options),
-    offer: async members => offerCurationCluster(db, id, await curationClusterKey(members), members, now),
+    offer: async (members, leftOut) => offerCurationCluster(db, id, { key: await curationClusterKey(members), members, leftOut }, now),
   });
   const finished = deferredAt !== null || (!found && visited === seeds.length && seeds.length < CURATION_SEED_PAGE);
   await commitCurationProgress(db, { project: id, pass, from, to: last, finished, deferredAt });
