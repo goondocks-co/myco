@@ -127,6 +127,7 @@
         "core/cost/resolver.ts",
         "core/cost/types.ts",
         "core/cost/worker.ts",
+        "core/deadline.ts",
         "core/decision/provider.ts",
         "core/decision/questions.ts",
         "core/declared.ts",
