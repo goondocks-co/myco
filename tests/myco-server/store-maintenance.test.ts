@@ -18,8 +18,6 @@ import {
   latestOutcome, maintenanceDue, maintenanceStatus, runMaintenance,
   type Exclusivity, type MaintenanceCheck, type MaintenanceOutcome, type PortResult, type StoreMaintenancePort,
 } from '@myco-server-worker/core/store-maintenance.js';
-import type { SignalFacts } from '@goondocks/myco-shared/signals';
-import { SIGNALS } from '@myco-server-worker/core/signals/registry.js';
 import { outcomesOf } from '@myco-server-worker/core/signals/repairs.js';
 import { readSignals } from '@myco-server-worker/core/signals/answer.js';
 import { todayMarks } from '@myco-server-worker/db/meta/marks.js';
@@ -125,7 +123,7 @@ function coreEnv(port: StoreMaintenancePort) {
   const setRecord = (check: MaintenanceCheck, record: Partial<MaintenanceOutcome>) => fixture.sqlite
     .query(`INSERT OR REPLACE INTO schema_meta (key, value) VALUES (?, ?)`).run(`maintenance.${check}`, JSON.stringify({ check, trigger: 'owner', state: 'running', claimExpiresAt: null,
       holder: null, finishedAt: null, errorClass: null, findings: [], findingsOmitted: 0, measurements: [], powerState: null, ...record }));
-  return { env, sqlite: fixture.sqlite, setLeaf, setRecord, settle: fixture.deferred.settle };
+  return { env, setLeaf, setRecord, settle: fixture.deferred.settle };
 }
 
 const D1_LIKE: Exclusivity = { kind: 'platform-limit', statementLimitMs: 30_000, statements: { optimize: 1, integrity: 2 } };
@@ -170,17 +168,6 @@ it('says how a check a person approved went: under way, worked, found something,
   };
   expect([await wentAs({ state: 'running', claimExpiresAt: now + 1 }), await wentAs({ state: 'healthy' }), await wentAs({ state: 'findings' }), await wentAs({ state: 'running', claimExpiresAt: now - 1 })])
     .toEqual(['running', 'worked', 'failed', 'failed']);
-});
-
-it('finds the check and the update a decision started under the reference it was given before', async () => {
-  const { env, sqlite } = coreEnv(releasedPort(D1_LIKE)), now = Date.now(), by = { env, scope: null, memberId: 'mem_machine_2', origin: 'https://s', now };
-  sqlite.run("INSERT INTO server_operator(id,machine_id,member_id,bound_at,generation,fingerprint,serving_version,serving_release) VALUES(1,'machine_a','mem_a',0,'first','proof_a','v1','2.0.0')");
-  sqlite.run(`INSERT INTO server_update_requests(id,protocol,release,channel,requested_at,policy_revision,state,attempt,predecessor,accepted_at,result,reason,next_step)
-    VALUES('u1',1,'2.0.1','stable',1,0,'settled','a1','v1',1,'failed','it stopped','Try again.')`);
-  const { store_check, server_update } = SIGNALS, check = { check: 'optimize' } as SignalFacts['store_check'], update = {} as SignalFacts['server_update'];
-  expect([await store_check.approve!.repair.run(by, check, 'd1'), await server_update.approve!.repair.run(by, update, 'd2')]).toEqual([null, null]);
-  const started = [store_check.approve!.repair.ref!(check, 'd1'), server_update.approve!.repair.ref!(update, 'd2')];
-  expect([...(await outcomesOf(env, started.map((ref) => ({ id: ref, choice: 'approve', ref, at: now - HOUR })), now)).values()]).toEqual(['worked', 'running']);
 });
 
 it('asks a person about a check that runs by itself only once it has stopped before its end three times in a row', async () => {

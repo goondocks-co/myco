@@ -155,6 +155,23 @@ it('follows a repair whose start went unanswered, and asks again where nothing w
   expect(await nothing.signal()).toMatchObject({ standing: 'needs_person', decision: { outcome: 'unknown' } });
 });
 
+it('follows the store check and the update a person approved', async () => {
+  const f = deployment(), now = Date.now();
+  f.sqlite.run('INSERT OR REPLACE INTO schema_meta(key,value) VALUES(?,?)', ['maintenance.optimize', JSON.stringify({ runId: 'old', check: 'optimize', trigger: 'owner', state: 'failed', startedAt: now - HOUR, claimExpiresAt: null,
+    holder: null, finishedAt: now - HOUR, errorClass: 'db', findings: [], findingsOmitted: 0, measurements: [], powerState: null })]);
+  f.sqlite.run("INSERT INTO server_operator(id,machine_id,member_id,bound_at,generation,fingerprint,serving_version,serving_release) VALUES(1,'machine_a','mem_a',0,'first','proof_a','v1','2.0.0')");
+  f.sqlite.run(`INSERT INTO server_update_requests(id,protocol,release,channel,requested_at,policy_revision,state,attempt,predecessor,accepted_at,result,reason,next_step)
+    VALUES('u1',1,'99.0.0','stable',1,0,'settled','a1','v1',1,'failed','it stopped','Try again.')`);
+  for (const kind of ['store_check', 'server_update']) {
+    const shown = ((await f.ask('/api/signals')).body as SignalsAnswer).items.find((item) => item.kind === kind)!;
+    expect(await f.ask('/api/signals/decisions', { kind, key: shown.key, seen: shown.seen, choice: 'approve' })).toMatchObject({ status: 200 });
+  }
+  // By then, one whose repair cannot be found reads as unknown.
+  f.sqlite.run('UPDATE signal_decisions SET decided_at=decided_at-120000');
+  const outcomes = Object.fromEntries((await f.decided()).map(({ facts, outcome }) => ['check' in facts ? 'check' : 'update', outcome]));
+  expect(outcomes).toEqual({ check: 'worked', update: 'running' });
+});
+
 it('tells what was left alone again when it is a new occurrence, or worse', () => {
   const worse = <K extends SignalKind>(kind: K, was: Partial<SignalFacts[K]>, now: Partial<SignalFacts[K]>) => (SIGNALS[kind] as SignalDeclaration<K>).leave!.worse({ ...was, ...now } as never, was, 100);
   const failing = { failures: 5, since: 50, subjects: 1 };
