@@ -115,10 +115,10 @@ it('keeps its cadence while the platform discards the object between wakes, and 
   }
   const built = (): Clock => Object.assign(new Clock(held.ctx as never, {} as never), { ctx: held.ctx, env: {} });
   /** Whether an alarm closes a run that stopped answering, which only a wake that runs every job due does. */
-  const closesRun = async (clock = built(), wake: 'alarm' | 'wake' = 'alarm') => {
+  const closesRun = async (clock = built()) => {
     const id = `run_${runs += 1}`;
     f.sqlite.run("INSERT INTO agent_runs(project_id,id,agent_id,task,status,started_at,run_context) VALUES('proj_1',?,'myco-agent','digest','running',?,'{\"timeoutSeconds\":60}')", [id, now - 86_400_000]);
-    await clock[wake]();
+    await clock.alarm();
     return (f.sqlite.query('SELECT status FROM agent_runs WHERE id=?').get(id) as { status: string }).status === 'failed';
   };
   Date.now = () => now;
@@ -147,10 +147,14 @@ it('keeps its cadence while the platform discards the object between wakes, and 
     await held.ctx.storage.put('tick-pacer', { ...await held.ctx.storage.get<object>('tick-pacer'), release: 'another' });
     expect(await closesRun()).toBe(true);
 
-    // The cron floor runs everything, whatever the clock kept.
-    const kept = await held.ctx.storage.get<{ pacer: object }>('tick-pacer');
-    await held.ctx.storage.put('tick-pacer', { ...kept, pacer: { ...kept!.pacer, restUntil: { 'run-stale-sweep': now + 86_400_000 } } });
-    expect(await closesRun(built(), 'wake')).toBe(true);
+    // The cron floor also runs housekeeping that rests because it found nothing to do.
+    f.sqlite.run("INSERT INTO agent_runs(project_id,id,agent_id,task,status,started_at,completed_at) VALUES('proj_1','run_old','myco-agent','digest','completed',1,1)");
+    const oldRunKept = () => f.sqlite.query("SELECT 1 FROM agent_runs WHERE id='run_old'").get() !== null;
+    now += minute;
+    await built().alarm();
+    expect(oldRunKept()).toBe(true);
+    await built().wake();
+    expect(oldRunKept()).toBe(false);
 
     // Work asked for while the server sleeps is taken by the alarm it set, also on an object built since.
     f.sqlite.run("UPDATE schema_meta SET value=? WHERE key='last_request_at'", [String(now - POWER_THRESHOLDS.sleepMs)]);

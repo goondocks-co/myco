@@ -262,4 +262,20 @@ describe('a job that cannot step', () => {
     await drainSessionDeletions(e.serverEnv, NOW + 2);
     expect(state(S)).toEqual({ state: 'complete', failure: null });
   });
+
+  it('eight that keep failing leave the ones behind them their turn', async () => {
+    const e = await rig();
+    const sessions = Array.from({ length: 10 }, (_, n) => `stuck_${n}`);
+    for (const session of sessions) {
+      e.sqlite.run(`INSERT INTO sessions (project_id, session_id, machine_id, created_by_token_id, first_received_at, last_received_at) VALUES ('proj_1',?,'machine_1','t',0,0)`, [session]);
+      attach(e, sessions.indexOf(session), key(sessions.indexOf(session)), session);
+      await tombstoneSession(e.serverEnv, SCOPE, session, 'owner', NOW);
+    }
+    e.sqlite.run("CREATE TRIGGER boom BEFORE DELETE ON attachments BEGIN SELECT RAISE(ABORT,'boom'); END");
+    for (let wake = 0; wake < 2; wake += 1) await advanceSessionDeletions(e.serverEnv.db, NOW + wake);
+    e.sqlite.run('DROP TRIGGER boom');
+    e.sqlite.run("CREATE TRIGGER boom BEFORE DELETE ON attachments WHEN OLD.session_id NOT IN ('stuck_8','stuck_9') BEGIN SELECT RAISE(ABORT,'boom'); END");
+    for (let wake = 2; wake < 30; wake += 1) await advanceSessionDeletions(e.serverEnv.db, NOW + wake);
+    expect(e.sqlite.query("SELECT session_id FROM session_deletion_jobs WHERE state='complete' ORDER BY session_id").all()).toEqual([{ session_id: 'stuck_8' }, { session_id: 'stuck_9' }]);
+  });
 });

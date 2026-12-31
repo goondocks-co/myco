@@ -219,6 +219,8 @@ test.describe('Today', () => {
   async function openRepositories(page: Page, viewport: ViewportName): Promise<Locator> {
     const needsYou = page.locator('[data-needs-you]');
     if (viewport === 'phone') await needsYou.getByRole('button', { name: /things need you/ }).click();
+    // What loads above it later would push it out of view again.
+    await page.waitForLoadState('networkidle');
     const gadget = needsYou.locator('[data-repository]').filter({ hasText: 'gadget isn’t being captured yet' });
     await gadget.scrollIntoViewIfNeeded();
     return gadget;
