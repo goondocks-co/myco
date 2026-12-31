@@ -71,3 +71,22 @@ it('takes learning to Codex from its standalone install when Claude Code is sign
     expect(runPaymentWords({ payer: 'own', movedFrom: parseRunFallback(row.moved).movedFrom })).toBe('Paid by the runner’s own sign-in. Not the first choice, Claude Code: The background service on its runner has no working sign-in for Claude Code. A terminal there can still look signed in. Run claude, then /login on this runner. Or give it a login of Myco’s own under Settings → Agents.');
   });
 });
+
+it('offers no agent whose Windows command file does not say what it starts, whatever its sign-in', async () => {
+  const bin = mkdtempSync(join(tmpdir(), 'agent-commands-'));
+  removeWhenTestsEnd(bin);
+  writeFileSync(join(bin, 'opencode.js'), '');
+  const commands = { opencode: '@"C:\\Program Files\\Volta\\volta.exe" run %~n0 %*', codex: '@volta run codex %*', claude: '@volta run claude %*' };
+  for (const [name, text] of Object.entries(commands)) writeFileSync(join(bin, `${name}.cmd`), text);
+  const found = [{ id: 'claude-code', installed: true, authenticated: false }, { id: 'codex', installed: true, authenticated: true }, { id: 'opencode', installed: true, authenticated: true }];
+  const offers = async () => offerOf(await withInstallationVerdicts(found, {}, { runDir: join(bin, 'runs'), codexHome: join(bin, 'runs', 'codex-home') },
+    { locate: (binary) => join(bin, `${binary}.cmd`), sandboxHolds: async () => true })).offered;
+  for (const offer of await offers()) {
+    expect(offer).toMatchObject({ installed: true, authenticated: false, unavailableReason: 'installation_refused' });
+    expect(offer.signInFailure?.hint).toContain('.cmd');
+  }
+  writeFileSync(join(bin, 'opencode.cmd'), '"%_prog%"  "%dp0%\\opencode.js" %*');
+  const opencode = (await offers()).find(({ id }) => id === 'opencode')!;
+  expect(opencode).toMatchObject({ authenticated: true });
+  expect(opencode.unavailableReason).toBeUndefined();
+});

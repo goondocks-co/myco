@@ -206,7 +206,7 @@ export async function runRunnerService(verb: 'install' | 'status' | 'doctor' | '
         const preview = await preflightRunnerService(target, harnessDirs, deps);
         if (preview !== null) for (const harness of preview.harnesses) {
           out(`  ${harness.id}: ${harness.id === 'codex' && !preview.codex.ok ? codexInstallationRefusal(preview.codex.directory, preview.codex.rule)
-            : !harness.installed ? 'not installed' : harness.authenticated ? 'signed in' : 'not signed in'}`);
+            : harness.installationRefusal ?? (!harness.installed ? 'not installed' : harness.authenticated ? 'signed in' : 'not signed in')}`);
         }
         const installing = await withRunnerLock(url, async lock => {
           const current = readRunnerRecord(url, lock.mycoHome);

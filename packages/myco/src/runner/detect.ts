@@ -13,7 +13,7 @@ import { codexInstallationRefusal } from '@goondocks/myco-shared/setup-guidance'
  */
 import { execFile, execFileSync } from '@goondocks/myco-shared/child-process';
 import { findProgram, findProgramAsync } from '../utils/find-program.js';
-import { startable } from '../utils/startable.js';
+import { programNamedBy, startable } from '../utils/startable.js';
 import { readFileSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { credentialFile, harnessById, HARNESSES, offerable, withoutOmitted, type Harness } from './harnesses.js';
@@ -120,7 +120,16 @@ export interface RunnerHarnessPreflight {
   codex: CodexInstallationVerdict;
 }
 
-/** Advisory detection under the service's PATH and the same containment predicate as a run. */
+/** An installed agent, marked unavailable where its command file does not say what it starts: no run could start it, whatever its sign-in. */
+function withStartableProgram(harness: DetectedHarness, env: NodeJS.ProcessEnv, find: typeof locate): DetectedHarness {
+  const binary = harness.installed ? harnessById(harness.id)?.binary : undefined, at = binary === undefined ? null : find(binary, env);
+  if (at === null) return harness;
+  try { programNamedBy(at); return harness; } catch (error) {
+    return { ...harness, authenticated: false, unavailableReason: 'installation_refused', installationRefusal: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+/** Advisory detection under the service's PATH: whether each agent can be started, and for Codex the same containment predicate as a run. */
 export async function runnerHarnessPreflight(env: NodeJS.ProcessEnv, ctx: CodexInstallationContext, deps: {
   detect?: (env: NodeJS.ProcessEnv) => readonly DetectedHarness[];
   locate?: typeof locate;
@@ -128,29 +137,31 @@ export async function runnerHarnessPreflight(env: NodeJS.ProcessEnv, ctx: CodexI
 } = {}): Promise<RunnerHarnessPreflight> {
   const { codexDriver, codexInstallationVerdict, codexSandboxHolds } = await import('@myco/runner/drivers/codex.js');
   const codex = harnessById(codexDriver.id)!;
-  const harnesses = deps.detect === undefined ? detectHarnesses(undefined, env) : deps.detect(env);
-  const installed = harnesses.some((harness) => harness.id === codex.id && harness.installed)
-    ? (deps.locate ?? locate)(codex.binary, env) : null;
+  const find = deps.locate ?? locate;
+  const harnesses = (deps.detect === undefined ? detectHarnesses(undefined, env) : deps.detect(env)).map((harness) => withStartableProgram(harness, env, find));
+  const installed = harnesses.some((harness) => harness.id === codex.id && harness.installed && harness.unavailableReason !== 'installation_refused')
+    ? find(codex.binary, env) : null;
   const verdict = codexInstallationVerdict(installed, ctx);
   const held = installed === null || !verdict.ok || await (deps.sandboxHolds ?? codexSandboxHolds)(installed, env);
   return { harnesses, codex: held ? verdict : { ok: false, directory: installed, rule: 'windows-sandbox' } };
 }
 
 /**
- * The detected agents with Codex marked unavailable where the runner would refuse to launch it from its install,
- * by the same verdict a run's launch applies, so no offer names an agent the runner would not start.
+ * The detected agents with each one marked unavailable that the runner could not start, or for Codex would refuse to
+ * launch from its install, by the same verdict a run's launch applies, so no offer names an agent the runner would not start.
  */
 export async function withInstallationVerdicts(detected: readonly DetectedHarness[], env: NodeJS.ProcessEnv, ctx: CodexInstallationContext,
   deps: Pick<NonNullable<Parameters<typeof runnerHarnessPreflight>[2]>, 'locate' | 'sandboxHolds'> = {}): Promise<DetectedHarness[]> {
-  let refusal: string | null;
+  let refusal: string | null, judged = detected;
   try {
-    const { codex } = await runnerHarnessPreflight(env, ctx, { detect: () => detected, ...deps });
+    const { codex, harnesses } = await runnerHarnessPreflight(env, ctx, { detect: () => detected, ...deps });
+    judged = harnesses;
     refusal = codex.ok ? null : codexInstallationRefusal(codex.directory, codex.rule);
   } catch (error) {
     refusal = `Myco can't read where Codex is installed: ${error instanceof Error ? error.message : String(error)}`;
   }
   const { codexDriver } = await import('@myco/runner/drivers/codex.js');
-  return refusal === null ? [...detected] : detected.map(harness => harness.id !== codexDriver.id || !harness.installed ? harness
+  return refusal === null ? [...judged] : judged.map(harness => harness.id !== codexDriver.id || !harness.installed ? harness
     : { ...harness, authenticated: false, unavailableReason: 'installation_refused', installationRefusal: refusal });
 }
 
