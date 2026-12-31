@@ -342,6 +342,8 @@ async function tickOnce(env: ServerEnv, now: number, options: TickOptions, outco
   const pacer = options.pacer;
   const telemetry = await telemetryWork(env.db);
   const failuresBefore = await failuresHeld(env);
+  // Work arrived at a clock at rest: its next full wake comes at the active cadence, and sets the depth anew.
+  if (options.workRequested && pacer?.state === 'sleep') pacer.state = 'active';
   if (drainOnlyAt(pacer, now) && !(pacer.heldBy === EMBEDDING_SWEEP_ASSERTION && await embeddingKeepsAwake(env, now))) {
     const workState = options.workRequested ? 'active' : pacer.state;
     const requested = options.workRequested ? jobsDueAt(workState, options.wake ?? 'clock').filter(job => job.onWorkWake).map(job => job.name) : [];
