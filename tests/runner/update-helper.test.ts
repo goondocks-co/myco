@@ -11,7 +11,7 @@ import { placeExecutable } from '../../packages/myco/src/install/place-binary.js
 import { readWindowsAction } from '@myco/runtime/windows-task.js';
 import { workerServiceSpec } from '@myco/runner/service.js';
 import { recordingPlatform } from '../helpers/fake-service-manager.js';
-import { servicePaths, serviceOutput, type ServiceSpec } from '../../packages/myco/src/server/service.js';
+import { servicePaths, serviceOutput, ServiceUnread, type ServiceSpec } from '../../packages/myco/src/server/service.js';
 import { updateBinary } from '@myco/upgrade/guarded-binary.js';
 import { runnerProgramVersion } from '@myco/runner/program.js';
 
@@ -182,7 +182,7 @@ describe('runner update helper', () => {
   });
 });
 
-it.each(['waiting', 'rollback'] as const)('with a service manager that does not say whether the runner stopped, %s ends on the release it had, running', async (phase) => {
+it.each(['waiting', 'rollback', 'handed over'] as const)('with a service manager that does not say whether the runner stopped, %s ends on the release it had, running', async (phase) => {
   const f = fixture(`unread-${phase}`);
   const { unitFile } = servicePaths(f.tx.serviceSpec, 'linux');
   fs.mkdirSync(path.dirname(unitFile), { recursive: true });
@@ -193,10 +193,24 @@ it.each(['waiting', 'rollback'] as const)('with a service manager that does not 
     fs.copyFileSync(f.target, f.binaryPath);
     withRunnerUpdateState(f.home, state => { state.transaction!.phase = phase; });
   }
+  // Whoever handed over had stopped the runner, and the update is refused before the helper stops it itself.
+  if (phase === 'handed over') f.deps.presence = () => 'cannot_tell';
   await runRunnerUpdateHelper(runnerUpdateStatePath(f.home), f.deps);
   expect(fs.readFileSync(f.binaryPath)).toEqual(fs.readFileSync(f.previous));
-  expect([f.stops, f.starts]).toEqual([1, 1]);
-  expect(readRunnerUpdateState(f.home).lastResults?.[serverUrl]?.result).toBe(phase === 'waiting' ? 'refused' : 'rolled_back');
+  expect([f.stops, f.starts]).toEqual([phase === 'handed over' ? 0 : 1, 1]);
+  expect(readRunnerUpdateState(f.home).lastResults?.[serverUrl]?.result).toBe(phase === 'rollback' ? 'rolled_back' : 'refused');
+});
+
+it('leaves a changed Windows task in place where nothing says whether it came up', async () => {
+  const f = fixture('task-unread');
+  const { installMarker: _marker, ...rest } = f.tx;
+  withRunnerUpdateState(f.home, state => { state.transaction = { ...rest, taskOnly: true, platform: 'win32', toVersion: from }; });
+  let starts = 0;
+  f.deps.stopped = () => { if (starts > 0) throw new ServiceUnread('ETIMEDOUT'); return true; };
+  f.deps.start = () => { starts++; return { unitFile: 'fixture', loaded: false, running: false, unread: true, changed: true }; };
+  await runRunnerUpdateHelper(runnerUpdateStatePath(f.home), f.deps);
+  expect(starts).toBe(1);
+  expect(readRunnerUpdateState(f.home).lastResults?.[serverUrl]).toBeUndefined();
 });
 
 it('restores binary and source marker after interrupted runner publication', async () => {

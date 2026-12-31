@@ -54,11 +54,8 @@ export async function runRunnerUpdateHelper(file: string, deps: RunnerUpdateHelp
       await wait(POLL_MS);
     }
   };
-  let stopAsked = false;
-  const stop = async (spec: ServiceSpec, platform: NodeJS.Platform, saveTask?: (backup: WindowsTaskBackup) => void): Promise<void> => {
-    await answered(() => deps.stop ? deps.stop(spec, platform) : stopService(spec, { platform, runner: deps.runner, saveTask }));
-    stopAsked = true;
-  };
+  const stop = (spec: ServiceSpec, platform: NodeJS.Platform, saveTask?: (backup: WindowsTaskBackup) => void) =>
+    answered(() => deps.stop ? deps.stop(spec, platform) : stopService(spec, { platform, runner: deps.runner, saveTask }));
   const start = (spec: ServiceSpec, platform: NodeJS.Platform, task?: WindowsTaskRestart) =>
     deps.start ? deps.start(spec, platform) : startService(spec, { platform, runner: deps.runner, task });
   /** Whether the service is stopped; null where the platform, asked again, still does not say. */
@@ -139,9 +136,9 @@ export async function runRunnerUpdateHelper(file: string, deps: RunnerUpdateHelp
   if (current === undefined) throw new Error('Runner update handoff disappeared');
   const restart = (mode: WindowsTaskRestart['mode']) =>
     answered(() => start(tx.serviceSpec, tx.platform, tx.previousTask && { previous: tx.previousTask, mode }));
-  /** Starts the original runner where it is stopped. Where the platform does not say, one this helper stopped is started. */
+  /** Starts the original runner unless the platform says it is running: whoever handed over to this helper left it to start the runner again. */
   const resume = async (): Promise<void> => {
-    if (!(await stopped(tx.serviceSpec, tx.platform) ?? stopAsked)) return;
+    if (await stopped(tx.serviceSpec, tx.platform) === false) return;
     const resumed = await restart('restore');
     if (!resumed.running && !resumed.unread) throw new Error(resumed.detail ?? 'original runner service did not restart');
   };
@@ -192,7 +189,7 @@ export async function runRunnerUpdateHelper(file: string, deps: RunnerUpdateHelp
     });
     restoreInstallMarker(tx.home, tx.installMarker);
     const restored = await restart('restore');
-    if (!restored.running) throw new Error(restored.detail ?? 'restored runner service did not start');
+    if (!restored.running && !restored.unread) throw new Error(restored.detail ?? 'restored runner service did not start');
     finish(tx, result, reason, now());
     releaseInstallation();
     cleanup();
@@ -251,7 +248,7 @@ export async function runRunnerUpdateHelper(file: string, deps: RunnerUpdateHelp
       active('waiting');
       if (tx.taskOnly) {
         const outcome = await restart('upgrade');
-        if (!outcome.running && (!outcome.unread || await stopped(tx.serviceSpec, tx.platform) !== false)) throw new Error(outcome.detail ?? 'runner task did not restart');
+        if (!outcome.running && (!outcome.unread || await stopped(tx.serviceSpec, tx.platform) === true)) throw new Error(outcome.detail ?? 'runner task did not restart');
         finish(tx, 'updated', undefined, now());
         return;
       }
