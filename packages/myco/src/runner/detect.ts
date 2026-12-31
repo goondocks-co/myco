@@ -275,10 +275,8 @@ export async function detectHarnessesAsync(only?: readonly string[], signal?: Ab
     const at = await (mode.find ?? findProgramAsync)(harness.binary, probeEnv(), runnerRequestSignal(signal, PROBE_TIMEOUT_MS));
     const installed = at !== null;
     if (!installed) return { id: harness.id, installed, authenticated: false };
-    try {
-      const refusal = await startRefusal(at, runnerRequestSignal(signal, PROBE_TIMEOUT_MS));
-      if (refusal !== null) return unstartable(harness.id, refusal);
-    } catch (error) { return { id: harness.id, installed, authenticated: false, error: error instanceof Error ? error.message : String(error) }; }
+    const refusal = await startRefusal(at, runnerRequestSignal(signal, PROBE_TIMEOUT_MS));
+    if (refusal !== null) return unstartable(harness.id, refusal);
     const version = knownVersion(at, mode.versions === true);
     const withVersion = async (detected: DetectedHarness): Promise<DetectedHarness> => {
       const known = await version;

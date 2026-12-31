@@ -1,5 +1,5 @@
 import { expect, it } from 'bun:test';
-import { chmodSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from '../support/fenced-fs.mjs';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from '../support/fenced-fs.mjs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { detectHarnessesAsync, offerOf, withInstallationVerdicts } from '@myco/runner/detect.js';
@@ -88,6 +88,9 @@ it('offers no agent whose Windows command file does not say what it starts, what
     expect(offer).toMatchObject({ installed: true, authenticated: false, unavailableReason: 'installation_refused' });
     expect(offer.signInFailure?.hint).toContain('.cmd');
   }
+  // One that cannot be read starts nothing either.
+  rmSync(join(bin, 'claude.cmd'));
+  mkdirSync(join(bin, 'claude.cmd'));
   for (const name of ['opencode', 'codex']) {
     writeFileSync(join(bin, `${name}.js`), '');
     writeFileSync(join(bin, `${name}.cmd`), `"%_prog%"  "%dp0%\\${name}.js" %*`);

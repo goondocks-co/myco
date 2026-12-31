@@ -36,7 +36,7 @@ export async function startRefusal(file: string, signal: AbortSignal): Promise<s
     const program = namedIn(file, await fs.promises.readFile(file, { encoding: 'utf8', signal }));
     const there = program !== undefined && await fs.promises.access(program).then(() => true, () => false);
     return there ? null : cannotTell(file);
-  });
+  }).catch((error: unknown) => `Myco can't read ${file}, which starts the agent: ${error instanceof Error ? error.message : String(error)}`);
 }
 
 /** `command` and `args` as this platform can start them. */
