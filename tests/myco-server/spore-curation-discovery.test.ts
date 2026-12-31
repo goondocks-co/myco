@@ -37,7 +37,7 @@ test('three interrupted attempts close a poison group and release seeds for a ne
     const reopenedAt = f.now + 25 * 3_600_000;
     f.sqlite.run("UPDATE spore_curation_work SET decision=NULL,final_members=NULL,failures=0,due_at=?,run_id=NULL", [reopenedAt]);
     const opening = f.sqlite.query<{ cluster_key: string; members: string }, []>('SELECT cluster_key,members FROM spore_curation_work').get()!;
-    await offerCurationCluster(f.db, 'proj_1', opening.cluster_key, JSON.parse(opening.members), reopenedAt);
+    await offerCurationCluster(f.db, 'proj_1', { key: opening.cluster_key, members: JSON.parse(opening.members) }, reopenedAt);
     const reopened = await claimed(f, reopenedAt);
     f.sqlite.run('UPDATE agent_runs SET lease_expires_at=? WHERE id=?', [reopenedAt + 1, reopened.id]);
     await expireLeases(f.env, reopenedAt + 1);
@@ -63,5 +63,21 @@ test('daily allowance admits first attempts while an existing group may retry be
     expect(await f.poll(f.now + 8 * 3_600_000 + 2)).toMatchObject({ claimed: false });
     await settingsWriter(f.db).setProjectLeaf('proj_1', 'agent.spore_curation.daily_runs', 2, 'test', f.now);
     expect((await keep(f)).sort()).toEqual(['c', 'd']);
+  } finally { f.sqlite.close(); }
+});
+
+test('a note that found no group costs no search for a day, unless a full group had no room for it', async () => {
+  const f = await fixture();
+  try {
+    const minute = 60_000, walk = async (now: number) => { for (let wake = 0; wake < 4; wake++) await discoverSporeClusters(f.env, now); };
+    await f.enable(); await f.add('apart', [0, 1], f.now + 3 * minute); await f.add('no-room', [1, 0], f.now + 3 * minute); await walk(f.now + minute);
+    for (const id of ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h']) await f.add(id);
+    await walk(f.now + 4 * minute);
+    expect(await keep(f, f.now + 5 * minute)).not.toContain('no-room');
+    f.visits.length = 0; await walk(f.now + 6 * minute);
+    expect(f.visits).toEqual(['no-room']);
+    expect(await keep(f, f.now + 7 * minute)).toContain('no-room');
+    f.visits.length = 0; await f.add('unlike', [-1, 0]); await walk(f.now + 25 * 60 * minute);
+    expect(f.visits).toEqual(['unlike', 'apart']);
   } finally { f.sqlite.close(); }
 });
