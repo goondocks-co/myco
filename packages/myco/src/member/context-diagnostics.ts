@@ -1,8 +1,8 @@
-import crypto from 'node:crypto';
+import { sha256 } from '../utils/sha256.js';
 import { deploymentKeyFor, deploymentUrl } from './registry.js';
 import type { Login } from './session-owner.js';
 
-const memberMark = (memberId: string): string => `for ${crypto.createHash('sha256').update(memberId).digest('hex').slice(0, 16)}: `;
+const memberMark = (memberId: string): string => `for ${sha256(memberId).slice(0, 16)}: `;
 
 /** The exact prefix identifying one Deployment and Project's prompt answers in the shared helper log, and the member they were asked as. */
 export function promptContextLogPrefix(serverUrl: string, projectId: string, login: Login | null = null): string {

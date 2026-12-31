@@ -11,6 +11,7 @@ import { PROMPT_ASK_MAX_CHARS, removeSessionContext, type ContextAsk, type Conte
 import fs from 'node:fs';
 import path from 'node:path';
 import { withFileLockSync } from '../utils/lifecycle-lock.js';
+import { conversationStat } from '../utils/conversation-file.js';
 import { REFUSAL_RETRY_INITIAL_MS, REFUSAL_RETRY_MAX_MS } from './constants.js';
 import { ensurePrivateFile, readPrivateJson, renameKept, reportSkippedPrivateFile, writePrivateFileAtomic } from './store.js';
 import { CaptureLossLedger, type CaptureLoss } from './capture-loss.js';
@@ -200,7 +201,7 @@ export const pointersOf = (state: SessionState): TranscriptPointer[] =>
 export function pointerBehind(pointer: TranscriptPointer): boolean {
   if (pointer.refused !== undefined) return false;
   try {
-    return fs.statSync(pointer.path).size > pointer.nextOffset;
+    return conversationStat(pointer.path).size > pointer.nextOffset;
   } catch {
     return false;
   }

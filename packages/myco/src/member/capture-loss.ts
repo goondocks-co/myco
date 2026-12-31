@@ -1,6 +1,6 @@
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { sha256 } from '../utils/sha256.js';
 import { withFileLockSync } from '../utils/lifecycle-lock.js';
 import { ensurePrivateFile, pathIsAbsent, readPrivateJson, writePrivateFileAtomic } from './store.js';
 import type { Login, Owner } from './session-owner.js';
@@ -9,7 +9,7 @@ import type { SessionState } from './session-state.js';
 export const CAPTURE_LOSS_FILE = 'capture-losses.json';
 /** The counts of one member's losses, or of capture nobody can be told to have made; those of capture that names nobody are in `CAPTURE_LOSS_FILE`. */
 const MEMBER_LOSS_FILE = /^capture-losses\.[0-9a-f]{16}\.json$/;
-const lossFileOf = (memberId: Owner): string => memberId === undefined ? CAPTURE_LOSS_FILE : `capture-losses.${lossKey(memberId ?? '').slice(0, 16)}.json`;
+const lossFileOf = (memberId: Owner): string => memberId === undefined ? CAPTURE_LOSS_FILE : `capture-losses.${sha256(memberId ?? '').slice(0, 16)}.json`;
 export const MAX_RECENT_CAPTURE_LOSSES = 500;
 export type CaptureLossKind = 'payload' | 'plan' | 'record' | 'transcript';
 export const CAPTURE_LOSS_DAY_MS = 24 * 60 * 60 * 1000;
@@ -26,7 +26,6 @@ const validCaptureLossTotals = (value: CaptureLossTotals): boolean => value !== 
 const validOptionalTotals = (value: CaptureLossTotals | undefined): boolean => value === undefined || validCaptureLossTotals(value);
 const addCount = (previous: number, added: number): number => Math.min(Number.MAX_SAFE_INTEGER, previous + added);
 const emptyTotals = (): CaptureLossTotals => ({ payloads: 0, plans: 0, records: 0, transcripts: 0 });
-const lossKey = (value: string): string => crypto.createHash('sha256').update(value).digest('hex');
 const maxTotals = (source: CaptureLossTotals, previous?: CaptureLossTotals): CaptureLossTotals => Object.fromEntries(CAPTURE_LOSS_FIELDS.map(field => [field, Math.max(previous?.[field] ?? 0, source[field])])) as CaptureLossTotals;
 const addTotals = (target: CaptureLossTotals, source: CaptureLossTotals, previous?: CaptureLossTotals): void => {
   for (const field of CAPTURE_LOSS_FIELDS) target[field] = addCount(target[field], Math.max(0, source[field] - (previous?.[field] ?? 0)));
@@ -88,7 +87,7 @@ export class CaptureLossLedger {
         const count = loss.count ?? 1;
         if (!Number.isSafeInteger(count) || count < 0) throw new Error('Invalid capture loss count');
         if (count === 0) continue;
-        const key = lossKey(`${loss.kind}:${loss.key}`);
+        const key = sha256(`${loss.kind}:${loss.key}`);
         if (counts.recent.includes(key)) continue;
         const field: keyof CaptureLossTotals = `${loss.kind}s`;
         const day = Math.floor(loss.at / CAPTURE_LOSS_DAY_MS);
@@ -133,7 +132,7 @@ export class CaptureLossLedger {
 
   private take(source: Losses, stableIdentity: string): void {
     if (CAPTURE_LOSS_FIELDS.every((field) => source[field] === 0)) return;
-    const key = lossKey(stableIdentity);
+    const key = sha256(stableIdentity);
     this.mutate((counts) => {
       const previous = counts.imports?.find((entry) => entry.key === key);
       if (CAPTURE_LOSS_FIELDS.every((field) => source[field] <= (previous?.[field] ?? 0))) return false;

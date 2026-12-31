@@ -1,3 +1,4 @@
+import { sha256 } from '../utils/sha256.js';
 import { connectProject } from './project-gone.js';
 import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 import { INVITATION_PATH, invitationAnswer, type InvitationOffer } from '@goondocks/myco-shared/sharing';
@@ -26,7 +27,6 @@ import type { JoinedMemberIdentity } from '@goondocks/myco-shared/member-protoco
  * no credential and no capture. Here the second waits for the first, then reads
  * the membership it wrote and captures on that. Both land.
  */
-import crypto from 'node:crypto';
 import { credentialFetch, CredentialRedirectError } from './transport.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -386,7 +386,7 @@ export function clearJoinRefusals(mycoHome: string): boolean {
 
 /** The record for this code from this identity: a new identity, or a new code, is asked afresh. */
 function joinRefusalPath(code: JoinCode, machineId: string, mycoHome: string): string {
-  const key = crypto.createHash('sha256').update(`${deploymentUrl(code.serverUrl)}\n${code.key}\n${machineId}`).digest('hex').slice(0, 32);
+  const key = sha256(`${deploymentUrl(code.serverUrl)}\n${code.key}\n${machineId}`).slice(0, 32);
   return path.join(joinRefusalsDir(mycoHome), `${key}.json`);
 }
 

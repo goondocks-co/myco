@@ -20,7 +20,8 @@ import { recordSessionLoss } from './capture-loss.js';
 import { resolveMemberProjectRoot } from './credential.js';
 import { planEvent, planKeyForPath, type EnvelopeContext, type OutboundEvent } from './envelope.js';
 import type { SessionState } from './session-state.js';
-import { firstHeading, sha256Text } from './text.js';
+import { firstHeading } from './text.js';
+import { sha256 } from '../utils/sha256.js';
 
 /** The tools that write a file, as each runtime names them. */
 const FILE_WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'Create', 'write', 'edit', 'patch', 'create']);
@@ -205,7 +206,7 @@ function capturePlanPath(ctx: EnvelopeContext, state: SessionState, projectRoot:
     return { events: [], record: (next) => { next.planPaths[normalized] = { planKey, hash: receipt }; } };
   }
   const content = read.content;
-  const hash = sha256Text(content);
+  const hash = sha256(content);
   if (shipped?.hash === hash) return shipped.pendingRead === undefined ? none : {
     events: [], record: (next) => {
       const current = next.planPaths[normalized];

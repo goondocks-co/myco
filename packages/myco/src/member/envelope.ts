@@ -1,3 +1,4 @@
+import { sha256 } from '../utils/sha256.js';
 import { boundedCapture, maskedValue, memberMask } from './capture-mask.js';
 import { canonicalRecordId, canonicalSubagentId, promptPlanKey } from '@goondocks/myco-shared/record-identity';
 import { extractMycoActivity } from '@goondocks/myco-shared/myco-activity';
@@ -137,7 +138,6 @@ export function homeRelativePath(p: string): string {
 const trunc = (ctx: EnvelopeContext, value: unknown, max: number): string | undefined =>
   typeof value === 'string' && value.length > 0 ? boundedCapture(ctx.stage.mycoHome, value, max) : undefined;
 
-const sha256Hex = (bytes: Uint8Array): string => crypto.createHash('sha256').update(bytes).digest('hex');
 
 /** True when the value's JSON serialization — the size the server measures — fits under the inline ceiling. */
 export function fitsInline(value: unknown): boolean {
@@ -463,4 +463,4 @@ export function transcriptSegmentEvent(ctx: EnvelopeContext, facts: {
 }
 
 /** The SHA-256 the blob route keys on. */
-export { sha256Hex as blobKeyOf };
+export { sha256 as blobKeyOf };

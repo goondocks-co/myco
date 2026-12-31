@@ -1,5 +1,7 @@
+import { sha256 } from '../utils/sha256.js';
 import { maskedBytes, memberMask } from './capture-mask.js';
 import { recordTranscriptUnavailable } from './capture-health.js';
+import { conversationSlice, conversationStat } from '../utils/conversation-file.js';
 import { assertMemberTranscriptDestination } from './transcript-routing.js';
 /**
  * The transcript as the member ships it: bytes from the server-held offset, in
@@ -25,7 +27,7 @@ import { deriveTranscriptId } from '../member/transcript-id.js';
 import { HOOK_CONFIG } from '../hooks/hook-config.generated.js';
 import { readTranscriptMeta } from '../hooks/transcript-meta.js';
 import { planTagEnvelopeRegex } from '../plans/tag-envelopes.js';
-import { firstHeading, sha256Text } from './text.js';
+import { firstHeading } from './text.js';
 import { SymbiontRegistry } from '../symbionts/registry.js';
 import type { TranscriptTurn } from '../symbionts/adapter.js';
 import { canStartRequest, clippedRequestBudget, type HookBudget } from './budget.js';
@@ -62,7 +64,7 @@ export function parseTranscriptLines(content: string): Array<Record<string, unkn
 export const rewritesTranscript = (agent: string | undefined): boolean => agent !== undefined && HOOK_CONFIG[agent]?.transcriptWrites === 'rewritten';
 
 const digestOf = (file: Buffer, length: number): string | undefined =>
-  length > 0 && length <= file.length ? crypto.createHash('sha256').update(file.subarray(0, length)).digest('hex') : undefined;
+  length > 0 && length <= file.length ? sha256(file.subarray(0, length)) : undefined;
 
 /** One version of a file, read whole through one descriptor: a rename between two reads would mix two versions. */
 class TranscriptVersion {
@@ -126,7 +128,7 @@ const successorPointer = (pointer: TranscriptPointer, machineId: string, version
 export function transcriptPointerFor(transcriptPath: string, machineId: string, previous?: TranscriptPointer, agent?: string, version?: TranscriptVersion): TranscriptPointer | null {
   let stat: fs.Stats;
   try {
-    stat = fs.statSync(transcriptPath);
+    stat = conversationStat(transcriptPath);
   } catch {
     return null;
   }
@@ -239,7 +241,7 @@ export function unreadTranscriptLines(transcriptPath: string, pointer: Transcrip
     const size = fs.statSync(transcriptPath).size;
     const from = pointer && pointer.path === transcriptPath ? pointer.parsedSize : 0;
     if (from >= size) return null;
-    const bytes = readSlice(transcriptPath, from, size - from);
+    const bytes = conversationSlice(transcriptPath, from, size - from);
     const lastNewline = bytes.lastIndexOf(0x0a);
     if (lastNewline < 0) return null;
     const lines = parseTranscriptLines(bytes.subarray(0, lastNewline + 1).toString('utf-8'));
@@ -308,7 +310,7 @@ export function deriveTranscriptCapture(ctx: EnvelopeContext, transcriptPath: st
         while ((match = regex.exec(turn.aiResponse)) !== null) {
           const planContent = match[1].trim();
           if (!planContent) continue;
-          const hash = sha256Text(planContent);
+          const hash = sha256(planContent);
           if (state.planHashes[hash]) continue;
           const planKey = planKeyForTag(sessionId, tag, planTagCount);
           planTagCount += 1;
@@ -355,13 +357,10 @@ export function deriveTranscriptCapture(ctx: EnvelopeContext, transcriptPath: st
  * would read as a replacement.
  */
 export function transcriptHeadHash(filePath: string): string | null {
-  let stat: fs.Stats;
-  try { stat = fs.statSync(filePath); } catch { return null; }
-  if (stat.size < TRANSCRIPT_HEAD_HASH_BYTES) return null;
   try {
-    const head = readSlice(filePath, 0, TRANSCRIPT_HEAD_HASH_BYTES);
+    const head = conversationSlice(filePath, 0, TRANSCRIPT_HEAD_HASH_BYTES);
     if (head.byteLength < TRANSCRIPT_HEAD_HASH_BYTES) return null;
-    return crypto.createHash('sha256').update(head).digest('hex');
+    return sha256(head);
   } catch {
     return null;
   }
@@ -379,17 +378,6 @@ export interface ShipResult {
    */
   endedBy: 'retired' | 'done' | 'budget' | 'retry' | 'slow' | 'deferred' | 'parked' | 'refused' | 'rejected' | 'unauthorized' | 'route_missing' | 'protocol' | 'absent' | 'ordered' | 'held' | 'oversize' | 'another-member';
 }
-
-const readSlice = (file: string, offset: number, length: number): Buffer => {
-  const fd = fs.openSync(file, 'r');
-  try {
-    const buf = Buffer.alloc(length);
-    const read = fs.readSync(fd, buf, 0, length, offset);
-    return buf.subarray(0, read);
-  } finally {
-    fs.closeSync(fd);
-  }
-};
 
 const LF = 0x0a;
 
@@ -554,7 +542,7 @@ export async function shipTranscriptSegments(
   let reminted = false;
   for (;;) {
     let stat: fs.Stats;
-    try { stat = fs.statSync(pointer.path); } catch (error) {
+    try { stat = conversationStat(pointer.path); } catch (error) {
       const recorded = recordTranscriptUnavailable(spool, { sessionId, transcriptId: pointer.transcriptId, at: now(), error });
       return { shipped, endedBy: 'absent', lossPending: !recorded };
     }
@@ -584,7 +572,7 @@ export async function shipTranscriptSegments(
         const end = proof !== undefined ? proof.to : settledLength(pointer, version!, now() - version!.mtimeMs >= TAIL_IDLE_MS);
         if (end <= offset) return { shipped, endedBy: 'held' };
         slice = proof !== undefined ? file.subarray(offset, end) : transcriptSlice((at, length) => file.subarray(at, at + length), offset, end, true, spool.sendLimit());
-      } else slice = transcriptSlice((at, length) => readSlice(pointer!.path, at, length), offset, size, releaseTail, spool.sendLimit());
+      } else slice = transcriptSlice((at, length) => conversationSlice(pointer!.path, at, length), offset, size, releaseTail, spool.sendLimit());
     }
     catch (error) {
       recordTranscriptUnavailable(spool, { sessionId, transcriptId: pointer.transcriptId, at: now(), error });

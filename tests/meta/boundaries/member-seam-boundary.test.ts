@@ -124,6 +124,9 @@ const ALLOWLIST: readonly string[] = [
   'paths/pin-trust.ts',
   'project-root.ts',
   'machine-id.ts',
+  // An agent's conversation file, compressed since or not, and the one hash: built-ins only.
+  'utils/conversation-file.ts',
+  'utils/sha256.ts',
   'utils/lifecycle-lock.ts',
   'utils/atomic-write.ts',
   'utils/windows-atomic-replace.ts',

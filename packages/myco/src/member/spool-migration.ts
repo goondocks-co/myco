@@ -1,3 +1,4 @@
+import { sha256 } from '../utils/sha256.js';
 import { observeSpool } from './spool-observations.js';
 /** Moves capture written by project-only member spools into a pinned Deployment spool. */
 import crypto from 'node:crypto';
@@ -46,7 +47,6 @@ interface SidecarReceipt { version: typeof VERSION; files: Record<string, string
 /** What a sidecar receipt records for a session's answer cache, which is never copied. */
 const SKIPPED_SIDECAR = 'skipped';
 
-const sha = (value: string): string => crypto.createHash('sha256').update(value).digest('hex');
 
 function markerPath(dir: string): string { return path.join(dir, LEGACY_MIGRATION_FILE); }
 function receiptPath(dir: string, sessionId: string): string { return path.join(dir, `.${sessionId}${RECEIPT_SUFFIX}`); }
@@ -124,7 +124,7 @@ function scanSidecars(dir: string, mycoHome: string): { files: Sidecar[]; holds:
       if (relative.startsWith(`${CONTEXT_DIRNAME}${path.sep}`) && !relative.endsWith('.json')) throw new MigrationHold(`Unexpected legacy context file: ${relative}`);
       const raw = readSidecar(file, mycoHome);
       validateSidecar(relative, raw);
-      found.push({ relative, raw, hash: sha(raw) });
+      found.push({ relative, raw, hash: sha256(raw) });
     } catch (error) { holds.push((error as Error).message); }
   }
   return { files: found, holds, ignored, sessionContext };
@@ -257,9 +257,9 @@ function stateAt(dir: string, sessionId: string): SessionState {
  * context its read discards still changes it. A missing file has the digest of no bytes. Caller holds the buffer lock.
  */
 function stateFingerprint(dir: string, sessionId: string): string {
-  try { return sha(fs.readFileSync(sessionStatePath(dir, sessionId), 'utf8')); }
+  try { return sha256(fs.readFileSync(sessionStatePath(dir, sessionId), 'utf8')); }
   catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT' && pathIsAbsent(sessionStatePath(dir, sessionId))) return sha('');
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT' && pathIsAbsent(sessionStatePath(dir, sessionId))) return sha256('');
     throw new MigrationHold(`Unreadable session state: ${sessionId}`);
   }
 }
@@ -342,7 +342,7 @@ function copySession(source: MemberSpool, target: MemberSpool, sessionId: string
       const previous = receiptAt(source.dir, sessionId);
       if (previous !== null) {
         if (previous.sourceCount > sourceRead.records.length ||
-            previous.sourceHash !== sha(sourceRead.raw.split('\n').slice(0, previous.sourceCount).filter(Boolean).map((line) => `${line}\n`).join(''))) {
+            previous.sourceHash !== sha256(sourceRead.raw.split('\n').slice(0, previous.sourceCount).filter(Boolean).map((line) => `${line}\n`).join(''))) {
           throw new MigrationHold(`Legacy journal changed after migration: ${sessionId}`);
         }
       }
@@ -390,7 +390,7 @@ function copySession(source: MemberSpool, target: MemberSpool, sessionId: string
       const available = new Set(fresh.map((record) => record.eventId));
       if (pending.some((record) => !available.has(record.eventId) && !settled.has(record.eventId))) throw new MigrationHold(`Copied count mismatch: ${sessionId}`);
       const receipt: SessionReceipt = {
-        version: VERSION, sourceCount: sourceRead.records.length, sourceHash: sha(sourceRead.raw), sourceStateHash,
+        version: VERSION, sourceCount: sourceRead.records.length, sourceHash: sha256(sourceRead.raw), sourceStateHash,
         copied: (previous?.copied ?? 0) + pending.length,
         eventIds: [...new Set([...(previous?.eventIds ?? []), ...pending.map((record) => record.eventId)])],
       };
@@ -410,7 +410,7 @@ function verifyReceipts(source: MemberSpool, sessions: ReadonlySet<string>): voi
     withFileLockSync(lock, () => {
       const receipt = receiptAt(source.dir, sessionId);
       const journal = parseJournal(sourceJournal(source.dir, sessionId));
-      if (receipt === null || receipt.sourceCount !== journal.records.length || receipt.sourceHash !== sha(journal.raw) ||
+      if (receipt === null || receipt.sourceCount !== journal.records.length || receipt.sourceHash !== sha256(journal.raw) ||
           receipt.sourceStateHash !== stateFingerprint(source.dir, sessionId)) {
         throw new MigrationHold(`Migration receipt does not cover legacy capture: ${sessionId}`);
       }
@@ -437,7 +437,7 @@ function spoolFingerprint(dir: string): string {
     }
   };
   walk(dir, '');
-  return sha(entries.join('\n'));
+  return sha256(entries.join('\n'));
 }
 
 function validatedMarker(read: PrivateRead<Marker>, route: MemberRoutingIdentity): Marker | null {

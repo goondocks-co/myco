@@ -22,6 +22,7 @@ import { recordTranscriptUnavailable } from './capture-health.js';
  * sends them regardless.
  */
 import fs from 'node:fs';
+import { conversationSlice } from '../utils/conversation-file.js';
 import path from 'node:path';
 import { getMachineId } from '../machine-id.js';
 import { HOOK_CONFIG } from '../hooks/hook-config.generated.js';
@@ -121,7 +122,7 @@ function markBehindTranscripts(spool: MemberSpool, now: number): Set<string> {
     const pointers = pointersOf(readSessionState(spool.dir, sessionId));
     if (spool.hasTranscriptBacklog(sessionId) && !waits(sessionId)) for (const pointer of pointers) {
       if (pointer.refused !== undefined || pointer.unavailableAt !== undefined) continue;
-      try { fs.accessSync(pointer.path, fs.constants.R_OK); }
+      try { conversationSlice(pointer.path, 0, 1); }
       catch (error) {
         if (!recordTranscriptUnavailable(spool, { sessionId, transcriptId: pointer.transcriptId, at: now, error })) pending.add(sessionId);
       }

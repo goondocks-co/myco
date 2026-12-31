@@ -20,6 +20,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
+import { sha256 } from '../utils/sha256.js';
 import { filesystemWitnesses, filesystemWitnessesCurrent, type FilesystemWitness } from '../utils/filesystem-proof.js';
 import { canonicalRootIdentity, rootIdentityMayMatch } from '../utils/git-files.js';
 import { pathWithin } from '../utils/path-within.js';
@@ -1138,7 +1139,7 @@ export function moveHeld(rootKey: string, into: MemberSpool, opts: { mycoHome: s
         continue;
       }
       const lines = raw.split('\n').filter((line) => line.trim() !== '');
-      damagedKeys = damaged.map((index) => crypto.createHash('sha256').update(`${rootKey}\0${sessionId}\0${index}\0${lines[index] ?? ''}`).digest('hex'));
+      damagedKeys = damaged.map((index) => sha256(`${rootKey}\0${sessionId}\0${index}\0${lines[index] ?? ''}`));
       process.stderr.write(`[myco] member: pending journal ${sessionId} contains ${damaged.length} damaged record(s) — counted as capture loss\n`);
     }
     const state = readSourceStateForMove(dir, sessionId, 'take');

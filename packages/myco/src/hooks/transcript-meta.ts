@@ -26,7 +26,7 @@
  * parseable JSON within the scanned window.
  */
 
-import fs from 'node:fs';
+import { conversationSlice } from '../utils/conversation-file.js';
 
 // Header scan is bounded on two axes, read incrementally so the common case
 // stays a single cheap syscall:
@@ -57,26 +57,26 @@ function countNewlines(buf: Buffer): number {
 }
 
 /**
- * Read up to `HEADER_HARD_CAP` bytes from `fd`, in `HEADER_READ_CHUNK`-sized
+ * Read up to `HEADER_HARD_CAP` bytes from `file`, in `HEADER_READ_CHUNK`-sized
  * reads, stopping as soon as `MAX_HEADER_LINES` newline-terminated lines
  * have been seen or the file ends. Returns the bytes read and whether EOF
  * was reached (vs. stopping because the cap or line quota was hit) — EOF
  * matters for whether a newline-less tail is a genuine last line (a file
  * with no trailing newline) or a record truncated by the cap.
  */
-function readHeader(fd: number): { data: Buffer; reachedEOF: boolean } {
+function readHeader(file: string): { data: Buffer; reachedEOF: boolean } {
   let total = Buffer.alloc(0);
   let reachedEOF = false;
 
   while (total.length < HEADER_HARD_CAP) {
     const toRead = Math.min(HEADER_READ_CHUNK, HEADER_HARD_CAP - total.length);
-    const chunk = Buffer.alloc(toRead);
-    const bytesRead = fs.readSync(fd, chunk, 0, toRead, total.length);
+    const chunk = conversationSlice(file, total.length, toRead);
+    const bytesRead = chunk.length;
     if (bytesRead === 0) {
       reachedEOF = true;
       break;
     }
-    total = Buffer.concat([total, chunk.subarray(0, bytesRead)]);
+    total = Buffer.concat([total, chunk]);
     if (bytesRead < toRead) {
       reachedEOF = true;
       break;
@@ -95,70 +95,65 @@ function readHeader(fd: number): { data: Buffer; reachedEOF: boolean } {
  */
 export function readTranscriptMeta(transcriptPath: string): Record<string, unknown> | null {
   try {
-    const fd = fs.openSync(transcriptPath, 'r');
+    const { data, reachedEOF } = readHeader(transcriptPath);
+    if (data.length === 0) return null;
+
+    const text = data.toString('utf-8');
+    const rawLines = text.split('\n');
+    // A buffer that doesn't end with '\n' AND wasn't cut off by EOF has a
+    // final element that is a record truncated by the hard cap, not a
+    // complete line — drop it. (EOF with no trailing newline is a
+    // legitimate single-line-with-no-terminator file; keep it.)
+    const lastIsTruncated = !reachedEOF && !text.endsWith('\n');
+    const usableLines = lastIsTruncated ? rawLines.slice(0, -1) : rawLines;
+    const lines = usableLines.slice(0, MAX_HEADER_LINES);
+
+    // Line 1 itself exceeded the hard cap without ever completing —
+    // nothing usable was read.
+    const firstLine = lines[0];
+    if (!firstLine) return null;
+
+    let firstEntry: unknown;
     try {
-      const { data, reachedEOF } = readHeader(fd);
-      if (data.length === 0) return null;
-
-      const text = data.toString('utf-8');
-      const rawLines = text.split('\n');
-      // A buffer that doesn't end with '\n' AND wasn't cut off by EOF has a
-      // final element that is a record truncated by the hard cap, not a
-      // complete line — drop it. (EOF with no trailing newline is a
-      // legitimate single-line-with-no-terminator file; keep it.)
-      const lastIsTruncated = !reachedEOF && !text.endsWith('\n');
-      const usableLines = lastIsTruncated ? rawLines.slice(0, -1) : rawLines;
-      const lines = usableLines.slice(0, MAX_HEADER_LINES);
-
-      // Line 1 itself exceeded the hard cap without ever completing —
-      // nothing usable was read.
-      const firstLine = lines[0];
-      if (!firstLine) return null;
-
-      let firstEntry: unknown;
-      try {
-        firstEntry = JSON.parse(firstLine);
-      } catch {
-        firstEntry = undefined;
-      }
-
-      // session_meta entries have { type: "session_meta", payload: {...} } —
-      // unchanged fast path, returned as-is without consulting later lines.
-      if (
-        typeof firstEntry === 'object' &&
-        firstEntry !== null &&
-        (firstEntry as Record<string, unknown>).type === 'session_meta' &&
-        typeof (firstEntry as Record<string, unknown>).payload === 'object'
-      ) {
-        return (firstEntry as Record<string, unknown>).payload as Record<string, unknown>;
-      }
-
-      // Headerless shape: line 1 (if a direct object) seeds the result with
-      // ALL of its fields, nested included, so its own meta stays fully
-      // reachable. Later lines contribute SCALAR fields only, first-value-wins.
-      const merged: Record<string, unknown> =
-        typeof firstEntry === 'object' && firstEntry !== null ? { ...(firstEntry as Record<string, unknown>) } : {};
-
-      for (const line of lines.slice(1)) {
-        if (!line) continue;
-        let entry: unknown;
-        try {
-          entry = JSON.parse(line);
-        } catch {
-          continue; // partial trailing line, or a non-JSON entry
-        }
-        if (typeof entry !== 'object' || entry === null) continue;
-        for (const [key, value] of Object.entries(entry as Record<string, unknown>)) {
-          if (key in merged) continue; // first-value-wins
-          if (!isScalar(value)) continue; // scalars only from lines after the first
-          merged[key] = value;
-        }
-      }
-
-      return Object.keys(merged).length > 0 ? merged : null;
-    } finally {
-      fs.closeSync(fd);
+      firstEntry = JSON.parse(firstLine);
+    } catch {
+      firstEntry = undefined;
     }
+
+    // session_meta entries have { type: "session_meta", payload: {...} } —
+    // unchanged fast path, returned as-is without consulting later lines.
+    if (
+      typeof firstEntry === 'object' &&
+      firstEntry !== null &&
+      (firstEntry as Record<string, unknown>).type === 'session_meta' &&
+      typeof (firstEntry as Record<string, unknown>).payload === 'object'
+    ) {
+      return (firstEntry as Record<string, unknown>).payload as Record<string, unknown>;
+    }
+
+    // Headerless shape: line 1 (if a direct object) seeds the result with
+    // ALL of its fields, nested included, so its own meta stays fully
+    // reachable. Later lines contribute SCALAR fields only, first-value-wins.
+    const merged: Record<string, unknown> =
+      typeof firstEntry === 'object' && firstEntry !== null ? { ...(firstEntry as Record<string, unknown>) } : {};
+
+    for (const line of lines.slice(1)) {
+      if (!line) continue;
+      let entry: unknown;
+      try {
+        entry = JSON.parse(line);
+      } catch {
+        continue; // partial trailing line, or a non-JSON entry
+      }
+      if (typeof entry !== 'object' || entry === null) continue;
+      for (const [key, value] of Object.entries(entry as Record<string, unknown>)) {
+        if (key in merged) continue; // first-value-wins
+        if (!isScalar(value)) continue; // scalars only from lines after the first
+        merged[key] = value;
+      }
+    }
+
+    return Object.keys(merged).length > 0 ? merged : null;
   } catch {
     return null;
   }

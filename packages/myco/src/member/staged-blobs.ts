@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { sha256 } from '../utils/sha256.js';
 import { syncDirectoryForDurability } from '../utils/sync-directory.js';
 import type { BlobSource } from './envelope.js';
 import { MEMBER_FILE_MODE } from './constants.js';
@@ -22,7 +23,7 @@ function readOne(source: BlobSource): StagedBlobRead {
   let bytes: Buffer;
   try { bytes = fs.readFileSync(source.path); }
   catch { return { status: pathIsAbsent(source.path) ? 'missing' : 'unreadable' }; }
-  if (bytes.byteLength !== source.size || crypto.createHash('sha256').update(bytes).digest('hex') !== source.sha256) return { status: 'corrupt' };
+  if (bytes.byteLength !== source.size || sha256(bytes) !== source.sha256) return { status: 'corrupt' };
   return { status: 'ready', bytes };
 }
 

@@ -28,6 +28,7 @@ import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { zstdCompressSync } from 'node:zlib';
 import { IMPORT_DEADLINE, runImport, importUntilSettled, isMemberStatePath, type ImportOptions } from '@myco/member/import.js';
 import { rootSlug } from '@myco/symbionts/transcript-attribution.js';
 import {  } from '@myco-server-worker/ingest/parse.js';
@@ -429,6 +430,33 @@ describe('a transcript that may still be being written', () => {
       fs.utimesSync(r.files[1], stale, stale);
       const second = await r.run();
       expect({ imported: second.projects[0]?.agents.find((a) => a.agent === 'claude-code')?.imported, active: second.active }).toEqual({ imported: 1, active: 0 });
+    } finally {
+      r.restore();
+    }
+  });
+});
+
+describe('a transcript its agent has compressed since', () => {
+  it('is imported as the file it was, and not again where the Deployment holds it', async () => {
+    const cwd = path.join(os.tmpdir(), 'myco-import-compressed');
+    const r = await rig([cwd], 2);
+    const compress = (file: string) => {
+      const { atime, mtime } = fs.statSync(file);
+      fs.writeFileSync(`${file}.zst`, zstdCompressSync(fs.readFileSync(file)));
+      fs.utimesSync(`${file}.zst`, atime, mtime);
+      fs.unlinkSync(file);
+    };
+    try {
+      const sizes = r.files.map((file) => fs.statSync(file).size);
+      compress(r.files[0]);
+      await r.run();
+      expect((r.env.env.sqlite.query('SELECT size FROM transcripts ORDER BY session_id').all() as Array<{ size: number }>).map((row) => row.size)).toEqual(sizes);
+
+      const complete = r.snapshot();
+      compress(r.files[1]);
+      r.resetUploads();
+      await r.run();
+      expect({ snapshot: r.snapshot(), uploads: r.uploadCount() }).toEqual({ snapshot: complete, uploads: 0 });
     } finally {
       r.restore();
     }

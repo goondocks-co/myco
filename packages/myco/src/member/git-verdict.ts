@@ -22,10 +22,10 @@
  * directory with no work tree are asked of git every time, by the caller's own questions (`UNUSUAL`), and so is a
  * repository whose user or system config includes another file, since the key does not follow the include.
  */
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { sha256 } from '../utils/sha256.js';
 import { resolveMycoHome } from '../paths/home.js';
 import { findGitBinary, runGitAnswer } from '../utils/git.js';
 import { isProgram } from '../utils/is-program.js';
@@ -86,7 +86,7 @@ export function repoVerdict(cwd: string, env: NodeJS.ProcessEnv = process.env, d
   if (found.unverified === null) return { from: 'files', layout: found.layout };
 
   const mycoHome = deps.mycoHome === undefined ? memberHomeOf(cwd, env) : deps.mycoHome;
-  const file = mycoHome === null ? null : path.join(verdictsDir(mycoHome), `${crypto.createHash('sha256').update(cwd).digest('hex').slice(0, 32)}.json`);
+  const file = mycoHome === null ? null : path.join(verdictsDir(mycoHome), `${sha256(cwd).slice(0, 32)}.json`);
   if (file !== null) {
     const kept = readPrivateJson<KeptVerdict>(file);
     if (kept.ok && holds(kept.value, cwd, found.layout, found.unverified, env)) return answer(kept.value);
@@ -249,7 +249,7 @@ export function verdictKey(layout: RepoLayout, env: NodeJS.ProcessEnv = process.
     }
   }
   const keyEnv = Object.keys(env).filter((name) => KEY_ENV.test(name)).sort().map((name) => `${name}=${env[name]}`);
-  return crypto.createHash('sha256').update([...parts, ...keyEnv].join('\n')).digest('hex');
+  return sha256([...parts, ...keyEnv].join('\n'));
 }
 
 /** Two paths naming the same directory, both resolved through symlinks (and on Windows, short names). */

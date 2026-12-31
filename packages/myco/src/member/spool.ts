@@ -1,3 +1,4 @@
+import { sha256 } from '../utils/sha256.js';
 import { retireProject, resumeRetirement } from './project-gone.js';
 import { boundedCapture, maskedBytes, memberMask } from './capture-mask.js';
 import { settlePromptRecall } from './prompt-context.js';
@@ -15,7 +16,6 @@ import { settlePromptRecall } from './prompt-context.js';
  */
 import { GIT_AT_TURN_END_FEATURE, planTextRefusal, LAUNCH_PARENT_FEATURE, MYCO_TOOL_RESULT_FEATURE, PROJECT_NAME_FEATURE, TOOL_RESULT_REASON_FEATURE } from '@goondocks/myco-shared/member-protocol';
 import { featureAdvertised } from './context-cache.js';
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { EventBuffer, listBufferSessionIds } from '../member/buffer.js';
@@ -349,9 +349,8 @@ export class MemberSpool {
     const dir = this.blobsDirFor(sessionId);
     const stageBlob: BlobStager = (input, mediaType) => {
       const bytes = maskedBytes(input, mediaType, memberMask(this.mycoHome));
-      const sha256 = crypto.createHash('sha256').update(bytes).digest('hex');
-      const file = path.join(dir, sha256);
-      const source = { path: file, sha256, mediaType, size: bytes.byteLength };
+      const digest = sha256(bytes);
+      const source = { path: path.join(dir, digest), sha256: digest, mediaType, size: bytes.byteLength };
       const lock = bufferLockPath(this.dir, sessionId);
       ensurePrivateFile(lock);
       const stage = () => {
@@ -1077,7 +1076,7 @@ export class MemberSpool {
         if (!canStartRequest(budget, now())) { result.endedBy = 'budget'; break; }
         const record = records[i];
         if (record === null) {
-          const key = crypto.createHash('sha256').update(rawLines[i] ?? '').digest('hex');
+          const key = sha256(rawLines[i] ?? '');
           updateSessionState(this, sessionId, (state) => recordSessionLoss(state, `damaged:${sessionId}:${key}`, 'record', now()), now());
           this.appendRefused({ eventId: '', sessionId, kind: '', code: 'refused', reason: 'unparsable spool line', at: now() });
           result.refused += 1;
