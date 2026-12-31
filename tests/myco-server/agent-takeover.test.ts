@@ -1,8 +1,8 @@
 import { expect, it } from 'bun:test';
-import { chmodSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from '../support/fenced-fs.mjs';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from '../support/fenced-fs.mjs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { offerOf, withInstallationVerdicts } from '@myco/runner/detect.js';
+import { detectHarnessesAsync, offerOf, withInstallationVerdicts } from '@myco/runner/detect.js';
 import { claimNextRun, endLeasedRun } from '@myco-server-worker/core/harness.js';
 import { setAgents } from './helpers/agents-list.js';
 import { CARD_REPORT_ACTION } from '@myco-server-worker/core/run-postconditions.js';
@@ -70,4 +70,31 @@ it('takes learning to Codex from its standalone install when Claude Code is sign
     expect(parseRunFallback(row.moved).movedFrom).toBe('agent_signed_out:claude-code');
     expect(runPaymentWords({ payer: 'own', movedFrom: parseRunFallback(row.moved).movedFrom })).toBe('Paid by the runner’s own sign-in. Not the first choice, Claude Code: The background service on its runner has no working sign-in for Claude Code. A terminal there can still look signed in. Run claude, then /login on this runner. Or give it a login of Myco’s own under Settings → Agents.');
   });
+});
+
+it('offers no agent whose Windows command file does not say what it starts, whatever its sign-in', async () => {
+  const bin = mkdtempSync(join(tmpdir(), 'agent-commands-'));
+  removeWhenTestsEnd(bin);
+  const commands = { opencode: '@"C:\\Program Files\\Volta\\volta.exe" run %~n0 %*', codex: '@volta run codex %*', claude: '@volta run claude %*' };
+  for (const [name, text] of Object.entries(commands)) writeFileSync(join(bin, `${name}.cmd`), text);
+  const context = { runDir: join(bin, 'runs'), codexHome: join(bin, 'runs', 'codex-home') };
+  // A fault in Codex's own check changes nothing for the others.
+  const broken = { locate: () => { throw new Error('unreadable'); } };
+  const offers = async () => offerOf(await withInstallationVerdicts(await detectHarnessesAsync(['claude-code', 'codex', 'opencode'], undefined,
+    { credentialBytes: true, find: async (binary) => join(bin, `${binary}.cmd`) }), {}, context, broken)).offered;
+  const refused = await offers();
+  expect(refused.map(({ id }) => id).sort()).toEqual(['claude-code', 'codex', 'opencode']);
+  for (const offer of refused) {
+    expect(offer).toMatchObject({ installed: true, authenticated: false, unavailableReason: 'installation_refused' });
+    expect(offer.signInFailure?.hint).toContain('.cmd');
+  }
+  // One that cannot be read starts nothing either.
+  rmSync(join(bin, 'claude.cmd'));
+  mkdirSync(join(bin, 'claude.cmd'));
+  for (const name of ['opencode', 'codex']) {
+    writeFileSync(join(bin, `${name}.js`), '');
+    writeFileSync(join(bin, `${name}.cmd`), `"%_prog%"  "%dp0%\\${name}.js" %*`);
+  }
+  const reasons = Object.fromEntries((await offers()).map(({ id, unavailableReason, signInFailure }) => [id, unavailableReason && signInFailure?.hint]));
+  expect(reasons).toEqual({ 'claude-code': expect.stringContaining('claude.cmd'), codex: expect.stringContaining('unreadable'), opencode: undefined });
 });

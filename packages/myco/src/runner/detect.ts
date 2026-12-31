@@ -13,7 +13,7 @@ import { codexInstallationRefusal } from '@goondocks/myco-shared/setup-guidance'
  */
 import { execFile, execFileSync } from '@goondocks/myco-shared/child-process';
 import { findProgram, findProgramAsync } from '../utils/find-program.js';
-import { startable } from '../utils/startable.js';
+import { programNamedBy, startable, startRefusal } from '../utils/startable.js';
 import { readFileSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { credentialFile, harnessById, HARNESSES, offerable, withoutOmitted, type Harness } from './harnesses.js';
@@ -99,13 +99,21 @@ function authenticated(harness: Harness, env: NodeJS.ProcessEnv): boolean {
   return fileHolds(file, probe.requires);
 }
 
+/** An installed agent that no run could start, whatever its sign-in. */
+const unstartable = (id: string, refusal: string): DetectedHarness =>
+  ({ id, installed: true, authenticated: false, unavailableReason: 'installation_refused', installationRefusal: refusal });
+
 /** Every harness this machine has, with whether each is logged in, for synchronous diagnostic callers. */
 export function detectHarnesses(only?: readonly string[], env: NodeJS.ProcessEnv = probeEnv()): DetectedHarness[] {
   const wanted = only === undefined || only.length === 0 ? null : new Set(only);
   const out: DetectedHarness[] = [];
   for (const harness of HARNESSES) {
     if (wanted !== null && !wanted.has(harness.id)) continue;
-    const installed = locate(harness.binary, env) !== null;
+    const at = locate(harness.binary, env), installed = at !== null;
+    try { if (at !== null) programNamedBy(at); } catch (error) {
+      out.push(unstartable(harness.id, error instanceof Error ? error.message : String(error)));
+      continue;
+    }
     try { out.push({ id: harness.id, installed, authenticated: installed && authenticated(harness, env) }); }
     catch (error) { out.push({ id: harness.id, installed, authenticated: false, error: error instanceof Error ? error.message : String(error) }); }
   }
@@ -129,7 +137,7 @@ export async function runnerHarnessPreflight(env: NodeJS.ProcessEnv, ctx: CodexI
   const { codexDriver, codexInstallationVerdict, codexSandboxHolds } = await import('@myco/runner/drivers/codex.js');
   const codex = harnessById(codexDriver.id)!;
   const harnesses = deps.detect === undefined ? detectHarnesses(undefined, env) : deps.detect(env);
-  const installed = harnesses.some((harness) => harness.id === codex.id && harness.installed)
+  const installed = harnesses.some((harness) => harness.id === codex.id && harness.installed && harness.unavailableReason !== 'installation_refused')
     ? (deps.locate ?? locate)(codex.binary, env) : null;
   const verdict = codexInstallationVerdict(installed, ctx);
   const held = installed === null || !verdict.ok || await (deps.sandboxHolds ?? codexSandboxHolds)(installed, env);
@@ -179,6 +187,8 @@ export interface DetectionMode {
   credentialBytes: boolean;
   /** True asks each installed agent its version in the background, for a worker that stops its probes as it ends. */
   versions?: boolean;
+  /** Where an agent is installed; the search path by default. */
+  find?: typeof findProgramAsync;
 }
 
 const READ_CREDENTIAL_BYTES: DetectionMode = { credentialBytes: true };
@@ -262,9 +272,11 @@ async function knownVersion(at: string, ask: boolean): Promise<string | undefine
 export async function detectHarnessesAsync(only?: readonly string[], signal?: AbortSignal, mode: DetectionMode = READ_CREDENTIAL_BYTES): Promise<DetectedHarness[]> {
   const wanted = only === undefined || only.length === 0 ? null : new Set(only);
   return Promise.all(HARNESSES.filter((harness) => wanted === null || wanted.has(harness.id)).map(async (harness) => {
-    const at = await findProgramAsync(harness.binary, probeEnv(), runnerRequestSignal(signal, PROBE_TIMEOUT_MS));
+    const at = await (mode.find ?? findProgramAsync)(harness.binary, probeEnv(), runnerRequestSignal(signal, PROBE_TIMEOUT_MS));
     const installed = at !== null;
     if (!installed) return { id: harness.id, installed, authenticated: false };
+    const refusal = await startRefusal(at, runnerRequestSignal(signal, PROBE_TIMEOUT_MS));
+    if (refusal !== null) return unstartable(harness.id, refusal);
     const version = knownVersion(at, mode.versions === true);
     const withVersion = async (detected: DetectedHarness): Promise<DetectedHarness> => {
       const known = await version;
