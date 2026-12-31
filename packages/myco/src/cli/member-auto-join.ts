@@ -263,7 +263,8 @@ async function deliverGone(root: string, membership: DeploymentMembership, run: 
   // Its folder is back: the join is the ordinary one again.
   if (fs.existsSync(root)) return { root, result: 'busy' };
   const moved = deliverHeld(root, remote, route, { mycoHome, now: now() });
-  // Something is still writing it: not rested, so the next pass takes it.
+  if (moved === 'busy') return { root, result: 'busy' };
+  // What could not be read or moved is not rested, so a later pass takes it.
   if (moved === null || moved === 0 && heldRemote(root, serverUrl, mycoHome) !== null) return { root, result: 'silent' };
   // A report the Deployment still lists is withdrawn by the state kept with it.
   if (previous !== null && previous.reportedAt === undefined) forgetAutoJoinState(rootKey, mycoHome);

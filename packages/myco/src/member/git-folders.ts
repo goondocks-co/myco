@@ -156,6 +156,9 @@ function sameName(name: string): string {
   return ANY_CASE.test(one) ? one.toLowerCase() : one;
 }
 
+/** Whether two noted remotes name one repository on a host that takes any case, or more than one address, for it. */
+export const sameRemote = (one: string | undefined, other: string | undefined): boolean => one !== undefined && other !== undefined && sameName(one) === sameName(other);
+
 /** Whether two remotes may name one repository. A host without a dot is a name from someone's own SSH or git settings, for any host. */
 function mayBeSame(one: string | null, other: string | null): boolean {
   if (one === other || one === null || other === null) return one === other;

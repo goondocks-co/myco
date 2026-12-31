@@ -40,7 +40,7 @@ import { recordedOwners, waitsForAnother, type Login, type Owner } from './sessi
 import { adoptPendingTranscript } from './transcript-routing.js';
 import { isRoutedSpoolNamespace } from './routing.js';
 import { rootKeyMatches, rootKeysFor } from './auto-join.js';
-import { keptForAnother, type HeldFrom } from './git-folders.js';
+import { keptForAnother, sameRemote, type HeldFrom } from './git-folders.js';
 
 export const PENDING_DIRNAME = 'pending';
 /** How long the Deployment answers that a repository does not join before its capture is discarded. */
@@ -352,7 +352,7 @@ export function pendingSpool(repo: HeldRepository, opts: { mycoHome: string; now
 
 /** What all of it is from, once capture `from` one more hook is held with what `was`. Another git folder is the same repository only where both name one remote. */
 function heldTogether(was: PendingMeta['from'], from: HeldFrom | undefined): PendingMeta['from'] {
-  return !from || !was || was === 'mixed' ? was : was.id === from.id && was.id !== null || was.remote !== undefined && was.remote === from.remote ? from : 'mixed';
+  return !from || !was || was === 'mixed' ? was : was.id === from.id && was.id !== null || sameRemote(was.remote, from.remote) ? from : 'mixed';
 }
 
 function ensurePendingMeta(repo: HeldRepository, opts: { mycoHome: string; now: number }): { dir: string; meta: PendingMeta } {

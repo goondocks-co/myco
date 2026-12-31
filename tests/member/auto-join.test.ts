@@ -449,9 +449,9 @@ describe('a clone outside the folders the machine captures', () => {
     expect([sessions(), held(), uncaptured().map((row) => row.reason)]).toEqual([[], [2], folder === 'there' ? ['outside_folders'] : []]);
   });
 
-  it('sends the sessions of one clone after another of the same repository in one folder', async () => {
+  it('sends the sessions of one clone after another of the same repository in one folder, however its address is written', async () => {
     holds();
-    const root = clone();
+    const root = repository(path.join(base, 'tasks', 'work'), 'work', 'git@github.com:Acme/Widget.git');
     await start(root, 'sess-a');
     fs.rmSync(root, { recursive: true });
     clone();
@@ -484,6 +484,17 @@ describe('a clone outside the folders the machine captures', () => {
     appendPending(hold.repo, 'sess-late', [event], undefined, { login: { memberId: `mem_${TEST_MACHINE_ID}` }, mycoHome, now: Date.now() });
     await pass();
     expect([sessions(), held()]).toEqual([['sess-a', 'sess-late'].map((id) => ({ id, project: 'proj_1' })), []]);
+  });
+
+  it('leaves to its person what an earlier release held, which does not say where it came from', async () => {
+    holds();
+    const root = clone();
+    await start(root, 'sess-a');
+    const file = path.join(pendingDir(rootKeyFor(root, mycoHome), mycoHome, SERVER_URL), 'pending.json');
+    const { from: _from, ...earlier } = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown>;
+    fs.writeFileSync(file, JSON.stringify(earlier), { mode: 0o600 });
+    await pass();
+    expect([sessions(), held(), uncaptured().map((row) => row.reason)]).toEqual([[], [1], ['outside_folders']]);
   });
 
   it('joins a folder that comes back while its Project is asked for', async () => {
