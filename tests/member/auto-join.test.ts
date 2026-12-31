@@ -34,7 +34,6 @@ import { GIT_AT_TURN_END_FEATURE, REPOSITORY_HELD } from '@goondocks/myco-shared
 import { enterProjects } from '../myco-server/helpers/projects.js';
 import { autoJoinHold } from '@myco/member/auto-join-hook.js';
 import { noteRepositoryFolders } from '@myco/member/moved-repository.js';
-import { heldFrom } from '@myco/member/git-folders.js';
 import { memberTranscriptRoutingKey } from '@myco/member/transcript-routing.js';
 import {  } from '@myco-server-worker/ingest/parse.js';
 import { run as runMemberCli } from '@myco/cli/member.js';
@@ -499,6 +498,32 @@ describe('a clone outside the folders the machine captures', () => {
     };
     await joinPass(mycoHome, { fetch, spawn })(Date.now() + 60_000, { force: false });
     expect([readRegistryEntry(root, mycoHome), sessions(), held()]).toEqual([null, [], [1]]);
+  });
+
+  it.each(['left', 'connected to another Project'])('sends nothing by its remote of a repository that is %s in the folder it was moved to', async (choice) => {
+    holds();
+    const root = clone(), away = `${root}-away`;
+    await start(root, 'sess-a');
+    fs.renameSync(root, away);
+    if (choice === 'left') await runMemberCli(['leave', '--root', away], { mycoHome, cwd: base, fetch: rig.fetch, stdout: () => {}, stderr: () => {} });
+    else {
+      rig.env.sqlite.run("INSERT INTO projects(project_id,name,created_at) VALUES('proj_other','other',1)");
+      writeRegistryEntry({ version: REGISTRY_VERSION, projectId: 'proj_other', serverUrl: SERVER_URL, token: rig.token, tokenId: rig.tokenId, memberId: `mem_${TEST_MACHINE_ID}`, root: away, machineId: TEST_MACHINE_ID, joinedAt: 1, updatedAt: 1 }, { mycoHome });
+    }
+    await pass();
+    expect([sessions(), held()]).toEqual([[], [1]]);
+  });
+
+  it('waits before it asks again for a clone whose folder is gone, where the server cannot say', async () => {
+    holds();
+    const root = clone(), at = Date.now();
+    await start(root, 'sess-a');
+    fs.rmSync(root, { recursive: true });
+    const fetch: typeof rig.fetch = async (input, init) => String(input).endsWith('/members/projects/by-remote') ? new Response('unavailable', { status: 503 }) : rig.fetch(input, init);
+    const { nextLook } = await joinPass(mycoHome, { fetch, spawn, now: () => at })(at + 60_000, { force: false }) as HelperPassResult;
+    expect(nextLook!()).toBeGreaterThan(at);
+    await pass(at + 60 * 60_000);
+    expect(sessions()).toEqual([{ id: 'sess-a', project: 'proj_1' }]);
   });
 
   it('leaves to its person what an earlier release held, which does not say where it came from', async () => {
@@ -1050,6 +1075,53 @@ describe('another repository in the folder of a connected one', () => {
       expect([sentTo('sess-new'), sentTo('sess-old')]).toEqual([[project(root)!], also.map(() => project(root)!)]);
     });
 
+  it.each(['has no remote', 'names it where Myco does not read'])('gives one that %s nothing that is held for the one before it, whoever is there next', async (which) => {
+    const reads = which === 'has no remote', root = repository(repos(), 'work', reads ? null : 'https://github.com/me/secret.git');
+    await prompt(root, 'sess-old');
+    fs.renameSync(root, path.join(base, 'aside'));
+    repository(repos(), 'work', reads ? null : 'https://github.com/acme/work.git');
+    if (!reads) execFileSync('git', ['config', 'include.path', 'extra'], { cwd: root });
+    await prompt(root, 'sess-new');
+    if (reads) execFileSync('git', ['remote', 'add', 'origin', 'https://github.com/acme/work.git'], { cwd: root });
+    await join(['--root', root]);
+    expect([sentTo('sess-new'), sentTo('sess-old')]).toEqual([[project(root)!], []]);
+  });
+
+  it('holds apart what is done in it while the connections are in use', async () => {
+    const root = repository(repos(), 'work', 'https://github.com/acme/work.git');
+    await prompt(root, 'sess-old');
+    fs.rmSync(root, { recursive: true });
+    repository(repos(), 'work', 'https://github.com/me/diary.git');
+    const lease = acquireRegistryLock(mycoHome);
+    if (!lease.acquired) throw new Error('the connections are in use already');
+    try { await prompt(root, 'sess-new'); } finally { lease.lock.release(); }
+    await join(['--root', root]);
+    expect([sentTo('sess-new'), sentTo('sess-old')]).toEqual([[project(root)!], []]);
+  });
+
+  it('goes on being held where what is kept beside it cannot be read', async () => {
+    const root = repository(repos(), 'work', 'https://github.com/acme/work.git'), states = path.join(mycoHome, 'member', 'auto-join', 'states');
+    fs.mkdirSync(path.dirname(states), { recursive: true });
+    fs.rmSync(states, { recursive: true, force: true });
+    fs.writeFileSync(states, '');
+    await prompt(root, 'sess-new');
+    expect(listPending({ mycoHome, now: Date.now() })).toMatchObject([{ sessions: 1 }]);
+  });
+
+  it('sends to its Project nothing that is held for the one before it, also once a third one is there', async () => {
+    const root = repository(repos(), 'work', 'https://github.com/acme/work.git');
+    await prompt(root, 'sess-old');
+    fs.rmSync(root, { recursive: true });
+    repository(repos(), 'work', 'https://github.com/me/diary.git');
+    connect(root);
+    fs.rmSync(root, { recursive: true });
+    repository(repos(), 'work', 'https://github.com/me/letters.git');
+    await prompt(root, 'sess-third');
+    await join(['--root', root]);
+    const spools = fs.readdirSync(path.join(mycoHome, 'member', 'spool'), { recursive: true }).filter((file) => String(file).includes('sess-old'));
+    expect([sentTo('sess-third'), sentTo('sess-old'), spools]).toEqual([[project(root)!], [], []]);
+  });
+
   it('gives one that is connected before any work in it nothing that is held for the one before it', async () => {
     const root = repository(repos(), 'work', 'https://github.com/acme/work.git');
     await prompt(root, 'sess-old');
@@ -1062,13 +1134,16 @@ describe('another repository in the folder of a connected one', () => {
 
   it('gives one that is connected nothing of a hook that began in the one before it', async () => {
     const root = repository(repos(), 'work', 'https://github.com/acme/work.git');
-    const began = { root, rootKey: rootKeyFor(root, mycoHome), serverUrl: SERVER_URL, from: heldFrom(root) };
+    const hold = autoJoinHold({ root, hookName: 'stop', agent: 'claude-code', sessionId: 'sess-late', mycoHome, now: Date.now(), later: () => {}, spawn });
+    if (hold === null || hold === 'left' || hold.spool === null) throw new Error('the repository held nothing');
+    const event = sessionStartEvent({ agent: 'claude-code', sessionId: 'sess-late', stage: hold.spool.stagerFor('sess-late') }, { startedAt: Date.now(), originPath: root });
     fs.rmSync(root, { recursive: true });
     repository(repos(), 'work', 'https://github.com/me/diary.git');
     connect(root);
-    const login = { memberId: `mem_${TEST_MACHINE_ID}` };
-    expect(appendPending(began, 'sess-late', [], undefined, { mycoHome, now: Date.now(), login })).toBe('pending');
-    expect(appendPending({ ...began, from: heldFrom(root) }, 'sess-own', [], undefined, { mycoHome, now: Date.now(), login })).toBe('project');
+    appendPending(hold.repo, 'sess-late', [event], undefined, { mycoHome, now: Date.now(), login: { memberId: `mem_${TEST_MACHINE_ID}` } });
+    await prompt(root, 'sess-own');
+    expect([sentTo('sess-own'), sentTo('sess-late')]).toEqual([[TEST_PROJECT_ID], []]);
+    expect(listPending({ mycoHome, now: Date.now() })).toMatchObject([{ sessions: 1 }]);
   });
 
   it('sends nothing to its Project where that one was moved to a folder that is kept out', async () => {

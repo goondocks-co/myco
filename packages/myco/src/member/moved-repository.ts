@@ -121,12 +121,12 @@ function meetReplaced(root: string, mycoHome: string, now: number): 'followed' |
 }
 
 function endReplaced(root: string, mycoHome: string, now: number): 'followed' | 'busy' | 'none' {
-  const lease = acquireRegistryLock(mycoHome);
-  if (!lease.acquired) return metAt(root, mycoHome) === 'other' ? 'busy' : 'none';
+  // With nothing connected there is nothing to disconnect, so what works there is held apart also while the connections are in use.
+  const lease = acquireRegistryLock(mycoHome), { acquired } = lease;
   try {
     const found = metAt(root, mycoHome), connected = readRegistryEntryResult(root, mycoHome);
     if (found === null) return 'none';
-    if (connected.status === 'unavailable') return found === 'other' ? 'busy' : 'none';
+    if (connected.status === 'unavailable' || !acquired && (found !== 'other' || connected.status === 'present')) return found === 'other' ? 'busy' : 'none';
     const entry = connected.status === 'present' ? connected.entry : null;
     if (found === 'first' && entry === null) noteUndecided(root, mycoHome);
     if (found !== 'other') {
@@ -134,7 +134,7 @@ function endReplaced(root: string, mycoHome: string, now: number): 'followed' | 
       return 'none';
     }
     const left = entry === null ? leftAt(root, mycoHome) : null;
-    if (left === 'unavailable') return 'busy';
+    if (left === 'unavailable' || left !== null && !acquired) return 'busy';
     if (left !== null) {
       // One kept out by a person stays out. One that waits for its Project would be connected to it again.
       if (left.left?.projectGone !== true) return 'none';
@@ -142,7 +142,7 @@ function endReplaced(root: string, mycoHome: string, now: number): 'followed' | 
     }
     endBefore(root, entry, mycoHome, now);
     return 'followed';
-  } finally { lease.lock.release(); }
+  } finally { if (lease.acquired) lease.lock.release(); }
 }
 
 /**
@@ -205,5 +205,4 @@ function follow(root: string, mycoHome: string, now: number): 'followed' | 'busy
 /** Why nothing is done in a moved repository now, and what to do about it. */
 export const movedBusyWords = (root: string, mycoHome: string): string => decidedBeforeMove(root, mycoHome) === 'unavailable'
   ? `${gitFoldersPath(mycoHome)} cannot be read, so Myco cannot tell whether ${root} was kept out or connected elsewhere before it was moved. ${READABLE_AGAIN}`
-  : foundAt(root, mycoHome) === 'other' ? `another repository is at ${root} now, and the one before it cannot be disconnected right now. Try again`
-  : `${root} was moved, and what was decided for it before cannot be read right now. Try again`;
+  : `${root} was moved or replaced, and Myco's connections are in use. Try again`;

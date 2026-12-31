@@ -3,8 +3,9 @@ import { isDeepStrictEqual } from 'node:util';
 import path from 'node:path';
 import { LifecycleLock } from '../utils/lifecycle-lock.js';
 import { rootKeyFor } from './auto-join.js';
-import { gitFolderId, sameRemote } from './git-folders.js';
+import { decisionOf, gitFolderId, sameRemote } from './git-folders.js';
 import { heldKeysForRoot, moveHeld, noted, pendingRoot, withPendingForRoot, writeMeta } from './pending.js';
+import { deploymentUrl } from './registry.js';
 import type { MemberRoutingIdentity } from './routing.js';
 import { MemberSpool } from './spool.js';
 import { pathIsAbsent } from './store.js';
@@ -23,7 +24,16 @@ export function heldRemote(root: string, serverUrl: string, mycoHome: string): s
 export function heldFromAnother(root: string, serverUrl: string, remote: string, mycoHome: string): boolean {
   const id = gitFolderId(root);
   return heldAt(root, serverUrl, mycoHome, (_rootKey, _dir, { from }) =>
-    from === undefined || from === 'mixed' || !sameRemote(from.remote, remote) && (id === null || from.id !== id), false).some(Boolean);
+    from === undefined || !sameRemote(from.remote, remote) && (id === null || from.id !== id), false).some(Boolean);
+}
+
+/** Whether a repository this was held for at `root` was kept out since, or sends elsewhere than to `route`, in the folder it was moved to. */
+export function decidedOtherwise(root: string, route: Pick<MemberRoutingIdentity, 'serverUrl'> & { projectId?: string }, mycoHome: string): boolean {
+  return heldAt(root, route.serverUrl, mycoHome, (_rootKey, _dir, { from }) => {
+    const decided = from?.id ? decisionOf(from.id, mycoHome) : null;
+    return decided !== null && (decided === 'unavailable' || decided.left !== undefined || deploymentUrl(decided.serverUrl!) !== deploymentUrl(route.serverUrl)
+      || route.projectId !== undefined && decided.projectId !== route.projectId);
+  }, false).some(Boolean);
 }
 
 /**

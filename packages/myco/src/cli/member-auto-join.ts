@@ -49,7 +49,7 @@ import { forgetConnectRoot, machineAutoJoinLeaves, seedMachineSettings } from '.
 import { clearMissingMembership, listMissingMemberships } from '../member/no-membership.js';
 import { discardPendingForRoot, listHeldJoins, listPending, readHeldEnd, recordJoinEvidence, type HeldJoin, type JoinEvidence } from '../member/pending.js';
 import { flushHeldCapture } from '../member/held.js';
-import { deliverHeld, heldFromAnother, heldRemote, noteLooked } from '../member/held-remote.js';
+import { decidedOtherwise, deliverHeld, heldFromAnother, heldRemote, noteLooked } from '../member/held-remote.js';
 import { connectionRoot } from '../member/credential.js';
 import { deploymentUrl, listDeploymentMemberships, readDeploymentMembership, readRegistryEntry, readRegistryEntryResult, REGISTRY_VERSION, withRegistryLock, writeRegistryEntry, type DeploymentMembership, type RegistryEntry } from '../member/registry.js';
 import { type FetchLike } from '../member/transport.js';
@@ -218,7 +218,8 @@ async function projectOf(remote: string, membership: DeploymentMembership, run: 
 /**
  * Send what was held for a repository whose folder is gone to the Project that holds the remote noted with it. Nothing
  * is connected and no Project is created. It stays held, and rests before it is asked about again, where no Project this
- * person is in holds the remote, and where they keep the folder out, are never asked about it or chose another Project.
+ * person is in holds the remote, and where they keep the folder out, are never asked about it or chose another Project,
+ * for the folder or for its repository in the one it was moved to.
  */
 async function deliverGone(root: string, membership: DeploymentMembership, run: AttemptRun): Promise<AutoJoinResult> {
   const { mycoHome, now } = run;
@@ -234,10 +235,10 @@ async function deliverGone(root: string, membership: DeploymentMembership, run: 
     return { root, result: 'silent' };
   };
   await refreshJoinSettings(membership, run);
-  const standing = () => {
+  const standing = (projectId?: string) => {
     const leaves = autoJoinLeavesFor(rootKey, serverUrl, mycoHome);
     const connectTo = leaves.connectRoots[rootKey] ?? null;
-    return { leaves, connectTo, left: leftForConnection(rootKey, mycoHome, connectTo), asked: askedAbout({ root, rootKey }, leaves, mycoHome) };
+    return { leaves, connectTo, left: leftForConnection(rootKey, mycoHome, connectTo), asked: askedAbout({ root, rootKey }, leaves, mycoHome) && !decidedOtherwise(root, { serverUrl, projectId }, mycoHome) };
   };
   const { leaves, connectTo, left, asked } = standing();
   if (left === 'busy') return { root, result: 'busy' };
@@ -257,7 +258,7 @@ async function deliverGone(root: string, membership: DeploymentMembership, run: 
   if (holder.value === null) return rest();
   const { projectId } = holder.value, route = { serverUrl, projectId };
   // What they chose for the folder stands over what its remote says, and so does what changed while this asked.
-  const after = standing(), login = readDeploymentMembership(serverUrl, mycoHome);
+  const after = standing(projectId), login = readDeploymentMembership(serverUrl, mycoHome);
   if (after.left === 'busy' || login?.memberId !== membership.memberId) return { root, result: 'busy' };
   if (after.left !== 'ready' || !after.asked || (after.connectTo ?? '') !== '' && after.connectTo !== projectId || retirement(route, mycoHome)) return rest();
   // Its folder is back: the join is the ordinary one again.
@@ -559,6 +560,8 @@ async function maintainUncapturedReports(run: AttemptRun, err: (line: string) =>
             if (state.outcome !== 'joined' && exists && state.root === candidate.root) await joinRepository(state.root, membership, { ...run, idle: true });
             return;
           }
+          // It was never told of, and says when what is held is tried again.
+          if (!exists && state.reportedAt === undefined && heldRemote(state.root, state.serverUrl, mycoHome) !== null) return;
           if (exists && state.originReportPending) {
             const binding = readRegistryEntryResult(state.root, mycoHome);
             if (binding.status === 'present') await deliverAutoJoin(binding.entry, run);

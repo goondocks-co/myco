@@ -12,6 +12,7 @@ import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { normalizeRemote } from '@goondocks/myco-shared/member-protocol';
 import { canonicalRootIdentity, INCLUDE_CONFIG, locateRepo, UNUSUAL } from '../utils/git-files.js';
+import { withFileLockSync } from '../utils/lifecycle-lock.js';
 import { memberRoot, pathIsAbsent, readPrivateJson, writePrivateFileAtomic } from './store.js';
 
 /** Kept out (`left`), or sending to a Project on a server. One kept out names the server it sent to before. */
@@ -54,13 +55,18 @@ function readNoted(mycoHome: string): NotedFolders | null {
   return { ...(read.value!.facts === true ? { facts: true } : {}), folders: folders as Record<string, Noted>, ...(replaced === undefined ? {} : { replaced: replaced as Record<string, Replaced> }) };
 }
 
-/** Write what `change` makes of the record. One that cannot be read is left as it is: it says what must not be captured. */
+/**
+ * Write what `change` makes of the record, one change at a time, also of a hook that does without the registry lock. One
+ * that cannot be read is left as it is: it says what must not be captured.
+ */
 function changeNoted(mycoHome: string, change: (noted: NotedFolders) => void): void {
-  const noted = readNoted(mycoHome);
-  if (noted === null) return;
-  const before = JSON.stringify(noted);
-  change(noted);
-  if (JSON.stringify(noted) !== before) writePrivateFileAtomic(gitFoldersPath(mycoHome), `${JSON.stringify(noted)}\n`);
+  withFileLockSync(`${gitFoldersPath(mycoHome)}.write`, () => {
+    const noted = readNoted(mycoHome);
+    if (noted === null) return;
+    const before = JSON.stringify(noted);
+    change(noted);
+    if (JSON.stringify(noted) !== before) writePrivateFileAtomic(gitFoldersPath(mycoHome), `${JSON.stringify(noted)}\n`);
+  });
 }
 
 /** What to do about a record that cannot be read. */
@@ -159,18 +165,34 @@ function sameName(name: string): string {
 /** Whether two noted remotes name one repository on a host that takes any case, or more than one address, for it. */
 export const sameRemote = (one: string | null | undefined, other: string | null | undefined): boolean => !!one && !!other && sameName(one) === sameName(other);
 
-/** Whether `from` is certainly another repository than the one at `root` now. A changed remote, a new clone, and what is not known are not. */
-export function fromAnother(from: HeldFrom | 'mixed' | undefined, root: string): boolean {
-  if (!from || from === 'mixed' || from.remote === undefined) return false;
-  const id = gitFolderId(root), remote = id === null || id === from.id ? undefined : remoteOf(root);
-  return remote !== undefined && !mayBeSame(from.remote && sameName(from.remote), remote);
+/**
+ * Whether `from` is another repository than the one at `root` now. One with a changed remote is not, nor is a new clone.
+ * Where their remotes do not tell, as with none, a git folder with another file number is another repository: not every
+ * disk keeps the instant one was made.
+ */
+export function fromAnother(from: HeldFrom | undefined, root: string): boolean {
+  const id = gitFolderId(root);
+  if (!from || id === null || id === from.id) return false;
+  const remote = remoteOf(root), was = from.remote && sameName(from.remote);
+  return remote !== undefined && was !== undefined && (remote || was) ? !mayBeSame(was, remote) : from.id !== null && !id.startsWith(from.id.replace(/\d*$/, ''));
+}
+
+/** What was decided for the repository whose git folder is `id`, wherever it is now; null where nothing was. */
+export function decisionOf(id: string, mycoHome: string): FolderDecision | 'unavailable' | null {
+  const noted = readNoted(mycoHome);
+  return noted === null ? 'unavailable' : noted.folders[id] ?? null;
+}
+
+/** Whether `from` is a repository that was decided to send to the Project, or a clone of one, or does not say. */
+export function sendsTo(from: HeldFrom | undefined, projectId: string, mycoHome: string): boolean {
+  return !from?.id || Object.entries(readNoted(mycoHome)?.folders ?? {}).some(([id, one]) => one.projectId === projectId && (id === from.id || sameRemote(one.remote, from.remote)));
 }
 
 /** Whether two remotes may name one repository. A host without a dot is a name from someone's own SSH or git settings, for any host. */
 function mayBeSame(one: string | null, other: string | null): boolean {
   if (one === other || one === null || other === null) return one === other;
-  const [a, b] = [one, other].map((name) => ({ host: name.slice(0, name.indexOf('/')), path: name.slice(name.indexOf('/')) })) as [{ host: string; path: string }, { host: string; path: string }];
-  return a.path.toLowerCase() === b.path.toLowerCase() && a.host !== '' && b.host !== '' && !(a.host.includes('.') && b.host.includes('.'));
+  const a = one.indexOf('/'), b = other.indexOf('/');
+  return a > 0 && b > 0 && one.slice(a).toLowerCase() === other.slice(b).toLowerCase() && !(one.slice(0, a).includes('.') && other.slice(0, b).includes('.'));
 }
 
 /**

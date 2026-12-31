@@ -40,7 +40,7 @@ import { recordedOwners, waitsForAnother, type Login, type Owner } from './sessi
 import { adoptPendingTranscript } from './transcript-routing.js';
 import { isRoutedSpoolNamespace } from './routing.js';
 import { rootKeyMatches, rootKeysFor } from './auto-join.js';
-import { fromAnother, keptForAnother, sameRemote, type HeldFrom } from './git-folders.js';
+import { fromAnother, keptForAnother, sameRemote, sendsTo, type HeldFrom } from './git-folders.js';
 
 export const PENDING_DIRNAME = 'pending';
 /** How long the Deployment answers that a repository does not join before its capture is discarded. */
@@ -67,8 +67,8 @@ export interface PendingMeta extends JoinClock {
   rootKey: string;
   serverUrl?: string;
   createdAt: number;
-  /** The repository everything held came from, or `mixed` once the folder held capture of more than one: whose Project it is, is then not known. */
-  from?: HeldFrom | 'mixed';
+  /** The repository everything held came from. It names neither git folder nor remote where that may be more than one: whose Project it is, is then not known. */
+  from?: HeldFrom;
   /** When its Project was last asked for with its folder gone, and the token it was asked under. */
   looked?: { at: number; under?: string };
   generation?: string;
@@ -362,7 +362,7 @@ export function pendingSpool(repo: HeldRepository, opts: { mycoHome: string; now
 
 /** What all of it is from, once capture `from` one more hook is held with what `was`. Another git folder is the same repository only where both name one remote. */
 function heldTogether(was: PendingMeta['from'], from: HeldFrom | undefined): PendingMeta['from'] {
-  return !from || !was || was === 'mixed' ? was : was.id === from.id && was.id !== null || sameRemote(was.remote, from.remote) ? from : 'mixed';
+  return !from || !was ? was : was.id === from.id && was.id !== null || sameRemote(was.remote, from.remote) ? from : { id: null };
 }
 
 function ensurePendingMeta(repo: HeldRepository, opts: { mycoHome: string; now: number }): { dir: string; meta: PendingMeta } {
@@ -528,7 +528,7 @@ export interface HeldJoin {
 }
 
 /** The remote of the one repository held capture came from; null where there is none, or more than one. */
-export const noted = ({ from }: PendingMeta): string | null => from === undefined || from === 'mixed' ? null : from.remote ?? null;
+export const noted = ({ from }: PendingMeta): string | null => from?.remote ?? null;
 
 /** Whether the folder held capture came from is gone, and its remote still tells its Project. */
 const isGone = (meta: PendingMeta): boolean => noted(meta) !== null && pathIsAbsent(meta.root);
@@ -920,9 +920,10 @@ const heldForConnected = (meta: PendingMeta, mycoHome: string): boolean =>
 const ofAnother = (meta: PendingMeta, mycoHome: string): boolean => fromAnother(meta.from, meta.root) || keptForAnother(meta.root, meta.createdAt, mycoHome);
 
 /** Whether what waits for the folder at `root`, on any Deployment, is of a repository that was there before the one there now. */
-export const heldForEarlier = (root: string, mycoHome: string): boolean => rootKeysFor(root, mycoHome).some((key) => pendingPathsFor(key, mycoHome).some((dir) => {
-  try { return fromAnother(readMeta(dir)?.from, root); } catch { return false; /* whoever moves it reports it */ }
-}));
+export function heldForEarlier(root: string, mycoHome: string): boolean {
+  try { return rootKeysFor(root, mycoHome).some((key) => pendingPathsFor(key, mycoHome).some((dir) => fromAnother(readMeta(dir)?.from, root))); }
+  catch { return false; /* what cannot be read is reported by whoever needs it, and capture goes on */ }
+}
 
 /** Whether what is held here is of the repository at `root`, and not of one that was there before it. */
 function pendingNamesRoot(root: string, rootKey: string, meta: Pick<PendingMeta, 'root'> & { createdAt?: number }, dir: string, mycoHome: string,
@@ -976,11 +977,12 @@ function destinationOf(into: MemberSpool): MemberRoutingIdentity {
   return into.routing;
 }
 
-/** Replay all held keys naming this repository on its pinned Deployment. What came from another one stays, except where `parting`: the connection is then still that of the one before. */
+/** Replay all held keys naming this repository on its pinned Deployment. What came from another one stays; where `parting`, the connection is still that of the one before. */
 export function flushPendingForRoot(root: string, into: MemberSpool, opts: { mycoHome: string; now: number; deadline?: number; parting?: true }): number {
   if (Date.now() >= (opts.deadline ?? Number.POSITIVE_INFINITY)) return 0;
-  return withPendingForRoot(root, destinationOf(into).serverUrl, opts.mycoHome, (rootKey, _dir, { from }) =>
-    Date.now() >= (opts.deadline ?? Number.POSITIVE_INFINITY) || !opts.parting && fromAnother(from, root) ? 0 : moveHeld(rootKey, into, opts)).reduce((sum, count) => sum + count, 0);
+  const { serverUrl, projectId } = destinationOf(into);
+  return withPendingForRoot(root, serverUrl, opts.mycoHome, (rootKey, _dir, { from }) =>
+    Date.now() >= (opts.deadline ?? Number.POSITIVE_INFINITY) || (opts.parting ? !sendsTo(from, projectId, opts.mycoHome) : fromAnother(from, root)) ? 0 : moveHeld(rootKey, into, opts)).reduce((sum, count) => sum + count, 0);
 }
 
 interface HeldIdentityProof {
