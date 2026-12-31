@@ -34,18 +34,13 @@ export function observeProjectCapture(entry: RegistryEntry, home: string, now: n
 
 /** Service-manager queries and the existing process lock establish runtime state. */
 export function observeRunnerService(serverUrl: string, worker: WorkerServiceDeps) {
-  let unavailable = false;
   const state = workerServiceStatus(executorServiceTarget(serverUrl, worker, 'runner'), {
-    runner: (command, args) => {
-      const result = (worker.runner ?? platformRunner)(command, args);
-      unavailable ||= result.error !== undefined;
-      return result;
-    },
+    runner: worker.runner ?? platformRunner,
     lockDir: worker.lockDir,
   });
   return {
     state,
-    unavailable,
-    words: !state.installed ? 'not installed' : !state.loaded ? 'installed, not loaded' : !state.running ? 'installed, stopped' : 'running',
+    unavailable: state.unread === true,
+    words: !state.installed ? 'not installed' : state.unread ? 'installed; whether it runs is not known' : !state.loaded ? 'installed, not loaded' : !state.running ? 'installed, stopped' : 'running',
   };
 }

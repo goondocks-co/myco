@@ -1037,6 +1037,8 @@ export interface ServiceStatus {
 
 /** What `systemctl is-active` exits with when it knows: active, not active, no such unit. It exits 1 when it cannot reach the manager. */
 const SYSTEMD_ACTIVE_ANSWERS: readonly number[] = [0, 3, 4];
+/** What `launchctl list <label>` exits with when it knows: held, no such service. Any other code is an error of its own. */
+const LAUNCHD_LIST_ANSWERS: readonly number[] = [0, 113];
 
 /**
  * Whether the platform says the service is not running. A platform that gives
@@ -1072,6 +1074,7 @@ export function statusOfService(spec: ServiceSpec, options: ServiceOptions & { i
     const reportedPid = /"PID"\s*=\s*(\d+)/.exec(loaded.stdout ?? '');
     pid = loaded.status === 0 && reportedPid !== null ? Number(reportedPid[1]) : undefined;
     running = pid !== undefined && pid > 0;
+    unread = loaded.status === null || !LAUNCHD_LIST_ANSWERS.includes(loaded.status);
   } else if (platform === 'linux') {
     loaded = ask(['systemctl', '--user', 'is-enabled', `${spec.unit.unitName}.service`]);
     const active = loaded.error === undefined ? ask(['systemctl', '--user', 'is-active', `${spec.unit.unitName}.service`]).status : null;
@@ -1104,7 +1107,7 @@ export function statusOfService(spec: ServiceSpec, options: ServiceOptions & { i
       if (reported.status === 0 && Number.isInteger(value) && value > 0) pid = value;
     }
   }
-  if (loaded.error !== undefined || loaded.status === null || unread) return { installed, loaded: false, running: false, unread: true, detail: `the platform's service manager could not be run` };
+  if (loaded.error !== undefined || loaded.status === null || unread) return { installed, loaded: false, running: false, unread: true, detail: `the platform's service manager did not say` };
   if (loaded.status !== 0) return { installed, loaded: false, running, detail: UNIT_NOT_HELD };
   return running
     ? { installed, loaded: true, running: true, ...(pid === undefined ? {} : { pid }) }

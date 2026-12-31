@@ -201,8 +201,9 @@ export interface WorkerServiceStatus {
   installed: boolean;
   loaded: boolean;
   running: boolean;
+  /** Whether the platform gave no answer, so `loaded` and `running` are not known. */
+  unread?: true;
   detail?: string;
-  /** The refusal that last ended a worker for this Deployment from this home. */
   /** The process serving this Deployment on this machine, whichever started it. */
   serving: LockHolder | null;
   outLog: string;
@@ -226,6 +227,7 @@ export function workerServiceStatus(
     installed: state.installed,
     loaded: state.loaded,
     running: state.running,
+    ...(state.unread && { unread: true }),
     ...(state.detail === undefined ? {} : { detail: state.detail }),
     serving: workerHolder(options.lockDir ?? workerLockDir(target.home), target.serverUrl),
     outLog: paths.outLog,

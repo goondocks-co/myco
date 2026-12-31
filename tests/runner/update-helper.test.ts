@@ -143,14 +143,18 @@ describe('runner update helper', () => {
     expect(readRunnerUpdateState(f.home).blockedVersions?.[to]).toBeUndefined();
   });
 
-  it('holds a contacted runner in probation until the bounded window ends', async () => {
-    const f = fixture('probation-window');
+  it.each([
+    ['linux', { status: null, error: new Error('ETIMEDOUT') }],
+    ['darwin', { status: 5, stderr: 'Input/output error' }],
+  ] as const)('holds a contacted runner in probation until the bounded window ends, whatever a service manager in trouble answers on %s', async (platform, trouble) => {
+    const f = fixture(`probation-window-${platform}`);
+    withRunnerUpdateState(f.home, state => { state.transaction!.platform = platform; });
     let tick = 1000, reads = 0, looks = 0, job: number | undefined;
-    const { unitFile } = servicePaths(f.tx.serviceSpec, 'linux');
+    const { unitFile } = servicePaths(f.tx.serviceSpec, platform);
     fs.mkdirSync(path.dirname(unitFile), { recursive: true });
     fs.writeFileSync(unitFile, '');
     delete f.deps.stopped;
-    f.deps.runner = () => ({ status: ++reads && null, error: new Error('ETIMEDOUT') });
+    f.deps.runner = () => { reads++; return trouble; };
     // A job begins just as the time is over: the trial goes on until it has ended.
     const during = (at?: number) => withRunnerUpdateState(f.home, state => { state.transaction!.firstClaimAt = job = at; });
     f.deps.now = () => { if (tick > 5 * 60_000 && ++looks === 2) during(tick); return tick; };
