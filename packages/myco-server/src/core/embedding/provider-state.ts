@@ -28,7 +28,7 @@ export async function recordEmbeddingProviderFailure(db: RelationalStore, model:
   await recordProviderFailure(db, model, prior?.failures ?? 0, action.action === 'wait' ? action.until : now + PROVIDER_PAUSE_RETRY_MS, action.reason, revision, attempt);
 }
 
-/** A success of `attempt` under `revision` clears only a hold every failing attempt of which came before it. */
+/** A success of `attempt` under `revision` clears only a hold whose failing attempts are it or came before it. */
 export async function clearEmbeddingProviderHold(db: RelationalStore, model: string, attempt: number, revision: string): Promise<void> {
   await clearProviderHold(db, model, attempt, revision);
 }

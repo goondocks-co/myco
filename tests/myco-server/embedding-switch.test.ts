@@ -213,11 +213,11 @@ for (const make of [hosted, selfHosted]) {
       t.breakNextWrite();
       await expect(t.step(2_001)).rejects.toThrow('the process stopped mid-write');
       expect((await status(t))!.state).toBe('building');
-      // A fresh env over the same store is a restarted server: the switch continues from what is stored.
+      // A fresh env over the same store is a restarted server: the switch continues from what is stored, a minute after the failure.
       let moved = false;
       for (let i = 0; i < 20 && !moved; i++) {
         expect(await meaning(t.env())).toEqual({ unavailable: false, ids: ['one', 'two'] });
-        await t.step(3_000 + i);
+        await t.step(62_001 + i);
         moved = (await status(t)) === null;
       }
       expect(moved).toBe(true);

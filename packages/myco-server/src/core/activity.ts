@@ -1,7 +1,7 @@
 /**
  * When the Deployment last saw activity, and the stamp an owner request leaves.
  *
- * Activity is what the power state follows: a capture receipt, a run starting, a
+ * Activity is what the power state follows: a capture receipt, a run starting (indexing aside), a
  * person on the dashboard, a runtime joining. The first two already leave rows;
  * the other two are stamped here, into the Deployment's own key-value row, at
  * most once a minute.
@@ -44,5 +44,5 @@ export async function stampRequest(db: RelationalStore, now: number): Promise<vo
 /** The same conditional write, bound for a caller's commit. */
 export const stampRequestWrite = (now: number): Bound<never, 'write'> => stampWrite(LAST_REQUEST_KEY, now, now - REQUEST_STAMP_INTERVAL_MS);
 
-/** When the Deployment last saw activity — a capture receipt, a run starting, an owner request, a join — or null when it never has. */
+/** When the Deployment last saw activity — a capture receipt, a run other than indexing starting, an owner request, a join — or null when it never has. */
 export const lastActivityAt = (db: RelationalStore): Promise<number | null> => latestActivityAt(db, LAST_REQUEST_KEY);
