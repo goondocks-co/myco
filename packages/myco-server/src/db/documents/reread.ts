@@ -109,6 +109,9 @@ async function stepReread(db: RelationalStore, job: JobRow, now: number): Promis
   }
 }
 
+/** Whether an accepted reread still runs, which keeps the server at a depth where its job does. */
+export const rereadRunning = async (db: RelationalStore): Promise<boolean> => await first(db, runningJobs.bind(1)) !== null;
+
 const REREAD_STEPS_PER_WAKE = 4;
 
 /** Advances running reread jobs by bounded pages, oldest first. Answers transcripts rewound and whether work remains. */

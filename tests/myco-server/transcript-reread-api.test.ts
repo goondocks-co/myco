@@ -1,6 +1,8 @@
 /** `POST /api/transcripts/reread`: an owner reads stored transcripts again after a parser fix (#1461). */
 import { describe, expect, it } from 'bun:test';
 import worker from '@myco-server-worker/index.js';
+import { runTick, tickPacer } from '@myco-server-worker/core/tick.js';
+import { requestReread, rereadJob } from '@myco-server-worker/db/documents/reread.js';
 import { sqliteEnv } from './helpers/fixtures.js';
 import { OWNER_ENV, asOwner, asOwnerPost } from './helpers/owner.js';
 import { drainRereads } from './helpers/reread.js';
@@ -48,6 +50,25 @@ describe('POST /api/transcripts/reread', () => {
     await post(e, { projectId: 'proj_1', sessionId: 's1' });
     await drainRereads(e.db);
     expect(offset(e)).toEqual({ parsed_offset: 40 });
+  });
+
+  it('finishes on a server nobody uses, page after page', async () => {
+    const e = sqliteEnv();
+    seed(e);
+    e.sqlite.run(`INSERT INTO transcripts (project_id, transcript_id, session_id, machine_id, agent, size, segment_count, first_received_at, last_received_at, token_id)
+      SELECT 'proj_1',printf('tx_%032d',key),'s1','machine_1','codex',0,0,0,0,'mt_x' FROM json_each(?)`, [JSON.stringify(Array(600).fill(0))]);
+    const pacer = tickPacer();
+    let now = 4_000_000_000_000;
+    const wake = async (workRequested = false) => {
+      const { state, nextWakeMs } = await runTick(e.serverEnv, now, { wake: 'clock', pacer, workRequested });
+      now += nextWakeMs ?? 15 * 60_000;
+      return state;
+    };
+    await wake();
+    expect(await wake()).toBe('deep_sleep');
+    const { id } = await requestReread(e.serverEnv.db, { agent: 'cursor' }, 'mem_1', now);
+    for (let i = 0; i < 3; i++) await wake(i === 0);
+    expect(await rereadJob(e.serverEnv.db, id)).toMatchObject({ state: 'complete', walked: 601, rewound: 1 });
   });
 
   it('is refused without an owner session', async () => {

@@ -36,6 +36,7 @@ import { recoveryAttemptDue } from './recovery-schedule.js';
 import { stagingPruneDue } from './staging-retention.js';
 import { holdSettlementDue } from './recovery-hold.js';
 import { pendingPublication, type PublicationBacklog } from '../db/documents/status.js';
+import { rereadRunning } from '../db/documents/reread.js';
 import { deletionResumable } from '../db/sessions/deletion.js';
 import { embeddingKeepsAwake, embeddingSweepPending, EMBEDDING_SWEEP_ASSERTION } from './embedding/jobs.js';
 import { anyMaintenanceDue } from './store-maintenance.js';
@@ -261,6 +262,7 @@ export async function engineAssertions(env: ServerEnv, now: number, telemetry?: 
     when('storage-cleanup:pending', 'idle', () => storageCleanupPending(env.db)),
     when('session-pack:retirement', 'sleep', () => packRetirementPending(env.db)),
     when('deletion:running', 'sleep', () => deletionResumable(env.db, now)),
+    when('reread:running', 'idle', () => rereadRunning(env.db)),
     when('retired-records:pending', 'sleep', () => retiredRecordsPending(env.db)),
     when('raw-provenance:pending', 'sleep', () => rawBackfillPending(env.db)),
     when('search:pending', 'active', () => searchBlobsDue(env.db, now)),
