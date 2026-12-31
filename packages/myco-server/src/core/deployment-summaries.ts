@@ -12,6 +12,7 @@ import { readModelCatalogs } from './model-catalogs.js';
 import { readSetup } from './setup.js';
 import { readSharing } from './sharing.js';
 import { retiredRunnerHarnessNotices } from '@goondocks/myco-shared/runner-fleet';
+import { memberRunner } from './agent-standing.js';
 import { parseOffers, readRemovedRunners } from './worker-contacts.js';
 
 /** The member a dashboard summary answers, as the decision admitted them, and the Projects it may name to them. */
@@ -48,8 +49,10 @@ export const deploymentSummaries = {
     return { observedAt: read.observedAt, ...(admin ? { queue: read.queue } : {}),
       runners: page.rows, cursor: page.cursor, totals: fleetTotals(runners) };
   },
-  removedRunners: ({ env, admitted, now }: SummaryViewer, { limit, after }: { limit: number; after: { removedAt: number; id: string } | null }) =>
-    readRemovedRunners(env.db, admitted, now, limit, after),
+  async removedRunners({ env, admin, admitted, now }: SummaryViewer, { limit, after }: { limit: number; after: { removedAt: number; id: string } | null }) {
+    const { runners, cursor } = await readRemovedRunners(env.db, admitted, now, limit, after);
+    return { runners: admin ? runners : runners.map(memberRunner), cursor };
+  },
   /** One row past the page says whether another page follows. */
   async runnerRuns({ env, admitted }: SummaryViewer, { runnerId, limit, cursor }: { runnerId: string; limit: number; cursor?: RunnerAttemptKey }) {
     const [runner, rows] = await Promise.all([runnerFacts(env.db, runnerId), runnerAttempts(env.db, admitted, runnerId, limit + 1, cursor)]);

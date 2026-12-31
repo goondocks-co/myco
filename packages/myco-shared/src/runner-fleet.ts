@@ -116,7 +116,8 @@ export interface RunnerFleetRecord {
   busy: (FleetRun & { leaseExpiresAt: number }) | true | null;
   lastAttempted: FleetRun | null; lastCompleted: FleetRun | null; lastFailed: FleetRun | null;
   retiredHarnessNotices?: string[];
-  offers: Array<{ id: string; installed?: boolean; authenticated: boolean; unavailableReason?: OfferUnavailableReason; signInFailure?: HarnessSignInFailure; profile?: { model: string; efforts: readonly string[] } }> | null;
+  /** The agents it reports. Whether one is signed in there, and what its sign-in needs, is told to administrators alone. */
+  offers: Array<{ id: string; installed?: boolean; authenticated?: boolean; unavailableReason?: OfferUnavailableReason; signInFailure?: HarnessSignInFailure; profile?: { model: string; efforts: readonly string[] } }> | null;
   offersObservedAt: number | null;
   /** Each kind of automatic work that needs an agent, as the server's evaluator answers it for this runner. */
   agentWork?: AgentWorkStanding[];
