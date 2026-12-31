@@ -15,7 +15,7 @@ import { memberHomeFor } from './home-for-folder.js';
 import { CREDENTIAL_FLAG, CREDENTIAL_SOURCES, ENV_JOIN_CODE, MEMBER_TOKEN_PATTERN, type CredentialSource, type RefreshTerminalReason } from './constants.js';
 import { recordMissingMembership } from './no-membership.js';
 import { JOIN_CODE_REFUSALS, parseJoinCode } from './join-code.js';
-import { deploymentUrl, readRegistryEntryResult, registryConflictWords, type RegistryEntry } from './registry.js';
+import { deploymentUrl, readRegistryEntryResult, registryConflictWords, signInOf, type RegistryEntry } from './registry.js';
 import { connectionAfterMove, followMovedRepository, movedBusyWords } from './moved-repository.js';
 import { admitMemberServerUrl, MEMBER_SERVER_URL_RULE } from './server-url.js';
 
@@ -224,9 +224,7 @@ function joinCodeCredential(env: NodeJS.ProcessEnv, entry: RegistryEntry | null,
 /** The credential a registry entry holds, for the project root it is keyed on. */
 export function registryCredential(entry: RegistryEntry, root: string): CredentialRecord {
   return {
-    serverUrl: entry.serverUrl, token: entry.token, tokenId: entry.tokenId, memberId: entry.memberId, projectId: entry.projectId,
-    expiresAt: entry.expiresAt, refreshAfter: entry.refreshAfter, refreshTerminal: entry.refreshTerminal, refreshTerminalBy: entry.refreshTerminalBy,
-    refreshTerminalReason: entry.refreshTerminalReason, refreshRetries: entry.refreshRetries, nonRotating: entry.nonRotating, refusedAt: entry.refusedAt, source: 'registry', root,
+    serverUrl: entry.serverUrl, projectId: entry.projectId, ...signInOf(entry), source: 'registry', root,
   };
 }
 

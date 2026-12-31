@@ -11,7 +11,7 @@ import { replaceSessionState, updateSessionState } from './session-state.js';
 import { MemberSpool } from './spool.js';
 
 /** Move what `root`'s hooks held for this Deployment into its Project spool; return the record count. */
-export function flushHeldCapture(root: string, route: MemberRoutingIdentity, opts: { mycoHome: string; now: number; deadline?: number }): number {
+export function flushHeldCapture(root: string, route: MemberRoutingIdentity, opts: Parameters<typeof flushPendingForRoot>[2]): number {
   // A machine that never held anything has no pending folder, and is asked nothing more.
   if (!fs.existsSync(pendingRoot(opts.mycoHome))) return 0;
   return flushPendingForRoot(root, new MemberSpool(route, { mycoHome: opts.mycoHome }), opts);

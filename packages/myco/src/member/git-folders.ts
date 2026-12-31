@@ -99,13 +99,13 @@ function directoryId(dir: string): string | null {
   } catch { return null; }
 }
 
-/** The repository at `root` as held capture notes it: its git folder, and its remote as a Project holds it. */
-export interface HeldFrom { id: string | null; remote?: string }
+/** The repository at `root` as held capture notes it: its git folder, and its remote as a Project holds it. Null where it has none, absent where that is not known. */
+export interface HeldFrom { id: string | null; remote?: string | null }
 
-/** What to note of the repository at `root`. A remote that names a folder, or that its files do not say, is none. */
+/** What to note of the repository at `root`. A remote that names a folder, or that its files do not say, is not known. */
 export function heldFrom(root: string): HeldFrom {
   const remote = remoteAt(root);
-  return { id: gitFolderId(root), ...(remote && !remote.startsWith('/') ? { remote } : {}) };
+  return { id: gitFolderId(root), ...(remote === undefined || remote?.startsWith('/') ? {} : { remote }) };
 }
 
 /** The remote of the repository at `root` by the one name its host's addresses share, to tell repositories apart; as `remoteAt` where there is none. */
@@ -157,7 +157,14 @@ function sameName(name: string): string {
 }
 
 /** Whether two noted remotes name one repository on a host that takes any case, or more than one address, for it. */
-export const sameRemote = (one: string | undefined, other: string | undefined): boolean => one !== undefined && other !== undefined && sameName(one) === sameName(other);
+export const sameRemote = (one: string | null | undefined, other: string | null | undefined): boolean => !!one && !!other && sameName(one) === sameName(other);
+
+/** Whether `from` is certainly another repository than the one at `root` now. A changed remote, a new clone, and what is not known are not. */
+export function fromAnother(from: HeldFrom | 'mixed' | undefined, root: string): boolean {
+  if (!from || from === 'mixed' || from.remote === undefined) return false;
+  const id = gitFolderId(root), remote = id === null || id === from.id ? undefined : remoteOf(root);
+  return remote !== undefined && !mayBeSame(from.remote && sameName(from.remote), remote);
+}
 
 /** Whether two remotes may name one repository. A host without a dot is a name from someone's own SSH or git settings, for any host. */
 function mayBeSame(one: string | null, other: string | null): boolean {

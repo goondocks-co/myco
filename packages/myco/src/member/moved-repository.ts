@@ -1,13 +1,14 @@
 /**
  * A repository whose folder was renamed or moved keeps what was decided for it: one that is connected goes on sending to
  * the same Project on the same server, and one that was left or kept out stays out. Another repository made in the
- * folder of a connected one never takes its connection over; a new clone of the same one does.
+ * folder of a connected one never takes its connection over, nor what was held for one that waits; a new clone of the same one does.
  */
 import { canonicalRootIdentity } from '../utils/git-files.js';
 import { withFileLockSync } from '../utils/lifecycle-lock.js';
 import { clearLeft, clearPendingImport, dropJoinRequest, forgetAutoJoinState, listLeftRepositories, markLeft, readOptOutStatus, rootKeyFor, rootKeysFor } from './auto-join.js';
 import { decidedBeforeMove, earlierDecisionsDue, foundAt, gitFolderId, gitFoldersPath, READABLE_AGAIN, noteDecision, noteEarlierDecisions, noteMovedHere, noteReplaced, noteUndecided, type FolderDecision } from './git-folders.js';
 import { flushHeldCapture } from './held.js';
+import { heldForEarlier } from './pending.js';
 import {
   acquireRegistryLock, deploymentUrl, disconnectRootBindings, listRegistryEntriesResult, readDeploymentMembershipResult, readRegistryEntryResult, REGISTRY_VERSION,
   writeRegistryEntry, type RegistryEntry,
@@ -97,7 +98,7 @@ export function connectionAfterMove(root: string, mycoHome: string, now: number)
  * after a stop, still finds it to be made.
  */
 function endBefore(root: string, entry: RegistryEntry | null, mycoHome: string, now: number): void {
-  try { if (entry !== null) flushHeldCapture(root, entry, { mycoHome, now, deadline: Date.now() + HELD_MOVE_MS }); } catch { /* it ends unsent, as that of a folder that is gone */ }
+  try { if (entry !== null) flushHeldCapture(root, entry, { mycoHome, now, deadline: Date.now() + HELD_MOVE_MS, parting: true }); } catch { /* it ends unsent, as that of a folder that is gone */ }
   const keys = rootKeysFor(root, mycoHome);
   if (entry !== null) disconnectRootBindings(root, mycoHome);
   for (const key of keys) {
@@ -108,18 +109,22 @@ function endBefore(root: string, entry: RegistryEntry | null, mycoHome: string, 
   noteReplaced(root, now - 1, mycoHome);
 }
 
+/** What is at `root`, also told from what is held for it where nothing was decided yet. */
+const metAt = (root: string, mycoHome: string): ReturnType<typeof foundAt> =>
+  readRegistryEntryResult(root, mycoHome).status === 'missing' && heldForEarlier(root, mycoHome) ? 'other' : foundAt(root, mycoHome);
+
 /** End what the folder at `root` holds of a repository that was there before the one there now, which joins as any other does. */
 function meetReplaced(root: string, mycoHome: string, now: number): 'followed' | 'busy' | 'none' {
-  const met = foundAt(root, mycoHome);
+  const met = metAt(root, mycoHome);
   if (met === null || (readRegistryEntryResult(root, mycoHome).status === 'missing' && (met === 'same' || gitFolderId(root) === null))) return 'none';
   return oneAtATime(mycoHome, () => endReplaced(root, mycoHome, now));
 }
 
 function endReplaced(root: string, mycoHome: string, now: number): 'followed' | 'busy' | 'none' {
   const lease = acquireRegistryLock(mycoHome);
-  if (!lease.acquired) return foundAt(root, mycoHome) === 'other' ? 'busy' : 'none';
+  if (!lease.acquired) return metAt(root, mycoHome) === 'other' ? 'busy' : 'none';
   try {
-    const found = foundAt(root, mycoHome), connected = readRegistryEntryResult(root, mycoHome);
+    const found = metAt(root, mycoHome), connected = readRegistryEntryResult(root, mycoHome);
     if (found === null) return 'none';
     if (connected.status === 'unavailable') return found === 'other' ? 'busy' : 'none';
     const entry = connected.status === 'present' ? connected.entry : null;
