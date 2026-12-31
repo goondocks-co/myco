@@ -1002,7 +1002,8 @@ function pendingDirectoryStamp(parent: string): string | null {
 }
 
 /** Validated metadata aliases survive fresh hooks; changed metadata or topology invalidates the derived proof. */
-function heldKeysForRoot(root: string, serverUrl: string, home: string): string[] {
+export function heldKeysForRoot(root: string, at: string, home: string): string[] {
+  const serverUrl = normalizedServerUrl(at);
   const parent = path.join(pendingRoot(home), deploymentKeyFor(serverUrl));
   assertMemberPathContained(parent, home);
   const stamp = pendingDirectoryStamp(parent);
@@ -1068,7 +1069,7 @@ export function heldSessionStates(root: string, route: MemberRoutingIdentity, se
     if (result.ok) return result.found ? [result.state] : [];
     process.stderr.write(`[myco] member: pending receipts ${sessionId} ${result.reason} — kept for helper retry\n`);
     return [];
-  }, false, heldKeysForRoot(root, normalizedServerUrl(route.serverUrl), mycoHome)).flat();
+  }, false, heldKeysForRoot(root, route.serverUrl, mycoHome)).flat();
 }
 
 /**
