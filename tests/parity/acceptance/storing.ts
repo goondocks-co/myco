@@ -17,6 +17,7 @@ async function read(target: ParityTarget): Promise<Rows> {
 
 /** Every row the Deployment holds, once what earlier requests left to finish has finished. */
 export async function rowsOf(target: ParityTarget): Promise<Rows> {
+  await target.settled?.();
   let held = await read(target);
   for (let pass = 0; pass < 40; pass += 1) {
     const again = await read(target);
@@ -33,9 +34,6 @@ export function moved(before: Rows, after: Rows): string[] {
     return [...after[table]!.filter(row => !left.has(row)).map(row => `${table} + ${row}`), ...(before[table] ?? []).filter(row => !right.has(row)).map(row => `${table} - ${row}`)];
   });
 }
-
-/** Whether a row says that the Deployment's own search upkeep started or ended a run, whose rows are then among those that moved. */
-const ofUpkeep = (row: string): boolean => row.startsWith('admission_contribution ') && row.includes('"embedding-reconcile"');
 
 /** A value with every id in it written alike: two writes that each land are given ids of their own. */
 const made = (value: unknown): string => String(JSON.stringify(value)).replace(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/g, '<id>');
@@ -81,15 +79,7 @@ export async function walkWrites(walker: Walker, personas: readonly Persona[], {
         const past = { ...archived, work: never.work };
         for (const persona of admitted.filter(confined)) {
           if (write.makes && persona.name === 'member') continue;
-          const fails = failsFor(walker, entry, persona);
-          const asks = async () => {
-            const unknown = await sends(persona, never, strange), known = [['active', active, await sends(persona, active, needed)], ['archived', archived, await sends(persona, past, strange)]] as const;
-            return { unknown, known, left: moved(before, await rowsOf(target)) };
-          };
-          let told = await asks();
-          // The same requests once more, from what the upkeep left: what they store moves again.
-          if (told.left.some(ofUpkeep)) { before = await rowsOf(target); told = await asks(); }
-          const { unknown, known, left } = told;
+          const fails = failsFor(walker, entry, persona), unknown = await sends(persona, never, strange), known = [['active', active, await sends(persona, active, needed)], ['archived', archived, await sends(persona, past, strange)]] as const;
           for (const [which, { answer }] of [['never', unknown] as const, ...known.map(([which, , told]) => [which, told] as const)]) {
             if (succeeded(answer)) coverage.fail(entry, persona.name, `wrote to the ${which} Project: ${summary(answer)}`);
             if (answer.status === 401) coverage.fail(entry, persona.name, 'was not let in at all, which shows nothing about the Project it named');
@@ -98,6 +88,7 @@ export async function walkWrites(walker: Walker, personas: readonly Persona[], {
             fails.told(`names the ${which} Project and is told`, answer, secretsOf(held).filter(secret => !said.includes(secret)));
             fails.moved(`tells the ${which} Project from one that never was`, moves(walker, unknown.plain, plain));
           }
+          const left = moved(before, await rowsOf(target));
           if (left.length > 0) coverage.fail(entry, persona.name, `stored something with a refused write: ${quoted(left)}`);
           if (write.counted) continue;
           // Then, where the request names records, the other Project's records as if the persona's own held them.

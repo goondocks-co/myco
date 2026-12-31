@@ -39,6 +39,8 @@ export interface ParityTarget {
   clockAlarm?(at?:number):Promise<void>;
   primeEmbedding?(projectId:string):Promise<void>;
   readTrace?():Promise<ReadTrace>;
+  /** Resolves once the work the target does after its responses, search upkeep included, has ended. */
+  settled?(): Promise<void>;
   /** Whether the runtime serving this target is up, its exit status, its last output, and any failure writing that output. */
   runtime?(): { alive: boolean; exitCode: number | null; tail: string; logFailure?: string };
   requestFailure?(failure: RequestFailure): Promise<void>;
