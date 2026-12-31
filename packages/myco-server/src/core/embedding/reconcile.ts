@@ -163,9 +163,9 @@ async function writeSource(context: EmbeddingContext, provider: EmbeddingProvide
     const attempt = await journalSourceAttempt(db, { projectId, model: provider.modelKey, id, type: type!, recordId: source.record_id, revision: source.revision, at: now },
       (index + 1) % VECTOR_TYPES.length);
     const phase = provider === context.building ? 'switch' : stale ? 'stale' : 'missing';
-    /** One write to the index within its limit; one the index does not take holds the model off. */
-    const stored = async (write: () => Promise<unknown>, what: string): Promise<void> => {
-      try { await bounded(write(), limit, what); }
+    /** One exchange with the index within its limit; one the index does not take or answer holds the model off. */
+    const stored = async <T>(write: () => Promise<T>, what: string): Promise<T> => {
+      try { return await bounded(write(), limit, what); }
       catch (error) {
         await recordEmbeddingProviderFailure(db, provider.modelKey, attempt.config, error instanceof EmbeddingDimensionsRefused ? error : new VectorWriteFailed(error), now, attempt.seq);
         throw error;
@@ -175,7 +175,7 @@ async function writeSource(context: EmbeddingContext, provider: EmbeddingProvide
     if (source.parent) {
       const plan = await indexedPlan(db, projectId, provider.modelKey, source.parent, now);
       if (plan) {
-        const [held] = await vectors.get(scope, [plan.id]);
+        const [held] = await stored(() => vectors.get(scope, [plan.id]), 'plan metadata read');
         if (held && held.metadata.status !== SECTIONED && await rejournalSourceAttempt(db, plan, RECEIPT.ready)) {
           const updated = { ...held, metadata: { ...held.metadata, status: SECTIONED } };
           await stored(() => vectors.upsert(scope, [updated]).then(() => settleSourceWrite(db, plan)), 'plan metadata write');

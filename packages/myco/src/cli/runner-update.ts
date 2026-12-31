@@ -296,7 +296,8 @@ export async function updateRunner(serverUrl: string, checkOnly: boolean, deps: 
   out('Stopping runner service for immediate update.');
   try {
     stopService(spec, options);
-    if (workerServiceStatus(target, options).running) throw new Error('runner service did not stop; no update applied');
+    const after = workerServiceStatus(target, options);
+    if (after.running || after.unread) throw new Error(`${after.unread ? 'whether the runner service stopped could not be read' : 'runner service did not stop'}; no update applied`);
     out('Applying runner update under the instance lock.');
     return await updateRunnerIdle(serverUrl, false, { ...deps, binaryPath: target.binaryPath }, selection, stopped);
   } finally {

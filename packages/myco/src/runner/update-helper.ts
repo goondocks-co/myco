@@ -54,12 +54,24 @@ export async function runRunnerUpdateHelper(file: string, deps: RunnerUpdateHelp
       await wait(POLL_MS);
     }
   };
-  const stop = (spec: ServiceSpec, platform: NodeJS.Platform, saveTask?: (backup: WindowsTaskBackup) => void) =>
-    answered(() => deps.stop ? deps.stop(spec, platform) : stopService(spec, { platform, runner: deps.runner, saveTask }));
+  let stopAsked = false;
+  const stop = async (spec: ServiceSpec, platform: NodeJS.Platform, saveTask?: (backup: WindowsTaskBackup) => void): Promise<void> => {
+    await answered(() => deps.stop ? deps.stop(spec, platform) : stopService(spec, { platform, runner: deps.runner, saveTask }));
+    stopAsked = true;
+  };
   const start = (spec: ServiceSpec, platform: NodeJS.Platform, task?: WindowsTaskRestart) =>
     deps.start ? deps.start(spec, platform) : startService(spec, { platform, runner: deps.runner, task });
-  const stopped = (spec: ServiceSpec, platform: NodeJS.Platform) =>
-    answered(() => deps.stopped ? deps.stopped(spec, platform) : !statusOfService(spec, { platform, runner: deps.runner }).running);
+  /** Whether the service is stopped; null where the platform, asked again, still does not say. */
+  const stopped = async (spec: ServiceSpec, platform: NodeJS.Platform): Promise<boolean | null> => {
+    try {
+      return await answered(() => {
+        if (deps.stopped) return deps.stopped(spec, platform);
+        const status = statusOfService(spec, { platform, runner: deps.runner });
+        if (status.unread) throw new ServiceUnread(status.detail);
+        return !status.running;
+      });
+    } catch (error) { if (error instanceof ServiceUnread) return null; throw error; }
+  };
   /** Only the platform's own answer ends a trial; a read it did not answer is asked again. */
   const ended = deps.stopped ?? ((spec, platform) => serviceReportedStopped(spec, { platform, runner: deps.runner }));
   const place = deps.place ?? placeExecutable;
@@ -127,14 +139,17 @@ export async function runRunnerUpdateHelper(file: string, deps: RunnerUpdateHelp
   if (current === undefined) throw new Error('Runner update handoff disappeared');
   const restart = (mode: WindowsTaskRestart['mode']) =>
     answered(() => start(tx.serviceSpec, tx.platform, tx.previousTask && { previous: tx.previousTask, mode }));
+  /** Starts the original runner where it is stopped. Where the platform does not say, one this helper stopped is started. */
+  const resume = async (): Promise<void> => {
+    if (!(await stopped(tx.serviceSpec, tx.platform) ?? stopAsked)) return;
+    const resumed = await restart('restore');
+    if (!resumed.running && !resumed.unread) throw new Error(resumed.detail ?? 'original runner service did not restart');
+  };
   const previousPublication = path.join(path.dirname(tx.binaryPath), tx.platform === 'win32' ? 'myco.prev.exe' : 'myco.prev');
   const pending = pendingBinaryPublication(tx.home, tx.binaryPath, previousPublication);
   if (['waiting', 'placing', 'rollback'].includes(current.phase) || pending !== null) {
     if (!await holdInstallation(pending !== null || current.phase !== 'waiting')) {
-      if (await stopped(tx.serviceSpec, tx.platform)) {
-        const resumed = await restart('restore');
-        if (!resumed.running) throw new Error(resumed.detail ?? 'original runner service did not restart');
-      }
+      await resume();
       finish(tx, 'refused', 'Another Myco setup or update is busy; the installed binary was kept. Retry this update after it finishes.', now());
       cleanup();
       return;
@@ -166,7 +181,8 @@ export async function runRunnerUpdateHelper(file: string, deps: RunnerUpdateHelp
     if (!await holdInstallation(true)) return;
     if (tx.taskOnly) throw new Error('A Windows task change cannot replace a runner binary');
     await stop(tx.serviceSpec, tx.platform);
-    if (!await stopped(tx.serviceSpec, tx.platform)) throw new Error('runner service did not stop for rollback');
+    // A platform that does not say never keeps a failed release in place.
+    if (await stopped(tx.serviceSpec, tx.platform) === false) throw new Error('runner service did not stop for rollback');
     const ready = currentProbe(previous, tx.fromVersion, tx.platform);
     if (!ready.runs) throw new Error(`previous binary cannot run: ${ready.detail}`);
     change(next => {
@@ -227,11 +243,15 @@ export async function runRunnerUpdateHelper(file: string, deps: RunnerUpdateHelp
           tx.previousTask = next.transaction!.previousTask;
         });
       });
-      if (!await stopped(tx.serviceSpec, tx.platform)) throw new Error('runner service did not stop');
+      switch (await stopped(tx.serviceSpec, tx.platform)) {
+        case false: throw new Error('runner service did not stop');
+        case null: throw new AdoptionRefusal('whether the runner service stopped could not be read');
+        case true: break;
+      }
       active('waiting');
       if (tx.taskOnly) {
         const outcome = await restart('upgrade');
-        if (!outcome.running && (!outcome.unread || await stopped(tx.serviceSpec, tx.platform))) throw new Error(outcome.detail ?? 'runner task did not restart');
+        if (!outcome.running && (!outcome.unread || await stopped(tx.serviceSpec, tx.platform) !== false)) throw new Error(outcome.detail ?? 'runner task did not restart');
         finish(tx, 'updated', undefined, now());
         return;
       }
@@ -264,7 +284,7 @@ export async function runRunnerUpdateHelper(file: string, deps: RunnerUpdateHelp
     } else if (startedBeforeThisBoot(current)) {
       // The computer restarted during the trial. What starts at its boot may not have come up yet, which is no fault of the release: the watch below gives it its time.
       if (ended(tx.serviceSpec, tx.platform)) await restart('upgrade').catch(error => (deps.log ?? console.warn)(`The runner could not be started yet: ${error instanceof Error ? error.message : String(error)}`));
-    } else if (current.phase === 'adopted' && await ((current.startAttempts ?? 0) > 0 ? ended : stopped)(tx.serviceSpec, tx.platform)) {
+    } else if (current.phase === 'adopted' && ((current.startAttempts ?? 0) > 0 ? ended(tx.serviceSpec, tx.platform) : await stopped(tx.serviceSpec, tx.platform) !== false)) {
       if ((current.startAttempts ?? 0) > 0) throw new HealthRollback('updated runner stopped before authenticated contact');
       active('adopted');
       change((next) => { if (next.transaction?.id === tx.id) Object.assign(next.transaction, { startAttempts: 1, startedBoot: startMoment() }); });
@@ -302,15 +322,12 @@ export async function runRunnerUpdateHelper(file: string, deps: RunnerUpdateHelp
   } catch (error) {
     if (finished) throw error;
     if (error instanceof HandoffCanceled || observe()?.id !== tx.id) {
-      if (!adopted && await stopped(tx.serviceSpec, tx.platform)) await restart('restore');
+      if (!adopted) await resume();
       return;
     }
     const reason = error instanceof Error ? error.message : String(error);
     if (!adopted) {
-      if (await stopped(tx.serviceSpec, tx.platform)) {
-        const resumed = await restart('restore');
-        if (!resumed.running) throw new Error(resumed.detail ?? 'original runner service did not restart');
-      }
+      await resume();
       finish(tx, error instanceof AdoptionRefusal ? 'refused' : 'failed', reason, now());
       finished = true;
       releaseInstallation();

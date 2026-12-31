@@ -632,7 +632,7 @@ const STEPS: readonly SetupStep[] = [
     act: async (ctx) => {
       const preview = await previewRunner(ctx);
       ctx.out('Coding agents this runner would offer (preview; confirmed after it starts):');
-      if (preview) for (const harness of preview.harnesses) ctx.out(`  ${harness.id}: ${!harness.installed ? 'not installed' : !harness.authenticated ? 'not signed in' : 'signed in'}`);
+      if (preview) for (const harness of preview.harnesses) ctx.out(`  ${harness.id}: ${harness.installationRefusal ?? (!harness.installed ? 'not installed' : !harness.authenticated ? 'not signed in' : 'signed in')}`);
       if (preview && !preview.codex.ok) ctx.out(`  Codex: ${preview.codex.directory}: ${preview.codex.rule}`);
     },
   },

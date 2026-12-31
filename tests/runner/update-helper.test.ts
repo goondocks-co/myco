@@ -149,12 +149,12 @@ describe('runner update helper', () => {
   ] as const)('holds a contacted runner in probation until the bounded window ends, whatever a service manager in trouble answers on %s', async (platform, trouble) => {
     const f = fixture(`probation-window-${platform}`);
     withRunnerUpdateState(f.home, state => { state.transaction!.platform = platform; });
-    let tick = 1000, reads = 0, looks = 0, job: number | undefined;
+    let tick = 1000, reads = 0, looks = 0, up = false, job: number | undefined;
     const { unitFile } = servicePaths(f.tx.serviceSpec, platform);
     fs.mkdirSync(path.dirname(unitFile), { recursive: true });
     fs.writeFileSync(unitFile, '');
     delete f.deps.stopped;
-    f.deps.runner = () => { reads++; return trouble; };
+    f.deps.runner = () => { if (!up) return { status: platform === 'linux' ? 3 : 113 }; reads++; return trouble; };
     // A job begins just as the time is over: the trial goes on until it has ended.
     const during = (at?: number) => withRunnerUpdateState(f.home, state => { state.transaction!.firstClaimAt = job = at; });
     f.deps.now = () => { if (tick > 5 * 60_000 && ++looks === 2) during(tick); return tick; };
@@ -165,7 +165,7 @@ describe('runner update helper', () => {
       tick += 5 * 60_000;
     };
     f.deps.start = () => {
-      f.setRunning(true);
+      up = true;
       withRunnerUpdateState(f.home, state => {
         if (state.transaction?.phase === 'adopted') {
           state.transaction.phase = 'probation';
@@ -180,6 +180,23 @@ describe('runner update helper', () => {
     expect(reads).toBeGreaterThan(1);
     expect(readRunnerUpdateState(f.home).lastResults?.[serverUrl]?.result).toBe('updated');
   });
+});
+
+it.each(['waiting', 'rollback'] as const)('with a service manager that does not say whether the runner stopped, %s ends on the release it had, running', async (phase) => {
+  const f = fixture(`unread-${phase}`);
+  const { unitFile } = servicePaths(f.tx.serviceSpec, 'linux');
+  fs.mkdirSync(path.dirname(unitFile), { recursive: true });
+  fs.writeFileSync(unitFile, '');
+  delete f.deps.stopped;
+  f.deps.runner = () => ({ status: null, error: new Error('ETIMEDOUT') });
+  if (phase === 'rollback') {
+    fs.copyFileSync(f.target, f.binaryPath);
+    withRunnerUpdateState(f.home, state => { state.transaction!.phase = phase; });
+  }
+  await runRunnerUpdateHelper(runnerUpdateStatePath(f.home), f.deps);
+  expect(fs.readFileSync(f.binaryPath)).toEqual(fs.readFileSync(f.previous));
+  expect([f.stops, f.starts]).toEqual([1, 1]);
+  expect(readRunnerUpdateState(f.home).lastResults?.[serverUrl]?.result).toBe(phase === 'waiting' ? 'refused' : 'rolled_back');
 });
 
 it('restores binary and source marker after interrupted runner publication', async () => {
