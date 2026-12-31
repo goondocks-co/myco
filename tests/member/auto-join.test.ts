@@ -1035,6 +1035,19 @@ describe('another repository in the folder of a connected one', () => {
     expect(project(root)).toBe(TEST_PROJECT_ID);
   });
 
+  it('sends nothing to its Project where that one was noted by a release that did not note its remote', async () => {
+    const root = repository(repos(), 'work', 'https://github.com/acme/work.git'), notes = path.join(mycoHome, 'member', 'git-folders.json');
+    connect(root);
+    const { folders } = JSON.parse(fs.readFileSync(notes, 'utf8')) as { folders: Record<string, Record<string, unknown>> };
+    for (const one of Object.values(folders)) { delete one.remote; delete one.within; }
+    fs.writeFileSync(notes, JSON.stringify({ earlier: true, folders }));
+    noteRepositoryFolders(mycoHome);
+    fs.rmSync(root, { recursive: true });
+    repository(repos(), 'work', 'https://github.com/me/diary.git');
+    await prompt(root, 'sess-new');
+    expect([project(root), sentTo('sess-new')]).toEqual([null, []]);
+  });
+
   it('is not captured for the one before while something else has the connections', async () => {
     const root = replace('https://github.com/acme/work.git', 'https://github.com/me/diary.git'), refresh = acquireRegistryLock(mycoHome);
     if (!refresh.acquired) throw new Error('the registry is not free');

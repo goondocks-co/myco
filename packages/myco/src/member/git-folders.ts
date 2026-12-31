@@ -36,8 +36,8 @@ export const gitFoldersPath = (mycoHome: string): string => path.join(memberRoot
 const isNoted = (value: unknown): value is Noted => typeof value === 'object' && value !== null && typeof (value as Noted).root === 'string'
   && ((value as Noted).left !== undefined || typeof (value as Noted).serverUrl === 'string' && typeof (value as Noted).projectId === 'string');
 
-/** `earlier` once the repositories connected or left before Myco noted any are noted too. */
-interface NotedFolders { earlier?: true; folders: Record<string, Noted>; replaced?: Record<string, Replaced> }
+/** `facts` once every repository connected or left before Myco noted what tells it from another is noted with that. */
+interface NotedFolders { facts?: true; folders: Record<string, Noted>; replaced?: Record<string, Replaced> }
 /** How many git folders are kept for one path: on a disk that keeps no stable instant of creation, every change looks like another. */
 const NOTED_PER_ROOT = 8;
 
@@ -51,7 +51,7 @@ function readNoted(mycoHome: string): NotedFolders | null {
   if (typeof folders !== 'object' || folders === null || Array.isArray(folders) || !Object.values(folders).every(isNoted)) return null;
   const replaced: unknown = read.value!.replaced;
   if (replaced !== undefined && (typeof replaced !== 'object' || replaced === null || !Object.values(replaced).every(isReplaced))) return null;
-  return { ...(read.value!.earlier === true ? { earlier: true } : {}), folders: folders as Record<string, Noted>, ...(replaced === undefined ? {} : { replaced: replaced as Record<string, Replaced> }) };
+  return { ...(read.value!.facts === true ? { facts: true } : {}), folders: folders as Record<string, Noted>, ...(replaced === undefined ? {} : { replaced: replaced as Record<string, Replaced> }) };
 }
 
 /** Write what `change` makes of the record. One that cannot be read is left as it is: it says what must not be captured. */
@@ -230,23 +230,21 @@ export function keptForAnother(root: string, at: number, mycoHome: string): bool
   return until !== null && at <= until;
 }
 
-/** Whether the repositories connected or left before Myco noted any still have to be noted. */
+/** Whether the repositories connected or left before Myco noted these facts still have to be noted. */
 export function earlierDecisionsDue(mycoHome: string): boolean {
   const noted = readNoted(mycoHome);
-  return noted !== null && noted.earlier === undefined;
+  return noted !== null && noted.facts === undefined;
 }
 
-/** Note those repositories, once `all` of them could be read; what is noted of a folder already stands. Caller holds the registry lock. */
+/** Note those repositories, once `all` of them could be read. What was decided and is noted already stands, and gets the facts it lacks. Caller holds the registry lock. */
 export function noteEarlierDecisions(earlier: ReadonlyArray<{ root: string; decision: FolderDecision }>, all: boolean, mycoHome: string): void {
   changeNoted(mycoHome, (record) => {
-    const noted = record.folders;
     for (const { root, decision } of earlier) {
-      const id = gitFolderId(root), identity = canonicalRootIdentity(root);
-      if (id !== null && noted[id] === undefined && !Object.values(noted).some((one) => one.root === identity)) {
-        noted[id] = { root: identity, ...decision, ...factsOf(root) };
-      }
+      const id = gitFolderId(root), identity = canonicalRootIdentity(root), last = lastAt(record, identity);
+      // Neither this repository nor another is noted there, or this one is.
+      if (id !== null && record.folders[id] === last) record.folders[id] = { ...(last ?? { root: identity, ...decision }), ...factsOf(root, last) };
     }
-    if (all) record.earlier = true;
+    if (all) record.facts = true;
   });
 }
 

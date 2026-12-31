@@ -22,6 +22,7 @@ Setup status reports observed progress without changing it or contacting the ser
 | Myco connection / Sign-in (`Membership`, `Memberships`, `Credential` under `--all`) | The address, member sign-in and whether the credential can renew. Sign in again if it has ended. |
 | Default Myco | Which server new repositories join. If none is selected, choose with `myco login <address> --default`; this approves the machine again. |
 | Deployment / Project access | Whether the server answers, and whether this repository's credential reaches its tools. |
+| Server health | What on the server needs you, by name: for an administrator the whole server, for anyone else their own machines. Run `myco open` and see **Needs you**. |
 | Repository / Repositories | Where each connected folder sends its sessions, or why it is left unconnected. |
 | Agent setup / Capture (`Setup` under `--all`) | Whether agent hooks, skills and tool entries are current, and whether capture actually ran. |
 | Capture waiting / Capture losses (`Capture backlog`, `Refusals` under `--all`) | Sessions with events or transcripts awaiting delivery, their oldest activity, and recent recorded losses or refusals. Counts cover seven UTC calendar days including today; earlier undated totals appear only as historical notes under `--all`. |
