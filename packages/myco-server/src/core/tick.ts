@@ -95,8 +95,8 @@ export interface TickReport {
  * that left work (a backlog draining in back-to-back passes), and everything else waits for the next full wake, which
  * comes at the cadence as it would with no backlog at all. The sweeps, the leases, recovery, the schedule and every
  * other job therefore run no later than they would on a quiet Deployment. Housekeeping that found nothing to do is the
- * exception: it rests for `HOUSEKEEPING_REST_MS`. It is held in memory: a clock that loses it
- * runs every job on its next wake.
+ * exception: it rests for `HOUSEKEEPING_REST_MS`. It is plain data, so a clock that does not stay
+ * in memory can store it; one that loses it runs every job on its next wake.
  */
 export interface TickPacer {
   fullAt: number | null;
@@ -328,7 +328,8 @@ export async function runTick(env: ServerEnv, now: number, options: TickOptions 
   } finally {
     const elapsed = Date.now() - from;
     if (elapsed >= SLOW_WAKE_MS) {
-      emit({ kind: 'slow_wake', ...(report === undefined ? {} : { state: report.state, drain_only: report.drainOnly }),
+      emit({ kind: 'slow_wake', ...(report === undefined ? {} : { state: report.state, held_by: report.heldBy, drain_only: report.drainOnly,
+        continues: report.jobs.filter(({ more }) => more).map(({ name }) => name) }),
         elapsed_ms: elapsed, steps_ms: outcomes.spent.reduce((sum, { ms }) => sum + ms, 0),
         longest: outcomes.spent.sort((a, b) => b.ms - a.ms).slice(0, SLOW_WAKE_JOBS) });
     }
