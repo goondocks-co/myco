@@ -44,7 +44,7 @@ interface ServerJob {
    * wake, the self-hosted wake loop — and never a tick an owner requests. `jobsDueAt` applies it for every tick.
    */
   wake?: 'clock';
-  /** Capture nudges may run this job inside the ordinary maintenance cadence. */
+  /** A request for work, from capture or a person, runs this job without waiting for the next full wake. */
   onWorkWake?: true;
   /**
    * Nobody waits for this job, and its report says whether it changed or left anything. Once it finds nothing to do, a
@@ -256,6 +256,7 @@ export const SERVER_JOBS: readonly ServerJob[] = [
     name: 'release-provenance-reconcile',
     affects: 'releases',
     runsThrough: 'sleep',
+    onWorkWake: true,
     converges: "every enabled Project is checked once its reconcile interval has passed or its owner asked, within its GitHub lookup budget: each session's release state reflects its latest captured commit against the refs of that check, a released state changes only for a newer captured commit and keeps the state it replaced, one check holds a Project at a time and publishes only under the settings it read, and a check that cannot reach GitHub or read its stored data changes no state and records why on the Project",
   },
   {
