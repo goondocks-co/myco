@@ -21,9 +21,10 @@ import { outcomesOf, readAgainAt, type Decider } from './repairs.js';
 
 const DECISIONS_LISTED = 20;
 
-type Refusal = { refused: 'not_open' | 'not_offered' | 'not_done'; message: string };
+type Refusal = { refused: 'not_open' | 'not_offered' | 'not_done' | 'changed'; message: string };
 const NOT_OPEN: Refusal = { refused: 'not_open', message: 'This is no longer open.' };
 const NOT_OFFERED: Refusal = { refused: 'not_offered', message: 'That can’t be decided about this now.' };
+const CHANGED: Refusal = { refused: 'changed', message: 'This has changed since you looked, so nothing was decided. Look at it again.' };
 const DECIDED: Refusal = { refused: 'not_open', message: 'Somebody else decided about this meanwhile. Look at it again.' };
 /** The reference of a decision that turned work off: the revision it left the switch at. */
 const SWITCH = 'switch:';
@@ -49,11 +50,11 @@ const mayDecide = <K extends SignalKind>({ whose }: SignalDeclaration<K>, facts:
 };
 
 /**
- * Takes one decision, while it is the next one about its signal: of two people who decide at once one does and the other
+ * Takes one decision about what the person was told (`seen`), while it is the next one about its signal: of two people who decide at once one does and the other
  * is told. Turning work off is one commit with its record. A repair is recorded before it starts, so nothing is ever
  * started that is not on record.
  */
-export async function decide<K extends SignalKind>(by: Decider, { kind, key, choice }: { kind: K; key: string; choice: SignalChoice }, own: DecidesFor = null): Promise<{ id: string } | Refusal> {
+export async function decide<K extends SignalKind>(by: Decider, { kind, key, seen, choice }: { kind: K; key: string; seen: string; choice: SignalChoice }, own: DecidesFor = null): Promise<{ id: string } | Refusal> {
   const { env, env: { db }, memberId, now } = by, declared: SignalDeclaration<K> = SIGNALS[kind];
   const [latest] = await latestDecisions(db, [{ kind, key }]);
   const open = (await openOf(env, kind, now, memberId)).find(({ signal }) => signal.key === key);
@@ -62,6 +63,7 @@ export async function decide<K extends SignalKind>(by: Decider, { kind, key, cho
   const projectId = 'projectId' in facts ? facts.projectId as string : null;
   if (admittedProject(by.scope) !== projectId) return NOT_OPEN;
   if (!signal.choices?.includes(choice)) return NOT_OFFERED;
+  if (signal.seen !== seen) return CHANGED;
   const id = crypto.randomUUID(), after = latest?.id ?? null;
   const row = (ref: string | null) => ({ id, projectId, kind, key, facts: kept(declared, facts), choice, ref, at: now, by: memberId });
   if (choice === 'turn_off') {

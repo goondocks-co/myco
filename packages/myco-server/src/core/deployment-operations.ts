@@ -25,7 +25,7 @@ export const deploymentOperations = {
   signals: ({ env, scope, memberId, now }: DeploymentActor) => scope === null ? readSignals(env, now, memberId) : readProjectSignals(env, projectKey(scope), now, memberId),
 
   decisions: ({ env, scope, now }: DeploymentActor) => readDecisions(env, scope, now),
-  decideSignal: (actor: DeploymentActor, asked: { kind: SignalKind; key: string; choice: SignalChoice }) => decide(actor, asked),
+  decideSignal: (actor: DeploymentActor, asked: { kind: SignalKind; key: string; seen: string; choice: SignalChoice }) => decide(actor, asked),
   undoDecision: (actor: DeploymentActor, { id }: { id: string }) => undo(actor, id),
 
   setLeaf({ env, scope, memberId, now }: DeploymentActor, { leaf, value, revision }: { leaf: string; value: unknown; revision: number }) {

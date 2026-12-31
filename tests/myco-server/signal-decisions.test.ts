@@ -38,7 +38,10 @@ function deployment() {
     return { status: answer.status, body: await answer.json() as any };
   };
   const signal = async () => ((await ask('/api/signals')).body as SignalsAnswer).items.find((item) => item.kind === 'outcome_failed') as Signal<'outcome_failed'> | undefined;
-  const decide = async (choice: string, { project = '?project=proj_1', sub = ADMIN } = {}) => ask(`/api/signals/decisions${project}`, { kind: 'outcome_failed', key: (await signal())?.key ?? '["proj_1","vault-seed"]', choice }, sub);
+  const decide = async (choice: string, { project = '?project=proj_1', sub = ADMIN, shown = undefined as Signal | undefined } = {}) => {
+    const { key = '["proj_1","vault-seed"]', seen = '' } = shown ?? await signal() ?? {};
+    return ask(`/api/signals/decisions${project}`, { kind: 'outcome_failed', key, seen, choice }, sub);
+  };
   const decided = async () => ((await ask('/api/signals/decisions')).body as DecisionsAnswer).decisions;
   fails('run_1', Date.now() - 2 * HOUR);
   fails('run_2', Date.now() - HOUR);
@@ -67,6 +70,20 @@ it('starts the repair a person approves once, follows it, and asks again when it
   expect(all).toMatchObject([{ outcome: 'worked', canUndo: false }, { outcome: 'failed', canUndo: false }]);
   // A decision names its signal and carries nothing a run said.
   expect(Object.keys(all[0]!.facts).sort()).toEqual(['failures', 'projectId', 'since', 'subjects', 'task']);
+});
+
+it('decides about nothing but what the person was shown', async () => {
+  const { sqlite, fails, signal, decide, decided } = deployment();
+  const shown = await signal();
+  fails('run_3', Date.now() - 60_000);
+  for (const choice of ['approve', 'leave', 'turn_off']) expect((await decide(choice, { shown })).body.refused).toBe('changed');
+  expect([await decided(), (await signal())!.standing, sqlite.query("SELECT COUNT(*) AS n FROM agent_runs WHERE status<>'failed'").get()]).toEqual([[], 'needs_person', { n: 0 }]);
+  expect((await decide('leave')).status).toBe(200);
+});
+
+it('asks again about people in no project when there are more of them or somebody else, and not when there are fewer', () => {
+  const { worse } = SIGNALS.people_in_no_project.leave!, of = (from: number, people: number) => ({ people, memberIds: Array.from({ length: people }, (_, i) => `mem_${String(from + i).padStart(4, '0')}`).slice(0, 100) });
+  expect([[of(0, 3), of(0, 3)], [of(1, 2), of(0, 3)], [of(1, 3), of(0, 3)], [of(0, 4), of(0, 3)], [of(1, 149), of(0, 150)], [of(0, 151), of(0, 150)]].map(([now, was]) => worse(now!, was!, 0))).toEqual([false, false, true, true, false, true]);
 });
 
 it('leaves a signal alone until it gets worse, or until the no is taken back', async () => {
@@ -211,7 +228,8 @@ it('turns nothing off for the later of two people who decide at once', async () 
 it('learns again from the session whose run failed', async () => {
   const f = deployment();
   f.sqlite.run("INSERT INTO agent_runs(project_id,id,agent_id,task,status,started_at,completed_at,error,subject) VALUES('proj_1','run_9','myco-agent','extract-curate','failed',?,?,'it stopped','session:the-one')", [Date.now() - HOUR, Date.now() - HOUR + 1]);
-  expect(await f.ask(`/api/signals/decisions${OF}`, { kind: 'outcome_failed', key: '["proj_1","extract-curate"]', choice: 'approve' })).toMatchObject({ status: 200 });
+  const shown = ((await f.ask('/api/signals')).body as SignalsAnswer).items.find(({ key }) => key === '["proj_1","extract-curate"]')!;
+  expect(await f.decide('approve', { shown })).toMatchObject({ status: 200 });
   expect(f.sqlite.query("SELECT json_extract(dispatch_spec,'$.params.session_id') AS session FROM agent_runs WHERE task='extract-curate' AND status<>'failed'").all()).toEqual([{ session: 'the-one' }]);
 });
 
@@ -230,7 +248,7 @@ it('asks a person alone about their own machine, and only tells an administrator
   await recordProvisionedHarnessReport(f.db, MACHINE!, { harnesses: [broken('codex')] }, now);
   const standing = async (path: string, sub: string) => ((await f.ask(path, undefined, sub)).body as SignalsAnswer).items.filter((item) => item.kind === 'harness_needs_repair').map((item) => item.standing);
   const mine = (body: object, sub: string, machine = MACHINE) => f.ask(`/api/machines/${machine}/signals/decisions`, body, sub);
-  const leave = { kind: 'harness_needs_repair', key: JSON.stringify([MACHINE, 'codex']), choice: 'leave' };
+  const [{ kind, key, seen }] = ((await f.ask('/api/signals/mine', undefined, MEMBER)).body as SignalsAnswer).items as [Signal], leave = { kind, key, seen, choice: 'leave' };
 
   expect([await standing('/api/signals/mine', MEMBER), await standing('/api/signals', ADMIN), await standing('/api/signals/mine', ADMIN)]).toEqual([['needs_person'], ['noted'], []]);
   expect(((await f.ask('/api/signals/mine', undefined, MEMBER)).body as SignalsAnswer).items).toHaveLength(1);
@@ -241,7 +259,7 @@ it('asks a person alone about their own machine, and only tells an administrator
 
   // Nobody else decides about it, by either way in, and the person decides nothing else by theirs.
   expect([(await mine(leave, ADMIN)).status, (await f.ask('/api/signals/decisions', leave)).body.refused, (await f.ask('/api/signals/decisions', leave, MEMBER)).status]).toEqual([404, 'not_open', 403]);
-  expect((await mine({ kind: 'outcome_failed', key: (await f.signal())!.key, choice: 'leave' }, MEMBER)).body.refused).toBe('not_open');
+  expect((await mine({ kind: 'outcome_failed', key: (await f.signal())!.key, seen: '', choice: 'leave' }, MEMBER)).body.refused).toBe('not_open');
 
   const left = await mine(leave, MEMBER);
   expect([left.status, await standing('/api/signals/mine', MEMBER)]).toEqual([200, ['noted']]);

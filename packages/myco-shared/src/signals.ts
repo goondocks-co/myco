@@ -144,6 +144,8 @@ export type Signal<K extends SignalKind = SignalKind> = {
     tone: SignalTone; affects: HealthLine | null; stops?: true;
     /** What a person may decide of it now; absent where there is only a step to take, or none. */
     choices?: SignalChoice[];
+    /** What a decision about it would keep, as it is told here. A decision sends it back, and is refused once it is not so any more. */
+    seen?: string;
     /** The capability `turn_off` turns off. */
     turnsOff?: string;
     decision?: SignalDecision;

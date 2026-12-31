@@ -20,8 +20,9 @@ const isChoice = (value: unknown): value is SignalChoice => (SIGNAL_CHOICES as r
 /** A decision the signal no longer allows is refused as a conflict: what the person saw is not what stands. */
 const settled = (answer: { id: string } | { refused: string; message: string }): Response => Response.json(answer, { status: 'refused' in answer ? 409 : 200 });
 
-const decision = ({ kind, key, choice }: CommandRequest['fields']) =>
-  isKind(kind) && typeof key === 'string' && isChoice(choice) ? { kind, key, choice } : badRequest('name a signal by its `kind` and `key`, and one `choice`');
+const decision = ({ kind, key, seen, choice }: CommandRequest['fields']) =>
+  isKind(kind) && typeof key === 'string' && typeof seen === 'string' && isChoice(choice) ? { kind, key, seen, choice }
+    : badRequest('name a signal by its `kind` and `key`, what was `seen` of it, and one `choice`');
 
 export const handleDecideSignal = deploymentOperation('decideSignal', ({ fields }) => decision(fields), settled);
 export const handleUndoDecision = deploymentOperation('undoDecision', ({ params: { id } }) => ({ id }), settled);

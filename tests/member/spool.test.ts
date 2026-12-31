@@ -74,9 +74,9 @@ describe('member spool', () => {
     expect(journal).toContain('output');
     expect(captureLeaks(journal)).toEqual([]);
 
-    // A drawing is text under an image's label. A picture is sent as it is.
+    // A drawing is text under an image's label, also in an older encoding. A picture is sent as it is.
     const stagedAs = (bytes: Uint8Array, mediaType: string) => fs.readFileSync(spool.stagerFor('sess-image')(bytes, mediaType).path);
-    expect(captureLeaks(stagedAs(Buffer.from(`<svg>${CAPTURE_SAMPLE}</svg>`), 'image/svg+xml').toString())).toEqual([]);
+    for (const encoding of ['utf8', 'latin1'] as const) expect(captureLeaks(stagedAs(Buffer.from(`<svg>caf\u00e9 ${CAPTURE_SAMPLE}</svg>`, encoding), 'image/svg+xml').toString(encoding))).toEqual([]);
     const picture = Buffer.concat([Buffer.from([0x89]), Buffer.from(CAPTURE_SAMPLE)]);
     expect(stagedAs(picture, 'image/png')).toEqual(picture);
 

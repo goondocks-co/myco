@@ -32,8 +32,8 @@ export function boundedCapture(mycoHome: string | undefined, text: string, limit
 /** A transcript is JSON per line. A staged prompt or plan is one text, including multiline keys. */
 export function maskedBytes(bytes: Uint8Array, mediaType: string, mask: Mask, format: CaptureFormat = 'field'): Uint8Array {
   const buffer = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength), text = isUtf8(buffer);
-  // A drawing is text under an image's label.
-  if (!text && mediaType.startsWith('image/')) return bytes;
+  // A drawing is text under an image's label, in whatever encoding.
+  if (!text && /^image\/(?!svg)/.test(mediaType)) return bytes;
   // An overlong record or a resumed upload may start or end inside a UTF-8 sequence.
   const encoding = text ? 'utf8' : 'latin1';
   const input = buffer.toString(encoding);

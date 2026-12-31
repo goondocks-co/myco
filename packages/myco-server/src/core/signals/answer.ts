@@ -15,8 +15,9 @@ import { SIGNAL_KINDS, SIGNALS } from './registry.js';
 import { outcomesOf, readAgainAt } from './repairs.js';
 import { choicesOf, standingOf, type Decided } from './standing.js';
 
+const written = <K extends SignalKind>(facts: SignalFacts[K], names: SignalDeclaration<K>['about'] = []): string => JSON.stringify(names.map((name) => facts[name] ?? null));
 /** The name of an open signal among those of its kind, from the facts its declaration says it is about. */
-const keyOf = <K extends SignalKind>(declared: SignalDeclaration<K>, facts: SignalFacts[K]): string => JSON.stringify(declared.about.map((name) => facts[name] ?? null));
+const keyOf = <K extends SignalKind>(declared: SignalDeclaration<K>, facts: SignalFacts[K]): string => written(facts, declared.about);
 
 /** One open signal as it is told: its facts, how bad it is, what it affects, how it stands and what a person may decide of it. */
 export function openSignal<K extends SignalKind>(kind: K, facts: SignalFacts[K], now: number, decided?: Decided<K>, reader?: string): Signal<K> {
@@ -27,7 +28,7 @@ export function openSignal<K extends SignalKind>(kind: K, facts: SignalFacts[K],
     kind, key: keyOf(declared, facts), ...facts, tone: typeof declared.tone === 'function' ? declared.tone(facts) : declared.tone,
     affects: declared.affectsBy?.(facts) ?? declared.affects,
     ...((typeof declared.stops === 'function' ? declared.stops(facts) : declared.stops) ? { stops: true } : {}),
-    ...(choices.length === 0 ? {} : { choices }),
+    ...(choices.length === 0 ? {} : { choices, seen: written(facts, declared.keeps) }),
     ...(choices.includes('turn_off') ? { turnsOff: declared.turnsOff!(facts)! } : {}),
     ...(decided === undefined ? {} : { decision: { choice: decided.choice, at: decided.at, ...(decided.outcome === undefined ? {} : { outcome: decided.outcome }) } }),
     ...standing,

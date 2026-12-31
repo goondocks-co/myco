@@ -120,10 +120,10 @@ const grant = async (asked: Asked): Promise<Needed> => ({ grantId: (await posted
 async function heldPerson({ target, held }: Asked): Promise<Needed> {
   const { id: memberId, token } = await joinMember(target);
   expect((await client(target, '/members/projects/resolve', { rootKey: rootKey(), label: 'held', remote: `https://${held.remote.includes('/') ? held.remote : `github.com/parity/${held.remote}`}` }, token)).body).toMatchObject({ code: 'repository_held' });
-  await waitFor(() => owner(target, '/api/signals'), ({ body }) => body.items.some((item: { memberId?: string }) => item.memberId === memberId));
-  return { memberId };
+  const { body: { items } } = await waitFor(() => owner(target, '/api/signals'), ({ body }) => body.items.some((item: { memberId?: string }) => item.memberId === memberId));
+  return { memberId, seen: items.find((item: { memberId?: string }) => item.memberId === memberId).seen };
 }
-const leaveHeld = (memberId: string, projectId: string) => ({ kind: 'person_held', key: JSON.stringify([memberId, projectId]), choice: 'leave' });
+const leaveHeld = ({ memberId, seen }: Needed, projectId: string) => ({ kind: 'person_held', key: JSON.stringify([memberId, projectId]), seen, choice: 'leave' });
 /** A repository the sender's own machine reported. */
 async function reported({ target, persona }: Asked): Promise<Needed> {
   const { machineId, token } = await persona.spare!();
@@ -133,9 +133,10 @@ async function reported({ target, persona }: Asked): Promise<Needed> {
 async function agentBroken({ target, persona }: Asked): Promise<Needed> {
   const { machineId, token } = await persona.spare!();
   expect((await client(target, '/members/harnesses/report', { harnesses: [{ id: 'codex', provisioned: true, state: 'binary_missing', action: 'Run myco setup.' }] }, token)).status).toBe(200);
-  return { machineId };
+  const { body: { items } } = await browser(target, '/api/signals/mine', persona.session!);
+  return { machineId, seen: items.find((item: { machineId?: string }) => item.machineId === machineId).seen };
 }
-const leaveBroken = (machineId: string) => ({ kind: 'harness_needs_repair', key: JSON.stringify([machineId, 'codex']), choice: 'leave' });
+const leaveBroken = ({ machineId, seen }: Needed) => ({ kind: 'harness_needs_repair', key: JSON.stringify([machineId, 'codex']), seen, choice: 'leave' });
 const connection = async (asked: Asked): Promise<Needed> => (await owner(asked.target, `${project(asked)}/repository`)).body.repository;
 const reconnect = (asked: Asked) => repository(in_(asked), asked.held.remote.replace('github.com/', ''));
 const ownership = async ({ target }: Asked): Promise<string> => (await owner(target, '/api/ownership')).body.revision;
@@ -210,10 +211,10 @@ const GIVEN: Record<string, Writing> = {
     needs: async ({ target, persona, project }) => ({ startRevision: String(await startIn(target, persona.own.memberId, project)) }),
     ask: (_, { startRevision }) => ({ body: { startRevision: Number(startRevision) } }),
     undo: ({ target, persona, project }) => addTo(target, persona.own.memberId, project) },
-  'POST /api/signals/decisions': { needs: heldPerson, ask: ({ project: projectId }, { memberId }) => ({ query: { project: projectId }, body: leaveHeld(memberId!, projectId) }) },
+  'POST /api/signals/decisions': { needs: heldPerson, ask: ({ project: projectId }, held) => ({ query: { project: projectId }, body: leaveHeld(held, projectId) }) },
   'POST /api/signals/decisions/{id}/undo': { needs: async asked => {
-    const { memberId } = await heldPerson(asked);
-    return { id: String((await posted(asked.target, `/api/signals/decisions?project=${asked.project}`, leaveHeld(memberId!, asked.project))).id) };
+    const held = await heldPerson(asked);
+    return { id: String((await posted(asked.target, `/api/signals/decisions?project=${asked.project}`, leaveHeld(held, asked.project))).id) };
   }, ask: ({ project: projectId }, path) => ({ path, query: { project: projectId } }) },
   ...alike(['POST /api/projects/{projectId}/grants/{grantId}/rotate', 'POST /api/projects/{projectId}/grants/{grantId}/revoke'], { needs: grant }),
   ...alike(['POST /api/uncaptured/{machineId}/{rootKey}/dismiss', 'POST /api/uncaptured/{machineId}/{rootKey}/restore'], { needs: reported }),
@@ -402,10 +403,10 @@ const GIVEN: Record<string, Writing> = {
   'PUT /api/projects/{projectId}/release-provenance': { ask: async asked => ({ body: { revision: (await owner(asked.target, `${project(asked)}/release-provenance`)).body.releaseProvenance?.revision ?? null, enabled: true, productionRefs: ['refs/tags/a/v*'], integrationRefs: ['origin/main'], packageMap: [], includeUnknown: true, maxLookups: 20 } }) },
   'PUT /api/projects/{projectId}/capabilities/{capability}': { ask: asked => revised(asked, `${project(asked)}/capabilities/canopy`, { enabled: true }) },
 
-  'POST /api/machines/{machineId}/signals/decisions': { needs: agentBroken, ask: (_, path) => ({ path, body: leaveBroken(path.machineId!) }) },
+  'POST /api/machines/{machineId}/signals/decisions': { needs: agentBroken, ask: (_, broken) => ({ path: broken, body: leaveBroken(broken) }) },
   'POST /api/machines/{machineId}/signals/decisions/{id}/undo': { needs: async asked => {
-    const { machineId } = await agentBroken(asked);
-    const left = await browser(asked.target, `/api/machines/${machineId}/signals/decisions`, asked.persona.session!, leaveBroken(machineId!));
+    const broken = await agentBroken(asked), { machineId } = broken;
+    const left = await browser(asked.target, `/api/machines/${machineId}/signals/decisions`, asked.persona.session!, leaveBroken(broken));
     expect(left.status).toBe(200);
     return { machineId: machineId!, id: String(left.body.id) };
   } },

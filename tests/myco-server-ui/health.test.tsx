@@ -234,7 +234,7 @@ describe('Health', () => {
     mount();
     const needsYou = await screen.findByRole('region', { name: 'What needs you' });
     const press = async (name: string) => fireEvent.click(await within(needsYou).findByRole('button', { name }));
-    const decided = (choice: string) => ({ to: 'decide', body: { kind: 'outcome_failed', key: item.key, choice } });
+    const decided = (choice: string) => ({ to: 'decide', body: { kind: 'outcome_failed', key: item.key, seen: failing().seen, choice } });
 
     // A no is chosen, not taken: what each comes to is said first, and the server's own reason when it can't be done.
     refusal = Response.json({ refused: 'not_open', message: 'This is no longer open.' }, { status: 409 });
