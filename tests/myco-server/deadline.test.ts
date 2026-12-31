@@ -10,6 +10,17 @@ it('ends work that outlasts its deadline', async () => {
   expect(await answeredWithin(Promise.resolve('in time'), 60_000, () => 'late')).toBe('in time');
 });
 
+it('lets go of an answer whose body the work left unread', async () => {
+  let left = false;
+  using server = Bun.serve({ port: 0, fetch(request) {
+    request.signal.addEventListener('abort', () => { left = true; });
+    return new Response(new ReadableStream({ start(body) { body.enqueue(new Uint8Array(1)); } }), { status: 429 });
+  } });
+  expect(await withDeadline(60_000, async (signal) => (await fetch(server.url, { signal })).status)).toBe(429);
+  for (let i = 0; i < 100 && !left; i++) await Bun.sleep(10);
+  expect(left).toBe(true);
+});
+
 it('leaves no timer behind work that ended', async () => {
   const module = join(import.meta.dir, '../../packages/myco-server/src/core/deadline.ts');
   const child = Bun.spawn([process.execPath, '-e', `import { answeredWithin, withDeadline } from ${JSON.stringify(module)};

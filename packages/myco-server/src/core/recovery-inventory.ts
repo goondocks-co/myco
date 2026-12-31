@@ -1,4 +1,4 @@
-import { withDeadline } from './deadline.js';
+import { answeredWithin } from './deadline.js';
 import type { inventoryRefusal } from '@goondocks/myco-shared/vocabulary';
 /**
  * The inventory a staged export carries: the objects its own bytes name, and the identity of those bytes.
@@ -150,12 +150,7 @@ export async function within<T>(work: (signal: AbortSignal) => Promise<T>, ms: n
   const controller = new AbortController();
   const passed = () => new Stalled('a recovery call passed its deadline');
   try {
-    const value = await withDeadline(ms, (deadline) => Promise.race([
-      work(controller.signal),
-      new Promise<never>((_resolve, reject) => {
-        deadline.addEventListener('abort', () => { controller.abort(passed()); reject(passed()); }, { once: true });
-      }),
-    ]));
+    const value = await answeredWithin(work(controller.signal), ms, () => { controller.abort(passed()); throw passed(); });
     if (controller.signal.aborted) throw passed();
     if (now() - started > ms) throw new Stalled('a recovery call settled past its deadline');
     return value;
