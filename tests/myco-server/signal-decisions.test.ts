@@ -81,6 +81,23 @@ it('decides about nothing but what the person was shown', async () => {
   expect((await decide('leave')).status).toBe(200);
 });
 
+it('follows an approved repair to the next login when one refuses it', async () => {
+  const { sqlite, signal, decide } = deployment();
+  await decide('approve');
+  const [{ id }] = sqlite.query("SELECT id FROM agent_runs WHERE status<>'failed'").all() as [{ id: string }];
+  const refused = (run: string, next: string) => {
+    sqlite.run("UPDATE agent_runs SET status='failed',started_at=?1,completed_at=?1+1,error='refused',run_context=json_object('fallbackRunId',?2) WHERE id=?3", [Date.now(), next, run]);
+    sqlite.run("INSERT INTO agent_runs(project_id,id,agent_id,task,status,queued_at) VALUES('proj_1',?,'myco-agent',?,'queued',?)", [next, SEED, Date.now()]);
+  };
+  refused(id, 'second');
+  expect(await signal()).toMatchObject({ standing: 'repairing', decision: { outcome: 'running' } });
+  refused('second', 'third');
+  expect(await signal()).toMatchObject({ standing: 'repairing', decision: { outcome: 'running' } });
+  expect((await decide('approve')).body.refused).toBe('not_offered');
+  sqlite.run("UPDATE agent_runs SET status='failed',started_at=?1,completed_at=?1+1,error='again' WHERE id='third'", [Date.now()]);
+  expect(await signal()).toMatchObject({ standing: 'needs_person', decision: { outcome: 'failed' } });
+});
+
 it('starts no second repair from a page opened before the first one, which failed for the same reason', async () => {
   const { db, sqlite, ask } = deployment(), REASON = 'the worker failed while driving the run (repository_unprepared)', CONTEXT = '{"repositoryFailureCode":"access_refused"}';
   const fails = (id: string, at: number) => sqlite.run(`INSERT INTO agent_runs(project_id,id,agent_id,task,status,started_at,completed_at,error,error_code,run_context,dispatch_spec)
