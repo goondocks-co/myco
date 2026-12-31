@@ -486,6 +486,20 @@ describe('a clone outside the folders the machine captures', () => {
     expect([sessions(), held()]).toEqual([['sess-a', 'sess-late'].map((id) => ({ id, project: 'proj_1' })), []]);
   });
 
+  it.each(['dismissed', 'connected to another Project'])('does not join by its remote a clone that is %s while its Project is asked for', async (choice) => {
+    holds();
+    const root = clone();
+    await start(root, 'sess-a');
+    const key = rootKeyFor(root, mycoHome);
+    const leaves = { 'capture.auto_join_roots': [path.join(base, 'Repos')], 'capture.connect_roots': choice === 'dismissed' ? {} : { [key]: 'proj_other' }, 'capture.dismissed_roots': choice === 'dismissed' ? { [key]: 'work' } : {} };
+    const fetch: typeof rig.fetch = async (input, init) => {
+      if (String(input).endsWith('/members/projects/by-remote')) cacheMachineSettings(SERVER_URL, { leaves }, mycoHome);
+      return rig.fetch(input, init);
+    };
+    await joinPass(mycoHome, { fetch, spawn })(Date.now() + 60_000, { force: false });
+    expect([readRegistryEntry(root, mycoHome), sessions(), held()]).toEqual([null, [], [1]]);
+  });
+
   it('leaves to its person what an earlier release held, which does not say where it came from', async () => {
     holds();
     const root = clone();

@@ -403,6 +403,11 @@ async function joinRepository(root: string, membership: DeploymentMembership, de
     const held = readRegistryEntryResult(root, mycoHome);
     if (held.status !== 'missing') return held;
     if (isLeft(repo.rootKey, mycoHome) || retirement({ projectId, serverUrl }, mycoHome)) return { status: 'left' as const };
+    if (known !== null) {
+      // What its person chose for it while this asked stands over what its remote says.
+      const current = autoJoinLeavesFor(repo.rootKey, membership.serverUrl, mycoHome);
+      if ((current.connectRoots[repo.rootKey] ?? null) !== connectTo || !askedAbout(repo, current, mycoHome)) return { status: 'unavailable' as const };
+    }
     if (origin !== null) {
       const source = readRegistryEntryResult(origin.root, mycoHome);
       if (source.status !== 'present' || source.entry.projectId !== projectId || source.entry.serverUrl !== serverUrl) return { status: 'unavailable' as const };

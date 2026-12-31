@@ -658,8 +658,8 @@ function expirePath(dir: string, opts: { mycoHome: string; now: number }): boole
   if (path.dirname(dir) === pendingRoot(opts.mycoHome)) return false;
   if (readLegacyAssignment(path.join(dir, ASSIGNMENT_MARKER_FILE)) !== null) return false;
   const meta = readMeta(dir);
-  // What was answered while its folder was there ends nothing before its remote was asked about.
-  if (meta !== null) return !(meta.answeringSince !== undefined && meta.looked === undefined && isGone(meta)) && expireHeld(dir, meta, opts);
+  // What was answered while its folder was there ends nothing: with it gone, its remote is asked about first.
+  if (meta !== null) return !(meta.answeringSince !== undefined && isGone(meta)) && expireHeld(dir, meta, opts);
   if (hasPendingCaptureAt(dir, opts.mycoHome)) return false;
   const entries = readDirectory(dir);
   if (entries === null) return false;
