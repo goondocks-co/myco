@@ -174,6 +174,18 @@ describe('a clock\'s chained wakes (#1510)', () => {
     expect(await runTick(f.env, NOW + WAKE_INTERVALS.activeMs, { wake: 'clock' })).toMatchObject({ state: 'deep_sleep', heldBy: null });
   });
 
+  it('comes back from rest within a minute of work arriving, however lately it last ran every job', async () => {
+    const f = fixture();
+    f.seedSession('s1', NOW - POWER_THRESHOLDS.sleepMs);
+    const pacer = tickPacer();
+    expect((await runTick(f.env, NOW, { wake: 'clock', pacer })).nextWakeMs).toBe(WAKE_INTERVALS.sleepMs);
+    const arrived = NOW + 5_000;
+    f.seedSession('s2', arrived);
+    const { nextWakeMs } = await runTick(f.env, arrived, { wake: 'clock', pacer, workRequested: true });
+    expect(arrived + nextWakeMs!).toBeLessThanOrEqual(NOW + WAKE_INTERVALS.activeMs);
+    expect(await runTick(f.env, NOW + WAKE_INTERVALS.activeMs, { wake: 'clock', pacer })).toMatchObject({ drainOnly: false, state: 'active' });
+  });
+
   it('leaves housekeeping that found nothing to do out for a while, and runs it on every full wake while it changes something', async () => {
     const f = fixture();
     f.seedSession('s1', NOW - 60_000);

@@ -133,6 +133,17 @@ describe('the scheduled release check', () => {
     expect((await r.store.describe(P)).check).toMatchObject({ status: 'complete', finishedAt: asked });
   });
 
+  it('runs a check asked for on a server in deep sleep, also when the request left no activity', async () => {
+    const { r } = await configured();
+    const pacer = tickPacer();
+    const asked = 40 * 24 * 60 * MIN;
+    await r.store.requestCheck(P, asked);
+    await runTick(env(r), asked, { wake: 'clock', pacer });
+    expect((await r.store.describe(P)).check).toMatchObject({ finishedAt: null });
+    await runTick(env(r), asked, { wake: 'clock', pacer, workRequested: true });
+    expect((await r.store.describe(P)).check).toMatchObject({ status: 'complete', finishedAt: asked });
+  });
+
   it('keeps every state and records why when GitHub refuses the App token', async () => {
     const { r } = await configured();
     await reconcileReleaseProvenance(env(r), 100 * MIN);

@@ -36,6 +36,7 @@ import { recoveryAttemptDue } from './recovery-schedule.js';
 import { stagingPruneDue } from './staging-retention.js';
 import { holdSettlementDue } from './recovery-hold.js';
 import { pendingPublication, type PublicationBacklog } from '../db/documents/status.js';
+import { rereadRunning } from '../db/documents/reread.js';
 import { deletionResumable } from '../db/sessions/deletion.js';
 import { embeddingKeepsAwake, embeddingSweepPending, EMBEDDING_SWEEP_ASSERTION } from './embedding/jobs.js';
 import { anyMaintenanceDue } from './store-maintenance.js';
@@ -261,6 +262,7 @@ export async function engineAssertions(env: ServerEnv, now: number, telemetry?: 
     when('storage-cleanup:pending', 'idle', () => storageCleanupPending(env.db)),
     when('session-pack:retirement', 'sleep', () => packRetirementPending(env.db)),
     when('deletion:running', 'sleep', () => deletionResumable(env.db, now)),
+    when('reread:running', 'idle', () => rereadRunning(env.db)),
     when('retired-records:pending', 'sleep', () => retiredRecordsPending(env.db)),
     when('raw-provenance:pending', 'sleep', () => rawBackfillPending(env.db)),
     when('search:pending', 'active', () => searchBlobsDue(env.db, now)),
@@ -342,9 +344,12 @@ async function tickOnce(env: ServerEnv, now: number, options: TickOptions, outco
   const pacer = options.pacer;
   const telemetry = await telemetryWork(env.db);
   const failuresBefore = await failuresHeld(env);
+  // A wake that was asked for runs the jobs a request can be for at any depth, since a request can leave no activity.
+  const requested = options.workRequested ? jobsDueAt('active', options.wake ?? 'clock').filter(job => job.onWorkWake).map(job => job.name) : [];
+  // Work arrived at a clock at rest: its next full wake comes at the active cadence, and sets the depth anew.
+  if (options.workRequested && pacer?.state === 'sleep') pacer.state = 'active';
   if (drainOnlyAt(pacer, now) && !(pacer.heldBy === EMBEDDING_SWEEP_ASSERTION && await embeddingKeepsAwake(env, now))) {
     const workState = options.workRequested ? 'active' : pacer.state;
-    const requested = options.workRequested ? jobsDueAt(workState, options.wake ?? 'clock').filter(job => job.onWorkWake).map(job => job.name) : [];
     const due = [...new Set([...pacer.draining.filter((name) => (pacer.drainAt?.[name] ?? 0) <= now), ...requested])];
     const turnsLeft = pacer.rawArchiveTurns ?? 0;
     const archiveTurn = turnsLeft > 0 && due.includes(RAW_RETENTION_JOB);
@@ -376,7 +381,7 @@ async function tickOnce(env: ServerEnv, now: number, options: TickOptions, outco
     packRetirementPending(env.db),
   ]);
   const due = jobsDueAt(resolved.state, options.wake ?? 'request').filter(({ name }) => name !== SESSION_PACK_JOB || retiringPacks);
-  const jobsDue = due.filter(({ name }) => (pacer?.restUntil?.[name] ?? 0) <= now).map(({ name }) => name);
+  const jobsDue = [...new Set([...due.filter(({ name }) => (pacer?.restUntil?.[name] ?? 0) <= now).map(({ name }) => name), ...requested])];
   const { jobs, rawArchiveDeferred } = await runJobs(env, now, resolved.state, { jobs: jobsDue, telemetry, outcomes });
   if (!retiringPacks) outcomes.worked.add(SESSION_PACK_JOB);
 
