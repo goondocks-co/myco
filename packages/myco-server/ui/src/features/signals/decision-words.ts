@@ -27,7 +27,7 @@ export const approveWords = <K extends SignalKind>(item: Signal<K>): ApproveWord
 export interface NoWords { choice: 'leave' | 'turn_off'; label: string; means: string }
 
 export const noWords = ({ choices = [], turnsOff }: Signal): NoWords[] => [
-  ...(choices.includes('leave') ? [{ choice: 'leave' as const, label: 'Leave it as it is', means: 'Myco asks again only if it gets worse.' }] : []),
+  ...(choices.includes('leave') ? [{ choice: 'leave' as const, label: 'Leave it as it is', means: 'Myco asks again only if it gets worse or happens again.' }] : []),
   ...(choices.includes('turn_off') && turnsOff !== undefined
     ? [{ choice: 'turn_off' as const, label: `Turn off ${capabilityName(turnsOff)} here`, means: 'Myco stops that work in this project until someone turns it on again.' }] : []),
 ];
@@ -38,7 +38,7 @@ const capabilityName = (capability: string): string => CAPABILITY_NAMES[capabili
 /** What an earlier decision has to do with the signal being asked about again, or null where it says nothing new. */
 export function askedAgainWords({ decision }: Signal, now: number): string | null {
   if (decision === undefined) return null;
-  if (decision.choice === 'leave') return `It was left as it is ${agoWords(decision.at, now)}, and has got worse since.`;
+  if (decision.choice === 'leave') return `It was left as it is ${agoWords(decision.at, now)}, and has got worse or happened again since.`;
   if (decision.outcome === 'failed') return `It was tried again ${agoWords(decision.at, now)}, and failed again.`;
   return null;
 }
@@ -71,6 +71,6 @@ export function cameOf(entry: DecisionEntry, askedAgain: boolean): string {
   if (entry.undone) return 'Undone';
   if (entry.choice === 'turn_off') return 'Turned off';
   if (entry.choice === 'leave' && !entry.latest) return 'Left as it was';
-  if (entry.choice === 'leave') return askedAgain ? 'Left as it was. It got worse, so Myco asked again' : 'Left as it is. Asked again only if it gets worse';
+  if (entry.choice === 'leave') return askedAgain ? 'Left as it was. It got worse or happened again, so Myco asked again' : 'Left as it is. Asked again only if it gets worse or happens again';
   return { running: 'Approved, and under way', worked: 'Approved. It worked', failed: 'Approved. It failed', unknown: 'Approved' }[entry.outcome ?? 'unknown'];
 }

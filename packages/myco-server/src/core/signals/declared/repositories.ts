@@ -9,7 +9,7 @@ import { startTask } from '../repairs.js';
 /** Repositories Myco reads code from. */
 export const REPOSITORY_SIGNALS: Declared<'repository_preparation_failed' | 'repository_missing'> = {
   repository_preparation_failed: {
-    about: ['projectId', 'task'], keeps: ['code'],
+    about: ['projectId', 'task'], keeps: ['code', 'okAt'],
     check: async ({ env, now, repositoriesNotPrepared }) => repositoryFailuresRetrying(env, await repositoriesNotPrepared(), now),
     checkProject: async ({ env, now }, { projectId }) => repositoryFailuresRetrying(env, await notPreparedIn(env, projectId), now),
     affects: 'learning', tone: 'warn',
@@ -17,7 +17,7 @@ export const REPOSITORY_SIGNALS: Declared<'repository_preparation_failed' | 'rep
     step: 'try_again',
     approve: { run: startTask },
     // Its schedule tries again for as long as it fails, so more of the same failure is what was left.
-    leave: { worse: ({ code, okAt }, was, leftAt) => okAt > leftAt || code !== was.code },
+    leave: { worse: ({ code, okAt }, was) => okAt > was.okAt! || code !== was.code },
     turnsOff: ({ task }) => capabilityOf(task),
   },
   repository_missing: {

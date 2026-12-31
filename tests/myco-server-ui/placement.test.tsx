@@ -157,7 +157,7 @@ it('asks an admin about each person whose work is held, naming who would see wha
   fireEvent.click(sam.getByRole('button', { name: 'No, thanks' }));
   fireEvent.click(sam.getByRole('button', { name: 'Leave it as it is' }));
   await waitFor(() => expect(screen.queryByText(/so their work there is held/)).toBeNull());
-  expect(server.sent).toEqual([[LIN, 'approve'], [SAM, 'leave']].map(([memberId, choice]) => `POST ?project=${LEDGER} ${JSON.stringify({ kind: 'person_held', key: JSON.stringify([memberId, LEDGER]), choice })}`));
+  expect(server.sent).toEqual([[LIN, 'approve'], [SAM, 'leave']].map(([memberId, choice]) => `POST ?project=${LEDGER} ${JSON.stringify({ kind: 'person_held', key: JSON.stringify([memberId, LEDGER]), seen: item(memberId!, null).seen, choice })}`));
 });
 
 it('takes a person out from the project’s people and from their own projects, saying what happens and keeping a refusal in the dialog', async () => {

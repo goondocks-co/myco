@@ -215,7 +215,7 @@ describe('a repository’s address', () => {
       return { status: answer.status, body: await json(answer) };
     };
     const needs = async () => ((await call(ADMIN, '/api/signals', 'GET')).body.items as { kind: string; standing: string }[]).filter(item => item.kind === 'person_held' && item.standing === 'needs_person');
-    const PLACE = `/api/projects/proj_2/members/${MEMBER}`, DECIDE = '/api/signals/decisions?project=proj_2', LEAVE = { kind: 'person_held', key: JSON.stringify([MEMBER, 'proj_2']), choice: 'leave' };
+    const PLACE = `/api/projects/proj_2/members/${MEMBER}`, DECIDE = '/api/signals/decisions?project=proj_2', LEAVE = { kind: 'person_held', key: JSON.stringify([MEMBER, 'proj_2']), seen: '', choice: 'leave' };
 
     // A server that cannot write the record answers as one that did, and so does each later refusal.
     r.sqlite.run("CREATE TRIGGER unwritable BEFORE INSERT ON project_held_people BEGIN SELECT RAISE(ABORT,'unwritable'); END");
@@ -224,7 +224,7 @@ describe('a repository’s address', () => {
     r.sqlite.run('DROP TRIGGER unwritable');
     expect(await refuse()).toEqual(answered);
     const [first] = kept();
-    expect(await needs()).toEqual([{ kind: 'person_held', key: LEAVE.key, tone: 'warn', affects: null, standing: 'needs_person', step: 'add_to_project', choices: ['approve', 'leave'], memberId: MEMBER, memberLabel: expect.anything(), projectId: 'proj_2', projectName: expect.any(String), since: first!.first_refused_at, latestAt: first!.last_refused_at }] as never);
+    expect(await needs()).toEqual([{ kind: 'person_held', key: LEAVE.key, tone: 'warn', affects: null, standing: 'needs_person', step: 'add_to_project', choices: ['approve', 'leave'], seen: expect.any(String), memberId: MEMBER, memberLabel: expect.anything(), projectId: 'proj_2', projectName: expect.any(String), since: first!.first_refused_at, latestAt: first!.last_refused_at }] as never);
     expect(await refuse()).toEqual(answered);
     expect(kept()).toEqual([first!]);
     aged(2 * 3_600_000);
@@ -236,6 +236,7 @@ describe('a repository’s address', () => {
     expect([(await call(MEMBER, '/api/signals', 'GET')).status, (await call(MEMBER, DECIDE, 'POST', LEAVE)).status, (await needs()).length]).toEqual([403, 403, 1]);
 
     // Left alone, it stays away while the refusals go on, and comes back only after a week without one.
+    LEAVE.seen = (await needs() as unknown as { seen: string }[])[0]!.seen;
     expect((await call(ADMIN, DECIDE, 'POST', LEAVE)).status).toBe(200);
     aged(6 * day);
     expect([await refuse(), await needs()]).toEqual([answered, []]);

@@ -140,7 +140,8 @@ any other:
 
 `POST /api/signals/decisions` takes a decision and `GET /api/signals/decisions` answers the newest with what came of each;
 Health shows them. A decision about a signal of a Project is taken, and taken back, under that Project in `?project=`. It is
-kept before its effect starts and only as the next one about its signal, so of two people who decide at once one does, and
+about what the person was told: a signal carries what a decision would keep (`seen`), the decision sends it back, and one that
+is not so any more is refused. It is kept before its effect starts and only as the next one about its signal, so of two people who decide at once one does, and
 nothing is started that is not on record. Whether a repair still runs is read from the part that owns it, so one that
 stopped part way asks again.
 

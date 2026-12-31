@@ -376,7 +376,7 @@ describe('dashboard honesty gates', () => {
     fireEvent.click(await panel.findByRole('button', { name: 'No, thanks' }));
     fireEvent.click(panel.getByRole('button', { name: leave.label }));
     await waitFor(() => expect(document.querySelector('[data-needs-you]')).toBeNull());
-    expect(decided).toEqual([{ kind: broken.kind, key: broken.key, choice: 'leave' }]);
+    expect(decided).toEqual([{ kind: broken.kind, key: broken.key, seen: broken.seen, choice: 'leave' }]);
     expect(asked.map(({ pathname }) => pathname)).not.toContain('/api/signals');
   });
 

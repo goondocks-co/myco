@@ -38,7 +38,8 @@ export const PEOPLE_SIGNALS: Declared<'member_naming_failed' | 'people_placed' |
     },
     affects: null, tone: 'warn',
     step: 'add_to_project',
-    leave: { worse: ({ people, memberIds }, was) => people > was.people! || memberIds.some((id) => !was.memberIds!.includes(id)) },
+    // Who is new can be told only where everybody was named.
+    leave: { worse: ({ people, memberIds }, was) => people > was.people! || (was.people! <= NAMED_MAX && memberIds.some((id) => !was.memberIds!.includes(id))) },
   },
   /** A person's machine holds work for a Project they are not in, and nobody has added them or dismissed it. */
   person_held: {

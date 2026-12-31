@@ -43,7 +43,7 @@ export function useDecideSignal() {
   const refresh = useRefresh();
   return useMutation({
     mutationFn: ({ item, choice }: { item: Signal; choice: SignalChoice }) =>
-      postJson<{ id: string }>(`${decisionsOf('machineId' in item ? item.machineId : undefined)}${ofProject('projectId' in item ? item.projectId : null)}`, { kind: item.kind, key: item.key, choice }),
+      postJson<{ id: string }>(`${decisionsOf('machineId' in item ? item.machineId : undefined)}${ofProject('projectId' in item ? item.projectId : null)}`, { kind: item.kind, key: item.key, seen: item.seen, choice }),
     ...thenRead(refresh),
   });
 }
