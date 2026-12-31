@@ -288,7 +288,7 @@ export function signalWords(item: Signal, now: number, projectName: (projectId: 
     case 'harness_needs_repair':
       return {
         title: HARNESS_REPAIR_TITLE[item.state](harnessLabel(item.harness), item.machineName ?? 'a machine'),
-        detail: item.action,
+        detail: /[.!?]$/.test(item.action) ? item.action : `${item.action}.`,
         action: null,
       };
     case 'harness_capture_silent':
