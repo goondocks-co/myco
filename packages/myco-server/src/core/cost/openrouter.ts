@@ -6,6 +6,7 @@
  * catalogue promises, or larger than any real catalogue, is refused whole and
  * leaves the cache untouched.
  */
+import { withDeadline } from '../deadline.js';
 import { buildTokenBreakdown } from './breakdown.js';
 import type { CostResolution, RunUsage } from './types.js';
 
@@ -64,12 +65,11 @@ async function fetchPricingCatalog(baseUrl: string, apiKey: string): Promise<Map
 
 async function fetchPricingCatalogUncached(baseUrl: string, apiKey: string, now: number): Promise<Map<string, OpenRouterPricing>> {
   pruneExpiredCatalogEntries(now);
-  const response = await fetch(`${baseUrl}${OPENROUTER_MODELS_ENDPOINT}`, {
-    headers: { Authorization: `Bearer ${apiKey}` },
-    signal: AbortSignal.timeout(OPENROUTER_MODELS_TIMEOUT_MS),
+  const parsed = await withDeadline(OPENROUTER_MODELS_TIMEOUT_MS, async (signal): Promise<unknown> => {
+    const response = await fetch(`${baseUrl}${OPENROUTER_MODELS_ENDPOINT}`, { headers: { Authorization: `Bearer ${apiKey}` }, signal });
+    if (!response.ok) throw new Error(`OpenRouter models request failed with ${response.status}`);
+    return response.json();
   });
-  if (!response.ok) throw new Error(`OpenRouter models request failed with ${response.status}`);
-  const parsed = await response.json() as unknown;
   if (parsed === null || typeof parsed !== 'object' || !Array.isArray((parsed as { data?: unknown }).data)) {
     throw new Error('OpenRouter catalog response missing data array');
   }

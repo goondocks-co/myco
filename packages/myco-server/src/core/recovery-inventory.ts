@@ -1,3 +1,4 @@
+import { withDeadline } from './deadline.js';
 import type { inventoryRefusal } from '@goondocks/myco-shared/vocabulary';
 /**
  * The inventory a staged export carries: the objects its own bytes name, and the identity of those bytes.
@@ -148,17 +149,13 @@ export async function within<T>(work: (signal: AbortSignal) => Promise<T>, ms: n
   const started = now();
   const controller = new AbortController();
   const passed = () => new Stalled('a recovery call passed its deadline');
-  // The platform's own deadline signal, so this module schedules nothing of its own.
-  const deadline = AbortSignal.timeout(ms);
-  let onDeadline: (() => void) | undefined;
   try {
-    const value = await Promise.race([
+    const value = await withDeadline(ms, (deadline) => Promise.race([
       work(controller.signal),
       new Promise<never>((_resolve, reject) => {
-        onDeadline = () => { controller.abort(passed()); reject(passed()); };
-        deadline.addEventListener('abort', onDeadline);
+        deadline.addEventListener('abort', () => { controller.abort(passed()); reject(passed()); }, { once: true });
       }),
-    ]);
+    ]));
     if (controller.signal.aborted) throw passed();
     if (now() - started > ms) throw new Stalled('a recovery call settled past its deadline');
     return value;
@@ -167,8 +164,6 @@ export async function within<T>(work: (signal: AbortSignal) => Promise<T>, ms: n
     controller.abort(error);
     if (error instanceof Stalled) throw error;
     throw expired || abortReason(error) ? passed() : error;
-  } finally {
-    if (onDeadline !== undefined) deadline.removeEventListener('abort', onDeadline);
   }
 }
 

@@ -1,3 +1,4 @@
+import { withDeadline } from '../../core/deadline.js';
 import type { CaptureMask } from '../../core/adapters.js';
 import { embeddingText, embeddingValues, workersAiFailure, EmbeddingUnavailable, EMBEDDING_TIMEOUT_MS, type EmbeddingProvider } from '../../core/embedding/provider.js';
 import type { EmbeddingSelection } from '../../core/embedding/policy.js';
@@ -15,10 +16,10 @@ export function cloudflareEmbeddingProvider(ai: EmbeddingBinding, selection: Pic
   return {
     modelKey: selection.modelKey,
     async embed(text) {
-      let result: unknown;
-      const signal = AbortSignal.timeout(EMBEDDING_TIMEOUT_MS);
-      try { result = await ai.run(selection.model, { text: [embeddingText(text, mask)] }, { signal }); }
-      catch (error) { throw new EmbeddingUnavailable('embedding provider could not be reached', workersAiFailure(error, signal.aborted, Date.now())); }
+      const result = await withDeadline(EMBEDDING_TIMEOUT_MS, async (signal) => {
+        try { return await ai.run(selection.model, { text: [embeddingText(text, mask)] }, { signal }); }
+        catch (error) { throw new EmbeddingUnavailable('embedding provider could not be reached', workersAiFailure(error, signal.aborted, Date.now())); }
+      });
       return embeddingValues((result as { data?: unknown[] })?.data?.[0]);
     },
   };

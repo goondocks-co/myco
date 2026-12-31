@@ -223,9 +223,9 @@ export interface ProducerPorts {
   /** POST the export, or poll the one `bookmark` names. Reaches the provider's fixed API origin and nowhere else. */
   pollExport(bookmark: string | null): Promise<ExportAnswer>;
   /** Read `length` bytes of the signed export at `offset`. The signed URL carries no credential. */
-  readRange(url: string, offset: number, length: number, signal?: AbortSignal): Promise<RangeAnswer>;
+  readRange(url: string, offset: number, length: number, signal: AbortSignal): Promise<RangeAnswer>;
   /** Write one part of the staged export, answering its digest and provider etag. */
-  writePart(prefix: string, uploadId: string, part: number, body: Uint8Array | ReadableStream<Uint8Array>, length: number, signal?: AbortSignal): Promise<{ sha256: string; etag: string }>;
+  writePart(prefix: string, uploadId: string, part: number, body: Uint8Array | ReadableStream<Uint8Array>, length: number, signal: AbortSignal): Promise<{ sha256: string; etag: string }>;
   beginUpload(prefix: string, signal?: AbortSignal): Promise<string>;
   completeUpload(prefix: string, uploadId: string, parts: AttemptPart[]): Promise<{ bytes: number } | null>;
   abortUpload(prefix: string, uploadId: string): Promise<void>;

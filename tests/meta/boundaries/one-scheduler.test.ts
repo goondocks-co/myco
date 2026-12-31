@@ -30,8 +30,9 @@ const SRC = join(WORKER, 'src');
 const REGISTRY = join(SRC, 'core', 'jobs.ts');
 
 const WAKE_MECHANISMS: ReadonlyArray<{ what: string; pattern: RegExp; allowed: readonly string[] }> = [
-  // Shared server code uses no globalThis access or sleep outside the wake loop.
-  { what: 'a process timer', pattern: /\b(setInterval|setTimeout|setImmediate|globalThis)\b|Bun\.sleep|scheduler\.wait/, allowed: ['platform/bun/wake-loop.ts'] },
+  // Shared server code uses no globalThis access or sleep outside the wake loop. A deadline's timer starts nothing and ends with its work.
+  { what: 'a process timer', pattern: /\b(setInterval|setTimeout|setImmediate|globalThis)\b|Bun\.sleep|scheduler\.wait/, allowed: ['core/deadline.ts', 'platform/bun/wake-loop.ts'] },
+  { what: 'a deadline its work cannot end', pattern: /AbortSignal\.timeout/, allowed: [] },
   { what: 'a hosted alarm', pattern: /\b(setAlarm|getAlarm|deleteAlarm)\b/, allowed: ['platform/cloudflare/deployment-clock.ts'] },
   { what: 'a cron handler', pattern: /\bexport async function scheduled\b/, allowed: ['entry/cloudflare.ts'] },
   { what: 'the tick itself', pattern: /\brunTick\s*\(/, allowed: ['core/tick.ts', 'core/server-administration.ts', 'platform/bun/wake.ts', 'platform/cloudflare/deployment-clock.ts'] },
@@ -68,7 +69,7 @@ describe('nothing schedules Deployment work outside the wake', () => {
     .map((file) => ({ file: relative(SRC, file).split('\\').join('/'), text: codeOf(readFileSync(file, 'utf8'), file) }));
 
   for (const mechanism of WAKE_MECHANISMS) {
-    it(`names ${mechanism.what} only in ${mechanism.allowed.join(', ')}`, () => {
+    it(`names ${mechanism.what} only in ${mechanism.allowed.join(', ') || 'no file'}`, () => {
       const found = sources.filter((s) => mechanism.pattern.test(s.text)).map((s) => s.file);
       expect(found.filter((f) => !mechanism.allowed.includes(f))).toEqual([]);
       // Each allowance is load-bearing: an allowed file that stopped expressing

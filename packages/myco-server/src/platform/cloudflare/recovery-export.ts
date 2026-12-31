@@ -4,6 +4,7 @@
  * a signed download URL is fetched without it, and no caller can name the account, the database or the host, which
  * come from the Deployment's own bindings.
  */
+import { withDeadline } from '../../core/deadline.js';
 import type {
   AttemptPart, PortFailure, ProducerPorts, RangeAnswer,
 } from '../../core/recovery-producer.js';
@@ -203,17 +204,16 @@ export function cloudflareProducerPorts(
   const origin = exportApiOrigin(target, options.testRoutes === true);
   const endpoint = `${origin}/client/v4/accounts/${target.accountId}/d1/database/${target.databaseId}/export`;
   const now = options.now ?? (() => Date.now());
-  /** Every provider call carries this deadline, so a request that never answers ends as a transient failure. */
+  /** The export API's answer ends by this deadline, so a request that never answers ends as a transient failure. The producer times every other call. */
   const requestMs = options.requestMs ?? PRODUCER_LIMITS.requestMs;
-  const deadline = (): AbortSignal => AbortSignal.timeout(requestMs);
   return {
     ...cloudflareFailurePorts(bucket, now),
-    async pollExport(bookmark) {
+    pollExport: (bookmark) => withDeadline(requestMs, async (signal) => {
       let response: Response;
       try {
         response = await fetch(endpoint, {
           method: 'POST',
-          signal: deadline(),
+          signal,
           headers: { authorization: `Bearer ${target.token}`, 'content-type': 'application/json' },
           body: JSON.stringify({
             output_format: 'polling',
@@ -244,12 +244,12 @@ export function cloudflareProducerPorts(
         case 'refused-login': return { status: 'refused', failure: failure('http', read.status, false) };
         case 'unknown': return { status: 'error', bookmark: read.bookmark, failure: failure(read.cause, read.status, read.transient) };
       }
-    },
+    }),
     async readRange(url, offset, length, signal) {
       // The signed URL is a capability of its own: it is fetched with no Authorization header.
       let response: Response;
       try {
-        response = await fetch(url, { signal: signal ?? deadline(), headers: { range: `bytes=${offset}-${offset + length - 1}`, 'accept-encoding': 'identity' } });
+        response = await fetch(url, { signal, headers: { range: `bytes=${offset}-${offset + length - 1}`, 'accept-encoding': 'identity' } });
       } catch {
         return { status: 'error', failure: TRANSPORT };
       }
@@ -294,7 +294,7 @@ export function cloudflareProducerPorts(
       }
       return upload.uploadId;
     },
-    async writePart(prefix, uploadId, part, body, length, signal = deadline()) {
+    async writePart(prefix, uploadId, part, body, length, signal) {
       const stream = body instanceof Uint8Array
         ? new ReadableStream<Uint8Array>({ start(controller) { controller.enqueue(body); controller.close(); } })
         : body;

@@ -1,3 +1,4 @@
+import { withDeadline } from '../../core/deadline.js';
 import type { ServerEnv } from '../../core/adapters.js';
 import { RuntimeAlreadyHolding, RuntimeDraining } from '../../core/harness.js';
 import { EMBEDDING_TASK } from '../../core/embedding/task.js';
@@ -63,9 +64,9 @@ export class EmbeddingRuntime {
   }
 
   private async execute(spec: LaunchSpec, origin: string, stopped: AbortSignal): Promise<void> {
-    const deadline = Date.now() + spec.timeoutSeconds * 1000;
-    const signal = AbortSignal.any([stopped, AbortSignal.timeout(spec.timeoutSeconds * 1000)]);
+    const limitMs = spec.timeoutSeconds * 1000;
+    const deadline = Date.now() + limitMs;
     const request = runControlClient({ origin, token: spec.envVars.MYCO_MEMBER_TOKEN!, projectId: spec.envVars.MYCO_PROJECT! }, this.fetcher);
-    await executeEmbeddingRun(spec, request, { signal, deadline });
+    await withDeadline(limitMs, (signal) => executeEmbeddingRun(spec, request, { signal: AbortSignal.any([stopped, signal]), deadline }));
   }
 }

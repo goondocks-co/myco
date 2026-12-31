@@ -1,3 +1,4 @@
+import { withDeadline } from './deadline.js';
 import { GITHUB_ACCESS_FAILURES, type GitHubAccessFailure } from '@goondocks/myco-shared/repository';
 import { GITHUB_TOKEN_PERMISSIONS, githubAppAccess, gitHubAppPermissionIssues, type GitHubAppIdentity, type GitHubAppOwner, type GitHubAppStatus, type GitHubTokenPurpose } from '@goondocks/myco-shared/github-app';
 import type { InstalledAnswer } from '@goondocks/myco-shared/github-app-setup';
@@ -84,7 +85,7 @@ export async function githubAppStatus(env: Pick<ServerEnv, 'secrets' | 'outbound
 }
 
 const NEXT = 'Check again later.';
-/** How long one installation-token request to GitHub may take. */
+/** How long one read or revocation with an installation token may take at GitHub. */
 const GITHUB_REQUEST_TIMEOUT_MS = 10_000;
 const isRecord = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
 const positiveId = (value: unknown): value is number => Number.isSafeInteger(value) && Number(value) > 0;
@@ -149,10 +150,12 @@ export function githubAppProjects(env: Pick<ServerEnv, 'db' | 'secrets' | 'outbo
     try { return await app().app(path, { ...init, next: NEXT }); }
     catch (error) { if (error instanceof GitHubAppError) throw new GitHubAccessRefused('github_unavailable'); throw error; }
   };
-  const asInstallation = async (token: string, path: string) => {
-    try { return await githubApi(env.outbound, path, { bearer: token, signal: AbortSignal.timeout(GITHUB_REQUEST_TIMEOUT_MS), next: NEXT }); }
-    catch (error) { if (error instanceof GitHubAppError) throw new GitHubAccessRefused('github_unavailable'); throw error; }
-  };
+  /** What `read` makes of the paths it asks for with an installation's token. One limit holds for the requests and their answers' bodies. */
+  const asInstallation = <T>(token: string, read: (get: (path: string) => Promise<Response>) => Promise<T>): Promise<T> =>
+    withDeadline(GITHUB_REQUEST_TIMEOUT_MS, (signal) => read(async (path) => {
+      try { return await githubApi(env.outbound, path, { bearer: token, signal, next: NEXT }); }
+      catch (error) { if (error instanceof GitHubAppError) throw new GitHubAccessRefused('github_unavailable'); throw error; }
+    }));
 
   /** The installation as GitHub answers now, or null when GitHub holds no installation of this App by that id. */
   const installationNow = async (installationId: number) => {
@@ -178,7 +181,7 @@ export function githubAppProjects(env: Pick<ServerEnv, 'db' | 'secrets' | 'outbo
   };
 
   const revoke = async (token: string, purpose: GitHubTokenPurpose) => {
-    if (!await revokeInstallationToken(env.outbound, token, AbortSignal.timeout(GITHUB_REQUEST_TIMEOUT_MS))) emit({ kind: 'github_token_revoke_failed', purpose });
+    if (!await withDeadline(GITHUB_REQUEST_TIMEOUT_MS, (signal) => revokeInstallationToken(env.outbound, token, signal))) emit({ kind: 'github_token_revoke_failed', purpose });
   };
 
   /**
@@ -210,9 +213,11 @@ export function githubAppProjects(env: Pick<ServerEnv, 'db' | 'secrets' | 'outbo
         let named = Array.isArray(body.repositories) ? body.repositories : null;
         if (named === null) {
           // GitHub's answer lists the repositories only conditionally; the token itself is then asked which one it reads.
-          const read = await asInstallation(token, `/repositories/${repositoryId}`);
-          if (read.status !== 200) throw await refusalOf(read, 'repository_not_granted');
-          named = [await bodyOf(read)];
+          named = [await asInstallation(token, async (get) => {
+            const read = await get(`/repositories/${repositoryId}`);
+            if (read.status !== 200) throw await refusalOf(read, 'repository_not_granted');
+            return bodyOf(read);
+          })];
         }
         const repositories = named.map(repositoryOf);
         if (repositories.length !== 1 || repositories[0]!.id !== repositoryId) throw new GitHubAccessRefused('repository_not_granted');
@@ -291,24 +296,24 @@ export function githubAppProjects(env: Pick<ServerEnv, 'db' | 'secrets' | 'outbo
       const installation = installationOf(await bodyOf(response));
       if (installation.suspended || !await trusted(installation.account)) return { state: 'absent' };
       const repositoryPath = moved === null ? `/repos/${fullName}` : moved.replace(/\/installation$/, '');
-      return used(scoped(installation.installationId, 'discovery', undefined, async ({ token }) => {
-        let read = await asInstallation(token, repositoryPath);
+      return used(scoped(installation.installationId, 'discovery', undefined, ({ token }) => asInstallation(token, async (get) => {
+        let read = await get(repositoryPath);
         const renamed = redirected(read, 'repository');
-        if (renamed !== null) read = await asInstallation(token, renamed);
+        if (renamed !== null) read = await get(renamed);
         if (read.status === 404 && await rateLimitOf(read) === null) return { state: 'absent' as const };
         if (read.status !== 200) throw await refusalOf(read, 'github_unavailable');
         return { state: 'readable' as const, installationId: installation.installationId, repository: repositoryOf(await bodyOf(read)) };
-      }));
+      })));
     },
     /** One page of an approved installation's repositories, read with a metadata-only token that never leaves here. */
     repositories: (installationId: number, page: number): Promise<{ repositories: RepositoryChoice[]; more: boolean }> =>
-      used(scoped(installationId, 'discovery', undefined, async ({ token }) => {
-        const response = await asInstallation(token, `/installation/repositories?per_page=${GITHUB_PAGE_SIZE}&page=${page}`);
+      used(scoped(installationId, 'discovery', undefined, ({ token }) => asInstallation(token, async (get) => {
+        const response = await get(`/installation/repositories?per_page=${GITHUB_PAGE_SIZE}&page=${page}`);
         if (response.status !== 200) throw await refusalOf(response, 'installation_unavailable');
         const body = await bodyOf(response);
         if (!isRecord(body) || !Array.isArray(body.repositories) || !Number.isSafeInteger(body.total_count)) throw new GitHubAccessRefused('github_unavailable');
         return { repositories: body.repositories.map(repositoryOf), more: page * GITHUB_PAGE_SIZE < Number(body.total_count) && page < MAX_REPOSITORY_PAGE };
-      })),
+      }))),
     /** Confirms an admin's choice before it is saved: an approved installation, granting reads on exactly this repository. */
     verify: (installationId: number, repositoryId: number): Promise<VerifiedRepository> =>
       used(scoped(installationId, 'checkout', repositoryId, async ({ repository }) => repository!)),

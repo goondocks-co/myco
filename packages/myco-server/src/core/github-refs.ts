@@ -30,6 +30,7 @@
  * never returned, logged or placed in evidence.
  */
 
+import { withDeadline } from './deadline.js';
 import { GITHUB_API_ORIGIN } from '@goondocks/myco-shared/github-api';
 import type { OutboundFetch } from './adapters.js';
 
@@ -127,14 +128,15 @@ export function githubReads(options: GithubReadOptions): GithubReads {
   async function request<T>(path: string, parse: (body: unknown, response: Response) => GithubRead<T>): Promise<GithubRead<T>> {
     if (used >= options.maxLookups) return { ok: false, failure: 'budget_exhausted' };
     used += 1;
-    const signal = AbortSignal.timeout(timeoutMs);
-    try {
-      const response = await fetcher(`${GITHUB_API_ORIGIN}/repositories/${options.repositoryId}${path ? `/${path}` : ''}`, { headers, signal, redirect: 'manual' });
-      if (!response.ok) return { ok: false, failure: await failureFor(response), status: response.status };
-      return parse(await response.json(), response);
-    } catch (error) {
-      return { ok: false, failure: signal.aborted ? 'timeout' : error instanceof SyntaxError ? 'unexpected_response' : 'network' };
-    }
+    return withDeadline(timeoutMs, async (signal) => {
+      try {
+        const response = await fetcher(`${GITHUB_API_ORIGIN}/repositories/${options.repositoryId}${path ? `/${path}` : ''}`, { headers, signal, redirect: 'manual' });
+        if (!response.ok) return { ok: false, failure: await failureFor(response), status: response.status };
+        return parse(await response.json(), response);
+      } catch (error) {
+        return { ok: false, failure: signal.aborted ? 'timeout' : error instanceof SyntaxError ? 'unexpected_response' : 'network' };
+      }
+    });
   }
 
   const cache = new Map<string, GithubRead<unknown>>();

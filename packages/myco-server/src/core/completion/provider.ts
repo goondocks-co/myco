@@ -1,3 +1,4 @@
+import { withDeadline } from '../deadline.js';
 import { maskCapturedSecrets } from '@goondocks/myco-shared/secret-shapes';
 import type { CaptureMask } from '../adapters.js';
 import { QUICK_JOBS_DEFAULT_MODEL, type CompletionOutputLimit, type QuickJobsHold, type QuickJobsModelOption } from '@goondocks/myco-shared/settings-contract';
@@ -71,17 +72,18 @@ export function completionAnswer(body: unknown): CompletionAnswer {
 }
 
 /** An abort deadline covers the provider request and reading its answer. */
-export async function boundedCompletion(work: (signal: AbortSignal) => Promise<unknown>, timeoutMs = COMPLETION_TIMEOUT_MS): Promise<CompletionAnswer> {
-  const signal = AbortSignal.timeout(Math.max(1, Math.min(timeoutMs, COMPLETION_TIMEOUT_MS)));
-  try {
-    const body = await work(signal);
-    signal.throwIfAborted();
-    return completionAnswer(body);
-  } catch (error) {
-    if (signal.aborted) throw new CompletionUnavailable('timeout');
-    if (error instanceof CompletionUnavailable) throw error;
-    throw new CompletionUnavailable('unreachable');
-  }
+export function boundedCompletion(work: (signal: AbortSignal) => Promise<unknown>, timeoutMs = COMPLETION_TIMEOUT_MS): Promise<CompletionAnswer> {
+  return withDeadline(Math.max(1, Math.min(timeoutMs, COMPLETION_TIMEOUT_MS)), async (signal) => {
+    try {
+      const body = await work(signal);
+      signal.throwIfAborted();
+      return completionAnswer(body);
+    } catch (error) {
+      if (signal.aborted) throw new CompletionUnavailable('timeout');
+      if (error instanceof CompletionUnavailable) throw error;
+      throw new CompletionUnavailable('unreachable');
+    }
+  });
 }
 
 /** A call's cost from the price its answerer publishes; unknown without one, or without usage. */
