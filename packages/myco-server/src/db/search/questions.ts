@@ -80,10 +80,10 @@ export async function askSearchCheck(db: RelationalStore, { projectId }: Project
   return held === undefined || asked.results.length === 0 ? null : { joined: held.asked_at !== null || held.check_id !== null };
 }
 
-const longestDue = read<[now: number], StoredCheck>({ name: 'searchCheck.longestDue',
-  sql: `SELECT ${CHECK} FROM search_checks c WHERE due_at<=?1 AND ${LIVE} ORDER BY due_at,project_id LIMIT 1` });
-/** The check that has been due longest at `now`, in a Project that takes work. */
-export const dueSearchCheck = (db: RelationalStore, now: number) => first(db, longestDue.bind(now));
+const nextDue = read<[now: number], StoredCheck>({ name: 'searchCheck.nextDue',
+  sql: `SELECT ${CHECK} FROM search_checks c WHERE due_at<=?1 AND ${LIVE} ORDER BY asked_at IS NULL,due_at,project_id LIMIT 1` });
+/** The check to go on with at `now`, in a Project that takes work: one a person asked for first, then the one due longest. */
+export const dueSearchCheck = (db: RelationalStore, now: number) => first(db, nextDue.bind(now));
 
 const askedAndDue = read<[now: number], { found: number }>({ name: 'searchCheck.askedAndDue',
   sql: `SELECT 1 AS found FROM search_checks c WHERE due_at<=?1 AND waiting_since IS NULL AND (asked_at IS NOT NULL OR check_id IS NOT NULL) AND ${LIVE} LIMIT 1` });
