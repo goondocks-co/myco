@@ -112,7 +112,7 @@ it('keeps its cadence while the platform discards the object between wakes, and 
       return super.tick(at);
     }
   }
-  const built = () => Object.assign(new Clock(held.ctx as never, {} as never), { ctx: held.ctx, env: {} });
+  const built = (): Clock => Object.assign(new Clock(held.ctx as never, {} as never), { ctx: held.ctx, env: {} });
   /** Whether an alarm closes a run that stopped answering, which only a wake that runs every job due does. */
   const closesRun = async (clock = built()) => {
     const id = `run_${runs += 1}`;
