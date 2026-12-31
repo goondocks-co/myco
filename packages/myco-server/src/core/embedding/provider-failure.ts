@@ -10,6 +10,11 @@ export class EmbeddingSwitchFailure extends Error {
   constructor(readonly failure: unknown) { super(failure instanceof Error ? failure.message : String(failure)); }
 }
 
+/** The vector store did not take a write of a vector the model answered with. */
+export class VectorWriteFailed extends Error {
+  constructor(override readonly cause: unknown) { super(cause instanceof Error ? cause.message : String(cause)); }
+}
+
 /**
  * The provider failure policy: pass this one source over, hold the model off until `until`, or
  * pause for an admin.
@@ -23,7 +28,7 @@ type SwitchFailureAction =
 export const backoff = (failures: number): number => Math.min(RETRY_MAX_MS, RETRY_BASE_MS * 2 ** Math.min(failures, 16));
 
 /**
- * What a failure of the embedding model does, in the reader's words. A refusal of one source's text passes that source over;
+ * What a failure of the embedding model, or of storing its answer, does, in the reader's words. A refusal of one source's text passes that source over;
  * a provider that is busy, slow, unreachable or out of its daily quota is asked again later; one that turns the key
  * down, refuses the request, or answers with results too large for search waits for a configuration change or an admin retry.
  */
@@ -58,5 +63,6 @@ export function providerFailureAction(error: unknown, failures: number, now: num
   if (error instanceof EmbeddingDimensionsRefused) {
     return pause(`The embedding model's results are too large for search, which holds up to ${VECTOR_DIMENSIONS} numbers for each. Cancel the switch and choose a smaller model.`);
   }
+  if (error instanceof VectorWriteFailed) return later('The search index did not take what Myco wrote to it. Myco tries again shortly.');
   return later('The embedding model\'s provider answered with something search cannot use. Myco tries again shortly.');
 }

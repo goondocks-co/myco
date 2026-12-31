@@ -1,6 +1,7 @@
 import { answeredWithin } from '../deadline.js';
 import { indexPlanSections } from '../search-index.js';
 import { embeddingProviderReady, recordEmbeddingProviderFailure, clearEmbeddingProviderHold } from './provider-state.js';
+import { VectorWriteFailed } from './provider-failure.js';
 import {
   claimReceiptDeletion,
   embeddingSource,
@@ -21,7 +22,7 @@ import {
 export const ANY_MODEL = '';
 import type { BlobStore, RelationalStore } from '../adapters.js';
 import { VECTOR_WRITE_TIMEOUT_MS, inputRefusal, type EmbeddingProvider } from './provider.js';
-import { VECTOR_TYPES, vectorId, type VectorMetadata, type VectorStore } from './vectors.js';
+import { EmbeddingDimensionsRefused, VECTOR_TYPES, vectorId, type VectorMetadata, type VectorStore } from './vectors.js';
 import type { embedding_EmbeddingSource as EmbeddingSource } from '../../read/catalog/embedding.js';
 import { reconcileHubness } from './hubness.js';
 import { RECEIPT } from './receipt-state.js';
@@ -137,7 +138,8 @@ export async function reconcileEmbedding(context: EmbeddingContext, projectId: s
 /**
  * Write one source `provider` holds no vector for, or answer null when none is left. A source whose stored text cannot
  * be read, or that the provider refuses as input, is recorded as passed over, saying why, under every model or
- * under this one, and the step goes on.
+ * under this one, and the step goes on. A model that fails, or an index that does not take the vector, holds the model
+ * off, longer after each failure in a row.
  */
 async function writeSource(context: EmbeddingContext, provider: EmbeddingProvider, projectId: string, now: number): Promise<EmbeddingStep | null> {
   const { db, blobs, vectors } = context;
@@ -186,9 +188,14 @@ async function writeSource(context: EmbeddingContext, provider: EmbeddingProvide
       await recordEmbeddingProviderFailure(db, provider.modelKey, attempt.config, error, now, attempt.seq);
       throw error;
     }
-    await clearEmbeddingProviderHold(db, provider.modelKey, attempt.seq, attempt.config);
     if (!(await rejournalSourceAttempt(db, attempt))) return { phase, processed: 0 };
-    await bounded(vectors.upsert(scope, [{ id, values, metadata: metadataOf(source) }]).then(() => settleSourceWrite(db, attempt)), limit, 'vector write');
+    try { await bounded(vectors.upsert(scope, [{ id, values, metadata: metadataOf(source) }]).then(() => settleSourceWrite(db, attempt)), limit, 'vector write'); }
+    catch (error) {
+      await recordEmbeddingProviderFailure(db, provider.modelKey, attempt.config, error instanceof EmbeddingDimensionsRefused ? error : new VectorWriteFailed(error), now, attempt.seq);
+      throw error;
+    }
+    // Only a stored vector ends the hold: a model that answers while the index refuses its vectors has moved nothing.
+    await clearEmbeddingProviderHold(db, provider.modelKey, attempt.seq, attempt.config);
     return { phase, processed: 1 };
   }
   return scanning ? { phase: 'scan', processed: 1 } : null;

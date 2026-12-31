@@ -4,6 +4,9 @@ import { indexFixture } from './helpers/vector-index.js';
 import { cloudflareVectorStore } from '../../packages/myco-server/src/platform/cloudflare/vectors.js';
 import { cloudflareEmbeddingProvider, EMBEDDING_MODEL } from '../../packages/myco-server/src/platform/cloudflare/embedding.js';
 import { dispatchEmbeddingWork, embeddingKeepsAwake, embeddingSweepPending, runEmbeddingJob } from '../../packages/myco-server/src/core/embedding/jobs.js';
+import { advanceEmbedding } from '../../packages/myco-server/src/core/embedding/step.js';
+import { POWER_THRESHOLDS, runTick, tickPacer } from '../../packages/myco-server/src/core/tick.js';
+import { stampRequest } from '../../packages/myco-server/src/core/activity.js';
 import { settingsWriter } from '../../packages/myco-server/src/core/settings.js';
 import { vectorId } from '@myco-server-worker/core/embedding/vectors.js';
 import type { ServerEnv } from '../../packages/myco-server/src/core/adapters.js';
@@ -114,4 +117,59 @@ for (const archived of [['proj_1'], ['proj_0', 'proj_1']]) test(`archived retire
     expect(f.sqlite.query('SELECT project_id FROM agent_runs').all()).toEqual([{ project_id: 'proj_2' }]);
     expect(f.sqlite.query('SELECT count(*) AS n FROM embedding_receipts WHERE ready=1').get()).toEqual({ n: archived.length * 5 - 1 });
   } finally { f.sqlite.close(); }
+});
+
+/** One session on a server nobody uses afterwards, its clock followed wake by wake while the vector store refuses writes until `refusing` says otherwise. */
+async function afterOneSession(hours: number, options: { keepAwake: boolean; refusing: (at: number) => boolean }) {
+  const f = sqliteEnv();
+  try {
+    const start = Date.now();
+    let now = start;
+    f.sqlite.run("INSERT INTO agents(id,name,source,enabled,created_at) VALUES('myco-agent','agent','built-in',1,?)", [now]);
+    f.sqlite.run("INSERT INTO spores(project_id,id,agent_id,content,observation_type,created_at) VALUES('proj_1','spore','myco-agent','project architecture','decision',?)", [now]);
+    await settingsWriter(f.db).setLeaf('embedding.prevent_deep_sleep', options.keepAwake, 'operator', now);
+    await stampRequest(f.db, now);
+    const store = cloudflareVectorStore(indexFixture());
+    const started: number[] = [], waiting: string[] = [];
+    const env: ServerEnv = { ...f.serverEnv, origin: 'https://myco.example',
+      vectors: { ...store, upsert: async (...args: Parameters<typeof store.upsert>) => { if (options.refusing(now - start)) throw new Error('index unavailable'); return store.upsert(...args); } },
+      embeddingProvider: async () => cloudflareEmbeddingProvider({ run: async () => ({ data: [[1, 0]] }) }, { model: EMBEDDING_MODEL, modelKey: JSON.stringify(['cloudflare', EMBEDDING_MODEL]) }),
+      harnessLaunch: async (spec) => { started.push(now - start); waiting.push(spec.runId); },
+    };
+    const pacer = tickPacer();
+    const states = new Set<string>();
+    let indexedAt: number | null = null;
+    while (now - start < hours * 60 * 60_000) {
+      const { state, nextWakeMs } = await runTick(env, now, { wake: 'clock', pacer });
+      states.add(state);
+      for (const id of waiting.splice(0)) {
+        const outcome = await advanceEmbedding(env, 'proj_1', now).then(() => 'completed', () => 'failed');
+        f.sqlite.run('UPDATE agent_runs SET status=?,completed_at=? WHERE id=?', [outcome, now, id]);
+        if (outcome === 'completed') indexedAt ??= now - start;
+      }
+      if (nextWakeMs === null) break;
+      now += Math.max(1_000, nextWakeMs);
+    }
+    return { started, states, indexedAt, endedAfter: now - start };
+  } finally { f.sqlite.close(); }
+}
+
+test('writes the vector store keeps refusing are tried less and less often, the server rests in between, and they land once it takes them', async () => {
+  const recovers = 8 * 60 * 60_000;
+  const { started, states, indexedAt } = await afterOneSession(10, { keepAwake: true, refusing: (at) => at < recovers });
+  const waits = started.slice(1).map((at, n) => at - started[n]!);
+  expect(waits.length).toBeGreaterThan(4);
+  expect(waits[0]).toBeLessThan(5 * 60_000);
+  expect(Math.max(...waits)).toBeGreaterThanOrEqual(60 * 60_000);
+  expect(started.length).toBeLessThan(20);
+  expect(states).toContain('sleep');
+  expect(indexedAt).toBeGreaterThanOrEqual(recovers);
+  expect(indexedAt).toBeLessThan(recovers + 70 * 60_000);
+});
+
+test('indexing does not count as someone using the server: told not to stay awake for it, the server goes to deep sleep on time', async () => {
+  const { started, states, endedAfter } = await afterOneSession(6, { keepAwake: false, refusing: () => true });
+  expect(started.length).toBeGreaterThan(0);
+  expect(states).toContain('deep_sleep');
+  expect(endedAfter).toBeLessThan(POWER_THRESHOLDS.deepSleepMs + 10 * 60_000);
 });
