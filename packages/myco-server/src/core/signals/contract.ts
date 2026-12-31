@@ -46,7 +46,7 @@ type FactOf<K extends SignalKind> = keyof SignalFacts[K] & string;
 export interface SignalChoices<K extends SignalKind> {
   /** The facts that tell it from another open one of its kind; none where there can only be one. */
   about: ReadonlyArray<FactOf<K>>;
-  /** The other facts a decision keeps, for `worse` and `turnsOff` to read. */
+  /** The other facts a decision keeps, for `worse` and `turnsOff` to read. A decision is refused once one of them changed, so whatever tells a new occurrence belongs here. */
   keeps?: ReadonlyArray<FactOf<K>>;
   /** What Myco does on a yes. It is offered where `offered` says so, and always where it is not said. */
   approve?: { offered?(facts: SignalFacts[K]): boolean; run(by: Decider, facts: SignalFacts[K]): Promise<Started> };

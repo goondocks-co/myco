@@ -81,11 +81,6 @@ it('decides about nothing but what the person was shown', async () => {
   expect((await decide('leave')).status).toBe(200);
 });
 
-it('asks again about people in no project when there are more of them or somebody else, and not when there are fewer', () => {
-  const { worse } = SIGNALS.people_in_no_project.leave!, of = (from: number, people: number) => ({ people, memberIds: Array.from({ length: people }, (_, i) => `mem_${String(from + i).padStart(4, '0')}`).slice(0, 100) });
-  expect([[of(0, 3), of(0, 3)], [of(1, 2), of(0, 3)], [of(1, 3), of(0, 3)], [of(0, 4), of(0, 3)], [of(1, 149), of(0, 150)], [of(0, 151), of(0, 150)]].map(([now, was]) => worse(now!, was!, 0))).toEqual([false, false, true, true, false, true]);
-});
-
 it('leaves a signal alone until it gets worse, or until the no is taken back', async () => {
   const { fails, ask, signal, decide, decided } = deployment();
   const left = await decide('leave');
@@ -156,12 +151,13 @@ it('tells what was left alone again when it is a new occurrence, or worse', () =
     anotherFails: worse('outcome_failed', failing, { since: 40 }), oneOfTwoRecovered: worse('outcome_failed', { ...failing, subjects: 2 }, { since: 60, subjects: 1 }), failsSinceThen: worse('outcome_failed', { ...failing, subjects: 2 }, { since: 120, subjects: 1 }),
     repositoryStill: worse('repository_preparation_failed', { failures: 2, code: 'checkout_failed', okAt: 10 }, { failures: 8 }), repositoryWorkedBetween: worse('repository_preparation_failed', { failures: 2, code: 'checkout_failed', okAt: 10 }, { okAt: 110 }),
     repositoryOtherReason: worse('repository_preparation_failed', { failures: 2, code: 'checkout_failed', okAt: 10 }, { code: 'access_refused' }),
+    fewerOfMany: worse('people_in_no_project', { people: 150, memberIds: ['a', 'b'] }, { people: 149, memberIds: ['b', 'c'] }), moreOfMany: worse('people_in_no_project', { people: 150, memberIds: ['a', 'b'] }, { people: 151 }),
     samePeople: worse('people_in_no_project', { people: 1, memberIds: ['a'] }, {}), somebodyElse: worse('people_in_no_project', { people: 1, memberIds: ['a'] }, { memberIds: ['b'] }),
     budgetAsLeft: worse('budget_holds_work', { requiredUsd: 6, budgetRevision: 1 }, {}), needsMore: worse('budget_holds_work', { requiredUsd: 6, budgetRevision: 1 }, { requiredUsd: 12 }), budgetRaisedAndPutBack: worse('budget_holds_work', { requiredUsd: 6, budgetRevision: 1 }, { budgetRevision: 3 }),
     sameUpdate: worse('server_update', { outcome: 'failed', requestId: 'one' }, {}), nextUpdate: worse('server_update', { outcome: 'failed', requestId: 'one' }, { requestId: 'two' }),
   }).toEqual({
     asLeft: false, oneMoreFails: true, anotherFails: true, oneOfTwoRecovered: false, failsSinceThen: true, repositoryStill: false, repositoryWorkedBetween: true, repositoryOtherReason: true,
-    samePeople: false, somebodyElse: true, budgetAsLeft: false, needsMore: true, budgetRaisedAndPutBack: true, sameUpdate: false, nextUpdate: true,
+    fewerOfMany: false, moreOfMany: true, samePeople: false, somebodyElse: true, budgetAsLeft: false, needsMore: true, budgetRaisedAndPutBack: true, sameUpdate: false, nextUpdate: true,
   });
 });
 
