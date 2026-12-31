@@ -45,7 +45,7 @@ export interface WalkerOptions {
    * rule (the `user_prompt` drop whose `transcript_meta_field_exists` roots
    * `subagentParentPath`) — it masks that meta subtree before evaluating, so
    * those turns survive as records instead of being dropped. Every OTHER drop
-   * rule (exec `source == exec`, the AGENTS.md injection prefix) still fires,
+   * rule (the AGENTS.md injection prefix) still fires,
    * and every surviving record is stamped `origin = 'agent_dispatch'` so it is
    * born-closed and never claims the human steering anchor. Gated by the
    * structural "parent resolved" signal — never a rule's editable `reason`.
@@ -182,7 +182,7 @@ function walkTranscript(
   // In the sub-agent reattribution context the sub-agent-thread drop must be
   // suppressed while every other drop rule stays live. Masking the meta
   // subtree the drop keys on (rather than the first-matched rule) is what
-  // keeps exec / AGENTS.md drops working even though the sub-agent drop rule
+  // keeps the AGENTS.md drops working even though the sub-agent drop rule
   // is declared BEFORE them and would otherwise shadow them.
   const reattribute = options?.subagentReattribution === true;
   const mask = reattribute ? maskSubagentDropMeta(agent, transcriptMeta) : undefined;
@@ -356,9 +356,7 @@ function toKey(scope: string, value: unknown): string {
  * `source.subagent.thread_spawn.parent_thread_id`. Deleting that subtree from
  * the meta the walker evaluates against makes the sub-agent drop stop matching
  * while leaving every other rule free to fire against the real prompt/meta:
- * the exec drop (`transcript_meta_field_equals: source == exec`) still sees a
- * non-'exec' source, and the AGENTS.md-injection drop (a prompt prefix) is
- * meta-independent. The match is structural — keyed on the exists-condition
+ * the AGENTS.md-injection drop (a prompt prefix) is meta-independent. The match is structural — keyed on the exists-condition
  * path being an ancestor of `subagentParentPath`, never on a rule's editable
  * `reason`. Returns the original object unchanged when there is nothing to
  * mask, with `maskedAny: false` (unknown agent, no declared parent path, or

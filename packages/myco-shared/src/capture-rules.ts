@@ -258,7 +258,6 @@ function whenMatches(rule: CaptureRule, ctx: UserPromptRuleContext): boolean {
     prompt_contains,
     transcript_path_missing,
     transcript_meta_field_exists,
-    transcript_meta_field_equals,
     record_field_equals,
     prompt_envelope_tag_in,
     prompt_envelope_has_sender,
@@ -269,7 +268,6 @@ function whenMatches(rule: CaptureRule, ctx: UserPromptRuleContext): boolean {
     prompt_contains !== undefined ||
     transcript_path_missing !== undefined ||
     transcript_meta_field_exists !== undefined ||
-    transcript_meta_field_equals !== undefined ||
     record_field_equals !== undefined ||
     prompt_envelope_tag_in !== undefined ||
     prompt_envelope_has_sender !== undefined ||
@@ -288,13 +286,6 @@ function whenMatches(rule: CaptureRule, ctx: UserPromptRuleContext): boolean {
   if (transcript_meta_field_exists !== undefined) {
     if (!ctx.transcriptMeta) return false;
     if (!getAtPath(ctx.transcriptMeta, transcript_meta_field_exists)) return false;
-  }
-
-  if (transcript_meta_field_equals !== undefined) {
-    if (!ctx.transcriptMeta) return false;
-    if (getAtPath(ctx.transcriptMeta, transcript_meta_field_equals.path) !== transcript_meta_field_equals.value) {
-      return false;
-    }
   }
 
   if (record_field_equals !== undefined) {

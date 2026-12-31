@@ -283,48 +283,6 @@ export const HOOK_CONFIG: Readonly<Record<string, HookConfigEntry>> = {
     },
     "captureRules": withCaptureRules([
       {
-        "event": "session_start",
-        "when": {
-          "transcript_meta_field_equals": {
-            "path": "entrypoint",
-            "value": "sdk-py"
-          }
-        },
-        "action": "drop",
-        "reason": "noninteractive-sdk"
-      },
-      {
-        "event": "session_start",
-        "when": {
-          "transcript_meta_field_equals": {
-            "path": "entrypoint",
-            "value": "sdk-ts"
-          }
-        },
-        "action": "drop",
-        "reason": "noninteractive-sdk"
-      },
-      {
-        "when": {
-          "transcript_meta_field_equals": {
-            "path": "entrypoint",
-            "value": "sdk-py"
-          }
-        },
-        "action": "drop",
-        "reason": "noninteractive-sdk"
-      },
-      {
-        "when": {
-          "transcript_meta_field_equals": {
-            "path": "entrypoint",
-            "value": "sdk-ts"
-          }
-        },
-        "action": "drop",
-        "reason": "noninteractive-sdk"
-      },
-      {
         "when": {
           "prompt_starts_with": "<command-name>"
         },
@@ -595,27 +553,6 @@ export const HOOK_CONFIG: Readonly<Record<string, HookConfigEntry>> = {
         },
         "action": "drop",
         "reason": "subagent-thread-spawn"
-      },
-      {
-        "event": "session_start",
-        "when": {
-          "transcript_meta_field_equals": {
-            "path": "source",
-            "value": "exec"
-          }
-        },
-        "action": "drop",
-        "reason": "noninteractive-exec"
-      },
-      {
-        "when": {
-          "transcript_meta_field_equals": {
-            "path": "source",
-            "value": "exec"
-          }
-        },
-        "action": "drop",
-        "reason": "noninteractive-exec"
       },
       {
         "when": {

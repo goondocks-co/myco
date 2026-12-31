@@ -113,8 +113,8 @@ describe('member hooks through the worker: claude-code, transcript-first', () =>
   });
 
   it('a session-start drop rule and a user-prompt drop rule emit nothing and dial nothing', async () => {
-    const tx = transcript([{ type: 'user', entrypoint: 'sdk-py', message: { role: 'user', content: 'x' } }]);
-    const ss = await run('session-start', { transcript_path: tx });
+    const tx = transcript([{ type: 'session_meta', payload: { id: session, source: { subagent: { thread_spawn: { parent_thread_id: 'lead' } } } } }]);
+    const ss = await run('session-start', { transcript_path: tx }, undefined, 'codex');
     expect(ss.stderr).toContain('session-start: dropped');
     expect(dialled()).toEqual([]);
     expect(rig.rows('events')).toBe(0);
@@ -284,6 +284,36 @@ describe('member hooks through the worker: retention and plan files', () => {
 });
 
 describe('member hooks through the worker: codex', () => {
+  it('records a run without a terminal like any session: its start, prompt, tool call and reply', async () => {
+    const tx = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'myco-member-codex-')), `rollout-2026-09-01T10-00-00-${session}.jsonl`);
+    const at = '2026-09-01T10:00:00.000Z';
+    const item = (payload: Record<string, unknown>) => ({ timestamp: at, type: 'response_item', payload });
+    fs.writeFileSync(tx, [
+      { timestamp: at, type: 'session_meta', payload: { id: session, cwd: '/repo', originator: 'codex_exec', source: 'exec' } },
+      { timestamp: at, type: 'event_msg', payload: { type: 'task_started', turn_id: 'turn-1' } },
+      item({ type: 'message', role: 'user', content: [{ type: 'input_text', text: '<environment_context>\n  <cwd>/repo</cwd>\n</environment_context>' }] }),
+      item({ type: 'message', role: 'user', content: [{ type: 'input_text', text: 'review the change' }] }),
+      item({ type: 'function_call', name: 'exec_command', call_id: 'call-1', arguments: '{"cmd":"git diff"}' }),
+      item({ type: 'function_call_output', call_id: 'call-1', output: 'a diff' }),
+      item({ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'It holds.' }] }),
+      { timestamp: at, type: 'event_msg', payload: { type: 'task_complete', turn_id: 'turn-1' } },
+    ].map((entry) => JSON.stringify(entry)).join('\n') + '\n');
+    const hook = (name: Parameters<typeof run>[0], raw: Record<string, unknown> = {}) => run(name, { transcript_path: tx, cwd: '/repo', ...raw }, undefined, 'codex');
+
+    await hook('session-start');
+    const prompted = await hook('user-prompt-submit', { prompt: 'review the change' });
+    await hook('stop', { last_assistant_message: 'It holds.' });
+    await hook('session-end');
+    await parseAll();
+
+    expect(prompted.stdout).toContain(`Session:: \`${session}\``);
+    expect(memberKinds()).toContain('session.start');
+    const held = await readFixtureRecords(rig.env.serverEnv, 'proj_1');
+    expect(held.filter((row) => row.k === 'prompt' && row.origin === 'user').map((row) => row.text)).toEqual(['review the change']);
+    expect(await texts('reply')).toEqual(['It holds.']);
+    expect(held.filter((row) => row.k === 'tool')).toHaveLength(1);
+  });
+
   it('registers, injects and ships the rollout as the delta; the parse writes the prompt, the reply and the call the rollout holds', async () => {
     const tx = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'myco-member-codex-')), `rollout-2026-09-01T10-00-00-${session}.jsonl`);
     // A rollout opens each turn with its `turn_context`, which a transcript pinned to Codex's turn key names prompts by.

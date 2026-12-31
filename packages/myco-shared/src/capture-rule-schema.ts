@@ -10,11 +10,6 @@ export const CaptureRuleSchema = z.object({
     transcript_path_missing: z.boolean().optional(),
     /** Matches a truthy dot-path value in the original transcript header. */
     transcript_meta_field_exists: z.string().optional(),
-
-    transcript_meta_field_equals: z.object({
-      path: z.string(),
-      value: z.union([z.string(), z.number(), z.boolean(), z.null()]),
-    }).optional(),
     /** Matches a scalar on the raw transcript record. */
     record_field_equals: z.object({
       path: z.string(),

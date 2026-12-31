@@ -245,58 +245,6 @@ export const BUNDLED_MANIFESTS: readonly SymbiontManifest[] = [
       ],
       "rules": [
         {
-          "event": "session_start",
-          "scope": "this_agent",
-          "when": {
-            "transcript_meta_field_equals": {
-              "path": "entrypoint",
-              "value": "sdk-py"
-            }
-          },
-          "action": "drop",
-          "reason": "noninteractive-sdk",
-          "trim": true
-        },
-        {
-          "event": "session_start",
-          "scope": "this_agent",
-          "when": {
-            "transcript_meta_field_equals": {
-              "path": "entrypoint",
-              "value": "sdk-ts"
-            }
-          },
-          "action": "drop",
-          "reason": "noninteractive-sdk",
-          "trim": true
-        },
-        {
-          "event": "user_prompt",
-          "scope": "this_agent",
-          "when": {
-            "transcript_meta_field_equals": {
-              "path": "entrypoint",
-              "value": "sdk-py"
-            }
-          },
-          "action": "drop",
-          "reason": "noninteractive-sdk",
-          "trim": true
-        },
-        {
-          "event": "user_prompt",
-          "scope": "this_agent",
-          "when": {
-            "transcript_meta_field_equals": {
-              "path": "entrypoint",
-              "value": "sdk-ts"
-            }
-          },
-          "action": "drop",
-          "reason": "noninteractive-sdk",
-          "trim": true
-        },
-        {
           "event": "user_prompt",
           "scope": "this_agent",
           "when": {
@@ -998,32 +946,6 @@ export const BUNDLED_MANIFESTS: readonly SymbiontManifest[] = [
           },
           "action": "drop",
           "reason": "subagent-thread-spawn",
-          "trim": true
-        },
-        {
-          "event": "session_start",
-          "scope": "this_agent",
-          "when": {
-            "transcript_meta_field_equals": {
-              "path": "source",
-              "value": "exec"
-            }
-          },
-          "action": "drop",
-          "reason": "noninteractive-exec",
-          "trim": true
-        },
-        {
-          "event": "user_prompt",
-          "scope": "this_agent",
-          "when": {
-            "transcript_meta_field_equals": {
-              "path": "source",
-              "value": "exec"
-            }
-          },
-          "action": "drop",
-          "reason": "noninteractive-exec",
           "trim": true
         },
         {
