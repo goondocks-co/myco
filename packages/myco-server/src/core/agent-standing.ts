@@ -81,8 +81,9 @@ export async function applyAgentStandings(fleet: readonly WorkerFleetRow[], task
 }
 
 /**
- * A runner as a member reads it: the same answer, less what tells of a login. Who pays and why an agent's login could
- * not be used are left out; who would take each kind of work, and whether the runner is ready, are the same.
+ * A runner as a member reads it: the same answer, less what tells of a login. Who pays, whether an agent is signed in
+ * there and why its login could not be used are left out; which agents it has, who would take each kind of work, and
+ * whether the runner is ready, are the same.
  */
 export function memberRunner(runner: RunnerFleetRecord): RunnerFleetRecord {
   const agentWork = runner.agentWork?.map(({ payer: _payer, moved, ...standing }) => ({ ...standing, ...(moved === undefined || signInHold(moved) ? {} : { moved }),
@@ -91,5 +92,7 @@ export function memberRunner(runner: RunnerFleetRecord): RunnerFleetRecord {
   const said = (learning?.passed ?? []).map(candidate => candidate.words).join(' ');
   const hidden = agentWork !== undefined && (runner.readiness.code === 'agent_unavailable' || runner.readiness.code === 'not_signed_in');
   const readiness = hidden ? { ...runner.readiness, code: 'agent_unavailable' as const, reason: said === '' ? 'No agent chosen can run here.' : said } : runner.readiness;
-  return { ...runner, ...(agentWork === undefined ? {} : { agentWork }), readiness };
+  const offers = runner.offers?.map(({ authenticated: _signedIn, signInFailure: _failure, unavailableReason, ...offer }) =>
+    ({ ...offer, ...(unavailableReason === undefined || unavailableReason === 'login_missing' ? {} : { unavailableReason }) })) ?? null;
+  return { ...runner, offers, ...(agentWork === undefined ? {} : { agentWork }), readiness };
 }

@@ -842,9 +842,10 @@ describe('work that needs an agent when the agent chosen first cannot run', () =
     try {
       await r.storeKey();
       await enterProjects(r.e.db, MEMBER, 'proj_1');
-      const { token } = await r.register();
+      const { token, runnerId } = await r.register();
       await r.queueTitling();
-      await r.json(r.asRunner(token, '/worker/claim', { harnesses: [{ ...offeredHarness('claude-code'), authenticated: false }], capabilities: WORKER_CAPABILITIES }));
+      await r.json(r.asRunner(token, '/worker/claim', { harnesses: [{ ...offeredHarness('claude-code'), authenticated: false, unavailableReason: 'login_missing',
+        signInFailure: { name: 'Claude Code', source: 'own', hint: 'Run claude, then /login.' } }], capabilities: WORKER_CAPABILITIES }));
       const held = async (sub: string) => ((await r.json(r.asSession('/api/projects/proj_1/runs?status=queued', {}, sub, 'GET'))).rows as Json[])[0]?.heldBy;
       expect([await held(OWNER_SUB), await held(MEMBER_SUB)]).toEqual(['agent_signed_out:claude-code', 'worker']);
       const read = async (sub: string) => ((await r.json(r.asSession('/api/runners', {}, sub, 'GET'))).runners as Json[])[0]!;
@@ -854,11 +855,21 @@ describe('work that needs an agent when the agent chosen first cannot run', () =
       expect(learning(owner)?.passed).toEqual([expect.objectContaining({ reason: 'agent_signed_out:claude-code' })]);
       expect([member.readiness.state, member.readiness.code, learning(member)?.next, learning(member)?.passed]).toEqual([owner.readiness.state, 'agent_unavailable', null, []]);
       expect(JSON.stringify(member.agentWork)).not.toMatch(/sign-in|signed_out|stored/);
+      const signIn = /authenticated|login/i;
+      expect(JSON.stringify(owner.offers)).toMatch(signIn);
+      expect(member.offers).toEqual([expect.objectContaining({ id: 'claude-code', profile: expect.anything() })]);
+      expect(JSON.stringify(member.offers)).not.toMatch(signIn);
       // Paid by the stored key, it can run: both read it ready, and only the administrator reads who pays.
       await r.setAgents(KEY);
       expect([(await read(OWNER_SUB)).readiness.state, learning(await read(OWNER_SUB))]).toEqual(['ready', expect.objectContaining({ next: 'claude-code', payer: 'stored' })]);
       const paid = await read(MEMBER_SUB);
       expect([paid.readiness.state, learning(paid)?.next, learning(paid)?.payer]).toEqual(['ready', 'claude-code', undefined]);
+      // Once removed, its record tells a member as little.
+      await r.json(r.asSession(`/api/runners/${runnerId}/remove`, {}));
+      const removed = async (sub: string) => JSON.stringify((await r.json(r.asSession('/api/runners/removed', {}, sub, 'GET'))).runners[0].offers);
+      expect(await removed(OWNER_SUB)).toMatch(signIn);
+      expect(await removed(MEMBER_SUB)).toContain('claude-code');
+      expect(await removed(MEMBER_SUB)).not.toMatch(signIn);
     } finally { r.e.sqlite.close(); }
   });
 });
