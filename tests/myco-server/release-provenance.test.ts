@@ -10,6 +10,7 @@ import { checkProject, reconcileReleaseProvenance, releaseProvenance, type Relea
 import { projectRepositories } from '@myco-server-worker/core/repositories.js';
 import type { OutboundFetch } from '@myco-server-worker/core/adapters.js';
 import { getReleaseState } from '@myco-server-worker/core/provenance.js';
+import { runTick, tickPacer } from '@myco-server-worker/core/tick.js';
 import worker from '@myco-server-worker/index.js';
 import { sqliteEnv } from './helpers/fixtures.js';
 import { asOwner, asOwnerPost, OWNER_ENV } from './helpers/owner.js';
@@ -119,6 +120,17 @@ describe('the scheduled release check', () => {
     expect(rows(r).find((x) => x.record_id === 's_released')).toEqual(releasedBefore!);
     const merged = rows(r).find((x) => x.record_id === 's_merged')!;
     expect(merged.created_at).toBe(100 * MIN);
+  });
+
+  it('runs a check a person asks for between two full wakes', async () => {
+    const { r } = await configured();
+    r.sqlite.run("INSERT OR REPLACE INTO schema_meta(key,value) VALUES('last_request_at',?)", [String(100 * MIN)]);
+    const pacer = tickPacer();
+    await runTick(env(r), 100 * MIN, { wake: 'clock', pacer });
+    const asked = 100 * MIN + 1_000;
+    await r.store.requestCheck(P, asked);
+    await runTick(env(r), asked, { wake: 'clock', pacer, workRequested: true });
+    expect((await r.store.describe(P)).check).toMatchObject({ status: 'complete', finishedAt: asked });
   });
 
   it('keeps every state and records why when GitHub refuses the App token', async () => {
