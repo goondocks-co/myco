@@ -39,7 +39,7 @@ import { admitMemberServerUrl } from './server-url.js';
 import { recordedOwners, waitsForAnother, type Login, type Owner } from './session-owner.js';
 import { adoptPendingTranscript } from './transcript-routing.js';
 import { isRoutedSpoolNamespace } from './routing.js';
-import { rootKeyMatches, rootKeysFor } from './auto-join.js';
+import { rootKeyMatches, rootKeyFor, rootKeysFor } from './auto-join.js';
 import { fromAnother, keptForAnother, sameRemote, sendsTo, type HeldFrom } from './git-folders.js';
 
 export const PENDING_DIRNAME = 'pending';
@@ -605,7 +605,7 @@ export function attemptHeldMigrationForCapture<T>(move: () => T): T | undefined 
 /** A joined repository sends new capture to its live spool even while an older held journal waits for recovery. Not that of a hook which began in the repository before it. */
 function connectedSpool(repo: HeldRepository, opts: { mycoHome: string; login: Login }): MemberSpool | null {
   const entry = readRegistryEntry(repo.root, opts.mycoHome);
-  if (entry === null || repo.serverUrl === undefined || deploymentUrl(entry.serverUrl) !== normalizedServerUrl(repo.serverUrl) || fromAnother(repo.from, repo.root)) return null;
+  if (entry === null || repo.serverUrl === undefined || deploymentUrl(entry.serverUrl) !== normalizedServerUrl(repo.serverUrl) || !sendsTo(repo.from, entry.projectId, opts.mycoHome)) return null;
   return new MemberSpool(entry, { mycoHome: opts.mycoHome, login: opts.login });
 }
 
@@ -921,7 +921,7 @@ const ofAnother = (meta: PendingMeta, mycoHome: string): boolean => fromAnother(
 
 /** Whether what waits for the folder at `root`, on any Deployment, is of a repository that was there before the one there now. */
 export function heldForEarlier(root: string, mycoHome: string): boolean {
-  try { return rootKeysFor(root, mycoHome).some((key) => pendingPathsFor(key, mycoHome).some((dir) => fromAnother(readMeta(dir)?.from, root))); }
+  try { return pendingPathsFor(rootKeyFor(root, mycoHome), mycoHome).some((dir) => fromAnother(readMeta(dir)?.from, root)); }
   catch { return false; /* what cannot be read is reported by whoever needs it, and capture goes on */ }
 }
 
@@ -977,12 +977,14 @@ function destinationOf(into: MemberSpool): MemberRoutingIdentity {
   return into.routing;
 }
 
-/** Replay all held keys naming this repository on its pinned Deployment. What came from another one stays; where `parting`, the connection is still that of the one before. */
-export function flushPendingForRoot(root: string, into: MemberSpool, opts: { mycoHome: string; now: number; deadline?: number; parting?: true }): number {
-  if (Date.now() >= (opts.deadline ?? Number.POSITIVE_INFINITY)) return 0;
+const outOfTime = ({ deadline }: { deadline?: number }): boolean => deadline !== undefined && Date.now() >= deadline;
+
+/** Replay all held keys naming this repository on its pinned Deployment. What came from a repository that does not send there stays. */
+export function flushPendingForRoot(root: string, into: MemberSpool, opts: { mycoHome: string; now: number; deadline?: number }): number {
+  if (outOfTime(opts)) return 0;
   const { serverUrl, projectId } = destinationOf(into);
   return withPendingForRoot(root, serverUrl, opts.mycoHome, (rootKey, _dir, { from }) =>
-    Date.now() >= (opts.deadline ?? Number.POSITIVE_INFINITY) || (opts.parting ? !sendsTo(from, projectId, opts.mycoHome) : fromAnother(from, root)) ? 0 : moveHeld(rootKey, into, opts)).reduce((sum, count) => sum + count, 0);
+    outOfTime(opts) || !sendsTo(from, projectId, opts.mycoHome) ? 0 : moveHeld(rootKey, into, opts)).reduce((sum, count) => sum + count, 0);
 }
 
 interface HeldIdentityProof {
@@ -995,7 +997,7 @@ interface HeldIdentityProof {
 function pendingDirectoryStamp(parent: string): string | null {
   try {
     const stat = fs.lstatSync(parent, { bigint: true });
-    if (!stat.isDirectory()) throw new Error('Pending capture namespace is not a directory');
+    if (!stat.isDirectory()) notADirectory(parent);
     return [stat.dev, stat.ino, stat.mtimeNs, stat.ctimeNs].join(':');
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT' && pathIsAbsent(parent)) return null;
@@ -1066,7 +1068,7 @@ export function heldKeysForRoot(root: string, at: string, home: string): string[
 /** Read held receipts from every validated key naming this repository and Deployment. */
 export function heldSessionStates(root: string, route: MemberRoutingIdentity, sessionId: string, mycoHome: string): SourceSessionState[] {
   return withPendingForRoot(root, route.serverUrl, mycoHome, (_rootKey, dir, { from }) => {
-    if (fromAnother(from, root)) return [];
+    if (!sendsTo(from, route.projectId, mycoHome)) return [];
     const result = readSourceStateForMove(dir, sessionId, 'take');
     if (result.ok) return result.found ? [result.state] : [];
     process.stderr.write(`[myco] member: pending receipts ${sessionId} ${result.reason} — kept for helper retry\n`);
@@ -1081,7 +1083,7 @@ export function heldSessionStates(root: string, route: MemberRoutingIdentity, se
  * How many records moved.
  */
 export function flushPending(rootKey: string, into: MemberSpool, opts: { mycoHome: string; now: number; deadline?: number }): number {
-  if (Date.now() >= (opts.deadline ?? Number.POSITIVE_INFINITY)) return 0;
+  if (outOfTime(opts)) return 0;
   ensureMemberDir(pendingRoot(opts.mycoHome), opts.mycoHome);
   const taken = LifecycleLock.acquire(path.join(pendingRoot(opts.mycoHome), `.${rootKey}.lock`), { command: 'myco member held migration' });
   if (!taken.acquired) return 0;
@@ -1106,7 +1108,7 @@ export function moveHeld(rootKey: string, into: MemberSpool, opts: { mycoHome: s
   let blocked = false;
   const journalSessions = new Set(held.sessionIds());
   for (const sessionId of new Set([...journalSessions, ...held.stateSessionIds()])) {
-    if (Date.now() >= (opts.deadline ?? Number.POSITIVE_INFINITY)) {
+    if (outOfTime(opts)) {
       blocked = true;
       break;
     }

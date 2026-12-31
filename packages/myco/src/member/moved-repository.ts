@@ -98,7 +98,7 @@ export function connectionAfterMove(root: string, mycoHome: string, now: number)
  * after a stop, still finds it to be made.
  */
 function endBefore(root: string, entry: RegistryEntry | null, mycoHome: string, now: number): void {
-  try { if (entry !== null) flushHeldCapture(root, entry, { mycoHome, now, deadline: Date.now() + HELD_MOVE_MS, parting: true }); } catch { /* it ends unsent, as that of a folder that is gone */ }
+  try { if (entry !== null) flushHeldCapture(root, entry, { mycoHome, now, deadline: Date.now() + HELD_MOVE_MS }); } catch { /* it ends unsent, as that of a folder that is gone */ }
   const keys = rootKeysFor(root, mycoHome);
   if (entry !== null) disconnectRootBindings(root, mycoHome);
   for (const key of keys) {

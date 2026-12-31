@@ -165,15 +165,20 @@ function sameName(name: string): string {
 /** Whether two noted remotes name one repository on a host that takes any case, or more than one address, for it. */
 export const sameRemote = (one: string | null | undefined, other: string | null | undefined): boolean => !!one && !!other && sameName(one) === sameName(other);
 
-/**
- * Whether `from` is another repository than the one at `root` now. One with a changed remote is not, nor is a new clone.
- * Where their remotes do not tell, as with none, a git folder with another file number is another repository: not every
- * disk keeps the instant one was made.
- */
+/** Whether `from` is another repository than the one at `root` now. */
 export function fromAnother(from: HeldFrom | undefined, root: string): boolean {
   const id = gitFolderId(root);
-  if (!from || id === null || id === from.id) return false;
-  const remote = remoteOf(root), was = from.remote && sameName(from.remote);
+  return !!from && id !== null && another(from, id, remoteOf(root));
+}
+
+/**
+ * Whether `from` is another repository than the one of git folder `id` and `remote`. One with a changed remote is not,
+ * nor is a new clone. Where their remotes do not tell, as with none, a git folder with another file number is another
+ * repository: not every disk keeps the instant one was made.
+ */
+function another(from: HeldFrom, id: string, remote: string | null | undefined): boolean {
+  if (id === from.id) return false;
+  const was = from.remote && sameName(from.remote);
   return remote !== undefined && was !== undefined && (remote || was) ? !mayBeSame(was, remote) : from.id !== null && !id.startsWith(from.id.replace(/\d*$/, ''));
 }
 
@@ -183,9 +188,18 @@ export function decisionOf(id: string, mycoHome: string): FolderDecision | 'unav
   return noted === null ? 'unavailable' : noted.folders[id] ?? null;
 }
 
-/** Whether `from` is a repository that was decided to send to the Project, or a clone of one, or does not say. */
+/**
+ * Whether what is held `from` a repository goes to the Project: where that was decided for the repository itself, or,
+ * with nothing decided for it, for one that may be the same. Also where nothing says, but not while the record cannot be read.
+ */
 export function sendsTo(from: HeldFrom | undefined, projectId: string, mycoHome: string): boolean {
-  return !from?.id || Object.entries(readNoted(mycoHome)?.folders ?? {}).some(([id, one]) => one.projectId === projectId && (id === from.id || sameRemote(one.remote, from.remote)));
+  const folders = readNoted(mycoHome)?.folders;
+  if (!from || !folders) return !from;
+  const sends = (one: Noted): boolean => !one.left && one.projectId === projectId;
+  const own = folders[from.id!];
+  if (own) return sends(own);
+  const there = Object.entries(folders).filter(([, one]) => sends(one));
+  return !there[0] || there.some(([id, one]) => !another(from, id, one.remote));
 }
 
 /** Whether two remotes may name one repository. A host without a dot is a name from someone's own SSH or git settings, for any host. */

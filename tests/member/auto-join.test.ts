@@ -1104,8 +1104,25 @@ describe('another repository in the folder of a connected one', () => {
     fs.mkdirSync(path.dirname(states), { recursive: true });
     fs.rmSync(states, { recursive: true, force: true });
     fs.writeFileSync(states, '');
-    await prompt(root, 'sess-new');
+    await prompt(root, 'sess-old');
     expect(listPending({ mycoHome, now: Date.now() })).toMatchObject([{ sessions: 1 }]);
+    fs.rmSync(root, { recursive: true });
+    repository(repos(), 'work', 'https://github.com/me/diary.git');
+    await prompt(root, 'sess-new');
+    fs.rmSync(states);
+    await prompt(root, 'sess-new');
+    await join(['--root', root]);
+    expect([sentTo('sess-new'), sentTo('sess-old')]).toEqual([[project(root)!], []]);
+  });
+
+  it('sends nothing that is held for one that is left where it was moved to, also with a new clone of it connected in its place', async () => {
+    const root = repository(repos(), 'work', 'https://github.com/acme/work.git'), away = path.join(repos(), 'away');
+    await prompt(root, 'sess-old');
+    fs.renameSync(root, away);
+    await runMemberCli(['leave', '--root', away], { mycoHome, cwd: base, fetch: rig.fetch, stdout: () => {}, stderr: () => {} });
+    connect(repository(repos(), 'work', 'https://github.com/acme/work.git'));
+    await prompt(root, 'sess-new');
+    expect([sentTo('sess-new'), sentTo('sess-old')]).toEqual([[TEST_PROJECT_ID], []]);
   });
 
   it('sends to its Project nothing that is held for the one before it, also once a third one is there', async () => {
@@ -1132,7 +1149,7 @@ describe('another repository in the folder of a connected one', () => {
     expect([project(root), sentTo('sess-new'), sentTo('sess-old')]).toEqual([TEST_PROJECT_ID, [TEST_PROJECT_ID], []]);
   });
 
-  it('gives one that is connected nothing of a hook that began in the one before it', async () => {
+  it.each(['is there', 'is gone again'])('gives one that is connected and %s nothing of a hook that began in the one before it', async (which) => {
     const root = repository(repos(), 'work', 'https://github.com/acme/work.git');
     const hold = autoJoinHold({ root, hookName: 'stop', agent: 'claude-code', sessionId: 'sess-late', mycoHome, now: Date.now(), later: () => {}, spawn });
     if (hold === null || hold === 'left' || hold.spool === null) throw new Error('the repository held nothing');
@@ -1140,7 +1157,9 @@ describe('another repository in the folder of a connected one', () => {
     fs.rmSync(root, { recursive: true });
     repository(repos(), 'work', 'https://github.com/me/diary.git');
     connect(root);
+    if (which === 'is gone again') fs.renameSync(root, path.join(base, 'aside'));
     appendPending(hold.repo, 'sess-late', [event], undefined, { mycoHome, now: Date.now(), login: { memberId: `mem_${TEST_MACHINE_ID}` } });
+    if (which === 'is gone again') fs.renameSync(path.join(base, 'aside'), root);
     await prompt(root, 'sess-own');
     expect([sentTo('sess-own'), sentTo('sess-late')]).toEqual([[TEST_PROJECT_ID], []]);
     expect(listPending({ mycoHome, now: Date.now() })).toMatchObject([{ sessions: 1 }]);
