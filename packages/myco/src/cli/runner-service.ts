@@ -272,7 +272,7 @@ export async function runRunnerService(verb: 'install' | 'status' | 'doctor' | '
       const state = workerServiceStatus(target, options);
       const stalled = removed === undefined && record?.removed !== true && state.running && contactStalled(record?.lastContactAt, (deps.now ?? Date.now)());
       const updating = state.running && update.hasLiveDownload();
-      const service = updating ? `updating (${updateStatus.updateState?.reason ?? 'applying release'})` : stalled ? `stalled since ${new Date(record!.lastContactAt!).toISOString()}; restart it with myco runner install --server ${url}` : !state.installed ? 'not installed' : !state.loaded ? 'installed, not loaded' : !state.running ? 'installed, not running' : 'running at login';
+      const service = updating ? `updating (${updateStatus.updateState?.reason ?? 'applying release'})` : stalled ? `stalled since ${new Date(record!.lastContactAt!).toISOString()}; restart it with myco runner install --server ${url}` : !state.installed ? 'not installed' : state.unread ? 'installed; whether it runs is not known' : !state.loaded ? 'installed, not loaded' : !state.running ? 'installed, not running' : 'running at login';
       out(`  runner service: ${service}${state.detail === undefined ? '' : ` (${state.detail})`}`);
       const blocked = await runnerExecutionRefusal(scoped);
       if (blocked !== null) out(`  execution refused: ${blocked}`);
