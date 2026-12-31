@@ -8,7 +8,7 @@ import { binarySha256, placeExecutable, readyExecutable } from '../install/place
 import { serverProgramPath, serverProgramRoot } from '../paths/server-program.js';
 import { atomicWriteFileSync } from '../utils/atomic-write.js';
 import { getPluginVersion } from '../version.js';
-import { assertInstalledBinary, defaultSpec, installedServiceProgram, POWERSHELL_READ_TIMEOUT_MS, platformRunner, statusOfService, type ServiceOptions, type ServiceSpec } from './service.js';
+import { assertInstalledBinary, defaultSpec, installedServiceProgram, POWERSHELL_READ_TIMEOUT_MS, platformRunner, ServiceUnread, statusOfService, type ServiceOptions, type ServiceSpec } from './service.js';
 
 const pin = z.object({ release: servingName, owner: z.string().min(1) });
 const pinFile = (home: string) => path.join(serverProgramRoot(home, 'local'), 'program.json');
@@ -64,7 +64,9 @@ export function ensureLocalProgram(spec: ServiceSpec, service: ServiceOptions = 
   const reuse = exists && (requested ? binarySha256(program) === binarySha256(source) : installed);
   if (!reuse) {
     if (release !== servingRelease(getPluginVersion())) throw new Error('Restore the selected server release with myco server update --target local.');
-    if (exists && installedServiceProgram(spec, service) === program && statusOfService(spec, service).running) {
+    const serving = exists && installedServiceProgram(spec, service) === program ? statusOfService(spec, service) : undefined;
+    if (serving?.unread) throw new ServiceUnread(`Whether the server is running could not be read: ${serving.detail}. Try again.`);
+    if (serving?.running) {
       throw new Error('The active service program differs from the selected copy. Run myco server uninstall --target local to stop the service and keep its data, then run myco server update --target local.');
     }
     assertInstalledBinary(source, platform);

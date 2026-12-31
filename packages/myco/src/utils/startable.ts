@@ -29,14 +29,17 @@ export function programNamedBy(file: string): string {
   return program;
 }
 
-/** Why the agent found at `file` can't be started, or null where it can, for a process with other work to do. */
+/** Why the agent found at `file` can't be started, or null where it can, for a process with other work to do. Throws where it was not read in time, which says nothing of the agent. */
 export async function startRefusal(file: string, signal: AbortSignal): Promise<string | null> {
   if (!COMMAND_FILE.test(file)) return null;
   return abortable(signal, async () => {
     const program = namedIn(file, await fs.promises.readFile(file, { encoding: 'utf8', signal }));
     const there = program !== undefined && await fs.promises.access(program).then(() => true, () => false);
     return there ? null : cannotTell(file);
-  }).catch((error: unknown) => `Myco can't read ${file}, which starts the agent: ${error instanceof Error ? error.message : String(error)}`);
+  }).catch((error: unknown) => {
+    if (signal.aborted) throw error;
+    return `Myco can't read ${file}, which starts the agent: ${error instanceof Error ? error.message : String(error)}`;
+  });
 }
 
 /** `command` and `args` as this platform can start them. */

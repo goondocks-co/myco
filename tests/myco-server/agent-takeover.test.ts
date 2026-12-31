@@ -97,4 +97,8 @@ it('offers no agent whose Windows command file does not say what it starts, what
   }
   const reasons = Object.fromEntries((await offers()).map(({ id, unavailableReason, signInFailure }) => [id, unavailableReason && signInFailure?.hint]));
   expect(reasons).toEqual({ 'claude-code': expect.stringContaining('claude.cmd'), codex: expect.stringContaining('unreadable'), opencode: undefined });
+  // A read that ends before its answer says nothing of the agent.
+  const [late] = await detectHarnessesAsync(['opencode'], AbortSignal.abort(), { credentialBytes: true, find: async (binary) => join(bin, `${binary}.cmd`) });
+  expect(late).toMatchObject({ installed: true, authenticated: false, error: expect.any(String) });
+  expect(late!.unavailableReason).toBeUndefined();
 });
