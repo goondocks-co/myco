@@ -184,7 +184,6 @@ export const SERVER_JOBS: readonly ServerJob[] = [
     name: STAGING_RETENTION_JOB,
     affects: 'backups',
     runsThrough: 'sleep',
-    housekeeping: true,
     wake: 'clock',
     converges: 'a Deployment keeps the newest complete stagings its "Full recovery copies to keep" setting names and the newest failed one, and holds the staged payload of no other settled attempt: every file of each released staging is gone from the staging store, and each attempt keeps a tombstone carrying its hold token, its start and its refusal so a settled token still admits nothing and the cadence still reads its own history. Nothing advancing, nothing resting unconfirmed, nothing downloaded-only and nothing carrying a hold this Deployment holds open is ever released, and a store that refuses a delete leaves the staging and its cursors for the next pass',
   },
