@@ -140,7 +140,8 @@ export async function runRunnerUpdateHelper(file: string, deps: RunnerUpdateHelp
   const resume = async (): Promise<void> => {
     if (await stopped(tx.serviceSpec, tx.platform) === false) return;
     const resumed = await restart('restore');
-    if (!resumed.running && !resumed.unread) throw new Error(resumed.detail ?? 'original runner service did not restart');
+    // Not known to run, the update stays open: the runner, once it starts, or this helper at the next boot ends it.
+    if (!resumed.running) throw new Error(resumed.detail ?? 'original runner service did not restart');
   };
   const previousPublication = path.join(path.dirname(tx.binaryPath), tx.platform === 'win32' ? 'myco.prev.exe' : 'myco.prev');
   const pending = pendingBinaryPublication(tx.home, tx.binaryPath, previousPublication);
@@ -189,7 +190,7 @@ export async function runRunnerUpdateHelper(file: string, deps: RunnerUpdateHelp
     });
     restoreInstallMarker(tx.home, tx.installMarker);
     const restored = await restart('restore');
-    if (!restored.running && !restored.unread) throw new Error(restored.detail ?? 'restored runner service did not start');
+    if (!restored.running) throw new Error(restored.detail ?? 'restored runner service did not start');
     finish(tx, result, reason, now());
     releaseInstallation();
     cleanup();

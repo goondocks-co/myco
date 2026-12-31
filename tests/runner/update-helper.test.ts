@@ -11,7 +11,7 @@ import { placeExecutable } from '../../packages/myco/src/install/place-binary.js
 import { readWindowsAction } from '@myco/runtime/windows-task.js';
 import { workerServiceSpec } from '@myco/runner/service.js';
 import { recordingPlatform } from '../helpers/fake-service-manager.js';
-import { servicePaths, serviceOutput, ServiceUnread, type ServiceSpec } from '../../packages/myco/src/server/service.js';
+import { servicePaths, serviceOutput, type ServiceSpec } from '../../packages/myco/src/server/service.js';
 import { updateBinary } from '@myco/upgrade/guarded-binary.js';
 import { runnerProgramVersion } from '@myco/runner/program.js';
 
@@ -59,6 +59,24 @@ function fixture(label: string) {
   };
   return { home, binaryPath, previous, target, tx, deps, get time() { return time; },
     get stops() { return stops; }, get starts() { return starts; }, setRunning(value: boolean) { running = value; } };
+}
+
+/** A running runner task as an earlier release registered it, on a recorded Windows. */
+function legacyTask(f: ReturnType<typeof fixture>) {
+  const manager = recordingPlatform();
+  const spec = workerServiceSpec({ platform: 'win32', home: f.home, mycoHome: f.home, serverUrl, binaryPath: f.binaryPath, executor: 'runner' }, []);
+  const paths = servicePaths(spec, 'win32');
+  fs.mkdirSync(path.dirname(paths.unitFile), { recursive: true });
+  const legacy = '<Task xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task"><Actions><Exec><Command>cmd.exe</Command>' +
+    '<Arguments>/c "set "PATH=/tools;%PATH%" &amp;&amp; set "MYCO_HOME=' + f.home + '" &amp;&amp; "' + f.binaryPath +
+    '" runner run --server ' + serverUrl + ' &gt;&gt; /logs/out 2&gt;&gt; /logs/err"</Arguments></Exec></Actions></Task>';
+  fs.writeFileSync(paths.unitFile, legacy);
+  manager.runner('schtasks', ['/Create', '/TN', spec.unit.unitName, '/XML', paths.unitFile]);
+  manager.runner('schtasks', ['/Run', '/TN', spec.unit.unitName]);
+  delete f.deps.start;
+  delete f.deps.stop;
+  delete f.deps.stopped;
+  return { manager, spec, legacy };
 }
 
 describe('runner update helper', () => {
@@ -202,14 +220,18 @@ it.each(['waiting', 'rollback', 'handed over'] as const)('with a service manager
 });
 
 it('leaves a changed Windows task in place where nothing says whether it came up', async () => {
-  const f = fixture('task-unread');
+  const f = fixture('task-unread'), { manager, spec } = legacyTask(f);
+  let started = false;
+  f.deps.runner = (command, args) => {
+    const answer = manager.runner(command, args);
+    if (args[0] === '/Run') started = true;
+    return started && command === 'powershell.exe' ? { status: null, error: new Error('ETIMEDOUT') } : answer;
+  };
   const { installMarker: _marker, ...rest } = f.tx;
-  withRunnerUpdateState(f.home, state => { state.transaction = { ...rest, taskOnly: true, platform: 'win32', toVersion: from }; });
-  let starts = 0;
-  f.deps.stopped = () => { if (starts > 0) throw new ServiceUnread('ETIMEDOUT'); return true; };
-  f.deps.start = () => { starts++; return { unitFile: 'fixture', loaded: false, running: false, unread: true, changed: true }; };
+  withRunnerUpdateState(f.home, state => { state.transaction = { ...rest, serviceSpec: spec, taskOnly: true, platform: 'win32', toVersion: from }; });
   await runRunnerUpdateHelper(runnerUpdateStatePath(f.home), f.deps);
-  expect(starts).toBe(1);
+  expect(readWindowsAction(serviceOutput(manager.runner('schtasks', ['/Query', '/TN', spec.unit.unitName, '/XML'])))).toMatchObject({ role: 'runner', legacy: false });
+  expect(manager.running.has(spec.unit.unitName)).toBe(true);
   expect(readRunnerUpdateState(f.home).lastResults?.[serverUrl]).toBeUndefined();
 });
 
@@ -240,19 +262,7 @@ it('waits for a held Windows executable owner and stops its service before local
   const candidate = path.join(f.home, 'runner', 'candidates', slot, 'myco.exe');
   fs.mkdirSync(path.dirname(candidate), { recursive: true });
   fs.writeFileSync(candidate, `#!/bin/sh\nprintf '%s\\n' '${version}'\n`, { mode: 0o755 });
-  const manager = recordingPlatform();
-  const spec = workerServiceSpec({ platform: 'win32', home: f.home, mycoHome: f.home, serverUrl, binaryPath: f.binaryPath, executor: 'runner' }, []);
-  const paths = servicePaths(spec, 'win32');
-  fs.mkdirSync(path.dirname(paths.unitFile), { recursive: true });
-  const legacy = '<Task xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task"><Actions><Exec><Command>cmd.exe</Command>' +
-    '<Arguments>/c "set "PATH=/tools;%PATH%" &amp;&amp; set "MYCO_HOME=' + f.home + '" &amp;&amp; "' + f.binaryPath +
-    '" runner run --server ' + serverUrl + ' &gt;&gt; /logs/out 2&gt;&gt; /logs/err"</Arguments></Exec></Actions></Task>';
-  fs.writeFileSync(paths.unitFile, legacy);
-  manager.runner('schtasks', ['/Create', '/TN', spec.unit.unitName, '/XML', paths.unitFile]);
-  manager.runner('schtasks', ['/Run', '/TN', spec.unit.unitName]);
-  delete f.deps.start;
-  delete f.deps.stop;
-  delete f.deps.stopped;
+  const { manager, spec, legacy } = legacyTask(f);
   // After the new program is placed, one state read before its start and one after it go unanswered.
   let silent = false;
   f.deps.runner = (command, args) => {
