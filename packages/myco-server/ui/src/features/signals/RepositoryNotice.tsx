@@ -9,7 +9,7 @@ export function RepositoryNotice({ projectId, projectName, now }: {
   projectId: string | null; projectName: (id: string) => string | null; now: number;
 }) {
   const admin = useIsAdmin();
-  const query = useSignals({ enabled: admin && projectId !== null, projectId: projectId ?? undefined });
+  const query = useSignals({ enabled: admin && projectId !== null, of: { projectId: projectId ?? '' } });
   if (!admin || projectId === null) return null;
   const items = listedSignals(query.data);
   if (items.length === 0) return null;

@@ -124,7 +124,7 @@ describe('Server updates on Health', () => {
     let held: (() => Response) | null = null;
     const { client, asked } = health(() => serverUpdate(NOW), () => new Response(null, { status: 404 }), () => held?.() ?? null);
     const updates = await part();
-    const signals = () => client.getQueryState(['signals']);
+    const signals = () => client.getQueryState(['signals', 'server']);
     await waitFor(() => expect(signals()?.status).toBe('success'));
     held = UPDATING;
     asked.length = 0;

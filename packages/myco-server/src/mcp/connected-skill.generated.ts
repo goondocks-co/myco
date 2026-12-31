@@ -155,8 +155,8 @@ export const CONNECTED_SKILL = {
     },
     {
       "path": "references/tools.md",
-      "size": 8895,
-      "digest": "sha256:f512fe9897241e663ec6c3736e05c8caaa3995d5f4ac603d01eea229cbc5336c",
+      "size": 8947,
+      "digest": "sha256:f951a9c22e21dd79e627930e22e4e01642938b830cc3488c9c741b310a9d433a",
       "lines": [
         "# The Myco tool surface",
         "",
@@ -186,7 +186,7 @@ export const CONNECTED_SKILL = {
         "| `decision_models` | for an admin, which decision model answers yes-or-no questions, why, and what text each one is sent |",
         "| `server_update` | administrators only: the release this server runs, its channel, whether it updates itself, the newest release seen, when its machine last looked for one and what it found, whether a look is waiting, the last request and how many jobs are running |",
         "| `agents` | administrators only: who does Myco's own work, in order, with each login by name and never its value, how each stands on each runner and why, what waits, and what moved to a later agent or stopped. The list is changed on the dashboard, under Settings → Agents |",
-        "| `signals` | administrators only: what on the server needs a person and which step ends it, what Myco is repairing by itself, and what is only worth knowing; `unavailable` names the checks that could not be read |",
+        "| `signals` | what needs the person who asks and which step ends it (on the server for an administrator, on their own machines for anyone else), what Myco is repairing by itself, and what is only worth knowing; `unavailable` names the checks that could not be read |",
         "",
         "`instructions` is the one to reach for. It is also how you learn the project id to pass as `project` on a write.",
         "",

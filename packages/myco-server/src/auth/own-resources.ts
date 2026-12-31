@@ -9,6 +9,8 @@ import { deploymentSettings } from '../core/deployment-settings.js';
 import { recordProvisionedHarnessReport } from '../core/harness-health.js';
 import { readClaimedMachineSettings, resetMachineLeaf, setMachineLeaf } from '../core/machine-settings.js';
 import { repositoryReports, uncapturedRepositories } from '../core/repository-placement.js';
+import { readOwnSignals } from '../core/signals/answer.js';
+import { decide, readDecisions, undo } from '../core/signals/decisions.js';
 import { credentialActivity, listCredentials } from '../read/credentials.js';
 import { listMachines, machineActivity, machineSummary, type MachineRow, type MachineScope } from '../read/machines.js';
 import type { AdmittedProjects } from '../read/scope.js';
@@ -29,6 +31,8 @@ export interface OwnActor {
   /** The machines and credentials a list may hold for this member. */
   machines: MachineScope;
   credentials: () => { memberId?: string; excludedMemberId?: string };
+  /** The dashboard's address, for what a decision starts. */
+  origin: string;
   /** Whether this member may stop the credentials of a machine `claimant` holds. */
   canStop: (claimant: string) => boolean;
 }
@@ -54,6 +58,11 @@ export const ownResources = {
   },
   /** The repositories the member's own machines could not capture: an administrator's are theirs alone too, as only a machine's member can act on one. */
   uncaptured: ({ env, memberId, now, admitted }: OwnActor, ask: { cursor?: string; standing?: string }) => uncapturedRepositories({ db: env.db, memberId, now, admitted }, ask),
+  /** What is not as it should be on the member's own machines, what they decided about it, and deciding it: an administrator's are theirs alone here too. */
+  signals: ({ env, memberId, now }: OwnActor) => readOwnSignals(env, memberId, now),
+  signalDecisions: ({ env, memberId, now, target }: OwnActor) => readDecisions(env, null, now, { memberId, machineId: target() }),
+  decideSignal: ({ env, memberId, origin, now, target }: OwnActor, asked: Parameters<typeof decide>[1]) => decide({ env, scope: null, memberId, origin, now }, asked, { machineId: target() }),
+  undoDecision: ({ env, memberId, origin, now, target }: OwnActor, { id }: { id: string }) => undo({ env, scope: null, memberId, origin, now }, id, { machineId: target() }),
   machineActivity: ({ env, target, machines, admitted }: OwnActor, ask: PageAsk) => machineActivity(env.db, target(), machines, admitted, ask),
   stopMachine: ({ env, memberId, target, now }: OwnActor) => revokeMachineCredentialsAsMember(env.db, memberId, target(), now),
   /** The name the machine took, or null when it is no longer this member's to name. */

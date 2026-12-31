@@ -17,7 +17,7 @@ import { signalsContract } from '@goondocks/myco-shared/signals-contract';
 import { decisionContract, savedDecisionsContract } from '@goondocks/myco-shared/decision-contract';
 import { storageContract } from '@goondocks/myco-shared/storage-contract';
 import { NO_OP, UNSERVED_OPS, type ServedTool } from '../core/tool-catalogue.js';
-import { administratorTool, projectChange, projectsTool, projectTool, type ToolOperation } from '../auth/operation-handler.js';
+import { administratorTool, signalsTool, projectChange, projectsTool, projectTool, type ToolOperation } from '../auth/operation-handler.js';
 import type { ToolChangeName } from '../core/tool-changes.js';
 import { handleAgent } from './tools/agent.js';
 import { handleCortexCanopyMap, handleCortexInstructions, handleCortexPromptPreview, projectsActivity } from './tools/cortex.js';
@@ -89,7 +89,7 @@ export const TOOL_REGISTRY: Record<ServedTool, ToolEntry> = {
       server_update: summary('serverUpdate', serverUpdateContract),
       storage: summary('storage', storageContract),
       agents: summary('agents', agentsListContract),
-      signals: summary('signals', signalsContract),
+      signals: operated(signalsTool(toolPolicy({ kind: 'server', selector: 'requireTenancy' }, 'settings', 'read', ['member']), { inputSchema: signalsContract.options, answerSchema: signalsContract.answer })),
       decision_models: summary('decisionState', decisionContract),
       decisions: summary('decisions', { options: decisionContract.options, answer: savedDecisionsContract }),
       ...notServed('myco_cortex'),

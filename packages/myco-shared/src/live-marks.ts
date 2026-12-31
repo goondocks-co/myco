@@ -5,14 +5,16 @@
  */
 
 /** What moves the heartbeat reports, and a read can follow. */
-export const MARKS = ['runs', 'sessions', 'knowledge', 'recovery', 'fleet', 'attention', 'updates'] as const;
+export const MARKS = ['runs', 'sessions', 'knowledge', 'recovery', 'fleet', 'attention', 'updates', 'mine'] as const;
 export type Mark = (typeof MARKS)[number];
 
 /** The marks of what an administrator alone reads; any other reader's heartbeat leaves them out. */
 type ServerMark = 'recovery' | 'attention' | 'updates';
+/** The mark of the reader's own machines, left out where it is read for nobody. */
+type OwnMark = 'mine';
 
 /** The heartbeat's marks: each moves when what it names changes in the Projects its reader may see. */
-export type Marks = Record<Exclude<Mark, ServerMark>, string> & Partial<Record<ServerMark, string>>;
+export type Marks = Record<Exclude<Mark, ServerMark | OwnMark>, string> & Partial<Record<ServerMark | OwnMark, string>>;
 
 /** The header every read the dashboard makes on its own carries; the server leaves no activity stamp for it. */
 export const AUTOMATIC_HEADER = 'x-myco-automatic';

@@ -5,6 +5,7 @@ import { machinePath, PEOPLE_SETTINGS_PATH, SETTINGS_PATH } from '../../../route
 import { AdminPage, useAnchorScroll } from '../AdminFrame';
 import type { Machine } from '../machines';
 import { useMemberNames } from '../members';
+import { Decisions } from '../../signals/Decisions';
 import { CapturePart } from './CapturePart';
 import { CurrentPart } from './CurrentPart';
 import { useMachineClaim, useRunnersOn } from './reads';
@@ -93,6 +94,7 @@ function MachineView({ claim: claimRead, runners: runnersRead }: { claim: ClaimR
         </div>
       </Card>
       {working ? <>{work}{capture}</> : <>{capture}{work}</>}
+      {claim !== null && claim.machineId !== null && claim.memberId === viewerId && <Decisions machineId={claim.machineId} projectName={() => null} now={Date.now()} />}
       <CurrentPart claim={claim} runners={runners} viewerId={viewerId} />
       <StopCapturePart claim={claim} runnersContinue={live.map((runner) => runner.name)} />
     </AdminPage>

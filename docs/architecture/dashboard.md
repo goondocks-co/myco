@@ -16,7 +16,7 @@ spreading `live(...)` into its options; `usePaged` takes the same declaration as
 
 | Freshness | Use it for | What it costs |
 |---|---|---|
-| `{ follows: ['runs' \| 'sessions' \| 'knowledge' \| 'recovery' \| 'fleet' \| 'attention' \| 'updates'] }` | Any read that shows what is happening now: Today, Myco's work, the session list, Knowledge's spores and plans, backups and automatic recovery, status, Needs you, runners | Re-read only when the heartbeat says that mark moved. Never by the clock. |
+| `{ follows: ['runs' \| 'sessions' \| 'knowledge' \| 'recovery' \| 'fleet' \| 'attention' \| 'updates' \| 'mine'] }` | Any read that shows what is happening now: Today, Myco's work, the session list, Knowledge's spores and plans, backups and automatic recovery, status, Needs you, runners | Re-read only when the heartbeat says that mark moved. Never by the clock. |
 | `{ follows, until: (data) => instant }` | A read that also goes stale by time alone: the live sessions group, whose first session falls quiet at the `liveUntil` the server sent for it | As `follows`, and once more at `until`, captured or not. |
 | `{ whileMoving: (data) => boolean }` | One read of work in motion: a running run, an embedding switch, or KPI historical measurement in the building state | Every `MOVING_MS` (10 s) while its own answer says it moves. `quick` is every `QUICK_MS` (2 s), for a check a person just asked for. |
 | `'heavy'` | An aggregate read that waits for a person to request another observation | Read once when shown. No clock, no tab-return refetch, no heartbeat. Only a person asks again. |
@@ -33,6 +33,7 @@ the shell, for the page's scope: the project in the path, or every project. It i
 - `fleet` moves when a runner comes, goes, pauses, takes a run or reports another release. For an administrator it also moves when any machine reports another release, through one revision the report itself advances, so the heartbeat reads no machine for it.
 - `attention` moves when a signal no other mark covers appears or clears.
 - `updates` moves when a server update is asked for, moves or ends, a look for a release is asked for or made, a release is seen, or the channel or automatic switch changes, and at most every ten minutes for the operator machine's contact. An administrator's alone, as `recovery` and `attention` are.
+- `mine` moves when one of the reader's own machines reports its agents, or when they claim or give up a machine.
 
 When a mark moves, `LiveRefresh` invalidates only the open queries that follow it.
 
@@ -115,7 +116,11 @@ The types refuse a kind that lacks any of the three. A declaration also says whe
 altogether (`stops`), which is what makes a Health line answer No, and may say what is open for one Project
 (`checkProject`), which that Project’s own pages then show. Open signals are read from current state and never stored.
 Its `about` names the facts that tell one signal of a kind from another, and that name is its key.
-An administrator's agent reads the same answer with `myco_cortex` op `signals`, and `myco doctor` names what needs a person.
+A person's agent reads the same answer with `myco_cortex` op `signals`, and `myco doctor` names what needs them.
+
+A signal about somebody's machine is that person's (`whose`): only they are asked about it and only they decide, at
+`GET /api/signals/mine` and `/api/machines/{machineId}/signals/decisions`. An administrator is told of it on Health.
+Every other signal is the administrators'.
 
 A repair is run, spaced and counted by the part of Myco that owns it. The declaration says only how far it has come and when
 it is handed over: after a number of tries (`tries`, `upTo`), after a time since the first (`since`, `lastsMs`), or never

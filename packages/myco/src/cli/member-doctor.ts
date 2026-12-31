@@ -273,7 +273,7 @@ function settingsFolderNotes(agents: readonly string[], mycoHome: string, record
 /** How a server says these are not for this caller: the operation is an administrator's, or newer than the server. */
 const SIGNALS_NOT_SERVED: readonly unknown[] = ['unknown_tool', 'invalid_input'];
 
-/** What an administrator is told of the server itself: whether anything there needs a person. Anyone else, and an older server, is told nothing. */
+/** Whether anything needs the person: on the server for an administrator, on their own machines for anyone else. A server that does not tell them is not mentioned. */
 async function serverSignals(deployment: DeploymentHandle): Promise<DoctorCheck[]> {
   const read = await doctorDeploymentRequest(() => deployment.call('myco_cortex', { op: 'signals' }));
   const refusal = read.ok ? (read.value as { code?: unknown } | null)?.code : read.error.code;
@@ -288,8 +288,8 @@ async function serverSignals(deployment: DeploymentHandle): Promise<DoctorCheck[
   const unclear = [...unavailable, ...items.filter(item => !['needs_person', 'repairing', 'noted'].includes(item.standing))].map(({ kind }) => kind);
   const unread = unclear.length === 0 ? '' : ` Not checked: ${named(unclear)}.`;
   return [needs.length === 0
-    ? row('Server health', unclear.length === 0 ? 'ok' : 'not-checked', `${unclear.length === 0 ? 'nothing on the server needs you.' : 'not everything could be checked.'}${unread}`)
-    : row('Server health', 'warn', `${count(needs.length, 'thing')} on the server ${needs.length === 1 ? 'needs' : 'need'} you: ${named(needs)}. Run \`myco open\` and see Health.${unread}`)];
+    ? row('Server health', unclear.length === 0 ? 'ok' : 'not-checked', `${unclear.length === 0 ? 'nothing needs you.' : 'not everything could be checked.'}${unread}`)
+    : row('Server health', 'warn', `${count(needs.length, 'thing')} ${needs.length === 1 ? 'needs' : 'need'} you: ${named(needs)}. Run \`myco open\` and see Needs you.${unread}`)];
 }
 
 /** The Deployment and capture checks scoped to one repository. */

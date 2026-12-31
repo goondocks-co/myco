@@ -63,7 +63,7 @@ export function LiveRefresh({ projectId, enabled = true }: { projectId: string |
     const moved = movedMarks(before.marks, marks);
     if (moved.length === 0) return;
     void client.invalidateQueries({ predicate: (query) => followedMarks(query).some((mark) => moved.includes(mark)) });
-  }, [client, projectId, marks?.runs, marks?.sessions, marks?.knowledge, marks?.recovery, marks?.fleet, marks?.attention, marks?.updates]);
+  }, [client, projectId, marks]);
   // Another release serves this tab, or an update let the server go: what it holds may be from before.
   const updating = useServerUpdating() !== null;
   const held = useRef(false);

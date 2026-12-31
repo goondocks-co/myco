@@ -22,7 +22,7 @@ export interface DeploymentActor {
 
 /** Operations a request points at the Deployment or at the one Project the decision admitted. No caller names the Project again. */
 export const deploymentOperations = {
-  signals: ({ env, scope, now }: DeploymentActor) => scope === null ? readSignals(env, now) : readProjectSignals(env, projectKey(scope), now),
+  signals: ({ env, scope, memberId, now }: DeploymentActor) => scope === null ? readSignals(env, now, memberId) : readProjectSignals(env, projectKey(scope), now, memberId),
 
   decisions: ({ env, scope, now }: DeploymentActor) => readDecisions(env, scope, now),
   decideSignal: (actor: DeploymentActor, asked: { kind: SignalKind; key: string; choice: SignalChoice }) => decide(actor, asked),

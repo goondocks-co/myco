@@ -3,6 +3,7 @@ import type { StorageAnswer } from '@goondocks/myco-shared/storage-contract';
 import { readServerUpdates } from '../../db/server-updates/requests.js';
 import { statusMetadata, type StatusMetadata } from '../../db/documents/failure-head.js';
 import { jobFailures, type JobFailureRow } from '../../db/maintenance/job-failures.js';
+import type { MachineScope } from '../../read/scope.js';
 import { holdReader, type HoldReader } from '../../read/work-holds.js';
 import type { ServerEnv } from '../adapters.js';
 import { readAgentSignals, type AgentSignals } from '../agent-signals.js';
@@ -35,10 +36,11 @@ export interface SignalReads {
   backup(): Promise<RecoveryProducerStatus | null>;
 }
 
-export function signalReads(env: ServerEnv, now: number): SignalReads {
+/** `machines` is whose the checks about a machine read: everyone's, or one person's own. */
+export function signalReads(env: ServerEnv, now: number, machines: MachineScope = { all: true }): SignalReads {
   return {
     env, now,
-    harnesses: once(() => provisionedHarnessSignals(env.db, now)),
+    harnesses: once(() => provisionedHarnessSignals(env.db, machines, now)),
     metadata: once(() => statusMetadata(env.db)),
     serverUpdates: once(() => readServerUpdates(env.db, now)),
     repositoriesNotPrepared: once(() => repositoriesNotPrepared(env)),

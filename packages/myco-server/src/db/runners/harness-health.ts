@@ -95,8 +95,8 @@ export async function machineHarnessCaptureSince(db: RelationalStore, machineId:
 }
 
 /** Live session starts created after an outstanding trust report, without a silence lookback cutoff. */
-export async function trustConfirmationCapture(db: RelationalStore, since: number): Promise<HarnessCaptureRow[]> {
-  return (await readSet(db, trustConfirmationCaptureRead.bind(since)))[0];
+export async function trustConfirmationCapture(db: RelationalStore, machines: MachineScope, since: number): Promise<HarnessCaptureRow[]> {
+  return (await readSet(db, machines.all ? trustConfirmationCaptureRead.bind(since) : ownTrustConfirmationCaptureRead.bind(machines.memberId, since)))[0];
 }
 
 const machineHarnessCaptureSinceRead = read<[machine: string, since: number], { agent: string; at: number }>({
@@ -107,20 +107,28 @@ const provisionedRowsSql = (where: string) => `SELECT ${COLUMNS.split(',').map(c
     JOIN machine_claims mc ON mc.machine_id = r.machine_id
     JOIN members m ON m.id = mc.member_id WHERE m.revoked_at IS NULL${where} ORDER BY r.machine_id, r.position`;
 const provisionedRowsRead = read<[], HarnessReportRow>({ name: 'runners.provisionedHarnessReportRows', sql: provisionedRowsSql('') });
-/** The reports of the member's own machines, found from their claims. */
-const ownRowsRead = read<[member: string], HarnessReportRow>({ name: 'runners.ownHarnessReportRows',
-  sql: `SELECT ${COLUMNS.split(',').map(column => `r.${column}`).join(',')} FROM machine_claims mc INDEXED BY idx_machine_claims_member
+/** A member's machines as `mc`, found from their claims by the member at `?1`, so a read of them costs what those hold. */
+const OWN_MACHINES = 'machine_claims mc INDEXED BY idx_machine_claims_member';
+/** The reports of the member's own machines. */
+const ownRowsSql = (where: string) => `SELECT ${COLUMNS.split(',').map(column => `r.${column}`).join(',')} FROM ${OWN_MACHINES}
     CROSS JOIN members m ON m.id=mc.member_id CROSS JOIN machine_harness_reports r ON r.machine_id=mc.machine_id
-    WHERE mc.member_id=?1 AND m.revoked_at IS NULL ORDER BY r.machine_id,r.position` });
+    WHERE mc.member_id=?1 AND m.revoked_at IS NULL${where} ORDER BY r.machine_id,r.position`;
+const ownRowsRead = read<[member: string], HarnessReportRow>({ name: 'runners.ownHarnessReportRows', sql: ownRowsSql('') });
 /** The reports of machines in contact at `now`: a former machine's last report can no longer be acted on. */
 const contactedRowsRead = read<[now: number], HarnessReportRow>({ name: 'runners.contactedHarnessReportRows',
   sql: provisionedRowsSql(` AND ${machineInContactSql('r.machine_id', '?1')}`) });
+const ownContactedRowsRead = read<[member: string, now: number], HarnessReportRow>({ name: 'runners.ownContactedHarnessReportRows',
+  sql: ownRowsSql(` AND ${machineInContactSql('r.machine_id', '?2')}`) });
 
 const latestHarnessCaptureRead = read<[], Omit<HarnessCaptureRow, 'at'> & { at: number | null }>({ name: 'runners.latestHarnessCapture', sql: `SELECT r.machine_id, r.harness AS agent,h.last_live_received_at AS at
       FROM machine_harness_reports r
       LEFT JOIN machine_capture_heads h ON h.machine_id=r.machine_id AND h.agent_json=json_quote(r.harness)
       JOIN machine_claims mc ON mc.machine_id = r.machine_id
       JOIN members m ON m.id = mc.member_id WHERE m.revoked_at IS NULL` });
+
+const ownLatestHarnessCaptureRead = read<[member: string], Omit<HarnessCaptureRow, 'at'> & { at: number | null }>({ name: 'runners.ownLatestHarnessCapture', sql: `SELECT r.machine_id,r.harness AS agent,h.last_live_received_at AS at
+      FROM ${OWN_MACHINES} CROSS JOIN machine_harness_reports r ON r.machine_id=mc.machine_id
+      LEFT JOIN machine_capture_heads h ON h.machine_id=r.machine_id AND h.agent_json=json_quote(r.harness) WHERE mc.member_id=?1` });
 
 /** Each provisioned machine/harness pair's latest live receipt. */
 export async function latestHarnessCapture(db: RelationalStore): Promise<HarnessCaptureRow[]> {
@@ -131,22 +139,34 @@ export async function latestHarnessCapture(db: RelationalStore): Promise<Harness
 const recentMachineCaptureRead = read<[since: number], MachineActivityRow>({ name: 'runners.recentMachineCapture', sql: `SELECT machine_id,MAX(last_live_received_at) AS at FROM machine_capture_heads
     WHERE last_live_received_at>=?1 GROUP BY machine_id` });
 
+const ownRecentMachineCaptureRead = read<[member: string, since: number], MachineActivityRow>({ name: 'runners.ownRecentMachineCapture', sql: `SELECT h.machine_id,MAX(h.last_live_received_at) AS at
+    FROM ${OWN_MACHINES} CROSS JOIN machine_capture_heads h ON h.machine_id=mc.machine_id WHERE mc.member_id=?1 AND h.last_live_received_at>=?2 GROUP BY h.machine_id` });
+
 /** Current live heads establish machine activity, including an unprovisioned harness. */
 export const recentMachineCapture = async (db: RelationalStore, since: number): Promise<MachineActivityRow[]> => (await readSet(db, recentMachineCaptureRead.bind(since)))[0];
 
 const trustConfirmationCaptureRead = read<[since: number], HarnessCaptureRow>({ name: 'runners.trustConfirmationCapture', sql: `SELECT h.machine_id,r.harness AS agent,h.last_trust_start_at AS at
     FROM machine_harness_reports r JOIN machine_capture_heads h ON h.machine_id=r.machine_id AND h.agent_json=json_quote(r.harness)
     WHERE r.state='trust_required' AND h.last_trust_start_at>?1` });
+const ownTrustConfirmationCaptureRead = read<[member: string, since: number], HarnessCaptureRow>({ name: 'runners.ownTrustConfirmationCapture', sql: `SELECT h.machine_id,r.harness AS agent,h.last_trust_start_at AS at
+    FROM ${OWN_MACHINES} CROSS JOIN machine_harness_reports r ON r.machine_id=mc.machine_id JOIN machine_capture_heads h ON h.machine_id=r.machine_id AND h.agent_json=json_quote(r.harness)
+    WHERE mc.member_id=?1 AND r.state='trust_required' AND h.last_trust_start_at>?2` });
 
 interface ClaimedMachineName { machine_id: string; label: string | null; member_id: string }
 const claimedMachineNamesRead = read<[], ClaimedMachineName>({ name: 'runners.claimedMachineNames', sql: `SELECT mc.machine_id, ${machineNameSql('mc')} AS label, mc.member_id FROM machine_claims mc` });
 const ownMachineNamesRead = read<[member: string], ClaimedMachineName>({ name: 'runners.ownClaimedMachineNames', sql: `SELECT mc.machine_id, ${machineNameSql('mc')} AS label, mc.member_id FROM machine_claims mc WHERE mc.member_id=?1` });
 
-/** Harnesses reported by machines in contact at `now`, each pair's latest live capture, machine capture since `since`, and names, in one snapshot. */
-export async function harnessSignalRows(db: RelationalStore, since: number, now: number) {
-  return readSet(db, contactedRowsRead.bind(now), latestHarnessCaptureRead.bind(), recentMachineCaptureRead.bind(since),
-    claimedMachineNamesRead.bind());
+/** Harnesses reported by the machines in scope that are in contact at `now`, each pair's latest live capture, machine capture since `since`, and names, in one snapshot. */
+export async function harnessSignalRows(db: RelationalStore, machines: MachineScope, since: number, now: number) {
+  if (machines.all) return readSet(db, contactedRowsRead.bind(now), latestHarnessCaptureRead.bind(), recentMachineCaptureRead.bind(since), claimedMachineNamesRead.bind());
+  const { memberId } = machines;
+  return readSet(db, ownContactedRowsRead.bind(memberId, now), ownLatestHarnessCaptureRead.bind(memberId), ownRecentMachineCaptureRead.bind(memberId, since), ownMachineNamesRead.bind(memberId));
 }
+
+const ownReportsRead = read<[member: string], { mark: string }>({ name: 'runners.ownReportsMark',
+  sql: `SELECT COUNT(*)||'.'||COALESCE(SUM(h.harness_revision),0) AS mark FROM ${OWN_MACHINES} LEFT JOIN machine_head h ON h.machine_id=mc.machine_id WHERE mc.member_id=?1` });
+/** Moves with every report of the member's own machines, and when one is claimed or given up. */
+export const ownReportsMark = async (db: RelationalStore, memberId: string): Promise<string> => (await readSet(db, ownReportsRead.bind(memberId)))[0][0]!.mark;
 
 /** Each harness the machines in scope reported, and those machines' names and claimants. */
 export async function harnessHealthRows(db: RelationalStore, machines: MachineScope) {

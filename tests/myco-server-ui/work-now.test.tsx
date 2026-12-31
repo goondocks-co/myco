@@ -12,7 +12,7 @@ import { QueryClient, QueryClientProvider, focusManager, useQuery } from '@tanst
 import { WorkNow } from '../../packages/myco-server/ui/src/features/now/WorkNow';
 import type { WorkNowAnswer } from '../../packages/myco-server/ui/src/features/now/wire';
 import { LiveRefresh } from '../../packages/myco-server/ui/src/hooks/use-live';
-import { AUTOMATIC_HEADER, live, PRESENCE_MS, PRESENCE_PATH, RUNNING_TICK_MS, TICK_MS, watchPresence } from '../../packages/myco-server/ui/src/lib/live';
+import { AUTOMATIC_HEADER, live, PRESENCE_MS, PRESENCE_PATH, RUNNING_TICK_MS, TICK_MS, watchPresence, MARKS, type Mark } from '../../packages/myco-server/ui/src/lib/live';
 import { fetchJson } from '../../packages/myco-server/ui/src/lib/api';
 
 const NOW = Date.now();
@@ -55,27 +55,26 @@ describe('Myco’s work now', () => {
 });
 
 describe('the shared live refresh', () => {
-  it('re-reads only the open reads that follow a mark that moved', async () => {
+  it('re-reads only the open reads that follow a mark that moved, whichever it is', async () => {
     globalThis.setInterval = ((handler: TimerHandler, ms?: number, ...args: unknown[]) =>
       originalSetInterval(handler, ms === TICK_MS || ms === RUNNING_TICK_MS ? 20 : ms, ...args)) as typeof setInterval;
     let beat = 0;
-    const asked: Record<string, number> = {};
+    const asked: Record<string, number> = {}, [still, ...moving] = MARKS;
     globalThis.fetch = (async (input: RequestInfo | URL) => {
       const path = new URL(String(input), 'https://s').pathname;
       asked[path] = (asked[path] ?? 0) + 1;
-      if (path === '/api/work/now') { beat += 1; return Response.json({ ...ANSWER, marks: { ...ANSWER.marks, runs: beat >= 2 ? 'r2' : 'r1', knowledge: beat >= 3 ? 'k2' : 'k1' } }); }
+      // Each beat moves one mark alone, and the first never moves.
+      if (path === '/api/work/now') { beat += 1; return Response.json({ ...ANSWER, marks: Object.fromEntries(MARKS.map((mark, i) => [mark, i > 0 && beat > i ? 'later' : 'first'])) }); }
       return Response.json({});
     }) as unknown as typeof fetch;
-    function Follower({ path, follows }: { path: string; follows: 'runs' | 'sessions' | 'knowledge' }) {
-      useQuery({ queryKey: [path], queryFn: ({ signal }) => fetchJson(path, signal), ...live({ follows: [follows] }) });
+    function Follower({ mark }: { mark: Mark }) {
+      useQuery({ queryKey: [mark], queryFn: ({ signal }) => fetchJson(`/${mark}`, signal), ...live({ follows: [mark] }) });
       return null;
     }
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
-    render(<><LiveRefresh projectId={MYCO} /><Follower path="/api/work" follows="runs" /><Follower path="/api/sessions" follows="sessions" /><Follower path="/api/spores" follows="knowledge" /></>, { wrapper: wrap(client) });
-    await waitFor(() => expect(beat).toBeGreaterThanOrEqual(4));
-    expect(asked['/api/work']).toBe(2);
-    expect(asked['/api/sessions']).toBe(1);
-    expect(asked['/api/spores']).toBe(2);
+    render(<><LiveRefresh projectId={MYCO} />{MARKS.map((mark) => <Follower key={mark} mark={mark} />)}</>, { wrapper: wrap(client) });
+    await waitFor(() => expect(beat).toBeGreaterThanOrEqual(MARKS.length + 2));
+    expect(MARKS.map((mark) => [mark, asked[`/${mark}`]])).toEqual([[still, 1], ...moving.map((mark) => [mark, 2] as const)]);
   });
 
   it('marks every read the dashboard makes as automatic, and reports a person only on their own use of the page', async () => {

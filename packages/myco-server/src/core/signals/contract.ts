@@ -62,6 +62,11 @@ export interface SignalChoices<K extends SignalKind> {
 export type SignalDeclaration<K extends SignalKind> = SignalEnds<K> & SignalChoices<K> & {
   /** Every open signal of this kind, read from current state: one whose cause is gone is not among them. */
   check(read: SignalReads): Promise<SignalFacts[K][]>;
+  /**
+   * The person whose machine it is about: the step and the decision are theirs, and anyone else is only told. Not said where
+   * it is about the server, a project, people or keys, which are the administrators'. It reads only facts a decision keeps.
+   */
+  whose?(facts: SignalFacts[K]): string | null;
   /** The line of Health it bears on, or null where it is told elsewhere. */
   affects: HealthLine | null;
   /** The line one signal bears on, where that depends on its facts; `affects` then says it for a check that could not be read. */

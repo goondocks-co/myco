@@ -127,8 +127,8 @@ export interface SignalFacts {
   unreadable_secrets: { slots: string[]; paused: string; action: string };
   quick_jobs_held: { hold: QuickJobsHold };
   decision_provider_held: { provider: DecisionProvider; reason: DecisionHold; answering: DecisionProvider | null; since: number | null; needsKey: boolean };
-  harness_needs_repair: { machineId: string; machineName: string | null; harness: string; state: 'binary_missing' | 'unwritable' | 'trust_required' | 'repair_failed'; action: string; since: number };
-  harness_capture_silent: { machineId: string; machineName: string | null; harness: string; lastCapturedAt: number; lastMachineActivityAt: number };
+  harness_needs_repair: { memberId: string | null; machineId: string; machineName: string | null; harness: string; state: 'binary_missing' | 'unwritable' | 'trust_required' | 'repair_failed'; action: string; since: number };
+  harness_capture_silent: { memberId: string | null; machineId: string; machineName: string | null; harness: string; lastCapturedAt: number; lastMachineActivityAt: number };
 }
 
 export type SignalKind = keyof SignalFacts;

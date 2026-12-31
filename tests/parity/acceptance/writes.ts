@@ -129,6 +129,13 @@ async function reported({ target, persona }: Asked): Promise<Needed> {
   const { machineId, token } = await persona.spare!();
   return { machineId, token, ...await reportRepository(target, token) };
 }
+/** An agent the sender's own machine cannot run, which that machine's person is asked about. */
+async function agentBroken({ target, persona }: Asked): Promise<Needed> {
+  const { machineId, token } = await persona.spare!();
+  expect((await client(target, '/members/harnesses/report', { harnesses: [{ id: 'codex', provisioned: true, state: 'binary_missing', action: 'Run myco setup.' }] }, token)).status).toBe(200);
+  return { machineId };
+}
+const leaveBroken = (machineId: string) => ({ kind: 'harness_needs_repair', key: JSON.stringify([machineId, 'codex']), choice: 'leave' });
 const connection = async (asked: Asked): Promise<Needed> => (await owner(asked.target, `${project(asked)}/repository`)).body.repository;
 const reconnect = (asked: Asked) => repository(in_(asked), asked.held.remote.replace('github.com/', ''));
 const ownership = async ({ target }: Asked): Promise<string> => (await owner(target, '/api/ownership')).body.revision;
@@ -395,6 +402,13 @@ const GIVEN: Record<string, Writing> = {
   'PUT /api/projects/{projectId}/release-provenance': { ask: async asked => ({ body: { revision: (await owner(asked.target, `${project(asked)}/release-provenance`)).body.releaseProvenance?.revision ?? null, enabled: true, productionRefs: ['refs/tags/a/v*'], integrationRefs: ['origin/main'], packageMap: [], includeUnknown: true, maxLookups: 20 } }) },
   'PUT /api/projects/{projectId}/capabilities/{capability}': { ask: asked => revised(asked, `${project(asked)}/capabilities/canopy`, { enabled: true }) },
 
+  'POST /api/machines/{machineId}/signals/decisions': { needs: agentBroken, ask: (_, path) => ({ path, body: leaveBroken(path.machineId!) }) },
+  'POST /api/machines/{machineId}/signals/decisions/{id}/undo': { needs: async asked => {
+    const { machineId } = await agentBroken(asked);
+    const left = await browser(asked.target, `/api/machines/${machineId}/signals/decisions`, asked.persona.session!, leaveBroken(machineId!));
+    expect(left.status).toBe(200);
+    return { machineId: machineId!, id: String(left.body.id) };
+  } },
   'PATCH /api/machines/{machineId}': { ask: () => ({ body: { label: 'walk renamed' } }) },
   'PUT /api/machines/{machineId}/settings/{leaf}': { ask: () => ({ path: { leaf: 'capture.plan_dirs' }, body: { value: ['~/walk'] } }) },
   'POST /api/uncaptured/{machineId}/{rootKey}/connect': { needs: reported, ask: (asked, path) => ({ path, body: { projectId: asked.project } }) },

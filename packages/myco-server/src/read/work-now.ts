@@ -9,6 +9,7 @@ import { failingWork } from './failing-work.js';
 import { untakenWork } from './untaken-work.js';
 import { todaySchedules, curationDispositions } from '../db/learning/curation-now.js';
 import { todayMarks, type ChangeMarks } from '../db/meta/marks.js';
+import { ownReportsMark } from '../db/runners/harness-health.js';
 import { serverUpdateChanges } from '../db/server-updates/requests.js';
 import { SERVER_RELEASE } from '../core/server-release.js';
 /** Current work, waits and unresolved failures, with exact live totals and explicit page coverage. */
@@ -122,7 +123,7 @@ interface WorkNowAnswer {
    * advances or settles, `attention` when a notice of the server's appears or clears and `updates` when a server update is
    * asked for, moves or ends, a release is seen, the channel or automatic switch changes, or the operator's last contact is ten minutes on, all told to an administrator
    * alone; `fleet` when a runner comes, goes, pauses, takes a run or reports another release, and for an administrator
-   * when any machine does. A member's move only for the Projects they may see.
+   * when any machine does; `mine` when a machine of the reader's own reports its agents. A member's move only for the Projects they may see.
    * The dashboard re-reads a page's other reads only when the mark they follow moves.
    */
   marks: Marks;
@@ -373,7 +374,7 @@ async function readNeeds(env: ServerEnv, projects: readonly string[], failingGro
  * What holds the whole server back, and a runner's sign-ins, are read for an administrator alone.
  */
 export async function readWorkNow(env: ServerEnv, admitted: AdmittedProjects, readable: AdmittedProjects, now: number, admin: boolean, cursor: ProjectCursor | null = null,
-  role: ViewerRole = admin ? 'admin' : 'member'): Promise<WorkNowAnswer> {
+  role: ViewerRole = admin ? 'admin' : 'member', viewerId: string | null = null): Promise<WorkNowAnswer> {
   const only = oneProject(admitted);
   const unavailable: WorkNowSection[] = [];
   const settle = async <T>(section: WorkNowSection, read: () => Promise<T>, fallback: T): Promise<T> => {
@@ -382,7 +383,7 @@ export async function readWorkNow(env: ServerEnv, admitted: AdmittedProjects, re
   const producer = admin ? env.recovery : undefined;
   const unread = `unread:${now}`;
   const selection = fleetSelectionContext(env, admin, now);
-  const [fleet, marks, runningPage, recovery, updates] = await Promise.all([
+  const [fleet, marks, runningPage, recovery, updates, mine] = await Promise.all([
     settle('waiting', async () => {
       const rows = await fleetAvailability(env, readable, now);
       if (admin) await applyFleetStanding(env, rows, now, selection);
@@ -392,6 +393,7 @@ export async function readWorkNow(env: ServerEnv, admitted: AdmittedProjects, re
     settle('running', () => readRunning(env.db, admitted), { rows: [] as NowRunning[], total: 0, hasMore: false }),
     producer === undefined ? null : settle('waiting', () => within(() => producer.status(), BACKUP_STATUS_MS, Date.now), null),
     admin ? serverUpdateChanges(env.db).catch(() => unread) : null,
+    viewerId === null ? null : ownReportsMark(env.db, viewerId).catch(() => unread),
   ]);
   const running = runningPage.rows;
   const reader = holdReader(env, { now, includeSignIn: admin, fleet, selection });
@@ -414,6 +416,7 @@ export async function readWorkNow(env: ServerEnv, admitted: AdmittedProjects, re
       knowledge: marks.knowledge,
       ...(marks.attention === undefined ? {} : { attention: marks.attention }),
       ...(updates === null ? {} : { updates }),
+      ...(mine === null ? {} : { mine }),
       ...(admin ? { recovery: recovery === null ? '' : `${recovery.attempt ?? ''}:${recovery.stage}:${recovery.staged?.parts ?? ''}:${recovery.staged?.downloadedBytes ?? ''}` } : {}),
       fleet: [...(marks.machines === undefined ? [] : [marks.machines]),
         ...fleet.map((row) => `${row.runner?.id ?? row.credentialId}:${row.runnerDetails?.display ?? (row.recent ? 'recent' : 'quiet')}:${heldRun(row.busy)?.runId ?? ''}:${row.runnerDetails?.version ?? ''}`)].join('|'),

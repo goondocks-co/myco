@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { REJOIN_FOR_ADMIN } from '@goondocks/myco-shared/member-protocol';
+import type { SignalKind } from '@goondocks/myco-shared/signals';
 import { ranSinceHookRepair } from '@goondocks/myco-shared/hook-trust';
 import { agoWords } from '@goondocks/myco-shared/time-words';
 import { Button, CommandBlock, ErrorState, StatusChip } from '../../../design';
 import { useIsAdmin } from '../../../hooks/use-me';
+import { useSignals } from '../../../hooks/use-signals';
 import { useProjects } from '../../../hooks/use-projects';
 import { useStatus } from '../../../hooks/use-status';
 import { useUncaptured } from '../../../hooks/use-uncaptured';
@@ -64,7 +66,7 @@ function Captures({ claim, viewerId }: { claim: Machine; viewerId: string | null
   const forProjects = claim.capturedProjects.map(projectName).filter((name): name is string => name !== null);
   return (
     <>
-      {signedIn ? <Agents claim={claim} /> : (
+      {signedIn ? <Agents claim={claim} own={claim.memberId === viewerId} /> : (
         <SettingRow
           stacked
           label="Nothing now"
@@ -86,19 +88,31 @@ function Captures({ claim, viewerId }: { claim: Machine; viewerId: string | null
   );
 }
 
-/** The agents set up on it, each with its state as the machine last reported it, and the ones that sent something lately. */
-function Agents({ claim }: { claim: Machine }) {
+/** What the server checks of the agents on a machine. */
+const AGENT_CHECKS: readonly SignalKind[] = ['harness_needs_repair', 'harness_capture_silent'];
+
+/**
+ * The agents set up on it, each with its state as the machine last reported it, and the ones that sent something lately.
+ * Whether one needs its person is the server's to say, as it is wherever that is asked, and until it has, none is said to work.
+ */
+function Agents({ claim, own }: { claim: Machine; own: boolean }) {
   const status = useStatus();
+  const admin = useIsAdmin();
+  const signals = useSignals({ enabled: admin || own, of: admin ? 'server' : 'mine' });
   const facts = (status.data?.harnesses ?? []).filter((fact) => fact.machineId === claim.machineId);
   const failed = status.isError || status.data?.unavailable?.includes('installedAgents') === true;
   // One whose tools are ready, or wait only for its first run, needs nothing and is only counted.
   const remarks = facts.filter((fact) => fact.state !== 'ready' && (fact.state !== 'trust_required' || ranSinceHookRepair(fact)));
-  const needing = remarks.filter((fact) => fact.state !== 'held_elsewhere');
+  const unread = signals.isError || signals.data?.unavailable.some(({ kind }) => AGENT_CHECKS.includes(kind)) === true;
+  const checked = signals.data !== undefined && !unread;
+  const open = (signals.data?.items ?? []).filter((item) => 'machineId' in item && item.machineId === claim.machineId);
+  const needing = open.filter((item) => item.standing === 'needs_person');
   const sending = claim.capturedAgents.map(harnessLabel);
   const label = status.isPending ? 'Reading its agents…'
     : failed ? 'Which agents are set up on it couldn’t be read'
     : facts.length === 0 ? (sending.length === 0 ? 'No agent setup reported' : `${sending.length === 1 ? 'One agent' : `${sending.length} agents`} sending, no setup reported`)
-    : `${needing.length === 0 ? (facts.length === 1 ? 'One agent' : `${facts.length} agents`) : `${facts.length - needing.length} of ${count(facts.length, 'agent')}`} set up, as it reported`;
+    : !checked ? `${facts.length === 1 ? 'One agent' : `${facts.length} agents`} on it${unread ? '. Whether they work couldn’t be checked' : ', as it reported'}`
+    : `${open.length === 0 ? (facts.length === 1 ? 'One agent' : `${facts.length} agents`) : `${facts.length - open.length} of ${count(facts.length, 'agent')}`} working, as it reported`;
   return (
     <SettingRow
       setting="machine-agents"
@@ -109,7 +123,7 @@ function Agents({ claim }: { claim: Machine }) {
           {remarks.map((fact) => <li key={fact.id}>{harnessHealthWords({ ...fact, machineName: 'this machine' })}</li>)}
         </ul>
       )}
-      control={facts.length === 0 ? <span /> : needing.length === 0 ? <StatusChip tone="ok">All set up</StatusChip> : <StatusChip tone="warn">{needing.length === 1 ? 'One needs you' : `${needing.length} need you`}</StatusChip>}
+      control={facts.length === 0 ? <span /> : unread ? <Button size="sm" onClick={() => void signals.refetch()}>Check again</Button> : !checked ? <span /> : open.length === 0 ? <StatusChip tone="ok">All set up</StatusChip> : needing.length === 0 ? <StatusChip>Not all working</StatusChip> : <StatusChip tone="warn">{needing.length === 1 ? 'One needs you' : `${needing.length} need you`}</StatusChip>}
     />
   );
 }
