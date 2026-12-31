@@ -11,6 +11,7 @@ import { tombstoneSession } from '@myco-server-worker/core/tombstones.js';
 import { advanceSessionDeletions, deletionProgress } from '@myco-server-worker/db/sessions/deletion.js';
 import { DELETION_PAGE } from '@myco-server-worker/db/sessions/deletion-phases.js';
 import { JOB_IMPLEMENTATIONS } from '@myco-server-worker/core/jobs-run.js';
+import { runTick, WAKE_INTERVALS } from '@myco-server-worker/core/tick.js';
 import { blobOnlyInDeletedSessions } from '@myco-server-worker/db/raw/resources.js';
 import { credentialEvents } from '@myco-server-worker/db/credentials/activity.js';
 import { machineActivity } from '@myco-server-worker/read/machines.js';
@@ -174,7 +175,7 @@ describe('the deletion job', () => {
     expect([count(e.sqlite, 'attachments'), count(e.sqlite, 'blobs')]).toEqual([0, 0]);
   });
 
-  it('pauses on a recovery hold, deleting nothing and recording nothing, and finishes once the hold is released', async () => {
+  it('pauses on a recovery hold, deleting nothing and recording nothing, and finishes once the hold is released, though nobody uses the server', async () => {
     const e = await rig();
     attach(e, 1, key(1));
     await accept(e);
@@ -189,7 +190,8 @@ describe('the deletion job', () => {
     expect(count(e.sqlite, 'blob_release_candidates')).toBe(0);
     expect((await stateOf(e))!.pausedBy).toBe('recovery_hold');
     expect(await releaseRecoveryHold(e.db, 'hold-1', NOW + 1, 'closed')).toBe(true);
-    await drainSessionDeletions(e.serverEnv, NOW + 1);
+    let now = NOW + 86_400_000;
+    while ((await runTick(e.serverEnv, now, { wake: 'clock' })).state !== 'deep_sleep') now += WAKE_INTERVALS.sleepMs;
     expect(job(e).state).toBe('complete');
     expect(count(e.sqlite, 'blobs')).toBe(0);
     expect((await stateOf(e))!.pausedBy).toBeNull();
@@ -259,5 +261,21 @@ describe('a job that cannot step', () => {
     e.sqlite.run('DROP TRIGGER boom');
     await drainSessionDeletions(e.serverEnv, NOW + 2);
     expect(state(S)).toEqual({ state: 'complete', failure: null });
+  });
+
+  it('eight that keep failing leave the ones behind them their turn', async () => {
+    const e = await rig();
+    const sessions = Array.from({ length: 10 }, (_, n) => `stuck_${n}`);
+    for (const session of sessions) {
+      e.sqlite.run(`INSERT INTO sessions (project_id, session_id, machine_id, created_by_token_id, first_received_at, last_received_at) VALUES ('proj_1',?,'machine_1','t',0,0)`, [session]);
+      attach(e, sessions.indexOf(session), key(sessions.indexOf(session)), session);
+      await tombstoneSession(e.serverEnv, SCOPE, session, 'owner', NOW);
+    }
+    e.sqlite.run("CREATE TRIGGER boom BEFORE DELETE ON attachments BEGIN SELECT RAISE(ABORT,'boom'); END");
+    for (let wake = 0; wake < 2; wake += 1) await advanceSessionDeletions(e.serverEnv.db, NOW + wake);
+    e.sqlite.run('DROP TRIGGER boom');
+    e.sqlite.run("CREATE TRIGGER boom BEFORE DELETE ON attachments WHEN OLD.session_id NOT IN ('stuck_8','stuck_9') BEGIN SELECT RAISE(ABORT,'boom'); END");
+    for (let wake = 2; wake < 30; wake += 1) await advanceSessionDeletions(e.serverEnv.db, NOW + wake);
+    expect(e.sqlite.query("SELECT session_id FROM session_deletion_jobs WHERE state='complete' ORDER BY session_id").all()).toEqual([{ session_id: 'stuck_8' }, { session_id: 'stuck_9' }]);
   });
 });

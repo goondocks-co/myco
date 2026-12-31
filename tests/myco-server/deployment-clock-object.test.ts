@@ -7,7 +7,8 @@
  */
 import { expect, it } from 'bun:test';
 import { DeploymentClock } from '@myco-server-worker/platform/cloudflare/deployment-clock.js';
-import { WAKE_INTERVALS, type TickReport } from '@myco-server-worker/core/tick.js';
+import { POWER_THRESHOLDS, WAKE_INTERVALS, type TickReport } from '@myco-server-worker/core/tick.js';
+import { tombstoneSession } from '@myco-server-worker/core/tombstones.js';
 import { sqliteEnv } from './helpers/fixtures.js';
 
 /** The alarm and waitUntil a Durable Object is given, held where a test can read them. */
@@ -145,5 +146,29 @@ it('keeps its cadence while the platform discards the object between wakes, and 
     now += 1_000;
     await held.ctx.storage.put('tick-pacer', { ...await held.ctx.storage.get<object>('tick-pacer'), release: 'another' });
     expect(await closesRun()).toBe(true);
+
+    // The cron floor also runs housekeeping that rests because it found nothing to do.
+    f.sqlite.run("INSERT INTO agent_runs(project_id,id,agent_id,task,status,started_at,completed_at) VALUES('proj_1','run_old','myco-agent','digest','completed',1,1)");
+    const oldRunKept = () => f.sqlite.query("SELECT 1 FROM agent_runs WHERE id='run_old'").get() !== null;
+    now += minute;
+    await built().alarm();
+    expect(oldRunKept()).toBe(true);
+    await built().wake();
+    expect(oldRunKept()).toBe(false);
+
+    // Work asked for while the server sleeps is taken by the alarm it set, also on an object built since.
+    f.sqlite.run("UPDATE schema_meta SET value=? WHERE key='last_request_at'", [String(now - POWER_THRESHOLDS.sleepMs)]);
+    f.sqlite.run("INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at) VALUES('proj_1','unwanted','m','t',1,1)");
+    await built().wake();
+    const asleep = now;
+    expect(held.alarm()).toBe(asleep + WAKE_INTERVALS.sleepMs);
+    now += 1_000;
+    await tombstoneSession(f.serverEnv, { projectId: 'proj_1' }, 'unwanted', 'mem_machine_1', now);
+    await built().ensure();
+    while (f.sqlite.query("SELECT 1 FROM session_deletion_jobs WHERE state='running'").get() !== null && now < asleep + WAKE_INTERVALS.sleepMs) {
+      now = held.alarm()!;
+      await built().alarm();
+    }
+    expect(now - asleep).toBeLessThan(minute);
   } finally { Date.now = realNow; f.sqlite.close(); }
 });

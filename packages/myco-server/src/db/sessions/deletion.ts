@@ -158,7 +158,17 @@ async function decideCandidates(db: RelationalStore, candidates: readonly BlobRe
 interface HeldJob { project_id: string; session_id: string; phase: string; after_key: string; revision: number; held: number }
 const runningJobs = read<[limit: number], HeldJob>({ name: 'deletion.runningJobs', sql:
   `SELECT j.project_id,j.session_id,j.phase,j.after_key,j.revision,${HOLD_OPEN} AS held
-    FROM session_deletion_jobs j INDEXED BY idx_session_deletion_jobs_running WHERE j.state='running' ORDER BY j.failed_at IS NOT NULL,j.accepted_at,j.project_id,j.session_id LIMIT ?1` });
+    FROM session_deletion_jobs j INDEXED BY idx_session_deletion_jobs_running WHERE j.state='running' ORDER BY j.failed_at,j.accepted_at,j.project_id,j.session_id LIMIT ?1` });
+
+const FAILED_REST_MS = 3_600_000;
+const resumable = read<[retryBefore: number], { found: number }>({ name: 'deletion.resumable', sql:
+  `SELECT 1 AS found WHERE NOT ${HOLD_OPEN} AND EXISTS(SELECT 1 FROM session_deletion_jobs j INDEXED BY idx_session_deletion_jobs_running
+    WHERE j.state='running' AND (j.failed_at IS NULL OR j.failed_at<=?1))` });
+/**
+ * Whether an accepted deletion can go on, which keeps the server awake. One a recovery hold pauses waits for the hold. One
+ * whose step failed is tried on every wake there is, and brings one about itself only once an hour.
+ */
+export const deletionResumable = async (db: RelationalStore, now: number): Promise<boolean> => await first(db, resumable.bind(now - FAILED_REST_MS)) !== null;
 
 const advance = write<[phase: string, removed: number, at: number, project: string, session: string, revision: number, afterKey: string, scannedPlanAssignments: number]>({ name: 'deletion.advance', sql:
   'UPDATE session_deletion_jobs SET phase=?1,after_key=?7,plan_assignments_done=MAX(plan_assignments_done,?8),removed=removed+?2,updated_at=?3,failure=NULL,failed_at=NULL,revision=revision+1 WHERE project_id=?4 AND session_id=?5 AND revision=?6' });

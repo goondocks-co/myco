@@ -72,6 +72,8 @@ const RETRY_STATE_KEY = 'tick-retry';
 /** The pacer as the last wake left it, with the release that wrote it: another one's first wake runs every job due. */
 const PACER_KEY = 'tick-pacer';
 interface StoredPacer { release: string; pacer: TickPacer }
+/** Set from a request for work until a wake that began after it has worked. */
+const WORK_KEY = 'work-requested';
 
 export async function armFloor(storage: AlarmStore, bindings: { CLOCK_MODE?: string }, now: number): Promise<void> {
   if (!clockArmsAlarms(bindings)) return;
@@ -223,6 +225,7 @@ export class DeploymentClock extends DurableObject<CloudflareBindings> {
   private async loadTiming(): Promise<void> {
     if (this.timingLoaded) return;
     const stored = await this.ctx.storage.get<WakeRetryState>(RETRY_STATE_KEY);
+    this.workRequested ||= await this.ctx.storage.get<boolean>(WORK_KEY) === true;
     // A tick that was cut off left no pace to follow, so the next one runs every job due, as after one that failed.
     if (stored !== undefined) this.timing.restore(stored);
     else {
@@ -280,7 +283,8 @@ export class DeploymentClock extends DurableObject<CloudflareBindings> {
     });
     await this.schedule(soonestWake(reserved, continuation.nextInMs));
     let report: TickReport;
-    if (maintenance) this.pacer.fullAt = null;
+    // The floor runs every job due, whatever this clock kept of its last wakes.
+    if (maintenance) this.pacer = tickPacer();
     try { report = await this.tick(now); }
     catch (error) {
       emit({ kind: 'wake_failed', error_class: classify(error) });
@@ -298,6 +302,7 @@ export class DeploymentClock extends DurableObject<CloudflareBindings> {
       await this.ctx.storage.delete(RETRY_STATE_KEY);
       this.timing.succeeded();
       this.workRequested = false;
+      if (this.requestedAt === null) await this.ctx.storage.delete(WORK_KEY);
     });
     const next = soonestWake(report.nextWakeMs, continuation.nextInMs);
     await this.schedule(next);
@@ -318,6 +323,8 @@ export class DeploymentClock extends DurableObject<CloudflareBindings> {
       const now = Date.now();
       await this.loadTiming();
       const requested = now + ENSURE_SOON_MS;
+      // Kept: the platform may discard this object before the alarm that takes the request.
+      if (this.requestedAt === null) await this.ctx.storage.put(WORK_KEY, true);
       this.requestedAt = this.requestedAt === null ? requested : Math.min(this.requestedAt, requested);
       const notBefore = this.timing.workAt(now);
       const latest = kind === 'launch' || this.launched.size > 0 ? Math.min(notBefore, now + LAUNCHED_WORK_WAKE_MS) : notBefore;
