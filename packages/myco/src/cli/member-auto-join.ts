@@ -225,12 +225,15 @@ async function deliverGone(root: string, membership: DeploymentMembership, run: 
   const { serverUrl } = membership;
   const remote = heldRemote(root, serverUrl, mycoHome);
   if (remote === null) return { root, result: 'silent' };
+  const rootKey = rootKeyFor(root, mycoHome);
   const rest = (): AutoJoinResult => {
     noteLooked(root, serverUrl, membership.tokenId, { mycoHome, now: now() });
+    // It was answered: a failure before that is over. A report the Deployment still lists is withdrawn by its state.
+    const state = readAutoJoinState(rootKey, mycoHome, serverUrl);
+    if (state?.outcome === 'unreachable' && state.reportedAt === undefined) forgetAutoJoinState(rootKey, mycoHome);
     return { root, result: 'silent' };
   };
   await refreshJoinSettings(membership, run);
-  const rootKey = rootKeyFor(root, mycoHome);
   const standing = () => {
     const leaves = autoJoinLeavesFor(rootKey, serverUrl, mycoHome);
     const connectTo = leaves.connectRoots[rootKey] ?? null;
@@ -257,10 +260,11 @@ async function deliverGone(root: string, membership: DeploymentMembership, run: 
   const after = standing(), login = readDeploymentMembership(serverUrl, mycoHome);
   if (after.left === 'busy' || login?.memberId !== membership.memberId) return { root, result: 'busy' };
   if (after.left !== 'ready' || !after.asked || (after.connectTo ?? '') !== '' && after.connectTo !== projectId || retirement(route, mycoHome)) return rest();
+  // Its folder is back: the join is the ordinary one again.
+  if (fs.existsSync(root)) return { root, result: 'busy' };
   const moved = deliverHeld(root, remote, route, { mycoHome, now: now() });
-  // What a hook is still writing, or could not be read, is asked about again later.
-  if (heldRemote(root, serverUrl, mycoHome) !== null) rest();
-  if (moved === null) return { root, result: 'silent' };
+  // Something is still writing it: not rested, so the next pass takes it.
+  if (moved === null || moved === 0 && heldRemote(root, serverUrl, mycoHome) !== null) return { root, result: 'silent' };
   // A report the Deployment still lists is withdrawn by the state kept with it.
   if (previous !== null && previous.reportedAt === undefined) forgetAutoJoinState(rootKey, mycoHome);
   const entry = routingEntry(route, mycoHome);

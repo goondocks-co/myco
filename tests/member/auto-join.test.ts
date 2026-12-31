@@ -486,6 +486,21 @@ describe('a clone outside the folders the machine captures', () => {
     expect([sessions(), held()]).toEqual([['sess-a', 'sess-late'].map((id) => ({ id, project: 'proj_1' })), []]);
   });
 
+  it('joins a folder that comes back while its Project is asked for', async () => {
+    holds();
+    const root = clone();
+    await start(root, 'sess-a');
+    fs.rmSync(root, { recursive: true });
+    const fetch: typeof rig.fetch = async (input, init) => {
+      if (String(input).endsWith('/members/projects/by-remote') && !fs.existsSync(root)) clone();
+      return rig.fetch(input, init);
+    };
+    await joinPass(mycoHome, { fetch, spawn })(Date.now() + 60_000, { force: false });
+    expect([sessions(), held()]).toEqual([[], [1]]);
+    await pass(Date.now() + 60_000);
+    expect([sessions(), held(), readRegistryEntry(root, mycoHome)?.projectId]).toEqual([[{ id: 'sess-a', project: 'proj_1' }], [], 'proj_1']);
+  });
+
   it('finds the Project of a host that tells names apart by case', async () => {
     rig.env.sqlite.run("INSERT INTO project_remotes(remote,project_id,first_seen_at) VALUES('gitlab.com/Acme/Widget','proj_1',1)");
     const root = repository(path.join(base, 'tasks'), 'work', 'https://gitlab.com/Acme/Widget.git');

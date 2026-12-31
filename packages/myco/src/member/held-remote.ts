@@ -24,9 +24,8 @@ export function heldFromAnother(root: string, serverUrl: string, remote: string,
  * Both are read under the lock a hook appends under. The record count, or null where nothing could be moved now.
  */
 export function deliverHeld(root: string, remote: string, route: MemberRoutingIdentity, opts: { mycoHome: string; now: number }): number | null {
-  const into = new MemberSpool(route, { mycoHome: opts.mycoHome });
   const moved = withPendingForRoot(root, route.serverUrl, opts.mycoHome, (rootKey, _dir, meta) =>
-    noted(meta) === remote && pathIsAbsent(root) ? moveHeld(rootKey, into, opts) : null).filter((count) => count !== null);
+    noted(meta) === remote && pathIsAbsent(root) ? moveHeld(rootKey, new MemberSpool(route, { mycoHome: opts.mycoHome }), opts) : null).filter((count) => count !== null);
   return moved.length === 0 ? null : moved.reduce((sum, count) => sum + count, 0);
 }
 

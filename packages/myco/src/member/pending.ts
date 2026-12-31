@@ -539,12 +539,13 @@ export function listHeldJoins(opts: { mycoHome: string; now: number }): HeldJoin
           const connected = heldForConnected(meta, opts.mycoHome);
           const login = readDeploymentMembership(meta.serverUrl, opts.mycoHome);
           const clock = clockOf(meta, login?.memberId, login);
-          const gone = !connected && noted(meta) !== null && pathIsAbsent(meta.root);
+          const before = keptForAnother(meta.root, meta.createdAt, opts.mycoHome);
+          const gone = login !== null && !connected && !before && noted(meta) !== null && pathIsAbsent(meta.root);
           if (clock.answeringSince !== undefined && !connected && !gone) return;
           // Whoever's capture waits, the folder's join is asked for as the member signed in now.
           if (sessionsIn(heldSpool(dir, meta.serverUrl, opts.mycoHome)).length === 0) return;
           waiting.push({ root: meta.root, rootKey, serverUrl: meta.serverUrl, at: meta.createdAt, unasked: gone ? meta.looked !== undefined && meta.looked.under === login?.tokenId && opts.now - meta.looked.at < GONE_LOOK_MS
-            : clock.unaskedSince !== undefined && clock.unaskedUnder === login?.tokenId, gone, connected, before: keptForAnother(meta.root, meta.createdAt, opts.mycoHome) });
+            : clock.unaskedSince !== undefined && clock.unaskedUnder === login?.tokenId, gone, connected, before });
         });
       } catch (error) { reportUnavailable('held capture', dir, error); }
     }

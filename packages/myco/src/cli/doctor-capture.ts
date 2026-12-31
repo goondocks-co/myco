@@ -113,7 +113,8 @@ export function joiningCapture(home: string, now: number, url?: string): { rows:
     const gone = pathIsAbsent(root);
     const why = (kept: string | null, nextAt: number): string => {
       const known = heldRemote(root, serverUrl, home);
-      if (gone) return [known === null || (leaves.connectRoots[rootKeys[0]!] ?? '') !== ''
+      const held = known !== null && serverHold.has(state?.hold);
+      if (gone && !held) return [known === null || rootKeys.some(key => (leaves.connectRoots[key] ?? '') !== '')
         ? 'this folder no longer exists, so nothing sends what it holds. If you put it back, the next agent activity there does.'
         : `this folder no longer exists. Myco sends what it holds while you are in a Project that has ${known}.`, kept].filter(Boolean).join(' ');
       const until = kept ?? 'Capture stays here until the server answers.';
