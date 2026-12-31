@@ -3,6 +3,7 @@
  * prompt, each judged on whether knowing it would help with the work asked for. It judges where a person drives the
  * session; one that another session started opens with a line naming a file, which says nothing to judge a note by.
  */
+import { answeredWithin } from './deadline.js';
 import type { DecisionProvider } from '@goondocks/myco-shared/vocabulary';
 import { SEARCH_QUERY_MAX_CHARS } from '@goondocks/myco-shared/search-types';
 import { planOpenings, type PlanOpeningRow } from '../db/plans/detail.js';
@@ -59,19 +60,15 @@ export interface PromptNotes {
 /** The prompt as a search takes it: on one line, from its start. */
 const queryOf = (prompt: string): string => prompt.replace(/[\s\p{Cc}]+/gu, ' ').trim().slice(0, SEARCH_QUERY_MAX_CHARS);
 
-/** Resolves after `ms`, by the platform's own signal. */
-const after = (ms: number): Promise<void> => new Promise((resolve) => { AbortSignal.timeout(ms).addEventListener('abort', () => resolve(), { once: true }); });
-
 /** What `work` answers in the time a prompt waits for it, else `late`. */
-function inTime<T>(work: Promise<T>, otherwise: Promise<unknown>): Promise<T | 'late'> {
+async function inTime<T>(work: Promise<T>, otherwise: Promise<unknown>): Promise<T | 'late'> {
+  const late = () => 'late' as const;
   let ready = false;
-  const other = otherwise.catch(() => undefined).then(() => { ready = true; });
-  const late = async (): Promise<'late'> => {
-    await after(CHOICE_WAIT_MS);
-    if (!ready) { await other; await after(SLOW_CHOICE_WAIT_MS); }
-    return 'late';
-  };
-  return Promise.race([work, late()]);
+  const other = otherwise.catch(() => undefined).then(() => { ready = true; return late(); });
+  const first = await answeredWithin(work, CHOICE_WAIT_MS, late);
+  if (first !== 'late' || ready) return first;
+  const beside = await Promise.race([work, other]);
+  return beside === 'late' ? answeredWithin(work, SLOW_CHOICE_WAIT_MS, late) : beside;
 }
 
 /** `record` stores what was judged; without it nothing is kept. */

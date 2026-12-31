@@ -1,3 +1,4 @@
+import { answeredWithin } from '../deadline.js';
 import { indexPlanSections } from '../search-index.js';
 import { embeddingProviderReady, recordEmbeddingProviderFailure, clearEmbeddingProviderHold } from './provider-state.js';
 import {
@@ -87,16 +88,9 @@ const metadataOf = (s: EmbeddingSource & { split?: number }): VectorMetadata => 
 const retainedModels = (context: Pick<EmbeddingContext, 'provider' | 'building' | 'retain'>): string[] =>
   [...new Set([context.provider.modelKey, ...(context.building === undefined ? [] : [context.building.modelKey]), ...(context.retain ?? [])])];
 
-/** The vector store call settles within `ms`, or the step fails. The deadline is the platform's own signal. */
-async function bounded<T>(work: Promise<T>, ms: number, what: string): Promise<T> {
-  const deadline = AbortSignal.timeout(ms);
-  let onDeadline: (() => void) | undefined;
-  const expired = new Promise<never>((_, reject) => {
-    onDeadline = () => reject(new Error(`${what} did not settle within ${ms} ms`));
-    deadline.addEventListener('abort', onDeadline);
-  });
-  try { return await Promise.race([work, expired]); } finally { deadline.removeEventListener('abort', onDeadline!); }
-}
+/** The vector store call settles within `ms`, or the step fails. */
+const bounded = <T>(work: Promise<T>, ms: number, what: string): Promise<T> =>
+  answeredWithin<T, never>(work, ms, () => { throw new Error(`${what} did not settle within ${ms} ms`); });
 
 /**
  * Each step advances the namespace cursor before external work and journals writes before sending them.

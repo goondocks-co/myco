@@ -6,6 +6,7 @@
  * goes unanswered; the questions after it go to the next in line until the held provider, asked again once its retry
  * time comes, answers. A question outside its bounds is refused before any provider is chosen.
  */
+import { withDeadline } from '../deadline.js';
 import type { DecisionState } from '@goondocks/myco-shared/decision-contract';
 import { DECISION_PROVIDER_WORDS, decisionHoldWords } from '@goondocks/myco-shared/decision-words';
 import { credentialKind } from '@goondocks/myco-shared/harness-providers';
@@ -150,9 +151,8 @@ async function put(env: DecisionEnv, { sealed, providers }: Askable, ask: Decisi
 
   const { provider, claimedUntil } = chosen;
   const spec = DECISION_MODELS[provider.id];
-  const signal = AbortSignal.timeout(DECISION_QUESTIONS[ask.use].timeoutMs);
   const spent: DecisionSpend = { requests: 0, items: 0, inputTokens: 0, costUsd: 0, unmeasured: 0 };
-  const one = async (request: PreparedDecision): Promise<number[] | DecisionFailure> => {
+  const one = async (request: PreparedDecision, signal: AbortSignal): Promise<number[] | DecisionFailure> => {
     if (signal.aborted) return { kind: 'timeout' };
     spent.requests += 1;
     spent.items += request.items;
@@ -174,12 +174,14 @@ async function put(env: DecisionEnv, { sealed, providers }: Askable, ask: Decisi
   const probabilities: number[] = [];
   const failures: DecisionFailure[] = [];
   const requests = PreparedDecision.of(ask, spec, sealed.mask);
-  for (const wave of pages(requests, spec.shape[ask.use].requestsAtOnce)) {
-    for (const result of await Promise.all(wave.map(one))) {
-      if (Array.isArray(result)) probabilities.push(...result); else failures.push(result);
+  await withDeadline(DECISION_QUESTIONS[ask.use].timeoutMs, async (signal) => {
+    for (const wave of pages(requests, spec.shape[ask.use].requestsAtOnce)) {
+      for (const result of await Promise.all(wave.map((request) => one(request, signal)))) {
+        if (Array.isArray(result)) probabilities.push(...result); else failures.push(result);
+      }
+      if (failures.length > 0) break;
     }
-    if (failures.length > 0) break;
-  }
+  });
 
   const holds = failures.map((failure) => decisionHoldFor(failure, provider.failures, now)).filter((hold) => hold !== null);
   const hour = now - now % HOUR_MS;

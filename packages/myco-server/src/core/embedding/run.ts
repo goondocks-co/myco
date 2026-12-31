@@ -1,3 +1,4 @@
+import { withDeadline } from '../deadline.js';
 import type { FinishedRunStatus } from '@goondocks/myco-shared/vocabulary';
 import { RunControlError, type RunControl } from '@goondocks/myco-shared/run-control';
 import type { ServerEnv } from '../adapters.js';
@@ -65,13 +66,13 @@ export async function executeEmbeddingRun(
   spec: EmbeddingLaunch, request: RunControl,
   options: { signal: AbortSignal; deadline: number; closeReserveMs?: number },
 ): Promise<void> {
-  const control = (path: string, payload: unknown) => request(path, payload,
-    AbortSignal.any([options.signal, AbortSignal.timeout(CONTROL_TIMEOUT_MS)]));
+  const control = (path: string, payload: unknown) => withDeadline(CONTROL_TIMEOUT_MS,
+    (signal) => request(path, payload, AbortSignal.any([options.signal, signal])));
   const close = async (status: FinishedRunStatus, error?: string, refusalId?: string) => {
     // Search upkeep records no tokens or cost and contributes no work fact.
-    const result = await request('/runs/update', {
+    const result = await withDeadline(CLOSE_TIMEOUT_MS, (signal) => request('/runs/update', {
       runId: spec.runId, ...(refusalId === undefined ? {} : { refusalId }), update: { status, completed_at: Date.now(), tokens_used: 0, ...(error === undefined ? {} : { error }) },
-    }, AbortSignal.timeout(CLOSE_TIMEOUT_MS));
+    }, signal));
     if (result.applied !== true) throw new Error(`embedding close refused: ${String(result.reason ?? 'not applied')}`);
   };
   try {

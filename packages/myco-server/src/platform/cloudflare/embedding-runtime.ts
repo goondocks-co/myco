@@ -1,3 +1,4 @@
+import { withDeadline } from '../../core/deadline.js';
 import { runControlClient } from '@goondocks/myco-shared/run-control';
 import type { ServerEnv } from '../../core/adapters.js';
 import { EMBEDDING_TASK } from '../../core/embedding/task.js';
@@ -21,10 +22,9 @@ export function cloudflareEmbeddingLaunch(
     const budget = Math.min(HOSTED_RUN_BUDGET_MS[options.lifetime ?? 'response'], spec.timeoutSeconds * 1000);
     const request = runControlClient({ origin, token: spec.envVars.MYCO_MEMBER_TOKEN!, projectId: spec.envVars.MYCO_PROJECT! },
       options.fetcher ?? ((input, init) => fetch(input, init)));
-    defer(executeEmbeddingRun(spec, request, {
-      deadline: Date.now() + budget, closeReserveMs: CLOSE_RESERVE_MS,
-      signal: AbortSignal.timeout(Math.max(1, budget - CLOSE_RESERVE_MS)),
-    }).catch((error: unknown) => {
+    defer(withDeadline(Math.max(1, budget - CLOSE_RESERVE_MS), (signal) => executeEmbeddingRun(spec, request, {
+      deadline: Date.now() + budget, closeReserveMs: CLOSE_RESERVE_MS, signal,
+    })).catch((error: unknown) => {
       emit({ kind: 'embedding_run_failed', runId: spec.runId, error_class: classify(error) });
     }));
   };

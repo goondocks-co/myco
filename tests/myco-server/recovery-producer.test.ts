@@ -329,9 +329,9 @@ it('resumes after a staging store failure worth another attempt, and fails once 
   let refusals = 1;
   const flaky: ProducerPorts = {
     ...port,
-    async writePart(prefix, uploadId, part, bytes, length) {
+    async writePart(prefix, uploadId, part, bytes, length, signal) {
       if (refusals-- > 0) throw overload();
-      return port.writePart(prefix, uploadId, part, bytes, length);
+      return port.writePart(prefix, uploadId, part, bytes, length, signal);
     },
   };
   const spent = await continueAttempt(state, flaky, { ...PRODUCER_LIMITS, partBytes: 4, maxTransient: 3 });

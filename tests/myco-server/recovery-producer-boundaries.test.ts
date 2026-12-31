@@ -57,7 +57,7 @@ it('refuses and cancels a short range that is not the export tail', async () => 
     cancel() { cancelled = true; },
   }), { status: 206, headers: { 'content-range': 'bytes 0-2/8' } })) as unknown as typeof fetch;
   try {
-    const answer = await cloudflareProducerPorts(target(), bucket(), source()).readRange('https://signed.example/one', 0, 4);
+    const answer = await cloudflareProducerPorts(target(), bucket(), source()).readRange('https://signed.example/one', 0, 4, new AbortController().signal);
     expect(answer).toEqual({ status: 'error', failure: { cause: 'protocol', status: 206, transient: false } });
     expect(cancelled).toBe(true);
   } finally { globalThis.fetch = original; }
@@ -79,7 +79,7 @@ it('sends the account credential to the provider API and to nothing else', async
     const ports = cloudflareProducerPorts(target(), bucket(), source());
     const answer = await ports.pollExport(null);
     expect(answer.status).toBe('complete');
-    await ports.readRange('https://signed.example/one', 0, 4);
+    await ports.readRange('https://signed.example/one', 0, 4, new AbortController().signal);
   } finally { globalThis.fetch = original; }
 
   expect(seen).toHaveLength(2);
@@ -122,16 +122,16 @@ it('rejects encoded ranges and provider refusals, and retries interrupted transf
     globalThis.fetch = (async () => new Response(cut(), {
       status: 206, headers: { 'content-range': 'bytes 0-3/4', etag: 'w/"one"' },
     })) as unknown as typeof fetch;
-    const range = await cloudflareProducerPorts(target(), bucket(), source()).readRange('https://signed.example/one', 0, 4);
+    const range = await cloudflareProducerPorts(target(), bucket(), source()).readRange('https://signed.example/one', 0, 4, new AbortController().signal);
     expect(range.status).toBe('part');
     if (range.status !== 'part') throw new Error('expected a streamed part');
-    await expect(cloudflareProducerPorts(target(), bucket(), source()).writePart('staging/1', 'u1', 1, range.bytes, range.length))
+    await expect(cloudflareProducerPorts(target(), bucket(), source()).writePart('staging/1', 'u1', 1, range.bytes, range.length, new AbortController().signal))
       .rejects.toBeInstanceOf(TransientProducerFailure);
 
     globalThis.fetch = (async () => new Response('data', {
       status: 206, headers: { 'content-range': 'bytes 0-3/4', 'content-encoding': 'gzip' },
     })) as unknown as typeof fetch;
-    const encoded = await cloudflareProducerPorts(target(), bucket(), source()).readRange('https://signed.example/one', 0, 4);
+    const encoded = await cloudflareProducerPorts(target(), bucket(), source()).readRange('https://signed.example/one', 0, 4, new AbortController().signal);
     expect(encoded).toMatchObject({ status: 'error', failure: { cause: 'encoding' } });
 
     // A dropped export response is retryable.

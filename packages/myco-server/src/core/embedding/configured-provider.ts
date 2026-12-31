@@ -1,3 +1,4 @@
+import { withDeadline } from '../deadline.js';
 import { openCaptureMask } from '../capture-mask.js';
 import type { CaptureMask, OutboundFetch, RelationalStore, SecretWrappingKey } from '../adapters.js';
 import type { EmbeddingAbsence } from '@goondocks/myco-shared/vocabulary';
@@ -55,8 +56,7 @@ function httpEmbeddingProvider(selection: EmbeddingSelection & { url: string }, 
   });
   return {
     modelKey: selection.modelKey,
-    async embed(text) {
-      const signal = AbortSignal.timeout(EMBEDDING_TIMEOUT_MS);
+    embed: (text) => withDeadline(EMBEDDING_TIMEOUT_MS, async (signal) => {
       let response: Response;
       try {
         response = await post({ url: selection.url, credential, signal, body: { model: selection.model, input: [embeddingText(text, mask)] } });
@@ -69,7 +69,7 @@ function httpEmbeddingProvider(selection: EmbeddingSelection & { url: string }, 
       try { body = await response.json(); }
       catch (error) { if (signal.aborted) throw new EmbeddingUnavailable('embedding provider timed out', { kind: 'timeout' }); throw error; }
       return embeddingValues(ollama ? body.embeddings?.[0] : body.data?.[0]?.embedding);
-    },
+    }),
   };
 }
 
