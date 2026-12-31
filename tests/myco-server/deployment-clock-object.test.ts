@@ -103,43 +103,47 @@ it('holds a tick during an export without reading the database, then resumes onc
 });
 
 it('keeps its cadence while the platform discards the object between wakes, and runs everything after a failure or an update', async () => {
-  const held = state(), fixture = sqliteEnv(), realNow = Date.now;
-  let now = realNow(), fails = false;
-  /** One alarm on an object the platform has just built again: whether it ran every job due. */
-  const alarm = async () => {
-    let full: boolean | undefined;
-    class RebuiltClock extends DeploymentClock {
-      protected override clockEnv() { return fixture.serverEnv; }
-      protected override async tick(at: number): Promise<TickReport> {
-        if (fails) throw new Error('fixture tick failure');
-        const report = await super.tick(at);
-        full = !report.drainOnly;
-        return report;
-      }
+  const held = state(), f = sqliteEnv(), realNow = Date.now, minute = WAKE_INTERVALS.activeMs;
+  let now = realNow(), fails = false, runs = 0;
+  class Clock extends DeploymentClock {
+    protected override clockEnv() { return f.serverEnv; }
+    protected override async tick(at: number): Promise<TickReport> {
+      if (fails) throw new Error('fixture tick failure');
+      return super.tick(at);
     }
-    const clock = new RebuiltClock(held.ctx as never, {} as never);
-    Object.assign(clock, { ctx: held.ctx, env: {} });
+  }
+  const built = () => Object.assign(new Clock(held.ctx as never, {} as never), { ctx: held.ctx, env: {} });
+  /** Whether an alarm closes a run that stopped answering, which only a wake that runs every job due does. */
+  const closesRun = async (clock = built()) => {
+    const id = `run_${runs += 1}`;
+    f.sqlite.run("INSERT INTO agent_runs(project_id,id,agent_id,task,status,started_at,run_context) VALUES('proj_1',?,'myco-agent','digest','running',?,'{\"timeoutSeconds\":60}')", [id, now - 86_400_000]);
     await clock.alarm();
-    return full;
+    return (f.sqlite.query('SELECT status FROM agent_runs WHERE id=?').get(id) as { status: string }).status === 'failed';
   };
   Date.now = () => now;
   try {
-    fixture.sqlite.run("INSERT OR REPLACE INTO schema_meta(key,value) VALUES('last_request_at',?)", [String(now)]);
-    expect(await alarm()).toBe(true);
-    now += WAKE_INTERVALS.activeMs / 2;
-    expect(await alarm()).toBe(false);
-    now += WAKE_INTERVALS.activeMs / 2;
-    expect(await alarm()).toBe(true);
-
-    now += 1_000;
-    fails = true;
-    expect(await alarm()).toBeUndefined();
-    fails = false;
+    f.sqlite.run("INSERT OR IGNORE INTO agents(id,name,source,enabled,created_at) VALUES('myco-agent','a','built-in',1,1)");
+    f.sqlite.run("INSERT OR REPLACE INTO schema_meta(key,value) VALUES('last_request_at',?)", [String(now)]);
+    const start = now;
+    expect(await closesRun()).toBe(true);
+    now += minute / 2;
+    expect([await closesRun(), held.alarm()]).toEqual([false, start + minute]);
     now = held.alarm()!;
-    expect(await alarm()).toBe(true);
+    expect([await closesRun(), held.alarm()]).toEqual([true, now + minute]);
+
+    // The retry comes within the minute, on an object built again and on one that stayed.
+    for (const retried of [() => built(), (failed: Clock) => failed]) {
+      const clock = built();
+      now += 1_000;
+      fails = true;
+      expect(await closesRun(clock)).toBe(false);
+      fails = false;
+      now = held.alarm()!;
+      expect(await closesRun(retried(clock))).toBe(true);
+    }
 
     now += 1_000;
     await held.ctx.storage.put('tick-pacer', { ...await held.ctx.storage.get<object>('tick-pacer'), release: 'another' });
-    expect(await alarm()).toBe(true);
-  } finally { Date.now = realNow; fixture.sqlite.close(); }
+    expect(await closesRun()).toBe(true);
+  } finally { Date.now = realNow; f.sqlite.close(); }
 });

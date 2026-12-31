@@ -159,7 +159,7 @@ export class DeploymentClock extends DurableObject<CloudflareBindings> {
    * What this clock keeps between its wakes: which of them run every job, and which only drain (`TickPacer`). The
    * platform discards an object's memory after ten quiet seconds, so each wake that worked stores it.
    */
-  private readonly pacer = tickPacer();
+  private pacer = tickPacer();
   private readonly timing = wakePolicy();
   private timingLoaded = false;
   private workRequested = false;
@@ -223,11 +223,11 @@ export class DeploymentClock extends DurableObject<CloudflareBindings> {
   private async loadTiming(): Promise<void> {
     if (this.timingLoaded) return;
     const stored = await this.ctx.storage.get<WakeRetryState>(RETRY_STATE_KEY);
-    // A tick that failed or was cut off left no pace to follow, so the next one runs every job due.
+    // A tick that was cut off left no pace to follow, so the next one runs every job due, as after one that failed.
     if (stored !== undefined) this.timing.restore(stored);
     else {
       const last = await this.ctx.storage.get<StoredPacer>(PACER_KEY);
-      if (last?.release === SERVER_RELEASE) Object.assign(this.pacer, last.pacer);
+      if (last?.release === SERVER_RELEASE) this.pacer = last.pacer;
     }
     this.timingLoaded = true;
   }
@@ -284,6 +284,7 @@ export class DeploymentClock extends DurableObject<CloudflareBindings> {
     try { report = await this.tick(now); }
     catch (error) {
       emit({ kind: 'wake_failed', error_class: classify(error) });
+      this.pacer = tickPacer();
       await this.alarms.exclusive(async () => {
         this.timing.retryFrom(Date.now());
         await this.ctx.storage.put(RETRY_STATE_KEY, this.timing.snapshot());
