@@ -137,9 +137,12 @@ const recordFailure = write<[string, number, number, string, string, number]>({ 
       failures=CASE WHEN embedding_provider_holds.failures=?2 THEN excluded.failures ELSE embedding_provider_holds.failures END,
       retry_at=CASE WHEN embedding_provider_holds.failures=?2 THEN excluded.retry_at ELSE embedding_provider_holds.retry_at END,
       reason=CASE WHEN embedding_provider_holds.failures=?2 THEN excluded.reason ELSE embedding_provider_holds.reason END` });
-/** A success clears only a hold every failing attempt of which started before it, under the configuration it ran with. */
+/**
+ * A success clears only a hold whose failing attempts are it or came before it, under the configuration it ran with:
+ * a write that settles after its limit ends the hold its own delay began.
+ */
 const clearHold = write<[string, number, string]>({ name: 'embedding.providerClear',
-  sql: `DELETE FROM embedding_provider_holds WHERE model_key=?1 AND attempt<?2
+  sql: `DELETE FROM embedding_provider_holds WHERE model_key=?1 AND attempt<=?2
     AND (SELECT value FROM schema_meta WHERE key='embedding_provider_revision')=?3` });
 
 export async function providerHold(db: RelationalStore, model: string): Promise<HoldRow | null> {

@@ -18,14 +18,16 @@ export const stampWrite = (key: string, now: number, staleBefore: number): Bound
 /**
  * The latest of a capture receipt, a run start and the stamp under `?1`. An indexing run's start is left out: indexing
  * holds the Deployment awake through its own assertion, as long as an admin lets it, so its runs never extend that.
+ * Only runs newer than the other two are read.
  */
 const LATEST = read<[key: string, indexing: string], { at: number | null }>({
   name: 'lastActivity.latest',
-  sql: `SELECT MAX(at) AS at FROM (
+  sql: `WITH seen AS (SELECT MAX(at) AS at FROM (
        SELECT MAX(last_received_at) AS at FROM sessions
-       UNION ALL SELECT (SELECT started_at FROM agent_runs WHERE task IS NOT ?2 ORDER BY started_at DESC LIMIT 1)
        UNION ALL SELECT CAST(value AS INTEGER) FROM schema_meta WHERE key = ?1
-     )`,
+     ))
+     SELECT COALESCE((SELECT started_at FROM agent_runs WHERE started_at > COALESCE((SELECT at FROM seen), 0) AND task IS NOT ?2
+       ORDER BY started_at DESC LIMIT 1), (SELECT at FROM seen)) AS at`,
 });
 
 /** When the Deployment last saw a capture receipt, a run start other than indexing, or the stamp under `key`, or null when it never has. */

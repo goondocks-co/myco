@@ -163,6 +163,14 @@ async function writeSource(context: EmbeddingContext, provider: EmbeddingProvide
     const attempt = await journalSourceAttempt(db, { projectId, model: provider.modelKey, id, type: type!, recordId: source.record_id, revision: source.revision, at: now },
       (index + 1) % VECTOR_TYPES.length);
     const phase = provider === context.building ? 'switch' : stale ? 'stale' : 'missing';
+    /** One write to the index within its limit; one the index does not take holds the model off. */
+    const stored = async (write: () => Promise<unknown>, what: string): Promise<void> => {
+      try { await bounded(write(), limit, what); }
+      catch (error) {
+        await recordEmbeddingProviderFailure(db, provider.modelKey, attempt.config, error instanceof EmbeddingDimensionsRefused ? error : new VectorWriteFailed(error), now, attempt.seq);
+        throw error;
+      }
+    };
     const passOver = (modelKey: string, reason: string) => passOverSource(db, attempt, modelKey, reason).then((): EmbeddingStep => ({ phase: 'passed-over', processed: 1 }));
     if (source.parent) {
       const plan = await indexedPlan(db, projectId, provider.modelKey, source.parent, now);
@@ -170,7 +178,7 @@ async function writeSource(context: EmbeddingContext, provider: EmbeddingProvide
         const [held] = await vectors.get(scope, [plan.id]);
         if (held && held.metadata.status !== SECTIONED && await rejournalSourceAttempt(db, plan, RECEIPT.ready)) {
           const updated = { ...held, metadata: { ...held.metadata, status: SECTIONED } };
-          await bounded(vectors.upsert(scope, [updated]).then(() => settleSourceWrite(db, plan)), limit, 'plan metadata write');
+          await stored(() => vectors.upsert(scope, [updated]).then(() => settleSourceWrite(db, plan)), 'plan metadata write');
         }
       }
     }
@@ -189,13 +197,9 @@ async function writeSource(context: EmbeddingContext, provider: EmbeddingProvide
       throw error;
     }
     if (!(await rejournalSourceAttempt(db, attempt))) return { phase, processed: 0 };
-    try { await bounded(vectors.upsert(scope, [{ id, values, metadata: metadataOf(source) }]).then(() => settleSourceWrite(db, attempt)), limit, 'vector write'); }
-    catch (error) {
-      await recordEmbeddingProviderFailure(db, provider.modelKey, attempt.config, error instanceof EmbeddingDimensionsRefused ? error : new VectorWriteFailed(error), now, attempt.seq);
-      throw error;
-    }
     // Only a stored vector ends the hold: a model that answers while the index refuses its vectors has moved nothing.
-    await clearEmbeddingProviderHold(db, provider.modelKey, attempt.seq, attempt.config);
+    await stored(() => vectors.upsert(scope, [{ id, values, metadata: metadataOf(source) }]).then(() => settleSourceWrite(db, attempt))
+      .then(() => clearEmbeddingProviderHold(db, provider.modelKey, attempt.seq, attempt.config)), 'vector write');
     return { phase, processed: 1 };
   }
   return scanning ? { phase: 'scan', processed: 1 } : null;
