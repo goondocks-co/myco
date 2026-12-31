@@ -81,18 +81,21 @@ it('decides about nothing but what the person was shown', async () => {
   expect((await decide('leave')).status).toBe(200);
 });
 
-it('starts no second repository repair from a page that has not seen the first one fail', async () => {
-  const { db, sqlite, ask } = deployment();
+it('starts no second repair from a page opened before the first one, which failed for the same reason', async () => {
+  const { db, sqlite, ask } = deployment(), REASON = 'the worker failed while driving the run (repository_unprepared)', CONTEXT = '{"repositoryFailureCode":"access_refused"}';
   const fails = (id: string, at: number) => sqlite.run(`INSERT INTO agent_runs(project_id,id,agent_id,task,status,started_at,completed_at,error,error_code,run_context,dispatch_spec)
-    VALUES('proj_1',?,'myco-agent','canopy-map','failed',?,?,'the worker failed while driving the run (repository_unprepared)','repository_unprepared','{"repositoryFailureCode":"access_refused"}','{"actor":"clock"}')`, [id, at, at + 1]);
+    VALUES('proj_1',?,'myco-agent','canopy-map','failed',?,?,?,'repository_unprepared',?,'{"actor":"clock"}')`, [id, at, at + 1, REASON, CONTEXT]);
   await settingsWriter(db).setLeaf('agent.scheduled_tasks_enabled', false, 'operator', Date.now());
   fails('map_1', Date.now() - 2 * HOUR);
   fails('map_2', Date.now() - HOUR);
-  const shown = ((await ask('/api/signals')).body as SignalsAnswer).items.find((item) => item.kind === 'repository_preparation_failed')!;
-  fails('map_3', Date.now() - 1_000);
-  const approve = await ask(`/api/signals/decisions${OF}`, { kind: shown.kind, key: shown.key, seen: shown.seen, choice: 'approve' });
-  expect(approve.body.refused).toBe('changed');
-  expect(sqlite.query("SELECT COUNT(*) AS n FROM agent_runs WHERE status IN ('queued','running','pending')").get()).toEqual({ n: 0 });
+  const read = async () => ((await ask('/api/signals')).body as SignalsAnswer).items.find((item) => item.kind === 'repository_preparation_failed')!;
+  const approve = async ({ kind, key, seen }: Signal) => ask(`/api/signals/decisions${OF}`, { kind, key, seen, choice: 'approve' });
+  const shown = await read();
+  expect((await approve(shown)).status).toBe(200);
+  sqlite.run("UPDATE agent_runs SET status='failed',started_at=?1,completed_at=?1+1,error=?2,error_code='repository_unprepared',run_context=?3 WHERE status IN ('queued','running','pending')", [Date.now(), REASON, CONTEXT]);
+  expect(await read()).toMatchObject({ standing: 'needs_person', decision: { choice: 'approve', outcome: 'failed' } });
+  expect((await approve(shown)).body.refused).toBe('changed');
+  expect((await approve(await read())).status).toBe(200);
 });
 
 it('leaves a signal alone until it gets worse, or until the no is taken back', async () => {

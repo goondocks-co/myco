@@ -45,11 +45,16 @@ const foundOf = <K extends SignalKind>(kind: K, facts: SignalFacts[K]): Found =>
  */
 async function told(env: ServerEnv, found: readonly Found[], now: number, reader: string | undefined, sure = false): Promise<Signal[]> {
   const orElse = <T>(read: Promise<T>, instead: T): Promise<T> => sure ? read : read.catch(() => instead);
-  const rows = (await orElse(latestDecisions(env.db, found), [])).filter(({ undoneAt }) => undoneAt === null);
+  const latest = await orElse(latestDecisions(env.db, found), []), rows = latest.filter(({ undoneAt }) => undoneAt === null);
   const outcomes = await orElse<Awaited<ReturnType<typeof outcomesOf>> | null>(outcomesOf(env, rows, now), null);
   const decided = new Map(rows.map(({ id, kind, key, choice, facts, at }) => [`${kind}:${key}`,
     { choice, at, was: facts, ...(choice === 'approve' ? { outcome: outcomes?.get(id) ?? 'unknown' as const } : {}) }]));
-  return found.map(({ kind, key, facts }) => openSignal(kind, facts as never, now, decided.get(`${kind}:${key}`), reader) as unknown as Signal);
+  const newest = new Map(latest.map(({ id, kind, key }) => [`${kind}:${key}`, id]));
+  return found.map(({ kind, key, facts }) => {
+    const signal = openSignal(kind, facts as never, now, decided.get(`${kind}:${key}`), reader) as unknown as Signal;
+    // Whoever looked before the newest decision was made has not seen what came of it.
+    return signal.seen === undefined ? signal : { ...signal, seen: JSON.stringify([signal.seen, newest.get(`${kind}:${key}`) ?? null]) };
+  });
 }
 
 /** What each kind's own check finds, told in one order; a kind without that check has nothing open. */
