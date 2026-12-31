@@ -61,7 +61,7 @@ export function releaseWords(state: ServerUpdateState, names: Pick<RequestNames,
 
 /** Whether the server's machine said that it leaves what is asked here until someone runs the command there. */
 export const leavesRequests = ({ operator }: Pick<ServerUpdateState, 'operator'>): boolean => operator?.picksUp === false;
-const LEAVES_REQUESTS = 'That machine doesn’t pick up requests by itself. Run the command below there.';
+const RUN_IT_THERE = 'That machine won’t pick it up. Run the command below there.';
 
 /** Whether the server's machine can be asked to look now: one is bound that picks requests up, nothing it was asked is still open, and the server says when it was asked. */
 export const canAskToLook = (state: ServerUpdateState): boolean =>
@@ -77,7 +77,7 @@ export function waitingLookWords(state: ServerUpdateState, { machine, now }: Pic
   const who = machine ?? OPERATOR, command = serverCommand('update', serverTarget(state.target));
   const waits = `A look for a new release was asked for ${agoWords(asked, now)} and waits for ${who}.`;
   if (state.lastRequest?.state === 'pending' || state.lastRequest?.state === 'accepted') return { detail: `${waits} It comes after the update that is open.`, command: null };
-  if (leavesRequests(state)) return { detail: `${waits} ${LEAVES_REQUESTS}`, command };
+  if (leavesRequests(state)) return { detail: `${waits} ${RUN_IT_THERE}`, command };
   // A machine on an older Myco than the server's may not know what a look is.
   if (operator.memberRelease === null || olderThanServing(operator.memberRelease, release) === true) {
     return { detail: `${waits} ${operator.memberRelease === null ? 'It has not said which Myco it runs' : `It runs Myco ${operator.memberRelease}, older than this server`}, so it may not look by itself.`, command };
@@ -147,7 +147,7 @@ function waitingWords(request: ServerUpdateRequest, server: RequestState, { mach
   const seen = server.operator?.lastSeenAt ?? null;
   const waits = `Waiting for ${machine ?? OPERATOR}, ${seen === null ? 'not seen yet' : `last seen ${agoWords(seen, now)}`}.`;
   if (offChannel(request, server)) return `${waits} It will refuse this request: the release was asked for on the ${String(request.channel)} channel, and the server now follows ${String(server.channel)}. Cancel it.`;
-  if (leavesRequests(server)) return `${waits} ${LEAVES_REQUESTS}`;
+  if (leavesRequests(server)) return `${waits} ${RUN_IT_THERE}`;
   return `${waits} That machine checks the request when it is next in contact, and finishes any update of its own first.`;
 }
 

@@ -41,12 +41,11 @@ function Updates({ state, now }: { state: ServerUpdateState; now: number }) {
   // Only a machine that was read can be said to have no name.
   const called = machine ?? (claim.data != null ? 'a machine with no name' : 'one machine');
   const command = serverCommand('update', serverTarget(state.target)), names = { machine, now, member: () => '' };
-  const look = waitingLookWords(state, names);
-  const told = [look?.command, state.lastRequest === null ? null : requestWords(state.lastRequest, state, names).command].includes(command);
+  const told = [waitingLookWords(state, names)?.command, state.lastRequest === null ? null : requestWords(state.lastRequest, state, names).command].includes(command);
   return (
     <RowCard label="Server updates">
       <Release state={state} machine={machine} now={now} />
-      <Operator operator={state.operator} command={command} told={told} waits={look !== null || state.lastRequest?.state === 'pending'} called={called} unread={claim.isError && claim.data === undefined ? () => void claim.refetch() : null} manual={state.manualUpdate !== undefined} now={now} />
+      <Operator operator={state.operator} command={command} told={told} called={called} unread={claim.isError && claim.data === undefined ? () => void claim.refetch() : null} manual={state.manualUpdate !== undefined} now={now} />
       <LastRequest state={state} machine={machine} now={now} />
       <OlderMachines release={state.release} />
       <Preferences state={state} />
@@ -85,8 +84,8 @@ function Release({ state, machine, now }: { state: ServerUpdateState; machine: s
 }
 
 /** The machine that keeps the server up to date and when it was last in contact, or how to give the server one. */
-function Operator({ operator, command, told, waits, called, unread, manual, now }: {
-  operator: ServerUpdateState['operator']; command: string; /** Another row already shows the command. */ told: boolean; /** Something waits, and says itself whether this machine picks it up. */ waits: boolean; called: string; /** Reads its name again, once that read failed. */ unread: (() => void) | null; manual: boolean; now: number;
+function Operator({ operator, command, told, called, unread, manual, now }: {
+  operator: ServerUpdateState['operator']; command: string; /** Another row already shows the command. */ told: boolean; called: string; /** Reads its name again, once that read failed. */ unread: (() => void) | null; manual: boolean; now: number;
 }) {
   if (operator === null) {
     return (
@@ -94,13 +93,13 @@ function Operator({ operator, command, told, waits, called, unread, manual, now 
         line={manual ? 'It is updated by hand.' : <CommandBlock command={command} caption="To give it one, run this on the machine that set this server up:" />} />
     );
   }
-  const leaves = leavesRequests({ operator }) && !(waits && told);
+  const leaves = leavesRequests({ operator });
   const seen = `${operator.lastSeenAt === null ? 'It has not been in contact yet.' : `Last in contact ${agoWords(operator.lastSeenAt, now)}.`}${unread === null ? '' : ' Its name couldn’t be read.'}`;
   return (
     <ListRow data="operator" name={<>Kept up to date by <Link to={machinePath(operator.machineId)}>{called}</Link></>}
       line={manual || !(leaves || (outOfContact(operator, now) && !told)) ? seen : <div className="flex flex-col gap-s2">
         <p>{seen}</p>
-        {leaves && <p data-pickup="off">It doesn’t pick up requests made here. The update command, run there, asks whether to pick them up from now on.</p>}
+        {leaves && <p>It doesn’t pick up requests made here. The update command, run there, asks whether to pick them up from now on.</p>}
         {!told && <CommandBlock command={command} caption={leaves ? 'To update the server, run this there:'
           : 'It looks for updates while an agent is used on it. To update the server now, run this there:'} />}
       </div>}>
