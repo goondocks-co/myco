@@ -853,7 +853,7 @@ export function notCapturedNotice(
 export function connectionNotice(state: Pick<AutoJoinState, 'outcome' | 'reason' | 'heldElsewhere' | 'serverUrl'>, autoJoinRoots: readonly string[], held: string): string | null {
   const where = `"Needs you" on ${state.serverUrl}`;
   if (state.outcome === 'outside_folders') {
-    return `Myco is not capturing this repository yet: ${autoJoinRoots.length === 0 ? 'this machine captures no repository by itself' : `it is outside the folders this machine captures (${autoJoinRoots.join(', ')})`}. Connect it from ${where}, ${CONNECT_HINT}. ${held}`;
+    return `Myco is not capturing this repository yet: ${autoJoinRoots.length === 0 ? '' : `it is outside the folders this machine captures (${autoJoinRoots.join(', ')}), and `}no Project you are in holds it. Connect it from ${where}, ${CONNECT_HINT}. ${held}`;
   }
   if (state.outcome !== 'missed') return null;
   if (state.heldElsewhere === true) return `Myco is not capturing this repository yet on ${state.serverUrl}. ${REPOSITORY_HELD} ${held}`;

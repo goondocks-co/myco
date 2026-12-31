@@ -40,7 +40,7 @@ import { recordedOwners, waitsForAnother, type Login, type Owner } from './sessi
 import { adoptPendingTranscript } from './transcript-routing.js';
 import { isRoutedSpoolNamespace } from './routing.js';
 import { rootKeyMatches, rootKeysFor } from './auto-join.js';
-import { keptForAnother } from './git-folders.js';
+import { keptForAnother, remoteOf } from './git-folders.js';
 
 export const PENDING_DIRNAME = 'pending';
 /** How long the Deployment answers that a repository does not join before its capture is discarded. */
@@ -65,6 +65,8 @@ export interface PendingMeta extends JoinClock {
   rootKey: string;
   serverUrl?: string;
   createdAt: number;
+  /** The canonical name of the repository's remote as its hooks last read it: what tells its Project once the folder is gone. */
+  remote?: string;
   generation?: string;
   /** The clocks of the sessions that name a member, by member; those on the record itself are for the sessions that name nobody. */
   members?: Record<string, JoinClock>;
@@ -133,6 +135,13 @@ export function pendingDir(rootKey: string, mycoHome: string = resolveMycoHome()
     ? path.join(pendingRoot(mycoHome), rootKey)
     : path.join(pendingRoot(mycoHome), deploymentKeyFor(normalizedServerUrl(serverUrl)), rootKey);
 }
+
+/** Say that something held could not be read or written, and go on without it. */
+function reportUnavailable(what: string, file: string, error: unknown): void {
+  reportSkippedPrivateFile(what, file, { reason: 'unavailable', detail: error instanceof Error ? error.message : String(error) });
+}
+
+const writeMeta = (dir: string, meta: PendingMeta): void => writePrivateFileAtomic(path.join(dir, META_FILE), `${JSON.stringify(meta)}\n`);
 
 function readMeta(dir: string): PendingMeta | null {
   const file = path.join(dir, META_FILE);
@@ -338,6 +347,12 @@ export function pendingSpool(repo: { root: string; rootKey: string; serverUrl?: 
   });
 }
 
+/** The remote to note for the repository at `root`: none where it has none or names only a folder, and as it `was` where its files do not say. */
+function remoteName(root: string, was?: string): string | undefined {
+  const remote = remoteOf(root);
+  return remote === undefined ? was : remote === null || remote.startsWith('/') ? undefined : remote;
+}
+
 function ensurePendingMeta(repo: { root: string; rootKey: string; serverUrl?: string }, opts: { mycoHome: string; now: number }): { dir: string; meta: PendingMeta } {
   const dir = pendingDir(repo.rootKey, opts.mycoHome, repo.serverUrl);
   ensureMemberDir(dir, opts.mycoHome);
@@ -349,13 +364,16 @@ function ensurePendingMeta(repo: { root: string; rootKey: string; serverUrl?: st
     }
     // One member's capture ended while another's stayed: this hook's is held again.
     if (readHeldEnd(repo.rootKey, opts.mycoHome, repo.serverUrl)?.held === 'expired') clearHeldEnd(repo.rootKey, opts.mycoHome, repo.serverUrl);
-    return { dir, meta };
+    const remote = remoteName(repo.root, meta.remote);
+    const noted: PendingMeta = { ...meta, remote };
+    if (remote !== meta.remote) writeMeta(dir, noted);
+    return { dir, meta: noted };
   }
   if (held.reason !== 'missing') throw new Error('Pending capture metadata is unreadable');
   const meta: PendingMeta = { version: repo.serverUrl === undefined ? 1 : META_VERSION, root: repo.root, rootKey: repo.rootKey,
-    ...(repo.serverUrl === undefined ? {} : { serverUrl: normalizedServerUrl(repo.serverUrl) }), createdAt: opts.now,
+    ...(repo.serverUrl === undefined ? {} : { serverUrl: normalizedServerUrl(repo.serverUrl) }), createdAt: opts.now, remote: remoteName(repo.root),
     generation: crypto.randomUUID() };
-  writePrivateFileAtomic(path.join(dir, META_FILE), `${JSON.stringify(meta)}\n`);
+  writeMeta(dir, meta);
   clearHeldEnd(repo.rootKey, opts.mycoHome, repo.serverUrl);
   return { dir, meta };
 }
@@ -399,7 +417,7 @@ export function assignLegacyPending(
       try {
         fs.cpSync(source, temporary, { recursive: true, force: false, errorOnExist: true });
         const pinned: PendingMeta = { version: META_VERSION, root: meta.root, rootKey, serverUrl: identity.serverUrl, createdAt: meta.createdAt };
-        writePrivateFileAtomic(path.join(temporary, META_FILE), `${JSON.stringify(pinned)}\n`);
+        writeMeta(temporary, pinned);
         const marker: LegacyAssignment = { ...identity, rootKey, at: opts.now };
         writePrivateFileAtomic(path.join(temporary, ASSIGNMENT_MARKER_FILE), `${JSON.stringify(marker)}\n`);
         fs.renameSync(temporary, destination);
@@ -477,9 +495,9 @@ export function recordJoinEvidence(rootKeys: readonly string[], serverUrl: strin
         const { answeringSince, answeredMs, unaskedSince, unaskedUnder, members, ...rest } = meta;
         const next: PendingMeta = { ...rest, ...clockAfter(meta, evidence, asker?.tokenId, opts.now),
           ...(asker?.memberId === undefined ? { members } : { members: { ...members, [asker.memberId]: clockAfter(clockOf(meta, asker.memberId, asker), evidence, asker.tokenId, opts.now) } }) };
-        if (!isDeepStrictEqual(next, meta)) writePrivateFileAtomic(path.join(dir, META_FILE), `${JSON.stringify(next)}\n`);
+        if (!isDeepStrictEqual(next, meta)) writeMeta(dir, next);
       });
-    } catch (error) { reportSkippedPrivateFile('held capture', dir, { reason: 'unavailable', detail: error instanceof Error ? error.message : String(error) }); }
+    } catch (error) { reportUnavailable('held capture', dir, error); }
   }
 }
 
@@ -504,7 +522,7 @@ export function listHeldJoins(opts: { mycoHome: string; now: number }): HeldJoin
   for (const parent of (readDirectory(root) ?? []).filter((name) => DEPLOYMENT_KEY.test(name)).map((name) => path.join(root, name))) {
     let keys: string[] = [];
     try { keys = (readDirectory(parent) ?? []).filter((name) => ROOT_KEY.test(name)); }
-    catch (error) { reportSkippedPrivateFile('held capture', parent, { reason: 'unavailable', detail: error instanceof Error ? error.message : String(error) }); }
+    catch (error) { reportUnavailable('held capture', parent, error); }
     for (const rootKey of keys) {
       const dir = path.join(parent, rootKey);
       try {
@@ -520,7 +538,7 @@ export function listHeldJoins(opts: { mycoHome: string; now: number }): HeldJoin
           if (sessionsIn(heldSpool(dir, meta.serverUrl, opts.mycoHome)).length === 0) return;
           waiting.push({ root: meta.root, rootKey, serverUrl: meta.serverUrl, at: meta.createdAt, unasked: clock.unaskedSince !== undefined && clock.unaskedUnder === login?.tokenId, connected, before: keptForAnother(meta.root, meta.createdAt, opts.mycoHome) });
         });
-      } catch (error) { reportSkippedPrivateFile('held capture', dir, { reason: 'unavailable', detail: error instanceof Error ? error.message : String(error) }); }
+      } catch (error) { reportUnavailable('held capture', dir, error); }
     }
   }
   return waiting.sort((a, b) => a.at - b.at);
@@ -646,7 +664,7 @@ function expireHeld(dir: string, meta: PendingMeta, opts: { mycoHome: string; no
     // What a member's clock has run is written down while they are here to run it, so only the last of it is lost if someone else signs in.
     if (login?.memberId !== undefined && own.answeringSince !== undefined && opts.now - own.answeringSince >= CLOCK_STEP_MS) {
       const counted = { ...own, answeredMs: (own.answeredMs ?? 0) + opts.now - own.answeringSince, answeringSince: opts.now };
-      writePrivateFileAtomic(path.join(dir, META_FILE), `${JSON.stringify({ ...meta, members: { ...meta.members, [login.memberId]: counted } })}\n`);
+      writeMeta(dir, { ...meta, members: { ...meta.members, [login.memberId]: counted } });
     }
     return false;
   }
@@ -664,7 +682,7 @@ function expireHeld(dir: string, meta: PendingMeta, opts: { mycoHome: string; no
     const { answeringSince, answeredMs, unaskedSince, unaskedUnder, members, ...rest } = meta;
     const others = Object.fromEntries(Object.entries(members ?? {}).filter(([memberId, clock]) => memberId !== login?.memberId || !over(clock)));
     const kept: PendingMeta = { ...rest, ...(over(meta) ? {} : { answeringSince, answeredMs, unaskedSince, unaskedUnder }), members: others };
-    writePrivateFileAtomic(path.join(dir, META_FILE), `${JSON.stringify(kept)}\n`);
+    writeMeta(dir, kept);
   }
   recordHeldEnd(meta, 'expired', { memberId: login?.memberId }, opts.mycoHome, opts.now);
   return true;
@@ -672,7 +690,7 @@ function expireHeld(dir: string, meta: PendingMeta, opts: { mycoHome: string; no
 
 /** Every place capture is held for a server; `discard` removes the sessions `over` holds of, and answers how many. */
 export function heldPlaces(mycoHome: string): Array<{ serverUrl: string; spool: MemberSpool; sessions: () => string[]; discard: (over: (memberId: Owner) => boolean) => number }> {
-  const skipped = (dir: string, error: unknown): void => reportSkippedPrivateFile('held capture', dir, { reason: 'unavailable', detail: error instanceof Error ? error.message : String(error) });
+  const skipped = (dir: string, error: unknown): void => reportUnavailable('held capture', dir, error);
   return pendingLocations(mycoHome, false, undefined, skipped).flatMap(({ rootKey, serverUrl, dir }) => {
     if (serverUrl === undefined) return [];
     const spool = heldSpool(dir, serverUrl, mycoHome, { initialize: false, createReadLocks: false });
@@ -893,10 +911,10 @@ function readPendingRoot<T>(root: string | undefined, rootKey: string, dir: stri
 
 function reportPendingRootFailure(root: string | undefined, rootKey: string, meta: Pick<PendingMeta, 'root'> | null, dir: string, home: string, error: unknown): void {
   if (root === undefined || rootKeyMatches(rootKey, root, home) || (meta !== null && rootIdentityMayMatch(meta.root, canonicalRootIdentity(root), root))) throw error;
-  reportSkippedPrivateFile('held capture', dir, { reason: 'unavailable', detail: error instanceof Error ? error.message : String(error) });
+  reportUnavailable('held capture', dir, error);
 }
 
-function withPendingForRoot<T>(root: string, serverUrl: string, mycoHome: string, fn: (rootKey: string, dir: string) => T, locked = true, keys?: readonly string[]): T[] {
+export function withPendingForRoot<T>(root: string, serverUrl: string, mycoHome: string, fn: (rootKey: string, dir: string, meta: PendingMeta) => T, locked = true, keys?: readonly string[]): T[] {
   const server = normalizedServerUrl(serverUrl);
   const parent = path.join(pendingRoot(mycoHome), deploymentKeyFor(server));
   assertMemberPathContained(parent, mycoHome);
@@ -915,7 +933,7 @@ function withPendingForRoot<T>(root: string, serverUrl: string, mycoHome: string
       meta = pendingMetaWithCapture(dir, mycoHome);
       if (meta === null) return [];
       if (meta.serverUrl !== server) throw new Error('Pending capture destination mismatch: ' + dir);
-      return pendingNamesRoot(root, rootKey, meta, dir, mycoHome) ? [fn(rootKey, dir)] : [];
+      return pendingNamesRoot(root, rootKey, meta, dir, mycoHome) ? [fn(rootKey, dir, meta)] : [];
     } catch (error) {
       reportPendingRootFailure(root, rootKey, meta, dir, mycoHome, error);
       return [];
@@ -983,7 +1001,7 @@ function heldKeysForRoot(root: string, serverUrl: string, home: string): string[
       if (meta !== null && meta.serverUrl === serverUrl) metas.push(meta);
     } catch (error) {
       complete = false;
-      reportSkippedPrivateFile('held identity', dir, { reason: 'unavailable', detail: error instanceof Error ? error.message : String(error) });
+      reportUnavailable('held identity', dir, error);
     }
   }
   for (const meta of metas) {
@@ -994,7 +1012,7 @@ function heldKeysForRoot(root: string, serverUrl: string, home: string): string[
       aliases[target] = [...(aliases[target] ?? []), meta.rootKey];
     } catch (error) {
       complete = false;
-      reportSkippedPrivateFile('held topology', meta.root, { reason: 'unavailable', detail: error instanceof Error ? error.message : String(error) });
+      reportUnavailable('held topology', meta.root, error);
     }
   }
   if (complete && pendingDirectoryStamp(parent) === stamp && filesystemWitnessesCurrent(witnesses)) {
@@ -1002,7 +1020,7 @@ function heldKeysForRoot(root: string, serverUrl: string, home: string): string[
       ensureMemberDir(path.dirname(proofFile), home);
       writePrivateFileAtomic(proofFile, JSON.stringify({ version: 1, stamp, aliases, witnesses }));
     } catch (error) {
-      reportSkippedPrivateFile('held identity cache', proofFile, { reason: 'unavailable', detail: error instanceof Error ? error.message : String(error) });
+      reportUnavailable('held identity cache', proofFile, error);
     }
   }
   return [...new Set([...keys, ...(aliases[identity] ?? [])])];

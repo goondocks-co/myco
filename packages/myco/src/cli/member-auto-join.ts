@@ -1,6 +1,6 @@
 import { foundAt, gitFolderId, noteDecision } from '../member/git-folders.js';
 import { followMovedRepository } from '../member/moved-repository.js';
-import { retirement } from '../member/routing.js';
+import { retirement, routingEntry } from '../member/routing.js';
 /**
  * Joining a repository with no connection of its own to the machine's default Deployment (#1547), or saying why it
  * cannot. The member helper's join bucket runs it (`joinPass`): for each repository a hook asked about, and once over
@@ -10,12 +10,16 @@ import { retirement } from '../member/routing.js';
  * For one repository it:
  * 1. asks the Deployment for this machine's settings first, so a repository just connected from "Needs you", or a
  *    folder just added, counts from this attempt;
- * 2. reports a repository outside the folders the machine captures, at most once a day, for "Needs you", unless its
- *    person is never asked about it;
+ * 2. joins a repository outside the folders the machine captures to the Project that holds its remote, where its person
+ *    is in that Project, and creates none; one no such Project holds is reported, at most once a day, for "Needs you",
+ *    unless its person is never asked about it;
  * 3. for any other, asks the Deployment which project the repository joins, by its remote, and records the answer;
  * 4. on a join, writes the repository's connection, moves its pending capture into the project's spool and delivers
  *    it, then brings the repository's past sessions as `myco member join` does: at once when run by hand, and a step
  *    at a time in the helper's later passes otherwise.
+ *
+ * A folder that is gone before its join cannot be connected: what was held for it goes to the Project that holds the
+ * remote noted with it (`deliverGone`).
  *
  * A repository left with `myco member leave` is never attempted until "Needs you" connects it again.
  *
@@ -45,10 +49,12 @@ import { forgetConnectRoot, machineAutoJoinLeaves, seedMachineSettings } from '.
 import { clearMissingMembership, listMissingMemberships } from '../member/no-membership.js';
 import { discardPendingForRoot, listHeldJoins, listPending, readHeldEnd, recordJoinEvidence, type HeldJoin, type JoinEvidence } from '../member/pending.js';
 import { flushHeldCapture } from '../member/held.js';
+import { heldRemote } from '../member/held-remote.js';
 import { connectionRoot } from '../member/credential.js';
 import { deploymentUrl, listDeploymentMemberships, readDeploymentMembership, readRegistryEntry, readRegistryEntryResult, REGISTRY_VERSION, withRegistryLock, writeRegistryEntry, type DeploymentMembership, type RegistryEntry } from '../member/registry.js';
 import { type FetchLike } from '../member/transport.js';
-import { openDeploymentRequests } from './deployment-reader.js';
+import { openDeploymentRequests, type DeploymentOutcome } from './deployment-reader.js';
+import { projectHoldingRemote, type HeldProject } from './deployment-projects.js';
 import { MEMBER_PROJECTS_LIST_PATH, type MemberCliDeps } from './member.js';
 import { reconcileProjectMcp } from './member-repair.js';
 import { joinSentences } from '@myco/utils/sentences.js';
@@ -97,6 +103,7 @@ const REQUEST_TIMEOUT_MS = 30_000;
 export type AutoJoinResult =
   | { root: string; result: 'joined'; projectId: string; moved: number; imported: number; toolsPending?: true }
   | { root: string; result: 'connected' | 'connected-elsewhere'; toolsPending?: true }
+  | { root: string; result: 'delivered'; projectId: string; moved: number }
   | { root: string; result: 'silent' | 'busy' | 'left' | 'binding-unavailable' }
   | { root: string; result: AutoJoinState['outcome']; reason?: string; hold?: ServerHold };
 
@@ -183,12 +190,68 @@ export async function settleConnection(entry: RegistryEntry, opts: { mycoHome: s
 }
 
 /** What an attempt runs with: `importNow` brings the past sessions in the attempt (by hand); the helper queues them. */
-type AttemptRun = MemberCliDeps & { mycoHome: string; now: () => number; importNow: boolean; idle?: true; refreshed?: Set<string> };
+type AttemptRun = MemberCliDeps & { mycoHome: string; now: () => number; importNow: boolean; idle?: true; refreshed?: Set<string>;
+  /** The Project holding each remote, asked for once in a pass. */
+  holders?: Map<string, DeploymentOutcome<HeldProject | null>> };
 
 /** A helper pass reads one settings snapshot per Deployment, including connections made during backoff. */
 async function refreshJoinSettings(membership: DeploymentMembership, run: AttemptRun): Promise<void> {
   if (run.refreshed?.has(membership.serverUrl)) return;
   if (await seedMachineSettings(membership, { mycoHome: run.mycoHome, fetch: run.fetch })) run.refreshed?.add(membership.serverUrl);
+}
+
+/**
+ * Send what was held for a repository whose folder is gone to the Project that holds the remote noted with it. Nothing
+ * is connected and no Project is created. It stays held where no remote was noted, where no Project this person is in
+ * holds it, and where they keep the folder out or are never asked about it.
+ */
+async function deliverGone(root: string, membership: DeploymentMembership, run: AttemptRun): Promise<AutoJoinResult> {
+  const { mycoHome, now } = run;
+  const { serverUrl } = membership;
+  const remote = heldRemote(root, serverUrl, mycoHome);
+  if (remote === null) return { root, result: 'silent' };
+  await refreshJoinSettings(membership, run);
+  const rootKey = rootKeyFor(root, mycoHome);
+  /** Where the folder stands by the settings held now, or null where its person keeps it out or is never asked about it. */
+  const standing = () => {
+    const leaves = autoJoinLeavesFor(rootKey, serverUrl, mycoHome);
+    const connectTo = leaves.connectRoots[rootKey] ?? null;
+    if (!leaves.foldersKnown || leftForConnection(rootKey, mycoHome, connectTo) !== 'ready' || !askedAbout({ root, rootKey }, leaves, mycoHome)) return null;
+    return { connectTo, placement: placeRepository({ root, rootKey }, leaves) };
+  };
+  const before = standing();
+  if (before === null) return { root, result: 'silent' };
+  const asked = `${serverUrl} ${remote}`;
+  let holder = run.holders?.get(asked);
+  if (holder === undefined) {
+    const opened = await openDeploymentRequests('registry', { ...run, requestTimeoutMs: REQUEST_TIMEOUT_MS }, serverUrl);
+    holder = opened.ok ? await projectHoldingRemote(opened.value, remote) : opened;
+    run.holders?.set(asked, holder);
+  }
+  const previous = readAutoJoinState(rootKey, mycoHome, serverUrl);
+  if (!holder.ok) {
+    const { code, message, hold } = holder.error;
+    const repeats = previous?.outcome === 'unreachable' ? (previous.repeats ?? 1) + 1 : 1;
+    writeAutoJoinState({ ...previous, root, rootKey, label: previous?.label ?? path.basename(root), serverUrl, attemptAt: now(), memberId: membership.memberId,
+      nextAttemptAt: nextAttemptAfter(now(), repeats), repeats, ...before, outcome: 'unreachable', reason: undefined, detail: message, hold }, mycoHome);
+    return { root, result: 'unreachable', reason: code, ...(hold === undefined ? {} : { hold }) };
+  }
+  if (holder.value === null) return { root, result: 'silent' };
+  const { projectId } = holder.value, route = { serverUrl, projectId };
+  // What they chose for the folder stands over what its remote says, and so does what changed while this asked.
+  const after = standing();
+  if (after === null || (after.connectTo ?? '') !== '' && after.connectTo !== projectId || retirement(route, mycoHome)) return { root, result: 'silent' };
+  if (fs.existsSync(root)) return { root, result: 'busy' };
+  const moved = flushHeldCapture(root, route, { mycoHome, now: now() });
+  // A report the Deployment still lists is withdrawn by the state kept with it.
+  if (previous !== null && previous.reportedAt === undefined) forgetAutoJoinState(rootKey, mycoHome);
+  const entry = routingEntry(route, mycoHome);
+  const sent = entry !== null && await drainEntryBacklog(entry, { mycoHome, fetch: run.fetch, now, machineId: entry.machineId }).then(() => true, (error: unknown) => {
+    (run.stderr ?? console.error)(`Myco kept what was held for ${root} to send to ${projectId} later: ${error instanceof Error ? error.message : String(error)}`);
+    return false;
+  });
+  handOver(route, { mycoHome, now, spawn: run.spawn, untried: !sent });
+  return { root, result: 'delivered', projectId, moved };
 }
 
 /** Join one repository, or record why it did not. The caller holds the repository's lock. */
@@ -207,6 +270,7 @@ async function joinRepository(root: string, membership: DeploymentMembership, de
     const { toolsPending } = await settleAutoJoin(connected, deps);
     return { root, result: 'connected', ...(toolsPending ? { toolsPending } : {}) };
   }
+  if (!deps.idle && !fs.existsSync(root)) return deliverGone(root, membership, deps);
   if (silentRepository(root, { mycoHome, env: deps.env })) return { root, result: 'silent' };
   // An idle attempt only follows the connected origin of the repository it was saved for, so that is all it asks git for until there is one.
   const here = deps.idle ? resolveRepositoryProjectRoot(root) : undefined;
@@ -264,6 +328,13 @@ async function joinRepository(root: string, membership: DeploymentMembership, de
     recordMiss({ outcome: 'unreachable', detail }, false);
     return { root, result: 'unreachable', reason: detail };
   }
+  // Outside the folders, a repository joins only a Project that is there already: they say where a new one is made without asking.
+  const holder = placement === 'outside_folders' && asked && repo.remote !== null ? await projectHoldingRemote(client, repo.remote) : null;
+  if (holder?.ok === false) {
+    recordMiss({ outcome: 'unreachable', detail: holder.error.message, hold: holder.error.hold }, false);
+    return { root, result: 'unreachable', reason: holder.error.code, ...(holder.error.hold === undefined ? {} : { hold: holder.error.hold }) };
+  }
+  const known = holder?.value ?? null;
   if (placement === 'outside_folders' && !asked) {
     // Never asked about: the Deployment forgets any report of it once it takes that, and nothing more is said.
     const refusal = acknowledged !== undefined ? null : await withdrawReport(client, repo.rootKey, 'quiet');
@@ -271,7 +342,7 @@ async function joinRepository(root: string, membership: DeploymentMembership, de
       ...(acknowledged !== undefined ? {} : refusal === null ? { quietAt: now() } : { detail: refusal.message, hold: refusal.hold }) }, refusal === null);
     return { root, result: 'outside_folders', ...(refusal === null ? {} : { reason: refusal.message, ...(refusal.hold === undefined ? {} : { hold: refusal.hold }) }) };
   }
-  if (placement === 'outside_folders') {
+  if (placement === 'outside_folders' && known === null) {
     // Reported once a day, and whenever there is something new to say: sessions that met it, a change in its hold, or that it is asked about again.
     const due = previous?.reportedAt === undefined || previous.asked === false || now() - previous.reportedAt >= UNCAPTURED_REPORT_INTERVAL_MS
       || sessions > 0 || previous.reportedHeld !== held || previous.hold !== undefined;
@@ -285,7 +356,7 @@ async function joinRepository(root: string, membership: DeploymentMembership, de
     return { root, result: 'outside_folders', ...(hold === undefined ? {} : { hold }) };
   }
 
-  const answer = origin === null ? await client.post(RESOLVE_PROJECT_PATH, { ...named, rootKey: leaves.connectionRootKey ?? repo.rootKey }) : null;
+  const answer = origin === null ? await client.post(RESOLVE_PROJECT_PATH, { ...named, rootKey: leaves.connectionRootKey ?? repo.rootKey, ...(known === null ? {} : { projectId: known.projectId }) }) : null;
   if (answer?.ok === false) {
     const reason = isUncapturedReason(answer.error.code) ? answer.error.code : undefined;
     // An answer naming why is the Deployment's decision, and recorded it with the sessions. Told its Project is another's,
@@ -633,7 +704,7 @@ export function joinPass(mycoHome: string, deps: { fetch?: FetchLike; now?: () =
   const err = (line: string) => process.stderr.write(`[myco] helper: ${line}\n`);
   return (deadline) => withRepositoryRecords(mycoHome, async () => {
     const membership = defaultMembership(mycoHome);
-    const run: AttemptRun = { fetch: deps.fetch, mycoHome, now, importNow: false, spawn: deps.spawn, refreshed: new Set() };
+    const run: AttemptRun = { fetch: deps.fetch, mycoHome, now, importNow: false, spawn: deps.spawn, refreshed: new Set(), holders: new Map() };
     const untried = new Set<string>(), busy = new Map<string, number>();
     for (const join of waitingJoins(mycoHome, now())) {
       if (now() >= deadline) return { more: true };

@@ -103,7 +103,7 @@ function directoryId(dir: string): string | null {
  * The canonical name of the remote of the repository at `root`: `origin`, or its first by name, as git lists them. Null where it has none, and
  * undefined where its own files do not say. Read without git, since every hook asks.
  */
-function remoteOf(root: string): string | null | undefined {
+export function remoteOf(root: string): string | null | undefined {
   const repo = locateRepo(root, {}, { layoutOnly: true });
   if (repo === null || repo === UNUSUAL) return undefined;
   let config: string;
