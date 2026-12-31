@@ -31,6 +31,20 @@ export function layout({ slug = '', title, description, content, missing = false
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<script>
+  const appearanceKey = 'myco.appearance';
+  function applyAppearance(mode) {
+    const root = document.documentElement;
+    if (mode === 'light' || mode === 'dark') root.dataset.theme = mode;
+    else delete root.dataset.theme;
+  }
+  try {
+    applyAppearance(localStorage.getItem(appearanceKey));
+  } catch (error) {
+    console.warn('Could not read the saved appearance.', error);
+  }
+</script>
 <title>${pageTitle}</title>
 <meta name="description" content="${summary}">
 ${
@@ -67,7 +81,22 @@ ${slug ? '<link rel="stylesheet" href="/docs.css">' : ''}
     <a href="/#docs">Docs</a>
     <a href="${repo}">GitHub ↗</a>
   </nav>
-  <a href="/start" class="btn">Get started <span>↗</span></a>
+  <div class="header-actions">
+    <label class="appearance" hidden>
+      <svg aria-hidden="true" width="36" height="20" viewBox="0 0 36 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path class="system" d="M2 3h16v11H2zM10 14v3M6 17h8"/>
+        <path class="light" d="M14 10a4 4 0 1 1-8 0 4 4 0 1 1 8 0M10 1v2m0 14v2M1 10h2m14 0h2M3.6 3.6 5 5m10 10 1.4 1.4m0-12.8L15 5M5 15l-1.4 1.4"/>
+        <path class="dark" d="M18 11A8 8 0 1 1 9 2a7 7 0 0 0 9 9Z"/>
+        <path d="m26 8 4 4 4-4"/>
+      </svg>
+      <select aria-label="Appearance" autocomplete="off">
+        <option value="system">System</option>
+        <option value="light">Light</option>
+        <option value="dark">Dark</option>
+      </select>
+    </label>
+    <a href="/start" class="btn">Get started <span>↗</span></a>
+  </div>
 </div></header>
 ${content}
 <footer class="wrap">

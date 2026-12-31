@@ -9,10 +9,13 @@ import { rewriteHtmlLinks } from './links.mjs';
 const homepage = renderHome(fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8'));
 const llms = renderIndex(fs.readFileSync(new URL('../llms.txt', import.meta.url), 'utf8'));
 
-void test('homepage links and guide cards resolve to published pages or its own sections', () => {
+void test('homepage links, guide cards and media resolve to published content', () => {
   const slugs = allSlugs();
   const ids = new Set([...homepage.matchAll(/id="([^"]+)"/g)].map((match) => match[1]));
   const links = [...homepage.matchAll(/href="([^"]+)"/g)].map((match) => match[1]);
+  for (const [, src] of homepage.matchAll(/src="(\/assets\/[^"]+)"/g)) {
+    assert.ok(fs.statSync(new URL('..' + src, import.meta.url)).size > 0, `empty media: ${src}`);
+  }
   for (const href of links.filter((href) => href.startsWith('/') || href.startsWith('#'))) {
     const [page, anchor] = href.split('#');
     if (page && page !== '/' && !page.includes('.'))

@@ -23,14 +23,23 @@
   box-sizing: border-box;
 }
 :root {
-  --paper: #f9f8f2;
-  --ink: #122f28;
-  --soft: #52635b;
-  --line: #d7dbd1;
-  --rust: #b7401d;
+  color-scheme: light dark;
+  --paper: light-dark(#f9f8f2, #191917);
+  --surface: light-dark(#fffef9, #262623);
+  --ink: light-dark(#23231f, #f7f1e3);
+  --soft: light-dark(#5f5c54, #c3c0b7);
+  --line: light-dark(#dcd9cd, #42423a);
+  --rust: light-dark(#b7401d, #ff9c71);
+  --link: light-dark(#12634c, #abd7be);
   --pine: #11362e;
-  --tint: #edf0e6;
+  --tint: light-dark(#eeeee7, #20201e);
   --mono: Geist, monospace;
+}
+:root[data-theme='light'] {
+  color-scheme: light;
+}
+:root[data-theme='dark'] {
+  color-scheme: dark;
 }
 body {
   margin: 0;
@@ -59,10 +68,10 @@ select {
 }
 input,
 select {
-  border: 1px solid #bcc7bb;
+  border: 1px solid light-dark(#bcc7bb, #77786e);
   padding: 11px 15px;
   border-radius: 8px;
-  background: #fffefa;
+  background: var(--surface);
   font-size: 14px;
 }
 input[type='search'] {
@@ -110,6 +119,40 @@ header .wrap {
   height: 82px;
   justify-content: space-between;
   gap: 32px;
+}
+.header-actions,
+.appearance {
+  display: flex;
+  align-items: center;
+  gap: clamp(6px, 1.3vw, 20px);
+}
+.appearance {
+  position: relative;
+  color: var(--soft);
+  border-radius: 8px;
+  padding: 12px 8px;
+}
+.appearance:hover {
+  background: var(--tint);
+  color: var(--ink);
+}
+.appearance select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+}
+.appearance:has(:focus-visible) {
+  outline: 3px solid var(--rust);
+}
+.appearance path[class] {
+  display: none;
+}
+:root:not([data-theme]) .appearance .system,
+[data-theme='light'] .appearance .light,
+[data-theme='dark'] .appearance .dark {
+  display: block;
 }
 nav {
   gap: clamp(18px, 2.4vw, 44px);
@@ -204,10 +247,10 @@ p {
   display: inline-flex;
   gap: 20px;
   padding: 14px 20px;
-  background: var(--pine);
-  border: 1px solid var(--pine);
+  background: light-dark(var(--pine), #abcfb8);
+  border: 1px solid transparent;
   border-radius: 8px;
-  color: white;
+  color: light-dark(white, var(--paper));
   text-decoration: none;
   font-size: 15px;
   font-weight: 540;
@@ -220,12 +263,12 @@ p {
 }
 .btn.outline {
   background: transparent;
-  border-color: #a3b0a8;
+  border-color: light-dark(#ada99d, #77786e);
   color: var(--ink);
 }
 .btn:hover {
   background: var(--rust);
-  color: white;
+  color: light-dark(white, var(--paper));
   border-color: var(--rust);
 }
 footer {

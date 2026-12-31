@@ -1,3 +1,30 @@
+const film = document.querySelector('.film');
+const updateRecording = film && setupTour(film);
+const appearance = document.querySelector('.appearance select');
+function reflectAppearance() {
+  appearance.value = document.documentElement.dataset.theme || 'system';
+  appearance.title = 'Appearance · ' + appearance.selectedOptions[0].text;
+  updateRecording?.();
+}
+reflectAppearance();
+appearance.closest('label').hidden = false;
+appearance.addEventListener('change', () => {
+  applyAppearance(appearance.value);
+  reflectAppearance();
+  try {
+    if (appearance.value === 'system') localStorage.removeItem(appearanceKey);
+    else localStorage.setItem(appearanceKey, appearance.value);
+  } catch (error) {
+    console.warn('Could not save the appearance for future visits.', error);
+  }
+});
+window.addEventListener('storage', (event) => {
+  if ((event.key === appearanceKey || event.key === null) && event.storageArea === localStorage) {
+    applyAppearance(event.newValue);
+    reflectAppearance();
+  }
+});
+
 const search = document.querySelector('#search');
 if (search) {
   const menu = search.closest('details');
@@ -61,45 +88,90 @@ if (demo) {
   change.addEventListener('click', () => select(topic, !second));
 }
 
-const video = document.querySelector('.player video');
-if (video) {
-  const still = video.nextElementSibling;
-  const chapters = document.querySelector('.chapters');
+const pull = document.querySelector('.pull');
+if (pull) {
+  const retry = pull.querySelector('.retry');
+  const toggle = retry.querySelector('button');
+  const repeat = retry.querySelector('[data-repeat]');
+  const total = retry.querySelector('[data-total]');
+  const sign = pull.querySelector('.check b');
+  const amount = 24;
+  retry.querySelector('[data-first]').textContent = '$' + amount;
+  function showRetry(keep) {
+    toggle.setAttribute('aria-checked', String(keep));
+    sign.textContent = keep ? '+' : '−';
+    repeat.textContent = keep ? 'Skipped' : '$' + amount;
+    total.textContent = '$' + (keep ? amount : amount * 2);
+  }
+  showRetry(false);
+  retry.hidden = false;
+  toggle.addEventListener('click', () => showRetry(toggle.getAttribute('aria-checked') === 'false'));
+}
+
+function setupTour(film) {
+  const video = film.querySelector('video');
+  const dark = video.querySelector('source[media]');
+  const light = video.querySelector('source:not([media])');
+  const systemDark = matchMedia(dark.media);
+  const supported = video.canPlayType('video/mp4; codecs="avc1.640028"');
+  const still = film.querySelector('.player img');
+  const chapters = film.querySelector('.chapters');
   const buttons = chapters.querySelectorAll('button');
   const scenes = [
     { start: 0, image: 'found', alt: 'Knowledge search results for webhook' },
     { start: 5.58, image: 'decision', alt: 'Decision to check the event ID to prevent duplicate charges' },
     { start: 10.45, image: 'history', alt: 'Original Claude Code session explaining the payment retry' },
   ];
+  let activeScene = 0;
   function mark(index) {
+    activeScene = index;
     buttons.forEach((button, i) => button.setAttribute('aria-pressed', String(i === index)));
   }
   function showStill(index) {
     video.hidden = true;
-    still.src = '/assets/' + scenes[index].image + '.png';
+    still.src = new URL(scenes[index].image + '.png', video.src);
     still.alt = scenes[index].alt;
     still.hidden = false;
     mark(index);
   }
   function play() {
     video.play().catch(() => {
-      if (video.error) showStill(0);
+      if (video.error) showStill(activeScene);
     });
   }
+  function updateRecording() {
+    const mode = document.documentElement.dataset.theme ?? (systemDark.matches ? 'dark' : 'light');
+    const recording = mode === 'dark' ? dark.src : light.src;
+    if (video.src === recording) return;
+    const position = video.hidden ? scenes[activeScene].start : video.currentTime;
+    const playing = !video.paused;
+    video.src = recording;
+    if (!supported) return showStill(activeScene);
+    video.hidden = false;
+    still.hidden = true;
+    video.poster = new URL('myco-dashboard.png', recording);
+    if (position > 0) {
+      video.preload = 'auto';
+      video.currentTime = position;
+    }
+    if (playing) play();
+  }
+  systemDark.addEventListener('change', updateRecording);
   chapters.hidden = false;
-  buttons.forEach((button, i) =>
-    button.addEventListener('click', () => {
+  for (const control of document.querySelectorAll('[data-scene]')) {
+    control.addEventListener('click', () => {
+      const i = Number(control.dataset.scene);
       if (video.hidden) return showStill(i);
+      mark(i);
       video.currentTime = scenes[i].start;
       play();
-    }),
-  );
+    });
+  }
   video.addEventListener('timeupdate', () => {
     if (!video.hidden) mark(scenes.findLastIndex((scene) => video.currentTime >= scene.start));
   });
-  video.addEventListener('error', () => showStill(0));
-  if (video.error || !video.canPlayType('video/mp4; codecs="avc1.640028"')) showStill(0);
-  else if ('IntersectionObserver' in window && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+  video.addEventListener('error', () => showStill(activeScene));
+  if (supported && 'IntersectionObserver' in window && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
     let started = false;
     new IntersectionObserver(
       ([entry]) => {
@@ -115,4 +187,5 @@ if (video) {
       { threshold: [0, 0.55] },
     ).observe(video);
   }
+  return updateRecording;
 }
