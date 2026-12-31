@@ -360,7 +360,8 @@ describe('a clone outside the folders the machine captures', () => {
   const REMOTE = 'https://github.com/acme/widget.git';
   const clone = (name = 'work') => repository(path.join(base, 'tasks', name), 'work', REMOTE);
   const start = (root: string, session: string) => runHook('session-start', { session_id: session, hook_event_name: 'SessionStart', transcript_path: transcript(root, session), cwd: root }, { helpers: 'run', fetch: rig.fetch, helperSpawn: spawn });
-  const pass = () => joinPass(mycoHome, { fetch: rig.fetch, spawn })(Date.now() + 60_000, { force: false });
+  const pass = (at = Date.now()) => joinPass(mycoHome, { fetch: rig.fetch, spawn, now: () => at })(at + 60_000, { force: false });
+  const later = () => Date.now() + 7 * 60 * 60_000;
   const sessions = () => rig.env.sqlite.query('SELECT session_id AS id, project_id AS project FROM sessions ORDER BY session_id').all();
   const held = () => listPending({ mycoHome, now: Date.now() }).map((p) => p.sessions);
   const holds = () => rig.env.sqlite.run("INSERT INTO project_remotes(remote,project_id,first_seen_at) VALUES('github.com/acme/widget','proj_1',1)");
@@ -395,7 +396,7 @@ describe('a clone outside the folders the machine captures', () => {
     await pass();
     expect([sessions(), held()]).toEqual([[], [1]]);
     await enterProjects(rig.env.db, `mem_${TEST_MACHINE_ID}`, 'proj_1');
-    if (folder === 'there') await join(['--root', root]); else await pass();
+    if (folder === 'there') await join(['--root', root]); else await pass(later());
     expect([sessions(), held()]).toEqual([[{ id: 'sess-a', project: 'proj_1' }], []]);
   });
 
@@ -428,13 +429,82 @@ describe('a clone outside the folders the machine captures', () => {
       looked.push(String(input));
       return down ? new Response('unavailable', { status: 503 }) : rig.fetch(input, init);
     };
-    const now = Date.now();
+    const now = Date.now(), after = now + 60 * 60_000;
     await joinPass(mycoHome, { fetch, spawn, now: () => now })(now + 60_000, { force: false });
     expect([looked.length, sessions(), held()]).toEqual([1, [], [1, 1, 1]]);
     down = false;
-    const later = now + 60 * 60_000;
-    await joinPass(mycoHome, { fetch, spawn, now: () => later })(later + 60_000, { force: false });
+    await joinPass(mycoHome, { fetch, spawn, now: () => after })(after + 60_000, { force: false });
     expect([looked.length, sessions()]).toEqual([2, [0, 1, 2].map((n) => ({ id: `sess-${n}`, project: 'proj_1' }))]);
+  });
+
+  it.each(['there', 'gone'])('sends nothing by itself of a folder that held one repository after another, with the last one %s', async (folder) => {
+    holds();
+    const root = repository(path.join(base, 'tasks', 'work'), 'work', 'https://github.com/acme/secret.git');
+    await start(root, 'sess-a');
+    fs.rmSync(root, { recursive: true });
+    clone();
+    await start(root, 'sess-b');
+    if (folder === 'gone') fs.rmSync(root, { recursive: true });
+    await pass();
+    expect([sessions(), held(), uncaptured().map((row) => row.reason)]).toEqual([[], [2], folder === 'there' ? ['outside_folders'] : []]);
+  });
+
+  it('sends the sessions of one clone after another of the same repository in one folder', async () => {
+    holds();
+    const root = clone();
+    await start(root, 'sess-a');
+    fs.rmSync(root, { recursive: true });
+    clone();
+    await start(root, 'sess-b');
+    fs.rmSync(root, { recursive: true });
+    await pass();
+    expect([sessions(), held()]).toEqual([['sess-a', 'sess-b'].map((id) => ({ id, project: 'proj_1' })), []]);
+  });
+
+  it('still sends what was held for a folder that was answered before it went, past the time an answer keeps it', async () => {
+    const root = clone();
+    await start(root, 'sess-a');
+    await pass();
+    fs.rmSync(root, { recursive: true });
+    await pass();
+    holds();
+    await pass(Date.now() + PENDING_TTL_MS + 60_000);
+    expect([sessions(), held()]).toEqual([[{ id: 'sess-a', project: 'proj_1' }], []]);
+  });
+
+  it('sends what a hook appends after its folder went and the rest was sent', async () => {
+    holds();
+    const root = clone();
+    await start(root, 'sess-a');
+    const hold = autoJoinHold({ root, hookName: 'stop', agent: 'claude-code', sessionId: 'sess-a', mycoHome, now: Date.now(), later: () => {}, spawn });
+    if (hold === null || hold === 'left' || hold.spool === null) throw new Error('the repository held nothing');
+    const event = sessionStartEvent({ agent: 'claude-code', sessionId: 'sess-late', stage: hold.spool.stagerFor('sess-late') }, { startedAt: Date.now(), originPath: root });
+    fs.rmSync(root, { recursive: true });
+    await pass();
+    appendPending(hold.repo, 'sess-late', [event], undefined, { login: { memberId: `mem_${TEST_MACHINE_ID}` }, mycoHome, now: Date.now() });
+    await pass();
+    expect([sessions(), held()]).toEqual([['sess-a', 'sess-late'].map((id) => ({ id, project: 'proj_1' })), []]);
+  });
+
+  it('finds the Project of a host that tells names apart by case', async () => {
+    rig.env.sqlite.run("INSERT INTO project_remotes(remote,project_id,first_seen_at) VALUES('gitlab.com/Acme/Widget','proj_1',1)");
+    const root = repository(path.join(base, 'tasks'), 'work', 'https://gitlab.com/Acme/Widget.git');
+    await start(root, 'sess-a');
+    fs.rmSync(root, { recursive: true });
+    await pass();
+    expect([sessions(), held()]).toEqual([[{ id: 'sess-a', project: 'proj_1' }], []]);
+  });
+
+  it('reports a clone for "Needs you" on a Deployment that cannot say which Project holds a remote', async () => {
+    holds();
+    const root = clone();
+    await start(root, 'sess-a');
+    const fetch: typeof rig.fetch = async (input, init) => {
+      if (!String(input).endsWith('/members/projects/by-remote')) return rig.fetch(input, init);
+      return rig.fetch(String(input).replace('by-remote', 'no-such-route'), init);
+    };
+    await joinPass(mycoHome, { fetch, spawn })(Date.now() + 60_000, { force: false });
+    expect([sessions(), held(), uncaptured().map((row) => row.reason)]).toEqual([[], [1], ['outside_folders']]);
   });
 
   it('goes by the remote its repository had last', async () => {

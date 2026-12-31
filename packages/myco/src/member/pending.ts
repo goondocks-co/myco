@@ -40,7 +40,7 @@ import { recordedOwners, waitsForAnother, type Login, type Owner } from './sessi
 import { adoptPendingTranscript } from './transcript-routing.js';
 import { isRoutedSpoolNamespace } from './routing.js';
 import { rootKeyMatches, rootKeysFor } from './auto-join.js';
-import { keptForAnother, remoteOf } from './git-folders.js';
+import { keptForAnother, type HeldFrom } from './git-folders.js';
 
 export const PENDING_DIRNAME = 'pending';
 /** How long the Deployment answers that a repository does not join before its capture is discarded. */
@@ -52,6 +52,8 @@ export const PENDING_MAX_RECORDS = 2000;
 const META_FILE = 'pending.json';
 const ASSIGNMENT_FILE = 'assignment.json';
 const ASSIGNMENT_MARKER_FILE = 'legacy-assignment.json';
+/** How long after its Project was asked for the capture of a folder that is gone is asked about again. */
+const GONE_LOOK_MS = 6 * 60 * 60 * 1000;
 /** The least a member's running join clock is written down for. */
 const CLOCK_STEP_MS = 60 * 60 * 1000;
 const META_VERSION = 2;
@@ -65,12 +67,17 @@ export interface PendingMeta extends JoinClock {
   rootKey: string;
   serverUrl?: string;
   createdAt: number;
-  /** The canonical name of the repository's remote as its hooks last read it: what tells its Project once the folder is gone. */
-  remote?: string;
+  /** The repository everything held came from, or `mixed` once the folder held capture of more than one: whose Project it is, is then not known. */
+  from?: HeldFrom | 'mixed';
+  /** When its Project was last asked for with its folder gone, and the token it was asked under. */
+  looked?: { at: number; under?: string };
   generation?: string;
   /** The clocks of the sessions that name a member, by member; those on the record itself are for the sessions that name nobody. */
   members?: Record<string, JoinClock>;
 }
+
+/** A repository whose capture is held, and what its hook read of it as it began: the folder may be gone, or another's, by the time it appends. */
+export interface HeldRepository { root: string; rootKey: string; serverUrl?: string; from?: HeldFrom }
 
 /** What asking for a repository's join has come to, for one member's sessions or for those that name nobody. */
 interface JoinClock {
@@ -141,16 +148,20 @@ function reportUnavailable(what: string, file: string, error: unknown): void {
   reportSkippedPrivateFile(what, file, { reason: 'unavailable', detail: error instanceof Error ? error.message : String(error) });
 }
 
-const writeMeta = (dir: string, meta: PendingMeta): void => writePrivateFileAtomic(path.join(dir, META_FILE), `${JSON.stringify(meta)}\n`);
+export const writeMeta = (dir: string, meta: PendingMeta): void => writePrivateFileAtomic(path.join(dir, META_FILE), `${JSON.stringify(meta)}\n`);
+
+/** What a file kept beside held capture holds; undefined where there is none. One that cannot be read is never taken for absent. */
+function readRecord<T>(what: string, file: string): T | null | undefined {
+  const read = readPrivateJson<T>(file);
+  if (read.ok) return read.value;
+  if (read.reason === 'missing') return undefined;
+  throw new Error(`${what} unavailable (${read.reason}${read.detail ? `: ${read.detail}` : ''}): ${file}`);
+}
 
 function readMeta(dir: string): PendingMeta | null {
   const file = path.join(dir, META_FILE);
-  const read = readPrivateJson<PendingMeta>(file);
-  if (!read.ok) {
-    if (read.reason === 'missing') return null;
-    throw new Error(`Pending capture metadata unavailable (${read.reason}${read.detail ? `: ${read.detail}` : ''}): ${file}`);
-  }
-  const value = read.value;
+  const value = readRecord<PendingMeta>('Pending capture metadata', file);
+  if (value === undefined) return null;
   const invalid = (): never => { throw new Error(`Pending capture metadata invalid: ${file}`); };
   if (value === null || typeof value.root !== 'string' || !ROOT_KEY.test(value.rootKey) || typeof value.createdAt !== 'number') return invalid();
   if (value.version === 1 && value.serverUrl === undefined && path.basename(dir) === value.rootKey && path.basename(path.dirname(dir)) === PENDING_DIRNAME) return value;
@@ -176,12 +187,8 @@ function lstatEntry(file: string): fs.Stats | null {
 }
 
 function readLegacyAssignment(file: string): LegacyAssignment | null {
-  const read = readPrivateJson<LegacyAssignment>(file);
-  if (!read.ok) {
-    if (read.reason === 'missing') return null;
-    throw new Error(`Legacy pending assignment unavailable (${read.reason}${read.detail ? `: ${read.detail}` : ''}): ${file}`);
-  }
-  const value = read.value;
+  const value = readRecord<LegacyAssignment>('Legacy pending assignment', file);
+  if (value === undefined) return null;
   if (value === null || !ROOT_KEY.test(value.rootKey) || typeof value.at !== 'number'
     || typeof value.serverUrl !== 'string' || typeof value.projectId !== 'string') throw new Error(`Legacy pending assignment invalid: ${file}`);
   const route = memberRoutingIdentity(value);
@@ -201,12 +208,8 @@ const endedPath = (rootKey: string, mycoHome: string, serverUrl?: string): strin
 /** Where the held capture of a repository ended for the login in use, or null while it is held or was never held. */
 export function readHeldEnd(rootKey: string, mycoHome: string, serverUrl?: string): HeldEnd | null {
   const file = endedPath(rootKey, mycoHome, serverUrl);
-  const read = readPrivateJson<HeldEnd>(file);
-  if (!read.ok) {
-    if (read.reason === 'missing') return null;
-    throw new Error(`Pending capture end unavailable (${read.reason}${read.detail ? `: ${read.detail}` : ''}): ${file}`);
-  }
-  const value = read.value;
+  const value = readRecord<HeldEnd>('Pending capture end', file);
+  if (value === undefined) return null;
   if (value?.held !== 'full' && value?.held !== 'expired') throw new Error(`Pending capture end invalid: ${file}`);
   if (value.rootKey !== rootKey || typeof value.root !== 'string' || typeof value.at !== 'number') throw new Error(`Pending capture end invalid: ${file}`);
   if (serverUrl === undefined) {
@@ -335,7 +338,7 @@ function pendingPathsFor(rootKey: string, mycoHome: string): string[] {
  * The spool a repository's capture waits in, for a hook signed in as `login` to stage blobs and read session state
  * through; null where that member's capture is past the record cap, which is asked once for the whole hook. Nothing is written here: `appendPending` writes, under the repository's lock.
  */
-export function pendingSpool(repo: { root: string; rootKey: string; serverUrl?: string }, opts: { mycoHome: string; now: number; login: Login }): MemberSpool | null {
+export function pendingSpool(repo: HeldRepository, opts: { mycoHome: string; now: number; login: Login }): MemberSpool | null {
   // Stage and append use the same pinned destination even if the default changes between them.
   return withPendingLock(repo.rootKey, opts.mycoHome, () => {
     expireOne(repo.rootKey, { ...opts, serverUrl: repo.serverUrl });
@@ -347,13 +350,12 @@ export function pendingSpool(repo: { root: string; rootKey: string; serverUrl?: 
   });
 }
 
-/** The remote to note for the repository at `root`: none where it has none or names only a folder, and as it `was` where its files do not say. */
-function remoteName(root: string, was?: string): string | undefined {
-  const remote = remoteOf(root);
-  return remote === undefined ? was : remote === null || remote.startsWith('/') ? undefined : remote;
+/** What all of it is from, once capture `from` one more hook is held with what `was`. Another git folder is the same repository only where both name one remote. */
+function heldTogether(was: PendingMeta['from'], from: HeldFrom | undefined): PendingMeta['from'] {
+  return !from || !was || was === 'mixed' ? was : was.id === from.id && was.id !== null || was.remote !== undefined && was.remote === from.remote ? from : 'mixed';
 }
 
-function ensurePendingMeta(repo: { root: string; rootKey: string; serverUrl?: string }, opts: { mycoHome: string; now: number }): { dir: string; meta: PendingMeta } {
+function ensurePendingMeta(repo: HeldRepository, opts: { mycoHome: string; now: number }): { dir: string; meta: PendingMeta } {
   const dir = pendingDir(repo.rootKey, opts.mycoHome, repo.serverUrl);
   ensureMemberDir(dir, opts.mycoHome);
   const held = readPrivateJson<PendingMeta>(path.join(dir, META_FILE));
@@ -364,14 +366,13 @@ function ensurePendingMeta(repo: { root: string; rootKey: string; serverUrl?: st
     }
     // One member's capture ended while another's stayed: this hook's is held again.
     if (readHeldEnd(repo.rootKey, opts.mycoHome, repo.serverUrl)?.held === 'expired') clearHeldEnd(repo.rootKey, opts.mycoHome, repo.serverUrl);
-    const remote = remoteName(repo.root, meta.remote);
-    const noted: PendingMeta = { ...meta, remote };
-    if (remote !== meta.remote) writeMeta(dir, noted);
-    return { dir, meta: noted };
+    const from = heldTogether(meta.from, repo.from);
+    if (!isDeepStrictEqual(from, meta.from)) writeMeta(dir, { ...meta, from });
+    return { dir, meta };
   }
   if (held.reason !== 'missing') throw new Error('Pending capture metadata is unreadable');
   const meta: PendingMeta = { version: repo.serverUrl === undefined ? 1 : META_VERSION, root: repo.root, rootKey: repo.rootKey,
-    ...(repo.serverUrl === undefined ? {} : { serverUrl: normalizedServerUrl(repo.serverUrl) }), createdAt: opts.now, remote: remoteName(repo.root),
+    ...(repo.serverUrl === undefined ? {} : { serverUrl: normalizedServerUrl(repo.serverUrl) }), createdAt: opts.now, from: repo.from,
     generation: crypto.randomUUID() };
   writeMeta(dir, meta);
   clearHeldEnd(repo.rootKey, opts.mycoHome, repo.serverUrl);
@@ -513,7 +514,12 @@ export interface HeldJoin {
   connected: boolean;
   /** Of a repository that was in the folder before the one there now: nothing can be asked about it. */
   before: boolean;
+  /** Its folder is gone, and the remote noted with it still tells its Project. */
+  gone: boolean;
 }
+
+/** The remote of the one repository held capture came from; null where there is none, or more than one. */
+export const noted = ({ from }: PendingMeta): string | null => from === undefined || from === 'mixed' ? null : from.remote ?? null;
 
 /** The repositories whose held capture still waits on their join, oldest first; expired capture is discarded on the way. */
 export function listHeldJoins(opts: { mycoHome: string; now: number }): HeldJoin[] {
@@ -533,10 +539,12 @@ export function listHeldJoins(opts: { mycoHome: string; now: number }): HeldJoin
           const connected = heldForConnected(meta, opts.mycoHome);
           const login = readDeploymentMembership(meta.serverUrl, opts.mycoHome);
           const clock = clockOf(meta, login?.memberId, login);
-          if (clock.answeringSince !== undefined && !connected) return;
+          const gone = !connected && noted(meta) !== null && pathIsAbsent(meta.root);
+          if (clock.answeringSince !== undefined && !connected && !gone) return;
           // Whoever's capture waits, the folder's join is asked for as the member signed in now.
           if (sessionsIn(heldSpool(dir, meta.serverUrl, opts.mycoHome)).length === 0) return;
-          waiting.push({ root: meta.root, rootKey, serverUrl: meta.serverUrl, at: meta.createdAt, unasked: clock.unaskedSince !== undefined && clock.unaskedUnder === login?.tokenId, connected, before: keptForAnother(meta.root, meta.createdAt, opts.mycoHome) });
+          waiting.push({ root: meta.root, rootKey, serverUrl: meta.serverUrl, at: meta.createdAt, unasked: gone ? meta.looked !== undefined && meta.looked.under === login?.tokenId && opts.now - meta.looked.at < GONE_LOOK_MS
+            : clock.unaskedSince !== undefined && clock.unaskedUnder === login?.tokenId, gone, connected, before: keptForAnother(meta.root, meta.createdAt, opts.mycoHome) });
         });
       } catch (error) { reportUnavailable('held capture', dir, error); }
     }
@@ -601,7 +609,7 @@ function appendJoined(repo: { root: string; rootKey: string; serverUrl?: string 
  * began under, whoever has signed in since; the hook was let in by `pendingSpool`. Where the capture lands.
  */
 export function appendPending(
-  repo: { root: string; rootKey: string; serverUrl?: string }, sessionId: string, events: SessionEvents, record: ((state: SessionState) => void) | undefined,
+  repo: HeldRepository, sessionId: string, events: SessionEvents, record: ((state: SessionState) => void) | undefined,
   opts: { mycoHome: string; now: number; login: Login; afterAppend?: (destination: MemberSpool) => void },
 ): 'pending' | 'project' {
   const write = (spool: MemberSpool) => {
@@ -1052,7 +1060,7 @@ export function flushPending(rootKey: string, into: MemberSpool, opts: { mycoHom
 }
 
 /** The move itself; the caller holds the repository's pending lock. */
-function moveHeld(rootKey: string, into: MemberSpool, opts: { mycoHome: string; now: number; deadline?: number }): number {
+export function moveHeld(rootKey: string, into: MemberSpool, opts: { mycoHome: string; now: number; deadline?: number }): number {
   const route = into.routing;
   if (route === null) throw new Error('Pending capture requires a destination');
   const dir = pendingDir(rootKey, opts.mycoHome, route.serverUrl);

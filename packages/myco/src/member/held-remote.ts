@@ -1,8 +1,39 @@
-/** What is noted of a repository beside its held capture, for the join and the doctor: no hook reads it. */
-import { withPendingForRoot } from './pending.js';
+/** What held capture says of the repository it came from, for the join and the doctor: no hook reads it. */
+import { isDeepStrictEqual } from 'node:util';
+import { gitFolderId } from './git-folders.js';
+import { moveHeld, noted, withPendingForRoot, writeMeta } from './pending.js';
+import type { MemberRoutingIdentity } from './routing.js';
+import { MemberSpool } from './spool.js';
+import { pathIsAbsent } from './store.js';
 
 /** The remote noted with everything held for the repository at `root` on one Deployment; null where any of it has none, or they differ. */
 export function heldRemote(root: string, serverUrl: string, mycoHome: string): string | null {
-  const remotes = new Set(withPendingForRoot(root, serverUrl, mycoHome, (_rootKey, _dir, meta) => meta.remote ?? null, false));
+  const remotes = new Set(withPendingForRoot(root, serverUrl, mycoHome, (_rootKey, _dir, meta) => noted(meta), false));
   return remotes.size === 1 ? [...remotes][0]! : null;
+}
+
+/** Whether something held for `root` came from another repository than the one there now, whose remote is `remote`. */
+export function heldFromAnother(root: string, serverUrl: string, remote: string, mycoHome: string): boolean {
+  const id = gitFolderId(root);
+  return withPendingForRoot(root, serverUrl, mycoHome, (_rootKey, _dir, { from }) =>
+    from !== undefined && (from === 'mixed' || from.remote !== remote && (id === null || from.id !== id)), false).some(Boolean);
+}
+
+/**
+ * Move what was held for `root` from the repository of `remote` into its Project's spool, where the folder is still gone.
+ * Both are read under the lock a hook appends under. The record count, or null where nothing could be moved now.
+ */
+export function deliverHeld(root: string, remote: string, route: MemberRoutingIdentity, opts: { mycoHome: string; now: number }): number | null {
+  const into = new MemberSpool(route, { mycoHome: opts.mycoHome });
+  const moved = withPendingForRoot(root, route.serverUrl, opts.mycoHome, (rootKey, _dir, meta) =>
+    noted(meta) === remote && pathIsAbsent(root) ? moveHeld(rootKey, into, opts) : null).filter((count) => count !== null);
+  return moved.length === 0 ? null : moved.reduce((sum, count) => sum + count, 0);
+}
+
+/** Note that the Project of what is held for `root` was asked for, so that it rests before the next time. */
+export function noteLooked(root: string, serverUrl: string, under: string | undefined, opts: { mycoHome: string; now: number }): void {
+  withPendingForRoot(root, serverUrl, opts.mycoHome, (_rootKey, dir, meta) => {
+    const looked = { at: opts.now, under };
+    if (!isDeepStrictEqual(meta.looked, looked)) writeMeta(dir, { ...meta, looked });
+  });
 }

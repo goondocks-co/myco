@@ -112,9 +112,10 @@ export function joiningCapture(home: string, now: number, url?: string): { rows:
     const binding = readRegistryEntryResult(root, home);
     const gone = pathIsAbsent(root);
     const why = (kept: string | null, nextAt: number): string => {
-      if (gone) return [heldRemote(root, serverUrl, home) === null
+      const known = heldRemote(root, serverUrl, home);
+      if (gone) return [known === null || (leaves.connectRoots[rootKeys[0]!] ?? '') !== ''
         ? 'this folder no longer exists, so nothing sends what it holds. If you put it back, the next agent activity there does.'
-        : 'this folder no longer exists. Myco sends what it holds once you are in a Project for its repository.', kept].filter(Boolean).join(' ');
+        : `this folder no longer exists. Myco sends what it holds while you are in a Project that has ${known}.`, kept].filter(Boolean).join(' ');
       const until = kept ?? 'Capture stays here until the server answers.';
       return binding.status === 'present' ? deploymentUrl(binding.entry.serverUrl) === serverUrl ? 'this repository is connected, and the next agent activity there sends what was held.'
         : `this repository sends to ${binding.entry.serverUrl}, and this was held for ${serverUrl}. ${until}`

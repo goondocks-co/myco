@@ -109,10 +109,10 @@ This gives each member ten manual learning starts a day. It is separate from the
 
 Open **Settings › People and machines**, choose **Manage** on the machine, and choose **Change folders**:
 
-- **Folders it captures** names parent folders whose Git repositories join automatically. The machine's first sign-in asks for them. While the list is empty, each repository with a Git remote waits in **Needs you** until it is connected.
+- **Folders it captures** names parent folders whose Git repositories join automatically. The machine's first sign-in asks for them. Anywhere else, or while the list is empty, a repository joins only when a project you are in holds its remote; any other with a Git remote waits in **Needs you** until it is connected.
 - **Extra plan folders** adds plan locations beside each agent's own plan folder. Entries may be relative to a project, start with `~/`, or be absolute.
 
-Only the member who owns a machine can change its settings. A change is picked up at that machine's next session start. A repository outside the capture folders joins by itself when a project you are in holds it. For any other, run `myco member join` from that repository.
+Only the member who owns a machine can change its settings. A change is picked up at that machine's next session start. To connect a repository that does not join by itself, run `myco member join` from it.
 
 To inspect effective settings from a connected repository:
 

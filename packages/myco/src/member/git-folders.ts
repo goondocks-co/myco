@@ -99,11 +99,26 @@ function directoryId(dir: string): string | null {
   } catch { return null; }
 }
 
+/** The repository at `root` as held capture notes it: its git folder, and its remote as a Project holds it. */
+export interface HeldFrom { id: string | null; remote?: string }
+
+/** What to note of the repository at `root`. A remote that names a folder, or that its files do not say, is none. */
+export function heldFrom(root: string): HeldFrom {
+  const remote = remoteAt(root);
+  return { id: gitFolderId(root), ...(remote && !remote.startsWith('/') ? { remote } : {}) };
+}
+
+/** The remote of the repository at `root` by the one name its host's addresses share, to tell repositories apart; as `remoteAt` where there is none. */
+function remoteOf(root: string): string | null | undefined {
+  const name = remoteAt(root);
+  return name ? sameName(name) : name;
+}
+
 /**
- * The canonical name of the remote of the repository at `root`: `origin`, or its first by name, as git lists them. Null where it has none, and
+ * The normalized remote of the repository at `root`: `origin`, or its first by name, as git lists them. Null where it has none, and
  * undefined where its own files do not say. Read without git, since every hook asks.
  */
-export function remoteOf(root: string): string | null | undefined {
+function remoteAt(root: string): string | null | undefined {
   const repo = locateRepo(root, {}, { layoutOnly: true });
   if (repo === null || repo === UNUSUAL) return undefined;
   let config: string;
@@ -128,7 +143,7 @@ export function remoteOf(root: string): string | null | undefined {
   const name = normalizeRemote(url);
   // A folder, on Windows too. Led by a slash it has no host, so only the same folder is the same remote.
   if (name === null) return path.win32.isAbsolute(url) || /^(?:file:|\.{1,2}[\\/])/i.test(url) ? `/${url}` : undefined;
-  return sameName(name);
+  return name;
 }
 
 /** The hosts that take any case for a name. Another one may hold two repositories that differ in it. */
