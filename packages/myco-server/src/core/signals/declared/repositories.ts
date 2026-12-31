@@ -15,7 +15,7 @@ export const REPOSITORY_SIGNALS: Declared<'repository_preparation_failed' | 'rep
     affects: 'learning', tone: 'warn',
     repair: { goesOn: ({ retrying }) => retrying },
     step: 'try_again',
-    approve: { run: startTask },
+    approve: { repair: startTask },
     // Its schedule tries again for as long as it fails, so more of the same failure is what was left.
     leave: { worse: ({ code, okAt }, was) => okAt > was.okAt! || code !== was.code },
     turnsOff: ({ task }) => capabilityOf(task),

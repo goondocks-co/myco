@@ -40,7 +40,7 @@ export const LEARNING_SIGNALS: Declared<'outcome_failed' | 'runs_without_audit'>
     affects: 'learning', tone: 'bad',
     repair: { goesOn: ({ retrying }) => retrying },
     step: ({ startable }) => startable ? 'try_again' : 'look_at_run',
-    approve: { offered: ({ startable }) => startable, run: startTask },
+    approve: { offered: ({ startable }) => startable, repair: startTask },
     // As many as were left, failing since another instant, are not the same ones.
     leave: { worse: ({ subjects, since, failures }, was, leftAt) => subjects > was.subjects! || since > leftAt || (subjects === was.subjects && since !== was.since) || failsMore(failures, was.failures!) },
     turnsOff: ({ task }) => capabilityOf(task),

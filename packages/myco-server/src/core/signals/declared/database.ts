@@ -53,13 +53,13 @@ export const DATABASE_SIGNALS: Declared<'backup_overdue' | 'backup_failed' | 'st
     step: 'open_backups',
   },
   store_check: {
-    about: ['check'],
+    about: ['check'], keeps: ['startedAt', 'findingCode'],
     check: async ({ env, now }) => (await maintenanceStatus(env, now)).flatMap(unsettled),
     affects: 'database', tone: ({ state }) => state === 'findings' ? 'bad' : 'warn',
     // A check that did not finish runs again at its next interval; what one found stands until a person has looked.
     repair: { tries: ({ state, scheduled, rerunning, unfinished }) => state === 'failed' && (scheduled || rerunning) ? unfinished : null, upTo: CHECK_TRIES },
     step: 'run_store_check',
-    approve: { offered: ({ rerunning }) => !rerunning, run: runCheck },
+    approve: { offered: ({ rerunning }) => !rerunning, repair: runCheck },
   },
   storage_filling: {
     about: [],

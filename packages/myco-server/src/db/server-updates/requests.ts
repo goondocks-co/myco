@@ -34,8 +34,8 @@ const observation = read<[], Observation>({
     o.newest_release newestRelease,p.channel configuredChannel FROM server_operator o CROSS JOIN server_update_policy p`,
 });
 export const observeOperator = (db: RelationalStore) => first(db, observation.bind());
-export const requestServerUpdate = (db: RelationalStore, actor: string, now: number, target: UpdateTarget, held: Observation) =>
-  first(db, request.bind(...personRequest(held, target, crypto.randomUUID(), now, actor).values));
+export const requestServerUpdate = (db: RelationalStore, actor: string, now: number, target: UpdateTarget, held: Observation, id: string = crypto.randomUUID()) =>
+  first(db, request.bind(...personRequest(held, target, id, now, actor).values));
 export const cancelServerUpdate = (db: RelationalStore, actor: string, now: number, id: string) =>
   first(db, cancel.bind(id, now, actor));
 

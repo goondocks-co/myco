@@ -46,6 +46,8 @@ export interface MemberDispatch {
   group?: string;
   /** The session a learning run is for, where the server itself names one. */
   session?: string;
+  /** The id its run gets, where the server itself names one. */
+  runId?: string;
   continuation?: unknown;
 }
 
@@ -53,7 +55,7 @@ export interface MemberDispatch {
 export async function dispatchForMember(env: ServerEnv, scope: ReadScope,
   ctx: Viewer & { origin: string; fresh: boolean }, request: MemberDispatch) {
   const { projectId } = projectKey(scope);
-  const { task, dryRun, group, session } = request;
+  const { task, dryRun, group, session, runId } = request;
   const { actor, now, fresh } = ctx;
   const admin = actor.authority === 'admin';
   // An admin's bound, else the task's own budget, else the flat default. A member runs a task on its own budget.
@@ -89,7 +91,7 @@ export async function dispatchForMember(env: ServerEnv, scope: ReadScope,
     : { instruction: built.input.instruction, inputHash: built.input.inputHash, counts: built.input.counts, context: built.input.context };
   try {
     const dispatched = await dispatchPrepared(env, prepared.prepared, { serverUrl: ctx.origin, actor: actor.memberId, timeoutSeconds,
-      ...input, params, options: { dryRun, fresh } }, now, { ceiling, actor });
+      ...input, params, runId, options: { dryRun, fresh } }, now, { ceiling, actor });
     return { kind: 'started', answer: { ...dispatched, ...(preview === null ? {} : { outcome: preview.outcome, continuation: preview.continuation }) } } as const;
   } catch (error) {
     if (refused(error, RUN_SESSION_TOMBSTONED)) return { kind: 'tombstoned' } as const;

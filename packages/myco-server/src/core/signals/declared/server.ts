@@ -60,7 +60,7 @@ export const SERVER_SIGNALS: Declared<'setup_incomplete' | 'schema_mismatch' | '
     repair: { goesOn: ({ outcome }) => outcome === 'retrying' },
     step: 'finish_update',
     // One part way needs the machine's own recovery, and one that may be stuck still holds the only place.
-    approve: { offered: ({ outcome, byMachine }) => outcome === 'failed' && byMachine, run: updateAgain },
+    approve: { offered: ({ outcome, byMachine }) => outcome === 'failed' && byMachine, repair: updateAgain },
     leave: { worse: ({ outcome, requestId }, was) => outcome !== was.outcome || requestId !== was.requestId },
   },
   job_failing: {

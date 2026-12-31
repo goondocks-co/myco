@@ -47,7 +47,7 @@ export const PEOPLE_SIGNALS: Declared<'member_naming_failed' | 'people_placed' |
     check: ({ env, now }) => heldPeople(env.db, now),
     affects: null, tone: 'warn',
     step: 'add_to_project',
-    approve: { run: addPerson },
+    approve: { repair: addPerson },
     leave: { worse: ({ since }, was) => since > was.since! },
   },
 };
