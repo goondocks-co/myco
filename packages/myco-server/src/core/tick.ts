@@ -376,7 +376,9 @@ async function tickOnce(env: ServerEnv, now: number, options: TickOptions, outco
   // Recent activity alone keeps the Deployment active, whatever is asserted.
   const natural = depth([]);
   const [resolved, retiringPacks] = await Promise.all([
-    natural.state === 'active' ? natural : engineAssertions(env, now, telemetry).then(depth),
+    natural.state === 'active' ? natural : engineAssertions(env, now, telemetry)
+      // A request for work brings the server up to where every job a request can be for runs, activity or not.
+      .then((held) => depth(options.workRequested ? [...held, { name: 'work:requested', maxDepth: 'idle' }] : held)),
     packRetirementPending(env.db),
   ]);
   const due = jobsDueAt(resolved.state, options.wake ?? 'request').filter(({ name }) => name !== SESSION_PACK_JOB || retiringPacks);

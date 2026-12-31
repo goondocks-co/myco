@@ -59,15 +59,15 @@ describe('POST /api/transcripts/reread', () => {
       SELECT 'proj_1',printf('tx_%032d',key),'s1','machine_1','codex',0,0,0,0,'mt_x' FROM json_each(?)`, [JSON.stringify(Array(600).fill(0))]);
     const pacer = tickPacer();
     let now = 4_000_000_000_000;
-    const wake = async (workRequested = false) => {
-      const { state, nextWakeMs } = await runTick(e.serverEnv, now, { wake: 'clock', pacer, workRequested });
+    const wake = async () => {
+      const { state, nextWakeMs } = await runTick(e.serverEnv, now, { wake: 'clock', pacer });
       now += nextWakeMs ?? 15 * 60_000;
       return state;
     };
     await wake();
     expect(await wake()).toBe('deep_sleep');
     const { id } = await requestReread(e.serverEnv.db, { agent: 'cursor' }, 'mem_1', now);
-    for (let i = 0; i < 3; i++) await wake(i === 0);
+    for (let i = 0; i < 3; i++) await wake();
     expect(await rereadJob(e.serverEnv.db, id)).toMatchObject({ state: 'complete', walked: 601, rewound: 1 });
   });
 
