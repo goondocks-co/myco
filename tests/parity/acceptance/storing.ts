@@ -17,6 +17,7 @@ async function read(target: ParityTarget): Promise<Rows> {
 
 /** Every row the Deployment holds, once what earlier requests left to finish has finished. */
 export async function rowsOf(target: ParityTarget): Promise<Rows> {
+  await target.settled?.();
   let held = await read(target);
   for (let pass = 0; pass < 40; pass += 1) {
     const again = await read(target);

@@ -109,6 +109,7 @@ export async function bootSelfhosted(options: { stopRace?: boolean; embeddingFix
   const recorded=statementRecorder(started.env.db,{accounting:'native'});
   started.env.db=recorded.db;
   const settleEmbedding=options.embeddingFixture?installObservedEmbeddingRuntime(started.env):async()=>{};
+  const settled=async()=>{await settleEmbedding();await started.env.settle();};
   const spans:StatementFrame[]=[];
   const stopObservingSpans=observeStatementSpans(frame=>spans.push(frame));
   const url = `http://127.0.0.1:${started.port}`;
@@ -127,8 +128,9 @@ export async function bootSelfhosted(options: { stopRace?: boolean; embeddingFix
     objectText,
     clockWake: async (at=Date.now()) => { await withStatementSpan('native.clockWake','clock',()=>runTick(started.env, at, { wake: 'clock' })); },
     primeEmbedding:async(projectId)=>{await withStatementSpan('native.embedding-fixture','direct',()=>primeObservedEmbedding(started.env,projectId));},
+    settled,
     readTrace:async()=>{
-      await settleEmbedding();await started.env.settle();await recorded.drain();
+      await settled();await recorded.drain();
       const trace={events:structuredClone(recorded.events),statements:structuredClone(recorded.statements),spans:spans.splice(0),constructors:[]};
       recorded.reset();return trace;
     },
