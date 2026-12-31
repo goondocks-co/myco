@@ -31,7 +31,7 @@
   border-radius: 5px;
 }
 .rail a[aria-current='page'] {
-  background: #e3eadd;
+  background: light-dark(#e3eadd, #284439);
   color: var(--ink);
   font-weight: 600;
 }
@@ -63,10 +63,10 @@
 .prose p,
 .prose li {
   margin: 10px 0 15px;
-  color: #374e43;
+  color: light-dark(#42413b, #dad6cb);
 }
 .prose a {
-  color: #12634c;
+  color: var(--link);
 }
 .prose a:hover {
   color: var(--rust);
@@ -90,8 +90,9 @@
   white-space: pre-wrap;
 }
 .prose pre {
-  background: var(--pine);
-  color: #f6faec;
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--line);
   padding: 16px 18px;
   border-radius: 7px;
   margin: 14px 0;
@@ -146,7 +147,7 @@ th {
   position: absolute;
   right: 12px;
   top: 14px;
-  color: #f5c2a7;
+  color: var(--rust);
   font-size: 13px;
 }
 .prose img {

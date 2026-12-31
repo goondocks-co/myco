@@ -47,8 +47,9 @@
     Did the team actually make that call? Search for “webhook” in Knowledge, open the decision and check it
     against the original Claude Code session.
   </p>
-  <div class="film">
+  <div class="film" id="dashboard-tour">
     <div class="player">
+      <!-- The transparent poster lets the system-themed background show behind native controls without JavaScript. -->
       <video
         playsinline
         muted
@@ -56,11 +57,13 @@
         controlslist="nodownload"
         loop
         preload="none"
-        poster="/assets/myco-dashboard.png"
-        src="/assets/myco-dashboard.mp4"
+        poster="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 5'/%3E"
         aria-label="Search for a webhook decision and open its original session"
-      ></video
-      ><img hidden width="1600" height="1000" alt="" />
+      >
+        <source media="(prefers-color-scheme: dark)" src="/assets/myco-dashboard.mp4" />
+        <source src="/assets/light/myco-dashboard.mp4" />
+      </video>
+      <img hidden width="1600" height="1000" alt="" />
     </div>
     <div class="chapters" hidden>
       <button data-scene="0" aria-pressed="true"><small>01</small> Search Knowledge</button
@@ -82,14 +85,24 @@
   </div>
   <div class="pull">
     <div class="pull-label"><span>Example pull request</span><span>payments.ts</span></div>
-    <pre><code><span>  const event = parse(request)</span><span class="removed">− if (seen(event.id)) return</span><span>  await charge(event)</span></code></pre>
+    <pre><code><span>  const event = parse(request)</span><span class="check"><b>−</b> if (seen(event.id)) return</span><span>  await charge(event)</span></code></pre>
+    <div class="retry" hidden>
+      <button role="switch" aria-checked="false">Keep the event ID check</button>
+      <output aria-label="Example payment" aria-atomic="true">
+        <span>First delivery<strong data-first></strong></span>
+        <span aria-hidden="true">→</span>
+        <span>Retry<strong data-repeat></strong></span>
+        <span aria-hidden="true">→</span>
+        <span>Total charged<strong data-total></strong></span>
+      </output>
+    </div>
     <div class="comment">
       <small>Cloud reviewer</small>
       <p>
         Can we keep this check? A payment can succeed even if our reply times out. When the provider retries,
         we could charge the customer twice.
       </p>
-      <a href="#your-myco">See the original decision ↗</a>
+      <a href="#dashboard-tour" data-scene="1">See the original decision ↗</a>
     </div>
   </div>
 </section>
