@@ -426,7 +426,8 @@ it.skipIf(process.platform === 'win32')('a script binds without pickup, repairs 
     await startLocalService(f.spec, origin, local, 'install');
     const env = serverEnvFromBunConfig({ sqlite, blobDir: f.paths.blobDir, canUpdateServer: () => true });
     const admin = { env, memberId: 'admin', now: Date.now() };
-    expect((await serverUpdates.serverUpdate(admin)).lastRequest).toBeNull();
+    await expect(operateServer({ ...options, releases: async () => [] }, 'manual')).rejects.toThrow();
+    expect(await serverUpdates.serverUpdate(admin)).toMatchObject({ lastRequest: null, operator: { picksUp: false } });
     await serverUpdates.requestUpdate(admin, { release: '2.0.1', channel: 'stable' });
     f.platform.running.clear();
     f.platform.dispose();

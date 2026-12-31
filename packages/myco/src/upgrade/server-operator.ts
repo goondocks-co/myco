@@ -83,7 +83,7 @@ async function prepare(operator: Operator, db: Database, binding: Binding, optio
     releases ??= await readServerReleases(options, channel);
     const latest = resolve(releases, channel);
     await db.write(observeReleaseSql(row, latest?.targetVersion ?? null, Date.now()));
-    await db.write(recordLookSql(row, latest?.targetVersion ?? null, Date.now()));
+    await db.write(recordLookSql(row, latest?.targetVersion ?? null, Date.now(), binding.automaticPickup));
     if (!latest) {
       if (mode === 'manual') throw new Error('No published release for this platform and server channel.');
       bindingFile.write(home, { ...binding, checked: Date.now() });

@@ -74,7 +74,9 @@ function updateAnswer<Other extends z.ZodMiniType = never>(other?: Other) {
     lookAskedAt: z.optional(optionalTime),
     /** Jobs machines hold now, which an update that holds writes stops. A server of an earlier release does not say. */
     runningJobs: z.optional(time),
-    operator: z.nullable(object({ machineId: text, memberId: text, boundAt: time, lastSeenAt: optionalTime, memberRelease: z.nullable(servingName) })),
+    operator: z.nullable(object({ machineId: text, memberId: text, boundAt: time, lastSeenAt: optionalTime, memberRelease: z.nullable(servingName),
+      /** Whether that machine carries out what is asked here by itself; null while it has not said. A server of an earlier release does not say. */
+      picksUp: z.optional(z.nullable(z.boolean())) })),
   });
 }
 export const serverUpdateContract = { options: z.object({}), answer: updateAnswer(), receive: updateAnswer(unknownValue) };
@@ -172,10 +174,11 @@ export function observeReleaseSql(held: Observation, release: string | null, now
 }
 
 /** What a look found on the server's channel, null where it holds no release. It answers the look that was asked for, unless the channel moved meanwhile. */
-export function recordLookSql(held: Observation & { lookAskedAt: number | null }, release: string | null, now: number): OperatorSql {
+/** What a look found, and whether the machine that looked carries out requests by itself. */
+export function recordLookSql(held: Observation & { lookAskedAt: number | null }, release: string | null, now: number, picksUp: boolean): OperatorSql {
   return {
     sql: operatorStatements.look,
-    values: [...identity(held), held.configuredChannel, now, serverChannel(held.servingRelease, held.configuredChannel), release, held.lookAskedAt],
+    values: [...identity(held), held.configuredChannel, now, serverChannel(held.servingRelease, held.configuredChannel), release, held.lookAskedAt, picksUp ? 1 : 0],
   };
 }
 
@@ -283,7 +286,7 @@ export const operatorStatements = {
       WHERE ${discovery} RETURNING id`,
   // It answers the ask that waited when the releases were read, never one made since.
   look: `INSERT INTO schema_meta(key,value)
-      SELECT '${LOOK}',json_object('generation',?4,'at',?6,'channel',?7,'release',?8,
+      SELECT '${LOOK}',json_object('generation',?4,'at',?6,'channel',?7,'release',?8,'picksUp',?10,
         'asked',CASE WHEN ${waitingLookSql} IS ?9 THEN ${askedLook} ELSE ${answeredLook} END) FROM server_operator
       WHERE ${operator} AND ${policy} ON CONFLICT(key) DO UPDATE SET value=excluded.value RETURNING key id`,
   automatic: `${insert}

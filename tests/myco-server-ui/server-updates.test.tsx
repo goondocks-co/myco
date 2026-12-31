@@ -120,6 +120,24 @@ describe('Server updates on Health', () => {
       await shown({ operator: away, lastRequest: updateRequest(NOW, { state: 'accepted', acceptedAt: NOW - 2 * 86_400_000 }) })]).toEqual([0, 1, 1, 1, 1]);
   });
 
+  it('offers neither a look nor an update where the server’s machine leaves requests, and says so of it whatever else is shown', async () => {
+    const operator = serverUpdate(NOW).operator!, command = 'myco server update --target cloudflare', accepted = updateRequest(NOW, { state: 'accepted', acceptedAt: NOW - 2 * 86_400_000 });
+    const failed = updateRequest(NOW, { state: 'settled', acceptedAt: NOW - 30_000, result: 'failed', reason: 'the update failed', nextStep: 'Try again.', reportedAt: NOW });
+    const shown = async (over: Partial<ServerUpdateState>, picksUp: boolean) => {
+      health(() => serverUpdate(NOW, { ...over, operator: { ...operator, picksUp } }), () => new Response(null, { status: 404 }));
+      const updates = await part(), row = updates.querySelector('[data-list-row="operator"]')!;
+      const asks = ['Look for a new release', 'Update now'].filter((name) => within(updates).queryByRole('button', { name }) !== null).length;
+      const answer = { about: row.textContent!.replace(command, ''), commands: updates.textContent!.split(command).length - 1, asks };
+      cleanup();
+      return answer;
+    };
+    for (const over of [{ newestRelease: '2.0.0-alpha.45' }, { lastRequest: failed }, { lookAskedAt: NOW - 60_000 }, { lastRequest: updateRequest(NOW) }, { lastRequest: accepted, lookAskedAt: NOW - 60_000 }]) {
+      const leaves = await shown(over, false);
+      expect(leaves).toMatchObject({ commands: 1, asks: 0 });
+      expect(leaves.about).not.toBe((await shown(over, true)).about);
+    }
+  });
+
   it('says once that the server is updating, keeps every read it had, and asks for all of them with one probe', async () => {
     let held: (() => Response) | null = null;
     const { client, asked } = health(() => serverUpdate(NOW), () => new Response(null, { status: 404 }), () => held?.() ?? null);
