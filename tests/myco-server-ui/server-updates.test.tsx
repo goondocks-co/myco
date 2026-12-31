@@ -120,12 +120,13 @@ describe('Server updates on Health', () => {
       await shown({ operator: away, lastRequest: updateRequest(NOW, { state: 'accepted', acceptedAt: NOW - 2 * 86_400_000 }) })]).toEqual([0, 1, 1, 1, 1]);
   });
 
-  it('offers neither a look nor an update where the server’s machine leaves requests, and gives the command once', async () => {
+  it('offers neither a look nor an update where the server’s machine leaves requests, and says so and gives the command once', async () => {
     const operator = { ...serverUpdate(NOW).operator!, picksUp: false }, command = 'myco server update --target cloudflare';
-    for (const over of [{ newestRelease: '2.0.0-alpha.45' }, { lookAskedAt: NOW - 60_000 }, { lastRequest: updateRequest(NOW) }]) {
+    const failed = updateRequest(NOW, { state: 'settled', acceptedAt: NOW - 30_000, result: 'failed', reason: 'the update failed', nextStep: 'Try again.', reportedAt: NOW });
+    for (const [over, atMachine] of [[{ newestRelease: '2.0.0-alpha.45' }, 1], [{ lastRequest: failed }, 1], [{ lookAskedAt: NOW - 60_000 }, 0], [{ lastRequest: updateRequest(NOW) }, 0], [{ lastRequest: updateRequest(NOW), channel: 'stable' }, 1]] as const) {
       health(() => serverUpdate(NOW, { operator, ...over }), () => new Response(null, { status: 404 }));
       const updates = await part();
-      expect(updates.textContent!.split(command)).toHaveLength(2);
+      expect([updates.textContent!.split(command).length - 1, updates.querySelectorAll('[data-pickup="off"]').length]).toEqual([1, atMachine]);
       for (const name of ['Look for a new release', 'Update now']) expect(within(updates).queryByRole('button', { name })).toBeNull();
       cleanup();
     }
