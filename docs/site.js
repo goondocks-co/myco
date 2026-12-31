@@ -108,6 +108,32 @@ if (pull) {
   toggle.addEventListener('click', () => showRetry(toggle.getAttribute('aria-checked') === 'false'));
 }
 
+const releaseLine = document.querySelector('.release');
+if (releaseLine) {
+  refreshRelease(releaseLine).catch((error) => {
+    console.warn('Could not refresh Myco release details. Keeping the dated snapshot.', error);
+  });
+}
+
+async function refreshRelease(line) {
+  const response = await fetch('https://api.chriskirby.net/v1/projects/myco', {
+    referrerPolicy: 'no-referrer',
+    credentials: 'omit',
+  });
+  if (!response.ok) throw new Error(`Project API returned ${response.status}`);
+  const { release, downloads } = await response.json();
+  const version = release?.version;
+  if (typeof version === 'string' && /^v\d+\.\d+\.\d+(?:-[a-z]+\.\d+)?$/.test(version)) {
+    const link = line.querySelector('[data-version]');
+    link.href = new URL(version, link.href);
+    link.textContent = version + ' ↗';
+  }
+  const total = downloads?.releases?.total;
+  if (Number.isSafeInteger(total) && total >= 0) {
+    line.querySelector('[data-downloads]').textContent = total.toLocaleString('en-US') + ' release downloads';
+  }
+}
+
 function setupTour(film) {
   const video = film.querySelector('video');
   const dark = video.querySelector('source[media]');

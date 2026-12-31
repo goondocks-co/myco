@@ -131,10 +131,26 @@
   padding: 54px 0 80px;
   border-top: 1px solid var(--line);
 }
+.release {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  font: 500 13px/1.6 var(--mono);
+}
+.release [data-version]::before {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 8px;
+  border-radius: 50%;
+  background: currentColor;
+}
 .paths {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  margin-top: 50px;
+  margin-top: 30px;
   border-block: 1px solid var(--line);
 }
 .paths a {
@@ -323,10 +339,14 @@
   display: inline-block;
   margin-top: 22px;
   font-size: 14px;
+}
+.teaser,
+.release a {
   color: var(--link);
   text-decoration: none;
 }
-.teaser:hover {
+.teaser:hover,
+.release a:hover {
   color: var(--rust);
   text-decoration: underline;
 }

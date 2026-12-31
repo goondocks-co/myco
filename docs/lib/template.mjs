@@ -129,6 +129,15 @@ function directory(currentSlug) {
   ).join('\n');
 }
 
+function releaseSnapshot() {
+  const version = 'v2.0.0-beta.9';
+  return `<p class="release">
+      <a data-version href="${repo}/releases/tag/myco/${version}">${version} ↗</a>
+      <span data-downloads>1,579 release downloads as of Dec 31, 2026</span>
+      <a href="${repo}/blob/main/CHANGELOG.md">View changelog ↗</a>
+    </p>`;
+}
+
 export function renderHome(source) {
   const paths = NAV[0].items
     .filter((item) => item.slug !== 'start')
@@ -139,6 +148,7 @@ export function renderHome(source) {
     .join('\n');
   const body = source
     .replace('<!-- example -->', renderExample())
+    .replace('<!-- release -->', releaseSnapshot())
     .replace('<!-- paths -->', `<div class="paths">${paths}</div>`)
     .replace('<!-- directory -->', `<div class="groups">${directory()}</div>`);
   return layout({
