@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { CheckCircle2, CircleHelp, XCircle } from 'lucide-react';
-import { mycoToolFields } from '@goondocks/myco-shared/member-protocol';
+import { recognise } from '@goondocks/myco-shared/activity/recognise';
 import { Button, Disclosure, ExternalLink, Skeleton } from '../../design';
 import { processedBodyUrl, useTurnToolCalls, type ToolCallRow, type ToolRollup, type ToolSummary as ToolSummaryRow } from '../../hooks/use-sessions';
 import { cn } from '../../lib/cn';
@@ -102,9 +102,9 @@ function toolLabel(name: string): string {
   return mcp === null ? name : `${mcp[1]}: ${mcp[2]}`;
 }
 
-/** The counts by tool, leaving out the Myco tools the chips show. */
+/** The counts by tool, leaving out the calls the chips show. */
 const countsLine = (rollup: ToolRollup) => rollup.tools
-  .filter((tool) => mycoToolFields(tool.name, null).mycoTool === undefined)
+  .filter((tool) => recognise(tool.name, null) === null)
   .map((tool) => `${toolLabel(tool.name)} ${tool.count.toLocaleString()}`).join(' · ');
 
 const mycoChip = 'rounded-control border border-primary/45 bg-primary-bg px-s2 py-px t-mono text-primary';

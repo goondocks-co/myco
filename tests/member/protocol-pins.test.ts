@@ -27,8 +27,6 @@ const BOUND_FIELDS: Record<keyof typeof BOUNDS, [string, string] | [string, stri
   toolName: ['tool.use', 'toolName'],
   output: ['tool.use', 'output'],
   errorMessage: ['tool.failure', 'errorMessage'],
-  mycoTool: ['tool.use', 'mycoTool'],
-  mycoOp: ['tool.use', 'mycoOp'],
   agentType: ['subagent.start', 'agentType'],
   trigger: ['compaction.pre', 'trigger'],
   message: ['notification', 'message'],

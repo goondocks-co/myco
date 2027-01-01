@@ -2,7 +2,7 @@ import { sha256 } from '../utils/sha256.js';
 import { boundedCapture, maskedValue, memberMask } from './capture-mask.js';
 import { canonicalRecordId, canonicalSubagentId, promptPlanKey } from '@goondocks/myco-shared/record-identity';
 import { extractMycoActivity } from '@goondocks/myco-shared/myco-activity';
-import { mycoToolFields } from '@goondocks/myco-shared/member-protocol';
+import { namedCall } from '@goondocks/myco-shared/activity/calls';
 /**
  * The member envelope: normalized hook input → one phase-1 capture event per
  * kind in the server's closed catalogue. Every builder returns the complete
@@ -88,7 +88,7 @@ export const JSON_MEDIA_TYPE = 'application/json';
 /** Server-side string bounds the builders truncate to (pinned against the worker catalogue by `tests/member/protocol-pins.test.ts`). */
 export const BOUNDS = {
   agent: 64, branch: 256, projectName: 200, originPath: 1024, parentReason: 64, toolName: 64, output: 4096, errorMessage: 4096,
-  mycoTool: 64, mycoOp: 64, agentType: 64, trigger: 64, message: 4096, level: 64, threadLabel: 256, title: 256,
+  agentType: 64, trigger: 64, message: 4096, level: 64, threadLabel: 256, title: 256,
   description: 4096, fileItem: 1024, tagItem: 64, sessionTitle: 256, sessionSummary: 4096,
 } as const;
 const MAX_PLAN_TAGS = 32;
@@ -223,9 +223,10 @@ function toolCallPayload(ctx: EnvelopeContext, input: NormalizedHookInput, opts:
   const toolName = trunc(ctx, input.toolName, BOUNDS.toolName) ?? 'unknown';
   const toolInput = maskedValue(input.toolInput, memberMask(ctx.stage.mycoHome));
   const spilled = inlineJsonOrBlob(ctx, 'input', toolInput);
-  const myco = mycoToolFields(toolName, toolInput);
-  const mycoResult = opts.success
-    ? extractMycoActivity(toolName, toolInput, { output: input.toolOutput })?.result : undefined;
+  // Whose call it is, the Deployment says. What one of these names answered is cut below, so its evidence is taken first.
+  const call = opts.success ? namedCall(toolName, toolInput) : null;
+  const mycoResult = call
+    ? extractMycoActivity(/myco_[a-z]+$/.exec(call.name)?.[0], call.input, { output: input.toolOutput })?.result : undefined;
   const output = toolOutputText(input.toolOutput);
   return {
     payload: {
@@ -237,7 +238,6 @@ function toolCallPayload(ctx: EnvelopeContext, input: NormalizedHookInput, opts:
       ...spilled.fields,
       output: output === undefined ? undefined : boundedCapture(ctx.stage.mycoHome, output, TOOL_OUTPUT_CAPTURE_CHARS),
       success: opts.success,
-      ...myco,
       mycoResult,
       filesAffected: filesNamedByToolInput(toolInput),
     },

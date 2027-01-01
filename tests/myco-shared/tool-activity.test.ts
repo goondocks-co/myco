@@ -1,0 +1,27 @@
+import { describe, expect, it } from 'bun:test';
+import type { ToolDeclaration } from '@goondocks/myco-shared/activity/contract';
+import { mycoCallFields, recognise } from '@goondocks/myco-shared/activity/recognise';
+
+describe('whose call a tool call is', () => {
+  it('knows Myco’s own however a harness spells it, with the operation it names', () => {
+    for (const name of ['myco_plans', 'myco-myco_plans', 'myco__myco_plans', 'mcp__myco__myco_plans', 'mcp__plugin_myco_myco__myco_plans']) {
+      expect([name, recognise(name, { op: 'list' })]).toEqual([name, { tool: 'myco', action: 'myco_plans', operation: 'list' }]);
+    }
+    expect(mycoCallFields('call_mcp_tool', { ServerName: 'myco', ToolName: 'myco_plans', Arguments: { op: 'save' } })).toEqual({ mycoTool: 'myco_plans', mycoOp: 'save' });
+    expect(mycoCallFields('mcp__myco__myco_search', '{"query":"x"}')).toEqual({ mycoTool: 'myco_search' });
+    expect(mycoCallFields('mcp__myco__myco_plans', '{"op":"get"}')).toEqual({ mycoTool: 'myco_plans', mycoOp: 'get' });
+  });
+
+  it('takes no other server’s tool for it, whatever its name', () => {
+    for (const name of ['mcp__other__myco_plans', 'mcp__mycology__myco_plans', 'other-myco_plans', 'Bash', 'mcp__myco__other', 'myco_', '']) expect([name, recognise(name, { op: 'list' })]).toEqual([name, null]);
+    expect(recognise('call_mcp_tool', { ServerName: 'other', ToolName: 'myco_plans', Arguments: {} })).toBeNull();
+    expect(recognise('call_mcp_tool', null)).toBeNull();
+  });
+
+  it('tells declared tools apart by their server, and a call that names no server is nobody’s', () => {
+    const declared: ToolDeclaration[] = [{ id: 'post', name: 'Post', servers: ['post'] }, { id: 'desk', name: 'Desk', servers: ['front-desk', 'desk'], operationField: 'do' }];
+    const of = (name: string, input: unknown = {}) => recognise(name, input, declared);
+    expect([of('mcp__post__message'), of('mcp__plugin_post_post__message'), of('front-desk-message', { do: 'send' }), of('message'), of('mcp__outpost__message')]).toEqual([
+      { tool: 'post', action: 'message', operation: null }, { tool: 'post', action: 'message', operation: null }, { tool: 'desk', action: 'message', operation: 'send' }, null, null]);
+  });
+});

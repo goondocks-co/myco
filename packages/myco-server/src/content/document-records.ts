@@ -9,7 +9,9 @@ import { planStatus } from '@goondocks/myco-shared/member-protocol';
  * A plan record is one appearance of a plan: its id is the member event that carried it, or the transcript record
  * the parser minted, and `plan_key` names the canonical plan.
  */
-import { filesNamedByToolInput, mycoToolFields } from '@goondocks/myco-shared/member-protocol';
+import { namedCall } from '@goondocks/myco-shared/activity/calls';
+import { mycoCallFields } from '@goondocks/myco-shared/activity/recognise';
+import { filesNamedByToolInput } from '@goondocks/myco-shared/member-protocol';
 import { utf8Preview } from '../hash.js';
 import { assembleToolOutcome, type OutcomeSource, type ToolAssembly } from '../ingest/tool-outcome.js';
 import { TOOL_EVIDENCE_VERSION, DOCUMENT_PREVIEW_BYTES, type DocRecord, type RecordKind, type ToolCallRole } from './document.js';
@@ -75,9 +77,9 @@ export function documentRecord(kind: string, payload: Record<string, unknown>, c
   }
   const input = text(p.input);
   const failed = p.success === false || kind === 'tool.failure';
-  const myco = mycoToolFields(str(p.toolName) ?? '', p.input);
+  const myco = mycoCallFields(str(p.toolName) ?? '', p.input);
   const activity = !failed && p.reportedError !== true
-    ? extractMycoActivity(String(p.toolName), p.input, p.mycoResult === undefined ? { output: p.output } : { captured: p.mycoResult })?.activity
+    ? extractMycoActivity(myco.mycoTool, namedCall(String(p.toolName), p.input)?.input, p.mycoResult === undefined ? { output: p.output } : { captured: p.mycoResult })?.activity
     : undefined;
   return {
     k, id: String(p.toolCallId), prompt_id: str(p.promptId), ...origin,

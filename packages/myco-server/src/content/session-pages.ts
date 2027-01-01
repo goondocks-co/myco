@@ -1,5 +1,5 @@
 import { DocumentFailure } from '../core/document-errors.js';
-import { recordMycoFields, reportedToolFailure } from './tool-rollup.js';
+import { recordMycoFields, reportedToolFailure } from './activity.js';
 import { promptEnvelope } from '@goondocks/myco-shared/capture-rules';
 /**
  * Request-time reads of a session's live document. Every read names the pages or chunks it wants through bounded

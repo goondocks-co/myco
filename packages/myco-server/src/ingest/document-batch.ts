@@ -33,7 +33,8 @@ import { SESSION_OWNER } from '../db/document-tables.js';
 import { readPageChunk, type ChunkRow } from '../content/document-reader.js';
 import { DocumentWriter, type DocumentLayout, type SealedRecord, type WriterMark } from '../content/document-writer.js';
 import { ensureSessionLifecycle, presentedDatesAfterPublication, settlePublishedTurn } from '../db/documents/lifecycle.js';
-import { adjustToolState, editedFiles, emptyToolState, recordMycoFields, parseToolState, scalarToolState, scriptSessionStatistics, toolContribution, toolFiles, type ToolState } from '../content/tool-rollup.js';
+import { actionAdded, recordMycoFields, toolContribution } from '../content/activity.js';
+import { adjustToolState, editedFiles, emptyToolState, parseToolState, scalarToolState, scriptSessionStatistics, toolFiles, type ToolState } from '../content/tool-rollup.js';
 import { sessionEditPaths } from '../db/documents/edit-paths.js';
 import { adoptVersionWrites, dropSealedRecordsWrite, holdVersionsWrite, releaseHolderWrites, savePagesWrite, saveSealedRecordsWrite, sealPagesWrite, versionsHeldGuard } from '../db/documents/chunk-versions.js';
 import { cardWrites, heldTurnKeys, insertPromptsWrite, placePromptsWrite, priorToolStates, sealedRecordPages, sessionAgentRow, settleTurnsWrite, turnRevisionsHeld } from '../db/documents/prompt-catalog.js';
@@ -444,8 +445,7 @@ export class DocumentBatch {
         const afterContribution = toolContribution(placed.record);
         const calls = afterContribution.calls - beforeContribution.calls;
         this.counts.tool_calls += calls;
-        this.counts.myco_calls += Number(afterContribution.details && recordMycoFields(placed.record).tool !== null)
-          - Number(beforeContribution.details && prior !== null && recordMycoFields(prior).tool !== null);
+        this.counts.myco_calls += Number(actionAdded(placed.record) !== null) - Number(actionAdded(prior) !== null);
         if (afterContribution.details && typeof placed.record.myco_tool === 'string') this.mycoCalls.set(record.id, { ...placed.record, harness });
         if (owner !== SESSION_OWNER && calls !== 0) this.addToTurn(owner, 'tools', calls);
         const before = prior === null ? [] : toolFiles(prior);

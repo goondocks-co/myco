@@ -12,7 +12,8 @@ import {
 } from '../db/documents/summary-rollup.js';
 import { readBodyChunk, readPageChunk } from '../content/document-reader.js';
 import { SESSION_OWNER } from '../db/document-tables.js';
-import { adjustToolState, editedFiles, emptyToolState, recordMycoFields, needsToolInput, parseToolState, scalarToolState, toolContribution, toolFiles, type ToolState } from '../content/tool-rollup.js';
+import { actionAdded } from '../content/activity.js';
+import { adjustToolState, editedFiles, emptyToolState, needsToolInput, parseToolState, scalarToolState, toolFiles, type ToolState } from '../content/tool-rollup.js';
 import { PASS_CLOSING_BLOB_CALLS, PASS_CLOSING_STATEMENTS, reserveReached, SESSION_PATHS_LIMIT } from './document-batch.js';
 import { turnStatisticsStatements, type DocumentKey, type StatisticsChange } from '../db/documents/turn-statistics.js';
 import { deferDocumentReadFailure } from './document-read-failures.js';
@@ -85,7 +86,7 @@ export async function catchUpSummaries(env: Pick<ServerEnv, 'db' | 'blobs'>, lim
         }
         if (build !== undefined) adjustToolState(build.state, record, harness, 1);
         if (record.k !== 'tool') continue;
-        if (toolContribution(record).details && recordMycoFields(record).tool !== null) mycoCalls += 1;
+        if (actionAdded(record) !== null) mycoCalls += 1;
         const edits = editedFiles(record, harness);
         edited.push(...edits);
         for (const path of toolFiles(record, harness)) {
