@@ -1,5 +1,6 @@
 /** Reads a plugin's manifest: what it declares, or everything that is wrong with it in words its author can act on. The dashboard checks with it too, so it needs no library. */
 import type { PluginManifest } from './contract.js';
+import { REPORT_TAGS, tagsOf } from './messages.js';
 import { MYCO } from './plugins.js';
 
 /** The one version of the format there is. */
@@ -54,6 +55,9 @@ const ofStart = object({ started: text(shape(/^[a-z0-9_.-]+$/, 'must be lower-ca
 const took: Check = (value, at) => !isFields(value) ? wrong(value, at, 'an object')
   : 'started' in value ? ofStart(value, at) : 'action' in value ? ofCall(value, at) : [{ at, message: 'must have "action" and "exchange", or "started"' }];
 
+const tag = text(shape(/^[a-z][a-z0-9]*(?:[-_:][a-z0-9]+)*$/, 'must be the name of a tag: lower-case letters, digits, "-", "_" and ":"'), atMost(64), [(value) => !REPORT_TAGS.includes(value), 'is a tag that agents use for reports']);
+const attribute = text(shape(/^[a-z][a-z0-9_-]*$/, 'must be the name of an attribute: lower-case letters, digits, "-" and "_"'), atMost(40));
+
 const PLUGIN_ID = /^[a-z][a-z0-9-]{0,39}$/;
 const manifest = object({
   format: (value, at) => value === FORMAT ? [] : wrong(value, at, String(FORMAT)),
@@ -68,7 +72,7 @@ const manifest = object({
   }),
 }, {
   show: object({}, { actions }),
-  messages: (value, at) => typeof value === 'boolean' ? [] : wrong(value, at, 'true or false'),
+  messages: object({ tag, person: object({ attribute, is: text(shape(/^[^\p{C}]+$/u, 'must be a value on one line'), atMost(64)) }), sender: attribute }, { question: object({ tag, key: attribute }) }),
   lineage: object({ handedWork: object({ gave: names(ofCall), took: names(took) }) }),
 });
 
@@ -82,7 +86,7 @@ const texts = (value: unknown): string[] | undefined => value === undefined ? un
 
 /** What does not fit together in a manifest, or is another plugin's, as far as it can be read: what is there but wrong is another's to tell. */
 function misfits(file: Fields, others: readonly PluginManifest[]): Fault[] {
-  const { id, lineage } = file, recognise = fields(file.recognise), handedWork = fields(fields(lineage).handedWork);
+  const { id, lineage } = file, recognise = fields(file.recognise), messages = fields(file.messages), handedWork = fields(fields(lineage).handedWork);
   const servers = texts(recognise.servers), commands = texts(recognise.commands), actions = Object.keys(fields(fields(file.show).actions));
   const toolPrefix = typeof recognise.toolPrefix === 'string' ? recognise.toolPrefix : '';
   const needs = (field: 'toolPrefix' | 'operationField' | 'toolCommand', other: 'servers' | 'commands'): Fault[] =>
@@ -102,7 +106,9 @@ function misfits(file: Fields, others: readonly PluginManifest[]): Fault[] {
       if (!actions.includes(action)) return [{ at: `${at}.action`, message: 'must be one of "show.actions"' }];
       return action.startsWith(toolPrefix) ? [] : [{ at: `${at}.action`, message: `must begin with "${toolPrefix}", or no call is ever it` }];
     })),
-    ...others.filter((other) => other.id !== id).flatMap(({ name: owner, recognise: theirs }) => [
+    ...(typeof messages.tag === 'string' && messages.tag === fields(messages.question).tag ? [{ at: 'messages.question.tag', message: 'must be another tag than the message has' }] : []),
+    ...others.filter((other) => other.id !== id).flatMap(({ name: owner, recognise: theirs, messages: marks }) => [
+      ...([['messages.tag', messages.tag], ['messages.question.tag', fields(messages.question).tag]] as const).flatMap(([at, one]) => tagsOf(marks).some((theirTag) => theirTag === one) ? [{ at, message: `"${String(one)}" is ${owner}'s` }] : []),
       ...(servers ?? []).filter((one) => theirs.servers?.includes(one)).map((one) => ({ at: 'recognise.servers', message: `"${one}" is ${owner}'s` })),
       ...(commands ?? []).filter((one) => theirs.commands?.includes(one)).map((one) => ({ at: 'recognise.commands', message: `"${one}" is ${owner}'s` })),
       ...(toolPrefix !== '' && theirs.toolPrefix !== undefined && (toolPrefix.startsWith(theirs.toolPrefix) || theirs.toolPrefix.startsWith(toolPrefix))

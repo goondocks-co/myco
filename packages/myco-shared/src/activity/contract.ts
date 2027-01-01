@@ -17,12 +17,23 @@ export interface PluginManifest {
      */
     readonly actions?: Readonly<Record<string, string>>;
   };
-  /** Its tool marks the messages it brings into a session with the tags of this plugin (`messages.ts`). */
-  readonly messages?: boolean;
+  /** How its tool marks the messages it brings into a session (`messages.ts`). */
+  readonly messages?: MessageMarks;
   readonly lineage?: {
     /** Which of its uses give a session's work away and which take it. Two sessions that name one value belong together. */
     readonly handedWork: { readonly gave: readonly EvidenceOfCall[]; readonly took: readonly (EvidenceOfCall | EvidenceOfStart)[] };
   };
+}
+
+/** The tags a tool puts around a message, in its own names. */
+export interface MessageMarks {
+  readonly tag: string;
+  /** The attribute with the value that only a message of the session's own person has. */
+  readonly person: { readonly attribute: string; readonly is: string };
+  /** The attribute that names anyone else. */
+  readonly sender: string;
+  /** The tag around what a message answers, and the attribute that has one value on both. */
+  readonly question?: { readonly tag: string; readonly key: string };
 }
 
 /** An action of the tool's server, and where its call holds the value: `asked` or `answer`, then field names. */
