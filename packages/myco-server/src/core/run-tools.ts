@@ -81,7 +81,7 @@ function turnSource(call: HeldRunCall, tool: RunTool, session: string, turn: str
     async open() {
       const document = await SessionDocument.open(env, project, session);
       return document && {
-        page: (from: number, limit: number) => document.ownerPages(turn, from, limit),
+        page: (from: number, limit: number) => document.turnPages(turn, from, limit),
         assertBody: document.assertBodyAvailable.bind(document),
         bodyWindow: document.bodyWindow.bind(document),
       };

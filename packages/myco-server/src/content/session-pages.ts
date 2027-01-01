@@ -10,6 +10,7 @@ import type { ContentStore } from '../core/adapters.js';
 import { toolInputPreview } from '../core/tool-input.js';
 import type { DocRecord, Page, UnknownRecord } from './document.js';
 import { liveChunk, liveDocumentGeneration, ownerLastPage, ownerPageRows, pageChunksAfter, pageChunksBefore } from '../db/documents/live-document.js';
+import { turnOpenedByAnother } from '../db/documents/turn-origin.js';
 import { DocumentObjectMissing, readBodyChunk, readStoredChunk, readablePage, type ChunkRow } from './document-reader.js';
 import { readStoredRange } from '../core/stored-object.js';
 
@@ -37,6 +38,7 @@ export class SessionDocument {
   /** Blob GETs this request made. */
   gets = 0;
   private readonly chunks = new Map<number, Promise<LocatedPage[]>>();
+  private opened: Promise<string | null> | undefined;
 
   private constructor(private readonly env: ContentStore, readonly projectId: string, readonly sessionId: string, readonly generation: number) {}
 
@@ -73,6 +75,13 @@ export class SessionDocument {
       pages.push(page);
     }
     return { pages, more: rows.length > limit };
+  }
+
+  /** A turn's pages as learning reads them: a prompt another session opened this one with is from that agent, whatever its record says. */
+  async turnPages(turn: string, from: number, limit: number): Promise<{ pages: LocatedPage[]; more: boolean }> {
+    const [read, opened] = await Promise.all([this.ownerPages(turn, from, limit), this.opened ??= turnOpenedByAnother(this.env.db, this.ref)]);
+    if (opened !== turn) return read;
+    return { ...read, pages: read.pages.map((page) => ({ ...page, records: page.records.map((record) => record.k === 'prompt' && record.id === turn ? { ...record, origin: 'agent_dispatch' } : record) })) };
   }
 
   /** The page chunks after `after`, in chunk order, at most `limit`, each with its pages. */

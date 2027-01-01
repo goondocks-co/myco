@@ -5,12 +5,14 @@ import { startedWith } from '@myco/member/session-lineage.js';
 import worker from '@myco-server-worker/index.js';
 import type { ServerEnv } from '@myco-server-worker/core/adapters.js';
 import { PROJECT_HEADER } from '@myco-server-worker/constants.js';
+import { documentTurnInput } from '@myco-server-worker/content/turn-material.js';
 import { handoffOf } from '@myco-server-worker/core/lineage/handoff.js';
 import { keepHandedWork } from '@myco-server-worker/db/lineage/evidence.js';
 import { addPlugins, HYPHA } from '../helpers/plugins.js';
 import { enterProjects } from './helpers/projects.js';
 import { envelope, memberHeaders, memberPost, publishFixture, publishFixtureDocuments, readFixtureRecords, sqliteEnv, uuid } from './helpers/fixtures.js';
 import { captureTranscriptIn } from './helpers/document-stores.js';
+import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
 import { issueMemberToken } from './helpers/member-token.js';
 import { asOwner, OWNER_ENV } from './helpers/owner.js';
 import { tombstoneSession } from './helpers/session-deletion.js';
@@ -177,6 +179,32 @@ describe('work handed over through another tool', () => {
     await captureTranscriptIn(serverEnv, { projectId: 'proj_1', session: 'lead', transcript: 'tx_' + 'a'.repeat(32), text, now, baseOffset: 0, agent: 'claude-code' });
     for (let pass = 0; pass < 3; pass += 1) await publishFixtureDocuments(serverEnv, now);
   };
+
+  it('opens the session started with it in the words of who gave it, and no other session or turn', async () => {
+    const { start, now, env, serverEnv, db } = await rig();
+    await ensureMember(db, 'member', now, 'member');
+    const { token } = await issueMemberToken(db, { memberId: 'member', machineId: 'machine' }, now);
+    await enterProjects(db, 'member', 'proj_1');
+    // Its later start arrives before the one that opened it.
+    await start(token, 'hosted', 'proj_1', { ...begun(HUB), startedAt: now + 5 });
+    await start(token, 'hosted', 'proj_1', begun(HUB));
+    await start(token, 'typed');
+    // A person's own session goes on as theirs when it is later started again with work.
+    await start(token, 'typed', 'proj_1', { ...begun(HUB), startedAt: now + 5 });
+    const read: Record<string, unknown> = {};
+    for (const [index, session] of ['hosted', 'typed'].entries()) {
+      const text = ['Check the stock', 'Count the till too'].map((content, turn) => JSON.stringify({ type: 'user', uuid: `${session}-${turn}`, promptId: `p${turn}`, origin: { kind: 'human' },
+        message: { role: 'user', content }, timestamp: new Date(now + turn * 1000).toISOString() })).join('\n') + '\n';
+      await captureTranscriptIn(serverEnv, { projectId: 'proj_1', session, transcript: `tx_${String(index).repeat(32)}`, text, now, baseOffset: 0, agent: 'claude-code' });
+      for (let pass = 0; pass < 3; pass += 1) await publishFixtureDocuments(serverEnv, now);
+      const get = async (path: string) => await (await worker.fetch(await asOwner(db, `/api/projects/proj_1/sessions/${session}${path}`), { ...env, ...OWNER_ENV })).json() as any;
+      const turns = (await get('/turns?origins=user,agent_dispatch&order=asc')).rows as { promptId: string; origin: string }[];
+      const learned = await Promise.all(turns.map(async ({ promptId }) => (await documentTurnInput(serverEnv, 'proj_1', session, promptId))!.origin));
+      read[session] = [(await get('')).personTurns, turns.map(({ origin }) => origin), learned];
+    }
+    const given = ['agent_dispatch', 'user'], own = ['user', 'user'];
+    expect(read).toEqual({ hosted: [1, given, given], typed: [2, own, own] });
+  });
 
   it('reads the whole of a long answer in a transcript', async () => {
     const { taker, start, family, met, now, serverEnv } = await rig();

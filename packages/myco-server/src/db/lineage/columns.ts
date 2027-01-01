@@ -18,9 +18,15 @@ export const RELATION: Record<FamilyRelation, { column: string; index: string }>
 export const recordedSql = (alias: string, kind: FamilyRelation): string =>
   `(${alias}.${RELATION[kind].column} IS NOT NULL AND ${alias}.${RELATION[kind].column}<>${alias}.session_id)`;
 
+/** Whether `alias` was started with work another session gave. What a later start or a call took bears a later time. */
+const startedWithWorkSql = (alias: string): string => `EXISTS(SELECT 1 FROM session_evidence w WHERE w.project_id=${alias}.project_id AND w.session_id=${alias}.session_id
+    AND w.kind='took_work' AND w.other_session='' AND w.at=${alias}.started_at)`;
+/** Whether another session opened `alias`, by starting it or by giving the work it was started with: its opening turn is then that one's words. */
+export const openedByAnotherSql = (alias: string): string => `(${startNamesStarterSql(alias)} OR ${startedWithWorkSql(alias)})`;
+
 const driven = read<[project: string, session: string], { driven: number }>({ name: 'sessionFamily.drivenByPerson', sql:
-  `SELECT ${recordedSql('s', 'started_by')}=0 AS driven FROM sessions s WHERE s.project_id=?1 AND s.session_id=?2 AND s.started_at IS NOT NULL` });
-/** Whether a person drives the session: its start is stored and records no other session that started it. A session whose start has not arrived is not known to be. */
+  `SELECT NOT (${recordedSql('s', 'started_by')} OR ${startedWithWorkSql('s')}) AS driven FROM sessions s WHERE s.project_id=?1 AND s.session_id=?2 AND s.started_at IS NOT NULL` });
+/** Whether a person drives the session: its start is stored and records no other session that started it or gave it its work. A session whose start has not arrived is not known to be. */
 export const drivenByPerson = async (db: RelationalStore, project: string, session: string): Promise<boolean> => (await first(db, driven.bind(project, session)))?.driven === 1;
 
 /** The related session's id when it is a live session of `alias`'s own Project; null otherwise, whatever is stored. */
@@ -36,7 +42,7 @@ export const relatedSessionColumns = (alias: string, kind: FamilyRelation, as: s
 export const familyRelationColumns = (alias: string): string =>
   `${relatedSessionColumns(alias, 'started_by', 'started_by')}, ${relatedSessionColumns(alias, 'continues', 'continues')}`;
 
-/** Whether the start of `alias` names a session that started it, whichever it is: who speaks in its opening turn follows from this alone. */
+/** Whether the start of `alias` names a session that started it, whichever it is. */
 export const startNamesStarterSql = (alias: string): string => `${alias}.launch_parent_session_id IS NOT NULL`;
 
 /** The live session of `alias`'s own Project that started it, as `launcher`. */

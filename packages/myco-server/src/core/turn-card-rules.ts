@@ -23,8 +23,10 @@ interface TurnToolInput {
 export interface TurnInput {
   turnKey: string;
   origin: string;
+  /** Who wrote the prompt, where it names somebody other than the session's person. */
+  from?: string;
   prompt: string;
-  steering: readonly { promptId: string; text: string }[];
+  steering: readonly { promptId: string; text: string; origin: string; from?: string }[];
   replies: readonly { responseId: string; text: string }[];
   tools: readonly TurnToolInput[];
   plans: readonly { planKey: string; title: string | null; status: string; content: string | null }[];
@@ -77,11 +79,13 @@ function toolLines(tool: TurnToolInput): { kept: string[]; routine: string[] } {
   return command !== null ? { kept: [line], routine: result } : { kept: [], routine: [line, ...result] };
 }
 
+const speakerOf = ({ origin, from }: { origin: string; from?: string }): string => from === undefined ? origin : `${origin}, from ${from}`;
+
 /** The turn as one card run reads it. */
 export function trimTurn(turn: TurnInput): TrimmedTurn {
   let complete = turn.prompt.length <= B.promptChars && turn.steering.every(s => s.text.length <= B.promptChars);
-  const lines = [`## Turn ${turn.turnKey}`, `PROMPT (${turn.origin}):`, clip(turn.prompt, B.promptChars)];
-  for (const steer of turn.steering) lines.push('STEERING PROMPT:', clip(steer.text, B.promptChars));
+  const lines = [`## Turn ${turn.turnKey}`, `PROMPT (${speakerOf(turn)}):`, clip(turn.prompt, B.promptChars)];
+  for (const steer of turn.steering) lines.push(steer.origin === 'user' ? 'STEERING PROMPT:' : `STEERING PROMPT (${speakerOf(steer)}):`, clip(steer.text, B.promptChars));
   let replyRoom = B.replyChars;
   for (const reply of turn.replies) {
     if (replyRoom < reply.text.length) complete = false;
