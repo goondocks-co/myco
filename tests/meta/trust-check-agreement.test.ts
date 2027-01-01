@@ -9,9 +9,7 @@ const copies = [
   ['packages/myco/src/paths/pin-trust.ts', 'checkPinTrust', 'PIN_INSECURE_MODE_MASK'],
   ['tests/fixtures/install/binary-resolution.cjs', 'checkPinTrust', 'PIN_INSECURE_MODE_MASK'],
   ['tests/fixtures/install/myco-run.cjs', 'checkRuntimePinTrust', 'RUNTIME_COMMAND_INSECURE_MODE_MASK'],
-  ...['cline', 'opencode', 'pi'].map(agent => [
-    `packages/myco/src/symbionts/templates/${agent}/plugin.ts`, 'readTrustedPin', 'RUNTIME_PIN_INSECURE_MODE_MASK',
-  ]),
+  ['packages/myco/src/symbionts/templates/_shared/plugin-helpers.ts.snippet', 'readTrustedPin', 'RUNTIME_PIN_INSECURE_MODE_MASK'],
 ];
 
 for (const [file, name, mask] of copies) it(`${file} refuses unsafe pins through its trust owner`, () => {

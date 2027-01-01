@@ -175,8 +175,6 @@ const unchanged = assertion<
 });
 export const telemetrySnapshotChanged = (error: unknown): boolean => refused(error, snapshotChanged);
 
-export const telemetryReconciliationDue = async (db: RelationalStore, now: number): Promise<boolean> =>
-  (await rows(db, due.bind(now, 1))).length > 0;
 const dropUnresolved = write<[trace: string, key: string, revision: number, before: number]>({
   name: 'telemetryMatching.dropUnresolved',
   sql: `DELETE FROM telemetry_spans

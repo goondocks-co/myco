@@ -1,9 +1,4 @@
-import type { RelationalStore, ServerEnv } from '@myco-server-worker/core/adapters.js';
-import type { NativeSqlite } from '@myco-server-worker/platform/bun/native.js';
-import { setupFirstOwner } from '@myco-server-worker/core/first-owner.js';
-import { IDENTITY_LINK_TTL_MS } from '@myco-server-worker/auth/identity-link.js';
-import { DEVICE_TTL_MS, enrollmentOperations } from '@myco-server-worker/auth/device.js';
-import { createLocalDeployment, DEFAULT_LOCAL_RECORD, resolveLocalPaths } from '@myco/server/local.js';
+import { resolveLocalPaths } from '@myco/server/local.js';
 import { RUNNER_RECORD_VERSION, publishRunnerRecord, withRunnerLock } from '@myco/runner/runner-registry.js';
 import { convertManifestCode, signInPendingPath, writeSignInPending } from '@myco/server/github-app.js';
 
@@ -15,26 +10,6 @@ export async function convertedBeforeInstall(mycoHome: string, fetchImpl: typeof
   const pending = await writeSignInPending(target, app, url, Date.UTC(2026, 9, 10));
   const file = signInPendingPath(target);
   return { file, pending };
-}
-
-/** Creation has committed; sign-in credentials and an owner have not been written. */
-export function createdBeforeSignIn(mycoHome: string, native: NativeSqlite) {
-  const paths = resolveLocalPaths(mycoHome);
-  createLocalDeployment(DEFAULT_LOCAL_RECORD, native, paths);
-  return paths;
-}
-
-/** The first-owner receipt and its expired, unspent link are real server state. */
-export function expiredOwnerLink(db: RelationalStore, now: number) {
-  return setupFirstOwner(db, now - IDENTITY_LINK_TTL_MS - 1, 'fixture schema mismatch');
-}
-
-/** A genuine pending device request whose approval window has elapsed at `now`. */
-export async function timedOutApproval(env: ServerEnv, now: number) {
-  const started = await enrollmentOperations.startDevice({ db: env.db, now: now - DEVICE_TTL_MS - 1, source: '192.0.2.1', origin: 'https://setup.invalid' },
-    { machineId: 'machine_setup_pending', machineName: 'Fixture machine', os: 'fixture' });
-  if ('refused' in started) throw new Error(`fixture device start refused: ${started.refused}`);
-  return started;
 }
 
 /** Enrollment is durable in the runner registry; no service unit is installed. */

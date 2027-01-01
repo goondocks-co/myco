@@ -1,7 +1,7 @@
 import { retireEmptyKeys } from './keys.js';
 import type { RelationalStore } from '../../core/adapters.js';
 import { TELEMETRY_DAY_MS, TELEMETRY_HOUR_MS, TELEMETRY_RETENTION_MS } from '../../core/telemetry-policy.js';
-import { commit, pickedRows, read, rows, write } from '../index.js';
+import { commit, pickedRows, write } from '../index.js';
 import { retireTelemetryPartitions } from './partitions.js';
 
 const expiredSpans = (before: string, limit: string) =>
@@ -32,15 +32,3 @@ export async function pruneTelemetry(db: RelationalStore, now: number, limit: nu
   const [, retired] = await commit(db, traces.bind(limit), retireEmptyKeys(now, limit));
   return removed.results.length + retired.results.length;
 }
-const pending = read<[before: number, hour: number], { due: number }>({
-  name: 'telemetryRetention.due',
-  sql: `SELECT 1 AS due FROM (${expiredSpans('?1', '1')}) UNION ALL SELECT 1 FROM (${emptyTraces('1')})
- UNION ALL SELECT 1 FROM (${expiredCounts('?2', '1')}) UNION ALL SELECT 1 FROM (SELECT trace_id FROM telemetry_trace_keys WHERE spans=0 LIMIT 1) LIMIT 1`,
-});
-export const telemetryRetentionDue = async (db: RelationalStore, now: number): Promise<boolean> =>
-  (
-    await rows(
-      db,
-      pending.bind(now - TELEMETRY_RETENTION_MS, Math.floor((now - TELEMETRY_DAY_MS) / TELEMETRY_HOUR_MS)),
-    )
-  ).length > 0;

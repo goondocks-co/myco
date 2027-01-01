@@ -784,27 +784,6 @@ function liveReferencesPending(pendingPath: string, mycoHome: string): boolean {
   return false;
 }
 
-/** Discard everything held for a repository, under its lock: `myco member leave` opted it out. */
-export function discardPending(rootKey: string, mycoHome: string): void {
-  withPendingLock(rootKey, mycoHome, () => {
-    for (const dir of pendingPathsFor(rootKey, mycoHome)) {
-      assertMemberPathContained(dir, mycoHome);
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
-    const root = pendingRoot(mycoHome);
-    fs.rmSync(endedPath(rootKey, mycoHome), { force: true });
-    for (const name of fs.readdirSync(root)) if (DEPLOYMENT_KEY.test(name)) {
-      const parent = path.join(root, name);
-      const entry = lstatEntry(parent);
-      if (entry === null) continue;
-      if (!entry.isDirectory()) notADirectory(parent);
-      const file = path.join(parent, `${rootKey}.ended.json`);
-      assertMemberPathContained(file, mycoHome);
-      fs.rmSync(file, { force: true });
-    }
-  });
-}
-
 /** Discard held capture and end notices for validated aliases of a repository on every Deployment. */
 export function discardPendingForRoot(root: string, mycoHome: string, absent?: { identity: string; keys: readonly string[] }): void {
   const locations = [...pendingLocations(mycoHome, false, root).map(location => ({ ...location, ended: false })),

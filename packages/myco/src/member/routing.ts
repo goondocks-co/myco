@@ -100,13 +100,6 @@ export function listSpoolDestinationsResult(mycoHome: string): { destinations: M
   return { destinations, issues };
 }
 
-/** A delivery walk refuses incomplete destination metadata before any outbound request. */
-export function listSpoolDestinations(mycoHome: string): MemberRoutingIdentity[] {
-  const result = listSpoolDestinationsResult(mycoHome);
-  assertCompleteDestinations(result.issues);
-  return result.destinations;
-}
-
 /** A diagnostic walk reports unavailable destinations alongside readable bindings. */
 export function listRoutingEntriesResult(mycoHome: string, bindings: readonly RegistryEntry[], scope?: { serverUrl: string }): { entries: RegistryEntry[]; heldDestinations: BufferedDestinationIssue[] } {
   const selected = (route: MemberRoutingIdentity) => scope === undefined || deploymentUrl(route.serverUrl) === deploymentUrl(scope.serverUrl);

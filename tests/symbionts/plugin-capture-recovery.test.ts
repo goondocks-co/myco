@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { describe, expect, it } from 'bun:test';
-import { signInFixture, snippetModule } from '../support/plugin-snippet.js';
+import { pluginSource, signInFixture, snippetModule } from '../support/plugin-snippet.js';
 import { sessionStartEvent } from '@myco/member/envelope.js';
 import { recoverPluginCapture } from '@myco/member/plugin-capture.js';
 import { writeDeploymentMembership } from '@myco/member/registry.js';
@@ -188,7 +188,7 @@ it('a replacement Cline host captures immediately after its writer is killed', a
 if [ "$1" = member ]; then printf '%s\\n' '${ROUTING_KEY}'; else printf '%s\\n' '{"promptId":"first"}'; fi
 `, { mode: 0o700 });
   const script = path.join(r.home, 'host.ts');
-  const source = fs.readFileSync(path.resolve(import.meta.dir, '../../packages/myco/src/symbionts/templates/cline/plugin.ts'), 'utf8').replaceAll('{{mycoCredentialSource}}', 'registry');
+  const source = pluginSource('cline');
   fs.writeFileSync(script, source.replace('import { spawnSync as startSync } from "node:child_process";', 'import { spawnSync as nativeSpawnSync } from "node:child_process";\nconst startSync = (bin, ...args) => bin === "ps" ? { status: 0, stdout: "Mon Nov 2 12:00:00 2026", stderr: "" } : nativeSpawnSync(bin, ...args);') + `
 const ctx = { session: { sessionId: 'resumed' }, workspaceInfo: { rootPath: process.env.HOME } };
 await MycoClinePlugin.hooks.beforeModel({ messages: [{ id: 'first', role: 'user', content: 'first' }] }, ctx);

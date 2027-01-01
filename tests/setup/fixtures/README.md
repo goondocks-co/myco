@@ -11,25 +11,9 @@ not implement setup or claim the later journeys pass.
   resolved Myco home as `defaultSpec`'s fourth argument. Omission retains the
   production default specification. The containment gate is
   `tests/meta/service-exec-boundary.test.ts`.
-- `misleading-history.ts` seeds a relational store with imported sessions, empty
-  completed work, an offline runner's old offer and another machine's claim.
-  Checklist tests must use the production capture, outcome and readiness reads.
-- `interrupted-state.ts` creates persisted native, owner, approval and runner
-  states through their current owners. Use a fresh empty Deployment for the
-  expired first-owner link. Advance the test clock; no real waiting is needed.
-  Its converted-app fixture stages a private `sign-in-pending.json` through
-  `writeSignInPending`, the production writer used by sign-in recovery.
-- `cutover.ts` seeds membership for one or two fake destinations, records the
-  first project's accepted history through `LegacyLedger`, and leaves the next
-  project unrecorded. It also supplies a third legacy project with an explicit
-  skip decision and its real `MemberSpool`.
-  Journey tests can snapshot that spool and vault before resuming cutover.
-- `interruption.ts` provides one-shot checkpoints for every acceptance
-  interruption, including conversion before credential installation and cutover
-  between projects or destinations. Insert the checkpoint in injected operations
-  after the preceding operation commits. Reuse it on resume. `refuseImportAfter`
-  returns a terminal 403 after accepted requests through an explicitly supplied
-  fake transport; it never falls back to the network.
+- `interrupted-state.ts` stages a converted GitHub App's private
+  `sign-in-pending.json` and a runner that is enrolled but has no service, each
+  through its production writer.
 
 ## Legacy home specification
 
