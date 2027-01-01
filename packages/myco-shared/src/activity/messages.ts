@@ -26,11 +26,13 @@ const NAME_CHARS = 80;
  * What a background command or another agent reports stands inside these, and a tag in there is quoted, not delivered.
  * A report may itself hold the closing tag, so all up to the last one counts as reported, and all of an unclosed one.
  */
-const REPORTS = /^<(task-notification|subagent_notification)(?:\s[^>]*)?>(?:[\s\S]*<\/\1>|[\s\S]*)/gm;
+const REPORTS = /^[ \t]*<(task-notification|subagent_notification)(?:\s[^>]*)?>(?:[\s\S]*<\/\1>|[\s\S]*)/gm;
 
 /** Whether a text may hold a message of some tool, whichever plugins there are. */
 export const mayHoldMessage = (text: string): boolean => /^<[a-z][a-z0-9-]*-message(?: [a-z]+="[^"<>]*")*>$/m.test(text);
 
+/** The beginning of a text, never half a character at its end. */
+export const clipped = (text: string, chars: number): string => text.slice(0, chars).replace(/[\uD800-\uDBFF]$/, '');
 const unescaped = (value: string): string => value.replace(/&(?:quot|#39|lt|gt|amp);/g, (entity) => ENTITIES[entity]!);
 
 /** The messages of these plugins' tools, in order. A tag counts alone on its line, and with every line up to its end quoted with `>`. */
@@ -49,7 +51,7 @@ export function messagesIn(text: string, plugins: readonly PluginManifest[]): Pl
     const said = body.map((line) => line.replace(/^> ?/, '')).join('\n').trim(), key = `${plugin} ${id}`;
     if (said === '') continue;
     if (part === 'question') questions.set(key, said);
-    else found.push({ plugin, from: from === 'person' ? null : name.trim().slice(0, NAME_CHARS) || 'another agent', text: said, question: questions.get(key) ?? null });
+    else found.push({ plugin, from: from === 'person' ? null : clipped(name.trim(), NAME_CHARS) || 'another agent', text: said, question: questions.get(key) ?? null });
   }
   return found;
 }

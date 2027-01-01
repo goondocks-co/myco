@@ -71,19 +71,20 @@ describe('a message through a plugin’s tool', () => {
     const hook = (type: string, content: unknown) => ({ type: 'attachment', attachment: { type, content } });
     const claude = await read('claude-code', [
       hook('hook_success', said('Open the shop')), user('p1', 'Add the price field'), hook('hook_additional_context', [said('Use whole cents')]),
-      hook('hook_success', '<commit-message a="b">\ncut \ud83d'), reply('Done'),
+      hook('hook_success', '<commit-message a="b">\ncut \ud83d'), reply('Done'), hook('hook_success', said('And tag it')), reply('Tagged'),
     ]);
     const item = (role: string, text: string) => ({ type: 'response_item', payload: { type: 'message', role, content: [{ type: role === 'assistant' ? 'output_text' : 'input_text', text }] } });
     const turnStarts = (id: string) => ({ type: 'event_msg', payload: { type: 'task_started', turn_id: id } });
     const codex = await read('codex', [
       { type: 'session_meta', payload: { id: S } }, turnStarts('turn-1'), item('user', 'Say hello'), item('assistant', 'Hello'),
       turnStarts('turn-2'), item('developer', said('Open the shop')), item('user', 'Add the price field'), item('developer', said('Use whole cents')), item('developer', 'Be brief.'), item('assistant', 'Done'),
+      turnStarts('turn-3'), item('developer', said('And tag it')), item('assistant', 'Tagged'),
     ]);
     for (const { own, get, turn, learns } of [claude, codex]) {
       const asked = own.find(({ preview }) => preview === 'Add the price field')!.promptId;
-      expect((await turn(asked)).children.map(({ prompt }: any) => [prompt.text, prompt.origin])).toEqual([['Open the shop', 'user'], ['Use whole cents', 'user']]);
+      expect((await turn(asked)).children.map(({ prompt }: any) => [prompt.text, prompt.origin])).toEqual([['Open the shop', 'user'], ['Use whole cents', 'user'], ['And tag it', 'user']]);
       expect((await get('?filter=hypha')).rows).toHaveLength(1);
-      expect((await learns(asked)).steering.map(({ text }) => text)).toEqual(['Open the shop', 'Use whole cents']);
+      expect((await learns(asked)).steering.map(({ text }) => text)).toEqual(['Open the shop', 'Use whole cents', 'And tag it']);
     }
   });
 });

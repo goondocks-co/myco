@@ -12,7 +12,7 @@ import { planStatus } from '@goondocks/myco-shared/member-protocol';
 import { namedCall } from '@goondocks/myco-shared/activity/calls';
 import type { PluginManifest } from '@goondocks/myco-shared/activity/contract';
 import { handedWorkOfCall } from '@goondocks/myco-shared/activity/handed-work';
-import { INJECTED_KIND, messagesIn } from '@goondocks/myco-shared/activity/messages';
+import { clipped, INJECTED_KIND, messagesIn } from '@goondocks/myco-shared/activity/messages';
 import { mycoCallFields } from '@goondocks/myco-shared/activity/recognise';
 import { filesNamedByToolInput } from '@goondocks/myco-shared/member-protocol';
 import { utf8Preview } from '../hash.js';
@@ -120,7 +120,7 @@ export function documentRecords(kind: string, payload: Record<string, unknown>, 
   if (messages.length === 0) return record.prompt_kind === INJECTED_KIND ? [] : [record];
   const turn = str(record.parent_prompt_id) ?? record.id;
   return [...messages.filter(({ from }) => from === null), ...messages.filter(({ from }) => from !== null)].map(({ plugin, from, text, question }, index) => {
-    const through: Through = { plugin, from, ...(question === null ? {} : { question: question.slice(0, QUESTION_CHARS) }) };
+    const through: Through = { plugin, from, ...(question === null ? {} : { question: clipped(question, QUESTION_CHARS) }) };
     return {
       ...record, text, origin: from === null ? 'user' : 'agent_dispatch', prompt_kind: 'plugin_message', through,
       ...(record.claim === 'context' ? { claim: 'sibling' } : {}),

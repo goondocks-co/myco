@@ -138,6 +138,11 @@ export const codexParser: TranscriptParser = {
       if (opened !== undefined && held.turn?.id !== opened) held.turn = { id: opened, opened: false };
       const completed = await completedTool(input, capture, { value, offset, undatedAt }, { promptId, turnId: held.turn?.id, directCalls: pending });
       if (completed !== null) { events.push(completed); continue; }
+      // A turn that was answered or ended without a user's message has none to come: its hook text joins the turn before.
+      const payloadRole = isBlock(value.payload) ? str(value.payload.role) : undefined;
+      if (promptId !== undefined && held.injected !== undefined && (payloadRole === 'assistant' || this.endsTurn!(value, sessionId, held))) {
+        events.push(...injectedWith(held, { createdAt: lineTime(value, now, undatedAt), offset }));
+      }
       if (str(value.type) !== 'response_item' || !isBlock(value.payload)) continue;
       const payload = value.payload;
       const createdAt = lineTime(value, now, undatedAt);
