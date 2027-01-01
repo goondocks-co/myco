@@ -20,7 +20,7 @@ import { rawBackfillPending } from '../db/raw/backfill.js';
  */
 import type { ServerEnv, ErrorClass } from './adapters.js';
 import { EVENT_PAGE_REWRITE_CONTINUE_MS } from './event-page-rewrite.js';
-import { DRAIN_STEP, EVENT_PAGE_REWRITE_JOB, isHousekeeping, jobAreaOf, jobsDueAt, RAW_RETENTION_JOB, SCHEDULE_STEP, SESSION_PACK_JOB, type TickWake } from './jobs.js';
+import { DRAIN_STEP, EVENT_PAGE_REWRITE_JOB, isHousekeeping, isJobName, jobAreaOf, type JobName, jobsDueAt, RAW_RETENTION_JOB, SCHEDULE_STEP, SESSION_PACK_JOB, type TickWake } from './jobs.js';
 import { JOB_IMPLEMENTATIONS, type JobOutcome } from './jobs-run.js';
 import { DEFAULT_DISPATCH_TIMEOUT_SECONDS, RUN_OVERRUN_MARGIN_MS } from './run-deadline.js';
 import { nextWakeDelayMs, resolvePowerState, type PowerAssertion, type PowerState, type PowerThresholds, type WakeIntervals } from './power.js';
@@ -182,7 +182,7 @@ async function keepFailures(env: ServerEnv, now: number, held: readonly JobFailu
 }
 
 /** Runs `jobs` at `state`, reporting each as it ends and noting what became of it in `outcomes`. */
-async function runJobs(env: ServerEnv, now: number, state: PowerState, options: { jobs: readonly string[]; drainOnly?: boolean; telemetry: TelemetryWork; outcomes: WakeOutcomes }) {
+async function runJobs(env: ServerEnv, now: number, state: PowerState, options: { jobs: readonly JobName[]; drainOnly?: boolean; telemetry: TelemetryWork; outcomes: WakeOutcomes }) {
   const { outcomes } = options;
   const reports: JobReport[] = [];
   let rawArchiveDeferred = false;
@@ -198,11 +198,6 @@ async function runJobs(env: ServerEnv, now: number, state: PowerState, options: 
     ...jobs.filter(name => name === EVENT_PAGE_REWRITE_JOB)];
   for (const name of ordered) {
     const run = JOB_IMPLEMENTATIONS[name];
-    if (run === undefined) {
-      reports.push({ name, changed: 0, failed: 'unimplemented', more: false });
-      outcomes.failed.push({ job: name, reason: 'unimplemented' });
-      continue;
-    }
     try {
       if (measured.usage.statements + CONTENT_WAKE_JOB_RESERVE > WAKE_JOB_STATEMENT_LIMIT
         || measured.usage.blobCalls + CONTENT_BLOB_LIMIT > WAKE_JOB_BLOB_LIMIT
@@ -350,16 +345,17 @@ async function tickOnce(env: ServerEnv, now: number, options: TickOptions, outco
   if (options.workRequested && pacer?.state === 'sleep') pacer.state = 'active';
   if (drainOnlyAt(pacer, now) && !(pacer.heldBy === EMBEDDING_SWEEP_ASSERTION && await embeddingKeepsAwake(env, now))) {
     const workState = options.workRequested ? 'active' : pacer.state;
-    const due = [...new Set([...pacer.draining.filter((name) => (pacer.drainAt?.[name] ?? 0) <= now), ...requested])];
+    const draining = pacer.draining.filter(isJobName);
+    const due = [...new Set([...draining.filter((name) => (pacer.drainAt?.[name] ?? 0) <= now), ...requested])];
     const turnsLeft = pacer.rawArchiveTurns ?? 0;
     const archiveTurn = turnsLeft > 0 && due.includes(RAW_RETENTION_JOB);
-    const selected = archiveTurn ? [RAW_RETENTION_JOB] : due;
+    const selected: JobName[] = archiveTurn ? [RAW_RETENTION_JOB] : due;
     const jobsToRun = selected.includes(SESSION_PACK_JOB) && !await packRetirementPending(env.db)
       ? selected.filter(name => name !== SESSION_PACK_JOB) : selected;
     const { jobs, rawArchiveDeferred } = await runJobs(env, now, workState, { jobs: jobsToRun, drainOnly: true, telemetry, outcomes });
     const drained = archiveTurn ? 0 : await drainAfterJobs(env, now, workState, outcomes);
     await keepFailures(env, now, failuresBefore, outcomes);
-    const retained = [...new Set([...pacer.draining, ...requested])].filter((name) => !selected.includes(name));
+    const retained = [...new Set([...draining, ...requested])].filter((name) => !selected.includes(name));
     const archiveReport = archiveTurn ? jobs.find(job => job.name === RAW_RETENTION_JOB) : undefined;
     const rawArchiveTurns = rawArchiveDeferred ? RAW_ARCHIVE_RESERVED_WAKES
       : archiveTurn ? (archiveReport?.more ? turnsLeft - 1 : 0) : turnsLeft;

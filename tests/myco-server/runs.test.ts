@@ -1,11 +1,8 @@
 /**
  * The run control plane's atomicity, against a real store rather than a fake.
  *
- * `tests/agent/run-store-serialization.test.ts` proves the PORT's shape against
- * an in-memory yielding fake. That establishes what the operations must be, not
- * that a store can honour them. These run the same interleavings through
- * `sqliteRelationalStore`, the adapter a self-hosted deployment runs in
- * production.
+ * These run the interleavings through `sqliteRelationalStore`, the adapter a
+ * self-hosted deployment runs in production.
  *
  * Every concurrency test here is paired with a CONTROL that performs the same
  * work the unsafe way and is asserted to LOSE. A concurrency test with no such

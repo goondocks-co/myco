@@ -1,4 +1,4 @@
-import { TELEMETRY_JOB } from './jobs.js';
+import { type JobName, TELEMETRY_JOB } from './jobs.js';
 import type { RelationalStore } from './adapters.js';
 import { telemetryWorkDue, isTelemetryWorkDue, type TelemetryWork } from '../db/telemetry/work.js';
 import { cleanRevokedTelemetry } from '../db/telemetry/revocation.js';
@@ -9,8 +9,8 @@ const TELEMETRY_CLEANUP_PAGE = 64;
 export function telemetryJobs(options: {
   work: TelemetryWork;
   now: number;
-  jobs: readonly string[];
-}): readonly string[] {
+  jobs: readonly JobName[];
+}): readonly JobName[] {
   return isTelemetryWorkDue(options.work, options.now)
     ? options.jobs
     : options.jobs.filter((name) => name !== TELEMETRY_JOB);

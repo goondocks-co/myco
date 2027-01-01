@@ -18,15 +18,15 @@ const opsOf = (def: { inputSchema: { properties: Record<string, unknown> } }): s
 };
 
 describe('tool parity', () => {
-    it('marks every write op once, and every marked op is one the registry serves', () => {
-    for (const [tool, ops] of Object.entries(WRITE_OPS)) {
-      for (const op of ops ?? []) {
-        const entry = isRunTool(tool) ? RUN_TOOL_REGISTRY[tool].ops[op] : TOOL_REGISTRY[tool as ServedTool].ops[op];
-        expect({ tool, op, served: entry !== undefined && 'handler' in entry }).toEqual({ tool, op, served: true });
-      }
-    }
+  it('answers or names every op a tool declares, marks exactly the ones that write, and says so to the caller', () => {
     for (const def of [...TOOL_DEFINITIONS, ...RUN_DEFINITIONS]) {
       const ops = opsOf(def) ?? [NO_OP];
+      const registered = (isRunTool(def.name) ? RUN_TOOL_REGISTRY[def.name] : TOOL_REGISTRY[def.name as ServedTool]).ops;
+      expect([def.name, Object.keys(registered).sort()]).toEqual([def.name, [...ops].sort()]);
+      // A run's closing report is marked as no write, so that a dry run files it too.
+      const reports = (op: string) => def.name === ALWAYS_ALLOWED.tool && op === ALWAYS_ALLOWED.op;
+      const writing = Object.keys(registered).filter((op) => 'handler' in registered[op]! && !reports(op) && !['read', 'admin.read'].includes(String(registered[op]!.authorization.action)));
+      expect([def.name, writing.sort()]).toEqual([def.name, [...WRITE_OPS[def.name as AnyTool] ?? []].sort()]);
       const writes = ops.some((op) => isWriteOp(def.name as AnyTool, op));
       expect({ tool: def.name, writes, readOnlyHint: def.annotations?.readOnlyHint }).toEqual({ tool: def.name, writes, readOnlyHint: !writes });
     }

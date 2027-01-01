@@ -10,8 +10,8 @@ import { QUICK_JOBS_PROVIDERS } from '@goondocks/myco-shared/settings-contract';
  * on Agents, on Titles and search, on People and machines, or in one of the groups folded under Advanced.
  *
  * The server stores any JSON under a leaf; the shape a person can enter comes
- * from here. A gate holds the editable fields equal to the server's admitted leaves, so a leaf
- * added on one side without the other fails by name.
+ * from here. A leaf added to the server is added here too, unless another page edits it; nothing
+ * checks that.
  */
 import type { SettingsSectionId } from '../../../routes/nav';
 

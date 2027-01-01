@@ -14,7 +14,7 @@ import { SERVER_RELEASE } from '../../core/server-release.js';
 import { serialGate } from '../../core/serial-gate.js';
 import { CONTINUATION_FLOOR_MS, ENSURE_SOON_MS, soonestWake, wakePolicy, type WakeRetryState } from '../../core/wake-policy.js';
 export { CONTINUATION_FLOOR_MS, soonestWake } from '../../core/wake-policy.js';
-import { WAKE_CONTINUATIONS } from '../../core/jobs.js';
+import { type ContinuationName, WAKE_CONTINUATIONS } from '../../core/jobs.js';
 import { classify, emit } from '../../telemetry.js';
 import { serverEnvFromBindings, type CloudflareBindings } from './env.js';
 import type { ServerEnv } from '../../core/adapters.js';
@@ -108,10 +108,6 @@ async function runContinuations(bindings: CloudflareBindings): Promise<{ attempt
   };
   for (const declared of WAKE_CONTINUATIONS) {
     const run = CONTINUATION_IMPLEMENTATIONS[declared.name];
-    if (run === undefined) {
-      emit({ kind: 'continuation_unimplemented', continuation: declared.name });
-      continue;
-    }
     try {
       const report = await run(bindings);
       held = {
@@ -128,8 +124,8 @@ async function runContinuations(bindings: CloudflareBindings): Promise<{ attempt
   return held;
 }
 
-/** What each declared continuation runs. A gate holds this map and the registry to each other. */
-export const CONTINUATION_IMPLEMENTATIONS: Record<string, (bindings: CloudflareBindings) => Promise<{ attempt: number | null; stage: string; nextInMs: number | null; sourcePaused: boolean }>> = {
+/** What each declared continuation runs. */
+export const CONTINUATION_IMPLEMENTATIONS: Record<ContinuationName, (bindings: CloudflareBindings) => Promise<{ attempt: number | null; stage: string; nextInMs: number | null; sourcePaused: boolean }>> = {
   'recovery-export-continuation': async (bindings) => {
     const producer = bindings.RECOVERY;
     if (producer === undefined) return { attempt: null, stage: 'idle', nextInMs: null, sourcePaused: false };

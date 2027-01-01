@@ -46,7 +46,7 @@ import { releaseRun } from './release.js';
 import { reconcileSearchIndex } from './search-index.js';
 import { searchBlobsDue } from '../db/search/blob-index.js';
 import { compactEventPages } from './event-page-rewrite.js';
-import { EVENT_PAGE_REWRITE_JOB, jobDispatchesAt, RAW_RETENTION_JOB, RETIRED_RECORDS_JOB, SCHEDULE_JOB, SEARCH_CHECK_JOB, SESSION_PACK_JOB, STORAGE_DAY_JOB, STAGING_RETENTION_JOB, TELEMETRY_JOB } from './jobs.js';
+import { EVENT_PAGE_REWRITE_JOB, jobDispatchesAt, type JobName, RAW_RETENTION_JOB, RETIRED_RECORDS_JOB, SCHEDULE_JOB, SEARCH_CHECK_JOB, SESSION_PACK_JOB, STORAGE_DAY_JOB, STAGING_RETENTION_JOB, TELEMETRY_JOB } from './jobs.js';
 import { runEmbeddingJob } from './embedding/jobs.js';
 import { reclaimFinishedAuthorities } from '../db/identity/authority-retention.js';
 import { retireSessionPacks } from './session-pack.js';
@@ -286,8 +286,8 @@ async function grantExpiry(env: ServerEnv, now: number): Promise<number> {
 const scheduledMaintenance = (check: MaintenanceCheck): JobRun => async (env, now, state) =>
   ((await runMaintenance(env, check, 'schedule', now, { powerState: state })).outcome === 'refused' ? 0 : 1);
 
-/** Every declared job's implementation, by name. A declared job absent here is refused by a gate, never skipped in silence. */
-export const JOB_IMPLEMENTATIONS: Readonly<Record<string, JobRun>> = {
+/** Every declared job's implementation, by name. */
+export const JOB_IMPLEMENTATIONS: Readonly<Record<JobName, JobRun>> = {
   'projection-catch-up': async (env) => {
     const { changed, more, failures } = await catchUpProjections(env.db, { blobs: env.blobs });
     return { changed, more, ...(failures === undefined ? {} : { failure: new JobFailure('projection_catchup_failed') }) };

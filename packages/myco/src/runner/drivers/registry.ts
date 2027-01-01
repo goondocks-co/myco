@@ -4,9 +4,7 @@
  * The registry is derived from the harness manifest rather than listed again:
  * a harness whose launch shape says it speaks the protocol gets the protocol
  * driver, and the two with native drivers name them. So a harness added to the
- * manifest is drivable, or fails a gate that enumerates from the manifest —
- * never silently absent. The one exception is a harness the manifest says no
- * worker offers, which no driver serves.
+ * manifest is drivable, unless the manifest says no worker offers it.
  */
 import type { Driver } from '../events.js';
 import { HARNESSES, offerable } from '../harnesses.js';

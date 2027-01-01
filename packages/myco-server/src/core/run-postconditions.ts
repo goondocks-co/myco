@@ -37,9 +37,7 @@ import { emit } from '../telemetry.js';
  * A dry run reaches no artifact check: it does the work and writes nothing by
  * the dispatcher's decision, and that decision is on its own row.
  *
- * **Every retained task declares a rule**, and
- * `tests/myco-server/task-catalogue.test.ts` holds this table equal to the task
- * catalogue's own. A task with no entry would close on the runtime's word while
+ * **Every retained task declares a rule.** A task with no entry would close on the runtime's word while
  * reading as governed, so there is no entry that means "no rule".
  */
 import { agentProse, strictName, parseRunError, LATE_HARNESS_ERROR_NOTE, parseHarnessStop, harnessStopFromError, type HarnessStop } from '@goondocks/myco-shared/run-text';

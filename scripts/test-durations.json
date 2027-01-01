@@ -214,7 +214,6 @@
     "tests/myco-server/archival.test.ts": 2300,
     "tests/myco-server/archive-backup.test.ts": 5000,
     "tests/myco-server/archive-preparation.test.ts": 3100,
-    "tests/myco-server/attention.test.ts": 3300,
     "tests/myco-server/auth-setup-refusals.test.ts": 2100,
     "tests/myco-server/authority-operations.test.ts": 1800,
     "tests/myco-server/authority-retention.test.ts": 2000,

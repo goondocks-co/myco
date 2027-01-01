@@ -385,7 +385,7 @@ const taskOverrides: SettingPolicy = {
   },
 };
 
-/** Every live leaf's policy. A leaf belongs to exactly one, and every live leaf to one: the contract gate holds both. */
+/** Every live leaf's policy. A leaf belongs to exactly one, and every live leaf to one. */
 export const SETTING_POLICIES: readonly SettingPolicy[] = [
   { id:'budget', owners:['core/settings.ts'], leaves:[BUDGET_LEAF], async resolve(env) {
     return { [BUDGET_LEAF]:{effective:await dailyBudget(env.db)} };

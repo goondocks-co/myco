@@ -87,7 +87,7 @@ export interface DocumentTurnDetail extends SkippedRecords {
   attachments: AttachmentRow[];
   plans: PlanAppearanceRow[];
   injection: (PromptInjection & { planIds: string[]; plans: { planKey: string; title: string | null }[] }) | null;
-  metrics: { tools: ToolUsage[]; durationMs: number | null; tokens: null };
+  metrics: { tools: ToolUsage[]; durationMs: number | null };
   tools: ToolSummary;
   toolCounts: { total: number; shown: number };
   answers: PromptAnswer[];
@@ -272,7 +272,7 @@ async function windowBodies(env: ContentStore, scope: ProjectKey, sessionId: str
       card: null,
       prompt: promptRow(held.record, held.at), responses: replies.map(({ record, at }) => responseRow(record, at)),
       attachments: attachments.rows, plans: planRows(of('plan', id), canonical), injection: hooks.injection(id),
-      metrics: { tools: summary.byTool, durationMs: elapsedMs(timed, held.record, [...tools, ...replies, ...of('plan', id)]), tokens: null },
+      metrics: { tools: summary.byTool, durationMs: elapsedMs(timed, held.record, [...tools, ...replies, ...of('plan', id)]) },
       tools: summary, toolCounts: { total: summary.total, shown: summary.total }, answers: answers.rows, children,
       cursors: { responses: more, plans: more, children: more, attachments: attachments.cursor, answers: answers.cursor },
     };

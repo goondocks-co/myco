@@ -88,7 +88,7 @@ export interface SessionResponse extends SessionEvidence {
   summariesWait?: string | null;
   counts: SessionCounts;
   /** How many files the agent's editing tools changed. */
-  metrics?: { tools: ToolUsage[]; tokens: number | null; durationMs?: number | null };
+  metrics?: { tools: ToolUsage[]; durationMs?: number | null };
   turnContexts?: Record<string, { subagents: number }>;
   /** Whether the session's work is released, or null when it has no release state. */
   release?: ReleaseStatus | null;
@@ -365,7 +365,7 @@ export interface TurnDetail extends SkippedRecords {
   /** The observations Myco added to this prompt, or null when it added none. */
   injection: TurnInjection | null;
   children: TurnChild[];
-  metrics?: { tools: ToolUsage[]; durationMs: number | null; tokens: null };
+  metrics?: { tools: ToolUsage[]; durationMs: number | null };
   /** The prompt's tool calls in brief: counts by tool, failures, files edited and Myco calls. */
   tools?: ToolSummary;
   context?: { subagents: number };

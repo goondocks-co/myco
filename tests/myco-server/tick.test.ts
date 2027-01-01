@@ -165,6 +165,14 @@ describe('a clock\'s chained wakes (#1510)', () => {
     expect(pacer.fullAt).toBe(NOW);
   });
 
+  it('lets go of unfinished work that an earlier release left under a job this one no longer has', async () => {
+    const f = fixture();
+    f.seedSession('s1', NOW - 60_000);
+    const pacer = paced(1_000, ['search-index', 'a-job-of-an-earlier-release']);
+    const report = await runTick(f.env, NOW, { wake: 'clock', pacer });
+    expect([report.drainOnly, report.jobs.map((j) => j.name), pacer.draining]).toEqual([true, ['search-index'], []]);
+  });
+
   it('goes to rest while a deleted session still says that it is due', async () => {
     const f = fixture();
     f.seedSession('gone', NOW - DAY);

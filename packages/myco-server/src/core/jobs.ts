@@ -87,16 +87,16 @@ export const TELEMETRY_JOB = 'telemetry-reconcile';
 /** The job that keeps the recovery store from growing without bound. */
 export const STAGING_RETENTION_JOB = 'recovery-staging-retention';
 
-export const WAKE_CONTINUATIONS: readonly WakeContinuation[] = [
+export const WAKE_CONTINUATIONS = [
   {
     name: 'recovery-export-continuation',
     advances: 'one already-admitted hosted recovery attempt, using only the producer\'s own checkpoint and staging store, so it keeps polling an export that makes the Deployment unreadable, stages the objects that export names, completes the staging, and resumes after a reset',
     never: 'admit an attempt, choose a backup cadence, run the tick, dispatch a task, or read the Deployment\'s database',
   },
-] as const;
+] as const satisfies readonly WakeContinuation[];
+export type ContinuationName = (typeof WAKE_CONTINUATIONS)[number]['name'];
 
-/** The jobs the tick runs today; each has an implementation in `jobs-run.ts`, which a gate holds. */
-export const SERVER_JOBS: readonly ServerJob[] = [
+const JOBS = [
   { name: TELEMETRY_JOB, affects: 'figures', runsThrough: 'sleep', onWorkWake: true, converges: 'bounded traces resolve explicit conversation ids inside each key creator\'s active Projects within seven days, requeuing retained traces on scope changes; spans and invocation facts expire after thirty days' },
   { name: 'projection-catch-up', affects: 'figures', runsThrough: 'sleep', converges: "every maintained projection holds exactly its sources' contributions through bounded checkpointed pages; readiness is published at each phase's captured frontier" },
   { name: 'spore-curation', affects: 'learning', runsThrough: 'idle', converges: 'bounded vector-only pages discover seed groups for opted-in Projects; final-member revision receipts keep unchanged groups settled' },
@@ -268,7 +268,11 @@ export const SERVER_JOBS: readonly ServerJob[] = [
   },
   { name: SEARCH_CHECK_JOB, affects: 'search', runsThrough: 'idle', onWorkWake: true, converges: 'every project that keeps questions for its search has had each one asked through that search once a day, and again when someone asked; a few questions a wake, each place kept as it is found, waiting while the project cannot be searched by meaning' },
   { name: STORAGE_DAY_JOB, affects: 'figures', runsThrough: 'sleep', converges: 'each day the server is awake has one row with the size its database had, and the newest row whose sample is whole has what held the space; each wake samples a few more tables and keeps them, a step that failed is tried again the same day, and a day whose sample is whole is left alone' },
-];
+] as const satisfies readonly ServerJob[];
+export type JobName = (typeof JOBS)[number]['name'];
+type NamedJob = ServerJob & { name: JobName };
+/** The jobs the tick runs; `jobs-run.ts` has an implementation for each, by its name's type. */
+export const SERVER_JOBS: readonly NamedJob[] = JOBS;
 
 /** What a wake does beside its jobs, whose failures are kept as a job's are. */
 export const SCHEDULE_STEP = 'scheduled-tasks';
@@ -287,7 +291,9 @@ interface DeferredJob extends ServerJob {
 export const DEFERRED_JOBS: readonly DeferredJob[] = [
 ];
 
-const JOB_BY_NAME = new Map(SERVER_JOBS.map((j) => [j.name, j]));
+const JOB_BY_NAME: ReadonlyMap<string, ServerJob> = new Map(SERVER_JOBS.map((j) => [j.name, j]));
+/** Whether this release runs a job by this name; a stored clock can name one that an earlier release ran. */
+export const isJobName = (name: string): name is JobName => JOB_BY_NAME.has(name);
 
 /**
  * Whether a job runs at this state.
@@ -295,7 +301,7 @@ const JOB_BY_NAME = new Map(SERVER_JOBS.map((j) => [j.name, j]));
  * Deep sleep runs nothing, and that follows from the declarations rather than
  * from a guard here: no job declares it runs that deep, so the depth comparison
  * excludes every one. A separate deep-sleep branch would read as the protection
- * while contributing none — a gate proved that removing it changed no answer.
+ * while contributing none.
  */
 export function jobRunsAt(jobName: string, state: PowerState): boolean {
   const job = JOB_BY_NAME.get(jobName);
@@ -312,7 +318,7 @@ export function jobDispatchesAt(jobName: string, state: PowerState): boolean {
 export const isHousekeeping = (jobName: string): boolean => JOB_BY_NAME.get(jobName)?.housekeeping === true;
 
 /** Every job due at this state on this wake, in declaration order. A job that names its wake runs on that wake alone. */
-export function jobsDueAt(state: PowerState, wake: TickWake): readonly ServerJob[] {
+export function jobsDueAt(state: PowerState, wake: TickWake): readonly NamedJob[] {
   return SERVER_JOBS.filter((j) => jobRunsAt(j.name, state) && (j.wake === undefined || j.wake === wake));
 }
 
