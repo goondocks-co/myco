@@ -6,7 +6,7 @@
  * and a check's outcome describes that one check rather than the queue. A worker is named
  * by its machine and a run by its project's name: never by an id.
  */
-import type { WorkerRow } from '../../lib/api';
+import type { WorkerRow } from '../../lib/wire';
 
 /** Why the last check for work took nothing, in an owner's words. Each describes that one check, not the whole queue. */
 export const REASON_WORDS: Record<NonNullable<WorkerRow['lastReason']>, string> = {

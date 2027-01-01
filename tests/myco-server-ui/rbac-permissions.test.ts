@@ -1,5 +1,6 @@
+import type { Me } from '../../packages/myco-server/ui/src/lib/wire';
 import { describe, expect, it } from 'bun:test';
-import { permissionOf, scopeOf, type Me } from '../../packages/myco-server/ui/src/hooks/use-me';
+import { permissionOf, scopeOf } from '../../packages/myco-server/ui/src/hooks/use-me';
 import { dashboardMe } from '../helpers/dashboard-permissions';
 
 const admin: Me = dashboardMe({ sub: '1', login: 'ada', owner: false, member: { id: 'mem_ada', label: 'Ada', role: 'admin' } });

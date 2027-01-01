@@ -6,7 +6,7 @@ import { sqliteRelationalStore } from '@myco-server-worker/platform/bun/sqlite.j
 import type { RelationalStore, ServerEnv } from '@myco-server-worker/core/adapters.js';
 import { sqliteEnv } from './helpers/fixtures';
 import { PRINCIPAL, MEMBER_PRINCIPAL } from './helpers/owner';
-import type { StatusResponse } from '../../packages/myco-server/ui/src/lib/api';
+import type { StatusResponse } from '../../packages/myco-server/ui/src/lib/wire';
 import { SERVER_SCHEMA_VERSION } from '@myco-server-worker/constants.js';
 import { counting, failingAt } from './helpers/store-faults.js';
 

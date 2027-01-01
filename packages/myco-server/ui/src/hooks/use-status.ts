@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
-import { fetchJson, type StatusResponse, type WorkerStatus } from '../lib/api';
+import { fetchJson } from '../lib/api';
+import type { StatusResponse, WorkerStatus } from '../lib/wire';
 import { live } from '../lib/live';
 
 /** `/api/status`, read again whenever runs, capture, the runners or what the viewer's own machines report move. */

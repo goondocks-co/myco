@@ -1,9 +1,7 @@
+import type { ArtifactKind, CapturePoint, CommitChanges, CommitObservation, CommitReleaseCheck, SessionArtifact, SessionCommits } from './wire';
 import { CopyButton, ExternalLink, tapTarget } from '../../design';
 import { releaseStateLabel, shortRef } from '../../components/release/release-labels';
-import {
-  useSessionArtifacts, useSessionCommits,
-  type ArtifactKind, type CapturePoint, type CommitChanges, type CommitObservation, type CommitReleaseCheck, type SessionArtifact, type SessionCommits,
-} from '../../hooks/use-sessions';
+import { useSessionArtifacts, useSessionCommits } from '../../hooks/use-sessions';
 import { SessionEventList, type SessionEventRow } from './SessionEventList';
 import { agoWords } from '@goondocks/myco-shared/time-words';
 

@@ -1,17 +1,8 @@
 import { useEffect, useMemo } from 'react';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
-import type { FleetQueue } from '@goondocks/myco-shared/runner-fleet';
-import { fetchJson, type RunnerRow } from '../lib/api';
+import { fetchJson } from '../lib/api';
+import type { FleetAnswer, RunnerRow } from '../lib/wire';
 import { live } from '../lib/live';
-
-/** `GET /api/runners`: active runners, and to an administrator the server's queue. */
-export interface FleetAnswer {
-  observedAt: number;
-  runners: RunnerRow[];
-  queue?: FleetQueue;
-  cursor?: string | null;
-  totals?: { active: number };
-}
 
 export const RUNNERS_KEY = ['runners'] as const;
 

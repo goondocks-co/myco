@@ -7,7 +7,7 @@ import App from '../../packages/myco-server/ui/src/App';
 import { AppearanceProvider } from '../../packages/myco-server/ui/src/providers/appearance';
 import { agentsServer } from '../helpers/agents-list';
 import { dashboardMe } from '../helpers/dashboard-permissions';
-import type { RunnerRow } from '../../packages/myco-server/ui/src/lib/api';
+import type { RunnerRow } from '../../packages/myco-server/ui/src/lib/wire';
 
 const originalFetch = globalThis.fetch;
 const clients: QueryClient[] = [];

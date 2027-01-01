@@ -1,7 +1,7 @@
 import { verdictOf, wellLines, type HealthFacts, type LineState, type WellLine } from '../../packages/myco-server/ui/src/features/admin/health/verdict';
 import { approveWords, noWords } from '../../packages/myco-server/ui/src/features/signals/decision-words';
 import { openSignal } from '@myco-server-worker/core/signals/answer.js';
-import type { StatusResponse } from '../../packages/myco-server/ui/src/lib/api';
+import type { StatusResponse } from '../../packages/myco-server/ui/src/lib/wire';
 /**
  * Health as two questions: whether the server is well, as one verdict over five lines, and what needs an admin, each
  * item with a way to finish it and, where there is one, a way to decline it. The parts that left Health are reached

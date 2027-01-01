@@ -2,7 +2,7 @@ import { useState } from 'react';
 import type { AgentsList, RunnerOnList } from '@goondocks/myco-shared/agents-list';
 import { ActionLink, Button, CommandBlock, ErrorState, LoadingState, ShowMore, StatusChip } from '../../../design';
 import { useRunnerPages } from '../../../hooks/use-fleet';
-import type { RunnerRow } from '../../../lib/api';
+import type { RunnerRow } from '../../../lib/wire';
 import { runnerMachinePath } from '../../../routes/nav';
 import { AdminSection, RowCard } from '../AdminFrame';
 import { lastRunWords, runnerDoing, type RunnerFacts } from '../machine/words';

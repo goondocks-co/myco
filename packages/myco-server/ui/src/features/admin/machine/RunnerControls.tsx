@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Button, ConfirmDialog, errorWords, Input, MoreMenu } from '../../../design';
-import { ApiError, postJson, type RunnerRow } from '../../../lib/api';
+import { ApiError, postJson } from '../../../lib/api';
+import type { RunnerRow } from '../../../lib/wire';
 import { deviceRefusalWords } from '../../../lib/device-refusal';
 import { SettingRow } from '../AdminFrame';
 import { refreshFleet } from '../runners/refresh-fleet';

@@ -7,7 +7,7 @@ import { producerRefusal } from '@goondocks/myco-shared/vocabulary';
  * recoverable, a failed read is never taken for a missing feature, and a
  * measure is never shown without its sample.
  */
-import type { StatusResponse } from '../../../lib/api';
+import type { StatusResponse } from '../../../lib/wire';
 import { formatBytes, formatCount, formatUntil } from '../../../lib/format';
 import type { Cadence, MaintenanceCheck, MaintenanceOutcome, RecoveryAvailability, RecoverySchedule, RecoveryProducerStatus, TickReport, JobReport } from './wire';
 import { agoWords, dateTimeWords } from '@goondocks/myco-shared/time-words';

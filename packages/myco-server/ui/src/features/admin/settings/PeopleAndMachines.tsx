@@ -7,7 +7,7 @@ import { permissionOf, useMe } from '../../../hooks/use-me';
 import { useRunnerPages } from '../../../hooks/use-fleet';
 import { useSignals } from '../../../hooks/use-signals';
 import { useStatus } from '../../../hooks/use-status';
-import type { RunnerRow } from '../../../lib/api';
+import type { RunnerRow } from '../../../lib/wire';
 import { harnessLabel } from '../../../lib/harness';
 import { machinePath, PLACEMENT_PATH, runnerMachinePath, SETTINGS_SECTIONS } from '../../../routes/nav';
 import { AddRow, AdminSection, ListRow, RowCard } from '../AdminFrame';

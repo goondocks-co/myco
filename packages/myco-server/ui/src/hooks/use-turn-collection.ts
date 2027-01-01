@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useInfiniteQuery, useQueryClient, type InfiniteData } from '@tanstack/react-query';
 import { retryCursorRead } from './cursor-retry';
 import { fetchJson } from '../lib/api';
-import type { DocumentPage, TurnCollection } from './use-sessions';
+import type { DocumentPage, TurnCollection } from '../features/sessions/wire';
 import { live } from '../lib/live';
 import { retryPages } from './retry-pages';
 
@@ -21,7 +21,7 @@ export function useTurnCollection<T>(projectId: string, sessionId: string, promp
     staleTime: Infinity,
     refetchOnMount: (cached) => cached.state.data?.pages.some((page) => !page.embedded) ? 'always' : false,
     initialPageParam: null as string | null,
-    initialData: unloaded ? undefined : { pages: [{ rows: initial, cursor: cursor ?? null, embedded: true }], pageParams: [null] },
+    initialData: unloaded ? undefined : { pages: [{ rows: initial as readonly T[], cursor: cursor ?? null, embedded: true }], pageParams: [null] },
     queryFn: async ({ pageParam, signal }): Promise<CollectionPage<T>> => ({
       ...await fetchJson<DocumentPage<T>>(pageParam === null ? path : `${path}&cursor=${encodeURIComponent(pageParam)}`, signal),
       embedded: false,
@@ -41,7 +41,7 @@ export function useTurnCollection<T>(projectId: string, sessionId: string, promp
     if (seed && !query.isFetching && (query.data.pages[0]!.rows !== initial || query.data.pages[0]!.cursor !== (cursor ?? null))) {
       client.setQueryData<InfiniteData<CollectionPage<T>, string | null>>(key, (current) =>
         current?.pages.length === 1 && current.pages[0]!.embedded
-          ? { ...current, pages: [{ rows: initial, cursor: cursor ?? null, embedded: true }] }
+          ? { ...current, pages: [{ rows: initial as readonly T[], cursor: cursor ?? null, embedded: true }] }
           : current);
       parentChanged.current = false;
     } else if (parentChanged.current && !query.isFetching) {

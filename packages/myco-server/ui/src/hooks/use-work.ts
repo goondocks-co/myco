@@ -2,7 +2,7 @@ import { refreshRun } from '@goondocks/myco-shared/vocabulary';
 import { useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { fetchJson, postJson } from '../lib/api';
 import type { TodaySporePage, WorkAnswer } from '../features/today/wire';
-import type { SessionResponse } from './use-sessions';
+import type { SessionResponse } from '../features/sessions/wire';
 import type { CurationAnswerRead, CurationContinuation, CurationPreviewAnswer, DispatchAnswer, RunAttempt, RunCall, RunCallPage, RunDetailAnswer, RunPage, RunPageRow, RunStep, RunStepPage } from '../features/work/wire';
 import { MAX_RUN_STEPS } from '@goondocks/myco-shared/worker-steps';
 import { usePaged } from './use-paged';

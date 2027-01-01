@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 import { ActionLink, Button, Card, ErrorState, ShowMore, StatusChip, type Tone } from '../../../design';
 import { permissionOf, useIsAdmin, useMe } from '../../../hooks/use-me';
-import type { RunnerRow } from '../../../lib/api';
+import type { RunnerRow } from '../../../lib/wire';
 import { useFleet, useRemovedRunnerPages, useRunnerPages } from '../../../hooks/use-fleet';
 import { runnerMachinePath } from '../../../routes/nav';
 import { WorkTabs } from '../../work/WorkTabs';

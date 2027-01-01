@@ -2,7 +2,7 @@ import type { AgentsList, RunnerOnList } from '@goondocks/myco-shared/agents-lis
 import { ActionLink, Button, ErrorState, StatusChip } from '../../../design';
 import { useAgentsList } from '../../../hooks/use-agents';
 import { useSettings } from '../../../hooks/use-settings';
-import type { RunnerRow } from '../../../lib/api';
+import type { RunnerRow } from '../../../lib/wire';
 import { harnessLabel } from '../../../lib/harness';
 import { AGENTS_ADDRESS } from '../../../routes/nav';
 import { kept, useListChanges } from './use-list-changes';

@@ -8,7 +8,8 @@
  * typecheck:tests` fails when a shape drifts.
  */
 import type * as Ui from '../../../packages/myco-server/ui/src/features/knowledge/wire.ts';
-import type { SporeAcrossRow, SporeFacets, SporeRow, listSporePageAcross } from '../../../packages/myco-server/src/core/spores.ts';
+import type { SporeAcrossRow, SporeFacets, SporeRow, listSporePage, listSporePageAcross } from '../../../packages/myco-server/src/core/spores.ts';
+import type { readCanopyMap } from '../../../packages/myco-server/src/read/canopy.ts';
 import type { sporeArticle } from '../../../packages/myco-server/src/core/spore-article.ts';
 import type {
   plans_PlanAcrossRow as PlanAcrossRow,
@@ -27,6 +28,9 @@ type Reads<Server, Dashboard> = [Server] extends [Dashboard] ? true : false;
 /** `GET /api/spores`: the answer `handleSporesAcross` sends, the page's `rows` renamed `spores`. */
 type SporePage = NonNullable<Awaited<ReturnType<typeof listSporePageAcross>>>;
 type SporesAnswer = Omit<SporePage, 'rows'> & { spores: SporePage['rows']; maxPage: number };
+/** `GET /api/projects/{p}/spores`: the answer `handleProjectSpores` sends. */
+type ProjectSporePage = NonNullable<Awaited<ReturnType<typeof listSporePage>>>;
+type ProjectSporesAnswer = Omit<ProjectSporePage, 'rows'> & { spores: ProjectSporePage['rows']; maxPage: number };
 /** `GET /api/projects/{p}/spores/{id}`, and a retirement or restore: the article `handleProjectSpore` sends. */
 type SporeAnswer = NonNullable<Awaited<ReturnType<typeof sporeArticle>>>;
 /** `GET /api/plans`: the page `handlePlansAcross` sends, `rows` renamed `plans`, with the totals on its first page. */
@@ -49,6 +53,8 @@ export type KnowledgeWireShapes = [
   Holds<Reads<SporeRow, Ui.SporeFields>>,
   Holds<Reads<SporeAcrossRow, Ui.SporeStreamRow>>,
   Holds<Reads<SporesAnswer, Ui.SporeStreamPage>>,
+  Holds<Reads<ProjectSporesAnswer, Ui.SporesResponse>>,
+  Holds<Reads<Awaited<ReturnType<typeof readCanopyMap>>, Ui.CanopyMapRow | null>>,
   Holds<Reads<SporeAnswer, Ui.SporeArticleAnswer>>,
   Holds<Reads<ProjectPlanRow, Ui.PlanFields>>,
   Holds<Reads<PlanAcrossRow, Ui.PlanBoardRow>>,

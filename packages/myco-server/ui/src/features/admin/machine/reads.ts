@@ -4,7 +4,8 @@
  */
 import { useQuery } from '@tanstack/react-query';
 import { useRemovedRunnerPages, useRunnerPages } from '../../../hooks/use-fleet';
-import { fetchJson, type RunnerRow } from '../../../lib/api';
+import { fetchJson } from '../../../lib/api';
+import type { RunnerRow } from '../../../lib/wire';
 import { live } from '../../../lib/live';
 import { MACHINE_LIST_KEY, toMachine, type Machine } from '../machines';
 import type { MachineAnswer } from '../wire';

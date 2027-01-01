@@ -1,8 +1,8 @@
-import type { SessionEvidence } from './wire';
+import type { SessionEvidence, SessionFile } from './wire';
 import { editToolOnlyWords, unreportedWords } from './evidence';
 import { Link as RouterLink, useSearchParams } from 'react-router-dom';
 import { EmptyState, ErrorState, FilterPills, Link, LoadingState, ShowMore, StatusChip, focusRing } from '../../design';
-import { useSessionFiles, type FileKind, type SessionFile } from '../../hooks/use-sessions';
+import { useSessionFiles, type FileKind } from '../../hooks/use-sessions';
 import { cn } from '../../lib/cn';
 import { formatNumber } from '../../lib/format';
 

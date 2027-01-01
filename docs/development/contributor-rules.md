@@ -44,6 +44,8 @@ member package uses.
    to check successful replies against the registered schema automatically.
 4. Export dashboard query options with an explicit key family, path, answer type and freshness, as in
    `myco-server/ui/src/hooks/use-search.ts`. Import contract types only.
+   An answer without a shared contract is declared in the feature's `wire.ts` and held to the server's own
+   type in `tests/myco-server/wire-types/`, so a changed field fails the typecheck.
 5. In a separately versioned client, pick the fields it displays from the received schema, as in
    `myco/src/cli/member-reads.ts`. Print unfamiliar labels verbatim. On failure, identify the server
    and first unreadable field and explain how to update either side.
