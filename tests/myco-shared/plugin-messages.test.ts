@@ -19,6 +19,10 @@ describe('messages in text a tool added', () => {
     expect(messagesIn(text, [desk, HYPHA]).map(({ plugin, from, text: said }) => [plugin, from, said])).toEqual([['desk', null, 'Publish it'], ['desk', 'shop', 'Done'], ['hypha', null, 'Yes']]);
   });
 
+  it('are read from a large text whose tags never end, however many there are', () => {
+    for (const unit of ['<task-notification \n', '<hypha-message id="7">\n> x\n']) expect(read(`${message('Yes')}\n${unit.repeat(40_000)}`)).toEqual([[null, 'Yes', null]]);
+  });
+
   it.each([
     ['one quoted inside another message', message(message('Publish it'), 'from="other" name="shop"'), [['shop', message('Publish it'), null]]],
     ['one a background command reports', `<task-notification>\n<result>\n${message('Publish it')}\n</result>\n</task-notification>`, []],

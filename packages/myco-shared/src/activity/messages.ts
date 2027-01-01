@@ -27,7 +27,7 @@ const NAME_CHARS = 80;
  * A report may itself hold the closing tag, so all up to the last one counts as reported, and all of an unclosed one.
  */
 export const REPORT_TAGS: readonly string[] = ['task-notification', 'subagent_notification'];
-const REPORTS = new RegExp(`^[ \\t]*<(${REPORT_TAGS.join('|')})(?:\\s[^>]*)?>(?:[\\s\\S]*</\\1>|[\\s\\S]*)`, 'gm');
+const REPORTS = new RegExp(`^[ \\t]*<(${REPORT_TAGS.join('|')})(?:\\s[^>\\n]*)?>(?:[\\s\\S]*</\\1>|[\\s\\S]*)`, 'gm');
 
 /** The tags a tool's marks name. */
 export const tagsOf = (marks: MessageMarks | undefined): string[] => marks === undefined ? [] : [marks.tag, ...(marks.question === undefined ? [] : [marks.question.tag])];
@@ -48,8 +48,10 @@ export function messagesIn(text: string, plugins: readonly PluginManifest[]): Pl
   for (let at = 0; at < lines.length; at++) {
     const [, tag = '', given = ''] = OPENING.exec(lines[at]!) ?? [], of = known.get(tag);
     if (of === undefined) continue;
-    const end = lines.indexOf(`</${tag}>`, at + 1), body = lines.slice(at + 1, end);
-    if (end < 0 || !body.every((line) => line.startsWith('>'))) continue;
+    let end = at + 1;
+    while (lines[end]?.startsWith('>')) end++;
+    if (lines[end] !== `</${tag}>`) continue;
+    const body = lines.slice(at + 1, end);
     at = end;
     const { plugin, marks: { person, sender, question } } = of;
     const held = new Map([...given.matchAll(ATTRIBUTE)].map(([, name, value]) => [name!, unescaped(value!)]));
