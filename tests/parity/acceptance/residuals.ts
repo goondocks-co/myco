@@ -93,7 +93,7 @@ export async function referenceOutside(probe: Probe, persona: Persona): Promise<
   for (const session of [launched, dangling]) {
     const { answer, text } = await ask(probe, persona, 'myco_sessions get', { id: session, collection: 'family' });
     expect({ label: answer.session.label, startedBy: answer.startedBy, continues: answer.continues, chain: answer.chain, chainEnd: answer.chainEnd })
-      .toEqual({ label: 'Launched by a session you can’t see here', startedBy: { outside: true }, continues: null, chain: [], chainEnd: 'outside' });
+      .toEqual({ label: 'Launched by a session you can’t see', startedBy: { outside: true }, continues: null, chain: [], chainEnd: 'outside' });
     tellsNothing(text, probe);
   }
 }

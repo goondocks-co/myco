@@ -202,11 +202,11 @@ describe('the session reading page', () => {
   const familySession = (sessionId: string, label: string, over: Record<string, unknown> = {}) => ({
     projectId: 'x', projectName: null, sessionId, label, title: label, agent: 'codex', startedAt: NOW - 2 * HOUR, endedAt: NOW - HOUR, lastActiveAt: NOW - HOUR, ...over,
   });
-  /** The fixture session started by a coordinator, starting a reviewer, and continued by a later session in another Project; one sub-agent ran inside it. */
+  /** The fixture session started by a coordinator in another Project, starting a reviewer, and continued by a later session in that Project; one sub-agent ran inside it. */
   const FAMILY = {
     session: familySession('s1', 'Flaky test port collision fixed'),
-    startedBy: { outside: false, projectId: 'x', sessionId: 'coordinator' }, continues: null, continued: null,
-    chain: [{ relation: 'started_by', session: familySession('coordinator', 'Release checks coordinated', { agent: 'claude-code', endedAt: null, lastActiveAt: NOW - MINUTE }) }],
+    startedBy: { outside: false, projectId: 'y', sessionId: 'coordinator' }, continues: null, continued: null,
+    chain: [{ relation: 'started_by', session: familySession('coordinator', 'Release checks coordinated', { projectId: 'y', projectName: 'Website', agent: 'claude-code', endedAt: null, lastActiveAt: NOW - MINUTE }) }],
     chainEnd: 'root', chainEndRelation: null, of: 's1',
     children: [
       { relation: 'started_by', session: familySession('reviewer', 'Port allocation reviewed', { startedAt: NOW - 90 * MINUTE }) },
@@ -290,8 +290,12 @@ describe('the session reading page', () => {
     mount('/p/x/sessions/s1?tab=family');
     const family = await screen.findByRole('list', { name: 'Family' });
     const links = within(family).getAllByRole('link').map((link) => [link.textContent, link.getAttribute('href')]);
-    expect(links).toEqual([['Release checks coordinated', '/p/x/sessions/coordinator'], ['Port allocation reviewed', '/p/x/sessions/reviewer'], ['Port fix continued', '/p/y/sessions/continued']]);
-    expect(within(family).getAllByText(/Website/)).toHaveLength(1);
+    expect(links).toEqual([['Release checks coordinated', '/p/y/sessions/coordinator'], ['Port allocation reviewed', '/p/x/sessions/reviewer'], ['Port fix continued', '/p/y/sessions/continued']]);
+    expect(within(family).getAllByText('Website')).toHaveLength(2);
+    cleanup();
+    server(routes({ '/api/projects/x/sessions/s1': () => detail({ title: 'Flaky test port collision fixed', startedBy: FAMILY.startedBy }) }));
+    mount('/p/x/sessions/s1');
+    expect(await screen.findByText((_, node) => node?.tagName === 'P' && node.textContent === 'Started by Release checks coordinated in Website')).toBeTruthy();
   });
 
   it('answers a lead its reader cannot see with the one marker and no link everywhere, and says when a session has no family', async () => {
@@ -300,15 +304,15 @@ describe('the session reading page', () => {
       '/api/projects/x/sessions/s1/family': () => Response.json(OUTSIDE_FAMILY),
     }));
     mount('/p/x/sessions/s1?tab=family');
-    expect(await screen.findByText((_, node) => node?.tagName === 'P' && node.textContent === 'Started by a session you can’t see here')).toBeTruthy();
+    expect(await screen.findByText((_, node) => node?.tagName === 'P' && node.textContent === 'Started by a session you can’t see')).toBeTruthy();
     const family = await screen.findByRole('list', { name: 'Family' });
     expect(within(family).queryAllByRole('link')).toHaveLength(0);
-    expect(family.textContent).toContain('A session you can’t see here');
-    expect(family.textContent).toContain('Started by a session you can’t see here');
+    expect(family.textContent).toContain('A session you can’t see');
+    expect(family.textContent).toContain('Started by a session you can’t see');
     cleanup();
     mount('/p/x/sessions/s1?about=1');
     const facts = await screen.findByRole('dialog', { name: 'About this session' });
-    expect(await within(facts).findByText('a session you can’t see here')).toBeTruthy();
+    expect(await within(facts).findByText('a session you can’t see')).toBeTruthy();
     cleanup();
     server(routes({ '/api/projects/x/sessions/s1/family': () => Response.json({ ...OUTSIDE_FAMILY, startedBy: null, chainEnd: 'root', chainEndRelation: null }) }));
     mount('/p/x/sessions/s1?tab=family');

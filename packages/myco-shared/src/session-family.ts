@@ -12,9 +12,9 @@ export interface OutsideSession { outside: true }
 export type RelatedSession = { outside: false; projectId: string; sessionId: string } | OutsideSession;
 
 /** The marker's name on its own, as a heading or a list entry names it. */
-export const OUTSIDE_SESSION_NAME = 'A session you can’t see here';
+export const OUTSIDE_SESSION_NAME = 'A session you can’t see';
 /** The marker inside a sentence. */
-export const OUTSIDE_SESSION_WORDS = 'a session you can’t see here';
+export const OUTSIDE_SESSION_WORDS = 'a session you can’t see';
 
 /** A live session of the family, with the facts a page or tool names it by. */
 export interface FamilySession {
