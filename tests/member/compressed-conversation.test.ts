@@ -6,9 +6,10 @@ import { afterEach, beforeEach, expect, it } from 'bun:test';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { createZstdCompress, zstdCompressSync } from 'node:zlib';
+import { createZstdCompress, zstdCompressSync, zstdDecompressSync } from 'node:zlib';
 import { drainEntryBacklog } from '@myco/member/backlog.js';
 import { MemberSpool } from '@myco/member/spool.js';
+import { unreadTranscriptLines } from '@myco/member/transcript.js';
 import { registerTestMember, runHook, type HookName } from './helpers/hooks.js';
 import { memberRig, tempMycoHome } from './helpers/server.js';
 
@@ -88,4 +89,35 @@ it('sends the conversation of a session that went without it, once its compresse
   await at.deliver();
 
   expect(at.held()).toEqual([whole]);
+});
+
+it('goes on with a conversation that was compressed and then written on again as the one it was', async () => {
+  const at = await machine();
+  fs.writeFileSync(at.file, said('x'.repeat(9_000)));
+  await at.hook('stop');
+  await at.deliver();
+  compress(at.file);
+  await at.hook('session-start');
+  await at.hook('stop');
+  await at.deliver();
+
+  fs.writeFileSync(`${at.file}.new`, Buffer.concat([zstdDecompressSync(fs.readFileSync(`${at.file}.zst`)), Buffer.from(said('resumed'))]));
+  fs.renameSync(`${at.file}.new`, at.file);
+  fs.unlinkSync(`${at.file}.zst`);
+  await at.hook('stop');
+  await at.deliver();
+
+  expect(at.held()).toEqual([fs.statSync(at.file).size]);
+});
+
+it('reads what a compressed conversation holds past what was read of it', () => {
+  const file = path.join(mycoHome, 'conversation.jsonl');
+  const first = said('first');
+  fs.writeFileSync(file, first + said('second'));
+  const size = fs.statSync(file).size;
+  compress(file);
+
+  const unread = unreadTranscriptLines(file, { path: file, transcriptId: 't', inode: 0, nextOffset: 0, parsedSize: first.length }, { agent: 'codex', sessionId: 'sess-late' });
+
+  expect([unread?.lines.length, unread?.size]).toEqual([1, size]);
 });

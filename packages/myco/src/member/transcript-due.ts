@@ -4,7 +4,7 @@
  * transcripts leave together, `TRANSCRIPT_SEND_INTERVAL_MS` after they last did. Bytes that wait for that are held: no
  * refusal, no failure, and nothing to report. Only transcripts wait; every other record is delivered as it comes.
  */
-import fs from 'node:fs';
+import { conversationStat } from '../utils/conversation-file.js';
 import { TRANSCRIPT_SEND_INTERVAL_MS } from './constants.js';
 import { pointerBehind, pointersOf, type SessionState, type TranscriptPointer } from './session-state.js';
 
@@ -32,7 +32,7 @@ export function transcriptsDue(state: SessionState, now: number): TranscriptsDue
 
 /** The session's latest sign of life not after `now`: a hook, a send, or a write to one of its transcripts. */
 function lastActivity(state: SessionState, now: number): number {
-  const written = pointersOf(state).map((pointer) => { try { return fs.statSync(pointer.path).mtimeMs; } catch { return 0; } });
+  const written = pointersOf(state).map((pointer) => { try { return conversationStat(pointer.path).mtimeMs; } catch { return 0; } });
   return [state.hookAt ?? 0, state.transcriptsSentAt ?? 0, ...written].reduce((last, at) => (at > now ? last : Math.max(last, at)), 0);
 }
 

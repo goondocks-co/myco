@@ -114,11 +114,12 @@ const successorPointer = (pointer: TranscriptPointer, machineId: string, version
 /**
  * The transcript pointer for a path.
  *
- * Identity is (machine, path, inode, head digest): a new inode (rotation) or
- * a new path starts over at offset 0 under a new id, and so does a file whose
- * first bytes no longer match the ones its pointer was minted over — truncated
- * and rewritten in place, it keeps its path and inode and is a different
- * transcript. A pointer minted before the file had enough bytes for a digest
+ * Identity is (machine, path, inode, head digest), minted once: a new path
+ * starts over at offset 0 under a new id, and so does a file whose first bytes
+ * no longer match the ones its pointer was minted over. One that starts with
+ * them and is no shorter than what was sent is the same transcript, whatever
+ * its inode: compressed by its agent, or unpacked again to be written on. With
+ * no digest to compare, a new inode is a new transcript. A pointer minted before the file had enough bytes for a digest
  * keeps its id and gains the digest once the file is long enough, so an
  * ordinary append never re-mints a live transcript.
  *
@@ -142,7 +143,8 @@ export function transcriptPointerFor(transcriptPath: string, machineId: string, 
     catch { return null; }
   }
   const headHash = transcriptHeadHash(transcriptPath) ?? undefined;
-  if (previous && previous.path === transcriptPath && previous.inode === inode && (previous.headHash === undefined || headHash === undefined || previous.headHash === headHash)) {
+  const compared = previous?.headHash !== undefined && headHash !== undefined;
+  if (previous && previous.path === transcriptPath && (compared ? previous.headHash === headHash && (previous.inode === inode || stat.size >= previous.nextOffset) : previous.inode === inode)) {
     return previous.headHash === undefined && headHash !== undefined ? { ...previous, headHash } : previous;
   }
   return { path: transcriptPath, transcriptId: deriveTranscriptId({ machineId, transcriptPath, inode, headHash }), inode, headHash, nextOffset: 0, parsedSize: 0 };
@@ -238,7 +240,7 @@ export interface DerivedCapture {
  */
 export function unreadTranscriptLines(transcriptPath: string, pointer: TranscriptPointer | undefined, scope: { agent: string; sessionId: string }): { lines: Array<Record<string, unknown>>; size: number } | null {
   try {
-    const size = fs.statSync(transcriptPath).size;
+    const size = conversationStat(transcriptPath).size;
     const from = pointer && pointer.path === transcriptPath ? pointer.parsedSize : 0;
     if (from >= size) return null;
     const bytes = conversationSlice(transcriptPath, from, size - from);
@@ -264,9 +266,9 @@ export function deriveTranscriptCapture(ctx: EnvelopeContext, transcriptPath: st
   let content: string;
   let size: number;
   try {
-    size = fs.statSync(transcriptPath).size;
+    size = conversationStat(transcriptPath).size;
     if (state.transcript && state.transcript.path === transcriptPath && state.transcript.parsedSize === size) return noop;
-    content = fs.readFileSync(transcriptPath, 'utf-8');
+    content = conversationSlice(transcriptPath, 0, size).toString('utf-8');
   } catch {
     return noop;
   }

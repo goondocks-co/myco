@@ -22,7 +22,7 @@ import { recordTranscriptUnavailable } from './capture-health.js';
  * sends them regardless.
  */
 import fs from 'node:fs';
-import { conversationSlice } from '../utils/conversation-file.js';
+import { conversationSlice, conversationStat } from '../utils/conversation-file.js';
 import path from 'node:path';
 import { getMachineId } from '../machine-id.js';
 import { HOOK_CONFIG } from '../hooks/hook-config.generated.js';
@@ -207,7 +207,7 @@ function transcriptReached(spool: MemberSpool, sessionId: string, to: { transcri
   const pointer = state.transcript;
   if (pointer === undefined || pointer.transcriptId !== to.transcriptId || pointer.refused !== undefined) return true;
   if (pointer.nextOffset >= to.atSize || retryWaiting(state.transcriptRetry, now) || transcriptsDue(state, now) !== 'all') return true;
-  try { return fs.statSync(pointer.path).size < to.atSize; } catch { return true; }
+  try { return conversationStat(pointer.path).size < to.atSize; } catch { return true; }
 }
 
 /**
