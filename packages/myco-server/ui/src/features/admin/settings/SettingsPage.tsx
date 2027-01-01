@@ -13,6 +13,7 @@ import { CREDENTIALS_ANCHOR } from './Credentials';
 import { Decisions } from './Decisions';
 import { GITHUB_ANCHOR } from './GitHubApp';
 import { PEOPLE_ANCHORS, PeopleAndMachines, SIGN_IN_ANCHOR } from './PeopleAndMachines';
+import { Plugins } from './Plugins';
 import { QuickJobs } from './QuickJobs';
 import { StorageSection } from './StorageSection';
 import { PROJECTS_ANCHOR, Repositories } from './Repositories';
@@ -115,7 +116,7 @@ export function useSettingsRedirect(): string | null {
 const READS_SETTINGS: ReadonlySet<SettingsSectionId> = new Set(['agents', 'models', 'decisions', 'advanced']);
 
 /**
- * Settings: what this server holds for every member, in eight sections, each at
+ * Settings: what this server holds for every member, in nine sections, each at
  * its own address. Every change saves as it is made and says who made it. A member who is not an admin reads People and
  * machines alone.
  */
@@ -136,6 +137,7 @@ export function SettingsPage({ section }: { section: SettingsSectionId }) {
     >
       {section === 'people' ? <PeopleAndMachines />
         : section === 'repositories' ? <Repositories />
+        : section === 'plugins' ? <Plugins />
         : section === 'connections' ? <Connections />
         : section === 'storage' ? <StorageSection />
         : section === 'advanced' && settings.isError ? <AdvancedSection answer={null} rows={new Map()} unread={<ErrorState error={settings.error} onRetry={() => void settings.refetch()} />} />

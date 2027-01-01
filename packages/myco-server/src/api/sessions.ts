@@ -1,4 +1,4 @@
-import { PLUGINS } from '@goondocks/myco-shared/activity/plugins';
+import { isPluginId } from '@goondocks/myco-shared/activity/manifest';
 import { dashboardPolicies } from '../auth/http-authorization.js';
 import { projectCommand, projectRead, type ProjectQuery, type ReadBindings, type NamedProjects } from '../auth/operation-handler.js';
 import { forbiddenToMember } from '../auth/roles.js';
@@ -196,8 +196,8 @@ family => {
 export const handleSessionTurns = sessionCollection(query => {
   const asked = query.searchParams.get('filter');
   const filter = asked === 'key' || asked === 'failed' ? asked : undefined;
-  const tool = filter === undefined ? PLUGINS.find(({ id }) => id === asked)?.id : undefined;
-  if (asked !== null && filter === undefined && tool === undefined) return badRequest(`filter must be key, failed or one of the tools ${PLUGINS.map(({ id }) => id).join(', ')}`);
+  const tool = filter === undefined && asked !== null && isPluginId(asked) ? asked : undefined;
+  if (asked !== null && filter === undefined && tool === undefined) return badRequest('filter must be key, failed or the id of a plugin');
   const page = paging(query, { decode: cursor => decodeTurnCursor(cursor, filter),
     refusal: 'The turn cursor is invalid. Request the first page again without a cursor.' });
   if (page instanceof Response) return page;

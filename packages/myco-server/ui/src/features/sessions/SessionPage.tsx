@@ -15,6 +15,7 @@ import { useMediaQuery } from '../../hooks/use-media-query';
 import { useIsAdmin } from '../../hooks/use-me';
 import { usedTools } from '@goondocks/myco-shared/activity/words';
 import { untitledWords, useSession, useSessionChildren, type SessionPlanRow, type SessionResponse, type SessionRow, type TurnFilter } from '../../hooks/use-sessions';
+import { useDeclaredPlugins } from '../../hooks/use-plugins';
 import { useNow } from '../../hooks/use-today';
 import { ApiError } from '../../lib/api';
 import { sessionHeading, UNTITLED_SESSION_LABEL } from '../../lib/session-text';
@@ -100,6 +101,7 @@ function useFollowLive(projectId: string, session: SessionRow) {
 }
 
 function Reading({ answer, projectId, projectName, now, actions }: { answer: SessionResponse; projectId: string; projectName: string | null; now: number; actions: ReactNode }) {
+  const plugins = useDeclaredPlugins();
   const { session, counts, outcome } = answer;
   const [params, setParams] = useSearchParams();
   const compact = useMediaQuery(COMPACT_QUERY);
@@ -191,7 +193,7 @@ function Reading({ answer, projectId, projectName, now, actions }: { answer: Ses
               <CountButton value={answer.personTurns} onClick={() => openFilter('you')}>from {author}</CountButton>
               <CountButton>{countEvidence(answer, 'toolCalls', 'tool call', undefined, agent)}</CountButton>
               <CountButton tone={counts.failedTools > 0 ? 'bad' : undefined} value={failures.value} onClick={() => openFilter('failed')}>{failures.label}</CountButton>
-              {usedTools(counts.toolsUsed).map(({ tool, name, count: uses }) => <CountButton key={tool} onClick={() => openFilter(tool)}><span data-tool={tool}>{name} <strong className="font-semibold tabular-nums text-primary">{uses.toLocaleString()}</strong></span></CountButton>)}
+              {usedTools(plugins, counts.toolsUsed).map(({ tool, name, count: uses }) => <CountButton key={tool} onClick={() => openFilter(tool)}><span data-tool={tool}>{name} <strong className="font-semibold tabular-nums text-primary">{uses.toLocaleString()}</strong></span></CountButton>)}
               {answer.visibility.mycoCalls !== 'recorded' && <CountButton>{countEvidence(answer, 'mycoCalls', 'Myco call', undefined, agent)}</CountButton>}
               <CountButton onClick={() => setTab('files')}>{fileEditWords(answer.fileEdits, agent)}</CountButton>
               <CountButton onClick={() => setAbout(true)}>About this session</CountButton>

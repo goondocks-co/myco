@@ -4,7 +4,7 @@
  * viewer may read. A row that names none is one side of an exchange: the other is whoever named the same value through
  * the same tool. Where neither answers, the row tells nothing.
  */
-import type { HandedWorkEvidence } from '@goondocks/myco-shared/activity/handed-work';
+import type { HandedWorkEvidence, StartedWork } from '@goondocks/myco-shared/activity/handed-work';
 import type { RelationalStore } from '../../core/adapters.js';
 import type { AdmittedProjects } from '../../read/scope.js';
 import { storedByThisRequest } from '../capture/event-write.js';
@@ -28,20 +28,24 @@ const handed = write<[project: string, session: string, source: string, exchange
 export const keepHandedWork = (db: RelationalStore, { projectId, sessionId, source, exchange, from, at }: HandedWork): Promise<unknown> =>
   commit(db, handed.bind(projectId, sessionId, source, exchange, from, at));
 
-const saidSql = (gate: string) => `INSERT INTO session_evidence(project_id,session_id,kind,source,exchange,other_session,at,title)
+const saidByCalls = write<[project: string, session: string, rows: string]>({ name: 'lineage.saidByCalls', sql: `INSERT INTO session_evidence(project_id,session_id,kind,source,exchange,other_session,at,title)
     SELECT s.project_id,s.session_id,json_extract(j.value,'$.kind'),json_extract(j.value,'$.source'),json_extract(j.value,'$.exchange'),'',json_extract(j.value,'$.at'),json_extract(j.value,'$.title')
-      FROM sessions s, json_each(?3) j WHERE s.project_id=?1 AND s.session_id=?2 AND ${notTombstonedSql('s')} AND ${gate}
-    ON CONFLICT DO UPDATE SET title=excluded.title WHERE session_evidence.title IS NULL AND excluded.title IS NOT NULL`;
-const saidByCalls = write<[project: string, session: string, rows: string]>({ name: 'lineage.saidByCalls', sql: saidSql('TRUE') });
-const saidByStart = write<[project: string, session: string, rows: string, event: string, nonce: string], { applied: number }>({ name: 'lineage.saidByStart', sql:
-  `${saidSql(storedByThisRequest('?1', '?4', '?5'))} RETURNING 1 AS applied` });
+      FROM sessions s, json_each(?3) j WHERE s.project_id=?1 AND s.session_id=?2 AND ${notTombstonedSql('s')}
+    ON CONFLICT DO UPDATE SET title=excluded.title WHERE session_evidence.title IS NULL AND excluded.title IS NOT NULL` });
+/** A member counts where the plugin it is named for says so now. */
+const saidByStart = write<[project: string, session: string, rows: string, event: string, nonce: string, at: number], { applied: number }>({ name: 'lineage.saidByStart', sql:
+  `INSERT INTO session_evidence(project_id,session_id,kind,source,exchange,other_session,at)
+    SELECT DISTINCT s.project_id,s.session_id,'took_work',p.id,json_extract(j.value,'$.exchange'),'',?6
+      FROM sessions s, json_each(?3) j JOIN plugins p ON p.id=json_extract(j.value,'$.plugin') AND p.removed_at IS NULL, json_each(p.manifest,'$.lineage.handedWork.took') t
+      WHERE s.project_id=?1 AND s.session_id=?2 AND ${notTombstonedSql('s')} AND json_extract(t.value,'$.started')=json_extract(j.value,'$.member') AND ${storedByThisRequest('?1', '?4', '?5')}
+    ON CONFLICT DO NOTHING RETURNING 1 AS applied` });
 
 /** What a session's calls and its start prove of work handed over, each with the time it was said. */
 export type EvidenceSaid = HandedWorkEvidence & { at: number };
 export const evidenceOfCalls = (projectId: string, sessionId: string, said: readonly EvidenceSaid[]): Bound[] =>
   jsonPages(said).map((page) => saidByCalls.bind(projectId, sessionId, JSON.stringify(page)));
-export const evidenceOfStart = (s: Stored, said: readonly EvidenceSaid[]): Bound<{ applied: number }>[] =>
-  said.length === 0 ? [] : [saidByStart.bind(s.project, s.session, JSON.stringify(said), s.event, s.nonce)];
+export const evidenceOfStart = (s: Stored, work: readonly StartedWork[], at: number): Bound<{ applied: number }>[] =>
+  work.length === 0 ? [] : [saidByStart.bind(s.project, s.session, JSON.stringify(work), s.event, s.nonce, at)];
 
 /** One exchange of the session read with another: who gave, through which tool, and the work's name where Myco holds it. */
 export interface ExchangeRow { project_id: string; session_id: string; given: number; source: string; title: string | null; at: number }

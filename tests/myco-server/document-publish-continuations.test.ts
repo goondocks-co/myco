@@ -32,8 +32,8 @@ test('a turn wider than one wake can read takes new records and a late result, a
     const late = uuid(30000);
     let firstPadding = 0;
     const fill = (i: number) => documentRecord('tool.use', { toolCallId: uuid(31000 + i), promptId: turn, toolName: 'shell',
-      input: { command: 'fill', env: 'x'.repeat(i === 0 ? firstPadding : 250_000) }, success: true }, t0, { received_at: t0 })!;
-    const lateRecord = documentRecord('tool.use', { toolCallId: late, promptId: turn, toolName: 'unknown', input: {}, success: true }, t0, { received_at: t0, call: null })!;
+      input: { command: 'fill', env: 'x'.repeat(i === 0 ? firstPadding : 250_000) }, success: true }, t0, { received_at: t0 }, [])!;
+    const lateRecord = documentRecord('tool.use', { toolCallId: late, promptId: turn, toolName: 'unknown', input: {}, success: true }, t0, { received_at: t0, call: null }, [])!;
     const head = (await readPage({ db, blobs }, 'project', 'wide', turn, 0))!;
     const fitted = (record: DocRecord) => ({ ...record, harness: 'codex', files_affected: [] });
     firstPadding = DOCUMENT_PAGE_BYTES - pageBytes({ owner: turn, page: 0, records: [...head, fitted(lateRecord), fitted(fill(0))] }) - 1_000;
@@ -223,7 +223,7 @@ async function wideResultLine(db: RelationalStore, blobs: ReturnType<typeof memo
   const turn = String((await counters(db, session))!.open_turn_key);
   const tools = (await readPage(env, 'project', session, turn, 0))!.filter((record) => record.k === 'tool');
   const grown = tools.map((record) => documentRecord('tool.use', { toolCallId: record.id, promptId: turn, toolName: 'shell',
-    input: { command: 'old', env: 'x'.repeat(250_000) }, success: true }, t0, { received_at: t0 })!);
+    input: { command: 'old', env: 'x'.repeat(250_000) }, success: true }, t0, { received_at: t0 }, [])!);
   await seedRecords(env, session, grown, t0 + MIN);
   await seedRecords(env, session, grown, t0 + MIN + 1);
   const line = appended?.(old, results) ?? results(60201, 'after', [...old, 'new-0', 'new-1', 'new-2']) + results(60202, 'after', ['new-3']);

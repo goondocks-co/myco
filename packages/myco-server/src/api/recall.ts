@@ -14,6 +14,7 @@ import { contextOperation, machineOperation, type ContextMachine } from '../auth
 import { dashboardPolicies } from '../auth/http-authorization.js';
 import { composePromptContext, composeSessionContext, readRecallLeaves } from '../core/recall.js';
 import { parseSessionContextIdentity } from '@goondocks/myco-shared/recall';
+import { startedMembersOf } from '../core/plugins.js';
 import { settingsWriter } from '../core/settings.js';
 import { refusal } from '../telemetry.js';
 import { sessionWriteAdmission } from '../ingest/projections.js';
@@ -129,12 +130,13 @@ export const handleSessionContext = contextOperation(async (machine, request) =>
   if (unwritable !== null) return machine.refuse(unwritable);
 
   const [leaves, capabilityOn] = await recallPolicy(machine);
-  const [served, settings] = await Promise.all([
+  const [served, settings, startedWith] = await Promise.all([
     composeSessionContext(db, { projectId }, leaves, capabilityOn, { sessionId: sessionId ?? '', ...identity, now },
       { mask: machine.mask, ...(admission === null ? { preview: true as const } : { admission }), classifyError: machine.classifyError, stoppedWork: machine.stoppedWork }),
     // The machine's own settings, where the member asking claims it; a machine keeps them from its session start.
     machine.settings(),
+    startedMembersOf(db),
   ]);
   return served.refusal !== undefined ? machine.refuse(served.refusal)
-    : Response.json({ persisted: true, ...served, ...(settings === null ? {} : { machine: settings }) });
+    : Response.json({ persisted: true, ...served, startedWith, ...(settings === null ? {} : { machine: settings }) });
 });

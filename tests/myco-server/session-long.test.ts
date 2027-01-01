@@ -1,3 +1,4 @@
+import { addPlugins, HYPHA, ROUTR } from '../helpers/plugins.js';
 import { encodeCard, renderCard } from '@goondocks/myco-shared/turn-card';
 import { readPageChunk } from '@myco-server-worker/content/document-reader.js';
 import { encodePageChunk } from '@myco-server-worker/content/document.js';
@@ -32,6 +33,7 @@ const limits = () => ({ calls: 500, deadline: Date.now() + 60_000, clock: Date.n
 test('long-session routes keep exact rollups across sealed pages, late outcomes and file filters on native and D1', async () => {
   await withDocumentStores(async (db, target) => {
     const blobs = memoryBlobStore(), now = Date.now() - 3_600_000;
+    await addPlugins(db, HYPHA, ROUTR);
     let text = user('wide', new Date(now - 30_000).toISOString());
     for (let i = 0; i < 160; i += 1) {
       const name = i === 0 ? 'apply_patch' : i === 1 ? 'Read' : i < 4 ? 'mcp__myco__myco_spores'
@@ -146,7 +148,7 @@ test('long-session routes keep exact rollups across sealed pages, late outcomes 
     expect((await list()).rows[0], target).toMatchObject({ toolRollup: rollup, toolsUsed: wide.toolsUsed, failedTools: 1, mycoCalls: 2, headline: 'Completed the change' });
     expect((await get<{ rows: CatalogTurnRow[] }>('/turns?filter=hypha')).rows.map(r => r.promptId), target).toEqual([first]);
     expect(await get(''), target).toMatchObject({ counts: { mycoCalls: 2, failedTools: 1 } });
-    for (const path of ['/turns?filter=bad', '/files?kind=bad', '/family?cursor=bad', '/family?limit=many']) {
+    for (const path of ['/turns?filter=no%20tool', '/files?kind=bad', '/family?cursor=bad', '/family?limit=many']) {
       expect((await worker.fetch(await asOwner(db, base + path), bindings)).status, target).toBe(400);
     }
     for (const [index, success] of [false, true].entries()) {

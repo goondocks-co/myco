@@ -1,5 +1,5 @@
 /**
- * Settings: what the server holds for every member, in eight sections, each
+ * Settings: what the server holds for every member, in nine sections, each
  * change written to its own leaf, the provider keys never shown after they are
  * stored, titling imported sessions as a switch, the short lists of people,
  * machines and repositories leading to their pages, and everything else folded
@@ -7,6 +7,7 @@
  */
 import { agentsServer } from '../helpers/agents-list';
 import { dashboardMe } from '../helpers/dashboard-permissions';
+import { HYPHA, pluginList, ROUTR } from '../helpers/plugins';
 import { hostedStorage } from '../helpers/storage-answer';
 import { dateTimeWords } from '@goondocks/myco-shared/time-words';
 import { beforeAll, afterEach, describe, expect, it } from 'bun:test';
@@ -196,7 +197,7 @@ const connection = (label: string): HTMLElement => {
 };
 const statusOf = (leaf: string) => document.querySelector(`[data-setting-status="${leaf}"]`)?.textContent;
 
-describe('Settings, in eight sections', () => {
+describe('Settings, in nine sections', () => {
   it('patches and resets one task tier while keeping newer sibling fields', async () => {
     const initial = {
       'title-summary': { reasoningLevel: 'low', schedule: { maxRunsPerDay: 4 }, harness: 'claude-code', model: 'haiku' },
@@ -625,5 +626,46 @@ describe('Decisions', () => {
     await waitFor(() => expect(sent.at(-1)!.body).toEqual({ verdict: null, pick: null }));
     fireEvent.click(asked.getByRole('button', { name: 'Right' }));
     await waitFor(() => expect(sent.at(-1)!.body).toEqual({ verdict: 'right', pick: null }));
+  });
+});
+
+describe('Plugins', () => {
+  it('adds a plugin once its manifest has no fault, edits it under its own name, and removes it only once confirmed', async () => {
+    let list = pluginList(HYPHA);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { sent } = server(base({
+      '/api/plugins': (init) => {
+        if (init?.method !== 'PUT') return Response.json(list);
+        const manifest = JSON.parse((JSON.parse(String(init.body)) as { manifest: string }).manifest);
+        list = pluginList(...list.plugins.map((plugin) => plugin.manifest).filter(({ id }) => id !== manifest.id), manifest);
+        return Response.json({ applied: true, id: manifest.id });
+      },
+      '/api/plugins/routr': () => { list = pluginList(HYPHA); return Response.json({ applied: true, id: 'routr' }); },
+    }));
+    mount('/settings/plugins', client);
+    await waitFor(() => found('[data-plugin="hypha"]'));
+    fireEvent.click(screen.getByRole('button', { name: 'Add a plugin' }));
+    const write = (manifest: unknown) => fireEvent.change(screen.getByLabelText('Manifest'), { target: { value: JSON.stringify(manifest) } });
+    const faults = () => document.querySelectorAll('[data-plugin-faults] li').length;
+    for (const wrong of [HYPHA, { ...ROUTR, id: 'hypha' }, { ...ROUTR, id: 'myco' }, { ...ROUTR, name: '' }]) { write(wrong); expect(faults()).toBeGreaterThan(0); }
+    write(ROUTR);
+    expect(faults()).toBe(0);
+    fireEvent.click(screen.getByRole('button', { name: `Add ${ROUTR.name}` }));
+    const row = within(await waitFor(() => found('[data-plugin="routr"]')));
+    fireEvent.click(await row.findByRole('button', { name: 'Edit' }));
+    write({ ...ROUTR, id: 'router' });
+    expect(faults()).toBe(1);
+    write({ ...ROUTR, name: 'Router' });
+    // Somebody else changed the list since: the edit still names the one it was opened on, which the server then refuses.
+    list = { ...list, revision: 7 };
+    await act(async () => { await client.invalidateQueries(); });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    const saved = within(await waitFor(() => { const named = found('[data-plugin="routr"]'); if (!named.textContent!.includes('Router')) throw new Error('not saved yet'); return named; }));
+    fireEvent.click(saved.getByRole('button', { name: 'Remove' }));
+    expect(sent).toHaveLength(2);
+    fireEvent.click(saved.getByRole('button', { name: 'Remove' }));
+    await waitFor(() => expect(document.querySelector('[data-plugin="routr"]')).toBeNull());
+    expect(sent.map(({ method, body }) => [method, (body as { replaces?: string | null } | undefined)?.replaces, (body as { revision?: number } | undefined)?.revision]))
+      .toEqual([['PUT', null, 1], ['PUT', 'routr', 2], ['DELETE', undefined, undefined]]);
   });
 });

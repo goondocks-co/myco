@@ -32,6 +32,7 @@ import { handleGitHubAppInstalled } from './api/github-app-installed.js';
 import { GITHUB_APP_INSTALLED_PATH } from '@goondocks/myco-shared/github-app-setup';
 import { handleConnectRepositoryRemote, handleProjectRepositories, handleRepository, handleRepositoryRemote, handleSaveRepository, handleRemoveRepository } from './api/repositories.js';
 import { handleProjectMap } from './api/canopy.js';
+import { handlePlugins, handleRemovePlugin, handleSavePlugin } from './api/plugins.js';
 import { handleMachineSettings, handleSetMachineSetting } from './api/machine-settings.js';
 import { handleMachine, handleMachineActivity, handleMachines, handleRenameMachine, handleStopMachine } from './api/machines.js';
 import { handleConnectUncaptured, handleDismissUncaptured, handleListUncaptured, handleRestoreUncaptured } from './api/uncaptured.js';
@@ -313,6 +314,9 @@ const ROUTE_DECLARATIONS = [
   { authorization: handleMintGrant.declaration, method: 'POST', path: '/api/projects/{projectId}/grants', pattern: new RegExp(`^/api/projects/(?<projectId>${PROJECT_ID_SEGMENT})/grants$`), auth: 'session', authority: 'admin', handler: handleMintGrant },
   { authorization: handleRotateGrant.declaration, method: 'POST', path: '/api/projects/{projectId}/grants/{grantId}/rotate', pattern: new RegExp(`^/api/projects/(?<projectId>${PROJECT_ID_SEGMENT})/grants/(?<grantId>[A-Za-z0-9._-]{1,64})/rotate$`), auth: 'session', authority: 'admin', handler: handleRotateGrant },
   { authorization: handleRevokeGrant.declaration, method: 'POST', path: '/api/projects/{projectId}/grants/{grantId}/revoke', pattern: new RegExp(`^/api/projects/(?<projectId>${PROJECT_ID_SEGMENT})/grants/(?<grantId>[A-Za-z0-9._-]{1,64})/revoke$`), auth: 'session', authority: 'admin', handler: handleRevokeGrant },
+  { authorization: handlePlugins.declaration, method: 'GET', path: '/api/plugins', auth: 'session', authority: 'member', handler: handlePlugins },
+  { authorization: handleSavePlugin.declaration, method: 'PUT', path: '/api/plugins', auth: 'session', authority: 'admin', handler: handleSavePlugin },
+  { authorization: handleRemovePlugin.declaration, method: 'DELETE', path: '/api/plugins/{pluginId}', pattern: /^\/api\/plugins\/(?<pluginId>[a-z][a-z0-9-]{0,39})$/, auth: 'session', authority: 'admin', handler: handleRemovePlugin },
   { authorization: handleAgentsList.declaration, method: 'GET', path: '/api/agents', auth: 'session', authority: 'admin', handler: handleAgentsList },
   { authorization: handleSaveAgents.declaration, method: 'PUT', path: '/api/agents', auth: 'session', authority: 'admin', handler: handleSaveAgents },
   { authorization: handleStartAgentTest.declaration, method: 'POST', path: '/api/agents/tests', auth: 'session', authority: 'admin', handler: handleStartAgentTest },

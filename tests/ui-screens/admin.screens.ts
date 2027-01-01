@@ -133,6 +133,16 @@ async function expectModels(page: Page): Promise<void> {
 }
 
 /** Connections: every login and key, GitHub as a short row leading to Repositories, and the way to add another. */
+async function expectPlugins(page: Page): Promise<void> {
+  await expectSection(page, 'Plugins', 'Plugins');
+  if (!onFixture()) return;
+  await page.locator('[data-plugin="hypha"]').getByRole('button', { expanded: false }).click();
+  await expect(page.locator('[data-plugin="hypha"] pre')).toBeVisible();
+  await page.getByRole('button', { name: 'Add a plugin' }).click();
+  await page.getByLabel('Manifest', { exact: true }).fill(JSON.stringify({ format: 1, id: 'desk', name: 'Desk', recognise: {} }));
+  await expect(page.locator('[data-plugin-faults] li')).toHaveCount(1);
+}
+
 async function expectConnections(page: Page): Promise<void> {
   await expectSection(page, 'Connections', 'Every login and key');
   if (onFixture()) await expect(page.locator('[data-connection="login"]')).toContainText([/Used by Claude Code\./, /Used by Codex\./]);
@@ -283,6 +293,7 @@ async function expectPlacement(page: Page): Promise<void> {
 const ADMIN_PAGES: ReadonlyArray<{ name: string; path: () => string; rendered: (page: Page, viewport: ViewportName) => Promise<void> }> = [
   { name: 'settings', path: () => '/settings', rendered: (page, viewport) => expectSettings(page, viewport) },
   { name: 'settings-models', path: () => '/settings/models', rendered: (page) => expectModels(page) },
+  { name: 'settings-plugins', path: () => '/settings/plugins', rendered: (page) => expectPlugins(page) },
   { name: 'settings-connections', path: () => '/settings/connections', rendered: (page) => expectConnections(page) },
   { name: 'settings-people', path: () => '/settings/people', rendered: (page) => expectPeopleSection(page) },
   { name: 'placement-review', path: () => '/settings/people/projects', rendered: (page) => expectPlacement(page) },

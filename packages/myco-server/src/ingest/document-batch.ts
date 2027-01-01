@@ -1,3 +1,4 @@
+import type { PluginManifest } from '@goondocks/myco-shared/activity/contract';
 import { planStatus } from '@goondocks/myco-shared/member-protocol';
 import { ToolPromptLinks } from '@goondocks/myco-shared/record-identity';
 import { isInstructionOrigin } from '../read/extraction-origins.js';
@@ -201,6 +202,8 @@ export class DocumentBatch {
     private readonly projectId: string,
     private readonly sessionId: string,
     readonly doc: BatchDocument,
+    /** The server's plugins, beside Myco's own. */
+    private readonly plugins: readonly PluginManifest[],
   ) {
     this.db = env.db;
     this.key = [projectId, sessionId, doc.generation];
@@ -422,7 +425,7 @@ export class DocumentBatch {
         const myco = recordMycoFields(record);
         record.myco_tool = myco.tool;
         record.myco_op = myco.op;
-        const did = callActivity(record, harness);
+        const did = callActivity(record, harness, this.plugins);
         if (did !== null) record.activity = did;
       }
       let owner = this.ownerOf(record);

@@ -12,6 +12,7 @@ import { serverUpdateContract } from '@goondocks/myco-shared/server-update';
  * of them serves this registry and the Cortex payload alike.
  */
 import type { ObjectSchema } from '@goondocks/myco-shared/contract';
+import { pluginsContract } from '@goondocks/myco-shared/activity/plugins-contract';
 import { agentsListContract } from '@goondocks/myco-shared/agents-list-contract';
 import { signalsContract } from '@goondocks/myco-shared/signals-contract';
 import { decisionContract, savedDecisionsContract } from '@goondocks/myco-shared/decision-contract';
@@ -89,6 +90,7 @@ export const TOOL_REGISTRY: Record<ServedTool, ToolEntry> = {
       server_update: summary('serverUpdate', serverUpdateContract),
       storage: summary('storage', storageContract),
       agents: summary('agents', agentsListContract),
+      plugins: summary('plugins', pluginsContract),
       signals: operated(signalsTool(toolPolicy({ kind: 'server', selector: 'requireTenancy' }, 'settings', 'read', ['member']), { inputSchema: signalsContract.options, answerSchema: signalsContract.answer })),
       decision_models: summary('decisionState', decisionContract),
       decisions: summary('decisions', { options: decisionContract.options, answer: savedDecisionsContract }),

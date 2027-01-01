@@ -211,7 +211,7 @@ test('advancing one continuation preserves every owner and other continuation in
     ]);
     const prompts=(await db.prepare('SELECT prompt_id,preview FROM session_prompts ORDER BY prompt_id').all()).results;
     const { docs: [pending] } = await openPublication(db, 'project', 's', at);
-    await expect(new DocumentBatch(env,'project','s',pending!).open()).rejects.toThrow('publication_ownership_building');
+    await expect(new DocumentBatch(env,'project','s',pending!, []).open()).rejects.toThrow('publication_ownership_building');
     for(let pass=0;;pass++){
       expect(pass,target).toBeLessThan(10);
       let calls=0;

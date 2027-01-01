@@ -1,4 +1,4 @@
-import { isExchange, STARTED_MEMBERS, STARTED_WITH } from '@goondocks/myco-shared/activity/exchange';
+import { isExchange, STARTED_WITH } from '@goondocks/myco-shared/activity/exchange';
 import { MAX_ID_CHARS } from '@goondocks/myco-shared/member-protocol';
 
 /** OpenTelemetry's environment-variable carrier for W3C Baggage. */
@@ -39,8 +39,8 @@ export function launchParentSession(sessionId: string, env: NodeJS.ProcessEnv): 
   return named;
 }
 
-/** The work a tool started this session with, each as `<member>=<value>`. Nothing else of the baggage leaves the machine. */
-export function startedWith(env: NodeJS.ProcessEnv): string[] | undefined {
-  const work = [...baggageMembers(env, STARTED_MEMBERS)].filter(([, value]) => isExchange(value)).map(([member, value]) => `${member}=${value}`);
+/** The work a tool started this session with, each as `<member>=<value>`: of the members the Deployment's plugins name. Nothing else of the baggage leaves the machine. */
+export function startedWith(env: NodeJS.ProcessEnv, members: readonly string[]): string[] | undefined {
+  const work = [...baggageMembers(env, members)].filter(([, value]) => isExchange(value)).map(([member, value]) => `${member}=${value}`);
   return work.length === 0 ? undefined : work.slice(0, STARTED_WITH.maxItems);
 }

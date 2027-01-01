@@ -1,7 +1,8 @@
 /** What a recorded tool call adds to its turn and its session, and the action it was. Every count of calls asks here. */
 import { callArguments } from '@goondocks/myco-shared/activity/calls';
-import type { CallActivity, ToolAction } from '@goondocks/myco-shared/activity/contract';
+import type { CallActivity, PluginManifest, ToolAction } from '@goondocks/myco-shared/activity/contract';
 import { mycoCallFields, recognise, recogniseCommand } from '@goondocks/myco-shared/activity/recognise';
+import { MYCO } from '@goondocks/myco-shared/activity/plugins';
 import { CAPTURE_RULE_BUNDLES } from '@goondocks/myco-shared/capture-rules-data';
 import type { DocRecord } from './document.js';
 
@@ -20,16 +21,16 @@ export function recordMycoFields(record: DocRecord): { tool: string | null; op: 
  * What a call did with declared tools, but for a call of Myco's own tools, which has its two fields. It is told once,
  * when the call is stored: its input may not stay beside it.
  */
-export function callActivity(record: DocRecord, harness: string | null): CallActivity | null {
+export function callActivity(record: DocRecord, harness: string | null, plugins: readonly PluginManifest[]): CallActivity | null {
   const name = String(record.tool_name ?? '');
   const fields = CAPTURE_RULE_BUNDLES.find((bundle) => bundle.name === harness)?.commandTools?.filter(({ tool }) => tool === name) ?? [];
   if (fields.length === 0) {
-    const action = recognise(name, record.input);
+    const action = recognise(name, record.input, [MYCO, ...plugins]);
     return action === null || action.tool === 'myco' ? null : { actions: [action], shared: false };
   }
   const input = callArguments(record.input);
   const command = fields.map(({ field }) => input?.[field]).find((value) => value !== undefined);
-  const activity = recogniseCommand(command);
+  const activity = recogniseCommand(command, [MYCO, ...plugins]);
   return activity.actions.length === 0 ? null : activity;
 }
 

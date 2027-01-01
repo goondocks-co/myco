@@ -155,8 +155,8 @@ export const CONNECTED_SKILL = {
     },
     {
       "path": "references/tools.md",
-      "size": 9178,
-      "digest": "sha256:42651fb6812c61cbe7fba341efb709949a3a945640450d69f129cd44e37f8f6e",
+      "size": 9373,
+      "digest": "sha256:4c69abb1287b3fbcd706281e816b31c2191869e89aa42657cc9bf8adda26430f",
       "lines": [
         "# The Myco tool surface",
         "",
@@ -186,6 +186,7 @@ export const CONNECTED_SKILL = {
         "| `decision_models` | for an admin, which decision model answers yes-or-no questions, why, and what text each one is sent |",
         "| `server_update` | administrators only: the release this server runs, its channel, whether it updates itself, the newest release seen, when its machine last looked for one and what it found, whether a look is waiting, the last request and how many jobs are running |",
         "| `agents` | administrators only: who does Myco's own work, in order, with each login by name and never its value, how each stands on each runner and why, what waits, and what moved to a later agent or stopped. The list is changed on the dashboard, under Settings → Agents |",
+        "| `plugins` | administrators only: the plugins that extend this server with other tools, each with its manifest. They are added, edited and removed on the dashboard, under Settings → Plugins |",
         "| `signals` | what needs the person who asks and which step ends it (on the server for an administrator, on their own machines for anyone else), what Myco is repairing by itself, and what is only worth knowing; `unavailable` names the checks that could not be read |",
         "",
         "`instructions` is the one to reach for. It is also how you learn the project id to pass as `project` on a write.",

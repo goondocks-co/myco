@@ -46,7 +46,7 @@ export const NAV = [
       {
         slug: 'plugins',
         title: 'Plugins',
-        summary: 'Teach Myco what another tool does, with one manifest.',
+        summary: 'Extend Myco with another tool.',
       },
     ],
   },

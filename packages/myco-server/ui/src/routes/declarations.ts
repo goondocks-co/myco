@@ -29,6 +29,7 @@ export const SETTINGS_SECTIONS = [
   { id: 'repositories', label: 'Repositories', to: `${SETTINGS_PATH}/repositories` },
   { id: 'models', label: 'Titles and search', to: `${SETTINGS_PATH}/models` },
   { id: 'decisions', label: 'Decisions', to: `${SETTINGS_PATH}/decisions` },
+  { id: 'plugins', label: 'Plugins', to: `${SETTINGS_PATH}/plugins` },
   { id: 'connections', label: 'Connections', to: `${SETTINGS_PATH}/connections` },
   { id: 'storage', label: 'Storage', to: `${SETTINGS_PATH}/storage` },
   { id: 'advanced', label: 'Advanced', to: `${SETTINGS_PATH}/advanced` },

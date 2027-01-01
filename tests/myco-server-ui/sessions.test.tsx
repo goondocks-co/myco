@@ -1,4 +1,6 @@
 import { exchangeWords, type FamilyExchange } from '@goondocks/myco-shared/session-family';
+import { MYCO } from '@goondocks/myco-shared/activity/plugins';
+import { pluginList, ROUTR } from '../helpers/plugins';
 import { actionWords } from '@goondocks/myco-shared/activity/words';
 import { sessionEvidence } from '@myco-server-worker/read/session-evidence.js';
 /**
@@ -297,6 +299,7 @@ describe('the session reading page', () => {
     const row = turn({ toolCallCount: 10, failedTools: 1, mycoCalls: 2, toolsUsed: used, toolRollup: { tools: [{ name: 'Bash', count: 5 }, { name: 'Read', count: 2 }, { name: 'other', count: 3 }],
       myco: [{ name: 'myco_search', count: 2, failed: 0 }], actions: [{ name: 'routr/launch', count: 1, failed: 0 }, { name: 'routr/wait', count: 2, failed: 1 }], told: { Bash: 3, mcp__myco__myco_search: 2 }, firstError: null, filesEdited: 0, lastRecordAt: NOW } });
     const { requested } = server({ ...routes({
+      '/api/plugins': () => Response.json(pluginList(ROUTR)),
       '/api/projects/x/sessions/s1': () => detail({}, { counts: { ...counts, mycoCalls: 2, toolsUsed: used } }),
       '/api/projects/x/sessions/s1/turns?origins=user&limit=200&order=desc': () => page([row]),
       [`/api/projects/x/sessions/s1/turns/${P1}`]: async () => Response.json({ ...await (routes()[`/api/projects/x/sessions/s1/turns/${P1}`]!() as Response).json(), tools: {
@@ -306,13 +309,13 @@ describe('the session reading page', () => {
     mount('/p/x/sessions/s1');
     const use = await screen.findByTestId('tool-use');
     const chips = (tool: string) => [...use.querySelectorAll(`[data-tool-use="${tool}"] li`)].map((chip) => chip.textContent);
-    expect(chips('myco')).toEqual([`${actionWords('myco/myco_search')} ×2`]);
-    expect(chips('routr')).toEqual([`${actionWords('routr/wait')} ×2, 1 failed`, actionWords('routr/launch')]);
+    expect(chips('myco')).toEqual([`${actionWords([MYCO, ROUTR], 'myco/myco_search')} ×2`]);
+    expect(chips('routr')).toEqual([`${actionWords([MYCO, ROUTR], 'routr/wait')} ×2, 1 failed`, actionWords([MYCO, ROUTR], 'routr/launch')]);
     // The search is told above, so it is not among the tools that were not listed.
     expect(within(use).getByTestId('other-calls').textContent).toContain('Bash 2 · Read 2 · other 1');
     // A failure is told under what the call did, but under the command where more than that ran in it.
     const failure = (id: string) => within(use).getByTestId(`failed-call-${id}`).textContent!;
-    const order = (text: string) => [text.indexOf('Bash'), text.toLowerCase().indexOf(actionWords('routr/wait').toLowerCase())];
+    const order = (text: string) => [text.indexOf('Bash'), text.toLowerCase().indexOf(actionWords([MYCO, ROUTR], 'routr/wait').toLowerCase())];
     expect([order(failure('alone')), order(failure('shared'))].map(([name, words]) => name! > -1 && words! > -1 && name! < words!)).toEqual([false, true]);
     expect(order(failure('alone')).every((at) => at > -1)).toBe(true);
     fireEvent.click(document.querySelector('[data-session-counts] [data-tool="routr"]')!);

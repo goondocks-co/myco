@@ -10,6 +10,7 @@ import { planStatus } from '@goondocks/myco-shared/member-protocol';
  * the parser minted, and `plan_key` names the canonical plan.
  */
 import { namedCall } from '@goondocks/myco-shared/activity/calls';
+import type { PluginManifest } from '@goondocks/myco-shared/activity/contract';
 import { handedWorkOfCall } from '@goondocks/myco-shared/activity/handed-work';
 import { mycoCallFields } from '@goondocks/myco-shared/activity/recognise';
 import { filesNamedByToolInput } from '@goondocks/myco-shared/member-protocol';
@@ -53,7 +54,7 @@ function toolSummary(input: unknown): string {
 }
 
 /** The record an event of a document kind becomes, or null for any other kind. */
-export function documentRecord(kind: string, payload: Record<string, unknown>, createdAt: number, at: RecordOrigin): DocRecord | null {
+export function documentRecord(kind: string, payload: Record<string, unknown>, createdAt: number, at: RecordOrigin, plugins: readonly PluginManifest[]): DocRecord | null {
   const k = RECORD_KINDS[kind];
   if (k === undefined) return null;
   const origin = { tool_evidence_version: TOOL_EVIDENCE_VERSION, created_at: createdAt, received_at: at.received_at, ...(at.src ? { src: at.src } : {}), ...(at.ev ? { ev: at.ev } : {}) };
@@ -82,7 +83,7 @@ export function documentRecord(kind: string, payload: Record<string, unknown>, c
   const activity = !failed && p.reportedError !== true
     ? extractMycoActivity(myco.mycoTool, namedCall(String(p.toolName), p.input)?.input, p.mycoResult === undefined ? { output: p.output } : { captured: p.mycoResult })?.activity
     : undefined;
-  const handedWork = failed || p.reportedError === true ? [] : handedWorkOfCall(str(p.toolName) ?? '', p.input, p.output);
+  const handedWork = failed || p.reportedError === true ? [] : handedWorkOfCall(str(p.toolName) ?? '', p.input, p.output, plugins);
   return {
     k, id: String(p.toolCallId), prompt_id: str(p.promptId), ...origin,
     tool_name: str(p.toolName) ?? 'unknown', myco_tool: str(p.mycoTool) ?? myco.mycoTool ?? null, myco_op: str(p.mycoOp) ?? myco.mycoOp ?? null,

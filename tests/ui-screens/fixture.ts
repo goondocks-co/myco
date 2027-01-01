@@ -41,6 +41,8 @@ import { RUN_WRITE_EVENT } from '@myco-server-worker/db/runs/evidence.js';
 import { recordSessionInjection } from '@myco-server-worker/core/recall.js';
 import { sessionWriteAdmission } from '@myco-server-worker/ingest/projections.js';
 import { REPORT_UNCAPTURED_PATH, RESOLVE_PROJECT_PATH } from '@goondocks/myco-shared/member-protocol';
+import hypha from '../fixtures/plugins/hypha.json';
+import routr from '../fixtures/plugins/routr.json';
 import { MACHINE_IDS } from './machine-ids.ts';
 
 const MINUTE = 60_000;
@@ -327,6 +329,9 @@ async function expectOk(res: Response, label: string): Promise<Record<string, un
 export async function seedThroughServer(ctx: SeedContext): Promise<SeededFixture> {
   const { url, now } = ctx;
   const ownerHeaders = { cookie: ctx.ownerCookie, origin: url, 'content-type': 'application/json' };
+  for (const [revision, plugin] of [hypha, routr].entries()) {
+    await expectOk(await fetch(`${url}/api/plugins`, { method: 'PUT', headers: ownerHeaders, body: JSON.stringify({ manifest: JSON.stringify(plugin), replaces: null, revision }) }), `add the plugin ${plugin.id}`);
+  }
 
   const memberHeaders = (machine: string, project: ProjectKey) => ({
     authorization: `Bearer ${ctx.tokens[machine]!}`,

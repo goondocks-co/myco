@@ -10,14 +10,16 @@ import { isMechanical } from './card-text';
 import type { ConversationQuery } from './ConversationSearch';
 import { ORIGIN_LABEL, promptPreview } from './Turn';
 import { count } from './words';
+import type { PluginManifest } from '@goondocks/myco-shared/activity/contract';
+import { useDeclaredPlugins } from '../../hooks/use-plugins';
 import { toolName, usedTools } from '@goondocks/myco-shared/activity/words';
 import { clockWords } from '@goondocks/myco-shared/time-words';
 
-const filterOptions = (author: string, tools: readonly string[]): ReadonlyArray<{ value: TurnFilter; label: string }> => [
+const filterOptions = (plugins: readonly PluginManifest[], author: string, tools: readonly string[]): ReadonlyArray<{ value: TurnFilter; label: string }> => [
   { value: 'you', label: author === 'you' ? 'Your prompts' : 'Prompts' },
   { value: 'key', label: 'Key moments' },
   { value: 'failed', label: 'Failures' },
-  ...tools.map((tool) => ({ value: tool, label: toolName(tool) })),
+  ...tools.map((tool) => ({ value: tool, label: toolName(plugins, tool) })),
   { value: 'all', label: 'Everything' },
 ];
 
@@ -40,6 +42,7 @@ function isBackground(origin: string): boolean {
 }
 
 function OutlineRow({ turn, to, open, replace, showError, agent, learningAgedOut }: { turn: TurnRow; to: string; open: boolean; replace: boolean; showError: boolean; agent: string | null; learningAgedOut: boolean }) {
+  const plugins = useDeclaredPlugins();
   const time = <time dateTime={new Date(turn.createdAt).toISOString()} className="pt-px t-meta tabular-nums text-faint">{clockWords(turn.createdAt)}</time>;
   // A turn no person typed leads with what it was, in the server's words; its card's headline follows.
   const lead = turn.lead ?? null;
@@ -81,7 +84,7 @@ function OutlineRow({ turn, to, open, replace, showError, agent, learningAgedOut
           {turn.origin === 'agent_dispatch' && lead === null && <span>{ORIGIN_LABEL.agent_dispatch}</span>}
           {MARK_WORDS.filter(([mark]) => turn.marks?.[mark] === true).map(([mark, word]) => <span key={mark} className="font-medium text-ink-2">{word}</span>)}
           {turn.failedTools > 0 && <span className="font-medium text-bad">{turn.failedTools.toLocaleString()} failed</span>}
-          {turn.toolRollup != null && usedTools(turn.toolsUsed).map(({ tool, name, count }) => <span key={tool} className="font-semibold text-primary">{name} {count.toLocaleString()}</span>)}
+          {turn.toolRollup != null && usedTools(plugins, turn.toolsUsed).map(({ tool, name, count }) => <span key={tool} className="font-semibold text-primary">{name} {count.toLocaleString()}</span>)}
           {turn.toolCallCount > 0 && <span className="ml-auto">{count(turn.toolCallCount, 'call')}</span>}
         </span>
       </span>
@@ -153,6 +156,7 @@ export interface TurnRailProps {
 /** Search above the filters above the outline of turns; a row or a hit opens its turn. */
 export const TurnRail = forwardRef<HTMLDivElement, TurnRailProps>(function TurnRail({ search, tools, filter, onFilter, order, onOrder, onNewest, outline, found, openId, linkTo, replace, agent, author, learningAgedOut = false, now }, listRef) {
   const { params, draft, query } = search;
+  const plugins = useDeclaredPlugins();
   const searching = query !== '';
   return (
     <div data-turn-rail="" className="flex min-w-0 flex-col gap-s3 lg:sticky lg:top-s3 lg:max-h-[calc(100vh-var(--s-6))]">
@@ -160,7 +164,7 @@ export const TurnRail = forwardRef<HTMLDivElement, TurnRailProps>(function TurnR
         <SearchInput label="Search this session" placeholder="Search what happened in this session" value={draft.text} onChange={(event) => draft.setText(event.target.value)} />
         {draft.text !== '' && <Button variant="ghost" size="sm" onClick={() => { draft.reset(); params.clear(); }}>Clear</Button>}
       </div>
-      <FilterPills label="Show" options={filterOptions(author, tools)} value={searching ? null : filter} onChange={(next) => { if (searching) { draft.reset(); params.clear(); } onFilter(next); }} />
+      <FilterPills label="Show" options={filterOptions(plugins, author, tools)} value={searching ? null : filter} onChange={(next) => { if (searching) { draft.reset(); params.clear(); } onFilter(next); }} />
       <div className="flex shrink-0 items-center justify-between gap-s2 t-meta text-faint">
         {searching
           ? <span aria-live="polite">{found.enabled && !found.isPending ? `${count(found.hits.length, 'turn')}${found.hasMore ? ' so far' : ''} match` : ' '}</span>
@@ -176,7 +180,7 @@ export const TurnRail = forwardRef<HTMLDivElement, TurnRailProps>(function TurnR
         {searching ? <SearchHits found={found} query={query} openId={openId} linkTo={linkTo} replace={replace} agent={agent} now={now} />
           : outline.isPending ? <div className="p-s3"><LoadingState label="Loading the conversation" count={3} /></div>
           : outline.error && outline.rows.length === 0 ? <div className="p-s3"><ErrorState error={outline.error} onRetry={outline.retry} /></div>
-          : outline.rows.length === 0 ? <div className="p-s3"><EmptyState title={EMPTY_FILTER[filter] ?? `No turn in this session used ${toolName(filter)}.`} /></div>
+          : outline.rows.length === 0 ? <div className="p-s3"><EmptyState title={EMPTY_FILTER[filter] ?? `No turn in this session used ${toolName(plugins, filter)}.`} /></div>
           : (
             <>
               {outline.error ? <div className="p-s3"><ErrorState error={outline.error} onRetry={outline.retry} /></div> : null}

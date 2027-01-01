@@ -4,7 +4,8 @@ import { Button, COMPACT_QUERY, EmptyState, ErrorState, LoadingState } from '../
 import { useConversationSearch } from '../../hooks/use-conversation-search';
 import { useMediaQuery } from '../../hooks/use-media-query';
 import { TURN_FILTERS, useNamedTurn, useTurnOutline, type TurnFilter, type TurnOrder, type TurnRow } from '../../hooks/use-sessions';
-import { isTool, usedTools } from '@goondocks/myco-shared/activity/words';
+import { usedTools } from '@goondocks/myco-shared/activity/words';
+import { useDeclaredPlugins } from '../../hooks/use-plugins';
 import { useConversationQuery } from './ConversationSearch';
 import { TurnReader } from './Turn';
 import { TurnRail } from './TurnRail';
@@ -16,7 +17,7 @@ export const TURN_ORDER_KEY = 'order';
 /** A session with fewer typed prompts than this, among other turns, opens on every turn. */
 const FEW_TYPED_PROMPTS = 3;
 
-const asFilter = (value: string | null): TurnFilter | null => value !== null && ((TURN_FILTERS as readonly string[]).includes(value) || isTool(value)) ? value : null;
+const asFilter = (value: string | null, toolsUsed: Readonly<Record<string, number>> = {}): TurnFilter | null => value !== null && ((TURN_FILTERS as readonly string[]).includes(value) || (toolsUsed[value] ?? 0) > 0) ? value : null;
 
 function inFilter(turn: TurnRow, filter: TurnFilter): boolean {
   if (filter === 'you') return turn.origin === 'user';
@@ -56,7 +57,8 @@ export function Conversation({ projectId, sessionId, agent = null, contexts, lea
   const [params, setParams] = useSearchParams();
   const compact = useMediaQuery(COMPACT_QUERY);
   const wanted = params.get('turn');
-  const requested = asFilter(params.get(TURN_FILTER_KEY));
+  const plugins = useDeclaredPlugins();
+  const requested = asFilter(params.get(TURN_FILTER_KEY), toolsUsed);
   const order: TurnOrder = params.get(TURN_ORDER_KEY) === 'asc' ? 'asc' : 'desc';
 
   // The turn the address named when the page opened; the outline stays centred on it until asked to move or filtered anew.
@@ -177,7 +179,7 @@ export function Conversation({ projectId, sessionId, agent = null, contexts, lea
         <TurnRail learningAgedOut={learningAgedOut}
           ref={listRef}
           search={search}
-          tools={usedTools(toolsUsed).map(({ tool }) => tool)}
+          tools={usedTools(plugins, toolsUsed).map(({ tool }) => tool)}
           filter={filter}
           onFilter={setFilter}
           order={order}

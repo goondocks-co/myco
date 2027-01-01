@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'bun:test';
 import type { PluginManifest } from '@goondocks/myco-shared/activity/contract';
+import { MYCO } from '@goondocks/myco-shared/activity/plugins';
 import { mycoCallFields, recognise, recogniseCommand } from '@goondocks/myco-shared/activity/recognise';
 import { toolUses } from '@goondocks/myco-shared/activity/words';
 
 describe('whose call a tool call is', () => {
   it('knows Myco’s own however a harness spells it, with the operation it names', () => {
     for (const name of ['myco_plans', 'myco-myco_plans', 'myco__myco_plans', 'mcp__myco__myco_plans', 'mcp__plugin_myco_myco__myco_plans']) {
-      expect([name, recognise(name, { op: 'list' })]).toEqual([name, { tool: 'myco', action: 'myco_plans', operation: 'list' }]);
+      expect([name, recognise(name, { op: 'list' }, [MYCO])]).toEqual([name, { tool: 'myco', action: 'myco_plans', operation: 'list' }]);
     }
     expect(mycoCallFields('call_mcp_tool', { ServerName: 'myco', ToolName: 'myco_plans', Arguments: { op: 'save' } })).toEqual({ mycoTool: 'myco_plans', mycoOp: 'save' });
     expect(mycoCallFields('mcp__myco__myco_search', '{"query":"x"}')).toEqual({ mycoTool: 'myco_search' });
@@ -14,9 +15,9 @@ describe('whose call a tool call is', () => {
   });
 
   it('takes no other server’s tool for it, whatever its name', () => {
-    for (const name of ['mcp__other__myco_plans', 'mcp__mycology__myco_plans', 'other-myco_plans', 'Bash', 'mcp__myco__other', 'myco_', '']) expect([name, recognise(name, { op: 'list' })]).toEqual([name, null]);
-    expect(recognise('call_mcp_tool', { ServerName: 'other', ToolName: 'myco_plans', Arguments: {} })).toBeNull();
-    expect(recognise('call_mcp_tool', null)).toBeNull();
+    for (const name of ['mcp__other__myco_plans', 'mcp__mycology__myco_plans', 'other-myco_plans', 'Bash', 'mcp__myco__other', 'myco_', '']) expect([name, recognise(name, { op: 'list' }, [MYCO])]).toEqual([name, null]);
+    expect(recognise('call_mcp_tool', { ServerName: 'other', ToolName: 'myco_plans', Arguments: {} }, [MYCO])).toBeNull();
+    expect(recognise('call_mcp_tool', null, [MYCO])).toBeNull();
   });
 
   it('knows a command by its first words, and keeps nothing of one that is not declared', () => {
@@ -46,7 +47,7 @@ describe('whose call a tool call is', () => {
   });
 
   it('tells every action in words, whatever a server calls its tool', () => {
-    const uses = toolUses(['hypha/message', 'hypha/constructor', 'gone/toString'].map((name) => ({ name, count: 1, failed: 0 })));
+    const uses = toolUses([MYCO], ['myco/myco_search', 'myco/constructor', 'gone/toString'].map((name) => ({ name, count: 1, failed: 0 })));
     expect(uses.flatMap(({ actions }) => actions.map(({ words }) => typeof words))).toEqual(['string', 'string', 'string']);
   });
 });

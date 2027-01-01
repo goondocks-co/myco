@@ -49,6 +49,7 @@ import { leaseOperations, openLeasedRepository, type LeaseCaller } from '../core
 import { creditControl, runControls, type ControlAnswer, type ControlledRun, type RunControlName } from '../core/run-controls.js';
 import { RunWriteExpired } from '../core/run-write-store.js';
 import { claimWork, runnerOperations, type RunnerCaller, type WorkOffer } from '../core/runner-operations.js';
+import { pluginsAdministration } from '../core/plugins.js';
 import { telemetryKeyOperations, type TelemetryKeyActor } from '../core/telemetry-key-operations.js';
 import type { ParsedTraces } from '../core/otlp.js';
 import { storeTelemetrySpans, type StoredTelemetry } from '../db/telemetry/ingest.js';
@@ -385,7 +386,7 @@ export function runTool<const N extends RunPortName>(name: N, declaration: Autho
 
 /** What an administrator's tool answers of the server itself: the reads the dashboard's own operations make. */
 const administratorReads = { serverUpdate: serverAdministration.serverUpdate, storage: serverAdministration.storage, decisionState: settingsOperations.decisionState,
-  decisions: (administrator: Parameters<typeof settingsOperations.decisions>[0]) => settingsOperations.decisions(administrator, { use: null, before: null }), agents: agentsAdministration.agents };
+  decisions: (administrator: Parameters<typeof settingsOperations.decisions>[0]) => settingsOperations.decisions(administrator, { use: null, before: null }), agents: agentsAdministration.agents, plugins: pluginsAdministration.plugins };
 type AdministratorRead = keyof typeof administratorReads;
 
 /** What needs the member who asks: for an administrator what is open on the server, for anyone else on their own machines. Its call names a Project the caller may see, which the answer is not about. */
@@ -674,6 +675,9 @@ export const administerSecrets = administers<typeof dashboardPolicies.keys, type
 /** The same for the one list of who does Myco's work, its logins and their tests. */
 export const administerAgents = administers<typeof dashboardPolicies.keys, typeof agentsAdministration>(dashboardPolicies.keys, agentsAdministration);
 
+/** The same for its plugins. */
+export const administerPlugins = administers<typeof dashboardPolicies.settings, typeof pluginsAdministration>(dashboardPolicies.settings, pluginsAdministration);
+
 /** The same for its recovery producer. */
 export const administerBackups = administers<typeof dashboardPolicies.backups, typeof recoveryAdministration>(dashboardPolicies.backups, recoveryAdministration);
 
@@ -741,6 +745,7 @@ const summaryPolicies = {
   kpis: dashboardPolicies.measures,
   presence: dashboardPolicies.ownFacts,
   sharing: dashboardPolicies.ownFacts,
+  plugins: dashboardPolicies.ownFacts,
   fleet: dashboardPolicies.fleet,
   removedRunners: dashboardPolicies.fleet,
   runnerRuns: dashboardPolicies.fleet,

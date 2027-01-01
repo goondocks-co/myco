@@ -4,6 +4,7 @@ import type { SessionFamily } from '@goondocks/myco-shared/session-family';
 import { MEMBER_ID, type ParityScenario, type ParityTarget } from '../harness.ts';
 import { enterProjects } from '../clients/identity.ts';
 import { createProject, event, mcp, mcpRefusal, owner, untilPublished, type RouteTarget } from '../clients/requests.ts';
+import { HYPHA } from '../../helpers/plugins.ts';
 import { asMember, linkedMember } from '../clients/runs.ts';
 import { telemetryTrace } from '../../myco-server/helpers/telemetry.ts';
 
@@ -86,10 +87,12 @@ export const sessionFamilyParity: ParityScenario = {
     }
 
     // Work given through another tool: the call that gave it and the start of the session it was given to name one value.
+    const plugins = (await owner(target, '/api/plugins')).body;
+    expect((await owner(target, '/api/plugins', { method: 'PUT', body: JSON.stringify({ manifest: JSON.stringify(HYPHA), replaces: null, revision: plugins.revision }) })).status).toBe(200);
     const uid = `${crypto.randomUUID()}/T-1`;
     await start('asked', stamp + 11);
     await event(target, id('asked'), 'tool.use', { toolCallId: crypto.randomUUID(), toolName: 'mcp__hypha__create_task', input: {}, output: JSON.stringify({ task: { uid, ask: 'Count the shelves' } }), success: true }, stamp + 11);
-    await start('host', stamp + 12, { startedWith: startedWith({ BAGGAGE: `hypha.task=${encodeURIComponent(uid)}` }) });
+    await start('host', stamp + 12, { startedWith: startedWith({ BAGGAGE: `hypha.task=${encodeURIComponent(uid)}` }, ['hypha.task']) });
     await untilPublished(target, async () => (await route(target, ownerHeaders, id('asked'))).workedWith?.rows ?? [], (rows) => rows.length > 0);
     for (const [name, other, given] of [['asked', 'host', true], ['host', 'asked', false]] as const) {
       const told = await route(target, ownerHeaders, id(name));

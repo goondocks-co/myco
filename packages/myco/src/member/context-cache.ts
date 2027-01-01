@@ -39,6 +39,8 @@ export interface ProjectContextCache {
   /** The features the Deployment named on its last answer; none until one names any. */
   features: CachedFeature[];
   featuresAt?: number;
+  /** The members of `BAGGAGE` a session's start is to carry, as the Deployment last named them. */
+  startedWith: string[];
   blocks: Partial<Record<SessionBlockKind, CachedBlock>>;
 }
 
@@ -72,7 +74,7 @@ function sessionContextPath(spoolDir: string, sessionId: string): string {
   return path.join(contextDir(spoolDir), `${sessionId}.json`);
 }
 
-const emptyProject = (): ProjectContextCache => ({ version: CACHE_VERSION, features: [], blocks: {} });
+const emptyProject = (): ProjectContextCache => ({ version: CACHE_VERSION, features: [], startedWith: [], blocks: {} });
 
 function readCache<T extends { version: number }>(file: string): T | null {
   if (!fs.existsSync(file)) return null;
@@ -90,6 +92,7 @@ export function readProjectContext(spoolDir: string, options: { strict?: boolean
     version: CACHE_VERSION,
     features: cachedDeploymentFeatures(Array.isArray(cached.features) ? cached.features.join(',') : ''),
     ...(typeof cached.featuresAt === 'number' ? { featuresAt: cached.featuresAt } : {}),
+    startedWith: isFeatureList(cached.startedWith) ? cached.startedWith : [],
     blocks: cached.blocks !== null && typeof cached.blocks === 'object' ? cached.blocks : {},
   };
 }
