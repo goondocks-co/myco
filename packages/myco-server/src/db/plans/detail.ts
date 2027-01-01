@@ -3,7 +3,7 @@ import { registeredObjectKeySql } from '../storage/registered-object-key.js';
 import { processedResourceProofSql } from '../processed-resources.js';
 import { notTombstonedSql } from '../session-read-model.js';
 import { first, read, rows, write } from '../index.js';
-import { PAST_PLAN_STATUSES, supersededColumnsSql } from './resolution.js';
+import { statusEditSql, supersededColumnsSql } from './resolution.js';
 
 /** One plan in full: its body, the object key of a body spilled to a blob once its processing is proven, and its stored progress. */
 export interface PlanDetailRow {
@@ -65,8 +65,7 @@ export async function planInSession(db: RelationalStore, projectId: string, sess
  */
 const SET_STATUS = write<[status: string, by: string, now: number, project: string, plan: string], { plan_key: string }>({ name: 'planStatus.set',
   sql: `UPDATE plans SET status=?1,updated_by=?2,updated_at=MAX(updated_at+1,?3),
-      resolved_at=CASE WHEN ?1 IN (${PAST_PLAN_STATUSES.map(status => `'${status}'`).join(',')}) THEN MAX(updated_at+1,?3) END,
-      resolution_note=NULL,superseded_by=NULL,outcome_refs=NULL
+      ${statusEditSql('?1', 'MAX(updated_at+1,?3)').map(([column, value]) => `${column}=${value}`).join(',')}
     WHERE project_id=?4 AND plan_key=?5 AND status<>?1 AND ${notTombstonedSql('plans')} RETURNING plan_key` });
 
 /** True when the edit changed the plan's status. */

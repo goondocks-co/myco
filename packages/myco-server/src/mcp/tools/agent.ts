@@ -7,7 +7,7 @@ import { redactSecrets } from '@goondocks/myco-shared/redact-secrets';
 import { RunBodyUnavailable, RunNotFound, listReportsWithBodies, runInstructionBody } from '../../db/runs/bodies.js';
 import { decodeCursor } from '../../read/scope.js';
 import { getRunDetail, listRunRefusals, listRuns } from '../../read/runs.js';
-import { failure } from '../context.js';
+import { failure, limitRefusal } from '../context.js';
 import type { ToolReader } from '../../auth/operation-handler.js';
 import { snake } from '../shape.js';
 import type { ToolInput } from '../validate.js';
@@ -41,7 +41,9 @@ export async function handleAgent(input: ToolInput, { db, key, viewer, content }
     }
   }
 
-  const cursor = str(input.cursor);
+  const limited = limitRefusal(input.limit);
+  if (limited !== null) return { ...failure(limited), op };
+  const cursor = input.cursor as string | undefined;
   if (cursor !== undefined && decodeCursor(cursor) === null) return { ...failure('Invalid cursor; call myco_agent with op runs and no cursor to start again.'), op };
   const page = await listRuns(db, key, viewer, { cursor, task: str(input.task), agentId: str(input.agent_id), limit: typeof input.limit === 'number' ? input.limit : 50 });
   return { ok: true, op, data: { runs: snake(page.rows), cursor: page.cursor } };

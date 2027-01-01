@@ -24,6 +24,7 @@ import type { ProtocolAdmission, ToolDecisions } from '../auth/authorization.js'
 import type { ServerEnv } from '../core/adapters.js';
 import type { RunCallFailure } from '../db/runs/evidence.js';
 import { taskTools } from '../core/task-catalogue.js';
+import { MAX_PAGE } from '../read/scope.js';
 import { runAllowlist, type RunAllowlist } from './run-allowlist.js';
 
 interface MemberPrincipal {
@@ -67,6 +68,10 @@ export interface ToolFailure {
 }
 
 export const failure = (error: string): ToolFailure => ({ ok: false, error });
+
+/** Why a list cannot be read with this `limit`, or null when it can: one it would not keep to is refused, never replaced by the default. */
+export const limitRefusal = (limit: unknown): string | null => typeof limit !== 'number' || (limit >= 1 && limit <= MAX_PAGE) ? null
+  : `limit ${limit} is outside 1–${MAX_PAGE}; nothing was read. Repeat the call with a limit in that range, or none.`;
 
 /** The run's surface is its task's declared tools mapped onto MCP; a dry run keeps the reads and loses every write. */
 export function protocolContext(env: ProtocolContext['env'], { principal, decisions }: ProtocolAdmission,

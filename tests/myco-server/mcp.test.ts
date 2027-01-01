@@ -285,6 +285,18 @@ describe('POST /mcp', () => {
     for (const [name, op] of [['myco_sessions', 'get'], ['myco_agent', 'run']] as const) expect(await read(name, { op, id: 'theirs' }), name).toEqual(await read(name, { op, id: 'never' }));
   });
 
+  it('refuses a list it cannot read as asked, and never answers it with a wider one', async () => {
+    const { call, t1 } = await setup();
+    for (const [name, op, wrong] of [
+      ['myco_sessions', 'list', { since: 'last tuesday' }], ['myco_sessions', 'list', { since: '' }],
+      ['myco_sessions', 'list', { since: '2027-02-30T00:00:00Z' }], ['myco_sessions', 'list', { plan: 'missing', cursor: '' }],
+      ...(['myco_sessions', 'myco_agent'] as const).flatMap((tool) => [{ limit: 0 }, { limit: 201 }, { cursor: '' }].map((args) => [tool, tool === 'myco_agent' ? 'runs' : 'list', args] as const)),
+    ] as const) {
+      const { result } = await call(t1.token, name, { op, ...wrong });
+      expect([name, wrong, result.ok, typeof result.error]).toEqual([name, wrong, false, 'string']);
+    }
+  });
+
   it('previews what the prompt hook attaches for the same text, with a stored key masked for both', async () => {
     const { db, sqlite, serverEnv, t1, now } = await setup();
     turnOnGatedCapabilities(sqlite, ['proj_1']);

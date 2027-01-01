@@ -8,7 +8,7 @@ import { schemaSqlite, schemaD1Root } from './helpers/schema-template.js';
 import { issueMemberToken } from './helpers/member-token.js';
 import { changingAtStatement } from './helpers/store-faults.js';
 
-it('a title-only save retains a concurrent administrator status, on native SQLite and D1', async () => {
+it('a save changes a plan’s status, and what resolved it, only when it names another one, on native SQLite and D1', async () => {
   const sqlite = schemaSqlite();
   const mf = new Miniflare(convertV4MiniflareOptions({ modules: true, script: 'export default { fetch() { return new Response(null); } }',
     compatibilityDate: '2026-08-01', d1Databases: ['DB'], resourcePersistencePath: await schemaD1Root() }));
@@ -31,6 +31,12 @@ it('a title-only save retains a concurrent administrator status, on native SQLit
       expect(updated.ok && { title: updated.row.title, status: updated.row.status }).toEqual({ title: 'New', status: 'completed' });
       const explicit = await savePlan(env, member, scope, { id: created.row.planKey, sessionId: 's', status: 'in_progress' }, 201);
       expect(explicit.ok && explicit.row.status).toBe('in_progress');
+      // What curation said of an abandoned plan goes with a change of status, whatever else the save changes; a save that keeps the status keeps it.
+      await db.prepare("UPDATE plans SET status='abandoned',resolved_at=300,resolution_note='Dropped with the old design',superseded_by='plan_2',outcome_refs='[]',updated_at=300 WHERE project_id='proj_1'").run();
+      const kept = await savePlan(env, member, scope, { id: created.row.planKey, sessionId: 's', title: 'Newer', status: 'abandoned' }, 400);
+      expect(kept.ok && kept.row.resolution).toMatchObject({ note: 'Dropped with the old design', supersededBy: 'plan_2', resolvedAt: 300 });
+      const done = await savePlan(env, member, scope, { id: created.row.planKey, sessionId: 's', title: 'Newest', status: 'completed' }, 500);
+      expect(done.ok && done.row.resolution).toMatchObject({ note: null, supersededBy: null, resolvedAt: 500 });
     }
   } finally { sqlite.close(); await mf.dispose(); }
 });
