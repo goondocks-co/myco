@@ -1,3 +1,4 @@
+import { actionWords } from '@goondocks/myco-shared/activity/words';
 import { sessionEvidence } from '@myco-server-worker/read/session-evidence.js';
 /**
  * Sessions: the table across every project and within one, and a session's
@@ -61,7 +62,7 @@ const session = (over: Record<string, unknown> = {}) => withLiveUntil({
 });
 const withLiveUntil = <T extends { endedAt: unknown; lastReceivedAt: unknown }>(row: T) => ({ liveUntil: row.endedAt === null ? (row.lastReceivedAt as number) + IDLE_CLOSE : null, lastActiveAt: row.lastReceivedAt, ...row });
 const page = (rows: unknown[], cursor: string | null = null) => Response.json({ rows, cursor });
-const counts = { prompts: 1, userPrompts: 1, mycoCalls: 0, toolCalls: 3, failedTools: 0, responses: 1, plans: 0, attachments: 2 };
+const counts = { prompts: 1, userPrompts: 1, mycoCalls: 0, toolsUsed: {}, toolCalls: 3, failedTools: 0, responses: 1, plans: 0, attachments: 2 };
 const NO_OUTCOME = { runs: [], spores: { total: 0, items: [] } };
 const DELETABLE = { by: 'you', contents: { subagents: 1, plans: 0, attachments: 2, spores: 3 } };
 const detail = (over: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) =>
@@ -70,7 +71,7 @@ const detail = (over: Record<string, unknown> = {}, extra: Record<string, unknow
 const turn = (over: Record<string, unknown> = {}) => ({
   promptId: P1, origin: 'user', promptKind: null, threadLabel: null, preview: 'Please rename the project card', textChars: 30, blobKey: null,
   createdAt: NOW - 3000, toolCallCount: 1, responseCount: 1, childCount: 0, planCount: 0, attachmentCount: 0,
-  headline: null, signal: null, marks: null, failedTools: 0, mycoCalls: 0, toolRollup: null, lead: null, ...over,
+  headline: null, signal: null, marks: null, failedTools: 0, mycoCalls: 0, toolsUsed: {}, toolRollup: null, lead: null, ...over,
 });
 
 const originalFetch = globalThis.fetch;
@@ -252,7 +253,7 @@ describe('the session reading page', () => {
       children: [{ prompt: { promptId: P4, origin: 'user', promptKind: null, parentPromptId: P3, threadLabel: 'reviewer', text: 'steer it left', blobKey: null, createdAt: NOW - 900 }, responses: [{ responseId: 'r2', promptId: P4, text: 'steered', blobKey: null, createdAt: NOW - 800, orderedAt: NOW - 800 }], toolCallCount: 0 }],
     }),
     [`/api/projects/x/sessions/s1/turns/${P1}/tool-calls?limit=200`]: () => page([
-      { toolCallId: 't1', promptId: P1, toolName: 'Write', mycoTool: null, mycoOp: null, inputPreview: 'x'.repeat(20), inputBytes: 190_000, inputTruncated: true, inputBlobKey: null, outputPreview: 'wrote it', outputBlobKey: null, success: false, outcome: 'failed', errorMessage: 'disk full', durationMs: 42, filesAffected: '["/repo/a.ts"]', createdAt: NOW - 2000, orderedAt: NOW - 2000 },
+      { toolCallId: 't1', promptId: P1, toolName: 'Write', mycoTool: null, mycoOp: null, actions: [], inputPreview: 'x'.repeat(20), inputBytes: 190_000, inputTruncated: true, inputBlobKey: null, outputPreview: 'wrote it', outputBlobKey: null, success: false, outcome: 'failed', errorMessage: 'disk full', durationMs: 42, filesAffected: '["/repo/a.ts"]', createdAt: NOW - 2000, orderedAt: NOW - 2000 },
     ]),
     '/api/projects/x/sessions/s1/plans': () => page([]),
     '/api/projects/x/sessions/s1/family': () => Response.json(FAMILY),
@@ -284,6 +285,25 @@ describe('the session reading page', () => {
     };
     return { transcript: primary, transcripts: [primary], segments };
   };
+
+  it('tells what each declared tool was used for and counts the rest by tool, and opens the turns that used one', async () => {
+    const used = { myco: 2, routr: 3 };
+    const row = turn({ toolCallCount: 9, mycoCalls: 2, toolsUsed: used, toolRollup: { tools: [{ name: 'Bash', count: 5 }, { name: 'mcp__myco__myco_search', count: 2 }, { name: 'Read', count: 2 }],
+      myco: [{ name: 'myco_search', count: 2, failed: 0 }], actions: [{ name: 'routr/launch', count: 1, failed: 0 }, { name: 'routr/wait', count: 2, failed: 1 }], told: { Bash: 3 }, firstError: null, filesEdited: 0, lastRecordAt: NOW } });
+    const { requested } = server({ ...routes({
+      '/api/projects/x/sessions/s1': () => detail({}, { counts: { ...counts, mycoCalls: 2, toolsUsed: used } }),
+      '/api/projects/x/sessions/s1/turns?origins=user&limit=200&order=desc': () => page([row]),
+    }), '/api/projects/x/sessions/s1/turns': (_init, url) => page(url?.searchParams.get('filter') === 'routr' ? [row] : []) });
+    mount('/p/x/sessions/s1');
+    const use = await screen.findByTestId('tool-use');
+    const chips = (tool: string) => [...use.querySelectorAll(`[data-tool-use="${tool}"] li`)].map((chip) => chip.textContent);
+    expect(chips('myco')).toEqual([`${actionWords('myco/myco_search')} ×2`]);
+    expect(chips('routr')).toEqual([`${actionWords('routr/wait')} ×2, 1 failed`, actionWords('routr/launch')]);
+    expect(within(use).getByTestId('other-calls').textContent).toContain('Bash 2 · Read 2');
+    fireEvent.click(document.querySelector('[data-session-counts] [data-tool="routr"]')!);
+    await waitFor(() => expect(requested.some((path) => path.includes('/turns?') && path.includes('filter=routr'))).toBe(true));
+    expect(await screen.findByTestId(`row-${P1}`)).toBeTruthy();
+  });
 
   it('links each related session to its page in its own Project, and names that Project where it is another one', async () => {
     server(routes());

@@ -48,6 +48,7 @@ const settleRollups = write<Keyed>({ name: 'turnStatistics.settleRollups', sql: 
       'myco',json((SELECT json_group_array(json_object('name',name,'count',n,'failed',failed)) FROM (${top('myco', 'name,n,failed')}))),
       'actions',json((SELECT json_group_array(json_object('name',name,'count',n,'failed',failed)) FROM (SELECT name,n,failed FROM session_turn_entries e
         WHERE ${MATCH} AND e.kind='action' ORDER BY e.n DESC,e.name LIMIT ${ROLLUP_TOOLS}))),
+      'told',json(COALESCE(json_extract(p.tool_state,'$.told'),'{}')),
       'firstError',(SELECT text FROM session_turn_entries e INDEXED BY idx_session_turn_entries_error
         WHERE ${MATCH} AND e.kind='error' ORDER BY e.at,e.name LIMIT 1),
       'filesEdited',(SELECT files FROM session_turn_totals t WHERE t.project_id=p.project_id AND t.session_id=p.session_id AND t.generation=p.generation AND t.owner=p.prompt_id),

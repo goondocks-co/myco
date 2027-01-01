@@ -121,6 +121,8 @@ export interface ToolCallRow {
   toolName: string;
   mycoTool: string | null;
   mycoOp: string | null;
+  /** What it did with declared tools, as `<tool>/<action>`. */
+  actions: string[];
   inputPreview: string | null;
   inputBytes: number | null;
   inputTruncated: boolean;
@@ -290,6 +292,8 @@ export interface ToolRollup {
   myco: Array<{ name: string; count: number; failed: number }>;
   /** What was done with declared tools beside calls of Myco's own, as `<tool>/<action>`. */
   actions?: Array<{ name: string; count: number; failed: number }>;
+  /** How many calls of each tool the harness names were those actions. */
+  told?: Record<string, number>;
   firstError: string | null;
   filesEdited: number;
   lastRecordAt: number | null;
@@ -471,9 +475,10 @@ export function useTurns(projectId: string, sessionId: string, origins: readonly
   return usePaged<TurnRow>(['turns', projectId, sessionId, named], `${project(projectId)}/sessions/${seg(sessionId)}/turns?origins=${encodeURIComponent(named)}&limit=${TURN_PAGE}&order=desc`, { freshness: 'still' });
 }
 
-/** What the conversation's outline can list: a person's prompts, the key moments, the turns with failures or Myco calls, or every turn. */
-export const TURN_FILTERS = ['you', 'key', 'failed', 'myco', 'all'] as const;
-export type TurnFilter = (typeof TURN_FILTERS)[number];
+/** What the conversation's outline can list: a person's prompts, the key moments, the turns with failures, or every turn. */
+export const TURN_FILTERS = ['you', 'key', 'failed', 'all'] as const;
+/** One of those, or the id of a declared tool: the turns that used it. */
+export type TurnFilter = (typeof TURN_FILTERS)[number] | (string & {});
 
 export type TurnOrder = 'asc' | 'desc';
 
@@ -785,6 +790,8 @@ export interface ToolSummary {
   /** How many files those calls named, edited or not. */
   filesNamed: number;
   myco: { tool: string; op: string | null; count: number; failed: number }[];
+  /** What was done with every declared tool, Myco's own among them, as `<tool>/<action>`. */
+  actions: { name: string; count: number; failed: number }[];
 }
 export interface PromptAnswer {
   id: string; createdAt: number; outcome: string; contextChars: number;

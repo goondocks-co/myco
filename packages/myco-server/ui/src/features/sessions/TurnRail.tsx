@@ -10,21 +10,21 @@ import { isMechanical } from './card-text';
 import type { ConversationQuery } from './ConversationSearch';
 import { ORIGIN_LABEL, promptPreview } from './Turn';
 import { count } from './words';
+import { toolName, usedTools } from '@goondocks/myco-shared/activity/words';
 import { clockWords } from '@goondocks/myco-shared/time-words';
 
-const filterOptions = (author: string): ReadonlyArray<{ value: TurnFilter; label: string }> => [
+const filterOptions = (author: string, tools: readonly string[]): ReadonlyArray<{ value: TurnFilter; label: string }> => [
   { value: 'you', label: author === 'you' ? 'Your prompts' : 'Prompts' },
   { value: 'key', label: 'Key moments' },
   { value: 'failed', label: 'Failures' },
-  { value: 'myco', label: 'Myco' },
+  ...tools.map((tool) => ({ value: tool, label: toolName(tool) })),
   { value: 'all', label: 'Everything' },
 ];
 
-const EMPTY_FILTER: Readonly<Record<TurnFilter, string>> = {
+const EMPTY_FILTER: Readonly<Record<string, string>> = {
   you: 'No prompts a person typed. Everything shows what ran.',
   key: 'No key moments in this session yet.',
   failed: 'No tool call failed in this session.',
-  myco: 'No Myco tool calls in this session.',
   all: 'Nothing captured in this session yet.',
 };
 
@@ -81,7 +81,7 @@ function OutlineRow({ turn, to, open, replace, showError, agent, learningAgedOut
           {turn.origin === 'agent_dispatch' && lead === null && <span>{ORIGIN_LABEL.agent_dispatch}</span>}
           {MARK_WORDS.filter(([mark]) => turn.marks?.[mark] === true).map(([mark, word]) => <span key={mark} className="font-medium text-ink-2">{word}</span>)}
           {turn.failedTools > 0 && <span className="font-medium text-bad">{turn.failedTools.toLocaleString()} failed</span>}
-          {turn.toolRollup != null && turn.mycoCalls > 0 && <span className="font-semibold text-primary">Myco {turn.mycoCalls.toLocaleString()}</span>}
+          {turn.toolRollup != null && usedTools(turn.toolsUsed).map((tool) => <span key={tool} className="font-semibold text-primary">{toolName(tool)} {turn.toolsUsed[tool]!.toLocaleString()}</span>)}
           {turn.toolCallCount > 0 && <span className="ml-auto">{count(turn.toolCallCount, 'call')}</span>}
         </span>
       </span>
@@ -130,6 +130,8 @@ function Outline({ rows, now, children }: { rows: readonly TurnRow[]; now: numbe
 export interface TurnRailProps {
   learningAgedOut?: boolean;
   search: ConversationQuery;
+  /** The declared tools the session used. */
+  tools: readonly string[];
   filter: TurnFilter;
   onFilter: (filter: TurnFilter) => void;
   order: TurnOrder;
@@ -149,7 +151,7 @@ export interface TurnRailProps {
 }
 
 /** Search above the filters above the outline of turns; a row or a hit opens its turn. */
-export const TurnRail = forwardRef<HTMLDivElement, TurnRailProps>(function TurnRail({ search, filter, onFilter, order, onOrder, onNewest, outline, found, openId, linkTo, replace, agent, author, learningAgedOut = false, now }, listRef) {
+export const TurnRail = forwardRef<HTMLDivElement, TurnRailProps>(function TurnRail({ search, tools, filter, onFilter, order, onOrder, onNewest, outline, found, openId, linkTo, replace, agent, author, learningAgedOut = false, now }, listRef) {
   const { params, draft, query } = search;
   const searching = query !== '';
   return (
@@ -158,7 +160,7 @@ export const TurnRail = forwardRef<HTMLDivElement, TurnRailProps>(function TurnR
         <SearchInput label="Search this session" placeholder="Search what happened in this session" value={draft.text} onChange={(event) => draft.setText(event.target.value)} />
         {draft.text !== '' && <Button variant="ghost" size="sm" onClick={() => { draft.reset(); params.clear(); }}>Clear</Button>}
       </div>
-      <FilterPills label="Show" options={filterOptions(author)} value={searching ? null : filter} onChange={(next) => { if (searching) { draft.reset(); params.clear(); } onFilter(next); }} />
+      <FilterPills label="Show" options={filterOptions(author, tools)} value={searching ? null : filter} onChange={(next) => { if (searching) { draft.reset(); params.clear(); } onFilter(next); }} />
       <div className="flex shrink-0 items-center justify-between gap-s2 t-meta text-faint">
         {searching
           ? <span aria-live="polite">{found.enabled && !found.isPending ? `${count(found.hits.length, 'turn')}${found.hasMore ? ' so far' : ''} match` : ' '}</span>
@@ -174,7 +176,7 @@ export const TurnRail = forwardRef<HTMLDivElement, TurnRailProps>(function TurnR
         {searching ? <SearchHits found={found} query={query} openId={openId} linkTo={linkTo} replace={replace} agent={agent} now={now} />
           : outline.isPending ? <div className="p-s3"><LoadingState label="Loading the conversation" count={3} /></div>
           : outline.error && outline.rows.length === 0 ? <div className="p-s3"><ErrorState error={outline.error} onRetry={outline.retry} /></div>
-          : outline.rows.length === 0 ? <div className="p-s3"><EmptyState title={EMPTY_FILTER[filter]} /></div>
+          : outline.rows.length === 0 ? <div className="p-s3"><EmptyState title={EMPTY_FILTER[filter] ?? `No turn in this session used ${toolName(filter)}.`} /></div>
           : (
             <>
               {outline.error ? <div className="p-s3"><ErrorState error={outline.error} onRetry={outline.retry} /></div> : null}
