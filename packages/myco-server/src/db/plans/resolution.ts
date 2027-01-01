@@ -7,7 +7,7 @@ import { first, read, readSet, write } from '../index.js';
  * How a plan is resolved: its status, and beside it what resolved it — a note naming what landed, why it was dropped or
  * what is still pending, when it was resolved, the plan that superseded it, and the evidence the decision cited. Plan
  * curation reads stale live plans as one bounded page and writes one decision per plan, bound to the revision it read;
- * a status edit from the plans board replaces a curated resolution.
+ * a change of status by a person or an agent replaces a curated resolution.
  */
 
 /** The statuses of a plan still being worked: the ones injection serves and curation reviews. */
@@ -18,6 +18,10 @@ export const PAST_PLAN_STATUSES = pastPlan.values;
 export const DEFAULT_SEARCH_PLAN_SQL = defaultSearchPlan.values.map(value => `'${value}'`).join(',');
 const LIVE = LIVE_PLAN_STATUSES.map((status) => `'${status}'`).join(',');
 const PAST = PAST_PLAN_STATUSES.map((status) => `'${status}'`).join(',');
+
+/** What a person's or an agent's change of a plan's status leaves of its resolution: a past status is resolved at the edit, with nothing said about why; a live one is not. */
+export const statusEditSql = (status: string, at: string): readonly (readonly [column: string, value: string])[] =>
+  [['resolved_at', `CASE WHEN ${status} IN (${PAST}) THEN ${at} END`], ['resolution_note', 'NULL'], ['superseded_by', 'NULL'], ['outcome_refs', 'NULL']];
 
 /** Whether the plan aliased `p` is past and carries the instant it was resolved. */
 export const planResolvedSql = (p: string): string => `${p}.status IN (${PAST}) AND ${p}.resolved_at IS NOT NULL`;

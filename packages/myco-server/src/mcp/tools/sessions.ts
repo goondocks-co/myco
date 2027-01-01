@@ -20,7 +20,7 @@ import {
   sessions_listSessionSummaries as listSessionSummaries,
   type sessions_SessionRow as SessionRow,
 } from '../../read/catalog/sessions.js';
-import { failure } from '../context.js';
+import { failure, limitRefusal } from '../context.js';
 import type { ToolReader } from '../../auth/operation-handler.js';
 import { FAMILY_COLLECTION, FAMILY_REFUSALS, type RelatedSession } from '../../read/lineage.js';
 import type { ToolInput } from '../validate.js';
@@ -74,6 +74,8 @@ type SessionReader = Pick<ToolReader, 'db' | 'key' | 'readable' | 'now' | 'grant
 
 async function sessions(input: ToolInput, { db, key, readable, now, grant, content, family: familyOf }: SessionReader): Promise<unknown> {
   const op = input.op ?? 'list';
+  const limited = limitRefusal(input.limit);
+  if (limited !== null) return failure(limited);
   if (grant && (input.prompt_id !== undefined || input.collection !== undefined)) {
     const id = str(input.id);
     const next = id === undefined ? { op: 'list' } : { op: 'get', id };
@@ -86,7 +88,7 @@ async function sessions(input: ToolInput, { db, key, readable, now, grant, conte
     const row = await getSession(db, key, id, now, await sessionQuietBefore({ db }, now), readable);
     if (row === null) return failure('Session not found');
     const promptId = str(input.prompt_id);
-    const cursor = str(input.cursor);
+    const cursor = input.cursor as string | undefined;
     if (promptId === undefined && str(input.collection) === FAMILY_COLLECTION) {
       // The page's family route is the same read with the same arguments.
       const family = await familyOf(id, { of: str(input.of), cursor, limit: typeof input.limit === 'number' ? input.limit : undefined,
@@ -122,18 +124,19 @@ async function sessions(input: ToolInput, { db, key, readable, now, grant, conte
   }
   const since = str(input.since);
   const sinceMs = since === undefined ? undefined : Date.parse(since);
+  if (input.since !== undefined && (sinceMs === undefined || Number.isNaN(sinceMs))) return failure('since must be an ISO timestamp, such as 2027-01-31T09:00:00Z; nothing was read.');
   const status = str(input.status);
   const state = status === 'active' ? 'open' : status === 'completed' ? 'ended' : undefined;
   if (status !== undefined && state === undefined) return failure('status must be active or completed');
 
-  const cursor = str(input.cursor);
+  const cursor = input.cursor as string | undefined;
   if (cursor !== undefined && decodeCursor(cursor) === null) return failure('Invalid cursor; call myco_sessions with op list and no cursor to start again.');
   const page = await listSessionSummaries(db, key, {
     readable,
     limit: typeof input.limit === 'number' ? input.limit : DEFAULT_LIMIT,
     cursor,
     branch: str(input.branch),
-    since: sinceMs === undefined || Number.isNaN(sinceMs) ? undefined : sinceMs,
+    since: sinceMs,
     state,
     member: str(input.user),
     sessionId,

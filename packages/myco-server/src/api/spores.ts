@@ -47,6 +47,8 @@ export const handleResolveSpore = sporeOperation(async (machine, request) => {
  * One page of the Project's spores by structured filters, newest first, continued by `cursor`. A text match is a search
  * (`/api/search`), and offset paging is retired: either is refused with the request to make instead.
  */
+const CURSOR_NOT_ANSWERED = refusal('cursor is not one this list answered; nothing was read. Request the first page again without a cursor', 'invalid_field');
+
 export const handleListSpores = machineOperation(dashboardPolicies.machineSpores, async (machine, request) => {
   if (request.form !== 'object') return machine.refuse(BAD_BODY);
   const { db, projectId } = machine, body = request.fields;
@@ -57,6 +59,7 @@ export const handleListSpores = machineOperation(dashboardPolicies.machineSpores
       ...sporeListWindow({ since: int(body.since) }), unsupported }), 'invalid_field'));
   }
   if (body.offset !== undefined) return machine.refuse(refusal('offset paging is retired; nothing was read. Send the cursor the previous page answered as cursor', 'invalid_field'));
+  if (body.cursor != null && str(body.cursor, 512) === null) return machine.refuse(CURSOR_NOT_ANSWERED);
   const scope = { projectId };
   const options = {
     agentId: str(body.agentId) ?? undefined,
@@ -71,7 +74,7 @@ export const handleListSpores = machineOperation(dashboardPolicies.machineSpores
     cursor: str(body.cursor, 512) ?? undefined,
   };
   const listed = await listSporePage(db, scope, options);
-  if (listed === null) return machine.refuse(refusal('cursor is not one this list answered; nothing was read. Request the first page again without a cursor', 'invalid_field'));
+  if (listed === null) return machine.refuse(CURSOR_NOT_ANSWERED);
   const { rows, ...page } = listed;
   return Response.json({ persisted: true, spores: rows, ...page, maxLimit: MAX_SPORE_LIMIT });
 });
