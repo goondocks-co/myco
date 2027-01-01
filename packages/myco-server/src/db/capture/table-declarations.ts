@@ -38,7 +38,7 @@ export const CAPTURE_TABLES: readonly TableDeclaration[] = [
     table: 'sessions', owner: 'db/capture/event-write.ts', key: ['project_id', 'session_id'],
     nature: 'primary', scope: { kind: 'project' },
     sessionReferences: [
-      { column: 'session_id', handled: { kind: 'redact', columns: { title: null, summary: null, titled_at: null, titled_by: null, parent_session_id: null, parent_reason: null, launch_parent_session_id: null }, at: 'acceptance' } },
+      { column: 'session_id', handled: { kind: 'keep', reason: 'A deleted session keeps its row, without what sessionDeletion clears, so its id is not captured again.' } },
       // A child's start names the session that started it or that it continues. That is the child's own fact, and
       // the family projection answers a deleted lead with the same marker as one never captured, naming nothing.
       { column: 'parent_session_id', handled: { kind: 'keep', reason: "the child's own start fact; the family projection never names a deleted session" } },

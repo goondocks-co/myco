@@ -11,7 +11,10 @@ another agent does not already do.
 1. **Manifest**: `packages/myco/src/symbionts/manifests/<agent>.yaml`. Start from the closest agent's. It names where
    the agent keeps its settings and transcripts, which fields its hooks send, and what its transcript can show. The
    schema in `symbionts/manifest-schema.ts` describes each field and refuses an unknown one.
-2. **Templates**: `symbionts/templates/<agent>/hooks.json` and, where it takes one, its MCP entry.
+2. **Templates**, in `symbionts/templates/<agent>/`: `hooks.json` for an agent that runs commands as hooks, or a
+   plugin file for one that loads plugins (`hooksFormat: plugin-file`, and `hooksTemplateFile` unless it is called
+   `plugin.ts`). Where the agent takes one, its MCP entry as well. Without the plugin file,
+   capture is not installed.
 3. **Generate**: `npm run codegen -w @goondocks/myco`. Everything named `*.generated.ts` comes from the manifests.
 4. **Adapter**: only for an agent whose hook input or transcript location the manifest cannot express. Write it in
    `symbionts/<agent>.ts` and list it in `symbionts/registry.ts`.
@@ -41,9 +44,10 @@ A captured field is one more fact on an event a machine sends, such as the sessi
    are not masked, and nothing fails.
 4. **The server keeps it**: a column in a [schema step](contributor-rules.md#schema-steps), read from the event in
    `ingest/projections.ts` and written in `db/capture/`.
-5. **Deleting a session clears it**: if it holds a person's words or names another session, add the column to both
-   `columns` lists of `sessions` in `db/capture/table-declarations.ts`. For a column that names a session, the table
-   check fails without a decision. For words, nothing fails.
+5. **Deleting a session clears it**: if it holds a person's words or names another session, add the column to what
+   `sessionDeletion` clears for `sessions`, in `db/capture/table-declarations.ts`; the deletion clears what is listed.
+   A column that names a session also needs an entry in `sessionReferences` there, and the table check fails without
+   one. For words, nothing fails. A field kept in another table follows that table's own `sessionDeletion`.
 6. **People and agents read it**: through one [operation's contract](contributor-rules.md#adding-or-changing-an-operation),
    so the dashboard and the tools get it together.
 
