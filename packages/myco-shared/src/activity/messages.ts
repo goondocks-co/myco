@@ -27,7 +27,7 @@ const NAME_CHARS = 80;
  * A report may itself hold the closing tag, so all up to the last one counts as reported, and all of an unclosed one.
  */
 export const REPORT_TAGS: readonly string[] = ['task-notification', 'subagent_notification'];
-const REPORTS = new RegExp(`^[ \\t]*<(${REPORT_TAGS.join('|')})(?:\\s[^>\\n]*)?>(?:[\\s\\S]*</\\1>|[\\s\\S]*)`, 'gm');
+const REPORT = new RegExp(`^[ \\t]*<(${REPORT_TAGS.join('|')})(?=[\\s>])`, 'gm');
 
 /** The tags a tool's marks name. */
 export const tagsOf = (marks: MessageMarks | undefined): string[] => marks === undefined ? [] : [marks.tag, ...(marks.question === undefined ? [] : [marks.question.tag])];
@@ -39,11 +39,26 @@ export const mayHoldMessage = (text: string): boolean => /^<[a-z][a-z0-9:_-]*(?:
 export const clipped = (text: string, chars: number): string => text.slice(0, chars).replace(/[\uD800-\uDBFF]$/, '');
 const unescaped = (value: string): string => value.replace(/&(?:quot|#39|lt|gt|amp);/g, (entity) => ENTITIES[entity]!);
 
+/** A text without what is reported in it. An opening tag may run over several lines; one that never closes opens nothing. */
+function withoutReports(text: string): string {
+  let kept = '', from = 0;
+  for (const { index, 0: opening, 1: tag } of text.matchAll(REPORT)) {
+    if (index < from) continue;
+    const opened = text.indexOf('>', index + opening.length);
+    if (opened < 0) break;
+    kept += text.slice(from, index);
+    const closing = `</${tag}>`, closed = text.lastIndexOf(closing);
+    if (closed <= opened) return kept;
+    from = closed + closing.length;
+  }
+  return kept + text.slice(from);
+}
+
 /** The messages of these plugins' tools, in order. A tag counts alone on its line, and with every line up to its end quoted with `>`. */
 export function messagesIn(text: string, plugins: readonly PluginManifest[]): PluginMessage[] {
   const known = new Map(plugins.flatMap(({ id, messages: marks }) => tagsOf(marks).map((tag) => [tag, { plugin: id, marks: marks! }] as const)));
   if (known.size === 0 || !mayHoldMessage(text)) return [];
-  const lines = text.replace(REPORTS, '').split(/\r?\n/);
+  const lines = withoutReports(text).split(/\r?\n/);
   const questions = new Map<string, string>(), found: PluginMessage[] = [];
   for (let at = 0; at < lines.length; at++) {
     const [, tag = '', given = ''] = OPENING.exec(lines[at]!) ?? [], of = known.get(tag);
