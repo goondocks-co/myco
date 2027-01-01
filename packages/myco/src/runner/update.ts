@@ -535,6 +535,12 @@ export function blockRunnerUpdateVersion(state: RunnerUpdateState, version: stri
   state.blockedVersions = Object.fromEntries(Object.entries(state.blockedVersions).filter(([, value]) => value.until > now).slice(-MAX_VERSION_ATTEMPTS));
 }
 
+/** The block a runner's failed trial of `version` still holds on this machine's program, or undefined where none does. */
+export function runnerVersionBlock(state: RunnerUpdateState, version: string, now: number): { until: number; reason: string } | undefined {
+  const blocked = state.blockedVersions?.[version];
+  return blocked !== undefined && blocked.until > now ? blocked : undefined;
+}
+
 async function releases(channel: ReleaseChannel, currentVersion: string, etag: string | undefined, deps: RunnerUpdateDeps, bounds: readonly ServedBound[], targetVersion?: string): Promise<ReleaseRefs & { etag?: string; unchanged: boolean }> {
   const fetchFn = deps.fetch ?? fetch;
   const triple = (deps.targetTriple ?? resolveTargetTriple)();
@@ -897,8 +903,8 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
   const isNewer = (refs: AssetRefs): boolean => !!semver.valid(currentVersion) && !!semver.valid(refs.targetVersion) && semver.major(refs.targetVersion) >= 2 && semver.gt(refs.targetVersion, currentVersion);
   /** The hold an earlier failure of `version` still has on it. A request that clears holds is not bound by one. */
   const heldBack = (state: RunnerUpdateState, version: string): { until: number; reason: string } | undefined => {
-    const blocked = state.blockedVersions?.[version], retryAt = state.attempts?.[version]?.nextRetryAt ?? 0;
-    if (blocked && blocked.until > now()) return blocked;
+    const blocked = runnerVersionBlock(state, version, now()), retryAt = state.attempts?.[version]?.nextRetryAt ?? 0;
+    if (blocked) return blocked;
     return now() < retryAt ? { until: retryAt, reason: `the last try to install ${version} failed; Myco tries it again after ${dateTimeWords(retryAt, now(), 'UTC')}` } : undefined;
   };
   /** Why no update starts while the files of the last one wait to be cleaned up, or undefined where none do. */

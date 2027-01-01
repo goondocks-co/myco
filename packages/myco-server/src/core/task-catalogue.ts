@@ -28,6 +28,7 @@ import { CARD_TASK } from '@goondocks/myco-shared/turn-card';
 import { taskWords } from '@goondocks/myco-shared/task-words';
 import { MAX_WORKER_RUN_SECONDS } from '@goondocks/myco-shared/harness-health';
 import { declared } from './declared.js';
+import { DEFAULT_DISPATCH_TIMEOUT_SECONDS } from './run-deadline.js';
 import type { RunAdmissionGate } from './runs.js';
 
 /** The task that writes a session's title and summary. */
@@ -125,10 +126,8 @@ export const TASK_RUN_TIMEOUT_SECONDS: Readonly<Record<string, number>> = {
   [SEEDING_TASK]: MAX_WORKER_RUN_SECONDS,
 };
 
-/** The budget one run of this task gets, or null for a task that takes the dispatcher's default. */
-export function runTimeoutForTask(task: string): number | null {
-  return declared(TASK_RUN_TIMEOUT_SECONDS, task) ?? null;
-}
+/** The budget one run of this task gets where its dispatch states none. */
+export const taskTimeoutSeconds = (task: string): number => declared(TASK_RUN_TIMEOUT_SECONDS, task) ?? DEFAULT_DISPATCH_TIMEOUT_SECONDS;
 
 /**
  * The tasks a person asks for one at a time: they carry no schedule, and a

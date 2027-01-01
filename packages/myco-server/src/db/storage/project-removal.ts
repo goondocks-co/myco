@@ -45,6 +45,9 @@ const searchChecks = forget('searchChecks', 'search_checks');
 const searchCheckDays = forget('searchCheckDays', 'search_check_days');
 const decisions = forget('decisions', 'decision_records');
 const signalDecisions = forget('signalDecisions', 'signal_decisions');
+const releaseTracking = forget('releaseTracking', 'project_release_provenance');
+const releaseCheck = forget('releaseCheck', 'release_check_due');
+const releaseUnresolved = forget('releaseUnresolved', 'release_state_unresolved');
 
 /** What a Project still holds that would keep it, archived or not, and what would stay stored; null where there is none. */
 export async function removalStanding(db: RelationalStore, projectId: string): Promise<ProjectRemovalStanding | null> {
@@ -66,12 +69,12 @@ async function refusal(db: RelationalStore, projectId: string): Promise<RemovalO
 /**
  * Removes an archived Project that holds nothing any more, in one commit with the check. Everything that still names it
  * ends with it: who is in it, its access keys, the sign-ins and machine connections bound to it, its repository's address,
- * its code map, the questions its search is checked with, and what was decided in it and of its signals. Its id stays used, so nothing reaches another Project by it. Answers what keeps it where it is not empty.
+ * its code map, the questions its search is checked with, its release tracking, and what was decided in it and of its signals. Its id stays used, so nothing reaches another Project by it. Answers what keeps it where it is not empty.
  */
 export async function removeProject(db: RelationalStore, projectId: string, actor: string, now: number): Promise<RemovalOutcome> {
   try {
     await commit(db, removable.bind(projectId),
-      ...[remotes, repository, disconnect, heldPeople, codeMap, searchQuestions, searchChecks, searchCheckDays, decisions, signalDecisions].map(statement => statement.bind(projectId)),
+      ...[remotes, repository, disconnect, heldPeople, codeMap, searchQuestions, searchChecks, searchCheckDays, decisions, signalDecisions, releaseTracking, releaseCheck, releaseUnresolved].map(statement => statement.bind(projectId)),
       ...endEveryMembership(projectId, actor, now), ...removalEndings(projectId, actor, now), revokeEveryGrant(projectId, actor, now),
       remove.bind(projectId, now, actor));
     return 'removed';

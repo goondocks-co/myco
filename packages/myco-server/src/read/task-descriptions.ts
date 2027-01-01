@@ -18,7 +18,6 @@ import {
   taskExecutionHold,
   RUNTIME_SERVED_TASKS,
 } from '../core/worker-selection.js';
-import { DEFAULT_DISPATCH_TIMEOUT_SECONDS } from '../core/run-deadline.js';
 import { EMBEDDING_RETRY_MS } from '../core/embedding/task.js';
 import { jobDispatchesAt, SERVER_JOBS, TASK_SCHEDULE, TITLING_BACKFILL_SCHEDULE, type TaskSchedule } from '../core/jobs.js';
 import { readWindowFor, type ReadWindow } from '../core/read-window.js';
@@ -31,7 +30,7 @@ import {
   TASK_TOOLS,
   TASK_TIERS,
   TASK_WORDS,
-  runTimeoutForTask,
+  taskTimeoutSeconds,
   TITLING_TASK,
   EXTRACTION_TASK,
   PULLED_ONLY_TASKS,
@@ -185,7 +184,7 @@ export async function readTaskDescriptions(env: ServerEnv, admitted: AdmittedPro
     return {
       task, ...words, triggers, tools, done: close.description, startable: startableByHand(task), capability: capabilityOf(task),
       availabilityNote: availability.get(task) ?? null,
-      budget: runtimeServed ? null : { timeoutSeconds: runTimeoutForTask(task) ?? DEFAULT_DISPATCH_TIMEOUT_SECONDS, readWindow: readWindowFor(task) },
+      budget: runtimeServed ? null : { timeoutSeconds: taskTimeoutSeconds(task), readWindow: readWindowFor(task) },
       ...descriptionProfile(task, settings, lists), ...taskTemplate(task, [...mapSettings.defaultPatterns, ...mapSettings.userPatterns]),
     };
   });

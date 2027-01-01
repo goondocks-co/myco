@@ -4,6 +4,7 @@ import worker from '@myco-server-worker/index.js';
 import { creationRefusal, projectIdNeverUsed } from '@myco-server-worker/db/storage/projects.js';
 import { commit } from '@myco-server-worker/db/index.js';
 import { addDecisionRecord } from '@myco-server-worker/db/decision/records.js';
+import { dueReleaseChecks } from '@myco-server-worker/db/release/due.js';
 import { PROJECT_HEADER } from '@myco-server-worker/constants.js';
 import { envelope, memberPost, sqliteEnv, uuid } from './helpers/fixtures.js';
 import { issueMemberToken } from './helpers/member-token.js';
@@ -76,6 +77,7 @@ describe('removing a Project', () => {
     r.sqlite.run(`INSERT INTO decision_records(id,project_id,decided_at,decision_use,provider,model,question,items,acted) VALUES('d1','proj_1',1,'search_order','jev','m','typed by a person','[]',1)`);
     r.sqlite.run(`INSERT INTO canopy_maps(project_id,revision,artifact,input_hash,repository_url,repository_branch,repository_commit,source_run_id,generated_at)
       VALUES('proj_1','r','map','h','https://${REMOTE}','main','c','run',1)`);
+    r.sqlite.run("INSERT INTO release_check_due(project_id,next_at,revision) VALUES('proj_1',0,'r')");
     await r.archive();
     expect((await r.ask('DELETE', PROJECT)).status).toBe(200);
 
@@ -83,6 +85,7 @@ describe('removing a Project', () => {
     expect(r.sqlite.query('SELECT revoked_at IS NOT NULL AS ended FROM external_grants').all()).toEqual([{ ended: 1 }]);
     expect(r.sqlite.query('SELECT binding_ended_at IS NOT NULL AS ended FROM member_credentials WHERE id=?').get(bound.tokenId)).toEqual({ ended: 1 });
     expect(r.sqlite.query('SELECT 1 FROM canopy_maps').all()).toEqual([]);
+    expect(await dueReleaseChecks(r.db, { countedBefore: 1, now: 1, limit: 1 })).toEqual([]);
     // One still being decided when the Project went is not kept either.
     await commit(r.db, addDecisionRecord({ projectId: 'proj_1' } as Parameters<typeof addDecisionRecord>[0], { id: 'd2', use: 'search_order', provider: 'jev', model: 'm', question: 'late', subject: null, items: [], acted: false }, 2));
     expect(r.sqlite.query('SELECT 1 FROM decision_records').all()).toEqual([]);

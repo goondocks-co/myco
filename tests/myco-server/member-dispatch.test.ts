@@ -18,7 +18,7 @@ import { MEMBER_PRINCIPAL, MEMBER_SUB, OWNER_ENV, ownerCookie, seedMemberRoleAcc
 
 import { CAPABILITY_OFF, claimNextRun } from '@myco-server-worker/core/harness.js';
 import { HARNESS_MEMBER_ID } from '@myco-server-worker/constants.js';
-import { runTimeoutForTask } from '@myco-server-worker/core/task-catalogue.js';
+import { taskTimeoutSeconds } from '@myco-server-worker/core/task-catalogue.js';
 import { ensureMember } from '@myco-server-worker/auth/enrollment.js';
 const TASK = 'canopy-map';
 
@@ -92,7 +92,7 @@ describe('a member starting a task', () => {
     const h = harness();
     const budget = (id: string) => (h.fixture.sqlite.query(`SELECT json_extract(run_context, '$.timeoutSeconds') AS t FROM agent_runs WHERE id = ?`).get(id) as { t: number }).t;
     const byMember = await h.asMember({ task: TASK, projectId: 'proj_1', timeoutSeconds: 3600 });
-    expect(budget(byMember.body.runId)).toBe(runTimeoutForTask(TASK)!);
+    expect(budget(byMember.body.runId)).toBe(taskTimeoutSeconds(TASK));
     const byAdmin = await h.asAdmin({ task: TASK, projectId: 'proj_1', timeoutSeconds: 1234 });
     expect(budget(byAdmin.body.runId)).toBe(1234);
   });

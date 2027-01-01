@@ -234,9 +234,10 @@ async function admitSporeWrite(input: SporeWriteInput, ctx: SporeWriteContext): 
     });
     if (spore === null) return ctx.saveId === undefined ? failure('Spore was not recorded') : { id: ctx.saveId, duplicate: true };
     const curating = ctx.principal.kind === 'run' && ctx.principal.task === EXTRACTION_TASK;
+    const near = await nearSpores(ctx.env, scope, { id: spore.id, line: lined.agentLine, content }, ctx.now, curating ? undefined : SAVE_NEAR_MATCHES);
     return {
       id: spore.id, observation_type: spore.observationType, status: spore.status, created_at: spore.createdAt, revision: spore.revision,
-      near_matches: await nearSpores(ctx.env, scope, { id: spore.id, line: lined.agentLine, content }, ctx.now, curating ? undefined : SAVE_NEAR_MATCHES),
+      near_matches: near.matches, ...(near.searched ? {} : { near_matches_incomplete: true }),
     };
   }
 

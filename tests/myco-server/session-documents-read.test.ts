@@ -7,7 +7,7 @@ import { listCatalogTurns } from '@myco-server-worker/read/document-catalog.js';
 import { documentPromptTools, documentTurnCollection, documentTurnDetail, documentUnplacedRecords } from '@myco-server-worker/content/session-turns.js';
 import { DocumentBatch } from '@myco-server-worker/ingest/document-batch.js';
 import type { DocRecord } from '@myco-server-worker/content/document.js';
-import { documentBody } from '@myco-server-worker/content/session-pages.js';
+import { documentBody, STALE_LOCATOR } from '@myco-server-worker/content/session-pages.js';
 import { sessionFamily, type SessionFamily } from '@myco-server-worker/read/lineage.js';
 import {
   sessions_listSessionSummaries as listSessionSummaries,
@@ -87,7 +87,7 @@ test('a published session reads its turns, a turn with its tools and their full 
     expect(shell.inputBlobKey, name).not.toBeNull();
     const input = await documentBody(env, 'project', 'session', 'tool-input', shell.toolCallId, shell.locator);
     expect(typeof input === 'string' && input.length > 300_000 && JSON.parse(input).command === 'npm test', name).toBe(true);
-    expect(await documentBody(env, 'project', 'session', 'tool-input', shell.toolCallId, { ...shell.locator, generation: shell.locator.generation + 1 }), name).toBe('stale');
+    expect(await documentBody(env, 'project', 'session', 'tool-input', shell.toolCallId, { ...shell.locator, generation: shell.locator.generation + 1 }), name).toBe(STALE_LOCATOR);
 
     expect((await sessionFamily(unmasked(db), scope, { kind: 'named', projectIds: [scope.projectId] }, 'session', { quietBefore: null }) as SessionFamily).children, name).toEqual([]);
     const unplaced = await documentUnplacedRecords(env, scope, 'session', undefined);

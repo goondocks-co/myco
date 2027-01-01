@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from 'bun:test';
 import type { ServerEnv } from '@myco-server-worker/core/adapters.js';
-import { dispatchPrepared, dispatchTask, drainQueue, endQueuedRun, enqueueDispatch, launchDispatch, LimitReached, prepareDispatch, RuntimeDraining } from '@myco-server-worker/core/harness.js';
+import { DRAIN_BATCH, dispatchPrepared, dispatchTask, drainQueue, endQueuedRun, enqueueDispatch, launchDispatch, LimitReached, prepareDispatch, RuntimeDraining } from '@myco-server-worker/core/harness.js';
 import { LAUNCH_REFUSED_ERROR } from '@myco-server-worker/core/reader-codes.js';
 import { agentRunRetention, QUEUE_EXPIRED_ERROR, QUEUE_MAX_AGE_MS, runStaleSweep } from '@myco-server-worker/core/jobs-run.js';
 import { claimRun, launchQueued, recordDispatch } from '@myco-server-worker/db/runs/claim.js';
@@ -46,6 +46,19 @@ async function fixture(opts: { bound?: boolean; refuse?: () => Error | undefined
 }
 
 describe('a dispatch past a limit', () => {
+  it('launches once there is room, however many older runs wait for a runner', async () => {
+    const f = await fixture();
+    f.setting('agent.limits.concurrent_runs', 1);
+    const first = (await f.dispatch()) as { runId: string };
+    const queued = (await f.dispatch('embedding-reconcile', NOW + 1)) as { runId: string };
+    for (let i = 0; i < DRAIN_BATCH; i += 1) {
+      f.sqlite.run(`INSERT INTO agent_runs (project_id, id, agent_id, task, status, queued_at, held_by, dispatch_spec) VALUES ('proj_1', ?, 'myco-agent', 'title-summary', 'queued', ?, 'worker', '{}')`, [`waiting-${i}`, NOW - 1_000]);
+    }
+    f.complete(first.runId);
+    expect(await drainQueue(f.env, NOW + 2)).toBe(1);
+    expect(f.run(queued.runId)?.status).toBe('pending');
+    expect(f.run('waiting-0')?.status).toBe('queued');
+  });
 
   it('is refused a claim, from any credential: nothing has been dispatched to it', async () => {
     const f = await fixture();

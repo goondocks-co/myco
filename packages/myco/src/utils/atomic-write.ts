@@ -53,10 +53,13 @@ export function atomicWriteFileSync(
   contents: string | Buffer,
   encodingOrOptions: BufferEncoding | AtomicWriteOptions = 'utf-8',
 ): void {
-  const publish = process.platform === 'win32'
-    ? moveFileReplaceWriteThrough
-    : fs.renameSync;
-  atomicWriteFileSyncWithPublisher(filePath, contents, encodingOrOptions, publish);
+  atomicWriteFileSyncWithPublisher(filePath, contents, encodingOrOptions, publishFileSync);
+}
+
+/** Put a written file in place of another. Windows flushes the new name here; elsewhere the caller flushes the directory. */
+export function publishFileSync(temporaryPath: string, targetPath: string): void {
+  if (process.platform === 'win32') moveFileReplaceWriteThrough(temporaryPath, targetPath);
+  else fs.renameSync(temporaryPath, targetPath);
 }
 
 /** The permission bits of the file at `filePath`, or undefined when there is none. */

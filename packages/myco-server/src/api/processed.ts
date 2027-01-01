@@ -5,7 +5,7 @@ import { processed_isProcessedBodyKind as isProcessedBodyKind } from '../read/ca
 import { bundleContentEnv } from '../core/archive-bundle.js';
 import { imageAttachment } from '../ingest/document-text.js';
 import { notFound, sessionInScope } from './scope.js';
-import { documentBody, isDocumentBodyKind } from '../content/session-pages.js';
+import { documentBody, isDocumentBodyKind, STALE_LOCATOR } from '../content/session-pages.js';
 
 const PROCESSED_SECURITY = {
   'content-security-policy': "default-src 'none'; sandbox",
@@ -32,7 +32,7 @@ export const handleProcessedBody = projectRead(dashboardPolicies.processed, ({ p
   if (input.locator) {
     if (!(await sessionInScope(db, key, input.sessionId))) return notFound();
     const text = await documentBody(content, key.projectId, input.sessionId, input.kind, input.id, input.locator);
-    return text === 'stale' ? Response.json({ error: 'stale_cursor' }, { status: 409 }) : text;
+    return text === STALE_LOCATOR ? Response.json({ error: 'stale_cursor' }, { status: 409 }) : text;
   }
   return processedBody(bundleContentEnv(content), key, input.kind, input.id);
 }, (body, { id }) => {

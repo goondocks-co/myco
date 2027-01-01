@@ -28,7 +28,7 @@ export const planOutcomeLineSql = (p: string): string => `CASE WHEN ${p}.status 
 /** An abandoned plan's superseding plan and that plan's title, as `superseded_by` and `superseded_by_title`; null for every other plan. */
 export const supersededColumnsSql = (p: string): string => `CASE WHEN ${p}.status='${planStatus.key.abandoned}' THEN ${p}.superseded_by END AS superseded_by,
   CASE WHEN ${p}.status='${planStatus.key.abandoned}' AND ${p}.superseded_by IS NOT NULL
-    THEN (SELECT s.title FROM plans s WHERE s.project_id=${p}.project_id AND s.plan_key=${p}.superseded_by) END AS superseded_by_title`;
+    THEN (SELECT s.title FROM plans s WHERE s.project_id=${p}.project_id AND s.plan_key=${p}.superseded_by AND ${notTombstonedSql('s')}) END AS superseded_by_title`;
 
 /** The instant a plan last moved for curation: its last edit, or its last review if later. The candidate index is on it. */
 const DUE = (p: string) => `MAX(${p}.updated_at, COALESCE(${p}.reviewed_at, 0))`;

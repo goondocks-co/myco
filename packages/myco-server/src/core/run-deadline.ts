@@ -9,17 +9,20 @@ export const DEFAULT_DISPATCH_TIMEOUT_SECONDS = 300;
 /** The Deployment margin between a run's dispatch bound and terminal runtime expiry. */
 export const RUN_OVERRUN_MARGIN_MS = 120_000;
 
-/** The bound a dispatched run carries, or the dispatcher's default when it carries none. */
-export function timeoutSecondsOf(runContext: string | null): number {
-  if (runContext === null) return DEFAULT_DISPATCH_TIMEOUT_SECONDS;
+/** The bound a run's context states, or null where it states none. */
+export function statedTimeoutSeconds(runContext: string | null): number | null {
+  if (runContext === null) return null;
   try {
     const parsed: unknown = JSON.parse(runContext);
     const value = typeof parsed === 'object' && parsed !== null ? (parsed as { timeoutSeconds?: unknown }).timeoutSeconds : undefined;
-    return typeof value === 'number' && value > 0 ? value : DEFAULT_DISPATCH_TIMEOUT_SECONDS;
+    return typeof value === 'number' && value > 0 ? value : null;
   } catch {
-    return DEFAULT_DISPATCH_TIMEOUT_SECONDS;
+    return null;
   }
 }
+
+/** The bound a dispatched run carries, or the dispatcher's default when it carries none. */
+export const timeoutSecondsOf = (runContext: string | null): number => statedTimeoutSeconds(runContext) ?? DEFAULT_DISPATCH_TIMEOUT_SECONDS;
 
 /** The instant past which a runtime has outlived its bound and the Deployment's margin. */
 export function staleAfter(startedAt: number, runContext: string | null): number {

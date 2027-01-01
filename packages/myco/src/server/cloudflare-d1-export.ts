@@ -37,6 +37,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
+import { atomicWriteFileSync, publishFileSync, syncDirectoryForDurability } from '@myco/utils/atomic-write.js';
 import { LifecycleLock } from '@myco/utils/lifecycle-lock.js';
 import { D1_EXPORT_BOUND_MS, D1_EXPORT_CANCEL_MARGIN_MS, readD1ExportAnswer, type D1ExportReading } from '@goondocks/myco-shared/d1-export';
 export { D1_EXPORT_BOUND_MS, D1_EXPORT_CANCEL_MARGIN_MS } from '@goondocks/myco-shared/d1-export';
@@ -269,17 +270,7 @@ export function readD1ExportRecord(file: string, marginMs = D1_EXPORT_CANCEL_MAR
 
 /** Write `record` in place of the one before it, on disk before this returns: it is what stops a second export. */
 function writeRecord(file: string, record: ExportRecord | AdmissionRecord): void {
-  const temporary = `${file}.${process.pid}.tmp`;
-  const handle = fs.openSync(temporary, 'w', 0o600);
-  try {
-    fs.writeFileSync(handle, `${JSON.stringify(record)}\n`);
-    fs.fsyncSync(handle);
-  } finally {
-    fs.closeSync(handle);
-  }
-  fs.renameSync(temporary, file);
-  const directory = fs.openSync(path.dirname(file), 'r');
-  try { fs.fsyncSync(directory); } finally { fs.closeSync(directory); }
+  atomicWriteFileSync(file, `${JSON.stringify(record)}\n`, { mode: 0o600, durable: true });
 }
 
 export interface D1ExportProbeOptions {
@@ -375,9 +366,9 @@ async function digestOf(file: string): Promise<{ bytes: number; sha256: string }
   return { bytes, sha256: hash.digest('hex') };
 }
 
-/** Flush `file` and the directory that names it, so a rename that follows publishes whole bytes. */
-function syncPath(file: string): void {
-  const handle = fs.openSync(file, 'r');
+/** Flush `file`, so a rename that follows publishes whole bytes. Windows flushes only a handle it may write through. */
+function syncFile(file: string): void {
+  const handle = fs.openSync(file, 'r+');
   try { fs.fsyncSync(handle); } finally { fs.closeSync(handle); }
 }
 
@@ -593,9 +584,9 @@ function exporter(context: D1ExportContext) {
     for (let attempt = 1; ; attempt += 1) {
       const outcome = await downloadOnce(url, part, served);
       if (outcome === null) {
-        syncPath(part);
-        fs.renameSync(part, context.output);
-        syncPath(path.dirname(context.output));
+        syncFile(part);
+        publishFileSync(part, context.output);
+        syncDirectoryForDurability(path.dirname(context.output));
         return digestOf(context.output);
       }
       if (!outcome.error.transient || attempt >= D1_EXPORT_DOWNLOAD_ATTEMPTS) {

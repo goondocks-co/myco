@@ -141,13 +141,14 @@ export async function readBudgetHolds(db: RelationalStore, now: number, facts = 
 }
 
 /** Reads queued runs only: CROSS JOIN fixes the queue as the outer loop whatever the planner knows of run history. */
-const queuedRuns = read<[string, number], QueuedRunRef>({ name: 'runs.queuedAcrossProjects', sql: `SELECT r.project_id AS projectId,r.id,r.task,r.queued_at AS queuedAt,
+const queuedRuns = read<[excluded: string, limit: number, first: string], QueuedRunRef>({ name: 'runs.queuedAcrossProjects', sql: `SELECT r.project_id AS projectId,r.id,r.task,r.queued_at AS queuedAt,
   ${taskHoldSql('d.source_hold', 'd.origin')} AS heldBy,r.dispatch_spec AS dispatchSpec,r.dispatched_by AS dispatchedBy,d.origin,${contextValue(BUDGET_QUOTE_USD_KEY)} AS budgetQuoteUsd
   FROM task_due d CROSS JOIN agent_runs r ON r.project_id=d.project_id AND r.id=d.run_id
   WHERE r.runner_fallback_from IS NOT NULL OR d.origin<>'automatic' OR r.task IS NULL OR d.task NOT IN (SELECT value FROM json_each(?1))
-  ORDER BY d.queued_at,d.run_id,d.project_id LIMIT ?2` });
-export async function listQueuedAcrossProjects(db: RelationalStore, limit: number, excludeAutomaticTasks: readonly string[] = []): Promise<QueuedRunRef[]> {
-  const [rows] = await readSet(db, queuedRuns.bind(JSON.stringify(excludeAutomaticTasks), limit));
+  ORDER BY d.task IN (SELECT value FROM json_each(?3)) DESC,d.queued_at,d.run_id,d.project_id LIMIT ?2` });
+/** The queue, oldest first, after any run of the `first` tasks. */
+export async function listQueuedAcrossProjects(db: RelationalStore, limit: number, { excludeAutomaticTasks = [], first = [] }: { excludeAutomaticTasks?: readonly string[]; first?: readonly string[] } = {}): Promise<QueuedRunRef[]> {
+  const [rows] = await readSet(db, queuedRuns.bind(JSON.stringify(excludeAutomaticTasks), limit, JSON.stringify(first)));
   return rows;
 }
 const hasQueued = read<[holder: string], { queued: number }>({ name: 'runs.hasQueued', sql: `SELECT CASE WHEN ${RUN_ADMISSION_READY_SQL} THEN EXISTS(SELECT 1 FROM task_runtime WHERE queued_count>0

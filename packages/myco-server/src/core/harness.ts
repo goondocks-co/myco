@@ -108,9 +108,9 @@ import type { ExecutionProfile, ProfileRefusal } from '@goondocks/myco-shared/ex
 import {
   capabilityOf, capabilityOn, CLAIM_SETTING_LEAVES, claimSettings, RUNTIME_SERVED_TASKS, availableLogin, evaluateExecution, fleetSelection, taskExecutionHold, type FleetReport, type RunnerFacts, type OfferedHarness, reportedAgentVersion,
 } from './worker-selection.js';
-import { DEFAULT_DISPATCH_TIMEOUT_SECONDS } from './run-deadline.js';
+import { DEFAULT_DISPATCH_TIMEOUT_SECONDS, statedTimeoutSeconds } from './run-deadline.js';
 
-import { PULLED_ONLY_TASKS, CURATION_TASK, PLAN_CURATION_TASK, isCurationPreview, admissionForTask, OUTCOME_TASKS, runTimeoutForTask, UNLANDED_TASKS, EXTRACTION_TASK } from './task-catalogue.js';
+import { PULLED_ONLY_TASKS, CURATION_TASK, PLAN_CURATION_TASK, isCurationPreview, admissionForTask, OUTCOME_TASKS, taskTimeoutSeconds, UNLANDED_TASKS, EXTRACTION_TASK } from './task-catalogue.js';
 import { buildTaskInput, inputBuilderFor, instructionFor, instructionsFileFor, uninstructedError } from './task-inputs.js';
 import { planAssignmentSessions } from '../db/sessions/deletion-plan-assignments.js';
 import { tombstonedAmong } from '../db/sessions/tombstones.js';
@@ -378,7 +378,7 @@ export async function enqueueDispatch(env: ServerEnv, prepared: PreparedDispatch
   const runId = spec.runId ?? `${RUN_ID_PREFIX}${crypto.randomUUID()}`;
   const stored = storedSpecOf(spec);
   const scope = { projectId: prepared.projectId };
-  if (!(await recordQueued(env.db, scope, { id: runId, agentId: HARNESS_AGENT_ID, task: prepared.task, instruction: spec.instruction ?? null, dryRun: spec.options?.dryRun === true, provider: prepared.providerType, model: prepared.model, heldBy: held, queuedAt: now, dispatchSpec: JSON.stringify(stored), runContext: runContextOf(spec, spec.timeoutSeconds ?? runTimeoutForTask(prepared.task) ?? DEFAULT_DISPATCH_TIMEOUT_SECONDS) }, { ...options, setup }))) {
+  if (!(await recordQueued(env.db, scope, { id: runId, agentId: HARNESS_AGENT_ID, task: prepared.task, instruction: spec.instruction ?? null, dryRun: spec.options?.dryRun === true, provider: prepared.providerType, model: prepared.model, heldBy: held, queuedAt: now, dispatchSpec: JSON.stringify(stored), runContext: runContextOf(spec, spec.timeoutSeconds ?? taskTimeoutSeconds(prepared.task)) }, { ...options, setup }))) {
     const refusal = await dispatchAdmissionRefusal(env, prepared, { curationPreview: isCurationPreview(prepared.task, spec.options ?? {}) && options.actor?.authority === 'admin' });
     if (refusal !== null) throw refusal;
     if ((await getRun(env.db, scope, runId)) === null) {
@@ -442,14 +442,15 @@ export async function endQueuedRun(
 }
 
 /**
- * Launch queued runs oldest first, checking stored preferences and availability,
+ * Launch the server's own queued runs oldest first, before it looks at any a runner serves, so no number of those keeps
+ * them waiting. Each is checked against stored preferences and availability,
  * then admitting each against the live load after earlier launches. Unavailable
  * harnesses hold their rows; terminal refusals fail them. Answers how many launched.
  */
 export async function drainQueue(env: ServerEnv, now: number): Promise<number> {
   let launched = 0;
   const limits = await readDispatchLimits(env);
-  for (const queued of await listQueuedAcrossProjects(env.db, DRAIN_BATCH)) {
+  for (const queued of await listQueuedAcrossProjects(env.db, DRAIN_BATCH, { first: RUNTIME_SERVED_TASKS })) {
     const scope = { projectId: queued.projectId };
     if (queued.task === null || queued.dispatchSpec === null) {
       await endQueuedRun(env, scope, queued, now, { failed: NO_LAUNCH_ERROR, errorCode: 'task_start_failed' });
@@ -464,9 +465,12 @@ export async function drainQueue(env: ServerEnv, now: number): Promise<number> {
       await endQueuedRun(env, scope, queued, now, { skipped: DELETED_RUN_SKIP });
       continue;
     }
+    // Work a runner pulled and could not finish waits for the next runner's claim, which alone builds its input and
+    // judges whether it is still due.
+    if (stored.pulledKey !== undefined) continue;
     const prepared = await prepareDispatch(env, queued.task, queued.projectId, { curationPreview: queued.task === CURATION_TASK && (await getRun(env.db, scope, queued.id))?.dryRun === 1 });
     if (!prepared.ok) {
-      if (prepared.refusal === 'harness_unavailable') return launched;
+      if (prepared.refusal === 'harness_unavailable') continue;
       await endQueuedRun(env, scope, queued, now, { failed: DISPATCH_REFUSAL_MESSAGE[prepared.refusal], errorCode: 'task_start_failed' });
       continue;
     }
@@ -1053,7 +1057,7 @@ export async function claimNextRun(
       credentialEnv,
       ...jobLogin(selecting.capabilities, chosen.entry),
       leaseExpiresAt: worker.now + WORKER_LEASE_MS,
-      timeoutSeconds: runTimeoutForTask(row.task) ?? DEFAULT_DISPATCH_TIMEOUT_SECONDS,
+      timeoutSeconds: statedTimeoutSeconds(row.runContext) ?? taskTimeoutSeconds(row.task),
     },
   };
 }
@@ -1132,7 +1136,7 @@ async function pullAtClaim(
         ...claimed.row, instruction: claimed.input?.instruction ?? input.instruction, instructions: input.instructions ?? null,
         ...(claimed.input?.repository === undefined ? {} : { repository: claimed.input.repository, preparationTimeoutMs: REPOSITORY_PREPARATION_TIMEOUT_MS }), harness: chosen.harness, profile,
         runToken: claimed.issued.token, attemptId: claimed.issued.tokenId, credentialEnv: chosen.credentialEnv, ...jobLogin(worker.capabilities, chosen.entry),
-        leaseExpiresAt: worker.now + WORKER_LEASE_MS, timeoutSeconds: runTimeoutForTask(stage.task) ?? DEFAULT_DISPATCH_TIMEOUT_SECONDS,
+        leaseExpiresAt: worker.now + WORKER_LEASE_MS, timeoutSeconds: taskTimeoutSeconds(stage.task),
       },
     };
   }

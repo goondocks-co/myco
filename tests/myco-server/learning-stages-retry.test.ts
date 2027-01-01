@@ -11,7 +11,7 @@ import { ingestEvent } from './helpers/capture.js';
 import { readLearningStatus } from '@myco-server-worker/core/learning-sessions.js';
 import { changingAtStatement } from './helpers/store-faults.js';
 import { envelope, memberHeaders, uuid } from './helpers/fixtures.js';
-import { claimNextRun, dispatchTask, endLeasedRun, expireLeases } from '@myco-server-worker/core/harness.js';
+import { claimNextRun, dispatchTask, drainQueue, endLeasedRun, expireLeases, renewLease } from '@myco-server-worker/core/harness.js';
 import { CARD_REPORT_ACTION } from '@myco-server-worker/core/run-postconditions.js';
 import { PROJECT_HEADER } from '@myco-server-worker/constants.js';
 import { WORKER_CAPABILITIES } from '@goondocks/myco-shared/repository';
@@ -24,7 +24,7 @@ import { LEARNING_STAGES, buildHandStartLearning } from '@myco-server-worker/cor
 import { NOW, HOUR, DAY, capture, publish, EMPTY_CARD, cardWorker, cardRun, learningRun, plainTurns } from './helpers/learning-stages.ts';
 import { documentFileStores } from './helpers/document-stores.js';
 
-const withDocumentStores = documentFileStores(6);
+const withDocumentStores = documentFileStores(7);
 afterAll(() => withDocumentStores.close());
 
 import worker from '@myco-server-worker/entry/cloudflare.js';
@@ -86,6 +86,32 @@ it('waits for the shared idle window at card and learning claims, rechecks conta
     if (!learning.claimed) throw new Error('ended learning not claimed');
     expect(learning.run.task).toBe('extract-curate');
     expect(await harness.call(learning.run.runToken, 'myco_run_learning', { op: 'material' })).toMatchObject({ session_id: 'quiet-rule' });
+  });
+});
+
+it('keeps a pulled run for the whole time it is told it has, and its retry for the next runner', async () => {
+  await withDocumentStores(async db => {
+    const { env, principal, bindings } = await cardWorker(db);
+    await capture(db, 'moved-cards', [{ id: uuid(905), text: 'Card work whose login ends', at: NOW - DAY + 10 }]);
+    await publish(db, NOW, bindings.BUCKET);
+    const claim = async (now: number) => {
+      const claimed = await claimNextRun(env, { principal, harnesses: [offeredHarness('claude-code'), offeredHarness('codex')], capabilities: WORKER_CAPABILITIES, now });
+      if (!claimed.claimed) throw new Error(`not claimed: ${claimed.reason}`);
+      return claimed.run;
+    };
+    const first = await claim(NOW);
+    const lease = { projectId: 'project', runId: first.id, attemptId: first.attemptId };
+    let now = NOW;
+    while (now + 60_000 < NOW + first.timeoutSeconds * 1000) {
+      now += 60_000;
+      const renewed = await renewLease(env, { principal, now }, lease);
+      expect([now - NOW, renewed.held, renewed.expiresAt > now + 60_000]).toEqual([now - NOW, true, true]);
+    }
+    expect(await endLeasedRun(env, { principal, now }, { ...lease, status: 'failed', error: 'the harness stopped: error (login_missing)' })).toMatchObject({ ended: true });
+    await drainQueue(env, now + 1);
+    const second = await claim(now + 2);
+    expect(second).toMatchObject({ task: first.task, timeoutSeconds: first.timeoutSeconds });
+    expect([second.id === first.id, second.harness === first.harness]).toEqual([false, false]);
   });
 });
 
