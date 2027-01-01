@@ -73,7 +73,7 @@ export function messagesIn(text: string, plugins: readonly PluginManifest[]): Pl
     const said = body.map((line) => line.replace(/^> ?/, '')).join('\n').trim(), asked = question && held.get(question.key), key = `${plugin} ${asked}`;
     if (said === '') continue;
     if (tag === question?.tag) { if (asked !== undefined) questions.set(key, said); }
-    else found.push({ plugin, from: held.get(person.attribute) === person.is ? null : clipped((held.get(sender) ?? '').trim(), NAME_CHARS) || 'another agent', text: said, question: questions.get(key) ?? null });
+    else found.push({ plugin, from: held.get(person.attribute) === person.is ? null : clipped((held.get(sender) ?? '').trim(), NAME_CHARS) || 'another agent', text: said, question: asked === undefined ? null : questions.get(key) ?? null });
   }
   return found;
 }
