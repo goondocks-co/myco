@@ -14,6 +14,7 @@ import { withFileLockSync } from '@myco/utils/lifecycle-lock.js';
 import { AUTO_JOIN_ROOTS_LEAF, DISMISSED_ROOTS_LEAF, QUIET_FOLDERS_LEAF, MACHINE_SETTING_SPECS, MACHINE_SETTINGS_FEATURE, MACHINE_SETTINGS_HEADER, MACHINE_SETTINGS_REVISION_HEADER, MACHINE_SETTINGS_ORDER_HEADER, MACHINE_SETTINGS_INVALIDATED_HEADER, isMachineSettingsRevision, resolveMachineSetting } from '@goondocks/myco-shared/member-protocol';
 import { deploymentKeyFor, deploymentsDir, machineSettingsPath } from './registry.js';
 import { ensureMemberDir, ensurePrivateFile, readPrivateJson, writePrivateFileAtomic } from './store.js';
+import { keepStartedMembers } from './session-lineage.js';
 import { CONNECT_TIMEOUT_CAP_MS } from './constants.js';
 import { ServerClient, type FetchLike } from './transport.js';
 import type { RequestBudget } from './budget.js';
@@ -315,6 +316,7 @@ export async function readMachineSettings(record: { serverUrl: string; token: st
       const reason = raw.kind === 'response' ? `HTTP ${raw.status}` : raw.kind === 'timeout' ? `timeout reading ${raw.phase}` : raw.detail;
       throw new Error(reason);
     }
+    keepStartedMembers(record.serverUrl, raw.json.startedWith, opts.mycoHome);
     const unanswered = (raw.json.machine as { unanswered?: unknown } | undefined)?.unanswered;
     return { cached: exchange.receive({ machine: raw.json.machine }), unanswered: Array.isArray(unanswered) ? unanswered : [] };
   } catch (error) {

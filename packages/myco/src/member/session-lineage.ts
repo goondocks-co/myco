@@ -1,5 +1,7 @@
 import { isExchange, STARTED_WITH } from '@goondocks/myco-shared/activity/exchange';
 import { MAX_ID_CHARS } from '@goondocks/myco-shared/member-protocol';
+import { deploymentsDir, startedMembersPath } from './registry.js';
+import { ensureMemberDir, readPrivateJson, writePrivateFileAtomic } from './store.js';
 
 /** OpenTelemetry's environment-variable carrier for W3C Baggage. */
 export const BAGGAGE_ENV = 'BAGGAGE';
@@ -37,6 +39,21 @@ export function launchParentSession(sessionId: string, env: NodeJS.ProcessEnv): 
   const named = baggageMembers(env, [LAUNCH_PARENT_BAGGAGE_KEY]).get(LAUNCH_PARENT_BAGGAGE_KEY);
   if (named === undefined || named.length > MAX_ID_CHARS || !SESSION_ID_SHAPE.test(named) || named === sessionId) return undefined;
   return named;
+}
+
+/** The members the Deployment's plugins name: one list for every folder on this machine, also one that is in no Project yet. */
+export function startedMembers(serverUrl: string, mycoHome: string): string[] {
+  const read = readPrivateJson<unknown>(startedMembersPath(serverUrl, mycoHome));
+  return read.ok && Array.isArray(read.value) ? read.value : [];
+}
+
+/** Keep the members a Deployment's answer names. An answer that says nothing of them leaves the list as it is, and one that can not be kept costs the rest of it nothing. */
+export function keepStartedMembers(serverUrl: string, named: unknown, mycoHome: string): void {
+  if (!Array.isArray(named) || String(named) === String(startedMembers(serverUrl, mycoHome))) return;
+  try {
+    ensureMemberDir(deploymentsDir(mycoHome), mycoHome);
+    writePrivateFileAtomic(startedMembersPath(serverUrl, mycoHome), `${JSON.stringify(named)}\n`);
+  } catch (error) { process.stderr.write(`[myco] ${error}\n`); }
 }
 
 /** The work a tool started this session with, each as `<member>=<value>`: of the members the Deployment's plugins name. Nothing else of the baggage leaves the machine. */

@@ -22,6 +22,7 @@ import { beginFeatureRequest, featureCacheDiagnostic, cacheDeploymentFeatures, c
 import { terminalText } from '@myco/utils/terminal-text.js';
 import { refusalPermanent } from './constants.js';
 import { readSessionState, updateSessionState } from './session-state.js';
+import { keepStartedMembers } from './session-lineage.js';
 import { MemberSpool } from './spool.js';
 import { classifyEventAnswer, ServerClient, type FetchLike, type NamedSessions } from './transport.js';
 import { deadlineBudget } from './budget.js';
@@ -86,7 +87,7 @@ export async function prefetchContext(opts: {
       if (!canStartRequest(opts.budget, now())) { report.stoppedBy = 'budget'; return report; }
       const request = requestFor(sessionId, ask);
       report.asked += 1;
-      const answer = await sessionContextRequest({ ...opts, spoolDir: spool.dir }, request, { spool, ids: [sessionId] });
+      const answer = await sessionContextRequest(opts, request, { spool, ids: [sessionId] });
       if (answer.class === 'refused' && refusalPermanent(answer)) {
         const who = `(${ask.kind})`;
         process.stderr.write(`[myco] helper: session ${terminalText(sessionId)} ${who} refused: ${terminalText(answer.code)}\n`);
@@ -120,15 +121,14 @@ export async function prefetchContext(opts: {
 }
 
 /** One session-context request. The machine's settings, and what of a start the Deployment's plugins name, are kept even when the context is empty. */
-async function sessionContextRequest(opts: { client: ServerClient; spoolDir: string; mycoHome: string; budget: HookBudget; now: () => number }, body: Record<string, unknown>, sessions: NamedSessions) {
+async function sessionContextRequest(opts: { client: ServerClient; mycoHome: string; budget: HookBudget; now: () => number }, body: Record<string, unknown>, sessions: NamedSessions) {
   const machine = machineSettingsExchange(opts.client.serverUrl, opts.mycoHome);
   const answer = classifyEventAnswer(await opts.client.request('POST', SESSION_PATH, {
     body: JSON.stringify(body), headers: { 'content-type': 'application/json', ...machine.headers },
     budget: subRequestBudget(opts.budget, CONTEXT_CAP_MS, opts.now()), sessions,
   }));
   if (answer.class === 'acked') {
-    const named = Array.isArray(answer.body.startedWith) ? answer.body.startedWith as string[] : [];
-    if (String(named) !== String(readProjectContext(opts.spoolDir).startedWith)) updateProjectContext(opts.spoolDir, opts.mycoHome, (cache) => { cache.startedWith = named; });
+    keepStartedMembers(opts.client.serverUrl, answer.body.startedWith, opts.mycoHome);
     try { machine.receive({ machine: answer.body.machine, at: opts.now() }); }
     catch (error) { process.stderr.write(`[myco] ${terminalText(String(error))}\n`); }
   }
@@ -188,7 +188,7 @@ export async function warmProjectContext(
     if (readProjectContext(spoolDir).blocks[kind] !== undefined) continue;
     if (!canStartRequest(budget, now())) break;
     let answer: ReturnType<typeof classifyEventAnswer>;
-    try { answer = await sessionContextRequest({ client, mycoHome: opts.mycoHome, now, budget, spoolDir }, { kind, preview: true }, 'none'); }
+    try { answer = await sessionContextRequest({ client, mycoHome: opts.mycoHome, now, budget }, { kind, preview: true }, 'none'); }
     catch { break; }
     if (answer.class !== 'acked') break;
     const context = typeof answer.body.context === 'string' ? answer.body.context : '';
