@@ -9,6 +9,7 @@ import { WORK_PREDICATE_VERSION, WORK_SWEEP_CONTINUE_MS } from './work-state.js'
 import { hasEmbeddingWork } from './work.js';
 import { advanceEmbedding } from './step.js';
 import { calibrationModel } from './policy.js';
+import { SCORING_HOLD } from './provider-state.js';
 import { completeEmbeddingSwitch, embeddingWorkPlan, type EmbeddingWorkPlan } from './switch.js';
 import { readSwitch } from './switch-store.js';
 
@@ -26,6 +27,9 @@ export async function keepsEmbeddingWhileIdle(db: ServerEnv['db']): Promise<bool
 /** Every model a plan writes or keeps, which its provider holds and work rows are read under. */
 const planModels = (plan: EmbeddingWorkPlan): string[] => [...new Set([plan.model, ...(plan.building === null ? [] : [plan.building]), ...plan.retain])];
 
+/** What a plan's work asks, each held off by itself after a failure: its models, and the vector store for scoring. */
+const asked = (plan: EmbeddingWorkPlan): string[] => [plan.model, ...(plan.building === null ? [] : [plan.building]), SCORING_HOLD];
+
 /** The Deployment's work scope: what every Project's check covers, so a change to it starts an audit of every Project. */
 const workScope = (plan: EmbeddingWorkPlan, ready: readonly string[]): string => JSON.stringify({
   predicate: WORK_PREDICATE_VERSION, model: plan.model, building: plan.building, retain: [...plan.retain].sort(), switching: plan.switching, ready: [...ready].sort(),
@@ -37,14 +41,15 @@ const workScope = (plan: EmbeddingWorkPlan, ready: readonly string[]): string =>
  * Project, probed fresh. Each is checked through its maintained work rows; a Project found idle leaves the attention set.
  */
 async function projectsWithWork(env: ServerEnv, plan: EmbeddingWorkPlan, now: number, options: { rotate?: boolean } = {}) {
-  const ready = await readyProviders(env.db, [plan.model, ...(plan.building === null ? [] : [plan.building])], now);
+  const ready = await readyProviders(env.db, asked(plan), now);
   const calibrate = calibrationModel(plan.model, plan.switching);
   const scope = workScope(plan, ready);
   const candidates = await workCandidates(env.db, scope, [plan.model, calibrate], now, WORK_AUDIT_INTERVAL_MS, options.rotate === true);
   const found: Array<{ projectId: string; retireOnly: boolean }> = [];
   for (const project of candidates.projects) {
     if (project.gone) { await clearWorkAttention(env.db, project.projectId, []); continue; }
-    const checked: CheckedWork = project.retireOnly ? [[plan.model, 'embedding']] : [[plan.model, 'embedding'], [calibrate, 'hubness']];
+    // Held off, scoring leaves the attention set with its row unread: the end of the hold changes `scope`, which audits every Project.
+    const checked: CheckedWork = project.retireOnly || !ready.includes(SCORING_HOLD) ? [[plan.model, 'embedding']] : [[plan.model, 'embedding'], [calibrate, 'hubness']];
     if (await hasEmbeddingWork(env.db, project.projectId, plan.model, now, { ...plan, retireOnly: project.retireOnly, ready, fresh: project.audited })) {
       found.push(project);
       if (!project.marked) await markWorkAttention(env.db, project.projectId);
@@ -134,11 +139,11 @@ export async function embeddingSweepPending(env: ServerEnv, now: number): Promis
 
 /** Whether scheduling still owes a check under `plan`: fixed rows, no Project read. */
 async function owed(env: ServerEnv, plan: EmbeddingWorkPlan, now: number): Promise<boolean> {
-  const ready = await readyProviders(env.db, [plan.model, ...(plan.building === null ? [] : [plan.building])], now);
+  const ready = await readyProviders(env.db, asked(plan), now);
   return workOwed(env.db, workScope(plan, ready));
 }
 
 async function heldUntil(env: ServerEnv, plan: EmbeddingWorkPlan | null, now: number): Promise<number | null> {
   const models = plan === null ? [(await readSwitch(env.db))?.modelKey].filter((m): m is string => m !== undefined) : planModels(plan);
-  return providerRetryAt(env.db, models, now);
+  return providerRetryAt(env.db, [...models, SCORING_HOLD], now);
 }
