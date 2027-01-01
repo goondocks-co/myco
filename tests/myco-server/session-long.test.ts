@@ -151,9 +151,10 @@ test('long-session routes keep exact rollups across sealed pages, late outcomes 
       const send = (suffix: number, promptId: string | undefined, ok: boolean) => ingestEvent(db,
         { projectId: 'project', machineId: 'machine', tokenId: token!.id, bodyBytes: 1, now },
         envelope({ eventId: uuid(8400 + index * 10 + suffix), sessionId: 'long', kind: ok ? 'tool.use' : 'tool.failure', createdAt: now + suffix,
-          payload: { toolCallId: uuid(8500 + index), ...(promptId === undefined ? {} : { promptId }), toolName: 'Bash', input: {}, success: ok, ...(!ok ? { errorMessage: 'owner failure' } : {}) } }), env);
+          payload: { toolCallId: uuid(8500 + index), ...(promptId === undefined ? {} : { promptId }), toolName: 'exec_command', input: { command: 'routr status' }, success: ok, ...(!ok ? { errorMessage: 'owner failure' } : {}) } }), env);
       expect((await send(1, undefined, success)).persisted, target).toBe(true);
       await publishDocuments(env, now + 1_800_010, limits());
+      expect(await get(''), target).toMatchObject({ unplacedToolCalls: 1 + index, counts: { toolsUsed: { hypha: 2, routr: 5 + index, myco: 3 } } });
       expect((await send(2, first, !success)).persisted, target).toBe(true);
       await ingestEvent(db, { projectId: 'project', machineId: 'machine', tokenId: token!.id, bodyBytes: 1, now },
         envelope({ eventId: uuid(8550 + index), sessionId: 'long', kind: 'tool.use', createdAt: now + 3,
@@ -161,6 +162,13 @@ test('long-session routes keep exact rollups across sealed pages, late outcomes 
       await publishDocuments(env, now + 1_800_020, limits());
       expect((await list()).rows[0], target).toMatchObject({ toolCallCount: 162 + index, failedTools: 1, mycoCalls: 2 });
     }
+    // A call stored without what it did learns it when it is read again.
+    await ingestEvent(db, { projectId: 'project', machineId: 'machine', tokenId: token!.id, bodyBytes: 1, now },
+      envelope({ eventId: uuid(8570), sessionId: 'long', kind: 'tool.use', createdAt: now + 3,
+        payload: { toolCallId: uuid(8560), promptId: first, toolName: 'exec_command', input: { command: 'routr launch' }, success: true } }), env);
+    await publishDocuments(env, now + 1_800_025, limits());
+    expect((await list()).rows[0], target).toMatchObject({ toolCallCount: 163, toolsUsed: { routr: 5 } });
+    expect(await get(''), target).toMatchObject({ counts: { toolsUsed: { routr: 7 } } });
     await ingestEvent(db, { projectId: 'project', machineId: 'machine', tokenId: token!.id, bodyBytes: 1, now },
       envelope({ eventId: uuid(8600), sessionId: 'long', kind: 'tool.failure', createdAt: now + 4,
         payload: { toolCallId: uuid(8601), promptId: first, toolName: 'unknown', input: { path: 'rename-a.ts' }, success: false, errorMessage: 'unknown call' } }), env);

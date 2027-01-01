@@ -26,6 +26,7 @@ describe('whose call a tool call is', () => {
     expect(of('desk open a')).toEqual({ actions: [action('open')], shared: false });
     expect(of('cd /a && desk open all --quiet; desk close "private words"')).toEqual({ actions: [action('open all'), action('other')], shared: true });
     expect(of(`desk call desk_note --with '{"do":"add"}'`)).toEqual({ actions: [action('desk_note', 'add')], shared: false });
+    expect(of(`desk call desk_note --with '{"do":"private words"}'; desk call desk_private_words`).actions).toEqual([action('desk_note'), action('other')]);
     expect([of('echo desk open'), of('desk-two open')].map(({ actions }) => actions)).toEqual([[], []]);
     expect(of('desk open;'.repeat(20)).actions).toHaveLength(8);
   });

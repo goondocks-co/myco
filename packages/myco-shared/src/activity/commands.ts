@@ -9,6 +9,10 @@ export interface StartedProgram { program: string; args: readonly string[] }
 /** The most substitutions and shells inside one another that are read. */
 const DEPTH = 8;
 const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh']);
+/** An option that takes the word after it, and the one that takes the line to run. */
+const SHELL_OPTION = /^[-+][a-z]*o$/, SHELL_LINE = /^-[a-z]*c$/;
+/** A document's end with a mark in it: the lines of such a document are as they stand. */
+const LITERAL_END = /^[ \t]*[^\s;&|<>]*['"\\]/;
 /** Words that stand before the command they start. */
 const LEADS = new Set(['if', 'then', 'elif', 'else', 'while', 'until', 'do', '!', '{', 'time', 'nohup', 'exec', 'command', 'env', 'sudo']);
 const ASSIGNMENT = /^[A-Za-z_]\w*\+?=/;
@@ -25,17 +29,20 @@ class CommandReader {
     if (this.depth + closing > DEPTH) throw new Unreadable();
     const { text } = this;
     let words: string[] = [], word: string | null = null;
-    let documents: { end: string; tabs: boolean }[] = [];
+    /** Whether the words are those of a `[[ … ]]`, where `&`, `|`, `<` and `(` start nothing. */
+    let testing = false;
+    let documents: { end: string; tabs: boolean; literal: boolean }[] = [];
+    let literal = false;
     /** What the next word is for, where it is no word of the command. */
     let next: 'target' | 'document' | 'tabbed document' | null = null;
     const add = (part: string) => { word = (word ?? '') + part; };
     const endWord = () => {
       if (word === null) return;
-      if (next === null) words.push(word);
-      else if (next !== 'target') documents.push({ end: word, tabs: next === 'tabbed document' });
+      if (next === null) { words.push(word); if (word === '[[') testing = true; else if (word === ']]') testing = false; }
+      else if (next !== 'target') documents.push({ end: word, tabs: next === 'tabbed document', literal });
       word = null; next = null;
     };
-    const endCommand = () => { endWord(); this.started(words, found); words = []; };
+    const endCommand = () => { endWord(); this.started(words, found); words = []; testing = false; };
     while (this.at < text.length) {
       const c = text[this.at]!, after = text[this.at + 1];
       if (c === '\\') { if (after !== '\n') add(after ?? ''); this.at += 2; }
@@ -50,7 +57,7 @@ class CommandReader {
         for (const document of documents) this.skipDocument(document);
         documents = [];
       } else if (/\s/.test(c)) { endWord(); this.at += 1; }
-      else if (words.includes('[[') && !words.includes(']]') && word !== ']]') { add(c); this.at += 1; }
+      else if (testing && word !== ']]') { add(c); this.at += 1; }
       else if (c === '<' || c === '>' || (c === '&' && after === '>')) {
         if (word !== null && /^\d+$/.test(word)) word = null;
         endWord();
@@ -58,18 +65,20 @@ class CommandReader {
         const [operator] = REDIRECTION.exec(text.slice(this.at, this.at + 3))!;
         this.at += operator.length;
         next = operator === '<<' ? 'document' : operator === '<<-' ? 'tabbed document' : 'target';
+        literal = LITERAL_END.test(text.slice(this.at, this.at + 200));
       } else if (c === ';' || c === '&' || c === '|') { endCommand(); this.at += 1; }
+      else if (c === '(' && after === '(' && word === null) this.skipSum();
       else if (c === '(') {
         this.at += 1;
         if (word !== null && ASSIGNMENT.test(word)) { this.read([], closing + 1); add('()'); }
-        else if (word === null && words.every((lead) => LEADS.has(lead))) this.read(found, closing + 1);
-        else if (text[this.at] === ')') { this.at += 1; word = null; words = []; }
+        else if (word === null && words.every((lead) => LEADS.has(lead))) { words = []; this.read(found, closing + 1); }
+        else if (text[this.at] === ')') { this.at += 1; word = null; words = []; testing = false; }
         else throw new Unreadable();
       } else if (c === ')') {
         this.at += 1;
         if (closing > 0) { endCommand(); return; }
         // The pattern of a case.
-        word = null; words = [];
+        word = null; words = []; testing = false;
       } else { add(c); this.at += 1; }
     }
     if (closing > 0) throw new Unreadable();
@@ -81,7 +90,9 @@ class CommandReader {
     while (first < words.length && (ASSIGNMENT.test(words[first]!) || LEADS.has(words[first]!) && !words[first + 1]?.startsWith('-'))) first += 1;
     if (first === words.length) return;
     const program = words[first]!.replace(/^.*\//, ''), args = words.slice(first + 1);
-    const script = SHELLS.has(program) ? args[args.findIndex((arg) => /^-[a-z]*c$/.test(arg)) + 1 || args.length] : undefined;
+    let option = 0;
+    while (/^[-+]/.test(args[option] ?? '') && !SHELL_LINE.test(args[option]!)) option += SHELL_OPTION.test(args[option]!) ? 2 : 1;
+    const script = SHELLS.has(program) && SHELL_LINE.test(args[option] ?? '') ? args[option + 1] : undefined;
     if (script === undefined) found.push({ program, args });
     else new CommandReader(script, this.depth + 1).read(found);
   }
@@ -122,22 +133,27 @@ class CommandReader {
       return quoted.slice(1, -1);
     }
     if (this.text[this.at] === '{') return `\${${this.upTo('}')}}`;
-    if (this.text[this.at + 1] === '(') {
-      const end = this.text.indexOf('))', this.at);
-      if (end === -1) throw new Unreadable();
-      this.at = end + 2;
-    } else {
+    if (this.text[this.at + 1] === '(') this.skipSum();
+    else {
       this.at += 1;
       this.read(found, closing + 1);
     }
     return '$()';
   }
 
-  private skipDocument({ end, tabs }: { end: string; tabs: boolean }): void {
+  private skipSum(): void {
+    const end = this.text.indexOf('))', this.at);
+    if (end === -1) throw new Unreadable();
+    this.at = end + 2;
+  }
+
+  private skipDocument({ end, tabs, literal }: { end: string; tabs: boolean; literal: boolean }): void {
+    let continued = false;
     while (this.at < this.text.length) {
       const stop = this.lineEnd(), line = this.text.slice(this.at, stop);
       this.at = stop + 1;
-      if ((tabs ? line.replace(/^\t+/, '') : line) === end) return;
+      if (!continued && (tabs ? line.replace(/^\t+/, '') : line) === end) return;
+      continued = !literal && /(?:^|[^\\])(?:\\\\)*\\$/.test(line);
     }
     throw new Unreadable();
   }

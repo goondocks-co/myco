@@ -64,8 +64,10 @@ export function turnStatisticsStatements(key: DocumentKey, changes: readonly Sta
   const entries: Entry[] = [];
   const removed: { owner: string; id: string }[] = [];
   for (const { id: owner, state } of changes) {
-    if (owner === SESSION_OWNER && state.scripts !== 0)
-      entries.push({ owner, kind: 'script', name: '', n: state.scripts, failed: 0, at: 0, text: null });
+    if (owner === SESSION_OWNER) {
+      if (state.scripts !== 0) entries.push({ owner, kind: 'script', name: '', n: state.scripts, failed: 0, at: 0, text: null });
+      for (const [name, n] of Object.entries(state.used)) entries.push({ owner, kind: 'used', name, n, failed: 0, at: 0, text: null });
+    }
     for (const [kind, values] of [['tool', state.tools], ['file', state.files], ['named', state.named]] as const) {
       for (const [name, n] of values) entries.push({ owner, kind, name, n, failed: 0, at: 0, text: null });
     }

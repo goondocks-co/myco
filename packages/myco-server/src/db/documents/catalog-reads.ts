@@ -22,8 +22,8 @@ const counters = read<[project: string, session: string], DocumentCountersRow>({
         SELECT name,n FROM session_turn_entries e INDEXED BY idx_session_turn_entries_count
         WHERE e.project_id=d.project_id AND e.session_id=d.session_id AND e.generation=d.generation AND e.owner='${SESSION_OWNER}'
           AND e.kind IN ('tool','myco') AND e.kind='tool' ORDER BY e.n DESC,e.name LIMIT ${ROLLUP_TOOLS})) ELSE '[]' END AS tools_by_name,
-      (SELECT json_group_object(tool,n) FROM (SELECT u.key AS tool,SUM(u.value) AS n FROM session_prompts p CROSS JOIN json_each(p.tool_state,'$.used') u
-        WHERE p.project_id=d.project_id AND p.session_id=d.session_id AND p.generation=d.generation AND p.turn_key=p.prompt_id GROUP BY u.key)) AS tools_used,
+      (SELECT json_group_object(u.name,u.n) FROM session_turn_entries u
+        WHERE u.project_id=d.project_id AND u.session_id=d.session_id AND u.generation=d.generation AND u.owner='${SESSION_OWNER}' AND u.kind='used') AS tools_used,
       (SELECT COUNT(*) FROM session_prompts p WHERE p.project_id=d.project_id AND p.session_id=d.session_id AND p.generation=d.generation AND p.origin='user' AND COALESCE(p.claim,'')<>'context') AS person_entries,
       (SELECT COUNT(*) FROM attachments a WHERE a.project_id = d.project_id AND a.session_id = d.session_id) AS attachments
     FROM session_documents d CROSS JOIN totals LEFT JOIN session_turn_entries script

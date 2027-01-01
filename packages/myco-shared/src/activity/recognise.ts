@@ -40,7 +40,10 @@ function commandAction({ args }: StartedProgram, declaration: ToolDeclaration): 
   const begins = (command: string) => command.split(' ').every((word, at) => words[at] === word);
   if (toolCommand !== undefined && begins(toolCommand.words)) {
     const name = words[toolCommand.words.split(' ').length] ?? '', input = args[args.indexOf(toolCommand.input) + 1 || args.length];
-    if (TOOL_NAME.test(name) && name.startsWith(toolPrefix)) return serverAction(declaration, name, input);
+    const called = serverAction(declaration, name, input), declared = Object.keys(actions);
+    // What stands on a command line is anyone's text: only names the declaration has are kept of it.
+    if (declared.includes(`${name}:${called.operation}`)) return called;
+    if (name.startsWith(toolPrefix) && declared.some((action) => action.split(':')[0] === name)) return { ...called, operation: null };
   }
   const action = Object.keys(actions).filter(begins).sort((a, b) => b.length - a.length)[0] ?? OTHER_ACTION;
   return { tool: declaration.id, action, operation: null };

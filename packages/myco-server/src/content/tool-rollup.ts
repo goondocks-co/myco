@@ -133,11 +133,12 @@ export function parseToolState(text: string): ToolState {
     last: last ?? null, evidenceReady: evidenceReady === true, scripts, used };
 }
 
-/** Session-wide tool breakdown deltas for harnesses that declare script calls. */
-export function scriptSessionStatistics(changes: readonly { record: DocRecord; held: DocRecord | null }[]): ToolState | null {
-  const tools = new Map<string, number>();
+/** Session-wide deltas: the uses of declared tools, and the breakdown by tool for harnesses that declare script calls. */
+export function sessionStatistics(changes: readonly { record: DocRecord; held: DocRecord | null }[]): ToolState | null {
+  const tools = new Map<string, number>(), used = new Map<string, number>();
   let scripts = 0;
   const add = (record: DocRecord | null, sign: 1 | -1) => {
+    for (const { tool } of record === null ? [] : otherActionsAdded(record)) used.set(tool, (used.get(tool) ?? 0) + sign);
     if (record?.tool_role === undefined) return;
     const contribution = toolContribution(record);
     scripts += sign * contribution.scripts;
@@ -149,6 +150,7 @@ export function scriptSessionStatistics(changes: readonly { record: DocRecord; h
     add(held, -1);
     add(record, 1);
   }
-  const deltas = [...tools].filter(([, count]) => count !== 0);
-  return scripts === 0 && deltas.length === 0 ? null : { ...emptyToolState(), scripts, tools: deltas };
+  const deltas = (counts: Map<string, number>) => [...counts].filter(([, count]) => count !== 0);
+  const state = { ...emptyToolState(), scripts, tools: deltas(tools), used: Object.fromEntries(deltas(used)) };
+  return scripts === 0 && state.tools.length === 0 && Object.keys(state.used).length === 0 ? null : state;
 }
