@@ -95,9 +95,9 @@ export function connectionAfterMove(root: string, mycoHome: string, now: number)
  * Part the folder at `root` from the repository that was there before, connected as `entry`. What a join that stopped left
  * held of it goes to its Project. The rest stays under the folder's key of that time, and goes by the remote noted with it,
  * and what this same hook goes on to hold is of the one there now. The change is noted last: whoever comes in between, or
- * after a stop, still finds it to be made.
+ * after a stop, still finds it to be made. Nothing is decided for the one there now, unless it is `decided`.
  */
-function endBefore(root: string, entry: RegistryEntry | null, mycoHome: string, now: number): void {
+function endBefore(root: string, entry: RegistryEntry | null, mycoHome: string, now: number, decided = false): void {
   try { if (entry !== null) flushHeldCapture(root, entry, { mycoHome, now, deadline: Date.now() + HELD_MOVE_MS }); } catch { /* it ends unsent, as that of a folder that is gone */ }
   const keys = rootKeysFor(root, mycoHome);
   if (entry !== null) disconnectRootBindings(root, mycoHome);
@@ -107,6 +107,7 @@ function endBefore(root: string, entry: RegistryEntry | null, mycoHome: string, 
     endAutoJoinState(key, mycoHome);
   }
   noteReplaced(root, now - 1, mycoHome);
+  if (!decided) noteUndecided(root, mycoHome);
 }
 
 /** What is at `root`, also told from what is held for it where nothing was decided yet. */
@@ -168,11 +169,16 @@ export function followMovedRepository(root: string, mycoHome: string, now: numbe
  */
 export function partFolder(root: string, mycoHome: string, now: number): 'parted' | 'busy' {
   if (gitFolderId(root) !== null) return followMovedRepository(root, mycoHome, now) === 'busy' ? 'busy' : 'parted';
-  const lease = acquireRegistryLock(mycoHome);
-  if (!lease.acquired) return 'busy';
-  try { oneAtATime(mycoHome, () => endBefore(root, null, mycoHome, now)); }
-  finally { lease.lock.release(); }
-  return 'parted';
+  return oneAtATime(mycoHome, () => {
+    const lease = acquireRegistryLock(mycoHome);
+    if (!lease.acquired) return 'busy';
+    try {
+      // One that came there meanwhile is met as any other is.
+      if (gitFolderId(root) !== null || readRegistryEntryResult(root, mycoHome).status !== 'missing') return 'busy';
+      endBefore(root, null, mycoHome, now);
+      return 'parted';
+    } finally { lease.lock.release(); }
+  });
 }
 
 /** What is left in the folder a repository was moved from: `met` of the one made there since, or null where it is empty. */
@@ -197,8 +203,9 @@ function follow(root: string, mycoHome: string, now: number): 'followed' | 'busy
     const returned = canonicalRootIdentity(before) === canonicalRootIdentity(root);
     // Asked before the note goes along with the repository.
     const met = vacant || returned ? null : foundAt(before, mycoHome);
-    // It is back where it was, and another was there meanwhile.
-    if (returned && !('here' in standing)) leaveBehind(root, null, mycoHome, now);
+    const there = readRegistryEntryResult(root, mycoHome), entry = there.status === 'present' ? there.entry : null;
+    // Another was there until now, also where this one is back: nothing kept or chosen for the folder is this one's.
+    if (!('here' in standing) && (returned || entry !== null || heldForEarlier(root, mycoHome))) endBefore(root, entry, mycoHome, now, true);
     if ('entry' in standing) {
       writeRegistryEntry(standing.entry, { mycoHome, locked: true });
     } else {

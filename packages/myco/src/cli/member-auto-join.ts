@@ -608,8 +608,8 @@ async function tryWaiting(join: WaitingJoin, login: DeploymentMembership | null,
 /** Try what is held for a repository that is not in its folder now, unless it rests or waits for a Deployment that could not answer. */
 async function tryAway(join: WaitingJoin, held: HeldJoin, login: DeploymentMembership, run: AttemptRun, err: (line: string) => void): ReturnType<typeof tryWaiting> {
   const { mycoHome, now } = run;
-  // All of it is another member's, and waits for them.
-  if (held.sessions.length === 0) return 'unasked';
+  // All of it is another member's, and waits for them: that nobody asks now says nothing of their time for it.
+  if (held.sessions.length === 0) return 'left';
   const state = readAutoJoinState(join.rootKey, mycoHome, join.serverUrl);
   const waits = state?.outcome === 'unreachable' && now() >= state.attemptAt && now() < attemptDueAt(state, now());
   const result = held.unasked || waits ? null : await deliverAway(held, login, run);

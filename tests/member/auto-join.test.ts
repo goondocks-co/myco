@@ -480,7 +480,7 @@ describe('a clone outside the folders the machine captures', () => {
     expect([sessions(), held()]).toEqual([[], [1]]);
   });
 
-  it.each(['is there already', 'comes later'])('never takes what was chosen for a folder for the next repository there, which %s', async (next) => {
+  it.each(['is there already', 'works there already', 'comes later'])('never takes what was chosen for a folder for the next repository there, which %s', async (next) => {
     const root = clone();
     await start(root, 'sess-a');
     await pass(Date.now() - 7 * 60 * 60_000);
@@ -489,13 +489,31 @@ describe('a clone outside the folders the machine captures', () => {
     holds();
     const other = () => repository(path.join(base, 'tasks', 'work'), 'work', 'https://github.com/acme/other.git');
     fs.rmSync(root, { recursive: true });
-    if (next === 'is there already') other();
+    if (next !== 'comes later') other();
+    if (next === 'works there already') await start(root, 'sess-b');
     await pass();
+    if (next === 'works there already') expect(uncaptured()).toMatchObject([{ label: 'work', reason: 'outside_folders' }]);
     if (next === 'comes later') other();
-    await start(root, 'sess-b');
+    if (next !== 'works there already') await start(root, 'sess-b');
     await pass(later());
     expect(sessions()).toEqual([{ id: 'sess-a', project: 'proj_1' }]);
     expect([readRegistryEntry(root, mycoHome), held(), uncaptured()]).toMatchObject([null, [1], [{ label: 'work', reason: 'outside_folders' }]]);
+  });
+
+  it('never joins a repository that was left, moved to a folder another one was chosen a Project for', async () => {
+    const root = clone(), left = repository(path.join(base, 'tasks', 'other'), 'other', 'https://github.com/acme/other.git');
+    await start(root, 'sess-a');
+    await pass(Date.now() - 7 * 60 * 60_000);
+    setting('capture.connect_roots', { [rootKeyFor(root, mycoHome)]: 'proj_1' });
+    holds();
+    markLeft(rootKeyFor(left, mycoHome), mycoHome, Date.now(), { repository: { root: left, serverUrl: SERVER_URL } });
+    fs.rmSync(root, { recursive: true });
+    fs.renameSync(left, root);
+    await pass();
+    await start(root, 'sess-b');
+    await pass(later());
+    expect([sessions(), readRegistryEntry(root, mycoHome), held()]).toEqual([[{ id: 'sess-a', project: 'proj_1' }], null, []]);
+    expect((await join(['--root', root]))[0]).toMatchObject({ result: 'left' });
   });
 
   it('leaves what one person holds of a repository with no folder left for them while another is signed in', async () => {
@@ -514,6 +532,23 @@ describe('a clone outside the folders the machine captures', () => {
     expect([sessions(), uncaptured()]).toEqual([[], asked]);
     signIn(rig.token, rig.tokenId, `mem_${TEST_MACHINE_ID}`);
     await pass(at + 4 * 60 * 60_000);
+    expect([sessions(), held()]).toEqual([[{ id: 'sess-a', project: 'proj_1' }], []]);
+  });
+
+  it('keeps what one person holds past the time it was answered for, with its folder gone while another is signed in', async () => {
+    const other = await rig.otherMachine(), at = Date.now(), hour = 60 * 60_000;
+    const signIn = (token: string, tokenId: string, memberId: string) =>
+      writeDeploymentMembership({ serverUrl: SERVER_URL, token, tokenId, memberId, machineId: TEST_MACHINE_ID, joinedAt: at, updatedAt: at }, { mycoHome });
+    const root = clone();
+    await start(root, 'sess-a');
+    await pass(at);
+    await pass(at + 167 * hour);
+    fs.rmSync(root, { recursive: true });
+    signIn(other.token, other.tokenId, 'mem_machine_2');
+    await pass(at + 167.5 * hour);
+    holds();
+    signIn(rig.token, rig.tokenId, `mem_${TEST_MACHINE_ID}`);
+    await pass(at + 190 * hour);
     expect([sessions(), held()]).toEqual([[{ id: 'sess-a', project: 'proj_1' }], []]);
   });
 

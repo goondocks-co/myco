@@ -668,6 +668,12 @@ function expireOne(rootKey: string, opts: { mycoHome: string; now: number; serve
   return expirePath(pendingDir(rootKey, opts.mycoHome, opts.serverUrl), opts);
 }
 
+/** Whether a Deployment has been answering about what is held here, for whoever is signed in or for what names nobody. */
+const answeredFor = (meta: PendingMeta, mycoHome: string): boolean => {
+  const login = loginAt(meta.serverUrl, mycoHome);
+  return [meta, clockOf(meta, login?.memberId, login)].some((clock) => clock.answeringSince !== undefined);
+};
+
 function expirePath(dir: string, opts: { mycoHome: string; now: number }): boolean {
   assertMemberPathContained(dir, opts.mycoHome);
   // A repository-only legacy directory names no provable Deployment and remains held until explicit disposal.
@@ -675,7 +681,7 @@ function expirePath(dir: string, opts: { mycoHome: string; now: number }): boole
   if (readLegacyAssignment(path.join(dir, ASSIGNMENT_MARKER_FILE)) !== null) return false;
   const meta = readMeta(dir);
   // What was answered while it was in its folder ends nothing: with it away, its remote is asked about first.
-  if (meta !== null) return !(meta.answeringSince !== undefined && isAway(meta, opts.mycoHome)) && expireHeld(dir, meta, opts);
+  if (meta !== null) return !(answeredFor(meta, opts.mycoHome) && isAway(meta, opts.mycoHome)) && expireHeld(dir, meta, opts);
   if (hasPendingCaptureAt(dir, opts.mycoHome)) return false;
   const entries = readDirectory(dir);
   if (entries === null) return false;

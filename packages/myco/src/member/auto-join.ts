@@ -324,7 +324,8 @@ export function rootKeyMatches(rootKey: string, root: string, mycoHome: string):
 function recordedRootKeys(mycoHome: string): Array<{ root: string; rootKey: string; identity: string | null }> {
   const held = heldRecords(mycoHome);
   if (held?.recorded !== undefined) return held.recorded;
-  const recorded = [...listAutoJoinStates(mycoHome),
+  // What is still to be withdrawn of one that was in a folder before names nothing of the one there now.
+  const recorded = [...listAutoJoinStates(mycoHome).filter((state) => !state.replaced),
     ...listLeftRepositories(mycoHome).flatMap(mark => 'root' in mark && mark.root !== undefined ? [{ root: mark.root, rootKey: mark.key }] : [])]
     .map(({ root, rootKey }) => {
       try { return { root, rootKey, identity: canonicalRootIdentity(root) }; } catch { return { root, rootKey, identity: null }; }

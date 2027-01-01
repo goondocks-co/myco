@@ -232,10 +232,9 @@ export function foundAt(root: string, mycoHome: string): 'same' | 'other' | 'fir
   return remote === undefined || last.remote === undefined || mayBeSame(last.remote, remote) ? same : 'other';
 }
 
-/** Note that another repository is at `root` since `at`: from here on the folder has a new key. Caller holds the registry lock. */
+/** Note that another repository is at `root` since `at`: from here on the folder has a new key. What was decided for that one stays. Caller holds the registry lock. */
 export function noteReplaced(root: string, at: number, mycoHome: string): void {
   changeNoted(mycoHome, (noted) => { noted.replaced = { ...noted.replaced, [canonicalRootIdentity(root)]: { at, key: crypto.randomUUID() } }; });
-  noteUndecided(root, mycoHome);
 }
 
 /** Note the repository at `root` before anything is decided for it, so that the next one there is told from it. Caller holds the registry lock. */

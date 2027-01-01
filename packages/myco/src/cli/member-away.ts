@@ -25,9 +25,9 @@ import { FOLDERS_UNREAD, isolateRepository, openJoinRequests, projectOf, refresh
 const awayKey = (remote: string, memberId: string | undefined): string => sha256(JSON.stringify(['remote', sameName(remote), memberId])).slice(0, 32);
 
 /** What the person chose for the folder it was in, for the repository where it was moved to, or for its remote when they were asked about that. */
-function standingOf({ root, rootKey, serverUrl, from }: HeldJoin, memberId: string | undefined, mycoHome: string, projectId?: string) {
-  // Every key the folder was ever known by is found from its path.
-  rootKeyFor(root, mycoHome);
+function standingOf({ root, rootKey: heldKey, serverUrl, from }: HeldJoin, memberId: string | undefined, mycoHome: string, projectId?: string) {
+  // It may be held under an earlier key of the folder, and what was chosen for it since be under the one it has now.
+  const current = rootKeyFor(root, mycoHome), rootKey = rootKeysFor(root, mycoHome).includes(heldKey) ? current : heldKey;
   const leaves = autoJoinLeavesFor(rootKey, serverUrl, mycoHome);
   const connectTo = leaves.connectRoots[rootKey] ?? null;
   const asked = askedAbout({ root, rootKey }, leaves, mycoHome) && !Object.hasOwn(leaves.dismissedRoots, awayKey(from!.remote!, memberId));
