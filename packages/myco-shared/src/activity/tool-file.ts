@@ -61,32 +61,41 @@ const SCHEMA = z.strictObject({
       })),
     }),
   }).optional(),
-}).superRefine(({ id, recognise, show, lineage }, context) => {
-  const needs = (field: 'toolPrefix' | 'operationField' | 'toolCommand', other: 'servers' | 'commands') => {
-    if (recognise[field] !== undefined && recognise[other] === undefined) context.addIssue({ code: 'custom', path: ['recognise', field], message: `needs "${other}" beside it` });
-  };
-  if (recognise.servers === undefined && recognise.commands === undefined) context.addIssue({ code: 'custom', path: ['recognise'], message: 'must have "servers", "commands" or both' });
-  if (recognise.operationField === undefined) for (const key of Object.keys(show?.actions ?? {}).filter((key) => key.includes(':'))) {
-    context.addIssue({ code: 'custom', path: ['show', 'actions', key], message: 'names an operation, which needs "recognise.operationField"' });
-  }
-  if (lineage !== undefined && recognise.servers === undefined) context.addIssue({ code: 'custom', path: ['lineage'], message: 'needs "recognise.servers": only calls of a server\'s tools are evidence' });
-  for (const side of ['gave', 'took'] as const) lineage?.handedWork[side].forEach((entry, index) => {
-    if ('action' in entry && !Object.hasOwn(show?.actions ?? {}, entry.action)) context.addIssue({ code: 'custom', path: ['lineage', 'handedWork', side, index, 'action'], message: 'must be one of "show.actions"' });
-    if ('started' in entry && !entry.started.startsWith(`${id}.`)) context.addIssue({ code: 'custom', path: ['lineage', 'handedWork', side, index, 'started'], message: `must begin with the tool's id, such as "${id}.task"` });
-  });
-  needs('toolPrefix', 'servers');
-  needs('operationField', 'servers');
-  needs('toolCommand', 'commands');
 }) satisfies z.ZodType<ToolDeclaration>;
 
-/** What of `tool` another tool has already, each as a problem. */
-function taken({ id, recognise }: ToolDeclaration, others: readonly ToolDeclaration[]): string[] {
-  return others.filter((other) => other.id !== id).flatMap(({ name: owner, recognise: theirs }) => [
-    ...(recognise.servers ?? []).filter((server) => theirs.servers?.includes(server)).map((server) => `recognise.servers: "${server}" is ${owner}'s`),
-    ...(recognise.commands ?? []).filter((command) => theirs.commands?.includes(command)).map((command) => `recognise.commands: "${command}" is ${owner}'s`),
-    ...[recognise.toolPrefix].filter((mine) => mine !== undefined && theirs.toolPrefix !== undefined && (mine.startsWith(theirs.toolPrefix) || theirs.toolPrefix.startsWith(mine)))
-      .map((mine) => `recognise.toolPrefix: names that begin with "${mine}" are ${owner}'s`),
-  ]);
+type Fields = Record<string, unknown>;
+const fields = (value: unknown): Fields => typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Fields : {};
+/** The texts of a list; undefined where there is no list at all. */
+const texts = (value: unknown): string[] | undefined => value === undefined ? undefined : Array.isArray(value) ? value.filter((one) => typeof one === 'string') : [];
+
+interface Fault { at: string; message: string }
+
+/** What does not fit together in a file, or is another tool's, as far as the file can be read: what is there but wrong is another's to tell. */
+function misfits(file: Fields, others: readonly ToolDeclaration[]): Fault[] {
+  const { id, lineage } = file, recognise = fields(file.recognise), handedWork = fields(fields(lineage).handedWork);
+  const servers = texts(recognise.servers), commands = texts(recognise.commands), actions = Object.keys(fields(fields(file.show).actions));
+  const toolPrefix = typeof recognise.toolPrefix === 'string' ? recognise.toolPrefix : '';
+  const needs = (field: 'toolPrefix' | 'operationField' | 'toolCommand', other: 'servers' | 'commands'): Fault[] =>
+    recognise[field] !== undefined && recognise[other] === undefined ? [{ at: `recognise.${field}`, message: `needs "${other}" beside it` }] : [];
+  return [
+    ...(servers === undefined && commands === undefined ? [{ at: 'recognise', message: 'must have "servers", "commands" or both' }] : []),
+    ...needs('toolPrefix', 'servers'), ...needs('operationField', 'servers'), ...needs('toolCommand', 'commands'),
+    ...actions.flatMap((key) => key.includes(':') && recognise.operationField === undefined ? [{ at: `show.actions.${key}`, message: 'names an operation, which needs "recognise.operationField"' }]
+      : key.includes(' ') && commands === undefined ? [{ at: `show.actions.${key}`, message: 'names a command, which needs "recognise.commands"' }] : []),
+    ...(lineage !== undefined && servers === undefined ? [{ at: 'lineage', message: 'needs "recognise.servers": only calls of a server\'s tools are evidence' }] : []),
+    ...(['gave', 'took'] as const).flatMap((side) => (Array.isArray(handedWork[side]) ? handedWork[side] : []).flatMap((entry: unknown, index) => {
+      const { action, started } = fields(entry);
+      const at = `lineage.handedWork.${side}.${index}`;
+      if (typeof started === 'string') return started.startsWith(`${id}.`) ? [] : [{ at: `${at}.started`, message: `must begin with the tool's id, such as "${id}.task"` }];
+      return typeof action !== 'string' || actions.includes(action) ? [] : [{ at: `${at}.action`, message: 'must be one of "show.actions"' }];
+    })),
+    ...others.filter((other) => other.id !== id).flatMap(({ name: owner, recognise: theirs }) => [
+      ...(servers ?? []).filter((one) => theirs.servers?.includes(one)).map((one) => ({ at: 'recognise.servers', message: `"${one}" is ${owner}'s` })),
+      ...(commands ?? []).filter((one) => theirs.commands?.includes(one)).map((one) => ({ at: 'recognise.commands', message: `"${one}" is ${owner}'s` })),
+      ...(toolPrefix !== '' && theirs.toolPrefix !== undefined && (toolPrefix.startsWith(theirs.toolPrefix) || theirs.toolPrefix.startsWith(toolPrefix))
+        ? [{ at: 'recognise.toolPrefix', message: `names that begin with "${toolPrefix}" are ${owner}'s` }] : []),
+    ]),
+  ];
 }
 
 export type ToolFile = { tool: ToolDeclaration } | { problems: string[] };
@@ -97,12 +106,8 @@ export function readToolFile(text: string, others: readonly ToolDeclaration[] = 
   let value: unknown;
   try { value = JSON.parse(text); } catch (error) { return { problems: [`the file is not JSON: ${(error as Error).message}`] }; }
   const read = SCHEMA.safeParse(value, { error: inWords });
-  if (!read.success) {
-    return { problems: read.error.issues.map((issue) => {
-      const said = issue.code === 'invalid_key' ? issue.issues.map(({ message }) => message).join('; ') : issue.message;
-      return issue.path.length === 0 ? said : `${issue.path.join('.')}: ${said}`;
-    }) };
-  }
-  const problems = taken(read.data, others);
-  return problems.length === 0 ? { tool: read.data } : { problems };
+  const faults: Fault[] = read.success ? [] : read.error.issues.map((issue) => ({ at: issue.path.join('.'),
+    message: issue.code === 'invalid_key' ? issue.issues.map(({ message }) => message).join('; ') : issue.message }));
+  if (fields(value) === value) faults.push(...misfits(fields(value), others).filter(({ at }) => !faults.some((fault) => fault.at === at)));
+  return read.success && faults.length === 0 ? { tool: read.data } : { problems: faults.map(({ at, message }) => at === '' ? `the file ${message}` : `${at}: ${message}`) };
 }
