@@ -81,13 +81,16 @@ function misfits(file: Fields, others: readonly ToolDeclaration[]): Fault[] {
     ...(servers === undefined && commands === undefined ? [{ at: 'recognise', message: 'must have "servers", "commands" or both' }] : []),
     ...needs('toolPrefix', 'servers'), ...needs('operationField', 'servers'), ...needs('toolCommand', 'commands'),
     ...actions.flatMap((key) => key.includes(':') && recognise.operationField === undefined ? [{ at: `show.actions.${key}`, message: 'names an operation, which needs "recognise.operationField"' }]
-      : key.includes(' ') && commands === undefined ? [{ at: `show.actions.${key}`, message: 'names a command, which needs "recognise.commands"' }] : []),
+      : key.includes(' ') && commands === undefined ? [{ at: `show.actions.${key}`, message: 'names a command, which needs "recognise.commands"' }]
+      : commands === undefined && !key.startsWith(toolPrefix) ? [{ at: `show.actions.${key}`, message: `must begin with "${toolPrefix}", or no call is ever it` }] : []),
     ...(lineage !== undefined && servers === undefined ? [{ at: 'lineage', message: 'needs "recognise.servers": only calls of a server\'s tools are evidence' }] : []),
     ...(['gave', 'took'] as const).flatMap((side) => (Array.isArray(handedWork[side]) ? handedWork[side] : []).flatMap((entry: unknown, index) => {
       const { action, started } = fields(entry);
       const at = `lineage.handedWork.${side}.${index}`;
       if (typeof started === 'string') return started.startsWith(`${id}.`) ? [] : [{ at: `${at}.started`, message: `must begin with the tool's id, such as "${id}.task"` }];
-      return typeof action !== 'string' || actions.includes(action) ? [] : [{ at: `${at}.action`, message: 'must be one of "show.actions"' }];
+      if (typeof action !== 'string') return [];
+      if (!actions.includes(action)) return [{ at: `${at}.action`, message: 'must be one of "show.actions"' }];
+      return action.startsWith(toolPrefix) ? [] : [{ at: `${at}.action`, message: `must begin with "${toolPrefix}", or no call is ever it` }];
     })),
     ...others.filter((other) => other.id !== id).flatMap(({ name: owner, recognise: theirs }) => [
       ...(servers ?? []).filter((one) => theirs.servers?.includes(one)).map((one) => ({ at: 'recognise.servers', message: `"${one}" is ${owner}'s` })),

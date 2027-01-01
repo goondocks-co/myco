@@ -44,6 +44,7 @@ describe('a tool’s file', () => {
       ['recognise.servers.0', 'recognise.toolPrefix', `show.actions.${'x'.repeat(70)}`, 'show.actions.a__b']],
     ['an operation no argument names', { ...alone, recognise: { commands: ['desk'] } }, ['show.actions.desk_note:add']],
     ['a command as evidence, or a side left out', handing({ action: 'close all', exchange: 'answer.key' }, null), ['lineage.handedWork.gave.0.action', 'lineage.handedWork.took']],
+    ['a tool without the beginning all its names have', { ...desk, show: { actions: { ...desk.show.actions, open: 'Opened' } }, lineage: { handedWork: { gave: [{ action: 'open', exchange: 'asked.key' }], took: [{ started: 'desk.note' }] } } }, ['lineage.handedWork.gave.0.action']],
     ['a command without a program', { ...alone, recognise: { servers: ['desk'] }, show: { actions: { 'desk open': 'Opened' } } }, ['show.actions.desk open']],
     ['faults of several kinds, all at once', { ...alone, name: 7, recognise: { servers: ['hypha'] }, show: { actions: { 'a:b': 'X', ok: '' } }, lineage: { handedWork: { gave: 3, took: [{ action: 'no', exchange: 'answer.key' }] } } },
       ['lineage.handedWork.gave', 'lineage.handedWork.took.0.action', 'name', 'recognise.servers', 'show.actions.a:b', 'show.actions.ok']],
@@ -73,7 +74,9 @@ describe('what a call proves', () => {
   });
 
   it('is nothing of a call without an answer, one that failed, or a value of another kind', () => {
-    for (const [path, output] of [['asked.key', undefined], ['asked.key', { isError: true }], ['answer.key', { key: 12 }], ['answer.key', { key: [KEY] }], ['answer.key.length', { key: KEY }], ['answer.constructor.name', {}], ['answer.key', { key: `https://desk.example/${KEY}` }]] as const) {
+    const sent = (text: string) => ({ type: 'text', text });
+    for (const [path, output] of [['asked.key', { jsonrpc: '2.0', id: 1, error: { code: 1 } }], ['asked.key', '{"ok":false,"why":"no su'], ['asked.key', [sent('{"isError":tr')]], ['asked.key', ''],
+      ['answer.key', [sent(JSON.stringify({ key: KEY })), sent('{"ok":false}')]], ['asked.key', undefined], ['asked.key', { isError: true }], ['answer.key', { key: 12 }], ['answer.key', { key: [KEY] }], ['answer.key.length', { key: KEY }], ['answer.constructor.name', {}], ['answer.key', { key: `https://desk.example/${KEY}` }]] as const) {
       expect(said(path, output)).toEqual([]);
     }
   });

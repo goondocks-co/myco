@@ -47,7 +47,7 @@ export const evidenceOfStart = (s: Stored, said: readonly EvidenceSaid[]): Bound
 export interface ExchangeRow { project_id: string; session_id: string; given: number; source: string; title: string | null; at: number }
 
 const liveElsewhere = (session: string) => `(SELECT MIN(o.project_id) FROM sessions o INDEXED BY idx_sessions_telemetry_id
-    WHERE o.session_id=${session} AND ${notTombstonedSql('o')} AND o.project_id IN (SELECT project_id FROM v) GROUP BY o.session_id HAVING COUNT(*)=1)`;
+    WHERE o.session_id=${session} AND ${notTombstonedSql('o')} AND +o.project_id IN (SELECT project_id FROM v) GROUP BY o.session_id HAVING COUNT(*)=1)`;
 /** The Project of the live session that `session` names in a row of `project`, for this viewer. */
 const projectNamed = (project: string, session: string) =>
   `COALESCE((SELECT o.project_id FROM sessions o WHERE o.project_id=${project} AND o.session_id=${session} AND ${notTombstonedSql('o')}), ${liveElsewhere(session)})`;
@@ -59,7 +59,7 @@ const NAMED = projectNamed('e.project_id', 'e.other_session');
 const TOOK_ITSELF = (x: string) => `NOT (${x}.kind='took_work' AND EXISTS (SELECT 1 FROM sessions c JOIN session_evidence l INDEXED BY idx_session_evidence_exchange
       ON l.exchange=${x}.exchange AND l.source=${x}.source AND l.kind='took_work' AND l.other_session='' AND l.session_id=c.launch_parent_session_id
         AND l.project_id=${projectNamed('c.project_id', 'c.launch_parent_session_id')}
-    WHERE c.project_id=${x}.project_id AND c.session_id=${x}.session_id))`;
+    WHERE c.project_id=${x}.project_id AND c.session_id=${x}.session_id AND c.launch_parent_session_id<>c.session_id))`;
 const TITLE = `CASE e.source WHEN 'myco' THEN (SELECT NULLIF(TRIM(p.title),'') FROM plans p WHERE p.project_id=e.project_id AND p.plan_key=e.exchange AND ${notTombstonedSql('p')}) END AS title`;
 
 const EXCHANGES = slottedRead<ExchangeRow>('lineage.exchanges',

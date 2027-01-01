@@ -33,7 +33,7 @@ export function handedWorkOfCall(toolName: string, input: unknown, output: unkno
   const names = called.operation === null ? [called.action] : [called.action, `${called.action}:${called.operation}`];
   const sides = [...handedWork.gave.map((entry) => ({ kind: 'gave_work' as const, entry })), ...handedWork.took.flatMap((entry) => 'started' in entry ? [] : [{ kind: 'took_work' as const, entry }])]
     .filter(({ entry }) => names.includes(entry.action));
-  if (sides.length === 0 || output === undefined || output === null) return [];
+  if (sides.length === 0) return [];
   const answer = callAnswer(output);
   if (answer === undefined) return [];
   const roots = { asked: callArguments(namedCall(toolName, input)?.input), answer };
