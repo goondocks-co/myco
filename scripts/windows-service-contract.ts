@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { dlopen, ptr } from 'bun:ffi';
 import { spawn, spawnSync } from '@goondocks/myco-shared/child-process';
-import { defaultSpec, installService, platformRunner, serviceOutput, servicePaths, uninstallService } from '@myco/server/service.js';
+import { defaultSpec, installService, platformRunner, serviceOutput, servicePaths, ServiceUnread, uninstallService } from '@myco/server/service.js';
 import { readWindowsAction } from '@myco/runtime/windows-task.js';
 import { assetName, resolveTargetTriple } from '@myco/upgrade/release-assets.js';
 import { runnerProgramVersion } from '@myco/runner/program.js';
@@ -25,6 +25,15 @@ async function until(condition: () => boolean, message: string) {
   while (!condition()) {
     if (Date.now() >= deadline) throw new Error(message);
     await sleep(250);
+  }
+}
+
+const SERVICE_ASKS = 3;
+/** Windows that did not say what it holds has changed nothing, and a busy machine can be slow to say, so it is asked again, as an update asks it. */
+async function answered<T>(step: () => T): Promise<T> {
+  for (let asked = 1; ; asked++) {
+    try { return step(); } catch (error) { if (!(error instanceof ServiceUnread) || asked === SERVICE_ASKS) throw error; }
+    await sleep(500);
   }
 }
 
@@ -121,8 +130,8 @@ async function contract() {
   const read = (file: string) => fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
   const expectExit = (code: number) => until(() => platformRunner('powershell.exe', ['-NoProfile', '-Command',
     "(Get-ScheduledTaskInfo -TaskName '" + task + "').LastTaskResult"]).stdout?.trim() === String(code), 'expected task exit ' + code);
-  const launch = () => {
-    const outcome = installService(spec);
+  const launch = async () => {
+    const outcome = await answered(() => installService(spec));
     assert.ok(outcome.loaded, outcome.detail);
     const xml = serviceOutput(platformRunner('schtasks', ['/Query', '/TN', task, '/XML']));
     assert.equal(readWindowsAction(xml)?.home, home);
@@ -137,16 +146,16 @@ async function contract() {
     fs.mkdirSync(path.join(missing, 'logs', path.basename(paths.outLog)), { recursive: true });
     assert.equal(refuse().status, 1);
     assert.match(read(path.join(missing, 'logs', path.basename(paths.errLog))), /Cannot redirect stdout/);
-    launch();
+    await launch();
     await until(() => read(paths.errLog).includes('not registered'), 'built runner did not report its refusal');
     assert.match(read(paths.outLog), /runner starting .*console detached/);
     await expectExit(2);
-    uninstallService(spec);
+    await answered(() => uninstallService(spec));
 
     spec.binaryPath = path.join(home, 'myco.exe');
     fs.copyFileSync(process.execPath, spec.binaryPath);
     fs.writeFileSync(path.join(home, 'program'), exe);
-    launch();
+    await launch();
     const file = path.join(home, 'pids');
     await until(() => read(file).length > 0, 'service did not start its child');
     const pids: number[] = JSON.parse(read(file));
@@ -163,18 +172,18 @@ async function contract() {
     for (const [mode, diagnostic] of [['uncaught', 'uncaught service error'], ['rejection', 'unhandled service rejection']] as const) {
       const offset = read(paths.errLog).length;
       fs.writeFileSync(fault, mode);
-      launch();
+      await launch();
       await until(() => read(paths.errLog).slice(offset).includes(diagnostic), diagnostic + ' missing from error log');
       await expectExit(1);
     }
     const offset = read(paths.errLog).length;
     fs.writeFileSync(fault, 'crash');
-    launch();
+    await launch();
     await until(() => /panic|segmentation fault|access violation/i.test(read(paths.errLog).slice(offset)), 'native crash report missing');
     assert.match(read(paths.outLog), /console detached[\s\S]*service console output\s+service stream output/);
     assert.match(read(paths.errLog), /not registered[\s\S]*service console error\s+service stream error/);
   } finally {
-    uninstallService(spec);
+    await answered(() => uninstallService(spec));
     fs.rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 250 });
   }
 }
