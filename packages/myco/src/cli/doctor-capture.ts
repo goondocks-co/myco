@@ -8,7 +8,7 @@ import { HELPER_DEADLINE_MS, HELPER_LINGER_MS } from '@myco/member/helper.js';
 import { lossesToldTo } from '@myco/member/capture-loss.js';
 import { REFUSED_LOG_FILE } from '@myco/member/spool.js';
 import { pathIsAbsent } from '@myco/member/store.js';
-import { deploymentUrl, readRegistryEntryResult } from '@myco/member/registry.js';
+import { deploymentUrl, readDeploymentMembership, readRegistryEntryResult } from '@myco/member/registry.js';
 import { CaptureLossLedger } from '@myco/member/capture-observations.js';
 import { REFUSED_HOOK_KINDS, readRefusedHook, refusedHookAdvice } from '@myco/member/refused-hooks.js';
 import { listMissingMembershipsResult, MISSING_MEMBERSHIP_RETENTION_MS } from '@myco/member/no-membership.js';
@@ -24,6 +24,7 @@ import { observeHeldCapture, PENDING_MAX_RECORDS } from '@myco/member/pending.js
 import { heldCaptureWords, serverHold, type ServerHold } from '@myco/member/server-hold.js';
 import { namedSessions, untoldOwnerLines, waitingMemberLines } from '@myco/member/waiting-members.js';
 import { observationInstant } from './home-observations.js';
+import { dismissedAway } from './member-away.js';
 import type { DoctorCheck } from './doctor-member.js';
 
 function keptBytes(dir: string): number {
@@ -107,7 +108,7 @@ export function joiningCapture(home: string, now: number, url?: string): { rows:
     const state = states.find(one => deploymentUrl(one.serverUrl) === serverUrl && rootKeys.includes(one.rootKey));
     const leaves = machineAutoJoinLeaves(serverUrl, home);
     // Nobody is told again of a repository they asked never to hear about.
-    if (rootKeys.some(rootKey => !askedAbout({ root, rootKey }, leaves, home))) return [];
+    if (rootKeys.some(rootKey => !askedAbout({ root, rootKey }, leaves, home)) || away !== null && dismissedAway(away, readDeploymentMembership(serverUrl, home)?.memberId, leaves)) return [];
     const binding = readRegistryEntryResult(root, home);
     const absent = pathIsAbsent(root), gone = absent || away !== null;
     const why = (kept: string | null, nextAt: number): string => {

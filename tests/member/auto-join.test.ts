@@ -471,10 +471,12 @@ describe('a clone outside the folders the machine captures', () => {
     await start(root, 'sess-a');
     fs.rmSync(root, { recursive: true });
     await pass();
+    const doctor = () => captureHealthChecks(mycoHome, [], Date.now(), new Set())[0]!.summary!.includes(root);
+    expect(doctor()).toBe(true);
     setting('capture.dismissed_roots', { [uncaptured()[0]!.root_key]: 'widget' });
     rig.env.sqlite.run('DELETE FROM uncaptured_roots');
     await pass(Date.now() + 25 * 60 * 60_000);
-    expect([held(), uncaptured()]).toEqual([[1], []]);
+    expect([held(), uncaptured(), doctor()]).toEqual([[1], [], false]);
     holds();
     await pass(Date.now() + 50 * 60 * 60_000);
     expect([sessions(), held()]).toEqual([[], [1]]);
@@ -536,6 +538,54 @@ describe('a clone outside the folders the machine captures', () => {
     signIn(rig.token, rig.tokenId, `mem_${TEST_MACHINE_ID}`);
     await pass(at + 4 * 60 * 60_000);
     expect([sessions(), held()]).toEqual([[{ id: 'sess-a', project: 'proj_1' }], []]);
+  });
+
+  it('tells nobody of a repository one person holds where another signs in while it is being reported', async () => {
+    const other = await rig.otherMachine(), root = clone();
+    rig.env.sqlite.run("INSERT INTO machine_claims (machine_id, member_id, claimed_at) VALUES ('machine_2', 'mem_machine_2', 1)");
+    await start(root, 'sess-a');
+    fs.rmSync(root, { recursive: true });
+    const signIn = (token: string, tokenId: string, memberId: string) =>
+      writeDeploymentMembership({ serverUrl: SERVER_URL, token, tokenId, memberId, machineId: TEST_MACHINE_ID, joinedAt: Date.now(), updatedAt: Date.now() }, { mycoHome });
+    let refused = 0;
+    const fetch: typeof rig.fetch = async (input, init) => {
+      if (!String(input).endsWith('/members/uncaptured') || refused > 0) return rig.fetch(input, init);
+      refused += 1;
+      signIn(other.token, other.tokenId, 'mem_machine_2');
+      return Response.json({ error: 'unauthorized' }, { status: 401 });
+    };
+    await joinPass(mycoHome, { fetch, spawn })(Date.now() + 60_000, { force: false });
+    signIn(rig.token, rig.tokenId, `mem_${TEST_MACHINE_ID}`);
+    expect([refused, uncaptured(), held()]).toEqual([1, [], [1]]);
+  });
+
+  it.each(['waits for its Project', 'was connected, and the Deployment could not be told'])('withdraws what one person was asked about a folder once they are back, where another repository took it while it %s', async (standing) => {
+    const other = await rig.otherMachine(), at = Date.now(), hour = 60 * 60_000, beside = repository(path.join(base, 'Elsewhere'), 'widget', 'https://github.com/acme/widget.git');
+    rig.env.sqlite.run("INSERT INTO machine_claims (machine_id, member_id, claimed_at) VALUES ('machine_2', 'mem_machine_2', 1)");
+    const root = repository(path.join(base, 'tasks', 'work'), 'work', standing === 'waits for its Project' ? 'https://github.com/acme/widget.git' : beside);
+    const signIn = (token: string, tokenId: string, memberId: string) =>
+      writeDeploymentMembership({ serverUrl: SERVER_URL, token, tokenId, memberId, machineId: TEST_MACHINE_ID, joinedAt: at, updatedAt: at }, { mycoHome });
+    await start(root, 'sess-a');
+    await pass(at);
+    const key = rootKeyFor(root, mycoHome), asked = () => uncaptured().filter((row) => row.root_key === key).length;
+    expect(asked()).toBe(1);
+    if (standing !== 'waits for its Project') {
+      // The clone it was made from is connected, so it follows that one and the Deployment is told afterwards.
+      writeRegistryEntry({ version: REGISTRY_VERSION, projectId: 'proj_1', serverUrl: SERVER_URL, token: rig.token, tokenId: rig.tokenId, root: beside, machineId: TEST_MACHINE_ID, joinedAt: at, updatedAt: at }, { mycoHome });
+      await start(root, 'sess-more');
+      const fetch: typeof rig.fetch = async (input, init) => String(input).includes('/members/uncaptured') ? new Response('unavailable', { status: 503 }) : rig.fetch(input, init);
+      await joinPass(mycoHome, { fetch, spawn, now: () => at + 7 * hour })(at + 7 * hour + 60_000, { force: false });
+      expect([readRegistryEntry(root, mycoHome)?.projectId, asked()]).toEqual(['proj_1', 1]);
+    }
+    signIn(other.token, other.tokenId, 'mem_machine_2');
+    fs.rmSync(root, { recursive: true });
+    repository(path.join(base, 'tasks', 'work'), 'work', 'https://github.com/acme/other.git');
+    await start(root, 'sess-b');
+    await pass(at + 8 * hour);
+    const between = asked();
+    signIn(rig.token, rig.tokenId, `mem_${TEST_MACHINE_ID}`);
+    await pass(at + 9 * hour);
+    expect([between, asked()]).toEqual([1, 0]);
   });
 
   it('keeps what one person holds past the time it was answered for, with its folder gone while another is signed in', async () => {

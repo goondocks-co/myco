@@ -54,6 +54,7 @@ import { connectionRoot } from '../member/credential.js';
 import { deploymentUrl, listDeploymentMemberships, readDeploymentMembership, readRegistryEntry, readRegistryEntryResult, REGISTRY_VERSION, withRegistryLock, writeRegistryEntry, type DeploymentMembership, type RegistryEntry } from '../member/registry.js';
 import { type FetchLike } from '../member/transport.js';
 import { openDeploymentRequests } from './deployment-reader.js';
+import { waitsForAnother } from '../member/session-owner.js';
 import { FOLDERS_UNREAD, isolateRepository, openJoinRequests, projectOf, refreshJoinSettings, REQUEST_TIMEOUT_MS, withdrawReport, type AttemptRun, type AutoJoinResult } from './join-run.js';
 import { deliverAway, reportAway } from './member-away.js';
 import { MEMBER_PROJECTS_LIST_PATH, type MemberCliDeps } from './member.js';
@@ -341,7 +342,7 @@ async function joinRepository(root: string, membership: DeploymentMembership, de
   const sameDeployment = deploymentUrl(serverUrl) === deploymentUrl(membership.serverUrl);
   const originReportPending = origin !== null && previous !== null && sameDeployment ? true : undefined;
   markSessionsReported(repo.rootKey, sessions, mycoHome, membership.serverUrl, membership);
-  writeAutoJoinState({ root: repo.root, rootKey: repo.rootKey, label: repo.label, serverUrl, attemptAt: now(), outcome: 'joined', projectId, placement, connectTo, originReportPending }, mycoHome);
+  writeAutoJoinState({ root: repo.root, rootKey: repo.rootKey, label: repo.label, serverUrl, attemptAt: now(), outcome: 'joined', projectId, placement, connectTo, originReportPending, ...(originReportPending && { memberId: previous!.memberId }) }, mycoHome);
 
   const { moved, toolsPending } = await deliverAutoJoin(entry, deps);
   if (origin !== null && previous !== null) {
@@ -447,19 +448,21 @@ async function maintainUncapturedReports(run: AttemptRun, err: (line: string) =>
             if (state.outcome !== 'joined' && exists && state.root === candidate.root) await joinRepository(state.root, membership, { ...run, idle: true });
             return;
           }
+          // It is listed for the person it was asked of, and only as them can it be withdrawn.
+          if (waitsForAnother(state.memberId, membership)) return;
           // It was never told of, and says when what is held is tried again.
           if (!exists && state.reportedAt === undefined && withAway(state, mycoHome, () => true) === true) return;
           if (exists && state.originReportPending) {
             const binding = readRegistryEntryResult(state.root, mycoHome);
             if (binding.status === 'present') await deliverAutoJoin(binding.entry, run);
           }
-          const opened = await openDeploymentRequests('registry', { fetch: run.fetch, mycoHome, requestTimeoutMs: REQUEST_TIMEOUT_MS }, membership.serverUrl);
+          const opened = await openJoinRequests(membership, run);
           const current = readAutoJoinState(candidate.rootKey, mycoHome, candidate.serverUrl);
           if (current === null || current.root !== state.root || uncapturedWithdrawal(current, mycoHome) !== withdrawal) return;
           const refusal = opened.ok ? (await withdrawReport(opened.value, current.rootKey, withdrawal))?.message ?? null : opened.error.message;
           if (withdrawal === 'withdrawn') {
             if (refusal === null) {
-              if (current.outcome === 'joined') clearOriginReport(current.rootKey, mycoHome, current.serverUrl);
+              if (current.outcome === 'joined' && !current.replaced) clearOriginReport(current.rootKey, mycoHome, current.serverUrl);
               else forgetUncapturedReport(current, mycoHome);
             }
           } else {

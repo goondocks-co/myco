@@ -14,6 +14,7 @@ import { drainEntryBacklog, handOver } from '../member/backlog.js';
 import { sameName } from '../member/git-folders.js';
 import { decidedOtherwise, deliverHeld, noteLooked } from '../member/held-remote.js';
 import { partFolder } from '../member/moved-repository.js';
+import type { AutoJoinLeaves } from '../member/machine-settings.js';
 import { listHeldJoins, recordJoinEvidence, type HeldJoin } from '../member/pending.js';
 import { readDeploymentMembership, type DeploymentMembership } from '../member/registry.js';
 import { retirement, routingEntry } from '../member/routing.js';
@@ -24,13 +25,16 @@ import { FOLDERS_UNREAD, isolateRepository, openJoinRequests, projectOf, refresh
 /** What one person's "Needs you" names a repository by that is in no folder: its remote, for each of them apart. */
 const awayKey = (remote: string, memberId: string | undefined): string => sha256(JSON.stringify(['remote', sameName(remote), memberId])).slice(0, 32);
 
+/** Whether the person signed in dismissed the question about a repository that is in no folder. */
+export const dismissedAway = (remote: string, memberId: string | undefined, leaves: Pick<AutoJoinLeaves, 'dismissedRoots'>): boolean => Object.hasOwn(leaves.dismissedRoots, awayKey(remote, memberId));
+
 /** What the person chose for the folder it was in, for the repository where it was moved to, or for its remote when they were asked about that. */
 function standingOf({ root, rootKey: heldKey, serverUrl, from }: HeldJoin, memberId: string | undefined, mycoHome: string, projectId?: string) {
   // It may be held under an earlier key of the folder, and what was chosen for it since be under the one it has now.
   const current = rootKeyFor(root, mycoHome), rootKey = rootKeysFor(root, mycoHome).includes(heldKey) ? current : heldKey;
   const leaves = autoJoinLeavesFor(rootKey, serverUrl, mycoHome);
   const connectTo = leaves.connectRoots[rootKey] ?? null;
-  const asked = askedAbout({ root, rootKey }, leaves, mycoHome) && ![heldKey, awayKey(from!.remote!, memberId)].some((key) => Object.hasOwn(leaves.dismissedRoots, key));
+  const asked = askedAbout({ root, rootKey }, leaves, mycoHome) && !Object.hasOwn(leaves.dismissedRoots, heldKey) && !dismissedAway(from!.remote!, memberId, leaves);
   return { leaves, connectTo, left: leftForConnection(rootKey, mycoHome, connectTo), asked: asked && !decidedOtherwise(from, { serverUrl, projectId }, mycoHome) };
 }
 

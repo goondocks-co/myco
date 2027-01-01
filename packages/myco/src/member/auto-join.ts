@@ -560,20 +560,20 @@ export function writeAutoJoinState(state: Omit<AutoJoinState, 'version'>, mycoHo
   if (legacy !== null && deploymentUrl(legacy.serverUrl) === record.serverUrl) fs.rmSync(statePath(state.rootKey, mycoHome), { force: true });
 }
 
-/** Forget what auto-join found of a repository, and the sessions it counted there. */
-export function forgetAutoJoinState(rootKey: string, mycoHome: string): void {
+/** Forget what auto-join found of a repository, apart from the records to `keep`, and the sessions it counted there. */
+export function forgetAutoJoinState(rootKey: string, mycoHome: string, keep: ReadonlySet<string> = new Set()): void {
   recordsChanged(mycoHome);
   fs.rmSync(statePath(rootKey, mycoHome), { force: true });
-  for (const file of scopedFiles('states', rootKey, mycoHome)) fs.rmSync(file, { force: true });
+  for (const file of scopedFiles('states', rootKey, mycoHome)) if (!keep.has(file)) fs.rmSync(file, { force: true });
   fs.rmSync(seenPath(rootKey, mycoHome), { force: true });
   for (const file of scopedFiles('sessions', rootKey, mycoHome)) fs.rmSync(file, { force: true });
 }
 
 /** End what was found of a repository another one took the folder of: what a Deployment lists of it stays noted until that is withdrawn. */
 export function endAutoJoinState(rootKey: string, mycoHome: string): void {
-  const reported = listAutoJoinStates(mycoHome).filter((state) => state.rootKey === rootKey && state.outcome !== 'joined' && state.reportedAt !== undefined);
-  forgetAutoJoinState(rootKey, mycoHome);
-  for (const state of reported) writeAutoJoinState({ ...state, replaced: true }, mycoHome);
+  const listed = listAutoJoinStates(mycoHome).filter((state) => state.rootKey === rootKey && (state.outcome === 'joined' ? state.originReportPending === true : state.reportedAt !== undefined));
+  for (const state of listed) writeAutoJoinState({ ...state, replaced: true }, mycoHome);
+  forgetAutoJoinState(rootKey, mycoHome, new Set(listed.map((state) => statePath(rootKey, mycoHome, state.serverUrl))));
 }
 
 /** Forget just this Deployment's report bookkeeping. Pending capture has its own retention. */

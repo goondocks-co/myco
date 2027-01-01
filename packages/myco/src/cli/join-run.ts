@@ -26,10 +26,10 @@ export type AttemptRun = MemberCliDeps & { mycoHome: string; now: () => number; 
   /** The Project holding each remote, asked for once in a pass. */
   holders?: Map<string, DeploymentOutcome<HeldProject | null>> };
 
-/** Requests to the Deployment as `membership`'s member: refused where someone else has signed in since it was read. */
+/** Requests to the Deployment as `membership`'s member alone: refused once someone else has signed in since it was read. */
 export async function openJoinRequests({ serverUrl, memberId }: Pick<DeploymentMembership, 'serverUrl' | 'memberId'>, run: AttemptRun): ReturnType<typeof openDeploymentRequests> {
-  const opened = await openDeploymentRequests('registry', { ...run, requestTimeoutMs: REQUEST_TIMEOUT_MS }, serverUrl);
-  return opened.ok && readDeploymentMembership(serverUrl, run.mycoHome)?.memberId !== memberId
+  const opened = await openDeploymentRequests('registry', { ...run, requestTimeoutMs: REQUEST_TIMEOUT_MS, member: { memberId } }, serverUrl);
+  return !opened.ok && readDeploymentMembership(serverUrl, run.mycoHome)?.memberId !== memberId
     ? { ok: false, error: { code: 'deferred', message: 'another member has signed in on this machine' } } : opened;
 }
 

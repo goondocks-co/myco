@@ -20,7 +20,7 @@ import { CONNECT_TIMEOUT_CAP_MS, UNBOUNDED_REQUEST_TIMEOUT_MS, type CredentialSo
 import { ENV_MEMBER_TOKEN, ENV_SERVER_URL, isMemberTokenShape, resolveCredential, resolveMemberProjectRoot, type CredentialRecord } from '../member/credential.js';
 import { rejoinHint } from '../member/delivery-notice.js';
 import { refreshMemberCredential, refreshMembership, type RefreshReport, type RefreshStatus } from '../member/refresh.js';
-import { deploymentUrl, readDeploymentMembershipResult, readRegistryEntryResult, registryEntryPath } from '../member/registry.js';
+import { deploymentUrl, type DeploymentMembership, readDeploymentMembershipResult, readRegistryEntryResult, registryEntryPath } from '../member/registry.js';
 import { readDefaultDeployment } from '../member/default-deployment.js';
 import { serverHoldOf, type ServerHold } from '../member/server-hold.js';
 import { admitMemberServerUrl, MEMBER_SERVER_URL_RULE } from '../member/server-url.js';
@@ -150,6 +150,8 @@ function renewedCredential<T extends { token: string; serverUrl?: string }>(init
 export async function openDeploymentRequests(source: CredentialSource, deps: MemberVerbDeps & {
   /** The credential read for a registry mutation that may remove its membership before the request. */
   membershipSnapshot?: { serverUrl: string; token: string };
+  /** Whose requests these are: none goes out, renewed or repeated, as somebody who signed in since. */
+  member?: Pick<DeploymentMembership, 'memberId'>;
 } = {}, server?: string): Promise<DeploymentOutcome<Pick<DeploymentHandle, 'serverUrl' | 'get' | 'post'> & { put: (path: string, body: Record<string, unknown>) => Promise<DeploymentOutcome<Record<string, unknown>>> }>> {
   const home = source === 'registry' ? homeOf(deps) : undefined;
   const budget = budgetOf(deps);
@@ -168,7 +170,7 @@ export async function openDeploymentRequests(source: CredentialSource, deps: Mem
     }
     if (snapshot !== undefined) return snapshot;
     const read = readDeploymentMembershipResult(serverUrl, home);
-    return read.status === 'present' ? read.membership : null;
+    return read.status === 'present' && (deps.member === undefined || read.membership.memberId === deps.member.memberId) ? read.membership : null;
   };
   let record = load();
   if (record === null) return failure(source === 'env' ? `set a valid ${ENV_MEMBER_TOKEN}` : 'the selected Deployment membership is missing or unreadable; sign in with myco login');
