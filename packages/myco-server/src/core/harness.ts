@@ -450,7 +450,7 @@ export async function endQueuedRun(
 export async function drainQueue(env: ServerEnv, now: number): Promise<number> {
   let launched = 0;
   const limits = await readDispatchLimits(env);
-  for (const queued of await listQueuedAcrossProjects(env.db, DRAIN_BATCH, { first: RUNTIME_SERVED_TASKS })) {
+  for (const queued of await listQueuedAcrossProjects(env.db, DRAIN_BATCH, RUNTIME_SERVED_TASKS)) {
     const scope = { projectId: queued.projectId };
     if (queued.task === null || queued.dispatchSpec === null) {
       await endQueuedRun(env, scope, queued, now, { failed: NO_LAUNCH_ERROR, errorCode: 'task_start_failed' });

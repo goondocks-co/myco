@@ -15,7 +15,7 @@ import { estimateKey } from '@myco-server-worker/core/budget-estimates.js';
 import { budgetStatusLine } from '@goondocks/myco-shared/budget-status';
 import { WORKER_CAPABILITIES } from '@goondocks/myco-shared/repository';
 import { capture, GOTCHAS, ready, NOW as CAPTURE_NOW } from './helpers/learning-stages.js';
-import { runStaleSweep,QUEUE_MAX_AGE_MS } from '@myco-server-worker/core/jobs-run.js';
+import { JOB_BATCH,runStaleSweep,QUEUE_MAX_AGE_MS } from '@myco-server-worker/core/jobs-run.js';
 import { engineAssertions } from '@myco-server-worker/core/tick.js';
 import { budgetActivation, completeBudgetMigration } from '@myco-server-worker/db/meta/budget-activation.js';
 import { counting, failingAt, representativePoints } from './helpers/store-faults.js';
@@ -116,6 +116,18 @@ it('ends a never-affordable quoted head with a budget reason and never asserts a
     await runStaleSweep(f.serverEnv,f.now+7*QUEUE_MAX_AGE_MS);
     expect(f.sqlite.query("SELECT status,error_code FROM agent_runs WHERE id='too-big'").get()).toEqual({status:'failed',error_code:'budget_too_small'});
     expect((await engineAssertions(f.serverEnv,f.now+7*QUEUE_MAX_AGE_MS)).some(a=>a.name.startsWith('queue:'))).toBe(false);
+  }finally{f.sqlite.close();}
+});
+
+it('ends a run that waited a day behind a full page of older runs the budget may hold for longer',async()=>{
+  const f=await budgetFixture();
+  try {
+    await f.setting(1);
+    f.sqlite.transaction(()=>{for(let n=0;n<JOB_BATCH;n++)f.queue(`held-${n}`);})();
+    f.sqlite.run("UPDATE agent_runs SET held_by='budget' WHERE id LIKE 'held-%'");
+    f.queue('asked','manual','proj_1','title-summary',f.now+1);
+    expect(await runStaleSweep(f.serverEnv,f.now+QUEUE_MAX_AGE_MS+1)).toBe(1);
+    expect(f.sqlite.query("SELECT id,error_code FROM agent_runs WHERE status='failed'").all()).toEqual([{id:'asked',error_code:'machine_did_not_start'}]);
   }finally{f.sqlite.close();}
 });
 

@@ -37,7 +37,7 @@ import { staleAfter } from './run-deadline.js';
 import { classify, emit } from '../telemetry.js';
 import { moveRunBodies } from '../db/runs/bodies.js';
 import { failStaleRun, listLiveRunsAcrossProjects } from '../db/runs/lifecycle.js';
-import { listQueuedAcrossProjects } from '../db/runs/queue.js';
+import { listOverdueQueued } from '../db/runs/queue.js';
 import { pruneRevokedCredentials } from '../db/credential-retention.js';
 import { pruneTerminalRuns } from '../db/runs/retention.js';
 import { pruneRunHours } from '../db/runs/hour-retention.js';
@@ -223,14 +223,12 @@ export async function runStaleSweep(env: ServerEnv, now: number): Promise<number
     await releaseRun(env, scope, run, now, { drain: false });
     changed += 1;
   }
-  for (const queued of await listQueuedAcrossProjects(env.db, JOB_BATCH, { excludeAutomaticTasks: activation.active ? [] : BUDGET_WORKER_TASKS })) {
+  const bounds = { maxAgeMs: QUEUE_MAX_AGE_MS, budgetMaxAgeMs: BUDGET_QUEUE_MAX_AGE_MS, dailyUsd: budget, openedAt: activation.active ? openedAt : null };
+  for (const queued of await listOverdueQueued(env.db, now, bounds, JOB_BATCH)) {
     const automatic = queued.origin === 'automatic' && queued.task !== null && BUDGET_WORKER_TASKS.includes(queued.task);
     const budgetHeld=queued.heldBy==='budget';
     const quote=queued.budgetQuoteUsd;
     const tooSmall=budgetHeld&&typeof quote==='number'&&quote>budget;
-    const maximumAge=budgetHeld||queued.heldBy==='admission_building'?BUDGET_QUEUE_MAX_AGE_MS:QUEUE_MAX_AGE_MS;
-    const ageFrom = automatic ? Math.max(queued.queuedAt, openedAt) : queued.queuedAt;
-    if (!tooSmall && now - ageFrom < maximumAge) continue;
     const guard={heldBy:queued.heldBy,queuedAt:queued.queuedAt,automatic,openedAt:opened,...(tooSmall?{quote}: {})};
     const failed=tooSmall?`the last estimate $${quote} exceeds the daily budget`:budgetHeld?'the budget window did not free before the queued run expired':queueExpiredError(queued.heldBy);
     if (!(await endQueuedRun(env, { projectId: queued.projectId }, queued, now, { failed,errorCode:tooSmall?'budget_too_small':budgetHeld?'budget_wait_expired':queued.heldBy===CARDS_PENDING_HOLD?'cards_wait_expired':'machine_did_not_start',guard }))) continue;
