@@ -19,7 +19,7 @@ import { AGENT_TEST_CAPABILITY, NAMED_LOGIN_CAPABILITY, RUNNER_SIGN_IN_CAPABILIT
 import { AGENT_WORK_TASKS } from '@goondocks/myco-shared/agent-work';
 import { HARNESS_ASKING, canReadSource, type ExecutionProfile, type ProfileCapability } from '@goondocks/myco-shared/execution-profile';
 import { offersAgentInstalled, retiredRunnerHold, runnerOwnSignInReady, type RetiredRunnerHold, type RunnerSignInSource } from '@goondocks/myco-shared/runner-fleet';
-import { isSealed, lastWorked, loginFitsAgent, proofOf, recheckDue, signInSource, standingDown, stillTried, type ListEntry, type RunnerList, type TriedEntry } from './agent-list.js';
+import { isSealed, lastWorked, loginFitsAgent, proofOf, recheckDue, signInSource, standingDown, stillTried, type ListEntry, type RunnerList, type TriedEntry } from './agents/list.js';
 import { fixedTaskHarness, resolveExecutionProfile, taskOverride, taskTierRefusal } from './execution-profile.js';
 import { enabledCapabilities, settingTexts, type ProjectCapability } from './settings.js';
 import { admissionForTask } from './task-catalogue.js';

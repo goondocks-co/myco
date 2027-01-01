@@ -8,7 +8,7 @@ import { capabilityCoverage } from '../db/storage/capability-coverage.js';
 import type { AdmittedProjects } from './scope.js';
 import type { ServerEnv } from '../core/adapters.js';
 import { readMapSettings } from '../core/canopy.js';
-import type { AgentLists } from '../core/agent-list.js';
+import type { AgentLists } from '../core/agents/list.js';
 import { readAgentLists } from '../db/agents/lists.js';
 import { fixedTaskHarness, resolveExecutionProfile, taskOverride, type ProfileChoices } from '../core/execution-profile.js';
 import {

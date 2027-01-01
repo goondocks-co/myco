@@ -13,7 +13,7 @@ import { legacyWorkerInventory, preflightRunnerService, runnerServiceContact, ru
 import { executorServiceTarget } from '@myco/cli/worker-service.js';
 import { harnessDirectories, workerServiceStatus, workerServiceUnit, workerServiceSpec } from '@myco/runner/service.js';
 import { legacyRunnerTask, SERVER_UNIT, servicePaths } from '@myco/server/service.js';
-import { openBrowser } from '@goondocks/myco-shared';
+import { openBrowser } from '../utils/open-browser.js';
 import { prepareWrangler, missingDeploymentRecordMessage, ensureCommandDir, peekCommandDir, operatorLogin, listAccounts, peekDeploymentRecord, type OperatorLogin } from '@myco/server/cloudflare.js';
 import { cloudflareRunner } from '@myco/server/cloudflare-runner.js';
 import { createHostedServer } from '@myco/cli/server-operator.js';

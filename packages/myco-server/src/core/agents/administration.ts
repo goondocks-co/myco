@@ -1,8 +1,8 @@
 import type { SaveAgents, StartTest } from '@goondocks/myco-shared/agents-list';
-import { readAgentsList } from './agents-overview.js';
-import { cancelAgentTest, readAgentTest, startAgentTest } from './agent-tests.js';
-import { saveAgents } from './agents-save.js';
-import type { ServerAdministrator } from './server-administration.js';
+import { readAgentsList } from './overview.js';
+import { cancelAgentTest, readAgentTest, startAgentTest } from './tests.js';
+import { saveAgents } from './save.js';
+import type { ServerAdministrator } from '../server-administration.js';
 
 /** Who does Myco's work, as an administrator reads, tests and saves it. */
 export const agentsAdministration = {

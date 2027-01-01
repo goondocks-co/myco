@@ -13,7 +13,7 @@ import { readSetup } from './setup.js';
 import { readSharing } from './sharing.js';
 import { pluginsFor } from './plugins.js';
 import { retiredRunnerHarnessNotices } from '@goondocks/myco-shared/runner-fleet';
-import { memberRunner } from './agent-standing.js';
+import { memberRunner } from './agents/standing.js';
 import { parseOffers, readRemovedRunners } from './worker-contacts.js';
 
 /** The member a dashboard summary answers, as the decision admitted them, and the Projects it may name to them. */

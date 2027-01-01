@@ -1,7 +1,7 @@
 /** Logins themselves: every one this server holds, without its value, and the writes that add one. */
 import type { LoginKind } from '@goondocks/myco-shared/agents-list';
 import type { RelationalStore } from '../../core/adapters.js';
-import type { ListLogin } from '../../core/agent-list.js';
+import type { ListLogin } from '../../core/agents/list.js';
 import { assertion, read, refusalCode, rows, write, type Bound } from '../index.js';
 import { LOGIN_COLUMNS } from './lists.js';
 

@@ -2,9 +2,9 @@
 import { credentialEnvFor } from '@goondocks/myco-shared/harness-providers';
 import type { LoginKind } from '@goondocks/myco-shared/agents-list';
 import { credentialUnavailable } from '@goondocks/myco-shared/run-holds';
-import type { ServerEnv } from './adapters.js';
-import { deploymentSecretStore, sealedKind } from './secrets.js';
-import type { LoginStep } from './worker-selection.js';
+import type { ServerEnv } from '../adapters.js';
+import { deploymentSecretStore, sealedKind } from '../secrets.js';
+import type { LoginStep } from '../worker-selection.js';
 
 /**
  * What a chosen entry's run is handed: nothing for a sign-in, else its login's value, opened here and nowhere else, or

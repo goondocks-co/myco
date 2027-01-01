@@ -3,7 +3,7 @@ import { LOGIN_KINDS, type AgentTest, type SaveAgents, type StartTest } from '@g
 import { agentsListContract } from '@goondocks/myco-shared/agents-list-contract';
 import { administerAgents } from '../auth/operation-handler.js';
 import { record } from '../core/deployment-settings.js';
-import { MAX_ENTRIES } from '../core/agents-save.js';
+import { MAX_ENTRIES } from '../core/agents/save.js';
 import { notFound, ok } from './scope.js';
 
 const MAX_LOGIN_CHARS = 4096;

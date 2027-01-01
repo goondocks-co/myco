@@ -1,5 +1,5 @@
 import { memberServerDialUrl } from '../member/server-url.js';
-import { openBrowser } from './open-browser.js';
+import { openBrowser } from '../utils/open-browser.js';
 import { resolveMemberProjectRoot } from '../member/credential.js';
 import { defaultMembership } from '../member/default-deployment.js';
 import { JOIN_A_DEPLOYMENT } from '../member/join-guidance.js';

@@ -4,15 +4,15 @@ import { NAMED_LOGIN_CAPABILITY, RUNNER_SIGN_IN_CAPABILITY, type AgentEntry, typ
 import { REASONING_TIERS } from '@goondocks/myco-shared/execution-profile';
 import { HARNESS_CREDENTIALS } from '@goondocks/myco-shared/harness-providers';
 import { offersAgentInstalled } from '@goondocks/myco-shared/runner-fleet';
-import type { ServerEnv } from './adapters.js';
-import { entriesFor, lastWorked, loginPays, standingDown, type ListEntry, type TierChoices } from './agent-list.js';
-import { runnerMoves } from './agent-moves.js';
-import { countedRunner, runnerPlace } from './agent-standing.js';
+import type { ServerEnv } from '../adapters.js';
+import { entriesFor, lastWorked, loginPays, standingDown, type ListEntry, type TierChoices } from './list.js';
+import { runnerMoves } from './moves.js';
+import { countedRunner, runnerPlace } from './standing.js';
 import { knownKind, readableLogins, sealedDescriptions } from './logins.js';
-import { rowReport, readWorkerFleet, type Judged, type WorkerFleetRow } from './worker-contacts.js';
-import { cannotDo, claimSettings, judgeEntry, reportFacts, type LoginStep } from './worker-selection.js';
-import { readLogins } from '../db/agents/logins.js';
-import { applyFleetStanding, fleetSelectionContext } from '../db/runs/fleet.js';
+import { rowReport, readWorkerFleet, type Judged, type WorkerFleetRow } from '../worker-contacts.js';
+import { cannotDo, claimSettings, judgeEntry, reportFacts, type LoginStep } from '../worker-selection.js';
+import { readLogins } from '../../db/agents/logins.js';
+import { applyFleetStanding, fleetSelectionContext } from '../../db/runs/fleet.js';
 
 const everyTier = (choices: TierChoices): AgentEntry['models'] => Object.fromEntries(REASONING_TIERS.map(tier => [tier, choices[tier] ?? null])) as AgentEntry['models'];
 const entryOf = (entry: ListEntry): AgentEntry => ({ id: entry.id, agent: entry.agent, loginId: entry.login.id, models: everyTier(entry.models), efforts: everyTier(entry.efforts) });

@@ -4,7 +4,7 @@ import { SECRET_SLOTS, SECRET_SLOT_NAMES, secretSlotLabel, type SecretSlotName }
 import { dropSlotLogin, keepSlotLogin, keyUnlisted, KEY_ON_LIST } from '../db/agents/logins.js';
 import { refused } from '../db/index.js';
 import { HARNESS_CREDENTIALS } from '@goondocks/myco-shared/harness-providers';
-import { ON_THE_LIST } from './logins.js';
+import { ON_THE_LIST } from './agents/logins.js';
 import { DECISION_PAGE, type SavedDecisions } from '@goondocks/myco-shared/decision-contract';
 import type { DecisionProvider, DecisionUse, DecisionVerdict } from '@goondocks/myco-shared/vocabulary';
 import { answerDecision, decisionAgreement, decisionCounts, listDecisions } from '../db/decision/records.js';

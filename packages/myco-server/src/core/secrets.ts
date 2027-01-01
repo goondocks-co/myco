@@ -1,6 +1,6 @@
 import { commit, refused, type Bound } from '../db/index.js';
 import { heldName, listSecrets, readSecret, slotOf, type SecretRow } from '../db/settings/secret-rows.js';
-import type { ListEntry } from './agent-list.js';
+import type { ListEntry } from './agents/list.js';
 import type { LoginKind } from '@goondocks/myco-shared/agents-list';
 import { holdSecret, putSecret, removeRetiredSecrets, removeSecret, recordSecretDeletion, SLOT_CHANGED, slotUnchanged } from '../db/settings/secret-writes.js';
 import { recordDecisionKeyRemoval } from '../db/decision/holds.js';

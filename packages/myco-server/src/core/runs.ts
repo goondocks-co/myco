@@ -1,4 +1,4 @@
-import type { TriedEntry } from './agent-list.js';
+import type { TriedEntry } from './agents/list.js';
 import type { Bound } from '../db/index.js';
 import type { ProjectCapability } from './settings.js';
 import type { DispatchLimits } from './limits.js';

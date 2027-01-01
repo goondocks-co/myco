@@ -1,7 +1,7 @@
 import { restoreServerRelease } from '../upgrade/server-release.js';
 import { inspectLocalProgram } from '../server/local-program.js';
 import { createHostedServer, localAttempt, operatorCommand, manualRollback, manualUpdate } from './server-operator.js';
-import { openBrowser } from '@goondocks/myco-shared';
+import { openBrowser } from '../utils/open-browser.js';
 import { withoutServerTelemetry } from './operator-telemetry.js';
 import { recoveryCredentialLines } from '../server/recovery-secret-report.js';
 import { HOSTED_BACKUP_PAUSE_NOTICE, NATIVE_BACKUP_NOTICE } from '@goondocks/myco-shared/backup-words';

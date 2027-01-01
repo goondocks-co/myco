@@ -1,7 +1,7 @@
 /** The list of who does Myco's work, set and judged as a Deployment holds it. */
 import { HARNESS_CREDENTIALS } from '@goondocks/myco-shared/harness-providers';
 import type { RelationalStore, ServerEnv } from '@myco-server-worker/core/adapters.js';
-import { machineLogin, runnerList, type AgentLists, type ListEntry, type RunnerList, type TierChoices } from '@myco-server-worker/core/agent-list.js';
+import { machineLogin, runnerList, type AgentLists, type ListEntry, type RunnerList, type TierChoices } from '@myco-server-worker/core/agents/list.js';
 import { claimSettings, evaluateExecution, type OfferedHarness, type RunnerFacts } from '@myco-server-worker/core/worker-selection.js';
 import { readAgentLists } from '@myco-server-worker/db/agents/lists.js';
 import { entriesToSave, saveList } from '@myco-server-worker/db/agents/list-writes.js';

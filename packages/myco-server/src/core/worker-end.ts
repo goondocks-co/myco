@@ -9,7 +9,7 @@ import { profileModelVerdict, MODEL_MISMATCH, MODEL_UNCONFIRMED, type ProfileRef
 import { FAILURE_REASON_KEY, REPOSITORY_FAILURE_CODE_KEY, REPOSITORY_FAILURE_SUMMARY_KEY } from '../db/run-context.js';
 import { loginFailed, modelRefusedHere } from '@goondocks/myco-shared/run-holds';
 import { entrySettlement } from './entry-settlement.js';
-import type { TriedEntry } from './agent-list.js';
+import type { TriedEntry } from './agents/list.js';
 import { closeErrorCode, diagnosticErrorCode, type RunErrorCode } from './reader-codes.js';
 import { REPOSITORY_TASKS } from '@goondocks/myco-shared/repository';
 import { parseRepositoryFailure, parseRunError, runErrorDiagnostic, shapeRunError, type HarnessStop } from '@goondocks/myco-shared/run-text';

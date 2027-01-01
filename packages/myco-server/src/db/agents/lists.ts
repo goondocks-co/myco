@@ -2,7 +2,7 @@
 import { runStatus } from '@goondocks/myco-shared/vocabulary';
 import type { LoginKind } from '@goondocks/myco-shared/agents-list';
 import type { LoginFailure } from '@goondocks/myco-shared/run-diagnostic';
-import { machineLogin, type AgentLists, type EntryProof, type ListEntry, type ListLogin, type LoginHealth, type TierChoices } from '../../core/agent-list.js';
+import { machineLogin, type AgentLists, type EntryProof, type ListEntry, type ListLogin, type LoginHealth, type TierChoices } from '../../core/agents/list.js';
 import type { RelationalStore } from '../../core/adapters.js';
 import { read, readSet, type Bound } from '../index.js';
 

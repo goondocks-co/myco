@@ -20,7 +20,7 @@ import { parseWorkerAccounting, WorkerUsageError } from '@goondocks/myco-shared/
  * authority, and a worker's next poll is the right response to all three. A
  * body that does not parse is a different thing and is refused.
  */
-import { readTestReport } from '../core/agent-tests.js';
+import { readTestReport } from '../core/agents/tests.js';
 import { reportedVersion, type OfferedHarness } from '../core/worker-selection.js';
 import { WORKER_HEARTBEAT_MS, WORKER_LEASE_MS, WORKER_POLL_IDLE_MS } from '../constants.js';
 import { objectBody, ok } from './scope.js';

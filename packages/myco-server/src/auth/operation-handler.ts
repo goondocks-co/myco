@@ -6,8 +6,8 @@ import { deploymentOperations, type DeploymentActor } from '../core/deployment-o
 import { readOwnSignals, readSignals } from '../core/signals/answer.js';
 import { recoveryAdministration } from '../core/recovery-administration.js';
 import { repositoryAdministration } from '../core/repository-administration.js';
-import { stoppedWorkLine } from '../core/agent-signals.js';
-import { agentsAdministration } from '../core/agents-administration.js';
+import { stoppedWorkLine } from '../core/agents/signals.js';
+import { agentsAdministration } from '../core/agents/administration.js';
 import { serverAdministration, type MaintenanceAdministrator } from '../core/server-administration.js';
 import { servedAs } from '../core/server-updates.js';
 import { secretOperations, settingReset, settingsOperations } from '../core/settings-operations.js';

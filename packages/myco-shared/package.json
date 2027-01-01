@@ -1,10 +1,8 @@
 {
   "name": "@goondocks/myco-shared",
   "version": "0.2.0",
-  "description": "Shared internal helpers (process, port, browser, JSON) for Myco packages",
+  "description": "What the Myco program, server and dashboard agree on",
   "type": "module",
-  "main": "./dist/index.js",
-  "types": "./dist/index.d.ts",
   "exports": {
     "./child-process": {
       "import": "./dist/child-process.js",
@@ -29,7 +27,6 @@
     "./activity/messages": { "import": "./dist/activity/messages.js", "types": "./dist/activity/messages.d.ts" },
     "./activity/words": { "import": "./dist/activity/words.js", "types": "./dist/activity/words.d.ts" },
     "./report-order": { "import": "./dist/report-order.js", "types": "./dist/report-order.d.ts" },
-    "./json": { "import": "./dist/json.js", "types": "./dist/json.d.ts" },
     "./antigravity-parser": { "import": "./dist/antigravity-parser.js", "types": "./dist/antigravity-parser.d.ts" },
     "./cursor-parser": { "import": "./dist/cursor-parser.js", "types": "./dist/cursor-parser.d.ts" },
     "./prompt-file-references": { "import": "./dist/prompt-file-references.js", "types": "./dist/prompt-file-references.d.ts" },
@@ -59,10 +56,6 @@
     "./raw-claims": {
       "import": "./dist/raw-claims.js",
       "types": "./dist/raw-claims.d.ts"
-    },
-    ".": {
-      "import": "./dist/index.js",
-      "types": "./dist/index.d.ts"
     },
     "./relevance": {
       "import": "./dist/relevance.js",

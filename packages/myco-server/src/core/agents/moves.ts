@@ -1,11 +1,11 @@
 /** Work a runner takes on a later entry of its list because the first can't, told from the runs really taken. */
 import { holdSentence } from '@goondocks/myco-shared/run-holds';
 import { parseRunFallback } from '@goondocks/myco-shared/runner-fleet';
-import { runnerAttempts } from '../db/runners/recent-runs.js';
-import type { RelationalStore } from './adapters.js';
-import type { ListEntry } from './agent-list.js';
-import { runnerPlace } from './agent-standing.js';
-import type { WorkerFleetRow } from './worker-contacts.js';
+import { runnerAttempts } from '../../db/runners/recent-runs.js';
+import type { RelationalStore } from '../adapters.js';
+import type { ListEntry } from './list.js';
+import { runnerPlace } from './standing.js';
+import type { WorkerFleetRow } from '../worker-contacts.js';
 
 /** How many of a runner's newest attempts are read to find a move. */
 const MOVE_ATTEMPTS = 20;
