@@ -31,6 +31,7 @@ export const SPORES_TABLES: readonly TableDeclaration[] = [
   {
     table: 'spore_curation_changes', owner: 'db/spores', key: ['project_id'],
     nature: 'local', scope: { kind: 'project' },
+    projectRemoval: { kept: 'It tells of spores, and a retired spore stays stored until it is erased.' },
     sessionDeletion: { kind: 'none' },
   },
   {
@@ -41,6 +42,7 @@ export const SPORES_TABLES: readonly TableDeclaration[] = [
   {
     table: 'spore_curation_considerations', owner: 'db/spores', key: ['project_id', 'spore_id'],
     nature: 'primary', scope: { kind: 'project' },
+    projectRemoval: { kept: 'It tells of spores, and a retired spore stays stored until it is erased.' },
     sessionDeletion: { kind: 'none' },
   },
   {
@@ -52,31 +54,37 @@ export const SPORES_TABLES: readonly TableDeclaration[] = [
   {
     table: 'spore_curation_cursor', owner: 'db/spores', key: ['project_id'],
     nature: 'local', scope: { kind: 'project' },
+    projectRemoval: { kept: 'It tells of spores, and a retired spore stays stored until it is erased.' },
     sessionDeletion: { kind: 'none' },
   },
   {
     table: 'spore_curation_owners', owner: 'db/spores', key: ['project_id', 'spore_id'],
     nature: 'primary', scope: { kind: 'project' },
+    projectRemoval: { kept: 'It tells of spores, and a retired spore stays stored until it is erased.' },
     sessionDeletion: { kind: 'none' },
   },
   {
     table: 'spore_curation_receipts', owner: 'db/spores', key: ['project_id', 'spore_id'],
     nature: 'primary', scope: { kind: 'project' },
+    projectRemoval: { kept: 'It tells of spores, and a retired spore stays stored until it is erased.' },
     sessionDeletion: { kind: 'none' },
   },
   {
     table: 'spore_curation_unit_members', owner: 'db/spores', key: ['project_id', 'unit_id', 'spore_id'],
     nature: 'primary', scope: { kind: 'project' },
+    projectRemoval: { kept: 'It tells of spores, and a retired spore stays stored until it is erased.' },
     sessionDeletion: { kind: 'none' },
   },
   {
     table: 'spore_curation_units', owner: 'db/spores', key: ['project_id', 'id'],
     nature: 'primary', scope: { kind: 'project' },
+    projectRemoval: { kept: 'It tells of spores, and a retired spore stays stored until it is erased.' },
     sessionDeletion: { kind: 'none' },
   },
   {
     table: 'spore_curation_work', owner: 'db/spores', key: ['project_id', 'cluster_key'],
     nature: 'primary', scope: { kind: 'project' },
+    projectRemoval: { kept: 'It tells of spores, and a retired spore stays stored until it is erased.' },
     sessionDeletion: { kind: 'none' },
   },
   {

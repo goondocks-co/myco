@@ -9,6 +9,7 @@ export const DECISION_TABLES: readonly TableDeclaration[] = [
   {
     table: 'decision_records', owner: 'db/decision', key: ['id'],
     nature: 'primary', scope: { kind: 'project' },
+    projectRemoval: 'deleted',
     sessionDeletion: { kind: 'none' },
   },
   {

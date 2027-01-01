@@ -4,6 +4,7 @@ export const CANOPY_TABLES: readonly TableDeclaration[] = [
   {
     table: 'canopy_maps', owner: 'db/canopy', key: ['project_id'],
     nature: 'primary', scope: { kind: 'project' },
+    projectRemoval: 'deleted',
     sessionDeletion: { kind: 'none' },
   },
 ];

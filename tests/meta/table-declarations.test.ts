@@ -6,7 +6,7 @@ import type { TableDeclaration } from '@myco-server-worker/db/table-declaration.
 import { RUN_RETIREMENT_ORDER, SESSION_DELETION_ORDER, TABLE_DECLARATIONS } from '@myco-server-worker/db/table-declarations.js';
 import { sqliteVectorStore } from '@myco-server-worker/platform/bun/vectors.js';
 import {
-  assertDeclarationConsistency, assertSessionReferences, assertTableCoverage,
+  assertDeclarationConsistency, assertProjectRemoval, assertSessionReferences, assertTableCoverage,
   TABLE_CATALOGUE_SQL, TABLE_COLUMNS_SQL, type TableDetails,
 } from '../helpers/table-declaration-gates.js';
 import { assertTriggerFollows, type SchemaTrigger } from '../helpers/table-trigger-follows.js';
@@ -74,6 +74,7 @@ it('declares the migrated native schema, with its retirement, stored object and 
     const triggers = sqlite.query<SchemaTrigger, []>("SELECT name, tbl_name, sql FROM sqlite_schema WHERE type = 'trigger'").all();
     assertTriggerFollows(TABLE_DECLARATIONS, new Set(details.keys()), triggers);
     assertSessionReferences(TABLE_DECLARATIONS, details, UNRESOLVED_DELETION);
+    assertProjectRemoval(TABLE_DECLARATIONS, details);
   } finally { sqlite.close(); }
 });
 
@@ -115,6 +116,15 @@ it('rejects retiring parent rows of a run before the child that names them', () 
 it('rejects a new session reference without a deletion disposition', () => {
   expect(() => assertSessionReferences([example], sample, empty))
     .toThrow('unregistered_table.session_id names a session, but its declaration says nothing about session deletion');
+});
+
+it('rejects a table of a Project, or one that follows a deleted table, that does not say what removing the Project does to it', () => {
+  const details = new Map<string, TableDetails>([example.table, 'parent_table'].map(table => [table, { columns: [{ name: 'project_id', pk: 1 }], foreignParents: [] }]));
+  const parent: TableDeclaration = { ...example, table: 'parent_table', projectRemoval: 'deleted' };
+  const child: TableDeclaration = { ...example, nature: 'derived', derivation: { inputs: ['parent_table'], by: { kind: 'trigger' } } };
+  expect(() => assertProjectRemoval([example], details)).toThrow('does not say what removing one does to its rows.');
+  expect(() => assertProjectRemoval([parent, child], details)).toThrow('though parent_table, which it follows, is deleted');
+  expect(() => assertProjectRemoval([{ ...parent, projectRemoval: { kept: 'It is a record.' } }, child], details)).not.toThrow();
 });
 
 it('ratchets unresolved deletions against the owner decision list', () => {

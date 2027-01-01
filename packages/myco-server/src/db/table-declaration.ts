@@ -137,6 +137,16 @@ export type SessionDeletionAction =
   | { kind: 'unresolved'; today: 'keep' | 'indirect'; question: string };
 export type SessionDeletion = { kind: 'none' } | { kind: 'actions'; actions: readonly [SessionDeletionAction, ...SessionDeletionAction[]] };
 
+// Project removal
+/** What becomes of a table's rows when their Project is removed, which it can be only once it holds no session, no active spore and no live run. */
+export type ProjectRemoval =
+  /** They go in the commit that removes it. */
+  | 'deleted'
+  /** They are closed in that commit by their owner's own statement, and stay as a record. */
+  | 'ended'
+  /** They stay, for this reason. */
+  | { kept: string };
+
 export interface TableDeclaration {
   table: string;
   /** The module that owns the table's writes, relative to `packages/myco-server/src/`. */
@@ -152,5 +162,7 @@ export interface TableDeclaration {
   objects?: readonly ObjectReference[];
   derivation?: Derivation;                    // required when nature is 'derived'
   recovery?: RecoveryDisposition;
+  /** Required where the rows name a Project and belong to no session or run; a derived table needs it only when a table it follows is deleted. */
+  projectRemoval?: ProjectRemoval;
   sessionDeletion: SessionDeletion;
 }

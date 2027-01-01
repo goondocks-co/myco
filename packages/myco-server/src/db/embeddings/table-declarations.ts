@@ -32,6 +32,7 @@ export const EMBEDDINGS_TABLES: readonly TableDeclaration[] = [
       { step: 'embeddingReset', effect: 'clear', modes: ['replacement', 'fork'], stores: ['hosted'] },
       { step: 'nativeVectorPages', effect: 'reset', modes: ['replacement', 'fork'], stores: ['native'] },
     ] },
+    projectRemoval: { kept: 'It tells of spores, and a retired spore stays stored until it is erased.' },
     sessionDeletion: { kind: 'none' },
   },
   {
@@ -105,11 +106,13 @@ export const EMBEDDINGS_TABLES: readonly TableDeclaration[] = [
       { step: 'embeddingReset', effect: 'reset', modes: ['replacement', 'fork'], stores: ['native'], when: 'rebuildEmbeddings' },
       { step: 'embeddingReset', effect: 'reset', modes: ['replacement', 'fork'], stores: ['hosted'] },
     ] },
+    projectRemoval: { kept: 'It tells of spores, and a retired spore stays stored until it is erased.' },
     sessionDeletion: { kind: 'none' },
   },
   {
     table: 'embedding_retirement_queue', owner: 'db/embedding-retirement.ts', key: ['project_id', 'model_key', 'id'],
     nature: 'local', scope: { kind: 'project' },
+    projectRemoval: { kept: 'It takes vectors out of the search index, and must finish after the Project is gone.' },
     sessionDeletion: { kind: 'none' },
   },
   {

@@ -44,12 +44,14 @@ export const CAPTURE_TABLES: readonly TableDeclaration[] = [
       { column: 'parent_session_id', handled: { kind: 'keep', reason: "the child's own start fact; the family projection never names a deleted session" } },
       { column: 'launch_parent_session_id', handled: { kind: 'keep', reason: "the child's own start fact; the family projection never names a deleted session" } },
     ],
+    projectRemoval: { kept: 'A Project goes only once no session holds anything.' },
     sessionDeletion: { kind: 'actions', actions: [{ kind: 'redact', columns: { title: null, summary: null, titled_at: null, titled_by: null, parent_session_id: null, parent_reason: null, launch_parent_session_id: null }, at: 'acceptance' }] },
   },
   {
     table: 'tags', owner: 'db/capture', key: ['project_id', 'entity_kind', 'entity_id', 'tag'],
     nature: 'primary', scope: { kind: 'project' },
     parents: [{ parent: 'plans', join: { project_id: 'project_id', entity_id: 'plan_key' }, where: { entity_kind: 'plan' } }],
+    projectRemoval: { kept: 'It belongs to sessions, and a Project goes only once it holds none.' },
     sessionDeletion: { kind: 'actions', actions: [{ kind: 'withParent', parent: 'plans', join: { project_id: 'project_id', entity_id: 'plan_key' }, write: 'tagsOfPlans', where: { entity_kind: 'plan' } }] },
   },
   {

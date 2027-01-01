@@ -40,6 +40,7 @@ export const RUNS_TABLES: readonly TableDeclaration[] = [
     sessionReferences: [{ column: 'session_ref', handled: { kind: 'redactReferences', reference: { column: 'session_ref' } } }],
     parents: [{ parent: 'sessions', join: { project_id: 'project_id', session_ref: 'session_id' } }],
     recovery: { transforms: [{ step: 'forkTenant', effect: 'fail', modes: ['fork'] }] },
+    projectRemoval: { kept: 'What its runs cost is still counted.' },
     sessionDeletion: { kind: 'actions', actions: [
       { kind: 'keep', reason: 'The run history retains its status, timing and outcomes.' },
       { kind: 'redactPlanAssignments' },
@@ -54,6 +55,7 @@ export const RUNS_TABLES: readonly TableDeclaration[] = [
   {
     table: 'agent_state', owner: 'db/runs', key: ['project_id', 'agent_id', 'key'],
     nature: 'primary', scope: { kind: 'project' },
+    projectRemoval: { kept: 'What its runs cost is still counted.' },
     sessionDeletion: { kind: 'none' },
   },
   {
@@ -104,6 +106,7 @@ export const RUNS_TABLES: readonly TableDeclaration[] = [
     table: 'project_change_marks', owner: 'db/runs', key: ['project_id'],
     nature: 'local', scope: { kind: 'project' },
     recovery: { transforms: [{ step: 'forkTenant', effect: 'reconcile', modes: ['fork'] }] },
+    projectRemoval: { kept: 'It is only ever read for a Project someone may open.' },
     sessionDeletion: { kind: 'none' },
   },
   {
@@ -135,6 +138,7 @@ export const RUNS_TABLES: readonly TableDeclaration[] = [
     nature: 'primary', scope: { kind: 'project' },
     derivation: { inputs: ['agent_runs'], by: { kind: 'catchup', projection: 'run_hour' } },
     recovery: { transforms: [{ step: 'forkTenant', effect: 'reconcile', modes: ['fork'] }] },
+    projectRemoval: { kept: 'What its runs cost is still counted.' },
     sessionDeletion: { kind: 'none' },
   },
   {
@@ -168,12 +172,14 @@ export const RUNS_TABLES: readonly TableDeclaration[] = [
   {
     table: 'run_subject_interruptions', owner: 'db/runs', key: ['project_id', 'task', 'subject'],
     nature: 'primary', scope: { kind: 'project' },
+    projectRemoval: { kept: 'It tells of runs, which stay with what they cost.' },
     sessionDeletion: { kind: 'actions', actions: [{ kind: 'removeReferences', references: [{ column: 'subject', prefix: 'session:' }, { column: 'subject', prefix: 'cards:' }] }] },
   },
   {
     table: 'run_wait_hour', owner: 'db/runs', key: ['left_hour', 'entered_hour', 'project_id', 'taken'],
     nature: 'primary', scope: { kind: 'project' },
     recovery: { transforms: [{ step: 'forkTenant', effect: 'reconcile', modes: ['fork'] }] },
+    projectRemoval: { kept: 'What its runs cost is still counted.' },
     sessionDeletion: { kind: 'none' },
   },
   {

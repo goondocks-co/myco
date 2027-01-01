@@ -38,6 +38,7 @@ export const IDENTITY_TABLES: readonly TableDeclaration[] = [
       step: 'forkTenant', effect: 'revoke', order: 3,
       modes: ['fork'],
     }] },
+    projectRemoval: 'ended',
     sessionDeletion: { kind: 'none' },
   },
   {
@@ -47,6 +48,7 @@ export const IDENTITY_TABLES: readonly TableDeclaration[] = [
       step: 'forkTenant', effect: 'revoke', order: 5,
       modes: ['fork'],
     }] },
+    projectRemoval: 'ended',
     sessionDeletion: { kind: 'none' },
   },
   {
@@ -80,6 +82,7 @@ export const IDENTITY_TABLES: readonly TableDeclaration[] = [
   {
     table: 'member_tokens', owner: 'db/schema.ts', key: ['id'],
     nature: 'local', scope: { kind: 'project' },
+    projectRemoval: { kept: 'Nothing reads it any more.' },
     sessionDeletion: { kind: 'none' },
   },
   {
@@ -90,16 +93,19 @@ export const IDENTITY_TABLES: readonly TableDeclaration[] = [
   {
     table: 'project_membership_history', owner: 'db/identity', key: ['member_id', 'revision'],
     nature: 'primary', scope: { kind: 'deployment' },
+    projectRemoval: { kept: 'It is the record of who was in which Project.' },
     sessionDeletion: { kind: 'none' },
   },
   {
     table: 'project_held_people', owner: 'db/identity', key: ['member_id', 'project_id'],
     nature: 'primary', scope: { kind: 'project' },
+    projectRemoval: 'deleted',
     sessionDeletion: { kind: 'none' },
   },
   {
     table: 'project_memberships', owner: 'db/identity', key: ['member_id', 'project_id'],
     nature: 'primary', scope: { kind: 'project' },
+    projectRemoval: 'ended',
     sessionDeletion: { kind: 'none' },
   },
   {
