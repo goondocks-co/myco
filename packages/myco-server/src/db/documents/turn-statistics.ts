@@ -4,7 +4,7 @@ import type { MycoActivity } from '@goondocks/myco-shared/myco-activity';
 import type { TurnMycoActivity } from '../../content/turn-myco-activity.js';
 import { TURN_MYCO_ACTIVITY_LIMIT } from '../../constants.js';
 import { jsonPages } from '../json-pages.js';
-import { ROLLUP_TOOLS, SESSION_OWNER } from '../document-tables.js';
+import { ROLLUP_ACTIONS, ROLLUP_TOOLS, SESSION_OWNER } from '../document-tables.js';
 import { read, readSet, rows, write, type Bound } from '../index.js';
 
 /** A session's document generation: the key every turn statistic hangs from. */
@@ -36,8 +36,8 @@ const dropEmptyEntries = write<Keyed>({ name: 'turnStatistics.dropEmptyEntries',
       (SELECT json_extract(value,'$.owner'),json_extract(value,'$.kind'),json_extract(value,'$.name') FROM json_each(?4)) AND n<=0` });
 
 const MATCH = `e.project_id=p.project_id AND e.session_id=p.session_id AND e.generation=p.generation AND e.owner=p.prompt_id`;
-const top = (kind: string, fields: string) => `SELECT ${fields} FROM session_turn_entries e INDEXED BY idx_session_turn_entries_count
-    WHERE ${MATCH} AND e.kind IN ('tool','myco') AND e.kind='${kind}' ORDER BY e.n DESC,e.name LIMIT ${ROLLUP_TOOLS}`;
+const top = (kind: string, fields: string, limit = ROLLUP_TOOLS) => `SELECT ${fields} FROM session_turn_entries e INDEXED BY idx_session_turn_entries_count
+    WHERE ${MATCH} AND e.kind IN ('tool','myco') AND e.kind='${kind}' ORDER BY e.n DESC,e.name LIMIT ${limit}`;
 const settleRollups = write<Keyed>({ name: 'turnStatistics.settleRollups', sql: `UPDATE session_prompts AS p SET
     files_named=(SELECT named FROM session_turn_totals t WHERE t.project_id=p.project_id AND t.session_id=p.session_id AND t.generation=p.generation AND t.owner=p.prompt_id),
     tool_rollup=json_object(
@@ -45,9 +45,10 @@ const settleRollups = write<Keyed>({ name: 'turnStatistics.settleRollups', sql: 
         (SELECT name,n FROM (${top('tool', 'name,n')}) UNION ALL
          SELECT 'other',json_extract(p.tool_state,'$.total')-COALESCE((SELECT SUM(n) FROM (${top('tool', 'n')})),0)
          WHERE json_extract(p.tool_state,'$.total')>COALESCE((SELECT SUM(n) FROM (${top('tool', 'n')})),0)))),
-      'myco',json((SELECT json_group_array(json_object('name',name,'count',n,'failed',failed)) FROM (${top('myco', 'name,n,failed')}))),
+      'myco',json((SELECT json_group_array(json_object('name',name,'count',n,'failed',failed)) FROM (${top('myco', 'name,n,failed', ROLLUP_ACTIONS)}))),
       'actions',json((SELECT json_group_array(json_object('name',name,'count',n,'failed',failed)) FROM (SELECT name,n,failed FROM session_turn_entries e
-        WHERE ${MATCH} AND e.kind='action' ORDER BY e.n DESC,e.name LIMIT ${ROLLUP_TOOLS}))),
+        WHERE ${MATCH} AND e.kind='action' ORDER BY e.n DESC,e.name LIMIT ${ROLLUP_ACTIONS}))),
+      'told',json(COALESCE(json_extract(p.tool_state,'$.told'),'{}')),
       'firstError',(SELECT text FROM session_turn_entries e INDEXED BY idx_session_turn_entries_error
         WHERE ${MATCH} AND e.kind='error' ORDER BY e.at,e.name LIMIT 1),
       'filesEdited',(SELECT files FROM session_turn_totals t WHERE t.project_id=p.project_id AND t.session_id=p.session_id AND t.generation=p.generation AND t.owner=p.prompt_id),

@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { CheckCircle2, CircleHelp, XCircle } from 'lucide-react';
 import { recognise } from '@goondocks/myco-shared/activity/recognise';
+import { actionWords, toolName, toolUses } from '@goondocks/myco-shared/activity/words';
 import { Button, Disclosure, ExternalLink, Skeleton } from '../../design';
 import { processedBodyUrl, useTurnToolCalls, type ToolCallRow, type ToolRollup, type ToolSummary as ToolSummaryRow } from '../../hooks/use-sessions';
 import { cn } from '../../lib/cn';
@@ -21,7 +22,27 @@ function firstFile(row: ToolCallRow): string | null {
 
 const block = 'max-h-[256px] overflow-auto whitespace-pre-wrap break-words rounded-control border border-line bg-page px-s3 py-s2 t-mono text-ink-2';
 
-const callName = (row: ToolCallRow) => row.mycoTool !== null ? `${row.mycoTool}${row.mycoOp !== null ? ` · ${row.mycoOp}` : ''}` : row.toolName;
+/** What a call did with declared tools, as "routr: started a worker", or null for a call of any other tool. */
+function callWords(row: ToolCallRow): string | null {
+  const { actions = [] } = row;
+  if (actions.length === 0) return null;
+  const said = actions.map((action) => {
+    const words = actionWords(action);
+    return `${toolName(action.slice(0, action.indexOf('/')))}: ${words.charAt(0).toLowerCase()}${words.slice(1)}`;
+  });
+  return [...new Set(said)].join(', ');
+}
+
+/**
+ * A call by what it did, with the name its harness gave it beside; by that name alone where nothing tells what it did,
+ * and by that name first where it failed and did more than that.
+ */
+function CallName({ row }: { row: ToolCallRow }) {
+  const words = callWords(row), name = toolLabel(row.toolName);
+  if (words === null) return <span className="shrink-0 t-mono text-ink">{name}</span>;
+  return row.shared === true && row.outcome === 'failed' ? <><span className="shrink-0 t-mono text-ink">{name}</span><span className="min-w-0 text-muted">{words}</span></>
+    : <><span className="text-ink">{words}</span><span className="min-w-0 truncate t-mono text-muted">{name}</span></>;
+}
 
 /** A call's input, output and error in full, or as much as was kept with a link to the rest. */
 function ToolCallDetail({ projectId, sessionId, row }: { projectId: string; sessionId: string; row: ToolCallRow }) {
@@ -65,7 +86,7 @@ function ToolCallItem({ projectId, sessionId, row }: { projectId: string; sessio
         summaryClassName="px-s2 py-s1"
         summary={(
           <span className="flex min-w-0 items-center gap-s2 t-small">
-            <span className="shrink-0 t-mono text-ink">{callName(row)}</span>{row.nested === true && <span className="t-meta text-muted">Nested call</span>}
+            <CallName row={row} />{row.nested === true && <span className="t-meta text-muted">Nested call</span>}
             {file !== null && <span className="min-w-0 flex-1 truncate text-muted">{file}</span>}
             <span className="ml-auto shrink-0 tabular-nums text-muted">{formatMillis(row.durationMs)}</span>
             {outcome === 'no_result' ? <CircleHelp className="size-s4 shrink-0 text-muted" role="img" aria-label="no result recorded" /> : outcome === 'succeeded'
@@ -86,7 +107,7 @@ function FailedCall({ projectId, sessionId, row }: { projectId: string; sessionI
   const said = row.errorMessage ?? (row.outputPreview === null ? 'The tool reported a failure.' : null);
   return (
     <li data-testid={`failed-call-${row.toolCallId}`} className="flex flex-col gap-s1 rounded-control bg-bad-bg px-s3 py-s2">
-      <span className="t-small font-medium text-ink">{callName(row)}</span>{row.nested === true && <span className="t-meta text-muted">Nested call</span>}
+      <span className="flex min-w-0 flex-wrap items-baseline gap-x-s2 t-small font-medium"><CallName row={row} /></span>{row.nested === true && <span className="t-meta text-muted">Nested call</span>}
       {file !== null && <code className="t-mono break-all text-ink-2">{file}</code>}
       {said !== null && <pre className="max-h-[256px] overflow-auto whitespace-pre-wrap break-words t-mono text-bad">{withoutTerminalCodes(said)}</pre>}
       <Disclosure summary="Input and output">
@@ -102,12 +123,22 @@ function toolLabel(name: string): string {
   return mcp === null ? name : `${mcp[1]}: ${mcp[2]}`;
 }
 
-/** The counts by tool, leaving out the calls the chips show. */
-const countsLine = (rollup: ToolRollup) => rollup.tools
-  .filter((tool) => recognise(tool.name, null)?.tool !== 'myco')
-  .map((tool) => `${toolLabel(tool.name)} ${tool.count.toLocaleString()}`).join(' · ');
+/** The calls by tool that the words above do not tell of. */
+function otherCalls(rollup: ToolRollup): string {
+  const told = new Map(Object.entries(rollup.told ?? {}));
+  const left = rollup.tools.map((tool) => {
+    const count = tool.count - (told.get(tool.name) ?? 0);
+    told.delete(tool.name);
+    return { name: tool.name, count };
+  }).filter((tool) => recognise(tool.name, null)?.tool !== 'myco');
+  const unlisted = [...told.values()].reduce((sum, count) => sum + count, 0);
+  return left.map((tool) => ({ ...tool, count: tool.name === 'other' ? tool.count - unlisted : tool.count })).filter((tool) => tool.count > 0)
+    .map((tool) => `${toolLabel(tool.name)} ${tool.count.toLocaleString()}`).join(' · ');
+}
 
-const mycoChip = 'rounded-control border border-primary/45 bg-primary-bg px-s2 py-px t-mono text-primary';
+const useChip = 'rounded-control border border-line-strong px-s2 py-px t-small text-ink';
+const useRow = 'flex flex-col gap-x-s3 gap-y-s1 sm:flex-row';
+const useName = 'shrink-0 py-px t-small font-semibold text-ink sm:w-[72px]';
 const failedChip = 'border-bad/50 bg-bad-bg text-bad';
 
 export interface ToolUseProps {
@@ -122,25 +153,24 @@ export interface ToolUseProps {
   summary: ToolSummaryRow | undefined;
   /** How many calls the lists here cover. */
   shown: { total: number; shown: number } | undefined;
-  /** What Myco added to the prompt, between the Myco calls and the failures. */
+  /** What Myco added to the prompt, between what was done and the failures. */
   added?: ReactNode;
 }
 
-/** A turn's tool calls in brief: counts by tool, Myco calls as chips, each failure with its error, the files, and every call folded away. */
+/** A turn's tool calls in brief: what was done with each declared tool, the other calls by tool, each failure with its error, the files, and every call folded away. */
 export function ToolUse({ projectId, sessionId, promptId, total, failed, rollup, summary, shown, added }: ToolUseProps) {
   const failures = summary?.failures ?? [];
   const files = summary?.files ?? [];
   const edited = rollup?.filesEdited ?? files.length;
   const named = summary?.filesNamed ?? 0;
   const fileWords = edited > 0 ? `${count(edited, 'file')} edited${named > edited ? ` · ${named.toLocaleString()} named` : ''}` : named > 0 ? `${count(named, 'file')} named` : null;
-  const myco = rollup !== null
-    ? rollup.myco.map((call) => ({ key: call.name, name: call.name, count: call.count, failed: call.failed }))
-    : (summary?.myco ?? []).map((call) => ({ key: `${call.tool}:${call.op ?? ''}`, name: `${call.tool}${call.op !== null ? ` · ${call.op}` : ''}`, count: call.count, failed: call.failed }));
+  const uses = toolUses(rollup === null ? summary?.actions ?? []
+    : [...rollup.myco.map((call) => ({ ...call, name: `myco/${call.name}` })), ...rollup.actions ?? []]);
   const partial = summary?.complete === false || summary?.evidenceReady === false;
   const nested = summary?.evidenceReady === false ? 0 : summary?.nested ?? 0;
   const scripts = summary?.scripts ?? 0;
   const calls = total > 0 || nested > 0 || scripts > 0 || partial;
-  const byTool = rollup === null ? '' : countsLine(rollup);
+  const others = rollup === null ? '' : otherCalls(rollup);
   return (
     <section aria-label="Tool use" className="flex flex-col gap-s2" data-testid="tool-use">
       <h2 className="t-h3 text-ink">{calls ? 'Tool use' : 'Myco'}</h2>
@@ -149,20 +179,28 @@ export function ToolUse({ projectId, sessionId, promptId, total, failed, rollup,
           <p className="t-small text-ink-2" data-testid="tool-counts">
             {count(total, 'call')}
             {failed > 0 && <> · <span className="font-medium text-bad">{failed.toLocaleString()} failed</span></>}
-            {byTool !== '' && <span className="text-muted"> · {byTool}</span>}
           </p>
         )}
         {summary?.evidenceReady === false && <p className="t-small text-muted">Nested calls were not recorded for this stored turn.</p>}
         {summary?.evidenceReady !== false && nested > 0 && <p className="t-small text-muted">{count(nested, 'nested call')} run inside orchestration calls</p>}
-        {shown !== undefined && shown.shown < shown.total && <p className="t-small text-muted" data-testid="tool-partial">Failures, Myco calls and files below: showing the first {shown.shown.toLocaleString()} of {shown.total.toLocaleString()} calls.</p>}
-        {myco.length > 0 && (
-          <ul className="flex flex-wrap gap-s2" aria-label="Myco tool calls">
-            {myco.map((call) => (
-              <li key={call.key} className={cn(mycoChip, call.failed > 0 && failedChip)}>
-                {call.name}{call.count > 1 ? ` ×${call.count.toLocaleString()}` : ''}{call.failed > 0 ? ` · ${call.failed.toLocaleString()} failed` : ''}
-              </li>
-            ))}
-          </ul>
+        {shown !== undefined && shown.shown < shown.total && <p className="t-small text-muted" data-testid="tool-partial">Failures and files below: showing the first {shown.shown.toLocaleString()} of {shown.total.toLocaleString()} calls.</p>}
+        {uses.map((use) => (
+          <div key={use.tool} className={useRow} data-tool-use={use.tool}>
+            <h3 className={useName}>{use.name}</h3>
+            <ul className="flex flex-wrap gap-s2" aria-label={`What was done with ${use.name}`}>
+              {use.actions.map(({ words, count: times, failed: failures }) => (
+                <li key={words} className={cn(useChip, failures > 0 && failedChip)}>
+                  {words}{times > 1 ? ` ×${times.toLocaleString()}` : ''}{failures > 0 ? `, ${failures.toLocaleString()} failed` : ''}
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))}
+        {others !== '' && (
+          <div className={useRow} data-testid="other-calls">
+            <h3 className={useName}>{uses.length > 0 ? 'Others' : 'Calls'}</h3>
+            <p className="min-w-0 break-words py-px t-small text-muted">{others}</p>
+          </div>
         )}
         {added}
         {failures.length > 0 && (

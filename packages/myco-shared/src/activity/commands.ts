@@ -6,6 +6,9 @@
 /** A program by its own name, without the folder it is in, and the words after it. */
 export interface StartedProgram { program: string; args: readonly string[] }
 
+/** The programs a command line starts, and whether all of it was read. */
+export interface CommandLine { programs: readonly StartedProgram[]; whole: boolean }
+
 /** The most substitutions and shells inside one another that are read. */
 const DEPTH = 8;
 const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh']);
@@ -17,6 +20,8 @@ const LITERAL_END = /^[ \t]*[^\s;&|<>]*['"\\]/;
 const LEADS = new Set(['if', 'then', 'elif', 'else', 'while', 'until', 'do', '!', '{', 'time', 'nohup', 'exec', 'command', 'env', 'sudo']);
 const ASSIGNMENT = /^[A-Za-z_]\w*\+?=/;
 const REDIRECTION = /^(?:&>>?|<<<|<<-?|<>|>>|>\||[<>]&|[<>])/;
+
+const BACKQUOTED = /`(?:[^`\\]|\\[^])*`/y;
 
 class Unreadable extends Error {}
 
@@ -33,12 +38,21 @@ class CommandReader {
     let testing = false;
     let documents: { end: string; tabs: boolean; literal: boolean }[] = [];
     let literal = false;
+    /** How many cases are open, and whether the words are a pattern of the last one. */
+    let cases = 0, pattern = false;
     /** What the next word is for, where it is no word of the command. */
     let next: 'target' | 'document' | 'tabbed document' | null = null;
     const add = (part: string) => { word = (word ?? '') + part; };
     const endWord = () => {
       if (word === null) return;
-      if (next === null) { words.push(word); if (word === '[[') testing = true; else if (word === ']]') testing = false; }
+      if (next === null) {
+        words.push(word);
+        if (word === '[[') testing = true;
+        else if (word === ']]') testing = false;
+        else if (word === 'esac' && words.length === 1 && cases > 0) { cases -= 1; pattern = false; words = []; }
+        else if (pattern) words = [];
+        else if (word === 'in' && words.at(-3) === 'case' && words.slice(0, -3).every((each) => LEADS.has(each))) { cases += 1; pattern = true; words = []; }
+      }
       else if (next !== 'target') documents.push({ end: word, tabs: next === 'tabbed document', literal });
       word = null; next = null;
     };
@@ -48,7 +62,7 @@ class CommandReader {
       if (c === '\\') { if (after !== '\n') add(after ?? ''); this.at += 2; }
       else if (c === "'") add(this.upTo("'"));
       else if (c === '"') add(this.quoted(found, closing));
-      else if (c === '`') { this.upTo('`'); add('`'); }
+      else if (c === '`') add(this.backquoted(found, closing));
       else if (c === '$' && after !== undefined && `'({`.includes(after)) add(this.expansion(found, closing));
       else if (c === '#' && word === null) this.at = this.lineEnd();
       else if (c === '\n') {
@@ -66,7 +80,12 @@ class CommandReader {
         this.at += operator.length;
         next = operator === '<<' ? 'document' : operator === '<<-' ? 'tabbed document' : 'target';
         literal = LITERAL_END.test(text.slice(this.at, this.at + 200));
-      } else if (c === ';' || c === '&' || c === '|') { endCommand(); this.at += 1; }
+      } else if (c === ';' || c === '&' || c === '|') {
+        endCommand();
+        this.at += 1;
+        if (c === ';' && cases > 0 && /^(?:;&?|&)/.test(text.slice(this.at, this.at + 2))) { this.at += 1; pattern = true; }
+      } else if (pattern && word === null && c === '(') this.at += 1;
+      else if (pattern && c === ')') { this.at += 1; word = null; words = []; pattern = false; }
       else if (c === '(' && after === '(' && word === null) this.skipSum();
       else if (c === '(') {
         this.at += 1;
@@ -77,7 +96,6 @@ class CommandReader {
       } else if (c === ')') {
         this.at += 1;
         if (closing > 0) { endCommand(); return; }
-        // The pattern of a case.
         word = null; words = []; testing = false;
       } else { add(c); this.at += 1; }
     }
@@ -116,11 +134,21 @@ class CommandReader {
       const c = this.text[this.at]!;
       if (c === '"') { this.at += 1; return value; }
       if (c === '\\') { value += this.text[this.at + 1] ?? ''; this.at += 2; }
-      else if (c === '`') this.upTo('`');
+      else if (c === '`') value += this.backquoted(found, closing);
       else if (c === '$' && this.text[this.at + 1] === '(') value += this.expansion(found, closing);
       else { value += c; this.at += 1; }
     }
     throw new Unreadable();
+  }
+
+  /** Commands between back quotes, which are read as `$( … )` is. */
+  private backquoted(found: StartedProgram[], closing: number): string {
+    BACKQUOTED.lastIndex = this.at;
+    const [quoted] = BACKQUOTED.exec(this.text) ?? [];
+    if (quoted === undefined) throw new Unreadable();
+    this.at += quoted.length;
+    new CommandReader(quoted.slice(1, -1).replace(/\\([`\\$])/g, '$1'), this.depth + closing + 1).read(found);
+    return '$()';
   }
 
   /** What a `$` opens: a quoted text, a variable, a sum, or commands, which are read. */
@@ -160,11 +188,16 @@ class CommandReader {
 }
 
 /** The programs `command` starts, in the order they are read. A harness records a command as text, or as the words a program is started with. */
-export function startedPrograms(command: unknown): StartedProgram[] {
+export function startedPrograms(command: unknown): CommandLine {
   const found: StartedProgram[] = [];
   const text = typeof command === 'string' ? command
     : Array.isArray(command) && command.every((word) => typeof word === 'string') ? command.map((word) => `'${word.replaceAll("'", `'\\''`)}'`).join(' ') : null;
-  if (text === null) return found;
-  try { new CommandReader(text, 0).read(found); } catch (error) { if (!(error instanceof Unreadable)) throw error; }
-  return found;
+  if (text === null) return { programs: [], whole: false };
+  try {
+    new CommandReader(text, 0).read(found);
+    return { programs: found, whole: true };
+  } catch (error) {
+    if (!(error instanceof Unreadable)) throw error;
+    return { programs: found, whole: false };
+  }
 }

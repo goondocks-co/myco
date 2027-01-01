@@ -1,5 +1,5 @@
 import { DocumentFailure } from '../core/document-errors.js';
-import { recordMycoFields, reportedToolFailure } from './activity.js';
+import { isShared, recordActions, recordMycoFields, reportedToolFailure, toolActionKey } from './activity.js';
 import { promptEnvelope } from '@goondocks/myco-shared/capture-rules';
 /**
  * Request-time reads of a session's live document. Every read names the pages or chunks it wants through bounded
@@ -167,7 +167,7 @@ export function toolCallRow(record: DocRecord, at: PageLocator) {
   const files = Array.isArray(record.files_affected) ? record.files_affected.filter((path): path is string => typeof path === 'string') : [];
   return {
     toolCallId: record.id, nested: record.nested === true, promptId: record.prompt_id, toolName: str(record.tool_name) ?? 'unknown', mycoTool: recordMycoFields(record).tool,
-    mycoOp: recordMycoFields(record).op, inputPreview: input?.preview ?? null,
+    mycoOp: recordMycoFields(record).op, actions: recordActions(record).map(toolActionKey), shared: isShared(record), inputPreview: input?.preview ?? null,
     inputBytes: typeof record.input_bytes === 'number' ? record.input_bytes : null,
     inputTruncated: (input?.truncated ?? false) || record.bodies?.input !== undefined, inputBlobKey: record.bodies?.input?.digest ?? null,
     outputPreview: str(record.output_preview), outputBlobKey: null, success: record.success !== 0, errorMessage: str(record.error_message),

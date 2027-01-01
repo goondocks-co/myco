@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import type { ToolDeclaration } from '@goondocks/myco-shared/activity/contract';
 import { mycoCallFields, recognise, recogniseCommand } from '@goondocks/myco-shared/activity/recognise';
+import { toolUses } from '@goondocks/myco-shared/activity/words';
 
 describe('whose call a tool call is', () => {
   it('knows Myco’s own however a harness spells it, with the operation it names', () => {
@@ -19,13 +20,15 @@ describe('whose call a tool call is', () => {
   });
 
   it('knows a command by its first words, and keeps nothing of one that is not declared', () => {
-    const declared: ToolDeclaration[] = [{ id: 'desk', name: 'Desk', servers: ['desk'], operationField: 'do', commands: ['desk'], toolCommand: { words: 'call', input: '--with' },
+    const declared: ToolDeclaration[] = [{ id: 'desk', name: 'Desk', servers: ['desk'], operationField: 'do', commands: ['desk'], toolCommand: { words: 'call', input: '--with', valued: ['--with', '--as'] },
       actions: { open: 'Opened', 'open all': 'Opened all', 'desk_note:add': 'Added a note' } }];
     const of = (command: string) => recogniseCommand(command, declared);
     const action = (name: string, operation: string | null = null) => ({ tool: 'desk', action: name, operation });
     expect(of('desk open a')).toEqual({ actions: [action('open')], shared: false });
     expect(of('cd /a && desk open all --quiet; desk close "private words"')).toEqual({ actions: [action('open all'), action('other')], shared: true });
-    expect(of(`desk call desk_note --with '{"do":"add"}'`)).toEqual({ actions: [action('desk_note', 'add')], shared: false });
+    for (const order of [`desk_note --with '{"do":"add"}'`, `--plain --as desk_private --with '{"do":"add"}' desk_note`]) expect(of(`desk call ${order}`)).toEqual({ actions: [action('desk_note', 'add')], shared: false });
+    // What failed may be the part that could not be read.
+    expect(of('desk open; echo "never closed')).toEqual({ actions: [action('open')], shared: true });
     expect(of(`desk call desk_note --with '{"do":"private words"}'; desk call desk_private_words`).actions).toEqual([action('desk_note'), action('other')]);
     expect([of('echo desk open'), of('desk-two open')].map(({ actions }) => actions)).toEqual([[], []]);
     expect(of('desk open;'.repeat(20)).actions).toHaveLength(8);
@@ -36,5 +39,10 @@ describe('whose call a tool call is', () => {
     const of = (name: string, input: unknown = {}) => recognise(name, input, declared);
     expect([of('mcp__post__message'), of('mcp__plugin_post_post__message'), of('front-desk-message', { do: 'send' }), of('message'), of('mcp__outpost__message')]).toEqual([
       { tool: 'post', action: 'message', operation: null }, { tool: 'post', action: 'message', operation: null }, { tool: 'desk', action: 'message', operation: 'send' }, null, null]);
+  });
+
+  it('tells every action in words, whatever a server calls its tool', () => {
+    const uses = toolUses(['hypha/message', 'hypha/constructor', 'gone/toString'].map((name) => ({ name, count: 1, failed: 0 })));
+    expect(uses.flatMap(({ actions }) => actions.map(({ words }) => typeof words))).toEqual(['string', 'string', 'string']);
   });
 });

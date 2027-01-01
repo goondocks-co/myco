@@ -61,5 +61,17 @@ export function otherActionsAdded(record: DocRecord): (ToolAction & { failed: nu
   return !details || activity == null ? [] : activity.actions.map((action) => ({ ...action, failed: activity.shared ? 0 : failed }));
 }
 
+/** Every action a call was, whatever became of it. */
+export function recordActions(record: DocRecord): ToolAction[] {
+  const { tool, op } = recordMycoFields(record);
+  return tool === null ? (record.activity as CallActivity | null | undefined)?.actions ?? [] : [{ tool: 'myco', action: tool, operation: op }];
+}
+
+/** Whether a call did anything beside its one action, so that its failure may not be that action's. */
+export const isShared = (record: DocRecord): boolean => (record.activity as CallActivity | null | undefined)?.shared === true;
+
 /** The name an action is counted under. */
 export const actionKey = ({ action, operation }: Pick<ToolAction, 'action' | 'operation'>): string => action + (operation === null ? '' : `:${operation}`);
+
+/** The name an action is counted under among every tool's. */
+export const toolActionKey = (action: ToolAction): string => `${action.tool}/${actionKey(action)}`;

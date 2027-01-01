@@ -389,14 +389,20 @@ export async function seedThroughServer(ctx: SeedContext): Promise<SeededFixture
   const outcome = SESSIONS[OUTCOME_SESSION]!, outcomeSession = sessionIds[OUTCOME_SESSION]!, opening = firstPrompts[OUTCOME_SESSION]!;
   await post(outcome.machine, outcome.project, outcomeSession, 'prompt', { promptId: await uuidv5('screens-audit-child', outcomeSession), parentPromptId: opening.id,
     threadId: await uuidv5('screens-audit-thread', outcomeSession), threadLabel: 'Reviewer', origin: 'agent_dispatch', text: 'Check the port fix' }, opening.at + 1000);
+  for (const [index, [toolName, input]] of ([
+    ['mcp__myco__myco_search', { query: 'port' }], ['mcp__myco__myco_plans', { op: 'save' }], ['mcp__plugin_hypha_hypha__create_task', {}], ['mcp__plugin_hypha_hypha__message', {}],
+    ['mcp__plugin_hypha_hypha__message', {}], ['exec_command', { command: 'routr launch --name port' }], ['exec_command', { command: 'npm test' }], ['Read', {}],
+  ] as const).entries()) {
+    await post(outcome.machine, outcome.project, outcomeSession, 'tool.use', { toolCallId: await uuidv5('screens-told', outcomeSession, String(index)), toolName, input, success: true, promptId: lastPrompt[OUTCOME_SESSION]! }, now - (60 - index) * MINUTE);
+  }
   for (const [index, row] of [
-    { tool: 'Bash', reason: 'reported', prompt: lastPrompt[OUTCOME_SESSION]! },
+    { tool: 'exec_command', reason: 'reported', prompt: lastPrompt[OUTCOME_SESSION]! },
     { tool: 'Read', reason: 'no_result', prompt: null },
     { tool: 'Write', reason: null, prompt: null },
     { tool: 'Grep', reason: 'pending_limit', prompt: null },
   ].entries()) {
     await post(outcome.machine, outcome.project, outcomeSession, 'tool.use', { toolCallId: await uuidv5('screens-tool', outcomeSession, String(index)), toolName: row.tool,
-      input: {}, success: false, ...(row.prompt === null ? {} : { promptId: row.prompt }), ...(row.reason === null ? {} : { resultReason: row.reason }) }, now - (40 - index) * MINUTE);
+      input: row.tool === 'exec_command' ? { command: 'routr wait --name port' } : {}, success: false, ...(row.prompt === null ? {} : { promptId: row.prompt }), ...(row.reason === null ? {} : { resultReason: row.reason }) }, now - (40 - index) * MINUTE);
   }
   await publishCapture(url, ownerHeaders, ctx.databasePath);
 

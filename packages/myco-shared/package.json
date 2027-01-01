@@ -22,6 +22,7 @@
     "./activity/contract": { "import": "./dist/activity/contract.js", "types": "./dist/activity/contract.d.ts" },
     "./activity/declarations": { "import": "./dist/activity/declarations/index.js", "types": "./dist/activity/declarations/index.d.ts" },
     "./activity/recognise": { "import": "./dist/activity/recognise.js", "types": "./dist/activity/recognise.d.ts" },
+    "./activity/words": { "import": "./dist/activity/words.js", "types": "./dist/activity/words.d.ts" },
     "./report-order": { "import": "./dist/report-order.js", "types": "./dist/report-order.d.ts" },
     "./json": { "import": "./dist/json.js", "types": "./dist/json.d.ts" },
     "./antigravity-parser": { "import": "./dist/antigravity-parser.js", "types": "./dist/antigravity-parser.d.ts" },

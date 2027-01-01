@@ -39,7 +39,9 @@ function commandAction({ args }: StartedProgram, declaration: ToolDeclaration): 
   const words = options === -1 ? args : args.slice(0, options);
   const begins = (command: string) => command.split(' ').every((word, at) => words[at] === word);
   if (toolCommand !== undefined && begins(toolCommand.words)) {
-    const name = words[toolCommand.words.split(' ').length] ?? '', input = args[args.indexOf(toolCommand.input) + 1 || args.length];
+    let at = toolCommand.words.split(' ').length;
+    while (args[at]?.startsWith('-')) at += toolCommand.valued.includes(args[at]!) ? 2 : 1;
+    const name = args[at] ?? '', input = args[args.indexOf(toolCommand.input) + 1 || args.length];
     const called = serverAction(declaration, name, input), declared = Object.keys(actions);
     // What stands on a command line is anyone's text: only names the declaration has are kept of it.
     if (declared.includes(`${name}:${called.operation}`)) return called;
@@ -51,12 +53,12 @@ function commandAction({ args }: StartedProgram, declaration: ToolDeclaration): 
 
 /** What a command line was used for with declared tools. A text that only names one of them is no use of it. */
 export function recogniseCommand(command: unknown, declarations: readonly ToolDeclaration[] = DECLARATIONS): CallActivity {
-  const programs = startedPrograms(command);
+  const { programs, whole } = startedPrograms(command);
   const actions = programs.flatMap((started) => {
     const declaration = declarations.find(({ commands }) => commands?.includes(started.program));
     return declaration === undefined ? [] : [commandAction(started, declaration)];
   });
-  return { actions: actions.slice(0, LINE_ACTIONS), shared: programs.length > 1 };
+  return { actions: actions.slice(0, LINE_ACTIONS), shared: programs.length > 1 || !whole };
 }
 
 /** The two fields a call of Myco's own is stored with. */

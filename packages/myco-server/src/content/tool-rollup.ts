@@ -1,4 +1,4 @@
-import { actionAdded, actionKey, otherActionsAdded, recordMycoFields, toolContribution } from './activity.js';
+import { actionAdded, actionKey, otherActionsAdded, recordMycoFields, toolActionKey, toolContribution } from './activity.js';
 import { TOOL_EVIDENCE_VERSION, type DocRecord } from './document.js';
 import { CAPTURE_RULE_BUNDLES } from '@goondocks/myco-shared/capture-rules-data';
 import { filesNamedByToolInput, MAX_FILE_PATH_CHARS, MAX_FILES_AFFECTED } from '@goondocks/myco-shared/member-protocol';
@@ -11,6 +11,8 @@ export interface ToolRollup {
   myco: { name: string; count: number; failed: number }[];
   /** What was done with declared tools beside calls of Myco's own, as `<tool>/<action>`; absent on a turn stored before it was told. */
   actions?: { name: string; count: number; failed: number }[];
+  /** How many calls of each tool the harness names were an action of a declared tool, Myco's own included. */
+  told?: Record<string, number>;
   firstError: string | null;
   filesEdited: number;
   lastRecordAt: number | null;
@@ -35,10 +37,12 @@ export interface ToolState {
   mycoCalls: number;
   /** How many of those actions each tool has. */
   used: Record<string, number>;
+  /** How many calls were an action of a declared tool, Myco's own included, by the name the harness gives the call. */
+  told: Record<string, number>;
   last: number | null;
 }
 
-export const emptyToolState = (): ToolState => ({ calls: {}, removedErrors: [], tools: [], myco: [], actions: [], files: [], named: [], errors: [], evidenceReady: true, nested: 0, scripts: 0, total: 0, failed: 0, mycoCalls: 0, used: {}, last: null });
+export const emptyToolState = (): ToolState => ({ calls: {}, removedErrors: [], tools: [], myco: [], actions: [], files: [], named: [], errors: [], evidenceReady: true, nested: 0, scripts: 0, total: 0, failed: 0, mycoCalls: 0, used: {}, told: {}, last: null });
 
 /** Named paths include patch headers; editing authority comes from the harness's capture declaration. */
 export function toolFiles(record: DocRecord, harness: string | null = null): string[] {
@@ -69,6 +73,13 @@ function actionCounts(entries: [string, number, number][], name: string, sign: 1
   const next: [string, number, number] = [name, calls + sign, failures + sign * failed];
   const rest = entries.filter(([key]) => key !== name);
   return next[1] === 0 && next[2] === 0 ? rest : [...rest, next];
+}
+
+function nameCounts(counts: Record<string, number>, name: string, sign: 1 | -1): Record<string, number> {
+  const next = new Map(Object.entries(counts));
+  const count = (next.get(name) ?? 0) + sign;
+  if (count > 0) next.set(name, count); else next.delete(name);
+  return Object.fromEntries(next);
 }
 
 /** Applies a placed record's contribution, removing the held version before a merged outcome. */
@@ -104,11 +115,12 @@ export function adjustToolState(state: ToolState, record: DocRecord, harness: st
     state.myco = actionCounts(state.myco, actionKey(action), sign, action.failed);
     state.mycoCalls += sign;
   }
-  for (const other of otherActionsAdded(record)) {
-    state.actions = actionCounts(state.actions, `${other.tool}/${actionKey(other)}`, sign, other.failed);
-    const { [other.tool]: used = 0, ...rest } = state.used;
-    state.used = used + sign > 0 ? { ...rest, [other.tool]: used + sign } : rest;
+  const others = otherActionsAdded(record);
+  for (const other of others) {
+    state.actions = actionCounts(state.actions, toolActionKey(other), sign, other.failed);
+    state.used = nameCounts(state.used, other.tool, sign);
   }
+  if ((action !== null || others.length > 0) && contribution.calls > 0) state.told = nameCounts(state.told, call.name, sign);
   state.removedErrors.push(record.id);
   state.errors = state.errors.filter(([id]) => id !== record.id);
   if (contribution.failed && sign === 1) state.errors.push([record.id, record.created_at, String(record.error_message ?? 'Tool call failed').slice(0, ERROR_EXCERPT_CHARS)]);
@@ -125,12 +137,12 @@ export function needsToolInput(record: DocRecord, harness: string | null): boole
 /** The persisted accumulator contains scalars; keyed rows retain distinct contributions. */
 export function scalarToolState(state: ToolState): string {
   return JSON.stringify({ evidenceReady: state.evidenceReady, total: state.total, failed: state.failed, mycoCalls: state.mycoCalls, nested: state.nested,
-    ...(state.scripts === 0 ? {} : { scripts: state.scripts }), ...(Object.keys(state.used).length === 0 ? {} : { used: state.used }), last: state.last });
+    ...(state.scripts === 0 ? {} : { scripts: state.scripts }), ...(Object.keys(state.used).length === 0 ? {} : { used: state.used }), ...(Object.keys(state.told).length === 0 ? {} : { told: state.told }), last: state.last });
 }
 export function parseToolState(text: string): ToolState {
-  const { total, failed, mycoCalls, nested, last, evidenceReady, scripts = 0, used = {} } = JSON.parse(text) as Partial<ToolState>;
+  const { total, failed, mycoCalls, nested, last, evidenceReady, scripts = 0, used = {}, told = {} } = JSON.parse(text) as Partial<ToolState>;
   return { ...emptyToolState(), total: total ?? 0, failed: failed ?? 0, mycoCalls: mycoCalls ?? 0, nested: nested ?? 0,
-    last: last ?? null, evidenceReady: evidenceReady === true, scripts, used };
+    last: last ?? null, evidenceReady: evidenceReady === true, scripts, used, told };
 }
 
 /** Session-wide deltas: the uses of declared tools, and the breakdown by tool for harnesses that declare script calls. */

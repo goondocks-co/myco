@@ -25,7 +25,8 @@ import { promptLocator } from '../db/documents/prompt-locator.js';
 import { locatorRepairPending, TurnLocatorBuilding } from '../db/documents/locators.js';
 import { TOOL_EVIDENCE_VERSION, type DocRecord } from './document.js';
 import { SESSION_OWNER } from '../db/document-tables.js';
-import { actionAdded, actionKey, toolContribution } from './activity.js';
+import type { CountedAction } from '@goondocks/myco-shared/activity/words';
+import { actionAdded, actionKey, otherActionsAdded, toolActionKey, toolContribution } from './activity.js';
 import { editedFiles, toolFiles, parseToolState, type ToolRollup, type ToolState } from './tool-rollup.js';
 import { hookCollectionRows, hookRecordPages, HOOK_ROWS } from '../db/documents/turn-hooks.js';
 import { promptCatalogRow, sessionAgent } from '../db/documents/turn-catalog.js';
@@ -60,6 +61,8 @@ interface ToolSummary {
   files: string[];
   filesNamed: number;
   myco: { tool: string; op: string | null; count: number; failed: number }[];
+  /** What was done with every declared tool, Myco's own among them, as `<tool>/<action>`. */
+  actions: CountedAction[];
   mycoActivity?: TurnMycoActivity;
 }
 interface PlanAppearanceRow {
@@ -103,6 +106,7 @@ const located = (pages: readonly LocatedPage[], generation: number): Located[] =
 function toolSummary(tools: readonly Located[], complete: boolean, harness: string | null = null, calls: ToolState['calls'] = {}, prompt?: DocRecord): ToolSummary {
   const byTool = new Map<string, number>();
   const myco = new Map<string, { tool: string; op: string | null; count: number; failed: number }>();
+  const actions = new Map<string, CountedAction>();
   const files = new Set<string>();
   const named = new Set<string>();
   const failures: ToolCallWireRow[] = [];
@@ -130,12 +134,18 @@ function toolSummary(tools: readonly Located[], complete: boolean, harness: stri
       held.failed += action.failed;
       myco.set(key, held);
     }
+    for (const added of [...action === null ? [] : [action], ...otherActionsAdded(record)]) {
+      const name = toolActionKey(added);
+      const { count, failed: failures } = actions.get(name) ?? { count: 0, failed: 0 };
+      actions.set(name, { name, count: count + 1, failed: failures + added.failed });
+    }
     for (const path of facts?.files ?? editedFiles(record, harness)) {
       if (typeof path === 'string' && files.size < SUMMARY_FILES) files.add(path);
     }
   }
   return {
     evidenceReady: prompt?.tool_evidence_version === TOOL_EVIDENCE_VERSION && tools.every(({ record }) => record.tool_evidence_version === TOOL_EVIDENCE_VERSION), complete, total, nested, scripts, failed, failures, files: [...files], filesNamed: named.size, myco: [...myco.values()],
+    actions: [...actions.values()],
     byTool: [...byTool].map(([toolName, count]) => ({ toolName, count })).sort((a, b) => b.count - a.count || (a.toolName < b.toolName ? -1 : 1)),
   };
 }

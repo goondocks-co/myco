@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { startedPrograms } from '@goondocks/myco-shared/activity/commands';
 
-const started = (command: unknown) => startedPrograms(command).map(({ program, args }) => [program, ...args].join(' '));
+const started = (command: unknown) => startedPrograms(command).programs.map(({ program, args }) => [program, ...args].join(' '));
 
 describe('which programs a command line starts', () => {
   it.each<[string, unknown, string[]]>([
@@ -13,7 +13,9 @@ describe('which programs a command line starts', () => {
     ['a shell that is given a line', `bash -lc 'cd /r && routr launch'`, ['cd /r', 'routr launch']],
     ['the words a program is started with', ['/bin/zsh', '-lc', `echo 'it''s' && routr launch`], ['echo its', 'routr launch']],
     ['loops and conditions', 'for a in routr hypha; do routr stop; done; if [[ $a && routr ]]; then hypha link; fi', ['for a in routr hypha', 'routr stop', 'done', '[[ $a && routr ]]', 'hypha link', 'fi']],
-    ['a list, a case and a subshell', 'a=(routr launch); case $x in routr) hypha a;; esac; (cd /r; routr b); if (routr c); then ls; fi', ['hypha a', 'esac', 'cd /r', 'routr b', 'routr c', 'ls', 'fi']],
+    ['a list, a case and a subshell', 'a=(routr launch); case $x in routr|hypha) hypha a;; (*) ls;; esac; (cd /r; routr b); if (routr c); then ls; fi', ['hypha a', 'ls', 'cd /r', 'routr b', 'routr c', 'ls', 'fi']],
+    ['a case in a substitution', 'X=$(case a in a) routr a; esac); if b; then case c in\n d | routr)\n hypha d ;;\n e) ;;\n esac; fi; ls', ['routr a', 'b', 'hypha d', 'fi', 'ls']],
+    ['what stands in back quotes', 'routr a --name `date +%s` "`hypha b \\`ls\\``"', ['date +%s', 'ls', 'hypha b $()', 'routr a --name $() $()']],
     ['redirections', 'routr a >out.txt 2>&1 <in.txt &>all.txt b', ['routr a b']],
   ])('%s', (_, command, expected) => expect(started(command)).toEqual(expected));
 

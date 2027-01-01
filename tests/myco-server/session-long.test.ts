@@ -25,7 +25,8 @@ const user = (turn: string, timestamp?: string) => line('turn_context', { turn_i
   + line('response_item', { type: 'message', role: 'user', content: [{ type: 'input_text', text: turn }] }, timestamp);
 const output = (id: string) => line('response_item', { type: 'function_call_output', call_id: id, output: 'ok' });
 /** The command lines of the wide turn's calls, by their place in it. */
-const COMMANDS: Readonly<Record<number, string>> = { 6: 'routr launch --name a && routr wait --name a', 7: 'echo "routr stop"', 8: 'myco server update', 155: 'routr stop --name private-words' };
+const COMMANDS: Readonly<Record<number, string>> = { 6: 'routr launch --name a && routr wait --name a', 7: 'echo "routr stop"', 8: 'myco server update', 155: 'routr stop --name private-words',
+  156: 'routr send; routr inbox; routr usage; routr team; routr record' };
 const limits = () => ({ calls: 500, deadline: Date.now() + 60_000, clock: Date.now });
 
 test('long-session routes keep exact rollups across sealed pages, late outcomes and file filters on native and D1', async () => {
@@ -65,9 +66,10 @@ test('long-session routes keep exact rollups across sealed pages, late outcomes 
     const wide = (await list()).rows[0]!;
     expect(wide, target).toMatchObject({ toolCallCount: 161, failedTools: 1, mycoCalls: 2, headline: null,
       toolRollup: { filesEdited: 1, firstError: 'command failed', myco: [{ name: 'myco_spores:save', count: 2, failed: 0 }] } });
-    expect(wide.toolsUsed, target).toEqual({ hypha: 2, routr: 4, myco: 3 });
+    expect(wide.toolsUsed, target).toEqual({ hypha: 2, routr: 9, myco: 3 });
     expect(wide.toolRollup!.actions, target).toEqual([{ name: 'hypha/create_task', count: 2, failed: 0 }, { name: 'myco/server update', count: 1, failed: 0 },
-      { name: 'routr/check', count: 1, failed: 1 }, ...['launch', 'stop', 'wait'].map(action => ({ name: `routr/${action}`, count: 1, failed: 0 }))]);
+      { name: 'routr/check', count: 1, failed: 1 }, ...['inbox', 'launch', 'record', 'send', 'stop', 'team', 'usage', 'wait'].map(action => ({ name: `routr/${action}`, count: 1, failed: 0 }))]);
+    expect(wide.toolRollup!.told, target).toEqual({ mcp__myco__myco_spores: 2, mcp__plugin_hypha_hypha__create_task: 2, exec_command: 5 });
     expect(wide.toolRollup!.tools.length, target).toBe(9);
     expect(wide.toolRollup!.tools.reduce((n, row) => n + row.count, 0), target).toBe(161);
     expect((await db.prepare(`SELECT page FROM session_pages WHERE owner=? ORDER BY page DESC LIMIT 1`).bind(first).first<{ page: number }>())!.page, target).toBeGreaterThan(4);
@@ -106,7 +108,7 @@ test('long-session routes keep exact rollups across sealed pages, late outcomes 
     const edited = await get<{ files: unknown[]; shellEditsUnseen: boolean }>('/files?kind=edited');
     expect(edited, target).toMatchObject({ files: [{ path: 'edited.ts', calls: 1, edits: 1, lastTurn: first }], shellEditsUnseen: true });
     expect(await get('/files?kind=read'), target).toMatchObject({ files: [{ path: 'late-read.ts', calls: 1, edits: 0, lastTurn: first }, { path: 'read.ts', calls: 1, edits: 0, lastTurn: first }] });
-    expect(await get(''), target).toMatchObject({ filesEdited: 1, observedFilesEdited: 1, fileEdits: { state: 'unknown', observed: 1 }, counts: { failedTools: 1, userPrompts: 3, mycoCalls: 2, toolsUsed: { hypha: 2, routr: 4, myco: 3 } } });
+    expect(await get(''), target).toMatchObject({ filesEdited: 1, observedFilesEdited: 1, fileEdits: { state: 'unknown', observed: 1 }, counts: { failedTools: 1, userPrompts: 3, mycoCalls: 2, toolsUsed: { hypha: 2, routr: 9, myco: 3 } } });
     expect(await get('/family'), target).toMatchObject({ startedBy: null, continues: null, chain: [], children: [], cursor: null });
     const card = { ...NONE_CARD('mechanical'), done: 'Ran the build.\nOutcome: quoted inside Done', files: ['src/a, b.ts'], outcome: 'Completed the change', decisions: [{ decision: 'ship', reason: 'ready' }] };
     const current = await db.prepare(`SELECT changes FROM turn_cards WHERE turn_key=?`).bind(first).first<{ changes: number }>();
@@ -154,7 +156,7 @@ test('long-session routes keep exact rollups across sealed pages, late outcomes 
           payload: { toolCallId: uuid(8500 + index), ...(promptId === undefined ? {} : { promptId }), toolName: 'exec_command', input: { command: 'routr status' }, success: ok, ...(!ok ? { errorMessage: 'owner failure' } : {}) } }), env);
       expect((await send(1, undefined, success)).persisted, target).toBe(true);
       await publishDocuments(env, now + 1_800_010, limits());
-      expect(await get(''), target).toMatchObject({ unplacedToolCalls: 1 + index, counts: { toolsUsed: { hypha: 2, routr: 5 + index, myco: 3 } } });
+      expect(await get(''), target).toMatchObject({ unplacedToolCalls: 1 + index, counts: { toolsUsed: { hypha: 2, routr: 10 + index, myco: 3 } } });
       expect((await send(2, first, !success)).persisted, target).toBe(true);
       await ingestEvent(db, { projectId: 'project', machineId: 'machine', tokenId: token!.id, bodyBytes: 1, now },
         envelope({ eventId: uuid(8550 + index), sessionId: 'long', kind: 'tool.use', createdAt: now + 3,
@@ -167,8 +169,8 @@ test('long-session routes keep exact rollups across sealed pages, late outcomes 
       envelope({ eventId: uuid(8570), sessionId: 'long', kind: 'tool.use', createdAt: now + 3,
         payload: { toolCallId: uuid(8560), promptId: first, toolName: 'exec_command', input: { command: 'routr launch' }, success: true } }), env);
     await publishDocuments(env, now + 1_800_025, limits());
-    expect((await list()).rows[0], target).toMatchObject({ toolCallCount: 163, toolsUsed: { routr: 5 } });
-    expect(await get(''), target).toMatchObject({ counts: { toolsUsed: { routr: 7 } } });
+    expect((await list()).rows[0], target).toMatchObject({ toolCallCount: 163, toolsUsed: { routr: 10 } });
+    expect(await get(''), target).toMatchObject({ counts: { toolsUsed: { routr: 12 } } });
     await ingestEvent(db, { projectId: 'project', machineId: 'machine', tokenId: token!.id, bodyBytes: 1, now },
       envelope({ eventId: uuid(8600), sessionId: 'long', kind: 'tool.failure', createdAt: now + 4,
         payload: { toolCallId: uuid(8601), promptId: first, toolName: 'unknown', input: { path: 'rename-a.ts' }, success: false, errorMessage: 'unknown call' } }), env);

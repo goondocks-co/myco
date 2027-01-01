@@ -4,6 +4,7 @@ import { Button, COMPACT_QUERY, EmptyState, ErrorState, LoadingState } from '../
 import { useConversationSearch } from '../../hooks/use-conversation-search';
 import { useMediaQuery } from '../../hooks/use-media-query';
 import { TURN_FILTERS, useNamedTurn, useTurnOutline, type TurnFilter, type TurnOrder, type TurnRow } from '../../hooks/use-sessions';
+import { isTool, usedTools } from '@goondocks/myco-shared/activity/words';
 import { useConversationQuery } from './ConversationSearch';
 import { TurnReader } from './Turn';
 import { TurnRail } from './TurnRail';
@@ -15,14 +16,13 @@ export const TURN_ORDER_KEY = 'order';
 /** A session with fewer typed prompts than this, among other turns, opens on every turn. */
 const FEW_TYPED_PROMPTS = 3;
 
-const asFilter = (value: string | null): TurnFilter | null => (TURN_FILTERS as readonly string[]).includes(value ?? '') ? value as TurnFilter : null;
+const asFilter = (value: string | null): TurnFilter | null => value !== null && ((TURN_FILTERS as readonly string[]).includes(value) || isTool(value)) ? value : null;
 
 function inFilter(turn: TurnRow, filter: TurnFilter): boolean {
   if (filter === 'you') return turn.origin === 'user';
   if (filter === 'key') return turn.signal === 'high';
   if (filter === 'failed') return turn.failedTools > 0;
-  if (filter === 'myco') return turn.mycoCalls > 0;
-  return true;
+  return filter === 'all' || (turn.toolsUsed?.[filter] ?? 0) > 0;
 }
 
 const typing = (target: EventTarget | null) => target instanceof HTMLElement && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
@@ -35,6 +35,8 @@ export interface ConversationProps {
   /** What the turns with no summary wait for, where something holds them. */
   summariesWait?: string | null;
   contexts?: Record<string, { subagents: number }>;
+  /** How often the session used each declared tool. */
+  toolsUsed: Readonly<Record<string, number>> | undefined;
   /** How many prompts the session holds, of every origin. */
   turnsTotal: number;
   /** How many of them a person typed. */
@@ -50,7 +52,7 @@ export interface ConversationProps {
  * turn's body is read. `?turn=` names the open turn, and a link to one opens the
  * outline around it.
  */
-export function Conversation({ projectId, sessionId, agent = null, contexts, learningAgedOut = false, summariesWait = null, turnsTotal, typedTotal, author, now }: ConversationProps) {
+export function Conversation({ projectId, sessionId, agent = null, contexts, learningAgedOut = false, summariesWait = null, toolsUsed, turnsTotal, typedTotal, author, now }: ConversationProps) {
   const [params, setParams] = useSearchParams();
   const compact = useMediaQuery(COMPACT_QUERY);
   const wanted = params.get('turn');
@@ -175,6 +177,7 @@ export function Conversation({ projectId, sessionId, agent = null, contexts, lea
         <TurnRail learningAgedOut={learningAgedOut}
           ref={listRef}
           search={search}
+          tools={usedTools(toolsUsed).map(({ tool }) => tool)}
           filter={filter}
           onFilter={setFilter}
           order={order}
