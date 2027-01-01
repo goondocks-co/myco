@@ -6,6 +6,7 @@ import { fetchJson } from '../lib/api';
 import { useSearchRestart } from './cursor-retry';
 import { planPagePath } from './use-knowledge';
 import { live } from '../lib/live';
+import { retryPages } from './retry-pages';
 
 export type { SearchResult, SearchAcrossResult };
 export const SEARCH_DEBOUNCE_MS = 300;
@@ -110,7 +111,7 @@ export function useSearchPages(scope: SearchScope, filters: Omit<SearchFilters, 
     isFetchingMore: query.isFetchingNextPage,
     // A page already on its way is joined, never asked for again.
     more: () => { void query.fetchNextPage({ cancelRefetch: false }); },
-    retry: () => { void query.refetch(); },
+    retry: () => retryPages(query),
     refresh: () => { void client.resetQueries({ queryKey: options.queryKey, exact: true }); },
   };
 }

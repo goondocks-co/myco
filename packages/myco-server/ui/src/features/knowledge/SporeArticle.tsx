@@ -1,4 +1,4 @@
-import { ActionLink, Breadcrumbs, Card, CopyButton, ErrorState, FactRow, FactsPanel, ItemLink, LoadingState, Markdown, StatusChip, TypeChip } from '../../design';
+import { ActionLink, Breadcrumbs, Card, CopyButton, ErrorState, FactRow, FactsPanel, ItemLink, LoadingState, Markdown, ReadUnavailable, StatusChip, TypeChip } from '../../design';
 import { useIsAdmin } from '../../hooks/use-me';
 import { useSporeArticle, useSporeNeighbours } from '../../hooks/use-knowledge';
 import { useSession } from '../../hooks/use-sessions';
@@ -150,7 +150,9 @@ function Neighbours({ projectId, ids, label, now, unnamed }: { projectId: string
               {spore === undefined ? (
                 read?.isPending
                   ? <span className="text-muted">Loading…</span>
-                  : <span className="text-muted">A spore this project no longer holds</span>
+                  : read?.error instanceof ApiError && read.error.status === 404
+                    ? <span className="text-muted">A spore this project no longer holds</span>
+                    : <ReadUnavailable label="this spore" onRetry={() => void read?.refetch()} />
               ) : (
                 <>
                   <TypeChip>{sporeTypeWord(spore.observationType)}</TypeChip>

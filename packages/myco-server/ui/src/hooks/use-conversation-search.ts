@@ -2,6 +2,7 @@ import { useInfiniteQuery } from '@tanstack/react-query';
 import type { SearchResult, SearchTurn } from '@goondocks/myco-shared/search-types';
 import { useSearchRestart } from './cursor-retry';
 import { SEARCH_MIN_CHARS, searchPages } from './use-search';
+import { retryPages } from './retry-pages';
 
 export interface ConversationHit {
   /** The turn's own id, unique among the hits, or the record's when no turn holds it. */
@@ -36,7 +37,7 @@ export function useConversationSearch(projectId: string, sessionId: string, quer
     /** A first read that failed; a failed refresh or next page keeps `hits` and sets `staleError`. */
     error: read.isError && read.data === undefined ? read.error : null,
     staleError: read.isError && read.data !== undefined && !restarting ? read.error : null,
-    retry: () => { if (read.isFetchNextPageError) void read.fetchNextPage(); else void read.refetch(); },
+    retry: () => retryPages(read),
     hasMore: read.hasNextPage,
     isFetchingMore: read.isFetchingNextPage,
     more: () => { void read.fetchNextPage({ cancelRefetch: false }); },

@@ -8,6 +8,7 @@ import type { ActivityPage, ActivityRow } from '../wire';
 import { kindWords } from './words';
 import { live } from '../../../lib/live';
 import { agoWords } from '@goondocks/myco-shared/time-words';
+import { retryPages } from '../../../hooks/retry-pages';
 
 export interface ActivityTarget {
   /** The machine's name, for the title. */
@@ -51,7 +52,7 @@ export function useMachineActivity(machineId: string) {
     hasMore: query.hasNextPage,
     isFetchingMore: query.isFetchingNextPage,
     more: () => { void query.fetchNextPage({ cancelRefetch: false }); },
-    retry: () => { void (query.isFetchNextPageError ? query.fetchNextPage({ cancelRefetch: false }) : query.refetch()); },
+    retry: () => retryPages(query),
   };
 }
 

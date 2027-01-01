@@ -1,4 +1,4 @@
-import { useInfiniteQuery, useMutation, useQueryClient, type InfiniteData } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQueryClient, type InfiniteData, type QueryClient } from '@tanstack/react-query';
 import { fetchJson, postJson } from '../lib/api';
 import type { ConnectAnswer, ConnectRequest, DismissAnswer, DismissRequest, UncapturedAnswer, UncapturedList, UncapturedRootItem } from '../features/today/wire';
 import { live } from '../lib/live';
@@ -39,22 +39,26 @@ export function useUncaptured({ enabled, needsPerson = false }: { enabled: boole
 const connectPath = (item: Pick<UncapturedRootItem, 'machineId' | 'rootKey'>): string =>
   `/api/uncaptured/${encodeURIComponent(item.machineId)}/${encodeURIComponent(item.rootKey)}/connect`;
 
-/** Connect one of them, to a named project or to the one its remote names (or a new one); the list is read again after. */
+/** An answer about a repository also changes its machine's settings, so both are read again. */
+const readAgain = (client: QueryClient, machineId: string) =>
+  Promise.all([['uncaptured'], ['machine-settings', machineId]].map((queryKey) => client.invalidateQueries({ queryKey })));
+
+/** Connect one of them, to a named project or to the one its remote names (or a new one). */
 export function useConnectUncaptured() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: ({ item, projectId }: { item: Pick<UncapturedRootItem, 'machineId' | 'rootKey'>; projectId: string | null }) =>
       postJson<ConnectAnswer>(connectPath(item), (projectId === null ? {} : { projectId }) satisfies ConnectRequest),
-    onSuccess: () => client.invalidateQueries({ queryKey: ['uncaptured'] }),
+    onSuccess: (_answer, { item }) => readAgain(client, item.machineId),
   });
 }
 
-/** Stop asking about one of them, or about every repository in a folder: one named by its path on that machine, or by the key of a folder around this one; or about every folder there with no git remote. The list and that machine's settings are read again after. */
+/** Stop asking about one of them, or about every repository in a folder: one named by its path on that machine, or by the key of a folder around this one; or about every folder there with no git remote. */
 export function useDismissUncaptured() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: ({ item, ...choice }: { item: Pick<UncapturedRootItem, 'machineId' | 'rootKey'> } & DismissRequest) =>
       postJson<DismissAnswer>(`/api/uncaptured/${encodeURIComponent(item.machineId)}/${encodeURIComponent(item.rootKey)}/dismiss`, choice),
-    onSuccess: (_answer, { item }) => Promise.all([['uncaptured'], ['machine-settings', item.machineId]].map((queryKey) => client.invalidateQueries({ queryKey }))),
+    onSuccess: (_answer, { item }) => readAgain(client, item.machineId),
   });
 }

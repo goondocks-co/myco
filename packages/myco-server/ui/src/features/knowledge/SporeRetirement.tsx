@@ -51,36 +51,46 @@ function refusalWords(error: Error | null, retiring: boolean): string | null {
   return retiring ? 'The spore couldn’t be retired. Try again.' : 'The spore couldn’t be restored. Try again.';
 }
 
+/** The change a person asked for: what it does, and the spore and revision the page showed them then. */
+interface Asked { retiring: boolean; id: string; revision: number }
+
 /**
  * An admin's control over a spore's status: retire a current spore, with the reason it no longer holds, or restore one retired
- * with nothing in its place. Each passes through a confirmation, retiring only once a reason is written, and is made at the
- * revision the page shows. A replaced or merged spore offers neither: it leads to what replaced it.
+ * with nothing in its place. Each passes through a confirmation, retiring only once a reason is written. It is made to the
+ * spore and revision the page showed when the dialog opened; one that changes while it is open is left as it is, and has to
+ * be read and asked about again. A replaced or merged spore offers neither: it leads to what replaced it.
  */
 export function SporeStatusControl({ projectId, answer }: { projectId: string; answer: SporeArticleAnswer }) {
   const { spore } = answer;
   const change = useChangeSpore(projectId, spore.id);
-  const [open, setOpen] = useState(false);
+  const [asked, setAsked] = useState<Asked | null>(null);
   const [reason, setReason] = useState('');
-  const retiring = spore.status === DEFAULT_SPORE_STATUS;
-  if (!retiring && spore.status !== RETIRED_SPORE_STATUS) return null;
-  const done = () => { setOpen(false); setReason(''); change.reset(); };
-  const ask = (): SporeChange | null => {
-    if (!retiring) return { action: 'restore', revision: spore.revision };
+  const current = spore.status === DEFAULT_SPORE_STATUS;
+  const offered = current || spore.status === RETIRED_SPORE_STATUS;
+  if (!offered && asked === null) return null;
+  const retiring = asked?.retiring ?? current;
+  const moved = asked !== null && !change.isPending && change.error === null && (asked.id !== spore.id || asked.revision !== spore.revision);
+  const done = () => { setAsked(null); setReason(''); change.reset(); };
+  const request = (): SporeChange | null => {
+    if (asked === null || moved) return null;
+    if (!asked.retiring) return { action: 'restore', revision: asked.revision };
     const why = reason.trim();
-    return why === '' ? null : { action: 'retire', reason: why, revision: spore.revision };
+    return why === '' ? null : { action: 'retire', reason: why, revision: asked.revision };
   };
   const submit = () => {
-    const request = ask();
-    if (change.isPending || request === null) return;
-    change.mutate(request, { onSuccess: () => { setOpen(false); setReason(''); } });
+    const wanted = request();
+    if (change.isPending || wanted === null) return;
+    change.mutate(wanted, { onSuccess: () => { setAsked(null); setReason(''); } });
   };
   return (
     <>
-      <Button size="sm" variant="secondary" onClick={() => setOpen(true)} data-spore-change={retiring ? 'retire' : 'restore'}>
-        {retiring ? 'Retire' : 'Restore'}
-      </Button>
+      {offered && (
+        <Button size="sm" variant="secondary" onClick={() => setAsked({ retiring: current, id: spore.id, revision: spore.revision })} data-spore-change={current ? 'retire' : 'restore'}>
+          {current ? 'Retire' : 'Restore'}
+        </Button>
+      )}
       <ConfirmDialog
-        open={open}
+        open={asked !== null}
         onOpenChange={(next) => { if (!next && !change.isPending) done(); }}
         title={retiring ? 'Retire this spore?' : 'Restore this spore?'}
         description={retiring
@@ -89,8 +99,8 @@ export function SporeStatusControl({ projectId, answer }: { projectId: string; a
         confirmLabel={retiring ? 'Retire spore' : 'Restore spore'}
         tone="primary"
         pending={change.isPending}
-        confirmDisabled={ask() === null}
-        error={refusalWords(change.error, retiring)}
+        confirmDisabled={request() === null}
+        error={refusalWords(change.error, retiring) ?? (moved ? 'This spore changed while this was open, and nothing was changed. Close this, read it as it is now, then choose again.' : null)}
         onConfirm={submit}
       >
         {retiring && (

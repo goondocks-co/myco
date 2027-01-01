@@ -10,6 +10,7 @@ import { useMe } from '../../hooks/use-me';
 import { promptPreview } from './Turn';
 import { count, INCOMPLETE_REPLY_NOTICE, setAsideSentence } from './words';
 import { dateTimeWords } from '@goondocks/myco-shared/time-words';
+import { retryPages } from '../../hooks/retry-pages';
 
 /** The parts of the raw data a link can open to, by the `raw` parameter. */
 export const RAW_SECTIONS = ['transcript', 'context', 'attachments'] as const;
@@ -79,7 +80,7 @@ function Transcripts({ projectId, sessionId, now }: { projectId: string; session
   if (permission?.scope !== 'own') return <p role="alert" className="t-small text-muted">{permission?.reason ?? 'Raw transcripts are private to their uploader.'}</p>;
   if (transcript.isPending) return <LoadingState label="Loading the transcript" count={2} />;
   if (transcript.error instanceof ApiError && transcript.error.status === 403) return <p role="alert" className="t-small text-muted">Raw transcripts are private to the member whose machine uploaded them.</p>;
-  if (transcript.error) return <ErrorState error={transcript.error} onRetry={() => void transcript.refetch()} />;
+  if (transcript.error) return <ErrorState error={transcript.error} onRetry={() => retryPages(transcript)} />;
   const held = Array.isArray(transcript.data?.transcripts) ? transcript.data.transcripts : [];
   if (held.length === 0 && !transcript.hasNextPage) return <p className="t-small text-muted">No transcript captured.</p>;
   return (

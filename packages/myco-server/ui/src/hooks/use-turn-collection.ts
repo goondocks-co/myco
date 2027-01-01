@@ -4,6 +4,7 @@ import { retryCursorRead } from './cursor-retry';
 import { fetchJson } from '../lib/api';
 import type { DocumentPage, TurnCollection } from './use-sessions';
 import { live } from '../lib/live';
+import { retryPages } from './retry-pages';
 
 interface CollectionPage<T> extends DocumentPage<T> { embedded: boolean }
 
@@ -82,6 +83,6 @@ export function useTurnCollection<T>(projectId: string, sessionId: string, promp
       setStalledOn(null);
       void query.fetchNextPage({ cancelRefetch: false });
     },
-    retry: () => { void retryCursorRead(client, key, query.error, () => query.isFetchNextPageError ? query.fetchNextPage({ cancelRefetch: false }) : query.refetch()); },
+    retry: () => { void retryCursorRead(client, key, query.error, () => retryPages(query)); },
   };
 }

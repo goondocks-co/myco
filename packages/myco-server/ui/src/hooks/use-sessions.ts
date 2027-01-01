@@ -10,6 +10,7 @@ import type { SessionEvidence, ResumeCommand, SessionListPage, SessionListRow, S
 import { live } from '../lib/live';
 import { queueChanged } from './use-live';
 import { quickJobsHoldText } from '../lib/quick-jobs-hold';
+import { retryPages } from './retry-pages';
 
 export interface SessionRow {
   sessionId: string;
@@ -540,7 +541,7 @@ export function useSessionFiles(projectId: string, sessionId: string, kind: File
     hasMore: query.hasNextPage,
     isFetchingMore: query.isFetchingNextPage,
     more: () => { void query.fetchNextPage({ cancelRefetch: false }); },
-    retry: () => { void query.refetch(); },
+    retry: () => retryPages(query),
   };
 }
 
@@ -828,7 +829,7 @@ export function useSessionFamily(projectId: string, sessionId: string, of?: stri
   const failedOn: 'refresh' | 'more' | null = query.error === null || pages.length === 0 ? null : query.isFetchNextPageError ? 'more' : 'refresh';
   return {
     ...query, family: pages[0], children: pages.flatMap((page) => page.children), failedOn,
-    retry: () => { void (query.isFetchNextPageError ? query.fetchNextPage({ cancelRefetch: false }) : query.refetch()); },
+    retry: () => retryPages(query),
   };
 }
 

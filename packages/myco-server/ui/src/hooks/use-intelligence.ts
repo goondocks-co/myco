@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { fetchJson } from '../lib/api';
 import { live } from '../lib/live';
+import { retryPages } from './retry-pages';
 
 export interface SporeRow {
   id: string;
@@ -88,6 +89,6 @@ export function useSporePages(projectId: string, filters: Omit<SporeFilters, 'cu
     isFetchingMore: query.isFetchingNextPage,
     // A page already on its way is joined, never asked for again.
     more: () => { void query.fetchNextPage({ cancelRefetch: false }); },
-    retry: () => { void query.refetch(); },
+    retry: () => retryPages(query),
   };
 }

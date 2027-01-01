@@ -10,6 +10,7 @@ import { AdminPage, AdminSection } from '../AdminFrame';
 import { asRead, runnerDoing } from '../machine/words';
 import { QueueWarning } from './QueueWarning';
 import { agoWords } from '@goondocks/myco-shared/time-words';
+import { retryPages } from '../../../hooks/retry-pages';
 
 /** A runner's anchor on a Runners address leads to that runner's own place. */
 const RUNNER_ANCHOR = /^#runner-(.+)$/;
@@ -36,7 +37,7 @@ function RunnersList() {
       <AdminSection id="runners" title="Registered runners" description="A runner is a machine you’ve chosen to run Myco’s work. Each opens its machine’s page, where it is turned on or off, given a list of agents of its own, updated or removed.">
         {permission.allowed && <Button size="sm" onClick={() => setSetup(!setup)}>Add runner</Button>}
         {setup && <div className="rounded-card border border-line p-s4 t-small text-ink-2"><p>On the machine you want to use, run <code>myco runner register {window.location.origin}</code>. Open its device approval link, review the machine and approve it. Then run <code>myco runner install</code> on that machine to start at login.</p><p className="mt-s2">Install a supported coding agent on that machine. Then give the agent a login under Settings › Agents, which tests it first.</p></div>}
-        {pages.query.isError && <ErrorState error={pages.query.error} onRetry={() => void (pages.query.isFetchNextPageError ? pages.query.fetchNextPage() : pages.query.refetch())} />}
+        {pages.query.isError && <ErrorState error={pages.query.error} onRetry={() => retryPages(pages.query)} />}
         {pages.query.isSuccess && !pages.query.hasNextPage && pages.runners.length === 0 && <p className="t-body text-muted">No runners are registered. Add a machine to run Myco’s work.</p>}
         {pages.runners.length > 0 && (
           <Card padding="flush"><ul aria-label="Registered runners" className="flex flex-col divide-y divide-line">{pages.runners.map((runner) => <RunnerItem key={runner.id} runner={runner} />)}</ul></Card>
@@ -56,7 +57,7 @@ function RemovedRunners() {
     <AdminSection id="removed-runners" title="Removed runners" description="Runners that can no longer run work.">
       <details onToggle={event => setOpen(event.currentTarget.open)} className="t-small text-ink-2">
         <summary className="min-h-tap content-center cursor-pointer">Show removed runners</summary>
-        {removed.query.isError && <ErrorState error={removed.query.error} onRetry={() => void (removed.query.isFetchNextPageError ? removed.query.fetchNextPage() : removed.query.refetch())} />}
+        {removed.query.isError && <ErrorState error={removed.query.error} onRetry={() => retryPages(removed.query)} />}
         {removed.query.isSuccess && removed.runners.length === 0 && <p className="text-muted">No runners have been removed.</p>}
         <ul className="mt-s2 flex flex-col gap-s1">{removed.runners.map(runner => (
           <li key={runner.id} className="flex flex-wrap items-center gap-x-s3">{runner.name}{runner.removedAt === null ? '' : ` — removed ${agoWords(runner.removedAt)}`}<ActionLink to={runnerMachinePath(runner)}>Its machine</ActionLink></li>

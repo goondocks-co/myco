@@ -21,6 +21,7 @@ import { isPlaced, usePlacement } from '../people/placement';
 import { YourProjects } from '../people/YourProjects';
 import { mayAddMachineFor } from '../people/may-add-machine';
 import { Sharing } from './Sharing';
+import { retryPages } from '../../../hooks/retry-pages';
 
 /** Where People and machines' sign-in list sits, where an older link to Sign-in and access lands. */
 export const SIGN_IN_ANCHOR = 'sign-in';
@@ -140,7 +141,7 @@ function Machines({ onAdd, addsOwn }: { onAdd: (() => void) | null; addsOwn: boo
   return (
     <AdminSection id={PEOPLE_ANCHORS.machines} title={isAdmin ? 'Machines' : 'Your machines'} description={isAdmin ? 'Each machine that signed in or runs Myco’s work, whose it is, and what it is doing.' : 'The machines you signed in from, and what each is doing.'}>
       {machines.error != null && <ErrorState error={machines.error} onRetry={machines.retry} />}
-      {runners.query.error != null && <ErrorState error={runners.query.error} onRetry={() => void (runners.query.isFetchNextPageError ? runners.query.fetchNextPage() : runners.query.refetch())}><p>Which machines run Myco’s work couldn’t be read.</p></ErrorState>}
+      {runners.query.error != null && <ErrorState error={runners.query.error} onRetry={() => retryPages(runners.query)}><p>Which machines run Myco’s work couldn’t be read.</p></ErrorState>}
       <RowCard label="Machines">
         {machines.isPending && <LoadingState label="Reading the machines" count={2} />}
         {live.map(row)}

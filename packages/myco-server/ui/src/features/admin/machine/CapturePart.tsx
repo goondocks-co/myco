@@ -20,6 +20,7 @@ import { AdminSection, RowCard, SettingRow } from '../AdminFrame';
 import type { Machine } from '../machines';
 import { ActivityDialog } from '../people/ActivityDialog';
 import { AUTO_JOIN_ROOTS_LEAF, MachineSettingsDialog } from '../people/MachineSettingsDialog';
+import { retryPages } from '../../../hooks/retry-pages';
 
 interface MachineLeafRow { leaf: string; effective?: unknown }
 
@@ -164,7 +165,7 @@ function Folders({ claim, viewerId }: { claim: Machine; viewerId: string | null 
         status={connected ?? undefined}
         details={<>
           {settings.isError && <ErrorState error={settings.error} onRetry={() => void settings.refetch()} />}
-          {own && waiting.query.error != null && <ErrorState error={waiting.query.error} onRetry={() => void (waiting.query.isFetchNextPageError ? waiting.query.fetchNextPage() : waiting.query.refetch())} />}
+          {own && waiting.query.error != null && <ErrorState error={waiting.query.error} onRetry={() => retryPages(waiting.query)} />}
           {waiting.items.length > 0 && (
             <ul className="mt-s2 flex flex-col gap-s3" aria-label="Waiting outside its folders">
               <WaitingItems waiting={waiting} now={Date.now()} admin={admin} onConnect={(picked) => { setConnected(null); setConnecting(picked); }} />

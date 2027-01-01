@@ -37,7 +37,8 @@ export function Repository({ projectId }: { projectId: string }) {
   const location = useLocation();
   const navigate = useNavigate();
   const [editing, setEditing] = useState(false);
-  const [removing, setRemoving] = useState(false);
+  /** The connection a person asked to remove, as the page showed it then. */
+  const [removing, setRemoving] = useState<RepositoryRow | null>(null);
   const connection = query.data?.repository ?? null;
   const appConfigured = query.data?.appConfigured ?? true;
   const connectRequested = searchParams.get('connect') === 'repository';
@@ -49,14 +50,14 @@ export function Repository({ projectId }: { projectId: string }) {
       void navigate({ pathname: location.pathname, search: next.toString(), hash: location.hash }, { replace: true });
     }
   };
-  const closeRemove = () => { setRemoving(false); actions.remove.reset(); };
+  const closeRemove = () => { setRemoving(null); actions.remove.reset(); };
   const open = editing || (connectRequested && query.isSuccess && connection === null && appConfigured);
 
   const sectionActions = query.isSuccess ? (
     <>
       {appConfigured && <Button onClick={() => setEditing(true)}>{connection === null ? 'Connect repository' : 'Change repository'}</Button>}
       {connection !== null && (
-        <MoreMenu label="More for the repository" items={[{ label: 'Disconnect repository', tone: 'danger', onSelect: () => setRemoving(true) }]} />
+        <MoreMenu label="More for the repository" items={[{ label: 'Disconnect repository', tone: 'danger', onSelect: () => setRemoving(connection) }]} />
       )}
     </>
   ) : undefined;
@@ -101,14 +102,14 @@ export function Repository({ projectId }: { projectId: string }) {
       </Dialog>
 
       <ConfirmDialog
-        open={removing}
+        open={removing !== null}
         onOpenChange={(next) => { if (!next) closeRemove(); }}
         title="Disconnect the repository?"
         description="New code tasks here, such as the code map and learning from the code, can’t start until a repository is connected again. Everything Myco already learned here stays."
         confirmLabel="Disconnect repository"
         pending={actions.remove.isPending}
         error={actions.remove.error ? settingsRefusalText(actions.remove.error) : null}
-        onConfirm={() => { if (connection !== null) actions.remove.mutate(connection.revision, { onSuccess: closeRemove }); }}
+        onConfirm={() => { if (removing !== null) actions.remove.mutate(removing.revision, { onSuccess: closeRemove }); }}
       />
     </AdminSection>
   );
@@ -149,8 +150,10 @@ function InstallationLine({ installation, onApprove, pending }: { installation: 
     {installation.suspended ? `${who}: suspended in GitHub` : installation.owner ? `${who}: owns the App` : `${who}: approved`}</p>;
 }
 
-function RepositoryForm({ projectId, connection, onClose }: { projectId: string; connection: RepositoryRow | null; onClose: () => void }) {
+/** The form holds the connection as it stood when it opened, and saves against its revision, whatever is read behind it. */
+function RepositoryForm({ projectId, connection: shown, onClose }: { projectId: string; connection: RepositoryRow | null; onClose: () => void }) {
   const actions = useRepositoryActions(projectId);
+  const [connection] = useState(shown);
   const accounts = useGitHubAccountActions();
   const [installationPage, setInstallationPage] = useState(1);
   const installations = useGitHubInstallations(true, installationPage);
