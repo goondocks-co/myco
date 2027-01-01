@@ -1,4 +1,7 @@
-import type { TableDeclaration } from '../table-declaration.js';
+import type { SessionDeletionAction, TableDeclaration } from '../table-declaration.js';
+
+/** What a deleted session's own row loses: its words, and the sessions it names. The row stays, so its id is not captured again. */
+const DELETED_SESSION: SessionDeletionAction = { kind: 'redact', columns: { title: null, summary: null, titled_at: null, titled_by: null, parent_session_id: null, parent_reason: null, launch_parent_session_id: null }, at: 'acceptance' };
 
 export const CAPTURE_TABLES: readonly TableDeclaration[] = [
   {
@@ -38,14 +41,14 @@ export const CAPTURE_TABLES: readonly TableDeclaration[] = [
     table: 'sessions', owner: 'db/capture/event-write.ts', key: ['project_id', 'session_id'],
     nature: 'primary', scope: { kind: 'project' },
     sessionReferences: [
-      { column: 'session_id', handled: { kind: 'redact', columns: { title: null, summary: null, titled_at: null, titled_by: null, parent_session_id: null, parent_reason: null, launch_parent_session_id: null }, at: 'acceptance' } },
+      { column: 'session_id', handled: DELETED_SESSION },
       // A child's start names the session that started it or that it continues. That is the child's own fact, and
       // the family projection answers a deleted lead with the same marker as one never captured, naming nothing.
       { column: 'parent_session_id', handled: { kind: 'keep', reason: "the child's own start fact; the family projection never names a deleted session" } },
       { column: 'launch_parent_session_id', handled: { kind: 'keep', reason: "the child's own start fact; the family projection never names a deleted session" } },
     ],
     projectRemoval: { kept: 'A Project goes only once no session holds anything.' },
-    sessionDeletion: { kind: 'actions', actions: [{ kind: 'redact', columns: { title: null, summary: null, titled_at: null, titled_by: null, parent_session_id: null, parent_reason: null, launch_parent_session_id: null }, at: 'acceptance' }] },
+    sessionDeletion: { kind: 'actions', actions: [DELETED_SESSION] },
   },
   {
     table: 'tags', owner: 'db/capture', key: ['project_id', 'entity_kind', 'entity_id', 'tag'],

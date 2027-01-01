@@ -256,6 +256,15 @@ export const TURN_KIND = 'turn';
 export const FEATURE_KINDS = { turn: TURN_KIND, [PROMPT_IDENTITY_FEATURE]: CONTEXT_DELIVERED_KIND } as const satisfies Readonly<Partial<Record<MemberFeature, string>>>;
 export type FeatureKind = (typeof FEATURE_KINDS)[keyof typeof FEATURE_KINDS];
 
+/** The optional fields a feature adds to kinds every Deployment takes. A field added after its kind goes here, and travels only to a Deployment that names its feature. */
+export const FEATURE_FIELDS: Readonly<Partial<Record<MemberFeature, { kinds: readonly MemberKind[]; field: string }>>> = {
+  [PROJECT_NAME_FEATURE]: { kinds: ['session.start'], field: 'projectName' },
+  [LAUNCH_PARENT_FEATURE]: { kinds: ['session.start'], field: 'launchParentSessionId' },
+  [STARTED_WITH_FEATURE]: { kinds: ['session.start'], field: 'startedWith' },
+  [TOOL_RESULT_REASON_FEATURE]: { kinds: ['tool.use', 'tool.failure'], field: 'resultReason' },
+  [MYCO_TOOL_RESULT_FEATURE]: { kinds: ['tool.use'], field: 'mycoResult' },
+};
+
 /** Every kind a member's envelope may name: one it ships to any Deployment, or one a Deployment advertises. */
 export type WireKind = MemberKind | FeatureKind;
 export const TURN_PHASES = ['start', 'end'] as const;
