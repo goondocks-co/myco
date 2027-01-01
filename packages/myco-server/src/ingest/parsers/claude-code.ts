@@ -32,11 +32,12 @@ import { isInstructionOrigin } from '../../read/extraction-origins.js';
 import { toolResultDeclarationOf, toolResultFailed } from '@goondocks/myco-shared/tool-result';
 import { MAIN_THREAD, type ClaudePromptShape, type PromptClaim } from '@goondocks/myco-shared/prompt-identity';
 import { claudeRecordBelongsToSession, envelopeTagAtStart, evaluatePromptRules, notificationEnvelopes, promptEnvelope, promptNotice } from '@goondocks/myco-shared/capture-rules';
+import { mayHoldMessage } from '@goondocks/myco-shared/activity/messages';
 import { CAPTURE_RULE_BUNDLES } from '@goondocks/myco-shared/capture-rules-data';
 import type { WirePromptOrigin } from '@goondocks/myco-shared/member-protocol';
 import {
   recordedPromptLabel, callForResult, recordId, recordSource, optionalRecordSource, claudeRecordIdFor, parserContinuation, blocksOf, isBlock, lineTime, plansInText, pastedPlansInPrompt, promptIdFor, str, textOf, TOOL_OUTPUT_PREVIEW_CHARS,
-  type ReplyPart, type DerivedEvent, type ParsedLine, type ParserInput, type TranscriptParser,
+  type ReplyPart, type DerivedEvent, type ParsedLine, type ParserInput, type TranscriptParser, type ParserState, injectedPrompt, injectedWith,
 } from './index.js';
 
 /** The longest tool name the catalogue admits. */
@@ -61,6 +62,9 @@ function promptShape(v: Record<string, unknown>, text: string): ClaudePromptShap
 
 /** The texts Claude Code writes as a user record when a person interrupts a turn (`claude-code.yaml` `interruptMarker`). */
 const INTERRUPT_MARKERS: ReadonlySet<string> = new Set(['[Request interrupted by user]', '[Request interrupted by user for tool use]']);
+
+/** The attachments that hold what a hook said to the agent. */
+const HOOK_TEXT: ReadonlySet<string> = new Set(['hook_success', 'hook_additional_context']);
 
 /** Who opened a turn, as a record's `origin.kind`, `turnOrigin` or `promptSource` names it. */
 type OpenerClass = 'human' | 'notification' | 'peer' | 'coordinator' | 'scheduled' | 'sdk';
@@ -214,6 +218,7 @@ export const claudeCodeParser: TranscriptParser = {
   async parse(input: ParserInput): Promise<DerivedEvent[]> {
     const { lines, sessionId, now, openPromptId } = input;
     const events: DerivedEvent[] = [];
+    const held: ParserState = input.state ?? {};
     const continuation = parserContinuation(input);
     const pending = continuation.pending;
     let promptId: string | undefined = openPromptId;
@@ -234,7 +239,10 @@ export const claudeCodeParser: TranscriptParser = {
         promptId: row.id, text: row.text, origin: row.origin, promptKind: row.kind, claim: row.claim, ...(notice === null ? {} : { notice }),
         ...(row.key === undefined ? {} : { sourceKey: row.key }), sourceThread: row.thread, ...(row.record === undefined ? {} : { sourceRecord: row.record }),
       }, createdAt, offset, ...(row.claim === 'context' ? { opensTurn: false } : {}) });
-      if (row.claim !== 'context') promptId = row.id;
+      if (row.claim !== 'context') {
+        promptId = row.id;
+        events.push(...injectedWith(held, { createdAt, offset }));
+      }
       if (row.claim !== 'context' && isInstructionOrigin(row.origin)) events.push(...await pastedPlansInPrompt(row.text, this.planTags, input, this.agent, sourceRecord, { promptId: row.id, offset, createdAt }));
     };
 
@@ -326,6 +334,15 @@ export const claudeCodeParser: TranscriptParser = {
           events.push({ kind: 'prompt', payload: { promptId, text, origin: label.origin, promptKind: label.kind }, createdAt, offset });
           events.push(...await pastedPlansInPrompt(text, this.planTags, input, this.agent, value, { promptId, offset, createdAt }));
         } else if (text.trim() !== '') input.onSetAside?.(line, 'no_record_id');
+        continue;
+      }
+
+      if (v2 && type === 'attachment' && isBlock(value.attachment) && HOOK_TEXT.has(str(value.attachment.type) ?? '')) {
+        const { content } = value.attachment, uuid = str(value.uuid);
+        const text = Array.isArray(content) ? content.filter((part) => typeof part === 'string').join('\n') : textOf(content);
+        if (uuid !== undefined && mayHoldMessage(text)) {
+          events.push(...injectedPrompt(held, promptId !== undefined, await claudeRecordIdFor(sessionId, { thread: MAIN_THREAD, uuid }, input), text, { createdAt, offset }, { sourceThread: MAIN_THREAD, sourceRecord: uuid }));
+        }
         continue;
       }
 

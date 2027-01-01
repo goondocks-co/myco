@@ -13,7 +13,14 @@ export const speaker = (origin: string): string => SPEAKERS[origin] ?? 'Unknown 
 /** Characters a lead keeps of the line it carries. */
 const LEAD_LINE_CHARS = 160;
 
-export interface LeadFacts { read?: string; notice?: PromptNotice }
+/** The plugin whose tool brought a message, who wrote it, null for the session's own person, and what it answers. */
+export interface Through { plugin: string; from: string | null; question?: string }
+export const isThrough = (value: unknown): value is Through => {
+  const { plugin, from } = (value ?? {}) as Partial<Through>;
+  return typeof plugin === 'string' && (from === null || typeof from === 'string');
+};
+
+export interface LeadFacts { read?: string; notice?: PromptNotice; through?: Omit<Through, 'question'> }
 
 export function isPromptNotice(value: unknown): value is PromptNotice {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
@@ -23,11 +30,12 @@ export function isPromptNotice(value: unknown): value is PromptNotice {
 }
 
 export const clipLine = (line: string): string => line.length <= LEAD_LINE_CHARS ? line : `${line.slice(0, LEAD_LINE_CHARS - 1).trimEnd()}…`;
-function storedFacts(stored: string | null): LeadFacts {
+export function storedFacts(stored: string | null): LeadFacts {
   if (stored === null) return {};
   try {
     const parsed = JSON.parse(stored) as Record<string, unknown>;
-    return { ...(typeof parsed.read === 'string' ? { read: parsed.read } : {}), ...(isPromptNotice(parsed.notice) ? { notice: parsed.notice } : {}) };
+    return { ...(typeof parsed.read === 'string' ? { read: parsed.read } : {}), ...(isPromptNotice(parsed.notice) ? { notice: parsed.notice } : {}),
+      ...(isThrough(parsed.through) ? { through: parsed.through } : {}) };
   } catch { return {}; }
 }
 
@@ -38,7 +46,8 @@ interface LeadTurn { promptId: string; origin: string; preview: string | null; l
 /** A turn's lead, or null for a person's turn, whose own words lead it. */
 export function turnLead(turn: LeadTurn, session: LeadSession): string | null {
   if (turn.origin === 'user') return null;
-  const { read, notice } = storedFacts(turn.leadFacts);
+  const { read, notice, through } = storedFacts(turn.leadFacts);
+  if (through?.from != null) return `${through.from}: ${clipLine(turn.preview ?? '')}`;
   if (notice !== undefined) return `Background command finished: ${notice.description}${notice.exitCode === null ? '' : ` (exit ${notice.exitCode})`}`;
   if (read !== undefined) {
     if (session.launched && turn.promptId === session.openingTurn) return `Task from the launching agent: ${read}`;

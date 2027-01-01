@@ -10,6 +10,7 @@ import type { DocumentRow } from '../db/documents/open.js';
 import { publishedDocument } from '../db/documents/publication.js';
 import { PublicationDirectory } from '../db/documents/directory.js';
 import { jsonPages, STATEMENT_JSON_BYTES } from '../db/json-pages.js';
+import { isThrough } from '../read/turn-lead.js';
 import type { DocumentTurnEdges } from '../db/documents/turn-edges.js';
 import { compareTurnOrder, type TurnOrderKey } from '../db/documents/turn-origin.js';
 /**
@@ -39,7 +40,7 @@ import { adjustToolState, editedFiles, emptyToolState, parseToolState, scalarToo
 import { evidenceOfCalls, type EvidenceSaid } from '../db/lineage/evidence.js';
 import { sessionEditPaths } from '../db/documents/edit-paths.js';
 import { adoptVersionWrites, dropSealedRecordsWrite, holdVersionsWrite, releaseHolderWrites, savePagesWrite, saveSealedRecordsWrite, sealPagesWrite, versionsHeldGuard } from '../db/documents/chunk-versions.js';
-import { cardWrites, heldTurnKeys, insertPromptsWrite, placePromptsWrite, priorToolStates, sealedRecordPages, sessionAgentRow, settleTurnsWrite, turnRevisionsHeld } from '../db/documents/prompt-catalog.js';
+import { cardWrites, heldTurnKeys, insertPromptsWrite, listBroughtTurnsWrite, placePromptsWrite, priorToolStates, sealedRecordPages, sessionAgentRow, settleTurnsWrite, turnRevisionsHeld } from '../db/documents/prompt-catalog.js';
 import { growPathsWrite, saveMycoCallsWrite, shrinkPathWrites, transcriptPlanWrites } from '../db/documents/session-rows.js';
 import { catalogAfterPublication, type CatalogDelta } from '../db/documents/catalog-row.js';
 import type { Holder } from '../db/documents/retired-holders.js';
@@ -555,7 +556,8 @@ export class DocumentBatch {
         const harness = toolChanges[0]?.harness ?? null;
         for (const record of records) adjustToolState(state, record, harness, 1);
       }
-      const statistics = { expected_revision: prior?.tool_revision ?? 0, ...(state === null ? {} : {
+      const brought = [...new Set(records.flatMap(({ k, through }) => k === 'prompt' && isThrough(through) ? [through.plugin] : []))];
+      const statistics = { expected_revision: prior?.tool_revision ?? 0, ...(brought.length === 0 ? {} : { brought }), ...(state === null ? {} : {
         failed_tools: state.failed, myco_calls: state.mycoCalls, tool_state: scalarToolState(state), statistics: { id: owner, state, reset },
       }) };
       const input = turnInput(owner, records);
@@ -678,6 +680,8 @@ export class DocumentBatch {
     if (placed.length > 0) statements.push(placePromptsWrite(key, JSON.stringify(placed)));
     for (const page of jsonPages(settled)) statements.push(...this.cardStatements(page, chunkState === 'building', now));
     for (const page of jsonPages(settled)) statements.push(settleTurnsWrite(key, JSON.stringify(page)));
+    const brought = settled.flatMap(({ id, brought }) => brought === undefined ? [] : [{ id, brought }]);
+    for (const page of brought.length === 0 ? [] : jsonPages(brought)) statements.push(listBroughtTurnsWrite(key, JSON.stringify(page)));
     const sessionTools = sessionStatistics(this.toolChanges);
     const ofSession = sessionTools === null ? [] : [{ id: SESSION_OWNER, state: sessionTools, reset: false }];
     statements.push(...turnStatisticsStatements(key, [...statistics, ...ofSession], statistics.map(change => change.id)));

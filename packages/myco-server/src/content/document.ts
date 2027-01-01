@@ -13,6 +13,7 @@ import type { HandedWorkEvidence } from '@goondocks/myco-shared/activity/handed-
 import { DocumentFailure, DocumentRecordKindUnknownError } from '../core/document-errors.js';
 import { vocabulary, type UnknownWord } from '@goondocks/myco-shared/member-protocol';
 import { utf8, utf8Preview } from '../hash.js';
+import type { Through } from '../read/turn-lead.js';
 import type { MycoActivity } from '@goondocks/myco-shared/myco-activity';
 
 const DOCUMENT_FORMAT = 1;
@@ -40,6 +41,8 @@ export interface DocRecord {
   src?: readonly [string, number, number];
   ev?: string;
   tool_role?: ToolCallRole;
+  /** The tool that brought a prompt's message into the session. */
+  through?: Through;
   /** Publication evidence consumed before the record is placed on a page. */
   captured_myco_activity?: MycoActivity;
   /** What the call proves of work handed over, taken while its answer is whole and kept apart from the record. */

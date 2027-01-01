@@ -40,7 +40,7 @@ import { emit } from '../telemetry.js';
 import { sha256Hex } from '../hash.js';
 import { type DocRecord } from '../content/document.js';
 import { addSetAside, setAsideCounts, type SetAsideCounts } from '../content/transcript-diagnostic.js';
-import { documentRecord } from '../content/document-records.js';
+import { documentRecords } from '../content/document-records.js';
 import { openPublication, publicationTranscripts, PUBLICATION_QUEUE_PAGE as PUBLISH_QUEUE_PER_PASS, type DocumentRow, type TranscriptRow, type QueuedRow } from '../db/documents/open.js';
 import {
   commitAdmitted, DocumentBatch, DocumentPassFull, PASS_CLOSING_BLOB_CALLS, PASS_CLOSING_STATEMENTS, publicationStatement,
@@ -249,7 +249,8 @@ async function hydratedPayload(env: ContentStore, projectId: string, row: Queued
 interface QueuedRef { r: number; c: number; e: string; t: number; w: string | null }
 type QueuedWaitCause = { kind: 'read'; parentId: string | null } | { kind: 'prompt'; eventId: string; promptId: string } | { kind: 'order'; eventId: string };
 interface QueuedFailure extends QueuedRef { failure: string | null; retry: number; code: string; cause: QueuedWaitCause | null; error?: unknown }
-interface QueuedRecord { consumed: QueuedRef; record: DocRecord | null; failure?: QueuedFailure }
+/** `beside` holds the further records of the same event, which join the turn of `record`. */
+interface QueuedRecord { consumed: QueuedRef; record: DocRecord | null; beside?: readonly DocRecord[]; failure?: QueuedFailure }
 interface DependencyRow { e: string; r: number; c: number; k: string; p: string; h: string | null }
 interface PublicationReport { records: number; more: boolean; failure?: { error: unknown; propagate: boolean } }
 
@@ -420,11 +421,11 @@ class SessionPublication {
         this.continuationChanged = true;
       },
       publish: async (window) => {
-        const records = window.events.map((event) => {
+        const records = window.events.flatMap((event) => {
           const admitted = admittedDocumentEvent(event, this.now);
-          if (admitted === null) return null;
+          if (admitted === null) return [];
           const known = typeof admitted.payload.toolName === 'string' && admitted.payload.toolName !== 'unknown';
-          return documentRecord(admitted.kind, admitted.payload, admitted.createdAt, {
+          return documentRecords(admitted.kind, admitted.payload, admitted.createdAt, {
             src: [t.transcript_id, event.offset, event.sourceEnd ?? window.to],
             replySnapshot: event.replySnapshot,
             toolRole: event.toolRole,
@@ -432,7 +433,7 @@ class SessionPublication {
             call: known ? { ordinal: 0, offset: event.callOffset ?? event.offset, origin: 'reported' } : null,
             outcome: { ordinal: 0, offset: event.outcomeOffset ?? event.offset, origin: event.outcomeOrigin ?? 'reported' },
           }, this.plugins);
-        }).filter((record): record is DocRecord => record !== null);
+        });
         const placed = await this.placedOf(publication, records);
         const rest = records.slice(placed);
         const adoptClaims = () => {
@@ -575,7 +576,8 @@ class SessionPublication {
           const payload = await hydratedPayload(content, this.projectId, row, payload => {
             parentId = row.kind === 'prompt' && typeof payload.parentPromptId === 'string' ? payload.parentPromptId : null;
           });
-          group.push({ consumed: ref, record: documentRecord(row.kind, maskPayload(this.limits.mask, row.kind, payload), row.created_at, origin, this.plugins) });
+          const [record = null, ...beside] = documentRecords(row.kind, maskPayload(this.limits.mask, row.kind, payload), row.created_at, origin, this.plugins);
+          group.push({ consumed: ref, record, beside });
         } catch (error) {
           const outcome = publicationOutcome(error);
           const delay = Math.min(Math.max(row.retry_at - row.received_at, PUBLISH_BACKOFF_MIN_MS), PUBLISH_BACKOFF_MAX_MS);
@@ -587,7 +589,7 @@ class SessionPublication {
       for (; take > 0; take = Math.floor(take / 2)) {
         ready = await this.readyQueued(group.slice(0, take));
         try {
-          await this.batch.place(ready.flatMap(({ record }) => (record === null ? [] : [record])), null);
+          await this.batch.place(ready.flatMap(({ record, beside = [] }) => (record === null ? [] : [record, ...beside])), null);
           break;
         } catch (error) {
           if (!(error instanceof DocumentPassFull)) throw error;

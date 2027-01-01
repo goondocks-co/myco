@@ -1,3 +1,6 @@
+import type { PluginManifest } from '@goondocks/myco-shared/activity/contract';
+import { toolName } from '@goondocks/myco-shared/activity/words';
+import { useDeclaredPlugins } from '../../hooks/use-plugins';
 import { agentMessagePreview, envelopeSender, promptEnvelope } from '@goondocks/myco-shared/capture-rules';
 import { useState, type ReactNode } from 'react';
 import { Button, CopyButton, Disclosure, ExternalLink, ItemLink, Lightbox, Markdown, ReadState, StatusChip, TypeChip } from '../../design';
@@ -27,7 +30,8 @@ export const ORIGIN_LABEL: Record<string, string> = {
 };
 
 /** The captured origin identifies the turn's speaker; `author` is who typed the session's prompts. */
-export function turnOriginLabel(turn: Pick<TurnRow, 'origin'>, author: string): string {
+export function turnOriginLabel(turn: Pick<TurnRow, 'origin' | 'through'>, author: string, plugins: readonly PluginManifest[]): string {
+  if (turn.through != null) return `From ${turn.through.from ?? author}, through ${toolName(plugins, turn.through.plugin)}`;
   return turn.origin === 'user' ? `From ${author}` : ORIGIN_LABEL[turn.origin] ?? 'Added';
 }
 
@@ -236,18 +240,21 @@ function WhatHappened({ card, learningAgedOut, summariesWait, partial }: { parti
   );
 }
 
-function PromptBubble({ origin, thread, at, steering = false, children }: { origin: string; thread: string | null; at?: number; steering?: boolean; children: ReactNode }) {
+function PromptBubble({ origin, thread, at, steering = false, through, children }: { origin: string; thread: string | null; at?: number; steering?: boolean; through?: TurnPrompt['through']; children: ReactNode }) {
   const typed = origin === 'user';
+  const plugins = useDeclaredPlugins();
   return (
     <div className={cn('flex flex-col gap-s1 rounded-card border px-s4 py-s3', typed ? 'border-line bg-surface-2' : 'border-dashed border-line-strong')}>
       {(steering || thread !== null || at !== undefined) && (
         <span className="flex flex-wrap items-center gap-x-s2 gap-y-s1 t-meta text-muted">
           {steering && <span>Steered while it ran</span>}
+          {at !== undefined && through != null && <StatusChip>{through.from === null ? 'Through' : `From ${through.from}, through`} {toolName(plugins, through.plugin)}</StatusChip>}
           {thread !== null && <StatusChip>{thread}</StatusChip>}
           {at !== undefined && <time dateTime={new Date(at).toISOString()}>{clockWords(at)}</time>}
         </span>
       )}
       {children}
+      {through?.question !== undefined && <Disclosure summary="The question it answers"><p className="whitespace-pre-wrap break-words t-small text-muted">{through.question}</p></Disclosure>}
     </div>
   );
 }
@@ -318,7 +325,7 @@ function ChildTurn({ projectId, sessionId, agent, contexts, child }: { projectId
   };
   return (
     <li data-testid={`turn-${prompt.promptId}`} data-child="true" data-origin={prompt.origin} className="flex flex-col gap-s3">
-      <PromptBubble origin={prompt.origin} thread={prompt.threadLabel} at={prompt.createdAt} steering={prompt.origin === 'user' && prompt.claim !== 'context'}>
+      <PromptBubble origin={prompt.origin} thread={prompt.threadLabel} at={prompt.createdAt} steering={prompt.origin === 'user' && prompt.claim !== 'context'} through={prompt.through}>
         <EnvelopeLabel envelope={prompt.envelope} origin={prompt.origin} />
         <PromptText projectId={projectId} sessionId={sessionId} turn={{ promptId: prompt.promptId, preview: prompt.text, textChars: prompt.text?.length ?? null, blobKey: prompt.blobKey, origin: prompt.origin }} text={prompt.text} unwrapped={prompt.envelope != null} blobKey={prompt.blobKey} locator={prompt.locator} agent={agent} />
       </PromptBubble>
@@ -357,6 +364,7 @@ export function TurnReader({ projectId, sessionId, turn, agent = null, author, c
   const detail = useTurnDetail(projectId, sessionId, turn.promptId, true);
   const body = detail.data;
   const elapsed = body?.metrics?.durationMs ?? null;
+  const plugins = useDeclaredPlugins();
   return (
     <article tabIndex={-1} data-testid={`turn-${turn.promptId}`} data-origin={turn.origin} aria-label="Open turn" className="flex min-w-0 max-w-reader outline-none flex-col gap-s5">
       <div className="flex flex-wrap items-center justify-between gap-s2">
@@ -364,7 +372,7 @@ export function TurnReader({ projectId, sessionId, turn, agent = null, author, c
           {back}
           <time dateTime={new Date(turn.createdAt).toISOString()}>{dateTimeWords(turn.createdAt, now)}</time>
           {elapsed !== null && <><span aria-hidden>·</span><span>{formatElapsed(elapsed)}</span></>}
-          <StatusChip>{turnOriginLabel(body?.prompt ?? turn, author)}</StatusChip>
+          <StatusChip>{turnOriginLabel(body?.prompt ?? turn, author, plugins)}</StatusChip>
           {turn.signal === 'high' && <StatusChip className="bg-primary-bg text-primary">Key moment</StatusChip>}
         </span>
         <span className="flex flex-wrap items-center gap-s2">
@@ -372,7 +380,7 @@ export function TurnReader({ projectId, sessionId, turn, agent = null, author, c
           <CopyButton value={link} label="Copy link" variant="secondary" />
         </span>
       </div>
-      <PromptBubble origin={turn.origin} thread={turn.threadLabel}>
+      <PromptBubble origin={turn.origin} thread={turn.threadLabel} through={body?.prompt.through}>
         <EnvelopeLabel envelope={body?.prompt.envelope} origin={turn.origin} />
         <PromptText key={turn.promptId} projectId={projectId} sessionId={sessionId} turn={turn} text={body === undefined ? undefined : body.prompt.text} unwrapped={body?.prompt.envelope != null} agent={agent} blobKey={body?.prompt.blobKey} locator={body?.prompt.locator} />
       </PromptBubble>

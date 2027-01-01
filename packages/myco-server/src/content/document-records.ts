@@ -12,13 +12,17 @@ import { planStatus } from '@goondocks/myco-shared/member-protocol';
 import { namedCall } from '@goondocks/myco-shared/activity/calls';
 import type { PluginManifest } from '@goondocks/myco-shared/activity/contract';
 import { handedWorkOfCall } from '@goondocks/myco-shared/activity/handed-work';
+import { clipped, INJECTED_KIND, messagesIn } from '@goondocks/myco-shared/activity/messages';
 import { mycoCallFields } from '@goondocks/myco-shared/activity/recognise';
 import { filesNamedByToolInput } from '@goondocks/myco-shared/member-protocol';
 import { utf8Preview } from '../hash.js';
 import { assembleToolOutcome, type OutcomeSource, type ToolAssembly } from '../ingest/tool-outcome.js';
 import { TOOL_EVIDENCE_VERSION, DOCUMENT_PREVIEW_BYTES, type DocRecord, type RecordKind, type ToolCallRole } from './document.js';
-import { isPromptNotice } from '../read/turn-lead.js';
+import { isPromptNotice, type Through } from '../read/turn-lead.js';
 import { extractMycoActivity } from '@goondocks/myco-shared/myco-activity';
+
+/** Characters kept of what a message answers. */
+const QUESTION_CHARS = 4_000;
 
 /** Characters a tool's one-line input summary keeps. */
 const TOOL_SUMMARY_CHARS = 200;
@@ -52,6 +56,10 @@ function toolSummary(input: unknown): string {
     .replace(/\s+/g, ' ').trim();
   return line.length <= TOOL_SUMMARY_CHARS ? line : `${line.slice(0, TOOL_SUMMARY_CHARS - 1)}…`;
 }
+
+/** Whether a hook or the harness wrote a prompt's text, so that a tool's message can stand in it: a notification opens with its own tag. */
+const isAdded = ({ origin, prompt_kind: kind, text }: DocRecord): boolean => origin !== 'user'
+  && (kind === INJECTED_KIND || (kind === 'task_notification' && /^\s*<task-notification[\s>]/.test(String(text))));
 
 /** The record an event of a document kind becomes, or null for any other kind. */
 export function documentRecord(kind: string, payload: Record<string, unknown>, createdAt: number, at: RecordOrigin, plugins: readonly PluginManifest[]): DocRecord | null {
@@ -97,6 +105,28 @@ export function documentRecord(kind: string, payload: Record<string, unknown>, c
     call_source: at.call === undefined ? (str(p.toolName) && p.toolName !== 'unknown' ? { ordinal: 0, offset: 0, origin: 'reported' } : null) : at.call,
     outcome_source: at.outcome ?? { ordinal: 0, offset: 0, origin: 'reported' },
   };
+}
+
+/**
+ * The records an event of a document kind becomes: one, or none for any other kind. A prompt whose text a hook or the
+ * harness wrote becomes the messages that plugins' tools brought in it, each its sender's own prompt in the same turn,
+ * with the session's own person first. What a hook added with no message in it is no prompt.
+ */
+export function documentRecords(kind: string, payload: Record<string, unknown>, createdAt: number, at: RecordOrigin, plugins: readonly PluginManifest[]): DocRecord[] {
+  const record = documentRecord(kind, payload, createdAt, at, plugins);
+  if (record === null) return [];
+  if (record.k !== 'prompt' || !isAdded(record)) return [record];
+  const messages = typeof record.text === 'string' ? messagesIn(record.text, plugins) : [];
+  if (messages.length === 0) return record.prompt_kind === INJECTED_KIND ? [] : [record];
+  const turn = str(record.parent_prompt_id) ?? record.id;
+  return [...messages.filter(({ from }) => from === null), ...messages.filter(({ from }) => from !== null)].map(({ plugin, from, text, question }, index) => {
+    const through: Through = { plugin, from, ...(question === null ? {} : { question: clipped(question, QUESTION_CHARS) }) };
+    return {
+      ...record, text, origin: from === null ? 'user' : 'agent_dispatch', prompt_kind: 'plugin_message', through,
+      ...(record.claim === 'context' ? { claim: 'sibling' } : {}),
+      ...(index === 0 ? {} : { id: `${record.id}:${index + 1}`, prompt_id: turn, parent_prompt_id: turn, source_key: null, prompt_key_hash: null }),
+    };
+  });
 }
 
 /**

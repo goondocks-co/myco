@@ -1,3 +1,4 @@
+import { INJECTED_KIND } from '@goondocks/myco-shared/activity/messages';
 import { DocumentFailure } from '../../core/document-errors.js';
 import { planStatus } from '@goondocks/myco-shared/member-protocol';
 /**
@@ -138,6 +139,8 @@ export interface ParserState {
   legacyReplies?: { until: number; remaining?: string; promptId?: string };
   /** The Codex turn the cursor stands in under `codex-turn-v1`, and whether its opener has been named. */
   turn?: { id: string; opened: boolean };
+  /** Hook text read before the prompt it was added beside. */
+  injected?: DerivedEvent[];
   repair?: { version: number; fromVersion: number; status: 'replaying' | 'raw_absent' | 'raw_prefix_pruned' | 'raw_gap' };
 }
 
@@ -148,6 +151,7 @@ export interface ParserState {
  */
 export function withoutPrompts(state: ParserState): void {
   for (const call of Object.values(state.pending ?? {})) delete call.promptId;
+  delete state.injected;
   if (state.reply !== undefined) delete state.reply.promptId;
   if (state.legacyReplies !== undefined) delete state.legacyReplies.promptId;
 }
@@ -514,6 +518,29 @@ export async function pastedPlansInPrompt(text: string, tags: readonly string[],
   const decision = evaluatePromptRules(CAPTURE_RULE_BUNDLES, agent, { prompt: text, transcriptPath: input.sessionId, record, transcriptMeta: input.transcriptMeta });
   if (decision.action === 'drop' || (decision.origin !== undefined && decision.origin !== 'human')) return [];
   return (await plansInText(decision.prompt, tags, input, agent, record, at, 0, 0, 'prompt')).events;
+}
+
+/** Characters of hook text that wait for their prompt; more than these are left out. */
+const WAITING_CHARS = 32_768;
+
+/**
+ * Text a hook added beside a prompt, kept only where a tool's message may stand in it. What it is, is decided when it is
+ * stored, by the plugins there are (`content/document-records.ts`). Text that comes before its prompt waits in the
+ * parser's state until `injectedWith` places it.
+ */
+export function injectedPrompt(state: ParserState, open: boolean, promptId: string, added: string, at: { createdAt: number; offset: number }, source: Record<string, unknown> = {}): DerivedEvent[] {
+  const event: DerivedEvent = { kind: 'prompt', payload: { promptId, text: added.replace(/[\uD800-\uDFFF]/gu, '\uFFFD'), origin: 'hook_injected', promptKind: INJECTED_KIND, ...source }, ...at, opensTurn: false };
+  if (open) return [event];
+  const waiting = state.injected ?? [];
+  if (waiting.reduce((chars, { payload }) => chars + String(payload.text).length, added.length) <= WAITING_CHARS) state.injected = [...waiting, event];
+  return [];
+}
+
+/** The hook text that waited for the prompt now read, in its place. */
+export function injectedWith(state: ParserState, at: { createdAt: number; offset: number }): DerivedEvent[] {
+  const waiting = state.injected ?? [];
+  delete state.injected;
+  return waiting.map((event) => ({ ...event, ...at }));
 }
 
 /** A sender envelope identifies the agent who sent a record. */

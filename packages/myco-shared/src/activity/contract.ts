@@ -17,6 +17,8 @@ export interface PluginManifest {
      */
     readonly actions?: Readonly<Record<string, string>>;
   };
+  /** Its tool marks the messages it brings into a session with the tags of this plugin (`messages.ts`). */
+  readonly messages?: boolean;
   readonly lineage?: {
     /** Which of its uses give a session's work away and which take it. Two sessions that name one value belong together. */
     readonly handedWork: { readonly gave: readonly EvidenceOfCall[]; readonly took: readonly (EvidenceOfCall | EvidenceOfStart)[] };
