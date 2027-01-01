@@ -141,14 +141,29 @@ export async function readBudgetHolds(db: RelationalStore, now: number, facts = 
 }
 
 /** Reads queued runs only: CROSS JOIN fixes the queue as the outer loop whatever the planner knows of run history. */
-const queuedRuns = read<[excluded: string, limit: number, first: string], QueuedRunRef>({ name: 'runs.queuedAcrossProjects', sql: `SELECT r.project_id AS projectId,r.id,r.task,r.queued_at AS queuedAt,
+const QUEUED_RUNS_SQL = `SELECT r.project_id AS projectId,r.id,r.task,r.queued_at AS queuedAt,
   ${taskHoldSql('d.source_hold', 'd.origin')} AS heldBy,r.dispatch_spec AS dispatchSpec,r.dispatched_by AS dispatchedBy,d.origin,${contextValue(BUDGET_QUOTE_USD_KEY)} AS budgetQuoteUsd
-  FROM task_due d CROSS JOIN agent_runs r ON r.project_id=d.project_id AND r.id=d.run_id
-  WHERE r.runner_fallback_from IS NOT NULL OR d.origin<>'automatic' OR r.task IS NULL OR d.task NOT IN (SELECT value FROM json_each(?1))
-  ORDER BY d.task IN (SELECT value FROM json_each(?3)) DESC,d.queued_at,d.run_id,d.project_id LIMIT ?2` });
+  FROM task_due d CROSS JOIN agent_runs r ON r.project_id=d.project_id AND r.id=d.run_id`;
+const queuedRuns = read<[limit: number, first: string], QueuedRunRef>({ name: 'runs.queuedAcrossProjects', sql: `${QUEUED_RUNS_SQL}
+  ORDER BY d.task IN (SELECT value FROM json_each(?2)) DESC,d.queued_at,d.run_id,d.project_id LIMIT ?1` });
 /** The queue, oldest first, after any run of the `first` tasks. */
-export async function listQueuedAcrossProjects(db: RelationalStore, limit: number, { excludeAutomaticTasks = [], first = [] }: { excludeAutomaticTasks?: readonly string[]; first?: readonly string[] } = {}): Promise<QueuedRunRef[]> {
-  const [rows] = await readSet(db, queuedRuns.bind(JSON.stringify(excludeAutomaticTasks), limit, JSON.stringify(first)));
+export async function listQueuedAcrossProjects(db: RelationalStore, limit: number, first: readonly string[] = []): Promise<QueuedRunRef[]> {
+  const [rows] = await readSet(db, queuedRuns.bind(limit, JSON.stringify(first)));
+  return rows;
+}
+
+/** When a wait has gone on too long: its bound, the longer one of a run held for the budget, and the budget a quote must fit. */
+export interface QueueBounds { maxAgeMs: number; budgetMaxAgeMs: number; dailyUsd: number; /** When the queue opened to automatic budgeted work, which waits from then at the earliest; null while it is closed, and none of that work is due. */ openedAt: number | null }
+const AUTOMATIC_BUDGETED = `(d.origin='automatic' AND d.task IN (SELECT value FROM json_each(?1)))`;
+const overdueRuns = read<[budgeted: string, now: number, maxAge: number, budgetMaxAge: number, dailyUsd: number, openedAt: number | null, limit: number], QueuedRunRef>({ name: 'runs.queuedOverdue', sql: `SELECT * FROM (${QUEUED_RUNS_SQL}
+    WHERE ?6 IS NOT NULL OR r.runner_fallback_from IS NOT NULL OR NOT ${AUTOMATIC_BUDGETED}) q
+  WHERE (q.heldBy='budget' AND typeof(q.budgetQuoteUsd) IN ('integer','real') AND q.budgetQuoteUsd>?5)
+    OR ?2-CASE WHEN q.origin='automatic' AND q.task IN (SELECT value FROM json_each(?1)) THEN MAX(q.queuedAt,COALESCE(?6,0)) ELSE q.queuedAt END
+      >=CASE WHEN q.heldBy IN ('budget','admission_building') THEN ?4 ELSE ?3 END
+  ORDER BY q.queuedAt,q.id,q.projectId LIMIT ?7` });
+/** The waiting runs past their own bound, oldest first. The bound is judged before the page is cut, so runs that may wait longer never stand in front of them. */
+export async function listOverdueQueued(db: RelationalStore, now: number, bounds: QueueBounds, limit: number): Promise<QueuedRunRef[]> {
+  const [rows] = await readSet(db, overdueRuns.bind(JSON.stringify(BUDGET_WORKER_TASKS), now, bounds.maxAgeMs, bounds.budgetMaxAgeMs, bounds.dailyUsd, bounds.openedAt, limit));
   return rows;
 }
 const hasQueued = read<[holder: string], { queued: number }>({ name: 'runs.hasQueued', sql: `SELECT CASE WHEN ${RUN_ADMISSION_READY_SQL} THEN EXISTS(SELECT 1 FROM task_runtime WHERE queued_count>0
