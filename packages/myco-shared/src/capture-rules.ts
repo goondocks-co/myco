@@ -31,6 +31,8 @@ export interface CaptureRuleBundle {
   /** Script calls with separate completion records for the calls they ran. */
   scriptTools?: readonly string[];
   completedTools?: readonly CompletedTool[];
+  /** The tools that run a command line, and the argument that holds it. */
+  commandTools?: readonly { tool: string; field: string }[];
   fileTools?: readonly { tool: string; pathField: string; mutates?: boolean; extract?: 'patch' }[];
 }
 

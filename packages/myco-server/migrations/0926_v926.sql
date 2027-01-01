@@ -5,7 +5,10 @@ CREATE TABLE IF NOT EXISTS session_tool_turns (
       tool TEXT NOT NULL, created_at INTEGER NOT NULL, ord INTEGER NOT NULL, prompt_id TEXT NOT NULL,
       PRIMARY KEY (project_id,session_id,generation,tool,created_at,ord,prompt_id)) WITHOUT ROWID;
 
-CREATE TRIGGER IF NOT EXISTS session_tool_turns_myco AFTER UPDATE OF myco_calls ON session_prompts WHEN NEW.turn_key=NEW.prompt_id AND (OLD.myco_calls>0) IS NOT (NEW.myco_calls>0) BEGIN DELETE FROM session_tool_turns WHERE (project_id,session_id,generation,tool,created_at,ord,prompt_id)=(NEW.project_id,NEW.session_id,NEW.generation,'myco',NEW.created_at,NEW.ord,NEW.prompt_id) AND NEW.myco_calls<=0; INSERT OR IGNORE INTO session_tool_turns(project_id,session_id,generation,tool,created_at,ord,prompt_id) SELECT NEW.project_id,NEW.session_id,NEW.generation,'myco',NEW.created_at,NEW.ord,NEW.prompt_id WHERE NEW.myco_calls>0; END;
+CREATE TRIGGER IF NOT EXISTS session_tool_turns_used AFTER UPDATE OF myco_calls,tool_state ON session_prompts WHEN NEW.turn_key=NEW.prompt_id AND ((OLD.myco_calls>0) IS NOT (NEW.myco_calls>0)
+        OR json_extract(OLD.tool_state,'$.used') IS NOT json_extract(NEW.tool_state,'$.used')) BEGIN DELETE FROM session_tool_turns WHERE project_id=NEW.project_id AND session_id=NEW.session_id AND generation=NEW.generation
+        AND tool IN (SELECT tool FROM (SELECT key AS tool FROM json_each(OLD.tool_state,'$.used') UNION SELECT 'myco' WHERE OLD.myco_calls>0) EXCEPT SELECT tool FROM (SELECT key AS tool FROM json_each(NEW.tool_state,'$.used') UNION SELECT 'myco' WHERE NEW.myco_calls>0))
+        AND created_at=NEW.created_at AND ord=NEW.ord AND prompt_id=NEW.prompt_id; INSERT OR IGNORE INTO session_tool_turns(project_id,session_id,generation,tool,created_at,ord,prompt_id) SELECT NEW.project_id,NEW.session_id,NEW.generation,u.tool,NEW.created_at,NEW.ord,NEW.prompt_id FROM (SELECT key AS tool FROM json_each(NEW.tool_state,'$.used') UNION SELECT 'myco' WHERE NEW.myco_calls>0) u; END;
 
 INSERT OR IGNORE INTO session_tool_turns(project_id,session_id,generation,tool,created_at,ord,prompt_id) SELECT p.project_id,p.session_id,p.generation,'myco',p.created_at,p.ord,p.prompt_id FROM session_prompts p INDEXED BY idx_session_prompts_myco
       WHERE p.turn_key=p.prompt_id AND p.myco_calls>0;

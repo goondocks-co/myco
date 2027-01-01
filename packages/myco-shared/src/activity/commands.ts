@@ -1,0 +1,154 @@
+/**
+ * Which programs a command line starts, and with which words. Names no tool. Only a program at the start of a command
+ * counts: never a name in quoted text, a here-document or a comment. What can not be read with certainty is left out.
+ */
+
+/** A program by its own name, without the folder it is in, and the words after it. */
+export interface StartedProgram { program: string; args: readonly string[] }
+
+/** The most substitutions and shells inside one another that are read. */
+const DEPTH = 8;
+const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh']);
+/** Words that stand before the command they start. */
+const LEADS = new Set(['if', 'then', 'elif', 'else', 'while', 'until', 'do', '!', '{', 'time', 'nohup', 'exec', 'command', 'env', 'sudo']);
+const ASSIGNMENT = /^[A-Za-z_]\w*\+?=/;
+const REDIRECTION = /^(?:&>>?|<<<|<<-?|<>|>>|>\||[<>]&|[<>])/;
+
+class Unreadable extends Error {}
+
+class CommandReader {
+  private at = 0;
+  constructor(private readonly text: string, private readonly depth: number) {}
+
+  /** Adds every program started up to the end, or up to the `)` that closes what `closing` opened. */
+  read(found: StartedProgram[], closing = 0): void {
+    if (this.depth + closing > DEPTH) throw new Unreadable();
+    const { text } = this;
+    let words: string[] = [], word: string | null = null;
+    let documents: { end: string; tabs: boolean }[] = [];
+    /** What the next word is for, where it is no word of the command. */
+    let next: 'target' | 'document' | 'tabbed document' | null = null;
+    const add = (part: string) => { word = (word ?? '') + part; };
+    const endWord = () => {
+      if (word === null) return;
+      if (next === null) words.push(word);
+      else if (next !== 'target') documents.push({ end: word, tabs: next === 'tabbed document' });
+      word = null; next = null;
+    };
+    const endCommand = () => { endWord(); this.started(words, found); words = []; };
+    while (this.at < text.length) {
+      const c = text[this.at]!, after = text[this.at + 1];
+      if (c === '\\') { if (after !== '\n') add(after ?? ''); this.at += 2; }
+      else if (c === "'") add(this.upTo("'"));
+      else if (c === '"') add(this.quoted(found, closing));
+      else if (c === '`') { this.upTo('`'); add('`'); }
+      else if (c === '$' && after !== undefined && `'({`.includes(after)) add(this.expansion(found, closing));
+      else if (c === '#' && word === null) this.at = this.lineEnd();
+      else if (c === '\n') {
+        endCommand();
+        this.at += 1;
+        for (const document of documents) this.skipDocument(document);
+        documents = [];
+      } else if (/\s/.test(c)) { endWord(); this.at += 1; }
+      else if (words.includes('[[') && !words.includes(']]') && word !== ']]') { add(c); this.at += 1; }
+      else if (c === '<' || c === '>' || (c === '&' && after === '>')) {
+        if (word !== null && /^\d+$/.test(word)) word = null;
+        endWord();
+        if (after === '(') { this.at += 2; this.read(found, closing + 1); add('<()'); continue; }
+        const [operator] = REDIRECTION.exec(text.slice(this.at, this.at + 3))!;
+        this.at += operator.length;
+        next = operator === '<<' ? 'document' : operator === '<<-' ? 'tabbed document' : 'target';
+      } else if (c === ';' || c === '&' || c === '|') { endCommand(); this.at += 1; }
+      else if (c === '(') {
+        this.at += 1;
+        if (word !== null && ASSIGNMENT.test(word)) { this.read([], closing + 1); add('()'); }
+        else if (word === null && words.every((lead) => LEADS.has(lead))) this.read(found, closing + 1);
+        else if (text[this.at] === ')') { this.at += 1; word = null; words = []; }
+        else throw new Unreadable();
+      } else if (c === ')') {
+        this.at += 1;
+        if (closing > 0) { endCommand(); return; }
+        // The pattern of a case.
+        word = null; words = [];
+      } else { add(c); this.at += 1; }
+    }
+    if (closing > 0) throw new Unreadable();
+    endCommand();
+  }
+
+  private started(words: readonly string[], found: StartedProgram[]): void {
+    let first = 0;
+    while (first < words.length && (ASSIGNMENT.test(words[first]!) || LEADS.has(words[first]!) && !words[first + 1]?.startsWith('-'))) first += 1;
+    if (first === words.length) return;
+    const program = words[first]!.replace(/^.*\//, ''), args = words.slice(first + 1);
+    const script = SHELLS.has(program) ? args[args.findIndex((arg) => /^-[a-z]*c$/.test(arg)) + 1 || args.length] : undefined;
+    if (script === undefined) found.push({ program, args });
+    else new CommandReader(script, this.depth + 1).read(found);
+  }
+
+  private lineEnd(): number {
+    const end = this.text.indexOf('\n', this.at);
+    return end === -1 ? this.text.length : end;
+  }
+
+  /** The text between the mark here and the next `mark`. */
+  private upTo(mark: string): string {
+    const start = this.at + 1, end = this.text.indexOf(mark, start);
+    if (end === -1) throw new Unreadable();
+    this.at = end + 1;
+    return this.text.slice(start, end);
+  }
+
+  private quoted(found: StartedProgram[], closing: number): string {
+    let value = '';
+    for (this.at += 1; this.at < this.text.length;) {
+      const c = this.text[this.at]!;
+      if (c === '"') { this.at += 1; return value; }
+      if (c === '\\') { value += this.text[this.at + 1] ?? ''; this.at += 2; }
+      else if (c === '`') this.upTo('`');
+      else if (c === '$' && this.text[this.at + 1] === '(') value += this.expansion(found, closing);
+      else { value += c; this.at += 1; }
+    }
+    throw new Unreadable();
+  }
+
+  /** What a `$` opens: a quoted text, a variable, a sum, or commands, which are read. */
+  private expansion(found: StartedProgram[], closing: number): string {
+    this.at += 1;
+    if (this.text[this.at] === "'") {
+      const [quoted] = /^'(?:[^'\\]|\\[^])*'/.exec(this.text.slice(this.at)) ?? [];
+      if (quoted === undefined) throw new Unreadable();
+      this.at += quoted.length;
+      return quoted.slice(1, -1);
+    }
+    if (this.text[this.at] === '{') return `\${${this.upTo('}')}}`;
+    if (this.text[this.at + 1] === '(') {
+      const end = this.text.indexOf('))', this.at);
+      if (end === -1) throw new Unreadable();
+      this.at = end + 2;
+    } else {
+      this.at += 1;
+      this.read(found, closing + 1);
+    }
+    return '$()';
+  }
+
+  private skipDocument({ end, tabs }: { end: string; tabs: boolean }): void {
+    while (this.at < this.text.length) {
+      const stop = this.lineEnd(), line = this.text.slice(this.at, stop);
+      this.at = stop + 1;
+      if ((tabs ? line.replace(/^\t+/, '') : line) === end) return;
+    }
+    throw new Unreadable();
+  }
+}
+
+/** The programs `command` starts, in the order they are read. A harness records a command as text, or as the words a program is started with. */
+export function startedPrograms(command: unknown): StartedProgram[] {
+  const found: StartedProgram[] = [];
+  const text = typeof command === 'string' ? command
+    : Array.isArray(command) && command.every((word) => typeof word === 'string') ? command.map((word) => `'${word.replaceAll("'", `'\\''`)}'`).join(' ') : null;
+  if (text === null) return found;
+  try { new CommandReader(text, 0).read(found); } catch (error) { if (!(error instanceof Unreadable)) throw error; }
+  return found;
+}

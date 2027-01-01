@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import type { ToolDeclaration } from '@goondocks/myco-shared/activity/contract';
-import { mycoCallFields, recognise } from '@goondocks/myco-shared/activity/recognise';
+import { mycoCallFields, recognise, recogniseCommand } from '@goondocks/myco-shared/activity/recognise';
 
 describe('whose call a tool call is', () => {
   it('knows Myco’s own however a harness spells it, with the operation it names', () => {
@@ -16,6 +16,18 @@ describe('whose call a tool call is', () => {
     for (const name of ['mcp__other__myco_plans', 'mcp__mycology__myco_plans', 'other-myco_plans', 'Bash', 'mcp__myco__other', 'myco_', '']) expect([name, recognise(name, { op: 'list' })]).toEqual([name, null]);
     expect(recognise('call_mcp_tool', { ServerName: 'other', ToolName: 'myco_plans', Arguments: {} })).toBeNull();
     expect(recognise('call_mcp_tool', null)).toBeNull();
+  });
+
+  it('knows a command by its first words, and keeps nothing of one that is not declared', () => {
+    const declared: ToolDeclaration[] = [{ id: 'desk', name: 'Desk', servers: ['desk'], operationField: 'do', commands: ['desk'], toolCommand: { words: 'call', input: '--with' },
+      actions: { open: 'Opened', 'open all': 'Opened all', 'desk_note:add': 'Added a note' } }];
+    const of = (command: string) => recogniseCommand(command, declared);
+    const action = (name: string, operation: string | null = null) => ({ tool: 'desk', action: name, operation });
+    expect(of('desk open a')).toEqual({ actions: [action('open')], shared: false });
+    expect(of('cd /a && desk open all --quiet; desk close "private words"')).toEqual({ actions: [action('open all'), action('other')], shared: true });
+    expect(of(`desk call desk_note --with '{"do":"add"}'`)).toEqual({ actions: [action('desk_note', 'add')], shared: false });
+    expect([of('echo desk open'), of('desk-two open')].map(({ actions }) => actions)).toEqual([[], []]);
+    expect(of('desk open;'.repeat(20)).actions).toHaveLength(8);
   });
 
   it('tells declared tools apart by their server, and a call that names no server is nobody’s', () => {

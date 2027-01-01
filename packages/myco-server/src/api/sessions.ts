@@ -1,3 +1,4 @@
+import { DECLARATIONS } from '@goondocks/myco-shared/activity/declarations';
 import { dashboardPolicies } from '../auth/http-authorization.js';
 import { projectCommand, projectRead, type ProjectQuery, type ReadBindings, type NamedProjects } from '../auth/operation-handler.js';
 import { forbiddenToMember } from '../auth/roles.js';
@@ -193,18 +194,20 @@ family => {
 });
 
 export const handleSessionTurns = sessionCollection(query => {
-  const filter = query.searchParams.get('filter');
-  if (filter !== null && filter !== 'key' && filter !== 'failed' && filter !== 'myco') return badRequest('filter must be key, failed or myco');
-  const page = paging(query, { decode: cursor => decodeTurnCursor(cursor, filter ?? undefined),
+  const asked = query.searchParams.get('filter');
+  const filter = asked === 'key' || asked === 'failed' ? asked : undefined;
+  const tool = filter === undefined ? DECLARATIONS.find(({ id }) => id === asked)?.id : undefined;
+  if (asked !== null && filter === undefined && tool === undefined) return badRequest(`filter must be key, failed or one of the tools ${DECLARATIONS.map(({ id }) => id).join(', ')}`);
+  const page = paging(query, { decode: cursor => decodeTurnCursor(cursor, filter),
     refusal: 'The turn cursor is invalid. Request the first page again without a cursor.' });
   if (page instanceof Response) return page;
-  const origins = parseOrigins(query.searchParams.get('origins') ?? (filter === null ? null : PROMPT_ORIGINS.join(',')));
+  const origins = parseOrigins(query.searchParams.get('origins') ?? (asked === null ? null : PROMPT_ORIGINS.join(',')));
   if (origins === null) return badRequest('origins must name prompt origins');
   const order = query.searchParams.get('order');
   if (order !== null && order !== 'asc' && order !== 'desc') return badRequest('order must be asc or desc');
   const promptId = query.searchParams.get('turn') ?? undefined;
   const around = page.cursor === undefined ? query.searchParams.get('around') ?? undefined : undefined;
-  return { ...page, origins, order: order === 'desc' ? 'DESC' : 'ASC', promptId, filter: filter ?? undefined, around } as const;
+  return { ...page, origins, order: order === 'desc' ? 'DESC' : 'ASC', promptId, filter, tool, around } as const;
 }, ({ db, key }) => (sessionId, options) => listSessionTurns(db, key, sessionId, options));
 
 export const handleSessionFiles = sessionCollection(query => {

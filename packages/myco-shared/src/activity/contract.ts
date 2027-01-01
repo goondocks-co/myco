@@ -1,6 +1,6 @@
 /**
  * What a tool says of itself, so that Myco can tell its calls from every other and count them. Data only: how a harness
- * spells a call is Myco's to know (`calls.ts`), and so is what a call counts as (`recognise.ts`).
+ * spells a call is Myco's to know (`calls.ts`, `commands.ts`), and so is what a call counts as (`recognise.ts`).
  */
 export interface ToolDeclaration {
   /** What is stored of the tool. It never changes, where its name may. */
@@ -8,19 +8,38 @@ export interface ToolDeclaration {
   /** What people read. */
   readonly name: string;
   /** The MCP servers that are this tool, by their exact names. */
-  readonly servers: readonly string[];
+  readonly servers?: readonly string[];
   /** How the names of its server's tools begin. With it, such a name is the tool's also where a harness names no server. */
   readonly toolPrefix?: string;
   /** The argument that says which operation of one of its tools a call is. */
   readonly operationField?: string;
+  /** The programs that are this tool, by the names a command line starts them with. */
+  readonly commands?: readonly string[];
+  /** The command that calls a tool of its server: the words before the tool's name, and the option that holds the arguments. */
+  readonly toolCommand?: { readonly words: string; readonly input: string };
+  /**
+   * What it is called for, in words: by the name of its server's tool, with `:` and the operation where it has several,
+   * or by the first words of its command. Any other command of it counts as `OTHER_ACTION`.
+   */
+  readonly actions?: Readonly<Record<string, string>>;
 }
 
 /** One thing a declared tool was called for. */
 export interface ToolAction {
   /** The declared tool, by id. */
   tool: string;
-  /** Which of its tools was called, by the name its server gives it. */
+  /** Which of its tools was called, by the name its server gives it, or which of its commands. */
   action: string;
   /** The operation the call named, for a tool that has several. */
   operation: string | null;
+}
+
+/** A command of a declared tool that its declaration does not name. What it was is not kept. */
+export const OTHER_ACTION = 'other';
+
+/** What one call did with declared tools. */
+export interface CallActivity {
+  actions: ToolAction[];
+  /** Whether it did anything else beside one action, so that its failure is not told to be that action's. */
+  shared: boolean;
 }

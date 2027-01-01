@@ -33,6 +33,8 @@ export interface CatalogTurnRow {
   marks: CardMarks | null;
   failedTools: number;
   mycoCalls: number;
+  /** How often the turn used each declared tool, by the tool's id. */
+  toolsUsed: Record<string, number>;
   toolRollup: ToolRollup | null;
   /** What a turn no person typed was, in plain words, then its substance; null for a person's turn. */
   lead: string | null;
@@ -44,7 +46,16 @@ export interface CatalogTurnRow {
  */
 interface TurnOptions {
   origins: readonly string[]; limit?: number; cursor?: string; order?: 'ASC' | 'DESC'; promptId?: string;
-  filter?: 'key' | 'failed' | 'myco'; around?: string;
+  filter?: 'key' | 'failed'; around?: string;
+  /** Only the turns that used this declared tool. */
+  tool?: string;
+}
+
+/** How often a turn or a session used each declared tool: the calls of Myco's own tools beside every other action. */
+function toolsUsed(mycoCalls: number, used: string | null): Record<string, number> {
+  const tools = used === null ? {} : JSON.parse(used) as Record<string, number>;
+  const myco = mycoCalls + (tools.myco ?? 0);
+  return myco > 0 ? { ...tools, myco } : tools;
 }
 
 const TURN_TIME_CURSOR = 'turn-time:';
@@ -78,7 +89,7 @@ export async function listCatalogTurns(db: RelationalStore, scope: ProjectKey, s
   let session: ReturnType<typeof turnLeadSession> | undefined;
   const leadSession = () => (session ??= turnLeadSession(db, scope.projectId, sessionId));
   const read = async (take: number, order: 'ASC' | 'DESC', boundary: TurnPageKey | null, inclusive = false, exact = false) => {
-    const results = await turnPageRows(db, { project: scope.projectId, session: sessionId, filter: opts.filter, origins, originView, turn: exactTurn, order,
+    const results = await turnPageRows(db, { project: scope.projectId, session: sessionId, filter: opts.tool === undefined ? opts.filter : 'tool', tool: opts.tool, origins, originView, turn: exactTurn, order,
       boundary: boundary === null ? null : { ...boundary, inclusive }, limit: take + (exact ? 0 : 1) });
     const context = results.length === 0 ? null : await leadSession();
     return results.map(r => ({
@@ -89,7 +100,7 @@ export async function listCatalogTurns(db: RelationalStore, scope: ProjectKey, s
       attachmentCount: Number(r.attachments), position: Number(r.position), ord: Number(r.ord), headline: (r.headline as string | null) ?? null,
       cardCoverage: { sourceHash: r.card_input_hash, current: r.card_state === 'carded' && r.card_input_hash !== null && r.card_input_hash === r.live_input_hash, writtenAt: r.carded_at },
       signal: (r.signal as CatalogTurnRow['signal']) ?? null, marks: r.marks == null ? null : JSON.parse(String(r.marks)) as CardMarks,
-      failedTools: Number(r.failed_tools), mycoCalls: Number(r.myco_calls),
+      failedTools: Number(r.failed_tools), mycoCalls: Number(r.myco_calls), toolsUsed: toolsUsed(Number(r.myco_calls), r.tools_used),
       toolRollup: r.tool_rollup == null ? null : JSON.parse(String(r.tool_rollup)) as ToolRollup,
       lead: turnLead({ promptId: String(r.prompt_id), origin: String(r.origin ?? 'user'), preview: r.preview, leadFacts: r.lead_facts }, context!),
     }));
@@ -132,6 +143,8 @@ interface DocumentCounters {
   failedTools: number;
   filesEdited: number;
   mycoCalls: number;
+  /** How often the session used each declared tool, by the tool's id. */
+  toolsUsed: Record<string, number>;
   plans: number;
   attachments: number;
   lastRecordAt: number | null;
@@ -145,7 +158,7 @@ export async function documentCounters(db: RelationalStore, scope: ProjectKey, s
     toolEvidenceReady: Number(row.tool_evidence_ready) === 1, nestedToolCalls: Number(row.nested_tools), turns: Number(row.turns), userTurns: Number(row.user_turns),
     scriptCalls: Number(row.script_calls), unplacedToolCalls: Number(row.unplaced_tool_calls), toolsByName: JSON.parse(row.tools_by_name) as DocumentCounters['toolsByName'],
     prompts: Number(row.prompts), instructionPrompts: Number(row.instruction_prompts), userPrompts: Number(row.person_entries), replies: Number(row.replies), toolCalls: Number(row.tool_calls),
-    failedTools: Number(row.failed_tools), filesEdited: Number(row.files_edited), mycoCalls: Number(row.myco_calls), plans: Number(row.plans), attachments: Number(row.attachments), lastRecordAt: (row.last_record_at as number | null) ?? null,
+    failedTools: Number(row.failed_tools), filesEdited: Number(row.files_edited), mycoCalls: Number(row.myco_calls), toolsUsed: toolsUsed(Number(row.myco_calls), row.tools_used), plans: Number(row.plans), attachments: Number(row.attachments), lastRecordAt: (row.last_record_at as number | null) ?? null,
     firstPrompt: (row.first_prompt as string | null) ?? null,
   };
 }

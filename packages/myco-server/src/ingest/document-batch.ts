@@ -33,7 +33,7 @@ import { SESSION_OWNER } from '../db/document-tables.js';
 import { readPageChunk, type ChunkRow } from '../content/document-reader.js';
 import { DocumentWriter, type DocumentLayout, type SealedRecord, type WriterMark } from '../content/document-writer.js';
 import { ensureSessionLifecycle, presentedDatesAfterPublication, settlePublishedTurn } from '../db/documents/lifecycle.js';
-import { actionAdded, recordMycoFields, toolContribution } from '../content/activity.js';
+import { actionAdded, callActivity, recordMycoFields, toolContribution } from '../content/activity.js';
 import { adjustToolState, editedFiles, emptyToolState, parseToolState, scalarToolState, scriptSessionStatistics, toolFiles, type ToolState } from '../content/tool-rollup.js';
 import { sessionEditPaths } from '../db/documents/edit-paths.js';
 import { adoptVersionWrites, dropSealedRecordsWrite, holdVersionsWrite, releaseHolderWrites, savePagesWrite, saveSealedRecordsWrite, sealPagesWrite, versionsHeldGuard } from '../db/documents/chunk-versions.js';
@@ -416,6 +416,8 @@ export class DocumentBatch {
         const myco = recordMycoFields(record);
         record.myco_tool = myco.tool;
         record.myco_op = myco.op;
+        const did = callActivity(record, harness);
+        if (did !== null) record.activity = did;
       }
       let owner = this.ownerOf(record);
       const activityEntry = { owner, id: record.id, activity };

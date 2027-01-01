@@ -18,6 +18,7 @@ const callFields = [
   'created_at',
   'myco_tool',
   'myco_op',
+  'activity',
   'files_affected',
   'harness',
   'canopy_injection_tokens',

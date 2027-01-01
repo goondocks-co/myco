@@ -22,6 +22,10 @@ hookFields:
   toolInput: [tool_input, toolArgs]
   toolOutput: [tool_result, tool_response, toolResult]
 capture:
+  commandTools:
+    - { tool: run_in_terminal, field: command }
+    - { tool: bash, field: command }
+    - { tool: powershell, field: command }
   transcriptEvidence:
     toolCalls: recorded
     failedTools: recorded

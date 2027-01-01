@@ -1,17 +1,25 @@
-/** A call in, the action it is out: the one place that says whose call a call is. */
+/** A call in, the actions it is out: the one place that says whose call a call is. */
 import { callArguments, namedCall, toolOnServer, type NamedCall } from './calls.js';
-import type { ToolAction, ToolDeclaration } from './contract.js';
+import { startedPrograms, type StartedProgram } from './commands.js';
+import { OTHER_ACTION, type CallActivity, type ToolAction, type ToolDeclaration } from './contract.js';
 import { DECLARATIONS } from './declarations/index.js';
 
 const TOOL_NAME = /^[a-z][a-z0-9_]*$/;
 /** The most of an action's or an operation's name that is kept. */
 const NAME_CHARS = 64;
+/** The most actions one command line counts as. */
+const LINE_ACTIONS = 8;
 
-function actionName(call: NamedCall, { servers, toolPrefix }: ToolDeclaration): string | null {
+function actionName(call: NamedCall, { servers = [], toolPrefix }: ToolDeclaration): string | null {
   if (call.server !== null && !servers.includes(call.server)) return null;
   const onServer = servers.map((server) => toolOnServer(call.name, server)).find((name) => name !== null);
   const name = onServer ?? (call.server !== null || toolPrefix !== undefined ? call.name : null);
   return name !== null && TOOL_NAME.test(name) && (toolPrefix === undefined || name.startsWith(toolPrefix) && name.length > toolPrefix.length) ? name : null;
+}
+
+function serverAction({ id, operationField }: ToolDeclaration, name: string, input: unknown): ToolAction {
+  const operation = operationField === undefined ? undefined : callArguments(input)?.[operationField];
+  return { tool: id, action: name.slice(0, NAME_CHARS), operation: typeof operation === 'string' ? operation.slice(0, NAME_CHARS) : null };
 }
 
 /** What `toolName` was called for, by the declaration it belongs to; null for a call of a tool nobody declared. */
@@ -19,12 +27,33 @@ export function recognise(toolName: string, input: unknown, declarations: readon
   const call = namedCall(toolName, input);
   if (call === null) return null;
   for (const declaration of declarations) {
-    const action = actionName(call, declaration);
-    if (action === null) continue;
-    const operation = declaration.operationField === undefined ? undefined : callArguments(call.input)?.[declaration.operationField];
-    return { tool: declaration.id, action: action.slice(0, NAME_CHARS), operation: typeof operation === 'string' ? operation.slice(0, NAME_CHARS) : null };
+    const name = actionName(call, declaration);
+    if (name !== null) return serverAction(declaration, name, call.input);
   }
   return null;
+}
+
+function commandAction({ args }: StartedProgram, declaration: ToolDeclaration): ToolAction {
+  const { toolCommand, toolPrefix = '', actions = {} } = declaration;
+  const options = args.findIndex((arg) => arg.startsWith('-'));
+  const words = options === -1 ? args : args.slice(0, options);
+  const begins = (command: string) => command.split(' ').every((word, at) => words[at] === word);
+  if (toolCommand !== undefined && begins(toolCommand.words)) {
+    const name = words[toolCommand.words.split(' ').length] ?? '', input = args[args.indexOf(toolCommand.input) + 1 || args.length];
+    if (TOOL_NAME.test(name) && name.startsWith(toolPrefix)) return serverAction(declaration, name, input);
+  }
+  const action = Object.keys(actions).filter(begins).sort((a, b) => b.length - a.length)[0] ?? OTHER_ACTION;
+  return { tool: declaration.id, action, operation: null };
+}
+
+/** What a command line was used for with declared tools. A text that only names one of them is no use of it. */
+export function recogniseCommand(command: unknown, declarations: readonly ToolDeclaration[] = DECLARATIONS): CallActivity {
+  const programs = startedPrograms(command);
+  const actions = programs.flatMap((started) => {
+    const declaration = declarations.find(({ commands }) => commands?.includes(started.program));
+    return declaration === undefined ? [] : [commandAction(started, declaration)];
+  });
+  return { actions: actions.slice(0, LINE_ACTIONS), shared: programs.length > 1 };
 }
 
 /** The two fields a call of Myco's own is stored with. */

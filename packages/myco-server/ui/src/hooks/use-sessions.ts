@@ -264,6 +264,8 @@ export interface TurnRow {
   /** Calls that failed or left no result. */
   failedTools: number;
   mycoCalls: number;
+  /** How often the turn used each declared tool, by the tool's id. */
+  toolsUsed: Record<string, number>;
   /** Null until this session's document catches up: only `toolCallCount` is known then. */
   toolRollup: ToolRollup | null;
   /** What a turn no person typed was, then its substance, in the server's words; null for a person's turn. */
@@ -286,6 +288,8 @@ export interface ToolRollup {
   /** The top tools by count, then one `other`. */
   tools: Array<{ name: string; count: number }>;
   myco: Array<{ name: string; count: number; failed: number }>;
+  /** What was done with declared tools beside calls of Myco's own, as `<tool>/<action>`. */
+  actions?: Array<{ name: string; count: number; failed: number }>;
   firstError: string | null;
   filesEdited: number;
   lastRecordAt: number | null;

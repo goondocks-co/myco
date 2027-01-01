@@ -83,7 +83,7 @@ it('pages, windows and turns a session at the same D1 cost as the Deployment\'s 
         expect(next!.rows).toHaveLength(2);
       } },
       { name: 'turns of one tool past a cursor', run: async (db, { store, restart }) => {
-        const mine = { origins: ['user'], filter: 'myco' as const, limit: 10 };
+        const mine = { origins: ['user'], tool: 'myco', limit: 10 };
         const first = await listCatalogTurns(store, { projectId: 'proj_0' }, 'reported', mine);
         restart();
         const next = await listCatalogTurns(db, { projectId: 'proj_0' }, 'reported', { ...mine, cursor: first.cursor! });
