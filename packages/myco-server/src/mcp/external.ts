@@ -1,7 +1,8 @@
 /**
  * The external surface: what an External Agent grant may call.
  *
- * An explicit per-(tool, op) allowlist, never a tool-name filter and never a
+ * An explicit per-(tool, op) allowlist, each call listed with the fields it may
+ * answer (`external-projection.ts`), never a tool-name filter and never a
  * `readOnlyHint` denylist. Six tool names of project-scoped reads, plus one that
  * holds the two spore writes a grant records its findings through — `save` and
  * `supersede`, each attributed to the grant itself (`auth/grants.ts`). `consolidate` and
@@ -17,6 +18,7 @@
  * Fails closed: a (tool, op) not listed does not exist on this surface.
  */
 import { isServedTool, isWriteOp, NO_OP, PROJECT_PIVOT, SPORE_WRITE_TOOL, type AnyTool, type ServedTool } from '../core/tool-catalogue.js';
+import { EXTERNAL_FIELDS } from './external-projection.js';
 import { opOf } from './registry.js';
 import type { ToolInput } from './validate.js';
 import { TOOL_DEFINITIONS, offeringOps, type ToolDefinition } from './definitions.js';
@@ -24,14 +26,8 @@ import { TOOL_DEFINITIONS, offeringOps, type ToolDefinition } from './definition
 /** The op key of a tool without an op concept; the registry resolves such a tool to the same key. */
 const ANY_OP = NO_OP;
 
-export const EXTERNAL_TOOL_ALLOWLIST: Readonly<Record<string, ReadonlySet<string>>> = {
-  myco_search: new Set([ANY_OP]),
-  myco_cortex: new Set(['instructions']),
-  myco_plans: new Set(['list', 'get']),
-  myco_sessions: new Set(['list', 'get']),
-  myco_skills: new Set(['list', 'get']),
-  myco_spores: new Set(['list', 'get', 'save', 'supersede']),
-};
+export const EXTERNAL_TOOL_ALLOWLIST: Readonly<Record<string, ReadonlySet<string>>> =
+  Object.fromEntries(Object.entries(EXTERNAL_FIELDS).map(([tool, ops]) => [tool, new Set(Object.keys(ops))]));
 
 /** The tool names the surface advertises. */
 export const EXTERNAL_TOOLS: readonly string[] = [...Object.keys(EXTERNAL_TOOL_ALLOWLIST), SPORE_WRITE_TOOL];

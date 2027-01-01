@@ -118,26 +118,49 @@ test('grant lifecycle admits only its own sources and replacement, with one abse
   } finally { f.sqlite.close(); }
 });
 
-test('external reads and filters withhold grant identity and human session labels', async () => {
+/** Every field of an answer by its path, a list's items taken together. */
+function paths(value: unknown, at = ''): string[] {
+  if (Array.isArray(value)) return [...new Set(value.flatMap((item) => paths(item, at)))];
+  if (value === null || typeof value !== 'object') return [];
+  return Object.entries(value).flatMap(([key, item]) => [`${at}${key}`, ...paths(item, `${at}${key}.`)]);
+}
+
+test('an access key reads what a member reads, without who wrote it, whose session it is, its family or its conversation', async () => {
   const f = await rig();
   try {
     const grant = await issueExternalGrant(f.db, { projectId: 'proj_1' }, 'review', 'mem_machine_1', f.now);
-    const saved = await f.rpc(grant.key, 'myco_spores_write', { op: 'save', type: 'gotcha', content: 'external finding', agent_line: 'Retain evidence.' });
-    for (const args of [{ op: 'list' }, { op: 'get', id: saved.id }]) {
-      const result = await f.rpc(grant.key, 'myco_spores', args);
-      expect(JSON.stringify(result)).not.toContain(grant.id);
-    }
-    expect(await f.rpc(grant.key, 'myco_spores', { op: 'list', agent_id: grant.id })).toMatchObject({ ok: false });
     await f.post('/events', envelope());
-    for (const args of [{ op: 'list' }, { op: 'get', id: 'sess_1' }]) {
-      const result = await f.rpc(grant.key, 'myco_sessions', args);
-      const row = args.op === 'list' ? result.sessions[0] : result;
-      expect(row.user).toBeNull();
-      expect(row).not.toHaveProperty('turns');
-    }
-    expect(await f.rpc(grant.key, 'myco_sessions', { op: 'list', user: 'machine_2' })).toMatchObject({ ok: false });
-    const own = await f.rpc(f.token.token, 'myco_sessions', { op: 'get', id: 'sess_1' });
-    expect(own.user).toBe('machine_2');
+    const finding = { op: 'save', type: 'gotcha', content: 'external finding', agent_line: 'Retain evidence.' };
+    const saved = await f.rpc(grant.key, 'myco_spores_write', finding);
+    const later = await f.rpc(grant.key, 'myco_spores_write', finding);
+    await f.rpc(grant.key, 'myco_spores_write', { op: 'supersede', old_spore_id: saved.id, new_spore_id: later.id });
+    const plan = await f.rpc(f.token.token, 'myco_plans', { op: 'save', session_id: 'sess_1', plan_key: 'work', content: '# External plan\n\n- [ ] one' });
+    const withheld = async (name: string, args: Record<string, unknown>) => {
+      const [member, key] = [paths(await f.rpc(f.token.token, name, args)), paths(await f.rpc(grant.key, name, args))];
+      expect({ name, args, answered: key.length > 0, extra: key.filter((path) => !member.includes(path)) }).toEqual({ name, args, answered: true, extra: [] });
+      const roots = member.filter((path) => !key.includes(path));
+      return roots.filter((path) => !roots.some((root) => path.startsWith(`${root}.`))).sort();
+    };
+    const author = ['agent_id', 'author', 'author_kind', 'erased_by'], session = ['continues', 'started_by', 'user'];
+    expect({
+      search: await withheld('myco_search', { query: 'external' }),
+      guidance: await withheld('myco_cortex', { op: 'instructions' }),
+      plans: await withheld('myco_plans', { op: 'list' }),
+      plan: await withheld('myco_plans', { op: 'get', id: plan.id }),
+      sessions: await withheld('myco_sessions', { op: 'list' }),
+      session: await withheld('myco_sessions', { op: 'get', id: 'sess_1' }),
+      skills: await withheld('myco_skills', { op: 'list' }),
+      spores: await withheld('myco_spores', { op: 'list', status: 'all' }),
+      spore: await withheld('myco_spores', { op: 'get', id: saved.id }),
+    }).toEqual({
+      search: [], guidance: [], plans: [], plan: [], skills: [],
+      sessions: ['lead', ...session].map((field) => `sessions.${field}`).sort(),
+      session: [...session, 'turns'].sort(),
+      spores: author.map((field) => `spores.${field}`),
+      spore: [...author, 'resolution.author', 'resolution.author_kind'],
+    });
+    for (const [name, args] of [['myco_spores', { op: 'list', agent_id: grant.id }], ['myco_sessions', { op: 'list', user: 'machine_2' }]] as const)
+      expect(await f.rpc(grant.key, name, args)).toMatchObject({ ok: false });
   } finally { f.sqlite.close(); }
 });
 
