@@ -23,7 +23,7 @@ import { changingAtStatement } from './helpers/store-faults.js';
 import { RUN_AUDIT } from '../helpers/run-audit.ts';
 import { documentFileStores } from './helpers/document-stores.js';
 
-const withDocumentStores = documentFileStores(11);
+const withDocumentStores = documentFileStores(12);
 beforeAll(async () => { schemaSqlite().close(); await schemaD1Root(); });
 afterAll(() => withDocumentStores.close());
 
@@ -167,6 +167,20 @@ it('refuses an absent stored body by name and accepts the excerpt as a partial c
     expect(JSON.parse((await run.raw({ op: 'get', turn_key: key })).content[0]!.text)).toMatchObject({ code: 'source_body_unavailable' });
     expect(await run.write([key])).toMatchObject({ written: 1 });
     expect((await readLearningStatus(db, NOW, { projectId: 'project' })).partialTurns).toBe(1);
+  });
+});
+
+it('says a started session was opened by another agent, in the excerpt and in the whole turn', async () => {
+  await withDocumentStores(async db => {
+    const key = uuid(809);
+    const run = await cardRun(db, [{ id: key, text: 'Check the stock', at: NOW - DAY, replies: ['r'.repeat(20_000)] }]);
+    await db.prepare("UPDATE sessions SET launch_parent_session_id='lead' WHERE session_id='long'").run();
+    const excerpt = (await run.material()).turns[0]!.input;
+    const { raw } = JSON.parse((await run.raw({ op: 'get', turn_key: key })).content[0]!.text) as { raw: string };
+    for (const served of [excerpt, raw]) {
+      expect(served).toContain('agent_dispatch');
+      expect(served).toContain('Check the stock');
+    }
   });
 });
 

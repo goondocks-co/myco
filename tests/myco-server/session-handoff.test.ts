@@ -185,6 +185,8 @@ describe('work handed over through another tool', () => {
     await ensureMember(db, 'member', now, 'member');
     const { token } = await issueMemberToken(db, { memberId: 'member', machineId: 'machine' }, now);
     await enterProjects(db, 'member', 'proj_1');
+    // Its later start arrives before the one that opened it.
+    await start(token, 'hosted', 'proj_1', { ...begun(HUB), startedAt: now + 5 });
     await start(token, 'hosted', 'proj_1', begun(HUB));
     await start(token, 'typed');
     // A person's own session goes on as theirs when it is later started again with work.

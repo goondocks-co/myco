@@ -32,13 +32,13 @@ const saidByCalls = write<[project: string, session: string, rows: string]>({ na
     SELECT s.project_id,s.session_id,json_extract(j.value,'$.kind'),json_extract(j.value,'$.source'),json_extract(j.value,'$.exchange'),'',json_extract(j.value,'$.at'),json_extract(j.value,'$.title')
       FROM sessions s, json_each(?3) j WHERE s.project_id=?1 AND s.session_id=?2 AND ${notTombstonedSql('s')}
     ON CONFLICT DO UPDATE SET title=excluded.title WHERE session_evidence.title IS NULL AND excluded.title IS NOT NULL` });
-/** A member counts where the plugin it is named for says so now. */
+/** A member counts where the plugin it is named for says so now. The earliest start that says it gives the time, whichever arrives first. */
 const saidByStart = write<[project: string, session: string, rows: string, event: string, nonce: string, at: number], { applied: number }>({ name: 'lineage.saidByStart', sql:
   `INSERT INTO session_evidence(project_id,session_id,kind,source,exchange,other_session,at)
     SELECT DISTINCT s.project_id,s.session_id,'took_work',p.id,json_extract(j.value,'$.exchange'),'',?6
       FROM sessions s, json_each(?3) j JOIN plugins p ON p.id=json_extract(j.value,'$.plugin') AND p.removed_at IS NULL, json_each(p.manifest,'$.lineage.handedWork.took') t
       WHERE s.project_id=?1 AND s.session_id=?2 AND ${notTombstonedSql('s')} AND json_extract(t.value,'$.started')=json_extract(j.value,'$.member') AND ${storedByThisRequest('?1', '?4', '?5')}
-    ON CONFLICT DO NOTHING RETURNING 1 AS applied` });
+    ON CONFLICT DO UPDATE SET at=excluded.at WHERE excluded.at<session_evidence.at RETURNING 1 AS applied` });
 
 /** What a session's calls and its start prove of work handed over, each with the time it was said. */
 export type EvidenceSaid = HandedWorkEvidence & { at: number };

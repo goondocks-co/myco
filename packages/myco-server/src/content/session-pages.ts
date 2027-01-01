@@ -50,11 +50,6 @@ export class SessionDocument {
     return generation === null ? null : new SessionDocument(env, projectId, sessionId, generation);
   }
 
-  /** The opening turn when another session's words opened this one, else null. */
-  openedByAnother(): Promise<string | null> {
-    return this.opened ??= turnOpenedByAnother(this.env.db, this.ref);
-  }
-
   private pagesIn(row: ChunkRow): Promise<LocatedPage[]> {
     let held = this.chunks.get(row.chunk_no);
     if (held === undefined) {
@@ -80,6 +75,13 @@ export class SessionDocument {
       pages.push(page);
     }
     return { pages, more: rows.length > limit };
+  }
+
+  /** A turn's pages as learning reads them: a prompt another session opened this one with is from that agent, whatever its record says. */
+  async turnPages(turn: string, from: number, limit: number): Promise<{ pages: LocatedPage[]; more: boolean }> {
+    const [read, opened] = await Promise.all([this.ownerPages(turn, from, limit), this.opened ??= turnOpenedByAnother(this.env.db, this.ref)]);
+    if (opened !== turn) return read;
+    return { ...read, pages: read.pages.map((page) => ({ ...page, records: page.records.map((record) => record.k === 'prompt' && record.id === turn ? { ...record, origin: 'agent_dispatch' } : record) })) };
   }
 
   /** The page chunks after `after`, in chunk order, at most `limit`, each with its pages. */
