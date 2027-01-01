@@ -5,7 +5,7 @@
  */
 import { canonicalRootIdentity } from '../utils/git-files.js';
 import { withFileLockSync } from '../utils/lifecycle-lock.js';
-import { clearLeft, clearPendingImport, dropJoinRequest, forgetAutoJoinState, listLeftRepositories, markLeft, readOptOutStatus, rootKeyFor, rootKeysFor } from './auto-join.js';
+import { clearLeft, clearPendingImport, dropJoinRequest, endAutoJoinState, listLeftRepositories, markLeft, readOptOutStatus, rootKeyFor, rootKeysFor } from './auto-join.js';
 import { decidedBeforeMove, earlierDecisionsDue, foundAt, gitFolderId, gitFoldersPath, READABLE_AGAIN, noteDecision, noteEarlierDecisions, noteMovedHere, noteReplaced, noteUndecided, type FolderDecision } from './git-folders.js';
 import { flushHeldCapture } from './held.js';
 import { heldForEarlier } from './pending.js';
@@ -93,20 +93,21 @@ export function connectionAfterMove(root: string, mycoHome: string, now: number)
 
 /**
  * Part the folder at `root` from the repository that was there before, connected as `entry`. What a join that stopped left
- * held of it goes to its Project. The rest stays under the folder's key of that time, which nothing asks about any more,
+ * held of it goes to its Project. The rest stays under the folder's key of that time, and goes by the remote noted with it,
  * and what this same hook goes on to hold is of the one there now. The change is noted last: whoever comes in between, or
- * after a stop, still finds it to be made.
+ * after a stop, still finds it to be made. Nothing is decided for the one there now, unless it is `decided`.
  */
-function endBefore(root: string, entry: RegistryEntry | null, mycoHome: string, now: number): void {
+function endBefore(root: string, entry: RegistryEntry | null, mycoHome: string, now: number, decided = false): void {
   try { if (entry !== null) flushHeldCapture(root, entry, { mycoHome, now, deadline: Date.now() + HELD_MOVE_MS }); } catch { /* it ends unsent, as that of a folder that is gone */ }
   const keys = rootKeysFor(root, mycoHome);
   if (entry !== null) disconnectRootBindings(root, mycoHome);
   for (const key of keys) {
     dropJoinRequest(key, mycoHome);
     clearPendingImport(key, mycoHome);
-    forgetAutoJoinState(key, mycoHome);
+    endAutoJoinState(key, mycoHome);
   }
-  noteReplaced(root, now - 1, mycoHome);
+  noteReplaced(root, now - 1, mycoHome, decided);
+  if (!decided) noteUndecided(root, mycoHome);
 }
 
 /** What is at `root`, also told from what is held for it where nothing was decided yet. */
@@ -162,6 +163,24 @@ export function followMovedRepository(root: string, mycoHome: string, now: numbe
   return oneAtATime(mycoHome, () => follow(root, mycoHome, now));
 }
 
+/**
+ * Part the folder at `root` from the repository that is no longer in it: what a person chose for the folder was that
+ * one's, and another that is there, or comes there later, asks for itself. Busy where that cannot be noted now.
+ */
+export function partFolder(root: string, mycoHome: string, now: number): 'parted' | 'busy' {
+  if (gitFolderId(root) !== null) return followMovedRepository(root, mycoHome, now) === 'busy' ? 'busy' : 'parted';
+  return oneAtATime(mycoHome, () => {
+    const lease = acquireRegistryLock(mycoHome);
+    if (!lease.acquired) return 'busy';
+    try {
+      // One that came there meanwhile is met as any other is.
+      if (gitFolderId(root) !== null || readRegistryEntryResult(root, mycoHome).status !== 'missing') return 'busy';
+      endBefore(root, null, mycoHome, now);
+      return 'parted';
+    } finally { lease.lock.release(); }
+  });
+}
+
 /** What is left in the folder a repository was moved from: `met` of the one made there since, or null where it is empty. */
 function leaveBehind(before: string, met: ReturnType<typeof foundAt>, mycoHome: string, now: number): void {
   const connected = readRegistryEntryResult(before, mycoHome), entry = connected.status === 'present' ? connected.entry : null;
@@ -184,8 +203,9 @@ function follow(root: string, mycoHome: string, now: number): 'followed' | 'busy
     const returned = canonicalRootIdentity(before) === canonicalRootIdentity(root);
     // Asked before the note goes along with the repository.
     const met = vacant || returned ? null : foundAt(before, mycoHome);
-    // It is back where it was, and another was there meanwhile.
-    if (returned && !('here' in standing)) leaveBehind(root, null, mycoHome, now);
+    const there = readRegistryEntryResult(root, mycoHome), entry = there.status === 'present' ? there.entry : null;
+    // Nothing kept or chosen for the folder until now is this one's, whatever was there.
+    if (!('here' in standing)) endBefore(root, entry, mycoHome, now, true);
     if ('entry' in standing) {
       writeRegistryEntry(standing.entry, { mycoHome, locked: true });
     } else {

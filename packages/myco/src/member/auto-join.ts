@@ -199,6 +199,8 @@ export interface AutoJoinState {
   /** When this machine last reported the repository for "Needs you", and the hold it reported then. */
   reportedAt?: number;
   reportedHeld?: HeldState;
+  /** Another repository took its folder, so that what was reported is withdrawn. */
+  replaced?: true;
   /** `false` where the settings the attempt read say its person is never asked about it. */
   asked?: false;
   /** When the Deployment took this machine's word that the repository is never to be asked about. */
@@ -322,7 +324,8 @@ export function rootKeyMatches(rootKey: string, root: string, mycoHome: string):
 function recordedRootKeys(mycoHome: string): Array<{ root: string; rootKey: string; identity: string | null }> {
   const held = heldRecords(mycoHome);
   if (held?.recorded !== undefined) return held.recorded;
-  const recorded = [...listAutoJoinStates(mycoHome),
+  // What is still to be withdrawn of one that was in a folder before names nothing of the one there now.
+  const recorded = [...listAutoJoinStates(mycoHome).filter((state) => !state.replaced),
     ...listLeftRepositories(mycoHome).flatMap(mark => 'root' in mark && mark.root !== undefined ? [{ root: mark.root, rootKey: mark.key }] : [])]
     .map(({ root, rootKey }) => {
       try { return { root, rootKey, identity: canonicalRootIdentity(root) }; } catch { return { root, rootKey, identity: null }; }
@@ -344,7 +347,9 @@ function compatibleRootKeys(rootKey: string, mycoHome: string): string[] {
   const keys = new Set(context.keys);
   for (const record of recordedRootKeys(mycoHome)) {
     if (record.identity !== context.identity || keys.has(record.rootKey)) continue;
-    if (rootKeyMatches(record.rootKey, record.root, mycoHome) && canonicalRootIdentity(record.root) === context.identity) keys.add(record.rootKey);
+    // Since another repository came to the folder, its key is no name for the one before.
+    if (rootKeyMatches(record.rootKey, record.root, mycoHome) && canonicalRootIdentity(record.root) === context.identity
+      && rootKeyContext(record.root, mycoHome).key === context.key) keys.add(record.rootKey);
   }
   return [...keys];
 }
@@ -555,13 +560,20 @@ export function writeAutoJoinState(state: Omit<AutoJoinState, 'version'>, mycoHo
   if (legacy !== null && deploymentUrl(legacy.serverUrl) === record.serverUrl) fs.rmSync(statePath(state.rootKey, mycoHome), { force: true });
 }
 
-/** Forget what auto-join found of a repository, and the sessions it counted there. */
-export function forgetAutoJoinState(rootKey: string, mycoHome: string): void {
+/** Forget what auto-join found of a repository, apart from the records to `keep`, and the sessions it counted there. */
+export function forgetAutoJoinState(rootKey: string, mycoHome: string, keep: ReadonlySet<string> = new Set()): void {
   recordsChanged(mycoHome);
   fs.rmSync(statePath(rootKey, mycoHome), { force: true });
-  for (const file of scopedFiles('states', rootKey, mycoHome)) fs.rmSync(file, { force: true });
+  for (const file of scopedFiles('states', rootKey, mycoHome)) if (!keep.has(file)) fs.rmSync(file, { force: true });
   fs.rmSync(seenPath(rootKey, mycoHome), { force: true });
   for (const file of scopedFiles('sessions', rootKey, mycoHome)) fs.rmSync(file, { force: true });
+}
+
+/** End what was found of a repository another one took the folder of: what a Deployment lists of it stays noted until that is withdrawn. */
+export function endAutoJoinState(rootKey: string, mycoHome: string): void {
+  const listed = listAutoJoinStates(mycoHome).filter((state) => state.rootKey === rootKey && (state.outcome === 'joined' ? state.originReportPending === true : state.reportedAt !== undefined));
+  for (const state of listed) writeAutoJoinState({ ...state, replaced: true }, mycoHome);
+  forgetAutoJoinState(rootKey, mycoHome, new Set(listed.map((state) => statePath(rootKey, mycoHome, state.serverUrl))));
 }
 
 /** Forget just this Deployment's report bookkeeping. Pending capture has its own retention. */
@@ -608,10 +620,10 @@ export function reportMaintenance(mycoHome: string): { states: AutoJoinState[]; 
 export const needsReportMaintenance = (state: AutoJoinState): boolean =>
   state.outcome !== 'joined' || state.originReportPending === true;
 
-/** A gone or silent folder, a joined local clone, or a repository no longer asked about can withdraw an outstanding report. */
+/** A gone or silent folder, one another repository took, a joined local clone, or a repository no longer asked about can withdraw an outstanding report. */
 export function uncapturedWithdrawal(state: AutoJoinState, mycoHome: string): 'withdrawn' | 'quiet' | null {
   if (!needsReportMaintenance(state)) return null;
-  if (pathIsAbsent(state.root)) return 'withdrawn';
+  if (state.replaced || pathIsAbsent(state.root)) return 'withdrawn';
   if (fs.existsSync(state.root) && silentRepository(state.root, { mycoHome })) return 'withdrawn';
   if (state.originReportPending && readRegistryEntryResult(state.root, mycoHome).status === 'present') return 'withdrawn';
   if (state.outcome === 'joined') return null;
@@ -864,6 +876,7 @@ export function connectionNotice(state: Pick<AutoJoinState, 'outcome' | 'reason'
     case 'archived': return `Myco is not capturing this repository yet: the project it belongs to on ${state.serverUrl} is archived. Connect it to another from ${where}, ${CONNECT_HINT}. ${held}`;
     case undefined:
     case 'outside_folders':
+    case 'folder_gone':
     case 'refused':
     default: return `Myco is not capturing this repository yet: ${state.serverUrl} did not take it on. Connect it from ${where}, ${CONNECT_HINT}. ${held}`;
   }

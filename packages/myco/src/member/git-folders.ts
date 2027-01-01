@@ -156,7 +156,7 @@ function remoteAt(root: string): string | null | undefined {
 const ANY_CASE = /^(?:github\.com|gitlab\.com|bitbucket\.org|dev\.azure\.com)\//i;
 
 /** One name for the addresses a known host has for one repository. What the paths of any other mean is not known here. */
-function sameName(name: string): string {
+export function sameName(name: string): string {
   const one = name.replace(/^ssh\.(?=github\.com\/)/i, '').replace(/^altssh\.(?=gitlab\.com\/|bitbucket\.org\/)/i, '')
     .replace(/^ssh\.dev\.azure\.com\/v3\//i, 'dev.azure.com/').replace(/^(dev\.azure\.com\/.*\/)_git\//i, '$1');
   return ANY_CASE.test(one) ? one.toLowerCase() : one;
@@ -232,10 +232,17 @@ export function foundAt(root: string, mycoHome: string): 'same' | 'other' | 'fir
   return remote === undefined || last.remote === undefined || mayBeSame(last.remote, remote) ? same : 'other';
 }
 
-/** Note that another repository is at `root` since `at`: from here on the folder has a new key. Caller holds the registry lock. */
-export function noteReplaced(root: string, at: number, mycoHome: string): void {
-  changeNoted(mycoHome, (noted) => { noted.replaced = { ...noted.replaced, [canonicalRootIdentity(root)]: { at, key: crypto.randomUUID() } }; });
-  noteUndecided(root, mycoHome);
+/**
+ * Note that another repository is at `root` since `at`: from here on the folder has a new key. Where that one is `decided`
+ * about, the one met there before it stays noted until that decision is, so that a stop in between still finds it due.
+ * Caller holds the registry lock.
+ */
+export function noteReplaced(root: string, at: number, mycoHome: string, decided: boolean): void {
+  const identity = canonicalRootIdentity(root);
+  changeNoted(mycoHome, (noted) => {
+    const undecided = decided ? noted.replaced?.[identity]?.undecided : undefined;
+    noted.replaced = { ...noted.replaced, [identity]: { at, key: crypto.randomUUID(), ...(undecided === undefined ? {} : { undecided }) } };
+  });
 }
 
 /** Note the repository at `root` before anything is decided for it, so that the next one there is told from it. Caller holds the registry lock. */

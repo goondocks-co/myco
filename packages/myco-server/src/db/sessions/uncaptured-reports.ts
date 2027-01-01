@@ -8,6 +8,7 @@
 import { DISMISSED_ROOTS_LEAF, QUIET_FOLDERS_LEAF, type EnclosingFolder, type HeldState, type UncapturedReason } from '@goondocks/myco-shared/member-protocol';
 import type { RelationalStore } from '../../core/adapters.js';
 import { read, rows, write, type Bound } from '../index.js';
+import { projectRemoteNameSql } from '../storage/project-remote-name.js';
 
 /** One report of a repository a machine could not capture. */
 interface UncapturedReport {
@@ -33,12 +34,14 @@ const DISMISSED = `EXISTS (SELECT 1 FROM machine_settings s WHERE s.machine_id =
 const IN_QUIET_FOLDER = `EXISTS (SELECT 1 FROM machine_settings s, json_each(?11) f WHERE s.machine_id = ?1 AND s.leaf = '${QUIET_FOLDERS_LEAF}'
   AND json_valid(s.value) AND json_type(s.value, '$."' || json_extract(f.value, '$.key') || '"') IS NOT NULL)`;
 
+/** The reason of a repository with no folder left on its machine: one report for each remote. */
+const GONE: UncapturedReason = 'folder_gone';
 const record = write<[machine: string, root: string, member: string, label: string, remote: string | null, reason: string,
   firstMisses: number, held: string, now: number, sessions: number, folders: string], { machine_id: string }>({ name: 'uncaptured.record', sql:
   `INSERT INTO uncaptured_roots (machine_id, root_key, member_id, label, remote, reason, misses, held, first_seen_at, last_seen_at, folders)
      SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9, ?11 WHERE NOT ${DISMISSED} AND NOT ${IN_QUIET_FOLDER}
      ON CONFLICT (machine_id, root_key) DO UPDATE SET label = excluded.label, remote = excluded.remote, reason = excluded.reason,
-       misses = uncaptured_roots.misses + ?10, held = excluded.held, last_seen_at = excluded.last_seen_at, folders = excluded.folders
+       misses = CASE WHEN excluded.reason = '${GONE}' THEN excluded.misses ELSE uncaptured_roots.misses + ?10 END, held = excluded.held, last_seen_at = excluded.last_seen_at, folders = excluded.folders
      RETURNING machine_id` });
 const clear = write<[machine: string, root: string], { machine_id: string }>({ name: 'uncaptured.clear', sql:
   `DELETE FROM uncaptured_roots WHERE machine_id = ?1 AND root_key = ?2 RETURNING machine_id` });
@@ -47,6 +50,11 @@ const clearUnder = write<[machine: string, folder: string], { machine_id: string
      RETURNING machine_id` });
 const clearMany = write<[machine: string, roots: string], { machine_id: string }>({ name: 'uncaptured.clearMany', sql:
   `DELETE FROM uncaptured_roots WHERE machine_id = ?1 AND root_key IN (SELECT value FROM json_each(?2)) RETURNING machine_id` });
+const clearSpokenFor = write<[machine: string, remote: string], { machine_id: string }>({ name: 'uncaptured.clearSpokenFor', sql:
+  `DELETE FROM uncaptured_roots WHERE machine_id = ?1 AND reason = '${GONE}' AND ${projectRemoteNameSql('remote')} = ${projectRemoteNameSql('?2')}
+     AND (EXISTS (SELECT 1 FROM project_remotes r WHERE r.remote = ${projectRemoteNameSql('?2')})
+       OR EXISTS (SELECT 1 FROM uncaptured_roots o WHERE o.machine_id = ?1 AND o.reason <> '${GONE}' AND ${projectRemoteNameSql('o.remote')} = ${projectRemoteNameSql('?2')}))
+     RETURNING machine_id` });
 const remoteless = read<[machine: string, member: string], { root_key: string; label: string }>({ name: 'uncaptured.remoteless', sql:
   `SELECT root_key, label FROM uncaptured_roots WHERE machine_id = ?1 AND member_id = ?2 AND remote IS NULL ORDER BY root_key` });
 const held = write<[held: string, machine: string, root: string], { machine_id: string }>({ name: 'uncaptured.held', sql:
@@ -57,7 +65,8 @@ const prune = write<[before: number, batch: number], { machine_id: string }>({ n
 
 /**
  * Record a report: a first one writes the row, a later one keeps the latest reason, name, remote and hold, and counts
- * the sessions that met the repository after the last. `misses` counts sessions, never attempts. A repository its
+ * the sessions that met the repository after the last. `misses` counts sessions, never attempts: for a repository with no
+ * folder left, those that wait now. A repository its
  * member dismissed, or one in a folder they chose never to be asked about, is not recorded, decided in this one
  * statement, so no report sent before its machine heard of the choice can list it again.
  */
@@ -67,6 +76,12 @@ export function recordUncaptured(r: UncapturedReport): Bound<{ machine_id: strin
 
 /** Forget a repository once it is connected. */
 export const clearUncaptured = (machineId: string, rootKey: string): Bound<{ machine_id: string }, 'write'> => clear.bind(machineId, rootKey);
+
+/**
+ * Forget a repository with no folder left on the machine where nothing needs asking about it: a Project holds its remote,
+ * so its sessions are sent, or a folder of it that is still there is asked about. Goes with every report that names a remote.
+ */
+export const clearSpokenForRemote = (machineId: string, remote: string): Bound<{ machine_id: string }, 'write'> => clearSpokenFor.bind(machineId, remote);
 
 /** Forget every repository of a machine that lies in one folder, by the folder's key. */
 export const clearUncapturedUnder = (machineId: string, folderKey: string): Bound<{ machine_id: string }, 'write'> => clearUnder.bind(machineId, folderKey);

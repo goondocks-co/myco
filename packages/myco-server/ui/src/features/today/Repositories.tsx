@@ -6,7 +6,7 @@ import { useConnectUncaptured, useDismissUncaptured } from '../../hooks/use-unca
 import { ApiError } from '../../lib/api';
 import { PROJECTS_PATH } from '../../routes/nav';
 import type { ConnectRefusalCode, UncapturedGroup, UncapturedList, UncapturedRemoteless, UncapturedRootItem } from './wire';
-import { count, repositoryMachine, repositoryWords, waitingName } from './words';
+import { capitalized, count, folderGone, repositoryMachine, repositoryWords, waitingName } from './words';
 
 const TONE_LABEL = { warn: 'Not captured yet', bad: 'Work there isn’t being kept' } as const;
 
@@ -19,11 +19,11 @@ export interface ConnectTarget {
   name: string;
 }
 
-/** What a viewer is told once a repository is connected: its machine picks it up at the next agent session there. */
-export function connectedWords(item: UncapturedRootItem): string {
-  const machine = repositoryMachine(item);
-  return `${waitingName(item)} is connected. ${machine.charAt(0).toUpperCase()}${machine.slice(1)} starts capturing it at the next agent session there.`;
-}
+/** What a machine does once a repository on it is connected. */
+const machineThen = (item: UncapturedRootItem): string => `${capitalized(repositoryMachine(item))} ${folderGone(item) ? 'sends the sessions it has been holding within about an hour, while an agent works there' : 'starts capturing it at the next agent session there'}`;
+
+/** What a viewer is told once a repository is connected. */
+export const connectedWords = (item: UncapturedRootItem): string => `${waitingName(item)} is connected. ${machineThen(item)}.`;
 
 /** The words for each refusal the server names by its code. */
 const REFUSAL_WORDS: Readonly<Record<ConnectRefusalCode, string>> = {
@@ -75,7 +75,7 @@ export function RepositoryItem({ item, folders = [], now, admin, onConnect }: {
         <p className="t-body font-medium text-ink break-words">{words.title}</p>
         <PlaceLine item={item} />
         <p className="t-small text-muted">{words.detail} {words.held}</p>
-        <p className="t-meta text-faint">{words.seen}</p>
+        {words.seen !== null && <p className="t-meta text-faint">{words.seen}</p>}
         {archived
           ? admin && <ActionLink to={PROJECTS_PATH}>Open Projects →</ActionLink>
           : <div><Button size="sm" onClick={() => onConnect(item)}>Connect {waitingName(item)}</Button></div>}
@@ -109,7 +109,7 @@ function DismissControls({ item, machine }: { item: UncapturedRootItem; machine:
     <div className="flex flex-col gap-s2" data-dismiss="">
       <div className="flex flex-wrap gap-s2">
         <Button size="sm" variant="ghost" pending={dismiss.isPending && !asking} onClick={() => dismiss.mutate({ item })}>Dismiss</Button>
-        <Button size="sm" variant="ghost" aria-expanded={asking} onClick={() => setAsking(!asking)}>Never ask about a folder…</Button>
+        {!folderGone(item) && <Button size="sm" variant="ghost" aria-expanded={asking} onClick={() => setAsking(!asking)}>Never ask about a folder…</Button>}
       </div>
       {asking && (
         <form className="flex flex-col gap-s2" onSubmit={(event) => { event.preventDefault(); if (folder.trim() !== '') dismiss.mutate({ item, folder: folder.trim() }); }}>
@@ -312,7 +312,6 @@ function ConnectBody({ item, projects, onClose, onConnected }: {
   item: UncapturedRootItem; projects: readonly ConnectTarget[]; onClose: () => void; onConnected: (item: UncapturedRootItem) => void;
 }) {
   const connect = useConnectUncaptured();
-  const machine = repositoryMachine(item);
   // Where its member may not start a project, Myco has nothing to choose: a project is picked, never one picked for them,
   // for connecting binds its remote there for every clone and worktree.
   const pickOnly = item.reason === 'auto_create_off';
@@ -329,7 +328,7 @@ function ConnectBody({ item, projects, onClose, onConnected }: {
     connect.mutate({ item, projectId: choice === MYCO_CHOOSES ? null : choice }, { onSuccess: () => { onConnected(item); onClose(); } });
   };
   return (
-    <DialogContent title={`Connect ${waitingName(item)}`} description={`${machine.charAt(0).toUpperCase()}${machine.slice(1)} starts capturing it at the next agent session there, and sends any work it has been holding back for it.`}>
+    <DialogContent title={`Connect ${waitingName(item)}`} description={`${machineThen(item)}${folderGone(item) ? '' : ', and sends any work it has been holding back for it'}.`}>
       <form className="flex flex-col gap-s3" onSubmit={(event) => { event.preventDefault(); submit(); }}>
         <div className="flex flex-col gap-s2">
           <span className="t-body font-medium text-ink">Project</span>

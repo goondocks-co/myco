@@ -7,6 +7,8 @@ import type { connectRefusal } from '@goondocks/myco-shared/vocabulary';
  * remote, where it has one, is bound to it, so every other clone and worktree of it joins the same project. With none,
  * it joins the project its remote names or one created for it, which only an admin may ask of a Deployment that keeps
  * project creation with admins. Nothing is joined here: the machine joins at a hook in that repository, within minutes.
+ * A repository with no folder left there (`folder_gone`) is never joined: its remote gets the project at once, and the
+ * machine sends the sessions that wait to it when it next looks.
  * Another member's machine answers as an unknown one does.
  */
 import { HELD_STATES, isUncapturedReason, type HeldState, type UncapturedReason } from '@goondocks/myco-shared/member-protocol';

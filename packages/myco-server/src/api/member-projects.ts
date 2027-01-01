@@ -23,7 +23,7 @@ import {
 import { PROJECT_NAME_MAX } from '../db/storage/projects.js';
 import type { RepositoryState } from '../core/repository-placement.js';
 import { ROOT_KEY } from '../core/settings.js';
-import { isUncapturedReason, type UncapturedReason } from '@goondocks/myco-shared/member-protocol';
+import { MACHINE_UNCAPTURED_REASONS, type UncapturedReason } from '@goondocks/myco-shared/member-protocol';
 import { ok } from './scope.js';
 
 /** What a person is told when no Project was created for them. */
@@ -139,17 +139,22 @@ export const handleResolveMemberProject = repositoryOperation('resolve', ({ fiel
   return unwritten(result);
 });
 
+const isMachineReason = (value: unknown): value is typeof MACHINE_UNCAPTURED_REASONS[number] => (MACHINE_UNCAPTURED_REASONS as readonly unknown[]).includes(value);
+
 /**
  * `POST /members/uncaptured` with `{ rootKey, label, remote?, folders?, reason }`: a repository the member's machine met and will
- * not join on its own, for "Needs you": outside the folders it captures, or with no remote.
+ * not join on its own, for "Needs you": outside the folders it captures, with no remote, or with sessions waiting there
+ * and no folder left to join from, which is not listed while a Project holds its remote or another report names it.
  */
 export const handleReportUncaptured = credentialOperation('reportRepository', body => {
   const fields = body.form === 'object' ? body.fields : {};
   const repository = repositoryOf(fields);
   if (typeof repository === 'string') return invalid(repository);
   const { reason } = fields;
-  if (!isUncapturedReason(reason) || (reason !== 'outside_folders' && reason !== 'no_remote')) return invalid('reason must be outside_folders or no_remote');
-  return { ...repository, remote: repository.remote === null ? null : normalizeRemote(repository.remote), reason };
+  if (!isMachineReason(reason)) return invalid(`reason must be one of ${MACHINE_UNCAPTURED_REASONS.join(', ')}`);
+  const remote = repository.remote === null ? null : normalizeRemote(repository.remote);
+  if (reason === 'folder_gone' && remote === null) return invalid('a repository whose folder is gone is named by its remote');
+  return { ...repository, remote, reason };
 }, persisted => ok({ persisted }));
 
 const REPOSITORY_STATES: readonly unknown[] = ['connected', 'left', 'quiet', 'withdrawn', 'full', 'expired'] satisfies RepositoryState[];

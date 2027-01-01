@@ -275,6 +275,18 @@ describe('Today', () => {
     expect(panel.querySelector('[data-connected]')!.textContent).toBe('widget is connected. Ada’s studio Mac starts capturing it at the next agent session there.');
   });
 
+  it('asks where the sessions of a repository with no folder left go, and offers no folder to stop asking about', async () => {
+    screenWidth(1280);
+    server({ ...day(), '/api/uncaptured': () => Response.json(waitingOn([repository({ reason: 'folder_gone' })])) });
+    mount('/');
+    const row = await present('[data-repository]');
+    expect(row.textContent).toContain('3 sessions of widget have no project to go to');
+    expect(row.textContent).toContain('keeps them for 90 days');
+    expect(within(row).queryByRole('button', { name: /Never ask about a folder/ })).toBeNull();
+    fireEvent.click(within(row).getByRole('button', { name: 'Connect widget' }));
+    expect((await screen.findByRole('dialog', { name: 'Connect widget' })).textContent).toContain('sends the sessions it has been holding');
+  });
+
   it('stops asking about a repository under a folder its member names, and says when that folder could not be used', async () => {
     screenWidth(1280);
     const bodies: unknown[] = [];

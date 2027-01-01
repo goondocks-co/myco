@@ -71,12 +71,14 @@ export const UNCAPTURED_PAGE_LIMIT = 100;
 /**
  * Every repository the member's own machines in contact could not capture: a former machine never connects one it is
  * told to. What is the same for all of them, which machines are in contact and the member's name, is read once and not
- * for each, so the read follows the repositories alone.
+ * for each, so the read follows the repositories alone. One with no folder left whose remote a Project holds by now has
+ * nothing to be connected to, whoever is in that Project.
  */
 const ownWaiting = admittedStatement<UncapturedRow>('uncaptured.ownWaiting', `SELECT u.machine_id, u.root_key, u.member_id,
     (SELECT m.label FROM members m WHERE m.id={member}) AS member_label, u.label, u.remote, ${REASON} AS reason, u.misses, u.held, u.first_seen_at, u.last_seen_at, u.folders
   FROM uncaptured_roots u INDEXED BY idx_uncaptured_roots_member_recent
   WHERE u.member_id={member} AND u.machine_id IN (SELECT mc.machine_id FROM machine_claims mc WHERE mc.member_id={member} AND ${machineInContactSql('mc.machine_id', '{now}')})
+    AND NOT (u.reason='folder_gone' AND EXISTS (SELECT 1 FROM project_remotes r WHERE r.remote=${projectRemoteNameSql('u.remote')}))
   ORDER BY u.last_seen_at DESC, u.machine_id DESC, u.root_key DESC`, { archived: true });
 
 interface UncapturedKey { lastSeenAt: number; machineId: string; rootKey: string }
