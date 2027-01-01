@@ -1,6 +1,6 @@
 import { HARNESS_STOP_FEATURE } from '@goondocks/myco-shared/run-protocol';
-import { NEXT_SESSION_EVIDENCE } from './db/schema-vNEXT-session-evidence.js';
-export const SERVER_SCHEMA_VERSION = NEXT_SESSION_EVIDENCE;
+import { NEXT_EVIDENCE_EXCHANGE } from './db/schema-vNEXT-evidence-exchange.js';
+export const SERVER_SCHEMA_VERSION = NEXT_EVIDENCE_EXCHANGE;
 export const SERVER_AUTOMATIC = 'server.update.automatic';
 export const SERVER_CHANNEL = 'server.update.channel';
 /** How long a member token lives before it must be refreshed. */

@@ -10,7 +10,7 @@ import { JOIN_PATH as SERVER_JOIN_PATH } from '@myco-server-worker/constants.js'
 import { ENROLLMENT_KEY_PATTERN as SERVER_ENROLLMENT_KEY_PATTERN } from '@myco-server-worker/auth/enrollment.js';
 import { CHANNELS as SERVER_CHANNELS, MAX_PAYLOAD_BYTES, PRODUCER_GRAMMAR } from '@myco-server-worker/ingest/envelope.js';
 import { KINDS, kindSpec, PROMPT_ORIGINS as SERVER_PROMPT_ORIGINS } from '@myco-server-worker/ingest/kinds.js';
-import { FEATURE_KINDS, LAUNCH_PARENT_FEATURE, MYCO_TOOL_RESULT_FEATURE, TOOL_RESULT_REASON_FEATURE, MEMBER_KINDS } from '@goondocks/myco-shared/member-protocol';
+import { FEATURE_KINDS, LAUNCH_PARENT_FEATURE, MYCO_TOOL_RESULT_FEATURE, STARTED_WITH_FEATURE, TOOL_RESULT_REASON_FEATURE, MEMBER_KINDS } from '@goondocks/myco-shared/member-protocol';
 import { CaptureRuleSchema } from '@goondocks/myco-shared/capture-rule-schema';
 import { ENROLLMENT_KEY_PATTERN, JOIN_PATH, REFUSAL_SUBJECT, MEMBER_CODES, MEMBER_INLINE_TEXT_MAX_BYTES, MEMBER_PROTOCOL, PROTOCOL_HEADER, RETIRED_SERVER_CODES, TRANSCRIPT_SLICE_BYTES } from '@myco/member/constants.js';
 import { BOUNDS, OUTBOUND_CHANNELS, producerIdentifier, wireOrigin } from '@myco/member/envelope.js';
@@ -75,6 +75,9 @@ const FINAL_SHAPE_BY_PROTOCOL: Record<number, { memberKinds: readonly string[]; 
       'myco-tool-result': {
         'tool.use': { mycoResult: { required: false, bound: { type: 'mycoResult', maxBytes: 8192 } } },
       },
+      'started-with': {
+        'session.start': { startedWith: { required: false, bound: { type: 'stringArray', maxItems: 8, maxItem: 256 } } },
+      },
       'tool-result-reason': {
         'tool.failure': { resultReason: { required: false, enums: ['no_result', 'pending_limit', 'reported'] } },
         'tool.use': { resultReason: { required: false, enums: ['no_result', 'pending_limit', 'reported'] } },
@@ -121,7 +124,11 @@ function finalShape(): unknown {
   }));
   const launchParent = kindSpec('session.start')?.fields.launchParentSessionId;
   const mycoResult = kindSpec('tool.use')?.fields.mycoResult;
+  const startedWith = kindSpec('session.start')?.fields.startedWith;
   const featureFields = {
+    [STARTED_WITH_FEATURE]: {
+      'session.start': { startedWith: startedWith === undefined ? null : { required: startedWith.required === true, bound: startedWith.bound } },
+    },
     [MYCO_TOOL_RESULT_FEATURE]: {
       'tool.use': { mycoResult: mycoResult === undefined ? null : { required: mycoResult.required === true, bound: mycoResult.bound } },
     },

@@ -33,7 +33,7 @@ function decoded(value: unknown): unknown {
 }
 
 /** Decodes the MCP packet, the tool's JSON text, or the harness's text block carrying that JSON. */
-function answer(output: unknown): Record<string, unknown> | undefined {
+export function toolAnswer(output: unknown): Record<string, unknown> | undefined {
   const decodedOutput = decoded(output);
   const hook = object(decodedOutput);
   if (hook?.result_type !== undefined && hook.result_type !== 'success') return;
@@ -115,7 +115,7 @@ export function extractMycoActivity(tool: string | undefined, rawInput: unknown,
 
   const input = callArguments(rawInput);
   if (input === null || (tool !== 'myco_search' && input.op !== 'get')) return;
-  const response = 'output' in evidence ? answer(evidence.output) : undefined;
+  const response = 'output' in evidence ? toolAnswer(evidence.output) : undefined;
   const captured = 'captured' in evidence && isCapturedMycoToolResult(evidence.captured) ? evidence.captured : undefined;
   if (response === undefined && captured === undefined) return;
 

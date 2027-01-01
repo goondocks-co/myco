@@ -25,5 +25,26 @@
       "agents": "Looked who is there",
       "declare": "Said what it works on"
     }
+  },
+  "lineage": {
+    "handedWork": {
+      "gave": [
+        {
+          "action": "create_task",
+          "exchange": "answer.task.uid",
+          "title": "answer.task.ask"
+        }
+      ],
+      "took": [
+        {
+          "action": "claim",
+          "exchange": "answer.task.uid",
+          "title": "answer.task.ask"
+        },
+        {
+          "started": "hypha.task"
+        }
+      ]
+    }
   }
 }

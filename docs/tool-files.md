@@ -40,6 +40,7 @@ It names every fault and where it is. A field Myco does not know is a fault too,
 | `name` | The name people read, at most 40 characters. |
 | `recognise` | Which calls are this tool's. It needs `servers`, `commands` or both. |
 | `show.actions` | What each use is called, in words of at most 60 characters. |
+| `lineage.handedWork` | Which uses hand work from one session to another. |
 
 ### `recognise`
 
@@ -62,6 +63,30 @@ The left side is one of these:
 Uses without words of their own count as "Other". Of a command that has none, Myco stores only that it was "Other", never its text.
 
 Two entries may have the same words; they are counted together.
+
+### `lineage.handedWork`
+
+When one session gives work to another through your tool, Myco can show each of them under "Worked with" in the other's Family tab. Your tool gives every piece of work one value, and both sessions have to come across it:
+
+```json
+"lineage": {
+  "handedWork": {
+    "gave": [{ "action": "create_note", "exchange": "answer.note.key", "title": "asked.text" }],
+    "took": [{ "action": "take_note", "exchange": "answer.note.key" }, { "started": "desk.note" }]
+  }
+}
+```
+
+- `gave` and `took` name actions from `show.actions`. Only calls of a server's tools count, and only those that succeeded.
+- `exchange` says where the call holds the value: `asked` for the arguments or `answer` for the answer, then field names.
+- `title` is optional and says where the work's name is. Its first line is shown.
+- `started` is for a tool that starts a session with its work. Put the value in the session's [`BAGGAGE`](https://www.w3.org/TR/baggage/) under this name, percent-encoded. The name begins with the tool's `id` and a dot.
+
+**The value** has to be unique everywhere: a UUID or 32 hexadecimal digits, alone or with `/` and a name behind it, such as `7f9c2ba4-e88f-4d2c-9a51-3f0f4b7c6d10/T-12`. Make a new one for each piece of work, because whoever knows a value can say they took it. A plain number links nothing.
+
+Myco links two sessions only when one gave and the other took the same value. A link is shown to people who may read both sessions.
+
+To show which session started another, a tool needs no file. See [Sessions that start other sessions](agents.md#sessions-that-start-other-sessions).
 
 ## What Myco does by itself
 

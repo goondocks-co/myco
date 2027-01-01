@@ -10,6 +10,7 @@ import { planStatus } from '@goondocks/myco-shared/member-protocol';
  * the parser minted, and `plan_key` names the canonical plan.
  */
 import { namedCall } from '@goondocks/myco-shared/activity/calls';
+import { handedWorkOfCall } from '@goondocks/myco-shared/activity/handed-work';
 import { mycoCallFields } from '@goondocks/myco-shared/activity/recognise';
 import { filesNamedByToolInput } from '@goondocks/myco-shared/member-protocol';
 import { utf8Preview } from '../hash.js';
@@ -81,6 +82,7 @@ export function documentRecord(kind: string, payload: Record<string, unknown>, c
   const activity = !failed && p.reportedError !== true
     ? extractMycoActivity(myco.mycoTool, namedCall(String(p.toolName), p.input)?.input, p.mycoResult === undefined ? { output: p.output } : { captured: p.mycoResult })?.activity
     : undefined;
+  const handedWork = failed || p.reportedError === true ? [] : handedWorkOfCall(str(p.toolName) ?? '', p.input, p.output);
   return {
     k, id: String(p.toolCallId), prompt_id: str(p.promptId), ...origin,
     tool_name: str(p.toolName) ?? 'unknown', myco_tool: str(p.mycoTool) ?? myco.mycoTool ?? null, myco_op: str(p.mycoOp) ?? myco.mycoOp ?? null,
@@ -88,6 +90,7 @@ export function documentRecord(kind: string, payload: Record<string, unknown>, c
     files_affected: Array.isArray(p.filesAffected) ? p.filesAffected : filesNamedByToolInput(p.input),
     success: failed ? 0 : 1, output_preview: preview(p.output), error_message: preview(p.errorMessage),
     ...(activity === undefined ? {} : { captured_myco_activity: activity }),
+    ...(handedWork.length === 0 ? {} : { captured_handed_work: handedWork }),
     nested: p.nested === true, ...(p.reportedError === true ? { reported_error: true } : {}), result_reason: str(p.resultReason), duration_ms: typeof p.durationMs === 'number' ? p.durationMs : null,
     ...(at.toolRole === undefined ? {} : { tool_role: at.toolRole }),
     call_source: at.call === undefined ? (str(p.toolName) && p.toolName !== 'unknown' ? { ordinal: 0, offset: 0, origin: 'reported' } : null) : at.call,

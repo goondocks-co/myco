@@ -14,7 +14,7 @@ import { settlePromptRecall } from './prompt-context.js';
  * (`_memberProtocol`, `_blobSource`) that never reach the wire; blob bytes are
  * never spooled — the drain re-reads them from the staged source.
  */
-import { GIT_AT_TURN_END_FEATURE, planTextRefusal, LAUNCH_PARENT_FEATURE, MYCO_TOOL_RESULT_FEATURE, PROJECT_NAME_FEATURE, TOOL_RESULT_REASON_FEATURE } from '@goondocks/myco-shared/member-protocol';
+import { GIT_AT_TURN_END_FEATURE, planTextRefusal, LAUNCH_PARENT_FEATURE, MYCO_TOOL_RESULT_FEATURE, PROJECT_NAME_FEATURE, STARTED_WITH_FEATURE, TOOL_RESULT_REASON_FEATURE } from '@goondocks/myco-shared/member-protocol';
 import { featureAdvertised } from './context-cache.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -1127,6 +1127,10 @@ export class MemberSpool {
         }
         if (wire.kind === 'session.start' && !featureAdvertised({ serverUrl: activeClient.serverUrl, projectId: this.projectId }, this.mycoHome, LAUNCH_PARENT_FEATURE)) {
           const { launchParentSessionId: _launchParentSessionId, ...payload } = wire.payload;
+          wire.payload = payload;
+        }
+        if (wire.kind === 'session.start' && !featureAdvertised({ serverUrl: activeClient.serverUrl, projectId: this.projectId }, this.mycoHome, STARTED_WITH_FEATURE)) {
+          const { startedWith: _startedWith, ...payload } = wire.payload;
           wire.payload = payload;
         }
         // A session another member captured is not named to the Deployment as this one's parent.

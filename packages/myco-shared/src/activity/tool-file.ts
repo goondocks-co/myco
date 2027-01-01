@@ -17,6 +17,12 @@ const option = z.string().regex(/^-{1,2}[\w-]{1,40}$/, 'must be an option as it 
 const action = z.string().max(100, 'may have at most 100 characters')
   .regex(/^[A-Za-z][\w.-]*(?::[\w.-]+|(?: [\w.-]+)+)?$/, 'must be a tool ("create_task"), a tool and its operation ("tasks:create") or the first words of a command ("server update")');
 
+const path = z.string().max(200, 'may have at most 200 characters')
+  .regex(/^(?:asked|answer)(?:\.[A-Za-z_][\w-]*){1,8}$/, 'must say where the value is: "asked" or "answer", then field names, such as "answer.task.uid"');
+const ofCall = z.strictObject({ action, exchange: path, title: path.optional() });
+const ofStart = z.strictObject({ started: z.string().regex(/^[a-z0-9_.-]+$/, 'must be lower-case letters, digits, ".", "_" and "-"').max(64, 'may have at most 64 characters') });
+const sides = <Side extends z.ZodType>(side: Side) => z.array(side).min(1, 'must name at least one').max(NAMES, `may name at most ${NAMES}`);
+
 const SCHEMA = z.strictObject({
   format: z.literal(FORMAT, `must be ${FORMAT}`),
   id: z.string().regex(/^[a-z][a-z0-9-]{0,39}$/, 'must be lower-case letters, digits and "-", and begin with a letter').refine((id) => !RESERVED_IDS.includes(id), 'is a word Myco uses itself'),
@@ -31,11 +37,27 @@ const SCHEMA = z.strictObject({
   show: z.strictObject({
     actions: z.record(action, words(WORDS)).refine((actions) => Object.keys(actions).length <= ACTIONS, `may have at most ${ACTIONS}`).optional(),
   }).optional(),
-}).superRefine(({ recognise }, context) => {
+  lineage: z.strictObject({
+    handedWork: z.strictObject({
+      gave: sides(ofCall),
+      took: sides(z.unknown().transform((side, context) => {
+        const read = (typeof side === 'object' && side !== null && 'started' in side ? ofStart : ofCall).safeParse(side);
+        if (read.success) return read.data;
+        for (const { message, path: at } of read.error.issues) context.addIssue({ code: 'custom', message, path: at });
+        return z.NEVER;
+      })),
+    }),
+  }).optional(),
+}).superRefine(({ id, recognise, show, lineage }, context) => {
   const needs = (field: 'toolPrefix' | 'operationField' | 'toolCommand', other: 'servers' | 'commands') => {
     if (recognise[field] !== undefined && recognise[other] === undefined) context.addIssue({ code: 'custom', path: ['recognise', field], message: `needs "${other}" beside it` });
   };
   if (recognise.servers === undefined && recognise.commands === undefined) context.addIssue({ code: 'custom', path: ['recognise'], message: 'must have "servers", "commands" or both' });
+  if (lineage !== undefined && recognise.servers === undefined) context.addIssue({ code: 'custom', path: ['lineage'], message: 'needs "recognise.servers": only calls of a server\'s tools are evidence' });
+  for (const side of ['gave', 'took'] as const) lineage?.handedWork[side].forEach((entry, index) => {
+    if ('action' in entry && !Object.hasOwn(show?.actions ?? {}, entry.action)) context.addIssue({ code: 'custom', path: ['lineage', 'handedWork', side, index, 'action'], message: 'must be one of "show.actions"' });
+    if ('started' in entry && !entry.started.startsWith(`${id}.`)) context.addIssue({ code: 'custom', path: ['lineage', 'handedWork', side, index, 'started'], message: `must begin with the tool's id, such as "${id}.task"` });
+  });
   needs('toolPrefix', 'servers');
   needs('operationField', 'servers');
   needs('toolCommand', 'commands');

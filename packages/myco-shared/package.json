@@ -23,6 +23,8 @@
     "./activity/declarations": { "import": "./dist/activity/declarations/index.js", "types": "./dist/activity/declarations/index.d.ts" },
     "./activity/recognise": { "import": "./dist/activity/recognise.js", "types": "./dist/activity/recognise.d.ts" },
     "./activity/tool-file": { "import": "./dist/activity/tool-file.js", "types": "./dist/activity/tool-file.d.ts" },
+    "./activity/exchange": { "import": "./dist/activity/exchange.js", "types": "./dist/activity/exchange.d.ts" },
+    "./activity/handed-work": { "import": "./dist/activity/handed-work.js", "types": "./dist/activity/handed-work.d.ts" },
     "./activity/words": { "import": "./dist/activity/words.js", "types": "./dist/activity/words.d.ts" },
     "./report-order": { "import": "./dist/report-order.js", "types": "./dist/report-order.d.ts" },
     "./json": { "import": "./dist/json.js", "types": "./dist/json.d.ts" },

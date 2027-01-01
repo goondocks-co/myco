@@ -251,7 +251,7 @@ function toolCallPayload(ctx: EnvelopeContext, input: NormalizedHookInput, opts:
 
 export function sessionStartEvent(ctx: EnvelopeContext, facts: {
   branch?: string; headSha?: string; startedAt?: number; originPath?: string; projectName?: string; parentSessionId?: string; parentReason?: string;
-  launchParentSessionId?: string;
+  launchParentSessionId?: string; startedWith?: string[];
 }): OutboundEvent {
   return envelope(ctx, 'session.start', {
     agent: trunc(ctx, ctx.agent, BOUNDS.agent),
@@ -263,6 +263,7 @@ export function sessionStartEvent(ctx: EnvelopeContext, facts: {
     parentSessionId: facts.parentSessionId,
     parentReason: trunc(ctx, facts.parentReason, BOUNDS.parentReason),
     launchParentSessionId: facts.launchParentSessionId,
+    startedWith: facts.startedWith,
   });
 }
 

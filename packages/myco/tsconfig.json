@@ -96,6 +96,8 @@
       "@goondocks/myco-shared/activity/declarations": ["../myco-shared/src/activity/declarations/index.ts"],
       "@goondocks/myco-shared/activity/recognise": ["../myco-shared/src/activity/recognise.ts"],
       "@goondocks/myco-shared/activity/tool-file": ["../myco-shared/src/activity/tool-file.ts"],
+      "@goondocks/myco-shared/activity/exchange": ["../myco-shared/src/activity/exchange.ts"],
+      "@goondocks/myco-shared/activity/handed-work": ["../myco-shared/src/activity/handed-work.ts"],
       "@goondocks/myco-shared/activity/words": ["../myco-shared/src/activity/words.ts"],
       "@goondocks/myco-shared/session-family": ["../myco-shared/src/session-family.ts"],
       "@goondocks/myco-shared/sharing": ["../myco-shared/src/sharing.ts"],

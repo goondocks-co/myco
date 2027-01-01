@@ -9,7 +9,7 @@ import { compactionStart, recordCompaction } from '../member/compaction.js';
 import { projectLineOnly, renderedBlock, type ContextAskRequest, type SessionBlockKind } from '../member/context-cache.js';
 import { BLOCK_JOIN } from '@goondocks/myco-shared/recall';
 import { readSessionState } from '../member/session-state.js';
-import { launchParentSession } from '../member/session-lineage.js';
+import { launchParentSession, startedWith } from '../member/session-lineage.js';
 import { sessionInjectionKind } from '@goondocks/myco-shared/recall';
 import { isCompactionOrdinal } from '@goondocks/myco-shared/recall';
 import { HOOK_CONFIG } from './hook-config.generated.js';
@@ -50,6 +50,7 @@ export async function main(opts: HookMainOptions = {}) {
       startedAt: run.now(),
       originPath: typeof input.raw.cwd === 'string' && input.raw.cwd.length > 0 ? input.raw.cwd : process.cwd(),
       launchParentSessionId: launchParentSession(sessionId, run.env),
+      startedWith: startedWith(run.env),
     })];
 
     // A start the harness fires after compacting is the compaction's own record: the ordinal moves here, under the

@@ -17,7 +17,16 @@ export interface ToolDeclaration {
      */
     readonly actions?: Readonly<Record<string, string>>;
   };
+  readonly lineage?: {
+    /** Which of its uses give a session's work away and which take it. Two sessions that name one value belong together. */
+    readonly handedWork: { readonly gave: readonly EvidenceOfCall[]; readonly took: readonly (EvidenceOfCall | EvidenceOfStart)[] };
+  };
 }
+
+/** An action of the tool's server, and where its call holds the value: `asked` or `answer`, then field names. */
+export interface EvidenceOfCall { readonly action: string; readonly exchange: string; readonly title?: string }
+/** The member of `BAGGAGE` that holds the value in a session the tool started with its work. */
+export interface EvidenceOfStart { readonly started: string }
 
 /** Which calls are a tool's. */
 export interface ToolCalls {
