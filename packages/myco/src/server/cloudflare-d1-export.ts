@@ -37,7 +37,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
-import { atomicWriteFileSync, syncDirectoryForDurability } from '@myco/utils/atomic-write.js';
+import { atomicWriteFileSync, publishFileSync, syncDirectoryForDurability } from '@myco/utils/atomic-write.js';
 import { LifecycleLock } from '@myco/utils/lifecycle-lock.js';
 import { D1_EXPORT_BOUND_MS, D1_EXPORT_CANCEL_MARGIN_MS, readD1ExportAnswer, type D1ExportReading } from '@goondocks/myco-shared/d1-export';
 export { D1_EXPORT_BOUND_MS, D1_EXPORT_CANCEL_MARGIN_MS } from '@goondocks/myco-shared/d1-export';
@@ -585,7 +585,7 @@ function exporter(context: D1ExportContext) {
       const outcome = await downloadOnce(url, part, served);
       if (outcome === null) {
         syncFile(part);
-        fs.renameSync(part, context.output);
+        publishFileSync(part, context.output);
         syncDirectoryForDurability(path.dirname(context.output));
         return digestOf(context.output);
       }

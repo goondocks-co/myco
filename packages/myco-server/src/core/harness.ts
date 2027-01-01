@@ -442,14 +442,15 @@ export async function endQueuedRun(
 }
 
 /**
- * Launch queued runs oldest first, checking stored preferences and availability,
+ * Launch the server's own queued runs oldest first, before it looks at any a runner serves, so no number of those keeps
+ * them waiting. Each is checked against stored preferences and availability,
  * then admitting each against the live load after earlier launches. Unavailable
  * harnesses hold their rows; terminal refusals fail them. Answers how many launched.
  */
 export async function drainQueue(env: ServerEnv, now: number): Promise<number> {
   let launched = 0;
   const limits = await readDispatchLimits(env);
-  for (const queued of await listQueuedAcrossProjects(env.db, DRAIN_BATCH)) {
+  for (const queued of await listQueuedAcrossProjects(env.db, DRAIN_BATCH, { first: RUNTIME_SERVED_TASKS })) {
     const scope = { projectId: queued.projectId };
     if (queued.task === null || queued.dispatchSpec === null) {
       await endQueuedRun(env, scope, queued, now, { failed: NO_LAUNCH_ERROR, errorCode: 'task_start_failed' });
@@ -469,7 +470,7 @@ export async function drainQueue(env: ServerEnv, now: number): Promise<number> {
     if (stored.pulledKey !== undefined) continue;
     const prepared = await prepareDispatch(env, queued.task, queued.projectId, { curationPreview: queued.task === CURATION_TASK && (await getRun(env.db, scope, queued.id))?.dryRun === 1 });
     if (!prepared.ok) {
-      if (prepared.refusal === 'harness_unavailable') return launched;
+      if (prepared.refusal === 'harness_unavailable') continue;
       await endQueuedRun(env, scope, queued, now, { failed: DISPATCH_REFUSAL_MESSAGE[prepared.refusal], errorCode: 'task_start_failed' });
       continue;
     }
