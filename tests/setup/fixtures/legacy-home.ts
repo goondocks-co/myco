@@ -8,14 +8,13 @@ const LEGACY_SECONDS = 1_700_000_000;
 export const LEGACY_PROJECT_IDS = ['proj_legacy_a', 'proj_legacy_b'] as const;
 
 /** A file-only 1.4 home with retained history, owned integrations and unit files. No runnable 1.x binary. */
-export function legacyFixtureHome(root: string, options: { skippedProject?: boolean; agentSettings?: boolean } = {}) {
+export function legacyFixtureHome(root: string, options: { agentSettings?: boolean } = {}) {
   assertTestPath(process.env.MYCO_TEST_RUN_ROOT!, root, 'legacy fixture');
   const home = path.join(root, 'user');
   const mycoHome = path.join(home, '.myco');
   const vault = path.join(mycoHome, 'groves', 'grove_fixture', 'myco.db');
   const binary = path.join(mycoHome, 'bin', 'myco');
-  const projectIds = [...LEGACY_PROJECT_IDS, ...(options.skippedProject ? ['proj_setup_skipped'] : [])];
-  const projects = projectIds.map((id) => ({ id, root: path.join(home, 'Repos', id), sessionId: `legacy_session_${id}` }));
+  const projects = LEGACY_PROJECT_IDS.map((id) => ({ id, root: path.join(home, 'Repos', id), sessionId: `legacy_session_${id}` }));
   const write = (file: string, contents: string) => {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, contents, { mode: 0o600 });

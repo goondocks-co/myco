@@ -8,12 +8,11 @@ import { resolveMycoHome } from '../paths/home.js';
 import { LifecycleLock, withFileLockSync } from '../utils/lifecycle-lock.js';
 import { isProjectId, REFUSED_LOG_MAX_BYTES } from './constants.js';
 import { CONTEXT_DIRNAME, PROJECT_CONTEXT_FILE } from './context-cache.js';
-import type { RegistryEntry } from './registry.js';
 import { LEGACY_MIGRATION_FILE, memberRoutingIdentity, pinSpoolDestination, routedSpoolDir, ROUTING_FILE, sameRoutingIdentity, type MemberRoutingIdentity } from './routing.js';
 import { bufferLockPath, emptySessionState, readMigrationSettledUnlocked, readSessionState, readSessionStateResultUnlocked, recordMigrationSettledUnlocked, sessionStatePath, writeSessionStateUnlocked, type SessionState } from './session-state.js';
 import { readSourceStateForMove, reconcileSessionState } from './session-reconcile.js';
 import { MemberSpool, OFFLINE_LATCH_FILE, REFUSED_LOG_FILE, SPOOL_DIRNAME, WIRE_FIELDS, type SpoolRecord } from './spool.js';
-import { ASSIGNMENT_FILE, assignmentPath, holdRouting, LEGACY_MIGRATION_VERSION as VERSION, LEGACY_SPOOL_RETIRE_GRACE_MS, legacySpoolDir, listRetiredLegacySpoolDirs, MIGRATION_LOCK, MigrationHold, pinLegacySpoolDestinationForProject, readAssignment, readPinned, readRoutingHold, reportFor, RETIRED_SPOOL_DIRNAME, ROUTING_HOLD_FILE, uniqueDestination, type LegacySpoolMigrationReport } from './spool-migration-pin.js';
+import { ASSIGNMENT_FILE, assignmentPath, holdRouting, LEGACY_MIGRATION_VERSION as VERSION, LEGACY_SPOOL_RETIRE_GRACE_MS, legacySpoolDir, listRetiredLegacySpoolDirs, MIGRATION_LOCK, MigrationHold, readAssignment, readPinned, readRoutingHold, reportFor, RETIRED_SPOOL_DIRNAME, ROUTING_HOLD_FILE, uniqueDestination, type LegacySpoolMigrationReport } from './spool-migration-pin.js';
 import { publishStagedBlob, readStagedBlob } from './staged-blobs.js';
 import { assertMemberPathContained, ensureMemberDir, ensurePrivateFile, isPrivateMode, memberRoot, pathIsAbsent, readPrivateJson, writePrivateFileAtomic, type PrivateRead } from './store.js';
 
@@ -215,16 +214,6 @@ export function assignLegacySpoolDestination(routeInput: MemberRoutingIdentity, 
       return { ...base, destination: pinned ?? route, status: 'held' as const, reason: error.message };
     }
   });
-}
-
-/** Confirm that a pre-mutation pin names the expected old binding. */
-export function pinLegacySpoolDestination(entry: Pick<RegistryEntry, 'projectId' | 'serverUrl'>, mycoHome: string = resolveMycoHome()): LegacySpoolMigrationReport {
-  const route = memberRoutingIdentity(entry);
-  const report = pinLegacySpoolDestinationForProject(route.projectId, mycoHome);
-  if (report.destination !== null && !sameRoutingIdentity(report.destination, route)) {
-    return { ...report, status: 'held', reason: 'Legacy spool is pinned to another Deployment' };
-  }
-  return report;
 }
 
 function parseJournal(file: string): { records: SpoolRecord[]; raw: string } {

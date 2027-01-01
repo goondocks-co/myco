@@ -2,6 +2,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
+import { loadManifests, resolvePackageRoot } from '@myco/symbionts/detect.js';
+import { SymbiontInstaller } from '@myco/symbionts/installer.js';
 
 const TEMPLATES = path.resolve(import.meta.dirname, '../../packages/myco/src/symbionts/templates');
 const ROUTING_KEY = '0123456789abcdef/project';
@@ -19,8 +21,11 @@ export function pluginTestEnv(): NodeJS.ProcessEnv {
   return { HOME: home, MYCO_HOME: path.join(home, '.myco') } as NodeJS.ProcessEnv;
 }
 
+/** The plugin file as Myco writes it for an agent. */
 export function pluginSource(agent: string): string {
-  return fs.readFileSync(path.join(TEMPLATES, agent, 'plugin.ts'), 'utf-8');
+  const manifest = loadManifests().find(({ name }) => name === agent)!;
+  const home = path.join(tmpdir(), 'myco-plugin-source');
+  return new SymbiontInstaller(manifest, home, resolvePackageRoot(), false, home).renderMemberPlugin('registry')!;
 }
 
 /** Evaluate the shipped helpers against an isolated home and clock. */

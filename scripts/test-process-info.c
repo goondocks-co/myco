@@ -59,31 +59,6 @@ int main(int argc, char **argv) {
     free(members);
     return 0;
   }
-  if (argc == 3 && strcmp(argv[2], "command") == 0) {
-    const size_t ARGUMENT_BYTES_LIMIT = 1024 * 1024;
-    int name[] = { CTL_KERN, KERN_PROCARGS2, pid };
-    size_t bytes = ARGUMENT_BYTES_LIMIT;
-    char *buffer = malloc(bytes);
-    if (!buffer) return 1;
-    if (sysctl(name, 3, buffer, &bytes, NULL, 0) < 0) {
-      free(buffer);
-      if (errno == ESRCH) return 0;
-      perror("sysctl process arguments"); return 1;
-    }
-    if (bytes < sizeof(int)) { free(buffer); return 1; }
-    int count;
-    memcpy(&count, buffer, sizeof(count));
-    char *current = buffer + sizeof(int), *end = buffer + bytes;
-    while (current < end && *current) current++;
-    while (current < end && !*current) current++;
-    printf("%d", pid);
-    for (int index = 0; index < count && current < end; index++) {
-      putchar(' ');
-      while (current < end && *current) putchar(*current++);
-      if (current < end) current++;
-    }
-    putchar('\n'); free(buffer); return 0;
-  }
   if (argc == 3 && (strcmp(argv[2], "state") == 0 || strcmp(argv[2], "pgid") == 0)) {
     struct proc_bsdinfo state;
     int size = proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &state, sizeof(state));

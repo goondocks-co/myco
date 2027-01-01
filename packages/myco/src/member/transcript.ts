@@ -22,7 +22,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { CHILD_TOKEN, delegatedTranscript } from '@goondocks/myco-shared/cursor-parser';
 import path from 'node:path';
-import { extractUserPromptRecordsWithDrops } from '../member/prompt-kind.js';
+import { extractUserPromptRecords } from '../member/prompt-kind.js';
 import { deriveTranscriptId } from '../member/transcript-id.js';
 import { HOOK_CONFIG } from '../hooks/hook-config.generated.js';
 import { readTranscriptMeta } from '../hooks/transcript-meta.js';
@@ -283,7 +283,7 @@ export function deriveTranscriptCapture(ctx: EnvelopeContext, transcriptPath: st
   const meta = readTranscriptMeta(transcriptPath) ?? undefined;
 
   // Prompts the hook path did not capture — queued/steering commands, transcript-only prompts.
-  const { records } = extractUserPromptRecordsWithDrops(agent, lines, transcriptPath, meta);
+  const records = extractUserPromptRecords(agent, lines, transcriptPath, meta);
   records.forEach((record, position) => {
     const promptId = canonicalPromptId(deriveId, { scheme: 'member-transcript-v1', sessionId, dedupeKey: record.dedupeKey, position });
     if (knownPrompts.has(promptId)) return;

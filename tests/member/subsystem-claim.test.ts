@@ -3,7 +3,6 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { claimSubsystem, releaseSubsystemClaim, isClaimedByPeer, SYMBIONT_CONFIG_SUBSYSTEM } from '@myco/member/subsystem-claim.js';
-import { daemonIdentity } from '@myco/paths/ids.js';
 
 const cleanups: Array<() => void> = [];
 afterEach(() => {
@@ -25,8 +24,8 @@ describe('subsystem-claim', () => {
 
   beforeEach(() => {
     claimsHome = makeTmpDir('myco-claim-');
-    prodOwner = daemonIdentity(path.join(os.homedir(), '.myco'));
-    dogfoodOwner = daemonIdentity(path.join(os.homedir(), '.myco-dev'));
+    prodOwner = path.join(os.homedir(), '.myco');
+    dogfoodOwner = path.join(os.homedir(), '.myco-dev');
   });
 
   it('a claim by a different home defers the peer', () => {

@@ -3,10 +3,8 @@
 //
 // This block is maintained in
 //   src/symbionts/templates/_shared/plugin-helpers.ts.snippet
-// and injected into each plugin file at install time by SymbiontInstaller.
-// The plugin files on disk also carry an inline copy between the
-// `// <myco:shared-helpers>` markers so they stay valid TypeScript for
-// Vitest imports; a unit test enforces the inline copy matches the snippet.
+// and put between the `// <myco:shared-helpers>` markers of each plugin file
+// by SymbiontInstaller when it writes the plugin.
 //
 // A plugin makes NO network call. It writes transcript lines and it runs the
 // Myco binary's hook verbs. The binary owns credential resolution, the
@@ -27,9 +25,8 @@
 // export that isn't a function, killing the whole plugin at load. Only
 // FUNCTION exports may be added to this snippet (or to the plugin files).
 //
-// DO NOT edit this block inside a plugin file directly — edit the snippet
-// and run `node packages/myco/scripts/gen-templates.mjs` to update every
-// inlined copy and the bundled templates. Changes here apply to every plugin the next time it
+// After an edit here, run `node packages/myco/scripts/gen-templates.mjs` to
+// update the bundled templates. Every plugin takes the change the next time it
 // installs/updates.
 // ---------------------------------------------------------------------------
 

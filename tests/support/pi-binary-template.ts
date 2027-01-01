@@ -1,12 +1,9 @@
 import { expect } from 'bun:test';
-import fs from 'node:fs';
-import path from 'node:path';
+import { pluginSource } from './plugin-snippet.js';
 
-/** Read the template and extract a named top-level function for evaluation or inspection. */
-const TEMPLATE = path.resolve('packages/myco/src/symbionts/templates/pi/plugin.ts');
+export const TEMPLATE_SOURCE = pluginSource('pi');
 
-export const TEMPLATE_SOURCE = fs.readFileSync(TEMPLATE, 'utf8');
-
+/** A named top-level function of the plugin, for evaluation or inspection. */
 export function extractFunction(source: string, name: string): string {
   const start = source.indexOf(`function ${name}(`);
   expect(start, `${name} should exist in the Pi template`).toBeGreaterThan(-1);

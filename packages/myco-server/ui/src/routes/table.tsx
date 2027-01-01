@@ -17,7 +17,7 @@ import { workRoutes } from './work';
 
 /**
  * Every route the dashboard answers, as the one table `App` renders: sign-in's two pages, the addresses that moved,
- * and, inside the shell, every page. The feature ledger reads its paths (`docs/architecture/myco-2.0.md` §7.2).
+ * and, inside the shell, every page. Each has a row in the feature ledger (`docs/architecture/myco-2.0.md` §7.2).
  */
 export const ROUTES: RouteObject[] = [
   { path: ROUTESPaths.device, element: <Device /> },

@@ -68,5 +68,3 @@ export async function notifyTelemetrySessions(db: RelationalStore): Promise<void
       : advance.bind(change.project_id, change.session_id, change.revision, last!.trace_id, last!.key_id),
   );
 }
-export const telemetrySessionChangesDue = async (db: RelationalStore): Promise<boolean> =>
-  (await rows(db, next.bind())).length > 0;

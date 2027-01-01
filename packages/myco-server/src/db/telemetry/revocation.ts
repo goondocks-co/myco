@@ -44,5 +44,3 @@ export async function cleanRevokedTelemetry(db: RelationalStore): Promise<number
   );
   return removed.results.length;
 }
-export const revokedTelemetryDue = async (db: RelationalStore): Promise<boolean> =>
-  (await rows(db, next.bind())).length > 0;

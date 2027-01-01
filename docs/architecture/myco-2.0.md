@@ -21,8 +21,6 @@ This document does not restate the anchor issue's live scope, dependencies, or s
 
 **Feature Preservation.** Replacing local daemon and server infrastructure does not change Myco's major feature set. Every existing capability receives an explicit keep, replace, or intentional-drop decision and an owning surface; infrastructure omission is never a reason to lose functionality. "Harder to build" is not a reason to drop.
 
-A row with a disposition but **no owning surface** is the defect this document exists to prevent — that is how a capability ends up owned by nobody. The gate in §9 fails on it by name.
-
 ## 2. Lineage
 
 Preserved in both directions so no predecessor is orphaned and no successor is unexplained.
@@ -263,12 +261,12 @@ Worker detection probes local binaries asynchronously and caches results for 30 
 
 ## 4. Owning-surface vocabulary
 
-Every ledger row carries one or more of these. This is the closed set the gate accepts.
+Every ledger row carries one or more of these. Review keeps the set closed (§9).
 
 | Code | Surface | Owns |
 |---|---|---|
 | **M** | Member Installation | Binary, hooks, plugins, spool, member registry, capture, member credential, **worker mode** |
-| **MS** | Member Service | **Retired** (§3.4). Helper passes reconcile member setup; the on-demand `myco update` / `myco doctor` verbs remain, owned by **M**. The code stays in the gate's closed set; no row carries it |
+| **MS** | Member Service | **Retired** (§3.4). Helper passes reconcile member setup; the on-demand `myco update` / `myco doctor` verbs remain, owned by **M**. No row carries it |
 | **Core** | Shared server core | Vault, query core, serving, run queue and close evidence, notifications, access grants — target-independent |
 | **W** | Cloudflare adapter | Target-specific mechanism on Cloudflare |
 | **C** | Self-hosted adapter | Target-specific mechanism on the self-hosted binary |
@@ -350,7 +348,7 @@ The settled glossary names surfaces the tree does **not yet carry**. These are a
 
 Every row: an exact registry token, a disposition, an owning surface, and the child that carries it.
 
-**A row's disposition describes the code as it stands, not the code as it is planned** (plan §6). The gates in §9 and the four server gates that read this document hold the ledger against the tree, so a token that still exists carries the disposition it has today and names its planned fate in the reason column; the disposition changes in the PR that changes the code. A surface that does not exist yet is described in the **Planned additions** block under its subsection rather than given a row, for the same reason. `Blk` marks release-blocking (must close before `myco/v2.0.0`); `—` marks non-blocking follow-up.
+**A row's disposition describes the code as it stands, not the code as it is planned** (plan §6). Review holds the ledger against the tree (§9): a token that still exists carries the disposition it has today and names its planned fate in the reason column, and the disposition changes in the PR that changes the code. A surface that does not exist yet is described in the **Planned additions** block under its subsection rather than given a row, for the same reason. `Blk` marks release-blocking (must close before `myco/v2.0.0`); `—` marks non-blocking follow-up.
 
 Dispositions: **KEEP** — exists in 2.0 in recognisable form. **REPLACE** — the need survives, the mechanism changes; the replacement is named. **DROP** — the need itself disappears; a reason is required, and "no local daemon" is a reason only when the capability existed *to manage* the daemon.
 
@@ -453,7 +451,7 @@ The 1.4 URL shape is Grove- and machine-scoped (`/g/:groveSlug/...`, `/machine`)
 | `/operations` | KEEP | UI | Blk | A moved address: leads to Upkeep under Settings › Advanced (`routes/moved.tsx`) | #925 |
 | `*` | KEEP | UI | Blk | Not found: any address no route answers at | #918 |
 
-**The 2.0 dashboard's own routes.** The rows above dispose of the 1.4 surface, and a row there whose path the 2.0 dashboard also answers at describes what it serves there. These are the rest of the routes the 2.0 dashboard registers in its one route table (`packages/myco-server/ui/src/routes/table.tsx`, which `App.tsx` renders), and the completeness gate reads that table, so a route with no row here or above fails.
+**The 2.0 dashboard's own routes.** The rows above dispose of the 1.4 surface, and a row there whose path the 2.0 dashboard also answers at describes what it serves there. These are the rest of the routes the 2.0 dashboard registers in its one route table (`packages/myco-server/ui/src/routes/table.tsx`, which `App.tsx` renders). A new route gets a row here in the same change.
 
 | Route | Disposition | Surface | Blk | What it serves | Owner |
 |---|---|---|---|---|---|
@@ -1075,7 +1073,7 @@ Classification is **per leaf, not per registry row**. Seven of the registry's 31
 
 **Project capability gates default on for live Projects.** The Deployment admits `cortex`, `canopy` and `vault_evolution` unless an admin explicitly switches one off. An archived Project is never admitted, even if its capability row is on. Shipped skills require no capability gate.
 
-Four blocks hold dynamic children the schema cannot enumerate — `agent.tasks`, `notifications.domains`, `symbionts` and `release_provenance.package_map`. They are classified whole, as their own rows below, and the completeness gate collapses any leaf beneath them onto the block prefix.
+Four blocks hold dynamic children the schema cannot enumerate — `agent.tasks`, `notifications.domains`, `symbionts` and `release_provenance.package_map`. They are classified whole, as their own rows below: a leaf beneath them belongs to its block.
 
 | Leaf | Disposition | Tier | Surface | Reason | Owner |
 |---|---|---|---|---|---|
@@ -1260,7 +1258,7 @@ Single-turn model work runs directly on the Deployment through a bounded chat-co
 4. **Workers.** A worker on a laptop and a worker on a VM each complete the four run outcomes with close evidence, on at least two harnesses.
 5. **Both front doors** pass the same ingest parity and eval suites.
 6. **KPIs.** The page shows the six measures with n, from live data.
-7. **After the sweep** (plan §5): `packages/myco/src/agent/` is gone, the capture surface is under 4,000 lines, no daemon, Compose, Containers, digest, per-file Canopy, Team-Host or skill-lifecycle code remains, and the ledger gate in §9 passes.
+7. **After the sweep** (plan §5): `packages/myco/src/agent/` is gone, the capture surface is under 4,000 lines, no daemon, Compose, Containers, digest, per-file Canopy, Team-Host or skill-lifecycle code remains, and every ledger row is true of the code.
 
 Every row in §7 is `Blk` except one: **#928** (native Cloudflare intelligence-provider integration), recorded as explicitly non-blocking.
 

@@ -1671,10 +1671,8 @@ export class SymbiontInstaller {
     const startIdx = templateContent.indexOf(PLUGIN_SHARED_HELPERS_START);
     if (startIdx === -1) return templateContent;
     const endIdx = templateContent.indexOf(PLUGIN_SHARED_HELPERS_END, startIdx);
-    if (endIdx === -1) return templateContent;
-
     const snippet = this.readTemplateFile(PLUGIN_SHARED_HELPERS_SNIPPET);
-    if (snippet === null) return templateContent;
+    if (endIdx === -1 || snippet === null) throw new Error(`The ${this.manifest.name} plugin cannot be written: its shared helpers are missing.`);
 
     // Walk forward to the newline that ends the end-marker line so the
     // replacement slots in cleanly between whole lines.

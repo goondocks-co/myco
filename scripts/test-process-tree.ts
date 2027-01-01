@@ -88,35 +88,17 @@ export function stopTestProcessGroup(pid: number, signal: NodeJS.Signals, root: 
   }
 }
 
-function processSample(pid: number, field: 'rss' | 'state' | 'pgid' | 'command' | 'live-group', override?: string) {
+function processSample(pid: number, field: 'rss' | 'state' | 'pgid' | 'live-group', override?: string) {
   if (!Number.isInteger(pid) || pid <= 0) throw new Error('Test process PID must be positive');
   const native = process.platform === 'darwin' && !override;
   const command = override ?? (native ? testExecHelper('process-info', 'test-process-info.c', ['-lproc']) : 'ps');
-  const format = { rss: 'rss=', state: 'stat=', pgid: 'pgid=', command: 'command=', 'live-group': '' }[field];
+  const format = { rss: 'rss=', state: 'stat=', pgid: 'pgid=', 'live-group': '' }[field];
   const args = native ? [String(pid), ...(field === 'rss' ? [] : [field])] : ['-o', format, '-p', String(pid)];
   const result = spawnSync(command, args, { encoding: 'utf8', timeout: PROCESS_QUERY_TIMEOUT_MS });
   if (result.error) throw result.error;
   if (field === 'state' && result.status === 1 && !result.stdout.trim() && !result.stderr.trim()) return null;
   if (result.status !== 0) throw new Error(`Test process ${field} probe failed for PID ${pid} (exit ${result.status}): ${result.stderr}`);
   return result.stdout.trim();
-}
-
-export function readTestPeakRssKiB(): number {
-  if (process.platform !== 'darwin' || !process.versions.bun) return process.resourceUsage().maxRSS;
-
-  // Darwin Bun reports physical footprint. The test monitor samples resident pages.
-  const { dlopen, ptr }: typeof import('bun:ffi') = import.meta.require('bun:ffi');
-  const libc = dlopen('libSystem.dylib', { getrusage: { args: ['i32', 'ptr'], returns: 'i32' } });
-  try {
-    // Darwin LP64 rusage has two timevals followed by 14 longs, starting with ru_maxrss in bytes.
-    const RUSAGE_SELF = 0;
-    const MAX_RSS_INDEX = 4;
-    const usage = new BigInt64Array(MAX_RSS_INDEX + 14);
-    if (libc.symbols.getrusage(RUSAGE_SELF, ptr(usage)) !== 0) throw new Error('Cannot read test process peak RSS');
-    return Number(usage[MAX_RSS_INDEX]) / 1024;
-  } finally {
-    libc.close();
-  }
 }
 
 export function readTestProcessRssKiB(pid: number): number {
@@ -147,15 +129,4 @@ export function readTestProcessTable(): Map<number, { ppid: number; pgid: number
     if (match) table.set(Number(match[1]), { ppid: Number(match[2]), pgid: Number(match[3]), started: match[4].replace(/\s+/g, ' ') });
   }
   return table;
-}
-
-export function readTestProcessCommands(pids: number[]): string {
-  const table = readTestProcessTable();
-  return pids.flatMap((pid) => {
-    const row = table.get(pid);
-    if (!row) return [];
-    const args = processSample(pid, 'command')!;
-    const command = process.platform === 'darwin' ? args.replace(/^\d+\s*/, '') : args;
-    return [`${pid} ${row.ppid} ${row.pgid} ${command}`];
-  }).join('\n');
 }
