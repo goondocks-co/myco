@@ -69,6 +69,13 @@ async function prompted(asked: Asked, target = in_(asked)): Promise<Needed & { s
 }
 /** A session the sender's own machine began, for a request that adds to one. */
 const begun = (asked: Asked): Promise<Needed> => prompted(asked, by(asked));
+/** A plan one session of the sender's handed over, and another that takes it. */
+const handedOver = async (asked: Asked): Promise<Needed> => {
+  const { sessionId: gave } = await begun(asked);
+  const saved = await mcp(by(asked), toolNamed(asked.persona, 'myco_plans', 'save'), { op: 'save', session_id: gave, plan_key: `walk-${crypto.randomUUID()}`, title: 'A plan handed over',
+    content: `# Walk\n\n<!-- myco-handoff:start -->\n## Handoff\n- **Source session:** ${gave}\n<!-- myco-handoff:end -->` });
+  return { ...await begun(asked), planId: String(saved.id) };
+};
 /** The same for a person's machine; an access key and a run have no session of their own to name. */
 const cited = async (asked: Asked): Promise<Needed> => asked.persona.kinds.includes('member') ? begun(asked) : {};
 /** The session a run was assigned, which is the only one it may write from. */
@@ -415,7 +422,7 @@ const GIVEN: Record<string, Writing> = {
   'POST /api/uncaptured/{machineId}/{rootKey}/connect': { needs: reported, ask: (asked, path) => ({ path, body: { projectId: asked.project } }) },
 
   'myco_plans save': { needs: begun, ask: (_, { sessionId, promptId }) => ({ args: { session_id: sessionId, prompt_id: promptId, tags: ['walk'], plan_key: `walk-${crypto.randomUUID()}`, title: 'A walked plan', content: '# Walk\n\n- [ ] write', status: 'active' } }) },
-  'myco_plans receive': { needs: begun, ask: ({ held }, { sessionId }) => ({ args: { session_id: sessionId, id: held.plans[1] } }) },
+  'myco_plans receive': { needs: handedOver, ask: (_, { sessionId, planId }) => ({ args: { session_id: sessionId, id: planId } }) },
   'myco_spores save': { needs: cited, ask: (asked, { sessionId, promptId }) => ({ args: { ...(sessionId === undefined ? {} : { session_id: sessionId, prompt_id: promptId }), ...assigned(asked), tags: ['walk'], type: 'gotcha', content: `Saved by a walk ${crypto.randomUUID()}`, agent_line: LINE } }) },
   'myco_spores supersede': { needs: async asked => ({ old: await note(asked), next: await note(asked) }), ask: (asked, { old, next }) => ({ args: { ...assigned(asked), old_spore_id: old, new_spore_id: next, expect_revision: 0, reason } }) },
   'myco_spores consolidate': { needs: async asked => ({ one: await note(asked), two: await note(asked) }), ask: (asked, { one, two }) => ({ args: { ...assigned(asked), source_spore_ids: [{ id: one, revision: 0 }, { id: two, revision: 0 }], consolidated_content: 'Two notes as one.', agent_line: LINE, observation_type: 'gotcha', reason } }) },
