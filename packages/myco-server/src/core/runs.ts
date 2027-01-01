@@ -229,7 +229,6 @@ export interface ClaimedRunRow {
   task: string;
   instruction: string | null;
   runContext: string | null;
-  dryRun: number;
 }
 
 /** A pulled run the claim creates: its identity, single-flight subject, built input and its stage's reassertion. */

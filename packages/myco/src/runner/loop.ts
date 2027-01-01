@@ -1,5 +1,4 @@
 import { AGENT_TEST_CAPABILITY, NAMED_LOGIN_CAPABILITY, RUNNER_SIGN_IN_CAPABILITY, type TestReport } from '@goondocks/myco-shared/agents-list';
-import { MYCO_TOKENS } from '@goondocks/myco-shared/secret-shapes';
 import { memberMask } from '../member/capture-mask.js';
 import { claimRefusal, runStatus, type FinishedRunStatus } from '@goondocks/myco-shared/vocabulary';
 import { abortable } from '@myco/utils/abortable.js';
@@ -14,7 +13,7 @@ import { runnerCheckIn } from '@goondocks/myco-shared/setup-guidance';
 import { featureAdvertised, FEATURES_HEADER } from '@goondocks/myco-shared/member-protocol';
 import { SERVER_SCHEMA_VERSION } from '@goondocks/myco-server/contract';
 import { runnerAheadWords, serverCommand, serverTarget } from '@goondocks/myco-shared/server-update';
-import { EFFORT_UNAPPLIED, EXECUTION_PROFILE_FEATURE, MODEL_CATALOG_FEATURE, PROFILE_OUTCOME_FEATURE, PROFILE_UNAPPLIED, parseProfileRefusal, profileSupported, type ExecutionProfile, type ProfileRefusal } from '@goondocks/myco-shared/execution-profile';
+import { EFFORT_UNAPPLIED, EXECUTION_PROFILE_FEATURE, MODEL_CATALOG_FEATURE, PROFILE_OUTCOME_FEATURE, PROFILE_UNAPPLIED, parseProfileRefusal, profileSupported, type ProfileRefusal } from '@goondocks/myco-shared/execution-profile';
 import type { RunDiagnosticCode } from '@goondocks/myco-shared/run-diagnostic';
 import { repositoryFailureForVersion, runErrorDiagnostic, parseHarnessStop, type HarnessStop, parseRepositoryFailure, budgetError, classifyDiagnostic, HARNESS_NO_ENDING_ERROR, harnessStoppedError, workerFailedError, workerStartError, type WorkerFailureCode, type WorkerStartCode } from '@goondocks/myco-shared/run-text';
 import { sumAttemptUsage, ExecutionAccounting } from './accounting.js';
@@ -56,7 +55,7 @@ import { RUNNER_REMOVED_CODE } from '@goondocks/myco-shared/member-protocol';
 import type { RunnerRefreshStatus } from './runner-rotation.js';
 import { classifyEventAnswer, rawAnswerOf, type RawAnswer } from '../member/transport.js';
 import { callOutcome, failedCallsNote, type RunEvent } from './events.js';
-import { KNOWLEDGE_REPOSITORY_TASKS, REPOSITORY_TASKS, REPOSITORY_PREPARATION_TIMEOUT_MS, knowledgeOnlyInstruction, parseRepositoryCheckoutSpec, REPOSITORY_FAILURE_FEATURE, LEGACY_REPOSITORY_FAILURE_FEATURE, LEGACY_REPOSITORY_PREPARATION_TIMEOUT_MS, REPOSITORY_DIGEST_TASKS, type RepositoryFailure, WORKER_CAPABILITIES, type RepositoryCheckoutSpec } from '@goondocks/myco-shared/repository';
+import { KNOWLEDGE_REPOSITORY_TASKS, REPOSITORY_TASKS, REPOSITORY_PREPARATION_TIMEOUT_MS, knowledgeOnlyInstruction, REPOSITORY_FAILURE_FEATURE, LEGACY_REPOSITORY_FAILURE_FEATURE, LEGACY_REPOSITORY_PREPARATION_TIMEOUT_MS, REPOSITORY_DIGEST_TASKS, type RepositoryFailure, WORKER_CAPABILITIES } from '@goondocks/myco-shared/repository';
 import { prepareWorkerCheckout, RepositoryAlreadyCurrent, revokeRepositoryToken } from './repository.js';
 import { holdWorkerInstance } from './instance.js';
 import { RepositoryCheckoutError, type RepositoryCheckout } from './repository-checkout.js';
@@ -67,32 +66,12 @@ import type { KeepAwake } from './keep-awake.js';
 import { StepLog } from './steps.js';
 import { claimedTestOf, runAgentTest, type ClaimedTest } from './agent-test.js';
 import type { RunLogin } from './events.js';
-import { namedLoginOf, resolveLogin, type NamedLogin } from './run-login.js';
+import { readClaimedRun, type NamedLogin, type ReadRun } from '@goondocks/myco-shared/claimed-run';
+import { resolveLogin } from './run-login.js';
 import { runnerLogins } from './runner-logins.js';
 import { LoginInUseError, offTurn, signInTurns, SIGN_IN_TURNS_DIRNAME, type OnTurn } from './sign-in-turns.js';
 import { runToolUse } from './tool-use.js';
 import { deliverStepOutbox, pendingStepOutboxes, removeEmptyOutbox, STEP_OUTBOX_DIRNAME, sweepStepOutbox, writeStepOutbox, type PageDelivery } from './step-outbox.js';
-
-/** What a claim answers: the run, the harness chosen for it, and what it runs under. */
-interface ClaimedRun {
-  repository?: RepositoryCheckoutSpec;
-  preparationTimeoutMs?: number;
-  projectId: string;
-  id: string;
-  task: string;
-  instruction: string | null;
-  /** The standing rules the Deployment handed beside the prompt, written as the run's instructions file; null where the prompt is the whole instruction. */
-  instructions: string | null;
-  harness: string;
-  runToken: string;
-  attemptId?: string;
-  credentialEnv: Record<string, string>;
-  /** The login the job runs on; absent where the claim names none. */
-  login?: NamedLogin;
-  profile?: ExecutionProfile;
-  /** The run's own budget, as the Deployment decided it. The worker records it; the Deployment enforces it through the sweep. */
-  timeoutSeconds: number;
-}
 
 export interface WorkerOptions {
   /** The selected reporting home; defaults to the configured member home. */
@@ -431,20 +410,6 @@ const RUN_CLEANUP_TIMEOUT_MS = STOP_GRACE_MS * 3;
 /** The largest delay represented by the runtime's signed 32-bit timer. */
 const MAX_TIMER_DELAY_MS = 2_147_483_647;
 
-const asRun = (value: unknown): ClaimedRun | null => {
-  if (value === null || typeof value !== 'object') return null;
-  const run = value as ClaimedRun;
-  const named = typeof run.id === 'string' && typeof run.task === 'string' && typeof run.harness === 'string' && typeof run.runToken === 'string' && MYCO_TOKENS.run.pattern.test(run.runToken);
-  if (!named || !(typeof run.instruction === 'string' || run.instruction === null)) return null;
-  let repository: RepositoryCheckoutSpec | undefined;
-  try { repository = run.repository === undefined ? undefined : parseRepositoryCheckoutSpec(run.repository); } catch { return null; }
-  let context: { preparationTimeoutMs?: unknown } = {};
-  try { if (typeof Reflect.get(value, 'runContext') === 'string') context = JSON.parse(Reflect.get(value, 'runContext')) ?? {}; } catch { /* An older claim can omit its context. */ }
-  const allowance = run.preparationTimeoutMs ?? context.preparationTimeoutMs;
-  if (allowance !== undefined && (typeof allowance !== 'number' || !Number.isSafeInteger(allowance) || allowance < 0)) return null;
-  return { ...run, login: namedLoginOf(run.login), preparationTimeoutMs: allowance as number | undefined, repository, instructions: typeof run.instructions === 'string' ? run.instructions : null };
-};
-
 interface AttemptLease {
   readonly runnerRemoved: boolean;
   readonly deadline: number;
@@ -457,7 +422,7 @@ interface AttemptLease {
 }
 
 /** Hold renewal and wake protection until the attempt's terminal request settles. */
-function holdAttemptLease(options: WorkerOptions, run: ClaimedRun, heartbeatMs: number, initialDeadline: number, wake: WakeWatch): AttemptLease {
+function holdAttemptLease(options: WorkerOptions, run: ReadRun, heartbeatMs: number, initialDeadline: number, wake: WakeWatch): AttemptLease {
   const clock = options.clock ?? Date.now;
   const stopping = new AbortController();
   const renewals = new AbortController();
@@ -500,7 +465,7 @@ function holdAttemptLease(options: WorkerOptions, run: ClaimedRun, heartbeatMs: 
     const sentAt = clock();
     const sequence = ++requestSequence;
     void post({ ...options, signal: within(renewals.signal, heartbeatMs) }, '/worker/lease', {
-      projectId: run.projectId, runId: run.id, ...(run.attemptId === undefined ? {} : { attemptId: run.attemptId }),
+      projectId: run.projectId, runId: run.id, attemptId: run.attemptId,
     }).then((answer) => {
       if (renewals.signal.aborted || sequence < acceptedSequence) return;
       if (answer === RUNNER_REMOVAL) { runnerRemoved = true; losing(); return; }
@@ -550,7 +515,7 @@ function holdAttemptLease(options: WorkerOptions, run: ClaimedRun, heartbeatMs: 
   };
 }
 
-function loginMissingForRun(code: RunDiagnosticCode | null, run: ClaimedRun): boolean {
+function loginMissingForRun(code: RunDiagnosticCode | null, run: ReadRun): boolean {
   return code === 'login_missing' || (code === 'invalid_key' && Object.keys(run.credentialEnv).length === 0);
 }
 
@@ -563,7 +528,7 @@ function loginMissingForRun(code: RunDiagnosticCode | null, run: ClaimedRun): bo
  * success.
  */
 async function drive(
-  options: WorkerOptions, run: ClaimedRun, login: RunLogin | undefined, lease: AttemptLease, wake: WakeWatch, features: { steps: boolean; repositoryFailure?: 1 | 2 }, recheckLogin?: () => Promise<boolean>,
+  options: WorkerOptions, run: ReadRun, login: RunLogin | undefined, lease: AttemptLease, wake: WakeWatch, features: { steps: boolean; repositoryFailure?: 1 | 2 }, recheckLogin?: () => Promise<boolean>,
 ): Promise<{ status: FinishedRunStatus; error: string | null; usage?: WorkerUsage | null; identity: ExecutionIdentity; refusal?: ProfileRefusal; repositoryFailure?: RepositoryFailure; harnessStop?: HarnessStop } | { status: 'lost'; error: null } | { status: 'settled'; error: null } | { status: 'stopped'; error: null }> {
   const clock = options.clock ?? Date.now;
   // A claim answered after its own lease ran out — its answer held up by a
@@ -647,7 +612,7 @@ async function drive(
   lease.yielding.addEventListener('abort', onYield, { once: true });
   const accounting = new ExecutionAccounting(named?.accounting.primarySources);
   // A Deployment that stores step logs is sent this attempt's; the log is kept from the harness's own events.
-  const stepLog = features.steps && run.attemptId !== undefined ? new StepLog(named, clock, runDiagnosticSecrets(options, run)) : null;
+  const stepLog = features.steps ? new StepLog(named, clock, runDiagnosticSecrets(options, run)) : null;
   let stream: AsyncIterator<RunEvent> | undefined;
   let checkout: RepositoryCheckout | undefined;
   let failure: { code: WorkerFailureCode; words: string; repositoryFailure?: RepositoryFailure; harnessStop?: HarnessStop } | null = null;
@@ -661,7 +626,7 @@ async function drive(
       preparing = true;
       try {
         checkout = await prepareWorkerCheckout(run.repository, scratchDir, stopping.signal, async (input, signal) => {
-          const answer = await postRepository({ ...options, signal }, { ...input, projectId: run.projectId, runId: run.id, ...(run.attemptId === undefined ? {} : { attemptId: run.attemptId }) });
+          const answer = await postRepository({ ...options, signal }, { ...input, projectId: run.projectId, runId: run.id, attemptId: run.attemptId });
           if (answer.kind !== 'answered') throw new Error(`Repository preparation failed: ${answer.detail}`);
           if (answer.body.held !== true) { lost = true; stopping.abort(); throw new Error('The repository lease is no longer held.'); }
           const repositoryFailure = parseRepositoryFailure(answer.body.repositoryFailure);
@@ -849,18 +814,18 @@ async function drive(
   return { status: 'failed', identity, usage, error, ...(refusal === null ? {} : { refusal }), ...(harnessStop === null ? {} : { harnessStop }) };
 }
 
-function runDiagnosticSecrets(options: WorkerOptions, run: ClaimedRun): string[] {
+function runDiagnosticSecrets(options: WorkerOptions, run: ReadRun): string[] {
   return [run.runToken, ...(typeof options.token === 'string' ? [options.token] : []), ...Object.values(run.credentialEnv)];
 }
 
 /** Keep what a harness or this worker said about a failed run on this machine; a log that cannot be written is said in the worker's log. */
-function keepRunDiagnostic(options: WorkerOptions, run: ClaimedRun, error: string, detail: string): void {
+function keepRunDiagnostic(options: WorkerOptions, run: ReadRun, error: string, detail: string): void {
   const root = options.diagnosticRoot;
   options.log(`run ${run.id} failed: ${error}${root === undefined ? '' : `; what was said is kept in ${root}`}`);
   keepDiagnosticWords(options, run, error, detail, runDiagnosticSecrets(options, run));
 }
 
-function keepDiagnosticWords(options: WorkerOptions, run: Pick<ClaimedRun, 'id' | 'harness'>, error: string, detail: string, secrets: string[], words = false): void {
+function keepDiagnosticWords(options: WorkerOptions, run: Pick<ReadRun, 'id' | 'harness'>, error: string, detail: string, secrets: string[], words = false): void {
   const root = options.diagnosticRoot;
   if (root === undefined) return;
   try {
@@ -892,11 +857,11 @@ function resolvedPath(dir: string): string {
   }
 }
 
-function keepStepLog(options: WorkerOptions, run: ClaimedRun, stepLog: StepLog, now: number): void {
+function keepStepLog(options: WorkerOptions, run: ReadRun, stepLog: StepLog, now: number): void {
   const { steps, overflow, unrecognized } = stepLog.result();
   try {
     writeStepOutbox(stepRootOf(options), {
-      serverUrl: options.serverUrl, projectId: run.projectId, runId: run.id, attemptId: run.attemptId!, createdAt: now, steps, overflow, unrecognized,
+      serverUrl: options.serverUrl, projectId: run.projectId, runId: run.id, attemptId: run.attemptId, createdAt: now, steps, overflow, unrecognized,
     });
   } catch (error) {
     options.log(`could not keep the step log of ${run.id}: ${error instanceof Error ? error.message : String(error)}`);
@@ -1255,11 +1220,12 @@ async function claimUntilStopped(options: WorkerOptions, wake: WakeWatch, admitI
         } else if (await runTest(test)) return { driven, refused: RUNNER_REMOVED_CODE };
         continue;
       }
-      const run = asRun(claim.run);
-      if (run === null) {
-        options.log('the Deployment answered a claim naming no run');
+      const read = readClaimedRun(claim.run);
+      if ('unreadable' in read) {
+        options.log(`the Deployment answered a claim whose ${read.unreadable} this runner can't read`);
         return { driven, refused: 'malformed_answer' };
       }
+      const { run } = read;
       if (answer.repositoryFailure !== 2) run.preparationTimeoutMs = LEGACY_REPOSITORY_PREPARATION_TIMEOUT_MS;
       options.log(`claimed ${run.id} (${run.task}) on ${run.harness}, budget ${run.timeoutSeconds}s`);
       // The cadence and the lease are the Deployment's, carried on the claim it answered.
@@ -1296,7 +1262,7 @@ async function claimUntilStopped(options: WorkerOptions, wake: WakeWatch, admitI
         }
         if (outcome.status !== 'lost' && outcome.status !== 'settled' && outcome.status !== 'stopped' && !lease.lost) {
           const { cacheCreation5mTokens: _five, cacheCreation1hTokens: _hour, ...legacyUsage } = outcome.usage ?? {};
-          const accounting: WorkerExecutionAccounting | { attemptId?: string; usage?: WorkerUsage | null } = run.attemptId === undefined ? {} : answer.accounting ? {
+          const accounting: WorkerExecutionAccounting | { attemptId: string; usage: WorkerUsage | null } = answer.accounting ? {
             attemptId: run.attemptId, usage: outcome.usage ?? null, accountingVersion: WORKER_ACCOUNTING_VERSION, identity: answer.profileOutcome ? outcome.identity : withoutProfileOutcome(outcome.identity),
           } : { attemptId: run.attemptId, usage: outcome.usage == null ? null : legacyUsage as WorkerUsage };
           const ended = await reportEnd(run, lease, new SerializedBody(JSON.stringify({ projectId: run.projectId, runId: run.id, status: outcome.status, error: outcome.error,
@@ -1347,7 +1313,7 @@ async function claimUntilStopped(options: WorkerOptions, wake: WakeWatch, admitI
   }
 
   /** Drive a run on the login it names, once it is its turn there. The run's budget starts with its turn; its lease is held through the wait. */
-  async function driveInTurn(attempt: WorkerOptions, run: ClaimedRun, lease: AttemptLease, features: Parameters<typeof drive>[5], recheckLogin: Parameters<typeof drive>[6]): ReturnType<typeof drive> {
+  async function driveInTurn(attempt: WorkerOptions, run: ReadRun, lease: AttemptLease, features: Parameters<typeof drive>[5], recheckLogin: Parameters<typeof drive>[6]): ReturnType<typeof drive> {
     const harness = harnessById(run.harness);
     // A harness this worker has no facts of is refused by `drive`, which says so.
     const resolved = harness === null ? { credentialEnv: run.credentialEnv, turnOn: null } : resolveLogin(harness, run.login, run.credentialEnv ?? {}, logins);
@@ -1372,7 +1338,7 @@ async function claimUntilStopped(options: WorkerOptions, wake: WakeWatch, admitI
   }
 
   /** Give back a job that has ended because this machine updates. The update waits no longer than one cadence for the answer. */
-  async function handBack(run: ClaimedRun): Promise<void> {
+  async function handBack(run: ReadRun): Promise<void> {
     const signal = within(options.signal, requestMs);
     let answer: WorkerAnswer;
     for (;;) {
@@ -1420,7 +1386,7 @@ async function claimUntilStopped(options: WorkerOptions, wake: WakeWatch, admitI
    * Deployment can no longer accept the report, and its sweep settles the run. A report not answered within the
    * request cadence is not sent again: the Deployment may hold it already. The loop claims nothing meanwhile.
    */
-  async function reportEnd(run: ClaimedRun, lease: AttemptLease, report: SerializedBody): Promise<WorkerAnswer> {
+  async function reportEnd(run: ReadRun, lease: AttemptLease, report: SerializedBody): Promise<WorkerAnswer> {
     const firstWait = Math.max(options.pollIdleMs, 1);
     for (let attempt = 0; ; attempt += 1) {
       const signal = within(options.signal, requestMs);

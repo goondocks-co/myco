@@ -35,6 +35,7 @@
     "./prompt-file-references": { "import": "./dist/prompt-file-references.js", "types": "./dist/prompt-file-references.d.ts" },
     "./prompt-text": { "import": "./dist/prompt-text.js", "types": "./dist/prompt-text.d.ts" },
     "./agents-list": { "import": "./dist/agents-list.js", "types": "./dist/agents-list.d.ts" },
+    "./claimed-run": { "import": "./dist/claimed-run.js", "types": "./dist/claimed-run.d.ts" },
     "./contract": {
       "import": "./dist/contract.js",
       "types": "./dist/contract.d.ts"
