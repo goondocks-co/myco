@@ -30,7 +30,7 @@ function standingOf({ root, rootKey: heldKey, serverUrl, from }: HeldJoin, membe
   const current = rootKeyFor(root, mycoHome), rootKey = rootKeysFor(root, mycoHome).includes(heldKey) ? current : heldKey;
   const leaves = autoJoinLeavesFor(rootKey, serverUrl, mycoHome);
   const connectTo = leaves.connectRoots[rootKey] ?? null;
-  const asked = askedAbout({ root, rootKey }, leaves, mycoHome) && !Object.hasOwn(leaves.dismissedRoots, awayKey(from!.remote!, memberId));
+  const asked = askedAbout({ root, rootKey }, leaves, mycoHome) && ![heldKey, awayKey(from!.remote!, memberId)].some((key) => Object.hasOwn(leaves.dismissedRoots, key));
   return { leaves, connectTo, left: leftForConnection(rootKey, mycoHome, connectTo), asked: asked && !decidedOtherwise(from, { serverUrl, projectId }, mycoHome) };
 }
 

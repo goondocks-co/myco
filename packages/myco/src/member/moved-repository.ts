@@ -106,7 +106,7 @@ function endBefore(root: string, entry: RegistryEntry | null, mycoHome: string, 
     clearPendingImport(key, mycoHome);
     endAutoJoinState(key, mycoHome);
   }
-  noteReplaced(root, now - 1, mycoHome);
+  noteReplaced(root, now - 1, mycoHome, decided);
   if (!decided) noteUndecided(root, mycoHome);
 }
 
@@ -204,8 +204,8 @@ function follow(root: string, mycoHome: string, now: number): 'followed' | 'busy
     // Asked before the note goes along with the repository.
     const met = vacant || returned ? null : foundAt(before, mycoHome);
     const there = readRegistryEntryResult(root, mycoHome), entry = there.status === 'present' ? there.entry : null;
-    // Another was there until now, also where this one is back: nothing kept or chosen for the folder is this one's.
-    if (!('here' in standing) && (returned || entry !== null || heldForEarlier(root, mycoHome))) endBefore(root, entry, mycoHome, now, true);
+    // Nothing kept or chosen for the folder until now is this one's, whatever was there.
+    if (!('here' in standing)) endBefore(root, entry, mycoHome, now, true);
     if ('entry' in standing) {
       writeRegistryEntry(standing.entry, { mycoHome, locked: true });
     } else {

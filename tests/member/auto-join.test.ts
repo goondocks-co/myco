@@ -500,19 +500,22 @@ describe('a clone outside the folders the machine captures', () => {
     expect([readRegistryEntry(root, mycoHome), held(), uncaptured()]).toMatchObject([null, [1], [{ label: 'work', reason: 'outside_folders' }]]);
   });
 
-  it('never joins a repository that was left, moved to a folder another one was chosen a Project for', async () => {
+  it.each(['held', 'over'])('never joins a repository that was left, moved to a folder another one was chosen a Project for, with what that one held %s', async (kept) => {
     const root = clone(), left = repository(path.join(base, 'tasks', 'other'), 'other', 'https://github.com/acme/other.git');
     await start(root, 'sess-a');
     await pass(Date.now() - 7 * 60 * 60_000);
     setting('capture.connect_roots', { [rootKeyFor(root, mycoHome)]: 'proj_1' });
     holds();
     markLeft(rootKeyFor(left, mycoHome), mycoHome, Date.now(), { repository: { root: left, serverUrl: SERVER_URL } });
+    if (kept === 'over') fs.rmSync(pendingDir(rootKeyFor(root, mycoHome), mycoHome, SERVER_URL), { recursive: true });
     fs.rmSync(root, { recursive: true });
     fs.renameSync(left, root);
-    await pass();
+    if (kept === 'held') await pass();
     await start(root, 'sess-b');
+    await pass();
+    await start(root, 'sess-c');
     await pass(later());
-    expect([sessions(), readRegistryEntry(root, mycoHome), held()]).toEqual([[{ id: 'sess-a', project: 'proj_1' }], null, []]);
+    expect([sessions(), readRegistryEntry(root, mycoHome), held()]).toEqual([kept === 'held' ? [{ id: 'sess-a', project: 'proj_1' }] : [], null, []]);
     expect((await join(['--root', root]))[0]).toMatchObject({ result: 'left' });
   });
 
