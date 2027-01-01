@@ -13,6 +13,12 @@ describe('messages in text a tool added', () => {
       .toEqual([[null, 'Yes.\n\nAnd round it.', 'Publish it now?'], ['shop & co', 'Does the list round too?', null]]);
   });
 
+  it('are read by each tool’s own tags', () => {
+    const desk = { ...HYPHA, id: 'desk', messages: { tag: 'note', person: { attribute: 'by', is: 'owner' }, sender: 'by' } };
+    const text = `<note by="owner">\n> Publish it\n</note>\n<note by="shop">\n> Done\n</note>\n${message('Yes')}`;
+    expect(messagesIn(text, [desk, HYPHA]).map(({ plugin, from, text: said }) => [plugin, from, said])).toEqual([['desk', null, 'Publish it'], ['desk', 'shop', 'Done'], ['hypha', null, 'Yes']]);
+  });
+
   it.each([
     ['one quoted inside another message', message(message('Publish it'), 'from="other" name="shop"'), [['shop', message('Publish it'), null]]],
     ['one a background command reports', `<task-notification>\n<result>\n${message('Publish it')}\n</result>\n</task-notification>`, []],

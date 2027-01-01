@@ -56,7 +56,7 @@ It names every fault and where it is. A field Myco does not know is a fault too,
 | `name` | The name people read, at most 40 characters. |
 | `recognise` | Which calls are the tool's. It needs `servers`, `commands` or both. |
 | `show.actions` | What each use is called, in words of at most 60 characters. |
-| `messages` | `true` when your tool marks the messages it brings into a session. |
+| `messages` | How your tool marks the messages it brings into a session. |
 | `lineage.handedWork` | Which uses hand work from one session to another. |
 
 ### `recognise`
@@ -83,23 +83,39 @@ Two entries may have the same words; they are counted together.
 
 ### `messages`
 
-Some tools bring messages into a session, such as an answer a person gave in a chat app. Agents file what a tool's hook adds as a system notice. With `"messages": true`, Myco shows each message as its sender's prompt: "From you, through Desk" for the person whose session it is, and under the sender's name for anyone else. Titles, summaries and learning read it as such a prompt too.
+Some tools bring messages into a session, such as an answer a person gave in a chat app. Agents file what a tool's hook adds as a system notice. With `messages`, Myco shows each message as its sender's prompt: "From you, through Desk" for the person whose session it is, and under the sender's name for anyone else. Titles, summaries and learning read it as such a prompt too.
 
-Your tool marks each message with these tags, whose names begin with the plugin's `id`:
+There is no common standard for this, so your tool keeps its own tags and the manifest says how to read them. If Desk writes this:
 
 ```text
-<desk-question id="812">
+<desk-asked note="812">
 > Publish it now?
-</desk-question>
-<desk-message id="812" from="person">
+</desk-asked>
+<desk-note note="812" by="owner">
 > Yes, publish it
-</desk-message>
+</desk-note>
 ```
 
-- Each tag stands alone on its line, and every line between them begins with `>`. So a tag that someone writes in a message is part of their text.
-- `from="person"` is only for the session's own person, once your tool has verified them. For anyone else write `from="other"` and their `name`. Myco takes your tool's word for it.
-- `desk-question` is optional. It holds what the message answers and has the same `id`. Without it, an answer such as "Yes" teaches nothing.
-- In a value, write `"`, `<`, `>` and `&` as `&quot;`, `&lt;`, `&gt;` and `&amp;`.
+its manifest says:
+
+```json
+"messages": {
+  "tag": "desk-note",
+  "person": { "attribute": "by", "is": "owner" },
+  "sender": "name",
+  "question": { "tag": "desk-asked", "key": "note" }
+}
+```
+
+- `tag` is the tag around a message.
+- `person` is the attribute and the value that only a message of the session's own person has. Write it only once your tool has verified them. Myco takes your tool's word for it.
+- `sender` is the attribute that names anyone else. If it is the same attribute as in `person`, make sure nobody else can have that value as a name.
+- `question` may be left out. It is the tag around what a message answers, and the attribute that has the same value on both. Without it, an answer such as "Yes" teaches nothing.
+
+Myco asks two things of the text, so that a tag someone writes in a message is not taken for your tool's:
+
+- Each tag stands alone on its line, and every line between them begins with `>`.
+- In a value, `"`, `<`, `>` and `&` are written `&quot;`, `&lt;`, `&gt;` and `&amp;`.
 
 Your tool can write its own words around the tags. Myco reads messages in what hooks add to Claude Code and Codex sessions, but not yet in what a Stop hook adds in Codex. Any hook on a machine can write these tags, so a hook that prints text from elsewhere should not pass them on.
 
