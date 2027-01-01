@@ -154,6 +154,18 @@ describe('plan curation', () => {
     expect({ status: reverted.status, resolution: reverted.resolution }).toEqual({ status: 'active', resolution: undefined });
   });
 
+  it('ends well when a member changes the status of a plan it had decided', async () => {
+    const r = await rig();
+    const run = await r.claimCuration();
+    for (const input of [{ plan_id: r.ids.replaced, decision: 'superseded', note: 'The second pass carries it on.', superseded_by: r.ids.successor },
+      { plan_id: r.ids.writer, decision: 'open', note: 'Still to do.' }, { plan_id: r.ids.idle, decision: 'open', note: 'Still to do.' }]) {
+      expect(await r.call(run.runToken, 'myco_run_plans', { op: 'resolve', ...input })).toMatchObject({ resolved: true });
+    }
+    expect(await r.call(r.member.token, 'myco_plans', { op: 'save', id: r.ids.replaced, status: 'completed', session_id: 'quiet', project: 'proj_1' })).toMatchObject({ ok: true });
+    expect(await r.call(run.runToken, 'myco_run', { op: 'report', action: 'curated', summary: 'One superseded, two open.', audit: RUN_AUDIT })).toMatchObject({ recorded: true });
+    expect(await r.end(run)).toMatchObject({ status: 'completed' });
+  });
+
   it('closes a run that recorded no decision as failed, and leaves every plan as it was', async () => {
     const r = await rig();
     const run = await r.claimCuration();

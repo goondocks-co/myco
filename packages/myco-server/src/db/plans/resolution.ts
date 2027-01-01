@@ -24,7 +24,7 @@ export const resolvedAtSql = (status: string, at: string): string => `CASE WHEN 
 
 /** What a person's or an agent's change of a plan's status leaves of its resolution: a past status is resolved at the edit, with nothing said about why; a live one is not. */
 export const statusEditSql = (status: string, at: string): readonly (readonly [column: string, value: string])[] =>
-  [['resolved_at', resolvedAtSql(status, at)], ['resolution_note', 'NULL'], ['superseded_by', 'NULL'], ['outcome_refs', 'NULL']];
+  [['resolved_at', resolvedAtSql(status, at)], ['resolution_note', 'NULL'], ['superseded_by', 'NULL'], ['outcome_refs', 'NULL'], ['curated_by_run', 'NULL']];
 
 /** Whether the plan aliased `p` is past and carries the instant it was resolved. */
 export const planResolvedSql = (p: string): string => `${p}.status IN (${PAST}) AND ${p}.resolved_at IS NOT NULL`;
