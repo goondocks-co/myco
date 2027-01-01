@@ -19,14 +19,17 @@ const asked = ({ text, through }: DocRecord): string => {
   return through?.question === undefined ? said : `${said}\n\n(This answers a question of the agent:)\n${through.question}`;
 };
 
+const saidBy = ({ origin, through }: DocRecord): { origin: string; from?: string } =>
+  ({ origin: typeof origin === 'string' && origin !== '' ? origin : 'user', ...(through?.from == null ? {} : { from: through.from }) });
+
 /** The turn a document's records describe; a plan appears as its latest appearance. */
 export function turnInput(turnKey: string, records: readonly DocRecord[]): TurnInput | null {
   const prompt = records.find((record) => record.k === 'prompt' && record.id === turnKey);
   if (prompt === undefined) return null;
   const s = (value: unknown): string => (typeof value === 'string' ? value : '');
   return {
-    turnKey, origin: s(prompt.origin) || 'user', prompt: asked(prompt),
-    steering: records.filter((r) => r.k === 'prompt' && r.id !== turnKey && r.claim !== 'context' && isInstructionOrigin(r.origin)).map((r) => ({ promptId: r.id, text: asked(r) })),
+    turnKey, ...saidBy(prompt), prompt: asked(prompt),
+    steering: records.filter((r) => r.k === 'prompt' && r.id !== turnKey && r.claim !== 'context' && isInstructionOrigin(r.origin)).map((r) => ({ promptId: r.id, text: asked(r), ...saidBy(r) })),
     replies: records.filter((r) => r.k === 'reply').map((r) => ({ responseId: r.id, text: s(r.text) })),
     tools: records.filter((r) => r.k === 'tool').map((r) => ({
       toolCallId: r.id, nested: r.nested === true, toolName: s(r.tool_name), input: typeof r.input === 'string' ? r.input : null,
@@ -57,6 +60,7 @@ export async function documentTurn(env: ContentStore, projectId: string, session
   const last = head.more ? await doc.lastPage(turnKey) : null;
   const tail = last === null ? [] : (await doc.ownerPages(turnKey, last, 1)).pages;
   const input = turnInput(turnKey, [...head.pages, ...tail].flatMap((page) => page.records));
+  if (input !== null && await doc.openedByAnother() === turnKey) input.origin = 'agent_dispatch';
   const pages = [...head.pages, ...tail];
   return input === null ? null : { input, bytes: pages.flatMap(page => page.records).reduce((sum, record) => sum + sourceBytes(record), 0), complete: (!head.more || last === head.pages.length)
     && pages.every(page => !page.skippedRecords && page.records.every(record => Object.keys(record.bodies ?? {}).length === 0)) };

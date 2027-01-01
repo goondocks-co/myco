@@ -10,6 +10,7 @@ import type { ContentStore } from '../core/adapters.js';
 import { toolInputPreview } from '../core/tool-input.js';
 import type { DocRecord, Page, UnknownRecord } from './document.js';
 import { liveChunk, liveDocumentGeneration, ownerLastPage, ownerPageRows, pageChunksAfter, pageChunksBefore } from '../db/documents/live-document.js';
+import { turnOpenedByAnother } from '../db/documents/turn-origin.js';
 import { DocumentObjectMissing, readBodyChunk, readStoredChunk, readablePage, type ChunkRow } from './document-reader.js';
 import { readStoredRange } from '../core/stored-object.js';
 
@@ -37,6 +38,7 @@ export class SessionDocument {
   /** Blob GETs this request made. */
   gets = 0;
   private readonly chunks = new Map<number, Promise<LocatedPage[]>>();
+  private opened: Promise<string | null> | undefined;
 
   private constructor(private readonly env: ContentStore, readonly projectId: string, readonly sessionId: string, readonly generation: number) {}
 
@@ -46,6 +48,11 @@ export class SessionDocument {
   static async open(env: ContentStore, projectId: string, sessionId: string): Promise<SessionDocument | null> {
     const generation = await liveDocumentGeneration(env.db, projectId, sessionId);
     return generation === null ? null : new SessionDocument(env, projectId, sessionId, generation);
+  }
+
+  /** The opening turn when another session's words opened this one, else null. */
+  openedByAnother(): Promise<string | null> {
+    return this.opened ??= turnOpenedByAnother(this.env.db, this.ref);
   }
 
   private pagesIn(row: ChunkRow): Promise<LocatedPage[]> {

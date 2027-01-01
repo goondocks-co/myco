@@ -46,6 +46,7 @@ describe('a message through a plugin’s tool', () => {
     expect((await get('?filter=hypha&order=asc')).rows.map(({ preview }: any) => preview)).toEqual(['Yes', 'Round it too', 'Does the list round?']);
     expect((await turn(yes!.promptId)).prompt).toMatchObject({ text: 'Yes', origin: 'user', through: { plugin: 'hypha', from: null, question: 'Publish it now?' } });
     expect((await turn(shop!.promptId)).prompt).toMatchObject({ text: 'Does the list round?', through: { plugin: 'hypha', from: 'shop' } });
+    expect(await learns(shop!.promptId)).toMatchObject({ origin: 'agent_dispatch', from: 'shop' });
     // A bare "Yes" says nothing by itself; with its question it is a decision to learn from.
     const input = await learns(yes!.promptId);
     expect([triageTurn(input), trimTurn(input).text.includes('Publish it now?')]).toEqual([null, true]);
@@ -59,7 +60,9 @@ describe('a message through a plugin’s tool', () => {
     const { prompt, children } = await turn(own[0]!.promptId);
     expect([prompt, ...children.map(({ prompt }: any) => prompt)].map(({ text, origin, through }) => [text, origin, through.from, through.question]))
       .toEqual([['Yes', 'user', null, 'Publish it now?'], ['The list is done', 'agent_dispatch', 'shop', undefined], ['Totals too', 'agent_dispatch', 'till', undefined], ['And tag it', 'user', null, undefined]]);
-    expect((await learns(own[0]!.promptId)).steering.map(({ text }) => text)).toEqual(['The list is done', 'Totals too', 'And tag it']);
+    const learned = await learns(own[0]!.promptId);
+    expect(learned.steering.map(({ text, origin, from }) => [text, origin, from])).toEqual([['The list is done', 'agent_dispatch', 'shop'], ['Totals too', 'agent_dispatch', 'till'], ['And tag it', 'user', undefined]]);
+    expect(trimTurn(learned).text).toMatch(/shop\)?:\nThe list is done/);
 
     const bare = await read('claude-code', lines, []);
     expect(bare.all.map(({ origin }) => origin)).toEqual(['system']);
