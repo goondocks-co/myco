@@ -400,8 +400,8 @@ test.describe('Sessions', () => {
         await expect(page).toHaveURL(/\?tab=activity$/);
         const list = page.getByRole('list', { name: 'Agent activity' });
         const events = list.getByRole('listitem');
-        await expect(events).toHaveCount(3);
-        await expect(events.filter({ hasText: 'Started by this session' })).toHaveCount(3);
+        await expect(events).toHaveCount(4);
+        await expect(events.filter({ hasText: 'Started by this session' })).toHaveCount(4);
         await expect(page.getByRole('searchbox')).toHaveCount(0);
         await expect(page.getByRole('combobox')).toHaveCount(0);
         await capture('session-activity-children');

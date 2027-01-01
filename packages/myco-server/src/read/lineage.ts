@@ -27,7 +27,7 @@ export const FAMILY_PAGE_DEFAULT = 50;
 export const FAMILY_THREADS_SHOWN = 20;
 
 export interface FamilyRequest {
-  /** Whose children to list: the anchor (default), a session on its chain, or the session it continues. */
+  /** Whose children to list: the anchor (default), a session on its chain, or the session it continues; the nearest by that id. */
   of?: string;
   limit?: number;
   cursor?: string;
@@ -81,17 +81,19 @@ function decodeFamilyCursor(cursor: string, projectId: string, anchor: string, o
 const followedOf = (row: FamilySessionRow): FamilyRelation | null =>
   row.started_by_recorded === 1 ? 'started_by' : row.continues_recorded === 1 ? 'continues' : null;
 
+const keyOf = (row: FamilySessionRow): string => rowKey(row.project_id, row.session_id);
+
 /** The anchor and the sessions above it, nearest first, with what the viewer's other Projects answered for each on the way. */
 interface Chain { rows: FamilyChainRow[]; starter: (row: FamilySessionRow) => Elsewhere; end: FamilyChainEnd; endRelation: FamilyRelation | null }
 
 /**
  * Walks up from the anchor: inside a Project in one statement, and on in another where the lead is the one session by its
- * id there. An id stands once in a chain, so a lead whose id is already on it ends the walk, wherever it is.
+ * id there. A session stands once in a chain, so a lead already on it ends the walk; the same id in another Project is another session.
  */
 async function chainOf(db: RelationalStore, viewer: AdmittedProjects, project: string, session: string, quiet: number | null): Promise<Chain | null> {
   const rows = await familyChain(db, project, session, quiet);
   if (rows.length === 0) return null;
-  const held = new Set(rows.map((row) => row.session_id)), answers = new Map<FamilySessionRow, Elsewhere>();
+  const held = new Set(rows.map(keyOf)), answers = new Map<FamilySessionRow, Elsewhere>();
   const starter = (row: FamilySessionRow) => answers.get(row) ?? {};
   for (;;) {
     const top = rows.at(-1)!, asked = rows.filter((row) => !answers.has(row));
@@ -101,15 +103,15 @@ async function chainOf(db: RelationalStore, viewer: AdmittedProjects, project: s
     const end = (why: FamilyChainEnd): Chain => ({ rows, starter, end: why, endRelation });
     if (lead === null) return end('root');
     if (lead.outside) return end('outside');
-    if (held.has(lead.sessionId)) return end('loop');
+    if (held.has(rowKey(lead.projectId, lead.sessionId))) return end('loop');
     // A live lead in the same Project that the walk did not take is past its bound.
     const room = FAMILY_CHAIN_DEPTH - (rows.length - 1);
     if (room <= 0 || lead.projectId === top.project_id) return end('depth');
     const above = await familyChain(db, lead.projectId, lead.sessionId, quiet);
-    if (above.length === 0) { answers.set(top, {}); return end('outside'); }
+    if (above.length === 0) { answers.set(top, { ...starter(top), [endRelation!]: undefined }); return end('outside'); }
     for (const row of above.slice(0, room)) {
-      if (held.has(row.session_id)) break;
-      held.add(row.session_id);
+      if (held.has(keyOf(row))) break;
+      held.add(keyOf(row));
       rows.push({ ...row, depth: rows.length, relation: row.relation ?? endRelation });
     }
   }
@@ -126,14 +128,15 @@ export async function sessionFamily({ db, mask: openMask }: MaskedSource, scope:
   const chain = await chainOf(db, viewer, scope.projectId, sessionId, request.quietBefore);
   if (chain === null) return 'not_found';
   const [anchor, ...above] = chain.rows as [FamilyChainRow, ...FamilyChainRow[]];
-  const held = new Map<string, FamilySessionRow>(chain.rows.map((row) => [row.session_id, row]));
+  const held = new Map<string, FamilySessionRow>(chain.rows.map((row) => [keyOf(row), row]));
   // A session started by one and continuing another: the chain follows its launcher, and the session it continues is
   // read beside it, one row by key.
   const own = relationsOf(anchor, scope.projectId, chain.starter(anchor)), { continues } = own;
-  const beside = own.startedBy !== null && continues !== null && !continues.outside && !held.has(continues.sessionId) ? continues : null;
+  const beside = own.startedBy !== null && continues !== null && !continues.outside && !held.has(rowKey(continues.projectId, continues.sessionId)) ? continues : null;
   const continuedRow = beside === null ? null : await familySession(db, beside.projectId, beside.sessionId, request.quietBefore);
-  if (continuedRow !== null) held.set(continuedRow.session_id, continuedRow);
-  const of = request.of ?? sessionId, parent = held.get(of);
+  if (continuedRow !== null) held.set(keyOf(continuedRow), continuedRow);
+  // Two sessions of one family may share an id, each in its own Project: the nearest is meant.
+  const of = request.of ?? sessionId, parent = [...held.values()].find((row) => row.session_id === of);
   if (parent === undefined) return 'of_not_in_family';
   const from = request.cursor === undefined ? null : decodeFamilyCursor(request.cursor, scope.projectId, sessionId, of);
   if (request.cursor !== undefined && from === null) return 'invalid_cursor';
@@ -142,12 +145,12 @@ export async function sessionFamily({ db, mask: openMask }: MaskedSource, scope:
   const read = await familyChildren(db, viewer, { project: parent.project_id, parent: of, quiet: request.quietBefore, limit: limit + 1, from });
   // One child named by both relations is listed once, as started.
   const distinct = new Map<string, FamilyChildRow>();
-  for (const row of read.sort(byStart)) { const key = rowKey(row.project_id, row.session_id); if (!distinct.has(key)) distinct.set(key, row); }
+  for (const row of read.sort(byStart)) { const key = keyOf(row); if (!distinct.has(key)) distinct.set(key, row); }
   const ordered = [...distinct.values()];
   const window = ordered.slice(0, limit);
   const more = ordered.length > limit;
   const last = window.at(-1);
-  const shown = window.filter((row) => held.get(row.session_id)?.project_id !== row.project_id), unasked: FamilySessionRow[] = [...shown, ...(continuedRow === null ? [] : [continuedRow])];
+  const shown = window.filter((row) => !held.has(keyOf(row))), unasked: FamilySessionRow[] = [...shown, ...(continuedRow === null ? [] : [continuedRow])];
   const [found, names] = await Promise.all([
     elsewhereFor(db, viewer, unasked, (row) => row.project_id),
     projectNames(db, [...held.values(), ...shown].map((row) => row.project_id).filter((project) => project !== scope.projectId)),

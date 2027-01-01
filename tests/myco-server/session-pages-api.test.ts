@@ -209,6 +209,22 @@ describe('a session\'s family', () => {
     expect(seen.activity.find((one: { id: string }) => one.id === 'worker').summary).toBe('Launched by Lead in 2');
   });
 
+  it('tells two sessions of one family apart where they share an id in two Projects', async () => {
+    const { add, reader } = await family();
+    const both = await reader('proj_1', 'proj_2');
+    const read = async (id: string, query = '') => await both.get(`/api/projects/proj_1/sessions/${id}/family${query}`) as SessionFamily;
+    const where = ({ session }: { session: { projectId: string; sessionId: string } }) => `${session.projectId}/${session.sessionId}`;
+    add('proj_2', 'same', 0); add('proj_2', 'between', 1, { launch: 'same' }); add('proj_1', 'same', 2, { launch: 'between' });
+    const same = await read('same');
+    expect([same.chain.map(where), same.chainEnd]).toEqual([['proj_2/between', 'proj_2/same'], 'root']);
+    // Started from a chain that holds the id of the session it continues.
+    add('proj_1', 'anchor', 3, { launch: 'between', continues: 'same' });
+    add('proj_1', 'after', 4, { continues: 'same' });
+    const anchor = await read('anchor');
+    expect([anchor.chain.map(where), anchor.continued && where({ session: anchor.continued })]).toEqual([['proj_2/between', 'proj_2/same'], 'proj_1/same']);
+    expect((await read('same', '?of=same')).children.map(where)).toEqual(['proj_1/anchor', 'proj_1/after']);
+  });
+
   it('guesses between no two Projects a reader is in, and follows a start that arrives late', async () => {
     const { add, sqlite, db, reader } = await family();
     await seedProjects(db, 'proj_3');
