@@ -143,7 +143,7 @@ export function AgentDialog({ task, list, works, changes, onClose }: Props) {
   const toLogin = () => { setTest(null); setChoice(null); setValue(''); setError(null); setStep('login'); };
 
   return (
-    <Dialog open onOpenChange={(open) => { if (!open && !changes.pending) onClose(); }}>
+    <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
       <DialogContent ref={content} title={title} className="max-w-narrow" data-agent-dialog={step}>
         {step === 'agent' && <>
           <ChoiceGroup legend="Which agent?">
@@ -188,7 +188,7 @@ export function AgentDialog({ task, list, works, changes, onClose }: Props) {
             </div>
           )}
           {error !== null && <p role="alert" className="t-small text-bad">{error}</p>}
-          <DialogFooter>
+          <DialogFooter busy={starting.pending}>
             {task.mode === 'add' ? <Button variant="ghost" onClick={() => { setStep('agent'); setChoice(null); setValue(''); setError(null); }}>Back</Button> : <Button variant="ghost" onClick={onClose}>Cancel</Button>}
             <Button type="submit" variant="primary" pending={starting.pending} disabled={choice === null || (choice.paste !== undefined && value.trim() === '')}>Test it</Button>
           </DialogFooter>
@@ -212,7 +212,7 @@ export function AgentDialog({ task, list, works, changes, onClose }: Props) {
             {`An API key is billed for use. When work reaches it, on ${listed(runners.map((runner) => runner.name))}, it costs money without asking again.`}
           </p>}
           {error !== null && <p role="alert" className="t-small text-bad">{error}</p>}
-          <DialogFooter>
+          <DialogFooter busy={starting.pending || changes.pending}>
             {!(worked && tried === null) && <Button variant="ghost" disabled={changes.pending} onClick={onClose}>Cancel</Button>}
             {problem !== null && !problem.login && retry !== null && <Button onClick={() => { setTest(null); retry(); }} pending={starting.pending}>Test again</Button>}
             {problem !== null && <Button variant="primary" onClick={toLogin}>{task.mode === 'test' ? 'Give it a new login' : 'Try another login'}</Button>}

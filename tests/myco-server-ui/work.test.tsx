@@ -100,4 +100,12 @@ describe('Myco’s work', () => {
     await waitFor(() => expect(map.textContent).toContain('Couldn’t read code map updates.'));
     expect(within(map).getByRole('button', { name: 'Retry' })).toBeTruthy();
   });
+
+  it('says a run’s spores and sessions could not be read, rather than showing none', async () => {
+    const unavailable = () => new Response('unavailable', { status: 503 });
+    server({ ...week(), '/api/spores': unavailable, [`/api/projects/${P}/sessions/${S1}`]: unavailable, [`/api/projects/${P}/sessions/${S2}`]: unavailable });
+    mount(`/p/${P}/work`);
+    await waitFor(() => expect(within(card('learn')).getByRole('alert')).toBeTruthy());
+    await waitFor(() => expect(within(card('title')).getByRole('alert')).toBeTruthy());
+  });
 });

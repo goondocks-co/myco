@@ -39,7 +39,7 @@ function AddBody({ target, onClose }: { target: AddTarget; onClose: () => void }
           </>
         )}
       {add.error !== null && <p role="alert" className="t-small text-bad">{addRefusalText(add.error)}</p>}
-      <DialogFooter>
+      <DialogFooter busy={add.isPending}>
         <Button variant="ghost" onClick={onClose}>Cancel</Button>
         <Button variant="primary" disabled={person === undefined || project === undefined} pending={add.isPending}
           onClick={() => { if (person && project) add.mutate({ memberId: person.value, projectId: project.value }, { onSuccess: onClose }); }}>Add</Button>

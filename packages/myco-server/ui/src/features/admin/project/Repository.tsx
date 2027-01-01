@@ -227,7 +227,7 @@ function RepositoryForm({ projectId, connection: shown, onClose }: { projectId: 
       <label htmlFor="repository-branch" className="t-small text-muted">Branch</label>
       <Input id="repository-branch" value={branch} onChange={(e) => setBranch(e.target.value)} placeholder={chosen?.defaultBranch ?? 'main'} />
       {actions.save.error && <p role="alert" className="t-small text-bad">{settingsRefusalText(actions.save.error)}</p>}
-      <DialogFooter>
+      <DialogFooter busy={actions.save.isPending}>
         <Button variant="ghost" onClick={onClose}>Cancel</Button>
         <Button type="submit" variant="primary" disabled={chosenInstallation === null || repositoryId === null} pending={actions.save.isPending}>Save repository</Button>
       </DialogFooter>

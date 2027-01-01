@@ -32,7 +32,7 @@ export function KeyForm({ name, onDone, onCancel }: { name: string; onDone: () =
       <Input type="password" autoComplete="off" aria-label={keyLabel(name)} value={draft} onChange={(e) => setDraft(e.target.value)} />
       {!allowed.allowed && <p className="t-small text-muted">{allowed.reason ?? 'Only an admin can store keys.'}</p>}
       {error !== null && <p role="alert" className="t-small text-bad">{error}</p>}
-      <DialogFooter>
+      <DialogFooter busy={actions.setSecret.isPending}>
         <Button variant="ghost" onClick={() => close(onCancel)}>Cancel</Button>
         <Button type="submit" variant="primary" disabled={draft.length === 0 || !allowed.allowed} pending={actions.setSecret.isPending}>Save key</Button>
       </DialogFooter>

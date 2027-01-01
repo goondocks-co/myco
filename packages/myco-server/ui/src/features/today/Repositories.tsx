@@ -335,7 +335,7 @@ function ConnectBody({ item, projects, onClose, onConnected }: {
           <Select label="Project" value={choice} onValueChange={setChoice} options={options} placeholder="Choose a project" />
         </div>
         {connect.error !== null && <p role="alert" className="t-small text-bad">{refusalWords(connect.error)}</p>}
-        <DialogFooter>
+        <DialogFooter busy={connect.isPending}>
           <Button variant="ghost" onClick={onClose}>Cancel</Button>
           <Button type="submit" variant="primary" pending={connect.isPending} disabled={choice === ''}>Connect repository</Button>
         </DialogFooter>

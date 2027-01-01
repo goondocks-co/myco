@@ -78,7 +78,7 @@ function RenameBody({ target, onClose, words, pending, error, reset, save }: { t
         />
         {shown !== null && <p role="alert" className="t-small text-bad">{shown}</p>}
         {error != null && <p role="alert" className="t-small text-bad">{renameRefusalWords(error, words.gone)}</p>}
-        <DialogFooter>
+        <DialogFooter busy={pending}>
           <Button variant="ghost" onClick={onClose}>Cancel</Button>
           <Button type="submit" variant="primary" disabled={problem !== null || unchanged} pending={pending}>{`${target.named ? 'Rename' : 'Name'} ${words.noun}`}</Button>
         </DialogFooter>

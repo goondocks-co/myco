@@ -183,7 +183,7 @@ function Confirm({ projectId, task, onOpenChange, admin, now, onStarted }: RunTa
             )}</p>}
           </>
         )}
-        <DialogFooter>
+        <DialogFooter busy={dispatch.isPending}>
           <Button variant="ghost" onClick={() => close(false)} disabled={dispatch.isPending}>{offCapability === null ? 'Cancel' : 'Close'}</Button>
           {offCapability === null && (
             <Button
