@@ -40,6 +40,10 @@ import { run as runMemberCli } from '@myco/cli/member.js';
 import { run as logout } from '@myco/cli/logout.js';
 import { memberRig, tempMycoHome, TEST_MACHINE_ID, TEST_PROJECT_ID, type MemberRig } from './helpers/server.js';
 import { addPlugins, HYPHA } from '../helpers/plugins.js';
+import { envelope, memberPost, publishFixture, uuid } from '../myco-server/helpers/fixtures.js';
+import { asOwner, OWNER_ENV } from '../myco-server/helpers/owner.js';
+import type { SessionFamily } from '@goondocks/myco-shared/session-family';
+import worker from '@myco-server-worker/index.js';
 import { recordingFetch, runHelperHere, runHookWithHookRows as runHook } from './helpers/hooks.js';
 
 const SERVER_URL = 'https://member-test.invalid';
@@ -341,7 +345,14 @@ describe('myco member auto-join', () => {
     await addPlugins(rig.env.db, HYPHA);
     await begin(2);
     await begin(3);
-    expect(rig.env.sqlite.query(`SELECT session_id, kind, exchange FROM session_evidence`).all()).toEqual([{ session_id: 'sess-t3', kind: 'took_work', exchange: `${work}3` }]);
+    const uid = `${work}3`, now = Date.now();
+    for (const event of [
+      { eventId: uuid(1), sessionId: 'lead', kind: 'session.start', createdAt: now, payload: { agent: 'claude-code', startedAt: now } },
+      { eventId: uuid(2), sessionId: 'lead', kind: 'tool.use', createdAt: now, payload: { toolCallId: uuid(3), toolName: 'mcp__hypha__create_task', input: {}, output: JSON.stringify({ task: { uid } }), success: true } },
+    ]) expect(await (await rig.fetch(memberPost(rig.token, envelope(event)))).json()).toMatchObject({ persisted: true });
+    await publishFixture(rig.env, now);
+    const family = await (await worker.fetch(await asOwner(rig.env.db, `/api/projects/${TEST_PROJECT_ID}/sessions/lead/family`), { ...rig.env.env, ...OWNER_ENV })).json() as SessionFamily;
+    expect(family.workedWith?.rows.map(({ session }) => session.sessionId)).toEqual(['sess-t3']);
   });
 
   it('does not create a project for a member while the Deployment keeps creation with admins, and says so', async () => {
