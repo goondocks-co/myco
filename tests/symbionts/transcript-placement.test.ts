@@ -89,7 +89,7 @@ describe('placing a transcript', () => {
 });
 
 describe('what the transcript import leaves out', () => {
-  it('drops the sub-agent threads and exec runs live capture drops', () => {
+  it('takes a run without a terminal, and leaves out a sub-agent\'s thread as live capture does', () => {
     const base = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'myco-drop-')));
     const root = path.join(base, 'repo');
     fs.mkdirSync(root, { recursive: true });
@@ -105,8 +105,8 @@ describe('what the transcript import leaves out', () => {
       const old = new Date(Date.now() - 60 * 60_000);
       for (const f of files) fs.utimesSync(f, old, old);
       const collected = collectCandidates(['codex'], [root], 'machine_1', path.join(base, 'myco-home'), Date.now());
-      expect(collected.dropped).toBe(2);
-      expect(collected.candidates.map((c) => c.filePath)).toEqual([files[0]]);
+      expect(collected.dropped).toBe(1);
+      expect(collected.candidates.map((c) => c.filePath).sort()).toEqual([files[0], files[2]].sort());
     } finally {
       if (held === undefined) delete process.env.HOME; else process.env.HOME = held;
     }

@@ -113,8 +113,8 @@ describe('member hooks through the worker: claude-code, transcript-first', () =>
   });
 
   it('a session-start drop rule and a user-prompt drop rule emit nothing and dial nothing', async () => {
-    const tx = transcript([{ type: 'user', entrypoint: 'sdk-py', message: { role: 'user', content: 'x' } }]);
-    const ss = await run('session-start', { transcript_path: tx });
+    const tx = transcript([{ type: 'session_meta', payload: { id: session, source: { subagent: { thread_spawn: { parent_thread_id: 'lead' } } } } }]);
+    const ss = await run('session-start', { transcript_path: tx }, undefined, 'codex');
     expect(ss.stderr).toContain('session-start: dropped');
     expect(dialled()).toEqual([]);
     expect(rig.rows('events')).toBe(0);
@@ -284,11 +284,13 @@ describe('member hooks through the worker: retention and plan files', () => {
 });
 
 describe('member hooks through the worker: codex', () => {
-  it('registers, injects and ships the rollout as the delta; the parse writes the prompt, the reply and the call the rollout holds', async () => {
+  it.each(['cli', 'exec'])('registers, injects and ships the rollout of a run started as %s as the delta; the parse writes the prompt, the reply and the call the rollout holds', async (source) => {
     const tx = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'myco-member-codex-')), `rollout-2026-09-01T10-00-00-${session}.jsonl`);
     // A rollout opens each turn with its `turn_context`, which a transcript pinned to Codex's turn key names prompts by.
     const [header, ...rest] = fs.readFileSync(path.join(FIXTURES, 'codex-parse-basic.jsonl'), 'utf8').split('\n');
-    fs.writeFileSync(tx, [header, JSON.stringify({ type: 'turn_context', timestamp: '2026-09-01T10:00:00Z', payload: { turn_id: 'turn-1' } }), ...rest].join('\n'));
+    const meta = JSON.parse(header!) as { payload: Record<string, unknown> };
+    const opened = { ...meta, payload: { ...meta.payload, source, originator: `codex_${source}` } };
+    fs.writeFileSync(tx, [JSON.stringify(opened), JSON.stringify({ type: 'turn_context', timestamp: '2026-09-01T10:00:00Z', payload: { turn_id: 'turn-1' } }), ...rest].join('\n'));
     fs.appendFileSync(tx, '\n{"type":"event_msg","payload":{"type":"task_complete","turn_id":"turn-1"}}\n');
     await run('session-start', { hook_event_name: 'SessionStart', transcript_path: tx, cwd: '/repo' }, undefined, 'codex');
     const ups = await run('user-prompt-submit', { hook_event_name: 'UserPromptSubmit', transcript_path: tx, prompt: 'summarise the ingest path', cwd: '/repo' }, undefined, 'codex');
