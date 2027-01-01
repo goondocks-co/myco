@@ -63,7 +63,7 @@ describe('a worker driving a harness that fails', () => {
       if (url.endsWith('/worker/claim')) {
         return Response.json({
           persisted: true, claimed: true, heartbeatMs: 60_000,
-          run: { projectId: 'proj_1', id: 'run_said', attemptId: 'attempt_said', task: 'title-summary', instruction: 'do it', harness: 'claude-code', runToken: MYCO_TOKENS.run.format('tok_run'.padEnd(43, 'x')), credentialEnv: { ANTHROPIC_API_KEY: credential }, profile: STUB_PROFILE, timeoutSeconds: 300 },
+          run: { projectId: 'proj_1', id: 'run_said', attemptId: 'attempt_said', task: 'title-summary', instruction: 'do it', instructions: null, harness: 'claude-code', runToken: MYCO_TOKENS.run.format('tok_run'.padEnd(43, 'x')), credentialEnv: { ANTHROPIC_API_KEY: credential }, profile: STUB_PROFILE, timeoutSeconds: 300 },
         });
       }
       if (url.endsWith('/worker/end')) { ends.push(JSON.parse(String(init?.body)) as Record<string, unknown>); return Response.json({ persisted: true, ended: true }); }
@@ -132,7 +132,7 @@ describe('first Claude Code login recovery', () => {
         if (url.endsWith('/worker/claim')) {
           claims++;
           return Response.json({ persisted: true, claimed: true, heartbeatMs: 60_000,
-            run: { id: `run_${claims}`, attemptId: `attempt_${claims}`, projectId: 'proj_1', task: 'title-summary', instruction: 'do it', harness: 'claude-code', runToken: MYCO_TOKENS.run.format('tok_run'.padEnd(43, 'x')),
+            run: { id: `run_${claims}`, attemptId: `attempt_${claims}`, projectId: 'proj_1', task: 'title-summary', instruction: 'do it', instructions: null, harness: 'claude-code', runToken: MYCO_TOKENS.run.format('tok_run'.padEnd(43, 'x')),
               credentialEnv: {}, profile: STUB_PROFILE, timeoutSeconds: 60 },
           });
         }

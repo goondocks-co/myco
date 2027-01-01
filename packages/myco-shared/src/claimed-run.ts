@@ -1,71 +1,72 @@
-/** A job as a claim answers it: what the server hands a runner, written once for both, and how the runner reads it. */
+/** A job as a claim answers it, defined once: the exact shape a server sends, and the tolerant one a runner reads. */
+import * as z from 'zod/mini';
 import { LOGIN_KINDS, type JobLogin } from './agents-list.js';
-import type { ExecutionProfile } from './execution-profile.js';
-import { parseRepositoryCheckoutSpec, type RepositoryCheckoutSpec } from './repository.js';
+import type { Decoded } from './contract.js';
+import { REASONING_TIERS } from './execution-profile.js';
+import { parseRepositoryCheckoutSpec } from './repository.js';
 import { MYCO_TOKENS } from './secret-shapes.js';
-
-export interface ClaimedRun {
-  projectId: string;
-  id: string;
-  task: string;
-  instruction: string | null;
-  /** The standing rules the runner writes as the run's instructions file; null where the prompt is the whole instruction. */
-  instructions: string | null;
-  harness: string;
-  profile: ExecutionProfile;
-  runToken: string;
-  attemptId: string;
-  credentialEnv: Record<string, string>;
-  /** The login the job runs on, for a runner that uses the one a job names. */
-  login?: JobLogin;
-  /** The source the runner lays out beside the run, and how long that may take. */
-  repository?: RepositoryCheckoutSpec;
-  preparationTimeoutMs?: number;
-  /** The run's own budget, as the server decided it. The runner keeps to it; the server enforces it. */
-  timeoutSeconds: number;
-  leaseExpiresAt: number;
-}
 
 /** What a claim names: a login, none, or one this runner can't read. */
 export type NamedLogin = JobLogin | 'unreadable' | undefined;
 
+const text = z.string().check(z.minLength(1));
+const loginOf = (object: typeof z.object | typeof z.strictObject) => object({ id: text, kind: z.enum(LOGIN_KINDS) });
+const readLogin = loginOf(z.object);
+
 export function namedLoginOf(value: unknown): NamedLogin {
   if (value === undefined || value === null) return undefined;
-  if (typeof value !== 'object') return 'unreadable';
-  const { id, kind } = value as Record<string, unknown>;
-  const known = LOGIN_KINDS.find((candidate) => candidate === kind);
-  return typeof id === 'string' && id !== '' && known !== undefined ? { id, kind: known } : 'unreadable';
+  const read = readLogin.safeParse(value);
+  return read.success ? read.data : 'unreadable';
 }
 
-/** A claimed run as a runner holds it. Its profile is judged against the harness, which refuses one it can't apply, and its lease is kept by the runner's own clock. */
-export type ReadRun = Omit<ClaimedRun, 'login' | 'profile' | 'leaseExpiresAt'> & { login?: NamedLogin; profile?: ExecutionProfile };
+const profileOf = (object: typeof z.object | typeof z.strictObject) => object({
+  tier: z.enum(REASONING_TIERS), model: z.string(), effort: z.nullable(z.string()),
+  sources: object({ tier: z.enum(['task', 'task-override']), model: z.enum(['default', 'configured', 'task-pin']) }),
+  /** The model the claiming worker's harness listed `model` as resolving to, where it listed a different one. */
+  resolvesTo: z.optional(z.string()),
+});
 
-const text = (value: unknown): value is string => typeof value === 'string' && value !== '';
-const words = (value: unknown): value is Record<string, string> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value) && Object.values(value).every((each) => typeof each === 'string');
+/** What the sender and the reader hold alike. */
+const fields = {
+  projectId: text, id: text, task: text,
+  instruction: z.nullable(z.string()),
+  /** The standing rules the runner writes as the run's instructions file; null where the prompt is the whole instruction. */
+  instructions: z.nullable(z.string()),
+  harness: text,
+  runToken: z.string().check(z.regex(MYCO_TOKENS.run.pattern)),
+  attemptId: text,
+  credentialEnv: z.record(z.string(), z.string()),
+  /** How long laying out the source may take, sent with it. */
+  preparationTimeoutMs: z.optional(z.int().check(z.nonnegative())),
+  /** The run's own budget, as the server decided it. The runner keeps to it; the server enforces it. */
+  timeoutSeconds: z.number().check(z.nonnegative()),
+};
+
+/** What a server sends: these fields and no others. */
+export const claimedRun = z.strictObject({
+  ...fields,
+  profile: profileOf(z.strictObject),
+  /** The login the job runs on, for a runner that uses the one a job names. */
+  login: z.optional(loginOf(z.strictObject)),
+  /** The source the runner lays out beside the run. */
+  repository: z.optional(z.strictObject({ url: z.string(), branch: z.string(), historyDepth: z.number() })),
+  leaseExpiresAt: z.number(),
+});
+export type ClaimedRun = Decoded<typeof claimedRun>;
+
+/** What a runner reads. The job refuses a login or a profile it can't read by name, and the runner's own clock keeps the lease. */
+const receivedRun = z.object({
+  ...fields,
+  profile: z.catch(z.optional(profileOf(z.object)), undefined),
+  login: z.optional(z.pipe(z.unknown(), z.transform(namedLoginOf))),
+  repository: z.optional(z.pipe(z.unknown(), z.transform((value, context) => {
+    try { return parseRepositoryCheckoutSpec(value); } catch { context.issues.push({ code: 'custom', input: value, message: 'unreadable' }); return z.NEVER; }
+  }))),
+});
+export type ReadRun = Decoded<typeof receivedRun>;
 
 /** Read a claimed run, or name the field that can't be read. Fields this runner does not know are left out. */
 export function readClaimedRun(value: unknown): { run: ReadRun } | { unreadable: string } {
-  if (value === null || typeof value !== 'object') return { unreadable: 'run' };
-  const run = value as Partial<Record<keyof ClaimedRun, unknown>>;
-  const { projectId, id, task, harness, attemptId, runToken, credentialEnv, timeoutSeconds, preparationTimeoutMs } = run;
-  const instruction = run.instruction, instructions = run.instructions ?? null;
-  if (!text(projectId)) return { unreadable: 'projectId' };
-  if (!text(id)) return { unreadable: 'id' };
-  if (!text(task)) return { unreadable: 'task' };
-  if (!text(harness)) return { unreadable: 'harness' };
-  if (!text(attemptId)) return { unreadable: 'attemptId' };
-  if (!text(runToken) || !MYCO_TOKENS.run.pattern.test(runToken)) return { unreadable: 'runToken' };
-  if (instruction !== null && typeof instruction !== 'string') return { unreadable: 'instruction' };
-  if (instructions !== null && typeof instructions !== 'string') return { unreadable: 'instructions' };
-  if (!words(credentialEnv)) return { unreadable: 'credentialEnv' };
-  if (typeof timeoutSeconds !== 'number' || !(timeoutSeconds >= 0)) return { unreadable: 'timeoutSeconds' };
-  if (preparationTimeoutMs !== undefined && !(Number.isSafeInteger(preparationTimeoutMs) && (preparationTimeoutMs as number) >= 0)) return { unreadable: 'preparationTimeoutMs' };
-  let repository: RepositoryCheckoutSpec | undefined;
-  try { repository = run.repository === undefined ? undefined : parseRepositoryCheckoutSpec(run.repository); } catch { return { unreadable: 'repository' }; }
-  return { run: {
-    projectId, id, task, harness, attemptId, runToken, instruction, instructions, credentialEnv, timeoutSeconds,
-    profile: run.profile as ExecutionProfile | undefined, login: namedLoginOf(run.login),
-    ...(repository === undefined ? {} : { repository }), ...(preparationTimeoutMs === undefined ? {} : { preparationTimeoutMs: preparationTimeoutMs as number }),
-  } };
+  const read = receivedRun.safeParse(value);
+  return read.success ? { run: read.data } : { unreadable: String(read.error.issues[0]?.path[0] ?? 'run') };
 }

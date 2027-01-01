@@ -838,7 +838,7 @@ describe('the budget a run is held to', () => {
         if (url.endsWith('/worker/claim')) return Response.json({
           persisted: true, claimed: true, heartbeatMs: 100,
           run: {
-            projectId: 'proj_1', id: 'run_overrun', attemptId: 'attempt_overrun', task: 'title-summary', instruction: 'do it',
+            projectId: 'proj_1', id: 'run_overrun', attemptId: 'attempt_overrun', task: 'title-summary', instruction: 'do it', instructions: null,
             harness: PROFILE_STUB_HARNESS, runToken: MYCO_TOKENS.run.format('tok_run'.padEnd(43, 'x')), credentialEnv: {}, profile: STUB_PROFILE, timeoutSeconds: 0,
           },
         });

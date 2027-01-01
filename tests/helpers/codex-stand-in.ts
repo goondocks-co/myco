@@ -113,7 +113,7 @@ export function codexRunner(plan: { version?: string; answer?: string; refused?:
 
 /** A claimed job, on `login` where one is named. */
 export const job = (login?: unknown, credentialEnv: Record<string, string> = {}): Body => ({ run: {
-  id: 'run_1', attemptId: 'attempt_1', projectId: 'proj_1', task: 'title-summary', instruction: 'do it', harness: 'codex', runToken: MYCO_TOKENS.run.format('t'.repeat(43)), credentialEnv, timeoutSeconds: 60,
+  id: 'run_1', attemptId: 'attempt_1', projectId: 'proj_1', task: 'title-summary', instruction: 'do it', instructions: null, harness: 'codex', runToken: MYCO_TOKENS.run.format('t'.repeat(43)), credentialEnv, timeoutSeconds: 60,
   profile: { tier: 'default', model: 'gpt-6.2-sol', effort: 'medium', sources: { tier: 'task', model: 'configured' } }, ...(login === undefined ? {} : { login }),
 } });
 

@@ -54,7 +54,7 @@ function rig(options: { heartbeatMs: number; leaseMs: number; observeExpiry?: bo
     if (path === '/worker/claim' && !claimed) {
       claimed = true;
       return Response.json({ persisted: true, claimed: true, heartbeatMs: options.heartbeatMs, leaseMs: options.leaseMs, run: {
-        projectId: 'proj_1', id: 'run_expiry', task: 'title-summary', instruction: 'do it', harness: PROFILE_STUB_HARNESS,
+        projectId: 'proj_1', id: 'run_expiry', task: 'title-summary', instruction: 'do it', instructions: null, harness: PROFILE_STUB_HARNESS,
         profile: STUB_PROFILE, credentialEnv: {}, runToken: MYCO_TOKENS.run.format('fixture_run_token'.padEnd(43, 'x')), attemptId: 'fixture_attempt', timeoutSeconds: 600,
       } });
     }
