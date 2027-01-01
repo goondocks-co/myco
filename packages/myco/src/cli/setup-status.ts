@@ -1,6 +1,6 @@
 import { count } from '@goondocks/myco-shared/count-words';
 import { LEGACY_DESTINATION_HINT, legacyConfirmationHint } from './legacy-capture.js';
-import os from 'node:os';
+import { resolveHomeDir } from '../paths/home.js';
 import path from 'node:path';
 import type { Observation } from '@myco/setup/observe.js';
 
@@ -20,7 +20,7 @@ const captureIds = new Set(['machine.backlog', 'machine.latch', 'machine.refusal
 const quote = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`;
 const sentence = (detail: string): string => detail.trim().replace(/[.]+$/, '');
 const shortPath = (value: string): string => {
-  const home = process.env.HOME ?? os.homedir();
+  const home = resolveHomeDir();
   return value.startsWith(home + '/') ? '~' + value.slice(home.length) : value;
 };
 const withoutHint = (detail: string): string => detail.split(/\. Run | Run |run \x60/)[0].trim();

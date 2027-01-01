@@ -20,7 +20,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { resolveMycoHome } from '../paths/home.js';
 import { deploymentKeyFor, deploymentUrl } from '../member/registry.js';
-import { ensurePrivateFile, readPrivateJson, renameReplacing } from '../member/store.js';
+import { ensurePrivateFile, readPrivateJson } from '../member/store.js';
+import { atomicWriteFileSync, syncDirectoryForDurability } from '../utils/atomic-write.js';
 import { LifecycleLock, type LockHolder } from '../utils/lifecycle-lock.js';
 
 export const RUNNER_RECORD_VERSION = 1;
@@ -29,7 +30,6 @@ const LOCK_FILENAME = '.lock';
 const RUNNER_DIR_MODE = 0o700;
 const RUNNER_FILE_MODE = 0o600;
 const LOCK_COMMAND = 'myco runner';
-const TEMP_SUFFIX_CHARS = 6;
 const OFFER_RECORD_INTERVAL_MS = 5 * 60 * 1000;
 
 /** A registration in flight: the candidate sent to start it and, once the Deployment answers, the device grant it is polled on. */
@@ -237,34 +237,14 @@ export async function withRunnerLock<T>(
   }
 }
 
-function syncDirectory(dir: string): void {
-  if (process.platform === 'win32') return;
-  const fd = fs.openSync(dir, fs.constants.O_RDONLY);
-  try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
-}
-
 /** Publish `record` atomically, replacing the one held. */
 export function publishRunnerRecord(lock: RunnerLock, record: RunnerRecord): void {
   if (deploymentUrl(record.serverUrl) !== deploymentUrl(lock.serverUrl)) {
     throw new Error(`publishRunnerRecord: record names ${record.serverUrl}, the lock is for ${lock.serverUrl}`);
   }
-  const dir = ensureRunnerDir(lock.serverUrl, lock.mycoHome);
+  ensureRunnerDir(lock.serverUrl, lock.mycoHome);
   const file = runnerRecordPath(lock.serverUrl, lock.mycoHome);
-  const temp = `${file}.${process.pid}.${crypto.randomBytes(TEMP_SUFFIX_CHARS).toString('hex')}.tmp`;
-  const fd = fs.openSync(temp, 'wx', RUNNER_FILE_MODE);
-  try {
-    try {
-      fs.writeSync(fd, `${JSON.stringify({ ...record, version: RUNNER_RECORD_VERSION }, null, 2)}\n`);
-      fs.fsyncSync(fd);
-    } finally {
-      fs.closeSync(fd);
-    }
-    renameReplacing(temp, file);
-  } catch (error) {
-    fs.rmSync(temp, { force: true });
-    throw error;
-  }
-  syncDirectory(dir);
+  atomicWriteFileSync(file, `${JSON.stringify({ ...record, version: RUNNER_RECORD_VERSION }, null, 2)}\n`, { mode: RUNNER_FILE_MODE, durable: true });
 }
 
 /**
@@ -289,7 +269,7 @@ export async function rememberRunnerRemoval(serverUrl: string, runnerId: string,
 /** Remove the record outright, bearer included. */
 export function removeRunnerRecord(lock: RunnerLock): void {
   fs.rmSync(runnerRecordPath(lock.serverUrl, lock.mycoHome), { force: true });
-  syncDirectory(runnerDir(lock.serverUrl, lock.mycoHome));
+  syncDirectoryForDurability(runnerDir(lock.serverUrl, lock.mycoHome));
 }
 
 /** Drop the pending candidate. A record that never held a bearer has nothing else to keep and is removed. */

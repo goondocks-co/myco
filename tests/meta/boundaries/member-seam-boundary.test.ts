@@ -134,6 +134,7 @@ const ALLOWLIST: readonly string[] = [
   'utils/atomic-write.ts',
   'utils/windows-atomic-replace.ts',
   'utils/sync-directory.ts',
+  'utils/past-busy.ts',
   'utils/dot-path.ts',
   'utils/retry-after.ts',
   'utils/terminal-text.ts',

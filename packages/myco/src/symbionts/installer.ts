@@ -7,11 +7,10 @@ import type { SymbiontManifest } from './manifest-schema.js';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import { assertBareCommandArgument, commandLine } from '@goondocks/myco-shared/shell-command';
-import os from 'node:os';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { parse as parseToml, TomlError } from 'smol-toml';
-import { expandHome, resolveMycoHome } from '@myco/paths/home.js';
+import { expandHome, resolveHomeDir, resolveMycoHome } from '@myco/paths/home.js';
 import { isClaimedByPeer, readClaim, resolveClaimsHome, SYMBIONT_CONFIG_SUBSYSTEM } from '../member/subsystem-claim.js';
 import { commandVerdict, mcpVerdict, MEMBER_PLUGIN_MARKER, MYCO_PLUGIN_FILE_MARKER, pluginFileVerdict } from './legacy-verdict.js';
 import { atomicWriteFileSync } from '../utils/atomic-write.js';
@@ -644,7 +643,7 @@ export class SymbiontInstaller {
     if (!memberships.readable || memberships.unavailableEntries > 0
       || memberships.memberships.some(member => deploymentUrl(member.serverUrl) === other && !member.refreshTerminal)) return;
     this.assertDeploymentLogoutFinished(other);
-    const home = process.env.HOME ?? os.homedir();
+    const home = resolveHomeDir();
     const file = target.startsWith(home + path.sep) ? '~' + target.slice(home.length) : target;
     const toolsRecovery = { address: other, file, entry: `${serversKey}.${MYCO_MCP_SERVER_NAME}` };
     const problem = `${this.manifest.displayName}'s Myco tools point at ${other}; this machine is no longer connected there.`;
@@ -1178,7 +1177,7 @@ export class SymbiontInstaller {
   scanMemberRegistrations(): MemberRegistrationScan {
     const own = this.settingsFolder === undefined || this.settingsFolder.origin === 'default' ? null
       : new Set([this.resolveAbsoluteTarget('hooks'), this.resolveAbsoluteTarget('settings'), ...this.resolveAbsoluteMcpTargets().map(target => throughLink(target.path))]);
-    return scanLegacyRegistrations({ homeDir: process.env.HOME ?? os.homedir(), legacyHomes: this.legacyHomes, ownHome: this.memberHomeDir(), allClaudeProjects: true })
+    return scanLegacyRegistrations({ homeDir: resolveHomeDir(), legacyHomes: this.legacyHomes, ownHome: this.memberHomeDir(), allClaudeProjects: true })
       .findings.filter(finding => finding.location.agent === this.manifest.name).map(finding => ({ ...finding, target: throughLink(finding.file), replacementBinary: findingOwnedBinary(finding) }))
       .filter(finding => (finding.verdict === 'stale' || this.takesOverFinding(finding)) && (own === null || own.has(finding.target)));
   }
@@ -1211,7 +1210,7 @@ export class SymbiontInstaller {
       }
       return finding.verdict === 'stale' ? [staleRegistrationWords(finding, this.manifest.displayName, blocked.includes(finding))] : [];
     });
-    const home = process.env.HOME ?? os.homedir();
+    const home = resolveHomeDir();
     const displayPath = (file: string) => file.startsWith(home + path.sep) ? '~' + file.slice(home.length) : file;
     const replaced = [...replacements.values()].map(group => `${this.manifest.displayName}: replaced ${group.count} Myco ${group.surface === 'tools entry' && group.count !== 1 ? 'tools entries' : group.surface + (group.count === 1 ? '' : 's')} in ${displayPath(group.file)} (were ${[...group.binaries].map(displayPath).join(', ')}).`);
     return [...replaced, ...notices];

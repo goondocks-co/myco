@@ -1,11 +1,10 @@
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { conversationName } from '../utils/conversation-file.js';
 import { pathWithin } from '../utils/path-within.js';
 
 import { exclusiveTranscriptDiscovery } from '../member/settings-folder-paths.js';
-import { resolveMycoHome } from '../paths/home.js';
+import { resolveHomeDir, resolveMycoHome } from '../paths/home.js';
 import { HOOK_CONFIG } from '../hooks/hook-config.generated.js';
 import type { TranscriptDiscovery } from './manifest-schema.js';
 
@@ -71,9 +70,8 @@ function expandShellRoot(root: string, env: NodeJS.ProcessEnv): string {
   const withEnv = root.replace(/\$\{?([A-Z_][A-Z0-9_]*)\}?/gi, (whole, name: string) => env[name] ?? whole);
   // `~` must expand against THIS env, not a process-start-cached homedir, so
   // a caller (a test, a sandboxed subprocess) can scope discovery to a
-  // sandbox HOME by setting the env var alone. os.homedir() only remains a
-  // fallback for the (unusual) case HOME isn't set.
-  const home = env.HOME && env.HOME.length > 0 ? env.HOME : os.homedir();
+  // sandbox HOME by setting the env var alone.
+  const home = resolveHomeDir(env);
   if (withEnv === '~') return home;
   if (withEnv.startsWith('~/')) return path.join(home, withEnv.slice(2));
   return withEnv;

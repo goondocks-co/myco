@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
+import { atomicWriteFileSync } from '../utils/atomic-write.js';
 import { basename, dirname, join, resolve } from 'node:path';
 import { RETIRED_RUN_CREDENTIAL_FILES } from '@myco/paths/retired-run-credentials.js';
 import { getMachineId } from '@myco/machine-id.js';
@@ -95,9 +96,7 @@ function manifestAt(path: string): RunDirectoryManifest | null {
 }
 
 function writeManifest(path: string, manifest: RunDirectoryManifest): void {
-  const temporary = join(path, `${RUN_DIRECTORY_MANIFEST}.${randomUUID()}.tmp`);
-  fs.writeFileSync(temporary, JSON.stringify(manifest), { mode: 0o600, flag: 'wx' });
-  fs.renameSync(temporary, join(path, RUN_DIRECTORY_MANIFEST));
+  atomicWriteFileSync(join(path, RUN_DIRECTORY_MANIFEST), JSON.stringify(manifest), { mode: 0o600 });
 }
 
 function ownedManifest(path: string): RunDirectoryManifest {

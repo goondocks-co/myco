@@ -20,6 +20,15 @@ const MOVEFILE_REPLACE_EXISTING = 0x1;
 const MOVEFILE_WRITE_THROUGH = 0x8;
 const ERROR_FILE_NOT_FOUND = 2;
 const ERROR_PATH_NOT_FOUND = 3;
+const ERROR_ACCESS_DENIED = 5;
+const ERROR_SHARING_VIOLATION = 32;
+const ERROR_LOCK_VIOLATION = 33;
+
+/** What Node would name each failure a caller tells apart. */
+const ERROR_CODES: Readonly<Record<number, 'ENOENT' | 'EACCES' | 'EBUSY'>> = {
+  [ERROR_FILE_NOT_FOUND]: 'ENOENT', [ERROR_PATH_NOT_FOUND]: 'ENOENT',
+  [ERROR_ACCESS_DENIED]: 'EACCES', [ERROR_SHARING_VIOLATION]: 'EBUSY', [ERROR_LOCK_VIOLATION]: 'EBUSY',
+};
 
 export const WINDOWS_ATOMIC_REPLACE_FLAGS =
   MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH;
@@ -34,7 +43,7 @@ export interface WindowsMoveFileApi {
 }
 
 export class WindowsMoveFileError extends Error {
-  readonly code: 'ENOENT' | undefined;
+  readonly code: 'ENOENT' | 'EACCES' | 'EBUSY' | undefined;
 
   constructor(
     sourcePath: string,
@@ -46,10 +55,7 @@ export class WindowsMoveFileError extends Error {
       + `(GetLastError ${win32ErrorCode})`,
     );
     this.name = 'WindowsMoveFileError';
-    this.code = win32ErrorCode === ERROR_FILE_NOT_FOUND
-      || win32ErrorCode === ERROR_PATH_NOT_FOUND
-      ? 'ENOENT'
-      : undefined;
+    this.code = ERROR_CODES[win32ErrorCode];
   }
 }
 

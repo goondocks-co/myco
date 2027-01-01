@@ -187,6 +187,8 @@ export function resolveMachineIdPath(mycoHome = resolveMycoHome()): string {
  * every home-relative resolver, every doctor check, every API handler that
  * needs `~` funnels through this (directly, or via {@link expandHome}).
  *
+ * `env` is the environment to read it from, for a caller that is given one. An empty value counts as unset.
+ *
  * Reads `$HOME` first so tests that override the home dir via
  * `process.env.HOME` actually take effect — Bun's `os.homedir()` resolves
  * via `getpwuid_r()` and IGNORES `$HOME` set after process launch, which
@@ -197,8 +199,8 @@ export function resolveMachineIdPath(mycoHome = resolveMycoHome()): string {
  * the fallback to `os.homedir()` is what resolves there. A bare
  * `process.env.HOME ?? '/'` would read off the filesystem root on Windows.
  */
-export function resolveHomeDir(): string {
-  return process.env.HOME ?? os.homedir();
+export function resolveHomeDir(env: NodeJS.ProcessEnv = process.env): string {
+  return env.HOME || env.USERPROFILE || os.homedir();
 }
 
 /**
