@@ -460,6 +460,7 @@ test.describe('Sessions', () => {
         await expect(lineage.getByRole('link')).toHaveText(['Port allocation reviewed', 'Ephemeral port test rewritten', 'Trying the new login flow', 'Ephemeral port test finished']);
         await expect(lineage.locator('li', { hasText: 'Ephemeral port test finished' }).last()).toContainText('Started by it');
         await expect(lineage.locator('li', { hasText: 'Trying the new login flow' }).last()).toContainText('Test project');
+        await expect(page.getByRole('list', { name: 'Worked with' }).getByRole('link')).toHaveText([/^Work outcomes counted/]);
         const track = lineage.locator('[data-lane-track]').first();
         if (viewport === 'phone') await expect(track).toBeHidden(); else await expect(track).toBeVisible();
         await capture('session-family');

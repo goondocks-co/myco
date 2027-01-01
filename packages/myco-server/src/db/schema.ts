@@ -54,6 +54,7 @@ import { INVITED_PROJECTS_STEP } from './schema-steps-invited-projects.js';
 import { RETIRE_BACKUP_RETENTION_STEP } from './schema-steps-retire-backup-retention.js';
 import { SEARCH_CHECK_STEP } from './schema-steps-search-check.js';
 import { SIGNAL_DECISIONS_STEP } from './schema-steps-signal-decisions.js';
+import { SESSION_EVIDENCE_STEP } from './schema-steps-session-evidence.js';
 import { TOOL_TURNS_STEP } from './schema-steps-tool-turns.js';
 import { DECISION_USES_STEP } from './schema-steps-decision-uses.js';
 import { CAPTURE_FOLDERS_STEP } from './schema-steps-capture-folders.js';
@@ -2563,6 +2564,7 @@ export const SCHEMA_STEPS: readonly SchemaStep[] = [
   stamp(SEARCH_CHECK_STEP),
   stamp(SIGNAL_DECISIONS_STEP),
   stamp(TOOL_TURNS_STEP),
+  stamp(SESSION_EVIDENCE_STEP),
 ];
 
 /** Every statement of every step, in application order. */

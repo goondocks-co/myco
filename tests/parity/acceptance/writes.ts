@@ -415,6 +415,7 @@ const GIVEN: Record<string, Writing> = {
   'POST /api/uncaptured/{machineId}/{rootKey}/connect': { needs: reported, ask: (asked, path) => ({ path, body: { projectId: asked.project } }) },
 
   'myco_plans save': { needs: begun, ask: (_, { sessionId, promptId }) => ({ args: { session_id: sessionId, prompt_id: promptId, tags: ['walk'], plan_key: `walk-${crypto.randomUUID()}`, title: 'A walked plan', content: '# Walk\n\n- [ ] write', status: 'active' } }) },
+  'myco_plans receive': { needs: begun, ask: ({ held }, { sessionId }) => ({ args: { session_id: sessionId, id: held.plans[1] } }) },
   'myco_spores save': { needs: cited, ask: (asked, { sessionId, promptId }) => ({ args: { ...(sessionId === undefined ? {} : { session_id: sessionId, prompt_id: promptId }), ...assigned(asked), tags: ['walk'], type: 'gotcha', content: `Saved by a walk ${crypto.randomUUID()}`, agent_line: LINE } }) },
   'myco_spores supersede': { needs: async asked => ({ old: await note(asked), next: await note(asked) }), ask: (asked, { old, next }) => ({ args: { ...assigned(asked), old_spore_id: old, new_spore_id: next, expect_revision: 0, reason } }) },
   'myco_spores consolidate': { needs: async asked => ({ one: await note(asked), two: await note(asked) }), ask: (asked, { one, two }) => ({ args: { ...assigned(asked), source_spore_ids: [{ id: one, revision: 0 }, { id: two, revision: 0 }], consolidated_content: 'Two notes as one.', agent_line: LINE, observation_type: 'gotcha', reason } }) },

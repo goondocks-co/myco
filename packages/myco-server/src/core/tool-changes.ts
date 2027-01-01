@@ -9,6 +9,7 @@ import { sessionNamedByRun } from '../db/runs/lifecycle.js';
 import type { ProjectKey } from '../read/scope.js';
 import { sessions_sessionHeldByMachine as sessionHeldByMachine } from '../read/catalog/sessions.js';
 import type { ServerEnv } from './adapters.js';
+import { receivePlan } from './plan-handoff.js';
 import { changePlanStatus, savePlan, type SavePlanInput } from './plans.js';
 import type { PreparationStore } from './registered-content.js';
 import { addSearchQuestion, removeQuestion, requestSearchCheck, type QuestionAsk } from './search-check.js';
@@ -50,6 +51,12 @@ export const toolChanges = {
     const { env: { db }, key, now } = writer, { memberId, machineId } = memberOf(writer);
     return { report: async (artifact: Omit<ArtifactReport, 'author' | 'reportedAt'>) => await sessionHeldByMachine(db, key, artifact.sessionId, machineId)
       ? reportSessionArtifact(db, key, { ...artifact, author: memberId, reportedAt: now }) : { outcome: 'no_session' as const } };
+  },
+  /** Answers the plan and, where it carries a handoff, keeps which session gave the work to this one. */
+  receivePlan(writer: ToolWriter) {
+    const { env, key, now } = writer, { machineId } = memberOf(writer);
+    return { receive: async (planKey: string, sessionId: string) => await sessionHeldByMachine(env.db, key, sessionId, machineId)
+      ? receivePlan(env, key, { planKey, sessionId, now }) : 'no_session' as const };
   },
   saveSpore: sporeEdit('save'),
   supersedeSpore: sporeEdit('supersede'),

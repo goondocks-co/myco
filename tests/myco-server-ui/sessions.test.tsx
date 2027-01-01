@@ -1,3 +1,4 @@
+import { exchangeWords, type FamilyExchange } from '@goondocks/myco-shared/session-family';
 import { actionWords } from '@goondocks/myco-shared/activity/words';
 import { sessionEvidence } from '@myco-server-worker/read/session-evidence.js';
 /**
@@ -214,11 +215,14 @@ describe('the session reading page', () => {
       { relation: 'continues', session: familySession('continued', 'Port fix continued', { projectId: 'y', projectName: 'Website', startedAt: NOW - 80 * MINUTE, endedAt: null }) },
     ],
     cursor: null,
+    workedWith: { more: false, rows: [{ session: familySession('pricing', 'Prices agreed', { projectId: 'y', projectName: 'Website' }), exchanges: [
+      { kind: 'handed_work', given: false, title: 'Publish the price field', through: 'myco', at: NOW - 95 * MINUTE }, { kind: 'handed_work', given: true, title: null, through: 'myco', at: NOW - 99 * MINUTE },
+    ] }] },
     threads: { rows: [{ id: 'thread-1', source: 'transcript', label: 'Explore', at: NOW - 100 * MINUTE }], more: false },
   };
   /** A session whose lead its reader is not told of: the one marker, whatever the reason. */
   const OUTSIDE_FAMILY = {
-    ...FAMILY, startedBy: { outside: true }, chain: [], chainEnd: 'outside', chainEndRelation: 'started_by', children: [], threads: { rows: [], more: false },
+    ...FAMILY, startedBy: { outside: true }, chain: [], chainEnd: 'outside', chainEndRelation: 'started_by', children: [], workedWith: { rows: [], more: false }, threads: { rows: [], more: false },
   };
 
   const FAILED = { toolCallId: 't1', promptId: P1, toolName: 'Write', mycoTool: null, mycoOp: null, actions: [], inputPreview: 'x'.repeat(20), inputBytes: 190_000, inputTruncated: true, inputBlobKey: null, outputPreview: 'wrote it', outputBlobKey: null, success: false, outcome: 'failed', errorMessage: 'disk full', durationMs: 42, filesAffected: '["/repo/a.ts"]', createdAt: NOW - 2000, orderedAt: NOW - 2000 };
@@ -329,6 +333,10 @@ describe('the session reading page', () => {
     const links = within(family).getAllByRole('link').map((link) => [link.textContent, link.getAttribute('href')]);
     expect(links).toEqual([['Release checks coordinated', '/p/y/sessions/coordinator'], ['Port allocation reviewed', '/p/x/sessions/reviewer'], ['Port fix continued', '/p/y/sessions/continued']]);
     expect(within(family).getAllByText('Website')).toHaveLength(2);
+    // What it exchanged with another session stands apart from who started whom.
+    const met = screen.getByRole('list', { name: 'Worked with' });
+    expect(within(met).getAllByRole('link').map((link) => link.getAttribute('href'))).toEqual(['/p/y/sessions/pricing']);
+    for (const exchange of FAMILY.workedWith.rows[0]!.exchanges) expect(met.textContent).toContain(exchangeWords(exchange as FamilyExchange));
     cleanup();
     server(routes({ '/api/projects/x/sessions/s1': () => detail({ title: 'Flaky test port collision fixed', startedBy: FAMILY.startedBy }) }));
     mount('/p/x/sessions/s1');
@@ -354,6 +362,10 @@ describe('the session reading page', () => {
     server(routes({ '/api/projects/x/sessions/s1/family': () => Response.json({ ...OUTSIDE_FAMILY, startedBy: null, chainEnd: 'root', chainEndRelation: null }) }));
     mount('/p/x/sessions/s1?tab=family');
     expect(await screen.findByText('No session started this one, and none followed it.')).toBeTruthy();
+    cleanup();
+    server(routes({ '/api/projects/x/sessions/s1/family': () => Response.json({ ...OUTSIDE_FAMILY, startedBy: null, chainEnd: 'root', chainEndRelation: null, workedWith: FAMILY.workedWith }) }));
+    mount('/p/x/sessions/s1?tab=family');
+    expect(within(await screen.findByRole('list', { name: 'Worked with' })).getAllByRole('link')).toHaveLength(1);
   });
 
   it('keeps an admin’s delete, end and new title in the ⋯ menu, each behind a confirmation, and shows a member only a delete of what is theirs', async () => {

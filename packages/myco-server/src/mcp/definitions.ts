@@ -278,7 +278,7 @@ const definitions: readonly ServedToolDefinition[] = [
   },
   {
     "name": "myco_plans",
-    "description": `Manage implementation plans. op: \"list\" (default) returns one page of plan summaries, newest edit first — each with its title, status, a preview of its opening and its task-list progress, never its body — with has_more, the cursor of the next page, and body_call, the call that reads one plan's body: ${PLAN_BODY_CALL}; pass that cursor back to continue. Cursors mark a position, not a snapshot: a plan edited between pages moves to the head and may be absent from the continuation; a fresh first page shows it. To find plans by what they say, call myco_search with type \"plan\". op: \"get\" returns one plan with content by id. op: \"save\" requires project and the current session_id. It creates a plan for a session with content and exactly one of source_path (file-backed) or plan_key (non-file-backed), never both, or updates an existing plan when id is passed. On update, content is optional — omit it for a status-only transition (e.g. active → in_progress → completed). Status defaults to \"active\". Keep unused plans with status \"abandoned\". List example: {\"op\":\"list\",\"status\":\"in_progress\",\"limit\":20}`,
+    "description": `Manage implementation plans. op: \"list\" (default) returns one page of plan summaries, newest edit first — each with its title, status, a preview of its opening and its task-list progress, never its body — with has_more, the cursor of the next page, and body_call, the call that reads one plan's body: ${PLAN_BODY_CALL}; pass that cursor back to continue. Cursors mark a position, not a snapshot: a plan edited between pages moves to the head and may be absent from the continuation; a fresh first page shows it. To find plans by what they say, call myco_search with type \"plan\". op: \"get\" returns one plan with content by id. op: \"save\" requires project and the current session_id. It creates a plan for a session with content and exactly one of source_path (file-backed) or plan_key (non-file-backed), never both, or updates an existing plan when id is passed. On update, content is optional — omit it for a status-only transition (e.g. active → in_progress → completed). Status defaults to \"active\". Keep unused plans with status \"abandoned\". op: \"receive\" takes over a handoff: it requires id, project and the current session_id, answers what get answers with handed_over_by, the session that the plan's handoff names, and keeps that this session was given the work, so that both sessions show each other. A plan without a handoff answers handed_over_by null and nothing is kept; receiving it again changes nothing. List example: {\"op\":\"list\",\"status\":\"in_progress\",\"limit\":20}`,
     "annotations": {
       "readOnlyHint": false,
       "destructiveHint": true,
@@ -286,7 +286,7 @@ const definitions: readonly ServedToolDefinition[] = [
       "openWorldHint": false
     },
     "cortex": {
-      "guidance": "Use op: \"list\" before creating a new plan or spec, or when existing plans may already cover the work. Use op: \"get\" with a plan id to read a specific plan in full — including picking up a plan created in an earlier session by its id. Use op: \"save\" when you create or materially revise a plan, and pass status: \"in_progress\" when you start working through it so the Sessions UI surfaces it as the active plan; mark it status: \"completed\" (or \"abandoned\") when the work concludes. To update an existing plan (status or content) from any session, call op: \"save\" with its id. Plans default to status: \"active\" — that means written-but-not-yet-executing; \"in_progress\" means execution has begun.",
+      "guidance": "Use op: \"list\" before creating a new plan or spec, or when existing plans may already cover the work. Use op: \"get\" with a plan id to read a specific plan in full — including picking up a plan created in an earlier session by its id. Use op: \"receive\" instead when that plan carries a handoff for this session. Use op: \"save\" when you create or materially revise a plan, and pass status: \"in_progress\" when you start working through it so the Sessions UI surfaces it as the active plan; mark it status: \"completed\" (or \"abandoned\") when the work concludes. To update an existing plan (status or content) from any session, call op: \"save\" with its id. Plans default to status: \"active\" — that means written-but-not-yet-executing; \"in_progress\" means execution has begun.",
       "priority": 50
     },
     "inputSchema": {
@@ -298,13 +298,14 @@ const definitions: readonly ServedToolDefinition[] = [
             "list",
             "get",
             "save",
+            "receive",
             "delete"
           ],
           "description": "Operation (default: \"list\")"
         },
         "id": {
           "type": "string",
-          "description": "Plan id. Required for op: \"get\"; for op: \"save\", update this existing plan and preserve its logical key."
+          "description": "Plan id. Required for op: \"get\" and op: \"receive\"; for op: \"save\", update this existing plan and preserve its logical key."
         },
         "session": {
           "type": "string",
@@ -312,7 +313,7 @@ const definitions: readonly ServedToolDefinition[] = [
         },
         "session_id": {
           "type": "string",
-          "description": "Current calling session id, required for every op: \"save\" including status-only updates"
+          "description": "Current calling session id, required for op: \"receive\" and for every op: \"save\" including status-only updates"
         },
         "content": {
           "type": "string",
@@ -363,7 +364,7 @@ const definitions: readonly ServedToolDefinition[] = [
   },
   {
     "name": "myco_sessions",
-    "description": `Read sessions and their conversations. list (default) returns {sessions,cursor}; pass cursor with the same filters for older pages. get requires id and returns metadata plus a paged turns list; get with id and prompt_id opens that turn's prompt, replies and tool summary through the shared conversation reader (at most ${TURN_PAGES} document pages). get with id and collection "family" (no prompt_id) answers the session's family, the read its page shows: session, startedBy and continues (each {outside:false,projectId,sessionId}, a live session of this Project or of another one you may read, or {outside:true} for one you cannot be told of, carrying nothing else), continued (the facts of the session it continues when it was also started by one, else null), chain (the sessions above it, nearest first, at most ${FAMILY_CHAIN_DEPTH}), chainEnd (root, outside, loop or depth), children (one page of the direct children of of, the session, one on its chain or the one it continues, by start; at most ${FAMILY_PAGE_MAX}), cursor (bound to this Project, session and of) and threads (sub-agents inside the session, never sessions). Each related session carries projectId, and projectName where that is another Project; open it with that project. Summaries carry started_by and continues the same way. Launchers' telemetry reports decide no relation. Grant keys read summaries only, without family data; prompt_id and collection require member authority. Turn locator repair answers turn_locator_building with retryable true. Continue a turn with collection and its matching cursors value; a collection answers {rows,cursor}. A turn or collection can include skippedRecords for record kinds this version does not recognize. Each entry gives {kind:"unknown",text,owner,page,position}, with the original kind in text and a zero-based position on the page. Lists take limit 1–${MAX_PAGE} (default 20). Example: {"op":"get","id":"session-id","prompt_id":"prompt-id"}.`,
+    "description": `Read sessions and their conversations. list (default) returns {sessions,cursor}; pass cursor with the same filters for older pages. get requires id and returns metadata plus a paged turns list; get with id and prompt_id opens that turn's prompt, replies and tool summary through the shared conversation reader (at most ${TURN_PAGES} document pages). get with id and collection "family" (no prompt_id) answers the session's family, the read its page shows: session, startedBy and continues (each {outside:false,projectId,sessionId}, a live session of this Project or of another one you may read, or {outside:true} for one you cannot be told of, carrying nothing else), continued (the facts of the session it continues when it was also started by one, else null), chain (the sessions above it, nearest first, at most ${FAMILY_CHAIN_DEPTH}), chainEnd (root, outside, loop or depth), children (one page of the direct children of of, the session, one on its chain or the one it continues, by start; at most ${FAMILY_PAGE_MAX}), cursor (bound to this Project, session and of), workedWith (the sessions it gave work to or was given work by, each with its exchanges, newest first; only those you may be told of by name) and threads (sub-agents inside the session, never sessions). Each related session carries projectId, and projectName where that is another Project; open it with that project. Summaries carry started_by and continues the same way. Launchers' telemetry reports decide no relation. Grant keys read summaries only, without family data; prompt_id and collection require member authority. Turn locator repair answers turn_locator_building with retryable true. Continue a turn with collection and its matching cursors value; a collection answers {rows,cursor}. A turn or collection can include skippedRecords for record kinds this version does not recognize. Each entry gives {kind:"unknown",text,owner,page,position}, with the original kind in text and a zero-based position on the page. Lists take limit 1–${MAX_PAGE} (default 20). Example: {"op":"get","id":"session-id","prompt_id":"prompt-id"}.`,
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,

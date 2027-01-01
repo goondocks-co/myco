@@ -25,7 +25,7 @@ import { withoutCredentialFlag } from '../mcp/deployment-upstream.js';
 import type { CredentialSource } from '../member/constants.js';
 import { membershipProblem, openDeployment, ROUTE_MISSING, type DeploymentHandle, type MemberVerbDeps } from './deployment-reader.js';
 import type { MemberReadVerb } from './member-verbs.js';
-import { OUTSIDE_SESSION_WORDS, type FamilySession, type RelatedSession, type SessionFamily } from '@goondocks/myco-shared/session-family';
+import { exchangeWords, OUTSIDE_SESSION_WORDS, type FamilySession, type RelatedSession, type SessionFamily } from '@goondocks/myco-shared/session-family';
 
 export { MEMBER_READ_VERBS, isMemberReadVerb, type MemberReadVerb } from './member-verbs.js';
 
@@ -168,6 +168,8 @@ function familyLines(family: SessionFamily): string[] {
   }
   for (const child of family.children) lines.push(`  ${child.relation === 'started_by' ? 'Started:     ' : 'Continued by:'} ${sessionWords(child.session)}`);
   if (family.cursor !== null) lines.push('  …and more sessions after it');
+  // An older Deployment does not tell what sessions exchanged.
+  for (const met of family.workedWith?.rows ?? []) lines.push(`  Worked with:  ${sessionWords(met.session)}: ${exchangeWords(met.exchanges[0]!)}${met.exchanges.length > 1 ? `, and ${met.exchanges.length - 1} more` : ''}`);
   const threads = family.threads?.rows.length ?? 0;
   if (threads > 0) lines.push(`  Sub-agents:   ${threads}${family.threads?.more ? ' or more' : ''} inside it`);
   return lines.length === 0 ? [] : ['Family:', ...lines];

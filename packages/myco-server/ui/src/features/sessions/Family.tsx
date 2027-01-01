@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Button, EmptyState, ErrorState, FactRow, LaneTimeline, Link, LoadingState, ReadKept, ShowMore, TypeChip, type Lane } from '../../design';
-import { OUTSIDE_SESSION_NAME, OUTSIDE_SESSION_WORDS } from '@goondocks/myco-shared/session-family';
+import { toolName } from '@goondocks/myco-shared/activity/words';
+import { exchangeWords, OUTSIDE_SESSION_NAME, OUTSIDE_SESSION_WORDS, type FamilyCounterpart } from '@goondocks/myco-shared/session-family';
 import { useSessionFamily, type FamilyRelation, type FamilySession, type RelatedSession, type SessionFamily } from '../../hooks/use-sessions';
 import { SessionInvocations } from './Invocations';
 import { projectPath } from '../../routes/nav';
@@ -72,6 +73,10 @@ export function familyLanes(family: SessionFamily, children: SessionFamily['chil
   return family.chainEnd === 'outside' ? [{ ...outsideLane('outside'), lanes: [lane] }] : [lane];
 }
 
+/** What passed between the session and another one, newest first, with the tool that says so. */
+const exchangesSaid = ({ exchanges }: FamilyCounterpart, now: number): string[] =>
+  exchanges.map((exchange) => `${exchangeWords(exchange)}, ${dateTimeWords(exchange.at, now)}, through ${toolName(exchange.through)}`);
+
 /** The session's family: the sessions above it, this session, what it started, and the threads inside it. */
 export function SessionFamilyTab({ projectId, sessionId, now }: { projectId: string; sessionId: string; now: number }) {
   return (
@@ -90,9 +95,10 @@ function FamilyBlock({ projectId, sessionId, now }: { projectId: string; session
   if (read.family === undefined) return read.isPending ? <LoadingState label="Loading the family" count={3} /> : <ErrorState error={read.error} onRetry={read.retry} />;
   const family = read.family;
   const threads = family.threads?.rows ?? [];
+  const met = family.workedWith?.rows ?? [];
   const alone = family.startedBy === null && family.continues === null && read.children.length === 0 && threads.length === 0;
   const kept = read.failedOn === null ? null : <ReadKept failed={read.failedOn} label="the family" onRetry={read.retry} />;
-  if (alone) return <>{kept}<EmptyState title="No session started this one, and none followed it." /></>;
+  if (alone && met.length === 0) return <>{kept}<EmptyState title="No session started this one, and none followed it." /></>;
   const ended = chainEndWords(family.chainEnd);
   // Started by one session and continuing another: the lanes follow the launcher, and this line names the other.
   const continues = family.continues;
@@ -114,6 +120,13 @@ function FamilyBlock({ projectId, sessionId, now }: { projectId: string; session
           pending={read.isFetchingNextPage} onMore={() => void read.fetchNextPage({ cancelRefetch: false })} />
       )}
       {family.chain.length > 0 && <Siblings projectId={projectId} sessionId={sessionId} parent={family.chain[0]!.session} now={now} />}
+      {met.length > 0 && (
+        <section aria-label="Worked with" className="flex flex-col gap-s2">
+          <h2 className="px-s3 t-h3 text-ink">Worked with</h2>
+          <LaneTimeline lanes={met.map((row) => sessionLane(row.session, now, exchangesSaid(row, now)))} label="Worked with" now={now} />
+          {family.workedWith?.more && <p className="px-s3 t-small text-muted">Only the newest are shown.</p>}
+        </section>
+      )}
       {threads.length > 0 && (
         <section aria-label="Sub-agents inside this session" className="flex flex-col gap-s1">
           <h3 className="t-small font-medium">Sub-agents inside this session</h3>
