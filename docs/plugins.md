@@ -28,6 +28,7 @@ This is not the plugin that [adds Myco to your agent](external-agents.md#use-the
   "show": {
     "actions": {
       "create_note": "Wrote a note",
+      "take_note": "Took a note",
       "close": "Closed the desk"
     }
   }
@@ -45,6 +46,8 @@ myco plugin check desk.json
 It names every fault and where it is. A field Myco does not know is a fault too, so a misspelled name is not ignored.
 
 ## Fields
+
+`format`, `id`, `name` and `recognise` are required. `show` and `lineage` may be left out.
 
 | Field | What it says |
 |---|---|
@@ -91,9 +94,9 @@ When one session gives work to another through your tool, Myco can show each of 
 ```
 
 - Both `gave` and `took` are needed, with one to ten entries each. They name actions from `show.actions`. Only calls of a server's tools count, and only those that succeeded.
-- `exchange` says where the call holds the value: `asked` for the arguments or `answer` for the answer, then up to eight field names. The answer is the JSON object your tool returns: its structured content, or else the first text that is a JSON object.
-- `title` is optional and says where the work's name is. Its first line is shown.
-- `started` is for a tool that starts a session with its work. Put the value in the session's [`BAGGAGE`](https://www.w3.org/TR/baggage/) under this name, percent-encoded. The name begins with the plugin's `id` and a dot. Your machines send Myco only the names your plugins declare. A machine learns a new one, for each project, when a session there gets context from Myco. So the first session after you add the plugin is not linked this way, and one of an agent that gets no context from Myco may not be either.
+- `exchange` says where the call holds the value: `asked` for the arguments or `answer` for the answer, then up to eight field names. The answer is the JSON object your tool returns: its structured content, or else the first text that is a JSON object. Keep it short: for agents whose calls Myco learns from hooks, such as Grok Build and Antigravity, it has only the first 4,096 characters, and an answer cut short links nothing.
+- `title` is optional and says where the work's name is, on a call in `gave` or `took`. Its first line is shown. Where both have one, the giver's counts.
+- `started` is for a tool that starts a session with its work. Put the value in the session's [`BAGGAGE`](https://www.w3.org/TR/baggage/) under this name, percent-encoded. The name begins with the plugin's `id` and a dot. Your machines send Myco only the names your plugins declare. A machine learns a new one when one of its sessions gets context from Myco, or when it connects a folder, and then knows it in every folder. So the first session after you add the plugin may not be linked this way.
 
 **The value** has to be unique everywhere: a UUID or 32 hexadecimal digits, alone or with `/` and a name behind it, such as `7f9c2ba4-e88f-4d2c-9a51-3f0f4b7c6d10/T-12`. Make a new one for each piece of work, because whoever knows a value can say they took it. A plain number links nothing. The name behind `/` has letters, digits, `.`, `_` and `-`, at most 128.
 

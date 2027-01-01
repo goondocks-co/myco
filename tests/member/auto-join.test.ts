@@ -39,6 +39,7 @@ import {  } from '@myco-server-worker/ingest/parse.js';
 import { run as runMemberCli } from '@myco/cli/member.js';
 import { run as logout } from '@myco/cli/logout.js';
 import { memberRig, tempMycoHome, TEST_MACHINE_ID, TEST_PROJECT_ID, type MemberRig } from './helpers/server.js';
+import { addPlugins, HYPHA } from '../helpers/plugins.js';
 import { recordingFetch, runHelperHere, runHookWithHookRows as runHook } from './helpers/hooks.js';
 
 const SERVER_URL = 'https://member-test.invalid';
@@ -326,6 +327,21 @@ describe('myco member auto-join', () => {
     // A second clone of the same repository joins the same project.
     const clone = repository(path.join(base, 'Repos', 'forks'), 'widget', 'git@github.com:acme/widget.git');
     expect((await join(['--root', clone]))[0]).toMatchObject({ result: 'joined', projectId });
+  });
+
+  it('links a session that a tool starts in a fresh clone with its work, once the machine has joined a folder since the plugin was added', async () => {
+    const work = '7f9c2ba4-e88f-4d2c-9a51-3f0f4b7c6d10/T-';
+    const begin = async (task: number) => {
+      const root = repository(path.join(base, 'Repos', `T-${task}`), 'work', 'https://github.com/acme/widget.git');
+      await runHook('session-start', { session_id: `sess-t${task}`, hook_event_name: 'SessionStart', transcript_path: transcript(root, `sess-t${task}`), cwd: root },
+        { helpers: 'run', fetch: rig.fetch, helperSpawn: spawn, env: { ...process.env, BAGGAGE: `tenant=secret,hypha.task=${encodeURIComponent(work + task)}` } });
+      expect((await join(['--root', root]))[0]).toMatchObject({ result: 'joined' });
+    };
+    await begin(1);
+    await addPlugins(rig.env.db, HYPHA);
+    await begin(2);
+    await begin(3);
+    expect(rig.env.sqlite.query(`SELECT session_id, kind, exchange FROM session_evidence`).all()).toEqual([{ session_id: 'sess-t3', kind: 'took_work', exchange: `${work}3` }]);
   });
 
   it('does not create a project for a member while the Deployment keeps creation with admins, and says so', async () => {

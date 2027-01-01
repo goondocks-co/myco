@@ -142,22 +142,20 @@ export function deploymentKeyFor(serverUrl: string): string {
   return sha256(deploymentUrl(serverUrl)).slice(0, KEY_HEX_CHARS);
 }
 
-export function deploymentPath(serverUrl: string, mycoHome: string = resolveMycoHome()): string {
-  return path.join(deploymentsDir(mycoHome), `${deploymentKeyFor(serverUrl)}.json`);
-}
+/** One file this machine keeps of a Deployment. Only a membership ends in `json`, so no reader of memberships takes another file for one. */
+const deploymentFile = (suffix: string) => (serverUrl: string, mycoHome: string = resolveMycoHome()): string =>
+  path.join(deploymentsDir(mycoHome), `${deploymentKeyFor(serverUrl)}.${suffix}`);
 
-/** Feature advertisements are separate from the registry's membership JSON files. */
-export function deploymentFeaturesPath(serverUrl: string, mycoHome: string = resolveMycoHome()): string {
-  return path.join(deploymentsDir(mycoHome), `${deploymentKeyFor(serverUrl)}.features`);
-}
+export const deploymentPath = deploymentFile('json');
 
-/**
- * Where this machine keeps the settings a Deployment holds for it (`machine-settings.ts`), beside that Deployment's
- * membership. Named apart from `.json` so no reader of memberships ever takes it for one.
- */
-export function machineSettingsPath(serverUrl: string, mycoHome: string = resolveMycoHome()): string {
-  return path.join(deploymentsDir(mycoHome), `${deploymentKeyFor(serverUrl)}.machine-settings`);
-}
+/** The features a Deployment advertises. */
+export const deploymentFeaturesPath = deploymentFile('features');
+
+/** The settings a Deployment holds for this machine (`machine-settings.ts`). */
+export const machineSettingsPath = deploymentFile('machine-settings');
+
+/** The members of `BAGGAGE` a Deployment's plugins start sessions with, as it last named them. */
+export const startedMembersPath = deploymentFile('started');
 
 export function registryKeyFor(root: string): string {
   return sha256(canonicalRootIdentity(root)).slice(0, KEY_HEX_CHARS);
@@ -1092,7 +1090,7 @@ export function removeDeploymentForLogout(serverUrl: string, tokenDigest: string
   if (bindings.some((binding) => !snapshot.some((held) => JSON.stringify(held) === JSON.stringify(binding)))) {
     throw new Error('Project bindings changed during logout; local state was left in place');
   }
-  const files = [deploymentPath(serverUrl, mycoHome), deploymentFeaturesPath(serverUrl, mycoHome), machineSettingsPath(serverUrl, mycoHome)];
+  const files = [deploymentPath(serverUrl, mycoHome), deploymentFeaturesPath(serverUrl, mycoHome), machineSettingsPath(serverUrl, mycoHome), startedMembersPath(serverUrl, mycoHome)];
   for (const file of files) assertMemberPathContained(file, mycoHome);
   for (const binding of bindings) pinLegacySpoolDestinationForProject(binding.projectId, mycoHome);
   beforeRemove?.();

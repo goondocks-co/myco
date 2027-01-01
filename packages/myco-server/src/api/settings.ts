@@ -59,7 +59,7 @@ export const handleSettings = deploymentSummary('settings', () => undefined, set
  * string, leaves without its userinfo, query and fragment.
  */
 export const handleMemberSettings = credentialOperation('settings', emptyBody,
-  ({ machine, deployment, ...hint }) => ok({ persisted: true, ...hint, ...deployment, ...(machine === null ? {} : { machine }) }));
+  ({ machine, deployment, ...answer }) => ok({ persisted: true, ...answer, ...deployment, ...(machine === null ? {} : { machine }) }));
 
 /** Setup's answer on automatic server updates, yes or no, from the operator machine that just bound itself; an administrator's only. */
 export const handleEnableServerUpdates = credentialOperation('enableServerUpdates', body => {

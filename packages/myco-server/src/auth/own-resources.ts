@@ -6,6 +6,7 @@ import { memberUpdateHint } from '../core/server-updates.js';
 import type { CredentialPurpose } from '@goondocks/myco-shared/vocabulary';
 import type { ServerEnv } from '../core/adapters.js';
 import { deploymentSettings } from '../core/deployment-settings.js';
+import { startedMembersOf } from '../core/plugins.js';
 import { recordProvisionedHarnessReport } from '../core/harness-health.js';
 import { readClaimedMachineSettings, resetMachineLeaf, setMachineLeaf } from '../core/machine-settings.js';
 import { repositoryReports, uncapturedRepositories } from '../core/repository-placement.js';
@@ -133,17 +134,18 @@ export const credentialOperations = {
   /** The folders the presenting machine captures repositories under, for that machine alone. */
   setCaptureFolders: ({ env, memberId, machineId, now }: CredentialActor, folders: unknown) => setMachineLeaf(env.db, machineId, AUTO_JOIN_ROOTS_LEAF, folders, memberId, now),
   /**
-   * The machine's own settings, where its member claims it, and to an administrator the Deployment's, redacted. The
+   * The machine's own settings, where its member claims it, what of a session's start the plugins ask it for, and to an administrator the Deployment's, redacted. The
    * machine's are read first and apart: a Deployment leaf that cannot be described never keeps a machine from its own.
    */
   async settings({ env, exchange, admin, machineId, memberId, now }: CredentialActor) {
     const machine = await exchange.settings();
     const hint = machine === null ? {} : await memberUpdateHint(env.db, { machineId, memberId }, now);
-    if (!admin) return { machine, deployment: undefined, ...hint };
+    const startedWith = await startedMembersOf(env.db);
+    if (!admin) return { machine, startedWith, deployment: undefined, ...hint };
     const deployment = await deploymentSettings(env, true).catch((error: unknown) => {
       emit({ kind: 'member_settings_unreadable', error_class: classify(error) });
       return { leaves: [], taskTiers: [], embedding: null, quickJobs: null, unreadable: true };
     });
-    return { machine, deployment, ...hint };
+    return { machine, startedWith, deployment, ...hint };
   },
 };
