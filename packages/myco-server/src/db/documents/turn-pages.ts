@@ -25,24 +25,29 @@ const flags = [false, true] as const;
 function variantSql(shape: Shape): string {
   const key = shape.filter === 'key';
   const origin = shape.originView === 'launch' ? turnOriginSql('p') : 'p.origin';
-  const columns = key ? ['c.created_at', 'c.turn_key'] as const : turnOrderColumns('p');
+  const used = shape.filter === 'myco' && !shape.exact;
+  const columns = key ? ['c.created_at', 'c.turn_key'] as const : turnOrderColumns(used ? 'u' : 'p');
   const conditions = ['p.project_id = {project}', 'p.session_id = {session}', `p.generation = ${liveGenerationSql('{project}', '{session}')}`, 'p.turn_key = p.prompt_id'];
   if (shape.origins === 'user') conditions.push(`p.origin='user' AND ${origin}='user'`);
   else if (shape.origins === 'set') conditions.push(`${origin} IN (SELECT value FROM json_each({origins}))`);
   if (key) conditions.push('c.project_id = {project}', 'c.session_id = {session}', `c.signal = 'high'`);
   if (shape.filter === 'failed') conditions.push('p.failed_tools > 0');
   if (shape.filter === 'myco') conditions.push('p.myco_calls > 0');
+  if (used) conditions.push('u.project_id = {project}', 'u.session_id = {session}', `u.generation = ${liveGenerationSql('{project}', '{session}')}`, `u.tool = 'myco'`);
   if (shape.exact) conditions.push('p.prompt_id={turn}');
   if (shape.boundary !== 'none') {
     const compare = (shape.order === 'ASC' ? '>' : '<') + (shape.boundary === 'from' ? '=' : '');
     const slots = key ? '{at},{afterId}' : '{at},{ord},{afterId}';
     conditions.push(`(${columns.join(',')}) ${compare} (${slots})`);
   }
-  const promptIndex = shape.filter === 'failed' || shape.filter === 'myco' ? `idx_session_prompts_${shape.filter}`
+  const promptIndex = shape.filter === 'failed' ? 'idx_session_prompts_failed'
     : shape.origins === 'user' ? 'idx_session_prompts_user_turns' : 'idx_session_prompts_turns';
   const source = key && !shape.exact
     ? `turn_cards c INDEXED BY idx_turn_cards_key CROSS JOIN session_prompts p
           ON p.project_id=c.project_id AND p.session_id=c.session_id AND p.prompt_id=c.turn_key`
+    : used ? `session_tool_turns u CROSS JOIN session_prompts p
+          ON p.project_id=u.project_id AND p.session_id=u.session_id AND p.generation=u.generation AND p.prompt_id=u.prompt_id
+          LEFT JOIN turn_cards c ON c.project_id=p.project_id AND c.session_id=p.session_id AND c.turn_key=p.prompt_id`
     : `session_prompts p ${shape.exact ? '' : `INDEXED BY ${promptIndex}`}
           LEFT JOIN turn_cards c ON c.project_id=p.project_id AND c.session_id=p.session_id AND c.turn_key=p.prompt_id`;
   return `SELECT p.prompt_id,${origin} AS origin,p.prompt_kind,p.thread_label,p.preview,p.text_chars,p.created_at,

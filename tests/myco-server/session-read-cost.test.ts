@@ -1,7 +1,7 @@
 /**
  * The session reads a person waits on, and the turn writes a working session makes, cost the same on D1 when a
- * Deployment holds ten times the sessions; so do the family of a session with that many children in several Projects, and
- * a list naming leads in others; and a session's plans page in order.
+ * Deployment holds ten times the sessions, or a session ten times the turns; so do the family of a session with that
+ * many children in several Projects, and a list naming leads in others; and a session's plans page in order.
  */
 import { expect, it } from 'bun:test';
 import type { RelationalStore } from '@myco-server-worker/core/adapters.js';
@@ -13,6 +13,7 @@ import {
 } from '@myco-server-worker/read/catalog/sessions.js';
 import { familyChildren } from '@myco-server-worker/db/lineage/family.js';
 import { listSessionArtifacts } from '@myco-server-worker/read/session-artifacts.js';
+import { listCatalogTurns } from '@myco-server-worker/read/document-catalog.js';
 import { d1TwoScale, eachUnit, expectTwoScale } from './helpers/two-scale.js';
 
 const NOW = 1_790_000_000_000;
@@ -27,9 +28,13 @@ async function setup(db: RelationalStore) {
     SELECT 'proj_0','working-'||i,'m_0','mt_0',?3,?3,'codex',?3,?3,1 FROM n`, NOW - MINUTE);
   await db.prepare(`INSERT INTO sessions(project_id,session_id,machine_id,created_by_token_id,first_received_at,last_received_at,started_at,ended_at)
     VALUES('proj_0','reported','m_0','mt_0',1,1,1,2),('proj_0','lead','m_0','mt_0',1,1,1,2)`).run();
+  await db.prepare("INSERT INTO session_documents(project_id,session_id,state,generation,updated_at) VALUES('proj_0','reported','live',1,1)").run();
 }
 
-/** Each unit is one ended session that `lead` started, older than every unit before it, in one of two Projects, an event it stored, and one artifact it reported. */
+/**
+ * Each unit is one ended session that `lead` started, older than every unit before it, in one of two Projects, an event
+ * it stored, one artifact it reported, and one turn of a long session: every tenth of the first 200 used Myco.
+ */
 async function grow(db: RelationalStore, from: number, to: number) {
   await eachUnit(db, from, to, `INSERT INTO events(project_id,event_id,session_id,token_id,kind,channel,payload,envelope_hash,created_at,received_at,ingest_nonce)
     SELECT 'proj_'||(i%2),'event-'||i,'s-'||i,'mt_0','notification','cli','{}','hash',1,1,'nonce-'||i FROM n`);
@@ -39,6 +44,9 @@ async function grow(db: RelationalStore, from: number, to: number) {
     SELECT 'proj_'||(i%2),'empty-'||i,'mt_0',?3,?3,?3,?3 FROM n`, NOW);
   await eachUnit(db, from, to, `INSERT INTO session_artifacts(project_id,id,session_id,kind,artifact_id,url,author,reported_at)
     SELECT 'proj_0','artifact-'||i,CASE WHEN i%2=0 THEN 'reported' ELSE 's-'||i END,'pr','pr-'||i,'https://example.test/pr/'||i,'mem_1',i FROM n`);
+  await eachUnit(db, from, to, `INSERT INTO session_prompts(project_id,session_id,generation,prompt_id,turn_key,ord,origin,created_at)
+    SELECT 'proj_0','reported',1,'turn-'||i,'turn-'||i,i,'user',i FROM n`);
+  await eachUnit(db, from, Math.min(to, 200), `UPDATE session_prompts SET myco_calls=1 WHERE session_id='reported' AND prompt_id IN (SELECT 'turn-'||i FROM n WHERE i%10=0)`);
 }
 
 const window = { window: 'activity' as const, since: NOW - 15 * MINUTE, now: NOW, state: 'open' as const, fidelity: 'any' as const };
@@ -73,6 +81,14 @@ it('pages, windows and turns a session at the same D1 cost as the Deployment\'s 
         await listSessionArtifacts(db, { projectId: 'proj_0' }, 'reported', { limit: 2 });
         const next = await listSessionArtifacts(db, { projectId: 'proj_0' }, 'reported', { limit: 2, cursor: first!.cursor! });
         expect(next!.rows).toHaveLength(2);
+      } },
+      { name: 'turns of one tool past a cursor', run: async (db, { store, restart }) => {
+        const mine = { origins: ['user'], filter: 'myco' as const, limit: 10 };
+        const first = await listCatalogTurns(store, { projectId: 'proj_0' }, 'reported', mine);
+        restart();
+        const next = await listCatalogTurns(db, { projectId: 'proj_0' }, 'reported', { ...mine, cursor: first.cursor! });
+        expect([first, next].map(page => page.rows.map(row => row.promptId))).toEqual([0, 10].map(at => Array.from({ length: 10 }, (_, i) => `turn-${(at + i) * 10}`)));
+        expect(next.cursor).toBeNull();
       } },
       { name: 'sessions working now', run: async (db) => {
         const open = await listSessions(db, { projectId: 'proj_0' }, window);

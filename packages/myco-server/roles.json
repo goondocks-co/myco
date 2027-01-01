@@ -184,6 +184,7 @@
         "db/schema-vNEXT-retire-backup-retention.ts",
         "db/schema-vNEXT-search-check.ts",
         "db/schema-vNEXT-signal-decisions.ts",
+        "db/schema-vNEXT-tool-turns.ts",
         "db/schema-vNEXT-removed-projects.ts",
         "db/schema-vNEXT-decision-uses.ts",
         "db/schema-vNEXT-attention.ts",

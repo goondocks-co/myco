@@ -64,6 +64,7 @@ export async function seedSessions(target: SeedTarget, stamp: number): Promise<S
   await event(target, sibling.sessionId, 'session.start', { agent: 'codex', branch: 'upgrade', startedAt: earlier }, earlier);
   await event(target, sibling.sessionId, 'prompt', { promptId: sibling.promptIds[0], text: 'Review the upgrade', origin: 'user' }, earlier + 1);
   await event(target, sibling.sessionId, 'tool.failure', { toolCallId: crypto.randomUUID(), promptId: sibling.promptIds[0], toolName: 'Bash', input: { command: 'upgrade --check' }, success: false, errorMessage: 'exit 1: schema behind' }, earlier + 2);
+  await event(target, sibling.sessionId, 'tool.use', { toolCallId: crypto.randomUUID(), promptId: sibling.promptIds[0], toolName: 'mcp__myco__myco_search', input: { query: word }, success: true }, earlier + 2);
   await event(target, sibling.sessionId, 'response', { responseId: crypto.randomUUID(), promptId: sibling.promptIds[0], text: 'Apply the migrations before serving.' }, earlier + 3);
 
   const transcript = { sessionId: `upgrade-transcript-${stamp}`, promptIds: [] as string[] };
@@ -130,6 +131,7 @@ export async function observeSessions(target: RouteTarget, seed: SessionsSeed): 
   const session = async (sessionId: string, promptIds: string[]) => {
     const detail = await owner(target, `${project}/sessions/${sessionId}`);
     const turns = await owner(target, `${project}/sessions/${sessionId}/turns`);
+    const usedMyco = await owner(target, `${project}/sessions/${sessionId}/turns?filter=myco`);
     const bodies = await Promise.all(promptIds.map((promptId) => owner(target, `${project}/sessions/${sessionId}/turns/${promptId}`)));
     return {
       status: [detail.status, turns.status, ...bodies.map((body) => body.status)],
@@ -137,6 +139,7 @@ export async function observeSessions(target: RouteTarget, seed: SessionsSeed): 
       counts: pick(detail.body.counts, ['userPrompts', 'prompts', 'responses', 'plans', 'attachments']),
       spores: (detail.body.outcome?.spores?.items ?? []).map((spore: unknown) => pick(spore, ['id', 'status', 'agentLine'])),
       turns: (turns.body.rows ?? []).map((row: unknown) => pick(row, ['promptId', 'origin', 'preview', 'responseCount', 'planCount', 'attachmentCount'])),
+      usedMyco: (usedMyco.body.rows ?? []).map((row: unknown) => pick(row, ['promptId'])),
       bodies: bodies.map(({ body }) => ({
         prompt: pick(body.prompt, ['promptId', 'text', 'origin']),
         responses: (body.responses ?? []).map((response: unknown) => pick(response, ['text'])),
