@@ -8,6 +8,7 @@ export function sourceSegments(record: DocRecord): SourceSegment[] {
   const bodies = record.bodies;
   const fields: Record<string, unknown> = { k: record.k, id: record.id };
   for (const field of CONTENT_FIELDS[record.k]) fields[field] = record[field] ?? null;
+  if (record.through !== undefined) fields.through = record.through;
   const segments: SourceSegment[] = [];
   for (const [field, ref] of Object.entries(bodies ?? {})) fields[field] = { stored_body_bytes: ref.bytes };
   const header = `${JSON.stringify(fields)}\n`;
@@ -34,6 +35,7 @@ export async function contentContribution(record: DocRecord): Promise<string> {
     const value = record[field];
     content[field] = record.bodies?.[field]?.digest ?? (typeof value === 'string' ? await sha256Hex(value) : value ?? null);
   }
+  if (record.through !== undefined) content.through = record.through;
   return sha256Hex(JSON.stringify(content));
 }
 

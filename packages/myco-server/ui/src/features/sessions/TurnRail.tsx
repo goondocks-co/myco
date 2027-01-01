@@ -81,6 +81,7 @@ function OutlineRow({ turn, to, open, replace, showError, agent, learningAgedOut
         )}
         {firstError !== null && <span className="truncate t-mono text-bad" data-first-error="">{firstError}</span>}
         <span className="mt-s1 flex flex-wrap items-center gap-x-s2 gap-y-s1 t-meta text-faint">
+          {turn.through != null && <span className="font-medium text-ink-2">Through {toolName(plugins, turn.through.plugin)}</span>}
           {turn.origin === 'agent_dispatch' && lead === null && <span>{ORIGIN_LABEL.agent_dispatch}</span>}
           {MARK_WORDS.filter(([mark]) => turn.marks?.[mark] === true).map(([mark, word]) => <span key={mark} className="font-medium text-ink-2">{word}</span>)}
           {turn.failedTools > 0 && <span className="font-medium text-bad">{turn.failedTools.toLocaleString()} failed</span>}

@@ -1,3 +1,4 @@
+import { INJECTED_KIND } from '@goondocks/myco-shared/activity/messages';
 import { DocumentFailure } from '../../core/document-errors.js';
 import { planStatus } from '@goondocks/myco-shared/member-protocol';
 /**
@@ -515,6 +516,13 @@ export async function pastedPlansInPrompt(text: string, tags: readonly string[],
   if (decision.action === 'drop' || (decision.origin !== undefined && decision.origin !== 'human')) return [];
   return (await plansInText(decision.prompt, tags, input, agent, record, at, 0, 0, 'prompt')).events;
 }
+
+/**
+ * Text a hook added beside the open turn's prompt, kept only where a tool's message may stand in it. What it is, is
+ * decided when it is stored, by the plugins there are (`content/document-records.ts`).
+ */
+export const injectedPrompt = (promptId: string, text: string, at: { createdAt: number; offset: number }, source: Record<string, unknown> = {}): DerivedEvent =>
+  ({ kind: 'prompt', payload: { promptId, text, origin: 'hook_injected', promptKind: INJECTED_KIND, ...source }, ...at, opensTurn: false });
 
 /** A sender envelope identifies the agent who sent a record. */
 export function recordedPromptLabel(options: {

@@ -23,12 +23,13 @@ import { isInstructionOrigin } from '../../read/extraction-origins.js';
 import { toolResultDeclarationOf, toolResultFailed, toolResultReportedError } from '@goondocks/myco-shared/tool-result';
 import { sha256Hex } from '../../hash.js';
 import { evaluatePromptRules, promptEnvelope } from '@goondocks/myco-shared/capture-rules';
+import { mayHoldMessage } from '@goondocks/myco-shared/activity/messages';
 import { CAPTURE_RULE_BUNDLES } from '@goondocks/myco-shared/capture-rules-data';
 import { promptKeyHash, type PromptIdScheme, type TurnSubmission } from '@goondocks/myco-shared/prompt-identity';
 import { completedTool } from './completed-tools.js';
 import {
   promptIdentity, callForResult, recordId, recordSource, optionalRecordSource, promptIdAtOffset, parserContinuation, blocksOf, isBlock, lineTime, plansInText, pastedPlansInPrompt, str, TOOL_OUTPUT_PREVIEW_CHARS,
-  type DerivedEvent, type ParsedLine, type ParserInput, type ParserState, type ReplyPart, type TranscriptParser,
+  type DerivedEvent, type ParsedLine, type ParserInput, type ParserState, type ReplyPart, type TranscriptParser, injectedPrompt,
 } from './index.js';
 
 const TOOL_NAME_CHARS = 64;
@@ -169,6 +170,11 @@ export const codexParser: TranscriptParser = {
             promptKind: 'message',
             ...(scheme === 'codex-turn-v1' ? { promptKeyHash: await promptKeyHash(sha256Hex, decision.prompt) } : {}) }, createdAt, offset, opensTurn });
           if (opensTurn && isInstructionOrigin(origin)) events.push(...await pastedPlansInPrompt(decision.prompt, this.planTags, input, this.agent, value, { promptId: capturedPromptId, offset, createdAt }));
+          continue;
+        }
+        if (str(payload.role) === 'developer' && promptId !== undefined && mayHoldMessage(text) && (scheme !== 'codex-turn-v1' || held.turn !== undefined)) {
+          const id = await promptIdUnder(scheme, sessionId, offset, () => ({ turnId: held.turn!.id, submission: { offset } }), input);
+          events.push(injectedPrompt(id, text, { createdAt, offset }));
           continue;
         }
         if (str(payload.role) !== 'assistant') continue;

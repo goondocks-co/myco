@@ -1,6 +1,6 @@
 # Plugins
 
-A plugin extends Myco with another tool. Session pages then show what was done with it in words, such as "Started a worker" or "Sent a message", and which sessions handed each other work. A plugin is one manifest, a JSON file. It is data only; nothing in it runs.
+A plugin extends Myco with another tool. Session pages then show what was done with it in words, such as "Started a worker" or "Sent a message", which sessions handed each other work, and who wrote the messages it brought in. A plugin is one manifest, a JSON file. It is data only; nothing in it runs.
 
 ## Add a plugin
 
@@ -47,7 +47,7 @@ It names every fault and where it is. A field Myco does not know is a fault too,
 
 ## Fields
 
-`format`, `id`, `name` and `recognise` are required. `show` and `lineage` may be left out.
+`format`, `id`, `name` and `recognise` are required. `show`, `messages` and `lineage` may be left out.
 
 | Field | What it says |
 |---|---|
@@ -56,6 +56,7 @@ It names every fault and where it is. A field Myco does not know is a fault too,
 | `name` | The name people read, at most 40 characters. |
 | `recognise` | Which calls are the tool's. It needs `servers`, `commands` or both. |
 | `show.actions` | What each use is called, in words of at most 60 characters. |
+| `messages` | `true` when your tool marks the messages it brings into a session. |
 | `lineage.handedWork` | Which uses hand work from one session to another. |
 
 ### `recognise`
@@ -79,6 +80,28 @@ The left side is one of these:
 Uses without words of their own count as "Other". Of a command that has none, Myco stores only that it was "Other", never its text.
 
 Two entries may have the same words; they are counted together.
+
+### `messages`
+
+Some tools bring messages into a session, such as an answer a person gave in a chat app. Agents file what a tool's hook adds as a system notice. With `"messages": true`, Myco shows each message as its sender's prompt: "From you, through Desk" for the person whose session it is, and under the sender's name for anyone else. Titles, summaries and learning read it as such a prompt too.
+
+Your tool marks each message with these tags, whose names begin with the plugin's `id`:
+
+```text
+<desk-question id="812">
+> Publish it now?
+</desk-question>
+<desk-message id="812" from="person">
+> Yes, publish it
+</desk-message>
+```
+
+- Each tag stands alone on its line, and every line between them begins with `>`. So a tag that someone writes in a message is part of their text.
+- `from="person"` is only for the session's own person, once your tool has verified them. For anyone else write `from="other"` and their `name`. Myco takes your tool's word for it.
+- `desk-question` is optional. It holds what the message answers and has the same `id`. Without it, an answer such as "Yes" teaches nothing.
+- In a value, write `"`, `<`, `>` and `&` as `&quot;`, `&lt;`, `&gt;` and `&amp;`.
+
+Your tool can write its own words around the tags. Myco reads messages in what hooks add to Claude Code and Codex sessions.
 
 ### `lineage.handedWork`
 

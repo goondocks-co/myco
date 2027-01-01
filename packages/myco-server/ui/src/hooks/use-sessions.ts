@@ -274,6 +274,8 @@ export interface TurnRow {
   toolRollup: ToolRollup | null;
   /** What a turn no person typed was, then its substance, in the server's words; null for a person's turn. */
   lead: string | null;
+  /** The plugin whose tool brought the prompt, and who wrote it there; `from` is null for the session's own person. */
+  through?: { plugin: string; from: string | null } | null;
 }
 
 export type TurnSignal = 'high' | 'low' | 'none';
@@ -304,6 +306,8 @@ export interface ToolRollup {
 export interface TurnPrompt {
   claim?: string | null;
   envelope?: { name: string; attributes: string } | null;
+  /** As `TurnRow.through`, with what the message answers. */
+  through?: { plugin: string; from: string | null; question?: string } | null;
   promptId: string;
   origin: string;
   promptKind: string | null;

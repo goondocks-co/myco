@@ -1,7 +1,7 @@
-/** A settled turn's lead facts, from records its settle already holds: what its prompt's file read opens with, and its notice. */
+/** A settled turn's lead facts, from records its settle already holds: what its prompt's file read opens with, its notice and the tool that brought it. */
 import type { DocRecord } from './document.js';
 import { openingRead } from './prompt-file-read.js';
-import { clipLine, isPromptNotice, type LeadFacts } from '../read/turn-lead.js';
+import { clipLine, isPromptNotice, isThrough, type LeadFacts } from '../read/turn-lead.js';
 
 const NUMBERED = /^\s*\d+(?:\t|→)/;
 const FENCE = /^(?:`{3,}|~{3,})/;
@@ -42,7 +42,9 @@ export function leadFactsChange(prompt: DocRecord, records: readonly DocRecord[]
   const read = typeof prompt.text === 'string' ? openingRead(records, prompt.text) : null;
   const line = read === null ? null : openingLine(read);
   const notice = isPromptNotice(prompt.notice) ? prompt.notice : null;
-  const facts: LeadFacts | null = line === null && notice === null ? null : { ...(line === null ? {} : { read: line }), ...(notice === null ? {} : { notice }) };
+  const through = isThrough(prompt.through) ? { plugin: prompt.through.plugin, from: prompt.through.from } : null;
+  const facts: LeadFacts | null = line === null && notice === null && through === null ? null
+    : { ...(line === null ? {} : { read: line }), ...(notice === null ? {} : { notice }), ...(through === null ? {} : { through }) };
   if (complete) return { lead_facts: facts === null ? null : JSON.stringify(facts) };
   return facts === null ? {} : { lead_merge: JSON.stringify(facts) };
 }

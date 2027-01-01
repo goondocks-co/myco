@@ -12,13 +12,17 @@ import { planStatus } from '@goondocks/myco-shared/member-protocol';
 import { namedCall } from '@goondocks/myco-shared/activity/calls';
 import type { PluginManifest } from '@goondocks/myco-shared/activity/contract';
 import { handedWorkOfCall } from '@goondocks/myco-shared/activity/handed-work';
+import { INJECTED_KIND, messagesIn } from '@goondocks/myco-shared/activity/messages';
 import { mycoCallFields } from '@goondocks/myco-shared/activity/recognise';
 import { filesNamedByToolInput } from '@goondocks/myco-shared/member-protocol';
 import { utf8Preview } from '../hash.js';
 import { assembleToolOutcome, type OutcomeSource, type ToolAssembly } from '../ingest/tool-outcome.js';
 import { TOOL_EVIDENCE_VERSION, DOCUMENT_PREVIEW_BYTES, type DocRecord, type RecordKind, type ToolCallRole } from './document.js';
-import { isPromptNotice } from '../read/turn-lead.js';
+import { isPromptNotice, type Through } from '../read/turn-lead.js';
 import { extractMycoActivity } from '@goondocks/myco-shared/myco-activity';
+
+/** Characters kept of what a message answers. */
+const QUESTION_CHARS = 4_000;
 
 /** Characters a tool's one-line input summary keeps. */
 const TOOL_SUMMARY_CHARS = 200;
@@ -53,6 +57,27 @@ function toolSummary(input: unknown): string {
   return line.length <= TOOL_SUMMARY_CHARS ? line : `${line.slice(0, TOOL_SUMMARY_CHARS - 1)}…`;
 }
 
+/** The prompt kinds whose text a hook or the harness wrote, so that a tool's message can stand in it. */
+const ADDED_KINDS: ReadonlySet<unknown> = new Set(['task_notification', INJECTED_KIND]);
+
+/**
+ * What a prompt record is when a plugin's tool brought a message in it: the message itself, as its sender's prompt. Of
+ * several the session's own person comes first, and every other one is under its sender's name.
+ */
+function broughtMessage(p: Record<string, unknown>, plugins: readonly PluginManifest[]): Partial<DocRecord> {
+  const messages = ADDED_KINDS.has(p.promptKind) && p.origin !== 'user' && typeof p.text === 'string' ? messagesIn(p.text, plugins) : [];
+  const own = messages.filter(({ from }) => from === null), others = messages.filter(({ from }) => from !== null);
+  const first = own[0] ?? others[0];
+  if (first === undefined) return {};
+  const questions = [...new Set((own.length > 0 ? own : others).flatMap(({ question }) => question ?? []))].join('\n\n');
+  const through: Through = { plugin: first.plugin, from: first.from, ...(questions === '' ? {} : { question: questions.slice(0, QUESTION_CHARS) }) };
+  return {
+    text: [...own.map(({ text }) => text), ...others.map(({ from, text }) => messages.length === 1 ? text : `${from}:\n${text}`)].join('\n\n'),
+    origin: own.length > 0 ? 'user' : 'agent_dispatch', prompt_kind: 'plugin_message', through,
+    ...(p.claim === 'context' ? { claim: 'sibling' } : {}),
+  };
+}
+
 /** The record an event of a document kind becomes, or null for any other kind. */
 export function documentRecord(kind: string, payload: Record<string, unknown>, createdAt: number, at: RecordOrigin, plugins: readonly PluginManifest[]): DocRecord | null {
   const k = RECORD_KINDS[kind];
@@ -67,6 +92,7 @@ export function documentRecord(kind: string, payload: Record<string, unknown>, c
       origin_session_id: str(p.originSessionId),
       claim: str(p.claim), source_key: str(p.sourceKey), source_thread: str(p.sourceThread), source_record: str(p.sourceRecord),
       prompt_key_hash: str(p.promptKeyHash), ...(isPromptNotice(p.notice) ? { notice: p.notice } : {}),
+      ...broughtMessage(p, plugins),
     };
   }
   if (k === 'reply') return { k, id: String(p.responseId), prompt_id: str(p.promptId), ...origin, text: str(p.text), ...(at.replySnapshot === true ? { reply_snapshot: true } : {}) };

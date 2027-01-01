@@ -11,7 +11,7 @@ import { documentCountersRow, liveDocumentHasInstruction, turnAnchor } from '../
 import { promptLocator } from '../db/documents/prompt-locator.js';
 import { turnPageRows, type OriginScope, type OriginView, type TurnPageKey } from '../db/documents/turn-pages.js';
 import { turnLeadSession } from '../db/documents/turn-lead-session.js';
-import { turnLead } from './turn-lead.js';
+import { storedFacts, turnLead, type LeadFacts } from './turn-lead.js';
 
 export interface CatalogTurnRow {
   promptId: string;
@@ -38,6 +38,8 @@ export interface CatalogTurnRow {
   toolRollup: ToolRollup | null;
   /** What a turn no person typed was, in plain words, then its substance; null for a person's turn. */
   lead: string | null;
+  /** The tool that brought the turn's prompt, and who wrote it there; null for the session's own person. */
+  through: LeadFacts['through'] | null;
 }
 
 /**
@@ -102,6 +104,7 @@ export async function listCatalogTurns(db: RelationalStore, scope: ProjectKey, s
       signal: (r.signal as CatalogTurnRow['signal']) ?? null, marks: r.marks == null ? null : JSON.parse(String(r.marks)) as CardMarks,
       failedTools: Number(r.failed_tools), mycoCalls: Number(r.myco_calls), toolsUsed: toolsUsed(Number(r.myco_calls), r.tools_used),
       toolRollup: r.tool_rollup == null ? null : JSON.parse(String(r.tool_rollup)) as ToolRollup,
+      through: storedFacts(r.lead_facts).through ?? null,
       lead: turnLead({ promptId: String(r.prompt_id), origin: String(r.origin ?? 'user'), preview: r.preview, leadFacts: r.lead_facts }, context!),
     }));
   };

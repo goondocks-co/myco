@@ -13,14 +13,20 @@ import { SessionDocument, TURN_PAGES } from './session-pages.js';
 /** The canonical plan a plan appearance belongs to. */
 const planKeyOf = (record: DocRecord): string => (typeof record.plan_key === 'string' ? record.plan_key : record.id);
 
+/** A prompt as an instruction reads: an answer brought by a tool stands with what it answers, since "Yes" alone decides nothing. */
+const asked = ({ text, through }: DocRecord): string => {
+  const said = typeof text === 'string' ? text : '';
+  return through?.question === undefined ? said : `${said}\n\n(This answers a question of the agent:)\n${through.question}`;
+};
+
 /** The turn a document's records describe; a plan appears as its latest appearance. */
 export function turnInput(turnKey: string, records: readonly DocRecord[]): TurnInput | null {
   const prompt = records.find((record) => record.k === 'prompt' && record.id === turnKey);
   if (prompt === undefined) return null;
   const s = (value: unknown): string => (typeof value === 'string' ? value : '');
   return {
-    turnKey, origin: s(prompt.origin) || 'user', prompt: s(prompt.text),
-    steering: records.filter((r) => r.k === 'prompt' && r.id !== turnKey && r.claim !== 'context' && isInstructionOrigin(r.origin)).map((r) => ({ promptId: r.id, text: s(r.text) })),
+    turnKey, origin: s(prompt.origin) || 'user', prompt: asked(prompt),
+    steering: records.filter((r) => r.k === 'prompt' && r.id !== turnKey && r.claim !== 'context' && isInstructionOrigin(r.origin)).map((r) => ({ promptId: r.id, text: asked(r) })),
     replies: records.filter((r) => r.k === 'reply').map((r) => ({ responseId: r.id, text: s(r.text) })),
     tools: records.filter((r) => r.k === 'tool').map((r) => ({
       toolCallId: r.id, nested: r.nested === true, toolName: s(r.tool_name), input: typeof r.input === 'string' ? r.input : null,

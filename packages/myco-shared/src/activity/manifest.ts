@@ -68,6 +68,7 @@ const manifest = object({
   }),
 }, {
   show: object({}, { actions }),
+  messages: (value, at) => typeof value === 'boolean' ? [] : wrong(value, at, 'true or false'),
   lineage: object({ handedWork: object({ gave: names(ofCall), took: names(took) }) }),
 });
 

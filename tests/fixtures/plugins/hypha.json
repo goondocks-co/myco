@@ -26,6 +26,7 @@
       "declare": "Said what it works on"
     }
   },
+  "messages": true,
   "lineage": {
     "handedWork": {
       "gave": [

@@ -24,7 +24,7 @@ describe('a plugin’s manifest', () => {
   // Where the fault is, as its author finds it in the file.
   it.each<[string, unknown, string[]]>([
     ['a field Myco does not know', { ...desk, recognise: { ...desk.recognise, server: 'desk' } }, ['recognise']],
-    ['another version', { ...desk, format: 2 }, ['format']],
+    ['another version, or messages marked some other way', { ...desk, format: 2, messages: 'desk-note' }, ['format', 'messages']],
     ['nothing to know it by', { ...alone, recognise: {}, show: {} }, ['recognise']],
     ['an id or a name the page can not hold', { ...alone, id: 'failed', name: 'De\nsk' }, ['id', 'name']],
     ['a field that says nothing alone', { ...alone, recognise: { commands: ['desk'], toolPrefix: 'desk_' }, show: {} }, ['recognise.toolPrefix']],
