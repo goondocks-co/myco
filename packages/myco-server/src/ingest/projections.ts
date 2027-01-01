@@ -1,4 +1,4 @@
-import { handedWorkOfStart } from '@goondocks/myco-shared/activity/handed-work';
+import { startedWork } from '@goondocks/myco-shared/activity/handed-work';
 import { heldDigestPrefix, planStatus } from '@goondocks/myco-shared/member-protocol';
 import { contextAdmission, type ContextAdmission } from '../db/context-records.js';
 import { DOCUMENT_ID_FIELDS } from '../db/document-tables.js';
@@ -218,7 +218,7 @@ const sessionStart = ({ ctx, e, p, spec }: Inputs): KindPlan => {
       }),
       ...(projectName === null ? [] : [nameProjectFromStart(at, projectName)]),
       ...sessionCommit(ctx, e, p, 'session_start', startedAt),
-      ...evidenceOfStart(at, handedWorkOfStart((p.startedWith as string[] | undefined) ?? []).map((said) => ({ ...said, at: startedAt }))),
+      ...evidenceOfStart(at, startedWork((p.startedWith as string[] | undefined) ?? []), startedAt),
     ],
     lifecycle: { dates: presentedDatesAfterEvent(ctx.projectId, e.sessionId, lifecycleGate(ctx, e)) },
     reads: [],

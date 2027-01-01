@@ -30,7 +30,7 @@ const codex = JSON.stringify({ type: 'turn_context', payload: { turn_id: 'turn' 
 async function place(env: ContentStore, records: DocRecord[]) {
   const { db } = env;
   const { docs: [doc] } = await openPublication(db, 'project', 'session', Date.now());
-  const batch = new DocumentBatch(env, 'project', 'session', doc!);
+  const batch = new DocumentBatch(env, 'project', 'session', doc!, []);
   await batch.open();
   await batch.place(records, null);
   await batch.commit(true, 'live', Date.now(), () => ({ sql: '1', params: [] }), () => ({ before: [], after: [batch.catalogStatement(Date.now())] }));
@@ -46,7 +46,7 @@ test('a locator issued before a tool moves refuses stale location and a fresh lo
     const bindings = { MYCO_DB: db, BUCKET: blobs, ...OWNER_ENV, SOURCE_LIMIT: recordingLimiter(), TOKEN_LIMIT: recordingLimiter() };
     const input = 'i'.repeat(240_000);
     const tool = documentRecord('tool.use', { toolCallId: uuid(801), promptId: uuid(20), toolName: 'shell', input, success: true }, 1,
-      { ev: uuid(802), received_at: 1, outcome: { ordinal: 0, offset: 0, origin: 'reported' } })!;
+      { ev: uuid(802), received_at: 1, outcome: { ordinal: 0, offset: 0, origin: 'reported' } }, [])!;
     const filler: DocRecord = { k: 'reply', id: uuid(803), prompt_id: uuid(20), created_at: 1, text: 'f'.repeat(20_000) };
     await place(env, [tool, filler]);
     const tools = await documentPromptTools(env, { projectId: 'project' }, 'session', uuid(20), undefined);

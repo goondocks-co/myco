@@ -33,7 +33,7 @@ it('masks every text an agent can write through a tool, so a new field cannot st
     'myco_spores.retrieval_question_add': [...sporeBody, 'reason'],
     'myco_plans.receive': ['content', 'source_path', 'title', 'tags'],
     'myco_run.report': ['key', 'value'], 'myco_run.state_set': ['summary', 'details', 'audit'],
-    'myco_cortex.server_update': ['prompt'], 'myco_cortex.storage': ['prompt'], 'myco_cortex.decision_models': ['prompt'], 'myco_cortex.decisions': ['prompt'], 'myco_cortex.agents': ['prompt'], 'myco_cortex.signals': ['prompt'],
+    'myco_cortex.server_update': ['prompt'], 'myco_cortex.storage': ['prompt'], 'myco_cortex.decision_models': ['prompt'], 'myco_cortex.decisions': ['prompt'], 'myco_cortex.agents': ['prompt'], 'myco_cortex.plugins': ['prompt'], 'myco_cortex.signals': ['prompt'],
   };
   for (const { registry, definitions } of SURFACES) for (const { name, inputSchema } of definitions) {
     const ids = new Set(['op', PROJECT_PIVOT, ...references[name] ?? []]);

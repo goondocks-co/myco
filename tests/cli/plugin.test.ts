@@ -17,6 +17,6 @@ it('says whether Myco can use a manifest, and where it is wrong', () => {
   };
   const desk = { format: 1, id: 'desk', name: 'Desk', recognise: { servers: ['desk'] } };
   expect(check(desk).usable).toBe(true);
-  const wrong = check({ ...desk, recognise: { servers: ['hypha'] } });
+  const wrong = check({ ...desk, recognise: { servers: ['myco'] } });
   expect([wrong.usable, wrong.said.includes('recognise.servers')]).toEqual([false, true]);
 });

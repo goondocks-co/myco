@@ -176,7 +176,7 @@ Keep any other comma-separated baggage members. Replace an existing `gen_ai.conv
 
 Myco reads this member once, when the new session starts, and records the parent on that session. The session page's **Family** tab then shows both sessions in one family, with the parent above its children. Missing, malformed or conflicting baggage records no parent, and a resumed session keeps the parent it started with. The parent can be in another project: a reader who is in both sees its name and the project it is in. Otherwise it shows as "A session you can’t see", with no reason, whether it was never captured, was deleted or is in a project the reader is not in. Myco only reads baggage; the launcher sets it.
 
-Of the other members, Myco reads only those of the [plugins it comes with](plugins.md): today `hypha.task`, the value of the Hypha task a session was started for. Everything else in `BAGGAGE` stays on the machine.
+Of the other members, Myco reads only those your server's [plugins](plugins.md) declare, such as the value of a task a session was started for. Everything else in `BAGGAGE` stays on the machine.
 
 Your id is on the `Session::` line Myco adds at session start. A Claude Code session can also pass its own `CLAUDE_CODE_SESSION_ID`, which is its Myco session id. Sub-agents that run inside one session need nothing: they are already part of it.
 

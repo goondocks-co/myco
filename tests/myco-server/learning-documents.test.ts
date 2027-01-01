@@ -72,18 +72,18 @@ it('a refused placement leaves no transcript plan and no reopened session in the
     await db.prepare(`UPDATE sessions SET ended_at = ? WHERE project_id = 'project' AND session_id = 'undone'`).bind(t0 + 1).run();
     const measured = measuredContentEnv({ db, blobs }, { statements: WAKE_JOB_STATEMENT_LIMIT, blobCalls: CONTENT_BLOB_LIMIT });
     const { docs: [doc] } = await openPublication(db, 'project', 'undone', t0);
-    const batch = new DocumentBatch(measured.env, 'project', 'undone', doc!);
+    const batch = new DocumentBatch(measured.env, 'project', 'undone', doc!, []);
     await batch.open();
     batch.admitted = true;
     // A transcript's plan and a user prompt after the end, placed when the pass can pay its closing but no chunk version.
     const at = t0 + 40 * MIN;
     measured.usage.statements = WAKE_JOB_STATEMENT_LIMIT - CONTENT_WAKE_JOB_RESERVE - PASS_CLOSING_STATEMENTS;
     await expect(batch.place([
-      documentRecord('plan', { planKey: 'transcript-plan', title: 'Plan', content: 'steps' }, at, { received_at: at })!,
-      documentRecord('prompt', { promptId: uuid(900), text: 'later', origin: 'user' }, at, { received_at: at })!,
+      documentRecord('plan', { planKey: 'transcript-plan', title: 'Plan', content: 'steps' }, at, { received_at: at }, [])!,
+      documentRecord('prompt', { promptId: uuid(900), text: 'later', origin: 'user' }, at, { received_at: at }, [])!,
     ], null)).rejects.toBeInstanceOf(DocumentPassFull);
     measured.usage.statements = 0;
-    await batch.place([documentRecord('response', { responseId: uuid(901), promptId: uuid(20), text: 'short' }, at, { received_at: at })!], null);
+    await batch.place([documentRecord('response', { responseId: uuid(901), promptId: uuid(20), text: 'short' }, at, { received_at: at }, [])!], null);
     await batch.commit(true, 'live', at, () => ({ sql: '1', params: [] }), () => ({ before: [], after: [batch.catalogStatement(at)] }));
     expect(await db.prepare(`SELECT replies, user_prompts FROM session_documents WHERE session_id = 'undone'`).first(), name)
       .toEqual({ replies: 2, user_prompts: 1 });
@@ -150,7 +150,7 @@ it('a turn past the page budget is never carded by rule, and falls due with its 
 async function placeRecords(env: { db: RelationalStore; blobs: ReturnType<typeof memoryBlobStore> }, sessionId: string, records: DocRecord[]): Promise<void> {
   const { db } = env;
   const { docs: [doc] } = await openPublication(db, 'project', sessionId, Date.now());
-  const batch = new DocumentBatch(env, 'project', sessionId, doc!);
+  const batch = new DocumentBatch(env, 'project', sessionId, doc!, []);
   await batch.open();
   await batch.place(records, null);
   await batch.commit(batch.writer.changed, 'live', Date.now(), () => ({ sql: '1', params: [] }), () => ({ before: [], after: [batch.catalogStatement(Date.now())] }));

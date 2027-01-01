@@ -1,6 +1,5 @@
 import fs from 'node:fs';
 import { readManifest } from '@goondocks/myco-shared/activity/manifest';
-import { PLUGINS } from '@goondocks/myco-shared/activity/plugins';
 import { terminalSafe } from '@goondocks/myco-shared/terminal-safe';
 
 export const PLUGIN_HELP = `Usage: myco plugin check <manifest>
@@ -19,9 +18,8 @@ export function run([verb, file, ...rest]: string[]): boolean {
     process.stdout.write(['Myco can not use this manifest:', ...read.problems.map((problem) => `  ${terminalSafe(problem)}`), ''].join('\n'));
     return false;
   }
-  const { id, name, recognise: { servers = [], commands = [] }, show } = read.plugin;
+  const { name, recognise: { servers = [], commands = [] }, show } = read.plugin;
   const known = [...servers.map((server) => `the MCP server ${server}`), ...commands.map((command) => `the command ${command}`)].join(', ');
-  const replaced = PLUGINS.some((plugin) => plugin.id === id) ? ` Myco comes with a plugin "${id}", which this one would replace.` : '';
-  process.stdout.write(`Myco can use this manifest. It knows ${name} by ${known}, and has words for ${Object.keys(show?.actions ?? {}).length} actions.${replaced}\n`);
+  process.stdout.write(`Myco can use this manifest. It knows ${name} by ${known}, and has words for ${Object.keys(show?.actions ?? {}).length} actions.\n`);
   return true;
 }

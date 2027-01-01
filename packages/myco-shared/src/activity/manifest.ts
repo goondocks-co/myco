@@ -1,13 +1,13 @@
 /** Reads a plugin's manifest: what it declares, or everything that is wrong with it in words its author can act on. */
 import { z } from 'zod';
 import type { PluginManifest } from './contract.js';
-import { PLUGINS } from './plugins/index.js';
+import { MYCO } from './plugins.js';
 
 /** The one version of the format there is. */
 const FORMAT = 1;
-const FILE_BYTES = 64 * 1024, ACTIONS = 200, WORDS = 60, NAMES = 10;
+const FILE_BYTES = 32 * 1024, ACTIONS = 200, WORDS = 60, NAMES = 10;
 /** What the session page filters by beside the tools' own ids. */
-const RESERVED_IDS = ['key', 'failed'];
+const RESERVED_IDS = ['key', 'failed', MYCO.id];
 
 const name = (what: string) => z.string().regex(/^[A-Za-z0-9_][\w.-]{0,63}$/, `must be ${what}: letters, digits, ".", "_" and "-", at most 64`);
 /** Between a server and its tool, harnesses write `__`, so neither name can hold it. */
@@ -63,6 +63,9 @@ const SCHEMA = z.strictObject({
   }).optional(),
 }) satisfies z.ZodType<PluginManifest>;
 
+/** Whether a text can be a plugin's id. */
+export const isPluginId = (value: unknown): value is string => typeof value === 'string' && /^[a-z][a-z0-9-]{0,39}$/.test(value);
+
 type Fields = Record<string, unknown>;
 const fields = (value: unknown): Fields => typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Fields : {};
 /** The texts of a list; undefined where there is no list at all. */
@@ -101,10 +104,14 @@ function misfits(file: Fields, others: readonly PluginManifest[]): Fault[] {
   ];
 }
 
+/** What `id` is told where the plugin it names is there already, and where an edit would change it. */
+export const idTaken = (id: string): string => `id: is "${id}", which is there already. Edit that one`;
+export const idStays = (id: string): string => `id: was "${id}". Myco finds what it stored by it, so it can't change`;
+
 export type ManifestRead = { plugin: PluginManifest } | { problems: string[] };
 
 /** The plugin a manifest's text declares beside `others`. One that is not understood in full declares none. */
-export function readManifest(text: string, others: readonly PluginManifest[] = PLUGINS): ManifestRead {
+export function readManifest(text: string, others: readonly PluginManifest[] = [MYCO]): ManifestRead {
   if (new TextEncoder().encode(text).length > FILE_BYTES) return { problems: [`the manifest may have at most ${FILE_BYTES / 1024} KB`] };
   let value: unknown;
   try { value = JSON.parse(text); } catch (error) { return { problems: [`the manifest is not JSON: ${(error as Error).message}`] }; }

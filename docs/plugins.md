@@ -2,7 +2,18 @@
 
 A plugin extends Myco with another tool. Session pages then show what was done with it in words, such as "Started a worker" or "Sent a message", and which sessions handed each other work. A plugin is one manifest, a JSON file. It is data only; nothing in it runs.
 
-Myco comes with plugins for [Hypha](https://github.com/goondocks-co/hypha), [routr](https://github.com/sirkirby/routr) and itself.
+## Add a plugin
+
+Myco comes with no other tool's plugin. An administrator adds the ones you use:
+
+1. Get the tool's manifest from its maker, or write one as shown below.
+2. Open **Settings → Plugins** and choose **Add a plugin**.
+3. Paste the manifest or choose its file. Myco checks it as you go and names every fault.
+4. Choose **Add**.
+
+It counts for every project on the server, from the next call on. Sessions recorded before stay as they are. To change a plugin, open it there and choose **Edit**. If you remove one, later calls appear under their own names, and sessions so far keep their words.
+
+If you make a tool, keep its manifest in the tool's own repository, so the people who use it can add it.
 
 This is not the plugin that [adds Myco to your agent](external-agents.md#use-the-plugin).
 
@@ -38,7 +49,7 @@ It names every fault and where it is. A field Myco does not know is a fault too,
 | Field | What it says |
 |---|---|
 | `format` | `1`. |
-| `id` | The name Myco stores. It begins with a letter; then lower-case letters, digits and `-`, at most 40. Never change it. `key` and `failed` are taken. |
+| `id` | The name Myco stores. It begins with a letter; then lower-case letters, digits and `-`, at most 40. It can't be changed later. `key`, `failed` and `myco` are taken. |
 | `name` | The name people read, at most 40 characters. |
 | `recognise` | Which calls are the tool's. It needs `servers`, `commands` or both. |
 | `show.actions` | What each use is called, in words of at most 60 characters. |
@@ -82,7 +93,7 @@ When one session gives work to another through your tool, Myco can show each of 
 - Both `gave` and `took` are needed, with one to ten entries each. They name actions from `show.actions`. Only calls of a server's tools count, and only those that succeeded.
 - `exchange` says where the call holds the value: `asked` for the arguments or `answer` for the answer, then up to eight field names. The answer is the JSON object your tool returns: its structured content, or else the first text that is a JSON object.
 - `title` is optional and says where the work's name is. Its first line is shown.
-- `started` is for a tool that starts a session with its work. Put the value in the session's [`BAGGAGE`](https://www.w3.org/TR/baggage/) under this name, percent-encoded. The name begins with the plugin's `id` and a dot.
+- `started` is for a tool that starts a session with its work. Put the value in the session's [`BAGGAGE`](https://www.w3.org/TR/baggage/) under this name, percent-encoded. The name begins with the plugin's `id` and a dot. Your machines send Myco only the names your plugins declare. Each machine learns a new one when a session asks Myco for context, so its first session after you add the plugin is not linked this way.
 
 **The value** has to be unique everywhere: a UUID or 32 hexadecimal digits, alone or with `/` and a name behind it, such as `7f9c2ba4-e88f-4d2c-9a51-3f0f4b7c6d10/T-12`. Make a new one for each piece of work, because whoever knows a value can say they took it. A plain number links nothing. The name behind `/` has letters, digits, `.`, `_` and `-`, at most 128.
 
@@ -99,10 +110,4 @@ To show which session started another, you need no plugin. See [Sessions that st
 
 ## Limits
 
-A manifest has at most 64 KB and 200 actions. A server, a program or a prefix that another plugin has is refused.
-
-## Add your plugin
-
-Open a pull request on [Myco's repository](https://github.com/goondocks-co/myco) that adds the manifest to `packages/myco-shared/src/activity/plugins/` and names it in `index.ts` there. A server can't take a plugin of its own yet.
-
-If your manifest has a `started` name, add it to `STARTED_MEMBERS` in `packages/myco-shared/src/activity/exchange.ts` too. A machine sends Myco only the names listed there.
+A manifest has at most 32 KB and 200 actions, and a server has at most 20 plugins. A server, a program or a prefix that another plugin has is refused.

@@ -7,6 +7,7 @@ import type { ServerEnv } from '@myco-server-worker/core/adapters.js';
 import { PROJECT_HEADER } from '@myco-server-worker/constants.js';
 import { handoffOf } from '@myco-server-worker/core/lineage/handoff.js';
 import { keepHandedWork } from '@myco-server-worker/db/lineage/evidence.js';
+import { addPlugins, HYPHA } from '../helpers/plugins.js';
 import { enterProjects } from './helpers/projects.js';
 import { envelope, memberHeaders, memberPost, publishFixture, publishFixtureDocuments, readFixtureRecords, sqliteEnv, uuid } from './helpers/fixtures.js';
 import { captureTranscriptIn } from './helpers/document-stores.js';
@@ -32,6 +33,7 @@ async function rig() {
   const giver = await issueMemberToken(e.db, { memberId: 'mem_machine_1', machineId: 'machine_1' }, now);
   const taker = await issueMemberToken(e.db, { memberId: 'mem_machine_2', machineId: 'machine_2' }, now);
   await enterProjects(e.db, 'mem_machine_1', 'proj_1', 'proj_2');
+  await addPlugins(e.db, HYPHA);
   let event = 100;
   const start = async (token: string, sessionId: string, project = 'proj_1', facts: Record<string, unknown> = {}) => {
     const sent = await worker.fetch(memberPost(token, envelope({ eventId: uuid(event++), sessionId, kind: 'session.start', createdAt: now, payload: { agent: 'claude-code', startedAt: now, ...facts } }), '/events', { [PROJECT_HEADER]: project }), e.env);
@@ -128,7 +130,7 @@ describe('work handed over through another tool', () => {
   const HUB = '7f9c2ba4-e88f-4d2c-9a51-3f0f4b7c6d10';
   const gave = (uid: string, ask = 'Check the stock\n\nEvery shelf of it.') => ['mcp__hypha__create_task', { ask }, { task: { id: 'T-12', uid, ask } }] as const;
   const took = (uid: string) => ['mcp__plugin_hypha_hypha__claim', { task_id: 'T-12' }, { content: [{ type: 'text', text: JSON.stringify({ task: { uid } }) }] }] as const;
-  const begun = (value: string) => ({ startedWith: startedWith({ BAGGAGE: `tenant=secret,hypha.task=${encodeURIComponent(value)}` }) });
+  const begun = (value: string) => ({ startedWith: startedWith({ BAGGAGE: `tenant=secret,hypha.task=${encodeURIComponent(value)}` }, ['hypha.task']) });
 
   it('links the session that gave it with each that took it, by a call or by what it was started with', async () => {
     const { giver, taker, start, call, calls, family, met } = await rig();

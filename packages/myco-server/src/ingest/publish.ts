@@ -33,6 +33,7 @@ import { PublicationOwnershipBuilding } from '../db/documents/ownership.js';
  */
 import type { ContentStore, RelationalStore, ServerEnv } from '../core/adapters.js';
 import type { Bound } from '../db/index.js';
+import type { PluginManifest } from '@goondocks/myco-shared/activity/contract';
 import { bundleContentEnv } from '../core/archive-bundle.js';
 import { eventContent } from '../core/event-content.js';
 import { emit } from '../telemetry.js';
@@ -260,6 +261,7 @@ class SessionPublication {
   private readonly db: RelationalStore;
   private doc!: DocumentRow;
   private batch!: DocumentBatch;
+  private plugins: readonly PluginManifest[] = [];
   private publications: Publication[] = [];
   private consumed: QueuedRef[] = [];
   private failedQueued: QueuedFailure[] = [];
@@ -293,12 +295,13 @@ class SessionPublication {
    */
   async run(leads = false): Promise<PublicationReport> {
     const db = this.db;
-    const { docs, queued, translationPending } = await openPublication(db, this.projectId, this.sessionId, this.now);
+    const { docs, queued, translationPending, plugins } = await openPublication(db, this.projectId, this.sessionId, this.now);
     const doc = docs[0];
     if (doc === undefined) return { records: 0, more: false };
     if (translationPending) throw new PublicationDependenciesBuilding();
     this.doc = doc;
-    this.batch = new DocumentBatch(this.env, this.projectId, this.sessionId, doc);
+    this.batch = new DocumentBatch(this.env, this.projectId, this.sessionId, doc, plugins);
+    this.plugins = plugins;
     this.batch.calls += 1;
     await this.batch.open();
     this.batch.admitted = true;
@@ -428,7 +431,7 @@ class SessionPublication {
             received_at: receipts.get(event.offset) ?? t.last_received_at,
             call: known ? { ordinal: 0, offset: event.callOffset ?? event.offset, origin: 'reported' } : null,
             outcome: { ordinal: 0, offset: event.outcomeOffset ?? event.offset, origin: event.outcomeOrigin ?? 'reported' },
-          });
+          }, this.plugins);
         }).filter((record): record is DocRecord => record !== null);
         const placed = await this.placedOf(publication, records);
         const rest = records.slice(placed);
@@ -572,7 +575,7 @@ class SessionPublication {
           const payload = await hydratedPayload(content, this.projectId, row, payload => {
             parentId = row.kind === 'prompt' && typeof payload.parentPromptId === 'string' ? payload.parentPromptId : null;
           });
-          group.push({ consumed: ref, record: documentRecord(row.kind, maskPayload(this.limits.mask, row.kind, payload), row.created_at, origin) });
+          group.push({ consumed: ref, record: documentRecord(row.kind, maskPayload(this.limits.mask, row.kind, payload), row.created_at, origin, this.plugins) });
         } catch (error) {
           const outcome = publicationOutcome(error);
           const delay = Math.min(Math.max(row.retry_at - row.received_at, PUBLISH_BACKOFF_MIN_MS), PUBLISH_BACKOFF_MAX_MS);

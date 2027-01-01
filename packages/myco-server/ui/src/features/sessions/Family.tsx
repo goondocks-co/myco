@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import { Button, EmptyState, ErrorState, FactRow, LaneTimeline, Link, LoadingState, ReadKept, ShowMore, TypeChip, type Lane } from '../../design';
+import type { PluginManifest } from '@goondocks/myco-shared/activity/contract';
 import { toolName } from '@goondocks/myco-shared/activity/words';
 import { exchangeWords, OUTSIDE_SESSION_NAME, OUTSIDE_SESSION_WORDS, type FamilyCounterpart } from '@goondocks/myco-shared/session-family';
+import { useDeclaredPlugins } from '../../hooks/use-plugins';
 import { useSessionFamily, type FamilyRelation, type FamilySession, type RelatedSession, type SessionFamily } from '../../hooks/use-sessions';
 import { SessionInvocations } from './Invocations';
 import { projectPath } from '../../routes/nav';
@@ -74,8 +76,8 @@ export function familyLanes(family: SessionFamily, children: SessionFamily['chil
 }
 
 /** What passed between the session and another one, newest first, with the tool that says so. */
-const exchangesSaid = ({ exchanges }: FamilyCounterpart, now: number): string[] =>
-  exchanges.map((exchange) => `${exchangeWords(exchange)}, ${dateTimeWords(exchange.at, now)}, through ${toolName(exchange.through)}`);
+const exchangesSaid = (plugins: readonly PluginManifest[], { exchanges }: FamilyCounterpart, now: number): string[] =>
+  exchanges.map((exchange) => `${exchangeWords(exchange)}, ${dateTimeWords(exchange.at, now)}, through ${toolName(plugins, exchange.through)}`);
 
 /** The session's family: the sessions above it, this session, what it started, and the threads inside it. */
 export function SessionFamilyTab({ projectId, sessionId, now }: { projectId: string; sessionId: string; now: number }) {
@@ -91,6 +93,7 @@ export function SessionFamilyTab({ projectId, sessionId, now }: { projectId: str
 }
 
 function FamilyBlock({ projectId, sessionId, now }: { projectId: string; sessionId: string; now: number }) {
+  const plugins = useDeclaredPlugins();
   const read = useSessionFamily(projectId, sessionId);
   if (read.family === undefined) return read.isPending ? <LoadingState label="Loading the family" count={3} /> : <ErrorState error={read.error} onRetry={read.retry} />;
   const family = read.family;
@@ -123,7 +126,7 @@ function FamilyBlock({ projectId, sessionId, now }: { projectId: string; session
       {met.length > 0 && (
         <section aria-label="Worked with" className="flex flex-col gap-s2">
           <h2 className="px-s3 t-h3 text-ink">Worked with</h2>
-          <LaneTimeline lanes={met.map((row) => sessionLane(row.session, now, exchangesSaid(row, now)))} label="Worked with" now={now} />
+          <LaneTimeline lanes={met.map((row) => sessionLane(row.session, now, exchangesSaid(plugins, row, now)))} label="Worked with" now={now} />
           {family.workedWith?.more && <p className="px-s3 t-small text-muted">Only the newest are shown.</p>}
         </section>
       )}

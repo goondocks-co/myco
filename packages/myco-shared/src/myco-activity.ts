@@ -32,6 +32,8 @@ function decoded(value: unknown): unknown {
   try { return JSON.parse(value) as unknown; } catch { return undefined; }
 }
 
+const saysFailed = (body: Record<string, unknown> | undefined): boolean => body?.isError === true || body?.is_error === true || body?.ok === false;
+
 /** No answer, or a text that begins as JSON and is not. */
 const unreadable = (value: unknown): boolean => value === undefined || value === null
   || typeof value === 'string' && (value.trim() === '' || /^\s*[{[]/.test(value) && decoded(value) === undefined);
@@ -51,13 +53,14 @@ export function callAnswer(output: unknown): Record<string, unknown> | null | un
   const envelope = object(parsed);
   if (envelope?.jsonrpc === '2.0' && envelope.error !== undefined) return;
   const packet = envelope?.jsonrpc === '2.0' ? object(envelope.result) : envelope;
-  if (packet?.isError === true || packet?.is_error === true || packet?.ok === false) return;
+  if (saysFailed(packet)) return;
   const structured = object(packet?.structuredContent ?? packet?.structured_content);
   const blocks: unknown = packet?.content ?? parsed;
   const texts = Array.isArray(blocks) ? blocks.map(object).filter((block) => block?.type === 'text' || block?.type === 'output_text') : [];
   if (structured === undefined && texts.some((block) => unreadable(block!.text))) return;
-  const told = structured !== undefined ? [structured] : texts.length > 0 ? texts.map((block) => object(decoded(block!.text))).filter((held) => held !== undefined) : packet === undefined ? [] : [packet];
-  return told.some((body) => body.ok === false) ? undefined : told[0] ?? null;
+  const said = texts.map((block) => object(decoded(block!.text))).filter((held) => held !== undefined);
+  if ([structured, ...said].some(saysFailed)) return;
+  return structured ?? (texts.length > 0 ? said[0] : packet) ?? null;
 }
 
 /** What a tool of Myco's own answered, which stands under `result` where its packet carries more. */

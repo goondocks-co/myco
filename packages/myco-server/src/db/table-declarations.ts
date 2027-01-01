@@ -15,6 +15,7 @@ import { LINEAGE_TABLES } from './lineage/table-declarations.js';
 import { MAINTENANCE_TABLES } from './maintenance/table-declarations.js';
 import { META_TABLES } from './meta/table-declarations.js';
 import { PLANS_TABLES } from './plans/table-declarations.js';
+import { PLUGIN_TABLES } from './plugins/table-declarations.js';
 import { PROJECTIONS_TABLES } from './projections/table-declarations.js';
 import { RAW_TABLES } from './raw/table-declarations.js';
 import { RECOVERY_TABLES } from './recovery/table-declarations.js';
@@ -49,6 +50,7 @@ export const TABLE_DECLARATIONS: readonly TableDeclaration[] = [
   ...MAINTENANCE_TABLES,
   ...META_TABLES,
   ...PLANS_TABLES,
+  ...PLUGIN_TABLES,
   ...PROJECTIONS_TABLES,
   ...RAW_TABLES,
   ...RECOVERY_TABLES,

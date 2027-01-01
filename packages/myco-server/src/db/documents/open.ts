@@ -2,6 +2,7 @@ import { DocumentFailure } from '../../core/document-errors.js';
 import type { RelationalStore } from '../../core/adapters.js';
 import { read, readSet } from '../index.js';
 import { unchangedDates, unchangedEnd } from './lifecycle.js';
+import { livePlugins, manifestsOf } from '../plugins/plugins.js';
 import { publicationPolicy } from './publication-policy.js';
 import { dependencyTranslationPending } from './dependencies.js';
 import { documentTurnEdgesSql, type DocumentTurnEdges } from './turn-edges.js';
@@ -57,8 +58,8 @@ const queued = read<[string, string, number], QueuedRow>({ name: 'publication.qu
   JOIN events e ON e.project_id=?1 AND e.event_id=q.event_id ORDER BY q.rank,q.created_at,q.event_id LIMIT ${PUBLICATION_QUEUE_PAGE}` });
 
 export async function openPublication(db: RelationalStore, project: string, session: string, now: number) {
-  const [docs, events, translation] = await readSet(db, control.bind(project, session), queued.bind(project, session, now), dependencyTranslationPending(project, session));
-  return { docs, queued: events, translationPending: translation.length > 0 };
+  const [docs, events, translation, plugins] = await readSet(db, control.bind(project, session), queued.bind(project, session, now), dependencyTranslationPending(project, session), livePlugins.bind());
+  return { docs, queued: events, translationPending: translation.length > 0, plugins: manifestsOf(plugins) };
 }
 
 export async function publicationTranscripts(db: RelationalStore, project: string, session: string, generation: number, after: string | null) {

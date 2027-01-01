@@ -32,7 +32,7 @@ export const ran = (id: string) => item('response_item', { type: 'function_call'
 export async function seedRecords(env: Pick<ServerEnv, 'db' | 'blobs'>, session: string, records: readonly DocRecord[], at: number) {
   const db = env.db;
   const { docs: [doc] } = await openPublication(db, 'project', session, at);
-  const seed = new DocumentBatch(env, 'project', session, doc!);
+  const seed = new DocumentBatch(env, 'project', session, doc!, []);
   await seed.open();
   await seed.place(records, null);
   await seed.commit(true, 'live', at, () => ({ sql: '1', params: [] }), () => ({ before: [], after: [seed.catalogStatement(at)] }));

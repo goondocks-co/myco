@@ -1,8 +1,10 @@
 import type { ReactNode } from 'react';
 import { CheckCircle2, CircleHelp, XCircle } from 'lucide-react';
-import { recognise } from '@goondocks/myco-shared/activity/recognise';
+import type { PluginManifest } from '@goondocks/myco-shared/activity/contract';
+import { mycoCallFields } from '@goondocks/myco-shared/activity/recognise';
 import { actionWords, toolName, toolUses } from '@goondocks/myco-shared/activity/words';
 import { Button, Disclosure, ExternalLink, Skeleton } from '../../design';
+import { useDeclaredPlugins } from '../../hooks/use-plugins';
 import { processedBodyUrl, useTurnToolCalls, type ToolCallRow, type ToolRollup, type ToolSummary as ToolSummaryRow } from '../../hooks/use-sessions';
 import { cn } from '../../lib/cn';
 import { withoutTerminalCodes } from '../../lib/terminal-text';
@@ -23,12 +25,12 @@ function firstFile(row: ToolCallRow): string | null {
 const block = 'max-h-[256px] overflow-auto whitespace-pre-wrap break-words rounded-control border border-line bg-page px-s3 py-s2 t-mono text-ink-2';
 
 /** What a call did with declared tools, as "routr: started a worker", or null for a call of any other tool. */
-function callWords(row: ToolCallRow): string | null {
+function callWords(plugins: readonly PluginManifest[], row: ToolCallRow): string | null {
   const { actions = [] } = row;
   if (actions.length === 0) return null;
   const said = actions.map((action) => {
-    const words = actionWords(action);
-    return `${toolName(action.slice(0, action.indexOf('/')))}: ${words.charAt(0).toLowerCase()}${words.slice(1)}`;
+    const words = actionWords(plugins, action);
+    return `${toolName(plugins, action.slice(0, action.indexOf('/')))}: ${words.charAt(0).toLowerCase()}${words.slice(1)}`;
   });
   return [...new Set(said)].join(', ');
 }
@@ -38,7 +40,7 @@ function callWords(row: ToolCallRow): string | null {
  * and by that name first where it failed and did more than that.
  */
 function CallName({ row }: { row: ToolCallRow }) {
-  const words = callWords(row), name = toolLabel(row.toolName);
+  const words = callWords(useDeclaredPlugins(), row), name = toolLabel(row.toolName);
   if (words === null) return <span className="shrink-0 t-mono text-ink">{name}</span>;
   return row.shared === true && row.outcome === 'failed' ? <><span className="shrink-0 t-mono text-ink">{name}</span><span className="min-w-0 text-muted">{words}</span></>
     : <><span className="text-ink">{words}</span><span className="min-w-0 truncate t-mono text-muted">{name}</span></>;
@@ -130,7 +132,7 @@ function otherCalls(rollup: ToolRollup): string {
     const count = tool.count - (told.get(tool.name) ?? 0);
     told.delete(tool.name);
     return { name: tool.name, count };
-  }).filter((tool) => recognise(tool.name, null)?.tool !== 'myco');
+  }).filter((tool) => mycoCallFields(tool.name, null).mycoTool === undefined);
   const unlisted = [...told.values()].reduce((sum, count) => sum + count, 0);
   return left.map((tool) => ({ ...tool, count: tool.name === 'other' ? tool.count - unlisted : tool.count })).filter((tool) => tool.count > 0)
     .map((tool) => `${toolLabel(tool.name)} ${tool.count.toLocaleString()}`).join(' · ');
@@ -164,7 +166,8 @@ export function ToolUse({ projectId, sessionId, promptId, total, failed, rollup,
   const edited = rollup?.filesEdited ?? files.length;
   const named = summary?.filesNamed ?? 0;
   const fileWords = edited > 0 ? `${count(edited, 'file')} edited${named > edited ? ` · ${named.toLocaleString()} named` : ''}` : named > 0 ? `${count(named, 'file')} named` : null;
-  const uses = toolUses(rollup === null ? summary?.actions ?? []
+  const plugins = useDeclaredPlugins();
+  const uses = toolUses(plugins, rollup === null ? summary?.actions ?? []
     : [...rollup.myco.map((call) => ({ ...call, name: `myco/${call.name}` })), ...rollup.actions ?? []]);
   const partial = summary?.complete === false || summary?.evidenceReady === false;
   const nested = summary?.evidenceReady === false ? 0 : summary?.nested ?? 0;

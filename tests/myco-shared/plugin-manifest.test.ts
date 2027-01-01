@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'bun:test';
-import { PLUGINS } from '@goondocks/myco-shared/activity/plugins';
-import { STARTED_MEMBERS } from '@goondocks/myco-shared/activity/exchange';
+import { MYCO } from '@goondocks/myco-shared/activity/plugins';
 import type { PluginManifest } from '@goondocks/myco-shared/activity/contract';
+import hypha from '../fixtures/plugins/hypha.json';
+import routr from '../fixtures/plugins/routr.json';
 import { handedWorkOfCall } from '@goondocks/myco-shared/activity/handed-work';
 import { readManifest } from '@goondocks/myco-shared/activity/manifest';
 
@@ -11,19 +12,13 @@ const desk = { format: 1, id: 'desk', name: 'Desk', recognise: { servers: ['desk
 const { lineage: _lineage, ...alone } = desk;
 const handing = (gave: unknown, took: unknown = desk.lineage.handedWork.took) => ({ ...desk, lineage: { handedWork: { gave: [gave], took } } });
 const problems = (file: unknown, text = JSON.stringify(file)): string[] => {
-  const read = readManifest(text);
+  const read = readManifest(text, [MYCO, hypha]);
   return 'problems' in read ? read.problems : [];
 };
 
 describe('a plugin’s manifest', () => {
-  it('says what a tool starts a session’s work with, and a machine sends exactly those members', () => {
-    const declared = PLUGINS.flatMap(({ lineage }) => lineage?.handedWork.took.flatMap((entry) => 'started' in entry ? [entry.started] : []) ?? []);
-    expect([...STARTED_MEMBERS].sort()).toEqual(declared.sort());
-  });
-
-  it('is read when it is understood in full, and every one that comes with Myco is', () => {
-    expect(readManifest(JSON.stringify(desk))).toEqual({ plugin: desk });
-    for (const plugin of PLUGINS) expect(readManifest(JSON.stringify(plugin))).toEqual({ plugin });
+  it('is read when it is understood in full', () => {
+    for (const plugin of [desk, hypha, routr]) expect(readManifest(JSON.stringify(plugin), [MYCO])).toEqual({ plugin });
   });
 
   // Where the fault is, as its author finds it in the file.
@@ -76,7 +71,7 @@ describe('what a call proves', () => {
   it('is nothing of a call without an answer, one that failed, or a value of another kind', () => {
     const sent = (text: string) => ({ type: 'text', text });
     for (const [path, output] of [['asked.key', { jsonrpc: '2.0', id: 1, error: { code: 1 } }], ['asked.key', '{"ok":false,"why":"no su'], ['asked.key', [sent('{"isError":tr')]], ['asked.key', ''],
-      ['answer.key', [sent(JSON.stringify({ key: KEY })), sent('{"ok":false}')]], ['asked.key', undefined], ['asked.key', { isError: true }], ['answer.key', { key: 12 }], ['answer.key', { key: [KEY] }], ['answer.key.length', { key: KEY }], ['answer.constructor.name', {}], ['answer.key', { key: `https://desk.example/${KEY}` }]] as const) {
+      ['answer.key', [sent(JSON.stringify({ key: KEY })), sent('{"ok":false}')]], ['asked.key', undefined], ['asked.key', [sent('{"isError":true}')]], ['asked.key', { structuredContent: { key: KEY }, content: [sent('{"ok":false}')] }], ['answer.key', { structuredContent: { key: KEY, is_error: true } }], ['asked.key', { isError: true }], ['answer.key', { key: 12 }], ['answer.key', { key: [KEY] }], ['answer.key.length', { key: KEY }], ['answer.constructor.name', {}], ['answer.key', { key: `https://desk.example/${KEY}` }]] as const) {
       expect(said(path, output)).toEqual([]);
     }
   });

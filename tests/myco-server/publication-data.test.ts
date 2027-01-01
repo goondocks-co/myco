@@ -58,7 +58,7 @@ test('plan publication byte-pages bindings and retains inline and externalized b
     } });
     const db: RelationalStore = { prepare: sql => observe(sql, f.db.prepare(sql)), batch: statements => f.db.batch(statements) };
     const { docs: [doc] } = await openPublication(f.db, 'proj_1', 'session', NOW);
-    const batch = new DocumentBatch({ db, blobs: f.bucket }, 'proj_1', 'session', doc!);
+    const batch = new DocumentBatch({ db, blobs: f.bucket }, 'proj_1', 'session', doc!, []);
     const bodies = [...Array.from({ length: 12 }, (_, i) => `${i}:` + '計画'.repeat(30_000)), 'large:' + 'full body'.repeat(100_000)];
     await batch.open();
     batch.admitted = true;

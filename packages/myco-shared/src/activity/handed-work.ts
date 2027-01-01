@@ -2,7 +2,6 @@
 import { callAnswer } from '../myco-activity.js';
 import { callArguments, namedCall } from './calls.js';
 import type { PluginManifest } from './contract.js';
-import { PLUGINS } from './plugins/index.js';
 import { isExchange } from './exchange.js';
 import { recognise } from './recognise.js';
 
@@ -26,7 +25,7 @@ function firstLine(value: unknown): string | null {
 }
 
 /** What a successful call of a server's tool proves. Nothing is read from an answer that was cut. */
-export function handedWorkOfCall(toolName: string, input: unknown, output: unknown, plugins: readonly PluginManifest[] = PLUGINS): HandedWorkEvidence[] {
+export function handedWorkOfCall(toolName: string, input: unknown, output: unknown, plugins: readonly PluginManifest[]): HandedWorkEvidence[] {
   const called = recognise(toolName, input, plugins);
   const handedWork = plugins.find(({ id }) => id === called?.tool)?.lineage?.handedWork;
   if (called === null || handedWork === undefined) return [];
@@ -43,11 +42,15 @@ export function handedWorkOfCall(toolName: string, input: unknown, output: unkno
   });
 }
 
-/** What a session's start proves: the work it was started with, each as `<member>=<value>`. */
-export function handedWorkOfStart(startedWith: readonly string[], plugins: readonly PluginManifest[] = PLUGINS): HandedWorkEvidence[] {
-  return startedWith.flatMap((item) => {
-    const split = item.indexOf('='), member = item.slice(0, split), exchange = item.slice(split + 1);
-    const tool = plugins.find(({ lineage }) => lineage?.handedWork.took.some((entry) => 'started' in entry && entry.started === member));
-    return split > 0 && tool !== undefined && isExchange(exchange) ? [{ kind: 'took_work' as const, source: tool.id, exchange, title: null }] : [];
-  });
-}
+/** One member a session was started with: the plugin whose member it is, by the id its name begins with, and the work it names. */
+export interface StartedWork { plugin: string; member: string; exchange: string }
+
+/** What a session's start says it was started with, each as `<member>=<value>`. */
+export const startedWork = (startedWith: readonly string[]): StartedWork[] => startedWith.flatMap((item) => {
+  const split = item.indexOf('='), member = item.slice(0, split), exchange = item.slice(split + 1);
+  return split > 0 && isExchange(exchange) ? [{ plugin: member.split('.')[0]!, member, exchange }] : [];
+});
+
+/** The members of `BAGGAGE` these plugins' tools start a session's work with. A machine sends no other member. */
+export const startedMembers = (plugins: readonly PluginManifest[]): string[] =>
+  plugins.flatMap(({ lineage }) => (lineage?.handedWork.took ?? []).flatMap((entry) => 'started' in entry ? [entry.started] : []));

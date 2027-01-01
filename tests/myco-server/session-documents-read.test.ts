@@ -40,7 +40,7 @@ const attach = (db: RelationalStore, session: string, prompt: string, n: number,
 async function place(env: ContentStore, session: string, records: DocRecord[]) {
   const db = env.db;
   const { docs: [doc] } = await openPublication(db, 'project', session, Date.now());
-  const batch = new DocumentBatch(env, 'project', session, doc!);
+  const batch = new DocumentBatch(env, 'project', session, doc!, []);
   await batch.open();
   await batch.place(records, null);
   await batch.commit(true, 'live', Date.now(), () => ({ sql: '1', params: [] }), () => ({ before: [], after: [batch.catalogStatement(Date.now())] }));

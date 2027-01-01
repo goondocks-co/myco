@@ -11,6 +11,7 @@ import { fleetTotals, pageRunners, type FleetPage } from './fleet-page.js';
 import { readModelCatalogs } from './model-catalogs.js';
 import { readSetup } from './setup.js';
 import { readSharing } from './sharing.js';
+import { pluginsFor } from './plugins.js';
 import { retiredRunnerHarnessNotices } from '@goondocks/myco-shared/runner-fleet';
 import { memberRunner } from './agent-standing.js';
 import { parseOffers, readRemovedRunners } from './worker-contacts.js';
@@ -40,6 +41,8 @@ export const deploymentSummaries = {
   kpis: ({ env, now }: SummaryViewer, { window }: { window: KpiWindow }) => readKpis(env.db, { window, now }),
   /** What this server's machines share, for everyone on it. */
   sharing: ({ env }: SummaryViewer) => readSharing(env.db),
+  /** The plugins session pages take their words from. */
+  plugins: ({ env, admin }: SummaryViewer) => pluginsFor(env.db, admin),
   presence: async (_viewer: SummaryViewer) => ({ present: true }),
   /** One page of the active runners, with totals over them all, and to an administrator the server's queue. */
   async fleet({ env, admin, admitted, now }: SummaryViewer, { limit, cursor }: FleetPage) {

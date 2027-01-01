@@ -2,7 +2,7 @@
 import { callArguments, namedCall, toolOnServer, type NamedCall } from './calls.js';
 import { startedPrograms, type StartedProgram } from './commands.js';
 import { OTHER_ACTION, type CallActivity, type ToolAction, type PluginManifest } from './contract.js';
-import { PLUGINS } from './plugins/index.js';
+import { MYCO } from './plugins.js';
 
 const TOOL_NAME = /^[A-Za-z][\w.-]*$/;
 /** The most of an action's or an operation's name that is kept. */
@@ -26,7 +26,7 @@ function serverAction({ id, recognise: { operationField } }: PluginManifest, nam
 }
 
 /** What `toolName` was called for, by the declaration it belongs to; null for a call of a tool nobody declared. */
-export function recognise(toolName: string, input: unknown, plugins: readonly PluginManifest[] = PLUGINS): ToolAction | null {
+export function recognise(toolName: string, input: unknown, plugins: readonly PluginManifest[]): ToolAction | null {
   const call = namedCall(toolName, input);
   if (call === null) return null;
   for (const declaration of plugins) {
@@ -55,7 +55,7 @@ function commandAction({ args }: StartedProgram, declaration: PluginManifest): T
 }
 
 /** What a command line was used for with declared tools. A text that only names one of them is no use of it. */
-export function recogniseCommand(command: unknown, plugins: readonly PluginManifest[] = PLUGINS): CallActivity {
+export function recogniseCommand(command: unknown, plugins: readonly PluginManifest[]): CallActivity {
   const { programs, whole } = startedPrograms(command);
   const actions = programs.flatMap((started) => {
     const declaration = plugins.find(({ recognise: { commands } }) => commands?.includes(started.program));
@@ -66,6 +66,6 @@ export function recogniseCommand(command: unknown, plugins: readonly PluginManif
 
 /** The two fields a call of Myco's own is stored with. */
 export function mycoCallFields(toolName: string, input: unknown): { mycoTool?: string; mycoOp?: string } {
-  const action = recognise(toolName, input);
-  return action?.tool !== 'myco' ? {} : { mycoTool: action.action, ...(action.operation === null ? {} : { mycoOp: action.operation }) };
+  const action = recognise(toolName, input, [MYCO]);
+  return action === null ? {} : { mycoTool: action.action, ...(action.operation === null ? {} : { mycoOp: action.operation }) };
 }
