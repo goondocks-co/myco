@@ -375,6 +375,8 @@ export interface LockHolder {
   contained?: boolean;
   /** The Myco home the holder works for, where one lock serves several. */
   home?: string;
+  /** What the lock is held for, in its owner's words, where others act on it. `command` is only for people to read. */
+  work?: string;
 }
 
 export interface LockHandle {
@@ -584,6 +586,7 @@ function readHolderMetadata(fd: number): LockHolder | null {
       authToken: typeof parsed.authToken === 'string' ? parsed.authToken : undefined,
       ...(parsed.contained === true ? { contained: true } : {}),
       ...(typeof parsed.home === 'string' ? { home: parsed.home } : {}),
+    ...(typeof parsed.work === 'string' ? { work: parsed.work } : {}),
     };
   } catch {
     return null;
@@ -619,5 +622,6 @@ export function readLockHolder(lockPath: string): LockHolder | null {
     authToken: typeof parsed.authToken === 'string' ? parsed.authToken : undefined,
     ...(parsed.contained === true ? { contained: true } : {}),
     ...(typeof parsed.home === 'string' ? { home: parsed.home } : {}),
+    ...(typeof parsed.work === 'string' ? { work: parsed.work } : {}),
   };
 }

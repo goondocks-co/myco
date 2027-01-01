@@ -7,6 +7,7 @@ import { versionBinaryPath } from '../install/managed-binary.js';
 import { pruneVersions } from '../upgrade/apply-binary.js';
 import { ServiceUnread, startService, serviceReportedStopped, statusOfService, stopService, type ServiceOutcome, type ServiceSpec, type WindowsTaskBackup, type WindowsTaskRestart, type ServiceRunner } from '../server/service.js';
 import { probeRunnerLocalCandidate, assertRunnerLocalCandidate, finishRunnerUpdate, runnerUpdateHealthReady, startedBeforeThisBoot, startMoment, cleanupRunnerUpdateGuardian, readRunnerUpdateState, runnerCurrentReleaseProbe, runnerUpdateStatePath, strictRunnerReleaseProbe, withRunnerUpdateState, UPDATE_HELPER_LOCK, type RunnerUpdateState, type RunnerUpdateTransaction } from './update.js';
+import { updatePhase } from './update-phases.js';
 import { LifecycleLock } from '../utils/lifecycle-lock.js';
 import { presenceOf } from '../utils/process-presence.js';
 import type { ProcessPresence } from '@goondocks/myco-shared/vocabulary';
@@ -113,7 +114,7 @@ export async function runRunnerUpdateHelper(file: string, deps: RunnerUpdateHelp
       if (elapsed >= HELPER_INSTALLATION_WAIT_MS && !warned) {
         const phase = observe()?.phase;
         (deps.log ?? console.warn)(keepRetrying
-          ? `Runner ${phase === 'rollback' || phase === 'placing' ? 'rollback' : 'recovery'} is waiting for another Myco setup or update to finish. This helper will keep retrying until installation access is available.`
+          ? `Runner ${phase !== undefined && updatePhase(phase).program === 'replacing' ? 'rollback' : 'recovery'} is waiting for another Myco setup or update to finish. This helper will keep retrying until installation access is available.`
           : 'Runner replacement has not started because another Myco setup or update is busy. The installed binary is unchanged; retry the update after it finishes.');
         if (!keepRetrying) return false;
         warned = true;
@@ -127,7 +128,7 @@ export async function runRunnerUpdateHelper(file: string, deps: RunnerUpdateHelp
   if (current?.id !== tx?.id) throw new Error('Runner update handoff changed');
   const cleanup = (): void => {
     if ((tx?.platform ?? process.platform) === 'win32') return;
-    const heldCleanup = acquireInstallationLease(home, { command: 'myco runner update cleanup' });
+    const heldCleanup = acquireInstallationLease(home, { command: 'myco runner update cleanup', work: 'cleanup' });
     if (!heldCleanup.acquired) return;
     try { cleanupRunnerUpdateGuardian(home, tx?.platform ?? process.platform, deps); }
     finally { heldCleanup.release(); }
@@ -145,7 +146,8 @@ export async function runRunnerUpdateHelper(file: string, deps: RunnerUpdateHelp
   };
   const previousPublication = path.join(path.dirname(tx.binaryPath), tx.platform === 'win32' ? 'myco.prev.exe' : 'myco.prev');
   const pending = pendingBinaryPublication(tx.home, tx.binaryPath, previousPublication);
-  if (['waiting', 'placing', 'rollback'].includes(current.phase) || pending !== null) {
+  const { program } = updatePhase(current.phase);
+  if (program === 'before' || program === 'replacing' || pending !== null) {
     if (!await holdInstallation(pending !== null || current.phase !== 'waiting')) {
       await resume();
       finish(tx, 'refused', 'Another Myco setup or update is busy; the installed binary was kept. Retry this update after it finishes.', now());

@@ -2,7 +2,8 @@ import { expect } from 'bun:test';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { runnerUpdateStatePath, readRunnerUpdateState, runnerCurrentReleaseProbe, withRunnerUpdateState } from '@myco/runner/update.js';
+import { runnerUpdateStatePath, readRunnerUpdateState, runnerCurrentReleaseProbe } from '@myco/runner/update.js';
+import { passTrial } from './runner-trial.js';
 import { assetName, resolveTargetTriple } from '@myco/upgrade/release-assets.js';
 import { runRunnerUpdateHelper } from '@myco/runner/update-helper.js';
 
@@ -43,7 +44,7 @@ export async function healthyLocal(f: { home: string; binaryPath: string }) {
         version: tx.toVersion, binary_sha256: digest(f.binaryPath),
       });
       running = true;
-      withRunnerUpdateState(f.home, state => { state.transaction!.phase = 'healthy'; });
+      passTrial(f.home);
       return installGuardian();
     },
     probe: runnerCurrentReleaseProbe, removeGuardian,

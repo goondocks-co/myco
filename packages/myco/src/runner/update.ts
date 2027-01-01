@@ -22,6 +22,7 @@ import { installService, legacyRunnerTask, type ServiceRunner, servicePathEnv, s
 import { chooseRelease, type HeldRelease, type ReleaseRefs } from '../upgrade/release-choice.js';
 import { heldReleaseWords, servedBounds, servedRelease, tooNewFor, type ServedBound, type ServedReleases } from './served-release.js';
 import { runnerAheadWords } from '@goondocks/myco-shared/server-update';
+import { updatePhase, type RunnerUpdatePhase } from './update-phases.js';
 import { LifecycleLock } from '../utils/lifecycle-lock.js';
 import { bootMoment, type BootMoment } from '../utils/process-birth.js';
 import { atomicWriteFileSync } from '../utils/atomic-write.js';
@@ -101,7 +102,7 @@ type RunnerUpdateTransaction = ({ taskOnly: true; installMarker?: never } | { ta
   aheadOfServer?: true;
   /** Why the server's answer leaves this release without work, and since when. */
   withoutWork?: { since: number; reason: string };
-  phase: 'waiting' | 'placing' | 'adopted' | 'healthy' | 'probation' | 'rollback';
+  phase: RunnerUpdatePhase;
   failureReason?: string;
   rollbackResult?: 'rolled_back' | 'failed';
 }
@@ -156,9 +157,9 @@ function hasAuthenticatedContact(tx: RunnerUpdateTransaction): boolean {
 }
 /** A runner whose server gives it no work has contact but is not healthy, unless a person chose to run ahead of it. */
 export function runnerUpdateHealthReady(tx: RunnerUpdateTransaction, at: number): boolean {
-  return tx.healthRefusal === undefined && (tx.phase === 'healthy' || (tx.phase === 'probation' && finite(tx.contactAt)
+  return tx.healthRefusal === undefined && tx.phase === 'probation' && finite(tx.contactAt)
     && (finite(tx.completedClaimAt)
-      || (tx.firstClaimAt === undefined && at - tx.contactAt >= RUNNER_UPDATE_PROBATION_MS))));
+      || (tx.firstClaimAt === undefined && at - tx.contactAt >= RUNNER_UPDATE_PROBATION_MS));
 }
 function finishTaskRefresh(state: RunnerUpdateState, tx: RunnerUpdateTransaction): void {
   state.cleanup = { taskOnly: true, platform: tx.platform, currentVersion: tx.fromVersion };
@@ -770,7 +771,7 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
     const tx = state.transaction;
     const download = liveDownload(state);
     const updateState: RunnerUpdateContact['updateState'] = tx ? {
-      phase: tx.phase === 'probation' || tx.phase === 'healthy' ? 'probation' : 'updating', since: tx.startedAt,
+      phase: tx.phase === 'probation' ? 'probation' : 'updating', since: tx.startedAt,
       ...(tx.phase === 'waiting' ? { reason: 'Waiting for the bounded service handoff' } : {}),
     } : download ? {
       phase: 'updating', since: download.since, reason: 'Downloading and verifying the release',
@@ -799,7 +800,7 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
     return report;
   });
   const cleanupGuardian = (installationHeld = false): boolean => {
-    const installation = installationHeld ? null : acquireInstallationLease(home, { command: 'myco runner update cleanup' });
+    const installation = installationHeld ? null : acquireInstallationLease(home, { command: 'myco runner update cleanup', work: 'cleanup' });
     if (installation?.acquired === false) return false;
     try {
     const state = read();
@@ -840,19 +841,19 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
     const tx = state.transaction;
     if (tx !== undefined && !tx.taskOnly) {
       const attempt = tx.attemptId === undefined ? {} : { attempt: tx.attemptId };
-      if (tx.phase === 'rollback') return { stage: 'returning', release: tx.fromVersion, ...attempt };
-      return { stage: ['adopted', 'probation', 'healthy'].includes(tx.phase) ? 'checking' : 'installing', release: tx.toVersion, ...attempt };
+      const { stage } = updatePhase(tx.phase);
+      return { stage, release: stage === 'returning' ? tx.fromVersion : tx.toVersion, ...attempt };
     }
     if (tx !== undefined || runnerHandoffUnread(home, state)) return { stage: 'other' };
     const work = installationWork(home);
-    if (work === 'myco runner update installation') {
+    if (work === 'update') {
       const download = liveDownload(state);
       if (download === undefined) return { stage: 'looking' };
       const attempt = download.release === undefined ? undefined : state.attempts?.[download.release]?.id;
       return { stage: 'installing', ...(download.release === undefined ? {} : { release: download.release }), ...(attempt === undefined ? {} : { attempt }) };
     }
-    if (state.cleanup !== undefined || state.guardian !== undefined || work === 'myco runner update cleanup') return { stage: 'cleaning' };
-    return work?.startsWith('myco update') || work?.startsWith('myco runner') ? { stage: 'other' } : undefined;
+    if (state.cleanup !== undefined || state.guardian !== undefined || work === 'cleanup') return { stage: 'cleaning' };
+    return work === undefined ? undefined : { stage: 'other' };
   };
   /** A server that moved to a release newer than this one is followed at the next idle point, not at the next scheduled check. */
   const noteServer = (state: RunnerUpdateState, body: Record<string, unknown>, takesWork: boolean): void => {
@@ -983,7 +984,7 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
   const acknowledgeHealthy = (takesWork = true): void => {
     authenticatedTransactionId = changeState(state => {
       const tx = state.transaction;
-      if (ownsTransaction(tx) && ['adopted', 'probation', 'healthy'].includes(tx.phase)) {
+      if (ownsTransaction(tx) && updatePhase(tx.phase).program === 'new') {
         tx.phase = 'probation'; tx.startedPid = process.pid;
         if (takesWork) delete tx.withoutWork;
         else tx.withoutWork ??= { since: now(), reason: runnerAheadWords(state.servers?.[serverUrl]?.target ?? null) };
@@ -1178,7 +1179,7 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
         if (abandon(tx, 'runner update handoff exceeded its bounded deadline')) return 'continue';
       }
       if (ownsTransaction(tx) && (tx.recoveryAttempts ?? 0) >= MAX_GUARDIAN_RECOVERIES
-        && !['placing', 'rollback'].includes(tx.phase)) {
+        && updatePhase(tx.phase).program !== 'replacing') {
         const authenticated = hasAuthenticatedContact(tx);
         const healthy = authenticated && tx.startedPid === process.pid && authenticatedTransactionId === tx.id
           && runnerUpdateHealthReady(tx, now());
@@ -1199,7 +1200,7 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
         if (tx.healthRefusal !== undefined || expiredWithoutContact || (healthy && !pairMatches)) {
           const rollingBack = changeState(next => {
             const observed = next.transaction;
-            if (observed?.id !== tx.id || ['placing', 'rollback'].includes(observed.phase)) return false;
+            if (observed?.id !== tx.id || updatePhase(observed.phase).program === 'replacing') return false;
             const stillExpired = !hasAuthenticatedContact(observed) && now() >= (observed.deadlineAt ?? observed.startedAt + TX_DEADLINE_MS);
             const invalidHealthyPair = healthy && !pairMatches && runnerUpdateHealthReady(observed, now());
             if (observed.healthRefusal === undefined && !stillExpired && !invalidHealthyPair) return false;
@@ -1218,9 +1219,9 @@ export function createRunnerUpdateController(options: RunnerUpdateOptions): Runn
         }
       }
       recoverGuardian(tx);
-      return tx.taskOnly || ['placing', 'rollback'].includes(tx.phase) ? 'hold' : currentVersion === tx.toVersion ? 'continue' : 'hold';
+      return tx.taskOnly || updatePhase(tx.phase).program === 'replacing' ? 'hold' : currentVersion === tx.toVersion ? 'continue' : 'hold';
     }
-    const installation = acquireInstallationLease(home, { command: 'myco runner update installation' });
+    const installation = acquireInstallationLease(home, { command: 'myco runner update installation', work: 'update' });
     if (!installation.acquired) return 'continue';
     let installationReleased = false;
     try {

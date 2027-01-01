@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { runRunnerUpdateHelper, HELPER_INSTALLATION_WAIT_MS, type RunnerUpdateHelperDeps } from '../../packages/myco/src/runner/update-helper.js';
+import { passTrial } from '../helpers/runner-trial.js';
 import { readRunnerUpdateState, runnerUpdateStatePath, strictRunnerReleaseProbe, withRunnerUpdateState, type RunnerUpdateTransaction } from '../../packages/myco/src/runner/update.js';
 import { versionBinaryPath, writeInstallMarker } from '../../packages/myco/src/install/managed-binary.js';
 import { acquireInstallationLease, publishAdoptedMarker } from '../../packages/myco/src/install/adoption.js';
@@ -288,10 +289,8 @@ it('waits for a held Windows executable owner and stops its service before local
   f.deps.wait = async () => {
     if (placed) {
       if (!manager.running.has(spec.unit.unitName)) return;
-      withRunnerUpdateState(f.home, state => {
-        expect(state.transaction!.previousTask?.xml).toBe(legacy);
-        state.transaction!.phase = 'healthy';
-      });
+      expect(readRunnerUpdateState(f.home).transaction!.previousTask?.xml).toBe(legacy);
+      passTrial(f.home);
       return;
     }
     expect(manager.running.has(spec.unit.unitName)).toBe(true);
@@ -358,7 +357,7 @@ it('rechecks checkout agreement after idle admission and before local helper pla
   const bytes = fs.readFileSync(f.binaryPath);
   f.deps.start = () => {
     f.setRunning(true);
-    withRunnerUpdateState(f.home, state => { state.transaction!.phase = 'healthy'; });
+    passTrial(f.home);
     return { unitFile: 'fixture', loaded: true, running: true, changed: true };
   };
   await runRunnerUpdateHelper(runnerUpdateStatePath(f.home), f.deps);

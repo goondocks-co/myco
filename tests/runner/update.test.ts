@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { passTrial } from '../helpers/runner-trial.js';
 import { afterRunnerUpdate, outsideRunnerUpdate, createRunnerUpdateController, runnerUpdateStatePath, cleanupRunnerUpdateGuardian, readRunnerUpdateState, strictRunnerReleaseProbe, runnerUpdateHealthReady, RUNNER_UPDATE_PROBATION_MS, withRunnerUpdateState, type RunnerUpdateDeps } from '../../packages/myco/src/runner/update.js';
 import { HELPER_INSTALLATION_WAIT_MS, runRunnerUpdateHelper } from '../../packages/myco/src/runner/update-helper.js';
 import { writeInstallMarker, versionBinaryPath } from '../../packages/myco/src/install/managed-binary.js';
@@ -179,7 +180,7 @@ describe('runner release handoff', () => {
       now: () => 3000, presence: () => 'absent', stop: () => { running = false; }, stopped: () => !running,
       start: () => {
         starts++; running = true;
-        withRunnerUpdateState(f.home, (state) => { if (state.transaction?.phase === 'adopted') state.transaction.phase = 'healthy'; });
+        passTrial(f.home);
         return { unitFile: 'fixture', loaded: true, running: true, changed: true };
       },
       probe: (file, version) => strictRunnerReleaseProbe(file, version, 'linux'),
@@ -337,7 +338,7 @@ it('uses the pending transaction to exclude binary updates during helper health'
       waits++;
       expect(await updateBinary('manual', {}, deps)).toMatchObject({ kind: 'failed', reason: 'a runner binary handoff is pending' });
       expect(resolutions).toBe(0);
-      withRunnerUpdateState(f.home, state => { state.transaction!.phase = 'healthy'; });
+      passTrial(f.home);
     },
   });
   expect(waits).toBe(1);

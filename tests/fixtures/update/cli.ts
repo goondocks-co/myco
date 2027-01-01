@@ -17,7 +17,8 @@ import { publishRunnerRecord, withRunnerLock } from '@myco/runner/runner-registr
 import { workerServiceInstalled, installWorkerService } from '@myco/runner/service.js';
 import { recordingPlatform } from '../../helpers/fake-service-manager.js';
 import { runRunnerUpdateHelper } from '@myco/runner/update-helper.js';
-import { withRunnerUpdateState, runnerUpdateStatePath, readRunnerUpdateState, strictRunnerReleaseProbe } from '@myco/runner/update.js';
+import { passTrial } from '../../helpers/runner-trial.js';
+import { runnerUpdateStatePath, readRunnerUpdateState, strictRunnerReleaseProbe } from '@myco/runner/update.js';
 import { holdWorkerInstance } from '@myco/runner/instance.js';
 
 declare const FIXTURE_VERSION: string;
@@ -72,7 +73,7 @@ if (args[0] === 'prepare') {
     stop: () => { running = false; },
     start: () => {
       running = true;
-      withRunnerUpdateState(home, state => { state.transaction!.phase = 'healthy'; });
+      passTrial(home);
       return { unitFile: 'fixture', loaded: true, running: true, changed: true };
     },
     probe: (file, version) => strictRunnerReleaseProbe(file, version, process.platform),
